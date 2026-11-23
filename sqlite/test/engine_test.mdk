@@ -341,6 +341,30 @@ test "run reports the changed-row count" =
       (_, b) <- runOut "DELETE FROM users WHERE id = 2" db
       Ok [outChanged a, outChanged b]))
 
+-- The rows of `users` after `sql` ran on it.
+usersAfter : String -> Result DbError (List (List Cell))
+usersAfter sql = whenUsers (db => do
+  (next, _) <- runOut sql db
+  rowsOf "users" next)
+
+-- The statements and the rows `sqlite3` 3.46.1 leaves on the same table: a
+-- column named twice keeps its last assignment whatever the spelling, the
+-- earlier right-hand side is read but never applied, and every right-hand side
+-- reads the row as it was before the statement.
+test "a column named twice in a SET keeps its last assignment, in any spelling" = expectAll
+  [
+    expectEqual
+      (Ok [[CInt 1, CText "second"], [CInt 2, CText "second"]])
+      (usersAfter "UPDATE users SET name = 'first', \"NAME\" = 'second'"),
+    expectEqual
+      (Ok [[CInt 1, CText "ada?"], [CInt 2, CText "bob?"]])
+      (usersAfter "UPDATE users SET name = name || '!', [name] = name || '?'"),
+    expectEqual
+      (Ok [[CInt 1, CText "ada"], [CInt 2, CText "z"]])
+      (usersAfter
+        "UPDATE users SET name = 'x', name = 'y', NaMe = 'z' WHERE id = 2"),
+  ]
+
 test "run refuses what the verb refuses" =
   expectErrClass
     Unsupported

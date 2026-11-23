@@ -41,7 +41,7 @@ fixedCases = generate fixedSeed fixedCount
 -- The digest of the first 200 cases of the fixed seed, as the interpreter and a
 -- native build both compute it.
 pinnedDigest : Int
-pinnedDigest = 343676757
+pinnedDigest = 127075075
 
 test "the first 200 cases of the fixed seed have the pinned digest, on every engine" =
   expectEqual pinnedDigest (digest (take 200 fixedCases))

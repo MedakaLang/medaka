@@ -249,6 +249,11 @@ dumpHexQuery =
   let q = quotedName "c.name"
   "SELECT 'SELECT ' || quote('hex ' || m.name) || ', _rowid_, ' || coalesce((SELECT group_concat('CASE typeof(' || \{q} || ') WHEN ''text'' THEN ''T:'' || hex(CAST(' || \{q} || ' AS BLOB)) ELSE quote(' || \{q} || ') END', ', ') FROM pragma_table_info(m.name) c), '1') || ' FROM \"' || replace(m.name, '\"', '\"\"') || '\" ORDER BY _rowid_;' FROM sqlite_master m WHERE m.type = 'table' ORDER BY m.name;"
 
+-- A statement that ends inside an unterminated block comment swallows the
+-- `;` that closes the view over it, and `sqlite3` then builds no view and says
+-- nothing, so an empty coarse answer builds the view a second time with the
+-- comment closed.
+--
 -- `$1` the probe, `$2` the scratch directory, `$3` the probe's ceiling, `$4`
 -- the dump query, `$5` the hex dump query, `$6` the coarse query, `$7` the seed
 -- count, then `name script` per seed and `index seed write ordered statement`
@@ -305,7 +310,9 @@ caseScript = join "\n" [
   "    else",
   "      printf 'CREATE TEMP VIEW r AS %s\\n;\\n' \"$stmt\" > \"$d/s.view\"",
   "      { printf 'CREATE TEMP VIEW r AS VALUES '; sed -e 's/^/(/' -e 's/$/)/' \"$d/m.out\" | paste -s -d , -; echo ';'; } > \"$d/m.view\"",
-  "      coarse \"$d/s.view\" \"$d/s.db\" \"$d/s.crs\" sqlite3; coarse \"$d/m.view\" :memory: \"$d/m.crs\" probe",
+  "      coarse \"$d/s.view\" \"$d/s.db\" \"$d/s.crs\" sqlite3",
+  "      if ! grep -q . \"$d/s.crs\" || grep -q '^?coarse-failed' \"$d/s.crs\"; then printf 'CREATE TEMP VIEW r AS %s\\n*/\\n;\\n' \"$stmt\" > \"$d/s.view\"; coarse \"$d/s.view\" \"$d/s.db\" \"$d/s.crs\" sqlite3; fi",
+  "      coarse \"$d/m.view\" :memory: \"$d/m.crs\" probe",
   "      if [ \"$o\" != 1 ]; then sort \"$d/s.crs\" > \"$d/s.srt\"; sort \"$d/m.crs\" > \"$d/m.srt\"; mv \"$d/s.srt\" \"$d/s.crs\"; mv \"$d/m.srt\" \"$d/m.crs\"; fi",
   "      if cmp -s \"$d/s.crs\" \"$d/m.crs\"; then if [ $f = same ]; then an=same; else an=digits15; fi; else an=differs; fi",
   "    fi",

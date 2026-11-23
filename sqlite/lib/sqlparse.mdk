@@ -165,21 +165,23 @@ import parsec.lib.parser.{
   satisfy,
   char,
   many,
-  many1,
   optional,
   choice,
   chainl1,
-  spaces,
   eof,
   failWith,
   attempt,
   label,
-  digit,
   orElse,
 }
 import lib.sqltoken.{
   lexeme,
+  trivia,
   symbol,
+  isHexNumber,
+  signedNumber,
+  numberToken,
+  isHexDigit,
   word,
   clockWord,
   afterKeyword,
@@ -215,7 +217,19 @@ import lib.sqlast.{
   ArithOp(..),
   dumpLiteral,
 }
-import string.{toUpper, toLower, toInt, toFloat, fromChars, contains}
+import string.{
+  toUpper,
+  toLower,
+  toInt,
+  toFloat,
+  fromChars,
+  contains,
+  replaceAll,
+  startsWith,
+  endsWith,
+  isDigit,
+  toChars,
+}
 import bytes.{toArray}
 import hex.{decode}
 import lib.wideint as W
@@ -234,6 +248,26 @@ import i64
 --
 -- > map dumpExpr (parseSqlExpr "age > 18")
 -- Ok "EBin OpGt (ECol age) (ELit (LInt 18))"
+--
+-- Comments are white space wherever a token may end (`--` to the end of the
+-- line, `/* */`, an unterminated one to the end of the text), and `-` then `-`
+-- is a comment, not a double negation:
+--
+-- > map dumpExpr (parseSqlExpr "a /* c */ + 1 -- tail")
+-- Ok "EArith AAdd (ECol a) (ELit (LInt 1))"
+-- > map dumpExpr (parseSqlExpr "a /* never closed")
+-- Ok "ECol a"
+-- > map dumpExpr (parseSqlExpr "a --1")
+-- Ok "ECol a"
+-- > map dumpExpr (parseSqlExpr "a - -1")
+-- Ok "EArith ASub (ECol a) (ELit (LInt -1))"
+--
+-- The white space is `sqlite3`'s five characters: a vertical tab is not one.
+--
+-- > map dumpExpr (parseSqlExpr "a\u{0c}+\t1")
+-- Ok "EArith AAdd (ECol a) (ELit (LInt 1))"
+-- > mapErr resultCode (parseSqlExpr "a\u{0b}+ 1")
+-- Err 1
 --
 -- Qualified columns, string literals and the not-null test all work:
 --
@@ -318,10 +352,10 @@ parseSqlExpr s = runWhole topLevel s
 runWhole : Parser a -> String -> Result DbError a
 runWhole p s = mapErr SqlError (runParser p s)
 
--- Skip leading space, read the body, tolerate `;`, then demand end of input.
+-- Skip leading trivia, read the body, tolerate `;`, then demand end of input.
 wholeStatement : Parser a -> Parser a
 wholeStatement body = defer
-  _ <- spaces
+  _ <- trivia
   x <- body
   _ <- optional (symbol ";")
   _ <- endOfStatement
@@ -333,10 +367,10 @@ tokenAs tok c = defer
   _ <- tok
   deferPure c
 
--- The whole-input parser: skip leading space, parse an expression, demand EOF.
+-- The whole-input parser: skip leading trivia, parse an expression, demand EOF.
 topLevel : Parser SqlExpr
 topLevel = defer
-  _ <- spaces
+  _ <- trivia
   e <- sqlExpr
   _ <- eof
   deferPure e
@@ -469,47 +503,87 @@ boolLit =
     (deferMap (_ => LInt 1) (keyword "TRUE"))
     (deferMap (_ => LInt 0) (keyword "FALSE"))
 
--- An integer or float: [-] digits [ . digits ] [ (e|E) [+|-] digits ].
--- Presence of a fraction or an exponent makes it a Float, otherwise an Int.
+-- A numeric literal after an optional glued `-`, read as `sqlite3` reads it
+-- (`lib.sqltoken.numberToken` is the one cut): a hexadecimal one is an integer,
+-- 64 bits two's complement; a decimal one with a `.` or an exponent is a Float,
+-- otherwise an Int.  The values are `sqlite3` 3.46.1's (`SELECT 0xFFFFFFFFFFFFFFFF`
+-- is -1, `SELECT 1_0` is 10, `SELECT 1.` is 1.0):
+--
+-- > map dumpLiteral (runParser numLit "0x10")
+-- Ok "LInt 16"
+-- > map dumpLiteral (runParser numLit "-0X1a")
+-- Ok "LInt -26"
+-- > map dumpLiteral (runParser numLit "0xFFFFFFFFFFFFFFFF")
+-- Ok "LInt -1"
+-- > map dumpLiteral (runParser numLit "0x8000000000000000")
+-- Ok "LInt64 -9223372036854775808"
+-- > map dumpLiteral (runParser numLit "1_0")
+-- Ok "LInt 10"
+-- > map dumpLiteral (runParser numLit "1.")
+-- Ok "LFloat 1.0"
+-- > map dumpLiteral (runParser numLit ".5e1")
+-- Ok "LFloat 5.0"
+--
+-- A hexadecimal literal of more than 16 digits is refused, and so is a number
+-- that a name character runs on from or whose `_` is not between two digits:
+--
+-- > runParser numLit "0x10000000000000000"
+-- Err "hex literal too big: 0x10000000000000000 at 19"
+-- > runParser numLit "-0x8000000000000000"
+-- Err "hex literal too big: -0x8000000000000000 at 19"
+-- > runParser numLit "0x10x"
+-- Err "unrecognized token: \"0x10x\" at 5"
+-- > runParser numLit "1__0"
+-- Err "unrecognized token: \"1__0\" at 4"
 numLit : Parser Literal
-numLit =
-  attempt
-    (lexeme (defer
-      sgn <- optional (char '-')
-      ds <- many1 digit
-      fr <- optional fracPart
-      ex <- optional expPart
-      numFrom (signText sgn) (fromChars ds) fr ex))
+numLit = lexeme (defer
+  (negative, tok) <- signedNumber
+  numberLiteral negative tok)
 
-signText : Option Char -> String
-signText None = ""
-signText (Some _) = "-"
+numberLiteral : Bool -> Result String String -> Parser Literal
+numberLiteral _ (Err t) = unrecognizedToken t
+numberLiteral negative (Ok t) =
+  let digits = replaceAll "_" "" t
+  if isHexNumber digits then
+    hexLiteral negative digits
+  else if contains "." digits || contains "e" digits || contains "E" digits then
+    floatFrom "\{signText negative}\{floatDigits digits}"
+  else
+    intFrom "\{signText negative}\{digits}"
 
-fracPart : Parser String
-fracPart = defer
-  _ <- char '.'
-  ds <- many1 digit
-  deferPure ".\{fromChars ds}"
+unrecognizedToken : String -> Parser a
+unrecognizedToken t = failWith "unrecognized token: \"\{t}\""
 
-expPart : Parser String
-expPart = defer
-  _ <- satisfy (c => c == 'e' || c == 'E')
-  sgn <- optional (satisfy (c => c == '+' || c == '-'))
-  ds <- many1 digit
-  deferPure "e\{expSign sgn}\{fromChars ds}"
+signText : Bool -> String
+signText True = "-"
+signText False = ""
 
-expSign : Option Char -> String
-expSign None = ""
-expSign (Some c) = "\{c}"
+-- `.5` is `0.5`, `1.` is `1.0` and `1.e3` is `1.0e3`.
+floatDigits : String -> String
+floatDigits s =
+  let lead = if startsWith "." s then "0\{s}" else s
+  let mid = replaceAll ".e" ".0e" (replaceAll ".E" ".0E" lead)
+  if endsWith "." mid then "\{mid}0" else mid
 
-optText : Option String -> String
-optText None = ""
-optText (Some s) = s
+-- `sqlite3` refuses a hexadecimal literal of more than 16 digits, and `-` before
+-- the smallest 64-bit integer (which has no positive twin to negate).
+hexLiteral : Bool -> String -> Parser Literal
+hexLiteral negative digits = match W.parseHex digits
+  None => hexTooBig negative digits
+  Some v =>
+    if negative && smallestInt v then
+      hexTooBig negative digits
+    else
+      deferPure (wideLiteral (if negative then 0 - v else v))
 
--- No fraction and no exponent ⇒ Int; otherwise Float.
-numFrom : String -> String -> Option String -> Option String -> Parser Literal
-numFrom sgn ds None None = intFrom "\{sgn}\{ds}"
-numFrom sgn ds fr ex = floatFrom "\{sgn}\{ds}\{optText fr}\{optText ex}"
+hexTooBig : Bool -> String -> Parser a
+hexTooBig negative digits =
+  failWith "hex literal too big: \{signText negative}\{digits}"
+
+wideLiteral : I64 -> Literal
+wideLiteral v = match W.narrow v
+  Some n => LInt n
+  None => LInt64 v
 
 -- An integer literal outside `Int` is SQLite's 64-bit range still, so it is an
 -- `LInt64` when it fits 64 bits, and malformed only past them.
@@ -555,10 +629,6 @@ blobLit =
       cs <- many (satisfy isHexDigit)
       _ <- char '\''
       blobFrom (fromChars cs)))
-
-isHexDigit : Char -> Bool
-isHexDigit c =
-  c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
 
 blobFrom : String -> Parser Literal
 blobFrom s = match decode s
@@ -868,11 +938,40 @@ litAtom = deferMap ELit literal
 
 -- Unary minus on a non-literal (a negative NUMBER is handled by `numLit`, which
 -- is tried first).  `SqlExpr` has no negation node, so `-x` becomes `0 - x`.
+-- The one hexadecimal literal `-` cannot negate is refused here too, because a
+-- refusal inside `numLit` alone would lose to this arm's success.
 negAtom : Parser SqlExpr
 negAtom = defer
   _ <- symbol "-"
+  smallest <- optional smallestHexText
+  negated smallest
+
+negated : Option String -> Parser SqlExpr
+negated (Some digits) = hexTooBig True digits
+negated None = defer
   e <- atom
   deferPure (EArith ASub (ELit (LInt 0)) e)
+
+-- The text of the hexadecimal literal `0x8000000000000000`, which is the
+-- smallest 64-bit integer.
+smallestHexText : Parser String
+smallestHexText = attempt (defer
+  tok <- numberToken
+  smallestHexOf tok)
+
+smallestHexOf : Result String String -> Parser String
+smallestHexOf (Err _) = failWith "not a number"
+smallestHexOf (Ok t) =
+  let digits = replaceAll "_" "" t
+  if isHexNumber digits then match W.parseHex digits
+    Some v =>
+      if smallestInt v then deferPure digits else failWith "not smallest"
+    None => failWith "not a hexadecimal literal"
+  else
+    failWith "not a hexadecimal literal"
+
+smallestInt : I64 -> Bool
+smallestInt v = v < 0 && 0 - v == v
 
 -- ---------------------------------------------------------------------------
 -- CASE expressions
@@ -1287,6 +1386,15 @@ statement = wholeStatement selectStmt
 -- > map renderCompound (parseQuery "SELECT a FROM t EXCEPT SELECT b FROM u")
 -- Ok "SELECT a FROM t EXCEPT SELECT b FROM u"
 --
+-- `OFFSET` belongs to a `LIMIT`; after anything else it is refused:
+--
+-- > map renderCompound (parseQuery "SELECT a FROM t ORDER BY a LIMIT 2 OFFSET 0x1")
+-- Ok "SELECT a FROM t ORDER BY a ASC LIMIT 2 OFFSET 1"
+-- > mapErr resultCode (parseQuery "SELECT a FROM t ORDER BY a OFFSET 1")
+-- Err 1
+-- > mapErr resultCode (parseQuery "SELECT a FROM t WHERE a > 0 OFFSET 1")
+-- Err 1
+--
 -- A trailing ORDER BY / LIMIT binds to the WHOLE compound and renders once, at
 -- the end (canonicalized with an explicit ASC, as `renderSelect` does):
 --
@@ -1414,8 +1522,14 @@ orderLimitOffset = defer
   _ <- deferPure ()
   ob <- orderByClause
   lm <- afterKeyword "LIMIT" intLit
-  off <- afterKeyword "OFFSET" intLit
+  off <- offsetAfter lm
   deferPure Tail { tailOrder = ob, tailLimit = lm, tailOffset = off }
+
+-- An `OFFSET` is part of a `LIMIT` clause: after anything else it is no keyword
+-- here.
+offsetAfter : Option Int -> Parser (Option Int)
+offsetAfter None = deferPure None
+offsetAfter (Some _) = afterKeyword "OFFSET" intLit
 
 -- ---------------------------------------------------------------------------
 -- Compound queries: `selectCore ( (UNION [ALL] | INTERSECT | EXCEPT) selectCore )*`
@@ -1704,16 +1818,38 @@ ascOf : Option Bool -> Bool
 ascOf None = True
 ascOf (Some b) = b
 
--- A bare non-negative integer (LIMIT / OFFSET).  Not `literal`: a `LIMIT 'x'`
+-- A bare non-negative integer (LIMIT / OFFSET), written as any integer token:
+-- decimal or hexadecimal, `_` separators allowed.  Not `literal`: a `LIMIT 'x'`
 -- must be an error, not a silently-ignored text bind.  (Nor is it an
 -- expression: SQLite allows `LIMIT expr`, `Select.limit` is an `Option Int`.)
 intLit : Parser Int
-intLit = label "expected a non-negative integer" (attempt (lexeme intDigits))
+intLit =
+  label
+    "expected a non-negative integer"
+    (lexeme (defer
+      tok <- numberToken
+      limitFrom tok))
 
-intDigits : Parser Int
-intDigits = defer
-  ds <- many1 digit
-  intOf (fromChars ds)
+limitFrom : Result String String -> Parser Int
+limitFrom (Err t) = unrecognizedToken t
+limitFrom (Ok t) =
+  let digits = replaceAll "_" "" t
+  if isHexNumber digits then
+    hexLimit digits
+  else if all isDigit (toChars digits) then
+    intOf digits
+  else
+    notALimit
+
+hexLimit : String -> Parser Int
+hexLimit digits = match W.parseHex digits
+  None => hexTooBig False digits
+  Some v => match W.narrow v
+    Some n => if n < 0 then notALimit else deferPure n
+    None => notALimit
+
+notALimit : Parser Int
+notALimit = failWith "expected a non-negative integer"
 
 intOf : String -> Parser Int
 intOf s = match toInt s
