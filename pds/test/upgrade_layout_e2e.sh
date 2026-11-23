@@ -25,7 +25,11 @@
 #      one run more found to be a no-op;
 #   6. a real SIGKILL: the verb killed after each of a spread of delays, then
 #      the same changed re-run, start and no-op run. The states the kills reach
-#      depend on the box's load; the hand-built rows are what cover each step.
+#      depend on the box's load; the hand-built rows are what cover each step;
+#   7. the owner's rehearsal script (pds/tools/rehearse_upgrade.sh) over a copy
+#      of the fixture: it passes, prints no secret, leaves no server and no work
+#      directory, ends a failing step with exit 1 and its FAIL line, and refuses
+#      to start (exit 2, a reason, nothing written) in each case it names.
 #
 # Every directory is a copy of the fixture in this script's own mktemp
 # directory, every server binds 127.0.0.1 with `--port 0` and no relay, and
@@ -1202,6 +1206,124 @@ verb "$T" "$OUT/plan.lf" --plan
 [ "$VRC" = 0 ] || row_fail "exit $VRC"
 grep -F -q 'left in place: data/events, data/lost+found, secrets/lost+found, secrets/token.hex' "$OUT/plan.lf.out" || row_fail "left in place: $(grep 'left in place' "$OUT/plan.lf.out" | cut200)"
 row_end
+
+# ── the rehearsal script ────────────────────────────────────────────────────
+# pds/tools/rehearse_upgrade.sh over a copy of the fixture with the layout-1
+# binary and the one under test: it passes, it prints nothing secret, it leaves
+# no server and no work directory; and each way it refuses to start, and a step
+# that fails after servers are running, ends with the exit status and the last
+# line the script promises.
+section 'the rehearsal script'
+RH_START=$(date +%s)
+REHEARSE="$ROOT/pds/tools/rehearse_upgrade.sh"
+RHP="$WORK/rh"
+mkdir -p "$RHP"
+PWFILE="$RHP/password"
+printf '%s\n' 'test-only rehearsal password' > "$PWFILE"
+chmod 600 "$PWFILE"
+printf '#!/bin/sh\necho "pdsd 0.1.0 (stub, built 2026-01-01)"\n' > "$RHP/stub-old"
+printf '#!/bin/sh\necho "pdsd 0.1.0 (0123456789-dirty, built 2026-01-01)"\n' > "$RHP/stub-dirty"
+chmod 755 "$RHP/stub-old" "$RHP/stub-dirty"
+ln -s "$PDSD" "$RHP/new-pdsd"
+[ -n "${LAYOUT1_PDSD:-}" ] && ln -s "$LAYOUT1_PDSD" "$RHP/old-pdsd"
+
+# rehearse OUTBASE ARGS...: the script, bounded by 300 s; RHRC is its exit status.
+rehearse() {
+  rb=$1
+  shift
+  run_t 300 sh "$REHEARSE" "$@" < /dev/null > "$rb.out" 2> "$rb.err"
+  RHRC=$?
+  [ "$RHRC" = 142 ] && RHRC=124
+  return 0
+}
+# rh_leftover: a process still running one of this section's binaries.
+rh_leftover() { ps -eo args= 2> /dev/null | grep -F -- "$RHP/" | grep -v grep | head -n 1; }
+rh_no_secret() {
+  no_secret_in "$@"
+  for rf in "$@"; do
+    grep -F -q 'test-only rehearsal password' "$rf" 2> /dev/null && row_fail "$rf prints the password"
+  done
+  return 0
+}
+RHARGS="--hostname $HOST --did $DID --handle $HANDLE --password-file $PWFILE"
+
+if [ -z "${LAYOUT1_PDSD:-}" ]; then
+  echo "rehearsal script: the passing and failing runs are skipped (LAYOUT1_PDSD is not set: the script needs the layout-1 binary)"
+else
+  row_start 'RH a rehearsal over the fixture passes'
+  new_tree
+  rd0=$(tree_digest "$T")
+  rehearse "$OUT/rh.pass" --copy "$T" --old "$RHP/old-pdsd" --new "$RHP/new-pdsd" $RHARGS --work "$WORK/rh.work"
+  [ "$RHRC" = 0 ] || row_fail "exit $RHRC, want 0: $(tail -n 1 "$OUT/rh.pass.err" | cut200) / $(tail -n 1 "$OUT/rh.pass.out" | cut200)"
+  [ "$(tail -n 1 "$OUT/rh.pass.out")" = 'rehearse: PASS' ] || row_fail "last line is [$(tail -n 1 "$OUT/rh.pass.out" | cut200)]"
+  rhs=1
+  while [ "$rhs" -le 10 ]; do
+    grep -q "^rehearse: step $rhs: " "$OUT/rh.pass.out" || row_fail "no 'step $rhs' line"
+    rhs=$((rhs + 1))
+  done
+  grep -q '^rehearse:   | upgrade-layout --plan:.*nothing was written' "$OUT/rh.pass.out" || row_fail 'the plan was not printed'
+  grep -q 'reclaimed after 3s' "$OUT/rh.pass.out" || row_fail 'the lock line was not printed as expected output'
+  grep -q 'relay=no' "$OUT/rh.pass.out" || row_fail 'no config line saying relay=no'
+  [ ! -e "$WORK/rh.work" ] || row_fail 'the work directory is still there'
+  [ "$(tree_digest "$T")" = "$rd0" ] || row_fail 'the input copy changed'
+  [ -z "$(rh_leftover)" ] || row_fail "a server is left: $(rh_leftover)"
+  rh_no_secret "$OUT/rh.pass.out" "$OUT/rh.pass.err"
+  row_end
+
+  row_start 'RH a step that fails after servers are running: exit 1, FAIL line, nothing left'
+  new_tree
+  printf '%s\n' 'not the password' > "$RHP/wrong-password"
+  chmod 600 "$RHP/wrong-password"
+  rehearse "$OUT/rh.fail" --copy "$T" --old "$RHP/old-pdsd" --new "$RHP/new-pdsd" --hostname "$HOST" --did "$DID" --handle "$HANDLE" --password-file "$RHP/wrong-password" --work "$WORK/rh.work"
+  [ "$RHRC" = 1 ] || row_fail "exit $RHRC, want 1"
+  [ "$(tail -n 1 "$OUT/rh.fail.out")" = 'rehearse: FAIL step 6' ] || row_fail "last line is [$(tail -n 1 "$OUT/rh.fail.out" | cut200)], want 'rehearse: FAIL step 6'"
+  grep -q 'createSession answered HTTP' "$OUT/rh.fail.err" || row_fail "no reason: $(first_line "$OUT/rh.fail.err" | cut200)"
+  [ ! -e "$WORK/rh.work" ] || row_fail 'the work directory is still there after a failure'
+  [ -z "$(rh_leftover)" ] || row_fail "a server is left after a failure: $(rh_leftover)"
+  rh_no_secret "$OUT/rh.fail.out" "$OUT/rh.fail.err"
+  rm -f "$RHP/wrong-password"
+  row_end
+fi
+
+# refuses NAME FRAGMENT ARGS...: exit 2, FRAGMENT in the first stderr line, a fix
+# line, nothing on stdout, no work directory made.
+refuses() {
+  row_start "RH refuses: $1"
+  rn=$2
+  shift 2
+  rehearse "$OUT/rh.ref" --work "$WORK/rh.refwork" "$@"
+  [ "$RHRC" = 2 ] || row_fail "exit $RHRC, want 2: $(first_line "$OUT/rh.ref.err" | cut200)"
+  first_line "$OUT/rh.ref.err" | grep -F -q -- "rehearse: refused: $rn" || row_fail "first stderr line lacks [$rn]: $(first_line "$OUT/rh.ref.err" | cut200)"
+  sed -n 2p "$OUT/rh.ref.err" | grep -q '^rehearse: to fix: ' || row_fail 'no fix line'
+  [ ! -s "$OUT/rh.ref.out" ] || row_fail 'refused with output on stdout'
+  [ ! -e "$WORK/rh.refwork" ] || row_fail 'a refused run made the work directory'
+  row_end
+}
+new_tree
+RHC="$T"
+rc0=$(tree_digest "$RHC")
+refuses 'a copy under /opt/pds' '--copy /opt/pds/rehearsal-copy is /opt/pds or under it' --copy /opt/pds/rehearsal-copy --old "$RHP/stub-old" --new "$PDSD" $RHARGS
+ln -s "$RHC" "$RHP/copy-link"
+refuses 'a symlinked copy' "--copy $RHP/copy-link is a symbolic link" --copy "$RHP/copy-link" --old "$RHP/stub-old" --new "$PDSD" $RHARGS
+refuses 'a work directory under /opt/pds' '--work /opt/pds/rehearsal-work is /opt/pds or under it' --copy "$RHC" --old "$RHP/stub-old" --new "$PDSD" $RHARGS --work /opt/pds/rehearsal-work
+refuses 'a symlinked work directory' "--work $RHP/copy-link is a symbolic link" --copy "$RHC" --old "$RHP/stub-old" --new "$PDSD" $RHARGS --work "$RHP/copy-link"
+refuses 'a binary that is not executable' "--old $RHP/nowhere is not an executable file" --copy "$RHC" --old "$RHP/nowhere" --new "$PDSD" $RHARGS
+refuses '--old the same as --new' '--old and --new are the same binary' --copy "$RHC" --old "$PDSD" --new "$PDSD" $RHARGS
+refuses 'a -dirty --new' '--new is a dirty build' --copy "$RHC" --old "$RHP/stub-old" --new "$RHP/stub-dirty" $RHARGS
+refuses 'a port' '--port is not taken' --copy "$RHC" --old "$RHP/stub-old" --new "$PDSD" $RHARGS --port 8080
+ln -s "$PWFILE" "$RHP/pw-link"
+refuses 'a symlinked password file' "--password-file $RHP/pw-link is not a regular file" --copy "$RHC" --old "$RHP/stub-old" --new "$PDSD" --hostname "$HOST" --did "$DID" --handle "$HANDLE" --password-file "$RHP/pw-link"
+mkdir -p "$RHP/hold"
+ln -s "$RHP/hold" "$RHC/data/hold-link"
+refuses 'a symbolic link inside the copy' 'a symbolic link inside the copy (' --copy "$RHC" --old "$RHP/stub-old" --new "$PDSD" $RHARGS
+rm -f "$RHC/data/hold-link"
+row_start 'RH refusals wrote nothing into the copy; --help exits 0'
+[ "$(tree_digest "$RHC")" = "$rc0" ] || row_fail 'a refused run changed the copy'
+rehearse "$OUT/rh.help" --help
+[ "$RHRC" = 0 ] || row_fail "--help exit $RHRC"
+grep -q -- '--password-file' "$OUT/rh.help.out" || row_fail '--help prints no usage'
+row_end
+echo "the rehearsal script: $(($(date +%s) - RH_START)) s"
 section_end
 
 ELAPSED=$(($(date +%s) - START_TIME))
