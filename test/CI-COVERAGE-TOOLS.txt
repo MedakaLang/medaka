@@ -512,6 +512,12 @@ pds/backup                     takes one encrypted off-box backup: STOPS the pds
                                its shape, and the age/rclone dependencies it refuses without
                                are graded by pds/test/deploy_config_lint_test.mdk, which
                                reads the units and the script as text and never runs them.
+pds/tools/rehearse_upgrade     the owner's rehearsal of `pdsd upgrade-layout` over a COPY of a
+                               layout-1 directory (old binary, plan, upgrade, new binary, one
+                               write, restart, rollback drill). It starts servers and needs two
+                               pdsd binaries and an account password, so preflight must not run
+                               it bare; it is graded as a section of pds/test/upgrade_layout_e2e.sh,
+                               which runs it over a copy of pds/fixtures/layout1/.
 
 # ── sourced libraries (never executed; `sh <file>` is a no-op) ──
 test/lib_scratch               shell library, not a script: sourced by run_gates / build_oracles /
