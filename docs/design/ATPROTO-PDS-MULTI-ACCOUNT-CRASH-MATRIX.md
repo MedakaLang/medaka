@@ -1786,31 +1786,42 @@ From P5 to P9, through the built binary. The input was a fixture copy with one e
 shape. A hard link to a directory is not applicable (5 of 104 cases). "Start" is the base start
 after an exit 0.
 
+The table states the verb as the upgrade stands once its admission is the start's (one `<entry>`
+row stands for each entry named in its first column), and `pds/test/upgrade_layout_e2e.sh`
+asserts every row through the built binary: the exit code, the first stderr line, the tree
+byte-identical on a refusal, `--plan` refusing in the same words, and the next start listening
+after an exit 0. What the spike measured at its base is in the findings below (CC1 to CC9).
+
 | Entry | Shape | Exit | First stderr line | Tree | Start after exit 0 |
 |---|---|---|---|---|---|
-| `head`, `credential`, `sessions`, `preferences`, `blocks`, `blobs` | relative link inside `data/` | 0 | (none) | upgraded | panic (`credential`, `blobs`) or refusal (the rest), UG21 |
-| the same six | absolute link inside `data/` | 0 | (none) | upgraded | LISTENING; the account's entry is now a link to the top of `data/` |
-| `credential`, `sessions`, `preferences`, `blobs` | link out of `data/`, or dangling | 0 | (none) | upgraded | `[E-PANIC] …/credential is outside the granted authority` (`credential`, `blobs`), or a refusal |
-| `head`, `blocks` | link out, dangling, fifo (`blocks`), wrong kind | 1 | `the repository does not load under <did> and its signing key: …` | identical | — |
-| `head` | fifo | 124 (timeout 20 s) | (hang) | identical | — |
-| `credential`, `sessions`, `preferences`, `blobs` | fifo, wrong kind | 0 | (none) | upgraded | refusal naming the entry |
-| `secrets/key.hex` | any link that resolves | 1 | `upgrade-layout: secrets/key.hex is outside the granted authority ["secrets/key.hex"]` | **changed**: `secrets/accounts/` and `secrets/accounts/<did>/` created, then `rename` refused | the layout-1 binary still serves (P6 X3) |
-| `secrets/key.hex` | dangling link | 1 | `runtime error [E-PANIC]: secrets/key.hex is outside the granted authority` | identical | — |
-| `secrets/key.hex` | fifo at 0644 | 1 | `… signing key secrets/key.hex is mode 0644 …` | identical | — |
-| `secrets/key.hex` | fifo at 0600 | 124 | (hang) | identical | — |
-| `secrets/key.hex` | directory | 1 | `… unreadable signing key secrets/key.hex: Is a directory` | identical | — |
-| `data/head.tmp` | directory | 1 | `upgrade-layout: Is a directory` | **changed**: interrupted after the key and all six entries moved; the same failure on each re-run | refused by D-l until the directory is removed; then the re-run finishes and the start serves |
-| `data/head.tmp` | link (any), fifo, hard link | 0 | (none) | upgraded | LISTENING (the residue is unlinked) |
-| `data/accounts` | link out, dangling | 1 | `runtime error [E-PANIC]: data/accounts is outside the granted authority ["data/*"]` | identical | — |
-| `data/accounts` | link inside `data/` | 0 | (none) | upgraded | LISTENING; `accounts` is a link |
-| `data/accounts`, `secrets/accounts`, `secrets` | fifo, file | 1 | `unreadable data/accounts: Not a directory` / `Not a directory` | identical | — |
-| `secrets/accounts`, `secrets` | dangling | 1 | `runtime error [E-PANIC]: secrets/accounts/ is outside …` / `secrets is outside …` | identical | — |
-| `secrets/accounts`, `secrets`, `data` | link that resolves (P8 for `data`) | 0 | (none) | upgraded | LISTENING |
-| `secrets/password` | every shape | 1 | `secrets/password is still present beside the credential …` | identical | — |
-| `data/events/.last` | link out, dangling, fifo, directory | 1 | `eventlog: data/events/.last is listed but cannot be examined …` / `is not a regular file …` | identical | — |
-| `data/events` | link out of `data/` | 1 | `eventlog: data/events is listed but cannot be examined …; put the real file there …` (a directory is meant) | identical | the layout-1 binary panics on it too |
-| `data/accounts/.deleted` | an empty directory | 1 | `accounts/ and secrets/accounts/ already hold .deleted, not <did>: an earlier upgrade-layout run named another DID …` | identical | — |
+| `head`, `credential`, `sessions`, `preferences`, `blocks`, `blobs` | relative or absolute link inside `data/` | 1 | `upgrade-layout: data/<entry> is a symbolic link, and the upgrade moves the account's entries by rename …` | identical | — |
+| the same six | link out of `data/`, or dangling | 1 | `upgrade-layout: data/<entry> is listed but cannot be examined: data/<entry> is outside the granted authority ["data/*"]` | identical | — |
+| `head`, `credential`, `sessions`, `preferences` | fifo (`head` too: it no longer hangs) | 1 | `upgrade-layout: data/<entry> is not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it` | identical | — |
+| the same four | wrong kind (a directory) | 1 | `upgrade-layout: data/<entry> is a directory, and a regular file is read there; move it aside` | identical | — |
+| `blocks`, `blobs` | fifo, wrong kind | 1 | `upgrade-layout: data/<entry> is not a directory, and a directory is read there; move it aside` | identical | — |
 | any file entry | hard link | 0 | (none) | upgraded | LISTENING |
+| `secrets/key.hex` | any link that resolves | 1 | `upgrade-layout: the signing key cannot be read as the next start reads it: secrets/key.hex is a symbolic link: put the key file itself there …` | identical | the layout-1 binary still serves |
+| `secrets/key.hex` | dangling link | 1 | `… secrets/key.hex cannot be examined: secrets/key.hex is outside the granted authority …` | identical | — |
+| `secrets/key.hex` | fifo (0600 or 0644), directory | 1 | `… secrets/key.hex is not a regular file` | identical | — |
+| `secrets/key.hex` | mode 0644, absent | 1 | `… signing key secrets/key.hex is mode 0644 …` / `no signing key at secrets/key.hex …` | identical | — |
+| `secrets/key.hex` | hard link | 0 | (none) | upgraded | LISTENING |
+| `data/head.tmp`, `credential.tmp`, `preferences.tmp`, `sessions.tmp` | directory | 1 | `upgrade-layout: data/head.tmp is a directory where an interrupted replace leaves a staged file, and the upgrade removes that file: move the directory aside, then run again` | identical | — |
+| `data/head.tmp` | link (any), fifo, hard link, a torn file | 0 | (none) | upgraded | LISTENING (the residue is unlinked) |
+| `data/accounts` | link out, dangling | 1 | `upgrade-layout: data/accounts cannot be examined: data/accounts is outside the granted authority ["data/*"]` | identical | — |
+| `data/accounts` | link inside `data/` | 0 | (none) | upgraded | LISTENING; `accounts` is a link |
+| `data/accounts` | fifo, file | 1 | `upgrade-layout: data/accounts is not a directory` | identical | — |
+| `secrets/accounts` | link that resolves | 0 | (none) | upgraded | LISTENING |
+| `secrets/accounts` | dangling, fifo, file | 1 | `upgrade-layout: secrets/accounts/ cannot be examined: …` (`outside the granted authority`, `Not a directory`) | identical | — |
+| `secrets` | fifo, file | 1 | `upgrade-layout: secrets is not a directory` | identical | — |
+| `secrets` | dangling | 1 | `runtime error [E-PANIC]: secrets/token.hex is outside the granted authority ["secrets/token.hex"]` (the session-secret read, before the verb's own grading: CC6 left over) | identical | — |
+| `secrets`, `data` | link that resolves (P8 for `data`) | 0 | (none) | upgraded | LISTENING |
+| `data` | dangling | 1 | `upgrade-layout: data directory data/: data/ is outside the granted authority ["data/*"]` | identical | — |
+| `secrets/password`, `secrets/accounts/<did>/password` | every shape | 1 | `upgrade-layout: secrets/password is still present beside the credential …` / `secrets/accounts/<did>/password is present beside the credential, or cannot be examined …` | identical | — |
+| `data/events/.last` | link out, dangling, fifo, directory, garbage, absent | 1 | `upgrade-layout: eventlog: data/events/.last is listed but cannot be examined …` / `is not a regular file …` / `is a directory, and the last-entry pointer …` / `last-entry pointer is not a sequence number` / `the event log holds an entry numbered 1 or later that events/.last does not count …` | identical | — |
+| `data/events` | link out of `data/` | 1 | `upgrade-layout: eventlog: data/events is listed but cannot be examined …` | identical | the layout-1 binary panics on it too |
+| `data/events` | link inside `data/` | 0 | (none) | upgraded | LISTENING |
+| `data/accounts/.deleted` | an empty directory, a file | 1 | `upgrade-layout: data/accounts/.deleted holds tombstones, which only account delete on a layout-2 data directory writes …` | identical | — |
+| `secrets/accounts/.deleted` | a directory | 1 | `upgrade-layout: accounts/ and secrets/accounts/ already hold .deleted, not <did>: an earlier upgrade-layout run named another DID …` | identical | — |
 
 The changed-input re-runs (rule f) are below. Each interruption is the state left after step
 `Uk`: built by hand for U1, U3, U5 and U10 (each step is one `rename`), or by the binary's own
@@ -1818,12 +1829,17 @@ mid-run failure (X2, X3). Each was then changed and run again through the binary
 
 | Interrupted after | Changed | Re-run | Then |
 |---|---|---|---|
-| U1 | `secrets/key.hex` restored from the backup | exit 1, `KeyAtBothPaths`, identical | the layout-1 binary SERVES this state (P6 F1), taking writes at the top while a key copy sits under `secrets/accounts/`. §4's UP1 ("old binary refuses at the key") holds only until the key is restored. Converges: the re-run refuses until one copy is removed |
-| U3 | the key restored, then the layout-1 binary started | the layout-1 binary refuses at `head`, identical | the copy removed, the re-run finishes, the start serves |
-| U5 | `data/sessions` restored from the backup | exit 1, `DoubledEntries`, identical | — |
+| U1 | `secrets/key.hex` restored from the backup | exit 1, `KeyAtBothPaths`, identical | the layout-1 binary SERVES this state (P6 F1), taking writes at the top while a key copy sits under `secrets/accounts/`. §4's UP1 ("old binary refuses at the key") holds only until the key is restored. Converges: the re-run refuses until one copy is removed, then exits 0 and the start serves |
+| U3 | the key restored | exit 1, `KeyAtBothPaths`, identical | the layout-1 binary refuses at `head`, identical; the copy removed, the re-run finishes, the start serves |
+| U7 (`sessions` moved) | `data/sessions` restored from the backup | exit 1, `DoubledEntries`, identical | the copy removed, the re-run finishes, the start serves |
 | U10 | a different `--handle` | exit 0, 3 steps; `handle` is the new one | by design (§4 UP10; the MA2 review's F4) |
-| U9 (X2) | nothing, then `head.tmp` removed | the same failure, then exit 0 | the start serves |
-| U0 (X3) | the key link replaced by the file | exit 0 | the start serves |
+| X2: a directory at `data/head.tmp` | nothing: the run is refused first, before any move | exit 1, `data/head.tmp is a directory where an interrupted replace leaves a staged file`, identical | the directory removed, the re-run exits 0 and the start serves |
+| X3: the key a link | nothing: the run is refused first | exit 1, `secrets/key.hex is a symbolic link`, identical | the link replaced by the file, the re-run exits 0 and the start serves |
+| P7: `data/credential` a relative link | nothing: the run is refused first | exit 1, `data/credential is a symbolic link`, identical | the link replaced by the entry, the re-run exits 0 and the start serves |
+
+The rows are built by hand for U1, U3, U7 and U10 (each step is one `rename`); the three refused
+rows cost nothing to interrupt. In the spike's base, X2 and X3 were the interruptions themselves:
+X2 failed after every move, and X3 refused after two directories were created.
 
 **Findings.** Severity is on the `W-SEVERITY` scale.
 
