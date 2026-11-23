@@ -54,8 +54,33 @@ test "the same seed draws the same cases, a longer run extends a shorter one, an
     expectEqual 2000 (length fixedCases),
   ]
 
-test "the fixed seed holds every family of the generator, and no other" =
-  expectEqual (sort families) (sort (nub (map (c => c.family) fixedCases)))
+-- The families the fuzzer's contract names, which the generator may only add to.
+requiredFamilies : List String
+requiredFamilies = [
+  "truth",
+  "substr",
+  "arith",
+  "nan",
+  "agg",
+  "like",
+  "arity",
+  "comment",
+  "ws",
+  "hex",
+  "numtoken",
+  "limit",
+  "dupset",
+  "join-on",
+  "cmp",
+  "names",
+  "writes",
+]
+
+test "the fixed seed holds every family of the generator, and no other, and the generator holds every required family" = expectAll
+  [
+    expectEqual (sort families) (sort (nub (map (c => c.family) fixedCases))),
+    expectEqual [] (filter (f => not (elem f families)) requiredFamilies),
+  ]
 
 test "the fixed seed runs on every seed of the generator, and every case names a seed that exists" = expectAll
   [
