@@ -1,0 +1,247 @@
+{- | Composable decoders from JSON values to application types.
+
+   `field`, `index`, and `list` preserve the location of an error as typed
+   path segments. `optionalField` accepts an absent key; `nullable` accepts a
+   JSON null. Either still rejects a value of the wrong type. -}
+
+import json.{Json(..), get, stringify}
+import list.{reverse}
+import string.{join}
+
+-- Both constructors identify a successful path step, not a success or error.
+-- | A key or array index on the way from the root to a value.
+-- lint-disable-next-line rule-clone-type
+public export data PathSegment = Field String | Index Int deriving (Eq, Debug)
+
+-- | The reason a value could not be decoded.
+public export data DecodeProblem =
+  | Expected String String
+  | MissingField String
+  | MissingIndex Int
+  | CustomFailure String
+  | NoAlternatives
+  deriving (Eq, Debug)
+
+-- | A failed decode, with a root-to-leaf path and its reason.
+public export data DecodeError =
+  DecodeError (List PathSegment) DecodeProblem
+  deriving (Eq, Debug)
+
+-- | Renders the location and reason for a failed decode.
+export
+errorMessage : DecodeError -> String
+errorMessage (DecodeError path problem) =
+  let location = join "" (map renderSegment path)
+  "$\{location}: \{renderProblem problem}"
+
+renderSegment : PathSegment -> String
+renderSegment (Field name) = "[" ++ stringify (JString name) ++ "]"
+renderSegment (Index i) = "[" ++ intToString i ++ "]"
+
+renderProblem : DecodeProblem -> String
+renderProblem (Expected wanted found) = "expected \{wanted}, found \{found}"
+renderProblem (MissingField name) = "missing field " ++ stringify (JString name)
+renderProblem (MissingIndex i) =
+  "index " ++ intToString i ++ " is out of bounds"
+renderProblem (CustomFailure message) = message
+renderProblem NoAlternatives = "no alternatives"
+
+-- | A decoder indexed by the effects performed when it runs.
+public export data DecoderE (e : Effect) a =
+  DecoderE (Json -> <e> Result DecodeError a)
+
+-- | A decoder that performs no effects.
+export type Decoder a = DecoderE <> a
+
+-- | Runs a decoder on a JSON value.
+--
+-- > decode (deferMap (n => n + 1) (field "age" int)) (JObject [|("age", JInt 4)|])
+-- Ok 5
+export
+decode : DecoderE e a -> Json -> <e> Result DecodeError a
+decode (DecoderE f) value = f value
+
+export impl DeferredMappable DecoderE where
+  deferMap f decoder = DecoderE (j => map f (decode decoder j))
+
+export impl DeferredApplicative DecoderE where
+  deferPure a = DecoderE (_ => Ok a)
+  deferAp functions arguments = DecoderE (j => decodeAp functions arguments j)
+
+decodeAp : DecoderE e (a -> b) ->
+  DecoderE e a ->
+  Json ->
+  <e> Result DecodeError b
+decodeAp functions arguments j = do
+  f <- decode functions j
+  a <- decode arguments j
+  Ok (f a)
+
+export impl DeferredThenable DecoderE where
+  deferThen decoder f = DecoderE (j => decodeThen decoder f j)
+
+decodeThen : DecoderE e a ->
+  (a -> <e> DecoderE e b) ->
+  Json ->
+  <e> Result DecodeError b
+decodeThen decoder f j = do
+  a <- decode decoder j
+  decode (f a) j
+
+kind : Json -> String
+kind JNull = "null"
+kind (JBool _) = "boolean"
+kind (JInt _) = "integer"
+kind (JFloat _) = "float"
+kind (JString _) = "string"
+kind (JArray _) = "array"
+kind (JObject _) = "object"
+
+expected : String -> Json -> Result DecodeError a
+expected name value = Err (DecodeError [] (Expected name (kind value)))
+
+prependPath : PathSegment -> Result DecodeError a -> Result DecodeError a
+prependPath _ (Ok value) = Ok value
+prependPath segment (Err (DecodeError path problem)) =
+  Err (DecodeError (segment :: path) problem)
+
+-- | Decodes any JSON value unchanged.
+export
+value : DecoderE e Json
+value = DecoderE (j => Ok j)
+
+-- | Decodes a JSON string.
+export
+string : DecoderE e String
+string = DecoderE decodeString
+
+decodeString : Json -> Result DecodeError String
+decodeString (JString s) = Ok s
+decodeString j = expected "string" j
+
+-- | Decodes a JSON integer.
+export
+int : DecoderE e Int
+int = DecoderE decodeInt
+
+decodeInt : Json -> Result DecodeError Int
+decodeInt (JInt n) = Ok n
+decodeInt j = expected "integer" j
+
+-- | Decodes a JSON float, preserving the JSON integer/float distinction.
+export
+float : DecoderE e Float
+float = DecoderE decodeFloat
+
+decodeFloat : Json -> Result DecodeError Float
+decodeFloat (JFloat n) = Ok n
+decodeFloat j = expected "float" j
+
+-- | Decodes a JSON integer or float as a float.
+export
+number : DecoderE e Float
+number = DecoderE decodeNumber
+
+decodeNumber : Json -> Result DecodeError Float
+decodeNumber (JInt n) = Ok (intToFloat n)
+decodeNumber (JFloat n) = Ok n
+decodeNumber j = expected "number" j
+
+-- | Decodes a JSON boolean.
+export
+bool : DecoderE e Bool
+bool = DecoderE decodeBool
+
+decodeBool : Json -> Result DecodeError Bool
+decodeBool (JBool b) = Ok b
+decodeBool j = expected "boolean" j
+
+-- | Succeeds on null or decodes a non-null value.
+export
+nullable : DecoderE e a -> DecoderE e (Option a)
+nullable decoder = DecoderE (j => decodeNullable decoder j)
+
+decodeNullable : DecoderE e a -> Json -> <e> Result DecodeError (Option a)
+decodeNullable _ JNull = Ok None
+decodeNullable decoder j = map Some (decode decoder j)
+
+-- | Decodes a required field of an object.
+export
+field : String -> DecoderE e a -> DecoderE e a
+field key decoder = DecoderE (j => decodeField key decoder j)
+
+decodeField : String -> DecoderE e a -> Json -> <e> Result DecodeError a
+decodeField key decoder (j@(JObject _)) = match get key j
+  None => Err (DecodeError [Field key] (MissingField key))
+  Some item => prependPath (Field key) (decode decoder item)
+decodeField _ _ j = expected "object" j
+
+-- | Decodes an optional object field. A present null is decoded normally.
+export
+optionalField : String -> DecoderE e a -> DecoderE e (Option a)
+optionalField key decoder = DecoderE (j => decodeOptionalField key decoder j)
+
+decodeOptionalField : String ->
+  DecoderE e a ->
+  Json ->
+  <e> Result DecodeError (Option a)
+decodeOptionalField key decoder (j@(JObject _)) = match get key j
+  None => Ok None
+  Some item => map Some (prependPath (Field key) (decode decoder item))
+decodeOptionalField _ _ j = expected "object" j
+
+-- | Decodes an element at a zero-based array index.
+export
+index : Int -> DecoderE e a -> DecoderE e a
+index i decoder = DecoderE (j => decodeIndex i decoder j)
+
+decodeIndex : Int -> DecoderE e a -> Json -> <e> Result DecodeError a
+decodeIndex i decoder (JArray items) =
+  if i < 0 || i >= arrayLength items then
+    Err (DecodeError [Index i] (MissingIndex i))
+  else
+    prependPath (Index i) (decode decoder items[i])
+decodeIndex _ _ j = expected "array" j
+
+-- | Decodes each element of a JSON array, in order.
+export
+list : DecoderE e a -> DecoderE e (List a)
+list decoder = DecoderE (j => decodeList decoder j)
+
+decodeList : DecoderE e a -> Json -> <e> Result DecodeError (List a)
+decodeList decoder (JArray items) = go 0 []
+  where
+    go i acc =
+      if i >= arrayLength items then
+        Ok (reverse acc)
+      else match prependPath (Index i) (decode decoder items[i])
+        Err e => Err e
+        Ok item => go (i + 1) (item :: acc)
+decodeList _ j = expected "array" j
+
+-- | Tries each decoder until one succeeds. If all fail, returns the first error.
+export
+oneOf : List (DecoderE e a) -> DecoderE e a
+oneOf choices = DecoderE (j => decodeChoices choices j)
+
+decodeChoices : List (DecoderE e a) -> Json -> <e> Result DecodeError a
+decodeChoices [] _ = Err (DecodeError [] NoAlternatives)
+decodeChoices (first :: rest) j = match decode first j
+  Ok a => Ok a
+  Err firstError => tryChoices rest firstError j
+
+tryChoices : List (DecoderE e a) ->
+  DecodeError ->
+  Json ->
+  <e> Result DecodeError a
+tryChoices choices firstError j = go choices
+  where
+    go [] = Err firstError
+    go (next :: rest) = match decode next j
+      Ok a => Ok a
+      Err _ => go rest
+
+-- | Returns a decoder that fails with a custom message at the current path.
+export
+failWith : String -> DecoderE e a
+failWith message = DecoderE (_ => Err (DecodeError [] (CustomFailure message)))

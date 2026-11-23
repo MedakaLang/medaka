@@ -394,6 +394,23 @@ Filesystem helpers built on the host file primitives.
 - [`fixtureDirs`](fs.md#fixturedirs)
 - [`expectUnitCount`](fs.md#expectunitcount)
 
+## [`grapheme`](grapheme.md)
+
+Unicode extended grapheme clusters.
+
+- [`count`](grapheme.md#count)
+- [`boundaries`](grapheme.md#boundaries)
+- [`fold`](grapheme.md#fold)
+- [`split`](grapheme.md#split)
+
+## [`grapheme_data`](grapheme_data.md)
+
+Unicode 17.0.0 grapheme break property tables.
+
+- [`graphemeProperty`](grapheme_data.md#graphemeproperty)
+- [`extendedPictographic`](grapheme_data.md#extendedpictographic)
+- [`conjunctProperty`](grapheme_data.md#conjunctproperty)
+
 ## [`hash_map`](hash_map.md)
 
 A mutable hash table from keys to values.
@@ -596,6 +613,31 @@ A JSON value type with a parser and a serializer.
 - [`pretty`](json.md#pretty)
 - [`parseLines`](json.md#parselines)
 - [`stringifyLines`](json.md#stringifylines)
+
+## [`json_decode`](json_decode.md)
+
+Composable decoders from JSON values to application types.
+
+- [`PathSegment`](json_decode.md#pathsegment)
+- [`DecodeProblem`](json_decode.md#decodeproblem)
+- [`DecodeError`](json_decode.md#decodeerror)
+- [`errorMessage`](json_decode.md#errormessage)
+- [`DecoderE`](json_decode.md#decodere)
+- [`Decoder`](json_decode.md#decoder)
+- [`decode`](json_decode.md#decode)
+- [`value`](json_decode.md#value)
+- [`string`](json_decode.md#string)
+- [`int`](json_decode.md#int)
+- [`float`](json_decode.md#float)
+- [`number`](json_decode.md#number)
+- [`bool`](json_decode.md#bool)
+- [`nullable`](json_decode.md#nullable)
+- [`field`](json_decode.md#field)
+- [`optionalField`](json_decode.md#optionalfield)
+- [`index`](json_decode.md#index)
+- [`list`](json_decode.md#list)
+- [`oneOf`](json_decode.md#oneof)
+- [`failWith`](json_decode.md#failwith)
 
 ## [`list`](list.md)
 

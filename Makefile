@@ -647,6 +647,9 @@ inlang-tools-prop-runner-test:
 inlang-regex-conformance-test:
 	./medaka test test/regex_conformance_test.mdk
 
+inlang-grapheme-conformance-test:
+	./medaka test --native test/grapheme_conformance_test.mdk
+
 ## Guard exhaustiveness over test/exhaust_fixtures, called in-process
 ## (replaces the exhaust_main probe row). A `*_test.mdk` sibling is outside
 ## every entry's import closure ([W-MODULE-BLIND]); `--native` for `readFile`.

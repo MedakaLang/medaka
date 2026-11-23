@@ -1,0 +1,24 @@
+import grapheme as G
+import test.{expectEach, expectEqual}
+
+test "empty text has one endpoint and no clusters" = expectEach [
+  ("count", expectEqual 0 (G.count "")),
+  ("boundaries", expectEqual [0] (G.boundaries "")),
+  ("split", expectEqual [] (G.split "")),
+]
+
+test "combining marks, emoji ZWJ, flags and CRLF stay together" =
+  let text = "á👩‍👩‍👧‍👦🇺🇸\r\nx"
+  expectEach [
+    ("count", expectEqual 5 (G.count text)),
+    (
+      "clusters",
+      expectEqual ["á", "👩‍👩‍👧‍👦", "🇺🇸", "\r\n", "x"] (G.split text),
+    ),
+  ]
+
+test "regional indicators pair from the start of each run" =
+  expectEqual ["🇦🇧", "🇨🇩", "🇪"] (G.split "🇦🇧🇨🇩🇪")
+
+test "Indic consonants linked by a virama form one cluster" =
+  expectEqual ["क्ष", "x"] (G.split "क्षx")

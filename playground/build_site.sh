@@ -45,7 +45,7 @@ SITE="$SCRIPT_DIR/site"
 DIST="$SCRIPT_DIR/dist"
 
 # ── Build dist artifacts if missing ─────────────────────────────────────────
-if [ ! -f "$DIST/playground.wasm" ] || [ ! -f "$DIST/stdlib_modules.json" ] || [ ! -f "$DIST/playground_modules.json" ]; then
+if [ ! -f "$DIST/playground.wasm" ] || [ ! -f "$DIST/stdlib_modules.json" ] || [ ! -f "$DIST/playground_modules.json" ] || [ ! -f "$DIST/UNICODE-LICENSE.txt" ]; then
   echo "[build_site] browser assets or module manifests not found — running build_playground_wasm.sh ..."
   bash "$SCRIPT_DIR/build_playground_wasm.sh"
 fi
@@ -105,6 +105,7 @@ cp "$DIST/playground.wasm"     "$SITE/dist/"
 cp "$DIST/stdlib_modules.json" "$SITE/dist/"
 cp "$DIST/playground_modules.json" "$SITE/dist/"
 cp "$DIST"/*.mdk               "$SITE/dist/"
+cp "$DIST/UNICODE-LICENSE.txt" "$SITE/dist/"
 cp "$DIST/core.mdki"           "$SITE/dist/"
 cp "$DIST/compiler_fingerprint.txt" "$SITE/dist/"
 
