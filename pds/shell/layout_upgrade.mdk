@@ -7,7 +7,9 @@
    which steps a directory still needs, from what `observeLayoutUpgrade` read,
    and `applyLayoutUpgrade` performs them. `runLayoutUpgrade` is the verb:
    observe and refuse with nothing written, take the data lock, observe and
-   plan again, apply.
+   plan again, apply. `planLayoutUpgradeText` is the same first plan, printed
+   and not applied (`upgrade-layout --plan`): it takes no lock and writes
+   nothing, so it is what an operator runs to rehearse.
 
    The order of the steps is the crash story, and it is fixed:
 
@@ -50,12 +52,14 @@
    can run the whole upgrade over a scratch directory; the server passes the
    literals, and the rows of its verb name exactly those. -}
 
+import list.{sort, zipWith}
 import lib.genesis_progress.{
   GenesisProgress,
+  genesisEncode,
   genesisFromLegacyLog,
   progressRefusalMessage,
 }
-import lib.hosting.{Account, accountDid}
+import lib.hosting.{Account, accountDid, accountHandle}
 import lib.sign.{SecretKey}
 import lib.store.{storeFromRepo}
 import shell.account_load.{
@@ -75,11 +79,13 @@ import shell.datadir.{
   requireRegularIn,
 }
 import shell.dirlock.{
+  LockFault,
   LockOutcome,
   RefusedAt(..),
-  acquireDataLock,
+  acquireBeating,
   applyBeating,
-  lockFaultDetail,
+  lockFaultMessage,
+  requireSamePlan,
   writtenAfter,
 }
 import shell.eventlog.{
@@ -107,7 +113,7 @@ import shell.layout.{
   writeLayout,
 }
 import shell.persist.{persistLoadPreferences}
-import string.{join}
+import string.{join, padLeft, trim}
 
 -- | One thing the upgrade does, in the order it does them.
 public export data UpgradeStep =
@@ -135,7 +141,9 @@ public export data UpgradePlan =
    admission (`UpgradeHostnameInvalid`, `UpgradeDidHostnameCase`,
    `UpgradeSessionSecret`) is made before the plan; the rest wrap the error of
    the step that failed around them (an argument, a read, the lock, a write),
-   the way `shell.account_add`'s `AccountAddRefusal` does, and
+   the way `shell.account_add`'s `AccountAddRefusal` does: `UpgradeLock` is
+   `AddLock`'s counterpart, a refusal of the lock, a plan that changed under
+   it, a lock lost before a step, or a step that failed. And
    `UpgradeRefusedUnderLock` is a plan refusal made under the lock.
    `layoutRefusalMessage` renders one. -}
 public export data LayoutRefusal =
@@ -168,8 +176,7 @@ public export data LayoutRefusal =
   | UpgradeSessionSecret String
   | UpgradeUnreadable String
   | UpgradeRefusedUnderLock LayoutRefusal
-  | UpgradeLockRefused String
-  | UpgradeWriteFailed String
+  | UpgradeLock (LockFault UpgradeStep)
   deriving (Eq, Debug)
 
 {- | What the data directory and `secrets/` hold, as far as the plan reads
@@ -378,8 +385,8 @@ layoutRefusalMessage (UpgradeSessionSecret message) =
 layoutRefusalMessage (UpgradeUnreadable message) = message
 layoutRefusalMessage (UpgradeRefusedUnderLock refusal) =
   writtenAfter UnderLock (layoutRefusalMessage refusal)
-layoutRefusalMessage (UpgradeLockRefused message) = message
-layoutRefusalMessage (UpgradeWriteFailed message) = message
+layoutRefusalMessage (UpgradeLock fault) =
+  lockFaultMessage upgradeStepName fault
 
 -- # Observing
 
@@ -689,8 +696,9 @@ public export data UpgradeResult =
 {- | Upgrade `dir`, the operator's way: refuse before taking the lock if the
    directory cannot be upgraded (so a refused run leaves it byte-identical),
    take the data lock, plan again under it (a refusal there has written the
-   lock and nothing else), and apply, with a beat in front of every step so a
-   lock lost to another process stops the run.
+   lock and nothing else, and so has a plan that differs from the first), and
+   apply, with a beat in front of every step so a lock lost to another process
+   stops the run.
 
    `force` is `--force-lock`. A directory already at layout 2 is answered
    before the lock, since there is nothing to protect. -}
@@ -706,21 +714,16 @@ runLayoutUpgrade force dir secrets oldKey keys account = do
   before <- planNow dir secrets oldKey keys account
   match before
     UpgradeDone => Ok AlreadyUpgraded
-    UpgradeSteps _ => do
-      (lock, outcome) <- mapErr UpgradeLockRefused (acquireDataLock force dir)
+    UpgradeSteps steps => do
+      (lock, outcome) <- mapErr UpgradeLock (acquireBeating force dir)
       under <- mapErr
         UpgradeRefusedUnderLock
         (planNow dir secrets oldKey keys account)
-      match under
-        UpgradeDone => Ok AlreadyUpgraded
-        UpgradeSteps steps => do
-          _ <- mapErr
-            (fault => UpgradeWriteFailed (lockFaultDetail fault))
-            (applyBeating
-              lock
-              (applyStep dir secrets oldKey keys account)
-              steps)
-          Ok (Upgraded (length steps) outcome)
+      () <- mapErr UpgradeLock (requireSamePlan before under)
+      _ <- mapErr
+        UpgradeLock
+        (applyBeating lock (applyStep dir secrets oldKey keys account) steps)
+      Ok (Upgraded (length steps) outcome)
 
 planNow : DataDir d ->
   (secrets : String) ->
@@ -728,8 +731,126 @@ planNow : DataDir d ->
   DataDir a ->
   Account ->
   <FileRead d, FileRead secrets, FileRead oldKey, FileRead a> Result LayoutRefusal UpgradePlan
-planNow dir secrets oldKey keys account = do
+planNow dir secrets oldKey keys account =
+  map snd (observeAndPlan dir secrets oldKey keys account)
+
+-- What `planNow` plans from, with it: `--plan` also reports the entries the
+-- observation says the upgrade leaves in place.
+observeAndPlan : DataDir d ->
+  (secrets : String) ->
+  (oldKey : String) ->
+  DataDir a ->
+  Account ->
+  <FileRead d, FileRead secrets, FileRead oldKey, FileRead a> Result LayoutRefusal (Observation, UpgradePlan)
+observeAndPlan dir secrets oldKey keys account = do
   observed <- mapErr
     UpgradeUnreadable
     (observeLayoutUpgrade dir secrets oldKey keys account)
-  planLayoutUpgrade account observed
+  plan <- planLayoutUpgrade account observed
+  Ok (observed, plan)
+
+-- # The plan, as the operator reads it
+
+-- The step as the plan lists it, for the account hosted as `did` with
+-- `handle`. A step that failed is named with the placeholders, since a
+-- refusal is worded without the account.
+stepText : String -> String -> UpgradeStep -> String
+stepText did _ MoveKey =
+  "move secrets/key.hex to secrets/accounts/\{did}/key.hex"
+stepText did _ MakeDirs = "create data/accounts/\{did}/"
+stepText did _ (MoveEntry name) = "move data/\{name} into data/accounts/\{did}/"
+stepText _ _ (RemoveResidue name) = "remove data/\{name}"
+stepText did handle WriteHandle = "write data/accounts/\{did}/handle: \{handle}"
+stepText did _ (WriteGenesis progress) =
+  "write data/accounts/\{did}/genesis: \{trim (genesisEncode progress)}"
+stepText _ _ WriteLayout = "write data/layout: 2"
+
+-- The step as a refusal names it.
+upgradeStepName : UpgradeStep -> String
+upgradeStepName step = "step `\{stepText "<did>" "<handle>" step}`"
+
+-- The words in front of every line `--plan` prints.
+planPrefix : String
+planPrefix = "upgrade-layout --plan: "
+
+{- | A refusal as `--plan` prints it: the run's own text, after `--plan`'s
+   name. -}
+export
+planRefusalText : LayoutRefusal -> String
+planRefusalText refusal = "\{planPrefix}\{layoutRefusalMessage refusal}"
+
+-- The names of `data/` and `secrets/` that the upgrade neither moves nor
+-- writes, and so leaves where they are: the entries the start ignores
+-- (`events`, `token.hex`, a mount's `lost+found`). The lock and the names the
+-- upgrade itself makes or moves are not among them.
+leftInPlace : Observation -> List String
+leftInPlace o =
+  map (name => "data/\{name}") (filter keptInData o.topNames)
+    ++ map
+      (name => "secrets/\{name}")
+      (sort (filter keptInSecrets o.secretsNames))
+
+keptInData : String -> Bool
+keptInData name =
+  not
+    (elem
+      name
+      (entryNames
+        ++ residueNames
+        ++ [".lock", "accounts", "layout", "layout.tmp"]))
+
+keptInSecrets : String -> Bool
+keptInSecrets name = not (elem name [keyFileName, "accounts"])
+
+{- | What `--plan` prints for `plan`, which was made over `o` for `account`:
+   the steps still to do, numbered from 1, the entries left in place, and what
+   the next start hosts; or that there is nothing to do. Pure: it is the plan
+   the run makes, and nothing about the directory beyond `o`. -}
+export
+planLines : Account -> Observation -> UpgradePlan -> List String
+planLines _ _ UpgradeDone =
+  ["\{planPrefix}data/ is already layout 2; nothing to do"]
+planLines account o (UpgradeSteps steps) =
+  let did = accountDid account
+  let handle = accountHandle account
+  let count = length steps
+  let width = stringLength (intToString count)
+  let numbered =
+    zipWith
+      (n step =>
+        "\{planPrefix}\{padLeft width ' ' (intToString n)}. \{stepText did handle step}")
+      [1..=count]
+      steps
+  let kept = match leftInPlace o
+    [] => "nothing"
+    names => join ", " names
+  [planHeader steps count]
+    ++ numbered
+    ++ [
+      "\{planPrefix}left in place: \{kept}",
+      "\{planPrefix}the next start hosts \{did} as \{handle}; nothing was written",
+    ]
+
+-- The first line: an upgrade that has moved nothing, or one an interruption
+-- left part-way, which is the one whose key is no longer to be moved.
+planHeader : List UpgradeStep -> Int -> String
+planHeader steps count =
+  let amount = "\{intToString count} \{if count == 1 then "step" else "steps"}"
+  if elem MoveKey steps then
+    "\{planPrefix}data/ is layout 1; upgrading it takes \{amount}:"
+  else
+    "\{planPrefix}data/ is layout 1 and an upgrade of it did not finish; finishing it takes \{amount}:"
+
+{- | The lines `upgrade-layout --plan` prints for `dir`: the plan the run
+   makes before its lock, so with the same refusals. It takes no lock and
+   writes nothing. -}
+export
+planLayoutUpgradeText : DataDir d ->
+  (secrets : String) ->
+  (oldKey : String) ->
+  DataDir a ->
+  Account ->
+  <FileRead d, FileRead secrets, FileRead oldKey, FileRead a> Result LayoutRefusal (List String)
+planLayoutUpgradeText dir secrets oldKey keys account = do
+  (observed, plan) <- observeAndPlan dir secrets oldKey keys account
+  Ok (planLines account observed plan)

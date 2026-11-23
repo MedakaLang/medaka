@@ -278,6 +278,8 @@ import shell.layout_upgrade.{
   LayoutRefusal(..),
   UpgradeResult(..),
   layoutRefusalMessage,
+  planLayoutUpgradeText,
+  planRefusalText,
   runLayoutUpgrade,
 }
 import shell.rows.{Serve, Wire}
@@ -399,7 +401,8 @@ keygenSpec = spec "keygen" [
 {- | `pds upgrade-layout`'s roster: the DID and handle that name the one
    account a layout-1 data directory becomes, the hostname the server is
    started with, which the DID is checked against the way a start checks it,
-   and whether to take the lock without waiting. -}
+   whether to print the plan and stop, and whether to take the lock without
+   waiting. -}
 upgradeLayoutSpec : ArgSpec
 upgradeLayoutSpec = spec "upgrade-layout" [
   value
@@ -414,6 +417,9 @@ upgradeLayoutSpec = spec "upgrade-layout" [
     ["--hostname"]
     "HOST"
     "the --hostname the server is started with after the upgrade, exactly as its unit gives it",
+  switch
+    ["--plan"]
+    "print the steps the upgrade would take, or the refusal it would make, and stop: it takes no lock, writes nothing and prints no secret; takes the flags the upgrade takes except --force-lock",
   forceLockSwitch,
 ]
 
@@ -1673,30 +1679,39 @@ start (Ok (server, store, dir, port, serving, relay, statsInterval, lock, report
    the data lock, so a running server refuses it, and it is safe to run again
    after any interruption: it finishes what is left, and a finished directory
    is reported as such. Until it finishes, `serve` refuses the directory. It
-   prints how it took the lock and the number of steps, and no secret. -}
+   prints how it took the lock and the number of steps, and no secret.
+
+   With `--plan` it prints the steps it would take, or the refusal it would
+   make, and stops: it takes no lock, reads none and writes nothing, so the
+   tree is byte-identical afterwards, and the plan is the one the run makes
+   before its lock. -}
 upgradeLayout : List String ->
   <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex", Stderr, Stdout> Unit
 upgradeLayout rest = match parseArgs upgradeLayoutSpec rest
   Err message => abort message
-  Ok parsed => match runUpgradeLayout parsed
-    Err refusal => abort "upgrade-layout: \{layoutRefusalMessage refusal}"
-    Ok AlreadyUpgraded =>
-      putStrLn "upgrade-layout: data/ is already layout 2; nothing to do"
-    Ok (Upgraded steps outcome) => do
-      let () =
+  Ok parsed =>
+    if flag "--plan" parsed then match planUpgradeLayout parsed
+      Err refusal => abort (planRefusalText refusal)
+      Ok lines => each putStrLn lines
+    else match runUpgradeLayout parsed
+      Err refusal => abort "upgrade-layout: \{layoutRefusalMessage refusal}"
+      Ok AlreadyUpgraded =>
+        putStrLn "upgrade-layout: data/ is already layout 2; nothing to do"
+      Ok (Upgraded steps outcome) => do
+        let () =
+          putStrLn
+            "upgrade-layout: data directory lock: \{lockOutcomeText outcome}"
         putStrLn
-          "upgrade-layout: data directory lock: \{lockOutcomeText outcome}"
-      putStrLn
-        "upgrade-layout: upgraded data/ to layout 2 in \{intToString steps} steps; start the server without --did and --handle"
+          "upgrade-layout: upgraded data/ to layout 2 in \{intToString steps} steps; start the server without --did and --handle"
 
--- The server's half of the verb's admission is made here, before the plan,
--- because `pds/shell` cannot reach the start's own readers: `--hostname` by
--- `requireDidHostnameCase`, and the session-token secret by
--- `suppliedTokenSecret` and `suppliedSessionSecret`, which read without
--- writing.
-runUpgradeLayout : Args ->
-  <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex"> Result LayoutRefusal UpgradeResult
-runUpgradeLayout parsed = match parsed.positionals
+-- The server's half of the verb's admission, made before the plan by the run
+-- and by `--plan` alike, because `pds/shell` cannot reach the start's own
+-- readers: `--hostname` by `requireDidHostnameCase`, and the session-token
+-- secret by `suppliedTokenSecret` and `suppliedSessionSecret`, which read
+-- without writing. What it admits is the account the flags name.
+admittedUpgradeAccount : Args ->
+  <FileRead "data/*", FileRead "secrets/token.hex"> Result LayoutRefusal Account
+admittedUpgradeAccount parsed = match parsed.positionals
   stray :: _ => Err (UpgradeUsage "unexpected argument \{stray}")
   [] => do
     did <- mapErr UpgradeUsage (required "--did" parsed)
@@ -1710,8 +1725,33 @@ runUpgradeLayout parsed = match parsed.positionals
     () <- mapErr UpgradeDataDir (requireDir dataDir)
     token <- mapErr UpgradeSessionSecret (suppliedTokenSecret ())
     _ <- mapErr UpgradeSessionSecret (suppliedSessionSecret dataDir token)
-    runLayoutUpgrade
-      (flag "--force-lock" parsed)
+    Ok account
+
+runUpgradeLayout : Args ->
+  <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex"> Result LayoutRefusal UpgradeResult
+runUpgradeLayout parsed = do
+  account <- admittedUpgradeAccount parsed
+  runLayoutUpgrade
+    (flag "--force-lock" parsed)
+    dataDir
+    "secrets"
+    "secrets/key.hex"
+    secretsAccountsDir
+    account
+
+-- `--plan`: the same admission and the same plan as the run makes before its
+-- lock, printed and not applied. `--force-lock` is a lock taken, which this
+-- never does, so giving both is a usage error.
+planUpgradeLayout : Args ->
+  <FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex"> Result LayoutRefusal (List String)
+planUpgradeLayout parsed =
+  if flag "--force-lock" parsed then
+    Err
+      (UpgradeUsage
+        "--force-lock takes the data directory's lock, which --plan neither takes nor reads: give one or the other")
+  else do
+    account <- admittedUpgradeAccount parsed
+    planLayoutUpgradeText
       dataDir
       "secrets"
       "secrets/key.hex"
