@@ -47,8 +47,8 @@ import io.{runVerb}
 import lib.sqlite.{dbBytes, emptyDb}
 import list.{replicate, indexed, lookup, last, sort, nub, zip, drop, take, get}
 import string.{
-  contains, join, replaceAll, split, splitAt, startsWith, toLower, toUpper,
-  trim, words
+  contains, join, replaceAll, split, splitAt, startsWith, stripPrefix, toLower,
+  toUpper, trim, words
 }
 import test.{
   Expectation(..),
@@ -104,6 +104,31 @@ import test.sql_corpus.{
   starGroupByStatement,
   unopenableSeeds,
   writeBlockedSeeds,
+}
+import test.sql_fuzz.{
+  Compared(..),
+  Facts(..),
+  Graded(..),
+  Pin(..),
+  Verdict(..),
+  agrees,
+  expectPins,
+  familyTable,
+  gradedLine,
+  runCases,
+  verdictFor,
+  verdictName,
+}
+import test.sql_gen.{
+  GenCase,
+  Repro(..),
+  anyOrder,
+  genSeeds,
+  inOrder,
+  pinnedCases,
+  pinnedRepros,
+  valueLiterals,
+  writeCase,
 }
 import set.{fromList, has}
 import test_process.{underRoot}
@@ -166,6 +191,7 @@ sharedDemos = [
   ("sqlite/update_expr_demo.mdk", ["--allow-internal"]),
   ("sqlite/dml_probe.mdk", []),
   ("sqlite/sqlparse_probe.mdk", []),
+  ("sqlite/fuzz_probe.mdk", []),
 ]
 
 sharedBuildsCell : Ref (Option (List (String, Result String String)))
@@ -1938,7 +1964,7 @@ corpusClassRow (label, c) =
 kwCoverageRow : Expectation
 kwCoverageRow =
   let kw = corpus Kw
-  let statements = fromList (map (k => k.statement) kw)
+  let statements = fromList (map ((k : Case) => k.statement) kw)
   let missing =
     flatMap
       (p =>
@@ -2931,7 +2957,7 @@ keptRefusals =
       "SELECT id, name FROM t GROUP BY 2 ORDER BY 1",
     ]
     ++ clockTermStatements
-    ++ map (k => k.statement) compoundInRefusals
+    ++ map ((k : Case) => k.statement) compoundInRefusals
 
 -- A bare `CURRENT_DATE`, `CURRENT_TIME` or `CURRENT_TIMESTAMP` in any term
 -- position is the clock to `sqlite3` and a refusal here, whether or not the table
@@ -3246,6 +3272,462 @@ test "kept divergences: every entry names a label with a reason and a status pai
         (sort (map (k => "\{k.keptSeed}\t\{k.keptStatement}") keptDivergences))),
   ]
 
+-- # The differential fuzzer
+--
+-- `test.sql_fuzz` runs each case through `sqlite/fuzz_probe.mdk` and through
+-- `sqlite3`, one process each on fresh copies of the case's seed, and grades the
+-- pair; `test.sql_gen` holds the cases.  The pin table says, per family, how
+-- many cases draw each verdict that is not agreement: the run passes only when
+-- its family table is the pins exactly, so a new divergence fails the row, and
+-- so does a fix until its pins are deleted.
+
+fuzzProbeBin : Unit -> <Exec, IO> Result String String
+fuzzProbeBin () = sharedBin () "sqlite/fuzz_probe.mdk"
+
+pin : String -> Verdict -> Int -> String -> Pin
+pin fam v n label =
+  Pin { pinFamily = fam, pinVerdict = v, pinCount = n, pinLabel = label }
+
+-- The non-agreeing verdicts of `pinnedRepros`, by family.
+fuzzPins : List Pin
+fuzzPins = [
+  pin "truth" SilentWrite 2 "OPEN-S-coerce",
+  pin "truth" Silent 9 "OPEN-S-coerce",
+  pin "substr" Silent 3 "OPEN-S-coerce",
+  pin "arith" Silent 5 "OPEN-S-coerce",
+  pin "nan" SilentWrite 2 "OPEN-S-coerce",
+  pin "nan" Silent 2 "OPEN-S-coerce",
+  pin "agg" Silent 4 "OPEN-S-coerce",
+  pin "agg" Crash 2 "OPEN-S-coerce",
+  pin "like" Silent 2 "OPEN-S-coerce",
+  pin "arity" CliAccepts 1 "OPEN-S-coerce",
+  pin "comment" SilentWrite 2 "OPEN-S-tokens",
+  pin "comment" Silent 1 "OPEN-S-tokens",
+  pin "comment" Loud 4 "OPEN-S-tokens",
+  pin "comment" CliAccepts 1 "OPEN-S-tokens",
+  pin "ws" CliAccepts 1 "OPEN-S-tokens",
+  pin "hex" Silent 5 "OPEN-S-tokens",
+  pin "hex" CliAccepts 1 "OPEN-S-tokens",
+  pin "hex" Loud 9 "OPEN-S-tokens",
+  pin "numtoken" CliAccepts 5 "OPEN-S-tokens",
+  pin "limit" CliAccepts 2 "OPEN-S-tokens",
+  pin "dupset" SilentWrite 4 "OPEN-S-tokens",
+  pin "join-on" Silent 4 "OPEN-S-on-scope",
+  pin "join-on" CliAccepts 4 "OPEN-S-on-scope",
+  pin
+    "group"
+    LoudUnsupported
+    2
+    "OPEN-deferred: S-group-slot, cut from this sprint",
+  pin "group" CliAccepts 1 "OPEN-deferred: S-group-slot, cut from this sprint",
+]
+
+-- A label names its owner: a K-label of `keptReasons`, the slice that fixes it,
+-- or, after the colon, what it waits for or the issue draft that records it.
+validPinLabel : String -> Bool
+validPinLabel label =
+  isSome (lookup label keptReasons)
+    || startsWith "OPEN-S-" label
+    || hasReason "OPEN-deferred: " label
+    || hasReason "OPEN-unowned: " label
+
+hasReason : String -> String -> Bool
+hasReason prefix label = match stripPrefix prefix label
+  Some reason => trim reason /= ""
+  None => False
+
+pinCell : Pin -> String
+pinCell p = "\{p.pinFamily}\t\{verdictName p.pinVerdict}"
+
+test "fuzz pins: each pins a verdict that is not agreement, under a label with an owner, once per family and verdict" = expectAll
+  [
+    expectEqual [] (map pinCell (filter (p => agrees p.pinVerdict) fuzzPins)),
+    expectEqual
+      []
+      (map pinCell (filter (p => not (validPinLabel p.pinLabel)) fuzzPins)),
+    expectEqual [] (map pinCell (filter (p => p.pinCount < 1) fuzzPins)),
+    expectEqual 0 (adjacentEqual (sort (map pinCell fuzzPins))),
+  ]
+
+pinnedRunCell : Ref (Option (Result String (List Graded)))
+pinnedRunCell = Ref None
+
+-- The repros graded once per process, for the rows below.
+pinnedRun : Unit -> <Exec, IO> Result String (List Graded)
+pinnedRun () = match !pinnedRunCell
+  Some v => v
+  None =>
+    let v = gradePinned ()
+    pinnedRunCell := Some v
+    v
+
+gradePinned : Unit -> <Exec, IO> Result String (List Graded)
+gradePinned () = do
+  probe <- fuzzProbeBin ()
+  runCases probe pinnedCases
+
+whenGraded : Result String a -> (a -> Expectation) -> Expectation
+whenGraded (Err e) _ =
+  Fail e "the cases were graded" "the run could not be graded"
+whenGraded (Ok v) k = k v
+
+test "fuzz: the repros' family table is the pin table" =
+  whenGraded (pinnedRun ()) (graded => expectPins fuzzPins (familyTable graded))
+
+-- A repro as the line its verdict is compared on: the verdict, then the case.
+reproLine : String -> Graded -> String
+reproLine verdict g = match split "\t" (gradedLine g)
+  _ :: rest => join "\t" (verdict :: take 3 rest)
+  [] => verdict
+
+test "fuzz: every repro draws the verdict recorded for it" = whenGraded
+  (pinnedRun ())
+  (graded =>
+    expectEqualLines
+      (join
+        "\n"
+        (map ((r, g) => reproLine r.reproVerdict g) (zip pinnedRepros graded)))
+      (join "\n" (map (g => reproLine (verdictName g.gradedVerdict) g) graded)))
+
+-- # The literal of every storage class
+--
+-- For each value of `valueLiterals`, stored by `sqlite3` in the `values` seed:
+-- the literal `fuzz_probe` prints for it, and the line `sqlite3` prints for it in
+-- insert mode, both captured from `sqlite3` 3.46.1 and written here.  `sqlite3`'s
+-- line passes through `cat -v` here, so a byte that is not UTF-8 shows as `M-`
+-- notation: the comparison the grader makes is byte for byte, in the shell.
+valueTable : List (String, String, String)
+valueTable = [
+  ("NULL", "NULL", "INSERT INTO \"table\" VALUES(NULL);"),
+  ("0", "0", "INSERT INTO \"table\" VALUES(0);"),
+  ("1", "1", "INSERT INTO \"table\" VALUES(1);"),
+  ("-1", "-1", "INSERT INTO \"table\" VALUES(-1);"),
+  (
+    "4611686018427387903",
+    "4611686018427387903",
+    "INSERT INTO \"table\" VALUES(4611686018427387903);",
+  ),
+  (
+    "4611686018427387904",
+    "4611686018427387904",
+    "INSERT INTO \"table\" VALUES(4611686018427387904);",
+  ),
+  (
+    "-4611686018427387905",
+    "-4611686018427387905",
+    "INSERT INTO \"table\" VALUES(-4611686018427387905);",
+  ),
+  (
+    "9223372036854775807",
+    "9223372036854775807",
+    "INSERT INTO \"table\" VALUES(9223372036854775807);",
+  ),
+  (
+    "-9223372036854775808",
+    "-9223372036854775808",
+    "INSERT INTO \"table\" VALUES(-9223372036854775808);",
+  ),
+  ("1.0", "1.0", "INSERT INTO \"table\" VALUES(1.0);"),
+  ("-0.0", "-0.0", "INSERT INTO \"table\" VALUES(0.0);"),
+  ("0.5", "0.5", "INSERT INTO \"table\" VALUES(0.5);"),
+  ("-1.5", "-1.5", "INSERT INTO \"table\" VALUES(-1.5);"),
+  (
+    "5e-324",
+    "5e-324",
+    "INSERT INTO \"table\" VALUES(4.94065645841246544e-324);",
+  ),
+  (
+    "1e308",
+    "1e+308",
+    "INSERT INTO \"table\" VALUES(1.000000000000000011e+308);",
+  ),
+  ("1e999", "9e999", "INSERT INTO \"table\" VALUES(9.0e+999);"),
+  ("-1e999", "-9e999", "INSERT INTO \"table\" VALUES(-9.0e+999);"),
+  (
+    "0.1+0.2",
+    "0.30000000000000004",
+    "INSERT INTO \"table\" VALUES(0.300000000000000044);",
+  ),
+  ("1e16", "1e+16", "INSERT INTO \"table\" VALUES(10000000000000000.0);"),
+  (
+    "123456789012345678.0",
+    "1.2345678901234568e+17",
+    "INSERT INTO \"table\" VALUES(123456789012345680.0);",
+  ),
+  (
+    "2.5e-7",
+    "2.5e-07",
+    "INSERT INTO \"table\" VALUES(2.49999999999999988e-07);",
+  ),
+  ("''", "''", "INSERT INTO \"table\" VALUES('');"),
+  ("'it''s'", "'it''s'", "INSERT INTO \"table\" VALUES('it''s');"),
+  (
+    "'a'||char(10)||'b'",
+    "CAST(X'610A62' AS TEXT)",
+    "INSERT INTO \"table\" VALUES(replace('a\\nb','\\n',char(10)));",
+  ),
+  (
+    "'a'||char(9)||'b'",
+    "CAST(X'610962' AS TEXT)",
+    "INSERT INTO \"table\" VALUES('a\tb');",
+  ),
+  (
+    "'a'||char(13)||'b'",
+    "CAST(X'610D62' AS TEXT)",
+    "INSERT INTO \"table\" VALUES(replace('a\\rb','\\r',char(13)));",
+  ),
+  ("'héllo'", "'héllo'", "INSERT INTO \"table\" VALUES('hM-CM-)llo');"),
+  ("'1'", "'1'", "INSERT INTO \"table\" VALUES('1');"),
+  ("' 3 '", "' 3 '", "INSERT INTO \"table\" VALUES(' 3 ');"),
+  ("'NULL'", "'NULL'", "INSERT INTO \"table\" VALUES('NULL');"),
+  (
+    "CAST(x'ff41' AS TEXT)",
+    "CAST(X'FF41' AS TEXT)",
+    "INSERT INTO \"table\" VALUES('M-^?A');",
+  ),
+  ("x''", "X''", "INSERT INTO \"table\" VALUES(X'');"),
+  ("x'00ff41'", "X'00FF41'", "INSERT INTO \"table\" VALUES(X'00ff41');"),
+  ("x'616263'", "X'616263'", "INSERT INTO \"table\" VALUES(X'616263');"),
+]
+
+valueQuery : String
+valueQuery = "SELECT x FROM v ORDER BY k"
+
+-- `$1` the scratch directory, `$2` the probe, `$3` the seed script, `$4` the
+-- query: `sqlite3`'s lines prefixed `S `, then the probe's prefixed `P `, then the
+-- probe's exit status.
+valueScript : String
+valueScript = join "\n" [
+  "d=$1; probe=$2; seed=$3; q=$4",
+  "mkdir -p \"$d\"; printf '%s\\n' \"$seed\" | sqlite3 \"$d/v.db\"",
+  "sqlite3 -cmd '.mode insert' \"$d/v.db\" \"$q\" | LC_ALL=C cat -v | sed 's/^/S /'",
+  "\"$probe\" \"$d/v.db\" \"$q\" > \"$d/p.out\"; echo \"probe-exit $?\"",
+  "sed 's/^/P /' \"$d/p.out\"",
+]
+
+linesTagged : String -> List String -> List String
+linesTagged tag ls = filterMap (stripPrefix "\{tag} ") ls
+
+valueFacts : Unit -> <Exec, FileRead, IO> Result String (List String)
+valueFacts () = do
+  probe <- fuzzProbeBin ()
+  seed <- toResult "no values seed" (lookup "values" genSeeds)
+  dir <- rowScratch "fuzz-values"
+  out <- finishScratch
+    [dir]
+    (spawnOut queryTimeoutSeconds "sh" [
+      "-c", valueScript, "sh", dir, probe, seed, valueQuery
+    ])
+  graded <- runCases probe [inOrder "values" "values" valueQuery]
+  Ok (outLines out ++ map (g => "V \{verdictName g.gradedVerdict}") graded)
+
+test "fuzz values: the probe's literal of every storage class reads back in sqlite3 as the value sqlite3 stored" = whenGraded
+  (valueFacts ())
+  (said => expectAll [
+    expectEqual valueLiterals (map ((v, _, _) => v) valueTable),
+    expectEqual (map ((_, _, s) => s) valueTable) (linesTagged "S" said),
+    expectEqual (map ((_, p, _) => p) valueTable) (linesTagged "P" said),
+    expectEqual ["0"] (linesTagged "probe-exit" said),
+    expectEqual ["AGREE"] (linesTagged "V" said),
+  ])
+
+-- # The grader graded
+--
+-- Each fake engine is a shell script wrapping the real probe that breaks its
+-- answer one way; the grader must give each the verdict below, where the real
+-- probe agrees on the same case.
+
+graderCases : List (String, Verdict, String)
+graderCases = [
+  ("rows", Agree, "SELECT x FROM t"),
+  ("real", Agree, "SELECT 1.0 FROM t WHERE x = 1"),
+  ("text", Agree, "SELECT c FROM t WHERE x = 4"),
+  ("null", Agree, "SELECT y FROM t WHERE x = 4"),
+  ("empty", Agree, "SELECT x FROM t WHERE x > 99"),
+  ("refused", BothRefuseSame, "SELECT nosuch FROM t"),
+  ("ulp", Agree, "SELECT 0.1 + 0.2 FROM t WHERE x = 1"),
+]
+
+-- The case `name` of `graderCases`, an unordered read on the `mixed` seed.
+graderCase : String -> List GenCase
+graderCase name =
+  filterMap
+    ((n, _, stmt) =>
+      if n == name then Some (anyOrder "grader" "mixed" stmt) else None)
+    graderCases
+
+orderedGraderCase : GenCase
+orderedGraderCase = inOrder "grader" "mixed" "SELECT x FROM t ORDER BY x"
+
+graderWrite : GenCase
+graderWrite = writeCase "grader" "mixed" "UPDATE t SET b = 'q' WHERE x = 1"
+
+graderVerdicts : String ->
+  List GenCase ->
+  <Exec, IO> Result String (List Verdict)
+graderVerdicts probe cases =
+  map (map (g => g.gradedVerdict)) (runCases probe cases)
+
+test "fuzz grader: the real probe agrees on every case the fake engines break" =
+  match fuzzProbeBin ()
+    Err e => Fail e "the probe built" "the probe did not build"
+    Ok probe =>
+      expectEqual
+        (Ok (map ((_, v, _) => v) graderCases ++ [Agree, Agree]))
+        (graderVerdicts
+          probe
+          (flatMap ((n, _, _) => graderCase n) graderCases
+            ++ [orderedGraderCase, graderWrite]))
+
+-- `$1` the scratch directory, `$2` the fake's path, `$3` its text.
+fakeWriteScript : String
+fakeWriteScript =
+  "mkdir -p \"$1\" && printf '%s\\n' \"$3\" > \"$2\" && chmod +x \"$2\""
+
+-- The verdicts the grader gives a fake engine whose script is `body`, run with
+-- `real` set to the real probe and the statement's arguments as `$@`.
+fakeVerdicts : String ->
+  String ->
+  List GenCase ->
+  <Exec, IO> Result String (List Verdict)
+fakeVerdicts name body cases = do
+  real <- fuzzProbeBin ()
+  dir <- rowScratch "fuzz-fake-\{name}"
+  let fake = "\{dir}/probe"
+  let text = "#!/bin/sh\nreal='\{real}'\n\{body}"
+  finishScratch
+    [dir]
+    (do
+      _ <- spawnOut queryTimeoutSeconds "sh" [
+        "-c", fakeWriteScript, "sh", dir, fake, text
+      ]
+      graderVerdicts fake cases)
+
+-- The real probe's answer through `sed` program `prog`, with its exit status.
+-- The program sits in single quotes, each of its own quotes written `'\''`.
+editedAnswer : String -> String
+editedAnswer prog =
+  "t=$(mktemp); \"$real\" \"$@\" > \"$t\"; rc=$?; sed '\{replaceAll "'" "'\\''" prog}' \"$t\"; rm -f \"$t\"; exit $rc"
+
+fakeRow : String ->
+  String ->
+  List GenCase ->
+  List Verdict ->
+  <Exec, IO> Expectation
+fakeRow name body cases want =
+  expectEqual (Ok want) (fakeVerdicts name body cases)
+
+test "fuzz grader: a probe that drops a row is SILENT" =
+  fakeRow "drop" (editedAnswer "1d") (graderCase "rows") [Silent]
+
+test "fuzz grader: a probe that prints 1 for 1.0 is SILENT" =
+  fakeRow "real" (editedAnswer "s/^1\\.0$/1/") (graderCase "real") [Silent]
+
+test "fuzz grader: a probe that prints the text '1' as the integer 1 is SILENT, not REAL-ULP" =
+  fakeRow "text" (editedAnswer "s/^'1'$/1/") (graderCase "text") [Silent]
+
+test "fuzz grader: a probe that prints NULL as the empty text is SILENT" =
+  fakeRow "null" (editedAnswer "s/^NULL$/''/") (graderCase "null") [Silent]
+
+test "fuzz grader: a probe that reverses an ordered answer is SILENT, and the same answer unordered agrees" =
+  fakeRow
+    "reverse"
+    (editedAnswer "1!G;h;$!d")
+    [orderedGraderCase, anyOrder "grader" "mixed" "SELECT x FROM t ORDER BY x"]
+    [Silent, Agree]
+
+test "fuzz grader: a probe that prints an error: line and exits 0 is BAD-STREAM" = fakeRow
+  "error-exit-zero"
+  "\"$real\" \"$@\"; echo 'error: injected' >&2; exit 0"
+  (graderCase "empty" ++ graderCase "refused")
+  [BadStream, BadStream]
+
+test "fuzz grader: a probe that exits non-zero with nothing on stderr is CRASH, even where sqlite3 refuses with the same status" = fakeRow
+  "silent-failure"
+  "\"$real\" \"$@\" > /dev/null 2>&1; exit 1"
+  (graderCase "refused" ++ graderCase "rows")
+  [Crash, Crash]
+
+test "fuzz grader: a probe that deletes a row of the file it wrote is SILENT-WRITE" =
+  fakeRow
+    "delete-written-row"
+    "\"$real\" \"$@\"; rc=$?; sqlite3 \"$1\" 'DELETE FROM t WHERE rowid = 2'; exit $rc"
+    [graderWrite]
+    [SilentWrite]
+
+test "fuzz grader: a probe whose REAL is off in the 17th digit is REAL-ULP, never AGREE" = fakeRow
+  "ulp"
+  (editedAnswer "s/^0\\.30000000000000004$/0.3/")
+  (graderCase "ulp")
+  [RealUlp]
+
+-- Facts of a case where both engines answered alike and nothing else happened.
+quietFacts : Facts
+quietFacts = Facts {
+  sqliteExit = 0,
+  probeExit = 0,
+  timedOut = False,
+  panicked = False,
+  saidError = False,
+  printedRows = False,
+  printedErr = False,
+  fileChanged = False,
+  fileIntact = True,
+  answers = Same,
+  files = NotCompared,
+}
+
+-- A refusal with its `error:` line.
+refusedFacts : Int -> Int -> Facts
+refusedFacts sqlite probe = { quietFacts |
+  sqliteExit = sqlite,
+  probeExit = probe,
+  saidError = True,
+  printedErr = True,
+  answers = NotCompared,
+}
+
+-- Each pair is a verdict and the one `verdictFor` gives.
+expectVerdictPairs : List (Verdict, Verdict) -> Expectation
+expectVerdictPairs pairs = expectEqual (map fst pairs) (map snd pairs)
+
+test "fuzz grader: each verdict follows from the facts the shell reports" = expectVerdictPairs
+  [
+    (
+      Crash,
+      { quietFacts | probeExit = 142, timedOut = True } |> verdictFor False,
+    ),
+    (
+      Crash,
+      { refusedFacts 1 1 | panicked = True } |> verdictFor False,
+    ),
+    (Crash, { refusedFacts 1 1 | saidError = False } |> verdictFor False),
+    (BadStream, { refusedFacts 0 1 | printedRows = True } |> verdictFor False),
+    (BadStream, { quietFacts | printedErr = True } |> verdictFor False),
+    (
+      Corrupt,
+      { quietFacts | fileChanged = True, fileIntact = False } |> verdictFor True,
+    ),
+    (SilentWrite, { refusedFacts 1 1 | fileChanged = True } |> verdictFor True),
+    (BothRefuseSame, verdictFor False (refusedFacts 1 1)),
+    (BothRefuseCode, verdictFor False (refusedFacts 1 69)),
+    (LoudUnsupported, verdictFor True (refusedFacts 0 69)),
+    (Loud, verdictFor False (refusedFacts 0 1)),
+    (CliAccepts, { quietFacts | sqliteExit = 1 } |> verdictFor False),
+    (SilentWrite, { quietFacts | fileChanged = True } |> verdictFor False),
+    (
+      SilentWrite,
+      { quietFacts | fileChanged = True, files = Differs } |> verdictFor True,
+    ),
+    (
+      Agree,
+      { quietFacts | fileChanged = True, files = Same } |> verdictFor True,
+    ),
+    (Silent, { quietFacts | answers = Differs } |> verdictFor False),
+    (RealUlp, { quietFacts | answers = WithinUlp } |> verdictFor False),
+    (Agree, verdictFor False quietFacts),
+  ]
+
 isWriteStatement : String -> Bool
 isWriteStatement stmt = match words (toUpper stmt)
   w :: _ => any (== w) [
@@ -3460,7 +3942,7 @@ gradeCompoundRefusals (Err e) =
   Fail e "the refusal run finished" "the refusal run did not finish"
 gradeCompoundRefusals (Ok out) =
   expectEqual
-    (map (k => "refused-unchanged: \{k.statement}") compoundInRefusals)
+    (map ((k : Case) => "refused-unchanged: \{k.statement}") compoundInRefusals)
     (outLines out)
 
 test "corpus: IN over a compound that dedups by a type other than IN's is refused and leaves the file as it was" =
@@ -3535,7 +4017,7 @@ renderJudgeFacts : Unit -> <Exec, FileRead, IO> Result String String
 renderJudgeFacts () = do
   probe <- dmlProbeBin ()
   dir <- rowScratch "dml-render"
-  let statements = map (k => k.statement) renderRowCases
+  let statements = map ((k : Case) => k.statement) renderRowCases
   said <- spawnOut corpusTimeoutSeconds probe ("render" :: statements)
   let renders = outLines said
   finishScratch
@@ -3564,7 +4046,7 @@ gradeRenders (Err e) =
   Fail e "the render run finished" "the render run did not finish"
 gradeRenders (Ok out) = expectAll [
   expectEqual
-    (sort (map (k => k.statement) frontRenderDivergences))
+    (sort (map ((k : Case) => k.statement) frontRenderDivergences))
     (outLines out |> filter (startsWith "FAIL") |> map failedStatement |> sort),
   ranToEnd out,
 ]
