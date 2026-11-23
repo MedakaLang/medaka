@@ -1,5 +1,5 @@
 # META
-source_lines=36
+source_lines=45
 stages=DESUGAR,MARK
 # SOURCE
 import support.ordmap.{OrdMap, omEmpty, omFromPairs}
@@ -9,7 +9,16 @@ import types.runtime_abi_types.{CallableShape(..)}
 export
 runtimePathCount : String -> Int
 runtimePathCount "rename" = 2
+runtimePathCount "copyFileRaw" = 2
 runtimePathCount "readFile" = 1
+runtimePathCount "fileOpenReadRaw" = 1
+runtimePathCount "fileOpenWriteRaw" = 1
+runtimePathCount "fileReadRaw" = 1
+runtimePathCount "fileWriteRaw" = 1
+runtimePathCount "fileSeekReadRaw" = 1
+runtimePathCount "fileSeekWriteRaw" = 1
+runtimePathCount "fileCloseReadRaw" = 1
+runtimePathCount "fileCloseWriteRaw" = 1
 runtimePathCount "readFileBytes" = 1
 runtimePathCount "hashFile" = 1
 runtimePathCount "writeFile" = 1
@@ -44,7 +53,16 @@ fileGrantExterns =
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
 (DTypeSig true "runtimePathCount" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "runtimePathCount" ((PLit (LString "rename"))) (ELit (LInt 2)))
+(DFunDef false "runtimePathCount" ((PLit (LString "copyFileRaw"))) (ELit (LInt 2)))
 (DFunDef false "runtimePathCount" ((PLit (LString "readFile"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileOpenReadRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileOpenWriteRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileReadRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileWriteRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileSeekReadRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileSeekWriteRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileCloseReadRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileCloseWriteRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "readFileBytes"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "hashFile"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "writeFile"))) (ELit (LInt 1)))
@@ -70,7 +88,16 @@ fileGrantExterns =
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
 (DTypeSig true "runtimePathCount" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "runtimePathCount" ((PLit (LString "rename"))) (ELit (LInt 2)))
+(DFunDef false "runtimePathCount" ((PLit (LString "copyFileRaw"))) (ELit (LInt 2)))
 (DFunDef false "runtimePathCount" ((PLit (LString "readFile"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileOpenReadRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileOpenWriteRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileReadRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileWriteRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileSeekReadRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileSeekWriteRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileCloseReadRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileCloseWriteRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "readFileBytes"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "hashFile"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "writeFile"))) (ELit (LInt 1)))

@@ -177,6 +177,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`crypto.sha256_fast.md`](stdlib/crypto.sha256_fast.md) | crypto.sha256_fast | — |
 | [`csv.md`](stdlib/csv.md) | csv | — |
 | [`diff.md`](stdlib/diff.md) | diff | — |
+| [`file.md`](stdlib/file.md) | file | — |
 | [`fs.md`](stdlib/fs.md) | fs | — |
 | [`grapheme.md`](stdlib/grapheme.md) | grapheme | — |
 | [`grapheme_data.md`](stdlib/grapheme_data.md) | grapheme_data | — |

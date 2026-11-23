@@ -3592,6 +3592,71 @@ long long mdk_read_file_bytes(long long path, long long grant) {
   return mdk_ok((long long)cell);
 }
 
+/* Stage all source bytes before opening the destination. This preserves the
+ * existing read-before-write contract even when the two paths are aliases. */
+long long mdk_copy_file(long long src, long long dst, long long src_grant,
+                        long long dst_grant) {
+  MDK_CONFINE(src, src_grant, 0, 0);
+  const char *source_path = (const char *)src + 24;
+  struct stat source_stat;
+  if (stat(source_path, &source_stat) == 0 && S_ISDIR(source_stat.st_mode))
+    return mdk_err(mdk_str_cstr("Is a directory"));
+  FILE *source = fopen(source_path, "rb");
+  if (!source) return mdk_err(mdk_str_cstr(strerror(errno)));
+  FILE *staged = tmpfile();
+  if (!staged) {
+    int failure = errno ? errno : EIO;
+    fclose(source);
+    return mdk_err(mdk_str_cstr(strerror(failure)));
+  }
+  unsigned char buffer[65536];
+  int failure = 0;
+  for (;;) {
+    size_t count = fread(buffer, 1, sizeof(buffer), source);
+    if (count && fwrite(buffer, 1, count, staged) != count) {
+      failure = errno ? errno : EIO;
+      break;
+    }
+    if (count < sizeof(buffer)) {
+      if (ferror(source)) failure = errno ? errno : EIO;
+      break;
+    }
+  }
+  if (fclose(source) != 0 && !failure) failure = errno ? errno : EIO;
+  if (!failure && fflush(staged) != 0) failure = errno ? errno : EIO;
+  if (!failure && fseek(staged, 0, SEEK_SET) != 0) failure = errno ? errno : EIO;
+  if (failure) {
+    fclose(staged);
+    return mdk_err(mdk_str_cstr(strerror(failure)));
+  }
+  long long refused = mdk_confine_bounds(dst, dst_grant, 0, 1);
+  if (refused) {
+    fclose(staged);
+    return mdk_err(refused);
+  }
+  FILE *destination = fopen((const char *)dst + 24, "wb");
+  if (!destination) {
+    failure = errno ? errno : EIO;
+    fclose(staged);
+    return mdk_err(mdk_str_cstr(strerror(failure)));
+  }
+  for (;;) {
+    size_t count = fread(buffer, 1, sizeof(buffer), staged);
+    if (count && fwrite(buffer, 1, count, destination) != count) {
+      failure = errno ? errno : EIO;
+      break;
+    }
+    if (count < sizeof(buffer)) {
+      if (ferror(staged)) failure = errno ? errno : EIO;
+      break;
+    }
+  }
+  if (fclose(staged) != 0 && !failure) failure = errno ? errno : EIO;
+  if (fclose(destination) != 0 && !failure) failure = errno ? errno : EIO;
+  if (failure) return mdk_err(mdk_str_cstr(strerror(failure)));
+  return mdk_ok(1);
+}
+
 /* Bitwise / shift primitives.  Args arrive UNTAGGED (emitter untagInts them)
  * and the result is retagged by the emitter (tagInt: (r<<1)|1, which discards
  * the top bit so bitNot matches OCaml lnot on the 63-bit rep).  shiftRight is
@@ -5219,4 +5284,449 @@ int main(int argc, char **argv) {
   }
   GC_pthread_join(tid, NULL);
   return a.ret;
+}
+
+/* A stream token is a monotonically assigned identity, never an OS descriptor.
+ * Closing removes it from the registry before the descriptor can be reused. */
+typedef struct mdk_file_stream {
+  long long token;
+  int fd;
+  int writing;
+  size_t path_len;
+  char *path;
+  char *canonical;
+  int users;
+  int closed;
+  int failed;
+  pthread_mutex_t lock;
+  struct mdk_file_stream *next;
+} mdk_file_stream;
+
+static pthread_mutex_t mdk_file_streams_lock = PTHREAD_MUTEX_INITIALIZER;
+enum { MDK_FILE_STREAM_INITIAL_BUCKETS = 64 };
+static mdk_file_stream *mdk_file_initial_buckets[MDK_FILE_STREAM_INITIAL_BUCKETS];
+static mdk_file_stream **mdk_file_buckets = mdk_file_initial_buckets;
+static size_t mdk_file_bucket_count = MDK_FILE_STREAM_INITIAL_BUCKETS;
+static size_t mdk_file_stream_count;
+static long long mdk_next_file_stream = 1;
+
+/* Bucket operations hold mdk_file_streams_lock. The token never wraps or
+ * repeats, and a close removes its entry before releasing the registry lock. */
+static size_t mdk_file_bucket(long long token, size_t count) {
+  uint64_t hash = (uint64_t)token;
+  hash ^= hash >> 30;
+  hash *= UINT64_C(0xbf58476d1ce4e5b9);
+  hash ^= hash >> 27;
+  hash *= UINT64_C(0x94d049bb133111eb);
+  hash ^= hash >> 31;
+  return (size_t)hash & (count - 1);
+}
+
+static void mdk_file_resize_buckets(size_t count) {
+  mdk_file_stream **new_buckets;
+  if (count == MDK_FILE_STREAM_INITIAL_BUCKETS) {
+    new_buckets = mdk_file_initial_buckets;
+    memset(new_buckets, 0, sizeof(mdk_file_initial_buckets));
+  } else {
+    new_buckets = (mdk_file_stream **)calloc(count, sizeof(*new_buckets));
+    if (!new_buckets) return;
+  }
+  for (size_t i = 0; i < mdk_file_bucket_count; i++) {
+    mdk_file_stream *stream = mdk_file_buckets[i];
+    while (stream) {
+      mdk_file_stream *next = stream->next;
+      size_t slot = mdk_file_bucket(stream->token, count);
+      stream->next = new_buckets[slot];
+      new_buckets[slot] = stream;
+      stream = next;
+    }
+  }
+  if (mdk_file_buckets != mdk_file_initial_buckets) free(mdk_file_buckets);
+  mdk_file_buckets = new_buckets;
+  mdk_file_bucket_count = count;
+}
+
+static int mdk_file_error_kind(int code) {
+  switch (code) {
+    case ENOENT: return 1;
+    case EACCES:
+    case EPERM: return 2;
+    case EEXIST: return 3;
+    case EINVAL:
+    case EOVERFLOW: return 4;
+    case EISDIR:
+    case ENOTDIR: return 5;
+    case EBADF: return 6;
+    default: return 7;
+  }
+}
+
+static long long mdk_file_error_message(int kind, long long message) {
+  long long *tuple = (long long *)mdk_alloc(24);
+  tuple[0] = MDK_TUPLE_TAG;
+  tuple[1] = ((long long)kind << 1) | 1;
+  tuple[2] = message;
+  return mdk_err((long long)tuple);
+}
+
+static long long mdk_file_error(int code) {
+  return mdk_file_error_message(mdk_file_error_kind(code),
+                                mdk_str_cstr(strerror(code)));
+}
+
+/* The registry owns one reference. Callers borrow a reference before dropping
+ * its mutex, so close can remove an entry while a pending operation finishes. */
+static mdk_file_stream *mdk_file_stream_acquire(long long tagged_token) {
+  long long token = tagged_token >> 1;
+  pthread_mutex_lock(&mdk_file_streams_lock);
+  size_t slot = mdk_file_bucket(token, mdk_file_bucket_count);
+  mdk_file_stream *stream = mdk_file_buckets[slot];
+  while (stream && stream->token != token) stream = stream->next;
+  if (stream) stream->users++;
+  pthread_mutex_unlock(&mdk_file_streams_lock);
+  return stream;
+}
+
+static void mdk_file_stream_release(mdk_file_stream *stream) {
+  int free_stream;
+  pthread_mutex_lock(&mdk_file_streams_lock);
+  free_stream = --stream->users == 0;
+  pthread_mutex_unlock(&mdk_file_streams_lock);
+  if (free_stream) {
+    pthread_mutex_destroy(&stream->lock);
+    free(stream->path);
+    free(stream->canonical);
+    free(stream);
+  }
+}
+
+static int mdk_stream_bounds_admit(const char *canonical, long long grant,
+                                   int writing);
+
+static long long mdk_file_open_stream(long long path, long long grant, int writing) {
+  long long refused = mdk_confine_bounds(path, grant, 0, writing);
+  if (refused) return mdk_file_error_message(2, refused);
+  const char *p = (const char *)path + 24;
+  long long path_len = ((const long long *)path)[1];
+  if (path_len < 0 || memchr(p, 0, (size_t)path_len))
+    return mdk_file_error(EINVAL);
+  mdk_file_stream *stream = (mdk_file_stream *)malloc(sizeof(*stream));
+  if (!stream) return mdk_file_error(ENOMEM);
+  stream->path = (char *)malloc((size_t)path_len + 1);
+  if (!stream->path) {
+    free(stream);
+    return mdk_file_error(ENOMEM);
+  }
+  memcpy(stream->path, p, (size_t)path_len);
+  stream->path[path_len] = 0;
+  stream->canonical = NULL;
+  stream->path_len = (size_t)path_len;
+  stream->writing = writing;
+  stream->users = 1;
+  stream->closed = 0;
+  stream->failed = 0;
+  if (pthread_mutex_init(&stream->lock, NULL) != 0) {
+    free(stream->path);
+    free(stream);
+    return mdk_file_error(ENOMEM);
+  }
+  int flags = writing ? O_WRONLY | O_CREAT : O_RDONLY;
+#ifdef O_CLOEXEC
+  flags |= O_CLOEXEC;
+#endif
+  int fd;
+  do {
+    fd = open(p, flags, 0666);
+  } while (fd < 0 && errno == EINTR);
+  if (fd < 0) {
+    int saved = errno;
+    pthread_mutex_destroy(&stream->lock);
+    free(stream->path);
+    free(stream);
+    return mdk_file_error(saved);
+  }
+  struct stat st;
+  int stat_result = fstat(fd, &st);
+  if (stat_result < 0 || S_ISDIR(st.st_mode)) {
+    int saved = stat_result < 0 ? errno : EISDIR;
+    close(fd);
+    pthread_mutex_destroy(&stream->lock);
+    free(stream->path);
+    free(stream);
+    return mdk_file_error(saved);
+  }
+  char resolved[PATH_MAX];
+  struct stat named;
+  int path_error = 0;
+  if (!realpath(p, resolved) || stat(resolved, &named) < 0)
+    path_error = errno ? errno : EIO;
+  else if (st.st_dev != named.st_dev || st.st_ino != named.st_ino)
+    path_error = EACCES;
+  if (path_error) {
+    int saved = path_error;
+    close(fd);
+    pthread_mutex_destroy(&stream->lock);
+    free(stream->path);
+    free(stream);
+    return mdk_file_error(saved);
+  }
+  stream->canonical = strdup(resolved);
+  if (!stream->canonical) {
+    close(fd);
+    pthread_mutex_destroy(&stream->lock);
+    free(stream->path);
+    free(stream);
+    return mdk_file_error(ENOMEM);
+  }
+  if (!mdk_stream_bounds_admit(stream->canonical, grant, writing)) {
+    long long message = mdk_string_append(
+        mdk_str_cstr(stream->canonical),
+        mdk_str_cstr(" is outside the granted authority"));
+    close(fd);
+    pthread_mutex_destroy(&stream->lock);
+    free(stream->path);
+    free(stream->canonical);
+    free(stream);
+    return mdk_file_error_message(2, message);
+  }
+  pthread_mutex_lock(&mdk_file_streams_lock);
+  if (mdk_next_file_stream >= LLONG_MAX / 2) {
+    pthread_mutex_unlock(&mdk_file_streams_lock);
+    close(fd);
+    pthread_mutex_destroy(&stream->lock);
+    free(stream->path);
+    free(stream->canonical);
+    free(stream);
+    return mdk_file_error(EMFILE);
+  }
+  stream->token = mdk_next_file_stream++;
+  pthread_mutex_unlock(&mdk_file_streams_lock);
+  if (writing && S_ISREG(st.st_mode) && ftruncate(fd, 0) < 0) {
+    int saved = errno;
+    close(fd);
+    pthread_mutex_destroy(&stream->lock);
+    free(stream->path);
+    free(stream->canonical);
+    free(stream);
+    return mdk_file_error(saved);
+  }
+  stream->fd = fd;
+  pthread_mutex_lock(&mdk_file_streams_lock);
+  if (mdk_file_stream_count >= mdk_file_bucket_count - mdk_file_bucket_count / 4 &&
+      mdk_file_bucket_count <= SIZE_MAX / 2 / sizeof(*mdk_file_buckets))
+    mdk_file_resize_buckets(mdk_file_bucket_count * 2);
+  size_t slot = mdk_file_bucket(stream->token, mdk_file_bucket_count);
+  stream->next = mdk_file_buckets[slot];
+  mdk_file_buckets[slot] = stream;
+  mdk_file_stream_count++;
+  long long token = stream->token;
+  pthread_mutex_unlock(&mdk_file_streams_lock);
+  return mdk_ok((token << 1) | 1);
+}
+
+long long mdk_file_open_read(long long path, long long grant) {
+  return mdk_file_open_stream(path, grant, 0);
+}
+
+long long mdk_file_open_write(long long path, long long grant) {
+  return mdk_file_open_stream(path, grant, 1);
+}
+
+/* Compare the captured, already-resolved name directly. Resolving that name
+ * again would allow a replaced target path to relabel the open descriptor. */
+static int mdk_stream_grant_admits(const char *canonical, long long grant) {
+  if (grant == mdk_nil()) return 1;
+  for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) {
+    long long element = ((const long long *)g)[1];
+    if (mdk_element_admits((const char *)element + 24,
+                           ((const long long *)element)[1], canonical))
+      return 1;
+  }
+  return 0;
+}
+
+static int mdk_stream_bounds_admit(const char *canonical, long long grant,
+                                   int writing) {
+  if (!mdk_stream_grant_admits(canonical, grant)) return 0;
+  for (struct mdk_file_bound *bound = mdk_file_bounds; bound; bound = bound->parent)
+    if (bound->write == writing &&
+        !mdk_stream_grant_admits(canonical, bound->grant))
+      return 0;
+  return 1;
+}
+
+/* Check the current authority on every operation. The supplied spelling must
+ * match the original one so a caller cannot relabel an open descriptor. */
+static long long mdk_file_stream_check(mdk_file_stream *stream, long long path,
+                                       long long grant, int writing) {
+  long long refused = mdk_confine_bounds(path, grant, 0, writing);
+  if (refused) return mdk_file_error_message(2, refused);
+  if (!mdk_stream_bounds_admit(stream->canonical, grant, writing)) {
+    long long message = mdk_string_append(
+        mdk_str_cstr(stream->canonical),
+        mdk_str_cstr(" is outside the granted authority"));
+    return mdk_file_error_message(2, message);
+  }
+  long long len = ((const long long *)path)[1];
+  if (stream->closed || stream->writing != writing || len < 0 ||
+      (size_t)len != stream->path_len ||
+      memcmp((const char *)path + 24, stream->path, stream->path_len))
+    return mdk_file_error(EBADF);
+  if (stream->failed) return mdk_file_error(EIO);
+  return 0;
+}
+
+long long mdk_file_read(long long path, long long token, long long tagged_size,
+                        long long grant) {
+  long long size = tagged_size >> 1;
+  if (size < 0 || size > 1048576) return mdk_file_error(EINVAL);
+  mdk_file_stream *stream = mdk_file_stream_acquire(token);
+  if (!stream) return mdk_file_error(EBADF);
+  pthread_mutex_lock(&stream->lock);
+  long long error = mdk_file_stream_check(stream, path, grant, 0);
+  if (error) {
+    pthread_mutex_unlock(&stream->lock);
+    mdk_file_stream_release(stream);
+    return error;
+  }
+  if (size == 0) {
+    pthread_mutex_unlock(&stream->lock);
+    mdk_file_stream_release(stream);
+    long long *empty = (long long *)mdk_alloc(8);
+    empty[0] = 0;
+    return mdk_ok((long long)empty);
+  }
+  unsigned char *buffer = (unsigned char *)malloc((size_t)size);
+  if (!buffer) {
+    pthread_mutex_unlock(&stream->lock);
+    mdk_file_stream_release(stream);
+    return mdk_file_error(ENOMEM);
+  }
+  ssize_t count;
+  do {
+    count = read(stream->fd, buffer, (size_t)size);
+  } while (count < 0 && errno == EINTR);
+  int saved = errno;
+  pthread_mutex_unlock(&stream->lock);
+  mdk_file_stream_release(stream);
+  if (count < 0) {
+    free(buffer);
+    return mdk_file_error(saved);
+  }
+  long long *array = (long long *)mdk_alloc(8 * (count + 1));
+  array[0] = count;
+  for (ssize_t i = 0; i < count; i++) array[i + 1] = ((long long)buffer[i] << 1) | 1;
+  free(buffer);
+  return mdk_ok((long long)array);
+}
+
+static __attribute__((noinline)) int mdk_file_write_bytes(int fd,
+                                                          const long long *bytes,
+                                                          long long count) {
+  unsigned char buffer[65536];
+  int failure = 0;
+  for (long long offset = 0; offset < count && !failure;) {
+    size_t chunk = count - offset > (long long)sizeof(buffer) ?
+                   sizeof(buffer) : (size_t)(count - offset);
+    for (size_t i = 0; i < chunk; i++)
+      buffer[i] = (unsigned char)((bytes[offset + (long long)i + 1] >> 1) & 255);
+    size_t written = 0;
+    while (written < chunk) {
+      ssize_t n = write(fd, buffer + written, chunk - written);
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) { failure = n < 0 ? errno : EIO; break; }
+      written += (size_t)n;
+    }
+    offset += (long long)written;
+  }
+  return failure;
+}
+
+long long mdk_file_write(long long path, long long token, long long array,
+                         long long grant) {
+  mdk_file_stream *stream = mdk_file_stream_acquire(token);
+  if (!stream) return mdk_file_error(EBADF);
+  pthread_mutex_lock(&stream->lock);
+  long long error = mdk_file_stream_check(stream, path, grant, 1);
+  if (error) {
+    pthread_mutex_unlock(&stream->lock);
+    mdk_file_stream_release(stream);
+    return error;
+  }
+  const long long *bytes = (const long long *)array;
+  long long count = bytes[0];
+  int failure = count ? mdk_file_write_bytes(stream->fd, bytes, count) : 0;
+  if (failure) stream->failed = 1;
+  pthread_mutex_unlock(&stream->lock);
+  mdk_file_stream_release(stream);
+  return failure ? mdk_file_error(failure) : mdk_ok(1);
+}
+
+static long long mdk_file_seek(long long path, long long token, long long tagged_offset,
+                               long long grant, int writing) {
+  long long offset = tagged_offset >> 1;
+  if (offset < 0 || (long long)(off_t)offset != offset)
+    return mdk_file_error(EINVAL);
+  mdk_file_stream *stream = mdk_file_stream_acquire(token);
+  if (!stream) return mdk_file_error(EBADF);
+  pthread_mutex_lock(&stream->lock);
+  long long error = mdk_file_stream_check(stream, path, grant, writing);
+  if (!error && lseek(stream->fd, (off_t)offset, SEEK_SET) == (off_t)-1)
+    error = mdk_file_error(errno);
+  pthread_mutex_unlock(&stream->lock);
+  mdk_file_stream_release(stream);
+  return error ? error : mdk_ok(1);
+}
+
+long long mdk_file_seek_read(long long path, long long token, long long offset,
+                             long long grant) {
+  return mdk_file_seek(path, token, offset, grant, 0);
+}
+
+long long mdk_file_seek_write(long long path, long long token, long long offset,
+                              long long grant) {
+  return mdk_file_seek(path, token, offset, grant, 1);
+}
+
+static long long mdk_file_close_stream(long long path, long long tagged_token, int writing) {
+  long long token = tagged_token >> 1;
+  pthread_mutex_lock(&mdk_file_streams_lock);
+  size_t slot = mdk_file_bucket(token, mdk_file_bucket_count);
+  mdk_file_stream **cursor = &mdk_file_buckets[slot];
+  while (*cursor && (*cursor)->token != token) cursor = &(*cursor)->next;
+  mdk_file_stream *stream = *cursor;
+  long long len = ((const long long *)path)[1];
+  if (stream && stream->writing == writing && len >= 0 &&
+      (size_t)len == stream->path_len &&
+      memcmp((const char *)path + 24, stream->path, stream->path_len) == 0)
+  {
+    *cursor = stream->next;
+    mdk_file_stream_count--;
+    if (mdk_file_bucket_count > MDK_FILE_STREAM_INITIAL_BUCKETS) {
+      if (mdk_file_stream_count == 0)
+        mdk_file_resize_buckets(MDK_FILE_STREAM_INITIAL_BUCKETS);
+      else if (mdk_file_stream_count < mdk_file_bucket_count / 8)
+        mdk_file_resize_buckets(mdk_file_bucket_count / 2);
+    }
+  }
+  else stream = NULL;
+  pthread_mutex_unlock(&mdk_file_streams_lock);
+  if (!stream) return mdk_file_error(EBADF);
+  pthread_mutex_lock(&stream->lock);
+  stream->closed = 1;
+  int result = close(stream->fd);
+  int saved = errno;
+  pthread_mutex_unlock(&stream->lock);
+  mdk_file_stream_release(stream);
+  return result ? mdk_file_error(saved) : mdk_ok(1);
+}
+
+long long mdk_file_close_read(long long path, long long tagged_token, long long grant) {
+  (void)grant;
+  return mdk_file_close_stream(path, tagged_token, 0);
+}
+
+long long mdk_file_close_write(long long path, long long tagged_token, long long grant) {
+  (void)grant;
+  return mdk_file_close_stream(path, tagged_token, 1);
 }

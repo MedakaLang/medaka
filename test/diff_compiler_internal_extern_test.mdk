@@ -10,7 +10,9 @@
 
 import fs.{mkdirAll}
 import test_process.{medakaBin, medakaRoot, withScratchDir, boundedVerb}
-import test.{Expectation, expectEach, expectTextContainsAll, fail, pass}
+import test.{
+  Expectation, expectEach, expectEqual, expectTextContainsAll, fail, pass
+}
 import string.{contains, startsWith}
 
 test "VM scalar entry requires explicit internal access" = withScratchDir
@@ -638,3 +640,62 @@ test "internal-extern 27-28: run trusts a stdlib-owned entry, not a same-named u
     ("27 run-stdlib-entry", runStdlibEntry ()),
     ("28 run-same-name-user", runSameNameUser tmp),
   ])
+streamGuardChecks : String -> <Exec, IO, FileRead, FileWrite> Expectation
+streamGuardChecks tmp = expectEach [
+  (
+    "open read",
+    runStdoutRejected "fileOpenReadRaw" "main = fileOpenReadRaw \"x\"\n" tmp,
+  ),
+  (
+    "open write",
+    runStdoutRejected "fileOpenWriteRaw" "main = fileOpenWriteRaw \"x\"\n" tmp,
+  ),
+  (
+    "read",
+    runStdoutRejected "fileReadRaw" "main = fileReadRaw \"x\" 1 1\n" tmp,
+  ),
+  (
+    "write",
+    runStdoutRejected "fileWriteRaw" "main = fileWriteRaw \"x\" 1 [||]\n" tmp,
+  ),
+  (
+    "seek read",
+    runStdoutRejected "fileSeekReadRaw" "main = fileSeekReadRaw \"x\" 1 0\n" tmp,
+  ),
+  (
+    "seek write",
+    runStdoutRejected
+      "fileSeekWriteRaw"
+      "main = fileSeekWriteRaw \"x\" 1 0\n"
+      tmp,
+  ),
+  (
+    "close read",
+    runStdoutRejected "fileCloseReadRaw" "main = fileCloseReadRaw \"x\" 1\n" tmp,
+  ),
+  (
+    "close write",
+    runStdoutRejected
+      "fileCloseWriteRaw"
+      "main = fileCloseWriteRaw \"x\" 1\n"
+      tmp,
+  ),
+]
+
+test "internal-extern file stream tokens are hidden from user programs" =
+  withScratchDir streamGuardChecks
+
+qualifiedStreamCheck : String -> <Exec, IO, FileRead, FileWrite> Expectation
+qualifiedStreamCheck tmp =
+  let result =
+    runStdoutCheck
+      "qualified-stream"
+      "import runtime as R\nmain = R.fileOpenReadRaw \"x\"\n"
+      []
+      tmp
+  match result
+    Err e => fail e
+    Ok (code, _) => expectEqual 1 code
+
+test "internal-extern file stream tokens cannot be accessed through a runtime alias" =
+  withScratchDir qualifiedStreamCheck

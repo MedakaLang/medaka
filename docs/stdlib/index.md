@@ -372,6 +372,26 @@ Differences between two sequences, and between two texts in the unified format t
 - [`editScript`](diff.md#editscript)
 - [`unified`](diff.md#unified)
 
+## [`file`](file.md)
+
+Scoped binary file access with explicit read and write failures.
+
+- [`FileErrorKind`](file.md#fileerrorkind)
+- [`FileError`](file.md#fileerror)
+- [`Reader`](file.md#reader)
+- [`Writer`](file.md#writer)
+- [`openReader`](file.md#openreader)
+- [`openWriter`](file.md#openwriter)
+- [`read`](file.md#read)
+- [`write`](file.md#write)
+- [`flush`](file.md#flush)
+- [`seekReader`](file.md#seekreader)
+- [`seekWriter`](file.md#seekwriter)
+- [`closeReader`](file.md#closereader)
+- [`closeWriter`](file.md#closewriter)
+- [`withReader`](file.md#withreader)
+- [`withWriter`](file.md#withwriter)
+
 ## [`fs`](fs.md)
 
 Filesystem helpers built on the host file primitives.
@@ -962,6 +982,7 @@ The host primitives.
 - [`readExactly`](runtime.md#readexactly)
 - [`Ref`](runtime.md#ref)
 - [`readFile`](runtime.md#readfile)
+- [`copyFileRaw`](runtime.md#copyfileraw)
 - [`readFileBytes`](runtime.md#readfilebytes)
 - [`writeFile`](runtime.md#writefile)
 - [`writeFileBytes`](runtime.md#writefilebytes)

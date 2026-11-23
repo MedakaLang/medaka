@@ -194,10 +194,9 @@ suites = [
   ("csv_test", (18, EvalAndNative)),
   ("diff", (7, EvalAndNative)),
   ("diff_test", (18, EvalAndNative)),
+  ("file_test", (7, NativeCapability)),
   ("fs", (8, NativeCapability)),
-  -- `readFile` of a file that is not UTF-8. Writes a scratch file, so it is
-  -- a capability row like `fs` itself.
-  ("fs_test", (1, NativeCapability)),
+  ("fs_test", (40, NativeCapability)),
   ("grapheme", (4, EvalAndNative)),
   ("grapheme_test", (6, EvalAndNative)),
   ("hash_map", (24, EvalAndNative)),
@@ -272,6 +271,7 @@ zeroAssertionModules : List (String, Engine)
 zeroAssertionModules = [
   ("crypto/sha256", Eval),
   ("crypto/sha256_fast", Eval),
+  ("file", NativeCapability),
   ("grapheme_data", Eval),
   ("net_async", Eval),
   ("process_async", NativeCapability),
@@ -509,9 +509,12 @@ test "stdlib/diff.mdk executed >= 7 assertions" = floorExpectation "diff"
 test "stdlib/diff_test.mdk executed >= 18 assertions" =
   floorExpectation "diff_test"
 
+test "stdlib/file_test.mdk executed >= 7 assertions" =
+  floorExpectation "file_test"
+
 test "stdlib/fs.mdk executed >= 8 assertions" = floorExpectation "fs"
 
-test "stdlib/fs_test.mdk executed >= 1 assertions" = floorExpectation "fs_test"
+test "stdlib/fs_test.mdk executed >= 40 assertions" = floorExpectation "fs_test"
 
 test "stdlib/grapheme.mdk executed >= 4 assertions" =
   floorExpectation "grapheme"
@@ -650,6 +653,8 @@ test "stdlib/crypto/sha256.mdk runs 0 assertions" =
 
 test "stdlib/crypto/sha256_fast.mdk runs 0 assertions" =
   zeroExpectation "crypto/sha256_fast"
+
+test "stdlib/file.mdk runs 0 assertions" = zeroExpectation "file"
 
 test "stdlib/grapheme_data.mdk runs 0 assertions" =
   zeroExpectation "grapheme_data"

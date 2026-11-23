@@ -275,18 +275,9 @@ IDENT "copyFile"
 IDENT "src"
 IDENT "dst"
 EQUAL
-DO
-INDENT
-IDENT "bytes"
-LARROW
-IDENT "readFileBytes"
+IDENT "copyFileRaw"
 IDENT "src"
-NEWLINE
-IDENT "writeFileBytes"
 IDENT "dst"
-IDENT "bytes"
-NEWLINE
-DEDENT
 NEWLINE
 EXPORT
 NEWLINE

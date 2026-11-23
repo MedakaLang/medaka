@@ -213,7 +213,7 @@ test "(b) wasm: each demand has exactly its producers and implies its cofactors"
     ),
     (
       "FileBytes: the byte-clean file externs",
-      demandedBy UseFileBytes ["readFileBytes", "writeFileBytes"],
+      demandedBy UseFileBytes ["readFileBytes", "copyFileRaw", "writeFileBytes"],
     ),
     (
       "FileBytes uses the IO path channel, $arr and $str",

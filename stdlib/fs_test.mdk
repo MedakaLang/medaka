@@ -1,7 +1,9 @@
 -- Tests for the file primitives `stdlib/fs.mdk` builds on.
 
+import array as A
+import bytes as B
 import fs.{
-  editFile, glob, isDir, isFile, mkdirAll, stat, walkDir, walkFiles,
+  copyFile, editFile, glob, isDir, isFile, mkdirAll, stat, walkDir, walkFiles,
   walkFilesSkipping
 }
 import list.{sort}
@@ -537,5 +539,62 @@ test "appendFile to a full device is an Err" =
 test "writeFileBytes to a full device is an Err" =
   if fileExists "/dev/full" then
     expectErrContains "No space left" (writeFileBytes "/dev/full" [|1, 2, 3|])
+  else
+    pass
+
+copyBinaryAndAliases : String -> <Exec, IO, FileRead, FileWrite> Expectation
+copyBinaryAndAliases dir =
+  let src = joinPath dir "source"
+  let dst = joinPath dir "destination"
+  let link = joinPath dir "hardlink"
+  let symlink = joinPath dir "symlink"
+  let payload = A.makeWith 140000 (i => i % 256)
+  let outcome = do
+    () <- writeFileBytes src payload
+    () <- copyFile src dst
+    () <- copyFile src src
+    (code, _, err) <- runVerb "ln" [src, link]
+    if code /= 0 then
+      Err err
+    else do
+      () <- copyFile src link
+      (symlinkCode, _, symlinkErr) <- runVerb "ln" ["-s", src, symlink]
+      if symlinkCode /= 0 then
+        Err symlinkErr
+      else do
+        () <- copyFile src symlink
+        source <- readFileBytes src
+        destination <- readFileBytes dst
+        linked <- readFileBytes link
+        symbolic <- readFileBytes symlink
+        Ok (map B.fromArray [source, destination, linked, symbolic])
+  expectEqual
+    (Ok [
+      B.fromArray payload,
+      B.fromArray payload,
+      B.fromArray payload,
+      B.fromArray payload,
+    ])
+    outcome
+
+test "copyFile preserves binary payload through multiple blocks and aliases" =
+  withScratchDir copyBinaryAndAliases
+
+test "copyFile leaves its destination alone when the source is missing" = withScratchDir
+  (dir =>
+    let destination = joinPath dir "destination"
+    match writeFile destination "preserved"
+      Err err => fail err
+      Ok _ => match copyFile (joinPath dir "missing") destination
+        Ok _ => fail "copying a missing file succeeded"
+        Err _ => expectEqual (Ok "preserved") (readFile destination))
+
+test "copyFile reports write and close failures" =
+  if fileExists "/dev/full" then
+    withScratchDir (dir =>
+      let source = joinPath dir "source"
+      match writeFile source "hello"
+        Err err => fail err
+        Ok _ => expectErrContains "No space left" (copyFile source "/dev/full"))
   else
     pass

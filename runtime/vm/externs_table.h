@@ -332,6 +332,17 @@ static int call_charToUpper(const mdk_vm_word *args, mdk_vm_word *result, const 
   return 1;
 }
 
+extern long long mdk_copy_file(long long, long long, long long, long long);
+static int call_copyFileRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "String")) return 0;
+  if (!mdk_vm_native_list(args[2], 1)) return 0;
+  if (!mdk_vm_native_list(args[3], 1)) return 0;
+  *result = mdk_copy_file(args[0], args[1], args[2], args[3]);
+  return 1;
+}
+
 extern double mdk_cos(double);
 static int call_cos(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1199,6 +1210,7 @@ static const mdk_vm_extern externs[] = {
   {"charToLower", 1, call_charToLower, 0},
   {"charToStr", 1, call_charToStr, 0},
   {"charToUpper", 1, call_charToUpper, 0},
+  {"copyFileRaw", 4, call_copyFileRaw, 0},
   {"cos", 1, call_cos, 0},
   {"cosh", 1, call_cosh, 0},
   {"debugCharLit", 1, call_debugCharLit, 0},

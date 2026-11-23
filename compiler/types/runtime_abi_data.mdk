@@ -114,6 +114,94 @@ runtimeAbiRows = [
     },
   ),
   (
+    "fileOpenReadRaw",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 2,
+      parameterHeads = ["String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> <FileRead path> Result (Int, String) Int",
+    },
+  ),
+  (
+    "fileOpenWriteRaw",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 2,
+      parameterHeads = ["String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> <FileWrite path> Result (Int, String) Int",
+    },
+  ),
+  (
+    "fileReadRaw",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 4,
+      parameterHeads = ["String", "Int", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Int -> Int -> <FileRead path> Result (Int, String) (Array Int)",
+    },
+  ),
+  (
+    "fileWriteRaw",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 4,
+      parameterHeads = ["String", "Int", "Array"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Int -> Array Int -> <FileWrite path> Result (Int, String) Unit",
+    },
+  ),
+  (
+    "fileSeekReadRaw",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 4,
+      parameterHeads = ["String", "Int", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Int -> Int -> <FileRead path> Result (Int, String) Unit",
+    },
+  ),
+  (
+    "fileSeekWriteRaw",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 4,
+      parameterHeads = ["String", "Int", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Int -> Int -> <FileWrite path> Result (Int, String) Unit",
+    },
+  ),
+  (
+    "fileCloseReadRaw",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 3,
+      parameterHeads = ["String", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Int -> <FileRead path> Result (Int, String) Unit",
+    },
+  ),
+  (
+    "fileCloseWriteRaw",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 3,
+      parameterHeads = ["String", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Int -> <FileWrite path> Result (Int, String) Unit",
+    },
+  ),
+  (
     "readFile",
     CallableShape {
       writtenValueArity = 1,
@@ -122,6 +210,17 @@ runtimeAbiRows = [
       resultHead = "Result",
       canonicalSignature =
         "v1:(path : String) -> <FileRead path> Result String String",
+    },
+  ),
+  (
+    "copyFileRaw",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 4,
+      parameterHeads = ["String", "String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit",
     },
   ),
   (

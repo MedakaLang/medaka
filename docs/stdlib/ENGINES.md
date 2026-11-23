@@ -39,7 +39,16 @@ not bound, so the call is rejected or aborts.
 | `readLineOpt` | refused | real | refused | real | real | real |
 | `readAll` | refused | real | refused | real | real | real |
 | `readExactly` | refused | real | refused | real | real | real |
+| `fileOpenReadRaw` | refused | real | refused | real | refused | refused |
+| `fileOpenWriteRaw` | refused | real | refused | real | refused | refused |
+| `fileReadRaw` | refused | real | refused | real | refused | refused |
+| `fileWriteRaw` | refused | real | refused | real | refused | refused |
+| `fileSeekReadRaw` | refused | real | refused | real | refused | refused |
+| `fileSeekWriteRaw` | refused | real | refused | real | refused | refused |
+| `fileCloseReadRaw` | refused | real | refused | real | refused | refused |
+| `fileCloseWriteRaw` | refused | real | refused | real | refused | refused |
 | `readFile` | refused | real | refused | real | real | real |
+| `copyFileRaw` | refused | real | refused | real | real | real |
 | `readFileBytes` | refused | real | refused | real | real | real |
 | `writeFile` | refused | real | refused | real | real | real |
 | `writeFileBytes` | refused | real | refused | real | real | real |

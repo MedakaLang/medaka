@@ -168,7 +168,11 @@ globalFramesWith : List (String, Ref (Value a)) -> EnvFrame (Value a) -> List (E
 granted1 : Bool -> Confine -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
 granted2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 granted3 : (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedCopy : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedPair : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedStream1 : Bool -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedStream3 : Bool -> (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedStreamClose : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 groupInit : EvalEnv (Value a) -> List (String, Ref (Value a)) -> (String, List (List Pat, Expr, Loc)) -> List (String, (Ref (Value a), Unit -> <a> Value a))
 groupInits : EvalEnv (Value a) -> List (String, Ref (Value a)) -> List (String, List (List Pat, Expr, Loc)) -> List (String, (Ref (Value a), Unit -> <a> Value a))
 groupSite : List (List Pat, Expr, Loc) -> Loc
@@ -339,6 +343,7 @@ pCharFromCode : Value a -> <a> Value a
 pCharToLower : Value a -> <a> Value a
 pCharToStr : Value a -> <a> Value a
 pCharToUpper : Value a -> <a> Value a
+pCopyFile : Value a -> Value a -> <FileRead, FileWrite | a> Value a
 pCos : Value a -> <a> Value a
 pCosh : Value a -> <a> Value a
 pDebugCharLit : Value a -> <a> Value a
@@ -350,8 +355,16 @@ pEnableRunStdoutFlush : Value a -> <a> Value a
 pExecutablePath : Value a -> <Env | a> Value a
 pExit : Value a -> <Stderr | a> Value a
 pExp : Value a -> <a> Value a
+pFileCloseRead : Value a -> Value a -> <FileRead | a> Value a
+pFileCloseWrite : Value a -> Value a -> <FileWrite | a> Value a
 pFileExists : Value a -> <FileRead | a> Value a
 pFileMode : Value a -> <FileRead | a> Value a
+pFileOpenRead : Value a -> <FileRead | a> Value a
+pFileOpenWrite : Value a -> <FileWrite | a> Value a
+pFileRead : Value a -> Value a -> Value a -> <FileRead | a> Value a
+pFileSeekRead : Value a -> Value a -> Value a -> <FileRead | a> Value a
+pFileSeekWrite : Value a -> Value a -> Value a -> <FileWrite | a> Value a
+pFileWrite : Value a -> Value a -> Value a -> <FileWrite | a> Value a
 pFixedToInt : Value a -> <a> Value a
 pFloatRem : Value a -> Value a -> <a> Value a
 pFloatToBytes64 : Value a -> <a> Value a
@@ -488,6 +501,7 @@ readOutput : Unit -> <a> String
 receiverOf : EvalEnv (Value a) -> Route -> List Route -> <a> Value a
 recordCreateVals : String -> List String -> List (String, Value a) -> List (Value a)
 reexport : ModExports (Value a) -> List (String, ModExports (Value a)) -> UsePath -> List (String, Ref (Value a))
+refusedCopy : Value <IO> -> String -> <IO> Value <IO>
 reportIfUndecidable : String -> List (Value a) -> Unit
 requireMethodRoute : String -> String -> Route -> Route
 resetOutput : Unit -> <a> Unit
@@ -528,6 +542,8 @@ sortGo : List (Int, Value a) -> List (Int, Value a) -> List (Int, Value a)
 stampDefiningFile : EvalEnv (Value a) -> <a> Unit
 startsWithAt : String -> Bool
 statTuple : (Int, Bool, Bool, Float) -> Value a
+streamConfined : Bool -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
+streamResult : (a -> Value b) -> Result (Int, String) a -> Value b
 stripBody : Value a -> Value a -> <a> Value a
 stripResolved : Value a -> <a> Value a
 subClampZero : Int -> Int -> Int

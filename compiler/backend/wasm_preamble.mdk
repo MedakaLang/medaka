@@ -3094,6 +3094,18 @@ fileBytesRuntimeLines callW tailW readsBytes keys =
     else
       [])
 
+copyFileLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+copyFileLines callW _tailW = [
+  "  (func $mdk_copy_file_io (param $src (ref $str)) (param $dst (ref $str)) (param $gs (ref eq)) (param $gd (ref eq)) (result (ref eq))",
+  "    (local $r (ref eq))",
+  "    (local.set $r (\{callW "mdk_read_file_bytes_io" 2} (local.get $src) (local.get $gs)))",
+  "    (if (result (ref eq)) (i32.eqz (struct.get $T_Result 0 (ref.cast (ref $T_Result) (local.get $r))))",
+  "      (then (\{callW "mdk_write_file_bytes_io" 3} (local.get $dst) (ref.cast (ref $arr) (struct.get $C_Ok 1 (ref.cast (ref $C_Ok) (local.get $r)))) (local.get $gd)))",
+  "      (else (local.get $r))))",
+]
+
 readFileBytesLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -4003,6 +4015,8 @@ plannedHelperBlock callW tailW _plan _files "writeFileBytesLines" =
   writeFileBytesLines callW tailW
 plannedHelperBlock callW tailW _plan _files "osEntropyLines" =
   osEntropyLines callW tailW
+plannedHelperBlock callW tailW _plan _files "copyFileLines" =
+  copyFileLines callW tailW
 plannedHelperBlock callW tailW _plan _files "readFileBytesLines" =
   readFileBytesLines callW tailW
 plannedHelperBlock callW tailW _plan _files "trapIntRuntimeLines" =

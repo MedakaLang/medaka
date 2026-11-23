@@ -5,7 +5,16 @@ import types.runtime_abi_types.{CallableShape(..)}
 export
 runtimePathCount : String -> Int
 runtimePathCount "rename" = 2
+runtimePathCount "copyFileRaw" = 2
 runtimePathCount "readFile" = 1
+runtimePathCount "fileOpenReadRaw" = 1
+runtimePathCount "fileOpenWriteRaw" = 1
+runtimePathCount "fileReadRaw" = 1
+runtimePathCount "fileWriteRaw" = 1
+runtimePathCount "fileSeekReadRaw" = 1
+runtimePathCount "fileSeekWriteRaw" = 1
+runtimePathCount "fileCloseReadRaw" = 1
+runtimePathCount "fileCloseWriteRaw" = 1
 runtimePathCount "readFileBytes" = 1
 runtimePathCount "hashFile" = 1
 runtimePathCount "writeFile" = 1
