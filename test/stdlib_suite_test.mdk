@@ -199,7 +199,7 @@ suites = [
   -- a capability row like `fs` itself.
   ("fs_test", (1, NativeCapability)),
   ("grapheme", (4, EvalAndNative)),
-  ("grapheme_test", (4, EvalAndNative)),
+  ("grapheme_test", (6, EvalAndNative)),
   ("hash_map", (24, EvalAndNative)),
   ("hash_set", (13, EvalAndNative)),
   -- `encodeBytes`/`decodeBytes` merged into `encode`/`decode` (S-codecs-
@@ -217,7 +217,7 @@ suites = [
   ("json", (66, EvalAndNative)),
   ("json_test", (27, EvalAndNative)),
   ("json_decode", (1, EvalAndNative)),
-  ("json_decode_test", (10, EvalAndNative)),
+  ("json_decode_test", (12, EvalAndNative)),
   ("list", (158, EvalAndNative)),
   ("list_test", (7, EvalAndNative)),
   ("map_test", (5, EvalAndNative)),
@@ -516,7 +516,7 @@ test "stdlib/fs_test.mdk executed >= 1 assertions" = floorExpectation "fs_test"
 test "stdlib/grapheme.mdk executed >= 4 assertions" =
   floorExpectation "grapheme"
 
-test "stdlib/grapheme_test.mdk executed >= 4 assertions" =
+test "stdlib/grapheme_test.mdk executed >= 6 assertions" =
   floorExpectation "grapheme_test"
 
 test "stdlib/hash_map.mdk executed >= 24 assertions" =
@@ -543,7 +543,7 @@ test "stdlib/json_test.mdk executed >= 27 assertions" =
 test "stdlib/json_decode.mdk executed >= 1 assertions" =
   floorExpectation "json_decode"
 
-test "stdlib/json_decode_test.mdk executed >= 10 assertions" =
+test "stdlib/json_decode_test.mdk executed >= 12 assertions" =
   floorExpectation "json_decode_test"
 
 test "stdlib/list.mdk executed >= 158 assertions" = floorExpectation "list"

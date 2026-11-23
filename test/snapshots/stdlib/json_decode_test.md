@@ -1,20 +1,26 @@
 # META
-source_lines=123
+source_lines=169
 stages=DESUGAR,MARK
 # SOURCE
 import json.{Json(..), jArray, jObject, parse}
 import json_decode as D
 import json_decode.{DecodeError(..), DecodeProblem(..), PathSegment(..)}
+import list.{drop, head, last, take}
 import test.{expectAll, expectEqual, expectOkThen}
 
-data User = User String Int deriving (Eq, Debug)
+data User = User { name : String, age : Int } deriving (Eq, Debug)
 
 user : D.Decoder User
-user = deferAp (deferMap User (D.field "name" D.string)) (D.field "age" D.int)
+user =
+  deferAp
+    (deferMap
+      (name age => User { name = name, age = age })
+      (D.field "name" D.string))
+    (D.field "age" D.int)
 
 test "decode a record from a real parsed JSON document" =
   expectOkThen
-    (j => expectEqual (Ok (User "Ada" 37)) (D.decode user j))
+    (j => expectEqual (Ok User { name = "Ada", age = 37 }) (D.decode user j))
     (parse "{\"name\":\"Ada\",\"age\":37}")
 
 test "a nested array error carries a structured path" =
@@ -125,18 +131,59 @@ test "nested decoders carry the effects of their steps" =
     (D.decode
       (D.field "items" (D.list clockInt))
       (jObject [("items", jArray [JInt 1, JInt 2])]))
+
+chunkSummary : List Int -> (Int, Option Int)
+chunkSummary values = go values 0 None
+  where
+    go [] count final = (count, final)
+    go remaining count _ =
+      let chunk = take 64 remaining
+      go (drop 64 remaining) (count + length chunk) (last chunk)
+
+test "large arrays decode without exhausting the evaluator stack" =
+  let input = JArray (arrayMakeWith 50000 (i => JInt i))
+  expectOkThen
+    (values => expectAll [
+      expectEqual (Some 0) (head values),
+      expectEqual (50000, Some 49999) (chunkSummary values),
+    ])
+    (mapErr D.errorMessage (D.decode (D.list D.int) input))
+
+checkedElement : Ref Int -> Json -> Result DecodeError Int
+checkedElement seen j =
+  let expected = !seen
+  seen := expected + 1
+  match j
+    JInt n =>
+      if n /= expected then
+        Err (DecodeError [] (CustomFailure "out of order"))
+      else if n == 32769 then
+        Err (DecodeError [] (CustomFailure "stop"))
+      else
+        Ok n
+    _ => Err (DecodeError [] (CustomFailure "expected integer"))
+
+test "array decoding evaluates left to right and stops at the first failure" =
+  let seen = Ref 0
+  let input = JArray (arrayMakeWith 50000 (i => JInt i))
+  let actual = D.decode (D.list (D.DecoderE (j => checkedElement seen j))) input
+  expectAll [
+    expectEqual (Err (DecodeError [Index 32769] (CustomFailure "stop"))) actual,
+    expectEqual 32770 !seen,
+  ]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "parse" false))))
 (DUse false (UseAlias ("json_decode") "D"))
 (DUse false (UseGroup ("json_decode") ((mem "DecodeError" true) (mem "DecodeProblem" true) (mem "PathSegment" true))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "head" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectOkThen" false))))
-(DData Private "User" () ((variant "User" (ConPos (TyCon "String") (TyCon "Int")))) ())
-(DImpl true "Eq" ((TyCon "User")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "User" (PVar "__a0") (PVar "__a1")) (PCon "User" (PVar "__b0") (PVar "__b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))))))))
-(DImpl true "Debug" ((TyCon "User")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "User" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "User ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))))))))
+(DData Private "User" () ((variant "User" (ConNamed (field "name" (TyCon "String")) (field "age" (TyCon "Int"))))) ())
+(DImpl true "Eq" ((TyCon "User")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "User" ((rf "name" (PVar "__a0")) (rf "age" (PVar "__a1"))) false) (PRec "User" ((rf "name" (PVar "__b0")) (rf "age" (PVar "__b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))))))))
+(DImpl true "Debug" ((TyCon "User")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PRec "User" ((rf "name" (PVar "__a0")) (rf "age" (PVar "__a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "User {")) (ELit (LString " name = "))) (EApp (EVar "$core.debug") (EVar "__a0"))) (ELit (LString ", age = "))) (EApp (EVar "$core.debug") (EVar "__a1"))) (ELit (LString " }"))))))))
 (DTypeSig false "user" (TyApp (TyCon "D.Decoder") (TyCon "User")))
-(DFunDef false "user" () (EApp (EApp (EVar "deferAp") (EApp (EApp (EVar "deferMap") (EVar "User")) (EApp (EApp (EVar "D.field") (ELit (LString "name"))) (EVar "D.string")))) (EApp (EApp (EVar "D.field") (ELit (LString "age"))) (EVar "D.int"))))
-(DTest false "decode a record from a real parsed JSON document" (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EVar "User") (ELit (LString "Ada"))) (ELit (LInt 37))))) (EApp (EApp (EVar "D.decode") (EVar "user")) (EVar "j"))))) (EApp (EVar "parse") (ELit (LString "{\"name\":\"Ada\",\"age\":37}")))))
+(DFunDef false "user" () (EApp (EApp (EVar "deferAp") (EApp (EApp (EVar "deferMap") (ELam ((PVar "name") (PVar "age")) (ERecordCreate "User" ((fa "name" (EVar "name")) (fa "age" (EVar "age")))))) (EApp (EApp (EVar "D.field") (ELit (LString "name"))) (EVar "D.string")))) (EApp (EApp (EVar "D.field") (ELit (LString "age"))) (EVar "D.int"))))
+(DTest false "decode a record from a real parsed JSON document" (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "User" ((fa "name" (ELit (LString "Ada"))) (fa "age" (ELit (LInt 37))))))) (EApp (EApp (EVar "D.decode") (EVar "user")) (EVar "j"))))) (EApp (EVar "parse") (ELit (LString "{\"name\":\"Ada\",\"age\":37}")))))
 (DTest false "a nested array error carries a structured path" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Field") (ELit (LString "items"))) (EApp (EVar "Index") (ELit (LInt 1))) (EApp (EVar "Field") (ELit (LString "name"))))) (EApp (EApp (EVar "Expected") (ELit (LString "string"))) (ELit (LString "integer")))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.field") (ELit (LString "items"))) (EApp (EVar "D.list") (EApp (EApp (EVar "D.field") (ELit (LString "name"))) (EVar "D.string"))))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "items")) (EApp (EVar "jArray") (EListLit (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (ELit (LString "one")))))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JInt") (ELit (LInt 2))))))))))))))
 (DTest false "missing, null, and a malformed optional field stay distinct" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "None"))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.optionalField") (ELit (LString "name"))) (EVar "D.string"))) (EApp (EVar "jObject") (EListLit)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Field") (ELit (LString "name"))))) (EApp (EApp (EVar "Expected") (ELit (LString "string"))) (ELit (LString "null")))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.optionalField") (ELit (LString "name"))) (EVar "D.string"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EVar "JNull")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Field") (ELit (LString "name"))))) (EApp (EApp (EVar "Expected") (ELit (LString "string"))) (ELit (LString "integer")))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.optionalField") (ELit (LString "name"))) (EVar "D.string"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JInt") (ELit (LInt 1)))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Field") (ELit (LString "name"))))) (EApp (EVar "MissingField") (ELit (LString "name")))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.field") (ELit (LString "name"))) (EVar "D.string"))) (EApp (EVar "jObject") (EListLit)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "None")))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.optionalField") (ELit (LString "name"))) (EApp (EVar "D.nullable") (EVar "D.string")))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EVar "JNull")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EVar "Some") (ELit (LString "ok")))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.optionalField") (ELit (LString "name"))) (EApp (EVar "D.nullable") (EVar "D.string")))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (ELit (LString "ok")))))))))))
 (DTest false "array bounds and root types are reported" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Index") (EUnOp "-" (ELit (LInt 1)))))) (EApp (EVar "MissingIndex") (EUnOp "-" (ELit (LInt 1))))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.index") (EUnOp "-" (ELit (LInt 1)))) (EVar "D.int"))) (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Index") (ELit (LInt 1))))) (EApp (EVar "MissingIndex") (ELit (LInt 1)))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.index") (ELit (LInt 1))) (EVar "D.int"))) (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EApp (EVar "Expected") (ELit (LString "object"))) (ELit (LString "null")))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.optionalField") (ELit (LString "x"))) (EVar "D.int"))) (EVar "JNull"))))))
@@ -148,18 +195,25 @@ test "nested decoders carry the effects of their steps" =
 (DTypeSig false "clockInt" (TyApp (TyApp (TyCon "D.DecoderE") (TyRow ("Clock") None)) (TyCon "Int")))
 (DFunDef false "clockInt" () (EApp (EVar "D.DecoderE") (ELam ((PVar "j")) (EBlock (DoLet false false PWild (EApp (EVar "monotonicSec") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "D.decode") (EVar "D.int")) (EVar "j")))))))
 (DTest false "nested decoders carry the effects of their steps" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.field") (ELit (LString "items"))) (EApp (EVar "D.list") (EVar "clockInt")))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "items")) (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))) (EApp (EVar "JInt") (ELit (LInt 2)))))))))))
+(DTypeSig false "chunkSummary" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "chunkSummary" ((PVar "values")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "count") (PVar "final")) (ETuple (EVar "count") (EVar "final"))) (clause ((PVar "remaining") (PVar "count") PWild) (EBlock (DoLet false false (PVar "chunk") (EApp (EApp (EVar "take") (ELit (LInt 64))) (EVar "remaining"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "drop") (ELit (LInt 64))) (EVar "remaining"))) (EBinOp "+" (EVar "count") (EApp (EVar "length") (EVar "chunk")))) (EApp (EVar "last") (EVar "chunk")))))))) (EApp (EApp (EApp (EVar "go") (EVar "values")) (ELit (LInt 0))) (EVar "None"))))
+(DTest false "large arrays decode without exhausting the evaluator stack" (EBlock (DoLet false false (PVar "input") (EApp (EVar "JArray") (EApp (EApp (EVar "arrayMakeWith") (ELit (LInt 50000))) (ELam ((PVar "i")) (EApp (EVar "JInt") (EVar "i")))))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "values")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EVar "head") (EVar "values"))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 50000)) (EApp (EVar "Some") (ELit (LInt 49999))))) (EApp (EVar "chunkSummary") (EVar "values"))))))) (EApp (EApp (EVar "mapErr") (EVar "D.errorMessage")) (EApp (EApp (EVar "D.decode") (EApp (EVar "D.list") (EVar "D.int"))) (EVar "input")))))))
+(DTypeSig false "checkedElement" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Json") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyCon "Int")))))
+(DFunDef false "checkedElement" ((PVar "seen") (PVar "j")) (EBlock (DoLet false false (PVar "expected") (EUnOp "!" (EVar "seen"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "+" (EVar "expected") (ELit (LInt 1))))) (DoExpr (EMatch (EVar "j") (arm (PCon "JInt" (PVar "n")) () (EIf (EBinOp "/=" (EVar "n") (EVar "expected")) (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EVar "CustomFailure") (ELit (LString "out of order"))))) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 32769))) (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EVar "CustomFailure") (ELit (LString "stop"))))) (EApp (EVar "Ok") (EVar "n"))))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EVar "CustomFailure") (ELit (LString "expected integer"))))))))))
+(DTest false "array decoding evaluates left to right and stops at the first failure" (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "input") (EApp (EVar "JArray") (EApp (EApp (EVar "arrayMakeWith") (ELit (LInt 50000))) (ELam ((PVar "i")) (EApp (EVar "JInt") (EVar "i")))))) (DoLet false false (PVar "actual") (EApp (EApp (EVar "D.decode") (EApp (EVar "D.list") (EApp (EVar "D.DecoderE") (ELam ((PVar "j")) (EApp (EApp (EVar "checkedElement") (EVar "seen")) (EVar "j")))))) (EVar "input"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Index") (ELit (LInt 32769))))) (EApp (EVar "CustomFailure") (ELit (LString "stop")))))) (EVar "actual")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 32770))) (EUnOp "!" (EVar "seen"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "parse" false))))
 (DUse false (UseAlias ("json_decode") "D"))
 (DUse false (UseGroup ("json_decode") ((mem "DecodeError" true) (mem "DecodeProblem" true) (mem "PathSegment" true))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "head" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectOkThen" false))))
-(DData Private "User" () ((variant "User" (ConPos (TyCon "String") (TyCon "Int")))) ())
-(DImpl true "Eq" ((TyCon "User")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "User" (PVar "__a0") (PVar "__a1")) (PCon "User" (PVar "__b0") (PVar "__b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))))))))
-(DImpl true "Debug" ((TyCon "User")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "User" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "User ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))))))))
+(DData Private "User" () ((variant "User" (ConNamed (field "name" (TyCon "String")) (field "age" (TyCon "Int"))))) ())
+(DImpl true "Eq" ((TyCon "User")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "User" ((rf "name" (PVar "__a0")) (rf "age" (PVar "__a1"))) false) (PRec "User" ((rf "name" (PVar "__b0")) (rf "age" (PVar "__b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))))))))
+(DImpl true "Debug" ((TyCon "User")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PRec "User" ((rf "name" (PVar "__a0")) (rf "age" (PVar "__a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "User {")) (ELit (LString " name = "))) (EApp (EVar "$core.debug") (EVar "__a0"))) (ELit (LString ", age = "))) (EApp (EVar "$core.debug") (EVar "__a1"))) (ELit (LString " }"))))))))
 (DTypeSig false "user" (TyApp (TyCon "D.Decoder") (TyCon "User")))
-(DFunDef false "user" () (EApp (EApp (EMethodRef "deferAp") (EApp (EApp (EMethodRef "deferMap") (EVar "User")) (EApp (EApp (EVar "D.field") (ELit (LString "name"))) (EVar "D.string")))) (EApp (EApp (EVar "D.field") (ELit (LString "age"))) (EVar "D.int"))))
-(DTest false "decode a record from a real parsed JSON document" (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EVar "User") (ELit (LString "Ada"))) (ELit (LInt 37))))) (EApp (EApp (EVar "D.decode") (EVar "user")) (EVar "j"))))) (EApp (EVar "parse") (ELit (LString "{\"name\":\"Ada\",\"age\":37}")))))
+(DFunDef false "user" () (EApp (EApp (EMethodRef "deferAp") (EApp (EApp (EMethodRef "deferMap") (ELam ((PVar "name") (PVar "age")) (ERecordCreate "User" ((fa "name" (EVar "name")) (fa "age" (EVar "age")))))) (EApp (EApp (EVar "D.field") (ELit (LString "name"))) (EVar "D.string")))) (EApp (EApp (EVar "D.field") (ELit (LString "age"))) (EVar "D.int"))))
+(DTest false "decode a record from a real parsed JSON document" (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "User" ((fa "name" (ELit (LString "Ada"))) (fa "age" (ELit (LInt 37))))))) (EApp (EApp (EVar "D.decode") (EVar "user")) (EVar "j"))))) (EApp (EVar "parse") (ELit (LString "{\"name\":\"Ada\",\"age\":37}")))))
 (DTest false "a nested array error carries a structured path" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Field") (ELit (LString "items"))) (EApp (EVar "Index") (ELit (LInt 1))) (EApp (EVar "Field") (ELit (LString "name"))))) (EApp (EApp (EVar "Expected") (ELit (LString "string"))) (ELit (LString "integer")))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.field") (ELit (LString "items"))) (EApp (EVar "D.list") (EApp (EApp (EVar "D.field") (ELit (LString "name"))) (EVar "D.string"))))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "items")) (EApp (EVar "jArray") (EListLit (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (ELit (LString "one")))))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JInt") (ELit (LInt 2))))))))))))))
 (DTest false "missing, null, and a malformed optional field stay distinct" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "None"))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.optionalField") (ELit (LString "name"))) (EVar "D.string"))) (EApp (EVar "jObject") (EListLit)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Field") (ELit (LString "name"))))) (EApp (EApp (EVar "Expected") (ELit (LString "string"))) (ELit (LString "null")))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.optionalField") (ELit (LString "name"))) (EVar "D.string"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EVar "JNull")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Field") (ELit (LString "name"))))) (EApp (EApp (EVar "Expected") (ELit (LString "string"))) (ELit (LString "integer")))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.optionalField") (ELit (LString "name"))) (EVar "D.string"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JInt") (ELit (LInt 1)))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Field") (ELit (LString "name"))))) (EApp (EVar "MissingField") (ELit (LString "name")))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.field") (ELit (LString "name"))) (EVar "D.string"))) (EApp (EVar "jObject") (EListLit)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "None")))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.optionalField") (ELit (LString "name"))) (EApp (EVar "D.nullable") (EVar "D.string")))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EVar "JNull")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EVar "Some") (ELit (LString "ok")))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.optionalField") (ELit (LString "name"))) (EApp (EVar "D.nullable") (EVar "D.string")))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (ELit (LString "ok")))))))))))
 (DTest false "array bounds and root types are reported" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Index") (EUnOp "-" (ELit (LInt 1)))))) (EApp (EVar "MissingIndex") (EUnOp "-" (ELit (LInt 1))))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.index") (EUnOp "-" (ELit (LInt 1)))) (EVar "D.int"))) (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Index") (ELit (LInt 1))))) (EApp (EVar "MissingIndex") (ELit (LInt 1)))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.index") (ELit (LInt 1))) (EVar "D.int"))) (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EApp (EVar "Expected") (ELit (LString "object"))) (ELit (LString "null")))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.optionalField") (ELit (LString "x"))) (EVar "D.int"))) (EVar "JNull"))))))
@@ -171,3 +225,9 @@ test "nested decoders carry the effects of their steps" =
 (DTypeSig false "clockInt" (TyApp (TyApp (TyCon "D.DecoderE") (TyRow ("Clock") None)) (TyCon "Int")))
 (DFunDef false "clockInt" () (EApp (EVar "D.DecoderE") (ELam ((PVar "j")) (EBlock (DoLet false false PWild (EApp (EVar "monotonicSec") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "D.decode") (EVar "D.int")) (EVar "j")))))))
 (DTest false "nested decoders carry the effects of their steps" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EApp (EVar "D.decode") (EApp (EApp (EVar "D.field") (ELit (LString "items"))) (EApp (EVar "D.list") (EVar "clockInt")))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "items")) (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))) (EApp (EVar "JInt") (ELit (LInt 2)))))))))))
+(DTypeSig false "chunkSummary" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "chunkSummary" ((PVar "values")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "count") (PVar "final")) (ETuple (EDictApp "count") (EVar "final"))) (clause ((PVar "remaining") (PVar "count") PWild) (EBlock (DoLet false false (PVar "chunk") (EApp (EApp (EVar "take") (ELit (LInt 64))) (EVar "remaining"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "drop") (ELit (LInt 64))) (EVar "remaining"))) (EBinOp "+" (EDictApp "count") (EApp (EMethodRef "length") (EVar "chunk")))) (EApp (EVar "last") (EVar "chunk")))))))) (EApp (EApp (EApp (EVar "go") (EVar "values")) (ELit (LInt 0))) (EVar "None"))))
+(DTest false "large arrays decode without exhausting the evaluator stack" (EBlock (DoLet false false (PVar "input") (EApp (EVar "JArray") (EApp (EApp (EVar "arrayMakeWith") (ELit (LInt 50000))) (ELam ((PVar "i")) (EApp (EVar "JInt") (EVar "i")))))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "values")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EVar "head") (EVar "values"))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 50000)) (EApp (EVar "Some") (ELit (LInt 49999))))) (EApp (EVar "chunkSummary") (EVar "values"))))))) (EApp (EApp (EVar "mapErr") (EVar "D.errorMessage")) (EApp (EApp (EVar "D.decode") (EApp (EVar "D.list") (EVar "D.int"))) (EVar "input")))))))
+(DTypeSig false "checkedElement" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Json") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyCon "Int")))))
+(DFunDef false "checkedElement" ((PVar "seen") (PVar "j")) (EBlock (DoLet false false (PVar "expected") (EUnOp "!" (EVar "seen"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "+" (EVar "expected") (ELit (LInt 1))))) (DoExpr (EMatch (EVar "j") (arm (PCon "JInt" (PVar "n")) () (EIf (EBinOp "/=" (EVar "n") (EVar "expected")) (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EVar "CustomFailure") (ELit (LString "out of order"))))) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 32769))) (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EVar "CustomFailure") (ELit (LString "stop"))))) (EApp (EVar "Ok") (EVar "n"))))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EVar "CustomFailure") (ELit (LString "expected integer"))))))))))
+(DTest false "array decoding evaluates left to right and stops at the first failure" (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "input") (EApp (EVar "JArray") (EApp (EApp (EVar "arrayMakeWith") (ELit (LInt 50000))) (ELam ((PVar "i")) (EApp (EVar "JInt") (EVar "i")))))) (DoLet false false (PVar "actual") (EApp (EApp (EVar "D.decode") (EApp (EVar "D.list") (EApp (EVar "D.DecoderE") (ELam ((PVar "j")) (EApp (EApp (EVar "checkedElement") (EVar "seen")) (EVar "j")))))) (EVar "input"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Index") (ELit (LInt 32769))))) (EApp (EVar "CustomFailure") (ELit (LString "stop")))))) (EVar "actual")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 32770))) (EUnOp "!" (EVar "seen"))))))))

@@ -6,7 +6,12 @@ A grapheme is a user-perceived character, which can contain several
 Unicode codepoints. Segmentation follows Unicode 17.0.0 UAX #29.
 
 `boundaries` returns codepoint offsets, including the start and end of
-the string. `split` returns the text of each grapheme.
+the string. `split` returns the text of each grapheme. All four
+operations take O(n) time in the number of codepoints. `count` handles
+ASCII directly and otherwise decodes the input into an array of
+codepoints. `fold`, `boundaries`, and `split` each decode the input into
+an array. `count` allocates no list of clusters, while `fold` constructs
+one string per cluster.
 
 ## `count`
 

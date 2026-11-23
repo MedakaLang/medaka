@@ -1,4 +1,5 @@
 import grapheme as G
+import string as S
 import test.{expectEach, expectEqual}
 
 test "empty text has one endpoint and no clusters" = expectEach [
@@ -22,3 +23,30 @@ test "regional indicators pair from the start of each run" =
 
 test "Indic consonants linked by a virama form one cluster" =
   expectEqual ["क्ष", "x"] (G.split "क्षx")
+
+test "segmentation state survives a balanced range boundary" =
+  let prefix = S.repeat 16 "a"
+  let regional = "\{prefix}🇦🇧\{S.repeat 16 "x"}"
+  let emoji = "\{prefix}👩‍👧\{S.repeat 15 "x"}"
+  let indic = "\{prefix}क्ष\{S.repeat 15 "x"}"
+  expectEach [
+    ("regional pair", expectEqual 33 (G.count regional)),
+    ("emoji ZWJ", expectEqual 32 (G.count emoji)),
+    ("Indic conjunct", expectEqual 32 (G.count indic)),
+  ]
+
+test "long input works in the evaluator" =
+  let text = S.repeat 50000 "x"
+  let firstBoundary = match G.boundaries text
+    first :: _ => first
+    [] => -1
+  let firstCluster = match G.split text
+    first :: _ => first
+    [] => ""
+  expectEach [
+    ("ASCII count", expectEqual 50000 (G.count text)),
+    ("non-ASCII count", expectEqual 26000 (G.count (S.repeat 26000 "é"))),
+    ("fold", expectEqual 50000 (G.fold (n _ => n + 1) 0 text)),
+    ("boundaries", expectEqual 0 firstBoundary),
+    ("split", expectEqual "x" firstCluster),
+  ]

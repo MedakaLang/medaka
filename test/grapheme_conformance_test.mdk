@@ -48,7 +48,13 @@ caseText line = match split "#" line
 row : Int -> String -> (String, Expectation)
 row number line =
   let (text, expected) = parseTokens (words (caseText line)) 0 [] []
-  ("case \{intToString number}", expectEqual expected (G.boundaries text))
+  (
+    "case \{intToString number}",
+    expectEach [
+      ("boundaries", expectEqual expected (G.boundaries text)),
+      ("count", expectEqual (length expected - 1) (G.count text)),
+    ],
+  )
 
 test "all Unicode grapheme boundary cases" =
   let lines =

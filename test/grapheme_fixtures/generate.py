@@ -6,6 +6,7 @@ The output is written to stdout. The input files are available under
 https://www.unicode.org/Public/17.0.0/ucd/auxiliary/, emoji/, and ucd/.
 """
 from hashlib import sha256
+from bisect import bisect_left
 from pathlib import Path
 import sys
 
@@ -57,18 +58,43 @@ def parse(path, kind):
             merged.append((lo, hi, value))
     return merged
 
-tables = [
-    ('breakRanges', parse(source / 'GraphemeBreakProperty.txt', 'gcb')),
-    ('pictographicRanges', parse(source / 'emoji-data.txt', 'ep')),
-    ('conjunctRanges', parse(source / 'DerivedCoreProperties.txt', 'incb')),
-]
+points = [0] * 0x110000
+for name, kind, shift in [
+    ('GraphemeBreakProperty.txt', 'gcb', 0),
+    ('emoji-data.txt', 'ep', 4),
+    ('DerivedCoreProperties.txt', 'incb', 5),
+]:
+    for lo, hi, value in parse(source / name, kind):
+        for cp in range(lo, hi + 1):
+            points[cp] |= value << shift
+
+rows = []
+first = 0
+value = points[0]
+for cp in range(1, len(points) + 1):
+    next_value = points[cp] if cp < len(points) else -1
+    if next_value != value:
+        if value:
+            rows.append((first, cp - 1, value))
+        first = cp
+        value = next_value
+tables = [('combinedRanges', rows)]
 chunks = []
 for name, rows in tables:
-    packed = ''.join(f'{lo:06X}{hi:06X}{value:X}' for lo, hi, value in rows)
-    lines = [packed[i:i + 260] for i in range(0, len(packed), 260)]
+    packed = ''.join(f'{lo:06X}{hi:06X}{value:02X}' for lo, hi, value in rows)
+    lines = [packed[i:i + 280] for i in range(0, len(packed), 280)]
     body = '\n'.join('  "' + line + '"' + (',' if i < len(lines) - 1 else '')
                      for i, line in enumerate(lines))
-    chunks.append(name + ' : Array Char\n' + name + ' = toChars (concat [\n' + body + '\n])\n')
+    chunks.append(name + ' : Array Int\n' + name + ' = decodeRanges (concat [\n' + body + '\n])\n')
+
+ends = [hi for _, hi, _ in rows]
+page_starts = [bisect_left(ends, page * 1024) for page in range(1089)]
+assert max(page_starts) < 4096
+packed_index = ''.join(f'{index:03X}' for index in page_starts)
+index_lines = [packed_index[i:i + 240] for i in range(0, len(packed_index), 240)]
+index_body = '\n'.join('  "' + line + '"' + (',' if i < len(index_lines) - 1 else '')
+                       for i, line in enumerate(index_lines))
+chunks.append('pageStarts : Array Int\npageStarts = decodePageStarts (concat [\n' + index_body + '\n])\n')
 
 header = '''{- | Unicode 17.0.0 grapheme break property tables.
 
@@ -81,7 +107,7 @@ header = '''{- | Unicode 17.0.0 grapheme break property tables.
 
 import string.{concat, toChars}
 
--- Each row contains six hexadecimal digits for each bound and one for its
+-- Each row contains six hexadecimal digits for each bound and two for its
 -- property. The packed form keeps source and emitted code compact.
 
 '''
@@ -96,23 +122,90 @@ hexBound chars i =
     + hexDigit chars[i + 2] * 4096 + hexDigit chars[i + 3] * 256
     + hexDigit chars[i + 4] * 16 + hexDigit chars[i + 5]
 
-findRange : Array Char -> Int -> Int
-findRange ranges code = go 0 (arrayLength ranges / 13)
+-- Unpack once so each later binary search compares integers.
+decodeRanges : String -> Array Int
+decodeRanges packed =
+  let chars = toChars packed
+  let count = arrayLength chars / 14
+  let ranges = arrayMake (count * 3) 0
+  decodeRows chars ranges count
+  ranges
+
+decodeRows : Array Char -> Array Int -> Int -> Unit
+decodeRows chars ranges count = go 0
+  where
+    go i =
+      if i >= count then
+        ()
+      else
+        let source = i * 14
+        let target = i * 3
+        arraySetUnsafe target (hexBound chars source) ranges
+        arraySetUnsafe (target + 1) (hexBound chars (source + 6)) ranges
+        let value = hexDigit chars[source + 12] * 16 + hexDigit chars[source + 13]
+        arraySetUnsafe (target + 2) value ranges
+        go (i + 1)
+
+-- Each index is the first range whose end reaches the page start.
+decodePageStarts : String -> Array Int
+decodePageStarts packed =
+  let chars = toChars packed
+  let count = arrayLength chars / 3
+  let pages = arrayMake count 0
+  decodePageRows chars pages count
+  pages
+
+decodePageRows : Array Char -> Array Int -> Int -> Unit
+decodePageRows chars pages count = go 0
+  where
+    go i =
+      if i >= count then
+        ()
+      else
+        let offset = i * 3
+        let value = hexDigit chars[offset] * 256
+          + hexDigit chars[offset + 1] * 16 + hexDigit chars[offset + 2]
+        arraySetUnsafe i value pages
+        go (i + 1)
+
+findRange : Array Int -> Int -> Int
+findRange ranges code =
+  if code < 0 || code > 1114111 then
+    0
+  else
+    findRangeInPage ranges code (code / 1024)
+
+findRangeInPage : Array Int -> Int -> Int -> Int
+findRangeInPage ranges code page = go pageStarts[page] (min (arrayLength ranges / 3) (pageStarts[page + 1] + 1))
   where
     go lo hi =
       if lo >= hi then
         0
       else
         let mid = (lo + hi) / 2
-        let offset = mid * 13
-        let first = hexBound ranges offset
-        let last = hexBound ranges (offset + 6)
+        let offset = mid * 3
+        let first = ranges[offset]
+        let last = ranges[offset + 1]
         if code < first then
           go lo mid
         else if code > last then
           go (mid + 1) hi
         else
-          hexDigit ranges[offset + 12]
+          ranges[offset + 2]
+
+{- | The encoded Unicode grapheme properties of a codepoint.
+
+   Bits 0 through 3 hold Grapheme_Cluster_Break. Bit 4 is set for
+   Extended_Pictographic. Bits 5 and 6 hold Indic_Conjunct_Break. -}
+export
+properties : Int -> Int
+properties code =
+  let value = findRange combinedRanges code
+  if code >= 44032 && code <= 55203 then
+    let property = if (code - 44032) % 28 == 0 then 11 else 12
+    value - value % 16 + property
+  else
+    value
 
 {- | The Unicode Grapheme_Cluster_Break property as an integer.
 
@@ -120,22 +213,18 @@ findRange ranges code = go 0 (arrayLength ranges / 13)
    Prepend 6, SpacingMark 7, L 8, V 9, T 10, LV 11, LVT 12, and ZWJ 13. -}
 export
 graphemeProperty : Int -> Int
-graphemeProperty code =
-  if code >= 44032 && code <= 55203 then
-    if (code - 44032) % 28 == 0 then 11 else 12
-  else
-    findRange breakRanges code
+graphemeProperty code = properties code % 16
 
 -- | Whether the codepoint has the Unicode Extended_Pictographic property.
 export
 extendedPictographic : Int -> Bool
-extendedPictographic code = findRange pictographicRanges code == 1
+extendedPictographic code = (properties code / 16) % 2 == 1
 
 {- | The Unicode Indic_Conjunct_Break property as an integer.
 
    None is 0, Consonant is 1, Extend is 2, and Linker is 3. -}
 export
 conjunctProperty : Int -> Int
-conjunctProperty code = findRange conjunctRanges code
+conjunctProperty code = properties code / 32
 '''
 sys.stdout.write(header + '\n'.join(chunks) + '\n' + functions)

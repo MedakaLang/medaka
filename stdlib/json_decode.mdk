@@ -2,10 +2,23 @@
 
    `field`, `index`, and `list` preserve the location of an error as typed
    path segments. `optionalField` accepts an absent key; `nullable` accepts a
-   JSON null. Either still rejects a value of the wrong type. -}
+   JSON null. Either still rejects a value of the wrong type.
+
+   A decoder for a record can combine its fields with `deferMap` and
+   `deferAp`:
+
+   ```medaka
+   data User = User { name : String, age : Int } deriving (Eq, Debug)
+   user = deferAp
+     (deferMap (name age => User { name = name, age = age }) (field "name" string))
+     (field "age" int)
+   ```
+
+   Each field lookup scans an object's members from the start. Array elements
+   and composed decoders run from left to right and stop at the first error. -}
 
 import json.{Json(..), get, stringify}
-import list.{reverse}
+import array.{setInPlace}
 import string.{join}
 
 -- Both constructors identify a successful path step, not a success or error.
@@ -104,6 +117,12 @@ prependPath : PathSegment -> Result DecodeError a -> Result DecodeError a
 prependPath _ (Ok value) = Ok value
 prependPath segment (Err (DecodeError path problem)) =
   Err (DecodeError (segment :: path) problem)
+
+onDecoded : Result DecodeError a ->
+  (a -> <e> Result DecodeError b) ->
+  <e> Result DecodeError b
+onDecoded (Err e) _ = Err e
+onDecoded (Ok value) f = f value
 
 -- | Decodes any JSON value unchanged.
 export
@@ -209,14 +228,42 @@ list : DecoderE e a -> DecoderE e (List a)
 list decoder = DecoderE (j => decodeList decoder j)
 
 decodeList : DecoderE e a -> Json -> <e> Result DecodeError (List a)
-decodeList decoder (JArray items) = go 0 []
+decodeList decoder (JArray items) = start ()
   where
-    go i acc =
-      if i >= arrayLength items then
-        Ok (reverse acc)
+    start _ =
+      if arrayLength items == 0 then
+        Ok []
+      else
+        onDecoded (prependPath (Index 0) (decode decoder items[0])) (first =>
+          let output = arrayMake (arrayLength items) first
+          finish output (fill output 1 (arrayLength items)))
+    finish _ (Err e) = Err e
+    finish output (Ok _) = Ok (build output 0 (arrayLength items) [])
+    fill output lo hi =
+      if hi - lo <= 64 then
+        fillChunk output lo hi
+      else
+        let mid = lo + (hi - lo) / 2
+        match fill output lo mid
+          Err e => Err e
+          Ok _ => fill output mid hi
+    fillChunk output i hi =
+      if i >= hi then
+        Ok ()
       else match prependPath (Index i) (decode decoder items[i])
         Err e => Err e
-        Ok item => go (i + 1) (item :: acc)
+        Ok item =>
+          setInPlace i item output
+          fillChunk output (i + 1) hi
+    build output lo hi tail =
+      if hi - lo <= 64 then
+        buildChunk output (hi - 1) lo tail
+      else
+        let mid = lo + (hi - lo) / 2
+        let right = build output mid hi tail
+        build output lo mid right
+    buildChunk output i lo tail =
+      if i < lo then tail else buildChunk output (i - 1) lo (output[i] :: tail)
 decodeList _ j = expected "array" j
 
 -- | Tries each decoder until one succeeds. If all fail, returns the first error.

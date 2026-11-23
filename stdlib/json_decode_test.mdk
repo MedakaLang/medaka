@@ -1,16 +1,22 @@
 import json.{Json(..), jArray, jObject, parse}
 import json_decode as D
 import json_decode.{DecodeError(..), DecodeProblem(..), PathSegment(..)}
+import list.{drop, head, last, take}
 import test.{expectAll, expectEqual, expectOkThen}
 
-data User = User String Int deriving (Eq, Debug)
+data User = User { name : String, age : Int } deriving (Eq, Debug)
 
 user : D.Decoder User
-user = deferAp (deferMap User (D.field "name" D.string)) (D.field "age" D.int)
+user =
+  deferAp
+    (deferMap
+      (name age => User { name = name, age = age })
+      (D.field "name" D.string))
+    (D.field "age" D.int)
 
 test "decode a record from a real parsed JSON document" =
   expectOkThen
-    (j => expectEqual (Ok (User "Ada" 37)) (D.decode user j))
+    (j => expectEqual (Ok User { name = "Ada", age = 37 }) (D.decode user j))
     (parse "{\"name\":\"Ada\",\"age\":37}")
 
 test "a nested array error carries a structured path" =
@@ -121,3 +127,43 @@ test "nested decoders carry the effects of their steps" =
     (D.decode
       (D.field "items" (D.list clockInt))
       (jObject [("items", jArray [JInt 1, JInt 2])]))
+
+chunkSummary : List Int -> (Int, Option Int)
+chunkSummary values = go values 0 None
+  where
+    go [] count final = (count, final)
+    go remaining count _ =
+      let chunk = take 64 remaining
+      go (drop 64 remaining) (count + length chunk) (last chunk)
+
+test "large arrays decode without exhausting the evaluator stack" =
+  let input = JArray (arrayMakeWith 50000 (i => JInt i))
+  expectOkThen
+    (values => expectAll [
+      expectEqual (Some 0) (head values),
+      expectEqual (50000, Some 49999) (chunkSummary values),
+    ])
+    (mapErr D.errorMessage (D.decode (D.list D.int) input))
+
+checkedElement : Ref Int -> Json -> Result DecodeError Int
+checkedElement seen j =
+  let expected = !seen
+  seen := expected + 1
+  match j
+    JInt n =>
+      if n /= expected then
+        Err (DecodeError [] (CustomFailure "out of order"))
+      else if n == 32769 then
+        Err (DecodeError [] (CustomFailure "stop"))
+      else
+        Ok n
+    _ => Err (DecodeError [] (CustomFailure "expected integer"))
+
+test "array decoding evaluates left to right and stops at the first failure" =
+  let seen = Ref 0
+  let input = JArray (arrayMakeWith 50000 (i => JInt i))
+  let actual = D.decode (D.list (D.DecoderE (j => checkedElement seen j))) input
+  expectAll [
+    expectEqual (Err (DecodeError [Index 32769] (CustomFailure "stop"))) actual,
+    expectEqual 32770 !seen,
+  ]

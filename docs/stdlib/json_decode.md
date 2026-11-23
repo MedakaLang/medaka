@@ -6,6 +6,19 @@ Composable decoders from JSON values to application types.
 path segments. `optionalField` accepts an absent key; `nullable` accepts a
 JSON null. Either still rejects a value of the wrong type.
 
+A decoder for a record can combine its fields with `deferMap` and
+`deferAp`:
+
+```medaka
+data User = User { name : String, age : Int } deriving (Eq, Debug)
+user = deferAp
+(deferMap (name age => User { name = name, age = age }) (field "name" string))
+(field "age" int)
+```
+
+Each field lookup scans an object's members from the start. Array elements
+and composed decoders run from left to right and stop at the first error.
+
 ## `PathSegment`
 
 ```

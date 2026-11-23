@@ -407,6 +407,7 @@ Unicode extended grapheme clusters.
 
 Unicode 17.0.0 grapheme break property tables.
 
+- [`properties`](grapheme_data.md#properties)
 - [`graphemeProperty`](grapheme_data.md#graphemeproperty)
 - [`extendedPictographic`](grapheme_data.md#extendedpictographic)
 - [`conjunctProperty`](grapheme_data.md#conjunctproperty)

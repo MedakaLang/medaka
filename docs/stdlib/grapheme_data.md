@@ -6,6 +6,18 @@ This module stores the Unicode Character Database data used by
 grapheme segmentation. The terms for the data are in
 stdlib/UNICODE-LICENSE.txt.
 
+## `properties`
+
+```
+properties : Int -> Int
+properties code
+```
+
+The encoded Unicode grapheme properties of a codepoint.
+
+Bits 0 through 3 hold Grapheme_Cluster_Break. Bit 4 is set for
+Extended_Pictographic. Bits 5 and 6 hold Indic_Conjunct_Break.
+
 ## `graphemeProperty`
 
 ```
