@@ -1287,7 +1287,43 @@ operator's to make) is the step to take before it.
    test -f data/credential && rm -f secrets/password secrets/accounts/<did>/password
    ```
 
-3. **Run the verb as the service account.** `--did` and `--handle` are the
+3. **Plan, then run the verb as the service account.** `--plan` is the first
+   command: it makes every refusal the run makes before its lock and prints
+   the steps instead of taking them, so nothing is written, not even the lock
+   (the tree is byte-identical afterwards), and it prints no secret. It exits 0
+   with the steps, or with `data/ is already layout 2; nothing to do`, and 1
+   with the refusal as `upgrade-layout --plan: <the run's refusal>`. It takes
+   the flags the run takes, except `--force-lock`, which it refuses. Over the
+   test fixture it prints:
+
+   ```text
+   upgrade-layout --plan: data/ is layout 1; upgrading it takes 11 steps:
+   upgrade-layout --plan:  1. move secrets/key.hex to secrets/accounts/did:plc:rehearsallayoutone0001/key.hex
+   upgrade-layout --plan:  2. create data/accounts/did:plc:rehearsallayoutone0001/
+   upgrade-layout --plan:  3. move data/head into data/accounts/did:plc:rehearsallayoutone0001/
+   upgrade-layout --plan:  4. move data/blocks into data/accounts/did:plc:rehearsallayoutone0001/
+   upgrade-layout --plan:  5. move data/blobs into data/accounts/did:plc:rehearsallayoutone0001/
+   upgrade-layout --plan:  6. move data/preferences into data/accounts/did:plc:rehearsallayoutone0001/
+   upgrade-layout --plan:  7. move data/sessions into data/accounts/did:plc:rehearsallayoutone0001/
+   upgrade-layout --plan:  8. move data/credential into data/accounts/did:plc:rehearsallayoutone0001/
+   upgrade-layout --plan:  9. write data/accounts/did:plc:rehearsallayoutone0001/handle: rehearsal.test
+   upgrade-layout --plan: 10. write data/accounts/did:plc:rehearsallayoutone0001/genesis: complete
+   upgrade-layout --plan: 11. write data/layout: 2
+   upgrade-layout --plan: left in place: data/events, secrets/token.hex
+   upgrade-layout --plan: the next start hosts did:plc:rehearsallayoutone0001 as rehearsal.test; nothing was written
+   ```
+
+   The `left in place` line names every other top-level entry of `data/` and
+   `secrets/` (the start ignores them; a refusal would leave no remedy for a
+   mount's `lost+found`). A directory an interrupted run left part-way lists
+   only the steps that are left, numbered from 1.
+
+   ```sh
+   cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd upgrade-layout --plan \
+     --did <did> --handle <handle> --hostname <hostname>
+   ```
+
+   Then run it. `--did` and `--handle` are the
    account the layout-1 directory holds: the DID its signing key and
    repository were made for, and its handle. A `--did` that is not that DID is
    refused (the repository does not load under it) before anything moves.
@@ -1359,6 +1395,10 @@ byte as it was.
 | `refusing to start: <data>/accounts/ hosts no account` | Layout 2 with no account directory. A server hosting nobody is a misconfiguration. | `--init`, or restore the backup. |
 | `--init refuses <data>/: it already hosts N account(s)` | `--init` over a directory that has an account. | Start without `--init`, `--did` and `--handle`. |
 | `upgrade-layout: data directory <data>/ is already locked by another process` | A server, or another operator verb, holds the lock. | Stop the server (`systemctl stop pds`), or wait for the other run to finish. |
+| `upgrade-layout: data/ changed while this run was taking the data directory's lock …` | Something changed `data/` while a stale lock was waited out, so the plan under the lock was not the one printed before it. Nothing but the lock was written. | Run `--plan` and then the verb again. |
+| ``upgrade-layout: step `…` failed: …. Run again to finish: every step is resumable`` | A step failed after the first write (a full disk, a read-only mount, a directory where a staged file was). The message names the step and its path. | Fix what it names, then run the verb again: a re-run plans only what is left. |
+| `upgrade-layout: … stopped before the next write. Run again once the other process is gone: …` | Another process took over the lock between two steps. | Find that process and stop it, then run the verb again. |
+| `upgrade-layout --plan: --force-lock takes the data directory's lock, which --plan neither takes nor reads: …` | `--plan` and `--force-lock` were given together. | Drop `--force-lock`. |
 | `upgrade-layout:` a staged event-log entry, or a lost event-log pointer | The last write did not finish. | Start the layout-1 server once and stop it, so its recovery settles the entry, then run the verb. |
 | `upgrade-layout: secrets/password is still present beside the credential` | See step 2. | Delete `secrets/password`. |
 | `upgrade-layout: no … at the top of the data directory or in the account's directory` | No `head` or no `credential`: the directory was never bootstrapped. | Run the layout-1 server over it first, so the account has a repository and a credential, and delete `secrets/password`. |
