@@ -132,10 +132,12 @@ dependency is declared once in the manifest, at its own path, under its own
 package name, and is not named like a stdlib module; each dependency has a
 registered instance of the checker, which runs over it in the same call, and its
 findings are the consumer's; and an interface a dependency's pure directory
-declares is vetted. Last, no `medaka.toml` but the project's own, in any letter
-case, exists below the project root, because the loader reads the nearest one
-to an entry and a nested manifest would rebind a dependency's imports for every
-entry below it.
+declares is vetted. Last, no `medaka.toml` but the project's own exists below the
+project root, because the loader reads the nearest one to an entry and a nested
+manifest would rebind a dependency's imports for every entry below it. The
+checker refuses one by its name (ASCII letter case, or U+212A for the `k`) and
+refuses any directory in which the loader's own file-exists test finds
+`medaka.toml`, so it follows whatever spelling the filesystem resolves.
 
 The checker is one module in the `xcrypto` test kit, used by all three
 packages, and a refusal names the rule that produced it.

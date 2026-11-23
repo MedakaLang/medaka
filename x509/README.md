@@ -107,7 +107,7 @@ slower, and another box or another load moves every figure.
 
 | File | Wall time |
 |---|---|
-| `x509/test/boundary_test.mdk`, the whole file | 5 s |
+| `x509/test/boundary_test.mdk`, the whole file | 31 s |
 | `x509/test/der_test.mdk`, the whole file | 5 s |
 | `x509/test/parse_error_test.mdk`, the whole file | 1 s |
 | `x509/test/algorithms_test.mdk`, the whole file | 3 s |
@@ -116,9 +116,11 @@ slower, and another box or another load moves every figure.
 | `x509/testkit/shared_test.mdk`, the whole file | 3 s |
 
 About 5 s or less each: `--filter "domain:"`, `"vendored:"`, `"large:"` and
-`"scaling:"` on each of the four test files that have such rows, and, on
-`boundary_test.mdk`, `"real tree"` (4 to 5 s), `"module list"` and `"scratch:"`
-(2 s each). No file is near two minutes.
+`"scaling:"` on each of the four test files that have such rows.
+`x509/test/boundary_test.mdk` also runs `xcrypto`'s check over its tree, which is
+why it is the slowest file in the table; its `--filter` times were not
+measured. The boundary files' walls are one measured set, in
+`xcrypto/README.md`, "Running the boundary tests".
 
 ## The modules
 
@@ -341,9 +343,10 @@ a hash, for comparing a 1 MiB `Bytes` without `Debug`, which is quadratic.
 
 ### `x509/test/boundary_test.mdk`
 
-The test defines `x509Boundary`, the instance of `xcryptoBoundary` for this
-project: `lib` is a pure directory that may load only the stdlib and itself,
-and is fenced off from `testkit`. Its real-tree test holds that `x509/lib`
+The test imports `x509Boundary`, the registered instance of the checker for this
+project, from `xcrypto/testkit/boundary.mdk`: `lib` is a pure directory that
+may load the stdlib, `x509/lib`, `xcrypto/lib` and `xcrypto/vartime`, and is
+fenced off from `testkit`. Its real-tree test holds that `x509/lib`
 holds exactly the modules the test lists, that the checker scans that many, and
 that it finds nothing. What the checker judges (the closed import world, the
 host labels a pure module may name, the interfaces it may implement, no `test`
@@ -367,7 +370,9 @@ deps row names `(xcrypto, lib)` and `(xcrypto, vartime)`. Because a deps row
 names `xcrypto`, the check also runs `xcryptoBoundary` over `xcrypto/`, its
 findings are reported as `x509`'s with the prefix `dependency xcrypto: `, and
 `x509/medaka.toml` must declare `xcrypto = "../xcrypto"`. No `medaka.toml` may
-sit below `x509/`, in any letter case. The rules, the refusal classes C1 to C8
+sit below `x509/`: the checker refuses one by its name in any ASCII letter case
+or with U+212A for the `k`, and one whose directory the filesystem resolves to
+`medaka.toml` under any other spelling. The rules, the refusal classes C1 to C8
 and what is not claimed are in `xcrypto/README.md`, "What the checker is".
 
 The real-tree test, "real tree: x509/lib holds exactly the named modules, all
@@ -500,7 +505,7 @@ shared box and no test holds the figure; the test holds the bound of 10 times.
 | The serial is kept as encoded (zero is `00`), and a non-minimal one is refused. | `certificate_test.mdk` "domain: the serial is read as encoded" | C-M17 (read as its magnitude): `serial zero` goes red. E6 (no INTEGER check): the non-minimal serial goes red. |
 | `extensionNamed` finds an extension by its OID, and gives `None` when it is absent. | `certificate_test.mdk` "domain: extensionNamed finds an extension by OID" | E9 (always `None`): the first-extension row goes red. |
 | `x509/lib` holds exactly the modules the boundary test lists, all scanned, and the `x509` instance finds nothing. | `boundary_test.mdk` "real tree" | B-M1: a module added to `lib/` that the list does not name, and a listed module missing from the tree, each go red. |
-| A `lib/` module that imports `xcrypto.vartime.nat`, and one that names a host effect, are each found by the `x509` instance. | `boundary_test.mdk` "scratch:" and "module list" | B-M2: in a scratch tree, the first module gets two findings (`imports xcrypto.vartime.nat, which is neither a stdlib module nor spelled from one of [lib]`, and `loads .../xcrypto/vartime/nat.mdk, which is neither in the stdlib nor under one of [lib]`) and the second one (`names Stdout in say : Display a => a -> <Stdout> Unit`); the two modules made clean give 0 findings where 3 are expected, and the row goes red. "module list" holds both directions of B-M1 in a scratch tree. |
+| Under the `x509` instance, a `lib/` module that imports `xcrypto.vartime.nat` and one that imports `xcrypto.lib.hkdf` are clean; a `lib/` module that imports a module of `xcrypto/testkit` is found, with the spelling, loaded-file and closure findings, and one that prints is found with the host-label finding, and nothing else. | `boundary_test.mdk` "scratch: lib modules importing xcrypto.vartime.nat and xcrypto.lib.hkdf are clean", "scratch: a lib module importing xcrypto's test kit, and one that prints, are each found, and nothing else" and "module list" | No mutant is recorded for these rows. "module list" holds both directions of B-M1 in a scratch tree. |
 
 ## What is not claimed
 

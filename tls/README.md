@@ -206,7 +206,7 @@ holds a growth class.
 | # | Claim | Test: file and title words | Control: label, named input, seen red | Status |
 |---|---|---|---|---|
 | C65 | `tls/lib` holds exactly the modules `expectedLib` names, the checker scans each and finds nothing. | `tls/test/boundary_test.mdk`: "real tree: tls/lib holds exactly the named modules, all scanned, no findings" | B-M1: an unlisted module added to `tls/lib`: `member 2 of 4: expected Ok ["lib/alert.mdk", ... "lib/wire.mdk"] but got Ok [..., "lib/extra.mdk", ...]`; a listed module (`alert`) moved away: the same assertion, `got Ok ["lib/codec_error.mdk", ...]`. | held; re-run on this tree |
-| C66 | Under the `tls` boundary instance, a `lib/` module importing `xcrypto.lib.hkdf` gets three findings and one that calls `println` gets a host-label finding, and nothing else is found. | `tls/test/boundary_test.mdk`: "scratch: a lib module importing xcrypto.lib.hkdf, and one that prints, are each found, and nothing else" | B-M2: `pureDirs = []`. `member 4 of 4: expected Ok 7 but got Ok 0` (real tree); `member 1 of 6: expected 4 but got 0` (scratch). | held; re-run on this tree |
+| C66 | Under the `tls` boundary instance, `lib/` modules importing `xcrypto.lib.hkdf` and `x509.lib.algorithms` are clean; one spelling `xcrypto.vartime` and one that calls `println` are each found, and nothing else is found; a `lib/` module importing a dependency's test kit, or `x509`'s, is found. | `tls/test/boundary_test.mdk`: "scratch: lib modules importing xcrypto.lib.hkdf and x509.lib.algorithms are clean", "scratch: a lib module spelling xcrypto.vartime, and one that prints, are each found, and nothing else", "scratch: a lib module importing a dependency's test kit is found, and nothing else" and "scratch: a lib module importing x509's test kit is found" | B-M2: `pureDirs = []`. `member 4 of 4: expected Ok 7 but got Ok 0` (real tree). No result is recorded for the scratch tests. | the real-tree result was seen when the row was written; not re-run on this tree |
 
 
 ## Layout
@@ -290,19 +290,21 @@ every figure, and a cold cache is slower.
 
 | File | Wall time, whole file |
 |---|---|
+| `tls/test/boundary_test.mdk` | 63 s |
+| `xcrypto/test/boundary_test.mdk` (for the sibling's checker, run once) | 61 s |
+| `x509/test/boundary_test.mdk` | 31 s |
 | `tls/test/messages_test.mdk` | 30 s |
 | `tls/test/handshake_test.mdk` | 18 s |
-| `tls/test/boundary_test.mdk` | 6 s |
 | `tls/test/record_test.mdk` | 4 s |
 | `tls/test/extensions_test.mdk` | 4 s |
 | `tls/test/vector_provenance_test.mdk`, `codepoints_test.mdk`, `wire_test.mdk` | 3 s each |
 | `tls/test/alert_test.mdk`, `codec_error_test.mdk` | 2 s each |
 | `tls/testkit/{build,codec,rfc8446,rfc8448}_test.mdk` | 2 s or less each |
-| `xcrypto/test/boundary_test.mdk` (for the sibling's checker, run once) | 58 s |
-| `x509/test/boundary_test.mdk` | 5 s |
 
 `--filter "domain:"` under both engines took between 1.5 and 5 s per file (the same
-single measurement). No file is near two minutes.
+single measurement). The three boundary files' walls are one measured set, the
+same in `xcrypto/README.md`, "Running the boundary tests" and `x509/README.md`;
+`tls/test/boundary_test.mdk` also runs `x509`'s and `xcrypto`'s checks.
 
 ## The modules
 
@@ -549,9 +551,11 @@ boundary checker of `xcrypto/testkit/boundary.mdk`, through `checkBoundary`.
 also runs `x509Boundary` and `xcryptoBoundary` over their trees, their findings
 are reported as `tls`'s with the prefix `dependency x509: ` or
 `dependency xcrypto: `, and `tls/medaka.toml` must declare both. No
-`medaka.toml` may sit below `tls/`, in any letter case. The rules, the refusal
-classes C1 to C8 and what is not claimed are in `xcrypto/README.md`, "What the
-checker is".
+`medaka.toml` may sit below `tls/`: the checker refuses one by its name in any
+ASCII letter case or with U+212A for the `k`, and one whose directory the
+filesystem resolves to `medaka.toml` under any other spelling. The rules, the
+refusal classes C1 to C8 and what is not claimed are in `xcrypto/README.md`,
+"What the checker is".
 
 The real-tree test, "real tree: tls/lib holds exactly the named modules, all
 scanned, no findings", holds that `tls/lib` holds exactly the modules its
