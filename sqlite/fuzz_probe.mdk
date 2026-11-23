@@ -1,0 +1,97 @@
+-- | sqlite/fuzz_probe.mdk — the subject the differential fuzzer grades.
+--
+--     fuzz_probe <db> "<SQL>"
+--
+-- Runs ONE statement through the CLI's own SQL path (`parseStmt`, then
+-- `sql_path.runStmt`, which `sqlite/main.mdk` runs it with), and prints each result row on one line as a comma-separated list of exact SQL
+-- literals, so that `SELECT <line>` in `sqlite3` gives back the same values.
+-- The grader (`sqlite/test/sql_fuzz.mdk`) has `sqlite3` render both this
+-- output and its own answer; no Medaka code reads either rendering's values.
+--
+-- A refusal is one `error: <message>` line on stderr and the exit status of its
+-- class, as the CLI's.
+--
+-- The literal of each storage class:
+--
+--   NULL                     NULL
+--   INTEGER                  its decimal digits
+--   REAL                     the shortest text that reads back as the same
+--                            double; `9e999` and `-9e999` for the infinities;
+--                            NaN as `NaN`, which is no literal, so a NaN can
+--                            never agree with a value `sqlite3` gives
+--   TEXT                     '...' with each quote doubled; a text holding a
+--                            control character, or bytes that are not UTF-8,
+--                            as CAST(X'..' AS TEXT), so a row stays one line
+--   BLOB                     X'..'
+
+import lib.recordfmt.{Cell(..)}
+import lib.sqlparse.{parseStmt}
+import lib.sqlexec.{outRows}
+import lib.dberror.{DbError, resultCode}
+import sql_path.{runStmt}
+import bytes as B
+import hex.{encodeUpper}
+import io.{eprintln}
+import math.{isInfinite, isNaN}
+import string.{contains, join, replaceAll}
+import u8 as U8
+
+-- The literal `sqlite3` reads back as the cell's value.
+cellLiteral : Cell -> String
+cellLiteral CNull = "NULL"
+cellLiteral (CInt n) = intToString n
+cellLiteral (CInt64 x) = display x
+cellLiteral (CText s) = textLiteral s
+cellLiteral (CTextRaw b) = rawTextLiteral (B.fromArrayAssumeByteDomain b)
+cellLiteral (CBlob b) = "X'\{encodeUpper (B.fromArrayAssumeByteDomain b)}'"
+cellLiteral (CFloat f) = realLiteral f
+
+textLiteral : String -> String
+textLiteral s =
+  let utf8 = B.encodeUtf8 s
+  if B.any isControlByte utf8 then
+    rawTextLiteral utf8
+  else
+    "'\{replaceAll "'" "''" s}'"
+
+rawTextLiteral : B.Bytes -> String
+rawTextLiteral b = "CAST(X'\{encodeUpper b}' AS TEXT)"
+
+-- A byte below space, or DEL.  No byte of a multi-byte UTF-8 character is one.
+isControlByte : U8 -> Bool
+isControlByte b =
+  let n = U8.toInt b
+  n < 32 || n == 127
+
+-- A REAL's literal always holds a `.` or an exponent, so `sqlite3` reads it as
+-- a REAL and never as an INTEGER.
+realLiteral : Float -> String
+realLiteral f
+  | isNaN f = "NaN"
+  | isInfinite f = if f > 0.0 then "9e999" else "-9e999"
+  | otherwise = realDigits (floatToString f)
+
+realDigits : String -> String
+realDigits t = if contains "." t || contains "e" t then t else t ++ ".0"
+
+printRow : List Cell -> <Stdout> Unit
+printRow cells = println (join "," (map cellLiteral cells))
+
+runSql : String -> String -> <Stdout, Stderr, FileRead, FileWrite> Unit
+runSql path sql = match parseStmt sql
+  Err e => refuse e
+  Ok st => match runStmt path st
+    Err e => refuse e
+    Ok out => each printRow (outRows out)
+
+refuse : DbError -> <Stderr> Unit
+refuse e =
+  eprintln "error: \{e}"
+  exit (resultCode e)
+
+main : <Stdout, Stderr, FileRead, FileWrite> Unit
+main = match args ()
+  [path, sql] => runSql path sql
+  _ =>
+    eprintln "usage: fuzz_probe <db> \"<SQL>\""
+    exit 1
