@@ -223,6 +223,8 @@ classOf f =
     "C5"
   else if contains "not a vetted interface" f then
     "C7"
+  else if contains "nested manifest" f then
+    "C8"
   else if contains "does not typecheck" f then
     "R6"
   else if contains "has the path of the stdlib module" f then
@@ -594,3 +596,88 @@ test "matrix: dependencies named like a stdlib module or directory, or a spellin
     (map reservedCells [
       "list", "crypto", "lib", "vartime", "testkit", "shell", "test"
     ])
+
+-- | An `x509/lib` manifest declaring `xcrypto` where it is, so that it
+-- changes no import the cells write.
+x509LibManifest : (String, String)
+x509LibManifest =
+  ("x509/lib/medaka.toml", manifestFor "x509" ["xcrypto = \"../../xcrypto\""])
+
+test "matrix: a medaka.toml below a project's root" = runGroups [
+  manifestCells
+    "a manifest in tls/lib, the pure directory, declaring both dependencies where they are"
+    [
+      (
+        "tls/lib/medaka.toml",
+        manifestFor "tls" [
+          "xcrypto = \"../../xcrypto\"", "x509 = \"../../x509\""
+        ],
+      ),
+    ]
+    ["C8"],
+  manifestCells
+    "a manifest in tls/lib binding lib to xcrypto/vartime, which captures xcrypto/lib/a's lib.r"
+    [
+      (
+        "tls/lib/medaka.toml",
+        manifestFor "tls" [
+          "xcrypto = \"../../xcrypto\"", "x509 = \"../../x509\"",
+          "lib = \"../../xcrypto/vartime\""
+        ],
+      ),
+      ("xcrypto/vartime/r.mdk", "export\nr : Int -> Int\nr x = x * 99\n"),
+    ]
+    ["C4", "C8"],
+  manifestCells
+    "a manifest in tls/lib/sub, below the pure directory"
+    [("tls/lib/sub/medaka.toml", manifestFor "tls" [])]
+    ["C8"],
+  manifestCells
+    "a manifest in tls/test, outside every pure directory"
+    [("tls/test/medaka.toml", manifestFor "tls" [])]
+    ["C8"],
+  manifestCells
+    "a manifest in tls/testkit, outside every pure directory"
+    [("tls/testkit/medaka.toml", manifestFor "tls" [])]
+    ["C8"],
+  manifestCells
+    "a manifest in x509/lib, a dependency's pure directory"
+    [x509LibManifest]
+    ["C6"],
+  asX509
+    (manifestCells
+      "x509 with a manifest in x509/lib, its pure directory"
+      [x509LibManifest]
+      ["C8"]),
+  manifestCells
+    "a manifest at the project root only, beside tls/lib/old-medaka.toml"
+    [("tls/lib/old-medaka.toml", manifestFor "tls" [])]
+    accepted,
+]
+
+-- | `tlsBoundary` with `xcrypto/extra` in its deps row.
+extraTls : Boundary
+extraTls = { tlsBoundary |
+  deps = [("lib", [("xcrypto", "lib"), ("x509", "lib"), ("xcrypto", "extra")])],
+}
+
+-- | `registered` with `extra` a pure directory of `xcrypto`, and `extraTls`.
+extraRegistry : List Boundary
+extraRegistry = [
+  { xcryptoBoundary | pureDirs = ["lib", "vartime", "extra"] },
+  x509Boundary,
+  extraTls,
+]
+
+-- | A `tls` cell whose deps row names `xcrypto/extra`, the tree adding `files`.
+extraCells : String -> List (String, String) -> Cells
+extraCells label files =
+  let cells = manifestCells label files ["C6"]
+  { cells | consumer = extraTls, registry = extraRegistry }
+
+test "matrix: a deps-row directory that holds no module" = runGroups [
+  extraCells "xcrypto/extra absent" [],
+  extraCells "xcrypto/extra holding only a test sibling" [
+    ("xcrypto/extra/x_test.mdk", ""),
+  ],
+]

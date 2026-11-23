@@ -26,11 +26,15 @@
      no directory its fences name. So every alias and interface a pure module
      names is declared in the stdlib or in a module these rules read.
    - R5 holds only for the module as its own entry. The loader resolves an
-     import against a dependency's name first, then the importing module's
-     owning root, then the entry's directory, the project root and the
-     stdlib. The owning root is the entry's directory when the checker views
-     a module alone, and the project root for an importer elsewhere in the
-     project. So every import a pure module writes names a stdlib module or
+     import against the dependencies first, those of the nearest
+     `medaka.toml` at or above the entry's directory before those of each
+     dependency's root manifest, then against the importing module's owning
+     root, the entry's directory, the directory of that nearest manifest and
+     the stdlib. Rule (vi) makes that manifest the project's root manifest
+     for every entry in the project. The owning root is the entry's
+     directory when the checker views a module alone, and the project root
+     for an importer elsewhere in the project. So every import a pure module
+     writes names a stdlib module or
      is spelled from the project root under an allowed directory
      (`spellingFindings`), its file under the project root exists and is
      among the files the checker's loader opened for the module
@@ -74,12 +78,27 @@
      directory a registered instance names, `shell` or `test`, no name is
      repeated, and every line of the section is exactly `name = "path"`.
    - (iv) Every deps-row dependency has a registered instance, each paired
-     directory is pure there, and that instance's check runs over `root/n`
-     in the same call, once per project; its findings are `P`'s, prefixed
-     `dependency <n>: `.
+     directory is pure there and holds a module, and that instance's check
+     runs over `root/n` in the same call, once per project; its findings are
+     `P`'s, prefixed `dependency <n>: `.
    - (v) The vetted interfaces are `pureIfaces`, those `P`'s pure
      directories declare, and those the pure directories of each deps-row
      dependency declare.
+   - (vi) No path under `P` but `P/medaka.toml` is named `medaka.toml`. The
+     loader walks up from an entry's directory, by its path as written, to
+     the nearest path of that name, a link included, and reads that manifest's
+     dependencies and project root, so any other would govern every entry
+     below it, the checker's own view of a module and a consumer's entry in
+     `test/` alike, unread by (iii). A module loaded through a dependency
+     reads only that dependency's root manifest, and the dependency's own
+     check holds (vi) over its tree, under (iv).
+
+   (ii) is an inclusion: it does not ask that a dependency file of `L(M)`
+   be a target `M` spells or a file such a target loads. A dependency's
+   import binds the same file for `M` as for its own instance because,
+   under (vi), every entry in `P` or in a reached project reads the
+   dependencies of root manifests only, which (iii) judges and which name no
+   directory an import is spelled from.
 
    Every finding of a class carries its phrase, and no other class's:
 
@@ -90,15 +109,16 @@
    | C3 reach (i) | `importFindings` | `nor under one of`, or `fenced off by` |
    | C4 closure (ii) | `closureFindings` | `captured import` |
    | C5 manifest (iii) | `manifestFindings` | `dependency manifest` |
-   | C6 instance (iv) | `instanceFindings` | the finding starts `dependency <n>: ` |
+   | C6 instance (iv) | `instanceFindings`, `emptyRowFindings` | the finding starts `dependency <n>: ` |
    | C7 interface (v) | `implFindings` | `not a vetted interface` |
+   | C8 nested manifest (vi) | `nestedManifestFindings` | `nested manifest` |
 
    An own spelling's absent or unread target stays R5's `rootFindings`; C2
    adds that its canonical path is under the spelled directory, so a
    symbolic link is judged by what it points at. -}
 
-import fs.{fixtureFiles}
-import list.{drop, head, init, lookup, nub, reverse, take, takeWhile}
+import fs.{fixtureFiles, walkDir}
+import list.{drop, head, init, lookup, nub, reverse, take, takeWhile, zip}
 import path.{isAbsolute, segments, stripPrefix}
 import string.{
   contains,
@@ -985,6 +1005,34 @@ pairFinding registry (n, e) = match instanceOf registry n
       ]
   None => []
 
+{- | One finding per deps-row pair `(n, e)` whose directory, as spelled,
+   holds no module but test siblings: nothing a consumer spells from it can
+   load, and `n`'s instance checks nothing there. -}
+emptyRowFindings : List ((String, String), Spelled) -> List String
+emptyRowFindings rows = flatMap emptyRow rows
+
+emptyRow : ((String, String), Spelled) -> List String
+emptyRow ((n, e), s) =
+  if any (f => not (endsWith "_test.mdk" f.relative)) s.targets then
+    []
+  else
+    [
+      "dependency \{n}: dependency instance: the deps-row directory \{e} holds no module",
+    ]
+
+{- | One finding per path of `paths`, every path under the project at
+   `projectDir`, directories included, that is named `medaka.toml` and is
+   not `projectDir/medaka.toml`. -}
+export
+nestedManifestFindings : String -> List String -> List String
+nestedManifestFindings projectDir paths =
+  map
+    (p =>
+      "\{p}: nested manifest: the loader reads it in place of \{projectDir}/medaka.toml for every entry below it")
+    (filter
+      (p => endsWith "/medaka.toml" p && p /= "\{projectDir}/medaka.toml")
+      paths)
+
 -- | The instance `registry` names for the project `n`.
 instanceOf : List Boundary -> String -> Option Boundary
 instanceOf registry n = find (i => i.project == n) registry
@@ -1102,6 +1150,14 @@ namedDirs b =
       ++ map fst b.shellDirs
       ++ flatMap snd b.imports
       ++ map snd b.fences)
+
+-- | Every path under `dir`, directories included; nothing when `dir` is absent.
+pathsIn : String -> <FileRead> Result String (List String)
+pathsIn dir =
+  if not (fileExists dir) then
+    Ok []
+  else
+    mapErr (e => "could not walk \{dir}: \{e}") (walkDir dir)
 
 -- | Every `.mdk` file under `dir`; nothing when `dir` is absent.
 modulesIn : String -> <FileRead> Result String (List String)
@@ -1403,8 +1459,9 @@ manifestOf root project rows =
 
 {- | `b`'s check, after its dependencies': the zones viewed, the module
    rules, the shadow and own-file rules, rule (iii) over its manifest and
-   those of every project it reaches, and rule (iv) over the reports of its
-   deps-row dependencies in `done`. -}
+   those of every project it reaches, rule (vi) over its tree, and rule (iv)
+   over its deps-row directories and the reports of its deps-row
+   dependencies in `done`. -}
 scanProject : Call ->
   List (String, Checked) ->
   Boundary ->
@@ -1415,13 +1472,15 @@ scanProject call done b = do
   viewed <- traverse (viewZone call.bin root b) zones
   let projectDir = "\{root}/\{b.project}"
   paths <- modulesIn projectDir
+  walked <- pathsIn projectDir
   let projectFiles = map (projectFile projectDir) paths
   let shadowed =
     shadowFindings
       call.callModules
       projectDir
       (map (f => f.relative) projectFiles)
-  spelled <- traverse (spelledOf root) (nub (flatMap (z => z.row) zones))
+  let pairs = nub (flatMap (z => z.row) zones)
+  spelled <- traverse (spelledOf root) pairs
   let closure = closureOf call.registry b
   let ctx = Context {
     boundary = b,
@@ -1458,7 +1517,9 @@ scanProject call done b = do
       flatMap ownFileOf views
         ++ shadowed
         ++ flatMap (manifestFindings call.reserved) manifests
-        ++ instanceFindings call.registry b checked,
+        ++ nestedManifestFindings projectDir walked
+        ++ instanceFindings call.registry b checked
+        ++ emptyRowFindings (zip pairs spelled),
   }
   Ok Checked {
     report =

@@ -25,6 +25,7 @@ import testkit.boundary.{
   instanceFindings,
   interfaceNames,
   manifestFindings,
+  nestedManifestFindings,
   ownFileFindings,
   registered,
   rootFindings,
@@ -743,3 +744,15 @@ test "instanceFindings: an unregistered dependency, a cycle, a directory not pur
         ("x509", Report { scanned = 0, findings = [] }),
       ]),
   ]
+
+test "nestedManifestFindings: the root manifest and a near-miss name are clean, a medaka.toml at any depth below the root is a finding" =
+  expectEqual
+    [
+      "/r/tls/lib/medaka.toml: nested manifest: the loader reads it in place of /r/tls/medaka.toml for every entry below it",
+      "/r/tls/test/deep/medaka.toml: nested manifest: the loader reads it in place of /r/tls/medaka.toml for every entry below it",
+    ]
+    (nestedManifestFindings "/r/tls" [
+      "/r/tls/medaka.toml", "/r/tls/lib", "/r/tls/lib/u.mdk",
+      "/r/tls/lib/medaka.toml", "/r/tls/lib/old-medaka.toml", "/r/tls/test",
+      "/r/tls/test/deep", "/r/tls/test/deep/medaka.toml"
+    ])
