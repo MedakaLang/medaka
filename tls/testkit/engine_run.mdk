@@ -1,12 +1,16 @@
-{- | Drives a `lib.engine` engine over a transport, live or replayed: the one
-   home of that loop for the tests of the `tls` project.
+{- | Drives a `lib.engine` engine over a transport, live or replayed, for the
+   tests of the `tls` project. The loop is `lib.drive`'s `driveUntil`, the
+   one the drivers of `tls/shell` run; this module adds the application's
+   inputs at their points.
 
    A `Transport` is two functions: `out` sends bytes, and `inn` returns
    some, an empty result being the end of the connection. `runEngine` sends
    every `Transmit` of the engine, gives the application's `Input`s at the
    points their `Cue`s name, and feeds each chunk the transport returns as
    `Received`, until the engine closes or the transport ends. It returns the
-   engine, every output in order and every byte sent.
+   engine, every output in order and every byte sent. Between two cues the
+   engine may receive `readBudget` of `lib.drive`'s default options; more is
+   an error.
 
    `runOver` is the same loop over the two functions themselves, for a caller
    that holds a socket: the loop never mentions the `Transport` type, whose
@@ -24,8 +28,20 @@
    a replay is deterministic. -}
 import bytes.{Bytes}
 import bytes as B
-import list.{reverse}
-import lib.engine.{Engine, Input(..), Output(..), step}
+import lib.drive.{
+  ConnectOptions(..),
+  Shown(..),
+  TlsError(..),
+  defaultConnectOptions,
+  driveUntil,
+  emitted,
+  emptyShown,
+  fed,
+  followedBy,
+  shownOutputs,
+  stepCell,
+}
+import lib.engine.{Engine, Input(..), Output(..)}
 
 -- | The two functions of a transport: send bytes, and receive some (empty
 -- at the end of the connection).
@@ -58,89 +74,52 @@ export
 replayChunk : Int
 replayChunk = 97
 
--- | The loop's state: the engine, the cues not yet given, the outputs and
--- bytes so far (newest first), and what the outputs have shown.
-data Loop = Loop {
-  current : Engine,
-  pending : List Cue,
-  seen : List (List Output),
-  sentLog : List Bytes,
-  established : Bool,
-  delivered : Int,
-  closed : Bool,
-}
-
--- | `loop` once `outputs` are seen.
-absorb : Loop -> List Output -> Loop
-absorb loop outputs =
-  fold absorbOne { loop | seen = outputs :: loop.seen } outputs
-
--- | `loop` once one output is seen.
-absorbOne : Loop -> Output -> Loop
-absorbOne loop (Transmit bytes) = { loop | sentLog = bytes :: loop.sentLog }
-absorbOne loop (Deliver bytes) =
-  { loop | delivered = loop.delivered + B.length bytes }
-absorbOne loop (Established _) = { loop | established = True }
-absorbOne loop PeerClosed = loop
-absorbOne loop (Unsent _) = loop
-absorbOne loop (Closed _) = { loop | closed = True }
-
--- | Sends the bytes of every `Transmit`, in order.
-transmitAll : (Bytes -> <e> Result String Unit) ->
-  List Output ->
-  <e> Result String Unit
-transmitAll _ [] = Ok ()
-transmitAll send ((Transmit bytes) :: rest) = do
-  () <- send bytes
-  transmitAll send rest
-transmitAll send (_ :: rest) = transmitAll send rest
-
--- | Whether the loop has reached a point.
-reached : Loop -> Point -> Bool
+-- | Whether what was shown has reached a point.
+reached : Shown -> Point -> Bool
 reached _ AtStart = True
-reached loop OnEstablished = loop.established
-reached loop (OnDelivered n) = loop.delivered >= n
+reached shown OnEstablished = isSome shown.negotiation
+reached shown (OnDelivered n) = shown.deliveredLength >= n
 
--- | `loop` after the engine's step on `input`, its outputs sent.
-stepped : (Bytes -> <e> Result String Unit) ->
-  Loop ->
-  Input ->
-  <e> Result String Loop
-stepped send loop input =
-  let (engine, outputs) = step loop.current input
-  map
-    (_ => absorb { loop | current = engine } outputs)
-    (transmitAll send outputs)
+-- | Whether the first of `cues` is due once `shown` is shown.
+cueDue : List Cue -> Shown -> Bool
+cueDue [] _ = False
+cueDue (cue :: _) shown = reached shown cue.at
 
--- | The run once the loop stops.
-runOf : Loop -> Run
-runOf loop = Run {
-  engine = loop.current,
-  outputs = flatMap (out => out) (reverse loop.seen),
-  sent = B.concat (reverse loop.sentLog),
-}
+-- | The bytes of the `Transmit` among outputs, if it is one.
+transmitted : Output -> Option Bytes
+transmitted (Transmit bytes) = Some bytes
+transmitted _ = None
 
--- | Gives the first cue when its point is reached; else receives a chunk.
-driven : (Bytes -> <e> Result String Unit) ->
-  (Unit -> <e> Result String Bytes) ->
-  Loop ->
-  <e> Result String Run
-driven send receive = go
+{- | Gives each cue when its point is reached, and between cues drives the
+   engine until the next is due, the engine closes or the transport ends. -}
+cued : (Input -> List Output) ->
+  (Bytes -> <e> Result TlsError Unit) ->
+  (Unit -> <e> Result TlsError Bytes) ->
+  List Cue ->
+  Shown ->
+  <e> Result TlsError Shown
+cued stepper send receive cues shown = go cues shown
   where
-    go loop = match loop.pending
-      cue :: rest if reached loop cue.at => do
-        next <- stepped send { loop | pending = rest } cue.input
-        go next
-      _ =>
-        if loop.closed then
-          Ok (runOf loop)
-        else do
-          chunk <- receive ()
-          if B.isEmpty chunk then
-            Ok (runOf loop)
-          else do
-            next <- stepped send loop (Received chunk)
-            go next
+    go pending sofar =
+      if cueDue pending sofar then
+        given pending sofar
+      else if isSome sofar.fault || sofar.transportEnded then
+        Ok sofar
+      else
+        let budget = defaultConnectOptions.readBudget
+        let due = later => cueDue pending (followedBy sofar later)
+        match driveUntil stepper send receive budget due
+          Err e => Err e
+          Ok later => go pending (followedBy sofar later)
+    given [] sofar = Ok sofar
+    given (cue :: rest) sofar = do
+      next <- fed stepper send sofar cue.input
+      go rest next
+
+-- | The text of a run's failure: a transport's own text as it gave it.
+failureText : TlsError -> String
+failureText (TransportFailed why) = why
+failureText e = display e
 
 {- | The run of an engine and its first outputs, as `start` returns them,
    over a transport given as its two functions, the application giving each
@@ -151,18 +130,22 @@ runOver : (Engine, List Output) ->
   (Bytes -> <e> Result String Unit) ->
   (Unit -> <e> Result String Bytes) ->
   <e> Result String Run
-runOver (engine, first) cues send receive = do
-  let loop = Loop {
-    current = engine,
-    pending = cues,
-    seen = [],
-    sentLog = [],
-    established = False,
-    delivered = 0,
-    closed = False,
-  }
-  () <- transmitAll send first
-  driven send receive (absorb loop first)
+runOver (engine, first) cues send receive =
+  let cell = Ref engine
+  let transmit = bytes => mapErr TransportFailed (send bytes)
+  let take = _ => mapErr TransportFailed (receive ())
+  let ran = do
+    opened <- emitted transmit emptyShown first
+    cued (stepCell cell) transmit take cues opened
+  match ran
+    Err e => Err (failureText e)
+    Ok shown =>
+      let outputs = shownOutputs shown
+      Ok Run {
+        engine = !cell,
+        outputs = outputs,
+        sent = B.concat (filterMap transmitted outputs),
+      }
 
 {- | `runOver` over a `Transport`. -}
 export

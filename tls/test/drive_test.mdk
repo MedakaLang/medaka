@@ -1,0 +1,462 @@
+{- | The bookkeeping of `lib.drive` and the texts of the errors a driver
+   gives, over constructed values and bytes and no file, socket or process,
+   so every test here runs under both engines.
+
+   The `domain:` rows hold `endingError` for each `Ending`, the fate of a
+   refusal's alert read from the step that ended the connection, and the
+   loop's bounds (a byte budget checked before a receive, a stop predicate
+   checked before the first, the transport's end, an engine that closes);
+   and one text per constructor of `Reason` (each constructor of the sums
+   its payloads are), of `Ending` and of `TlsError`: none empty, none holding
+   the `Debug` form of `Bytes`, each naming its value or its clause. -}
+import bytes.{Bytes}
+import list.{replicate}
+import string.{contains}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectFalse,
+  expectNotEqual,
+  expectTrue,
+}
+import time.{seconds}
+import x509.lib.chain.{PathRefusal(..), Position(..)}
+import x509.lib.names.{NameRefusal(..)}
+import x509.lib.parse_error.{ParseError(..)}
+import x509.lib.signature.{SignatureRefusal(..)}
+import xcrypto.lib.refusal.{Refusal(..)}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
+import lib.codec_error.{CodecError(..)}
+import lib.drive.{
+  AlertFate(..),
+  Shown(..),
+  TlsError(..),
+  absorbed,
+  driveUntil,
+  emptyShown,
+  endingError,
+  stepCell,
+}
+import lib.engine.{Ending(..), Engine, Output(..)}
+import lib.handshake.{HandshakeType(..)}
+import lib.handshake_rules.{
+  Arrival(..),
+  Bound(..),
+  Holder(..),
+  Mismatch(..),
+  Reason(..),
+}
+import lib.record.{ContentType(..)}
+import lib.record_protection.{ProtectionError(..)}
+import testkit.engine_session.{startFrom, startedOf, withLoaded}
+
+-- # Endings
+
+-- | A fatal alert of `d`.
+fatalAlert : AlertDescription -> Alert
+fatalAlert d = Alert { level = Fatal, description = d }
+
+test "domain: endingError maps every ending, a path refusal to CertificateRefused" = expectRows
+  [
+    ("Shutdown", expectEqual SessionClosed (endingError Shutdown)),
+    ("Canceled", expectEqual SessionClosed (endingError Canceled)),
+    (
+      "AlertSent of a path refusal",
+      expectEqual
+        (CertificateRefused BadCertificate CaAsLeaf)
+        (endingError (AlertSent BadCertificate (PathRefused CaAsLeaf))),
+    ),
+    (
+      "AlertSent of any other reason",
+      expectEqual
+        (LocalRefusal DecodeError CertificateListEmpty AlertTransmitted)
+        (endingError (AlertSent DecodeError CertificateListEmpty)),
+    ),
+    (
+      "AlertReceived",
+      expectEqual
+        (PeerAlert (fatalAlert CertificateRequired))
+        (endingError (AlertReceived (fatalAlert CertificateRequired))),
+    ),
+  ]
+
+-- | The ending of a refusal of this client's.
+refusalEnding : Ending
+refusalEnding = AlertSent DecryptError FinishedRefused
+
+test "domain: a refusal's alert is transmitted when its record is the output before Closed, and withheld otherwise" = expectRows
+  [
+    (
+      "Transmit, then Closed",
+      expectEqual
+        (Some (LocalRefusal DecryptError FinishedRefused AlertTransmitted))
+        (absorbed emptyShown [
+          Transmit (asBytes [21]),
+          Closed refusalEnding,
+        ]).fault,
+    ),
+    (
+      "Closed alone",
+      expectEqual
+        (Some (LocalRefusal DecryptError FinishedRefused AlertWithheld))
+        (absorbed emptyShown [Closed refusalEnding]).fault,
+    ),
+    (
+      "a delivery, then Closed",
+      expectEqual
+        (Some (LocalRefusal DecryptError FinishedRefused AlertWithheld))
+        (absorbed emptyShown [
+          Deliver (asBytes [1]),
+          Closed refusalEnding,
+        ]).fault,
+    ),
+    (
+      "no Closed",
+      expectEqual None (absorbed emptyShown [Transmit (asBytes [21])]).fault,
+    ),
+  ]
+
+-- # The loop
+
+-- | An engine that has sent its ClientHello and waits for a ServerHello.
+waitingEngine : Result String Engine
+waitingEngine = do
+  at <- startFrom
+    []
+    "2026-01-01T00:00:00Z"
+    "localhost"
+    (asBytes (replicate 96 7))
+  Ok (fst (startedOf at))
+
+-- | A receiver that serves `chunks` in order, then the transport's end, and
+-- counts its calls in `calls`.
+served : Ref Int -> Ref (List Bytes) -> Unit -> Result TlsError Bytes
+served calls chunks _ =
+  calls := !calls + 1
+  match !chunks
+    [] => Ok empty
+    chunk :: rest =>
+      chunks := rest
+      Ok chunk
+
+-- | A sender that sends nowhere.
+nowhere : Bytes -> Result TlsError Unit
+nowhere _ = Ok ()
+
+-- | A handshake record header that declares 2^14 bytes, then ten bytes at a
+-- time of a body that never completes within the budget.
+endlessRecord : List Bytes
+endlessRecord =
+  asBytes [22, 3, 3, 64, 0] :: replicate 1700 (asBytes (replicate 10 0))
+
+-- | The server's plaintext handshake_failure alert record.
+failureRecord : Bytes
+failureRecord = asBytes [21, 3, 3, 0, 2, 2, 40]
+
+-- | `check` of the outcome of `driveUntil` over `chunks` with `budget` and
+-- `done`, and of the receiver's calls.
+drivenOver : List Bytes ->
+  Int ->
+  (Shown -> Bool) ->
+  (Result TlsError Shown -> Int -> Expectation) ->
+  Expectation
+drivenOver chunks budget done check = withLoaded waitingEngine (engine =>
+  let calls = Ref 0
+  let source = Ref chunks
+  let outcome =
+    driveUntil (stepCell (Ref engine)) nowhere (served calls source) budget done
+  check outcome !calls)
+
+-- | Whether nothing is asked to stop the loop.
+never : Shown -> Bool
+never _ = False
+
+test "domain: the loop checks its budget before a receive, its stop predicate before the first, and stops at the transport's end and at the engine's" = expectRows
+  [
+    (
+      "a record that does not complete within the budget",
+      drivenOver endlessRecord 100 never (outcome calls => expectAll [
+        expectEqual (Err (OverBudget 100)) (map (s => s.bytesRead) outcome),
+        expectEqual 11 calls,
+      ]),
+    ),
+    (
+      "a predicate that holds at once",
+      drivenOver
+        [failureRecord]
+        100
+        (_ => True)
+        (outcome calls => expectAll [
+          expectEqual (Ok 0) (map (s => s.bytesRead) outcome),
+          expectEqual 0 calls,
+        ]),
+    ),
+    (
+      "the transport's end",
+      drivenOver [] 100 never (outcome calls => expectAll [
+        expectEqual
+          (Ok (True, None))
+          (map (s => (s.transportEnded, s.fault)) outcome),
+        expectEqual 1 calls,
+      ]),
+    ),
+    (
+      "the engine closing on the peer's alert, with bytes still to come",
+      drivenOver
+        [failureRecord, failureRecord]
+        100
+        never
+        (outcome calls => expectAll [
+          expectEqual
+            (Ok (Some (PeerAlert (fatalAlert HandshakeFailure))))
+            (map (s => s.fault) outcome),
+          expectEqual 1 calls,
+        ]),
+    ),
+  ]
+
+-- # Texts
+
+-- | The `Debug` form of a `Bytes` value starts so.
+bytesDebug : String
+bytesDebug = "Bytes \""
+
+-- | A row of one text: not empty, no `Debug` of `Bytes`, and holding `needle`,
+-- the value or the clause it must name.
+textRow : String -> String -> String -> (String, Expectation)
+textRow label needle text = (
+  label,
+  expectAll [
+    expectNotEqual "" text,
+    expectFalse (contains bytesDebug text),
+    expectTrue (contains needle text),
+  ],
+)
+
+-- | A row of the text of one `Reason`.
+reasonRow : String -> String -> Reason -> (String, Expectation)
+reasonRow label needle reason = textRow label needle (display reason)
+
+-- | A refusal of the AEAD or of a key length.
+lengthRefusal : Refusal
+lengthRefusal = WrongLength "x25519 public key" 32 31
+
+-- | One value of every constructor of `Reason`, and of the sums its payloads
+-- are, with what its text must name.
+reasonRows : List (String, Expectation)
+reasonRows = [
+  reasonRow
+    "CodecRefused"
+    "length 20000"
+    (CodecRefused (RecordTooLong 3 "length" 20000 16640)),
+  reasonRow "RecordRefused BadTag" "40 bytes" (RecordRefused (BadTag 40)),
+  reasonRow
+    "RecordRefused InnerTooLong"
+    "16386"
+    (RecordRefused (InnerTooLong 16386)),
+  reasonRow "RecordRefused AllZeroInner" "§ 5.4" (RecordRefused AllZeroInner),
+  reasonRow
+    "RecordRefused InnerTypeRefused"
+    "type is 99"
+    (RecordRefused (InnerTypeRefused 99)),
+  reasonRow
+    "RecordRefused EmptyContent"
+    "alert"
+    (RecordRefused (EmptyContent AlertContent)),
+  reasonRow
+    "RecordRefused OuterTypeRefused"
+    "handshake"
+    (RecordRefused (OuterTypeRefused Handshake)),
+  reasonRow
+    "RecordRefused SequenceExhausted"
+    "77"
+    (RecordRefused (SequenceExhausted 77)),
+  reasonRow
+    "RecordRefused SequenceOutOfRange"
+    "-1"
+    (RecordRefused (SequenceOutOfRange -1)),
+  reasonRow
+    "RecordRefused ContentTooLong"
+    "16385 bytes"
+    (RecordRefused (ContentTooLong 16385 4)),
+  reasonRow
+    "RecordRefused NegativePadding"
+    "-2"
+    (RecordRefused (NegativePadding -2)),
+  reasonRow
+    "RecordRefused ProtectedChangeCipherSpec"
+    "change_cipher_spec"
+    (RecordRefused ProtectedChangeCipherSpec),
+  reasonRow
+    "RecordRefused AeadRefused"
+    "x25519 public key"
+    (RecordRefused (AeadRefused lengthRefusal)),
+  reasonRow
+    "OutOfState MessageArrived"
+    "finished"
+    (OutOfState (MessageArrived FinishedType)),
+  reasonRow
+    "OutOfState RecordArrived"
+    "application_data"
+    (OutOfState (RecordArrived ApplicationData)),
+  reasonRow "OutOfState SecondRetry" "§ 4.1.4" (OutOfState SecondRetry),
+  reasonRow
+    "OutOfState KeyChangeUnaligned"
+    "server_hello"
+    (OutOfState (KeyChangeUnaligned ServerHelloType)),
+  reasonRow
+    "OutOfState HandshakeInterleaved"
+    "change_cipher_spec"
+    (OutOfState (HandshakeInterleaved ChangeCipherSpec)),
+  reasonRow "VersionMissing" "0x0303" (VersionMissing 0x0303),
+  reasonRow "LegacyVersionObsolete" "0x0300" (LegacyVersionObsolete 0x0300),
+  reasonRow "RetryLegacyVersion" "0x0301" (RetryLegacyVersion 0x0301),
+  reasonRow
+    "OfferMismatch VersionNotOffered"
+    "0x0303"
+    (OfferMismatch (VersionNotOffered 0x0303)),
+  reasonRow
+    "OfferMismatch SuiteNotOffered"
+    "0x1301"
+    (OfferMismatch (SuiteNotOffered 0x1301)),
+  reasonRow
+    "OfferMismatch SessionIdNotEchoed"
+    "§ 4.1.3"
+    (OfferMismatch SessionIdNotEchoed),
+  reasonRow
+    "OfferMismatch GroupNotOffered"
+    "0x0017"
+    (OfferMismatch (GroupNotOffered 0x0017)),
+  reasonRow
+    "OfferMismatch GroupAlreadyShared"
+    "0x001d"
+    (OfferMismatch (GroupAlreadyShared 0x001d)),
+  reasonRow
+    "OfferMismatch ShareRefused"
+    "x25519 public key"
+    (OfferMismatch (ShareRefused lengthRefusal)),
+  reasonRow
+    "OfferMismatch RetryChangesNothing"
+    "cookie"
+    (OfferMismatch RetryChangesNothing),
+  reasonRow
+    "OfferMismatch SuiteChangedAfterRetry"
+    "0x1302"
+    (OfferMismatch (SuiteChangedAfterRetry 0x1303 0x1302)),
+  reasonRow
+    "OfferMismatch SchemeNotOffered"
+    "0x0201"
+    (OfferMismatch (SchemeNotOffered 0x0201)),
+  reasonRow
+    "OfferMismatch SchemeForCertificatesOnly"
+    "0x0401"
+    (OfferMismatch (SchemeForCertificatesOnly 0x0401)),
+  reasonRow
+    "ExtensionMisplaced in the ServerHello"
+    "ServerHello holds extension 0"
+    (ExtensionMisplaced InServerHello 0),
+  reasonRow
+    "ExtensionNotOffered in the HelloRetryRequest"
+    "HelloRetryRequest holds extension 16"
+    (ExtensionNotOffered InRetry 16),
+  reasonRow
+    "ExtensionNotOffered in the EncryptedExtensions"
+    "EncryptedExtensions holds extension 16"
+    (ExtensionNotOffered InEncryptedExtensions 16),
+  reasonRow
+    "ExtensionNotOffered in a certificate entry"
+    "certificate entry holds extension 5"
+    (ExtensionNotOffered InCertificateEntry 5),
+  reasonRow
+    "ExtensionMissing in the CertificateRequest"
+    "CertificateRequest lacks extension 13"
+    (ExtensionMissing InCertificateRequest 13),
+  reasonRow
+    "ContextNotEmpty"
+    "4 bytes"
+    (ContextNotEmpty CertificateRequestType 4),
+  reasonRow "CertificateListEmpty" "§ 4.4.2.4" CertificateListEmpty,
+  reasonRow
+    "CertificateUnreadable"
+    "certificate 2"
+    (CertificateUnreadable 2 (HighTagNumber 9)),
+  reasonRow "TooManyCertificates" "11 certificates" (TooManyCertificates 10 11),
+  reasonRow "PathRefused" "the leaf is a CA" (PathRefused CaAsLeaf),
+  reasonRow "SignatureRefused" "§ 4.4.3" (SignatureRefused SignatureInvalid),
+  reasonRow "FinishedRefused" "§ 4.4.4" FinishedRefused,
+  reasonRow
+    "OverBound DroppedChangeCipherSpecs"
+    "more than 2 change_cipher_spec"
+    (OverBound DroppedChangeCipherSpecs 2),
+  reasonRow
+    "OverBound PostHandshakeMessages"
+    "more than 32"
+    (OverBound PostHandshakeMessages 32),
+]
+
+test "domain: the text of every Reason names its value or its clause, and holds no bytes" =
+  expectRows reasonRows
+
+-- | One value of every constructor of `Ending`, with what its text must name.
+endingRows : List (String, Expectation)
+endingRows = [
+  textRow "Shutdown" "close_notify" (display Shutdown),
+  textRow "Canceled" "user_canceled" (display Canceled),
+  textRow
+    "AlertSent"
+    "decrypt_error"
+    (display (AlertSent DecryptError FinishedRefused)),
+  textRow
+    "AlertReceived"
+    "fatal alert certificate_required"
+    (display (AlertReceived (fatalAlert CertificateRequired))),
+  textRow
+    "AlertReceived of another level"
+    "level 7"
+    (display
+      (AlertReceived Alert { level = OtherLevel 7, description = CloseNotify })),
+]
+
+test "domain: the text of every Ending names its alert or its clause, and holds no bytes" =
+  expectRows endingRows
+
+-- | One value of every constructor of `TlsError`, with what its text must name.
+errorRows : List (String, Expectation)
+errorRows = [
+  textRow
+    "TransportFailed"
+    "Connection refused"
+    (display (TransportFailed "Connection refused")),
+  textRow
+    "DeadlinePassed"
+    "handshakeDeadline"
+    (display (DeadlinePassed (seconds 10))),
+  textRow "OverBudget" "1048576 bytes" (display (OverBudget 1048576)),
+  textRow "PeerVanished" "close_notify" (display PeerVanished),
+  textRow
+    "PeerAlert"
+    "certificate_required"
+    (display (PeerAlert (fatalAlert CertificateRequired))),
+  textRow
+    "LocalRefusal, sent"
+    "the alert was sent"
+    (display (LocalRefusal DecryptError FinishedRefused AlertTransmitted)),
+  textRow
+    "LocalRefusal, withheld"
+    "not sent"
+    (display (LocalRefusal DecryptError FinishedRefused AlertWithheld)),
+  textRow
+    "CertificateRefused"
+    "unknown_ca"
+    (display (CertificateRefused UnknownCa (NoIssuer Leaf))),
+  textRow "SessionClosed" "connect" (display SessionClosed),
+  textRow
+    "NotAnIdentity"
+    "subjectAltName"
+    (display (NotAnIdentity NoSubjectAltName)),
+]
+
+test "domain: the text of every TlsError names its value and what to do, and holds no bytes" =
+  expectRows errorRows

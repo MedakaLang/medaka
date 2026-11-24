@@ -1,0 +1,318 @@
+{- | What a driver of `lib.engine` does with the engine's outputs, shared by
+   the blocking driver, the non-blocking one and the test kit's runs: the
+   error a caller is given, the options of a connection, the record of what
+   the outputs showed, and the one loop that feeds received bytes to an
+   engine and sends what it transmits.
+
+   # The engine cell
+
+   The loop never holds an engine. It is given a stepper, a function that
+   reads the engine from the caller's one cell, steps it, and writes the
+   engine `step` returned back before it gives the outputs (`stepCell` is
+   that function over a `Ref`); only then does the loop do the IO the
+   outputs ask for. So no engine value is stepped twice and none is held
+   across a call to the transport, which the nonce obligation of
+   `lib.engine` requires.
+
+   # Bounds
+
+   `driveUntil` stops when the stop predicate holds of what the outputs
+   showed, when the engine closes, or when the transport ends (an empty
+   receive). Before each receive it compares the bytes read in the call with
+   its budget. A clock is the receiver's to read: a receiver that keeps a
+   deadline checks it before it waits.
+
+   # Errors
+
+   `TlsError` has one constructor per way a connection ends other than as
+   asked, and `endingError` maps each `Ending` of the engine to one. A
+   refusal of the server's certificate path is `CertificateRefused`; every
+   other refusal of this client's is `LocalRefusal`, which says whether the
+   alert went out: the engine sends none after this client's close_notify,
+   nor one it cannot seal. `endingError` cannot see that, so it reads an
+   alert as transmitted, and `absorbed` corrects it from the outputs of the
+   step that ended the connection. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{reverse}
+import time.{Duration, seconds}
+import x509.lib.chain.{Limits, PathRefusal, defaultLimits}
+import x509.lib.names.{NameRefusal}
+import lib.alert.{Alert, AlertDescription}
+import lib.engine.{
+  Ending(..),
+  Engine,
+  EngineLimits,
+  Input(..),
+  Negotiated,
+  Output(..),
+  defaultEngineLimits,
+  step,
+}
+import lib.handshake_rules.{Reason(..)}
+import lib.record.{maxCiphertext}
+
+-- # Errors
+
+-- | Whether the alert of a refusal of this client's was transmitted.
+public export data AlertFate =
+  | AlertTransmitted
+  | AlertWithheld
+  deriving (Eq, Debug)
+
+{- | How a connection failed: the host's transport refused (its message); the
+   handshake deadline passed (the deadline); the peer sent the bytes of the
+   budget without completing what was asked (the budget); the peer ended
+   TCP without close_notify; the peer's alert; this client refused (its
+   alert, why, and whether the alert went out); this client refused the
+   server's certificate path (its alert and x509's refusal); the session is
+   closed; the host is not a name a certificate can be checked against. -}
+public export data TlsError =
+  | TransportFailed String
+  | DeadlinePassed Duration
+  | OverBudget Int
+  | PeerVanished
+  | PeerAlert Alert
+  | LocalRefusal AlertDescription Reason AlertFate
+  | CertificateRefused AlertDescription PathRefusal
+  | SessionClosed
+  | NotAnIdentity NameRefusal
+  deriving (Eq, Debug)
+
+{- | The value at fault and what to do about it. The payloads are a host
+   message, a duration, a count, an alert, a `Reason`, x509's refusals: none
+   holds a key or a secret. -}
+export impl Display TlsError where
+  display (TransportFailed why) = "the connection failed: \{why}"
+  display (DeadlinePassed d) =
+    "the handshake did not complete within \{d}: the server is unreachable or slow; raise handshakeDeadline in ConnectOptions if it is only slow"
+  display (OverBudget n) =
+    "the peer sent \{n} bytes without completing the handshake or a record of data: raise readBudget in ConnectOptions if the peer is honest"
+  display PeerVanished =
+    "the peer ended the TCP connection without close_notify, so what it sent may be cut short (RFC 8446 § 6.1)"
+  display (PeerAlert alert) = display (AlertReceived alert)
+  display (LocalRefusal d reason AlertTransmitted) =
+    "\{AlertSent d reason}; the alert was sent"
+  display (LocalRefusal d reason AlertWithheld) =
+    "\{AlertSent d reason}; the alert was not sent, as the write side was closed"
+  display (CertificateRefused d why) =
+    "this client refused the server's certificate with \{d}: \{why}; check the host name and that the trust store holds the server's root"
+  display SessionClosed =
+    "the session is closed: nothing is sent or received after close, the peer's close_notify ends reading, and a new session needs connect"
+  display (NotAnIdentity why) =
+    "the host is not a name a certificate can be checked against: \{why}"
+
+{- | The error of an ending, an `AlertSent` read as transmitted. Both sides
+   closing, or a handshake canceled, leaves the session closed. -}
+export
+endingError : Ending -> TlsError
+endingError Shutdown = SessionClosed
+endingError Canceled = SessionClosed
+endingError (AlertSent d (PathRefused why)) = CertificateRefused d why
+endingError (AlertSent d reason) = LocalRefusal d reason AlertTransmitted
+endingError (AlertReceived alert) = PeerAlert alert
+
+-- | `e`, a refusal of this client's marked as withheld unless `sent`.
+withFate : Bool -> TlsError -> TlsError
+withFate False (LocalRefusal d reason _) = LocalRefusal d reason AlertWithheld
+withFate _ e = e
+
+{- | The error of the ending among the outputs of one step, if one is there:
+   the engine transmits a refusal's alert as the output just before the
+   `Closed`, or not at all. -}
+stepFault : Bool -> List Output -> Option TlsError
+stepFault _ [] = None
+stepFault sent ((Closed ending) :: _) =
+  Some (withFate sent (endingError ending))
+stepFault _ ((Transmit _) :: rest) = stepFault True rest
+stepFault _ (_ :: rest) = stepFault False rest
+
+-- # Options
+
+{- | What a connection allows: how long the handshake may take, how long one
+   send or receive may wait, the bytes asked of one receive, the bytes one
+   handshake or one read of data may take, x509's bounds of the path, and
+   the engine's bounds. -}
+public export data ConnectOptions = ConnectOptions {
+  handshakeDeadline : Duration,
+  operationTimeout : Duration,
+  readChunk : Int,
+  readBudget : Int,
+  pathBounds : Limits,
+  engineBounds : EngineLimits,
+} deriving (Eq, Debug)
+
+-- | The five bytes of a record header (RFC 8446 § 5.1).
+recordHeader : Int
+recordHeader = 5
+
+{- | Ten seconds for the handshake, as Go's `http.DefaultTransport` allows;
+   thirty for one send or receive; one receive asks for a whole protected
+   record; a handshake or a read of data may take 2^20 bytes, room for any
+   certificate chain the engine's bounds admit; the default bounds of x509
+   and of the engine. -}
+export
+defaultConnectOptions : ConnectOptions
+defaultConnectOptions = ConnectOptions {
+  handshakeDeadline = seconds 10,
+  operationTimeout = seconds 30,
+  readChunk = recordHeader + maxCiphertext,
+  readBudget = 1024 * 1024,
+  pathBounds = defaultLimits,
+  engineBounds = defaultEngineLimits,
+}
+
+-- # What the outputs showed
+
+{- | What a drive's outputs showed: each step's outputs (the newest step
+   first), the handshake agreed, the data delivered (the newest first) and
+   its length, whether the peer's close_notify was read, whether an input
+   came back `Unsent`, the ending as an error, whether the transport ended,
+   and the bytes received. -}
+public export data Shown = Shown {
+  seenSteps : List (List Output),
+  negotiation : Option Negotiated,
+  deliveries : List Bytes,
+  deliveredLength : Int,
+  peerClosed : Bool,
+  unsentInput : Bool,
+  fault : Option TlsError,
+  transportEnded : Bool,
+  bytesRead : Int,
+}
+
+-- | Nothing shown yet.
+export
+emptyShown : Shown
+emptyShown = Shown {
+  seenSteps = [],
+  negotiation = None,
+  deliveries = [],
+  deliveredLength = 0,
+  peerClosed = False,
+  unsentInput = False,
+  fault = None,
+  transportEnded = False,
+  bytesRead = 0,
+}
+
+-- | Every output shown, in order.
+export
+shownOutputs : Shown -> List Output
+shownOutputs shown = flatMap identity (reverse shown.seenSteps)
+
+-- | The data delivered, in order.
+export
+deliveredBytes : Shown -> Bytes
+deliveredBytes shown = B.concat (reverse shown.deliveries)
+
+-- | What `earlier` showed and then `later`.
+export
+followedBy : Shown -> Shown -> Shown
+followedBy earlier later = Shown {
+  seenSteps = later.seenSteps ++ earlier.seenSteps,
+  negotiation = match earlier.negotiation
+    Some n => Some n
+    None => later.negotiation,
+  deliveries = later.deliveries ++ earlier.deliveries,
+  deliveredLength = earlier.deliveredLength + later.deliveredLength,
+  peerClosed = earlier.peerClosed || later.peerClosed,
+  unsentInput = earlier.unsentInput || later.unsentInput,
+  fault = match earlier.fault
+    Some e => Some e
+    None => later.fault,
+  transportEnded = earlier.transportEnded || later.transportEnded,
+  bytesRead = earlier.bytesRead + later.bytesRead,
+}
+
+-- | `shown` once one output is seen.
+absorbOne : Shown -> Output -> Shown
+absorbOne shown (Transmit _) = shown
+absorbOne shown (Deliver bytes) = { shown |
+  deliveries = bytes :: shown.deliveries,
+  deliveredLength = shown.deliveredLength + B.length bytes,
+}
+absorbOne shown (Established n) = { shown | negotiation = Some n }
+absorbOne shown PeerClosed = { shown | peerClosed = True }
+absorbOne shown (Unsent _) = { shown | unsentInput = True }
+absorbOne shown (Closed _) = shown
+
+-- | `shown` once the outputs of one step are seen.
+export
+absorbed : Shown -> List Output -> Shown
+absorbed shown outputs =
+  let seen =
+    fold absorbOne { shown | seenSteps = outputs :: shown.seenSteps } outputs
+  match (seen.fault, stepFault False outputs)
+    (None, Some e) => { seen | fault = Some e }
+    _ => seen
+
+-- # The loop
+
+{- | The stepper of the engine in `cell`: the engine is read, stepped on the
+   input, and the engine `step` returns is written back before the outputs
+   are given. -}
+export
+stepCell : Ref Engine -> Input -> List Output
+stepCell cell input =
+  let (next, outputs) = step !cell input
+  cell := next
+  outputs
+
+-- | Sends the bytes of every `Transmit`, in order.
+transmitAll : (Bytes -> <e> Result TlsError Unit) ->
+  List Output ->
+  <e> Result TlsError Unit
+transmitAll _ [] = Ok ()
+transmitAll send ((Transmit bytes) :: rest) = match send bytes
+  Err e => Err e
+  Ok () => transmitAll send rest
+transmitAll send (_ :: rest) = transmitAll send rest
+
+-- | `shown` once `outputs` are seen, their records sent first, in order.
+export
+emitted : (Bytes -> <e> Result TlsError Unit) ->
+  Shown ->
+  List Output ->
+  <e> Result TlsError Shown
+emitted send shown outputs =
+  map (_ => absorbed shown outputs) (transmitAll send outputs)
+
+-- | `shown` once the stepper has taken `input` and its records are sent.
+export
+fed : (Input -> List Output) ->
+  (Bytes -> <e> Result TlsError Unit) ->
+  Shown ->
+  Input ->
+  <e> Result TlsError Shown
+fed stepper send shown input = emitted send shown (stepper input)
+
+{- | Receives and feeds the engine until `done` holds of what the outputs
+   showed, the engine closes or the transport ends; `OverBudget` when
+   `budget` bytes have been received with none of these. A failure of the
+   transport is the error the sender or receiver gives. -}
+export
+driveUntil : (Input -> List Output) ->
+  (Bytes -> <e> Result TlsError Unit) ->
+  (Unit -> <e> Result TlsError Bytes) ->
+  Int ->
+  (Shown -> Bool) ->
+  <e> Result TlsError Shown
+driveUntil stepper send receive budget done = go emptyShown
+  where
+    go shown =
+      if done shown || isSome shown.fault || shown.transportEnded then
+        Ok shown
+      else if shown.bytesRead >= budget then
+        Err (OverBudget budget)
+      else match receive ()
+        Err e => Err e
+        Ok chunk =>
+          if B.isEmpty chunk then
+            Ok ({ shown | transportEnded = True })
+          else
+            let counted =
+              { shown | bytesRead = shown.bytesRead + B.length chunk }
+            match fed stepper send counted (Received chunk)
+              Err e => Err e
+              Ok next => go next

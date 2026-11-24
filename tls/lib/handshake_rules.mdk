@@ -54,6 +54,7 @@ import bytes.{Bytes}
 import bytes as B
 import list.{lookup, zip}
 import time.{DateTime}
+import u16 as U16
 import x509.lib.algorithms.{SignatureAlgorithm(..), publicKeyOf}
 import x509.lib.certificate.{Certificate(..), certificateFromDer}
 import x509.lib.chain.{Limits, PathRefusal(..), ValidPath, verifyServerPath}
@@ -106,7 +107,7 @@ import lib.messages.{
   messageOf,
 }
 import lib.record.{ContentType}
-import lib.record_protection.{ProtectionError, protectionAlert}
+import lib.record_protection.{ProtectionError(..), protectionAlert}
 
 -- # What was offered
 
@@ -206,6 +207,124 @@ public export data Reason =
   | FinishedRefused
   | OverBound Bound Int
   deriving (Eq, Debug)
+
+-- | A 16-bit code as `0x` and four hex digits, as RFC 8446 writes versions,
+-- suites, groups and schemes.
+codeHex : Int -> String
+codeHex n = "0x\{U16.toHex (U16.truncate n)}"
+
+-- | The message an extension was found in.
+holderText : Holder -> String
+holderText InServerHello = "the ServerHello"
+holderText InRetry = "the HelloRetryRequest"
+holderText InEncryptedExtensions = "the EncryptedExtensions"
+holderText InCertificateEntry = "a certificate entry"
+holderText InCertificateRequest = "the CertificateRequest"
+
+-- | What arrived out of state, and the clause that orders the handshake.
+arrivalText : Arrival -> String
+arrivalText (MessageArrived t) =
+  "a \{t} message arrived where the handshake allows none (RFC 8446 Appendix A.1)"
+arrivalText (RecordArrived ct) =
+  "a \{ct} record arrived where the connection allows none (RFC 8446 § 5)"
+arrivalText SecondRetry =
+  "the server sent a second HelloRetryRequest (RFC 8446 § 4.1.4)"
+arrivalText (KeyChangeUnaligned t) =
+  "the \{t} message, after which the keys change, did not end its record (RFC 8446 § 5.1)"
+arrivalText (HandshakeInterleaved ct) =
+  "a \{ct} record arrived between the fragments of a handshake message (RFC 8446 § 5.1)"
+
+-- | The value the offer rules out, and the clause that rules it out.
+mismatchText : Mismatch -> String
+mismatchText (VersionNotOffered v) =
+  "the server selected version \{codeHex v}, which was not offered: this client speaks TLS 1.3 (0x0304) only (RFC 8446 § 4.2.1)"
+mismatchText (SuiteNotOffered s) =
+  "the server selected cipher suite \{codeHex s}, which was not offered (RFC 8446 § 4.1.3)"
+mismatchText SessionIdNotEchoed =
+  "the server's legacy_session_id_echo is not the session id offered (RFC 8446 § 4.1.3)"
+mismatchText (GroupNotOffered g) =
+  "the server chose group \{codeHex g}, which was not offered (RFC 8446 § 4.2.8)"
+mismatchText (GroupAlreadyShared g) =
+  "the HelloRetryRequest asks for a share of group \{codeHex g}, which the ClientHello already holds (RFC 8446 § 4.2.8)"
+mismatchText (ShareRefused why) =
+  "the server's key share is refused: \{why} (RFC 8446 § 4.2.8.2)"
+mismatchText RetryChangesNothing =
+  "the HelloRetryRequest holds no cookie and no key_share, so a second ClientHello would not change (RFC 8446 § 4.1.4)"
+mismatchText (SuiteChangedAfterRetry asked chosen) =
+  "the ServerHello selected cipher suite \{codeHex chosen} after the HelloRetryRequest selected \{codeHex asked} (RFC 8446 § 4.1.4)"
+mismatchText (SchemeNotOffered s) =
+  "the CertificateVerify uses signature scheme \{codeHex s}, which was not offered (RFC 8446 § 4.4.3)"
+mismatchText (SchemeForCertificatesOnly s) =
+  "the CertificateVerify uses \{codeHex s}, an RSASSA-PKCS1-v1_5 scheme kept for certificates (RFC 8446 § 4.4.3)"
+
+-- | The bound that was spent, and the field of `EngineLimits` that sets it.
+boundText : Bound -> Int -> String
+boundText DroppedChangeCipherSpecs n =
+  "the server sent more than \{n} change_cipher_spec records, the bound maxDroppedCcs of EngineLimits (RFC 8446 § 5)"
+boundText PostHandshakeMessages n =
+  "the server sent more than \{n} post-handshake messages or user_canceled alerts with no application data between, the bound maxPostHandshakeRun of EngineLimits"
+
+-- | Why a record was not protected or opened. A refusal on sending names a
+-- limit of this client's, never the peer's bytes.
+protectionText : ProtectionError -> String
+protectionText (BadTag n) =
+  "a record of \{n} bytes of ciphertext fails its authentication tag: it was altered, or sealed under other keys (RFC 8446 § 5.2)"
+protectionText (InnerTooLong n) =
+  "a record opens to \{n} bytes of inner plaintext, over 2^14 + 1 (RFC 8446 § 5.4)"
+protectionText AllZeroInner =
+  "a record opens to zero bytes only, with no content type (RFC 8446 § 5.4)"
+protectionText (InnerTypeRefused code) =
+  "a record's inner content type is \{code}, which a protected record may not carry (RFC 8446 § 5.4)"
+protectionText (EmptyContent ct) =
+  "a protected \{ct} record has no content (RFC 8446 § 5.1)"
+protectionText (OuterTypeRefused ct) =
+  "a record of outer type \{ct} arrived after the keys were set, where only application_data may (RFC 8446 § 5.2)"
+protectionText (SequenceExhausted n) =
+  "the sequence number reached \{n}, the last this client uses under one key (RFC 8446 § 5.3): open a new connection"
+protectionText (SequenceOutOfRange n) =
+  "the sequence number \{n} is negative, which no record has"
+protectionText (ContentTooLong size padding) =
+  "\{size} bytes of content and \{padding} of padding are over 2^14 + 1 (RFC 8446 § 5.4)"
+protectionText (NegativePadding n) = "a padding of \{n} bytes is negative"
+protectionText ProtectedChangeCipherSpec =
+  "a change_cipher_spec is never protected (RFC 8446 § 5)"
+protectionText (AeadRefused why) = "ChaCha20-Poly1305 refused its input: \{why}"
+
+{- | What was refused and the clause of RFC 8446, or the bound, that refuses
+   it. Every payload is a code, a count, a type or a refusal of the codec,
+   the AEAD, x509 or the signature check: none holds a key or a secret. -}
+export impl Display Reason where
+  display (CodecRefused e) =
+    "the peer sent bytes the TLS 1.3 codec cannot read: \{e} (RFC 8446 § 4, § 5)"
+  display (RecordRefused e) = protectionText e
+  display (OutOfState a) = arrivalText a
+  display (VersionMissing v) =
+    "the server hello, of legacy_version \{codeHex v}, holds no supported_versions: the server does not speak TLS 1.3, the one version this client offers (RFC 8446 § 4.2.1)"
+  display (LegacyVersionObsolete v) =
+    "the server's legacy_version is \{codeHex v}, SSL 3.0 (RFC 8446 Appendix D.5)"
+  display (RetryLegacyVersion v) =
+    "the HelloRetryRequest's legacy_version is \{codeHex v}, not 0x0303 (RFC 8446 § 4.1.4)"
+  display (OfferMismatch m) = mismatchText m
+  display (ExtensionMisplaced holder t) =
+    "\{holderText holder} holds extension \{t}, which RFC 8446 § 4.2 does not allow there"
+  display (ExtensionNotOffered holder t) =
+    "\{holderText holder} holds extension \{t}, which the ClientHello did not offer (RFC 8446 § 4.2)"
+  display (ExtensionMissing holder t) =
+    "\{holderText holder} lacks extension \{t}, which it must hold (RFC 8446 § 4.2, § 9.2)"
+  display (ContextNotEmpty t size) =
+    "the \{t} message has a certificate_request_context of \{size} bytes, which must be empty during the handshake (RFC 8446 § 4.3.2, § 4.4.2)"
+  display CertificateListEmpty =
+    "the server's Certificate holds no certificate (RFC 8446 § 4.4.2.4)"
+  display (CertificateUnreadable i why) =
+    "certificate \{i} of the server's Certificate cannot be read: \{why}"
+  display (TooManyCertificates bound n) =
+    "the server sent \{n} certificates, over the bound of \{bound}: raise maxCertificates of EngineLimits if the chain is genuine"
+  display (PathRefused why) = "the server's certificate path is refused: \{why}"
+  display (SignatureRefused why) =
+    "the server's CertificateVerify is refused: \{why} (RFC 8446 § 4.4.3)"
+  display FinishedRefused =
+    "the server's Finished does not match the transcript: the handshake was altered, or the two sides derived different keys (RFC 8446 § 4.4.4)"
+  display (OverBound b n) = boundText b n
 
 -- | The alert a refusal sends (RFC 8446 § 6.2).
 export

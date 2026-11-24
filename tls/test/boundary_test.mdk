@@ -41,10 +41,19 @@
    `tls/lib` module for each shape the fence refuses, beside the accepted
    import of the same module, and read it the same way.
 
+   `tls/shell` is a zone of its own under the labels `Net`, `Rand` and
+   `Clock`, and holds exactly `expectedShell`; a scratch shell module that
+   prints is found. In it only the driver modules (`shellDrivers`) may
+   import `handshakeEntropy`, and no module names a generator a seed fixes
+   (`seededGenerators`, of `stdlib/runtime.mdk`): each scan reads the
+   compiler's parse of every shell module and counts what it judged, and a
+   scratch module for each refused shape is found beside its accepted
+   counterpart.
+
    Runs natively: the checker spawns the compiler, and the interpreter binds no
    subprocess extern. -}
-import list.{lookup, replicate}
-import string.{contains, join}
+import list.{last, lookup, replicate}
+import string.{contains, join, split}
 import test.{
   Expectation,
   expectAll,
@@ -87,6 +96,7 @@ expectedLib = [
   "lib/alert.mdk",
   "lib/client_hello.mdk",
   "lib/codec_error.mdk",
+  "lib/drive.mdk",
   "lib/engine.mdk",
   "lib/extensions.mdk",
   "lib/handshake.mdk",
@@ -99,13 +109,19 @@ expectedLib = [
   "lib/wire.mdk",
 ]
 
-test "real tree: tls/lib holds exactly the named modules, all scanned, no findings" =
+-- | The modules `tls/shell` holds, relative to `tls/`.
+expectedShell : List String
+expectedShell = ["shell/client.mdk"]
+
+test "real tree: tls/lib and tls/shell hold exactly the named modules, all scanned, no findings" =
   let r = checkBoundary tlsBoundary
   expectAll [
     expectNotEqual [] expectedLib,
+    expectNotEqual [] expectedShell,
     holdsModules expectedLib (underRoot "tls") "lib",
+    holdsModules expectedShell (underRoot "tls") "shell",
     expectNoFindings "the real tls tree" (findingsOf r),
-    expectEqual (Ok (length expectedLib)) (scannedOf r),
+    expectEqual (Ok (length expectedLib + length expectedShell)) (scannedOf r),
   ]
 
 test "module list: an unlisted module added to lib, and a listed one removed, each red the assertion" =
@@ -468,9 +484,10 @@ entropyModule = ["lib", "client_hello"]
 entropyConstructor : String
 entropyConstructor = "handshakeEntropy"
 
--- | The findings of one import in the module at `path`.
-entropyUse : String -> Use -> List String
-entropyUse path use =
+-- | The findings of one import in the module at `path`, `allowed` naming
+-- the modules that may import `entropyConstructor`.
+entropyUse : String -> String -> Use -> List String
+entropyUse allowed path use =
   if not (elem "client_hello" use.segments) then
     []
   else if use.shape == "UseGroup"
@@ -480,7 +497,7 @@ entropyUse path use =
     Some names =>
       if elem entropyConstructor names then
         [
-          "\{path}: imports \{entropyConstructor} from lib.client_hello, which only lib/client_hello.mdk may do",
+          "\{path}: imports \{entropyConstructor} from lib.client_hello, which only \{allowed} may do",
         ]
       else
         []
@@ -493,7 +510,12 @@ entropyUse path use =
    and the findings of the entropy fence over them. An import the reader
    cannot name is a finding. -}
 entropyReport : String -> List Sexp -> (Int, List String)
-entropyReport path decls =
+entropyReport path decls = entropyReportBy entropyHome path decls
+
+-- | `entropyReport`, `allowed` naming the modules that may import
+-- `entropyConstructor`.
+entropyReportBy : String -> String -> List Sexp -> (Int, List String)
+entropyReportBy allowed path decls =
   let uses = map useModule (nodesTagged "DUse" decls)
   let named = filterMap (u => u) uses
   (
@@ -501,7 +523,7 @@ entropyReport path decls =
     replicate
         (count isNone uses)
         "\{path}: an import whose module the reader cannot name"
-      ++ flatMap (entropyUse path) named,
+      ++ flatMap (entropyUse allowed path) named,
   )
 
 -- | The entropy fence over the module at `path`, `label` naming it in a
@@ -567,3 +589,137 @@ test "entropy fence: a group import that leaves handshakeEntropy out is accepted
     ],
     entropyRow "import bytes.{Bytes}\nimport lib.wire.{uint8Bytes}\n" 0 [],
   ]
+
+-- # The shell
+
+{- | The modules of `tls/shell` that drive a connection, as `expectedShell`
+   names them: the only ones of the zone that may import
+   `entropyConstructor`. -}
+shellDrivers : List String
+shellDrivers = ["shell/client.mdk"]
+
+{- | The entropy fence over a `tls/shell` module: a driver's imports are
+   counted and allowed; any other module is held to the fence of `tls/lib`,
+   with the drivers as the modules that may import the constructor. -}
+shellEntropyReport : String -> List Sexp -> (Int, List String)
+shellEntropyReport path decls =
+  let (crossings, findings) =
+    entropyReportBy (join ", " shellDrivers) path decls
+  if elem path shellDrivers then (crossings, []) else (crossings, findings)
+
+{- | The generator functions of `stdlib/runtime.mdk` whose stream a seed
+   fixes: none is fit for a handshake's entropy, which is `osEntropyBytes`. -}
+seededGenerators : List String
+seededGenerators = [
+  "randomInt",
+  "randomBool",
+  "randomFloat",
+  "randomChar",
+  "setSeed",
+  "randomState",
+  "restoreRandomState",
+]
+
+-- | The name a variable reference spells, its qualifier dropped.
+bareVar : List Sexp -> Option String
+bareVar [Str name] = last (split "." name)
+bareVar _ = None
+
+{- | How many variable references the parse `decls` of `path` holds, and
+   one finding for each that names a seeded generator. -}
+seededReport : String -> List Sexp -> (Int, List String)
+seededReport path decls =
+  let names = filterMap bareVar (nodesTagged "EVar" decls)
+  (
+    length names,
+    map
+      (n =>
+        "\{path}: names \{n}, a seeded generator; a handshake's entropy is osEntropyBytes")
+      (filter (n => elem n seededGenerators) names),
+  )
+
+-- | `report` over every module of `tls/shell`.
+shellReports : (String -> List Sexp -> (Int, List String)) ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List (Int, List String))
+shellReports report =
+  traverse (m => judgedAt report m (underRoot "tls/\{m}")) expectedShell
+
+test "real tree: in tls/shell only the driver modules import handshakeEntropy, and each does" =
+  match shellReports shellEntropyReport
+    Err why => fail "the fence could not run: \{why}"
+    Ok reports => expectAll [
+      expectTrue (all (d => elem d expectedShell) shellDrivers),
+      expectAtLeast (length shellDrivers) (sum (map fst reports)),
+      expectNoFindings "the real tls/shell" (Ok (flatMap snd reports)),
+    ]
+
+test "real tree: no module of tls/shell names a seeded generator, and the scan read its references" =
+  match shellReports seededReport
+    Err why => fail "the scan could not run: \{why}"
+    Ok reports => expectAll [
+      expectAtLeast 1 (sum (map fst reports)),
+      expectNoFindings "the real tls/shell" (Ok (flatMap snd reports)),
+    ]
+
+-- | A scratch module that imports the entropy constructor.
+importsEntropy : String
+importsEntropy =
+  "import lib.client_hello.{HandshakeEntropy, handshakeEntropy}\n"
+
+-- | The scratch shell module's path, as `expectedShell` would name it.
+scratchShell : String
+scratchShell = "shell/scratch_fence.mdk"
+
+test "shell entropy fence: a driver may import handshakeEntropy; any other shell module that does is found" = expectAll
+  [
+    scratchRow
+      (_ decls => shellEntropyReport scratchShell decls)
+      importsEntropy
+      1
+      [
+        "\{scratchShell}: imports handshakeEntropy from lib.client_hello, which only \{join ", " shellDrivers} may do",
+      ],
+    scratchRow
+      (_ decls => shellEntropyReport scratchShell decls)
+      "import lib.client_hello.{HandshakeEntropy}\n"
+      1
+      [],
+    scratchRow
+      (_ decls => shellEntropyReport "shell/client.mdk" decls)
+      importsEntropy
+      1
+      [],
+  ]
+
+-- | The row of one scratch shell module under the seeded-generator scan.
+seededRow : String ->
+  Int ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+seededRow source references findings =
+  scratchRow
+    (_ decls => seededReport scratchShell decls)
+    source
+    references
+    findings
+
+-- | The finding of a scratch shell module that names `name`.
+seededFinding : String -> String
+seededFinding name =
+  "\{scratchShell}: names \{name}, a seeded generator; a handshake's entropy is osEntropyBytes"
+
+test "seeded-generator scan: a shell module naming each generator is found; one drawing osEntropyBytes is not" =
+  expectAll
+    (seededRow "draw _ = osEntropyBytes 96\n" 1 []
+      :: map
+        (name => seededRow "keep = \{name}\n" 1 [seededFinding name])
+        seededGenerators)
+
+test "scratch: a shell module that prints is found, and nothing else" =
+  scratchFinds
+    tlsBoundary
+    [manifest, ("tls/shell/prints.mdk", prints)]
+    1
+    (_ => [
+      "tls/shell/prints.mdk: names Stdout in say : Display a => a -> <Stdout> Unit",
+    ])

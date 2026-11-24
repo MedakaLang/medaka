@@ -1,0 +1,350 @@
+{- | The blocking driver of `tls/shell/client.mdk` against live `openssl
+   s_server` servers, through `connect "localhost"`, trusting the root the
+   test authority made for each server (a `rootsFromPem` store of it).
+
+   The rows: a P-256 leaf and an RSA-2048 leaf, each with a line sent and
+   its reversal received over `-rev`; ten lines sent one after the other,
+   each echoed reversed, so the server opens every record the one engine
+   sealed; the server's cookie HelloRetryRequest (`-stateless`); a client
+   certificate asked for (`-verify 1`); one required (`-Verify 1`), which is
+   the server's certificate_required alert, given again by a later `send`
+   and `recv`; a dial of `127.0.0.1`, which the leaf does not name, refused
+   for that name; a GET over `-www` read until `recv` is `None`, the
+   server's close_notify; `close` putting close_notify in the server's
+   `-msg` log; two connections sending different client randoms (the second
+   field of the server's key-log lines); a send after `close`, which is
+   `SessionClosed`; and a handshake against a listener that never answers,
+   which ends at its lowered deadline.
+
+   Each connection reads the clock after the server has made its
+   certificates, inside `connect`. Runs natively only: it spawns a process
+   and opens a socket. -}
+import base64 as B64
+import bytes as B
+import bytes.{Bytes}
+import list.{nub}
+import net as N
+import string.{contains, lines, reverse, split, startsWith}
+import test.{
+  Expectation,
+  expectAll,
+  expectAtLeast,
+  expectEqual,
+  expectLessThan,
+  expectNotEqual,
+  expectTrue,
+  fail,
+}
+import test_process.{underRoot}
+import time.{monotonic, seconds}
+import x509.lib.chain.{PathRefusal(..), Position(..)}
+import x509.lib.names.{NameRefusal(..), serverIdentity}
+import x509.lib.trust.{TrustStore, rootsFromPem}
+import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
+import lib.drive.{ConnectOptions(..), TlsError(..), defaultConnectOptions}
+import lib.engine.{Negotiated(..)}
+import shell.client.{
+  Session,
+  close,
+  connect,
+  connectWith,
+  negotiated,
+  recv,
+  send,
+}
+import testkit.authority.{LeafKey(..)}
+import testkit.openssl_server.{
+  ClientAuth(..),
+  ServerEnd(..),
+  ServerInfo(..),
+  ServerMode(..),
+  ServerSetup(..),
+  defaultSetup,
+  withScratchServer,
+}
+
+-- # Sessions
+
+-- | The PEM text of a certificate's DER.
+pemOf : Bytes -> String
+pemOf der =
+  "-----BEGIN CERTIFICATE-----\n\{B64.encode der}\n-----END CERTIFICATE-----\n"
+
+-- | The store that trusts the root of the server at `info`.
+storeOf : ServerInfo -> <Trust "custom"> Result String TrustStore
+storeOf info = mapErr display (rootsFromPem (pemOf info.rootDer))
+
+-- | `r` with its error as text.
+asText : Result TlsError a -> Result String a
+asText r = mapErr display r
+
+-- | The most `recv` calls a row makes for one reply.
+maxReads : Int
+maxReads = 64
+
+-- | Reads until the bytes received hold a newline, at most `left` reads.
+lineReply : Session h -> Int -> Bytes -> <Net h> Result TlsError String
+lineReply session left got =
+  if contains "\n" (B.decodeUtf8Lossy got) then
+    Ok (B.decodeUtf8Lossy got)
+  else if left <= 0 then
+    Ok (B.decodeUtf8Lossy got)
+  else match recv session
+    Err e => Err e
+    Ok None => Ok (B.decodeUtf8Lossy got)
+    Ok (Some more) => lineReply session (left - 1) (B.concat [got, more])
+
+-- | Reads until `recv` is `None`, at most `left` reads.
+untilNone : Session h -> Int -> Bytes -> <Net h> Result TlsError (Bytes, Bool)
+untilNone session left got =
+  if left <= 0 then
+    Ok (got, False)
+  else match recv session
+    Err e => Err e
+    Ok None => Ok (got, True)
+    Ok (Some more) => untilNone session (left - 1) (B.concat [got, more])
+
+-- | Sends `line` and a newline, and the reply the server gives.
+echoed : Session h -> String -> <Net h> Result TlsError String
+echoed session line = do
+  () <- send session (B.encodeUtf8 "\{line}\n")
+  lineReply session maxReads empty
+
+-- | What a `-rev` server answers to `line`.
+reversal : String -> String
+reversal line = "\{reverse line}\n"
+
+-- | The server's `-msg` line for a close_notify it read.
+closeNotifyRead : String
+closeNotifyRead = "<<< TLS 1.3, Alert [length 0002], warning close_notify"
+
+-- | The suite and group a handshake agreed, and whether it retried and was
+-- asked for a certificate.
+shapeOf : Negotiated -> (Int, Int, Bool, Bool)
+shapeOf n = (n.cipherSuite, n.group, n.retried, n.certificateRequested)
+
+-- | TLS_CHACHA20_POLY1305_SHA256 and X25519, the one suite and group offered.
+offered : (Int, Int)
+offered = (0x1303, 0x001d)
+
+-- | `check` of what `body` returns over a session with the server of `setup`
+-- and what the server left, or the failure to run it.
+liveRow : ServerSetup ->
+  (Session "localhost" -> <Net "localhost"> Result TlsError a) ->
+  ((Negotiated, a) -> ServerEnd -> Expectation) ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
+liveRow setup body check =
+  let run =
+    info => do
+      store <- storeOf info
+      asText (do
+        session <- connect "localhost" info.port store
+        let agreed = negotiated session
+        value <- body session
+        () <- close session
+        Ok (agreed, value))
+  match withScratchServer setup run
+    Err why => fail why
+    Ok (outcome, ended) => check outcome ended
+
+-- | The row of one leaf key: a line sent and its reversal received.
+leafRow : LeafKey ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
+leafRow key =
+  liveRow
+    { defaultSetup | leaf = key }
+    (session => echoed session "hello, tls")
+    ((agreed, reply) ended =>
+      let (suite, group, retried, asked) = shapeOf agreed
+      expectAll [
+        expectEqual offered (suite, group),
+        expectEqual (False, False) (retried, asked),
+        expectEqual (reversal "hello, tls") reply,
+        expectTrue (contains closeNotifyRead (ended : ServerEnd).stdout),
+      ])
+
+test "live: a P-256 leaf, a line sent and its reversal received" =
+  leafRow EcLeaf
+
+test "live: an RSA-2048 leaf, a line sent and its reversal received" =
+  leafRow RsaLeaf
+
+-- | The ten lines of the ten-send row.
+tenLines : List String
+tenLines = map (i => "line \{i} of ten") [1..=10]
+
+-- | Each line sent and its reply, in order.
+echoAll : Session h -> List String -> <Net h> Result TlsError (List String)
+echoAll _ [] = Ok []
+echoAll session (line :: rest) = do
+  reply <- echoed session line
+  replies <- echoAll session rest
+  Ok (reply :: replies)
+
+test "live: ten lines sent one after the other, each echoed reversed" =
+  liveRow
+    defaultSetup
+    (session => echoAll session tenLines)
+    ((_, replies) _ => expectEqual (map reversal tenLines) replies)
+
+test "live: the server's cookie HelloRetryRequest is answered and the handshake completes" =
+  liveRow
+    { defaultSetup | mode = Stateless }
+    (_ => Ok ())
+    ((agreed, _) _ =>
+      expectEqual (0x1303, 0x001d, True, False) (shapeOf agreed))
+
+test "live: a client certificate asked for is answered and the session carries data" =
+  liveRow
+    { defaultSetup | clientAuth = AskForCertificate }
+    (session => echoed session "asked")
+    ((agreed, reply) _ => expectAll [
+      expectEqual (0x1303, 0x001d, False, True) (shapeOf agreed),
+      expectEqual (reversal "asked") reply,
+    ])
+
+{- | A session with the server at `info`: what its first `recv` gives, and
+   then a `send` and a `recv` after it. The server's alert comes after the
+   client's Finished, so `connect` completes first. -}
+afterAlert : ServerInfo ->
+  <Clock, Net "localhost", Rand, Trust "custom"> Result String (Result TlsError (Option Bytes), Result TlsError Unit, Result TlsError (Option Bytes))
+afterAlert info = do
+  store <- storeOf info
+  session <- asText (connect "localhost" info.port store)
+  let first = recv session
+  let sent = send session (B.encodeUtf8 "late\n")
+  let again = recv session
+  Ok (first, sent, again)
+
+-- | The server's certificate_required alert.
+requiredAlert : TlsError
+requiredAlert =
+  PeerAlert Alert { level = Fatal, description = CertificateRequired }
+
+test "live: a client certificate required ends with the server's certificate_required alert, which sticks" =
+  match (withScratchServer
+    { defaultSetup | clientAuth = RequireCertificate }
+    afterAlert)
+    Err why => fail why
+    Ok ((first, sent, again), _) => expectAll [
+      expectEqual (Err requiredAlert) first,
+      expectEqual (Err requiredAlert) sent,
+      expectEqual (Err requiredAlert) again,
+    ]
+
+test "live: dialling 127.0.0.1, which the leaf does not name, is refused for the name dialled" =
+  let run =
+    info => do
+      store <- storeOf info
+      Ok (do
+        session <- connect "127.0.0.1" info.port store
+        close session)
+  match (withScratchServer defaultSetup run, serverIdentity "127.0.0.1")
+    (Err why, _) => fail why
+    (_, Err why) => fail "127.0.0.1 is not an identity: \{why}"
+    (Ok (outcome, _), Ok dialled) =>
+      expectEqual
+        (Err
+          (CertificateRefused
+            BadCertificate
+            (NameRefused (NoMatchingName dialled) Leaf)))
+        outcome
+
+test "live: a GET over -www is read until recv is None, the server's close_notify" =
+  liveRow
+    { defaultSetup | mode = WebPage }
+    (session => do
+      () <- send session (B.encodeUtf8 "GET / HTTP/1.0\r\n\r\n")
+      untilNone session maxReads empty)
+    ((_, (page, ended)) _ => expectAll [
+      expectTrue ended,
+      expectTrue (startsWith "HTTP/1.0 200 ok" (B.decodeUtf8Lossy page)),
+      expectTrue (contains "</pre>" (B.decodeUtf8Lossy page)),
+    ])
+
+-- | The client randoms of a key log: the second field of each line that is
+-- not a `#` comment.
+clientRandoms : String -> List String
+clientRandoms keyLog =
+  lines keyLog
+    |> filter (line => not (startsWith "#" line))
+    |> filterMap (line => match split " " line
+      _ :: random :: _ => Some random
+      _ => None)
+    |> nub
+
+-- | The client randoms the server of one connection logged.
+randomsOfOne : Unit ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Result String (List String)
+randomsOfOne _ =
+  let run =
+    info => do
+      store <- storeOf info
+      asText (do
+        session <- connect "localhost" info.port store
+        close session)
+  map
+    (((), ended) => clientRandoms ended.keyLog)
+    (withScratchServer defaultSetup run)
+
+test "live: two connections send different client randoms" = match (
+  randomsOfOne (),
+  randomsOfOne (),
+)
+  (Ok [first], Ok [second]) => expectNotEqual first second
+  (Ok one, Ok two) =>
+    fail
+      "each key log should hold one client random, not \{debug one} and \{debug two}"
+  (Err why, _) => fail why
+  (_, Err why) => fail why
+
+test "live: a send after close is SessionClosed, and so is a recv" =
+  let run =
+    info => do
+      store <- storeOf info
+      asText (do
+        session <- connect "localhost" info.port store
+        () <- close session
+        Ok (send session (B.encodeUtf8 "late\n"), recv session))
+  match withScratchServer defaultSetup run
+    Err why => fail why
+    Ok ((sent, received), _) => expectAll [
+      expectEqual (Err SessionClosed) sent,
+      expectEqual (Err SessionClosed) received,
+    ]
+
+-- # A silent peer
+
+-- | The deadline of the silent-peer row.
+lowered : ConnectOptions
+lowered = { defaultConnectOptions | handshakeDeadline = seconds 1 }
+
+-- | How far past its deadline the silent-peer row may end: the wait is
+-- rounded up to a millisecond, and a loaded machine wakes late.
+slackSeconds : Float
+slackSeconds = 2.0
+
+{- | A handshake with a listener that never accepts, so the TCP connection
+   completes from its backlog and nothing is ever sent: the error and the
+   seconds it took. -}
+silentPeer : Unit ->
+  <Clock, Env "MEDAKA_ROOT", FileRead, Net "localhost", Rand, Trust "custom"> Result String (Result TlsError (Session "localhost"), Float)
+silentPeer _ = N.withListener "localhost" 0 (lis => do
+  port <- N.listenPort lis
+  pem <- readFile (underRoot "x509/test/vectors/ca-certificates.crt")
+  store <- mapErr display (rootsFromPem pem)
+  let t0 = monotonic ()
+  let outcome = connectWith lowered "localhost" port store
+  Ok (outcome, monotonic () - t0))
+
+test "live: a handshake with a peer that sends nothing ends at its lowered deadline" =
+  match silentPeer ()
+    Err why => fail why
+    Ok (Err e, took) => expectAll [
+      expectEqual (DeadlinePassed (seconds 1)) e,
+      expectAtLeast 1.0 took,
+      expectLessThan (1.0 + slackSeconds) took,
+    ]
+    Ok (Ok session, _) =>
+      bestEffort "the row fails on the session" (close session)
+      fail "a silent peer gave a session"

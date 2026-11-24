@@ -32,8 +32,9 @@
    for a client certificate (`-verify 1`) or requires one (`-Verify 1`), and
    whether it answers a ClientHello with a HelloRetryRequest that holds a
    cookie (`-stateless`). With `-rev` the server does not take the stateless
-   path, so a `ServerMode` is one of the three the server runs: `Reversed`
-   (`-rev`), `Plain` (neither) and `Stateless` (`-stateless`).
+   path, so a `ServerMode` is one of the four the server runs: `Reversed`
+   (`-rev`), `Plain` (none), `Stateless` (`-stateless`) and `WebPage`
+   (`-www`, which answers a GET with a page and then close_notify).
 
    `withScratchServer setup body` is `withServer` in a scratch directory it
    makes and removes, for a caller that has no use for the directory.
@@ -76,13 +77,15 @@ public export data ClientAuth =
   | RequireCertificate
   deriving (Eq, Debug)
 
--- | How the server answers: each line reversed, as it is, or with a
--- HelloRetryRequest that holds a cookie. A server that reverses does not
--- retry, so the two never combine.
+-- | How the server answers: each line reversed, as it is, with a
+-- HelloRetryRequest that holds a cookie, or with an HTTP page for a GET,
+-- then close_notify. A server that reverses does not retry, so the two
+-- never combine.
 public export data ServerMode =
   | Reversed
   | Plain
   | Stateless
+  | WebPage
   deriving (Eq, Debug)
 
 -- | What differs between the servers of different tests.
@@ -135,11 +138,20 @@ exitSeconds = 20
 graceSeconds : Int
 graceSeconds = 3
 
+-- | Whether the server of a mode sends what it reads on its standard input,
+-- and stops at its end: one that reverses or serves a page answers alone.
+readsInput : ServerMode -> Bool
+readsInput Reversed = False
+readsInput Plain = True
+readsInput Stateless = True
+readsInput WebPage = False
+
 -- | The command-line word of a mode.
 modeArgs : ServerMode -> List String
 modeArgs Reversed = ["-rev"]
 modeArgs Plain = []
 modeArgs Stateless = ["-stateless"]
+modeArgs WebPage = ["-www"]
 
 -- | The command-line words of the options of `setup` that take an argument or
 -- stand alone.
@@ -367,7 +379,7 @@ options dir setup = SpawnOptions {
   argv = serverArgs dir setup,
   cwd = dir,
   env = [],
-  stdin = if setup.mode == Reversed then Null else Piped,
+  stdin = if readsInput setup.mode then Piped else Null,
   stdout = Piped,
   stderr = Piped,
   group = OwnGroup,

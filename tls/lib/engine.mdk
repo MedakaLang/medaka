@@ -247,6 +247,24 @@ public export data Ending =
   | AlertReceived Alert
   deriving (Eq, Debug)
 
+-- | An alert's level as RFC 8446 § 6 names it, and the number of another.
+levelText : AlertLevel -> String
+levelText Warning = "warning"
+levelText Fatal = "fatal"
+levelText (OtherLevel n) = "level \{n}"
+
+{- | How the connection ended and the clause of RFC 8446 behind it. The
+   payloads are an alert and a `Reason`, neither of which holds a key or a
+   secret. -}
+export impl Display Ending where
+  display Shutdown =
+    "both sides closed the connection with close_notify (RFC 8446 § 6.1)"
+  display Canceled =
+    "this client canceled the handshake with user_canceled and close_notify (RFC 8446 § 6.1)"
+  display (AlertSent d reason) = "this client refused with \{d}: \{reason}"
+  display (AlertReceived alert) =
+    "the peer ended the connection with the \{levelText alert.level} alert \{alert.description} (RFC 8446 § 6.2): the peer's own log says why"
+
 -- | What a completed handshake agreed: the suite, the group, the scheme of
 -- the CertificateVerify, the path to an anchor, whether the server asked for
 -- a retry and whether it asked for a certificate.
