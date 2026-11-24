@@ -15,9 +15,9 @@
    `certificateFromDer` refuses is left out, as a server may send extra
    certificates; a leaf it refuses is a refusal.
 
-   `judge` stands where the validator goes and judges no case, so no verdict
-   test passes by having nothing to compare. Until the validator is wired in,
-   every in-scope case whose leaf reads is a failing row.
+   `judge` hands every other case to `verifyServerPath` under the default
+   limits, with the case's chain depth, when it sets one, as the most
+   intermediates.
 
    The controls over the loader build a small corpus in a scratch directory,
    compressed by `gzip`, and two more over the real file. Each shows a refusal
@@ -50,6 +50,7 @@ import xcrypto.testkit.scratch.{clean, ledgerRow, ledgerText, oneFinding}
 import xcrypto.testkit.wycheproof.{expectRows}
 import lib.certificate.{Certificate, certificateFromDer}
 import lib.names.{ServerIdentity, serverIdentity}
+import lib.path.{Limits(..), defaultLimits, verifyServerPath}
 import lib.pem.{certificatesFromPem}
 import gzip.lib.deflate.{gzipCompress}
 import testkit.limbo.{
@@ -118,14 +119,31 @@ prepare c = match (certificatesFromPem c.peer, c.peerName)
       maxDepth = c.maxDepth,
     }
 
+-- | The bounds of a case: the default ones, with its chain depth as the most intermediates when it sets one.
+limitsOf : Inputs -> Limits
+limitsOf inputs = match inputs.maxDepth
+  Some depth => { defaultLimits | maxIntermediates = depth }
+  None => defaultLimits
+
 {- | The verdict for a prepared case, or `None` when none is given. A leaf that
    does not read, and a name that is no identity to look for, are refused
-   before a path is built; the validator judges nothing yet. -}
+   before a path is built; every other case is the validator's. -}
 judge : Prepared -> Option Expected
 judge LeafRefused = Some Refuses
 judge NameRefused = Some Refuses
 judge (Unusable _) = None
-judge (Ready _) = None
+judge (Ready inputs) =
+  let verdict =
+    verifyServerPath
+      (limitsOf inputs)
+      inputs.time
+      inputs.anchors
+      inputs.presented
+      inputs.leaf
+      inputs.identity
+  match verdict
+    Ok _ => Some Accepts
+    Err _ => Some Refuses
 
 -- | Whether the adapter could not prepare the case.
 unusable : Case -> Bool

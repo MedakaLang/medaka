@@ -1,0 +1,680 @@
+{- | Path building and validation of a server's certificate chain, from the
+   leaf through the presented intermediates to one of the given anchors.
+
+   # Building
+
+   An issuer of a certificate is an anchor or a presented intermediate whose
+   subject is, byte for byte, the certificate's issuer (no RFC 5280 § 7.1
+   comparison is made). Anchors are tried first, in the order given, then the
+   intermediates, in the order presented, depth first with backtracking. A path
+   ends at the first anchor it reaches, so an anchor among the presented
+   certificates is never climbed past. No two certificates of a path share
+   both subject and public key (RFC 4158 § 5.2), so a cycle is never followed.
+
+   Every check that reads no signature is made as a certificate joins the
+   path; the signatures of a candidate path are verified only once it reaches
+   an anchor and passes every other check, the top edge first.
+
+   # The profile
+
+   Every certificate of the path, the anchor's included:
+
+   - each extension value is one element that obeys DER, and the five
+     extensions `lib.extensions` decodes are decoded;
+   - any other extension marked critical refuses the path;
+   - it is valid at the given time, both bounds included;
+   - its public key is read and passes the key policy of `lib.signature`;
+   - an extendedKeyUsage, when present, lists serverAuth
+     (anyExtendedKeyUsage does not stand for it); one absent is accepted.
+
+   A CA, intermediate or anchor, has a basicConstraints with cA TRUE (its
+   criticality is not judged), a keyUsage that asserts keyCertSign when it has
+   one, and a subject that is not empty; a pathLenConstraint of n allows at
+   most n intermediates below it that are not self-issued, the leaf not
+   counted (RFC 5280 § 6.1.4). The leaf has no cA TRUE, no keyCertSign, a
+   keyUsage that asserts digitalSignature when it has one, no
+   nameConstraints, and a critical subjectAltName when its subject is empty;
+   its subjectAltName presents the reference identity (`lib.names`). The
+   signature of every certificate but the anchor is under an algorithm
+   `signatureAlgorithmOf` reads, and verifies under its issuer's key.
+
+   Each CA's nameConstraints apply through `withinConstraints` to every
+   certificate below it, except an intermediate that is self-issued; the leaf
+   is always judged (RFC 5280 § 6.1.3). A certificate off the path is not
+   judged.
+
+   # The anchor
+
+   An anchor is judged as a CA by every rule above, except that its own
+   signature and signature algorithm are never read: an anchor signed with
+   SHA-1 is accepted, and an intermediate or leaf signed with it is refused.
+   `checkAnchor` is that rule alone; an anchor it refuses is not used, and
+   is reported only when no path is found.
+
+   # Bounds
+
+   `Limits` bounds the intermediates of a path that are not self-issued, the
+   signature verifications of one call, and the candidates it may try. A
+   spent budget ends the search with its refusal; a path with too many
+   intermediates is a dead end, and the search goes on.
+
+   # The refusal returned
+
+   When no path is found, the refusal returned is the one met furthest from
+   the leaf: that of a candidate at the greatest depth, the first met among
+   equals; when the leaf has no issuer at all, it is `NoIssuer Leaf`. -}
+import bytes.{Bytes}
+import list.{reverse, zip}
+import map as M
+import set as S
+import time.{DateTime}
+import lib.algorithms.{SignatureAlgorithm, publicKeyOf, signatureAlgorithmOf}
+import lib.certificate.{
+  Certificate(..),
+  Extension(..),
+  Name(..),
+  Validity(..),
+  extensionNamed,
+}
+import lib.der.{Oid, derOf, element, finish, oidOf, oidText, wellFormed}
+import lib.extensions.{
+  BasicConstraints(..),
+  Extensions(..),
+  KeyUsage(..),
+  NameConstraints,
+  extensionsOf,
+}
+import lib.names.{
+  NameRefusal,
+  ServerIdentity,
+  verifyServerName,
+  withinConstraints,
+}
+import lib.parse_error.{ParseError}
+import lib.signature.{
+  SignatureRefusal,
+  VerifyingKey,
+  verifySignature,
+  verifyingKeyOf,
+}
+
+-- # Bounds
+
+{- | The bounds of one validation: the intermediates of a path that are not
+   self-issued, the signatures one call verifies, and the candidate
+   certificates it tries. -}
+public export data Limits = Limits {
+  maxIntermediates : Int,
+  signatureBudget : Int,
+  searchBudget : Int,
+} deriving (Eq, Debug)
+
+{- | The bounds rustls-webpki takes: six intermediates, one hundred signature
+   verifications, and two hundred thousand candidates. -}
+export
+defaultLimits : Limits
+defaultLimits = Limits {
+  maxIntermediates = 6,
+  signatureBudget = 100,
+  searchBudget = 200000,
+}
+
+-- # Refusals
+
+-- | A certificate's place on a path: the leaf, the intermediate `n` above it (its issuer is 1), or the anchor.
+public export data Position =
+  | Leaf
+  | Intermediate Int
+  | Anchor
+  deriving (Eq, Debug)
+
+impl Display Position where
+  display Leaf = "the leaf"
+  display (Intermediate n) = "intermediate \{n} above the leaf"
+  display Anchor = "the anchor"
+
+-- | The budget a search spent: signature verifications, or candidates tried.
+public export data Budget = SignatureChecks | SearchSteps deriving (Eq, Debug)
+
+{- | Why a path is refused. The last payload of a constructor that can meet
+   more than the leaf says which certificate; the others are the leaf's. A
+   limit's payload is the limit that was passed. -}
+public export data PathRefusal =
+  | ExtensionRefused ParseError Position
+  | ExtensionNotWellFormed Oid ParseError Position
+  | NoIssuer Position
+  | AlgorithmRefused ParseError Position
+  | KeyUnread ParseError Position
+  | KeyOrSignatureRefused SignatureRefusal Position
+  | OutsideValidity DateTime Validity Position
+  | IssuerNotCa Position
+  | PathLengthExceeded Int Int Position
+  | NoKeyCertSign Position
+  | KeyCertSignWithoutCa
+  | CaWithEmptySubject Position
+  | CaAsLeaf
+  | NoDigitalSignature
+  | NoServerAuth Position
+  | UnknownCriticalExtension Oid Position
+  | NameConstraintsInLeaf
+  | EmptySubjectWithoutCriticalSan
+  | NameRefused NameRefusal Position
+  | TooManyIntermediates Int
+  | BudgetExhausted Budget Int
+  deriving (Eq, Debug)
+
+impl Display PathRefusal where
+  display (ExtensionRefused why at) =
+    "an extension of \{at} is refused by its decoder: \{why}"
+  display (ExtensionNotWellFormed oid why at) =
+    "the value of extension \{oidText oid} of \{at} is not one DER element: \{why}"
+  display (NoIssuer at) =
+    "no anchor or presented certificate is the issuer of \{at}"
+  display (AlgorithmRefused why at) =
+    "the signature algorithm of \{at} is refused: \{why}"
+  display (KeyUnread why at) = "the public key of \{at} is not read: \{why}"
+  display (KeyOrSignatureRefused why at) = "\{at}: \{why}"
+  display (OutsideValidity time validity at) =
+    "\{at} is valid from \{validity.notBefore} to \{validity.notAfter}, not at \{time}"
+  display (IssuerNotCa at) =
+    "\{at} issues a certificate but has no basicConstraints with cA TRUE"
+  display (PathLengthExceeded limit below at) =
+    "\{at} allows \{limit} intermediates below it that are not self-issued, and the path has \{below}"
+  display (NoKeyCertSign at) =
+    "\{at} issues a certificate but its keyUsage does not assert keyCertSign"
+  display KeyCertSignWithoutCa =
+    "the leaf asserts keyCertSign without basicConstraints cA TRUE"
+  display (CaWithEmptySubject at) = "\{at} is a CA with an empty subject"
+  display CaAsLeaf = "the leaf is a CA: its basicConstraints has cA TRUE"
+  display NoDigitalSignature =
+    "the leaf's keyUsage does not assert digitalSignature"
+  display (NoServerAuth at) =
+    "the extendedKeyUsage of \{at} does not list serverAuth"
+  display (UnknownCriticalExtension oid at) =
+    "\{at} has the critical extension \{oidText oid}, which is not understood"
+  display NameConstraintsInLeaf = "the leaf has nameConstraints"
+  display EmptySubjectWithoutCriticalSan =
+    "the leaf's subject is empty and its subjectAltName is not critical"
+  display (NameRefused why at) = "the names of \{at} are refused: \{why}"
+  display (TooManyIntermediates limit) =
+    "the path needs more than \{limit} intermediates that are not self-issued"
+  display (BudgetExhausted SignatureChecks limit) =
+    "the \{limit} signature verifications allowed are spent"
+  display (BudgetExhausted SearchSteps limit) =
+    "the \{limit} candidate certificates allowed are spent"
+
+-- | A refusal of a certificate whose place on the path is not yet known.
+type Fault = Position -> PathRefusal
+
+-- # The checks of one certificate
+
+-- | The OID of the certificate extension of arc `arc` under id-ce (RFC 5280 § 4.2.1).
+certificateExtension : Int -> Option Oid
+certificateExtension arc = oidOf [2, 5, 29, arc]
+
+-- | The extensions `lib.extensions` decodes: basicConstraints, keyUsage,
+-- extendedKeyUsage, subjectAltName and nameConstraints.
+decodedExtensions : List (Option Oid)
+decodedExtensions = map certificateExtension [19, 15, 37, subjectAltNameArc, 30]
+
+-- | The arc of subjectAltName under id-ce.
+subjectAltNameArc : Int
+subjectAltNameArc = 17
+
+-- | id-kp-serverAuth (RFC 5280 § 4.2.1.12).
+serverAuth : Option Oid
+serverAuth = oidOf [1, 3, 6, 1, 5, 5, 7, 3, 1]
+
+{- | A certificate that met every check of its own: its decoded extensions
+   and its key as the verifier takes it. -}
+data Checked = Checked {
+  certificate : Certificate,
+  extensions : Extensions,
+  key : VerifyingKey,
+}
+
+-- | A checked certificate below the anchor, with the scheme its issuer signed it with.
+data Link = Link { checked : Checked, scheme : SignatureAlgorithm }
+
+-- | `Ok` when the value of `ext` is one element that obeys DER.
+oneElement : Extension -> Result Fault Unit
+oneElement (Extension { extensionId = oid, value = v }) = mapErr
+  (ExtensionNotWellFormed oid)
+  (do
+    (e, rest) <- element (derOf v)
+    finish rest
+    wellFormed e)
+
+-- | `Ok` unless `ext` is critical and not one of the extensions decoded.
+understood : Extension -> Result Fault Unit
+understood (Extension { extensionId = oid, critical = c }) =
+  if c && not (any (== Some oid) decodedExtensions) then
+    Err (UnknownCriticalExtension oid)
+  else
+    Ok ()
+
+-- | `Ok` when `t` is between the two times of `v`, both included.
+withinValidity : DateTime -> Validity -> Result Fault Unit
+withinValidity t v =
+  if t < v.notBefore || t > v.notAfter then Err (OutsideValidity t v) else Ok ()
+
+-- | The key of `cert` as the verifier takes it.
+keyOf : Certificate -> Result Fault VerifyingKey
+keyOf cert = do
+  key <- mapErr KeyUnread (publicKeyOf cert.publicKeyInfo)
+  mapErr KeyOrSignatureRefused (verifyingKeyOf key)
+
+-- | `Ok` when an extendedKeyUsage, if there is one, lists serverAuth.
+serverAuthIfAny : Extensions -> Result Fault Unit
+serverAuthIfAny exts = match exts.extendedKeyUsage
+  Some purposes =>
+    if any (p => Some p == serverAuth) purposes then Ok () else Err NoServerAuth
+  None => Ok ()
+
+-- | The checks of `cert` that hold wherever it stands on a path.
+ownChecks : DateTime -> Certificate -> Result Fault Checked
+ownChecks t cert = do
+  forEach oneElement cert.extensions
+  exts <- mapErr ExtensionRefused (extensionsOf cert)
+  forEach understood cert.extensions
+  withinValidity t cert.validity
+  key <- keyOf cert
+  serverAuthIfAny exts
+  Ok Checked { certificate = cert, extensions = exts, key = key }
+
+-- | Whether `cert`'s subject and issuer are the same name: a self-issued certificate.
+selfIssued : Certificate -> Bool
+selfIssued cert = cert.subject.encoding == cert.issuer.encoding
+
+-- | Whether a keyUsage, when there is one, asserts the bit `bit` reads.
+asserts : (KeyUsage -> Bool) -> Extensions -> Bool
+asserts bit exts = option True bit exts.keyUsage
+
+-- | The checks a CA meets on top of its own.
+caChecks : Checked -> Result Fault Unit
+caChecks c = match c.extensions.basicConstraints
+  Some (Ca _) =>
+    if not (asserts (ku => ku.keyCertSign) c.extensions) then
+      Err NoKeyCertSign
+    else if isEmpty c.certificate.subject.rdns then
+      Err CaWithEmptySubject
+    else
+      Ok ()
+  _ => Err IssuerNotCa
+
+-- | The pathLenConstraint of a CA, when it has one.
+pathLimit : Checked -> Option Int
+pathLimit c = match c.extensions.basicConstraints
+  Some (Ca limit) => limit
+  _ => None
+
+-- | The scheme the issuer of `cert` signed it with.
+schemeOf : Certificate -> Result Fault SignatureAlgorithm
+schemeOf cert =
+  mapErr AlgorithmRefused (signatureAlgorithmOf cert.signatureAlgorithm)
+
+-- | Whether the subjectAltName of `cert` is present and critical.
+criticalSan : Certificate -> Bool
+criticalSan cert =
+  match (flatMap
+    (o => extensionNamed o cert)
+    (certificateExtension subjectAltNameArc))
+    Some (Extension { critical = c }) => c
+    None => False
+
+-- | The checks only a leaf meets.
+leafRules : Checked -> Result PathRefusal Unit
+leafRules c =
+  let exts = c.extensions
+  match exts.basicConstraints
+    Some (Ca _) => Err CaAsLeaf
+    _ =>
+      if exts.keyUsage /= None && asserts (ku => ku.keyCertSign) exts then
+        Err KeyCertSignWithoutCa
+      else if not (asserts (ku => ku.digitalSignature) exts) then
+        Err NoDigitalSignature
+      else if exts.nameConstraints /= None then
+        Err NameConstraintsInLeaf
+      else if isEmpty c.certificate.subject.rdns
+        && not (criticalSan c.certificate) then
+        Err EmptySubjectWithoutCriticalSan
+      else
+        Ok ()
+
+-- | The leaf as the first link of a path, or its refusal.
+leafLink : DateTime -> ServerIdentity -> Certificate -> Result PathRefusal Link
+leafLink t identity leaf = do
+  checked <- mapErr (f => f Leaf) (ownChecks t leaf)
+  scheme <- mapErr (f => f Leaf) (schemeOf leaf)
+  leafRules checked
+  mapErr
+    (r => NameRefused r Leaf)
+    (verifyServerName identity checked.extensions)
+  Ok Link { checked = checked, scheme = scheme }
+
+-- | A presented certificate as an intermediate, or its refusal there.
+intermediateLink : DateTime -> Certificate -> Result Fault Link
+intermediateLink t cert = do
+  checked <- ownChecks t cert
+  scheme <- schemeOf cert
+  caChecks checked
+  Ok Link { checked = checked, scheme = scheme }
+
+-- | An anchor, checked by the anchor rule.
+anchorChecked : DateTime -> Certificate -> Result PathRefusal Checked
+anchorChecked t cert =
+  mapErr
+    (f => f Anchor)
+    (do
+      checked <- ownChecks t cert
+      caChecks checked
+      Ok checked)
+
+{- | `Ok` when `cert` may be an anchor at `t`: it is judged as a CA, except
+   that its own signature and signature algorithm are never read. -}
+export
+checkAnchor : DateTime -> Certificate -> Result PathRefusal Unit
+checkAnchor t cert = map (_ => ()) (anchorChecked t cert)
+
+-- # Paths
+
+-- | A validated path: its certificates, the leaf first and the anchor last.
+export data ValidPath = ValidPath (List Certificate)
+
+-- | The certificates of a path, the leaf first and the anchor last.
+export
+pathCertificates : ValidPath -> List Certificate
+pathCertificates (ValidPath certs) = certs
+
+{- | A presented certificate: its judgment as an intermediate, made once, and
+   the number shared by every presented certificate, and the leaf, with its
+   subject and public key. -}
+data Presented = Presented { pair : Int, judged : Result Fault Link }
+
+-- | What a search holds fixed: its bounds, the time, the anchors and the presented certificates by subject.
+data Search = Search {
+  limits : Limits,
+  time : DateTime,
+  anchors : M.Map Bytes (List Certificate),
+  presented : M.Map Bytes (List Presented),
+}
+
+{- | A path from the leaf to `top`, not yet at an anchor: the links below
+   `top`, nearest first; the depth of `top`; its intermediates that are not
+   self-issued; and the subject-and-key numbers of its certificates. -}
+data Partial = Partial {
+  top : Link,
+  below : List Link,
+  depth : Int,
+  counted : Int,
+  seen : S.Set Int,
+}
+
+{- | What a search has left to spend, and the refusal met furthest from the
+   leaf, with its depth. -}
+data Progress = Progress {
+  steps : Int,
+  signatures : Int,
+  deepest : (Int, PathRefusal),
+}
+
+-- | Where a search ended.
+data Outcome = Found ValidPath | Exhausted Progress | Stopped PathRefusal
+
+-- | `p` with `refusal`, met at `depth`, kept when no refusal so far was met as deep.
+noted : Int -> PathRefusal -> Progress -> Progress
+noted depth refusal p =
+  if depth > fst p.deepest then { p | deepest = (depth, refusal) } else p
+
+-- | The place of the certificate at `depth` below the anchor.
+positionAt : Int -> Position
+positionAt 0 = Leaf
+positionAt n = Intermediate n
+
+-- | The certificates of `partial`, the leaf first.
+fromLeaf : Partial -> List Link
+fromLeaf partial = reverse (partial.top :: partial.below)
+
+-- | Whether a certificate of `partial` has the subject and the key of `cert`.
+onPath : Partial -> Certificate -> Bool
+onPath partial cert =
+  any
+    (l =>
+      l.checked.certificate.subject.encoding == cert.subject.encoding
+        && l.checked.certificate.publicKeyInfo.encoding
+          == cert.publicKeyInfo.encoding)
+    (partial.top :: partial.below)
+
+{- | `Ok` when the nameConstraints of each CA above a certificate admit it:
+   `active` holds those of the CAs above the first of `links`, which go down
+   from the top, with their depths. -}
+constrainedDown : List NameConstraints ->
+  List (Int, Link) ->
+  Result PathRefusal Unit
+constrainedDown _ [] = Ok ()
+constrainedDown active ((depth, link) :: rest) =
+  let cert = link.checked.certificate
+  let exts = link.checked.extensions
+  let judged =
+    if depth > 0 && selfIssued cert then
+      Ok ()
+    else
+      forEach
+        (nc => withinConstraints nc cert.subject exts.subjectAltName)
+        active
+  match judged
+    Err why => Err (NameRefused why (positionAt depth))
+    Ok _ => match exts.nameConstraints
+      Some nc => constrainedDown (nc :: active) rest
+      None => constrainedDown active rest
+
+{- | The signatures of `links`, which go down from the top with their depths,
+   each verified under the key above it, `above` for the first; the
+   verifications left of `left`, and the first refusal. -}
+verifiedDown : Limits ->
+  VerifyingKey ->
+  List (Int, Link) ->
+  Int ->
+  (Int, Result PathRefusal Unit)
+verifiedDown _ _ [] left = (left, Ok ())
+verifiedDown limits above ((depth, link) :: rest) left =
+  if left <= 0 then
+    (left, Err (BudgetExhausted SignatureChecks limits.signatureBudget))
+  else
+    let cert = link.checked.certificate
+    match verifySignature above link.scheme cert.tbs cert.signature
+      Err why => (left - 1, Err (KeyOrSignatureRefused why (positionAt depth)))
+      Ok _ => verifiedDown limits link.checked.key rest (left - 1)
+
+-- | The links of `partial` going down from the top, each with its depth.
+downward : Partial -> List (Int, Link)
+downward partial =
+  zip (reverse [0..=partial.depth]) (partial.top :: partial.below)
+
+-- | Whether a refusal ends the search: a spent budget.
+ends : PathRefusal -> Bool
+ends (BudgetExhausted _ _) = True
+ends _ = False
+
+-- | The path `partial` completed by the checked anchor `anchor`, or why not.
+completed : Search -> Partial -> Checked -> Progress -> Outcome
+completed s partial anchor p =
+  let depth = partial.depth + 1
+  let links = downward partial
+  let cheap = match pathLimit anchor
+    Some n if partial.counted > n =>
+      Err (PathLengthExceeded n partial.counted Anchor)
+    _ => match anchor.extensions.nameConstraints
+      Some nc => constrainedDown [nc] links
+      None => constrainedDown [] links
+  match cheap
+    Err why => Exhausted (noted depth why p)
+    Ok _ => match verifiedDown s.limits anchor.key links p.signatures
+      (left, Err why) =>
+        if ends why then
+          Stopped why
+        else
+          Exhausted (noted depth why { p | signatures = left })
+      (_, Ok _) =>
+        Found
+          (ValidPath
+            (map (l => l.checked.certificate) (fromLeaf partial)
+              ++ [anchor.certificate]))
+
+{- | The search from `partial` through the anchors `anchors` whose subject is
+   its top's issuer, then the presented certificates `presented`; `tried`
+   says whether a candidate has been met. -}
+tryAnchors : Search ->
+  Partial ->
+  List Certificate ->
+  List Presented ->
+  Bool ->
+  Progress ->
+  Outcome
+-- The search's inner loop stays top-level: a where-local `go` allocates a
+-- closure on every call.
+-- lint-disable-next-line rule-threaded-invariant
+tryAnchors s partial [] presented tried p =
+  tryPresented s partial presented tried p
+tryAnchors s partial (a :: rest) presented tried p =
+  if onPath partial a then
+    tryAnchors s partial rest presented tried p
+  else match anchorChecked s.time a
+    Err why =>
+      tryAnchors s partial rest presented True (noted (partial.depth + 1) why p)
+    Ok anchor => match completed s partial anchor p
+      Exhausted next => tryAnchors s partial rest presented True next
+      done => done
+
+-- | `partial` with `link` on top, or why it cannot go there.
+pushed : Limits -> Partial -> Int -> Link -> Result PathRefusal Partial
+pushed limits partial pair link =
+  let depth = partial.depth + 1
+  let cert = link.checked.certificate
+  let counted = if selfIssued cert then partial.counted else partial.counted + 1
+  if counted > limits.maxIntermediates then
+    Err (TooManyIntermediates limits.maxIntermediates)
+  else match pathLimit link.checked
+    Some n if partial.counted > n =>
+      Err (PathLengthExceeded n partial.counted (Intermediate depth))
+    _ => Ok Partial {
+      top = link,
+      below = partial.top :: partial.below,
+      depth = depth,
+      counted = counted,
+      seen = S.insert pair partial.seen,
+    }
+
+-- | The search from `partial` through the presented certificates `presented` whose subject is its top's issuer.
+tryPresented : Search ->
+  Partial ->
+  List Presented ->
+  Bool ->
+  Progress ->
+  Outcome
+-- The search's inner loop stays top-level: a where-local `go` allocates a
+-- closure on every call.
+-- lint-disable-next-line rule-threaded-invariant
+tryPresented _ partial [] tried p =
+  if tried then
+    Exhausted p
+  else
+    Exhausted (noted partial.depth (NoIssuer (positionAt partial.depth)) p)
+tryPresented s partial (c :: rest) tried p =
+  if S.has c.pair partial.seen then
+    tryPresented s partial rest tried p
+  else if p.steps <= 0 then
+    Stopped (BudgetExhausted SearchSteps s.limits.searchBudget)
+  else
+    let spent = { p | steps = p.steps - 1 }
+    let depth = partial.depth + 1
+    let joined =
+      mapErr (f => f (Intermediate depth)) c.judged
+        |> flatMap (pushed s.limits partial c.pair)
+    match joined
+      Err why => tryPresented s partial rest True (noted depth why spent)
+      Ok next => match extend s next spent
+        Exhausted after => tryPresented s partial rest True after
+        done => done
+
+-- | The search from `partial` up to an anchor.
+extend : Search -> Partial -> Progress -> Outcome
+extend s partial p =
+  let issuer = partial.top.checked.certificate.issuer.encoding
+  tryAnchors
+    s
+    partial
+    (optionOr [] (M.get issuer s.anchors))
+    (optionOr [] (M.get issuer s.presented))
+    False
+    p
+
+-- | The subject and key of a certificate, the pair no two path certificates may share.
+subjectAndKey : Certificate -> (Bytes, Bytes)
+subjectAndKey cert = (cert.subject.encoding, cert.publicKeyInfo.encoding)
+
+{- | `out` with the number of `pair` in `known` before it, and `known`
+   with that number; a pair not yet known takes the count of those known. -}
+numberedOnto : (M.Map (Bytes, Bytes) Int, List Int) ->
+  (Bytes, Bytes) ->
+  (M.Map (Bytes, Bytes) Int, List Int)
+numberedOnto (known, out) pair = match M.get pair known
+  Some n => (known, n :: out)
+  None =>
+    let n = M.size known
+    (M.set pair n known, n :: out)
+
+-- | The number of the leaf's subject and key.
+leafPair : Int
+leafPair = 0
+
+{- | A number for each pair of `pairs`, the same for equal pairs; a pair
+   equal to the leaf's, `first`, is `leafPair`. -}
+numberedAfter : (Bytes, Bytes) -> List (Bytes, Bytes) -> List Int
+numberedAfter first pairs =
+  reverse (snd (fold numberedOnto (M.singleton first leafPair, []) pairs))
+
+{- | The path from `leaf` through `presented` to one of `anchors`, valid at
+   `t` for `identity` within `limits`; or the refusal met furthest from the
+   leaf. An anchor `checkAnchor` refuses is not used. -}
+export
+verifyServerPath : Limits ->
+  DateTime ->
+  List Certificate ->
+  List Certificate ->
+  Certificate ->
+  ServerIdentity ->
+  Result PathRefusal ValidPath
+verifyServerPath limits t anchors presented leaf identity = do
+  link <- leafLink t identity leaf
+  let pairs = numberedAfter (subjectAndKey leaf) (map subjectAndKey presented)
+  let entries =
+    zip pairs presented
+      |> map ((pair, cert) => (
+        cert,
+        Presented { pair = pair, judged = intermediateLink t cert },
+      ))
+  let search = Search {
+    limits = limits,
+    time = t,
+    anchors = M.groupByKey (a => a.subject.encoding) anchors,
+    presented =
+      M.groupByKey (e => (fst e).subject.encoding) entries
+        |> map (es => map snd es),
+  }
+  let start = Partial {
+    top = link,
+    below = [],
+    depth = 0,
+    counted = 0,
+    seen = S.singleton leafPair,
+  }
+  let progress = Progress {
+    steps = limits.searchBudget,
+    signatures = limits.signatureBudget,
+    deepest = (0, NoIssuer Leaf),
+  }
+  match extend search start progress
+    Found path => Ok path
+    Stopped why => Err why
+    Exhausted after => Err (snd after.deepest)

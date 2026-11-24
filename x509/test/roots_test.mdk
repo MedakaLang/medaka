@@ -20,8 +20,8 @@ import crypto.sha256.{sha256}
 import hex.{encode}
 import json.{Json(..), jArray, jObject}
 import json as J
-import list.{indexed, zip}
-import test.{Expectation, expectEqual, fail}
+import list.{indexed, oks, zip}
+import test.{Expectation, expectAll, expectEqual, expectNotEqual, fail}
 import test_process.{underRoot}
 import lib.certificate.{
   Certificate(..),
@@ -36,6 +36,7 @@ import lib.extensions.{
   extensionsOf,
 }
 import lib.general_name.{GeneralName(..), ipOctets}
+import lib.path.{PathRefusal(..), Position(..), checkAnchor}
 import lib.pem.{certificatesFromPem}
 import testkit.build.{
   dnsNameOf,
@@ -50,7 +51,7 @@ import testkit.build.{
   subjectAltNameValueOf,
   uriNameOf,
 }
-import testkit.shared.{recordedArray}
+import testkit.shared.{dt, recordedArray}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 
 -- # The two sources
@@ -199,6 +200,41 @@ test "vendored: every root's extendedKeyUsage and subjectAltName are the recorde
         expectEqual value (subjectAltNameJson exts.subjectAltName)),
     ),
   ]))
+
+{- | The rows of the anchor rule over every root: each passes at
+   2025-01-01, and at 2026-01-01 a root is refused exactly when its own
+   notAfter is before that day, as its refusal names it. A row also fails
+   when no root has expired by then, so the second date always judges one. -}
+anchorRuleRows : List Bytes -> List (String, Expectation)
+anchorRuleRows ders =
+  let later = dt 2026 1 1 0 0 0
+  let roots = map certificateFromDer ders
+  let expiredBy = (c : Certificate) => c.validity.notAfter < later
+  let rootRow =
+    (i, root) => (
+      "root \{intToString i}",
+      match root
+        Err e => fail "certificateFromDer: \{display e}"
+        Ok cert => expectAll [
+          expectEqual (Ok ()) (checkAnchor (dt 2025 1 1 0 0 0) cert),
+          expectEqual
+            (if expiredBy cert then
+              Err (OutsideValidity later cert.validity Anchor)
+            else
+              Ok ())
+            (checkAnchor later cert),
+        ],
+    )
+  (
+      "a root has expired by 2026-01-01",
+      expectNotEqual [] (filter expiredBy (oks roots)),
+    )
+    :: map rootRow (indexed roots)
+
+test "vendored: every root passes the anchor rule at 2025-01-01, and at 2026-01-01 exactly the roots whose notAfter is before it are refused" =
+  match bundleDers ()
+    Err e => fail e
+    Ok ders => expectRows (anchorRuleRows ders)
 
 -- # The forms no vendored root holds
 

@@ -46,6 +46,7 @@ expectedLib = [
   "lib/general_name.mdk",
   "lib/names.mdk",
   "lib/parse_error.mdk",
+  "lib/path.mdk",
   "lib/pem.mdk",
   "lib/signature.mdk",
 ]
