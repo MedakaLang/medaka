@@ -20,6 +20,30 @@
 # soon as the encrypted archive exists on local disk, and the upload to
 # off-box storage happens afterwards with the server already serving.
 #
+# ── WHAT IT DOES WITH THE SERVER'S STATE ─────────────────────────────────────
+#
+# The unit's state is read once, on entry, and decides everything:
+#
+#   active, activating, reloading   stop it, archive, start it again. Only a
+#                                   run that stopped the unit starts it.
+#   inactive, an operator verb      archive nothing, start nothing, exit 1. A
+#   (pdsd account ..., upgrade-     verb is rewriting data/ and the next start
+#   layout) holds the data lock     would contend with it.
+#   inactive, nobody running        archive, leave it stopped. The operator
+#                                   stopped it, and a start would announce a
+#                                   deleted account's removal early.
+#   failed                          archive, leave it failed. A start would
+#                                   clear the failure the owner was paged for.
+#
+# A verb is running when a `pdsd` process exists, or when the newest
+# data/.lock/gen.<n>/owner changes between two reads four seconds apart. The
+# process test sees a verb inside one long step, which beats only before each
+# step; the beat test sees a holder whose process is not named `pdsd`. An
+# owner file that does not change is a lock left by a killed run. This script
+# does not take that lock itself: run as root, its generation would be
+# unreadable to the pds user, which would read it as half-created and claim
+# over it.
+#
 # ── WHY IT CANNOT VERIFY ITS OWN BACKUPS ─────────────────────────────────────
 #
 # The archive is encrypted to a public key whose PRIVATE half deliberately
@@ -59,27 +83,75 @@ command -v rclone >/dev/null 2>&1 || fail 'rclone is not installed (apt install 
 WORK=$(mktemp -d "${TMPDIR:-/var/tmp}/pds-backup.XXXXXX")
 chmod 0700 "$WORK"
 
-# The server must come back up whatever happens next — a failed archive or a
-# failed upload must not leave the deployment down until someone notices. This
-# trap fires on normal exit, on `set -e`'s exit, and on a signal, and
-# `systemctl start` is idempotent, so a run that never stopped the server is
-# unharmed by it.
-started_again=no
+# The server must come back up whatever happens next, but only if this run
+# stopped it: a failed archive or upload must not leave a serving deployment
+# down until someone notices, while an operator-stopped or failed unit must
+# stay as it was found. This trap fires on normal exit, on `set -e`'s exit, and
+# on a signal.
+we_stopped=no
 restore_service() {
-  if [ "$started_again" = no ]; then
-    started_again=yes
+  if [ "$we_stopped" = yes ]; then
+    we_stopped=no
     systemctl start "$PDS_UNIT" || echo "pds-backup: FAILED to restart $PDS_UNIT" >&2
   fi
   rm -rf "$WORK"
 }
 trap restore_service EXIT HUP INT TERM
 
+# The newest lock generation and its owner stamp as one string; empty when
+# there is no lock directory.
+lock_beat() {
+  newest=-1
+  for g in "$PDS_ROOT"/data/.lock/gen.*; do
+    [ -d "$g" ] || continue
+    n=${g##*/gen.}
+    case $n in '' | *[!0-9]*) continue ;; esac
+    [ "$n" -gt "$newest" ] && newest=$n
+  done
+  [ "$newest" -ge 0 ] || return 0
+  printf '%s:%s' "$newest" "$(cat "$PDS_ROOT/data/.lock/gen.$newest/owner" 2>/dev/null || true)"
+}
+
+verb_running() {
+  if pgrep -x pdsd >/dev/null 2>&1; then
+    holder='a pdsd process is running'
+    return 0
+  fi
+  first=$(lock_beat)
+  [ -n "$first" ] || return 1
+  sleep 4
+  if [ "$(lock_beat)" != "$first" ]; then
+    holder="the data lock (generation ${first%%:*}) has a live heartbeat"
+    return 0
+  fi
+  return 1
+}
+
+STATE=$(systemctl show -p ActiveState --value "$PDS_UNIT") \
+  || fail "cannot read the state of $PDS_UNIT"
+case $STATE in
+  active | activating | reloading)
+    log "stopping $PDS_UNIT for the archive"
+    we_stopped=yes
+    systemctl stop "$PDS_UNIT"
+    ;;
+  inactive)
+    if verb_running; then
+      fail "$PDS_UNIT is stopped but $holder; archived nothing and started nothing"
+    fi
+    log "$PDS_UNIT is stopped; archiving it as found"
+    ;;
+  failed)
+    log "$PDS_UNIT is failed; archiving it as found"
+    ;;
+  *)
+    fail "$PDS_UNIT is $STATE; archived nothing"
+    ;;
+esac
+
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 ARCHIVE="$WORK/pds-$STAMP.tar.age"
 TAR_RC="$WORK/tar.rc"
-
-log "stopping $PDS_UNIT for the archive"
-systemctl stop "$PDS_UNIT"
 
 # `tar -p` preserves the 0600 modes on the signing key, the session-token
 # secret and the credential. A backup that widened one restores into a server
@@ -97,9 +169,13 @@ if [ -s "$TAR_RC" ]; then
 fi
 [ -s "$ARCHIVE" ] || fail 'age produced an empty archive; nothing uploaded'
 
-log "archive written, restarting $PDS_UNIT before the upload"
-started_again=yes
-systemctl start "$PDS_UNIT"
+if [ "$we_stopped" = yes ]; then
+  log "archive written, restarting $PDS_UNIT before the upload"
+  we_stopped=no
+  systemctl start "$PDS_UNIT"
+else
+  log 'archive written'
+fi
 
 LOCAL_BYTES=$(wc -c <"$ARCHIVE" | tr -d ' ')
 log "uploading $LOCAL_BYTES bytes to $RCLONE_REMOTE"
