@@ -508,10 +508,12 @@ pds/backup                     takes one encrypted off-box backup: STOPS the pds
                                `make preflight` — stopping a live service and writing to
                                someone's object store on a docs-only diff. That is not
                                hypothetical: playground/deploy_cloudflare.sh was missing its
-                               entry and preflight ran a live production deploy. Its config,
-                               its shape, and the age/rclone dependencies it refuses without
-                               are graded by pds/test/deploy_config_lint_test.mdk, which
-                               reads the units and the script as text and never runs them.
+                               entry and preflight ran a live production deploy. Its reading
+                               of the unit's state, its content floor, its failure exits and
+                               its ping are graded by pds/test/backup_guard.sh, which runs the real
+                               script under stub systemctl/pgrep/age/rclone/tar/curl commands.
+                               pds/test/deploy_config_lint_test.mdk grades only the units and
+                               timers that drive it, as text; it never reads this script.
 pds/tools/rehearse_upgrade     the owner's rehearsal of `pdsd upgrade-layout` over a COPY of a
                                layout-1 directory (old binary, plan, upgrade, new binary, one
                                write, restart, rollback drill). It starts servers and needs two
