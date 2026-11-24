@@ -30,7 +30,7 @@ import crypto.sha256.{sha256}
 import fs.{isDir, mkdirAll, walkFiles}
 import hex.{decode, encode}
 import io.{writeFilePrivate}
-import list.{drop, reverse, sort, take, zip}
+import list.{drop, last, reverse, sort, take, zip}
 import string.{repeat, startsWith, stripPrefix, trim, unlines}
 import lib.cid.{cidToString}
 import lib.event_log_record.{EventLogEntry(..), eventLogFirstSeq}
@@ -44,7 +44,7 @@ import lib.hosting.{Account, accountDid}
 import lib.repo.{repoFromBlocks}
 import lib.sign.{secretKeyFromBytes}
 import shell.datadir.{DataDir(..), dataDirAt}
-import shell.dirlock.{LockFault(..), LockOutcome(..)}
+import shell.dirlock.{LockFault(..), LockOutcome(..), acquireDataLock}
 import shell.eventlog.{eventLogStage}
 import shell.layout.{
   KeyFile(..),
@@ -1355,7 +1355,7 @@ test "PL3: a refusal is one line, the run's own text after --plan's name" =
     (planRefusalText EventStaged)
 
 -- The fixture, the lines `--plan` prints for it, over `scratch`.
-planTextIn : String -> <FileRead> Result LayoutRefusal (List String)
+planTextIn : String -> <Clock, FileRead> Result LayoutRefusal (List String)
 planTextIn scratch =
   planLayoutUpgradeText
     (dataDirAt "\{scratch}/data")
@@ -1372,6 +1372,50 @@ test "PL1 on disk: --plan over the fixture prints the sample, takes no lock and 
     after <- treeDigest scratch
     names <- listDir "\{scratch}/data"
     Ok (printed, before == after, elem ".lock" names)))
+
+-- A process holds the lock in `scratch`: the lock taken here and never given
+-- back, its heartbeat as fresh as the test is quick.
+holdLock : String -> <Clock, FileRead, FileWrite> Result String Unit
+holdLock scratch = do
+  _ <- acquireDataLock False (dataDirAt "\{scratch}/data")
+  Ok ()
+
+isLockNotTaken : LayoutRefusal -> Bool
+isLockNotTaken (UpgradeLock (LockNotTaken _)) = True
+isLockNotTaken _ = False
+
+test "--plan states a live holder of the lock after its plan, and a .lock that is not a directory is refused as the run refuses it" = expectAll
+  [
+    expectInScratch (scratch => match (do
+      () <- copyFixture scratch
+      () <- holdLock scratch
+      Ok (planTextIn scratch))
+      Err message => fail message
+      Ok (Err refusal) => fail (layoutRefusalMessage refusal)
+      Ok (Ok printed) => expectAll [
+        expectEqual planSample (take (length planSample) printed),
+        expectEqual 1 (length printed - length planSample),
+        expectSatisfies
+          "a held-lock line follows the plan"
+          (line =>
+            startsWith
+              "upgrade-layout --plan: a run would be refused now: "
+              line)
+          (last printed |> optionOr ""),
+      ]),
+    expectInScratch (scratch => expectEqual (Ok (Err True)) (do
+      () <- copyFixture scratch
+      () <- writeFile "\{scratch}/data/.lock" "x"
+      Ok (mapErr isLockNotTaken (planTextIn scratch)))),
+  ]
+
+test "a plan refused before the lock, while another process holds it, reports the lock instead, with nothing written" =
+  refusedBy
+    (_ => expectSatisfies "an UpgradeLock that names the holder" isLockNotTaken)
+    account
+    (scratch => do
+      () <- removeFile "\{scratch}/data/credential"
+      holdLock scratch)
 
 -- The refusal of a result, if it is one.
 refusalOf : Result LayoutRefusal a -> Option LayoutRefusal

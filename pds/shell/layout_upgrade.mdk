@@ -84,10 +84,12 @@ import shell.datadir.{
 import shell.dirlock.{
   LockFault(..),
   LockOutcome,
+  LockPeek(..),
   RefusedAt(..),
   acquireBeating,
   applyBeating,
   lockFaultMessage,
+  peekDataLock,
   requireSamePlan,
   writtenAfter,
 }
@@ -795,7 +797,7 @@ runLayoutUpgrade : Bool ->
   Account ->
   <Clock, FileRead d, FileWrite d, FileRead secrets, FileWrite secrets, FileRead oldKey, FileWrite oldKey, FileRead a, FileWrite a> Result LayoutRefusal UpgradeResult
 runLayoutUpgrade force dir secrets oldKey keys account = do
-  before <- planNow dir secrets oldKey keys account
+  before <- unlessHeld force dir (planNow dir secrets oldKey keys account)
   match before
     UpgradeDone => Ok AlreadyUpgraded
     UpgradeSteps steps => do
@@ -808,6 +810,22 @@ runLayoutUpgrade force dir secrets oldKey keys account = do
         (fault => UpgradeLock (namedStep account fault))
         (applyBeating lock (applyStep dir secrets oldKey keys account) steps)
       Ok (Upgraded (length steps) outcome)
+
+-- A refusal of a plan made before the lock is taken, unless another process
+-- holds the lock and beats it: that process may have written under the plan, so
+-- what it saw is not what the directory is, and the lock is what to report.
+-- `--force-lock` asserts nobody holds it, so it is not looked at.
+unlessHeld : Bool ->
+  DataDir d ->
+  Result LayoutRefusal a ->
+  <Clock, FileRead d> Result LayoutRefusal a
+unlessHeld _ _ (Ok plan) = Ok plan
+unlessHeld force dir (Err refusal) =
+  if force then
+    Err refusal
+  else match peekDataLock dir
+    LockHeldLive message => Err (UpgradeLock (LockNotTaken message))
+    _ => Err refusal
 
 planNow : DataDir d ->
   (secrets : String) ->
@@ -925,6 +943,10 @@ planLines account o (UpgradeSteps steps) =
       "\{planPrefix}the next start hosts \{did} as \{handle}; nothing was written",
     ]
 
+-- What `--plan` adds when a process holds the lock: the run would refuse it.
+heldNote : String -> String
+heldNote message = "\{planPrefix}a run would be refused now: \{message}"
+
 -- The first line: an upgrade that has moved nothing, or one an interruption
 -- left part-way, which is the one whose key is no longer to be moved.
 planHeader : List UpgradeStep -> Int -> String
@@ -937,14 +959,22 @@ planHeader steps count =
 
 {- | The lines `upgrade-layout --plan` prints for `dir`: the plan the run
    makes before its lock, so with the same refusals. It takes no lock and
-   writes nothing. -}
+   writes nothing, but it looks at the lock: a `.lock` that is not a directory
+   is refused as the run refuses it, and a live holder is added to its output. -}
 export
 planLayoutUpgradeText : DataDir d ->
   (secrets : String) ->
   (oldKey : String) ->
   DataDir a ->
   Account ->
-  <FileRead d, FileRead secrets, FileRead oldKey, FileRead a> Result LayoutRefusal (List String)
+  <Clock, FileRead d, FileRead secrets, FileRead oldKey, FileRead a> Result LayoutRefusal (List String)
 planLayoutUpgradeText dir secrets oldKey keys account = do
-  (observed, plan) <- observeAndPlan dir secrets oldKey keys account
-  Ok (planLines account observed plan)
+  (observed, plan) <- unlessHeld
+    False
+    dir
+    (observeAndPlan dir secrets oldKey keys account)
+  let lines = planLines account observed plan
+  match peekDataLock dir
+    LockMisplaced message => Err (UpgradeLock (LockNotTaken message))
+    LockHeldLive message => Ok (lines ++ [heldNote message])
+    LockFree => Ok lines

@@ -12,11 +12,13 @@ import string.{contains, startsWith}
 import shell.dirlock.{
   LockFault(..),
   LockOutcome(..),
+  LockPeek(..),
   RefusedAt(..),
   acquireBeating,
   applyBeating,
   lockFaultDetail,
   lockFaultMessage,
+  peekDataLock,
   writtenAfter,
 }
 import test.{expectAll, expectEqual}
@@ -156,3 +158,33 @@ test "a data directory that is not there is refused as one the lock directory ca
           "is not a directory"
           (acquireBeating False (dataOf "\{scratch}/missing")),
       ))
+
+-- What `peekDataLock` says of the data directory under `scratch`, as the
+-- constructor alone: the held message is the lock's own refusal text.
+peekedAs : String -> <Clock, FileRead> String
+peekedAs scratch = match peekDataLock (dataOf scratch)
+  LockFree => "free"
+  LockHeldLive message =>
+    if contains "already locked by another process" message then
+      "held"
+    else
+      "held: \{message}"
+  LockMisplaced message =>
+    if contains "is not a directory" message then
+      "misplaced"
+    else
+      "misplaced: \{message}"
+
+test "peeking at the lock finds it free, held by a live heartbeat, abandoned, or a file in its place, and writes nothing" = expectInScratch
+  (scratch => expectEqual (Ok ("free", "held", "free", "misplaced", True)) (do
+    () <- mkdirAll "\{scratch}/data"
+    absent <- Ok (peekedAs scratch)
+    (_, _) <- mapErr lockFaultDetail (acquireBeating False (dataOf scratch))
+    live <- Ok (peekedAs scratch)
+    () <- writeFile "\{scratch}/data/.lock/gen.0/owner" "1000\n"
+    stale <- Ok (peekedAs scratch)
+    () <- run "rm" ["-r", "\{scratch}/data/.lock"]
+    () <- writeFile "\{scratch}/data/.lock" "x"
+    misplaced <- Ok (peekedAs scratch)
+    kept <- readFile "\{scratch}/data/.lock"
+    Ok (absent, live, stale, misplaced, kept == "x")))

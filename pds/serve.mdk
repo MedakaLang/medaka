@@ -1755,7 +1755,7 @@ runUpgradeLayout parsed = do
 -- lock, printed and not applied. `--force-lock` is a lock taken, which this
 -- never does, so giving both is a usage error.
 planUpgradeLayout : Args ->
-  <FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex"> Result LayoutRefusal (List String)
+  <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex"> Result LayoutRefusal (List String)
 planUpgradeLayout parsed =
   if flag "--force-lock" parsed then
     Err
