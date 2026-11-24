@@ -1,0 +1,249 @@
+{- | What the live tests of the two drivers of `tls/shell` share: the store of
+   a server's anchor, the helpers of a line-echoing server (`-rev`), the shape
+   of a handshake, the shape of a session after a fatal alert, the row that
+   runs a body over a session with a server and the judgements that two
+   drivers owe the same answer on.
+
+   A driver's own loops (`recv` until a line, until `None`) stay with the
+   driver, since one runs plain and the other under `Async`. -}
+import bytes as B
+import bytes.{Bytes}
+import list.{nub}
+import string.{contains, lines, reverse, split, startsWith}
+import test.{
+  Expectation,
+  expectAll,
+  expectAtLeast,
+  expectEqual,
+  expectLessThan,
+  expectNotEqual,
+  expectTrue,
+  fail,
+}
+import time.{Duration, seconds, toMillis}
+import x509.lib.trust.{TrustStore, rootsFromPem}
+import lib.alert.{AlertDescription(..), fatal}
+import lib.drive.{
+  ConnectOptions(..),
+  TlsError(..),
+  defaultConnectOptions,
+}
+import lib.engine.{Negotiated(..)}
+import testkit.openssl_server.{
+  ServerEnd,
+  ServerInfo(..),
+  Launched(..),
+  ServerSetup,
+  defaultSetup,
+  withScratchServer,
+}
+
+-- # Sessions
+
+-- | The store that trusts the certificate in the PEM file at `path`.
+export
+storeAt : String -> <FileRead, Trust "custom"> Result String TrustStore
+storeAt path = do
+  pem <- readFile path
+  mapErr display (rootsFromPem pem)
+
+-- | The store that trusts the anchor of the server at `info`.
+export
+storeOf : ServerInfo -> <FileRead, Trust "custom"> Result String TrustStore
+storeOf info = storeAt info.anchorPath
+
+-- | `r` with its error as text.
+export
+asText : Result TlsError a -> Result String a
+asText r = mapErr display r
+
+{- | `body` over the store of the server at `info`, its error as text: the
+   shape `withScratchServer` takes. -}
+connectedWith : (ServerInfo -> TrustStore -> <e> Result TlsError a) ->
+  ServerInfo ->
+  <FileRead, Trust "custom" | e> Result String a
+connectedWith body info = do
+  store <- storeOf info
+  asText (body info store)
+
+{- | `check` of what `connected` returns for the server of `setup` (the
+   handshake it agreed and the value of its body) and what the server left,
+   or the failure to run it. -}
+export
+liveRowOver : ServerSetup ->
+  (ServerInfo -> TrustStore -> <e> Result TlsError (Negotiated, a)) ->
+  ((Negotiated, a) -> ServerEnd -> Expectation) ->
+  <Clock, Exec, FileRead, FileWrite, Trust "custom" | e> Expectation
+liveRowOver setup connected check =
+  match withScratchServer setup (connectedWith connected)
+    Err why => fail why
+    Ok ran => check ran.launchedValue ran.leftBehind
+
+-- # A server that reverses lines
+
+-- | The most `recv` calls a row makes for one reply.
+export
+maxReads : Int
+maxReads = 64
+
+-- | What a `-rev` server answers to `line`.
+export
+reversal : String -> String
+reversal line = "\{reverse line}\n"
+
+-- | The server's `-msg` line for a close_notify it read.
+export
+closeNotifyRead : String
+closeNotifyRead = "<<< TLS 1.3, Alert [length 0002], warning close_notify"
+
+-- | The ten lines of the ten-send rows.
+export
+tenLines : List String
+tenLines = map (i => "line \{i} of ten") [1..=10]
+
+{- | What a handshake agreed that a row names: the suite and group, whether
+   the server's cookie HelloRetryRequest was answered, and whether the server
+   asked for a certificate. -}
+public export data Shape = Shape {
+  shapeSuite : Int,
+  shapeGroup : Int,
+  shapeRetried : Bool,
+  shapeAsked : Bool,
+} deriving (Eq, Debug)
+
+-- | The shape of a handshake `n` agreed.
+export
+shapeOf : Negotiated -> Shape
+shapeOf n = Shape {
+  shapeSuite = n.cipherSuite,
+  shapeGroup = n.group,
+  shapeRetried = n.retried,
+  shapeAsked = n.certificateRequested,
+}
+
+{- | The shape of the straight handshake: TLS_CHACHA20_POLY1305_SHA256 and
+   X25519, the one suite and group offered, no retry and no certificate
+   asked for. -}
+export
+plainShape : Shape
+plainShape = Shape {
+  shapeSuite = 0x1303,
+  shapeGroup = 0x001d,
+  shapeRetried = False,
+  shapeAsked = False,
+}
+
+-- | The judgement of a GET over `-www`: the page, and whether `recv` ended in
+-- the server's close_notify.
+export
+expectPage : (Bytes, Bool) -> Expectation
+expectPage (page, ended) = expectAll [
+  expectTrue ended,
+  expectTrue (startsWith "HTTP/1.0 200 ok" (B.decodeUtf8Lossy page)),
+  expectTrue (contains "</pre>" (B.decodeUtf8Lossy page)),
+]
+
+-- | The judgement of a `send` and a `recv` after `close`.
+export
+expectClosed : Result TlsError Unit ->
+  Result TlsError (Option Bytes) ->
+  Expectation
+expectClosed sent received = expectAll [
+  expectEqual (Err SessionClosed) sent,
+  expectEqual (Err SessionClosed) received,
+]
+
+-- # A fatal alert from the server
+
+-- | The server's certificate_required alert.
+export
+requiredAlert : TlsError
+requiredAlert = PeerAlert (fatal CertificateRequired)
+
+{- | What a session gave after the server's alert: its first `recv`, then a
+   `send` and a `recv`. -}
+public export data AfterAlert = AfterAlert {
+  heardFirst : Result TlsError (Option Bytes),
+  sentLater : Result TlsError Unit,
+  heardAgain : Result TlsError (Option Bytes),
+}
+
+-- | The judgement of a session after the server's certificate_required alert:
+-- it ends every call, and sticks.
+export
+expectAlertSticks : AfterAlert -> Expectation
+expectAlertSticks after = expectAll [
+  expectEqual (Err requiredAlert) after.heardFirst,
+  expectEqual (Err requiredAlert) after.sentLater,
+  expectEqual (Err requiredAlert) after.heardAgain,
+]
+
+-- # Client randoms
+
+-- | The client randoms of a key log: the second field of each line that is
+-- not a `#` comment.
+export
+clientRandoms : String -> List String
+clientRandoms keyLog =
+  lines keyLog
+    |> filter (line => not (startsWith "#" line))
+    |> filterMap (line => match split " " line
+      _ :: random :: _ => Some random
+      _ => None)
+    |> nub
+
+{- | The client randoms the server of one connection logged, `connected`
+   opening and closing the connection. -}
+export
+randomsOver : (ServerInfo -> TrustStore -> <e> Result TlsError Unit) ->
+  <Clock, Exec, FileRead, FileWrite, Trust "custom" | e> Result String (List String)
+randomsOver connected =
+  map
+    (ran => clientRandoms ran.leftBehind.keyLog)
+    (withScratchServer defaultSetup (connectedWith connected))
+
+-- | The judgement of two connections' randoms: one each, and different.
+export
+expectDistinctRandoms : Result String (List String) ->
+  Result String (List String) ->
+  Expectation
+expectDistinctRandoms (Ok [first]) (Ok [second]) = expectNotEqual first second
+expectDistinctRandoms (Ok one) (Ok two) =
+  fail
+    "each key log should hold one client random, not \{debug one} and \{debug two}"
+expectDistinctRandoms (Err why) _ = fail why
+expectDistinctRandoms _ (Err why) = fail why
+
+-- # A silent peer
+
+-- | The handshake deadline of the silent-peer rows.
+export
+loweredDeadline : Duration
+loweredDeadline = seconds 1
+
+-- | Options with `loweredDeadline`.
+export
+deadlineOptions : ConnectOptions
+deadlineOptions =
+  { defaultConnectOptions | handshakeDeadline = loweredDeadline }
+
+-- | `loweredDeadline` in seconds.
+deadlineSeconds : Float
+deadlineSeconds = intToFloat (toMillis loweredDeadline) / 1000.0
+
+{- | How far past its deadline a silent-peer row may end: the wait is rounded
+   up to a millisecond, a drip is noticed at its next byte, and a loaded
+   machine wakes late. -}
+export
+slackSeconds : Float
+slackSeconds = 2.0
+
+-- | The judgement of a handshake that ended in `e` after `took` seconds: at
+-- the lowered deadline, no sooner and within the slack after it.
+export
+expectAtDeadline : TlsError -> Float -> Expectation
+expectAtDeadline e took = expectAll [
+  expectEqual (DeadlinePassed loweredDeadline) e,
+  expectAtLeast deadlineSeconds took,
+  expectLessThan (deadlineSeconds + slackSeconds) took,
+]

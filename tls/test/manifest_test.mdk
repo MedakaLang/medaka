@@ -6,16 +6,35 @@
    `medaka check` accepts the example. The programs the checker must refuse
    are each written inline into a scratch project below the repo root that
    depends on the real `tls`, `x509` and `xcrypto`, so none is a file of the
-   tree that fails to type-check: a function bounded to one host that dials another, one
-   that dials a computed host, one bounded to `Trust "system"` that makes a
-   store from a named file, and one bounded to a literal `FileRead` that reads
-   a computed path. Each is held to the verdict of the checker, exit 1 and
+   tree that fails to type-check: a function bounded to one host that dials
+   another, one that dials a computed host, one bounded to `Trust "system"`
+   that makes a store from a named file, and one bounded to a literal
+   `FileRead` that reads a computed path. Each is held to the verdict of the checker, exit 1 and
    the effect it names as performed and the bound it exceeds, and not to the
    line and column it reports.
 
+   The example fails loudly: a copy of it, its host and port those of a local
+   listener that is gone, ends with status 1, nothing on standard output and
+   its reason on standard error.
+
    Runs natively only: it spawns the compiler. -}
-import test.{Expectation, expectAll, expectEqual, expectTextContainsAll, fail}
-import test_process.{boundedVerb, medakaBin, medakaRoot, underRoot}
+import net as N
+import string.{contains, replaceAll}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectTextContainsAll,
+  expectTrue,
+  fail,
+}
+import test_process.{
+  boundedVerb,
+  boundedVerbSeconds,
+  medakaBin,
+  medakaRoot,
+  underRoot,
+}
 import xcrypto.testkit.boundary.{Boundary(..), tlsBoundary}
 import xcrypto.testkit.scratch.{scratchManifest, withTreeIn}
 import xcrypto.testkit.wycheproof.{expectRows}
@@ -48,6 +67,71 @@ test "the example type-checks" =
     Err why => fail "could not run medaka check: \{why}"
     Ok (code, _, err) => expectAll [expectEqual 0 code, expectEqual "" err]
 
+-- # The example's failure
+
+-- | A port nothing listens on: the one a listener held, once it is closed.
+closedPort : Unit -> <Net "localhost"> Result String Int
+closedPort _ = N.withListener "localhost" 0 (lis => N.listenPort lis)
+
+-- | The source of the example for the scratch project, which names `tls` by
+-- its project: the host is `localhost` and the port `port`.
+elsewhere : String -> Int -> String
+elsewhere source port =
+  source
+    |> replaceAll "import lib." "import tls.lib."
+    |> replaceAll "import shell." "import tls.shell."
+    |> replaceAll "\"example.com\"" "\"localhost\""
+    |> replaceAll " 443 " " \{intToString port} "
+
+-- | The seconds the build of the example may take.
+buildSeconds : Int
+buildSeconds = 170
+
+-- | The seconds the run of the built example may take.
+runSeconds : Int
+runSeconds = 60
+
+-- | The program of `dir/fixture/main.mdk` built and run: its exit code and
+-- what it printed on each stream.
+builtAndRun : String ->
+  <Exec, IO, Env "MEDAKA"> Result String (Int, String, String)
+builtAndRun dir =
+  let exe = "\{dir}/example"
+  match boundedVerbSeconds buildSeconds (medakaBin ()) [
+    "build",
+    "\{dir}/fixture/main.mdk",
+    "-o",
+    exe,
+  ]
+    Err why => Err "could not run medaka build: \{why}"
+    Ok (0, _, _) => boundedVerbSeconds runSeconds exe []
+    Ok (code, out, err) => Err "medaka build exited \{code}: \{out} \{err}"
+
+-- | The judgement of the run of the example against a closed port: status 1,
+-- nothing on standard output, and a reason on standard error, whichever of
+-- its two refusals the host gives.
+failsLoudly : (Int, String, String) -> Expectation
+failsLoudly (code, out, err) = expectAll [
+  expectEqual 1 code,
+  expectEqual "" out,
+  expectTrue
+    (contains "the request failed: " err || contains "no trust store: " err),
+]
+
+test "the example ends with status 1 and its reason on standard error when its connection or its trust store is refused" =
+  match (closedPort (), readFile (underRoot examplePath))
+    (Err why, _) => fail "no closed port: \{why}"
+    (_, Err why) => fail "could not read the example: \{why}"
+    (Ok port, Ok source) =>
+      let root = canonicalizePath (medakaRoot ())
+      let files = [
+        scratchManifest fixtureBoundary ["tls", "x509", "xcrypto"],
+        ("fixture/main.mdk", elsewhere source port),
+      ]
+      withTreeIn root files (dir => match builtAndRun dir
+        Err why => fail why
+        Ok ran => failsLoudly ran)
+
 -- # The refused programs
 
 -- | A program the checker refuses: what it is, its source, the effect the
@@ -73,7 +157,9 @@ otherHost : Refused
 otherHost = Refused {
   title = "a literal host other than the one the row allows",
   source =
-    "\{header}pinned : TrustStore -> <Net \"example.com\", Rand, Clock> Bool\npinned roots = isOk (connect \"evil.example.net\" 443 roots)\n",
+    """\{header}pinned : TrustStore -> <Net "example.com", Rand, Clock> Bool
+pinned roots = isOk (connect "evil.example.net" 443 roots)
+""",
   performed = "<Net \"evil.example.net\">",
   bound = "<Clock, Net \"example.com\", Rand>",
 }
@@ -83,7 +169,9 @@ computedHost : Refused
 computedHost = Refused {
   title = "a host computed at run time",
   source =
-    "\{header}computed : String -> TrustStore -> <Net \"example.com\", Rand, Clock> Bool\ncomputed host roots = isOk (connect host 443 roots)\n",
+    """\{header}computed : String -> TrustStore -> <Net "example.com", Rand, Clock> Bool
+computed host roots = isOk (connect host 443 roots)
+""",
   performed = "<Net>",
   bound = "<Clock, Net \"example.com\", Rand>",
 }
@@ -93,7 +181,9 @@ fileUnderSystem : Refused
 fileUnderSystem = Refused {
   title = "a store from a named file under a bound of Trust \"system\"",
   source =
-    "\{header}fromFile : Unit -> <FileRead \"/etc/ssl/certs/ca-certificates.crt\", Trust \"system\"> Bool\nfromFile u = isOk (rootsFromFile \"/etc/ssl/certs/ca-certificates.crt\")\n",
+    """\{header}fromFile : Unit -> <FileRead "/etc/ssl/certs/ca-certificates.crt", Trust "system"> Bool
+fromFile u = isOk (rootsFromFile "/etc/ssl/certs/ca-certificates.crt")
+""",
   performed = "<Trust {\"custom\"}>",
   bound =
     "<FileRead \"/etc/ssl/certs/ca-certificates.crt\", Trust {\"system\"}>",
@@ -104,7 +194,9 @@ computedPath : Refused
 computedPath = Refused {
   title = "a path computed at run time under a bound of one literal FileRead",
   source =
-    "\{header}fromPath : String -> <FileRead \"/etc/ssl/certs/ca-certificates.crt\", Trust \"custom\"> Bool\nfromPath path = isOk (rootsFromFile path)\n",
+    """\{header}fromPath : String -> <FileRead "/etc/ssl/certs/ca-certificates.crt", Trust "custom"> Bool
+fromPath path = isOk (rootsFromFile path)
+""",
   performed = "<FileRead>",
   bound =
     "<FileRead \"/etc/ssl/certs/ca-certificates.crt\", Trust {\"custom\"}>",

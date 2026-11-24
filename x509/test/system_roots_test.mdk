@@ -7,23 +7,24 @@
    store to what `certificatesFromPem` and `certificateFromDer` read from that
    file; a host with none of the six passes with the row that says so,
    checking the error names every path in order. The order itself is held
-   against the source of `shell/roots.mdk`, as the host cannot show it unless
-   two of the paths exist.
+   against the source of `shell/roots.mdk`, where each path is the argument of
+   one call of `tried`, as the host cannot show it unless two of the paths
+   exist.
 
    `rootsFromFile` is graded on the vendored bundle (accepted), on a path that
    is not there (unread, naming it) and on a vendored file that is not PEM
    (refused, naming it).
 
    Every row reads files and runs natively only. -}
-import bytes.{Bytes}
 import list.{errs, oks, sort}
 import string.{contains, indexOf}
 import test.{expectAll, expectEqual, expectNotEqual, expectTrue, fail}
 import test_process.{underRoot}
 import lib.certificate.{Certificate, certificateFromDer}
-import lib.pem.{PemError(..), certificatesFromPem}
+import lib.pem.{PemError(..)}
 import lib.trust.{TrustRefusal(..), TrustStore, skippedRoots, storeAnchors}
-import shell.roots.{RootsError(..), rootsFromFile, systemRoots}
+import shell.roots.{RootsError(..), Unreadable(..), rootsFromFile, systemRoots}
+import testkit.fixtures.{bundlePath, dersAt}
 
 -- | The paths `systemRoots` tries, in order: the Linux list of Go's `crypto/x509`.
 systemPaths : List String
@@ -37,31 +38,35 @@ systemPaths = [
 ]
 
 -- | What a store holds: its anchors and the number of blocks it skipped.
-shape : TrustStore -> (List Certificate, Int)
-shape store = (storeAnchors store, length (skippedRoots store))
+public export data Holding = Holding {
+  heldAnchors : List Certificate,
+  skippedCount : Int,
+} deriving (Eq, Debug)
 
--- | The DER of each certificate of the file at `path`.
-dersAt : String -> <FileRead> Result String (List Bytes)
-dersAt path = do
-  text <- mapErr (e => "could not read \{path}: \{e}") (readFile path)
-  mapErr (e => "\{path}: \{display e}") (certificatesFromPem text)
+-- | What a store holds.
+shape : TrustStore -> Holding
+shape store = Holding {
+  heldAnchors = storeAnchors store,
+  skippedCount = length (skippedRoots store),
+}
 
 -- | The anchors a file holds, as `certificateFromDer` reads them, and how many blocks it cannot read.
-readableAt : String -> <FileRead> Result String (List Certificate, Int)
+readableAt : String -> <FileRead> Result String Holding
 readableAt path = do
   ders <- dersAt path
   let read = map certificateFromDer ders
-  Ok (oks read, length (errs read))
+  Ok Holding { heldAnchors = oks read, skippedCount = length (errs read) }
 
 test "host: the system store holds the certificates of the first of the six paths that exists, or, on a host with none, the error names the six in order" =
   match find fileExists systemPaths
     None => match systemRoots ()
-      Err (NoSystemBundle missed) => expectEqual systemPaths (map fst missed)
+      Err (NoSystemBundle missed) =>
+        expectEqual systemPaths (map (m => m.unreadPath) missed)
       Err why => fail "expected no bundle to be found, got: \{display why}"
       Ok _ => fail "a store was read though none of the six paths exists"
     Some path => match (systemRoots (), readableAt path)
       (Ok store, Ok expected) => expectAll [
-        expectTrue (not (isEmpty (fst expected))),
+        expectTrue (not (isEmpty expected.heldAnchors)),
         expectEqual expected (shape store),
       ]
       (Err why, _) => fail "the system store was refused: \{display why}"
@@ -75,9 +80,9 @@ test "host: the system store and the store of rootsFromFile over the same file h
       (Err why, _) => fail "the system store was refused: \{display why}"
       (_, Err why) => fail "the file was refused: \{display why}"
 
--- | The offset of the first `readFile "<path>"` in `source`.
+-- | The offset of the first `tried "<path>"` in `source`.
 readOffset : String -> String -> Option Int
-readOffset source path = indexOf "readFile \"\{path}\"" source
+readOffset source path = indexOf "tried \"\{path}\"" source
 
 test "order: shell/roots.mdk reads the six paths each once, in the order of the list" =
   match readFile (underRoot "x509/shell/roots.mdk")
@@ -85,10 +90,6 @@ test "order: shell/roots.mdk reads the six paths each once, in the order of the 
     Ok source => match traverse (readOffset source) systemPaths
       None => fail "shell/roots.mdk does not read each of the six paths"
       Some offsets => expectEqual (sort offsets) offsets
-
--- | The vendored bundle, relative to the tree root.
-bundlePath : String
-bundlePath = "x509/test/vectors/ca-certificates.crt"
 
 -- | A vendored file that is not PEM.
 notPemPath : String
@@ -108,10 +109,10 @@ test "file: the vendored bundle is read as a store of the certificates lib.pem a
 test "file: a path with no file is the unread error, naming the path and the host's message" =
   let path = underRoot absentPath
   match rootsFromFile path
-    Err (Unread named message) => expectAll [
-      expectEqual path named,
-      expectNotEqual "" message,
-      expectTrue (contains path (display (Unread named message))),
+    Err (Unread missed) => expectAll [
+      expectEqual path missed.unreadPath,
+      expectNotEqual "" missed.hostMessage,
+      expectTrue (contains path (display (Unread missed))),
     ]
     Err why => fail "expected the unread error, got: \{display why}"
     Ok _ => fail "a store was read from a path with no file"

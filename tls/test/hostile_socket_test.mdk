@@ -25,15 +25,14 @@
    only: it starts `python3` and opens sockets. -}
 import async.{runAsync}
 import net as N
+import process.{ExitStatus}
 import shell.client as C
 import shell.client_async as CA
-import test.{
-  Expectation, expectAll, expectAtLeast, expectEqual, expectLessThan,
-  expectTrue, fail
-}
+import test.{Expectation, expectAll, expectEqual, fail}
 import test_process.{underRoot}
-import time.{Duration, millis, monotonic, seconds}
-import x509.lib.trust.{TrustStore, rootsFromPem}
+import time.{millis, monotonic}
+import x509.lib.trust.{TrustStore}
+import x509.testkit.fixtures.{bundlePath}
 import xcrypto.testkit.wycheproof.{expectRows}
 import lib.drive.{
   ConnectOptions(..),
@@ -41,7 +40,10 @@ import lib.drive.{
   TlsError(..),
   defaultConnectOptions,
 }
-import testkit.openssl_server.{Launch(..), ServerEnd(..), withLaunch}
+import testkit.live.{deadlineOptions, expectAtDeadline, storeAt}
+import testkit.openssl_server.{
+  Launch(..), Launched(..), ServerEnd(..), withLaunch
+}
 
 -- # The peers
 
@@ -86,8 +88,8 @@ peerLaunch mode = Launch {
   ],
   workDir = underRoot "tls/testkit",
   holdsStdin = False,
-  waitSeconds = 0,
-  logPath = "/dev/null",
+  waitSeconds = None,
+  logPath = None,
 }
 
 -- # The drivers
@@ -119,27 +121,28 @@ attempt NonBlocking options store port = runAsync (defer
 -- certificate, so any store will do.
 bundleStore : Unit ->
   <FileRead, Env "MEDAKA_ROOT", Trust "custom"> Result String TrustStore
-bundleStore _ = do
-  pem <- readFile (underRoot "x509/test/vectors/ca-certificates.crt")
-  mapErr display (rootsFromPem pem)
+bundleStore _ = storeAt (underRoot bundlePath)
 
--- | How far past its deadline a row may end: the wait is rounded up to a
--- millisecond, a drip is noticed at its next byte, and a loaded machine
--- wakes late.
-slackSeconds : Float
-slackSeconds = 2.0
+{- | What became of the peer once the row was done: stopped (its port
+   refuses a connection and the bracket saw it exit), still listening, or
+   refusing connections without an exit status. A connect that fails for any
+   reason counts as a port that refuses. -}
+data PeerFate = Stopped | StillListening | NoExitStatus deriving (Eq, Debug)
 
--- | The attempt's outcome and the seconds it took, and whether the peer was
--- stopped: its port refuses a connection and the bracket saw it exit.
-data Held = Held (Result TlsError Unit) Float Bool
+-- | The attempt's outcome, the seconds it took and the fate of the peer.
+data Held = Held {
+  attempted : Result TlsError Unit,
+  tookSeconds : Float,
+  peerFate : PeerFate,
+}
 
--- | Whether a connection to `port` is refused.
-refused : Int -> <Net "127.0.0.1"> Bool
-refused port = match N.connect "127.0.0.1" port
-  Err _ => True
+-- | The fate of the peer that listened on `port` and ended with `exit`.
+fateOf : Int -> Option ExitStatus -> <Net "127.0.0.1"> PeerFate
+fateOf port exit = match N.connect "127.0.0.1" port
   Ok conn =>
     bestEffort "the row fails on the open port" (N.close conn)
-    False
+    StillListening
+  Err _ => if isSome exit then Stopped else NoExitStatus
 
 -- | One row: `driver` against the peer of `mode` under `options`.
 held : PeerMode ->
@@ -148,11 +151,16 @@ held : PeerMode ->
   <Clock, Exec, FileRead, Env "MEDAKA_ROOT", Net "127.0.0.1", Rand, Trust "custom"> Result String Held
 held mode options driver = do
   store <- bundleStore ()
-  (((outcome, took), port), ended) <- withLaunch (peerLaunch mode) (port =>
+  ran <- withLaunch (peerLaunch mode) (port =>
     let t0 = monotonic ()
     let outcome = attempt driver options store port
-    Ok ((outcome, monotonic () - t0), port))
-  Ok (Held outcome took (refused port && isSome ended.exit))
+    Ok (outcome, monotonic () - t0, port))
+  let (outcome, took, port) = ran.launchedValue
+  Ok Held {
+    attempted = outcome,
+    tookSeconds = took,
+    peerFate = fateOf port ran.leftBehind.exit,
+  }
 
 -- | The row of one driver: judged by `judge` over the outcome and the seconds
 -- it took, and by the peer having been stopped.
@@ -165,8 +173,13 @@ rowOf mode options judge (driver, name) =
   let label = "\{modeWord mode} peer, \{name}"
   match held mode options driver
     Err why => (label, fail why)
-    Ok (Held outcome took stopped) =>
-      (label, expectAll [judge outcome took, expectTrue stopped])
+    Ok result => (
+      label,
+      expectAll [
+        judge result.attempted result.tookSeconds,
+        expectEqual Stopped result.peerFate,
+      ],
+    )
 
 -- | The rows of `mode` for both drivers, every failing one reported.
 rows : PeerMode ->
@@ -177,23 +190,11 @@ rows mode options judge = expectRows (map (rowOf mode options judge) drivers)
 
 -- # Deadlines
 
--- | The handshake deadline of the lowered rows.
-loweredDeadline : Duration
-loweredDeadline = seconds 1
-
--- | Options with `loweredDeadline`.
-deadlineOptions : ConnectOptions
-deadlineOptions =
-  { defaultConnectOptions | handshakeDeadline = loweredDeadline }
-
 -- | The judgement of a row that ends at the deadline: `DeadlinePassed`, no
 -- sooner than the deadline and within the slack after it.
 atDeadline : Result TlsError Unit -> Float -> Expectation
-atDeadline outcome took = expectAll [
-  expectEqual (Err (DeadlinePassed loweredDeadline)) outcome,
-  expectAtLeast 1.0 took,
-  expectLessThan (1.0 + slackSeconds) took,
-]
+atDeadline (Err e) took = expectAtDeadline e took
+atDeadline (Ok ()) _ = fail "a session was opened with a peer that sent nothing"
 
 test "hostile socket: a peer that says nothing ends each driver at its lowered deadline" =
   rows SilentPeer deadlineOptions atDeadline

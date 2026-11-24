@@ -207,9 +207,11 @@ record () = do
   identity <- recordedIdentity ()
   let entropy = entropyFor recordedEntropyLabel
   let kept = Ref []
-  ((outcome, rootDer), ended) <- withScratchServer defaultSetup (info => do
+  ran <- withScratchServer defaultSetup (info => do
     outcome <- session identity entropy kept info
     Ok (outcome, info.rootDer))
+  let (outcome, rootDer) = ran.launchedValue
+  let ended = ran.leftBehind
   let time = formatIso (nowDateTime ())
   (recording, grades) <- recordingFrom time rootDer entropy outcome kept ended
   let text = recordingText recording

@@ -607,7 +607,9 @@ sessionsPath () = underRoot "tls/test/recorded/engine_sessions.json"
 recordRow : Row ->
   <Env "MEDAKA_ROOT", Clock, Exec, FileRead, FileWrite, Net "127.0.0.1"> Result String Captured
 recordRow row = do
-  (live, ended) <- withScratchServer row.setup (runLive row (Ref []))
+  ran <- withScratchServer row.setup (runLive row (Ref []))
+  let live = ran.launchedValue
+  let ended = ran.leftBehind
   match problems row live ended
     [] => Ok (capture row live ended)
     wrong => Err "the session \{row.slug} is not clean: \{join "; " wrong}"

@@ -15,13 +15,10 @@
    or the allocation counter and run natively only. -}
 import base64 as B64
 import bytes.{Bytes}
-import json.{Json}
 import test.{expectAll, expectEqual, expectLessThan, expectTrue, fail}
 import test_process.{underRoot}
-import time.{DateTime, parseIso}
 import lib.certificate.{Certificate, certificateFromDer}
 import lib.chain.{defaultLimits, verifyServerPath}
-import lib.names.{ServerIdentity, serverIdentity}
 import lib.parse_error.{ParseError(..)}
 import lib.pem.{PemError(..), certificatesFromPem}
 import lib.trust.{
@@ -33,14 +30,11 @@ import lib.trust.{
   storeAnchors,
   systemStoreFromPem,
 }
-import testkit.shared.{recordedArray, recordedRead, stringAt}
+import testkit.fixtures.{RecordedChain(..), bundlePath, recordedChain}
+import testkit.shared.{recordedArray, stringAt}
 import xcrypto.testkit.wycheproof.{expectRows}
 
 -- # The bundle and its blocks
-
--- | The vendored bundle, relative to the tree root.
-bundlePath : String
-bundlePath = "x509/test/vectors/ca-certificates.crt"
 
 -- | The text of the vendored bundle.
 bundleText : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String String
@@ -209,36 +203,12 @@ test "domain: a refusal and a skipped root each say what is wrong and what to do
 
 -- # What the anchors cost a call
 
--- | An anchor, a leaf, the time and the name of a recorded chain.
-data Chain = Chain {
-  chainRoot : Certificate,
-  chainLeaf : Certificate,
-  chainTime : DateTime,
-  chainIdentity : ServerIdentity,
-}
-
--- | The chain a row holds.
-chainOf : Json -> Result String Chain
-chainOf row = do
-  root <- recordedRead certificateFromDer "anchor" row
-  leaf <- recordedRead certificateFromDer "leaf" row
-  timeText <- stringAt ["time"] row
-  t <- toResult "the time \{timeText} does not read" (parseIso timeText)
-  name <- stringAt ["reference"] row
-  who <- mapErr display (serverIdentity name)
-  Ok Chain {
-    chainRoot = root,
-    chainLeaf = leaf,
-    chainTime = t,
-    chainIdentity = who,
-  }
-
 -- | The row of `signatures.json` whose `id` is `name`, read as a chain.
-chainNamed : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Chain
+chainNamed : String -> <FileRead, Env "MEDAKA_ROOT"> Result String RecordedChain
 chainNamed name = do
   rows <- recordedArray "signatures.json" "rows"
   match filter (row => stringAt ["id"] row == Ok name) rows
-    [row] => chainOf row
+    [row] => recordedChain row
     _ => Err "signatures.json does not hold the row \{name} once"
 
 -- | The recorded chain the cost row judges: one P-256 signature, as the
@@ -247,7 +217,7 @@ costChain : String
 costChain = "ecdsa-p256-sha256"
 
 -- | Whether the chain is accepted with `anchors`.
-accepts : Chain -> List Certificate -> Bool
+accepts : RecordedChain -> List Certificate -> Bool
 accepts chain anchors =
   isOk
     (verifyServerPath
@@ -258,15 +228,23 @@ accepts chain anchors =
       chain.chainLeaf
       chain.chainIdentity)
 
+-- | What a judgement allocated and what it gave.
+data Allocation = Allocation { allocatedBytes : Float, verdict : Bool }
+
 -- | The bytes `judge` allocates, and what it gave.
-allocatedBy : (Unit -> Bool) -> <IO> (Float, Bool)
+allocatedBy : (Unit -> Bool) -> <IO> Allocation
 allocatedBy judge =
   let before = allocBytes ()
-  match judge ()
-    verdict => (allocBytes () - before, verdict)
+  let given = judge ()
+  Allocation { allocatedBytes = allocBytes () - before, verdict = given }
+
+-- | How many times the allocation of the call over the root alone the call
+-- over the whole bundle may allocate.
+costRatio : Float
+costRatio = 1.5
 
 {- | A call that judges a store of the whole bundle beside the root its chain
-   needs allocates under one and a half times what the call over that root
+   needs allocates under `costRatio` times what the call over that root
    alone allocates: the anchors of a store are judged per call, so a store
    that repeated work per anchor, or per call, would show here. The call after
    a warm-up is measured, since the first of each pays for the library's own
@@ -279,14 +257,16 @@ test "cost: a call over the bundle's anchors and the chain's root allocates unde
         let alone = [chain.chainRoot]
         let stored = storeAnchors store ++ alone
         let warm = (accepts chain alone, accepts chain stored)
-        let (aloneBytes, aloneAccepted) = allocatedBy (_ => accepts chain alone)
-        let (storedBytes, storedAccepted) =
+        let aloneCall = allocatedBy (_ => accepts chain alone)
+        let storedCall =
           allocatedBy (_ => accepts chain (storeAnchors store ++ alone))
         expectAll [
           expectEqual (True, True) warm,
           expectTrue (length stored > 1),
-          expectEqual (True, True) (aloneAccepted, storedAccepted),
-          expectLessThan (1.5 * aloneBytes) storedBytes,
+          expectEqual (True, True) (aloneCall.verdict, storedCall.verdict),
+          expectLessThan
+            (costRatio * aloneCall.allocatedBytes)
+            storedCall.allocatedBytes,
         ]
     (Err why, _) => fail why
     (_, Err why) => fail why

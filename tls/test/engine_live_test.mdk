@@ -25,7 +25,7 @@
    A missing openssl fails the test with a message naming it. Runs natively
    only: it spawns a process and opens a socket. -}
 import test.{Expectation(..), expectEqual, fail}
-import testkit.openssl_server.{withScratchServer}
+import testkit.openssl_server.{Launched(..), withScratchServer}
 import testkit.record_engine.{Row(..), problems, rows, runLive}
 
 -- | The row named `slug`, graded against a fresh server, or why it cannot be
@@ -36,7 +36,7 @@ liveRow slug = match find (r => r.slug == slug) rows
   None => fail "no row of the engine's live sessions is named \{slug}"
   Some row => match withScratchServer row.setup (runLive row (Ref []))
     Err why => fail why
-    Ok (live, ended) => expectEqual [] (problems row live ended)
+    Ok ran => expectEqual [] (problems row ran.launchedValue ran.leftBehind)
 
 test "live: a P-256 chain, data both ways, a KeyUpdate each way, close_notify, and the key log" =
   liveRow "p256"

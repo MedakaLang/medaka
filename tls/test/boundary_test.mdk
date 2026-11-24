@@ -69,6 +69,7 @@ import xcrypto.testkit.boundary.{checkBoundary, nodesTagged, tlsBoundary}
 import xcrypto.testkit.compiler_view.{
   Sexp(..),
   Use(..),
+  membersOf,
   moduleDecls,
   parseInto,
   useModule,
@@ -283,16 +284,6 @@ allowedFor path spelled listed =
     ++ flatMap
       (a => if a.importer == path && a.spelled == spelled then a.names else [])
       importerAllow
-
--- | The name a group member `(mem name flag)` imports.
-memberName : Sexp -> Option String
-memberName (Node [Atom "mem", Str name, _]) = Some name
-memberName _ = None
-
--- | The names of a group import, from the items after its path.
-membersOf : List Sexp -> Option (List String)
-membersOf [Node members] = traverse memberName members
-membersOf _ = None
 
 -- | The findings of one import of an `xcrypto` module, spelled as `use`.
 fenceUse : String -> Use -> List String
@@ -609,7 +600,8 @@ shellEntropyReport path decls =
   if elem path shellDrivers then (crossings, []) else (crossings, findings)
 
 {- | The generator functions of `stdlib/runtime.mdk` whose stream a seed
-   fixes: none is fit for a handshake's entropy, which is `osEntropyBytes`. -}
+   fixes, and the `Arbitrary` methods of `stdlib/core.mdk` that draw from
+   it: none is fit for a handshake's entropy, which is `osEntropyBytes`. -}
 seededGenerators : List String
 seededGenerators = [
   "randomInt",
@@ -619,6 +611,9 @@ seededGenerators = [
   "setSeed",
   "randomState",
   "restoreRandomState",
+  "arbitrary",
+  "arbitraryString",
+  "arbitraryList",
 ]
 
 -- | The name a variable reference spells, its qualifier dropped.
@@ -715,6 +710,13 @@ test "seeded-generator scan: a shell module naming each generator is found; one 
       :: map
         (name => seededRow "keep = \{name}\n" 1 [seededFinding name])
         seededGenerators)
+
+test "seeded-generator scan: a shell module naming an Arbitrary method of core is found" = expectAll
+  [
+    seededRow "keep = arbitrary\n" 1 [seededFinding "arbitrary"],
+    seededRow "keep = arbitraryString\n" 1 [seededFinding "arbitraryString"],
+    seededRow "keep = arbitraryList\n" 1 [seededFinding "arbitraryList"],
+  ]
 
 test "scratch: a shell module that prints is found, and nothing else" =
   scratchFinds

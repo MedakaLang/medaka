@@ -1,7 +1,7 @@
 {- | The non-blocking driver of `tls/shell/client_async.mdk` against live
    `openssl s_server` servers, through `connect "localhost"` under
    `runAsync`, trusting the root the test authority made for each server (a
-   `rootsFromPem` store of it).
+   `rootsFromPem` store of its PEM file).
 
    The rows: a P-256 leaf with a line sent and its reversal received over
    `-rev`, and `close` putting close_notify in the server's `-msg` log; ten
@@ -15,7 +15,7 @@
    again by a later `send` and `recv`; and two connections sending different
    client randoms (the second field of the server's key-log lines).
 
-   Against a Python peer that decides every byte it writes (`peerProgram`):
+   Against a Python peer that decides every byte it writes (`testkit.tls_peer`):
    two tasks sending at once while the peer reads nothing, so a write parks
    on a full socket, every line reaching the peer in order; one task sending
    while another receives a KeyUpdate that asks for an answer; two tasks
@@ -28,15 +28,13 @@
    certificates, inside `connect`. Runs natively only: it spawns a process
    and opens a socket. -}
 import async.{Async, concurrent, liftIO, runAsync}
-import base64 as B64
 import bytes as B
 import bytes.{Bytes}
-import io.{runVerb}
 import shell.client as C
 import shell.client_async as A
 import shell.client_async.{AsyncSession}
-import list.{drop, nub, replicate, sort, take}
-import string.{contains, join, lines, reverse, split, startsWith}
+import list.{drop, replicate, sort, take}
+import string.{contains, join, lines, split}
 import test.{
   Expectation,
   expectAll,
@@ -48,10 +46,9 @@ import test.{
   expectTrue,
   fail,
 }
-import test_process.{scratchDir}
 import time.{Duration, millis, monotonic, toMillis}
-import x509.lib.trust.{TrustStore, rootsFromPem}
-import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
+import x509.lib.trust.{TrustStore}
+import lib.alert.{AlertDescription(..)}
 import lib.drive.{
   AlertFate(..),
   ConnectOptions(..),
@@ -61,49 +58,36 @@ import lib.drive.{
 import lib.engine.{Negotiated(..)}
 import lib.handshake_rules.{Reason(..)}
 import lib.record_protection.{ProtectionError(..)}
-import testkit.authority.{LeafKey(..), makeAuthority}
+import testkit.live.{
+  AfterAlert(..),
+  asText,
+  closeNotifyRead,
+  expectAlertSticks,
+  expectClosed,
+  expectDistinctRandoms,
+  expectPage,
+  liveRowOver,
+  maxReads,
+  plainShape,
+  randomsOver,
+  reversal,
+  shapeOf,
+  storeOf,
+  tenLines,
+}
 import testkit.openssl_server.{
   ClientAuth(..),
-  Launch(..),
+  Launched(..),
   ServerEnd(..),
   ServerInfo(..),
   ServerMode(..),
   ServerSetup(..),
   defaultSetup,
-  withLaunch,
   withScratchServer,
 }
+import testkit.tls_peer.{withPeer}
 
 -- # Sessions
-
--- | The PEM text of a certificate's DER.
-pemOf : Bytes -> String
-pemOf der =
-  "-----BEGIN CERTIFICATE-----\n\{B64.encode der}\n-----END CERTIFICATE-----\n"
-
--- | The store that trusts the root of the server at `info`.
-storeOf : ServerInfo -> <Trust "custom"> Result String TrustStore
-storeOf info = mapErr display (rootsFromPem (pemOf info.rootDer))
-
--- | `r` with its error as text.
-asText : Result TlsError a -> Result String a
-asText r = mapErr display r
-
--- | The most `recv` calls a row makes for one reply.
-maxReads : Int
-maxReads = 64
-
--- | What a `-rev` server answers to `line`.
-reversal : String -> String
-reversal line = "\{reverse line}\n"
-
--- | The server's `-msg` line for a close_notify it read.
-closeNotifyRead : String
-closeNotifyRead = "<<< TLS 1.3, Alert [length 0002], warning close_notify"
-
--- | TLS_CHACHA20_POLY1305_SHA256 and X25519, the one suite and group offered.
-offered : (Int, Int)
-offered = (0x1303, 0x001d)
 
 -- | The number of newlines `text` holds.
 newlines : String -> Int
@@ -187,37 +171,31 @@ sessionOf info store body = defer
         () <- closed
         Ok (agreed, value))
 
+{- | The session of `body` with the server at `info` under `store`, run to
+   its end: what the handshake agreed and what `body` returned. -}
+inSession : (AsyncSession "localhost" -> Async <Clock, Net "localhost", Rand> (Result TlsError a)) ->
+  ServerInfo ->
+  TrustStore ->
+  <Clock, Net "localhost", Rand> Result TlsError (Negotiated, a)
+inSession body info store = runAsync (sessionOf info store body)
+
 -- | `check` of what `body` returns over a session with the server of
 -- `setup` and what the server left, or the failure to run it.
 liveRow : ServerSetup ->
   (AsyncSession "localhost" -> Async <Clock, Net "localhost", Rand> (Result TlsError a)) ->
   ((Negotiated, a) -> ServerEnd -> Expectation) ->
   <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
-liveRow setup body check =
-  let run =
-    info => do
-      store <- storeOf info
-      asText (runAsync (sessionOf info store body))
-  match withScratchServer setup run
-    Err why => fail why
-    Ok (outcome, ended) => check outcome ended
+liveRow setup body check = liveRowOver setup (inSession body) check
 
 test "live: a P-256 leaf, a line sent and its reversal received, close_notify sent" =
   liveRow
     defaultSetup
     (session => echoed session "hello, tls")
     ((agreed, reply) ended => expectAll [
-      expectEqual offered (
-        (agreed : Negotiated).cipherSuite,
-        (agreed : Negotiated).group,
-      ),
+      expectEqual plainShape (shapeOf agreed),
       expectEqual (reversal "hello, tls") reply,
       expectTrue (contains closeNotifyRead (ended : ServerEnd).stdout),
     ])
-
--- | The ten lines of the ten-send row.
-tenLines : List String
-tenLines = map (i => "line \{i} of ten") [1..=10]
 
 test "live: ten lines sent one after the other, each echoed reversed" =
   liveRow
@@ -233,11 +211,7 @@ test "live: a GET over -www is read until recv is None, the server's close_notif
       match sent
         Err e => deferPure (Err e)
         Ok () => untilNone session maxReads empty)
-    ((_, (page, ended)) _ => expectAll [
-      expectTrue ended,
-      expectTrue (startsWith "HTTP/1.0 200 ok" (B.decodeUtf8Lossy page)),
-      expectTrue (contains "</pre>" (B.decodeUtf8Lossy page)),
-    ])
+    ((_, page) _ => expectPage page)
 
 -- | The lines the two-task row sends.
 sharedLines : List String
@@ -294,17 +268,16 @@ test "live: a send after close is SessionClosed, and so is a recv" =
               deferPure (Ok (sent, received))))
   match withScratchServer defaultSetup run
     Err why => fail why
-    Ok ((sent, received), _) => expectAll [
-      expectEqual (Err SessionClosed) sent,
-      expectEqual (Err SessionClosed) received,
-    ]
+    Ok ran =>
+      let (sent, received) = ran.launchedValue
+      expectClosed sent received
 
 {- | A session with the server at `info`: what its first `recv` gives, and
    then a `send` and a `recv` after it. The server's alert comes after the
    client's Finished, so `connect` completes first. -}
 afterAlert : ServerInfo ->
   TrustStore ->
-  Async <Clock, Net "localhost", Rand> (Result TlsError (Result TlsError (Option Bytes), Result TlsError Unit, Result TlsError (Option Bytes)))
+  Async <Clock, Net "localhost", Rand> (Result TlsError AfterAlert)
 afterAlert info store = defer
   opened <- A.connect "localhost" info.port store
   match opened
@@ -313,12 +286,12 @@ afterAlert info store = defer
       first <- A.recv session
       sent <- A.send session (B.encodeUtf8 "late\n")
       again <- A.recv session
-      deferPure (Ok (first, sent, again))
-
--- | The server's certificate_required alert.
-requiredAlert : TlsError
-requiredAlert =
-  PeerAlert Alert { level = Fatal, description = CertificateRequired }
+      deferPure
+        (Ok AfterAlert {
+          heardFirst = first,
+          sentLater = sent,
+          heardAgain = again,
+        })
 
 test "live: a client certificate required ends with the server's certificate_required alert, which sticks" =
   let run =
@@ -327,245 +300,22 @@ test "live: a client certificate required ends with the server's certificate_req
       asText (runAsync (afterAlert info store))
   match withScratchServer { defaultSetup | clientAuth = RequireCertificate } run
     Err why => fail why
-    Ok ((first, sent, again), _) => expectAll [
-      expectEqual (Err requiredAlert) first,
-      expectEqual (Err requiredAlert) sent,
-      expectEqual (Err requiredAlert) again,
-    ]
+    Ok ran => expectAlertSticks ran.launchedValue
 
--- | The client randoms of a key log: the second field of each line that is
--- not a `#` comment.
-clientRandoms : String -> List String
-clientRandoms keyLog =
-  lines keyLog
-    |> filter (line => not (startsWith "#" line))
-    |> filterMap (line => match split " " line
-      _ :: random :: _ => Some random
-      _ => None)
-    |> nub
+-- | A connection to the server at `info` under `store`, opened and closed.
+connectOnce : ServerInfo ->
+  TrustStore ->
+  <Clock, Net "localhost", Rand> Result TlsError Unit
+connectOnce info store = runAsync (defer
+  opened <- A.connect "localhost" info.port store
+  match opened
+    Err e => deferPure (Err e)
+    Ok session => A.close session)
 
--- | The client randoms the server of one connection logged.
-randomsOfOne : Unit ->
-  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Result String (List String)
-randomsOfOne _ =
-  let run =
-    info => do
-      store <- storeOf info
-      asText
-        (runAsync (defer
-          opened <- A.connect "localhost" info.port store
-          match opened
-            Err e => deferPure (Err e)
-            Ok session => A.close session))
-  map
-    (((), ended) => clientRandoms ended.keyLog)
-    (withScratchServer defaultSetup run)
-
-test "live: two connections send different client randoms" = match (
-  randomsOfOne (),
-  randomsOfOne (),
-)
-  (Ok [first], Ok [second]) => expectNotEqual first second
-  (Ok one, Ok two) =>
-    fail
-      "each key log should hold one client random, not \{debug one} and \{debug two}"
-  (Err why, _) => fail why
-  (_, Err why) => fail why
+test "live: two connections send different client randoms" =
+  expectDistinctRandoms (randomsOver connectOnce) (randomsOver connectOnce)
 
 -- # A peer that controls every byte
-
-{- | The TLS peer of the rows below, a Python program run as
-   `python3 -I -c <program> <dir> <mode> <arguments>`: Python's `ssl` over
-   memory buffers, so the peer decides which bytes it writes and when. It
-   serves the leaf of the authority in `dir` on `::1`, prints its port as
-   openssl's server does, completes the handshake and then, by mode:
-
-   - `noread SECONDS TOTAL`, with a receive buffer of 16 KiB: reads nothing
-     for `SECONDS`, then reads up to `TOTAL` bytes of data and prints how
-     many, and how many lines are out of order for their tag (each line is
-     a tag, a number counting from one per tag, and padding);
-   - `keyupdate SECONDS TOTAL`: sends a KeyUpdate that asks for one, sealed
-     by hand from its key log, reads nothing for `SECONDS`, reads up to
-     `TOTAL` bytes, prints how many, then sends `done` under its next keys;
-   - `echo TOTAL`: reads `TOTAL` bytes, sends each line back as a record of
-     its own, then close_notify;
-   - `delay SECONDS`: sends `late data` after `SECONDS`;
-   - `split SECONDS`: sends half of one record, and the rest after
-     `SECONDS`;
-   - `silent SECONDS`: reads nothing for `SECONDS`;
-   - `junk`: sends a record of data and a record that fails its tag in one
-     write.
-
-   Then it reads until the client's close_notify or end, and exits; it ends
-   itself after a minute in any case. A refusal of `ssl` prints
-   `ssl error <reason>`. The hand-sealed records use the one suite offered,
-   ChaCha20-Poly1305, from Python's `cryptography`. -}
-peerProgram : String
-peerProgram =
-  r"""import hashlib, hmac, os, signal, socket, ssl, struct, sys, time
-signal.alarm(60)
-d, mode, args = sys.argv[1], sys.argv[2], sys.argv[3:]
-def say(m):
-    print('peer: ' + m, flush=True)
-with open(os.path.join(d, 'chain.pem'), 'w') as f:
-    f.write(open(os.path.join(d, 'leaf.pem')).read() + open(os.path.join(d, 'inter.pem')).read())
-ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-ctx.load_cert_chain(os.path.join(d, 'chain.pem'), os.path.join(d, 'leaf.key'))
-ctx.num_tickets = 0
-ctx.keylog_filename = os.path.join(d, 'keylog.txt')
-ls = socket.socket(socket.AF_INET6)
-ls.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
-ls.bind(('::1', 0))
-ls.listen(1)
-print('ACCEPT [::1]:%d' % ls.getsockname()[1], flush=True)
-ls.settimeout(30)
-conn, _ = ls.accept()
-inc, out = ssl.MemoryBIO(), ssl.MemoryBIO()
-tls = ctx.wrap_bio(inc, out, server_side=True)
-def flush():
-    data = out.read()
-    if data:
-        conn.sendall(data)
-def take(total, seconds):
-    got = b''
-    end = time.monotonic() + seconds
-    while len(got) < total and time.monotonic() < end:
-        conn.settimeout(max(0.01, end - time.monotonic()))
-        try:
-            chunk = conn.recv(1 << 20)
-        except (socket.timeout, OSError):
-            break
-        if not chunk:
-            say('client ended')
-            break
-        inc.write(chunk)
-        while True:
-            try:
-                piece = tls.read(1 << 20)
-            except ssl.SSLWantReadError:
-                break
-            except ssl.SSLZeroReturnError:
-                say('close_notify read')
-                return got
-            except ssl.SSLError as e:
-                say('ssl error %s' % e.reason)
-                return got
-            if not piece:
-                break
-            got += piece
-    return got
-def label(secret, name, length):
-    full = b'tls13 ' + name
-    info = struct.pack('>H', length) + bytes([len(full)]) + full + b'\x00'
-    t, okm, i = b'', b'', 1
-    while len(okm) < length:
-        t = hmac.new(secret, t + info + bytes([i]), hashlib.sha256).digest()
-        okm, i = okm + t, i + 1
-    return okm[:length]
-def sealed(secret, content, ctype):
-    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
-    key, iv = label(secret, b'key', 32), label(secret, b'iv', 12)
-    inner = content + bytes([ctype])
-    header = bytes([23, 3, 3]) + struct.pack('>H', len(inner) + 16)
-    return header + ChaCha20Poly1305(key).encrypt(iv, inner, header)
-def secret0():
-    for line in open(os.path.join(d, 'keylog.txt')):
-        parts = line.split()
-        if len(parts) == 3 and parts[0] == 'SERVER_TRAFFIC_SECRET_0':
-            return bytes.fromhex(parts[2])
-while True:
-    try:
-        tls.do_handshake()
-        flush()
-        break
-    except ssl.SSLWantReadError:
-        flush()
-        got = conn.recv(65536)
-        if not got:
-            say('client ended the handshake')
-            sys.exit(0)
-        inc.write(got)
-say('handshake done')
-if mode == 'noread':
-    time.sleep(float(args[0]))
-    got = take(int(args[1]), 20)
-    say('read %d bytes' % len(got))
-    seen, late = {}, 0
-    for line in got.split(b'\n')[:-1]:
-        tag, number = (line.split(b' ') + [b''])[:2]
-        seen[tag] = seen.get(tag, 0) + 1
-        late += number != str(seen[tag]).encode()
-    say('lines out of order %d' % late)
-elif mode == 'keyupdate':
-    first = secret0()
-    conn.sendall(sealed(first, bytes([24, 0, 0, 1, 1]), 22))
-    say('sent KeyUpdate update_requested')
-    time.sleep(float(args[0]))
-    got = take(int(args[1]), 20)
-    say('read %d bytes' % len(got))
-    conn.sendall(sealed(label(first, b'traffic upd', 32), b'done\n', 23))
-elif mode == 'echo':
-    got = take(int(args[0]), 20)
-    for line in got.split(b'\n')[:-1]:
-        tls.write(line + b'\n')
-    try:
-        tls.unwrap()
-    except ssl.SSLWantReadError:
-        pass
-    flush()
-    say('echoed %d bytes' % len(got))
-elif mode == 'delay':
-    time.sleep(float(args[0]))
-    tls.write(b'late data\n')
-    flush()
-elif mode == 'split':
-    tls.write(b'one whole record\n')
-    data = out.read()
-    conn.sendall(data[:len(data) // 2])
-    time.sleep(float(args[0]))
-    conn.sendall(data[len(data) // 2:])
-elif mode == 'silent':
-    time.sleep(float(args[0]))
-elif mode == 'junk':
-    tls.write(b'HELLO-DATA')
-    conn.sendall(out.read() + bytes([23, 3, 3, 0, 32]) + bytes(32))
-take(1 << 30, 10)
-say('done')
-"""
-
--- | The seconds the peer has to exit by itself once a row is done.
-peerExitSeconds : Int
-peerExitSeconds = 20
-
--- | The launch of the peer in `dir` with the mode and arguments `words`.
-peerLaunch : String -> List String -> Launch
-peerLaunch dir words = Launch {
-  peerName = "the Python TLS peer",
-  toolName = "python3",
-  arguments = ["-I", "-c", peerProgram, dir] ++ words,
-  workDir = dir,
-  holdsStdin = False,
-  waitSeconds = peerExitSeconds,
-  logPath = "\{dir}/keylog.txt",
-}
-
-{- | `body` over the port of the peer run with `words` and a store that trusts
-   its root, in a scratch directory removed after it; and what the peer
-   left. -}
-withPeer : List String ->
-  (Int -> TrustStore -> <e> Result String a) ->
-  <Clock, Exec, FileRead, FileWrite, Trust "custom" | e> Result String (a, ServerEnd)
-withPeer words body = do
-  dir <- scratchDir ()
-  let ran = do
-    root <- makeAuthority dir EcLeaf
-    store <- mapErr display (rootsFromPem (pemOf root))
-    withLaunch (peerLaunch dir words) (port => body port store)
-  match (ran, runVerb "rm" ["-rf", dir])
-    (_, Ok (0, _, _)) => ran
-    (Err why, _) => Err "\{why}; and \{dir} could not be removed"
-    (Ok _, _) => Err "\{dir} could not be removed"
 
 {- | `check` of what `body` returns over a session with the peer run with
    `words`, opened under `options`, and of what the peer printed. -}
@@ -573,7 +323,7 @@ peerRow : List String ->
   ConnectOptions ->
   (AsyncSession "localhost" -> Async <Clock, Net "localhost", Rand> a) ->
   (a -> String -> Expectation) ->
-  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
+  <Clock, Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Net "localhost", Rand, Trust "custom"> Expectation
 peerRow words options body check =
   let run =
     port store => runAsync (defer
@@ -585,7 +335,7 @@ peerRow words options body check =
           deferPure (Ok value))
   match withPeer words run
     Err why => fail why
-    Ok (value, ended) => check value ended.stdout
+    Ok ran => check ran.launchedValue ran.leftBehind.stdout
 
 -- # Tasks that share a session
 
@@ -876,4 +626,4 @@ test "live: data and a bad record in one read give the data first and then the r
       Ok (first, second, third)
   match withPeer ["junk"] run
     Err why => fail why
-    Ok (outcome, ended) => dataThenRefusal outcome ended.stdout
+    Ok ran => dataThenRefusal ran.launchedValue ran.leftBehind.stdout

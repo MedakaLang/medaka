@@ -30,7 +30,12 @@ import testkit.loopback.{
   expectedGrades,
   keyLogGrades,
 }
-import testkit.openssl_server.{ServerEnd(..), defaultSetup, withScratchServer}
+import testkit.openssl_server.{
+  Launched(..),
+  ServerEnd(..),
+  defaultSetup,
+  withScratchServer,
+}
 import testkit.record_loopback.{
   exitText,
   keyUpdateLines,
@@ -65,4 +70,4 @@ test "live: handshake, data both ways, KeyUpdate, close_notify, and the key log"
     Ok identity =>
       match withScratchServer defaultSetup (session identity entropy (Ref []))
         Err why => fail why
-        Ok (outcome, ended) => grade entropy outcome ended
+        Ok ran => grade entropy ran.launchedValue ran.leftBehind

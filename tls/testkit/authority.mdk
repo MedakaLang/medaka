@@ -19,8 +19,8 @@
    `makeCase dir case` adds to that directory the certificates of one of the
    chains in `CertCase`, each a chain a client must judge (the good one it
    accepts, the others it refuses for different reasons), and returns what a
-   server serves and what a client trusts (`Served`). The clock a client judges them at is
-   its own, read after they are made.
+   server serves and what a client trusts (`Served`). The clock a client
+   judges them at is its own, read after they are made.
 
    `openssl` missing, or failing on one of the steps, is an `Err` that names
    the step and the tool. -}
@@ -51,7 +51,7 @@ public export data LeafKey = EcLeaf | RsaLeaf deriving (Eq, Debug)
 export
 toolFailure : String -> Int -> String -> String
 toolFailure what code detail =
-  "openssl \{what}: exit \{intToString code}, \{trim detail}. The tests that start an `openssl s_server` (`tls/test/loopback_test.mdk`, `tls/test/engine_live_test.mdk`) and the recorders need the `openssl` command line tool (3.x) on PATH."
+  "openssl \{what}: exit \{intToString code}, \{trim detail}. The tests that start an `openssl s_server` or an `openssl s_client`, and the recorders, need the `openssl` command line tool (3.x) on PATH."
 
 -- | Runs `openssl` on `args`; `what` names the step in a failure.
 openssl : String -> List String -> <Exec> Result String Unit
@@ -169,31 +169,35 @@ issued dir issue = do
       ]
       ++ issue.validity)
 
--- | Makes the P-256 key and the self-issued certificate `name` in `dir`, with
--- the extensions `extensions` take as `req` arguments.
-selfIssued : String ->
-  String ->
-  String ->
-  List String ->
-  List String ->
-  <Exec> Result String Unit
-selfIssued dir name subject validity extensions =
+-- | One self-issued certificate to make: its file name, its subject, the
+-- `req` arguments that say when it is valid and the `req` arguments of its
+-- extensions.
+data SelfIssue = SelfIssue {
+  selfName : String,
+  selfSubject : String,
+  selfValidity : List String,
+  selfExtensions : List String,
+}
+
+-- | Makes the P-256 key and the self-issued certificate of `issue` in `dir`.
+selfIssued : String -> SelfIssue -> <Exec> Result String Unit
+selfIssued dir issue =
   openssl
-    "req \{name}"
+    "req \{issue.selfName}"
     ([
         "req",
         "-x509",
         "-nodes",
         "-keyout",
-        "\{dir}/\{name}.key",
+        "\{dir}/\{issue.selfName}.key",
         "-out",
-        "\{dir}/\{name}.pem",
+        "\{dir}/\{issue.selfName}.pem",
         "-subj",
-        subject,
+        issue.selfSubject,
       ]
-      ++ validity
+      ++ issue.selfValidity
       ++ ecKey
-      ++ extensions)
+      ++ issue.selfExtensions)
 
 -- | The DER of the certificate `name`.pem in `dir`, written to `name`.der.
 derOf : String -> String -> <Exec, FileRead> Result String Bytes
@@ -221,7 +225,12 @@ makeAuthority : String ->
 makeAuthority dir leafKey = do
   () <- writeFile "\{dir}/inter.ext" interExtensionFile
   () <- writeFile "\{dir}/leaf.ext" leafExtensionFile
-  () <- selfIssued dir "root" "/CN=medaka test root" (days 2) rootExtensions
+  () <- selfIssued dir SelfIssue {
+    selfName = "root",
+    selfSubject = "/CN=medaka test root",
+    selfValidity = days 2,
+    selfExtensions = rootExtensions,
+  }
   () <- issued dir Issue {
     name = "inter",
     key = ecKey,
@@ -251,8 +260,11 @@ makeAuthority dir leafKey = do
    the client does not trust; a self-signed leaf for localhost (made with
    `CA:TRUE`, as `openssl req -x509` writes it); a leaf whose signature was
    altered; a leaf whose extended key usage is clientAuth only; a chain of
-   one intermediate more than `defaultLimits` allows; and a chain whose
-   intermediate is constrained to `example.com`. -}
+   one intermediate more than `defaultLimits` allows; a chain whose
+   intermediate is constrained to `example.com`; a leaf valid only from the
+   year 2099; a CA under an intermediate whose path length is zero; a leaf
+   whose issuer, the anchor, is not a CA; and a server certificate that is
+   itself the anchor, though no CA. -}
 public export data CertCase =
   | GoodChain
   | ExpiredLeaf
@@ -263,6 +275,10 @@ public export data CertCase =
   | ClientOnlyLeaf
   | OverlongChain
   | ConstrainedChain
+  | NotYetValidLeaf
+  | PathLimitChain
+  | NonCaAnchor
+  | LeafAsAnchor
   deriving (Eq, Debug)
 
 -- | Every case, the good chain first.
@@ -278,6 +294,10 @@ allCases = [
   ClientOnlyLeaf,
   OverlongChain,
   ConstrainedChain,
+  NotYetValidLeaf,
+  PathLimitChain,
+  NonCaAnchor,
+  LeafAsAnchor,
 ]
 
 -- | What the case is called in a message.
@@ -292,6 +312,10 @@ caseName BadSignatureLeaf = "a leaf with a bad signature"
 caseName ClientOnlyLeaf = "a leaf for client authentication only"
 caseName OverlongChain = "a chain longer than the intermediate limit"
 caseName ConstrainedChain = "an intermediate constrained to another name"
+caseName NotYetValidLeaf = "a leaf that is not yet valid"
+caseName PathLimitChain = "a CA below an intermediate of path length zero"
+caseName NonCaAnchor = "an anchor that is not a CA"
+caseName LeafAsAnchor = "a server certificate that is the anchor"
 
 {- | What a server of a case is given and what a client of it trusts: the
    files of its leaf certificate and key, the file of the certificates it
@@ -322,21 +346,24 @@ serving dir leaf chain anchor = do
     anchorDer = der,
   }
 
--- | A leaf for localhost named `name` in `dir`, under `issuer`, with the
--- extensions of the file `extFile` and valid as `validity` says.
-localhostLeaf : String ->
-  String ->
-  String ->
-  String ->
-  List String ->
-  <Exec> Result String Unit
-localhostLeaf dir name issuer extFile validity = issued dir Issue {
-  name = name,
+-- | A leaf for localhost to make: its file name, the certificate that issues
+-- it, the extension file it takes and the arguments that say when it is valid.
+data LeafSpec = LeafSpec {
+  leafName : String,
+  leafIssuer : String,
+  leafExtFile : String,
+  leafValidity : List String,
+}
+
+-- | Makes the leaf `spec` in `dir`, with a P-256 key.
+localhostLeaf : String -> LeafSpec -> <Exec> Result String Unit
+localhostLeaf dir spec = issued dir Issue {
+  name = spec.leafName,
   key = ecKey,
   subject = "/CN=localhost",
-  issuer = issuer,
-  extFile = extFile,
-  validity = validity,
+  issuer = spec.leafIssuer,
+  extFile = spec.leafExtFile,
+  validity = spec.leafValidity,
 }
 
 {- | A leaf `name` under the intermediate of the authority in `dir`, with the
@@ -348,7 +375,12 @@ variantLeaf : String ->
   <Exec, FileRead, FileWrite> Result String Served
 variantLeaf dir name text validity = do
   () <- writeFile "\{dir}/\{name}.ext" text
-  () <- localhostLeaf dir name "inter" "\{name}.ext" validity
+  () <- localhostLeaf dir LeafSpec {
+    leafName = name,
+    leafIssuer = "inter",
+    leafExtFile = "\{name}.ext",
+    leafValidity = validity,
+  }
   serving dir name (Some "inter") "root"
 
 -- | The window of the expired leaf: the first of January 2020.
@@ -358,6 +390,15 @@ pastValidity = [
   "20200101000000Z",
   "-not_after",
   "20200102000000Z",
+]
+
+-- | The window of the not-yet-valid leaf: the first of January 2099.
+futureValidity : List String
+futureValidity = [
+  "-not_before",
+  "20990101000000Z",
+  "-not_after",
+  "20990102000000Z",
 ]
 
 -- | `bytes` with the last one's low bit flipped: in a certificate's DER, the
@@ -375,7 +416,12 @@ flippedLast bytes =
 -- was made.
 alteredLeaf : String -> <Exec, FileRead, FileWrite> Result String Served
 alteredLeaf dir = do
-  () <- localhostLeaf dir "altered" "inter" "leaf.ext" (days 1)
+  () <- localhostLeaf dir LeafSpec {
+    leafName = "altered",
+    leafIssuer = "inter",
+    leafExtFile = "leaf.ext",
+    leafValidity = days 1,
+  }
   der <- derOf dir "altered"
   () <- mapErr
     (e => "could not write the altered certificate: \{e}")
@@ -427,12 +473,12 @@ overlongChain dir = do
   let names = reverse (map overlongName [1..=overlongLength])
   texts <- traverse (name => readFile "\{dir}/\{name}.pem") names
   () <- writeFile "\{dir}/longchain.pem" (join "" texts)
-  () <- localhostLeaf
-    dir
-    "longleaf"
-    (overlongName overlongLength)
-    "leaf.ext"
-    (days 1)
+  () <- localhostLeaf dir LeafSpec {
+    leafName = "longleaf",
+    leafIssuer = overlongName overlongLength,
+    leafExtFile = "leaf.ext",
+    leafValidity = days 1,
+  }
   serving dir "longleaf" (Some "longchain") "root"
 
 -- | An intermediate under the root that permits only `example.com`, and a
@@ -450,8 +496,69 @@ constrainedChain dir = do
     extFile = "constrained.ext",
     validity = days 1,
   }
-  () <- localhostLeaf dir "constrainedleaf" "constrained" "leaf.ext" (days 1)
+  () <- localhostLeaf dir LeafSpec {
+    leafName = "constrainedleaf",
+    leafIssuer = "constrained",
+    leafExtFile = "leaf.ext",
+    leafValidity = days 1,
+  }
   serving dir "constrainedleaf" (Some "constrained") "root"
+
+{- | A CA under the intermediate of the authority, whose path length is zero,
+   and a leaf for localhost under that CA. -}
+pathLimitChain : String -> <Exec, FileRead, FileWrite> Result String Served
+pathLimitChain dir = do
+  () <- writeFile "\{dir}/below.ext" (caExtensionFile [])
+  () <- issued dir Issue {
+    name = "below",
+    key = ecKey,
+    subject = "/CN=medaka below the limit",
+    issuer = "inter",
+    extFile = "below.ext",
+    validity = days 1,
+  }
+  () <- localhostLeaf dir LeafSpec {
+    leafName = "belowleaf",
+    leafIssuer = "below",
+    leafExtFile = "leaf.ext",
+    leafValidity = days 1,
+  }
+  interText <- readFile "\{dir}/inter.pem"
+  belowText <- readFile "\{dir}/below.pem"
+  () <- writeFile "\{dir}/belowchain.pem" (belowText ++ interText)
+  serving dir "belowleaf" (Some "belowchain") "root"
+
+-- | The extensions of a certificate for localhost that is not a CA and whose
+-- key usage is `usage`, as `req` arguments.
+notCaExtensions : String -> List String
+notCaExtensions usage = [
+  "-addext",
+  "basicConstraints=critical,CA:FALSE",
+  "-addext",
+  "keyUsage=critical,\{usage}",
+  "-addext",
+  "extendedKeyUsage=serverAuth",
+  "-addext",
+  "subjectAltName=DNS:localhost",
+]
+
+-- | A self-issued certificate that is not a CA, and a leaf for localhost it
+-- issued, for a client that trusts it as the anchor.
+nonCaAnchor : String -> <Exec, FileRead, FileWrite> Result String Served
+nonCaAnchor dir = do
+  () <- selfIssued dir SelfIssue {
+    selfName = "notca",
+    selfSubject = "/CN=medaka not a ca",
+    selfValidity = days 1,
+    selfExtensions = notCaExtensions "digitalSignature,keyCertSign",
+  }
+  () <- localhostLeaf dir LeafSpec {
+    leafName = "notcaleaf",
+    leafIssuer = "notca",
+    leafExtFile = "leaf.ext",
+    leafValidity = days 1,
+  }
+  serving dir "notcaleaf" None "notca"
 
 {- | The certificates of `case` in `dir`, which holds the authority
    `makeAuthority` made there, and what a server and a client of it need. The
@@ -471,15 +578,25 @@ makeCase dir WrongNameLeaf =
     (leafExtensions "DNS:other.test" "serverAuth")
     (days 1)
 makeCase dir UnknownRoot = do
-  () <- selfIssued dir "other" "/CN=medaka other root" (days 2) rootExtensions
+  () <- selfIssued dir SelfIssue {
+    selfName = "other",
+    selfSubject = "/CN=medaka other root",
+    selfValidity = days 2,
+    selfExtensions = rootExtensions,
+  }
   serving dir "leaf" (Some "inter") "other"
 makeCase dir SelfSignedLeaf = do
-  () <- selfIssued dir "selfsigned" "/CN=localhost" (days 1) [
-    "-addext",
-    "subjectAltName=DNS:localhost",
-    "-addext",
-    "extendedKeyUsage=serverAuth",
-  ]
+  () <- selfIssued dir SelfIssue {
+    selfName = "selfsigned",
+    selfSubject = "/CN=localhost",
+    selfValidity = days 1,
+    selfExtensions = [
+      "-addext",
+      "subjectAltName=DNS:localhost",
+      "-addext",
+      "extendedKeyUsage=serverAuth",
+    ],
+  }
   serving dir "selfsigned" None "root"
 makeCase dir BadSignatureLeaf = alteredLeaf dir
 makeCase dir ClientOnlyLeaf =
@@ -490,3 +607,15 @@ makeCase dir ClientOnlyLeaf =
     (days 1)
 makeCase dir OverlongChain = overlongChain dir
 makeCase dir ConstrainedChain = constrainedChain dir
+makeCase dir NotYetValidLeaf =
+  variantLeaf dir "future" leafExtensionFile futureValidity
+makeCase dir PathLimitChain = pathLimitChain dir
+makeCase dir NonCaAnchor = nonCaAnchor dir
+makeCase dir LeafAsAnchor = do
+  () <- selfIssued dir SelfIssue {
+    selfName = "leafanchor",
+    selfSubject = "/CN=localhost",
+    selfValidity = days 1,
+    selfExtensions = notCaExtensions "digitalSignature",
+  }
+  serving dir "leafanchor" None "leafanchor"

@@ -80,9 +80,10 @@ skippedRoots store = store.skippedList
 
 -- | One block's content, read as a certificate, or skipped with its position.
 readBlock : (Int, Bytes) -> Result SkippedRoot Certificate
-readBlock (at, der) = match certificateFromDer der
-  Ok cert => Ok cert
-  Err why => Err SkippedRoot { blockIndex = at, unreadable = why }
+readBlock (at, der) =
+  mapErr
+    (why => SkippedRoot { blockIndex = at, unreadable = why })
+    (certificateFromDer der)
 
 -- | The store `text` gives, under the policy above.
 storeFromPem : String -> Result TrustRefusal TrustStore

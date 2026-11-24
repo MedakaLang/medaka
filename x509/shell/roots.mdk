@@ -3,7 +3,8 @@
 
    `systemRoots` tries the six bundle paths of a Linux system in the order Go's
    `crypto/x509` does, each written out as a literal so the row names every
-   file the function may read. The first one that reads is the store: a bundle
+   file the function may read, and each tried by `tried`, whose own row names
+   the one path it is given. The first one that reads is the store: a bundle
    there that `lib.trust` refuses is the error, and the later paths are not
    tried, because a broken bundle on the path a system uses should not be
    hidden by an older one further down. The environment is not consulted.
@@ -18,67 +19,63 @@ import lib.trust.{
   systemStoreFromPem,
 }
 
+-- | A path that did not read, and the host's message.
+public export data Unreadable = Unreadable {
+  unreadPath : String,
+  hostMessage : String,
+} deriving (Eq, Debug)
+
 -- | Why a file gave no store.
 public export data RootsError =
-  | Unread String String
+  | Unread Unreadable
   | Refused String TrustRefusal
-  | NoSystemBundle (List (String, String))
+  | NoSystemBundle (List Unreadable)
   deriving (Eq, Debug)
 
 impl Display RootsError where
-  display (Unread path message) =
-    "the trust file \{path} cannot be read: \{message}; check the path and its permissions"
+  display (Unread missed) =
+    "the trust file \{missed.unreadPath} cannot be read: \{missed.hostMessage}; check the path and its permissions"
   display (Refused path why) = "the trust file \{path} is refused: \{why}"
   display (NoSystemBundle missed) =
     "none of the system CA bundle files can be read (\{join ", " (map describe missed)}); install the ca-certificates package, or name a bundle with rootsFromFile"
 
 -- | A tried path and why it did not read, as text.
-describe : (String, String) -> String
-describe (path, message) = "\{path}: \{message}"
+describe : Unreadable -> String
+describe missed = "\{missed.unreadPath}: \{missed.hostMessage}"
 
--- | The system store of the text read at `path`, or the refusal of it.
-admitSystem : String -> String -> <Trust "system"> Result RootsError TrustStore
-admitSystem path text = match systemStoreFromPem text
-  Ok store => Ok store
-  Err why => Err (Refused path why)
+{- | What trying one path of the system bundle came to: the path that did not
+   read, or the store, or the refusal of the bundle read there. -}
+tried : (path : String) ->
+  <FileRead path, Trust "system"> Result Unreadable (Result RootsError TrustStore)
+tried path = match readFile path
+  Err message => Err Unreadable { unreadPath = path, hostMessage = message }
+  Ok text => Ok (mapErr (Refused path) (systemStoreFromPem text))
 
 -- | The store of the machine's CA bundle: the first of six paths that reads.
 export
 systemRoots : Unit ->
   <FileRead "/etc/ssl/certs/ca-certificates.crt", FileRead "/etc/pki/tls/certs/ca-bundle.crt", FileRead "/etc/ssl/ca-bundle.pem", FileRead "/etc/pki/tls/cacert.pem", FileRead "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", FileRead "/etc/ssl/cert.pem", Trust "system"> Result RootsError TrustStore
-systemRoots _ = match readFile "/etc/ssl/certs/ca-certificates.crt"
-  Ok text => admitSystem "/etc/ssl/certs/ca-certificates.crt" text
-  Err m0 => match readFile "/etc/pki/tls/certs/ca-bundle.crt"
-    Ok text => admitSystem "/etc/pki/tls/certs/ca-bundle.crt" text
-    Err m1 => match readFile "/etc/ssl/ca-bundle.pem"
-      Ok text => admitSystem "/etc/ssl/ca-bundle.pem" text
-      Err m2 => match readFile "/etc/pki/tls/cacert.pem"
-        Ok text => admitSystem "/etc/pki/tls/cacert.pem" text
+systemRoots _ = match tried "/etc/ssl/certs/ca-certificates.crt"
+  Ok found => found
+  Err m0 => match tried "/etc/pki/tls/certs/ca-bundle.crt"
+    Ok found => found
+    Err m1 => match tried "/etc/ssl/ca-bundle.pem"
+      Ok found => found
+      Err m2 => match tried "/etc/pki/tls/cacert.pem"
+        Ok found => found
         Err m3 =>
-          match readFile "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"
-            Ok text =>
-              admitSystem
-                "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"
-                text
-            Err m4 => match readFile "/etc/ssl/cert.pem"
-              Ok text => admitSystem "/etc/ssl/cert.pem" text
-              Err m5 =>
-                Err
-                  (NoSystemBundle [
-                    ("/etc/ssl/certs/ca-certificates.crt", m0),
-                    ("/etc/pki/tls/certs/ca-bundle.crt", m1),
-                    ("/etc/ssl/ca-bundle.pem", m2),
-                    ("/etc/pki/tls/cacert.pem", m3),
-                    ("/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", m4),
-                    ("/etc/ssl/cert.pem", m5),
-                  ])
+          match tried "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"
+            Ok found => found
+            Err m4 => match tried "/etc/ssl/cert.pem"
+              Ok found => found
+              Err m5 => Err (NoSystemBundle [m0, m1, m2, m3, m4, m5])
 
 -- | The store of the PEM file at `path`.
 export
 rootsFromFile : (path : String) ->
   <FileRead path, Trust "custom"> Result RootsError TrustStore
-rootsFromFile path = match readFile path
-  Err message => Err (Unread path message)
-  Ok text => match rootsFromPem text
-    Ok store => Ok store
-    Err why => Err (Refused path why)
+rootsFromFile path = do
+  text <- mapErr
+    (message => Unread Unreadable { unreadPath = path, hostMessage = message })
+    (readFile path)
+  mapErr (Refused path) (rootsFromPem text)

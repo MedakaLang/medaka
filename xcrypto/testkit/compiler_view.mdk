@@ -142,6 +142,22 @@ useModule [_, Node ((Atom shape) :: (Node ids) :: rest)] =
     (traverse strOf ids)
 useModule _ = None
 
+{- | The name a group member `(mem name flag)` imports: the member of a
+   `UseGroup` without an alias, or `None` for a member written `name as
+   other`, which has a fourth item. -}
+export
+memberName : Sexp -> Option String
+memberName (Node [Atom "mem", Str name, _]) = Some name
+memberName _ = None
+
+{- | The names of a group import, from the items after its path (a `Use`'s
+   `rest`): `None` when there is no group, or a member `memberName` does not
+   name. -}
+export
+membersOf : List Sexp -> Option (List String)
+membersOf [Node members] = traverse memberName members
+membersOf _ = None
+
 -- # Snapshot files
 
 -- | Whether `line` is a section header: `#`, a space, and an upper-case name.

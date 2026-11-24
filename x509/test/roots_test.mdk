@@ -22,7 +22,6 @@ import json.{Json(..), jArray, jObject}
 import json as J
 import list.{indexed, oks, zip}
 import test.{Expectation, expectAll, expectEqual, expectNotEqual, fail}
-import test_process.{underRoot}
 import lib.certificate.{
   Certificate(..),
   Extension(..),
@@ -37,7 +36,6 @@ import lib.extensions.{
 }
 import lib.general_name.{GeneralName(..), ipOctets}
 import lib.chain.{PathRefusal(..), Position(..), checkAnchor}
-import lib.pem.{certificatesFromPem}
 import testkit.build.{
   dnsNameOf,
   extensionOf,
@@ -51,21 +49,11 @@ import testkit.build.{
   subjectAltNameValueOf,
   uriNameOf,
 }
+import testkit.fixtures.{bundleDers}
 import testkit.shared.{dt, recordedArray}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 
 -- # The two sources
-
--- | The vendored bundle, relative to the tree root.
-bundlePath : String
-bundlePath = "x509/test/vectors/ca-certificates.crt"
-
--- | The DER of each certificate of the bundle, read through `lib.pem`.
-bundleDers : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Bytes)
-bundleDers () = do
-  let path = underRoot bundlePath
-  text <- mapErr (e => "could not read \{path}: \{e}") (readFile path)
-  mapErr (e => "\{path}: \{display e}") (certificatesFromPem text)
 
 {- | `check` over each root, as a row labelled with its index; a failure when
    the two sources hold different numbers of roots. -}

@@ -53,10 +53,11 @@
    The bracket itself is `withLaunch`, which starts any program that prints
    an `ACCEPT <host>:<port>` line: a `Launch` names the tool, its arguments,
    its directory, whether its standard input stays open, the seconds it is
-   given to exit by itself before it is terminated, and its key log. A peer
-   that never exits by itself is given none (`waitSeconds = 0`) and is
-   terminated, then killed, as soon as `body` is done. `withServer` is
-   `withLaunch` over `openssl s_server`, after the authority is made.
+   given to exit by itself before it is terminated (`None` for a peer that
+   never exits by itself, which is terminated, then killed, as soon as `body`
+   is done), and its key log (`None` for a program that writes none).
+   `withServer` is `withLaunch` over `openssl s_server`, after the authority
+   is made.
 
    The server's synchronous handle (`process.start`, `tryRead`, `pollExit`,
    `signal`) is the vehicle, rather than `process_async`: one child, one
@@ -152,19 +153,25 @@ public export data ServerEnd = ServerEnd {
   keyLog : String,
 }
 
+-- | What a bracketed program gave and left: the value `body` returned, and
+-- what the program left once it was stopped.
+public export data Launched a = Launched {
+  launchedValue : a,
+  leftBehind : ServerEnd,
+}
+
 {- | A program the bracket starts: how its messages name it, the tool on
    `PATH` it runs, its arguments and directory, whether its standard input
    stays open (a program that stops at its input's end), the seconds it has
-   to exit by itself once `body` is done, and where it writes a key log (a
-   path that is never written reads as empty). -}
+   to exit by itself once `body` is done, and where it writes a key log. -}
 public export data Launch = Launch {
   peerName : String,
   toolName : String,
   arguments : List String,
   workDir : String,
   holdsStdin : Bool,
-  waitSeconds : Int,
-  logPath : String,
+  waitSeconds : Option Int,
+  logPath : Option String,
 }
 
 -- | The seconds the server has to print its port.
@@ -345,18 +352,19 @@ awaitExit p out err secs t0 = go ()
             pause ()
             go ()
 
-{- | Stops `p`: waits `exitWait` seconds for its own exit, then terminates it,
-   then kills it, and releases the handle. The status is `None` when the
-   server had to be killed and did not report one. -}
+{- | Stops `p`: waits `exitWait` seconds for its own exit (a program given
+   none is looked at once), then terminates it, then kills it, and releases
+   the handle. The status is `None` when the server had to be killed and did
+   not report one. -}
 finish : Process p ->
   Ref Bytes ->
   Ref Bytes ->
-  Int ->
-  String ->
+  Option Int ->
+  Option String ->
   <Exec p, Clock, FileRead> ServerEnd
 finish p out err exitWait keyLogPath =
   let waitFor secs = awaitExit p out err secs (monotonic ())
-  let (status, killed) = match waitFor exitWait
+  let (status, killed) = match waitFor (optionOr 0 exitWait)
     Some s => (Some s, False)
     None =>
       bestEffort
@@ -376,8 +384,14 @@ finish p out err exitWait keyLogPath =
     killed = killed,
     stdout = B.decodeUtf8Lossy !out,
     stderr = B.decodeUtf8Lossy !err,
-    keyLog = resultOr "" (readFile keyLogPath),
+    keyLog = keyLogRead keyLogPath,
   }
+
+-- | The key log at `path`: empty when the launch names none and when the
+-- program wrote none.
+keyLogRead : Option String -> <FileRead> String
+keyLogRead None = ""
+keyLogRead (Some path) = resultOr "" (readFile path)
 
 -- # The bracket
 
@@ -389,7 +403,7 @@ finish p out err exitWait keyLogPath =
 export
 withLaunch : Launch ->
   (Int -> <e> Result String a) ->
-  <Exec, Clock, FileRead | e> Result String (a, ServerEnd)
+  <Exec, Clock, FileRead | e> Result String (Launched a)
 withLaunch launch body = do
   path <- locateTool launch.toolName
   match start path (options launch)
@@ -410,7 +424,7 @@ export
 withServer : String ->
   ServerSetup ->
   (ServerInfo -> <e> Result String a) ->
-  <Exec, Clock, FileRead, FileWrite | e> Result String (a, ServerEnd)
+  <Exec, Clock, FileRead, FileWrite | e> Result String (Launched a)
 withServer dir setup body = do
   _ <- makeAuthority dir setup.leaf
   served <- makeCase dir setup.presents
@@ -428,7 +442,7 @@ withServer dir setup body = do
 export
 withScratchServer : ServerSetup ->
   (ServerInfo -> <e> Result String a) ->
-  <Exec, Clock, FileRead, FileWrite | e> Result String (a, ServerEnd)
+  <Exec, Clock, FileRead, FileWrite | e> Result String (Launched a)
 withScratchServer setup body = do
   dir <- scratchDir ()
   let served = withServer dir setup body
@@ -486,7 +500,19 @@ fatalAlertsRead log = filterMap alertRead (lines log)
 rejection : ProcessError -> String
 rejection (SpawnFailed _ code detail) = "errno \{intToString code}: \{detail}"
 rejection (InvalidSpawn detail) = "invalid spawn: \{detail}"
-rejection _ = "another launch error"
+rejection (Unsupported detail) = "not supported here: \{detail}"
+rejection (InvalidIO detail) = "invalid input or output: \{detail}"
+rejection (WaitFailed code detail) =
+  "waiting failed, errno \{intToString code}: \{detail}"
+rejection (CloseFailed code detail) =
+  "closing failed, errno \{intToString code}: \{detail}"
+rejection (StreamFailed _ code detail) =
+  "a stream failed, errno \{intToString code}: \{detail}"
+rejection ProcessClosed = "the process was already released"
+rejection StillRunning = "the process is still running"
+rejection LaunchCancelled = "the launch was cancelled"
+rejection SubmissionQueueFull = "the submission queue is full"
+rejection ProcessBusy = "the process is busy"
 
 -- | The launch of `openssl s_server` for `setup`, in `dir`.
 serverLaunch : String -> Served -> ServerSetup -> Launch
@@ -496,8 +522,8 @@ serverLaunch dir served setup = Launch {
   arguments = serverArgs dir served setup,
   workDir = dir,
   holdsStdin = readsInput setup.mode,
-  waitSeconds = exitSeconds,
-  logPath = "\{dir}/keylog.txt",
+  waitSeconds = Some exitSeconds,
+  logPath = Some "\{dir}/keylog.txt",
 }
 
 options : Launch -> SpawnOptions
@@ -516,7 +542,7 @@ options launch = SpawnOptions {
 runStarted : Process p ->
   Launch ->
   (Int -> <e> Result String a) ->
-  <Exec p, Clock, FileRead | e> Result String (a, ServerEnd)
+  <Exec p, Clock, FileRead | e> Result String (Launched a)
 runStarted p launch body =
   let out = Ref empty
   let err = Ref empty
@@ -525,7 +551,7 @@ runStarted p launch body =
     body port
   let ended = finish p out err launch.waitSeconds launch.logPath
   match ran
-    Ok value => Ok (value, ended)
+    Ok value => Ok Launched { launchedValue = value, leftBehind = ended }
     Err why =>
       Err
         "\{why}\n\{launch.peerName} stdout: \{ended.stdout}\nstderr: \{ended.stderr}"

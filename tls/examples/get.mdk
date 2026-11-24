@@ -4,12 +4,15 @@
    session is to the one host named below. `medaka manifest` of this file
    lists what the program may do: read the bundle at each of the six paths
    `systemRoots` tries, open a connection to that host, draw entropy, read
-   the clock, print to standard output, and trust the system's roots
-   (`Trust "system"`). -}
+   the clock, print to standard output and to standard error, and trust the
+   system's roots (`Trust "system"`).
+
+   A trust store that is refused, a connection that fails and an answer with
+   no status line each print their reason to standard error and end the
+   program with status 1. -}
 import bytes as B
 import bytes.{Bytes}
-import string.{contains, split}
-import list.{head}
+import string.{split}
 import lib.drive.{TlsError}
 import shell.client.{Session, recv, send, withSession}
 import x509.shell.roots.{systemRoots}
@@ -22,32 +25,47 @@ request = "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"
 maxReads : Int
 maxReads = 16
 
--- | The text up to the first line break.
-firstLine : Bytes -> String
-firstLine got = optionOr "" (head (split "\r\n" (B.decodeUtf8Lossy got)))
+{- | The text up to the first line break, if it holds one. Splitting at a
+   separator that occurs gives at least two pieces, the first of them the
+   text before it. -}
+firstLine : String -> Option String
+firstLine text = match split "\r\n" text
+  line :: _ :: _ => Some line
+  _ => None
 
--- | The first line of the answer, read until a line ends or `left` reads are
--- spent.
+{- | The first line of the answer, read until a line ends or `left` reads are
+   spent; `None` when the answer ended or the reads were spent first. -}
 statusLine : Session "example.com" ->
   Int ->
   Bytes ->
-  <Net "example.com"> Result TlsError String
-statusLine session left got =
-  if contains "\r\n" (B.decodeUtf8Lossy got) || left <= 0 then
-    Ok (firstLine got)
-  else match recv session
-    Err e => Err e
-    Ok None => Ok (firstLine got)
-    Ok (Some more) => statusLine session (left - 1) (B.concat [got, more])
+  <Net "example.com"> Result TlsError (Option String)
+statusLine session left got = match firstLine (B.decodeUtf8Lossy got)
+  Some line => Ok (Some line)
+  None =>
+    if left <= 0 then
+      Ok None
+    else do
+      next <- recv session
+      match next
+        None => Ok None
+        Some more => statusLine session (left - 1) (B.concat [got, more])
 
 -- | Sends the request and reads the status line of the answer.
-fetch : Session "example.com" -> <Net "example.com"> Result TlsError String
+fetch : Session "example.com" ->
+  <Net "example.com"> Result TlsError (Option String)
 fetch session = do
   () <- send session (B.encodeUtf8 request)
   statusLine session maxReads empty
 
+-- | Prints `reason` to standard error and ends the program with status 1.
+giveUp : String -> <Stderr> Unit
+giveUp reason =
+  ePutStrLn reason
+  exit 1
+
 main = match systemRoots ()
-  Err why => println "no trust store: \{why}"
+  Err why => giveUp "no trust store: \{why}"
   Ok store => match withSession "example.com" 443 store fetch
-    Ok line => println line
-    Err why => println "the request failed: \{why}"
+    Err why => giveUp "the request failed: \{why}"
+    Ok None => giveUp "the answer held no status line"
+    Ok (Some line) => println line

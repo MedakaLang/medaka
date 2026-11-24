@@ -18,7 +18,6 @@ import bytes.{Bytes}
 import json.{Json}
 import list.{drop, take}
 import test.{Expectation, expectAll, expectEqual, fail}
-import time.{parseIso}
 import lib.certificate.{
   Certificate(..), Extension(..), Validity(..), certificateFromDer
 }
@@ -52,6 +51,7 @@ import testkit.shared.{
   stringAt,
 }
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+import testkit.fixtures.{RecordedChain(..), recordedChain}
 import testkit.limbo.{Case(..), Inputs(..), inputsWith, loadLimbo}
 
 -- # Refusal classes
@@ -227,13 +227,15 @@ edgeOf (Err why) = classOf why
 -- | The whole chain of `row` validated: its anchor, its leaf, its time and its name.
 recordedVerdict : Json -> Result String (Result PathRefusal ValidPath)
 recordedVerdict row = do
-  anchor <- recordedRead certificateFromDer "anchor" row
-  leaf <- recordedRead certificateFromDer "leaf" row
-  timeText <- stringAt ["time"] row
-  t <- toResult "the time \{timeText} does not read" (parseIso timeText)
-  name <- stringAt ["reference"] row
-  who <- mapErr display (serverIdentity name)
-  Ok (verifyServerPath defaultLimits t [anchor] [] leaf who)
+  chain <- recordedChain row
+  Ok
+    (verifyServerPath
+      defaultLimits
+      chain.chainTime
+      [chain.chainRoot]
+      []
+      chain.chainLeaf
+      chain.chainIdentity)
 
 -- | The row of one recorded chain: its verdict is the expected one, at the edge it names.
 recordedRow : Json -> (String, Expectation)

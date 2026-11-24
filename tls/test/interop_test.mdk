@@ -9,9 +9,9 @@
    outcome (accepted, or the refusal with its alert and the class of the path
    fault), the alert the server read from each client in its `-msg` log, and
    OpenSSL's exit code. Where this client's alert is the one OpenSSL sends,
-   the two are held equal. Four rows differ from OpenSSL on purpose: each
-   names the rule it follows and fails if OpenSSL ever gives this client's
-   verdict.
+   the two are held equal. A row that differs from OpenSSL does so on
+   purpose: it names the rule it follows and fails if OpenSSL ever gives this
+   client's verdict.
 
    Every connection reads the clock after the server has made its
    certificates, inside `connect`. Runs natively only: it spawns processes and
@@ -19,13 +19,15 @@
 import test.{Expectation, expectAll, expectEqual, expectNotEqual, fail}
 import x509.lib.chain.{PathRefusal(..), Position(..)}
 import x509.lib.names.{NameRefusal(..)}
-import x509.lib.trust.{rootsFromPem}
+import x509.lib.trust.{Trust}
 import xcrypto.testkit.wycheproof.{expectRows}
 import lib.alert.{AlertDescription(..)}
 import lib.drive.{TlsError(..)}
 import shell.client.{close, connect}
+import testkit.live.{storeOf}
 import testkit.authority.{CertCase(..), allCases, caseName}
 import testkit.openssl_server.{
+  Launched(..),
   ServerEnd(..),
   ServerInfo(..),
   ServerSetup(..),
@@ -48,6 +50,8 @@ data Fault =
   | NoServerUsage Position
   | TooManyIntermediatesPresented
   | NameNotPermitted Position
+  | PathLengthOverrun Position
+  | IssuerIsNotCa Position
   | OtherFault String
   deriving (Eq, Debug)
 
@@ -61,6 +65,8 @@ faultOf (KeyOrSignatureRefused _ at) = SignatureFailed at
 faultOf (NoServerAuth at) = NoServerUsage at
 faultOf (TooManyIntermediates _) = TooManyIntermediatesPresented
 faultOf (NameRefused (NotPermitted _) at) = NameNotPermitted at
+faultOf (PathLengthExceeded _ _ at) = PathLengthOverrun at
+faultOf (IssuerNotCa at) = IssuerIsNotCa at
 faultOf other = OtherFault (display other)
 
 -- | What `connect` did with a server's chain.
@@ -149,18 +155,46 @@ verdictsOf ConstrainedChain = Verdicts {
       "a name outside the permitted subtrees of an intermediate is a fault of the certificate (bad_certificate), where OpenSSL sends certificate_unknown",
 }
 
+verdictsOf NotYetValidLeaf = Verdicts {
+  ours = Refused CertificateExpired (OutsideWindow Leaf),
+  theirs = Some BadCertificate,
+  departure =
+    Some
+      "a leaf whose validity has not begun is outside its window like an expired one (certificate_expired), where OpenSSL names it not yet valid (bad_certificate)",
+}
+verdictsOf PathLimitChain = Verdicts {
+  ours = Refused BadCertificate (PathLengthOverrun (Intermediate 2)),
+  theirs = Some UnknownCa,
+  departure =
+    Some
+      "a CA below an intermediate whose path length is zero breaks the path-length limit (bad_certificate), where OpenSSL finds no valid path to an anchor (unknown_ca)",
+}
+verdictsOf NonCaAnchor = Verdicts {
+  ours = Refused BadCertificate (IssuerIsNotCa Anchor),
+  theirs = Some UnknownCa,
+  departure =
+    Some
+      "an anchor that is not a CA is a fault of the chain (bad_certificate), where OpenSSL finds no valid path to an anchor (unknown_ca)",
+}
+verdictsOf LeafAsAnchor = Verdicts {
+  ours = Refused UnknownCa (NoIssuerFound Leaf),
+  theirs = None,
+  departure =
+    Some
+      "a server certificate that is itself the anchor, though no CA, is refused for want of an issuer (unknown_ca), where OpenSSL accepts a certificate it trusts directly",
+}
+
 -- # The two clients
 
 {- | This client's outcome against the server of `presented`, and what the
    server left. -}
 ourSide : CertCase ->
-  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Result String (Outcome, ServerEnd)
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Result String (Launched Outcome)
 ourSide presented =
   withScratchServer
     { defaultSetup | presents = presented }
     (info => do
-      pem <- readFile info.anchorPath
-      store <- mapErr display (rootsFromPem pem)
+      store <- storeOf info
       Ok
         (outcomeOf (do
           session <- connect "localhost" info.port store
@@ -169,7 +203,7 @@ ourSide presented =
 {- | OpenSSL's client against the server of `presented`: its exit code, and
    what the server left. -}
 theirSide : CertCase ->
-  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Result String (Int, ServerEnd)
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Result String (Launched Int)
 theirSide presented =
   withScratchServer
     { defaultSetup | presents = presented }
@@ -188,14 +222,14 @@ caseRow presented =
     match (ourSide presented, theirSide presented)
       (Err why, _) => fail why
       (_, Err why) => fail why
-      (Ok (outcome, oursEnded), Ok (code, theirsEnded)) =>
-        let ourAlerts = fatalAlertsRead oursEnded.stdout
-        let theirAlerts = fatalAlertsRead theirsEnded.stdout
+      (Ok ours, Ok theirs) =>
+        let ourAlerts = fatalAlertsRead ours.leftBehind.stdout
+        let theirAlerts = fatalAlertsRead theirs.leftBehind.stdout
         expectAll [
-          expectEqual want.ours outcome,
+          expectEqual want.ours ours.launchedValue,
           expectEqual (alertsOf want.ours) ourAlerts,
           expectEqual (option [] (d => [display d]) want.theirs) theirAlerts,
-          expectEqual (isNone want.theirs) (code == 0),
+          expectEqual (isNone want.theirs) (theirs.launchedValue == 0),
           match want.departure
             Some _ => expectNotEqual ourAlerts theirAlerts
             None => expectEqual ourAlerts theirAlerts,

@@ -31,7 +31,7 @@ import x509.lib.parse_error.{ParseError(..)}
 import x509.lib.signature.{SignatureRefusal(..)}
 import xcrypto.lib.refusal.{Refusal(..)}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
-import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
+import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..), fatal}
 import lib.codec_error.{CodecError(..)}
 import lib.drive.{
   AlertFate(..),
@@ -66,10 +66,6 @@ import testkit.engine_session.{startFrom, startedOf, withLoaded}
 
 -- # Endings
 
--- | A fatal alert of `d`.
-fatalAlert : AlertDescription -> Alert
-fatalAlert d = Alert { level = Fatal, description = d }
-
 test "domain: endingError maps every ending, a path refusal to CertificateRefused" = expectRows
   [
     ("Shutdown", expectEqual SessionClosed (endingError Shutdown)),
@@ -89,8 +85,8 @@ test "domain: endingError maps every ending, a path refusal to CertificateRefuse
     (
       "AlertReceived",
       expectEqual
-        (PeerAlert (fatalAlert CertificateRequired))
-        (endingError (AlertReceived (fatalAlert CertificateRequired))),
+        (PeerAlert (fatal CertificateRequired))
+        (endingError (AlertReceived (fatal CertificateRequired))),
     ),
   ]
 
@@ -222,7 +218,7 @@ test "domain: the loop checks its budget before a receive, its stop predicate be
         never
         (outcome calls => expectAll [
           expectEqual
-            (Ok (Some (PeerAlert (fatalAlert HandshakeFailure))))
+            (Ok (Some (PeerAlert (fatal HandshakeFailure))))
             (map (s => s.fault) outcome),
           expectEqual 1 calls,
         ]),
@@ -423,7 +419,7 @@ endingRows = [
   textRow
     "AlertReceived"
     "fatal alert certificate_required"
-    (display (AlertReceived (fatalAlert CertificateRequired))),
+    (display (AlertReceived (fatal CertificateRequired))),
   textRow
     "AlertReceived of another level"
     "level 7"
@@ -449,12 +445,15 @@ errorRows = [
     "OperationTimedOut"
     "operationTimeout"
     (display (OperationTimedOut (seconds 30))),
-  textRow "OverBudget" "at least 1048576 bytes" (display (OverBudget 1048576)),
+  textRow
+    "OverBudget"
+    "at least \{intToString defaultConnectOptions.readBudget} bytes"
+    (display (OverBudget defaultConnectOptions.readBudget)),
   textRow "PeerVanished" "close_notify" (display PeerVanished),
   textRow
     "PeerAlert"
     "certificate_required"
-    (display (PeerAlert (fatalAlert CertificateRequired))),
+    (display (PeerAlert (fatal CertificateRequired))),
   textRow
     "LocalRefusal, sent"
     "the alert was sent"

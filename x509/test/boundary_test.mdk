@@ -44,6 +44,7 @@ import xcrypto.testkit.boundary.{checkBoundary, nodesTagged, x509Boundary}
 import xcrypto.testkit.compiler_view.{
   Sexp(..),
   Use(..),
+  membersOf,
   moduleDecls,
   parseInto,
   useModule,
@@ -188,16 +189,6 @@ trustHome = "lib/trust.mdk"
 rootsHome : String
 rootsHome = "shell/roots.mdk"
 
--- | The name a group member `(mem name flag)` imports.
-memberName : Sexp -> Option String
-memberName (Node [Atom "mem", Str name, _]) = Some name
-memberName _ = None
-
--- | The names of a group import, from the items after its path.
-membersOf : List Sexp -> Option (List String)
-membersOf [Node members] = traverse memberName members
-membersOf _ = None
-
 -- | The imports of `lib.trust` the parse `decls` holds.
 trustUses : List Sexp -> List Use
 trustUses decls =
@@ -228,7 +219,7 @@ systemUse path use =
    name is a finding. -}
 systemReport : String -> List Sexp -> (Int, List String)
 systemReport path decls =
-  let unnamed = count isNone (map useModule (nodesTagged "DUse" decls))
+  let unnamed = nodesTagged "DUse" decls |> map useModule |> count isNone
   let named = trustUses decls
   (
     length named,
