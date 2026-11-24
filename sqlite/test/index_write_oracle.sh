@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Differential oracle for the Medaka SQLite CREATE INDEX write path
-# (writer.mdk `writeTableWithIndexes` -> dbwriter.mdk
-# `buildDatabaseMultiWithIndexes`).
+# (writer.mdk `buildTables` -> dbwriter.mdk `build`).
 #
 # Builds ONE `.sqlite` file FROM SCRATCH with the Medaka writer, containing one
 # table plus TWO single-column secondary indexes, then checks that REAL sqlite3
@@ -35,7 +34,7 @@
 #      the writer must print its `Error:` and NOT create a database at all.
 #   9. REAL-keyed and BLOB-keyed indexes: integrity_check=ok + correct differential
 #      queries (numeric order for REAL, BINARY/memcmp order for BLOB).
-#   10. THE READ SIDE (S-index-pages): a database built by the REAL sqlite3 CLI
+#   10. THE READ SIDE: a database built by the REAL sqlite3 CLI
 #       directly (not the Medaka writer) — 300 distinct rows plus one row keyed
 #       long enough to force an overflow-page spill, sized to also force an
 #       index-INTERIOR page (confirmed via `dbstat`, not assumed) — is decoded
@@ -302,7 +301,7 @@ if [ "$g11" = "0" ]; then echo "OK: integer/REAL keys past 2^53 in exact order";
 
 # ---------------------------------------------------------------------------
 # Gate 10: THE READ SIDE — index-interior + overflow-spill decoding
-# (S-index-pages), against a database the REAL sqlite3 CLI wrote directly.
+# against a database the REAL sqlite3 CLI wrote directly.
 # ---------------------------------------------------------------------------
 
 echo "=== Gate 10: real-sqlite3 index read (interior page + overflow spill) ==="

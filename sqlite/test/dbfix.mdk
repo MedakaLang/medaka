@@ -4,11 +4,22 @@
 --
 -- The `specs` table list is structurally identical to the demo probes' own
 -- specs by design (a table list is a table list); not worth a shared module.
-import lib.dbwriter.{buildDatabaseMulti}
+import bytes.{Bytes, concat, encodeUtf8, indexOf, sliceClamped}
+import bytes as B
+import lib.catalog.{readCreateIndex}
+import lib.dbwriter.{
+  DbImage(..),
+  Entry(..),
+  build,
+  emptyHeader,
+  tableFromSql,
+  writeHeader,
+}
 import lib.sqlite.{Db, fromBytes}
+import lib.writer.{IndexOn, TableSchema, WriteTable(..), buildTables}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{RowType, tCells}
-import lib.dberror.{DbError, resultCode}
+import lib.dberror.{DbError(..), resultCode}
 import test.{Expectation, expectAll, expectEqual, expectErrContains}
 import lib.sqlparse.{parseQuery}
 import lib.sqlexec.{queryString, queryStringDistinct}
@@ -40,17 +51,49 @@ ordersRows = [
   [CInt 14, CInt 99, CInt 999],
 ]
 
-specs : List (String, String, Option Int, List (List Cell))
-specs = [
-  ("users", usersSql, Some 0, usersRows),
-  ("orders", ordersSql, Some 0, ordersRows),
-]
+specs : List (String, List (List Cell))
+specs = [(usersSql, usersRows), (ordersSql, ordersRows)]
+
+-- | The bytes of a new database holding the tables `(CREATE TABLE text, rows)`
+--   in the order given, as a file's first write commits them.  A row's rowid is
+--   its alias cell on an aliased table, else its place in `rows`, from 1.
+export
+databaseBytes : List (String, List (List Cell)) -> Result DbError Bytes
+databaseBytes tables = indexedBytes tables []
+
+-- | `databaseBytes` with one single-column index per `CREATE INDEX` text, after
+--   the tables.  The index's entries are derived from its table's rows.
+export
+indexedBytes : List (String, List (List Cell)) ->
+  List String ->
+  Result DbError Bytes
+indexedBytes tables indexSqls = do
+  ts <- traverse tableEntry tables
+  ixs <- traverse
+    (sql => map IndexEntry (mapErr SqlError (readCreateIndex sql)))
+    indexSqls
+  h <- writeHeader emptyHeader
+  build DbImage { header = h, entries = ts ++ ixs }
+
+-- | The bytes of one table written through the typed API, with its indexes.
+export
+typedBytes : TableSchema ->
+  List (List Cell) ->
+  List IndexOn ->
+  Result DbError Bytes
+typedBytes schema rs ixs =
+  buildTables [WriteTable { schema = schema, rows = rs, indexes = ixs }]
+
+-- The same entry builder as `demo_support`'s: this fixture module imports no
+-- demo helper, so a test never depends on a program's printers and builders.
+tableEntry : (String, List (List Cell)) -> Result DbError Entry
+tableEntry (sql, rows) = map TableEntry (tableFromSql sql rows)
 
 -- | The shared fixture database, built purely from `specs`.
 export
 db : Result DbError Db
 db = do
-  bytes <- buildDatabaseMulti specs
+  bytes <- databaseBytes specs
   fromBytes bytes
 
 -- | Run a SELECT against the fixture, decoding every row to raw `Cell`s.
@@ -116,3 +159,42 @@ expectErrClass cls needle r = expectAll [
   expectErrContains needle r,
   expectEqual (Some (resultCode (cls ""))) (map resultCode (errOnly r)),
 ]
+
+-- | `into` with its page `n` (1-based, 4096-byte pages) replaced by page `n` of
+--   `from`.  The builder writes only well-formed databases, so a fixture that
+--   needs a damaged one (an index naming a rowid its table lacks) is two
+--   well-formed images spliced.  `None` when either image has no page `n`.
+export
+splicePage : Int -> Bytes -> Bytes -> Option Bytes
+splicePage n from into =
+  let lo = (n - 1) * 4096
+  let hi = lo + 4096
+  if n < 1 || B.length from < hi || B.length into < hi then
+    None
+  else
+    Some
+      (concat [
+        sliceClamped 0 lo into,
+        sliceClamped lo hi from,
+        sliceClamped hi (B.length into) into,
+      ])
+
+-- | `img` with the first occurrence of the text `old` replaced by `new`, of the
+--   same length in bytes, so every length and offset around it holds: a stored
+--   text the builder would refuse to write, put in place of one it writes.
+--   `None` when `old` does not occur or the lengths differ.
+export
+patchText : String -> String -> Bytes -> Option Bytes
+patchText old new img =
+  let o = encodeUtf8 old
+  let n = encodeUtf8 new
+  if B.length o /= B.length n then
+    None
+  else do
+    at <- indexOf o img
+    Some
+      (concat [
+        sliceClamped 0 at img,
+        n,
+        sliceClamped (at + B.length o) (B.length img) img,
+      ])

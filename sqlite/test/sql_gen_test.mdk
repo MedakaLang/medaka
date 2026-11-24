@@ -1,13 +1,14 @@
 -- | In-language test for `sqlite/test/sql_gen.mdk`, the differential fuzzer's
 --   generator: that it draws the same cases on the interpreter and in a native
 --   build, covers every family and every seed at the fixed seed, and builds only
---   statements whose answer is defined.  It does not run a statement: the
---   fuzzer's gate rows (`dml_oracle_test.mdk`) do.
+--   statements whose answer is defined, for the main list and for the image
+--   list of writes.  It does not run a statement: the fuzzer's gate rows
+--   (`dml_oracle_test.mdk`) do.
 
 import bytes as B
-import list.{drop, head, nub, sort, take}
+import list.{drop, head, lookup, nub, sort, take}
 import u8 as U8
-import string.{contains, endsWith, join, split, startsWith}
+import string.{contains, endsWith, join, split, startsWith, toUpper}
 import test.{expectAll, expectEqual, expectNotEqual, expectTrue}
 import test.sql_gen.{
   GenCase(..),
@@ -18,6 +19,11 @@ import test.sql_gen.{
   generate,
   generatorSeeds,
   genSeeds,
+  imageCases,
+  imageFamilies,
+  imageFixedCount,
+  imageFixedSeed,
+  imageSeedNames,
   quotedStatements,
   tokenStatements,
   uniqueOrders,
@@ -26,9 +32,7 @@ import test.sql_gen.{
 -- A checksum of the text of every case: seed, flags and statement.  The same
 -- bytes give the same number on every engine.
 digest : List GenCase -> Int
-digest cases = B.fold step 17 (B.encodeUtf8 (join "\n" (map caseText cases)))
-  where
-    step acc b = (acc * 31 + U8.toInt b) % 1000000007
+digest cases = digestOf (join "\n" (map caseText cases))
 
 caseText : GenCase -> String
 caseText c =
@@ -183,4 +187,153 @@ test "no statement is empty or holds a NUL, and the fixed seed draws at least 10
     expectEqual [] (filter (c => c.statement == "") fixedCases),
     expectEqual [] (filter (c => contains "\0" c.statement) fixedCases),
     expectTrue (length (nub (sort (map (c => c.statement) fixedCases))) >= 1000),
+  ]
+
+-- # The image list
+
+imageFixed : List GenCase
+imageFixed = imageCases imageFixedSeed imageFixedCount
+
+-- A checksum of the image list's cases: a growing statement is as long as a
+-- page, so each statement is cut at 200 characters and followed by its length.
+-- Each case is summed on its own and the sums are folded, so the interpreter's
+-- call depth is a case's length, not the list's.
+imageDigest : List GenCase -> Int
+imageDigest cases =
+  fold (acc c => (acc * 31 + digestOf (imageText c)) % 1000000007) 17 cases
+
+digestOf : String -> Int
+digestOf text = B.fold step 17 (B.encodeUtf8 text)
+  where
+    step acc b = (acc * 31 + U8.toInt b) % 1000000007
+
+imageText : GenCase -> String
+imageText c =
+  let n = stringLength c.statement
+  let shown = if n > 200 then stringSlice 0 200 c.statement else c.statement
+  "\{c.family}|\{c.seedName}|\{flag c.isWrite}|\{flag c.ordered}|\{shown}|\{intToString n}"
+
+-- The digest of every case of the image list's fixed seed, as the interpreter
+-- and a native build both compute it.
+pinnedImageDigest : Int
+pinnedImageDigest = 684318223
+
+test "the image list's fixed seed has the pinned digest, on every engine" =
+  expectEqual pinnedImageDigest (imageDigest imageFixed)
+
+test "the image list draws the same cases for the same seed, a shorter run is a prefix, another seed differs, and the fixed run has its count" = expectAll
+  [
+    expectEqual (imageCases 7 120) (imageCases 7 120),
+    expectEqual (imageCases 7 40) (take 40 (imageCases 7 120)),
+    expectNotEqual
+      (imageDigest (imageCases 7 120))
+      (imageDigest (imageCases 8 120)),
+    expectEqual imageFixedCount (length imageFixed),
+  ]
+
+test "the image list holds exactly its six families and every image seed, and every case names a seed that exists" = expectAll
+  [
+    expectEqual
+      (sort imageFamilies)
+      (sort (nub (map (c => c.family) imageFixed))),
+    expectEqual
+      ["ddl", "grow", "hdr", "noop", "typed", "view"]
+      (sort imageFamilies),
+    expectEqual
+      (sort imageSeedNames)
+      (sort (nub (map (c => c.seedName) imageFixed))),
+    expectEqual
+      []
+      (filter (c => not (any (s => fst s == c.seedName) genSeeds)) imageFixed),
+    expectEqual
+      []
+      (filter (n => not (any (s => fst s == n) genSeeds)) imageSeedNames),
+  ]
+
+-- Whether the statement names a write verb: some image statements open with a
+-- comment or white space, so the verb is looked for in the text.
+hasWriteVerb : String -> Bool
+hasWriteVerb stmt =
+  any (v => contains v (toUpper stmt)) ["INSERT", "UPDATE", "DELETE", "CREATE"]
+
+test "every case of the image list is a write that names a write verb and is never compared in order, none is empty or holds a NUL, and at least 350 pairs of a seed and a statement are distinct" = expectAll
+  [
+    expectEqual [] (filter (c => not c.isWrite || c.ordered) imageFixed),
+    expectEqual [] (filter (c => not (hasWriteVerb c.statement)) imageFixed),
+    expectEqual [] (filter (c => c.statement == "") imageFixed),
+    expectEqual [] (filter (c => contains "\0" c.statement) imageFixed),
+    expectTrue
+      ((imageFixed |> map (c => (c.seedName, c.statement)) |> nub |> length)
+        >= 350),
+  ]
+
+-- How many cases of `seed` have a statement longer than `n` characters.
+longerOn : String -> Int -> Int
+longerOn seed n =
+  count (c => c.seedName == seed && stringLength c.statement > n) imageFixed
+
+test "the image list scales a growing statement to the page size of its seed: past a page at 512, 1024, 8192 and 65536 bytes, and past a leaf of the first table of the three-table seed" = expectAll
+  [
+    expectTrue (longerOn "p512" 512 > 3),
+    expectTrue (longerOn "aff1024" 1024 > 3),
+    expectTrue (longerOn "aff8192" 8192 > 3),
+    expectTrue (longerOn "p65536" 65536 > 0),
+    expectTrue (longerOn "multi" 1000 > 3),
+  ]
+
+-- How many cases of the image list have a statement with `marker`.
+drawnImage : String -> Int
+drawnImage marker = count (c => contains marker c.statement) imageFixed
+
+test "the image list draws a statement that changes nothing, a CREATE TABLE over a taken name and over the view's, an IF NOT EXISTS, and a write onto the view" = expectAll
+  [
+    expectTrue (drawnImage " WHERE 0" > 3),
+    expectTrue (drawnImage " WHERE k = 999" > 3),
+    expectTrue (drawnImage "CREATE TABLE T(x)" > 0),
+    expectTrue (drawnImage "CREATE TABLE IF NOT EXISTS" > 5),
+    expectTrue (drawnImage "CREATE TABLE av(x)" > 0),
+    expectTrue (drawnImage "INTO av" > 3),
+  ]
+
+-- How many `typed` cases of the image list have a statement with `marker`.
+drawnTyped : String -> Int
+drawnTyped marker =
+  count (c => c.family == "typed" && contains marker c.statement) imageFixed
+
+test "the image list's typed family draws each of the INTEGER, REAL, NUMERIC and BLOB columns of a with each of its six literals, on the three seeds that hold a, and never the columns of no affinity or of TEXT" = expectAll
+  [
+    expectEqual
+      []
+      (filter (col => drawnTyped "SET \{col} = " == 0) ["i", "r", "n", "b"]),
+    expectEqual
+      []
+      (filter
+        (lit => drawnTyped " = \{lit} WHERE" == 0)
+        ["1", "1.0", "'1'", "-0.0", "'-0.0'", "1e2"]),
+    expectEqual
+      ["aff1024", "aff8192", "affview"]
+      (sort
+        (nub
+          (map
+            (c => c.seedName)
+            (filter (c => c.family == "typed") imageFixed)))),
+    expectEqual 0 (drawnTyped "SET u " + drawnTyped "SET t "),
+    expectTrue
+      (sum
+          (map
+            (row =>
+              drawnTyped "SET r = -0.0 WHERE k = \{row}"
+                + drawnTyped "SET r = '-0.0' WHERE k = \{row}")
+            ["2", "16"])
+        > 0),
+  ]
+
+test "the empty seed's script is empty, so its file is 0 bytes, and no other seed of the image list is" = expectAll
+  [
+    expectEqual (Some "") (lookup "empty" genSeeds),
+    expectEqual
+      []
+      (filter
+        (n => n /= "empty" && lookup n genSeeds == Some "")
+        imageSeedNames),
   ]

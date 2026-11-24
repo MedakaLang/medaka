@@ -1,4 +1,5 @@
--- sqlite writer_api_demo — entry point for writer_api_oracle.sh.
+-- sqlite writer_api_demo — entry point for the writer_api rows of
+-- `sqlite/test/writer_oracle_test.mdk`.
 --
 -- Usage: medaka build sqlite/writer_api_demo.mdk ; ./writer_api_demo <cmd> <out.db>
 --
@@ -7,14 +8,17 @@
 --   kv      <out.db>   — table WITHOUT IPK (auto rowid)
 --   blob    <out.db>   — table with a BLOB column
 --   reals   <out.db>   — table with a REAL column (floats)
+--   quoted  <out.db>   — names that need quotes (a space, a quote, keywords), with two indexes
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
 import lib.writer.{
   ColType(..),
   Column,
+  IndexOn(..),
   TableSchema,
-  buildTable,
+  WriteTable(..),
+  buildTables,
 }
 import lib.dbfile.{commit}
 import lib.recordfmt.{Cell(..)}
@@ -105,28 +109,59 @@ realsRows = [
 ]
 
 -- ---------------------------------------------------------------------------
+-- Schema 5: names that need quotes, with two secondary indexes
+-- ---------------------------------------------------------------------------
+
+quotedSchema : TableSchema
+quotedSchema = TableSchema {
+  schemaTableName = "my table",
+  columns = [
+    Column { colName = "id k", colType = TInteger, isPrimaryKey = True },
+    Column { colName = "select", colType = TText, isPrimaryKey = False },
+    Column { colName = "a\"b", colType = TInteger, isPrimaryKey = False },
+  ],
+}
+
+quotedRows : List (List Cell)
+quotedRows = [
+  [CInt 1, CText "x", CInt 10],
+  [CInt 2, CText "y", CNull],
+  [CInt 3, CText "z", CInt 10],
+]
+
+quotedIndexes : List IndexOn
+quotedIndexes = [
+  IndexOn { indexName = "my index", column = "select" },
+  IndexOn { indexName = "group", column = "a\"b" },
+]
+
+-- ---------------------------------------------------------------------------
 -- Dispatch
 -- ---------------------------------------------------------------------------
 
 main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
   [cmd, out] => dispatch cmd out
-  _ => println "usage: writer_api_demo <users|kv|blob|reals> <out.db>"
+  _ => println "usage: writer_api_demo <users|kv|blob|reals|quoted> <out.db>"
 
 dispatch : String -> String -> <Stdout, FileRead, FileWrite> Unit
-dispatch "users" out = run usersSchema usersRows out
-dispatch "kv" out = run kvSchema kvRows out
-dispatch "blob" out = run blobSchema blobRows out
-dispatch "reals" out = run realsSchema realsRows out
+dispatch "users" out = run usersSchema usersRows [] out
+dispatch "kv" out = run kvSchema kvRows [] out
+dispatch "blob" out = run blobSchema blobRows [] out
+dispatch "reals" out = run realsSchema realsRows [] out
+dispatch "quoted" out = run quotedSchema quotedRows quotedIndexes out
 dispatch cmd _ = println "unknown command: \{cmd}"
 
 run : TableSchema ->
   List (List Cell) ->
+  List IndexOn ->
   String ->
   <Stdout, FileRead, FileWrite> Unit
-run schema rows out =
+run schema rows ixs out =
   let res = do
-    img <- buildTable schema rows
+    img <- buildTables [
+      WriteTable { schema = schema, rows = rows, indexes = ixs },
+    ]
     commit out img
   match res
     Err e => println "Error: \{e}"

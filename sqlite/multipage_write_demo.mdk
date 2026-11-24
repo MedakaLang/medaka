@@ -7,14 +7,10 @@
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.dbwriter.{buildDatabase}
 import lib.dbfile.{commit}
 import lib.recordfmt.{Cell(..)}
 import list.{reverse}
-import demo_support.{parseN}
-
-tableName : String
-tableName = "t"
+import demo_support.{parseN, databaseBytes}
 
 createSql : String
 createSql = "CREATE TABLE t(id INTEGER PRIMARY KEY, val TEXT)"
@@ -37,7 +33,7 @@ run : Int -> String -> <Stdout, FileRead, FileWrite> Unit
 run n out =
   let rows = mkRows 1 n []
   let res = do
-    img <- buildDatabase tableName createSql 2 (Some 0) rows
+    img <- databaseBytes [(createSql, rows)]
     commit out img
   match res
     Err e => println "Error: \{e}"

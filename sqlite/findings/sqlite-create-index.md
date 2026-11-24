@@ -14,11 +14,11 @@ edits. Gated by `sqlite/test/index_write_oracle.sh`.
   and expression/function indexes. Kept OUT of the `Stmt` dispatcher on purpose — the executor
   (`lib.sqlexec`/`lib.mutate`) refuses to touch a DB that already holds an index, so there is no
   SQL-driven execution path to wire it into; the writer library + demo drive emission directly.
-- **Emit** in `sqlite/lib/dbwriter.mdk`: `buildDatabaseMultiWithIndexes` allocates one fresh
+- **Emit** in `sqlite/lib/dbwriter.mdk`: `build` allocates one fresh
   rootpage per index AFTER the table b-trees and BEFORE the overflow region, builds a single
   **index-leaf page (0x0A)** whose cells are records of `[keyCell, rowid]` sorted in SQLite record
   order, and adds a `sqlite_master` row `type='index'`.
-- **Ergonomic** `writeTableWithIndexes`/`buildTableWithIndexes` in `sqlite/lib/writer.mdk`:
+- **Ergonomic** `writeTableWithIndexes`/`buildTables` in `sqlite/lib/writer.mdk`:
   derives the `(keyCell, rowid)` entries from the schema + rows so the index rowids match the
   table writer's exactly.
 - Demo `sqlite/index_write_demo.mdk`; oracle `sqlite/test/index_write_oracle.sh` +
@@ -78,7 +78,7 @@ largest index that fits one leaf page; 435 overflows.** At exactly 434 the index
 FORCED index scan (`SELECT count(*) FROM nums INDEXED BY idx_v WHERE v BETWEEN 1 AND 434`) returns
 434, equal to the full-table scan AND to sqlite3's OWN freshly-rebuilt index, and both the first
 (`v=1`) and last (`v=434`) keys resolve. At 435 the writer prints its clean `Error:` and writes NO
-file (`buildTableWithIndexes` fails in `buildIndexLeafPage` before `writeFileBytes` runs) — the
+file (`buildTables` fails in `buildIndexLeafPage` before `writeFileBytes` runs) — the
 failure mode is a loud refusal, never a structurally-valid-but-short index. The oracle's boundary
 search is self-calibrating, so if the record encoding ever changes it re-derives the boundary
 instead of pinning a brittle `434`.

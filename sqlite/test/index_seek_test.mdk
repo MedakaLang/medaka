@@ -7,7 +7,7 @@
 -- a `scanTableRows` filtered by the same equality yields.  Both the fixtures
 -- and the equality are the same ones `sqlite/index_write_demo.mdk` and
 -- `sqlite/index_types_demo.mdk` write, built purely here (no IO) via
--- `lib.writer.buildTableWithIndexes` so a `test "…"` declaration can use them.
+-- `lib.writer.buildTables` so a `test "…"` declaration can use them.
 --
 -- Rows are compared by rowid: `Row` derives no `Eq`, and a rowid identifies a
 -- table row uniquely, so a rowid-set match IS a row-set match.
@@ -18,12 +18,8 @@
 -- Run: `medaka test sqlite/test/index_seek_test.mdk` from the sqlite root.
 
 import test.{Expectation, expectEqual, fail}
-import lib.writer.{
-  TableSchema,
-  Column,
-  ColType(..),
-  buildTableWithIndexes,
-}
+import lib.writer.{TableSchema, Column, ColType(..), IndexOn(..)}
+import test.dbfix.{typedBytes}
 import lib.dberror.{DbError}
 import lib.sqlite.{Db, fromBytes, scanTableRows}
 import lib.btree.{Row, rowRowid, rowCells}
@@ -57,9 +53,9 @@ peopleRows = [
 
 peopleDb : Result DbError Db
 peopleDb = do
-  bytes <- buildTableWithIndexes peopleSchema peopleRows [
-    ("idx_name", "name"),
-    ("idx_age", "age"),
+  bytes <- typedBytes peopleSchema peopleRows [
+    IndexOn { indexName = "idx_name", column = "name" },
+    IndexOn { indexName = "idx_age", column = "age" },
   ]
   fromBytes bytes
 
@@ -93,9 +89,9 @@ mixedRows = [
 
 mixedDb : Result DbError Db
 mixedDb = do
-  bytes <- buildTableWithIndexes mixedSchema mixedRows [
-    ("idx_r", "r"),
-    ("idx_b", "b"),
+  bytes <- typedBytes mixedSchema mixedRows [
+    IndexOn { indexName = "idx_r", column = "r" },
+    IndexOn { indexName = "idx_b", column = "b" },
   ]
   fromBytes bytes
 

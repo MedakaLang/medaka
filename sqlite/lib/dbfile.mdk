@@ -1,6 +1,7 @@
 -- | sqlite.lib.dbfile — the one module of the project that reads or writes a
 --   database file.  Every other module is a pure function on a `Db`; the three
---   functions here carry every effect row, and each row names its path.
+--   functions here carry every effect row, and each row names its path, except
+--   `refuseSiblingsResolved`, which reads only the siblings of a resolved path.
 --
 -- ## The shell
 --
@@ -9,6 +10,24 @@
 --   * `transact` is `load`, then a PURE step `Db -> Result DbError (Db, a)`, then
 --     `commit`.  The step's own type carries no row, so a step cannot perform
 --     anything: the file is touched only here, and only once.
+--
+-- ## The siblings
+--
+-- `sqlite3` rolls back a hot `<path>-journal` and reads the frames of a
+-- `<path>-wal` when it opens `path`, so the bytes of `path` alone are not the
+-- database while either holds its format's magic.  `load`, `transact` and
+-- `commit` therefore refuse (`Unsupported`) before they read or write anything,
+-- whether or not `path` exists, and never delete or apply a sibling.  A sibling
+-- without the magic (empty, or any other start) is ignored, as `sqlite3` does
+-- not apply it.  One that exists and cannot be read is an `IoError`, never
+-- treated as absent: the answer would otherwise depend on who asks.  The tests
+-- of the magic are `lib.header.isHotJournal` and `isLiveWal`.
+--
+-- `sqlite3` resolves a symbolic link before it names the siblings, so the
+-- journal of a link is `<target>-journal`.  The three entry points name the
+-- siblings from the path as given (their rows admit nothing else), and the CLI
+-- resolves first through `refuseSiblingsResolved`; a library caller that may be
+-- handed a link should do the same.
 --
 -- ## The commit
 --
@@ -58,21 +77,129 @@
 -- No doctests: each would touch a file.  The CLI rows of
 -- `sqlite/test/dml_oracle_test.mdk` and the wasm file probe test the commit.
 
+import array as A
 import bytes.{Bytes, fromArray, toArray}
 import string.{endsWith, startsWith}
 import lib.sqlite.{Db, fromBytes, emptyDb, dbBytes}
+import lib.header.{isHotJournal, isLiveWal}
 import lib.dberror.{DbError(..)}
 
 -- | Read and parse the database at `path`.  A missing or unreadable file is
---   `Err (IoError "readFileBytes: <host message>")`; nothing is created.
+--   `Err (IoError "readFileBytes: <host message>")`; nothing is created.  A hot
+--   `<path>-journal` or a live `<path>-wal` is `Unsupported`, and an unreadable
+--   one `IoError` (the siblings above), before `path` is read.
 export
-load : (path : String) -> <FileRead path> Result DbError Db
+load : (path : String @FileRead*) -> <FileRead path> Result DbError Db
 load path = do
+  _ <- refuseSiblings "open" path
+  readDb path
+
+readDb : (path : String @FileRead*) -> <FileRead path> Result DbError Db
+readDb path = do
   raw <- mapErr (e => IoError "readFileBytes: \{e}") (readFileBytes path)
   bytes <- toResult
     (Internal "readFileBytes: an element outside 0..255")
     (fromArray raw)
   fromBytes bytes
+
+-- `verb` is the word the refusal starts with after `cannot`: `open` for a read,
+-- `commit` for a write.  The journal is checked first, so a database with both
+-- siblings is refused for its journal.
+refuseSiblings : String ->
+  (path : String @FileRead*) ->
+  <FileRead path> Result DbError Unit
+refuseSiblings verb path = do
+  _ <- refuseSibling verb path journalSibling
+  refuseSibling verb path walSibling
+
+-- A file `sqlite3` applies when it opens the database: the suffix of its name,
+-- the test of the magic its first bytes hold, and what a refusal says of it.
+data Sibling = Sibling {
+  siblingSuffix : String,
+  siblingHolds : Bytes -> Bool,
+  siblingWhy : String,
+}
+
+journalSibling : Sibling
+journalSibling = Sibling {
+  siblingSuffix = "-journal",
+  siblingHolds = isHotJournal,
+  siblingWhy =
+    "holds an unfinished transaction; sqlite3 rolls it back when it opens the database",
+}
+
+walSibling : Sibling
+walSibling = Sibling {
+  siblingSuffix = "-wal",
+  siblingHolds = isLiveWal,
+  siblingWhy =
+    "holds write-ahead log frames; sqlite3 reads them when it opens the database",
+}
+
+-- The file `<path><suffix>`, when it exists, is read for its first bytes: one
+-- that holds the magic is refused, one that cannot be read is an `IoError`
+-- naming it.
+refuseSibling : String ->
+  (path : String @FileRead*) ->
+  Sibling ->
+  <FileRead path> Result DbError Unit
+refuseSibling verb path sib =
+  let sibling = "\{path}\{sib.siblingSuffix}"
+  if fileExists sibling then
+    judgeSibling verb path sib (readFileBytes sibling)
+  else
+    Ok ()
+
+-- | The refusals of `load` and `transact` for the siblings of the file `path`
+--   names, found through any symbolic link: `<canonical path>-journal` and
+--   `<canonical path>-wal` are the files `sqlite3` applies, and the text names
+--   `path` as the caller spelled it.  A path that cannot be resolved to an
+--   absolute one (a missing database) is named as given.  The row is the bare
+--   label because a resolved name is not an extension of any bound path; the
+--   library entry points keep their narrow rows and name the siblings from the
+--   path as given, so a library caller that may be handed a link calls this
+--   first.
+export
+refuseSiblingsResolved : String -> String -> <FileRead> Result DbError Unit
+refuseSiblingsResolved verb path =
+  let resolved = canonicalizePath path
+  let base = if startsWith "/" resolved then resolved else path
+  do
+    _ <- refuseSiblingAt verb path base journalSibling
+    refuseSiblingAt verb path base walSibling
+
+refuseSiblingAt : String ->
+  String ->
+  String ->
+  Sibling ->
+  <FileRead> Result DbError Unit
+refuseSiblingAt verb path base sib =
+  let sibling = "\{base}\{sib.siblingSuffix}"
+  if fileExists sibling then
+    judgeSibling verb path sib (readFileBytes sibling)
+  else
+    Ok ()
+
+-- What `readFileBytes` found at `<path><suffix>` decides: a head that holds the
+-- magic is refused, an unreadable file is an `IoError`.
+judgeSibling : String ->
+  String ->
+  Sibling ->
+  Result String (Array Int) ->
+  Result DbError Unit
+judgeSibling verb path sib (Err e) =
+  Err
+    (IoError
+      "cannot \{verb} \{path}: cannot read \{path}\{sib.siblingSuffix}: \{e}")
+judgeSibling verb path sib (Ok raw) = match fromArray (A.take 8 raw)
+  None => Err (Internal "readFileBytes: an element outside 0..255")
+  Some head =>
+    if sib.siblingHolds head then
+      Err
+        (Unsupported
+          "cannot \{verb} \{path}: \{path}\{sib.siblingSuffix} \{sib.siblingWhy}")
+    else
+      Ok ()
 
 -- | Replace the file at `path` with `img`: staged, flushed, then renamed over
 --   the path.  The checks run BEFORE anything is staged, so a refusal touches
@@ -87,6 +214,7 @@ commit : (path : String @FileWrite*) ->
   <FileRead path, FileWrite path> Result DbError Unit
 commit path img = do
   _ <- refuseUnusableName path
+  _ <- refuseSiblings "commit" path
   _ <- checkTarget path
   _ <- checkNotLink path
   mode <- named path (fileMode path)
@@ -218,10 +346,9 @@ removeStagedThen path r =
 --   * A missing file and a 0-byte file are `emptyDb`: `sqlite3` opens both as
 --     an empty database.  Nothing is created before the commit.
 --   * A step's `Err` is returned verbatim and writes nothing.
---   * A step that returns an image equal to the loaded one writes nothing.  (A
---     statement that changes nothing on a file `sqlite3` wrote still rebuilds a
---     different image and rewrites the file: the rebuilt image only equals the
---     loaded one for a file this library wrote.)
+--   * A step that returns an image equal to the loaded one writes nothing: a
+--     statement that changes no stored row returns the `Db` it was given
+--     (`lib.mutate`), so the file stays byte-identical, as `sqlite3` leaves it.
 --   * Otherwise the new image is committed once.
 export
 transact : (path : String @FileWrite*) ->
@@ -229,13 +356,14 @@ transact : (path : String @FileWrite*) ->
   <FileRead path, FileWrite path> Result DbError a
 transact path step = do
   _ <- refuseUnusableName path
+  _ <- refuseSiblings "open" path
   db <- loadOrEmpty path
   (next, out) <- step db
   _ <- commitChanged path db next
   Ok out
 
 loadOrEmpty : (path : String @FileWrite*) -> <FileRead path> Result DbError Db
-loadOrEmpty path = if fileExists path then load path else Ok emptyDb
+loadOrEmpty path = if fileExists path then readDb path else Ok emptyDb
 
 commitChanged : (path : String @FileWrite*) ->
   Db ->

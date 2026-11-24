@@ -1,53 +1,66 @@
--- | sqlite.lib.dbwriter — build a fresh SQLite `.db` (one OR many tables) from scratch.
+-- | sqlite.lib.dbwriter — the byte image of a whole database from one
+-- description of it.
 --
--- The EXACT inverse of the read path (`header.mdk` + `btree.mdk` + `recordfmt`/
--- `recordenc.mdk`).  Produces the bytes of a valid 2-page SQLite database:
+-- A `DbImage` is the header fields a database carries and its `sqlite_master`
+-- entries in order: tables (a catalog `Table` and its rows), indexes and
+-- views.  `build` turns it into the bytes of the file, the EXACT inverse of the
+-- read path (`header.mdk` + `btree.mdk` + `recordfmt`/`recordenc.mdk`):
 --
---   * page 1 = the `sqlite_master` table-leaf (one row describing the table), and
---   * page 2 = the table's own data leaf (the user rows).
+--   * page 1 = the 100-byte header and the `sqlite_master` table-leaf (one row
+--     per entry), then
+--   * each table's b-tree, each index's page, and the overflow chains.
 --
 -- Writing the image to a file (`lib.dbfile.commit`) yields a file that
--- `sqlite3` can query and that `integrity_check` accepts.
+-- `sqlite3` can query and that `integrity_check` accepts.  `writeHeader` is the
+-- header a write of a database commits; `emptyHeader` and `emptyImage` are the
+-- database with no file.
 --
 -- ## What we EMIT (verified against `header.mdk` / `btree.mdk`)
 --
 -- ### 100-byte file header (inverse of `parseHeader`)
 --   0..15   magic "SQLite format 3\0"
---   16  u16  page size            = 4096   (0x1000)
+--   16  u16  page size            = the image header's (65536 is written as 1)
 --   18  u8   write version        = 1      (legacy rollback)
 --   19  u8   read version         = 1
---   20  u8   reserved-per-page    = 0
+--   20  u8   reserved-per-page    = the image header's
 --   21  u8   max payload frac     = 64     (0x40)
 --   22  u8   min payload frac     = 32     (0x20)
 --   23  u8   leaf payload frac    = 32     (0x20)
---   24  u32  change counter       = 1
---   28  u32  page count           = 2
+--   24  u32  change counter       = the image header's
+--   28  u32  page count           = the pages written
 --   32  u32  freelist trunk       = 0
 --   36  u32  freelist count       = 0
---   40  u32  schema cookie        = 1
+--   40  u32  schema cookie        = the image header's
 --   44  u32  schema format        = 4
---   48  u32  default cache size   = 0
+--   48  u32  default cache size   = the image header's
 --   52  u32  largest-root (avac)  = 0
 --   56  u32  text encoding        = 1      (UTF-8)
---   60  u32  user version         = 0
+--   60  u32  user version         = the image header's
 --   64  u32  incremental vacuum   = 0
---   68  u32  application id       = 0
+--   68  u32  application id       = the image header's
 --   72..91  reserved (20 bytes)   = 0
---   92  u32  version-valid-for    = 1      (= change counter)
+--   92  u32  version-valid-for    = the change counter
 --   96  u32  sqlite version number= 3046000
 --
--- ### Table-leaf page (inverse of `decodeLeafPage`) — 4096 bytes, zero-filled
+-- ### Table-leaf page (inverse of `decodeLeafPage`) — one page, zero-filled
 --   8-byte page header at the page's b-tree-header offset (file offset 100 for
 --   page 1; page base for page 2):
 --     +0  u8   0x0D (table leaf)
 --     +1  u16  first freeblock   = 0
 --     +3  u16  cell count N
---     +5  u16  cell-content-area start (lowest cell offset)
+--     +5  u16  cell-content-area start (lowest cell offset; 0 means 65536)
 --     +7  u8   fragmented free   = 0
 --   then the N×u16 page-relative cell-pointer array (rowid-ascending), then the
 --   cell content area packed from the page END downward.  A table-leaf cell is
 --   `[payload-len varint][rowid varint][local payload][4-byte BE overflow page]`
 --   — the trailing pointer present only when the payload spills (see below).
+--
+-- ### Page geometry
+-- The page size and the reserved bytes per page are the image header's.  The
+-- USABLE size (`pageSize - reserved`) is where the cell content area ends and
+-- the size the overflow arithmetic is defined over; the reserved bytes at the
+-- end of each page are zero.  A page size of 65536 is written as 1 in the file
+-- header, and an empty 65536-byte page's content-area start as 0.
 --
 -- ### OVERFLOW PAGES (the exact inverse of `btree.gatherPayload`)
 -- A record longer than the leaf's local capacity is SPLIT: `lib.overflow`'s
@@ -66,8 +79,8 @@
 -- ### IPK handling (mandatory; mirrors `tableRowCells` on the read side)
 -- If the table has a rowid-alias column (the catalog's
 -- `rowidAlias`), that column is stored as `CNull` in the record and its
--- integer value becomes the cell's **rowid**.  Otherwise the rowid
--- auto-increments 1..N in row order.
+-- integer value becomes the cell's **rowid**.  Otherwise the row's rowid is
+-- the one it was given, or one more than the largest before it.
 --
 -- ### Residual cap
 -- A `sqlite_master` record big enough to overflow (a CREATE TABLE text of
@@ -98,8 +111,21 @@ import bytebuilder.{
 }
 import bytes.{Bytes, fromArray, fromU8Array}
 import list.{reverse, get, sortBy}
+import set as S
+import string.{toUpper}
+import lib.catalog as C
+import lib.catalog.{
+  Index,
+  SchemaEntry(..),
+  Table,
+  columnIndex,
+  columnName,
+  readCreateTable,
+  tableAlias,
+  tableName,
+}
 import lib.dberror.{DbError(..), prefixed}
-import lib.header.{magicBytes}
+import lib.header.{DbHeader(..), magicBytes}
 import lib.varint.{sqVarintBytes}
 import lib.overflow.{
   localPayloadSize,
@@ -116,8 +142,38 @@ import i64
 -- Constants
 -- ---------------------------------------------------------------------------
 
-pageSize : Int
-pageSize = 4096
+-- The page size of a database this library creates; a rewrite keeps its
+-- source's.
+defaultPageSize : Int
+defaultPageSize = 4096
+
+-- The size of a page and the part of it the b-tree may use (`pageSize` minus
+-- the reserved bytes).
+data Geom = Geom { geomPage : Int, geomUsable : Int }
+
+pageOf : Geom -> Int
+pageOf g = g.geomPage
+
+usableOf : Geom -> Int
+usableOf g = g.geomUsable
+
+-- The geometry of the pages of an image with header `h`: a power-of-two page
+-- size of 512 to 65536 and a usable size of at least 480, as `sqlite3` reads.
+-- A header read from a file already passes this test.
+geometryOf : DbHeader -> Result DbError Geom
+geometryOf h =
+  if elem h.pageSize pageSizes
+    && h.reserved >= 0
+    && h.reserved <= 255
+    && h.pageSize - h.reserved >= 480 then
+    Ok Geom { geomPage = h.pageSize, geomUsable = h.pageSize - h.reserved }
+  else
+    Err
+      (Internal
+        "dbwriter: the image header's page size \{intToString h.pageSize} with \{intToString h.reserved} reserved bytes is not a SQLite page geometry")
+
+pageSizes : List Int
+pageSizes = [512, 1024, 2048, 4096, 8192, 16384, 32768, 65536]
 
 -- Page 1's b-tree header starts at file offset 100 (after the file header).
 fileHeaderSize : Int
@@ -143,17 +199,11 @@ pageTableInteriorByte = 5  -- 0x05
 pageIndexLeafByte : Int
 pageIndexLeafByte = 10  -- 0x0A
 
--- We reserve no bytes per page (file-header byte 20 = 0), so the USABLE page
--- size — the size SQLite's overflow arithmetic is defined over — is the whole
--- page.  Named separately because `lib.overflow` is parameterized by it.
-usableSize : Int
-usableSize = pageSize
-
 -- Usable bytes for cells + cell-pointer array on an ordinary leaf page
 -- (header at offset 0).  A batch of leaf cells must satisfy
 -- `sum(cellLen) + 2*count <= leafCapacity`.
-leafCapacity : Int
-leafCapacity = pageSize - leafHeaderSize  -- 4088
+leafCapacity : Geom -> Int
+leafCapacity g = usableOf g - leafHeaderSize
 
 -- The largest index-record payload that fits entirely in an index-leaf cell
 -- (for U=4096 this is 1002).  A key record larger than this would need an
@@ -174,27 +224,30 @@ sqliteVersionNumber = 3046000
 -- ---------------------------------------------------------------------------
 --
 -- A "pending row" (`PRow`) is the writer's unit of work between encoding and
--- page assignment:
+-- page assignment: its rowid, its cell bytes and its spilled bytes.
 --
---   (rowid, cellBytes, spilledBytes)
---
--- cellBytes is the FINAL leaf cell — including, when the payload spills, a
+-- The cell bytes are the FINAL leaf cell — including, when the payload spills, a
 -- 4-byte trailer that is ZERO until page assignment patches in the real first
 -- overflow page number.  Its LENGTH is already final either way, which is what
 -- lets `packLeaves` partition rows into leaves before any page number is known.
--- spilledBytes is empty for a row that fits locally.
+-- The spilled bytes are empty for a row that fits locally.
+data PRow = PRow {
+  pendingRowid : Int,
+  pendingCell : Array Int,
+  pendingSpill : Array Int,
+}
 
 -- The rowid of a pending row.
-prowRowid : (Int, Array Int, Array Int) -> Int
-prowRowid (rid, _, _) = rid
+prowRowid : PRow -> Int
+prowRowid p = p.pendingRowid
 
 -- The leaf-cell bytes of a pending row.
-prowCell : (Int, Array Int, Array Int) -> Array Int
-prowCell (_, cell, _) = cell
+prowCell : PRow -> Array Int
+prowCell p = p.pendingCell
 
 -- The overflow (spilled) payload bytes of a pending row; empty if it fits.
-prowSpill : (Int, Array Int, Array Int) -> Array Int
-prowSpill (_, _, spill) = spill
+prowSpill : PRow -> Array Int
+prowSpill p = p.pendingSpill
 
 -- Packs an `Array Int` known to already be byte-domain (varint encodings, a
 -- slice of an already-domain-checked record) into `Bytes`, panicking rather
@@ -217,10 +270,10 @@ varintAsBytes n = asBytes (arrayFromList (sqVarintBytes n))
 --
 --   When the record fits, the emitted cell is byte-for-byte what this writer
 --   emitted before overflow support: `sliceClamped 0 len rec == rec` and no trailer.
-encodeLeafCell : Int -> Array Int -> (Array Int, Array Int)
-encodeLeafCell rowid recBytes =
+encodeLeafCell : Geom -> Int -> Array Int -> (Array Int, Array Int)
+encodeLeafCell g rowid recBytes =
   let plen = arrayLength recBytes
-  let local = localPayloadSize usableSize plen
+  let local = localPayloadSize (usableOf g) plen
   let buf = newBuilder ()
   emitBytes (varintAsBytes plen) buf
   emitBytes (varintAsBytes rowid) buf
@@ -235,7 +288,7 @@ encodeLeafCell rowid recBytes =
 -- ---------------------------------------------------------------------------
 --
 -- A leaf page needs RANDOM-ACCESS layout (header forward, cells from the end),
--- so we allocate `arrayMake pageSize 0` and write at absolute offsets.  Cells
+-- so we allocate `arrayMake (pageOf g) 0` and write at absolute offsets.  Cells
 -- are packed back-to-front; pointers go right after the page header in the same
 -- order the cells were supplied (rowid-ascending).
 --
@@ -243,14 +296,14 @@ encodeLeafCell rowid recBytes =
 -- buffer: 0 for an ordinary page, 100 for page 1 (its file header occupies
 -- bytes 0..99 of the same page).
 
--- | Build a 4096-byte table-leaf page image from a list of already-encoded
+-- | Build a table-leaf page image from a list of already-encoded
 --   leaf cells (each a full `[len][rowid][record]` byte array), in
 --   rowid-ascending order.  `hdrOff` = 0 for page 2, 100 for page 1.
 --   Returns `Err` if the cells + pointer array overflow the page.
-buildLeafPage : Int -> List (Array Int) -> Result DbError (Array Int)
-buildLeafPage hdrOff cells = do
+buildLeafPage : Geom -> Int -> List (Array Int) -> Result DbError (Array Int)
+buildLeafPage g hdrOff cells = do
   let nCells = length cells
-  let page = arrayMake pageSize 0
+  let page = arrayMake (pageOf g) 0
   -- The cell-pointer array sits right after the 8-byte page header.
   let cpStart = hdrOff + leafHeaderSize
   let cpEnd = cpStart + nCells * 2
@@ -262,7 +315,7 @@ buildLeafPage hdrOff cells = do
     page
     cells
     cpStart
-    pageSize
+    (usableOf g)
     cpEnd
     0
     "table exceeds one page; multi-page not supported in v1"
@@ -272,7 +325,7 @@ buildLeafPage hdrOff cells = do
 -- Pack cells back-to-front; write each cell's page-relative pointer into the
 -- cell-pointer array as we go (pointer index 0 = first/lowest-rowid cell).
 -- `contentTop` is the current bottom of used content (cells fill DOWN from
--- pageSize); `floor` is the highest offset the cells may not cross (= cpEnd,
+-- the usable size); `floor` is the highest offset the cells may not cross (= cpEnd,
 -- the end of the pointer array).  `errMsg` is returned on overflow.  Returns
 -- the final content-area start.  Shared by leaf and interior page assembly.
 packCells : Array Int ->
@@ -318,9 +371,8 @@ writeLeafHeaderTyped page hdrOff typeByte nCells contentStart =
   -- +3 cell count (u16)
   page[hdrOff + 3] := bitAnd (nCells / 256) 255
   page[hdrOff + 4] := bitAnd nCells 255
-  -- +5 cell-content-area start (u16; 0 means 65536, but our pages are 4096 so
-  --    contentStart is always in range and never 0 unless empty — an empty
-  --    page writes contentStart = pageSize = 4096, which is the correct value)
+  -- +5 cell-content-area start (u16); an empty page of 65536 usable bytes
+  --    starts at 65536, which the two masked bytes hold as 0, as the format has it
   page[hdrOff + 5] := bitAnd (contentStart / 256) 255
   page[hdrOff + 6] := bitAnd contentStart 255
   -- +7 fragmented free bytes = 0
@@ -384,14 +436,14 @@ writeInteriorHeader page nCells contentStart rightmost =
   -- +8 right-most-child pointer (u32)
   setU32BE page 8 rightmost
 
--- | Build a 4096-byte interior page over the given non-rightmost (child,key)
+-- | Build an interior page over the given non-rightmost (child,key)
 --   entries plus the right-most child page number.  Returns `Err` if the
 --   interior cells overflow a single interior page (multi-interior trees are
 --   not supported).
-buildInteriorPage : List (Int, Int) -> Int -> Result DbError (Array Int)
-buildInteriorPage entries rightmost = do
+buildInteriorPage : Geom -> List (Int, Int) -> Int -> Result DbError (Array Int)
+buildInteriorPage g entries rightmost = do
   let nCells = length entries
-  let page = arrayMake pageSize 0
+  let page = arrayMake (pageOf g) 0
   let cells = encodeInteriorCells entries []
   let cpStart = interiorHeaderSize
   let cpEnd = cpStart + nCells * 2
@@ -399,7 +451,7 @@ buildInteriorPage entries rightmost = do
     page
     cells
     cpStart
-    pageSize
+    (usableOf g)
     cpEnd
     0
     "table needs more than one interior page; multi-interior trees not supported"
@@ -422,29 +474,21 @@ patchOverflowPtr : Array Int -> Int -> Unit
 patchOverflowPtr cell page = setU32BE cell (arrayLength cell - 4) page
 
 -- | Build the overflow chain carrying `spill`, starting at page `firstPage`.
---   Each page is `[4-byte BE next][chunk]`, zero-padded to `pageSize`; the last
---   page's next pointer is 0.  Pages come back in file order.
-buildOverflowChain : Array Int -> Int -> List (Array Int)
-buildOverflowChain spill firstPage =
-  chainGo
-    spill
-    firstPage
-    0
-    (overflowPageCount usableSize (arrayLength spill))
-    []
-
-chainGo : Array Int -> Int -> Int -> Int -> List (Array Int) -> List (Array Int)
-chainGo spill firstPage i0 total acc0 = go i0 acc0
+--   Each page is `[4-byte BE next][chunk]`, zero-padded to the page size; the
+--   last page's next pointer is 0.  Pages come back in file order.
+buildOverflowChain : Geom -> Array Int -> Int -> List (Array Int)
+buildOverflowChain g spill firstPage = go 0 []
   where
+    total = overflowPageCount (usableOf g) (arrayLength spill)
     go i acc =
       if i >= total then
         reverse acc
       else
-        let cap = overflowCapacity usableSize
+        let cap = overflowCapacity (usableOf g)
         let off = i * cap
         let chunk = min cap (arrayLength spill - off)
         let next = if i == total - 1 then 0 else firstPage + i + 1
-        let page = arrayMake pageSize 0
+        let page = arrayMake (pageOf g) 0
         setU32BE page 0 next
         blit spill off page 4 chunk
         go (i + 1) (page :: acc)
@@ -452,99 +496,246 @@ chainGo spill firstPage i0 total acc0 = go i0 acc0
 -- | Assign overflow pages to every spilling row in `rows`, patching each cell's
 --   pointer and emitting its chain.  Threads the next free page number.
 --   `acc` accumulates chain pages in REVERSE file order (the caller reverses).
-assignOverflow : List (Int, Array Int, Array Int) ->
+assignOverflow : Geom ->
+  List PRow ->
   Int ->
   List (Array Int) ->
   (Int, List (Array Int))
-assignOverflow [] next acc = (next, acc)
-assignOverflow (row :: rest) next acc =
+assignOverflow _ [] next acc = (next, acc)
+assignOverflow g (row :: rest) next acc =
   let spill = prowSpill row
   if arrayLength spill == 0 then
-    assignOverflow rest next acc
+    assignOverflow g rest next acc
   else
-    let nPages = overflowPageCount usableSize (arrayLength spill)
+    let nPages = overflowPageCount (usableOf g) (arrayLength spill)
     patchOverflowPtr (prowCell row) next
-    let pages = buildOverflowChain spill next
-    assignOverflow rest (next + nPages) (reverse pages ++ acc)
+    let pages = buildOverflowChain g spill next
+    assignOverflow g rest (next + nPages) (reverse pages ++ acc)
 
 -- | Assign overflow pages across every leaf batch of every table plan, in file
 --   order (table by table, leaf by leaf, cell by cell).
-assignOverflowPlans : List (String, String, List (List (Int, Array Int, Array Int))) ->
+assignOverflowPlans : Geom ->
+  List TablePlan ->
   Int ->
   List (Array Int) ->
   (Int, List (Array Int))
-assignOverflowPlans [] next acc = (next, acc)
-assignOverflowPlans ((_, _, batches) :: rest) next acc =
-  let (next2, acc2) = assignOverflowBatches batches next acc
-  assignOverflowPlans rest next2 acc2
+assignOverflowPlans _ [] next acc = (next, acc)
+assignOverflowPlans g (p :: rest) next acc =
+  let (next2, acc2) = assignOverflowBatches g (planBatchesOf p) next acc
+  assignOverflowPlans g rest next2 acc2
 
-assignOverflowBatches : List (List (Int, Array Int, Array Int)) ->
+assignOverflowBatches : Geom ->
+  List (List PRow) ->
   Int ->
   List (Array Int) ->
   (Int, List (Array Int))
-assignOverflowBatches [] next acc = (next, acc)
-assignOverflowBatches (b :: rest) next acc =
-  let (next2, acc2) = assignOverflow b next acc
-  assignOverflowBatches rest next2 acc2
+assignOverflowBatches _ [] next acc = (next, acc)
+assignOverflowBatches g (b :: rest) next acc =
+  let (next2, acc2) = assignOverflow g b next acc
+  assignOverflowBatches g rest next2 acc2
+
+-- ---------------------------------------------------------------------------
+-- The description of a database
+-- ---------------------------------------------------------------------------
+
+-- | One row of a table: its cells in column order and, when the caller knows
+--   it, its rowid.  On a table with a rowid alias the rowid is the alias cell,
+--   and a given rowid must agree with it; on a table without one a row with no
+--   rowid takes one more than the largest rowid before it (1 for the first).
+public export data Row = Row {
+  rowid : Option Int,
+  cells : List Cell,
+} deriving (Eq, Debug)
+
+-- | A table and its rows, in any order.  The table is the catalog's reading of
+--   its `CREATE TABLE` text, so its name, columns, rowid alias and stored text
+--   have one producer; its root page is ignored (the builder places it).
+public export data TableImage = TableImage {
+  table : Table,
+  rows : List Row,
+} deriving (Eq, Debug)
+
+-- | One `sqlite_master` entry.  An index's entries are derived from its
+--   table's rows; a view is written back as stored, with root page 0.
+public export data Entry =
+  | TableEntry TableImage
+  | IndexEntry Index
+  | ViewEntry SchemaEntry
+  deriving (Eq, Debug)
+
+-- | A whole database: the header fields it carries and its `sqlite_master`
+--   entries in order.
+public export data DbImage = DbImage {
+  header : DbHeader,
+  entries : List Entry,
+} deriving (Eq, Debug)
+
+-- | A table read from its `CREATE TABLE` text, holding `rows` with no rowids.
+--   A text the catalog refuses is a `SqlError` with the catalog's reason; a
+--   table it reads but cannot store rows of (`WITHOUT ROWID`, a virtual
+--   column) is `Unsupported`, as a database holding one is.
+--
+-- > map (ti => length ti.rows) (tableFromSql "CREATE TABLE t(a, b)" [[CInt 1, CInt 2]])
+-- Ok 1
+-- > map (_ => ()) (tableFromSql "CREATE TABLE t(a PRIMARY KEY, b) WITHOUT ROWID" [])
+-- Err (Unsupported "table t cannot be read: WITHOUT ROWID tables are not supported")
+export
+tableFromSql : String -> List (List Cell) -> Result DbError TableImage
+tableFromSql sql rows0 = do
+  parsed <- mapErr SqlError (readCreateTable sql)
+  t <- readableTable parsed
+  Ok TableImage { table = t, rows = map rowOfCells rows0 }
+
+-- The catalog reads a stored table's text and says whether its rows can be
+-- read; a text read alone answers only the first question.
+readableTable : Table -> Result DbError Table
+readableTable parsed =
+  let n = tableName parsed
+  C.tableNamed
+    (C.catalogOf [
+      SchemaEntry {
+        etype = "table",
+        ename = n,
+        tblName = n,
+        rootPage = 0,
+        sql = parsed.createSql,
+      },
+    ])
+    n
+
+rowOfCells : List Cell -> Row
+rowOfCells cs = Row { rowid = None, cells = cs }
+
+-- | The header of a database with no file: what `sqlite3` reads from a 0-byte
+--   file, a change counter and schema cookie of 0, so the first write stamps 1
+--   and 1 as `sqlite3`'s first transaction on a new file does.  The other
+--   fields are the ones this library writes.
+export
+emptyHeader : DbHeader
+emptyHeader = DbHeader {
+  pageSize = defaultPageSize,
+  pageCount = 1,
+  encoding = 1,
+  reserved = 0,
+  schemaCookie = 0,
+  readVersion = 1,
+  changeCounter = 0,
+  schemaFormat = 4,
+  defaultCacheSize = 0,
+  largestRootPage = 0,
+  userVersion = 0,
+  incrementalVacuum = 0,
+  applicationId = 0,
+}
+
+-- | The header a write of `h`'s database commits: the change counter and the
+--   schema cookie each one more (modulo 2^32).  The cookie advances on every
+--   write because the rewrite can move any root page.  A database using
+--   auto_vacuum or incremental vacuum, or a schema format other than 0 and 4,
+--   is refused: its pointer-map pages, or the record format the encoder
+--   writes, would not survive a rewrite.  Format 0 is a file `sqlite3` only set
+--   a pragma on, which has no schema yet; it is written as format 4, as
+--   `sqlite3` writes it.
+--
+-- > map (h => (h.changeCounter, h.schemaCookie)) (writeHeader emptyHeader)
+-- Ok (1, 1)
+-- > writeHeader { emptyHeader | schemaFormat = 1 }
+-- Err (Unsupported "cannot mutate: the database's schema format is 1; this library writes format 4")
+-- > map (h => h.schemaFormat) (writeHeader { emptyHeader | schemaFormat = 0 })
+-- Ok 4
+-- > map (h => (h.pageSize, h.reserved)) (writeHeader { emptyHeader | pageSize = 512, reserved = 8 })
+-- Ok (512, 8)
+export
+writeHeader : DbHeader -> Result DbError DbHeader
+writeHeader h =
+  if h.largestRootPage /= 0 || h.incrementalVacuum /= 0 then
+    Err
+      (Unsupported
+        "cannot mutate: the database uses auto_vacuum, whose pointer-map pages a rewrite would drop")
+  else if h.schemaFormat /= 4 && h.schemaFormat /= 0 then
+    Err
+      (Unsupported
+        "cannot mutate: the database's schema format is \{intToString h.schemaFormat}; this library writes format 4")
+  else
+    Ok (advanced h)
+
+-- The header with the change counter and the schema cookie one step on, in
+-- the schema format the encoder writes.
+advanced : DbHeader -> DbHeader
+advanced h = { h |
+  changeCounter = nextCount h.changeCounter,
+  schemaCookie = nextCount h.schemaCookie,
+  schemaFormat = 4,
+}
+
+-- A four-byte header counter, one step on.
+nextCount : Int -> Int
+nextCount n = (n + 1) % 4294967296
 
 -- ---------------------------------------------------------------------------
 -- File header (100 bytes), written into the first 100 bytes of page 1
 -- ---------------------------------------------------------------------------
 
--- | Build the 100-byte file header (page count = total pages) as an Array Int.
---   Emitted field by field via `bytebuilder` in offset order.
-buildFileHeader : Int -> Array Int
-buildFileHeader pageCount =
+-- | Build the 100-byte file header of `h` (page count = total pages) as an
+--   Array Int.  Emitted field by field via `bytebuilder` in offset order.
+buildFileHeader : DbHeader -> Int -> Array Int
+buildFileHeader h pageCount =
   let buf = newBuilder ()
-  emitFileHeader pageCount buf
+  emitFileHeader h pageCount buf
   buildArray buf
 
--- Emit the 100-byte file header into `buf`.
-emitFileHeader : Int -> Builder -> Unit
-emitFileHeader pageCount buf =
+-- Emit the 100-byte file header into `buf`.  The change counter, schema
+-- cookie, default cache size, user version, application id, page size and
+-- reserved bytes are `h`'s, and the version-valid-for number is its change
+-- counter; every other field is what this writer's pages need (schema format
+-- 4, no auto_vacuum, UTF-8) or what a rewrite resets (page count, free list).
+emitFileHeader : DbHeader -> Int -> Builder -> Unit
+emitFileHeader h pageCount buf =
   emitBytes magicBytes buf  -- 0..15  magic (16 bytes)
-  emitU16BE (fromInt pageSize) buf  -- 16     page size
+  emitU16BE (fromInt (if h.pageSize == 65536 then 1 else h.pageSize)) buf  -- 16     page size (65536 is 1)
   emitU8 1 buf  -- 18     write version
   emitU8 1 buf  -- 19     read version
-  emitU8 0 buf  -- 20     reserved per page
+  emitU8 (fromInt h.reserved) buf  -- 20     reserved per page
   emitU8 64 buf  -- 21     max payload frac
   emitU8 32 buf  -- 22     min payload frac
   emitU8 32 buf  -- 23     leaf payload frac
-  emitU32BE 1 buf  -- 24     change counter
+  emitU32BE (fromInt h.changeCounter) buf  -- 24     change counter
   emitU32BE (fromInt pageCount) buf  -- 28     page count
   emitU32BE 0 buf  -- 32     freelist trunk
   emitU32BE 0 buf  -- 36     freelist count
-  emitU32BE 1 buf  -- 40     schema cookie
+  emitU32BE (fromInt h.schemaCookie) buf  -- 40     schema cookie
   emitU32BE 4 buf  -- 44     schema format
-  emitU32BE 0 buf  -- 48     default cache size
+  emitU32BE (fromInt h.defaultCacheSize) buf  -- 48     default cache size
   emitU32BE 0 buf  -- 52     largest-root (autovacuum)
   emitU32BE 1 buf  -- 56     text encoding (UTF-8)
-  emitU32BE 0 buf  -- 60     user version
+  emitU32BE (fromInt h.userVersion) buf  -- 60     user version
   emitU32BE 0 buf  -- 64     incremental vacuum
-  emitU32BE 0 buf  -- 68     application id
+  emitU32BE (fromInt h.applicationId) buf  -- 68     application id
   emitU32BE 0 buf  -- 72     reserved
   emitU32BE 0 buf  -- 76     reserved
   emitU32BE 0 buf  -- 80     reserved
   emitU32BE 0 buf  -- 84     reserved
   emitU32BE 0 buf  -- 88     reserved
-  emitU32BE 1 buf  -- 92     version-valid-for
+  emitU32BE (fromInt h.changeCounter) buf  -- 92     version-valid-for
   emitU32BE (fromInt sqliteVersionNumber) buf  -- 96     sqlite version number
 
--- | The image of a database with no tables: one 4096-byte page whose
---   `sqlite_master` leaf holds no cell.  Total (no `Result`), and the same
---   bytes `buildDatabaseMultiExplicit []` assembles.
+-- | The image of a database with no tables and no file: `emptyHeader` and one
+--   page of the default size whose `sqlite_master` leaf holds no cell.  Total (no
+--   `Result`), and the same bytes `build` assembles for `emptyHeader` and no
+--   entries.
 export
 emptyImage : Bytes
 emptyImage =
   let buf = newBuilder ()
-  emitFileHeader 1 buf
+  emitFileHeader emptyHeader 1 buf
   emitU8 (fromInt pageTableLeafByte) buf  -- 100  page type
   emitU16BE 0 buf  -- 101  first freeblock
   emitU16BE 0 buf  -- 103  cell count
-  emitU16BE (fromInt pageSize) buf  -- 105  cell-content-area start
+  emitU16BE (fromInt defaultPageSize) buf  -- 105  cell-content-area start
   emitU8 0 buf  -- 107  fragmented free bytes
   emitBytes
-    (fromU8Array (arrayMake (pageSize - fileHeaderSize - leafHeaderSize) 0))
+    (fromU8Array
+      (arrayMake (defaultPageSize - fileHeaderSize - leafHeaderSize) 0))
     buf
   buildBytes buf
 
@@ -557,20 +748,18 @@ imageBytes img =
     (fromArray img)
 
 -- ---------------------------------------------------------------------------
--- Row → leaf cell (with IPK handling)
+-- Rows → rowids (with IPK handling)
 -- ---------------------------------------------------------------------------
 --
 -- For a table WITH an INTEGER PRIMARY KEY at column `p`:
 --   the rowid is that column's integer value, and that column is encoded as
 --   CNull in the record (`encodeRecord` emits serial 0 / no body).
--- For a table WITHOUT an IPK: the rowid auto-increments 1..N and the record
---   contains the cells unchanged.
+-- For a table WITHOUT one: the row's given rowid, or the next one.
 
--- | Determine the rowid for a row given the optional IPK column index and the
---   auto-increment fallback `autoRowid`.
-rowidFor : Option Int -> Int -> List Cell -> Result DbError Int
-rowidFor None autoRowid _ = Ok autoRowid
-rowidFor (Some p) _ cells = match get p cells
+-- | The rowid of a row of a table whose IPK column is at index `p`: that
+--   column's integer value.
+rowidFor : Int -> List Cell -> Result DbError Int
+rowidFor p cells = match get p cells
   None => Err (SqlError "IPK column index out of range for row")
   Some (CInt v) => Ok v
   Some (CInt64 x) => Err (W.rowidRangeError x)
@@ -589,63 +778,119 @@ nullifyGo p idx (c :: rest) =
   let c2 = if idx == p then CNull else c
   c2 :: nullifyGo p (idx + 1) rest
 
--- | Encode one user row into a full leaf cell, computing its rowid (IPK or
---   auto-increment) and storing the IPK column as NULL in the record.
---   Returns the pending row `(rowid, cell-bytes, spilled-bytes)`; the rowid is
---   kept for interior-page key construction when the table spans multiple
---   leaves, and the spill (empty for a row that fits) for overflow allocation.
-encodeRow : Option Int ->
-  Int ->
-  List Cell ->
-  Result DbError (Int, Array Int, Array Int)
-encodeRow ipk autoRowid cells = do
-  rowid <- rowidFor ipk autoRowid cells
-  recBytes <- mapErr Internal (encodeRecord (nullifyIpk ipk cells))
-  let (cell, spill) = encodeLeafCell rowid recBytes
-  Ok (rowid, cell, spill)
+-- A row placed in its table: its rowid and its cells in column order.
+data Keyed = Keyed { keyedRowid : Int, keyedCells : List Cell }
 
--- Encode every user row, threading the auto-increment rowid.  Cells come back
--- in input order (which must already be rowid-ascending for the writer), each
--- paired with its rowid.
-encodeRows : Option Int ->
-  Int ->
-  List (List Cell) ->
-  List (Int, Array Int, Array Int) ->
-  Result DbError (List (Int, Array Int, Array Int))
-encodeRows _ _ [] acc = Ok (reverse acc)
-encodeRows ipk autoRowid (row :: rest) acc = do
-  prow <- encodeRow ipk autoRowid row
-  encodeRows ipk (autoRowid + 1) rest (prow :: acc)
+keyedRowidOf : Keyed -> Int
+keyedRowidOf k = k.keyedRowid
 
--- Encode every user row using an EXPLICIT rowid supplied per row (instead of
--- auto-incrementing 1..N).  Each input is `(rowid, cells)`.
---   * For an IPK table the explicit rowid is IGNORED — `encodeRow`/`rowidFor`
---     still take the rowid from the IPK column value, so the emitted bytes are
---     byte-identical to the auto path for IPK tables.
---   * For a non-IPK table the supplied rowid is used VERBATIM as the cell key,
---     so a read→rewrite preserves the original rowids (gaps included) instead of
---     renumbering survivors to 1..N.
--- Rows must still be supplied in rowid-ascending order (the writer's existing
--- single/multi-leaf + interior-key machinery assumes ascending rowids).
-encodeRowsExplicit : Option Int ->
-  List (Int, List Cell) ->
-  List (Int, Array Int, Array Int) ->
-  Result DbError (List (Int, Array Int, Array Int))
-encodeRowsExplicit _ [] acc = Ok (reverse acc)
-encodeRowsExplicit ipk ((rid, row) :: rest) acc = do
-  prow <- encodeRow ipk rid row
-  encodeRowsExplicit ipk rest (prow :: acc)
+keyedCellsOf : Keyed -> List Cell
+keyedCellsOf k = k.keyedCells
 
--- ---------------------------------------------------------------------------
--- sqlite_master row (page 1)
--- ---------------------------------------------------------------------------
---
--- One row per table: (type="table", name, tbl_name=name, rootpage, sql).
--- This is an ordinary table WITHOUT an IPK; its rowid is 1.
+byRowid : Keyed -> Keyed -> Ordering
+byRowid a b = compare (keyedRowidOf a) (keyedRowidOf b)
 
-masterCells : String -> String -> Int -> List Cell
-masterCells name createSql rootPage =
-  [CText "table", CText name, CText name, CInt rootPage, CText createSql]
+-- | A table's rows with their rowids, in rowid order.  Every row is exactly as
+--   wide as the table; rowids are unique.  The pages and the indexes of the
+--   table are built from this one list, so they cannot disagree on a rowid.
+placeRows : Table -> List Row -> Result DbError (List Keyed)
+placeRows t rows0 = go None rows0 []
+  where
+    go _ [] acc = sortedUnique t (reverse acc)
+    go top (r :: rest) acc = do
+      cs <- checkWidth t (cellsOfRow r)
+      rid <- rowidOfRow t (nextRowid t top) r
+      go
+        (Some (optionOr rid (map (max rid) top)))
+        rest
+        (Keyed { keyedRowid = rid, keyedCells = cs } :: acc)
+
+-- | The rowid a row without one takes: one more than the largest rowid so far,
+--   negative ones included, or 1 for none.  It is an `Err` where the largest
+--   rowid is the last `Int`, so a caller reads it only for a row that needs it.
+export
+nextRowid : Table -> Option Int -> Result DbError Int
+nextRowid _ None = Ok 1
+nextRowid t (Some top) = match checkedAdd top 1
+  Some n => Ok n
+  None =>
+    Err
+      (Unsupported
+        "cannot insert into \{tableName t}: the next rowid does not fit in 63 bits")
+
+sortedUnique : Table -> List Keyed -> Result DbError (List Keyed)
+sortedUnique t placed = do
+  let sorted = sortBy byRowid placed
+  _ <- refuseDuplicateRowid t sorted
+  Ok sorted
+
+cellsOfRow : Row -> List Cell
+cellsOfRow r = r.cells
+
+givenRowidOf : Row -> Option Int
+givenRowidOf r = r.rowid
+
+checkWidth : Table -> List Cell -> Result DbError (List Cell)
+checkWidth t cs =
+  let want = length t.columns
+  let got = length cs
+  if got == want then
+    Ok cs
+  else
+    Err
+      (SqlError
+        "row has \{intToString got} cells, expected \{intToString want}")
+
+-- The rowid of one row: the alias cell on an aliased table (a given rowid must
+-- agree with it), else the given rowid or `next`.
+rowidOfRow : Table -> Result DbError Int -> Row -> Result DbError Int
+rowidOfRow t next r = match tableAlias t
+  None => match givenRowidOf r
+    Some g => Ok g
+    None => next
+  Some p => do
+    v <- rowidFor p (cellsOfRow r)
+    agreeWithAlias t v (givenRowidOf r)
+
+agreeWithAlias : Table -> Int -> Option Int -> Result DbError Int
+agreeWithAlias _ v None = Ok v
+agreeWithAlias t v (Some g) =
+  if g == v then
+    Ok v
+  else
+    Err
+      (Internal
+        "dbwriter: a row of \{tableName t} gives rowid \{intToString g}, but its rowid alias holds \{intToString v}")
+
+-- Two rows of one rowid, adjacent once sorted, are `sqlite3`'s INSERT refusal.
+refuseDuplicateRowid : Table -> List Keyed -> Result DbError Unit
+refuseDuplicateRowid t (a :: b :: rest) =
+  if keyedRowidOf a == keyedRowidOf b then
+    Err
+      (ConstraintFailed "UNIQUE constraint failed: \{tableName t}.\{keyName t}")
+  else
+    refuseDuplicateRowid t (b :: rest)
+refuseDuplicateRowid _ _ = Ok ()
+
+-- The name `sqlite3` gives a table's rowid in a UNIQUE refusal.
+keyName : Table -> String
+keyName t = match tableAlias t
+  Some p => option "rowid" columnName (get p t.columns)
+  None => "rowid"
+
+-- | Encode one placed row into a full leaf cell, its alias column stored as
+--   NULL in the record.  Returns the pending row; the rowid is kept for
+--   interior-page key construction when the table spans multiple leaves, and
+--   the spill (empty for a row that fits) for overflow allocation.
+encodeKeyed : Geom -> Option Int -> Keyed -> Result DbError PRow
+encodeKeyed g ipk k = do
+  recBytes <- mapErr Internal (encodeRecord (nullifyIpk ipk (keyedCellsOf k)))
+  let (cell, spill) = encodeLeafCell g (keyedRowidOf k) recBytes
+  Ok PRow {
+    pendingRowid = keyedRowidOf k,
+    pendingCell = cell,
+    pendingSpill = spill,
+  }
 
 -- ---------------------------------------------------------------------------
 -- Multi-leaf partitioning
@@ -661,242 +906,391 @@ masterCells name createSql rootPage =
 --
 -- Since `encodeLeafCell` caps a cell's local payload at `maxLocalPayload`
 -- (= usable - 35), a single cell can no longer exceed the page: the largest
--- possible cell is 35 - 4 = 31 bytes of slack below `usable`, comfortably
--- inside `leafCapacity`.  The guard below is therefore now DEFENSIVE (it can
+-- possible cell is `usable - 17` bytes (the local payload, a 5-byte payload
+-- length, a 9-byte rowid and a 4-byte overflow pointer) plus its 2-byte slot,
+-- against a `leafCapacity` of `usable - 8`, so it fits with a few bytes to
+-- spare.  The guard below is therefore now DEFENSIVE (it can
 -- only fire if the geometry constants are ever made inconsistent), not the
 -- "row too large" wall it used to be.
-packLeaves : List (Int, Array Int, Array Int) ->
-  List (Int, Array Int, Array Int) ->
-  List (List (Int, Array Int, Array Int)) ->
+packLeaves : Geom ->
+  List PRow ->
+  List PRow ->
+  List (List PRow) ->
   Int ->
-  Result DbError (List (List (Int, Array Int, Array Int)))
-packLeaves [] cur done _used = Ok (reverse (reverse cur :: done))
-packLeaves (p :: rest) cur done used =
+  Result DbError (List (List PRow))
+packLeaves _ [] cur done _used = Ok (reverse (reverse cur :: done))
+packLeaves g (p :: rest) cur done used =
   let clen = arrayLength (prowCell p)
   let need = clen + 2
-  if need > leafCapacity then
+  if need > leafCapacity g then
     Err
       (Internal
-        "internal: leaf cell of \{intToString clen} bytes exceeds the page (leafCapacity = \{intToString leafCapacity})")
+        "internal: leaf cell of \{intToString clen} bytes exceeds the page (leafCapacity = \{intToString (leafCapacity g)})")
   else match cur
-    [] => packLeaves rest [p] done need
+    [] => packLeaves g rest [p] done need
     _ =>
-      if used + need <= leafCapacity then
-        packLeaves rest (p :: cur) done (used + need)
+      if used + need <= leafCapacity g then
+        packLeaves g rest (p :: cur) done (used + need)
       else
-        packLeaves rest [p] (reverse cur :: done) need
+        packLeaves g rest [p] (reverse cur :: done) need
 
 -- | The largest rowid in a rowid-ascending batch (its last element's rowid).
 --   Used as the interior-cell key for a non-rightmost leaf.
-lastRowid : List (Int, Array Int, Array Int) -> Int
+lastRowid : List PRow -> Int
 lastRowid [] = 0
 lastRowid [p] = prowRowid p
 lastRowid (_ :: rest) = lastRowid rest
-
--- ---------------------------------------------------------------------------
--- Top-level: buildDatabase
--- ---------------------------------------------------------------------------
-
--- | Build the byte image of a single-table SQLite database.
---
---   * `name`      — the table name.
---   * `createSql` — the exact `CREATE TABLE …` text stored in sqlite_master.
---   * `_colCount` — number of columns (currently informational; the row cell
---                   counts are authoritative).
---   * `ipkColIdx` — `Some i` if column `i` is an INTEGER PRIMARY KEY, else None.
---   * `rows`      — the table's rows, each a list of Cell, in rowid-ascending
---                   order (for an IPK table, supply rows sorted by the IPK).
---
---   Layout: page 1 always holds the sqlite_master leaf with the table's
---   rootpage = 2.  If the rows fit one leaf page, page 2 IS that data leaf
---   (the original 2-page layout, byte-for-byte unchanged).  Otherwise page 2
---   is a table-interior (0x05) root whose children are the data leaves on
---   pages 3..N (a valid-but-unbalanced tree).  A row too large for a leaf cell
---   spills onto overflow pages appended after the b-tree (any size of
---   TEXT/BLOB is fine).  Returns `Err` on more leaves than fit one interior
---   page, a sqlite_master record too large for one page, or any
---   record-encoding error.
-export
-buildDatabase : String ->
-  String ->
-  Int ->
-  Option Int ->
-  List (List Cell) ->
-  Result DbError Bytes
-buildDatabase name createSql _colCount ipkColIdx rows =
-  buildDatabaseMulti [(name, createSql, ipkColIdx, rows)]
 
 -- ---------------------------------------------------------------------------
 -- Per-table b-tree, parameterized by the table's BASE page number
 -- ---------------------------------------------------------------------------
 --
 -- A table's pages are laid out CONTIGUOUSLY starting at `basePage`, which is
--- also the table's `rootpage`.  Two shapes (mirrors the single-table layout,
--- but offset by `basePage` instead of being hardcoded to page 2):
+-- also the table's `rootpage`.  Two shapes:
 --
 --   * one batch  → a single leaf page IS the root (page `basePage`).
 --   * N batches  → page `basePage` is the table-interior (0x05) root, and the
 --     N data leaves are pages `basePage+1 .. basePage+N`.  Every interior-cell
 --     child pointer and the right-most-child pointer are ABSOLUTE final-file
 --     page numbers (computed from `basePage`), which is what makes a table
---     placeable anywhere in the file — the core of multi-table support.
+--     placeable anywhere in the file.
 --
 -- Returns the pages in file order; the table's rootpage is always `basePage`.
 
-buildTablePages : Int ->
-  List (List (Int, Array Int, Array Int)) ->
+buildTablePages : Geom ->
+  Int ->
+  List (List PRow) ->
   Result DbError (List (Array Int))
-buildTablePages _basePage [single] = do
-  leaf <- mapErr (prefixed "data page") (buildLeafPage 0 (map prowCell single))
+buildTablePages g _basePage [single] = do
+  leaf <- mapErr
+    (prefixed "data page")
+    (buildLeafPage g 0 (map prowCell single))
   Ok [leaf]
-buildTablePages basePage batches = do
+buildTablePages g basePage batches = do
   let nLeaves = length batches
   -- Leaves occupy pages basePage+1 .. basePage+nLeaves; interior is basePage.
-  leafPages <- buildLeafPages batches (basePage + 1) []
+  leafPages <- buildLeafPages g batches (basePage + 1) []
   let entries = interiorEntries batches (basePage + 1) []
   let rightmost = basePage + nLeaves
   interior <- mapErr
     (prefixed "interior page")
-    (buildInteriorPage entries rightmost)
+    (buildInteriorPage g entries rightmost)
   Ok (interior :: leafPages)
 
 -- | How many B-TREE file pages a table with these leaf batches occupies:
 --   1 for a single leaf, else 1 (interior root) + one per leaf.  Overflow
 --   pages are NOT counted here — they live in a region after every b-tree page
 --   and are counted by `assignOverflowPlans`.
-pageCountOf : List (List (Int, Array Int, Array Int)) -> Int
+pageCountOf : List (List PRow) -> Int
 pageCountOf [_] = 1
 pageCountOf batches = 1 + length batches
 
 -- ---------------------------------------------------------------------------
--- Multi-table: N tables in one file
+-- The builder
 -- ---------------------------------------------------------------------------
 --
 -- Page allocation:
---   * page 1                  = the `sqlite_master` leaf (one record/table).
---   * pages 2 ..              = the tables' b-trees, in input order, each
---     assigned a CONTIGUOUS range; table i's `rootpage` = the first page of its
---     range (computed by walking `pageCountOf` from page 2).
+--   1                          the `sqlite_master` leaf (one record per entry,
+--                              rowids 1..N in entry order)
+--   2 .. btreeTotal            the tables' b-trees, in entry order, each a
+--                              CONTIGUOUS range starting at its rootpage
+--   btreeTotal+1 .. +nIndexes  one index-leaf page (0x0A) per index, in entry
+--                              order
+--   then                       the overflow chains, in row order
 --
--- Each spec is `(name, createSql, ipkColIdx, rows)`.  `rows` must be in
--- rowid-ascending order (IPK tables sorted by their IPK).  Each table may be a
--- single leaf OR a multi-page interior tree independently.
---
--- The N `sqlite_master` records must fit ONE leaf page (page 1).  If they do
--- not, the writer returns a clean `Err` with a recognizable marker
--- (`sqlite_master overflow`) — multi-page sqlite_master is out of scope.
+-- A view takes no page (rootpage 0).  The `sqlite_master` records must fit ONE
+-- leaf page (page 1); if they do not, the writer returns a clean `Err` with a
+-- recognizable marker (`sqlite_master overflow`): multi-page sqlite_master is
+-- out of scope.
 
--- A planned table: its name, CREATE text, and rows partitioned into leaf
--- batches (so its page count is known before page assignment).
+-- A table ready for page assignment: the table, its placed rows (which its
+-- indexes read), and those rows encoded and partitioned into leaf batches.
+data TablePlan = TablePlan {
+  planTable : Table,
+  planRows : List Keyed,
+  planBatches : List (List PRow),
+}
+
+planTableOf : TablePlan -> Table
+planTableOf p = p.planTable
+
+planRowsOf : TablePlan -> List Keyed
+planRowsOf p = p.planRows
+
+planBatchesOf : TablePlan -> List (List PRow)
+planBatchesOf p = p.planBatches
+
+-- An index ready for page assignment: its `sqlite_master` fields and its
+-- sorted, encoded index-leaf cells.
+data IndexPlan = IndexPlan {
+  indexPlanName : String,
+  indexPlanTable : String,
+  indexPlanSql : String,
+  indexPlanCells : List (Array Int),
+}
+
+indexPlanCellsOf : IndexPlan -> List (Array Int)
+indexPlanCellsOf p = p.indexPlanCells
+
+-- An entry ready for its `sqlite_master` record.
+data EntryPlan =
+  | PlannedTable TablePlan
+  | PlannedIndex IndexPlan
+  | PlannedView SchemaEntry
+
+-- | The bytes of the database `img` describes.  Each table's rows are checked
+--   and placed (`placeRows`: a row of the wrong width is a `SqlError`, two rows
+--   of one rowid a `ConstraintFailed`, a rowid alias that is not an integer
+--   `rowidFor`'s refusal), each index's entries are derived from its table's
+--   placed rows, and the header fields are `img`'s, written as they are: a
+--   write advances them first with `writeHeader`.  The pages are the header's
+--   page size, with its reserved bytes left zero.  Returns `Err` on more
+--   leaves than fit one interior page, an index of more than one page, a
+--   sqlite_master record too large for one page, or any record-encoding error.
 export
-buildDatabaseMulti : List (String, String, Option Int, List (List Cell)) ->
-  Result DbError Bytes
-buildDatabaseMulti specs = do
-  plans <- planTables specs []
-  img <- assembleImage plans
-  imageBytes img
+build : DbImage -> Result DbError Bytes
+build img = do
+  g <- geometryOf (imageHeader img)
+  _ <- refuseNameCollisions (imageEntries img)
+  tablePlans <- traverse (planTable g) (tableImagesOf (imageEntries img))
+  plans <- traverse (planEntry g tablePlans) (imageEntries img)
+  bytes <- assemble g (imageHeader img) plans
+  imageBytes bytes
 
--- Encode each table's rows and partition them into leaf batches, yielding a
--- plan `(name, createSql, batches)` per table (page count is then known).
-planTables : List (String, String, Option Int, List (List Cell)) ->
-  List (String, String, List (List (Int, Array Int, Array Int))) ->
-  Result DbError (List (String, String, List (List (Int, Array Int, Array Int))))
-planTables [] acc = Ok (reverse acc)
-planTables ((name, sql, ipk, rows) :: rest) acc = do
-  dataRows <- encodeRows ipk 1 rows []
-  batches <- packLeaves dataRows [] [] 0
-  planTables rest ((name, sql, batches) :: acc)
+imageHeader : DbImage -> DbHeader
+imageHeader img = img.header
 
--- ---------------------------------------------------------------------------
--- Image assembly — shared by the auto-rowid and explicit-rowid entry points
--- ---------------------------------------------------------------------------
---
--- ORDER MATTERS.  `assignOverflowPlans` PATCHES each spilling cell's trailing
--- 4-byte pointer in place, and `buildTablePages` blits those cell bytes into
--- the page images — so overflow assignment must happen FIRST, while the cells
--- are still standalone arrays.
---
--- Page map:
---   1                        sqlite_master leaf
---   2 .. btreeTotal          the tables' b-trees (unchanged by overflow)
---   btreeTotal+1 .. endPage-1  the overflow chains, in row order
-assembleImage : List (String, String, List (List (Int, Array Int, Array Int))) ->
-  Result DbError (Array Int)
-assembleImage plans = assembleImageWithIndexes plans []
+imageEntries : DbImage -> List Entry
+imageEntries img = img.entries
 
--- | Assemble the whole file image, adding zero or more single-page secondary
---   indexes AFTER every table b-tree page and BEFORE the overflow region.
---
---   Page map (an extension of `assembleImage`'s):
---     1                                sqlite_master leaf (table + index rows)
---     2 .. btreeTotal                  the tables' b-trees
---     btreeTotal+1 .. +nIndexes        one index-leaf page (0x0A) per index
---     +nIndexes+1 .. endPage-1         the overflow chains, in row order
---
---   When `indexPlans` is empty the byte image is IDENTICAL to the pre-index
---   writer's: no index pages, no index master rows, and overflow still starts at
---   `btreeTotal + 1`.  Every existing write gate therefore stays byte-for-byte
---   green.
---
---   Each index plan is `(name, table name, sql, cells)` — its sqlite_master
---   metadata plus the already-sorted, already-encoded index-leaf cells (built by
---   `planIndexes`).
-assembleImageWithIndexes : List (String, String, List (List (Int, Array Int, Array Int))) ->
-  List (String, String, String, List (Array Int)) ->
-  Result DbError (Array Int)
-assembleImageWithIndexes plans indexPlans = do
-  let btreeTotal = totalPageCount plans 1
+tableImagesOf : List Entry -> List TableImage
+tableImagesOf es = filterMap tableImageOf es
+
+tableImageOf : Entry -> Option TableImage
+tableImageOf (TableEntry ti) = Some ti
+tableImageOf _ = None
+
+imageTable : TableImage -> Table
+imageTable ti = ti.table
+
+imageRows : TableImage -> List Row
+imageRows ti = ti.rows
+
+-- The names an image holds so far, ASCII case folded as SQLite names are.
+data Names = Names {
+  namesTables : S.Set String,
+  namesViews : S.Set String,
+  namesIndexes : S.Set String,
+}
+
+noNames : Names
+noNames = Names {
+  namesTables = S.fromList [],
+  namesViews = S.fromList [],
+  namesIndexes = S.fromList [],
+}
+
+-- `sqlite3` reads the entries in order and calls the file malformed at the
+-- first one whose name an earlier entry or its own catalog already holds, so
+-- the same refusals come here before anything is planned: a table or view of a
+-- taken name (`table <name> already exists`, `view <name> already exists`, the
+-- kind being the earlier entry's), a table or view named like an earlier index
+-- (`there is already an index named <name>`), sqlite_master and
+-- sqlite_schema (`table <name> already exists`), a second index of one name
+-- (`index <name> already exists`), and an index whose table is not an earlier
+-- entry (`no such table: <name>`).  An index may share the name of a table
+-- that comes before it, even its own table: `sqlite3` reads that file.
+refuseNameCollisions : List Entry -> Result DbError Unit
+refuseNameCollisions es = go noNames es
+  where
+    go _ [] = Ok ()
+    go seen (e :: rest) = do
+      seen2 <- admitEntry seen e
+      go seen2 rest
+
+admitEntry : Names -> Entry -> Result DbError Names
+admitEntry seen (TableEntry ti) = do
+  let n = tableName (imageTable ti)
+  _ <- admitObject seen n
+  Ok (withTable n seen)
+admitEntry seen (ViewEntry e) = do
+  _ <- admitObject seen e.ename
+  Ok (withView e.ename seen)
+admitEntry seen (IndexEntry ix) = do
+  let n = C.indexName ix
+  if S.has (toUpper n) seen.namesIndexes then
+    Err (SqlError "index \{n} already exists")
+  else if S.has (toUpper (indexTableOf ix)) seen.namesTables then
+    Ok (withIndex n seen)
+  else
+    Err (SqlError "no such table: \{indexTableOf ix}")
+
+withTable : String -> Names -> Names
+withTable n seen =
+  { seen | namesTables = S.insert (toUpper n) seen.namesTables }
+
+withView : String -> Names -> Names
+withView n seen = { seen | namesViews = S.insert (toUpper n) seen.namesViews }
+
+withIndex : String -> Names -> Names
+withIndex n seen =
+  { seen | namesIndexes = S.insert (toUpper n) seen.namesIndexes }
+
+-- A table or a view of the name `n`.
+admitObject : Names -> String -> Result DbError Unit
+admitObject seen n =
+  let k = toUpper n
+  if k == "SQLITE_MASTER" || k == "SQLITE_SCHEMA" then
+    Err (SqlError "table \{n} already exists")
+  else if S.has k seen.namesIndexes then
+    Err (SqlError "there is already an index named \{n}")
+  else if S.has k seen.namesViews then
+    Err (SqlError "view \{n} already exists")
+  else if S.has k seen.namesTables then
+    Err (SqlError "table \{n} already exists")
+  else
+    Ok ()
+
+-- A table whose key or `UNIQUE` needs an automatic index is refused: the image
+-- would hold no such index, and `sqlite3` reads that file as malformed.
+refuseAutoIndex : Table -> Result DbError Unit
+refuseAutoIndex t = match autoIndexReason t
+  None => Ok ()
+  Some why => Err (Unsupported "cannot write to table \{tableName t}: \{why}")
+
+autoIndexReason : Table -> Option String
+autoIndexReason t = t.indexBlocker
+
+-- Place, encode and partition one table's rows.
+planTable : Geom -> TableImage -> Result DbError TablePlan
+planTable g ti = do
+  let t = imageTable ti
+  _ <- refuseAutoIndex t
+  placed <- placeRows t (imageRows ti)
+  pending <- traverse (encodeKeyed g (tableAlias t)) placed
+  batches <- packLeaves g pending [] [] 0
+  Ok TablePlan { planTable = t, planRows = placed, planBatches = batches }
+
+-- The plan of one entry; a table's plan is the one `tablePlans` holds for it.
+planEntry : Geom -> List TablePlan -> Entry -> Result DbError EntryPlan
+planEntry _ tablePlans (TableEntry ti) =
+  map PlannedTable (planNamed tablePlans (tableName (imageTable ti)))
+planEntry g tablePlans (IndexEntry ix) =
+  map PlannedIndex (planIndex g tablePlans ix)
+planEntry _ _ (ViewEntry e) = Ok (PlannedView e)
+
+-- The plan of the table named `n`, folding ASCII case as SQLite names do.
+planNamed : List TablePlan -> String -> Result DbError TablePlan
+planNamed tablePlans n =
+  toResult
+    (Internal "dbwriter: the image names table \{n}, which it does not hold")
+    (find (p => sameTableName (tableName (planTableOf p)) n) tablePlans)
+
+sameTableName : String -> String -> Bool
+sameTableName a b = toUpper a == toUpper b
+
+-- Assemble the file: overflow assignment FIRST (it patches each spilling
+-- cell's trailing pointer in place, and the page builders blit those cell
+-- bytes), then the table and index pages, then page 1 with the header.
+assemble : Geom -> DbHeader -> List EntryPlan -> Result DbError (Array Int)
+assemble g h plans = do
+  let tablePlans = filterMap plannedTableOf plans
+  let indexPlans = filterMap plannedIndexOf plans
+  let btreeTotal = totalPageCount tablePlans 1
   let nIndexes = length indexPlans
-  let indexBase = btreeTotal + 1
-  masterRows <- buildMasterRowsAll plans indexPlans indexBase
+  masterRows <- buildMasterRows g plans (btreeTotal + 1)
   _ <- refuseMasterOverflow masterRows
   let (endPage, ovRev) =
-    assignOverflowPlans plans (btreeTotal + nIndexes + 1) []
-  tablePages <- buildAllTablePages plans 2 []
-  indexPages <- buildAllIndexPages indexPlans []
+    assignOverflowPlans g tablePlans (btreeTotal + nIndexes + 1) []
+  tablePages <- buildAllTablePages g tablePlans 2 []
+  indexPages <- buildAllIndexPages g indexPlans []
   page1 <- mapErr
     (prefixed "sqlite_master overflow")
-    (buildLeafPage fileHeaderSize (map prowCell masterRows))
-  let fileHdr = buildFileHeader (endPage - 1)
+    (buildLeafPage g fileHeaderSize (map prowCell masterRows))
+  let fileHdr = buildFileHeader h (endPage - 1)
   let _ = blit fileHdr 0 page1 0 fileHeaderSize
-  Ok (concatPageList (page1 :: tablePages ++ indexPages ++ reverse ovRev))
+  Ok (concatPageList g (page1 :: tablePages ++ indexPages ++ reverse ovRev))
 
--- The sqlite_master pending rows: one per table (rowids 1..T, rootpages walked
--- from page 2), then one per index (rowids T+1.., rootpages from `indexBase`).
--- Table rows are byte-identical to the pre-index writer's.
-buildMasterRowsAll : List (String, String, List (List (Int, Array Int, Array Int))) ->
-  List (String, String, String, List (Array Int)) ->
-  Int ->
-  Result DbError (List (Int, Array Int, Array Int))
-buildMasterRowsAll plans indexPlans indexBase = do
-  tableRows <- buildMasterRows plans 2 1 []
-  indexRows <- buildIndexMasterRows indexPlans indexBase (length plans + 1) []
-  Ok (tableRows ++ indexRows)
+plannedTableOf : EntryPlan -> Option TablePlan
+plannedTableOf (PlannedTable p) = Some p
+plannedTableOf _ = None
 
--- One sqlite_master pending row per table: (type, name, tbl_name, rootpage,
--- sql), rowid 1..N.  Each table's rootpage is the first page of its contiguous
--- range, walked from page 2.
-buildMasterRows : List (String, String, List (List (Int, Array Int, Array Int))) ->
-  Int ->
-  Int ->
-  List (Int, Array Int, Array Int) ->
-  Result DbError (List (Int, Array Int, Array Int))
-buildMasterRows [] _ _ acc = Ok (reverse acc)
-buildMasterRows ((name, sql, batches) :: rest) base rid acc = do
-  masterRec <- mapErr
-    (e => Internal "sqlite_master record: \{e}")
-    (encodeRecord (masterCells name sql base))
-  let (cell, spill) = encodeLeafCell rid masterRec
-  buildMasterRows
-    rest
-    (base + pageCountOf batches)
-    (rid + 1)
-    ((rid, cell, spill) :: acc)
+plannedIndexOf : EntryPlan -> Option IndexPlan
+plannedIndexOf (PlannedIndex p) = Some p
+plannedIndexOf _ = None
+
+-- Where the next `sqlite_master` entry's pages and row go.
+data MasterCursor = MasterCursor {
+  cursorTable : Int,
+  cursorIndex : Int,
+  cursorRowid : Int,
+}
+
+-- One sqlite_master pending row per entry, rowids 1..N in entry order: a
+-- table's rootpage is the first page of its contiguous range (walked from page
+-- 2), an index's the next index page (walked from `firstIndexRoot`), a view's 0.
+buildMasterRows : Geom -> List EntryPlan -> Int -> Result DbError (List PRow)
+buildMasterRows g plans firstIndexRoot = go plans start []
+  where
+    start = MasterCursor {
+      cursorTable = 2,
+      cursorIndex = firstIndexRoot,
+      cursorRowid = 1,
+    }
+    go [] _ acc = Ok (reverse acc)
+    go (p :: rest) cur acc = do
+      recBytes <- mapErr
+        (e => Internal "sqlite_master record: \{e}")
+        (encodeRecord (masterCellsOf p cur.cursorTable cur.cursorIndex))
+      let (cell, spill) = encodeLeafCell g cur.cursorRowid recBytes
+      let row = PRow {
+        pendingRowid = cur.cursorRowid,
+        pendingCell = cell,
+        pendingSpill = spill,
+      }
+      go
+        rest
+        MasterCursor {
+          cursorTable = cur.cursorTable + tablePagesOf p,
+          cursorIndex = cur.cursorIndex + indexPagesOf p,
+          cursorRowid = cur.cursorRowid + 1,
+        }
+        (row :: acc)
+
+-- The five sqlite_master columns of an entry: type, name, tbl_name, rootpage,
+-- sql.
+masterCellsOf : EntryPlan -> Int -> Int -> List Cell
+masterCellsOf (PlannedTable p) tableRoot _ =
+  let t = planTableOf p
+  [
+    CText "table",
+    CText (tableName t),
+    CText (tableName t),
+    CInt tableRoot,
+    CText t.createSql,
+  ]
+masterCellsOf (PlannedIndex p) _ indexRoot = [
+  CText "index",
+  CText p.indexPlanName,
+  CText p.indexPlanTable,
+  CInt indexRoot,
+  CText p.indexPlanSql,
+]
+masterCellsOf (PlannedView e) _ _ =
+  [CText e.etype, CText e.ename, CText e.tblName, CInt 0, CText e.sql]
+
+tablePagesOf : EntryPlan -> Int
+tablePagesOf (PlannedTable p) = pageCountOf (planBatchesOf p)
+tablePagesOf _ = 0
+
+indexPagesOf : EntryPlan -> Int
+indexPagesOf (PlannedIndex _) = 1
+indexPagesOf _ = 0
 
 -- A `sqlite_master` record that spills would need its own overflow chain AND a
 -- pointer patched before page 1 is assembled.  Multi-page sqlite_master stays
 -- out of scope, so refuse cleanly rather than emit a truncated schema.
-refuseMasterOverflow : List (Int, Array Int, Array Int) -> Result DbError Unit
+refuseMasterOverflow : List PRow -> Result DbError Unit
 refuseMasterOverflow [] = Ok ()
 refuseMasterOverflow (r :: rest) =
   if arrayLength (prowSpill r) > 0 then
@@ -908,67 +1302,26 @@ refuseMasterOverflow (r :: rest) =
 
 -- Build every table's b-tree pages, walking the contiguous page ranges from
 -- `base` (page 2) upward.  Returns them flattened in file order.
-buildAllTablePages : List (String, String, List (List (Int, Array Int, Array Int))) ->
+buildAllTablePages : Geom ->
+  List TablePlan ->
   Int ->
   List (List (Array Int)) ->
   Result DbError (List (Array Int))
-buildAllTablePages [] _ acc = Ok (flattenPages (reverse acc))
-buildAllTablePages ((_, _, batches) :: rest) base acc = do
-  pages <- buildTablePages base batches
-  buildAllTablePages rest (base + pageCountOf batches) (pages :: acc)
-
--- ---------------------------------------------------------------------------
--- Explicit-rowid multi-table build (rowid-faithful rewrite)
--- ---------------------------------------------------------------------------
---
--- Identical page-allocation + b-tree machinery to `buildDatabaseMulti`, but
--- each table's rows carry an EXPLICIT rowid (`List (Int, List Cell)`).  Used by
--- the read→transform→rewrite mutation path so non-IPK tables keep their
--- original rowids (gaps included) instead of being renumbered 1..N.  IPK tables
--- are byte-identical to the auto path (the explicit rowid is ignored — the
--- rowid is still the IPK column value).
-
--- | Build the byte image of a single-table SQLite database with explicit
---   per-row rowids (`(rowid, cells)`).  See `buildDatabase`.
-export
-buildDatabaseExplicit : String ->
-  String ->
-  Int ->
-  Option Int ->
-  List (Int, List Cell) ->
-  Result DbError Bytes
-buildDatabaseExplicit name createSql _colCount ipkColIdx rows =
-  buildDatabaseMultiExplicit [(name, createSql, ipkColIdx, rows)]
-
--- | Like `buildDatabaseMulti` but every table's rows carry an explicit rowid.
-export
-buildDatabaseMultiExplicit : List (String, String, Option Int, List (Int, List Cell)) ->
-  Result DbError Bytes
-buildDatabaseMultiExplicit specs = do
-  plans <- planTablesExplicit specs []
-  img <- assembleImage plans
-  imageBytes img
-
--- Encode each table's rows using their explicit rowids and partition them into
--- leaf batches.  Mirrors `planTables` (which assigns 1..N), differing only in
--- the rowid source.
-planTablesExplicit : List (String, String, Option Int, List (Int, List Cell)) ->
-  List (String, String, List (List (Int, Array Int, Array Int))) ->
-  Result DbError (List (String, String, List (List (Int, Array Int, Array Int))))
-planTablesExplicit [] acc = Ok (reverse acc)
-planTablesExplicit ((name, sql, ipk, rows) :: rest) acc = do
-  dataRows <- encodeRowsExplicit ipk rows []
-  batches <- packLeaves dataRows [] [] 0
-  planTablesExplicit rest ((name, sql, batches) :: acc)
+buildAllTablePages _ [] _ acc = Ok (flattenPages (reverse acc))
+buildAllTablePages g (p :: rest) base acc = do
+  pages <- buildTablePages g base (planBatchesOf p)
+  buildAllTablePages
+    g
+    rest
+    (base + pageCountOf (planBatchesOf p))
+    (pages :: acc)
 
 -- Total B-TREE file pages: page 1 (sqlite_master) plus every table's page span.
--- Overflow pages are allocated on top of this (see `assembleImage`).
-totalPageCount : List (String, String, List (List (Int, Array Int, Array Int))) ->
-  Int ->
-  Int
+-- Overflow pages are allocated on top of this (see `assemble`).
+totalPageCount : List TablePlan -> Int -> Int
 totalPageCount [] acc = acc
-totalPageCount ((_, _, batches) :: rest) acc =
-  totalPageCount rest (acc + pageCountOf batches)
+totalPageCount (p :: rest) acc =
+  totalPageCount rest (acc + pageCountOf (planBatchesOf p))
 
 -- Flatten a list of per-table page lists into one file-ordered page list.
 flattenPages : List (List (Array Int)) -> List (Array Int)
@@ -976,32 +1329,30 @@ flattenPages [] = []
 flattenPages (p :: rest) = p ++ flattenPages rest
 
 -- Build one leaf page per batch, numbering pages from `pageNum` upward.
-buildLeafPages : List (List (Int, Array Int, Array Int)) ->
+buildLeafPages : Geom ->
+  List (List PRow) ->
   Int ->
   List (Array Int) ->
   Result DbError (List (Array Int))
-buildLeafPages [] _ acc = Ok (reverse acc)
-buildLeafPages (b :: rest) pageNum acc = do
+buildLeafPages _ [] _ acc = Ok (reverse acc)
+buildLeafPages g (b :: rest) pageNum acc = do
   page <- mapErr
     (prefixed "data page \{intToString pageNum}")
-    (buildLeafPage 0 (map prowCell b))
-  buildLeafPages rest (pageNum + 1) (page :: acc)
+    (buildLeafPage g 0 (map prowCell b))
+  buildLeafPages g rest (pageNum + 1) (page :: acc)
 
 -- Interior cell (child-page, max-rowid) entries for every NON-rightmost leaf,
 -- ascending by key.  The last batch is the right-most child (no cell).
-interiorEntries : List (List (Int, Array Int, Array Int)) ->
-  Int ->
-  List (Int, Int) ->
-  List (Int, Int)
+interiorEntries : List (List PRow) -> Int -> List (Int, Int) -> List (Int, Int)
 interiorEntries [] _ acc = reverse acc
 interiorEntries [_] _ acc = reverse acc
 interiorEntries (b :: rest) pageNum acc =
   interiorEntries rest (pageNum + 1) ((pageNum, lastRowid b) :: acc)
 
 -- Concatenate a list of equal-sized page images into one byte array, in order.
-concatPageList : List (Array Int) -> Array Int
-concatPageList pages =
-  let file = arrayMake (pageSize * length pages) 0
+concatPageList : Geom -> List (Array Int) -> Array Int
+concatPageList g pages =
+  let file = arrayMake (pageOf g * length pages) 0
   blitPages pages file 0
 
 blitPages : List (Array Int) -> Array Int -> Int -> Array Int
@@ -1030,22 +1381,32 @@ blitPages (p :: rest) file off =
 -- `PRAGMA integrity_check` reports as corrupt ("row … missing from index" / "…
 -- out of order"), so the comparison is the load-bearing part of the feature.
 
--- | Order two index entries `(keyCell, rowid)`: by key first, then by rowid.
---   Because every row's rowid is distinct, this is a TOTAL order, so the sort is
---   deterministic even across duplicate keys.
-compareIndexEntry : (Cell, Int) -> (Cell, Int) -> Ordering
-compareIndexEntry (k1, r1) (k2, r2) = match compareValues Binary k1 k2
-  Eq => compare r1 r2
-  o => o
+-- One entry of an index: the indexed column's cell and the rowid of its row.
+data IndexKey = IndexKey { indexKeyCell : Cell, indexKeyRowid : Int }
+
+indexKeyCellOf : IndexKey -> Cell
+indexKeyCellOf k = k.indexKeyCell
+
+indexKeyRowidOf : IndexKey -> Int
+indexKeyRowidOf k = k.indexKeyRowid
+
+-- | Order two index entries: by key first, then by rowid.  Because every row's
+--   rowid is distinct, this is a TOTAL order, so the sort is deterministic even
+--   across duplicate keys.
+compareIndexEntry : IndexKey -> IndexKey -> Ordering
+compareIndexEntry a b =
+  match compareValues Binary (indexKeyCellOf a) (indexKeyCellOf b)
+    Eq => compare (indexKeyRowidOf a) (indexKeyRowidOf b)
+    o => o
 
 -- | Encode one index-leaf cell: `[payload-len varint][record bytes]`.  There is
 --   NO rowid varint (that is a table-leaf-only field — the rowid rides inside the
 --   record as its trailing column).  A record too large to fit locally would need
 --   an overflow chain, which v1 does not emit for indexes, so it is refused.
-encodeIndexLeafCell : Array Int -> Result DbError (Array Int)
-encodeIndexLeafCell recBytes =
+encodeIndexLeafCell : Geom -> Array Int -> Result DbError (Array Int)
+encodeIndexLeafCell g recBytes =
   let plen = arrayLength recBytes
-  if plen > indexMaxLocalPayload usableSize then
+  if plen > indexMaxLocalPayload (usableOf g) then
     Err
       (Unsupported
         "index key record of \{intToString plen} bytes needs an overflow page; multi-page/overflow indexes are not supported in v1")
@@ -1055,44 +1416,91 @@ encodeIndexLeafCell recBytes =
     emitBytes (asBytes recBytes) buf
     Ok (buildArray buf)
 
--- | Encode every `(keyCell, rowid)` entry of one index into a sorted list of
---   index-leaf cells: sort by SQLite record order, then encode each as the
+-- | Encode every entry of one index, already in SQLite record order, as the
 --   record `[keyCell, CInt rowid]` wrapped in its `[len][record]` cell.
-encodeIndexCells : List (Cell, Int) ->
+encodeIndexCells : Geom ->
+  List IndexKey ->
   List (Array Int) ->
   Result DbError (List (Array Int))
-encodeIndexCells [] acc = Ok (reverse acc)
-encodeIndexCells ((k, rid) :: rest) acc = do
-  recBytes <- mapErr Internal (encodeRecord [k, CInt rid])
-  cell <- encodeIndexLeafCell recBytes
-  encodeIndexCells rest (cell :: acc)
+encodeIndexCells _ [] acc = Ok (reverse acc)
+encodeIndexCells g (k :: rest) acc = do
+  recBytes <- mapErr
+    Internal
+    (encodeRecord [indexKeyCellOf k, CInt (indexKeyRowidOf k)])
+  cell <- encodeIndexLeafCell g recBytes
+  encodeIndexCells g rest (cell :: acc)
 
--- | Plan every index: sort its entries and pre-encode its cells, yielding
---   `(name, tblName, sql, cells)` so the page count (always 1) is known before
---   page assignment.
-planIndexes : List (String, String, String, List (Cell, Int)) ->
-  List (String, String, String, List (Array Int)) ->
-  Result DbError (List (String, String, String, List (Array Int)))
-planIndexes [] acc = Ok (reverse acc)
-planIndexes ((name, tbl, sql, entries) :: rest) acc = do
-  cells <- encodeIndexCells (sortBy compareIndexEntry entries) []
-  planIndexes rest ((name, tbl, sql, cells) :: acc)
+-- | Plan one index: its entries are its column's cell and the rowid of every
+--   placed row of its table, sorted and encoded, so its page count (always 1)
+--   is known before page assignment.  One column ordered by bytes, as the read
+--   side seeks; any other index is `Unsupported`.
+planIndex : Geom -> List TablePlan -> Index -> Result DbError IndexPlan
+planIndex g tablePlans ix = do
+  p <- planNamed tablePlans (indexTableOf ix)
+  let t = planTableOf p
+  col <- indexColumnOf t (indexColumnsOf ix)
+  let entries =
+    map
+      (k => IndexKey {
+        indexKeyCell = cellAt col (keyedCellsOf k),
+        indexKeyRowid = keyedRowidOf k,
+      })
+      (planRowsOf p)
+  cells <- encodeIndexCells g (sortBy compareIndexEntry entries) []
+  Ok IndexPlan {
+    indexPlanName = C.indexName ix,
+    indexPlanTable = tableName t,
+    indexPlanSql = indexSqlOf ix,
+    indexPlanCells = cells,
+  }
+
+indexTableOf : Index -> String
+indexTableOf ix = ix.table
+
+indexColumnsOf : Index -> List String
+indexColumnsOf ix = ix.columns
+
+indexSqlOf : Index -> String
+indexSqlOf ix = ix.createSql
+
+-- The position of an index's one column in its table.
+indexColumnOf : Table -> List String -> Result DbError Int
+indexColumnOf t [c] = match columnIndex t c
+  None =>
+    Err
+      (Internal
+        "dbwriter: the image indexes column \{c}, which table \{tableName t} does not have")
+  Some i =>
+    if option True columnIsBinary (get i t.columns) then
+      Ok i
+    else
+      Err
+        (Unsupported
+          "indexes on a column whose collation is not BINARY are not supported")
+indexColumnOf _ _ =
+  Err (Unsupported "indexes over more than one column are not supported")
+
+columnIsBinary : C.Column -> Bool
+columnIsBinary col = col.collation == Ok Binary
+
+cellAt : Int -> List Cell -> Cell
+cellAt i cs = optionOr CNull (get i cs)
 
 -- | Build the single index-leaf page (0x0A) from a list of sorted, encoded
 --   index cells.  Cell pointers are written in the supplied (ascending-key)
---   order, so the caller MUST pass sorted cells (`planIndexes` does).  Returns
+--   order, so the caller MUST pass sorted cells (`planIndex` does).  Returns
 --   `Err` if the cells overflow one page (multi-page indexes are out of scope).
-buildIndexLeafPage : List (Array Int) -> Result DbError (Array Int)
-buildIndexLeafPage cells = do
+buildIndexLeafPage : Geom -> List (Array Int) -> Result DbError (Array Int)
+buildIndexLeafPage g cells = do
   let nCells = length cells
-  let page = arrayMake pageSize 0
+  let page = arrayMake (pageOf g) 0
   let cpStart = leafHeaderSize
   let cpEnd = cpStart + nCells * 2
   contentStart <- packCells
     page
     cells
     cpStart
-    pageSize
+    (usableOf g)
     cpEnd
     0
     "index has more entries than fit one page; multi-page indexes are not supported in v1"
@@ -1100,58 +1508,14 @@ buildIndexLeafPage cells = do
   Ok page
 
 -- | Build one index-leaf page per index plan, in plan order (which matches the
---   `indexBase`-onward page numbering used for their rootpages).
-buildAllIndexPages : List (String, String, String, List (Array Int)) ->
+--   page numbering used for their rootpages).
+buildAllIndexPages : Geom ->
+  List IndexPlan ->
   List (Array Int) ->
   Result DbError (List (Array Int))
-buildAllIndexPages [] acc = Ok (reverse acc)
-buildAllIndexPages ((_, _, _, cells) :: rest) acc = do
-  page <- mapErr (prefixed "index page") (buildIndexLeafPage cells)
-  buildAllIndexPages rest (page :: acc)
-
--- The five sqlite_master columns of an index row: type='index', the index name,
--- the table it belongs to, its rootpage, and the stored CREATE INDEX text.
-indexMasterCells : String -> String -> String -> Int -> List Cell
-indexMasterCells name tbl sql rootPage =
-  [CText "index", CText name, CText tbl, CInt rootPage, CText sql]
-
--- One sqlite_master pending row per index, rootpages walked from `indexBase` and
--- rowids continuing after the table rows.
-buildIndexMasterRows : List (String, String, String, List (Array Int)) ->
-  Int ->
-  Int ->
-  List (Int, Array Int, Array Int) ->
-  Result DbError (List (Int, Array Int, Array Int))
-buildIndexMasterRows [] _ _ acc = Ok (reverse acc)
-buildIndexMasterRows ((name, tbl, sql, _) :: rest) page rid acc = do
-  recBytes <- mapErr
-    (e => Internal "sqlite_master index record: \{e}")
-    (encodeRecord (indexMasterCells name tbl sql page))
-  let (cell, spill) = encodeLeafCell rid recBytes
-  buildIndexMasterRows rest (page + 1) (rid + 1) ((rid, cell, spill) :: acc)
-
--- ---------------------------------------------------------------------------
--- Public: multi-table + secondary indexes
--- ---------------------------------------------------------------------------
-
--- | Build the byte image of a multi-table database that ALSO carries one or more
---   single-column secondary indexes.  `specs` is exactly `buildDatabaseMulti`'s
---   table list; each `indexSpec` is `(indexName, tableName, createIndexSql,
---   entries)` where `entries` is the UNSORTED list of `(keyCell, rowid)` pairs
---   for the indexed column (this writer sorts them into SQLite record order).
---
---   The caller is responsible for supplying entries whose `rowid` matches the
---   rowid the table writer assigns each row (the IPK column value for an IPK
---   table, else the 1..N auto-rowid) and whose key cell is the indexed column's
---   value — `lib.writer.buildTableWithIndexes` derives both from the schema.
---
---   With an empty `indexSpecs` this is byte-identical to `buildDatabaseMulti`.
-export
-buildDatabaseMultiWithIndexes : List (String, String, Option Int, List (List Cell)) ->
-  List (String, String, String, List (Cell, Int)) ->
-  Result DbError Bytes
-buildDatabaseMultiWithIndexes specs indexSpecs = do
-  plans <- planTables specs []
-  indexPlans <- planIndexes indexSpecs []
-  img <- assembleImageWithIndexes plans indexPlans
-  imageBytes img
+buildAllIndexPages _ [] acc = Ok (reverse acc)
+buildAllIndexPages g (p :: rest) acc = do
+  page <- mapErr
+    (prefixed "index page")
+    (buildIndexLeafPage g (indexPlanCellsOf p))
+  buildAllIndexPages g rest (page :: acc)

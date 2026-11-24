@@ -12,12 +12,11 @@
 
 -- Probes are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.dbwriter.{buildDatabaseMulti}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tCells}
 import lib.sqlexec.{queryStringDistinct}
-import demo_support.{printRows, showCellRow}
+import demo_support.{printRows, showCellRow, databaseBytes}
 import string.{join}
 
 usersSql : String
@@ -26,8 +25,8 @@ usersSql = "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT, age INTEGER)"
 usersRows : List (List Cell)
 usersRows = [[CInt 1, CText "ada", CInt 30], [CInt 2, CText "bob", CInt 24]]
 
-specs : List (String, String, Option Int, List (List Cell))
-specs = [("users", usersSql, Some 0, usersRows)]
+specs : List (String, List (List Cell))
+specs = [(usersSql, usersRows)]
 
 -- Run one query, render its rows (or error) as a single `|`-joined,
 -- newline-joined string so callers can compare two runs for equality.
@@ -71,7 +70,7 @@ checkAllSame db label sqls =
 main : <Stdout> Unit
 main =
   println "-- CREATE users (in-memory) --"
-  match buildDatabaseMulti specs
+  match databaseBytes specs
     Err e => println "build error: \{e}"
     Ok bytes => match fromBytes bytes
       Err e => println "fromBytes error: \{e}"

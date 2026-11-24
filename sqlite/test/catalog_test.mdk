@@ -26,7 +26,8 @@ import test.ddl_shapes.{
   keywordNames,
   writtenShapes,
 }
-import parsec.lib.parser.{runParser}
+import parsec.lib.parser.{eof, runParser}
+import lib.sqltoken.{wholeText}
 import lib.catalog.{
   Affinity(..),
   Column(..),
@@ -899,6 +900,131 @@ test "a trailing semicolon and a comment are free" =
     []
     (Some 0)
     None
+
+-- ── The stored text of a statement ──────────────────────────────────────────
+
+-- What `sqlite3` 3.46.1 keeps in `sqlite_master.sql` for each statement
+-- (`sqlite3 x.db "<statement>"`, then `SELECT sql FROM sqlite_master`): `CREATE
+-- TABLE `, then the source from the first character of the table's name to the
+-- last character of the last token.  The keywords' case and spacing, an
+-- existence guard, a `main.` qualifier, comments before the name, comments after
+-- the last token and a `;` are dropped; everything between is kept byte for
+-- byte.
+storedRows : List (String, String)
+storedRows = [
+  (
+    "CREATE TABLE t(a INTEGER PRIMARY KEY, b)",
+    "CREATE TABLE t(a INTEGER PRIMARY KEY, b)",
+  ),
+  (
+    "create table t(a integer primary key, b text)",
+    "CREATE TABLE t(a integer primary key, b text)",
+  ),
+  ("CREATE TABLE t (a  INT,b)", "CREATE TABLE t (a  INT,b)"),
+  ("CREATE   TABLE   t(a)", "CREATE TABLE t(a)"),
+  ("CREATE TABLE IF NOT EXISTS t(a)", "CREATE TABLE t(a)"),
+  ("create table if not exists t(a)", "CREATE TABLE t(a)"),
+  ("CREATE TABLE main.t(a)", "CREATE TABLE t(a)"),
+  ("CREATE TABLE \"main\".\"t\"(a)", "CREATE TABLE \"t\"(a)"),
+  ("CREATE TABLE \"t\"(a)", "CREATE TABLE \"t\"(a)"),
+  ("CREATE TABLE [t](a)", "CREATE TABLE [t](a)"),
+  ("CREATE TABLE t(a) -- trailing comment", "CREATE TABLE t(a)"),
+  ("CREATE TABLE t(a) /* trailing block */", "CREATE TABLE t(a)"),
+  ("CREATE TABLE t(a);", "CREATE TABLE t(a)"),
+  ("CREATE TABLE t(a) ;  ", "CREATE TABLE t(a)"),
+  (
+    "CREATE TABLE t(a /* inside */, b -- line\n)",
+    "CREATE TABLE t(a /* inside */, b -- line\n)",
+  ),
+  (
+    "CREATE TABLE t(a varchar ( 10 ), b)",
+    "CREATE TABLE t(a varchar ( 10 ), b)",
+  ),
+  ("CREATE\nTABLE\nt\n(a)", "CREATE TABLE t\n(a)"),
+  ("CREATE TABLE /* c */ t(a)", "CREATE TABLE t(a)"),
+  ("CREATE TABLE t /* c */ (a)", "CREATE TABLE t /* c */ (a)"),
+  (
+    "CREATE TABLE t(a, PRIMARY KEY(a))",
+    "CREATE TABLE t(a, PRIMARY KEY(a))",
+  ),
+  (
+    "CREATE TABLE t(a INTEGER, CONSTRAINT pk PRIMARY KEY(a))",
+    "CREATE TABLE t(a INTEGER, CONSTRAINT pk PRIMARY KEY(a))",
+  ),
+  ("CREATE TABLE t(`a` INTEGER)", "CREATE TABLE t(`a` INTEGER)"),
+  (
+    "CREATE TABLE t(a INTEGER PRIMARY KEY) STRICT",
+    "CREATE TABLE t(a INTEGER PRIMARY KEY) STRICT",
+  ),
+  ("\tCREATE TABLE t(a)", "CREATE TABLE t(a)"),
+  ("-- lead\nCREATE TABLE t(a)", "CREATE TABLE t(a)"),
+]
+
+-- The classes the statements above did not vary, each measured against
+-- `sqlite3` 3.46.1 with two statements.
+storedClassRows : List (String, String)
+storedClassRows = [
+  (
+    "CREATE TABLE \"é名前\"(\"ß\" INTEGER, \"日本\" TEXT)",
+    "CREATE TABLE \"é名前\"(\"ß\" INTEGER, \"日本\" TEXT)",
+  ),
+  ("create table Ünï(a, b)", "CREATE TABLE Ünï(a, b)"),
+  ("CREATE TABLE \"a(b\"(x)", "CREATE TABLE \"a(b\"(x)"),
+  (
+    "CREATE TABLE \"a)b\"(x, \"c(\" INT)",
+    "CREATE TABLE \"a)b\"(x, \"c(\" INT)",
+  ),
+  ("CREATE TABLE [a(b](x)", "CREATE TABLE [a(b](x)"),
+  ("CREATE TABLE IF /* c */ NOT /* d */ EXISTS t(a)", "CREATE TABLE t(a)"),
+  ("CREATE TABLE IF -- c\nNOT EXISTS t(a)", "CREATE TABLE t(a)"),
+  ("CREATE TABLE t(a,\r\n b INT)\r\n", "CREATE TABLE t(a,\r\n b INT)"),
+  ("CREATE\r\nTABLE\r\nt\r\n(a)", "CREATE TABLE t\r\n(a)"),
+  (
+    "CREATE TABLE t(a INTEGER PRIMARY KEY) -- c\n STRICT",
+    "CREATE TABLE t(a INTEGER PRIMARY KEY) -- c\n STRICT",
+  ),
+  ("CREATE TABLE \"t\"\"q\"(a)", "CREATE TABLE \"t\"\"q\"(a)"),
+  ("CREATE TABLE t(\"a\"\"b\" INT)", "CREATE TABLE t(\"a\"\"b\" INT)"),
+  (
+    "CREATE TABLE t(a TEXT DEFAULT 'x')",
+    "CREATE TABLE t(a TEXT DEFAULT 'x')",
+  ),
+  ("CREATE TABLE t(a, b)  ;  -- x", "CREATE TABLE t(a, b)"),
+  ("CREATE TABLE main . t (a)", "CREATE TABLE t (a)"),
+  ("CREATE TABLE MAIN.\"T\"(a)", "CREATE TABLE \"T\"(a)"),
+  ("CREATE TABLE t(a)\n\n", "CREATE TABLE t(a)"),
+  ("CREATE TABLE t(a /* ) */ , b)", "CREATE TABLE t(a /* ) */ , b)"),
+  ("CREATE TABLE t(a 'x)' )", "CREATE TABLE t(a 'x)' )"),
+  ("CREATE TABLE t(a, b) /**/", "CREATE TABLE t(a, b)"),
+  ("CREATE TABLE t(a/**/INT)", "CREATE TABLE t(a/**/INT)"),
+  ("CREATE TABLE t(a --\n INT)", "CREATE TABLE t(a --\n INT)"),
+]
+
+-- A whole statement: leading white space and comments, a `;` and trailing
+-- comments are free.
+wholeStatement : String -> Result String Table
+wholeStatement text = map snd (runParser (wholeText eof createTableP) text)
+
+storedOf : String -> Result String String
+storedOf text = map createSqlOf (wholeStatement text)
+
+createSqlOf : Table -> String
+createSqlOf t = t.createSql
+
+test "a CREATE TABLE statement keeps the text sqlite3 stores for it" =
+  expectEqual
+    (map (r => (fst r, Ok (snd r))) storedRows)
+    (map (r => (fst r, storedOf (fst r))) storedRows)
+
+test "the stored text holds for names, quotes, comments, line ends and options sqlite3 reads" =
+  expectEqual
+    (map (r => (fst r, Ok (snd r))) storedClassRows)
+    (map (r => (fst r, storedOf (fst r))) storedClassRows)
+
+test "the stored text of a statement reads back to the same table" =
+  expectEqual
+    (map (r => map (shapeOf None) (wholeStatement (fst r))) storedRows)
+    (map (r => map (shapeOf None) (readCreateTable (snd r))) storedRows)
 
 -- ── Rendering ───────────────────────────────────────────────────────────────
 

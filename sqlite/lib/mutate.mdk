@@ -8,18 +8,23 @@
 --   1. Take the `Db`'s `lib.catalog.Catalog`.
 --   2. Refusal guard (below): a database the whole-file rewrite would damage
 --      is refused with a clean `Err`; the input `Db` is a value and is never
---      changed.
---   3. Read ALL tables' rows with their original rowids via `scanTableRowsIpk`.
---   4. Hand the TARGET `Table` and its `(rowid, cells)` rows to a
+--      changed.  The header the rewrite commits comes from
+--      `lib.dbwriter.writeHeader`, which refuses what it cannot carry.
+--   3. Describe the database as a `lib.dbwriter.DbImage`: its `sqlite_master`
+--      entries in order, each table with all its rows and their original
+--      rowids (`scanTableRowsIpk`), each view as stored.
+--   4. Hand the target `Table` and its `(rowid, cells)` rows to a
 --      caller-supplied pure transform, which returns the new row list and a
 --      changed-row count.  DELETE filters, UPDATE maps, INSERT appends.
---   5. Rebuild the WHOLE database via the EXPLICIT-ROWID writer
---      (`buildDatabaseMultiExplicit`) — preserving every surviving row's original
---      rowid (gaps included) and every non-target table byte-for-byte-equivalently.
+--   5. When the target's rows are what they were (same rowids, same encoded
+--      records), return the input `Db`: nothing is written.  Otherwise rebuild
+--      the whole database from the description with the new rows
+--      (`lib.dbwriter.build`) — preserving every surviving row's original rowid
+--      (gaps included) and every other entry.
 --   6. Return the new `Db` and the changed count.
 --
--- `createTable` is the odd one out: it ADDS a table rather than transforming an
--- existing table's rows, so it drives the same writer directly.
+-- `createTable` is the odd one out: it adds a table rather than transforming an
+-- existing table's rows, so it appends an entry to the same description.
 --
 -- ## Where the schema comes from
 --
@@ -49,10 +54,16 @@
 --     rename it; the CLI exits 1).
 --   * Any schema entry with `type='index'` (it would be silently dropped;
 --     `integrity_check` cannot detect the loss).
---   * Any other entry that is not a table — a view or a trigger — for the same
---     reason.
+--   * Any other entry that is neither a table nor a view — a trigger — for the
+--     same reason.
 --   * A table whose `CREATE` text the catalog cannot read (`WITHOUT ROWID`, a
 --     virtual generated column), named with the catalog's reason.
+--   * A header the rewrite cannot carry: auto_vacuum or incremental vacuum, or
+--     a schema format that is neither 4 nor 0 (`lib.dbwriter.writeHeader`);
+--     format 0, a file `sqlite3` only set a pragma on, is written as format 4.
+--   * A target that is a view (`cannot modify <view> because it is a view`), and a
+--     `CREATE TABLE` over a view's name (`view <view> already exists`), as
+--     `sqlite3` says both.
 --   * An INSERT, UPDATE or DELETE target with a `writeBlocker`; a `CREATE TABLE` whose
 --     table has one.
 --   * Unknown target table name; unknown column in a WHERE, a SET, or an INSERT
@@ -70,12 +81,14 @@ import lib.sqlite.{
   Db,
   fromBytes,
   dbCatalog,
+  dbHeader,
   schemaNotUtf8,
   scanTableRowsIpk,
   tableRowsCells,
   withRowid,
 }
 import lib.catalog.{
+  Affinity(..),
   Catalog,
   Column,
   SchemaEntry,
@@ -85,21 +98,31 @@ import lib.catalog.{
   columnName,
   entries,
   hasIndexes,
+  intIfExact,
   isRowidName,
-  renderCreate,
+  isViewNamed,
   tableAlias,
   tableName,
   tableNamed,
   tableOrViewNamed,
-  tables,
   unreadableTables,
 }
 import lib.btree.{rowRowid}
 import lib.dberror.{DbError(..), prefixed}
-import lib.dbwriter.{buildDatabaseMultiExplicit}
+import lib.dbwriter.{
+  build,
+  DbImage(..),
+  Entry(..),
+  nextRowid,
+  Row(..),
+  TableImage(..),
+  writeHeader,
+}
+import lib.header.{DbHeader}
+import lib.recordenc.{encodeRecord}
 import lib.recordfmt.{Cell(..)}
 import lib.wideint as W
-import lib.sqlast.{Expr, SqlExpr, unExpr}
+import lib.sqlast.{Expr, Literal(..), SqlExpr(..), unExpr}
 import lib.eval.{
   Resolver,
   tableResolver,
@@ -108,26 +131,25 @@ import lib.eval.{
   containsInSubquery,
   declineUnmaterialized,
 }
-import list.{reverse, get, head, sortBy, zip}
+import list.{findMap, get, head, reverse, sortBy, zip, zipWith}
 import set as S
-import bytes.{Bytes, fromArrayAssumeByteDomain}
+import bytes.{Bytes, fromArray, fromArrayAssumeByteDomain}
 import hex.{encodeUpper}
 
 -- ---------------------------------------------------------------------------
 -- Refusal guard
 -- ---------------------------------------------------------------------------
 
--- The tables a whole-file rewrite writes back, or the reason it cannot.  A
--- schema entry whose name or CREATE text is not UTF-8 is refused before
--- anything else: the rewrite writes entries back from `SchemaEntry` strings,
--- which would rename it.
-schemaForRewrite : Db -> Result DbError (List Table)
-schemaForRewrite db = do
+-- The header a whole-file rewrite of `db` commits, or the reason it cannot
+-- rewrite `db`.  A schema entry whose name or CREATE text is not UTF-8 is
+-- refused before anything else: the rewrite writes entries back from
+-- `SchemaEntry` strings, which would rename it.
+rewriteHeader : Db -> Result DbError DbHeader
+rewriteHeader db = do
   notUtf8 <- schemaNotUtf8 db
   _ <- refuseNotUtf8Schema notUtf8
-  let cat = dbCatalog db
-  _ <- refuseIfUnsupported cat
-  Ok (tables cat)
+  _ <- refuseIfUnsupported (dbCatalog db)
+  writeHeader (dbHeader db)
 
 refuseNotUtf8Schema : List (Array Int) -> Result DbError Unit
 refuseNotUtf8Schema [] = Ok ()
@@ -137,8 +159,8 @@ refuseNotUtf8Schema (name :: _) =
       "cannot mutate: the schema is not UTF-8: the entry named x'\{encodeUpper (fromArrayAssumeByteDomain name)}' has a name or CREATE text that is not UTF-8, and rewriting the file would change it")
 
 -- Refuse a database the rewrite would damage: an index or any other entry that
--- is not a table is not carried through it, and a table the catalog could not
--- read cannot be written back.
+-- is neither a table nor a view is not carried through it, and a table the
+-- catalog could not read cannot be written back.
 refuseIfUnsupported : Catalog -> Result DbError Unit
 refuseIfUnsupported cat =
   if hasIndexes cat then
@@ -146,16 +168,20 @@ refuseIfUnsupported cat =
       (Unsupported
         "cannot mutate: database has indexes (would be silently dropped)")
   else do
-    _ <- refuseNonTables (entries cat)
+    _ <- refuseUncarried (entries cat)
     refuseUnreadable (unreadableTables cat)
 
-refuseNonTables : List SchemaEntry -> Result DbError Unit
-refuseNonTables es = match find (e => e.etype /= "table") es
+refuseUncarried : List SchemaEntry -> Result DbError Unit
+refuseUncarried es = match find (e => not (isCarried e)) es
   None => Ok ()
   Some e =>
     Err
       (Unsupported
         "cannot mutate: database has a \{e.etype} named \{e.ename} (would be silently dropped)")
+
+-- The entries a rewrite writes back: tables, and views as stored.
+isCarried : SchemaEntry -> Bool
+isCarried e = e.etype == "table" || e.etype == "view"
 
 refuseUnreadable : List String -> Result DbError Unit
 refuseUnreadable whys = match head whys
@@ -163,40 +189,84 @@ refuseUnreadable whys = match head whys
   Some why => Err (Unsupported "cannot mutate: \{why}")
 
 -- ---------------------------------------------------------------------------
--- Spec helpers
+-- The description of the database
 -- ---------------------------------------------------------------------------
 
--- Collect an explicit-rowid spec for every table of the catalog.
-collectTableSpecs : Db ->
-  List Table ->
-  List (String, String, Option Int, List (Int, List Cell)) ->
-  Result DbError (List (String, String, Option Int, List (Int, List Cell)))
-collectTableSpecs _ [] acc = Ok (reverse acc)
-collectTableSpecs db (t :: rest) acc = do
-  (_, rows) <- scanTableRowsIpk db (tableName t)
-  cells <- tableRowsCells t rows
-  let explicitRows = zip (map rowRowid rows) cells
-  collectTableSpecs
-    db
-    rest
-    ((tableName t, t.createSql, tableAlias t, explicitRows) :: acc)
+-- `db` as a `DbImage` with the header `h`: its `sqlite_master` entries in
+-- order, every table with all its rows and their rowids, every view as stored.
+-- The guard (`rewriteHeader`) has already refused every other kind of entry.
+imageOf : Db -> DbHeader -> Result DbError DbImage
+imageOf db h = do
+  es <- traverse (entryOf db) (entries (dbCatalog db))
+  Ok DbImage { header = h, entries = es }
 
-findSpecByName : List (String, String, Option Int, List (Int, List Cell)) ->
-  String ->
-  Option (String, String, Option Int, List (Int, List Cell))
-findSpecByName [] _ = None
-findSpecByName ((n, s, p, rs) :: rest) tbl =
-  if n == tbl then Some (n, s, p, rs) else findSpecByName rest tbl
+entryOf : Db -> SchemaEntry -> Result DbError Entry
+entryOf db e =
+  if e.etype == "view" then
+    Ok (ViewEntry e)
+  else do
+    (t, rows) <- scanTableRowsIpk db e.ename
+    cells <- tableRowsCells t rows
+    let given = zipWith imageRowOf (map rowRowid rows) cells
+    Ok (TableEntry TableImage { table = t, rows = given })
 
-replaceSpec : List (String, String, Option Int, List (Int, List Cell)) ->
-  String ->
-  (String, String, Option Int, List (Int, List Cell)) ->
-  List (String, String, Option Int, List (Int, List Cell))
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-replaceSpec [] _ _ = []
-replaceSpec ((n, s, p, rs) :: rest) tbl new =
-  if n == tbl then new :: rest else (n, s, p, rs) :: replaceSpec rest tbl new
+-- A row as the builder takes it: it keeps its rowid.
+imageRowOf : Int -> List Cell -> Row
+imageRowOf rid cs = Row { rowid = Some rid, cells = cs }
+
+-- The `(rowid, cells)` rows of the image's table stored as `name`.
+rowsOfTable : DbImage -> String -> Option (List (Int, List Cell))
+rowsOfTable img name = findMap (rowsIfNamed name) img.entries
+
+rowsIfNamed : String -> Entry -> Option (List (Int, List Cell))
+rowsIfNamed name (TableEntry ti) =
+  if isImageOf name ti then traverse rowPair ti.rows else None
+rowsIfNamed _ _ = None
+
+isImageOf : String -> TableImage -> Bool
+isImageOf name ti = tableName ti.table == name
+
+rowPair : Row -> Option (Int, List Cell)
+rowPair r = map (rid => (rid, r.cells)) r.rowid
+
+-- The image with the rows of its table stored as `name` replaced.
+withTableRows : String -> List (Int, List Cell) -> DbImage -> DbImage
+withTableRows name rows img =
+  let given = map (r => imageRowOf (fst r) (snd r)) rows
+  { img | entries = map (replaceRowsOf name given) img.entries }
+
+replaceRowsOf : String -> List Row -> Entry -> Entry
+replaceRowsOf name given (TableEntry ti) =
+  if isImageOf name ti then TableEntry (withRows given ti) else TableEntry ti
+replaceRowsOf _ _ other = other
+
+withRows : List Row -> TableImage -> TableImage
+withRows given ti = { ti | rows = given }
+
+-- Whether two row lists of `t` store the same: the same rowids, in order, with
+-- the same encoded records.  A statement whose target's rows store the same
+-- changes nothing, and `sqlite3` leaves such a file byte-identical.
+sameStoredRows : Table -> List (Int, List Cell) -> List (Int, List Cell) -> Bool
+sameStoredRows t before after =
+  let affs = map (c => c.affinity) t.columns
+  map (storedForm affs) before == map (storedForm affs) after
+
+storedForm : List Affinity ->
+  (Int, List Cell) ->
+  (Int, Result String (Option Bytes))
+storedForm affs (rid, cells) =
+  (rid, map fromArray (encodeRecord (storedCells affs cells)))
+
+-- `sqlite3` stores a whole-number REAL in a REAL column as the integer, so a
+-- REAL that differs from another only in its sign of zero is the same stored
+-- value there; a column of any other affinity keeps the REAL as it is.  This
+-- library's own encoder writes every REAL as eight bytes, so the rewrite is
+-- only a comparison key: both sides of a no-op test pass through it.
+storedCells : List Affinity -> List Cell -> List Cell
+storedCells (AffReal :: affs) ((CFloat f) :: cells) =
+  intIfExact f :: storedCells affs cells
+storedCells (_ :: affs) (c :: cells) = c :: storedCells affs cells
+storedCells _ cells = cells
 
 -- ---------------------------------------------------------------------------
 -- The shared read-transform-rewrite engine
@@ -217,36 +287,58 @@ rewriteTable : String ->
   String ->
   (Table -> List (Int, List Cell) -> Result DbError (List (Int, List Cell), Int)) ->
   Result DbError (Db, Int)
-rewriteTable verb db table f = do
-  (img, cnt) <- rewriteImage verb db table f
-  next <- fromBytes img
-  Ok (next, cnt)
+rewriteTable verb db table f = rewriteTableAs ByRows verb db table f
 
--- Build the new database image.  Pure-ish: only `buildDatabaseMultiExplicit`
--- carries internal mutation.
-rewriteImage : String ->
+-- How a statement meets the table's rows: `Truncate` is a `DELETE` with no
+-- `WHERE`, which `sqlite3` runs as a truncate that dirties the table's root
+-- page even when it removes nothing, so the file is rewritten whatever the
+-- rows; `ByRows` is any other statement.
+data RewriteKind = ByRows | Truncate
+
+-- `rewriteTable` for a statement of the given kind.
+rewriteTableAs : RewriteKind ->
+  String ->
   Db ->
   String ->
   (Table -> List (Int, List Cell) -> Result DbError (List (Int, List Cell), Int)) ->
-  Result DbError (Bytes, Int)
-rewriteImage verb db table f = do
-  tbls <- schemaForRewrite db
-  specs <- collectTableSpecs db tbls []
+  Result DbError (Db, Int)
+rewriteTableAs kind verb db table f = do
+  h <- rewriteHeader db
+  img <- imageOf db h
   target <- targetOf verb db table
   let stored = tableName target
-  (_, sql, pkIdx, rows) <- toResult
+  rows <- toResult
     (Internal "\{verb}: table not found: \{table}")
-    (findSpecByName specs stored)
+    (rowsOfTable img stored)
   (newRows, cnt) <- f target rows
-  let newSpecs = replaceSpec specs stored (stored, sql, pkIdx, newRows)
-  img <- buildDatabaseMultiExplicit newSpecs
-  Ok (img, cnt)
+  if changesNothing kind target rows newRows then
+    Ok (db, cnt)
+  else do
+    bytes <- build (withTableRows stored newRows img)
+    next <- fromBytes bytes
+    Ok (next, cnt)
+
+-- Whether a statement of `kind` leaves the file as it was: a truncate never
+-- does, any other statement does when its target's rows store the same.
+changesNothing : RewriteKind ->
+  Table ->
+  List (Int, List Cell) ->
+  List (Int, List Cell) ->
+  Bool
+changesNothing Truncate _ _ _ = False
+changesNothing ByRows t before after = sameStoredRows t before after
 
 -- The catalog's table of that name (ASCII case folded), its error prefixed
--- with the statement's verb.
+-- with the statement's verb.  A view of that name is `sqlite3`'s refusal,
+-- naming the view as stored.
 targetOf : String -> Db -> String -> Result DbError Table
-targetOf verb db table =
-  mapErr (prefixed verb) (tableNamed (dbCatalog db) table)
+targetOf verb db table = match viewNamed (dbCatalog db) table
+  Some v => Err (SqlError "cannot modify \{v.ename} because it is a view")
+  None => mapErr (prefixed verb) (tableNamed (dbCatalog db) table)
+
+-- The view named `n`, folding ASCII case as the catalog folds names.
+viewNamed : Catalog -> String -> Option SchemaEntry
+viewNamed cat n = find (isViewNamed n) (entries cat)
 
 -- ---------------------------------------------------------------------------
 -- The target table (the constraint oracle)
@@ -310,6 +402,14 @@ export
 delete : Db -> String -> Expr Bool -> Result DbError (Db, Int)
 delete db table where_ =
   rewriteTable "delete" db table (t rows => deleteRows t rows (unExpr where_))
+
+-- | Delete every row of `table`: `DELETE FROM table` with no `WHERE`.  Unlike
+--   a `DELETE` whose `WHERE` matches nothing, it rewrites the file even when
+--   `table` is empty, as `sqlite3` does.
+export
+deleteAll : Db -> String -> Result DbError (Db, Int)
+deleteAll db table = rewriteTableAs Truncate "delete" db table (t rows =>
+  deleteRows t rows (ELit (LInt 1)))
 
 deleteRows : Table ->
   List (Int, List Cell) ->
@@ -575,7 +675,7 @@ insertRows t existing cols rows = do
   built <- assignRowids
     t
     alias
-    (nextRowid existing)
+    (maxRowid existing)
     (S.fromList (rowidsOf existing))
     positional
     []
@@ -590,9 +690,11 @@ rowidsOf rows = map (r => rowidOf r) rows
 rowidOf : (Int, List Cell) -> Int
 rowidOf (rid, _) = rid
 
--- `max(rowid) + 1`, or 1 for an empty table — sqlite3's auto-rowid rule.
-nextRowid : List (Int, List Cell) -> Int
-nextRowid rows = fold (best r => max best (rowidOf r)) 0 rows + 1
+-- The largest rowid of a table, negative ones included; `None` for no rows.
+maxRowid : List (Int, List Cell) -> Option Int
+maxRowid rows = match map rowidOf rows
+  [] => None
+  r :: rest => Some (fold max r rest)
 
 -- ---- values → full positional row -----------------------------------------
 
@@ -670,33 +772,42 @@ scatterGo width pairs i0 acc0 = go i0 acc0
 -- the running auto-increment), coercing every cell, and rejecting a duplicate.
 assignRowids : Table ->
   Option (Int, String) ->
-  Int ->
+  Option Int ->
   S.Set Int ->
   List (List Cell) ->
   List (Int, List Cell) ->
   Result DbError (List (Int, List Cell))
-assignRowids t alias next0 taken0 xs0 acc0 = go next0 taken0 xs0 acc0
+assignRowids t alias top0 taken0 xs0 acc0 = go top0 taken0 xs0 acc0
   where
     go _ _ [] acc = Ok (reverse acc)
-    go next taken (row :: rest) acc = do
+    go top taken (row :: rest) acc = do
       coerced <- coerceRow t row
-      (rid, cells) <- rowWithRowid t alias next coerced
+      (rid, cells) <- rowWithRowid t alias (nextRowid t top) coerced
       _ <- refuseDuplicate t alias rid taken
-      go (max next rid + 1) (S.insert rid taken) rest ((rid, cells) :: acc)
+      go
+        (Some (optionOr rid (map (max rid) top)))
+        (S.insert rid taken)
+        rest
+        ((rid, cells) :: acc)
 
 -- For a table with a rowid alias the rowid IS the alias cell (auto-assigned
 -- when NULL, and written back into the cell so the reader's `tableRowCells`
 -- sees it).  For a table without one the rowid is the running auto-increment.
+-- `next` is an `Err` when there is none, and only a row that needs it reads it.
 rowWithRowid : Table ->
   Option (Int, String) ->
-  Int ->
+  Result DbError Int ->
   List Cell ->
   Result DbError (Int, List Cell)
-rowWithRowid _ None next cells = Ok (next, cells)
+rowWithRowid _ None next cells = do
+  rid <- next
+  Ok (rid, cells)
 rowWithRowid t (Some (i, name)) next cells = match get i cells
   None =>
     Err (Internal "internal: IPK column \{intToString i} missing from row")
-  Some CNull => Ok (next, applyCellAssigns [(i, CInt next)] cells)
+  Some CNull => do
+    rid <- next
+    Ok (rid, applyCellAssigns [(i, CInt rid)] cells)
   Some (CInt v) => Ok (v, cells)
   Some (CInt64 x) => Err (W.rowidRangeError x)
   Some _ =>
@@ -743,34 +854,35 @@ dupKeyName (Some (_, name)) = name
 --   (sqlite3 says `table t already exists`), never a silent replacement.  On
 --   `emptyDb` the result is a fresh single-table database.
 --
---   The stored `CREATE` text is `renderCreate t`, NOT the user's verbatim SQL.
---   `sqlite3` reads it back to the same column names and order, the same NOT
---   NULL flags and rowid alias, and declared types of the same affinity.  The
---   type text is rewritten: bare type words are upper-cased, a size is re-spaced
---   (`VARCHAR ( 10 )` becomes `VARCHAR(10)`), and a bracket or backtick quote
---   becomes double quotes.  What the statement said
---   beyond that is not kept: a `CONSTRAINT` name, a table-level primary key
---   (rendered as a column key on the alias), comments and white space.  A table
---   with any other constraint has a write blocker and is refused.
+--   The stored `CREATE` text is `t.createSql`: for a table read from a
+--   statement, the text `sqlite3` stores (`createTableP`).  A table with a
+--   constraint this library does not enforce has a write blocker and is refused.
 export
 createTable : Db -> Table -> Result DbError Db
 createTable db t = match writableTable t
   Err why => Err (prefixed "cannot create table \{tableName t}" why)
   Ok _ => do
-    tbls <- schemaForRewrite db
+    h <- rewriteHeader db
     _ <- refuseExisting t (dbCatalog db)
-    specs <- collectTableSpecs db tbls []
-    img <- buildDatabaseMultiExplicit (specs ++ [newSpec t])
-    fromBytes img
+    img <- imageOf db h
+    bytes <- build (withEntry (freshEntry t) img)
+    fromBytes bytes
 
-newSpec : Table -> (String, String, Option Int, List (Int, List Cell))
-newSpec t = (tableName t, renderCreate t, tableAlias t, [])
+-- The new table as an entry: no rows, its stored text `t.createSql`.
+freshEntry : Table -> Entry
+freshEntry t = TableEntry TableImage { table = t, rows = [] }
+
+-- The image with `e` after its last entry, where `sqlite3` adds a new table.
+withEntry : Entry -> DbImage -> DbImage
+withEntry e img = { img | entries = img.entries ++ [e] }
 
 -- The catalog folds names as SQLite does; a table it cannot read has already
--- been refused by `schemaForRewrite`.
+-- been refused by `rewriteHeader`.
 refuseExisting : Table -> Catalog -> Result DbError Unit
-refuseExisting t cat =
-  if tableOrViewNamed cat (tableName t) then
-    Err (SqlError "table \{tableName t} already exists")
-  else
-    Ok ()
+refuseExisting t cat = match viewNamed cat (tableName t)
+  Some v => Err (SqlError "view \{v.ename} already exists")
+  None =>
+    if tableOrViewNamed cat (tableName t) then
+      Err (SqlError "table \{tableName t} already exists")
+    else
+      Ok ()

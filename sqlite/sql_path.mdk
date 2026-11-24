@@ -5,7 +5,7 @@
 
 import lib.sqlast.{Stmt(..)}
 import lib.sqlexec.{ExecOut, run}
-import lib.dbfile.{load, transact}
+import lib.dbfile.{load, refuseSiblingsResolved, transact}
 import lib.dberror.{DbError}
 
 -- | A SELECT only reads the file; every other statement is one `transact`, so a
@@ -13,7 +13,10 @@ import lib.dberror.{DbError}
 export
 runStmt : String -> Stmt -> <FileRead, FileWrite> Result DbError ExecOut
 runStmt path (SSelect sel) = do
+  _ <- refuseSiblingsResolved "open" path
   db <- load path
   (_, out) <- run db (SSelect sel)
   Ok out
-runStmt path st = transact path (db => run db st)
+runStmt path st = do
+  _ <- refuseSiblingsResolved "open" path
+  transact path (db => run db st)

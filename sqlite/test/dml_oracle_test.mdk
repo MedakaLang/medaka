@@ -45,10 +45,12 @@
 import bytes.{toArray}
 import io.{runVerb}
 import lib.sqlite.{dbBytes, emptyDb}
-import list.{replicate, indexed, lookup, last, sort, nub, zip, drop, take, get}
+import list.{
+  replicate, indexed, lookup, last, sort, nub, zip, drop, take, get, range
+}
 import string.{
-  contains, join, replaceAll, split, splitAt, startsWith, stripPrefix, toLower,
-  toUpper, trim, words
+  contains, join, repeat, replaceAll, split, splitAt, startsWith, stripPrefix,
+  toInt, toLower, toUpper, trim, words
 }
 import test.{
   Expectation(..),
@@ -128,6 +130,9 @@ import test.sql_gen.{
   fixedSeed,
   genSeeds,
   generate,
+  imageCases,
+  imageFixedCount,
+  imageFixedSeed,
   inOrder,
   pinnedCases,
   pinnedRepros,
@@ -186,10 +191,13 @@ expectRefusal want needles (code, out, err) = expectAll [
 -- Every demo this file runs, built together in ONE batch by
 -- `test.oracle_support.buildBatch`. `sharedBuilds` memoizes it in a
 -- once-cell, so the batch runs once per process. No row writes to a binary
--- after its build, and no row's cleanup list names one.
+-- after its build, and no row's cleanup list names one.  Each gate file keeps
+-- its own list and cell (one process per file, one batch of the demos its rows
+-- run), so the accessors below are not shared with its siblings'.
 sharedDemos : List (String, List String)
 sharedDemos = [
   ("sqlite/main.mdk", []),
+  ("sqlite/writer_demo.mdk", []),
   ("sqlite/delete_demo.mdk", []),
   ("sqlite/update_demo.mdk", []),
   ("sqlite/update_expr_demo.mdk", ["--allow-internal"]),
@@ -215,6 +223,9 @@ sharedBin () = buildFor (sharedBuilds ())
 
 mainBin : Unit -> <Exec, IO> Result String String
 mainBin () = sharedBin () "sqlite/main.mdk"
+
+writerDemoBin : Unit -> <Exec, IO> Result String String
+writerDemoBin () = sharedBin () "sqlite/writer_demo.mdk"
 
 deleteDemoBin : Unit -> <Exec, IO> Result String String
 deleteDemoBin () = sharedBin () "sqlite/delete_demo.mdk"
@@ -1321,11 +1332,13 @@ test "write: INSERT writes exactly the census tables the catalog may write, and 
 test "write: every census shape is graded as written or refused, once" =
   expectEqual censusNumbers (sort (writtenShapes ++ map fst refusedShapes))
 
--- # A view or a trigger refuses a write
+-- # A trigger refuses a write; a view is carried
 --
--- The rewrite does not carry a view or a trigger (`integrity_check` still says
--- ok afterwards), so a database holding one is refused for every statement that
--- writes, with a message naming the entry, and the file is byte-identical.
+-- The rewrite does not carry a trigger (`integrity_check` still says ok
+-- afterwards), so a database holding one is refused for every statement that
+-- writes, with a message naming the entry, and the file is byte-identical.  A
+-- view is written back as stored, so every statement writes beside it as
+-- `sqlite3` does, and the view reads the rows written.
 
 viewSeedSql : String
 viewSeedSql =
@@ -1379,21 +1392,437 @@ nonTableResult : Unit -> <Exec, FileRead, IO> Result String Expectation
 nonTableResult () = do
   cli <- mainBin ()
   prefix <- rowScratch "dml-non-table"
-  let vdb = "\{prefix}-view.db"
   let tdb = "\{prefix}-trigger.db"
-  finishScratch [vdb, tdb] (nonTableBoth cli vdb tdb)
+  finishScratch [tdb] (refuseNonTable cli tdb triggerSeedSql "trigger" "tr")
 
-nonTableBoth : String ->
+test "write: a trigger refuses INSERT, UPDATE, DELETE and CREATE TABLE and leaves the file byte-identical" =
+  match nonTableResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+-- The CLI runs each write on the view's database in turn, and `sqlite3` runs
+-- the same writes on a copy of the seed; the rows of `t`, the view's rows and
+-- the view's stored entry are compared.
+carryView : String ->
   String ->
   String ->
   <Exec, FileRead, IO> Result String Expectation
-nonTableBoth cli vdb tdb = do
-  ev <- refuseNonTable cli vdb viewSeedSql "view" "v"
-  et <- refuseNonTable cli tdb triggerSeedSql "trigger" "tr"
-  Ok (expectAll [labelFail "view" ev, labelFail "trigger" et])
+carryView cli db ref = do
+  _ <- seedDb db [SeedSql viewSeedSql]
+  _ <- seedDb ref [SeedSql viewSeedSql]
+  said <- traverse
+    (sql => spawnRaw queryTimeoutSeconds cli [db, sql])
+    nonTableWrites
+  _ <- traverse (sql => sqlite3Query ref sql) nonTableWrites
+  got <- sqlite3Query db viewReadBack
+  want <- sqlite3Query ref viewReadBack
+  ic <- sqlite3Query db "PRAGMA integrity_check;"
+  Ok
+    (expectAll [
+      expectEqual (map (_ => 0) nonTableWrites) (map saidCode said),
+      expectEqual (map (_ => "") nonTableWrites) (map saidErr said),
+      expectEqualLines want got,
+      expectEqual "ok" (trim ic),
+    ])
 
-test "write: a view or a trigger refuses INSERT, UPDATE, DELETE and CREATE TABLE and leaves the file byte-identical" =
-  match nonTableResult ()
+viewReadBack : String
+viewReadBack =
+  "SELECT * FROM t ORDER BY id; SELECT * FROM v ORDER BY name; SELECT type, name, tbl_name, rootpage, sql FROM sqlite_master WHERE type = 'view';"
+
+carryViewResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+carryViewResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-view-carried"
+  let db = "\{prefix}-cli.db"
+  let ref = "\{prefix}-sqlite3.db"
+  finishScratch [db, ref] (carryView cli db ref)
+
+test "write: a view is carried through INSERT, UPDATE, DELETE and CREATE TABLE, as sqlite3 keeps it" =
+  match carryViewResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+-- A write naming the view and a table over its name are `sqlite3`'s status-1
+-- refusals; the file is byte-identical.
+viewRefusals : List (String, String)
+viewRefusals = [
+  ("UPDATE V SET name = 'x'", cannotModifyView),
+  ("DELETE FROM v", cannotModifyView),
+  ("INSERT INTO v VALUES ('x')", cannotModifyView),
+  ("CREATE TABLE v (a)", "error: view v already exists"),
+]
+
+cannotModifyView : String
+cannotModifyView = "error: cannot modify v because it is a view"
+
+refuseOntoView : String ->
+  String ->
+  <Exec, FileRead, IO> Result String Expectation
+refuseOntoView cli db = do
+  _ <- seedDb db [SeedSql viewSeedSql]
+  before <- readFileBytes db
+  said <- traverse
+    (r => spawnRaw queryTimeoutSeconds cli [db, fst r])
+    viewRefusals
+  sq <- traverse
+    (r => spawnRaw queryTimeoutSeconds "sqlite3" [db, fst r])
+    viewRefusals
+  after <- readFileBytes db
+  Ok
+    (expectAll [
+      expectEqualLines
+        (join "\n" (map snd viewRefusals))
+        (join "\n" (flatMap (r => outLines (saidErr r)) said)),
+      expectEqual (map saidCode sq) (map saidCode said),
+      expectEqual (map (_ => sqlErrorCode) viewRefusals) (map saidCode said),
+      expectSatisfies unchangedProperty (u => u) (before == after),
+    ])
+
+refuseOntoViewResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+refuseOntoViewResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-onto-view"
+  let db = "\{prefix}.db"
+  finishScratch [db] (refuseOntoView cli db)
+
+test "write: a write naming a view and a table over its name exit 1 as sqlite3 does, file byte-identical" =
+  match refuseOntoViewResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+-- # A truncate, the next rowid, and a file with no schema yet
+--
+-- Each statement runs on a copy of one `sqlite3`-made seed in the CLI and in
+-- `sqlite3` itself, and what they leave is compared with `sqlite3`'s, not with
+-- a table of answers.
+
+-- The bytes `[lo, hi)` of a file as a list of numbers.
+fileSlice : Int -> Int -> Array Int -> List Int
+fileSlice lo hi a = map (i => a[i]) (range lo hi)
+
+-- Whether each statement changed the file: `sqlite3` runs a bare `DELETE` as a
+-- truncate, which rewrites an empty table's root page; a `DELETE` with a
+-- `WHERE` and an `UPDATE` that matches nothing change nothing.
+truncateStatements : List String
+truncateStatements = [
+  "DELETE FROM e",
+  "DELETE FROM e WHERE 1",
+  "DELETE FROM e WHERE 0",
+  "UPDATE e SET z = 1",
+]
+
+-- A file after the statement, and whether the statement changed it.
+afterStatement : String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Result String (Bool, Array Int)
+afterStatement prog db sql = do
+  _ <- spawnOut queryTimeoutSeconds "rm" ["-f", db]
+  _ <- seedDb db [SeedSql "CREATE TABLE e(z);"]
+  before <- readFileBytes db
+  _ <- spawnRaw queryTimeoutSeconds prog [db, sql]
+  after <- readFileBytes db
+  Ok (before /= after, after)
+
+truncateRow : String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Result String Expectation
+truncateRow cli mdb sdb = do
+  got <- traverse (afterStatement cli mdb) truncateStatements
+  want <- traverse (afterStatement "sqlite3" sdb) truncateStatements
+  Ok
+    (expectAll [
+      expectEqual [True, False, False, False] (map fst want),
+      expectEqual (map fst want) (map fst got),
+      expectEqual
+        (map (r => fileSlice 24 28 (snd r)) want)
+        (map (r => fileSlice 24 28 (snd r)) got),
+    ])
+
+truncateResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+truncateResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-truncate"
+  let mdb = "\{prefix}-m.db"
+  let sdb = "\{prefix}-s.db"
+  finishScratch [mdb, sdb] (truncateRow cli mdb sdb)
+
+test "write: a DELETE with no WHERE rewrites an empty table's file as sqlite3 does; a WHERE and an UPDATE of no row do not" =
+  match truncateResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+-- Tables whose rowids the statements below move: one with a rowid alias and no
+-- rows, one with a row at 5, and one with no alias whose rowid -5 `sqlite3`
+-- wrote.
+rowidSeedSql : String
+rowidSeedSql =
+  "CREATE TABLE u(a INTEGER PRIMARY KEY, v); CREATE TABLE b(a INTEGER PRIMARY KEY, v); INSERT INTO b VALUES (5, 'x'); CREATE TABLE r(v); INSERT INTO r(rowid, v) VALUES (-5, 'q');"
+
+rowidStatements : List String
+rowidStatements = [
+  "INSERT INTO u VALUES (-5, 'a')",
+  "INSERT INTO u(v) VALUES ('b')",
+  "INSERT INTO u VALUES (-9, 'c'), (NULL, 'd')",
+  "INSERT INTO b VALUES (3, 'a'), (NULL, 'c'), (NULL, 'd')",
+  "INSERT INTO b VALUES (0, 'e'), (NULL, 'f')",
+  "INSERT INTO r(v) VALUES ('b')",
+  "INSERT INTO r(v) VALUES ('c'), ('d')",
+]
+
+rowidReadBack : String
+rowidReadBack =
+  "SELECT rowid, a, v FROM u ORDER BY rowid; SELECT rowid, a, v FROM b ORDER BY rowid; SELECT rowid, v FROM r ORDER BY rowid; PRAGMA integrity_check;"
+
+rowidRow : String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Result String Expectation
+rowidRow cli mdb sdb = do
+  _ <- seedDb mdb [SeedSql rowidSeedSql]
+  _ <- seedDb sdb [SeedSql rowidSeedSql]
+  said <- traverse
+    (sql => spawnRaw queryTimeoutSeconds cli [mdb, sql])
+    rowidStatements
+  _ <- traverse (sql => sqlite3Query sdb sql) rowidStatements
+  got <- sqlite3Query mdb rowidReadBack
+  want <- sqlite3Query sdb rowidReadBack
+  Ok
+    (expectAll [
+      expectEqual (map (_ => 0) rowidStatements) (map saidCode said),
+      expectEqualLines want got,
+      expectTextContainsAll ["-4|-4|b", "-3|-3|d", "6|6|c", "7|7|d"] got,
+    ])
+
+rowidResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+rowidResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-rowid"
+  let mdb = "\{prefix}-m.db"
+  let sdb = "\{prefix}-s.db"
+  finishScratch [mdb, sdb] (rowidRow cli mdb sdb)
+
+test "write: a row without a rowid takes one more than the largest rowid, negative ones included, as sqlite3 does" =
+  match rowidResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+-- # Page size and reserved bytes
+--
+-- A write keeps both.  `sqlite3` makes a seed of each geometry; the CLI and
+-- `sqlite3` then run the same five writes on copies of it (fourteen rows that
+-- cross from one leaf to an interior page, a value that spills into overflow
+-- pages, a CREATE TABLE, a DELETE and an UPDATE), and the header bytes, the
+-- rows and the page of the empty table are compared with `sqlite3`'s own file.
+
+-- The page size and the reserved bytes of each seed.
+geometrySeeds : List (Int, Int)
+geometrySeeds = [
+  (512, 0),
+  (1024, 0),
+  (2048, 0),
+  (4096, 0),
+  (8192, 0),
+  (16384, 0),
+  (32768, 0),
+  (65536, 0),
+  (512, 8),
+  (1024, 32),
+  (4096, 8),
+  (32768, 8),
+  (65536, 32),
+]
+
+geometrySeedSql : (Int, Int) -> String
+geometrySeedSql (ps, _) =
+  "PRAGMA page_size = \{intToString ps}; CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t VALUES (1, 'a'), (2, 'b');"
+
+-- `sqlite3` reserves bytes only through a file control and a rewrite.
+makeGeometrySeed : String ->
+  (Int, Int) ->
+  <Exec, FileRead, IO> Result String Unit
+makeGeometrySeed db (ps, res) = do
+  _ <- seedDb db [SeedSql (geometrySeedSql (ps, res))]
+  if res == 0 then
+    Ok ()
+  else
+    map
+      (_ => ())
+      (spawnOut queryTimeoutSeconds "sqlite3" [
+        "-cmd",
+        ".filectrl reserve_bytes \{intToString res}",
+        db,
+        "VACUUM;",
+      ])
+
+-- The VALUES term of row `rid` of `t`, its text `len` bytes long.
+valuesRow : Int -> Int -> String
+valuesRow rid len =
+  let text = repeat len "x"
+  "(\{intToString rid}, '\{text}')"
+
+insertRows : List String -> String
+insertRows terms = "INSERT INTO t VALUES \{join ", " terms}"
+
+-- A command-line argument holds under 128 KiB, so the value that spills is a
+-- chain of pages up to a page of 32768 bytes and a page and a bit above it.
+geometryWrites : Int -> List String
+geometryWrites usable = [
+  insertRows (map (i => valuesRow i (usable / 8)) [3..=16]),
+  insertRows [
+    valuesRow 100 (if usable > 40000 then usable + 4000 else 3 * usable + 100),
+  ],
+  "CREATE TABLE u(a, b)",
+  "DELETE FROM t WHERE id = 5",
+  "UPDATE t SET name = 'q' WHERE id = 2",
+]
+
+geometryReadBack : String
+geometryReadBack =
+  "SELECT id, length(name), substr(name, 1, 3), substr(name, -3) FROM t ORDER BY id; SELECT name FROM sqlite_master ORDER BY 1; PRAGMA integrity_check; PRAGMA page_size;"
+
+-- The bytes of the file that say its page size (16, 17) and reserved bytes
+-- (20), and the content-area start of table `u`'s empty root page.
+geometryBytes : String -> <Exec, FileRead, IO> Result String (List Int)
+geometryBytes db = do
+  a <- readFileBytes db
+  root <- sqlite3Query db "SELECT rootpage FROM sqlite_master WHERE name = 'u';"
+  rootPage <- toResult "no root page for table u: \{root}" (toInt (trim root))
+  let page = 256 * a[16] + a[17]
+  let size = if page == 1 then 65536 else page
+  let at = max 0 ((rootPage - 1) * size + 5)
+  Ok (fileSlice 16 18 a ++ fileSlice 20 21 a ++ fileSlice at (at + 2) a)
+
+geometryRow : String ->
+  String ->
+  String ->
+  (Int, Int) ->
+  <Exec, FileRead, IO> Result String Expectation
+geometryRow cli db ref (ps, res) = do
+  _ <- spawnOut queryTimeoutSeconds "rm" ["-f", db, ref]
+  _ <- makeGeometrySeed db (ps, res)
+  _ <- copyFile db ref
+  let writes = geometryWrites (ps - res)
+  said <- traverse (sql => spawnRaw queryTimeoutSeconds cli [db, sql]) writes
+  _ <- traverse (sql => sqlite3Query ref sql) writes
+  got <- sqlite3Query db geometryReadBack
+  want <- sqlite3Query ref geometryReadBack
+  gotBytes <- geometryBytes db
+  wantBytes <- geometryBytes ref
+  Ok
+    (labelFail
+      "page size \{intToString ps}, \{intToString res} reserved"
+      (expectAll [
+        expectEqual (map (_ => 0) writes) (map saidCode said),
+        expectEqual (map (_ => "") writes) (map saidErr said),
+        expectEqualLines want got,
+        expectEqual wantBytes gotBytes,
+        expectTextContainsAll ["ok", intToString ps] got,
+      ]))
+
+geometryResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+geometryResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-geometry"
+  let db = "\{prefix}-cli.db"
+  let ref = "\{prefix}-sqlite3.db"
+  finishScratch
+    [db, ref]
+    (do
+      rows <- traverse (geometryRow cli db ref) geometrySeeds
+      Ok (expectAll rows))
+
+test "write: a write keeps the page size and the reserved bytes of its file, through a leaf, an interior page and an overflow chain, at each size 512 to 65536" =
+  match geometryResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+-- A table of 512-byte pages with more leaves than one interior page holds is
+-- refused loudly, the file byte-identical, where `sqlite3` takes the rows.
+test "write: a table with more leaves than one interior page of a 512-byte page holds is refused with status 69, the file unchanged" =
+  match multiInteriorResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+multiInteriorRow : String ->
+  String ->
+  <Exec, FileRead, IO> Result String Expectation
+multiInteriorRow cli db = do
+  _ <- makeGeometrySeed db (512, 0)
+  before <- readFileBytes db
+  said <- spawnRaw queryTimeoutSeconds cli [
+    db,
+    insertRows (map (i => valuesRow i 300) [3..=202]),
+  ]
+  after <- readFileBytes db
+  Ok
+    (expectAll [
+      expectEqual unsupportedCode (saidCode said),
+      expectEqualLines
+        "error: interior page: table needs more than one interior page; multi-interior trees not supported"
+        (join "\n" (outLines (saidErr said))),
+      expectSatisfies unchangedProperty (u => u) (before == after),
+    ])
+
+multiInteriorResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+multiInteriorResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-multi-interior"
+  let db = "\{prefix}.db"
+  finishScratch [db] (multiInteriorRow cli db)
+
+-- A file `sqlite3` only set a pragma on: schema format 0, no schema.
+pragmaOnlySeedSql : String
+pragmaOnlySeedSql = "PRAGMA user_version = 5;"
+
+pragmaOnlyStatements : List String
+pragmaOnlyStatements = [
+  "CREATE TABLE t(x INTEGER PRIMARY KEY, y)",
+  "INSERT INTO t(y) VALUES ('a')",
+]
+
+pragmaOnlyReadBack : String
+pragmaOnlyReadBack =
+  "PRAGMA user_version; PRAGMA integrity_check; SELECT type, name, tbl_name, sql FROM sqlite_master; SELECT rowid, x, y FROM t;"
+
+pragmaOnlyRow : String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Result String Expectation
+pragmaOnlyRow cli mdb sdb = do
+  _ <- seedDb mdb [SeedSql pragmaOnlySeedSql]
+  _ <- seedDb sdb [SeedSql pragmaOnlySeedSql]
+  seed <- readFileBytes mdb
+  said <- traverse
+    (sql => spawnRaw queryTimeoutSeconds cli [mdb, sql])
+    pragmaOnlyStatements
+  _ <- traverse (sql => sqlite3Query sdb sql) pragmaOnlyStatements
+  got <- sqlite3Query mdb pragmaOnlyReadBack
+  want <- sqlite3Query sdb pragmaOnlyReadBack
+  gotFile <- readFileBytes mdb
+  wantFile <- readFileBytes sdb
+  Ok
+    (expectAll [
+      expectEqual [0, 0, 0, 0] (fileSlice 44 48 seed),
+      expectEqual (map (_ => 0) pragmaOnlyStatements) (map saidCode said),
+      expectEqualLines want got,
+      expectEqual [0, 0, 0, 4] (fileSlice 44 48 gotFile),
+      expectEqual (fileSlice 24 28 wantFile) (fileSlice 24 28 gotFile),
+      expectEqual (fileSlice 44 48 wantFile) (fileSlice 44 48 gotFile),
+      expectEqual (fileSlice 60 64 wantFile) (fileSlice 60 64 gotFile),
+    ])
+
+pragmaOnlyResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+pragmaOnlyResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-pragma-only"
+  let mdb = "\{prefix}-m.db"
+  let sdb = "\{prefix}-s.db"
+  finishScratch [mdb, sdb] (pragmaOnlyRow cli mdb sdb)
+
+test "write: a file with a pragma set and no schema takes a CREATE TABLE and is written as format 4, as sqlite3 writes it" =
+  match pragmaOnlyResult ()
     Err e => Fail e "the row did not run" "the row did not run"
     Ok e => e
 
@@ -2920,18 +3349,19 @@ rootGuard =
 asNobody : String
 asNobody = "setpriv --reuid=65534 --regid=65534 --clear-groups"
 
-scriptFacts : String -> String -> <Exec, FileRead, IO> Result String String
-scriptFacts cli script = do
+-- `$1` is the CLI, `$2` a scratch prefix, and `$3` onward are `extra`.
+scriptFacts : String ->
+  List String ->
+  String ->
+  <Exec, FileRead, IO> Result String String
+scriptFacts cli extra script = do
   prefix <- rowScratch "dml-commit-script"
   finishScratch
     ["\{prefix}-row"]
-    (spawnOut queryTimeoutSeconds "sh" [
-      "-c",
-      commitScriptHead ++ script,
-      "sh",
-      cli,
-      prefix,
-    ])
+    (spawnOut
+      queryTimeoutSeconds
+      "sh"
+      (["-c", commitScriptHead ++ script, "sh", cli, prefix] ++ extra))
 
 -- A row passes on `SKIP` (not root) and otherwise needs every needle.
 gradeScript : List String -> Result String String -> Expectation
@@ -2945,7 +3375,14 @@ gradeScript needles (Ok out) =
 scriptTest : String -> List String -> <Exec, FileRead, IO> Expectation
 scriptTest script needles = match mainBin ()
   Err e => Fail e "the CLI built" "the CLI did not build"
-  Ok cli => gradeScript needles (scriptFacts cli script)
+  Ok cli => gradeScript needles (scriptFacts cli [] script)
+
+-- A script that also runs the demo that calls `commit` itself (`$3`).
+commitScriptTest : String -> List String -> <Exec, FileRead, IO> Expectation
+commitScriptTest script needles = match (mainBin (), writerDemoBin ())
+  (Ok cli, Ok demo) => gradeScript needles (scriptFacts cli [demo] script)
+  (Err e, _) => Fail e "the CLI built" "the CLI did not build"
+  (_, Err e) => Fail e "the demo built" "the demo did not build"
 
 -- Runs the CLI with `args`, then prints `<tag>=<its exit status>` and what it
 -- said on both streams.
@@ -3046,6 +3483,446 @@ test "commit: IF NOT EXISTS over a database with a name that is not UTF-8 is ref
     "not UTF-8",
     "exit=\{intToString unsupportedCode}",
     "bytes-unchanged",
+  ]
+
+-- # Siblings: a hot rollback journal or a live WAL beside the database
+--
+-- `sqlite3` rolls back a journal that starts with the format's magic, and reads
+-- the frames of a `-wal` that does, when it opens the database, so `lib.dbfile`
+-- refuses all three of `load`, `transact` and `commit` before it reads or writes
+-- anything, whether or not the database exists.  A sibling without the magic is
+-- not applied by `sqlite3` and is ignored; one that exists and cannot be read is
+-- an `IoError`.  The hot journal is copied from inside an open `sqlite3`
+-- transaction whose cache is small enough that dirty pages (and so the synced
+-- journal) have reached both files: no kill, no timing.  Each line a script
+-- prints names the case, the exit status, the first line said and whether the
+-- database file and every sibling are byte-identical to before.
+
+-- The shell every sibling row starts with: the hot pair `hot.db` and
+-- `hot.db-journal`, a clean one-row database, and a file for each sibling
+-- start the rows use.  `put <state> <suffix> <source>` makes `x.db` in one of
+-- four states with a sibling of that source; `sums` is what must not change.
+siblingPrelude : String
+siblingPrelude = join "\n" [
+  "set +e; cd $d; cli=$d/cli; wd=$d/wd",
+  "[ -n \"$3\" ] && { cp \"$3\" $wd; chmod 755 $wd; }",
+  "sqlite3 src.db 'CREATE TABLE t(k INTEGER PRIMARY KEY, v); INSERT INTO t SELECT value, zeroblob(300) FROM generate_series(1, 200);'",
+  "sqlite3 src.db -cmd 'PRAGMA cache_size=2' -cmd BEGIN -cmd 'UPDATE t SET v = zeroblob(400)' -cmd 'DELETE FROM t WHERE k > 100' -cmd '.system cp src.db hot.db' -cmd '.system cp src.db-journal hot.db-journal' -cmd COMMIT </dev/null >/dev/null",
+  "echo \"pair: $(od -A n -t x1 -N 8 hot.db-journal | tr -d ' ')\"",
+  "sqlite3 clean.db 'CREATE TABLE t(k INTEGER PRIMARY KEY, v); INSERT INTO t VALUES (1, 1);'",
+  "cp hot.db-journal j_zerofirst; printf '\\000' | dd of=j_zerofirst bs=1 count=1 conv=notrunc 2>/dev/null",
+  "cp hot.db-journal j_badmagic; printf '\\001' | dd of=j_badmagic bs=1 count=1 conv=notrunc 2>/dev/null",
+  ": > j_empty; : > w_empty",
+  "head -c 512 hot.db-journal > j_zerorec; printf '\\000\\000\\000\\000' | dd of=j_zerorec bs=1 seek=8 count=4 conv=notrunc 2>/dev/null",
+  "printf '\\331\\325\\005\\371\\040\\241\\143\\327' > j_magiconly",
+  "printf '\\331\\325\\005\\371\\040\\241\\143' > j_short",
+  "printf '\\067\\177\\006\\202\\000\\000\\000\\000\\000\\000\\020\\000' > w_82",
+  "printf '\\067\\177\\006\\203\\000\\000\\000\\000\\000\\000\\020\\000' > w_83",
+  "printf '\\067\\177\\006\\204\\000\\000\\000\\000\\000\\000\\020\\000' > w_bad",
+  "printf '\\067\\177\\006' > w_short",
+  "printf x > shm_one",
+  "put() { rm -rf x.db x.db-journal x.db-wal x.db-shm; case $1 in exist) cp hot.db x.db ;; clean) cp clean.db x.db ;; zero) : > x.db ;; missing) ;; esac; case $3 in -) ;; dir) mkdir x.db$2 ;; *) cp $3 x.db$2 ;; esac; }",
+  "sums() { cksum x.db x.db-journal x.db-wal x.db-shm 2>&1; }",
+  "sqlfor() { case $1:$2 in exist:write|clean:write) echo 'INSERT INTO t VALUES (5000, 7)' ;; zero:write|missing:write) echo 'CREATE TABLE q(a)' ;; *) echo 'SELECT count(*) FROM t' ;; esac; }",
+  "kept() { if [ \"$1\" = \"$2\" ]; then echo untouched; else echo TOUCHED; fi; }",
+  "refused() { put $2 $3 $4; before=$(sums); out=$($cli x.db \"$5\" 2>&1); rc=$?; echo \"$1 exit=$rc $out $(kept \"$before\" \"$(sums)\")\"; }",
+  "committed() { put $2 $3 $4; before=$(sums); out=$($wd x.db 2>&1); rc=$?; echo \"$1 exit=$rc $out $(kept \"$before\" \"$(sums)\")\"; }",
+  "dump() { { sqlite3 $1 'SELECT name FROM sqlite_master ORDER BY 1; PRAGMA integrity_check;'; sqlite3 $1 'SELECT k, v FROM t ORDER BY k' 2>/dev/null; } | cksum; }",
+  "agree() { sql=$(sqlfor $2 $5); put $2 $3 $4; rm -rf ref; mkdir ref; [ -f x.db ] && cp x.db ref/x.db; [ -e x.db$3 ] && cp -r x.db$3 ref/x.db$3; $cli x.db \"$sql\" > c.out 2>&1; crc=$?; sqlite3 ref/x.db \"$sql\" > s.out 2>&1; src=$?; if cmp -s c.out s.out; then o=same-out; else o=DIFF-OUT; fi; if [ \"$(dump x.db)\" = \"$(dump ref/x.db)\" ]; then f=same-file; else f=DIFF-FILE; fi; echo \"$1 cli=$crc sqlite3=$src $o $f\"; }",
+]
+
+journalWhy : String
+journalWhy =
+  "holds an unfinished transaction; sqlite3 rolls it back when it opens the database"
+
+walWhy : String
+walWhy =
+  "holds write-ahead log frames; sqlite3 reads them when it opens the database"
+
+siblingStates : List String
+siblingStates = ["exist", "zero", "missing"]
+
+-- What `refused` prints for a read or a write of `x.db` refused by `sibling`.
+refusedLine : String -> String -> String -> String
+refusedLine label sibling why =
+  "\{label} exit=69 error: cannot open x.db: x.db\{sibling} \{why} untouched"
+
+-- What `committed` prints: the demo that calls `commit` says it on stdout.
+committedLine : String -> String -> String -> String
+committedLine label sibling why =
+  "\{label} exit=0 Error: cannot commit x.db: x.db\{sibling} \{why} untouched"
+
+-- `tag` starts every label, so two sweeps of one row print different lines.
+sweepRefused : String -> String -> String -> String
+sweepRefused tag suffix source =
+  "for s in exist zero missing; do for v in read write; do refused \"\{tag}$s/$v\" $s \{suffix} \{source} \"$(sqlfor $s $v)\"; done; done"
+
+sweepCommitted : String -> String -> String -> String
+sweepCommitted tag suffix source =
+  "for s in exist zero missing; do committed \"\{tag}$s/commit\" $s \{suffix} \{source}; done"
+
+refusedLines : String -> String -> String -> List String
+refusedLines tag suffix why =
+  flatLines
+    (map
+      (s =>
+        map (v => refusedLine "\{tag}\{s}/\{v}" suffix why) ["read", "write"])
+      siblingStates)
+
+committedLines : String -> String -> String -> List String
+committedLines tag suffix why =
+  map (s => committedLine "\{tag}\{s}/commit" suffix why) siblingStates
+
+test "a hot journal beside the database is refused by a read and a write, whether or not the database exists, and nothing is touched" =
+  scriptTest
+    (join "\n" [siblingPrelude, sweepRefused "" "-journal" "hot.db-journal"])
+    (["pair: d9d505f920a163d7"] ++ refusedLines "" "-journal" journalWhy)
+
+test "a hot journal beside the database is refused by commit, whether or not the database exists, and nothing is touched" =
+  commitScriptTest
+    (join "\n" [siblingPrelude, sweepCommitted "" "-journal" "hot.db-journal"])
+    (committedLines "" "-journal" journalWhy)
+
+test "a -wal that starts with a WAL magic is refused by a read and a write, whether or not the database exists, and nothing is touched" =
+  scriptTest
+    (join "\n" [
+      siblingPrelude,
+      sweepRefused "w82:" "-wal" "w_82",
+      sweepRefused "w83:" "-wal" "w_83",
+    ])
+    (refusedLines "w82:" "-wal" walWhy ++ refusedLines "w83:" "-wal" walWhy)
+
+test "a -wal that starts with a WAL magic is refused by commit, whether or not the database exists, and nothing is touched" =
+  commitScriptTest
+    (join "\n" [
+      siblingPrelude,
+      sweepCommitted "w82:" "-wal" "w_82",
+      sweepCommitted "w83:" "-wal" "w_83",
+    ])
+    (committedLines "w82:" "-wal" walWhy ++ committedLines "w83:" "-wal" walWhy)
+
+-- The refusal is on the first bytes alone, so a journal that holds only the
+-- magic or a header with no records is refused, although `sqlite3` deletes both
+-- without rolling anything back: the kept divergence of looking no further.
+test "a journal that starts with the magic is refused even when it holds no records" = scriptTest
+  (join "\n" [
+    siblingPrelude,
+    "refused magic-only exist -journal j_magiconly 'SELECT count(*) FROM t'",
+    "refused zero-record clean -journal j_zerorec 'SELECT count(*) FROM t'",
+    "refused zero-record-write clean -journal j_zerorec \"$(sqlfor clean write)\"",
+  ])
+  [
+    journalLine "magic-only",
+    journalLine "zero-record",
+    journalLine "zero-record-write",
+  ]
+
+-- The line a refused `-journal` row prints.
+journalLine : String -> String
+journalLine label = refusedLine label "-journal" journalWhy
+
+-- The sibling's own contents decide, not its presence: each answers exactly as
+-- `sqlite3` answers the same statement on the same files (the answer, the status
+-- and the file it leaves).
+agreeCases : List (String, String, String)
+agreeCases = [
+  ("journal-first-byte-0", "-journal", "j_zerofirst"),
+  ("journal-bad-magic", "-journal", "j_badmagic"),
+  ("journal-empty", "-journal", "j_empty"),
+  ("journal-7-bytes", "-journal", "j_short"),
+  ("wal-bad-magic", "-wal", "w_bad"),
+  ("wal-empty", "-wal", "w_empty"),
+  ("wal-3-bytes", "-wal", "w_short"),
+  ("shm-alone", "-shm", "shm_one"),
+]
+
+agreeScript : String
+agreeScript =
+  join
+    "\n"
+    (siblingPrelude
+      :: map
+        ((label, suffix, source) =>
+          "for s in clean zero missing; do for v in read write; do [ \"$s/$v\" = zero/read -o \"$s/$v\" = missing/read ] && continue; agree \"\{label}/$s/$v\" $s \{suffix} \{source} $v; done; done")
+        agreeCases)
+
+agreeNeedles : List String
+agreeNeedles =
+  flatLines
+    (map
+      ((label, _, _) =>
+        map
+          (sv => "\{label}/\{sv} cli=0 sqlite3=0 same-out same-file")
+          ["clean/read", "clean/write", "zero/write", "missing/write"])
+      agreeCases)
+
+test "a sibling without the magic is ignored: the CLI answers as sqlite3 answers on the same files" =
+  scriptTest agreeScript agreeNeedles
+
+-- A directory at a sibling's name cannot be read, so it is an `IoError`;
+-- `sqlite3` refuses to open too (its statuses differ: 10 for a journal, 14 for
+-- a WAL).
+test "a directory named like a sibling is refused as an unreadable sibling, as sqlite3 refuses it" = scriptTest
+  (join "\n" [
+    siblingPrelude,
+    "for suf in -journal -wal; do for v in read write; do refused \"dir$suf/$v\" clean $suf dir \"$(sqlfor clean $v)\"; done; done",
+    "for suf in -journal -wal; do rm -rf ref; mkdir ref; cp clean.db ref/x.db; mkdir ref/x.db$suf; sqlite3 ref/x.db 'SELECT count(*) FROM t' > /dev/null 2>&1; [ $? -ne 0 ] && echo \"sqlite3 refuses dir$suf\"; done",
+  ])
+  [
+    "dir-journal/read exit=10 error: cannot open x.db: cannot read x.db-journal: Is a directory untouched",
+    "dir-journal/write exit=10 error: cannot open x.db: cannot read x.db-journal: Is a directory untouched",
+    "dir-wal/read exit=10 error: cannot open x.db: cannot read x.db-wal: Is a directory untouched",
+    "dir-wal/write exit=10 error: cannot open x.db: cannot read x.db-wal: Is a directory untouched",
+    "sqlite3 refuses dir-journal",
+    "sqlite3 refuses dir-wal",
+  ]
+
+-- A sibling the caller cannot read is an `IoError`, never taken for absent:
+-- root can read anything, so the rows run as the unprivileged user.
+unreadableScript : String
+unreadableScript = join "\n" [
+  rootGuard,
+  siblingPrelude,
+  "nb=\"\{asNobody}\"",
+  "chmod 755 $d",
+  "for suf in -journal -wal; do",
+  "  case $suf in -journal) src=hot.db-journal ;; *) src=w_82 ;; esac",
+  "  put clean $suf $src; chmod 000 x.db$suf; chmod 644 x.db; before=$(sums)",
+  "  out=$($nb $cli x.db 'SELECT count(*) FROM t' 2>&1); echo \"read$suf exit=$? $out $(kept \"$before\" \"$(sums)\")\"",
+  "  out=$($nb $cli x.db 'INSERT INTO t VALUES (5000, 7)' 2>&1); echo \"write$suf exit=$? $out $(kept \"$before\" \"$(sums)\")\"",
+  "  out=$($nb $wd x.db 2>&1); echo \"commit$suf exit=$? $out $(kept \"$before\" \"$(sums)\")\"",
+  "done",
+]
+
+test "a sibling that exists and cannot be read is an IoError, never taken for absent" = commitScriptTest
+  unreadableScript
+  [
+    "read-journal exit=10 error: cannot open x.db: cannot read x.db-journal: Permission denied untouched",
+    "write-journal exit=10 error: cannot open x.db: cannot read x.db-journal: Permission denied untouched",
+    "commit-journal exit=0 Error: cannot commit x.db: cannot read x.db-journal: Permission denied untouched",
+    "read-wal exit=10 error: cannot open x.db: cannot read x.db-wal: Permission denied untouched",
+    "write-wal exit=10 error: cannot open x.db: cannot read x.db-wal: Permission denied untouched",
+    "commit-wal exit=0 Error: cannot commit x.db: cannot read x.db-wal: Permission denied untouched",
+  ]
+
+-- # A symbolic link to a database
+--
+-- `sqlite3` resolves a link before it names the siblings, so a link to a
+-- database with a hot journal beside its TARGET is rolled back by `sqlite3` and
+-- must be refused by the CLI, which resolves the path first.  The rows make the
+-- hot pair `real.db` and `real.db-journal` in `L/data` and link to it in three
+-- ways: `rel` (a relative target beside the link), `abs` (an absolute target)
+-- and `dir` (a link in another directory, named by a relative path).  The text
+-- names the path as the caller spelled it.
+linkPrelude : String
+linkPrelude = join "\n" [
+  siblingPrelude,
+  "mk() { rm -rf L; mkdir -p L/data L/links; cp hot.db L/data/real.db; cp hot.db-journal L/data/real.db-journal; case $1 in rel) ln -s real.db L/data/l.db ;; abs) ln -s $d/L/data/real.db L/data/l.db ;; dir) ln -s ../data/real.db L/links/l.db ;; esac; }",
+  "where() { case $1 in dir) echo \"$d/L links/l.db\" ;; *) echo \"$d/L/data l.db\" ;; esac; }",
+  "hotsums() { cksum $d/L/data/real.db $d/L/data/real.db-journal 2>&1; }",
+  "linked() { label=$1; kind=$2; stmt=$3; mk $kind; set -- $(where $kind); rundir=$1; inv=$2; before=$(hotsums); out=$(cd $rundir; $cli $inv \"$stmt\" 2>&1); rc=$?; echo \"$label exit=$rc $out $(kept \"$before\" \"$(hotsums)\")\"; }",
+]
+
+-- `sqlite3` rolls the journal back and answers; the CLI refuses and leaves both
+-- files byte-identical.
+test "a link to a database with a hot journal beside its target is refused by a read and a write, whatever the link's spelling, and nothing is touched" = scriptTest
+  (join "\n" [
+    linkPrelude,
+    "for k in rel abs dir; do for v in read write; do linked \"$k/$v\" $k \"$(sqlfor exist $v)\"; done; done",
+    "for k in rel abs dir; do mk $k; set -- $(where $k); (cd $1; sqlite3 $2 'SELECT count(*) FROM t' > /dev/null 2>&1; echo \"sqlite3 $k rc=$?\"); done",
+  ])
+  [
+    "rel/read exit=69 error: cannot open l.db: l.db-journal \{journalWhy} untouched",
+    "rel/write exit=69 error: cannot open l.db: l.db-journal \{journalWhy} untouched",
+    "abs/read exit=69 error: cannot open l.db: l.db-journal \{journalWhy} untouched",
+    "abs/write exit=69 error: cannot open l.db: l.db-journal \{journalWhy} untouched",
+    "dir/read exit=69 error: cannot open links/l.db: links/l.db-journal \{journalWhy} untouched",
+    "dir/write exit=69 error: cannot open links/l.db: links/l.db-journal \{journalWhy} untouched",
+    "sqlite3 rel rc=0",
+    "sqlite3 abs rc=0",
+    "sqlite3 dir rc=0",
+  ]
+
+-- A link named by its absolute path resolves the same way, and the text then
+-- names the absolute spelling.
+test "a link named by an absolute path is refused as one named by a relative path is" = scriptTest
+  (join "\n" [
+    linkPrelude,
+    "mk rel; before=$(hotsums); out=$($cli $d/L/data/l.db 'SELECT count(*) FROM t' 2>&1); rc=$?; echo \"abs-name exit=$rc $out $(kept \"$before\" \"$(hotsums)\")\" | sed \"s|$d|D|g\"",
+  ])
+  [
+    "abs-name exit=69 error: cannot open D/L/data/l.db: D/L/data/l.db-journal \{journalWhy} untouched",
+  ]
+
+-- The converse: the journal is beside the link and the target is clean.
+-- `sqlite3` names `real.db-journal`, finds none and answers; the library
+-- entry points name the siblings from the path as given and so still refuse.
+-- Kept: an over-refusal, loud, nothing touched.
+test "a hot journal beside the link, not the target, is still refused where sqlite3 answers" = scriptTest
+  (join "\n" [
+    siblingPrelude,
+    "conv() { rm -rf L R; mkdir L; cp clean.db L/real.db; ln -s real.db L/l.db; cp hot.db-journal L/l.db-journal; cp -a L R; (cd R; sqlite3 l.db \"$2\" > /dev/null 2>&1; echo $? > ../sq.rc); sq=$(cat sq.rc); before=$(cd L; cksum real.db l.db-journal); out=$(cd L; $cli l.db \"$2\" 2>&1); rc=$?; echo \"$1 sqlite3=$sq cli=$rc $(kept \"$before\" \"$(cd L; cksum real.db l.db-journal)\")\"; }",
+    "conv converse/read 'SELECT count(*) FROM t'",
+    "conv converse/write 'INSERT INTO t VALUES (5000, 7)'",
+  ])
+  [
+    "converse/read sqlite3=0 cli=69 untouched",
+    "converse/write sqlite3=0 cli=69 untouched",
+  ]
+
+-- A link to a clean database with no sibling: a read answers, and a write is
+-- refused by the commit (a link is never replaced), as before; `sqlite3`
+-- writes through the link.
+test "a link to a clean database is read, and a write through it is refused by the commit" = scriptTest
+  (join "\n" [
+    siblingPrelude,
+    "cl() { rm -rf L R; mkdir L; cp clean.db L/real.db; ln -s real.db L/l.db; cp -a L R; (cd R; sqlite3 l.db \"$2\" > /dev/null 2>&1; echo $? > ../sq.rc); sq=$(cat sq.rc); before=$(cd L; cksum real.db); out=$(cd L; $cli l.db \"$2\" 2>&1); rc=$?; echo \"$1 sqlite3=$sq exit=$rc $out $(kept \"$before\" \"$(cd L; cksum real.db)\")\"; }",
+    "cl clean/read 'SELECT count(*) FROM t'",
+    "cl clean/write 'INSERT INTO t VALUES (5000, 7)'",
+  ])
+  [
+    "clean/read sqlite3=0 exit=0 1 untouched",
+    "clean/write sqlite3=0 exit=69 error: cannot commit: l.db is a symbolic link untouched",
+  ]
+
+-- A sibling that is a dangling link counts as absent (`fileExists` follows
+-- links), so the CLI reads and writes where `sqlite3` reads and then refuses
+-- the write (14).  Kept divergence: nothing can roll the write back.
+test "a dangling-link journal beside the database is taken for absent where sqlite3 refuses the write" = scriptTest
+  (join "\n" [
+    siblingPrelude,
+    "dg() { rm -rf L R; mkdir L; cp clean.db L/x.db; ln -s nowhere L/x.db-journal; cp -a L R; (cd R; sqlite3 x.db \"$2\" > /dev/null 2>&1; echo $? > ../sq.rc); sq=$(cat sq.rc); before=$(cd L; cksum x.db); out=$(cd L; $cli x.db \"$2\" 2>&1); rc=$?; if [ \"$before\" = \"$(cd L; cksum x.db)\" ]; then k=unchanged; else k=changed; fi; echo \"$1 sqlite3=$sq cli=$rc $out $k\"; }",
+    "dg dangling/read 'SELECT count(*) FROM t'",
+    "dg dangling/write 'INSERT INTO t VALUES (5000, 7)'",
+  ])
+  [
+    "dangling/read sqlite3=0 cli=0 1 unchanged",
+    "dangling/write sqlite3=14 cli=0  changed",
+  ]
+
+-- # The largest rowid
+--
+-- A row that has its own rowid never needs "one more than the largest", so an
+-- insert beside rowid 4611686018427387903 (the last `Int`) answers as `sqlite3`
+-- does; one that needs the next rowid is refused (69), where `sqlite3` takes
+-- 4611686018427387904 (a rowid past 63 bits, which the library cannot hold),
+-- and the file is left as it was.
+
+rowidScript : String
+rowidScript = join "\n" [
+  "set +e; cd $d; cli=$d/cli",
+  "rows() { sqlite3 $1 'SELECT rowid, * FROM t ORDER BY 1' | tr '\\n' ' '; }",
+  "rowcase() { rm -rf rc; mkdir rc; sqlite3 rc/s.db \"$2\"; cp rc/s.db rc/c.db; before=$(cksum < rc/c.db); sqlite3 rc/s.db \"$3\" > /dev/null 2>&1; sc=$?; out=$($cli rc/c.db \"$3\" 2>&1); cc=$?; if [ \"$(rows rc/s.db)\" = \"$(rows rc/c.db)\" ]; then r=same-rows; elif [ \"$before\" = \"$(cksum < rc/c.db)\" ]; then r=untouched; else r=DIFF-ROWS; fi; echo \"$1 sqlite3=$sc cli=$cc $r $(sqlite3 rc/c.db 'PRAGMA integrity_check') $out\"; }",
+  "A='CREATE TABLE t(k INTEGER PRIMARY KEY, v); INSERT INTO t VALUES (4611686018427387903, 1);'",
+  "P='CREATE TABLE t(v); INSERT INTO t(rowid, v) VALUES (4611686018427387903, 1);'",
+  "rowcase alias-explicit \"$A\" \"INSERT INTO t VALUES (5, 'b')\"",
+  "rowcase alias-below-top \"$A\" \"INSERT INTO t VALUES (4611686018427387902, 'b')\"",
+  "rowcase alias-duplicate \"$A\" \"INSERT INTO t VALUES (4611686018427387903, 'b')\"",
+  "rowcase alias-auto \"$A\" \"INSERT INTO t(v) VALUES ('b')\"",
+  "rowcase alias-null \"$A\" \"INSERT INTO t VALUES (NULL, 'b')\"",
+  "rowcase alias-explicit-then-auto \"$A\" \"INSERT INTO t VALUES (5, 'b'), (NULL, 'c')\"",
+  "rowcase plain-auto \"$P\" \"INSERT INTO t(v) VALUES ('b')\"",
+  "rowcase below-top-auto \"CREATE TABLE t(k INTEGER PRIMARY KEY, v); INSERT INTO t VALUES (4611686018427387902, 1);\" \"INSERT INTO t(v) VALUES ('b')\"",
+  "rowcase empty-top-then-explicit \"CREATE TABLE t(k INTEGER PRIMARY KEY, v);\" \"INSERT INTO t VALUES (4611686018427387903, 'a'), (1, 'b')\"",
+  "rowcase empty-top-then-auto \"CREATE TABLE t(k INTEGER PRIMARY KEY, v);\" \"INSERT INTO t VALUES (4611686018427387903, 'a'), (NULL, 'b')\"",
+]
+
+rowidRefusal : String
+rowidRefusal =
+  "error: cannot insert into t: the next rowid does not fit in 63 bits"
+
+test "INSERT beside the largest rowid answers as sqlite3 does; one that needs the next rowid is refused and leaves the file" = scriptTest
+  rowidScript
+  [
+    "alias-explicit sqlite3=0 cli=0 same-rows ok \n",
+    "alias-below-top sqlite3=0 cli=0 same-rows ok \n",
+    "alias-duplicate sqlite3=19 cli=19 same-rows ok error: UNIQUE constraint failed: t.k\n",
+    "alias-auto sqlite3=0 cli=69 untouched ok \{rowidRefusal}\n",
+    "alias-null sqlite3=0 cli=69 untouched ok \{rowidRefusal}\n",
+    "alias-explicit-then-auto sqlite3=0 cli=69 untouched ok \{rowidRefusal}\n",
+    "plain-auto sqlite3=0 cli=69 untouched ok \{rowidRefusal}\n",
+    "below-top-auto sqlite3=0 cli=0 same-rows ok \n",
+    "empty-top-then-explicit sqlite3=0 cli=0 same-rows ok \n",
+    "empty-top-then-auto sqlite3=0 cli=69 untouched ok \{rowidRefusal}\n",
+  ]
+
+-- # A REAL that stores as the same bytes
+--
+-- `sqlite3` stores a whole-number REAL in a REAL column as the integer, so
+-- `UPDATE ... SET r = -0.0` over a stored 0.0 (or the reverse) writes the same
+-- bytes and leaves the file as it was; a column with no affinity keeps the
+-- REAL, and the sign of zero with it.
+
+zeroScript : String
+zeroScript = join "\n" [
+  "set +e; cd $d; cli=$d/cli",
+  "stored() { if cmp -s $1 $2; then echo same; else echo changed; fi; }",
+  "zerocase() { rm -rf zc; mkdir zc; sqlite3 zc/seed.db \"CREATE TABLE a(c $2); INSERT INTO a VALUES($3);\"; cp zc/seed.db zc/s.db; cp zc/seed.db zc/c.db; sqlite3 zc/s.db \"UPDATE a SET c = $4\"; $cli zc/c.db \"UPDATE a SET c = $4\"; echo \"$1 sqlite3=$(stored zc/seed.db zc/s.db) cli=$(stored zc/seed.db zc/c.db) $(sqlite3 zc/c.db 'PRAGMA integrity_check')\"; }",
+  "zerocase real-0-to-neg0 REAL 0.0 -0.0",
+  "zerocase real-0-to-neg0-text REAL 0.0 \"'-0.0'\"",
+  "zerocase real-neg0-to-0 REAL -0.0 0.0",
+  "zerocase real-neg0-to-neg0 REAL -0.0 -0.0",
+  "zerocase real-1-to-1 REAL 1.0 1.0",
+  "zerocase real-1-to-int-1 REAL 1.0 1",
+  "zerocase real-0-to-1 REAL 0.0 1.0",
+  "zerocase real-0-to-half REAL 0.0 0.5",
+  "zerocase plain-0-to-neg0 '' 0.0 -0.0",
+  "zerocase plain-0-to-0 '' 0.0 0.0",
+  "zerocase numeric-0-to-neg0 NUMERIC 0.0 -0.0",
+  "zerocase text-0-to-neg0-text TEXT 0.0 \"'-0.0'\"",
+]
+
+test "UPDATE of a REAL column to a REAL that stores as the same bytes leaves the file, as sqlite3 does; a column with no affinity keeps the sign of zero" = scriptTest
+  zeroScript
+  [
+    "real-0-to-neg0 sqlite3=same cli=same ok\n",
+    "real-0-to-neg0-text sqlite3=same cli=same ok\n",
+    "real-neg0-to-0 sqlite3=same cli=same ok\n",
+    "real-neg0-to-neg0 sqlite3=same cli=same ok\n",
+    "real-1-to-1 sqlite3=same cli=same ok\n",
+    "real-1-to-int-1 sqlite3=same cli=same ok\n",
+    "real-0-to-1 sqlite3=changed cli=changed ok\n",
+    "real-0-to-half sqlite3=changed cli=changed ok\n",
+    "plain-0-to-neg0 sqlite3=changed cli=changed ok\n",
+    "plain-0-to-0 sqlite3=same cli=same ok\n",
+    "numeric-0-to-neg0 sqlite3=same cli=same ok\n",
+    "text-0-to-neg0-text sqlite3=changed cli=changed ok\n",
+  ]
+
+-- # A row stored before ADD COLUMN
+--
+-- A row written before `ALTER TABLE ... ADD COLUMN` holds fewer fields than the
+-- table has columns.  `sqlite3` rewrites such a row, at full width, whenever a
+-- statement matches it, even to the same values; the library sees the short row
+-- and the full row as the same cells, so an UPDATE that gives the rows they
+-- already hold writes nothing.  That is a kept divergence (the rows are equal
+-- either way; only the file's change counter differs).  A write to another
+-- table carries the short row and its column's default intact.
+
+shortScript : String
+shortScript = join "\n" [
+  "set +e; cd $d; cli=$d/cli",
+  "stored() { if cmp -s $1 $2; then echo same; else echo changed; fi; }",
+  "shortcase() { rm -rf sc; mkdir sc; sqlite3 sc/seed.db \"CREATE TABLE a(x); CREATE TABLE b(z); INSERT INTO a VALUES(1); ALTER TABLE a ADD COLUMN y $4; $2\"; cp sc/seed.db sc/s.db; cp sc/seed.db sc/c.db; sqlite3 sc/s.db \"$3\"; $cli sc/c.db \"$3\"; echo \"$1 sqlite3=$(stored sc/seed.db sc/s.db) cli=$(stored sc/seed.db sc/c.db) rows=$(sqlite3 sc/c.db 'SELECT x, y FROM a' | tr '\\n' ' ') $(sqlite3 sc/c.db 'PRAGMA integrity_check')\"; }",
+  "shortcase noop-same-values '' \"UPDATE a SET x = x\" ''",
+  "shortcase noop-same-value-where '' \"UPDATE a SET x = 1 WHERE x = 1\" ''",
+  "shortcase noop-no-match '' \"UPDATE a SET x = x WHERE x = 2\" ''",
+  "shortcase changed-value '' \"UPDATE a SET x = 2\" ''",
+  "shortcase other-table '' \"INSERT INTO b VALUES(9)\" ''",
+  "shortcase other-table-default '' \"INSERT INTO b VALUES(9)\" 'DEFAULT 5'",
+  "shortcase full-width-noop \"INSERT INTO a VALUES(2, 6);\" \"UPDATE a SET x = x WHERE x = 2\" ''",
+]
+
+test "a no-op UPDATE of a row stored before ADD COLUMN: sqlite3 rewrites it and the library writes nothing; every neighbour agrees, and a write elsewhere keeps the row" = scriptTest
+  shortScript
+  [
+    "noop-same-values sqlite3=changed cli=same rows=1|  ok\n",
+    "noop-same-value-where sqlite3=changed cli=same rows=1|  ok\n",
+    "noop-no-match sqlite3=same cli=same rows=1|  ok\n",
+    "changed-value sqlite3=changed cli=changed rows=2|  ok\n",
+    "other-table sqlite3=changed cli=changed rows=1|  ok\n",
+    "other-table-default sqlite3=changed cli=changed rows=1|5  ok\n",
+    "full-width-noop sqlite3=same cli=same rows=1| 2|6  ok\n",
   ]
 
 -- # The corpus against `sqlite3`
@@ -3413,6 +4290,10 @@ keptReasons =
       "K8",
       "a corrupt index is noticed only by a seek: a statement sqlite3 answers from the index alone is refused (\{code corruptCode}), a read that does not seek answers, and the planner seeks on the first equality conjunct only",
     ),
+    (
+      "K13",
+      "a database the rewrite cannot carry (auto_vacuum or incremental vacuum, a schema format of 1 to 3, a trigger; formats 0 and 4 are written as 4) refuses every write (\{code unsupportedCode}) before the statement is read, whatever sqlite3 makes of the statement",
+    ),
   ]
 
 -- The statements on which the CLI and `sqlite3` differ and the design keeps it.
@@ -3467,9 +4348,11 @@ k10Label =
 
 -- A BLOB whose bytes are not UTF-8, read as text: `sqlite3` keeps the bytes, the
 -- library's `String` functions cannot.
+blobRawFact : String
+blobRawFact = "a BLOB that is not UTF-8, read as text, keeps a per-byte reading"
+
 blobRawLabel : String
-blobRawLabel =
-  "OPEN-unowned: a BLOB that is not UTF-8, read as text, keeps a per-byte reading"
+blobRawLabel = "OPEN-unowned: \{blobRawFact}"
 
 -- `SELECT *` over two scope entries of one name, and a grouped column named in
 -- another spelling than its `GROUP BY` term: the library declines or accepts
@@ -3477,6 +4360,12 @@ blobRawLabel =
 starExpansionLabel : String
 starExpansionLabel =
   "OPEN-deferred: K9: SELECT * over same-named scope entries and a grouped column in another spelling"
+
+-- A row that needs the rowid after 4611686018427387903 (the last `Int`) is
+-- refused (69); `sqlite3` stores it under 4611686018427387904.
+topRowidLabel : String
+topRowidLabel =
+  "OPEN-unowned: the next rowid after 4611686018427387903 does not fit in 63 bits, and sqlite3 stores 4611686018427387904"
 
 -- The non-agreeing verdicts of `pinnedRepros`, by family.
 fuzzPins : List Pin
@@ -3486,13 +4375,30 @@ fuzzPins = [
   pin "group" CliAccepts 1 starExpansionLabel,
   pin "blobfn" Silent 1 blobRawLabel,
   pin "blobfn" SilentWrite 1 blobRawLabel,
+  pin "hdr" LoudUnsupported 1 topRowidLabel,
 ]
 
 -- The non-agreeing verdicts of the fixed seed's cases, by family.  A hex
 -- `LIMIT` or `OFFSET` bound that is negative or past 63 bits is declined by
 -- design (K2); a fix that makes the library read one reds the pin until it goes.
+-- Every write both engines accept is graded by the header it leaves.
 fixedSeedPins : List Pin
 fixedSeedPins = [pin "join-on" Loud 1 k10Label, pin "hex" Loud 7 "K2"]
+
+-- The non-agreeing verdicts of the image list's fixed-seed cases, by family.
+-- A database holding a trigger or using auto_vacuum is not written, by design
+-- (K13).
+imageSeedPins : List Pin
+imageSeedPins = [
+  pinK13 "ddl" LoudUnsupported 16,
+  pinK13 "ddl" BothRefuseCode 2,
+  pinK13 "grow" LoudUnsupported 28,
+  pinK13 "hdr" LoudUnsupported 33,
+  pinK13 "noop" LoudUnsupported 20,
+]
+
+pinK13 : String -> Verdict -> Int -> Pin
+pinK13 fam v n = pin fam v n "K13"
 
 -- A label names its owner: a K-label of `keptReasons`, or, after the colon, what
 -- the pin waits for (`OPEN-deferred`) or what keeps it open (`OPEN-unowned`).
@@ -3519,10 +4425,11 @@ test "fuzz pins: each pins a verdict that is not agreement, under a label with a
     expectEqual [] (map pinCell (filter (p => p.pinCount < 1) allPins)),
     expectEqual 0 (adjacentEqual (sort (map pinCell fuzzPins))),
     expectEqual 0 (adjacentEqual (sort (map pinCell fixedSeedPins))),
+    expectEqual 0 (adjacentEqual (sort (map pinCell imageSeedPins))),
   ]
 
 allPins : List Pin
-allPins = fuzzPins ++ fixedSeedPins
+allPins = fuzzPins ++ fixedSeedPins ++ imageSeedPins
 
 pinnedRunCell : Ref (Option (Result String (List Graded)))
 pinnedRunCell = Ref None
@@ -3562,6 +4469,18 @@ fixedRun () =
 test "fuzz: the fixed seed's family table is its pin table" = whenGraded
   (fixedRun ())
   (graded => expectPins fixedSeedPins (familyTable graded))
+
+imageRunCell : Ref (Option (Result String (List Graded)))
+imageRunCell = Ref None
+
+-- The image list's fixed-seed cases graded once per process.
+imageRun : Unit -> <Exec, IO> Result String (List Graded)
+imageRun () = once imageRunCell (_ =>
+  gradeCases (imageCases imageFixedSeed imageFixedCount))
+
+test "fuzz: the image list's fixed seed's family table is its pin table" = whenGraded
+  (imageRun ())
+  (graded => expectPins imageSeedPins (familyTable graded))
 
 test "fuzz: every repro draws the verdict recorded for it" = whenGraded
   (pinnedRun ())
@@ -3779,11 +4698,11 @@ test "fuzz grader: the real probe agrees on every case the fake engines break" =
     Err e => Fail e "the probe built" "the probe did not build"
     Ok probe =>
       expectEqual
-        (Ok (map ((_, v, _) => v) graderCases ++ [Agree, Agree, Agree, Agree]))
+        (Ok (map ((_, v, _) => v) graderCases ++ [Agree, Agree]))
         (graderVerdicts
           probe
           (flatMap ((n, _, _) => graderCase n) graderCases
-            ++ [orderedGraderCase, graderWrite, nulCase, nulWrite]))
+            ++ [orderedGraderCase, nulCase]))
 
 -- `$1` the scratch directory, `$2` the fake's path, `$3` its text.
 fakeWriteScript : String
@@ -3798,11 +4717,11 @@ fakeVerdicts : String ->
   <Exec, IO> Result String (List Verdict)
 fakeVerdicts = fakeVerdictsWith graderVerdicts
 
-fakeVerdictsWith : (String -> List GenCase -> <Exec, IO> Result String (List Verdict)) ->
+fakeVerdictsWith : (String -> List GenCase -> <Exec, IO> Result String (List a)) ->
   String ->
   String ->
   List GenCase ->
-  <Exec, IO> Result String (List Verdict)
+  <Exec, IO> Result String (List a)
 fakeVerdictsWith grade name body cases = do
   real <- fuzzProbeBin ()
   dir <- rowScratch "fuzz-fake-\{name}"
@@ -3866,7 +4785,10 @@ zeroesDataPageType =
 test "fuzz grader: a probe that cuts a TEXT short after its NUL byte in the file it wrote is SILENT-WRITE" =
   fakeRow
     "nul-text-written"
-    "\"$real\" \"$@\"; rc=$?; sqlite3 \"$1\" \"UPDATE t SET c = CAST(x'610063' AS TEXT)\"; exit $rc"
+    (writerThen
+      realRead
+      (keepingHeader
+        "sqlite3 \"$1\" \"UPDATE t SET c = CAST(x'610063' AS TEXT)\""))
     [nulWrite]
     [SilentWrite]
 
@@ -3931,9 +4853,153 @@ test "fuzz grader: a probe that exits non-zero with nothing on stderr is CRASH, 
 test "fuzz grader: a probe that deletes a row of the file it wrote is SILENT-WRITE" =
   fakeRow
     "delete-written-row"
-    "\"$real\" \"$@\"; rc=$?; sqlite3 \"$1\" 'DELETE FROM t WHERE rowid = 2'; exit $rc"
+    (writerThen
+      realRead
+      (keepingHeader "sqlite3 \"$1\" 'DELETE FROM t WHERE rowid = 2'"))
     [graderWrite]
     [SilentWrite]
+
+-- The names of the facts of the file that a graded write differs in, as the
+-- evidence lists them (empty when it names none).
+namedFacts : Graded -> String
+namedFacts g = match stripPrefix "differs in " g.gradedEvidence
+  Some rest => match split ":" rest
+    names :: _ => names
+    [] => ""
+  None => ""
+
+-- The verdict and the named facts the grader gives each case of a probe.
+namedVerdicts : String ->
+  List GenCase ->
+  <Exec, IO> Result String (List (Verdict, String))
+namedVerdicts probe cases =
+  map (map (g => (g.gradedVerdict, namedFacts g))) (runCases probe cases)
+
+-- Writes as `sqlite3` does, reads as `read` says, and advances the schema
+-- cookie by one on a write that changes the file (the rule the grader holds a
+-- rewrite to), then runs `after` on the file it wrote.  `$1.pre` is the file as
+-- it was before the write.  `read` sets `rc` to the status to leave with, or
+-- exits.
+writerThen : String -> String -> String
+writerThen read after = join "\n" [
+  "advance() { perl -e 'open(P, \"<\", $ARGV[1]); binmode P; read(P, $h, 44); $s = length($h) >= 44 ? unpack(\"N\", substr($h, 40, 4)) : 0; open(F, \"+<\", $ARGV[0]) or exit 1; binmode F; seek(F, 40, 0); print F pack(\"N\", ($s + 1) % 4294967296)' \"$1\" \"$1.pre\"; }",
+  "case \"$2\" in",
+  "  INSERT*|UPDATE*|DELETE*|CREATE*)",
+  "    cp \"$1\" \"$1.pre\"; sqlite3 \"$1\" \"$2\" > /dev/null; rc=$?",
+  "    if [ $rc = 0 ] && ! cmp -s \"$1.pre\" \"$1\"; then advance \"$1\"; fi ;;",
+  "  *) \{read} ;;",
+  "esac",
+  after,
+  "exit $rc",
+]
+
+-- `edit` run on the file with its first 100 bytes put back afterwards, so the
+-- only fact of the file that differs is what `edit` changed after them.
+keepingHeader : String -> String
+keepingHeader edit =
+  "dd if=\"$1\" bs=100 count=1 of=\"$1.hdr\" 2> /dev/null; \{edit}; dd if=\"$1.hdr\" of=\"$1\" bs=100 count=1 conv=notrunc 2> /dev/null"
+
+-- A read through the real probe.
+realRead : String
+realRead = "\"$real\" \"$@\"; rc=$?"
+
+-- The octal escapes `bytes` written over the 4 bytes at `offset` of the file
+-- just written.
+pokedAt : String -> Int -> String
+pokedAt bytes offset =
+  "printf '\{bytes}' | dd of=\"$1\" bs=1 seek=\{intToString offset} conv=notrunc 2> /dev/null"
+
+-- Four zero bytes written over the 4 bytes at `offset` of the file just written.
+zeroedAt : Int -> String
+zeroedAt offset = pokedAt "\\000\\000\\000\\000" offset
+
+-- The 4 bytes at `offset` of the file as it was before the write, put back.
+restoredAt : Int -> String
+restoredAt offset =
+  "dd if=\"$1.pre\" bs=1 skip=\{intToString offset} count=4 2> /dev/null | dd of=\"$1\" bs=1 seek=\{intToString offset} conv=notrunc 2> /dev/null"
+
+-- The schema cookie, set to 1.
+cookieOne : String
+cookieOne = pokedAt "\\000\\000\\000\\001" 40
+
+-- The SQLite version number (bytes 96 to 99) changed: no grading compares it,
+-- so the only fact that differs is that the file was rewritten.
+versionTouched : String
+versionTouched = pokedAt "\\000\\000\\000\\001" 96
+
+-- A write to a seed that holds `user_version` 42.
+userVersionWrite : GenCase
+userVersionWrite =
+  writeCase "grader" "aff1024" "UPDATE a SET u = 'q' WHERE k = 3"
+
+-- A write to a seed whose schema cookie is 3.
+cookieWrite : GenCase
+cookieWrite = writeCase "grader" "hdr" "UPDATE t SET v = 'q' WHERE k = 1"
+
+-- A statement that changes nothing.
+noopWrite : GenCase
+noopWrite = writeCase "grader" "hdr" "DELETE FROM t WHERE 0"
+
+headerWrites : List GenCase
+headerWrites = [userVersionWrite, cookieWrite, noopWrite, graderWrite, nulWrite]
+
+namedRow : String ->
+  String ->
+  List GenCase ->
+  List (Verdict, String) ->
+  <Exec, IO> Expectation
+namedRow name body cases want =
+  expectEqual (Ok want) (fakeVerdictsWith namedVerdicts name body cases)
+
+test "fuzz grader: a probe that writes as sqlite3 does, advances the cookie once and reads as the real probe agrees on every write the header fakes break" =
+  namedRow
+    "good-writer"
+    (writerThen realRead "")
+    headerWrites
+    (map (_ => (Agree, "")) headerWrites)
+
+test "fuzz grader: a probe that zeroes user_version in the file it wrote is SILENT-WRITE, naming user_version" =
+  namedRow
+    "user-version"
+    (writerThen realRead (zeroedAt 60))
+    [userVersionWrite]
+    [(SilentWrite, "user_version")]
+
+test "fuzz grader: a probe that leaves the change counter at the seed's on a write is SILENT-WRITE, naming change_counter" =
+  namedRow
+    "change-counter"
+    (writerThen realRead (restoredAt 24))
+    [graderWrite]
+    [(SilentWrite, "change_counter")]
+
+-- A probe that changed its file owes the schema cookie one advance, so the cookie
+-- is named beside the parity.
+test "fuzz grader: a probe that rewrites the file on a statement sqlite3 leaves alone is SILENT-WRITE, naming parity" =
+  namedRow
+    "rewrites-a-noop"
+    (writerThen realRead versionTouched)
+    [noopWrite]
+    [(SilentWrite, "schema_cookie, parity")]
+
+test "fuzz grader: a probe that sets the schema cookie back to 1 is SILENT-WRITE, naming schema_cookie" =
+  namedRow
+    "cookie-one"
+    (writerThen realRead cookieOne)
+    [cookieWrite]
+    [(SilentWrite, "schema_cookie")]
+
+test "fuzz grader: a probe whose every SELECT answer is altered is SILENT-WRITE on a write case, naming read-back" =
+  namedRow
+    "reads-altered"
+    (writerThen (editedAnswer "s/^/9,/") "")
+    [graderWrite]
+    [(SilentWrite, "read-back")]
+
+test "fuzz grader: a write on the empty seed is graded, not CRASH" = expectEqual
+  (Ok [Agree])
+  (do
+    probe <- fuzzProbeBin ()
+    graderVerdicts probe [writeCase "grader" "empty" "CREATE TABLE t(x)"])
 
 test "fuzz grader: a probe whose REAL is off in the 17th digit is REAL-15-DIGITS, never AGREE" = fakeRow
   "digits"
@@ -3956,6 +5022,7 @@ quietFacts = Facts {
   seedCopied = True,
   answers = Same,
   files = NotCompared,
+  mismatched = [],
 }
 
 -- A refusal with its `error:` line.
@@ -4005,6 +5072,20 @@ test "fuzz grader: each verdict follows from the facts the shell reports" = expe
     (
       Agree,
       { quietFacts | fileChanged = True, files = Same } |> verdictFor True,
+    ),
+    (
+      SilentWrite,
+      { quietFacts | fileChanged = True, files = Same, mismatched = ["parity"] }
+        |> verdictFor True,
+    ),
+    (
+      SilentWrite,
+      { quietFacts |
+          fileChanged = True,
+          files = Same,
+          mismatched = ["user_version"],
+        }
+        |> verdictFor True,
     ),
     (Silent, { quietFacts | answers = Differs } |> verdictFor False),
     (

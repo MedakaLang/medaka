@@ -19,13 +19,8 @@
 
 import test.{Expectation, expectAll, expectEqual, fail}
 import lib.dberror.{DbError}
-import lib.writer.{
-  TableSchema,
-  Column,
-  ColType(..),
-  buildTableWithIndexes,
-}
-import lib.dbwriter.{buildDatabaseMultiExplicit}
+import lib.writer.{TableSchema, Column, ColType(..), IndexOn(..)}
+import test.dbfix.{databaseBytes, typedBytes}
 import lib.sqlite.{Db, fromBytes, scanTableRows}
 import lib.recordfmt.{Cell(..)}
 import lib.sqlast.{
@@ -49,8 +44,11 @@ buildDb : TableSchema ->
   List (String, String) ->
   Result DbError Db
 buildDb sch rows indexes = do
-  bytes <- buildTableWithIndexes sch rows indexes
+  bytes <- typedBytes sch rows (map indexOn indexes)
   fromBytes bytes
+
+indexOn : (String, String) -> IndexOn
+indexOn (n, c) = IndexOn { indexName = n, column = c }
 
 -- ---------------------------------------------------------------------------
 -- Fixture A — people(id, name, age, city)
@@ -137,16 +135,10 @@ emptyDb = buildDb emptySchema [] [("idx_blank_name", "name")]
 
 lowerDb : Result DbError Db
 lowerDb = do
-  bytes <- buildDatabaseMultiExplicit [
+  bytes <- databaseBytes [
     (
-      "t",
       "create table t(id integer primary key, v text)",
-      Some 0,
-      [
-        (1, [CInt 1, CText "a"]),
-        (2, [CInt 2, CText "b"]),
-        (3, [CInt 3, CText "c"]),
-      ],
+      [[CInt 1, CText "a"], [CInt 2, CText "b"], [CInt 3, CText "c"]],
     ),
   ]
   fromBytes bytes

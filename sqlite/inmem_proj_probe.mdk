@@ -6,13 +6,12 @@
 -- runs `SELECT`s with a non-empty projection list (a computed arithmetic column,
 -- a reordered/subsetted plain column, and a DISTINCT computed column) through
 -- `lib.select.query`/`queryDistinct`, printing one line per row.  Because it is
--- bytes-first (buildDatabase → fromBytes → query) it emits + runs IDENTICALLY
+-- bytes-first (databaseBytes → fromBytes → query) it emits + runs IDENTICALLY
 -- under the native LLVM backend and the WasmGC backend; `test/wasm/diff_sqlite.sh`
 -- builds it for both targets and diffs stdout.
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.dbwriter.{buildDatabase}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.sqlast.{Select, unExpr}
@@ -21,7 +20,7 @@ import lib.sqlbuild.{
 }
 import lib.select.{query, queryDistinct}
 import lib.rowtype.{RowType, tInt, tText, t2}
-import demo_support.{printLines}
+import demo_support.{printLines, databaseBytes}
 
 numsSql : String
 numsSql =
@@ -34,9 +33,6 @@ numsRows = [
   [CInt 3, CInt 20, CInt 0, CText "Bob"],
   [CInt 4, CInt 1, CInt 1, CText "Dave"],
 ]
-
-ipk : Option Int
-ipk = Some 0
 
 rowIS : RowType (Int, String)
 rowIS = t2 tInt tText
@@ -103,7 +99,7 @@ runAll db =
 main : <Stdout> Unit
 main =
   println "-- CREATE nums (in-memory) --"
-  match buildDatabase "nums" numsSql 4 ipk numsRows
+  match databaseBytes [(numsSql, numsRows)]
     Err e => println "build error: \{e}"
     Ok bytes => match fromBytes bytes
       Err e => println "fromBytes error: \{e}"
