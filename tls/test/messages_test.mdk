@@ -219,6 +219,12 @@ readWith n enc = do
 readMsg : Bytes -> Result CodecError HandshakeMessage
 readMsg enc = readWith hashLength enc
 
+-- | The extension types of the ServerHello arm, in order.
+serverExtensions : HandshakeMessage -> Option (List Int)
+serverExtensions (ServerHelloMessage hello) =
+  Some (map (e => e.extensionType) hello.extensions)
+serverExtensions _ = None
+
 -- | A message written and read back.
 roundTrip : HandshakeMessage -> Result CodecError HandshakeMessage
 roundTrip m = do
@@ -494,15 +500,41 @@ test "domain: a ServerHello with the compression method 01 is refused beside the
               1
               (extensionBlockOf [extensionOf 43 (asBytes [3, 4])])))),
     ),
+    (
+      "01 without supported_versions, which is not TLS 1.3",
+      expectEqual
+        (Ok (Some [0x17]))
+        (map
+          serverExtensions
+          (readMsg
+            (plainServerHello
+              (pattern 1 32)
+              1
+              (extensionBlockOf [extensionOf 0x17 none])))),
+    ),
   ]
 
-test "domain: a ServerHello's extension block holds 6 bytes at least: an empty one is refused, one of exactly 6 read" = expectRows
+test "domain: a ServerHello that holds supported_versions has an extension block of 6 bytes at least: one of 5 is refused, one of exactly 6 read; one without it, which is not TLS 1.3, is read with an empty block or one of 5" = expectRows
   [
     (
-      "00 00",
+      "00 00, no supported_versions",
       expectEqual
-        (Err (LengthOutOfRange 42 "extensions" 0 6 65535))
-        (readMsg (plainServerHello (pattern 1 32) 0 (extensionBlockOf []))),
+        (Ok (Some []))
+        (map
+          serverExtensions
+          (readMsg (plainServerHello (pattern 1 32) 0 (extensionBlockOf [])))),
+    ),
+    (
+      "renegotiation_info alone, 5 bytes, no supported_versions",
+      expectEqual
+        (Ok (Some [0xff01]))
+        (map
+          serverExtensions
+          (readMsg
+            (plainServerHello
+              (pattern 1 32)
+              0
+              (extensionBlockOf [extensionOf 0xff01 (asBytes [0])])))),
     ),
     (
       "one extension of 2 bytes of data: 6 bytes",

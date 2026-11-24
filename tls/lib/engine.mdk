@@ -20,7 +20,8 @@
 
    - A refusal transmits one fatal alert, protected under the client's
      write keys of the moment (a plaintext record while the ServerHello has
-     not been accepted), and then `Closed (AlertSent d reason)`. A closed
+     not been accepted), and then `Closed (AlertSent d reason)`; after our
+     close_notify it transmits nothing and ends the same way. A closed
      engine answers every input with `[Closed e]` and transmits nothing.
    - Any alert received before the handshake is done ends the connection:
      `Closed (AlertReceived a)`, nothing transmitted. After it, a
@@ -31,17 +32,21 @@
      order after the client Finished. `UpdateKeys` sends a KeyUpdate that
      asks the server to update too, then turns the write keys over.
    - `Close` sends close_notify and closes the write side: nothing is sent
-     after it, so a later `Send`, `UpdateKeys` or `Close` gives no output.
-     The connection is `Closed Shutdown` once both sides are closed, in
-     whichever order. Before the handshake is done, `Close` sends
-     user_canceled and then close_notify and ends `Closed Canceled` (§ 6.1).
+     after it. A later `Send` or `UpdateKeys` gives `Unsent` with the input
+     and changes nothing; a later `Close` gives no output. The read side
+     still delivers. The connection is `Closed Shutdown` once both sides are
+     closed, in whichever order. Before the handshake is done, `Close`
+     sends user_canceled and then close_notify and ends `Closed Canceled`
+     (§ 6.1).
    - After the handshake a KeyUpdate of the server's turns the read keys to
-     the next generation, and, when it asks for one, the engine sends one
-     KeyUpdate that asks for none under the write keys it has, and then
-     turns them (§ 4.6.3, § 7.2). A KeyUpdate must end its record. A
-     NewSessionTicket is read and dropped. Both count against
-     `maxPostHandshakeRun` until an application record arrives; any other
-     handshake message is refused as unexpected_message, a CertificateRequest
+     the next generation. One that asks for an update is answered by one
+     KeyUpdate that asks for none, under the write keys the engine has,
+     which then turn; the requests among the records of one input are
+     answered once, after those records (§ 4.6.3, § 7.2). A KeyUpdate must
+     end its record. A NewSessionTicket is read and dropped. Both, and a
+     user_canceled alert, count against `maxPostHandshakeRun` until an
+     application record that holds data arrives; any other handshake
+     message is refused as unexpected_message, a CertificateRequest
      included, since post_handshake_auth was never offered (§ 4.6.2).
    - The first ClientHello is one plaintext record of version 0x0301, the
      second (after a HelloRetryRequest) one of 0x0303; every other
@@ -51,10 +56,10 @@
    - A change_cipher_spec of the single byte 01 is dropped from the
      ClientHello to the server Finished (RFC 8446 § 5), at most
      `maxDroppedCcs` in all; any other, or one later, is refused.
-   - A key changes only on a record boundary: a ServerHello or a server
-     Finished followed by more handshake bytes in its record is refused
-     (§ 5.1), and so is a record of another type between the pieces of a
-     handshake message.
+   - A key changes only on a record boundary: a ServerHello, a
+     HelloRetryRequest or a server Finished followed by more handshake bytes
+     in its record is refused (§ 5.1), and so is a record of another type
+     between the pieces of a handshake message.
 
    # Keys and transcript points
 
@@ -70,10 +75,11 @@
 
    # Costs
 
-   Received bytes are kept as chunks and joined once a whole record is
-   there: the window of a record that is not whole is read for its header
-   only, so a record arriving one byte per input costs time linear in its
-   size. `maxCertificates` bounds a Certificate's list before any
+   Received bytes are kept as chunks and joined when they complete a
+   record's header and again when they complete the record, and what is
+   joined is kept: a record arriving one byte per input costs time linear in
+   its size, and an input that completes nothing joins nothing.
+   `maxCertificates` bounds a Certificate's list before any
    certificate is read; x509's `Limits` bound the path search; the codec
    bounds a record and a handshake message.
 
@@ -117,6 +123,7 @@ import lib.handshake_rules.{
   certificateRequestRule,
   certificateRule,
   certificateVerifyRule,
+  codec,
   encryptedExtensionsRule,
   hashLength,
   offerOf,
@@ -184,9 +191,9 @@ public export data EngineLimits = EngineLimits {
   maxPostHandshakeRun : Int,
 } deriving (Eq, Debug)
 
-{- | Ten certificates (six intermediates, the leaf and three spare), two
-   change_cipher_specs (one per server flight), and thirty-two
-   post-handshake messages between two application records. -}
+{- | The bounds `configFor` keeps: room for the leaf and x509's default
+   path with some to spare, one change_cipher_spec per server flight, and a
+   run of post-handshake records between two application records. -}
 export
 defaultEngineLimits : EngineLimits
 defaultEngineLimits = EngineLimits {
@@ -250,12 +257,15 @@ public export data Negotiated = Negotiated {
   certificateRequested : Bool,
 }
 
--- | What the engine gives back.
+{- | What the engine gives back. `Unsent input` answers a `Send` or an
+   `UpdateKeys` given after our close_notify: nothing of it was sent, and the
+   engine is as it was, its read side still open. -}
 public export data Output =
   | Transmit Bytes
   | Deliver Bytes
   | Established Negotiated
   | PeerClosed
+  | Unsent Input
   | Closed Ending
 
 -- # State
@@ -315,6 +325,7 @@ export data Engine = Engine {
   held : List Input,
   dropped : Int,
   run : Int,
+  updateOwed : Bool,
   state : State,
 }
 
@@ -324,10 +335,6 @@ export data Engine = Engine {
 -- (RFC 8446 § 5.1).
 initialRecordVersion : Int
 initialRecordVersion = 0x0301
-
--- | A codec refusal as a `Reason`.
-codec : Result CodecError a -> Result Reason a
-codec r = mapErr CodecRefused r
 
 {- | `content` of type `ct` as one record under the write keys, and the
    engine whose write keys have moved past it; a plaintext record when there
@@ -364,26 +371,23 @@ alertPayload : AlertLevel -> AlertDescription -> Result Reason Bytes
 alertPayload lvl d = codec (alertBytes Alert { level = lvl, description = d })
 
 {- | The engine closed for `reason`: the fatal alert of the reason under the
-   write keys of the moment, then `Closed`. An alert that cannot be sealed is
-   not sent. -}
+   write keys of the moment, then `Closed`. After our close_notify nothing
+   more may be sent (RFC 8446 § 6.1), so the alert is not; nor is one that
+   cannot be sealed. -}
 refuse : Engine -> Reason -> (Engine, List Output)
 refuse engine reason =
   let d = alertFor reason
   let ending = AlertSent d reason
   let closed = { engine | state = Ended ending, held = [] }
-  let sent = do
-    payload <- alertPayload Fatal d
-    sealedRecord closed AlertContent payload
-  match sent
-    Ok (after, record) => (after, [Transmit record, Closed ending])
-    Err _ => (closed, [Closed ending])
-
--- | The step a rule allows, or the refusal of the reason it gives.
-orRefuse : Engine ->
-  Result Reason (Engine, List Output) ->
-  (Engine, List Output)
-orRefuse engine (Err reason) = refuse engine reason
-orRefuse _ (Ok done) = done
+  match engine.state
+    WriteClosed => (closed, [Closed ending])
+    _ =>
+      let sent = do
+        payload <- alertPayload Fatal d
+        sealedRecord closed AlertContent payload
+      match sent
+        Ok (after, record) => (after, [Transmit record, Closed ending])
+        Err _ => (closed, [Closed ending])
 
 -- # Starting
 
@@ -410,9 +414,10 @@ start config entropy time identity =
     held = [],
     dropped = 0,
     run = 0,
+    updateOwed = False,
     state = Ended Canceled,
   }
-  orRefuse blank (do
+  resultOrElse (refuse blank) (do
     hello <- codec (clientHelloMessage identity entropy None)
     offer <- codec (offerOf hello)
     record <- codec (recordBytes Handshake initialRecordVersion hello)
@@ -446,16 +451,21 @@ step engine input = match engine.state
 connectedInput : Engine -> Input -> (Engine, List Output)
 connectedInput engine (Received bytes) = received engine bytes
 connectedInput engine (Send bytes) = match engine.state
-  WriteClosed => (engine, [])
-  _ => orRefuse engine (sealedAll engine ApplicationData (fragments bytes))
+  WriteClosed => (engine, [Unsent (Send bytes)])
+  _ =>
+    resultOrElse
+      (refuse engine)
+      (sealedAll engine ApplicationData (fragments bytes))
 connectedInput engine UpdateKeys = match engine.state
-  WriteClosed => (engine, [])
-  _ => orRefuse engine (keyUpdate engine UpdateRequested)
+  WriteClosed => (engine, [Unsent UpdateKeys])
+  _ => resultOrElse (refuse engine) (keyUpdate engine UpdateRequested)
 connectedInput engine Close = match engine.state
   WriteClosed => (engine, [])
   ReadClosed =>
-    orRefuse engine (closeNotify engine (Ended Shutdown) [Closed Shutdown])
-  _ => orRefuse engine (closeNotify engine WriteClosed [])
+    resultOrElse
+      (refuse engine)
+      (closeNotify engine (Ended Shutdown) [Closed Shutdown])
+  _ => resultOrElse (refuse engine) (closeNotify engine WriteClosed [])
 
 -- | The close_notify record, then the engine in `next` and `after` as the
 -- outputs that follow it.
@@ -471,7 +481,7 @@ closeNotify engine next after = do
 -- | `Close` before the handshake is done: user_canceled, then close_notify
 -- (RFC 8446 § 6.1).
 canceled : Engine -> (Engine, List Output)
-canceled engine = orRefuse engine (do
+canceled engine = resultOrElse (refuse engine) (do
   cancel <- alertPayload Warning UserCanceled
   notify <- alertPayload Warning CloseNotify
   (after, sent) <- sealedAll engine AlertContent [cancel, notify]
@@ -512,23 +522,24 @@ merged inbox = Inbox {
   backSize = 0,
 }
 
-{- | The next whole record and the inbox after it, or `None` while the bytes
-   received do not hold one. The chunks are joined only when they complete
-   the header or the record the window starts. -}
-popRecord : Inbox -> Result CodecError (Option (Record, Inbox))
+{- | The next whole record, or `None` while the bytes received do not hold
+   one, and the inbox after it. The chunks are joined only when they
+   complete the header or the record the window starts, and the inbox given
+   back keeps what was joined, so no later input joins it again. -}
+popRecord : Inbox -> Result CodecError (Option Record, Inbox)
 popRecord inbox = do
   found <- nextRecord inbox.front
   match found
-    Some (record, rest) => Ok (Some (record, { inbox | front = rest }))
+    Some (record, rest) => Ok (Some record, { inbox | front = rest })
     None =>
       if inbox.backSize > 0
         && remaining inbox.front + inbox.backSize >= recordNeed inbox.front then
         popRecord (merged inbox)
       else
-        Ok None
+        Ok (None, inbox)
 
 -- | `bytes` received: every whole record they complete, in order, until the
--- engine closes.
+-- engine closes, and then the KeyUpdate those records asked for.
 received : Engine -> Bytes -> (Engine, List Output)
 received engine bytes = match engine.state
   ReadClosed => (engine, [])
@@ -542,28 +553,46 @@ received engine bytes = match engine.state
           back = bytes :: inbox.back,
           backSize = inbox.backSize + B.length bytes,
         }
-    drain { engine | inbox = added } []
+    let (drained, out) = drain { engine | inbox = added } []
+    answered drained out
 
 -- | The records the inbox holds, each handled in turn, the outputs so far
 -- newest first.
 drain : Engine -> List (List Output) -> (Engine, List Output)
 drain engine acc = match engine.state
-  Ended _ => (engine, flatten acc)
-  ReadClosed => (engine, flatten acc)
+  Ended _ => (engine, concatReversed acc)
+  ReadClosed => (engine, concatReversed acc)
   _ => match popRecord engine.inbox
     Err e => closing (refuse engine (CodecRefused e)) acc
-    Ok None => (engine, flatten acc)
-    Ok (Some (record, rest)) =>
+    Ok (None, kept) => ({ engine | inbox = kept }, concatReversed acc)
+    Ok (Some record, rest) =>
       let (next, out) = onRecord { engine | inbox = rest } record
       drain next (out :: acc)
 
--- | The outputs gathered newest first, in order.
-flatten : List (List Output) -> List Output
-flatten acc = flatMap identity (reverse acc)
+-- | The lists gathered newest first, joined oldest first.
+concatReversed : List (List Output) -> List Output
+concatReversed acc = flatMap identity (reverse acc)
 
 -- | The last step's outputs after those gathered.
 closing : (Engine, List Output) -> List (List Output) -> (Engine, List Output)
-closing (engine, out) acc = (engine, flatten (out :: acc))
+closing (engine, out) acc = (engine, concatReversed (out :: acc))
+
+{- | `out`, then the one KeyUpdate that answers every request among the
+   records of the input while the write side is open (RFC 8446 § 4.6.3).
+   It is sent at the end of the input, so a run of requests in one input is
+   answered once, and before the data of any later `Send`. -}
+answered : Engine -> List Output -> (Engine, List Output)
+answered engine out =
+  if not engine.updateOwed then
+    (engine, out)
+  else match engine.state
+    Ended _ => (engine, out)
+    _ =>
+      let (next, sent) =
+        resultOrElse
+          (refuse engine)
+          (keyUpdate { engine | updateOwed = False } UpdateNotRequested)
+      (next, out ++ sent)
 
 -- | One record: a change_cipher_spec, or a record opened under the read keys
 -- when there are any.
@@ -631,11 +660,18 @@ otherContent engine ct plain = match (ct, engine.state)
   (AlertContent, _) => match readAlert plain
     Err e => refuse engine (CodecRefused e)
     Ok alert => alertEnded engine alert
-  (ApplicationData, state) if reads state => (
-    { engine | run = 0 },
-    if B.isEmpty plain then [] else [Deliver plain],
-  )
+  (ApplicationData, state) if reads state => applicationData engine plain
   _ => refuse engine (OutOfState (RecordArrived ct))
+
+{- | An application record: its data delivered, and the run of
+   post-handshake records ended. An empty one carries nothing to deliver,
+   so it neither counts in the run nor ends it. -}
+applicationData : Engine -> Bytes -> (Engine, List Output)
+applicationData engine plain =
+  if B.isEmpty plain then
+    (engine, [])
+  else
+    ({ engine | run = 0 }, [Deliver plain])
 
 -- | The connection ended by an alert of the peer's: nothing is sent.
 alertEnded : Engine -> Alert -> (Engine, List Output)
@@ -645,7 +681,8 @@ alertEnded engine alert =
 
 {- | An alert after the handshake: close_notify closes the read side, and
    with the write side closed too it ends the connection; user_canceled is
-   dropped (RFC 8446 § 6.1); any other alert ends it. -}
+   dropped (RFC 8446 § 6.1) and counts in the run of post-handshake records,
+   which bounds how many a peer can send; any other alert ends it. -}
 peerAlert : Engine -> Bytes -> (Engine, List Output)
 peerAlert engine plain = match readAlert plain
   Err e => refuse engine (CodecRefused e)
@@ -655,17 +692,18 @@ peerAlert engine plain = match readAlert plain
       [PeerClosed, Closed Shutdown],
     )
     _ => ({ engine | state = ReadClosed, inbox = emptyInbox }, [PeerClosed])
-  Ok (Alert { description = UserCanceled }) => (engine, [])
+  Ok (Alert { description = UserCanceled }) =>
+    resultOrElse (refuse engine) (map (next => (next, [])) (counted engine))
   Ok alert => alertEnded engine alert
 
 -- | Every whole message the joiner holds, each handled in turn.
 frames : Engine -> List (List Output) -> (Engine, List Output)
 frames engine acc = match engine.state
-  Ended _ => (engine, flatten acc)
-  ReadClosed => (engine, flatten acc)
+  Ended _ => (engine, concatReversed acc)
+  ReadClosed => (engine, concatReversed acc)
   _ => match popFrame engine.joiner
     Err e => closing (refuse engine (CodecRefused e)) acc
-    Ok None => (engine, flatten acc)
+    Ok None => (engine, concatReversed acc)
     Ok (Some (frame, rest)) =>
       let (next, out) = onFrame { engine | joiner = rest } frame
       frames next (out :: acc)
@@ -689,11 +727,11 @@ onMessage engine frame message = match engine.state
   WaitServerHello hello => match message
     ServerHelloMessage sh => serverHello engine hello frame sh
     HelloRetryRequestMessage hrr => match hello.retry
-      None => orRefuse engine (helloRetry engine hello frame hrr)
+      None => resultOrElse (refuse engine) (helloRetry engine hello frame hrr)
       Some _ => refuse engine (OutOfState SecondRetry)
     _ => unexpected engine frame
   WaitEncryptedExtensions keyed => match message
-    EncryptedExtensionsMessage exts => orRefuse engine (do
+    EncryptedExtensionsMessage exts => resultOrElse (refuse engine) (do
       encryptedExtensionsRule keyed.keyedOffer exts
       Ok (
         { engine | state = WaitCertificateOrRequest (added keyed frame) },
@@ -701,18 +739,22 @@ onMessage engine frame message = match engine.state
       ))
     _ => unexpected engine frame
   WaitCertificateOrRequest keyed => match message
-    CertificateRequestMessage request => orRefuse engine (do
+    CertificateRequestMessage request => resultOrElse (refuse engine) (do
       certificateRequestRule keyed.keyedOffer request
       Ok ({ engine | state = WaitCertificate (asked (added keyed frame)) }, []))
     CertificateMessage certificate =>
-      orRefuse engine (serverCertificate engine keyed frame certificate)
+      resultOrElse
+        (refuse engine)
+        (serverCertificate engine keyed frame certificate)
     _ => unexpected engine frame
   WaitCertificate keyed => match message
     CertificateMessage certificate =>
-      orRefuse engine (serverCertificate engine keyed frame certificate)
+      resultOrElse
+        (refuse engine)
+        (serverCertificate engine keyed frame certificate)
     _ => unexpected engine frame
   WaitCertificateVerify keyed auth => match message
-    CertificateVerifyMessage verify => orRefuse engine (do
+    CertificateVerifyMessage verify => resultOrElse (refuse engine) (do
       scheme <- certificateVerifyRule
         auth.leaf
         (transcriptHash keyed.transcript)
@@ -735,15 +777,16 @@ onMessage engine frame message = match engine.state
    and a KeyUpdate turns the keys; both count against the bound. Anything
    else is refused, a CertificateRequest included. -}
 postHandshake : Engine -> Frame -> HandshakeMessage -> (Engine, List Output)
-postHandshake engine _ (NewSessionTicketMessage _) = orRefuse engine (do
-  next <- counted engine
-  Ok (next, []))
-postHandshake engine _ (KeyUpdateMessage request) = orRefuse engine (do
-  next <- counted engine
-  peerKeyUpdate next request)
+postHandshake engine _ (NewSessionTicketMessage _) =
+  resultOrElse (refuse engine) (map (next => (next, [])) (counted engine))
+postHandshake engine _ (KeyUpdateMessage request) =
+  let turned = do
+    next <- counted engine
+    peerKeyUpdate next request
+  resultOrElse (refuse engine) turned
 postHandshake engine frame _ = unexpected engine frame
 
--- | `engine` with one more post-handshake message counted, or the refusal
+-- | `engine` with one more post-handshake record counted, or the refusal
 -- when the bound is spent.
 counted : Engine -> Result Reason Engine
 counted engine =
@@ -754,20 +797,26 @@ counted engine =
     Ok ({ engine | run = engine.run + 1 })
 
 {- | The server's KeyUpdate: the read keys turned to the next generation, and
-   when it asks for one, our KeyUpdate under the write keys we have before
-   they turn. A key change must end its record (RFC 8446 § 5.1). With the
-   write side closed nothing is sent. -}
+   when it asks for one, our KeyUpdate owed (`answered` sends it). A key
+   change must end its record (RFC 8446 § 5.1). With the write side closed
+   nothing is owed. -}
 peerKeyUpdate : Engine ->
   KeyUpdateRequest ->
   Result Reason (Engine, List Output)
-peerKeyUpdate engine request =
-  if not (isAligned engine.joiner) then
-    Err (OutOfState (KeyChangeUnaligned KeyUpdateType))
+peerKeyUpdate engine request = do
+  endsRecord engine KeyUpdateType
+  let turned = { engine | reading = map updated engine.reading }
+  match (request, engine.state)
+    (UpdateRequested, Connected) => Ok ({ turned | updateOwed = True }, [])
+    _ => Ok (turned, [])
+
+-- | `Ok` when the message of type `t` just read ended its record (§ 5.1).
+endsRecord : Engine -> HandshakeType -> Result Reason Unit
+endsRecord engine t =
+  if isAligned engine.joiner then
+    Ok ()
   else
-    let turned = { engine | reading = map updated engine.reading }
-    match (request, engine.state)
-      (UpdateRequested, Connected) => keyUpdate turned UpdateNotRequested
-      _ => Ok (turned, [])
+    Err (OutOfState (KeyChangeUnaligned t))
 
 -- | `keyed` once the server has asked for a certificate.
 asked : Keyed -> Keyed
@@ -778,8 +827,10 @@ added : Keyed -> Frame -> Keyed
 added keyed frame =
   { keyed | transcript = addMessage keyed.transcript frame.encoding }
 
--- | A HelloRetryRequest the rules accept: the second ClientHello, with its
--- cookie, in a record of version 0x0303 (RFC 8446 § 4.1.4, § 4.4.1).
+{- | A HelloRetryRequest the rules accept: the second ClientHello, with its
+   cookie, in a record of version 0x0303 (RFC 8446 § 4.1.4, § 4.4.1). It
+   must end its record, as a ServerHello does (§ 5.1): what follows it was
+   sent before the server read the second ClientHello. -}
 helloRetry : Engine ->
   Hello ->
   Frame ->
@@ -787,6 +838,7 @@ helloRetry : Engine ->
   Result Reason (Engine, List Output)
 helloRetry engine hello frame hrr = do
   retry <- retryRule hello.offer hrr
+  endsRecord engine ServerHelloType
   replaced <- codec (retryTranscript hello.helloTranscript)
   second <- codec
     (clientHelloMessage engine.identity engine.entropy (Some retry.retryCookie))
@@ -856,7 +908,7 @@ serverCertificate engine keyed frame certificate = do
       identity = engine.identity,
       offer = keyed.keyedOffer,
     }
-    (certificate : Certificate).requestContext
+    certificate.requestContext
     certificate.entries
   Ok ({ engine | state = WaitCertificateVerify (added keyed frame) auth }, [])
 
@@ -884,7 +936,7 @@ serverFinished engine keyed auth scheme frame verifyData =
     let throughServer = addMessage keyed.transcript frame.encoding
     let serverHash = transcriptHash throughServer
     let master = masterSecret keyed.handshake
-    orRefuse engine (do
+    resultOrElse (refuse engine) (do
       (certificates, clientHash) <- clientCertificate
         keyed.requested
         throughServer
@@ -941,9 +993,9 @@ clientCertificate True throughServer _ = do
 -- | The held inputs done in order, stopping at a refusal, with the outputs
 -- so far newest first.
 heldDone : Engine -> List Input -> List (List Output) -> (Engine, List Output)
-heldDone engine [] acc = (engine, flatten acc)
+heldDone engine [] acc = (engine, concatReversed acc)
 heldDone engine (input :: rest) acc =
   let (next, out) = connectedInput engine input
   match next.state
-    Ended _ => (next, flatten (out :: acc))
+    Ended _ => (next, concatReversed (out :: acc))
     _ => heldDone next rest (out :: acc)

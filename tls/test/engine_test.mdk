@@ -208,6 +208,7 @@ data Seen =
   | SeenDeliver Bytes
   | SeenEstablished Int Int Int (List Certificate) Bool Bool
   | SeenPeerClosed
+  | SeenUnsent Input
   | SeenClosed Ending
   deriving (Eq, Debug)
 
@@ -223,6 +224,7 @@ seenOf (Established n) =
     n.retried
     n.certificateRequested
 seenOf PeerClosed = SeenPeerClosed
+seenOf (Unsent i) = SeenUnsent i
 seenOf (Closed e) = SeenClosed e
 
 -- | The outputs after the last `Transmit`.
@@ -737,6 +739,24 @@ test "after the handshake: a KeyUpdate requested is answered with one KeyUpdate 
         other =>
           fail "expected one KeyUpdate and one record, got \{debug other}")
 
+test "after the handshake: five KeyUpdates that ask for an update, one per record in one input, turn the read keys five times and are answered by one KeyUpdate after the input's data, under the old write keys" = withConnection
+  (session open => match updateFlood open 1 5 "after"
+    Err why => fail why
+    Ok records =>
+      let (turned, answer) = fed open.ready (Received records)
+      let (_, sent) = fed turned (Send (B.encodeUtf8 "next"))
+      match (answer, sent)
+        ([SeenDeliver text, reply], [record]) => expectAll [
+          expectEqual (B.encodeUtf8 "after") text,
+          expectEqual (Ok (Handshake, keyUpdateOf 0)) (sentUnder open 0 reply),
+          expectEqual
+            (Ok (ApplicationData, B.encodeUtf8 "next"))
+            (sentUnder open 1 record),
+        ]
+        other =>
+          fail
+            "expected the data, one KeyUpdate and then one record, got \{debug other}")
+
 -- | The outputs of the engine when `contents` arrive as the server's records
 -- under generation 0.
 arriving : Open -> List (ContentType, Bytes) -> Result String (List Seen)
@@ -782,11 +802,14 @@ flood : Open -> Int -> Bytes -> String -> Result String Bytes
 flood open n message text =
   sealedAt open 0 (replicate n (Handshake, message) ++ [dataOf text])
 
--- | The server's records of `n` KeyUpdates, each under the generation the
--- last one turned to, then `text` as data under the generation after them.
-updateFlood : Open -> Int -> String -> Result String Bytes
-updateFlood open n text = do
-  updates <- traverse (i => sealedAt open i [(Handshake, keyUpdateOf 0)]) [0..n]
+{- | The server's records of `n` KeyUpdates of `request_update` `value`, each
+   under the generation the last one turned to, then `text` as data under
+   the generation after them. -}
+updateFlood : Open -> Int -> Int -> String -> Result String Bytes
+updateFlood open value n text = do
+  updates <- traverse
+    (i => sealedAt open i [(Handshake, keyUpdateOf value)])
+    [0..n]
   final <- sealedAt open n [dataOf text]
   Ok (B.concat (updates ++ [final]))
 
@@ -839,17 +862,68 @@ test "after the handshake: a NewSessionTicket is read and dropped; tickets and K
       (
         "KeyUpdates at the bound, then data under the last generation",
         graded
-          (receiving open (updateFlood open runBound "after"))
+          (receiving open (updateFlood open 0 runBound "after"))
           (expectEqual [SeenDeliver (B.encodeUtf8 "after")]),
       ),
       (
         "KeyUpdates one past the bound",
         graded (receiving
           open
-          (updateFlood open (runBound + 1) "after")) (out => expectAll [
+          (updateFlood open 0 (runBound + 1) "after")) (out => expectAll [
           refusedWith UnexpectedMessage out,
           expectEqual overBound (reasonOf out),
         ]),
+      ),
+    ])
+
+test "after the handshake: a user_canceled alert counts in the run as a ticket does; an empty application record neither counts nor ends the run" = withConnection
+  (session open =>
+    let overBound = Some (OverBound PostHandshakeMessages runBound)
+    let canceled = (AlertContent, alertWith 1 90)
+    let refusedOverBound out = expectAll [
+      refusedWith UnexpectedMessage out,
+      expectEqual overBound (reasonOf out),
+    ]
+    expectRows [
+      (
+        "user_canceled alerts at the bound, then data",
+        graded
+          (arriving open (replicate runBound canceled ++ [dataOf "after"]))
+          (expectEqual [SeenDeliver (B.encodeUtf8 "after")]),
+      ),
+      (
+        "500 user_canceled alerts, then data",
+        graded
+          (arriving open (replicate 500 canceled ++ [dataOf "after"]))
+          refusedOverBound,
+      ),
+      (
+        "tickets at the bound, an empty application record, then data",
+        graded
+          (arriving
+            open
+            (replicate runBound (Handshake, ticketMessage)
+              ++ [dataOf "", dataOf "after"]))
+          (expectEqual [SeenDeliver (B.encodeUtf8 "after")]),
+      ),
+      (
+        "tickets at the bound, an empty application record, tickets at the bound",
+        graded
+          (arriving
+            open
+            (replicate runBound (Handshake, ticketMessage)
+              ++ [dataOf ""]
+              ++ replicate runBound (Handshake, ticketMessage)))
+          refusedOverBound,
+      ),
+      (
+        "tickets at the bound, an empty application record, one ticket, then data",
+        graded
+          (arriving
+            open
+            (replicate runBound (Handshake, ticketMessage)
+              ++ [dataOf "", (Handshake, ticketMessage), dataOf "after"]))
+          refusedOverBound,
       ),
     ])
 
@@ -945,7 +1019,14 @@ test "after the handshake: user_canceled is dropped and the data after it is rea
 eachOn : Engine -> List Input -> List (List Seen)
 eachOn engine inputs = map (i => snd (fed engine i)) inputs
 
-test "after the handshake: Close sends close_notify and closes the write side, so nothing is sent after it; the peer's data is still read, and its close_notify then closes both directions" = withConnection
+-- | The outputs of each of `inputs`, given to `engine` in turn.
+inTurn : Engine -> List Input -> List (List Seen)
+inTurn _ [] = []
+inTurn engine (input :: rest) =
+  let (next, out) = fed engine input
+  out :: inTurn next rest
+
+test "after the handshake: Close sends close_notify and closes the write side, so nothing is sent after it and Send and UpdateKeys give Unsent and change nothing; the peer's data is still read, and its close_notify then closes both directions" = withConnection
   (session open =>
     let (closed, sent) = fed open.ready Close
     let afterwards =
@@ -962,10 +1043,53 @@ test "after the handshake: Close sends close_notify and closes the write side, s
           other => fail "expected one record, got \{debug other}",
       ),
       (
-        "no Send, UpdateKeys or Close sends anything after it",
+        "Send and UpdateKeys after it give Unsent with the input; a second Close gives nothing",
         expectEqual
-          [[], [], []]
+          [[SeenUnsent (Send (B.encodeUtf8 "x"))], [SeenUnsent UpdateKeys], []]
           (eachOn closed [Send (B.encodeUtf8 "x"), UpdateKeys, Close]),
+      ),
+      (
+        "Send and UpdateKeys before the peer's data change nothing: it is delivered, then its close_notify ends both",
+        match afterwards
+          Err why => fail why
+          Ok records =>
+            expectEqual
+              [
+                [SeenUnsent (Send (B.encodeUtf8 "x"))],
+                [SeenUnsent UpdateKeys],
+                [
+                  SeenDeliver (B.encodeUtf8 "late"),
+                  SeenPeerClosed,
+                  SeenClosed Shutdown,
+                ],
+              ]
+              (inTurn closed [
+                Send (B.encodeUtf8 "x"),
+                UpdateKeys,
+                Received records,
+              ]),
+      ),
+      (
+        "Send and UpdateKeys between the peer's data and its close_notify change nothing",
+        match afterwards
+          Err why => fail why
+          Ok records =>
+            let (lateData, notify) = match recordEnds records
+              end :: _ => B.splitAt end records
+              [] => (records, empty)
+            expectEqual
+              [
+                [SeenDeliver (B.encodeUtf8 "late")],
+                [SeenUnsent (Send (B.encodeUtf8 "x"))],
+                [SeenUnsent UpdateKeys],
+                [SeenPeerClosed, SeenClosed Shutdown],
+              ]
+              (inTurn closed [
+                Received lateData,
+                Send (B.encodeUtf8 "x"),
+                UpdateKeys,
+                Received notify,
+              ]),
       ),
       (
         "the peer's data is delivered, then its close_notify ends both",
@@ -1037,6 +1161,38 @@ test "after the handshake: the peer's close_notify gives PeerClosed and what fol
                 fail "expected close_notify and the ending, got \{debug other}",
           ),
         ])
+
+-- | The outputs of a refusal after our close_notify: the ending alone, with
+-- the alert it names, and nothing transmitted.
+endedSilently : AlertDescription -> List Seen -> Expectation
+endedSilently alert [SeenClosed (AlertSent d _)] = expectEqual alert d
+endedSilently _ other = fail "expected the ending alone, got \{debug other}"
+
+test "after the handshake: a refusal after our close_notify ends the connection and transmits nothing; the same refusal before it transmits its alert" = withConnection
+  (session open =>
+    let (closed, _) = fed open.ready Close
+    let junk = recordOf 23 0x0303 (asBytes (replicate 17 0))
+    let tickets = flood open (runBound + 1) ticketMessage "after"
+    expectRows [
+      (
+        "a record no key opens, after our close_notify",
+        endedSilently BadRecordMac (snd (fed closed (Received junk))),
+      ),
+      (
+        "a record no key opens, before it",
+        refusedWith BadRecordMac (snd (fed open.ready (Received junk))),
+      ),
+      (
+        "tickets one past the bound, after our close_notify",
+        graded
+          (map (r => snd (fed closed (Received r))) tickets)
+          (endedSilently UnexpectedMessage),
+      ),
+      (
+        "tickets one past the bound, before it",
+        graded (receiving open tickets) (refusedWith UnexpectedMessage),
+      ),
+    ])
 
 test "before the handshake: Close sends user_canceled and then close_notify, in plaintext before a ServerHello and under the handshake keys after one, and ends Canceled" = withSession
   (session =>

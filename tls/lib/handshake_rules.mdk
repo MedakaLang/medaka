@@ -12,7 +12,7 @@
    | message | rule | refused |
    |---|---|---|
    | ServerHello | `serverHelloRule` | no supported_versions; a version, suite, group or session id echo that was not offered; a share X25519 refuses; after a HelloRetryRequest, another suite |
-   | HelloRetryRequest | `retryRule` | the same version, suite and echo rules; a key_share (the one group offered was shared); no cookie, so nothing would change |
+   | HelloRetryRequest | `retryRule` | no supported_versions (missing_extension); the same version, suite and echo rules; a key_share (the one group offered was shared); no cookie, so nothing would change |
    | EncryptedExtensions | `encryptedExtensionsRule` | the extension rules; a server_name that is not empty |
    | CertificateRequest | `certificateRequestRule` | a context that is not empty; no signature_algorithms |
    | Certificate | `certificateRule` | a context that is not empty; no certificate; more than the bound; an entry x509 cannot read; the path `verifyServerPath` refuses |
@@ -31,12 +31,16 @@
 
    # The order of the ServerHello's checks
 
-   supported_versions is looked for first, so a TLS 1.2 ServerHello is
-   protocol_version whatever else it holds or lacks; a TLS 1.3 ServerHello
-   whose random ends in a downgrade sentinel is accepted, since this client
-   offers TLS 1.3 alone. The extension rules come next, then the suite, the
-   echo and the share. A missing key_share is missing_extension (§ 6.2,
-   § 9.2).
+   The codec reads a ServerHello without supported_versions by none of
+   TLS 1.3's own rules (`lib.messages`), and `serverHelloRule` looks for
+   supported_versions first, so such a hello is protocol_version whatever
+   else it holds, unless the codec cannot read it at all (a field cut short,
+   a length past its end: decode_error; a repeated extension:
+   illegal_parameter). A HelloRetryRequest must hold supported_versions
+   (§ 4.1.4): one without is missing_extension. A TLS 1.3 ServerHello whose
+   random ends in a downgrade sentinel is accepted, since this client offers
+   TLS 1.3 alone. The extension rules come next, then the suite, the echo
+   and the share. A missing key_share is missing_extension (§ 6.2, § 9.2).
 
    # Alerts
 
@@ -173,7 +177,8 @@ public export data Mismatch =
   deriving (Eq, Debug)
 
 -- | A bound of the engine's: change_cipher_spec records dropped, and
--- post-handshake messages since the last application record.
+-- post-handshake messages and user_canceled alerts since the last
+-- application record that held data.
 public export data Bound =
   | DroppedChangeCipherSpecs
   | PostHandshakeMessages
@@ -232,7 +237,18 @@ signatureAlert (RsaSchemeOnEcKey _ _) = IllegalParameter
 signatureAlert (HashNotOfCurve _ _) = IllegalParameter
 signatureAlert SignatureInvalid = DecryptError
 
--- | The alert of a path x509 refuses (RFC 8446 § 6.2).
+{- | The alert of a path x509 refuses (RFC 8446 § 6.2). The mapping is
+   rustls's except in four places:
+
+   - an issuer signature that does not verify: bad_certificate, where
+     rustls sends decrypt_error;
+   - a signature algorithm refused, or an issuer key or scheme that does
+     not fit: unsupported_certificate, where rustls sends decrypt_error;
+   - an issuer without keyCertSign: bad_certificate, where rustls sends
+     unknown_ca;
+   - a refusal of the path's shape (an issuer that is not a CA, a path
+     length or a count exceeded, a CA as the leaf, the search budget
+     spent): bad_certificate, where rustls sends certificate_unknown. -}
 export
 certificateAlert : PathRefusal -> AlertDescription
 certificateAlert (ExtensionRefused _ _) = BadCertificate
@@ -326,6 +342,7 @@ required holder t exts = match extensionNamed t exts
   None => Err (ExtensionMissing holder t)
 
 -- | A codec refusal as a `Reason`.
+export
 codec : Result CodecError a -> Result Reason a
 codec r = mapErr CodecRefused r
 
@@ -410,11 +427,13 @@ serverHelloRule offer retry hello = do
     }
 
 {- | What a HelloRetryRequest asks for, judged against the offer (§ 4.1.4).
-   This client shares a key for every group it offers, so a key_share in a
-   retry is refused either way; only a cookie changes the second hello. -}
+   It must hold supported_versions. This client shares a key for every group
+   it offers, so a key_share in a retry is refused either way; only a cookie
+   changes the second hello. -}
 export
 retryRule : Offer -> ServerHello -> Result Reason Retry
 retryRule offer hello = do
+  _ <- required InRetry supportedVersionsExtension hello.extensions
   _ <- selectedVersion hello
   firstFault (answerFault InRetry offer) hello.extensions
   suite <- offeredSuite hello.cipherSuite
@@ -510,6 +529,7 @@ certificateRule v context entries =
   else do
     firstFault
       (answerFault InCertificateEntry v.offer)
+      -- Six records declare `extensions`; the lambda's record is named.
       (flatMap (entry => (entry : CertificateEntry).extensions) entries)
     certs <- traverse readEntry (zip [0..count] entries)
     match certs

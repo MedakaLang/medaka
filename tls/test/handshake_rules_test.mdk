@@ -34,7 +34,9 @@ import lib.client_hello.{
   offeredSchemes,
 }
 import lib.engine.{Ending(..), Input(..), Output(..), configFor, start, step}
+import lib.handshake.{HandshakeType(..)}
 import lib.handshake_rules.{
+  Arrival(..),
   Offer,
   Reason(..),
   Validation(..),
@@ -330,15 +332,21 @@ test "domain: an alert received before the handshake is done closes with it and 
     ]
     (map seenOf (answer [recordOf 21 0x0303 (asBytes [1, 90])]))
 
--- | A HelloRetryRequest that asks for nothing but `cookie` to be echoed.
-retryOf : Bytes -> Bytes
-retryOf cookie =
-  helloOf
+-- | A HelloRetryRequest message that asks for nothing but `cookie` to be
+-- echoed.
+retryMessage : Bytes -> Bytes
+retryMessage cookie =
+  handshakeOf
+    2
     (serverHelloBody 0x0303 helloRetryRequestRandom (entropySessionId
       entropy) 0x1303 0 [
       versions,
       extensionOf 44 (vectorOf 2 cookie),
     ])
+
+-- | That HelloRetryRequest in a record of its own.
+retryOf : Bytes -> Bytes
+retryOf cookie = plain (retryMessage cookie)
 
 -- | The bytes of every `Transmit`, in order.
 transmitted : List Output -> List Bytes
@@ -361,6 +369,32 @@ test "domain: a HelloRetryRequest with a cookie is answered with one record of v
         (Some (UnexpectedMessage, State))
         (engineVerdict (drop 1 (answer [retryOf cookie, retryOf cookie]))),
     ]
+
+test "domain: a HelloRetryRequest must end its record: with a ServerHello after it in the same record it is unexpected_message, and a ServerHello in the next record is taken" =
+  let cookie = B.encodeUtf8 "a cookie"
+  let hello = handshakeOf 2 (helloBody 0x1303 0 [versions, keyShare])
+  let unopened = recordOf 23 0x0303 (asBytes (replicate 17 0))
+  expectRows [
+    (
+      "in one record",
+      expectEqual
+        [
+          SeenTransmit,
+          SeenClosed
+            (AlertSent
+              UnexpectedMessage
+              (OutOfState (KeyChangeUnaligned ServerHelloType))),
+        ]
+        (map seenOf (answer [plain (B.concat [retryMessage cookie, hello])])),
+    ),
+    (
+      "in two records, then a record no key opens",
+      expectEqual
+        (Some (BadRecordMac, Protection))
+        (engineVerdict
+          (drop 1 (answer [retryOf cookie, plain hello, unopened]))),
+    ),
+  ]
 
 -- # The certificate alert
 

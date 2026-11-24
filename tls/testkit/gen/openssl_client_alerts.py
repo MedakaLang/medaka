@@ -153,6 +153,8 @@ def retry(sid, exts, suite=0x1303):
 
 VERSION_13 = ext(43, u16(0x0304))
 COOKIE = ext(44, u16(4) + b'abcd')
+RENEGOTIATION_INFO = ext(0xff01, b'\x00')
+EXTENDED_MASTER_SECRET = ext(0x17, b'')
 
 
 class Dialogue:
@@ -179,6 +181,11 @@ def cases():
                                    suite=0xcca9, exts=[])]),
         ('a TLS 1.2 ServerHello (no supported_versions) without the sentinel',
          lambda sid: [server_hello(sid, suite=0xcca9, exts=[])]),
+        ('a TLS 1.2 ServerHello (no supported_versions) with renegotiation_info alone (a 5-byte block)',
+         lambda sid: [server_hello(sid, suite=0xcca9, exts=[RENEGOTIATION_INFO])]),
+        ('a TLS 1.2 ServerHello (no supported_versions) with compression method 1',
+         lambda sid: [server_hello(sid, suite=0xcca9, compression=1,
+                                   exts=[EXTENDED_MASTER_SECRET, RENEGOTIATION_INFO])]),
         ('a TLS 1.3 ServerHello whose random ends in the TLS 1.2 sentinel',
          lambda sid: [server_hello(sid, random=os.urandom(24) + DOWNGRADE_12)]),
         ('cipher suite not offered (0x1301)',

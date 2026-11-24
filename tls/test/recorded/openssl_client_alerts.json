@@ -25,6 +25,18 @@
       "verdict": "alert"
     },
     {
+      "alert": "protocol_version",
+      "level": "fatal",
+      "name": "a TLS 1.2 ServerHello (no supported_versions) with renegotiation_info alone (a 5-byte block)",
+      "verdict": "alert"
+    },
+    {
+      "alert": "protocol_version",
+      "level": "fatal",
+      "name": "a TLS 1.2 ServerHello (no supported_versions) with compression method 1",
+      "verdict": "alert"
+    },
+    {
       "name": "a TLS 1.3 ServerHello whose random ends in the TLS 1.2 sentinel",
       "verdict": "waits"
     },
