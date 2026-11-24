@@ -425,3 +425,25 @@ test "no signature medaka check prints for lib/*.mdk names IO" =
   match libSources ()
     Err e => fail e
     Ok files => expectEach (ioRows files)
+
+-- # No module of the library imports the pure project
+
+-- The pure sqlite project is a design reference on another branch. A binding
+-- module that imports it would take that project's types and its build with it.
+importsPure : String -> Bool
+importsPure line =
+  let t = trim line
+  startsWith "import sqlite." t || t == "import sqlite"
+
+pureImportRows : List String -> <IO> List (String, Expectation)
+pureImportRows [] = []
+pureImportRows (f :: fs) =
+  let found =
+    map
+      (src => filter importsPure (lines src))
+      (readFile "\{projectDir ()}/lib/\{f}")
+  (f, expectNoFindings "imports of sqlite/" found) :: pureImportRows fs
+
+test "no module under lib/ imports sqlite/" = match libSources ()
+  Err e => fail e
+  Ok files => expectEach (pureImportRows files)

@@ -1,0 +1,90 @@
+{- | The error kinds of `lib.error`: every code of the table, the extended and
+   unknown codes, and the message of a binding error.
+
+   Codes come from SQLite's result-code table (`sqlite3.h` 3.46.1, lines
+   448-473) and the extended code 2067 from `SQLITE_CONSTRAINT_UNIQUE`. The
+   resultCode of the eight shared classes is copied by value from the pure
+   sqlite project's error classes; nothing here imports that project. -}
+
+import lib.error.{ErrorKind(..), bindingError, fromCode, kindOf, resultCode}
+import test.{Expectation, expectAll, expectEach, expectEqual}
+
+-- The kind table: each primary code and the kind it maps to. Code 69 is
+-- the binding's own refusal and is not a SQLite code.
+codeKinds : List (Int, ErrorKind)
+codeKinds = [
+  (1, SqlError),
+  (2, Internal),
+  (3, Perm),
+  (4, Abort),
+  (5, Busy),
+  (6, Locked),
+  (7, NoMem),
+  (8, ReadOnly),
+  (9, Interrupt),
+  (10, IoError),
+  (11, Corrupt),
+  (12, NotFound),
+  (13, Full),
+  (14, CantOpen),
+  (15, Protocol),
+  (16, Empty),
+  (17, Schema),
+  (18, TooBig),
+  (19, ConstraintFailed),
+  (20, Mismatch),
+  (21, Misuse),
+  (22, NoLfs),
+  (23, Auth),
+  (24, Format),
+  (25, Range),
+  (26, NotADatabase),
+  (69, Unsupported),
+]
+
+-- Each code reads as its kind, and each kind's binding error carries its code.
+kindRow : (Int, ErrorKind) -> (String, Expectation)
+kindRow (c, k) = (
+  "code \{c}",
+  expectAll [
+    expectEqual k (kindOf c),
+    expectEqual c (resultCode (bindingError k "m")),
+  ],
+)
+
+test "every code of the kind table maps to its kind" =
+  expectEach (map kindRow codeKinds)
+
+-- The eight classes of the pure sqlite project's error module, by value.
+test "resultCode of the eight shared kinds" = expectAll [
+  expectEqual 1 (resultCode (bindingError SqlError "m")),
+  expectEqual 19 (resultCode (bindingError ConstraintFailed "m")),
+  expectEqual 20 (resultCode (bindingError Mismatch "m")),
+  expectEqual 11 (resultCode (bindingError Corrupt "m")),
+  expectEqual 26 (resultCode (bindingError NotADatabase "m")),
+  expectEqual 10 (resultCode (bindingError IoError "m")),
+  expectEqual 69 (resultCode (bindingError Unsupported "m")),
+  expectEqual 2 (resultCode (bindingError Internal "m")),
+]
+
+-- A primary code the table does not name is kept as `Other n`, and its binding
+-- error reads back as n.
+test "an unknown primary code is Other n" = expectAll [
+  expectEqual (Other 27) (kindOf 27),
+  expectEqual (Other 100) (kindOf 100),
+  expectEqual 27 (resultCode (bindingError (Other 27) "m")),
+]
+
+-- An extended code reads its primary code's kind; the code kept in the record
+-- is the extended one, and resultCode gives the primary code, 19.
+test "an extended code maps to its primary kind" = expectAll [
+  expectEqual ConstraintFailed (kindOf 2067),
+  expectEqual 2067 (fromCode 2067 "UNIQUE constraint failed: u.a").code,
+  expectEqual 19 (resultCode (fromCode 2067 "UNIQUE constraint failed: u.a")),
+]
+
+-- Display prints the message alone, for a person; the kind decides.
+test "display prints the message only" =
+  expectEqual
+    "the database is closed"
+    (display (bindingError Misuse "the database is closed"))
