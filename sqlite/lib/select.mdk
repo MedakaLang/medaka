@@ -1528,24 +1528,35 @@ infoTable (JoinSource { srcTable = t }) = t
 tableMask : C.Table -> List Bool
 tableMask table = map (_ => True) table.columns ++ [False]
 
+-- One join of the FROM, ready to run: the rows of its table and their width,
+-- the kind, the ON term as it applies at this join, and the ON term held back
+-- for the whole FROM (`stepHeld`) when it names a table to the join's right.
+data JoinStep = JoinStep {
+  stepKind : JoinKind,
+  stepRows : List (List Cell),
+  stepWidth : Int,
+  stepPred : List Cell -> Bool,
+  stepHeld : Option (List Cell -> Bool),
+}
+
 -- Nested-loop the tables left-to-right: start with the `from` table's rows,
 -- then for each join apply its ON predicate (compiled over the COMBINED lookup)
 -- against the next table's rows, keeping the rows its kind selects (INNER: matched
 -- only; LEFT/RIGHT/FULL: matched plus the null-padded unmatched side; CROSS: the
 -- whole product).  The `infos` head is the `from` table; the tail pairs 1:1 with
 -- `joins`.  The accumulated LEFT width is threaded so RIGHT/FULL can null-pad the
--- left side even when the left side is empty.
+-- left side even when the left side is empty.  A held-back ON term filters the
+-- finished product, as a WHERE term does.
 runJoins : Resolver ->
   List JoinSource ->
   List Join ->
   Result DbError (List (List Cell))
 runJoins _ [] _ = Ok []
-runJoins lookup (headInfo :: tailInfos) js =
-  nestLoop
-    lookup
-    (infoCells headInfo)
-    (infoWidth headInfo)
-    (zipJoins js tailInfos)
+runJoins lookup (headInfo :: tailInfos) js = do
+  steps <- joinSteps lookup (infoWidth headInfo) js tailInfos
+  let held = filterMap (s => s.stepHeld) steps
+  let product = nestLoop (infoCells headInfo) (infoWidth headInfo) steps
+  Ok (filter (row => all (p => p row) held) product)
 
 -- Pair each join with its table's cells + width (parallel lists; over-length is dropped).
 zipJoins : List Join -> List JoinSource -> List (Join, List (List Cell), Int)
@@ -1554,27 +1565,75 @@ zipJoins _ [] = []
 zipJoins (j :: js) (info :: infos) =
   (j, infoCells info, infoWidth info) :: zipJoins js infos
 
-nestLoop : Resolver ->
+-- Every join compiled, left to right, with the width of the tables before it
+-- (`lw0` is the `from` table's).  An ON term that names a table past its own
+-- join is accepted only where SQLite accepts it: the join is inner and the FROM
+-- holds no RIGHT or FULL join.
+joinSteps : Resolver ->
+  Int ->
+  List Join ->
+  List JoinSource ->
+  Result DbError (List JoinStep)
+joinSteps lookup lw0 js0 infos0 = go lw0 (zipJoins js0 infos0)
+  where
+    outerSide = any (j => isRightOrFull (joinKind j)) js0
+    go _ [] = Ok []
+    go lw ((j, right, w) :: rest) = do
+      step <- joinStep lookup outerSide (lw + w) j right w
+      more <- go (lw + w) rest
+      Ok (step :: more)
+
+isRightOrFull : JoinKind -> Bool
+isRightOrFull JRight = True
+isRightOrFull JFull = True
+isRightOrFull _ = False
+
+-- One join's step.  CROSS has no predicate: the product is unconditional, so its
+-- stored placeholder `on` is never compiled.  Every other kind compiles its real
+-- ON over the combined lookup, so a name that does not resolve is that error
+-- before any scope refusal.  `reach` is the width of the tables up to and
+-- including this join's.
+joinStep : Resolver ->
+  Bool ->
+  Int ->
+  Join ->
   List (List Cell) ->
   Int ->
-  List (Join, List (List Cell), Int) ->
-  Result DbError (List (List Cell))
-nestLoop _ left _ [] = Ok left
-nestLoop lookup left lw ((j, right, w) :: rest) = do
-  onPred <- joinPred lookup j
-  nestLoop
-    lookup
-    (crossFilter (joinKind j) lw w onPred left right)
-    (lw + w)
-    rest
+  Result DbError JoinStep
+joinStep lookup outerSide reach j right w = do
+  let base = JoinStep {
+    stepKind = joinKind j,
+    stepRows = right,
+    stepWidth = w,
+    stepPred = _ => True,
+    stepHeld = None,
+  }
+  match joinKind j
+    JCross => Ok base
+    kind => do
+      onPred <- compilePred lookup (joinOn j)
+      if not (namesBeyond lookup reach (joinOn j)) then
+        Ok ({ base | stepPred = onPred })
+      else match (kind, outerSide)
+        (JInner, False) => Ok ({ base | stepHeld = Some onPred })
+        _ => Err (SqlError "ON clause references tables to its right")
 
--- The ON predicate to apply for one join.  CROSS has no predicate — the product
--- is unconditional — so its stored placeholder `on` is never compiled; every
--- other kind compiles its real ON over the combined lookup.
-joinPred : Resolver -> Join -> Result DbError (List Cell -> Bool)
-joinPred lookup j = match joinKind j
-  JCross => Ok (_ => True)
-  _ => compilePred lookup (joinOn j)
+-- Does an expression name a column that lives at or past slot `reach` of the
+-- combined row, in a table to the right of the join it belongs to?  A name the
+-- resolver does not resolve names no table.
+namesBeyond : Resolver -> Int -> SqlExpr -> Bool
+namesBeyond lookup reach (ECol name) = match lookup name
+  Resolved r => r.slot >= reach
+  _ => False
+namesBeyond lookup reach e = any (namesBeyond lookup reach) (subExprs e)
+
+nestLoop : List (List Cell) -> Int -> List JoinStep -> List (List Cell)
+nestLoop left _ [] = left
+nestLoop left lw (s :: rest) =
+  nestLoop
+    (crossFilter s.stepKind lw s.stepWidth s.stepPred left s.stepRows)
+    (lw + s.stepWidth)
+    rest
 
 -- Combine the accumulated LEFT rows with one join table's RIGHT rows, keeping the
 -- rows the join kind selects.  The combined row is always `left ++ right` (layout
