@@ -1,0 +1,12 @@
+# The generated and recorded files of tls/test/recorded/, each held to its row
+# by tls/testkit/recorded_test.mdk. Never in VECTORS.toml.
+
+[[file]]
+path = "record_vectors.json"
+sha256 = "5c16af3a40416751b461b770ef15b2a90a854ad69a5d211f714ff5137d1cd00f"
+bytes = 4303245
+command = "python3 -I tls/testkit/gen/record_vectors.py"
+python = "3.13.5"
+library = "cryptography 43.0.0"
+entropy = "none"
+varies = "nothing"

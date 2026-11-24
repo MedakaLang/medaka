@@ -1,0 +1,132 @@
+{- | Decides whether the generated and recorded files of `tls/test/recorded/`
+   are what their ledger, `tls/test/RECORDED.toml`, says.
+
+   Every `[[file]]` row of the ledger states the `path` (relative to the
+   directory), the `sha256` in lowercase hex, the `bytes` count, the
+   `command` that makes the file, the `python` and `library` versions the
+   command ran under, the `entropy` source, and what `varies` when the
+   command is run again. Every field is a string, but `bytes`. A finding is
+   a file whose digest or size differs from its row, a file with no row and
+   a row with no file. A ledger that cannot be read or parsed, and a row
+   missing a field, are an `Err`, never an empty report.
+
+   `xcrypto.testkit.provenance` reads the other ledger shape, the one of
+   vendored upstream files (`[source]` and an `upstream` name per row), and
+   has no place for a command, a version or an entropy source. -}
+import bytes as B
+import crypto.sha256.{sha256}
+import fs.{walkFiles}
+import hex.{encode}
+import list.{range}
+import path.{joinPath}
+import set as Set
+import toml.{Toml, getInt, getString, parse, tableCount, tableEntry}
+import xcrypto.testkit.boundary.{Report(..)}
+
+-- | One `[[file]]` row of the ledger.
+public export data Entry = Entry {
+  path : String,
+  digest : String,
+  size : Int,
+  command : String,
+  python : String,
+  library : String,
+  entropy : String,
+  varies : String,
+} deriving (Eq, Debug)
+
+entryAt : Toml -> Int -> Result String Entry
+entryAt doc i = do
+  row <- toResult
+    "ledger row \{intToString i} is missing"
+    (tableEntry "file" i doc)
+  match (
+    getString "path" row,
+    getString "sha256" row,
+    getInt "bytes" row,
+    getString "command" row,
+    getString "python" row,
+    getString "library" row,
+    getString "entropy" row,
+    getString "varies" row,
+  )
+    (Some p, Some d, Some n, Some c, Some py, Some lib, Some e, Some v) => Ok
+      Entry {
+        path = p,
+        digest = d,
+        size = n,
+        command = c,
+        python = py,
+        library = lib,
+        entropy = e,
+        varies = v,
+      }
+    _ =>
+      Err
+        "ledger row \{intToString i} needs path, sha256, bytes, command, python, library, entropy and varies"
+
+-- | The rows of `doc`, in order.
+export
+entriesFrom : Toml -> Result String (List Entry)
+entriesFrom doc = traverse (entryAt doc) (range 0 (tableCount "file" doc))
+
+-- | The rows of the ledger text `src`.
+export
+parseLedger : String -> Result String (List Entry)
+parseLedger src = do
+  doc <- parse src
+  entriesFrom doc
+
+-- | The findings for one row whose file is present at `full`.
+entryFindings : String -> Entry -> <FileRead> Result String (List String)
+entryFindings full row = do
+  raw <- mapErr (e => "could not read \{full}: \{e}") (readFileBytes full)
+  let content = B.fromArrayAssumeByteDomain raw
+  let got = encode (sha256 content)
+  let digestFinding =
+    if got == row.digest then
+      []
+    else
+      ["\{full}: sha256 is \{got}, the ledger says \{row.digest}"]
+  let sizeFinding =
+    if B.length content == row.size then
+      []
+    else
+      [
+        "\{full}: \{intToString (B.length content)} bytes, the ledger says \{intToString row.size}",
+      ]
+  Ok (digestFinding ++ sizeFinding)
+
+-- | The findings for every row, reading only the files in `present`.
+checkEntries : String ->
+  Set.Set String ->
+  List Entry ->
+  <FileRead> Result String (List String)
+checkEntries dir present rows = map (flatMap identity) (traverse checkRow rows)
+  where
+    checkRow row =
+      let full = joinPath dir row.path
+      if Set.has full present then
+        entryFindings full row
+      else
+        Ok ["\{full}: the ledger has a row for it, and no such file exists"]
+
+{- | Checks every file under `dir` against the ledger at `ledger`. Row paths
+   are relative to `dir`, and `scanned` is the number of rows. -}
+export
+checkRecorded : (ledger : String) ->
+  (dir : String) ->
+  <FileRead> Result String Report
+checkRecorded ledger dir = do
+  src <- mapErr
+    (e => "could not read the ledger \{ledger}: \{e}")
+    (readFile ledger)
+  rows <- mapErr (e => "\{ledger}: \{e}") (parseLedger src)
+  present <- mapErr (e => "could not walk \{dir}: \{e}") (walkFiles dir)
+  found <- checkEntries dir (Set.fromList present) rows
+  let named = Set.fromList (map (row => joinPath dir row.path) rows)
+  let orphans =
+    map
+      (p => "\{p}: no row in the ledger")
+      (filter (p => not (Set.has p named)) present)
+  Ok Report { scanned = length rows, findings = found ++ orphans }

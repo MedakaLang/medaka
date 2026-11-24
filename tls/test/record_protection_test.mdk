@@ -1,0 +1,997 @@
+{- | `lib.record_protection` against records that an independent implementation
+   made, and against hostile records built here.
+
+   # The generated rows
+
+   `tls/test/recorded/record_vectors.json` holds 416 records that
+   `tls/testkit/gen/record_vectors.py` sealed with Python's cryptography package's
+   ChaCha20-Poly1305 and its own HKDF-Expand-Label, from the `s hs traffic`
+   secret of RFC 8448 (`tls/test/vectors/rfc8448.txt:309`): generations 0 to
+   3 by `traffic upd`, sequence numbers 0, 1, 255, 256, 2^32 - 1, 2^32,
+   2^48 + 5 and 2^62 - 2, contents of 0, 1, 255 and 2^14 bytes, and the
+   paddings 0, 1, 15 and the largest that fits where each fits. Each row is
+   `protect`ed from its generation and sequence number and must equal the
+   record byte for byte, `unprotect`ed back to its content, and made
+   again by `updated` from generation 0 after one record per generation.
+
+   # The refusals
+
+   Each class of the module's refusal table is a record built here under
+   the same key, with the alert it asks for, and beside it the record of the
+   same shape that is accepted. The limit is reached with `protectionAt`.
+
+   # The controls
+
+   A control copies `tls/lib` into a scratch project, changes
+   `record_protection.mdk` in one place, and runs a probe over the copy with
+   `medaka run`: the probe prints one line for each named input. The same
+   probe over the real module prints the expected line for each; over the
+   copy, the line of the control's named input is not the expected one.
+
+   Runs natively: it reads a file and spawns `medaka run`. -}
+import array.{setInPlace}
+import bytes.{Bytes}
+import bytes as B
+import hex.{decode, encode}
+import json.{Json(..), asArray, asInt, asString, get, parse}
+import list.{drop, nub, replicate}
+import list as L
+import string.{contains, join, lines, replaceAll, split, startsWith, unlines}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectNotEqual,
+  expectTrue,
+  fail,
+}
+import test_process.{boundedVerbSeconds, medakaBin, medakaRoot, underRoot}
+import xcrypto.lib.chacha20_poly1305.{seal}
+import xcrypto.lib.derive.{recordNonce}
+import xcrypto.lib.hkdf.{Prk, prkFromBytes}
+import xcrypto.testkit.scratch.{manifestWith, withTreeIn}
+import lib.alert.{AlertDescription(..)}
+import lib.key_schedule.{nextTrafficSecret, writeIv, writeKey}
+import lib.record.{ContentType(..), Record(..), nextRecord}
+import lib.record_protection.{
+  Protection,
+  ProtectionError(..),
+  maxInnerPlaintext,
+  protect,
+  protectionAlert,
+  protectionAt,
+  protectionOf,
+  sequenceLimit,
+  unprotect,
+  updated,
+}
+import lib.wire.{readerOf}
+
+-- # The rows
+
+-- | One generated row: where it was made, what it carries, and the record.
+data Row = Row {
+  generation : Int,
+  sequence : Int,
+  typeCode : Int,
+  contentSize : Int,
+  padding : Int,
+  record : Bytes,
+}
+
+-- | The traffic secret and the rows of the generated file, and the content
+-- pattern: byte `i` of a content of `n` bytes is `(mul * i + add + n) mod 256`.
+data Vectors = Vectors {
+  secret : Bytes,
+  mul : Int,
+  add : Int,
+  cases : List Row,
+}
+
+vectorsPath : Unit -> <Env "MEDAKA_ROOT"> String
+vectorsPath () = underRoot "tls/test/recorded/record_vectors.json"
+
+field : String -> Json -> Result String Json
+field name doc = toResult "no field \{name}" (get name doc)
+
+intField : String -> Json -> Result String Int
+intField name doc = do
+  v <- field name doc
+  toResult "\{name} is not an integer" (asInt v)
+
+hexField : String -> Json -> Result String Bytes
+hexField name doc = do
+  v <- field name doc
+  text <- toResult "\{name} is not a string" (asString v)
+  decode text
+
+rowOf : Json -> Result String Row
+rowOf doc = do
+  g <- intField "generation" doc
+  s <- intField "sequence" doc
+  t <- intField "content_type" doc
+  n <- intField "length" doc
+  p <- intField "padding" doc
+  r <- hexField "record" doc
+  Ok Row {
+    generation = g,
+    sequence = s,
+    typeCode = t,
+    contentSize = n,
+    padding = p,
+    record = r,
+  }
+
+vectorsOf : Json -> Result String Vectors
+vectorsOf doc = do
+  secret <- hexField "secret" doc
+  content <- field "content" doc
+  mul <- intField "mul" content
+  add <- intField "add" content
+  rowsJson <- field "rows" doc
+  items <- toResult "rows is not an array" (asArray rowsJson)
+  rows <- traverse rowOf (toList items)
+  Ok Vectors { secret = secret, mul = mul, add = add, cases = rows }
+
+loadVectors : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Vectors
+loadVectors () = do
+  text <- mapErr
+    (e => "could not read the rows: \{e}")
+    (readFile (vectorsPath ()))
+  doc <- mapErr (e => "could not parse the rows: \{e}") (parse text)
+  vectorsOf doc
+
+-- | The content of a row: `n` bytes of the generator's pattern.
+contentOf : Vectors -> Int -> Bytes
+contentOf v n =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith n (i => (v.mul * i + v.add + n) % 256))
+
+-- | The content type of an inner type code the generator uses.
+typeOfCode : Int -> ContentType
+typeOfCode 21 = AlertContent
+typeOfCode 22 = Handshake
+typeOfCode _ = ApplicationData
+
+-- | The traffic secret of generation 0.
+secretOf : Bytes -> Prk
+secretOf bytes = resultOrPanic "test" (prkFromBytes bytes)
+
+-- | The traffic secrets of generations 0 to 3.
+generations : Prk -> Array Prk
+generations first =
+  let one = nextTrafficSecret first
+  let two = nextTrafficSecret one
+  arrayFromList [first, one, two, nextTrafficSecret two]
+
+-- | The state of `secret` at sequence number `n`; the number must be in range.
+stateAt : Prk -> Int -> Protection
+stateAt secret n = match protectionAt secret n
+  Ok state => state
+  Err e => panic "stateAt: \{debug e}"
+
+-- | How a row is named in a failure.
+labelOf : Row -> String
+labelOf r =
+  "gen \{r.generation} seq \{r.sequence} len \{r.contentSize} pad \{r.padding}"
+
+-- | The index of the first byte at which `a` and `b` differ.
+firstDifference : Bytes -> Bytes -> Int
+firstDifference a b = go 0
+  where
+    limit = min (B.length a) (B.length b)
+    go i = if i >= limit || a[i] /= b[i] then i else go (i + 1)
+
+-- | A failure line for a row that `protect` did not make, or `None`.
+protectFailure : Vectors -> Array Prk -> Row -> Option String
+protectFailure v secrets r =
+  let result =
+    protect
+      (stateAt secrets[r.generation] r.sequence)
+      (typeOfCode r.typeCode)
+      (contentOf v r.contentSize)
+      r.padding
+  match result
+    Err e => Some "\{labelOf r}: protect refused with \{debug e}"
+    Ok (made, _) =>
+      if made == r.record then
+        None
+      else
+        Some
+          "\{labelOf r}: first differing byte \{firstDifference made r.record}, \{B.length made} bytes against \{B.length r.record}"
+
+-- | The fragment of a whole record, as `lib.record` reads it.
+recordOf : Bytes -> Record
+recordOf whole = Record {
+  contentType = ApplicationData,
+  legacyVersion = 771,
+  fragment = B.drop 5 whole,
+}
+
+-- | A failure line for a row that `unprotect` did not read back, or `None`.
+unprotectFailure : Vectors -> Array Prk -> Row -> Option String
+unprotectFailure v secrets r =
+  let result =
+    unprotect (stateAt secrets[r.generation] r.sequence) (recordOf r.record)
+  match result
+    Err e => Some "\{labelOf r}: unprotect refused with \{debug e}"
+    Ok (ct, content, _) =>
+      if ct == typeOfCode r.typeCode
+        && content == contentOf v r.contentSize then
+        None
+      else
+        Some "\{labelOf r}: read back a different type or content"
+
+-- | The state after one record at each of `g` generations: protect a
+-- record, then `updated`.
+afterGenerations : Int -> Protection -> Protection
+afterGenerations 0 state = state
+afterGenerations g state =
+  match protect state ApplicationData (asBytes [1, 2, 3]) 0
+    Err e => panic "afterGenerations: \{debug e}"
+    Ok (_, next) => afterGenerations (g - 1) (updated next)
+
+asBytes : List Int -> Bytes
+asBytes xs = B.fromArrayAssumeByteDomain (arrayFromList xs)
+
+-- | A failure line for a sequence-0 row that `updated` did not reach.
+updatedFailure : Vectors -> Prk -> Row -> Option String
+updatedFailure v first r =
+  let result =
+    protect
+      (afterGenerations r.generation (protectionOf first))
+      (typeOfCode r.typeCode)
+      (contentOf v r.contentSize)
+      r.padding
+  match result
+    Err e => Some "\{labelOf r}: protect refused with \{debug e}"
+    Ok (made, _) =>
+      if made == r.record then
+        None
+      else
+        Some "\{labelOf r}: differs from the row"
+
+withVectors : (Vectors -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+withVectors body = match loadVectors ()
+  Err e => fail "the generated rows are not readable: \{e}"
+  Ok v => body v
+
+test "rows: the file holds the 416 rows of 4 generations, 8 sequence numbers and 13 shapes, from the RFC 8448 secret" = withVectors
+  (v => expectAll [
+    expectEqual 416 (length v.cases),
+    expectEqual 104 (count (r => r.generation == 0) v.cases),
+    expectEqual 52 (count (r => r.sequence == 0) v.cases),
+    expectEqual 32 (count (r => r.contentSize == 16384) v.cases),
+    expectEqual (Ok (encode v.secret)) (rfc8448Secret ()),
+  ])
+
+-- | The `s hs traffic` secret as `tls/test/vectors/rfc8448.txt` states it at
+-- line 309: the octets after `expanded (32 octets):` and on the next line.
+rfc8448Secret : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String String
+rfc8448Secret () = do
+  text <- mapErr
+    (e => "could not read RFC 8448: \{e}")
+    (readFile (underRoot "tls/test/vectors/rfc8448.txt"))
+  match drop 308 (lines text)
+    first :: next :: _ =>
+      Ok
+        (replaceAll
+          " "
+          ""
+          (join "" (drop 1 (split ":" first)) ++ replaceAll " " "" next))
+    _ => Err "RFC 8448 has no line 309 and 310"
+
+test "rows: protect makes every generated record byte for byte" = withVectors
+  (v =>
+    let secrets = generations (secretOf v.secret)
+    expectEqual [] (filterMap (protectFailure v secrets) v.cases))
+
+test "rows: unprotect reads every generated record back to its type and content" = withVectors
+  (v =>
+    let secrets = generations (secretOf v.secret)
+    expectEqual [] (filterMap (unprotectFailure v secrets) v.cases))
+
+test "rows: updated, after one record per generation, resets the sequence number, so each generation's sequence 0 rows are made" = withVectors
+  (v =>
+    let first = secretOf v.secret
+    let fresh = filter (r => r.sequence == 0) v.cases
+    expectAll [
+      expectEqual 52 (length fresh),
+      expectEqual [] (filterMap (updatedFailure v first) fresh),
+    ])
+
+-- # The sequence number
+
+test "sequence: each record takes the next number, and a record made out of order is refused" = withVectors
+  (v =>
+    let first = secretOf v.secret
+    let content = contentOf v 40
+    let sender = stateAt first 7
+    match protect sender ApplicationData content 0
+      Err e => fail "protect refused: \{debug e}"
+      Ok (one, afterOne) => match protect afterOne ApplicationData content 0
+        Err e => fail "the second protect refused: \{debug e}"
+        Ok (two, _) =>
+          let wantOne = protect (stateAt first 7) ApplicationData content 0
+          let wantTwo = protect (stateAt first 8) ApplicationData content 0
+          expectAll [
+            expectEqual (map fst wantOne) (Ok one),
+            expectEqual (map fst wantTwo) (Ok two),
+            expectNotEqual one two,
+            expectEqual
+              (Ok (ApplicationData, content))
+              (map dropState (unprotect (stateAt first 7) (recordOf one))),
+            expectEqual
+              (Err (BadTag (B.length two - 5)))
+              (map dropState (unprotect (stateAt first 7) (recordOf two))),
+            expectEqual
+              (Ok (ApplicationData, content))
+              (map dropState (unprotect (stateAt first 8) (recordOf two))),
+          ])
+
+-- | A result of `unprotect` without the state, which cannot be compared.
+dropState : (ContentType, Bytes, Protection) -> (ContentType, Bytes)
+dropState (ct, content, _) = (ct, content)
+
+test "sequence: unprotect advances too, so two records in order are read and the first one again is not" = withVectors
+  (v =>
+    let first = secretOf v.secret
+    let content = contentOf v 9
+    match protect (stateAt first 0) ApplicationData content 0
+      Err e => fail "protect refused: \{debug e}"
+      Ok (one, afterOne) => match protect afterOne ApplicationData content 0
+        Err e => fail "the second protect refused: \{debug e}"
+        Ok (two, _) => match unprotect (stateAt first 0) (recordOf one)
+          Err e => fail "unprotect refused: \{debug e}"
+          Ok (_, _, receiver) => expectAll [
+            expectEqual
+              (Ok (ApplicationData, content))
+              (map dropState (unprotect receiver (recordOf two))),
+            expectEqual
+              (Err (BadTag (B.length one - 5)))
+              (map dropState (unprotect receiver (recordOf one))),
+          ])
+
+-- # Identity
+
+-- | The padding that is the largest to fit with `n` bytes of content.
+largestPadding : Int -> Int
+largestPadding n = maxInnerPlaintext - 1 - n
+
+-- | A failure line for a record that `protect` made and `unprotect` did not
+-- read back through `lib.record`'s own framing, or `None`.
+roundTripFailure : Prk -> Vectors -> (ContentType, Int, Int) -> Option String
+roundTripFailure first v (ct, n, pad) =
+  let label = "\{debug ct} len \{n} pad \{pad}"
+  let content = contentOf v n
+  match protect (stateAt first 3) ct content pad
+    Err e => Some "\{label}: protect refused with \{debug e}"
+    Ok (whole, _) => match nextRecord (readerOf whole)
+      Ok (Some (framed, _)) => match unprotect (stateAt first 3) framed
+        Ok (ct2, content2, _) =>
+          if ct2 == ct && content2 == content then
+            None
+          else
+            Some "\{label}: read back a different type or content"
+        Err e => Some "\{label}: unprotect refused with \{debug e}"
+      _ => Some "\{label}: lib.record does not read the record"
+
+test "identity: protect then unprotect returns the type and content, over lengths, paddings and types" = withVectors
+  (v =>
+    let first = secretOf v.secret
+    let cases =
+      flatMap
+        (ct =>
+          flatMap
+            (n =>
+              map
+                (pad => (ct, n, pad))
+                (filter
+                  (<= largestPadding n)
+                  (nub [0, 1, 15, 300, largestPadding n])))
+            (filter
+              (n => n > 0 || ct == ApplicationData)
+              [0, 1, 2, 15, 16, 17, 255, 256, 1000, 16383, 16384]))
+        [ApplicationData, Handshake, AlertContent]
+    expectAll [
+      expectTrue (length cases > 100),
+      expectEqual [] (filterMap (roundTripFailure first v) cases),
+    ])
+
+-- # The refusals
+
+-- | The fragment of a record under `first` at sequence number `n` whose
+-- inner plaintext is `inner`, as a sender that sealed it would make it.
+sealedAt : Prk -> Int -> Bytes -> Bytes
+sealedAt first n inner =
+  let len = B.length inner + 16
+  let header = asBytes [23, 3, 3, len / 256, len % 256]
+  let nonce = resultOrPanic "test" (recordNonce (writeIv first) n)
+  match seal (writeKey first) nonce header inner
+    Ok body => body
+    Err _ => panic "sealedAt"
+
+-- | An `application_data` record of the fragment, as `lib.record` reads it.
+fragmentRecord : Bytes -> Record
+fragmentRecord body = Record {
+  contentType = ApplicationData,
+  legacyVersion = 771,
+  fragment = body,
+}
+
+-- | The refusal of `unprotect` at sequence number 5 over a record whose
+-- inner plaintext is `inner`.
+readInner : Prk -> Bytes -> Result ProtectionError (ContentType, Bytes)
+readInner first inner =
+  map
+    dropState
+    (unprotect (stateAt first 5) (fragmentRecord (sealedAt first 5 inner)))
+
+-- | `bytes` with the byte at `i` changed.
+withByteChanged : Int -> Bytes -> Bytes
+withByteChanged i bytes =
+  let copy = B.toArray bytes
+  setInPlace i (bitXor 1 copy[i]) copy
+  B.fromArrayAssumeByteDomain copy
+
+-- | `n` bytes of 7, then `tail`.
+sevens : Int -> List Int -> Bytes
+sevens n tail = asBytes (replicate n 7 ++ tail)
+
+test "refuse (receive): a tag that does not verify is bad_record_mac; the record unchanged is read" = withVectors
+  (v =>
+    let first = secretOf v.secret
+    let good = sealedAt first 5 (sevens 20 [23])
+    let last = B.length good - 1
+    expectAll [
+      expectEqual
+        (Ok (ApplicationData, sevens 20 []))
+        (map dropState (unprotect (stateAt first 5) (fragmentRecord good))),
+      expectEqual
+        (Err (BadTag (B.length good)))
+        (map
+          dropState
+          (unprotect
+            (stateAt first 5)
+            (fragmentRecord (withByteChanged last good)))),
+      expectEqual
+        (Err (BadTag (B.length good)))
+        (map
+          dropState
+          (unprotect
+            (stateAt first 5)
+            (fragmentRecord (withByteChanged 0 good)))),
+      expectEqual BadRecordMac (protectionAlert (BadTag 40)),
+    ])
+
+test "refuse (receive): a ciphertext under 17 bytes is bad_record_mac; one of 17 is read" = withVectors
+  (v =>
+    let first = secretOf v.secret
+    let seventeen = sealedAt first 5 (asBytes [23])
+    expectAll [
+      expectEqual 17 (B.length seventeen),
+      expectEqual
+        (Ok (ApplicationData, asBytes []))
+        (map
+          dropState
+          (unprotect (stateAt first 5) (fragmentRecord seventeen))),
+      expectEqual
+        (Err (BadTag 16))
+        (map
+          dropState
+          (unprotect (stateAt first 5) (fragmentRecord (B.take 16 seventeen)))),
+      expectEqual
+        (Err (BadTag 0))
+        (map
+          dropState
+          (unprotect (stateAt first 5) (fragmentRecord (asBytes [])))),
+    ])
+
+test "refuse (receive): an inner plaintext over 2^14 + 1 is record_overflow; one of exactly 2^14 + 1 is read" = withVectors
+  (v =>
+    let first = secretOf v.secret
+    expectAll [
+      expectEqual 16385 maxInnerPlaintext,
+      expectEqual
+        (Ok (ApplicationData, sevens 16384 []))
+        (readInner first (sevens 16384 [23])),
+      expectEqual
+        (Err (InnerTooLong 16386))
+        (readInner first (sevens 16385 [23])),
+      expectEqual RecordOverflow (protectionAlert (InnerTooLong 16386)),
+    ])
+
+test "refuse (receive): an inner plaintext of zeros only is unexpected_message; zeros before a type are padding" = withVectors
+  (v =>
+    let first = secretOf v.secret
+    expectAll [
+      expectEqual
+        (Err AllZeroInner)
+        (readInner first (asBytes [0, 0, 0, 0, 0])),
+      expectEqual (Err AllZeroInner) (readInner first (asBytes [0])),
+      expectEqual
+        (Ok (ApplicationData, asBytes [0, 0]))
+        (readInner first (asBytes [0, 0, 23, 0, 0, 0])),
+      expectEqual UnexpectedMessage (protectionAlert AllZeroInner),
+    ])
+
+test "refuse (receive): an inner type of change_cipher_spec or an unassigned one is unexpected_message; the three protected types are read" = withVectors
+  (v =>
+    let first = secretOf v.secret
+    expectAll [
+      expectEqual
+        (Err (InnerTypeRefused 20))
+        (readInner first (asBytes [9, 9, 20])),
+      expectEqual
+        (Err (InnerTypeRefused 24))
+        (readInner first (asBytes [9, 9, 24])),
+      expectEqual
+        (Err (InnerTypeRefused 1))
+        (readInner first (asBytes [9, 9, 1])),
+      expectEqual
+        (Err (InnerTypeRefused 255))
+        (readInner first (asBytes [9, 9, 255])),
+      expectEqual
+        (Ok (ApplicationData, asBytes [9, 9]))
+        (readInner first (asBytes [9, 9, 23])),
+      expectEqual
+        (Ok (Handshake, asBytes [9, 9]))
+        (readInner first (asBytes [9, 9, 22])),
+      expectEqual
+        (Ok (AlertContent, asBytes [9, 9]))
+        (readInner first (asBytes [9, 9, 21])),
+      expectEqual UnexpectedMessage (protectionAlert (InnerTypeRefused 20)),
+    ])
+
+test "refuse (receive): a zero-length handshake or alert content is unexpected_message; an empty application_data content is read" = withVectors
+  (v =>
+    let first = secretOf v.secret
+    expectAll [
+      expectEqual
+        (Err (EmptyContent Handshake))
+        (readInner first (asBytes [22])),
+      expectEqual
+        (Err (EmptyContent AlertContent))
+        (readInner first (asBytes [21, 0, 0])),
+      expectEqual
+        (Ok (ApplicationData, asBytes []))
+        (readInner first (asBytes [23])),
+      expectEqual
+        (Ok (Handshake, asBytes [4]))
+        (readInner first (asBytes [4, 22])),
+      expectEqual UnexpectedMessage (protectionAlert (EmptyContent Handshake)),
+    ])
+
+test "refuse (receive): an outer type other than application_data is unexpected_message; application_data is read" = withVectors
+  (v =>
+    let first = secretOf v.secret
+    let body = sealedAt first 5 (asBytes [9, 23])
+    let outer ct = unprotect (stateAt first 5) Record {
+      contentType = ct,
+      legacyVersion = 771,
+      fragment = body,
+    }
+    expectAll [
+      expectEqual
+        (Ok (ApplicationData, asBytes [9]))
+        (map dropState (outer ApplicationData)),
+      expectEqual
+        (Err (OuterTypeRefused Handshake))
+        (map dropState (outer Handshake)),
+      expectEqual
+        (Err (OuterTypeRefused AlertContent))
+        (map dropState (outer AlertContent)),
+      expectEqual
+        (Err (OuterTypeRefused ChangeCipherSpec))
+        (map dropState (outer ChangeCipherSpec)),
+      expectEqual
+        UnexpectedMessage
+        (protectionAlert (OuterTypeRefused Handshake)),
+    ])
+
+test "limit: the sequence number at sequenceLimit is refused in both directions; the one before it is made and read, and then the limit is reached" = withVectors
+  (v =>
+    let first = secretOf v.secret
+    let content = contentOf v 12
+    let atLimit = stateAt first sequenceLimit
+    let before = stateAt first (sequenceLimit - 1)
+    expectAll [
+      expectEqual 4611686018427387903 sequenceLimit,
+      expectEqual
+        (Err (SequenceExhausted sequenceLimit))
+        (map fst (protect atLimit ApplicationData content 0)),
+      expectEqual
+        (Err (SequenceExhausted sequenceLimit))
+        (map
+          dropState
+          (unprotect
+            atLimit
+            (fragmentRecord (sealedAt first 5 (asBytes [23]))))),
+      expectEqual
+        (Err (SequenceOutOfRange (-1)))
+        (map (_ => ()) (protectionAt first (-1))),
+      expectEqual (Ok ()) (map (_ => ()) (protectionAt first sequenceLimit)),
+      expectEqual (Ok ()) (map (_ => ()) (protectionAt first 0)),
+      expectEqual InternalError (protectionAlert (SequenceExhausted 0)),
+      lastRecord first content before,
+    ])
+
+-- | The record at `sequenceLimit - 1` is made and read, and the state after
+-- it is at the limit.
+lastRecord : Prk -> Bytes -> Protection -> Expectation
+lastRecord first content before = match protect before ApplicationData content 0
+  Err e => fail "protect refused at sequenceLimit - 1: \{debug e}"
+  Ok (whole, after) => expectAll [
+    expectEqual
+      (Err (SequenceExhausted sequenceLimit))
+      (map fst (protect after ApplicationData content 0)),
+    expectEqual
+      (Ok (ApplicationData, content))
+      (map
+        dropState
+        (unprotect (stateAt first (sequenceLimit - 1)) (recordOf whole))),
+  ]
+
+test "refuse (send): content, type byte and padding over 2^14 + 1 are refused; exactly 2^14 + 1 is made" = withVectors
+  (v =>
+    let first = secretOf v.secret
+    let sender = stateAt first 0
+    let sent n pad =
+      map fst (protect sender ApplicationData (contentOf v n) pad)
+    expectAll [
+      expectEqual (Err (ContentTooLong 16384 1)) (sent 16384 1),
+      expectEqual (Err (ContentTooLong 0 16385)) (sent 0 16385),
+      expectEqual (Err (ContentTooLong 16385 0)) (sent 16385 0),
+      expectEqual (Err (ContentTooLong 0 sequenceLimit)) (sent 0 sequenceLimit),
+      expectEqual (Ok (5 + 16385 + 16)) (map B.length (sent 16384 0)),
+      expectEqual (Ok (5 + 16385 + 16)) (map B.length (sent 0 16384)),
+      expectEqual (Ok (5 + 16385 + 16)) (map B.length (sent 255 16129)),
+      expectEqual InternalError (protectionAlert (ContentTooLong 16386 0)),
+    ])
+
+test "refuse (send): a negative padding, and an empty handshake or alert content, are refused; an empty application_data content is made" = withVectors
+  (v =>
+    let first = secretOf v.secret
+    let sender = stateAt first 0
+    let sent ct n pad = map fst (protect sender ct (contentOf v n) pad)
+    expectAll [
+      expectEqual (Err (NegativePadding (-1))) (sent ApplicationData 3 (-1)),
+      expectEqual (Err (EmptyContent Handshake)) (sent Handshake 0 0),
+      expectEqual (Err (EmptyContent AlertContent)) (sent AlertContent 0 7),
+      expectEqual (Ok (5 + 1 + 16)) (map B.length (sent ApplicationData 0 0)),
+      expectEqual (Ok (5 + 2 + 16)) (map B.length (sent Handshake 1 0)),
+    ])
+
+test "alerts: each refusal asks for the alert of RFC 8446 section 5, and a local one for internal_error" = expectAll
+  [
+    expectEqual BadRecordMac (protectionAlert (BadTag 0)),
+    expectEqual RecordOverflow (protectionAlert (InnerTooLong 16386)),
+    expectEqual UnexpectedMessage (protectionAlert AllZeroInner),
+    expectEqual UnexpectedMessage (protectionAlert (InnerTypeRefused 20)),
+    expectEqual UnexpectedMessage (protectionAlert (EmptyContent AlertContent)),
+    expectEqual
+      UnexpectedMessage
+      (protectionAlert (OuterTypeRefused Handshake)),
+    expectEqual InternalError (protectionAlert (SequenceExhausted 1)),
+    expectEqual InternalError (protectionAlert (SequenceOutOfRange 1)),
+    expectEqual InternalError (protectionAlert (ContentTooLong 1 1)),
+    expectEqual InternalError (protectionAlert (NegativePadding 1)),
+  ]
+
+-- # The controls
+
+-- | The modules of `tls/lib` that `record_protection.mdk` loads.
+copiedModules : List String
+copiedModules = [
+  "alert",
+  "codec_error",
+  "key_schedule",
+  "record",
+  "record_protection",
+  "wire",
+]
+
+-- | One control: the probe line of its named input, and the one change to
+-- `record_protection.mdk` (every `old` replaced by `new`, and `extra`
+-- appended) that must move that line.
+data Control = Control {
+  label : String,
+  probeLine : String,
+  old : String,
+  new : String,
+  extra : String,
+}
+
+-- | The nine controls, in the order of the probe's lines.
+controls : List Control
+controls = [
+  Control {
+    label = "no tag check: the last byte of the tag changed",
+    probeLine = "tag",
+    old = "(open k nonce (headerOf version (B.length body)) body)",
+    new = "(unchecked k nonce (headerOf version (B.length body)) body)",
+    extra =
+      """
+
+unchecked k nonce aad body = match seal k nonce aad body
+  Ok both => Some (B.take (B.length body - tagSize) both)
+  Err _ => None
+""",
+  },
+  Control {
+    label = "no inner-length check: 2^14 + 2 inner bytes",
+    probeLine = "overflow",
+    old = "if size > maxInnerPlaintext then",
+    new = "if size > 1000000 then",
+    extra = "",
+  },
+  Control {
+    label = "no all-zero check: an inner plaintext of zeros",
+    probeLine = "zeros",
+    old = "let last = lastNonZero inner (size - 1)",
+    new = "let last = max 0 (lastNonZero inner (size - 1))",
+    extra = "",
+  },
+  Control {
+    label = "inner change_cipher_spec accepted",
+    probeLine = "ccs",
+    old = "innerTypeOf _ = None",
+    new = "innerTypeOf 20 = Some ChangeCipherSpec\ninnerTypeOf _ = None",
+    extra = "",
+  },
+  Control {
+    label = "an empty handshake content accepted",
+    probeLine = "emptyhs",
+    old = "if last == 0 && mustNotBeEmpty ct then",
+    new = "if False && mustNotBeEmpty ct then",
+    extra = "",
+  },
+  Control {
+    label = "no outer-type check",
+    probeLine = "outer",
+    old = "else if outer /= ApplicationData then",
+    new = "else if False then",
+    extra = "",
+  },
+  Control {
+    label =
+      "the nonce takes the sequence number little-endian: the row at 2^32",
+    probeLine = "nonce",
+    old = "recordNonce v n)",
+    new = "recordNonce v (swapped n))",
+    extra =
+      """
+
+swapped n = fold (acc i => acc * 256 + bitAnd (shiftRight n (8 * i)) 255) 0 [0..=7]
+""",
+  },
+  Control {
+    label =
+      "updated does not reset the sequence number: the generation-1 row at sequence 0",
+    probeLine = "reset",
+    old =
+      """updated (Protection { traffic = secret }) =
+  protectionOf (nextTrafficSecret secret)""",
+    new =
+      """updated (Protection { traffic = secret, sequence = n }) = match protectionOf (nextTrafficSecret secret)
+  Protection { traffic = t, key = k, iv = v } => Protection { traffic = t, key = k, iv = v, sequence = n }""",
+    extra = "",
+  },
+  Control {
+    label = "no limit: protect at sequenceLimit",
+    probeLine = "limit",
+    old = "if sequenceOf state >= sequenceLimit then",
+    new = "if sequenceOf state > sequenceLimit then",
+    extra = "",
+  },
+]
+
+-- | The record of the row at `g`, `s`, `n` and no padding.
+rowAt : Vectors -> Int -> Int -> Int -> Result String Row
+rowAt v g s n =
+  let hits =
+    filter
+      (r =>
+        r.generation == g
+          && r.sequence == s
+          && r.contentSize == n
+          && r.padding == 0)
+      v.cases
+  match hits
+    [r] => Ok r
+    _ => Err "no single row at generation \{g} sequence \{s} length \{n}"
+
+-- | The inputs of the probe: its text, and the line it prints for each
+-- control's named input over the real module.
+probeOf : Vectors -> Prk -> Result String (String, List String)
+probeOf v first = do
+  nonceRow <- rowAt v 0 4294967296 1
+  resetRow <- rowAt v 1 0 1
+  let tagged =
+    withByteChanged
+      (B.length (sealedAt first 5 (sevens 20 [23])) - 1)
+      (sealedAt first 5 (sevens 20 [23]))
+  let content = encode (contentOf v 1)
+  let at5 inner = encode (sealedAt first 5 inner)
+  let reads ct body = "read (unprotect (at 5) (fragment \{ct} \"\{body}\"))"
+  let lineOf name expr = "  println (\"\{name}: \" ++ \{expr})"
+  let source = unlines [
+    "import bytes.{Bytes}",
+    "import hex.{decode, encode}",
+    "import xcrypto.lib.hkdf.{prkFromBytes}",
+    "import lib.record.{ContentType(..), Record(..)}",
+    "import lib.record_protection.{ProtectionError(..), protect, protectionAt, protectionOf, unprotect, updated, sequenceLimit}",
+    "",
+    "unhex : String -> Bytes",
+    "unhex s = match decode s",
+    "  Ok b => b",
+    "  Err e => panic e",
+    "",
+    "secret = match prkFromBytes (unhex \"\{encode v.secret}\")",
+    "  Ok p => p",
+    "  Err _ => panic \"secret\"",
+    "",
+    "at n = match protectionAt secret n",
+    "  Ok s => s",
+    "  Err _ => panic \"at\"",
+    "",
+    "fragment ct body = Record { contentType = ct, legacyVersion = 771, fragment = unhex body }",
+    "",
+    "read r = match r",
+    "  Ok (ct, body, _) => \"Ok \" ++ debug ct ++ \" \" ++ encode body",
+    "  Err e => \"Err \" ++ debug e",
+    "",
+    "made r = match r",
+    "  Ok (record, _) => encode record",
+    "  Err e => \"Err \" ++ debug e",
+    "",
+    "afterOne = match protect (protectionOf secret) ApplicationData (unhex \"010203\") 0",
+    "  Ok (_, s) => updated s",
+    "  Err _ => panic \"afterOne\"",
+    "",
+    "main =",
+    lineOf "tag" (reads "ApplicationData" (encode tagged)),
+    lineOf "overflow" (reads "ApplicationData" (at5 (sevens 16385 [23]))),
+    lineOf "zeros" (reads "ApplicationData" (at5 (asBytes [0, 0, 0, 0, 0]))),
+    lineOf "ccs" (reads "ApplicationData" (at5 (asBytes [9, 9, 20]))),
+    lineOf "emptyhs" (reads "ApplicationData" (at5 (asBytes [22]))),
+    lineOf "outer" (reads "Handshake" (at5 (asBytes [9, 23]))),
+    lineOf
+      "nonce"
+      "made (protect (at 4294967296) AlertContent (unhex \"\{content}\") 0)",
+    lineOf
+      "reset"
+      "made (protect afterOne AlertContent (unhex \"\{content}\") 0)",
+    lineOf
+      "limit"
+      "made (protect (at sequenceLimit) ApplicationData (unhex \"\{content}\") 0)",
+  ]
+  let expected = [
+    "tag: Err BadTag \{B.length tagged}",
+    "overflow: Err InnerTooLong 16386",
+    "zeros: Err AllZeroInner",
+    "ccs: Err InnerTypeRefused 20",
+    "emptyhs: Err EmptyContent Handshake",
+    "outer: Err OuterTypeRefused Handshake",
+    "nonce: \{encode nonceRow.record}",
+    "reset: \{encode resetRow.record}",
+    "limit: Err SequenceExhausted \{sequenceLimit}",
+  ]
+  Ok (source, expected)
+
+-- | The text of the module `name` of the real `tls/lib`.
+readModule : String ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (String, String)
+readModule name =
+  map (text => (name, text)) (readFile (underRoot "tls/lib/\{name}.mdk"))
+
+-- | `grade` of the lines that `medaka run` printed for `probe`, over a scratch
+-- project whose `tls/lib` is the real one with `record_protection.mdk`
+-- replaced by `moduleText`. A probe that dies after some lines is graded
+-- by the lines it printed.
+withProbe : String ->
+  String ->
+  (List String -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+withProbe moduleText probe grade = match traverse readModule copiedModules
+  Err e => fail "could not read tls/lib: \{e}"
+  Ok libs =>
+    let root = canonicalizePath (medakaRoot ())
+    let modules =
+      map
+        (m => match m
+          ("record_protection", _) => ("record_protection", moduleText)
+          other => other)
+        libs
+    let files =
+      [
+          (
+            "tls/medaka.toml",
+            manifestWith "tls" [
+              "xcrypto = \"../../xcrypto\"", "x509 = \"../../x509\""
+            ],
+          ),
+          ("tls/probe.mdk", probe),
+        ]
+        ++ map (m => ("tls/lib/\{fst m}.mdk", snd m)) modules
+    withTreeIn root files (dir => graded dir grade)
+
+-- | Builds the probe of the scratch project at `dir` natively, runs it, and
+-- grades its lines. The interpreter has no tail calls, so it cannot read an
+-- inner plaintext of 2^14 bytes.
+graded : String ->
+  (List String -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+graded dir grade =
+  let exe = "\{dir}/probe"
+  match boundedVerbSeconds 170 (medakaBin ()) [
+    "build",
+    "\{dir}/tls/probe.mdk",
+    "-o",
+    exe,
+  ]
+    Err e => fail "could not run medaka build: \{e}"
+    Ok (0, _, _) => match boundedVerbSeconds 60 exe []
+      Err e => fail "could not run the probe: \{e}"
+      Ok (code, out, err) =>
+        if out == "" then
+          fail "the probe printed nothing; it exited \{code}: \{err}"
+        else
+          grade (filter (/= "") (lines out))
+    Ok (code, out, err) => fail "medaka build exited \{code}: \{out} \{err}"
+
+-- | The line of the probe for `name`, if it printed one.
+lineFor : String -> List String -> Option String
+lineFor name printed = match filter (startsWith "\{name}: ") printed
+  l :: _ => Some l
+  [] => None
+
+test "controls: over the real module the probe prints the expected line for each named input" = withVectors
+  (v => match probeOf v (secretOf v.secret)
+    Err e => fail "no probe: \{e}"
+    Ok (probe, expected) =>
+      match readFile (underRoot "tls/lib/record_protection.mdk")
+        Err e => fail "could not read the module: \{e}"
+        Ok real =>
+          withProbe real probe (printed => expectEqual expected printed))
+
+-- | The control at `i` is red: the module with its change makes the probe
+-- print another line for its named input, or none, and the change was made.
+controlRed : Int ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+controlRed i = withVectors (v => match (
+  probeOf v (secretOf v.secret),
+  L.get i controls,
+)
+  (Err e, _) => fail "no probe: \{e}"
+  (_, None) => fail "no control \{i}"
+  (Ok (probe, expected), Some c) =>
+    match readFile (underRoot "tls/lib/record_protection.mdk")
+      Err e => fail "could not read the module: \{e}"
+      Ok real =>
+        if not (contains c.old real) then
+          fail "the text of control \{c.label} is not in the module"
+        else
+          withProbe (replaceAll c.old c.new real ++ c.extra) probe (printed =>
+            expectNotEqual
+              (lineFor c.probeLine expected)
+              (lineFor c.probeLine printed)))
+
+test "control 1: no tag check" = controlRed 0
+
+test "control 2: no inner-length check" = controlRed 1
+
+test "control 3: no all-zero check" = controlRed 2
+
+test "control 4: inner change_cipher_spec accepted" = controlRed 3
+
+test "control 5: an empty handshake accepted" = controlRed 4
+
+test "control 6: no outer-type check" = controlRed 5
+
+test "control 7: the nonce takes the sequence little-endian" = controlRed 6
+
+test "control 8: updated does not reset the sequence" = controlRed 7
+
+test "control 9: no limit" = controlRed 8

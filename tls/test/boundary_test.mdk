@@ -79,6 +79,7 @@ expectedLib = [
   "lib/key_schedule.mdk",
   "lib/messages.mdk",
   "lib/record.mdk",
+  "lib/record_protection.mdk",
   "lib/transcript.mdk",
   "lib/wire.mdk",
 ]

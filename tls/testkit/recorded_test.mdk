@@ -1,0 +1,150 @@
+{- | `testkit.recorded` over the real `tls/test/RECORDED.toml` and over scratch
+   copies.
+
+   The real-tree rows hold every file under `tls/test/recorded/` to its
+   ledger row, and the row of `record_vectors.json` to the claims the
+   generator makes: no entropy, nothing varies on regeneration, the command
+   names the generator. The controls each make one change to a small scratch
+   file or ledger and expect exactly the finding it earns: one byte changed,
+   a file with no row, a row with no file, a size that is wrong, and a row
+   without a field.
+
+   Runs natively: it hashes the files through the pure-Medaka SHA-256. -}
+import array.{setInPlace}
+import bytes as B
+import crypto.sha256.{sha256}
+import fs.{copyFile, mkdirAll}
+import hex.{encode}
+import string.{contains, replace}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectErrContains,
+  expectTrue,
+}
+import test_process.{underRoot, withScratchDir}
+import testkit.recorded.{Entry(..), checkRecorded, parseLedger}
+import xcrypto.testkit.boundary.{Report}
+import xcrypto.testkit.scratch.{clean, oneFinding}
+
+ledgerPath : Unit -> <Env "MEDAKA_ROOT"> String
+ledgerPath () = underRoot "tls/test/RECORDED.toml"
+
+recordedDir : Unit -> <Env "MEDAKA_ROOT"> String
+recordedDir () = underRoot "tls/test/recorded"
+
+-- | The rows of the real ledger.
+realRows : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Entry)
+realRows () = do
+  src <- mapErr
+    (e => "could not read the ledger: \{e}")
+    (readFile (ledgerPath ()))
+  parseLedger src
+
+test "real tree: every recorded file is its ledger row, and the ledger has a row for each" =
+  clean 1 (checkRecorded (ledgerPath ()) (recordedDir ()))
+
+test "real tree: the row of record_vectors.json names its command, versions, entropy source and variation" =
+  match realRows ()
+    Err e => Fail "could not read the ledger: \{e}" "rows" "an Err"
+    Ok rows => match filter (r => r.path == "record_vectors.json") rows
+      [row] => expectAll [
+        expectEqual "none" row.entropy,
+        expectEqual "nothing" row.varies,
+        expectTrue (contains "tls/testkit/gen/record_vectors.py" row.command),
+        expectTrue (contains "cryptography 43.0.0" row.library),
+        expectTrue (contains "3." row.python),
+      ]
+      other =>
+        Fail
+          "the ledger has \{intToString (length other)} rows for the file"
+          "one"
+          "not one"
+
+-- # Controls over a scratch file
+
+-- | The content of the scratch file: 100 bytes.
+scratchContent : B.Bytes
+scratchContent =
+  B.fromArrayAssumeByteDomain (arrayMakeWith 100 (i => bitAnd (i * 7 + 1) 255))
+
+-- | A ledger row for `small.bin`, with every field the schema asks for.
+rowText : String -> String -> Int -> String
+rowText path digest size =
+  """[[file]]
+path = "\{path}"
+sha256 = "\{digest}"
+bytes = \{intToString size}
+command = "make small.bin"
+python = "3.13.5"
+library = "cryptography 43.0.0"
+entropy = "none"
+varies = "nothing"
+"""
+
+-- | The row of the unchanged scratch file.
+goodRow : String
+goodRow =
+  rowText "small.bin" (encode (sha256 scratchContent)) (B.length scratchContent)
+
+{- | Builds a scratch tree holding `files/small.bin` and the ledger `rows`
+   beside it, lets `mutate` change `files/`, and grades the check over it. -}
+withScratch : String ->
+  (String -> <FileWrite, FileRead> Result String Unit) ->
+  (Result String Report -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withScratch rows mutate grade = withScratchDir (dir =>
+  let files = "\{dir}/files"
+  let built = do
+    () <- mkdirAll files
+    () <- writeFileBytes "\{files}/small.bin" (B.toArray scratchContent)
+    () <- mutate files
+    writeFile "\{dir}/RECORDED.toml" rows
+  match built
+    Err e => Fail "could not build the scratch tree: \{e}" "a tree" "none"
+    Ok _ => grade (checkRecorded "\{dir}/RECORDED.toml" files))
+
+untouched : String -> <FileWrite, FileRead> Result String Unit
+untouched _ = Ok ()
+
+test "control: the unchanged file with its row is clean" =
+  withScratch goodRow untouched (clean 1)
+
+-- | Changes the last byte of `small.bin`.
+flipLastByte : String -> <FileWrite, FileRead> Result String Unit
+flipLastByte files = do
+  let target = "\{files}/small.bin"
+  bytes <- readFileBytes target
+  let _ = setInPlace 99 (bitXor 1 bytes[99]) bytes
+  writeFileBytes target bytes
+
+test "control (a): one byte of the file changed" =
+  withScratch goodRow flipLastByte (oneFinding 1 ["small.bin", "sha256 is"])
+
+-- | Puts a second file beside `small.bin`.
+addExtraFile : String -> <FileWrite, FileRead> Result String Unit
+addExtraFile files = copyFile "\{files}/small.bin" "\{files}/extra.bin"
+
+test "control (b): a file with no row" =
+  withScratch
+    goodRow
+    addExtraFile
+    (oneFinding 1 ["extra.bin", "no row in the ledger"])
+
+test "control (c): a row with no file" =
+  withScratch
+    (goodRow ++ rowText "ghost.bin" (encode (sha256 scratchContent)) 100)
+    untouched
+    (oneFinding 2 ["ghost.bin", "no such file exists"])
+
+test "control (d): a row whose size is wrong" =
+  withScratch
+    (rowText "small.bin" (encode (sha256 scratchContent)) 101)
+    untouched
+    (oneFinding 1 ["small.bin", "100 bytes, the ledger says 101"])
+
+test "control (e): a row without its entropy field is an error" =
+  expectErrContains
+    "needs path, sha256, bytes, command, python, library, entropy and varies"
+    (parseLedger (replace "entropy = \"none\"\n" "" goodRow))
