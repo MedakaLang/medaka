@@ -45,9 +45,11 @@
 #
 # Knobs: PDSD=<binary> grades that binary and skips the build (a prebuilt head
 # or a build of an older commit); UPGRADE_HOSTFLAG="" runs the verb without
-# --hostname, for a binary that predates the flag; LAYOUT1_PDSD=<layout-1
-# binary> also starts the OLD server over each vintage's layout-1 copy and
-# compares its secret line and counts with the new server's.
+# --hostname, for a binary that predates the flag. The OLD server is started
+# over each vintage's layout-1 copy and its secret line and counts compared
+# with the new server's: LAYOUT1_PDSD=<layout-1 binary> names it, else it is
+# built from the commit LAYOUT1_COMMIT (default 61784331a); where that commit
+# is absent the layout-1 rows are skipped and the last lines say how many.
 set -u
 
 ROOT=${MEDAKA_ROOT:?set MEDAKA_ROOT to the repo root}
@@ -127,6 +129,24 @@ if [ -z "${PDSD:-}" ]; then
   PDSD="$WORK/pdsd"
 fi
 [ -x "$PDSD" ] || die "PDSD is not executable: $PDSD"
+
+# The layout-1 server, for the rows that compare the old reading with the new:
+# LAYOUT1_PDSD names it, else it is built from the commit that last wrote
+# layout 1 (LAYOUT1_COMMIT overrides it, and a commit this checkout lacks, as
+# a shallow clone does, skips the layout-1 rows and says how many). A build
+# that fails is a failure, not a skip.
+LAYOUT1_COMMIT=${LAYOUT1_COMMIT:-61784331a}
+L1_SKIPPED=0
+if [ -z "${LAYOUT1_PDSD:-}" ] && git -C "$ROOT" cat-file -e "$LAYOUT1_COMMIT^{commit}" 2> /dev/null; then
+  mkdir -p "$WORK/l1src"
+  git -C "$ROOT" archive "$LAYOUT1_COMMIT" pds stdlib runtime | tar -x -C "$WORK/l1src" || die "cannot archive $LAYOUT1_COMMIT"
+  MEDAKA_ROOT="$WORK/l1src" MEDAKA_STRICT=1 "$MEDAKA" build "$WORK/l1src/pds/serve.mdk" \
+    -o "$WORK/pdsd-l1" > "$WORK/build-l1.log" 2>&1 || {
+    cat "$WORK/build-l1.log" >&2
+    die "the layout-1 pdsd (commit $LAYOUT1_COMMIT) did not build"
+  }
+  LAYOUT1_PDSD="$WORK/pdsd-l1"
+fi
 
 # ── the row bookkeeping ─────────────────────────────────────────────────────
 CASES=0
@@ -321,9 +341,12 @@ L1_STARTED=0
 L1_COMPARED=0
 layout1_serves() {
   OLDOUT=''
-  [ -n "${LAYOUT1_PDSD:-}" ] || return 0
   # A half-upgraded directory is one the layout-1 server refuses by design.
   [ -e "$1/data/head" ] && [ -e "$1/secrets/key.hex" ] || return 0
+  if [ -z "${LAYOUT1_PDSD:-}" ]; then
+    L1_SKIPPED=$((L1_SKIPPED + 1))
+    return 0
+  fi
   lc="$WORK/l1/$TN"
   rm -rf "$lc"
   cp -R "$1" "$lc"
@@ -806,6 +829,8 @@ if [ -n "${LAYOUT1_PDSD:-}" ]; then
   cp -R "$T" "$WORK/l1/s0"
   serve_get "$WORK/l1/s0" "$OUT/s0.old" "$LAYOUT1_PDSD" --did "$DID" --handle "$HANDLE" --hostname "$HOST"
   blob_served "$OUT/s0.old"
+else
+  L1_SKIPPED=$((L1_SKIPPED + 1))
 fi
 check_refused "$T" "data/blobs/4b/$BLOBFILE.mime is a symbolic link"
 rm "$T/data/blobs/4b/$BLOBFILE.mime"
@@ -1122,6 +1147,7 @@ if [ -n "${LAYOUT1_PDSD:-}" ]; then
   reap "$rpid"
   [ ! -e "$T/data/events/.staged" ] || row_fail 'the layout-1 server did not settle the staged entry'
 else
+  L1_SKIPPED=$((L1_SKIPPED + 1))
   # Recovery settles an entry that is already promoted by removing the copy.
   rm "$T/data/events/.staged"
 fi
@@ -1518,7 +1544,8 @@ rh_no_secret() {
 RHARGS="--hostname $HOST --did $DID --handle $HANDLE --password-file $PWFILE"
 
 if [ -z "${LAYOUT1_PDSD:-}" ]; then
-  echo "rehearsal script: the passing and failing runs are skipped (LAYOUT1_PDSD is not set: the script needs the layout-1 binary)"
+  L1_SKIPPED=$((L1_SKIPPED + 2))
+  echo "rehearsal script: the passing and failing runs are skipped (no layout-1 binary)"
 else
   row_start 'RH a rehearsal over the fixture passes'
   new_tree
@@ -1604,4 +1631,9 @@ if [ "$FAILED" -ne 0 ]; then
   printf 'failed rows:\n%s' "$FAILED_ROWS" >&2
   exit 1
 fi
-echo 'PASS'
+if [ "$L1_SKIPPED" -ne 0 ]; then
+  echo "SKIPPED: $L1_SKIPPED layout-1 comparison rows and the rehearsal script's passing/failing runs (no layout-1 binary)"
+  echo "PASS (with SKIPPED: $L1_SKIPPED)"
+else
+  echo 'PASS'
+fi
