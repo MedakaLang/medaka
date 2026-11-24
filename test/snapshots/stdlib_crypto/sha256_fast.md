@@ -5,9 +5,9 @@ stages=DESUGAR,MARK
 {- | SHA-256 of non-secret data, computed in the runtime.
 
    `sha256Fast` returns the same 32-byte digest as `crypto.sha256.sha256`.
-   The runtime's implementation makes no constant-time promise. Code that
-   hashes secret material, such as an HMAC key or a signing key, must use
-   `crypto.sha256.sha256`, never this module. -}
+   The runtime kernel makes no constant-time promise, so code that hashes
+   secret material (HMAC, signing) uses `crypto.sha256.sha256`, the audited
+   Medaka implementation, and never this module. -}
 
 import bytes.{Bytes, adoptByteBlockUnsafe, lendByteBlockUnsafe}
 

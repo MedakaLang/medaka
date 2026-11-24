@@ -112,17 +112,19 @@ hmacSha256 key message =
 -- > hmacSha256 (fromU8Array (arrayMake 65 0x0b)) (encodeUtf8 "Hi There") == fromU8Array [|0x72, 0x7b, 0x82, 0xfb, 0xa2, 0x64, 0x39, 0x3c, 0x5d, 0x67, 0xfd, 0x6d, 0x6a, 0xd7, 0x83, 0xe9, 0x01, 0x9a, 0x1f, 0xa6, 0xa8, 0x57, 0xfc, 0xcb, 0x70, 0xf5, 0x85, 0x2f, 0x04, 0xbe, 0x5d, 0x5d|]
 -- True
 
-{- | An HMAC-SHA-256 key prepared for repeated use.
+{- | An HMAC-SHA-256 key with both padded blocks' compressions already
+   folded in.
 
    Build one with `hmacSha256Key` and compute tags with
-   `hmacSha256WithKey`. The work that depends only on the key is done once,
-   when the key is prepared, so each tag after that costs about half of
-   what `hmacSha256` does for a short message. Use it when many tags are
-   computed under one key, as a key-derivation loop does. -}
+   `hmacSha256WithKey`. Worth it for a caller that computes many tags
+   under the same key, such as PBKDF2's per-iteration folding: each
+   `hmacSha256WithKey` call then costs only the message-dependent tail of
+   the inner and outer hash, two SHA-256 compressions for a message that
+   fits in the tag's own 32 bytes, instead of `hmacSha256`'s four. -}
 export data HmacSha256Key =
   HmacSha256Key (U32, U32, U32, U32, U32, U32, U32, U32) (U32, U32, U32, U32, U32, U32, U32, U32)
 
-{- | The prepared form of `key`, for `hmacSha256WithKey`. -}
+{- | Precomputes the ipad/opad compressions for `key`, once. -}
 export
 hmacSha256Key : Bytes -> HmacSha256Key
 hmacSha256Key key =
@@ -131,9 +133,10 @@ hmacSha256Key key =
     (sha256FoldKeyBlock (keyPad normalized 0x36))
     (sha256FoldKeyBlock (keyPad normalized 0x5c))
 
-{- | The 32-byte HMAC-SHA-256 tag of `message` under a prepared key.
+{- | The 32-byte HMAC-SHA-256 tag of `message` under `key`.
 
-   The same tag `hmacSha256` gives for the same key and message. -}
+   Byte-for-byte the same tag `hmacSha256` gives for the same key and
+   message. -}
 export
 hmacSha256WithKey : HmacSha256Key -> Bytes -> Bytes
 hmacSha256WithKey (HmacSha256Key innerStart outerStart) message =
