@@ -1035,13 +1035,14 @@ available, not a preference. The outage is the archive only: the server is
 started again before the upload runs.
 
 What `backup.sh` does depends on the state it finds the unit in, read once on
-entry (`systemctl show -p ActiveState`). This is the script in this repository:
+entry (`systemctl show -p LoadState -p ActiveState`). This is the script in this repository:
 a box runs it only after the install steps below, and the script a box had
 installed before (no `ActiveState` in it) stops and starts the unit whatever the
 state.
 
 | The unit is | The run |
 |---|---|
+| not loaded (`LoadState` is `not-found`, `error` or `masked`), or its load state cannot be read | exits 1 naming the load state before anything is stopped; archives nothing. An unknown `PDS_UNIT` would otherwise read as `inactive` and archive a deployment that is not the one the config names. |
 | `active`, `activating` or `reloading` | stops it, archives, starts it again before the upload. A `trap` starts it again on any exit of a run that stopped it, so a failed archive or upload cannot leave a serving deployment down. |
 | `inactive`, and a `pdsd` process is running or the newest `data/.lock/gen.<n>/owner` changes within four seconds | an operator verb (`account …`, `upgrade-layout`) is rewriting `data/`: the run archives nothing, starts nothing and exits 1 naming the holder, so `OnFailure=` pushes. |
 | `inactive`, nobody running | archives it as found and leaves it stopped: the operator stopped it, and a start would announce a deleted account's removal early. |
@@ -1136,7 +1137,9 @@ cp pds/pds-backup.service pds/pds-backup.timer /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now pds-backup.timer
 ```
 
-One more install step, before the `install` and `cp` lines above: create a
+One more install step, before you run the block above (the `cat >` rewrites
+`backup.env`, so the ping URL goes into its here-document, in place of the
+commented placeholder line, and not after it): create a
 second check at your dead-man's-switch service (the same kind of service as
 `HEALTHCHECK_URL` in `alert.env`, but its own check, not the healthping one)
 with **period 1 day and grace at least 2 hours**, because the timer fires at
