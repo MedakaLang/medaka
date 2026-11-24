@@ -1,5 +1,5 @@
 # META
-source_lines=409
+source_lines=402
 stages=DESUGAR,MARK
 # SOURCE
 {- | Scoped binary file access with explicit read and write failures.
@@ -9,30 +9,23 @@ stages=DESUGAR,MARK
    error. Every read, write and seek checks the current authority for its path.
    Each handle has one logical owner. Callers sharing a handle across threads
    must serialize its operations, including close.
-   For example, a program can read the first block of a file with
+   These examples read the first block, read the first line, or count the lines.
 
    ```medaka
    import file as F
-   import bytes as B
    import bytes.{Bytes}
-   import io.{eprintln}
 
    firstBlock : (path : String) -> <FileRead path> Result F.FileError Bytes
    firstBlock path = F.withReader path (reader => F.read reader 4096)
 
    firstLine : (path : String) -> <FileRead path> Result F.FileError (Option String)
-   firstLine path = F.withReader path (reader => F.readLine reader)
+   firstLine path = F.withReader path F.readLine
 
    countLines : (path : String) -> <FileRead path> Result F.FileError Int
-   countLines path =
-     F.withReader path (reader => F.foldLines reader (n _ => Ok (n + 1)) 0)
+   countLines path = F.withReader path (r => F.foldLines r (n _ => Ok (n + 1)) 0)
 
-   main = match firstBlock "input.bin"
-     Ok block => println (B.length block)
-     Err error => eprintln error.message
+   main = println (debug (countLines "input.txt"))
    ```
-
-   The reader can also return UTF-8 lines and fold over them.
 
    A writer can call `write` repeatedly and use `flush` to report a buffered
    write failure before closing. Both scoped operations report a close failure
