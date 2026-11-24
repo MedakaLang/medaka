@@ -42,6 +42,8 @@ expectedLib = [
   "lib/algorithms.mdk",
   "lib/certificate.mdk",
   "lib/der.mdk",
+  "lib/extensions.mdk",
+  "lib/general_name.mdk",
   "lib/parse_error.mdk",
 ]
 

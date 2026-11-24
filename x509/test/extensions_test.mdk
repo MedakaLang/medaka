@@ -1,0 +1,1400 @@
+{- | `lib.extensions` and `lib.general_name` over the bytes of one extension's
+   value, every refusal pinned with its class and offset.
+
+   Each refusal row is paired with the accepted row that differs from it by
+   the one rule it breaks (the `E` numbers are the rows of the sprint's
+   refusal table, each also read by Python's cryptography 43.0.0 before any
+   code was written; a row on which that reader and the RFC part is named in
+   its label as "div"). The inputs are the bytes a reader meets: hex text of a
+   value, or a builder's output where a form has no short text. The rows are
+   pure, so they also run under the interpreter with `medaka test --engines
+   eval,native --filter domain:`. The `scaling:` row runs natively only. -}
+import bytes.{Bytes, encodeUtf8}
+import hex as H
+import list.{replicate}
+import test.{Expectation, expectEqual}
+import lib.certificate.{Attribute(..), Name(..), certificateFromDer}
+import lib.der.{Oid, Tag(..), TagClass(..), derOf, oidOf, windowOffset}
+import lib.extensions.{
+  BasicConstraints(..),
+  Extensions(..),
+  KeyUsage(..),
+  NameConstraints(..),
+  Subtree(..),
+  basicConstraintsOf,
+  extendedKeyUsageOf,
+  extensionsOf,
+  keyUsageOf,
+  nameConstraintsOf,
+  subjectAltNameOf,
+}
+import lib.general_name.{
+  GeneralName(..),
+  IpAddress,
+  IpRange,
+  generalName,
+  generalNames,
+  ipAddressOf,
+  ipOctets,
+  ipRangeOf,
+  rangeAddress,
+  rangePrefix,
+}
+import lib.parse_error.{ParseError(..)}
+import testkit.build.{
+  attributeOf,
+  basicConstraintsValueOf,
+  booleanOf,
+  directoryNameOf,
+  dnsNameOf,
+  ediPartyNameOf,
+  extendedKeyUsageValueOf,
+  extensionOf,
+  ipNameOf,
+  keyUsageValueOf,
+  nameConstraintsValueOf,
+  nameOf,
+  nestedSequences,
+  nullOf,
+  oidElement,
+  otherNameOf,
+  plainCertificateOf,
+  rdnOf,
+  registeredIdOf,
+  rfc822NameOf,
+  subjectAltNameValueOf,
+  subtreeOf,
+  tlv,
+  uriNameOf,
+  x400AddressOf,
+}
+import testkit.shared.{expectLinear}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+
+-- # Helpers (test-local)
+
+-- | The bytes of the hex text `text`; text that is not hex is a fault of the test, which stops.
+hexBytes : String -> Bytes
+hexBytes text = match H.decode text
+  Err why => panic "extensions_test: \{why}"
+  Ok bytes => bytes
+
+-- | The `Oid` of `arcs`; arcs that no OID has are a fault of the test.
+oidV : List Int -> Oid
+oidV arcs = optionOrPanic "extensions_test: arcs that no OID has" (oidOf arcs)
+
+-- | The address of `octets`; a count that is no address is a fault of the test.
+addressV : List Int -> IpAddress
+addressV octets =
+  optionOrPanic
+    "extensions_test: octets that are no address"
+    (ipAddressOf (asBytes octets))
+
+-- | The range of `octets`; octets that are no range are a fault of the test.
+rangeV : List Int -> IpRange
+rangeV octets =
+  optionOrPanic
+    "extensions_test: octets that are no range"
+    (ipRangeOf (asBytes octets))
+
+-- | `Pass` when `decode` of the value in hex `text` is `Ok expected`.
+readAs : (Eq a, Debug a) =>
+  (Bytes -> Result ParseError a) ->
+  a ->
+  String ->
+  Expectation
+readAs decode expected text = expectEqual (Ok expected) (decode (hexBytes text))
+
+-- | `Pass` when `decode` of the value in hex `text` is refused with exactly `err`.
+refusedAs : (Bytes -> Result ParseError a) ->
+  ParseError ->
+  String ->
+  Expectation
+refusedAs decode err text =
+  expectEqual (Err err) (map (_ => ()) (decode (hexBytes text)))
+
+-- | The tags a GeneralName may have, in hex, as the refusal of another tag names them.
+due : String
+due = "a0, 81, 82, a3, a4, a5, 86, 87, 88"
+
+emptySequence : String
+emptySequence = "an empty SEQUENCE, where SIZE (1..MAX) is due"
+
+utf8Tag : Tag
+utf8Tag = Tag { tagClass = Universal, constructed = False, number = 12 }
+
+-- | The attribute `arcs` holding the UTF8String `text`, as an `Attribute`.
+expectedAttribute : List Int -> String -> Attribute
+expectedAttribute arcs text = Attribute {
+  attributeType = oidV arcs,
+  valueTag = utf8Tag,
+  value = encodeUtf8 text,
+}
+
+-- | The attribute element of `arcs` holding the UTF8String `text`.
+utf8Attribute : List Int -> String -> Bytes
+utf8Attribute arcs text =
+  attributeOf (oidElement arcs) (tlv 0x0c (encodeUtf8 text))
+
+-- | A Name element of one RDN per attribute.
+nameOfAttributes : List Bytes -> Bytes
+nameOfAttributes attributes = nameOf (map (a => rdnOf [a]) attributes)
+
+-- # basicConstraints
+
+basicConstraintsRows : List (String, Expectation)
+basicConstraintsRows = [
+  (
+    "E1 cA byte 01 is BadContent",
+    refusedAs
+      basicConstraintsOf
+      (BadContent 4 "BOOLEAN" "neither 00 nor ff")
+      "3003010101",
+  ),
+  (
+    "E1 cA ff is read",
+    readAs basicConstraintsOf (Ca None) "30030101ff",
+  ),
+  (
+    "E2 pathLen -1 is Unsupported",
+    refusedAs
+      basicConstraintsOf
+      (Unsupported 7 "a negative pathLenConstraint")
+      "30060101ff0201ff",
+  ),
+  (
+    "E2 pathLen 0 is read",
+    readAs basicConstraintsOf (Ca (Some 0)) "30060101ff020100",
+  ),
+  (
+    "E3 pathLen without cA is BadContent",
+    refusedAs
+      basicConstraintsOf
+      (BadContent
+        2
+        "BasicConstraints"
+        "a pathLenConstraint without cA TRUE (RFC 5280 § 4.2.1.9)")
+      "3003020101",
+  ),
+  (
+    "E3 pathLen with cA TRUE is read",
+    readAs basicConstraintsOf (Ca (Some 1)) "30060101ff020101",
+  ),
+  (
+    "E3 pathLen after an encoded cA FALSE is BadContent too",
+    refusedAs
+      basicConstraintsOf
+      (BadContent
+        5
+        "BasicConstraints"
+        "a pathLenConstraint without cA TRUE (RFC 5280 § 4.2.1.9)")
+      "3006010100020101",
+  ),
+  (
+    "E4 a byte after the SEQUENCE is TrailingBytes",
+    refusedAs basicConstraintsOf (TrailingBytes 5) "30030101ff00",
+  ),
+  (
+    "E5 a third element is TrailingBytes",
+    refusedAs basicConstraintsOf (TrailingBytes 8) "30080101ff0201000500",
+  ),
+  (
+    "E5 pathLen before cA is TrailingBytes",
+    refusedAs basicConstraintsOf (TrailingBytes 5) "30060201010101ff",
+  ),
+  (
+    "E6 (div) cA FALSE encoded is read as the default",
+    readAs basicConstraintsOf NotCa "3003010100",
+  ),
+  ("E6 an empty SEQUENCE is NotCa", readAs basicConstraintsOf NotCa "3000"),
+  (
+    "pathLen of 7 bytes is read",
+    readAs
+      basicConstraintsOf
+      (Ca (Some 36028797018963967))
+      "300c0101ff02077fffffffffffff",
+  ),
+  (
+    "pathLen of 8 bytes is Unsupported",
+    refusedAs
+      basicConstraintsOf
+      (Unsupported 7 "an INTEGER of more than 7 bytes")
+      "300d0101ff02080100000000000000",
+  ),
+  (
+    "pathLen with a leading 00 before 01 is BadContent",
+    refusedAs
+      basicConstraintsOf
+      (BadContent 7 "INTEGER" "a redundant leading byte")
+      "30070101ff02020001",
+  ),
+]
+
+-- # keyUsage
+
+noBits : KeyUsage
+noBits = KeyUsage {
+  digitalSignature = False,
+  nonRepudiation = False,
+  keyEncipherment = False,
+  dataEncipherment = False,
+  keyAgreement = False,
+  keyCertSign = False,
+  crlSign = False,
+  encipherOnly = False,
+  decipherOnly = False,
+}
+
+keyUsageRows : List (String, Expectation)
+keyUsageRows = [
+  (
+    "E7 no bit set in an empty BIT STRING is BadContent",
+    refusedAs
+      keyUsageOf
+      (BadContent
+        2
+        "KeyUsage"
+        "no bit set, where at least one is due (RFC 5280 § 4.2.1.3)")
+      "030100",
+  ),
+  (
+    "E7 no bit set in a zero byte is BadContent",
+    refusedAs
+      keyUsageOf
+      (BadContent
+        2
+        "KeyUsage"
+        "no bit set, where at least one is due (RFC 5280 § 4.2.1.3)")
+      "03020700",
+  ),
+  (
+    "E7 digitalSignature alone is read",
+    readAs keyUsageOf { noBits | digitalSignature = True } "03020780",
+  ),
+  (
+    "E8 an unused bit set is BadContent",
+    refusedAs
+      keyUsageOf
+      (BadContent 3 "BIT STRING" "an unused bit set")
+      "03020206",
+  ),
+  (
+    "E8 keyCertSign and cRLSign are read",
+    readAs keyUsageOf { noBits | keyCertSign = True, crlSign = True } "03020106",
+  ),
+  (
+    "E9 a bit past decipherOnly is Unsupported",
+    refusedAs
+      keyUsageOf
+      (Unsupported 4 "a keyUsage bit past decipherOnly")
+      "0303060840",
+  ),
+  (
+    "E9 keyAgreement and decipherOnly are read",
+    readAs
+      keyUsageOf
+      { noBits | keyAgreement = True, decipherOnly = True }
+      "0303070880",
+  ),
+  (
+    "E9 (div) decipherOnly without keyAgreement is read as encoded",
+    readAs
+      keyUsageOf
+      { noBits | digitalSignature = True, decipherOnly = True }
+      "0303078080",
+  ),
+  (
+    "E10 trailing zero bits are kept",
+    readAs
+      keyUsageOf
+      { noBits | keyCertSign = True, crlSign = True }
+      "0303070600",
+  ),
+  (
+    "all eight bits of one byte",
+    readAs
+      keyUsageOf
+      { noBits |
+        digitalSignature = True,
+        nonRepudiation = True,
+        keyEncipherment = True,
+        dataEncipherment = True,
+        keyAgreement = True,
+        keyCertSign = True,
+        crlSign = True,
+        encipherOnly = True,
+      }
+      "030200ff",
+  ),
+  (
+    "trailing zero bytes are kept",
+    readAs keyUsageOf { noBits | digitalSignature = True } "030407800000",
+  ),
+  (
+    "a bit past decipherOnly beside a named bit is Unsupported",
+    refusedAs
+      keyUsageOf
+      (Unsupported 4 "a keyUsage bit past decipherOnly")
+      "0303068040",
+  ),
+  (
+    "a byte after the BIT STRING is TrailingBytes",
+    refusedAs keyUsageOf (TrailingBytes 4) "0302078000",
+  ),
+]
+
+-- # extendedKeyUsage
+
+serverAuth : Oid
+serverAuth = oidV [1, 3, 6, 1, 5, 5, 7, 3, 1]
+
+clientAuth : Oid
+clientAuth = oidV [1, 3, 6, 1, 5, 5, 7, 3, 2]
+
+extendedKeyUsageRows : List (String, Expectation)
+extendedKeyUsageRows = [
+  (
+    "E11 (div) an empty SEQUENCE is BadContent",
+    refusedAs
+      extendedKeyUsageOf
+      (BadContent 2 "ExtKeyUsageSyntax" emptySequence)
+      "3000",
+  ),
+  (
+    "E11 one purpose is read",
+    readAs extendedKeyUsageOf [serverAuth] "300a06082b06010505070301",
+  ),
+  (
+    "two purposes are read in order",
+    readAs
+      extendedKeyUsageOf
+      [serverAuth, clientAuth]
+      "301406082b0601050507030106082b06010505070302",
+  ),
+  (
+    "anyExtendedKeyUsage is read",
+    readAs extendedKeyUsageOf [oidV [2, 5, 29, 37, 0]] "30060604551d2500",
+  ),
+  (
+    "a repeated purpose is read",
+    readAs
+      extendedKeyUsageOf
+      [serverAuth, serverAuth]
+      "301406082b0601050507030106082b06010505070301",
+  ),
+  (
+    "an element that is not an OBJECT IDENTIFIER is UnexpectedTag",
+    refusedAs extendedKeyUsageOf (UnexpectedTag 2 "06" 5) "30020500",
+  ),
+  (
+    "a byte after the SEQUENCE is TrailingBytes",
+    refusedAs extendedKeyUsageOf (TrailingBytes 12) "300a06082b0601050507030100",
+  ),
+]
+
+-- # subjectAltName and the GeneralName forms
+
+example : GeneralName
+example = DnsName "example.com"
+
+cnAb : Name
+cnAb = Name {
+  encoding = hexBytes "300d310b300906035504030c026162",
+  rdns = [[expectedAttribute [2, 5, 4, 3] "ab"]],
+}
+
+{- | The SAN of the root that holds an rfc822Name and a directoryName with an
+   organization and a street attribute (RFC 5280 § 4.1.2.6 lets a Name hold
+   both), as its bytes are in the system bundle. -}
+izenpeSan : String
+izenpeSan =
+  "3081a5810f696e666f40697a656e70652e636f6da4819130818e31473045060355040a0c3e495a454e504520532e412e202d20434946204130313333373236302d524d6572632e5669746f7269612d4761737465697a205431303535204636322053383143304106035504090c3a417664612064656c204d65646974657272616e656f2045746f726269646561203134202d203031303130205669746f7269612d4761737465697a"
+
+izenpeName : Bytes
+izenpeName = nameOfAttributes [
+  utf8Attribute
+    [2, 5, 4, 10]
+    "IZENPE S.A. - CIF A01337260-RMerc.Vitoria-Gasteiz T1055 F62 S8",
+  utf8Attribute
+    [2, 5, 4, 9]
+    "Avda del Mediterraneo Etorbidea 14 - 01010 Vitoria-Gasteiz",
+]
+
+subjectAltNameRows : List (String, Expectation)
+subjectAltNameRows = [
+  (
+    "E12 (div) an empty SEQUENCE is BadContent",
+    refusedAs
+      subjectAltNameOf
+      (BadContent 2 "GeneralNames" emptySequence)
+      "3000",
+  ),
+  (
+    "E12 one dNSName is read",
+    readAs subjectAltNameOf [example] "300d820b6578616d706c652e636f6d",
+  ),
+  (
+    "E13 an IA5String byte of 0x80 or more is BadContent",
+    refusedAs
+      subjectAltNameOf
+      (BadContent 4 "IA5String" "a byte of 0x80 or more")
+      "30038201ff",
+  ),
+  (
+    "E13 an IA5String byte below 0x80 is read",
+    readAs subjectAltNameOf [DnsName "a"] "3003820161",
+  ),
+  (
+    "E14 five octets of an iPAddress are BadContent",
+    refusedAs
+      subjectAltNameOf
+      (BadContent 4 "iPAddress" "not 4 or 16 octets")
+      "30078705c000020101",
+  ),
+  (
+    "E14 four octets are read",
+    readAs
+      subjectAltNameOf
+      [IpName (addressV [192, 0, 2, 1])]
+      "30068704c0000201",
+  ),
+  (
+    "E14 sixteen octets are read",
+    readAs
+      subjectAltNameOf
+      [
+        IpName
+          (addressV [0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]),
+      ]
+      "3012871020010db8000000000000000000000001",
+  ),
+  (
+    "E15 a constructed [2] is UnexpectedTag",
+    refusedAs
+      subjectAltNameOf
+      (UnexpectedTag 2 due 0xa2)
+      "300fa20d160b6578616d706c652e636f6d",
+  ),
+  (
+    "E16 the tag [9] is UnexpectedTag",
+    refusedAs subjectAltNameOf (UnexpectedTag 2 due 0x89) "3003890100",
+  ),
+  (
+    "E16 the tag [8] is a registeredID",
+    readAs subjectAltNameOf [RegisteredId (oidV [1, 2, 3, 4])] "300588032a0304",
+  ),
+  (
+    "E17 (div) an otherName with a value of any DER type is read",
+    readAs
+      subjectAltNameOf
+      [OtherName (oidV [1, 2, 3, 4]) (hexBytes "0406616263646566")]
+      "3011a00f06032a0304a0080406616263646566",
+  ),
+  (
+    "E17 (div) an otherName whose value is not DER is BadContent",
+    refusedAs
+      subjectAltNameOf
+      (BadContent 13 "NULL" "not empty")
+      "300ca00a06032a0304a0030501ff",
+  ),
+  (
+    "an otherName whose value is not inside a [0] is UnexpectedTag",
+    refusedAs
+      subjectAltNameOf
+      (UnexpectedTag 9 "a0" 4)
+      "300ca00a06032a03040403616263",
+  ),
+  (
+    "an otherName whose [0] holds two elements is TrailingBytes",
+    refusedAs
+      subjectAltNameOf
+      (TrailingBytes 13)
+      "300da00b06032a0304a00405000500",
+  ),
+  (
+    "an otherName whose type-id is not an OBJECT IDENTIFIER is UnexpectedTag",
+    refusedAs subjectAltNameOf (UnexpectedTag 4 "06" 4) "3009a007040100a0020500",
+  ),
+  (
+    "an otherName whose value is 17 levels deep is Unsupported",
+    refusedAs
+      subjectAltNameOf
+      (Unsupported 43 "an element nested deeper than 16 levels")
+      (hexOf
+        (subjectAltNameValueOf [
+          otherNameOf (oidElement [1, 2, 3, 4]) (nestedSequences 17),
+        ])),
+  ),
+  (
+    "an otherName whose value is 16 levels deep is read",
+    expectEqual
+      (Ok [OtherName (oidV [1, 2, 3, 4]) (nestedSequences 16)])
+      (subjectAltNameOf
+        (subjectAltNameValueOf [
+          otherNameOf (oidElement [1, 2, 3, 4]) (nestedSequences 16),
+        ])),
+  ),
+  (
+    "an rfc822Name is read",
+    readAs
+      subjectAltNameOf
+      [Rfc822Name "a@example.com"]
+      "300f810d61406578616d706c652e636f6d",
+  ),
+  (
+    "an rfc822Name byte of 0x80 or more is BadContent",
+    refusedAs
+      subjectAltNameOf
+      (BadContent 4 "IA5String" "a byte of 0x80 or more")
+      "30038101ff",
+  ),
+  (
+    "a URI is read",
+    readAs
+      subjectAltNameOf
+      [Uri "https://example.com"]
+      "3015861368747470733a2f2f6578616d706c652e636f6d",
+  ),
+  (
+    "a URI byte of 0x80 or more is BadContent",
+    refusedAs
+      subjectAltNameOf
+      (BadContent 4 "IA5String" "a byte of 0x80 or more")
+      "30038601ff",
+  ),
+  (
+    "a directoryName is read",
+    readAs
+      subjectAltNameOf
+      [DirectoryName cnAb]
+      "3011a40f300d310b300906035504030c026162",
+  ),
+  (
+    "an empty directoryName is read",
+    readAs
+      subjectAltNameOf
+      [DirectoryName Name { encoding = hexBytes "3000", rdns = [] }]
+      "3004a4023000",
+  ),
+  (
+    "a directoryName that is not a Name is UnexpectedTag",
+    refusedAs subjectAltNameOf (UnexpectedTag 4 "30" 5) "3004a4020500",
+  ),
+  (
+    "a directoryName with a byte after its Name is TrailingBytes",
+    refusedAs subjectAltNameOf (TrailingBytes 6) "3006a40430000500",
+  ),
+  (
+    "an x400Address is kept as encoded",
+    readAs subjectAltNameOf [X400Address (hexBytes "a3020500")] "3004a3020500",
+  ),
+  (
+    "an ediPartyName is kept as encoded",
+    readAs subjectAltNameOf [EdiPartyName (hexBytes "a5020500")] "3004a5020500",
+  ),
+  (
+    "an x400Address that is not DER is BadContent",
+    refusedAs
+      subjectAltNameOf
+      (BadContent 6 "NULL" "not empty")
+      "3005a3030501ff",
+  ),
+  (
+    "an ediPartyName that is not DER is BadContent",
+    refusedAs
+      subjectAltNameOf
+      (BadContent 6 "NULL" "not empty")
+      "3005a5030501ff",
+  ),
+  (
+    "a registeredID that is not an OBJECT IDENTIFIER is BadContent",
+    refusedAs
+      subjectAltNameOf
+      (BadContent
+        4
+        "OBJECT IDENTIFIER"
+        "a subidentifier with a leading 80 byte")
+      "3003880180",
+  ),
+  (
+    "an empty registeredID is BadContent",
+    refusedAs
+      subjectAltNameOf
+      (BadContent 4 "OBJECT IDENTIFIER" "empty")
+      "30028800",
+  ),
+  (
+    "a primitive [3] is UnexpectedTag",
+    refusedAs subjectAltNameOf (UnexpectedTag 2 due 0x83) "30028300",
+  ),
+  (
+    "a constructed [1] is UnexpectedTag",
+    refusedAs subjectAltNameOf (UnexpectedTag 2 due 0xa1) "3002a100",
+  ),
+  (
+    "a constructed [7] is UnexpectedTag",
+    refusedAs subjectAltNameOf (UnexpectedTag 2 due 0xa7) "3002a700",
+  ),
+  (
+    "an application tag is UnexpectedTag",
+    refusedAs subjectAltNameOf (UnexpectedTag 2 due 0x41) "30024100",
+  ),
+  (
+    "a universal tag is UnexpectedTag",
+    refusedAs subjectAltNameOf (UnexpectedTag 2 due 0x05) "30020500",
+  ),
+  (
+    "a byte after the SEQUENCE is TrailingBytes",
+    refusedAs
+      subjectAltNameOf
+      (TrailingBytes 15)
+      "300d820b6578616d706c652e636f6d00",
+  ),
+  (
+    "a stray byte inside the SEQUENCE is Truncated",
+    refusedAs
+      subjectAltNameOf
+      (Truncated 16 "a length")
+      "300e820b6578616d706c652e636f6d00",
+  ),
+  (
+    "two names of two forms are read in order",
+    readAs
+      subjectAltNameOf
+      [DnsName "abcd", IpName (addressV [192, 0, 2, 1])]
+      "300c8204616263648704c0000201",
+  ),
+  (
+    "all nine forms are read in order",
+    readAs
+      subjectAltNameOf
+      [
+        OtherName (oidV [1, 2, 3, 4]) (hexBytes "0406616263646566"),
+        Rfc822Name "a@example.com",
+        example,
+        X400Address (hexBytes "a3020500"),
+        DirectoryName cnAb,
+        EdiPartyName (hexBytes "a5020500"),
+        Uri "https://example.com",
+        IpName (addressV [192, 0, 2, 1]),
+        RegisteredId (oidV [1, 2, 3, 4]),
+      ]
+      "3066a00f06032a0304a0080406616263646566810d61406578616d706c652e636f6d820b6578616d706c652e636f6da3020500a40f300d310b300906035504030c026162a5020500861368747470733a2f2f6578616d706c652e636f6d8704c000020188032a0304",
+  ),
+]
+
+-- | The bytes `bytes` as lowercase hex.
+hexOf : Bytes -> String
+hexOf bytes = H.encode bytes
+
+-- # The GeneralName forms rebuilt by the builder
+
+{- | Each form of `testkit.build`, read back: the bytes the builder made are
+   the bytes of the list's one entry. -}
+builderFormRows : List (String, Expectation)
+builderFormRows = [
+  (
+    "otherNameOf",
+    expectEqual
+      (Ok [OtherName (oidV [1, 2, 3, 4]) nullOf])
+      (subjectAltNameOf
+        (subjectAltNameValueOf [otherNameOf (oidElement [1, 2, 3, 4]) nullOf])),
+  ),
+  (
+    "rfc822NameOf",
+    expectEqual
+      (Ok [Rfc822Name "me@example.org"])
+      (subjectAltNameOf (subjectAltNameValueOf [rfc822NameOf "me@example.org"])),
+  ),
+  (
+    "dnsNameOf",
+    expectEqual
+      (Ok [DnsName "www.example.org"])
+      (subjectAltNameOf (subjectAltNameValueOf [dnsNameOf "www.example.org"])),
+  ),
+  (
+    "x400AddressOf",
+    expectEqual
+      (Ok [X400Address (x400AddressOf [nullOf])])
+      (subjectAltNameOf (subjectAltNameValueOf [x400AddressOf [nullOf]])),
+  ),
+  (
+    "directoryNameOf",
+    expectEqual
+      (Ok [DirectoryName cnAb])
+      (subjectAltNameOf
+        (subjectAltNameValueOf [
+          directoryNameOf (nameOfAttributes [utf8Attribute [2, 5, 4, 3] "ab"]),
+        ])),
+  ),
+  (
+    "ediPartyNameOf",
+    expectEqual
+      (Ok [EdiPartyName (ediPartyNameOf [nullOf])])
+      (subjectAltNameOf (subjectAltNameValueOf [ediPartyNameOf [nullOf]])),
+  ),
+  (
+    "uriNameOf",
+    expectEqual
+      (Ok [Uri "https://example.org/x"])
+      (subjectAltNameOf
+        (subjectAltNameValueOf [uriNameOf "https://example.org/x"])),
+  ),
+  (
+    "ipNameOf",
+    expectEqual
+      (Ok [IpName (addressV [10, 0, 0, 1])])
+      (subjectAltNameOf
+        (subjectAltNameValueOf [ipNameOf (asBytes [10, 0, 0, 1])])),
+  ),
+  (
+    "registeredIdOf",
+    expectEqual
+      (Ok [RegisteredId (oidV [1, 2, 3, 4])])
+      (subjectAltNameOf
+        (subjectAltNameValueOf [registeredIdOf (asBytes [0x2a, 3, 4])])),
+  ),
+]
+
+-- # generalName and generalNames on a window
+
+generalNameRows : List (String, Expectation)
+generalNameRows = [
+  (
+    "generalName returns the name and the window after it",
+    expectEqual
+      (Ok (example, 13))
+      (map
+        (r => (fst r, windowOffset (snd r)))
+        (generalName (derOf (hexBytes "820b6578616d706c652e636f6d0500")))),
+  ),
+  (
+    "generalName of an empty window is Truncated",
+    expectEqual
+      (Err (Truncated 0 "a tag"))
+      (map fst (generalName (derOf (asBytes [])))),
+  ),
+  (
+    "generalNames of an empty window is BadContent",
+    expectEqual
+      (Err (BadContent 0 "GeneralNames" emptySequence))
+      (generalNames (derOf (asBytes []))),
+  ),
+  (
+    "generalNames reads to the end of the window",
+    expectEqual
+      (Ok [example, example])
+      (generalNames
+        (derOf
+          (hexBytes "820b6578616d706c652e636f6d820b6578616d706c652e636f6d"))),
+  ),
+]
+
+-- # IP addresses and ranges
+
+ipRows : List (String, Expectation)
+ipRows = [
+  (
+    "4 octets are an address",
+    expectEqual
+      (Some (asBytes [192, 0, 2, 1]))
+      (map ipOctets (ipAddressOf (asBytes [192, 0, 2, 1]))),
+  ),
+  (
+    "16 octets are an address",
+    expectEqual
+      (Some (asBytes (replicate 16 7)))
+      (map ipOctets (ipAddressOf (asBytes (replicate 16 7)))),
+  ),
+  ("0 octets are none", expectEqual None (ipAddressOf (asBytes []))),
+  ("3 octets are none", expectEqual None (ipAddressOf (asBytes [1, 2, 3]))),
+  (
+    "5 octets are none",
+    expectEqual None (ipAddressOf (asBytes [1, 2, 3, 4, 5])),
+  ),
+  (
+    "15 octets are none",
+    expectEqual None (ipAddressOf (asBytes (replicate 15 1))),
+  ),
+  (
+    "17 octets are none",
+    expectEqual None (ipAddressOf (asBytes (replicate 17 1))),
+  ),
+  (
+    "192.0.2.0 under ffffff00 is 192.0.2.0/24",
+    expectEqual
+      (Some (asBytes [192, 0, 2, 0], 24))
+      (map
+        (r => (ipOctets (rangeAddress r), rangePrefix r))
+        (ipRangeOf (asBytes [192, 0, 2, 0, 255, 255, 255, 0]))),
+  ),
+  (
+    "a mask of 17 bits is a prefix of 17",
+    expectEqual
+      (Some 17)
+      (map rangePrefix (ipRangeOf (asBytes [10, 1, 0, 0, 255, 255, 128, 0]))),
+  ),
+  (
+    "a mask of no bit is a prefix of 0",
+    expectEqual
+      (Some 0)
+      (map rangePrefix (ipRangeOf (asBytes [0, 0, 0, 0, 0, 0, 0, 0]))),
+  ),
+  (
+    "a mask of every bit is a prefix of 32",
+    expectEqual
+      (Some 32)
+      (map rangePrefix (ipRangeOf (asBytes [1, 2, 3, 4, 255, 255, 255, 255]))),
+  ),
+  (
+    "an IPv6 range of 32 octets is a prefix of 32",
+    expectEqual
+      (Some 32)
+      (map
+        rangePrefix
+        (ipRangeOf
+          (asBytes
+            ([0x20, 1, 0x0d, 0xb8]
+              ++ replicate 12 0
+              ++ [255, 255, 255, 255]
+              ++ replicate 12 0)))),
+  ),
+  (
+    "a mask with a zero bit before a one bit is none",
+    expectEqual None (ipRangeOf (asBytes [192, 0, 2, 0, 255, 0, 255, 0])),
+  ),
+  (
+    "a mask of 7f in its byte is none",
+    expectEqual None (ipRangeOf (asBytes [0, 0, 0, 0, 255, 127, 255, 0])),
+  ),
+  (
+    "a host bit under a zero mask bit is none",
+    expectEqual None (ipRangeOf (asBytes [192, 0, 2, 1, 255, 255, 255, 0])),
+  ),
+  (
+    "an IPv6 host bit is none",
+    expectEqual
+      None
+      (ipRangeOf
+        (asBytes
+          ([0x20, 1, 0x0d, 0xb8]
+            ++ replicate 11 0
+            ++ [1]
+            ++ [255, 255, 255, 255]
+            ++ replicate 12 0))),
+  ),
+  (
+    "4 octets are no range",
+    expectEqual None (ipRangeOf (asBytes [192, 0, 2, 0])),
+  ),
+  (
+    "12 octets are no range",
+    expectEqual None (ipRangeOf (asBytes (replicate 12 0))),
+  ),
+  ("no octet is no range", expectEqual None (ipRangeOf (asBytes []))),
+]
+
+-- # nameConstraints
+
+example2 : GeneralName
+example2 = DnsName "abcd"
+
+nameConstraintsRows : List (String, Expectation)
+nameConstraintsRows = [
+  (
+    "E18 neither list is BadContent",
+    refusedAs
+      nameConstraintsOf
+      (BadContent
+        2
+        "NameConstraints"
+        "neither permittedSubtrees nor excludedSubtrees (RFC 5280 § 4.2.1.10)")
+      "3000",
+  ),
+  (
+    "E18 an excluded list alone is read",
+    readAs
+      nameConstraintsOf
+      NameConstraints { permitted = [], excluded = [NameSubtree example] }
+      "3011a10f300d820b6578616d706c652e636f6d",
+  ),
+  (
+    "E19 an empty permitted list is BadContent",
+    refusedAs
+      nameConstraintsOf
+      (BadContent 4 "GeneralSubtrees" emptySequence)
+      "3002a000",
+  ),
+  (
+    "E19 a permitted list of one subtree is read",
+    readAs
+      nameConstraintsOf
+      NameConstraints { permitted = [NameSubtree example], excluded = [] }
+      "3011a00f300d820b6578616d706c652e636f6d",
+  ),
+  (
+    "E20 (div) a minimum of 1 is BadContent",
+    refusedAs
+      nameConstraintsOf
+      (BadContent
+        19
+        "GeneralSubtree"
+        "a minimum other than 0 (RFC 5280 § 4.2.1.10: it MUST be zero)")
+      "3014a0123010820b6578616d706c652e636f6d800101",
+  ),
+  (
+    "E20 (div) a minimum of 0 is read as the default",
+    readAs
+      nameConstraintsOf
+      NameConstraints { permitted = [NameSubtree example], excluded = [] }
+      "3014a0123010820b6578616d706c652e636f6d800100",
+  ),
+  (
+    "E21 (div) a maximum is BadContent",
+    refusedAs
+      nameConstraintsOf
+      (BadContent
+        19
+        "GeneralSubtree"
+        "a maximum (RFC 5280 § 4.2.1.10: it MUST be absent)")
+      "3014a0123010820b6578616d706c652e636f6d810101",
+  ),
+  (
+    "E22 a mask that is not a prefix is BadContent",
+    refusedAs
+      nameConstraintsOf
+      (BadContent 8 "iPAddress constraint" noRange)
+      "300ea00c300a8708c0000200ff00ff00",
+  ),
+  (
+    "E22 a prefix mask is read",
+    readAs
+      nameConstraintsOf
+      NameConstraints {
+        permitted = [IpSubtree (rangeV [192, 0, 2, 0, 255, 255, 255, 0])],
+        excluded = [],
+      }
+      "300ea00c300a8708c0000200ffffff00",
+  ),
+  (
+    "E23 a host bit under the mask is BadContent",
+    refusedAs
+      nameConstraintsOf
+      (BadContent 8 "iPAddress constraint" noRange)
+      "300ea00c300a8708c0000201ffffff00",
+  ),
+  (
+    "E23 the address with no host bit is read",
+    readAs
+      nameConstraintsOf
+      NameConstraints {
+        permitted = [IpSubtree (rangeV [192, 0, 2, 0, 255, 255, 255, 0])],
+        excluded = [],
+      }
+      "300ea00c300a8708c0000200ffffff00",
+  ),
+  (
+    "E24 an iPAddress of 4 octets in a subtree is BadContent",
+    refusedAs
+      nameConstraintsOf
+      (BadContent 8 "iPAddress constraint" noRange)
+      "300aa00830068704c0000200",
+  ),
+  (
+    "E24 four octets that a prefix mask and no host bit would otherwise accept are BadContent",
+    refusedAs
+      nameConstraintsOf
+      (BadContent 8 "iPAddress constraint" noRange)
+      "300aa008300687040000ffff",
+  ),
+  (
+    "E24 an iPAddress of 8 octets is read",
+    readAs
+      nameConstraintsOf
+      NameConstraints {
+        permitted = [IpSubtree (rangeV [192, 0, 2, 0, 255, 255, 255, 0])],
+        excluded = [],
+      }
+      "300ea00c300a8708c0000200ffffff00",
+  ),
+  (
+    "an IPv6 subtree is read",
+    readAs
+      nameConstraintsOf
+      NameConstraints {
+        permitted = [
+          IpSubtree
+            (rangeV
+              ([0x20, 1, 0x0d, 0xb8]
+                ++ replicate 12 0
+                ++ [255, 255, 255, 255]
+                ++ replicate 12 0)),
+        ],
+        excluded = [],
+      }
+      "3026a0243022872020010db8000000000000000000000000ffffffff000000000000000000000000",
+  ),
+  (
+    "an IPv6 host bit is BadContent",
+    refusedAs
+      nameConstraintsOf
+      (BadContent 8 "iPAddress constraint" noRange)
+      "3026a0243022872020010db8000000000000000000000001ffffffff000000000000000000000000",
+  ),
+  (
+    "a mask of no bit over a zero address is read",
+    readAs
+      nameConstraintsOf
+      NameConstraints {
+        permitted = [IpSubtree (rangeV [0, 0, 0, 0, 0, 0, 0, 0])],
+        excluded = [],
+      }
+      "300ea00c300a87080000000000000000",
+  ),
+  (
+    "a permitted and an excluded list are read in that order",
+    readAs
+      nameConstraintsOf
+      NameConstraints {
+        permitted = [NameSubtree example],
+        excluded = [NameSubtree example2],
+      }
+      "301ba00f300d820b6578616d706c652e636f6da1083006820461626364",
+  ),
+  (
+    "an excluded list before a permitted one is TrailingBytes",
+    refusedAs
+      nameConstraintsOf
+      (TrailingBytes 19)
+      "3022a10f300d820b6578616d706c652e636f6da00f300d820b6578616d706c652e636f6d",
+  ),
+  (
+    "a directoryName subtree is read",
+    readAs
+      nameConstraintsOf
+      NameConstraints {
+        permitted = [NameSubtree (DirectoryName cnAb)],
+        excluded = [],
+      }
+      "3015a0133011a40f300d310b300906035504030c026162",
+  ),
+  (
+    "a minimum of -1 is BadContent",
+    refusedAs
+      nameConstraintsOf
+      (BadContent
+        19
+        "GeneralSubtree"
+        "a minimum other than 0 (RFC 5280 § 4.2.1.10: it MUST be zero)")
+      "3014a0123010820b6578616d706c652e636f6d8001ff",
+  ),
+  (
+    "a minimum of 00 00 is BadContent",
+    refusedAs
+      nameConstraintsOf
+      (BadContent 21 "INTEGER" "a redundant leading byte")
+      "3015a0133011820b6578616d706c652e636f6d80020000",
+  ),
+  (
+    "a maximum of 0 is BadContent",
+    refusedAs
+      nameConstraintsOf
+      (BadContent
+        19
+        "GeneralSubtree"
+        "a maximum (RFC 5280 § 4.2.1.10: it MUST be absent)")
+      "3014a0123010820b6578616d706c652e636f6d810100",
+  ),
+  (
+    "a constructed [7] base is UnexpectedTag",
+    refusedAs
+      nameConstraintsOf
+      (UnexpectedTag 6 due 0xa7)
+      "300ea00c300aa708c0000200ffffff00",
+  ),
+  (
+    "a subtree with no base is Truncated",
+    refusedAs nameConstraintsOf (Truncated 6 "a tag") "3004a0023000",
+  ),
+  (
+    "a subtree with an element after its base is TrailingBytes",
+    refusedAs
+      nameConstraintsOf
+      (TrailingBytes 19)
+      "3013a011300f820b6578616d706c652e636f6d0500",
+  ),
+  (
+    "a byte after the SEQUENCE is TrailingBytes",
+    refusedAs
+      nameConstraintsOf
+      (TrailingBytes 19)
+      "3011a00f300d820b6578616d706c652e636f6d00",
+  ),
+]
+
+noRange : String
+noRange = "not 8 or 32 octets of an address and a prefix mask with no host bits"
+
+-- # The outer tag of each value
+
+outerTagRows : List (String, Expectation)
+outerTagRows = [
+  (
+    "E25 basicConstraints in a SET is UnexpectedTag",
+    refusedAs basicConstraintsOf (UnexpectedTag 0 "30" 0x31) "31030101ff",
+  ),
+  (
+    "E25 keyUsage in an OCTET STRING is UnexpectedTag",
+    refusedAs keyUsageOf (UnexpectedTag 0 "03" 0x04) "04020780",
+  ),
+  (
+    "E25 extendedKeyUsage in a SET is UnexpectedTag",
+    refusedAs
+      extendedKeyUsageOf
+      (UnexpectedTag 0 "30" 0x31)
+      "310a06082b06010505070301",
+  ),
+  (
+    "E25 subjectAltName in a SET is UnexpectedTag",
+    refusedAs
+      subjectAltNameOf
+      (UnexpectedTag 0 "30" 0x31)
+      "310d820b6578616d706c652e636f6d",
+  ),
+  (
+    "E25 nameConstraints in a SET is UnexpectedTag",
+    refusedAs
+      nameConstraintsOf
+      (UnexpectedTag 0 "30" 0x31)
+      "3111a00f300d820b6578616d706c652e636f6d",
+  ),
+]
+
+-- # extensionsOf
+
+basicConstraintsArcs : List Int
+basicConstraintsArcs = [2, 5, 29, 19]
+
+keyUsageArcs : List Int
+keyUsageArcs = [2, 5, 29, 15]
+
+extendedKeyUsageArcs : List Int
+extendedKeyUsageArcs = [2, 5, 29, 37]
+
+subjectAltNameArcs : List Int
+subjectAltNameArcs = [2, 5, 29, 17]
+
+nameConstraintsArcs : List Int
+nameConstraintsArcs = [2, 5, 29, 30]
+
+-- | The extension element of `arcs` holding `value`, not critical.
+extensionElement : List Int -> Bytes -> Bytes
+extensionElement arcs value = extensionOf (oidElement arcs) None value
+
+-- | The five extensions in one certificate.
+fiveExtensions : List Bytes
+fiveExtensions = [
+  extensionOf
+    (oidElement basicConstraintsArcs)
+    (Some (booleanOf True))
+    (basicConstraintsValueOf (Some True) (Some 2)),
+  extensionElement keyUsageArcs (keyUsageValueOf [5, 6]),
+  extensionElement
+    extendedKeyUsageArcs
+    (extendedKeyUsageValueOf [[1, 3, 6, 1, 5, 5, 7, 3, 1]]),
+  extensionElement
+    subjectAltNameArcs
+    (subjectAltNameValueOf [dnsNameOf "example.com"]),
+  extensionElement
+    nameConstraintsArcs
+    (nameConstraintsValueOf
+      (Some [subtreeOf (dnsNameOf "example.com") None None])
+      (Some [
+        subtreeOf (ipNameOf (asBytes [10, 0, 0, 0, 255, 0, 0, 0])) None None,
+      ])),
+]
+
+-- | `extensionsOf` of the certificate of `elements`.
+decodedFrom : List Bytes -> Result ParseError Extensions
+decodedFrom elements = do
+  cert <- certificateFromDer (plainCertificateOf elements)
+  extensionsOf cert
+
+noExtensions : Extensions
+noExtensions = Extensions {
+  basicConstraints = None,
+  keyUsage = None,
+  extendedKeyUsage = None,
+  subjectAltName = None,
+  nameConstraints = None,
+}
+
+onlySubjectAltName : Extensions
+onlySubjectAltName = { noExtensions | subjectAltName = Some [example] }
+
+extensionsRows : List (String, Expectation)
+extensionsRows = [
+  (
+    "all five extensions are decoded",
+    expectEqual
+      (Ok Extensions {
+        basicConstraints = Some (Ca (Some 2)),
+        keyUsage = Some ({ noBits | keyCertSign = True, crlSign = True }),
+        extendedKeyUsage = Some [serverAuth],
+        subjectAltName = Some [example],
+        nameConstraints = Some NameConstraints {
+          permitted = [NameSubtree example],
+          excluded = [IpSubtree (rangeV [10, 0, 0, 0, 255, 0, 0, 0])],
+        },
+      })
+      (decodedFrom fiveExtensions),
+  ),
+  (
+    "a certificate with no extensions field has none",
+    expectEqual (Ok noExtensions) (decodedFrom []),
+  ),
+  (
+    "extensions of other OIDs are ignored, whatever their value",
+    expectEqual
+      (Ok noExtensions)
+      (decodedFrom [extensionElement [2, 5, 29, 14] (asBytes [0xff, 0xff])]),
+  ),
+  (
+    "one extension is decoded and the others stay None",
+    expectEqual
+      (Ok onlySubjectAltName)
+      (decodedFrom [
+        extensionElement
+          subjectAltNameArcs
+          (subjectAltNameValueOf [dnsNameOf "example.com"]),
+      ]),
+  ),
+  (
+    "a refusal inside a value is numbered in the value's bytes",
+    expectEqual
+      (Err (BadContent 4 "IA5String" "a byte of 0x80 or more"))
+      (decodedFrom [
+        extensionElement subjectAltNameArcs (hexBytes "30038201ff"),
+      ]),
+  ),
+  (
+    "a refused value in the middle refuses the whole",
+    expectEqual
+      (Err
+        (BadContent
+          2
+          "KeyUsage"
+          "no bit set, where at least one is due (RFC 5280 § 4.2.1.3)"))
+      (decodedFrom [
+        extensionElement
+          basicConstraintsArcs
+          (basicConstraintsValueOf (Some True) None),
+        extensionElement keyUsageArcs (hexBytes "030100"),
+      ]),
+  ),
+]
+
+-- # The host roots' subjectAltNames, rebuilt
+
+hostRootRows : List (String, Expectation)
+hostRootRows = [
+  (
+    "an rfc822Name, 12 bytes, as in the bundle's first SAN",
+    expectEqual
+      (hexBytes "300e810c6163637640616363762e6573")
+      (subjectAltNameValueOf [rfc822NameOf "accv@accv.es"]),
+  ),
+  (
+    "an rfc822Name, 16 bytes, as in the bundle's second SAN",
+    expectEqual
+      (hexBytes "30128110696e666f40652d737a69676e6f2e6875")
+      (subjectAltNameValueOf [rfc822NameOf "info@e-szigno.hu"]),
+  ),
+  (
+    "an rfc822Name and a directoryName with O and street, as in the bundle's third",
+    expectEqual
+      (hexBytes izenpeSan)
+      (subjectAltNameValueOf [
+        rfc822NameOf "info@izenpe.com",
+        directoryNameOf izenpeName,
+      ]),
+  ),
+  (
+    "the first two decode to their rfc822Name",
+    expectEqual
+      (Ok [Rfc822Name "accv@accv.es"])
+      (subjectAltNameOf (hexBytes "300e810c6163637640616363762e6573")),
+  ),
+  (
+    "the third decodes to its rfc822Name and its Name",
+    expectEqual
+      (Ok [
+        Rfc822Name "info@izenpe.com",
+        DirectoryName Name {
+          encoding = izenpeName,
+          rdns = [
+            [
+              expectedAttribute
+                [2, 5, 4, 10]
+                "IZENPE S.A. - CIF A01337260-RMerc.Vitoria-Gasteiz T1055 F62 S8",
+            ],
+            [
+              expectedAttribute
+                [2, 5, 4, 9]
+                "Avda del Mediterraneo Etorbidea 14 - 01010 Vitoria-Gasteiz",
+            ],
+          ],
+        },
+      ])
+      (subjectAltNameOf (hexBytes izenpeSan)),
+  ),
+]
+
+-- # Tests
+
+test "domain: basicConstraints, rows E1-E6 and the pathLenConstraint's size" =
+  expectRows basicConstraintsRows
+
+test "domain: keyUsage, rows E7-E10 and the bits past the ninth" =
+  expectRows keyUsageRows
+
+test "domain: extendedKeyUsage, row E11 and the purposes" =
+  expectRows extendedKeyUsageRows
+
+test "domain: subjectAltName, rows E12-E17 and every GeneralName form" =
+  expectRows subjectAltNameRows
+
+test "domain: the builder's nine GeneralName forms read back" =
+  expectRows builderFormRows
+
+test "domain: generalName and generalNames on a window" =
+  expectRows generalNameRows
+
+test "domain: IP addresses of 4 and 16 octets, ranges of 8 and 32" =
+  expectRows ipRows
+
+test "domain: nameConstraints, rows E18-E24 and the subtree rules" =
+  expectRows nameConstraintsRows
+
+test "domain: every value's outer tag, row E25" = expectRows outerTagRows
+
+test "domain: extensionsOf decodes the five by OID and numbers a refusal in the value" =
+  expectRows extensionsRows
+
+test "domain: the three subjectAltName shapes of the system roots, rebuilt" =
+  expectRows hostRootRows
+
+-- # Scaling
+
+-- | A subjectAltName value of `n` dNSNames.
+sanOf : Int -> Bytes
+sanOf n = subjectAltNameValueOf (replicate n (dnsNameOf "example.com"))
+
+-- | The count of names a subjectAltName value holds, or the refusal.
+nameCount : Bytes -> Result ParseError Int
+nameCount value = map length (subjectAltNameOf value)
+
+{- | A reader that rescans what it has read for each name would cost about 16
+   times as much for 4 times the names. -}
+test "scaling: 4 times the names of a subjectAltName are read in under 10 times the time" =
+  expectLinear sanOf nameCount (n => Ok n) 6250

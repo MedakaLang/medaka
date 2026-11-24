@@ -16,7 +16,7 @@ import array as A
 import bytes.{Bytes, encodeUtf8}
 import bytes as B
 import list.{drop, reverse}
-import xcrypto.testkit.wycheproof.{asBytes, lenField}
+import xcrypto.testkit.wycheproof.{asBytes, lenField, pattern}
 
 -- # TLVs
 
@@ -209,6 +209,114 @@ export
 extensionsOf : List Bytes -> Bytes
 extensionsOf extensions = tlv 0xa3 (sequenceOf extensions)
 
+-- # GeneralNames and the values of extensions
+
+{- | An otherName: the OBJECT IDENTIFIER element `typeId`, then `value` (one
+   element of any type) inside the `[0]` EXPLICIT that RFC 5280 § 4.2.1.6 gives it. -}
+export
+otherNameOf : Bytes -> Bytes -> Bytes
+otherNameOf typeId value = tlv 0xa0 (B.concat [typeId, tlv 0xa0 value])
+
+-- | An rfc822Name, `[1]`, holding the UTF-8 bytes of `text`.
+export
+rfc822NameOf : String -> Bytes
+rfc822NameOf text = tlv 0x81 (encodeUtf8 text)
+
+-- | A dNSName, `[2]`, holding the UTF-8 bytes of `text`.
+export
+dnsNameOf : String -> Bytes
+dnsNameOf text = tlv 0x82 (encodeUtf8 text)
+
+-- | An x400Address, `[3]`, whose content is the given elements.
+export
+x400AddressOf : List Bytes -> Bytes
+x400AddressOf parts = tlv 0xa3 (B.concat parts)
+
+-- | A directoryName, `[4]` EXPLICIT, holding the Name element `name`.
+export
+directoryNameOf : Bytes -> Bytes
+directoryNameOf name = tlv 0xa4 name
+
+-- | An ediPartyName, `[5]`, whose content is the given elements.
+export
+ediPartyNameOf : List Bytes -> Bytes
+ediPartyNameOf parts = tlv 0xa5 (B.concat parts)
+
+-- | A uniformResourceIdentifier, `[6]`, holding the UTF-8 bytes of `text`.
+export
+uriNameOf : String -> Bytes
+uriNameOf text = tlv 0x86 (encodeUtf8 text)
+
+-- | An iPAddress, `[7]`, holding exactly `octets`.
+export
+ipNameOf : Bytes -> Bytes
+ipNameOf octets = tlv 0x87 octets
+
+-- | A registeredID, `[8]`, holding the content `oid` of an OBJECT IDENTIFIER.
+export
+registeredIdOf : Bytes -> Bytes
+registeredIdOf oid = tlv 0x88 oid
+
+{- | A GeneralSubtree: the base GeneralName element, and the content of a
+   `[0]` minimum and a `[1]` maximum when given, each of one byte. -}
+export
+subtreeOf : Bytes -> Option Int -> Option Int -> Bytes
+subtreeOf base lower upper =
+  sequenceOf
+    ([base]
+      ++ toList (map (n => tlv 0x80 (asBytes [n])) lower)
+      ++ toList (map (n => tlv 0x81 (asBytes [n])) upper))
+
+-- | An INTEGER of the one byte `n`, for `n` from -128 to 127.
+export
+smallIntegerOf : Int -> Bytes
+smallIntegerOf n = integerOf (asBytes [bitAnd n 0xff])
+
+{- | A basicConstraints value: the cA BOOLEAN and the pathLenConstraint
+   INTEGER, each only when given. -}
+export
+basicConstraintsValueOf : Option Bool -> Option Int -> Bytes
+basicConstraintsValueOf isCa pathLen =
+  sequenceOf
+    (toList (map booleanOf isCa) ++ toList (map smallIntegerOf pathLen))
+
+-- | The byte of a BIT STRING that holds the bits among `bits` whose index is in byte `j`.
+bitsByte : List Int -> Int -> Int
+bitsByte bits j =
+  fold
+    bitOr
+    0
+    (map (i => shiftRight 0x80 (i % 8)) (filter (i => i / 8 == j) bits))
+
+{- | A keyUsage value whose BIT STRING has the bits with the indices `bits` set
+   (0 is digitalSignature), in the fewest bytes and with the last byte's unused
+   bits counted; no bit is the empty BIT STRING. -}
+export
+keyUsageValueOf : List Int -> Bytes
+keyUsageValueOf bits = match maximum bits
+  None => bitStringOf (asBytes [])
+  Some top =>
+    bitStringUnused (7 - top % 8) (asBytes (map (bitsByte bits) [0..=top / 8]))
+
+-- | An extendedKeyUsage value: a SEQUENCE of the OBJECT IDENTIFIERs of the given arcs.
+export
+extendedKeyUsageValueOf : List (List Int) -> Bytes
+extendedKeyUsageValueOf purposes = sequenceOf (map oidElement purposes)
+
+-- | A subjectAltName value: a SEQUENCE of the given GeneralName elements.
+export
+subjectAltNameValueOf : List Bytes -> Bytes
+subjectAltNameValueOf names = sequenceOf names
+
+{- | A nameConstraints value: the subtree elements of `[0]` permitted and `[1]`
+   excluded, each field only when given (`Some []` is an empty field). -}
+export
+nameConstraintsValueOf : Option (List Bytes) -> Option (List Bytes) -> Bytes
+nameConstraintsValueOf permitted excluded =
+  sequenceOf
+    (toList (map (subtrees => tlv 0xa0 (B.concat subtrees)) permitted)
+      ++ toList (map (subtrees => tlv 0xa1 (B.concat subtrees)) excluded))
+
 -- # Certificates
 
 {- | The fields of a TBSCertificate, each already an element, in RFC 5280's
@@ -246,6 +354,46 @@ tbsOf p =
 export
 certificateOf : Bytes -> Bytes -> Bytes -> Bytes
 certificateOf tbs algorithm signature = sequenceOf [tbs, algorithm, signature]
+
+-- | A SubjectPublicKeyInfo of an uncompressed-looking P-256 point from a public pattern.
+publicKeyPattern : Bytes
+publicKeyPattern =
+  subjectPublicKeyInfo
+    (identifierOf
+      [1, 2, 840, 10045, 2, 1]
+      (Some (oidElement [1, 2, 840, 10045, 3, 1, 7])))
+    (B.concat [asBytes [4], pattern 5 64])
+
+{- | A v3 certificate of fixed fields under ecdsa-with-SHA256, with a
+   public-pattern signature that nothing verifies, holding the given Extension
+   elements; none is a certificate with no `[3]` field. -}
+export
+plainCertificateOf : List Bytes -> Bytes
+plainCertificateOf extensions =
+  let algorithm = identifierOf [1, 2, 840, 10045, 4, 3, 2] None
+  let name = nameOf [
+    rdnOf [
+      attributeOf (oidElement [2, 5, 4, 3]) (tlv 0x0c (encodeUtf8 "plain")),
+    ],
+  ]
+  let validity =
+    validityOf (utcTimeOf "250101000000Z") (generalizedTimeOf "20500601120000Z")
+  let trailer = match extensions
+    [] => []
+    _ => [extensionsOf extensions]
+  certificateOf
+    (tbsOf TbsParts {
+      version = versionOf 2,
+      serial = integerOf (asBytes [1]),
+      signature = algorithm,
+      issuer = name,
+      validity = validity,
+      subject = name,
+      publicKey = publicKeyPattern,
+      trailer = trailer,
+    })
+    algorithm
+    (bitStringOf (pattern 11 64))
 
 -- | The sizes of nested SEQUENCEs, outermost first, with one more around the head.
 grow : List Int -> List Int

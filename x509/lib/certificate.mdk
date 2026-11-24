@@ -47,7 +47,10 @@
 
    Offsets in a `ParseError` are into the bytes passed to
    `certificateFromDer`. A `Mismatch` is at the outer algorithm and a
-   `Duplicate` at the second extension. -}
+   `Duplicate` at the second extension. The readers of `lib.extensions` are
+   given an extension's `value`, so their offsets are into those bytes, not
+   into the certificate; `readName` is given a window, and its offsets are
+   into the input of that window. -}
 import bytes.{Bytes}
 import list.{reverse}
 import set.{Set, has, insert}
@@ -175,7 +178,9 @@ rdnsFrom d acc =
       Err err => Err err
       Ok attributes => rdnsFrom rest (attributes :: acc)
 
--- | The Name at the start of `d` and the rest.
+{- | The Name at the start of `d` and the rest. A directoryName of a
+   GeneralName (`lib.general_name`) is read by it, so a Name has one reader. -}
+export
 readName : Der -> Result ParseError (Name, Der)
 readName d = do
   (seq, rest) <- expect sequenceTag d

@@ -3,10 +3,13 @@
    Every reader of `x509/lib` refuses its input with a `ParseError`, and each
    constructor is one class of refusal, so a caller or a test branches on the
    constructor and never on the text. Every constructor carries first the
-   byte offset where the rule broke, into the bytes the reader was given; one
-   refusal is numbered in other bytes (an `RSAPublicKey`, in the key's own
-   bytes: see `lib/algorithms.mdk`). The other payloads are `Int`s and `String`s (a tag byte, a rule, the dotted
-   text of an OID), so this module depends on no reader.
+   byte offset where the rule broke, into the bytes the reader was given; two
+   kinds of refusal are numbered in other bytes: an `RSAPublicKey`, in the
+   key's own bytes (see `lib/algorithms.mdk`), and anything inside an
+   extension's value, in the value's own bytes, the `Extension`'s `value` that
+   the reader of `lib/extensions.mdk` was given. The other payloads are `Int`s
+   and `String`s (a tag byte, a rule, the dotted text of an OID), so this
+   module depends on no reader.
 
    The classes:
 

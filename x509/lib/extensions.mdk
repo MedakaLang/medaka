@@ -1,0 +1,391 @@
+{- | The five certificate extensions a TLS client reads, decoded strictly from
+   an `Extension`'s `value` (RFC 5280 § 4.2.1); every other extension stays
+   raw in `Certificate.extensions`.
+
+   Each reader is given the bytes of one extension's value, reads exactly one
+   element of the type the extension defines, and refuses anything after it.
+   A refusal is numbered in those bytes, not in the certificate's. The rules,
+   each with its section:
+
+   - `basicConstraintsOf` (§ 4.2.1.9): a SEQUENCE of `cA`, a BOOLEAN that is
+     FALSE by default, and `pathLenConstraint`, an optional INTEGER of 0 or
+     more. A cA encoded as FALSE is read as the default. A pathLenConstraint
+     without cA TRUE is refused (`BadContent`: a CA may not include one
+     otherwise), and a negative one, or one of more than seven bytes, is
+     `Unsupported`.
+   - `keyUsageOf` (§ 4.2.1.3): a BIT STRING of the nine named bits. One with no
+     bit set is refused (`BadContent`: at least one bit has to be asserted),
+     and a set bit past `decipherOnly` is `Unsupported`. Trailing zero bits are
+     kept, as 2 of the 145 roots of a system bundle carry them, and a
+     combination such as `decipherOnly` without `keyAgreement` is read as
+     encoded: the standard leaves it undefined.
+   - `extendedKeyUsageOf` (§ 4.2.1.12): a non-empty SEQUENCE of OBJECT
+     IDENTIFIERs; a repeated purpose is read.
+   - `subjectAltNameOf` (§ 4.2.1.6): a non-empty SEQUENCE of GeneralNames, each
+     read by `lib.general_name`.
+   - `nameConstraintsOf` (§ 4.2.1.10): a SEQUENCE of a `[0]` permittedSubtrees
+     and a `[1]` excludedSubtrees, at least one present, each a non-empty
+     sequence of `GeneralSubtree`. A subtree's `minimum`, when encoded, must be
+     0 and is read as the default; a `maximum` is refused (`BadContent`: it has
+     to be absent). A subtree whose base is an iPAddress is an `IpRange`; the
+     others are a `GeneralName`, whose iPAddress form does not occur.
+
+   `extensionsOf` reads the five of one certificate, each at most once (the
+   certificate reader refuses a repeated OID), and leaves the others.
+
+   # Offsets
+
+   An offset in a `ParseError` is into the value's bytes. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{reverse}
+import lib.certificate.{Certificate, Extension(..), extensionNamed}
+import lib.der.{
+  Der,
+  Element(..),
+  Oid,
+  Tag,
+  bitStringTag,
+  booleanTag,
+  contextTag,
+  derOf,
+  expect,
+  finish,
+  integerTag,
+  oidOf,
+  oidTag,
+  optional,
+  sequenceTag,
+  windowOffset,
+}
+import lib.der as D
+import lib.general_name.{
+  GeneralName,
+  IpRange,
+  generalName,
+  generalNames,
+  ipRangeOf,
+  nonEmpty,
+}
+import lib.parse_error.{ParseError(..)}
+
+-- # The value
+
+-- | The one element of `tag` that `value` holds, and nothing after it.
+wholeValue : Tag -> Bytes -> Result ParseError Element
+wholeValue tag value = do
+  (e, rest) <- expect tag (derOf value)
+  finish rest
+  Ok e
+
+-- # BasicConstraints
+
+-- | A basicConstraints value: a certificate that is not a CA, or a CA with the
+-- longest chain of CAs it allows below it, when it limits one. The two
+-- constructors are two kinds of certificate, not absence and presence.
+-- lint-disable-next-line rule-clone-type
+public export data BasicConstraints =
+  | NotCa
+  | Ca (Option Int)
+  deriving (Eq, Debug)
+
+-- | The `pathLenConstraint`, when the element is there.
+pathLength : Option Element -> Result ParseError (Option Int)
+pathLength None = Ok None
+pathLength (Some e) = do
+  n <- D.smallInteger e.content
+  if n < 0 then
+    Err (Unsupported (windowOffset e.content) "a negative pathLenConstraint")
+  else
+    Ok (Some n)
+
+{- | The BasicConstraints of an extension's value. -}
+export
+basicConstraintsOf : Bytes -> Result ParseError BasicConstraints
+basicConstraintsOf value = do
+  seq <- wholeValue sequenceTag value
+  (flag, afterFlag) <- optional booleanTag seq.content
+  (limit, afterLimit) <- optional integerTag afterFlag
+  finish afterLimit
+  isCa <- option (Ok False) (e => D.boolean e.content) flag
+  pathLen <- pathLength limit
+  match (isCa, limit)
+    (True, _) => Ok (Ca pathLen)
+    (False, None) => Ok NotCa
+    (False, Some e) =>
+      Err
+        (BadContent
+          (windowOffset e.encoding)
+          "BasicConstraints"
+          "a pathLenConstraint without cA TRUE (RFC 5280 § 4.2.1.9)")
+
+-- # KeyUsage
+
+-- | The nine named bits of a keyUsage value, in RFC 5280 § 4.2.1.3 order.
+public export data KeyUsage = KeyUsage {
+  digitalSignature : Bool,
+  nonRepudiation : Bool,
+  keyEncipherment : Bool,
+  dataEncipherment : Bool,
+  keyAgreement : Bool,
+  keyCertSign : Bool,
+  crlSign : Bool,
+  encipherOnly : Bool,
+  decipherOnly : Bool,
+} deriving (Eq, Debug)
+
+-- | The bit `i` of a BIT STRING's bytes, counted from the most significant bit of the first byte.
+bitAt : Array Int -> Int -> Bool
+bitAt raw i =
+  i / 8 < arrayLength raw && bitAnd raw[i / 8] (shiftRight 0x80 (i % 8)) /= 0
+
+-- | Whether any bit of `raw` is set.
+anyBitSet : Array Int -> Bool
+anyBitSet raw = go 0
+  where
+    go i =
+      if i >= arrayLength raw then
+        False
+      else if raw[i] /= 0 then
+        True
+      else
+        go (i + 1)
+
+-- | The mask of the bits of byte `j` that no named bit of keyUsage occupies.
+unnamedMask : Int -> Int
+unnamedMask 0 = 0
+unnamedMask 1 = 0x7f
+unnamedMask _ = 0xff
+
+-- | The first byte index of `raw` with a bit set that no named bit occupies.
+firstUnnamed : Array Int -> Option Int
+firstUnnamed raw = go 1
+  where
+    go j =
+      if j >= arrayLength raw then
+        None
+      else if bitAnd raw[j] (unnamedMask j) /= 0 then
+        Some j
+      else
+        go (j + 1)
+
+-- | The KeyUsage of an extension's value.
+export
+keyUsageOf : Bytes -> Result ParseError KeyUsage
+keyUsageOf value = do
+  e <- wholeValue bitStringTag value
+  b <- D.bitString e.content
+  let raw = B.toArray b.bits
+  let start = windowOffset e.content
+  if not (anyBitSet raw) then
+    Err
+      (BadContent
+        start
+        "KeyUsage"
+        "no bit set, where at least one is due (RFC 5280 § 4.2.1.3)")
+  else match firstUnnamed raw
+    Some j =>
+      Err (Unsupported (start + 1 + j) "a keyUsage bit past decipherOnly")
+    None => Ok KeyUsage {
+      digitalSignature = bitAt raw 0,
+      nonRepudiation = bitAt raw 1,
+      keyEncipherment = bitAt raw 2,
+      dataEncipherment = bitAt raw 3,
+      keyAgreement = bitAt raw 4,
+      keyCertSign = bitAt raw 5,
+      crlSign = bitAt raw 6,
+      encipherOnly = bitAt raw 7,
+      decipherOnly = bitAt raw 8,
+    }
+
+-- # ExtendedKeyUsage
+
+-- | The key purposes from `d` to its end, onto `acc` reversed.
+purposesFrom : Der -> List Oid -> Result ParseError (List Oid)
+purposesFrom d acc =
+  if D.isEmpty d then
+    Ok (reverse acc)
+  else match expect oidTag d
+    Err err => Err err
+    Ok (e, rest) => match D.oid e.content
+      Err err => Err err
+      Ok purpose => purposesFrom rest (purpose :: acc)
+
+-- | The key purposes of an extension's value, in encoded order.
+export
+extendedKeyUsageOf : Bytes -> Result ParseError (List Oid)
+extendedKeyUsageOf value = do
+  seq <- wholeValue sequenceTag value
+  nonEmpty "ExtKeyUsageSyntax" seq.content
+  purposesFrom seq.content []
+
+-- # SubjectAltName
+
+-- | The GeneralNames of an extension's value, in encoded order.
+export
+subjectAltNameOf : Bytes -> Result ParseError (List GeneralName)
+subjectAltNameOf value = do
+  seq <- wholeValue sequenceTag value
+  generalNames seq.content
+
+-- # NameConstraints
+
+-- | A GeneralSubtree's base: an iPAddress range, or any other GeneralName. The two
+-- constructors are two kinds of base, not failure and success.
+-- lint-disable-next-line rule-clone-type
+public export data Subtree =
+  | IpSubtree IpRange
+  | NameSubtree GeneralName
+  deriving (Eq, Debug)
+
+-- | The two lists of a nameConstraints value, each empty when absent from the encoding.
+public export data NameConstraints = NameConstraints {
+  permitted : List Subtree,
+  excluded : List Subtree,
+} deriving (Eq, Debug)
+
+-- | The base of a subtree at the start of `d` and the rest.
+subtreeBase : Der -> Result ParseError (Subtree, Der)
+subtreeBase d = do
+  (ip, afterIp) <- optional (contextTag False 7) d
+  match ip
+    Some e => match ipRangeOf (D.windowBytes e.content)
+      Some range => Ok (IpSubtree range, afterIp)
+      None =>
+        Err
+          (BadContent
+            (windowOffset e.content)
+            "iPAddress constraint"
+            "not 8 or 32 octets of an address and a prefix mask with no host bits")
+    None => do
+      (name, rest) <- generalName d
+      Ok (NameSubtree name, rest)
+
+-- | `Ok` when a subtree's `minimum`, if encoded, is 0 (RFC 5280 § 4.2.1.10).
+checkLower : Option Element -> Result ParseError Unit
+checkLower None = Ok ()
+checkLower (Some e) = do
+  n <- D.smallInteger e.content
+  if n == 0 then
+    Ok ()
+  else
+    Err
+      (BadContent
+        (windowOffset e.encoding)
+        "GeneralSubtree"
+        "a minimum other than 0 (RFC 5280 § 4.2.1.10: it MUST be zero)")
+
+-- | `Ok` when a subtree has no `maximum` (RFC 5280 § 4.2.1.10).
+checkUpper : Option Element -> Result ParseError Unit
+checkUpper None = Ok ()
+checkUpper (Some e) =
+  Err
+    (BadContent
+      (windowOffset e.encoding)
+      "GeneralSubtree"
+      "a maximum (RFC 5280 § 4.2.1.10: it MUST be absent)")
+
+-- | The GeneralSubtree at the start of `d` and the rest.
+subtree : Der -> Result ParseError (Subtree, Der)
+subtree d = do
+  (seq, rest) <- expect sequenceTag d
+  (base, afterBase) <- subtreeBase seq.content
+  (lower, afterLower) <- optional (contextTag False 0) afterBase
+  (upper, afterUpper) <- optional (contextTag False 1) afterLower
+  finish afterUpper
+  checkLower lower
+  checkUpper upper
+  Ok (base, rest)
+
+-- | The subtrees from `d` to its end, onto `acc` reversed.
+subtreesFrom : Der -> List Subtree -> Result ParseError (List Subtree)
+subtreesFrom d acc =
+  if D.isEmpty d then
+    Ok (reverse acc)
+  else match subtree d
+    Err err => Err err
+    Ok (s, rest) => subtreesFrom rest (s :: acc)
+
+-- | The subtrees of a `[0]` or `[1]` field, none when it is absent.
+subtreesOf : Option Element -> Result ParseError (List Subtree)
+subtreesOf None = Ok []
+subtreesOf (Some e) = do
+  nonEmpty "GeneralSubtrees" e.content
+  subtreesFrom e.content []
+
+-- | The NameConstraints of an extension's value.
+export
+nameConstraintsOf : Bytes -> Result ParseError NameConstraints
+nameConstraintsOf value = do
+  seq <- wholeValue sequenceTag value
+  (permittedField, afterPermitted) <- optional (contextTag True 0) seq.content
+  (excludedField, afterExcluded) <- optional (contextTag True 1) afterPermitted
+  finish afterExcluded
+  if isNone permittedField && isNone excludedField then
+    Err
+      (BadContent
+        (windowOffset seq.content)
+        "NameConstraints"
+        "neither permittedSubtrees nor excludedSubtrees (RFC 5280 § 4.2.1.10)")
+  else do
+    permittedSubtrees <- subtreesOf permittedField
+    excludedSubtrees <- subtreesOf excludedField
+    Ok NameConstraints {
+      permitted = permittedSubtrees,
+      excluded = excludedSubtrees,
+    }
+
+-- # A certificate's extensions
+
+-- | The five extensions of one certificate, each decoded when present.
+public export data Extensions = Extensions {
+  basicConstraints : Option BasicConstraints,
+  keyUsage : Option KeyUsage,
+  extendedKeyUsage : Option (List Oid),
+  subjectAltName : Option (List GeneralName),
+  nameConstraints : Option NameConstraints,
+} deriving (Eq, Debug)
+
+basicConstraintsId : Option Oid
+basicConstraintsId = oidOf [2, 5, 29, 19]
+
+keyUsageId : Option Oid
+keyUsageId = oidOf [2, 5, 29, 15]
+
+extendedKeyUsageId : Option Oid
+extendedKeyUsageId = oidOf [2, 5, 29, 37]
+
+subjectAltNameId : Option Oid
+subjectAltNameId = oidOf [2, 5, 29, 17]
+
+nameConstraintsId : Option Oid
+nameConstraintsId = oidOf [2, 5, 29, 30]
+
+{- | The value of the extension of `cert` whose OID is `wanted`, decoded by
+   `decode`; `None` when the certificate holds no such extension. -}
+decodeNamed : Option Oid ->
+  (Bytes -> Result ParseError a) ->
+  Certificate ->
+  Result ParseError (Option a)
+decodeNamed wanted decode cert =
+  match flatMap (o => extensionNamed o cert) wanted
+    None => Ok None
+    Some (Extension { value = v }) => map Some (decode v)
+
+{- | The five extensions of `cert`; a refusal is numbered in the bytes of the
+   extension's value. -}
+export
+extensionsOf : Certificate -> Result ParseError Extensions
+extensionsOf cert = do
+  basic <- decodeNamed basicConstraintsId basicConstraintsOf cert
+  usage <- decodeNamed keyUsageId keyUsageOf cert
+  purposes <- decodeNamed extendedKeyUsageId extendedKeyUsageOf cert
+  names <- decodeNamed subjectAltNameId subjectAltNameOf cert
+  constraints <- decodeNamed nameConstraintsId nameConstraintsOf cert
+  Ok Extensions {
+    basicConstraints = basic,
+    keyUsage = usage,
+    extendedKeyUsage = purposes,
+    subjectAltName = names,
+    nameConstraints = constraints,
+  }

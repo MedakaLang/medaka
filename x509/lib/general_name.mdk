@@ -1,0 +1,293 @@
+{- | The GeneralName vocabulary of RFC 5280 § 4.2.1.6, read strictly.
+
+   One GeneralName is read from a window of DER by its context tag, and the
+   tag's constructed bit must be the form's: a `[2]` dNSName that is
+   constructed, a tag outside `[0]` to `[8]`, and a class other than
+   context-specific are each `UnexpectedTag`.
+
+   | Tag | Form | Content |
+   |---|---|---|
+   | `[0]` constructed | otherName | an OBJECT IDENTIFIER and `[0]` EXPLICIT one value of any type, which `D.wellFormed` accepts |
+   | `[1]`, `[2]`, `[6]` | rfc822Name, dNSName, URI | IA5String: every byte below 0x80, and no other syntax is checked |
+   | `[3]`, `[5]` constructed | x400Address, ediPartyName | read as DER by `D.wellFormed` and kept as encoded |
+   | `[4]` constructed | directoryName | one Name, through `lib.certificate.readName` |
+   | `[7]` | iPAddress | 4 or 16 octets |
+   | `[8]` | registeredID | an OBJECT IDENTIFIER's content |
+
+   An `OtherName` keeps the encoding of its value (tag, length and content,
+   not the `[0]` around it); an `X400Address` and an `EdiPartyName` keep the
+   encoding of the whole GeneralName, tag included. A syntax rule of a
+   dNSName, such as a label's length or an underscore, is not read here.
+
+   # IP addresses
+
+   `IpAddress` is 4 octets (IPv4) or 16 (IPv6). `IpRange` is an address with
+   a prefix length, read from the 8 or 32 octets of an iPAddress in a name
+   constraint (RFC 5280 § 4.2.1.10): the address, then a mask that is a run of
+   one bits and then zero bits, with no address bit set where the mask has a
+   zero. No other type of the standard library holds an IP address.
+
+   # Offsets
+
+   Offsets in a `ParseError` are into the bytes the window was made from, that
+   is, into the bytes `derOf` was given. -}
+import array as A
+import bytes.{Bytes}
+import bytes as B
+import list.{lookup, reverse}
+import string.{join}
+import lib.certificate.{Name, readName}
+import lib.der.{
+  Der,
+  Element(..),
+  Oid,
+  Tag(..),
+  TagClass(..),
+  contextTag,
+  element,
+  expect,
+  finish,
+  oidTag,
+  windowBytes,
+  windowOffset,
+}
+import lib.der as D
+import lib.parse_error.{ParseError(..), byteHex}
+
+-- # IP addresses
+
+-- | The octets of an IPv4 address.
+ipv4Octets : Int
+ipv4Octets = 4
+
+-- | The octets of an IPv6 address.
+ipv6Octets : Int
+ipv6Octets = 16
+
+-- | An IPv4 or IPv6 address: 4 or 16 octets, abstract.
+export data IpAddress = IpAddress Bytes deriving (Eq, Debug)
+
+-- | The address of 4 or 16 octets; any other count is `None`.
+export
+ipAddressOf : Bytes -> Option IpAddress
+ipAddressOf octets =
+  let n = B.length octets
+  if n == ipv4Octets || n == ipv6Octets then Some (IpAddress octets) else None
+
+-- | The octets of the address.
+export
+ipOctets : IpAddress -> Bytes
+ipOctets (IpAddress octets) = octets
+
+-- | An address and a prefix length: the range of a name constraint, abstract.
+export data IpRange = IpRange IpAddress Int deriving (Eq, Debug)
+
+-- | The address of the range.
+export
+rangeAddress : IpRange -> IpAddress
+rangeAddress (IpRange address _) = address
+
+-- | The count of leading one bits of the mask of the range.
+export
+rangePrefix : IpRange -> Int
+rangePrefix (IpRange _ prefix) = prefix
+
+-- | The bytes a mask byte may be, each with its count of leading one bits.
+maskBytes : List (Int, Int)
+maskBytes = map (k => (bitAnd (shiftLeft 0xff (8 - k)) 0xff, k)) [0..=8]
+
+{- | The prefix length of the mask in `raw` from `from` to the end, when it is
+   a run of one bits and then zero bits. `full` holds while every byte so far
+   was `ff`: after the first byte that is not, only zero bytes may follow. -}
+maskPrefix : Array Int -> Int -> Option Int
+maskPrefix raw from = go from 0 True
+  where
+    go i ones full =
+      if i >= arrayLength raw then
+        Some ones
+      else match lookup raw[i] maskBytes
+        None => None
+        Some k =>
+          if full || k == 0 then
+            go (i + 1) (ones + k) (full && k == 8)
+          else
+            None
+
+{- | Whether no address bit of `raw` before `half` is set under a zero bit of
+   the mask that starts at `half`. -}
+noHostBits : Array Int -> Int -> Bool
+noHostBits raw half = go 0
+  where
+    go i =
+      if i >= half then
+        True
+      else if bitAnd raw[i] (0xff - raw[half + i]) /= 0 then
+        False
+      else
+        go (i + 1)
+
+{- | The range of 8 octets (an IPv4 address and its mask) or 32 (IPv6), when
+   the mask is a prefix and the address has no bit set under a zero bit of it. -}
+export
+ipRangeOf : Bytes -> Option IpRange
+ipRangeOf octets =
+  let raw = B.toArray octets
+  let half = arrayLength raw / 2
+  if arrayLength raw /= 2 * ipv4Octets && arrayLength raw /= 2 * ipv6Octets then
+    None
+  else if not (noHostBits raw half) then
+    None
+  else
+    let address = B.fromArrayAssumeByteDomain (A.sliceClamped 0 half raw)
+    map (prefix => IpRange (IpAddress address) prefix) (maskPrefix raw half)
+
+-- # GeneralName
+
+{- | A GeneralName. A string form holds its IA5String's bytes as text; an
+   `OtherName` holds its type-id and the encoding of its value. -}
+public export data GeneralName =
+  | OtherName Oid Bytes
+  | Rfc822Name String
+  | DnsName String
+  | X400Address Bytes
+  | DirectoryName Name
+  | EdiPartyName Bytes
+  | Uri String
+  | IpName IpAddress
+  | RegisteredId Oid
+  deriving (Eq, Debug)
+
+-- | The first index of `raw` that holds a byte of 0x80 or more.
+firstHigh : Array Int -> Option Int
+firstHigh raw = go 0
+  where
+    go i =
+      if i >= arrayLength raw then
+        None
+      else if raw[i] >= 0x80 then
+        Some i
+      else
+        go (i + 1)
+
+-- | The text of an IA5String's content: ASCII only.
+ia5Text : Der -> Result ParseError String
+ia5Text d =
+  let bytes = windowBytes d
+  match firstHigh (B.toArray bytes)
+    Some i =>
+      Err (BadContent (windowOffset d + i) "IA5String" "a byte of 0x80 or more")
+    None => Ok (B.decodeUtf8Lossy bytes)
+
+-- | A string form: `make` of the IA5String the element holds.
+stringForm : (String -> GeneralName) -> Element -> Result ParseError GeneralName
+stringForm make e = map make (ia5Text e.content)
+
+-- | An otherName: a type-id and `[0]` EXPLICIT one value of any type.
+otherName : Element -> Result ParseError GeneralName
+otherName e = do
+  (idElement, afterId) <- expect oidTag e.content
+  typeId <- D.oid idElement.content
+  (wrapper, afterWrapper) <- expect (contextTag True 0) afterId
+  finish afterWrapper
+  (value, afterValue) <- element wrapper.content
+  finish afterValue
+  D.wellFormed value
+  Ok (OtherName typeId (windowBytes value.encoding))
+
+-- | A form kept as encoded after `D.wellFormed`: the whole GeneralName.
+encodedForm : (Bytes -> GeneralName) -> Element -> Result ParseError GeneralName
+encodedForm make e = do
+  D.wellFormed e
+  Ok (make (windowBytes e.encoding))
+
+-- | A directoryName: one Name and nothing after it.
+directoryName : Element -> Result ParseError GeneralName
+directoryName e = do
+  (name, afterName) <- readName e.content
+  finish afterName
+  Ok (DirectoryName name)
+
+-- | An iPAddress: 4 or 16 octets.
+ipName : Element -> Result ParseError GeneralName
+ipName e = match ipAddressOf (windowBytes e.content)
+  Some address => Ok (IpName address)
+  None =>
+    Err (BadContent (windowOffset e.content) "iPAddress" "not 4 or 16 octets")
+
+-- | A registeredID: an OBJECT IDENTIFIER's content.
+registeredId : Element -> Result ParseError GeneralName
+registeredId e = map RegisteredId (D.oid e.content)
+
+-- | The nine forms by tag, RFC 5280 § 4.2.1.6.
+forms : List (Tag, Element -> Result ParseError GeneralName)
+forms = [
+  (contextTag True 0, otherName),
+  (contextTag False 1, stringForm Rfc822Name),
+  (contextTag False 2, stringForm DnsName),
+  (contextTag True 3, encodedForm X400Address),
+  (contextTag True 4, directoryName),
+  (contextTag True 5, encodedForm EdiPartyName),
+  (contextTag False 6, stringForm Uri),
+  (contextTag False 7, ipName),
+  (contextTag False 8, registeredId),
+]
+
+-- | The high bits of an identifier byte that name the class (X.690 § 8.1.2.2).
+classBits : TagClass -> Int
+classBits Universal = 0
+classBits Application = 0x40
+classBits ContextSpecific = 0x80
+classBits Private = 0xc0
+
+-- | The identifier byte of a low-tag-number tag.
+identifierByte : Tag -> Int
+identifierByte t =
+  classBits t.tagClass + (if t.constructed then 0x20 else 0) + t.number
+
+-- | The identifier bytes of the nine forms, in hex, as a refusal names the tags due.
+dueTags : String
+dueTags = join ", " (map (form => byteHex (identifierByte (fst form))) forms)
+
+{- | The GeneralName at the start of the window and the rest; a tag that is not
+   one of the nine forms is refused. -}
+export
+generalName : Der -> Result ParseError (GeneralName, Der)
+generalName d = do
+  (e, rest) <- element d
+  match lookup e.tag forms
+    Some read => do
+      name <- read e
+      Ok (name, rest)
+    None =>
+      Err
+        (UnexpectedTag (windowOffset e.encoding) dueTags (identifierByte e.tag))
+
+-- | The refusal of an empty SEQUENCE OF named `what`, at the window's start.
+export
+nonEmpty : String -> Der -> Result ParseError Unit
+nonEmpty what d =
+  if D.isEmpty d then
+    Err
+      (BadContent
+        (windowOffset d)
+        what
+        "an empty SEQUENCE, where SIZE (1..MAX) is due")
+  else
+    Ok ()
+
+-- | The GeneralNames from `d` to its end, onto `acc` reversed.
+namesFrom : Der -> List GeneralName -> Result ParseError (List GeneralName)
+namesFrom d acc =
+  if D.isEmpty d then
+    Ok (reverse acc)
+  else match generalName d
+    Err err => Err err
+    Ok (name, rest) => namesFrom rest (name :: acc)
+
+{- | The GeneralNames of a `SEQUENCE SIZE (1..MAX) OF GeneralName` whose
+   content is the window, to its end. -}
+export
+generalNames : Der -> Result ParseError (List GeneralName)
+generalNames d = do
+  nonEmpty "GeneralNames" d
+  namesFrom d []
