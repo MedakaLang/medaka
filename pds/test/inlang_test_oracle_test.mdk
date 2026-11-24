@@ -145,7 +145,7 @@ suites =
       -- builds its row's repository through `buildCommit`
       ("genesis_test", (1, NativeCapability)),
       -- spawns mktemp and rm for its scratch directories
-      ("dirlock_test", (9, NativeCapability)),
+      ("dirlock_test", (11, NativeCapability)),
       -- spawn mktemp, rm, mkfifo and ln for their scratch directories
       ("datadir_test", (7, NativeCapability)),
       ("account_load_test", (4, NativeCapability)),
@@ -670,7 +670,7 @@ test "pds/test/account_import_test.mdk executed >= 28 assertions" =
 test "pds/test/genesis_test.mdk executed >= 1 assertions" =
   floorExpectation "genesis_test"
 
-test "pds/test/dirlock_test.mdk executed >= 9 assertions" =
+test "pds/test/dirlock_test.mdk executed >= 11 assertions" =
   floorExpectation "dirlock_test"
 
 test "pds/test/datadir_test.mdk executed >= 7 assertions" =
