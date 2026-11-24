@@ -1,0 +1,6 @@
+[package]
+name = "sqlite3"
+version = "0.1.0"
+
+[foreign-libraries]
+sqlite3 = "vendor"

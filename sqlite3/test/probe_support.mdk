@@ -116,7 +116,7 @@ runMemcheck bin which =
 export
 gradeLines : String -> Result String String -> Expectation
 gradeLines _ (Err e) = fail e
-gradeLines expected (Ok out) = expectEqualLines expected (trim out)
+gradeLines expected (Ok out) = expectEqualLines (trim expected) (trim out)
 
 {- | The first line of the stdout of the command, the oracle's answer.
 

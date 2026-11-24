@@ -1,0 +1,291 @@
+{- | The SQLite C API as Medaka externs, one per C function, and nothing else.
+
+   Every extern is typed as its C prototype: `int` is `I32`, `unsigned char` is
+   `U8`, sqlite3_int64 is `I64`, sqlite3_uint64 is `U64`, double is `Float`, a
+   pointer or size_t is `Int`, an out-pointer is a one-word `Array Int`, and
+   void is `Unit`. A `const char *` result is a `String` only
+   where the library returns static text (`sqlite3Libversion`, `sqlite3Sourceid`,
+   `sqlite3Errstr`); text that can come from a database or its file is a pointer
+   `Int`, read through `lib.cmem`.
+
+   This module is unsafe by contract: it checks nothing, and a stale or forged
+   pointer goes straight to C. `lib.db` is the safe layer and the only caller of
+   these functions that holds a pointer across calls.
+
+   Text and blob pointers are valid only until the next call on the same
+   statement (`sqlite3Step`, `sqlite3Reset`, `sqlite3Finalize`) or connection;
+   read a column pointer first and its byte count second, as the C header says. -}
+
+import i32
+import i64
+
+-- # Library
+
+export
+extern sqlite3Libversion : Unit -> <FFI "c/sqlite3"> String
+  bind c "sqlite3_libversion"
+
+export
+extern sqlite3Sourceid : Unit -> <FFI "c/sqlite3"> String
+  bind c "sqlite3_sourceid"
+
+export
+extern sqlite3LibversionNumber : Unit -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_libversion_number"
+
+-- # Errors
+
+export
+extern sqlite3Errstr : I32 -> <FFI "c/sqlite3"> String
+  bind c "sqlite3_errstr"
+
+export
+extern sqlite3Errmsg : Int -> <FFI "c/sqlite3"> Int
+  bind c "sqlite3_errmsg"
+
+export
+extern sqlite3ExtendedErrcode : Int -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_extended_errcode"
+
+-- # Connections
+
+export
+extern sqlite3OpenV2 : Int -> Array Int -> I32 -> Int -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_open_v2"
+
+export
+extern sqlite3Close : Int -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_close"
+
+export
+extern sqlite3Limit : Int -> I32 -> I32 -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_limit"
+
+export
+extern sqlite3BusyTimeout : Int -> I32 -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_busy_timeout"
+
+export
+extern sqlite3GetAutocommit : Int -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_get_autocommit"
+
+export
+extern sqlite3Changes64 : Int -> <FFI "c/sqlite3"> I64
+  bind c "sqlite3_changes64"
+
+export
+extern sqlite3LastInsertRowid : Int -> <FFI "c/sqlite3"> I64
+  bind c "sqlite3_last_insert_rowid"
+
+-- # Statements
+
+export
+extern sqlite3PrepareV2 : Int ->
+  Int ->
+  I32 ->
+  Array Int ->
+  Array Int ->
+  <FFI "c/sqlite3"> I32
+  bind c "sqlite3_prepare_v2"
+
+export
+extern sqlite3Step : Int -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_step"
+
+export
+extern sqlite3Reset : Int -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_reset"
+
+export
+extern sqlite3ClearBindings : Int -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_clear_bindings"
+
+export
+extern sqlite3Finalize : Int -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_finalize"
+
+export
+extern sqlite3StmtReadonly : Int -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_stmt_readonly"
+
+-- # Binding parameters
+
+export
+extern sqlite3BindParameterCount : Int -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_bind_parameter_count"
+
+export
+extern sqlite3BindNull : Int -> I32 -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_bind_null"
+
+export
+extern sqlite3BindInt64 : Int -> I32 -> I64 -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_bind_int64"
+
+export
+extern sqlite3BindDouble : Int -> I32 -> Float -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_bind_double"
+
+export
+extern sqlite3BindText64 : Int ->
+  I32 ->
+  Int ->
+  U64 ->
+  Int ->
+  U8 ->
+  <FFI "c/sqlite3"> I32
+  bind c "sqlite3_bind_text64"
+
+export
+extern sqlite3BindBlob64 : Int ->
+  I32 ->
+  Int ->
+  U64 ->
+  Int ->
+  <FFI "c/sqlite3"> I32
+  bind c "sqlite3_bind_blob64"
+
+export
+extern sqlite3BindZeroblob : Int -> I32 -> I32 -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_bind_zeroblob"
+
+-- # Result columns
+
+export
+extern sqlite3ColumnCount : Int -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_column_count"
+
+export
+extern sqlite3ColumnName : Int -> I32 -> <FFI "c/sqlite3"> Int
+  bind c "sqlite3_column_name"
+
+export
+extern sqlite3ColumnType : Int -> I32 -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_column_type"
+
+export
+extern sqlite3ColumnInt64 : Int -> I32 -> <FFI "c/sqlite3"> I64
+  bind c "sqlite3_column_int64"
+
+export
+extern sqlite3ColumnDouble : Int -> I32 -> <FFI "c/sqlite3"> Float
+  bind c "sqlite3_column_double"
+
+export
+extern sqlite3ColumnText : Int -> I32 -> <FFI "c/sqlite3"> Int
+  bind c "sqlite3_column_text"
+
+export
+extern sqlite3ColumnBlob : Int -> I32 -> <FFI "c/sqlite3"> Int
+  bind c "sqlite3_column_blob"
+
+export
+extern sqlite3ColumnBytes : Int -> I32 -> <FFI "c/sqlite3"> I32
+  bind c "sqlite3_column_bytes"
+
+-- # Memory owned by SQLite
+
+export
+extern sqlite3Malloc64 : U64 -> <FFI "c/sqlite3"> Int
+  bind c "sqlite3_malloc64"
+
+export
+extern sqlite3Free : Int -> <FFI "c/sqlite3"> Unit
+  bind c "sqlite3_free"
+
+-- # Copying between C memory and an `Array Int`
+
+{- Each C symbol has one signature program-wide, so the three copies are
+   distinct symbols: `memmove` fills an array from C memory, `memcpy` fills C
+   memory from an array, `strlen` measures a C string. An `Array Int` word is
+   copied back with a 63-bit check, so a caller moves seven bytes per word. -}
+
+export
+extern libcMemmove : Array Int -> Int -> Int -> <FFI "c/libc"> Int
+  bind c "memmove"
+
+export
+extern libcMemcpy : Int -> Array Int -> Int -> <FFI "c/libc"> Int
+  bind c "memcpy"
+
+export
+extern libcStrlen : Int -> <FFI "c/libc"> Int
+  bind c "strlen"
+
+-- # Constants
+
+-- | `SQLITE_OK`, `SQLITE_ROW` and `SQLITE_DONE`.
+export
+sqliteOk : I32
+sqliteOk = 0
+
+export
+sqliteRow : I32
+sqliteRow = 100
+
+export
+sqliteDone : I32
+sqliteDone = 101
+
+-- | `sqlite3_open_v2` flags.
+export
+sqliteOpenReadOnly : I32
+sqliteOpenReadOnly = 1
+
+export
+sqliteOpenReadWrite : I32
+sqliteOpenReadWrite = 2
+
+export
+sqliteOpenCreate : I32
+sqliteOpenCreate = 4
+
+export
+sqliteOpenFullMutex : I32
+sqliteOpenFullMutex = 65536
+
+export
+sqliteOpenNoFollow : I32
+sqliteOpenNoFollow = 16777216
+
+export
+sqliteOpenExResCode : I32
+sqliteOpenExResCode = 33554432
+
+-- | Fundamental datatypes, as `sqlite3ColumnType` answers.
+export
+sqliteInteger : I32
+sqliteInteger = 1
+
+export
+sqliteFloat : I32
+sqliteFloat = 2
+
+export
+sqliteText : I32
+sqliteText = 3
+
+export
+sqliteBlob : I32
+sqliteBlob = 4
+
+export
+sqliteNull : I32
+sqliteNull = 5
+
+-- | `SQLITE_LIMIT_ATTACHED`, the cap on attached databases.
+export
+sqliteLimitAttached : I32
+sqliteLimitAttached = 7
+
+-- | The encoding argument of `sqlite3BindText64` for UTF-8 text.
+export
+sqliteUtf8 : U8
+sqliteUtf8 = 1
+
+-- | The destructor argument that makes SQLite copy the bound bytes at once:
+-- `SQLITE_TRANSIENT`. A borrowed `String` lives only for one call, so no other
+-- destructor is meaningful from Medaka.
+export
+sqliteTransient : Int
+sqliteTransient = -1
