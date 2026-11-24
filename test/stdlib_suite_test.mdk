@@ -192,8 +192,8 @@ suites = [
   ("file_test", (7, NativeCapability)),
   ("fs", (8, NativeCapability)),
   ("fs_test", (40, NativeCapability)),
-  ("grapheme", (4, EvalAndNative)),
-  ("grapheme_test", (6, EvalAndNative)),
+  ("grapheme", (5, EvalAndNative)),
+  ("grapheme_test", (8, EvalAndNative)),
   ("hash_map", (24, EvalAndNative)),
   ("hash_set", (13, EvalAndNative)),
   -- `encodeBytes`/`decodeBytes` merged into `encode`/`decode` (S-codecs-
@@ -225,6 +225,8 @@ suites = [
   ("regex", (94, EvalAndNative)),
   ("regex_test", (10, EvalAndNative)),
   ("runtime", (4, NativeCapability)),
+  ("seq", (11, EvalAndNative)),
+  ("seq_test", (13, EvalAndNative)),
   ("set", (64, EvalAndNative)),
   ("set_test", (3, EvalAndNative)),
   ("string_test", (21, EvalAndNative)),
@@ -513,10 +515,10 @@ test "stdlib/fs.mdk executed >= 8 assertions" = floorExpectation "fs"
 
 test "stdlib/fs_test.mdk executed >= 40 assertions" = floorExpectation "fs_test"
 
-test "stdlib/grapheme.mdk executed >= 4 assertions" =
+test "stdlib/grapheme.mdk executed >= 5 assertions" =
   floorExpectation "grapheme"
 
-test "stdlib/grapheme_test.mdk executed >= 6 assertions" =
+test "stdlib/grapheme_test.mdk executed >= 8 assertions" =
   floorExpectation "grapheme_test"
 
 test "stdlib/hash_map.mdk executed >= 24 assertions" =
@@ -578,6 +580,11 @@ test "stdlib/regex_test.mdk executed >= 10 assertions" =
   floorExpectation "regex_test"
 
 test "stdlib/runtime.mdk executed >= 4 assertions" = floorExpectation "runtime"
+
+test "stdlib/seq.mdk executed >= 11 assertions" = floorExpectation "seq"
+
+test "stdlib/seq_test.mdk executed >= 13 assertions" =
+  floorExpectation "seq_test"
 
 test "stdlib/set.mdk executed >= 64 assertions" = floorExpectation "set"
 

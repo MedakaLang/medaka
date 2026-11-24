@@ -336,6 +336,14 @@ implementations here — use the dispatch path instead:
 - ✅ `subsequences : List a -> List (List a)` — every subset of the list (2^N of them)
 - ✅ `permutations : List a -> List (List a)` — every ordering of the list (N! of them)
 
+### Lazy sequences
+
+Use `import seq as S` to generate values on demand. For example,
+`S.unfold (n => Some (n, n + 1)) 0 |> S.take 3 |> S.toList` produces
+`[0, 1, 2]`. A finite prefix can be taken from an unbounded source.
+`grapheme.lazySplit` lets callers read a prefix of a string's grapheme clusters.
+[Sequence reference](seq.md) · [Grapheme reference](grapheme.md)
+
 ### Folds and scans
 
 - ✅ `scanLeft : (b -> a -> b) -> b -> List a -> List b` — like `fold` but keeps every intermediate accumulator

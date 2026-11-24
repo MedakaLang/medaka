@@ -422,6 +422,7 @@ Unicode extended grapheme clusters.
 - [`boundaries`](grapheme.md#boundaries)
 - [`fold`](grapheme.md#fold)
 - [`split`](grapheme.md#split)
+- [`lazySplit`](grapheme.md#lazysplit)
 
 ## [`grapheme_data`](grapheme_data.md)
 
@@ -1152,6 +1153,21 @@ The host primitives.
 - [`stdioTryWriteRaw`](runtime.md#stdiotrywriteraw)
 - [`stdioFdRaw`](runtime.md#stdiofdraw)
 - [`stdioReleaseRaw`](runtime.md#stdioreleaseraw)
+
+## [`seq`](seq.md)
+
+Lazy, reusable sequences of values.
+
+- [`Seq`](seq.md#seq-1)
+- [`unfold`](seq.md#unfold)
+- [`fromList`](seq.md#fromlist)
+- [`next`](seq.md#next)
+- [`map`](seq.md#map)
+- [`filter`](seq.md#filter)
+- [`take`](seq.md#take)
+- [`toList`](seq.md#tolist)
+- [`fold`](seq.md#fold)
+- [`find`](seq.md#find)
 
 ## [`set`](set.md)
 

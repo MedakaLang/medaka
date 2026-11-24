@@ -203,6 +203,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`process_async.md`](stdlib/process_async.md) | process_async | — |
 | [`regex.md`](stdlib/regex.md) | regex | — |
 | [`runtime.md`](stdlib/runtime.md) | runtime | — |
+| [`seq.md`](stdlib/seq.md) | seq | — |
 | [`set.md`](stdlib/set.md) | set | — |
 | [`stdio_async.md`](stdlib/stdio_async.md) | stdio_async | — |
 | [`string.md`](stdlib/string.md) | string | — |

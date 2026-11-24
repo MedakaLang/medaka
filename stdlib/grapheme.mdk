@@ -4,8 +4,10 @@
    Unicode codepoints. Segmentation follows Unicode 17.0.0 UAX #29.
 
    `boundaries` returns codepoint offsets, including the start and end of
-   the string. `split` returns the text of each grapheme. All four
-   operations take O(n) time in the number of codepoints. `count` handles
+   the string. `split` returns all clusters as a list. `lazySplit`
+   produces clusters on demand and retains the original string.
+   Traversing the whole string takes O(n) time in its number of codepoints.
+   `count` handles
    ASCII directly and otherwise decodes the input into an array of
    codepoints. `fold`, `boundaries`, and `split` each decode the input into
    an array. `count` allocates no list of clusters, while `fold` constructs
@@ -13,6 +15,7 @@
 
 import grapheme_data.{properties}
 import array as A
+import seq as Seq
 import string.{toChars}
 
 -- ASCII has only three control classes and needs no Unicode table lookup.
@@ -213,3 +216,84 @@ fold step initial text =
 export
 split : String -> List String
 split text = reverseStackSafe (fold (acc part => part :: acc) [] text)
+
+-- Each scan range is bounded in byte offsets. A decoded codepoint may cross a
+-- range endpoint, so the following range resumes at the returned offset.
+nextBreak : String -> Int -> Int
+nextBreak text start =
+  let size = stringByteLength text
+  let packed = stringCodepointAtByte text start
+  let props = propertyOf (packed / 8)
+  let initial =
+    advance
+      (SegmentState 0 0 0 0)
+      (props % 16)
+      (props / 16 % 2 == 1)
+      (props / 32)
+  scanWindows text (start + packed % 8) size initial 16
+
+scanWindows : String -> Int -> Int -> SegmentState -> Int -> Int
+scanWindows text offset size state window = go offset state window
+  where
+    go current currentState currentWindow =
+      if current >= size then
+        size
+      else
+        let remaining = size - current
+        let width = min currentWindow remaining
+        let (next, nextState, found) =
+          scanCluster text current (current + width) currentState
+        if found then
+          next
+        else
+          go next nextState (if currentWindow >= remaining - currentWindow then
+            remaining
+          else
+            currentWindow * 2)
+
+scanCluster : String -> Int -> Int -> SegmentState -> (Int, SegmentState, Bool)
+scanCluster text start end initial = walk start end initial
+  where
+    walk lo hi state =
+      if hi - lo <= 16 then
+        leaf lo hi state
+      else
+        let middle = lo + (hi - lo) / 2
+        let (offset, next, found) = walk lo middle state
+        if found then (offset, next, found) else walk offset hi next
+
+    leaf offset end state =
+      if offset >= end then
+        (offset, state, False)
+      else
+        let packed = stringCodepointAtByte text offset
+        let props = propertyOf (packed / 8)
+        let property = props % 16
+        let pictographic = props / 16 % 2 == 1
+        let incb = props / 32
+        if breakBefore state property pictographic incb then
+          (offset, state, True)
+        else
+          leaf
+            (offset + packed % 8)
+            end
+            (advance state property pictographic incb)
+
+{- | Produces the extended grapheme clusters of a string on demand.
+
+   Each step examines only the next cluster and the first codepoint following
+   it. The sequence retains the source string and recomputes a step when it is
+   requested again.
+
+   > Seq.toList (lazySplit "áb")
+   ["á", "b"] -}
+export
+lazySplit : String -> Seq.Seq String
+lazySplit text = Seq.unfold step 0
+  where
+    step start =
+      if start >= stringByteLength text then
+        None
+      else
+        let end = nextBreak text start
+        Some (stringSliceBytes start end text, end)

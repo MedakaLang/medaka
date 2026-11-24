@@ -4,11 +4,12 @@
    The test derives its expected boundary offsets from those markers. -}
 
 import grapheme as G
+import seq as Seq
 import io.{readLines}
 import list.{mapWithIndex, reverse}
 import string as S
 import string.{fromChars, split, toChars, words}
-import test.{Expectation, expectEach, expectEqual}
+import test.{Expectation, expectEach, expectEqual, expectTrue}
 
 corpusPath : String
 corpusPath = "test/grapheme_fixtures/GraphemeBreakTest.txt"
@@ -45,6 +46,11 @@ caseText line = match split "#" line
   text :: _ => text
   [] => ""
 
+clustersAt : String -> List Int -> List String
+clustersAt text (lo :: hi :: rest) =
+  stringSlice lo hi text :: clustersAt text (hi :: rest)
+clustersAt _ _ = []
+
 row : Int -> String -> (String, Expectation)
 row number line =
   let (text, expected) = parseTokens (words (caseText line)) 0 [] []
@@ -53,6 +59,10 @@ row number line =
     expectEach [
       ("boundaries", expectEqual expected (G.boundaries text)),
       ("count", expectEqual (length expected - 1) (G.count text)),
+      (
+        "lazy clusters",
+        expectEqual (clustersAt text expected) (Seq.toList (G.lazySplit text)),
+      ),
     ],
   )
 
@@ -63,6 +73,21 @@ test "all Unicode grapheme boundary cases" =
   expectEach
     ([("case count", expectEqual 766 (length cases))]
       ++ mapWithIndex (i line => row (i + 1) line) cases)
+
+firstClusterCost : String -> <IO> (Option String, Float)
+firstClusterCost text =
+  let before = allocBytes ()
+  let cluster = map fst (Seq.next (G.lazySplit text))
+  (cluster, allocBytes () - before)
+
+test "reading the first cluster has bounded allocation as the suffix grows" =
+  let (shortFirst, shortCost) = firstClusterCost (S.repeat 32 "áb")
+  let (longFirst, longCost) = firstClusterCost (S.repeat 65536 "áb")
+  expectEach [
+    ("short input", expectEqual (Some "á") shortFirst),
+    ("long input", expectEqual shortFirst longFirst),
+    ("suffix adds at most 64 KiB", expectTrue (longCost <= shortCost + 65536.0)),
+  ]
 
 test "splitting a long non-ASCII string preserves each cluster" =
   let text = S.repeat 20000 "é"

@@ -6,8 +6,10 @@ A grapheme is a user-perceived character, which can contain several
 Unicode codepoints. Segmentation follows Unicode 17.0.0 UAX #29.
 
 `boundaries` returns codepoint offsets, including the start and end of
-the string. `split` returns the text of each grapheme. All four
-operations take O(n) time in the number of codepoints. `count` handles
+the string. `split` returns all clusters as a list. `lazySplit`
+produces clusters on demand and retains the original string.
+Traversing the whole string takes O(n) time in its number of codepoints.
+`count` handles
 ASCII directly and otherwise decodes the input into an array of
 codepoints. `fold`, `boundaries`, and `split` each decode the input into
 an array. `count` allocates no list of clusters, while `fold` constructs
@@ -68,6 +70,24 @@ The extended grapheme clusters of a string, in order.
 
 ```medaka
 > split "áb"
+["á", "b"]
+```
+
+## `lazySplit`
+
+```
+lazySplit : String -> Seq.Seq String
+lazySplit text
+```
+
+Produces the extended grapheme clusters of a string on demand.
+
+Each step examines only the next cluster and the first codepoint following
+it. The sequence retains the source string and recomputes a step when it is
+requested again.
+
+```medaka
+> Seq.toList (lazySplit "áb")
 ["á", "b"]
 ```
 

@@ -1,8 +1,9 @@
 # META
-source_lines=52
+source_lines=76
 stages=DESUGAR,MARK
 # SOURCE
 import grapheme as G
+import seq as Seq
 import string as S
 import test.{expectEach, expectEqual}
 
@@ -27,6 +28,29 @@ test "regional indicators pair from the start of each run" =
 
 test "Indic consonants linked by a virama form one cluster" =
   expectEqual ["क्ष", "x"] (G.split "क्षx")
+
+test "lazy segmentation yields the same clusters across Unicode rules" =
+  let text = "á👩‍👩‍👧‍👦🇦🇧🇨🇩🇪\r\nक्षx"
+  let sequence = G.lazySplit text
+  expectEach [
+    ("empty", expectEqual [] (Seq.toList (G.lazySplit ""))),
+    (
+      "all clusters",
+      expectEqual (G.split text) (Seq.toList sequence),
+    ),
+    (
+      "first two",
+      expectEqual ["á", "👩‍👩‍👧‍👦"] (Seq.toList (Seq.take 2 sequence)),
+    ),
+    (
+      "restart",
+      expectEqual (G.split text) (Seq.toList sequence),
+    ),
+  ]
+
+test "lazy segmentation handles a long single cluster" =
+  let text = "a" ++ S.repeat 50000 "́"
+  expectEqual [text] (Seq.toList (G.lazySplit text))
 
 test "segmentation state survives a balanced range boundary" =
   let prefix = S.repeat 16 "a"
@@ -57,22 +81,28 @@ test "long input works in the evaluator" =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("grapheme") "G"))
+(DUse false (UseAlias ("seq") "Seq"))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("test") ((mem "expectEach" false) (mem "expectEqual" false))))
 (DTest false "empty text has one endpoint and no clusters" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "count")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "G.count") (ELit (LString ""))))) (ETuple (ELit (LString "boundaries")) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)))) (EApp (EVar "G.boundaries") (ELit (LString ""))))) (ETuple (ELit (LString "split")) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "G.split") (ELit (LString ""))))))))
 (DTest false "combining marks, emoji ZWJ, flags and CRLF stay together" (EBlock (DoLet false false (PVar "text") (ELit (LString "á👩‍👩‍👧‍👦🇺🇸\r\nx"))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "count")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 5))) (EApp (EVar "G.count") (EVar "text")))) (ETuple (ELit (LString "clusters")) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "á")) (ELit (LString "👩‍👩‍👧‍👦")) (ELit (LString "🇺🇸")) (ELit (LString "\r\n")) (ELit (LString "x")))) (EApp (EVar "G.split") (EVar "text")))))))))
 (DTest false "regional indicators pair from the start of each run" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "🇦🇧")) (ELit (LString "🇨🇩")) (ELit (LString "🇪")))) (EApp (EVar "G.split") (ELit (LString "🇦🇧🇨🇩🇪")))))
 (DTest false "Indic consonants linked by a virama form one cluster" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "क्ष")) (ELit (LString "x")))) (EApp (EVar "G.split") (ELit (LString "क्षx")))))
+(DTest false "lazy segmentation yields the same clusters across Unicode rules" (EBlock (DoLet false false (PVar "text") (ELit (LString "á👩‍👩‍👧‍👦🇦🇧🇨🇩🇪\r\nक्षx"))) (DoLet false false (PVar "sequence") (EApp (EVar "G.lazySplit") (EVar "text"))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "empty")) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "Seq.toList") (EApp (EVar "G.lazySplit") (ELit (LString "")))))) (ETuple (ELit (LString "all clusters")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "G.split") (EVar "text"))) (EApp (EVar "Seq.toList") (EVar "sequence")))) (ETuple (ELit (LString "first two")) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "á")) (ELit (LString "👩‍👩‍👧‍👦")))) (EApp (EVar "Seq.toList") (EApp (EApp (EVar "Seq.take") (ELit (LInt 2))) (EVar "sequence"))))) (ETuple (ELit (LString "restart")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "G.split") (EVar "text"))) (EApp (EVar "Seq.toList") (EVar "sequence")))))))))
+(DTest false "lazy segmentation handles a long single cluster" (EBlock (DoLet false false (PVar "text") (EBinOp "++" (ELit (LString "a")) (EApp (EApp (EVar "S.repeat") (ELit (LInt 50000))) (ELit (LString "́"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EVar "text"))) (EApp (EVar "Seq.toList") (EApp (EVar "G.lazySplit") (EVar "text")))))))
 (DTest false "segmentation state survives a balanced range boundary" (EBlock (DoLet false false (PVar "prefix") (EApp (EApp (EVar "S.repeat") (ELit (LInt 16))) (ELit (LString "a")))) (DoLet false false (PVar "regional") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString "🇦🇧"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.repeat") (ELit (LInt 16))) (ELit (LString "x"))))) (ELit (LString "")))) (DoLet false false (PVar "emoji") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString "👩‍👧"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.repeat") (ELit (LInt 15))) (ELit (LString "x"))))) (ELit (LString "")))) (DoLet false false (PVar "indic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString "क्ष"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.repeat") (ELit (LInt 15))) (ELit (LString "x"))))) (ELit (LString "")))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "regional pair")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 33))) (EApp (EVar "G.count") (EVar "regional")))) (ETuple (ELit (LString "emoji ZWJ")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 32))) (EApp (EVar "G.count") (EVar "emoji")))) (ETuple (ELit (LString "Indic conjunct")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 32))) (EApp (EVar "G.count") (EVar "indic")))))))))
 (DTest false "long input works in the evaluator" (EBlock (DoLet false false (PVar "text") (EApp (EApp (EVar "S.repeat") (ELit (LInt 50000))) (ELit (LString "x")))) (DoLet false false (PVar "firstBoundary") (EMatch (EApp (EVar "G.boundaries") (EVar "text")) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (EUnOp "-" (ELit (LInt 1)))))) (DoLet false false (PVar "firstCluster") (EMatch (EApp (EVar "G.split") (EVar "text")) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (ELit (LString ""))))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "ASCII count")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 50000))) (EApp (EVar "G.count") (EVar "text")))) (ETuple (ELit (LString "non-ASCII count")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 26000))) (EApp (EVar "G.count") (EApp (EApp (EVar "S.repeat") (ELit (LInt 26000))) (ELit (LString "é")))))) (ETuple (ELit (LString "fold")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 50000))) (EApp (EApp (EApp (EVar "G.fold") (ELam ((PVar "n") PWild) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (ELit (LInt 0))) (EVar "text")))) (ETuple (ELit (LString "boundaries")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EVar "firstBoundary"))) (ETuple (ELit (LString "split")) (EApp (EApp (EVar "expectEqual") (ELit (LString "x"))) (EVar "firstCluster"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("grapheme") "G"))
+(DUse false (UseAlias ("seq") "Seq"))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("test") ((mem "expectEach" false) (mem "expectEqual" false))))
 (DTest false "empty text has one endpoint and no clusters" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "count")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "G.count") (ELit (LString ""))))) (ETuple (ELit (LString "boundaries")) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)))) (EApp (EVar "G.boundaries") (ELit (LString ""))))) (ETuple (ELit (LString "split")) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "G.split") (ELit (LString ""))))))))
 (DTest false "combining marks, emoji ZWJ, flags and CRLF stay together" (EBlock (DoLet false false (PVar "text") (ELit (LString "á👩‍👩‍👧‍👦🇺🇸\r\nx"))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "count")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 5))) (EApp (EVar "G.count") (EVar "text")))) (ETuple (ELit (LString "clusters")) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "á")) (ELit (LString "👩‍👩‍👧‍👦")) (ELit (LString "🇺🇸")) (ELit (LString "\r\n")) (ELit (LString "x")))) (EApp (EVar "G.split") (EVar "text")))))))))
 (DTest false "regional indicators pair from the start of each run" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "🇦🇧")) (ELit (LString "🇨🇩")) (ELit (LString "🇪")))) (EApp (EVar "G.split") (ELit (LString "🇦🇧🇨🇩🇪")))))
 (DTest false "Indic consonants linked by a virama form one cluster" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "क्ष")) (ELit (LString "x")))) (EApp (EVar "G.split") (ELit (LString "क्षx")))))
+(DTest false "lazy segmentation yields the same clusters across Unicode rules" (EBlock (DoLet false false (PVar "text") (ELit (LString "á👩‍👩‍👧‍👦🇦🇧🇨🇩🇪\r\nक्षx"))) (DoLet false false (PVar "sequence") (EApp (EVar "G.lazySplit") (EVar "text"))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "empty")) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "Seq.toList") (EApp (EVar "G.lazySplit") (ELit (LString "")))))) (ETuple (ELit (LString "all clusters")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "G.split") (EVar "text"))) (EApp (EVar "Seq.toList") (EMethodRef "sequence")))) (ETuple (ELit (LString "first two")) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "á")) (ELit (LString "👩‍👩‍👧‍👦")))) (EApp (EVar "Seq.toList") (EApp (EApp (EVar "Seq.take") (ELit (LInt 2))) (EMethodRef "sequence"))))) (ETuple (ELit (LString "restart")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "G.split") (EVar "text"))) (EApp (EVar "Seq.toList") (EMethodRef "sequence")))))))))
+(DTest false "lazy segmentation handles a long single cluster" (EBlock (DoLet false false (PVar "text") (EBinOp "++" (ELit (LString "a")) (EApp (EApp (EVar "S.repeat") (ELit (LInt 50000))) (ELit (LString "́"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EVar "text"))) (EApp (EVar "Seq.toList") (EApp (EVar "G.lazySplit") (EVar "text")))))))
 (DTest false "segmentation state survives a balanced range boundary" (EBlock (DoLet false false (PVar "prefix") (EApp (EApp (EVar "S.repeat") (ELit (LInt 16))) (ELit (LString "a")))) (DoLet false false (PVar "regional") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString "🇦🇧"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.repeat") (ELit (LInt 16))) (ELit (LString "x"))))) (ELit (LString "")))) (DoLet false false (PVar "emoji") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString "👩‍👧"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.repeat") (ELit (LInt 15))) (ELit (LString "x"))))) (ELit (LString "")))) (DoLet false false (PVar "indic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString "क्ष"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.repeat") (ELit (LInt 15))) (ELit (LString "x"))))) (ELit (LString "")))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "regional pair")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 33))) (EApp (EVar "G.count") (EVar "regional")))) (ETuple (ELit (LString "emoji ZWJ")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 32))) (EApp (EVar "G.count") (EVar "emoji")))) (ETuple (ELit (LString "Indic conjunct")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 32))) (EApp (EVar "G.count") (EVar "indic")))))))))
 (DTest false "long input works in the evaluator" (EBlock (DoLet false false (PVar "text") (EApp (EApp (EVar "S.repeat") (ELit (LInt 50000))) (ELit (LString "x")))) (DoLet false false (PVar "firstBoundary") (EMatch (EApp (EVar "G.boundaries") (EVar "text")) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (EUnOp "-" (ELit (LInt 1)))))) (DoLet false false (PVar "firstCluster") (EMatch (EApp (EVar "G.split") (EVar "text")) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (ELit (LString ""))))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "ASCII count")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 50000))) (EApp (EVar "G.count") (EVar "text")))) (ETuple (ELit (LString "non-ASCII count")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 26000))) (EApp (EVar "G.count") (EApp (EApp (EVar "S.repeat") (ELit (LInt 26000))) (ELit (LString "é")))))) (ETuple (ELit (LString "fold")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 50000))) (EApp (EApp (EApp (EVar "G.fold") (ELam ((PVar "n") PWild) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (ELit (LInt 0))) (EVar "text")))) (ETuple (ELit (LString "boundaries")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EVar "firstBoundary"))) (ETuple (ELit (LString "split")) (EApp (EApp (EVar "expectEqual") (ELit (LString "x"))) (EVar "firstCluster"))))))))
