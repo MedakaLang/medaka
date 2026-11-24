@@ -317,9 +317,9 @@ original list at all.
 1. ~~**pds-the-app-can-use-us** — A1, A2, A3, A5, A6.~~ Landed.
 2. ~~**pds-the-request-path-is-bounded** — B1, B2, B3, B5, B8, B11.~~ Landed.
 3. ~~**pds-a-relay-can-index-us** — A4.~~ Landed.
-4. ~~**pds-it-runs-on-the-box** — D1, D3, D4, D7, D8, E1, E2, E3.~~ Landed, **except the deploy itself**: this sprint was to have demonstrated it, and could not, because a deploy needs a hostname, DNS, a certificate and Val.
+4. ~~**pds-it-runs-on-the-box** — D1, D3, D4, D7, D8, E1, E2, E3.~~ Landed, and the deploy has been done: the box is live (D-section intro above; E7 records Caddy and the PDS log read on it on 2026-09-20, and on 2026-11-23 it was upgraded in place). **Not done:** a rollback on the live box (D3), and a restore drill against a real archive (D5, drill owed).
 5. ~~**pds-we-can-see-it** — C1, C2, C4, C5, E4.~~ Landed, plus the three quadratics it uncovered.
-6. **Remaining before G-QUIET closes.** #3087 (the `did:web` well-known serves no signing key — in flight), then the five that need Val or the box: D2's live half, D5/B16 custody, E5's channel, A8's transcript, H1's followed runbook. **Then the soak begins.**
+6. **Remaining before G-QUIET closes.** #3087 (the `did:web` well-known serves no signing key; whether it is still in flight: unverified, owner to confirm), then the five that need the owner on the live box: D2's live half (WebSocket upgrade through the live Caddy: unverified, owner to confirm), D5 (the box is live and an encrypted archive is on the remote; drill owed) and B16 (custody of the private key: unverified, owner to confirm), E5's channel (the row says missing), A8's transcript (nothing run against a live deploy), H1's followed runbook (drafted, not followed). **Then the soak begins.**
 7. **pds-a-stranger-can-poke-it** — B14 (the adversarial review, needs a running instance), then its fix round; B6, B7, B9, B10, D6, C7.
 8. **pds-polished** — F1–F6.
 9. **G-ANNOUNCE closes.** Soak begins.
