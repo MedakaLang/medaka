@@ -36,8 +36,13 @@ blob), so `WHERE id = 9` on a TEXT key, an `IN (SELECT …)` across types and a 
 index answer as `sqlite3` does. `rowid`, `_rowid_` and `oid` name a row of any table. Every
 identifier `CREATE TABLE` accepts (quoted, bracketed, backtick, non-ASCII, `$`) works in every
 statement, and a bare keyword is a name wherever `sqlite3` takes it as one (`lib/sqltoken.mdk`).
-The census that grades this is `test/sql_corpus.mdk` run against `sqlite3`; what stays loud on
-purpose is listed in `docs/design/SQLITE-REDESIGN.md` §10.
+One conversion (`lib/eval.mdk` `coerceNumericCell`) reads a value as a number for truthiness, arithmetic, `sum` and `avg`;
+one lexer (`lib/sqltoken.mdk`) skips `--` and `/* */` comments and reads a number as one token (hex, `1_0`, `.5`, a number glued
+to a name is refused); an `ON` may name a later table only where `sqlite3` accepts it. A standing fuzzer grades these against
+`sqlite3`: `test/sql_gen.mdk` draws statements from a seed, `fuzz_probe.mdk` runs one through the CLI's SQL path
+(`sql_path.mdk`), `test/sql_fuzz.mdk` runs both engines and grades the pair, and `test/fuzz_fresh.mdk` runs fresh seeds
+(`medaka build` it; `medaka run` refuses a program that spawns processes). The census that grades the rest is
+`test/sql_corpus.mdk` run against `sqlite3`; what stays loud on purpose is listed in `docs/design/SQLITE-REDESIGN.md` §10.
 
 ## The front end
 

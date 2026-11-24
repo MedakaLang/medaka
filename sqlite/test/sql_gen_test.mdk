@@ -1,0 +1,186 @@
+-- | In-language test for `sqlite/test/sql_gen.mdk`, the differential fuzzer's
+--   generator: that it draws the same cases on the interpreter and in a native
+--   build, covers every family and every seed at the fixed seed, and builds only
+--   statements whose answer is defined.  It does not run a statement: the
+--   fuzzer's gate rows (`dml_oracle_test.mdk`) do.
+
+import bytes as B
+import list.{drop, head, nub, sort, take}
+import u8 as U8
+import string.{contains, endsWith, join, split, startsWith}
+import test.{expectAll, expectEqual, expectNotEqual, expectTrue}
+import test.sql_gen.{
+  GenCase(..),
+  families,
+  fixedCount,
+  fixedSeed,
+  flag,
+  generate,
+  generatorSeeds,
+  genSeeds,
+  quotedStatements,
+  tokenStatements,
+  uniqueOrders,
+}
+
+-- A checksum of the text of every case: seed, flags and statement.  The same
+-- bytes give the same number on every engine.
+digest : List GenCase -> Int
+digest cases = B.fold step 17 (B.encodeUtf8 (join "\n" (map caseText cases)))
+  where
+    step acc b = (acc * 31 + U8.toInt b) % 1000000007
+
+caseText : GenCase -> String
+caseText c =
+  "\{c.family}|\{c.seedName}|\{flag c.isWrite}|\{flag c.ordered}|\{c.statement}"
+
+fixedCases : List GenCase
+fixedCases = generate fixedSeed fixedCount
+
+-- The digest of the first 200 cases of the fixed seed, as the interpreter and a
+-- native build both compute it.
+pinnedDigest : Int
+pinnedDigest = 511306846
+
+test "the first 200 cases of the fixed seed have the pinned digest, on every engine" =
+  expectEqual pinnedDigest (digest (take 200 fixedCases))
+
+test "the same seed draws the same cases, a longer run extends a shorter one, and another seed draws others" = expectAll
+  [
+    expectEqual (generate 7 120) (generate 7 120),
+    expectEqual (generate 7 40) (take 40 (generate 7 120)),
+    expectNotEqual (digest (generate 7 120)) (digest (generate 8 120)),
+    expectEqual fixedCount (length fixedCases),
+  ]
+
+-- The families the fuzzer's contract names, which the generator may only add to.
+requiredFamilies : List String
+requiredFamilies = [
+  "truth",
+  "substr",
+  "arith",
+  "nan",
+  "agg",
+  "like",
+  "arity",
+  "comment",
+  "ws",
+  "hex",
+  "numtoken",
+  "limit",
+  "dupset",
+  "join-on",
+  "cmp",
+  "names",
+  "writes",
+]
+
+test "the fixed seed holds every family of the generator, and no other, and the generator holds every required family" = expectAll
+  [
+    expectEqual (sort families) (sort (nub (map (c => c.family) fixedCases))),
+    expectEqual [] (filter (f => not (elem f families)) requiredFamilies),
+  ]
+
+test "the fixed seed runs on every seed of the generator, and every case names a seed that exists" = expectAll
+  [
+    expectEqual
+      (sort generatorSeeds)
+      (sort (nub (map (c => c.seedName) fixedCases))),
+    expectEqual
+      []
+      (filter (c => not (any (s => fst s == c.seedName) genSeeds)) fixedCases),
+  ]
+
+hasAny : List String -> String -> Bool
+hasAny markers stmt = any (m => contains m stmt) markers
+
+-- How many cases of `fam` have a statement with one of `markers`.
+drawnWith : String -> List String -> Int
+drawnWith fam markers =
+  count (c => c.family == fam && hasAny markers c.statement) fixedCases
+
+-- The `CROSS JOIN` of a chain over `t`, `u`, `v` and `w` takes no `ON`.
+crossJoinOn : List String
+crossJoinOn = map (t => " CROSS JOIN \{t} ON") ["t", "u", "v", "w"]
+
+test "the fixed seed draws a comment marker in a quoted name, a hex literal in a CASE and in a function argument, a UTF-8 BLOB in a text function, a CROSS JOIN with no ON, and a no-break space as white space" = expectAll
+  [
+    expectTrue (count (c => c.seedName == "quoted") fixedCases > 10),
+    expectTrue
+      (drawnWith "comment" ["\"a--b\"", "[c/*d*/]", "`e--f/*g*/`", "\"x*/y\""]
+        > 10),
+    expectTrue (drawnWith "hex" [" CASE "] > 5),
+    expectTrue
+      (drawnWith "hex" [
+          "upper(0", "coalesce(NULL, 0", "substr('hello world', 0", "length(0"
+        ]
+        > 5),
+    expectTrue
+      (drawnWith "blobfn" ["x'c3a9'", "x'e282ac'", "x'61c3a962'", "x'f09f9880'"]
+        > 10),
+    expectTrue (drawnWith "join-on" [" CROSS JOIN "] > 5),
+    expectEqual 0 (drawnWith "join-on" crossJoinOn),
+    expectTrue (drawnWith "ws" [" "] > 3),
+  ]
+
+-- The statement up to its `LIMIT` or `OFFSET`, if it has one.
+beforeLimit : String -> String
+beforeLimit stmt =
+  let head1 = optionOr stmt (head (split " OFFSET " stmt))
+  optionOr head1 (head (split " LIMIT " head1))
+
+endsInUniqueKey : String -> Bool
+endsInUniqueKey stmt = any (o => endsWith o (beforeLimit stmt)) uniqueOrders
+
+hasLimit : GenCase -> Bool
+hasLimit c = contains " LIMIT " c.statement || contains " OFFSET " c.statement
+
+-- The comment and white-space families put trivia into a statement, which
+-- hides its `ORDER BY` from a textual check: their base statements are checked
+-- instead, below.
+untouched : GenCase -> Bool
+untouched c = c.family /= "comment" && c.family /= "ws"
+
+test "every case compared in order has an ORDER BY that ends in a unique key, and a LIMIT or OFFSET is only under one" = expectAll
+  [
+    expectEqual
+      []
+      (filter
+        (c => untouched c && c.ordered && not (endsInUniqueKey c.statement))
+        fixedCases),
+    expectEqual
+      []
+      (filter
+        (c => hasLimit c && not (c.ordered && endsInUniqueKey c.statement))
+        fixedCases),
+    expectEqual
+      []
+      (filter
+        ((_, ord, toks) =>
+          ord && drop (length toks - 3) toks /= ["ORDER", "BY", "k"])
+        (tokenStatements ++ quotedStatements)),
+    expectTrue (count (c => c.ordered) fixedCases > 500),
+    expectTrue (count hasLimit fixedCases > 50),
+  ]
+
+isWriteVerb : String -> Bool
+isWriteVerb stmt =
+  startsWith "INSERT" stmt
+    || startsWith "UPDATE" stmt
+    || startsWith "DELETE" stmt
+
+test "a case is a write exactly when its statement begins with a write verb, and a write is never compared in order" = expectAll
+  [
+    expectEqual
+      []
+      (filter (c => c.isWrite /= isWriteVerb c.statement) fixedCases),
+    expectEqual [] (filter (c => c.isWrite && c.ordered) fixedCases),
+    expectTrue (count (c => c.isWrite) fixedCases > 300),
+  ]
+
+test "no statement is empty or holds a NUL, and the fixed seed draws at least 1000 distinct statements" = expectAll
+  [
+    expectEqual [] (filter (c => c.statement == "") fixedCases),
+    expectEqual [] (filter (c => contains "\0" c.statement) fixedCases),
+    expectTrue (length (nub (sort (map (c => c.statement) fixedCases))) >= 1000),
+  ]

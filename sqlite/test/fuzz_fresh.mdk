@@ -1,0 +1,61 @@
+-- | sqlite/test/fuzz_fresh.mdk — a fresh-seed run of the differential fuzzer.
+--
+--     medaka build sqlite/test/fuzz_fresh.mdk -o <bin>
+--     <bin> <probe> <seed> <count> <out-dir>
+--
+-- `medaka run` refuses a program that spawns a process, so the driver is built.
+-- `<probe>` is a built `sqlite/fuzz_probe.mdk`.  Draws `<count>` cases under
+-- `<seed>` from `sql_gen`, grades them with `sql_fuzz`, prints the family table
+-- and every case that is not an agreement, and writes `<out-dir>/families.tsv`
+-- and `<out-dir>/cases.tsv` (every case, one line each).
+
+import fs.{mkdirAll}
+import io.{eprintln}
+import string.{join, toInt}
+import test.sql_fuzz.{
+  Graded,
+  familyLine,
+  familyTable,
+  gradedLine,
+  reportLines,
+  runCases,
+}
+import test.sql_gen.{generate}
+
+main : <Stdout, Stderr, Exec, IO, FileWrite> Unit
+main = match args ()
+  [probe, seed, count, outDir] => match (toInt seed, toInt count)
+    (Some s, Some n) => run probe s n outDir
+    _ => usage ()
+  _ => usage ()
+
+usage : Unit -> <Stderr> Unit
+usage () =
+  eprintln "usage: fuzz_fresh <probe> <seed> <count> <out-dir>"
+  exit 2
+
+run : String ->
+  Int ->
+  Int ->
+  String ->
+  <Stdout, Stderr, Exec, IO, FileWrite> Unit
+run probe seed count outDir = match runCases probe (generate seed count)
+  Err e => fail e
+  Ok graded =>
+    each println (reportLines graded)
+    match save outDir graded
+      Err e => fail e
+      Ok _ => ()
+
+save : String -> List Graded -> <FileWrite> Result String Unit
+save outDir graded = do
+  _ <- mkdirAll outDir
+  _ <- writeFile
+    "\{outDir}/families.tsv"
+    (join "\n" (map familyLine (familyTable graded)) ++ "\n")
+  writeFile "\{outDir}/cases.tsv" (join "\n" (map gradedLine graded) ++ "\n")
+
+fail : String -> <Stderr> Unit
+fail e =
+  eprintln e
+  exit 1

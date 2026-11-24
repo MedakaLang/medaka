@@ -19,27 +19,127 @@ import parsec.lib.parser.{
   many,
   optional,
   choice,
-  spaces,
   failWith,
   attempt,
   label,
   orElse,
 }
-import string.{toUpper, fromChars, isAlpha, isAlphaNum, toChars, replaceAll}
+import string.{
+  toUpper,
+  fromChars,
+  isAlpha,
+  isAlphaNum,
+  isDigit,
+  toChars,
+  replaceAll,
+  startsWith,
+}
 
 -- ---------------------------------------------------------------------------
--- Token helpers (a `lexeme` discipline: every token eats its TRAILING space,
+-- Trivia: white space and comments, between every two tokens
+-- ---------------------------------------------------------------------------
+
+-- SQLite's white space is space, tab, LF, FF and CR; `string.isSpace` also takes
+-- VT and the Unicode spaces, which SQLite reads as part of a word or refuses.
+isBlank : Char -> Bool
+isBlank c =
+  let k = charCode c
+  k == 32 || k == 9 || k == 10 || k == 12 || k == 13
+
+notNewline : Char -> Bool
+notNewline c = c /= '\n'
+
+notStar : Char -> Bool
+notStar c = c /= '*'
+
+-- | White space and comments (`--` to the end of the line, `/* */`), consumed
+--   together; `True` when at least one comment was among them.  A block comment
+--   that never closes runs to the end of the text, as in SQLite.
+--
+-- > runParser triviaSeen " -- c\n/* d */ x"
+-- Ok True
+-- > runParser triviaSeen "  \t\n x"
+-- Ok False
+-- > runParser triviaSeen "/* open"
+-- Ok True
+-- > runParser triviaSeen "/**/ /*/ */"
+-- Ok True
+-- > runParser triviaSeen "/*"
+-- Ok False
+export
+triviaSeen : Parser Bool
+triviaSeen = defer
+  items <- many triviaItem
+  deferPure (any (c => c) items)
+
+-- | `triviaSeen`, without the answer.  A vertical tab is no white space.
+--
+-- > runParser (many (lexeme word)) "a -- c\n/* d */ b"
+-- Ok ["a", "b"]
+-- > runParser (many (lexeme word)) "a\u{0b}b"
+-- Ok ["a"]
+-- > runParser (many (lexeme word)) "a /* open b"
+-- Ok ["a"]
+export
+trivia : Parser Unit
+trivia = deferMap (_ => ()) triviaSeen
+
+triviaItem : Parser Bool
+triviaItem = choice [
+  deferMap (_ => False) blankP,
+  deferMap (_ => True) lineCommentP,
+  deferMap (_ => True) blockCommentP,
+]
+
+blankP : Parser Unit
+blankP = deferMap (_ => ()) (satisfy isBlank)
+
+lineCommentP : Parser Unit
+lineCommentP = defer
+  _ <- string "--"
+  _ <- many (satisfy notNewline)
+  deferPure ()
+
+-- A `/*` with nothing after it is no comment (a `/` then a `*`, as in SQLite).
+blockCommentP : Parser Unit
+blockCommentP = defer
+  _ <- string "/*"
+  first <- satisfy (_ => True)
+  blockAfterFirst first
+
+blockAfterFirst : Char -> Parser Unit
+blockAfterFirst '*' = blockAfterStar (Some '*')
+blockAfterFirst _ = blockBodyP
+
+blockBodyP : Parser Unit
+blockBodyP = defer
+  _ <- many (satisfy notStar)
+  star <- optional (char '*')
+  blockAfterStar star
+
+blockAfterStar : Option Char -> Parser Unit
+blockAfterStar None = deferPure ()
+blockAfterStar (Some _) = defer
+  slash <- optional (char '/')
+  blockAfterSlash slash
+
+blockAfterSlash : Option Char -> Parser Unit
+blockAfterSlash (Some _) = deferPure ()
+blockAfterSlash None = blockBodyP
+
+-- ---------------------------------------------------------------------------
+-- Token helpers (a `lexeme` discipline: every token eats its TRAILING trivia,
 -- and the caller eats the one leading run).
 -- ---------------------------------------------------------------------------
 
--- | Run `p`, then consume any trailing whitespace.  This is the token
---   discipline the whole grammar relies on: after any token, the position sits
---   on the next non-space character.
+-- | Run `p`, then consume any trailing white space and comments.  This is the
+--   token discipline the whole grammar relies on: after any token, the position
+--   sits on the next token.
 export
 lexeme : Parser a -> Parser a
 lexeme p = defer
   x <- p
-  _ <- spaces
+  _ <- trivia
   deferPure x
 
 -- | Match an exact punctuation token (`(`, `<=`, `+`, …), then trailing space.
@@ -58,6 +158,17 @@ lexeme p = defer
 export
 symbol : String -> Parser String
 symbol s = label "expected '\{s}'" (attempt (lexeme (string s)))
+
+-- | `body` as one whole statement: leading trivia, `body`, a closing `;` if there
+--   is one, then `end`, which says what anything left over is.
+export
+wholeText : Parser Unit -> Parser a -> Parser a
+wholeText end body = defer
+  _ <- trivia
+  x <- body
+  _ <- optional (symbol ";")
+  _ <- end
+  deferPure x
 
 -- ---------------------------------------------------------------------------
 -- Names
@@ -693,6 +804,168 @@ stringQualified =
         r <- rawName
         c <- nameAtPos PosName r
         deferPure (Some q, c))))
+
+-- ---------------------------------------------------------------------------
+-- Numbers
+-- ---------------------------------------------------------------------------
+
+-- | Whether `c` is a hexadecimal digit, either case.
+--
+-- > isHexDigit 'f'
+-- True
+-- > isHexDigit 'g'
+-- False
+export
+isHexDigit : Char -> Bool
+isHexDigit c = isDigit c || between 'a' 'f' c || between 'A' 'F' c
+
+between : Char -> Char -> Char -> Bool
+between lo hi c = c >= lo && c <= hi
+
+-- | The numeric token at the cursor, no trailing space; fails without consuming
+--   when no number starts here.  The cut is `sqlite3`'s (measured on 3.46.1):
+--   `0x` and hexadecimal digits, or decimal digits with an optional `.` fraction
+--   (a leading `.` needs a digit after it) and an optional exponent (`e`/`E`, an
+--   optional sign, a digit), `_` allowed among the digits; then every name
+--   character that follows belongs to the token, which makes it illegal.  The
+--   answer is `Ok` the text of a legal token, or `Err` the text of the illegal
+--   one (also made by a `_` that is not between two digits).
+--
+-- > runParser numberToken "0x1F+1"
+-- Ok (Ok "0x1F")
+-- > runParser numberToken "1_0"
+-- Ok (Ok "1_0")
+-- > runParser numberToken ".5e-3x"
+-- Ok (Err ".5e-3x")
+-- > runParser numberToken "1."
+-- Ok (Ok "1.")
+-- > runParser numberToken "1__0"
+-- Ok (Err "1__0")
+-- > runParser numberToken "1_.5"
+-- Ok (Err "1_.5")
+-- > runParser numberToken "0x"
+-- Ok (Err "0x")
+-- > runParser numberToken "x1"
+-- Err "unexpected character at 0"
+export
+numberToken : Parser (Result String String)
+numberToken = defer
+  h <- attempt numberHead
+  numberAfterHead h
+
+-- | `numberToken` after an optional `-` glued to it; the `Bool` says whether the
+--   `-` was there.  Fails without consuming when no number follows.
+--
+-- > runParser signedNumber "-0x10"
+-- Ok (True, Ok "0x10")
+-- > runParser signedNumber "7"
+-- Ok (False, Ok "7")
+-- > runParser signedNumber "-x"
+-- Err "unexpected character at 0"
+export
+signedNumber : Parser (Bool, Result String String)
+signedNumber = defer
+  (negative, h) <- attempt signedHead
+  t <- numberAfterHead h
+  deferPure (negative, t)
+
+signedHead : Parser (Bool, String)
+signedHead = defer
+  minus <- optional (char '-')
+  h <- numberHead
+  deferPure (isSome minus, h)
+
+-- The part of a number that settles its shape: `0x` and a hexadecimal digit, a
+-- digit, or a `.` and a digit.
+numberHead : Parser String
+numberHead = choice [attempt hexHead, digitHead, dotHead]
+
+hexHead : Parser String
+hexHead = defer
+  zero <- char '0'
+  x <- satisfy (c => c == 'x' || c == 'X')
+  d <- satisfy isHexDigit
+  deferPure (fromChars [zero, x, d])
+
+digitHead : Parser String
+digitHead = deferMap (c => fromChars [c]) (satisfy isDigit)
+
+dotHead : Parser String
+dotHead = defer
+  dot <- char '.'
+  d <- satisfy isDigit
+  deferPure (fromChars [dot, d])
+
+numberAfterHead : String -> Parser (Result String String)
+numberAfterHead h = defer
+  body <- numberBody h
+  rest <- many (satisfy nameChar)
+  deferPure (numberClass body rest)
+
+numberBody : String -> Parser String
+numberBody h =
+  if isHexNumber h then
+    deferMap (h ++ _) (separatedDigits isHexDigit)
+  else
+    decimalBody h (not (startsWith "." h))
+
+-- | Whether a numeric token's text is hexadecimal (it opens with `0x` or `0X`).
+--
+-- > isHexNumber "0X1f"
+-- True
+-- > isHexNumber "10"
+-- False
+export
+isHexNumber : String -> Bool
+isHexNumber h = startsWith "0x" h || startsWith "0X" h
+
+decimalBody : String -> Bool -> Parser String
+decimalBody h withFraction = defer
+  ds <- separatedDigits isDigit
+  frac <- if withFraction then optional fractionPart else deferPure None
+  ex <- optional exponentPart
+  deferPure "\{h}\{ds}\{optionOr "" frac}\{optionOr "" ex}"
+
+-- Digits and `_`, in any order: whether each `_` stands between digits is
+-- decided on the whole token.
+separatedDigits : (Char -> Bool) -> Parser String
+separatedDigits ok = deferMap fromChars (many (satisfy (c => ok c || c == '_')))
+
+fractionPart : Parser String
+fractionPart = defer
+  _ <- char '.'
+  ds <- separatedDigits isDigit
+  deferPure ".\{ds}"
+
+exponentPart : Parser String
+exponentPart = defer
+  e <- satisfy (c => c == 'e' || c == 'E')
+  sign <- optional (satisfy (c => c == '+' || c == '-'))
+  d <- satisfy isDigit
+  ds <- separatedDigits isDigit
+  deferPure
+    "\{fromChars [e]}\{optionOr "" (map (c => fromChars [c]) sign)}\{fromChars [d]}\{ds}"
+
+numberClass : String -> List Char -> Result String String
+numberClass body [] =
+  if separatorsBetweenDigits (isHexNumber body) (toChars body) then
+    Ok body
+  else
+    Err body
+numberClass body rest = Err "\{body}\{fromChars rest}"
+
+-- Whether every `_` has a digit (a hexadecimal one in a hexadecimal number) on
+-- both sides.
+separatorsBetweenDigits : Bool -> Array Char -> Bool
+separatorsBetweenDigits hex cs = go 0
+  where
+    n = arrayLength cs
+    ok c = if hex then isHexDigit c else isDigit c
+    go i
+      | i >= n = True
+      | cs[i] /= '_' = go (i + 1)
+      | otherwise =
+        i > 0 && i + 1 < n && ok cs[i - 1] && ok cs[i + 1] && go (i + 1)
 
 -- ---------------------------------------------------------------------------
 -- Keywords

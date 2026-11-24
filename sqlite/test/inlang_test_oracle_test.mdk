@@ -31,6 +31,7 @@ import string.{
   split,
   startsWith,
   stripPrefix,
+  stripSuffix,
   trim,
   words,
 }
@@ -64,7 +65,7 @@ import test_process.{
 -- when you add tests; never regenerate all ten from a fresh run.
 suites : List (String, Int)
 suites = [
-  ("expr_test", 37),
+  ("expr_test", 39),
   ("query_test", 13),
   ("roundtrip_test", 8),
   ("arith_rowid_test", 9),
@@ -74,9 +75,10 @@ suites = [
   ("index_seek_test", 15),
   ("plan_test", 29),
   ("blob_compare_test", 3),
-  ("catalog_test", 178),
+  ("catalog_test", 179),
   ("db_value_test", 6),
-  ("engine_test", 45),
+  ("engine_test", 47),
+  ("sql_gen_test", 8),
 ]
 
 rosterNames : List String
@@ -138,11 +140,11 @@ libSuites = [
   ("rowtype", 2),
   ("sqlast", 9),
   ("sqlexec", 7),
-  ("sqlparse", 88),
+  ("sqlparse", 113),
   ("sqlrender", 5),
-  ("sqltoken", 53),
+  ("sqltoken", 76),
   ("varint", 11),
-  ("wideint", 24),
+  ("wideint", 51),
   ("writer", 4),
 ]
 
@@ -227,19 +229,19 @@ test "sqlite/lib/sqlast.mdk executed >= 9 assertions" =
 test "sqlite/lib/sqlexec.mdk executed >= 7 assertions" =
   libFloorExpectation "sqlexec"
 
-test "sqlite/lib/sqlparse.mdk executed >= 88 assertions" =
+test "sqlite/lib/sqlparse.mdk executed >= 113 assertions" =
   libFloorExpectation "sqlparse"
 
 test "sqlite/lib/sqlrender.mdk executed >= 5 assertions" =
   libFloorExpectation "sqlrender"
 
-test "sqlite/lib/sqltoken.mdk executed >= 49 assertions" =
+test "sqlite/lib/sqltoken.mdk executed >= 76 assertions" =
   libFloorExpectation "sqltoken"
 
 test "sqlite/lib/varint.mdk executed >= 11 assertions" =
   libFloorExpectation "varint"
 
-test "sqlite/lib/wideint.mdk executed >= 24 assertions" =
+test "sqlite/lib/wideint.mdk executed >= 51 assertions" =
   libFloorExpectation "wideint"
 
 test "sqlite/lib/writer.mdk executed >= 4 assertions" =
@@ -343,7 +345,7 @@ floorExpectation name = match lookup name (results ())
   None => Fail "sqlite/test/\{name}.mdk has no `results` entry" "" ""
   Some (floor, counted) => expectFloor "sqlite/test/\{name}.mdk" floor counted
 
-test "sqlite/test/expr_test.mdk executed >= 37 assertions" =
+test "sqlite/test/expr_test.mdk executed >= 39 assertions" =
   floorExpectation "expr_test"
 
 test "sqlite/test/query_test.mdk executed >= 13 assertions" =
@@ -373,13 +375,13 @@ test "sqlite/test/plan_test.mdk executed >= 29 assertions" =
 test "sqlite/test/blob_compare_test.mdk executed >= 3 assertions" =
   floorExpectation "blob_compare_test"
 
-test "sqlite/test/catalog_test.mdk executed >= 178 assertions" =
+test "sqlite/test/catalog_test.mdk executed >= 179 assertions" =
   floorExpectation "catalog_test"
 
 test "sqlite/test/db_value_test.mdk executed >= 6 assertions" =
   floorExpectation "db_value_test"
 
-test "sqlite/test/engine_test.mdk executed >= 45 assertions" =
+test "sqlite/test/engine_test.mdk executed >= 47 assertions" =
   floorExpectation "engine_test"
 
 -- # Non-vacuity
@@ -951,12 +953,18 @@ importTable = [
 -- `import` or an `export import` of one.
 importedModule : String -> Option String
 importedModule line = do
-  body <- stripPrefix "import " (optionOr line (stripPrefix "export " line))
-  w <- head (words body)
-  let path = optionOr w (head (split ".{" w))
+  path <- importPath line
   match stripPrefix "lib." path
     Some m => Some m
     None => if startsWith "parsec" path then Some "parsec" else None
+
+-- The dotted module path an `import` or `export import` line names.
+importPath : String -> Option String
+importPath line = do
+  body <- stripPrefix "import " (optionOr line (stripPrefix "export " line))
+  w <- head (words body)
+  let m = optionOr w (head (split ".{" w))
+  Some (optionOr m (stripSuffix ".*" m))
 
 -- The modules a source imports, once each.
 importedModules : List String -> List String
@@ -1093,6 +1101,102 @@ test "the export-import detector flags an export import and nothing else" = expe
         "export import lib.sqlast.{Stmt(..)}",
         "-- export import lib.sqlast.{Stmt(..)}",
       ]),
+  ]
+
+{- # The fuzzer cannot see the library
+
+   The differential fuzzer's generator (`sqlite/test/sql_gen.mdk`) imports only
+   standard-library modules, and its grader (`sqlite/test/sql_fuzz.mdk`) only
+   those and the two test modules it is built from: a generator that knew the
+   library's grammar would share its blind spots, and a grader that read the
+   library's output with the library's reader would forgive its errors.  The
+   check is an allow-list, so a path that reaches the library through another
+   module (`sql_path`, `main`, `fuzz_probe`) is flagged as well. -}
+
+-- The standard-library modules: the `.mdk` files of `stdlib/` and of each of its
+-- directories, the latter under their directory's name.
+stdlibModules : Unit ->
+  <FileRead, Env "MEDAKA_ROOT", IO> Result String (List String)
+stdlibModules () = do
+  top <- stemsIn "stdlib"
+  entries <- listDir (underRoot "stdlib")
+  nested <- traverse
+    (d => map (map (m => "\{d}.\{m}")) (stemsIn "stdlib/\{d}"))
+    (filter (n => not (contains "." n)) entries)
+  Ok (top ++ flatMap identity nested)
+
+-- The dotted module path each import line of a source names, once each.
+importPaths : List String -> List String
+importPaths src = nub (filterMap importPath src)
+
+-- The imports of `src` that name neither a standard-library module nor one of
+-- `extra`.
+strayImports : List String -> List String -> List String -> List String
+strayImports stdlib extra src =
+  filter (p => not (elem p stdlib || elem p extra)) (importPaths src)
+
+testSource : String -> <FileRead, IO> Result String (List String)
+testSource m = readLines (underRoot "sqlite/test/\{m}.mdk")
+
+-- The lines of each fuzzer module and the standard-library module list.
+fuzzerSources : Unit ->
+  <FileRead, Env "MEDAKA_ROOT", IO> Result String (List String, List (List String))
+fuzzerSources () = do
+  std <- stdlibModules ()
+  gen <- testSource "sql_gen"
+  grader <- testSource "sql_fuzz"
+  support <- testSource "oracle_support"
+  Ok (std, [gen, grader, support])
+
+test "the fuzzer's generator imports only standard-library modules, its grader only those and test.oracle_support and test.sql_gen, and the grader's helper only standard-library modules" = whenOk
+  "readable fuzzer modules"
+  "a read failed"
+  (fuzzerSources ())
+  ((std, sources) => match sources
+    [gen, grader, support] => expectAll [
+      expectTrue
+        (elem "string" std && elem "test" std && elem "crypto.hmac" std),
+      expectEqual [] (strayImports std [] gen),
+      expectEqual
+        []
+        (strayImports std ["test.oracle_support", "test.sql_gen"] grader),
+      expectEqual [] (strayImports std [] support),
+      expectTrue (length (importPaths grader) >= 5),
+    ]
+    _ => Fail "three sources" "another count" "")
+
+test "the fuzzer boundary detector flags a library import, a path through the CLI's modules and a test module, and not the standard library" = expectAll
+  [
+    expectEqual
+      [
+        "lib.eval",
+        "sql_path",
+        "main",
+        "fuzz_probe",
+        "test.oracle_support",
+      ]
+      (strayImports
+        ["string", "test", "list"]
+        []
+        [
+          "import lib.eval.{cellTruthy}",
+          "import sql_path.{runStmt}",
+          "import main",
+          "export import fuzz_probe.*",
+          "import test.oracle_support.{spawnOut}",
+          "import test.{expectEqual}",
+          "import string.{join}",
+          "import list as L",
+        ]),
+    expectEqual
+      []
+      (strayImports
+        ["string"]
+        ["test.oracle_support"]
+        [
+          "import test.oracle_support.{spawnOut}",
+          "import string.{join}",
+        ]),
   ]
 
 -- The punctuation of types and constructors.

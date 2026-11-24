@@ -184,6 +184,151 @@ test "ifnull substitutes for a NULL" =
     (q "SELECT ifnull(age, -1) FROM users ORDER BY id")
     (Ok [[CInt 30], [CInt (-1)], [CInt 25], [CInt 30], [CInt (-1)]])
 
+-- ── one numeric reading of a value (each statement is `sqlite3`'s answer) ───
+-- A value in a condition is true by its numeric reading: a text by its leading
+-- number, a blob as the text of its bytes.
+test "truth: a text or a blob is true by its leading number" = expectAll [
+  expectEqual (q "SELECT id FROM users WHERE name ORDER BY id") (Ok []),
+  expectEqual
+    (q "SELECT id FROM users WHERE NOT name ORDER BY id")
+    (Ok [[CInt 1], [CInt 2], [CInt 3], [CInt 4], [CInt 5]]),
+  expectEqual (q "SELECT id FROM users WHERE '0x1' ORDER BY id") (Ok []),
+  expectEqual
+    (q "SELECT id FROM users WHERE '1abc' AND ' 2' ORDER BY id")
+    (Ok [[CInt 1], [CInt 2], [CInt 3], [CInt 4], [CInt 5]]),
+  expectEqual (q "SELECT id FROM users WHERE x'616263' ORDER BY id") (Ok []),
+  expectEqual
+    (q "SELECT id FROM users WHERE x'31' ORDER BY id")
+    (Ok [[CInt 1], [CInt 2], [CInt 3], [CInt 4], [CInt 5]]),
+]
+
+-- `substr` reads a position as the low 32 bits of its integer, a text by its
+-- leading digits; a blob is cut by bytes and stays a blob.
+test "substr: positions are 32-bit integers, and a blob stays a blob" = expectAll
+  [
+    expectEqual
+      (q "SELECT substr('hello', 9223372036854775807) FROM users WHERE id = 1")
+      (Ok [[CText "o"]]),
+    expectEqual
+      (q "SELECT substr('hello', 2, 4294967297) FROM users WHERE id = 1")
+      (Ok [[CText "e"]]),
+    expectEqual
+      (q "SELECT substr('hello', 'x') FROM users WHERE id = 1")
+      (Ok [[CText "hello"]]),
+    expectEqual
+      (q "SELECT substr('hello', '1e1') FROM users WHERE id = 1")
+      (Ok [[CText "hello"]]),
+    expectEqual
+      (q "SELECT substr(x'6162', 2) FROM users WHERE id = 1")
+      (Ok [[CBlob [|98|]]]),
+  ]
+
+-- `%` takes the integer part of each operand and answers a REAL when one is.
+test "%: integer parts, a REAL when an operand is, NULL on a zero divisor" =
+  expectEqual
+    (q
+      "SELECT 5 % 2.5, -7.5 % 2, 1e30 % 7, 5 % 0.5, '7' % 2 FROM users WHERE id = 1")
+    (Ok [[CFloat 1.0, CFloat (-1.0), CFloat 0.0, CNull, CInt 1]])
+
+test "a NaN result is NULL" =
+  expectEqual
+    (q "SELECT 1e308*10 - 1e308*10, 1e308*10 * 0 FROM users WHERE id = 1")
+    (Ok [[CNull, CNull]])
+
+-- `sum` and `avg` read a text by its leading number; `sum` of integers is an
+-- INTEGER, of anything else a REAL, and an integer sum past 64 bits is refused.
+test "sum and avg: a text is a number, the result type follows the terms, overflow is refused" = expectAll
+  [
+    expectEqual
+      (q "SELECT sum(name), avg(city) FROM users")
+      (Ok [[CFloat 0.0, CFloat 0.0]]),
+    expectEqual
+      (q "SELECT sum(age), avg(age) FROM users")
+      (Ok [[CInt 85, CFloat (85.0 / 3.0)]]),
+    expectEqual
+      (q
+        "SELECT sum(x'31'), sum('5'), sum('5.0'), sum(' 7 ') FROM users WHERE id = 1")
+      (Ok [[CFloat 1.0, CInt 5, CFloat 5.0, CInt 7]]),
+    expectErrClass
+      SqlError
+      "integer overflow"
+      (q "SELECT sum(9223372036854775807) FROM users"),
+  ]
+
+-- A BLOB's bytes read as text are the UTF-8 they spell, as `sqlite3` reads them
+-- (`upper(x'c3a9')` is `é`, not the two characters of its Latin-1 reading).
+test "a blob holding UTF-8 reads as the text it spells in every text function" = expectAll
+  [
+    expectEqual
+      (q
+        "SELECT upper(x'c3a9'), lower(x'c3a9'), trim(x'c3a9'), ltrim(x'c3a9'), rtrim(x'c3a9'), replace(x'c3a9', 'x', 'y'), x'c3a9' || '', 'a' || x'c3a9' FROM users WHERE id = 1")
+      (Ok [
+        [
+          CText "é",
+          CText "é",
+          CText "é",
+          CText "é",
+          CText "é",
+          CText "é",
+          CText "é",
+          CText "aé",
+        ],
+      ]),
+    expectEqual
+      (q
+        "SELECT upper(x'61') || 'b', length(x'c3a9') FROM users WHERE id = 1 AND upper(x'c3a9') = 'é'")
+      (Ok [[CText "Ab", CInt 2]]),
+  ]
+
+-- The smallest 64-bit integer has no positive twin to negate, whatever the
+-- parentheses around it (`sqlite3` keeps no node for them); a literal that is
+-- not alone in them, and every other hexadecimal literal, negates.
+test "negating the smallest hexadecimal literal is refused through any run of parentheses" = expectAll
+  [
+    expectErrClass
+      SqlError
+      "hex literal too big: -0x8000000000000000"
+      (q "SELECT -(0x8000000000000000) FROM users"),
+    expectErrClass
+      SqlError
+      "hex literal too big: -0x8000000000000000"
+      (q "SELECT -((0x8000000000000000)) FROM users"),
+    expectErrClass
+      SqlError
+      "hex literal too big: -0x8000000000000000"
+      (q "SELECT - ( ( 0x8000000000000000 ) ) FROM users"),
+    expectErrClass
+      SqlError
+      "hex literal too big: -0x8000000000000000"
+      (q "SELECT -(0x8000000000000000) + 1 FROM users"),
+    expectEqual
+      (q "SELECT -(0x10), -(1), -((5)), -(0x8 + 1) FROM users WHERE id = 1")
+      (Ok [[CInt (0 - 16), CInt (0 - 1), CInt (0 - 5), CInt (0 - 9)]]),
+  ]
+
+test "LIKE with a blob on either side is false, NULL beside it included" = expectAll
+  [
+    expectEqual
+      (q "SELECT id FROM users WHERE name LIKE x'25' ORDER BY id")
+      (Ok []),
+    expectEqual
+      (q "SELECT id FROM users WHERE x'416c696365' LIKE name ORDER BY id")
+      (Ok []),
+    expectEqual
+      (q "SELECT id FROM users WHERE NOT (name LIKE x'25') ORDER BY id")
+      (Ok [[CInt 1], [CInt 2], [CInt 3], [CInt 4], [CInt 5]]),
+  ]
+
+test "coalesce takes two arguments or more" = expectAll [
+  expectErrClass
+    SqlError
+    "wrong number of arguments to function coalesce()"
+    (q "SELECT coalesce(age) FROM users"),
+  expectEqual
+    (q "SELECT coalesce(age, 0) FROM users WHERE id = 3")
+    (Ok [[CInt 25]]),
+]
+
 -- ── a predicate used as a value; an unknown name beats the refusal ─────────
 -- `sqlite3` runs the first group and refuses the second as "no such column".
 test "a predicate used as a value is refused, whichever predicate it is" =

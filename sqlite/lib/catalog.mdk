@@ -58,19 +58,21 @@ import parsec.lib.parser.{
   Parser,
   runParser,
   many,
-  optional,
   orElse,
   choice,
   eof,
   failWith,
   satisfy,
   char,
-  string,
 }
 import lib.sqltoken.{
+  wholeText,
   keyword,
   NamePosition(..),
-  nameChar,
+  isHexDigit,
+  numberToken,
+  trivia,
+  triviaSeen,
   word,
   quotedTail,
   bracketTail,
@@ -100,7 +102,6 @@ import list.{
   reverse,
   get,
   head,
-  dropWhile,
   drop,
   take,
   findIndex,
@@ -433,66 +434,6 @@ hasComment (Tok _ _ c) = c
 withComment : Bool -> Tok -> Tok
 withComment c (Tok kind text _) = Tok kind text c
 
--- SQLite's white space is space, tab, LF, FF and CR; `string.isSpace` also takes
--- VT and the Unicode spaces, which SQLite reads as part of a word or refuses.
-isBlank : Char -> Bool
-isBlank c =
-  let k = charCode c
-  k == 32 || k == 9 || k == 10 || k == 12 || k == 13
-
-notNewline : Char -> Bool
-notNewline c = c /= '\n'
-
-notStar : Char -> Bool
-notStar c = c /= '*'
-
-triviaP : Parser Unit
-triviaP = deferMap (_ => ()) triviaSeen
-
--- White space and comments; `True` when at least one comment was among them.
-triviaSeen : Parser Bool
-triviaSeen = defer
-  items <- many triviaItem
-  deferPure (any (c => c) items)
-
-triviaItem : Parser Bool
-triviaItem = choice [
-  deferMap (_ => False) blankP,
-  deferMap (_ => True) lineCommentP,
-  deferMap (_ => True) blockCommentP,
-]
-
-blankP : Parser Unit
-blankP = deferMap (_ => ()) (satisfy isBlank)
-
-lineCommentP : Parser Unit
-lineCommentP = defer
-  _ <- string "--"
-  _ <- many (satisfy notNewline)
-  deferPure ()
-
--- A comment that never closes runs to the end of the text, as in SQLite.
-blockCommentP : Parser Unit
-blockCommentP = defer
-  _ <- string "/*"
-  blockBodyP
-
-blockBodyP : Parser Unit
-blockBodyP = defer
-  _ <- many (satisfy notStar)
-  star <- optional (char '*')
-  blockAfterStar star
-
-blockAfterStar : Option Char -> Parser Unit
-blockAfterStar None = deferPure ()
-blockAfterStar (Some _) = defer
-  slash <- optional (char '/')
-  blockAfterSlash slash
-
-blockAfterSlash : Option Char -> Parser Unit
-blockAfterSlash (Some _) = deferPure ()
-blockAfterSlash None = blockBodyP
-
 tokenP : Parser Tok
 tokenP = defer
   commented <- triviaSeen
@@ -515,86 +456,15 @@ tokenBodyP = choice [
 wordP : Parser Tok
 wordP = deferMap (plainTok TWord) word
 
--- One numeric literal, cut where `sqlite3`'s tokenizer cuts it (measured on
--- 3.46.1): `0x` and hexadecimal digits, or decimal digits with an optional `.`
--- fraction and an optional exponent (`e`/`E`, an optional sign, digits), where
--- a `.` followed by a digit may open the number; `_` is allowed between two
--- digits only.  The token keeps its source text.  A literal that runs on into
--- word characters (`1e`, `12abc`, `1_`) is one illegal token, as there.
+-- One numeric literal, cut where `sqlite3`'s tokenizer cuts it; an illegal one
+-- (`1e`, `12abc`, `1_`) is one bad token, as there.  The token keeps its source
+-- text.
 numP : Parser Tok
-numP = defer
-  body <- orElse hexNumP decimalNumP
-  rest <- many (satisfy nameChar)
-  deferPure (numTok body rest)
+numP = deferMap numTok numberToken
 
-numTok : String -> List Char -> Tok
-numTok body [] = plainTok TNum body
-numTok _ _ = plainTok TBad "unrecognized token"
-
-hexNumP : Parser String
-hexNumP = defer
-  zero <- char '0'
-  x <- satisfy isHexMark
-  d <- satisfy isHexDigit
-  ds <- separatedRun isHexDigit
-  deferPure "\{fromChars [zero, x, d]}\{ds}"
-
-isHexMark : Char -> Bool
-isHexMark c = c == 'x' || c == 'X'
-
-decimalNumP : Parser String
-decimalNumP = orElse leadDigitP leadDotP
-
-leadDigitP : Parser String
-leadDigitP = defer
-  d <- satisfy isDigit
-  ds <- separatedRun isDigit
-  frac <- optional fractionP
-  ex <- optional exponentP
-  deferPure "\{fromChars [d]}\{ds}\{optionOr "" frac}\{optionOr "" ex}"
-
-leadDotP : Parser String
-leadDotP = defer
-  dot <- char '.'
-  d <- satisfy isDigit
-  ds <- separatedRun isDigit
-  ex <- optional exponentP
-  deferPure "\{fromChars [dot, d]}\{ds}\{optionOr "" ex}"
-
-fractionP : Parser String
-fractionP = defer
-  dot <- char '.'
-  ds <- separatedRun isDigit
-  deferPure "\{fromChars [dot]}\{ds}"
-
-exponentP : Parser String
-exponentP = defer
-  e <- satisfy isExponentMark
-  sign <- optional (satisfy isSignChar)
-  d <- satisfy isDigit
-  ds <- separatedRun isDigit
-  deferPure
-    "\{fromChars [e]}\{optionOr "" (map (c => fromChars [c]) sign)}\{fromChars [d]}\{ds}"
-
-isExponentMark : Char -> Bool
-isExponentMark c = c == 'e' || c == 'E'
-
-isSignChar : Char -> Bool
-isSignChar c = c == '+' || c == '-'
-
--- Zero or more digits of the class, each optionally written `_` then the digit.
-separatedRun : (Char -> Bool) -> Parser String
-separatedRun ok =
-  deferMap (join "") (many (orElse (plainRun ok) (underscoreRun ok)))
-
-plainRun : (Char -> Bool) -> Parser String
-plainRun ok = deferMap (c => fromChars [c]) (satisfy ok)
-
-underscoreRun : (Char -> Bool) -> Parser String
-underscoreRun ok = defer
-  u <- char '_'
-  c <- satisfy ok
-  deferPure (fromChars [u, c])
+numTok : Result String String -> Tok
+numTok (Ok body) = plainTok TNum body
+numTok (Err _) = plainTok TBad "unrecognized token"
 
 -- `"a""b"` is the name `a"b`: a doubled quote is one quote.
 quotedP : Char -> TokKind -> Parser Tok
@@ -622,7 +492,7 @@ punctTok c = plainTok TPunct (fromChars [c])
 tokensP : Parser (List Tok)
 tokensP = defer
   ts <- many tokenP
-  _ <- triviaP
+  _ <- trivia
   deferPure ts
 
 -- ---------------------------------------------------------------------------
@@ -1020,11 +890,6 @@ sizeNumber _ = None
 isSign : Tok -> Bool
 isSign t = isPunct "+" t || isPunct "-" t
 
-isHexDigit : Char -> Bool
-isHexDigit c =
-  let k = charCode c
-  isDigit c || k >= 97 && k <= 102 || k >= 65 && k <= 70
-
 readColumn : List Tok -> Result String ColParse
 readColumn [] = Err "empty column definition"
 readColumn (n :: rest) =
@@ -1239,7 +1104,7 @@ numberDefault : Bool -> String -> DefaultSrc
 numberDefault negative raw =
   let s = replaceAll "_" "" raw
   if startsWith "0x" s || startsWith "0X" s then
-    hexDefault negative (drop 2 (toList (toChars s)))
+    hexDefault negative s
   else if all isDigit (toList (toChars s)) then
     integerDefault (signed negative s)
   else
@@ -1251,18 +1116,10 @@ signed False s = s
 
 -- A hexadecimal literal of more than 16 significant digits is read by `sqlite3`
 -- as text (or, negated, as 0), which this reader does not follow.
-hexDefault : Bool -> List Char -> DefaultSrc
-hexDefault negative ds =
-  let significant = dropWhile (== '0') ds
-  if length significant > 16 then
-    DsOpaque
-  else
-    let v =
-      fold
-        (acc c => acc * W.widen 16 + W.widen (hexValue c))
-        (W.widen 0)
-        significant
-    if negative then negatedHex v else DsCell (intCell v)
+hexDefault : Bool -> String -> DefaultSrc
+hexDefault negative s = match W.parseHex s
+  None => DsOpaque
+  Some v => if negative then negatedHex v else DsCell (intCell v)
 
 -- `-0x8000000000000000` negates the smallest 64-bit integer, which overflows, so
 -- `sqlite3` reads it as the REAL 2^63; every other value negates exactly.
@@ -1784,13 +1641,12 @@ tableOfParsed p root sql = Table {
 -- The text of one `CREATE` statement, read whole: a trailing `;` and trailing
 -- space or comments are free, anything else is an `Err`.
 statementP : Parser a -> Parser a
-statementP p = defer
-  _ <- triviaP
-  x <- p
-  _ <- optional (char ';')
-  _ <- triviaP
-  _ <- eof
-  deferPure x
+statementP body = wholeText endOfText body
+
+endOfText : Parser Unit
+endOfText = defer
+  _ <- trivia
+  eof
 
 readParsed : String -> Result String Parsed
 readParsed text = do

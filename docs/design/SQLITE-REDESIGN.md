@@ -1,6 +1,6 @@
 # SQLite library redesign: a pure engine, one catalog, one shell
 
-**Status:** sprints 1, 2, 2b, 3, 4 and 5 LANDED 2026-11-17 and 2026-11-18 on the branch `sqlite-redesign` (`sqlite-one-catalog`, `sqlite-one-shell`, `sqlite-sql-fidelity`, `sqlite-errors-have-a-class`, `sqlite-front-end-without-holes`, `sqlite-engine-split`); the later sprints are PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
+**Status:** sprints 1, 2, 2b, 3, 4, 5 and 7 LANDED 2026-11-17, 2026-11-18 and 2026-11-23 on the branch `sqlite-redesign` (`sqlite-one-catalog`, `sqlite-one-shell`, `sqlite-sql-fidelity`, `sqlite-errors-have-a-class`, `sqlite-front-end-without-holes`, `sqlite-engine-split`, `sqlite-one-coercion`); the later sprints are PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
 the language as it is now, with a target architecture and a sprint order. The later
 sprints are outlined in §8. The decisions in §9 were run
 through the `decision-triage` skill and none is brought to Val; she can overturn any of
@@ -472,7 +472,9 @@ whole-image write strategy. No sprint in this design adds a SQL feature.
 | 3 | `sqlite-errors-have-a-class` (landed 2026-11-17) | A caller never reads a message to decide. | E7 |
 | 4 | `sqlite-front-end-without-holes` (landed 2026-11-18) | The parser and renderer are wired by arguments. | E6, the tree's move |
 | 5 | `sqlite-engine-split` (landed 2026-11-18) | `select` is one executor, not six modules. | A4, A5 |
-| 6 | `sqlite-one-writer` | One image builder over table records, indexes included. | A3; mutations on indexed databases |
+| 6 | `sqlite-one-writer` (not run under this name; its question is sprint 8's) | One image builder over table records, indexes included. | A3; mutations on indexed databases |
+| 7 | `sqlite-one-coercion` (landed 2026-11-23) | One conversion and one lexer, graded by a standing differential fuzzer against `sqlite3`. | the silent wrong answers of the SQL surface (§10 lists what stays kept) |
+| 8 | `sqlite-one-image` (proposed) | One image type and one set of builders under the writer; the header is carried; a hot journal is refused; a duplicate rowid is an `Err`. | A3, the header and stored `CREATE TABLE` text divergences |
 
 Sprint 2b sits before sprint 3 because X1 is a silent wrong answer, which the severity rule
 places ahead of the sprints that move code. Sprint 1 is first because it fixes silent wrong answers and because every later sprint
@@ -599,12 +601,50 @@ that value. Sprints 3 to 6 are independent of one another after 2.
   refused it with `unknown column`, by accident). `sqlite3` accepts the same shape when the two same-named entries
   share no column, and about 54 other accepts of this family are older than the sprint, so closing it needs a move
   list of its own: it is the first item of the fidelity work noted below.
-- Pre-existing and not moved by sprint 5 (listed for the fidelity work, each a silent wrong answer unless noted):
-  `substr` with a TEXT number argument returns NULL; a duplicate `SET` target keeps the first assignment where
-  `sqlite3` keeps the last; `--` is not read as a comment; `%` on a REAL operand returns an integer; TEXT truthiness,
-  `sum`/`avg` over TEXT and `LIKE` on BLOB differ; `sum` overflow panics (loud); `coalesce` with one argument is
-  accepted; a grouped query whose result column is spelled otherwise than its `GROUP BY` term (`SELECT t.k FROM t
-  GROUP BY k`) is refused (loud).
+- Pre-existing at sprint 5, closed by sprint 7: `substr` with a TEXT number argument returned NULL; a duplicate `SET`
+  target kept the first assignment; `--` was not read as a comment; `%` on a REAL operand returned an integer; TEXT
+  truthiness, `sum`/`avg` over TEXT and `LIKE` on BLOB differed; `sum` overflow panicked; `coalesce` with one argument was
+  accepted. Still open: a grouped query whose result column is spelled otherwise than its `GROUP BY` term (`SELECT t.k
+  FROM t GROUP BY k`) is refused (loud).
+- Sprint 7 (`sqlite-one-coercion`) put a standing differential fuzzer in the tree: `sqlite/test/sql_gen.mdk` draws
+  statements from a seed, `sqlite/fuzz_probe.mdk` runs one through the CLI's SQL path (`sqlite/sql_path.mdk`) and prints
+  exact SQL literals, `sqlite/test/sql_fuzz.mdk` runs `sqlite3` beside it per statement and grades the pair, and
+  `sqlite/test/fuzz_fresh.mdk` runs fresh seeds. The grader and the generator import no `lib.*` module (a boundary row
+  checks), so nothing the library prints is read back with the library's own reader. The verdict classes are AGREE,
+  BOTH-REFUSE (same status), BOTH-REFUSE-CODE, REAL-15-DIGITS (equal at 15 significant digits only), LOUD, LOUD-UNSUPPORTED,
+  CLI-ACCEPTS, SILENT, SILENT-WRITE, CORRUPT, BAD-STREAM and CRASH; only the first two agree. At the fixed seed
+  (20261123, 2,000 cases) every family the sprint owned agrees; the pin table in `sqlite/test/dml_oracle_test.mdk` holds
+  what does not, each with its reason, and a fix deletes its pins in the commit that moves the answer. A fresh run of 20,000
+  cases over five other seeds drew no SILENT, SILENT-WRITE, CLI-ACCEPTS or CRASH case, only the loud kept divergences below.
+- Sprint 7's moved answers: (M7) one numeric conversion (`coerceNumericCell`) behind truthiness (`WHERE`, `NOT`,
+  `AND`/`OR`, `CASE`, `ON`, `HAVING`, the `WHERE` of `UPDATE` and `DELETE`), arithmetic and the inputs of `sum`/`avg`; the
+  integer reader (`cellInt64`, low 32 bits for `substr` positions, saturating for `%`) reads `substr` and `%` operands as
+  `sqlite3` does (`'1e1'` is 1 there); `%` answers REAL when an operand is REAL and NULL on a zero divisor; a NaN result is
+  NULL; `LIKE` with a BLOB operand is false; `sum` and `avg` follow `sqlite3` 3.46's accumulator (exact in 64 bits while
+  every term is an integer, then a compensated sum), and an integer overflow is `integer overflow`, status 1; `coalesce`
+  with one argument is `wrong number of arguments to function coalesce()`; `substr` of a BLOB is a BLOB; a BLOB read as
+  text is the UTF-8 it spells (`upper(x'c3a9')` is `é`, and `UPDATE ... SET t = upper(b)` writes it).
+  (M8) one trivia lexer (`lib.sqltoken`): `--` and `/* */` are white space in every token gap (an unterminated block runs to
+  the end of the text, but a bare trailing `/*` is a `/` and a `*`), white space is SQLite's five characters (a vertical tab is
+  not one), a number is one maximal token (`1_0` is 10, `.5` and `1.` are numbers, hex is two's complement up to 16 digits,
+  `hex literal too big: <text>` past that and for `-0x8000000000000000` through any parentheses, `unrecognized token: "<text>"`
+  for a number glued to a name character); `OFFSET` only after `LIMIT`; a duplicate `SET` target keeps the last assignment
+  in any spelling; the comment-separated words of a statement route as SQL at the CLI's front door. Two refusal texts
+  changed with the token move: `LIMIT 1.5` and `LIMIT 0x8000000000000000` say `expected a non-negative integer` (status 1
+  both). (M9) an `ON` that names a table to its right is accepted only where `sqlite3` accepts it and then filters the whole
+  `FROM`; elsewhere it is `ON clause references tables to its right`, status 1.
+- Kept by sprint 7, each loud unless noted: (K10) a `LEFT JOIN` whose `ON` names a later table is refused even when a
+  null-rejecting term of the `WHERE` or of an inner join's `ON` lets `sqlite3` reduce it to an inner join first (the library
+  has no such analysis); `t CROSS JOIN u ON c` is refused by the parser where `sqlite3` runs it. (K11) a `sum` overflow is
+  raised for a group `sqlite3` never forms or never reaches (a `HAVING` term on a `GROUP BY` key moves into the `WHERE`
+  there; `LIMIT` stops before the group), so those statements answer rows in `sqlite3` and `integer overflow` here.
+  (K12, silent but display only) a BLOB prints as `<blob>` in list mode. Not fixed, silent, pinned: the bytes of a BLOB that
+  is not UTF-8, read as text by a text function, keep a per-byte reading (`upper(x'ff')`), and a stored non-UTF-8 TEXT through a
+  text function is rewritten (the library holds text as `String`); a TEXT with an embedded NUL has a `length` that counts
+  past the NUL where `sqlite3` stops there.
+- Sprint 7's scope list for the next fidelity work: `SELECT a . k` (a gap around the dot) is refused; `LIMIT -1`, `LIMIT 2.0`
+  and a hex bound at or above 2^63 are declined (K2); `CREATE TABLE` stores `renderCreate t`, not the user's text (`.dump`
+  differs; sprint 8); `SELECT *` over same-named scope entries (K9).
 - Owed to the PR that merges `sqlite-redesign` into `main`: `make docs-links` is red until the two-line edit of
   `test/DOC-LINK-EXCEPTIONS.txt` (delete the stale `sqlite/lib/plan.mdk` exception, add one for the deleted
   `aggregate.mdk`) and the four citations of `aggregate.mdk` in `compiler/EMITTER-GAPS.md` and

@@ -424,6 +424,8 @@ refuseAliasAssignAt (Some idx) t ((Assign col _) :: rest) =
 -- Resolve each Assign's column name to an index AND compile its RHS `SqlExpr`
 -- to a per-row `List Cell -> Cell` accessor (via the exported `compileValue`).
 -- Unknown SET column → Err; a bad column INSIDE the RHS expression → Err too.
+-- A column named twice (in any spelling) keeps its last assignment, as in
+-- `sqlite3`, where the earlier right-hand side is resolved but never evaluated.
 resolveAssigns : (String -> Option Int) ->
   Resolver ->
   List Assign ->
@@ -431,7 +433,7 @@ resolveAssigns : (String -> Option Int) ->
   Result DbError (List (Int, List Cell -> Cell))
 resolveAssigns target lookup assigns0 acc0 = go assigns0 acc0
   where
-    go [] acc = Ok (reverse acc)
+    go [] acc = Ok (reverse (lastPerColumn acc))
     go ((Assign col rhs) :: rest) acc = match target col
       None => Err (unknownSetTarget col)
       Some idx => do
@@ -439,6 +441,12 @@ resolveAssigns target lookup assigns0 acc0 = go assigns0 acc0
           (declineUnmaterialized subqueryDeclined)
           (compileValue lookup rhs)
         go rest ((idx, g) :: acc)
+
+-- The assignments newest first, cut to the newest one of each column.
+lastPerColumn : List (Int, List Cell -> Cell) -> List (Int, List Cell -> Cell)
+lastPerColumn [] = []
+lastPerColumn ((idx, g) :: rest) =
+  (idx, g) :: lastPerColumn (filter (a => fst a /= idx) rest)
 
 -- A SET target no column answers to.  A spelling of the rowid on a table with no
 -- alias for it is a statement `sqlite3` runs and this library declines, like an
