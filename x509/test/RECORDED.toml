@@ -21,5 +21,5 @@ bytes = 106146
 [[file]]
 path = "names.json"
 upstream = "names_vectors.py"
-sha256 = "f28bb2eba8fdbe5e71ce42e5a55a109a09b816cf542c72c886cb7ea85de9001f"
-bytes = 262746
+sha256 = "69934265367ec59face284606197f18cc227e6d25598b867619989127e39279a"
+bytes = 262653

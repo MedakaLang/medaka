@@ -7,7 +7,7 @@ import bytes.{Bytes}
 import test.{
   expectAll,
   expectEqual,
-  expectErr,
+  expectErrContains,
   expectNotEqual,
   expectationTag,
   fail,
@@ -21,6 +21,7 @@ import testkit.shared.{
   firstGroup,
   firstPublicKey,
   mebibyte,
+  recordedArray,
   recordedJson,
 }
 import xcrypto.testkit.wycheproof.{
@@ -76,7 +77,9 @@ test "vendored: firstPublicKey is the key of the suite's first group, not of ano
     (Ok _, Ok _) => fail "\{name} has fewer than two groups"
 
 test "vendored: firstGroup of a suite that does not exist is an error" =
-  expectErr (map (_ => ()) (firstGroup "no_such_suite.json"))
+  expectErrContains
+    "no_such_suite.json"
+    (map (_ => ()) (firstGroup "no_such_suite.json"))
 
 -- | The sum of 1 to `n`, by one pass over them.
 sumTo : Int -> Int
@@ -112,5 +115,20 @@ test "vendored: recordedJson reads a recorded file as parsed JSON, and a missing
       expectEqual
         (Some True)
         (map (a => arrayLength a > 0) (J.get "roots" doc |> flatMap J.asArray)),
-      expectErr (map (_ => ()) (recordedJson "no_such_file.json")),
+      expectErrContains
+        "could not read"
+        (map (_ => ()) (recordedJson "no_such_file.json")),
     ]
+
+test "vendored: recordedArray reads an array member of a recorded file, and a missing file or key is an error naming it" = expectAll
+  [
+    expectEqual
+      (Ok True)
+      (map (rows => not (isEmpty rows)) (recordedArray "roots.json" "roots")),
+    expectErrContains
+      "roots.json has no `no_such_key` array"
+      (map (_ => ()) (recordedArray "roots.json" "no_such_key")),
+    expectErrContains
+      "could not read"
+      (map (_ => ()) (recordedArray "no_such_file.json" "roots")),
+  ]

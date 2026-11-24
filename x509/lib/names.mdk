@@ -73,6 +73,9 @@ import lib.general_name.{
   IpRange,
   ipAddressOf,
   ipOctets,
+  ipv4Octets,
+  ipv6Octets,
+  prefixMask,
   rangeAddress,
   rangePrefix,
 }
@@ -116,16 +119,29 @@ public export data ServerIdentity =
   | IpIdentity IpAddress
   deriving (Eq, Debug)
 
+-- | The 16-bit words of an IPv6 address.
+addressWords : Int
+addressWords = ipv6Octets / 2
+
+-- | The hex digits of one 16-bit group of IPv6 text.
+hexPerGroup : Int
+hexPerGroup = 4
+
 {- | The text of an address: dotted decimal for IPv4, eight groups of four
    lower-case hex digits for IPv6. -}
 ipText : IpAddress -> String
 ipText address =
   let octets = ipOctets address
-  if B.length octets == 4 then
-    join "." (map intToString (toList (B.toArray octets)))
+  if B.length octets == ipv4Octets then
+    let decimals = toList (B.toArray octets)
+    join "." (map intToString decimals)
   else
     let digits = H.encode octets
-    join ":" (map (i => S.sliceClamped (4 * i) (4 * i + 4) digits) [0..=7])
+    join
+      ":"
+      (map
+        (i => S.sliceClamped (hexPerGroup * i) (hexPerGroup * (i + 1)) digits)
+        [0..=addressWords - 1])
 
 impl Display ServerIdentity where
   display (DnsIdentity (DnsReference text)) = text
@@ -197,11 +213,17 @@ impl Display NameRefusal where
 
 -- # DNS names
 
+-- | The most octets a label holds (RFC 1035 § 2.3.4).
+maxLabelOctets : Int
+maxLabelOctets = 63
+
+-- | The most octets a DNS name holds (RFC 1035 § 2.3.4).
+maxNameOctets : Int
+maxNameOctets = 253
+
 -- | Whether `c` may stand in a label: an ASCII lower-case letter, a digit or a hyphen.
 labelChar : Char -> Bool
-labelChar c =
-  let code = charCode c
-  code >= 97 && code <= 122 || isDigit c || code == 45
+labelChar c = c >= 'a' && c <= 'z' || isDigit c || c == '-'
 
 -- | The fault of one folded label, if it has one.
 labelFault : String -> Option ReferenceFault
@@ -210,7 +232,7 @@ labelFault label =
   let n = arrayLength chars
   if n == 0 then
     Some EmptyLabel
-  else if n > 63 then
+  else if n > maxLabelOctets then
     Some LabelTooLong
   else if not (all labelChar chars) then
     Some BadCharacter
@@ -219,15 +241,20 @@ labelFault label =
   else
     None
 
+-- | Whether `c` is an ASCII character.
+isAscii : Char -> Bool
+isAscii c = charCode c < 0x80
+
+-- | `NumericLastLabel` when the last label `label` is all digits.
+numericFault : String -> Option ReferenceFault
+numericFault label =
+  if all isDigit (toChars label) then Some NumericLastLabel else None
+
 -- | The first fault of the labels, in order, then of the last label's digits.
 labelsFault : List String -> Option ReferenceFault
 labelsFault [] = Some EmptyLabel
-labelsFault [last] = match labelFault last
-  Some fault => Some fault
-  None => if all isDigit (toChars last) then Some NumericLastLabel else None
-labelsFault (label :: rest) = match labelFault label
-  Some fault => Some fault
-  None => labelsFault rest
+labelsFault [last] = orElse (labelFault last) (numericFault last)
+labelsFault (label :: rest) = orElse (labelFault label) (labelsFault rest)
 
 {- | The labels of the DNS name `text`, folded to lower case, in order; or the
    first fault, the ASCII check before any other. -}
@@ -235,13 +262,13 @@ dnsLabels : String -> Result ReferenceFault (List String)
 dnsLabels text =
   let chars = toChars text
   let n = arrayLength chars
-  if not (all (c => charCode c < 0x80) chars) then
+  if not (all isAscii chars) then
     Err NotAscii
   else if n == 0 then
     Err EmptyLabel
   else if chars[n - 1] == '.' then
     Err TrailingDot
-  else if n > 253 then
+  else if n > maxNameOctets then
     Err NameTooLong
   else
     let labels = split "." (S.toLower text)
@@ -277,7 +304,7 @@ addressOf octets = ipAddressOf (B.fromArrayAssumeByteDomain (A.fromList octets))
 hexGroup : String -> Option Int
 hexGroup group =
   let chars = toChars group
-  if arrayLength chars < 1 || arrayLength chars > 4 then
+  if arrayLength chars < 1 || arrayLength chars > hexPerGroup then
     None
   else
     fold
@@ -285,22 +312,28 @@ hexGroup group =
       (Some 0)
       chars
 
--- | The two 16-bit words of an IPv4 address in the last 32 bits.
-ipv4Words : List Int -> List Int
-ipv4Words [a, b, c, d] = [a * 256 + b, c * 256 + d]
-ipv4Words _ = []
+-- | The two 16-bit words of an IPv4 address in the last 32 bits; `None` unless there are four octets.
+ipv4Words : List Int -> Option (List Int)
+ipv4Words [a, b, c, d] = Some [a * 256 + b, c * 256 + d]
+ipv4Words _ = None
 
-{- | The 16-bit words of colon-separated groups; when `tail` holds, the last
-   group may be dotted IPv4 text, which is two words. -}
-groupWords : Bool -> List String -> Option (List Int)
+-- | Whether the last of some groups of IPv6 text may be dotted IPv4 text: it
+-- may at the end of an address, never before a `::`. The two constructors are
+-- two kinds of position, not absence and presence.
+-- lint-disable-next-line rule-clone-type
+data LastGroup = MayBeDotted | HexOnly deriving (Eq)
+
+{- | The 16-bit words of colon-separated groups; a last group of dotted IPv4
+   text, where `last` allows it, is two words. -}
+groupWords : LastGroup -> List String -> Option (List Int)
 groupWords _ [] = Some []
-groupWords tail [group] =
-  if tail && contains "." group then
-    map ipv4Words (dottedOctets group)
+groupWords last [group] =
+  if last == MayBeDotted && contains "." group then
+    flatMap ipv4Words (dottedOctets group)
   else
     map (w => [w]) (hexGroup group)
-groupWords tail (group :: rest) =
-  flatMap (w => map (w :: _) (groupWords tail rest)) (hexGroup group)
+groupWords last (group :: rest) =
+  flatMap (w => map (w :: _) (groupWords last rest)) (hexGroup group)
 
 -- | The groups of one side of `::`, none when the side is empty.
 sideGroups : String -> List String
@@ -312,25 +345,19 @@ wordOctets : List Int -> List Int
 wordOctets words = flatMap (w => [w / 256, w % 256]) words
 
 -- | The sixteen octets of RFC 4291 § 2.2 text.
-ipv6Octets : String -> Option (List Int)
-ipv6Octets text = match split "::" text
-  [whole] =>
-    flatMap
-      (ws => if length ws == 8 then Some (wordOctets ws) else None)
-      (groupWords True (split ":" whole))
-  [before, after] =>
-    let tailGroups = sideGroups after
-    flatMap
-      (head =>
-        flatMap
-          (tail =>
-            let missing = 8 - length head - length tail
-            if missing >= 1 then
-              Some (wordOctets (head ++ replicate missing 0 ++ tail))
-            else
-              None)
-          (groupWords True tailGroups))
-      (groupWords False (sideGroups before))
+ipv6Of : String -> Option (List Int)
+ipv6Of text = match split "::" text
+  [whole] => do
+    words <- groupWords MayBeDotted (split ":" whole)
+    if length words == addressWords then Some (wordOctets words) else None
+  [before, after] => do
+    head <- groupWords HexOnly (sideGroups before)
+    tail <- groupWords MayBeDotted (sideGroups after)
+    let missing = addressWords - length head - length tail
+    if missing >= 1 then
+      Some (wordOctets (head ++ replicate missing 0 ++ tail))
+    else
+      None
   _ => None
 
 -- # Reference identities
@@ -344,7 +371,7 @@ serverIdentity text = match flatMap addressOf (dottedOctets text)
     if contains ":" text then
       toResult
         (MalformedReference text NotIpv6)
-        (map IpIdentity (flatMap addressOf (ipv6Octets text)))
+        (map IpIdentity (flatMap addressOf (ipv6Of text)))
     else match dnsLabels text
       Ok labels => Ok (DnsIdentity (DnsReference (join "." labels)))
       Err fault => Err (MalformedReference text fault)
@@ -521,8 +548,7 @@ inRange block address =
   let prefix = rangePrefix block
   let sameBits i =
     let kept = min 8 (prefix - 8 * i)
-    let mask = bitAnd (shiftLeft 0xff (8 - kept)) 0xff
-    bitAnd mine[i] mask == theirs[i]
+    bitAnd mine[i] (prefixMask kept) == theirs[i]
   arrayLength mine == arrayLength theirs
     && all sameBits (range 0 ((prefix + 7) / 8))
 
@@ -565,13 +591,6 @@ subjectNames subject = match subject.rdns
   [] => []
   rdns => DirectoryName subject :: filterMap emailOf (flatMap identity rdns)
 
--- | The first refusal of the names, in order.
-firstRefusal : Sorted -> List GeneralName -> Result NameRefusal Unit
-firstRefusal _ [] = Ok ()
-firstRefusal s (name :: rest) = match checkName s name
-  Err refusal => Err refusal
-  Ok () => firstRefusal s rest
-
 {- | `Ok` when the names of one certificate, its subject and its
    subjectAltName, satisfy the constraints. -}
 export
@@ -587,4 +606,4 @@ withinConstraints nc subject san = match malformedSubtree nc
     if comparisons > comparisonBudget then
       Err (BudgetSpent comparisons)
     else
-      firstRefusal (sorted nc) names
+      forEach (checkName (sorted nc)) names

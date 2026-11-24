@@ -228,6 +228,7 @@ classBits ContextSpecific = 0x80
 classBits Private = 0xc0
 
 -- | The identifier byte of a low-tag-number tag (X.690 § 8.1.2.2).
+export
 tagByte : Tag -> Int
 tagByte t =
   classBits t.tagClass + (if t.constructed then 0x20 else 0) + t.number
@@ -326,6 +327,7 @@ element (d@(Der raw start end)) = do
     )
 
 -- | The tag `t` in hex, as a refusal names the tag due.
+export
 tagHex : Tag -> String
 tagHex t = byteHex (tagByte t)
 

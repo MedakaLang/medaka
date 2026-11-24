@@ -16,8 +16,8 @@
    - `keyUsageOf` (§ 4.2.1.3): a BIT STRING of the nine named bits. One with no
      bit set is refused (`BadContent`: at least one bit has to be asserted),
      and a set bit past `decipherOnly` is `Unsupported`. Trailing zero bits are
-     kept, as 2 of the 145 roots of a system bundle carry them, and a
-     combination such as `decipherOnly` without `keyAgreement` is read as
+     kept, since a legitimate encoding may carry them (some roots of a system
+     bundle do), and a combination such as `decipherOnly` without `keyAgreement` is read as
      encoded: the standard leaves it undefined.
    - `extendedKeyUsageOf` (§ 4.2.1.12): a non-empty SEQUENCE of OBJECT
      IDENTIFIERs; a repeated purpose is read.
@@ -28,7 +28,8 @@
      sequence of `GeneralSubtree`. A subtree's `minimum`, when encoded, must be
      0 and is read as the default; a `maximum` is refused (`BadContent`: it has
      to be absent). A subtree whose base is an iPAddress is an `IpRange`; the
-     others are a `GeneralName`, whose iPAddress form does not occur.
+     others are read as a `GeneralName`; a `[7]` base is always an
+     `IpSubtree`.
 
    `extensionsOf` reads the five of one certificate, each at most once (the
    certificate reader refuses a repeated OID), and leaves the others.
@@ -99,7 +100,7 @@ pathLength (Some e) = do
   else
     Ok (Some n)
 
-{- | The BasicConstraints of an extension's value. -}
+-- | The BasicConstraints of an extension's value.
 export
 basicConstraintsOf : Bytes -> Result ParseError BasicConstraints
 basicConstraintsOf value = do
@@ -139,18 +140,6 @@ bitAt : Array Int -> Int -> Bool
 bitAt raw i =
   i / 8 < arrayLength raw && bitAnd raw[i / 8] (shiftRight 0x80 (i % 8)) /= 0
 
--- | Whether any bit of `raw` is set.
-anyBitSet : Array Int -> Bool
-anyBitSet raw = go 0
-  where
-    go i =
-      if i >= arrayLength raw then
-        False
-      else if raw[i] /= 0 then
-        True
-      else
-        go (i + 1)
-
 -- | The mask of the bits of byte `j` that no named bit of keyUsage occupies.
 unnamedMask : Int -> Int
 unnamedMask 0 = 0
@@ -177,7 +166,7 @@ keyUsageOf value = do
   b <- D.bitString e.content
   let raw = B.toArray b.bits
   let start = windowOffset e.content
-  if not (anyBitSet raw) then
+  if not (any (/= 0) raw) then
     Err
       (BadContent
         start
@@ -205,11 +194,10 @@ purposesFrom : Der -> List Oid -> Result ParseError (List Oid)
 purposesFrom d acc =
   if D.isEmpty d then
     Ok (reverse acc)
-  else match expect oidTag d
-    Err err => Err err
-    Ok (e, rest) => match D.oid e.content
-      Err err => Err err
-      Ok purpose => purposesFrom rest (purpose :: acc)
+  else do
+    (e, rest) <- expect oidTag d
+    purpose <- D.oid e.content
+    purposesFrom rest (purpose :: acc)
 
 -- | The key purposes of an extension's value, in encoded order.
 export
@@ -302,9 +290,9 @@ subtreesFrom : Der -> List Subtree -> Result ParseError (List Subtree)
 subtreesFrom d acc =
   if D.isEmpty d then
     Ok (reverse acc)
-  else match subtree d
-    Err err => Err err
-    Ok (s, rest) => subtreesFrom rest (s :: acc)
+  else do
+    (s, rest) <- subtree d
+    subtreesFrom rest (s :: acc)
 
 -- | The subtrees of a `[0]` or `[1]` field, none when it is absent.
 subtreesOf : Option Element -> Result ParseError (List Subtree)

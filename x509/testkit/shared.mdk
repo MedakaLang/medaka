@@ -75,6 +75,19 @@ recordedJson name = do
   src <- mapErr (e => "could not read \{path}: \{e}") (readFile path)
   mapErr (e => "\{path}: \{e}") (J.parse src)
 
+{- | The array member `key` of the JSON file `name` of `x509/test/recorded/`;
+   an `Err` names the file and the key. -}
+export
+recordedArray : String ->
+  String ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (List J.Json)
+recordedArray name key = do
+  doc <- recordedJson name
+  rows <- toResult
+    "\{name} has no `\{key}` array"
+    (J.get key doc |> flatMap J.asArray)
+  Ok (toList rows)
+
 -- # Scaling
 
 {- | A reader is linear when 4 times the input costs under 10 times the time.

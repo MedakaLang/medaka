@@ -42,7 +42,6 @@ import lib.der.{
   Element(..),
   Oid,
   Tag(..),
-  TagClass(..),
   contextTag,
   element,
   expect,
@@ -52,15 +51,17 @@ import lib.der.{
   windowOffset,
 }
 import lib.der as D
-import lib.parse_error.{ParseError(..), byteHex}
+import lib.parse_error.{ParseError(..)}
 
 -- # IP addresses
 
 -- | The octets of an IPv4 address.
+export
 ipv4Octets : Int
 ipv4Octets = 4
 
 -- | The octets of an IPv6 address.
+export
 ipv6Octets : Int
 ipv6Octets = 16
 
@@ -92,9 +93,14 @@ export
 rangePrefix : IpRange -> Int
 rangePrefix (IpRange _ prefix) = prefix
 
+-- | The byte whose first `k` bits, 0 to 8, are one and the rest zero.
+export
+prefixMask : Int -> Int
+prefixMask k = bitAnd (shiftLeft 0xff (8 - k)) 0xff
+
 -- | The bytes a mask byte may be, each with its count of leading one bits.
 maskBytes : List (Int, Int)
-maskBytes = map (k => (bitAnd (shiftLeft 0xff (8 - k)) 0xff, k)) [0..=8]
+maskBytes = map (k => (prefixMask k, k)) [0..=8]
 
 {- | The prefix length of the mask in `raw` from `from` to the end, when it is
    a run of one bits and then zero bits. `full` holds while every byte so far
@@ -105,13 +111,14 @@ maskPrefix raw from = go from 0 True
     go i ones full =
       if i >= arrayLength raw then
         Some ones
-      else match lookup raw[i] maskBytes
-        None => None
-        Some k =>
-          if full || k == 0 then
-            go (i + 1) (ones + k) (full && k == 8)
-          else
-            None
+      else
+        flatMap
+          (k =>
+            if full || k == 0 then
+              go (i + 1) (ones + k) (full && k == 8)
+            else
+              None)
+          (lookup raw[i] maskBytes)
 
 {- | Whether no address bit of `raw` before `half` is set under a zero bit of
    the mask that starts at `half`. -}
@@ -157,23 +164,11 @@ public export data GeneralName =
   | RegisteredId Oid
   deriving (Eq, Debug)
 
--- | The first index of `raw` that holds a byte of 0x80 or more.
-firstHigh : Array Int -> Option Int
-firstHigh raw = go 0
-  where
-    go i =
-      if i >= arrayLength raw then
-        None
-      else if raw[i] >= 0x80 then
-        Some i
-      else
-        go (i + 1)
-
 -- | The text of an IA5String's content: ASCII only.
 ia5Text : Der -> Result ParseError String
 ia5Text d =
   let bytes = windowBytes d
-  match firstHigh (B.toArray bytes)
+  match A.findIndex (>= 0x80) (B.toArray bytes)
     Some i =>
       Err (BadContent (windowOffset d + i) "IA5String" "a byte of 0x80 or more")
     None => Ok (B.decodeUtf8Lossy bytes)
@@ -212,7 +207,11 @@ ipName : Element -> Result ParseError GeneralName
 ipName e = match ipAddressOf (windowBytes e.content)
   Some address => Ok (IpName address)
   None =>
-    Err (BadContent (windowOffset e.content) "iPAddress" "not 4 or 16 octets")
+    Err
+      (BadContent
+        (windowOffset e.content)
+        "iPAddress"
+        "not \{intToString ipv4Octets} or \{intToString ipv6Octets} octets")
 
 -- | A registeredID: an OBJECT IDENTIFIER's content.
 registeredId : Element -> Result ParseError GeneralName
@@ -232,21 +231,9 @@ forms = [
   (contextTag False 8, registeredId),
 ]
 
--- | The high bits of an identifier byte that name the class (X.690 § 8.1.2.2).
-classBits : TagClass -> Int
-classBits Universal = 0
-classBits Application = 0x40
-classBits ContextSpecific = 0x80
-classBits Private = 0xc0
-
--- | The identifier byte of a low-tag-number tag.
-identifierByte : Tag -> Int
-identifierByte t =
-  classBits t.tagClass + (if t.constructed then 0x20 else 0) + t.number
-
 -- | The identifier bytes of the nine forms, in hex, as a refusal names the tags due.
 dueTags : String
-dueTags = join ", " (map (form => byteHex (identifierByte (fst form))) forms)
+dueTags = join ", " (map (form => D.tagHex (fst form)) forms)
 
 {- | The GeneralName at the start of the window and the rest; a tag that is not
    one of the nine forms is refused. -}
@@ -259,8 +246,7 @@ generalName d = do
       name <- read e
       Ok (name, rest)
     None =>
-      Err
-        (UnexpectedTag (windowOffset e.encoding) dueTags (identifierByte e.tag))
+      Err (UnexpectedTag (windowOffset e.encoding) dueTags (D.tagByte e.tag))
 
 -- | The refusal of an empty SEQUENCE OF named `what`, at the window's start.
 export
@@ -280,9 +266,9 @@ namesFrom : Der -> List GeneralName -> Result ParseError (List GeneralName)
 namesFrom d acc =
   if D.isEmpty d then
     Ok (reverse acc)
-  else match generalName d
-    Err err => Err err
-    Ok (name, rest) => namesFrom rest (name :: acc)
+  else do
+    (name, rest) <- generalName d
+    namesFrom rest (name :: acc)
 
 {- | The GeneralNames of a `SEQUENCE SIZE (1..MAX) OF GeneralName` whose
    content is the window, to its end. -}

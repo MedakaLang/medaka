@@ -123,7 +123,7 @@
     "verdict": "NoMatchingName",
     "payload": "foo.example.com"
    },
-   "rfc": "D10: RFC 9525 § 6.3: a wildcard is the whole leftmost label; a partial one never matches (OpenSSL's default matches it)"
+   "rfc": "RFC 9525 § 6.3: a wildcard is the whole leftmost label; a partial one never matches (OpenSSL's default matches it)"
   },
   {
    "id": "partial wildcard *o",
@@ -139,7 +139,7 @@
     "verdict": "NoMatchingName",
     "payload": "foo.example.com"
    },
-   "rfc": "D10: RFC 9525 § 6.3: a wildcard is the whole leftmost label; a partial one never matches (OpenSSL's default matches it)"
+   "rfc": "RFC 9525 § 6.3: a wildcard is the whole leftmost label; a partial one never matches (OpenSSL's default matches it)"
   },
   {
    "id": "wildcard not leftmost",
@@ -171,7 +171,7 @@
     "verdict": "NoMatchingName",
     "payload": "example.com"
    },
-   "rfc": "D10: RFC 9525 § 6.3: a wildcard needs two labels after it (Python matches *.com)"
+   "rfc": "RFC 9525 § 6.3: a wildcard needs two labels after it (Python matches *.com)"
   },
   {
    "id": "wildcard alone",
@@ -203,7 +203,7 @@
     "verdict": "NoSubjectAltName",
     "payload": ""
    },
-   "rfc": "D10: RFC 9525 § 6.3: the subjectAltName only, never the CN (OpenSSL's default falls back to the CN)"
+   "rfc": "RFC 9525 § 6.3: the subjectAltName only, never the CN (OpenSSL's default falls back to the CN)"
   },
   {
    "id": "CN ignored, SAN present",
@@ -441,7 +441,7 @@
     "verdict": "MalformedReference",
     "payload": "NumericLastLabel"
    },
-   "rfc": "D9: RFC 9525 § 6.2.2 (reference identifiers): the last label of a DNS reference is not all digits, so text that is no IPv4 address is not a DNS name either (webpki; both checkers match the dNSName)"
+   "rfc": "RFC 9525 § 6.2.2 (reference identifiers): the last label of a DNS reference is not all digits, so text that is no IPv4 address is not a DNS name either (webpki; both checkers match the dNSName)"
   },
   {
    "id": "IPv6 upper case",
@@ -606,7 +606,7 @@
     "verdict": "MalformedReference",
     "payload": "NotIpv6"
    },
-   "rfc": "D9: RFC 9525 § 6.2.2 (reference identifiers): an IP reference is RFC 4291 § 2.2 text with no zone (Python's ipaddress reads the scope and matches fe80::1)"
+   "rfc": "RFC 9525 § 6.2.2 (reference identifiers): an IP reference is RFC 4291 § 2.2 text with no zone (Python's ipaddress reads the scope and matches fe80::1)"
   },
   {
    "id": "IPv6 in brackets",
@@ -640,7 +640,7 @@
     "verdict": "MalformedReference",
     "payload": "BadCharacter"
    },
-   "rfc": "D9: RFC 9525 § 6.2.2 (reference identifiers): a DNS reference is letters, digits and hyphens; no underscore (CA/B Forum SC12)"
+   "rfc": "RFC 9525 § 6.2.2 (reference identifiers): a DNS reference is letters, digits and hyphens; no underscore (CA/B Forum SC12)"
   },
   {
    "id": "all-numeric last label",
@@ -657,7 +657,7 @@
     "verdict": "MalformedReference",
     "payload": "NumericLastLabel"
    },
-   "rfc": "D9: RFC 9525 § 6.2.2 (reference identifiers): the last label of a DNS reference is not all digits"
+   "rfc": "RFC 9525 § 6.2.2 (reference identifiers): the last label of a DNS reference is not all digits"
   },
   {
    "id": "253 octets",
@@ -690,7 +690,7 @@
     "verdict": "MalformedReference",
     "payload": "NameTooLong"
    },
-   "rfc": "D9: RFC 9525 § 6.2.2 (reference identifiers): a DNS name is at most 253 octets (RFC 1035 § 2.3.4)"
+   "rfc": "RFC 9525 § 6.2.2 (reference identifiers): a DNS name is at most 253 octets (RFC 1035 § 2.3.4)"
   },
   {
    "id": "63-octet label",
@@ -723,7 +723,7 @@
     "verdict": "MalformedReference",
     "payload": "LabelTooLong"
    },
-   "rfc": "D9: RFC 9525 § 6.2.2 (reference identifiers): a label is 1 to 63 octets (RFC 1035 § 2.3.4)"
+   "rfc": "RFC 9525 § 6.2.2 (reference identifiers): a label is 1 to 63 octets (RFC 1035 § 2.3.4)"
   },
   {
    "id": "hyphen at a label's start",
@@ -740,7 +740,7 @@
     "verdict": "MalformedReference",
     "payload": "HyphenAtEdge"
    },
-   "rfc": "D9: RFC 9525 § 6.2.2 (reference identifiers): a label does not start or end with a hyphen (RFC 1123 § 2.1)"
+   "rfc": "RFC 9525 § 6.2.2 (reference identifiers): a label does not start or end with a hyphen (RFC 1123 § 2.1)"
   },
   {
    "id": "non-ASCII U-label",
@@ -836,7 +836,7 @@
     "verdict": "MalformedConstraint",
     "payload": ".example.com"
    },
-   "rfc": "D11: RFC 5280 § 4.2.1.10: a dNSName constraint is a DNS name; a leading dot is malformed and refuses every dNSName (OpenSSL reads it as subdomains)"
+   "rfc": "RFC 5280 § 4.2.1.10: a dNSName constraint is a DNS name; a leading dot is malformed and refuses every dNSName (OpenSSL reads it as subdomains)"
   },
   {
    "id": "permitted .example.com / example.com",
@@ -883,7 +883,7 @@
    "expected": {
     "verdict": "ok"
    },
-   "rfc": "D11: RFC 5280 § 4.2.1.10: a wildcard SAN is judged by every name it stands for: permitted when its suffix is within (Python refuses every wildcard SAN under a constraint)"
+   "rfc": "RFC 5280 § 4.2.1.10: a wildcard SAN is judged by every name it stands for: permitted when its suffix is within (Python refuses every wildcard SAN under a constraint)"
   },
   {
    "id": "permitted a.example.com / *.example.com",
@@ -915,7 +915,7 @@
     "verdict": "Excluded",
     "payload": "*.example.com"
    },
-   "rfc": "D11: RFC 5280 § 4.2.1.10: a wildcard SAN is excluded when the excluded name is one label left of its suffix (OpenSSL compares the strings)"
+   "rfc": "RFC 5280 § 4.2.1.10: a wildcard SAN is excluded when the excluded name is one label left of its suffix (OpenSSL compares the strings)"
   },
   {
    "id": "excluded example.com / *.example.com",
@@ -946,7 +946,7 @@
    "expected": {
     "verdict": "ok"
    },
-   "rfc": "D11: RFC 5280 § 4.2.1.10: no name a wildcard SAN stands for is within an excluded name two labels left of its suffix (Python refuses every wildcard SAN under a constraint)"
+   "rfc": "RFC 5280 § 4.2.1.10: no name a wildcard SAN stands for is within an excluded name two labels left of its suffix (Python refuses every wildcard SAN under a constraint)"
   },
   {
    "id": "permitted IP 192.0.2.0/24 / 192.0.2.7",
@@ -1131,7 +1131,7 @@
     "verdict": "UnprocessedConstraint",
     "payload": "directoryName"
    },
-   "rfc": "D11: RFC 5280 § 4.2.1.10: a constraint of a form not processed refuses a certificate holding a name of that form, here the non-empty subject (Python ignores the form)"
+   "rfc": "RFC 5280 § 4.2.1.10: a constraint of a form not processed refuses a certificate holding a name of that form, here the non-empty subject (Python ignores the form)"
   },
   {
    "id": "permitted directoryName / empty subject, critical SAN",
@@ -1193,7 +1193,7 @@
     "verdict": "UnprocessedConstraint",
     "payload": "a@evil.org"
    },
-   "rfc": "D11: RFC 5280 § 4.2.1.10: a constraint of a form not processed refuses a certificate holding a name of that form, here the subject's emailAddress (Python ignores the form)"
+   "rfc": "RFC 5280 § 4.2.1.10: a constraint of a form not processed refuses a certificate holding a name of that form, here the subject's emailAddress (Python ignores the form)"
   },
   {
    "id": "permitted rfc822 example.com / SAN rfc822 a@evil.org",
@@ -1240,7 +1240,7 @@
    "expected": {
     "verdict": "ok"
    },
-   "rfc": "D11: RFC 5280 § 4.2.1.10: the empty dNSName constraint is every name with zero or more labels added, so it permits all (Python calls it malformed)"
+   "rfc": "RFC 5280 § 4.2.1.10: the empty dNSName constraint is every name with zero or more labels added, so it permits all (Python calls it malformed)"
   },
   {
    "id": "permitted example..com (empty label)",
@@ -1288,7 +1288,7 @@
     "verdict": "MalformedConstraint",
     "payload": ".evil.org"
    },
-   "rfc": "D11: RFC 5280 § 4.2.1.10: a malformed dNSName constraint refuses every certificate holding a dNSName, excluded or not (OpenSSL reads the leading dot as subdomains)"
+   "rfc": "RFC 5280 § 4.2.1.10: a malformed dNSName constraint refuses every certificate holding a dNSName, excluded or not (OpenSSL reads the leading dot as subdomains)"
   },
   {
    "id": "permitted a.example.com / example.com",
@@ -1320,7 +1320,7 @@
     "verdict": "MalformedDnsName",
     "payload": "a_b.example.com"
    },
-   "rfc": "D11: RFC 5280 § 4.2.1.10: a dNSName of bad syntax under a dNSName constraint cannot be judged and refuses (limbo nc-permits-invalid-dns-san)"
+   "rfc": "RFC 5280 § 4.2.1.10: a dNSName of bad syntax under a dNSName constraint cannot be judged and refuses (limbo nc-permits-invalid-dns-san)"
   },
   {
    "id": "bad-syntax SAN under an IP constraint only",

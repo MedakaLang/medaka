@@ -1,7 +1,7 @@
 # The Debian `ca-certificates` bundle, as `update-ca-certificates` wrote it from
-# this box's /etc/ca-certificates.conf (145 of the package's roots selected),
-# vendored whole so that no test reads /etc/ssl. The package's Mozilla roots
-# are under the MPL-2.0, whose text is vectors/LICENSE.
+# this box's /etc/ca-certificates.conf, vendored whole so that no test reads
+# /etc/ssl. The package's Mozilla roots are under the MPL-2.0, whose text is
+# vectors/LICENSE.
 
 [source]
 repo = "https://packages.debian.org/trixie/ca-certificates"

@@ -15,6 +15,7 @@ import testkit.build.{
   TbsParts(..),
   algorithmIdentifierOf,
   attributeOf,
+  basicConstraintsArcs,
   basicConstraintsValueOf,
   bitStringOf,
   bitStringUnused,
@@ -31,6 +32,7 @@ import testkit.build.{
   identifierOf,
   integerOf,
   ipNameOf,
+  keyUsageArcs,
   keyUsageValueOf,
   lengthField,
   nameConstraintsValueOf,
@@ -44,12 +46,14 @@ import testkit.build.{
   oidOf,
   otherNameOf,
   plainCertificateOf,
+  publicKeyPattern,
   rdnOf,
   registeredIdOf,
   rfc822NameOf,
   rsaPublicKey,
   sequenceOf,
   smallIntegerOf,
+  subjectAltNameArcs,
   subjectAltNameValueOf,
   subjectPublicKeyInfo,
   subtreeOf,
@@ -62,7 +66,7 @@ import testkit.build.{
   versionOf,
   x400AddressOf,
 }
-import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows, pattern}
 
 test "lengthField is the minimal definite form" = expectRows [
   ("0", expectEqual (asBytes [0]) (lengthField 0)),
@@ -224,6 +228,63 @@ test "oidChecked refuses arcs no OID has; oidElement and identifierOf take the a
       expectEqual
         (algorithmIdentifierOf someOid (Some nullOf))
         (identifierOf [1, 2, 840] (Some nullOf)),
+    ),
+  ]
+
+test "the extension arcs are the OIDs of RFC 5280 § 4.2.1, and publicKeyPattern a P-256 SubjectPublicKeyInfo of a public point" = expectRows
+  [
+    (
+      "basicConstraints is 2.5.29.19",
+      expectEqual
+        (asBytes [6, 3, 0x55, 0x1d, 0x13])
+        (oidElement basicConstraintsArcs),
+    ),
+    (
+      "keyUsage is 2.5.29.15",
+      expectEqual (asBytes [6, 3, 0x55, 0x1d, 0x0f]) (oidElement keyUsageArcs),
+    ),
+    (
+      "subjectAltName is 2.5.29.17",
+      expectEqual
+        (asBytes [6, 3, 0x55, 0x1d, 0x11])
+        (oidElement subjectAltNameArcs),
+    ),
+    (
+      "publicKeyPattern is id-ecPublicKey with prime256v1 around 04 and 64 pattern bytes",
+      expectEqual
+        (B.concat [
+          asBytes [
+            0x30,
+            0x59,
+            0x30,
+            0x13,
+            6,
+            7,
+            0x2a,
+            0x86,
+            0x48,
+            0xce,
+            0x3d,
+            2,
+            1,
+            6,
+            8,
+            0x2a,
+            0x86,
+            0x48,
+            0xce,
+            0x3d,
+            3,
+            1,
+            7,
+            3,
+            0x42,
+            0,
+            4,
+          ],
+          pattern 5 64,
+        ])
+        publicKeyPattern,
     ),
   ]
 

@@ -124,6 +124,21 @@ oidElement arcs = match oidChecked arcs
   Err why => panic why
   Ok element => element
 
+-- | The arcs of the basicConstraints extension (RFC 5280 § 4.2.1.9).
+export
+basicConstraintsArcs : List Int
+basicConstraintsArcs = [2, 5, 29, 19]
+
+-- | The arcs of the keyUsage extension (RFC 5280 § 4.2.1.3).
+export
+keyUsageArcs : List Int
+keyUsageArcs = [2, 5, 29, 15]
+
+-- | The arcs of the subjectAltName extension (RFC 5280 § 4.2.1.6).
+export
+subjectAltNameArcs : List Int
+subjectAltNameArcs = [2, 5, 29, 17]
+
 -- # Structures
 
 {- | An AlgorithmIdentifier: `oid` (an OBJECT IDENTIFIER element) and, when
@@ -356,6 +371,7 @@ certificateOf : Bytes -> Bytes -> Bytes -> Bytes
 certificateOf tbs algorithm signature = sequenceOf [tbs, algorithm, signature]
 
 -- | A SubjectPublicKeyInfo of an uncompressed-looking P-256 point from a public pattern.
+export
 publicKeyPattern : Bytes
 publicKeyPattern =
   subjectPublicKeyInfo

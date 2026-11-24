@@ -46,8 +46,8 @@ import lib.der.{Oid, Tag(..), TagClass(..), oidOf}
 import lib.parse_error.{ParseError(..)}
 import testkit.build.{
   TbsParts(..),
-  algorithmIdentifierOf,
   attributeOf,
+  basicConstraintsArcs,
   bitStringOf,
   bitStringUnused,
   booleanByte,
@@ -58,12 +58,15 @@ import testkit.build.{
   generalizedTimeOf,
   identifierOf,
   integerOf,
+  keyUsageArcs,
   nameOf,
   nestedSequences,
   nullOf,
   oidElement,
+  publicKeyPattern,
   rdnOf,
   sequenceOf,
+  subjectAltNameArcs,
   subjectPublicKeyInfo,
   tbsOf,
   tlv,
@@ -107,15 +110,6 @@ organizationArcs = [2, 5, 4, 10]
 
 countryArcs : List Int
 countryArcs = [2, 5, 4, 6]
-
-basicConstraintsArcs : List Int
-basicConstraintsArcs = [2, 5, 29, 19]
-
-keyUsageArcs : List Int
-keyUsageArcs = [2, 5, 29, 15]
-
-subjectAltNameArcs : List Int
-subjectAltNameArcs = [2, 5, 29, 17]
 
 ecdsaSha256Arcs : List Int
 ecdsaSha256Arcs = [1, 2, 840, 10045, 4, 3, 2]
@@ -1282,50 +1276,41 @@ domainRows spki =
     ++ keyRows spki
     ++ namedRows spki
 
--- | A SubjectPublicKeyInfo of an uncompressed-looking P-256 point from a public pattern.
-patternKey : Bytes
-patternKey =
-  subjectPublicKeyInfo
-    (algorithmIdentifierOf
-      (oidElement [1, 2, 840, 10045, 2, 1])
-      (Some (oidElement [1, 2, 840, 10045, 3, 1, 7])))
-    (B.concat [asBytes [4], pattern 5 64])
-
 test "domain: the base certificate parses to every part the builder put in" =
-  expectRows (baseRows patternKey)
+  expectRows (baseRows publicKeyPattern)
 
 test "domain: the version is exactly INTEGER 2; absent, 0, 1, 3 and a [0] of two elements are refused" =
-  expectRows (versionRows patternKey)
+  expectRows (versionRows publicKeyPattern)
 
 test "domain: unique identifiers [1] and [2] are refused" =
-  expectRows (uniqueIdRows patternKey)
+  expectRows (uniqueIdRows publicKeyPattern)
 
 test "domain: extensions are distinct, their criticality FALSE when absent or encoded 00, and their value the OCTET STRING's content" =
-  expectRows (extensionRows patternKey)
+  expectRows (extensionRows publicKeyPattern)
 
 test "domain: the outer signature algorithm is byte for byte the TBS's, and an identifier ends where it ends" =
-  expectRows (algorithmRows patternKey)
+  expectRows (algorithmRows publicKeyPattern)
 
 test "domain: the signatureValue is a BIT STRING with no unused bits, and nothing follows the Certificate's three elements" =
-  expectRows (signatureRows patternKey)
+  expectRows (signatureRows publicKeyPattern)
 
 test "domain: nothing follows the TBS's last field or the Validity's second time" =
-  expectRows (trailingRows patternKey)
+  expectRows (trailingRows publicKeyPattern)
 
 test "domain: a Name is read as encoded: empty, multi-valued out of order, a value of any DER type; an empty RDN, a valueless attribute or a value that is not DER is refused" =
-  expectRows (nameRows patternKey)
+  expectRows (nameRows publicKeyPattern)
 
 test "domain: validity is two times of either encoding, in any order" =
-  expectRows (validityRows patternKey)
+  expectRows (validityRows publicKeyPattern)
 
 test "domain: the serial is read as encoded: zero, negative, long; a non-minimal one is refused" =
-  expectRows (serialRows patternKey)
+  expectRows (serialRows publicKeyPattern)
 
 test "domain: a key of an unknown algorithm is read" =
-  expectRows (keyRows patternKey)
+  expectRows (keyRows publicKeyPattern)
 
 test "domain: extensionNamed finds an extension by OID" =
-  expectRows (namedRows patternKey)
+  expectRows (namedRows publicKeyPattern)
 
 -- # The vendored keys
 
@@ -1360,7 +1345,7 @@ largeExtensions n =
 -- | A certificate with the `n` large extensions.
 largeCertificate : Int -> Bytes
 largeCertificate n =
-  let p = baseParts patternKey
+  let p = baseParts publicKeyPattern
   certOf { p | trailer = [extensionsOf (largeExtensions n)] }
 
 -- | How many extensions a certificate holds, and the values of the first and last.
@@ -1395,7 +1380,7 @@ test "large: 10^5 extensions with distinct OIDs are read in order" =
 
 test "large: a 1 MiB serial is read as encoded" =
   let content = B.concat [asBytes [1], strided 1 7 (mebibyte - 1)]
-  let p = baseParts patternKey
+  let p = baseParts publicKeyPattern
   let input = certOf { p | serial = integerOf content }
   expectEqual (Ok (digest content)) (map digest (fieldOf serialOf input))
 
@@ -1412,7 +1397,7 @@ test "large: a 10^5-deep nesting where the TBS is due is refused as a missing ve
 
 test "large: a 10^5-deep Name value is refused at its 17th level, with no stack growth" =
   let depth = 100000
-  let p = baseParts patternKey
+  let p = baseParts publicKeyPattern
   refusedValue p (nestedSequences depth) (start =>
     Unsupported
       (start
@@ -1440,7 +1425,7 @@ serialLength input = map (c => B.length (serialOf c)) (certificateFromDer input)
 -- | A certificate whose serial is `n` bytes.
 serialCertificate : Int -> Bytes
 serialCertificate n =
-  let p = baseParts patternKey
+  let p = baseParts publicKeyPattern
   certOf { p |
     serial = integerOf (B.concat [asBytes [1], strided 1 7 (n - 1)]),
   }

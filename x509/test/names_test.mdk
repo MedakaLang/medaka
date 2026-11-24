@@ -15,8 +15,7 @@ import bytes.{Bytes, encodeUtf8}
 import hex as H
 import json.{Json(..), jObject}
 import json as J
-import list.{nub, range, replicate, sort}
-import string.{startsWith}
+import list.{nub, partitionResults, range, replicate, sort}
 import string as S
 import test.{Expectation, expectEqual, expectTrue, fail}
 import lib.certificate.{Attribute(..), Name(..), certificateFromDer}
@@ -43,7 +42,7 @@ import lib.names.{
   verifyServerName,
   withinConstraints,
 }
-import testkit.shared.{recordedJson}
+import testkit.shared.{recordedArray}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 
 -- # Helpers (test-local)
@@ -151,12 +150,20 @@ dnsConstraints permitted excluded = NameConstraints {
 judged : NameConstraints -> List GeneralName -> Result NameRefusal Unit
 judged nc names = withinConstraints nc leafSubject (Some names)
 
--- | `Pass` when the identity of `reference` is presented by `names` exactly when `expected`.
-matching : Bool -> String -> List GeneralName -> Expectation
-matching expected reference names =
-  expectEqual expected (matchesIdentity (identityV reference) names)
+-- | Whether the subjectAltName presents an identity. The two constructors are two kinds of verdict, not absence and presence.
+-- lint-disable-next-line rule-clone-type
+data Presence = Presents | Misses deriving (Eq, Debug)
 
--- # Reference identities (D9)
+-- | `Pass` when the identity of `reference` is presented by `names` exactly when `expected` is `Presents`.
+matching : Presence -> String -> List GeneralName -> Expectation
+matching expected reference names = expectEqual expected (if matchesIdentity
+  (identityV reference)
+  names then
+  Presents
+else
+  Misses)
+
+-- # Reference identities
 
 name253 : String
 name253 =
@@ -263,114 +270,114 @@ referenceRows = [
   ("brackets are refused", malformed NotIpv6 "[2001:db8::1]"),
 ]
 
--- # Matching (D10)
+-- # Matching
 
 matchingRows : List (String, Expectation)
 matchingRows = [
   (
     "the same name matches",
-    matching True "example.com" [DnsName "example.com"],
+    matching Presents "example.com" [DnsName "example.com"],
   ),
   (
     "another name does not",
-    matching False "example.com" [DnsName "example.org"],
+    matching Misses "example.com" [DnsName "example.org"],
   ),
-  ("case is ignored", matching True "example.com" [DnsName "EXAMPLE.Com"]),
+  ("case is ignored", matching Presents "example.com" [DnsName "EXAMPLE.Com"]),
   (
     "a presented Kelvin sign does not fold to k",
-    matching False "k.example.com" [DnsName "K.example.com"],
+    matching Misses "k.example.com" [DnsName "K.example.com"],
   ),
   (
     "a presented ASCII K folds to k",
-    matching True "k.example.com" [DnsName "K.example.com"],
+    matching Presents "k.example.com" [DnsName "K.example.com"],
   ),
   (
     "a trailing dot never matches",
-    matching False "example.com" [DnsName "example.com."],
+    matching Misses "example.com" [DnsName "example.com."],
   ),
   (
     "a presented name of bad syntax never matches",
-    matching False "ab.example.com" [
+    matching Misses "ab.example.com" [
       DnsName "a_b.example.com",
       DnsName "-ab.example.com",
     ],
   ),
   (
     "a wildcard stands for one label",
-    matching True "a.example.com" [DnsName "*.example.com"],
+    matching Presents "a.example.com" [DnsName "*.example.com"],
   ),
   (
     "a wildcard stands for no empty label",
-    matching False "example.com" [DnsName "*.example.com"],
+    matching Misses "example.com" [DnsName "*.example.com"],
   ),
   (
     "a wildcard stands for no two labels",
-    matching False "a.b.example.com" [DnsName "*.example.com"],
+    matching Misses "a.b.example.com" [DnsName "*.example.com"],
   ),
   (
     "a wildcard needs two labels after it",
-    matching False "example.com" [DnsName "*.com"],
+    matching Misses "example.com" [DnsName "*.com"],
   ),
   (
     "no public suffix list: *.co.uk matches a.co.uk",
-    matching True "a.co.uk" [DnsName "*.co.uk"],
+    matching Presents "a.co.uk" [DnsName "*.co.uk"],
   ),
   (
     "a partial wildcard before text never matches",
-    matching False "foo.example.com" [DnsName "f*.example.com"],
+    matching Misses "foo.example.com" [DnsName "f*.example.com"],
   ),
   (
     "a partial wildcard after text never matches",
-    matching False "foo.example.com" [DnsName "*o.example.com"],
+    matching Misses "foo.example.com" [DnsName "*o.example.com"],
   ),
   (
     "a wildcard inside an A-label prefix never matches",
-    matching False "xn--bcher-kva.example.com" [DnsName "xn--*.example.com"],
+    matching Misses "xn--bcher-kva.example.com" [DnsName "xn--*.example.com"],
   ),
   (
     "a wildcard stands for an A-label",
-    matching True "xn--bcher-kva.example.com" [DnsName "*.example.com"],
+    matching Presents "xn--bcher-kva.example.com" [DnsName "*.example.com"],
   ),
   (
     "a wildcard not leftmost never matches",
-    matching False "a.b.example.com" [DnsName "a.*.example.com"],
+    matching Misses "a.b.example.com" [DnsName "a.*.example.com"],
   ),
-  ("a wildcard alone never matches", matching False "example" [DnsName "*"]),
+  ("a wildcard alone never matches", matching Misses "example" [DnsName "*"]),
   (
     "a wildcard with a trailing dot never matches",
-    matching False "a.example.com" [DnsName "*.example.com."],
+    matching Misses "a.example.com" [DnsName "*.example.com."],
   ),
   (
     "the second entry can match",
-    matching True "example.com" [DnsName "other.com", DnsName "example.com"],
+    matching Presents "example.com" [DnsName "other.com", DnsName "example.com"],
   ),
   (
     "a DNS reference does not meet an iPAddress",
-    matching False "example.com" [IpName (addressV [192, 0, 2, 1])],
+    matching Misses "example.com" [IpName (addressV [192, 0, 2, 1])],
   ),
   (
     "an IP reference meets its iPAddress",
-    matching True "192.0.2.1" [IpName (addressV [192, 0, 2, 1])],
+    matching Presents "192.0.2.1" [IpName (addressV [192, 0, 2, 1])],
   ),
   (
     "an IP reference does not meet a dNSName of its text",
-    matching False "192.0.2.1" [DnsName "192.0.2.1"],
+    matching Misses "192.0.2.1" [DnsName "192.0.2.1"],
   ),
   (
     "an IPv4 reference does not meet its IPv4-mapped address",
-    matching False "192.0.2.1" [
+    matching Misses "192.0.2.1" [
       IpName (addressV (replicate 10 0 ++ [0xff, 0xff, 192, 0, 2, 1])),
     ],
   ),
   (
     "an IPv6 reference meets its address however written",
-    matching True "2001:0DB8:0:0::1" [IpName (addressV (docV6 1))],
+    matching Presents "2001:0DB8:0:0::1" [IpName (addressV (docV6 1))],
   ),
   (
     "an rfc822Name or URI of the text never matches",
-    matching False "example.com" [Rfc822Name "example.com", Uri "example.com"],
+    matching Misses "example.com" [Rfc822Name "example.com", Uri "example.com"],
   ),
-  ("an empty list matches nothing", matching False "example.com" []),
+  ("an empty list matches nothing", matching Misses "example.com" []),
 ]
 
 verifyRows : List (String, Expectation)
@@ -399,7 +406,7 @@ verifyRows = [
   ),
 ]
 
--- # Name constraints (D11)
+-- # Name constraints
 
 v4Range : List Int -> List Int -> Subtree
 v4Range address mask = IpSubtree (rangeV (address ++ mask))
@@ -990,22 +997,22 @@ displayRows = [
 
 -- # Domain tests
 
-test "domain: D9 reference identities, each refusal beside its accepted neighbour" =
+test "domain: reference identities, each refusal beside its accepted neighbour" =
   expectRows referenceRows
 
-test "domain: D10 matching against a subjectAltName" = expectRows matchingRows
+test "domain: matching against a subjectAltName" = expectRows matchingRows
 
-test "domain: D10 verifyServerName reads the subjectAltName only" =
+test "domain: verifyServerName reads the subjectAltName only" =
   expectRows verifyRows
 
-test "domain: D11 dNSName constraints" = expectRows dnsConstraintRows
+test "domain: dNSName constraints" = expectRows dnsConstraintRows
 
-test "domain: D11 iPAddress constraints" = expectRows ipConstraintRows
+test "domain: iPAddress constraints" = expectRows ipConstraintRows
 
-test "domain: D11 constraints of the forms not processed" =
+test "domain: name constraints of the forms not processed" =
   expectRows unprocessedRows
 
-test "domain: D11 the comparison budget" = expectRows budgetRows
+test "domain: the comparison budget" = expectRows budgetRows
 
 test "domain: every refusal's text" = expectRows displayRows
 
@@ -1013,20 +1020,18 @@ test "domain: every refusal's text" = expectRows displayRows
 
 -- | The recorded rows, in file order.
 recordedRows : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Json)
-recordedRows () = do
-  doc <- recordedJson "names.json"
-  rows <- toResult
-    "names.json has no `rows` array"
-    (J.get "rows" doc |> flatMap J.asArray)
-  Ok (toList rows)
+recordedRows () = recordedArray "names.json" "rows"
 
--- | The string member `key` of `row`, empty when there is none.
-text : String -> Json -> String
-text key row = optionOr "" (flatMap J.asString (J.get key row))
+-- | The string member `key` of `row`; a row without one is a fault of the file.
+text : String -> Json -> Result String String
+text key row =
+  toResult
+    "the recorded row has no string `\{key}`"
+    (flatMap J.asString (J.get key row))
 
 -- | The DER in the hex member `key` of `row`.
 derOf : String -> Json -> Result String Bytes
-derOf key row = H.decode (text key row)
+derOf key row = text key row |> flatMap H.decode
 
 -- | What the generator writes for the name a refusal names.
 namePayload : GeneralName -> String
@@ -1071,31 +1076,43 @@ decoded key row = do
 ourVerdict : Json -> Result String (Result NameRefusal Unit)
 ourVerdict row = do
   (subject, leafExts) <- decoded "leaf" row
-  if text "kind" row == "constraint" then do
+  kind <- text "kind" row
+  if kind == "constraint" then do
     (_, caExts) <- decoded "ca" row
     nc <- toResult "the CA has no nameConstraints" caExts.nameConstraints
     Ok (withinConstraints nc subject leafExts.subjectAltName)
-  else
-    Ok
-      (flatMap
-        (id => verifyServerName id leafExts)
-        (serverIdentity (text "reference" row)))
+  else do
+    reference <- text "reference" row
+    Ok (flatMap (id => verifyServerName id leafExts) (serverIdentity reference))
 
 -- | Whether the recorded verdict `key` accepts.
-accepts : String -> Json -> Bool
-accepts key row = text key row == "accept"
+accepts : String -> Json -> Result String Bool
+accepts key row = map (== "accept") (text key row)
+
+-- | Whether either checker's recorded verdict is not the one expected of the row.
+departs : Json -> Result String Bool
+departs row = do
+  python <- accepts "python" row
+  openssl <- accepts "openssl" row
+  Ok (python /= expectedOk row || openssl /= expectedOk row)
 
 -- | Whether `expected` of the row is `ok`.
 expectedOk : Json -> Bool
 expectedOk row =
   flatMap (J.get "verdict") (J.get "expected" row) == Some (JString "ok")
 
+-- | The row labelled with its id and graded by `check`; a row with no id is a failure labelled with why.
+labelled : (Json -> Expectation) -> Json -> (String, Expectation)
+labelled check row = match text "id" row
+  Err e => (e, fail e)
+  Ok id => (id, check row)
+
 -- | Each row as `check` grades it, labelled with its id.
 perRow : (Json -> Expectation) -> <FileRead, Env "MEDAKA_ROOT"> Expectation
 perRow check = match recordedRows ()
   Err e => fail e
   Ok [] => fail "names.json has no rows"
-  Ok rows => expectRows (map (row => (text "id" row, check row)) rows)
+  Ok rows => expectRows (map (labelled check) rows)
 
 test "recorded: every row's certificates are read and our verdict is the expected one" = perRow
   (row => match ourVerdict row
@@ -1104,22 +1121,17 @@ test "recorded: every row's certificates are read and our verdict is the expecte
       expectEqual (J.get "expected" row) (Some (verdictJson verdict)))
 
 test "recorded: a row whose expected verdict differs from either checker cites its decision" = perRow
-  (row =>
-    let departs =
-      accepts "python" row /= expectedOk row
-        || accepts "openssl" row /= expectedOk row
-    let cited =
-      startsWith "D9: " (text "rfc" row)
-        || startsWith "D10: " (text "rfc" row)
-        || startsWith "D11: " (text "rfc" row)
-    expectTrue (not departs || cited))
+  (row => match (departs row, text "rfc" row)
+    (Err e, _) => fail e
+    (_, Err e) => fail e
+    (Ok differs, Ok rfc) => expectTrue (not differs || rfc /= ""))
 
 test "recorded: the file holds rows of each kind" = match recordedRows ()
   Err e => fail e
-  Ok rows =>
-    expectEqual
-      ["constraint", "identity", "reference"]
-      (nub (sort (map (text "kind") rows)))
+  Ok rows => match partitionResults (map (text "kind") rows)
+    ([], kinds) =>
+      expectEqual ["constraint", "identity", "reference"] (nub (sort kinds))
+    (faults, _) => fail (S.join "; " faults)
 
 -- # Large
 

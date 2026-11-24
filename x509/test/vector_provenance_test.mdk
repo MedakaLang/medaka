@@ -36,27 +36,36 @@ ledgerRows name = do
   rows <- rowsFrom doc
   Ok (doc, rows)
 
--- | The names of the files the ledger `name` is expected to hold, in order.
+-- | The names of the files the ledger `name` is expected to hold, in order; a
+-- ledger the test does not know is a fault of the test, which stops.
 expectedPaths : String -> List String
 expectedPaths "VECTORS.toml" = ["ca-certificates.crt", "LICENSE"]
-expectedPaths _ = ["roots.json", "names.json"]
+expectedPaths "RECORDED.toml" = ["roots.json", "names.json"]
+expectedPaths other =
+  panic "vector_provenance_test: no expectation for \{other}"
+
+-- | What a ledger claims: its file name, its source repo and licence, and the
+-- upstream of each row.
+data LedgerClaim = LedgerClaim {
+  ledger : String,
+  repo : String,
+  licence : String,
+  upstreams : List String,
+}
 
 -- # The real tree
 
 {- | Each ledger names its source and licence, and the rows are the files
    expected, with the upstream each is read from. -}
-ledgerClaims : String ->
-  String ->
-  String ->
-  List String ->
-  <FileRead, Env "MEDAKA_ROOT"> Expectation
-ledgerClaims name repo licence upstreams = match ledgerRows name
-  Err e => Fail "could not read the ledger \{name}: \{e}" "rows" "an Err"
+ledgerClaims : LedgerClaim -> <FileRead, Env "MEDAKA_ROOT"> Expectation
+ledgerClaims claim = match ledgerRows claim.ledger
+  Err e =>
+    Fail "could not read the ledger \{claim.ledger}: \{e}" "rows" "an Err"
   Ok (doc, rows) => expectAll [
-    expectEqual (Some repo) (getString "source.repo" doc),
-    expectEqual (Some licence) (getString "source.licence" doc),
-    expectEqual (expectedPaths name) (map (r => r.path) rows),
-    expectEqual upstreams (map (r => r.upstream) rows),
+    expectEqual (Some claim.repo) (getString "source.repo" doc),
+    expectEqual (Some claim.licence) (getString "source.licence" doc),
+    expectEqual (expectedPaths claim.ledger) (map (r => r.path) rows),
+    expectEqual claim.upstreams (map (r => r.upstream) rows),
   ]
 
 test "real tree: every vendored file is its VECTORS.toml row, no findings" = expectAll
@@ -64,14 +73,15 @@ test "real tree: every vendored file is its VECTORS.toml row, no findings" = exp
     clean
       (length (expectedPaths "VECTORS.toml"))
       (checkLedger (inTests "VECTORS.toml") (inTests "vectors")),
-    ledgerClaims
-      "VECTORS.toml"
-      "https://packages.debian.org/trixie/ca-certificates"
-      "MPL-2.0"
-      [
+    ledgerClaims LedgerClaim {
+      ledger = "VECTORS.toml",
+      repo = "https://packages.debian.org/trixie/ca-certificates",
+      licence = "MPL-2.0",
+      upstreams = [
         "/etc/ssl/certs/ca-certificates.crt",
-        "/usr/share/common-licenses/MPL-2.0"
+        "/usr/share/common-licenses/MPL-2.0",
       ],
+    },
   ]
 
 test "real tree: every generated file is its RECORDED.toml row, no findings" = expectAll
@@ -79,10 +89,12 @@ test "real tree: every generated file is its RECORDED.toml row, no findings" = e
     clean
       (length (expectedPaths "RECORDED.toml"))
       (checkLedger (inTests "RECORDED.toml") (inTests "recorded")),
-    ledgerClaims "RECORDED.toml" "x509/testkit/gen/" "Apache-2.0" [
-      "roots_expected.py",
-      "names_vectors.py",
-    ],
+    ledgerClaims LedgerClaim {
+      ledger = "RECORDED.toml",
+      repo = "x509/testkit/gen/",
+      licence = "Apache-2.0",
+      upstreams = ["roots_expected.py", "names_vectors.py"],
+    },
   ]
 
 -- # Control over a copy of the bundle
@@ -95,9 +107,9 @@ bundle = "ca-certificates.crt"
 bundleRow : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Row
 bundleRow () = do
   (_, rows) <- ledgerRows "VECTORS.toml"
-  match filter (r => r.path == bundle) rows
-    [] => Err "the ledger has no row for \{bundle}"
-    r :: _ => Ok r
+  match find (r => r.path == bundle) rows
+    None => Err "the ledger has no row for \{bundle}"
+    Some r => Ok r
 
 {- | Builds a scratch tree holding a copy of the bundle under `vectors/` with
    its real row, lets `mutate` change the copy, and grades the check over it. -}

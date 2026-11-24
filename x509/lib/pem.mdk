@@ -128,13 +128,12 @@ endLabel line =
 -- | Whether `c` is in the standard base64 alphabet or is the padding.
 base64Char : Char -> Bool
 base64Char c =
-  let n = charCode c
-  n >= 65 && n <= 90
-    || n >= 97 && n <= 122
-    || n >= 48 && n <= 57
-    || n == 43
-    || n == 47
-    || n == 61
+  c >= 'A' && c <= 'Z'
+    || c >= 'a' && c <= 'z'
+    || c >= '0' && c <= '9'
+    || c == '+'
+    || c == '/'
+    || c == '='
 
 -- | A non-empty line of the base64 alphabet.
 base64Line : String -> Bool

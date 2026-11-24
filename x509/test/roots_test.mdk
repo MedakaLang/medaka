@@ -9,19 +9,23 @@
    A decoded value is turned into the JSON the generator writes and compared
    with the recorded value, so no second decoder stands between the two.
 
-   The tests read files and run natively only. -}
+   The `vendored:` tests read files and run natively only. The `domain:` test
+   renders the GeneralName forms no vendored root holds (dNSName, URI,
+   iPAddress, registeredID) from a built certificate; its expected entries are
+   what `roots_expected.py` writes, run by Python's cryptography over the same
+   certificate, so the renderer is held to the generator's schema for forms
+   the bundle cannot show. -}
 import bytes.{Bytes}
 import crypto.sha256.{sha256}
 import hex.{encode}
 import json.{Json(..), jArray, jObject}
 import json as J
-import list.{range, zip}
+import list.{indexed, zip}
 import test.{Expectation, expectEqual, fail}
 import test_process.{underRoot}
 import lib.certificate.{
   Certificate(..),
   Extension(..),
-  Name(..),
   certificateFromDer,
 }
 import lib.der.{Oid, oidText}
@@ -33,23 +37,27 @@ import lib.extensions.{
 }
 import lib.general_name.{GeneralName(..), ipOctets}
 import lib.pem.{certificatesFromPem}
-import testkit.shared.{recordedJson}
-import xcrypto.testkit.wycheproof.{expectRows}
+import testkit.build.{
+  dnsNameOf,
+  extensionOf,
+  ipNameOf,
+  oidElement,
+  nullOf,
+  otherNameOf,
+  plainCertificateOf,
+  registeredIdOf,
+  subjectAltNameArcs,
+  subjectAltNameValueOf,
+  uriNameOf,
+}
+import testkit.shared.{recordedArray}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 
 -- # The two sources
 
 -- | The vendored bundle, relative to the tree root.
 bundlePath : String
 bundlePath = "x509/test/vectors/ca-certificates.crt"
-
--- | The recorded roots, in bundle order.
-recordedRoots : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Json)
-recordedRoots () = do
-  doc <- recordedJson "roots.json"
-  rows <- toResult
-    "roots.json has no `roots` array"
-    (J.get "roots" doc |> flatMap J.asArray)
-  Ok (toList rows)
 
 -- | The DER of each certificate of the bundle, read through `lib.pem`.
 bundleDers : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Bytes)
@@ -62,7 +70,7 @@ bundleDers () = do
    the two sources hold different numbers of roots. -}
 perRoot : (Json -> Bytes -> Expectation) ->
   <FileRead, Env "MEDAKA_ROOT"> Expectation
-perRoot check = match (recordedRoots (), bundleDers ())
+perRoot check = match (recordedArray "roots.json" "roots", bundleDers ())
   (Err e, _) => fail e
   (_, Err e) => fail e
   (Ok rows, Ok ders) =>
@@ -72,9 +80,8 @@ perRoot check = match (recordedRoots (), bundleDers ())
     else
       expectRows
         (map
-          (p =>
-            ("root \{intToString (fst p)}", check (fst (snd p)) (snd (snd p))))
-          (zip (range 0 (length rows)) (zip rows ders)))
+          ((i, (row, der)) => ("root \{intToString i}", check row der))
+          (indexed (zip rows ders)))
 
 -- | The certificate of `der` and the extensions decoded from it, or a failure.
 decodedOf : Bytes -> (Certificate -> Extensions -> Expectation) -> Expectation
@@ -157,43 +164,115 @@ subjectAltNameJson (Some names) = jArray (map generalNameJson names)
 
 -- # The roots
 
--- | The recorded member `key` of `row`, `JNull` when there is none.
-member : String -> Json -> Json
-member key row = option JNull identity (J.get key row)
+-- | `use` of the recorded member `key` of `row`; a row without it fails.
+recorded : String -> Json -> (Json -> Expectation) -> Expectation
+recorded key row use = match J.get key row
+  None => fail "the recorded root has no `\{key}`"
+  Some value => use value
 
 test "vendored: the bundle gives as many certificates as roots.json has roots, each with its recorded SHA-256" = perRoot
-  (row der => expectEqual (member "sha256" row) (JString (encode (sha256 der))))
+  (row der => recorded "sha256" row (value =>
+    expectEqual value (JString (encode (sha256 der)))))
 
 test "vendored: every root is read, and its extensions are the recorded OIDs and criticalities in encoded order" = perRoot
-  (row der => decodedOf der (cert _ =>
-    expectEqual
-      (member "extensions" row)
-      (jArray (map extensionJson cert.extensions))))
+  (row der => recorded "extensions" row (value => decodedOf der (cert _ =>
+    expectEqual value (jArray (map extensionJson cert.extensions)))))
 
 test "vendored: every root's basicConstraints is the recorded one" = perRoot
-  (row der => decodedOf der (_ exts =>
-    expectEqual
-      (member "basicConstraints" row)
-      (basicConstraintsJson exts.basicConstraints)))
+  (row der => recorded "basicConstraints" row (value => decodedOf der (_ exts =>
+    expectEqual value (basicConstraintsJson exts.basicConstraints))))
 
 test "vendored: every root's keyUsage bits are the recorded ones" = perRoot
-  (row der => decodedOf der (_ exts =>
-    expectEqual
-      (answered (member "keyUsage" row))
-      (keyUsageJson exts.keyUsage)))
+  (row der => recorded "keyUsage" row (value => decodedOf der (_ exts =>
+    expectEqual (answered value) (keyUsageJson exts.keyUsage))))
 
 test "vendored: every root's extendedKeyUsage and subjectAltName are the recorded ones" = perRoot
   (row der => decodedOf der (_ exts => expectRows [
     (
       "extendedKeyUsage",
-      expectEqual
-        (member "extendedKeyUsage" row)
-        (extendedKeyUsageJson exts.extendedKeyUsage),
+      recorded "extendedKeyUsage" row (value =>
+        expectEqual value (extendedKeyUsageJson exts.extendedKeyUsage)),
     ),
     (
       "subjectAltName",
-      expectEqual
-        (member "subjectAltName" row)
-        (subjectAltNameJson exts.subjectAltName),
+      recorded "subjectAltName" row (value =>
+        expectEqual value (subjectAltNameJson exts.subjectAltName)),
     ),
   ]))
+
+-- # The forms no vendored root holds
+
+{- | The subjectAltName of a built certificate holding the name elements
+   `names`, rendered as the generator writes it, graded by `grade`. -}
+renderedNames : List Bytes -> (Json -> Expectation) -> Expectation
+renderedNames names grade =
+  let der = plainCertificateOf [
+    extensionOf
+      (oidElement subjectAltNameArcs)
+      None
+      (subjectAltNameValueOf names),
+  ]
+  decodedOf der (_ exts => grade (subjectAltNameJson exts.subjectAltName))
+
+-- | `Pass` when the one name element is rendered as the one entry `entry`.
+rendersAs : Json -> Bytes -> Expectation
+rendersAs entry name = renderedNames [name] (expectEqual (jArray [entry]))
+
+-- | A recorded entry of `kind`, holding the member `member` as `value`.
+entryOf : String -> String -> String -> Json
+entryOf kind member value =
+  jObject [("type", JString kind), (member, JString value)]
+
+formRows : List (String, Expectation)
+formRows = [
+  (
+    "a dNSName is a dnsName entry",
+    rendersAs
+      (entryOf "dnsName" "value" "www.example.org")
+      (dnsNameOf "www.example.org"),
+  ),
+  (
+    "a URI is a uri entry",
+    rendersAs
+      (entryOf "uri" "value" "https://example.org/x")
+      (uriNameOf "https://example.org/x"),
+  ),
+  (
+    "an IPv4 iPAddress is its four octets in hex",
+    rendersAs
+      (entryOf "ipAddress" "hex" "c0000201")
+      (ipNameOf (asBytes [192, 0, 2, 1])),
+  ),
+  (
+    "an IPv6 iPAddress is its sixteen octets in hex",
+    rendersAs
+      (entryOf "ipAddress" "hex" "20010db8000000000000000000000001")
+      (ipNameOf
+        (asBytes [0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])),
+  ),
+  (
+    "a registeredID is its dotted arcs",
+    rendersAs
+      (entryOf "registeredId" "value" "1.2.3.4")
+      (registeredIdOf (asBytes [0x2a, 3, 4])),
+  ),
+  (
+    "its neighbour: an otherName, a form the generator refuses, is an entry no recorded file holds",
+    rendersAs
+      (jObject [("type", JString "a form roots.json does not record")])
+      (otherNameOf (oidElement [1, 2, 3, 4]) nullOf),
+  ),
+  (
+    "the names of one extension are rendered in encoded order",
+    renderedNames
+      [uriNameOf "https://example.org/x", dnsNameOf "www.example.org"]
+      (expectEqual
+        (jArray [
+          entryOf "uri" "value" "https://example.org/x",
+          entryOf "dnsName" "value" "www.example.org",
+        ])),
+  ),
+]
+
+test "domain: the forms no vendored root holds are rendered as the generator writes them" =
+  expectRows formRows

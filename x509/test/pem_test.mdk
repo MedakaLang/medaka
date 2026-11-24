@@ -53,6 +53,13 @@ refusedAs err text = expectEqual (Err err) (classOf (pemBlocks text))
 readAs : List PemBlock -> String -> Expectation
 readAs blocks text = expectEqual (Ok blocks) (pemBlocks text)
 
+-- | `Pass` when a PRIVATE KEY block is read, whatever its label, as a block of that label.
+privateKeyRead : Expectation
+privateKeyRead =
+  readAs
+    [PemBlock { label = "PRIVATE KEY", line = 1, bytes = encodeUtf8 "foo" }]
+    (blockOf "PRIVATE KEY" ["Zm9v"])
+
 -- # Accepted
 
 acceptedRows : List (String, Expectation)
@@ -113,12 +120,7 @@ acceptedRows = [
   ),
   ("a text with no block is no blocks", readAs [] "no pem here\n"),
   ("the empty text is no blocks", readAs [] ""),
-  (
-    "pemBlocks keeps any label, with the line of its BEGIN",
-    readAs
-      [PemBlock { label = "PRIVATE KEY", line = 1, bytes = encodeUtf8 "foo" }]
-      (blockOf "PRIVATE KEY" ["Zm9v"]),
-  ),
+  ("pemBlocks keeps any label, with the line of its BEGIN", privateKeyRead),
   (
     "an END with no BEGIN is outside text",
     readAs [certBlock 2 "foo"] ("-----END CERTIFICATE-----\n" ++ cert ["Zm9v"]),
@@ -165,12 +167,7 @@ mismatchedRows = [
       (MismatchedEnd 3 "CERTIFICATE" "certificate")
       "-----BEGIN CERTIFICATE-----\nZm9v\n-----END certificate-----\n",
   ),
-  (
-    "its neighbour, the same label",
-    readAs
-      [PemBlock { label = "PRIVATE KEY", line = 1, bytes = encodeUtf8 "foo" }]
-      (blockOf "PRIVATE KEY" ["Zm9v"]),
-  ),
+  ("its neighbour, the same label", privateKeyRead),
 ]
 
 test "domain: an END whose label differs" = expectRows mismatchedRows
