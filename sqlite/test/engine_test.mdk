@@ -313,6 +313,165 @@ test "createTable refuses a table with a write blocker" = expectErrClass
     t <- tableOf "CREATE TABLE t(a INTEGER PRIMARY KEY, b TEXT DEFAULT 'x')"
     map (_ => 0) (createTable emptyDb t))
 
+-- ── The largest rowid ───────────────────────────────────────────────────────
+
+-- The last `Int` is the largest rowid the library holds, so a row that needs
+-- "one more" is refused; a row that has its own rowid never needs it.  `sqlite3`
+-- answers every statement here; the refused ones would take a rowid past 63
+-- bits (4611686018427387904), which it stores and this library does not.
+topRowid : Int
+topRowid = 4611686018427387903
+
+topRefusal : DbError
+topRefusal =
+  Unsupported "cannot insert into t: the next rowid does not fit in 63 bits"
+
+withRowid : Int -> List Cell -> Row
+withRowid n cs = Row { rowid = Some n, cells = cs }
+
+noRowid : List Cell -> Row
+noRowid cs = Row { rowid = None, cells = cs }
+
+aliasSql : String
+aliasSql = "CREATE TABLE t(a INTEGER PRIMARY KEY, b TEXT)"
+
+plainSql : String
+plainSql = "CREATE TABLE t(b TEXT)"
+
+-- The database the `CREATE TABLE` text and the given rows build.
+rowsDb : String -> List Row -> Result DbError Db
+rowsDb sql rows = do
+  t <- tableFromSql sql []
+  h <- writeHeader emptyHeader
+  img <- build DbImage { header = h, entries = [TableEntry (withRows rows t)] }
+  fromBytes img
+
+-- The rowid and `b` of every row of `t`, in rowid order.
+ridsOf : Db -> Result DbError (List (List Cell))
+ridsOf db = queryString db "SELECT rowid, b FROM t ORDER BY 1" tCells
+
+-- `t` as `ridsOf` reads it after `sql` ran.
+afterSql : String -> Db -> Result DbError (List (List Cell))
+afterSql sql db = do
+  (next, _) <- runOut sql db
+  ridsOf next
+
+-- A table whose one row `x` has the rowid `n`.
+oneRowDb : String -> Int -> Result DbError Db
+oneRowDb sql n = rowsDb sql [
+  if sql == aliasSql then
+    noRowid [CInt n, CText "x"]
+  else
+    withRowid n [CText "x"],
+]
+
+test "build takes a row of the largest rowid before a row with a smaller one, in rowid order" = expectAll
+  [
+    expectEqual
+      (Ok [[CInt 1, CText "y"], [CInt topRowid, CText "x"]])
+      (flatMap
+        ridsOf
+        (rowsDb aliasSql [
+          noRowid [CInt topRowid, CText "x"],
+          noRowid [CInt 1, CText "y"],
+        ])),
+    expectEqual
+      (Ok [[CInt 1, CText "y"], [CInt topRowid, CText "x"]])
+      (flatMap
+        ridsOf
+        (rowsDb plainSql [
+          withRowid topRowid [CText "x"],
+          withRowid 1 [CText "y"],
+        ])),
+  ]
+
+-- A row without a rowid after the largest one has nowhere to go; one after the
+-- next-to-largest takes the largest.
+test "build refuses a row without a rowid after the largest rowid, and gives the largest to one after the next" = expectAll
+  [
+    expectEqual
+      (Some topRefusal)
+      (errOnly
+        (rowsDb plainSql [
+          withRowid topRowid [CText "x"],
+          noRowid [CText "y"],
+        ])),
+    expectEqual
+      (Some topRefusal)
+      (errOnly
+        (rowsDb plainSql [
+          noRowid [CText "y"],
+          withRowid topRowid [CText "x"],
+          noRowid [CText "z"],
+        ])),
+    expectEqual
+      (Ok [[CInt (topRowid - 1), CText "x"], [CInt topRowid, CText "y"]])
+      (flatMap
+        ridsOf
+        (rowsDb plainSql [
+          withRowid (topRowid - 1) [CText "x"],
+          noRowid [CText "y"],
+        ])),
+  ]
+
+test "INSERT into a table holding the largest rowid answers with an explicit rowid and refuses one that needs the next" = expectAll
+  [
+    expectEqual
+      (Ok [[CInt 5, CText "b"], [CInt topRowid, CText "x"]])
+      (flatMap
+        (afterSql "INSERT INTO t VALUES (5, 'b')")
+        (oneRowDb aliasSql topRowid)),
+    expectEqual
+      (Ok [[CInt (topRowid - 1), CText "b"], [CInt topRowid, CText "x"]])
+      (flatMap
+        (afterSql "INSERT INTO t VALUES (4611686018427387902, 'b')")
+        (oneRowDb aliasSql topRowid)),
+    expectEqual
+      (Some (ConstraintFailed "UNIQUE constraint failed: t.a"))
+      (errOnly
+        (flatMap
+          (afterSql "INSERT INTO t VALUES (4611686018427387903, 'b')")
+          (oneRowDb aliasSql topRowid))),
+    expectEqual
+      (Some topRefusal)
+      (errOnly
+        (flatMap
+          (afterSql "INSERT INTO t(b) VALUES ('b')")
+          (oneRowDb aliasSql topRowid))),
+    expectEqual
+      (Some topRefusal)
+      (errOnly
+        (flatMap
+          (afterSql "INSERT INTO t VALUES (NULL, 'b')")
+          (oneRowDb aliasSql topRowid))),
+    expectEqual
+      (Some topRefusal)
+      (errOnly
+        (flatMap
+          (afterSql "INSERT INTO t VALUES (5, 'a'), (NULL, 'b')")
+          (oneRowDb aliasSql topRowid))),
+    expectEqual
+      (Some topRefusal)
+      (errOnly
+        (flatMap
+          (afterSql "INSERT INTO t(b) VALUES ('b')")
+          (oneRowDb plainSql topRowid))),
+  ]
+
+-- One below the largest still has its next.
+test "INSERT after the next-to-largest rowid takes the largest" = expectAll [
+  expectEqual
+    (Ok [[CInt (topRowid - 1), CText "x"], [CInt topRowid, CText "b"]])
+    (flatMap
+      (afterSql "INSERT INTO t(b) VALUES ('b')")
+      (oneRowDb plainSql (topRowid - 1))),
+  expectEqual
+    (Ok [[CInt (topRowid - 1), CText "x"], [CInt topRowid, CText "b"]])
+    (flatMap
+      (afterSql "INSERT INTO t VALUES (NULL, 'b')")
+      (oneRowDb aliasSql (topRowid - 1))),
+]
+
 -- ── Refusals: every verb, every kind of refused database ────────────────────
 
 -- Whether each verb refused the database, named by the verb.

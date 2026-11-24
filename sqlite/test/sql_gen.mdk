@@ -190,7 +190,9 @@ repro item verdict c = Repro {
 
 -- A bare `DELETE` over an empty table changes the file (`sqlite3` truncates),
 -- one with a `WHERE` does not; the next rowid is the largest plus one, whatever
--- its sign, and an explicit rowid below the largest leaves it alone.
+-- its sign, and an explicit rowid below the largest leaves it alone.  A row that
+-- needs the next rowid after the last `Int` is refused, where `sqlite3` takes a
+-- rowid past 63 bits.
 imageFixRepros : List Repro
 imageFixRepros = [
   repro "empty-delete" "AGREE" (writeCase "hdr" "hdr" "DELETE FROM s1"),
@@ -207,6 +209,20 @@ imageFixRepros = [
     "next-rowid"
     "AGREE"
     (writeCase "hdr" "hdr" "INSERT INTO t(k, v) VALUES (0, 'a'), (NULL, 'b')"),
+  repro
+    "top-rowid"
+    "AGREE"
+    (writeCase
+      "hdr"
+      "hdr"
+      "INSERT INTO s3 VALUES (4611686018427387903, 'a'), (1, 'b')"),
+  repro
+    "top-rowid"
+    "LOUD-UNSUPPORTED"
+    (writeCase
+      "hdr"
+      "hdr"
+      "INSERT INTO s3 VALUES (4611686018427387903, 'a'), (NULL, 'b')"),
 ]
 
 -- | The repros of the defect list, each measured against `sqlite3` 3.46.1, with

@@ -771,11 +771,10 @@ imageBytes img =
 --   CNull in the record (`encodeRecord` emits serial 0 / no body).
 -- For a table WITHOUT one: the row's given rowid, or the next one.
 
--- | Determine the rowid for a row given the optional IPK column index and the
---   auto-increment fallback `autoRowid`.
-rowidFor : Option Int -> Int -> List Cell -> Result DbError Int
-rowidFor None autoRowid _ = Ok autoRowid
-rowidFor (Some p) _ cells = match get p cells
+-- | The rowid of a row of a table whose IPK column is at index `p`: that
+--   column's integer value.
+rowidFor : Int -> List Cell -> Result DbError Int
+rowidFor p cells = match get p cells
   None => Err (SqlError "IPK column index out of range for row")
   Some (CInt v) => Ok v
   Some (CInt64 x) => Err (W.rowidRangeError x)
@@ -815,17 +814,24 @@ placeRows t rows0 = go None rows0 []
     go _ [] acc = sortedUnique t (reverse acc)
     go top (r :: rest) acc = do
       cs <- checkWidth t (cellsOfRow r)
-      rid <- rowidOfRow t (nextAfter top) r
+      rid <- rowidOfRow t (nextRowid t top) r
       go
         (Some (optionOr rid (map (max rid) top)))
         rest
         (Keyed { keyedRowid = rid, keyedCells = cs } :: acc)
 
--- The rowid a row without one takes: one more than the largest rowid so far,
--- negative ones included, or 1 for none.
-nextAfter : Option Int -> Int
-nextAfter None = 1
-nextAfter (Some top) = top + 1
+-- | The rowid a row without one takes: one more than the largest rowid so far,
+--   negative ones included, or 1 for none.  It is an `Err` where the largest
+--   rowid is the last `Int`, so a caller reads it only for a row that needs it.
+export
+nextRowid : Table -> Option Int -> Result DbError Int
+nextRowid _ None = Ok 1
+nextRowid t (Some top) = match checkedAdd top 1
+  Some n => Ok n
+  None =>
+    Err
+      (Unsupported
+        "cannot insert into \{tableName t}: the next rowid does not fit in 63 bits")
 
 sortedUnique : Table -> List Keyed -> Result DbError (List Keyed)
 sortedUnique t placed = do
@@ -852,11 +858,13 @@ checkWidth t cs =
 
 -- The rowid of one row: the alias cell on an aliased table (a given rowid must
 -- agree with it), else the given rowid or `next`.
-rowidOfRow : Table -> Int -> Row -> Result DbError Int
+rowidOfRow : Table -> Result DbError Int -> Row -> Result DbError Int
 rowidOfRow t next r = match tableAlias t
-  None => Ok (optionOr next (givenRowidOf r))
+  None => match givenRowidOf r
+    Some g => Ok g
+    None => next
   Some p => do
-    v <- rowidFor (Some p) next (cellsOfRow r)
+    v <- rowidFor p (cellsOfRow r)
     agreeWithAlias t v (givenRowidOf r)
 
 agreeWithAlias : Table -> Int -> Option Int -> Result DbError Int

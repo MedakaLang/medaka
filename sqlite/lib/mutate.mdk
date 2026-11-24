@@ -109,6 +109,7 @@ import lib.dbwriter.{
   build,
   DbImage(..),
   Entry(..),
+  nextRowid,
   Row(..),
   TableImage(..),
   writeHeader,
@@ -674,11 +675,6 @@ maxRowid rows = match map rowidOf rows
   [] => None
   r :: rest => Some (fold max r rest)
 
--- `max(rowid) + 1`, or 1 for an empty table — sqlite3's auto-rowid rule.
-nextRowid : Option Int -> Int
-nextRowid None = 1
-nextRowid (Some top) = top + 1
-
 -- ---- values → full positional row -----------------------------------------
 
 mapRows : Table ->
@@ -765,7 +761,7 @@ assignRowids t alias top0 taken0 xs0 acc0 = go top0 taken0 xs0 acc0
     go _ _ [] acc = Ok (reverse acc)
     go top taken (row :: rest) acc = do
       coerced <- coerceRow t row
-      (rid, cells) <- rowWithRowid t alias (nextRowid top) coerced
+      (rid, cells) <- rowWithRowid t alias (nextRowid t top) coerced
       _ <- refuseDuplicate t alias rid taken
       go
         (Some (optionOr rid (map (max rid) top)))
@@ -776,16 +772,21 @@ assignRowids t alias top0 taken0 xs0 acc0 = go top0 taken0 xs0 acc0
 -- For a table with a rowid alias the rowid IS the alias cell (auto-assigned
 -- when NULL, and written back into the cell so the reader's `tableRowCells`
 -- sees it).  For a table without one the rowid is the running auto-increment.
+-- `next` is an `Err` when there is none, and only a row that needs it reads it.
 rowWithRowid : Table ->
   Option (Int, String) ->
-  Int ->
+  Result DbError Int ->
   List Cell ->
   Result DbError (Int, List Cell)
-rowWithRowid _ None next cells = Ok (next, cells)
+rowWithRowid _ None next cells = do
+  rid <- next
+  Ok (rid, cells)
 rowWithRowid t (Some (i, name)) next cells = match get i cells
   None =>
     Err (Internal "internal: IPK column \{intToString i} missing from row")
-  Some CNull => Ok (next, applyCellAssigns [(i, CInt next)] cells)
+  Some CNull => do
+    rid <- next
+    Ok (rid, applyCellAssigns [(i, CInt rid)] cells)
   Some (CInt v) => Ok (v, cells)
   Some (CInt64 x) => Err (W.rowidRangeError x)
   Some _ =>

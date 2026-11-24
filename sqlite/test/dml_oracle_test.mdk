@@ -3695,6 +3695,52 @@ test "a sibling that exists and cannot be read is an IoError, never taken for ab
     "commit-wal exit=0 Error: cannot commit x.db: cannot read x.db-wal: Permission denied untouched",
   ]
 
+-- # The largest rowid
+--
+-- A row that has its own rowid never needs "one more than the largest", so an
+-- insert beside rowid 4611686018427387903 (the last `Int`) answers as `sqlite3`
+-- does; one that needs the next rowid is refused (69), where `sqlite3` takes
+-- 4611686018427387904 (a rowid past 63 bits, which the library cannot hold),
+-- and the file is left as it was.
+
+rowidScript : String
+rowidScript = join "\n" [
+  "set +e; cd $d; cli=$d/cli",
+  "rows() { sqlite3 $1 'SELECT rowid, * FROM t ORDER BY 1' | tr '\\n' ' '; }",
+  "rowcase() { rm -rf rc; mkdir rc; sqlite3 rc/s.db \"$2\"; cp rc/s.db rc/c.db; before=$(cksum < rc/c.db); sqlite3 rc/s.db \"$3\" > /dev/null 2>&1; sc=$?; out=$($cli rc/c.db \"$3\" 2>&1); cc=$?; if [ \"$(rows rc/s.db)\" = \"$(rows rc/c.db)\" ]; then r=same-rows; elif [ \"$before\" = \"$(cksum < rc/c.db)\" ]; then r=untouched; else r=DIFF-ROWS; fi; echo \"$1 sqlite3=$sc cli=$cc $r $(sqlite3 rc/c.db 'PRAGMA integrity_check') $out\"; }",
+  "A='CREATE TABLE t(k INTEGER PRIMARY KEY, v); INSERT INTO t VALUES (4611686018427387903, 1);'",
+  "P='CREATE TABLE t(v); INSERT INTO t(rowid, v) VALUES (4611686018427387903, 1);'",
+  "rowcase alias-explicit \"$A\" \"INSERT INTO t VALUES (5, 'b')\"",
+  "rowcase alias-below-top \"$A\" \"INSERT INTO t VALUES (4611686018427387902, 'b')\"",
+  "rowcase alias-duplicate \"$A\" \"INSERT INTO t VALUES (4611686018427387903, 'b')\"",
+  "rowcase alias-auto \"$A\" \"INSERT INTO t(v) VALUES ('b')\"",
+  "rowcase alias-null \"$A\" \"INSERT INTO t VALUES (NULL, 'b')\"",
+  "rowcase alias-explicit-then-auto \"$A\" \"INSERT INTO t VALUES (5, 'b'), (NULL, 'c')\"",
+  "rowcase plain-auto \"$P\" \"INSERT INTO t(v) VALUES ('b')\"",
+  "rowcase below-top-auto \"CREATE TABLE t(k INTEGER PRIMARY KEY, v); INSERT INTO t VALUES (4611686018427387902, 1);\" \"INSERT INTO t(v) VALUES ('b')\"",
+  "rowcase empty-top-then-explicit \"CREATE TABLE t(k INTEGER PRIMARY KEY, v);\" \"INSERT INTO t VALUES (4611686018427387903, 'a'), (1, 'b')\"",
+  "rowcase empty-top-then-auto \"CREATE TABLE t(k INTEGER PRIMARY KEY, v);\" \"INSERT INTO t VALUES (4611686018427387903, 'a'), (NULL, 'b')\"",
+]
+
+rowidRefusal : String
+rowidRefusal =
+  "error: cannot insert into t: the next rowid does not fit in 63 bits"
+
+test "INSERT beside the largest rowid answers as sqlite3 does; one that needs the next rowid is refused and leaves the file" = scriptTest
+  rowidScript
+  [
+    "alias-explicit sqlite3=0 cli=0 same-rows ok \n",
+    "alias-below-top sqlite3=0 cli=0 same-rows ok \n",
+    "alias-duplicate sqlite3=19 cli=19 same-rows ok error: UNIQUE constraint failed: t.k\n",
+    "alias-auto sqlite3=0 cli=69 untouched ok \{rowidRefusal}\n",
+    "alias-null sqlite3=0 cli=69 untouched ok \{rowidRefusal}\n",
+    "alias-explicit-then-auto sqlite3=0 cli=69 untouched ok \{rowidRefusal}\n",
+    "plain-auto sqlite3=0 cli=69 untouched ok \{rowidRefusal}\n",
+    "below-top-auto sqlite3=0 cli=0 same-rows ok \n",
+    "empty-top-then-explicit sqlite3=0 cli=0 same-rows ok \n",
+    "empty-top-then-auto sqlite3=0 cli=69 untouched ok \{rowidRefusal}\n",
+  ]
+
 -- # The corpus against `sqlite3`
 --
 -- One shell run per class: it builds each seed's database with `sqlite3`, then
@@ -4131,6 +4177,12 @@ starExpansionLabel : String
 starExpansionLabel =
   "OPEN-deferred: K9: SELECT * over same-named scope entries and a grouped column in another spelling"
 
+-- A row that needs the rowid after 4611686018427387903 (the last `Int`) is
+-- refused (69); `sqlite3` stores it under 4611686018427387904.
+topRowidLabel : String
+topRowidLabel =
+  "OPEN-unowned: the next rowid after 4611686018427387903 does not fit in 63 bits, and sqlite3 stores 4611686018427387904"
+
 -- The non-agreeing verdicts of `pinnedRepros`, by family.
 fuzzPins : List Pin
 fuzzPins = [
@@ -4139,6 +4191,7 @@ fuzzPins = [
   pin "group" CliAccepts 1 starExpansionLabel,
   pin "blobfn" Silent 1 blobRawLabel,
   pin "blobfn" SilentWrite 1 blobRawLabel,
+  pin "hdr" LoudUnsupported 1 topRowidLabel,
 ]
 
 -- The non-agreeing verdicts of the fixed seed's cases, by family.  A hex
