@@ -37,13 +37,14 @@
      - a `$bytes` string carrying whitespace is refused. -}
 
 import bytes as B
-import bytes.{Bytes, decodeUtf8, encodeUtf8}
+import bytes.{Bytes, encodeUtf8}
 import core as C
 import grapheme as G
 import json.{Json(..), get, stringify}
 import list.{dropWhile, reverse}
 import map as M
 import map.{Map}
+import percent as Percent
 import set as S
 import set.{Set}
 import regex.{Regex, isFullMatch, mustCompile}
@@ -899,39 +900,4 @@ jsonPointerRe = mustCompile "/[a-zA-Z0-9._~:@!$&')(*+,;=%\\[\\]/-]*"
 
 jsonPointerValid : String -> Bool
 jsonPointerValid pointer =
-  isFullMatch jsonPointerRe pointer
-    && (match percentDecoded (B.toArray (encodeUtf8 pointer)) 0 []
-      Some decoded =>
-        isSome
-          (decodeUtf8 (B.fromArrayAssumeByteDomain (arrayFromList decoded)))
-      None => False)
-
--- The bytes a percent-encoded ASCII string stands for, or `None` when a
--- `%` is not followed by two hex digits.
-percentDecoded : Array Int -> Int -> List Int -> Option (List Int)
-percentDecoded codes i acc =
-  if i >= arrayLength codes then
-    Some (reverse acc)
-  else if codes[i] == 37 then
-    if i + 2 < arrayLength codes then match (
-      hexValue codes[i + 1],
-      hexValue codes[i + 2],
-    )
-      (Some high, Some low) =>
-        percentDecoded codes (i + 3) (high * 16 + low :: acc)
-      _ => None
-    else
-      None
-  else
-    percentDecoded codes (i + 1) (codes[i] :: acc)
-
-hexValue : Int -> Option Int
-hexValue c =
-  if isDigitCode c then
-    Some (c - 48)
-  else if c >= 97 && c <= 102 then
-    Some (c - 87)
-  else if c >= 65 && c <= 70 then
-    Some (c - 55)
-  else
-    None
+  isFullMatch jsonPointerRe pointer && isOk (Percent.decodeString pointer)

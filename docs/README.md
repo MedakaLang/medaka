@@ -199,6 +199,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`net_async.md`](stdlib/net_async.md) | net_async | — |
 | [`nonempty.md`](stdlib/nonempty.md) | nonempty | — |
 | [`path.md`](stdlib/path.md) | path | — |
+| [`percent.md`](stdlib/percent.md) | percent | — |
 | [`process.md`](stdlib/process.md) | process | — |
 | [`process_async.md`](stdlib/process_async.md) | process_async | — |
 | [`regex.md`](stdlib/regex.md) | regex | — |

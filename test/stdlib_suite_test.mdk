@@ -179,7 +179,7 @@ suites = [
   -- `bytes`'s and `string.fromUtf8`'s UTF-8 decoding against an independent
   -- reference reading, and the overrun and overlong cases. A sibling, so
   -- importing `bytes` does not import `test` with it.
-  ("bytes_test", (5, EvalAndNative)),
+  ("bytes_test", (7, EvalAndNative)),
   ("core", (138, Eval)),
   ("core_stack_test", (2, NativeSpeed)),
   ("core_test", (45, EvalAndNative)),
@@ -221,6 +221,8 @@ suites = [
   ("net", (3, EvalAndNative)),
   ("nonempty", (15, EvalAndNative)),
   ("path", (34, EvalAndNative)),
+  ("percent", (8, EvalAndNative)),
+  ("percent_test", (9, EvalAndNative)),
   ("random_state_test", (3, EvalAndNative)),
   ("regex", (94, EvalAndNative)),
   ("regex_test", (10, EvalAndNative)),
@@ -481,7 +483,7 @@ test "stdlib/byteparser.mdk executed >= 33 assertions" =
 
 test "stdlib/bytes.mdk executed >= 87 assertions" = floorExpectation "bytes"
 
-test "stdlib/bytes_test.mdk executed >= 5 assertions" =
+test "stdlib/bytes_test.mdk executed >= 7 assertions" =
   floorExpectation "bytes_test"
 
 test "stdlib/core.mdk executed >= 138 assertions" = floorExpectation "core"
@@ -570,6 +572,11 @@ test "stdlib/nonempty.mdk executed >= 15 assertions" =
   floorExpectation "nonempty"
 
 test "stdlib/path.mdk executed >= 34 assertions" = floorExpectation "path"
+
+test "stdlib/percent.mdk executed >= 8 assertions" = floorExpectation "percent"
+
+test "stdlib/percent_test.mdk executed >= 9 assertions" =
+  floorExpectation "percent_test"
 
 test "stdlib/random_state_test.mdk executed >= 3 assertions" =
   floorExpectation "random_state_test"

@@ -115,3 +115,45 @@ test "the only row the JSON parser cannot read is the lone surrogate" =
 
 test "the corpus has no undecided grapheme bounds" =
   expectEqual [] (undecidedIds ())
+
+postGateFragmentAnswer : String -> String
+postGateFragmentAnswer fragment =
+  let post =
+    "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3jzfcijpj2z2a#\{fragment}"
+  let record = JObject [|
+    ("$type", JString "app.bsky.feed.postgate"),
+    ("createdAt", JString "2024-01-01T00:00:00.000Z"),
+    ("post", JString post),
+  |]
+  answerOf
+    (validateRecord
+      knownLexicons
+      "app.bsky.feed.postgate"
+      "3jzfcijpj2z2a"
+      record)
+
+test "AT-URI fragments validate percent escapes and decoded UTF-8" = expectEach
+  [
+    (
+      "escaped multibyte UTF-8",
+      expectEqual "ok" (postGateFragmentAnswer "/%E2%98%83"),
+    ),
+    (
+      "literal plus remains allowed",
+      expectEqual "ok" (postGateFragmentAnswer "/a+b"),
+    ),
+    (
+      "percent escapes decode once",
+      expectEqual "ok" (postGateFragmentAnswer "/%25FF"),
+    ),
+    ("truncated escape", expectEqual "error" (postGateFragmentAnswer "/%2")),
+    ("non-hex escape", expectEqual "error" (postGateFragmentAnswer "/%2G")),
+    (
+      "invalid decoded UTF-8",
+      expectEqual "error" (postGateFragmentAnswer "/%FF"),
+    ),
+    (
+      "fragment must start with slash",
+      expectEqual "error" (postGateFragmentAnswer "value"),
+    ),
+  ]

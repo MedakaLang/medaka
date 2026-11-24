@@ -7,10 +7,13 @@
 -- the grid and the property compare two independent implementations of that
 -- rule.
 
-import bytes.{decodeUtf8Lossy, fromArrayAssumeByteDomain}
+import bytes.{
+  decodeUtf8, decodeUtf8Lossy, elemIndexWithin, encodeUtf8,
+  fromArrayAssumeByteDomain
+}
 import list.{replicate}
-import string.{fromUtf8, split, toChars}
-import test.{expectEqual}
+import string.{fromUtf8, repeat, split, toChars}
+import test.{expectAll, expectEqual}
 
 -- # The reference reading
 
@@ -136,6 +139,22 @@ prop "fromUtf8 and decodeUtf8Lossy agree with the reference reading" (raw : Arra
   lossyAgrees raw
 
 -- # Fixed cases
+
+test "strict UTF-8 decoding carries whole scalars across scan boundaries" =
+  let text = repeat 30001 "x🐟"
+  let input = encodeUtf8 text
+  let truncated = fromArrayAssumeByteDomain [|0xf0, 0x9f, 0x90|]
+  expectAll [
+    expectEqual (Some text) (decodeUtf8 input),
+    expectEqual None (decodeUtf8 (input ++ truncated)),
+  ]
+
+test "bounded byte search returns the first offset in a long window" =
+  let raw = encodeUtf8 (repeat 50000 "x" ++ "%%")
+  expectAll [
+    expectEqual None (elemIndexWithin 0 50000 37 raw),
+    expectEqual (Some 50000) (elemIndexWithin 1 50002 37 raw),
+  ]
 
 -- 4000 stray continuation bytes are 4000 maximal subparts; `toChars` sizes
 -- its result from the count the string caches, so the two must agree.

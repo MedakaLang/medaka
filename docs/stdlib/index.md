@@ -895,6 +895,17 @@ Manipulation of `/`-separated paths as text.
 - [`stripPrefix`](path.md#stripprefix)
 - [`normalize`](path.md#normalize)
 
+## [`percent`](percent.md)
+
+Percent encoding for URI components.
+
+- [`PercentError`](percent.md#percenterror)
+- [`encode`](percent.md#encode)
+- [`encodeString`](percent.md#encodestring)
+- [`decodeBytesWithin`](percent.md#decodebyteswithin)
+- [`decode`](percent.md#decode)
+- [`decodeString`](percent.md#decodestring)
+
 ## [`process`](process.md)
 
 - [`PipeChoice`](process.md#pipechoice)

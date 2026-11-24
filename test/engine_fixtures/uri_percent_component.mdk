@@ -1,0 +1,14 @@
+import percent as P
+import percent.{PercentError(..)}
+import bytes as B
+
+main =
+  let bytes = B.fromArrayAssumeByteDomain [|0, 37, 128, 255|]
+  if P.encodeString "a+b/é🐟" == "a%2Bb%2F%C3%A9%F0%9F%90%9F"
+    && P.decodeString "%252F+%C3%A9" == Ok "%2F+é"
+    && P.decode (P.encode bytes) == Ok bytes
+    && P.decode "é%q0" == Err (MalformedEscape 2)
+    && P.decodeString "%C0%80" == Err InvalidUtf8 then
+    42
+  else
+    0

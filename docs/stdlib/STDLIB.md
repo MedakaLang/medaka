@@ -1093,6 +1093,14 @@ standard + URL-safe alphabets. Pure, no externs. Not auto-prelude —
 whitespace skipping), `decodeUrlSafe`, `decodeString`. 18 doctests + 3 round-trip
 props.
 
+## URI component encoding
+
+The `percent` module encodes bytes or UTF-8 text for a single URI component.
+It leaves ASCII letters, digits, and `-._~` unchanged. A space becomes
+`%20`, and a literal plus becomes `%2B`. Decode a component after splitting
+the URI at its delimiters so an encoded slash or ampersand stays data.
+[Percent codec reference](percent.md) · [RFC 3986, section 2](https://datatracker.ietf.org/doc/html/rfc3986#section-2)
+
 ## Module 16 — `math` ✅ implemented (P1, 2026-07-01) — native/LLVM only
 
 `stdlib/math.mdk` — floating-point math over **22 libm `extern` primitives**

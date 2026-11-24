@@ -15,7 +15,7 @@
    a matching `check*` predicate, so a caller can test a limit without
    building a request that reaches it. -}
 
-import bytebuilder.{Builder, emitBytes, buildBytes, emitU8, newBuilder}
+import bytebuilder.{Builder, emitBytes, buildBytes, newBuilder}
 import bytes as B
 import bytes.{
   Bytes,
@@ -29,6 +29,7 @@ import json.{Json, parse}
 import list.{reverse}
 import mut_bytes as MB
 import mut_bytes.{MutBytes}
+import percent as Percent
 import test.{expectEqual, expectTrue}
 import u8 as U8
 
@@ -2139,29 +2140,6 @@ public export data DecodedBody =
 -- query gave it none.
 public export data QueryParam = QueryParam String String
 
-percentNibble : Int -> Option Int
-percentNibble byte = hexDigit byte
-
-decodeQueryBytes : Bytes -> Int -> Int -> Builder -> Result String Unit
-decodeQueryBytes input pos0 end out = go pos0
-  where
-    go pos =
-      if pos >= end then
-        Ok ()
-      else if byteAt input pos /= 37 then
-        let () = emitU8 input[pos] out
-        go (pos + 1)
-      else if pos + 2 >= end then
-        Err "http: malformed percent escape in query"
-      else match (
-        percentNibble (byteAt input (pos + 1)),
-        percentNibble (byteAt input (pos + 2)),
-      )
-        (Some high, Some low) =>
-          let () = emitU8 (fromInt (high * 16 + low)) out
-          go (pos + 3)
-        _ => Err "http: malformed percent escape in query"
-
 continuation : Int -> Bool
 continuation byte = byte >= 128 && byte <= 191
 
@@ -2289,14 +2267,15 @@ validQueryTextFrom bytes i =
         && validQueryTextFrom bytes next
 
 decodeQueryPart : Bytes -> Int -> Int -> Result String String
-decodeQueryPart input start end = do
-  let out = newBuilder ()
-  () <- decodeQueryBytes input start end out
-  let decoded = buildBytes out
-  if not (validQueryTextFrom decoded 0) then
-    Err "http: query component is invalid UTF-8 or contains a control character"
-  else
-    Ok (verbatimString decoded)
+decodeQueryPart input start end =
+  match Percent.decodeBytesWithin start end input
+    Err _ => Err "http: malformed percent escape in query"
+    Ok decoded =>
+      if not (validQueryTextFrom decoded 0) then
+        Err
+          "http: query component is invalid UTF-8 or contains a control character"
+      else
+        Ok (verbatimString decoded)
 
 parseQueryFields : Bytes ->
   Int ->
