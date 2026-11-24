@@ -1272,7 +1272,7 @@ wsGen s0 =
   let ds = draws s0
   let row = tokenRow ds tokenStatements
   let (_, _, toks) = row
-  let sep = at ds 1 ["\t", "\n", "\r", "\u{0c}", "\u{0b}", " ", "  "]
+  let sep = at ds 1 ["\t", "\n", "\r", "\u{0c}", "\u{0b}", " ", "  "]
   let gap = gapAfter ds 2 toks
   fromTokens
     "ws"

@@ -40,7 +40,7 @@ fixedCases = generate fixedSeed fixedCount
 -- The digest of the first 200 cases of the fixed seed, as the interpreter and a
 -- native build both compute it.
 pinnedDigest : Int
-pinnedDigest = 500862566
+pinnedDigest = 511306846
 
 test "the first 200 cases of the fixed seed have the pinned digest, on every engine" =
   expectEqual pinnedDigest (digest (take 200 fixedCases))
@@ -103,7 +103,7 @@ drawnWith fam markers =
 crossJoinOn : List String
 crossJoinOn = map (t => " CROSS JOIN \{t} ON") ["t", "u", "v", "w"]
 
-test "the fixed seed draws a comment marker in a quoted name, a hex literal in a CASE and in a function argument, a UTF-8 BLOB in a text function, and a CROSS JOIN with no ON" = expectAll
+test "the fixed seed draws a comment marker in a quoted name, a hex literal in a CASE and in a function argument, a UTF-8 BLOB in a text function, a CROSS JOIN with no ON, and a no-break space as white space" = expectAll
   [
     expectTrue (count (c => c.seedName == "quoted") fixedCases > 10),
     expectTrue
@@ -120,6 +120,7 @@ test "the fixed seed draws a comment marker in a quoted name, a hex literal in a
         > 10),
     expectTrue (drawnWith "join-on" [" CROSS JOIN "] > 5),
     expectEqual 0 (drawnWith "join-on" crossJoinOn),
+    expectTrue (drawnWith "ws" [" "] > 3),
   ]
 
 -- The statement up to its `LIMIT` or `OFFSET`, if it has one.
