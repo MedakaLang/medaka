@@ -40,7 +40,14 @@ import lib.dbwriter.{
   tableFromSql,
   writeHeader,
 }
-import lib.writer.{ColType(..), Column(..), TableSchema(..), buildTable}
+import lib.writer.{
+  ColType(..),
+  Column(..),
+  TableSchema(..),
+  buildTable,
+  buildTableWithIndexes,
+  buildTablesExplicit,
+}
 import lib.plan.{seekByIndex}
 import lib.mutate.{insert, update, delete, createTable, assign}
 import lib.recordfmt.{Cell(..), Collation(..)}
@@ -246,6 +253,62 @@ test "the builders' refusals carry their text" =
   expectEqual
     (Err (SqlError "row has 1 cells, expected 2"))
     (buildTable pairSchema [[CInt 1]])
+
+-- The typed index builder checks, in this order: row width, the index's column,
+-- that column against the key, the key cells.
+test "the typed index builder's refusals keep their text and their order" = expectAll
+  [
+    expectEqual
+      (Err (SqlError "cannot index unknown column 'nope' on table 't'"))
+      (buildTableWithIndexes pairSchema [[CInt 1, CText "a"]] [("ix", "nope")]),
+    expectEqual
+      (Err
+        (Unsupported
+          "cannot index the INTEGER PRIMARY KEY column 'id' of 't' — it is the rowid alias (v1 limitation)"))
+      (buildTableWithIndexes pairSchema [[CInt 1, CText "a"]] [("ix", "id")]),
+    expectEqual
+      (Err
+        (Mismatch
+          "INTEGER PRIMARY KEY column must be a non-NULL integer to build an index"))
+      (buildTableWithIndexes pairSchema [[CNull, CText "a"]] [("ix", "name")]),
+    expectEqual
+      (Err (SqlError "row has 1 cells, expected 2"))
+      (buildTableWithIndexes pairSchema [[CInt 1]] [("ix", "nope")]),
+    expectEqual
+      (Err (SqlError "cannot index unknown column 'nope' on table 't'"))
+      (buildTableWithIndexes pairSchema [[CNull, CText "a"]] [("ix", "nope")]),
+  ]
+
+kvSchema : TableSchema
+kvSchema = TableSchema {
+  schemaTableName = "kv",
+  columns = [
+    Column { colName = "k", colType = TText, isPrimaryKey = False },
+    Column { colName = "v", colType = TText, isPrimaryKey = False },
+  ],
+}
+
+explicitRows : String -> Result DbError (List (List Cell))
+explicitRows sql = do
+  img <- buildTablesExplicit [
+    (kvSchema, [(3, [CText "a", CText "b"]), (7, [CText "c", CNull])]),
+    (pairSchema, [(99, [CInt 2, CText "z"])]),
+  ]
+  db <- fromBytes img
+  queryString db sql tCells
+
+test "buildTablesExplicit keeps the rowids of a table without an alias and reads an aliased table's from its alias cell" = expectAll
+  [
+    expectEqual
+      (Ok [[CInt 3, CText "a"], [CInt 7, CText "c"]])
+      (explicitRows "SELECT rowid, k FROM kv ORDER BY 1"),
+    expectEqual
+      (Ok [[CInt 2, CText "z"]])
+      (explicitRows "SELECT rowid, name FROM t"),
+    expectEqual
+      (Err (SqlError "row has 1 cells, expected 2"))
+      (buildTablesExplicit [(kvSchema, [(1, [CText "a"])])]),
+  ]
 
 test "delete on a table the Db lacks is an Err naming it" =
   expectErrClass

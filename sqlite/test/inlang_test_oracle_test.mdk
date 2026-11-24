@@ -77,7 +77,7 @@ suites = [
   ("blob_compare_test", 3),
   ("catalog_test", 179),
   ("db_value_test", 18),
-  ("engine_test", 59),
+  ("engine_test", 61),
   ("sql_gen_test", 15),
 ]
 
@@ -384,7 +384,7 @@ test "sqlite/test/catalog_test.mdk executed >= 179 assertions" =
 test "sqlite/test/db_value_test.mdk executed >= 18 assertions" =
   floorExpectation "db_value_test"
 
-test "sqlite/test/engine_test.mdk executed >= 59 assertions" =
+test "sqlite/test/engine_test.mdk executed >= 61 assertions" =
   floorExpectation "engine_test"
 
 -- # Non-vacuity
