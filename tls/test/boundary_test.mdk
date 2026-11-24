@@ -286,9 +286,9 @@ fenceOf label path = do
   decls <- parsed
   Ok (fenceReport label decls)
 
--- | `grade` of the fence over the scratch module `source`, written as
--- `tls/lib/scratch_fence.mdk` in a scratch tree and read by the compiler's
--- own parse.
+-- | `grade` of the fence over the scratch module `source`, written as a
+-- `scratch_fence` module under `tls/lib/` of a scratch tree and read by the
+-- compiler's own parse.
 withScratchModule : String ->
   (Result String (Int, List String) -> Expectation) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
