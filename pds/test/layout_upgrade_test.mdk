@@ -30,8 +30,8 @@ import crypto.sha256.{sha256}
 import fs.{isDir, mkdirAll, walkFiles}
 import hex.{decode, encode}
 import io.{writeFilePrivate}
-import list.{drop, reverse, sort, take, zip}
-import string.{startsWith, stripPrefix, trim, unlines}
+import list.{drop, last, reverse, sort, take, zip}
+import string.{repeat, startsWith, stripPrefix, trim, unlines}
 import lib.cid.{cidToString}
 import lib.event_log_record.{EventLogEntry(..), eventLogFirstSeq}
 import lib.genesis_progress.{
@@ -44,7 +44,7 @@ import lib.hosting.{Account, accountDid}
 import lib.repo.{repoFromBlocks}
 import lib.sign.{secretKeyFromBytes}
 import shell.datadir.{DataDir(..), dataDirAt}
-import shell.dirlock.{LockFault(..), LockOutcome(..)}
+import shell.dirlock.{LockFault(..), LockOutcome(..), acquireDataLock}
 import shell.eventlog.{eventLogStage}
 import shell.layout.{
   KeyFile(..),
@@ -69,6 +69,7 @@ import shell.layout_upgrade.{
   planLines,
   planRefusalText,
   runLayoutUpgrade,
+  upgradeStepName,
 }
 import shell.persist.{persistLoad, persistLoadSessions}
 import test.{
@@ -967,10 +968,29 @@ test "X10 on disk: a key that did not sign the repository refuses with the tree 
   (scratch =>
     writeFilePrivate "\{scratch}/secrets/key.hex" "\{fixtureKeyHex}\n")
 
-test "X10 on disk: a key readable by other accounts refuses with the tree untouched" = refusedUnloadable
-  didOf
-  account
+test "X10 on disk: a key readable by other accounts refuses as an unusable key, with the tree untouched" = refusedAsKind
+  "a KeyUnusable"
+  isKeyUnusable
   (scratch => run "chmod" ["644", "\{scratch}/secrets/key.hex"])
+
+test "a key on disk that is not hex, or is 33 bytes, refuses as an unusable key that names its path" = expectAll
+  [
+    refusedAsKind "a KeyUnusable" isKeyUnusable (scratch =>
+      writeFilePrivate "\{scratch}/secrets/key.hex" "not hex\n"),
+    refusedWithIn
+      (scratch =>
+        KeyUnusable
+          "signing key \{scratch}/secrets/key.hex: sign.secretKeyFromBytes: expected a 32-byte scalar in 1..n-1")
+      (scratch =>
+        writeFilePrivate "\{scratch}/secrets/key.hex" "\{repeat 33 "07"}\n"),
+  ]
+
+test "a file on disk at secrets/accounts/<did> refuses as an unusable key, not as a password" = refusedAsKind
+  "a KeyUnusable"
+  isKeyUnusable
+  (scratch => do
+    () <- mkdirAll "\{scratch}/secrets/accounts"
+    writeFilePrivate "\{scratch}/secrets/accounts/\{didOf}" "x")
 
 -- # The admission on disk: every refusal the next start would make, first
 
@@ -1039,6 +1059,123 @@ test "CC5 on disk: a residue that is a directory refuses before the first move" 
   refusedWithIn
     (scratch => ResidueDirectory "\{scratch}/data/head.tmp")
     (scratch => mkdirAll "\{scratch}/data/head.tmp")
+
+test "the sweeps' directories on disk: data/events, or a staging directory of events, blocks or blobs, that is a file or a dangling link refuses by name before anything moves" =
+  expectEach
+    (map
+      (row => (
+        fst row,
+        refusedAsKind "an EntryRefused" isEntryRefused (scratch => run "sh" [
+          "-c",
+          "cd \{scratch}/data && \{snd row}",
+        ]),
+      ))
+      [
+        ("events a file", "rm -rf events && printf x > events"),
+        ("events/.staging a file", "printf x > events/.staging"),
+        ("events/.staging dangling", "ln -s nowhere events/.staging"),
+        ("blocks/.staging a file", "printf x > blocks/.staging"),
+        ("blocks/.staging dangling", "ln -s nowhere blocks/.staging"),
+        ("blobs/.staging a file", "printf x > blobs/.staging"),
+        ("blobs/.staging dangling", "ln -s nowhere blobs/.staging"),
+      ])
+
+isEntryLinked : LayoutRefusal -> Bool
+isEntryLinked (EntryLinked _) = True
+isEntryLinked _ = False
+
+-- A shard directory, a block or blob file or its sidecar, or `.staging`
+-- beneath `blocks/` or `blobs/`, replaced by a link to where it was moved:
+-- one the layout-1 server reads through, and a rename of the directory would
+-- leave dangling (or, within `blocks/`, still pointing).
+test "a symbolic link beneath blocks/ or blobs/, at any depth and wherever it points, refuses before anything moves" =
+  expectEach
+    (map
+      (row => (
+        fst row,
+        refusedAsKind "an EntryLinked" isEntryLinked (scratch => run "sh" [
+          "-c",
+          "cd \{scratch}/data && s=$(ls \{fst (snd row)} | grep -v '^[.]' | head -n1) && \{snd (snd row)}",
+        ]),
+      ))
+      [
+        (
+          "a block shard directory",
+          ("blocks", "mv blocks/$s b.real && ln -s ../b.real blocks/$s"),
+        ),
+        (
+          "a block shard directory linked within blocks/",
+          ("blocks", "mv blocks/$s blocks/$s.real && ln -s $s.real blocks/$s"),
+        ),
+        (
+          "a block file",
+          (
+            "blocks",
+            "f=$(ls blocks/$s | head -n1) && mv blocks/$s/$f f.real && ln -s ../../f.real blocks/$s/$f",
+          ),
+        ),
+        (
+          "a blob shard directory",
+          ("blobs", "mv blobs/$s b.real && ln -s ../b.real blobs/$s"),
+        ),
+        (
+          "a blob file",
+          (
+            "blobs",
+            "f=$(ls blobs/$s | grep -v mime | head -n1) && mv blobs/$s/$f f.real && ln -s ../../f.real blobs/$s/$f",
+          ),
+        ),
+        (
+          "a blob's .mime file",
+          (
+            "blobs",
+            "f=$(ls blobs/$s | grep mime | head -n1) && mv blobs/$s/$f f.real && ln -s ../../f.real blobs/$s/$f",
+          ),
+        ),
+        (
+          "blocks/.staging",
+          (
+            "blocks",
+            "rm -rf blocks/.staging && mkdir st.real && ln -s ../st.real blocks/.staging",
+          ),
+        ),
+      ])
+
+-- A name a write step stages or replaces, where something that is not a file
+-- is: the first step to write there would fail after the moves before it, so
+-- the run refuses first and names the path that blocks it.
+test "a directory, a fifo or a link where a step writes refuses first, naming that path: layout.tmp, and handle, genesis and their .tmp in the account's directory" =
+  expectEach
+    (map
+      (row => (
+        fst row,
+        refusedAsKind "an EntryRefused" isEntryRefused (scratch => run "sh" [
+          "-c",
+          "cd \{scratch}/data && mkdir -m 700 accounts accounts/\{didOf} && \{snd row}",
+        ]),
+      ))
+      [
+        ("layout.tmp a directory", "mkdir layout.tmp"),
+        ("handle a directory", "mkdir accounts/\{didOf}/handle"),
+        ("handle.tmp a directory", "mkdir accounts/\{didOf}/handle.tmp"),
+        ("genesis a directory", "mkdir accounts/\{didOf}/genesis"),
+        ("genesis.tmp a directory", "mkdir accounts/\{didOf}/genesis.tmp"),
+        ("handle.tmp a fifo", "mkfifo -m 600 accounts/\{didOf}/handle.tmp"),
+        ("handle a link", "ln -s nowhere accounts/\{didOf}/handle"),
+      ])
+
+test "a status file in the account's directory that the start refuses (a value it does not know, or deleted) refuses first" =
+  expectEach
+    (map
+      (text => (
+        text,
+        refusedAsKind "an EntryRefused" isEntryRefused (scratch => do
+          () <- mkdirAll "\{scratch}/data/accounts/\{didOf}"
+          writeFilePrivate
+            "\{scratch}/data/accounts/\{didOf}/status"
+            "\{text}\n"),
+      ))
+      ["deleted", "zzz"])
 
 test "CC2/CC4 on disk: a link, a dangling link or a fifo at secrets/key.hex refuses before any directory is made" =
   expectEach
@@ -1218,7 +1355,7 @@ test "PL3: a refusal is one line, the run's own text after --plan's name" =
     (planRefusalText EventStaged)
 
 -- The fixture, the lines `--plan` prints for it, over `scratch`.
-planTextIn : String -> <FileRead> Result LayoutRefusal (List String)
+planTextIn : String -> <Clock, FileRead> Result LayoutRefusal (List String)
 planTextIn scratch =
   planLayoutUpgradeText
     (dataDirAt "\{scratch}/data")
@@ -1235,6 +1372,50 @@ test "PL1 on disk: --plan over the fixture prints the sample, takes no lock and 
     after <- treeDigest scratch
     names <- listDir "\{scratch}/data"
     Ok (printed, before == after, elem ".lock" names)))
+
+-- A process holds the lock in `scratch`: the lock taken here and never given
+-- back, its heartbeat as fresh as the test is quick.
+holdLock : String -> <Clock, FileRead, FileWrite> Result String Unit
+holdLock scratch = do
+  _ <- acquireDataLock False (dataDirAt "\{scratch}/data")
+  Ok ()
+
+isLockNotTaken : LayoutRefusal -> Bool
+isLockNotTaken (UpgradeLock (LockNotTaken _)) = True
+isLockNotTaken _ = False
+
+test "--plan states a live holder of the lock after its plan, and a .lock that is not a directory is refused as the run refuses it" = expectAll
+  [
+    expectInScratch (scratch => match (do
+      () <- copyFixture scratch
+      () <- holdLock scratch
+      Ok (planTextIn scratch))
+      Err message => fail message
+      Ok (Err refusal) => fail (layoutRefusalMessage refusal)
+      Ok (Ok printed) => expectAll [
+        expectEqual planSample (take (length planSample) printed),
+        expectEqual 1 (length printed - length planSample),
+        expectSatisfies
+          "a held-lock line follows the plan"
+          (line =>
+            startsWith
+              "upgrade-layout --plan: a run would be refused now: "
+              line)
+          (last printed |> optionOr ""),
+      ]),
+    expectInScratch (scratch => expectEqual (Ok (Err True)) (do
+      () <- copyFixture scratch
+      () <- writeFile "\{scratch}/data/.lock" "x"
+      Ok (mapErr isLockNotTaken (planTextIn scratch)))),
+  ]
+
+test "a plan refused before the lock, while another process holds it, reports the lock instead, with nothing written" =
+  refusedBy
+    (_ => expectSatisfies "an UpgradeLock that names the holder" isLockNotTaken)
+    account
+    (scratch => do
+      () <- removeFile "\{scratch}/data/credential"
+      holdLock scratch)
 
 -- The refusal of a result, if it is one.
 refusalOf : Result LayoutRefusal a -> Option LayoutRefusal
@@ -1272,7 +1453,7 @@ test "PL2 on disk: --plan refuses what the run refuses, with the same refusal an
 
 -- # The lock tail
 
-test "a failed step is named with the step and its path, and the remedy follows (LT4)" =
+test "a failed step is named with the step and its path, for the account the run holds, and the remedy follows (LT4)" =
   expectEach
     (map
       (row => (
@@ -1280,17 +1461,23 @@ test "a failed step is named with the step and its path, and the remedy follows 
         expectEqual
           "step `\{snd row}` failed: Is a directory. Run again to finish: every step is resumable"
           (layoutRefusalMessage
-            (UpgradeLock (StepFailed (fst row) "Is a directory"))),
+            (UpgradeLock
+              (StepFailed
+                (upgradeStepName account (fst row))
+                "Is a directory"))),
       ))
       [
-        (MoveKey, "move secrets/key.hex to secrets/accounts/<did>/key.hex"),
-        (MakeDirs, "create data/accounts/<did>/"),
-        (MoveEntry "head", "move data/head into data/accounts/<did>/"),
+        (
+          MoveKey,
+          "move secrets/key.hex to secrets/accounts/\{didOf}/key.hex",
+        ),
+        (MakeDirs, "create data/accounts/\{didOf}/"),
+        (MoveEntry "head", "move data/head into data/accounts/\{didOf}/"),
         (RemoveResidue "head.tmp", "remove data/head.tmp"),
-        (WriteHandle, "write data/accounts/<did>/handle: <handle>"),
+        (WriteHandle, "write data/accounts/\{didOf}/handle: \{handleOf}"),
         (
           WriteGenesis genesisComplete,
-          "write data/accounts/<did>/genesis: complete",
+          "write data/accounts/\{didOf}/genesis: complete",
         ),
         (WriteLayout, "write data/layout: 2"),
       ])

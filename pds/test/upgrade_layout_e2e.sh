@@ -26,7 +26,14 @@
 #   6. a real SIGKILL: the verb killed after each of a spread of delays, then
 #      the same changed re-run, start and no-op run. The states the kills reach
 #      depend on the box's load; the hand-built rows are what cover each step;
-#   7. the owner's rehearsal script (pds/tools/rehearse_upgrade.sh) over a copy
+#   7. one level down: a symbolic link anywhere beneath blocks/ and blobs/ (a
+#      shard directory, a block or blob file, a sidecar, .staging), refused
+#      whatever it points at, with the blob's served listing and bytes compared
+#      with the layout-1 reading; the shapes the start's sweeps refuse
+#      (data/events and the three .staging directories); every name a step
+#      writes; the key's and the session secret's own refusals; a DID too long
+#      to name a directory; and the lock, read and never taken;
+#   8. the owner's rehearsal script (pds/tools/rehearse_upgrade.sh) over a copy
 #      of the fixture: it passes, prints no secret, leaves no server and no work
 #      directory, ends a failing step with exit 1 and its FAIL line, and refuses
 #      to start (exit 2, a reason, nothing written) in each case it names.
@@ -417,6 +424,7 @@ plant() {
 t1() {
   row_start "T1 $1 $2"
   new_tree
+  [ -n "${T1_PRE:-}" ] && mkdir -p -m 700 "$T/$T1_PRE"
   case "${5:-}" in
     file) printf 'torn' > "$T/$1"; chmod 600 "$T/$1" ;;
     dir) mkdir -m 700 "$T/$1" ;;
@@ -694,6 +702,265 @@ new_tree
 mkdir -m 700 "$T/data/sessions.tmp"
 check_refused "$T" 'data/sessions.tmp is a directory'
 row_end
+
+# ── one level down: what the rename carries, and what the start's sweeps read ─
+# The blob the fixture holds, as the layout-1 server serves it. A relative link
+# inside `blocks/` or `blobs/` is read through by the layout-1 server; the
+# rename moves its directory one level deeper and the link then points at
+# nothing, so the verb refuses every link beneath the two directories.
+BLOBCID='bafkreiclbhaa4nszqwkm6rxowwwigpufgnhcndts5rlq4o7ow4qhwfnffa'
+BLOCKFILE=01711220b46d5a78a428d403620e6086682f3cbbfe1024a4b61950415ac9f868c80e924e
+BLOBFILE=015512204b09c00e36598594cf46eeb5ac833e85334e268e72ec570e3beeb7207b15a528
+
+# serve_get DIR OUTBASE BIN ARGS...: start BIN with ARGS and --port 0 in DIR,
+# fetch what the server lists and serves for the fixture's blob, and stop it.
+# OUTBASE.list is the listBlobs body, OUTBASE.hdr and OUTBASE.body the getBlob
+# answer.
+serve_get() {
+  sd=$1
+  so=$2
+  sb=$3
+  shift 3
+  ( cd "$sd" && exec "$sb" "$@" --port 0 ) < /dev/null > "$so.out" 2> "$so.err" &
+  spid=$!
+  echo "$spid" >> "$PIDS"
+  sw=0
+  sport=''
+  while [ "$sw" -lt 400 ] && alive "$spid"; do
+    sport=$(sed -n 's/.*listening on 127\.0\.0\.1:\([0-9][0-9]*\).*/\1/p' "$so.out" 2> /dev/null | head -n 1)
+    [ -n "$sport" ] && break
+    sw=$((sw + 1))
+    sleep 0.1
+  done
+  : > "$so.list"
+  : > "$so.hdr"
+  : > "$so.body"
+  if [ -n "$sport" ]; then
+    curl -sS --max-time 10 "http://127.0.0.1:$sport/xrpc/com.atproto.sync.listBlobs?did=$DID" > "$so.list" 2> /dev/null
+    curl -sS --max-time 10 -D "$so.hdr" "http://127.0.0.1:$sport/xrpc/com.atproto.sync.getBlob?did=$DID&cid=$BLOBCID" > "$so.body" 2> /dev/null
+  fi
+  reap "$spid"
+  return 0
+}
+
+# blob_served OUTBASE: what a server over the fixture's blob answered is the
+# blob: it is listed, and getBlob returns its bytes and its content type.
+blob_served() {
+  grep -F -q "$BLOBCID" "$1.list" || row_fail "listBlobs does not list the blob: $(head -c 200 "$1.list")"
+  tr -d '\r' < "$1.hdr" | grep -i -q '^content-type: text/plain' || row_fail "getBlob content-type: $(tr -d '\r' < "$1.hdr" | head -n 3 | tr '\n' ' ' | cut200)"
+  grep -F -q 'rehearsal blob bytes: 0123456789abcdef' "$1.body" || row_fail "getBlob body: $(head -c 100 "$1.body")"
+}
+
+# t1in ENTRY SHAPE RC FRAGMENT [file|dir]: a cell of `t1` for an entry beneath
+# blocks/ or blobs/. `rel-up` moves the entry to data/ and links to it
+# relatively, as an operator who keeps a shard elsewhere does.
+t1in() {
+  row_start "LINK $1 $2"
+  new_tree
+  case "${5:-}" in
+    dir) mkdir -m 700 "$T/$1" ;;
+  esac
+  if [ "$2" = rel-up ]; then
+    ru_name=$(basename "$1")
+    ru_depth=$(dirname "${1#data/}" | tr -cd '/' | wc -c | tr -d ' ')
+    ru_up=''
+    ru_i=0
+    while [ "$ru_i" -le "$ru_depth" ]; do
+      ru_up="../$ru_up"
+      ru_i=$((ru_i + 1))
+    done
+    mv "$T/$1" "$T/data/up.$ru_name"
+    ln -s "${ru_up}up.$ru_name" "$T/$1"
+    layout1_serves "$T"
+  elif ! plant "$T" "$1" "$2"; then
+    return 0
+  fi
+  if [ "$3" = 0 ]; then check_upgraded "$T"; else check_refused "$T" "$4"; fi
+  row_end
+}
+
+section 'one level down: links beneath blocks/ and blobs/, and the start sweeps'
+for e in "data/blocks/b4" "data/blocks/b4/$BLOCKFILE" "data/blobs/4b" "data/blobs/4b/$BLOBFILE" "data/blobs/4b/$BLOBFILE.mime" data/blocks/.staging data/blobs/.staging; do
+  case "$e" in
+    */.staging) kind=dir ;;
+    *) kind='' ;;
+  esac
+  for s in rel-up rel-link abs-link link-out dangling; do
+    case "$s" in
+      rel-up | rel-link | abs-link) t1in "$e" "$s" 1 "$e is a symbolic link" $kind ;;
+      link-out | dangling) t1in "$e" "$s" 1 "$e is listed but cannot be examined" $kind ;;
+    esac
+  done
+done
+drain_starts
+
+# The S0 shape end to end: the layout-1 server serves a blob whose sidecar is a
+# relative link up; the verb refuses; the operator puts the real file in place
+# of the link (the remedy the refusal names), and the re-run's start serves the
+# same listing, bytes and content type the layout-1 server did.
+row_start 'LINK a blob sidecar link is refused, then replaced by the file, and the blob is served as before'
+new_tree
+mv "$T/data/blobs/4b/$BLOBFILE.mime" "$T/data/mime.real"
+ln -s ../../mime.real "$T/data/blobs/4b/$BLOBFILE.mime"
+if [ -n "${LAYOUT1_PDSD:-}" ]; then
+  cp -R "$T" "$WORK/l1/s0"
+  serve_get "$WORK/l1/s0" "$OUT/s0.old" "$LAYOUT1_PDSD" --did "$DID" --handle "$HANDLE" --hostname "$HOST"
+  blob_served "$OUT/s0.old"
+fi
+check_refused "$T" "data/blobs/4b/$BLOBFILE.mime is a symbolic link"
+rm "$T/data/blobs/4b/$BLOBFILE.mime"
+cp -p "$T/data/mime.real" "$T/data/blobs/4b/$BLOBFILE.mime"
+rm "$T/data/mime.real"
+verb "$T" "$OUT/s0.run"
+[ "$VRC" = 0 ] || row_fail "the re-run exits $VRC: $(first_line "$OUT/s0.run.err" | cut200)"
+serve_get "$T" "$OUT/s0.new" "$PDSD" --hostname "$HOST"
+blob_served "$OUT/s0.new"
+if [ -n "${LAYOUT1_PDSD:-}" ]; then
+  cmp -s "$OUT/s0.old.list" "$OUT/s0.new.list" || row_fail 'listBlobs differs from the layout-1 reading'
+  cmp -s "$OUT/s0.old.body" "$OUT/s0.new.body" || row_fail 'getBlob bytes differ from the layout-1 reading'
+  [ "$(tr -d '\r' < "$OUT/s0.old.hdr" | grep -i '^content-type:')" = "$(tr -d '\r' < "$OUT/s0.new.hdr" | grep -i '^content-type:')" ] || row_fail 'getBlob content type differs from the layout-1 reading'
+fi
+row_end
+
+# The order: the link is in the LAST shard of blocks/ while the key and the
+# credential still have moves pending, so a refusal discovered late has
+# nothing written before it; the real file then converges and the start serves.
+row_start 'ORDER a link in the last shard of blocks/, every move pending in the first'
+new_tree
+LASTSHARD=$(ls "$T/data/blocks" | LC_ALL=C sort | tail -n 1)
+LASTFILE=$(ls "$T/data/blocks/$LASTSHARD" | head -n 1)
+mv "$T/data/blocks/$LASTSHARD/$LASTFILE" "$T/data/last.real"
+ln -s ../../last.real "$T/data/blocks/$LASTSHARD/$LASTFILE"
+check_refused "$T" "data/blocks/$LASTSHARD/$LASTFILE is a symbolic link"
+rm "$T/data/blocks/$LASTSHARD/$LASTFILE"
+mv "$T/data/last.real" "$T/data/blocks/$LASTSHARD/$LASTFILE"
+check_upgraded "$T"
+row_end
+
+# What the start's sweeps read: data/events, and the three .staging directories.
+for s in wrongkind fifo; do
+  t1 data/events "$s" 1 'data/events is not a directory'
+done
+t1 data/events rel-link 0 ''
+for e in data/events/.staging data/blocks/.staging data/blobs/.staging; do
+  t1 "$e" wrongkind 1 "$e is not a directory" dir
+  t1 "$e" fifo 1 "$e is not a directory" dir
+done
+t1 data/events/.staging dangling 1 'data/events/.staging is listed but cannot be examined' dir
+t1 data/events/.staging rel-link 0 '' dir
+drain_starts
+
+# Every name a step writes or replaces, in the account's directory or at the top.
+HOMEPRE="data/accounts/$DID"
+t1w() {
+  T1_PRE="$HOMEPRE"
+  t1 "$@"
+  T1_PRE=''
+}
+t1 data/layout.tmp wrongkind 1 'data/layout.tmp is not a regular file' file
+t1 data/layout.tmp fifo 1 'data/layout.tmp is not a regular file' file
+for n in handle handle.tmp genesis genesis.tmp; do
+  t1w "$HOMEPRE/$n" wrongkind 1 "$HOMEPRE/$n is not a regular file" file
+  t1w "$HOMEPRE/$n" fifo 1 "$HOMEPRE/$n is not a regular file" file
+done
+t1w "$HOMEPRE/handle" rel-link 1 "$HOMEPRE/handle is a symbolic link" file
+t1w "$HOMEPRE/genesis.tmp" dangling 1 "$HOMEPRE/genesis.tmp cannot be examined" file
+for st in deleted deactivated zzz; do
+  row_start "STATUS $st in the account's directory"
+  new_tree
+  mkdir -m 700 "$T/data/accounts" "$T/data/accounts/$DID"
+  printf '%s\n' "$st" > "$T/data/accounts/$DID/status"
+  chmod 600 "$T/data/accounts/$DID/status"
+  check_refused "$T" "data/accounts/$DID/status: status: not a status progress value"
+  row_end
+done
+
+# The key's own refusals, and a secrets/accounts/<did> that is not a directory.
+row_start 'KEY not hex'
+new_tree
+printf 'not hex\n' > "$T/secrets/key.hex"
+check_refused "$T" 'the signing key cannot be read as the next start reads it: signing key secrets/key.hex'
+row_end
+row_start 'KEY 33 bytes names its path'
+new_tree
+printf '%s\n' "$(printf '07%.0s' $(seq 1 33))" > "$T/secrets/key.hex"
+check_refused "$T" 'signing key secrets/key.hex: sign.secretKeyFromBytes'
+row_end
+row_start 'KEY secrets/accounts/<did> is a file'
+new_tree
+mkdir -m 700 "$T/secrets/accounts"
+printf x > "$T/secrets/accounts/$DID"
+check_refused "$T" "secrets/accounts/$DID is not a directory"
+row_end
+row_start 'KEY secrets/accounts/<did> is a link'
+new_tree
+mkdir -m 700 "$T/secrets/accounts" "$T/secrets/kh.real"
+ln -s ../kh.real "$T/secrets/accounts/$DID"
+check_refused "$T" "the signing key cannot be read as the next start reads it: secrets/accounts/$DID cannot be examined"
+row_end
+
+# The session secret's placement, named and never a panic.
+row_start 'SESSION data/session-secret dangling, no token.hex'
+new_tree
+rm "$T/secrets/token.hex"
+ln -s nowhere "$T/data/session-secret"
+check_refused "$T" 'data/session-secret cannot be examined'
+row_end
+row_start 'SESSION data/session-secret out of the grant, no token.hex'
+new_tree
+mv "$T/secrets/token.hex" "$WORK/ext/ss.$TN"
+ln -s "$WORK/ext/ss.$TN" "$T/data/session-secret"
+check_refused "$T" 'data/session-secret cannot be examined'
+row_end
+
+# A DID that cannot name a directory.
+row_start 'DID of 256 bytes'
+new_tree
+VDID="did:web:$(printf 'a%.0s' $(seq 1 248))"
+check_refused "$T" 'account DID is 256 bytes'
+VDID=$DID
+row_end
+
+# The lock, read and never taken: a holder that beats now is reported in place
+# of what a plan made beside its writes would find; --plan grades the shape of
+# `.lock` and states a live holder; nothing is written by either.
+hold_live() {
+  mkdir -p "$1/data/.lock/gen.0"
+  printf '%s000\n' "$(date +%s)" > "$1/data/.lock/gen.0/owner"
+  chmod 600 "$1/data/.lock/gen.0/owner"
+}
+row_start 'LOCK a plan refused beside a live holder reports the holder'
+new_tree
+rm "$T/data/credential"
+hold_live "$T"
+ld0=$(tree_digest "$T")
+verb "$T" "$OUT/lock.a"
+[ "$VRC" = 1 ] || row_fail "exit $VRC, want 1"
+first_line "$OUT/lock.a.err" | grep -F -q 'is already locked by another process' || row_fail "first stderr line: $(first_line "$OUT/lock.a.err" | cut200)"
+[ "$(tree_digest "$T")" = "$ld0" ] || row_fail 'the run changed the tree'
+verb "$T" "$OUT/lock.a" --force-lock
+first_line "$OUT/lock.a.err" | grep -F -q 'no credential' || row_fail "--force-lock does not report the refusal itself: $(first_line "$OUT/lock.a.err" | cut200)"
+row_end
+row_start 'LOCK --plan over a live holder states it and writes nothing'
+new_tree
+hold_live "$T"
+ld0=$(tree_digest "$T")
+verb "$T" "$OUT/lock.p" --plan
+[ "$VRC" = 0 ] || row_fail "exit $VRC, want 0: $(first_line "$OUT/lock.p.err" | cut200)"
+tail -n 1 "$OUT/lock.p.out" | grep -F -q 'a run would be refused now: ' || row_fail "last line: $(tail -n 1 "$OUT/lock.p.out" | cut200)"
+[ "$(tree_digest "$T")" = "$ld0" ] || row_fail 'the plan changed the tree'
+row_end
+for s in file dangling; do
+  row_start "LOCK --plan with a .lock that is a $s refuses as the run does"
+  new_tree
+  if [ "$s" = file ]; then printf x > "$T/data/.lock"; else ln -s nowhere "$T/data/.lock"; fi
+  ld0=$(tree_digest "$T")
+  verb "$T" "$OUT/lock.$s" --plan
+  [ "$VRC" = 1 ] || row_fail "exit $VRC, want 1"
+  first_line "$OUT/lock.$s.err" | grep -F -q 'data/.lock is not a directory, so it cannot hold this directory' || row_fail "first stderr line: $(first_line "$OUT/lock.$s.err" | cut200)"
+  [ "$(tree_digest "$T")" = "$ld0" ] || row_fail 'the plan changed the tree'
+  row_end
+done
 
 # ── the second table: interrupt, CHANGE the input, run again ────────────────
 # The verb's own finished tree for the fixture: the handle, genesis and layout
@@ -1106,6 +1373,9 @@ while read -r rd; do
   printf '%s|%s|%s|%s|%s\n' "$rk" "$rd" "$st" "$mode" "$(tree_digest "$rd")" >> "$RK_PLAN"
   rk=$((rk + 1))
 done < "$RKD"
+# A killed run's lock still beats for the stale window, and a run that is refused
+# while one beats reports the lock, not its refusal: wait the window out.
+sleep 4
 while IFS='|' read -r rk rd st mode dg; do
   if [ "$mode" = key ]; then verb_bg "$rd" "$OUT/rk$rk.again" "$HANDLE"; else verb_bg "$rd" "$OUT/rk$rk.again" 'someoneelse.test'; fi
   RK_PIDS="$RK_PIDS $BGPID"

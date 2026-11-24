@@ -74,12 +74,14 @@ import hex.{decode, encode}
 import string.{take}
 import fs.{isDir}
 import lib.cid.{Cid, cidDigest, cidFromBytes, cidToBytes}
-import shell.datadir.{DataDir(..), ensureDirIn}
+import shell.datadir.{
+  DataDir(..), ensureDirIn, requireStagingIn, stagingDirName
+}
 
 -- Temporary writes are promoted out of this directory, which is therefore the
 -- one entry under a block directory that is not a shard.
 stagingName : String
-stagingName = ".staging"
+stagingName = stagingDirName
 
 cidKey : Cid -> String
 cidKey cid = encode (cidToBytes cid)
@@ -318,7 +320,10 @@ removeStagingResidue dir (leaf :: rest) = match isDir "\{dir}/\{leaf}"
 export
 blockFileSweepStaging : DataDir d ->
   <FileRead d, FileWrite d> Result String Unit
-blockFileSweepStaging (DataDir root) =
+blockFileSweepStaging (dir@(DataDir root)) = do
+  () <- mapErr
+    (message => "blockfile: \{message}")
+    (requireStagingIn dir "blocks")
   let staging = "\{root}blocks/\{stagingName}"
   if not (fileExists staging) then
     Ok ()

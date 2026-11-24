@@ -17,7 +17,9 @@ import shell.datadir.{
   entryKindIn,
   listedEntryKindIn,
   removeEntryIn,
+  requireDirectoryIn,
   requireRegularIn,
+  requireStagingIn,
 }
 import test.{expectAll, expectEqual, expectErrContains, expectSatisfies}
 import test.vector_runner.{expectInScratch}
@@ -117,4 +119,46 @@ test "ensureDirIn makes the directory once, leaves one that is there alone, and 
     expectSatisfies "a directory cannot be made under a file" isErr (do
       () <- writeFile "\{dir}/plain" "x"
       ensureDirIn "\{dir}/plain" "\{dir}/plain/inner"),
+  ])
+
+test "requireDirectoryIn accepts an absent name and a directory, and refuses a file, a fifo and a link to nothing naming the entry" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok [Ok (), Ok ()]) (do
+      () <- shapes dir
+      Ok (map (requireDirectoryIn (dataDirAt dir)) ["sub", "absent"])),
+    expectEqual
+      (Err
+        "\{dir}/file is not a directory, and a directory is read there; move it aside")
+      (requireDirectoryIn (dataDirAt dir) "file"),
+    expectEqual
+      (Err
+        "\{dir}/fifo is not a directory, and a directory is read there; move it aside")
+      (requireDirectoryIn (dataDirAt dir) "fifo"),
+    expectErrContains
+      "\{dir}/dangling is listed but cannot be examined"
+      (requireDirectoryIn (dataDirAt dir) "dangling"),
+  ])
+
+test "requireStagingIn accepts a store with no staging directory, or none of its own, and refuses a staging entry that is a file or a link to nothing, and a store that is a file" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok [Ok (), Ok (), Ok ()]) (do
+      () <- mkdirAll "\{dir}/with/.staging"
+      () <- mkdirAll "\{dir}/without"
+      Ok
+        (map (requireStagingIn (dataDirAt dir)) ["with", "without", "absent"])),
+    expectEqual (Err
+      "\{dir}/filed/.staging is not a directory, and a directory is read there; move it aside") (do
+      () <- mkdirAll "\{dir}/filed"
+      () <- writeFile "\{dir}/filed/.staging" "x"
+      requireStagingIn (dataDirAt dir) "filed"),
+    expectErrContains
+      "\{dir}/linked/.staging is listed but cannot be examined"
+      (do
+        () <- mkdirAll "\{dir}/linked"
+        () <- run "ln" ["-s", "../nowhere", "\{dir}/linked/.staging"]
+        requireStagingIn (dataDirAt dir) "linked"),
+    expectEqual (Err
+      "\{dir}/file is not a directory, and a directory is read there; move it aside") (do
+      () <- shapes dir
+      requireStagingIn (dataDirAt dir) "file"),
   ])

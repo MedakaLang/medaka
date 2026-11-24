@@ -433,6 +433,38 @@ requireDataLock lock = match holdDataLock lock
   LockBeatFailed message => Err message
   LockLost message => Err message
 
+{- | What a read-only look at the lock found: nobody holds it, a process whose
+   heartbeat is fresh holds it (the message says which generation and how long
+   ago it beat), or what stands at its path is not a directory, so no run could
+   take it. -}
+public export data LockPeek =
+  | LockFree
+  | LockHeldLive String
+  | LockMisplaced String
+  deriving (Eq, Debug)
+
+{- | Look at the lock without taking it, waiting on it or writing anything: the
+   generations are read, and the highest one holds the directory when its
+   heartbeat is younger than the stale window. A verb that plans before it
+   takes the lock uses this to tell a plan that saw another process's writes
+   from a directory that is really refused. -}
+export
+peekDataLock : DataDir d -> <Clock, FileRead d> LockPeek
+peekDataLock (DataDir root) =
+  if nameTaken root lockDirName && not (directoryAt (dataLockPath root)) then
+    LockMisplaced (foreignLockMessage root)
+  else match generations root
+    Err _ => LockFree
+    Ok numbers => match highest numbers
+      None => LockFree
+      Some held => match toInt (trim (ownerText root held))
+        None => LockFree
+        Some beat =>
+          if nowMillis () - beat < lockStaleAfterMillis then
+            LockHeldLive (heldMessage root held)
+          else
+            LockFree
+
 {- | Why a run that took the data lock stopped, for a verb whose steps are
    `step`: the lock was refused, the plan made under it differs from the one
    made before it, the lock was lost before a step, or a step failed. A verb

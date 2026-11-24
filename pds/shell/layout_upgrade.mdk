@@ -37,9 +37,11 @@
    event-log pointer, a password file still beside the credential at either
    path, tombstones under `accounts/.deleted`, a `--did` that is not the one
    an earlier interrupted run used, an entry present both at the top and in
-   the account's directory, a key or one of the account's entries that is a
-   symbolic link, the wrong kind of entry, or one this server cannot
-   examine, a residue that is a directory, and an account the start's own
+   the account's directory, a key, one of the account's entries or anything
+   beneath `blocks/` and `blobs/` that is a symbolic link, the wrong kind of
+   entry, or one this server cannot examine, a staging directory the start's
+   sweeps would refuse, a residue that is a directory, and an account the
+   start's own
    loaders refuse: the repository under the DID and the key (a mistyped
    `--did` would otherwise produce a layout-2 directory `serve` cannot load),
    the credential, the blobs, the preferences and the sessions. Each entry is
@@ -67,7 +69,6 @@ import shell.account_load.{
   loadCredential,
   loadRepoFrom,
   loadSessions,
-  requireDirectoryIn,
 }
 import shell.datadir.{
   DataDir(..),
@@ -76,15 +77,19 @@ import shell.datadir.{
   entryKindAt,
   entryLinkedIn,
   listedEntryKindIn,
+  requireDirectoryIn,
   requireRegularIn,
+  requireStagingIn,
 }
 import shell.dirlock.{
-  LockFault,
+  LockFault(..),
   LockOutcome,
+  LockPeek(..),
   RefusedAt(..),
   acquireBeating,
   applyBeating,
   lockFaultMessage,
+  peekDataLock,
   requireSamePlan,
   writtenAfter,
 }
@@ -110,6 +115,8 @@ import shell.layout.{
   stagingName,
   writeGenesisProgress,
   writeHandle,
+  readHostedStatus,
+  statusName,
   writeLayout,
 }
 import shell.persist.{persistLoadPreferences}
@@ -176,7 +183,7 @@ public export data LayoutRefusal =
   | UpgradeSessionSecret String
   | UpgradeUnreadable String
   | UpgradeRefusedUnderLock LayoutRefusal
-  | UpgradeLock (LockFault UpgradeStep)
+  | UpgradeLock (LockFault String)
   deriving (Eq, Debug)
 
 {- | What the data directory and `secrets/` hold, as far as the plan reads
@@ -212,6 +219,14 @@ public export data Observation = Observation {
 entryNames : List String
 entryNames =
   ["head", "blocks", "blobs", "preferences", "sessions", "credential"]
+
+-- What the layout write stages at the top, and what the account's `handle` and
+-- `genesis` writes stage and replace in its directory.
+writtenNames : List String
+writtenNames = ["layout.tmp"]
+
+writtenHomeNames : List String
+writtenHomeNames = ["handle", "handle.tmp", "genesis", "genesis.tmp"]
 
 -- The staging files `persist` leaves at the top when a replace is cut short.
 residueNames : List String
@@ -385,8 +400,7 @@ layoutRefusalMessage (UpgradeSessionSecret message) =
 layoutRefusalMessage (UpgradeUnreadable message) = message
 layoutRefusalMessage (UpgradeRefusedUnderLock refusal) =
   writtenAfter UnderLock (layoutRefusalMessage refusal)
-layoutRefusalMessage (UpgradeLock fault) =
-  lockFaultMessage upgradeStepName fault
+layoutRefusalMessage (UpgradeLock fault) = lockFaultMessage identity fault
 
 -- # Observing
 
@@ -462,6 +476,13 @@ legacyKeyFile secrets oldKey secretsNames =
         KeyFileRegular
     graded => graded
 
+-- Whether the entry for `did` in the listing `keyHolders` of `secrets/accounts/`
+-- is a directory. A password is looked for only in one; anything else there is
+-- the key's refusal, which names it.
+holderIsDirectory : DataDir a -> String -> List String -> <FileRead a> Bool
+holderIsDirectory keys did keyHolders =
+  elem did keyHolders && listedEntryKindIn keys did == Ok EntryDirectory
+
 -- What is at the account's key path: absent when `keyHolders`, the listing of
 -- `secrets/accounts/`, has no entry for the DID, else `keyFileIn`'s grade once
 -- that entry is known to be a directory.
@@ -527,7 +548,8 @@ observeLegacy (dir@(DataDir root)) secrets oldKey (keys@(DataDir keysRoot)) acco
       secretsNames = secretsNames,
       keyHolders = keyHolders,
       tombstones = elem deletedName hosted,
-      accountPassword = elem did keyHolders && passwordBeside keys did,
+      accountPassword =
+        holderIsDirectory keys did keyHolders && passwordBeside keys did,
       legacyKey = legacyKey,
       accountKey = accountKey,
       staged = isSome staged,
@@ -564,20 +586,30 @@ observeAdmission : DataDir d ->
 observeAdmission dir home oldKey keys account topNames homeNames legacyKey accountKey =
   let placeOf = name => if elem name homeNames then home else dir
   let did = accountDid account
+  let present = wanted => presentIn wanted (topNames ++ homeNames)
   do
-    () <- forEach
-      (name => gradeEntry (placeOf name) name)
-      (filter (name => elem name topNames || elem name homeNames) entryNames)
+    () <- forEach (name => gradeEntry (placeOf name) name) (present entryNames)
     () <- forEach (gradeResidue dir) (presentIn residueNames topNames)
+    () <- forEach
+      (name => gradeTree (placeOf name) name)
+      (present directoryEntries)
+    () <- forEach (gradeWritten dir) (presentIn writtenNames topNames)
+    () <- forEach (gradeWritten home) (presentIn writtenHomeNames homeNames)
+    () <- if elem statusName homeNames then
+      mapErr EntryRefused (map (_ => ()) (readHostedStatus home))
+    else
+      Ok ()
+    () <- gradeStaging dir "events"
+    () <- forEach
+      (name => gradeStaging (placeOf name) name)
+      (present directoryEntries)
     let headOnce = elem "head" topNames /= elem "head" homeNames
     match (headOnce, legacyKey, accountKey)
       (True, KeyFileRegular, KeyFileAbsent) => do
-        secret <- mapErr (RepositoryUnloadable did) (readSigningKeyAt oldKey)
+        secret <- mapErr KeyUnusable (readSigningKeyAt oldKey)
         loadAsStart placeOf did secret
       (True, KeyFileAbsent, KeyFileRegular) => do
-        secret <- mapErr
-          (RepositoryUnloadable did)
-          (readAccountKey keys account)
+        secret <- mapErr KeyUnusable (readAccountKey keys account)
         loadAsStart placeOf did secret
       _ => Ok ()
 
@@ -590,6 +622,60 @@ gradeEntry (place@(DataDir root)) name = do
   else
     requireRegularIn place name)
   if entryLinkedIn place name then Err (EntryLinked "\{root}\{name}") else Ok ()
+
+-- Nothing beneath the directory `name` of `place` is a symbolic link: a shard
+-- directory, a block or blob file, a sidecar or `.staging`. The upgrade moves
+-- `name` one directory deeper, so a relative link inside it would point at
+-- nothing there, and the start would refuse or drop what it served. Each entry
+-- is examined before it is judged a link or entered, so one the grant does not
+-- cover is refused by name and never followed, in the order of the sorted
+-- listing so the same run names the same entry.
+gradeTree : DataDir d -> String -> <FileRead d> Result LayoutRefusal Unit
+gradeTree (DataDir root) name =
+  let path = "\{root}\{name}"
+  do
+    names <- mapErr
+      (message => EntryRefused "unreadable \{path}: \{message}")
+      (listDir path)
+    forEach (gradeTreeEntry (DataDir "\{path}/")) (sort names)
+
+gradeTreeEntry : DataDir d -> String -> <FileRead d> Result LayoutRefusal Unit
+gradeTreeEntry (dir@(DataDir root)) name = do
+  kind <- mapErr
+    (message =>
+      EntryRefused
+        "\{root}\{name} is listed but cannot be examined: \{message}")
+    (listedEntryKindIn dir name)
+  () <- if entryLinkedIn dir name then
+    Err (EntryLinked "\{root}\{name}")
+  else
+    Ok ()
+  if kind == EntryDirectory then gradeTree dir name else Ok ()
+
+-- A name a write step stages or replaces: absent, or a regular file that is
+-- not a link, since the write opens it (a fifo would block it and a directory
+-- fails it) and the replace renames over it.
+gradeWritten : DataDir d -> String -> <FileRead d> Result LayoutRefusal Unit
+gradeWritten (dir@(DataDir root)) name =
+  let path = "\{root}\{name}"
+  match listedEntryKindIn dir name
+    Err message => Err (EntryRefused "\{path} cannot be examined: \{message}")
+    Ok EntryFile =>
+      if entryLinkedIn dir name then
+        Err
+          (EntryRefused
+            "\{path} is a symbolic link, and the upgrade writes a file there: put the file itself in place of the link, or remove it, then run again")
+      else
+        Ok ()
+    Ok _ =>
+      Err
+        (EntryRefused
+          "\{path} is not a regular file, and the upgrade writes a file there: move it aside, then run again")
+
+-- The staging directory of `name` at `place` as the start's sweep of it reads
+-- it: a directory, or not there.
+gradeStaging : DataDir d -> String -> <FileRead d> Result LayoutRefusal Unit
+gradeStaging place name = mapErr EntryRefused (requireStagingIn place name)
 
 -- A residue is removed by unlinking it, which a file, a fifo and a link of
 -- any kind allow; a directory is the one entry it does not.
@@ -711,7 +797,7 @@ runLayoutUpgrade : Bool ->
   Account ->
   <Clock, FileRead d, FileWrite d, FileRead secrets, FileWrite secrets, FileRead oldKey, FileWrite oldKey, FileRead a, FileWrite a> Result LayoutRefusal UpgradeResult
 runLayoutUpgrade force dir secrets oldKey keys account = do
-  before <- planNow dir secrets oldKey keys account
+  before <- unlessHeld force dir (planNow dir secrets oldKey keys account)
   match before
     UpgradeDone => Ok AlreadyUpgraded
     UpgradeSteps steps => do
@@ -721,9 +807,25 @@ runLayoutUpgrade force dir secrets oldKey keys account = do
         (planNow dir secrets oldKey keys account)
       () <- mapErr UpgradeLock (requireSamePlan before under)
       _ <- mapErr
-        UpgradeLock
+        (fault => UpgradeLock (namedStep account fault))
         (applyBeating lock (applyStep dir secrets oldKey keys account) steps)
       Ok (Upgraded (length steps) outcome)
+
+-- A refusal of a plan made before the lock is taken, unless another process
+-- holds the lock and beats it: that process may have written under the plan, so
+-- what it saw is not what the directory is, and the lock is what to report.
+-- `--force-lock` asserts nobody holds it, so it is not looked at.
+unlessHeld : Bool ->
+  DataDir d ->
+  Result LayoutRefusal a ->
+  <Clock, FileRead d> Result LayoutRefusal a
+unlessHeld _ _ (Ok plan) = Ok plan
+unlessHeld force dir (Err refusal) =
+  if force then
+    Err refusal
+  else match peekDataLock dir
+    LockHeldLive message => Err (UpgradeLock (LockNotTaken message))
+    _ => Err refusal
 
 planNow : DataDir d ->
   (secrets : String) ->
@@ -752,8 +854,7 @@ observeAndPlan dir secrets oldKey keys account = do
 -- # The plan, as the operator reads it
 
 -- The step as the plan lists it, for the account hosted as `did` with
--- `handle`. A step that failed is named with the placeholders, since a
--- refusal is worded without the account.
+-- `handle`.
 stepText : String -> String -> UpgradeStep -> String
 stepText did _ MoveKey =
   "move secrets/key.hex to secrets/accounts/\{did}/key.hex"
@@ -765,9 +866,20 @@ stepText did _ (WriteGenesis progress) =
   "write data/accounts/\{did}/genesis: \{trim (genesisEncode progress)}"
 stepText _ _ WriteLayout = "write data/layout: 2"
 
--- The step as a refusal names it.
-upgradeStepName : UpgradeStep -> String
-upgradeStepName step = "step `\{stepText "<did>" "<handle>" step}`"
+{- | The step as a refusal names it, for the account the run holds, so the
+   path it names is one the operator can open. -}
+export
+upgradeStepName : Account -> UpgradeStep -> String
+upgradeStepName account step =
+  "step `\{stepText (accountDid account) (accountHandle account) step}`"
+
+-- The fault of a run over `account`, with the step it names rendered.
+namedStep : Account -> LockFault UpgradeStep -> LockFault String
+namedStep account (StepFailed step message) =
+  StepFailed (upgradeStepName account step) message
+namedStep _ (LockNotTaken message) = LockNotTaken message
+namedStep _ ChangedUnderLock = ChangedUnderLock
+namedStep _ (LockLostBeforeStep message) = LockLostBeforeStep message
 
 -- The words in front of every line `--plan` prints.
 planPrefix : String
@@ -831,6 +943,10 @@ planLines account o (UpgradeSteps steps) =
       "\{planPrefix}the next start hosts \{did} as \{handle}; nothing was written",
     ]
 
+-- What `--plan` adds when a process holds the lock: the run would refuse it.
+heldNote : String -> String
+heldNote message = "\{planPrefix}a run would be refused now: \{message}"
+
 -- The first line: an upgrade that has moved nothing, or one an interruption
 -- left part-way, which is the one whose key is no longer to be moved.
 planHeader : List UpgradeStep -> Int -> String
@@ -843,14 +959,25 @@ planHeader steps count =
 
 {- | The lines `upgrade-layout --plan` prints for `dir`: the plan the run
    makes before its lock, so with the same refusals. It takes no lock and
-   writes nothing. -}
+   writes nothing, but where the run would take the lock it looks at it: a
+   `.lock` that is not a directory is refused as the run refuses it, and a live
+   holder is added to its output. -}
 export
 planLayoutUpgradeText : DataDir d ->
   (secrets : String) ->
   (oldKey : String) ->
   DataDir a ->
   Account ->
-  <FileRead d, FileRead secrets, FileRead oldKey, FileRead a> Result LayoutRefusal (List String)
+  <Clock, FileRead d, FileRead secrets, FileRead oldKey, FileRead a> Result LayoutRefusal (List String)
 planLayoutUpgradeText dir secrets oldKey keys account = do
-  (observed, plan) <- observeAndPlan dir secrets oldKey keys account
-  Ok (planLines account observed plan)
+  (observed, plan) <- unlessHeld
+    False
+    dir
+    (observeAndPlan dir secrets oldKey keys account)
+  let lines = planLines account observed plan
+  if plan == UpgradeDone then
+    Ok lines
+  else match peekDataLock dir
+    LockMisplaced message => Err (UpgradeLock (LockNotTaken message))
+    LockHeldLive message => Ok (lines ++ [heldNote message])
+    LockFree => Ok lines

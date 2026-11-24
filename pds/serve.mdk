@@ -181,7 +181,13 @@ import lib.tid.{Tid, tidEncode}
 import net.{Listener, listenPort}
 import shell.blobfile.{blobFileNonRegular, blobFileSweepStaging}
 import shell.crawl.{RelayTarget, makeRelayTarget, requestCrawl}
-import shell.datadir.{DataDir(..), dataDir, replaceDurablyIn}
+import shell.datadir.{
+  DataDir(..),
+  EntryKind(..),
+  dataDir,
+  entryKindIn,
+  replaceDurablyIn,
+}
 import shell.dirlock.{
   DataLock,
   LockBeat(..),
@@ -652,7 +658,11 @@ configureRelay parsed = match flagValue "--relay-port" parsed
     Ok (Some (makeRelayTarget port))
 
 sessionSecretPath : DataDir d -> String @d
-sessionSecretPath (DataDir root) = "\{root}session-secret"
+sessionSecretPath (DataDir root) = "\{root}\{sessionSecretName}"
+
+-- The session-token secret's name in the data directory.
+sessionSecretName : String
+sessionSecretName = "session-secret"
 
 {- | How many distinct byte values a 32-byte session-token secret must carry.
 
@@ -729,13 +739,15 @@ suppliedSessionSecret : DataDir d ->
   Option SessionKey ->
   <FileRead d> Result String (Option (SessionSecretSource, SessionKey))
 suppliedSessionSecret _ (Some key) = Ok (Some (TokenFile, key))
-suppliedSessionSecret dir None =
-  if fileExists (sessionSecretPath dir) then
+suppliedSessionSecret dir None = match entryKindIn dir sessionSecretName
+  Err message =>
+    Err
+      "\{sessionSecretPath dir} cannot be examined: \{message}; put the real file there in place of the link, or remove it"
+  Ok EntryAbsent => Ok None
+  Ok _ =>
     map
       (key => Some (KeptInData, key))
       (readSessionSecret (sessionSecretPath dir))
-  else
-    Ok None
 
 -- `secrets/token.hex` when it is present. It is optional, so an absent file
 -- is `None` rather than an error.
@@ -1743,7 +1755,7 @@ runUpgradeLayout parsed = do
 -- lock, printed and not applied. `--force-lock` is a lock taken, which this
 -- never does, so giving both is a usage error.
 planUpgradeLayout : Args ->
-  <FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex"> Result LayoutRefusal (List String)
+  <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex"> Result LayoutRefusal (List String)
 planUpgradeLayout parsed =
   if flag "--force-lock" parsed then
     Err

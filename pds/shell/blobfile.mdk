@@ -124,7 +124,9 @@ import shell.blockfile.{
   otherLeaves,
   shardName,
 }
-import shell.datadir.{DataDir(..), ensureDirIn}
+import shell.datadir.{
+  DataDir(..), ensureDirIn, requireStagingIn, stagingDirName
+}
 
 -- | One blob: the CID its file name spells, the type its sidecar declares, and
 -- its bytes.
@@ -137,7 +139,7 @@ public export data BlobRow = BlobRow {
 -- Temporary writes are promoted out of this directory, which is therefore the
 -- one entry under the blob directory that is not a shard.
 stagingName : String
-stagingName = ".staging"
+stagingName = stagingDirName
 
 mimeSuffix : String
 mimeSuffix = ".mime"
@@ -411,7 +413,10 @@ removeStagingResidue dir (leaf :: rest) = match isDir "\{dir}/\{leaf}"
    never staged a blob reads as nothing to sweep, not as a failure. -}
 export
 blobFileSweepStaging : DataDir d -> <FileRead d, FileWrite d> Result String Unit
-blobFileSweepStaging (DataDir root) =
+blobFileSweepStaging (dir@(DataDir root)) = do
+  () <- mapErr
+    (message => "blobfile: \{message}")
+    (requireStagingIn dir "blobs")
   let staging = "\{root}blobs/\{stagingName}"
   if not (fileExists staging) then
     Ok ()

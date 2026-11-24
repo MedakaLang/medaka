@@ -130,7 +130,7 @@ suites =
       ("layout_test", (14, NativeCapability)),
       -- copies the layout-1 fixture with cp, builds repositories through
       -- `repoFromBlocks`, and spawns mktemp and rm for its scratch directories
-      ("layout_upgrade_test", (62, NativeCapability)),
+      ("layout_upgrade_test", (70, NativeCapability)),
       -- spawns mktemp, rm, chmod and a background sh for its scratch
       -- directories, and signs a genesis commit through `buildCommit`
       ("account_add_test", (52, NativeCapability)),
@@ -145,9 +145,9 @@ suites =
       -- builds its row's repository through `buildCommit`
       ("genesis_test", (1, NativeCapability)),
       -- spawns mktemp and rm for its scratch directories
-      ("dirlock_test", (7, NativeCapability)),
+      ("dirlock_test", (9, NativeCapability)),
       -- spawn mktemp, rm, mkfifo and ln for their scratch directories
-      ("datadir_test", (5, NativeCapability)),
+      ("datadir_test", (7, NativeCapability)),
       ("account_load_test", (4, NativeCapability)),
     ]
     ++ map ((name, floor) => (name, (floor, NativeSpeed))) interpreterSuites
@@ -652,7 +652,7 @@ test "pds/test/status_progress_test.mdk executed >= 25 assertions" =
 test "pds/test/layout_test.mdk executed >= 14 assertions" =
   floorExpectation "layout_test"
 
-test "pds/test/layout_upgrade_test.mdk executed >= 62 assertions" =
+test "pds/test/layout_upgrade_test.mdk executed >= 70 assertions" =
   floorExpectation "layout_upgrade_test"
 
 test "pds/test/account_add_test.mdk executed >= 52 assertions" =
@@ -670,10 +670,10 @@ test "pds/test/account_import_test.mdk executed >= 28 assertions" =
 test "pds/test/genesis_test.mdk executed >= 1 assertions" =
   floorExpectation "genesis_test"
 
-test "pds/test/dirlock_test.mdk executed >= 7 assertions" =
+test "pds/test/dirlock_test.mdk executed >= 9 assertions" =
   floorExpectation "dirlock_test"
 
-test "pds/test/datadir_test.mdk executed >= 5 assertions" =
+test "pds/test/datadir_test.mdk executed >= 7 assertions" =
   floorExpectation "datadir_test"
 
 test "pds/test/account_load_test.mdk executed >= 4 assertions" =

@@ -30,6 +30,7 @@ import lib.hosting.{
   hostingWithServerSecret,
   hostingWithStatus,
   hostingWithStore,
+  makeAccount,
 }
 import json.{Json(..), jObject}
 import bytes.{encodeUtf8}
@@ -392,3 +393,19 @@ test "replacing an account's store keeps its status" =
   expectEqual
     Deactivated
     (hostingStatus alice (hostingWithStore alice markedStore down))
+
+-- What `makeAccount` says of a DID: unit when it admits the account, else
+-- the message it refused with.
+admittedDid : String -> Result String Unit
+admittedDid did = map (_ => ()) (makeAccount did "alice.example")
+
+test "a DID that fits a directory name is admitted" = expectAll [
+  expectEqual (Ok ()) (admittedDid ("did:web:" ++ repeat 247 "a")),
+  expectEqual (Ok ()) (admittedDid "did:plc:aliceaccount"),
+]
+
+test "a DID longer than a directory name is refused whole" =
+  expectEqual
+    (Err
+      "hosting: account DID is 256 bytes: layout 2 names the account's directories for its DID, and a directory name is at most 255 bytes")
+    (admittedDid ("did:web:" ++ repeat 248 "a"))

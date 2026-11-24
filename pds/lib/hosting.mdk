@@ -18,7 +18,7 @@
 
 import list.{take}
 import map as M
-import string.{toLower}
+import string.{byteLength, toLower}
 import lib.atsyntax.{validateDid, validateHandle}
 import lib.jwt.{SessionKey}
 import lib.store.{Store, storeBlobBytes}
@@ -30,15 +30,25 @@ export data Account = Account String String
 
 {- | Admit one account. The DID and the handle are graded by the shared
    `lib.atsyntax` validators (NOT by `lib.repo`'s own divergent `validateDid`,
-   which wrongly accepts digits in a DID method). -}
+   which wrongly accepts digits in a DID method). A DID too long to name a
+   directory is refused too, since layout 2 keeps the account in one. -}
 export
 makeAccount : String -> String -> Result String Account
 makeAccount did handle = do
   () <- validateDid did
+  () <- if byteLength did > didNameLimit then
+    Err
+      "hosting: account DID is \{intToString (byteLength did)} bytes: layout 2 names the account's directories for its DID, and a directory name is at most \{intToString didNameLimit} bytes"
+  else
+    Ok ()
   () <- match validateHandle handle
     Err message => Err "hosting: account handle: \{message}"
     Ok () => Ok ()
   Ok (Account did handle)
+
+-- The longest DID that can name a directory: the filesystem's name limit.
+didNameLimit : Int
+didNameLimit = 255
 
 -- | The repository owner's DID.
 export
