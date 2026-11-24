@@ -94,14 +94,18 @@ chmod 0700 "$WORK"
 # down until someone notices, while an operator-stopped or failed unit must
 # stay as it was found. The EXIT trap fires on normal exit and on `set -e`'s
 # exit; a signal ends the shell through `exit`, so the same trap runs and the
-# script cannot carry on past the signal with its work directory deleted.
+# script cannot carry on past the signal with its work directory deleted. The
+# work directory goes before the start so a second signal during the start
+# cannot leave an encrypted archive behind, and `we_stopped` is cleared only
+# after the post-archive start succeeds, so the EXIT trap retries a start that
+# failed instead of leaving the unit down without a word.
 we_stopped=no
 restore_service() {
+  rm -rf "$WORK"
   if [ "$we_stopped" = yes ]; then
     we_stopped=no
     systemctl start "$PDS_UNIT" || echo "pds-backup: FAILED to restart $PDS_UNIT" >&2
   fi
-  rm -rf "$WORK"
 }
 trap restore_service EXIT
 trap 'exit 129' HUP
@@ -178,6 +182,9 @@ EOF
 # An unknown unit reads as `inactive`, which would archive a deployment that
 # is not the one this config names.
 case $LOAD in
+  '')
+    fail "cannot read the load state of $PDS_UNIT; archived nothing"
+    ;;
   not-found | error | masked)
     fail "$PDS_UNIT is not loaded (LoadState=$LOAD); archived nothing"
     ;;
@@ -226,8 +233,8 @@ fi
 
 if [ "$we_stopped" = yes ]; then
   log "archive written, restarting $PDS_UNIT before the upload"
-  we_stopped=no
   systemctl start "$PDS_UNIT"
+  we_stopped=no
 else
   log 'archive written'
 fi

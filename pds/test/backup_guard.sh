@@ -105,6 +105,11 @@ case $1 in
   stop | start)
     [ $# = 2 ] && [ "$2" = "$STUB_UNIT" ] || bad
     echo "$1 $2" >>"$STUB_LOG"
+    # The first start of a row fails when asked to; the retry succeeds.
+    if [ "$1" = start ] && [ -n "$STUB_START_FAIL_ONCE" ] && [ ! -e "$STUB_START_MARK" ]; then
+      : >"$STUB_START_MARK"
+      exit 1
+    fi
     ;;
   *) bad ;;
 esac
@@ -194,7 +199,10 @@ STUB_TAR_MARK=$T/tar.mark
 STUB_RCLONE_FAIL=
 STUB_RCLONE_SIZE_ADD=0
 STUB_CURL_FAIL=
+STUB_START_FAIL_ONCE=
+STUB_START_MARK=$T/start.mark
 PING=
+export STUB_START_FAIL_ONCE STUB_START_MARK
 export STUB_LOG STUB_REMOTE STUB_BEAT_FILE STUB_UNIT STUB_STATE STUB_LOAD STUB_PGREP STUB_BEAT
 export STUB_SHOW_FAIL STUB_TAR_FAIL STUB_TAR_SLEEP STUB_TAR_MARK STUB_RCLONE_FAIL
 export STUB_RCLONE_SIZE_ADD STUB_CURL_FAIL
@@ -255,7 +263,8 @@ row() {
   ROW=$1
   ROW_BAD=0
   : >"$LOG"
-  rm -rf "$REMOTE" "${TMPDIR:?}"/* "$STUB_TAR_MARK"
+  rm -rf "$REMOTE" "${TMPDIR:?}"/* "$STUB_TAR_MARK" "$STUB_START_MARK"
+  STUB_START_FAIL_ONCE=
   STUB_STATE=active STUB_LOAD=loaded STUB_PGREP=no STUB_BEAT=no STUB_BEAT_FILE=
   STUB_SHOW_FAIL='' STUB_TAR_FAIL='' STUB_TAR_SLEEP='' STUB_RCLONE_FAIL='' STUB_RCLONE_SIZE_ADD=0
   STUB_CURL_FAIL=
@@ -450,6 +459,24 @@ suite() {
   want_uploads 0
   want_said 'not loaded (LoadState=masked)'
 
+  row 'the load state is unreadable: refuse before anything runs'
+  STUB_STATE=active STUB_LOAD=
+  run_backup
+  want_rc 1
+  want_calls ''
+  want_uploads 0
+  want_said 'cannot read the load state'
+  want_workdir_gone
+
+  row 'the restart after the archive fails once: the exit trap retries it'
+  STUB_START_FAIL_ONCE=yes
+  run_backup
+  want_rc 1
+  want_calls 'stop pds,start pds,start pds,'
+  want_uploads 0
+  want_not_said 'FAILED to restart'
+  want_workdir_gone
+
   row 'floor: layout 1 passes'
   run_backup
   want_rc 0
@@ -617,6 +644,14 @@ mutant 'state read from SubState' \
 mutant 'TERM trap dropped' \
   "s/^trap 'exit 143' TERM\$/:/" \
   'a TERM to the shell alone during the tar: exit 143, started once, nothing uploaded'
+# shellcheck disable=SC2016
+mutant 'load state check dropped' \
+  "s/^  '')\$/  never-matches)/" \
+  'the load state is unreadable: refuse before anything runs'
+# shellcheck disable=SC2016
+mutant 'restart marked done before it succeeds' \
+  's/^  systemctl start "\$PDS_UNIT"$/  we_stopped=no; systemctl start "$PDS_UNIT"/' \
+  'the restart after the archive fails once: the exit trap retries it'
 # The ping moves to between the upload and the size read-back.
 awk '
   /^REMOTE_BYTES=\$\(rclone/ { print "[ -z \"${BACKUP_PING_URL:-}\" ] || curl -fsS --max-time 20 \"$BACKUP_PING_URL\" >/dev/null || log \"ping failed\"" }
@@ -628,7 +663,7 @@ mutant_check 'ping before the size read-back' \
   'ping: not fetched when the remote size read-back is wrong'
 
 echo
-echo "$MAIN_ROWS rows, $MAIN_FAIL failing; $CROSSING rows made a side-effecting stub call; 7 mutants, $MUT_BAD not caught"
+echo "$MAIN_ROWS rows, $MAIN_FAIL failing; $CROSSING rows made a side-effecting stub call; 9 mutants, $MUT_BAD not caught"
 if [ "$MAIN_FAIL" = 0 ] && [ "$MUT_BAD" = 0 ] && [ "$MAIN_ROWS" -gt 0 ]; then
   echo PASS
   exit 0
