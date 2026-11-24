@@ -1544,7 +1544,7 @@ byte as it was.
 | `serve` or `--init` says | What it means | What to do |
 |---|---|---|
 | `refusing to start: <data>/ has no layout file and is not fresh (it holds …)` | A layout-1 directory, or an upgrade that did not finish (some entries moved, `layout` not yet written). | Stop, run the verb above, start again. |
-| `refusing to start: --did and --handle are taken only with --init` | The unit still passes them. The accounts are the listing of `data/accounts/`, not flags. | Install the new `pds/pds.service`. |
+| `refusing to start: --did and --handle are taken only with --init` | The unit still passes them. The accounts are the listing of `data/accounts/`, not flags. | Edit the live unit: take `--did` and `--handle` off its `ExecStart` and change nothing else (step 9). Do not install the template over it. |
 | `refusing to start: <data>/ hosts no account yet; create the first with --init …` | A fresh directory started without `--init`. | Create the account as "Procedure" step 5 says. |
 | `refusing to start: <data>/accounts/ hosts no account` | Layout 2 with no account directory. A server hosting nobody is a misconfiguration. | `--init`, or restore the backup. |
 | `--init refuses <data>/: it already hosts N account(s)` | `--init` over a directory that has an account. | Start without `--init`, `--did` and `--handle`. |
