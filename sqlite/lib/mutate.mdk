@@ -118,7 +118,7 @@ import lib.header.{DbHeader}
 import lib.recordenc.{encodeRecord}
 import lib.recordfmt.{Cell(..)}
 import lib.wideint as W
-import lib.sqlast.{Expr, SqlExpr, unExpr}
+import lib.sqlast.{Expr, Literal(..), SqlExpr(..), unExpr}
 import lib.eval.{
   Resolver,
   tableResolver,
@@ -277,7 +277,18 @@ rewriteTable : String ->
   String ->
   (Table -> List (Int, List Cell) -> Result DbError (List (Int, List Cell), Int)) ->
   Result DbError (Db, Int)
-rewriteTable verb db table f = do
+rewriteTable verb db table f = rewriteTableAs False verb db table f
+
+-- `rewriteTable`, where `truncating` marks a statement `sqlite3` runs as a
+-- truncate (a `DELETE` with no `WHERE`): it dirties the table's root page even
+-- when it removes nothing, so the file is rewritten whatever the rows.
+rewriteTableAs : Bool ->
+  String ->
+  Db ->
+  String ->
+  (Table -> List (Int, List Cell) -> Result DbError (List (Int, List Cell), Int)) ->
+  Result DbError (Db, Int)
+rewriteTableAs truncating verb db table f = do
   h <- rewriteHeader db
   img <- imageOf db h
   target <- targetOf verb db table
@@ -286,7 +297,7 @@ rewriteTable verb db table f = do
     (Internal "\{verb}: table not found: \{table}")
     (rowsOfTable img stored)
   (newRows, cnt) <- f target rows
-  if sameStoredRows rows newRows then
+  if not truncating && sameStoredRows rows newRows then
     Ok (db, cnt)
   else do
     bytes <- build (withTableRows stored newRows img)
@@ -370,6 +381,14 @@ export
 delete : Db -> String -> Expr Bool -> Result DbError (Db, Int)
 delete db table where_ =
   rewriteTable "delete" db table (t rows => deleteRows t rows (unExpr where_))
+
+-- | Delete every row of `table`: `DELETE FROM table` with no `WHERE`.  Unlike
+--   a `DELETE` whose `WHERE` matches nothing, it rewrites the file even when
+--   `table` is empty, as `sqlite3` does.
+export
+deleteAll : Db -> String -> Result DbError (Db, Int)
+deleteAll db table = rewriteTableAs True "delete" db table (t rows =>
+  deleteRows t rows (ELit (LInt 1)))
 
 deleteRows : Table ->
   List (Int, List Cell) ->
@@ -635,7 +654,7 @@ insertRows t existing cols rows = do
   built <- assignRowids
     t
     alias
-    (nextRowid existing)
+    (maxRowid existing)
     (S.fromList (rowidsOf existing))
     positional
     []
@@ -650,9 +669,16 @@ rowidsOf rows = map (r => rowidOf r) rows
 rowidOf : (Int, List Cell) -> Int
 rowidOf (rid, _) = rid
 
+-- The largest rowid of a table, negative ones included; `None` for no rows.
+maxRowid : List (Int, List Cell) -> Option Int
+maxRowid rows = match map rowidOf rows
+  [] => None
+  r :: rest => Some (fold max r rest)
+
 -- `max(rowid) + 1`, or 1 for an empty table — sqlite3's auto-rowid rule.
-nextRowid : List (Int, List Cell) -> Int
-nextRowid rows = fold (best r => max best (rowidOf r)) 0 rows + 1
+nextRowid : Option Int -> Int
+nextRowid None = 1
+nextRowid (Some top) = top + 1
 
 -- ---- values → full positional row -----------------------------------------
 
@@ -730,19 +756,23 @@ scatterGo width pairs i0 acc0 = go i0 acc0
 -- the running auto-increment), coercing every cell, and rejecting a duplicate.
 assignRowids : Table ->
   Option (Int, String) ->
-  Int ->
+  Option Int ->
   S.Set Int ->
   List (List Cell) ->
   List (Int, List Cell) ->
   Result DbError (List (Int, List Cell))
-assignRowids t alias next0 taken0 xs0 acc0 = go next0 taken0 xs0 acc0
+assignRowids t alias top0 taken0 xs0 acc0 = go top0 taken0 xs0 acc0
   where
     go _ _ [] acc = Ok (reverse acc)
-    go next taken (row :: rest) acc = do
+    go top taken (row :: rest) acc = do
       coerced <- coerceRow t row
-      (rid, cells) <- rowWithRowid t alias next coerced
+      (rid, cells) <- rowWithRowid t alias (nextRowid top) coerced
       _ <- refuseDuplicate t alias rid taken
-      go (max next rid + 1) (S.insert rid taken) rest ((rid, cells) :: acc)
+      go
+        (Some (optionOr rid (map (max rid) top)))
+        (S.insert rid taken)
+        rest
+        ((rid, cells) :: acc)
 
 -- For a table with a rowid alias the rowid IS the alias cell (auto-assigned
 -- when NULL, and written back into the cell so the reader's `tableRowCells`

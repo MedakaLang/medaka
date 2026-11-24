@@ -104,6 +104,7 @@ import bytebuilder.{
 }
 import bytes.{Bytes, fromArray, fromU8Array}
 import list.{reverse, get, sortBy}
+import set as S
 import string.{toUpper}
 import lib.catalog as C
 import lib.catalog.{
@@ -603,14 +604,18 @@ emptyHeader = DbHeader {
 -- | The header a write of `h`'s database commits: the change counter and the
 --   schema cookie each one more (modulo 2^32).  The cookie advances on every
 --   write because the rewrite can move any root page.  A database using
---   auto_vacuum or incremental vacuum, or a schema format other than 4, is
---   refused: its pointer-map pages, or the record format the encoder writes,
---   would not survive a rewrite.
+--   auto_vacuum or incremental vacuum, or a schema format other than 0 and 4,
+--   is refused: its pointer-map pages, or the record format the encoder
+--   writes, would not survive a rewrite.  Format 0 is a file `sqlite3` only set
+--   a pragma on, which has no schema yet; it is written as format 4, as
+--   `sqlite3` writes it.
 --
 -- > map (h => (h.changeCounter, h.schemaCookie)) (writeHeader emptyHeader)
 -- Ok (1, 1)
 -- > writeHeader { emptyHeader | schemaFormat = 1 }
 -- Err (Unsupported "cannot mutate: the database's schema format is 1; this library writes format 4")
+-- > map (h => h.schemaFormat) (writeHeader { emptyHeader | schemaFormat = 0 })
+-- Ok 4
 export
 writeHeader : DbHeader -> Result DbError DbHeader
 writeHeader h =
@@ -618,18 +623,20 @@ writeHeader h =
     Err
       (Unsupported
         "cannot mutate: the database uses auto_vacuum, whose pointer-map pages a rewrite would drop")
-  else if h.schemaFormat /= 4 then
+  else if h.schemaFormat /= 4 && h.schemaFormat /= 0 then
     Err
       (Unsupported
         "cannot mutate: the database's schema format is \{intToString h.schemaFormat}; this library writes format 4")
   else
     Ok (advanced h)
 
--- The header with the change counter and the schema cookie one step on.
+-- The header with the change counter and the schema cookie one step on, in
+-- the schema format the encoder writes.
 advanced : DbHeader -> DbHeader
 advanced h = { h |
   changeCounter = nextCount h.changeCounter,
   schemaCookie = nextCount h.schemaCookie,
+  schemaFormat = 4,
 }
 
 -- A four-byte header counter, one step on.
@@ -758,13 +765,22 @@ byRowid a b = compare (keyedRowidOf a) (keyedRowidOf b)
 --   wide as the table; rowids are unique.  The pages and the indexes of the
 --   table are built from this one list, so they cannot disagree on a rowid.
 placeRows : Table -> List Row -> Result DbError (List Keyed)
-placeRows t rows0 = go 0 rows0 []
+placeRows t rows0 = go None rows0 []
   where
     go _ [] acc = sortedUnique t (reverse acc)
     go top (r :: rest) acc = do
       cs <- checkWidth t (cellsOfRow r)
-      rid <- rowidOfRow t (top + 1) r
-      go (max top rid) rest (Keyed { keyedRowid = rid, keyedCells = cs } :: acc)
+      rid <- rowidOfRow t (nextAfter top) r
+      go
+        (Some (optionOr rid (map (max rid) top)))
+        rest
+        (Keyed { keyedRowid = rid, keyedCells = cs } :: acc)
+
+-- The rowid a row without one takes: one more than the largest rowid so far,
+-- negative ones included, or 1 for none.
+nextAfter : Option Int -> Int
+nextAfter None = 1
+nextAfter (Some top) = top + 1
 
 sortedUnique : Table -> List Keyed -> Result DbError (List Keyed)
 sortedUnique t placed = do
@@ -986,6 +1002,7 @@ data EntryPlan =
 export
 build : DbImage -> Result DbError Bytes
 build img = do
+  _ <- refuseDuplicateTables (tableImagesOf (imageEntries img))
   tablePlans <- traverse planTable (tableImagesOf (imageEntries img))
   plans <- traverse (planEntry tablePlans) (imageEntries img)
   bytes <- assemble (imageHeader img) plans
@@ -1010,10 +1027,35 @@ imageTable ti = ti.table
 imageRows : TableImage -> List Row
 imageRows ti = ti.rows
 
+-- Two tables of one name (ASCII case folded, as SQLite names are) are
+-- `sqlite3`'s `table <name> already exists`; the plan of a table is found by
+-- name, so the second would otherwise be written with the first's rows.
+refuseDuplicateTables : List TableImage -> Result DbError Unit
+refuseDuplicateTables tis = go (S.fromList []) tis
+  where
+    go _ [] = Ok ()
+    go seen (ti :: rest) =
+      let n = tableName (imageTable ti)
+      if S.has (toUpper n) seen then
+        Err (SqlError "table \{n} already exists")
+      else
+        go (S.insert (toUpper n) seen) rest
+
+-- A table whose key or `UNIQUE` needs an automatic index is refused: the image
+-- would hold no such index, and `sqlite3` reads that file as malformed.
+refuseAutoIndex : Table -> Result DbError Unit
+refuseAutoIndex t = match autoIndexReason t
+  None => Ok ()
+  Some why => Err (Unsupported "cannot write to table \{tableName t}: \{why}")
+
+autoIndexReason : Table -> Option String
+autoIndexReason t = t.indexBlocker
+
 -- Place, encode and partition one table's rows.
 planTable : TableImage -> Result DbError TablePlan
 planTable ti = do
   let t = imageTable ti
+  _ <- refuseAutoIndex t
   placed <- placeRows t (imageRows ti)
   pending <- traverse (encodeKeyed (tableAlias t)) placed
   batches <- packLeaves pending [] [] 0

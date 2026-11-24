@@ -37,6 +37,7 @@ import lib.dbwriter.{
   buildDatabaseMulti,
   buildDatabaseMultiWithIndexes,
   emptyHeader,
+  emptyImage,
   tableFromSql,
   writeHeader,
 }
@@ -1337,4 +1338,163 @@ test "kept divergence K11: a sum overflow in a group sqlite3 never forms or neve
     expectEqual
       (OnRows "1|3;3|4;")
       (k11Outcome "SELECT g, sum(v) FROM s WHERE g <> 2 GROUP BY g ORDER BY g"),
+  ]
+
+-- ── Defects found after the builder landed ──────────────────────────────────
+
+-- A TEXT key needs an automatic index the builder cannot write, and a file
+-- without it is one `sqlite3` calls malformed.
+test "the typed writer refuses a TEXT key, and names the table and the key" =
+  expectEqual
+    (Err
+      (Unsupported
+        "cannot write to table k: PRIMARY KEY (name) is not the rowid alias"))
+    (buildTable
+      TableSchema {
+        schemaTableName = "k",
+        columns = [
+          Column { colName = "name", colType = TText, isPrimaryKey = True },
+          Column { colName = "n", colType = TInteger, isPrimaryKey = False },
+        ],
+      }
+      [[CText "x", CInt 1]])
+
+-- A file `sqlite3` only set a pragma on has schema format 0 (and text encoding
+-- 0); its first CREATE TABLE writes format 4 and keeps the pragma.
+pragmaOnlyDb : Result DbError Db
+pragmaOnlyDb = do
+  img <- toResult
+    (Internal "the fixture did not patch")
+    (foldThen patchOne emptyImage [(47, 0), (59, 0), (63, 5)])
+  fromBytes img
+
+formatAfter : String -> Result DbError (Int, Int, Int, Int)
+formatAfter sql = do
+  db <- pragmaOnlyDb
+  (next, _) <- runOut sql db
+  let h = dbHeader next
+  Ok (h.schemaFormat, h.userVersion, h.changeCounter, h.schemaCookie)
+
+-- `sqlite3` refuses nothing here: format 4 for the file it writes, counter and
+-- cookie one on from the pragma's own write.
+test "a file whose schema format is 0 takes a CREATE TABLE and is written as format 4; formats 1 to 3 and 5 are refused" = expectAll
+  [
+    expectEqual (Ok (4, 5, 1, 1)) (formatAfter "CREATE TABLE t(x)"),
+    expectEqual
+      (Ok [
+        Some
+          (Unsupported
+            "cannot mutate: the database's schema format is 2; this library writes format 4"),
+        Some
+          (Unsupported
+            "cannot mutate: the database's schema format is 3; this library writes format 4"),
+        Some
+          (Unsupported
+            "cannot mutate: the database's schema format is 5; this library writes format 4"),
+      ])
+      (traverse
+        (f => do
+          db <- patchedUsersDb [(47, f)]
+          Ok (errOnly (runOut "INSERT INTO users VALUES (3, 'cy')" db)))
+        [2, 3, 5]),
+  ]
+
+-- `sqlite3` runs `DELETE FROM t` as a truncate, which dirties the root page
+-- even of an empty table (the change counter goes up); a `WHERE`, however
+-- constant, is a scan that finds nothing, and every UPDATE of no row writes
+-- nothing.
+emptyTableDb : Result DbError Db
+emptyTableDb = do
+  img <- buildDatabaseMulti [("e", "CREATE TABLE e(z)", None, [])]
+  fromBytes img
+
+leftAloneOnEmpty : String -> Result DbError (Bool, Int)
+leftAloneOnEmpty sql = do
+  db <- emptyTableDb
+  (next, out) <- runOut sql db
+  Ok (dbBytes next == dbBytes db, outChanged out)
+
+test "DELETE FROM with no WHERE rewrites an empty table's file; a DELETE with any WHERE and every UPDATE of no row leave it alone" = expectAll
+  [
+    expectEqual (Ok (False, 0)) (leftAloneOnEmpty "DELETE FROM e"),
+    expectEqual (Ok (False, 0)) (leftAloneOnEmpty "delete from E;"),
+    expectEqual (Ok (True, 0)) (leftAloneOnEmpty "DELETE FROM e WHERE 1"),
+    expectEqual (Ok (True, 0)) (leftAloneOnEmpty "DELETE FROM e WHERE 0"),
+    expectEqual (Ok (True, 0)) (leftAloneOnEmpty "UPDATE e SET z = 1"),
+    expectEqual (Ok (True, True)) (do
+      db <- emptyTableDb
+      (next, _) <- runOut "DELETE FROM e" db
+      Ok (
+        (dbHeader next).changeCounter == (dbHeader db).changeCounter + 1,
+        (dbHeader next).schemaCookie == (dbHeader db).schemaCookie + 1,
+      )),
+  ]
+
+-- Table `u` holds one row at rowid 5 and table `n` is empty; the statements
+-- run in order and `table`'s `(a, v)` rows come back.
+rowsAfterAll : String -> List String -> Result DbError (List (List Cell))
+rowsAfterAll table sqls = do
+  img <- buildDatabaseMulti [
+    (
+      "u",
+      "CREATE TABLE u(a INTEGER PRIMARY KEY, v)",
+      Some 0,
+      [[CInt 5, CText "x"]],
+    ),
+    ("n", "CREATE TABLE n(a INTEGER PRIMARY KEY, v)", Some 0, []),
+  ]
+  db <- fromBytes img
+  done <- foldThen (d s => map fst (runOut s d)) db sqls
+  queryString done "SELECT a, v FROM \{table} ORDER BY 1" tCells
+
+-- `sqlite3` 3.46.1 on the same statements: a new rowid is one more than the
+-- largest rowid of the table at that moment, whatever its sign, and 1 for an
+-- empty table; a row with an explicit rowid below the largest changes nothing
+-- for the rows after it.
+test "a row without a rowid takes one more than the largest rowid, negative ones included" = expectAll
+  [
+    expectEqual
+      (Ok [[CInt (-5), CText "a"], [CInt (-4), CText "b"]])
+      (rowsAfterAll "n" [
+        "INSERT INTO n VALUES (-5, 'a')",
+        "INSERT INTO n(v) VALUES ('b')",
+      ]),
+    expectEqual
+      (Ok [
+        [CInt (-9), CText "c"],
+        [CInt (-8), CText "d"],
+        [CInt (-7), CText "e"],
+      ])
+      (rowsAfterAll "n" [
+        "INSERT INTO n VALUES (-9, 'c'), (NULL, 'd'), (NULL, 'e')",
+      ]),
+    expectEqual
+      (Ok [[CInt 0, CText "a"], [CInt 1, CText "b"]])
+      (rowsAfterAll "n" [
+        "INSERT INTO n VALUES (0, 'a')", "INSERT INTO n(v) VALUES ('b')"
+      ]),
+    expectEqual
+      (Ok [[CInt 1, CText "b"]])
+      (rowsAfterAll "n" ["INSERT INTO n(v) VALUES ('b')"]),
+    expectEqual
+      (Ok [
+        [CInt 3, CText "a"],
+        [CInt 5, CText "x"],
+        [CInt 6, CText "b"],
+        [CInt 7, CText "c"],
+      ])
+      (rowsAfterAll "u" [
+        "INSERT INTO u VALUES (3, 'a'), (NULL, 'b'), (NULL, 'c')",
+      ]),
+    expectEqual
+      (Ok [
+        [CInt 5, CText "x"],
+        [CInt 6, CText "b"],
+        [CInt 20, CText "c"],
+        [CInt 21, CText "d"],
+      ])
+      (rowsAfterAll "u" [
+        "INSERT INTO u(v) VALUES ('b')",
+        "INSERT INTO u VALUES (20, 'c'), (NULL, 'd')",
+      ]),
   ]

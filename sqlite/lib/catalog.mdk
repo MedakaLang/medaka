@@ -152,8 +152,10 @@ public export data Column = Column {
 
 -- | A table: its columns in declaration order, the index of the column that is
 --   the rowid (`None` when no column aliases it), its root page and stored
---   `CREATE` text, and the reason this library may not write it (`None` when it
---   may).
+--   `CREATE` text, the reason this library may not write it (`None` when it
+--   may) and the reason the table needs an automatic index (a `UNIQUE` or a
+--   primary key that is not the rowid alias; `None` when it needs none).  An
+--   image of such a table without that index is a file `sqlite3` calls malformed.
 public export data Table = Table {
   name : String,
   columns : List Column,
@@ -161,6 +163,7 @@ public export data Table = Table {
   rootPage : Int,
   createSql : String,
   writeBlocker : Option String,
+  indexBlocker : Option String,
 } deriving (Eq, Debug)
 
 -- | A secondary index this library can search: a plain, ascending, BINARY-collated,
@@ -1249,6 +1252,7 @@ data Parsed = Parsed {
   pColumns : List Column,
   pAlias : Option Int,
   pWriteBlocker : Option String,
+  pIndexBlocker : Option String,
   pUnreadable : Option String,
 }
 
@@ -1383,6 +1387,11 @@ buildParsed name cols cons opts = do
     pColumns = columnsOf (opts.optStrict || opts.optWithoutRowid) alias pk cols,
     pAlias = alias,
     pWriteBlocker = head blockers,
+    pIndexBlocker =
+      head
+        (flatMap colIndexBlockers cols
+          ++ flatMap consIndexBlockers cons
+          ++ pkBlocker pk alias),
     pUnreadable = unreadableReason opts.optWithoutRowid cols,
   }
 
@@ -1498,6 +1507,16 @@ colBlockers c = map (b => "\{b} on column '\{c.cpName}'") c.cpBlockers
 
 consBlockers : ConsParse -> List String
 consBlockers (ConsParse _ bs) = bs
+
+-- The blockers that are an automatic index: a column's `UNIQUE`, in the words
+-- `colBlockers` gives it.
+colIndexBlockers : ColParse -> List String
+colIndexBlockers c =
+  if elem "UNIQUE" c.cpBlockers then ["UNIQUE on column '\{c.cpName}'"] else []
+
+-- A table-level `UNIQUE` constraint.
+consIndexBlockers : ConsParse -> List String
+consIndexBlockers (ConsParse _ bs) = filter (== "UNIQUE table constraint") bs
 
 -- A primary key that is not the rowid alias needs an automatic index that this
 -- library cannot write.
@@ -1636,6 +1655,7 @@ tableOfParsed p root sql = Table {
   rootPage = root,
   createSql = sql,
   writeBlocker = p.pWriteBlocker,
+  indexBlocker = p.pIndexBlocker,
 }
 
 -- The text of one `CREATE` statement, read whole: a trailing `;` and trailing
