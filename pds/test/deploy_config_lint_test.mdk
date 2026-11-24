@@ -202,7 +202,16 @@ healthpingTimerDirectives = [
 ]
 
 healthpingTimerForbidden : List (String, String)
-healthpingTimerForbidden = [("persistent-replay", "^Persistent=true$")]
+healthpingTimerForbidden = [
+  ("persistent-replay", "^Persistent=true$"),
+  ("requires-service", "^Requires="),
+]
+
+{- | A timer activates the service of the same name, so `Requires=` adds
+   nothing but two harms: the service runs whenever the timer starts, and
+   stopping the service stops the timer. -}
+backupTimerForbidden : List (String, String)
+backupTimerForbidden = [("requires-service", "^Requires=")]
 
 {- | `curl -f` is what makes the ping conditional on a healthy answer rather
    than on a reachable socket: without it a 500 is still an exit-0 fetch and
@@ -798,6 +807,11 @@ test "pds-backup.timer replays a missed backup" =
     "pds/pds-backup.timer is missing a required directive"
     (missingDirectives (backupTimer ()) backupTimerDirectives)
 
+test "pds-backup.timer does not require its service" =
+  expectNoFindings
+    "pds-backup.timer carries Requires=, which runs a backup at every timer start"
+    (presentForbidden (backupTimer ()) backupTimerForbidden)
+
 test "pds-healthping.service probes the health route and fails on HTTP errors" =
   expectNoFindings
     "pds/pds-healthping.service is missing a required directive"
@@ -815,7 +829,7 @@ test "pds-healthping.timer carries its own schedule directives" =
 
 test "pds-healthping.timer does not replay a missed ping" =
   expectNoFindings
-    "pds/pds-healthping.timer replays missed pings, which reports health for an outage"
+    "pds/pds-healthping.timer replays a missed ping or requires its service"
     (presentForbidden (healthpingTimer ()) healthpingTimerForbidden)
 
 test "pds-alert@.service carries its own oneshot and curl directives" =
@@ -1449,6 +1463,26 @@ test "mutation control: a replaying healthping timer is caught" =
     "a replaying healthping timer (Persistent=true)"
     (presentIn (replayingHealthpingTimer ()) healthpingTimerForbidden)
 
+test "mutation control: a backup timer that requires its service is caught" =
+  expectFindings
+    "a backup timer carrying Requires=pds-backup.service"
+    (presentIn
+      (mutantOf
+        (backupTimer ())
+        "pds-backup.timer.requires"
+        (appending "Requires=pds-backup.service"))
+      backupTimerForbidden)
+
+test "mutation control: a healthping timer that requires its service is caught" =
+  expectFindings
+    "a healthping timer carrying Requires=pds-healthping.service"
+    (presentIn
+      (mutantOf
+        (healthpingTimer ())
+        "pds-healthping.timer.requires"
+        (appending "Requires=pds-healthping.service"))
+      healthpingTimerForbidden)
+
 test "mutation control: the Persistent=true copy still passes the timer roster" =
   expectNoFindings
     "the Persistent=true copy was expected to pass the directive roster"
@@ -1555,6 +1589,7 @@ gradedPatterns =
     + length outboundUnitForbidden
     + length backupServiceDirectives
     + length backupTimerDirectives
+    + length backupTimerForbidden
     + length healthpingServiceDirectives
     + length healthpingServiceForbidden
     + length healthpingTimerDirectives
@@ -1563,9 +1598,9 @@ gradedPatterns =
     + length alertServiceForbidden
 
 patternFloor : Int
-patternFloor = 114
+patternFloor = 116
 
-test "deploy_config_lint grades at least PATTERN_FLOOR=114 patterns" =
+test "deploy_config_lint grades at least PATTERN_FLOOR=116 patterns" =
   if gradedPatterns >= patternFloor then
     Pass
       ">= \{intToString patternFloor} patterns"
@@ -1592,7 +1627,7 @@ declaredAssertions () =
     (readFile (underRoot "pds/test/deploy_config_lint_test.mdk"))
 
 assertionFloor : Int
-assertionFloor = 80
+assertionFloor = 85
 
 test "deploy_config_lint declares at least its assertion floor of `test` blocks" =
   let want = ">= \{intToString assertionFloor} `test` blocks"
