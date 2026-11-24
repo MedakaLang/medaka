@@ -916,6 +916,75 @@ test "an UPDATE or DELETE that changes no stored row answers the input Db" = exp
     expectEqual (Ok (False, 1)) (leftAlone "DELETE FROM users WHERE id = 2"),
   ]
 
+-- A REAL column stores a whole-number REAL as the integer, so zero of either
+-- sign is the same stored bytes; a column with no affinity keeps a REAL as it
+-- is.  Each answer is whether `sqlite3` 3.46.1 leaves the file as it was.
+negZero : Float
+negZero = 0.0 * -1.0
+
+oneCellDb : String -> Cell -> Result DbError Db
+oneCellDb sql c = do
+  img <- databaseBytes [(sql, [[c]])]
+  fromBytes img
+
+-- Whether `sql` left the database byte-identical.
+leftAloneOn : Result DbError Db -> String -> Result DbError Bool
+leftAloneOn made sql =
+  flatMap
+    (db => do
+      (next, _) <- runOut sql db
+      Ok (dbBytes next == dbBytes db))
+    made
+
+test "an UPDATE of a REAL column to the other zero, or to its whole value, changes nothing; any other value does" = expectAll
+  [
+    expectEqual
+      (Ok True)
+      (leftAloneOn
+        (oneCellDb "CREATE TABLE f(r REAL)" (CFloat 0.0))
+        "UPDATE f SET r = -0.0"),
+    expectEqual
+      (Ok True)
+      (leftAloneOn
+        (oneCellDb "CREATE TABLE f(r REAL)" (CFloat 0.0))
+        "UPDATE f SET r = '-0.0'"),
+    expectEqual
+      (Ok True)
+      (leftAloneOn
+        (oneCellDb "CREATE TABLE f(r REAL)" (CFloat negZero))
+        "UPDATE f SET r = 0.0"),
+    expectEqual
+      (Ok True)
+      (leftAloneOn
+        (oneCellDb "CREATE TABLE f(r REAL)" (CFloat negZero))
+        "UPDATE f SET r = -0.0"),
+    expectEqual
+      (Ok True)
+      (leftAloneOn
+        (oneCellDb "CREATE TABLE f(r REAL)" (CInt 1))
+        "UPDATE f SET r = 1.0"),
+    expectEqual
+      (Ok False)
+      (leftAloneOn
+        (oneCellDb "CREATE TABLE f(r REAL)" (CFloat 0.0))
+        "UPDATE f SET r = 1.0"),
+    expectEqual
+      (Ok False)
+      (leftAloneOn
+        (oneCellDb "CREATE TABLE f(r REAL)" (CFloat 0.0))
+        "UPDATE f SET r = 0.5"),
+    expectEqual
+      (Ok False)
+      (leftAloneOn
+        (oneCellDb "CREATE TABLE f(r)" (CFloat 0.0))
+        "UPDATE f SET r = -0.0"),
+    expectEqual
+      (Ok True)
+      (leftAloneOn
+        (oneCellDb "CREATE TABLE f(r)" (CFloat 0.0))
+        "UPDATE f SET r = 0.0"),
+  ]
+
 -- `users` beside the view `uv`, as `sqlite3` stores one.
 viewEntry : SchemaEntry
 viewEntry = SchemaEntry {

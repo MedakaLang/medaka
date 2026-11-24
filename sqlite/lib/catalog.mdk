@@ -352,8 +352,9 @@ realify (CInt64 x) = CFloat (W.toFloat x)
 realify (CText s) = realFromText s
 realify c = c
 
--- A float with no fractional part becomes an INTEGER (SQLite's rule), when it
--- lies strictly inside the 64-bit range; at or past either end it stays a REAL.
+-- | A float with no fractional part becomes an INTEGER (SQLite's rule), when it
+--   lies strictly inside the 64-bit range; at or past either end it stays a REAL.
+export
 intIfExact : Float -> Cell
 intIfExact f = match W.exactFloat f
   Some x => intCell x

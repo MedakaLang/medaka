@@ -87,6 +87,7 @@ import lib.sqlite.{
   withRowid,
 }
 import lib.catalog.{
+  Affinity(..),
   Catalog,
   Column,
   SchemaEntry,
@@ -96,6 +97,7 @@ import lib.catalog.{
   columnName,
   entries,
   hasIndexes,
+  intIfExact,
   isRowidName,
   tableAlias,
   tableName,
@@ -249,14 +251,28 @@ replaceRowsOf _ _ other = other
 withRows : List Row -> TableImage -> TableImage
 withRows given ti = { ti | rows = given }
 
--- Whether two row lists store the same: the same rowids, in order, with the
--- same encoded records.  A statement whose target's rows store the same
+-- Whether two row lists of `t` store the same: the same rowids, in order, with
+-- the same encoded records.  A statement whose target's rows store the same
 -- changes nothing, and `sqlite3` leaves such a file byte-identical.
-sameStoredRows : List (Int, List Cell) -> List (Int, List Cell) -> Bool
-sameStoredRows before after = map storedForm before == map storedForm after
+sameStoredRows : Table -> List (Int, List Cell) -> List (Int, List Cell) -> Bool
+sameStoredRows t before after =
+  let affs = map (c => c.affinity) t.columns
+  map (storedForm affs) before == map (storedForm affs) after
 
-storedForm : (Int, List Cell) -> (Int, Result String (Option Bytes))
-storedForm (rid, cells) = (rid, map fromArray (encodeRecord cells))
+storedForm : List Affinity ->
+  (Int, List Cell) ->
+  (Int, Result String (Option Bytes))
+storedForm affs (rid, cells) =
+  (rid, map fromArray (encodeRecord (storedCells affs cells)))
+
+-- `sqlite3` stores a whole-number REAL in a REAL column as the integer, so a
+-- REAL that differs from another only in its sign of zero is the same stored
+-- bytes; a column of any other affinity keeps the REAL as it is.
+storedCells : List Affinity -> List Cell -> List Cell
+storedCells (AffReal :: affs) ((CFloat f) :: cells) =
+  intIfExact f :: storedCells affs cells
+storedCells (_ :: affs) (c :: cells) = c :: storedCells affs cells
+storedCells _ cells = cells
 
 -- ---------------------------------------------------------------------------
 -- The shared read-transform-rewrite engine
@@ -297,7 +313,7 @@ rewriteTableAs truncating verb db table f = do
     (Internal "\{verb}: table not found: \{table}")
     (rowsOfTable img stored)
   (newRows, cnt) <- f target rows
-  if not truncating && sameStoredRows rows newRows then
+  if not truncating && sameStoredRows target rows newRows then
     Ok (db, cnt)
   else do
     bytes <- build (withTableRows stored newRows img)

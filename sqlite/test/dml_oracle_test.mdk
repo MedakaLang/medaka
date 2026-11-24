@@ -3741,6 +3741,49 @@ test "INSERT beside the largest rowid answers as sqlite3 does; one that needs th
     "empty-top-then-auto sqlite3=0 cli=69 untouched ok \{rowidRefusal}\n",
   ]
 
+-- # A REAL that stores as the same bytes
+--
+-- `sqlite3` stores a whole-number REAL in a REAL column as the integer, so
+-- `UPDATE ... SET r = -0.0` over a stored 0.0 (or the reverse) writes the same
+-- bytes and leaves the file as it was; a column with no affinity keeps the
+-- REAL, and the sign of zero with it.
+
+zeroScript : String
+zeroScript = join "\n" [
+  "set +e; cd $d; cli=$d/cli",
+  "stored() { if cmp -s $1 $2; then echo same; else echo changed; fi; }",
+  "zerocase() { rm -rf zc; mkdir zc; sqlite3 zc/seed.db \"CREATE TABLE a(c $2); INSERT INTO a VALUES($3);\"; cp zc/seed.db zc/s.db; cp zc/seed.db zc/c.db; sqlite3 zc/s.db \"UPDATE a SET c = $4\"; $cli zc/c.db \"UPDATE a SET c = $4\"; echo \"$1 sqlite3=$(stored zc/seed.db zc/s.db) cli=$(stored zc/seed.db zc/c.db) $(sqlite3 zc/c.db 'PRAGMA integrity_check')\"; }",
+  "zerocase real-0-to-neg0 REAL 0.0 -0.0",
+  "zerocase real-0-to-neg0-text REAL 0.0 \"'-0.0'\"",
+  "zerocase real-neg0-to-0 REAL -0.0 0.0",
+  "zerocase real-neg0-to-neg0 REAL -0.0 -0.0",
+  "zerocase real-1-to-1 REAL 1.0 1.0",
+  "zerocase real-1-to-int-1 REAL 1.0 1",
+  "zerocase real-0-to-1 REAL 0.0 1.0",
+  "zerocase real-0-to-half REAL 0.0 0.5",
+  "zerocase plain-0-to-neg0 '' 0.0 -0.0",
+  "zerocase plain-0-to-0 '' 0.0 0.0",
+  "zerocase numeric-0-to-neg0 NUMERIC 0.0 -0.0",
+  "zerocase text-0-to-neg0-text TEXT 0.0 \"'-0.0'\"",
+]
+
+test "UPDATE of a REAL column to a REAL that stores as the same bytes leaves the file, as sqlite3 does; a column with no affinity keeps the sign of zero" = scriptTest
+  zeroScript
+  [
+    "real-0-to-neg0 sqlite3=same cli=same ok\n",
+    "real-0-to-neg0-text sqlite3=same cli=same ok\n",
+    "real-neg0-to-0 sqlite3=same cli=same ok\n",
+    "real-neg0-to-neg0 sqlite3=same cli=same ok\n",
+    "real-1-to-1 sqlite3=same cli=same ok\n",
+    "real-1-to-int-1 sqlite3=same cli=same ok\n",
+    "real-0-to-1 sqlite3=changed cli=changed ok\n",
+    "real-0-to-half sqlite3=changed cli=changed ok\n",
+    "plain-0-to-neg0 sqlite3=changed cli=changed ok\n",
+    "plain-0-to-0 sqlite3=same cli=same ok\n",
+    "numeric-0-to-neg0 sqlite3=same cli=same ok\n",
+    "text-0-to-neg0-text sqlite3=changed cli=changed ok\n",
+  ]
+
 -- # The corpus against `sqlite3`
 --
 -- One shell run per class: it builds each seed's database with `sqlite3`, then
