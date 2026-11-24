@@ -211,6 +211,11 @@ notBase64Rows = [
   ),
   ("a non-ASCII letter", refusedAs (NotBase64Line 2) (cert ["Zm9é"])),
   (
+    "a NUL byte",
+    refusedAs (NotBase64Line 2) (cert ["Zm9\0"]),
+  ),
+  ("a form feed", refusedAs (NotBase64Line 2) (cert ["Zm9\u{0c}"])),
+  (
     "a BEGIN line short of its dashes, inside a block",
     refusedAs
       (NotBase64Line 3)

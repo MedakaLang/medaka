@@ -2,8 +2,10 @@
 
    A block is a line `-----BEGIN <label>-----`, the base64 of its content on
    the lines after, and a line `-----END <label>-----` with the same label,
-   each boundary line with spaces and tabs allowed before and after it (RFC
-   7468 § 3: `preeb *WSP eol`, and `laxtextualmsg = *W preeb`). A line ends in
+   each boundary line with spaces and tabs allowed after it (RFC 7468 § 3:
+   `preeb *WSP eol`) and, more leniently than the RFC, before it (the RFC allows
+   leading whitespace only before a BEGIN, `laxtextualmsg = *W preeb`; OpenSSL
+   refuses it there). A line ends in
    `\n`, `\r` or `\r\n`, which is one end (RFC 7468 § 2: a parser must handle
    the different newline conventions). Text outside a block is ignored (RFC 7468 § 2),
    so a bundle may carry comments between its blocks; inside a block the
