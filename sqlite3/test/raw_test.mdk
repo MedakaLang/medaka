@@ -1,0 +1,169 @@
+{- | The raw layer, `lib.raw` and `lib.cmem`, against the system SQLite.
+
+   Each row builds `test/probes/raw_probe.mdk` inside the project, runs a case
+   of it and compares its stdout with the text written here. The expected text
+   comes from the header (`sqlite3.h` 3.46.1), the `sqlite3` command-line shell
+   (`typeof`, `hex`, `substr`, `changes()`), or arithmetic, and never from a run
+   of the binding. The same binary is then run under valgrind memcheck. -}
+
+import probe_support.{
+  buildProbe, gradeLines, inScratch, makeVendor, oracleLine, requireTool,
+  runMemcheck, runProbe
+}
+import string.{split, toInt}
+import test.{Expectation, expectEach, fail}
+
+-- # Expected output, one block per probe case
+
+-- 2^63 - 1, -2^63, 2^62 (the `Int` boundary is at 2^62) and one value past
+-- -2^62; the shell's typeof is integer for each, so the column type is 1 (SQLITE_INTEGER).
+expectedI64 : String
+expectedI64 =
+  """
+  i64 row 9223372036854775807 type=1
+  i64 row -9223372036854775808 type=1
+  i64 row 4611686018427387904 type=1
+  i64 row -4611686018427387905 type=1
+  i64 row 0 type=1
+  i64 sqlmatch=5
+  i64 literal 9223372036854775807 -9223372036854775808 4611686018427387904
+  i64 close=0
+  """
+
+-- The shell's `hex('a'||char(0)||'b')` is 610062 and `hex('héllo')` is
+-- 68C3A96C6C6F; `CAST(x'ff41' AS TEXT)` is the two bytes FF 41.
+expectedText : String
+expectedText =
+  """
+  text read nul bytes=[|97, 0, 98|] utf8=True
+  text read bad bytes=[|255, 65|] utf8=False
+  text read mb bytes=[|104, 195, 169, 108, 108, 111|] utf8=True
+  text read mb equal=True
+  text bind hex=610062 typeof=text bytes=3
+  text bind hex=68C3A96C6C6F typeof=text bytes=6
+  text close=0
+  """
+
+-- The pattern is byte i = (7 * i + 3) mod 256; its first eight bytes are
+-- 03 0A 11 18 1F 26 2D 34 and its last seven, at n = 1048576, are
+-- D2 D9 E0 E7 EE F5 FC. The shell's `substr(x'...', -7)` takes the last seven
+-- bytes (or all of a shorter blob) and `hex` of an empty value is empty.
+expectedBlob : String
+expectedBlob =
+  """
+  blob pat n=0 bind=0 type=4 len=0 sqllen=0 ok=True head= tail=
+  blob pat n=1 bind=0 type=4 len=1 sqllen=1 ok=True head=03 tail=03
+  blob pat n=7 bind=0 type=4 len=7 sqllen=7 ok=True head=030A11181F262D tail=030A11181F262D
+  blob pat n=8 bind=0 type=4 len=8 sqllen=8 ok=True head=030A11181F262D34 tail=0A11181F262D34
+  blob pat n=1048576 bind=0 type=4 len=1048576 sqllen=1048576 ok=True head=030A11181F262D34 tail=D2D9E0E7EEF5FC
+  blob ff n=7 bind=0 type=4 len=7 sqllen=7 ok=True head=FFFFFFFFFFFFFF tail=FFFFFFFFFFFFFF
+  blob ff n=8 bind=0 type=4 len=8 sqllen=8 ok=True head=FFFFFFFFFFFFFFFF tail=FFFFFFFFFFFFFF
+  """
+
+-- IEEE 754 for the values; column type 2 is SQLITE_FLOAT and 5 SQLITE_NULL.
+-- A bound NaN is stored as NULL, so its column reads 0.0 with type 5. The
+-- shell's `typeof(9e999)` is `real` and `9e999` is +inf.
+expectedReal : String
+expectedReal =
+  """
+  real inf type=2 sqltype=real value=+inf
+  real -inf type=2 sqltype=real value=-inf
+  real -0.0 type=2 sqltype=real value=-0.0
+  real 0.1+0.2 type=2 sqltype=real value=0.30000000000000004
+  real nan type=5 sqltype=null value=0.0
+  real sql 9e999 equal=1
+  real sql -9e999 equal=1
+  real close=0
+  """
+
+-- The version line is the shell's own, from the same library: `version` and
+-- `sourceid` are `sqlite_version()` and `sqlite_source_id()`, and the number
+-- is major * 1000000 + minor * 1000 + patch (header, `SQLITE_VERSION_NUMBER`).
+-- The other rows follow the header: `SELEKT 1` is a syntax error (code 1) with
+-- the shell's text; a duplicate key with extended result codes on answers 2067
+-- = 19 | (8 << 8) (`SQLITE_CONSTRAINT_UNIQUE`); the default attached limit is
+-- 10 (`.limit attached`); an invalid limit id answers -1; offset 9 is the end of
+-- `SELECT 1;`; `changes()` and `last_insert_rowid()` after three inserted rows
+-- are 3 and 3; stmt_readonly is true for BEGIN, ATTACH and SELECT
+-- and false for INSERT and BEGIN IMMEDIATE (header, sqlite3_stmt_readonly).
+expectedCtl : String -> String -> Int -> String
+expectedCtl version sourceId number =
+  """
+  ctl meta version=\{version} number=\{intToString number} sourceid=\{sourceId} errstr0=not an error errstr19=constraint failed
+  ctl err syntax rc=1 ext=1 msg=near "SELEKT": syntax error
+  ctl err unique rc=2067 ext=2067 msg=UNIQUE constraint failed: u.a
+  ctl stmt params=2
+  ctl changes=3 rowid=3
+  ctl cols=2 name0=x name1=b
+  ctl clear=0 reset=0
+  ctl readonly select=True insert=False begin=True beginImmediate=False attach=True
+  ctl autocommit before=True inside=False after=True
+  ctl busy=0
+  ctl tail offset=9
+  ctl bindnull rc=0 typeof=null
+  ctl limit attached=10 set0=10 now=0 invalid=-1
+  ctl close=0
+  """
+
+-- The shell's version string as the library number: "3.46.1" is 3046001.
+versionNumber : String -> Result String Int
+versionNumber version = match split "." version
+  [a, b, c] => match (toInt a, toInt b, toInt c)
+    (Some x, Some y, Some z) => Ok (x * 1000000 + y * 1000 + z)
+    _ => Err "version \{version} is not three integers"
+  _ => Err "version \{version} is not major.minor.patch"
+
+-- # Rows
+
+cases : List String
+cases = ["i64", "text", "blob", "real", "ctl"]
+
+-- The expected text of a case; `ctl` needs the shell's version and source id.
+expectedFor : String -> <Exec> Result String String
+expectedFor "i64" = Ok expectedI64
+expectedFor "text" = Ok expectedText
+expectedFor "blob" = Ok expectedBlob
+expectedFor "real" = Ok expectedReal
+expectedFor _ = do
+  out <- oracleLine "sqlite3" [
+    ":memory:",
+    "SELECT sqlite_version() || char(10) || sqlite_source_id()",
+  ]
+  match split "\n" out
+    [version, sourceId] =>
+      map (expectedCtl version sourceId) (versionNumber version)
+    _ => Err "unexpected shell output: \{out}"
+
+gradeCase : (String -> <Exec, IO> Result String String) ->
+  String ->
+  <Exec, IO> Expectation
+gradeCase runner which = match expectedFor which
+  Err e => fail e
+  Ok expected => gradeLines expected (runner which)
+
+gradeAll : (String -> <Exec, IO> Result String String) ->
+  List String ->
+  <Exec, IO> List (String, Expectation)
+gradeAll _ [] = []
+gradeAll runner (c :: cs) = (c, gradeCase runner c) :: gradeAll runner cs
+
+test "the tools the rows need are present" = expectEach [
+  ("valgrind", requireTool "valgrind"),
+  ("sqlite3", requireTool "sqlite3"),
+]
+
+-- Every value row, native: the I64 edges, TEXT with NUL, invalid UTF-8 and
+-- multibyte by the pointer path, BLOB of 0, 1, 7, 8 and 1048576 bytes, REAL
+-- edges, NaN binding NULL, and the control calls.
+test "raw and cmem rows, native" = inScratch (scratch => match makeVendor ()
+  Err e => fail e
+  Ok _ => match buildProbe scratch "raw_probe"
+    Err e => fail e
+    Ok bin => expectEach (gradeAll (runProbe bin) cases))
+
+-- The same binary under memcheck: no invalid read or write on any case.
+test "raw and cmem rows, memcheck" = inScratch (scratch => match makeVendor ()
+  Err e => fail e
+  Ok _ => match buildProbe scratch "raw_probe"
+    Err e => fail e
+    Ok bin => expectEach (gradeAll (runMemcheck bin) cases))

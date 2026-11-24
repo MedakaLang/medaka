@@ -1,0 +1,133 @@
+{- | Runner support for the sqlite3 tests: build a probe program inside the
+   project, run it, and run it again under valgrind memcheck.
+
+   A test under `medaka test` cannot link a call to an extern, so every check
+   that reaches C is a program under `test/probes/`, built here with the
+   project's own manifest (the `[foreign-libraries]` line applies only to the
+   project of the program being built). A missing tool is a failed row naming
+   the tool, never a skipped one. -}
+
+import string.{trim}
+import test.{Expectation, expectEqualLines, fail, pass}
+import test_process.{boundedVerbSeconds, medakaBin, medakaRoot, withScratchDir}
+
+-- | The project directory: `sqlite3/` under the tree root.
+export
+projectDir : Unit -> <IO> String
+projectDir () = "\{medakaRoot ()}/sqlite3"
+
+-- | The probe source `test/probes/<name>.mdk`.
+export
+probeSource : String -> <IO> String
+probeSource name = "\{projectDir ()}/test/probes/\{name}.mdk"
+
+-- A spawn that must exit 0, its stdout on success.
+okStdout : String -> Result String (Int, String, String) -> Result String String
+okStdout what (Err e) = Err "\{what}: could not spawn: \{e}"
+okStdout what (Ok (code, out, err)) =
+  if code == 127 then
+    Err "\{what}: not found or not runnable (exit 127): \{err}"
+  else if code /= 0 then
+    Err "\{what}: exit \{intToString code}\n\{out}\{err}"
+  else
+    Ok out
+
+{- | Passes when the tool answers `--version`, and otherwise fails naming it.
+
+   The tools the runners depend on (valgrind, sqlite3, strace) are
+   checked first by name, so a machine without one reports the tool and not an
+   unrelated mismatch. -}
+export
+requireTool : String -> <Exec> Expectation
+requireTool tool =
+  match okStdout tool (boundedVerbSeconds 30 tool ["--version"])
+    Err e => fail "required tool missing: \{e}"
+    Ok _ => pass
+
+{- | Makes `vendor/libsqlite3.so` in the project with `make vendor`; the
+   build of any probe needs it. Ok the make output. -}
+export
+makeVendor : Unit -> <Exec, IO> Result String String
+makeVendor () =
+  okStdout
+    "make -C sqlite3 vendor"
+    (boundedVerbSeconds 120 "make" ["-C", projectDir (), "vendor"])
+
+{- | Builds the probe `test/probes/<name>.mdk` into `scratch` with
+   `medaka build`, with TMPDIR set to `scratch` so the build writes nothing
+   elsewhere. Ok the path of the binary. -}
+export
+buildProbe : String -> String -> <Exec, IO> Result String String
+buildProbe scratch name =
+  let out = "\{scratch}/\{name}"
+  let spawn = boundedVerbSeconds 600 "env" [
+    "TMPDIR=\{scratch}",
+    "MEDAKA_ROOT=\{medakaRoot ()}",
+    medakaBin (),
+    "build",
+    probeSource name,
+    "-o",
+    out,
+  ]
+  map (_ => out) (okStdout "medaka build \{name}" spawn)
+
+-- A probe binary with PROBE_CASE set to `which`.
+probeCommand : String -> List String -> List String
+probeCommand which rest = ["PROBE_CASE=\{which}"] ++ rest
+
+{- | Runs the built probe on case `which`; Ok its stdout when it exits 0. -}
+export
+runProbe : String -> String -> <Exec> Result String String
+runProbe bin which =
+  okStdout
+    "probe \{which}"
+    (boundedVerbSeconds 300 "env" (probeCommand which [bin]))
+
+{- | Runs the built probe on case `which` under valgrind memcheck, with the
+   project's collector suppressions; Ok its stdout when valgrind reports
+   nothing (exit 0 under `--error-exitcode=99`, empty stderr). -}
+export
+runMemcheck : String -> String -> <Exec, IO> Result String String
+runMemcheck bin which =
+  let spawn =
+    boundedVerbSeconds
+      1800
+      "env"
+      (probeCommand which [
+        "valgrind",
+        "--error-exitcode=99",
+        "--suppressions=\{projectDir ()}/test/gc.supp",
+        "-q",
+        bin,
+      ])
+  match spawn
+    Err e => Err "memcheck \{which}: could not spawn: \{e}"
+    Ok (code, out, err) =>
+      if code == 127 then
+        Err "memcheck \{which}: valgrind not runnable (exit 127): \{err}"
+      else if code /= 0 then
+        Err "memcheck \{which}: exit \{intToString code}\n\{err}"
+      else if trim err /= "" then
+        Err "memcheck \{which}: stderr not empty\n\{err}"
+      else
+        Ok out
+
+{- | Grades a probe's stdout against the expected text, line by line. -}
+export
+gradeLines : String -> Result String String -> Expectation
+gradeLines _ (Err e) = fail e
+gradeLines expected (Ok out) = expectEqualLines expected (trim out)
+
+{- | The first line of the stdout of the command, the oracle's answer.
+
+   Ok the trimmed stdout, or Err naming the command. -}
+export
+oracleLine : String -> List String -> <Exec> Result String String
+oracleLine cmd args = map trim (okStdout cmd (boundedVerbSeconds 60 cmd args))
+
+{- | Runs `body` with a fresh scratch directory that is removed afterwards;
+   a convenience re-export so a runner imports one module. -}
+export
+inScratch : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+inScratch body = withScratchDir body
