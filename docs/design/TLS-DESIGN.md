@@ -1,6 +1,7 @@
 # A TLS 1.3 client in pure Medaka
 
-Status: DESIGN, 2026-11-16. Nothing built. No tracking issue yet: the GitHub
+Status: DESIGN, 2026-11-16. The primitives and the `tls` codec, key schedule and
+record protection are built (§ 8); the engine and the drivers are not. No tracking issue yet: the GitHub
 organisation is flagged, so issues are drafted as files and filed when it is
 restored.
 
@@ -314,6 +315,11 @@ pair. `x509/lib` may load `xcrypto/lib` and `xcrypto/vartime`. `tls/lib` may loa
 `x509/lib`: it may not spell an import of it. No `testkit/` directory of a
 dependency is in any row.
 
+Code that holds a secret byte lives in `xcrypto/lib`, behind opaque types.
+`tls/lib` holds labels and public bytes: it may import from `xcrypto` only the
+names of an allow-list, as group imports, and a real-tree test in
+`tls/test/boundary_test.mdk` holds that (`tls/README.md`, "The import rule").
+
 An HTTPS client is the first consumer and is a separate, later project. The
 request codec exists as `pds/lib/httpclient.mdk` and imports only stdlib
 modules, so it can move out of the PDS manifest when that project starts.
@@ -340,7 +346,12 @@ The states are one sum type, one constructor per point in the RFC 8446
 handshake where the client waits. A message that arrives in the wrong state
 has no arm to land in except the one that sends `unexpected_message`. Keys and
 secrets are opaque types with no `Debug` or `Display` impl, so they cannot be
-interpolated into a diagnostic.
+interpolated into a diagnostic. `Prk`, `AeadKey`, `Iv`, `MacKey` and
+`PrivateKey` are such types in `xcrypto/lib`, and `Protection` is one in
+`tls/lib`: no module of the tree gives them an impl, and an `impl` written
+elsewhere type-checks but cannot reach the bytes. The key schedule compares a
+secret with known bytes only through an equality verdict, never by reading it
+out (`xcrypto/README.md`, "Derivations").
 
 ### 4.2 The drivers
 
@@ -500,9 +511,9 @@ SHA-256), as `pds/test/VECTOR-PROVENANCE.txt` does. None is an inline literal.
 |---|---|
 | each primitive | the RFC's own vectors, then Wycheproof (`C2SP/wycheproof`, `testvectors_v1`), which is mostly negative cases |
 | path validation | `C2SP/x509-limbo`, a corpus of chains with expected verdicts |
-| key schedule | the traffic secrets in the RFC 8448 traces |
+| key schedule | the secrets, IVs, Finished messages and transcript hashes in the RFC 8448 traces: sections 3, 6 and 7 from the private keys, every labelled block of sections 4 and 5 one by one |
 | engine, hostile peer | a scripted peer in the test, feeding records straight to `step`: truncated and oversized records, messages out of order, a bad Finished, a 1.2 downgrade, KeyUpdate floods |
-| interoperation | `openssl s_server` on loopback, driven through `stdlib/test_process.mdk`, with a test authority and a set of deliberately bad certificates |
+| interoperation | `openssl s_server` on loopback: a live handshake driven through `stdlib/process.mdk`'s synchronous handle and graded by the server's key log, one recorded session replayed offline, and ChaCha20-Poly1305 records graded against Python `cryptography`'s (`tls/README.md`). A test authority and a set of deliberately bad certificates are not built |
 | effect guarantees | the boundary test, a checked-in manifest for a pinned example, and fixtures that must be refused with the diagnostics in § 2.2 |
 
 Both Wycheproof and x509-limbo were reachable on 2026-11-16. Wycheproof is
@@ -517,8 +528,9 @@ traces use AES-128-GCM, so a full byte-for-byte replay waits for that suite;
 until then they check the secrets, which depend only on the hash. The phase-4
 codec vendors RFC 8446 and RFC 8448 whole under `tls/test/vectors/`, and reads
 and rewrites every vendored plaintext record and every vendored handshake
-message byte for byte (`tls/README.md`); it does not check the traces' secrets
-or their protected records, which need the key schedule and record protection.
+message byte for byte (`tls/README.md`); the key schedule and the transcript
+reproduce the traces' secrets, IVs, Finished messages and hashes, and the
+traces' protected records, which are AES-128-GCM, are not replayed.
 
 SHA-384 and SHA-512 are graded by Wycheproof's `hmac_sha384_test.json` and
 `hmac_sha512_test.json`, vendored from the same commit with a ledger row each
@@ -558,8 +570,8 @@ sites is a manual probe and never a gate.
 | 1 | constant-time set: HKDF, ChaCha20, Poly1305, the AEAD, X25519, with the audit harness | 0 |
 | 2 | variable-time set: natural numbers, SHA-384 and SHA-512, RSA verify (PKCS #1 v1.5 and PSS), and ECDSA verify over P-256 with SHA-256 and P-384 with SHA-384 are built | 0 |
 | 3 | the `x509` project. Built: strict DER, algorithm identifiers and public keys, the certificate envelope (`x509/README.md`). Not built: name matching, path validation, trust stores, PEM | 2 |
-| 4 | the `tls` project and its engine. Built: the codec, which is record framing, handshake framing and reassembly, and the extension and message readers and writers, against vendored RFC 8446 and RFC 8448 (`tls/README.md`). Not built: record protection, the key schedule, the transcript, the state machine and the engine | 1 |
-| 5 | drivers, `connect`, OpenSSL interoperation, manifests | 3, 4 |
+| 4 | the `tls` project and its engine. Built: the codec, which is record framing, handshake framing and reassembly, and the extension and message readers and writers, against vendored RFC 8446 and RFC 8448; the transcript hash; the key schedule; ChaCha20-Poly1305 record protection; and, in `tls/testkit`, a test-only client that completes a handshake with `openssl s_server` (`tls/README.md`). Not built: the state machine, the engine, HelloRetryRequest handling and alerts as outputs, and AES-128-GCM records | 1 |
+| 5 | drivers, `connect`, OpenSSL interoperation of the engine (the test-only client of phase 4 is built), manifests | 3, 4 |
 | 6 | an HTTPS GET and an interoperation survey | 5 |
 | 7 | AES-128-GCM in constant time, then the full RFC 8448 replay | 6 |
 
@@ -567,10 +579,10 @@ A project is created with its first module, and its boundary test with it, so
 no project ever holds a gate that scans nothing.
 
 Phases 1, 2 and the DER half of 3 are independent and can run in parallel. The
-DER half of 3 is built, in `x509/lib`, and so is the codec half of 4, in
-`tls/lib`; name matching, path validation, trust stores and PEM are not, and
-neither are record protection, the key schedule, the transcript, the state
-machine and the engine. The
+DER half of 3 is built, in `x509/lib`, and so are the codec, the transcript, the
+key schedule and the record protection of 4, in `tls/lib`; name matching, path
+validation, trust stores and PEM are not, and neither are the state machine and
+the engine. The
 decision-bearing parts are the constant-time contract, path validation and the
 state machine. The vector-driven primitives are mechanical once their contract
 is written.
