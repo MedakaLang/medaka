@@ -1,0 +1,368 @@
+{- | Statements with values, `lib.db`: `exec`, `executeMany`, `execRows`,
+   `query`, `fold`, `transaction`, `lastInsertRowid` and `changes`.
+
+   Each row builds the probe `db_query_probe` inside the project, runs one case
+   of it in a directory of its own, and compares three things with the text
+   written here: the probe's stdout, the files left in the directory, and what
+   the `sqlite3` command-line shell reads from the files afterwards. The
+   expected text comes from the shell (typeof, hex, printf, message texts, the
+   changes and rowid it reports for the same statements), from the header
+   (`sqlite3.h` 3.46.1: extended result codes), from arithmetic (the byte
+   patterns), or from the binding's own refusals (kind and code only), and
+   never from a run of the binding. The same binary is then run under
+   valgrind memcheck. -}
+
+import probe_support.{
+  Case(..), buildProbe, expectSignatures, gradeAll, inScratch, makeVendor,
+  requireTool, runMemcheckIn, runProbeIn
+}
+
+import test.{Expectation, expectEach, fail}
+
+-- # Expected output, one block per probe case
+
+-- Seventeen values written through parameters into an untyped column and read
+-- back. INTEGER is exact at the 64-bit edges and at 2^62 (an `Int` is 63 bits,
+-- so `getInt` of 2^62 is a Mismatch naming `getI64`); REAL keeps -0.0 and the
+-- two infinities, and a NaN is refused before the call (the shell would read
+-- NULL for it): the row count is 17. TEXT is bound by its byte length, so the
+-- embedded NUL is kept, `""` is TEXT and not NULL (row 12 against row 13);
+-- the BLOB of length 0 binds through zeroblob and reads back as an empty BLOB,
+-- not NULL. The shell reads the same storage classes, hex bytes and REALs.
+-- The bad-text table holds `x'ff41'` stored as TEXT: the whole read is a
+-- Mismatch, a valid row of it reads, and `CAST(a AS BLOB)` is the escape.
+-- Row 6 is -0.0: the shell prints it as `0.0`, the binding keeps the sign.
+valuesCase : Case
+valuesCase = Case {
+  name = "values",
+  setup = [
+    "sqlite3 v.db \"CREATE TABLE bad(a); INSERT INTO bad VALUES (CAST(x'ff41' AS TEXT)), (CAST(x'6162' AS TEXT))\"",
+  ],
+  expected =
+    """
+    values create ok
+    values puts changes=17
+    values nan kind=Mismatch code=20
+    values row 1 INTEGER 9223372036854775807
+    values row 2 INTEGER -9223372036854775808
+    values row 3 INTEGER 4611686018427387904
+    values row 4 INTEGER -4611686018427387905
+    values row 5 REAL 0.30000000000000004
+    values row 6 REAL zero-
+    values row 7 REAL inf+
+    values row 8 REAL inf-
+    values row 9 REAL 2.5
+    values row 10 TEXT [104,195,169,108,108,111,32,226,156,147]
+    values row 11 TEXT [97,0,98]
+    values row 12 TEXT []
+    values row 13 NULL
+    values row 14 BLOB []
+    values row 15 BLOB [0]
+    values row 16 BLOB [1,2,3,4,5,6,7]
+    values row 17 BLOB [255,0,1,2,3,4,5,128]
+    values getInt 2^62 kind=Mismatch code=20 msg=INTEGER 4611686018427387904 in column a does not fit Int; read it with getI64
+    values getI64 2^62 ok
+    values bad text kind=Mismatch code=20 msg=column a holds TEXT that is not UTF-8; select CAST(a AS BLOB)
+    values bad good row TEXT [97,98]
+    values bad cast 0 BLOB [255,65]
+    values bad cast 1 BLOB [97,98]
+    """,
+  files = ["v.db"],
+  oracles = [
+    (
+      "sqlite3 v.db \"SELECT group_concat(k || ':' || typeof(a), ' ') FROM (SELECT k, a FROM v ORDER BY k)\"",
+      "1:integer 2:integer 3:integer 4:integer 5:real 6:real 7:real 8:real 9:real 10:text 11:text 12:text 13:null 14:blob 15:blob 16:blob 17:blob",
+    ),
+    (
+      "sqlite3 v.db \"SELECT group_concat(a, ' ') FROM (SELECT a FROM v WHERE k <= 4 ORDER BY k)\"",
+      "9223372036854775807 -9223372036854775808 4611686018427387904 -4611686018427387905",
+    ),
+    (
+      "sqlite3 v.db \"SELECT group_concat(printf('%!.17g', a), ' ') FROM (SELECT a FROM v WHERE k BETWEEN 5 AND 9 ORDER BY k)\"",
+      "0.30000000000000004 0.0 Inf -Inf 2.5",
+    ),
+    (
+      "sqlite3 v.db \"SELECT group_concat(k || '=' || hex(a), ' ') FROM (SELECT k, a FROM v WHERE k IN (10, 11, 12, 14, 15, 16, 17) ORDER BY k)\"",
+      "10=68C3A96C6C6F20E29C93 11=610062 12= 14= 15=00 16=01020304050607 17=FF00010203040580",
+    ),
+    ("sqlite3 v.db \"SELECT count(*) FROM v\"", "17"),
+  ],
+}
+
+-- A BLOB of 100,000 bytes, byte i being (7 i + 3) mod 256, round-trips byte for
+-- byte: the first eight bytes are 3, 10, 17, 24, 31, 38, 45, 52 and the last
+-- eight (i = 99992 to 99999) are 43, 50, 57, 64, 71, 78, 85, 92, in hex
+-- 030A11181F262D34 and 2B323940474E555C, which the shell reads as well.
+blobCase : Case
+blobCase = Case {
+  name = "blob",
+  setup = [],
+  expected =
+    """
+    blob create ok
+    blob put big changes=1
+    blob read big len=100000 equal=true
+    blob read first=[3,10,17,24,31,38,45,52] last=[43,50,57,64,71,78,85,92]
+    """,
+  files = ["blob.db"],
+  oracles = [
+    (
+      "sqlite3 blob.db \"SELECT length(a), hex(substr(a, 1, 8)), hex(substr(a, 99993, 8)) FROM b WHERE k = 1\"",
+      "100000|030A11181F262D34|2B323940474E555C",
+    ),
+  ],
+}
+
+-- Each guard of D-ROWS. `query` and `fold` run only a read-only statement that
+-- returns columns (a DELETE, an INSERT, a CREATE, BEGIN and COMMIT are Misuse,
+-- and the table is unchanged: the shell reads 2 rows, sum 30, and only the
+-- table and its unique index in the schema); one statement per call (a second
+-- statement is Misuse; a trailing `;` or comment is not a statement; empty and
+-- comment-only text hold none); the parameter count equals the statement's
+-- (SQLite itself binds a missing one as NULL). A NaN is refused before the
+-- call, in `exec` and in a later row of `executeMany`, and a short row anywhere
+-- in `executeMany` refuses the whole call: nothing is written. SQLite's own
+-- failures keep the shell's message: a syntax error, a missing table, a
+-- UNIQUE failure on a column (extended code 2067 = 19 | 8<<8) and on the
+-- rowid (1555 = 19 | 6<<8), both from the header. A read-only handle reads
+-- and a write through it is ReadOnly (8) with the shell's message.
+guardsCase : Case
+guardsCase = Case {
+  name = "guards",
+  setup = [
+    "sqlite3 g.db \"CREATE TABLE t(k INTEGER PRIMARY KEY, u TEXT UNIQUE, n INTEGER); INSERT INTO t VALUES (1,'a',10),(2,'b',20)\"",
+    "sqlite3 ro.db \"CREATE TABLE t(a INTEGER); INSERT INTO t VALUES (1)\"",
+  ],
+  expected =
+    """
+    guards query select ok rows=2
+    guards query delete kind=Misuse code=21
+    guards query insert kind=Misuse code=21
+    guards query create kind=Misuse code=21
+    guards query begin kind=Misuse code=21
+    guards query commit kind=Misuse code=21
+    guards query two statements kind=Misuse code=21
+    guards query trailing semicolon ok rows=1
+    guards query trailing comment ok rows=1
+    guards query empty kind=Misuse code=21
+    guards query comment only kind=Misuse code=21
+    guards fold delete kind=Misuse code=21
+    guards fold two statements kind=Misuse code=21
+    guards exec two statements kind=Misuse code=21
+    guards exec empty kind=Misuse code=21
+    guards execRows two statements kind=Misuse code=21
+    guards executeMany two statements kind=Misuse code=21
+    guards params missing kind=Range code=25
+    guards params extra kind=Range code=25
+    guards params for none kind=Range code=25
+    guards params ok rows=1
+    guards executeMany short row kind=Range code=25
+    guards nan exec kind=Mismatch code=20
+    guards nan executeMany kind=Mismatch code=20
+    guards syntax kind=SqlError code=1 msg=near "SELEKT": syntax error
+    guards no such table kind=SqlError code=1 msg=no such table: nosuch
+    guards unique kind=ConstraintFailed code=2067 msg=UNIQUE constraint failed: t.u
+    guards primary kind=ConstraintFailed code=1555 msg=UNIQUE constraint failed: t.k
+    guards readonly query ok rows=1
+    guards readonly exec kind=ReadOnly code=8 msg=attempt to write a readonly database
+    """,
+  files = ["g.db", "ro.db"],
+  oracles = [
+    ("sqlite3 g.db \"SELECT count(*), sum(n) FROM t\"", "2|30"),
+    (
+      "sqlite3 g.db \"SELECT group_concat(name) FROM (SELECT name FROM sqlite_master ORDER BY name)\"",
+      "sqlite_autoindex_t_1,t",
+    ),
+    ("sqlite3 ro.db \"SELECT count(*) FROM t\"", "1"),
+  ],
+}
+
+-- Counts and rows. The shell, run through the same statements, reports
+-- changes() 3 and last_insert_rowid() 3 after inserting three rows, changes() 2
+-- after the update, and for `INSERT ... RETURNING` the rows 4|d|80 and 5|e|100
+-- with changes() 2 and rowid 5. `exec` answers the rows a statement changed:
+-- 0 for a CREATE TABLE that follows an update (the shell's changes() would
+-- still read 2) and 0 for a DELETE that matches nothing. A column's name is its
+-- alias or its expression text (the shell's header reads `k|name|y*2`).
+rowsCase : Case
+rowsCase = Case {
+  name = "rows",
+  setup = [],
+  expected =
+    """
+    rows create ok
+    rows insert changes=3
+    rows lastInsertRowid=3
+    rows changes=3
+    rows update changes=2
+    rows changes after update=2
+    rows create after update changes=0
+    rows delete none changes=0
+    rows names=[k,name,y*2]
+    rows query row k=2 x=b y=21
+    rows query row k=3 x=c y=31
+    rows query none rows=0
+    rows fold sum=62
+    rows fold with parameter sum=52
+    rows fold names=a,b,c
+    rows fold none acc=0
+    rows returning row k=4 x=d y2=80
+    rows returning row k=5 x=e y2=100
+    rows lastInsertRowid after returning=5
+    rows changes after returning=2
+    rows execRows plain rows=0
+    """,
+  files = ["r.db"],
+  oracles = [
+    (
+      "sqlite3 r.db \"SELECT group_concat(k || x || y, ',') FROM r\"",
+      "1a10,2b21,3c31,4d40,5e50",
+    ),
+  ],
+}
+
+-- Transactions. A body's `Ok` commits (1 row); a body's `Err` rolls back, and
+-- the error is the body's, whether it is the binding's own or SQLite's (the
+-- rows the body inserted are gone: count 1 each time); a transaction inside a
+-- transaction is Misuse, and the outer body, returning that error, rolls back;
+-- a transaction while a manual BEGIN is open is Misuse. A deferred foreign key
+-- violation makes COMMIT fail (the shell: `FOREIGN KEY constraint failed`,
+-- extended code SQLITE_CONSTRAINT_FOREIGNKEY = 19 | 3<<8 = 787) and leaves
+-- the transaction open: the binding rolls it back, so `c` stays empty and the
+-- next transaction works. The shell reads the file afterwards: t holds the
+-- committed row 1 and the later row 5.
+txCase : Case
+txCase = Case {
+  name = "tx",
+  setup = [],
+  expected =
+    """
+    tx create ok
+    tx foreign keys ok
+    tx commit value=7
+    tx count after commit=1
+    tx body error kind=Unsupported code=69 msg=stop
+    tx count after body error=1
+    tx sql error kind=SqlError code=1 msg=no such table: nosuch
+    tx count after sql error=1
+    tx nested kind=Misuse code=21
+    tx count after nested=1
+    tx manual begin kind=Misuse code=21
+    tx manual rollback ok
+    tx commit failure kind=ConstraintFailed code=787 msg=FOREIGN KEY constraint failed
+    tx child rows=0
+    tx after failed commit value=8
+    tx count final=2
+    tx close ok
+    """,
+  files = ["t.db"],
+  oracles = [
+    (
+      "sqlite3 t.db \"SELECT group_concat(a) FROM (SELECT a FROM t ORDER BY a)\"",
+      "1,5",
+    ),
+    ("sqlite3 t.db \"SELECT count(*) FROM c\"", "0"),
+  ],
+}
+
+-- A thousand rows written by one `executeMany` inside a transaction, then read
+-- by `fold` counting them: 1000 rows, the sum of 0 to 999 is 499500. The shell
+-- reads the same count and sum, and the text column of two rows.
+bulkCase : Case
+bulkCase = Case {
+  name = "bulk",
+  setup = [],
+  expected =
+    """
+    bulk create ok
+    bulk executeMany changes=1000
+    bulk fold count=1000 sum=499500
+    bulk query rows=1000
+    """,
+  files = ["big.db"],
+  oracles = [
+    ("sqlite3 big.db \"SELECT count(*), sum(a) FROM big\"", "1000|499500"),
+    (
+      "sqlite3 big.db \"SELECT group_concat(s, ',') FROM (SELECT s FROM big WHERE a IN (0, 999) ORDER BY a)\"",
+      "row 0,row 999",
+    ),
+  ],
+}
+
+-- After `close`, each new entry is Misuse (21) answered without a call into C;
+-- the transaction body never runs.
+closedCase : Case
+closedCase = Case {
+  name = "closed",
+  setup = [],
+  expected =
+    """
+    closed open ok
+    closed close ok
+    closed exec kind=Misuse code=21 msg=the database is closed
+    closed executeMany kind=Misuse code=21 msg=the database is closed
+    closed execRows kind=Misuse code=21 msg=the database is closed
+    closed query kind=Misuse code=21 msg=the database is closed
+    closed fold kind=Misuse code=21 msg=the database is closed
+    closed transaction kind=Misuse code=21 msg=the database is closed
+    closed lastInsertRowid kind=Misuse code=21 msg=the database is closed
+    closed changes kind=Misuse code=21 msg=the database is closed
+    """,
+  files = ["c.db"],
+  oracles = [],
+}
+
+-- # Rows
+
+cases : List Case
+cases = [
+  valuesCase,
+  blobCase,
+  guardsCase,
+  rowsCase,
+  txCase,
+  bulkCase,
+  closedCase,
+]
+
+type Runner = String -> String -> String -> <Exec, IO> Result String String
+
+-- Builds the probe in a scratch directory and grades every case in a
+-- directory of its own, with the runner `run`.
+withProbe : String -> Runner -> <Exec, IO, FileRead, FileWrite> Expectation
+withProbe mode run = inScratch (scratch => match makeVendor ()
+  Err e => fail e
+  Ok _ => match buildProbe scratch "db_query_probe"
+    Err e => fail e
+    Ok bin => expectEach (gradeAll run bin "\{scratch}/\{mode}" cases))
+
+test "the tools the rows need are present" = expectEach [
+  ("valgrind", requireTool "valgrind"),
+  ("sqlite3", requireTool "sqlite3"),
+]
+
+test "statement rows, native" = withProbe "native" runProbeIn
+
+test "statement rows, memcheck" = withProbe "memcheck" runMemcheckIn
+
+-- # The signatures `medaka check` prints
+
+-- The rows of the contract's shapes: the operations that can write charge the
+-- read and the write of the handle's own index, `query` and `fold` charge only
+-- the read, `fold` and `transaction` carry their callback's row, and the two
+-- counters touch no file. The printer sorts atoms and renames type variables in
+-- order.
+expectedSignatures : List String
+expectedSignatures = [
+  "exec : Db p -> String -> List Value -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p, FileWrite p> Result DbError Int",
+  "executeMany : Db p -> String -> List (List Value) -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p, FileWrite p> Result DbError Int",
+  "execRows : Db p -> String -> List Value -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p, FileWrite p> Result DbError (List Row)",
+  "query : Db p -> String -> List Value -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p> Result DbError (List Row)",
+  "fold : Db p -> String -> List Value -> a -> (a -> Row -> <b> a) -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p | b> Result DbError a",
+  "transaction : Db p -> (Db p -> <a> Result DbError b) -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p, FileWrite p | a> Result DbError b",
+  "lastInsertRowid : Db p -> <FFI \"c/sqlite3\"> Result DbError I64",
+  "changes : Db p -> <FFI \"c/sqlite3\"> Result DbError Int",
+]
+
+test "lib.db prints the statement signatures" =
+  expectSignatures expectedSignatures

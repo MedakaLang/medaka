@@ -9,27 +9,15 @@
    refusals, and never from a run of the binding. The same binary is then run
    under valgrind memcheck, and once under strace for the files it opens. -}
 
-import list.{filter, sort}
+import list.{filter}
 import path.{basename}
 import probe_support.{
-  buildProbe, gradeLines, inDir, inScratch, makeVendor, oracleLine, projectDir,
-  requireTool, runMemcheckIn, runProbeIn, runStraceIn
+  Case(..), buildProbe, expectSignatures, gradeAll, inScratch, makeVendor,
+  oracleLine, requireTool, runMemcheckIn, runProbeIn, runStraceIn
 }
-import string.{
-  contains, cutBetween, endsWith, join, lines, split, startsWith, stripPrefix
-}
+import string.{contains, cutBetween, endsWith, lines, startsWith, stripPrefix}
 import test.{Expectation, expectAll, expectEach, expectNoFindings, fail, pass}
-import test_process.{boundedVerbSeconds, medakaBin}
-
--- One probe case: the shell commands that prepare its directory, the stdout it
--- must print, the files it must leave, and the shell reads of those files.
-data Case = Case {
-  name : String,
-  setup : List String,
-  expected : String,
-  files : List String,
-  oracles : List (String, String),
-}
+import test_process.{boundedVerbSeconds}
 
 -- # Expected output, one block per probe case
 
@@ -263,36 +251,6 @@ shellVersion () = oracleLine "sqlite3" [":memory:", "SELECT sqlite_version()"]
 
 type Runner = String -> String -> String -> <Exec, IO> Result String String
 
--- A case's setup commands, run in its directory (created first).
-prepareDir : String -> Case -> <Exec> Result String Unit
-prepareDir dir c = match boundedVerbSeconds 30 "mkdir" ["-p", dir]
-  Err e => Err "mkdir \{dir}: \{e}"
-  Ok _ => setupAll dir c.setup
-
-setupAll : String -> List String -> <Exec> Result String Unit
-setupAll _ [] = Ok ()
-setupAll dir (cmd :: rest) = match inDir dir cmd
-  Err e => Err e
-  Ok _ => setupAll dir rest
-
-oracleRow : String -> (String, String) -> <Exec> Expectation
-oracleRow dir (cmd, want) = gradeLines want (inDir dir cmd)
-
--- The stdout, the files left and the shell reads of one case.
-gradeCase : Runner -> String -> String -> Case -> <Exec, IO> Expectation
-gradeCase run bin root c =
-  let dir = "\{root}/\{c.name}"
-  match prepareDir dir c
-    Err e => fail e
-    Ok _ =>
-      let got = run dir bin c.name
-      let left = inDir dir "ls -A | sort"
-      expectAll [
-        gradeLines c.expected got,
-        gradeLines (join "\n" (sort c.files)) left,
-        expectAll (map (oracleRow dir) c.oracles),
-      ]
-
 cases : String -> List Case
 cases version = [
   basicCase version,
@@ -305,13 +263,6 @@ cases version = [
   scriptCase,
   straceCase,
 ]
-
-gradeAll : Runner ->
-  String ->
-  String ->
-  List Case ->
-  <Exec, IO> List (String, Expectation)
-gradeAll run bin root = map (c => (c.name, gradeCase run bin root c))
 
 -- Builds the probe in a scratch directory and grades every case in a
 -- directory of its own, with the runner `run`.
@@ -344,10 +295,6 @@ test "connection rows, memcheck" = withProbe "memcheck" runMemcheckIn
 -- and shared libraries, /proc and /sys, and an anonymous temporary file.
 allowedNames : List String
 allowedNames = ["a.db", "a.db-journal", "a.db-wal", "a.db-shm", ".", ""]
-
-firstOf : List String -> String
-firstOf [] = ""
-firstOf (x :: _) = x
 
 -- Whether `path` (as strace shows it) is in the allowed set for the case
 -- directory `dir`.
@@ -428,20 +375,4 @@ expectedSignatures = [
 ]
 
 test "lib.db prints the contract's signatures" =
-  let file = "\{projectDir ()}/lib/db.mdk"
-  match boundedVerbSeconds 120 (medakaBin ()) ["check", file]
-    Err e => fail e
-    Ok (code, out, err) =>
-      if code /= 0 then
-        fail "medaka check: exit \{intToString code}\n\{out}\{err}"
-      else
-        expectEach (map (signatureRow (lines out)) expectedSignatures)
-
-signatureRow : List String -> String -> (String, Expectation)
-signatureRow printed want = (
-  firstOf (split " : " want),
-  if elem want printed then
-    pass
-  else
-    fail "no printed signature equals: \{want}",
-)
+  expectSignatures expectedSignatures

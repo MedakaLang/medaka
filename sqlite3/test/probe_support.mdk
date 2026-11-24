@@ -7,8 +7,9 @@
    project of the program being built). A missing tool is a failed row naming
    the tool, never a skipped one. -}
 
-import string.{trim}
-import test.{Expectation, expectEqualLines, fail, pass}
+import list.{sort}
+import string.{join, lines, split, trim}
+import test.{Expectation, expectAll, expectEach, expectEqualLines, fail, pass}
 import test_process.{boundedVerbSeconds, medakaBin, medakaRoot, withScratchDir}
 
 -- | The project directory: `sqlite3/` under the tree root.
@@ -192,6 +193,62 @@ gradeLines : String -> Result String String -> Expectation
 gradeLines _ (Err e) = fail e
 gradeLines expected (Ok out) = expectEqualLines (trim expected) (trim out)
 
+{- | One probe case: the shell commands that prepare its directory, the stdout
+   it must print, the files it must leave, and the shell reads of those files
+   (a command and the text it must print). -}
+public export data Case = Case {
+  name : String,
+  setup : List String,
+  expected : String,
+  files : List String,
+  oracles : List (String, String),
+}
+
+-- A case's setup commands, run in its directory (created first).
+prepareDir : String -> Case -> <Exec> Result String Unit
+prepareDir dir c = match boundedVerbSeconds 30 "mkdir" ["-p", dir]
+  Err e => Err "mkdir \{dir}: \{e}"
+  Ok _ => setupAll dir c.setup
+
+setupAll : String -> List String -> <Exec> Result String Unit
+setupAll _ [] = Ok ()
+setupAll dir (cmd :: rest) = match inDir dir cmd
+  Err e => Err e
+  Ok _ => setupAll dir rest
+
+oracleRow : String -> (String, String) -> <Exec> Expectation
+oracleRow dir (cmd, want) = gradeLines want (inDir dir cmd)
+
+-- | The probe's stdout, the files left and the shell reads of one case, run
+-- by `run` in the directory `root/<case name>`.
+export
+gradeCase : (String -> String -> String -> <Exec, IO> Result String String) ->
+  String ->
+  String ->
+  Case ->
+  <Exec, IO> Expectation
+gradeCase run bin root c =
+  let dir = "\{root}/\{c.name}"
+  match prepareDir dir c
+    Err e => fail e
+    Ok _ =>
+      let got = run dir bin c.name
+      let left = inDir dir "ls -A | sort"
+      expectAll [
+        gradeLines c.expected got,
+        gradeLines (join "\n" (sort c.files)) left,
+        expectAll (map (oracleRow dir) c.oracles),
+      ]
+
+-- | Grades every case, naming each by its case name.
+export
+gradeAll : (String -> String -> String -> <Exec, IO> Result String String) ->
+  String ->
+  String ->
+  List Case ->
+  <Exec, IO> List (String, Expectation)
+gradeAll run bin root = map (c => (c.name, gradeCase run bin root c))
+
 {- | The first line of the stdout of the command, the oracle's answer.
 
    Ok the trimmed stdout, or Err naming the command. -}
@@ -205,3 +262,31 @@ export
 inScratch : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
 inScratch body = withScratchDir body
+
+-- The name of a printed signature: the text before its first ` : `.
+nameOf : List String -> String
+nameOf [] = ""
+nameOf (x :: _) = x
+
+signatureRow : List String -> String -> (String, Expectation)
+signatureRow printed want = (
+  nameOf (split " : " want),
+  if elem want printed then
+    pass
+  else
+    fail "no printed signature equals: \{want}",
+)
+
+{- | Passes when `medaka check` of `lib/db.mdk` prints each of the signature
+   lines in `wanted`. -}
+export
+expectSignatures : List String -> <Exec, IO> Expectation
+expectSignatures wanted =
+  let file = "\{projectDir ()}/lib/db.mdk"
+  match boundedVerbSeconds 120 (medakaBin ()) ["check", file]
+    Err e => fail e
+    Ok (code, out, err) =>
+      if code /= 0 then
+        fail "medaka check: exit \{intToString code}\n\{out}\{err}"
+      else
+        expectEach (map (signatureRow (lines out)) wanted)
