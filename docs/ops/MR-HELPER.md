@@ -81,7 +81,9 @@ Each poll reads the MR and its newest pipeline and prints one line per change
 | 8 | `NOT_ON_MAIN` | (`land`) merged, but the head is not on `main` |
 | 9 | `ERROR` | ten consecutive failed reads, bad arguments, or `main` could not be fetched |
 
-**Arming in `land`.** Green is not the end: the MR must be armed so the train takes it. If it is not
+**Arming in `land`.** Green is not the end: the MR must be armed so the train takes it. With the project's
+train enforcement on, arming is the only way to merge: auto-merge routes the MR to the train, and a plain API
+merge is rejected. If it is not
 armed and `$GITLAB_TOKEN_FILE` is set, `land` arms it through the API and re-reads. With no token it
 waits three polls and reports `STUCK` with the ways to arm it (the UI, or a push with
 `-o merge_request.merge_when_pipeline_succeeds`). A cancelled **train** pipeline is not RED: a car
