@@ -1764,7 +1764,7 @@ verb already plans before the lock (`planNow`, `pds/shell/layout_upgrade.mdk:501
 
 | # | Promise |
 |---|---|
-| PL1 | It takes no lock, reads no lock, and writes nothing. The tree is byte-identical, `.lock` included. `--plan` with `--force-lock` is a usage error |
+| PL1 | It takes no lock and writes nothing. The tree is byte-identical, `.lock` included. It looks at the lock without taking it: a `.lock` that is not a directory is refused as the run refuses it, and a holder whose heartbeat is fresh is added to its output as a last line. `--plan` with `--force-lock` is a usage error |
 | PL2 | It takes the flags the run takes (`--did`, `--handle`, and the `--hostname` PL6 adds) and makes every refusal the run would make before its lock, including every pre-application §12.6 adds. A `--plan` that exits 0 means the run's own plan, made the same way, passes |
 | PL3 | Exit 0 with the steps, or with "already layout 2". Exit 1 with the refusal on stderr, or for a usage error |
 | PL4 | It prints no secret: paths, the DID, the handle, counts and `genesis` values only |
@@ -1844,14 +1844,26 @@ after an exit 0. What the spike measured at its base is in the findings below (C
 |---|---|---|---|---|---|
 | `head`, `credential`, `sessions`, `preferences`, `blocks`, `blobs` | relative or absolute link inside `data/` | 1 | `upgrade-layout: data/<entry> is a symbolic link, and the upgrade moves the account's entries by rename …` | identical | — |
 | the same six | link out of `data/`, or dangling | 1 | `upgrade-layout: data/<entry> is listed but cannot be examined: data/<entry> is outside the granted authority ["data/*"]` | identical | — |
+| anything beneath `blocks/` and `blobs/`: a shard directory, a block or blob file, a `.mime` sidecar, `.staging` | a link, wherever it points (the rename carries it one directory deeper, where a relative one dangles) | 1 | `upgrade-layout: data/blocks/<shard>/<file> is a symbolic link, and the upgrade moves the account's entries by rename …` (a link out of `data/`, or dangling: `… is listed but cannot be examined: …`) | identical | the layout-1 binary serves a relative link; the remedy is the entry itself in its place, and the re-run converges and serves the same listing and bytes |
 | `head`, `credential`, `sessions`, `preferences` | fifo (`head` too: it no longer hangs) | 1 | `upgrade-layout: data/<entry> is not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it` | identical | — |
 | the same four | wrong kind (a directory) | 1 | `upgrade-layout: data/<entry> is a directory, and a regular file is read there; move it aside` | identical | — |
 | `blocks`, `blobs` | fifo, wrong kind | 1 | `upgrade-layout: data/<entry> is not a directory, and a directory is read there; move it aside` | identical | — |
+| `data/events` | fifo, file | 1 | `upgrade-layout: data/events is not a directory, and a directory is read there; move it aside` | identical | the layout-1 binary refuses it too |
+| `data/events/.staging`, `data/blocks/.staging`, `data/blobs/.staging` | file, fifo | 1 | `upgrade-layout: data/<store>/.staging is not a directory, and a directory is read there; move it aside` | identical | the start's sweep refuses the same, with this text |
+| the same three | dangling, or out of `data/` | 1 | `upgrade-layout: data/<store>/.staging is listed but cannot be examined: … is outside the granted authority …` | identical | the start's sweep refuses the same, with this text (it panicked) |
+| `data/layout.tmp`; `handle`, `handle.tmp`, `genesis`, `genesis.tmp` in `data/accounts/<did>/` | directory, fifo, link | 1 | `upgrade-layout: data/accounts/<did>/handle is not a regular file, and the upgrade writes a file there: move it aside, then run again` | identical | — |
+| `data/accounts/<did>/status` | a value the start refuses | 1 | `upgrade-layout: data/accounts/<did>/status: status: not a status progress value …` | identical | — |
 | any file entry | hard link | 0 | (none) | upgraded | LISTENING |
 | `secrets/key.hex` | any link that resolves | 1 | `upgrade-layout: the signing key cannot be read as the next start reads it: secrets/key.hex is a symbolic link: put the key file itself there …` | identical | the layout-1 binary still serves |
 | `secrets/key.hex` | dangling link | 1 | `… secrets/key.hex cannot be examined: secrets/key.hex is outside the granted authority …` | identical | — |
 | `secrets/key.hex` | fifo (0600 or 0644), directory | 1 | `… secrets/key.hex is not a regular file` | identical | — |
 | `secrets/key.hex` | mode 0644, absent | 1 | `… signing key secrets/key.hex is mode 0644 …` / `no signing key at secrets/key.hex …` | identical | — |
+| `secrets/key.hex` | not hex, not 32 bytes | 1 | `… the signing key cannot be read as the next start reads it: signing key secrets/key.hex is not hex …` / `signing key secrets/key.hex: sign.secretKeyFromBytes: expected a 32-byte scalar in 1..n-1` | identical | — |
+| `secrets/accounts/<did>` | a file, or a link out of the grant | 1 | `… the signing key cannot be read as the next start reads it: secrets/accounts/<did> is not a directory` (or `cannot be examined`) | identical | — |
+| `data/session-secret`, with no `secrets/token.hex` | dangling, or out of `data/` | 1 | `upgrade-layout: the next start would refuse the session-token secret: data/session-secret cannot be examined: …` | identical | the start refuses the same by name (it panicked) |
+| `--did` | more than 255 bytes | 1 | `upgrade-layout: hosting: account DID is <n> bytes: layout 2 names the account's directories for its DID …` | identical | — |
+| `data/.lock` | a file, a dangling link | 1, and `--plan` 1 | `upgrade-layout: data directory data/: data/.lock is not a directory, so it cannot hold this directory's lock …` | identical | — |
+| a live holder of `data/.lock`, and the pre-lock plan refuses | — | 1 | `upgrade-layout: data directory data/ is already locked by another process (data/.lock/gen.<n>, last heartbeat <s>s ago) …`, in place of what a plan made beside the holder's writes found | identical | — |
 | `secrets/key.hex` | hard link | 0 | (none) | upgraded | LISTENING |
 | `data/head.tmp`, `credential.tmp`, `preferences.tmp`, `sessions.tmp` | directory | 1 | `upgrade-layout: data/head.tmp is a directory where an interrupted replace leaves a staged file, and the upgrade removes that file: move the directory aside, then run again` | identical | — |
 | `data/head.tmp` | link (any), fifo, hard link, a torn file | 0 | (none) | upgraded | LISTENING (the residue is unlinked) |

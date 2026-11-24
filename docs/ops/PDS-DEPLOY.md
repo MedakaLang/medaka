@@ -1447,9 +1447,11 @@ and the rollback both need the old binary.
    answers `upgrade-layout: data/ is already layout 2; nothing to do` and
    writes nothing. `--force-lock` takes the lock without waiting for a
    heartbeat that stopped; use it only for a lock a dead server left behind.
-   A symbolic link among the account's entries, or at the key, is refused by
-   name (a file or directory must be there): remove the link and copy the real
-   thing to its path (`cp -pR`, keeping `0600` on a file), then run again.
+   A symbolic link among the account's entries, at the key, or anywhere
+   beneath `blocks/` and `blobs/` (a shard directory, a block or blob file, a
+   `.mime` file, `.staging`), whatever it points at, is refused by name (a
+   file or directory must be there): remove the link and copy the real thing
+   to its path (`cp -pR`, keeping `0600` on a file), then run again.
 
 9. **Install the new unit**, `pds/pds.service`, replacing its placeholders as
    step 6 of "Procedure" says. It passes `--hostname`, `--port` and
@@ -1527,7 +1529,9 @@ byte as it was.
 | `upgrade-layout: no … at the top of the data directory or in the account's directory` | No `head` or no `credential`: the directory was never bootstrapped. | Run the layout-1 server over it first, so the account has a repository and a credential, and delete `secrets/password`. |
 | `upgrade-layout:` an entry both at the top of `data/` and in the account's directory, or a key at both paths or neither | Two copies of one thing: someone moved a file by hand. | Decide which is the live one, move the other away, run the verb again. |
 | `upgrade-layout:` a `--did` that is not the one an earlier interrupted run used | The first run named another account. | Re-run with the DID the first run was given. |
-| `upgrade-layout: data/<entry> is a symbolic link, …` | One of the six entries is a link. The verb moves entries by rename, which would move the link and not what it points to. | Remove the link and copy the entry itself to its path (`cp -pR <target> <path>`, keeping mode `0600` for a file), then run the verb again. `cp` onto the link itself would copy the target onto itself. |
+| `upgrade-layout: data/<entry> is a symbolic link, …` | One of the six entries, or a shard directory, block file, blob file, `.mime` file or `.staging` beneath `blocks/` or `blobs/`, is a link. The verb moves entries by rename, which would move the link and not what it points to, and a relative link then points at nothing one directory deeper. | Remove the link and copy the entry itself to its path (`cp -pR <target> <path>`, keeping mode `0600` for a file), then run the verb again. `cp` onto the link itself would copy the target onto itself. |
+| `upgrade-layout: data/<store>/.staging is not a directory, …` or `data/events is not a directory, …` | A file, a fifo or a link that cannot be followed where the server's startup sweep reads a directory. | Move it aside, then run the verb again. |
+| `upgrade-layout: data/accounts/<did>/handle is not a regular file, and the upgrade writes a file there …` (also `genesis`, their `.tmp`, and `data/layout.tmp`) | A directory, a fifo or a link where a step writes. | Move it aside, then run the verb again. |
 | `upgrade-layout: the signing key cannot be read as the next start reads it: …` | `secrets/key.hex` is a link, a fifo or a directory, or cannot be examined. | Remove the link and copy the key file itself to `secrets/key.hex` (`cp -p`), mode `0600`. |
 | `upgrade-layout: data/<name>.tmp is a directory where an interrupted replace leaves a staged file, …` | A directory where the residue of an interrupted write belongs. | Move it aside, then run the verb again. |
 | `upgrade-layout: the next start would refuse the account's credential` (or blobs, preferences, sessions, or the session-token secret) `: …` | The new binary would refuse the start; the layout-1 binary refuses the same. | Fix what the message names (usually a mode: `chmod 0600`), then run the verb again. |
