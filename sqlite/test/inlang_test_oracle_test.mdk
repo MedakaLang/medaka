@@ -78,7 +78,7 @@ suites = [
   ("catalog_test", 182),
   ("db_value_test", 24),
   ("engine_test", 75),
-  ("sql_gen_test", 15),
+  ("sql_gen_test", 16),
 ]
 
 rosterNames : List String

@@ -84,6 +84,8 @@ typedBytes : TableSchema ->
 typedBytes schema rs ixs =
   buildTables [WriteTable { schema = schema, rows = rs, indexes = ixs }]
 
+-- The same entry builder as `demo_support`'s: this fixture module imports no
+-- demo helper, so a test never depends on a program's printers and builders.
 tableEntry : (String, List (List Cell)) -> Result DbError Entry
 tableEntry (sql, rows) = map TableEntry (tableFromSql sql rows)
 

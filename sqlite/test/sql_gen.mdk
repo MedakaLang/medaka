@@ -195,27 +195,14 @@ repro item verdict c = Repro {
 -- rowid past 63 bits.
 imageFixRepros : List Repro
 imageFixRepros = [
-  repro "empty-delete" "AGREE" (writeCase "hdr" "hdr" "DELETE FROM s1"),
-  repro "empty-delete" "AGREE" (writeCase "hdr" "hdr" "DELETE FROM s1 WHERE 1"),
-  repro
-    "next-rowid"
-    "AGREE"
-    (writeCase "hdr" "hdr" "INSERT INTO s3 VALUES (-5, 'a'), (NULL, 'b')"),
-  repro
-    "next-rowid"
-    "AGREE"
-    (writeCase "hdr" "hdr" "INSERT INTO s3(x) VALUES ('a')"),
-  repro
-    "next-rowid"
-    "AGREE"
-    (writeCase "hdr" "hdr" "INSERT INTO t(k, v) VALUES (0, 'a'), (NULL, 'b')"),
-  repro
+  agreeOnHdr "empty-delete" "DELETE FROM s1",
+  agreeOnHdr "empty-delete" "DELETE FROM s1 WHERE 1",
+  agreeOnHdr "next-rowid" "INSERT INTO s3 VALUES (-5, 'a'), (NULL, 'b')",
+  agreeOnHdr "next-rowid" "INSERT INTO s3(x) VALUES ('a')",
+  agreeOnHdr "next-rowid" "INSERT INTO t(k, v) VALUES (0, 'a'), (NULL, 'b')",
+  agreeOnHdr
     "top-rowid"
-    "AGREE"
-    (writeCase
-      "hdr"
-      "hdr"
-      "INSERT INTO s3 VALUES (4611686018427387903, 'a'), (1, 'b')"),
+    "INSERT INTO s3 VALUES (4611686018427387903, 'a'), (1, 'b')",
   repro
     "top-rowid"
     "LOUD-UNSUPPORTED"
@@ -224,6 +211,10 @@ imageFixRepros = [
       "hdr"
       "INSERT INTO s3 VALUES (4611686018427387903, 'a'), (NULL, 'b')"),
 ]
+
+-- A repro of `item` on the `hdr` seed whose verdict is AGREE.
+agreeOnHdr : String -> String -> Repro
+agreeOnHdr item stmt = repro item "AGREE" (writeCase "hdr" "hdr" stmt)
 
 -- | The repros of the defect list, each measured against `sqlite3` 3.46.1, with
 --   a control beside a family where the two engines agree.
@@ -1589,7 +1580,16 @@ generate : Int -> Int -> List GenCase
 generate seed count = map (caseAt seed) (range 0 count)
 
 caseAt : Int -> Int -> GenCase
-caseAt seed i = match nth ("", truthGen) (i % length familyGens) familyGens
+caseAt seed i = caseFrom ("", truthGen) familyGens seed i
+
+-- Case `i` of `seed`: the family `i` cycles to, drawn with the choices of the
+-- state `seed` and `i` give.  `dflt` stands in for an empty list.
+caseFrom : (String, Int -> GenCase) ->
+  List (String, Int -> GenCase) ->
+  Int ->
+  Int ->
+  GenCase
+caseFrom dflt gens seed i = match nth dflt (i % length gens) gens
   (_, gen) => gen (caseState seed i)
 
 -- # The image list
@@ -1597,7 +1597,7 @@ caseAt seed i = match nth ("", truthGen) (i % length familyGens) familyGens
 -- A second list of cases, separate from `generate`'s so that list keeps every
 -- case: it grades what a write does to the file (the header, the parity of
 -- changing it, the read-back), on databases that carry what a rewrite can lose.
--- Every case is a write, drawn from five families by case number.
+-- Every case is a write, drawn from six families by case number.
 --
 --   `hdr`   DML of every kind on every seed that takes a write, on the seeds
 --           that hold a header field, a page size, reserved bytes, auto_vacuum,
@@ -1609,8 +1609,10 @@ caseAt seed i = match nth ("", truthGen) (i % length familyGens) familyGens
 --           subquery in a `WHERE`.
 --   `noop`  statements that may change nothing: a `WHERE` that matches no row,
 --           an `UPDATE` to the stored value or to a value of another storage
---           class, to a value an affinity converts to the stored one, and to
---           `-0.0`.  Does not draw an `INSERT` (it always writes).
+--           class, and to `-0.0`, in the two columns the shape names (of table
+--           `a`, `u` of no affinity and `t` of TEXT affinity).  Does not draw
+--           an `INSERT` (it always writes) or a column of integer, real,
+--           numeric or blob affinity: those are `typed`.
 --   `ddl`   `CREATE TABLE` in the spellings of the stored-text rule (case,
 --           spacing, quotes, comments, a trailing `;`, `if not exists`, a
 --           `main.` qualifier), over a name that is free, taken (any case) or
@@ -1623,6 +1625,18 @@ caseAt seed i = match nth ("", truthGen) (i % length familyGens) familyGens
 --           page size.  Does not draw a table that needs two interior levels.
 --   `view`  writes beside and onto the view `av`: INSERT, UPDATE and DELETE of
 --           the table and of the view, `CREATE TABLE` over the view's name.
+--           Does not draw a trigger or an index beside the view, a write
+--           through a view that has a trigger, or `DROP VIEW`.
+--   `typed` an `UPDATE` of the integer, real, numeric and blob columns of table
+--           `a`, whose rows hold one value class each, to a value that may be
+--           the stored one under the column's affinity: `1`, `1.0`, `'1'`,
+--           `-0.0`, `'-0.0'`, `1e2`, the literal the row was built from, or the
+--           column itself.  Draws it on one row (an arbitrary one, or one whose
+--           stored value those literals equal), on a range of rows, on every
+--           row, on the rows where the column already equals the literal, and
+--           on two columns at once.  Does not draw an INSERT, a DELETE, a
+--           column of no affinity or of TEXT affinity (`noop` has them), a
+--           literal outside those six, a subquery, or a table other than `a`.
 
 -- | The seed and the case count of the image list's fixed-seed row of the gate.
 export
@@ -1662,7 +1676,12 @@ imageSeedScripts = [
   ("empty", ""),
   ("p512", "PRAGMA page_size = 512; \{tableT}"),
   ("p65536", "PRAGMA page_size = 65536; \{tableT}"),
-  ("res8", "\{tableT}\n.filectrl reserve_bytes 8\nVACUUM;"),
+  (
+    "res8",
+    """\{tableT}
+.filectrl reserve_bytes 8
+VACUUM;""",
+  ),
   ("av1", "PRAGMA auto_vacuum = 1; \{tableT}"),
   ("av2", "PRAGMA auto_vacuum = 2; \{tableT}"),
   (
@@ -1698,14 +1717,11 @@ writableSeeds = filter (/= "affview") imageSeedNames
 ddlSeeds : List String
 ddlSeeds = filter (/= "trig") imageSeedNames
 
--- The seeds a no-op draws on: those whose write the library accepts (not the
--- empty file, which has no table, nor the one with a trigger).
+-- The seeds a no-op and a statement that grows a table draw on: those whose
+-- write the library accepts and that hold a table (not the empty file, nor the
+-- one with a trigger).
 noopSeeds : List String
 noopSeeds = filter (s => s /= "empty" && s /= "trig") writableSeeds
-
--- The seeds a statement that grows a table draws on.
-growSeeds : List String
-growSeeds = filter (/= "trig") noopSeeds
 
 -- The page size a seed is built with.
 pageSizeOf : String -> Int
@@ -1789,15 +1805,13 @@ hdrGen : Int -> GenCase
 hdrGen s0 =
   let ds = draws s0
   let seed = at ds 0 writableSeeds
-  let sh = shapeOf ds 1 seed
-  let tbl = sh.shapeTable
-  let v = sh.shapeV
-  let w = sh.shapeW
+  let Shape { shapeTable = tbl, shapeV = v, shapeW = w, rowsV = litsV, ... } =
+    shapeOf ds 1 seed
   let l1 = at ds 2 imageLits
   let l2 = at ds 3 imageLits
   let l3 = at ds 4 imageLits
   let l4 = at ds 5 imageLits
-  let n = 1 + below ds 6 (length sh.rowsV)
+  let n = 1 + below ds 6 (length litsV)
   if seed == "empty" && below ds 7 3 > 0 then
     writeCase "hdr" seed "CREATE TABLE t(k INTEGER PRIMARY KEY, v, w TEXT)"
   else if seed == "hdr" && below ds 9 2 == 0 then
@@ -1861,14 +1875,12 @@ noopGen : Int -> GenCase
 noopGen s0 =
   let ds = draws s0
   let seed = at ds 0 noopSeeds
-  let sh = shapeOf ds 1 seed
-  let tbl = sh.shapeTable
-  let v = sh.shapeV
-  let w = sh.shapeW
-  let n = 1 + below ds 2 (length sh.rowsV)
+  let Shape { shapeTable = tbl, shapeV = v, shapeW = w, rowsV = litsV, rowsW = litsW } =
+    shapeOf ds 1 seed
+  let n = 1 + below ds 2 (length litsV)
   let k = intToString n
-  let same = rowLit sh.rowsV n
-  let sameW = rowLit sh.rowsW n
+  let same = rowLit litsV n
+  let sameW = rowLit litsW n
   let other = at ds 3 imageLits
   match below ds 4 13
     0 => writeCase "noop" seed "DELETE FROM \{tbl} WHERE 0"
@@ -1960,13 +1972,12 @@ bigRow k n = "(\{intToString k}, '\{fill n}')"
 growGen : Int -> GenCase
 growGen s0 =
   let ds = draws s0
-  let seed = at ds 0 growSeeds
-  let sh = shapeOf ds 1 seed
-  let tbl = sh.shapeTable
-  let v = sh.shapeV
+  let seed = at ds 0 noopSeeds
+  let Shape { shapeTable = tbl, shapeV = v, rowsV = litsV, ... } =
+    shapeOf ds 1 seed
   let ps = pageSizeOf seed
   let cap = 100000
-  let n = 1 + below ds 2 (length sh.rowsV)
+  let n = 1 + below ds 2 (length litsV)
   let rowChars = min cap (max 20 (ps / 8))
   let rows = (ps + ps / 10) / rowChars
   match below ds 3 6
@@ -2023,6 +2034,54 @@ viewGen s0 =
   ]
   writeCase "view" "affview" stmt
 
+-- The seeds the typed columns of table `a` are written on.
+typedSeeds : List String
+typedSeeds = ["aff1024", "aff8192", "affview"]
+
+-- The columns of `a` of integer, real, numeric and blob affinity.
+affinityCols : List String
+affinityCols = ["i", "r", "n", "b"]
+
+-- The values an `UPDATE` of a typed column draws: a whole number as an integer,
+-- a real and a text, the sign of zero as a real and as a text, and an exponent.
+affinityLits : List String
+affinityLits = ["1", "1.0", "'1'", "-0.0", "'-0.0'", "1e2"]
+
+-- The rows of `a` (by key) whose stored value one of `affinityLits` equals in
+-- some typed column: row 2 holds 0, row 16 the text '0.0', rows 3, 7 and 10 the
+-- values 1, 1.0 and '1', row 13 the text '1e2'.
+affinityNear : String -> List String
+affinityNear "-0.0" = ["2", "16"]
+affinityNear "'-0.0'" = ["2", "16"]
+affinityNear "1e2" = ["13", "3"]
+affinityNear _ = ["3", "7", "10"]
+
+typedGen : Int -> GenCase
+typedGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 typedSeeds
+  let c = at ds 1 affinityCols
+  let d = at ds 2 (filter (/= c) affinityCols)
+  let l1 = at ds 3 affinityLits
+  let l2 = at ds 4 affinityLits
+  let near = at ds 5 (affinityNear l1)
+  let n = 1 + below ds 6 (length classLits)
+  let row = intToString n
+  let own = rowLit classLits n
+  match below ds 7 8
+    0 => writeCase "typed" seed "UPDATE a SET \{c} = \{l1} WHERE k = \{near}"
+    1 => writeCase "typed" seed "UPDATE a SET \{c} = \{l1} WHERE k = \{row}"
+    2 => writeCase "typed" seed "UPDATE a SET \{c} = \{l1}"
+    3 => writeCase "typed" seed "UPDATE a SET \{c} = \{c} WHERE k = \{row}"
+    4 => writeCase "typed" seed "UPDATE a SET \{c} = \{own} WHERE k = \{row}"
+    5 =>
+      writeCase
+        "typed"
+        seed
+        "UPDATE a SET \{c} = \{l1}, \{d} = \{l2} WHERE k = \{near}"
+    6 => writeCase "typed" seed "UPDATE a SET \{c} = \{l1} WHERE \{c} = \{l1}"
+    _ => writeCase "typed" seed "UPDATE a SET \{c} = \{l1} WHERE k <= \{near}"
+
 imageFamilyGens : List (String, Int -> GenCase)
 imageFamilyGens = [
   ("hdr", hdrGen),
@@ -2030,6 +2089,7 @@ imageFamilyGens = [
   ("ddl", ddlGen),
   ("grow", growGen),
   ("view", viewGen),
+  ("typed", typedGen),
 ]
 
 -- | The families of the image list, in the order it cycles through them.
@@ -2044,6 +2104,4 @@ imageCases : Int -> Int -> List GenCase
 imageCases seed count = map (imageCaseAt seed) (range 0 count)
 
 imageCaseAt : Int -> Int -> GenCase
-imageCaseAt seed i =
-  match nth ("", hdrGen) (i % length imageFamilyGens) imageFamilyGens
-    (_, gen) => gen (caseState seed i)
+imageCaseAt seed i = caseFrom ("", hdrGen) imageFamilyGens seed i

@@ -1,5 +1,5 @@
 -- | In-language test for the single-path rowid seek (`lib.sqlite.seekTableRow`
---   / `lib.btree.seekTablePage`, S-rowid-seek).
+--   / `lib.btree.seekTablePage`).
 --
 -- Builds a fixture with enough rows that the table b-tree is forced to a real
 -- multi-leaf, table-interior root page (0x05) — the shape `scanInteriorCells`

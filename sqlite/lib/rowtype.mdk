@@ -249,9 +249,9 @@ tRaw = mkRowType
 --   the program (`lib.sqlexec.queryString`), where there is no static tuple to
 --   decode into.  Dispatch on the `Cell` constructors afterwards.
 --
---   ⚠️ TOP-LEVEL ONLY.  Its `width` is 0 (it consumes "whatever it is given"),
+--   Top-level only.  Its `width` is 0 (it consumes "whatever it is given"),
 --   and the product combinators (`t2`/`t3`/`t4`) and `tOption` split their cell
---   slice BY WIDTH — so nesting `tCells` inside one of them would hand it an
+--   slice by width — so nesting `tCells` inside one of them would hand it an
 --   empty slice.  Use it as the whole row type or not at all.
 --
 -- > rtDecode tCells [CInt 1, CText "ada"]

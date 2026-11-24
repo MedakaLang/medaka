@@ -191,7 +191,9 @@ expectRefusal want needles (code, out, err) = expectAll [
 -- Every demo this file runs, built together in ONE batch by
 -- `test.oracle_support.buildBatch`. `sharedBuilds` memoizes it in a
 -- once-cell, so the batch runs once per process. No row writes to a binary
--- after its build, and no row's cleanup list names one.
+-- after its build, and no row's cleanup list names one.  Each gate file keeps
+-- its own list and cell (one process per file, one batch of the demos its rows
+-- run), so the accessors below are not shared with its siblings'.
 sharedDemos : List (String, List String)
 sharedDemos = [
   ("sqlite/main.mdk", []),
@@ -1444,11 +1446,14 @@ test "write: a view is carried through INSERT, UPDATE, DELETE and CREATE TABLE, 
 -- refusals; the file is byte-identical.
 viewRefusals : List (String, String)
 viewRefusals = [
-  ("UPDATE V SET name = 'x'", "error: cannot modify v because it is a view"),
-  ("DELETE FROM v", "error: cannot modify v because it is a view"),
-  ("INSERT INTO v VALUES ('x')", "error: cannot modify v because it is a view"),
+  ("UPDATE V SET name = 'x'", cannotModifyView),
+  ("DELETE FROM v", cannotModifyView),
+  ("INSERT INTO v VALUES ('x')", cannotModifyView),
   ("CREATE TABLE v (a)", "error: view v already exists"),
 ]
+
+cannotModifyView : String
+cannotModifyView = "error: cannot modify v because it is a view"
 
 refuseOntoView : String ->
   String ->
@@ -1487,9 +1492,9 @@ test "write: a write naming a view and a table over its name exit 1 as sqlite3 d
 
 -- # A truncate, the next rowid, and a file with no schema yet
 --
--- Rows of the defects found after the builder landed.  Each statement runs on
--- a copy of one `sqlite3`-made seed in the CLI and in `sqlite3` itself, and
--- what they leave is compared with `sqlite3`'s, not with a table of answers.
+-- Each statement runs on a copy of one `sqlite3`-made seed in the CLI and in
+-- `sqlite3` itself, and what they leave is compared with `sqlite3`'s, not with
+-- a table of answers.
 
 -- The bytes `[lo, hi)` of a file as a list of numbers.
 fileSlice : Int -> Int -> Array Int -> List Int
@@ -1683,9 +1688,10 @@ geometryBytes : String -> <Exec, FileRead, IO> Result String (List Int)
 geometryBytes db = do
   a <- readFileBytes db
   root <- sqlite3Query db "SELECT rootpage FROM sqlite_master WHERE name = 'u';"
+  rootPage <- toResult "no root page for table u: \{root}" (toInt (trim root))
   let page = 256 * a[16] + a[17]
   let size = if page == 1 then 65536 else page
-  let at = max 0 ((optionOr 0 (toInt (trim root)) - 1) * size + 5)
+  let at = max 0 ((rootPage - 1) * size + 5)
   Ok (fileSlice 16 18 a ++ fileSlice 20 21 a ++ fileSlice at (at + 2) a)
 
 geometryRow : String ->
@@ -3606,10 +3612,14 @@ test "a journal that starts with the magic is refused even when it holds no reco
     "refused zero-record-write clean -journal j_zerorec \"$(sqlfor clean write)\"",
   ])
   [
-    refusedLine "magic-only" "-journal" journalWhy,
-    refusedLine "zero-record" "-journal" journalWhy,
-    refusedLine "zero-record-write" "-journal" journalWhy,
+    journalLine "magic-only",
+    journalLine "zero-record",
+    journalLine "zero-record-write",
   ]
+
+-- The line a refused `-journal` row prints.
+journalLine : String -> String
+journalLine label = refusedLine label "-journal" journalWhy
 
 -- The sibling's own contents decide, not its presence: each answers exactly as
 -- `sqlite3` answers the same statement on the same files (the answer, the status
@@ -4380,12 +4390,15 @@ fixedSeedPins = [pin "join-on" Loud 1 k10Label, pin "hex" Loud 7 "K2"]
 -- (K13).
 imageSeedPins : List Pin
 imageSeedPins = [
-  pin "ddl" LoudUnsupported 14 "K13",
-  pin "ddl" BothRefuseCode 3 "K13",
-  pin "grow" LoudUnsupported 26 "K13",
-  pin "hdr" LoudUnsupported 33 "K13",
-  pin "noop" LoudUnsupported 29 "K13",
+  pinK13 "ddl" LoudUnsupported 16,
+  pinK13 "ddl" BothRefuseCode 2,
+  pinK13 "grow" LoudUnsupported 28,
+  pinK13 "hdr" LoudUnsupported 33,
+  pinK13 "noop" LoudUnsupported 20,
 ]
+
+pinK13 : String -> Verdict -> Int -> Pin
+pinK13 fam v n = pin fam v n "K13"
 
 -- A label names its owner: a K-label of `keptReasons`, or, after the colon, what
 -- the pin waits for (`OPEN-deferred`) or what keeps it open (`OPEN-unowned`).
@@ -4890,10 +4903,15 @@ keepingHeader edit =
 realRead : String
 realRead = "\"$real\" \"$@\"; rc=$?"
 
+-- The octal escapes `bytes` written over the 4 bytes at `offset` of the file
+-- just written.
+pokedAt : String -> Int -> String
+pokedAt bytes offset =
+  "printf '\{bytes}' | dd of=\"$1\" bs=1 seek=\{intToString offset} conv=notrunc 2> /dev/null"
+
 -- Four zero bytes written over the 4 bytes at `offset` of the file just written.
 zeroedAt : Int -> String
-zeroedAt offset =
-  "printf '\\000\\000\\000\\000' | dd of=\"$1\" bs=1 seek=\{intToString offset} conv=notrunc 2> /dev/null"
+zeroedAt offset = pokedAt "\\000\\000\\000\\000" offset
 
 -- The 4 bytes at `offset` of the file as it was before the write, put back.
 restoredAt : Int -> String
@@ -4902,14 +4920,12 @@ restoredAt offset =
 
 -- The schema cookie, set to 1.
 cookieOne : String
-cookieOne =
-  "printf '\\000\\000\\000\\001' | dd of=\"$1\" bs=1 seek=40 conv=notrunc 2> /dev/null"
+cookieOne = pokedAt "\\000\\000\\000\\001" 40
 
 -- The SQLite version number (bytes 96 to 99) changed: no grading compares it,
 -- so the only fact that differs is that the file was rewritten.
 versionTouched : String
-versionTouched =
-  "printf '\\000\\000\\000\\001' | dd of=\"$1\" bs=1 seek=96 conv=notrunc 2> /dev/null"
+versionTouched = pokedAt "\\000\\000\\000\\001" 96
 
 -- A write to a seed that holds `user_version` 42.
 userVersionWrite : GenCase

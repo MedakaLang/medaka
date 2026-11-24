@@ -477,24 +477,9 @@ patchOverflowPtr cell page = setU32BE cell (arrayLength cell - 4) page
 --   Each page is `[4-byte BE next][chunk]`, zero-padded to the page size; the
 --   last page's next pointer is 0.  Pages come back in file order.
 buildOverflowChain : Geom -> Array Int -> Int -> List (Array Int)
-buildOverflowChain g spill firstPage =
-  chainGo
-    g
-    spill
-    firstPage
-    0
-    (overflowPageCount (usableOf g) (arrayLength spill))
-    []
-
-chainGo : Geom ->
-  Array Int ->
-  Int ->
-  Int ->
-  Int ->
-  List (Array Int) ->
-  List (Array Int)
-chainGo g spill firstPage i0 total acc0 = go i0 acc0
+buildOverflowChain g spill firstPage = go 0 []
   where
+    total = overflowPageCount (usableOf g) (arrayLength spill)
     go i acc =
       if i >= total then
         reverse acc
@@ -894,9 +879,9 @@ keyName t = match tableAlias t
   None => "rowid"
 
 -- | Encode one placed row into a full leaf cell, its alias column stored as
---   NULL in the record.  Returns the pending row; the rowid is kept for interior-page key construction when
---   the table spans multiple leaves, and the spill (empty for a row that fits)
---   for overflow allocation.
+--   NULL in the record.  Returns the pending row; the rowid is kept for
+--   interior-page key construction when the table spans multiple leaves, and
+--   the spill (empty for a row that fits) for overflow allocation.
 encodeKeyed : Geom -> Option Int -> Keyed -> Result DbError PRow
 encodeKeyed g ipk k = do
   recBytes <- mapErr Internal (encodeRecord (nullifyIpk ipk (keyedCellsOf k)))
@@ -1211,7 +1196,7 @@ assemble g h plans = do
   let indexPlans = filterMap plannedIndexOf plans
   let btreeTotal = totalPageCount tablePlans 1
   let nIndexes = length indexPlans
-  masterRows <- buildMasterRows g plans 2 (btreeTotal + 1) 1 []
+  masterRows <- buildMasterRows g plans (btreeTotal + 1)
   _ <- refuseMasterOverflow masterRows
   let (endPage, ovRev) =
     assignOverflowPlans g tablePlans (btreeTotal + nIndexes + 1) []
@@ -1232,30 +1217,43 @@ plannedIndexOf : EntryPlan -> Option IndexPlan
 plannedIndexOf (PlannedIndex p) = Some p
 plannedIndexOf _ = None
 
+-- Where the next `sqlite_master` entry's pages and row go.
+data MasterCursor = MasterCursor {
+  cursorTable : Int,
+  cursorIndex : Int,
+  cursorRowid : Int,
+}
+
 -- One sqlite_master pending row per entry, rowids 1..N in entry order: a
 -- table's rootpage is the first page of its contiguous range (walked from page
--- 2), an index's the next index page (walked from `indexRoot`), a view's 0.
-buildMasterRows : Geom ->
-  List EntryPlan ->
-  Int ->
-  Int ->
-  Int ->
-  List PRow ->
-  Result DbError (List PRow)
-buildMasterRows _ [] _ _ _ acc = Ok (reverse acc)
-buildMasterRows g (p :: rest) tableRoot indexRoot rid acc = do
-  recBytes <- mapErr
-    (e => Internal "sqlite_master record: \{e}")
-    (encodeRecord (masterCellsOf p tableRoot indexRoot))
-  let (cell, spill) = encodeLeafCell g rid recBytes
-  buildMasterRows
-    g
-    rest
-    (tableRoot + tablePagesOf p)
-    (indexRoot + indexPagesOf p)
-    (rid + 1)
-    (PRow { pendingRowid = rid, pendingCell = cell, pendingSpill = spill }
-      :: acc)
+-- 2), an index's the next index page (walked from `firstIndexRoot`), a view's 0.
+buildMasterRows : Geom -> List EntryPlan -> Int -> Result DbError (List PRow)
+buildMasterRows g plans firstIndexRoot = go plans start []
+  where
+    start = MasterCursor {
+      cursorTable = 2,
+      cursorIndex = firstIndexRoot,
+      cursorRowid = 1,
+    }
+    go [] _ acc = Ok (reverse acc)
+    go (p :: rest) cur acc = do
+      recBytes <- mapErr
+        (e => Internal "sqlite_master record: \{e}")
+        (encodeRecord (masterCellsOf p cur.cursorTable cur.cursorIndex))
+      let (cell, spill) = encodeLeafCell g cur.cursorRowid recBytes
+      let row = PRow {
+        pendingRowid = cur.cursorRowid,
+        pendingCell = cell,
+        pendingSpill = spill,
+      }
+      go
+        rest
+        MasterCursor {
+          cursorTable = cur.cursorTable + tablePagesOf p,
+          cursorIndex = cur.cursorIndex + indexPagesOf p,
+          cursorRowid = cur.cursorRowid + 1,
+        }
+        (row :: acc)
 
 -- The five sqlite_master columns of an entry: type, name, tbl_name, rootpage,
 -- sql.
