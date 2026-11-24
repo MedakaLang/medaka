@@ -1,0 +1,11 @@
+-- `max` at the prelude's `Ord String` returns an unqualified string: nothing
+-- in `Ord`'s type says a method returns only what it was given.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+visitMax : (a : String) -> (b : String) -> <Web a, Web b> String
+visitMax a b = visit (max a b)
+
+main = println "x"

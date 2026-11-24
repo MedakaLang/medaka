@@ -1125,7 +1125,7 @@ gen_marksweep() {
 #   * typecheck — FIXED (#973, three flat-path List-as-set scans -> OrdMap: buildDefinerShadows,
 #     dropSchemesNamed, checkInterfaceCycles' `done`); was `manyifaces:typecheck` (r1=3.27 r2=3.60,
 #     now r1=1.58 r2=1.74 LINEAR). It had read `ok` on main (r1=2.65) only because the #907
-#     stampBindingIds op-quadratic (typecheck's checkBodyImpl) DILUTED it; fixing #907 removed that
+#     binding-id stamp op-quadratic (typecheck's checkBodyImpl) DILUTED it; fixing #907 removed that
 #     masking term and surfaced the true ratio, exactly the "future source change lifting r1 over 3
 #     forces a ledger decision" this note predicted — then #973 drained it.
 #   * elaborate — FIXED (#2189). Was `manyifaces:elaborate` (op r1=2.52 r2=3.04 at
@@ -2385,7 +2385,7 @@ OP_FLOOR="${PERF_OP_FLOOR:-1000}"
 #         constant). De-ledgered.
 #
 #   xref:typecheck — FIXED (#907). Was typecheck's O(decls^2) assoc-list bookkeeping: the
-#         binding-id stamp (stampBindingIds/lookupBindId, run in typecheck's checkBodyImpl)
+#         binding-id stamp (stampExpr/lookupBindId, run in typecheck's checkBodyImpl)
 #         scanned the O(decls) top-level frame once per EVar. Now an OrdMap (op r1/r2 ~1.95
 #         at N=2000/4000/8000; TIME also promoted linear, r2=2.11). De-ledgered on both arms.
 #
@@ -2419,10 +2419,10 @@ OP_FLOOR="${PERF_OP_FLOOR:-1000}"
 #         gen_starimports.)
 #
 #   xref:elaborate — FIXED (#907). The retired flat elaborator re-checked
-#         the program via checkProgramSeeded -> checkBodyImpl -> stampBindingIds — so it hit
+#         the program via checkProgramSeeded -> checkBodyImpl -> binding-id stamp — so it hit
 #         the SAME O(decls^2) binding-id-stamp quadratic as xref:typecheck (the earlier
 #         "flat-elaboration reference-walking dict-routing" attribution was wrong; the cost was
-#         stampBindingIds). Indexing the top frame drained it: op r1/r2 ~1.9 at both the
+#         binding-id stamp). Indexing the top frame drained it: op r1/r2 ~1.9 at both the
 #         QUICK (2000/4000/8000) and DEEP (4000/8000/16000) bands. De-ledgered.
 #   manyifaces:mark — FIXED (#953, #975). Was THE HEADLINE #883 FIND: mark's
 #         `contains x methods` (marker.mdk markVar/markInfix — a List-as-set walked for

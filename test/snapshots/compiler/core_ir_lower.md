@@ -207,7 +207,7 @@ lower _ (ENumLit n _ _) = CLit (LInt n)
 lower _ (EWideLit hi lo _ _) = CLit (LU64 hi lo)
 lower _ (EVar x) = CVar x AGlobal
 -- #837: strip the resolve-only binding-id tag; lower exactly as bare EVar.
-lower _ (EVarId x _) = CVar x AGlobal
+lower _ (ERef x _) = CVar x AGlobal
 lower _ (EVarAt x addr) = CVar x addr
 lower facts (EApp f x) = mkApp (lower facts f) [lower facts x]
 lower facts (ELam pats body) =
@@ -2375,7 +2375,7 @@ siteLiteral (Loc f line col endLine endCol) = applyAll (EVar siteSentinelName) [
 isPanicHead : Expr -> Bool
 isPanicHead (ELoc _ e) = isPanicHead e
 isPanicHead (EVar "panic") = True
-isPanicHead (EVarId "panic" _) = True
+isPanicHead (ERef "panic" _) = True
 isPanicHead (EVarAt "panic" AGlobal) = True
 isPanicHead _ = False
 
@@ -3642,7 +3642,7 @@ methodArgTys (TyConstrained _ t) = methodArgTys t
 methodArgTys (TyEffect _ _ t) = methodArgTys t
 methodArgTys (TyFun (TyNamed _ a _) b) = a :: methodArgTys b
 methodArgTys (TyFun a b) = a :: methodArgTys b
-methodArgTys (TyCon {  } | TyVar _ | TyApp _ _ | TyTuple _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _) =
+methodArgTys (TyCon {} | TyVar _ | TyApp _ _ | TyTuple _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _) =
   []
 
 -- ── method → (interface, full-arity) table (native backend: default methods) ─
@@ -4064,7 +4064,7 @@ nodeTag _ = "?"
 (DFunDef false "lower" (PWild (PCon "ENumLit" (PVar "n") PWild PWild)) (EApp (EVar "CLit") (EApp (EVar "LInt") (EVar "n"))))
 (DFunDef false "lower" (PWild (PCon "EWideLit" (PVar "hi") (PVar "lo") PWild PWild)) (EApp (EVar "CLit") (EApp (EApp (EVar "LU64") (EVar "hi")) (EVar "lo"))))
 (DFunDef false "lower" (PWild (PCon "EVar" (PVar "x"))) (EApp (EApp (EVar "CVar") (EVar "x")) (EVar "AGlobal")))
-(DFunDef false "lower" (PWild (PCon "EVarId" (PVar "x") PWild)) (EApp (EApp (EVar "CVar") (EVar "x")) (EVar "AGlobal")))
+(DFunDef false "lower" (PWild (PCon "ERef" (PVar "x") PWild)) (EApp (EApp (EVar "CVar") (EVar "x")) (EVar "AGlobal")))
 (DFunDef false "lower" (PWild (PCon "EVarAt" (PVar "x") (PVar "addr"))) (EApp (EApp (EVar "CVar") (EVar "x")) (EVar "addr")))
 (DFunDef false "lower" ((PVar "facts") (PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "mkApp") (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "f"))) (EListLit (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "x")))))
 (DFunDef false "lower" ((PVar "facts") (PCon "ELam" (PVar "pats") (PVar "body"))) (EBlock (DoLet false false (PTuple (PVar "params") (PVar "lowered")) (EApp (EApp (EApp (EVar "orDefaultParams") (EVar "facts")) (EVar "pats")) (EVar "body"))) (DoExpr (EApp (EApp (EVar "CLam") (EVar "params")) (EVar "lowered")))))
@@ -4761,7 +4761,7 @@ nodeTag _ = "?"
 (DTypeSig false "isPanicHead" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isPanicHead" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "isPanicHead") (EVar "e")))
 (DFunDef false "isPanicHead" ((PCon "EVar" (PLit (LString "panic")))) (EVar "True"))
-(DFunDef false "isPanicHead" ((PCon "EVarId" (PLit (LString "panic")) PWild)) (EVar "True"))
+(DFunDef false "isPanicHead" ((PCon "ERef" (PLit (LString "panic")) PWild)) (EVar "True"))
 (DFunDef false "isPanicHead" ((PCon "EVarAt" (PLit (LString "panic")) (PCon "AGlobal"))) (EVar "True"))
 (DFunDef false "isPanicHead" (PWild) (EVar "False"))
 (DTypeSig false "indexTwins" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "String"))))
@@ -5337,7 +5337,7 @@ nodeTag _ = "?"
 (DFunDef false "lower" (PWild (PCon "ENumLit" (PVar "n") PWild PWild)) (EApp (EVar "CLit") (EApp (EVar "LInt") (EVar "n"))))
 (DFunDef false "lower" (PWild (PCon "EWideLit" (PVar "hi") (PVar "lo") PWild PWild)) (EApp (EVar "CLit") (EApp (EApp (EVar "LU64") (EVar "hi")) (EVar "lo"))))
 (DFunDef false "lower" (PWild (PCon "EVar" (PVar "x"))) (EApp (EApp (EVar "CVar") (EVar "x")) (EVar "AGlobal")))
-(DFunDef false "lower" (PWild (PCon "EVarId" (PVar "x") PWild)) (EApp (EApp (EVar "CVar") (EVar "x")) (EVar "AGlobal")))
+(DFunDef false "lower" (PWild (PCon "ERef" (PVar "x") PWild)) (EApp (EApp (EVar "CVar") (EVar "x")) (EVar "AGlobal")))
 (DFunDef false "lower" (PWild (PCon "EVarAt" (PVar "x") (PVar "addr"))) (EApp (EApp (EVar "CVar") (EVar "x")) (EVar "addr")))
 (DFunDef false "lower" ((PVar "facts") (PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "mkApp") (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "f"))) (EListLit (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "x")))))
 (DFunDef false "lower" ((PVar "facts") (PCon "ELam" (PVar "pats") (PVar "body"))) (EBlock (DoLet false false (PTuple (PVar "params") (PVar "lowered")) (EApp (EApp (EApp (EVar "orDefaultParams") (EVar "facts")) (EVar "pats")) (EVar "body"))) (DoExpr (EApp (EApp (EVar "CLam") (EVar "params")) (EVar "lowered")))))
@@ -6034,7 +6034,7 @@ nodeTag _ = "?"
 (DTypeSig false "isPanicHead" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isPanicHead" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "isPanicHead") (EVar "e")))
 (DFunDef false "isPanicHead" ((PCon "EVar" (PLit (LString "panic")))) (EVar "True"))
-(DFunDef false "isPanicHead" ((PCon "EVarId" (PLit (LString "panic")) PWild)) (EVar "True"))
+(DFunDef false "isPanicHead" ((PCon "ERef" (PLit (LString "panic")) PWild)) (EVar "True"))
 (DFunDef false "isPanicHead" ((PCon "EVarAt" (PLit (LString "panic")) (PCon "AGlobal"))) (EVar "True"))
 (DFunDef false "isPanicHead" (PWild) (EVar "False"))
 (DTypeSig false "indexTwins" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "String"))))

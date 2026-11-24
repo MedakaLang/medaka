@@ -73,6 +73,7 @@ groupDefinerPairs : Map String (List (String, String)) -> List (String, (String,
 headAnnotTy : ModuleCtx -> Ty -> Mono
 ifaceMethodSchemeRows : ModuleCtx -> List Decl -> List MethodSchemeRow
 implHeadNormalDecl : List (TabKey, (List String, Ty)) -> Decl -> Decl
+implHeadScope : ModuleCtx -> List Ty -> (List (String, Mono), SigVars, List Mono)
 importerDefiners : GraphCtx -> String -> String -> List (String, (String, String))
 inferParamRowAtoms : GraphCtx -> List String -> List Variant -> List (List Atom)
 installMethodPredicateSlots : ModuleCtx -> String -> List MethodPredicateSlot -> Unit
@@ -131,7 +132,7 @@ registerDeclsAliasesFirst : TcEnv -> List Decl -> TcEnv
 registerNamedFieldVariants : ModuleCtx -> TyConOrigin -> String -> List String -> List Kind -> List Variant -> List (List (String, KindAnn)) -> Unit
 registerNamedFieldVariantsGo : ModuleCtx -> TyConOrigin -> String -> List String -> List Kind -> List Variant -> List (List (String, KindAnn)) -> Unit
 registerRecordInfoKeyed : ModuleCtx -> TyConOrigin -> String -> String -> List String -> List Kind -> List (String, KindAnn) -> List Field -> Unit
-registerVariants : TyConOrigin -> TcEnv -> String -> List String -> List (Option KindAnn) -> List Variant -> List (List (String, KindAnn)) -> TcEnv
+registerVariants : TyConOrigin -> TcEnv -> Bool -> String -> List String -> List (Option KindAnn) -> List Variant -> List (List (String, KindAnn)) -> TcEnv
 rejectCyclicAliases : ModuleCtx -> List Decl -> Unit
 restAtoms : List (List Atom) -> List (List Atom)
 rowArgAtomsApp : ModuleCtx -> List (String, List Kind) -> TyConOrigin -> String -> List Ty -> Option (List (String, List Atom))

@@ -7,9 +7,11 @@
 -- accept and reject is the very obligation the old gate could not see.
 import lib.p0_40_t.{Foo, bump}
 
-impl Display Foo where
+data Shown = Shown Foo
+
+impl Display Shown where
   display f = match f
-    Foo n => "Foo(\{n})"
+    Shown (Foo n) => "Foo(\{n})"
 
 main : <IO> Unit
-main = println "\{Foo (bump 41)}"
+main = println "\{Shown (Foo (bump 41))}"

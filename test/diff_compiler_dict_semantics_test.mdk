@@ -1069,7 +1069,7 @@ table = [
   Row {
     entry = "s4-gen-residual-xmod/main.mdk",
     label =
-      "§4 `gen` + §4.2 OD6(a) ACROSS A MODULE BOUNDARY -- the MULTI-MODULE cell of issue 1549, and the only fixture here that can see a scheme context or a dict arity failing to CROSS one. The residual is produced in wrapimpl.mdk, deferred into a scheme in nest.mdk, and discharged by `var` in main.mdk. Pre-fix: check 0, run `wrap(int)`, build 0, BINARY 139 -- the single-file cells reached through the module path. ⚠️ No section-2 row is possible: bare `check` filters the scheme dump to the ENTRY`s own bindings and `nest` is not one, so the section-3 dict-arity row carries the discrimination",
+      "§4 `gen` + §4.2 OD6(a) ACROSS A MODULE BOUNDARY -- the MULTI-MODULE cell of issue 1549, and the only fixture here that can see a scheme context or a dict arity failing to CROSS one. The residual is produced by the impl in iface.mdk, deferred into a scheme in nest.mdk, and discharged by `var` in main.mdk. Pre-fix: check 0, run `wrap(int)`, build 0, BINARY 139 -- the single-file cells reached through the module path. ⚠️ No section-2 row is possible: bare `check` filters the scheme dump to the ENTRY`s own bindings and `nest` is not one, so the section-3 dict-arity row carries the discrimination",
     expCheck = "ACCEPT",
     expRun = "ACCEPT",
     expBuild = "ACCEPT",
@@ -1278,13 +1278,13 @@ table = [
   Row {
     entry = "s6-c1-xmod-shared-iface-conflict-control/main.mdk",
     label =
-      "CONTROL for the row above, and the canary that keeps it honest: the SAME module topology (one entry, two impl modules, one head `Int`) with ONE thing varied -- `Same` is declared ONCE in `idef.mdk` and IMPORTED by both impl modules, so the two `impl Same Int` name the SAME class and this IS a C1 violation. REJECT, T-CONFLICTING-IMPL. Without it the accepting sibling cannot be told from `the cross-module coherence arm stopped checking`: deleting the sweep, or making `cohSameIface` answer False everywhere, accepts BOTH files, and an accept-only row would call that progress. ⚠️ Cross-module BY CONSTRUCTION -- the two impls live in modules neither of which imports the other, so no per-module sweep can see the pair, only the whole-graph one; the message comes from `cohCrossModuleMsg` through `cohPushHard`, which names both owning modules and carries a NULL span on purpose (#414: a span only helps a consumer that files against the spans own file). ⚠️ BEHAVES IDENTICALLY ON BOTH ARMS, deliberately -- MEASURED REJECT on the same pre-A-3.7 BASE binary. It is a false-accept canary, not an arm discriminator",
+      "CONTROL for the row above, and the canary that keeps it honest: the SAME module topology (one entry, two impl modules, one head `Int`) with ONE thing varied -- `Same` is declared ONCE in `idef.mdk` and IMPORTED by both impl modules, so the two `impl Same Int` name the SAME class and this IS a C1 violation. REJECT, now T-ORPHAN-IMPL on both impls (S2): a cross-module duplicate head cannot be written without an orphan, so the conflict sweep has nothing left to see across modules and this control pins the orphan rejection instead. Without it the accepting sibling cannot be told from `the cross-module coherence arm stopped checking`: deleting the sweep, or making `cohSameIface` answer False everywhere, accepts BOTH files, and an accept-only row would call that progress. ⚠️ Cross-module BY CONSTRUCTION -- the two impls live in modules neither of which imports the other, so no per-module sweep can see the pair, only the whole-graph one; the message comes from `cohCrossModuleMsg` through `cohPushHard`, which names both owning modules and carries a NULL span on purpose (#414: a span only helps a consumer that files against the spans own file). ⚠️ BEHAVES IDENTICALLY ON BOTH ARMS, deliberately -- MEASURED REJECT on the same pre-A-3.7 BASE binary. It is a false-accept canary, not an arm discriminator",
     expCheck = "REJECT",
     expRun = "REJECT",
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-CONFLICTING-IMPL"],
+    codes = [Present "T-ORPHAN-IMPL"],
   },
   Row {
     entry = "s6-1c-multimodule-overlap/main.mdk",
@@ -1359,12 +1359,12 @@ table = [
   Row {
     entry = "s6-c1-rigid-goal-unique-min-control.mdk",
     label =
-      "CONTROL 1/3 for the row above: user impl made STRICTLY MORE SPECIFIC (`Index (List (List b)) Int (List b)`), so min⊑(match) is the singleton {user} and §3 `inst` selects it -- ACCEPT, printing the second row `[3]`, a value ONLY that impl can produce. This is what rules out the three duller readings of its sibling`s reject (goal discharged by `assum` and never reaching `inst`; user impl not registered at a prelude-occupied head; prelude always wins) -- every one of those predicts `[1, 2]` here",
+      "CONTROL 1/3 for the row above: user impl made STRICTLY MORE SPECIFIC (`Index (List (Cell b)) Int (Cell b)`, `Cell` local to the fixture), so min⊑(match) is the singleton {user} and §3 `inst` selects it -- ACCEPT, printing the second row's payload `2`, a value ONLY that impl can produce. This is what rules out the three duller readings of its sibling`s reject (goal discharged by `assum` and never reaching `inst`; user impl not registered at a prelude-occupied head; prelude always wins) -- every one of those predicts `1` here",
     expCheck = "ACCEPT",
     expRun = "ACCEPT",
     expBuild = "ACCEPT",
     mode = AllExact,
-    pinned = "[3]\n",
+    pinned = "2\n",
     codes = [],
   },
   Row {
@@ -1601,7 +1601,7 @@ table = [
   Row {
     entry = "i7-flatten-arm-fresh-universe.mdk",
     label =
-      "§8 I7 + §7.1 -- THE FLATTEN-ARM / MODULE-ARM PARTITION TRIPWIRE (#1446). The Module arm`s `ImplUniverse` is whole-graph and outlives `resetState` (#1112 A-3.4 PR2 retired the three `obUniv*` accumulator rows this named; the Module arm now projects stage K`s `IE` via `ieUniverseAt`), and the five prelude-FLATTENED internal passes have no prelude boundary, so an identity-keyed row written by a stamped pass and read by a flattened one would MISS. It does not reproduce, for a STRUCTURAL reason: there are exactly TWO `ImplUniverse` sources and they are ARM-GATED (the `Flat` arm builds a fresh `buildImplUniverse prog`; only `Module` reads the whole-graph one; all five flattened sites route to `Flat`). ⚠️ THAT SEPARATION IS NOW LOAD-BEARING AND E-1 (#1115) IS THE UNIT THAT BREAKS IT -- this row is what must go RED instead of silently missing. No imports, so `check` takes the Flat arm while `run`/`build` additionally drive the flattened discovery passes; every dispatch is a PRELUDE impl reached through a conditional instance, and all four I7 classes (Num/Eq/Ord/Semigroup) are exercised on one file. ⚠️ HONEST LIMIT: an end-to-end consequence pin, not a direct assertion about which universe object a pass read -- it cannot tell `the partition held` from `it broke and both universes agreed`. Treat RED as `read the arm partition again`, not as a diagnosis",
+      "§8 I7 + §7.1 -- THE FLATTEN-ARM / MODULE-ARM PARTITION TRIPWIRE (#1446). The Module arm`s `ImplUniverse` is whole-graph and outlives `resetState` (#1112 A-3.4 PR2 retired the three `obUniv*` accumulator rows this named; the Module arm now reads the whole-graph `IE`, scoped to the module, via `ieUniverse`), and the five prelude-FLATTENED internal passes have no prelude boundary, so an identity-keyed row written by a stamped pass and read by a flattened one would MISS. It does not reproduce, for a STRUCTURAL reason: there are exactly TWO `ImplUniverse` sources and they are ARM-GATED (the `Flat` arm builds a fresh `buildImplUniverse prog`; only `Module` reads the whole-graph one; all five flattened sites route to `Flat`). ⚠️ THAT SEPARATION IS NOW LOAD-BEARING AND E-1 (#1115) IS THE UNIT THAT BREAKS IT -- this row is what must go RED instead of silently missing. No imports, so `check` takes the Flat arm while `run`/`build` additionally drive the flattened discovery passes; every dispatch is a PRELUDE impl reached through a conditional instance, and all four I7 classes (Num/Eq/Ord/Semigroup) are exercised on one file. ⚠️ HONEST LIMIT: an end-to-end consequence pin, not a direct assertion about which universe object a pass read -- it cannot tell `the partition held` from `it broke and both universes agreed`. Treat RED as `read the arm partition again`, not as a diagnosis",
     expCheck = "ACCEPT",
     expRun = "ACCEPT",
     expBuild = "ACCEPT",
@@ -2537,12 +2537,12 @@ table = [
   Row {
     entry = "s-open-world-library-dependent-impl/main.mdk",
     label =
-      "§4.2 the PROJECT half of #1938, and NOT merely lib.mdk`s control: the whole graph loaded, `Tag (Wrap Int)` satisfied, ACCEPT on all three verbs printing `wrap-int`. 🚨 IT IS A REGRESSION ROW IN ITS OWN RIGHT AND IT REFUTES THE READING THAT #1938 COSTS ONLY A SPURIOUS DIAGNOSTIC ON AN UNUSUAL CLI INVOCATION. MEASURED at base `7941e5fe` on this tree: check, run AND build ALL exit 1 with `lib.mdk:18:20: No impl of Tag for Wrap a` -- the whole project failed to compile with the satisfying impl in a loaded sibling module, because the refutation is decided per-module against `buildImplUniverse` over that module`s OWN decls and loading the dependent does not rescue it. `main` retains the direct `tag` call so the row stays an open-world control; the historical `describe 5` failure belonged to the now-drained #1560/#1937 structured-residual route and is pinned in dedicated joint-residual fixtures. ⚠️ ONE impl block, so Section 4 derives no permutation pair",
+      "§4.2 the PROJECT half of #1938, and NOT merely lib.mdk`s control: the whole graph loaded, `Tag (Wrap Wid)` satisfied by the dependent's own `Wid`, ACCEPT on all three verbs printing `wrap-wid`. 🚨 IT IS A REGRESSION ROW IN ITS OWN RIGHT AND IT REFUTES THE READING THAT #1938 COSTS ONLY A SPURIOUS DIAGNOSTIC ON AN UNUSUAL CLI INVOCATION. MEASURED at base `7941e5fe` on this tree: check, run AND build ALL exit 1 with `lib.mdk:18:20: No impl of Tag for Wrap a` -- the whole project failed to compile with the satisfying impl in a loaded sibling module, because the refutation is decided per-module against `buildImplUniverse` over that module`s OWN decls and loading the dependent does not rescue it. `main` retains the direct `tag` call so the row stays an open-world control; the historical `describe 5` failure belonged to the now-drained #1560/#1937 structured-residual route and is pinned in dedicated joint-residual fixtures. ⚠️ ONE impl block, so Section 4 derives no permutation pair",
     expCheck = "ACCEPT",
     expRun = "ACCEPT",
     expBuild = "ACCEPT",
     mode = AllExact,
-    pinned = "wrap-int\n",
+    pinned = "wrap-wid\n",
     codes = [],
   },
   Row {
@@ -4137,7 +4137,7 @@ table = [
   Row {
     entry = "alias-beside-bare-method/local-impl.mdk",
     label =
-      "a local `impl Sh Bool` beside `import ma as A` + `import mb.{Sh, sh}`: the bare `Sh` is `mb`'s, so `sh True` is the local body (5), and `A.sh 1` is `ma`'s `Sh Int` (1001): 1006 on every engine, never an emitter panic",
+      "a local `impl Sh Flag` beside `import ma as A` + `import mb.{Sh, sh}`: the bare `Sh` is `mb`'s, so `sh Flag` is the local body (5), and `A.sh 1` is `ma`'s `Sh Int` (1001): 1006 on every engine, never an emitter panic",
     expCheck = "ACCEPT",
     expRun = "ACCEPT",
     expBuild = "ACCEPT",
@@ -4522,13 +4522,134 @@ table = [
   Row {
     entry = "determine-scheme-variable-importer-instance/main.mdk",
     label =
-      "§3 across modules, the importer-instance twin: the importer`s `impl Conv (Wrap Int) Bool` is the one instance, and `mk ()` at Bool holds 1 > 0. Hand-derived: True",
+      "§3 across modules, the importer-instance twin: the importer`s `impl Conv (Wrap Int) Verdict` (`Verdict` local) is the one instance, and `mk ()` at Verdict holds 1 > 0. Hand-derived: pos",
     expCheck = "ACCEPT",
     expRun = "ACCEPT",
     expBuild = "ACCEPT",
     mode = AllExact,
-    pinned = "True\n",
+    pinned = "pos\n",
     codes = [],
+  },
+  Row {
+    entry = "i5-scope-unsigned-binder/main.mdk",
+    label =
+      "§8 I5 instance scope: the importer`s more specific `impl Pretty (List Color)` is outside the library`s import closure, so the library`s unsigned binder reduces `Pretty (List a)` as its signed twin does; a goal in the importer selects the specific impl. Hand-derived: list, list, user-colors",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "list\nlist\nuser-colors\n",
+    codes = [],
+  },
+  Row {
+    entry = "i5-scope-determination/main.mdk",
+    label =
+      "§3 determination under §8 I5: the importer`s `impl Conv Int Color` unifies with the library`s `Conv Int ?b` but is outside its closure, so the goal stays determined by `impl Conv Int String`. Hand-derived: string, color",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "string\ncolor\n",
+    codes = [],
+  },
+  Row {
+    entry = "i5-scope-builtin-home-not-imported/main.mdk",
+    label =
+      "§8 I5 instance scope: `Eq U8` is declared in `u8`, which `user.mdk` does not import, so the goal there has no instance although the entry imports `u8`",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "i5-scope-incomparable-overlap-unrelated-modules/main.mdk",
+    label =
+      "§8 I5.4: `impl C (Pair TA b)` in `ma` and `impl C (Pair a TB)` in `mb` are incomparable and neither module imports the other, so each module`s unsigned binder would commit to the one impl in its own closure and `fa TB` and `fb TA` would answer `C (Pair TA TB)` differently. The pair is an error of the program that loads both modules",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-CONFLICTING-IMPL", Absent "W-INCOMPARABLE-IMPLS"],
+  },
+  Row {
+    entry = "s6-2-t5-later-module-does-not-determine/main.mdk",
+    label =
+      "§6.2 T5 the module boundary freezes: `a` leaves `Display (Option ?a)` open at `display !cell` and only the importing module grounds `cell`, so the goal is ambiguous in `a`",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "s6-2-t5-same-module-determines.mdk",
+    label =
+      "§6.2 T4, the legal side of T5: the same program in one module, where `cell := Some 1` grounds the goal before the module closes. Hand-derived: Some 1",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "Some 1\n",
+    codes = [],
+  },
+  Row {
+    entry = "i5-scope-incomparable-overlap-importing-module/main.mdk",
+    label =
+      "§8 I5.4, the legal side: the same incomparable pair with `mb` importing `ma`. Both impls are in `mb``s scope, where a closed goal matching both would be reported, so the pair is the §6.1 warning and no goal here matches both. Hand-derived: ma, mb",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "ma\nmb\n",
+    codes = [Present "W-INCOMPARABLE-IMPLS", Absent "T-CONFLICTING-IMPL"],
+  },
+  Row {
+    entry = "i5-orphan-local-type-below-foreign-head.mdk",
+    label =
+      "§8 I5.1 no orphan impls, the legal side: `impl Display (List Color)` has a prelude interface and a prelude head constructor, and is legal because the module declares `Color`, which occurs below the head. It is more specific than the prelude`s `impl Display (List a)`. Hand-derived: colors",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "colors\n",
+    codes = [],
+  },
+  Row {
+    entry = "5288-orphan-impl-library-call/main.mdk",
+    label =
+      "§8 I5.1 no orphan impls (#5288): the entry declares `impl Pretty (Option a)` although `Pretty` is the library`s and `Option` the prelude`s, and the library`s `prettySome` states the goal `Pretty (Option a)`; the impl is rejected where it is declared",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-ORPHAN-IMPL"],
+  },
+  Row {
+    entry = "5288-orphan-impl-library-ref/main.mdk",
+    label =
+      "§8 I5.1 no orphan impls (#5288): the orphan `impl Pretty (Option a)` reads the entry`s own `Ref`, which a library call would have reached through it",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-ORPHAN-IMPL"],
+  },
+  Row {
+    entry = "5288-orphan-overlap-library-call/main.mdk",
+    label =
+      "§8 I5.1 no orphan impls (#5288): the entry`s `impl Pretty (List Int)` is more specific than the library`s `impl Pretty (List a)` and would decide the library`s own `pretty [1, 2]`; it is an orphan",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-ORPHAN-IMPL"],
   },
   Row {
     entry = "determine-quiescence-nested-call.mdk",
@@ -5488,26 +5609,26 @@ table = [
     codes = [Present "T-MISSING-SUPER-IMPL"],
   },
   Row {
-    entry = "xmod-super-impl-downstream-accepted/main.mdk",
+    entry = "xmod-super-impl-downstream-rejected/main.mdk",
     label =
-      "§3 W-super across modules, concrete head: the `Sup (Box Int)` impl is declared in the downstream module that imports the `Sub (Box Int)` one, and is accepted on every verb, printing `1sub`",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "1sub\n",
-    codes = [],
+      "§3 W-super across modules, concrete head: the `Sup (Box Int)` impl declared in the downstream module is outside the import closure of `a`, where `impl Sub (Box Int)` needs it, so the declaration-time super check reports T-MISSING-SUPER-IMPL at `a`; the downstream impl is itself an orphan (T-ORPHAN-IMPL)",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-MISSING-SUPER-IMPL", Present "T-ORPHAN-IMPL"],
   },
   Row {
-    entry = "xmod-super-impl-downstream-parametric-accepted/main.mdk",
+    entry = "xmod-super-impl-downstream-parametric-rejected/main.mdk",
     label =
-      "§3 W-super across modules, parametric head: the `Sup (Box a)` impl declared downstream covers `impl Sub (Box a)`, accepted on every verb, printing `1sub`",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "1sub\n",
-    codes = [],
+      "§3 W-super across modules, parametric head: the `Sup (Box a)` impl declared downstream does not cover `impl Sub (Box a)` in `a` (outside `a`'s import closure) and is an orphan; T-MISSING-SUPER-IMPL and T-ORPHAN-IMPL on every verb",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-MISSING-SUPER-IMPL", Present "T-ORPHAN-IMPL"],
   },
   Row {
     entry = "requires-super-decl-entailed.mdk",
@@ -5837,7 +5958,7 @@ table = [
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-CONFLICTING-IMPL"],
+    codes = [Present "T-CONFLICTING-IMPL", Present "T-ORPHAN-IMPL"],
   },
   Row {
     entry = "s6-1-prelude-mappable-list-impl-rejected.mdk",
@@ -5848,7 +5969,7 @@ table = [
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-CONFLICTING-IMPL"],
+    codes = [Present "T-CONFLICTING-IMPL", Present "T-ORPHAN-IMPL"],
   },
   Row {
     entry = "s6-1-prelude-semigroup-array-impl-rejected.mdk",
@@ -5859,7 +5980,7 @@ table = [
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-CONFLICTING-IMPL"],
+    codes = [Present "T-CONFLICTING-IMPL", Present "T-ORPHAN-IMPL"],
   },
   Row {
     entry = "s6-1-prelude-foldable-array-impl-rejected.mdk",
@@ -5870,7 +5991,7 @@ table = [
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-CONFLICTING-IMPL"],
+    codes = [Present "T-CONFLICTING-IMPL", Present "T-ORPHAN-IMPL"],
   },
   Row {
     entry = "s6-1-prelude-eq-array-impl-rejected.mdk",
@@ -5881,17 +6002,17 @@ table = [
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-CONFLICTING-IMPL"],
+    codes = [Present "T-CONFLICTING-IMPL", Present "T-ORPHAN-IMPL"],
   },
   Row {
     entry = "s6-1-prelude-more-specific-impl-wins.mdk",
     label =
-      "§6.1 the control for the prelude rejects: a program `impl Display (List Bool)` is STRICTLY more specific than the prelude's `Display (List a)`, so it is the goal's unique ⊑-minimum and wins on every engine (prints `bools`)",
+      "§6.1 the control for the prelude rejects: a program `impl Display (List Color)` (`Color` local) is STRICTLY more specific than the prelude's `Display (List a)`, so it is the goal's unique ⊑-minimum and wins on every engine (prints `colors`)",
     expCheck = "ACCEPT",
     expRun = "ACCEPT",
     expBuild = "ACCEPT",
     mode = AllExact,
-    pinned = "bools\n",
+    pinned = "colors\n",
     codes = [Absent "T-CONFLICTING-IMPL"],
   },
   Row {
@@ -5971,7 +6092,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 529
+tableRows = 540
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —
@@ -6237,7 +6358,7 @@ data SchemeRow = SchemeRow { entry : String, label : String, want : String }
 {- | How many rows `schemeTable` owes -- see `tableRows`'s header for why
    this is written down rather than discovered. -}
 schemeRows : Int
-schemeRows = 35
+schemeRows = 36
 
 schemeTable : List SchemeRow
 schemeTable = [
@@ -6401,6 +6522,12 @@ schemeTable = [
     label =
       "§6.1.3 R-STABLE (#1579): `impl Tag (Wrap Bool)` unifies with `Tag (Wrap a)` and is not more general than the matching instance, so the goal is kept as written (was `nest : Show2 a => a -> String`)",
     want = "nest : Tag (Wrap a) => a -> String",
+  },
+  SchemeRow {
+    entry = "i5-scope-unsigned-binder/lib.mdk",
+    label =
+      "§8 I5: no instance of the library`s closure but `impl Pretty (List a)` unifies with `Pretty (List a)`, so R-STABLE reduces the unsigned binder`s goal",
+    want = "prettyUnsigned : Pretty a => a -> String",
   },
   SchemeRow {
     entry = "r-stable-blanket-more-general-reduces.mdk",
@@ -7256,7 +7383,7 @@ verbTable = [
     verb = "run",
     assertion =
       AHas
-        "subbox\\.mdk:4:12: .impl Sub \\(Box a\\). must provide its superinterface .core2\\.Sup \\(Box a\\)., whose instance requires .xs\\.Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+        "subbox\\.mdk:12:12: .impl Sub \\(Box a\\). must provide its superinterface .core2\\.Sup \\(Box a\\)., whose instance requires .xs\\.Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
   },
   VerbRow {
     ventry = "requires-super-decl-ground-rejected.mdk",
@@ -7492,13 +7619,13 @@ spanTable = [
     entry = "s6-c1-rigid-goal-no-call-discriminator.mdk",
     label =
       "#1155 the rigid-goal ambiguity reject lands on the `index` CALL, not on its literal argument -- the PR-1552 regression pin (moved to 29:25 while every section above stayed green)",
-    want = "29:15",
+    want = "37:15",
   },
   SpanRow {
     entry = "s6-c1-rigid-goal-no-minimum.mdk",
     label =
       "the same span guarantee for the no-minimum sibling (moved to 46:25 in the same regression)",
-    want = "46:15",
+    want = "54:15",
   },
   SpanRow {
     entry = "s4-gen-residual-unwitnessed-caller-rejected.mdk",

@@ -12,26 +12,13 @@ import forge.{
   forgeOp,
   forgeMk,
   forgeTo,
+  counter,
   partialOp,
   valueOp,
   fullOp,
   partialMk,
   overTo,
 }
-
-counter : Ref Int
-counter = Ref 0
-
-impl Forge Int where
-  forgeOp x =
-    counter := counter.value + 1
-    y => x + y
-  forgeMk x y =
-    counter := counter.value + 1
-    x + y
-  forgeTo _ =
-    counter := counter.value + 1
-    v => v
 
 say : Int -> <IO> Unit
 say n = putStrLn (intToString n)

@@ -417,9 +417,10 @@ KNOWN_SUPERLINEAR="scoperefs"
 # `check` actually reaches — `ir_of` runs `medaka check`, so private_mangle /
 # llvm_emit / wasm_emit and b32b083f8's emit_support fifth site are all off the
 # measured path:
-#   resolve.mdk    stampBindingIds's scope env OrdMap Int -> List (String, Int);
-#                  lookupBindId omLookup -> lookupAssoc; insertZero omInsert ->
-#                  cons-prepend (later name still wins — same shadowing).
+#   resolve.mdk    stampExpr's local scope (`StampEnv`'s second `OrdMap NameRef`)
+#                  -> List (String, NameRef); `stampLookup`'s omLookup ->
+#                  lookupAssoc; `insertBinders`' omInsert -> cons-prepend (later
+#                  name still wins — same shadowing).
 #   typecheck.mdk  rewriteArgScoped's `bound` OrdMap Unit -> List String;
 #                  boundInsert -> `ns ++ b`; the four `omHasKey n bound` probes ->
 #                  `contains n bound`. rp/an/dn stay indexed (#2189, a different fix).
@@ -498,8 +499,8 @@ KNOWN_SUPERLINEAR="scoperefs"
 # IR_SCOPEREFS_N=6000 this tree already reads 3.438 where 3000 reads 3.30.
 # Measuring BOTH arms at 6000/12000/24000 is ~4x this run and was past S-2's
 # foreground budget. #2331 stays OPEN for that AND for a FAITHFUL same-tree
-# reintroduction (restore the `List BScope` frame list in stampBindingIds, not a
-# flat list), so the answer stops depending on a cross-tree percentage. Do NOT
+# reintroduction (restore the pre-fix `List BScope` frame list in stampExpr,
+# not a flat list), so the answer stops depending on a cross-tree percentage. Do NOT
 # discharge #2331 by moving this number.
 KNOWN_CEIL_scoperefs="${KNOWN_CEIL_scoperefs:-3.41}";  KNOWN_FIXED_scoperefs="${KNOWN_FIXED_scoperefs:-2.60}"
 

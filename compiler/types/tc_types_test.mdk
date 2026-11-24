@@ -58,6 +58,7 @@ sampleInputs driver = DriveInputs {
   diManifestRequests = [],
   diStdlibOwned = omEmpty,
   diFlatEntryIsStdlib = False,
+  diOwnershipKnown = False,
   diTrace = None,
   diIoJoinGrants = [],
   diProfileName = "default",

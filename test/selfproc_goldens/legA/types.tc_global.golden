@@ -12,6 +12,7 @@ checkImplHeadIndices : ModuleCtx -> Ty -> Unit
 checkImplHeadNumIds : ModuleCtx -> String -> List (String, Mono) -> List Require -> Map String Unit -> Option Loc -> List Int -> Unit
 checkImplHeadNumObligations : ModuleCtx -> String -> List (String, Mono) -> List Require -> Map String Unit -> List UObligation -> Unit
 checkImplHeadPrerequisites : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> List (String, Mono) -> Ty -> List UObligation -> List (IfaceRef, List Mono, Option Loc) -> Unit
+checkImplHeadQualifiers : ModuleCtx -> Ty -> Unit
 checkImplHeadRigidity : ModuleCtx -> String -> String -> ImplBodySite -> List (String, HeadVarRoot) -> Option Loc -> Unit
 checkImplSuperContexts : ModuleCtx -> List Decl -> ClassEnv -> Int -> List ImplRow -> Decl -> Unit
 checkMethodBodyAgainst : TcEnv -> IfaceRef -> MethodBodyKind -> String -> Ty -> List (String, List Kind) -> MethodBodyInstance -> (Map Int Unit, Map Int Unit) -> Option Loc -> List Pat -> Expr -> MethodBodyCheck
@@ -37,6 +38,7 @@ cohPreludeOrd : Int
 cohPreludeRows : ImplEnv -> List ImplRow
 cohPushHard : ModuleCtx -> Option (String, Option Loc) -> Unit
 cohPushSoft : ModuleCtx -> Option (String, Option Loc) -> Unit
+cohReaches : Map String (Map String Unit) -> String -> String -> Bool
 cohRowsOf : ImplEnv -> List ImplRow
 cohRowsOwnedBy : Int -> ImplEnv -> List ImplRow
 cohSameIface : IfaceRef -> IfaceRef -> Bool
@@ -48,6 +50,7 @@ cohSoftInScope : CohSweep -> String -> String -> Bool
 cohStep : Mono -> Mono -> MStep Int Mono Mono
 cohStrictlyMoreSpecific : List Mono -> List Mono -> Bool
 cohSubsumes : List Mono -> List Mono -> Bool
+cohUnrelated : CohSweep -> String -> String -> Bool
 cohWhereSuffix : String -> String -> String
 constraintPredicateSlot : ModuleCtx -> List (String, Mono) -> Constraint -> PredicateSlot
 constraintSlotId : List String -> List (String, Mono) -> Constraint -> List Int
@@ -57,7 +60,8 @@ derivedImplDeclLoc : List Decl -> List Ty -> Option Loc
 derivingTypeLoc : Decl -> Option Loc
 firstImplMethodLoc : List ImplMethod -> Option Loc
 gatesBodyCascade : MethodBodyKind -> Bool
-globalCoherenceConflict : ModuleCtx -> ImplEnv -> (Option String, Option String)
+globalCoherenceConflict : ModuleCtx -> Map String (Map String Unit) -> ImplEnv -> (Option String, Option String)
+graphCoherenceConflict : ModuleCtx -> (Option String, Option String)
 headRemainingKinds : ModuleCtx -> TyConOrigin -> String -> Int -> Option (List Kind)
 headVarNarrowed : List (String, HeadVarRoot) -> List (String, HeadVarRoot) -> (String, HeadVarRoot) -> Bool
 headVarsNarrowedBy : List (String, HeadVarRoot) -> List (String, Mono) -> List String
@@ -66,10 +70,11 @@ implBodyLoc : Expr -> Option Loc
 implCompletenessMsgsOfMap : ClassEnv -> Int -> Decl -> List (Option Loc, String)
 implDeclLoc : Decl -> Option (Option Loc)
 implHeadGround : Decl -> Bool
-implHeadMonos : ModuleCtx -> List Ty -> (List (String, Mono), List Mono)
+implHeadMonos : ModuleCtx -> List Ty -> (List (String, Mono), SigVars, List Mono)
 implHeadParametric : Decl -> Bool
 implHeadTypeVarRoots : List (String, Mono) -> List (String, Int)
 implHeadVarRoots : List (String, Mono) -> List (String, HeadVarRoot)
+implHeadVars : ImplBodySite -> List (String, Mono)
 implRequiresRoot : ModuleCtx -> String -> Int -> List (String, Mono) -> List Require -> Bool
 implRowMatchesSuper : TabKey -> String -> List Ty -> ImplRow -> Bool
 implSlotKinds : ClassEnv -> Int -> TyConOrigin -> String -> Int -> List Ty -> List (Option Kind, Ty)
@@ -78,8 +83,8 @@ inferDefaultClauses : TcEnv -> IfaceRef -> (List String, Ty, List (String, List 
 inferDefaultMethod : TcEnv -> IfaceRef -> List (String, List Kind) -> List String -> IfaceMethod -> Unit
 inferDefaultMethods : TcEnv -> IfaceRef -> List (String, List Kind) -> List String -> List IfaceMethod -> Unit
 inferImplBodies : TcEnv -> List String -> ClassEnv -> Int -> List (Option Loc, Decl) -> Unit
-inferImplMethod : TcEnv -> ClassEnv -> Int -> IfaceRef -> List (String, Mono) -> List Mono -> List Require -> ScopedImplMethod -> Unit
-inferImplMethods : TcEnv -> ClassEnv -> Int -> IfaceRef -> List (String, Mono) -> List Mono -> List Require -> List ScopedImplMethod -> Unit
+inferImplMethod : TcEnv -> ClassEnv -> Int -> IfaceRef -> List (String, Mono) -> SigVars -> List Mono -> List Require -> ScopedImplMethod -> Unit
+inferImplMethods : TcEnv -> ClassEnv -> Int -> IfaceRef -> List (String, Mono) -> SigVars -> List Mono -> List Require -> List ScopedImplMethod -> Unit
 inferMethodBody : TcEnv -> IfaceRef -> MethodBodyKind -> (List String, Ty, List (String, List Kind)) -> String -> List Pat -> Expr -> Unit
 inferOneIfaceDefaults : TcEnv -> Decl -> Unit
 inferOneImpl : TcEnv -> List String -> ClassEnv -> Int -> Decl -> Unit
@@ -108,7 +113,7 @@ reportImplHeadResidual : ModuleCtx -> String -> List (String, Int) -> Option Loc
 reportMissingSuperImpl : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> Unit
 reportSuperContextLeaf : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (IfaceRef, List Mono) -> Unit
 requireArgsAreRoot : Int -> List (String, Mono) -> List Ty -> Bool
-requirePredicateSlot : ModuleCtx -> List (String, Mono) -> Require -> PredicateSlot
+requirePredicateSlot : ModuleCtx -> SigVars -> List (String, Mono) -> Require -> PredicateSlot
 requireSlotKinds : KindScope -> Require -> List (Option Kind, Ty)
 scopeImplMethods : ModuleCtx -> ScopeId -> List ImplMethod -> List ScopedImplMethod
 slotKindsFor : List Kind -> List Ty -> List (Option Kind, Ty)

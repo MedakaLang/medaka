@@ -1,0 +1,6 @@
+-- The lambda form of the same miss: `A {}` does not match `B { k = 7 }`.
+data S =
+  | A { j : Int }
+  | B { k : Int }
+
+main = println (((A {}) => 1) B { k = 7 })

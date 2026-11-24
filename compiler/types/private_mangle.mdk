@@ -1591,8 +1591,8 @@ renameUseName plan bound name =
     renameDefName plan name
 
 renamePropParam : RenamePlan -> PropParam -> PropParam
-renamePropParam plan (PropParam name site ty) =
-  PropParam (renameLocalName plan name) site ty
+renamePropParam plan (PropParam name site bid ty) =
+  PropParam (renameLocalName plan name) site bid ty
 
 renameDecl : RenamePlan -> Decl -> Decl
 renameDecl rm (DFunDef pub n ps e site bid) =
@@ -1694,7 +1694,7 @@ propParamNamesPM : List PropParam -> List String
 propParamNamesPM ps = map propParamNamePM ps
 
 propParamNamePM : PropParam -> String
-propParamNamePM (PropParam n _ _) = n
+propParamNamePM (PropParam n _ _ _) = n
 
 -- #1031: `bound` is an OrdMap-backed SET (name -> ()), not a `List String`
 -- scanned by `contains` — see typecheck.mdk's `boundInsert`/`boundOfList`, which
@@ -1717,7 +1717,7 @@ renameScoped rm bound (EVar n)
     None => EVar n
   | otherwise = EVar (renameLocalName rm n)
 -- #837: strip the resolve-only binding-id tag, renaming exactly as bare EVar.
-renameScoped rm bound (EVarId n _)
+renameScoped rm bound (ERef n _)
   | not (omHasKey n bound) = match omLookup n rm.globals
     Some n2 => EVar n2
     None => EVar n

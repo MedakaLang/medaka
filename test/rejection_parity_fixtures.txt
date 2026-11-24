@@ -61,8 +61,8 @@ llvm/lazy_effect_unforced
 llvm/lazy_effect_unreferenced
 llvm/lazy_global_string_read
 
-# Rejected by the static initialisation rule T-INIT-UNIMPORTED-IMPL (language-design I7):
-# a value initialised through an impl its module does not import.  The rule needs two
-# modules, so the key is `order/<case>`, the entry of a case in test/import_order_fixtures/.
+# Rejected as orphan impls (T-ORPHAN-IMPL): a value initialised through an impl its module
+# does not import.  The case needs two modules, so the key is `order/<case>`, the entry of a
+# case in test/import_order_fixtures/.
 order/init-unimported-impl-invariant
 order/init-unimported-impl-body-invariant

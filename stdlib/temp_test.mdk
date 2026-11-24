@@ -1,0 +1,148 @@
+import fs as FS
+import io.{ownerOnlyMode}
+import path.{dirname, joinPath}
+import temp as T
+import test.{
+  Expectation, expectAll, expectEqual, expectErr, expectFalse, expectNotEqual,
+  fail
+}
+import test_process.{withScratchDir}
+
+permissionBits : Int
+permissionBits = 511
+
+ownerDirectoryPermissions : Int
+ownerDirectoryPermissions = 448
+
+privateFileChecks : String -> <IO> Expectation
+privateFileChecks scratch =
+  let dir = joinPath scratch "parent with spaces"
+  match makeDir dir
+    Err e => fail e
+    Ok _ => match (T.createFileIn dir, T.createFileIn dir)
+      (Ok first, Ok second) => expectAll [
+        expectEqual dir (dirname first),
+        expectEqual dir (dirname second),
+        expectNotEqual first second,
+        expectEqual (Ok True) (FS.isFile first),
+        expectEqual (Ok True) (FS.isFile second),
+        expectEqual
+          (Ok 0)
+          (map
+            (mode => bitAnd mode (permissionBits - ownerOnlyMode))
+            (fileMode first)),
+        expectEqual
+          (Ok 0)
+          (map
+            (mode => bitAnd mode (permissionBits - ownerOnlyMode))
+            (fileMode second)),
+        expectEqual (Ok [||]) (readFileBytes first),
+        expectEqual (Ok [||]) (readFileBytes second),
+      ]
+      (Err e, _) => fail e
+      (_, Err e) => fail e
+
+privateDirChecks : String -> <IO> Expectation
+privateDirChecks scratch =
+  let dir = joinPath scratch "parent with spaces"
+  match makeDir dir
+    Err e => fail e
+    Ok _ => match (T.createDirIn dir, T.createDirIn dir)
+      (Ok first, Ok second) => expectAll [
+        expectEqual dir (dirname first),
+        expectEqual dir (dirname second),
+        expectNotEqual first second,
+        expectEqual (Ok True) (FS.isDir first),
+        expectEqual (Ok True) (FS.isDir second),
+        expectEqual
+          (Ok 0)
+          (map
+            (mode => bitAnd mode (permissionBits - ownerDirectoryPermissions))
+            (fileMode first)),
+        expectEqual
+          (Ok 0)
+          (map
+            (mode => bitAnd mode (permissionBits - ownerDirectoryPermissions))
+            (fileMode second)),
+        expectEqual (Ok []) (listDir first),
+        expectEqual (Ok []) (listDir second),
+      ]
+      (Err e, _) => fail e
+      (_, Err e) => fail e
+
+invalidParentChecks : String -> <IO> Expectation
+invalidParentChecks scratch =
+  let absent = joinPath scratch "absent"
+  let regular = joinPath scratch "regular"
+  match writeFile regular "intact"
+    Err e => fail e
+    Ok _ => expectAll [
+      expectErr (T.createFileIn absent),
+      expectErr (T.createDirIn absent),
+      expectErr (T.createFileIn regular),
+      expectErr (T.createDirIn regular),
+      expectEqual (Ok "intact") (readFile regular),
+    ]
+
+scopedSuccessChecks : String -> <IO> Expectation
+scopedSuccessChecks dir =
+  let captured = Ref ""
+  let result = T.withFileIn dir (path =>
+    captured := path
+    do
+      () <- writeFile path "hello"
+      readFile path)
+  expectAll [
+    expectEqual (Ok "hello") result,
+    expectEqual dir (dirname !captured),
+    expectFalse (fileExists !captured),
+  ]
+
+scopedFailureChecks : String -> <IO> Expectation
+scopedFailureChecks dir =
+  let captured = Ref ""
+  let result = T.withFileIn dir (path =>
+    captured := path
+    Err "callback failure" : Result String Unit)
+  expectAll [
+    expectEqual (Err "callback failure") result,
+    expectFalse (fileExists !captured),
+  ]
+
+cleanupFailureChecks : String -> <IO> Expectation
+cleanupFailureChecks dir =
+  let success = T.withFileIn dir (path => do
+    () <- removeFile path
+    Ok "callback success")
+  let failure = T.withFileIn dir (path => do
+    () <- removeFile path
+    Err "callback failure" : Result String Unit)
+  expectAll [
+    expectErr success,
+    expectEqual (Err "callback failure") failure,
+  ]
+
+test "temporary files are private, empty, unique, and in the requested directory" =
+  withScratchDir privateFileChecks
+
+test "temporary directories are private, empty, unique, and in the requested directory" =
+  withScratchDir privateDirChecks
+
+test "creation reports invalid parents and preserves existing files" =
+  withScratchDir invalidParentChecks
+
+test "scoped file returns the callback result and removes the file" =
+  withScratchDir scopedSuccessChecks
+
+test "scoped file removes the file when the callback fails" =
+  withScratchDir scopedFailureChecks
+
+test "scoped cleanup reports failure while preserving a callback error" =
+  withScratchDir cleanupFailureChecks
+
+test "a relative parent produces a relative path" = match T.createFileIn "."
+  Err e => fail e
+  Ok path =>
+    let parent = dirname path
+    let removed = removeFile path
+    expectAll [expectEqual "." parent, expectEqual (Ok ()) removed]

@@ -429,7 +429,7 @@ import types.tc_elab.{
   drivenEvidence,
 }
 import types.tc_global.{
-  globalCoherenceConflict,
+  graphCoherenceConflict,
 }
 import types.tc_module.{
   checkBodyImpl,
@@ -519,6 +519,7 @@ defaultDriveInputs = DriveInputs {
   diManifestRequests = [],
   diStdlibOwned = omEmpty,
   diFlatEntryIsStdlib = False,
+  diOwnershipKnown = False,
   diTrace = None,
   diIoJoinGrants = ioJoinGrants None,
   diProfileName = "",
@@ -770,9 +771,8 @@ declBodyVarsOf _ _ = []
 --
 -- The scope is a parameter and not a `List Decl` prelude on purpose: two
 -- `List Decl` arguments are positionally interchangeable and `stampTyHead`'s
--- immunity rule makes a wrong first stamp PERMANENT (`stampFlatTyOrigins`'
--- comment in `frontend/resolve.mdk` records that hazard costing a defect once
--- already).  Build it with `externTyOriginScope`, which owns the derivation of
+-- immunity rule makes a wrong first stamp PERMANENT.  Build it with
+-- `externTyOriginScope`, which owns the derivation of
 -- WHY one scope is right for this population on both arms.
 --
 -- ⚠️ `externTyOriginScope []` at a call site is not a shrug: it is the same
@@ -1250,7 +1250,7 @@ renameMethodVar : List (String, String) -> List (String, String) -> Expr -> Expr
 renameMethodVar qualified _ (e@(EVar x)) = match lookupAssoc x qualified
   Some origin => EVar origin
   None => e
-renameMethodVar qualified _ (e@(EVarId x _)) = match lookupAssoc x qualified
+renameMethodVar qualified _ (e@(ERef x _)) = match lookupAssoc x qualified
   Some origin => EVar origin
   None => e
 -- A marked occurrence: `resolveAliasMethodSpellings` runs after inference, on a tree
@@ -1302,7 +1302,7 @@ deAliasMethodMembers rows (DAttrib attrs d) =
   DAttrib attrs (deAliasMethodMembers rows d)
 deAliasMethodMembers rows (DUse pub (UseGroup quals ms) loc) =
   DUse pub (UseGroup quals (filterList (keepsMember rows) ms)) loc
-deAliasMethodMembers _ (d@(DUse _ _ _ | DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {  } | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DInterface {  } | DImpl {  } | DTypeAlias {  } | DNewtype {  } | DLetGroup _ _)) =
+deAliasMethodMembers _ (d@(DUse _ _ _ | DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DInterface {} | DImpl {} | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
   d
 
 keepsMember : List (String, String) -> UseMember -> Bool
@@ -1712,8 +1712,9 @@ tcConfigOf domains inputs = TcConfig {
   tcIoJoinProfile = inputs.diProfileName,
   tcStdlibOwned = inputs.diStdlibOwned,
   tcFlatEntryIsStdlib = inputs.diFlatEntryIsStdlib,
+  tcOwnershipKnown = inputs.diOwnershipKnown,
   tcKey =
-    "\{inputs.diProfileName}\n\{inputs.diFlatEntryIsStdlib}\n\{joinWith "," (omKeys inputs.diStdlibOwned)}",
+    "\{inputs.diProfileName}\n\{inputs.diFlatEntryIsStdlib}\{inputs.diOwnershipKnown}\n\{joinWith "," (omKeys inputs.diStdlibOwned)}",
   tcSibling = inputs.diSibling,
 }
 
@@ -2791,10 +2792,9 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
 -- passes `schemes` through untouched and `attachEntryPayload` rewrites one entry,
 -- so dropping the schemes commutes with attaching.
 attachCoherenceConflict : ModuleCtx -> List ModDiags -> List ModDiags
-attachCoherenceConflict mctx perMod =
-  match globalCoherenceConflict mctx mctx.mcGraph.declEnvsRef.value.deImpls
-    (None, None) => perMod
-    (hard, soft) => attachEntryPayload (cohOntoFull hard soft) perMod
+attachCoherenceConflict mctx perMod = match graphCoherenceConflict mctx
+  (None, None) => perMod
+  (hard, soft) => attachEntryPayload (cohOntoFull hard soft) perMod
 
 cohOntoFull : Option String ->
   Option String ->
@@ -2951,7 +2951,7 @@ judgeMainUse mctx pose scheme =
   -- A variable the value restriction left in `main`'s type is a live root, and
   -- the drain that could bind it has run: at this use it is the boundary's own,
   -- as a quantified one is.
-  let fresh = flatMap (p => monoUnboundIds (snd p)) subst
+  let fresh = flatMap (p => monoUnboundIds (snd p)) subst.misTypeSubst
   let held =
     filterList (i => not (anyList (== i) fresh)) (dedupI (monoUnboundIds tau0))
   let tau =

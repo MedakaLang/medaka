@@ -1,0 +1,9 @@
+import lib.{C, c, Pair(..)}
+
+public export data TA = TA
+
+export impl C (Pair TA b) where
+  c _ = "ma"
+
+-- Unsigned: mb's `impl C (Pair a TB)` unifies with this goal and is out of scope here.
+export fa y = c (Pair TA y)

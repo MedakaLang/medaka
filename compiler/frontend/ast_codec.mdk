@@ -115,6 +115,34 @@ sexpBinderId : BinderId -> SExp
 sexpBinderId (BinderId "" n) = sexpInt n
 sexpBinderId (BinderId m n) = SList [SAtom m, sexpInt n]
 
+-- A `NameRef` is `(0 binderId)`, `(1 ns 0 name)` for a name of the language's own
+-- builtin origin, or `(1 ns 1 module name)`.  No field is the empty string, which
+-- an atom cannot spell.
+sexpNameRef : NameRef -> SExp
+sexpNameRef (Local b) = SList [sexpInt 0, sexpBinderId b]
+sexpNameRef (Global (Ident ns o n)) =
+  SList
+    ([sexpInt 1, sexpInt (nsCode ns)]
+      ++ identOriginFold [sexpInt 0] (m => [sexpInt 1, sexpString m]) o
+      ++ [sexpString n])
+
+nsCode : Ns -> Int
+nsCode NsType = 0
+nsCode NsIface = 1
+nsCode NsMethod = 2
+nsCode NsCtor = 3
+nsCode NsField = 4
+nsCode NsValue = 5
+
+nsOfCode : SexpCursor -> Int -> Ns
+nsOfCode _ 0 = NsType
+nsOfCode _ 1 = NsIface
+nsOfCode _ 2 = NsMethod
+nsOfCode _ 3 = NsCtor
+nsOfCode _ 4 = NsField
+nsOfCode _ 5 = NsValue
+nsOfCode cur _ = cursorFail cur NsValue
+
 -- The bare atoms `t`, `f` and `z`.
 isTrueChar : Int -> Bool
 isTrueChar c = c == 116
@@ -218,6 +246,29 @@ readBinderId cur =
     BinderId m n
   else
     BinderId "" (readInt cur)
+
+readNameRef : SexpCursor -> NameRef
+readNameRef cur =
+  cursorOpen cur
+  let k = readInt cur
+  if k == 0 then
+    let b = readBinderId cur
+    cursorClose cur
+    Local b
+  else if k == 1 then
+    let ns = nsOfCode cur (readInt cur)
+    let origin =
+      if readInt cur == 0 then
+        identOriginBuiltin
+      else
+        optionOr
+          identOriginBuiltin
+          (identOriginOf (OriginModule (readString cur)))
+    let n = readString cur
+    cursorClose cur
+    Global (Ident ns origin n)
+  else
+    cursorFail cur dfltNameRef
 
 -- A value of a type with several constructors is `(k field...)` or the bare
 -- `k`; [tagged] reads the first, [bare] the second. `readExpr` and `readPat`
@@ -481,8 +532,8 @@ tagEDictApp : Unit -> Int
 tagEDictApp () = 33
 tagEVarAt : Unit -> Int
 tagEVarAt () = 34
-tagEVarId : Unit -> Int
-tagEVarId () = 35
+tagERef : Unit -> Int
+tagERef () = 35
 tagEMethodAt : Unit -> Int
 tagEMethodAt () = 36
 tagEDictAt : Unit -> Int
@@ -872,8 +923,8 @@ sexpExpr (EMethodRef a0) = SList [tagAtom (tagEMethodRef ()), sexpString a0]
 sexpExpr (EDictApp a0) = SList [tagAtom (tagEDictApp ()), sexpString a0]
 sexpExpr (EVarAt a0 a1) =
   SList [tagAtom (tagEVarAt ()), sexpString a0, sexpAddr a1]
-sexpExpr (EVarId a0 a1) =
-  SList [tagAtom (tagEVarId ()), sexpString a0, sexpInt a1]
+sexpExpr (ERef a0 a1) =
+  SList [tagAtom (tagERef ()), sexpString a0, sexpNameRef a1]
 sexpExpr (EMethodAt a0 a1) =
   SList [tagAtom (tagEMethodAt ()), sexpString a0, sexpEvId a1]
 sexpExpr (EDictAt a0 a1) =
@@ -909,8 +960,8 @@ sexpUsePath (UseAlias a0 a1) =
   SList [tagAtom (tagUseAlias ()), sexpList sexpString a0, sexpString a1]
 
 sexpPropParam : PropParam -> SExp
-sexpPropParam (PropParam a0 a1 a2) =
-  SList [sexpString a0, sexpLoc a1, sexpTy a2]
+sexpPropParam (PropParam a0 a1 a2 a3) =
+  SList [sexpString a0, sexpLoc a1, sexpBinderId a2, sexpTy a3]
 
 sexpMethodDefault : MethodDefault -> SExp
 sexpMethodDefault (MethodDefault a0) = SList [sexpList sexpFunClause a0]
@@ -1103,6 +1154,9 @@ dfltEffParamTy = EPTop
 
 dfltKindAnn : KindAnn
 dfltKindAnn = KindType
+
+dfltNameRef : NameRef
+dfltNameRef = Local (BinderId "" 0)
 
 dfltRoute : Route
 dfltRoute = RNone
@@ -1762,10 +1816,10 @@ readExprTagged t cur
     let a0 = readString cur
     let a1 = readAddr cur
     EVarAt a0 a1
-  | t == tagEVarId () =
+  | t == tagERef () =
     let a0 = readString cur
-    let a1 = readInt cur
-    EVarId a0 a1
+    let a1 = readNameRef cur
+    ERef a0 a1
   | t == tagEMethodAt () =
     let a0 = readString cur
     let a1 = readEvId cur
@@ -1831,9 +1885,10 @@ readPropParam cur =
   cursorOpen cur
   let a0 = readString cur
   let a1 = readLoc cur
-  let a2 = readTy cur
+  let a2 = readBinderId cur
+  let a3 = readTy cur
   cursorClose cur
-  PropParam a0 a1 a2
+  PropParam a0 a1 a2 a3
 
 readMethodDefault : SexpCursor -> MethodDefault
 readMethodDefault cur =

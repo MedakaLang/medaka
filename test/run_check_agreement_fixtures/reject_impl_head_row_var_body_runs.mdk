@@ -1,0 +1,10 @@
+-- A row variable an impl head writes is the caller's: the body may not perform
+-- it under the method's pure arrow (EFFECTS-SEMANTICS 6, 5.1).  No use site.
+-- Expected diagnostic: performs the head's row where only <> is allowed.
+interface Runner f where
+  runIt : f -> Int
+
+impl Runner (Unit -> <e> Int) where
+  runIt f = f ()
+
+main = println 1

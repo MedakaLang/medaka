@@ -336,7 +336,7 @@ genInputs : GenEnv ->
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
 genInputs _ _ [] = []
-genInputs genEnv evalEnv ((PropParam x _ ty) :: rest) =
+genInputs genEnv evalEnv ((PropParam x _ _ ty) :: rest) =
   (x, genParam genEnv evalEnv ty) :: genInputs genEnv evalEnv rest
 
 genInputsPlanned : GenEnv ->
@@ -347,7 +347,7 @@ genInputsPlanned : GenEnv ->
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
 genInputsPlanned _ _ [] [] = []
-genInputsPlanned genEnv evalEnv ((PropParam x _ _) :: rest) (plan :: plans) =
+genInputsPlanned genEnv evalEnv ((PropParam x _ _ _) :: rest) (plan :: plans) =
   (x, genFromPlan genEnv evalEnv 0 plan)
     :: genInputsPlanned genEnv evalEnv rest plans
 genInputsPlanned _ _ _ _ =
@@ -963,7 +963,7 @@ tryShrinkOne genEnv evalEnv params body candidate i0 = go i0
     go i
       | i >= listLen params = None
       | otherwise =
-        let (PropParam x _ ty) = nthList params i
+        let (PropParam x _ _ ty) = nthList params i
         let currentV = assocVal x candidate
         let smaller = shrinkForParam genEnv evalEnv ty currentV
         match findSmaller evalEnv body candidate x smaller
@@ -1526,7 +1526,7 @@ planPropParams : PlanEnv ->
 planPropParams planEnv propName params0 = go params0
   where
     go [] = Ok []
-    go ((PropParam param _ ty) :: rest) = match (
+    go ((PropParam param _ _ ty) :: rest) = match (
       planFor planEnv propName param ty,
       go rest,
     )

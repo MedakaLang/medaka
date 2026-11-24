@@ -4,6 +4,9 @@
 §0.5-locked names used as designed; `STDLIB.md` Modules 1/2/20-23 for the verified
 listing).
 
+The P2 lazy sequence module is also available. Steps are computed on demand
+and can be replayed. [Sequence reference](seq.md)
+
 Status (at design time): **design proposal** (2026-07-01). Read-only planning doc. Companion to
 `P1-STDLIB-DESIGN.md`, which scoped the *batteries* (math / fs / net / codecs /
 time). That doc deliberately under-covered the **functional-programming surface**:

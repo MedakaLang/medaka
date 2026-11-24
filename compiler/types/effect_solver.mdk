@@ -134,6 +134,14 @@ export
 hasSummaryScope : SummarySolver c -> Bool
 hasSummaryScope solver = isNonEmptyL solver.essStack.value
 
+-- Whether the innermost open scope holds an authority obligation: one recorded
+-- in it, or one an inner scope handed out to it.
+export
+scopeHasAuthorities : SummarySolver c -> Bool
+scopeHasAuthorities solver = match solver.essStack.value
+  scope :: _ => isNonEmptyL scope.essAuthorities.value
+  [] => False
+
 export
 openSummaryScope : SummarySolver c -> Int -> Int -> Unit
 openSummaryScope solver owner level =

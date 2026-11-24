@@ -1,0 +1,19 @@
+-- A body that never runs its argument holds for every row of the head.
+-- Expected value from the source: 7, 7 (neither function is called).
+interface Runner f where
+  runIt : f -> Int
+
+impl Runner (Unit -> <e> Int) where
+  runIt _f = 7
+
+noisy : Unit -> <Stdout> Int
+noisy _u =
+  putStr "LEAK\n"
+  1
+
+quiet : Unit -> Int
+quiet _u = 1
+
+main =
+  println (runIt noisy)
+  println (runIt quiet)

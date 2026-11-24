@@ -1,0 +1,8 @@
+-- L3: contiguous where-group clauses beside a sibling binding are accepted
+f = go 0 5 + k
+  where
+    go 0 y = y
+    go x y = 99
+    k = 3
+
+main = f

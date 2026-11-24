@@ -1,0 +1,82 @@
+import percent as P
+import percent.{PercentError(..)}
+import bytes as B
+import string.{repeat}
+import test.{expectAll, expectEqual}
+
+test "encoding follows the URI component unreserved set" = expectAll [
+  expectEqual
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+    (P.encodeString
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"),
+  expectEqual "%20%2B%2F%3F%23%25%3D%26%3A%40" (P.encodeString " +/?#%=&:@"),
+  expectEqual "%C3%A9%F0%9F%90%9F" (P.encodeString "é🐟"),
+  expectEqual "" (P.encodeString ""),
+]
+
+test "decoding recognizes either hex case and leaves plus literal" = expectAll [
+  expectEqual (Ok "a+b /é🐟") (P.decodeString "a+b%20%2f%C3%a9%f0%9f%90%9f"),
+  expectEqual (Ok "%2F") (P.decodeString "%252F"),
+  expectEqual (Ok "é+🐟") (P.decodeString "é+🐟"),
+  expectEqual (Ok "") (P.decodeString ""),
+]
+
+test "decoding reports the byte offset of a malformed escape" = expectAll [
+  expectEqual (Err (MalformedEscape 0)) (P.decode "%"),
+  expectEqual (Err (MalformedEscape 0)) (P.decode "%A"),
+  expectEqual (Err (MalformedEscape 0)) (P.decode "%GG"),
+  expectEqual (Err (MalformedEscape 1)) (P.decode "x%0z"),
+  expectEqual (Err (MalformedEscape 2)) (P.decode "é%xx"),
+  expectEqual (Err (MalformedEscape 3)) (P.decode "%25%"),
+]
+
+test "text decoding rejects malformed UTF-8 while byte decoding preserves it" = expectAll
+  [
+    expectEqual
+      (Ok (B.fromArrayAssumeByteDomain [|0, 128, 255|]))
+      (P.decode "%00%80%FF"),
+    expectEqual (Err InvalidUtf8) (P.decodeString "%80"),
+    expectEqual (Err InvalidUtf8) (P.decodeString "%C0%80"),
+    expectEqual (Err InvalidUtf8) (P.decodeString "%ED%A0%80"),
+    expectEqual (Err InvalidUtf8) (P.decodeString "%F4%90%80%80"),
+    expectEqual (Err InvalidUtf8) (P.decodeString "%E2%82"),
+    expectEqual (Ok "\0") (P.decodeString "%00"),
+  ]
+
+test "all byte values survive encoding and decoding" =
+  let input = B.fromArrayAssumeByteDomain (arrayFromList [0..=255])
+  expectEqual (Ok input) (P.decode (P.encode input))
+
+test "byte-range decoding clamps bounds and retains original offsets" =
+  let input =
+    B.fromArrayAssumeByteDomain [|120, 37, 52, 49, 255, 37, 52, 49, 121|]
+  expectAll [
+    expectEqual
+      (Ok (B.fromArrayAssumeByteDomain [|65, 255|]))
+      (P.decodeBytesWithin 1 5 input),
+    expectEqual (Err (MalformedEscape 5)) (P.decodeBytesWithin 1 7 input),
+    expectEqual
+      (Ok (B.fromArrayAssumeByteDomain [|120, 65, 255, 65, 121|]))
+      (P.decodeBytesWithin (-10) 100 input),
+    expectEqual
+      (Ok (B.fromArrayAssumeByteDomain [||]))
+      (P.decodeBytesWithin 7 4 input),
+  ]
+
+test "long encoded and unescaped inputs survive traversal" =
+  let input = repeat 30000 "A+é"
+  let encoded = repeat 30000 "A%2B%C3%A9"
+  let plain = repeat 30000 "a"
+  expectAll [
+    expectEqual encoded (P.encodeString input),
+    expectEqual (Ok input) (P.decodeString encoded),
+    expectEqual (Ok plain) (P.decodeString plain),
+  ]
+
+prop "UTF-8 text survives component encoding" (value : String) =
+  P.decodeString (P.encodeString value) == Ok value
+
+prop "arbitrary byte values survive component encoding" (values : List Int) =
+  let input =
+    B.fromArrayAssumeByteDomain (arrayFromList (map (n => bitAnd n 255) values))
+  P.decode (P.encode input) == Ok input

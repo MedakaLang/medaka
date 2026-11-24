@@ -15,9 +15,11 @@ import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   BindingRole(..),
   grantTopKey,
+  refBindingId,
   methodGrantKey,
   setGrantIds,
   AbsorptionEvent(..),
+  FileBoundCandidate(..),
   GrantBinder(..),
   GrantCallee(..),
   GrantOcc(..),
@@ -184,7 +186,9 @@ setGrantOcc gctx ev occ =
 export
 grantOnlyBindingId : ModuleCtx -> String -> Int
 grantOnlyBindingId mctx name = match mctx.mcCells.markingRef.value
-  Some mm => optionOr 0 (omLookup name mm.mmTop)
+  Some mm => match omLookup name mm.mmTop
+    Some ref => refBindingId mctx name ref
+    None => 0
   None => 0
 
 export
@@ -421,12 +425,6 @@ fileBoundSite : String -> Loc -> String
 fileBoundSite mid loc =
   "\{intToString (stringLength mid)}:\{mid}:\{fileBoundKey loc}"
 
-scopeFileBoundModule : ModuleCtx -> Unit -> String
-scopeFileBoundModule mctx _ =
-  (Scopes.scopeFrame
-    (currentScopeStore mctx.mcGraph ())
-    (captureScope mctx ())).sfModuleId
-
 export
 fileValueKey : String -> Expr -> Option String
 fileValueKey mid e =
@@ -440,9 +438,10 @@ fileValueShape _ = "value"
 
 export
 finishFileValueScope : ModuleCtx -> Unit -> Unit
-finishFileValueScope mctx _ = match mctx.mcCells.fileValueScopes.value
-  saved :: rest =>
-    mctx.mcCells.fileValueScopes := rest
+finishFileValueScope mctx _ = match mctx.mcCells.openEffectScopes.value
+  scope :: rest =>
+    let saved = scope.oesFlows
+    mctx.mcCells.openEffectScopes := rest
     let flows = wWindow mctx.mcCells.fileValueFlows (snd saved)
     wRestore mctx.mcCells.fileValueFlows saved
     each
@@ -453,13 +452,32 @@ finishFileValueScope mctx _ = match mctx.mcCells.fileValueScopes.value
     -- A local result can be shaped by a later use in its enclosing scope.
     -- Keep its producer evidence until that receiving type is determined.
     match rest
-      [] => ()
+      [] => settleFileBoundCandidates mctx ()
       _ =>
         wPushAll
           mctx.mcCells.fileValueFlows
           (reverseL (filterList unsettledFileValueFlow flows))
     ()
   [] => ()
+
+-- A function is bound by the arrow it is checked against (EFFECTS-SEMANTICS
+-- §2.3), and that arrow's row can be settled after the function is met: a
+-- constructor's field at `<e>` takes its row from the `Effect` index the
+-- result is declared at.  So a function met at an open row waits for the
+-- outermost scope to close, when every row the scope can solve is solved, and
+-- is bound by the row its slot ended with.  A row still open then is one a
+-- declaration quantifies: the bound belongs to whoever instantiates it.
+settleFileBoundCandidates : ModuleCtx -> Unit -> Unit
+settleFileBoundCandidates mctx _ = match mctx.mcCells.fileBoundCandidates.value
+  [] => ()
+  candidates =>
+    mctx.mcCells.fileBoundCandidates := []
+    each
+      (candidate => match candidate
+        FunctionInSlot e ty scope =>
+          if hasFileBoundValue ty then recordValueBoundAt mctx scope e ty
+        ForcedBody body row scope => recordFileBoundAt mctx scope body row)
+      (reverseL candidates)
 
 unsettledFileValueFlow : (Option Loc, Mono, Mono) -> Bool
 unsettledFileValueFlow (_, upper, lower) =
@@ -543,17 +561,40 @@ hasFileBoundValue t = match normalize t
   TQual inner _ => hasFileBoundValue inner
   _ => False
 
+-- The expression [e] flows into a slot of type [ty].  A function is bound by
+-- the row its slot ends with, so inside an effect scope a function-typed slot
+-- is held as a candidate and its row is read once, when the outermost scope
+-- closes (`settleFileBoundCandidates`); outside any scope nothing is left to
+-- solve and the slot is read now.
 export
 recordValueFileBound : ModuleCtx -> Expr -> Mono -> Unit
-recordValueFileBound mctx e ty =
-  if hasFileBoundValue
-    ty then match fileValueKey (scopeFileBoundModule mctx ()) e
+recordValueFileBound mctx e ty = match mctx.mcCells.openEffectScopes.value
+  [] =>
+    if hasFileBoundValue ty then
+      recordValueBoundAt mctx (captureScope mctx ()) e ty
+  _ =>
+    if isFunctionSlot ty then
+      mctx.mcCells.fileBoundCandidates :=
+        FunctionInSlot e ty (captureScope mctx ())
+          :: mctx.mcCells.fileBoundCandidates.value
+
+isFunctionSlot : Mono -> Bool
+isFunctionSlot t = match normalize t
+  TFun _ _ _ => True
+  TQual inner _ => isFunctionSlot inner
+  _ => False
+
+recordValueBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Unit
+recordValueBoundAt mctx scope e ty =
+  let mid =
+    (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) scope).sfModuleId
+  match fileValueKey mid e
     Some key =>
       let st = mctx.mcGraph.graphRun.grants
       st.gsValueBounds :=
         omInsert
           key
-          ((ty, grantChainAt mctx.mcGraph (captureScope mctx ()))
+          ((ty, grantChainAt mctx.mcGraph scope)
             :: optionOr [] (omLookup key st.gsValueBounds.value))
           st.gsValueBounds.value
     None => ()
@@ -561,18 +602,39 @@ recordValueFileBound mctx e ty =
 export
 recordFileBound : ModuleCtx -> Expr -> EffRow -> Unit
 recordFileBound mctx body row =
+  recordFileBoundAt mctx (captureScope mctx ()) body row
+
+recordFileBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
+recordFileBoundAt mctx scope body row =
   let (atoms, tails) = rowFlat row
   if isEmptyL tails && anyList narrowFileAtom atoms then match fileBodyLoc body
     None => ()
     Some loc =>
       let st = mctx.mcGraph.graphRun.grants
-      let key = fileBoundSite (scopeFileBoundModule mctx ()) loc
+      let mid =
+        (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) scope).sfModuleId
+      let key = fileBoundSite mid loc
       st.gsBounds :=
         omInsert
           key
-          ((row, grantChainAt mctx.mcGraph (captureScope mctx ()))
+          ((row, grantChainAt mctx.mcGraph scope)
             :: optionOr [] (omLookup key st.gsBounds.value))
           st.gsBounds.value
+
+-- The row forcing a top-level value performs bounds its body whether the row
+-- is declared or inferred: the published row is what a manifest reports, and
+-- every file the value reaches lies within it (EFFECTS-SEMANTICS §7).  An
+-- inferred row is settled when the outermost scope closes
+-- (`settleFileBoundCandidates`).
+export
+recordForcedFileBound : ModuleCtx -> Expr -> EffRow -> Unit
+recordForcedFileBound mctx body row =
+  if isEmptyL mctx.mcCells.openEffectScopes.value then
+    recordFileBound mctx body row
+  else
+    mctx.mcCells.fileBoundCandidates :=
+      ForcedBody body row (captureScope mctx ())
+        :: mctx.mcCells.fileBoundCandidates.value
 
 export
 narrowFileAtom : Atom -> Bool

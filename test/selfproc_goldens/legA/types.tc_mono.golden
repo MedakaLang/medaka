@@ -109,6 +109,7 @@ monoArgUnboundIds : Mono -> List Int
 monoClosed : Mono -> Bool
 monoHasArrow : Mono -> Bool
 monoHasArrowInSlot : Mono -> Bool
+monoHasQualifier : Mono -> Bool
 monoHeadIsDecl : Mono -> Bool
 monoIndexEffvarIds : Mono -> List Int
 monoIndexEffvarIdsOnto : Mono -> List Int -> List Int
@@ -142,6 +143,10 @@ peelQual : Mono -> Mono
 preferConcrete : Mono -> Mono -> Mono
 propParamNamesTc : List PropParam -> List String
 qualifierAuthIds : Mono -> Map Int Unit -> Map Int Unit
+qualifierDebtHolds : QualifierDebt -> Bool
+qualifierDebtsOf : List Mono -> List Mono -> List QualifierDebt
+qualifierDebtsOnto : Ref (List (Int, Mono)) -> Mono -> Mono -> List QualifierDebt -> List QualifierDebt
+qualifierDebtsThrough : Ref (List (Int, Mono)) -> List Mono -> List Mono -> List QualifierDebt
 recordAuthCells : List Int -> Mono -> List (String, Mono) -> Map Int (Ref Authvar)
 recordOwnerModule : RecordInfo -> Option String
 recordResultMono : RecordInfo -> Mono
@@ -176,8 +181,8 @@ substAuth : List (Int, Authority) -> Authority -> Authority
 substMember : List (Int, Ref Effvar) -> Ref Effvar -> Ref Effvar
 substMono : GraphCtx -> List (Int, Mono) -> List (Int, Ref Effvar) -> List (Int, Authority) -> Mono -> Mono
 substMonos : List Int -> List (Int, Mono) -> Option (List Mono)
-substOblArg : List Int -> Mono -> List (Int, Mono) -> Option Mono
-substOblArgs : List Int -> List Mono -> List (Int, Mono) -> Option (List Mono)
+substOblArg : GraphCtx -> List Int -> Mono -> MethodInstantiationSubst -> Option Mono
+substOblArgs : GraphCtx -> List Int -> List Mono -> MethodInstantiationSubst -> Option (List Mono)
 substRow : GraphCtx -> List (Int, Ref Effvar) -> List (Int, Authority) -> EffRow -> EffRow
 tconBuiltin : String -> Mono
 tconFrom : TyConOrigin -> String -> Mono

@@ -1,0 +1,30 @@
+-- The carried goal at a function that prints is at `<Stdout>`, where neither
+-- instance holds.
+interface Sup2 a where
+  sup2 : a -> String
+
+interface Conv a b requires Sup2 b where
+  conv : a -> b -> String
+
+data Box a = Box a
+
+impl Sup2 (a -> b) where
+  sup2 _ = "GENFN"
+
+impl Sup2 (Int -> b) where
+  sup2 _ = "INTFN"
+
+impl Conv (Box a) (b -> c) where
+  conv _ _ = "conv"
+
+useC : Conv a b => a -> b -> String
+useC x y = sup2 y ++ conv x y
+
+noisy : Int -> <Stdout> Int
+noisy x =
+  println "LEAK"
+  x
+
+g f = useC (Box (1 : Int)) (y => f y)
+
+main = println (g noisy)

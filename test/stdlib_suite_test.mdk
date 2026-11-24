@@ -10,11 +10,6 @@
    assertions, and `make medaka`, `make check-self` and
    `test/typecheck_compiler_source.sh` run none of them either: that is
    [W-MODULE-BLIND] in `AGENTS.md`, and it applies to every module below.
-   Importing is not running — `pds/` imports `stdlib/hex.mdk` and exercises
-   it as ordinary code while `hex.mdk`'s own out-of-domain masking pin went
-   unrun, and `stdlib/bytes.mdk` stays outside the COMPILER's import closure
-   by design, since that is what keeps it free of a seed re-mint, even
-   though plenty of other code imports it.
 
    Two other vehicles reach part of `stdlib/`, and neither is a substitute
    for a roster closed over the directory: `test/diff_compiler_test_native.sh`
@@ -125,7 +120,7 @@ engineLabel EvalAndNative = "eval+native"
    what typechecks the generated file, and it is the only arm that can say
    so.
 
-   `NativeCapability` (six rows): the eval arm refuses the module outright
+   For a `NativeCapability` module the eval arm refuses host operations
    with `E-PANIC: unbound identifier` on `listDir`, `readFile` or
    `runCommand` — host primitives `medaka test`'s interpreter capability
    policy does not bind — so this is a capability question, not a timing
@@ -184,7 +179,7 @@ suites = [
   -- `bytes`'s and `string.fromUtf8`'s UTF-8 decoding against an independent
   -- reference reading, and the overrun and overlong cases. A sibling, so
   -- importing `bytes` does not import `test` with it.
-  ("bytes_test", (5, EvalAndNative)),
+  ("bytes_test", (7, EvalAndNative)),
   ("core", (138, Eval)),
   ("core_stack_test", (2, NativeSpeed)),
   ("core_test", (45, EvalAndNative)),
@@ -194,10 +189,11 @@ suites = [
   ("csv_test", (18, EvalAndNative)),
   ("diff", (7, EvalAndNative)),
   ("diff_test", (18, EvalAndNative)),
+  ("file_test", (16, NativeCapability)),
   ("fs", (8, NativeCapability)),
-  -- `readFile` of a file that is not UTF-8. Writes a scratch file, so it is
-  -- a capability row like `fs` itself.
-  ("fs_test", (1, NativeCapability)),
+  ("fs_test", (40, NativeCapability)),
+  ("grapheme", (5, EvalAndNative)),
+  ("grapheme_test", (8, EvalAndNative)),
   ("hash_map", (24, EvalAndNative)),
   ("hash_set", (13, EvalAndNative)),
   -- `encodeBytes`/`decodeBytes` merged into `encode`/`decode` (S-codecs-
@@ -214,6 +210,8 @@ suites = [
   ("io", (8, NativeCapability)),
   ("json", (66, EvalAndNative)),
   ("json_test", (27, EvalAndNative)),
+  ("json_decode", (1, EvalAndNative)),
+  ("json_decode_test", (12, EvalAndNative)),
   ("list", (158, EvalAndNative)),
   ("list_test", (7, EvalAndNative)),
   ("map_test", (5, EvalAndNative)),
@@ -223,16 +221,22 @@ suites = [
   ("net", (3, EvalAndNative)),
   ("nonempty", (15, EvalAndNative)),
   ("path", (34, EvalAndNative)),
+  ("percent", (8, EvalAndNative)),
+  ("percent_test", (9, EvalAndNative)),
   ("random_state_test", (3, EvalAndNative)),
   ("regex", (94, EvalAndNative)),
   ("regex_test", (10, EvalAndNative)),
   ("runtime", (4, NativeCapability)),
+  ("seq", (11, EvalAndNative)),
+  ("seq_test", (13, EvalAndNative)),
   ("set", (64, EvalAndNative)),
   ("set_test", (3, EvalAndNative)),
   ("string_test", (21, EvalAndNative)),
   -- The assertion library every `*_test.mdk` in the tree imports, whose own
   -- doctests and props importing it never runs. Neither of the two vehicles
   -- named in the header reaches this module either.
+  ("temp", (7, NativeCapability)),
+  ("temp_test", (7, NativeCapability)),
   ("test", (72, NativeCapability)),
   ("test_process", (31, NativeCapability)),
   ("time", (36, EvalAndNative)),
@@ -268,6 +272,8 @@ zeroAssertionModules : List (String, Engine)
 zeroAssertionModules = [
   ("crypto/sha256", Eval),
   ("crypto/sha256_fast", Eval),
+  ("file", NativeCapability),
+  ("grapheme_data", Eval),
   ("net_async", Eval),
   ("process_async", NativeCapability),
   ("stdio_async", NativeCapability),
@@ -477,7 +483,7 @@ test "stdlib/byteparser.mdk executed >= 33 assertions" =
 
 test "stdlib/bytes.mdk executed >= 87 assertions" = floorExpectation "bytes"
 
-test "stdlib/bytes_test.mdk executed >= 5 assertions" =
+test "stdlib/bytes_test.mdk executed >= 7 assertions" =
   floorExpectation "bytes_test"
 
 test "stdlib/core.mdk executed >= 138 assertions" = floorExpectation "core"
@@ -504,9 +510,18 @@ test "stdlib/diff.mdk executed >= 7 assertions" = floorExpectation "diff"
 test "stdlib/diff_test.mdk executed >= 18 assertions" =
   floorExpectation "diff_test"
 
+test "stdlib/file_test.mdk executed >= 16 assertions" =
+  floorExpectation "file_test"
+
 test "stdlib/fs.mdk executed >= 8 assertions" = floorExpectation "fs"
 
-test "stdlib/fs_test.mdk executed >= 1 assertions" = floorExpectation "fs_test"
+test "stdlib/fs_test.mdk executed >= 40 assertions" = floorExpectation "fs_test"
+
+test "stdlib/grapheme.mdk executed >= 5 assertions" =
+  floorExpectation "grapheme"
+
+test "stdlib/grapheme_test.mdk executed >= 8 assertions" =
+  floorExpectation "grapheme_test"
 
 test "stdlib/hash_map.mdk executed >= 24 assertions" =
   floorExpectation "hash_map"
@@ -528,6 +543,12 @@ test "stdlib/json.mdk executed >= 66 assertions" = floorExpectation "json"
 
 test "stdlib/json_test.mdk executed >= 27 assertions" =
   floorExpectation "json_test"
+
+test "stdlib/json_decode.mdk executed >= 1 assertions" =
+  floorExpectation "json_decode"
+
+test "stdlib/json_decode_test.mdk executed >= 12 assertions" =
+  floorExpectation "json_decode_test"
 
 test "stdlib/list.mdk executed >= 158 assertions" = floorExpectation "list"
 
@@ -552,6 +573,11 @@ test "stdlib/nonempty.mdk executed >= 15 assertions" =
 
 test "stdlib/path.mdk executed >= 34 assertions" = floorExpectation "path"
 
+test "stdlib/percent.mdk executed >= 8 assertions" = floorExpectation "percent"
+
+test "stdlib/percent_test.mdk executed >= 9 assertions" =
+  floorExpectation "percent_test"
+
 test "stdlib/random_state_test.mdk executed >= 3 assertions" =
   floorExpectation "random_state_test"
 
@@ -562,6 +588,11 @@ test "stdlib/regex_test.mdk executed >= 10 assertions" =
 
 test "stdlib/runtime.mdk executed >= 4 assertions" = floorExpectation "runtime"
 
+test "stdlib/seq.mdk executed >= 11 assertions" = floorExpectation "seq"
+
+test "stdlib/seq_test.mdk executed >= 13 assertions" =
+  floorExpectation "seq_test"
+
 test "stdlib/set.mdk executed >= 64 assertions" = floorExpectation "set"
 
 test "stdlib/set_test.mdk executed >= 3 assertions" =
@@ -569,6 +600,11 @@ test "stdlib/set_test.mdk executed >= 3 assertions" =
 
 test "stdlib/string_test.mdk executed >= 21 assertions" =
   floorExpectation "string_test"
+
+test "stdlib/temp.mdk executed >= 7 assertions" = floorExpectation "temp"
+
+test "stdlib/temp_test.mdk executed >= 7 assertions" =
+  floorExpectation "temp_test"
 
 test "stdlib/test.mdk executed >= 72 assertions" = floorExpectation "test"
 
@@ -633,6 +669,11 @@ test "stdlib/crypto/sha256.mdk runs 0 assertions" =
 
 test "stdlib/crypto/sha256_fast.mdk runs 0 assertions" =
   zeroExpectation "crypto/sha256_fast"
+
+test "stdlib/file.mdk runs 0 assertions" = zeroExpectation "file"
+
+test "stdlib/grapheme_data.mdk runs 0 assertions" =
+  zeroExpectation "grapheme_data"
 
 test "stdlib/net_async.mdk runs 0 assertions" = zeroExpectation "net_async"
 

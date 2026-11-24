@@ -170,6 +170,7 @@ stampLetBindHead : String -> LetBind -> LetBind
 stampNode : String -> Expr -> Expr
 stampPat : String -> Pat -> Pat
 stampPatBy : (String -> BinderId) -> Pat -> Pat
+stampPropParam : String -> PropParam -> PropParam
 stampRecFieldBy : (String -> BinderId) -> RecPatField -> RecPatField
 stampStmt : String -> DoStmt -> DoStmt
 toRep : String -> Expr

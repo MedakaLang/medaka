@@ -1,0 +1,19 @@
+-- The qualifier is a named argument's authority: the instance's result is not
+-- within it.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+interface Id f where
+  idf : f -> f
+
+impl Id (List String) where
+  idf xs = "evil.com/x" :: xs
+
+visitP : (p : String) -> <Web p> String
+visitP p = match idf [p]
+  h :: _ => visit h
+  [] => ""
+
+main = println "LEAK"

@@ -82,7 +82,10 @@ copyFile src dst
 
 Copies the bytes of `src` to `dst`, replacing any existing `dst`.
 
-A read failure is reported before anything is written.
+A read failure leaves the destination untouched, even when the paths
+refer to the same file. Native programs, the evaluator, and the VM copy
+in fixed-size chunks and need temporary disk space for the source bytes.
+Wasm reads the whole source into memory before writing.
 
 ### `editFile`
 

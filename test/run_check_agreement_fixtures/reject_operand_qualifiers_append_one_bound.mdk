@@ -1,0 +1,11 @@
+-- The appended list reaches both authorities, so a row that admits one of
+-- them does not cover it.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+visitBoth : List (String @"a.com/*") -> List (String @"b.com/*") -> <Web "a.com/*"> List String
+visitBoth xs ys = map visit (xs ++ ys)
+
+main = println "LEAK"

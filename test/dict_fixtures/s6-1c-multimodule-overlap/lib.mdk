@@ -4,14 +4,18 @@
 -- second one claiming it, so `run`/`build` print it ONCE, as `check` does.
 import base.{Pair(..), C, cname, D, dname}
 
-impl C (Pair Int a) where
+-- `L` and `O` (other.mdk) stand where the heads once had `Int`: an impl is legal only in the
+-- module of its interface or of a type in its head, so each module's impls mention its own type.
+public export data L = L
+
+impl C (Pair L a) where
   cname _ = 1
 
-impl C (Pair a Int) where
+impl C (Pair a L) where
   cname _ = 2
 
 -- Half of the CROSS-MODULE pair; the other half is in other.mdk.
-impl D (Pair Int a) where
+impl D (Pair L a) where
   dname _ = 10
 
 -- ⚠️ DELIBERATELY NON-EXHAUSTIVE, and it is an ASSERTION, not sloppiness. This is an

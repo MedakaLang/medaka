@@ -1,0 +1,21 @@
+-- The accepted side of the `Exec` path order: a `.` segment and a doubled
+-- separator name the same program, a binder carries its argument's path, and a
+-- bare program name is within a bound that names it.
+runEnv : Unit -> <Exec "/usr/bin/*"> Result String (Int, String, String)
+runEnv _ = runCommand "/usr/bin/./env" ["true"]
+
+runTrue : Unit -> <Exec "/usr/bin/*"> Result String (Int, String, String)
+runTrue _ = runCommand "/usr//bin/true" []
+
+launch : (program : String) ->
+  <Exec program> Result String (Int, String, String)
+launch program = runCommand program []
+
+viaBinder : Unit -> <Exec "/usr/bin/*"> Result String (Int, String, String)
+viaBinder _ = launch "/usr/bin/true"
+
+byName : Unit -> <Exec "git"> Result String (Int, String, String)
+byName _ = runCommand "git" ["--version"]
+
+main : <IO> Unit
+main = println "typechecks"

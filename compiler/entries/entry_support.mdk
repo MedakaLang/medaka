@@ -72,6 +72,7 @@ import types.typecheck.{
   elaborateModulesWithReport,
 }
 import support.path.{baseOf, dirOf, joinPath}
+import list.{last}
 import support.stage_count.{stageExit}
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
@@ -246,6 +247,7 @@ public export data EmitAsk = EmitAsk {
 emitDriveInputs : Option TargetProfile -> EmitAsk -> DriveInputs
 emitDriveInputs profile ask = match (ask.askOwnership, ask.askPreludeSrcs)
   ((flatEntry, owned), (rsrc, csrc)) => { driveInputsFor profile flatEntry owned |
+    diOwnershipKnown = True,
     diPreludeKey = Some (preludeGeneration rsrc csrc),
     diSibling = ask.askSibling,
   }
@@ -402,26 +404,49 @@ emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List D
   <IO> Unit
 emitLoaded runEmit srcs json coreP entry roots mods runtimeD coreD modsD =
   holdShippedPrelude (dirOf coreP) (fst srcs) (snd srcs)
+  -- Only a `medaka test` scratch entry stands for another file: the
+  -- `scratchEntryName` prefixes of native_test_decls, native_props and
+  -- native_doctest.
+  let standsFor = do
+    real <- getEnv siblingTargetEnv
+    if anyList (p => startsWith p (baseOf entry)) ["ts_", "prop_", "dt_"] then
+      Some real
+    else
+      None
+  let loaded = map dropPathTriple mods
   let ownership =
-    stdlibOwnership entry roots (dirOf coreP) (map dropPathTriple mods)
+    scratchOwnership
+      (dirOf coreP)
+      standsFor
+      loaded
+      (stdlibOwnership entry roots (dirOf coreP) loaded)
   let ask = EmitAsk {
     askPreludeSrcs = srcs,
     askJson = json,
     askOwnership = ownership,
-    askSibling = match getEnv siblingTargetEnv
-      Some real =>
-        -- Only a `medaka test` scratch entry stands for another file: the
-        -- `scratchEntryName` prefixes of native_test_decls, native_props and
-        -- native_doctest.
-        if anyList
-          (p => startsWith p (baseOf entry))
-          ["ts_", "prop_", "dt_"] then
-          siblingPairsAt real roots mods
-        else
-          siblingPairsOf roots mods
+    askSibling = match standsFor
+      Some real => siblingPairsAt real roots mods
       None => siblingPairsOf roots mods,
   }
   runEmit ask mods runtimeD coreD modsD
+
+-- The ownership of a graph whose entry is a scratch copy standing for [real]: the
+-- copy sits outside the stdlib root, so the loader's path test calls it a user
+-- module, and it is the stdlib's exactly when the file it stands for is.
+scratchOwnership : String ->
+  Option String ->
+  List (String, List Decl) ->
+  (Bool, List String) ->
+  <IO> (Bool, List String)
+scratchOwnership _ None _ ownership = ownership
+scratchOwnership stdlibRoot (Some real) loaded (flat, owned) =
+  let standsForStdlib =
+    startsWith (canonicalizePath stdlibRoot ++ "/") (canonicalizePath real)
+  -- The loader returns modules dependency-first, the entry last.
+  match last loaded
+    Some (entryId, _) =>
+      if standsForStdlib then (True, entryId :: owned) else (flat, owned)
+    None => (flat, owned)
 
 -- #1796: `usageModules`' `[root ...]` bracket notation reads as "root args are
 -- optional" — they aren't, the moment the entry graph spans more than one root

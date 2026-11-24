@@ -1,5 +1,5 @@
 # META
-source_lines=569
+source_lines=572
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{
@@ -165,7 +165,7 @@ interfaceSlots tables iface = optionOr [] (omLookup iface tables.slots)
 planMethodTables : CProgram -> List ImplClauseGroup -> MethodTables
 planMethodTables (CProgram _ _ _ impls mctx facts) groups =
   let contexts = omFromPairs mctx omEmpty
-  let slots = fold (addSlot contexts) omEmpty facts.factMethodResults
+  let slots = planSlots contexts facts.factMethodResults
   let entries = indexImplEntries impls 0 omEmpty
   let byKey = fillsByKey entries groups 0 omEmpty
   MethodTables {
@@ -184,29 +184,32 @@ instanceTable slots (iface, byMethod) = InstanceTable {
       (optionOr [] (omLookup iface slots)),
 }
 
+-- Slots accumulate newest-first alongside a set of the (interface, method) keys
+-- already seen, so a wide interface costs O(log n) per fact, not a rescan of its
+-- slots; `omMapValues reverseL` restores declaration order.
+planSlots : OrdMap Int -> List MethodResultFact -> OrdMap (List MethodSlot)
+planSlots contexts rows =
+  let (_, acc) = fold (addSlot contexts) (omEmpty, omEmpty) rows
+  omMapValues reverseL acc
+
 addSlot : OrdMap Int ->
-  OrdMap (List MethodSlot) ->
+  (OrdMap Unit, OrdMap (List MethodSlot)) ->
   MethodResultFact ->
-  OrdMap (List MethodSlot)
-addSlot contexts acc row =
-  let have = optionOr [] (omLookup row.iface acc)
-  if any (s => (s : MethodSlot).method == row.method) have then
-    acc
+  (OrdMap Unit, OrdMap (List MethodSlot))
+addSlot contexts (seen, acc) row =
+  let key = ifaceMethodArityKey row.iface row.method
+  if omHasKey key seen then
+    (seen, acc)
   else
-    omInsert
-      row.iface
-      (have
-        ++ [
-          MethodSlot {
-            method = row.method,
-            contextDicts =
-              optionOr
-                0
-                (omLookup (ifaceMethodArityKey row.iface row.method) contexts),
-            valueArity = row.valueArity,
-          },
-        ])
-      acc
+    let slot = MethodSlot {
+      method = row.method,
+      contextDicts = optionOr 0 (omLookup key contexts),
+      valueArity = row.valueArity,
+    }
+    (
+      omInsert key () seen,
+      omInsert row.iface (slot :: optionOr [] (omLookup row.iface acc)) acc,
+    )
 
 -- per instance key: its interface word and the callees of each method
 fillsByKey : OrdMap CImplEntry ->
@@ -605,11 +608,13 @@ data DemandScope = DemandScope {
 (DTypeSig true "interfaceSlots" (TyFun (TyCon "MethodTables") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodSlot")))))
 (DFunDef false "interfaceSlots" ((PVar "tables") (PVar "iface")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "iface")) (EFieldAccess (EVar "tables") "slots"))))
 (DTypeSig false "planMethodTables" (TyFun (TyCon "CProgram") (TyFun (TyApp (TyCon "List") (TyCon "ImplClauseGroup")) (TyCon "MethodTables"))))
-(DFunDef false "planMethodTables" ((PCon "CProgram" PWild PWild PWild (PVar "impls") (PVar "mctx") (PVar "facts")) (PVar "groups")) (EBlock (DoLet false false (PVar "contexts") (EApp (EApp (EVar "omFromPairs") (EVar "mctx")) (EVar "omEmpty"))) (DoLet false false (PVar "slots") (EApp (EApp (EApp (EVar "fold") (EApp (EVar "addSlot") (EVar "contexts"))) (EVar "omEmpty")) (EFieldAccess (EVar "facts") "factMethodResults"))) (DoLet false false (PVar "entries") (EApp (EApp (EApp (EVar "indexImplEntries") (EVar "impls")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PVar "byKey") (EApp (EApp (EApp (EApp (EVar "fillsByKey") (EVar "entries")) (EVar "groups")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoExpr (ERecordCreate "MethodTables" ((fa "slots" (EVar "slots")) (fa "instances" (EApp (EApp (EVar "omMapValues") (EApp (EVar "instanceTable") (EVar "slots"))) (EVar "byKey"))))))))
+(DFunDef false "planMethodTables" ((PCon "CProgram" PWild PWild PWild (PVar "impls") (PVar "mctx") (PVar "facts")) (PVar "groups")) (EBlock (DoLet false false (PVar "contexts") (EApp (EApp (EVar "omFromPairs") (EVar "mctx")) (EVar "omEmpty"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "planSlots") (EVar "contexts")) (EFieldAccess (EVar "facts") "factMethodResults"))) (DoLet false false (PVar "entries") (EApp (EApp (EApp (EVar "indexImplEntries") (EVar "impls")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PVar "byKey") (EApp (EApp (EApp (EApp (EVar "fillsByKey") (EVar "entries")) (EVar "groups")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoExpr (ERecordCreate "MethodTables" ((fa "slots" (EVar "slots")) (fa "instances" (EApp (EApp (EVar "omMapValues") (EApp (EVar "instanceTable") (EVar "slots"))) (EVar "byKey"))))))))
 (DTypeSig false "instanceTable" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot"))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "SlotCallee")))) (TyCon "InstanceTable"))))
 (DFunDef false "instanceTable" ((PVar "slots") (PTuple (PVar "iface") (PVar "byMethod"))) (ERecordCreate "InstanceTable" ((fa "iface" (EVar "iface")) (fa "fills" (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EFieldAccess (EAnnot (EVar "s") (TyCon "MethodSlot")) "method")) (EVar "byMethod"))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "iface")) (EVar "slots"))))))))
-(DTypeSig false "addSlot" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot"))) (TyFun (TyCon "MethodResultFact") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot")))))))
-(DFunDef false "addSlot" ((PVar "contexts") (PVar "acc") (PVar "row")) (EBlock (DoLet false false (PVar "have") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "row") "iface")) (EVar "acc")))) (DoExpr (EIf (EApp (EApp (EVar "any") (ELam ((PVar "s")) (EBinOp "==" (EFieldAccess (EAnnot (EVar "s") (TyCon "MethodSlot")) "method") (EFieldAccess (EVar "row") "method")))) (EVar "have")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "row") "iface")) (EBinOp "++" (EVar "have") (EListLit (ERecordCreate "MethodSlot" ((fa "method" (EFieldAccess (EVar "row") "method")) (fa "contextDicts" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "ifaceMethodArityKey") (EFieldAccess (EVar "row") "iface")) (EFieldAccess (EVar "row") "method"))) (EVar "contexts")))) (fa "valueArity" (EFieldAccess (EVar "row") "valueArity"))))))) (EVar "acc"))))))
+(DTypeSig false "planSlots" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "MethodResultFact")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot"))))))
+(DFunDef false "planSlots" ((PVar "contexts") (PVar "rows")) (EBlock (DoLet false false (PTuple PWild (PVar "acc")) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "addSlot") (EVar "contexts"))) (ETuple (EVar "omEmpty") (EVar "omEmpty"))) (EVar "rows"))) (DoExpr (EApp (EApp (EVar "omMapValues") (EVar "reverseL")) (EVar "acc")))))
+(DTypeSig false "addSlot" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot")))) (TyFun (TyCon "MethodResultFact") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot"))))))))
+(DFunDef false "addSlot" ((PVar "contexts") (PTuple (PVar "seen") (PVar "acc")) (PVar "row")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "ifaceMethodArityKey") (EFieldAccess (EVar "row") "iface")) (EFieldAccess (EVar "row") "method"))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "seen")) (ETuple (EVar "seen") (EVar "acc")) (EBlock (DoLet false false (PVar "slot") (ERecordCreate "MethodSlot" ((fa "method" (EFieldAccess (EVar "row") "method")) (fa "contextDicts" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "contexts")))) (fa "valueArity" (EFieldAccess (EVar "row") "valueArity"))))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EVar "seen")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "row") "iface")) (EBinOp "::" (EVar "slot") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "row") "iface")) (EVar "acc"))))) (EVar "acc")))))))))
 (DTypeSig false "fillsByKey" (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "List") (TyCon "ImplClauseGroup")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "SlotCallee"))))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "SlotCallee"))))))))))
 (DFunDef false "fillsByKey" (PWild (PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "fillsByKey" ((PVar "entries") (PCons (PVar "g") (PVar "rest")) (PVar "i") (PVar "acc")) (EMatch (EApp (EApp (EVar "firstEntryOf") (EVar "entries")) (EVar "g")) (arm (PCon "Some" (PCon "CImplEntry" (PVar "method") PWild (PVar "declared") (PVar "body"))) () (EBlock (DoLet false false (PTuple (PVar "iface") (PVar "inherited")) (EMatch (EVar "body") (arm (PCon "CImplTagged" PWild PWild (PVar "word") PWild PWild PWild PWild) () (ETuple (EVar "word") (EVar "False"))) (arm (PCon "CImplDefault" (PVar "word") PWild PWild PWild PWild PWild PWild) () (ETuple (EVar "word") (EVar "True"))))) (DoLet false false (PVar "key") (EFieldAccess (EAnnot (EVar "g") (TyCon "ImplClauseGroup")) "key")) (DoLet false false (PVar "byMethod") (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc")) (arm (PCon "Some" (PTuple PWild (PVar "m"))) () (EVar "m")) (arm (PCon "None") () (EVar "omEmpty")))) (DoLet false false (PVar "callee") (ERecordCreate "SlotCallee" ((fa "group" (EVar "i")) (fa "inherited" (EVar "inherited")) (fa "declaredArity" (EVar "declared"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fillsByKey") (EVar "entries")) (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ETuple (EVar "iface") (EApp (EApp (EApp (EVar "omInsert") (EVar "method")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "method")) (EVar "byMethod"))) (EListLit (EVar "callee")))) (EVar "byMethod")))) (EVar "acc")))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "fillsByKey") (EVar "entries")) (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "acc")))))
@@ -712,11 +717,13 @@ data DemandScope = DemandScope {
 (DTypeSig true "interfaceSlots" (TyFun (TyCon "MethodTables") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodSlot")))))
 (DFunDef false "interfaceSlots" ((PVar "tables") (PVar "iface")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "iface")) (EFieldAccess (EVar "tables") "slots"))))
 (DTypeSig false "planMethodTables" (TyFun (TyCon "CProgram") (TyFun (TyApp (TyCon "List") (TyCon "ImplClauseGroup")) (TyCon "MethodTables"))))
-(DFunDef false "planMethodTables" ((PCon "CProgram" PWild PWild PWild (PVar "impls") (PVar "mctx") (PVar "facts")) (PVar "groups")) (EBlock (DoLet false false (PVar "contexts") (EApp (EApp (EVar "omFromPairs") (EVar "mctx")) (EVar "omEmpty"))) (DoLet false false (PVar "slots") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "addSlot") (EVar "contexts"))) (EVar "omEmpty")) (EFieldAccess (EVar "facts") "factMethodResults"))) (DoLet false false (PVar "entries") (EApp (EApp (EApp (EVar "indexImplEntries") (EVar "impls")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PVar "byKey") (EApp (EApp (EApp (EApp (EVar "fillsByKey") (EVar "entries")) (EVar "groups")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoExpr (ERecordCreate "MethodTables" ((fa "slots" (EVar "slots")) (fa "instances" (EApp (EApp (EVar "omMapValues") (EApp (EVar "instanceTable") (EVar "slots"))) (EVar "byKey"))))))))
+(DFunDef false "planMethodTables" ((PCon "CProgram" PWild PWild PWild (PVar "impls") (PVar "mctx") (PVar "facts")) (PVar "groups")) (EBlock (DoLet false false (PVar "contexts") (EApp (EApp (EVar "omFromPairs") (EVar "mctx")) (EVar "omEmpty"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "planSlots") (EVar "contexts")) (EFieldAccess (EVar "facts") "factMethodResults"))) (DoLet false false (PVar "entries") (EApp (EApp (EApp (EVar "indexImplEntries") (EVar "impls")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PVar "byKey") (EApp (EApp (EApp (EApp (EVar "fillsByKey") (EVar "entries")) (EVar "groups")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoExpr (ERecordCreate "MethodTables" ((fa "slots" (EVar "slots")) (fa "instances" (EApp (EApp (EVar "omMapValues") (EApp (EVar "instanceTable") (EVar "slots"))) (EVar "byKey"))))))))
 (DTypeSig false "instanceTable" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot"))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "SlotCallee")))) (TyCon "InstanceTable"))))
 (DFunDef false "instanceTable" ((PVar "slots") (PTuple (PVar "iface") (PVar "byMethod"))) (ERecordCreate "InstanceTable" ((fa "iface" (EVar "iface")) (fa "fills" (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EFieldAccess (EAnnot (EVar "s") (TyCon "MethodSlot")) "method")) (EVar "byMethod"))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "iface")) (EVar "slots"))))))))
-(DTypeSig false "addSlot" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot"))) (TyFun (TyCon "MethodResultFact") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot")))))))
-(DFunDef false "addSlot" ((PVar "contexts") (PVar "acc") (PVar "row")) (EBlock (DoLet false false (PVar "have") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "row") "iface")) (EVar "acc")))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "s")) (EBinOp "==" (EFieldAccess (EAnnot (EVar "s") (TyCon "MethodSlot")) "method") (EFieldAccess (EVar "row") "method")))) (EVar "have")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "row") "iface")) (EBinOp "++" (EVar "have") (EListLit (ERecordCreate "MethodSlot" ((fa "method" (EFieldAccess (EVar "row") "method")) (fa "contextDicts" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "ifaceMethodArityKey") (EFieldAccess (EVar "row") "iface")) (EFieldAccess (EVar "row") "method"))) (EVar "contexts")))) (fa "valueArity" (EFieldAccess (EVar "row") "valueArity"))))))) (EVar "acc"))))))
+(DTypeSig false "planSlots" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "MethodResultFact")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot"))))))
+(DFunDef false "planSlots" ((PVar "contexts") (PVar "rows")) (EBlock (DoLet false false (PTuple PWild (PVar "acc")) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "addSlot") (EVar "contexts"))) (ETuple (EVar "omEmpty") (EVar "omEmpty"))) (EVar "rows"))) (DoExpr (EApp (EApp (EVar "omMapValues") (EVar "reverseL")) (EVar "acc")))))
+(DTypeSig false "addSlot" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot")))) (TyFun (TyCon "MethodResultFact") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot"))))))))
+(DFunDef false "addSlot" ((PVar "contexts") (PTuple (PVar "seen") (PVar "acc")) (PVar "row")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "ifaceMethodArityKey") (EFieldAccess (EVar "row") "iface")) (EFieldAccess (EVar "row") "method"))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "seen")) (ETuple (EVar "seen") (EVar "acc")) (EBlock (DoLet false false (PVar "slot") (ERecordCreate "MethodSlot" ((fa "method" (EFieldAccess (EVar "row") "method")) (fa "contextDicts" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "contexts")))) (fa "valueArity" (EFieldAccess (EVar "row") "valueArity"))))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EVar "seen")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "row") "iface")) (EBinOp "::" (EVar "slot") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "row") "iface")) (EVar "acc"))))) (EVar "acc")))))))))
 (DTypeSig false "fillsByKey" (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "List") (TyCon "ImplClauseGroup")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "SlotCallee"))))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "SlotCallee"))))))))))
 (DFunDef false "fillsByKey" (PWild (PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "fillsByKey" ((PVar "entries") (PCons (PVar "g") (PVar "rest")) (PVar "i") (PVar "acc")) (EMatch (EApp (EApp (EVar "firstEntryOf") (EVar "entries")) (EVar "g")) (arm (PCon "Some" (PCon "CImplEntry" (PVar "method") PWild (PVar "declared") (PVar "body"))) () (EBlock (DoLet false false (PTuple (PVar "iface") (PVar "inherited")) (EMatch (EVar "body") (arm (PCon "CImplTagged" PWild PWild (PVar "word") PWild PWild PWild PWild) () (ETuple (EVar "word") (EVar "False"))) (arm (PCon "CImplDefault" (PVar "word") PWild PWild PWild PWild PWild PWild) () (ETuple (EVar "word") (EVar "True"))))) (DoLet false false (PVar "key") (EFieldAccess (EAnnot (EVar "g") (TyCon "ImplClauseGroup")) "key")) (DoLet false false (PVar "byMethod") (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc")) (arm (PCon "Some" (PTuple PWild (PVar "m"))) () (EVar "m")) (arm (PCon "None") () (EVar "omEmpty")))) (DoLet false false (PVar "callee") (ERecordCreate "SlotCallee" ((fa "group" (EVar "i")) (fa "inherited" (EVar "inherited")) (fa "declaredArity" (EVar "declared"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fillsByKey") (EVar "entries")) (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ETuple (EVar "iface") (EApp (EApp (EApp (EVar "omInsert") (EVar "method")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "method")) (EVar "byMethod"))) (EListLit (EVar "callee")))) (EVar "byMethod")))) (EVar "acc")))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "fillsByKey") (EVar "entries")) (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "acc")))))

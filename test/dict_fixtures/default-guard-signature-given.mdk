@@ -1,12 +1,18 @@
 -- §6.3 D3 clause 3 consults givens: the declared `Index c Int e` covers the goal
 -- after the key literals default, so they ground.  Hand-derived: 1.5 + 2.25 =
 -- 3.75, then 3 + 4 = 7.
-impl Index (Array a) Float a where
-  index xs _ = xs[1]
+-- The Int and Float keys are on the local `Vec` wrapper, so both impls are in this module.
+data Vec a = Vec (Array a)
+
+impl Index (Vec a) Int a where
+  index (Vec xs) i = xs[i]
+
+impl Index (Vec a) Float a where
+  index (Vec xs) _ = xs[1]
 
 sumG : (Index c Int e, Num e) => c -> e
 sumG v = v[0] + v[1]
 
 main =
-  println (debug (sumG [|1.5, 2.25|]))
-  println (debug (sumG [|3, 4|]))
+  println (debug (sumG (Vec [|1.5, 2.25|])))
+  println (debug (sumG (Vec [|3, 4|])))

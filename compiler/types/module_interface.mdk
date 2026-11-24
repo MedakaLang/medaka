@@ -72,8 +72,8 @@ import types.tc_types.{
   GraphCtx(..), CrossRun(..), GraphRun(..), GrantState(..), ModuleCtx(..),
   ModuleCells(..), ExportBinding(..), PredicateSlot, MethodPredicateSlot,
   CDeclaredPrefix, RecordInfo, MethodGrant, PublishedInvocationView, EvCell(..),
-  ForeignImpl, SiteCell(..), LocalAbs(..), LocalAbsState(..), GrantBinder,
-  grantTopKey, methodGrantKey, setGrantIds, funSlotRows, funSlotTablePrepend
+  SiteCell(..), LocalAbs(..), LocalAbsState(..), GrantBinder, grantTopKey,
+  methodGrantKey, setGrantIds, funSlotRows, funSlotTablePrepend
 }
 
 -- ── the key ─────────────────────────────────────────────────────────────────
@@ -144,7 +144,6 @@ public export data ModuleInterface = ModuleInterface {
   miMethodGrants : List (String, MethodGrant),
   miSticky : List (String, TcDiag),
   miInvocationView : PublishedInvocationView,
-  miInitReach : Option (List (String, List ForeignImpl)),
   miTrees : Option ModuleTrees,
 }
 
@@ -328,8 +327,6 @@ freezeModuleInterface key serial row exports private before mctx trees =
     miSticky = newPrefix after.mrSticky before.mrSticky,
     miInvocationView =
       publishInvocationView mctx.mcCells.invocationViewRef.value,
-    miInitReach =
-      lookupAssoc key.mkModule mctx.mcGraph.crossRun.initReachRef.value,
     miTrees = trees,
   }
 
@@ -612,10 +609,6 @@ applyModuleInterface g mi =
       mi.miMethodGrants
   g.typeErrorsSticky := g.typeErrorsSticky.value || isNonEmptyL mi.miSticky
   g.typeErrorsStickyDiags := mi.miSticky ++ g.typeErrorsStickyDiags.value
-  match mi.miInitReach
-    Some row =>
-      c.initReachRef := (mi.miKey.mkModule, row) :: c.initReachRef.value
-    None => ()
   (mi.miRow, map (b => (fst b, thawExport (snd b))) mi.miExports)
 
 -- [mi]'s private bindings over fresh cells, for the drive whose test sibling

@@ -52,7 +52,7 @@ def expected_cases(scope='lease'):
     names = {'required_read_source', 'required_read_config', 'required_write',
              'required_append', 'required_telemetry', 'required_write-bytes',
              'required_write-mode', 'required_scratch_create',
-             'required_regular_fsync', 'directory_fsync', 'directory_control',
+             'required_regular_fsync', 'required_copy', 'directory_fsync', 'directory_control',
              'identity_write_control', 'identity_read_control',
              'worker_piped', 'worker_null', 'owner_disabled_control',
              'owner_overlap', 'ambient_control', 'sticky_control',
@@ -121,12 +121,14 @@ def main():
         if relative.endswith('medaka_rt.c'):
             transformed, opens = re.subn(r'\bopen\(', 'content_open(', original)
             transformed, fopens = re.subn(r'\bfopen\(', 'content_fopen(', transformed)
-            if (opens, fopens) != (5, 7):
+            transformed, tmpfiles = re.subn(r'\btmpfile\(', 'content_tmpfile(', transformed)
+            if (opens, fopens, tmpfiles) != (7, 9, 1):
                 raise RuntimeError('unmapped content-open sites')
             transformed = replace_once(transformed,
                 'long long mdk_read_exactly(long long n_tagged) {',
                 'static long long original_read_exactly(long long n_tagged) {')
             details = dict(open_replacements=opens, fopen_replacements=fopens,
+                           tmpfile_replacements=tmpfiles,
                            legacy_reader_definition_replacements=1)
         else:
             transformed = replace_once(original,
@@ -186,7 +188,7 @@ def main():
                 argv = [str(out / 'stdio-lease-fixture'), str(log.fileno()), mode, op, str(path), mutation]
                 process = subprocess.Popen(argv, cwd=out, stdin=inp, stdout=output, stderr=subprocess.PIPE,
                     pass_fds=(log.fileno(),), env=dict(os.environ, LEASE_READ_RECEIPT=str(receipt),
-                                                                    LEASE_WORKER_RECEIPT=str(wire)))
+                        LEASE_WORKER_RECEIPT=str(wire), LEASE_COPY_SOURCE=str(out / 'copy-source')))
                 os.close(output)
                 output = -1
                 try:
@@ -231,6 +233,13 @@ def main():
         row = case('required_read_' + name, 'read', root / relative)
         require(name + '_exact_bytes', row['rc'] == 0 and value(row, 'content_ok') == 1 and intact(row)
                 and Path(row['read_receipt']).read_bytes() == (root / relative).read_bytes())
+
+    copy_source, copy_dest = out / 'copy-source', out / 'copy-destination'
+    copy_source.write_bytes(b'\x00\xffstaged-copy\n')
+    row = case('required_copy', 'copy', copy_dest)
+    require('copy_spool_succeeds', row['rc'] == 0 and value(row, 'content_ok') == 1
+            and value(row, 'temporary_spool') == 1 and intact(row)
+            and copy_dest.read_bytes() == copy_source.read_bytes())
 
     scratch, telemetry = out / 'request', out / 'telemetry'
     for op, path, initial, expected in [

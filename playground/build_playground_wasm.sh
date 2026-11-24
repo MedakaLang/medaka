@@ -112,6 +112,7 @@ rm -f "$WAT"  # keep dist lean; WAT is huge and regenerable
 # ── stage the stdlib sources the browser vfs will feed ───────────────────────────
 cp "$RUNTIME" "$DIST/runtime.mdk"
 cp "$CORE"    "$DIST/core.mdk"
+cp "$ROOT/stdlib/UNICODE-LICENSE.txt" "$DIST/UNICODE-LICENSE.txt"
 
 # The interface is shipped only if it is fresh for the sources being shipped: a stale
 # copy would be refused by the browser anyway, so fail the build instead.

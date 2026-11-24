@@ -13,14 +13,8 @@
    A verdict is one of four:
      - `LexValid`: every constraint was decided and passed.
      - `LexInvalid`: a constraint was decided and failed.
-     - `LexUndecided`: nothing failed, but the record is not known to be
-       what the reference would store: a `maxGraphemes` bound was not
-       decided, or the record has no `$type`. The reference counts extended
-       grapheme clusters (UAX #29) and this tree has no segmenter. A pure
-       ASCII string is decided exactly: its graphemes are its codepoints
-       less its CRLF pairs. Any other string with no more codepoints than the
-       bound has no more graphemes either, so only a non-ASCII string past
-       the bound in codepoints and within its byte bound is left open.
+     - `LexUndecided`: nothing failed, but the record has no `$type`,
+       so its stored bytes differ from the reference's.
      - `LexNoSchema`: the collection is not one of the twenty.
 
    `recordValidationStatus` is the only place a verdict becomes the
@@ -43,12 +37,14 @@
      - a `$bytes` string carrying whitespace is refused. -}
 
 import bytes as B
-import bytes.{Bytes, decodeUtf8, encodeUtf8}
+import bytes.{Bytes, encodeUtf8}
 import core as C
+import grapheme as G
 import json.{Json(..), get, stringify}
 import list.{dropWhile, reverse}
 import map as M
 import map.{Map}
+import percent as Percent
 import set as S
 import set.{Set}
 import regex.{Regex, isFullMatch, mustCompile}
@@ -187,11 +183,10 @@ validateRecord lex collection rkey record =
         Some reason =>
           LexInvalid "Invalid record key for \{collection}: \{reason} at $"
         None => match checkShape lex "$.record" shape record
-          Pass => match get "$type" record
+          Ok () => match get "$type" record
             None => LexUndecided "no $type"
             Some _ => LexValid
-          Open message => LexUndecided message
-          Fail message => LexInvalid "Invalid \{collection} record: \{message}"
+          Err message => LexInvalid "Invalid \{collection} record: \{message}"
       _ => LexNoSchema
 
 {- | The refusal `record` written to `collection` gets before any schema is
@@ -252,45 +247,30 @@ checkKey (KeyLiteral literal) rkey =
 
 -- ── checking values ─────────────────────────────────────────────────────────
 
--- | A check's outcome. `Open` is an undecided bound; it is kept only while
--- nothing fails, since any failure decides the whole record.
-data Check = Pass | Open String | Fail String
-
-keepOpen : Option String -> Check
-keepOpen None = Pass
-keepOpen (Some message) = Open message
-
--- The first open bound wins, so a message names where the record was left
--- undecided first.
-firstOpen : Option String -> String -> Option String
-firstOpen None message = Some message
-firstOpen earlier _ = earlier
+type Check = Result String Unit
 
 -- Two checks in order: the second runs only if the first did not fail.
 andThen : Check -> (Unit -> Check) -> Check
-andThen (Fail message) _ = Fail message
-andThen Pass next = next ()
-andThen (Open message) next = match next ()
-  Fail failure => Fail failure
-  _ => Open message
+andThen (Err message) _ = Err message
+andThen (Ok ()) next = next ()
 
 expected : String -> String -> Check
-expected kind path = Fail "Expected \{kind} value type at \{path}"
+expected kind path = Err "Expected \{kind} value type at \{path}"
 
 checkValue : Lexicons -> String -> LexType -> Json -> Check
-checkValue _ _ LexBoolean (JBool _) = Pass
+checkValue _ _ LexBoolean (JBool _) = Ok ()
 checkValue _ path LexBoolean _ = expected "boolean" path
 checkValue _ path (LexInteger minimum) value = match safeInteger value
   None => expected "integer" path
   Some n => match minimum
     Some least if n < least =>
-      Fail
+      Err
         "integer too small (minimum \{intToString least}, got \{intToString n}) at \{path}"
-    _ => Pass
+    _ => Ok ()
 checkValue _ path (LexText rules) (JString text) = checkString path rules text
 checkValue _ path (LexText _) _ = expected "string" path
 checkValue _ path LexBytes (JObject pairs) = match special pairs
-  SpecialBytes => Pass
+  SpecialBytes => Ok ()
   _ => expected "bytes" path
 checkValue _ path LexBytes _ = expected "bytes" path
 checkValue _ path (LexBlob accept maxSize) value =
@@ -298,31 +278,24 @@ checkValue _ path (LexBlob accept maxSize) value =
 checkValue lex path (LexArray items maxLength) (JArray elements) =
   match maxLength
     Some most if arrayLength elements > most =>
-      Fail
+      Err
         "array too big (maximum \{intToString most}, got \{intToString (arrayLength elements)}) at \{path}"
-    _ => checkElements lex path items elements 0 None
+    _ => checkElements lex path items elements 0
 checkValue _ path (LexArray _ _) _ = expected "array" path
 checkValue lex path (LexObject shape) value = checkShape lex path shape value
 checkValue lex path (LexRef name) value = checkRef lex path name value
 checkValue lex path (LexUnion refs closed) value =
   checkUnion lex path refs closed value
 
-checkElements : Lexicons ->
-  String ->
-  LexType ->
-  Array Json ->
-  Int ->
-  Option String ->
-  Check
-checkElements lex path items elements i0 open0 = go i0 open0
+checkElements : Lexicons -> String -> LexType -> Array Json -> Int -> Check
+checkElements lex path items elements i0 = go i0
   where
-    go i open =
+    go i =
       if i >= arrayLength elements then
-        keepOpen open
+        Ok ()
       else match checkValue lex "\{path}[\{intToString i}]" items elements[i]
-        Fail message => Fail message
-        Open message => go (i + 1) (firstOpen open message)
-        Pass => go (i + 1) open
+        Err message => Err message
+        Ok () => go (i + 1)
 
 {- | An object: a plain JSON object (not a `$link` or `$bytes` one) whose
    declared properties check. A property that is absent is refused only if it
@@ -331,7 +304,7 @@ checkElements lex path items elements i0 open0 = go i0 open0
 checkShape : Lexicons -> String -> LexShape -> Json -> Check
 checkShape lex path (LexShape required properties) value =
   if isPlainObject value then
-    checkProperties lex path required value properties None
+    checkProperties lex path required value properties
   else
     expected "object" path
 
@@ -340,21 +313,19 @@ checkProperties : Lexicons ->
   List String ->
   Json ->
   List (String, LexType) ->
-  Option String ->
   Check
-checkProperties lex path required value props0 open0 = go props0 open0
+checkProperties lex path required value props = go props
   where
-    go [] open = keepOpen open
-    go ((name, fieldType) :: rest) open = match get name value
+    go [] = Ok ()
+    go ((name, fieldType) :: rest) = match get name value
       None =>
         if elem name required then
-          Fail "Missing required key \"\{name}\" at \{path}"
+          Err "Missing required key \"\{name}\" at \{path}"
         else
-          go rest open
+          go rest
       Some field => match checkValue lex "\{path}.\{name}" fieldType field
-        Fail message => Fail message
-        Open message => go rest (firstOpen open message)
-        Pass => go rest open
+        Err message => Err message
+        Ok () => go rest
 
 {- | A reference to an object definition is a typed object: `$type` may be
    absent, but if present it must name that definition. A reference to any
@@ -365,14 +336,14 @@ checkRef lex path name value = match lookupDef lex name
     checkTyped lex path (typeName name) shape value
   Some (LexTypeDef other) => checkValue lex path other value
   Some (LexRecordDef _ shape) => checkTyped lex path (typeName name) shape value
-  None => Fail "Unresolved lexicon reference \{name} at \{path}"
+  None => Err "Unresolved lexicon reference \{name} at \{path}"
 
 checkTyped : Lexicons -> String -> String -> LexShape -> Json -> Check
 checkTyped lex path wanted shape value =
   if isPlainObject value then match get "$type" value
     None => checkShape lex path shape value
     Some (JString given) if given == wanted => checkShape lex path shape value
-    Some _ => Fail "Expected \"\{wanted}\" at \{path}.$type"
+    Some _ => Err "Expected \"\{wanted}\" at \{path}.$type"
   else
     expected "object" path
 
@@ -389,9 +360,9 @@ checkUnion lex path refs closed value =
       Some ref => checkRef lex path ref value
       None =>
         if closed then
-          Fail "Expected a member of the union at \{path}.$type"
+          Err "Expected a member of the union at \{path}.$type"
         else match tag
-          JString _ => Pass
+          JString _ => Ok ()
           _ => expected "string" "\{path}.$type"
   else
     expected typed path
@@ -430,48 +401,36 @@ checkString path rules text = andThen (checkByteBounds
 
 checkByteBounds : String -> LexString -> String -> Check
 checkByteBounds path rules text = match (rules.minLength, rules.maxLength)
-  (None, None) => Pass
+  (None, None) => Ok ()
   (least, most) =>
     let size = utf8ByteLength text
     match least
       Some bound if size < bound =>
-        Fail
+        Err
           "string too small (minimum \{intToString bound}, got \{intToString size}) at \{path}"
       _ => match most
         Some bound if size > bound =>
-          Fail
+          Err
             "string too big (maximum \{intToString bound}, got \{intToString size}) at \{path}"
-        _ => Pass
+        _ => Ok ()
 
--- A pure ASCII string has exactly codepoints minus CRLF pairs graphemes (GB3,
--- CR x LF, is the only UAX #29 rule that joins ASCII), so it is decided. Any
--- other string is decided only within the bound: a grapheme is one or more
--- codepoints, so a count of codepoints within it passes and a count past it
--- is open. Bytes equal codepoints exactly when every codepoint is ASCII.
 checkGraphemes : String -> Option Int -> String -> Check
-checkGraphemes _ None _ = Pass
+checkGraphemes _ None _ = Ok ()
 checkGraphemes path (Some most) text =
-  let count = stringLength text
-  if utf8ByteLength text == count then
-    let graphemes = count - (length (split "\r\n" text) - 1)
-    if graphemes <= most then
-      Pass
-    else
-      Fail
-        "grapheme too big (maximum \{intToString most}, got \{intToString graphemes}) at \{path}"
-  else if count <= most then
-    Pass
+  let graphemes = G.count text
+  if graphemes <= most then
+    Ok ()
   else
-    Open
-      "grapheme count not decided (maximum \{intToString most}, \{intToString count} codepoints) at \{path}"
+    Err
+      "grapheme too big (maximum \{intToString most}, got \{intToString graphemes}) at \{path}"
 
 checkFormat : String -> Option LexFormat -> String -> Check
-checkFormat _ None _ = Pass
+checkFormat _ None _ = Ok ()
 checkFormat path (Some format) text =
   if formatValid format text then
-    Pass
+    Ok ()
   else
-    Fail "Invalid \{formatLabel format} at \{path}"
+    Err "Invalid \{formatLabel format} at \{path}"
 
 formatLabel : LexFormat -> String
 formatLabel FormatAtIdentifier = "at-identifier"
@@ -509,12 +468,12 @@ checkBlob path accept maxSize value = match typedBlob value
   None => expected "blob" path
   Some (mimeType, size) =>
     if not (acceptsMime accept mimeType) then
-      Fail "MIME type \"\{mimeType}\" is not accepted at \{path}.mimeType"
+      Err "MIME type \"\{mimeType}\" is not accepted at \{path}.mimeType"
     else match maxSize
       Some most if size > most =>
-        Fail
+        Err
           "blob too big (maximum \{intToString most}, got \{intToString size}) at \{path}"
-      _ => Pass
+      _ => Ok ()
 
 blobKeys : List String
 blobKeys = ["$type", "mimeType", "ref", "size"]
@@ -941,39 +900,4 @@ jsonPointerRe = mustCompile "/[a-zA-Z0-9._~:@!$&')(*+,;=%\\[\\]/-]*"
 
 jsonPointerValid : String -> Bool
 jsonPointerValid pointer =
-  isFullMatch jsonPointerRe pointer
-    && (match percentDecoded (B.toArray (encodeUtf8 pointer)) 0 []
-      Some decoded =>
-        isSome
-          (decodeUtf8 (B.fromArrayAssumeByteDomain (arrayFromList decoded)))
-      None => False)
-
--- The bytes a percent-encoded ASCII string stands for, or `None` when a
--- `%` is not followed by two hex digits.
-percentDecoded : Array Int -> Int -> List Int -> Option (List Int)
-percentDecoded codes i acc =
-  if i >= arrayLength codes then
-    Some (reverse acc)
-  else if codes[i] == 37 then
-    if i + 2 < arrayLength codes then match (
-      hexValue codes[i + 1],
-      hexValue codes[i + 2],
-    )
-      (Some high, Some low) =>
-        percentDecoded codes (i + 3) (high * 16 + low :: acc)
-      _ => None
-    else
-      None
-  else
-    percentDecoded codes (i + 1) (codes[i] :: acc)
-
-hexValue : Int -> Option Int
-hexValue c =
-  if isDigitCode c then
-    Some (c - 48)
-  else if c >= 97 && c <= 102 then
-    Some (c - 87)
-  else if c >= 65 && c <= 70 then
-    Some (c - 55)
-  else
-    None
+  isFullMatch jsonPointerRe pointer && isOk (Percent.decodeString pointer)

@@ -5,6 +5,7 @@
 -- corpora so each states what it relies on.
 
 import list.{sort}
+import map as ScopeMap
 import test.{
   expectAll,
   expectEqual,
@@ -46,7 +47,6 @@ import types.tc_env.{
   ieRowInst,
   ieRowsAll,
   ieRowsOwnedBy,
-  ieRowsVisibleAt,
   ifaceTabKey,
   implAccFinish,
   instRefMid,
@@ -74,12 +74,14 @@ import types.tc_types.{
   ModuleCells(..),
 }
 import support.ordmap.{omEmpty, omInsert}
-import types.tc_types.{CeRow(..), ImplUniverse(..), Kind(..)}
+import types.tc_types.{
+  CeRow(..), ImplRow, ImplScope(..), ImplUniverse(..), Kind(..)
+}
 import types.registry.{HeadKey(..), MultiRegistry, mregLookupK, regKeyNTab}
 import types.tc_env.{
   buildFlatImplEnv, ceRowIface, ceRowMethodNames, ceRowMethods, ceRowParamKinds,
-  ceRowSupers, ceRowTyparams, dispHeadTab, ieUniverseAt, instRefSeq,
-  oblIfaceKey, tabNameIndex, tabNameIndexOnto, tabNameLookup
+  ceRowSupers, ceRowTyparams, dispHeadTab, ieUniverse, instRefSeq, oblIfaceKey,
+  tabNameIndex, tabNameIndexOnto, tabNameLookup
 }
 import frontend.ast.{
   KindAnn(..), Ns(..), Require(..), Super(..), TabKey(..), lookupTab
@@ -270,13 +272,23 @@ test "impl rows are owned by exactly one module and the owned sets cover the gra
       (length (ieRowsOwnedBy 0 env) + length (ieRowsOwnedBy 1 env)),
   ]
 
--- Candidacy is graph-global: an instance declared anywhere is a candidate everywhere, so
--- the reading ordinal changes nothing, the `-1` miss included.
-test "every impl row is a candidate at every reading ordinal" =
+-- DICT-SEMANTICS §8 I5: a module reads the rows of its own reach.  Ordinal 0 is the
+-- prelude's, which every module reaches, so `amod`'s row is read under every scope;
+-- `zmod`'s is read only by a scope that holds ordinal 1.
+test "an impl row is read only inside its scope" =
   let env = implEnv ()
-  expectEqual
-    [2, 2, 2, 2]
-    (map (cur => length (ieRowsVisibleAt cur env)) [0 - 1, 0, 1, 9])
+  let owners = e => map (r => instRefMid (ieRowInst r)) (ieRowsAll e)
+  let scoped =
+    ords => ImplEnv { env |
+      ieScope = ScopeReach (ScopeMap.fromList (map (o => (o, ())) ords)),
+    }
+  expectAll [
+    expectEqual ["amod", "zmod"] (owners env),
+    expectEqual ["amod"] (owners (scoped [0])),
+    expectEqual ["amod", "zmod"] (owners (scoped [1])),
+    expectEqual ["amod"] (owners (scoped [7])),
+    expectEqual ["amod"] (owners (scoped [])),
+  ]
 
 test "two same-spelled interfaces in two modules are two class rows, found by identity" =
   let env = classEnv ()
@@ -426,32 +438,10 @@ test "a name is an import definer once the module records the module it comes fr
 --    Not added here because it would also move the ordinal-filter counts in
 --    assertion 3, and this round is comment-only.
 --
--- 3. TABLE SCOPE — candidacy goes through `ieCandidacyVisibleAt`, so
---    what is asserted is the C4/I2 property itself: **the selected universe is
---    invariant in the reading ordinal.**  Every
---    impl declared anywhere in the graph is a candidate everywhere, which is what
---    *"import scoping never decides which instances exist"* means operationally.
---    The pairs that grade the invariance are `zmod` at ordinal 0 (reads 1) and `amod`
---    at the `-1` miss (reads 1).  If the prefix filter is ever re-instated on this
---    path — by re-pointing `ieSnapAt` at `declEnvVisibleAt`, or by giving
---    `ieCandidacyVisibleAt` an ordinal body — both of those fall back to 0 and this
---    block goes red.  The other lines (`amod` at 0 and 1, `zmod` at 1) grade nothing
---    about the invariance on their own and are kept only as the monotonicity floor:
---    they are what a candidacy predicate that is accidentally too NARROW breaks.
---    The `-1` line is not a fail-CLOSED assertion on this axis: an unknown module id
---    sees the WHOLE graph instead of nothing, so the miss sentinel is VACUOUS here.
---    The sentinel is still live and still fail-CLOSED for
---    the NAME axis — see `declEnvsOrdOf`, and the `declEnvVisibleTo` tests far
---    above, which assert the ordinal conjunct is still doing work there.
---
--- 4. the projection is the obligation channel'S OWN UNIVERSE, built by the SAME
---    writer — so it cannot drift in key minting, only in
---    population and order.  This is no longer a claim about a table nobody reads: it exercises the
---    projection the compiler actually dispatches on.
---    `zmod` at ordinals 1 and 0 reads `1` both times, which by item 3's own rule grades
---    nothing, so it is asserted once.  That line still discriminates key minting: a row
---    indexed under a mis-minted concrete key answers `0` here at every ordinal.
-test "the impl environment holds every row in build order, with distinct identities, invariant in the reading ordinal" =
+-- 3. the obligation universe is a view of the same two buckets under the env's
+--    scope, so a row filed once is found by both the selector and the obligation
+--    check.  A row indexed under a mis-minted concrete key reads `0` here.
+test "the impl environment holds every row in build order, with distinct identities" =
   let env = ieProbeEnv (probeGraphCtx ())
   expectAll [
     expectEqual 1 (listLen (mregLookupK (ieProbeKey "amod") env.ieConcrete)),
@@ -461,43 +451,14 @@ test "the impl environment holds every row in build order, with distinct identit
       ["amod", "zmod"]
       (map (r => instRefMid (ieRowInst r)) env.ieRows),
     expectEqual [0, 1] (map (r => instRefSeq (ieRowInst r)) env.ieRows),
-    expectEqual 2 (listLen env.ieUnivSnaps),
     expectEqual
       1
       (listLen
-        (mregLookupK
-          (ieProbeKey "amod")
-          (ieUnivConcreteOf (ieUniverseAt 0 env)))),
+        (mregLookupK (ieProbeKey "amod") (ieUnivConcreteOf (ieUniverse env)))),
     expectEqual
       1
       (listLen
-        (mregLookupK
-          (ieProbeKey "amod")
-          (ieUnivConcreteOf (ieUniverseAt 1 env)))),
-    expectEqual
-      1
-      (listLen
-        (mregLookupK
-          (ieProbeKey "zmod")
-          (ieUnivConcreteOf (ieUniverseAt 0 env)))),
-    expectEqual
-      1
-      (listLen
-        (mregLookupK
-          (ieProbeKey "zmod")
-          (ieUnivConcreteOf (ieUniverseAt 1 env)))),
-    expectEqual
-      1
-      (listLen
-        (mregLookupK
-          (ieProbeKey "amod")
-          (ieUnivConcreteOf (ieUniverseAt (0 - 1) env)))),
-    expectEqual
-      1
-      (listLen
-        (mregLookupK
-          (ieProbeKey "zmod")
-          (ieUnivConcreteOf (ieUniverseAt 1 env)))),
+        (mregLookupK (ieProbeKey "zmod") (ieUnivConcreteOf (ieUniverse env)))),
   ]
 
 -- 5. the positive control: the corpus is populated and numbered as claimed.  Read
@@ -683,7 +644,7 @@ test "ungraded kind inference keeps the one applied slot" =
 -- which is TWO keys — the identity key AND the bare-spelling compatibility leg —
 -- so `amod.Same` and `zmod.Same` below share the bare bucket, exactly as the
 -- obligation channel does today.  That is inherited on purpose (see
--- `insertUnivImplKeys` for the `ifaceRefBare` goal producers that require it; the
+-- `oblIfaceKeys` for the `ifaceRefBare` goal producers that require it; the
 -- METHOD-OCCURRENCE producer still does), which is why the bare-key pin still
 -- reproduces.
 --
@@ -744,8 +705,8 @@ ieProbeEnv gctx = buildImplEnv [
   declEnvModule gctx 1 "zmod" [ieSameImplIn "zmod"],
 ]
 
-ieUnivConcreteOf : ImplUniverse -> MultiRegistry (List Ty, List Require)
-ieUnivConcreteOf (ImplUniverse conc _) = conc
+ieUnivConcreteOf : ImplUniverse -> MultiRegistry ImplRow
+ieUnivConcreteOf (ImplUniverse _ conc _) = conc
 
 -- ── ARCH B-2.1-a3: the HEAD-keyed index's corpus, built to DISCRIMINATE ────────
 -- `ieProbeEnv` above cannot grade `ieByHead`: one impl per module means "exactly

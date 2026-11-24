@@ -1,11 +1,13 @@
 # META
-source_lines=541
+source_lines=600
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the file primitives `stdlib/fs.mdk` builds on.
 
+import array as A
+import bytes as B
 import fs.{
-  editFile, glob, isDir, isFile, mkdirAll, stat, walkDir, walkFiles,
+  copyFile, editFile, glob, isDir, isFile, mkdirAll, stat, walkDir, walkFiles,
   walkFilesSkipping
 }
 import list.{sort}
@@ -543,9 +545,68 @@ test "writeFileBytes to a full device is an Err" =
     expectErrContains "No space left" (writeFileBytes "/dev/full" [|1, 2, 3|])
   else
     pass
+
+copyBinaryAndAliases : String -> <Exec, IO, FileRead, FileWrite> Expectation
+copyBinaryAndAliases dir =
+  let src = joinPath dir "source"
+  let dst = joinPath dir "destination"
+  let link = joinPath dir "hardlink"
+  let symlink = joinPath dir "symlink"
+  let payload = A.makeWith 140000 (i => i % 256)
+  let outcome = do
+    () <- writeFileBytes src payload
+    () <- copyFile src dst
+    () <- copyFile src src
+    (code, _, err) <- runVerb "ln" [src, link]
+    if code /= 0 then
+      Err err
+    else do
+      () <- copyFile src link
+      (symlinkCode, _, symlinkErr) <- runVerb "ln" ["-s", src, symlink]
+      if symlinkCode /= 0 then
+        Err symlinkErr
+      else do
+        () <- copyFile src symlink
+        source <- readFileBytes src
+        destination <- readFileBytes dst
+        linked <- readFileBytes link
+        symbolic <- readFileBytes symlink
+        Ok (map B.fromArray [source, destination, linked, symbolic])
+  expectEqual
+    (Ok [
+      B.fromArray payload,
+      B.fromArray payload,
+      B.fromArray payload,
+      B.fromArray payload,
+    ])
+    outcome
+
+test "copyFile preserves binary payload through multiple blocks and aliases" =
+  withScratchDir copyBinaryAndAliases
+
+test "copyFile leaves its destination alone when the source is missing" = withScratchDir
+  (dir =>
+    let destination = joinPath dir "destination"
+    match writeFile destination "preserved"
+      Err err => fail err
+      Ok _ => match copyFile (joinPath dir "missing") destination
+        Ok _ => fail "copying a missing file succeeded"
+        Err _ => expectEqual (Ok "preserved") (readFile destination))
+
+test "copyFile reports write and close failures" =
+  if fileExists "/dev/full" then
+    withScratchDir (dir =>
+      let source = joinPath dir "source"
+      match writeFile source "hello"
+        Err err => fail err
+        Ok _ => expectErrContains "No space left" (copyFile source "/dev/full"))
+  else
+    pass
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("fs") ((mem "editFile" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
+(DUse false (UseAlias ("array") "A"))
+(DUse false (UseAlias ("bytes") "B"))
+(DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "editFile" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false))))
 (DUse false (UseGroup ("path") ((mem "joinPath" false) (mem "matchGlob" false))))
@@ -636,9 +697,16 @@ test "writeFileBytes to a full device is an Err" =
 (DTest false "writeFile to a full device is an Err" (EIf (EApp (EVar "fileExists") (ELit (LString "/dev/full"))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "No space left"))) (EApp (EApp (EVar "writeFile") (ELit (LString "/dev/full"))) (ELit (LString "hello")))) (EVar "pass")))
 (DTest false "appendFile to a full device is an Err" (EIf (EApp (EVar "fileExists") (ELit (LString "/dev/full"))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "No space left"))) (EApp (EApp (EVar "appendFile") (ELit (LString "/dev/full"))) (ELit (LString "hello")))) (EVar "pass")))
 (DTest false "writeFileBytes to a full device is an Err" (EIf (EApp (EVar "fileExists") (ELit (LString "/dev/full"))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "No space left"))) (EApp (EApp (EVar "writeFileBytes") (ELit (LString "/dev/full"))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EVar "pass")))
+(DTypeSig false "copyBinaryAndAliases" (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "copyBinaryAndAliases" ((PVar "dir")) (EBlock (DoLet false false (PVar "src") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "source")))) (DoLet false false (PVar "dst") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "destination")))) (DoLet false false (PVar "link") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "hardlink")))) (DoLet false false (PVar "symlink") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "symlink")))) (DoLet false false (PVar "payload") (EApp (EApp (EVar "A.makeWith") (ELit (LInt 140000))) (ELam ((PVar "i")) (EBinOp "%" (EVar "i") (ELit (LInt 256)))))) (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFileBytes") (EVar "src")) (EVar "payload"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyFile") (EVar "src")) (EVar "dst"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyFile") (EVar "src")) (EVar "src"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (EVar "src") (EVar "link")))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "code") PWild (PVar "err")) () (EIf (EBinOp "/=" (EVar "code") (ELit (LInt 0))) (EApp (EVar "Err") (EVar "err")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyFile") (EVar "src")) (EVar "link"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (EVar "src") (EVar "symlink")))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "symlinkCode") PWild (PVar "symlinkErr")) () (EIf (EBinOp "/=" (EVar "symlinkCode") (ELit (LInt 0))) (EApp (EVar "Err") (EVar "symlinkErr")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyFile") (EVar "src")) (EVar "symlink"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFileBytes") (EVar "src"))) (ELam ((PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFileBytes") (EVar "dst"))) (ELam ((PVar "destination")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFileBytes") (EVar "link"))) (ELam ((PVar "linked")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFileBytes") (EVar "symlink"))) (ELam ((PVar "symbolic")) (EApp (EVar "Ok") (EApp (EApp (EVar "map") (EVar "B.fromArray")) (EListLit (EVar "source") (EVar "destination") (EVar "linked") (EVar "symbolic"))))))))))))))))))))))))))))))))))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EApp (EVar "B.fromArray") (EVar "payload")) (EApp (EVar "B.fromArray") (EVar "payload")) (EApp (EVar "B.fromArray") (EVar "payload")) (EApp (EVar "B.fromArray") (EVar "payload"))))) (EVar "outcome")))))
+(DTest false "copyFile preserves binary payload through multiple blocks and aliases" (EApp (EVar "withScratchDir") (EVar "copyBinaryAndAliases")))
+(DTest false "copyFile leaves its destination alone when the source is missing" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "destination") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "destination")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "destination")) (ELit (LString "preserved"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "fail") (EVar "err"))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "missing")))) (EVar "destination")) (arm (PCon "Ok" PWild) () (EApp (EVar "fail") (ELit (LString "copying a missing file succeeded")))) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "preserved")))) (EApp (EVar "readFile") (EVar "destination"))))))))))))
+(DTest false "copyFile reports write and close failures" (EIf (EApp (EVar "fileExists") (ELit (LString "/dev/full"))) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "source") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "source")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "source")) (ELit (LString "hello"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "fail") (EVar "err"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectErrContains") (ELit (LString "No space left"))) (EApp (EApp (EVar "copyFile") (EVar "source")) (ELit (LString "/dev/full")))))))))) (EVar "pass")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("fs") ((mem "editFile" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
+(DUse false (UseAlias ("array") "A"))
+(DUse false (UseAlias ("bytes") "B"))
+(DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "editFile" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false))))
 (DUse false (UseGroup ("path") ((mem "joinPath" false) (mem "matchGlob" false))))
@@ -729,3 +797,8 @@ test "writeFileBytes to a full device is an Err" =
 (DTest false "writeFile to a full device is an Err" (EIf (EApp (EVar "fileExists") (ELit (LString "/dev/full"))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "No space left"))) (EApp (EApp (EVar "writeFile") (ELit (LString "/dev/full"))) (ELit (LString "hello")))) (EVar "pass")))
 (DTest false "appendFile to a full device is an Err" (EIf (EApp (EVar "fileExists") (ELit (LString "/dev/full"))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "No space left"))) (EApp (EApp (EVar "appendFile") (ELit (LString "/dev/full"))) (ELit (LString "hello")))) (EVar "pass")))
 (DTest false "writeFileBytes to a full device is an Err" (EIf (EApp (EVar "fileExists") (ELit (LString "/dev/full"))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "No space left"))) (EApp (EApp (EVar "writeFileBytes") (ELit (LString "/dev/full"))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EVar "pass")))
+(DTypeSig false "copyBinaryAndAliases" (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "copyBinaryAndAliases" ((PVar "dir")) (EBlock (DoLet false false (PVar "src") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "source")))) (DoLet false false (PVar "dst") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "destination")))) (DoLet false false (PVar "link") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "hardlink")))) (DoLet false false (PVar "symlink") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "symlink")))) (DoLet false false (PVar "payload") (EApp (EApp (EVar "A.makeWith") (ELit (LInt 140000))) (ELam ((PVar "i")) (EBinOp "%" (EVar "i") (ELit (LInt 256)))))) (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFileBytes") (EVar "src")) (EVar "payload"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyFile") (EVar "src")) (EVar "dst"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyFile") (EVar "src")) (EVar "src"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (EVar "src") (EVar "link")))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "code") PWild (PVar "err")) () (EIf (EBinOp "/=" (EVar "code") (ELit (LInt 0))) (EApp (EVar "Err") (EVar "err")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyFile") (EVar "src")) (EVar "link"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (EVar "src") (EVar "symlink")))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "symlinkCode") PWild (PVar "symlinkErr")) () (EIf (EBinOp "/=" (EVar "symlinkCode") (ELit (LInt 0))) (EApp (EVar "Err") (EVar "symlinkErr")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyFile") (EVar "src")) (EVar "symlink"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFileBytes") (EVar "src"))) (ELam ((PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFileBytes") (EVar "dst"))) (ELam ((PVar "destination")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFileBytes") (EVar "link"))) (ELam ((PVar "linked")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFileBytes") (EVar "symlink"))) (ELam ((PVar "symbolic")) (EApp (EVar "Ok") (EApp (EApp (EMethodRef "map") (EVar "B.fromArray")) (EListLit (EVar "source") (EVar "destination") (EVar "linked") (EVar "symbolic"))))))))))))))))))))))))))))))))))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EApp (EVar "B.fromArray") (EVar "payload")) (EApp (EVar "B.fromArray") (EVar "payload")) (EApp (EVar "B.fromArray") (EVar "payload")) (EApp (EVar "B.fromArray") (EVar "payload"))))) (EVar "outcome")))))
+(DTest false "copyFile preserves binary payload through multiple blocks and aliases" (EApp (EVar "withScratchDir") (EVar "copyBinaryAndAliases")))
+(DTest false "copyFile leaves its destination alone when the source is missing" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "destination") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "destination")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "destination")) (ELit (LString "preserved"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "fail") (EVar "err"))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "missing")))) (EVar "destination")) (arm (PCon "Ok" PWild) () (EApp (EVar "fail") (ELit (LString "copying a missing file succeeded")))) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "preserved")))) (EApp (EVar "readFile") (EVar "destination"))))))))))))
+(DTest false "copyFile reports write and close failures" (EIf (EApp (EVar "fileExists") (ELit (LString "/dev/full"))) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "source") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "source")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "source")) (ELit (LString "hello"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "fail") (EVar "err"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectErrContains") (ELit (LString "No space left"))) (EApp (EApp (EVar "copyFile") (EVar "source")) (ELit (LString "/dev/full")))))))))) (EVar "pass")))

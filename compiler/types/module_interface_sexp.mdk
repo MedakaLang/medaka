@@ -57,7 +57,7 @@ import types.publish.{ModDiags, TcDiag(..)}
 import types.runtime_types.{
   BinderRow(..), RuntimeType, runtimeTypeFromName, runtimeTypeName
 }
-import types.tc_types.{ForeignImpl(..), MethodGrant(..)}
+import types.tc_types.{MethodGrant(..)}
 
 -- ── the value ───────────────────────────────────────────────────────────────
 
@@ -69,7 +69,7 @@ public export data ModuleSection = ModuleSection {
 
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 6
+moduleFormatVersion = 7
 
 fileTag : String
 fileTag = "medaka-module"
@@ -136,7 +136,7 @@ optionList (Some x) = SList [x]
 -- file's header carries the identity) and neither is `miTrees`: an interface file
 -- carries no trees.
 interfaceNode : ModuleInterface -> SExp
-interfaceNode (ModuleInterface _key _keyText serial row exports private dispatchIdx dataCtors ctorPop recordPop funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual schemeObls existentials patternAuth anyEx evTable binders topIds grants sticky view initReach _trees) = tagged
+interfaceNode (ModuleInterface _key _keyText serial row exports private dispatchIdx dataCtors ctorPop recordPop funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual schemeObls existentials patternAuth anyEx evTable binders topIds grants sticky view _trees) = tagged
   "module-interface"
   [
     intNode serial,
@@ -169,22 +169,7 @@ interfaceNode (ModuleInterface _key _keyText serial row exports private dispatch
     listSExp (pairSExp SAtom diagNode) sticky,
     invocationViewSExp view,
     listSExp (pairSExp SAtom exportNode) private,
-    optionList
-      (map
-        (rows => listSExp (pairSExp SAtom (listSExp foreignImplNode)) rows)
-        initReach),
   ]
-
-foreignImplNode : ForeignImpl -> SExp
-foreignImplNode fi = SList [SAtom fi.fiLabel, SAtom fi.fiModule]
-
-decForeignImpl : Reader ForeignImpl
-decForeignImpl path (SList [l, m]) = do
-  label <- expectAtom (at path "impl" 1) l
-  owner <- expectAtom (at path "impl" 2) m
-  Ok ForeignImpl { fiLabel = label, fiModule = owner }
-decForeignImpl path node =
-  refuse path node "expected an impl label and its module"
 
 sectionLine : ModuleSection -> String
 sectionLine s =
@@ -310,7 +295,7 @@ decEvTable path node =
     (decodeEvEntries (renderSExp node))
 
 decInterface : ModuleKey -> Reader ModuleInterface
-decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20, n21, n22, n23, n24, n25]) =
+decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20, n21, n22, n23, n24]) =
   do
     let p = at path "module-interface"
     serial <- atomInt (p 1) n1
@@ -369,14 +354,6 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
     sticky <- listOfSExp (pairOfSExp expectAtom decDiag) (p 22) n22
     view <- nested invocationViewOfSExp (p 23) n23
     private <- listOfSExp (pairOfSExp expectAtom decExport) (p 24) n24
-    reachRows <- listOfSExp
-      (listOfSExp (pairOfSExp expectAtom (listOfSExp decForeignImpl)))
-      (p 25)
-      n25
-    initReach <- match reachRows
-      [] => Ok None
-      [x] => Ok (Some x)
-      _ => refuse (p 25) n25 "expected at most one initialisation reach row"
     Ok ModuleInterface {
       miKey = key,
       miKeyText = moduleKeyText key,
@@ -404,10 +381,9 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
       miMethodGrants = grants,
       miSticky = sticky,
       miInvocationView = view,
-      miInitReach = initReach,
       miTrees = None,
     }
-decInterface _ path node = misfit path [("module-interface", 25)] node
+decInterface _ path node = misfit path [("module-interface", 24)] node
 
 decSection : ModuleKey -> Reader ModuleSection
 decSection key path (SList [SAtom "section", js, i]) = do

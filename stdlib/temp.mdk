@@ -1,0 +1,135 @@
+{- | Private temporary files and directories in a caller-selected directory.
+
+   `createFileIn` and `createDirIn` create an entry and return its path.
+   The caller owns the entry and removes it when finished. Use `withFileIn`
+   to remove a temporary file when a callback returns.
+
+   The parent must already exist. A relative parent produces a relative
+   path. Later operations reopen the entry by name, so use a parent where
+   other users cannot rename your entries. Names come from operating-system
+   entropy, independently of `setSeed`. As with `osEntropyBytes`, failure
+   of the entropy source panics. Filesystem errors are returned in `Err`. -}
+
+import bytes.{fromArrayAssumeByteDomain}
+import hex as Hex
+import path.{joinPath}
+
+tempName : Unit -> <Rand> String
+tempName () =
+  "medaka-" ++ Hex.encode (fromArrayAssumeByteDomain (osEntropyBytes 16))
+
+-- Exclusive creation decides whether a candidate is free in one operation.
+-- A bound on collisions prevents a faulty name source from looping forever.
+tryNames : String ->
+  (Unit -> <e> String) ->
+  (String -> <e> Result String Bool) ->
+  <e> Result String String
+tryNames "" _ _ = Err "temporary entry requires a parent directory"
+tryNames directory next create = go 16
+  where
+    go 0 =
+      Err
+        "could not create a temporary entry in \{directory} after 16 name collisions"
+    go remaining = do
+      let path = joinPath directory (next ())
+      created <- create path
+      if created then Ok path else go (remaining - 1)
+
+{- | Creates an empty file in `directory` and returns its path.
+   The new file grants at most owner read and write permissions (`0600`).
+   If a candidate name already exists, another name is tried without
+   modifying the existing entry. The caller is responsible for removal.
+
+   > andThen (createFileIn ".") removeFile
+   Ok () -}
+export
+createFileIn : String -> <Rand, FileWrite> Result String String
+createFileIn directory =
+  tryNames directory tempName (path => createPrivateEntryRaw path False)
+
+{- | Creates an empty directory in `directory` and returns its path.
+   The new directory grants at most owner read, write, and search permissions
+   (`0700`). The caller removes its contents and then the directory.
+
+   > andThen (createDirIn ".") removeDir
+   Ok () -}
+export
+createDirIn : String -> <Rand, FileWrite> Result String String
+createDirIn directory =
+  tryNames directory tempName (path => createPrivateEntryRaw path True)
+
+{- | Creates a private temporary file, passes its path to `body`, and removes
+   it when `body` returns. Leave the file at that path for cleanup.
+   A callback error takes precedence over a removal error. If the callback
+   succeeds and removal fails, the result is the removal error.
+
+   > withFileIn "." (path => readFile path)
+   Ok "" -}
+export
+withFileIn : String ->
+  (String -> <e> Result String a) ->
+  <Rand, FileWrite | e> Result String a
+withFileIn directory body = do
+  path <- createFileIn directory
+  let outcome = body path
+  let removed = removeFile path
+  value <- outcome
+  map (_ => value) removed
+
+prop "temporary entry creation retries collisions in order" (number : Int) =
+  let collisions = bitAnd number 15
+  let calls = Ref 0
+  let names = Ref 0
+  let result =
+    tryNames
+      "parent"
+      (_ =>
+        names := !names + 1
+        intToString !names)
+      (path =>
+        calls := !calls + 1
+        if path /= "parent/\{!calls}" then
+          Err "unexpected candidate"
+        else
+          Ok (!calls > collisions))
+  result == Ok "parent/\{collisions + 1}" && !calls == collisions + 1
+
+prop "temporary entry creation bounds repeated collisions" (number : Int) =
+  let calls = Ref 0
+  let result =
+    tryNames
+      "parent"
+      (_ => intToString number)
+      (_ =>
+        calls := !calls + 1
+        Ok False)
+  match result
+    Err _ => !calls == 16
+    Ok _ => False
+
+prop "temporary entry creation stops on the first filesystem error" (number : Int) =
+  let calls = Ref 0
+  let reason = intToString number
+  let result =
+    tryNames
+      "parent"
+      (_ => "candidate")
+      (_ =>
+        calls := !calls + 1
+        Err reason)
+  result == Err reason && !calls == 1
+
+prop "an empty parent calls neither temporary-entry function" (number : Int) =
+  let calls = Ref 0
+  let result =
+    tryNames
+      ""
+      (_ =>
+        calls := !calls + 1
+        intToString number)
+      (_ =>
+        calls := !calls + 1
+        Ok True)
+  match result
+    Err _ => !calls == 0
+    Ok _ => False

@@ -1,0 +1,8 @@
+import lib.{C, c, Pair(..)}
+
+public export data TB = TB
+
+export impl C (Pair a TB) where
+  c _ = "mb"
+
+export fb y = c (Pair y TB)

@@ -398,6 +398,9 @@ test "arch_boundaries: frontend.visibility closure matches its golden" =
 test "arch_boundaries: frontend.name_scope closure matches its golden" =
   closurePin "frontend.name_scope"
 
+test "arch_boundaries: frontend.resolved_check closure matches its golden" =
+  closurePin "frontend.resolved_check"
+
 test "arch_boundaries: types.effect_param_decode closure matches its golden" =
   closurePin "types.effect_param_decode"
 
@@ -1387,7 +1390,7 @@ test "arch_boundaries: the module-field partition classifies every ModuleCtx fie
       expectAtLeast 91 (length fields),
       -- A new ModuleCells field is `run` by default in moduleCellsFrom's update: bump this
       -- count only after naming the field in the update or deciding it is a run cell.
-      expectEqual 91 (length (filter (startsWith "ModuleCells.") fields)),
+      expectEqual 92 (length (filter (startsWith "ModuleCells.") fields)),
       expectEqual
         []
         (symmetricDifference

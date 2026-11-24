@@ -406,7 +406,7 @@ spanKeys (loc :: rest) = locKey loc :: spanKeys rest
 
 isInterfaceDecl : Decl -> Bool
 isInterfaceDecl (DAttrib _ d) = isInterfaceDecl d
-isInterfaceDecl (DInterface {  }) = True
+isInterfaceDecl (DInterface {}) = True
 isInterfaceDecl _ = False
 
 -- This module's windows, cut now — see `goalsOfKindIn`.  [mctx] is the record the

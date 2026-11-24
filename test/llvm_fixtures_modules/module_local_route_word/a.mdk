@@ -5,22 +5,28 @@
 import iface.{Speak(..), speak, Loud(..), loud}
 import boxty.{Box(..)}
 
-export impl Speak (Box Int) where
+public export data IntTag = IntTag
+
+export impl Speak (Box IntTag) where
   speak _ = "boxint"
 
-export useA : Speak a => a -> String
+export
+useA : Speak a => a -> String
 useA x = speak x
 
-export callA : Unit -> String
-callA _ = useA (Box 1)
+export
+callA : Unit -> String
+callA _ = useA (Box IntTag)
 
 -- Variant 2: the sibling in `b` OVERRIDES rather than inheriting.  Same visibility
 -- shape — `a` cannot see it — so a's site stamps the bare head here too.
-export impl Loud (Box Int) where
+export impl Loud (Box IntTag) where
   loud _ = "loudint"
 
-export useLoudA : Loud a => a -> String
+export
+useLoudA : Loud a => a -> String
 useLoudA x = loud x
 
-export callLoudA : Unit -> String
-callLoudA _ = useLoudA (Box 1)
+export
+callLoudA : Unit -> String
+callLoudA _ = useLoudA (Box IntTag)

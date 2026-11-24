@@ -8,11 +8,10 @@ environment and the evidence registry where `nest`/`twice` are generalized: the 
 the entry's three import clauses checks clean and prints `wrap(int)` then
 `wrap(wrap(int))`.
 
-It is the control for evidence-unroutable-invariant/ in this same corpus. That row pins
-the `T-REQUIRES-UNROUTED` reject (#1564); this one is what proves the reject is NARROW —
-if a change to the unroutable-evidence guard ever over-rejects, this case turns from a
-clean invariant run into an invariant REJECT, and its signature no longer matches the
-one recorded here. `twice` is deliberately a two-level nesting, so the row also covers a
+The conditional impl lives in the module that declares `Wrap` (`wrapimpl.mdk`), the only
+place outside the interface's module where the orphan rule lets it live; a module that can
+name `Wrap` therefore always reaches the impl, and the `T-REQUIRES-UNROUTED` guard
+(#1564) must stay silent on it. `twice` is deliberately a two-level nesting, so the row also covers a
 `requires` chain that must reduce more than one step before it bottoms out on
 `impl Tag Int`.
 

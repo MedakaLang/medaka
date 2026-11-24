@@ -1,5 +1,5 @@
 # META
-source_lines=671
+source_lines=691
 stages=DESUGAR,MARK
 # SOURCE
 -- The prelude's elaborated trees as a value, an on-disk file and a process
@@ -11,9 +11,10 @@ stages=DESUGAR,MARK
 -- `EvId` and `BinderId` carries the module `""`.  A drive that takes the value
 -- must start its id interners past the counters: `peEvCounter` is one past the
 -- highest evidence ordinal the elaboration minted, `peLocalCounter` one past
--- the highest `$m$k$lb` local-abstraction suffix its trees hold, `peBinderCount`
--- the number of binder rows and `peBinderBase` the first binder ordinal (binder
--- ordinals are relocated by offset, never restored).
+-- the highest `$m$k$lb` local-abstraction suffix its trees hold, and
+-- `peBinderCount` and `peBinderBase` the length and first ordinal of the one
+-- contiguous run of binder ordinals the trees mint (binder ordinals are
+-- relocated by offset, never restored).
 --
 -- File grammar: the first line is the header, then the counters line, then
 -- three lines (declarations, evidence rows, binder rows), each one list.
@@ -24,8 +25,10 @@ stages=DESUGAR,MARK
 -- line included, and is checked before any of them is decoded, so a flipped or
 -- cut byte never reaches the cursor.  The header's own fields are not under the
 -- digest: a flip there reads as a different key (stale on comparison) or a
--- refused header.  The counters are further checked against the rows they
--- describe, because they size the table `seedPreludeElab` writes unchecked.  A
+-- refused header.  The counters are further checked against what they describe:
+-- the evidence counter against the rows, because it sizes the table
+-- `seedPreludeElab` writes unchecked, and the binder counters against the ids
+-- the trees mint.  A
 -- binder row is `(<id> <name> <type> (<type>?) <t|f>)`; an id of module `""` is
 -- its bare ordinal, any other is `(<module> <ordinal>)`.
 --
@@ -35,8 +38,8 @@ stages=DESUGAR,MARK
 import frontend.ast.{
   Arm(..), BinderId(..), Decl(..), DoStmt(..), EvEntry(..), EvId(..), EvTable,
   Expr(..), FieldAssign(..), FunClause(..), Guard(..), GuardArm(..),
-  IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..),
-  MethodDefault(..), Pat(..), RecPatField(..), Section(..)
+  NameRef(..), IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..),
+  MethodDefault(..), Pat(..), PropParam(..), RecPatField(..), Section(..)
 }
 import frontend.ast_codec.{
   declsSExp, evEntriesSExp, readBinderId, readBool, readDecls, readEvEntries,
@@ -85,9 +88,19 @@ preludeElabOf decls evidence binders = PreludeElab {
   peBinders = binders,
   peEvCounter = evidenceHighWater evidence,
   peLocalCounter = localHighWater (declsSExp decls),
-  peBinderCount = length binders,
-  peBinderBase = binderBase binders,
+  peBinderCount = (binderRunOf decls binders).brCount,
+  peBinderBase = (binderRunOf decls binders).brFirst,
 }
+
+-- The run the counters describe: the ordinals the trees mint.  Typechecking
+-- records no row for a property parameter's id, so the trees, not the rows, are
+-- the census.  Trees whose ordinals are not one contiguous run have no run: the
+-- rows' count and base stand in, and `countersProblem` refuses such a value's
+-- file on read, so the writer (`medaka interface write`) does not emit one.
+binderRunOf : List Decl -> List BinderRow -> BinderRun
+binderRunOf decls binders = match binderSpan decls
+  Some run => run
+  None => BinderRun { brFirst = binderBase binders, brCount = length binders }
 
 evidenceHighWater : List EvEntry -> Int
 evidenceHighWater rows =
@@ -136,7 +149,7 @@ localSuffix s
 -- ── the file ────────────────────────────────────────────────────────────────
 
 formatVersion : Int
-formatVersion = 8
+formatVersion = 10
 
 -- The key an elaborated-trees file is validated against: the interface file's
 -- key with this file's own format version.
@@ -316,10 +329,13 @@ decodeBody key counters body =
 -- indexing, so no row, and no tree site of module `""`, may lie outside it.
 countersProblem : PreludeElab -> Option (String, String)
 countersProblem pe
-  | pe.peBinderCount /= length pe.peBinders
-    || pe.peBinderBase /= binderBase pe.peBinders = Some (
+  | binderSpan pe.peDecls
+    /= Some BinderRun {
+      brFirst = pe.peBinderBase,
+      brCount = pe.peBinderCount,
+    } = Some (
     "counters/binders",
-    "the binder count or base disagrees with the rows",
+    "the binder count or base disagrees with the trees' minted ids",
   )
   | pe.peLocalCounter < 0
     || pe.peLocalCounter < localHighWater (declsSExp pe.peDecls) = Some (
@@ -413,16 +429,19 @@ relocDecl o (d@(DInterface { methods, ... })) =
 relocDecl o (d@(DImpl { methods, ... })) =
   DImpl { d | methods = map (relocImplMethod o) methods }
 relocDecl o (DProp pub name params body) =
-  DProp pub name params (relocExpr o body)
+  DProp pub name (map (relocPropParam o) params) (relocExpr o body)
 relocDecl o (DTest pub name body) = DTest pub name (relocExpr o body)
 relocDecl o (DAttrib attrs d) = DAttrib attrs (relocDecl o d)
 relocDecl _ (d@(DTypeSig _ _ _ _)) = d
 relocDecl _ (d@(DExtern _)) = d
-relocDecl _ (d@(DData {  })) = d
+relocDecl _ (d@(DData {})) = d
 relocDecl _ (d@(DUse _ _ _)) = d
 relocDecl _ (d@(DEffect _ _ _ _ _ _)) = d
-relocDecl _ (d@(DTypeAlias {  })) = d
-relocDecl _ (d@(DNewtype {  })) = d
+relocDecl _ (d@(DTypeAlias {})) = d
+relocDecl _ (d@(DNewtype {})) = d
+
+relocPropParam : (BinderId -> BinderId) -> PropParam -> PropParam
+relocPropParam o (PropParam x l b ty) = PropParam x l (o b) ty
 
 relocIfaceMethod : (BinderId -> BinderId) -> IfaceMethod -> IfaceMethod
 relocIfaceMethod o (IfaceMethod n ty (Some (MethodDefault clauses)) mloc) =
@@ -507,7 +526,8 @@ relocExpr _ (e@(ESection (SecBare _))) = e
 relocExpr _ (e@(EMethodRef _)) = e
 relocExpr _ (e@(EDictApp _)) = e
 relocExpr _ (e@(EVarAt _ _)) = e
-relocExpr _ (e@(EVarId _ _)) = e
+relocExpr o (ERef n (Local b)) = ERef n (Local (o b))
+relocExpr _ (e@(ERef _ (Global _))) = e
 relocExpr _ (e@(EMethodAt _ _)) = e
 relocExpr _ (e@(EDictAt _ _)) = e
 relocExpr _ (e@(ENumLit _ _ _)) = e
@@ -675,7 +695,7 @@ heldPreludeEvCounter : Unit -> Option Int
 heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvEntry" true) (mem "EvId" true) (mem "EvTable" false) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Section" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvEntry" true) (mem "EvId" true) (mem "EvTable" false) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "NameRef" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Section" true))))
 (DUse false (UseGroup ("frontend" "ast_codec") ((mem "declsSExp" false) (mem "evEntriesSExp" false) (mem "readBinderId" false) (mem "readBool" false) (mem "readDecls" false) (mem "readEvEntries" false) (mem "sexpBinderId" false) (mem "sexpBool" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseAlias ("string") "S"))
@@ -688,7 +708,9 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "BinderTypeTable" false) (mem "RuntimeType" true) (mem "addBinderRow" false) (mem "binderOrdinal" false) (mem "runtimeTypeName" false) (mem "runtimeTypeFromName" false))))
 (DData Public "PreludeElab" () ((variant "PreludeElab" (ConNamed (field "peDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "peEvidence" (TyApp (TyCon "List") (TyCon "EvEntry"))) (field "peBinders" (TyApp (TyCon "List") (TyCon "BinderRow"))) (field "peEvCounter" (TyCon "Int")) (field "peLocalCounter" (TyCon "Int")) (field "peBinderCount" (TyCon "Int")) (field "peBinderBase" (TyCon "Int"))))) ())
 (DTypeSig true "preludeElabOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "EvEntry")) (TyFun (TyApp (TyCon "List") (TyCon "BinderRow")) (TyCon "PreludeElab")))))
-(DFunDef false "preludeElabOf" ((PVar "decls") (PVar "evidence") (PVar "binders")) (ERecordCreate "PreludeElab" ((fa "peDecls" (EVar "decls")) (fa "peEvidence" (EApp (EApp (EVar "referencedRows") (EVar "decls")) (EVar "evidence"))) (fa "peBinders" (EVar "binders")) (fa "peEvCounter" (EApp (EVar "evidenceHighWater") (EVar "evidence"))) (fa "peLocalCounter" (EApp (EVar "localHighWater") (EApp (EVar "declsSExp") (EVar "decls")))) (fa "peBinderCount" (EApp (EVar "length") (EVar "binders"))) (fa "peBinderBase" (EApp (EVar "binderBase") (EVar "binders"))))))
+(DFunDef false "preludeElabOf" ((PVar "decls") (PVar "evidence") (PVar "binders")) (ERecordCreate "PreludeElab" ((fa "peDecls" (EVar "decls")) (fa "peEvidence" (EApp (EApp (EVar "referencedRows") (EVar "decls")) (EVar "evidence"))) (fa "peBinders" (EVar "binders")) (fa "peEvCounter" (EApp (EVar "evidenceHighWater") (EVar "evidence"))) (fa "peLocalCounter" (EApp (EVar "localHighWater") (EApp (EVar "declsSExp") (EVar "decls")))) (fa "peBinderCount" (EFieldAccess (EApp (EApp (EVar "binderRunOf") (EVar "decls")) (EVar "binders")) "brCount")) (fa "peBinderBase" (EFieldAccess (EApp (EApp (EVar "binderRunOf") (EVar "decls")) (EVar "binders")) "brFirst")))))
+(DTypeSig false "binderRunOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "BinderRow")) (TyCon "BinderRun"))))
+(DFunDef false "binderRunOf" ((PVar "decls") (PVar "binders")) (EMatch (EApp (EVar "binderSpan") (EVar "decls")) (arm (PCon "Some" (PVar "run")) () (EVar "run")) (arm (PCon "None") () (ERecordCreate "BinderRun" ((fa "brFirst" (EApp (EVar "binderBase") (EVar "binders"))) (fa "brCount" (EApp (EVar "length") (EVar "binders"))))))))
 (DTypeSig false "evidenceHighWater" (TyFun (TyApp (TyCon "List") (TyCon "EvEntry")) (TyCon "Int")))
 (DFunDef false "evidenceHighWater" ((PVar "rows")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PCon "EvEntry" (PCon "EvId" PWild (PVar "i")) PWild)) (EApp (EApp (EVar "max") (EVar "acc")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit (LInt 0))) (EVar "rows")))
 (DTypeSig false "binderBase" (TyFun (TyApp (TyCon "List") (TyCon "BinderRow")) (TyCon "Int")))
@@ -708,7 +730,7 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DTypeSig false "localSuffix" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "localSuffix" ((PVar "s")) (EIf (EApp (EApp (EVar "S.endsWith") (ELit (LString "$lb"))) (EVar "s")) (EMatch (EApp (EVar "reverse") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "$"))) (EVar "s"))) (arm (PCons PWild (PCons (PVar "k") PWild)) () (EMatch (EApp (EVar "stringToInt") (EVar "k")) (arm (PCon "Some" (PVar "n")) () (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (arm (PCon "None") () (ELit (LInt 0))))) (arm PWild () (ELit (LInt 0)))) (EIf (EVar "otherwise") (ELit (LInt 0)) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig false "formatVersion" (TyCon "Int"))
-(DFunDef false "formatVersion" () (ELit (LInt 8)))
+(DFunDef false "formatVersion" () (ELit (LInt 10)))
 (DTypeSig true "elabKeyOf" (TyFun (TyCon "InterfaceKey") (TyCon "InterfaceKey")))
 (DFunDef false "elabKeyOf" ((PVar "key")) (ERecordCreate "InterfaceKey" ((fa "ikFormat" (EVar "formatVersion")) (fa "ikSources" (EFieldAccess (EVar "key") "ikSources")) (fa "ikCompiler" (EFieldAccess (EVar "key") "ikCompiler")))))
 (DTypeSig false "sexpBinder" (TyFun (TyCon "BinderRow") (TyCon "SExp")))
@@ -744,7 +766,7 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DTypeSig false "decodeBody" (TyFun (TyCon "InterfaceKey") (TyFun (TyCon "Counters") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyCon "PreludeElab")))))))
 (DFunDef false "decodeBody" ((PVar "key") (PVar "counters") (PVar "body")) (EBlock (DoLet false false (PVar "cur") (EApp (EVar "cursorOf") (EVar "body"))) (DoExpr (EMatch (EApp (EVar "readDecls") (EVar "cur")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failure") (EVar "e"))) (arm (PCon "Ok" (PVar "decls")) () (EMatch (EApp (EVar "readEvEntries") (EVar "cur")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failure") (EVar "e"))) (arm (PCon "Ok" (PVar "evidence")) () (EBlock (DoLet false false (PVar "binders") (EApp (EApp (EVar "cursorList") (EVar "readBinder")) (EVar "cur"))) (DoExpr (EIf (EApp (EVar "cursorFailed") (EVar "cur")) (EApp (EApp (EVar "refuse") (ELit (LString "binders"))) (ELit (LString "malformed or truncated encoding"))) (EIf (EApp (EVar "not") (EApp (EVar "cursorAtEnd") (EVar "cur"))) (EApp (EVar "failure") (ERecordCreate "SexpError" ((fa "seOffset" (EApp (EVar "cursorOffset") (EVar "cur"))) (fa "sePath" (ELit (LString ""))) (fa "seWhat" (ELit (LString "trailing text after the binder rows")))))) (EBlock (DoLet false false (PVar "pe") (ERecordCreate "PreludeElab" ((fa "peDecls" (EVar "decls")) (fa "peEvidence" (EVar "evidence")) (fa "peBinders" (EVar "binders")) (fa "peEvCounter" (EFieldAccess (EVar "counters") "cEvidence")) (fa "peLocalCounter" (EFieldAccess (EVar "counters") "cLocal")) (fa "peBinderCount" (EFieldAccess (EVar "counters") "cBinders")) (fa "peBinderBase" (EFieldAccess (EVar "counters") "cBinderBase"))))) (DoExpr (EMatch (EApp (EVar "countersProblem") (EVar "pe")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "what"))) () (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "what"))) (arm (PCon "None") () (EApp (EVar "Ok") (ETuple (EVar "key") (EVar "pe"))))))))))))))))))
 (DTypeSig false "countersProblem" (TyFun (TyCon "PreludeElab") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "countersProblem" ((PVar "pe")) (EIf (EBinOp "||" (EBinOp "/=" (EFieldAccess (EVar "pe") "peBinderCount") (EApp (EVar "length") (EFieldAccess (EVar "pe") "peBinders"))) (EBinOp "/=" (EFieldAccess (EVar "pe") "peBinderBase") (EApp (EVar "binderBase") (EFieldAccess (EVar "pe") "peBinders")))) (EApp (EVar "Some") (ETuple (ELit (LString "counters/binders")) (ELit (LString "the binder count or base disagrees with the rows")))) (EIf (EBinOp "||" (EBinOp "<" (EFieldAccess (EVar "pe") "peLocalCounter") (ELit (LInt 0))) (EBinOp "<" (EFieldAccess (EVar "pe") "peLocalCounter") (EApp (EVar "localHighWater") (EApp (EVar "declsSExp") (EFieldAccess (EVar "pe") "peDecls"))))) (EApp (EVar "Some") (ETuple (ELit (LString "counters/local")) (ELit (LString "the local-abstraction counter is not above every local name of the trees")))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "evidenceRowsProblem") (EFieldAccess (EVar "pe") "peEvCounter")) (EFieldAccess (EVar "pe") "peEvidence")) (arm (PCon "Some" (PVar "what")) () (EApp (EVar "Some") (ETuple (ELit (LString "counters/evidence")) (EVar "what")))) (arm (PCon "None") () (EApp (EVar "treeSitesProblem") (EVar "pe")))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "countersProblem" ((PVar "pe")) (EIf (EBinOp "/=" (EApp (EVar "binderSpan") (EFieldAccess (EVar "pe") "peDecls")) (EApp (EVar "Some") (ERecordCreate "BinderRun" ((fa "brFirst" (EFieldAccess (EVar "pe") "peBinderBase")) (fa "brCount" (EFieldAccess (EVar "pe") "peBinderCount")))))) (EApp (EVar "Some") (ETuple (ELit (LString "counters/binders")) (ELit (LString "the binder count or base disagrees with the trees' minted ids")))) (EIf (EBinOp "||" (EBinOp "<" (EFieldAccess (EVar "pe") "peLocalCounter") (ELit (LInt 0))) (EBinOp "<" (EFieldAccess (EVar "pe") "peLocalCounter") (EApp (EVar "localHighWater") (EApp (EVar "declsSExp") (EFieldAccess (EVar "pe") "peDecls"))))) (EApp (EVar "Some") (ETuple (ELit (LString "counters/local")) (ELit (LString "the local-abstraction counter is not above every local name of the trees")))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "evidenceRowsProblem") (EFieldAccess (EVar "pe") "peEvCounter")) (EFieldAccess (EVar "pe") "peEvidence")) (arm (PCon "Some" (PVar "what")) () (EApp (EVar "Some") (ETuple (ELit (LString "counters/evidence")) (EVar "what")))) (arm (PCon "None") () (EApp (EVar "treeSitesProblem") (EVar "pe")))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
 (DTypeSig false "maxEvidenceCounter" (TyCon "Int"))
 (DFunDef false "maxEvidenceCounter" () (ELit (LInt 4194304)))
 (DTypeSig false "evidenceRowsProblem" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "EvEntry")) (TyApp (TyCon "Option") (TyCon "String")))))
@@ -769,7 +791,7 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "relocDecl" ((PVar "o") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EVar "map") (EApp (EVar "relocBind") (EVar "o"))) (EVar "binds"))))
 (DFunDef false "relocDecl" ((PVar "o") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (EApp (EVar "relocIfaceMethod") (EVar "o"))) (EVar "methods"))))))
 (DFunDef false "relocDecl" ((PVar "o") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (EApp (EVar "relocImplMethod") (EVar "o"))) (EVar "methods"))))))
-(DFunDef false "relocDecl" ((PVar "o") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EApp (EApp (EVar "relocExpr") (EVar "o")) (EVar "body"))))
+(DFunDef false "relocDecl" ((PVar "o") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EApp (EApp (EVar "map") (EApp (EVar "relocPropParam") (EVar "o"))) (EVar "params"))) (EApp (EApp (EVar "relocExpr") (EVar "o")) (EVar "body"))))
 (DFunDef false "relocDecl" ((PVar "o") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EApp (EApp (EVar "relocExpr") (EVar "o")) (EVar "body"))))
 (DFunDef false "relocDecl" ((PVar "o") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "relocDecl") (EVar "o")) (EVar "d"))))
 (DFunDef false "relocDecl" (PWild (PAs "d" (PCon "DTypeSig" PWild PWild PWild PWild))) (EVar "d"))
@@ -779,6 +801,8 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "relocDecl" (PWild (PAs "d" (PCon "DEffect" PWild PWild PWild PWild PWild PWild))) (EVar "d"))
 (DFunDef false "relocDecl" (PWild (PAs "d" (PRec "DTypeAlias" () false))) (EVar "d"))
 (DFunDef false "relocDecl" (PWild (PAs "d" (PRec "DNewtype" () false))) (EVar "d"))
+(DTypeSig false "relocPropParam" (TyFun (TyFun (TyCon "BinderId") (TyCon "BinderId")) (TyFun (TyCon "PropParam") (TyCon "PropParam"))))
+(DFunDef false "relocPropParam" ((PVar "o") (PCon "PropParam" (PVar "x") (PVar "l") (PVar "b") (PVar "ty"))) (EApp (EApp (EApp (EApp (EVar "PropParam") (EVar "x")) (EVar "l")) (EApp (EVar "o") (EVar "b"))) (EVar "ty")))
 (DTypeSig false "relocIfaceMethod" (TyFun (TyFun (TyCon "BinderId") (TyCon "BinderId")) (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
 (DFunDef false "relocIfaceMethod" ((PVar "o") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EVar "map") (EApp (EVar "relocClause") (EVar "o"))) (EVar "clauses"))))) (EVar "mloc")))
 (DFunDef false "relocIfaceMethod" (PWild (PAs "m" (PCon "IfaceMethod" PWild PWild (PCon "None") PWild))) (EVar "m"))
@@ -844,7 +868,8 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "relocExpr" (PWild (PAs "e" (PCon "EMethodRef" PWild))) (EVar "e"))
 (DFunDef false "relocExpr" (PWild (PAs "e" (PCon "EDictApp" PWild))) (EVar "e"))
 (DFunDef false "relocExpr" (PWild (PAs "e" (PCon "EVarAt" PWild PWild))) (EVar "e"))
-(DFunDef false "relocExpr" (PWild (PAs "e" (PCon "EVarId" PWild PWild))) (EVar "e"))
+(DFunDef false "relocExpr" ((PVar "o") (PCon "ERef" (PVar "n") (PCon "Local" (PVar "b")))) (EApp (EApp (EVar "ERef") (EVar "n")) (EApp (EVar "Local") (EApp (EVar "o") (EVar "b")))))
+(DFunDef false "relocExpr" (PWild (PAs "e" (PCon "ERef" PWild (PCon "Global" PWild)))) (EVar "e"))
 (DFunDef false "relocExpr" (PWild (PAs "e" (PCon "EMethodAt" PWild PWild))) (EVar "e"))
 (DFunDef false "relocExpr" (PWild (PAs "e" (PCon "EDictAt" PWild PWild))) (EVar "e"))
 (DFunDef false "relocExpr" (PWild (PAs "e" (PCon "ENumLit" PWild PWild PWild))) (EVar "e"))
@@ -893,7 +918,7 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "heldPreludeEvCounter" (PWild) (EApp (EApp (EVar "map") (ELam ((PTuple PWild (PVar "pe") PWild)) (EFieldAccess (EVar "pe") "peEvCounter"))) (EUnOp "!" (EVar "preludeElabCacheRef"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvEntry" true) (mem "EvId" true) (mem "EvTable" false) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Section" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvEntry" true) (mem "EvId" true) (mem "EvTable" false) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "NameRef" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Section" true))))
 (DUse false (UseGroup ("frontend" "ast_codec") ((mem "declsSExp" false) (mem "evEntriesSExp" false) (mem "readBinderId" false) (mem "readBool" false) (mem "readDecls" false) (mem "readEvEntries" false) (mem "sexpBinderId" false) (mem "sexpBool" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseAlias ("string") "S"))
@@ -906,7 +931,9 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "BinderTypeTable" false) (mem "RuntimeType" true) (mem "addBinderRow" false) (mem "binderOrdinal" false) (mem "runtimeTypeName" false) (mem "runtimeTypeFromName" false))))
 (DData Public "PreludeElab" () ((variant "PreludeElab" (ConNamed (field "peDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "peEvidence" (TyApp (TyCon "List") (TyCon "EvEntry"))) (field "peBinders" (TyApp (TyCon "List") (TyCon "BinderRow"))) (field "peEvCounter" (TyCon "Int")) (field "peLocalCounter" (TyCon "Int")) (field "peBinderCount" (TyCon "Int")) (field "peBinderBase" (TyCon "Int"))))) ())
 (DTypeSig true "preludeElabOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "EvEntry")) (TyFun (TyApp (TyCon "List") (TyCon "BinderRow")) (TyCon "PreludeElab")))))
-(DFunDef false "preludeElabOf" ((PVar "decls") (PVar "evidence") (PVar "binders")) (ERecordCreate "PreludeElab" ((fa "peDecls" (EVar "decls")) (fa "peEvidence" (EApp (EApp (EVar "referencedRows") (EVar "decls")) (EVar "evidence"))) (fa "peBinders" (EVar "binders")) (fa "peEvCounter" (EApp (EVar "evidenceHighWater") (EVar "evidence"))) (fa "peLocalCounter" (EApp (EVar "localHighWater") (EApp (EVar "declsSExp") (EVar "decls")))) (fa "peBinderCount" (EApp (EMethodRef "length") (EVar "binders"))) (fa "peBinderBase" (EApp (EVar "binderBase") (EVar "binders"))))))
+(DFunDef false "preludeElabOf" ((PVar "decls") (PVar "evidence") (PVar "binders")) (ERecordCreate "PreludeElab" ((fa "peDecls" (EVar "decls")) (fa "peEvidence" (EApp (EApp (EVar "referencedRows") (EVar "decls")) (EVar "evidence"))) (fa "peBinders" (EVar "binders")) (fa "peEvCounter" (EApp (EVar "evidenceHighWater") (EVar "evidence"))) (fa "peLocalCounter" (EApp (EVar "localHighWater") (EApp (EVar "declsSExp") (EVar "decls")))) (fa "peBinderCount" (EFieldAccess (EApp (EApp (EVar "binderRunOf") (EVar "decls")) (EVar "binders")) "brCount")) (fa "peBinderBase" (EFieldAccess (EApp (EApp (EVar "binderRunOf") (EVar "decls")) (EVar "binders")) "brFirst")))))
+(DTypeSig false "binderRunOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "BinderRow")) (TyCon "BinderRun"))))
+(DFunDef false "binderRunOf" ((PVar "decls") (PVar "binders")) (EMatch (EApp (EVar "binderSpan") (EVar "decls")) (arm (PCon "Some" (PVar "run")) () (EVar "run")) (arm (PCon "None") () (ERecordCreate "BinderRun" ((fa "brFirst" (EApp (EVar "binderBase") (EVar "binders"))) (fa "brCount" (EApp (EMethodRef "length") (EVar "binders"))))))))
 (DTypeSig false "evidenceHighWater" (TyFun (TyApp (TyCon "List") (TyCon "EvEntry")) (TyCon "Int")))
 (DFunDef false "evidenceHighWater" ((PVar "rows")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PCon "EvEntry" (PCon "EvId" PWild (PVar "i")) PWild)) (EApp (EApp (EMethodRef "max") (EVar "acc")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit (LInt 0))) (EVar "rows")))
 (DTypeSig false "binderBase" (TyFun (TyApp (TyCon "List") (TyCon "BinderRow")) (TyCon "Int")))
@@ -926,7 +953,7 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DTypeSig false "localSuffix" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "localSuffix" ((PVar "s")) (EIf (EApp (EApp (EVar "S.endsWith") (ELit (LString "$lb"))) (EVar "s")) (EMatch (EApp (EVar "reverse") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "$"))) (EVar "s"))) (arm (PCons PWild (PCons (PVar "k") PWild)) () (EMatch (EApp (EVar "stringToInt") (EVar "k")) (arm (PCon "Some" (PVar "n")) () (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (arm (PCon "None") () (ELit (LInt 0))))) (arm PWild () (ELit (LInt 0)))) (EIf (EVar "otherwise") (ELit (LInt 0)) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig false "formatVersion" (TyCon "Int"))
-(DFunDef false "formatVersion" () (ELit (LInt 8)))
+(DFunDef false "formatVersion" () (ELit (LInt 10)))
 (DTypeSig true "elabKeyOf" (TyFun (TyCon "InterfaceKey") (TyCon "InterfaceKey")))
 (DFunDef false "elabKeyOf" ((PVar "key")) (ERecordCreate "InterfaceKey" ((fa "ikFormat" (EVar "formatVersion")) (fa "ikSources" (EFieldAccess (EVar "key") "ikSources")) (fa "ikCompiler" (EFieldAccess (EVar "key") "ikCompiler")))))
 (DTypeSig false "sexpBinder" (TyFun (TyCon "BinderRow") (TyCon "SExp")))
@@ -962,7 +989,7 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DTypeSig false "decodeBody" (TyFun (TyCon "InterfaceKey") (TyFun (TyCon "Counters") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyCon "PreludeElab")))))))
 (DFunDef false "decodeBody" ((PVar "key") (PVar "counters") (PVar "body")) (EBlock (DoLet false false (PVar "cur") (EApp (EVar "cursorOf") (EVar "body"))) (DoExpr (EMatch (EApp (EVar "readDecls") (EVar "cur")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failure") (EVar "e"))) (arm (PCon "Ok" (PVar "decls")) () (EMatch (EApp (EVar "readEvEntries") (EVar "cur")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failure") (EVar "e"))) (arm (PCon "Ok" (PVar "evidence")) () (EBlock (DoLet false false (PVar "binders") (EApp (EApp (EVar "cursorList") (EVar "readBinder")) (EVar "cur"))) (DoExpr (EIf (EApp (EVar "cursorFailed") (EVar "cur")) (EApp (EApp (EVar "refuse") (ELit (LString "binders"))) (ELit (LString "malformed or truncated encoding"))) (EIf (EApp (EVar "not") (EApp (EVar "cursorAtEnd") (EVar "cur"))) (EApp (EVar "failure") (ERecordCreate "SexpError" ((fa "seOffset" (EApp (EVar "cursorOffset") (EVar "cur"))) (fa "sePath" (ELit (LString ""))) (fa "seWhat" (ELit (LString "trailing text after the binder rows")))))) (EBlock (DoLet false false (PVar "pe") (ERecordCreate "PreludeElab" ((fa "peDecls" (EVar "decls")) (fa "peEvidence" (EVar "evidence")) (fa "peBinders" (EVar "binders")) (fa "peEvCounter" (EFieldAccess (EVar "counters") "cEvidence")) (fa "peLocalCounter" (EFieldAccess (EVar "counters") "cLocal")) (fa "peBinderCount" (EFieldAccess (EVar "counters") "cBinders")) (fa "peBinderBase" (EFieldAccess (EVar "counters") "cBinderBase"))))) (DoExpr (EMatch (EApp (EVar "countersProblem") (EVar "pe")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "what"))) () (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "what"))) (arm (PCon "None") () (EApp (EVar "Ok") (ETuple (EVar "key") (EVar "pe"))))))))))))))))))
 (DTypeSig false "countersProblem" (TyFun (TyCon "PreludeElab") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "countersProblem" ((PVar "pe")) (EIf (EBinOp "||" (EBinOp "/=" (EFieldAccess (EVar "pe") "peBinderCount") (EApp (EMethodRef "length") (EFieldAccess (EVar "pe") "peBinders"))) (EBinOp "/=" (EFieldAccess (EVar "pe") "peBinderBase") (EApp (EVar "binderBase") (EFieldAccess (EVar "pe") "peBinders")))) (EApp (EVar "Some") (ETuple (ELit (LString "counters/binders")) (ELit (LString "the binder count or base disagrees with the rows")))) (EIf (EBinOp "||" (EBinOp "<" (EFieldAccess (EVar "pe") "peLocalCounter") (ELit (LInt 0))) (EBinOp "<" (EFieldAccess (EVar "pe") "peLocalCounter") (EApp (EVar "localHighWater") (EApp (EVar "declsSExp") (EFieldAccess (EVar "pe") "peDecls"))))) (EApp (EVar "Some") (ETuple (ELit (LString "counters/local")) (ELit (LString "the local-abstraction counter is not above every local name of the trees")))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "evidenceRowsProblem") (EFieldAccess (EVar "pe") "peEvCounter")) (EFieldAccess (EVar "pe") "peEvidence")) (arm (PCon "Some" (PVar "what")) () (EApp (EVar "Some") (ETuple (ELit (LString "counters/evidence")) (EVar "what")))) (arm (PCon "None") () (EApp (EVar "treeSitesProblem") (EVar "pe")))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "countersProblem" ((PVar "pe")) (EIf (EBinOp "/=" (EApp (EVar "binderSpan") (EFieldAccess (EVar "pe") "peDecls")) (EApp (EVar "Some") (ERecordCreate "BinderRun" ((fa "brFirst" (EFieldAccess (EVar "pe") "peBinderBase")) (fa "brCount" (EFieldAccess (EVar "pe") "peBinderCount")))))) (EApp (EVar "Some") (ETuple (ELit (LString "counters/binders")) (ELit (LString "the binder count or base disagrees with the trees' minted ids")))) (EIf (EBinOp "||" (EBinOp "<" (EFieldAccess (EVar "pe") "peLocalCounter") (ELit (LInt 0))) (EBinOp "<" (EFieldAccess (EVar "pe") "peLocalCounter") (EApp (EVar "localHighWater") (EApp (EVar "declsSExp") (EFieldAccess (EVar "pe") "peDecls"))))) (EApp (EVar "Some") (ETuple (ELit (LString "counters/local")) (ELit (LString "the local-abstraction counter is not above every local name of the trees")))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "evidenceRowsProblem") (EFieldAccess (EVar "pe") "peEvCounter")) (EFieldAccess (EVar "pe") "peEvidence")) (arm (PCon "Some" (PVar "what")) () (EApp (EVar "Some") (ETuple (ELit (LString "counters/evidence")) (EVar "what")))) (arm (PCon "None") () (EApp (EVar "treeSitesProblem") (EVar "pe")))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
 (DTypeSig false "maxEvidenceCounter" (TyCon "Int"))
 (DFunDef false "maxEvidenceCounter" () (ELit (LInt 4194304)))
 (DTypeSig false "evidenceRowsProblem" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "EvEntry")) (TyApp (TyCon "Option") (TyCon "String")))))
@@ -987,7 +1014,7 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "relocDecl" ((PVar "o") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EMethodRef "map") (EApp (EVar "relocBind") (EVar "o"))) (EVar "binds"))))
 (DFunDef false "relocDecl" ((PVar "o") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (EApp (EVar "relocIfaceMethod") (EVar "o"))) (EVar "methods"))))))
 (DFunDef false "relocDecl" ((PVar "o") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (EApp (EVar "relocImplMethod") (EVar "o"))) (EVar "methods"))))))
-(DFunDef false "relocDecl" ((PVar "o") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EApp (EApp (EVar "relocExpr") (EVar "o")) (EVar "body"))))
+(DFunDef false "relocDecl" ((PVar "o") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EVar "relocPropParam") (EVar "o"))) (EVar "params"))) (EApp (EApp (EVar "relocExpr") (EVar "o")) (EVar "body"))))
 (DFunDef false "relocDecl" ((PVar "o") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EApp (EApp (EVar "relocExpr") (EVar "o")) (EVar "body"))))
 (DFunDef false "relocDecl" ((PVar "o") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "relocDecl") (EVar "o")) (EVar "d"))))
 (DFunDef false "relocDecl" (PWild (PAs "d" (PCon "DTypeSig" PWild PWild PWild PWild))) (EVar "d"))
@@ -997,6 +1024,8 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "relocDecl" (PWild (PAs "d" (PCon "DEffect" PWild PWild PWild PWild PWild PWild))) (EVar "d"))
 (DFunDef false "relocDecl" (PWild (PAs "d" (PRec "DTypeAlias" () false))) (EVar "d"))
 (DFunDef false "relocDecl" (PWild (PAs "d" (PRec "DNewtype" () false))) (EVar "d"))
+(DTypeSig false "relocPropParam" (TyFun (TyFun (TyCon "BinderId") (TyCon "BinderId")) (TyFun (TyCon "PropParam") (TyCon "PropParam"))))
+(DFunDef false "relocPropParam" ((PVar "o") (PCon "PropParam" (PVar "x") (PVar "l") (PVar "b") (PVar "ty"))) (EApp (EApp (EApp (EApp (EVar "PropParam") (EVar "x")) (EVar "l")) (EApp (EVar "o") (EVar "b"))) (EVar "ty")))
 (DTypeSig false "relocIfaceMethod" (TyFun (TyFun (TyCon "BinderId") (TyCon "BinderId")) (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
 (DFunDef false "relocIfaceMethod" ((PVar "o") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EMethodRef "map") (EApp (EVar "relocClause") (EVar "o"))) (EVar "clauses"))))) (EVar "mloc")))
 (DFunDef false "relocIfaceMethod" (PWild (PAs "m" (PCon "IfaceMethod" PWild PWild (PCon "None") PWild))) (EVar "m"))
@@ -1062,7 +1091,8 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "relocExpr" (PWild (PAs "e" (PCon "EMethodRef" PWild))) (EVar "e"))
 (DFunDef false "relocExpr" (PWild (PAs "e" (PCon "EDictApp" PWild))) (EVar "e"))
 (DFunDef false "relocExpr" (PWild (PAs "e" (PCon "EVarAt" PWild PWild))) (EVar "e"))
-(DFunDef false "relocExpr" (PWild (PAs "e" (PCon "EVarId" PWild PWild))) (EVar "e"))
+(DFunDef false "relocExpr" ((PVar "o") (PCon "ERef" (PVar "n") (PCon "Local" (PVar "b")))) (EApp (EApp (EVar "ERef") (EVar "n")) (EApp (EVar "Local") (EApp (EVar "o") (EVar "b")))))
+(DFunDef false "relocExpr" (PWild (PAs "e" (PCon "ERef" PWild (PCon "Global" PWild)))) (EVar "e"))
 (DFunDef false "relocExpr" (PWild (PAs "e" (PCon "EMethodAt" PWild PWild))) (EVar "e"))
 (DFunDef false "relocExpr" (PWild (PAs "e" (PCon "EDictAt" PWild PWild))) (EVar "e"))
 (DFunDef false "relocExpr" (PWild (PAs "e" (PCon "ENumLit" PWild PWild PWild))) (EVar "e"))

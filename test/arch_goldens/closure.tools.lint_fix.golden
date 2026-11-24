@@ -29,6 +29,7 @@ frontend.parse_result
 frontend.parser
 frontend.recovery_result
 frontend.resolve
+frontend.resolved_check
 frontend.runtime_constructors
 frontend.syntax_source
 frontend.visibility
@@ -70,6 +71,7 @@ types.evidence_coverage
 types.expr_loc
 types.extern_source
 types.ffi_bindings
+types.impl_orphan
 types.interface_frame
 types.invocation_basis
 types.manifest_publish

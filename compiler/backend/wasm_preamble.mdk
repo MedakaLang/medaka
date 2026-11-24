@@ -1945,6 +1945,7 @@ hostImportSigOf "mdk_grant_push" = Some " (param i32)"
 hostImportSigOf "mdk_canonicalize_path" = Some " (result i32)"
 hostImportSigOf "mdk_write_file" = Some " (result i32)"
 hostImportSigOf "mdk_append_file" = Some " (result i32)"
+hostImportSigOf "mdk_create_private_entry" = Some " (param i32) (result i32)"
 hostImportSigOf "mdk_make_dir" = Some " (result i32)"
 hostImportSigOf "mdk_remove_file" = Some " (result i32)"
 hostImportSigOf "mdk_remove_dir" = Some " (result i32)"
@@ -2274,6 +2275,10 @@ ioHostRuntimeLines callW tailW keys =
     ++ gatedOn "mdk_rename" keys (ioRenameLines callW tailW)
     ++ gatedOn "mdk_list_dir" keys (ioListDirLines callW tailW)
     ++ gatedOn "mdk_stat_file" keys (ioStatFileLines callW tailW)
+    ++ gatedOn
+      "mdk_create_private_entry"
+      keys
+      (ioCreatePrivateEntryLines callW tailW)
     ++ gatedOn "mdk_make_dir" keys (ioMakeDirLines callW tailW)
     ++ gatedOn "mdk_remove_file" keys (ioRemoveFileLines callW tailW)
     ++ gatedOn "mdk_remove_dir" keys (ioRemoveDirLines callW tailW)
@@ -2900,6 +2905,20 @@ ioStatFileLines callW _tailW = [
   "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
 ]
 
+ioCreatePrivateEntryLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+ioCreatePrivateEntryLines callW _tailW = [
+  "  (func $mdk_create_private_entry_io (param $path (ref $str)) (param $directory (ref eq)) (param $g (ref eq)) (result (ref eq))",
+  "    (local $status i32)",
+  "    (\{callW "mdk_push_grant" 1} (local.get $g))",
+  "    (\{callW "mdk_push_path" 1} (local.get $path))",
+  "    (local.set $status (\{callW "mdk_create_private_entry" 1} (i31.get_u (ref.cast (ref i31) (local.get $directory)))))",
+  "    (if (result (ref eq)) (i32.eqz (local.get $status))",
+  "      (then (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))",
+  "      (else (struct.new $C_Ok (i32.const 0) (ref.i31 (i32.eq (local.get $status) (i32.const 1)))))))",
+]
+
 ioMakeDirLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -3093,6 +3112,18 @@ fileBytesRuntimeLines callW tailW readsBytes keys =
       gatedOn "mdk_read_file" keys (readFileBytesLines callW tailW)
     else
       [])
+
+copyFileLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+copyFileLines callW _tailW = [
+  "  (func $mdk_copy_file_io (param $src (ref $str)) (param $dst (ref $str)) (param $gs (ref eq)) (param $gd (ref eq)) (result (ref eq))",
+  "    (local $r (ref eq))",
+  "    (local.set $r (\{callW "mdk_read_file_bytes_io" 2} (local.get $src) (local.get $gs)))",
+  "    (if (result (ref eq)) (i32.eqz (struct.get $T_Result 0 (ref.cast (ref $T_Result) (local.get $r))))",
+  "      (then (\{callW "mdk_write_file_bytes_io" 3} (local.get $dst) (ref.cast (ref $arr) (struct.get $C_Ok 1 (ref.cast (ref $C_Ok) (local.get $r)))) (local.get $gd)))",
+  "      (else (local.get $r))))",
+]
 
 readFileBytesLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
@@ -3969,6 +4000,8 @@ plannedHelperBlock callW tailW _plan _files "ioListDirLines" =
   ioListDirLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioStatFileLines" =
   ioStatFileLines callW tailW
+plannedHelperBlock callW tailW _plan _files "ioCreatePrivateEntryLines" =
+  ioCreatePrivateEntryLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioMakeDirLines" =
   ioMakeDirLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioRemoveFileLines" =
@@ -4003,6 +4036,8 @@ plannedHelperBlock callW tailW _plan _files "writeFileBytesLines" =
   writeFileBytesLines callW tailW
 plannedHelperBlock callW tailW _plan _files "osEntropyLines" =
   osEntropyLines callW tailW
+plannedHelperBlock callW tailW _plan _files "copyFileLines" =
+  copyFileLines callW tailW
 plannedHelperBlock callW tailW _plan _files "readFileBytesLines" =
   readFileBytesLines callW tailW
 plannedHelperBlock callW tailW _plan _files "trapIntRuntimeLines" =
