@@ -355,9 +355,11 @@ optimizeCase = Case {
 -- every path: after a result, after a statement error (no such table), after a
 -- refusal (DELETE), after a fold whose callback tries to close the handle (the
 -- statement is still open, so SQLite answers Busy 5 and the handle stays
--- usable), and inside a transaction. A `query_only` the program set itself is
--- kept: writes then answer ReadOnly (8), and after the program clears it a
--- write goes through. Each `exec` writes one row; the shell reads 1 to 9.
+-- usable), and inside a transaction. A write the callback itself makes through
+-- the same connection while the fold runs answers ReadOnly (8), as the shell
+-- does under query_only. A `query_only` the program set itself is kept: writes
+-- then answer ReadOnly (8), and after the program clears it a write goes
+-- through. Each `exec` writes one row; the shell reads 1 to 9.
 restoreCase : Case
 restoreCase = Case {
   name = "restore",
@@ -376,6 +378,7 @@ restoreCase = Case {
     restore exec after fold changes=1
     restore fold callback close kind=Busy code=5
     restore fold with close n=5
+    restore fold callback write kind=ReadOnly code=8
     restore exec after callback close changes=1
     restore transaction count=7
     restore user query_only ok
