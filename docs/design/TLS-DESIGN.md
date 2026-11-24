@@ -459,8 +459,12 @@ memory-safety bugs were validation logic.
 - Check `basicConstraints`, path length, `keyUsage` and, where present,
   `extendedKeyUsage` for server authentication.
 - Match the name against `subjectAltName` only, DNS names and IP addresses,
-  with the RFC 9525 wildcard rules. The common name is never consulted.
-- Apply name constraints.
+  with the RFC 9525 wildcard rules. The common name is never consulted. A
+  wildcard is the whole leftmost label, stands for one label and needs two
+  labels after it, and no public-suffix list is consulted (`x509/lib/names.mdk`).
+- Apply name constraints. dNSName and iPAddress constraints are processed, and
+  a constraint of any other form refuses a certificate that holds a name of that
+  form (`x509/lib/names.mdk`).
 - Refuse SHA-1 and MD5 signatures and RSA keys under 2048 bits.
 - Reject any critical extension the code does not understand.
 
@@ -511,6 +515,7 @@ SHA-256), as `pds/test/VECTOR-PROVENANCE.txt` does. None is an inline literal.
 |---|---|
 | each primitive | the RFC's own vectors, then Wycheproof (`C2SP/wycheproof`, `testvectors_v1`), which is mostly negative cases |
 | path validation | `C2SP/x509-limbo`, a corpus of chains with expected verdicts |
+| host names and name constraints | Python `cryptography`'s server verifier and OpenSSL over signed certificates that committed scripts generate, each row where our verdict parts from either settled by the RFC and cited in the row; the extension decoders are also checked against what Python decodes from the roots of a system bundle, vendored whole (`x509/README.md`) |
 | key schedule | the secrets, IVs, Finished messages and transcript hashes in the RFC 8448 traces: sections 3, 6 and 7 from the private keys (secrets, three of the four write IVs, Finished messages), every labelled block, including the rest, one by one |
 | engine, hostile peer | a scripted peer in the test, feeding records straight to `step`: truncated and oversized records, messages out of order, a bad Finished, a 1.2 downgrade, KeyUpdate floods |
 | interoperation | `openssl s_server` on loopback: a live handshake driven through `stdlib/process.mdk`'s synchronous handle and graded by the server's key log, one recorded session replayed offline, and ChaCha20-Poly1305 records graded against Python `cryptography`'s (`tls/README.md`). A test authority and a set of deliberately bad certificates are not built |
@@ -569,7 +574,7 @@ sites is a manual probe and never a gate.
 | 0 | the `xcrypto` project: the boundary checker, the pinned Wycheproof vectors and their loader, a README with the claims ledger | |
 | 1 | constant-time set: HKDF, ChaCha20, Poly1305, the AEAD, X25519, with the audit harness | 0 |
 | 2 | variable-time set: natural numbers, SHA-384 and SHA-512, RSA verify (PKCS #1 v1.5 and PSS), and ECDSA verify over P-256 with SHA-256 and P-384 with SHA-384 are built | 0 |
-| 3 | the `x509` project. Built: strict DER, algorithm identifiers and public keys, the certificate envelope (`x509/README.md`). Not built: name matching, path validation, trust stores, PEM | 2 |
+| 3 | the `x509` project. Built: strict DER, algorithm identifiers and public keys, the certificate envelope, the extension decoders, GeneralName, PEM, host-name matching and name constraints (`x509/README.md`). Not built: path validation, signature verification, trust stores | 2 |
 | 4 | the `tls` project and its engine. Built: the codec, which is record framing, handshake framing and reassembly, and the extension and message readers and writers, against vendored RFC 8446 and RFC 8448; the transcript hash; the key schedule; ChaCha20-Poly1305 record protection; and, in `tls/testkit`, a test-only client that completes a handshake with `openssl s_server` (`tls/README.md`). Not built: the state machine, the engine, HelloRetryRequest handling and alerts as outputs, and AES-128-GCM records | 1 |
 | 5 | drivers, `connect`, OpenSSL interoperation of the engine (the test-only client of phase 4 is built), manifests | 3, 4 |
 | 6 | an HTTPS GET and an interoperation survey | 5 |
@@ -579,10 +584,11 @@ A project is created with its first module, and its boundary test with it, so
 no project ever holds a gate that scans nothing.
 
 Phases 1, 2 and the DER half of 3 are independent and can run in parallel. The
-DER half of 3 is built, in `x509/lib`, and so are the codec, the transcript, the
-key schedule and the record protection of 4, in `tls/lib`; name matching, path
-validation, trust stores and PEM are not, and neither are the state machine and
-the engine. The
+DER half of 3 is built, in `x509/lib`, with the extension decoders, PEM, name
+matching and name constraints, and so are the codec, the transcript, the key
+schedule and the record protection of 4, in `tls/lib`; path validation,
+signature verification and trust stores are not, and neither are the state
+machine and the engine. The
 decision-bearing parts are the constant-time contract, path validation and the
 state machine. The vector-driven primitives are mechanical once their contract
 is written.
