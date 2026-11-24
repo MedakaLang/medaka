@@ -323,8 +323,6 @@ export
 toHex : U32 -> String
 toHex x = U16.toHex (highHalf x) ++ U16.toHex (lowHalf x)
 
--- # Instances
-
 export impl Eq U32 where
   eq a b = a == b
 

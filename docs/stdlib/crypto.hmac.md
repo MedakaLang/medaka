@@ -46,15 +46,13 @@ The 32-byte HMAC-SHA-256 tag of `message` under `key`.
 data HmacSha256Key  -- abstract: the constructors are not exported
 ```
 
-An HMAC-SHA-256 key with both padded blocks' compressions already
-folded in.
+An HMAC-SHA-256 key prepared for repeated use.
 
 Build one with `hmacSha256Key` and compute tags with
-`hmacSha256WithKey`. Worth it for a caller that computes many tags
-under the same key, such as PBKDF2's per-iteration folding: each
-`hmacSha256WithKey` call then costs only the message-dependent tail of
-the inner and outer hash, two SHA-256 compressions for a message that
-fits in the tag's own 32 bytes, instead of `hmacSha256`'s four.
+`hmacSha256WithKey`. The work that depends only on the key is done once,
+when the key is prepared, so each tag after that costs about half of
+what `hmacSha256` does for a short message. Use it when many tags are
+computed under one key, as a key-derivation loop does.
 
 ## `hmacSha256Key`
 
@@ -63,7 +61,7 @@ hmacSha256Key : Bytes -> HmacSha256Key
 hmacSha256Key key
 ```
 
-Precomputes the ipad/opad compressions for `key`, once.
+The prepared form of `key`, for `hmacSha256WithKey`.
 
 ## `hmacSha256WithKey`
 
@@ -72,8 +70,7 @@ hmacSha256WithKey : HmacSha256Key -> Bytes -> Bytes
 hmacSha256WithKey _ message
 ```
 
-The 32-byte HMAC-SHA-256 tag of `message` under `key`.
+The 32-byte HMAC-SHA-256 tag of `message` under a prepared key.
 
-Byte-for-byte the same tag `hmacSha256` gives for the same key and
-message.
+The same tag `hmacSha256` gives for the same key and message.
 

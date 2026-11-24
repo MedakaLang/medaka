@@ -366,8 +366,6 @@ decimal x =
     intToString (u64TruncateToInt (x / 10))
       ++ intToString (u64TruncateToInt (x % 10))
 
--- # Impls
-
 export impl Bounded U64 where
   minBound = 0
   maxBound = 0xFFFFFFFFFFFFFFFF

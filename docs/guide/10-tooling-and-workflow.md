@@ -48,7 +48,7 @@ warning: file.mdk:1:1: [rule-missing-signature] top-level 'double' has no type s
   |  ^
 ```
 
-`lint` runs about twenty rules over your source: missing signatures, dead code,
+`lint` runs more than thirty rules over your source: missing signatures, dead code,
 hand-written logic that a standard library function already does, a `match` that
 could be a lookup, and so on. Each rule can be turned off with `--disable` or
 promoted to an error with `--deny`. `--fix` rewrites what it safely can. Unlike

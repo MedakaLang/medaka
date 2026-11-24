@@ -73,6 +73,8 @@ Operations on `Array a`.
 
 ## [`async`](async.md)
 
+Cooperative concurrency: tasks that take turns on one thread.
+
 - [`Wait`](async.md#wait)
 - [`Async`](async.md#async-1)
 - [`Task`](async.md#task)
@@ -789,6 +791,8 @@ TCP connections and name resolution.
 
 ## [`net_async`](net_async.md)
 
+TCP under the async scheduler: the `net` operations in a form that parks the task instead of blocking, so many connections share one thread.
+
 - [`connect`](net_async.md#connect)
 - [`connectWithin`](net_async.md#connectwithin)
 - [`accept`](net_async.md#accept)
@@ -833,6 +837,8 @@ Manipulation of `/`-separated paths as text.
 
 ## [`process`](process.md)
 
+Child processes: starting a program, exchanging bytes with it, and collecting its exit status.
+
 - [`PipeChoice`](process.md#pipechoice)
 - [`GroupChoice`](process.md#groupchoice)
 - [`ProcessSignal`](process.md#processsignal)
@@ -858,6 +864,8 @@ Manipulation of `/`-separated paths as text.
 - [`streamFd`](process.md#streamfd)
 
 ## [`process_async`](process_async.md)
+
+Child processes under the async scheduler: reads, writes, waits and launches that park the task until they finish, a deadline passes, or they are cancelled.
 
 - [`Deadline`](process_async.md#deadline)
 - [`CancelToken`](process_async.md#canceltoken)
@@ -1113,6 +1121,8 @@ An immutable set of distinct elements, ordered by `Ord`.
 - [`wellFormed`](set.md#wellformed)
 
 ## [`stdio_async`](stdio_async.md)
+
+The program's own standard input and output as a byte channel, for the async scheduler.
 
 - [`Stdio`](stdio_async.md#stdio)
 - [`StdioError`](stdio_async.md#stdioerror)

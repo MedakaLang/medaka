@@ -4,10 +4,10 @@
    `appendFile`, `readFileBytes`, `writeFileBytes`, `fileExists`, `listDir`,
    `makeDir`, `removeFile`, `rename`, `removeDir`, `statFile`, and
    `canonicalizePath`. This module adds a `FileStat` record over
-   `statFile`'s tuple and the composed operations `copyFile`,
-   `replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`, `walkFilesSkipping`,
-   `glob`, `isDir`,
-   `isFile`, and `fileSize`.
+   `statFile`'s tuple and the composed operations `copyFile`, `editFile`,
+   `replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
+   `walkFilesSkipping`, `glob`, `isDir`, `isFile`, and `fileSize`, with a
+   few helpers for tests that walk a directory of fixtures.
 
    Every operation returns `Result String a`, with the host's error message
    in `Err`.

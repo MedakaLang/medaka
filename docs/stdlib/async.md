@@ -1,20 +1,37 @@
 # async
 
+Cooperative concurrency: tasks that take turns on one thread.
+
+An `Async e a` describes work that produces an `a`. Nothing in it runs
+until `runAsync` drives it, and the row `e` records the effects it
+performs when it does. Build one in a `defer` block, which sequences
+`Async` steps the way a `do` block sequences `Option` or `Result` steps.
+
+Tasks change over only where one of them yields or parks, so the code
+between two such points runs without interruption. `sleep` parks a task
+for a duration, `spawn` and `spawnTask` start a child task, `await` waits
+for a spawned task's value, and `concurrent` runs a list of tasks and
+collects their results in input order.
+
+`runAsync` returns once the program and every task it spawned have
+finished, and performs the program's own row `e` and nothing wider. A
+program with a `main : Async e Unit` is run through `runAsyncMain`
+automatically. The `net_async`, `process_async` and `stdio_async`
+modules do input and output on top of this one.
+
 ## `Wait`
 
 ```
 data Wait (e : Effect)  -- abstract: the constructors are not exported
 ```
 
-What a parked task is waiting on.  A task woken by any one of its waits
-simply retries, so a spurious wake is harmless.  `waitRead` and `waitWrite`
-name a file descriptor, `deadlineAfter` gives a monotonic deadline, and a
-task flag is set when a spawned task finishes.
+Something a parked task waits for: a descriptor becoming readable or
+writable, a deadline passing, or a flag being set.
 
-A descriptor or deadline wait carries the capability its builder already
-performs.  That is what keeps the driver's row down to the program's own:
-the clock read, the sleep and the poll all happen through a parked wait,
-never through an extern the scheduler names itself.
+Build one with `waitRead`, `waitWrite`, `deadlineAfter` or `waitFlag`,
+and park on a list of them with `awaitAny`. The row `e` holds the
+effects the wait itself needs, which is `Clock` for a descriptor or a
+deadline and nothing for a flag.
 
 ## `Async`
 
@@ -22,10 +39,10 @@ never through an extern the scheduler names itself.
 data Async (e : Effect) a  -- abstract: the constructors are not exported
 ```
 
-A deferred computation: a finished value, or the next step held under a
-thunk that performs `<e>`.  A step is a plain yield point, a park until any
-of the task's waits is satisfied, or a child task handed to the scheduler
-before continuing.
+A task: work that produces an `a` and performs `<e>` when it is run.
+
+A value of this type does nothing by being built. `runAsync` runs it, and
+a `defer` block or `deferThen` sequences one after another.
 
 Instances: `DeferredMappable`, `DeferredApplicative`, `DeferredThenable`
 
@@ -35,7 +52,7 @@ Instances: `DeferredMappable`, `DeferredApplicative`, `DeferredThenable`
 data Task a  -- abstract: the constructors are not exported
 ```
 
-A handle to a task started with `spawnTask`.  `await` reads its value.
+A handle to a task started with `spawnTask`. `await` reads its value.
 
 ## `liftIO`
 
@@ -44,10 +61,11 @@ liftIO : (Unit -> <e> a) -> Async e a
 liftIO act
 ```
 
-Lifts a thunk into `Async`, deferring it behind one yield boundary.
+A task that calls `act` and finishes with its result.
 
-`liftIO (u => putStrLn "hi") : Async <Stdout> Unit`; a pure thunk yields
-`Async <> a`.
+The call happens when the task runs, not when `liftIO` is applied, and
+the task takes its row from `act`: `liftIO (u => putStrLn "hi")` is an
+`Async <Stdout> Unit`, and a pure `act` gives an `Async <> a`.
 
 ## `yield`
 
@@ -55,9 +73,9 @@ Lifts a thunk into `Async`, deferring it behind one yield boundary.
 yield : Async e Unit
 ```
 
-A yield point: hands control back to the scheduler, then resumes.
+Lets the other runnable tasks take a turn, then continues.
 
-Inert for a single task; observable once other tasks are runnable.
+With no other task to run, it does nothing.
 
 ## `sleep`
 
@@ -68,8 +86,7 @@ sleep d
 
 Parks the task for `d`, letting other tasks run meanwhile.
 
-Reads the clock, so `<Clock>` joins `e`; the deadline it parks on carries
-that clock on to the scheduler.
+It reads the clock, so the task's row includes `Clock`.
 
 ## `spawn`
 
@@ -80,7 +97,7 @@ spawn child
 
 Starts `child` as a task of its own and continues at once.
 
-The driver returns only after every spawned task has finished.
+`runAsync` returns only after every spawned task has finished.
 
 ## `spawnTask`
 
@@ -91,7 +108,7 @@ spawnTask act
 
 Starts `act` as a task of its own and returns a handle to its value.
 
-`await` the handle to read the value once the task finishes.
+Pass the handle to `await` to read the value once the task finishes.
 
 ## `awaitAny`
 
@@ -102,9 +119,10 @@ awaitAny waits
 
 Parks the task until any one of `waits` is satisfied.
 
-The building block for descriptor waits and deadlines: `net_async` parks
-on `[waitRead fd]`, or on `[waitRead fd, deadline]` to give up after a
-`Duration`. A woken task retries, so a spurious wake is harmless.
+It does not say which one, and a task can wake with none of them
+satisfied, so check again after waking and park again when the work
+still cannot proceed. Waiting on a descriptor together with a deadline
+is how an operation gives up after a time limit.
 
 ## `waitRead`
 
@@ -113,10 +131,10 @@ waitRead : Int -> Wait <Clock | e>
 waitRead fd
 ```
 
-A wait for `fd` to become readable, as a wait for `awaitAny`.
+A wait for the descriptor `fd` to become readable, for `awaitAny`.
 
-A timed wait on the descriptor, so `<Clock>` joins `e`. It reaches no
-endpoint: waiting reads and writes nothing on `fd`.
+Waiting reads nothing from `fd`. The wait is timed, so its row includes
+`Clock`.
 
 ## `waitWrite`
 
@@ -125,9 +143,10 @@ waitWrite : Int -> Wait <Clock | e>
 waitWrite fd
 ```
 
-A wait for `fd` to become writable, as a wait for `awaitAny`.
+A wait for the descriptor `fd` to become writable, for `awaitAny`.
 
-A timed wait on the descriptor, so `<Clock>` joins `e`.
+Waiting writes nothing to `fd`. The wait is timed, so its row includes
+`Clock`.
 
 ## `waitFlag`
 
@@ -136,11 +155,10 @@ waitFlag : Ref Bool -> Wait e
 waitFlag flag
 ```
 
-A wait for `flag` to be set, as a wait for `awaitAny`.
+A wait for `flag` to become `True`, for `awaitAny`.
 
-Satisfying the wait is another task writing the flag, not an extern this
-wait performs, so it adds nothing to `e` — unlike the descriptor and
-deadline waits, one of these fits any row.
+Another task sets the flag by writing to it. The wait performs no effect
+of its own, so it fits any row.
 
 ## `deadlineAfter`
 
@@ -149,9 +167,9 @@ deadlineAfter : Duration -> Async <Clock | e> (Wait <Clock | e>)
 deadlineAfter d
 ```
 
-A deadline `d` from now, as a wait for `awaitAny`.
+A wait for the moment `d` from now, for `awaitAny`.
 
-Reads the clock, so `<Clock>` joins `e`.
+It reads the clock, so its row includes `Clock`.
 
 ## `expired`
 
@@ -162,7 +180,7 @@ expired w
 
 Whether a deadline from `deadlineAfter` has passed.
 
-Any other wait is never expired. Reads the clock the wait carries.
+`False` for any other kind of wait.
 
 ## `expiredNow`
 
@@ -170,8 +188,10 @@ Any other wait is never expired. Reads the clock the wait carries.
 expiredNow : Wait e -> <e> Bool
 ```
 
-Checks a wait without yielding. A timer reads its carried clock; other waits
-return False. The check performs the wait's effect row.
+Whether a deadline from `deadlineAfter` has passed, checked at once
+rather than as a step of a task.
+
+`False` for any other kind of wait.
 
 ## `await`
 
@@ -180,9 +200,9 @@ await : Task a -> Async e a
 await t
 ```
 
-Waits for a spawned task and yields its value.
+The value of a spawned task, parking until the task has finished.
 
-Parks until the task finishes; awaiting a finished task yields at once.
+Awaiting a task that has already finished continues at once.
 
 ## `concurrent`
 
@@ -193,8 +213,8 @@ concurrent asyncs
 
 Runs every task in the list and collects their values in input order.
 
-Each task is spawned, so they interleave under `runAsync`; the result
-arrives once all of them have finished.
+The tasks take turns with each other, and the result arrives once all of
+them have finished.
 
 ## `runAsync`
 
@@ -203,18 +223,17 @@ runAsync : Async e a -> <e> a
 runAsync prog
 ```
 
-Runs a task to its value under the scheduler, performing exactly its
-row `e`.
+Runs a task and every task it spawns, and returns its value. It
+performs exactly the row `e`.
 
-Runnable tasks take turns at every yield, so `concurrent` interleaves its
-children round-robin and the order is deterministic. After every round
-over the run queue the scheduler gives parked tasks whose timer has
-expired, whose descriptor is ready, or whose awaited task has finished
-their turn, so a task that never parks cannot starve the others. When
-every task is parked it sleeps until the earliest deadline or the next
-descriptor event. It returns the program's value once the program and
-every spawned task have finished, and panics if the remaining tasks can
-never be woken.
+Runnable tasks take turns in a fixed order, so the same program
+interleaves the same way on every run. A parked task gets its turn once
+its deadline has passed, its descriptor is ready, or the task it awaits
+has finished, and a task that never parks cannot keep the others from
+running. When every task is parked, the program sleeps until the
+earliest deadline or the next descriptor event.
+
+Panics when the tasks that remain can never be woken.
 
 ## `runAsyncMain`
 
@@ -225,5 +244,6 @@ runAsyncMain prog
 
 `runAsync` for a program whose value is `Unit`.
 
-A `main : Async e Unit` is driven through this, on every target.
+A `main : Async e Unit` is run through this automatically, under
+`medaka run` and in a built program alike.
 

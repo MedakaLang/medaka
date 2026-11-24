@@ -15,10 +15,9 @@ is left out; so is any extern the compiler's backend table does not list.
   Plain `medaka test` runs natively, so read the **native** column for it.
 - **native**: a program built with `medaka build`, and the default `medaka test`.
 - **wasm**: a program built for the wasm target (the browser playground).
-- **vm**: `medaka run --engine vm`. C calls require an admitted typed adapter;
-  inline operations require a compatible opcode admitted by the runtime. The
-  loader and this report share the execution-support table. File grants and entry
-  capability checks still apply to real operations.
+- **vm**: `medaka run --engine vm`, the bytecode engine, which is opt-in. An
+  extern is `real` there only when the engine has a binding for it. File grants
+  and capability checks apply to those as they do under the other engines.
 
 ## Cells
 

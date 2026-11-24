@@ -241,8 +241,6 @@ export
 toHex : U8 -> String
 toHex x = hexDigit (u8ToInt x / 16) ++ hexDigit (u8ToInt x % 16)
 
--- # Instances
-
 export impl Eq U8 where
   eq a b = a == b
 

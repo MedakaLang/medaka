@@ -1,14 +1,12 @@
 # META
-source_lines=1185
+source_lines=1241
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
 
-   Every name here is an `extern` implemented by the runtime, in scope in
-   every program without an import. Most have a friendlier form in a
-   library module (`string.toUpper` over `stringToUpper`, `io.readLines`
-   over `readFile`); use this page when no library module covers what you
-   need.
+   Every name here is an `extern`: a function the runtime implements, where
+   the rest of the library is written in Medaka. A name that ends in Raw is
+   the plumbing under a library module, and the module is the form to call.
 
    An effect on a return type (`<Stdout>`, `<FileRead>`, `<Net>`,
    `<IO>`) names what the primitive touches. A primitive with no effect is
@@ -142,7 +140,8 @@ extern canonicalizePath : (path : String) -> <FileRead path> String
 -- | The names of the entries in a directory. A name whose bytes are not
 -- valid UTF-8 reads with U+FFFD in their place, so two such names can read
 -- alike and a returned name may not open the entry it came from. The order
--- of the names is unspecified; sort them, or walk with fs.walkFiles, for a stable one.
+-- of the names is unspecified; sort them, or walk with `fs.walkFiles`, for a
+-- stable one.
 extern listDir : (path : String) -> <FileRead path> Result String (List String)
 
 -- | Creates a directory.
@@ -224,14 +223,15 @@ extern runCommand : (program : String) ->
 -- [Ok (0, "a\n", ""), Ok (0, "b\n", "")]
 -- > runCommandBatch "echo" 0 [["x"], ["y"], ["z"]]
 -- [Ok (0, "x\n", ""), Ok (0, "y\n", ""), Ok (0, "z\n", "")]
--- > map (r => map ((c, o, e) => (c, o, e /= "")) r) (runCommandBatch "medaka-no-such-program" 2 [[], ["a"], ["b"]])
--- [Ok (127, "", True), Ok (127, "", True), Ok (127, "", True)]
--- > map (r => map ((c, o, _) => (c, stringLength o, stringSlice 1048560 1048576 o)) r) (runCommandBatch "sh" 2 [["-c", "yes 0123456789abcde | head -c 1048576"], ["-c", "yes 0123456789abcde | head -c 1048576"]])
--- [Ok (0, 1048576, "0123456789abcde\n"), Ok (0, 1048576, "0123456789abcde\n")]
 extern runCommandBatch : (program : String) ->
   Int ->
   List (List String) ->
   <Exec program> List (Result String (Int, String, String))
+
+-- > map (r => map ((c, o, e) => (c, o, e /= "")) r) (runCommandBatch "medaka-no-such-program" 2 [[], ["a"], ["b"]])
+-- [Ok (127, "", True), Ok (127, "", True), Ok (127, "", True)]
+-- > map (r => map ((c, o, _) => (c, stringLength o, stringSlice 1048560 1048576 o)) r) (runCommandBatch "sh" 2 [["-c", "yes 0123456789abcde | head -c 1048576"], ["-c", "yes 0123456789abcde | head -c 1048576"]])
+-- [Ok (0, 1048576, "0123456789abcde\n"), Ok (0, 1048576, "0123456789abcde\n")]
 
 -- | Ends the program with an exit code.
 extern exit : Int -> Unit
@@ -397,13 +397,15 @@ extern listenSocketFd : ListenSocket a -> Int
 -- Would-block is `Ok None`; `Ok (Some x)` carries what the blocking sibling
 -- returns; `Err` is the host's error message.
 
--- | Installs an opt-in SIGTERM handler for a native PDS, returning a pipe
--- descriptor readable on shutdown. A binary that never calls this retains
--- the operating system's default signal behavior. Call once after bind.
+-- | Installs a handler for the termination signal, SIGTERM, and returns a
+-- descriptor that becomes readable when the signal arrives, so that a server
+-- can finish its work before it exits. A program that never calls this keeps
+-- the operating system's default behavior. Call it once, after the server has
+-- started listening.
 extern pdsSignalStart : Unit -> <Signal> Result String Int
 
--- | Whether SIGTERM has been observed since `pdsSignalStart`. Stays true;
--- the descriptor remains readable. Only call from ordinary task context.
+-- | Whether the termination signal has arrived since `pdsSignalStart`. Once
+-- `True` it stays `True`, and the descriptor stays readable.
 extern pdsSignalRequested : Unit -> <Signal> Bool
 
 -- | Waits until any of the descriptors is ready, or the timeout in
@@ -560,9 +562,8 @@ export
 extern restoreRandomState : U64 -> <Rand> Unit
 
 -- | Exactly the given number of bytes from the operating system's entropy
--- source.
--- Independent of `setSeed`. Panics for a negative length or when the source
--- fails.
+-- source. Independent of `setSeed`. Panics for a negative length or when the
+-- source fails.
 extern osEntropyBytes : Int -> <Rand> Array Int
 
 -- # Hashing
@@ -1061,7 +1062,7 @@ export
 extern stringCountOccurrences : String -> String -> Int
 
 -- | The position of the last occurrence of the first string in the second,
--- or `None`.  Occurrences may overlap; an empty needle is at the end.
+-- or `None`. Occurrences may overlap; an empty needle is at the end.
 export
 extern stringLastIndexOf : String -> String -> Option Int
 
@@ -1121,6 +1122,12 @@ extern stringToUpper : String -> String
 -- | A string with every ASCII letter in lowercase.
 extern stringToLower : String -> String
 
+-- # Child processes
+
+-- | The primitive behind `process.submit`. The four integers choose what
+-- standard input, output and error are connected to, and the process group.
+-- An error is a code for the kind of failure, the host's error number, and
+-- its message, which `process` decodes into a `process.ProcessError`.
 extern processSubmitRaw : (program : String) ->
   List String ->
   String ->
@@ -1130,6 +1137,10 @@ extern processSubmitRaw : (program : String) ->
   Int ->
   Int ->
   <Exec program> Result (Int, Int, String) (LaunchTicket program)
+
+-- | The primitive behind `process.start`, with the arguments of
+-- `processSubmitRaw`. An error also carries a ticket when a child may still
+-- exist.
 extern processStartRaw : (program : String) ->
   List String ->
   String ->
@@ -1139,52 +1150,97 @@ extern processStartRaw : (program : String) ->
   Int ->
   Int ->
   <Exec program> Result (Int, Int, String, Option (LaunchTicket program)) (Process program)
+
+-- | The primitive behind `process.retryStart`.
 extern processRetryStartRaw : LaunchTicket p ->
   <Exec p> Result (Int, Int, String, Option (LaunchTicket p)) (Process p)
+
+-- | The primitive behind `process.checkStart`. The result is a code for
+-- where the launch stands, the process when it has started, and the error
+-- when it has failed.
 extern processCheckStartRaw : LaunchTicket p ->
   <Exec p> Result (Int, Int, String) (Int, Option (Process p), Option (Int, Int, String))
+
+-- | The primitive behind `process.abortStart`, with the result of
+-- `processCheckStartRaw`.
 extern processAbortStartRaw : LaunchTicket p ->
   <Exec p> Result (Int, Int, String) (Int, Option (Process p), Option (Int, Int, String))
+
+-- | The primitive behind `process.pollExit`. An exit is a code for how the
+-- child ended, its exit code or signal number, and whether it left a core
+-- dump.
 extern processPollExitRaw : Process p ->
   <Exec p> Result (Int, Int, String) (Option (Int, Int, Bool))
+
+-- | The primitive behind `process.closeStdin`.
 extern processCloseStdinRaw : Process p ->
   <Exec p> Result (Int, Int, String) Unit
+
+-- | The primitive behind `process.dispose`.
 extern processDisposeRaw : Process p -> <Exec p> Result (Int, Int, String) Unit
 
+-- | The primitive behind `process.signal`: `0` asks the child to exit and
+-- `1` kills it.
 extern processSignalRaw : Process p ->
   Int ->
   <Exec p> Result (Int, Int, String) Unit
+
+-- | The primitive behind `process.tryRead`: the stream, `1` for standard
+-- output or `2` for standard error, then the most bytes to read.
 extern processTryReadRaw : Process p ->
   Int ->
   Int ->
   <Exec p> Result (Int, Int, String) (Option ByteBlock)
+
+-- | The primitive behind `process.tryWrite`: the bytes, then the offset to
+-- start at and the number of bytes to write.
 extern processTryWriteRaw : Process p ->
   ByteBlock ->
   Int ->
   Int ->
   <Exec p> Result (Int, Int, String) (Option Int)
+
+-- | The primitive behind `process.streamFd`.
 extern processStreamFdRaw : Process p ->
   Int ->
   <Exec p> Result (Int, Int, String) Int
 
--- A lease on the process's stdin/stdout byte channel; `stdioOpenRaw` is the
--- only producer and `stdioReleaseRaw` ends it. Err payloads are
--- (kind, errno, message); kinds are listed in `runtime/medaka_stdio.h`.
+-- # Standard streams as a channel
+
+-- `stdioOpenRaw` is the only producer and `stdioReleaseRaw` ends it. Err
+-- payloads are (kind, errno, message); kinds are listed in
+-- `runtime/medaka_stdio.h`.
+{- | The program's standard input and output, held open as a byte channel.
+   `stdio_async.Stdio` wraps one, and that module is the form to use. -}
 export extern data StdioToken
 
+-- | The primitive behind `stdio_async.open`. An error is a code for the kind
+-- of failure, the host's error number, and its message.
 extern stdioOpenRaw : Unit ->
   <Stdin, Stdout> Result (Int, Int, String) StdioToken
+
+-- | Reads up to the given number of bytes from the channel without waiting.
+-- `None` means nothing is available yet, and an empty block is end of input.
 extern stdioTryReadRaw : StdioToken ->
   Int ->
   <Stdin> Result (Int, Int, String) (Option ByteBlock)
+
+-- | Writes bytes of a block to the channel without waiting: the block, the
+-- offset to start at, and the number of bytes. `None` means the output is
+-- full, and otherwise the result is the number of bytes written.
 extern stdioTryWriteRaw : StdioToken ->
   ByteBlock ->
   Int ->
   Int ->
   <Stdout> Result (Int, Int, String) (Option Int)
+
+-- | The descriptor number of one side of the channel, `0` for input and `1`
+-- for output, for waiting with `async.waitRead` and `async.waitWrite`.
 extern stdioFdRaw : StdioToken ->
   Int ->
   <Stdin, Stdout> Result (Int, Int, String) Int
+
+-- | The primitive behind `stdio_async.release`.
 extern stdioReleaseRaw : StdioToken ->
   <Stdin, Stdout> Result (Int, Int, String) Unit
 # DESUGAR

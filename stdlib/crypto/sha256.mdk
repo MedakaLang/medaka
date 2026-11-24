@@ -3,7 +3,8 @@
    A message is `Bytes` and so is the digest, 32 bytes, most significant byte
    of each word first.
 
-   There is no incremental form. A message is hashed in one call. -}
+   A message is hashed in one call with `sha256`. The other two functions
+   are the pieces `crypto.hmac` builds its keyed form from. -}
 
 -- Arithmetic contract. Every word is a `U32`, so `+` is addition modulo 2^32
 -- and every bit operation, shift and rotate stays within 32 bits. Bytes stay
@@ -244,8 +245,14 @@ processTail tail st =
 -- must record the total, not just the length of `msg`). Internal machinery
 -- for `hmac`'s keyed entry point, which folds each padded key block once via
 -- `sha256FoldKeyBlock` and resumes from there for every message under that
--- key; not part of the digest API — reach for `sha256` to hash an ordinary
+-- key; not part of the digest API. Reach for `sha256` to hash an ordinary
 -- message.
+{- | The digest of a message whose first `priorBytes` bytes were hashed
+   earlier, leaving the state `priorState`, and whose remaining bytes are
+   `msg`.
+
+   `priorBytes` must be a multiple of 64. This exists for `crypto.hmac`;
+   to hash a message, use `sha256`. -}
 @noinline
 export
 sha256ResumeFrom : (U32, U32, U32, U32, U32, U32, U32, U32) ->
@@ -266,6 +273,8 @@ sha256ResumeFrom priorState priorBytes msg =
 -- from the initial hash state, giving the resume state
 -- `sha256ResumeFrom` continues from. Internal machinery for
 -- `hmac`'s keyed entry point; not part of the digest API.
+{- | The hash state after one 64-byte `block`, for `sha256ResumeFrom` to
+   continue from. This exists for `crypto.hmac`. -}
 export
 sha256FoldKeyBlock : Bytes -> (U32, U32, U32, U32, U32, U32, U32, U32)
 sha256FoldKeyBlock block =

@@ -10,8 +10,8 @@ The primitive operations are in scope without an import: `readFile`,
 This module adds the convenience layer on top of them.
 
 File operations return `Result String a`, with the host's error message
-in `Err`. There is no IO monad: an action runs when it is evaluated, so
-`match readFile path` works directly.
+in `Err`. An action runs where it is written, so `match readFile path`
+works directly.
 
 ## Standard error
 

@@ -190,8 +190,6 @@ shiftRight x k
 -- > toInt (shiftRight 16 40)
 -- 0
 
--- # Instances
-
 export impl Eq I32 where
   eq a b = a == b
 

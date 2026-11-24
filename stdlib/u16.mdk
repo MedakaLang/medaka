@@ -301,8 +301,6 @@ export
 toHex : U16 -> String
 toHex x = U8.toHex (highHalf x) ++ U8.toHex (lowHalf x)
 
--- # Instances
-
 export impl Eq U16 where
   eq a b = a == b
 
