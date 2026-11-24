@@ -32,6 +32,16 @@ your own work in a `do` block.
    worked implementation, the three laws, and the deferred family for types that
    hold a function.
 
+**Concurrency.** Tasks that take turns on one thread, and the two things they
+most often wait on.
+
+1. [Tasks](concurrency-1-tasks.md). What a task is, starting and joining tasks,
+   when tasks change over, waiting with a time limit, and the row of a task.
+2. [Sockets](concurrency-2-sockets.md). A TCP server with a task per connection,
+   time limits, and shutting down.
+3. [Child Processes](concurrency-3-processes.md). Starting a program, talking to
+   it through pipes, deadlines and cancellation, and stopping it.
+
 **Writing and running programs.** One chapter each, in no particular order.
 
 - [Layout](layout.md). The indentation rule: what opens a block, what continues

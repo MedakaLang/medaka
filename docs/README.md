@@ -70,6 +70,9 @@ The guide's sequel: each topic (effects first) is a run of chapters that starts 
 |-----|------------|--------|
 | [`00-about.md`](advanced/00-about.md) | Advanced Topics | — |
 | [`bytes-and-binary-formats.md`](advanced/bytes-and-binary-formats.md) | Bytes and Binary Formats | — |
+| [`concurrency-1-tasks.md`](advanced/concurrency-1-tasks.md) | Concurrency I: Tasks | — |
+| [`concurrency-2-sockets.md`](advanced/concurrency-2-sockets.md) | Concurrency II: Sockets | — |
+| [`concurrency-3-processes.md`](advanced/concurrency-3-processes.md) | Concurrency III: Child Processes | — |
 | [`effects-1-rows.md`](advanced/effects-1-rows.md) | Effects I: What the Row Says | — |
 | [`effects-2-polymorphism.md`](advanced/effects-2-polymorphism.md) | Effects II: Effect Polymorphism | — |
 | [`effects-3-labels.md`](advanced/effects-3-labels.md) | Effects III: Labels, Manifests, and the Host | — |
