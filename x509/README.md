@@ -50,7 +50,7 @@ None of the tests below is enrolled in a CI gate, and `x509/` has no row in
 `test/gates.toml` and no preflight mapping, so nothing runs them unless you
 do. Each test file prints its own count of tests with `medaka test <file>`.
 This README states no totals that command gives and no run time, bar what
-"Running the tests" says of the `limbo:` file. The two counts it writes are
+"Running the tests" says of `test/limbo_test.mdk`. The two counts it writes are
 the data's, and no test types them:
 
 ```sh
@@ -82,7 +82,7 @@ grep -c 'BEGIN CERTIFICATE' x509/test/vectors/ca-certificates.crt               
 | `x509/testkit/gen/roots_expected.py` | the generator of `x509/test/recorded/roots.json` |
 | `x509/testkit/gen/names_vectors.py` | the generator of `x509/test/recorded/names.json` |
 | `x509/testkit/gen/signature_vectors.py` | the generator of `x509/test/recorded/signatures.json` |
-| `x509/testkit/gen/vector_support.py` | what the generators share: the fixed-key prime search, the DER element writer and the rule a row's verdict has to meet |
+| `x509/testkit/gen/vector_support.py` | what `names_vectors.py` and `signature_vectors.py` share: the fixed-key prime search, the DER element writer and the rule a row's verdict has to meet |
 | `x509/test/*_test.mdk` | a file per module of `lib/` (`parse_error`, `der`, `algorithms`, `certificate`, `extensions`, `names`, `pem`, `signature`, `chain`), `general_name` excepted, whose rows are in `extensions_test.mdk`; `roots_test.mdk` (the vendored roots), `limbo_test.mdk` (the validator against the corpus), `vector_provenance_test.mdk` (the ledgers) and `boundary_test.mdk` (the `x509` instance of the boundary checker of `xcrypto.testkit.boundary`) |
 | `x509/test/vectors/`, `x509/test/VECTORS.toml` | the vendored system bundle `ca-certificates.crt` and the MPL-2.0 text `LICENSE`, and their ledger |
 | `x509/test/limbo/`, `x509/test/LIMBO.toml` | the vendored x509-limbo corpus `limbo.json.gz` and its Apache-2.0 text `LICENSE`, and their ledger |
@@ -91,10 +91,11 @@ grep -c 'BEGIN CERTIFICATE' x509/test/vectors/ca-certificates.crt               
 `x509/lib/` imports the stdlib, `x509/lib/` itself and, in `lib/signature.mdk`
 alone, `xcrypto`. The tests and the test kit import `xcrypto`: its test kit
 (`xcrypto.testkit.wycheproof` in the test files and `testkit/`, `.timing` in
-`testkit/shared.mdk`, `.boundary`, `.scratch` and `.provenance` in the boundary
-and ledger tests) and, in `algorithms_test.mdk`, `xcrypto.vartime.rsa`,
-`xcrypto.vartime.ec` and `xcrypto.lib.refusal`, to show that each key
-`lib/algorithms.mdk` reads is one `xcrypto` accepts. `gzip` is imported by
+`testkit/shared.mdk`, `.boundary`, `.scratch` and `.provenance` in the boundary,
+ledger and `limbo_test.mdk` tests) and, in `algorithms_test.mdk`,
+`xcrypto.vartime.rsa`, `xcrypto.vartime.ec` and `xcrypto.lib.refusal`, to show
+that each key `lib/algorithms.mdk` reads is one `xcrypto` accepts, and, in
+`signature_test.mdk`, `xcrypto.vartime.ec` and `xcrypto.lib.refusal`. `gzip` is imported by
 `testkit/limbo.mdk` and `test/limbo_test.mdk` and by no module of `lib/`.
 
 ## Running the tests
@@ -462,14 +463,15 @@ public key. The profile is in the module doc: both validity bounds included,
 the key policy on every key, basicConstraints, keyUsage, extendedKeyUsage and
 pathLenConstraint of each CA, the leaf's rules, any other critical extension
 refusing the path, and each CA's nameConstraints applied to every certificate
-below it, a self-issued intermediate excepted and the leaf never (RFC 5280
-§ 6.1.3). A pathLenConstraint counts the intermediates below it that are not
+below it, a self-issued intermediate excepted; the leaf is always judged (RFC
+5280 § 6.1.3). A pathLenConstraint counts the intermediates below it that are not
 self-issued (§ 6.1.4). The name is matched by `verifyServerName`.
 
-The anchor rule is `checkAnchor`: an anchor is judged as a CA by every rule of
-the profile, except that its own signature and signature algorithm are never
-read. An anchor `checkAnchor` refuses is not used; the call fails only when no
-path is found.
+The anchor rule is `checkAnchor`: an anchor is judged by the checks of one
+certificate and as a CA, and its own signature and signature algorithm are never
+read. Its own pathLenConstraint and nameConstraints are applied when a path
+reaches it. An anchor `checkAnchor` refuses is not used, and its refusal is
+returned only when no path is found.
 
 `Limits` has four bounds: the intermediates of a path that are not
 self-issued, its self-issued intermediates, the signature verifications of one
@@ -673,10 +675,10 @@ module's doc.
 | `lib/signature.mdk`: limbo certificates | Every certificate that an `online::*` case of the corpus presents verifies under an issuer of its case, and under none once a byte of its TBSCertificate changes. | `signature_test.mdk`: "limbo: every certificate an online case presents verifies under an issuer of its case, and under none once a byte of it changes" |
 | `lib/signature.mdk`: recorded chains | In every row of `signatures.json` the leaf's signature stops at the edge the row names, a chain is accepted exactly when it verifies, a row whose verdict differs from either checker cites its rule, and a row exists at each edge. | `signature_test.mdk`: "recorded: the leaf of every row stops at the edge the row names", "recorded: a chain is accepted exactly when its signature verifies, and a verdict that differs from a checker's cites its rule", "recorded: the file holds a row at each edge a certificate can stop at" |
 | `lib/signature.mdk`: refusal texts | Each `SignatureRefusal` has its text pinned. | `signature_test.mdk`: "domain: every refusal's text names what it refuses" |
-| `lib/chain.mdk`: limits | `defaultLimits` is six intermediates that are not self-issued, one self-issued, a hundred signature verifications and two hundred thousand search steps; a negative bound is read as zero, and a refusal's payload is the bound as read. | `chain_test.mdk`: "domain: the default limits are six intermediates", "limbo: named cases reach each refusal class at its certificate" |
+| `lib/chain.mdk`: limits | `defaultLimits` is six intermediates that are not self-issued, one self-issued, a hundred signature verifications and two hundred thousand search steps; a negative `maxIntermediates`, `signatureBudget` or `searchBudget` is read as zero and the refusal's payload is the bound as read (no row sets a negative `maxSelfIssued`). | `chain_test.mdk`: "domain: the default limits are six intermediates", "limbo: named cases reach each refusal class at its certificate" |
 | `lib/chain.mdk`: refusals | Each class of `PathRefusal` is reached at the certificate it names, by a named limbo case or by one with a single field changed, beside cases of the same rule that are accepted: the bounds at their edges, the search steps, backtracking past a candidate that dead-ends, the self-issued exemptions, a critical extension that is not decoded (a critical certificatePolicies among them) and the anchor rule; each text names the certificate or the value at fault. | `chain_test.mdk`: "limbo: named cases reach each refusal class at its certificate, the bounds at their edges, the search's steps, backtracking, the self-issued exemptions, an unprocessed critical extension and the anchor rule", "domain: every refusal's text names the certificate or the value at fault" |
 | `lib/chain.mdk`: recorded chains | Each chain of `signatures.json` is accepted or refused as its row says, a refusal at the edge the row names: a SHA-1-signed leaf is refused and a SHA-1-signed anchor accepted. | `chain_test.mdk`: "recorded: every recorded chain is accepted or refused as expected, a refusal at the edge the row names" |
-| `lib/chain.mdk`: x509-limbo | Every in-scope case of the corpus gets limbo's verdict, in three groups: the name-constraint cases of bettertls, its path-building cases and the rest. | `limbo_test.mdk`: "limbo: the name-constraint cases of bettertls get limbo's verdict", "limbo: the path-building cases of bettertls get limbo's verdict", "limbo: every other in-scope case gets limbo's verdict" |
+| `lib/chain.mdk`: x509-limbo | Every in-scope case of the corpus gets limbo's verdict, from `verifyServerPath` or, for the cases named in `readerRefusals`, whose certificate or name a reader of `lib` refuses, from that reader; in three groups: the name-constraint cases of bettertls, its path-building cases and the rest. | `limbo_test.mdk`: "limbo: the name-constraint cases of bettertls get limbo's verdict", "limbo: the path-building cases of bettertls get limbo's verdict", "limbo: every other in-scope case gets limbo's verdict" |
 | the vendored roots | The bundle gives as many DER certificates as `roots.json` has roots, each with its recorded SHA-256; every root is read by `certificateFromDer` and `extensionsOf`, its extension OIDs and criticality in encoded order are the recorded ones, and its basicConstraints, keyUsage (with the limit under "Not claimed") and subjectAltName equal what Python decoded; no vendored root holds an extendedKeyUsage or a nameConstraints, so those two decoders meet no real certificate. | `roots_test.mdk`: "vendored: the bundle gives as many certificates as roots.json has roots", "vendored: every root is read, and its extensions are the recorded OIDs", "vendored: every root's basicConstraints is the recorded one", "vendored: every root's keyUsage bits are the recorded ones", "vendored: every root's extendedKeyUsage and subjectAltName are the recorded ones" |
 | `lib/chain.mdk`: `checkAnchor` | Every vendored root passes the anchor rule at 2025-01-01; at 2026-01-01 exactly the roots whose notAfter is before that day are refused, each with the validity refusal at the anchor; an anchor signed with SHA-1 passes the rule, and its validity is still checked. | `roots_test.mdk`: "vendored: every root passes the anchor rule at 2025-01-01, and at 2026-01-01 exactly the roots whose notAfter is before it are refused"; `chain_test.mdk`: "recorded: an anchor signed with SHA-1 passes the anchor rule, whose time is checked" |
 | the roots' renderer | The renderer of `roots_test.mdk` writes a dNSName, a URI, an iPAddress (4 and 16 octets) and a registeredID as the generator's schema has them, from one built certificate (see "Not claimed"). | `roots_test.mdk`: "domain: the forms no vendored root holds are rendered as the generator writes them" |
@@ -712,11 +714,18 @@ module's doc.
   certificate on a branch other than the one the caller expected, such as a
   decoy that shares the real issuer's subject, and it depends on the order the
   certificates are presented in.
+- **Why a limbo case is refused.** `test/limbo_test.mdk` compares only accepted
+  or refused with limbo's `expected_result`, never the reason. A case limbo
+  expects to fail passes when the validator refuses it by another rule:
+  `rfc5280::intermediate-ca-missing-basic-constraints` and
+  `rfc5280::ica-ku-keycertsign` present no intermediate, so they are refused as
+  `NoIssuer` at the leaf and hold neither rule they are named for. The class of
+  a refusal is pinned for the named cases of `test/chain_test.mdk` only.
 - **Cost under a hostile list.** The four `Limits` are the only defence against
   a presented list built to waste the search, and no test holds the cost of a
-  call. It was measured once to grow linearly in the number of presented
-  certificates at the defaults, on three families of self-issued certificates
-  that share one subject. The name-constraint pass at each completed path has
+  call. It was measured once, outside the tree, on self-issued
+  certificates that share one subject: 8 to 9 times the wall for 10 times the
+  presented certificates, from 1,000 to 10,000, at the defaults. The name-constraint pass at each completed path has
   no bound of its own beyond the search budget and the comparison budget of
   `withinConstraints`, and was not measured. Every anchor of the trust store is
   judged up front, on every call.
@@ -808,9 +817,14 @@ module's doc.
   SHA-1 is usable, and a corrupt self-signature on an anchor is not noticed.
 - **Self-issued intermediates beyond `maxSelfIssued`.** They are refused,
   although RFC 5280 allows them.
+- **A server certificate that is itself an anchor.** No two certificates of a
+  path share a subject and a public key, so a leaf that is also one of the
+  anchors has no issuer and is refused as `NoIssuer` at the leaf: a pinned
+  self-signed server certificate is not accepted.
 - **Policies, revocation and the leaf's purposes.** Certificate policies are
-  not processed: a critical certificatePolicies refuses a path and one that is
-  not critical is ignored. Revocation is not read. A certificate with no
+  not processed: a critical certificatePolicies refuses a path, and one that is
+  not critical is not read, though its value, like that of every extension, has
+  to be one DER element. Revocation is not read. A certificate with no
   extendedKeyUsage is accepted for server authentication, and so is a leaf that
   lists anyExtendedKeyUsage beside serverAuth, a leaf whose extendedKeyUsage is
   critical, a root whose extendedKeyUsage lists serverAuth and a leaf whose

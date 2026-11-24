@@ -8,7 +8,7 @@ validation or driver yet. It is a separate project, outside the stdlib. The
 design, and the reasons for each decision, are in
 [docs/design/TLS-DESIGN.md](../docs/design/TLS-DESIGN.md); the sibling projects
 are [xcrypto/](../xcrypto/README.md) (the primitives, and the opaque key types
-this project uses) and [x509/](../x509/README.md) (the DER reader).
+this project uses) and [x509/](../x509/README.md) (the certificate reader, signature verification and path validation).
 
 `tls/` has no CI gate: nothing runs these tests unless you do. Run one natively
 from the repository root:
@@ -154,7 +154,8 @@ The constant-time audit and the type-level claims about `Prk`, `AeadKey`, `Iv` a
   server's Certificate and CertificateVerify and checks nothing else about
   them, so it never establishes the server's identity. That is allowed in
   `testkit` only: `lib` has no switch for it and is fenced from `testkit`. The
-  validation is `x509/`'s, later.
+  validation is `x509/`'s: `lib/chain.mdk` validates a server's path, and `tls/`
+  does not call it yet.
 - **More than one OpenSSL and one session.** Interoperation is shown against
   OpenSSL 3.5.7 and one recorded session, with ChaCha20-Poly1305 and X25519. The
   ChaCha20 records are also checked against Python `cryptography` 43.0.0.

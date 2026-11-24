@@ -482,7 +482,7 @@ lists serverAuth where one is present. A CA has a basicConstraints with cA, a
 keyUsage that asserts keyCertSign when it has one and a subject that is not
 empty, and its pathLenConstraint counts the intermediates below it that are not
 self-issued. Each CA's name constraints apply to every certificate below it, a
-self-issued intermediate excepted and the leaf never.
+self-issued intermediate excepted; the leaf is always judged.
 
 The anchor is judged as a CA by the same rules, except that its own signature
 and signature algorithm are never read: an anchor signed with SHA-1 is usable,
