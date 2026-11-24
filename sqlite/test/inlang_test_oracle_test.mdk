@@ -65,7 +65,7 @@ import test_process.{
 -- when you add tests; never regenerate all ten from a fresh run.
 suites : List (String, Int)
 suites = [
-  ("expr_test", 37),
+  ("expr_test", 39),
   ("query_test", 13),
   ("roundtrip_test", 8),
   ("arith_rowid_test", 9),
@@ -75,9 +75,9 @@ suites = [
   ("index_seek_test", 15),
   ("plan_test", 29),
   ("blob_compare_test", 3),
-  ("catalog_test", 178),
+  ("catalog_test", 179),
   ("db_value_test", 6),
-  ("engine_test", 46),
+  ("engine_test", 47),
   ("sql_gen_test", 7),
 ]
 
@@ -140,7 +140,7 @@ libSuites = [
   ("rowtype", 2),
   ("sqlast", 9),
   ("sqlexec", 7),
-  ("sqlparse", 109),
+  ("sqlparse", 113),
   ("sqlrender", 5),
   ("sqltoken", 76),
   ("varint", 11),
@@ -229,7 +229,7 @@ test "sqlite/lib/sqlast.mdk executed >= 9 assertions" =
 test "sqlite/lib/sqlexec.mdk executed >= 7 assertions" =
   libFloorExpectation "sqlexec"
 
-test "sqlite/lib/sqlparse.mdk executed >= 109 assertions" =
+test "sqlite/lib/sqlparse.mdk executed >= 113 assertions" =
   libFloorExpectation "sqlparse"
 
 test "sqlite/lib/sqlrender.mdk executed >= 5 assertions" =
@@ -345,7 +345,7 @@ floorExpectation name = match lookup name (results ())
   None => Fail "sqlite/test/\{name}.mdk has no `results` entry" "" ""
   Some (floor, counted) => expectFloor "sqlite/test/\{name}.mdk" floor counted
 
-test "sqlite/test/expr_test.mdk executed >= 37 assertions" =
+test "sqlite/test/expr_test.mdk executed >= 39 assertions" =
   floorExpectation "expr_test"
 
 test "sqlite/test/query_test.mdk executed >= 13 assertions" =
@@ -375,13 +375,13 @@ test "sqlite/test/plan_test.mdk executed >= 29 assertions" =
 test "sqlite/test/blob_compare_test.mdk executed >= 3 assertions" =
   floorExpectation "blob_compare_test"
 
-test "sqlite/test/catalog_test.mdk executed >= 178 assertions" =
+test "sqlite/test/catalog_test.mdk executed >= 179 assertions" =
   floorExpectation "catalog_test"
 
 test "sqlite/test/db_value_test.mdk executed >= 6 assertions" =
   floorExpectation "db_value_test"
 
-test "sqlite/test/engine_test.mdk executed >= 46 assertions" =
+test "sqlite/test/engine_test.mdk executed >= 47 assertions" =
   floorExpectation "engine_test"
 
 -- # Non-vacuity

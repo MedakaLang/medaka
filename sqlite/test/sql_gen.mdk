@@ -81,6 +81,11 @@ mixedSeed : String
 mixedSeed =
   "CREATE TABLE t(x INTEGER, c TEXT, a INTEGER, b TEXT, y REAL, bl BLOB); INSERT INTO t VALUES(1,'a',1,'b',1.5,x'616263'),(2,'2a',6,'b',2.0,NULL),(3,'0.0',7,'b',0.0,x'00'),(4,'1',8,'b',NULL,NULL);"
 
+-- BLOBs that hold UTF-8 (`x'c3a9'`) and bytes that are not (`x'ff'`, `x'61ff62'`).
+blobUtf8Seed : String
+blobUtf8Seed =
+  "CREATE TABLE t(k INTEGER PRIMARY KEY, b BLOB, u TEXT); INSERT INTO t VALUES(1,x'c3a9',NULL),(2,x'ff',NULL),(3,x'61ff62',NULL);"
+
 -- Three tables of two rows for joins whose `ON` names a later table.
 joinSeed : String
 joinSeed =
@@ -137,6 +142,7 @@ genSeeds =
         "CREATE TABLE t(k,a); CREATE TABLE u(k,a); INSERT INTO t VALUES(1,'x'),(2,'1'); INSERT INTO u VALUES(1,1);",
       ),
       ("join", joinSeed),
+      ("blobutf8", blobUtf8Seed),
     ]
     ++ generatorSeedScripts
 
@@ -200,6 +206,7 @@ pinnedRepros =
     ++ dupsetRepros
     ++ joinOnRepros
     ++ groupRepros
+    ++ blobTextRepros
 
 -- | The cases of `pinnedRepros`, in order.
 export
@@ -632,6 +639,33 @@ groupRepros = [
     "K9"
     "CLI-ACCEPTS"
     (anyOrder "group" "mixed" "SELECT * FROM t AS z JOIN t AS z ON 1"),
+]
+
+-- A BLOB read as text: the bytes of a UTF-8 BLOB are the text they spell, and
+-- `sqlite3` keeps the bytes of one that is not UTF-8 as they are.  The library's
+-- text functions work on `String`, which holds no such bytes, so it reads them
+-- one character per byte (`upper(x'ff')` is U+00FF, stored as C3 BF).
+blobTextRepros : List Repro
+blobTextRepros = [
+  repro
+    "blob-text"
+    "AGREE"
+    (anyOrder
+      "blobfn"
+      "blobutf8"
+      "SELECT upper(b), lower(b), trim(b), replace(b, 'x', 'y'), b || '' FROM t WHERE k = 1"),
+  repro
+    "blob-text"
+    "AGREE"
+    (writeCase "blobfn" "blobutf8" "UPDATE t SET u = upper(b) WHERE k = 1"),
+  repro
+    "blob-text"
+    "SILENT"
+    (anyOrder "blobfn" "blobutf8" "SELECT upper(b) FROM t WHERE k = 2"),
+  repro
+    "blob-text"
+    "SILENT-WRITE"
+    (writeCase "blobfn" "blobutf8" "UPDATE t SET u = b || '' WHERE k = 3"),
 ]
 
 -- # The generator

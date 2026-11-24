@@ -19,6 +19,7 @@ import lib.sqlast.{
 }
 import lib.dberror.{DbError(..)}
 import array.{sliceClamped}
+import bytes.{decodeUtf8, fromArrayAssumeByteDomain}
 import list.{findMap}
 import string.{
   fromChars,
@@ -610,8 +611,13 @@ cellToTextOp (CText s) = Some s
 cellToTextOp (CTextRaw b) = Some (fromUtf8 b)
 cellToTextOp (CBlob b) = Some (blobToText b)
 
+-- A BLOB's bytes read as the text they spell: UTF-8, which sqlite3 reinterprets
+-- without decoding.  Bytes that are not UTF-8 have no `String`; they read one
+-- character per byte (a raw-bytes result is not representable here).
 blobToText : Array Int -> String
-blobToText b = fromChars (blobToCharsGo b 0 (arrayLength b))
+blobToText b = match decodeUtf8 (fromArrayAssumeByteDomain b)
+  Some s => s
+  None => fromChars (blobToCharsGo b 0 (arrayLength b))
 
 blobToCharsGo : Array Int -> Int -> Int -> List Char
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
@@ -700,7 +706,9 @@ compileFnCall "SUBSTR" [g1, g2, g3] =
 compileFnCall name _ =
   Err (Internal "internal: bad arity for function '\{name}'")
 
+-- A BLOB's length is its bytes, not the characters they spell.
 fnLength : Cell -> Cell
+fnLength (CBlob b) = CInt (arrayLength b)
 fnLength c = match cellToTextOp c
   None => CNull
   Some s => CInt (stringLength s)

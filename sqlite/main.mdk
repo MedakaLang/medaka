@@ -69,6 +69,7 @@ import lib.catalog.{SchemaEntry, Table}
 import lib.btree.{Row}
 import lib.recordfmt.{Cell(..), cellToString}
 import lib.sqlparse.{parseStmt}
+import lib.sqltoken.{triviaSeen, word}
 import lib.sqlexec.{outRows}
 import lib.dbfile.{load}
 import lib.dberror.{DbError, resultCode}
@@ -77,6 +78,7 @@ import bytes as B
 import io.{eprintln}
 import list.{intersperse}
 import string.{toUpper, words}
+import parsec.lib.parser.{Parser, runParser, optional, eof}
 
 -- A cell's bytes as the CLI prints them.
 cellOutBytes : Cell -> B.Bytes
@@ -126,8 +128,27 @@ printSchema (e :: rest) =
 statementKeywords : List String
 statementKeywords = ["SELECT", "INSERT", "UPDATE", "DELETE", "CREATE"]
 
+-- Several words are SQL.  A single word is SQL when it is a statement keyword,
+-- or when comments are all that separate its tokens (`SELECT/**/k/**/FROM/**/a`);
+-- a name with a `-` or a `/` in it is still a table name.
 isStatement : String -> Bool
-isStatement s = notATableName (words s)
+isStatement s = notATableName (words s) || commentSeparated s
+
+commentSeparated : String -> Bool
+commentSeparated s = resultOr False (runParser openingShape s)
+
+openingShape : Parser Bool
+openingShape = defer
+  _ <- triviaSeen
+  first <- optional word
+  comment <- triviaSeen
+  atEnd <- optional eof
+  deferPure (shapeIsSql first comment atEnd)
+
+shapeIsSql : Option String -> Bool -> Option Unit -> Bool
+shapeIsSql None _ _ = False
+shapeIsSql (Some w) _ (Some _) = elem (toUpper w) statementKeywords
+shapeIsSql (Some _) comment None = comment
 
 notATableName : List String -> Bool
 notATableName [] = False

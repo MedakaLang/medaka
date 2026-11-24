@@ -1059,3 +1059,62 @@ test "kept divergence K10: a LEFT JOIN reduced to inner by a null-rejecting term
     expectEqual ["R", "R"] (map onOutcome k10Statements),
     expectEqual ["1|1|1;1|1|4;3|1|1;3|1|4;", "1|1|1;"] (map onOutcome k10Inner),
   ]
+
+-- ── A sum overflow in a group sqlite3 never reaches ────────────────────────
+-- `sqlite3` drops a `HAVING` term on the grouping key before it forms a group
+-- and stops at `LIMIT`, so the group whose `sum` overflows is never summed; the
+-- library sums every group first and refuses.  The refusal is loud, so the gap is
+-- kept.  Where an aggregate term filters the group both engines refuse.
+k11Db : Result DbError Db
+k11Db = do
+  img <- buildDatabaseMulti [
+    (
+      "s",
+      "CREATE TABLE s(g,v)",
+      None,
+      [
+        [CInt 1, CInt 1],
+        [CInt 1, CInt 2],
+        [CInt 2, CInt64 9223372036854775807],
+        [CInt 2, CInt 1],
+        [CInt 3, CInt 4],
+      ],
+    ),
+  ]
+  fromBytes img
+
+k11Outcome : String -> String
+k11Outcome sql = match k11Db
+  Err _ => "db"
+  Ok db => match queryString db sql tCells
+    Ok rows => join "" (map onRowText rows)
+    Err (SqlError m) => "E " ++ m
+    Err _ => "db"
+
+-- `sqlite3` answers these three: `1|3;3|4;`, `1|3;`, nothing.
+k11Kept : List String
+k11Kept = [
+  "SELECT g, sum(v) FROM s GROUP BY g HAVING g <> 2",
+  "SELECT g, sum(v) FROM s GROUP BY g ORDER BY g LIMIT 1",
+  "SELECT sum(v) FROM s LIMIT 0",
+]
+
+-- Refused by both engines.
+k11Both : List String
+k11Both = [
+  "SELECT g FROM s GROUP BY g HAVING max(v) < 10 AND sum(v) > 0",
+  "SELECT g FROM s GROUP BY g HAVING g <> 2 OR sum(v) > 0",
+]
+
+test "kept divergence K11: a sum overflow in a group sqlite3 never forms or never reaches is refused" = expectAll
+  [
+    expectEqual
+      ["E integer overflow", "E integer overflow", "E integer overflow"]
+      (map k11Outcome k11Kept),
+    expectEqual
+      ["E integer overflow", "E integer overflow"]
+      (map k11Outcome k11Both),
+    expectEqual
+      "1|3;3|4;"
+      (k11Outcome "SELECT g, sum(v) FROM s WHERE g <> 2 GROUP BY g ORDER BY g"),
+  ]
