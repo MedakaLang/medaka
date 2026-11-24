@@ -348,7 +348,7 @@ has no arm to land in except the one that sends `unexpected_message`. Keys and
 secrets are opaque types with no `Debug` or `Display` impl, so they cannot be
 interpolated into a diagnostic. `Prk`, `AeadKey`, `Iv`, `MacKey` and
 `PrivateKey` are such types in `xcrypto/lib`, and `Protection` is one in
-`tls/lib`: no module of the tree gives them an impl, and an `impl` written
+`tls/lib`: no module of the tree gives them an impl (held for `Protection` only over a scratch copy of its module), and an `impl` written
 elsewhere type-checks but cannot reach the bytes. The key schedule compares a
 secret with known bytes only through an equality verdict, never by reading it
 out (`xcrypto/README.md`, "Derivations").
@@ -511,7 +511,7 @@ SHA-256), as `pds/test/VECTOR-PROVENANCE.txt` does. None is an inline literal.
 |---|---|
 | each primitive | the RFC's own vectors, then Wycheproof (`C2SP/wycheproof`, `testvectors_v1`), which is mostly negative cases |
 | path validation | `C2SP/x509-limbo`, a corpus of chains with expected verdicts |
-| key schedule | the secrets, IVs, Finished messages and transcript hashes in the RFC 8448 traces: sections 3, 6 and 7 from the private keys, every labelled block of sections 4 and 5 one by one |
+| key schedule | the secrets, IVs, Finished messages and transcript hashes in the RFC 8448 traces: sections 3, 6 and 7 from the private keys (secrets, three of the four write IVs, Finished messages), every labelled block, including the rest, one by one |
 | engine, hostile peer | a scripted peer in the test, feeding records straight to `step`: truncated and oversized records, messages out of order, a bad Finished, a 1.2 downgrade, KeyUpdate floods |
 | interoperation | `openssl s_server` on loopback: a live handshake driven through `stdlib/process.mdk`'s synchronous handle and graded by the server's key log, one recorded session replayed offline, and ChaCha20-Poly1305 records graded against Python `cryptography`'s (`tls/README.md`). A test authority and a set of deliberately bad certificates are not built |
 | effect guarantees | the boundary test, a checked-in manifest for a pinned example, and fixtures that must be refused with the diagnostics in § 2.2 |

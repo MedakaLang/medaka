@@ -51,8 +51,8 @@ prints the count of a file.
 
 `tls/test/recorded/` holds two files that a command made. `record_vectors.json`
 is made by `tls/testkit/gen/record_vectors.py` from RFC 8448's `s hs traffic`
-secret with Python `cryptography`'s own ChaCha20-Poly1305 and HKDF-Expand-Label,
-reading no entropy. `openssl_session.json` is one session recorded from
+secret with Python `cryptography`'s ChaCha20-Poly1305 and HKDF-Expand (the
+label is encoded by the script itself), reading no entropy. `openssl_session.json` is one session recorded from
 `openssl s_server` by `tls/testkit/record_loopback.mdk`. Neither is in
 `VECTORS.toml`, whose rows each name an upstream file. `RECORDED.toml` has one
 row per file: `path`, `sha256`, `bytes`, `command`, `python`, `library`,
@@ -68,15 +68,16 @@ bare import are refused, and so is a module or a name not on the list, so a new
 `xcrypto` export is out of reach until it is listed. The list holds no export
 that returns a secret as `Bytes` (`expand`, `scalarMult`, `sharedSecret`,
 `encrypt`, `block`), no audited bit, no `...Matches` verdict, no constructor of a
-key or a nonce from bytes, and none of `lib.{chacha20, poly1305, words,
+`Prk`, an `AeadKey` or a nonce from bytes (the X25519 key constructors are
+listed), and none of `lib.{chacha20, poly1305, words,
 field25519}`. The real-tree test reads the compiler's parse of every `tls/lib`
 module and counts the imports it judged, so a fence over nothing is red.
 
 `mac` is deliberately off the list. It returns the tag of a message as `Bytes`;
 a verifier that compared that tag with `==` would leak by timing, because
 `Bytes ==` stops at the first differing byte (`stdlib/bytes.mdk`, `eqGo`). A verifier uses `macVerify`, which is on the list.
-No `tls/lib` module needs `mac` yet: the `tls-engine` sprint decides what the
-client's Finished bytes are exported as.
+No `tls/lib` module needs `mac` yet: what the client's Finished bytes are
+exported as is an open design question for the engine.
 
 The fence reads `tls/lib` only. The test kit is not fenced:
 `tls/testkit/loopback.mdk` imports `mac` and `prkMatches`, which `tls/lib` may
@@ -109,7 +110,7 @@ this file. A claim with no row is not made.
 | test kit | The loader reads every labelled block of RFC 8448 with as many bytes as it states, and each complete record's length field; the Appendix B check finds a name and a value as a whole token; the builder rebuilds the first ServerHello, the Certificates and the whole message blocks byte for byte. | `testkit/rfc8448_test.mdk`: "every labelled block holds as many bytes as it states"; `testkit/rfc8446_test.mdk`: "a name and a value are found as a whole token"; `testkit/build_test.mdk`: "the whole message blocks are rebuilt from their type and body, byte for byte" |
 | `lib/transcript.mdk` | The hash is SHA-256 of the messages joined in the order added, and adding a message leaves the earlier transcript as it was. `retryTranscript` turns a transcript of exactly one framed ClientHello into `fe 00 00 20` and its hash, and refuses none, several, a non-ClientHello, and a message that is not a framed ClientHello. The 47 `hash` blocks of RFC 8448 are the transcript hash at the point their step names, section 5's through `retryTranscript`. | `transcript_test.mdk`: "the hash is SHA-256 of the messages joined", "adding a message leaves the earlier transcript", "retryTranscript: a transcript of exactly one ClientHello becomes fe 00 00 20", "a transcript of no message, of several", "a message that is no framed ClientHello is refused", "vendored: all 47 hash blocks" |
 | `lib/key_schedule.mdk`: `hkdfLabel` | `hkdfLabel` is the `HkdfLabel` of RFC 8446 § 7.1: a two-byte length, the `tls13 ` prefix, a label up to 249 bytes, a context up to 255 and a length of 0 to 65535, each accepted at its edge and refused one past it. The 101 `info` blocks of RFC 8448 equal it. | `key_schedule_test.mdk`: "hkdfLabel: the encoding of RFC 8446 § 7.1 for the iv label", "hkdfLabel: the bounds of the label, the context and the length", "vendored: all 101 info blocks" |
-| `lib/key_schedule.mdk`: the chain | Every `expanded` (59), `iv expanded` (21), `key expanded` at 16 bytes (21), `secret` (15) and `finished` (11) block of RFC 8448 is reproduced, and the chain from the private keys of sections 3, 6 and 7 (X25519, no PSK) reproduces every secret, write IV and Finished the text gives. Section 4 (it starts from a PSK, which `key_schedule` does not take) and section 5 (it turns to P-256) are graded block by block, not as a chain. Secrets are compared by `prkMatches`, `ivMatches` and `macVerify`, never read out. `handshakeSecret` refuses an all-zero shared secret. | `key_schedule_test.mdk`: "vendored: all 59 expanded blocks", "the 21 iv expanded blocks", "the 21 key expanded blocks", "the 15 secret blocks", "the 11 finished blocks", "the chain from the private keys of sections 3, 6 and 7", "handshakeSecret: a shared secret that is all zero is refused" |
+| `lib/key_schedule.mdk`: the chain | Every `expanded` (59), `iv expanded` (21), `key expanded` at 16 bytes (21), `secret` (15) and `finished` (11) block of RFC 8448 is reproduced, and the chain from the private keys of sections 3, 6 and 7 (X25519, no PSK) reproduces every `secret` block, the server handshake write IV, both application write IVs and both Finished messages. The client handshake write IV and the resumption secret are graded block by block only. Section 4 (it starts from a PSK, which `key_schedule` does not take) and section 5 (it turns to P-256) are graded block by block, not as a chain. Secrets are compared by `prkMatches`, `ivMatches` and `macVerify`, never read out; only the Finished tag, which is public once sent, is read out and compared with `==` in the test. `handshakeSecret` refuses an all-zero shared secret. | `key_schedule_test.mdk`: "vendored: all 59 expanded blocks", "the 21 iv expanded blocks", "the 21 key expanded blocks", "the 15 secret blocks", "the 11 finished blocks", "the chain from the private keys of sections 3, 6 and 7", "handshakeSecret: a shared secret that is all zero is refused" |
 | `lib/key_schedule.mdk`: traffic keys | `writeKey`, `writeIv`, `finishedKey` and `nextTrafficSecret` agree with `hkdf.expand` of their `hkdfLabel`; that is agreement with the library, not an oracle. RFC 8448 has no 32-byte key and no key update; those two are graded against Python through the record rows below. | `key_schedule_test.mdk`: "writeKey, writeIv, finishedKey and nextTrafficSecret: each agrees with hkdf.expand of its hkdfLabel (agreement, not an oracle)" |
 | `lib/record_protection.mdk`: records | `protect` and `unprotect` agree byte for byte with Python `cryptography`'s ChaCha20-Poly1305 records at generations 0 to 3 (by `traffic upd`), sequence numbers 0, 1, 255, 256, 2^32 - 1, 2^32, 2^48 + 5 and 2^62 - 2, contents of 0, 1, 255 and 2^14 bytes, and paddings of 0, 1, 15 and the largest that fits. `updated` resets the sequence number. Each record takes the next sequence number, and `protect` then `unprotect` is the identity over lengths, paddings and types. | `record_protection_test.mdk`: "rows: the file holds generations 0 to 3", "rows: protect makes every generated record byte for byte", "rows: unprotect reads every generated record back", "rows: updated, after one record per generation, resets the sequence number", "sequence: each record takes the next number", "identity: protect then unprotect returns the type and content" |
 | `lib/record_protection.mdk`: refusals | On receipt a tag that does not verify or a ciphertext under 17 bytes is bad_record_mac; an inner plaintext over 2^14 + 1 bytes is record_overflow; an all-zero inner plaintext, an inner type of change_cipher_spec or an unassigned one, a zero-length handshake or alert content, and an outer type other than application_data are unexpected_message. On sending, a content, type byte and padding over 2^14 + 1 bytes, a negative padding, an empty handshake or alert content, and a change_cipher_spec content are refused. A sequence number at `sequenceLimit` (2^62 - 1) is refused in both directions and the one below is made and read. | `record_protection_test.mdk`: "refuse (receive): a tag that does not verify", "a ciphertext under 17 bytes", "an inner plaintext over 2^14 + 1", "an inner plaintext of zeros only", "an inner type of change_cipher_spec or an unassigned one", "a zero-length handshake or alert content", "an outer type other than application_data", "refuse (send): content, type byte and padding over 2^14 + 1", "refuse (send): a negative padding", "refuse (send): a change_cipher_spec content", "limit: the sequence number at sequenceLimit is refused in both directions", "alerts: each refusal asks for the alert of RFC 8446 section 5" |
@@ -139,12 +140,13 @@ The constant-time audit and the type-level claims about `Prk`, `AeadKey`, `Iv` a
   records under one nonce, and nothing in the type stops it; only the state that
   `protect` or `unprotect` returns may be used again. The obligation is the
   caller's: each direction's `Protection` must live in exactly one mutable cell.
-- **A protected change_cipher_spec.** It is refused on send and on receipt as
-  unexpected_message; nothing here sends or reads one.
+- **A protected change_cipher_spec.** It is refused on receipt as
+  unexpected_message and on send as a local refusal (`internal_error`); nothing
+  here sends or reads one.
 - **A local refusal as an alert to the peer.** `ProtectionError`'s local
-  refusals (a sequence number at the limit, a negative or oversized send, an
-  empty or change_cipher_spec send) map to `internal_error`, which is for the
-  caller, not the peer.
+  refusals (a sequence number at the limit, a negative or oversized send, a
+  change_cipher_spec send) map to `internal_error`, which is for the caller, not
+  the peer; an empty handshake or alert send maps to unexpected_message.
 - **`protectionAt` refuses only a negative number.** `sequenceLimit` is
   2^62 - 1, the largest `Int`, so no larger start can be written; a state at the
   limit is refused by `protect` and `unprotect`.
@@ -157,8 +159,15 @@ The constant-time audit and the type-level claims about `Prk`, `AeadKey`, `Iv` a
   OpenSSL 3.5.7 and one recorded session, with ChaCha20-Poly1305 and X25519. The
   ChaCha20 records are also checked against Python `cryptography` 43.0.0.
 - **Paths nothing tests.** A server-initiated KeyUpdate, a second KeyUpdate, a
-  HelloRetryRequest in the loopback, and the message the live test gives when
-  `openssl` is missing.
+  HelloRetryRequest in the loopback, the message the live test gives when
+  `openssl` is missing, and the terminate and kill paths of `withServer`. A
+  panic in a test body leaves `openssl s_server -naccept 1` waiting, with no
+  timeout.
+- **That no other module gives `Protection` an impl.** The must-refuse test
+  holds it over a scratch copy of `record_protection.mdk`; an `impl` in another
+  `tls/lib` module is not caught by a tree-wide check.
+- **`deriveSecret` on a label or context outside `hkdfLabel`'s bounds.** It
+  panics; only `hkdfLabel` refuses.
 - **That the generator or the recorder runs.** No test runs
   `record_vectors.py` or the entry of `record_loopback.mdk` that writes
   `openssl_session.json` (the live test calls its `session` function); the
