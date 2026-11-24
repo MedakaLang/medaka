@@ -2,10 +2,11 @@
 
 A strict reader for X.509 v3 certificates and public keys, the five extensions
 a TLS client needs, GeneralName, PEM certificate bundles, host-name matching
-and name constraints, for a future TLS 1.3 client written in Medaka. It is a
-separate project, outside the stdlib. The design, and the reasons for each
+and name constraints; one entry that verifies a signature; and a validator of a
+server's certificate path, for a future TLS 1.3 client written in Medaka. It is
+a separate project, outside the stdlib. The design, and the reasons for each
 decision, are in [docs/design/TLS-DESIGN.md](../docs/design/TLS-DESIGN.md);
-the sibling project whose verifiers will consume what this one reads is
+the sibling project whose verifiers this one calls is
 [xcrypto/](../xcrypto/README.md).
 
 ## Status
@@ -22,23 +23,35 @@ Built, in `x509/lib/`:
   certificate's subjectAltName under RFC 9525;
 - name constraints: one certificate's names judged against one
   NameConstraints under RFC 5280 § 4.2.1.10, failing closed on the forms it
-  does not process.
+  does not process;
+- signature verification: one entry, `lib/signature.mdk`, over
+  `xcrypto/vartime`, for RSA PKCS #1 v1.5 and PSS and ECDSA on P-256 and P-384,
+  with a key policy;
+- path validation: `lib/chain.mdk` builds a path from a server's leaf through
+  the intermediates it presents to anchors it is given, and validates it at a
+  time the caller passes, for a name.
 
-Not built: path building and validation, a validity check against a clock,
-signature verification (`signatureAlgorithmOf` names a scheme and nothing
-verifies one), and trust stores. These are the later parts of the design's
-phase 3; the integration with TLS is phases 4 and 5.
+Every in-scope case of x509-limbo, vendored whole, gets limbo's verdict, from
+the validator or, for the few cases whose certificate or name the reader
+refuses, from the reader; the cases outside scope are in classes with their
+reasons (see `testkit/limbo.mdk`, below).
+
+Not built: trust stores and system roots (the validator takes its anchors as a
+`List Certificate`), the integration with TLS, revocation and client
+certificates.
 
 Nothing here is a security claim. The reader is variable time, and every byte
 it reads is public data. No claim of constant time is made for anything in
-`x509/` (see "Not claimed"). `x509/lib/` does no IO and imports no `xcrypto`
-module.
+`x509/` (see "Not claimed"). `x509/lib/` does no IO; `lib/signature.mdk` is the
+one module of it that imports `xcrypto` (`xcrypto.vartime.{digest, ec, ecdsa,
+rsa}` and `xcrypto.lib.refusal`).
 
 None of the tests below is enrolled in a CI gate, and `x509/` has no row in
 `test/gates.toml` and no preflight mapping, so nothing runs them unless you
 do. Each test file prints its own count of tests with `medaka test <file>`.
-This README states no totals that command gives and no run time. The two
-counts it writes are the data's, and no test types them:
+This README states no totals that command gives and no run time, bar what
+"Running the tests" says of the `limbo:` file. The two counts it writes are
+the data's, and no test types them:
 
 ```sh
 cat xcrypto/test/vectors/wycheproof/rsa_*.json xcrypto/test/vectors/wycheproof/ecdsa_*.json | grep -c '"publicKeyDer"'   # 238 vendored keys
@@ -49,32 +62,40 @@ grep -c 'BEGIN CERTIFICATE' x509/test/vectors/ca-certificates.crt               
 
 | Path | Holds |
 |---|---|
-| `x509/medaka.toml` | the package `x509`, with a dependency on `../xcrypto` for the tests |
+| `x509/medaka.toml` | the package `x509`, with dependencies on `../xcrypto` (`lib/signature.mdk` and the tests) and `../gzip` (the test kit's corpus loader) |
 | `x509/lib/parse_error.mdk` | `ParseError`, the one error type of the readers, its `Display` and `errorOffset` |
 | `x509/lib/der.mdk` | strict DER: windows over one input, tags, lengths, the content of BOOLEAN, INTEGER, BIT STRING, NULL, OBJECT IDENTIFIER, UTCTime and GeneralizedTime, and `wellFormed`, which checks a value of any type against the rules this module has |
-| `x509/lib/algorithms.mdk` | AlgorithmIdentifier and SubjectPublicKeyInfo, and the meaning of the algorithms this client knows: RSA and EC public keys, six signature schemes |
+| `x509/lib/algorithms.mdk` | AlgorithmIdentifier and SubjectPublicKeyInfo, and the meaning of the algorithms this client knows: RSA and EC public keys, nine signature schemes (six a certificate can name, three RSASSA-PSS for a handshake) |
 | `x509/lib/certificate.mdk` | the certificate envelope: the TBSCertificate bytes, the fields in order, the extensions as identified raw values, and `readName` |
 | `x509/lib/general_name.mdk` | GeneralName in its nine forms, and the IP address and range types the standard library lacks |
-| `x509/lib/extensions.mdk` | the five extension values decoded, and `extensionsOf` over a certificate |
+| `x509/lib/extensions.mdk` | the five extension values decoded, `extensionsOf` over a certificate, and the five extension ids |
 | `x509/lib/names.mdk` | reference identities, matching against a subjectAltName, and name constraints |
 | `x509/lib/pem.mdk` | PEM text to blocks of bytes, and to DER certificates |
+| `x509/lib/signature.mdk` | a public key to a verifying key under the key policy, and a signature verified under a scheme, through `xcrypto/vartime` |
+| `x509/lib/chain.mdk` | path building and validation of a server's chain: `verifyServerPath`, `checkAnchor`, `Limits` and `PathRefusal` |
 | `x509/testkit/build.mdk` | the tests' DER and OID builder: writes the bytes a reader is graded against, from parts a test chose |
 | `x509/testkit/build_test.mdk` | one row group per builder function |
-| `x509/testkit/shared.mdk` | what the test files share: `mebibyte`, `digest`, `dt`, `firstGroup`, `firstPublicKey` over the vendored suites, `recordedJson` and `recordedArray` over the recorded files, and `expectLinear`, the one scaling check |
+| `x509/testkit/shared.mdk` | what the test files share: `mebibyte`, `digest`, `dt`, `firstGroup`, `firstPublicKey` over the vendored suites, `recordedJson`, `recordedArray`, `stringAt`, `recordedRead`, `rowOf` and `Edge` with `edgeName` over the recorded files, and `expectLinear`, the one scaling check |
 | `x509/testkit/shared_test.mdk` | the shared helpers, each against the value it must give; `expectLinear` also against a quadratic reader and a wrong answer, which it must fail |
+| `x509/testkit/limbo.mdk` | x509-limbo as data: the corpus loader, the skip table and the adapter from a case to a validator's inputs |
+| `x509/testkit/limbo_test.mdk` | the loader's time reader, the skip table and the adapter, each against the value it must give |
 | `x509/testkit/gen/roots_expected.py` | the generator of `x509/test/recorded/roots.json` |
 | `x509/testkit/gen/names_vectors.py` | the generator of `x509/test/recorded/names.json` |
-| `x509/test/*_test.mdk` | a file per module of `lib/` (`parse_error`, `der`, `algorithms`, `certificate`, `extensions`, `names`, `pem`), `general_name` excepted, whose rows are in `extensions_test.mdk`; `roots_test.mdk` (the vendored roots), `vector_provenance_test.mdk` (the ledgers) and `boundary_test.mdk` (the `x509` instance of the boundary checker of `xcrypto.testkit.boundary`) |
+| `x509/testkit/gen/signature_vectors.py` | the generator of `x509/test/recorded/signatures.json` |
+| `x509/testkit/gen/vector_support.py` | what the generators share: the fixed-key prime search, the DER element writer and the rule a row's verdict has to meet |
+| `x509/test/*_test.mdk` | a file per module of `lib/` (`parse_error`, `der`, `algorithms`, `certificate`, `extensions`, `names`, `pem`, `signature`, `chain`), `general_name` excepted, whose rows are in `extensions_test.mdk`; `roots_test.mdk` (the vendored roots), `limbo_test.mdk` (the validator against the corpus), `vector_provenance_test.mdk` (the ledgers) and `boundary_test.mdk` (the `x509` instance of the boundary checker of `xcrypto.testkit.boundary`) |
 | `x509/test/vectors/`, `x509/test/VECTORS.toml` | the vendored system bundle `ca-certificates.crt` and the MPL-2.0 text `LICENSE`, and their ledger |
-| `x509/test/recorded/`, `x509/test/RECORDED.toml` | the generated `roots.json` and `names.json`, and their ledger |
+| `x509/test/limbo/`, `x509/test/LIMBO.toml` | the vendored x509-limbo corpus `limbo.json.gz` and its Apache-2.0 text `LICENSE`, and their ledger |
+| `x509/test/recorded/`, `x509/test/RECORDED.toml` | the generated `roots.json`, `names.json` and `signatures.json`, and their ledger |
 
-`x509/lib/` imports only the stdlib and `x509/lib/` itself. The tests and the
-test kit import `xcrypto`: its test kit (`xcrypto.testkit.wycheproof` in the
-test files and `testkit/`, `.timing` in `testkit/shared.mdk`, `.boundary`,
-`.scratch` and `.provenance` in the boundary and ledger tests) and, in
-`algorithms_test.mdk`, `xcrypto.vartime.rsa`, `xcrypto.vartime.ec` and
-`xcrypto.lib.refusal`, to show that each key `lib/algorithms.mdk` reads is one
-`xcrypto` accepts.
+`x509/lib/` imports the stdlib, `x509/lib/` itself and, in `lib/signature.mdk`
+alone, `xcrypto`. The tests and the test kit import `xcrypto`: its test kit
+(`xcrypto.testkit.wycheproof` in the test files and `testkit/`, `.timing` in
+`testkit/shared.mdk`, `.boundary`, `.scratch` and `.provenance` in the boundary
+and ledger tests) and, in `algorithms_test.mdk`, `xcrypto.vartime.rsa`,
+`xcrypto.vartime.ec` and `xcrypto.lib.refusal`, to show that each key
+`lib/algorithms.mdk` reads is one `xcrypto` accepts. `gzip` is imported by
+`testkit/limbo.mdk` and `test/limbo_test.mdk` and by no module of `lib/`.
 
 ## Running the tests
 
@@ -102,21 +123,31 @@ the tests whose title contains it:
 |---|---|
 | `"domain:"` | the pure rows |
 | `"vendored:"` | rows over vendored data: Wycheproof keys (`der`, `algorithms`, `certificate` and `shared` tests), the system roots (`roots_test.mdk`); native only |
-| `"recorded:"` | rows over a recorded file (`names_test.mdk`); native only |
+| `"wycheproof:"` | the vendored signature suites (`signature_test.mdk`); native only |
+| `"recorded:"` | rows over a recorded file (`names_test.mdk`, `signature_test.mdk`, `chain_test.mdk`); native only |
+| `"limbo:"` | rows over the vendored x509-limbo corpus (`limbo_test.mdk`, `signature_test.mdk`, `chain_test.mdk`); native only |
 | `"large:"` | 1 MiB and 10^5-element inputs, and 2^12 names against 2^12 subtrees; native only |
 | `"scaling:"` | the timing rows: the min of five runs at two sizes against a bound of 10 times; native only |
 | `"real tree"`, `"module list"`, `"scratch:"` | `boundary_test.mdk`: the real-tree test and its controls; native only |
 | `"real tree"`, `"control:"` | `vector_provenance_test.mdk`: the ledgers and their controls; native only |
 
-`boundary_test.mdk` also runs `xcrypto`'s check over its tree, which is why it
-is the slowest file; the boundary files' walls are in `xcrypto/README.md`,
-"Running the boundary tests".
+`boundary_test.mdk` also runs `xcrypto`'s check over its tree; the boundary
+files' walls are in `xcrypto/README.md`, "Running the boundary tests".
 
-The two generators are run by hand from the repository root and no test runs
-either one (see "Not claimed"): `python3 -I x509/testkit/gen/roots_expected.py`
+`test/limbo_test.mdk` takes minutes and about 1.6 GB of memory, as seen on one
+box: a guide and not a bound. Run it alone. A test file that imports
+`testkit/limbo` lists its `lib.*` imports before any import that carries `gzip`
+(`testkit.limbo`, `gzip.*`): with `lib.names`, or a module that imports it,
+listed after them, the native build fails.
+
+The three generators are run by hand from the repository root and no test
+runs any (see "Not claimed"): `python3 -I x509/testkit/gen/roots_expected.py`
 needs Python 3 with `cryptography`; `python3 -I x509/testkit/gen/names_vectors.py`
-needs the same and the `openssl` binary. The versions that wrote the committed
-files are in `x509/test/RECORDED.toml`.
+and `python3 -I x509/testkit/gen/signature_vectors.py` need the same and the
+`openssl` binary. The versions that wrote the committed files are in
+`x509/test/RECORDED.toml`. The corpus file is made from the upstream
+`limbo.json` at the commit `x509/test/LIMBO.toml` names, by the command in a
+comment of that file.
 
 ## The modules
 
@@ -263,8 +294,12 @@ nothing after it. Both keep their own encoding.
 SHA-512 and no parameters (RFC 5758 § 3.2), or PKCS #1 v1.5 with SHA-256,
 SHA-384 or SHA-512 and NULL parameters or none (RFC 4055 § 5). Every other
 identifier is `Unsupported`, naming the OID: SHA-1 and MD5 with RSA, ECDSA with
-SHA-1, RSASSA-PSS and Ed25519 among them. Key size, exponent, point form and
-whether a point is on the curve are `xcrypto`'s checks, made by a caller.
+SHA-1, RSASSA-PSS and Ed25519 among them. `SignatureAlgorithm` has three more
+constructors, `RsaPssSha256`, `RsaPssSha384` and `RsaPssSha512`, for a
+handshake's `rsa_pss_rsae_*` schemes: `signatureAlgorithmOf` never returns
+them, so a certificate signed with RSASSA-PSS is refused. Key size, exponent,
+point form and whether a point is on the curve are `xcrypto`'s checks, made by
+`lib/signature.mdk`.
 
 Offsets: `algorithmIdentifier`, `subjectPublicKeyInfo` and `spkiFromDer` refuse
 with offsets into the input they read. An `AlgorithmIdentifier` keeps the
@@ -353,7 +388,9 @@ encoded: a `cA` encoded as FALSE, a subtree `minimum` encoded as 0, trailing
 zero bits of a keyUsage and a keyUsage combination the standard leaves
 undefined are read as encoded; a `maximum`, a keyUsage with no bit set, a bit
 past `decipherOnly`, an empty SEQUENCE where SIZE (1..MAX) holds and a
-nameConstraints with neither list are refused.
+nameConstraints with neither list are refused. The ids of the five extensions
+and `isDecodedExtension`, which says whether an OID is one of them, are
+exported for `lib/chain.mdk`.
 
 ### `x509/lib/names.mdk`
 
@@ -386,20 +423,99 @@ are joined and decoded as one base64 text, and a block holds at least one line.
 A refusal is a `PemError`, and every one but `NoCertificateBlock` carries the
 line. The module reads text only and parses no certificate.
 
-### `x509/test/vectors/`, `x509/test/recorded/`
+### `x509/lib/signature.mdk`
+
+`verifyingKeyOf` turns a `PublicKey` into a `VerifyingKey`, an abstract type,
+under the key policy, and `verifySignature key scheme message signature`
+verifies a signature over a message under one of the nine schemes of
+`lib/algorithms.mdk`, through `xcrypto/vartime`. Every refusal is a
+`SignatureRefusal`, and each has its text pinned.
+
+The key policy applies to every key a validator meets, a leaf's included. An RSA
+key is taken as `xcrypto.vartime.rsa.publicKeyFromParts` admits it (2048 to 8192
+bits, an odd modulus, an odd exponent from 3 below 2^33) and its modulus must be
+a whole number of bytes, else `ModulusNotWholeBytes`. An EC key is a point of
+P-256 or P-384 that `pointFromSec1` admits (uncompressed, on the curve). What
+`xcrypto` refuses is `KeyRefused` with its own refusal. Every other key is
+refused when `publicKeyOf` reads it.
+
+An RSA scheme (PKCS #1 v1.5, or RSASSA-PSS with MGF1 over the scheme's hash and a
+salt of the hash's length) needs an RSA key and takes the `k` bytes of the
+signature. An ECDSA scheme needs an EC key and takes a DER `ECDSA-Sig-Value`,
+and is verified with the curve's own hash only: SHA-256 on P-256, SHA-384 on
+P-384, SHA-512 on neither. A scheme that does not fit its key is refused as
+`RsaSchemeOnEcKey`, `EcdsaSchemeOnRsaKey` or `HashNotOfCurve`, never reported
+as a signature that failed, which is `SignatureInvalid`.
+
+### `x509/lib/chain.mdk`
+
+`verifyServerPath limits time anchors presented leaf identity` builds a path
+from `leaf` through the `presented` certificates to one of the `anchors`, judges
+it at `time` for the reference `identity`, and gives a `ValidPath` or a
+`PathRefusal`. `pathCertificates` lists a `ValidPath`'s certificates, the leaf
+first and the anchor last; `ValidPath` is abstract. An issuer of a certificate
+is an anchor or a presented certificate whose subject is, byte for byte, the
+certificate's issuer. Anchors are tried first, then the presented certificates,
+depth first with backtracking past a candidate that dead-ends; a path ends at
+the first anchor it reaches; no two certificates of a path share subject and
+public key. The profile is in the module doc: both validity bounds included,
+the key policy on every key, basicConstraints, keyUsage, extendedKeyUsage and
+pathLenConstraint of each CA, the leaf's rules, any other critical extension
+refusing the path, and each CA's nameConstraints applied to every certificate
+below it, a self-issued intermediate excepted and the leaf never (RFC 5280
+§ 6.1.3). A pathLenConstraint counts the intermediates below it that are not
+self-issued (§ 6.1.4). The name is matched by `verifyServerName`.
+
+The anchor rule is `checkAnchor`: an anchor is judged as a CA by every rule of
+the profile, except that its own signature and signature algorithm are never
+read. An anchor `checkAnchor` refuses is not used; the call fails only when no
+path is found.
+
+`Limits` has four bounds: the intermediates of a path that are not
+self-issued, its self-issued intermediates, the signature verifications of one
+call and its search steps, a step being one candidate issuer scanned. The
+defaults, `defaultLimits`, are six, one, a hundred and two hundred thousand; a
+negative bound is read as zero; a spent budget ends the search with its
+refusal.
+
+A `PathRefusal` has a class for each rule: an extension refused by its decoder
+or not one DER element; no issuer; a signature algorithm refused; a key not
+read, or a key or signature refused (a `SignatureRefusal`); outside validity;
+not a CA; path length exceeded; keyCertSign absent on a CA or asserted without
+cA; a CA with an empty subject; a CA as the leaf; a leaf keyUsage without
+digitalSignature; an extendedKeyUsage without serverAuth; an unknown critical
+extension, with its OID; nameConstraints in the leaf; an empty subject with a
+non-critical subjectAltName; a `NameRefusal`; too many intermediates of either
+kind; and a budget spent. A `Position` (the leaf, the intermediate `n` above
+it, the anchor) in the payload says which certificate, except for the classes
+of the leaf alone and those of the whole path (the limits, the budgets). The refusal returned when no path is found is
+chosen by a rule that can mislead (see "Not claimed").
+
+### `x509/test/vectors/`, `x509/test/limbo/`, `x509/test/recorded/`
 
 `vectors/ca-certificates.crt` is the Debian `ca-certificates` bundle, vendored
 whole so that no test reads `/etc/ssl`, with `vectors/LICENSE` the MPL-2.0 text;
 `VECTORS.toml` holds the SHA-256 and size of both, and the package version.
+`limbo/limbo.json.gz` is the corpus of x509-limbo, `limbo.json` at the commit
+`LIMBO.toml` names, vendored whole and gzipped, with `limbo/LICENSE` the
+Apache-2.0 text; `LIMBO.toml` holds the SHA-256 and size of both and, for the
+corpus, the SHA-256 and size of what it inflates to, and a comment gives the
+command that made the file.
 `recorded/roots.json` is what Python `cryptography` decodes from each root of
 that bundle, and `recorded/names.json` is signed certificates with the verdicts
 of Python `cryptography`'s server verifier and of OpenSSL on them and the
-verdict `lib/names.mdk` must give. `RECORDED.toml` holds the SHA-256 and size of
-both files and names the generator, the tool versions and the licence.
-`x509/test/vector_provenance_test.mdk` reads both ledgers through
+verdict `lib/names.mdk` must give. `recorded/signatures.json` is an anchor and a
+leaf it signed per row, as DER, with the verdicts of the same two checkers on the
+chain, and what `lib/signature.mdk` and `lib/chain.mdk` must give: whether the
+chain is accepted, and the edge at which the leaf's signature stops. The
+SHA-1 signatures in it are made by the `openssl` binary. `RECORDED.toml` holds
+the SHA-256 and size of the three files and names the generator, the tool
+versions and the licence.
+`x509/test/vector_provenance_test.mdk` reads the three ledgers through
 `xcrypto.testkit.provenance.checkLedger`. In `names.json` a row whose expected
 verdict differs from either checker carries an `rfc` field naming the rule that
-decides it; derive the figures with
+decides it, and in `signatures.json` a `reason` does; derive the `names.json`
+figures with
 `python3 -I -c "import json; r=json.load(open('x509/test/recorded/names.json'))['rows']; print(len(r), sum(1 for x in r if x['rfc']))"`.
 
 ### `x509/testkit/build.mdk`
@@ -428,6 +544,57 @@ holds the large input to under 10 times the time of the small one; every
 `scaling:` row calls it. `digest` is a length and a hash, for comparing a 1 MiB
 `Bytes` without `Debug`, which is quadratic. `recordedJson` and `recordedArray`
 read a file of `x509/test/recorded/` as parsed JSON and one array member of it.
+`stringAt` reads the string at a path of a JSON row, and `recordedRead` the hex
+member of a row through a reader the test passes; `rowOf` labels a row with its
+id; `Edge` and `edgeName` are the words `signatures.json` writes for where a
+signature stops.
+
+### `x509/testkit/limbo.mdk`
+
+x509-limbo as data. It imports the stdlib and `gzip.lib.inflate` and no module
+of `x509/lib`, so a certificate stays PEM text and the test chooses the readers.
+`loadCorpus ledger gz` inflates the gzip file, holds the inflated bytes to the
+SHA-256 and size the ledger records for them, and reads every case into a
+`Case`, or is an `Err` that says which differs or names the case and the member
+of the wrong shape; `loadLimbo ()` is that for the tree's two paths.
+`limboTime` reads limbo's `YYYY-MM-DDTHH:MM:SS`, an optional fraction and
+`+00:00`, flooring the fraction, and refuses `Z` and any other offset;
+`unsetTimeInstant`, 2026-01-01 at midnight, is the time of a case that sets
+none.
+
+`scopeOf` gives a case `InScope` or `Skipped` with a `SkipClass`, by the first
+row of the skip table that applies. A feature the table does not know is an
+`Err`, and so is an in-scope case with a keyUsage other than none or
+digitalSignature, an extendedKeyUsage other than none or serverAuth, signature
+algorithms, a CRL, or no name to validate for; a corpus that grows fails the
+test instead of passing unjudged. A class that matches no case fails the
+classification test. The classes, each with its reason in the module:
+
+- a client certificate; revocation by CRL; an ML-DSA signature;
+- a directoryName or rfc822Name constraint, a form not processed; a wildcard
+  over a public suffix, which no list is consulted for;
+- the CA/Browser Forum rule that a subject common name copies a subjectAltName
+  entry (BR 7.1.4.3), which the validator never checks because it never reads
+  the common name;
+- the side of limbo's three conflicting pairs that the validator does not take:
+  an absent extendedKeyUsage is accepted, name constraints are held whatever
+  their criticality, and a CA in the leaf position is refused;
+- policyConstraints, since certificate policies are not processed;
+- a serial number the profile does not read (RFC 5280 § 4.1.2.2);
+- the presence and form of authority and subject key identifiers;
+- CA/B Forum rules RFC 5280 does not make: an extendedKeyUsage in a root, a
+  critical one in a leaf, anyExtendedKeyUsage beside serverAuth in a leaf, a
+  critical subjectAltName beside a subject;
+- a root whose basicConstraints is not critical, which vendored roots omit;
+- a CA in the leaf position, in the one case that tests pathLenConstraint.
+
+`inputsWith limitsFor pemBlocks readCert readName case` turns a case into what
+the validator takes (anchors, presented certificates, leaf, reference identity,
+time and limits, the case's chain depth being its limit on intermediates), with
+the readers the test passes in; a certificate or a name that does not read
+leaves the case with no inputs, and `Unread` says which. The in-scope cases with
+no inputs are those whose certificate or name the reader refuses; the test names
+each in `readerRefusals` by the class its reader refuses by, and fails any other.
 
 ### `x509/test/boundary_test.mdk`
 
@@ -446,10 +613,10 @@ It is judged for `x509/lib` by the same code as for `xcrypto/lib`.
 `x509/lib/` may load the stdlib, `x509/lib/`, `xcrypto/lib/` and
 `xcrypto/vartime/`, and may spell an import of the last two as
 `xcrypto.lib.<module>` and `xcrypto.vartime.<module>`. It may not load
-`xcrypto/testkit/` or any `x509/testkit/` file. No `lib/` module imports
-`xcrypto` yet: they import only the stdlib and `x509/lib/`, so the keys leave
-`x509` as bytes (`RsaKey`, `EcKey`) and `algorithms_test.mdk` shows that
-`xcrypto` accepts them.
+`xcrypto/testkit/` or any `x509/testkit/` file. `lib/signature.mdk` is the one
+module that imports `xcrypto`: `xcrypto.vartime.{digest, ec, ecdsa, rsa}` and
+`xcrypto.lib.refusal`. The keys leave `lib/algorithms.mdk` as bytes (`RsaKey`,
+`EcKey`) and become `xcrypto`'s types only in `lib/signature.mdk`.
 
 `x509/test/boundary_test.mdk` runs `x509Boundary`, the registered instance of
 the boundary checker of `xcrypto/testkit/boundary.mdk`, through
@@ -463,8 +630,9 @@ or with U+212A for the `k`, and one whose directory the filesystem resolves to
 `medaka.toml` under any other spelling. The rules, the refusal classes C1 to C8
 and what is not claimed are in `xcrypto/README.md`, "What the checker is".
 
-Because no real `lib/` module imports a dependency, only the scratch tests and
-the matrix of `xcrypto/test/boundary_deps_test.mdk` exercise the deps row.
+Because `lib/signature.mdk` imports `xcrypto`, the real tree exercises the deps
+row, as the scratch tests and the matrix of
+`xcrypto/test/boundary_deps_test.mdk` do.
 
 ## Claims
 
@@ -484,7 +652,7 @@ module's doc.
 | `lib/der.mdk`: `wellFormed` | It refuses end-of-contents, a constructed universal type other than SEQUENCE and SET, a primitive universal type that is always constructed, a malformed BOOLEAN, INTEGER, BIT STRING, NULL, OID or UTCTime, and a constructed element whose content is not elements; it reads 16 levels and refuses the 17th as `Unsupported`, also for a value 10^5 deep. | `der_test.mdk`: "domain: wellFormed takes the values listed here", "domain: wellFormed refuses what BER allows", "domain: wellFormed reads 16 nested levels", "large: wellFormed refuses a 10^5-deep value" |
 | `lib/der.mdk`: cost | Reading a SEQUENCE of 2^k INTEGERs element by element, and `wellFormed` over it, take under 10 times as long at 4 times the size. | `der_test.mdk`: "scaling: a SEQUENCE of 2^k INTEGERs read element by element", "scaling: wellFormed over a SEQUENCE of 2^k INTEGERs" |
 | `lib/algorithms.mdk`: keys | An RSA key is `rsaEncryption` with parameters exactly `05 00` and one `RSAPublicKey` of two non-negative INTEGERs, read as unsigned bytes; an EC key has exactly one OID parameter, `secp256r1` or `secp384r1`, and its point is passed through; any other curve, parameter shape or key algorithm is refused, Ed25519 with its OID named. Every vendored SPKI is read as its group's own fields, accepted by `xcrypto`, and rebuilt byte for byte. | `algorithms_test.mdk`: "domain: an RSA key is read as unsigned bytes", "domain: an EC key is read as its curve and point", "vendored: every SPKI of the RSA, P-256 and P-384 groups" |
-| `lib/algorithms.mdk`: identifiers | An AlgorithmIdentifier is a SEQUENCE of an OID and at most one more element, nothing after; an SPKI is a SEQUENCE of an identifier and a BIT STRING with no unused bits, nothing after; each of the six signature schemes is read with its parameter rule and every other identifier refused with its OID named; a refusal is at the identifier's offset in the input. | `algorithms_test.mdk`: "domain: an AlgorithmIdentifier is a SEQUENCE", "domain: an SPKI is one SEQUENCE", "domain: each signature identifier is read", "domain: a refused signature identifier is refused at its own offset" |
+| `lib/algorithms.mdk`: identifiers | An AlgorithmIdentifier is a SEQUENCE of an OID and at most one more element, nothing after; an SPKI is a SEQUENCE of an identifier and a BIT STRING with no unused bits, nothing after; each of the six signature schemes a certificate can name is read with its parameter rule and every other identifier refused with its OID named, RSASSA-PSS among them, whatever its parameters, so that the three PSS constructors of `SignatureAlgorithm` come from no certificate; a refusal is at the identifier's offset in the input. | `algorithms_test.mdk`: "domain: an AlgorithmIdentifier is a SEQUENCE", "domain: an SPKI is one SEQUENCE", "domain: each signature identifier is read", "domain: an RSASSA-PSS identifier is refused whatever its parameters", "domain: a refused signature identifier is refused at its own offset" |
 | `lib/algorithms.mdk`: cost | A modulus 4 times as long is read in under 10 times the time. | `algorithms_test.mdk`: "scaling: a modulus 4 times as long" |
 | `lib/certificate.mdk`: fields | `tbs` is the whole TBSCertificate encoding; only v3 is read; unique identifiers are refused; the outer signature algorithm is byte for byte the TBS's, else `Mismatch`; the signatureValue is a BIT STRING with no unused bits; nothing follows the Certificate, the TBS's last field or a Validity's second time; a Name is read as encoded, an RDN is a non-empty SET and a value is read by `wellFormed`; a serial is kept as encoded and a non-minimal one refused; a key of an algorithm `lib/algorithms.mdk` does not take is read; two AlgorithmIdentifiers with the same parts are equal wherever read. | `certificate_test.mdk`: "domain: the base certificate parses to every part", "domain: the version is exactly INTEGER 2", "domain: unique identifiers", "domain: the outer signature algorithm is byte for byte", "domain: the signatureValue is a BIT STRING", "domain: nothing follows the TBS's last field", "domain: a Name is read as encoded", "domain: validity is two times", "domain: the serial is read as encoded", "domain: a key of an unknown algorithm is read" |
 | `lib/certificate.mdk`: extensions | An absent `[3]` is no extensions; an empty SEQUENCE is refused; two extensions of one OID are `Duplicate`; `critical` absent or encoded `00` is FALSE, `ff` is TRUE and any other byte is refused; an extension is exactly an OID, an optional BOOLEAN and an OCTET STRING; `extensionNamed` finds an extension by OID; the duplicate check is linear. | `certificate_test.mdk`: "domain: extensions are distinct", "domain: extensionNamed finds an extension by OID", "scaling: 4 times the extensions with distinct OIDs" |
@@ -494,11 +662,23 @@ module's doc.
 | `lib/extensions.mdk`: extendedKeyUsage, subjectAltName | Each is a non-empty SEQUENCE, of OIDs and of GeneralNames; a non-OID in the first is `UnexpectedTag`; a repeated purpose is read. | `extensions_test.mdk`: "domain: extendedKeyUsage and the purposes", "domain: subjectAltName and every GeneralName form" |
 | `lib/extensions.mdk`: nameConstraints | Neither list present, and an empty list, are `BadContent`; a `minimum` of 1 and any `maximum` are `BadContent`, a `minimum` of 0 is read as the default; an iPAddress subtree is an `IpRange` of 8 or 32 octets with a prefix mask and no host bit; the permitted list comes before the excluded; a directoryName and an IPv6 subtree are read. | `extensions_test.mdk`: "domain: nameConstraints and the subtree rules" |
 | `lib/extensions.mdk`: `extensionsOf` | The wrong outer tag of any of the five is `UnexpectedTag`; `extensionsOf` decodes the five by OID, gives none for a certificate with none, ignores the rest whatever their value, and numbers a refusal in the value's bytes; the three subjectAltName shapes of the system roots, rebuilt by the builder, decode as the roots do; reading a SAN of 4 times the names takes under 10 times the time. | `extensions_test.mdk`: "domain: every value's outer tag", "domain: extensionsOf decodes the five by OID and numbers a refusal in the value", "domain: the three subjectAltName shapes of the system roots, rebuilt", "scaling: 4 times the names of a subjectAltName" |
+| `lib/extensions.mdk`: ids | The five extension ids and `isDecodedExtension` are the extensions the path validator understands: a critical extension outside them refuses a path, and a critical certificatePolicies is one. | `chain_test.mdk`: "limbo: named cases reach each refusal class at its certificate" |
 | `lib/pem.mdk`: blocks | Each of an unterminated block, an END of another label, a BEGIN inside a block, a line that is not base64 (a header among them), base64 that does not decode and a block with no base64 line is refused with its line, beside the accepted text that differs by that rule; several blocks, any line width, a missing final line end and text outside a block are read; the lines of a block are joined whatever their width; every refusal has its text pinned (`NoCertificateBlock`'s in the row below). | `pem_test.mdk`: "domain: what the grammar reads", "domain: an unterminated block", "domain: an END whose label differs", "domain: a BEGIN inside a block", "domain: a line that is not base64", "domain: base64 that does not decode", "domain: a block with no base64", "domain: every refusal is described with its line", "domain: the bytes base64 encodes are the bytes of the block" |
 | `lib/pem.mdk`: boundary lines and line ends | Spaces and tabs around a BEGIN or END line are read and anything else on the line is not; CR, LF and CRLF each end a line, CRLF as one. | `pem_test.mdk`: "domain: spaces and tabs around a boundary line are read, anything else is not", "domain: CR, LF and CRLF each end a line" |
 | `lib/pem.mdk`: `certificatesFromPem` | A block of another label is `WrongLabel` and a text with no block is `NoCertificateBlock`, while `pemBlocks` of such a text is `Ok []`. | `pem_test.mdk`: "domain: certificatesFromPem refuses a block that is not a certificate", "domain: a text with no block is not a certificate" |
 | `lib/pem.mdk`: cost | Reading 4 times the blocks, or the lines of one block, takes under 10 times as long. | `pem_test.mdk`: "scaling: 4 times the blocks and the lines of a block" |
+| `lib/signature.mdk`: key policy | An RSA key of 2048 to 8192 bits with an odd modulus and an odd exponent is admitted only when its modulus is a whole number of bytes, a P-256 or P-384 point only when `xcrypto` admits it, each refusal typed and each beside an accepted neighbour; the weak keys of the limbo corpus are refused at their class and the keys beside them accepted. | `signature_test.mdk`: "domain: the key policy, each refusal beside an accepted neighbour", "limbo: the weak keys of the corpus are refused at their class, and the keys beside them are accepted" |
+| `lib/signature.mdk`: schemes | A scheme that does not fit its key (an RSA scheme on an EC key, an ECDSA scheme on an RSA key, an ECDSA hash that is not the curve's) is refused as such and not as a failed signature, and the schemes that fit refuse a signature no key made. | `signature_test.mdk`: "domain: a scheme that does not fit its key is refused as such, and the schemes that fit refuse a signature no key made" |
+| `lib/signature.mdk`: vendored Wycheproof | Over every vendored RSASSA-PKCS1-v1_5, RSASSA-PSS and ECDSA suite, every group and case, a `valid` case verifies and an `invalid` or `acceptable` one is refused. | `signature_test.mdk`: "wycheproof: every RSASSA-PKCS1-v1_5 case verifies exactly when it is valid", "wycheproof: every RSASSA-PSS case verifies exactly when it is valid", "wycheproof: every ECDSA case verifies exactly when it is valid" |
+| `lib/signature.mdk`: limbo certificates | Every certificate that an `online::*` case of the corpus presents verifies under an issuer of its case, and under none once a byte of its TBSCertificate changes. | `signature_test.mdk`: "limbo: every certificate an online case presents verifies under an issuer of its case, and under none once a byte of it changes" |
+| `lib/signature.mdk`: recorded chains | In every row of `signatures.json` the leaf's signature stops at the edge the row names, a chain is accepted exactly when it verifies, a row whose verdict differs from either checker cites its rule, and a row exists at each edge. | `signature_test.mdk`: "recorded: the leaf of every row stops at the edge the row names", "recorded: a chain is accepted exactly when its signature verifies, and a verdict that differs from a checker's cites its rule", "recorded: the file holds a row at each edge a certificate can stop at" |
+| `lib/signature.mdk`: refusal texts | Each `SignatureRefusal` has its text pinned. | `signature_test.mdk`: "domain: every refusal's text names what it refuses" |
+| `lib/chain.mdk`: limits | `defaultLimits` is six intermediates that are not self-issued, one self-issued, a hundred signature verifications and two hundred thousand search steps; a negative bound is read as zero, and a refusal's payload is the bound as read. | `chain_test.mdk`: "domain: the default limits are six intermediates", "limbo: named cases reach each refusal class at its certificate" |
+| `lib/chain.mdk`: refusals | Each class of `PathRefusal` is reached at the certificate it names, by a named limbo case or by one with a single field changed, beside cases of the same rule that are accepted: the bounds at their edges, the search steps, backtracking past a candidate that dead-ends, the self-issued exemptions, a critical extension that is not decoded (a critical certificatePolicies among them) and the anchor rule; each text names the certificate or the value at fault. | `chain_test.mdk`: "limbo: named cases reach each refusal class at its certificate, the bounds at their edges, the search's steps, backtracking, the self-issued exemptions, an unprocessed critical extension and the anchor rule", "domain: every refusal's text names the certificate or the value at fault" |
+| `lib/chain.mdk`: recorded chains | Each chain of `signatures.json` is accepted or refused as its row says, a refusal at the edge the row names: a SHA-1-signed leaf is refused and a SHA-1-signed anchor accepted. | `chain_test.mdk`: "recorded: every recorded chain is accepted or refused as expected, a refusal at the edge the row names" |
+| `lib/chain.mdk`: x509-limbo | Every in-scope case of the corpus gets limbo's verdict, in three groups: the name-constraint cases of bettertls, its path-building cases and the rest. | `limbo_test.mdk`: "limbo: the name-constraint cases of bettertls get limbo's verdict", "limbo: the path-building cases of bettertls get limbo's verdict", "limbo: every other in-scope case gets limbo's verdict" |
 | the vendored roots | The bundle gives as many DER certificates as `roots.json` has roots, each with its recorded SHA-256; every root is read by `certificateFromDer` and `extensionsOf`, its extension OIDs and criticality in encoded order are the recorded ones, and its basicConstraints, keyUsage (with the limit under "Not claimed") and subjectAltName equal what Python decoded; no vendored root holds an extendedKeyUsage or a nameConstraints, so those two decoders meet no real certificate. | `roots_test.mdk`: "vendored: the bundle gives as many certificates as roots.json has roots", "vendored: every root is read, and its extensions are the recorded OIDs", "vendored: every root's basicConstraints is the recorded one", "vendored: every root's keyUsage bits are the recorded ones", "vendored: every root's extendedKeyUsage and subjectAltName are the recorded ones" |
+| `lib/chain.mdk`: `checkAnchor` | Every vendored root passes the anchor rule at 2025-01-01; at 2026-01-01 exactly the roots whose notAfter is before that day are refused, each with the validity refusal at the anchor; an anchor signed with SHA-1 passes the rule, and its validity is still checked. | `roots_test.mdk`: "vendored: every root passes the anchor rule at 2025-01-01, and at 2026-01-01 exactly the roots whose notAfter is before it are refused"; `chain_test.mdk`: "recorded: an anchor signed with SHA-1 passes the anchor rule, whose time is checked" |
 | the roots' renderer | The renderer of `roots_test.mdk` writes a dNSName, a URI, an iPAddress (4 and 16 octets) and a registeredID as the generator's schema has them, from one built certificate (see "Not claimed"). | `roots_test.mdk`: "domain: the forms no vendored root holds are rendered as the generator writes them" |
 | `lib/names.mdk`: reference identities | A reference text is an IPv4 address, an IPv6 address or a DNS name as the module doc says, and each refusal (`NotAscii`, `TrailingDot`, `NameTooLong`, `EmptyLabel`, `LabelTooLong`, `BadCharacter`, `HyphenAtEdge`, `NumericLastLabel`, `NotIpv6`) is pinned beside its accepted neighbour; folding is after the ASCII check. | `names_test.mdk`: "domain: reference identities, each refusal beside its accepted neighbour" |
 | `lib/names.mdk`: matching | Matching is over the subjectAltName only, ASCII case-insensitive; a wildcard is the whole leftmost label, stands for one non-empty label and needs two labels after it; a partial wildcard, a wildcard not leftmost, a presented name of bad syntax and a trailing dot never match; a DNS reference meets dNSNames only and an IP reference iPAddresses only; no subjectAltName is `NoSubjectAltName` and no matching entry `NoMatchingName`. | `names_test.mdk`: "domain: matching against a subjectAltName", "domain: verifyServerName reads the subjectAltName only" |
@@ -508,10 +688,15 @@ module's doc.
 | `lib/names.mdk`: budget | 512 names against 512 subtrees are judged and 513 against 512 are `BudgetSpent`, the subject counting as a name; 2^12 names against 2^12 subtrees are refused. | `names_test.mdk`: "domain: the comparison budget", "large: 2^12 names against 2^12 subtrees are refused by the budget" |
 | `lib/names.mdk`: refusal texts | Each `NameRefusal` and `ReferenceFault` has its text pinned. | `names_test.mdk`: "domain: every refusal's text" |
 | generated certificates | Over every row of `names.json`, our verdict, from `certificateFromDer`, `extensionsOf` and then `verifyServerName`, `serverIdentity` or `withinConstraints`, is the row's `expected`; a row whose `expected` differs from either checker names its rule in `rfc`; the file holds rows of each kind. | `names_test.mdk`: "recorded: every row's certificates are read and our verdict is the expected one", "recorded: a row whose expected verdict differs from either checker cites its decision", "recorded: the file holds rows of each kind" |
-| the ledgers | Each vendored file is its `VECTORS.toml` row and each generated file its `RECORDED.toml` row (SHA-256, bytes); a changed byte of the bundle is found as one finding. | `vector_provenance_test.mdk`: "real tree: every vendored file is its VECTORS.toml row", "real tree: every generated file is its RECORDED.toml row", "control: one byte changed in the copy of the bundle is found" |
+| the ledgers | Each vendored file is its `VECTORS.toml` row, the corpus and its licence are their `LIMBO.toml` rows, and each generated file, `signatures.json` among them, is its `RECORDED.toml` row (SHA-256, bytes); a changed byte of the bundle, or of the corpus, is found as one finding. | `vector_provenance_test.mdk`: "real tree: every vendored file is its VECTORS.toml row", "real tree: the vendored x509-limbo corpus and its licence are their LIMBO.toml rows", "real tree: every generated file is its RECORDED.toml row", "control: one byte changed in the copy of the bundle is found"; `limbo_test.mdk`: "limbo: control: a copy of the gzip file with a byte changed is the ledger's one finding" |
 | `testkit/build.mdk` | Each builder function writes the bytes X.690 and RFC 5280 give. | `testkit/build_test.mdk`: one test per function group, for example "the nine GeneralName forms are each a tag" |
-| `testkit/shared.mdk` | `digest` is the length and a hash; `dt` is its six fields in order; `mebibyte` is 2^20; `firstPublicKey` is the first group's key; `recordedJson` and `recordedArray` read a recorded file and a missing file or key is an error; `expectLinear` fails a reader whose cost grows with the square and one that answers wrongly, and passes a linear one. | `testkit/shared_test.mdk`: "domain: digest is the length and a hash", "domain: dt is the date and time", "domain: mebibyte is 2^20", "vendored: firstPublicKey", "vendored: recordedJson", "vendored: recordedArray", "scaling: expectLinear fails a reader whose cost grows with the square", "scaling: expectLinear fails a reader that answers wrongly" |
-| the boundary | `x509/lib` holds exactly the modules the test lists, all scanned, and the `x509` instance finds nothing; a lib module importing `xcrypto.vartime.nat` or `xcrypto.lib.hkdf` is clean; one importing an `xcrypto` test kit or printing is found. | `boundary_test.mdk`: "real tree: x509/lib holds exactly the named modules", "module list: an unlisted module added to lib", "scratch: lib modules importing xcrypto.vartime.nat and xcrypto.lib.hkdf are clean", "scratch: a lib module importing xcrypto's test kit" |
+| `testkit/shared.mdk` | `digest` is the length and a hash; `dt` is its six fields in order; `mebibyte` is 2^20; `firstPublicKey` is the first group's key; `recordedJson` and `recordedArray` read a recorded file and a missing file or key is an error; `stringAt` reads the string at a path and an error names the path that has none; `recordedRead` reads a hex member through the reader it is given; `rowOf` labels a row and a row that cannot be graded fails; `edgeName` is the word `signatures.json` writes for each edge; `expectLinear` fails a reader whose cost grows with the square and one that answers wrongly, and passes a linear one. | `testkit/shared_test.mdk`: "domain: digest is the length and a hash", "domain: dt is the date and time", "domain: mebibyte is 2^20", "domain: stringAt reads the string at a path", "domain: recordedRead reads the hex member through the reader", "domain: rowOf labels a row with its id", "domain: edgeName is the word signatures.json writes for each edge", "vendored: firstPublicKey", "vendored: recordedJson", "vendored: recordedArray", "scaling: expectLinear fails a reader whose cost grows with the square", "scaling: expectLinear fails a reader that answers wrongly" |
+| `testkit/limbo.mdk`: corpus | `loadCorpus` inflates the gzip file, holds the bytes to the ledger's digest and size, and reads every case or is an `Err` that names it; a ledger with another inflated digest, a corpus the ledger does not describe and a case of the wrong shape are each an `Err`. | `limbo_test.mdk`: "limbo: control: a corpus whose ledger agrees loads, as the cases it holds", "limbo: control: a corpus the ledger does not describe, or that does not read, is an Err", "limbo: control: a case of the wrong shape is an Err that names the case and the member", "limbo: control: the real file under a ledger with another inflated sha256 is an Err" |
+| `testkit/limbo.mdk`: times | `limboTime` reads a whole second and floors a fraction, and refuses `Z`, another offset, a fraction that is not digits and a field out of range; `unsetTimeInstant` is 2026-01-01 at midnight. | `testkit/limbo_test.mdk`: "domain: limboTime reads a whole second and floors a fraction", "domain: limboTime refuses Z, another offset", "domain: unsetTimeInstant is 2026-01-01 at midnight" |
+| `testkit/limbo.mdk`: skip table | `scopeOf` gives each skip row's case its class, the first matching row wins, a case no row applies to is in scope, a feature the table does not know and an in-scope parameter the harness does not carry are each an `Err`, a skipped case is not held to those parameters, and `scopeWithout` moves a case to the next row that applies or into scope; each class has a reason of its own. | `testkit/limbo_test.mdk`: "domain: scopeOf gives each skip row's case its class", "domain: the cases above reach every row of the table, in its order", "domain: a case no row applies to is in scope", "domain: the first matching row wins", "domain: scopeOf refuses what the table does not know", "domain: a skipped case is not held to the parameters of an in-scope one", "domain: scopeWithout moves a case to the next row that applies", "domain: every skip class has a reason of its own" |
+| `testkit/limbo.mdk`: the corpus sorted | Over the vendored corpus every case is placed, every skip class is used by a case, every conflict partner is in scope, and the in-scope cases with no inputs are exactly the named refusals of a reader, each by its class. | `limbo_test.mdk`: "limbo: every case is classified, every skip class is used, every conflict partner is in scope, and the cases with no inputs are the named refusals of a reader" |
+| `testkit/limbo.mdk`: adapter | `inputsWith` reads a case in full, its depth as the limits and its time or the unset instant; a certificate or a name that does not read leaves a case with no inputs, whichever it is; `certificatesWith` reads the blocks of every text in order and the first that does not read is the `Err`; each reason a case has no inputs has a text that names it. | `testkit/limbo_test.mdk`: "domain: inputsWith reads a case in full", "domain: inputsWith gives no inputs to a case with a certificate or a name that does not read", "domain: certificatesWith reads the blocks of every text in order", "domain: every reason a case has no inputs has a text that names it" |
+| the boundary | `x509/lib` holds exactly the modules the test lists, all scanned, and the `x509` instance finds nothing, `lib/signature.mdk`'s imports of `xcrypto` among them; a lib module importing `xcrypto.vartime.nat` or `xcrypto.lib.hkdf` is clean; one importing an `xcrypto` test kit or printing is found. | `boundary_test.mdk`: "real tree: x509/lib holds exactly the named modules", "module list: an unlisted module added to lib", "scratch: lib modules importing xcrypto.vartime.nat and xcrypto.lib.hkdf are clean", "scratch: a lib module importing xcrypto's test kit" |
 
 ## Not claimed
 
@@ -519,13 +704,27 @@ module's doc.
   public data, and every function is variable time. The scaling rows hold a
   ratio between two sizes of one input, which is a bound on growth on one box,
   not a bound on any time.
-- **Security, validation, or audit by anyone else.** The code judges the
-  syntax of a certificate and the names in it. It does not verify a signature,
-  build a chain, check a validity period against a clock or decide whether a
-  certificate may be trusted. No one outside the project has audited it.
+- **Security, or audit by anyone else.** The validator judges a chain by the
+  profile in `lib/chain.mdk` and the tests above. That a chain it accepts is
+  one to trust is not claimed, and no one outside the project has audited it.
+- **Which refusal comes back.** When no path is found, the refusal returned is
+  the one met furthest from the leaf, the first among equals. It may name a
+  certificate on a branch other than the one the caller expected, such as a
+  decoy that shares the real issuer's subject, and it depends on the order the
+  certificates are presented in.
+- **Cost under a hostile list.** The four `Limits` are the only defence against
+  a presented list built to waste the search, and no test holds the cost of a
+  call. It was measured once to grow linearly in the number of presented
+  certificates at the defaults, on three families of self-issued certificates
+  that share one subject. The name-constraint pass at each completed path has
+  no bound of its own beyond the search budget and the comparison budget of
+  `withinConstraints`, and was not measured. Every anchor of the trust store is
+  judged up front, on every call.
 - **The common name.** It is never read as an identity: a certificate with no
   subjectAltName is `NoSubjectAltName` whatever its subject says, and the
-  subject's common name is not judged against a dNSName constraint.
+  subject's common name is not judged against a dNSName constraint. A subject
+  common name that does not copy a subjectAltName entry (the CA/Browser Forum
+  rule, BR 7.1.4.3) is accepted.
 - **A public-suffix list.** None is consulted, so a wildcard needs two labels
   after it and nothing more, and `*.co.uk` matches `a.co.uk`.
 - **IDNA.** A U-label is refused as not ASCII. A name is given as its A-labels,
@@ -535,9 +734,9 @@ module's doc.
   evaluated: an rfc822Name, URI, directoryName, otherName, x400Address,
   ediPartyName or registeredID constraint refuses a certificate that holds a
   name of that form, which fails closed, so a certificate that satisfies a
-  directoryName or an email constraint is refused all the same. Chain-wide
-  accumulation of constraints, the self-issued exemption and the criticality
-  of an extension are not judged here.
+  directoryName or an email constraint is refused all the same. The
+  criticality of a nameConstraints is not judged: it is applied whether or not
+  it is critical.
 - **The comparison budget.** A call whose names times subtrees pass 2^18 is
   refused before any comparison, the product counted over every form, so a
   call can be refused that would make fewer comparisons than the budget.
@@ -572,12 +771,15 @@ module's doc.
   an `inet_aton`-style resolver reads that text as `1.2.3.4`.
 - **The roots as a trust store.** The bundle is the Debian `ca-certificates`
   package, 20250419+deb13u1, vendored whole under the MPL-2.0 (`vectors/LICENSE`),
-  frozen at that version; it is test data. No trust-store API exists, and
-  `roots_test.mdk` holds only what the decoders read from each root.
+  frozen at that version; it is test data. No trust-store API exists: the
+  validator takes its anchors as a `List Certificate`, and `roots_test.mdk`
+  holds what the decoders read from each root and that each passes the anchor
+  rule on two dates.
 - **That the generators run, or give the same bytes again.** No test runs
-  `roots_expected.py` or `names_vectors.py`. The ledger holds the files, not
-  how they were made, and the verdicts of Python and OpenSSL in `names.json`
-  are what those two tools said when the file was written.
+  `roots_expected.py`, `names_vectors.py` or `signature_vectors.py`. The ledger
+  holds the files, not how they were made, and the verdicts of Python and
+  OpenSSL in `names.json` and `signatures.json` are what those two tools said
+  when the file was written.
 - **Distinguished names.** A `Name` is its encoding and its RDNs; a value is
   checked as DER by `wellFormed` and kept as its tag and its content bytes, its
   string types' characters are not validated, and no RFC 5280 § 7.1 comparison of two
@@ -589,15 +791,33 @@ module's doc.
   year, any signature algorithm identifier inside the certificate (SHA-1 and
   MD5 included), and a SubjectPublicKeyInfo of any algorithm. RFC 5280's rule
   that UTCTime is used through 2049 is not enforced. The size of an RSA key is
-  `xcrypto`'s to refuse. Which extensions must be present or critical, and
-  keyUsage and extendedKeyUsage policy for server authentication, are not
-  checked.
+  `xcrypto`'s to refuse, and `lib/signature.mdk` does. The validator judges the
+  criticality of no extension but an unknown one and the leaf's subjectAltName
+  when its subject is empty: a basicConstraints that is not critical is
+  accepted.
 - **Identifiers `publicKeyOf` and `signatureAlgorithmOf` refuse**, by name:
   RSASSA-PSS (its parameter encodings are not decoded), Ed25519, DSA, P-192,
   P-521, secp256k1, SHA-1 and MD5. They are `Unsupported`, with the OID named,
-  and `certificateFromDer` itself does not refuse them.
+  and `certificateFromDer` itself does not refuse them. So the validator
+  refuses a certificate signed with RSASSA-PSS, with SHA-1 (an anchor's own
+  signature is not read) or with a curve's other hash (P-256 with SHA-384,
+  P-384 with SHA-256, either with SHA-512), and a certificate whose key is
+  P-521, Ed25519 or any other it does not read, although another validator
+  accepts some of these.
+- **The anchor's own signature.** It is never read, so an anchor signed with
+  SHA-1 is usable, and a corrupt self-signature on an anchor is not noticed.
+- **Self-issued intermediates beyond `maxSelfIssued`.** They are refused,
+  although RFC 5280 allows them.
+- **Policies, revocation and the leaf's purposes.** Certificate policies are
+  not processed: a critical certificatePolicies refuses a path and one that is
+  not critical is ignored. Revocation is not read. A certificate with no
+  extendedKeyUsage is accepted for server authentication, and so is a leaf that
+  lists anyExtendedKeyUsage beside serverAuth, a leaf whose extendedKeyUsage is
+  critical, a root whose extendedKeyUsage lists serverAuth and a leaf whose
+  subjectAltName is critical beside a subject that is not empty.
 - **The key identifiers, authorityInfoAccess, CRL distribution points and
-  certificatePolicies.** They stay raw bytes in `Certificate.extensions`.
+  certificatePolicies.** They stay raw bytes in `Certificate.extensions`. The
+  presence and form of an authority or subject key identifier are not checked.
 - **SET OF order.** The elements of an RDN are read in the order they are
   encoded, and DER's sorted order is not checked.
 - **The `critical` FALSE relaxation.** An extension that encodes `critical` as
@@ -606,16 +826,18 @@ module's doc.
 - **That a unique identifier is a defect.** `[1]` and `[2]` are refused; RFC
   5280 § 4.1.2.8 says a CA must not generate them and that an application
   should be able to parse them.
-- **A real-world certificate corpus beyond the roots.** The only certificates a
-  CA issued in the tree are the vendored roots. x509-limbo is not vendored.
-  The other tests use the vendored Wycheproof SPKIs and certificates the
-  builder or the generators make.
+- **A real-world certificate corpus beyond the roots.** The certificates a CA
+  issued that the tree holds are the vendored roots and the chains of the
+  `online::*` cases of x509-limbo, a few servers' at one commit. The rest of
+  that corpus is limbo's own, and its skipped classes are not held. The other
+  tests use the vendored Wycheproof SPKIs and certificates the builder or the
+  generators make.
 - **The interpreter.** The tests are run natively and no claim is made about
   how the interpreter runs them. The `domain:` rows can be run under it with
   `--engines eval,native`; no gate does, and the `vendored:`, `recorded:`,
-  `large:` and `scaling:` rows and the boundary and ledger tests are native
-  only, so nothing here states how the interpreter reads a 1 MiB input or a
-  file.
+  `wycheproof:`, `limbo:`, `large:` and `scaling:` rows and the boundary and
+  ledger tests are native only, so nothing here states how the interpreter
+  reads a 1 MiB input or a file, or runs the validator over a corpus.
 - **The stdlib's `Debug` of `Bytes`.** It is quadratic, and `expectEqual`
   renders both operands even when they are equal, so a 1 MiB `Bytes` compared
   with `expectEqual` did not finish (one run, held by no test). The
@@ -624,4 +846,6 @@ module's doc.
 - **That a test is turned red by a change to the code.** A row says its test
   passes, and no control that turns it red is recorded here.
 - **Wall times, ratios and seconds.** Apart from the bound of 10 times that the
-  scaling rows hold, no figure of that kind is claimed.
+  scaling rows hold, no figure of that kind is claimed. What "Running the
+  tests" says of `limbo_test.mdk` (minutes, about 1.6 GB) is what one run on one
+  box showed.

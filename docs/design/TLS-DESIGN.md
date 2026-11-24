@@ -1,7 +1,8 @@
 # A TLS 1.3 client in pure Medaka
 
-Status: DESIGN, 2026-11-16. The primitives and the `tls` codec, key schedule and
-record protection are built (§ 8); the engine and the drivers are not. No tracking issue yet: the GitHub
+Status: DESIGN, 2026-11-16. The primitives, the `x509` reader with signature
+verification and path validation, and the `tls` codec, key schedule and
+record protection are built (§ 8); trust stores, the engine and the drivers are not. No tracking issue yet: the GitHub
 organisation is flagged, so issues are drafted as files and filed when it is
 restored.
 
@@ -429,9 +430,8 @@ half of "only ever given public data" is not held: a `Bytes` that came from
 `vartime/` is audited for constant time. ECDSA verification takes a SEC 1
 uncompressed public key, the message and a strict-DER signature, and verifies
 with the curve's own hash only (P-256 with SHA-256, P-384 with SHA-384, the two
-schemes RFC 8446 § 4.2.3 defines); a certificate chain that pairs a curve with
-another hash needs one more export and the upstream suites that grade the
-truncation, and is phase 3's.
+schemes RFC 8446 § 4.2.3 defines); a certificate that pairs a curve with
+another hash is refused by `x509/lib/signature.mdk`, so it needs no export.
 
 Field arithmetic modulo 2^255 - 19 is `xcrypto/lib/field25519.mdk`: ten limbs of
 alternately 26 and 25 bits, held in `U64`, so that every limb product is one
@@ -465,8 +465,33 @@ memory-safety bugs were validation logic.
 - Apply name constraints. dNSName and iPAddress constraints are processed, and
   a constraint of any other form refuses a certificate that holds a name of that
   form (`x509/lib/names.mdk`).
-- Refuse SHA-1 and MD5 signatures and RSA keys under 2048 bits.
+- Refuse SHA-1 and MD5 signatures, except an anchor's own, which is never read,
+  and RSA keys under 2048 bits.
 - Reject any critical extension the code does not understand.
+
+As built, in `x509/lib/chain.mdk`, whose module doc states each rule: an issuer
+is an anchor or a presented certificate whose subject equals, byte for byte, the
+certificate's issuer, and the search is depth first with backtracking, bounded
+by default by six intermediates that are not self-issued, one self-issued, a
+hundred signature verifications and two hundred thousand search steps. Every
+certificate of the path is valid at the given time, both bounds included, has a
+key that passes the key policy of `x509/lib/signature.mdk` (an RSA modulus of
+2048 to 8192 bits and a whole number of bytes, a P-256 or P-384 point) and has
+no critical extension that is not one of the five decoded. An extendedKeyUsage
+lists serverAuth where one is present. A CA has a basicConstraints with cA, a
+keyUsage that asserts keyCertSign when it has one and a subject that is not
+empty, and its pathLenConstraint counts the intermediates below it that are not
+self-issued. Each CA's name constraints apply to every certificate below it, a
+self-issued intermediate excepted and the leaf never.
+
+The anchor is judged as a CA by the same rules, except that its own signature
+and signature algorithm are never read: an anchor signed with SHA-1 is usable,
+and an intermediate or a leaf signed with it is refused. A certificate signed
+with RSASSA-PSS or with a curve's other hash, or whose key is P-521 or Ed25519,
+is refused. Certificate policies are not processed, so a critical one refuses
+the path, and revocation is not read. When no path is found the refusal
+returned is the one met furthest from the leaf, and it may name another branch
+than the caller expected; `x509/README.md`, "Not claimed", lists the limits.
 
 A wrong host clock gives a wrong validity answer. `Clock` in the row is the
 visible sign of that dependency.
@@ -516,7 +541,8 @@ hold (`x509/README.md`, "Not claimed").
 | What | Oracle |
 |---|---|
 | each primitive | the RFC's own vectors, then Wycheproof (`C2SP/wycheproof`, `testvectors_v1`), which is mostly negative cases |
-| path validation | `C2SP/x509-limbo`, a corpus of chains with expected verdicts |
+| path validation | `C2SP/x509-limbo`, a corpus of chains with expected verdicts, vendored whole and gzipped: a committed test puts every case in scope or in a skipped class with its reason, and holds the validator to limbo's verdict on every in-scope case (`x509/README.md`) |
+| signature verification and the key policy | the vendored Wycheproof RSA PKCS #1 v1.5, RSASSA-PSS and ECDSA suites, graded case by case through `x509/lib/signature.mdk`; the certificates of limbo's online cases; and chains a committed script generates, with the verdicts of Python `cryptography`'s server verifier and OpenSSL, each row where our verdict parts from either settled by a cited rule |
 | host names and name constraints | Python `cryptography`'s server verifier and OpenSSL over signed certificates that committed scripts generate, each row where our verdict parts from either settled by a cited rule (an RFC clause, or the CA/Browser Forum, webpki or limbo case it follows); basicConstraints, keyUsage and subjectAltName are also checked against what Python decodes from the roots of a system bundle, vendored whole (`x509/README.md`); no root holds an extendedKeyUsage or a nameConstraints |
 | key schedule | the secrets, IVs, Finished messages and transcript hashes in the RFC 8448 traces: sections 3, 6 and 7 from the private keys (secrets, three of the four write IVs, Finished messages), every labelled block, including the rest, one by one |
 | engine, hostile peer | a scripted peer in the test, feeding records straight to `step`: truncated and oversized records, messages out of order, a bad Finished, a 1.2 downgrade, KeyUpdate floods |
@@ -526,9 +552,15 @@ hold (`x509/README.md`, "Not claimed").
 Both Wycheproof and x509-limbo were reachable on 2026-11-16. Wycheproof is
 pinned once, at one commit, for every phase, and its suites carry the RFCs'
 known-answer vectors, so no vector is ever typed in by hand. The x509-limbo
-corpus is one 41.8 MB file and is not vendored; how it is carried (vendored,
-compressed, or filtered) is decided with path validation, the part of phase 3
-that grades against it. The DER half of phase 3 is graded against the 238
+corpus is one 41.8 MB file; it is vendored whole, gzipped, at one commit, and
+inflated by a test-kit module. The validator is not held to every case. A case
+is skipped, under a class with its reason, when it asks for something the
+validator does not do (a client certificate, revocation, an ML-DSA signature, a
+name constraint of a form not processed, a public-suffix list, the common name,
+certificate policies, a serial number, a key identifier, a rule that only the
+CA/Browser Forum makes, a root whose basicConstraints is not critical, a CA in
+the leaf position) or takes the side of one of limbo's conflicting pairs that
+the validator does not. The DER half of phase 3 is graded against the 238
 `publicKeyDer` keys of the vendored Wycheproof suites, against certificates
 the tests build from parts, against the 145 roots of a system bundle, and
 against generated certificates for names and constraints (`x509/README.md`). The RFC 8448
@@ -577,21 +609,21 @@ sites is a manual probe and never a gate.
 | 0 | the `xcrypto` project: the boundary checker, the pinned Wycheproof vectors and their loader, a README with the claims ledger | |
 | 1 | constant-time set: HKDF, ChaCha20, Poly1305, the AEAD, X25519, with the audit harness | 0 |
 | 2 | variable-time set: natural numbers, SHA-384 and SHA-512, RSA verify (PKCS #1 v1.5 and PSS), and ECDSA verify over P-256 with SHA-256 and P-384 with SHA-384 are built | 0 |
-| 3 | the `x509` project. Built: strict DER, algorithm identifiers and public keys, the certificate envelope, the extension decoders, GeneralName, PEM, host-name matching and name constraints (`x509/README.md`). Not built: path validation, signature verification, trust stores | 2 |
+| 3 | the `x509` project. Built: strict DER, algorithm identifiers and public keys, the certificate envelope, the extension decoders, GeneralName, PEM, host-name matching and name constraints, signature verification through one entry over `xcrypto/vartime`, and path validation (`x509/README.md`). Not built: trust stores, which move to phase 5 | 2 |
 | 4 | the `tls` project and its engine. Built: the codec, which is record framing, handshake framing and reassembly, and the extension and message readers and writers, against vendored RFC 8446 and RFC 8448; the transcript hash; the key schedule; ChaCha20-Poly1305 record protection; and, in `tls/testkit`, a test-only client that completes a handshake with `openssl s_server` (`tls/README.md`). Not built: the state machine, the engine, HelloRetryRequest handling and alerts as outputs, and AES-128-GCM records | 1 |
-| 5 | drivers, `connect`, OpenSSL interoperation of the engine (the test-only client of phase 4 is built), manifests | 3, 4 |
+| 5 | drivers, `connect`, the trust store, OpenSSL interoperation of the engine (the test-only client of phase 4 is built), manifests | 3, 4 |
 | 6 | an HTTPS GET and an interoperation survey | 5 |
 | 7 | AES-128-GCM in constant time, then the full RFC 8448 replay | 6 |
 
 A project is created with its first module, and its boundary test with it, so
 no project ever holds a gate that scans nothing.
 
-Phases 1, 2 and the DER half of 3 are independent and can run in parallel. The
-DER half of 3 is built, in `x509/lib`, with the extension decoders, PEM, name
-matching and name constraints, and so are the codec, the transcript, the key
-schedule and the record protection of 4, in `tls/lib`; path validation,
-signature verification and trust stores are not, and neither are the state
-machine and the engine. The
+Phases 1, 2 and the DER half of 3 are independent and can run in parallel. Phase
+3 is built, in `x509/lib`, with the extension decoders, PEM, name matching and
+name constraints, signature verification and path validation, and so are the
+codec, the transcript, the key schedule and the record protection of 4, in
+`tls/lib`; trust stores are not, and neither are the state machine and the
+engine. The
 decision-bearing parts are the constant-time contract, path validation and the
 state machine. The vector-driven primitives are mechanical once their contract
 is written.
