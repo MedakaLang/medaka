@@ -909,13 +909,13 @@ numericPrefix : String -> (Cell, Bool)
 numericPrefix s =
   let chars = stringToChars s
   let n = arrayLength chars
-  let ws = skipNumWs chars 0 n
+  let ws = W.spaceEnd chars 0 n
   let afterSign = if ws < n && isSignChar chars[ws] then ws + 1 else ws
-  let intEnd = skipDigits chars afterSign n
+  let intEnd = W.digitsEnd chars afterSign n
   let intDigits = intEnd - afterSign
   let hasDot = intEnd < n && charCode chars[intEnd] == 46
   let fracStart = if hasDot then intEnd + 1 else intEnd
-  let fracEnd = if hasDot then skipDigits chars fracStart n else intEnd
+  let fracEnd = if hasDot then W.digitsEnd chars fracStart n else intEnd
   let fracDigits = fracEnd - fracStart
   if intDigits <= 0 && fracDigits <= 0 then
     (CInt 0, False)
@@ -924,7 +924,7 @@ numericPrefix s =
     let hasExp = expEnd > fracEnd
     let numEnd = if hasExp then expEnd else fracEnd
     let prefix = stringSlice ws numEnd s
-    let whole = skipNumWs chars numEnd n == n
+    let whole = W.spaceEnd chars numEnd n == n
     if hasDot || hasExp then
       (floatCellOf prefix, whole)
     else match toInt prefix
@@ -956,30 +956,11 @@ floatCellOf s = match toFloat s
   Some f => CFloat f
   None => CFloat 0.0  -- defensive: an extracted prefix is always well-formed
 
--- ASCII whitespace SQLite skips before a number: space + \t \n \v \f \r.
-isNumWs : Char -> Bool
-isNumWs c =
-  let k = charCode c
-  k == 32 || k >= 9 && k <= 13
-
 isSignChar : Char -> Bool
 isSignChar c = charCode c == 43 || charCode c == 45  -- + -
 
 isExpChar : Char -> Bool
 isExpChar c = charCode c == 101 || charCode c == 69  -- e E
-
-isDigitCode : Int -> Bool
-isDigitCode k = k >= 48 && k <= 57
-
-skipNumWs : Array Char -> Int -> Int -> Int
-skipNumWs chars i0 n = go i0
-  where
-    go i = if i < n && isNumWs chars[i] then go (i + 1) else i
-
-skipDigits : Array Char -> Int -> Int -> Int
-skipDigits chars i0 n = go i0
-  where
-    go i = if i < n && isDigitCode (charCode chars[i]) then go (i + 1) else i
 
 -- The end index of a VALID exponent starting at `i` (`e`/`E`, optional sign,
 -- ≥1 digit), or `i` itself when there is no valid exponent — so a dangling
@@ -988,7 +969,7 @@ parseExpEnd : Array Char -> Int -> Int -> Int
 parseExpEnd chars i n =
   if i < n && isExpChar chars[i] then
     let j = if i + 1 < n && isSignChar chars[i + 1] then i + 2 else i + 1
-    let k = skipDigits chars j n
+    let k = W.digitsEnd chars j n
     if k > j then k else i
   else
     i

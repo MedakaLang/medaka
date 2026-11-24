@@ -1622,10 +1622,12 @@ joinStep lookup outerSide reach j right w = do
 -- combined row, in a table to the right of the join it belongs to?  A name the
 -- resolver does not resolve names no table.
 namesBeyond : Resolver -> Int -> SqlExpr -> Bool
-namesBeyond lookup reach (ECol name) = match lookup name
-  Resolved r => r.slot >= reach
-  _ => False
-namesBeyond lookup reach e = any (namesBeyond lookup reach) (subExprs e)
+namesBeyond lookup reach = go
+  where
+    go (ECol name) = match lookup name
+      Resolved r => r.slot >= reach
+      _ => False
+    go e = any go (subExprs e)
 
 nestLoop : List (List Cell) -> Int -> List JoinStep -> List (List Cell)
 nestLoop left _ [] = left

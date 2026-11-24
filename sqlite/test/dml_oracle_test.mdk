@@ -116,6 +116,7 @@ import test.sql_fuzz.{
   gradedLine,
   runCases,
   runCasesWithin,
+  timeoutStatus,
   verdictFor,
   verdictName,
 }
@@ -551,8 +552,7 @@ test "update: report matches sqlite/test/update.golden" = match updateResult ()
 --
 -- `sqlite/test/update_expr_oracle.sh`: NO golden — sqlite3 is asked, at run
 -- time, for the equivalent statements' effect on a COPY of the same seed, and
--- the two resulting table states are diffed. The contract's own §4.1 table
--- calls this row "golden"; it is not (finding, this slice's report).
+-- the two resulting table states are diffed.
 
 updateExprSeedSql : String
 updateExprSeedSql =
@@ -1105,18 +1105,22 @@ data DmlOutcome = DmlOutcome {
   parseProbe : Expectation,
 }
 
+-- The value `run` makes, made once and kept in `cell`.
+once : Ref (Option a) -> (Unit -> <e> a) -> <e> a
+once cell run = match !cell
+  Some v => v
+  None =>
+    let v = run ()
+    cell := Some v
+    v
+
 dmlOutcomeCell : Ref (Option (Result String DmlOutcome))
 dmlOutcomeCell = Ref None
 
 dmlOutcome : Unit -> <Exec, FileRead, IO> Result String DmlOutcome
-dmlOutcome () = match !dmlOutcomeCell
-  Some v => v
-  None =>
-    let v = do
-      prefix <- rowScratch "dml"
-      runDmlOutcome prefix
-    dmlOutcomeCell := Some v
-    v
+dmlOutcome () = once dmlOutcomeCell (_ => do
+  prefix <- rowScratch "dml"
+  runDmlOutcome prefix)
 
 runDmlOutcome : String -> <Exec, FileRead, IO> Result String DmlOutcome
 runDmlOutcome prefix = do
@@ -1936,7 +1940,7 @@ corpusClasses = [
 ]
 
 -- How many neighbours of a sorted list are equal.
-adjacentEqual : List String -> Int
+adjacentEqual : Eq a => List a -> Int
 adjacentEqual ks = count ((a, b) => a == b) (zip ks (drop 1 ks))
 
 caseSeed : Case -> String
@@ -3462,37 +3466,39 @@ k10Label =
   "OPEN-deferred: K10: LEFT JOIN reduced to inner by a null-rejecting term, not analysed"
 
 -- A BLOB whose bytes are not UTF-8, read as text: `sqlite3` keeps the bytes, the
--- library's `String` functions cannot (issue draft `blob-invalid-utf8-text`).
+-- library's `String` functions cannot.
 blobRawLabel : String
 blobRawLabel =
-  "OPEN-unowned: a BLOB that is not UTF-8, read as text, is read one character per byte"
+  "OPEN-unowned: a BLOB that is not UTF-8, read as text, keeps a per-byte reading"
+
+-- `SELECT *` over two scope entries of one name, and a grouped column named in
+-- another spelling than its `GROUP BY` term: the library declines or accepts
+-- where `sqlite3` does the other.
+starExpansionLabel : String
+starExpansionLabel =
+  "OPEN-deferred: K9: SELECT * over same-named scope entries and a grouped column in another spelling"
 
 -- The non-agreeing verdicts of `pinnedRepros`, by family.
 fuzzPins : List Pin
 fuzzPins = [
   pin "join-on" Loud 2 k10Label,
-  pin
-    "group"
-    LoudUnsupported
-    2
-    "OPEN-deferred: S-group-slot, cut from this sprint",
-  pin "group" CliAccepts 1 "OPEN-deferred: S-group-slot, cut from this sprint",
+  pin "group" LoudUnsupported 2 starExpansionLabel,
+  pin "group" CliAccepts 1 starExpansionLabel,
   pin "blobfn" Silent 1 blobRawLabel,
   pin "blobfn" SilentWrite 1 blobRawLabel,
 ]
 
--- The non-agreeing verdicts of the fixed seed's cases, by family, as the library
--- at the sprint base draws them.  A fix slice deletes the pins of the families
--- it owns.
+-- The non-agreeing verdicts of the fixed seed's cases, by family.  A hex
+-- `LIMIT` or `OFFSET` bound that is negative or past 63 bits is declined by
+-- design (K2); a fix that makes the library read one reds the pin until it goes.
 fixedSeedPins : List Pin
-fixedSeedPins = [pin "join-on" Loud 2 k10Label]
+fixedSeedPins = [pin "join-on" Loud 1 k10Label, pin "hex" Loud 7 "K2"]
 
--- A label names its owner: a K-label of `keptReasons`, the slice that fixes it,
--- or, after the colon, what it waits for or the issue draft that records it.
+-- A label names its owner: a K-label of `keptReasons`, or, after the colon, what
+-- the pin waits for (`OPEN-deferred`) or what keeps it open (`OPEN-unowned`).
 validPinLabel : String -> Bool
 validPinLabel label =
   isSome (lookup label keptReasons)
-    || startsWith "OPEN-S-" label
     || hasReason "OPEN-deferred: " label
     || hasReason "OPEN-unowned: " label
 
@@ -3501,8 +3507,8 @@ hasReason prefix label = match stripPrefix prefix label
   Some reason => trim reason /= ""
   None => False
 
-pinCell : Pin -> String
-pinCell p = "\{p.pinFamily}\t\{verdictName p.pinVerdict}"
+pinCell : Pin -> (String, Verdict)
+pinCell p = (p.pinFamily, p.pinVerdict)
 
 test "fuzz pins: each pins a verdict that is not agreement, under a label with an owner, once per family and verdict" = expectAll
   [
@@ -3523,17 +3529,13 @@ pinnedRunCell = Ref None
 
 -- The repros graded once per process, for the rows below.
 pinnedRun : Unit -> <Exec, IO> Result String (List Graded)
-pinnedRun () = match !pinnedRunCell
-  Some v => v
-  None =>
-    let v = gradePinned ()
-    pinnedRunCell := Some v
-    v
+pinnedRun () = once pinnedRunCell (_ => gradeCases pinnedCases)
 
-gradePinned : Unit -> <Exec, IO> Result String (List Graded)
-gradePinned () = do
+-- The cases graded by the probe `fuzzProbeBin` gives.
+gradeCases : List GenCase -> <Exec, IO> Result String (List Graded)
+gradeCases cases = do
   probe <- fuzzProbeBin ()
-  runCases probe pinnedCases
+  runCases probe cases
 
 whenGraded : Result String a -> (a -> Expectation) -> Expectation
 whenGraded (Err e) _ =
@@ -3554,17 +3556,8 @@ fixedRunCell = Ref None
 
 -- The fixed seed's cases graded once per process.
 fixedRun : Unit -> <Exec, IO> Result String (List Graded)
-fixedRun () = match !fixedRunCell
-  Some v => v
-  None =>
-    let v = gradeFixed ()
-    fixedRunCell := Some v
-    v
-
-gradeFixed : Unit -> <Exec, IO> Result String (List Graded)
-gradeFixed () = do
-  probe <- fuzzProbeBin ()
-  runCases probe (generate fixedSeed fixedCount)
+fixedRun () =
+  once fixedRunCell (_ => gradeCases (generate fixedSeed fixedCount))
 
 test "fuzz: the fixed seed's family table is its pin table" = whenGraded
   (fixedRun ())
@@ -3768,8 +3761,10 @@ nulWrite = writeCase "grader" "nultext" "UPDATE t SET x = 2"
 graderVerdicts : String ->
   List GenCase ->
   <Exec, IO> Result String (List Verdict)
-graderVerdicts probe cases =
-  map (map (g => g.gradedVerdict)) (runCases probe cases)
+graderVerdicts probe cases = verdictsOf (runCases probe cases)
+
+verdictsOf : Result String (List Graded) -> Result String (List Verdict)
+verdictsOf = map (map (g => g.gradedVerdict))
 
 -- The verdicts a run with the probe's ceiling set to `secs` gives.
 graderVerdictsWithin : Int ->
@@ -3777,7 +3772,7 @@ graderVerdictsWithin : Int ->
   List GenCase ->
   <Exec, IO> Result String (List Verdict)
 graderVerdictsWithin secs probe cases =
-  map (map (g => g.gradedVerdict)) (runCasesWithin secs probe cases)
+  verdictsOf (runCasesWithin secs probe cases)
 
 test "fuzz grader: the real probe agrees on every case the fake engines break" =
   match fuzzProbeBin ()
@@ -3864,8 +3859,8 @@ writesTheFile = "sqlite3 \"$1\" \"UPDATE t SET b = 'z'\""
 -- The page type byte of the first page after the schema's, which a one-table
 -- file keeps its rows in; a byte there fails `integrity_check`.  Bytes of the
 -- page header's free space after the cells would change nothing.
-zeroesTheDataPage : String
-zeroesTheDataPage =
+zeroesDataPageType : String
+zeroesDataPageType =
   "printf '\\000' | dd of=\"$1\" bs=1 seek=4096 conv=notrunc 2>/dev/null"
 
 test "fuzz grader: a probe that cuts a TEXT short after its NUL byte in the file it wrote is SILENT-WRITE" =
@@ -3878,7 +3873,7 @@ test "fuzz grader: a probe that cuts a TEXT short after its NUL byte in the file
 test "fuzz grader: a probe that zeroes a byte of a data page after its write is CORRUPT" =
   fakeRow
     "corrupt"
-    "\"$real\" \"$@\"; rc=$?; \{zeroesTheDataPage}; exit $rc"
+    "\"$real\" \"$@\"; rc=$?; \{zeroesDataPageType}; exit $rc"
     [graderWrite]
     [Corrupt]
 
@@ -3981,7 +3976,8 @@ test "fuzz grader: each verdict follows from the facts the shell reports" = expe
   [
     (
       Crash,
-      { quietFacts | probeExit = 142, timedOut = True } |> verdictFor False,
+      { quietFacts | probeExit = timeoutStatus, timedOut = True }
+        |> verdictFor False,
     ),
     (
       Crash,
@@ -3997,8 +3993,8 @@ test "fuzz grader: each verdict follows from the facts the shell reports" = expe
     ),
     (SilentWrite, { refusedFacts 1 1 | fileChanged = True } |> verdictFor True),
     (BothRefuseSame, verdictFor False (refusedFacts 1 1)),
-    (BothRefuseCode, verdictFor False (refusedFacts 1 69)),
-    (LoudUnsupported, verdictFor True (refusedFacts 0 69)),
+    (BothRefuseCode, verdictFor False (refusedFacts 1 unsupportedCode)),
+    (LoudUnsupported, verdictFor True (refusedFacts 0 unsupportedCode)),
     (Loud, verdictFor False (refusedFacts 0 1)),
     (CliAccepts, { quietFacts | sqliteExit = 1 } |> verdictFor False),
     (SilentWrite, { quietFacts | fileChanged = True } |> verdictFor False),

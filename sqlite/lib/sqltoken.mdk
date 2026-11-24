@@ -159,6 +159,17 @@ export
 symbol : String -> Parser String
 symbol s = label "expected '\{s}'" (attempt (lexeme (string s)))
 
+-- | `body` as one whole statement: leading trivia, `body`, a closing `;` if there
+--   is one, then `end`, which says what anything left over is.
+export
+wholeText : Parser Unit -> Parser a -> Parser a
+wholeText end body = defer
+  _ <- trivia
+  x <- body
+  _ <- optional (symbol ";")
+  _ <- end
+  deferPure x
+
 -- ---------------------------------------------------------------------------
 -- Names
 -- ---------------------------------------------------------------------------
@@ -806,9 +817,10 @@ stringQualified =
 -- False
 export
 isHexDigit : Char -> Bool
-isHexDigit c =
-  let k = charCode c
-  isDigit c || k >= 97 && k <= 102 || k >= 65 && k <= 70
+isHexDigit c = isDigit c || between 'a' 'f' c || between 'A' 'F' c
+
+between : Char -> Char -> Char -> Bool
+between lo hi c = c >= lo && c <= hi
 
 -- | The numeric token at the cursor, no trailing space; fails without consuming
 --   when no number starts here.  The cut is `sqlite3`'s (measured on 3.46.1):

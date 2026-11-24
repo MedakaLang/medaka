@@ -78,7 +78,7 @@ suites = [
   ("catalog_test", 179),
   ("db_value_test", 6),
   ("engine_test", 47),
-  ("sql_gen_test", 7),
+  ("sql_gen_test", 8),
 ]
 
 rosterNames : List String
@@ -144,7 +144,7 @@ libSuites = [
   ("sqlrender", 5),
   ("sqltoken", 76),
   ("varint", 11),
-  ("wideint", 46),
+  ("wideint", 51),
   ("writer", 4),
 ]
 
@@ -241,7 +241,7 @@ test "sqlite/lib/sqltoken.mdk executed >= 76 assertions" =
 test "sqlite/lib/varint.mdk executed >= 11 assertions" =
   libFloorExpectation "varint"
 
-test "sqlite/lib/wideint.mdk executed >= 46 assertions" =
+test "sqlite/lib/wideint.mdk executed >= 51 assertions" =
   libFloorExpectation "wideint"
 
 test "sqlite/lib/writer.mdk executed >= 4 assertions" =

@@ -21,12 +21,13 @@
    This module imports no `lib.*` module, so the grader cannot read the
    library's output with the library's own reader. -}
 
-import list.{indexed, lookup, sort}
+import list.{indexed, sort}
 import map as M
 import string.{join, split, startsWith, toInt}
+import test_process.{spawnTimeoutSeconds}
 import test.{Expectation(..), expectEqualLines}
 import test.oracle_support.{finishScratch, outLines, rowScratch, spawnOut}
-import test.sql_gen.{GenCase(..), genSeeds}
+import test.sql_gen.{GenCase(..), flag, genSeeds}
 
 -- | What grading one case concludes.  `Agree` and `BothRefuseSame` (both refuse
 --   with one status) are agreement; every other verdict is pinned by count.
@@ -166,9 +167,9 @@ familyRow (fam, v) n =
   FamilyRow { rowFamily = fam, rowVerdict = v, rowCount = n }
 
 -- | A non-agreeing verdict a family is allowed at the fixed case list, with its
---   count and the label that owns it: a design section 10 K-label, `OPEN-<slice>`
---   for the slice that fixes it, `OPEN-deferred: <what it waits for>` or
---   `OPEN-unowned: <issue draft>`.
+--   count and the label that owns it: a design section 10 K-label,
+--   `OPEN-deferred: <what it waits for>` or `OPEN-unowned: <what keeps it
+--   open>`.
 public export data Pin = Pin {
   pinFamily : String,
   pinVerdict : Verdict,
@@ -176,13 +177,15 @@ public export data Pin = Pin {
   pinLabel : String,
 }
 
+-- A family, a verdict and a count as one tab-separated line.
+tableLine : String -> Verdict -> Int -> String
+tableLine fam v n = "\{fam}\t\{verdictName v}\t\{intToString n}"
+
 pinKey : Pin -> String
-pinKey p =
-  "\{p.pinFamily}\t\{verdictName p.pinVerdict}\t\{intToString p.pinCount}"
+pinKey p = tableLine p.pinFamily p.pinVerdict p.pinCount
 
 rowKey : FamilyRow -> String
-rowKey r =
-  "\{r.rowFamily}\t\{verdictName r.rowVerdict}\t\{intToString r.rowCount}"
+rowKey r = tableLine r.rowFamily r.rowVerdict r.rowCount
 
 -- | A family-table row as one tab-separated line: family, verdict, count.
 export
@@ -205,10 +208,12 @@ export
 expectPins : List Pin -> List FamilyRow -> Expectation
 expectPins pins rows =
   expectEqualLines
-    (join "\n" (sort (map pinKey pins)))
-    (join
-      "\n"
-      (sort (map rowKey (filter (r => not (agrees r.rowVerdict)) rows))))
+    (pins |> map pinKey |> sort |> join "\n")
+    (rows
+      |> filter (r => not (agrees r.rowVerdict))
+      |> map rowKey
+      |> sort
+      |> join "\n")
 
 -- # Running cases
 
@@ -216,6 +221,8 @@ expectPins pins rows =
 probeTimeoutSeconds : Int
 probeTimeoutSeconds = 20
 
+-- | The status a probe killed at its ceiling exits with.
+export
 timeoutStatus : Int
 timeoutStatus = 142
 
@@ -240,14 +247,22 @@ quotedName n = "'\"' || replace(\{n}, '\"', '\"\"') || '\"'"
 coarseQuery : String
 coarseQuery =
   let q = quotedName "name"
-  "SELECT 'SELECT hex(' || group_concat('CASE typeof(' || \{q} || ') WHEN ''real'' THEN ''R:'' || printf(''%!.15g'', ' || \{q} || ') WHEN ''text'' THEN ''T:'' || hex(CAST(' || \{q} || ' AS BLOB)) ELSE quote(' || \{q} || ') END', ' || '','' || ') || ') FROM r;' FROM pragma_table_info('r');"
+  "SELECT 'SELECT hex(' || group_concat('CASE typeof(' || \{q} || ') WHEN ''real'' THEN ''R:'' || printf(''%!.15g'', ' || \{q} || \{textArms q}, ' || '','' || ') || ') FROM r;' FROM pragma_table_info('r');"
+
+-- The tail of the SQL text that prints one cell, from the `)` that closes
+-- `typeof(` to the end of the `CASE`: a text as the hex of its bytes, tagged,
+-- and every other storage class quoted exactly.  `q` is the quoted-name
+-- expression of the column.
+textArms : String -> String
+textArms q =
+  "') WHEN ''text'' THEN ''T:'' || hex(CAST(' || \{q} || ' AS BLOB)) ELSE quote(' || \{q} || ') END'"
 
 -- For a database, one `SELECT` per table printing its name and then its rows
 -- with their rowids, in rowid order, each text as the hex of its bytes.
 dumpHexQuery : String
 dumpHexQuery =
   let q = quotedName "c.name"
-  "SELECT 'SELECT ' || quote('hex ' || m.name) || ', _rowid_, ' || coalesce((SELECT group_concat('CASE typeof(' || \{q} || ') WHEN ''text'' THEN ''T:'' || hex(CAST(' || \{q} || ' AS BLOB)) ELSE quote(' || \{q} || ') END', ', ') FROM pragma_table_info(m.name) c), '1') || ' FROM \"' || replace(m.name, '\"', '\"\"') || '\" ORDER BY _rowid_;' FROM sqlite_master m WHERE m.type = 'table' ORDER BY m.name;"
+  "SELECT 'SELECT ' || quote('hex ' || m.name) || ', _rowid_, ' || coalesce((SELECT group_concat('CASE typeof(' || \{q} || \{textArms q}, ', ') FROM pragma_table_info(m.name) c), '1') || ' FROM \"' || replace(m.name, '\"', '\"\"') || '\" ORDER BY _rowid_;' FROM sqlite_master m WHERE m.type = 'table' ORDER BY m.name;"
 
 -- A statement that ends inside an unterminated block comment swallows the
 -- `;` that closes the view over it, and `sqlite3` then builds no view and says
@@ -331,15 +346,14 @@ likeRuleOption = "LIKE_DOESNT_MATCH_BLOBS"
 
 oracleCheck : Unit -> <Exec, IO> Result String Unit
 oracleCheck () = do
-  options <- spawnOut 60 "sqlite3" [":memory:", "PRAGMA compile_options"]
+  options <- spawnOut spawnTimeoutSeconds "sqlite3" [
+    ":memory:", "PRAGMA compile_options"
+  ]
   if any (== likeRuleOption) (outLines options) then
     Ok ()
   else
     Err
-      "the oracle sqlite3 was not built with \{likeRuleOption}, so its LIKE matches a BLOB and the like family cannot be graded"
-
-flag : Bool -> String
-flag b = if b then "1" else "0"
+      "the oracle sqlite3 was not built with \{likeRuleOption}, so its LIKE matches a BLOB and the like family cannot be graded; run the fuzzer against an sqlite3 that has it"
 
 caseWords : (Int, GenCase) -> List String
 caseWords (i, c) = [
@@ -401,17 +415,15 @@ gradeRun : List GenCase -> List String -> Result String (List Graded)
 gradeRun cases said = match filter (startsWith "UNGRADABLE") said
   bad :: _ => Err bad
   [] =>
-    let facts = filterMap factLine said
+    let facts = M.fromList (filterMap factLine said)
     if any (== "ran \{intToString (length cases)}") said then
       traverse (gradeCase facts) (indexed cases)
     else
       Err
-        "the run did not reach its end: \{intToString (length facts)} of \{intToString (length cases)} cases graded"
+        "the run did not reach its end: \{intToString (M.size facts)} of \{intToString (length cases)} cases graded"
 
-gradeCase : List (Int, (Facts, String)) ->
-  (Int, GenCase) ->
-  Result String Graded
-gradeCase facts (i, c) = match lookup i facts
+gradeCase : M.Map Int (Facts, String) -> (Int, GenCase) -> Result String Graded
+gradeCase facts (i, c) = match M.get i facts
   None => Err "case \{intToString i} printed no facts: \{c.statement}"
   Some (f, shownText) => Ok Graded {
     gradedCase = c,
