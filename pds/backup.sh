@@ -223,3 +223,7 @@ REMOTE_BYTES=$(rclone --config "$RCLONE_CONFIG_PATH" size --json \
   || fail "uploaded object is $REMOTE_BYTES bytes, local archive is $LOCAL_BYTES; treat this run as failed"
 
 log "ok: pds-$STAMP.tar.age, $LOCAL_BYTES bytes, verified on the remote"
+
+if [ -n "${BACKUP_PING_URL:-}" ]; then
+  curl -fsS --max-time 20 "$BACKUP_PING_URL" >/dev/null || log 'ping failed'
+fi
