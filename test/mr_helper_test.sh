@@ -170,7 +170,7 @@ reset_mock; put_mr 1 opened "$A" mergeable false true false; put_pl 1 501 succes
 check "land STUCK on a draft" 6 "draft" land --iid 7 $W
 
 reset_mock; put_mr 1 opened "$A" mergeable false false false; put_pl 1 501 success "$A" refs/merge-requests/7/head
-check "land STUCK when green but unarmed and no token" 6 "not armed" land --iid 7 $W
+check "land STUCK when green but unarmed and no token" 6 "not on the merge train" land --iid 7 $W
 
 reset_mock; put_mr 1 opened "$HEAD_SHA" mergeable false false false; put_mr 2 merged "$HEAD_SHA" not_open false false true "$MERGE_SHA"
 put_pl 1 501 success "$HEAD_SHA" refs/merge-requests/7/head; printf '{}' > "$MD/_merge_requests_7_merge.1"
@@ -181,6 +181,16 @@ unset GITLAB_TOKEN_FILE
 grep -qF -- '-X PUT' "$MR_MOCK_LOG" && grep -qF 'auto_merge=true' "$MR_MOCK_LOG" && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: land did not send the arming PUT" >&2; }
 if grep -qF 'SECRET-TOKEN-VALUE' "$MR_MOCK_LOG"; then fail=$((fail + 1)); echo "FAIL: the token appeared in a curl argv" >&2; else pass=$((pass + 1)); fi
 grep -qF -- '-H @' "$MR_MOCK_LOG" && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: the token was not passed as a header file" >&2; }
+
+# armed through push options but only a merged-results pipeline (no train car): no token -> STUCK, token -> put on the train
+reset_mock; put_mr 1 opened "$HEAD_SHA" mergeable false false true; put_pl 1 801 success "$MERGE_SHA" refs/merge-requests/7/merge
+check "land STUCK when armed but still on the merged-results pipeline and no token" 6 "not on the merge train" land --iid 7 $W
+reset_mock; put_mr 1 opened "$HEAD_SHA" mergeable false false true; put_mr 2 merged "$HEAD_SHA" not_open false false true "$MERGE_SHA"
+put_pl 1 801 success "$MERGE_SHA" refs/merge-requests/7/merge; printf '{}' > "$MD/_merge_requests_7_merge.1"
+GITLAB_TOKEN_FILE="$WORK/tok"; export GITLAB_TOKEN_FILE
+check "land puts an armed MR with no train car on the train via the API, then MERGED" 0 "verdict: MERGED" land --iid 7 $W
+unset GITLAB_TOKEN_FILE
+grep -qF 'auto_merge=true' "$MR_MOCK_LOG" && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: land did not send the train PUT for an armed MR" >&2; }
 
 reset_mock; put_mr 1 opened "$A"; put_pl 1 501 success "$A" refs/merge-requests/7/head
 GITLAB_TOKEN_FILE="$WORK/missing"; export GITLAB_TOKEN_FILE
