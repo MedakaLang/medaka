@@ -1597,7 +1597,7 @@ caseAt seed i = match nth ("", truthGen) (i % length familyGens) familyGens
 -- A second list of cases, separate from `generate`'s so that list keeps every
 -- case: it grades what a write does to the file (the header, the parity of
 -- changing it, the read-back), on databases that carry what a rewrite can lose.
--- Every case is a write, drawn from five families by case number.
+-- Every case is a write, drawn from six families by case number.
 --
 --   `hdr`   DML of every kind on every seed that takes a write, on the seeds
 --           that hold a header field, a page size, reserved bytes, auto_vacuum,
@@ -1609,8 +1609,10 @@ caseAt seed i = match nth ("", truthGen) (i % length familyGens) familyGens
 --           subquery in a `WHERE`.
 --   `noop`  statements that may change nothing: a `WHERE` that matches no row,
 --           an `UPDATE` to the stored value or to a value of another storage
---           class, to a value an affinity converts to the stored one, and to
---           `-0.0`.  Does not draw an `INSERT` (it always writes).
+--           class, and to `-0.0`, in the two columns the shape names (of table
+--           `a`, `u` of no affinity and `t` of TEXT affinity).  Does not draw
+--           an `INSERT` (it always writes) or a column of integer, real,
+--           numeric or blob affinity: those are `typed`.
 --   `ddl`   `CREATE TABLE` in the spellings of the stored-text rule (case,
 --           spacing, quotes, comments, a trailing `;`, `if not exists`, a
 --           `main.` qualifier), over a name that is free, taken (any case) or
@@ -1623,6 +1625,18 @@ caseAt seed i = match nth ("", truthGen) (i % length familyGens) familyGens
 --           page size.  Does not draw a table that needs two interior levels.
 --   `view`  writes beside and onto the view `av`: INSERT, UPDATE and DELETE of
 --           the table and of the view, `CREATE TABLE` over the view's name.
+--           Does not draw a trigger or an index beside the view, a write
+--           through a view that has a trigger, or `DROP VIEW`.
+--   `typed` an `UPDATE` of the integer, real, numeric and blob columns of table
+--           `a`, whose rows hold one value class each, to a value that may be
+--           the stored one under the column's affinity: `1`, `1.0`, `'1'`,
+--           `-0.0`, `'-0.0'`, `1e2`, the literal the row was built from, or the
+--           column itself.  Draws it on one row (an arbitrary one, or one whose
+--           stored value those literals equal), on a range of rows, on every
+--           row, on the rows where the column already equals the literal, and
+--           on two columns at once.  Does not draw an INSERT, a DELETE, a
+--           column of no affinity or of TEXT affinity (`noop` has them), a
+--           literal outside those six, a subquery, or a table other than `a`.
 
 -- | The seed and the case count of the image list's fixed-seed row of the gate.
 export
@@ -2023,6 +2037,54 @@ viewGen s0 =
   ]
   writeCase "view" "affview" stmt
 
+-- The seeds the typed columns of table `a` are written on.
+typedSeeds : List String
+typedSeeds = ["aff1024", "aff8192", "affview"]
+
+-- The columns of `a` of integer, real, numeric and blob affinity.
+affinityCols : List String
+affinityCols = ["i", "r", "n", "b"]
+
+-- The values an `UPDATE` of a typed column draws: a whole number as an integer,
+-- a real and a text, the sign of zero as a real and as a text, and an exponent.
+affinityLits : List String
+affinityLits = ["1", "1.0", "'1'", "-0.0", "'-0.0'", "1e2"]
+
+-- The rows of `a` (by key) whose stored value one of `affinityLits` equals in
+-- some typed column: row 2 holds 0, row 16 the text '0.0', rows 3, 7 and 10 the
+-- values 1, 1.0 and '1', row 13 the text '1e2'.
+affinityNear : String -> List String
+affinityNear "-0.0" = ["2", "16"]
+affinityNear "'-0.0'" = ["2", "16"]
+affinityNear "1e2" = ["13", "3"]
+affinityNear _ = ["3", "7", "10"]
+
+typedGen : Int -> GenCase
+typedGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 typedSeeds
+  let c = at ds 1 affinityCols
+  let d = at ds 2 (filter (/= c) affinityCols)
+  let l1 = at ds 3 affinityLits
+  let l2 = at ds 4 affinityLits
+  let near = at ds 5 (affinityNear l1)
+  let n = 1 + below ds 6 (length classLits)
+  let row = intToString n
+  let own = rowLit classLits n
+  match below ds 7 8
+    0 => writeCase "typed" seed "UPDATE a SET \{c} = \{l1} WHERE k = \{near}"
+    1 => writeCase "typed" seed "UPDATE a SET \{c} = \{l1} WHERE k = \{row}"
+    2 => writeCase "typed" seed "UPDATE a SET \{c} = \{l1}"
+    3 => writeCase "typed" seed "UPDATE a SET \{c} = \{c} WHERE k = \{row}"
+    4 => writeCase "typed" seed "UPDATE a SET \{c} = \{own} WHERE k = \{row}"
+    5 =>
+      writeCase
+        "typed"
+        seed
+        "UPDATE a SET \{c} = \{l1}, \{d} = \{l2} WHERE k = \{near}"
+    6 => writeCase "typed" seed "UPDATE a SET \{c} = \{l1} WHERE \{c} = \{l1}"
+    _ => writeCase "typed" seed "UPDATE a SET \{c} = \{l1} WHERE k <= \{near}"
+
 imageFamilyGens : List (String, Int -> GenCase)
 imageFamilyGens = [
   ("hdr", hdrGen),
@@ -2030,6 +2092,7 @@ imageFamilyGens = [
   ("ddl", ddlGen),
   ("grow", growGen),
   ("view", viewGen),
+  ("typed", typedGen),
 ]
 
 -- | The families of the image list, in the order it cycles through them.

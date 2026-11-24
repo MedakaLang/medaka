@@ -4380,11 +4380,11 @@ fixedSeedPins = [pin "join-on" Loud 1 k10Label, pin "hex" Loud 7 "K2"]
 -- (K13).
 imageSeedPins : List Pin
 imageSeedPins = [
-  pin "ddl" LoudUnsupported 14 "K13",
-  pin "ddl" BothRefuseCode 3 "K13",
-  pin "grow" LoudUnsupported 26 "K13",
+  pin "ddl" LoudUnsupported 16 "K13",
+  pin "ddl" BothRefuseCode 2 "K13",
+  pin "grow" LoudUnsupported 28 "K13",
   pin "hdr" LoudUnsupported 33 "K13",
-  pin "noop" LoudUnsupported 29 "K13",
+  pin "noop" LoudUnsupported 20 "K13",
 ]
 
 -- A label names its owner: a K-label of `keptReasons`, or, after the colon, what
