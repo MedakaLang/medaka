@@ -17,13 +17,12 @@
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.dbwriter.{buildDatabase}
 import lib.sqlite.{scanTableRows}
 import lib.dbfile.{load, commit, transact}
 import lib.mutate.{delete, update, assign}
 import lib.sqlbuild.{eColInt, eEq, eGt, eLitI}
 import lib.recordfmt.{Cell(..)}
-import demo_support.{printRows}
+import demo_support.{printRows, databaseBytes}
 
 usersSql : String
 usersSql = "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT, age INTEGER)"
@@ -47,7 +46,7 @@ readUsers path = match load path
 runProbe : String -> <Stdout, FileRead, FileWrite> Unit
 runProbe path =
   println "-- WRITE users, READ back --"
-  match buildDatabase "users" usersSql 3 (Some 0) baseRows
+  match databaseBytes [(usersSql, baseRows)]
     Err e => println "write error: \{e}"
     Ok img => match commit path img
       Err e => println "write error: \{e}"

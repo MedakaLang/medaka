@@ -6,7 +6,7 @@
 -- probe: `test/wasm/diff_sqlite.sh` builds it for both targets and diffs stdout.
 --
 -- Exercised in-memory surface (all exported):
---   * Create — `buildDatabase` (rows → database image) and `fromBytes`
+--   * Create — `databaseBytes` (rows → database image) and `fromBytes`
 --   * Read   — `scanTableRows` (scan a table of the parsed `Db`)
 --   * Delete — the engine's own `delete` on the `Db`, then re-read
 --   * Update — the engine's own `update` on the `Db`, then re-read
@@ -18,12 +18,11 @@
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
 import lib.dberror.{DbError}
-import lib.dbwriter.{buildDatabase}
 import lib.sqlite.{Db, fromBytes, scanTableRows}
 import lib.mutate.{delete, update, assign}
 import lib.sqlbuild.{eColInt, eEq, eLitI}
 import lib.recordfmt.{Cell(..)}
-import demo_support.{printRows}
+import demo_support.{printRows, databaseBytes}
 
 usersSql : String
 usersSql = "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT, age INTEGER)"
@@ -42,13 +41,10 @@ realsSql = "CREATE TABLE reals(id INTEGER PRIMARY KEY, val REAL)"
 realsRows : List (List Cell)
 realsRows = [[CInt 1, CFloat 3.14], [CInt 2, CFloat (-2.5)], [CInt 3, CNull]]
 
-ipk : Option Int
-ipk = Some 0
-
 -- Build one table into a database value.
-buildDb : String -> String -> Int -> List (List Cell) -> Result DbError Db
-buildDb name createSql colCount rows = do
-  img <- buildDatabase name createSql colCount ipk rows
+buildDb : String -> List (List Cell) -> Result DbError Db
+buildDb createSql rows = do
+  img <- databaseBytes [(createSql, rows)]
   fromBytes img
 
 -- Scan a table of a database value and print its rows.
@@ -61,7 +57,7 @@ printTable name (Ok db) = match scanTableRows db name
 main : <Stdout> Unit
 main =
   println "-- CREATE+READ users --"
-  let users = buildDb "users" usersSql 3 baseRows
+  let users = buildDb usersSql baseRows
   printTable "users" users
   println "-- DELETE id=2, READ users --"
   printTable
@@ -83,4 +79,4 @@ main =
             (eEq (eColInt "id") (eLitI 3))))
       users)
   println "-- CREATE+READ reals (float round-trip) --"
-  printTable "reals" (buildDb "reals" realsSql 2 realsRows)
+  printTable "reals" (buildDb realsSql realsRows)

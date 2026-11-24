@@ -4,13 +4,13 @@
 -- Builds a `users` table entirely in memory (`Array Int` image, no file I/O)
 -- and runs single- and multi-column `ORDER BY` queries through
 -- `lib.select.query`, printing one line per row.  Because it is bytes-first
--- (buildDatabase → fromBytes → query) it emits + runs IDENTICALLY under the
+-- (databaseBytes → fromBytes → query) it emits + runs IDENTICALLY under the
 -- native LLVM backend and the WasmGC backend; `test/wasm/diff_sqlite.sh`
 -- builds it for both targets and diffs stdout.
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.dbwriter.{buildDatabase}
+import demo_support.{databaseBytes}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.sqlast.{Select}
@@ -32,9 +32,6 @@ usersRows = [
   [CInt 5, CText "Eve", CInt 22],
   [CInt 6, CText "Frank", CInt 30],
 ]
-
-ipk : Option Int
-ipk = Some 0
 
 data User = User { id : Int, name : String, age : Option Int }
 
@@ -93,7 +90,7 @@ main : <Stdout> Unit
 -- lint-disable-next-line rule-duplicate-body
 main =
   println "-- CREATE users (in-memory) --"
-  match buildDatabase "users" usersSql 4 ipk usersRows
+  match databaseBytes [(usersSql, usersRows)]
     Err e => println "build error: \{e}"
     Ok bytes => match fromBytes bytes
       Err e => println "fromBytes error: \{e}"

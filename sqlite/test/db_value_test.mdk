@@ -20,13 +20,12 @@ import lib.dbwriter.{
   Row(..),
   TableImage(..),
   build,
-  buildDatabase,
-  buildDatabaseMulti,
   emptyHeader,
   emptyImage,
   writeHeader,
 }
 import lib.header.{DbHeader}
+import test.dbfix.{databaseBytes}
 import list.{reverse, zip}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tCells}
@@ -81,7 +80,7 @@ tableRows = [
 ]
 
 builtImage : Result DbError Bytes
-builtImage = buildDatabase "t" createSql 2 (Some 0) tableRows
+builtImage = databaseBytes [(createSql, tableRows)]
 
 -- The image with the byte at `offset` replaced by `v`, or `None`.
 patched : Int -> Int -> Bytes -> Option Bytes
@@ -404,10 +403,7 @@ test "build: two rows of one rowid are sqlite3's UNIQUE refusal" = expectAll [
     ]),
   expectEqual
     (Err (ConstraintFailed "UNIQUE constraint failed: t.id"))
-    (buildDatabase "t" createSql 2 (Some 0) [
-      [CInt 2, CText "a"],
-      [CInt 2, CText "b"],
-    ]),
+    (databaseBytes [(createSql, [[CInt 2, CText "a"], [CInt 2, CText "b"]])]),
 ]
 
 test "build: a row of the wrong width is refused with the writer's text" = expectAll
@@ -417,7 +413,7 @@ test "build: a row of the wrong width is refused with the writer's text" = expec
       (imageOfRows createSql [unnumbered [CInt 1]]),
     expectEqual
       (Err (SqlError "row has 3 cells, expected 2"))
-      (buildDatabase "t" createSql 2 (Some 0) [[CInt 1, CText "a", CNull]]),
+      (databaseBytes [(createSql, [[CInt 1, CText "a", CNull]])]),
   ]
 
 test "build: a given rowid that disagrees with the rowid alias is an internal fault" = expectAll
@@ -484,7 +480,7 @@ test "build: a table that needs an automatic index is refused, and one that does
       (Err
         (Unsupported
           "cannot write to table k: PRIMARY KEY (a, b) is not the rowid alias"))
-      (buildDatabase "k" "CREATE TABLE k(a, b, PRIMARY KEY (a, b))" 2 None []),
+      (databaseBytes [("CREATE TABLE k(a, b, PRIMARY KEY (a, b))", [])]),
     expectEqual
       (Ok [[CInt 1, CInt 1, CNull]])
       (readBackAs
@@ -509,14 +505,14 @@ test "build: two tables of one name, in any case, are sqlite3's already-exists r
       }),
     expectEqual
       (Err (SqlError "table t already exists"))
-      (buildDatabaseMulti [
-        ("t", "CREATE TABLE t(a)", None, [[CInt 1]]),
-        ("t", "CREATE TABLE t(a)", None, [[CInt 2]]),
+      (databaseBytes [
+        ("CREATE TABLE t(a)", [[CInt 1]]),
+        ("CREATE TABLE t(a)", [[CInt 2]]),
       ]),
     expectEqual (Ok [[CInt 1], [CInt 2]]) (do
-      bytes <- buildDatabaseMulti [
-        ("t", "CREATE TABLE t(a)", None, [[CInt 1]]),
-        ("u", "CREATE TABLE u(a)", None, [[CInt 2]]),
+      bytes <- databaseBytes [
+        ("CREATE TABLE t(a)", [[CInt 1]]),
+        ("CREATE TABLE u(a)", [[CInt 2]]),
       ]
       d <- fromBytes bytes
       queryString

@@ -1,14 +1,14 @@
 -- | In-memory SQL-STRING probe — the stage-C WasmGC tandem oracle for the SQL
 -- statement parser (`lib.sqlparse`) + the unified query engine.
 --
--- Builds TWO tables (`users`, `orders`) entirely in memory (`buildDatabaseMulti`
+-- Builds TWO tables (`users`, `orders`) entirely in memory (`databaseBytes`
 -- → `fromBytes`, no file I/O) and then drives the engine from SQL TEXT: every
 -- query below is a `String` that goes through `parseSelect` → `query`, exactly as
 -- a user would type it.  That is the whole front end — lexing, the parsec
 -- combinators, the expression grammar, the statement grammar, the ADT assembly —
 -- exercised on both backends.
 --
--- Because it is bytes-first (buildDatabaseMulti → fromBytes → queryString) it
+-- Because it is bytes-first (databaseBytes → fromBytes → queryString) it
 -- emits + runs IDENTICALLY under the native LLVM backend and the WasmGC backend;
 -- `test/wasm/diff_sqlite.sh` builds it for both targets and diffs stdout.
 --
@@ -25,14 +25,13 @@
 
 -- Probes are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.dbwriter.{buildDatabaseMulti}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tCells}
 import lib.sqlexec.{queryStringDistinct}
 import lib.sqlparse.{parseSqlExpr}
 import lib.sqlrender.{renderSqlExpr}
-import demo_support.{printRows, showCellRow}
+import demo_support.{printRows, showCellRow, databaseBytes}
 
 usersSql : String
 usersSql =
@@ -177,10 +176,10 @@ rejects = [
   "SELECT nosuch FROM users"
 ]
 
-specs : List (String, String, Option Int, List (List Cell))
+specs : List (String, List (List Cell))
 specs = [
-  ("users", usersSql, Some 0, usersRows),
-  ("orders", ordersSql, Some 0, ordersRows),
+  (usersSql, usersRows),
+  (ordersSql, ordersRows),
 ]
 
 main : <Stdout> Unit
@@ -188,7 +187,7 @@ main : <Stdout> Unit
 -- lint-disable-next-line rule-duplicate-body
 main =
   println "-- CREATE users + orders (in-memory) --"
-  match buildDatabaseMulti specs
+  match databaseBytes specs
     Err e => println "build error: \{e}"
     Ok bytes => match fromBytes bytes
       Err e => println "fromBytes error: \{e}"

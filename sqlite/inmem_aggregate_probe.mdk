@@ -3,13 +3,12 @@
 -- Builds an `emp` table entirely in memory (`Array Int` image, no file I/O) and
 -- runs COUNT(*)/COUNT(col)/SUM/AVG/MIN/MAX, GROUP BY (single + multi-column),
 -- and HAVING through `lib.select.query`, printing one line per output
--- group.  Because it is bytes-first (buildDatabase → fromBytes → query) it
+-- group.  Because it is bytes-first (databaseBytes → fromBytes → query) it
 -- emits + runs IDENTICALLY under the native LLVM backend and the WasmGC backend;
 -- `test/wasm/diff_sqlite.sh` builds it for both targets and diffs stdout.
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.dbwriter.{buildDatabase}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.sqlast.{unExpr}
@@ -17,7 +16,7 @@ import lib.sqlbuild.{
   aAvg, aCount, aCountStar, aMax, aMin, aSum, eCol, eGt, eLitI, withHavingPred
 }
 import lib.rowtype.{tInt, tText, tFloat, tOption, t2, t3}
-import demo_support.{grouped, runQ}
+import demo_support.{grouped, runQ, databaseBytes}
 
 empSql : String
 empSql =
@@ -32,9 +31,6 @@ empRows = [
   [CInt 5, CText "sales", CInt 200, CNull],
   [CInt 6, CText "hr", CNull, CNull],
 ]
-
-ipk : Option Int
-ipk = Some 0
 
 showOptI : Option Int -> String
 showOptI None = ""
@@ -91,7 +87,7 @@ runAll db =
 main : <Stdout> Unit
 main =
   println "-- CREATE emp (in-memory) --"
-  match buildDatabase "emp" empSql 4 ipk empRows
+  match databaseBytes [(empSql, empRows)]
     Err e => println "build error: \{e}"
     Ok bytes => match fromBytes bytes
       Err e => println "fromBytes error: \{e}"

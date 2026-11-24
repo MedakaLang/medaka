@@ -6,11 +6,19 @@
 -- specs by design (a table list is a table list); not worth a shared module.
 import bytes.{Bytes, concat, encodeUtf8, indexOf, sliceClamped}
 import bytes as B
-import lib.dbwriter.{buildDatabaseMulti}
+import lib.catalog.{readCreateIndex}
+import lib.dbwriter.{
+  DbImage(..),
+  Entry(..),
+  build,
+  emptyHeader,
+  tableFromSql,
+  writeHeader,
+}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{RowType, tCells}
-import lib.dberror.{DbError, resultCode}
+import lib.dberror.{DbError(..), resultCode}
 import test.{Expectation, expectAll, expectEqual, expectErrContains}
 import lib.sqlparse.{parseQuery}
 import lib.sqlexec.{queryString, queryStringDistinct}
@@ -42,17 +50,38 @@ ordersRows = [
   [CInt 14, CInt 99, CInt 999],
 ]
 
-specs : List (String, String, Option Int, List (List Cell))
-specs = [
-  ("users", usersSql, Some 0, usersRows),
-  ("orders", ordersSql, Some 0, ordersRows),
-]
+specs : List (String, List (List Cell))
+specs = [(usersSql, usersRows), (ordersSql, ordersRows)]
+
+-- | The bytes of a new database holding the tables `(CREATE TABLE text, rows)`
+--   in the order given, as a file's first write commits them.  A row's rowid is
+--   its alias cell on an aliased table, else its place in `rows`, from 1.
+export
+databaseBytes : List (String, List (List Cell)) -> Result DbError Bytes
+databaseBytes tables = indexedBytes tables []
+
+-- | `databaseBytes` with one single-column index per `CREATE INDEX` text, after
+--   the tables.  The index's entries are derived from its table's rows.
+export
+indexedBytes : List (String, List (List Cell)) ->
+  List String ->
+  Result DbError Bytes
+indexedBytes tables indexSqls = do
+  ts <- traverse tableEntry tables
+  ixs <- traverse
+    (sql => map IndexEntry (mapErr SqlError (readCreateIndex sql)))
+    indexSqls
+  h <- writeHeader emptyHeader
+  build DbImage { header = h, entries = ts ++ ixs }
+
+tableEntry : (String, List (List Cell)) -> Result DbError Entry
+tableEntry (sql, rows) = map TableEntry (tableFromSql sql rows)
 
 -- | The shared fixture database, built purely from `specs`.
 export
 db : Result DbError Db
 db = do
-  bytes <- buildDatabaseMulti specs
+  bytes <- databaseBytes specs
   fromBytes bytes
 
 -- | Run a SELECT against the fixture, decoding every row to raw `Cell`s.

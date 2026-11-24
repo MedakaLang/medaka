@@ -14,7 +14,7 @@ edits. Gated by `sqlite/test/index_write_oracle.sh`.
   and expression/function indexes. Kept OUT of the `Stmt` dispatcher on purpose — the executor
   (`lib.sqlexec`/`lib.mutate`) refuses to touch a DB that already holds an index, so there is no
   SQL-driven execution path to wire it into; the writer library + demo drive emission directly.
-- **Emit** in `sqlite/lib/dbwriter.mdk`: `buildDatabaseMultiWithIndexes` allocates one fresh
+- **Emit** in `sqlite/lib/dbwriter.mdk`: `build` allocates one fresh
   rootpage per index AFTER the table b-trees and BEFORE the overflow region, builds a single
   **index-leaf page (0x0A)** whose cells are records of `[keyCell, rowid]` sorted in SQLite record
   order, and adds a `sqlite_master` row `type='index'`.

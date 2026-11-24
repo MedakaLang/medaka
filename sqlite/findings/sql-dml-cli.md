@@ -283,7 +283,7 @@ round-trip no longer breaks. Left in place as the original repro.
   effect-free — while the surrounding `rewriteTable` is
   `<FileRead, FileWrite, Mut>`.  That worked, and the effect rows compose without
   fuss, which is the good news worth recording.  The friction is one level up:
-  `buildDatabaseMultiExplicit` carries `<Mut>` purely because it builds an image with
+  `lib.dbwriter.build` carries `<Mut>` purely because it builds an image with
   a mutable byte buffer inside, so EVERY function that merely *sequences* it —
   `rewriteImage`, `createImage`, `insertRows`' callers — must repeat `<Mut>` in its
   signature even though nothing observable mutates.  There is no way to say "this

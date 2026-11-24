@@ -1,7 +1,7 @@
 -- | In-memory GROUP BY probe — the stage-C WasmGC tandem oracle for the UNIFIED
 -- query engine's aggregate path.
 --
--- Builds TWO tables (`users`, `orders`) entirely in memory (`buildDatabaseMulti`
+-- Builds TWO tables (`users`, `orders`) entirely in memory (`databaseBytes`
 -- → `fromBytes`, no file I/O) and runs the queries that were IMPOSSIBLE before
 -- the aggregate model and `Select` were unified into one `Select` + one executor:
 -- an aggregate + GROUP BY over a JOIN, `ORDER BY count(*) DESC LIMIT n`, ORDER BY
@@ -9,7 +9,7 @@
 -- MIN/MAX/AVG/SUM.  It also checks the GROUP BY rule is enforced (a non-aggregate
 -- projection that is not a group key is rejected, not silently guessed).
 --
--- Because it is bytes-first (buildDatabaseMulti → fromBytes → query) it emits +
+-- Because it is bytes-first (databaseBytes → fromBytes → query) it emits +
 -- runs IDENTICALLY under the native LLVM backend and the WasmGC backend;
 -- `test/wasm/diff_sqlite.sh` builds it for both targets and diffs stdout.
 --
@@ -19,7 +19,6 @@
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.dbwriter.{buildDatabaseMulti}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.sqlast.{Select, unExpr}
@@ -29,7 +28,7 @@ import lib.sqlbuild.{
   withOrderBy, withOrderByExpr
 }
 import lib.rowtype.{tInt, tText, tFloat, tOption, t2, t3, t4}
-import demo_support.{runQ}
+import demo_support.{runQ, databaseBytes}
 
 usersSql : String
 usersSql = "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT)"
@@ -174,16 +173,16 @@ runAll db =
     (withGroupCols ["users.name"] joined)) (t3 tText tInt tInt) ((n, a, c) =>
     "\{n}|\{a}|\{c}")
 
-specs : List (String, String, Option Int, List (List Cell))
+specs : List (String, List (List Cell))
 specs = [
-  ("users", usersSql, Some 0, usersRows),
-  ("orders", ordersSql, Some 0, ordersRows),
+  (usersSql, usersRows),
+  (ordersSql, ordersRows),
 ]
 
 main : <Stdout> Unit
 main =
   println "-- CREATE users + orders (in-memory) --"
-  match buildDatabaseMulti specs
+  match databaseBytes specs
     Err e => println "build error: \{e}"
     Ok bytes => match fromBytes bytes
       Err e => println "fromBytes error: \{e}"

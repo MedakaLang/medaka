@@ -9,7 +9,7 @@
 
 import test.{expectAll, expectEqual}
 import lib.dberror.{DbError}
-import lib.dbwriter.{buildDatabaseMulti}
+import test.dbfix.{databaseBytes}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tCells}
@@ -33,9 +33,7 @@ rows = [
 ]
 
 fixture : Result DbError Db
-fixture = do
-  bytes <- buildDatabaseMulti [("b", createSql, Some 0, rows)]
-  fromBytes bytes
+fixture = flatMap fromBytes (databaseBytes [(createSql, rows)])
 
 q : String -> Result DbError (List (List Cell))
 q sql = do
