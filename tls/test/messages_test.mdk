@@ -72,6 +72,7 @@ import lib.extensions.{
   versionSelected,
   versionsOffered,
 }
+import lib.handshake_rules.{hashLength}
 import lib.handshake.{
   Frame(..),
   HandshakeType(..),
@@ -114,10 +115,6 @@ vendoredArms = [
   ("NewSessionTicket", 1),
   ("EndOfEarlyData", 1),
 ]
-
--- | The length of the hash of the suites RFC 8448 negotiates, SHA-256.
-hashLength : Int
-hashLength = 32
 
 -- # Helpers (test-local)
 

@@ -33,7 +33,15 @@ import lib.client_hello.{
   handshakeEntropy,
   offeredSchemes,
 }
-import lib.engine.{Ending(..), Input(..), Output(..), configFor, start, step}
+import lib.engine.{
+  Ending(..),
+  Input(..),
+  Output(..),
+  configFor,
+  defaultEngineLimits,
+  start,
+  step,
+}
 import lib.handshake.{HandshakeType(..)}
 import lib.handshake_rules.{
   Arrival(..),
@@ -213,7 +221,7 @@ certificateOf certs =
       Validation {
         anchors = [],
         pathLimits = defaultLimits,
-        maxCertificates = 10,
+        maxCertificates = defaultEngineLimits.maxCertificates,
         time = instant,
         identity = identity,
         offer = offer,

@@ -21,11 +21,8 @@
    only: it spawns a process and opens a socket. -}
 import bytes.{Bytes}
 import bytes as B
-import io.{runVerb}
-import process.{ExitStatus(..)}
 import string.{contains}
 import test.{Expectation(..), expectAll, expectEqual, expectTrue, fail}
-import test_process.{scratchDir}
 import testkit.loopback.{
   Outcome(..),
   byLabel,
@@ -33,23 +30,15 @@ import testkit.loopback.{
   expectedGrades,
   keyLogGrades,
 }
-import testkit.openssl_server.{ServerEnd(..), defaultSetup, withServer}
-import testkit.record_loopback.{recordedIdentity, session}
-
--- | The replies OpenSSL's `-rev` gives to the two requests of
--- `testkit.record_loopback`, which were read off `openssl s_client` by hand
--- before the test was written.
-replyOne : String
-replyOne = "akadem olleh\n"
-
-replyTwo : String
-replyTwo = "etadpu retfa\n"
-
--- | How the server ended, in words a failure can show.
-exitText : Option ExitStatus -> String
-exitText (Some (Exited code)) = "exited \{intToString code}"
-exitText (Some (Signalled sig _)) = "signalled \{intToString sig}"
-exitText None = "no status"
+import testkit.openssl_server.{ServerEnd(..), defaultSetup, withScratchServer}
+import testkit.record_loopback.{
+  exitText,
+  keyUpdateLines,
+  recordedIdentity,
+  replyOne,
+  replyTwo,
+  session,
+}
 
 -- | The rows of one finished session.
 grade : Bytes -> Outcome -> ServerEnd -> Expectation
@@ -62,12 +51,7 @@ grade entropy outcome ended = expectAll [
     (byLabel (keyLogGrades (B.take 32 entropy) outcome.secrets ended.keyLog)),
   expectEqual "exited 0" (exitText ended.exit),
   expectTrue (not ended.killed),
-  expectTrue
-    (contains "<<< TLS 1.3, Handshake [length 0005], KeyUpdate" ended.stdout),
-  expectTrue
-    (contains
-      "<<< TLS 1.3, Alert [length 0002], warning close_notify"
-      ended.stdout),
+  expectTrue (all (line => contains line ended.stdout) keyUpdateLines),
   expectTrue
     (contains "Ciphersuite: TLS_CHACHA20_POLY1305_SHA256" ended.stderr),
   expectTrue (contains "Peer Temp Key: X25519" ended.stderr),
@@ -75,19 +59,10 @@ grade entropy outcome ended = expectAll [
 ]
 
 test "live: handshake, data both ways, KeyUpdate, close_notify, and the key log" =
-  match scratchDir ()
-    Err why => fail "no scratch directory: \{why}"
-    Ok dir =>
-      let entropy = entropyFor "medaka tls loopback live"
-      let graded = match recordedIdentity ()
+  let entropy = entropyFor "medaka tls loopback live"
+  match recordedIdentity ()
+    Err why => fail why
+    Ok identity =>
+      match withScratchServer defaultSetup (session identity entropy (Ref []))
         Err why => fail why
-        Ok identity =>
-          let served =
-            withServer dir defaultSetup (session identity entropy (Ref []))
-          match served
-            Err why => fail why
-            Ok (outcome, ended) => grade entropy outcome ended
-      let removed = runVerb "rm" ["-rf", dir]
-      match removed
-        Ok (0, _, _) => graded
-        _ => expectAll [graded, fail "could not remove \{dir}"]
+        Ok (outcome, ended) => grade entropy outcome ended

@@ -4,8 +4,9 @@
 
    `runClient identity entropy plan send receive` plays one fixed session. It
    sends the ClientHello of `lib.client_hello` for `identity` (the offer is
-   that module's, and so is the layout), reads the ServerHello and the server's flight, checks the server Finished
-   with `finishedKey` and `macVerify`, sends the client Finished, and then
+   that module's, and so is the layout), reads the ServerHello and the
+   server's flight, checks the server Finished with `finishedKey` and
+   `macVerify`, sends the client Finished, and then
    runs the `Plan`: a first request and its reply, a KeyUpdate that asks the
    peer to update too, a second request and its reply under the new keys,
    and close_notify, after which it reads until the server's
@@ -24,10 +25,10 @@
    # What comes in, what goes out
 
    `entropy` is the 96 bytes of `lib.client_hello.handshakeEntropy`, in the
-   order of design § 2.5. The client reads no other source, so one entropy and one server stream
-   give one set of client bytes. The transport is two functions: `send` sends
-   bytes and `receive` returns some, and an empty result is the end of the
-   connection.
+   order of design § 2.5. The client reads no other source, so one entropy
+   and one server stream give one set of client bytes. The transport is two
+   functions: `send` sends bytes and `receive` returns some, and an empty
+   result is the end of the connection.
 
    An `Outcome` holds every byte the client sent, the application data it
    delivered, and the traffic secrets as opaque `Prk`s under the labels
@@ -60,7 +61,13 @@ import string.{lines, split, startsWith, trim}
 import xcrypto.lib.derive.{mac, macVerify}
 import xcrypto.lib.hkdf.{Prk, prkMatches}
 import xcrypto.lib.refusal.{Refusal}
-import xcrypto.lib.x25519.{PublicKey, publicKeyFromBytes}
+import xcrypto.lib.x25519.{
+  PublicKey,
+  privateKeyFromBytes,
+  publicKey,
+  publicKeyBytes,
+  publicKeyFromBytes,
+}
 import x509.lib.names.{ServerIdentity}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
 import lib.client_hello.{
@@ -199,6 +206,14 @@ entropyFor : String -> Bytes
 entropyFor label = B.concat (map block ["0", "1", "2"])
   where
     block digit = sha256 (B.encodeUtf8 "\{label} \{digit}")
+
+{- | The X25519 public key of the private key in the last 32 bytes of the 96
+   bytes of `entropy`, or `None` when those bytes are no private key. -}
+export
+entropyPublic : Bytes -> Option Bytes
+entropyPublic entropy = match privateKeyFromBytes (B.drop 64 entropy)
+  Ok priv => Some (publicKeyBytes (publicKey priv))
+  Err _ => None
 
 -- # The session
 
@@ -803,12 +818,14 @@ recordingText r =
     ++ "\n"
 
 -- | The string member `name` of the object `doc`.
+export
 member : String -> Json -> Result String String
 member name doc = match get name doc
   Some (JString text) => Ok text
-  _ => Err "the recording has no string member \{name}"
+  _ => Err "the object has no string member \{name}"
 
 -- | The bytes of every hex string of the array member `name` of `doc`.
+export
 hexArrayMember : String -> Json -> Result String (List Bytes)
 hexArrayMember name doc = match get name doc
   Some (JArray items) => traverse (hexItem name) (toList items)
@@ -820,6 +837,7 @@ hexItem name (JString text) = mapErr (why => "\{name}: \{why}") (decode text)
 hexItem name _ = Err "\{name} holds an element that is not a string"
 
 -- | The bytes of the hex member `name` of `doc`.
+export
 hexMember : String -> Json -> Result String Bytes
 hexMember name doc = do
   text <- member name doc

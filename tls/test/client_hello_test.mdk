@@ -21,7 +21,7 @@ import test.{
   fail,
 }
 import test_process.{underRoot}
-import xcrypto.lib.x25519.{privateKeyFromBytes, publicKey, publicKeyBytes}
+import xcrypto.lib.x25519.{publicKey, publicKeyBytes}
 import x509.lib.names.{ServerIdentity, serverIdentity}
 import lib.client_hello.{
   EntropyRefusal(..),
@@ -45,7 +45,7 @@ import testkit.build.{
   uint8,
   vectorOf,
 }
-import testkit.loopback.{Recording(..), entropyFor, recordingOf}
+import testkit.loopback.{Recording(..), entropyFor, entropyPublic, recordingOf}
 
 -- # The inputs
 
@@ -56,12 +56,6 @@ seed = entropyFor "client hello layout"
 -- | The entropy of `seed`, or the refusal.
 entropyOfSeed : Result EntropyRefusal HandshakeEntropy
 entropyOfSeed = handshakeEntropy seed
-
--- | The public key of the private key in `bytes` 64 and after.
-publicOf : Bytes -> Option Bytes
-publicOf bytes = match privateKeyFromBytes (B.drop 64 bytes)
-  Ok priv => Some (publicKeyBytes (publicKey priv))
-  Err _ => None
 
 -- | The identity of `text`, or the failure naming it.
 identityOf : String -> Result String ServerIdentity
@@ -136,7 +130,7 @@ messageFor identity cookie = do
 
 -- | The expected message, or why its parts cannot be made.
 expected : List Bytes -> Option Bytes -> Result String Bytes
-expected before cookie = match publicOf seed
+expected before cookie = match entropyPublic seed
   None => Err "the seed holds no private key"
   Some key =>
     Ok
@@ -148,7 +142,8 @@ expected before cookie = match publicOf seed
             None => [])
           ++ [sharePart key]))
 
--- | `Ok` of `bytes` as an expectation against the message for `identity`.
+-- | The message for `host` with `cookie`, held to the layout: `before`, the
+-- fixed parts, the cookie if there is one, and the key share.
 layoutRow : String -> List Bytes -> Option Bytes -> Expectation
 layoutRow host before cookie = match (
   identityOf host,
@@ -185,7 +180,7 @@ test "domain: 96 bytes are the random, the session id and the private key, in th
       expectEqual (B.take 32 seed) (entropyRandom entropy),
       expectEqual (B.take 32 (B.drop 32 seed)) (entropySessionId entropy),
       expectEqual
-        (publicOf seed)
+        (entropyPublic seed)
         (Some (publicKeyBytes (publicKey (entropyKey entropy)))),
     ]
 

@@ -4,7 +4,7 @@
    The recording holds the client's 96 bytes of entropy, every byte the
    client sent, every byte the server sent, the server's key log and the
    plaintext delivered. The replay runs `runClient` with that entropy and
-   serves the recorded server bytes from memory, in chunks of 97 bytes (so a
+   serves the recorded server bytes from memory, in chunks of `replayChunk` bytes (so a
    record straddles two chunks). It is deterministic: nothing in it is
    random, and no clock or socket is read.
 
@@ -47,8 +47,6 @@ import test.{
 import u8 as U8
 import xcrypto.lib.x25519.{
   privateKeyFromBytes,
-  publicKey,
-  publicKeyBytes,
   publicKeyFromBytes,
 }
 import lib.alert.{AlertDescription(..)}
@@ -73,14 +71,13 @@ import lib.key_schedule.{
   deriveSecret,
   handshakeSecret,
 }
-import lib.record.{ContentType(..), Record(..), nextRecord}
+import lib.record.{ContentType(..), Record(..)}
 import lib.record_protection.{
   Protection,
   protect,
   protectionOf,
   unprotect,
 }
-import lib.wire.{readerOf, remaining}
 import testkit.loopback.{
   ClientError(..),
   KeyLogVerdict(..),
@@ -89,23 +86,18 @@ import testkit.loopback.{
   Why(..),
   byLabel,
   clientAlert,
+  entropyPublic,
   expectedGrades,
   keyLogGrades,
-  recordingOf,
   reversePlan,
   runClient,
 }
-import testkit.record_loopback.{fixturePath}
+import testkit.authority.{certificatesSent}
+import testkit.engine_run.{replayChunk}
+import testkit.engine_fixture.{recordingLoaded}
+import testkit.engine_session.{slicesOf, withLoaded}
 
 -- # The recording and the replay
-
--- | The recording of the fixture, or why it cannot be read.
-loaded : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Recording
-loaded () = do
-  text <- mapErr
-    (why => "could not read the fixture: \{why}")
-    (readFile (fixturePath ()))
-  recordingOf text
 
 -- | The outcome of the replay of `server` with `entropy`, in chunks of
 -- `chunk` bytes, and the number of server bytes the client did not read.
@@ -140,9 +132,7 @@ alertOfRun result = map clientAlert (errorOf result)
 -- | `check` of a recording that could be read, or the failure to read it.
 withRecording : (Recording -> Expectation) ->
   <FileRead, Env "MEDAKA_ROOT"> Expectation
-withRecording check = match loaded ()
-  Err why => fail why
-  Ok recording => check recording
+withRecording check = withLoaded (recordingLoaded ()) check
 
 -- | The graded key log of a replay that completed.
 gradesOf : Recording -> Outcome -> List (String, KeyLogVerdict)
@@ -165,13 +155,14 @@ claims recording outcome unread = expectAll [
 ]
 
 test "replay: client bytes, delivered plaintext, whole server stream and key log are the recorded ones" = withRecording
-  (recording => match replay recording recording.entropy recording.server 97
-    (Ok outcome, unread) => claims recording outcome unread
-    (Err why, _) => fail "the replay stopped: \{debug why}")
+  (recording =>
+    match replay recording recording.entropy recording.server replayChunk
+      (Ok outcome, unread) => claims recording outcome unread
+      (Err why, _) => fail "the replay stopped: \{debug why}")
 
 test "replay: a second run, in other chunk sizes, gives the same bytes and the same key log verdicts" = withRecording
   (recording => match (
-    replay recording recording.entropy recording.server 97,
+    replay recording recording.entropy recording.server replayChunk,
     replay recording recording.entropy recording.server 1,
     replay recording recording.entropy recording.server 100000,
   )
@@ -189,12 +180,7 @@ test "replay: a second run, in other chunk sizes, gives the same bytes and the s
 
 -- | The stream offset and the record of every record of `stream`.
 recordsOf : Bytes -> List (Int, Record)
-recordsOf stream = go (readerOf stream)
-  where
-    go reader = match nextRecord reader
-      Ok (Some (record, rest)) =>
-        (B.length stream - remaining reader, record) :: go rest
-      _ => []
+recordsOf stream = map (s => (s.from, s.record)) (slicesOf stream)
 
 -- | `stream` with the bytes from `at` for `len` bytes replaced by `new`.
 replaced : Bytes -> Int -> Int -> Bytes -> Bytes
@@ -289,11 +275,12 @@ landmarksOf recording outcome = do
 withLandmarks : (Recording -> Landmarks -> Expectation) ->
   <FileRead, Env "MEDAKA_ROOT"> Expectation
 withLandmarks check = withRecording
-  (recording => match replay recording recording.entropy recording.server 97
-    (Err why, _) => fail "the replay stopped: \{debug why}"
-    (Ok outcome, _) => match landmarksOf recording outcome
-      None => fail "the server stream has no flight that ends in a Finished"
-      Some marks => check recording marks)
+  (recording =>
+    match replay recording recording.entropy recording.server replayChunk
+      (Err why, _) => fail "the replay stopped: \{debug why}"
+      (Ok outcome, _) => match landmarksOf recording outcome
+        None => fail "the server stream has no flight that ends in a Finished"
+        Some marks => check recording marks)
 
 test "controls: the named inputs exist (record types, the flight and its Finished, the key bit)" = withLandmarks
   (recording =>
@@ -323,17 +310,11 @@ test "controls: the named inputs exist (record types, the flight and its Finishe
 -- changes the public key.
 keyBitMatters : Bytes -> Expectation
 keyBitMatters entropy = match (
-  publicOf entropy,
-  publicOf (flipped (64 + 16) entropy),
+  entropyPublic entropy,
+  entropyPublic (flipped (64 + 16) entropy),
 )
   (Some a, Some b) => expectNotEqual a b
   _ => fail "the private key was refused"
-
--- | The public key of the entropy's private key.
-publicOf : Bytes -> Option Bytes
-publicOf entropy = match privateKeyFromBytes (B.drop 64 entropy)
-  Ok priv => Some (publicKeyBytes (publicKey priv))
-  Err _ => None
 
 -- # The host, the time and the anchor
 
@@ -376,7 +357,7 @@ test "recording: the host is an identity, the time is inside the validity of eve
         certificateFromDer anchor,
       )
         (Some top, Ok root) => expectAll [
-          expectEqual 2 (length sent),
+          expectEqual certificatesSent (length sent),
           expectAll (map (validAt time) (root :: sent)),
           expectEqual top.issuer root.subject,
         ]
@@ -395,9 +376,10 @@ test "control: one byte inside an encrypted server record is bad_record_mac, and
         None => fail "the server stream has no record \{first}"
         Some (at, record) =>
           let changed = flipped (at + 5) recording.server
-          let (refused, _) = replay recording recording.entropy changed 97
+          let (refused, _) =
+            replay recording recording.entropy changed replayChunk
           let (accepted, _) =
-            replay recording recording.entropy recording.server 97
+            replay recording recording.entropy recording.server replayChunk
           expectAll [
             expectEqual ApplicationData record.contentType,
             expectTrue (B.length record.fragment >= 17),
@@ -424,7 +406,7 @@ test "control: the server Finished with its last byte changed, sealed under the 
                 recording
                 recording.entropy
                 (replaced recording.server at size record)
-                97
+                replayChunk
             expectAll [
               expectEqual (Some FinishedRefused) (errorOf refused),
               expectEqual (Some DecryptError) (alertOfRun refused),
@@ -467,7 +449,7 @@ clientHandshakeTrafficLabelLog = "CLIENT_HANDSHAKE_TRAFFIC_SECRET"
 test "control: the client's X25519 key one bit off is refused at the first encrypted record, and its client handshake secret is not the key log's" = withRecording
   (recording =>
     let other = flipped (64 + 16) recording.entropy
-    let (refused, _) = replay recording other recording.server 97
+    let (refused, _) = replay recording other recording.server replayChunk
     expectAll [
       expectEqual
         (Some Matches)
@@ -493,17 +475,26 @@ splicedAfter index record stream = do
   let end = at + 5 + B.length whole.fragment
   Some (B.concat [B.take end stream, record, B.drop end stream])
 
+-- | How a replay ends: it takes the stream, it is refused as
+-- unexpected_message, it stops on another error, or the stream has no record
+-- to follow.
+data Verdict =
+  | Taken
+  | RefusedUnexpected
+  | StoppedOn ClientError
+  | NoRecordAt Int
+  deriving (Eq, Debug)
+
 -- | How a replay of the recorded server stream with a change_cipher_spec
--- record of `payload` after record `index` ends: `ok`, `unexpected`, or the
--- other error.
-verdictAfter : Recording -> Int -> List Int -> String
+-- record of `payload` after record `index` ends.
+verdictAfter : Recording -> Int -> List Int -> Verdict
 verdictAfter recording index payload =
   match splicedAfter index (ccsRecord payload) recording.server
-    None => "no record \{index}"
-    Some server => match replay recording recording.entropy server 97
-      (Ok _, _) => "ok"
-      (Err (Unexpected _), _) => "unexpected"
-      (Err other, _) => debug other
+    None => NoRecordAt index
+    Some server => match replay recording recording.entropy server replayChunk
+      (Ok _, _) => Taken
+      (Err (Unexpected _), _) => RefusedUnexpected
+      (Err other, _) => StoppedOn other
 
 test "ccs: the recorded change_cipher_spec is the single byte 01 before the Finished; one more such record before the Finished is dropped" = withLandmarks
   (recording =>
@@ -512,8 +503,10 @@ test "ccs: the recorded change_cipher_spec is the single byte 01 before the Fini
       Some (_, record) => expectAll [
         expectEqual ChangeCipherSpec record.contentType,
         expectEqual (B.fromArrayAssumeByteDomain [|1|]) record.fragment,
-        expectEqual "ok" (verdictAfter recording marks.changeSpec [1]),
-        expectEqual "ok" (verdictAfter recording (marks.finished.index - 2) [1]),
+        expectEqual Taken (verdictAfter recording marks.changeSpec [1]),
+        expectEqual
+          Taken
+          (verdictAfter recording (marks.finished.index - 2) [1]),
       ])
 
 test "ccs: before the Finished, a value other than 01 and a payload of two bytes are unexpected_message; the single byte 01 is dropped" = withLandmarks
@@ -521,12 +514,12 @@ test "ccs: before the Finished, a value other than 01 and a payload of two bytes
     marks =>
       let ccs = marks.changeSpec
       expectAll [
-        expectEqual "ok" (verdictAfter recording ccs [1]),
-        expectEqual "unexpected" (verdictAfter recording ccs [2]),
-        expectEqual "unexpected" (verdictAfter recording ccs [0]),
-        expectEqual "unexpected" (verdictAfter recording ccs [1, 1]),
+        expectEqual Taken (verdictAfter recording ccs [1]),
+        expectEqual RefusedUnexpected (verdictAfter recording ccs [2]),
+        expectEqual RefusedUnexpected (verdictAfter recording ccs [0]),
+        expectEqual RefusedUnexpected (verdictAfter recording ccs [1, 1]),
         expectEqual
-          "unexpected"
+          RefusedUnexpected
           (verdictAfter recording (marks.finished.index - 2) [2]),
       ])
 
@@ -535,9 +528,9 @@ test "ccs: after the server Finished, any change_cipher_spec, the single byte 01
     marks =>
       let finished = marks.finished.index
       expectAll [
-        expectEqual "ok" (verdictAfter recording (finished - 1) [1]),
-        expectEqual "unexpected" (verdictAfter recording finished [1]),
-        expectEqual "unexpected" (verdictAfter recording finished [2]),
+        expectEqual Taken (verdictAfter recording (finished - 1) [1]),
+        expectEqual RefusedUnexpected (verdictAfter recording finished [1]),
+        expectEqual RefusedUnexpected (verdictAfter recording finished [2]),
       ])
 
 test "ccs: an unexpected change_cipher_spec asks for the alert unexpected_message" = withLandmarks
@@ -548,4 +541,5 @@ test "ccs: an unexpected change_cipher_spec asks for the alert unexpected_messag
         Some server =>
           expectEqual
             (Some UnexpectedMessage)
-            (alertOfRun (fst (replay recording recording.entropy server 97))))
+            (alertOfRun
+              (fst (replay recording recording.entropy server replayChunk))))

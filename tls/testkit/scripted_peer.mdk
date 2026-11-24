@@ -61,7 +61,6 @@ import lib.key_schedule.{
   finishedKey,
   handshakeSecret,
   masterSecret,
-  nextTrafficSecret,
   serverApplicationTrafficLabel,
   serverHandshakeTrafficLabel,
   writeIv,
@@ -75,13 +74,12 @@ import lib.record.{
   changeCipherSpecPayload,
   contentTypeCode,
   legacyRecordVersion,
-  nextRecord,
   recordBytes,
 }
 import lib.record_protection.{Protection, protectionOf, unprotect}
 import lib.transcript.{addMessage, emptyTranscript, transcriptHash}
-import lib.wire.{Reader, readerOf}
 import testkit.build.{handshakeOf, uint16, uint8}
+import testkit.engine_session.{generation, recordsIn}
 
 -- # The peer
 
@@ -95,17 +93,9 @@ public export data Peer = Peer {
   flight : List Bytes,
 }
 
--- | Every whole record of a stream, in order; the bytes after the last whole
--- record are refused.
+-- | Every whole record of a stream, in order.
 recordsOf : Bytes -> Result String (List Record)
-recordsOf stream = recordsFrom (readerOf stream) []
-
--- | The records the reader holds, after those gathered (newest first).
-recordsFrom : Reader -> List Record -> Result String (List Record)
-recordsFrom reader acc = match nextRecord reader
-  Err why => Err "a record is refused: \{debug why}"
-  Ok None => Ok (reverse acc)
-  Ok (Some (record, rest)) => recordsFrom rest (record :: acc)
+recordsOf stream = map (map (s => s.record)) (recordsIn stream)
 
 -- | The framed message a first record of the clear carries.
 helloOf : String -> List Record -> Result String Bytes
@@ -203,11 +193,7 @@ peerOf entropy client server = do
     hello = hello,
     flight = [],
   }
-  secret <- secretOf
-    peer
-    serverHandshakeTrafficLabel
-    serverApplicationTrafficLabel
-    UnderHandshakeKeys
+  secret <- serverSecretOf peer UnderHandshakeKeys
   flight <- openFlight
     (protectionOf secret)
     emptyJoiner
@@ -227,20 +213,25 @@ export
 dropAt : Int -> Peer -> Peer
 dropAt i peer = { peer | flight = removeAt i peer.flight }
 
+-- | The failure text of a mutation whose index `i` is outside the `size`
+-- elements it acts on.
+outOf : String -> Int -> Int -> String
+outOf name i size = "\{name}: index \{i} is outside the \{size} elements"
+
 -- | The peer with messages `i` and `j` of the flight exchanged.
 export
 swapAt : Int -> Int -> Peer -> Peer
 swapAt i j peer = match (get i peer.flight, get j peer.flight)
   (Some a, Some b) =>
     { peer | flight = updateAt j a (updateAt i b peer.flight) }
-  _ => peer
+  _ => panic (outOf "swapAt" (max i j) (length peer.flight))
 
 -- | The peer with message `i` of the flight cut to its first `n` bytes.
 export
 truncateAt : Int -> Int -> Peer -> Peer
 truncateAt i n peer = match get i peer.flight
   Some message => replaceAt i (B.take n message) peer
-  None => peer
+  None => panic (outOf "truncateAt" i (length peer.flight))
 
 -- | The peer with `message`, a framed message, before message `i` of the
 -- flight.
@@ -258,7 +249,7 @@ withHello hello peer = { peer | hello = hello }
 export
 flippedAt : Int -> Bytes -> Bytes
 flippedAt i bytes = match B.get i bytes
-  None => bytes
+  None => panic (outOf "flippedAt" i (B.length bytes))
   Some byte => B.concat [
     B.take i bytes,
     B.fromArrayAssumeByteDomain [|bitXor 1 (U8.toInt byte)|],
@@ -270,11 +261,7 @@ flippedAt i bytes = match B.get i bytes
 export
 refinish : Peer -> Result String Peer
 refinish peer = do
-  serverSecret <- secretOf
-    peer
-    serverHandshakeTrafficLabel
-    serverApplicationTrafficLabel
-    UnderHandshakeKeys
+  serverSecret <- serverSecretOf peer UnderHandshakeKeys
   i <- toResult
     "the flight holds no Finished"
     (findIndex isFinished peer.flight)
@@ -345,11 +332,6 @@ starts width total = map (* width) [0..max 1 ((total + width - 1) / width)]
 
 -- # Rendering
 
--- | The generation `n` of a traffic secret.
-generation : Int -> Prk -> Prk
-generation n secret =
-  if n <= 0 then secret else generation (n - 1) (nextTrafficSecret secret)
-
 {- | A traffic secret of the peer's ServerHello and Finished in an epoch: the
    handshake traffic secret of the transcript through the ServerHello under
    `handshakeLabel`, or generation `n` of the application traffic secret of
@@ -376,6 +358,13 @@ secretOf peer _ applicationLabel (UnderApplicationKeys n) = do
         emptyTranscript
         ([peer.clientHello, peer.hello] ++ take (i + 1) peer.flight))
   Ok (generation n (deriveSecret (masterSecret secret) applicationLabel hash))
+
+{- | The traffic secret of the server's write direction in an epoch of the
+   peer's ServerHello and Finished, which opens the records the peer seals. -}
+export
+serverSecretOf : Peer -> Epoch -> Result String Prk
+serverSecretOf peer =
+  secretOf peer serverHandshakeTrafficLabel serverApplicationTrafficLabel
 
 {- | The traffic secret of the client's write direction in an epoch of the
    peer's ServerHello and Finished, which opens the records the engine
@@ -478,13 +467,7 @@ renderFrom secrets (piece :: rest) counters acc = do
 export
 render : Peer -> List Piece -> Result String Bytes
 render peer pieces =
-  map
-    B.concat
-    (renderFrom
-      (secretOf peer serverHandshakeTrafficLabel serverApplicationTrafficLabel)
-      pieces
-      []
-      [])
+  map B.concat (renderFrom (serverSecretOf peer) pieces [] [])
 
 {- | The stream of pieces that are all in the clear or `Raw`, which needs no
    peer: a piece sealed under keys is refused. -}

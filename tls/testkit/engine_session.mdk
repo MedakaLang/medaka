@@ -1,0 +1,216 @@
+{- | What the tests of `lib.engine` share, with no file, process or socket
+   behind it, so a test over it also runs under the interpreter.
+
+   `startFrom` is the one place the values an engine starts from are read
+   out of the text and bytes a recording holds (the anchors, the time, the
+   host, the entropy), whether the recording is the loopback fixture
+   (`testkit.engine_fixture`), a session of `testkit.record_engine` or a
+   constructed one.
+
+   `seenOf` turns an `Output` into a value a test compares, `recordsIn` cuts
+   a stream into its whole records with their offsets, and `closedInputs` is
+   one input of each kind, which a closed engine answers with its ending
+   alone.
+
+   The module imports `lib.client_hello`, `lib.engine`, `lib.handshake_rules`,
+   `lib.key_schedule`, `lib.record` and `lib.wire`, all of which the tests
+   that use it import themselves. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{reverse}
+import time.{DateTime, parseIso}
+import test.{Expectation, fail}
+import x509.lib.certificate.{Certificate, certificateFromDer}
+import x509.lib.chain.{PathRefusal(..), pathCertificates}
+import x509.lib.names.{ServerIdentity, serverIdentity}
+import xcrypto.lib.hkdf.{Prk}
+import xcrypto.testkit.wycheproof.{asBytes}
+import lib.client_hello.{HandshakeEntropy, handshakeEntropy}
+import lib.engine.{
+  Config,
+  Ending(..),
+  Engine,
+  Input(..),
+  Output(..),
+  configFor,
+  start,
+}
+import lib.handshake_rules.{Reason(..)}
+import lib.key_schedule.{nextTrafficSecret}
+import lib.record.{Record, nextRecord}
+import lib.wire.{readerOf, remaining}
+import testkit.build.{handshakeOf, none, uint32, vectorOf}
+
+-- # The session
+
+-- | What an engine is started with: the anchors, the clock, the identity it
+-- asks for and its entropy.
+public export data Start = Start {
+  roots : List Certificate,
+  clock : DateTime,
+  peerIdentity : ServerIdentity,
+  seed : HandshakeEntropy,
+}
+
+{- | The start read out of what a recording holds: the DER of each anchor, the
+   time as ISO 8601, the host and the 96 bytes of entropy. -}
+export
+startFrom : List Bytes -> String -> String -> Bytes -> Result String Start
+startFrom ders clock host seed = do
+  roots <- mapErr
+    (why => "an anchor is not a certificate: \{debug why}")
+    (traverse certificateFromDer ders)
+  at <- toResult "the time is not ISO 8601" (parseIso clock)
+  name <- mapErr
+    (why => "the host is not an identity: \{debug why}")
+    (serverIdentity host)
+  entropy <- mapErr
+    (why => "the entropy is refused: \{debug why}")
+    (handshakeEntropy seed)
+  Ok Start { roots = roots, clock = at, peerIdentity = name, seed = entropy }
+
+-- | The engine of `start` under `config`, and its first outputs.
+export
+startedUnder : Config -> Start -> (Engine, List Output)
+startedUnder config s = start config s.seed s.clock s.peerIdentity
+
+-- | The engine of `start` that trusts its anchors, and its first outputs.
+export
+startedOf : Start -> (Engine, List Output)
+startedOf s = startedUnder (configFor s.roots) s
+
+-- | `check` of what was read, or the failure to read it.
+export
+withLoaded : Result String a -> (a -> <e> Expectation) -> <e> Expectation
+withLoaded (Err why) _ = fail why
+withLoaded (Ok value) check = check value
+
+-- # What an output shows
+
+-- | What a handshake agreed, as an output shows it.
+public export data Agreed = Agreed {
+  suite : Int,
+  namedGroup : Int,
+  signature : Int,
+  certificates : List Certificate,
+  afterRetry : Bool,
+  certificateAsked : Bool,
+} deriving (Eq, Debug)
+
+-- | An output in a form a test can compare.
+public export data Seen =
+  | SeenTransmit Bytes
+  | SeenDeliver Bytes
+  | SeenEstablished Agreed
+  | SeenPeerClosed
+  | SeenUnsent Input
+  | SeenClosed Ending
+  deriving (Eq, Debug)
+
+-- | The form of an output a test compares.
+export
+seenOf : Output -> Seen
+seenOf (Transmit b) = SeenTransmit b
+seenOf (Deliver b) = SeenDeliver b
+seenOf (Established n) = SeenEstablished Agreed {
+  suite = n.cipherSuite,
+  namedGroup = n.group,
+  signature = n.scheme,
+  certificates = pathCertificates n.path,
+  afterRetry = n.retried,
+  certificateAsked = n.certificateRequested,
+}
+seenOf PeerClosed = SeenPeerClosed
+seenOf (Unsent i) = SeenUnsent i
+seenOf (Closed e) = SeenClosed e
+
+-- | The ending a run closed with, if it closed.
+export
+endingOf : List Output -> Option Ending
+endingOf outputs = match filterMap endingIn outputs
+  e :: _ => Some e
+  [] => None
+
+-- | The ending an output is, if it is one.
+export
+endingIn : Output -> Option Ending
+endingIn (Closed e) = Some e
+endingIn _ = None
+
+-- | Whether the refusal is x509's for no issuer.
+export
+isNoIssuer : Reason -> Bool
+isNoIssuer (PathRefused (NoIssuer _)) = True
+isNoIssuer _ = False
+
+-- | One input of each kind.
+export
+closedInputs : List Input
+closedInputs = [
+  Received (B.encodeUtf8 "more"),
+  Send (B.encodeUtf8 "data"),
+  UpdateKeys,
+  Close,
+]
+
+-- | A NewSessionTicket that the codec reads.
+export
+ticketMessage : Bytes
+ticketMessage =
+  handshakeOf
+    4
+    (B.concat [
+      uint32 3600,
+      uint32 7,
+      vectorOf 1 (asBytes [1, 2]),
+      vectorOf 2 (asBytes [3, 4, 5]),
+      vectorOf 2 none,
+    ])
+
+-- | The secret `n` generations after `secret` (RFC 8446 § 7.2).
+export
+generation : Int -> Prk -> Prk
+generation n secret =
+  if n <= 0 then secret else generation (n - 1) (nextTrafficSecret secret)
+
+-- # Records
+
+-- | One whole record of a stream and the offsets of its first byte and of
+-- the byte after its last.
+public export data Slice = Slice { record : Record, from : Int, to : Int }
+
+{- | Every whole record of `stream`, in order. A record the codec refuses, and
+   bytes after the last whole record, are an `Err` that names the offset. -}
+export
+recordsIn : Bytes -> Result String (List Slice)
+recordsIn stream = go (readerOf stream) []
+  where
+    total = B.length stream
+    go reader acc =
+      let at = total - remaining reader
+      match nextRecord reader
+        Err why => Err "a record is refused at offset \{at}: \{debug why}"
+        Ok None =>
+          if remaining reader == 0 then
+            Ok (reverse acc)
+          else
+            Err
+              "\{remaining reader} bytes at offset \{at} of \{total} are not a whole record"
+        Ok (Some (record, rest)) =>
+          go
+            rest
+            (Slice { record = record, from = at, to = total - remaining rest }
+              :: acc)
+
+{- | The records of `stream` as `recordsIn` cuts them. A stream with a record
+   the codec refuses, or a cut one, fails the test at the call. -}
+export
+slicesOf : Bytes -> List Slice
+slicesOf stream = match recordsIn stream
+  Ok slices => slices
+  Err why => panic why
+
+-- | The end offset of each record of `stream`, in order.
+export
+recordEnds : Bytes -> List Int
+recordEnds stream = map (s => s.to) (slicesOf stream)

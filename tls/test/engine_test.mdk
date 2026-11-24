@@ -36,19 +36,20 @@
 import bytes.{Bytes}
 import bytes as B
 import hex.{decode}
-import list.{drop, head, last, replicate, reverse, zip}
+import list.{drop, head, last, replicate, zip}
 import string.{lines, split, startsWith, trim}
-import time.{DateTime, fromEpochSeconds, parseIso, toEpochSeconds}
-import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue, fail}
-import x509.lib.certificate.{Certificate(..), Validity(..), certificateFromDer}
+import time.{DateTime, fromEpochSeconds, toEpochSeconds}
+import test.{
+  Expectation, expectAll, pass, expectEqual, expectFalse, expectTrue, fail
+}
+import x509.lib.certificate.{Certificate(..), Validity(..)}
 import x509.lib.algorithms.{NamedCurve(..), SignatureAlgorithm(..)}
 import x509.lib.chain.{PathRefusal(..), defaultLimits, pathCertificates}
-import x509.lib.names.{ServerIdentity, serverIdentity}
 import x509.lib.signature.{SignatureRefusal(..)}
 import xcrypto.lib.hkdf.{Prk, prkFromBytes}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
-import lib.client_hello.{HandshakeEntropy, clientHelloMessage, handshakeEntropy}
+import lib.client_hello.{clientHelloMessage}
 import lib.engine.{
   Config,
   Ending(..),
@@ -59,7 +60,6 @@ import lib.engine.{
   Output(..),
   configFor,
   defaultEngineLimits,
-  start,
   step,
 }
 import lib.extensions.{ecdsaSecp256r1Sha256, x25519}
@@ -79,10 +79,9 @@ import lib.messages.{
   CertificateVerify(..),
   tlsChacha20Poly1305Sha256,
 }
-import lib.key_schedule.{nextTrafficSecret}
 import lib.record.{ContentType(..), Record(..), nextRecord}
 import lib.record_protection.{Protection, protect, protectionOf, unprotect}
-import lib.wire.{readerOf, remaining}
+import lib.wire.{readerOf}
 import testkit.engine_run.{
   Cue(..),
   Point(..),
@@ -91,6 +90,7 @@ import testkit.engine_run.{
   replayTransport,
   runEngine,
 }
+import testkit.authority.{pathLength}
 import testkit.build.{
   byteOf,
   extensionOf,
@@ -98,11 +98,26 @@ import testkit.build.{
   none,
   recordOf,
   uint16,
-  uint32,
   uint8,
   vectorOf,
 }
-import testkit.loopback.{Recording(..), recordingOf}
+import testkit.engine_fixture.{Session(..), withSession}
+import testkit.engine_session.{
+  Seen(..),
+  closedInputs,
+  endingOf,
+  generation,
+  isNoIssuer,
+  recordEnds,
+  seenOf,
+  slicesOf,
+  startFrom,
+  startedOf,
+  startedUnder,
+  ticketMessage,
+  withLoaded,
+}
+import testkit.loopback.{Recording(..)}
 import testkit.record_engine.{
   Captured(..),
   Row(..),
@@ -110,54 +125,13 @@ import testkit.record_engine.{
   agreement,
   deliveredOf,
   establishedOf,
+  failuresOf,
   rows,
   sessionsOf,
   sessionsPath,
 }
-import testkit.record_loopback.{fixturePath}
 
 -- # The session
-
--- | What a replay starts from: the recording and the values read from it.
-data Session = Session {
-  recording : Recording,
-  anchors : List Certificate,
-  time : DateTime,
-  identity : ServerIdentity,
-  entropy : HandshakeEntropy,
-}
-
--- | The session of the fixture, or why it cannot be read.
-loaded : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Session
-loaded () = do
-  text <- mapErr
-    (why => "could not read the fixture: \{why}")
-    (readFile (fixturePath ()))
-  recording <- recordingOf text
-  roots <- mapErr
-    (why => "an anchor is not a certificate: \{debug why}")
-    (traverse certificateFromDer recording.anchors)
-  clock <- toResult "the time is not ISO 8601" (parseIso recording.time)
-  name <- mapErr
-    (why => "the host is not an identity: \{debug why}")
-    (serverIdentity recording.host)
-  seed <- mapErr
-    (why => "the entropy is refused: \{debug why}")
-    (handshakeEntropy recording.entropy)
-  Ok Session {
-    recording = recording,
-    anchors = roots,
-    time = clock,
-    identity = name,
-    entropy = seed,
-  }
-
--- | `check` of a session that could be read, or the failure to read it.
-withSession : (Session -> Expectation) ->
-  <FileRead, Env "MEDAKA_ROOT"> Expectation
-withSession check = match loaded ()
-  Err why => fail why
-  Ok session => check session
 
 {- | The script of the recording's client: the first request before any byte
    arrives (held until the handshake is done), a KeyUpdate and the second
@@ -180,52 +154,18 @@ scriptOf recording =
 -- chunks of `size`.
 replayed : Session -> Config -> DateTime -> Int -> Result String Run
 replayed session config time size =
+  let at = session.given
   runEngine
-    (start config session.entropy time session.identity)
+    (startedUnder config { at | clock = time })
     (scriptOf session.recording)
     (replayTransport size session.recording.server)
 
 -- | The run of the session as it was recorded.
 replay : Session -> Int -> Result String Run
 replay session size =
-  replayed session (configFor session.anchors) session.time size
+  replayed session (configFor session.given.roots) session.given.clock size
 
 -- # What a run shows
-
--- | The ending of a run that closed.
-endingOf : List Output -> Option Ending
-endingOf outputs =
-  head
-    (filterMap
-      (o => match o
-        Closed e => Some e
-        _ => None)
-      outputs)
-
--- | An output in a form a test can compare.
-data Seen =
-  | SeenTransmit Bytes
-  | SeenDeliver Bytes
-  | SeenEstablished Int Int Int (List Certificate) Bool Bool
-  | SeenPeerClosed
-  | SeenUnsent Input
-  | SeenClosed Ending
-  deriving (Eq, Debug)
-
-seenOf : Output -> Seen
-seenOf (Transmit b) = SeenTransmit b
-seenOf (Deliver b) = SeenDeliver b
-seenOf (Established n) =
-  SeenEstablished
-    n.cipherSuite
-    n.group
-    n.scheme
-    (pathCertificates n.path)
-    n.retried
-    n.certificateRequested
-seenOf PeerClosed = SeenPeerClosed
-seenOf (Unsent i) = SeenUnsent i
-seenOf (Closed e) = SeenClosed e
 
 -- | The outputs after the last `Transmit`.
 afterLastTransmit : List Output -> List Seen
@@ -249,14 +189,6 @@ lastIndexWhere holds xs =
 -- | The leaf of an established path.
 leafOf : Negotiated -> Option Certificate
 leafOf n = head (pathCertificates n.path)
-
--- | The end offsets of the records of a stream, in order.
-recordEnds : Bytes -> List Int
-recordEnds stream = go (readerOf stream)
-  where
-    go reader = match nextRecord reader
-      Ok (Some (_, rest)) => B.length stream - remaining rest :: go rest
-      _ => []
 
 -- # Rows
 
@@ -287,7 +219,7 @@ test "replay: the handshake agreed ChaCha20-Poly1305, X25519 and ECDSA P-256 wit
         expectEqual tlsChacha20Poly1305Sha256 n.cipherSuite,
         expectEqual x25519 n.group,
         expectEqual ecdsaSecp256r1Sha256 n.scheme,
-        expectEqual 3 (length (pathCertificates n.path)),
+        expectEqual pathLength (length (pathCertificates n.path)),
         expectFalse n.retried,
         expectFalse n.certificateRequested,
       ]
@@ -298,20 +230,46 @@ test "replay: a second run gives the same outputs" = withSession
     (Ok a, Ok b) => expectEqual (map seenOf a.outputs) (map seenOf b.outputs)
     _ => fail "a replay stopped")
 
+test "replay: a Send given after the Close is kept among the outputs as Unsent and sends nothing, and the run still ends with both directions closed" = withSession
+  (session =>
+    let late = B.encodeUtf8 "late"
+    let closing = Cue { at = OnEstablished, input = Close }
+    let sending = Cue { at = OnEstablished, input = Send late }
+    let play cues =
+      runEngine
+        (startedOf session.given)
+        cues
+        (replayTransport replayChunk session.recording.server)
+    match (play [closing], play [closing, sending])
+      (Ok closed, Ok after) => expectAll [
+        expectEqual
+          [SeenUnsent (Send late)]
+          (filter (== SeenUnsent (Send late)) (map seenOf after.outputs)),
+        expectEqual closed.sent after.sent,
+        expectEqual (Some Shutdown) (endingOf after.outputs),
+      ]
+      _ => fail "a replay stopped")
+
 -- # Controls
 
 -- | The ending of a run, whether its last `Transmit` is the alert of that
 -- ending, and what a closed engine gives back for each kind of input.
 closedRows : String ->
-  (Ending -> Bool) ->
+  (Reason -> Bool) ->
   AlertDescription ->
   Result String Run ->
   List (String, Expectation)
 closedRows name _ _ (Err why) = [(name, fail "the replay stopped: \{why}")]
-closedRows name isEnding alert (Ok run) = match endingOf run.outputs
+closedRows name isReason alert (Ok run) = match endingOf run.outputs
   None => [(name, fail "the run did not close")]
   Some ending => [
-    ("\{name}: the ending", expectTrue (isEnding ending)),
+    (
+      "\{name}: the ending",
+      if refusedFor isReason ending then
+        pass
+      else
+        fail "the ending is \{debug ending}",
+    ),
     (
       "\{name}: the alert",
       expectEqual (Some alert) (alertOfEnding ending),
@@ -328,28 +286,19 @@ closedRows name isEnding alert (Ok run) = match endingOf run.outputs
     ),
   ]
 
--- | One input of each kind.
-closedInputs : List Input
-closedInputs = [
-  Received (B.encodeUtf8 "more"),
-  Send (B.encodeUtf8 "data"),
-  UpdateKeys,
-  Close,
-]
-
 -- | The alert an ending sent, if it sent one.
 alertOfEnding : Ending -> Option AlertDescription
 alertOfEnding (AlertSent d _) = Some d
 alertOfEnding _ = None
 
--- | Whether the refusal is x509's for no issuer.
-isNoIssuer : Ending -> Bool
-isNoIssuer (AlertSent _ (PathRefused (NoIssuer _))) = True
-isNoIssuer _ = False
+-- | Whether the ending is an alert we sent for a reason of the class.
+refusedFor : (Reason -> Bool) -> Ending -> Bool
+refusedFor holds (AlertSent _ why) = holds why
+refusedFor _ _ = False
 
 -- | Whether the refusal is x509's for a validity.
-isOutsideValidity : Ending -> Bool
-isOutsideValidity (AlertSent _ (PathRefused (OutsideValidity _ _ _))) = True
+isOutsideValidity : Reason -> Bool
+isOutsideValidity (PathRefused (OutsideValidity _ _ _)) = True
 isOutsideValidity _ = False
 
 test "control: without the root among the anchors the path has no issuer, unknown_ca is sent and nothing after it; the recorded anchors are that root alone, the last certificate of the accepted path" = withSession
@@ -357,13 +306,13 @@ test "control: without the root among the anchors the path has no issuer, unknow
     Err why => fail "the replay stopped: \{why}"
     Ok accepted => match establishedOf accepted.outputs
       [n] => expectAll [
-        expectEqual session.anchors (drop 2 (pathCertificates n.path)),
+        expectEqual session.given.roots (drop 2 (pathCertificates n.path)),
         expectRows
           (closedRows
             "no anchor"
             isNoIssuer
             UnknownCa
-            (replayed session (configFor []) session.time replayChunk)),
+            (replayed session (configFor []) session.given.clock replayChunk)),
       ]
       _ => fail "the recorded session was not established")
 
@@ -376,14 +325,18 @@ test "control: a day after the leaf's notAfter the leaf is outside its validity,
           fromEpochSeconds (toEpochSeconds leaf.validity.notAfter + 86400)
         expectAll [
           expectTrue
-            (toEpochSeconds session.time
+            (toEpochSeconds session.given.clock
               <= toEpochSeconds leaf.validity.notAfter),
           expectRows
             (closedRows
               "expired"
               isOutsideValidity
               CertificateExpired
-              (replayed session (configFor session.anchors) after replayChunk)),
+              (replayed
+                session
+                (configFor session.given.roots)
+                after
+                replayChunk)),
         ]
       _ => fail "the recorded session was not established")
 
@@ -415,10 +368,13 @@ test "certificate classes: the recorded anchor presented as the leaf is a refuse
 certificateClasses : Session -> Expectation
 certificateClasses session =
   let offered = do
-    hello <- clientHelloMessage session.identity session.entropy None
+    hello <- clientHelloMessage
+      session.given.peerIdentity
+      session.given.seed
+      None
     offerOf hello
   let hash = asBytes (replicate 32 0xab)
-  match (session.anchors, session.recording.anchors, offered)
+  match (session.given.roots, session.recording.anchors, offered)
     ([ca], [der], Ok offer) => expectRows [
       (
         "path refused: the anchor as the leaf, at the recorded time",
@@ -429,9 +385,9 @@ certificateClasses session =
               Validation {
                 anchors = [ca],
                 pathLimits = defaultLimits,
-                maxCertificates = 10,
-                time = session.time,
-                identity = session.identity,
+                maxCertificates = defaultEngineLimits.maxCertificates,
+                time = session.given.clock,
+                identity = session.given.peerIdentity,
                 offer = offer,
               }
               empty
@@ -470,25 +426,8 @@ sessionsLoaded () = do
 -- script, and its server's bytes in chunks of `size`.
 playedCaptured : Captured -> Int -> Result String Run
 playedCaptured c size = do
-  roots <- mapErr
-    (why => "an anchor is not a certificate: \{debug why}")
-    (traverse certificateFromDer c.anchors)
-  clock <- toResult "the time is not ISO 8601" (parseIso c.time)
-  name <- mapErr
-    (why => "the host is not an identity: \{debug why}")
-    (serverIdentity c.host)
-  seed <- mapErr
-    (why => "the entropy is refused: \{debug why}")
-    (handshakeEntropy c.entropy)
-  runEngine
-    (start (configFor roots) seed clock name)
-    c.script
-    (replayTransport size c.server)
-
--- | Whether the handshake was retried and whether a certificate was asked
--- for.
-flagsOf : Negotiated -> (Bool, Bool)
-flagsOf n = (n.retried, n.certificateRequested)
+  at <- startFrom c.anchors c.time c.host c.entropy
+  runEngine (startedOf at) c.script (replayTransport size c.server)
 
 -- | What a captured session claims of its replay.
 capturedClaims : Captured -> Run -> Expectation
@@ -496,8 +435,13 @@ capturedClaims c run = expectAll [
   expectEqual c.client run.sent,
   expectEqual c.delivered (deliveredOf run.outputs),
   expectEqual
-    [(c.retried, c.certificateRequested)]
-    (map flagsOf (establishedOf run.outputs)),
+    [c.retried]
+    (map (n => (n : Negotiated).retried) (establishedOf run.outputs)),
+  expectEqual
+    [c.certificateRequested]
+    (map
+      (n => (n : Negotiated).certificateRequested)
+      (establishedOf run.outputs)),
   expectEqual (Some Shutdown) (endingOf run.outputs),
 ]
 
@@ -506,11 +450,7 @@ capturedClaims c run = expectAll [
 agreementFailures : Captured -> List String
 agreementFailures c = match find (r => r.slug == c.name) rows
   Some row if row.shape == StraightLine =>
-    map
-      snd
-      (filter
-        (check => not (fst check))
-        (agreement c.entropy c.server c.client c.keyLog))
+    failuresOf (agreement c.entropy c.server c.client c.keyLog)
   _ => []
 
 test "recorded sessions: each completed live row is a session, and each replays in chunks of 97 and of 1 to its bytes, its plaintext and its handshake" =
@@ -562,11 +502,8 @@ secretOf keyLog label = do
 
 -- | The records of a stream, each as its own bytes.
 recordsOf : Bytes -> List Bytes
-recordsOf stream = reverse (cut 0 (recordEnds stream) [])
-  where
-    cut from ends acc = match ends
-      [] => acc
-      end :: rest => cut end rest (B.sliceClamped from end stream :: acc)
+recordsOf stream =
+  map (s => B.sliceClamped s.from s.to stream) (slicesOf stream)
 
 -- | The engine after the first record of `records` that establishes the
 -- handshake.
@@ -597,12 +534,7 @@ connectionOf session = do
 -- | The engine of the session before it has read a byte, and its first
 -- outputs.
 begin : Session -> (Engine, List Output)
-begin session =
-  start
-    (configFor session.anchors)
-    session.entropy
-    session.time
-    session.identity
+begin session = startedOf session.given
 
 -- | `check` of the connection of the fixture's session, or why it cannot be
 -- made.
@@ -611,11 +543,6 @@ withConnection : (Session -> Open -> Expectation) ->
 withConnection check = withSession (session => match connectionOf session
   Err why => fail why
   Ok open => check session open)
-
--- | The secret `n` generations after `secret` (RFC 8446 § 7.2).
-generation : Int -> Prk -> Prk
-generation n secret =
-  if n <= 0 then secret else generation (n - 1) (nextTrafficSecret secret)
 
 -- | The records of `contents` sealed in order under `keys`, as one stream.
 sealed : Protection -> List (ContentType, Bytes) -> Result String Bytes
@@ -654,19 +581,6 @@ sentUnder _ _ _ = Err "that output is not a Transmit"
 -- | A KeyUpdate of `request_update` `value`.
 keyUpdateOf : Int -> Bytes
 keyUpdateOf value = handshakeOf 24 (uint8 value)
-
--- | A NewSessionTicket that the codec reads.
-ticketMessage : Bytes
-ticketMessage =
-  handshakeOf
-    4
-    (B.concat [
-      uint32 3600,
-      uint32 7,
-      vectorOf 1 (asBytes [1, 2]),
-      vectorOf 2 (asBytes [3, 4, 5]),
-      vectorOf 2 none,
-    ])
 
 -- | An alert of `level` and `description` codes.
 alertWith : Int -> Int -> Bytes
@@ -764,34 +678,29 @@ arriving open contents = do
   records <- sealedAt open 0 contents
   Ok (snd (fed open.ready (Received records)))
 
--- | `check` of the outputs of a step that could be made, or why not.
-graded : Result String (List Seen) -> (List Seen -> Expectation) -> Expectation
-graded (Err why) _ = fail why
-graded (Ok out) check = check out
-
 test "after the handshake: a KeyUpdate with request_update 2 is illegal_parameter; one that does not end its record is unexpected_message whether the start or the whole of a message follows; the same KeyUpdate alone is accepted" = withConnection
   (session open => expectRows [
     (
       "request_update 2",
-      graded
+      withLoaded
         (arriving open [(Handshake, keyUpdateOf 2)])
         (refusedWith IllegalParameter),
     ),
     (
       "a KeyUpdate and the first two bytes of a message",
-      graded
+      withLoaded
         (arriving open [(Handshake, B.concat [keyUpdateOf 0, asBytes [4, 0]])])
         (refusedWith UnexpectedMessage),
     ),
     (
       "a KeyUpdate and a whole NewSessionTicket",
-      graded
+      withLoaded
         (arriving open [(Handshake, B.concat [keyUpdateOf 0, ticketMessage])])
         (refusedWith UnexpectedMessage),
     ),
     (
       "the KeyUpdate alone",
-      graded (arriving open [(Handshake, keyUpdateOf 0)]) (expectEqual []),
+      withLoaded (arriving open [(Handshake, keyUpdateOf 0)]) (expectEqual []),
     ),
   ])
 
@@ -823,19 +732,19 @@ test "after the handshake: a NewSessionTicket is read and dropped; tickets and K
     expectRows [
       (
         "one ticket, then data",
-        graded
+        withLoaded
           (receiving open (flood open 1 ticketMessage "after"))
           (expectEqual [SeenDeliver (B.encodeUtf8 "after")]),
       ),
       (
         "tickets at the bound, then data",
-        graded
+        withLoaded
           (receiving open (flood open runBound ticketMessage "after"))
           (expectEqual [SeenDeliver (B.encodeUtf8 "after")]),
       ),
       (
         "tickets one past the bound",
-        graded (receiving
+        withLoaded (receiving
           open
           (flood open (runBound + 1) ticketMessage "after")) (out => expectAll [
           refusedWith UnexpectedMessage out,
@@ -844,7 +753,7 @@ test "after the handshake: a NewSessionTicket is read and dropped; tickets and K
       ),
       (
         "tickets at the bound twice, an application record between",
-        graded
+        withLoaded
           (receiving
             open
             (sealedAt
@@ -861,13 +770,13 @@ test "after the handshake: a NewSessionTicket is read and dropped; tickets and K
       ),
       (
         "KeyUpdates at the bound, then data under the last generation",
-        graded
+        withLoaded
           (receiving open (updateFlood open 0 runBound "after"))
           (expectEqual [SeenDeliver (B.encodeUtf8 "after")]),
       ),
       (
         "KeyUpdates one past the bound",
-        graded (receiving
+        withLoaded (receiving
           open
           (updateFlood open 0 (runBound + 1) "after")) (out => expectAll [
           refusedWith UnexpectedMessage out,
@@ -887,19 +796,19 @@ test "after the handshake: a user_canceled alert counts in the run as a ticket d
     expectRows [
       (
         "user_canceled alerts at the bound, then data",
-        graded
+        withLoaded
           (arriving open (replicate runBound canceled ++ [dataOf "after"]))
           (expectEqual [SeenDeliver (B.encodeUtf8 "after")]),
       ),
       (
         "500 user_canceled alerts, then data",
-        graded
+        withLoaded
           (arriving open (replicate 500 canceled ++ [dataOf "after"]))
           refusedOverBound,
       ),
       (
         "tickets at the bound, an empty application record, then data",
-        graded
+        withLoaded
           (arriving
             open
             (replicate runBound (Handshake, ticketMessage)
@@ -908,7 +817,7 @@ test "after the handshake: a user_canceled alert counts in the run as a ticket d
       ),
       (
         "tickets at the bound, an empty application record, tickets at the bound",
-        graded
+        withLoaded
           (arriving
             open
             (replicate runBound (Handshake, ticketMessage)
@@ -918,7 +827,7 @@ test "after the handshake: a user_canceled alert counts in the run as a ticket d
       ),
       (
         "tickets at the bound, an empty application record, one ticket, then data",
-        graded
+        withLoaded
           (arriving
             open
             (replicate runBound (Handshake, ticketMessage)
@@ -964,7 +873,7 @@ test "after the handshake: a CertificateRequest, which post_handshake_auth was n
           let (name, kind, bytes) = row
           (
             name,
-            graded (arriving open [(Handshake, bytes)]) (out => expectAll [
+            withLoaded (arriving open [(Handshake, bytes)]) (out => expectAll [
               refusedWith UnexpectedMessage out,
               expectEqual
                 (Some (OutOfState (MessageArrived kind)))
@@ -977,19 +886,19 @@ test "after the handshake: user_canceled is dropped and the data after it is rea
   (session open => expectRows [
     (
       "user_canceled, then data",
-      graded
+      withLoaded
         (arriving open [(AlertContent, alertWith 1 90), dataOf "after"])
         (expectEqual [SeenDeliver (B.encodeUtf8 "after")]),
     ),
     (
       "close_notify",
-      graded
+      withLoaded
         (arriving open [(AlertContent, alertWith 1 0)])
         (expectEqual [SeenPeerClosed]),
     ),
     (
       "a fatal internal_error",
-      graded
+      withLoaded
         (arriving open [(AlertContent, alertWith 2 80)])
         (expectEqual [
           SeenClosed
@@ -1001,7 +910,7 @@ test "after the handshake: user_canceled is dropped and the data after it is rea
     ),
     (
       "a warning handshake_failure",
-      graded
+      withLoaded
         (arriving open [(AlertContent, alertWith 1 40)])
         (expectEqual [
           SeenClosed
@@ -1029,95 +938,90 @@ inTurn engine (input :: rest) =
 test "after the handshake: Close sends close_notify and closes the write side, so nothing is sent after it and Send and UpdateKeys give Unsent and change nothing; the peer's data is still read, and its close_notify then closes both directions" = withConnection
   (session open =>
     let (closed, sent) = fed open.ready Close
-    let afterwards =
-      sealedAt open 0 [dataOf "late", (AlertContent, alertWith 1 0)]
-    let (ended, theEnd) = match afterwards
-      Ok records => fed closed (Received records)
-      Err _ => (closed, [])
-    expectRows [
-      (
-        "close_notify is sent and opens as one",
-        match sent
-          [t] =>
-            expectEqual (Ok (AlertContent, alertWith 1 0)) (sentUnder open 0 t)
-          other => fail "expected one record, got \{debug other}",
-      ),
-      (
-        "Send and UpdateKeys after it give Unsent with the input; a second Close gives nothing",
-        expectEqual
-          [[SeenUnsent (Send (B.encodeUtf8 "x"))], [SeenUnsent UpdateKeys], []]
-          (eachOn closed [Send (B.encodeUtf8 "x"), UpdateKeys, Close]),
-      ),
-      (
-        "Send and UpdateKeys before the peer's data change nothing: it is delivered, then its close_notify ends both",
-        match afterwards
-          Err why => fail why
-          Ok records =>
-            expectEqual
+    withLoaded (sealedAt open 0 [
+      dataOf "late",
+      (AlertContent, alertWith 1 0),
+    ]) (records =>
+      let (ended, theEnd) = fed closed (Received records)
+      let (lateData, notify) = match recordEnds records
+        end :: _ => B.splitAt end records
+        [] => (records, empty)
+      expectRows [
+        (
+          "close_notify is sent and opens as one",
+          match sent
+            [t] =>
+              expectEqual
+                (Ok (AlertContent, alertWith 1 0))
+                (sentUnder open 0 t)
+            other => fail "expected one record, got \{debug other}",
+        ),
+        (
+          "Send and UpdateKeys after it give Unsent with the input; a second Close gives nothing",
+          expectEqual
+            [
+              [SeenUnsent (Send (B.encodeUtf8 "x"))],
+              [SeenUnsent UpdateKeys],
+              [],
+            ]
+            (eachOn closed [Send (B.encodeUtf8 "x"), UpdateKeys, Close]),
+        ),
+        (
+          "Send and UpdateKeys before the peer's data change nothing: it is delivered, then its close_notify ends both",
+          expectEqual
+            [
+              [SeenUnsent (Send (B.encodeUtf8 "x"))],
+              [SeenUnsent UpdateKeys],
               [
-                [SeenUnsent (Send (B.encodeUtf8 "x"))],
-                [SeenUnsent UpdateKeys],
-                [
-                  SeenDeliver (B.encodeUtf8 "late"),
-                  SeenPeerClosed,
-                  SeenClosed Shutdown,
-                ],
-              ]
-              (inTurn closed [
-                Send (B.encodeUtf8 "x"),
-                UpdateKeys,
-                Received records,
-              ]),
-      ),
-      (
-        "Send and UpdateKeys between the peer's data and its close_notify change nothing",
-        match afterwards
-          Err why => fail why
-          Ok records =>
-            let (lateData, notify) = match recordEnds records
-              end :: _ => B.splitAt end records
-              [] => (records, empty)
-            expectEqual
-              [
-                [SeenDeliver (B.encodeUtf8 "late")],
-                [SeenUnsent (Send (B.encodeUtf8 "x"))],
-                [SeenUnsent UpdateKeys],
-                [SeenPeerClosed, SeenClosed Shutdown],
-              ]
-              (inTurn closed [
-                Received lateData,
-                Send (B.encodeUtf8 "x"),
-                UpdateKeys,
-                Received notify,
-              ]),
-      ),
-      (
-        "the peer's data is delivered, then its close_notify ends both",
-        expectEqual
-          [
-            SeenDeliver (B.encodeUtf8 "late"),
-            SeenPeerClosed,
-            SeenClosed Shutdown,
-          ]
-          theEnd,
-      ),
-      (
-        "an engine that closed answers every input with its ending alone",
-        expectEqual
-          [
-            [SeenClosed Shutdown],
-            [SeenClosed Shutdown],
-            [SeenClosed Shutdown],
-            [SeenClosed Shutdown],
-          ]
-          (eachOn ended [
-            Received (B.encodeUtf8 "more"),
-            Send (B.encodeUtf8 "x"),
-            UpdateKeys,
-            Close,
-          ]),
-      ),
-    ])
+                SeenDeliver (B.encodeUtf8 "late"),
+                SeenPeerClosed,
+                SeenClosed Shutdown,
+              ],
+            ]
+            (inTurn closed [
+              Send (B.encodeUtf8 "x"),
+              UpdateKeys,
+              Received records,
+            ]),
+        ),
+        (
+          "Send and UpdateKeys between the peer's data and its close_notify change nothing",
+          expectEqual
+            [
+              [SeenDeliver (B.encodeUtf8 "late")],
+              [SeenUnsent (Send (B.encodeUtf8 "x"))],
+              [SeenUnsent UpdateKeys],
+              [SeenPeerClosed, SeenClosed Shutdown],
+            ]
+            (inTurn closed [
+              Received lateData,
+              Send (B.encodeUtf8 "x"),
+              UpdateKeys,
+              Received notify,
+            ]),
+        ),
+        (
+          "the peer's data is delivered, then its close_notify ends both",
+          expectEqual
+            [
+              SeenDeliver (B.encodeUtf8 "late"),
+              SeenPeerClosed,
+              SeenClosed Shutdown,
+            ]
+            theEnd,
+        ),
+        (
+          "an engine that closed answers every input with its ending alone",
+          expectEqual
+            [
+              [SeenClosed Shutdown],
+              [SeenClosed Shutdown],
+              [SeenClosed Shutdown],
+              [SeenClosed Shutdown],
+            ]
+            (eachOn ended closedInputs),
+        ),
+      ]))
 
 test "after the handshake: the peer's close_notify gives PeerClosed and what follows it is ignored; the write side stays open, and Close then sends close_notify and ends the connection" = withConnection
   (session open =>
@@ -1184,13 +1088,13 @@ test "after the handshake: a refusal after our close_notify ends the connection 
       ),
       (
         "tickets one past the bound, after our close_notify",
-        graded
+        withLoaded
           (map (r => snd (fed closed (Received r))) tickets)
           (endedSilently UnexpectedMessage),
       ),
       (
         "tickets one past the bound, before it",
-        graded (receiving open tickets) (refusedWith UnexpectedMessage),
+        withLoaded (receiving open tickets) (refusedWith UnexpectedMessage),
       ),
     ])
 
@@ -1239,7 +1143,7 @@ establishing engine (record :: rest) =
   let (next, out) = fed engine (Received record)
   if any
     (o => match o
-      SeenEstablished _ _ _ _ _ _ => True
+      SeenEstablished _ => True
       _ => False)
     out then
     out
@@ -1252,7 +1156,7 @@ test "before the handshake: UpdateKeys and Send are held and done in order after
     let (afterKeys, first) = fed engine UpdateKeys
     let (held, second) = fed afterKeys (Send (B.encodeUtf8 "held"))
     match establishing held (recordsOf session.recording.server)
-      [SeenTransmit _, SeenEstablished _ _ _ _ _ _, SeenTransmit update, SeenTransmit record] => expectAll
+      [SeenTransmit _, SeenEstablished _, SeenTransmit update, SeenTransmit record] => expectAll
         [
           expectEqual [[], []] [first, second],
           expectEqual

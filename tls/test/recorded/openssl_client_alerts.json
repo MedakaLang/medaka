@@ -191,6 +191,38 @@
       "verdict": "waits"
     },
     {
+      "alert": "protocol_version",
+      "level": "fatal",
+      "name": "a ServerHello with legacy_version 0x0300, supported_versions selecting TLS 1.3",
+      "verdict": "alert"
+    },
+    {
+      "name": "a ServerHello with legacy_version 0x0301, supported_versions selecting TLS 1.3",
+      "verdict": "waits"
+    },
+    {
+      "name": "a ServerHello with legacy_version 0x0304, supported_versions selecting TLS 1.3",
+      "verdict": "waits"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR: legacy_version 0x0300",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR: legacy_version 0x0301",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR: legacy_version 0x0304",
+      "verdict": "alert"
+    },
+    {
       "alert": "illegal_parameter",
       "level": "fatal",
       "name": "HRR: supported_versions 0x0303",

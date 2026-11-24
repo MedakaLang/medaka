@@ -11,8 +11,8 @@
 
    | message | rule | refused |
    |---|---|---|
-   | ServerHello | `serverHelloRule` | no supported_versions; a version, suite, group or session id echo that was not offered; a share X25519 refuses; after a HelloRetryRequest, another suite |
-   | HelloRetryRequest | `retryRule` | no supported_versions (missing_extension); the same version, suite and echo rules; a key_share (the one group offered was shared); no cookie, so nothing would change |
+   | ServerHello | `serverHelloRule` | no supported_versions; a version, suite, group or session id echo that was not offered; a legacy_version of 0x0300; a share X25519 refuses; after a HelloRetryRequest, another suite |
+   | HelloRetryRequest | `retryRule` | no supported_versions (missing_extension); the same version, suite and echo rules; a legacy_version other than 0x0303; a key_share (the one group offered was shared); no cookie, so nothing would change |
    | EncryptedExtensions | `encryptedExtensionsRule` | the extension rules; a server_name that is not empty |
    | CertificateRequest | `certificateRequestRule` | a context that is not empty; no signature_algorithms |
    | Certificate | `certificateRule` | a context that is not empty; no certificate; more than the bound; an entry x509 cannot read; the path `verifyServerPath` refuses |
@@ -191,6 +191,8 @@ public export data Reason =
   | RecordRefused ProtectionError
   | OutOfState Arrival
   | VersionMissing Int
+  | LegacyVersionObsolete Int
+  | RetryLegacyVersion Int
   | OfferMismatch Mismatch
   | ExtensionMisplaced Holder Int
   | ExtensionNotOffered Holder Int
@@ -212,6 +214,8 @@ alertFor (CodecRefused e) = alertOf e
 alertFor (RecordRefused e) = protectionAlert e
 alertFor (OutOfState _) = UnexpectedMessage
 alertFor (VersionMissing _) = ProtocolVersion
+alertFor (LegacyVersionObsolete _) = ProtocolVersion
+alertFor (RetryLegacyVersion _) = IllegalParameter
 alertFor (OfferMismatch _) = IllegalParameter
 alertFor (ExtensionMisplaced _ _) = IllegalParameter
 alertFor (ExtensionNotOffered _ _) = UnsupportedExtension
@@ -376,6 +380,34 @@ selectedVersion hello =
       else
         Err (OfferMismatch (VersionNotOffered v))
 
+-- | The legacy_version of TLS 1.2 (RFC 8446 § 4.1.3).
+tls12Version : Int
+tls12Version = 0x0303
+
+-- | The legacy_version of SSL 3.0.
+ssl3Version : Int
+ssl3Version = 0x0300
+
+{- | A hello that holds supported_versions has its legacy_version ignored
+   (§ 4.2.1), except 0x0300, which aborts the handshake with
+   protocol_version (Appendix D.5). -}
+legacyVersionRule : ServerHello -> Result Reason Unit
+legacyVersionRule hello =
+  if hello.legacyVersion == ssl3Version then
+    Err (LegacyVersionObsolete hello.legacyVersion)
+  else
+    Ok ()
+
+{- | A HelloRetryRequest's legacy_version is 0x0303 (§ 4.1.3), which the
+   client checks (§ 4.1.4); 0x0300 is judged first. -}
+retryLegacyVersionRule : ServerHello -> Result Reason Unit
+retryLegacyVersionRule hello = do
+  () <- legacyVersionRule hello
+  if hello.legacyVersion == tls12Version then
+    Ok ()
+  else
+    Err (RetryLegacyVersion hello.legacyVersion)
+
 -- | `Ok` when the suite is one offered.
 offeredSuite : Int -> Result Reason Int
 offeredSuite suite =
@@ -408,6 +440,7 @@ export
 serverHelloRule : Offer -> Option Retry -> ServerHello -> Result Reason Selected
 serverHelloRule offer retry hello = do
   v <- selectedVersion hello
+  () <- legacyVersionRule hello
   firstFault (answerFault InServerHello offer) hello.extensions
   suite <- helloSuite retry hello.cipherSuite
   echoed offer hello
@@ -435,6 +468,7 @@ retryRule : Offer -> ServerHello -> Result Reason Retry
 retryRule offer hello = do
   _ <- required InRetry supportedVersionsExtension hello.extensions
   _ <- selectedVersion hello
+  () <- retryLegacyVersionRule hello
   firstFault (answerFault InRetry offer) hello.extensions
   suite <- offeredSuite hello.cipherSuite
   echoed offer hello

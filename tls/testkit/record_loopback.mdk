@@ -14,12 +14,14 @@
    written), and writes `tls/test/recorded/openssl_session.json`: the host,
    the clock at the end of the session (inside the leaf's validity, which
    starts when the chain is made and lasts a day), and the DER of the root. It
-   prints
-   the digest, the size and the OpenSSL version a row of
+   prints the digest, the size and the OpenSSL version a row of
    `tls/test/RECORDED.toml` states, and the key log grades.
 
-   The requests, the socket link and `session` are exported, and the live
-   test of `tls/test/loopback_test.mdk` runs the same session through them.
+   The requests and the replies the server gives them, the socket link,
+   `overConnection`, `session` and what the live tests grade of a finished
+   server (`exitText`, `keyUpdateLines`) are exported: the live tests of
+   `tls/test/loopback_test.mdk` and `tls/test/engine_live_test.mdk` and the
+   recorder of `testkit.record_engine` run the same sessions through them.
 
    What a second recording changes: the server's X25519 key, its `random`,
    the three certificates and their keys, the signature, the tickets and
@@ -31,11 +33,13 @@ import bytes.{Bytes}
 import bytes as B
 import crypto.sha256.{sha256}
 import hex.{encode}
-import io.{eprintln, runVerb}
+import io.{eprintln}
 import net.{Connection, close, connect, recv, sendAll, setTimeout}
 import list.{reverse}
+import process.{ExitStatus(..)}
 import string.{join, trim}
-import test_process.{boundedVerbSeconds, scratchDir, underRoot}
+import string as S
+import test_process.{boundedVerbSeconds, underRoot}
 import time.{formatIso, nowDateTime, seconds}
 import x509.lib.names.{ServerIdentity, serverIdentity}
 import testkit.loopback.{
@@ -52,7 +56,7 @@ import testkit.openssl_server.{
   ServerEnd(..),
   ServerInfo(..),
   defaultSetup,
-  withServer,
+  withScratchServer,
 }
 
 -- | The label the recording's 96 bytes of entropy are made from.
@@ -82,6 +86,38 @@ export
 requestTwo : String
 requestTwo = "after update\n"
 
+-- | The reply the server gives a request line: the line reversed, then a
+-- newline (`-rev`).
+replyTo : String -> String
+replyTo request = S.reverse (trim request) ++ "\n"
+
+-- | The reply to the first request.
+export
+replyOne : String
+replyOne = replyTo requestOne
+
+-- | The reply to the second request.
+export
+replyTwo : String
+replyTwo = replyTo requestTwo
+
+-- | The lines the server prints under `-msg` for a session that sends a
+-- KeyUpdate and closes: its own KeyUpdate and the client's close_notify.
+export
+keyUpdateLines : List String
+keyUpdateLines = [
+  "<<< TLS 1.3, Handshake [length 0005], KeyUpdate",
+  ">>> TLS 1.3, Handshake [length 0005], KeyUpdate",
+  "<<< TLS 1.3, Alert [length 0002], warning close_notify",
+]
+
+-- | How the server ended, in words a failure can show.
+export
+exitText : Option ExitStatus -> String
+exitText (Some (Exited code)) = "exited \{intToString code}"
+exitText (Some (Signalled sig _)) = "signalled \{intToString sig}"
+exitText None = "no status"
+
 -- | Where the fixture goes, under the root of the tree.
 export
 fixturePath : Unit -> <Env "MEDAKA_ROOT"> String
@@ -103,6 +139,21 @@ receiveKept conn kept _ = do
   let _ = kept := chunk :: !kept
   Ok chunk
 
+{- | `body` over a connection to the server at `info`, with a timeout of
+   twenty seconds on every read, closed whatever `body` gave. -}
+export
+overConnection : ServerInfo ->
+  (Connection "127.0.0.1" -> <e> Result String a) ->
+  <Net "127.0.0.1" | e> Result String a
+overConnection info body = match connect "127.0.0.1" info.port
+  Err why => Err "could not connect to the server: \{why}"
+  Ok conn =>
+    let ran = match setTimeout conn (seconds 20)
+      Err why => Err "could not set the socket timeout: \{why}"
+      Ok _ => body conn
+    bestEffort "the connection is closed whatever the run gave" (close conn)
+    ran
+
 -- | The outcome of the session against the server at `info`, with every chunk
 -- the socket delivered added to `kept`.
 export
@@ -111,16 +162,11 @@ session : ServerIdentity ->
   Ref (List Bytes) ->
   ServerInfo ->
   <Net "127.0.0.1"> Result String Outcome
-session identity entropy kept info = match connect "127.0.0.1" info.port
-  Err why => Err "could not connect to the server: \{why}"
-  Ok conn => match setTimeout conn (seconds 20)
-    Err why => Err "could not set the socket timeout: \{why}"
-    Ok _ =>
-      let plan = reversePlan (B.encodeUtf8 requestOne) (B.encodeUtf8 requestTwo)
-      let result =
-        runClient identity entropy plan (sendOn conn) (receiveKept conn kept)
-      bestEffort "the connection is closed whatever the run gave" (close conn)
-      mapErr (why => "the client stopped: \{debug why}") result
+session identity entropy kept info = overConnection info (conn =>
+  let plan = reversePlan (B.encodeUtf8 requestOne) (B.encodeUtf8 requestTwo)
+  mapErr
+    (why => "the client stopped: \{debug why}")
+    (runClient identity entropy plan (sendOn conn) (receiveKept conn kept)))
 
 -- | The recording of a finished session, or why there is none: the key log
 -- must grade `match` on every line and for every secret.
@@ -159,26 +205,29 @@ record () = do
   versionRun <- boundedVerbSeconds 10 "openssl" ["version"]
   version <- versionText versionRun
   identity <- recordedIdentity ()
-  dir <- scratchDir ()
   let entropy = entropyFor recordedEntropyLabel
   let kept = Ref []
-  let ran = withServer dir defaultSetup (info => do
+  ((outcome, rootDer), ended) <- withScratchServer defaultSetup (info => do
     outcome <- session identity entropy kept info
     Ok (outcome, info.rootDer))
-  let _ =
-    bestEffort
-      "the scratch directory is removed whatever happened"
-      (runVerb "rm" ["-rf", dir])
-  ((outcome, rootDer), ended) <- ran
   let time = formatIso (nowDateTime ())
   (recording, grades) <- recordingFrom time rootDer entropy outcome kept ended
   let text = recordingText recording
   () <- writeFile (fixturePath ()) text
-  let digest = encode (sha256 (B.encodeUtf8 text))
+  let digest = B.encodeUtf8 text |> sha256 |> encode
   Ok
     "wrote \{fixturePath ()}\nsha256 \{digest}\nbytes \{intToString (B.length (B.encodeUtf8 text))}\nopenssl \{version}\nkey log:\n\{describeGrades grades}"
 
+-- | Prints the report of a recording, or says why there is none and exits 1.
+export
+reported : Result String String -> <Stdout, Stderr> Unit
+reported (Ok report) = println report
+reported (Err why) =
+  eprintln "recording failed: \{why}"
+  exit 1
+
 -- | The version line of `openssl version`, or the failure that names the tool.
+export
 versionText : (Int, String, String) -> Result String String
 versionText (0, out, _) = Ok (trim out)
 versionText (code, _, err) =
@@ -189,8 +238,4 @@ versionText (code, _, err) =
 describeGrades : List (String, KeyLogVerdict) -> String
 describeGrades grades = join "\n" (map (g => "  \{fst g}: \{snd g}") grades)
 
-main = match record ()
-  Ok report => println report
-  Err why =>
-    eprintln "recording failed: \{why}"
-    exit 1
+main = reported (record ())

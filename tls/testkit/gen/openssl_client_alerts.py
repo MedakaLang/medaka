@@ -18,9 +18,10 @@ Run from the repository root:
         tls/test/recorded/openssl_client_alerts.json
 
 Every answer is plaintext, so each crafted message carries fresh random
-bytes (a server random, an X25519 share) and nothing else varies: the file
-holds each deviation's name and the verdict, which does not depend on those
-bytes, so a second run writes the same file.
+bytes (a server random, an X25519 share) and nothing else varies. The file
+holds the version of `openssl`, the `s_client` command line, and for each
+deviation its name and the verdict, none of which depends on those bytes, so
+a second run writes the same file.
 """
 import hashlib
 import json
@@ -147,8 +148,9 @@ def selected(group=0x001d, key=None):
     return ext(51, u16(group) + u16(len(key)) + key)
 
 
-def retry(sid, exts, suite=0x1303):
-    return server_hello(sid, random=HRR_RANDOM, suite=suite, exts=exts)
+def retry(sid, exts, suite=0x1303, legacy=0x0303):
+    return server_hello(sid, random=HRR_RANDOM, suite=suite, exts=exts,
+                        legacy=legacy)
 
 
 VERSION_13 = ext(43, u16(0x0304))
@@ -245,6 +247,18 @@ def cases():
          lambda sid: [(22, server_hello(sid), b'\x00\x00')]),
         ('a warning-level alert (user_canceled) first',
          lambda sid: [(21, b'\x01\x5a')]),
+        ('a ServerHello with legacy_version 0x0300, supported_versions selecting TLS 1.3',
+         lambda sid: [server_hello(sid, legacy=0x0300)]),
+        ('a ServerHello with legacy_version 0x0301, supported_versions selecting TLS 1.3',
+         lambda sid: [server_hello(sid, legacy=0x0301)]),
+        ('a ServerHello with legacy_version 0x0304, supported_versions selecting TLS 1.3',
+         lambda sid: [server_hello(sid, legacy=0x0304)]),
+        ('HRR: legacy_version 0x0300',
+         lambda sid: [retry(sid, [VERSION_13, COOKIE], legacy=0x0300)]),
+        ('HRR: legacy_version 0x0301',
+         lambda sid: [retry(sid, [VERSION_13, COOKIE], legacy=0x0301)]),
+        ('HRR: legacy_version 0x0304',
+         lambda sid: [retry(sid, [VERSION_13, COOKIE], legacy=0x0304)]),
         ('HRR: supported_versions 0x0303',
          lambda sid: [retry(sid, [ext(43, u16(0x0303)), COOKIE])]),
         ('HRR then a second HRR',
@@ -350,4 +364,5 @@ def main():
         out.write('\n')
 
 
-main()
+if __name__ == '__main__':
+    main()

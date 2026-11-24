@@ -18,7 +18,7 @@
      and under `hkdfLabel "key" _ 16`. These are AES-128 keys: this
      project has none, so only the label and the HKDF are graded.
    - `secret` (15): `extract` under the stated salt, none when the text
-     says all zero octets, and, for the 10 stated salts, `extractWith`.
+     says all zero octets, and, for each stated salt, `extractWith`.
    - `finished` (11): `mac (finishedKey base)` of the transcript hash.
    - The chain from the private keys, in each trace that has one.
    - The Finished of section 3 through the module's own exports: the client

@@ -24,10 +24,8 @@
 
    A missing openssl fails the test with a message naming it. Runs natively
    only: it spawns a process and opens a socket. -}
-import io.{runVerb}
-import test.{Expectation(..), expectAll, expectEqual, fail}
-import test_process.{scratchDir}
-import testkit.openssl_server.{withServer}
+import test.{Expectation(..), expectEqual, fail}
+import testkit.openssl_server.{withScratchServer}
 import testkit.record_engine.{Row(..), problems, rows, runLive}
 
 -- | The row named `slug`, graded against a fresh server, or why it cannot be
@@ -36,16 +34,9 @@ liveRow : String ->
   <Clock, Exec, FileRead, FileWrite, Net "127.0.0.1"> Expectation
 liveRow slug = match find (r => r.slug == slug) rows
   None => fail "no row of the engine's live sessions is named \{slug}"
-  Some row => match scratchDir ()
-    Err why => fail "no scratch directory: \{why}"
-    Ok dir =>
-      let served = withServer dir row.setup (runLive row (Ref []))
-      let graded = match served
-        Err why => fail why
-        Ok (live, ended) => expectEqual [] (problems row live ended)
-      match runVerb "rm" ["-rf", dir]
-        Ok (0, _, _) => graded
-        _ => expectAll [graded, fail "could not remove \{dir}"]
+  Some row => match withScratchServer row.setup (runLive row (Ref []))
+    Err why => fail why
+    Ok (live, ended) => expectEqual [] (problems row live ended)
 
 test "live: a P-256 chain, data both ways, a KeyUpdate each way, close_notify, and the key log" =
   liveRow "p256"

@@ -14,6 +14,9 @@
    (a module that uses it at one effect and runs another client at another
    is refused).
 
+   An `Unsent` output (a `Send` or `UpdateKeys` given after the engine's own
+   close_notify) is kept among the run's outputs and sends nothing.
+
    `replayTransport size stream` serves a recorded server stream in chunks
    of `size` bytes (at least one) and sends nowhere: the run's record of the
    bytes sent is what a replay compares. `replayFunctions` is its two
@@ -79,6 +82,7 @@ absorbOne loop (Deliver bytes) =
   { loop | delivered = loop.delivered + B.length bytes }
 absorbOne loop (Established _) = { loop | established = True }
 absorbOne loop PeerClosed = loop
+absorbOne loop (Unsent _) = loop
 absorbOne loop (Closed _) = { loop | closed = True }
 
 -- | Sends the bytes of every `Transmit`, in order.
@@ -86,9 +90,9 @@ transmitAll : (Bytes -> <e> Result String Unit) ->
   List Output ->
   <e> Result String Unit
 transmitAll _ [] = Ok ()
-transmitAll send ((Transmit bytes) :: rest) = match send bytes
-  Err why => Err why
-  Ok () => transmitAll send rest
+transmitAll send ((Transmit bytes) :: rest) = do
+  () <- send bytes
+  transmitAll send rest
 transmitAll send (_ :: rest) = transmitAll send rest
 
 -- | Whether the loop has reached a point.
@@ -124,22 +128,19 @@ driven : (Bytes -> <e> Result String Unit) ->
 driven send receive = go
   where
     go loop = match loop.pending
-      cue :: rest if reached
-        loop
-        cue.at => match stepped send { loop | pending = rest } cue.input
-        Err why => Err why
-        Ok next => go next
+      cue :: rest if reached loop cue.at => do
+        next <- stepped send { loop | pending = rest } cue.input
+        go next
       _ =>
         if loop.closed then
           Ok (runOf loop)
-        else match receive ()
-          Err why => Err why
-          Ok chunk =>
-            if B.isEmpty chunk then
-              Ok (runOf loop)
-            else match stepped send loop (Received chunk)
-              Err why => Err why
-              Ok next => go next
+        else do
+          chunk <- receive ()
+          if B.isEmpty chunk then
+            Ok (runOf loop)
+          else do
+            next <- stepped send loop (Received chunk)
+            go next
 
 {- | The run of an engine and its first outputs, as `start` returns them,
    over a transport given as its two functions, the application giving each

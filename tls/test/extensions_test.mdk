@@ -35,6 +35,7 @@ import testkit.codec.{
 }
 import x509.testkit.shared.{digest, expectLinear}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows, pattern}
+import lib.client_hello.{offeredSchemes}
 import lib.codec_error.{CodecError(..)}
 import lib.extensions.{
   Extension(..),
@@ -42,7 +43,6 @@ import lib.extensions.{
   cookie,
   cookieBytes,
   ecdsaSecp256r1Sha256,
-  ecdsaSecp384r1Sha384,
   emptyBody,
   extensionBlock,
   extensionBlockBytes,
@@ -55,12 +55,7 @@ import lib.extensions.{
   keySharesOfferedBytes,
   namedGroups,
   namedGroupsBytes,
-  rsaPkcs1Sha256,
-  rsaPkcs1Sha384,
-  rsaPkcs1Sha512,
   rsaPssRsaeSha256,
-  rsaPssRsaeSha384,
-  rsaPssRsaeSha512,
   serverNames,
   serverNamesBytes,
   signatureSchemes,
@@ -680,19 +675,6 @@ test "domain: the supported_groups writer gives the bytes the builder builds, an
   ]
 
 -- # signature_algorithms
-
--- | The eight schemes this client offers.
-offeredSchemes : List Int
-offeredSchemes = [
-  ecdsaSecp256r1Sha256,
-  ecdsaSecp384r1Sha384,
-  rsaPssRsaeSha256,
-  rsaPssRsaeSha384,
-  rsaPssRsaeSha512,
-  rsaPkcs1Sha256,
-  rsaPkcs1Sha384,
-  rsaPkcs1Sha512,
-]
 
 -- | The DSA code points RFC 8446 reserves and RFC 8448's ClientHellos offer
 -- (erratum 5720).

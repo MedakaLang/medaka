@@ -24,6 +24,18 @@ import fs.{isFile}
 import string.{trim}
 import test_process.{boundedVerbSeconds}
 
+-- | The certificates a server with this chain sends: the leaf and the
+-- intermediate, since the root is the client's anchor and is not sent.
+export
+certificatesSent : Int
+certificatesSent = 2
+
+-- | The certificates of a path the engine accepts: those sent, then the
+-- anchor.
+export
+pathLength : Int
+pathLength = certificatesSent + 1
+
 -- | The key of the leaf certificate.
 public export data LeafKey = EcLeaf | RsaLeaf deriving (Eq, Debug)
 
@@ -31,14 +43,14 @@ public export data LeafKey = EcLeaf | RsaLeaf deriving (Eq, Debug)
 export
 toolFailure : String -> Int -> String -> String
 toolFailure what code detail =
-  "openssl \{what}: exit \{intToString code}, \{trim detail}. The live loopback test needs the `openssl` command line tool (3.x) on PATH."
+  "openssl \{what}: exit \{intToString code}, \{trim detail}. The tests that start an `openssl s_server` (`tls/test/loopback_test.mdk`, `tls/test/engine_live_test.mdk`) and the recorders need the `openssl` command line tool (3.x) on PATH."
 
 -- | Runs `openssl` on `args`; `what` names the step in a failure.
 openssl : String -> List String -> <Exec> Result String Unit
 openssl what args = match boundedVerbSeconds 60 "openssl" args
   Err e =>
     Err
-      "openssl \{what} could not run: \{e}. The live loopback test needs the `openssl` command line tool."
+      "openssl \{what} could not run: \{e}. The tests that start an `openssl s_server` and the recorders need the `openssl` command line tool."
   Ok (0, _, _) => Ok ()
   Ok (code, _, err) => Err (toolFailure what code err)
 
@@ -80,47 +92,52 @@ keyArgs : LeafKey -> List String
 keyArgs EcLeaf = ecKey
 keyArgs RsaLeaf = ["-newkey", "rsa:2048"]
 
--- | Makes the key and certificate request for `subject`, then the
--- certificate under `issuer` with the extensions of `extFile`.
-issued : String ->
-  String ->
-  List String ->
-  String ->
-  String ->
-  String ->
-  String ->
-  <Exec> Result String Unit
-issued dir name key subject issuer extFile days = do
+-- | One certificate to make: its file name, the `req -newkey` arguments of
+-- its key, its subject, the name of the issuer, the extension file it takes
+-- and the days it is valid.
+data Issue = Issue {
+  name : String,
+  key : List String,
+  subject : String,
+  issuer : String,
+  extFile : String,
+  days : String,
+}
+
+-- | Makes the key and certificate request of `issue` in `dir`, then its
+-- certificate under the issuer.
+issued : String -> Issue -> <Exec> Result String Unit
+issued dir issue = do
   () <- openssl
-    "req \{name}"
+    "req \{issue.name}"
     ([
         "req",
         "-new",
         "-nodes",
         "-keyout",
-        "\{dir}/\{name}.key",
+        "\{dir}/\{issue.name}.key",
         "-out",
-        "\{dir}/\{name}.csr",
+        "\{dir}/\{issue.name}.csr",
         "-subj",
-        subject,
+        issue.subject,
       ]
-      ++ key)
-  openssl "x509 \{name}" [
+      ++ issue.key)
+  openssl "x509 \{issue.name}" [
     "x509",
     "-req",
     "-in",
-    "\{dir}/\{name}.csr",
+    "\{dir}/\{issue.name}.csr",
     "-CA",
-    "\{dir}/\{issuer}.pem",
+    "\{dir}/\{issue.issuer}.pem",
     "-CAkey",
-    "\{dir}/\{issuer}.key",
+    "\{dir}/\{issue.issuer}.key",
     "-CAcreateserial",
     "-out",
-    "\{dir}/\{name}.pem",
+    "\{dir}/\{issue.name}.pem",
     "-days",
-    days,
+    issue.days,
     "-extfile",
-    "\{dir}/\{extFile}",
+    "\{dir}/\{issue.extFile}",
   ]
 
 {- | The chain of the module comment in `dir` (which must exist), its leaf
@@ -149,22 +166,22 @@ makeAuthority dir leafKey = do
       ]
       ++ ecKey
       ++ rootExtensions)
-  () <- issued
-    dir
-    "inter"
-    ecKey
-    "/CN=medaka test intermediate"
-    "root"
-    "inter.ext"
-    "2"
-  () <- issued
-    dir
-    "leaf"
-    (keyArgs leafKey)
-    "/CN=localhost"
-    "inter"
-    "leaf.ext"
-    "1"
+  () <- issued dir Issue {
+    name = "inter",
+    key = ecKey,
+    subject = "/CN=medaka test intermediate",
+    issuer = "root",
+    extFile = "inter.ext",
+    days = "2",
+  }
+  () <- issued dir Issue {
+    name = "leaf",
+    key = keyArgs leafKey,
+    subject = "/CN=localhost",
+    issuer = "inter",
+    extFile = "leaf.ext",
+    days = "1",
+  }
   () <- openssl "x509 root DER" [
     "x509",
     "-in",

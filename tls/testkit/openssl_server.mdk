@@ -10,8 +10,9 @@
    >   -cert <dir>/leaf.pem -key <dir>/leaf.key -cert_chain <dir>/inter.pem
    >   -keylogfile <dir>/keylog.txt
 
-   with the changes `setup` asks for, reads the port from the `ACCEPT [::]:<port>` line it prints, runs `body`
-   with the port and the key log path, and then stops the server: it waits
+   with the changes `setup` asks for, reads the port from the
+   `ACCEPT [::]:<port>` line it prints, runs `body` with the port and the key
+   log path, and then stops the server: it waits
    for the server to exit by itself (`-naccept 1` ends the server with its
    one connection), asks it to terminate after that deadline, kills it after
    a second one, and releases the handle. `body` returns a `Result`, so a
@@ -31,8 +32,8 @@
    for a client certificate (`-verify 1`) or requires one (`-Verify 1`), and
    whether it answers a ClientHello with a HelloRetryRequest that holds a
    cookie (`-stateless`). With `-rev` the server does not take the stateless
-   path, so a setup that is `stateless` and `reversed` is an `Err`: it would
-   run a session that never retries.
+   path, so a `ServerMode` is one of the three the server runs: `Reversed`
+   (`-rev`), `Plain` (neither) and `Stateless` (`-stateless`).
 
    `openssl` missing, or unable to make the authority or start, is an
    `Err` that names the tool: the live test fails, it never skips.
@@ -60,7 +61,8 @@ import process.{
   tryRead,
 }
 import string.{join, lines, split, startsWith, toInt, trim}
-import test_process.{boundedVerbSeconds}
+import io.{runVerb}
+import test_process.{boundedVerbSeconds, scratchDir}
 import time.{elapsedSince, millis, monotonic, sleep}
 import testkit.authority.{LeafKey(..), makeAuthority, toolFailure}
 
@@ -71,14 +73,22 @@ public export data ClientAuth =
   | RequireCertificate
   deriving (Eq, Debug)
 
+-- | How the server answers: each line reversed, as it is, or with a
+-- HelloRetryRequest that holds a cookie. A server that reverses does not
+-- retry, so the two never combine.
+public export data ServerMode =
+  | Reversed
+  | Plain
+  | Stateless
+  deriving (Eq, Debug)
+
 -- | What differs between the servers of different tests.
 public export data ServerSetup = ServerSetup {
   leaf : LeafKey,
   groups : List String,
   tickets : Option Int,
   clientAuth : ClientAuth,
-  stateless : Bool,
-  reversed : Bool,
+  mode : ServerMode,
 } deriving (Eq, Debug)
 
 {- | The server of the straight-line session: a P-256 leaf, X25519, the
@@ -90,8 +100,7 @@ defaultSetup = ServerSetup {
   groups = ["X25519"],
   tickets = None,
   clientAuth = NoClientCertificate,
-  stateless = False,
-  reversed = True,
+  mode = Reversed,
 }
 
 -- | Where the running server listens, where it writes its key log, and the
@@ -123,12 +132,17 @@ exitSeconds = 20
 graceSeconds : Int
 graceSeconds = 3
 
+-- | The command-line word of a mode.
+modeArgs : ServerMode -> List String
+modeArgs Reversed = ["-rev"]
+modeArgs Plain = []
+modeArgs Stateless = ["-stateless"]
+
 -- | The command-line words of the options of `setup` that take an argument or
 -- stand alone.
 setupArgs : ServerSetup -> List String
 setupArgs setup =
-  (if setup.reversed then ["-rev"] else [])
-    ++ (if setup.stateless then ["-stateless"] else [])
+  modeArgs setup.mode
     ++ ["-groups", join ":" setup.groups]
     ++ (match setup.tickets
       Some n => ["-num_tickets", intToString n]
@@ -312,21 +326,32 @@ withServer : String ->
   ServerSetup ->
   (ServerInfo -> <e> Result String a) ->
   <Exec, Clock, FileRead, FileWrite | e> Result String (a, ServerEnd)
-withServer dir setup body =
-  if setup.stateless && setup.reversed then
-    Err
-      "openssl s_server does not retry a ClientHello under -rev: a stateless setup must not be reversed"
-  else do
-    path <- locateOpenssl ()
-    rootDer <- makeAuthority dir setup.leaf
-    match start path (options dir setup)
-      Err (StartRejected why) =>
-        Err
-          "openssl s_server could not be started (\{rejection why}): the `openssl` command line tool is needed on PATH"
-      Err (StartCleanupPending why _) =>
-        Err
-          "openssl s_server could not be started (\{rejection why}) and the half-launched process may still run: stop any `openssl s_server` left (`pgrep -a openssl`) and run the test again"
-      Ok p => runStarted p dir rootDer body
+withServer dir setup body = do
+  path <- locateOpenssl ()
+  rootDer <- makeAuthority dir setup.leaf
+  match start path (options dir setup)
+    Err (StartRejected why) =>
+      Err
+        "openssl s_server could not be started (\{rejection why}): the `openssl` command line tool is needed on PATH"
+    Err (StartCleanupPending why _) =>
+      Err
+        "openssl s_server could not be started (\{rejection why}) and the half-launched process may still run: stop any `openssl s_server` left (`pgrep -a openssl`) and run the test again"
+    Ok p => runStarted p dir rootDer body
+
+{- | `withServer` in a scratch directory made for the call and removed after
+   it. A directory that cannot be removed is an `Err`, which names the
+   directory after whatever `body` gave. -}
+export
+withScratchServer : ServerSetup ->
+  (ServerInfo -> <e> Result String a) ->
+  <Exec, Clock, FileRead, FileWrite | e> Result String (a, ServerEnd)
+withScratchServer setup body = do
+  dir <- scratchDir ()
+  let served = withServer dir setup body
+  match (served, runVerb "rm" ["-rf", dir])
+    (_, Ok (0, _, _)) => served
+    (Err why, _) => Err "\{why}; and \{dir} could not be removed"
+    (Ok _, _) => Err "\{dir} could not be removed"
 
 -- | The part of a refused launch a message can name.
 rejection : ProcessError -> String
@@ -339,7 +364,7 @@ options dir setup = SpawnOptions {
   argv = serverArgs dir setup,
   cwd = dir,
   env = [],
-  stdin = if setup.reversed then Null else Piped,
+  stdin = if setup.mode == Reversed then Null else Piped,
   stdout = Piped,
   stderr = Piped,
   group = OwnGroup,

@@ -1,6 +1,7 @@
 {- | The engine of `lib.engine` against a hostile server: every deviation a
-   scripted peer makes is refused with the alert of the table, the engine is
-   silent afterwards, and every loop a peer controls is bounded.
+   scripted peer makes is refused with the alert `lib.handshake_rules.alertFor`
+   names for its reason, the engine is silent afterwards, and every loop a
+   peer controls is bounded.
 
    The peer is `testkit.scripted_peer`: the server stream of the recorded
    session opened with the keys its recorded entropy derives, mutated at the
@@ -9,12 +10,12 @@
    the client sent, a HelloRetryRequest). Every refusal row runs one
    combinator, `refusal`: the step that refused outputs one alert and the
    ending and nothing else, the alert opens under the client keys of the
-   moment and is fatal with the table's description, and a closed engine
-   answers every later input with its ending alone.
+   moment and is fatal with the description `alertFor` gives the reason, and
+   a closed engine answers every later input with its ending alone.
 
    What each test claims:
 
-   - `domain:` rows: one control per class of the alert table that is
+   - `domain:` rows: one control per class of `alertFor`'s mapping that is
      refused before any signature, over constructed plaintext messages and
      no file, so they run under both engines.
    - classes of a recorded session: the classes that need a sealed record or
@@ -40,7 +41,7 @@ import crypto.sha256.{sha256}
 import json.{Json(..), parse}
 import json as J
 import list.{drop, findIndex, get, head, lookup, replicate, reverse, take}
-import time.{DateTime, fromEpochSeconds, parseIso}
+import time.{DateTime, formatIso, fromEpochSeconds}
 import test.{
   Expectation,
   expectAll,
@@ -51,15 +52,15 @@ import test.{
   pass,
 }
 import test_process.{underRoot}
-import x509.lib.certificate.{Certificate, certificateFromDer}
+import x509.lib.certificate.{Certificate}
 import x509.lib.chain.{PathRefusal(..)}
-import x509.lib.names.{ServerIdentity, serverIdentity}
+import x509.lib.names.{ServerIdentity}
 import x509.lib.signature.{SignatureRefusal(..)}
 import x509.testkit.shared.{expectLinear}
 import xcrypto.testkit.timing.{bestOf}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..), fatal}
-import lib.client_hello.{HandshakeEntropy, clientHelloMessage, handshakeEntropy}
+import lib.client_hello.{HandshakeEntropy, clientHelloMessage}
 import lib.codec_error.{CodecError(..)}
 import lib.engine.{
   Config(..),
@@ -97,7 +98,7 @@ import lib.record.{
   readAlert,
 }
 import lib.record_protection.{ProtectionError(..), protectionOf, unprotect}
-import lib.wire.{Reader, readerOf, remaining}
+import lib.wire.{readerOf}
 import testkit.build.{
   certificateBody,
   extensionBlockOf,
@@ -106,12 +107,24 @@ import testkit.build.{
   none,
   serverHelloBody,
   uint16,
-  uint32,
   uint8,
   vectorOf,
 }
-import testkit.loopback.{Recording(..), recordingOf}
-import testkit.record_loopback.{fixturePath}
+import testkit.engine_run.{replayChunk}
+import testkit.engine_fixture as ES
+import testkit.engine_session.{
+  Seen(..),
+  Start,
+  closedInputs,
+  endingIn,
+  isNoIssuer,
+  recordEnds,
+  seenOf,
+  startFrom,
+  ticketMessage,
+  withLoaded,
+}
+import testkit.loopback.{Recording(..), member}
 import testkit.scripted_peer.{
   Epoch(..),
   Peer(..),
@@ -144,28 +157,19 @@ data Setup = Setup {
   clientHello : Bytes,
 }
 
--- | The setup of the 96 bytes of entropy `seed` for the host `host`.
-setupFor : Bytes ->
-  String ->
-  DateTime ->
-  List Certificate ->
-  Result String Setup
-setupFor seed host clock roots = do
-  entropy <- mapErr
-    (why => "the entropy is refused: \{debug why}")
-    (handshakeEntropy seed)
-  identity <- mapErr
-    (why => "the host is not an identity: \{debug why}")
-    (serverIdentity host)
+-- | The setup of the values an engine starts from: the ClientHello it sends
+-- and the session id that carries.
+setupFor : Start -> Result String Setup
+setupFor at = do
   hello <- mapErr
     (why => "the ClientHello is refused: \{debug why}")
-    (clientHelloMessage identity entropy None)
+    (clientHelloMessage at.peerIdentity at.seed None)
   offer <- mapErr (why => "the offer is refused: \{debug why}") (offerOf hello)
   Ok Setup {
-    entropy = entropy,
-    identity = identity,
-    time = clock,
-    anchors = roots,
+    entropy = at.seed,
+    identity = at.peerIdentity,
+    time = at.clock,
+    anchors = at.roots,
     legacyId = offer.sessionId,
     clientHello = hello,
   }
@@ -173,11 +177,12 @@ setupFor seed host clock roots = do
 -- | A session of constructed bytes: no file, no anchor, the host localhost.
 bare : Unit -> Result String (Setup, Peer)
 bare () = do
-  setup <- setupFor
-    (B.fromArrayAssumeByteDomain (arrayMakeWith 96 (+ 1)))
-    "localhost"
-    (fromEpochSeconds 1700000000)
+  at <- startFrom
     []
+    (formatIso (fromEpochSeconds 1700000000))
+    "localhost"
+    (B.fromArrayAssumeByteDomain (arrayMakeWith 96 (+ 1)))
+  setup <- setupFor at
   Ok (
     setup,
     Peer {
@@ -188,43 +193,25 @@ bare () = do
     },
   )
 
--- | The recording, what an engine starts from, and the peer.
-data Session = Session { recording : Recording, setup : Setup, peer : Peer }
+-- | The recording, what an engine starts from, and the peer rebuilt from it.
+data Scripted = Scripted { recorded : Recording, setup : Setup, peer : Peer }
 
 -- | The session of the recorded fixture, or why it cannot be read.
-loaded : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Session
+loaded : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Scripted
 loaded () = do
-  text <- mapErr
-    (why => "could not read the fixture: \{why}")
-    (readFile (fixturePath ()))
-  recording <- recordingOf text
-  roots <- mapErr
-    (why => "an anchor is not a certificate: \{debug why}")
-    (traverse certificateFromDer recording.anchors)
-  clock <- toResult "the time is not ISO 8601" (parseIso recording.time)
-  setup <- setupFor recording.entropy recording.host clock roots
-  peer <- peerOf setup.entropy recording.client recording.server
-  Ok Session { recording = recording, setup = setup, peer = peer }
+  shared <- ES.loaded ()
+  setup <- setupFor shared.given
+  peer <- peerOf setup.entropy shared.recording.client shared.recording.server
+  Ok Scripted { recorded = shared.recording, setup = setup, peer = peer }
 
 -- | `check` of the recorded session, or the failure to read it.
-withSession : (Session -> Expectation) ->
-  <FileRead, Env "MEDAKA_ROOT"> Expectation
-withSession check = match loaded ()
-  Err why => fail why
-  Ok session => check session
-
--- | `check` of the recorded session, for a check that reads the clock.
-withTimedSession : (Session -> <Clock> Expectation) ->
-  <FileRead, Env "MEDAKA_ROOT", Clock> Expectation
-withTimedSession check = match loaded ()
-  Err why => fail why
-  Ok session => check session
+withSession : (Scripted -> <e> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT" | e> Expectation
+withSession check = withLoaded (loaded ()) check
 
 -- | `check` of the constructed session, or the failure to make it.
 withBare : (Setup -> Peer -> Expectation) -> Expectation
-withBare check = match bare ()
-  Err why => fail why
-  Ok (setup, peer) => check setup peer
+withBare check = withLoaded (bare ()) (pair => check (fst pair) (snd pair))
 
 -- # Driving an engine
 
@@ -264,11 +251,6 @@ received played chunks = fold (p b => fed p (Received b)) played chunks
 outputsOf : Played -> List Output
 outputsOf played = flatMap identity (reverse played.steps)
 
--- | The ending of an output, if it is one.
-endingOf : Output -> Option Ending
-endingOf (Closed e) = Some e
-endingOf _ = None
-
 -- | Whether an output is a `Transmit`.
 isTransmit : Output -> Bool
 isTransmit (Transmit _) = True
@@ -304,7 +286,7 @@ data Reaction =
 
 -- | The reaction the outputs of a step show.
 reactionOf : List Output -> Reaction
-reactionOf outputs = match filterMap endingOf outputs
+reactionOf outputs = match filterMap endingIn outputs
   (AlertSent d _) :: _ => Alerted d
   (AlertReceived _) :: _ => Ended
   _ => if any isTransmit outputs then Retried else Waits
@@ -314,6 +296,11 @@ reactionOf outputs = match filterMap endingOf outputs
 onTheWire : Reaction -> Reaction
 onTheWire Ended = Waits
 onTheWire other = other
+
+-- | The reaction of a fresh engine of `setup` to `stream`, fed whole.
+reactionToStream : Setup -> Bytes -> Reaction
+reactionToStream setup stream =
+  reactionOf (received (fresh setup) [stream]).last
 
 -- | The first record of `bytes`.
 firstRecord : Bytes -> Result String Record
@@ -362,15 +349,6 @@ expecting d holds =
 -- | A refusal sent in the clear.
 expectingClear : AlertDescription -> (Reason -> Bool) -> Expected
 expectingClear d holds = Expected { alert = d, reason = holds, under = InClear }
-
--- | One input of each kind.
-closedInputs : List Input
-closedInputs = [
-  Received (B.encodeUtf8 "more"),
-  Send (B.encodeUtf8 "data"),
-  UpdateKeys,
-  Close,
-]
 
 -- | Every later input gives the ending alone, and nothing is transmitted.
 silentAfter : Engine -> Ending -> Expectation
@@ -461,7 +439,14 @@ cookieOf = extensionOf 44 (vectorOf 2 (B.encodeUtf8 "abcd"))
 -- byte `compression`, the random `random` and the extensions `exts`.
 helloWith : Bytes -> Int -> Int -> Bytes -> List Bytes -> Bytes
 helloWith sessionId suite compression random exts =
-  handshakeOf 2 (serverHelloBody 0x0303 random sessionId suite compression exts)
+  helloVersioned 0x0303 sessionId suite compression random exts
+
+-- | `helloWith` whose legacy_version is `version`.
+helloVersioned : Int -> Bytes -> Int -> Int -> Bytes -> List Bytes -> Bytes
+helloVersioned version sessionId suite compression random exts =
+  handshakeOf
+    2
+    (serverHelloBody version random sessionId suite compression exts)
 
 -- | A ServerHello with TLS 1.3 selected, the base point as its share and
 -- the extensions `more` after them.
@@ -493,19 +478,6 @@ changeCipherSpec = Plain ChangeCipherSpec legacyRecordVersion (uint8 1)
 -- | A KeyUpdate message that asks for nothing.
 keyUpdateMessage : Bytes
 keyUpdateMessage = handshakeOf 24 (uint8 0)
-
--- | A NewSessionTicket the codec reads.
-ticketMessage : Bytes
-ticketMessage =
-  handshakeOf
-    4
-    (B.concat [
-      uint32 3600,
-      uint32 7,
-      vectorOf 1 (asBytes [1, 2]),
-      vectorOf 2 (asBytes [3, 4, 5]),
-      vectorOf 2 none,
-    ])
 
 -- | The header of a record of type `ct` whose length field says `len`.
 headerOf : Int -> Int -> Bytes
@@ -553,10 +525,6 @@ isCompression _ = False
 isUnreadable : Reason -> Bool
 isUnreadable (CertificateUnreadable 0 _) = True
 isUnreadable _ = False
-
-isNoIssuer : Reason -> Bool
-isNoIssuer (PathRefused (NoIssuer _)) = True
-isNoIssuer _ = False
 
 isSchemeMisfit : Reason -> Bool
 isSchemeMisfit (SignatureRefused (RsaSchemeOnEcKey _ _)) = True
@@ -672,7 +640,7 @@ domainRows setup peer =
       [inClear (B.concat [goodHello sid, uint8 8])],
   ]
 
-test "domain: one control per class of the alert table that is refused before any signature, each with its alert, its class and silence after it" =
+test "domain: one control per class of `lib.handshake_rules.alertFor` that is refused before any signature, each with its alert, its class and silence after it" =
   withBare (setup peer => expectRows (domainRows setup peer))
 
 -- | The reaction of a fresh engine to `count` change_cipher_spec records, a
@@ -683,7 +651,7 @@ afterChangeCipherSpecs setup count = do
   stream <- renderClear
     (replicate count changeCipherSpec
       ++ [inClear (goodHello setup.legacyId), junkRecord])
-  Ok (reactionOf (received (fresh setup) [stream]).last)
+  Ok (reactionToStream setup stream)
 
 test "domain: change_cipher_spec records up to the bound are dropped and the ServerHello after them is accepted; one more is refused" = withBare
   (setup _ => expectAll [
@@ -738,6 +706,64 @@ versionRows setup peer =
       (helloWith sid 0xc02f 0 retryRandom []),
   ]
 
+{- | The rows of a hello's legacy_version when it holds supported_versions: a
+   HelloRetryRequest must hold 0x0303, and 0x0300 aborts the handshake with
+   protocol_version for either hello; any other value in a ServerHello is
+   ignored. -}
+legacyVersionRows : Setup -> Peer -> List (String, Expectation)
+legacyVersionRows setup peer =
+  let sid = setup.legacyId
+  let retryAs version =
+    inClear
+      (helloVersioned version sid 0x1303 0 retryRandom [selects13, cookieOf])
+  let helloAs version =
+    inClear
+      (helloVersioned version sid 0x1303 0 serverRandom [
+        selects13,
+        shareOf 0x001d goodShare,
+      ])
+  let row name expected piece =
+    refusedRow
+      name
+      peer
+      expected
+      (configFor setup.anchors)
+      setup
+      (renderClear [piece])
+  let taken name piece = (
+    name,
+    expectEqual (Ok Waits) (map (reactionToStream setup) (renderClear [piece])),
+  )
+  [
+    (
+      "HRR: legacy_version 0x0303 is answered by a second ClientHello",
+      expectEqual
+        (Ok Retried)
+        (map (reactionToStream setup) (renderClear [retryAs 0x0303])),
+    ),
+    row
+      "HRR: legacy_version 0x0301"
+      (expectingClear IllegalParameter (== RetryLegacyVersion 0x0301))
+      (retryAs 0x0301),
+    row
+      "HRR: legacy_version 0x0304"
+      (expectingClear IllegalParameter (== RetryLegacyVersion 0x0304))
+      (retryAs 0x0304),
+    row
+      "HRR: legacy_version 0x0300"
+      (expectingClear ProtocolVersion (== LegacyVersionObsolete 0x0300))
+      (retryAs 0x0300),
+    row
+      "ServerHello: legacy_version 0x0300"
+      (expectingClear ProtocolVersion (== LegacyVersionObsolete 0x0300))
+      (helloAs 0x0300),
+    taken "ServerHello: legacy_version 0x0301 is ignored" (helloAs 0x0301),
+    taken "ServerHello: legacy_version 0x0304 is ignored" (helloAs 0x0304),
+  ]
+
+test "domain: a hello that holds supported_versions is protocol_version for a legacy_version of 0x0300; a HelloRetryRequest with a legacy_version other than 0x0303 is illegal_parameter, and a ServerHello's other values are ignored" =
+  withBare (setup peer => expectRows (legacyVersionRows setup peer))
+
 test "domain: a ServerHello without supported_versions is protocol_version whatever else it holds, unless its extension block cannot be read; a HelloRetryRequest without it is missing_extension" =
   withBare (setup peer => expectRows (versionRows setup peer))
 
@@ -780,13 +806,19 @@ messageAt i peer =
     "the flight has no message \{intToString i}"
     (head (drop i peer.flight))
 
+-- | The message `i` of the peer's flight; a flight without it fails the row.
+flightAt : Int -> Peer -> Bytes
+flightAt i peer = match messageAt i peer
+  Ok message => message
+  Err why => panic why
+
 -- | A Certificate message of the entries `ders` with no extensions.
 certificateOf : List Bytes -> Bytes
 certificateOf ders =
   handshakeOf 11 (certificateBody none (map (d => (d, [])) ders))
 
 -- | The row of the recorded flight `change`d and sealed again, fed whole.
-flightRow : Session ->
+flightRow : Scripted ->
   String ->
   Expected ->
   (Peer -> Peer) ->
@@ -803,16 +835,12 @@ flightRow session name expected change =
 
 -- | The rows of the classes that need a sealed record or a certificate, each
 -- on a named mutation of the recorded flight.
-recordedClassRows : Session -> List (String, Expectation)
+recordedClassRows : Scripted -> List (String, Expectation)
 recordedClassRows session =
   let row = flightRow session
-  let signatureOf = match messageAt verifyAt session.peer
-    Ok message => message
-    Err why => panic why
-  let ders = match messageAt certificateAt session.peer
-    Ok message => match derOf message
-      Ok found => found
-      Err why => panic why
+  let signatureOf = flightAt verifyAt session.peer
+  let ders = match derOf (flightAt certificateAt session.peer)
+    Ok found => found
     Err why => panic why
   [
     row
@@ -958,33 +986,30 @@ recordedClassRows session =
 
 -- | The recorded Finished message.
 finishedOf : Peer -> Bytes
-finishedOf peer = match messageAt finishedAt peer
-  Ok message => message
-  Err why => panic why
+finishedOf peer = flightAt finishedAt peer
 
 test "recorded session: each class that needs a sealed record or a certificate is refused with its alert, its class and silence after it, on a named mutation of the recorded flight" =
   withSession (session => expectRows (recordedClassRows session))
 
 -- # Rows on the layout of the records
 
--- | The end offset of each record of a stream, in order.
-recordEnds : Bytes -> List Int
-recordEnds stream = endsFrom (B.length stream) (readerOf stream)
-
--- | The end offsets of the records the reader holds.
-endsFrom : Int -> Reader -> List Int
-endsFrom total reader = match nextRecord reader
-  Ok (Some (_, rest)) => total - remaining rest :: endsFrom total rest
-  _ => []
-
 -- | The bytes of the recorded handshake, from the ServerHello through the
 -- Finished, as the peer renders them.
-handshakeStream : Session -> Result String Bytes
+handshakeStream : Scripted -> Result String Bytes
 handshakeStream session = render session.peer (recordedPieces session.peer)
 
--- | A row on the pieces that follow the first `count` of the recorded
--- layout, sealed under the peer's keys: the refusal expected.
-piecesRow : Session -> String -> Expected -> List Piece -> (String, Expectation)
+-- | The ServerHello and the change_cipher_spec of the recorded layout: what
+-- every row on the sealed records after them keeps.
+openingPieces : Peer -> List Piece
+openingPieces peer = take 2 (recordedPieces peer)
+
+-- | A row on `pieces` after the opening of the recorded layout, sealed under
+-- the peer's keys: the refusal expected.
+piecesRow : Scripted ->
+  String ->
+  Expected ->
+  List Piece ->
+  (String, Expectation)
 piecesRow session name expected pieces =
   refusedRow
     name
@@ -992,24 +1017,20 @@ piecesRow session name expected pieces =
     expected
     (configFor session.setup.anchors)
     session.setup
-    (render session.peer (take 2 (recordedPieces session.peer) ++ pieces))
+    (render session.peer (openingPieces session.peer ++ pieces))
 
 -- | The EncryptedExtensions of the recorded flight.
-eeOf : Session -> Bytes
-eeOf session = match messageAt eeAt session.peer
-  Ok message => message
-  Err why => panic why
+eeOf : Scripted -> Bytes
+eeOf session = flightAt eeAt session.peer
 
 -- | The Certificate of the recorded flight.
-certificateOfRecording : Session -> Bytes
-certificateOfRecording session = match messageAt certificateAt session.peer
-  Ok message => message
-  Err why => panic why
+certificateOfRecording : Scripted -> Bytes
+certificateOfRecording session = flightAt certificateAt session.peer
 
 -- | The rows of the classes a record, not a message, makes: a tag that does
 -- not verify, an inner plaintext over its limit, another type between the
--- pieces of a message, an alert of the peer's.
-recordRows : Session -> List (String, Expectation)
+-- pieces of a message.
+recordRows : Scripted -> List (String, Expectation)
 recordRows session =
   let ee = eeOf session
   let certificate = certificateOfRecording session
@@ -1040,10 +1061,10 @@ recordRows session =
 
 -- | The reaction of a fresh engine to the recorded ServerHello and
 -- change_cipher_spec records and then `pieces`, fed whole.
-afterHello : Session -> List Piece -> Result String Reaction
+afterHello : Scripted -> List Piece -> Result String Reaction
 afterHello session pieces = do
-  stream <- render session.peer (take 2 (recordedPieces session.peer) ++ pieces)
-  Ok (reactionOf (received (fresh session.setup) [stream]).last)
+  stream <- render session.peer (openingPieces session.peer ++ pieces)
+  Ok (reactionToStream session.setup stream)
 
 test "records: the classes a record makes are refused with their alerts; an inner plaintext of exactly 2^14 + 1 bytes is read; a handshake message split over two records is read" = withSession
   (session =>
@@ -1072,12 +1093,12 @@ test "records: the classes a record makes are refused with their alerts; an inne
 -- # The scripted peer itself
 
 -- | The recorded server stream through the end of its Finished record.
-recordedHandshake : Session -> Result String Bytes
+recordedHandshake : Scripted -> Result String Bytes
 recordedHandshake session = do
   end <- toResult
     "the recording has no record for every message of the flight"
-    (get (length session.peer.flight + 1) (recordEnds session.recording.server))
-  Ok (B.take end session.recording.server)
+    (get (length session.peer.flight + 1) (recordEnds session.recorded.server))
+  Ok (B.take end session.recorded.server)
 
 -- | The offset in the ServerHello of a byte of its random, which the
 -- transcript, and so every key after it, covers.
@@ -1085,10 +1106,10 @@ randomOffset : Int
 randomOffset = 10
 
 -- | The reaction to the stream of a peer's recorded layout, fed whole.
-reactionToLayout : Session -> Peer -> Result String Reaction
+reactionToLayout : Scripted -> Peer -> Result String Reaction
 reactionToLayout session peer = do
   stream <- render peer (recordedPieces peer)
-  Ok (reactionOf (received (fresh session.setup) [stream]).last)
+  Ok (reactionToStream session.setup stream)
 
 test "scripted peer: an unchanged peer rebuilds the recorded handshake byte for byte and the engine establishes on it; the Finished recomputed is the recorded one; with the Finished changed and recomputed the engine establishes, and without it the engine refuses; a ServerHello changed in one byte changes the keys, so the flight opens and the CertificateVerify, signed over the old transcript, is refused" = withSession
   (session =>
@@ -1101,7 +1122,7 @@ test "scripted peer: an unchanged peer rebuilds the recorded handshake byte for 
         peer
     expectAll [
       expectEqual (recordedHandshake session) (handshakeStream session),
-      expectEqual 4 (length peer.flight),
+      expectEqual (finishedAt + 1) (length peer.flight),
       expectEqual (Ok peer.flight) (map (p => p.flight) (refinish peer)),
       expectEqual
         (Ok (Alerted DecryptError))
@@ -1124,7 +1145,7 @@ test "scripted peer: an unchanged peer rebuilds the recorded handshake byte for 
           (stream =>
             head
               (filterMap
-                (o => match endingOf o
+                (o => match endingIn o
                   Some (AlertSent _ why) => Some why
                   _ => None)
                 (received (fresh session.setup) [stream]).last))
@@ -1136,7 +1157,7 @@ test "scripted peer: an unchanged peer rebuilds the recorded handshake byte for 
 -- | The engine after the recorded handshake and then the pieces `later`,
 -- sealed under the peer's keys: the played run, whose last step is the one
 -- that took `later`.
-afterHandshakeWith : Config -> Session -> List Piece -> Result String Played
+afterHandshakeWith : Config -> Scripted -> List Piece -> Result String Played
 afterHandshakeWith config session later = do
   handshake <- handshakeStream session
   whole <- render session.peer (recordedPieces session.peer ++ later)
@@ -1147,12 +1168,12 @@ afterHandshakeWith config session later = do
     Err "the recorded handshake did not establish"
 
 -- | `afterHandshakeWith` the default bounds.
-afterHandshake : Session -> List Piece -> Result String Played
+afterHandshake : Scripted -> List Piece -> Result String Played
 afterHandshake session later =
   afterHandshakeWith (configOf session) session later
 
 -- | A row on the pieces after the handshake.
-laterRow : Session -> String -> Expected -> List Piece -> (String, Expectation)
+laterRow : Scripted -> String -> Expected -> List Piece -> (String, Expectation)
 laterRow session name expected later = (
   name,
   match afterHandshake session later
@@ -1180,7 +1201,7 @@ dataUnder g text = sealed (application g) ApplicationData (B.encodeUtf8 text)
 
 -- | A row for a flood that ends at the bound: nothing is refused and the
 -- data after it is delivered.
-acceptedRow : Session -> String -> List Piece -> (String, Expectation)
+acceptedRow : Scripted -> String -> List Piece -> (String, Expectation)
 acceptedRow session name later = (
   name,
   match afterHandshake session later
@@ -1192,7 +1213,7 @@ acceptedRow session name later = (
 
 -- | The rows of the bounds after the handshake and of the keys a record may
 -- not be sealed under.
-afterRows : Session -> List (String, Expectation)
+afterRows : Scripted -> List (String, Expectation)
 afterRows session =
   let underFirst = Expected {
     alert = UnexpectedMessage,
@@ -1268,15 +1289,18 @@ data Deviation = Deviation {
   accepted : Bool,
 }
 
+-- | A deviation of one stage, whose ServerHello the engine accepts or not.
+oneStage : Bool -> String -> List Piece -> Deviation
+oneStage taken name pieces =
+  Deviation { name = name, stages = [pieces], accepted = taken }
+
 -- | A deviation of one stage that the engine does not accept.
 refused : String -> List Piece -> Deviation
-refused name pieces =
-  Deviation { name = name, stages = [pieces], accepted = False }
+refused name pieces = oneStage False name pieces
 
 -- | A deviation of one stage whose ServerHello the engine accepts.
 takenIn : String -> List Piece -> Deviation
-takenIn name pieces =
-  Deviation { name = name, stages = [pieces], accepted = True }
+takenIn name pieces = oneStage True name pieces
 
 -- | A deviation of two stages: a HelloRetryRequest and then more.
 afterRetry : String -> Bytes -> List Piece -> Deviation
@@ -1448,6 +1472,24 @@ deviations sid =
     refused "a warning-level alert (user_canceled) first" [
       Plain AlertContent legacyRecordVersion (B.concat [uint8 1, uint8 0x5a]),
     ],
+    refused
+      "a ServerHello with legacy_version 0x0300, supported_versions selecting TLS 1.3"
+      [inClear (helloVersioned 0x0300 sid 0x1303 0 serverRandom shares)],
+    takenIn
+      "a ServerHello with legacy_version 0x0301, supported_versions selecting TLS 1.3"
+      [inClear (helloVersioned 0x0301 sid 0x1303 0 serverRandom shares)],
+    takenIn
+      "a ServerHello with legacy_version 0x0304, supported_versions selecting TLS 1.3"
+      [inClear (helloVersioned 0x0304 sid 0x1303 0 serverRandom shares)],
+    refused "HRR: legacy_version 0x0300" [
+      inClear (helloVersioned 0x0300 sid 0x1303 0 retryRandom askCookie),
+    ],
+    refused "HRR: legacy_version 0x0301" [
+      inClear (helloVersioned 0x0301 sid 0x1303 0 retryRandom askCookie),
+    ],
+    refused "HRR: legacy_version 0x0304" [
+      inClear (helloVersioned 0x0304 sid 0x1303 0 retryRandom askCookie),
+    ],
     refused "HRR: supported_versions 0x0303" [
       inClear (retryWith sid 0x1303 [extensionOf 43 (uint16 0x0303), cookieOf]),
     ],
@@ -1460,42 +1502,49 @@ deviations sid =
       [inClear (helloWith sid 0x1301 0 serverRandom shares)],
   ]
 
+-- | A deviation held to a reaction of the engine other than OpenSSL's: the
+-- name of its row, the reaction, and the clause of the RFC that gives it.
+data Departure = Departure { named : String, shows : Reaction, clause : String }
+
 {- | The rows held to the engine's reaction instead of the verdict of the
    fixture, where the engine follows a clause of RFC 8446 and OpenSSL does
    not: the reaction the engine must show, and the clause. A row here is held
    to differ from the verdict of the fixture; one that stops differing
    fails. -}
-departures : List (String, (Reaction, String))
+departures : List Departure
 departures = [
-  (
-    "no key_share",
-    (
-      Alerted MissingExtension,
-      "RFC 8446 § 6.2: an extension a message needs is missing_extension",
-    ),
-  ),
-  (
-    "an unknown extension type (0x1234)",
-    (
-      Alerted UnsupportedExtension,
-      "RFC 8446 § 4.2: an extension not offered is unsupported_extension",
-    ),
-  ),
-  (
-    "one change_cipher_spec record, then a ServerHello",
-    (Waits, "RFC 8446 § 5: a change_cipher_spec of 01 is dropped"),
-  ),
-  (
-    "two change_cipher_spec records, then a ServerHello",
-    (
-      Waits,
+  Departure {
+    named = "no key_share",
+    shows = Alerted MissingExtension,
+    clause = "RFC 8446 § 6.2: an extension a message needs is missing_extension",
+  },
+  Departure {
+    named = "an unknown extension type (0x1234)",
+    shows = Alerted UnsupportedExtension,
+    clause = "RFC 8446 § 4.2: an extension not offered is unsupported_extension",
+  },
+  Departure {
+    named = "HRR: legacy_version 0x0300",
+    shows = Alerted ProtocolVersion,
+    clause =
+      "RFC 8446 Appendix D.5: a hello with legacy_version 0x0300 is protocol_version",
+  },
+  Departure {
+    named = "one change_cipher_spec record, then a ServerHello",
+    shows = Waits,
+    clause = "RFC 8446 § 5: a change_cipher_spec of 01 is dropped",
+  },
+  Departure {
+    named = "two change_cipher_spec records, then a ServerHello",
+    shows = Waits,
+    clause =
       "RFC 8446 § 5: a change_cipher_spec of 01 is dropped, up to the bound",
-    ),
-  ),
-  (
-    "a record version of 0x0000 on the ServerHello",
-    (Waits, "RFC 8446 § 5.1: legacy_record_version is not checked"),
-  ),
+  },
+  Departure {
+    named = "a record version of 0x0000 on the ServerHello",
+    shows = Waits,
+    clause = "RFC 8446 § 5.1: legacy_record_version is not checked",
+  },
 ]
 
 -- | The OpenSSL verdicts of the fixture, as the reaction each shows.
@@ -1510,12 +1559,6 @@ verdictsOf () = do
     Some (JArray items) => Ok (toList items)
     _ => Err "the verdicts file has no rows"
   traverse verdictRow rows
-
--- | The string member `name` of a row.
-member : String -> Json -> Result String String
-member name row = match J.get name row
-  Some (JString text) => Ok text
-  _ => Err "a verdict row has no string member \{name}"
 
 -- | The alerts a verdict can name.
 namedAlerts : List AlertDescription
@@ -1547,8 +1590,7 @@ verdictRow row = do
     other => Err "the verdict \{other} is not known"
   Ok (name, reaction)
 
--- | The reaction of an engine to the stages of a deviation, and the engine
--- after a junk record that only keys open.
+-- | The engine after the stages of a deviation, each one `Received`.
 playStages : Setup -> List (List Piece) -> Result String Played
 playStages setup stages = do
   streams <- traverse renderClear stages
@@ -1569,9 +1611,9 @@ deviationRow : Setup ->
   Deviation ->
   (String, Expectation)
 deviationRow setup peer verdicts d =
-  let clause = lookup d.name departures
-  let label = match clause
-    Some (_, why) => "\{d.name} (follows \{why})"
+  let departure = find (p => p.named == d.name) departures
+  let label = match departure
+    Some p => "\{d.name} (follows \{p.clause})"
     None => d.name
   (
     label,
@@ -1581,10 +1623,10 @@ deviationRow setup peer verdicts d =
       (Some openssl, Ok played) =>
         let reaction = reactionOf played.last
         expectAll [
-          match clause
-            Some (expected, _) => expectAll [
-              expectEqual expected reaction,
-              if openssl /= expected then
+          match departure
+            Some p => expectAll [
+              expectEqual p.shows reaction,
+              if openssl /= p.shows then
                 pass
               else
                 fail "OpenSSL now gives the same verdict, \{debug openssl}",
@@ -1615,7 +1657,7 @@ deviationRows setup peer verdicts =
       (filter (n => not (elem n (map fst verdicts))) recipeNames)
 
 -- | `check` of the recorded session and the verdicts of the fixture.
-withVerdicts : (Session -> List (String, Reaction) -> Expectation) ->
+withVerdicts : (Scripted -> List (String, Reaction) -> Expectation) ->
   <FileRead, Env "MEDAKA_ROOT"> Expectation
 withVerdicts check = match (loaded (), verdictsOf ())
   (Ok session, Ok verdicts) => check session verdicts
@@ -1632,9 +1674,12 @@ test "deviations: each ServerHello and HelloRetryRequest deviation is held to th
 dripped : Bytes -> List Bytes
 dripped stream = map (i => B.sliceClamped i (i + 1) stream) [0..B.length stream]
 
--- | What the engine has shown after each prefix of a stream fed byte by
--- byte: whether it has sent an alert, whether it has established.
-data Trace = Trace { played : Played, marks : List (Bool, Bool) }
+-- | What the engine has shown by one prefix of a stream fed byte by byte.
+data Mark = Mark { sawAlert : Bool, sawEstablished : Bool }
+
+-- | The engine after each prefix of a stream fed byte by byte, and what it
+-- has shown by each, newest first.
+data Trace = Trace { played : Played, marks : List Mark }
 
 -- | Whether an output ends the connection with an alert the engine sent.
 isAlert : Output -> Bool
@@ -1645,21 +1690,21 @@ isAlert _ = False
 traced : Trace -> Bytes -> Trace
 traced trace byte =
   let next = fed trace.played (Received byte)
-  let (alerted, established) = match trace.marks
+  let before = match trace.marks
     mark :: _ => mark
-    [] => (False, False)
+    [] => Mark { sawAlert = False, sawEstablished = False }
   Trace {
     played = next,
     marks =
-      (
-          alerted || any isAlert next.last,
-          established || any isEstablished next.last,
-        )
+      Mark {
+          sawAlert = before.sawAlert || any isAlert next.last,
+          sawEstablished = before.sawEstablished || any isEstablished next.last,
+        }
         :: trace.marks,
   }
 
 -- | The marks after each prefix of `stream`, byte by byte, in order.
-marksOf : Session -> Bytes -> List (Bool, Bool)
+marksOf : Scripted -> Bytes -> List Mark
 marksOf session stream =
   reverse
     (fold
@@ -1668,28 +1713,32 @@ marksOf session stream =
       (dripped stream)).marks
 
 -- | The 1-based length of the first prefix that satisfies `holds`.
-firstPrefix : ((Bool, Bool) -> Bool) -> List (Bool, Bool) -> Option Int
+firstPrefix : (Mark -> Bool) -> List Mark -> Option Int
 firstPrefix holds marks = map (+ 1) (findIndex holds marks)
 
 test "truncation: no prefix of the recorded server stream makes an alert, and the handshake is established exactly when the last byte of the Finished arrives; the same stream with that byte changed is refused at it" = withSession
   (session => match recordedHandshake session
     Err why => fail why
     Ok handshake =>
-      let server = session.recording.server
+      let server = session.recorded.server
       let finishedEnd = B.length handshake
       let changed = flippedAt (finishedEnd - 1) server
       let ends = take (length session.peer.flight + 2) (recordEnds server)
       let wholeAt cut =
         (received (fresh session.setup) [B.take cut server]).last
       expectAll [
-        expectEqual None (firstPrefix fst (marksOf session server)),
+        expectEqual
+          None
+          (firstPrefix (m => m.sawAlert) (marksOf session server)),
         expectEqual
           (Some finishedEnd)
-          (firstPrefix snd (marksOf session server)),
+          (firstPrefix (m => m.sawEstablished) (marksOf session server)),
         expectEqual
           (Some finishedEnd)
-          (firstPrefix fst (marksOf session changed)),
-        expectEqual None (firstPrefix snd (marksOf session changed)),
+          (firstPrefix (m => m.sawAlert) (marksOf session changed)),
+        expectEqual
+          None
+          (firstPrefix (m => m.sawEstablished) (marksOf session changed)),
         expectRows
           (flatMap
             (end =>
@@ -1707,7 +1756,7 @@ test "truncation: no prefix of the recorded server stream makes an alert, and th
 -- # Costs
 
 -- | The configuration of a recorded session with the default bounds.
-configOf : Session -> Config
+configOf : Scripted -> Config
 configOf session = configFor session.setup.anchors
 
 -- | A Certificate message whose body is `size` bytes: one entry that is not a
@@ -1718,17 +1767,17 @@ bigCertificate size =
 
 -- | The stream the peer sends for the hello, the change_cipher_spec and the
 -- EncryptedExtensions, then `pieces`.
-afterFlightStart : Session -> List Piece -> Bytes
+afterFlightStart : Scripted -> List Piece -> Bytes
 afterFlightStart session pieces =
   let layout =
-    take 2 (recordedPieces session.peer)
+    openingPieces session.peer
       ++ [sealed UnderHandshakeKeys Handshake (eeOf session)]
       ++ pieces
   match render session.peer layout
     Ok stream => stream
     Err why => panic why
 
-test "cost: a Certificate message of the largest size the codec reads, in records of one byte, is read in time linear in its size" = withTimedSession
+test "cost: a Certificate message of the largest size the codec reads, in records of one byte, is read in time linear in its size" = withSession
   (session =>
     let started = fresh session.setup
     let largest = maxMessage CertificateType
@@ -1756,7 +1805,7 @@ manyExtensions sid count =
     sid
     (map ((0x4000 + _) >> emptyExtension) [0..count] ++ [emptyExtension 0x4000])
 
-test "cost: an extension list near the largest the codec reads, which ends in a repeat of its first extension, is read in time that grows with its size by no more than a logarithm" = withTimedSession
+test "cost: an extension list near the largest the codec reads, which ends in a repeat of its first extension, is read in time linear in its size, not quadratic" = withSession
   (session =>
     let started = fresh session.setup
     expectLinear
@@ -1787,7 +1836,7 @@ renderedClear pieces = match renderClear pieces
   Ok stream => stream
   Err why => panic why
 
-test "cost: a record that arrives one byte per Received is read in time linear in its size" = withTimedSession
+test "cost: a record that arrives one byte per Received is read in time linear in its size" = withSession
   (session =>
     let started = fresh session.setup
     expectLinear
@@ -1800,16 +1849,20 @@ test "cost: a record that arrives one byte per Received is read in time linear i
 
 -- | A fresh engine given all but the last byte of a record of a ServerHello
 -- of `size` bytes, in one input.
-pending : Session -> Int -> Played
+pending : Scripted -> Int -> Played
 pending session size =
   let stream = renderedClear [inClear (paddedHello session.setup.legacyId size)]
   fed (fresh session.setup) (Received (B.take (B.length stream - 1) stream))
 
 {- | Later inputs that complete nothing cost what they cost whatever is
-   waiting: a record whose bytes were joined once is not joined again. The
-   bound of 2 sits between the two: joining the largest record again on
-   every input costs more than 3 times as much. -}
-test "cost: empty inputs after all but the last byte of the largest record cost under 2 times the same inputs after all but the last byte of a small one" = withTimedSession
+   waiting: a record whose bytes were joined once is not joined again. The two
+   sides run the same inputs behind a small record and behind the largest, so
+   a cost per input that grows with the waiting bytes shows as the large side
+   taking a multiple of the small one. The bound sits above the noise of the
+   best-of timing and below that multiple. `expectLinear` over the number of
+   inputs cannot tell the two apart: one join per input stays under its
+   growth bound. -}
+test "cost: empty inputs after all but the last byte of the largest record cost about what the same inputs cost after all but the last byte of a small one" = withSession
   (session =>
     let small = pending session 128
     let large = pending session maxPlaintext
@@ -1825,7 +1878,7 @@ test "cost: empty inputs after all but the last byte of the largest record cost 
 
 -- | The rows of the bound on the certificates of a list: the first entry of a
 -- list at the bound is read, and a list one past it is refused before any is.
-certificateCountRows : Session -> List (String, Expectation)
+certificateCountRows : Scripted -> List (String, Expectation)
 certificateCountRows session =
   let unreadable count =
     replaceAt certificateAt (certificateOf (replicate count (garbage 40)))
@@ -1850,13 +1903,13 @@ test "cost: a Certificate of the bound's size reaches its first certificate, and
 -- # Rows the engine's own tests leave unheld
 
 -- | A fresh engine of `session` that holds `limits`, fed `stream` whole.
-playedWith : Session -> EngineLimits -> Bytes -> Played
+playedWith : Scripted -> EngineLimits -> Bytes -> Played
 playedWith session limits stream =
   let config = configOf session
   received (begin { config | limits = limits } session.setup) [stream]
 
 -- | The rows of bounds that are negative: each reads as zero.
-negativeRows : Session -> List (String, Expectation)
+negativeRows : Scripted -> List (String, Expectation)
 negativeRows session =
   let below = 0 - 1
   let flight = handshakeStream session
@@ -1914,7 +1967,7 @@ negativeRows session =
 
 -- | The row of an alert of the peer's: the connection ends with it, and the
 -- engine sends nothing.
-endedRow : Session -> String -> List Piece -> (String, Expectation)
+endedRow : Scripted -> String -> List Piece -> (String, Expectation)
 endedRow session name pieces = (
   name,
   match render session.peer pieces
@@ -1934,33 +1987,9 @@ endedRow session name pieces = (
 failureAlert : Bytes
 failureAlert = B.concat [uint8 2, uint8 40]
 
--- | What an output shows of a run, where it can be compared.
-data Seen =
-  | SeenTransmit Bytes
-  | SeenDeliver Bytes
-  | SeenEstablished Int Int Int Bool Bool
-  | SeenPeerClosed
-  | SeenUnsent Input
-  | SeenClosed Ending
-  deriving (Eq, Debug)
-
--- | The output as something to compare.
-seenOf : Output -> Seen
-seenOf (Transmit b) = SeenTransmit b
-seenOf (Deliver b) = SeenDeliver b
-seenOf (Established n) =
-  SeenEstablished
-    n.cipherSuite
-    n.group
-    n.scheme
-    n.retried
-    n.certificateRequested
-seenOf PeerClosed = SeenPeerClosed
-seenOf (Unsent i) = SeenUnsent i
-seenOf (Closed e) = SeenClosed e
-
--- | What a run of the server's stream, in chunks of 97 bytes, shows.
-replayOf : Session -> Bytes -> List Seen
+-- | What a run of the server's stream, in chunks of `replayChunk` bytes,
+-- shows.
+replayOf : Scripted -> Bytes -> List Seen
 replayOf session stream =
   map
     seenOf
@@ -1968,15 +1997,15 @@ replayOf session stream =
       (received
         (fresh session.setup)
         (map
-          ((* 97) >> (i => B.sliceClamped i (i + 97) stream))
-          [0..(B.length stream + 96) / 97])))
+          ((* replayChunk) >> (i => B.sliceClamped i (i + replayChunk) stream))
+          [0..(B.length stream + replayChunk - 1) / replayChunk])))
 
 test "unheld rows: an alert of the peer's ends the connection and sends nothing; a bound below zero reads as zero; a replay with one byte of the server stream changed does not give the same outputs, and a replay that is not changed does" = withSession
   (session =>
-    let server = session.recording.server
+    let server = session.recorded.server
     let inside = match get 3 (recordEnds server)
       Some end => end - 10
-      None => 0
+      None => panic "the recorded server stream has fewer than four records"
     expectAll [
       expectRows
         (negativeRows session
@@ -1984,7 +2013,7 @@ test "unheld rows: an alert of the peer's ends the connection and sends nothing;
             endedRow
               session
               "an alert of the peer's, sent sealed after the ServerHello"
-              (take 2 (recordedPieces session.peer)
+              (openingPieces session.peer
                 ++ [sealed UnderHandshakeKeys AlertContent failureAlert]),
             endedRow
               session
