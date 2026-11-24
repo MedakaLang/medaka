@@ -99,8 +99,18 @@ entryKindAt path = do
    the entry with `entryKindIn` first, which refuses one. -}
 export
 entryLinkedIn : DataDir d -> String -> <FileRead d> Bool
-entryLinkedIn (DataDir root) name =
-  canonicalizePath "\{root}\{name}" /= "\{canonicalizePath root}/\{name}"
+entryLinkedIn (DataDir root) name = entryLinkedAt "\{root}\{name}" root name
+
+{- | The same answer for an entry `name` of the directory `parent` that is
+   named by its own `path`, for a caller that holds no `DataDir` over `parent`,
+   such as a file of its own under `secrets/`. -}
+export
+entryLinkedAt : (path : String) ->
+  (parent : String) ->
+  String ->
+  <FileRead path, FileRead parent> Bool
+entryLinkedAt path parent name =
+  canonicalizePath path /= "\{canonicalizePath parent}/\{name}"
 
 {- | Why an entry cannot be read, as a refusal ends: it is a fifo, a socket or
    a device, and opening one for reading blocks or fails. The one place the

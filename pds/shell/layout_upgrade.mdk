@@ -75,6 +75,7 @@ import shell.datadir.{
   EntryKind(..),
   ensureDirIn,
   entryKindAt,
+  entryLinkedAt,
   entryLinkedIn,
   listedEntryKindIn,
   requireDirectoryIn,
@@ -258,9 +259,13 @@ remainingSteps account o = do
       ++ map RemoveResidue (presentIn residueNames o.topNames)
       ++ [WriteHandle, WriteGenesis progress, WriteLayout])
 
+-- Whether `name` is in exactly one of two listings.
+exactlyOne : List String -> List String -> String -> Bool
+exactlyOne first second name = elem name first /= elem name second
+
 -- Whether `name` holds in exactly one of the two places an entry can be.
 inExactlyOne : Observation -> String -> Bool
-inExactlyOne o name = elem name o.topNames /= elem name o.homeNames
+inExactlyOne o name = exactlyOne o.topNames o.homeNames name
 
 {- | What `o` needs, or why it cannot be upgraded.
 
@@ -439,21 +444,24 @@ childNames (parent@(DataDir root)) name listing =
   let path = "\{root}\{name}"
   if not (elem name listing) then
     Ok []
-  else match listedEntryKindIn parent name
-    Err message => Err "\{path} cannot be examined: \{message}"
-    Ok EntryDirectory =>
-      mapErr (message => "unreadable \{path}: \{message}") (listDir path)
-    Ok _ => Err "\{path} is not a directory"
+  else
+    listedAs path (listedEntryKindIn parent name)
 
 -- The names the directory `path` holds, for a directory whose parent this
 -- verb has no authority to list: one that is not there, or cannot be
 -- examined, is refused with the runtime's message.
 namesAt : (path : String) -> <FileRead path> Result String (List String)
-namesAt path = match entryKindAt path
-  Err message => Err "\{path} cannot be examined: \{message}"
-  Ok EntryDirectory =>
-    mapErr (message => "unreadable \{path}: \{message}") (listDir path)
-  Ok _ => Err "\{path} is not a directory"
+namesAt path = listedAs path (entryKindAt path)
+
+-- The names of the directory `path` once its kind has been graded: what is
+-- not a directory is refused by name, and never listed.
+listedAs : (path : String) ->
+  Result String EntryKind ->
+  <FileRead path> Result String (List String)
+listedAs path (Err message) = Err "\{path} cannot be examined: \{message}"
+listedAs path (Ok EntryDirectory) =
+  mapErr (message => "unreadable \{path}: \{message}") (listDir path)
+listedAs path (Ok _) = Err "\{path} is not a directory"
 
 -- What is at the layout-1 key path, graded as `keyFileIn` grades an
 -- account's key, and refused as well when it is a symbolic link: the upgrade
@@ -468,8 +476,7 @@ legacyKeyFile secrets oldKey secretsNames =
     KeyFileAbsent
   else match keyFileOf oldKey (entryKindAt oldKey)
     KeyFileRegular =>
-      if canonicalizePath oldKey
-        /= "\{canonicalizePath secrets}/\{keyFileName}" then
+      if entryLinkedAt oldKey secrets keyFileName then
         KeyFileRefused
           "\{oldKey} is a symbolic link: put the key file itself there in place of the link (mode 0600), then run again"
       else
@@ -603,7 +610,7 @@ observeAdmission dir home oldKey keys account topNames homeNames legacyKey accou
     () <- forEach
       (name => gradeStaging (placeOf name) name)
       (present directoryEntries)
-    let headOnce = elem "head" topNames /= elem "head" homeNames
+    let headOnce = exactlyOne topNames homeNames "head"
     match (headOnce, legacyKey, accountKey)
       (True, KeyFileRegular, KeyFileAbsent) => do
         secret <- mapErr KeyUnusable (readSigningKeyAt oldKey)
@@ -708,11 +715,9 @@ loadAsStart placeOf did secret = do
 
 -- # Applying
 
-{- | Perform `steps`, in order, stopping at the first that fails.
-
-   `steps` is a prefix of a plan in a test that interrupts the upgrade, and a
-   whole plan otherwise. No step reads the directory to decide whether to run:
-   what is left was decided by the plan. -}
+{- | Perform `steps`, in order, stopping at the first that fails. No step
+   reads the directory to decide whether to run: what is left was decided by
+   the plan. -}
 export
 applyLayoutUpgrade : DataDir d ->
   (secrets : String) ->
