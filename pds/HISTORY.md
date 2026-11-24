@@ -189,6 +189,12 @@ Times are PST.
   remote. The checked-in timers no longer carry `Requires=`.
 - **Not exercised live:** a login or a write, which need the owner's password.
   The rehearsals covered both.
-- **Installed: not yet.** The box still runs the `backup.sh` and the timer
-  files it had before this record (the backup timer carries `Requires=`).
-  Replace this line with the owner's install date.
+- **Installed 2026-11-24 12:1x PST.** `backup.sh` and both timers replaced
+  (`ActiveState` appears in the installed script; both timers print 0
+  `Requires=`; `daemon-reload` only, no timer restart). One run by hand with
+  `systemctl start pds-backup.service` logged `layout 2, 1 account(s)` and
+  uploaded `pds-20261124T201143Z.tar.age` (3,298,280 bytes), verified on the
+  remote; `pds` was stopped and serving again within the same second. The
+  scheduled 04:26 run before it, under the old script, had written the same
+  size. `BACKUP_PING_URL` is not set yet, so nothing reports a timer that stops
+  running.
