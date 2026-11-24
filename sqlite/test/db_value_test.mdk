@@ -13,9 +13,20 @@ import test.{expectAll, expectEqual, expectNotEqual}
 import bytes.{Bytes, encodeUtf8, fromArray, toArray}
 import bytes as B
 import lib.dberror.{DbError(..), resultCode}
-import lib.dbwriter.{buildDatabase, buildDatabaseMultiExplicit, emptyImage}
+import lib.catalog.{readCreateTable}
+import lib.dbwriter.{
+  DbImage(..),
+  Entry(..),
+  Row(..),
+  TableImage(..),
+  build,
+  buildDatabase,
+  emptyHeader,
+  emptyImage,
+  writeHeader,
+}
 import lib.header.{DbHeader}
-import list.{zip}
+import list.{reverse, zip}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tCells}
 import lib.sqlite.{
@@ -78,17 +89,21 @@ patched offset v b =
   a[offset] := v
   fromArray a
 
+-- A database with no file reads a change counter and a schema cookie of 0, as
+-- `sqlite3` reads a 0-byte file; its first write stamps 1 and 1.
 test "emptyDb has no schema entries" = expectAll [
   expectEqual (Ok 0) (entryCount emptyDb),
-  expectEqual [4096, 1, 1, 0, 1, 1] (dbFields emptyDb),
+  expectEqual [4096, 1, 1, 0, 0, 1] (dbFields emptyDb),
+  expectEqual emptyHeader (dbHeader emptyDb),
+  expectEqual (0, 4) (emptyHeader.changeCounter, emptyHeader.schemaFormat),
   expectEqual 4096 (B.length (dbBytes emptyDb)),
 ]
 
 test "the bytes of emptyDb read back to the header fields of emptyDb" = expectAll
   [
     expectEqual
-      (Ok (dbFields emptyDb))
-      (map dbFields (fromBytes (dbBytes emptyDb))),
+      (Ok (dbHeader emptyDb))
+      (map dbHeader (fromBytes (dbBytes emptyDb))),
     expectEqual (Ok 0) (entriesOfImage (dbBytes emptyDb)),
     expectEqual
       (Ok (dbBytes emptyDb))
@@ -102,7 +117,9 @@ test "fromBytes of the empty Bytes answers like emptyDb" = expectAll [
 ]
 
 test "emptyImage is the image the builder assembles for no tables" = expectAll [
-  expectEqual (Ok emptyImage) (buildDatabaseMultiExplicit []),
+  expectEqual
+    (Ok emptyImage)
+    (build DbImage { header = emptyHeader, entries = [] }),
   expectEqual (dbBytes emptyDb) emptyImage,
 ]
 
@@ -307,4 +324,111 @@ test "scanTableRows: a rowid outside Int is unsupported, a truncated varint is c
   [
     expectEqual (Err 69) (scanCode bigRowidImage),
     expectEqual (Err 11) (scanCode (map (B.take 6146) bigRowidImage)),
+  ]
+
+-- # The builder's rows
+--
+-- One description, one producer of rowids: `build` sorts a table's rows by
+-- rowid, refuses two rows of one rowid with `sqlite3`'s INSERT refusal and a row
+-- of the wrong width with the writer's, and on a table with a rowid alias
+-- refuses a given rowid that disagrees with the alias cell.
+
+-- The image of one table of `ddl` holding `rows`, as a new file writes it.
+imageOfRows : String -> List Row -> Result DbError Bytes
+imageOfRows ddl rows = do
+  t <- mapErr SqlError (readCreateTable ddl)
+  h <- writeHeader emptyHeader
+  build DbImage {
+    header = h,
+    entries = [TableEntry TableImage { table = t, rows = rows }],
+  }
+
+given : Int -> List Cell -> Row
+given rid cs = Row { rowid = Some rid, cells = cs }
+
+unnumbered : List Cell -> Row
+unnumbered cs = Row { rowid = None, cells = cs }
+
+-- The rows of `t` the image reads back, each after its rowid.
+readBack : Result DbError Bytes -> Result DbError (List (List Cell))
+readBack img = readBackAs "SELECT rowid, name FROM t" img
+
+readBackAs : String -> Result DbError Bytes -> Result DbError (List (List Cell))
+readBackAs sql img = do
+  bytes <- img
+  d <- fromBytes bytes
+  queryString d sql tCells
+
+plainSql : String
+plainSql = "CREATE TABLE t(name TEXT)"
+
+test "build: rows given out of rowid order are written in rowid order" = expectAll
+  [
+    expectEqual
+      (Ok [
+        [CInt 1, CText "a"],
+        [CInt 5, CText "c"],
+        [CInt 9, CText "b"],
+      ])
+      (readBack
+        (imageOfRows plainSql [
+          given 9 [CText "b"],
+          given 1 [CText "a"],
+          given 5 [CText "c"],
+        ])),
+    expectEqual
+      (imageOfRows createSql (map unnumbered tableRows))
+      (imageOfRows createSql (map unnumbered (reverse tableRows))),
+  ]
+
+test "build: a row with no rowid takes one more than the largest before it" =
+  expectEqual
+    (Ok [[CInt 4, CText "a"], [CInt 5, CText "b"], [CInt 7, CText "c"]])
+    (readBack
+      (imageOfRows plainSql [
+        given 4 [CText "a"],
+        unnumbered [CText "b"],
+        given 7 [CText "c"],
+      ]))
+
+test "build: two rows of one rowid are sqlite3's UNIQUE refusal" = expectAll [
+  expectEqual
+    (Err (ConstraintFailed "UNIQUE constraint failed: t.rowid"))
+    (imageOfRows plainSql [given 3 [CText "a"], given 3 [CText "b"]]),
+  expectEqual
+    (Err (ConstraintFailed "UNIQUE constraint failed: t.id"))
+    (imageOfRows createSql [
+      unnumbered [CInt 2, CText "a"],
+      unnumbered [CInt 2, CText "b"],
+    ]),
+  expectEqual
+    (Err (ConstraintFailed "UNIQUE constraint failed: t.id"))
+    (buildDatabase "t" createSql 2 (Some 0) [
+      [CInt 2, CText "a"],
+      [CInt 2, CText "b"],
+    ]),
+]
+
+test "build: a row of the wrong width is refused with the writer's text" = expectAll
+  [
+    expectEqual
+      (Err (SqlError "row has 1 cells, expected 2"))
+      (imageOfRows createSql [unnumbered [CInt 1]]),
+    expectEqual
+      (Err (SqlError "row has 3 cells, expected 2"))
+      (buildDatabase "t" createSql 2 (Some 0) [[CInt 1, CText "a", CNull]]),
+  ]
+
+test "build: a given rowid that disagrees with the rowid alias is an internal fault" = expectAll
+  [
+    expectEqual
+      (Err
+        (Internal
+          "dbwriter: a row of t gives rowid 7, but its rowid alias holds 1"))
+      (imageOfRows createSql [given 7 [CInt 1, CText "a"]]),
+    expectEqual
+      (Ok [[CInt 1, CInt 1, CText "a"]])
+      (readBackAs
+        "SELECT rowid, id, name FROM t"
+        (imageOfRows createSql [given 1 [CInt 1, CText "a"]])),
   ]

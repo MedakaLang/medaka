@@ -1,8 +1,9 @@
 -- | sqlite.lib.header — the 100-byte SQLite database header.
 --
 -- Parses and validates the database header (first 100 bytes of page 1) per
--- the SQLite file format spec.  Only the fields the read path needs are kept;
--- the rest are skipped.
+-- the SQLite file format spec.  The fields kept are the ones the read path
+-- needs and the ones a rewrite carries over or checks (`lib.dbwriter`); the
+-- rest are skipped.
 --
 -- Offsets (from SQLITE-DESIGN.md §1, verified against a real sqlite3 file):
 --   0  16  magic string "SQLite format 3\000"
@@ -10,9 +11,16 @@
 --   18  1  file format write version
 --   19  1  file format read version (1=legacy, 2=WAL)
 --   20  1  reserved bytes per page
+--   24  4  file change counter
 --   28  4  database page count
 --   40  4  schema cookie
+--   44  4  schema format number
+--   48  4  default page cache size
+--   52  4  largest root b-tree page (non-zero only under auto_vacuum)
 --   56  4  text encoding (1=UTF-8)
+--   60  4  user version
+--   64  4  incremental-vacuum mode
+--   68  4  application id
 
 import byteparser.{
   ByteParser,
@@ -25,7 +33,9 @@ import byteparser.{
 import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array, get, startsWith}
 import u8 as U8
 
--- | The parsed header fields the read path uses.
+-- | The parsed header fields: the ones the read path uses, and the ones a
+--   rewrite keeps or checks.  Each four-byte field holds the unsigned value of
+--   its bytes, so writing it back gives the same bytes.
 public export data DbHeader = DbHeader {
   pageSize : Int,
   pageCount : Int,
@@ -33,7 +43,14 @@ public export data DbHeader = DbHeader {
   reserved : Int,
   schemaCookie : Int,
   readVersion : Int,
-}
+  changeCounter : Int,
+  schemaFormat : Int,
+  defaultCacheSize : Int,
+  largestRootPage : Int,
+  userVersion : Int,
+  incrementalVacuum : Int,
+  applicationId : Int,
+} deriving (Eq, Debug)
 
 export
 headerPageSize : DbHeader -> Int
@@ -108,13 +125,19 @@ parseHeader = defer
   _ <- anyByte  -- write version (offset 18): skip 1 byte
   readVer <- beUint 1  -- read version (offset 19)
   reserved <- beUint 1  -- reserved per page (offset 20)
-  _ <- takeBytes 7  -- offsets 21..27: payload fractions, change ctr
+  _ <- takeBytes 3  -- offsets 21..23: payload fractions
+  changeCounter <- beUint 4  -- offset 24
   pageCount <- beUint 4  -- offset 28
   _ <- takeBytes 8  -- offsets 32..39: freelist trunk + count
   schemaCookie <- beUint 4  -- offset 40
-  _ <- takeBytes 12  -- offsets 44..55
+  schemaFormat <- beUint 4  -- offset 44
+  defaultCacheSize <- beUint 4  -- offset 48
+  largestRootPage <- beUint 4  -- offset 52
   encoding <- beUint 4  -- offset 56
-  _ <- takeBytes 40  -- offsets 60..99: remainder of header
+  userVersion <- beUint 4  -- offset 60
+  incrementalVacuum <- beUint 4  -- offset 64
+  applicationId <- beUint 4  -- offset 68
+  _ <- takeBytes 28  -- offsets 72..99: remainder of header
   let pageSize = if rawPageSize == 1 then 65536 else rawPageSize
   deferPure DbHeader {
     pageSize = pageSize,
@@ -123,6 +146,13 @@ parseHeader = defer
     reserved = reserved,
     schemaCookie = schemaCookie,
     readVersion = readVer,
+    changeCounter = changeCounter,
+    schemaFormat = schemaFormat,
+    defaultCacheSize = defaultCacheSize,
+    largestRootPage = largestRootPage,
+    userVersion = userVersion,
+    incrementalVacuum = incrementalVacuum,
+    applicationId = applicationId,
   }
 
 -- | Whether `sqlite3` takes the bytes for a database file at all, as SQLite's

@@ -1324,11 +1324,13 @@ test "write: INSERT writes exactly the census tables the catalog may write, and 
 test "write: every census shape is graded as written or refused, once" =
   expectEqual censusNumbers (sort (writtenShapes ++ map fst refusedShapes))
 
--- # A view or a trigger refuses a write
+-- # A trigger refuses a write; a view is carried
 --
--- The rewrite does not carry a view or a trigger (`integrity_check` still says
--- ok afterwards), so a database holding one is refused for every statement that
--- writes, with a message naming the entry, and the file is byte-identical.
+-- The rewrite does not carry a trigger (`integrity_check` still says ok
+-- afterwards), so a database holding one is refused for every statement that
+-- writes, with a message naming the entry, and the file is byte-identical.  A
+-- view is written back as stored, so every statement writes beside it as
+-- `sqlite3` does, and the view reads the rows written.
 
 viewSeedSql : String
 viewSeedSql =
@@ -1382,21 +1384,98 @@ nonTableResult : Unit -> <Exec, FileRead, IO> Result String Expectation
 nonTableResult () = do
   cli <- mainBin ()
   prefix <- rowScratch "dml-non-table"
-  let vdb = "\{prefix}-view.db"
   let tdb = "\{prefix}-trigger.db"
-  finishScratch [vdb, tdb] (nonTableBoth cli vdb tdb)
+  finishScratch [tdb] (refuseNonTable cli tdb triggerSeedSql "trigger" "tr")
 
-nonTableBoth : String ->
+test "write: a trigger refuses INSERT, UPDATE, DELETE and CREATE TABLE and leaves the file byte-identical" =
+  match nonTableResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+-- The CLI runs each write on the view's database in turn, and `sqlite3` runs
+-- the same writes on a copy of the seed; the rows of `t`, the view's rows and
+-- the view's stored entry are compared.
+carryView : String ->
   String ->
   String ->
   <Exec, FileRead, IO> Result String Expectation
-nonTableBoth cli vdb tdb = do
-  ev <- refuseNonTable cli vdb viewSeedSql "view" "v"
-  et <- refuseNonTable cli tdb triggerSeedSql "trigger" "tr"
-  Ok (expectAll [labelFail "view" ev, labelFail "trigger" et])
+carryView cli db ref = do
+  _ <- seedDb db [SeedSql viewSeedSql]
+  _ <- seedDb ref [SeedSql viewSeedSql]
+  said <- traverse
+    (sql => spawnRaw queryTimeoutSeconds cli [db, sql])
+    nonTableWrites
+  _ <- traverse (sql => sqlite3Query ref sql) nonTableWrites
+  got <- sqlite3Query db viewReadBack
+  want <- sqlite3Query ref viewReadBack
+  ic <- sqlite3Query db "PRAGMA integrity_check;"
+  Ok
+    (expectAll [
+      expectEqual (map (_ => 0) nonTableWrites) (map saidCode said),
+      expectEqual (map (_ => "") nonTableWrites) (map saidErr said),
+      expectEqualLines want got,
+      expectEqual "ok" (trim ic),
+    ])
 
-test "write: a view or a trigger refuses INSERT, UPDATE, DELETE and CREATE TABLE and leaves the file byte-identical" =
-  match nonTableResult ()
+viewReadBack : String
+viewReadBack =
+  "SELECT * FROM t ORDER BY id; SELECT * FROM v ORDER BY name; SELECT type, name, tbl_name, rootpage, sql FROM sqlite_master WHERE type = 'view';"
+
+carryViewResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+carryViewResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-view-carried"
+  let db = "\{prefix}-cli.db"
+  let ref = "\{prefix}-sqlite3.db"
+  finishScratch [db, ref] (carryView cli db ref)
+
+test "write: a view is carried through INSERT, UPDATE, DELETE and CREATE TABLE, as sqlite3 keeps it" =
+  match carryViewResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+-- A write naming the view and a table over its name are `sqlite3`'s status-1
+-- refusals; the file is byte-identical.
+viewRefusals : List (String, String)
+viewRefusals = [
+  ("UPDATE V SET name = 'x'", "error: cannot modify v because it is a view"),
+  ("DELETE FROM v", "error: cannot modify v because it is a view"),
+  ("INSERT INTO v VALUES ('x')", "error: cannot modify v because it is a view"),
+  ("CREATE TABLE v (a)", "error: view v already exists"),
+]
+
+refuseOntoView : String ->
+  String ->
+  <Exec, FileRead, IO> Result String Expectation
+refuseOntoView cli db = do
+  _ <- seedDb db [SeedSql viewSeedSql]
+  before <- readFileBytes db
+  said <- traverse
+    (r => spawnRaw queryTimeoutSeconds cli [db, fst r])
+    viewRefusals
+  sq <- traverse
+    (r => spawnRaw queryTimeoutSeconds "sqlite3" [db, fst r])
+    viewRefusals
+  after <- readFileBytes db
+  Ok
+    (expectAll [
+      expectEqualLines
+        (join "\n" (map snd viewRefusals))
+        (join "\n" (flatMap (r => outLines (saidErr r)) said)),
+      expectEqual (map saidCode sq) (map saidCode said),
+      expectEqual (map (_ => sqlErrorCode) viewRefusals) (map saidCode said),
+      expectSatisfies unchangedProperty (u => u) (before == after),
+    ])
+
+refuseOntoViewResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+refuseOntoViewResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-onto-view"
+  let db = "\{prefix}.db"
+  finishScratch [db] (refuseOntoView cli db)
+
+test "write: a write naming a view and a table over its name exit 1 as sqlite3 does, file byte-identical" =
+  match refuseOntoViewResult ()
     Err e => Fail e "the row did not run" "the row did not run"
     Ok e => e
 
@@ -3416,6 +3495,10 @@ keptReasons =
       "K8",
       "a corrupt index is noticed only by a seek: a statement sqlite3 answers from the index alone is refused (\{code corruptCode}), a read that does not seek answers, and the planner seeks on the first equality conjunct only",
     ),
+    (
+      "K13",
+      "a database the rewrite cannot carry (auto_vacuum or incremental vacuum, a schema format other than 4, a trigger) refuses every write (\{code unsupportedCode}) before the statement is read, whatever sqlite3 makes of the statement",
+    ),
   ]
 
 -- The statements on which the CLI and `sqlite3` differ and the design keeps it.
@@ -3490,28 +3573,11 @@ fuzzPins = [
   pin "group" LoudUnsupported 2 starExpansionLabel,
   pin "group" CliAccepts 1 starExpansionLabel,
   pin "blobfn" Silent 1 blobRawLabel,
-  pin "truth" SilentWrite 2 (deferredOn [resetFact]),
-  pin "nan" SilentWrite 4 (deferredOn [resetFact]),
-  pin "comment" SilentWrite 3 (deferredOn [resetFact]),
-  pin "hex" SilentWrite 2 (deferredOn [resetFact]),
-  pin "dupset" SilentWrite 4 (deferredOn [resetFact]),
-  pin "blobfn" SilentWrite 2 (deferredOn [resetFact, blobRawFact]),
+  pin "blobfn" SilentWrite 1 blobRawLabel,
 ]
 
 -- The wrong facts of a rewrite, as the labels name them.  A pin that waits for
 -- several lists each.
-resetFact : String
-resetFact = "a write resets the header"
-
-noopFact : String
-noopFact = "a statement that changes nothing rewrites the file"
-
-viewFact : String
-viewFact = "a database holding a view is not written"
-
-vacuumFact : String
-vacuumFact = "auto_vacuum is dropped"
-
 geometryFact : String
 geometryFact = "the page size or the reserved bytes are converted"
 
@@ -3525,47 +3591,33 @@ deferredOn facts = "OPEN-deferred: \{join "; " facts}"
 -- The non-agreeing verdicts of the fixed seed's cases, by family.  A hex
 -- `LIMIT` or `OFFSET` bound that is negative or past 63 bits is declined by
 -- design (K2); a fix that makes the library read one reds the pin until it goes.
--- Every write both engines accept is graded by the header it leaves, so each
--- family that draws a write holds a row for what the rewrite gets wrong.
+-- Every write both engines accept is graded by the header it leaves; a write
+-- that changes the file of a seed whose page size is not 4096 holds a row.
 fixedSeedPins : List Pin
 fixedSeedPins = [
   pin "join-on" Loud 1 k10Label,
   pin "hex" Loud 7 "K2",
-  pin "blobfn" SilentWrite 11 (deferredOn [resetFact, geometryFact]),
-  pin "comment" SilentWrite 40 (deferredOn [resetFact]),
-  pin "dupset" SilentWrite 111 (deferredOn [resetFact, geometryFact]),
-  pin "hex" SilentWrite 19 (deferredOn [resetFact]),
-  pin "nan" SilentWrite 37 (deferredOn [resetFact, geometryFact]),
-  pin "truth" SilentWrite 18 (deferredOn [resetFact, geometryFact]),
-  pin "writes" SilentWrite 111 (deferredOn [resetFact, noopFact, geometryFact]),
-  pin "ws" SilentWrite 30 (deferredOn [resetFact]),
+  pin "blobfn" SilentWrite 6 (deferredOn [geometryFact]),
+  pin "dupset" SilentWrite 77 (deferredOn [geometryFact]),
+  pin "nan" SilentWrite 26 (deferredOn [geometryFact]),
+  pin "truth" SilentWrite 12 (deferredOn [geometryFact]),
+  pin "writes" SilentWrite 66 (deferredOn [geometryFact]),
 ]
 
 -- The non-agreeing verdicts of the image list's fixed-seed cases, by family.
--- A database holding a trigger is not written, by design (K7).
+-- A database holding a trigger or using auto_vacuum is not written, by design
+-- (K13).
 imageSeedPins : List Pin
 imageSeedPins = [
-  pin
-    "ddl"
-    SilentWrite
-    77
-    (deferredOn [resetFact, noopFact, vacuumFact, geometryFact, textFact]),
-  pin "ddl" LoudUnsupported 4 (deferredOn [viewFact]),
-  pin "ddl" BothRefuseCode 3 (deferredOn [viewFact]),
-  pin "grow" SilentWrite 120 (deferredOn [resetFact, vacuumFact, geometryFact]),
-  pin
-    "hdr"
-    SilentWrite
-    99
-    (deferredOn [resetFact, noopFact, vacuumFact, geometryFact]),
-  pin "hdr" LoudUnsupported 12 "K7",
-  pin
-    "noop"
-    SilentWrite
-    120
-    (deferredOn [resetFact, noopFact, vacuumFact, geometryFact]),
-  pin "view" LoudUnsupported 38 (deferredOn [viewFact]),
-  pin "view" BothRefuseCode 71 (deferredOn [viewFact]),
+  pin "ddl" SilentWrite 56 (deferredOn [geometryFact, textFact]),
+  pin "ddl" LoudUnsupported 14 "K13",
+  pin "ddl" BothRefuseCode 3 "K13",
+  pin "grow" SilentWrite 67 (deferredOn [geometryFact]),
+  pin "grow" LoudUnsupported 26 "K13",
+  pin "hdr" SilentWrite 56 (deferredOn [geometryFact]),
+  pin "hdr" LoudUnsupported 33 "K13",
+  pin "noop" SilentWrite 18 (deferredOn [geometryFact]),
+  pin "noop" LoudUnsupported 29 "K13",
 ]
 
 -- A label names its owner: a K-label of `keptReasons`, or, after the colon, what
@@ -3650,25 +3702,13 @@ test "fuzz: the image list's fixed seed's family table is its pin table" = whenG
   (imageRun ())
   (graded => expectPins imageSeedPins (familyTable graded))
 
--- The verdict a repro draws.  A write the library rewrites is graded by the
--- header it leaves, so a write repro recorded as agreeing draws SILENT-WRITE
--- until the rewrite carries the header.
-recordedVerdict : Repro -> String
-recordedVerdict r =
-  if r.reproCase.isWrite && r.reproVerdict == "AGREE" then
-    verdictName SilentWrite
-  else
-    r.reproVerdict
-
 test "fuzz: every repro draws the verdict recorded for it" = whenGraded
   (pinnedRun ())
   (graded =>
     expectEqualLines
       (join
         "\n"
-        (map
-          ((r, g) => reproLine (recordedVerdict r) g)
-          (zip pinnedRepros graded)))
+        (map ((r, g) => reproLine r.reproVerdict g) (zip pinnedRepros graded)))
       (join "\n" (map (g => reproLine (verdictName g.gradedVerdict) g) graded)))
 
 -- # The literal of every storage class

@@ -7,15 +7,38 @@
 -- Run: `medaka test test/engine_test.mdk` from the sqlite root.
 
 import test.{Expectation, expectAll, expectEqual}
-import list.{replicate, take, sort, zip3}
+import bytes.{Bytes, fromArray, toArray}
+import bytes as B
+import u8 as U8
+import list.{replicate, take, sort, zip, zip3}
 import string.{toLower, join, startsWith}
-import test.dbfix.{engineErrOn, errOnly, expectErrClass}
-import lib.catalog.{Table, readCreateTable, tableNamed}
+import test.dbfix.{
+  engineErrOn,
+  errOnly,
+  expectErrClass,
+  patchText,
+  splicePage,
+}
+import lib.catalog.{
+  SchemaEntry(..),
+  Table,
+  readCreateIndex,
+  readCreateTable,
+  tableNamed,
+}
 import lib.dberror.{DbError(..), resultCode}
 import lib.dbwriter.{
+  DbImage(..),
+  Entry(..),
+  Row(..),
+  TableImage(..),
+  build,
   buildDatabase,
   buildDatabaseMulti,
   buildDatabaseMultiWithIndexes,
+  emptyHeader,
+  tableFromSql,
+  writeHeader,
 }
 import lib.writer.{ColType(..), Column(..), TableSchema(..), buildTable}
 import lib.plan.{seekByIndex}
@@ -27,7 +50,15 @@ import lib.sqlbuild.{eColInt, eEq, eLitI, eLitT}
 import lib.sqlparse.{parseQuery, parseSelect, parseSqlExpr, parseStmt}
 import lib.sqlexec.{ExecOut, constCell, outChanged, outRows, queryString, run}
 import lib.select.{applySetOp}
-import lib.sqlite.{Db, dbBytes, dbCatalog, emptyDb, fromBytes}
+import lib.sqlite.{
+  Db,
+  dbBytes,
+  dbCatalog,
+  dbHeader,
+  emptyDb,
+  fromBytes,
+  readSchema,
+}
 
 usersSql : String
 usersSql = "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT)"
@@ -58,11 +89,12 @@ indexedDb : Result DbError Db
 indexedDb = do
   img <- buildDatabaseMultiWithIndexes
     [("users", usersSql, Some 0, usersRows)]
-    [("idx_name", "users", "name", [(CText "ada", 1), (CText "bob", 2)])]
+    [("idx_name", "users", "CREATE INDEX idx_name ON users(name)", [])]
   fromBytes img
 
 -- A table whose stored text the catalog reads but the library does not enforce
--- (a DEFAULT), and one it cannot read at all (WITHOUT ROWID).
+-- (a DEFAULT), and one it cannot read at all (WITHOUT ROWID: the builder does
+-- not write one, so the text of a table it does write is patched to say so).
 blockedDb : Result DbError Db
 blockedDb = do
   img <- buildDatabaseMulti [
@@ -78,9 +110,12 @@ blockedDb = do
 unreadableDb : Result DbError Db
 unreadableDb = do
   img <- buildDatabaseMulti [
-    ("w", "CREATE TABLE w(a INTEGER PRIMARY KEY, b) WITHOUT ROWID", Some 0, []),
+    ("w", "CREATE TABLE w(a INTEGER PRIMARY KEY, b) /*---------*/", Some 0, []),
   ]
-  fromBytes img
+  patched <- toResult
+    (Internal "the fixture's text did not patch")
+    (patchText " /*---------*/" " WITHOUT ROWID" img)
+  fromBytes patched
 
 -- The rows of a table of `db`, read back through the catalog and the engine.
 rowsOf : String -> Db -> Result DbError (List (List Cell))
@@ -373,31 +408,200 @@ test "run refuses what the verb refuses" =
       |> flatMap (db => runOut "INSERT INTO users VALUES (9, 'x')" db)
       |> map (_ => ()))
 
+-- ── What a write keeps ──────────────────────────────────────────────────────
+
+-- `usersDb`'s image with each (offset, byte) pair written over it.
+patchedUsersDb : List (Int, Int) -> Result DbError Db
+patchedUsersDb ps = do
+  db <- usersDb
+  img <- toResult
+    (Internal "the fixture did not patch")
+    (foldThen patchOne (dbBytes db) ps)
+  fromBytes img
+
+patchOne : Bytes -> (Int, Int) -> Option Bytes
+patchOne b (offset, v) =
+  let a = toArray b
+  a[offset] := v
+  fromArray a
+
+-- The header fields a write carries, then the counter, the cookie and the
+-- version-valid-for number it advances, of the `Db` a statement leaves.
+carried : Db -> List Int
+carried db =
+  let h = dbHeader db
+  [
+    h.userVersion,
+    h.applicationId,
+    h.defaultCacheSize,
+    h.changeCounter,
+    h.schemaCookie,
+    option (-1) U8.toInt (B.get 95 (dbBytes db)),
+  ]
+
+-- A user version of 42, an application id of 1234, a default cache size of
+-- 500, change counter and version-valid-for 7, schema cookie 2: a file
+-- `sqlite3` wrote.
+headerSet : List (Int, Int) -> List (Int, Int)
+headerSet more =
+  [
+      (63, 42),
+      (70, 4),
+      (71, 210),
+      (50, 1),
+      (51, 244),
+      (27, 7),
+      (95, 7),
+      (43, 2),
+    ]
+    ++ more
+
+-- `sqlite3` keeps the first three on a write and sets the counter and the
+-- version-valid-for number to one more; the cookie advances on every write
+-- here, since a rewrite can move any root page.
+test "a write keeps user_version, application_id and the cache size, and advances the counter, the cookie and valid-for" = expectEqual
+  (Ok [[42, 1234, 500, 8, 3, 8], [42, 1234, 500, 8, 3, 8]])
+  (do
+    db <- patchedUsersDb (headerSet [])
+    (ins, _) <- runOut "INSERT INTO users VALUES (3, 'cy')" db
+    t <- tableOf "CREATE TABLE fresh(a)"
+    made <- createTable db t
+    Ok [carried ins, carried made])
+
+-- A database `sqlite3` reads and this rewrite cannot carry: pointer-map pages
+-- (auto_vacuum, incremental vacuum) or a schema format other than 4, which
+-- `sqlite3` 3.46.1 cannot make, so the format byte is patched.
+test "auto_vacuum, incremental vacuum and a schema format other than 4 are refused by every verb" = expectAll
+  [
+    expectEqual
+      (Ok allRefused)
+      (allVerbsRefuse "users" (patchedUsersDb [(47, 1)])),
+    expectEqual
+      (Some
+        (Unsupported
+          "cannot mutate: the database's schema format is 1; this library writes format 4"))
+      (errOnly
+        (flatMap
+          (db => runOut "DELETE FROM users WHERE id = 1" db)
+          (patchedUsersDb [(47, 1)]))),
+    expectEqual
+      (Some
+        (Unsupported
+          "cannot mutate: the database uses auto_vacuum, whose pointer-map pages a rewrite would drop"))
+      (errOnly
+        (flatMap
+          (db => runOut "INSERT INTO users VALUES (3, 'cy')" db)
+          (patchedUsersDb [(55, 3)]))),
+    expectEqual
+      (Some
+        (Unsupported
+          "cannot mutate: the database uses auto_vacuum, whose pointer-map pages a rewrite would drop"))
+      (errOnly
+        (flatMap
+          (db => runOut "UPDATE users SET name = 'q'" db)
+          (patchedUsersDb [(67, 1)]))),
+  ]
+
+-- Whether `sql` left `usersDb` byte-identical, and how many rows it reported.
+leftAlone : String -> Result DbError (Bool, Int)
+leftAlone sql = whenUsers (db => do
+  (next, out) <- runOut sql db
+  Ok (dbBytes next == dbBytes db, outChanged out))
+
+-- `sqlite3` leaves the file byte-identical on each of these, counter included.
+test "an UPDATE or DELETE that changes no stored row answers the input Db" = expectAll
+  [
+    expectEqual (Ok (True, 0)) (leftAlone "DELETE FROM users WHERE 0"),
+    expectEqual (Ok (True, 0)) (leftAlone "DELETE FROM users WHERE id = 99"),
+    expectEqual (Ok (True, 2)) (leftAlone "UPDATE users SET name = name"),
+    expectEqual
+      (Ok (True, 1))
+      (leftAlone "UPDATE users SET name = 'bob' WHERE id = 2"),
+    expectEqual
+      (Ok (False, 1))
+      (leftAlone "UPDATE users SET name = 'zed' WHERE id = 2"),
+    expectEqual (Ok (False, 1)) (leftAlone "DELETE FROM users WHERE id = 2"),
+  ]
+
+-- `users` beside the view `uv`, as `sqlite3` stores one.
+viewEntry : SchemaEntry
+viewEntry = SchemaEntry {
+  etype = "view",
+  ename = "uv",
+  tblName = "uv",
+  rootPage = 0,
+  sql = "CREATE VIEW uv AS SELECT name FROM users",
+}
+
+viewDb : Result DbError Db
+viewDb = do
+  t <- tableFromSql usersSql usersRows
+  h <- writeHeader emptyHeader
+  img <- build DbImage {
+    header = h,
+    entries = [TableEntry t, ViewEntry viewEntry],
+  }
+  fromBytes img
+
+-- `sqlite3` 3.46.1 writes beside a view and keeps it; a write naming the view
+-- is its status-1 refusal naming the view as stored, and so is a CREATE TABLE
+-- over the view's name.
+test "a view is carried by a write; a write onto it and a table over its name are refused" = expectAll
+  [
+    expectEqual
+      (Ok (
+        [[CInt 1, CText "ada"], [CInt 2, CText "bob"], [CInt 3, CText "cy"]],
+        True,
+      ))
+      (flatMap
+        (db => do
+          (next, _) <- runOut "INSERT INTO users VALUES (3, 'cy')" db
+          rows <- rowsOf "users" next
+          schema <- readSchema next
+          Ok (rows, elem viewEntry schema))
+        viewDb),
+    expectEqual
+      (Some (SqlError "cannot modify uv because it is a view"))
+      (errOnly (flatMap (runOut "UPDATE UV SET name = 'x'") viewDb)),
+    expectEqual
+      (Some (SqlError "cannot modify uv because it is a view"))
+      (errOnly (flatMap (runOut "DELETE FROM uv") viewDb)),
+    expectEqual
+      (Some (SqlError "view uv already exists"))
+      (errOnly (flatMap (runOut "CREATE TABLE UV(a)") viewDb)),
+  ]
+
 -- ── A corrupt index is an error, never a scan ───────────────────────────────
 
 -- The index `ib` names rowid 9 for 'y', which the table has no row for (its 'y'
 -- is rowid 2).  `sqlite3` 3.46.1 exits 11 (malformed) on `SELECT a FROM t WHERE
 -- b = 'y'` over the same entry; a planner that scanned instead would answer 2.
+-- The builder derives an index from its table's rows, so the index page (page
+-- 3) comes from an image whose 'y' row is rowid 9.
 corruptIndexDb : Result DbError Db
 corruptIndexDb = do
-  img <- buildDatabaseMultiWithIndexes
-    [
-      (
-        "t",
-        "CREATE TABLE t(a INT, b TEXT)",
-        None,
-        [[CInt 1, CText "x"], [CInt 2, CText "y"], [CInt 3, CText "z"]],
-      ),
-    ]
-    [
-      (
-        "ib",
-        "t",
-        "CREATE INDEX ib ON t(b)",
-        [(CText "x", 1), (CText "y", 9), (CText "z", 3)],
-      ),
-    ]
+  good <- indexedT [None, None, None]
+  bad <- indexedT [Some 1, Some 9, Some 3]
+  img <- toResult
+    (Internal "the fixture did not splice")
+    (splicePage 3 bad good)
   fromBytes img
+
+-- Table `t` of rows x, y, z under the given rowids, with the index `ib` on `b`.
+indexedT : List (Option Int) -> Result DbError Bytes
+indexedT rids = do
+  t <- tableFromSql "CREATE TABLE t(a INT, b TEXT)" []
+  ix <- mapErr SqlError (readCreateIndex "CREATE INDEX ib ON t(b)")
+  h <- writeHeader emptyHeader
+  let cells = [[CInt 1, CText "x"], [CInt 2, CText "y"], [CInt 3, CText "z"]]
+  let rows = map (p => Row { rowid = fst p, cells = snd p }) (zip rids cells)
+  build DbImage {
+    header = h,
+    entries = [TableEntry (withRows rows t), IndexEntry ix],
+  }
+
+withRows : List Row -> TableImage -> TableImage
+withRows rs ti = { ti | rows = rs }
 
 -- How many rows the seek for `column = target` found: `None` when no index serves.
 seekCount : String -> Cell -> Db -> Result DbError (Option Int)

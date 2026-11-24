@@ -22,7 +22,7 @@
 import byteparser.{runByteParser}
 import bytes.{Bytes, isEmpty, length as bytesLength}
 import lib.dberror.{DbError(..)}
-import lib.dbwriter.{emptyImage}
+import lib.dbwriter.{emptyHeader, emptyImage}
 import lib.header.{
   DbHeader,
   isDatabaseHeader,
@@ -86,23 +86,12 @@ export
 schemaSql : C.SchemaEntry -> String
 schemaSql e = e.sql
 
--- | The database with no tables: the one-page image of `lib.dbwriter.emptyImage`
---   and its header fields.  `fromBytes emptyImage` reads back the same fields.
+-- | The database with no tables and no file: `lib.dbwriter.emptyHeader` and
+--   the one-page image of `lib.dbwriter.emptyImage`.  `fromBytes emptyImage`
+--   reads back the same header.
 export
 emptyDb : Db
-emptyDb =
-  Db
-    DbHeader {
-      pageSize = 4096,
-      pageCount = 1,
-      encoding = 1,
-      reserved = 0,
-      schemaCookie = 1,
-      readVersion = 1,
-    }
-    emptyImage
-    (C.catalogOf [])
-    []
+emptyDb = Db emptyHeader emptyImage (C.catalogOf []) []
 
 -- | Parse a whole-file byte image into a `Db`.  PURE — no IO.
 --

@@ -218,10 +218,9 @@ removeStagedThen path r =
 --   * A missing file and a 0-byte file are `emptyDb`: `sqlite3` opens both as
 --     an empty database.  Nothing is created before the commit.
 --   * A step's `Err` is returned verbatim and writes nothing.
---   * A step that returns an image equal to the loaded one writes nothing.  (A
---     statement that changes nothing on a file `sqlite3` wrote still rebuilds a
---     different image and rewrites the file: the rebuilt image only equals the
---     loaded one for a file this library wrote.)
+--   * A step that returns an image equal to the loaded one writes nothing: a
+--     statement that changes no stored row returns the `Db` it was given
+--     (`lib.mutate`), so the file stays byte-identical, as `sqlite3` leaves it.
 --   * Otherwise the new image is committed once.
 export
 transact : (path : String @FileWrite*) ->
