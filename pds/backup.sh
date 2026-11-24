@@ -34,6 +34,12 @@
 #                                   deleted account's removal early.
 #   failed                          archive, leave it failed. A start would
 #                                   clear the failure the owner was paged for.
+#   not loaded (not-found, error,   exit 1 before anything is stopped.
+#   masked)
+#
+# `pgrep -x pdsd` counts any `pdsd` on the box, so with the unit stopped a
+# drill or gate running at the backup hour makes the run fail and page; that is
+# loud and accepted.
 #
 # A verb is running when a `pdsd` process exists, or when the newest
 # data/.lock/gen.<n>/owner changes between two reads four seconds apart. The
@@ -86,8 +92,9 @@ chmod 0700 "$WORK"
 # The server must come back up whatever happens next, but only if this run
 # stopped it: a failed archive or upload must not leave a serving deployment
 # down until someone notices, while an operator-stopped or failed unit must
-# stay as it was found. This trap fires on normal exit, on `set -e`'s exit, and
-# on a signal.
+# stay as it was found. The EXIT trap fires on normal exit and on `set -e`'s
+# exit; a signal ends the shell through `exit`, so the same trap runs and the
+# script cannot carry on past the signal with its work directory deleted.
 we_stopped=no
 restore_service() {
   if [ "$we_stopped" = yes ]; then
@@ -96,7 +103,10 @@ restore_service() {
   fi
   rm -rf "$WORK"
 }
-trap restore_service EXIT HUP INT TERM
+trap restore_service EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # The newest lock generation and its owner stamp as one string; empty when
 # there is no lock directory.
@@ -153,8 +163,25 @@ content_floor() {
   log "layout $layout, $accounts account(s)"
 }
 
-STATE=$(systemctl show -p ActiveState --value "$PDS_UNIT") \
+SHOW=$(systemctl show -p LoadState -p ActiveState "$PDS_UNIT") \
   || fail "cannot read the state of $PDS_UNIT"
+LOAD=
+STATE=
+while IFS= read -r line; do
+  case $line in
+    LoadState=*) LOAD=${line#LoadState=} ;;
+    ActiveState=*) STATE=${line#ActiveState=} ;;
+  esac
+done <<EOF
+$SHOW
+EOF
+# An unknown unit reads as `inactive`, which would archive a deployment that
+# is not the one this config names.
+case $LOAD in
+  not-found | error | masked)
+    fail "$PDS_UNIT is not loaded (LoadState=$LOAD); archived nothing"
+    ;;
+esac
 case $STATE in
   active | activating | reloading)
     log "stopping $PDS_UNIT for the archive"
