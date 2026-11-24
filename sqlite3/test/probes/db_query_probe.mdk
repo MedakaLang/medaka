@@ -66,7 +66,7 @@ withOpen path label k = match open path
     k db
     finish db
 
-finish : Db p -> <FFI "c/sqlite3", FFI "c/libc"> Unit
+finish : Db p -> <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Unit
 finish db = match close db
   _ => ()
 
