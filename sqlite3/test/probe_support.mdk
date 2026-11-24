@@ -85,34 +85,106 @@ runProbe bin which =
     "probe \{which}"
     (boundedVerbSeconds 300 "env" (probeCommand which [bin]))
 
+-- The valgrind command line of a probe binary on case `which`, with the
+-- suppression file named by `supp`.
+memcheckCommand : String -> String -> String -> List String
+memcheckCommand supp which bin = probeCommand which [
+  "valgrind",
+  "--error-exitcode=99",
+  "--suppressions=\{supp}",
+  "-q",
+  bin,
+]
+
+-- Ok the stdout of a memcheck spawn that exited 0 with an empty stderr.
+memcheckResult : String ->
+  Result String (Int, String, String) ->
+  Result String String
+memcheckResult which (Err e) = Err "memcheck \{which}: could not spawn: \{e}"
+memcheckResult which (Ok (code, out, err)) =
+  if code == 127 then
+    Err "memcheck \{which}: valgrind not runnable (exit 127): \{err}"
+  else if code /= 0 then
+    Err "memcheck \{which}: exit \{intToString code}\n\{err}"
+  else if trim err /= "" then
+    Err "memcheck \{which}: stderr not empty\n\{err}"
+  else
+    Ok out
+
 {- | Runs the built probe on case `which` under valgrind memcheck, with the
    project's collector suppressions; Ok its stdout when valgrind reports
    nothing (exit 0 under `--error-exitcode=99`, empty stderr). -}
 export
 runMemcheck : String -> String -> <Exec, IO> Result String String
 runMemcheck bin which =
-  let spawn =
-    boundedVerbSeconds
+  memcheckResult
+    which
+    (boundedVerbSeconds
       1800
       "env"
-      (probeCommand which [
-        "valgrind",
-        "--error-exitcode=99",
-        "--suppressions=\{projectDir ()}/test/gc.supp",
-        "-q",
+      (memcheckCommand "\{projectDir ()}/test/gc.supp" which bin))
+
+{- | Runs `argv` with `dir` as the working directory, killing it after `secs`
+   seconds; the spawn as `boundedVerbSeconds` answers it. -}
+export
+spawnIn : Int ->
+  String ->
+  List String ->
+  <Exec> Result String (Int, String, String)
+spawnIn secs dir argv =
+  boundedVerbSeconds
+    secs
+    "sh"
+    (["-c", "cd \"$1\" && shift && exec \"$@\"", "sh", dir] ++ argv)
+
+{- | `runProbe` with `dir` as the probe's working directory. -}
+export
+runProbeIn : String -> String -> String -> <Exec> Result String String
+runProbeIn dir bin which =
+  okStdout
+    "probe \{which}"
+    (spawnIn 300 dir (["env"] ++ probeCommand which [bin]))
+
+{- | `runMemcheck` with `dir` as the probe's working directory; the
+   suppression file is named by an absolute path, since the directory changes. -}
+export
+runMemcheckIn : String -> String -> String -> <Exec, IO> Result String String
+runMemcheckIn dir bin which = do
+  root <- okStdout "realpath" (boundedVerbSeconds 30 "realpath" [projectDir ()])
+  let supp = "\{trim root}/test/gc.supp"
+  memcheckResult
+    which
+    (spawnIn 1800 dir (["env"] ++ memcheckCommand supp which bin))
+
+{- | Runs a shell script in `dir`; Ok its stdout, or Err naming the script. -}
+export
+inDir : String -> String -> <Exec> Result String String
+inDir dir script =
+  okStdout "sh -c \{script}" (spawnIn 120 dir ["sh", "-c", script])
+
+{- | Runs the built probe on case `which` in `dir` under `strace -f` for
+   opens, unlinks and renames, the trace written to `traceFile`; Ok the
+   trace text. -}
+export
+runStraceIn : String ->
+  String ->
+  String ->
+  String ->
+  <Exec> Result String String
+runStraceIn dir bin which traceFile = do
+  let argv =
+    ["env"]
+      ++ probeCommand which [
+        "strace",
+        "-f",
+        "-e",
+        "trace=openat,open,unlink,rename",
+        "-o",
+        traceFile,
         bin,
-      ])
-  match spawn
-    Err e => Err "memcheck \{which}: could not spawn: \{e}"
-    Ok (code, out, err) =>
-      if code == 127 then
-        Err "memcheck \{which}: valgrind not runnable (exit 127): \{err}"
-      else if code /= 0 then
-        Err "memcheck \{which}: exit \{intToString code}\n\{err}"
-      else if trim err /= "" then
-        Err "memcheck \{which}: stderr not empty\n\{err}"
-      else
-        Ok out
+      ]
+  _ <- okStdout "strace \{which}" (spawnIn 600 dir argv)
+  okStdout "cat" (boundedVerbSeconds 30 "cat" [traceFile])
 
 {- | Grades a probe's stdout against the expected text, line by line. -}
 export
