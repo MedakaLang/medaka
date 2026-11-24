@@ -84,6 +84,15 @@ sh scripts/pr.sh land --number N     # arm auto-merge; wait until merged AND on 
 queue bounce. They exit on the FIRST event with a `verdict:` line: 0 GREEN/MERGED, 1 RED,
 2 CONFLICT, 3 QUEUE_FAILED, 4 HEAD_MOVED, 5 CLOSED, 6 STUCK, 7 TIMEOUT, 8 NOT_ON_MAIN.
 🛠️ **[W-PR-HELPER]** Also `body`/`receipt`/`complete`; see `docs/ops/PR-HELPER.md`.
+🚨 **[W-GITLAB-INTERIM]** While the GitHub org is flagged, work lands on **GitLab** (public; remote
+`gitlab` = `git@gitlab.com:medakalang/medaka.git`). GitHub stays primary, so GitLab `main` only moves
+forward (no force-push, no rewritten history) and issue refs stay GitHub's: write `MedakaLang/medaka#N`,
+never a bare `#N`. `main` takes no direct pushes; a merge train tests every MR before it merges.
+```sh
+sh scripts/mr.sh open --title 'T' --land     # create the MR, armed to merge when its pipeline passes
+sh scripts/mr.sh land --iid N                # as one background Bash call; also watch|status|jobs|log
+```
+`pr.sh` is GitHub-only. Access, settings and traps: `.claude/dossier/gitlab.md`, `docs/ops/MR-HELPER.md`.
 - **[W-ARCH-TRAILERS]** Commit-message trailers (not PR-body lines) opt out of the architecture
   ratchet: `Arch-Growth-Override:`, `Arch-Pin-Raise:`, `Hooks-Field:`. See `test/arch_ratchet.sh`.
 

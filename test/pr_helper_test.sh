@@ -581,6 +581,16 @@ guard A Bash 'pgrep -f x'
 guard A Bash 'until ! pgrep x; do sleep 1; done'
 
 # ---------------------------------------------------------------------------
+# The GitLab twin, scripts/mr.sh, has its own suite (mocked curl plus throwaway git repos). It runs here
+# so the two helpers share one gate and one shard.
+if sh "$ROOT/test/mr_helper_test.sh"; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+  echo "FAIL: test/mr_helper_test.sh" >&2
+fi
+
+# ---------------------------------------------------------------------------
 echo "pr_helper_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

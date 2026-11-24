@@ -6,6 +6,9 @@ sequences behind AGENTS.md's standing rule — *read the state back, never the
 return code* — because `gh`'s write exit codes carry no signal for the shapes
 #1212 and #1213 record.
 
+> **On the GitLab interim host** (while the GitHub org is flagged) use `scripts/mr.sh` instead; see
+> [MR-HELPER.md](MR-HELPER.md). `pr.sh` talks only to GitHub.
+
 ## Why it exists
 
 Routine PR orchestration required re-deriving the same fragile `gh` sequences by
