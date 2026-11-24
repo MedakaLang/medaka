@@ -6,8 +6,9 @@
    `xcrypto.testkit.timing` for the clock. -}
 import bytes.{Bytes}
 import bytes as B
+import hex as H
 import json as J
-import test.{Expectation, expectAll, expectEqual, expectLessThan}
+import test.{Expectation, expectAll, expectEqual, expectLessThan, fail}
 import test_process.{underRoot}
 import time.{DateTime(..)}
 import xcrypto.testkit.timing.{bestOf}
@@ -87,6 +88,61 @@ recordedArray name key = do
     "\{name} has no `\{key}` array"
     (J.get key doc |> flatMap J.asArray)
   Ok (toList rows)
+
+-- | The string at `path` of the JSON `row`; an `Err` names the path.
+export
+stringAt : List String -> J.Json -> Result String String
+stringAt path row =
+  toResult
+    "the recorded row has no string at \{debug path}"
+    (fold (j key => flatMap (J.get key) j) (Some row) path
+      |> flatMap J.asString)
+
+{- | The value `readBytes` makes of the hex member `key` of `row`; an `Err`
+   names the key. -}
+export
+recordedRead : Display e =>
+  (Bytes -> Result e a) ->
+  String ->
+  J.Json ->
+  Result String a
+recordedRead readBytes key row = do
+  bytes <- stringAt [key] row |> flatMap H.decode
+  mapErr (e => "\{key}: \{display e}") (readBytes bytes)
+
+{- | The row of `signatures.json` graded by `check`, labelled with its `id`. A
+   row with no `id`, or one `check` refuses, is labelled by the fault and
+   fails. -}
+export
+rowOf : (J.Json -> Result String Expectation) -> J.Json -> (String, Expectation)
+rowOf check row = match (stringAt ["id"] row, check row)
+  (Err e, _) => (e, fail e)
+  (Ok id, Err e) => (id, fail e)
+  (Ok id, Ok verdict) => (id, verdict)
+
+-- | Where a signature or a key is refused, in the order the readers meet them.
+public export data Edge =
+  | Verified
+  | AlgorithmUnsupported
+  | KeyUnsupported
+  | KeyOutsidePolicy
+  | ModulusBitsRefused
+  | HashRefusedForCurve
+  | SchemeRefusedForKey
+  | SignatureFailed
+  deriving (Eq, Debug)
+
+-- | The name of an edge in `signatures.json`.
+export
+edgeName : Edge -> String
+edgeName Verified = "ok"
+edgeName AlgorithmUnsupported = "algorithm-refused"
+edgeName KeyUnsupported = "key-unread"
+edgeName KeyOutsidePolicy = "key-refused"
+edgeName ModulusBitsRefused = "modulus-not-whole-bytes"
+edgeName HashRefusedForCurve = "hash-not-of-curve"
+edgeName SchemeRefusedForKey = "scheme-not-for-key"
+edgeName SignatureFailed = "invalid"
 
 -- # Scaling
 

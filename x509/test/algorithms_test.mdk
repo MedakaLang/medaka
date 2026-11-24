@@ -21,7 +21,7 @@
    two runs; they run natively. -}
 import bytes.{Bytes}
 import bytes as B
-import list.{nub, zip}
+import list.{zip}
 import test.{
   Expectation,
   expectAll,
@@ -658,23 +658,6 @@ test "domain: an RSASSA-PSS identifier is refused whatever its parameters, so no
     pssRow "NULL parameters" (Some nullOf),
     pssRow "an empty SEQUENCE" (Some (asBytes [0x30, 0])),
   ]
-
--- | Every scheme, the three PSS ones last.
-allSchemes : List SignatureAlgorithm
-allSchemes = [
-  EcdsaSha256,
-  EcdsaSha384,
-  EcdsaSha512,
-  RsaPkcs1Sha256,
-  RsaPkcs1Sha384,
-  RsaPkcs1Sha512,
-  RsaPssSha256,
-  RsaPssSha384,
-  RsaPssSha512,
-]
-
-test "domain: the nine schemes are distinct values" =
-  expectEqual allSchemes (nub allSchemes)
 
 -- | The identifier that is the second element of the SEQUENCE `input`, so not at offset 0.
 readSecond : Bytes -> Result ParseError AlgorithmIdentifier

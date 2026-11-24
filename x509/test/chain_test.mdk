@@ -15,12 +15,10 @@
    the anchor rule. A row that changes a case says what it changes. The
    `recorded:` and `limbo:` rows read files and run natively only. -}
 import bytes.{Bytes}
-import hex as H
 import json.{Json}
-import json as J
-import list.{drop, head, take}
+import list.{drop, take}
 import test.{Expectation, expectAll, expectEqual, fail}
-import time.{DateTime(..), parseIso}
+import time.{parseIso}
 import lib.certificate.{
   Certificate(..), Extension(..), Validity(..), certificateFromDer
 }
@@ -44,9 +42,17 @@ import lib.signature.{SignatureRefusal(..)}
 import testkit.build.{
   basicConstraintsValueOf, bitStringOf, oidElement, sequenceOf
 }
-import testkit.shared.{dt, recordedArray}
+import testkit.shared.{
+  Edge(..),
+  dt,
+  edgeName,
+  recordedArray,
+  recordedRead,
+  rowOf,
+  stringAt,
+}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
-import testkit.limbo.{Case(..), loadLimbo, unsetTimeInstant}
+import testkit.limbo.{Case(..), Inputs(..), inputsWith, loadLimbo}
 
 -- # Refusal classes
 
@@ -90,6 +96,8 @@ oidAt arcs = match oidOf arcs
   Some o => o
   None => panic "the arcs \{debug arcs} are not an OID"
 
+-- | One row per refusal, labelled with its class: its `display` is exactly the
+-- text written here.
 displayRows : List (String, Expectation)
 displayRows =
   let validity = Validity {
@@ -201,38 +209,26 @@ test "domain: the default limits are six intermediates and one self-issued inter
 
 -- # The recorded chains
 
--- | The string at `path` of `row`.
-stringAt : List String -> Json -> Result String String
-stringAt path row =
-  toResult
-    "the recorded row has no string at \{debug path}"
-    (fold (j key => flatMap (J.get key) j) (Some row) path
-      |> flatMap J.asString)
-
--- | The certificate in the hex member `key` of `row`.
-recordedCertificate : String -> Json -> Result String Certificate
-recordedCertificate key row = do
-  der <- stringAt [key] row |> flatMap H.decode
-  mapErr (e => "\{key}: \{display e}") (certificateFromDer der)
-
 -- | The name of the edge a refusal of the chain stops at, as `signatures.json` writes it.
 edgeOf : Result PathRefusal ValidPath -> String
-edgeOf (Ok _) = "ok"
-edgeOf (Err (AlgorithmRefused _ _)) = "algorithm-refused"
-edgeOf (Err (KeyUnread _ _)) = "key-unread"
-edgeOf (Err (KeyOrSignatureRefused (KeyRefused _) _)) = "key-refused"
+edgeOf (Ok _) = edgeName Verified
+edgeOf (Err (AlgorithmRefused _ _)) = edgeName AlgorithmUnsupported
+edgeOf (Err (KeyUnread _ _)) = edgeName KeyUnsupported
+edgeOf (Err (KeyOrSignatureRefused (KeyRefused _) _)) =
+  edgeName KeyOutsidePolicy
 edgeOf (Err (KeyOrSignatureRefused (ModulusNotWholeBytes _) _)) =
-  "modulus-not-whole-bytes"
+  edgeName ModulusBitsRefused
 edgeOf (Err (KeyOrSignatureRefused (HashNotOfCurve _ _) _)) =
-  "hash-not-of-curve"
-edgeOf (Err (KeyOrSignatureRefused SignatureInvalid _)) = "invalid"
+  edgeName HashRefusedForCurve
+edgeOf (Err (KeyOrSignatureRefused SignatureInvalid _)) =
+  edgeName SignatureFailed
 edgeOf (Err why) = classOf why
 
 -- | The whole chain of `row` validated: its anchor, its leaf, its time and its name.
 recordedVerdict : Json -> Result String (Result PathRefusal ValidPath)
 recordedVerdict row = do
-  anchor <- recordedCertificate "anchor" row
-  leaf <- recordedCertificate "leaf" row
+  anchor <- recordedRead certificateFromDer "anchor" row
+  leaf <- recordedRead certificateFromDer "leaf" row
   timeText <- stringAt ["time"] row
   t <- toResult "the time \{timeText} does not read" (parseIso timeText)
   name <- stringAt ["reference"] row
@@ -241,20 +237,15 @@ recordedVerdict row = do
 
 -- | The row of one recorded chain: its verdict is the expected one, at the edge it names.
 recordedRow : Json -> (String, Expectation)
-recordedRow row =
-  let graded = do
-    verdict <- recordedVerdict row
-    chain <- stringAt ["expected", "chain"] row
-    edge <- stringAt ["expected", "edge"] row
-    Ok
-      (expectAll [
-        expectEqual chain (if isOk verdict then "accept" else "refuse"),
-        expectEqual edge (edgeOf verdict),
-      ])
-  match (stringAt ["id"] row, graded)
-    (Err e, _) => (e, fail e)
-    (Ok id, Err e) => (id, fail e)
-    (Ok id, Ok verdict) => (id, verdict)
+recordedRow = rowOf (row => do
+  verdict <- recordedVerdict row
+  chain <- stringAt ["expected", "chain"] row
+  edge <- stringAt ["expected", "edge"] row
+  Ok
+    (expectAll [
+      expectEqual chain (if isOk verdict then "accept" else "refuse"),
+      expectEqual edge (edgeOf verdict),
+    ]))
 
 test "recorded: every recorded chain is accepted or refused as expected, a refusal at the edge the row names" =
   match recordedArray "signatures.json" "rows"
@@ -264,50 +255,27 @@ test "recorded: every recorded chain is accepted or refused as expected, a refus
 
 -- # Named cases of x509-limbo
 
--- | What `verifyServerPath` takes for one case.
-data Inputs = Inputs {
-  limits : Limits,
-  time : DateTime,
-  anchors : List Certificate,
-  presented : List Certificate,
-  leaf : Certificate,
-  identity : ServerIdentity,
-}
+-- | What `verifyServerPath` takes for one case, as `lib` reads it.
+type CaseInputs = Inputs Limits Certificate ServerIdentity
 
--- | The certificates of one PEM text, every block of which has to read.
-pemCertificates : String -> Result String (List Certificate)
-pemCertificates pem = match certificatesFromPem pem
-  Err e => Err (display e)
-  Ok ders => traverse (der => mapErr display (certificateFromDer der)) ders
+{- | The inputs of the case `c`, every certificate of which has to read: a case
+   that does not is a fault of the test, not a verdict. -}
+inputsOf : Case -> Result String CaseInputs
+inputsOf c =
+  inputsWith limitsFor certificatesFromPem certificateFromDer serverIdentity c
+    |> mapErr (why => "\{c.id}: \{display why}")
 
--- | The certificates of the PEM texts `pems`, in order.
-allCertificates : List String -> Result String (List Certificate)
-allCertificates pems = map (flatMap identity) (traverse pemCertificates pems)
-
--- | The inputs of the case `c`, every certificate of which has to read.
-inputsOf : Case -> Result String Inputs
-inputsOf c = do
-  leaves <- pemCertificates c.peer
-  leaf <- toResult "\{c.id}: the peer holds no certificate" (head leaves)
-  anchors <- allCertificates c.trusted
-  presented <- allCertificates c.intermediates
-  name <- toResult "\{c.id}: no name to validate for" c.peerName
-  who <- mapErr display (serverIdentity name)
-  Ok Inputs {
-    limits =
-      option
-        defaultLimits
-        (d => { defaultLimits | maxIntermediates = d })
-        c.maxDepth,
-    time = option unsetTimeInstant identity c.time,
-    anchors = anchors,
-    presented = presented,
-    leaf = leaf,
-    identity = who,
-  }
+-- | The limits of a case: the default ones, with its chain depth as the most
+-- intermediates when it sets one. `limbo_test` holds the same function, as no
+-- module can hold it for both: a `*_test` module is not imported and
+-- `x509/testkit` imports no module of `x509/lib`.
+limitsFor : Option Int -> Limits
+-- lint-disable-next-line rule-duplicate-body
+limitsFor =
+  option defaultLimits (depth => { defaultLimits | maxIntermediates = depth })
 
 -- | The validation of `inputs`.
-validated : Inputs -> Result PathRefusal ValidPath
+validated : CaseInputs -> Result PathRefusal ValidPath
 validated inputs =
   verifyServerPath
     inputs.limits
@@ -320,8 +288,8 @@ validated inputs =
 -- | `grade` over the inputs of the case `caseId` of `cases`, changed by `change`.
 onCase : List Case ->
   String ->
-  (Inputs -> Inputs) ->
-  (Inputs -> Expectation) ->
+  (CaseInputs -> CaseInputs) ->
+  (CaseInputs -> Expectation) ->
   Expectation
 onCase cases caseId change grade = match find (c => c.id == caseId) cases
   None => fail "the corpus has no case \{caseId}"
@@ -333,7 +301,7 @@ onCase cases caseId change grade = match find (c => c.id == caseId) cases
 verdictRow : List Case ->
   String ->
   String ->
-  (Inputs -> Inputs) ->
+  (CaseInputs -> CaseInputs) ->
   String ->
   (String, Expectation)
 verdictRow cases label caseId change expected = (
@@ -368,7 +336,7 @@ keyEnciphermentBit : Int
 keyEnciphermentBit = 0x20
 
 -- | `inputs` with the first presented certificate changed by `change`.
-firstPresented : (Certificate -> Certificate) -> Inputs -> Inputs
+firstPresented : (Certificate -> Certificate) -> CaseInputs -> CaseInputs
 firstPresented change inputs = match inputs.presented
   c :: rest => { inputs | presented = change c :: rest }
   [] => inputs
@@ -498,7 +466,7 @@ classRows cases = [
 ]
 
 -- | `inputs` under `defaultLimits` changed by `change`.
-limited : (Limits -> Limits) -> Inputs -> Inputs
+limited : (Limits -> Limits) -> CaseInputs -> CaseInputs
 limited change inputs = { inputs | limits = change inputs.limits }
 
 {- | A row: the case `caseId`, changed by `change`, is refused with exactly
@@ -506,7 +474,7 @@ limited change inputs = { inputs | limits = change inputs.limits }
 refusalRow : List Case ->
   String ->
   String ->
-  (Inputs -> Inputs) ->
+  (CaseInputs -> CaseInputs) ->
   PathRefusal ->
   (String, Expectation)
 refusalRow cases label caseId change expected = (
@@ -520,8 +488,8 @@ refusalRow cases label caseId change expected = (
 pathRow : List Case ->
   String ->
   String ->
-  (Inputs -> Inputs) ->
-  (Inputs -> List Certificate) ->
+  (CaseInputs -> CaseInputs) ->
+  (CaseInputs -> List Certificate) ->
   (String, Expectation)
 pathRow cases label caseId change expected = (
   "\{caseId}\{label}",
@@ -624,9 +592,12 @@ boundRows cases =
       "BudgetExhausted SearchSteps",
   ]
 
-{- | The search's bounds on self-issued intermediates and on its steps, over
-   limbo's group of one hundred self-issued certificates with one subject,
-   which no anchor issues. -}
+{- | The search's bounds on self-issued intermediates and on its steps. Most
+   rows run over limbo's group of one hundred self-issued certificates with
+   one subject, which no anchor issues, in a case where they share a key and a
+   case where they do not; `twelve` keeps the first twelve of the hundred
+   presented. Two rows run over other cases: one whose only intermediate is
+   self-issued, and one whose self-issued intermediates cycle. -}
 searchRows : List Case -> List (String, Expectation)
 searchRows cases =
   let distinctKeys =
@@ -666,7 +637,7 @@ searchRows cases =
   ]
 
 -- | `inputs` with each anchor changed by `change`.
-anchorsChanged : (Certificate -> Certificate) -> Inputs -> Inputs
+anchorsChanged : (Certificate -> Certificate) -> CaseInputs -> CaseInputs
 anchorsChanged change inputs = { inputs | anchors = map change inputs.anchors }
 
 -- | `cert` with a basicConstraints of cA TRUE and a pathLenConstraint of 0.
@@ -769,10 +740,13 @@ expired cert =
 orphaned : Certificate -> Certificate -> Certificate
 orphaned leaf cert = { cert | issuer = leaf.subject }
 
+-- | The subjects' encodings of `certs`, in order.
+subjectsIn : List Certificate -> List Bytes
+subjectsIn = map (c => (c : Certificate).subject.encoding)
+
 -- | The subjects' encodings of a path, the leaf first.
 subjectsOf : Result PathRefusal ValidPath -> List Bytes
-subjectsOf (Ok path) =
-  map (c => (c : Certificate).subject.encoding) (pathCertificates path)
+subjectsOf (Ok path) = subjectsIn (pathCertificates path)
 subjectsOf (Err _) = []
 
 -- | Two presented certificates that dead-end, one refused itself and one with no issuer, before the one that works.
@@ -805,7 +779,9 @@ backtrackRows cases =
           expectEqual
             (subjectsOf (validated inputs))
             (subjectsOf (validated tried)),
-          expectEqual 3 (length (subjectsOf (validated tried))),
+          expectEqual
+            (subjectsIn ([inputs.leaf] ++ inputs.presented ++ inputs.anchors))
+            (subjectsOf (validated tried)),
         ]),
     ),
   ]
@@ -824,7 +800,9 @@ buildingRows cases = [
   (
     "rfc5280::root-and-intermediate-swapped: the path ends at the anchor among the trusted certificates",
     onCase cases "rfc5280::root-and-intermediate-swapped" identity (inputs =>
-      expectEqual 2 (length (subjectsOf (validated inputs)))),
+      expectEqual
+        (subjectsIn (inputs.leaf :: inputs.anchors))
+        (subjectsOf (validated inputs))),
   ),
   asGiven cases "pathological::multiple-chains-expired-intermediate" "accepted",
   asGiven
@@ -882,7 +860,7 @@ recordedAnchor id = do
   row <- toResult
     "signatures.json has no row \{id}"
     (find (r => stringAt ["id"] r == Ok id) rows)
-  recordedCertificate "anchor" row
+  recordedRead certificateFromDer "anchor" row
 
 test "recorded: an anchor signed with SHA-1 passes the anchor rule, whose time is checked" =
   match recordedAnchor "anchor-signed-with-sha1"

@@ -8,23 +8,27 @@
    name-constraint cases of bettertls, its path-building cases, and the rest.
    A verdict test reports every case it fails, by id.
 
-   The adapter turns a case into what the validator takes: the leaf, the
-   anchors and the presented intermediates as parsed certificates, the
-   identity of the name, the time (a case with none is checked at
-   `unsetTimeInstant`) and the chain depth. An anchor or an intermediate that
-   `certificateFromDer` refuses is left out, as a server may send extra
-   certificates; a leaf it refuses is a refusal.
+   The adapter, `testkit.limbo.inputsWith`, turns a case into what the
+   validator takes: the leaf, the anchors and the presented intermediates as
+   parsed certificates, the identity of the name, the time (a case with none
+   is checked at `unsetTimeInstant`) and the limits, the case's chain depth,
+   when it sets one, being the most intermediates. It is strict: a certificate
+   that `certificateFromDer` refuses, or a name `serverIdentity` refuses,
+   leaves the case with no inputs, and a case with no inputs fails its row,
+   unless it is named in `readerRefusals`. Those are the cases whose verdict
+   is the reader's: limbo expects a refusal of a certificate that is itself
+   malformed, and the reader refuses it, by the class the list names, before
+   a path is built. A named case that the reader reads, or reads and refuses
+   by another class, fails the sort, and so does any other in-scope case with
+   no inputs.
 
-   `judge` hands every other case to `verifyServerPath` under the default
-   limits, with the case's chain depth, when it sets one, as the most
-   intermediates.
+   `judge` hands every other case to `verifyServerPath` under those limits.
 
    The controls over the loader build a small corpus in a scratch directory,
    compressed by `gzip`, and two more over the real file. Each shows a refusal
    on its changed input beside the accepted unchanged one. Runs natively: it
    reads files. -}
 import array.{setInPlace}
-import bytes.{Bytes}
 import bytes as B
 import crypto.sha256.{sha256}
 import fs.{copyFile, mkdirAll}
@@ -42,138 +46,139 @@ import test.{
   expectNotEqual,
 }
 import test_process.{underRoot, withScratchDir}
-import time.{DateTime(..)}
 import toml.{parse}
 import xcrypto.testkit.boundary.{Report}
 import xcrypto.testkit.provenance.{Row(..), checkLedger, rowsFrom}
 import xcrypto.testkit.scratch.{clean, ledgerRow, ledgerText, oneFinding}
 import xcrypto.testkit.wycheproof.{expectRows}
 import lib.certificate.{Certificate, certificateFromDer}
-import lib.names.{ServerIdentity, serverIdentity}
+import lib.names.{
+  NameRefusal(..), ReferenceFault(..), ServerIdentity, serverIdentity
+}
 import lib.chain.{Limits(..), defaultLimits, verifyServerPath}
+import lib.parse_error.{ParseError(..)}
 import lib.pem.{certificatesFromPem}
 import gzip.lib.deflate.{gzipCompress}
 import testkit.limbo.{
   Case(..),
   Expected(..),
+  Inputs(..),
   Scope(..),
   SkipClass(..),
+  Unread(..),
+  inputsWith,
   loadCorpus,
   loadLimbo,
   scopeOf,
   scopeWithout,
   skipClasses,
-  unsetTimeInstant,
 }
+import testkit.shared.{dt}
 
 -- # The adapter
 
--- | What the validator takes for one case.
-data Inputs = Inputs {
-  anchors : List Certificate,
-  presented : List Certificate,
-  leaf : Certificate,
-  identity : ServerIdentity,
-  time : DateTime,
-  maxDepth : Option Int,
-}
+-- | What `verifyServerPath` takes for one case, as `lib` reads it.
+type CaseInputs = Inputs Limits Certificate ServerIdentity
 
--- | A case as the validator meets it.
-data Prepared = Ready Inputs | LeafRefused | NameRefused | Unusable String
+-- | Why the readers of `lib` left a case with no inputs.
+type Unreadable = Unread ParseError NameRefusal
 
--- | The DER certificates of the PEM text `pem`; text that does not read holds
--- none.
-derOf : String -> List Bytes
-derOf pem = match certificatesFromPem pem
-  Ok ders => ders
-  Err _ => []
+-- | The bounds of a case: the default ones, with its chain depth as the most
+-- intermediates when it sets one. `chain_test` holds the same function, as no
+-- module can hold it for both: a `*_test` module is not imported and
+-- `x509/testkit` imports no module of `x509/lib`.
+limitsFor : Option Int -> Limits
+-- lint-disable-next-line rule-duplicate-body
+limitsFor =
+  option defaultLimits (depth => { defaultLimits | maxIntermediates = depth })
 
--- | The value of an `Ok`.
-okOf : Result e a -> Option a
-okOf (Ok x) = Some x
-okOf (Err _) = None
+-- | The inputs of `c`, or why the readers of `lib` gave it none.
+inputsOf : Case -> Result Unreadable CaseInputs
+inputsOf =
+  inputsWith limitsFor certificatesFromPem certificateFromDer serverIdentity
 
--- | The certificates of the PEM texts that `certificateFromDer` reads.
-readable : List String -> List Certificate
-readable pems =
-  flatMap derOf pems |> filterMap (der => okOf (certificateFromDer der))
+-- | The class of a refusal by a reader of `lib`.
+data ReaderRefusal =
+  | DuplicateExtension
+  | MismatchedAlgorithms
+  | UnsupportedVersion
+  | UnderscoreInName
+  deriving (Eq, Debug)
 
--- | The inputs of `c`, or why it has none.
-prepare : Case -> Prepared
-prepare c = match (certificatesFromPem c.peer, c.peerName)
-  (Err e, _) => Unusable "the peer certificate is not PEM: \{display e}"
-  (Ok [], _) => Unusable "the peer certificate holds no block"
-  (_, None) => Unusable "no name to validate the leaf for"
-  (Ok (der :: _), Some name) => match (
-    certificateFromDer der,
-    serverIdentity name,
-  )
-    (Err _, _) => LeafRefused
-    (_, Err _) => NameRefused
-    (Ok leaf, Ok who) => Ready Inputs {
-      anchors = readable c.trusted,
-      presented = readable c.intermediates,
-      leaf = leaf,
-      identity = who,
-      time = option unsetTimeInstant identity c.time,
-      maxDepth = c.maxDepth,
-    }
+-- | The class of the reader's refusal that left a case with no inputs, or
+-- `None` for any other reason.
+readerRefusalOf : Unreadable -> Option ReaderRefusal
+readerRefusalOf (LeafUnread (Duplicate _ _)) = Some DuplicateExtension
+readerRefusalOf (LeafUnread (Mismatch _ _)) = Some MismatchedAlgorithms
+readerRefusalOf (LeafUnread (Unsupported _ _)) = Some UnsupportedVersion
+readerRefusalOf (NameUnread (MalformedReference _ BadCharacter)) =
+  Some UnderscoreInName
+readerRefusalOf _ = None
 
--- | The bounds of a case: the default ones, with its chain depth as the most intermediates when it sets one.
-limitsOf : Inputs -> Limits
-limitsOf inputs = match inputs.maxDepth
-  Some depth => { defaultLimits | maxIntermediates = depth }
-  None => defaultLimits
+{- | The in-scope cases whose verdict is the reader's, in the order of the
+   corpus, each with the class it refuses the case by: limbo expects a refusal
+   of a certificate that is itself malformed, or of a name that no identity
+   can be, and the reader gives it before a path is built. -}
+readerRefusals : List (String, ReaderRefusal)
+readerRefusals = [
+  ("rfc5280::san::underscore-dns", UnderscoreInName),
+  ("rfc5280::duplicate-extensions", DuplicateExtension),
+  ("rfc5280::mismatching-signature-algorithm", MismatchedAlgorithms),
+  ("webpki::v1-cert", UnsupportedVersion),
+]
 
-{- | The verdict for a prepared case, or `None` when none is given. A leaf that
-   does not read, and a name that is no identity to look for, are refused
-   before a path is built; every other case is the validator's. -}
-judge : Prepared -> Option Expected
-judge LeafRefused = Some Refuses
-judge NameRefused = Some Refuses
-judge (Unusable _) = None
-judge (Ready inputs) =
+-- | The verdict of the validator on the inputs of a case.
+verdictOf : CaseInputs -> Expected
+verdictOf inputs =
   let verdict =
     verifyServerPath
-      (limitsOf inputs)
+      inputs.limits
       inputs.time
       inputs.anchors
       inputs.presented
       inputs.leaf
       inputs.identity
   match verdict
-    Ok _ => Some Accepts
-    Err _ => Some Refuses
+    Ok _ => Accepts
+    Err _ => Refuses
 
--- | Whether the adapter could not prepare the case.
-unusable : Case -> Bool
-unusable c = match prepare c
-  Unusable _ => True
-  _ => False
+{- | The verdict for a case. A case with inputs is the validator's. One with
+   none is `Refuses` only if `readerRefusals` names it and the reader refused
+   it by the class named; any other has no verdict, and its row fails. -}
+judge : Case -> Result String Expected
+judge c = match inputsOf c
+  Ok inputs => Ok (verdictOf inputs)
+  Err why => match find (named => fst named == c.id) readerRefusals
+    Some (_, refusal) if readerRefusalOf why == Some refusal => Ok Refuses
+    _ => Err "no inputs, and not a named refusal of a reader: \{display why}"
 
 -- # The corpus
 
 -- | The cases of the corpus and their scopes.
-data Sorted = Sorted { cases : List Case, scopes : List Scope }
+data Classified = Classified { cases : List Case, scopes : List Scope }
 
-sortedCorpus : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Sorted
-sortedCorpus () = do
+-- | The vendored corpus with every case placed: a case the table cannot place
+-- is an `Err`, so the corpus is never classified in part.
+classifiedCorpus : Unit ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String Classified
+classifiedCorpus () = do
   cases <- loadLimbo ()
   scopes <- traverse scopeOf cases
-  Ok Sorted { cases = cases, scopes = scopes }
+  Ok Classified { cases = cases, scopes = scopes }
 
-{- | `grade` over the sorted corpus, or a failure saying why it did not
+{- | `grade` over the classified corpus, or a failure saying why it did not
    sort. -}
-withSorted : (Sorted -> Expectation) ->
+withClassified : (Classified -> Expectation) ->
   <FileRead, Env "MEDAKA_ROOT"> Expectation
-withSorted grade = match sortedCorpus ()
-  Err e => Fail "the corpus is not sorted: \{e}" "a sorted corpus" "an Err"
-  Ok sorted => grade sorted
+withClassified grade = match classifiedCorpus ()
+  Err e =>
+    Fail "the corpus is not classified: \{e}" "a classified corpus" "an Err"
+  Ok classified => grade classified
 
--- | The cases of `sorted` that have the scope `scope`.
-casesIn : Scope -> Sorted -> List Case
-casesIn scope sorted =
-  zip sorted.cases sorted.scopes
+-- | The cases of `classified` that have the scope `scope`.
+casesIn : Scope -> Classified -> List Case
+casesIn scope classified =
+  zip classified.cases classified.scopes
     |> filter (pair => snd pair == scope)
     |> map fst
 
@@ -188,40 +193,51 @@ staleClasses scopes =
 
 -- | The ids of the cases the conflict skip names as partners, which are not
 -- in scope.
-partnersOutOfScope : Sorted -> List String
-partnersOutOfScope sorted =
-  let inScope = Set.fromList (map (c => c.id) (casesIn InScope sorted))
-  flatMap (c => c.conflictsWith) (casesIn (Skipped ConflictSideNotTaken) sorted)
+partnersOutOfScope : Classified -> List String
+partnersOutOfScope classified =
+  let inScope = Set.fromList (map (c => c.id) (casesIn InScope classified))
+  flatMap
+      (c => c.conflictsWith)
+      (casesIn (Skipped ConflictSideNotTaken) classified)
     |> filter (partner => not (Set.has partner inScope))
 
+-- | The in-scope cases that have no inputs, in the order of the corpus, each
+-- with the class of the reader's refusal, `None` if the reason is another.
+readerRefused : Classified -> List (String, Option ReaderRefusal)
+readerRefused classified =
+  casesIn InScope classified
+    |> filterMap (c => match inputsOf c
+      Err why => Some (c.id, readerRefusalOf why)
+      Ok _ => None)
+
 -- | The rows that hold the sort to what it claims.
-classification : Sorted -> Expectation
-classification sorted =
-  let ids = map (c => c.id) sorted.cases
-  let moved = traverse (scopeWithout [CommonName]) sorted.cases
+classification : Classified -> Expectation
+classification classified =
+  let ids = map (c => c.id) classified.cases
+  let moved = traverse (scopeWithout [CommonName]) classified.cases
   expectRows [
-    ("the corpus has cases", expectFalse (isEmpty sorted.cases)),
+    ("the corpus has cases", expectFalse (isEmpty classified.cases)),
     (
       "every id is its case's alone",
       expectEqual (length ids) (Set.size (Set.fromList ids)),
     ),
     (
-      "every in-scope case has inputs the adapter can build",
+      "the in-scope cases with no inputs are the named refusals of a reader, each by its class",
       expectEqual
-        []
-        (map (c => c.id) (filter unusable (casesIn InScope sorted))),
+        (map (r => (fst r, Some (snd r))) readerRefusals)
+        (readerRefused classified),
     ),
     (
       "every skip class has a case",
-      expectEqual [] (staleClasses sorted.scopes),
+      expectEqual [] (staleClasses classified.scopes),
     ),
     (
       "the conflict skip has cases",
-      expectFalse (isEmpty (casesIn (Skipped ConflictSideNotTaken) sorted)),
+      expectFalse (isEmpty (casesIn (Skipped ConflictSideNotTaken) classified)),
     ),
     (
       "every partner of a conflict skip is in scope",
-      expectEqual [] (partnersOutOfScope sorted),
+      expectEqual [] (partnersOutOfScope classified),
     ),
     (
       "control: a table without the common-name row puts its cases in scope",
@@ -229,8 +245,8 @@ classification sorted =
         Err e => Fail "the table without the row: \{e}" "a scope" "an Err"
         Ok scopes => expectAll [
           expectEqual
-            (countOf InScope sorted.scopes
-              + countOf (Skipped CommonName) sorted.scopes)
+            (countOf InScope classified.scopes
+              + countOf (Skipped CommonName) classified.scopes)
             (countOf InScope scopes),
           expectEqual [CommonName] (staleClasses scopes),
           expectEqual 0 (countOf (Skipped CommonName) scopes),
@@ -240,18 +256,20 @@ classification sorted =
       "control: a table without the revocation row meets a CRL it does not carry",
       expectErrContains
         "CRL"
-        (map (_ => ()) (traverse (scopeWithout [Revocation]) sorted.cases)),
+        (discard (traverse (scopeWithout [Revocation]) classified.cases)),
     ),
   ]
 
-test "limbo: every case is sorted, every skip class is used, every conflict partner is in scope, and the counts" =
-  withSorted classification
+test "limbo: every case is classified, every skip class is used, every conflict partner is in scope, and the cases with no inputs are the named refusals of a reader" =
+  withClassified classification
 
 -- # The verdicts
 
 -- | The groups of in-scope cases, each its own test.
 data Group = NameConstraints | PathBuilding | Remaining deriving (Eq, Debug)
 
+-- | The group of `c` by the prefix of its id, which is how the corpus names the
+-- suite a case comes from.
 groupOf : Case -> Group
 groupOf c =
   if startsWith "bettertls::nameconstraints" c.id then
@@ -263,17 +281,19 @@ groupOf c =
 
 -- | The verdict of one in-scope case, as a row labelled with its id.
 verdictRow : Case -> (String, Expectation)
-verdictRow c = (c.id, expectEqual (Some c.expected) (judge (prepare c)))
+verdictRow c = (c.id, expectEqual (Ok c.expected) (judge c))
 
--- | The rows of the in-scope cases of `group` of `sorted`.
-verdictsOf : Group -> Sorted -> Expectation
-verdictsOf group sorted =
+-- | The rows of the in-scope cases of `group` of `classified`.
+verdictsOf : Group -> Classified -> Expectation
+verdictsOf group classified =
   expectRows
-    (map verdictRow (filter (c => groupOf c == group) (casesIn InScope sorted)))
+    (map
+      verdictRow
+      (filter (c => groupOf c == group) (casesIn InScope classified)))
 
 -- | Every in-scope case of `group` is judged as limbo expects.
 verdicts : Group -> <IO, FileRead, Env "MEDAKA_ROOT"> Expectation
-verdicts group = withSorted (verdictsOf group)
+verdicts group = withClassified (verdictsOf group)
 
 test "limbo: the name-constraint cases of bettertls get limbo's verdict" =
   verdicts NameConstraints
@@ -333,6 +353,10 @@ ledgerFor digest size = ledgerText [
     ++ "inflated_sha256 = \"\{digest}\"\ninflated_bytes = \{intToString size}\n",
 ]
 
+-- | The gzip file as it was written.
+unchanged : String -> <FileRead, FileWrite> Result String Unit
+unchanged _ = Ok ()
+
 -- | Flips one bit of the byte at `at` of the file `target`.
 flipByte : Int -> String -> <FileRead, FileWrite> Result String Unit
 flipByte at target = do
@@ -369,14 +393,7 @@ tinyCase = Case {
   trusted = ["anchor pem"],
   intermediates = [],
   peer = "leaf pem",
-  time = Some DateTime {
-    year = 2024,
-    month = 1,
-    day = 1,
-    hour = 0,
-    minute = 0,
-    second = 0,
-  },
+  time = Some (dt 2024 1 1 0 0 0),
   peerName = Some "example.com",
   maxDepth = Some 3,
   keyUsage = ["digitalSignature"],
@@ -409,7 +426,7 @@ loadSet key value grade =
   loadWith
     (corpusText [setField key value (caseFields "tiny::case")])
     ledgerFor
-    (_ => Ok ())
+    unchanged
     grade
 
 -- | What the loader says of a case with `key` set to `value`: an `Err` that
@@ -435,7 +452,7 @@ test "limbo: control: a corpus whose ledger agrees loads, as the cases it holds"
             |> setField "max_chain_depth" JNull,
         ])
         ledgerFor
-        (_ => Ok ())
+        unchanged
         (expectEqual
           (Ok [{ tinyCase | time = None, peerName = None, maxDepth = None }])),
     ),
@@ -450,12 +467,12 @@ test "limbo: control: a corpus whose ledger agrees loads, as the cases it holds"
             |> setField "expected_result" (JString "FAILURE"),
         ])
         ledgerFor
-        (_ => Ok ())
+        unchanged
         (expectEqual (Ok [{ tinyCase | server = False, expected = Refuses }])),
     ),
     (
       "no case",
-      loadWith (corpusText []) ledgerFor (_ => Ok ()) (expectEqual (Ok [])),
+      loadWith (corpusText []) ledgerFor unchanged (expectEqual (Ok [])),
     ),
   ]
 
@@ -467,7 +484,7 @@ test "limbo: control: a corpus the ledger does not describe, or that does not re
       loadWith
         text
         (_ size => ledgerFor (repeat 64 "0") size)
-        (_ => Ok ())
+        unchanged
         (expectErrContains "sha256"),
     ),
     (
@@ -475,7 +492,7 @@ test "limbo: control: a corpus the ledger does not describe, or that does not re
       loadWith
         text
         (digest size => ledgerFor digest (size + 1))
-        (_ => Ok ())
+        unchanged
         (expectErrContains "bytes"),
     ),
     (
@@ -487,7 +504,7 @@ test "limbo: control: a corpus the ledger does not describe, or that does not re
       loadWith
         text
         (_ _ => ledgerText [ledgerRow "limbo.json.gz" "scratch" "0" 0])
-        (_ => Ok ())
+        unchanged
         (expectErrContains "inflated_sha256"),
     ),
     (
@@ -496,19 +513,19 @@ test "limbo: control: a corpus the ledger does not describe, or that does not re
         text
         (digest size =>
           replaceAll "limbo.json.gz" "other.gz" (ledgerFor digest size))
-        (_ => Ok ())
+        unchanged
         (expectErrContains "no row"),
     ),
     (
       "text that is not JSON",
-      loadWith "not json" ledgerFor (_ => Ok ()) (expectErrContains "not JSON"),
+      loadWith "not json" ledgerFor unchanged (expectErrContains "not JSON"),
     ),
     (
       "a document with no testcases",
       loadWith
         (stringify (jObject [("version", JInt 1)]))
         ledgerFor
-        (_ => Ok ())
+        unchanged
         (expectErrContains "testcases"),
     ),
   ]
@@ -578,7 +595,7 @@ withRealCopy mutate grade = withScratchDir (dir => match realRow ()
 
 test "limbo: control: a copy of the gzip file with a byte changed is the ledger's one finding, the unchanged copy is clean" = expectAll
   [
-    withRealCopy (_ => Ok ()) (clean 1),
+    withRealCopy unchanged (clean 1),
     withRealCopy (flipByte 1000) (oneFinding 1 ["limbo.json.gz", "sha256 is"]),
   ]
 

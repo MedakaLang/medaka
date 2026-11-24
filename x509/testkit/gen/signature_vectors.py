@@ -55,7 +55,11 @@ from cryptography.hazmat.primitives.serialization import (
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from cryptography.x509.verification import PolicyBuilder, Store
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
+# `python3 -I` keeps this script's directory off sys.path, so add it to find vector_support.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from vector_support import prime_from, row_fault, tlv  # noqa: E402
+
+ROOT =os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
 OUT = os.path.join(ROOT, "x509", "test", "recorded", "signatures.json")
 NOW = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
@@ -65,16 +69,6 @@ REFERENCE = "example.test"
 
 SHA1_WITH_RSA = bytes.fromhex("300d06092a864886f70d0101050500")
 SHA256_WITH_RSA = bytes.fromhex("300d06092a864886f70d01010b0500")
-
-
-def tlv(tag, content):
-    n = len(content)
-    if n < 0x80:
-        length = bytes([n])
-    else:
-        octets = n.to_bytes((n.bit_length() + 7) // 8, "big")
-        length = bytes([0x80 | len(octets)]) + octets
-    return bytes([tag]) + length + content
 
 
 def read_tlv(buf, at):
@@ -100,50 +94,6 @@ def join_cert(tbs, alg, signature):
 
 
 # The fixed keys
-
-
-def stream(seed):
-    counter = 0
-    while True:
-        yield hashlib.sha256(b"%s/%d" % (seed, counter)).digest()
-        counter += 1
-
-
-def probable_prime(n):
-    if n % 2 == 0:
-        return False
-    small = [3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47]
-    for p in small:
-        if n % p == 0:
-            return n == p
-    d, s = n - 1, 0
-    while d % 2 == 0:
-        d, s = d // 2, s + 1
-    for a in [2] + small:
-        x = pow(a, d, n)
-        if x in (1, n - 1):
-            continue
-        for _ in range(s - 1):
-            x = pow(x, 2, n)
-            if x == n - 1:
-                break
-        else:
-            return False
-    return True
-
-
-def prime_from(seed, bits):
-    """A prime of exactly `bits` bits whose two top bits are set, so that two
-    of them multiply to exactly twice that many bits."""
-    chunks = stream(seed)
-    raw = b""
-    while len(raw) * 8 < bits:
-        raw += next(chunks)
-    n = int.from_bytes(raw, "big") >> (len(raw) * 8 - bits)
-    n |= (3 << (bits - 2)) | 1
-    while not (probable_prime(n) and (n - 1) % 65537 != 0):
-        n += 2
-    return n
 
 
 def rsa_key(label, prime_bits):
@@ -334,17 +284,6 @@ ROWS = [
 ]
 
 
-def row_fault(row):
-    chain = row["expected"]["chain"]
-    differs = any(row[o] != chain for o in ("python", "openssl"))
-    if differs and not row["expected"]["reason"]:
-        return "row %r departs from a checker without a reason: python %s, openssl %s, ours %s" % (
-            row["id"], row["python"], row["openssl"], chain)
-    if not differs and row["expected"]["reason"]:
-        return "row %r gives a reason but agrees with both checkers" % row["id"]
-    return None
-
-
 def row_of(scratch, rid, anchor_key, anchor_sig, leaf_sig, changed, edge, reason):
     anchor_der, anchor = certificate(
         scratch, "Test Anchor", "Test Anchor", anchor_key.public_key(), anchor_key, anchor_sig, True)
@@ -363,10 +302,15 @@ def row_of(scratch, rid, anchor_key, anchor_sig, leaf_sig, changed, edge, reason
                          "edge": edge, "reason": reason}}
 
 
+def fault_of(row):
+    return row_fault(row["id"], row["expected"]["chain"], [row["python"], row["openssl"]],
+                     row["expected"]["reason"], "a reason")
+
+
 def main():
     with tempfile.TemporaryDirectory() as scratch:
         rows = [row_of(scratch, *r) for r in ROWS]
-    faults = [f for f in map(row_fault, rows) if f is not None]
+    faults = [f for f in map(fault_of, rows) if f is not None]
     if faults:
         raise SystemExit("\n".join(faults))
     text = json.dumps({"rows": rows}, indent=1, ensure_ascii=False) + "\n"

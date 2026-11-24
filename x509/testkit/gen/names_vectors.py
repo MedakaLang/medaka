@@ -30,7 +30,6 @@ entropy, the clock or the environment. Run from the repository root:
 Needs Python 3, cryptography 43.0.0 and the openssl binary (3.5.7).
 """
 import datetime
-import hashlib
 import ipaddress
 import json
 import os
@@ -45,7 +44,11 @@ from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from cryptography.x509.verification import PolicyBuilder, Store
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
+# `python3 -I` keeps this script's directory off sys.path, so add it to find vector_support.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from vector_support import prime_from, row_fault, tlv  # noqa: E402
+
+ROOT =os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
 OUT = os.path.join(ROOT, "x509", "test", "recorded", "names.json")
 NOW = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
@@ -53,47 +56,8 @@ NOW = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
 # The fixed keys
 
 
-def stream(seed):
-    counter = 0
-    while True:
-        yield hashlib.sha256(b"%s/%d" % (seed, counter)).digest()
-        counter += 1
-
-
-def probable_prime(n):
-    if n % 2 == 0:
-        return False
-    small = [3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47]
-    for p in small:
-        if n % p == 0:
-            return n == p
-    d, s = n - 1, 0
-    while d % 2 == 0:
-        d, s = d // 2, s + 1
-    for a in [2] + small:
-        x = pow(a, d, n)
-        if x in (1, n - 1):
-            continue
-        for _ in range(s - 1):
-            x = pow(x, 2, n)
-            if x == n - 1:
-                break
-        else:
-            return False
-    return True
-
-
-def prime_from(seed):
-    chunks = stream(seed)
-    raw = b"".join(next(chunks) for _ in range(4))
-    n = int.from_bytes(raw, "big") | (3 << 1022) | 1
-    while not (probable_prime(n) and (n - 1) % 65537 != 0):
-        n += 2
-    return n
-
-
 def rsa_key():
-    p, q = prime_from(b"names-ca-p"), prime_from(b"names-ca-q")
+    p, q = prime_from(b"names-ca-p", 1024), prime_from(b"names-ca-q", 1024)
     e = 65537
     d = pow(e, -1, (p - 1) * (q - 1))
     public = rsa.RSAPublicNumbers(e, p * q)
@@ -212,16 +176,6 @@ U = x509.UniformResourceIdentifier
 NC = x509.NameConstraints
 LEAF = name("leaf")
 OK = {"verdict": "ok"}
-
-
-def tlv(tag, content):
-    n = len(content)
-    if n < 0x80:
-        length = bytes([n])
-    else:
-        octets = n.to_bytes((n.bit_length() + 7) // 8, "big")
-        length = bytes([0x80 | len(octets)]) + octets
-    return bytes([tag]) + length + content
 
 
 def raw_dns_constraints(permitted):
@@ -456,15 +410,10 @@ CONSTRAINT = [
 # The run
 
 
-def row_fault(row):
-    accepts = row["expected"]["verdict"] == "ok"
-    oracles = [row["python"], row["openssl"]]
-    departs = any((o == "accept") != accepts for o in oracles)
-    if departs and not row["rfc"]:
-        return "row %r departs from a checker without an rfc: %r" % (row["id"], oracles)
-    if not departs and row["rfc"]:
-        return "row %r cites an rfc but agrees with both checkers" % row["id"]
-    return None
+
+def fault_of(row):
+    ours = "accept" if row["expected"]["verdict"] == "ok" else "refuse"
+    return row_fault(row["id"], ours, [row["python"], row["openssl"]], row["rfc"], "an rfc")
 
 
 def der_hex(cert):
@@ -505,7 +454,7 @@ def main():
                          "python": py, "pythonDetail": py_detail,
                          "openssl": ossl, "opensslDetail": ossl_detail,
                          "expected": expected, "rfc": rfc})
-    faults = [f for f in map(row_fault, rows) if f is not None]
+    faults = [f for f in map(fault_of, rows) if f is not None]
     if faults:
         raise SystemExit("\n".join(faults))
     text = json.dumps({"rows": rows}, indent=1, ensure_ascii=False) + "\n"

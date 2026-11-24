@@ -27,9 +27,7 @@
    Runs natively: it reads files. -}
 import bytes.{Bytes}
 import bytes as B
-import hex as H
 import json.{Json}
-import json as J
 import list.{nub, sort, zip}
 import string.{startsWith}
 import test.{
@@ -58,7 +56,14 @@ import lib.signature.{
   verifyingKeyOf,
   verifySignature,
 }
-import testkit.shared.{recordedArray}
+import testkit.shared.{
+  Edge(..),
+  edgeName,
+  recordedArray,
+  recordedRead,
+  rowOf,
+  stringAt,
+}
 import xcrypto.lib.refusal.{Refusal(..)}
 import xcrypto.testkit.wycheproof as W
 import xcrypto.testkit.wycheproof.{
@@ -77,16 +82,13 @@ import xcrypto.testkit.wycheproof.{
   zeros,
 }
 import xcrypto.vartime.ec.{Curve(..), generator, pointToSec1}
-import testkit.limbo.{Case(..), loadLimbo}
+import testkit.limbo.{Case(..), certificatesWith, loadLimbo}
 
 -- # Keys
 
 -- | An RSA key of `bits` bits whose modulus is an odd byte pattern, with the exponent 65537.
 patternKey : Int -> PublicKey
-patternKey bits = RsaKey {
-  modulus = patternBits 165 0 bits,
-  exponent = asBytes [1, 0, 1],
-}
+patternKey bits = patternKeyWith bits [1, 0, 1]
 
 -- | An RSA key of `bits` bits whose exponent is the number `e`.
 patternKeyWith : Int -> List Int -> PublicKey
@@ -123,8 +125,10 @@ changedLast bytes =
 
 -- | The refusal of `key`, which must have one; an accepted key is shown as `Ok ()`.
 policyOf : PublicKey -> Result SignatureRefusal Unit
-policyOf key = map (_ => ()) (verifyingKeyOf key)
+policyOf key = discard (verifyingKeyOf key)
 
+-- | The key policy: each rule's boundary, a key just inside it beside one just
+-- outside.
 policyRows : List (String, Expectation)
 policyRows = [
   ("an RSA key of 2048 bits", expectEqual (Ok ()) (policyOf (patternKey 2048))),
@@ -149,7 +153,7 @@ policyRows = [
     expectEqual (Err (ModulusNotWholeBytes 2055)) (policyOf (patternKey 2055)),
   ),
   (
-    "an RSA key of 2040 bits is under the bound, not a whole number of bytes",
+    "an RSA key of 2040 bits, a whole number of bytes, is under the bound",
     expectEqual
       (Err (KeyRefused (OutOfRange "an RSA modulus in bits" 2048 8192 2040)))
       (policyOf (patternKey 2040)),
@@ -230,128 +234,68 @@ verdictOf key scheme = do
 -- | One row: `scheme` under `key` is refused as `refusal`.
 schemeRow : String ->
   PublicKey ->
-  SignatureAlgorithm ->
-  SignatureRefusal ->
+  (SignatureAlgorithm, SignatureRefusal) ->
   (String, Expectation)
-schemeRow label key scheme refusal = (
+schemeRow label key (scheme, refusal) = (
   "\{label}: \{debug scheme}",
   expectEqual (Err refusal) (verdictOf key scheme),
 )
 
+-- | The rows of `key`, labelled `label`: each scheme beside the refusal it gets.
+rowsOf : String ->
+  PublicKey ->
+  List (SignatureAlgorithm, SignatureRefusal) ->
+  List (String, Expectation)
+rowsOf label key = map (schemeRow label key)
+
+-- | An RSA key refuses the ECDSA schemes as schemes of the other kind of key, and the signature of each RSA scheme as one that does not verify.
 rsaRows : List (String, Expectation)
-rsaRows =
-  let key = patternKey 2048
-  [
-    schemeRow "RSA key" key EcdsaSha256 (EcdsaSchemeOnRsaKey EcdsaSha256),
-    schemeRow "RSA key" key EcdsaSha384 (EcdsaSchemeOnRsaKey EcdsaSha384),
-    schemeRow "RSA key" key EcdsaSha512 (EcdsaSchemeOnRsaKey EcdsaSha512),
-    schemeRow "RSA key" key RsaPkcs1Sha256 SignatureInvalid,
-    schemeRow "RSA key" key RsaPkcs1Sha384 SignatureInvalid,
-    schemeRow "RSA key" key RsaPkcs1Sha512 SignatureInvalid,
-    schemeRow "RSA key" key RsaPssSha256 SignatureInvalid,
-    schemeRow "RSA key" key RsaPssSha384 SignatureInvalid,
-    schemeRow "RSA key" key RsaPssSha512 SignatureInvalid,
-  ]
+rsaRows = rowsOf "RSA key" (patternKey 2048) [
+  (EcdsaSha256, EcdsaSchemeOnRsaKey EcdsaSha256),
+  (EcdsaSha384, EcdsaSchemeOnRsaKey EcdsaSha384),
+  (EcdsaSha512, EcdsaSchemeOnRsaKey EcdsaSha512),
+  (RsaPkcs1Sha256, SignatureInvalid),
+  (RsaPkcs1Sha384, SignatureInvalid),
+  (RsaPkcs1Sha512, SignatureInvalid),
+  (RsaPssSha256, SignatureInvalid),
+  (RsaPssSha384, SignatureInvalid),
+  (RsaPssSha512, SignatureInvalid),
+]
 
+-- | A P-256 key refuses the RSA schemes as schemes of the other kind of key, ECDSA with another hash than SHA-256 as a hash it does not pair with, and the signature of SHA-256 as one that does not verify.
 p256Rows : List (String, Expectation)
-p256Rows =
-  let key = generatorKey Secp256r1 P256
-  [
-    schemeRow "P-256 key" key EcdsaSha256 SignatureInvalid,
-    schemeRow
-      "P-256 key"
-      key
-      EcdsaSha384
-      (HashNotOfCurve EcdsaSha384 Secp256r1),
-    schemeRow
-      "P-256 key"
-      key
-      EcdsaSha512
-      (HashNotOfCurve EcdsaSha512 Secp256r1),
-    schemeRow
-      "P-256 key"
-      key
-      RsaPkcs1Sha256
-      (RsaSchemeOnEcKey RsaPkcs1Sha256 Secp256r1),
-    schemeRow
-      "P-256 key"
-      key
-      RsaPkcs1Sha384
-      (RsaSchemeOnEcKey RsaPkcs1Sha384 Secp256r1),
-    schemeRow
-      "P-256 key"
-      key
-      RsaPkcs1Sha512
-      (RsaSchemeOnEcKey RsaPkcs1Sha512 Secp256r1),
-    schemeRow
-      "P-256 key"
-      key
-      RsaPssSha256
-      (RsaSchemeOnEcKey RsaPssSha256 Secp256r1),
-    schemeRow
-      "P-256 key"
-      key
-      RsaPssSha384
-      (RsaSchemeOnEcKey RsaPssSha384 Secp256r1),
-    schemeRow
-      "P-256 key"
-      key
-      RsaPssSha512
-      (RsaSchemeOnEcKey RsaPssSha512 Secp256r1),
-  ]
+p256Rows = rowsOf "P-256 key" (generatorKey Secp256r1 P256) [
+  (EcdsaSha256, SignatureInvalid),
+  (EcdsaSha384, HashNotOfCurve EcdsaSha384 Secp256r1),
+  (EcdsaSha512, HashNotOfCurve EcdsaSha512 Secp256r1),
+  (RsaPkcs1Sha256, RsaSchemeOnEcKey RsaPkcs1Sha256 Secp256r1),
+  (RsaPkcs1Sha384, RsaSchemeOnEcKey RsaPkcs1Sha384 Secp256r1),
+  (RsaPkcs1Sha512, RsaSchemeOnEcKey RsaPkcs1Sha512 Secp256r1),
+  (RsaPssSha256, RsaSchemeOnEcKey RsaPssSha256 Secp256r1),
+  (RsaPssSha384, RsaSchemeOnEcKey RsaPssSha384 Secp256r1),
+  (RsaPssSha512, RsaSchemeOnEcKey RsaPssSha512 Secp256r1),
+]
 
+-- | A P-384 key refuses the RSA schemes as schemes of the other kind of key, ECDSA with another hash than SHA-384 as a hash it does not pair with, and the signature of SHA-384 as one that does not verify.
 p384Rows : List (String, Expectation)
-p384Rows =
-  let key = generatorKey Secp384r1 P384
-  [
-    schemeRow
-      "P-384 key"
-      key
-      EcdsaSha256
-      (HashNotOfCurve EcdsaSha256 Secp384r1),
-    schemeRow "P-384 key" key EcdsaSha384 SignatureInvalid,
-    schemeRow
-      "P-384 key"
-      key
-      EcdsaSha512
-      (HashNotOfCurve EcdsaSha512 Secp384r1),
-    schemeRow
-      "P-384 key"
-      key
-      RsaPkcs1Sha256
-      (RsaSchemeOnEcKey RsaPkcs1Sha256 Secp384r1),
-    schemeRow
-      "P-384 key"
-      key
-      RsaPkcs1Sha384
-      (RsaSchemeOnEcKey RsaPkcs1Sha384 Secp384r1),
-    schemeRow
-      "P-384 key"
-      key
-      RsaPkcs1Sha512
-      (RsaSchemeOnEcKey RsaPkcs1Sha512 Secp384r1),
-    schemeRow
-      "P-384 key"
-      key
-      RsaPssSha256
-      (RsaSchemeOnEcKey RsaPssSha256 Secp384r1),
-    schemeRow
-      "P-384 key"
-      key
-      RsaPssSha384
-      (RsaSchemeOnEcKey RsaPssSha384 Secp384r1),
-    schemeRow
-      "P-384 key"
-      key
-      RsaPssSha512
-      (RsaSchemeOnEcKey RsaPssSha512 Secp384r1),
-  ]
+p384Rows = rowsOf "P-384 key" (generatorKey Secp384r1 P384) [
+  (EcdsaSha256, HashNotOfCurve EcdsaSha256 Secp384r1),
+  (EcdsaSha384, SignatureInvalid),
+  (EcdsaSha512, HashNotOfCurve EcdsaSha512 Secp384r1),
+  (RsaPkcs1Sha256, RsaSchemeOnEcKey RsaPkcs1Sha256 Secp384r1),
+  (RsaPkcs1Sha384, RsaSchemeOnEcKey RsaPkcs1Sha384 Secp384r1),
+  (RsaPkcs1Sha512, RsaSchemeOnEcKey RsaPkcs1Sha512 Secp384r1),
+  (RsaPssSha256, RsaSchemeOnEcKey RsaPssSha256 Secp384r1),
+  (RsaPssSha384, RsaSchemeOnEcKey RsaPssSha384 Secp384r1),
+  (RsaPssSha512, RsaSchemeOnEcKey RsaPssSha512 Secp384r1),
+]
 
 test "domain: a scheme that does not fit its key is refused as such, and the schemes that fit refuse a signature no key made" =
   expectRows (rsaRows ++ p256Rows ++ p384Rows)
 
 -- # The text of every refusal
 
+-- | One row per refusal: its `display` is exactly the text written here.
 displayRows : List (String, Expectation)
 displayRows = [
   (
@@ -493,7 +437,7 @@ findingsOf family (g, c) = do
     (Acceptable, Ok _) => Ok ["\{caseAt c}: acceptable, verified"]
     (Acceptable, Err _) => Ok []
 
--- | The vendored suite `file` graded as `family`: no findings, and cases of every verdict to grade.
+-- | The vendored suite `file` graded as `family`: no findings, and both valid and invalid cases to grade.
 suiteRow : Family ->
   String ->
   <FileRead, Env "MEDAKA_ROOT"> (String, Expectation)
@@ -525,25 +469,9 @@ test "wycheproof: every ECDSA case verifies exactly when it is valid" =
 
 -- # Where a signature or a key stops
 
--- | The certificates of the PEM files `pems`, each of which has to read.
+-- | The certificates of the PEM files given, each of which has to read.
 certificatesOf : List String -> Result String (List Certificate)
-certificatesOf pems = do
-  ders <- traverse (pem => mapErr display (certificatesFromPem pem)) pems
-  traverse
-    (der => mapErr display (certificateFromDer der))
-    (flatMap identity ders)
-
--- | Where a signature or a key is refused, in the order the readers meet them.
-data Edge =
-  | Verified
-  | AlgorithmRefused
-  | KeyUnread
-  | KeyOutsidePolicy
-  | ModulusBitsRefused
-  | HashRefusedForCurve
-  | SchemeRefusedForKey
-  | SignatureFailed
-  deriving (Eq, Debug)
+certificatesOf = certificatesWith certificatesFromPem certificateFromDer
 
 -- | The edge a refusal of the entry is.
 edgeOfRefusal : SignatureRefusal -> Edge
@@ -554,25 +482,19 @@ edgeOfRefusal (RsaSchemeOnEcKey _ _) = SchemeRefusedForKey
 edgeOfRefusal (HashNotOfCurve _ _) = HashRefusedForCurve
 edgeOfRefusal SignatureInvalid = SignatureFailed
 
--- | The name of an edge in `signatures.json`.
-edgeName : Edge -> String
-edgeName Verified = "ok"
-edgeName AlgorithmRefused = "algorithm-refused"
-edgeName KeyUnread = "key-unread"
-edgeName KeyOutsidePolicy = "key-refused"
-edgeName ModulusBitsRefused = "modulus-not-whole-bytes"
-edgeName HashRefusedForCurve = "hash-not-of-curve"
-edgeName SchemeRefusedForKey = "scheme-not-for-key"
-edgeName SignatureFailed = "invalid"
+-- | The verifying key of `c`, or the edge its key stops at.
+keyEdge : Certificate -> Result Edge VerifyingKey
+keyEdge c = do
+  key <- mapErr (_ => KeyUnsupported) (publicKeyOf c.publicKeyInfo)
+  mapErr edgeOfRefusal (verifyingKeyOf key)
 
 -- | The signature of `child` under the key of `issuer`, or the edge it stops at.
 edgeCheck : Certificate -> Certificate -> Result Edge Unit
 edgeCheck child issuer = do
   scheme <- mapErr
-    (_ => AlgorithmRefused)
+    (_ => AlgorithmUnsupported)
     (signatureAlgorithmOf child.signatureAlgorithm)
-  key <- mapErr (_ => KeyUnread) (publicKeyOf issuer.publicKeyInfo)
-  verifyingKey <- mapErr edgeOfRefusal (verifyingKeyOf key)
+  verifyingKey <- keyEdge issuer
   mapErr
     edgeOfRefusal
     (verifySignature verifyingKey scheme child.tbs child.signature)
@@ -585,11 +507,9 @@ edgeOf child issuer = match edgeCheck child issuer
 
 -- | Where the key of `c` stops; `None` for a key that is accepted.
 keyStop : Certificate -> Option Edge
-keyStop c = match publicKeyOf c.publicKeyInfo
-  Err _ => Some KeyUnread
-  Ok key => match verifyingKeyOf key
-    Ok _ => None
-    Err refusal => Some (edgeOfRefusal refusal)
+keyStop c = match keyEdge c
+  Ok _ => None
+  Err edge => Some edge
 
 -- # The certificates of x509-limbo
 
@@ -646,11 +566,11 @@ weakKeys = [
     "webpki::forbidden-rsa-key-not-divisible-by-8-in-leaf",
     [ModulusBitsRefused],
   ),
-  ("webpki::forbidden-p192-root", [KeyUnread]),
-  ("webpki::forbidden-p192-leaf", [KeyUnread]),
-  ("webpki::forbidden-dsa-root", [KeyUnread]),
-  ("webpki::forbidden-dsa-leaf", [KeyUnread]),
-  ("webpki::explicit-curve", [KeyUnread, KeyUnread]),
+  ("webpki::forbidden-p192-root", [KeyUnsupported]),
+  ("webpki::forbidden-p192-leaf", [KeyUnsupported]),
+  ("webpki::forbidden-dsa-root", [KeyUnsupported]),
+  ("webpki::forbidden-dsa-leaf", [KeyUnsupported]),
+  ("webpki::explicit-curve", [KeyUnsupported, KeyUnsupported]),
 ]
 
 -- | The row of a case of `weakKeys`: the keys of its certificates that are refused stop at `edges`, and the others are accepted.
@@ -675,27 +595,6 @@ test "limbo: the weak keys of the corpus are refused at their class, and the key
 recordedRows : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Json)
 recordedRows () = recordedArray "signatures.json" "rows"
 
--- | The string member `key` of `row`, or of its `expected` member.
-member : List String -> Json -> Result String String
-member path row =
-  toResult
-    "the recorded row has no string at \{debug path}"
-    (fold (j key => flatMap (J.get key) j) (Some row) path
-      |> flatMap J.asString)
-
--- | The certificate in the hex member `key` of `row`.
-certificateOf : String -> Json -> Result String Certificate
-certificateOf key row = do
-  der <- member [key] row |> flatMap H.decode
-  mapErr (e => "\{key}: \{display e}") (certificateFromDer der)
-
--- | The row graded by `check`, labelled with its `id`.
-rowOf : (Json -> Result String Expectation) -> Json -> (String, Expectation)
-rowOf check row = match (member ["id"] row, check row)
-  (Err e, _) => (e, fail e)
-  (Ok id, Err e) => (id, fail e)
-  (Ok id, Ok verdict) => (id, verdict)
-
 -- | Every recorded row graded by `check`; an empty file is a failure.
 perRow : (Json -> Result String Expectation) ->
   <FileRead, Env "MEDAKA_ROOT"> Expectation
@@ -706,23 +605,23 @@ perRow check = match recordedRows ()
 -- | The edge the leaf of `row` stops at under the anchor of `row`.
 rowEdge : Json -> Result String Edge
 rowEdge row = do
-  anchor <- certificateOf "anchor" row
-  leaf <- certificateOf "leaf" row
+  anchor <- recordedRead certificateFromDer "anchor" row
+  leaf <- recordedRead certificateFromDer "leaf" row
   Ok (edgeOf leaf anchor)
 
 test "recorded: the leaf of every row stops at the edge the row names" = perRow
   (row => do
     edge <- rowEdge row
-    named <- member ["expected", "edge"] row
+    named <- stringAt ["expected", "edge"] row
     Ok (expectEqual named (edgeName edge)))
 
 test "recorded: a chain is accepted exactly when its signature verifies, and a verdict that differs from a checker's cites its rule" = perRow
   (row => do
-    edge <- member ["expected", "edge"] row
-    chain <- member ["expected", "chain"] row
-    reason <- member ["expected", "reason"] row
-    python <- member ["python"] row
-    openssl <- member ["openssl"] row
+    edge <- stringAt ["expected", "edge"] row
+    chain <- stringAt ["expected", "chain"] row
+    reason <- stringAt ["expected", "reason"] row
+    python <- stringAt ["python"] row
+    openssl <- stringAt ["openssl"] row
     let differs = python /= chain || openssl /= chain
     Ok
       (expectAll [
@@ -744,5 +643,5 @@ test "recorded: the file holds a row at each edge a certificate can stop at" =
           "modulus-not-whole-bytes",
           "ok",
         ])
-        (traverse (member ["expected", "edge"]) rows
+        (traverse (stringAt ["expected", "edge"]) rows
           |> map (edges => nub (sort edges)))

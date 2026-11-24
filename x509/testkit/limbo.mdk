@@ -17,7 +17,11 @@
    verdict the validator would give. The first matching row wins. A case with
    a feature the table does not know, or an in-scope case that sets a
    parameter the harness does not carry, is an `Err`, so a corpus that grows
-   fails the test instead of passing unjudged. -}
+   fails the test instead of passing unjudged.
+
+   `inputsWith` turns a case into what a validator takes, with the readers a
+   test passes it, so the test and not this module meets the code under
+   test. -}
 import bytes.{Bytes}
 import bytes as B
 import crypto.sha256.{sha256}
@@ -25,7 +29,7 @@ import gzip.lib.inflate.{gunzipMember}
 import hex.{encode}
 import json.{Json(..), asArray, asInt, asString}
 import json as J
-import list.{range}
+import list.{head, range}
 import path.{basename}
 import string.{isDigit, split, startsWith, stripSuffix, toChars}
 import test_process.{underRoot}
@@ -107,6 +111,8 @@ field who key conv j = do
   v <- toResult "\{who}: no key \"\{key}\"" (J.get key j)
   toResult "\{who}: key \"\{key}\" has the wrong shape" (conv v)
 
+-- | The strings of a JSON array of strings; an element that is not one makes
+-- it `None`.
 strings : Json -> Option (List String)
 strings j = asArray j |> flatMap (xs => traverse asString (toList xs))
 
@@ -129,11 +135,14 @@ serverOf "SERVER" = Some True
 serverOf "CLIENT" = Some False
 serverOf _ = None
 
+-- | The verdict limbo writes as `expected_result`, which is one of two words.
 expectedOf : String -> Option Expected
 expectedOf "SUCCESS" = Some Accepts
 expectedOf "FAILURE" = Some Refuses
 expectedOf _ = None
 
+-- | The case of one JSON testcase. Every member is required, and a member of
+-- the wrong shape is an `Err` that names the case and the member.
 caseOf : Json -> Result String Case
 caseOf j = do
   caseId <- field "a case" "id" asString j
@@ -271,7 +280,7 @@ impl Display SkipClass where
   display PublicSuffixWildcard =
     "a wildcard over a public suffix: no public-suffix list is consulted (docs/design/TLS-DESIGN.md § 5.3)"
   display CommonName =
-    "a name only in the common name: the common name is never consulted (docs/design/TLS-DESIGN.md § 5.3)"
+    "the CA/Browser Forum rule that a subject common name must copy a subjectAltName entry (BR 7.1.4.3): the validator accepts these cases because it never consults the common name (docs/design/TLS-DESIGN.md § 5.3)"
   display ConflictSideNotTaken =
     "limbo holds two verdicts for the same certificate, and the validator takes the other one: an absent extendedKeyUsage is accepted, name constraints are held to whatever their criticality, and a CA in the leaf position is refused"
   display PolicyConstraints =
@@ -290,6 +299,8 @@ impl Display SkipClass where
 -- | A skip row: the class it gives, and the cases it applies to.
 data SkipRow = SkipRow { skip : SkipClass, applies : Case -> Bool }
 
+-- | Whether limbo tags `c` with `feature`: the feature is limbo's own word for
+-- what a case exercises, so a row chosen by it reads no verdict.
 hasFeature : String -> Case -> Bool
 hasFeature feature c = elem feature c.features
 
@@ -348,6 +359,8 @@ conflictSidesNotTaken = [
   "rfc5280::ca-as-leaf",
 ]
 
+-- | The cases of `KeyIdentifierProfile` outside `webpki::aki::`, each of which
+-- leaves out a key identifier that RFC 5280 asks of a CA.
 keyIdentifierCases : List String
 keyIdentifierCases = [
   "rfc5280::aki::leaf-missing-aki",
@@ -357,6 +370,8 @@ keyIdentifierCases = [
   "rfc5280::ski::intermediate-missing-ski",
 ]
 
+-- | The cases of `BrowserForumProfile`, each of which rests on a rule of the
+-- CA/Browser Forum that RFC 5280 does not make.
 browserForumCases : List String
 browserForumCases = [
   "webpki::eku::ee-critical-eku",
@@ -443,3 +458,82 @@ scopeWithout dropped c = do
 export
 scopeOf : Case -> Result String Scope
 scopeOf = scopeWithout []
+
+-- # What the validator takes
+
+{- | What a validator takes for one case, over the types of its limits `l`, its
+   certificates `c` and its identity `i`. This module imports no module of
+   `x509/lib`, so a test chooses the three. -}
+public export data Inputs l c i = Inputs {
+  limits : l,
+  time : DateTime,
+  anchors : List c,
+  presented : List c,
+  leaf : c,
+  identity : i,
+} deriving (Eq, Debug)
+
+{- | Why a case has no inputs: its leaf's PEM does not read, holds no
+   certificate, or holds one the reader refuses (`e`); it has no name, or the
+   name is no identity (`f`); an anchor or a presented certificate does not
+   read. -}
+public export data Unread e f =
+  | PemUnread String
+  | NoCertificate
+  | LeafUnread e
+  | NoName
+  | NameUnread f
+  | ChainUnread String
+  deriving (Eq, Debug)
+
+impl Display (Unread e f) requires Display e, Display f where
+  display (PemUnread why) = "the peer certificate is not PEM: \{why}"
+  display NoCertificate = "the peer holds no certificate"
+  display (LeafUnread why) = "the leaf does not read: \{display why}"
+  display NoName = "no name to validate the leaf for"
+  display (NameUnread why) = "the name is no identity: \{display why}"
+  display (ChainUnread why) = why
+
+{- | The certificates of the PEM texts `pems`, in order, every block of which
+   has to read; an `Err` says which did not. -}
+export
+certificatesWith : (Display p, Display e) =>
+  (String -> Result p (List Bytes)) ->
+  (Bytes -> Result e c) ->
+  List String ->
+  Result String (List c)
+certificatesWith pemBlocks readCert pems = do
+  blocks <- mapErr display (traverse pemBlocks pems)
+  mapErr display (traverse readCert (flatMap identity blocks))
+
+{- | The inputs of `c`, every certificate of which has to read. `pemBlocks`
+   reads PEM text to DER, `readCert` a DER to a certificate and `readName` the
+   text of a name to an identity; `limitsFor` gives the limits for the chain
+   depth the case sets, if any. A certificate or a name that does not read
+   leaves the case with no inputs, whichever it is. -}
+export
+inputsWith : (Display p, Display e) =>
+  (Option Int -> l) ->
+  (String -> Result p (List Bytes)) ->
+  (Bytes -> Result e c) ->
+  (String -> Result f i) ->
+  Case ->
+  Result (Unread e f) (Inputs l c i)
+inputsWith limitsFor pemBlocks readCert readName c = do
+  blocks <- mapErr (why => PemUnread (display why)) (pemBlocks c.peer)
+  leaves <- mapErr LeafUnread (traverse readCert blocks)
+  leaf <- toResult NoCertificate (head leaves)
+  name <- toResult NoName c.peerName
+  who <- mapErr NameUnread (readName name)
+  anchors <- mapErr ChainUnread (certificatesWith pemBlocks readCert c.trusted)
+  presented <- mapErr
+    ChainUnread
+    (certificatesWith pemBlocks readCert c.intermediates)
+  Ok Inputs {
+    limits = limitsFor c.maxDepth,
+    time = option unsetTimeInstant identity c.time,
+    anchors = anchors,
+    presented = presented,
+    leaf = leaf,
+    identity = who,
+  }

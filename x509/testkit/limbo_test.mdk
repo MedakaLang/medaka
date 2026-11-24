@@ -4,60 +4,55 @@
    itself, which is read from a file, is graded by `x509/test/limbo_test.mdk`.
    A `Case` is built here from one plain in-scope case, changed one field at a
    time, so each skip row and each guard is reached by the field it reads. -}
+import bytes.{Bytes}
+import bytes as B
 import list.{nub}
-import string.{contains}
+import string.{contains, split}
 import test.{expectAll, expectEqual, expectErrContains, expectNotEqual}
-import time.{DateTime(..)}
 import xcrypto.testkit.wycheproof.{expectRows}
 import testkit.limbo.{
   Case(..),
   Expected(..),
+  Inputs(..),
   Scope(..),
   SkipClass(..),
+  Unread(..),
+  certificatesWith,
+  inputsWith,
   limboTime,
   scopeOf,
   scopeWithout,
   skipClasses,
   unsetTimeInstant,
 }
+import testkit.shared.{dt}
 
 -- # Times
-
--- | A UTC date and time.
-at : Int -> Int -> Int -> Int -> Int -> Int -> DateTime
-at y mo d h mi s = DateTime {
-  year = y,
-  month = mo,
-  day = d,
-  hour = h,
-  minute = mi,
-  second = s,
-}
 
 test "domain: limboTime reads a whole second and floors a fraction" = expectRows
   [
     (
       "a whole second",
       expectEqual
-        (Some (at 2024 1 1 0 0 0))
+        (Some (dt 2024 1 1 0 0 0))
         (limboTime "2024-01-01T00:00:00+00:00"),
     ),
     (
       "a fraction of a second is floored",
       expectEqual
-        (Some (at 1970 1 1 0 0 0))
+        (Some (dt 1970 1 1 0 0 0))
         (limboTime "1970-01-01T00:00:00.999+00:00"),
     ),
     (
       "a fraction past the second is not rounded up",
       expectEqual
-        (Some (at 2024 12 31 23 59 59))
+        (Some (dt 2024 12 31 23 59 59))
         (limboTime "2024-12-31T23:59:59.999999+00:00"),
     ),
     (
       "the date and time are read",
       expectEqual
-        (Some (at 2999 9 8 7 6 5))
+        (Some (dt 2999 9 8 7 6 5))
         (limboTime "2999-09-08T07:06:05+00:00"),
     ),
   ]
@@ -96,7 +91,7 @@ test "domain: limboTime refuses Z, another offset, a fraction that is not digits
   ]
 
 test "domain: unsetTimeInstant is 2026-01-01 at midnight" =
-  expectEqual (at 2026 1 1 0 0 0) unsetTimeInstant
+  expectEqual (dt 2026 1 1 0 0 0) unsetTimeInstant
 
 -- # The cases
 
@@ -318,6 +313,174 @@ test "domain: scopeWithout moves a case to the next row that applies, or into sc
           [Revocation]
           { plain | features = ["has-crl"], crlCount = 1 }),
     ),
+  ]
+
+-- # The inputs of a case
+
+-- | The blocks of a PEM text that these rows write as words; "bad" is no PEM.
+pemWords : String -> Result String (List Bytes)
+pemWords text =
+  if text == "bad" then
+    Err "not PEM"
+  else
+    Ok (filter (/= "") (split " " text) |> map B.encodeUtf8)
+
+-- | A certificate that is the word it was written as; "refused" is one the reader refuses.
+certificateWord : Bytes -> Result String String
+certificateWord der = match B.decodeUtf8 der
+  Some "refused" => Err "refused"
+  Some word => Ok word
+  None => Err "not UTF-8"
+
+-- | A name that is its own identity; "no identity" is not one.
+identityWord : String -> Result String String
+identityWord name = if name == "no identity" then Err name else Ok name
+
+-- | The inputs of `c` under the readers above, the limits being the chain depth.
+inputsOf : Case ->
+  Result (Unread String String) (Inputs (Option Int) String String)
+inputsOf = inputsWith identity pemWords certificateWord identityWord
+
+-- | A case the readers above read in full.
+readable : Case
+readable = { plain |
+  peer = "leaf",
+  trusted = ["anchor"],
+  intermediates = ["i1 i2"],
+  maxDepth = Some 3,
+  time = Some (dt 2024 1 1 0 0 0),
+}
+
+test "domain: inputsWith reads a case in full, its depth as the limits and its time or the unset instant" = expectRows
+  [
+    (
+      "a case that reads",
+      expectEqual
+        (Ok Inputs {
+          limits = Some 3,
+          time = dt 2024 1 1 0 0 0,
+          anchors = ["anchor"],
+          presented = ["i1", "i2"],
+          leaf = "leaf",
+          identity = "example.com",
+        })
+        (inputsOf readable),
+    ),
+    (
+      "no time and no depth",
+      expectEqual
+        (Ok Inputs {
+          limits = None,
+          time = unsetTimeInstant,
+          anchors = ["anchor"],
+          presented = ["i1", "i2"],
+          leaf = "leaf",
+          identity = "example.com",
+        })
+        (inputsOf { readable | time = None, maxDepth = None }),
+    ),
+  ]
+
+test "domain: inputsWith gives no inputs to a case with a certificate or a name that does not read, whichever it is" = expectRows
+  [
+    (
+      "a leaf that is not PEM",
+      expectEqual
+        (Err (PemUnread "not PEM"))
+        (inputsOf { readable | peer = "bad" }),
+    ),
+    (
+      "a leaf with no block",
+      expectEqual (Err NoCertificate) (inputsOf { readable | peer = "" }),
+    ),
+    (
+      "a leaf the reader refuses",
+      expectEqual
+        (Err (LeafUnread "refused"))
+        (inputsOf { readable | peer = "refused" }),
+    ),
+    (
+      "a second block of the leaf's PEM the reader refuses",
+      expectEqual
+        (Err (LeafUnread "refused"))
+        (inputsOf { readable | peer = "leaf refused" }),
+    ),
+    (
+      "no name",
+      expectEqual (Err NoName) (inputsOf { readable | peerName = None }),
+    ),
+    (
+      "a name that is no identity",
+      expectEqual
+        (Err (NameUnread "no identity"))
+        (inputsOf { readable | peerName = Some "no identity" }),
+    ),
+    (
+      "an anchor the reader refuses",
+      expectEqual
+        (Err (ChainUnread "refused"))
+        (inputsOf { readable | trusted = ["anchor refused"] }),
+    ),
+    (
+      "a presented certificate that is not PEM",
+      expectEqual
+        (Err (ChainUnread "not PEM"))
+        (inputsOf { readable | intermediates = ["bad"] }),
+    ),
+  ]
+
+test "domain: certificatesWith reads the blocks of every text in order, and the first that does not read is the Err" = expectRows
+  [
+    (
+      "two texts",
+      expectEqual
+        (Ok ["a", "b", "c"])
+        (certificatesWith pemWords certificateWord ["a b", "c"]),
+    ),
+    (
+      "no text",
+      expectEqual (Ok []) (certificatesWith pemWords certificateWord []),
+    ),
+    (
+      "a block the reader refuses",
+      expectEqual
+        (Err "refused")
+        (certificatesWith pemWords certificateWord ["a", "b refused"]),
+    ),
+    (
+      "a text that is not PEM",
+      expectEqual
+        (Err "not PEM")
+        (certificatesWith pemWords certificateWord ["a", "bad"]),
+    ),
+  ]
+
+-- | The text of a refusal of the readers above.
+shown : Unread String String -> String
+shown = display
+
+test "domain: every reason a case has no inputs has a text that names it" = expectRows
+  [
+    (
+      "PEM",
+      expectEqual
+        "the peer certificate is not PEM: why"
+        (shown (PemUnread "why")),
+    ),
+    (
+      "no certificate",
+      expectEqual "the peer holds no certificate" (shown NoCertificate),
+    ),
+    (
+      "leaf",
+      expectEqual "the leaf does not read: why" (shown (LeafUnread "why")),
+    ),
+    ("no name", expectEqual "no name to validate the leaf for" (shown NoName)),
+    (
+      "name",
+      expectEqual "the name is no identity: why" (shown (NameUnread "why")),
+    ),
+    ("chain", expectEqual "why" (shown (ChainUnread "why"))),
   ]
 
 test "domain: every skip class has a reason of its own" =

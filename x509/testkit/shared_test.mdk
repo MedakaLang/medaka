@@ -4,6 +4,7 @@
    `vendored:` row reads a file and the `scaling:` rows read a clock, so they
    run natively only. -}
 import bytes.{Bytes}
+import bytes as B
 import test.{
   expectAll,
   expectEqual,
@@ -15,14 +16,19 @@ import test.{
 import json as J
 import time.{DateTime(..)}
 import testkit.shared.{
+  Edge(..),
   digest,
   dt,
+  edgeName,
   expectLinear,
   firstGroup,
   firstPublicKey,
   mebibyte,
   recordedArray,
   recordedJson,
+  recordedRead,
+  rowOf,
+  stringAt,
 }
 import xcrypto.testkit.wycheproof.{
   Group(..),
@@ -58,6 +64,82 @@ test "domain: dt is the date and time of its six fields in order" =
       second = 58,
     }
     (dt 1999 12 31 23 59 58)
+
+-- | `text` as a recorded row, which has to parse.
+rowFrom : String -> (J.Json -> Expectation) -> Expectation
+rowFrom text grade = match J.parse text
+  Err e => fail "the row does not parse: \{e}"
+  Ok row => grade row
+
+test "domain: stringAt reads the string at a path, and an Err names the path that has none" = rowFrom
+  "{\"id\": \"a\", \"expected\": {\"edge\": \"ok\"}, \"n\": 1}"
+  (row => expectRows [
+    ("a member", expectEqual (Ok "a") (stringAt ["id"] row)),
+    (
+      "a nested member",
+      expectEqual (Ok "ok") (stringAt ["expected", "edge"] row),
+    ),
+    ("a number", expectErrContains "[\"n\"]" (discard (stringAt ["n"] row))),
+    (
+      "a missing member",
+      expectErrContains
+        "[\"expected\", \"reason\"]"
+        (discard (stringAt ["expected", "reason"] row)),
+    ),
+  ])
+
+test "domain: recordedRead reads the hex member through the reader, and an Err names the member" =
+  let lengthOf =
+    bytes => if B.length bytes == 0 then Err "empty" else Ok (B.length bytes)
+  rowFrom
+    "{\"der\": \"010203\", \"none\": \"\", \"odd\": \"0\"}"
+    (row => expectRows [
+      ("the member", expectEqual (Ok 3) (recordedRead lengthOf "der" row)),
+      (
+        "the reader refuses",
+        expectErrContains
+          "none: empty"
+          (discard (recordedRead lengthOf "none" row)),
+      ),
+      (
+        "not hex",
+        expectErrContains "odd" (discard (recordedRead lengthOf "odd" row)),
+      ),
+      (
+        "no member",
+        expectErrContains
+          "\"absent\""
+          (discard (recordedRead lengthOf "absent" row)),
+      ),
+    ])
+
+test "domain: rowOf labels a row with its id, and a row that cannot be graded fails" =
+  let graded = row => Ok (expectEqual 1 1)
+  let refused = row => Err "no grade"
+  rowFrom "{\"id\": \"r1\", \"n\": 1}" (row => expectRows [
+    ("the id", expectEqual "r1" (fst (rowOf graded row))),
+    ("graded", expectEqual "Pass" (expectationTag (snd (rowOf graded row)))),
+    ("refused", expectEqual "Fail" (expectationTag (snd (rowOf refused row)))),
+    ("refused keeps the id", expectEqual "r1" (fst (rowOf refused row))),
+  ])
+
+test "domain: edgeName is the word signatures.json writes for each edge" = expectRows
+  [
+    ("verified", expectEqual "ok" (edgeName Verified)),
+    (
+      "algorithm",
+      expectEqual "algorithm-refused" (edgeName AlgorithmUnsupported),
+    ),
+    ("key unread", expectEqual "key-unread" (edgeName KeyUnsupported)),
+    ("policy", expectEqual "key-refused" (edgeName KeyOutsidePolicy)),
+    (
+      "bits",
+      expectEqual "modulus-not-whole-bytes" (edgeName ModulusBitsRefused),
+    ),
+    ("hash", expectEqual "hash-not-of-curve" (edgeName HashRefusedForCurve)),
+    ("scheme", expectEqual "scheme-not-for-key" (edgeName SchemeRefusedForKey)),
+    ("signature", expectEqual "invalid" (edgeName SignatureFailed)),
+  ]
 
 -- | The `publicKeyDer` of every group of the vendored suite `name`.
 keysOf : String -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Bytes)
