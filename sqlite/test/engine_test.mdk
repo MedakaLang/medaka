@@ -862,9 +862,9 @@ test "a write keeps the page size and the reserved bytes of its file, at every p
       ])
 
 -- A database `sqlite3` reads and this rewrite cannot carry: pointer-map pages
--- (auto_vacuum, incremental vacuum) or a schema format other than 4, which
--- `sqlite3` 3.46.1 cannot make, so the format byte is patched.
-test "auto_vacuum, incremental vacuum and a schema format other than 4 are refused by every verb" = expectAll
+-- (auto_vacuum, incremental vacuum) or a schema format that is neither 4 nor 0,
+-- which `sqlite3` 3.46.1 cannot make, so the format byte is patched.
+test "auto_vacuum, incremental vacuum and a schema format that is neither 4 nor 0 are refused by every verb" = expectAll
   [
     expectEqual
       (Ok allRefused)

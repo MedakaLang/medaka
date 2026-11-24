@@ -59,7 +59,8 @@
 --   * A table whose `CREATE` text the catalog cannot read (`WITHOUT ROWID`, a
 --     virtual generated column), named with the catalog's reason.
 --   * A header the rewrite cannot carry: auto_vacuum or incremental vacuum, or
---     a schema format other than 4 (`lib.dbwriter.writeHeader`).
+--     a schema format that is neither 4 nor 0 (`lib.dbwriter.writeHeader`);
+--     format 0, a file `sqlite3` only set a pragma on, is written as format 4.
 --   * A target that is a view (`cannot modify <view> because it is a view`), and a
 --     `CREATE TABLE` over a view's name (`view <view> already exists`), as
 --     `sqlite3` says both.
