@@ -1,0 +1,577 @@
+{- | Service identity (RFC 9525) and name constraints (RFC 5280 § 4.2.1.10)
+   over decoded certificate values.
+
+   # Reference identities
+
+   `serverIdentity` reads the text a client was asked to reach:
+
+   - four decimal octets separated by dots, each 0 to 255 with no leading
+     zero (RFC 3986 `dec-octet`), are an IPv4 address;
+   - text holding a colon is an IPv6 address in RFC 4291 § 2.2 text (at most
+     one `::`, which stands for one or more zero groups, and an IPv4 address
+     in the last 32 bits), with no zone and no brackets, or it is refused;
+   - anything else is a DNS name: ASCII letters, digits and hyphens, labels
+     of 1 to 63 octets that neither start nor end with a hyphen, at most 253
+     octets, no trailing dot, no underscore, and a last label that is not all
+     digits. Non-ASCII text is refused: no IDNA mapping is done, and an
+     internationalized name is given as its A-labels.
+
+   A DNS name is folded to lower case by `string.toLower`, which maps the
+   ASCII letters only, and after the ASCII check, so no character outside
+   ASCII can stand for a letter.
+
+   # Matching
+
+   `matchesIdentity` follows RFC 9525 § 6.3 over the subjectAltName only: the
+   subject's common name is never read. A DNS reference meets dNSNames only
+   and an IP reference iPAddresses only, the latter octet for octet (an
+   IPv4-mapped IPv6 address is not its IPv4 address). A presented dNSName is
+   read with the syntax of a reference, except that its leftmost label may be
+   `*`, which stands for exactly one non-empty label and needs at least two
+   labels after it; any other `*` makes the name never match. No public suffix
+   list is consulted, so `*.co.uk` matches `a.co.uk`.
+
+   # Name constraints
+
+   `withinConstraints` judges one certificate's names (its subjectAltName
+   entries, its subject when that is not empty, and each emailAddress
+   attribute of its subject as an rfc822Name) against one NameConstraints.
+
+   - dNSName: a name is within a constraint when the constraint's labels end
+     its own, compared in ASCII lower case; the empty constraint holds every
+     name. A constraint that is not a DNS name (a leading dot, an empty label,
+     a wildcard) refuses every certificate holding a dNSName, and a dNSName
+     that is not a DNS name or a wildcard over one refuses under any dNSName
+     constraint. A wildcard name is judged by every name it stands for: it is
+     permitted when the labels after its `*` are within a permitted
+     constraint, and excluded when they are within an excluded one or the
+     excluded name is exactly one label longer than them.
+   - iPAddress: an address is within a range of its own family whose first
+     prefix bits it shares. A permitted list with ranges, none of the
+     address's family, refuses it.
+   - Every other form is not processed: a constraint of such a form refuses a
+     certificate that holds a name of that form and is ignored otherwise.
+
+   A permitted list of a form, when it holds subtrees, must hold one that
+   contains each name of that form; an excluded subtree may contain none. The
+   common name is not checked against dNSName constraints, since it is never
+   an identity here. A call costs at most one comparison per name and
+   subtree, and a call whose names times subtrees pass 2^18 is refused before
+   any comparison is made. -}
+import array as A
+import bytes as B
+import hex as H
+import list.{range, replicate, reverse, startsWith}
+import string.{contains, isDigit, join, split, toChars}
+import string as S
+import lib.certificate.{Attribute(..), Name(..)}
+import lib.der.{Oid, oidOf}
+import lib.extensions.{Extensions(..), NameConstraints(..), Subtree(..)}
+import lib.general_name.{
+  GeneralName(..),
+  IpAddress,
+  IpRange,
+  ipAddressOf,
+  ipOctets,
+  rangeAddress,
+  rangePrefix,
+}
+
+-- # Refusals
+
+-- | Why a reference text, or a name read with its syntax, is not a reference identity.
+public export data ReferenceFault =
+  | NotAscii
+  | TrailingDot
+  | NameTooLong
+  | EmptyLabel
+  | LabelTooLong
+  | BadCharacter
+  | HyphenAtEdge
+  | NumericLastLabel
+  | NotIpv6
+  deriving (Eq, Debug)
+
+impl Display ReferenceFault where
+  display NotAscii =
+    "it holds a character outside ASCII (an internationalized name is given as its A-labels)"
+  display TrailingDot = "it ends with a dot"
+  display NameTooLong = "it is longer than 253 octets"
+  display EmptyLabel = "it has an empty label"
+  display LabelTooLong = "a label is longer than 63 octets"
+  display BadCharacter =
+    "a label holds a character other than a letter, a digit or a hyphen"
+  display HyphenAtEdge = "a label starts or ends with a hyphen"
+  display NumericLastLabel =
+    "its last label is all digits, and it is not four decimal octets of an IPv4 address"
+  display NotIpv6 =
+    "it holds a colon and is not an IPv6 address in RFC 4291 text, which has no zone and no brackets"
+
+-- | A DNS reference identity: a valid DNS name in ASCII lower case, abstract.
+export data DnsReference = DnsReference String deriving (Eq, Debug)
+
+-- | The identity a client asks a server to prove.
+public export data ServerIdentity =
+  | DnsIdentity DnsReference
+  | IpIdentity IpAddress
+  deriving (Eq, Debug)
+
+{- | The text of an address: dotted decimal for IPv4, eight groups of four
+   lower-case hex digits for IPv6. -}
+ipText : IpAddress -> String
+ipText address =
+  let octets = ipOctets address
+  if B.length octets == 4 then
+    join "." (map intToString (toList (B.toArray octets)))
+  else
+    let digits = H.encode octets
+    join ":" (map (i => S.sliceClamped (4 * i) (4 * i + 4) digits) [0..=7])
+
+impl Display ServerIdentity where
+  display (DnsIdentity (DnsReference text)) = text
+  display (IpIdentity address) = ipText address
+
+{- | Why a name check fails. Each payload is the text, name, constraint or
+   count at fault. -}
+public export data NameRefusal =
+  | MalformedReference String ReferenceFault
+  | NoSubjectAltName
+  | NoMatchingName ServerIdentity
+  | NotPermitted GeneralName
+  | Excluded GeneralName
+  | MalformedConstraint String
+  | MalformedDnsName String
+  | UnprocessedConstraint GeneralName
+  | BudgetSpent Int
+  deriving (Eq, Debug)
+
+-- | The RFC 5280 § 4.2.1.6 name of the form of `name`.
+formName : GeneralName -> String
+formName (OtherName _ _) = "otherName"
+formName (Rfc822Name _) = "rfc822Name"
+formName (DnsName _) = "dNSName"
+formName (X400Address _) = "x400Address"
+formName (DirectoryName _) = "directoryName"
+formName (EdiPartyName _) = "ediPartyName"
+formName (Uri _) = "uniformResourceIdentifier"
+formName (IpName _) = "iPAddress"
+formName (RegisteredId _) = "registeredID"
+
+-- | The text of a name of a string form or an address; `None` for the others.
+nameText : GeneralName -> Option String
+nameText (Rfc822Name text) = Some text
+nameText (DnsName text) = Some text
+nameText (Uri text) = Some text
+nameText (IpName address) = Some (ipText address)
+nameText _ = None
+
+-- | The form of `name` and, when it has one, its text in quotes.
+described : GeneralName -> String
+described name = match nameText name
+  Some text => "\{formName name} \"\{text}\""
+  None => formName name
+
+-- | The most name-by-subtree comparisons one `withinConstraints` call makes.
+comparisonBudget : Int
+comparisonBudget = 262144
+
+impl Display NameRefusal where
+  display (MalformedReference text fault) =
+    "the reference identity \"\{text}\" is malformed: \{display fault}"
+  display NoSubjectAltName =
+    "the certificate has no subjectAltName, and its subject's common name is never matched"
+  display (NoMatchingName identity) =
+    "no subjectAltName entry matches \"\{display identity}\""
+  display (NotPermitted name) =
+    "the \{described name} is outside every permitted subtree of its form"
+  display (Excluded name) =
+    "the \{described name} is inside an excluded subtree"
+  display (MalformedConstraint constraint) =
+    "the dNSName constraint \"\{constraint}\" is not a DNS name, so no dNSName can be judged against it"
+  display (MalformedDnsName name) =
+    "the dNSName \"\{name}\" is not a DNS name, so it cannot be judged against a dNSName constraint"
+  display (UnprocessedConstraint name) =
+    "the certificate holds the \{described name}, and constraints of its form are not processed"
+  display (BudgetSpent count) =
+    "judging the names takes \{intToString count} comparisons, past the \{intToString comparisonBudget} allowed"
+
+-- # DNS names
+
+-- | Whether `c` may stand in a label: an ASCII lower-case letter, a digit or a hyphen.
+labelChar : Char -> Bool
+labelChar c =
+  let code = charCode c
+  code >= 97 && code <= 122 || isDigit c || code == 45
+
+-- | The fault of one folded label, if it has one.
+labelFault : String -> Option ReferenceFault
+labelFault label =
+  let chars = toChars label
+  let n = arrayLength chars
+  if n == 0 then
+    Some EmptyLabel
+  else if n > 63 then
+    Some LabelTooLong
+  else if not (all labelChar chars) then
+    Some BadCharacter
+  else if chars[0] == '-' || chars[n - 1] == '-' then
+    Some HyphenAtEdge
+  else
+    None
+
+-- | The first fault of the labels, in order, then of the last label's digits.
+labelsFault : List String -> Option ReferenceFault
+labelsFault [] = Some EmptyLabel
+labelsFault [last] = match labelFault last
+  Some fault => Some fault
+  None => if all isDigit (toChars last) then Some NumericLastLabel else None
+labelsFault (label :: rest) = match labelFault label
+  Some fault => Some fault
+  None => labelsFault rest
+
+{- | The labels of the DNS name `text`, folded to lower case, in order; or the
+   first fault, the ASCII check before any other. -}
+dnsLabels : String -> Result ReferenceFault (List String)
+dnsLabels text =
+  let chars = toChars text
+  let n = arrayLength chars
+  if not (all (c => charCode c < 0x80) chars) then
+    Err NotAscii
+  else if n == 0 then
+    Err EmptyLabel
+  else if chars[n - 1] == '.' then
+    Err TrailingDot
+  else if n > 253 then
+    Err NameTooLong
+  else
+    let labels = split "." (S.toLower text)
+    match labelsFault labels
+      Some fault => Err fault
+      None => Ok labels
+
+-- # IP text
+
+-- | The value of a decimal octet: 0 to 255, no sign and no leading zero.
+decOctet : String -> Option Int
+decOctet part =
+  let chars = toChars part
+  let n = arrayLength chars
+  if n == 0 || n > 3 || not (all isDigit chars) then
+    None
+  else if n > 1 && chars[0] == '0' then
+    None
+  else
+    flatMap (v => if v <= 255 then Some v else None) (S.toInt part)
+
+-- | The four octets of dotted-decimal IPv4 text.
+dottedOctets : String -> Option (List Int)
+dottedOctets text = match split "." text
+  [a, b, c, d] => traverse decOctet [a, b, c, d]
+  _ => None
+
+-- | The address of `octets`, 4 or 16 of them.
+addressOf : List Int -> Option IpAddress
+addressOf octets = ipAddressOf (B.fromArrayAssumeByteDomain (A.fromList octets))
+
+-- | The value of one group of IPv6 text: 1 to 4 hex digits.
+hexGroup : String -> Option Int
+hexGroup group =
+  let chars = toChars group
+  if arrayLength chars < 1 || arrayLength chars > 4 then
+    None
+  else
+    fold
+      (acc c => flatMap (v => map (v * 16 + _) (S.fromDigit c)) acc)
+      (Some 0)
+      chars
+
+-- | The two 16-bit words of an IPv4 address in the last 32 bits.
+ipv4Words : List Int -> List Int
+ipv4Words [a, b, c, d] = [a * 256 + b, c * 256 + d]
+ipv4Words _ = []
+
+{- | The 16-bit words of colon-separated groups; when `tail` holds, the last
+   group may be dotted IPv4 text, which is two words. -}
+groupWords : Bool -> List String -> Option (List Int)
+groupWords _ [] = Some []
+groupWords tail [group] =
+  if tail && contains "." group then
+    map ipv4Words (dottedOctets group)
+  else
+    map (w => [w]) (hexGroup group)
+groupWords tail (group :: rest) =
+  flatMap (w => map (w :: _) (groupWords tail rest)) (hexGroup group)
+
+-- | The groups of one side of `::`, none when the side is empty.
+sideGroups : String -> List String
+sideGroups "" = []
+sideGroups side = split ":" side
+
+-- | The two octets of each 16-bit word.
+wordOctets : List Int -> List Int
+wordOctets words = flatMap (w => [w / 256, w % 256]) words
+
+-- | The sixteen octets of RFC 4291 § 2.2 text.
+ipv6Octets : String -> Option (List Int)
+ipv6Octets text = match split "::" text
+  [whole] =>
+    flatMap
+      (ws => if length ws == 8 then Some (wordOctets ws) else None)
+      (groupWords True (split ":" whole))
+  [before, after] =>
+    let tailGroups = sideGroups after
+    flatMap
+      (head =>
+        flatMap
+          (tail =>
+            let missing = 8 - length head - length tail
+            if missing >= 1 then
+              Some (wordOctets (head ++ replicate missing 0 ++ tail))
+            else
+              None)
+          (groupWords True tailGroups))
+      (groupWords False (sideGroups before))
+  _ => None
+
+-- # Reference identities
+
+-- | The reference identity of `text`, or why it is not one.
+export
+serverIdentity : String -> Result NameRefusal ServerIdentity
+serverIdentity text = match flatMap addressOf (dottedOctets text)
+  Some address => Ok (IpIdentity address)
+  None =>
+    if contains ":" text then
+      toResult
+        (MalformedReference text NotIpv6)
+        (map IpIdentity (flatMap addressOf (ipv6Octets text)))
+    else match dnsLabels text
+      Ok labels => Ok (DnsIdentity (DnsReference (join "." labels)))
+      Err fault => Err (MalformedReference text fault)
+
+-- # Presented dNSNames
+
+-- | A presented dNSName that is valid: its labels, or the labels after its
+-- `*`. Either list is folded and reversed, the top-level label first. The
+-- two constructors are two kinds of valid name, not failure and success.
+-- lint-disable-next-line rule-clone-type
+data Presented = Exact (List String) | Wildcard (List String)
+
+-- | The presented form of a dNSName; `None` when it is not valid.
+presentedOf : String -> Option Presented
+presentedOf text = match S.stripPrefix "*." text
+  Some rest => match dnsLabels rest
+    Ok labels =>
+      if length labels >= 2 then Some (Wildcard (reverse labels)) else None
+    Err _ => None
+  None => match dnsLabels text
+    Ok labels => Some (Exact (reverse labels))
+    Err _ => None
+
+-- | Whether the dNSName `text` stands for the reference whose labels, reversed, are `reference`.
+dnsMatches : List String -> String -> Bool
+dnsMatches reference text = match presentedOf text
+  Some (Exact labels) => labels == reference
+  Some (Wildcard after) =>
+    length reference == length after + 1 && startsWith after reference
+  None => False
+
+-- | Whether `name` presents the identity.
+presents : ServerIdentity -> List String -> GeneralName -> Bool
+presents (DnsIdentity _) reference (DnsName text) = dnsMatches reference text
+presents (IpIdentity address) _ (IpName presented) = presented == address
+presents _ _ _ = False
+
+-- | The labels of a DNS identity, reversed; none for an IP identity.
+referenceLabels : ServerIdentity -> List String
+referenceLabels (DnsIdentity (DnsReference text)) = reverse (split "." text)
+referenceLabels (IpIdentity _) = []
+
+-- | Whether an entry of the subjectAltName `names` presents the identity.
+export
+matchesIdentity : ServerIdentity -> List GeneralName -> Bool
+matchesIdentity identity names =
+  let reference = referenceLabels identity
+  any (presents identity reference) names
+
+{- | `Ok` when the certificate's subjectAltName presents the identity; the
+   common name is never read. -}
+export
+verifyServerName : ServerIdentity -> Extensions -> Result NameRefusal Unit
+verifyServerName identity exts = match exts.subjectAltName
+  None => Err NoSubjectAltName
+  Some names =>
+    if matchesIdentity identity names then
+      Ok ()
+    else
+      Err (NoMatchingName identity)
+
+-- # Name constraints
+
+{- | One NameConstraints sorted by form: the dNSName constraints as reversed
+   labels, the first malformed one, the ranges, and the names of the other
+   forms constrained. -}
+data Sorted = Sorted {
+  dnsPermitted : List (List String),
+  dnsExcluded : List (List String),
+  dnsConstrained : Bool,
+  dnsMalformed : Option String,
+  ipPermitted : List IpRange,
+  ipExcluded : List IpRange,
+  otherForms : List String,
+}
+
+-- | The labels of a dNSName constraint, reversed, when it is a DNS name or empty.
+constraintLabels : String -> Option (List String)
+constraintLabels "" = Some []
+constraintLabels text = match dnsLabels text
+  Ok labels => Some (reverse labels)
+  Err _ => None
+
+-- | The dNSName constraints of `subtrees`.
+dnsConstraints : List Subtree -> List String
+dnsConstraints subtrees =
+  filterMap
+    (s => match s
+      NameSubtree (DnsName text) => Some text
+      _ => None)
+    subtrees
+
+-- | The ranges of `subtrees`.
+ipConstraints : List Subtree -> List IpRange
+ipConstraints subtrees =
+  filterMap
+    (s => match s
+      IpSubtree range => Some range
+      _ => None)
+    subtrees
+
+-- | The form names of the subtrees neither dNSName nor iPAddress.
+unprocessedForms : List Subtree -> List String
+unprocessedForms subtrees =
+  filterMap
+    (s => match s
+      NameSubtree (DnsName _) => None
+      NameSubtree name => Some (formName name)
+      IpSubtree _ => None)
+    subtrees
+
+-- | The constraints sorted by form.
+sorted : NameConstraints -> Sorted
+sorted nc =
+  let permittedDns = dnsConstraints nc.permitted
+  let excludedDns = dnsConstraints nc.excluded
+  let allDns = permittedDns ++ excludedDns
+  Sorted {
+    dnsPermitted = filterMap constraintLabels permittedDns,
+    dnsExcluded = filterMap constraintLabels excludedDns,
+    dnsConstrained = not (isEmpty allDns),
+    dnsMalformed = find (c => isNone (constraintLabels c)) allDns,
+    ipPermitted = ipConstraints nc.permitted,
+    ipExcluded = ipConstraints nc.excluded,
+    otherForms = unprocessedForms (nc.permitted ++ nc.excluded),
+  }
+
+-- | Whether every name the presented dNSName stands for is within the constraint.
+withinDns : Presented -> List String -> Bool
+withinDns (Exact labels) constraint = startsWith constraint labels
+withinDns (Wildcard after) constraint = startsWith constraint after
+
+-- | Whether some name the presented dNSName stands for is within the excluded name.
+hitsExcluded : Presented -> List String -> Bool
+hitsExcluded (Exact labels) excluded = startsWith excluded labels
+hitsExcluded (Wildcard after) excluded =
+  startsWith excluded after
+    || length excluded == length after + 1 && startsWith after excluded
+
+-- | A dNSName against the dNSName constraints.
+checkDns : Sorted -> String -> Result NameRefusal Unit
+checkDns s text =
+  if not s.dnsConstrained then
+    Ok ()
+  else match (s.dnsMalformed, presentedOf text)
+    (Some constraint, _) => Err (MalformedConstraint constraint)
+    (None, None) => Err (MalformedDnsName text)
+    (None, Some presented) =>
+      if not (isEmpty s.dnsPermitted)
+        && not (any (withinDns presented) s.dnsPermitted) then
+        Err (NotPermitted (DnsName text))
+      else if any (hitsExcluded presented) s.dnsExcluded then
+        Err (Excluded (DnsName text))
+      else
+        Ok ()
+
+{- | Whether `address` is in `block`: the same family, and the same first
+   prefix bits. -}
+inRange : IpRange -> IpAddress -> Bool
+inRange block address =
+  let mine = B.toArray (ipOctets address)
+  let theirs = B.toArray (ipOctets (rangeAddress block))
+  let prefix = rangePrefix block
+  let sameBits i =
+    let kept = min 8 (prefix - 8 * i)
+    let mask = bitAnd (shiftLeft 0xff (8 - kept)) 0xff
+    bitAnd mine[i] mask == theirs[i]
+  arrayLength mine == arrayLength theirs
+    && all sameBits (range 0 ((prefix + 7) / 8))
+
+-- | An iPAddress against the ranges.
+checkIp : Sorted -> IpAddress -> Result NameRefusal Unit
+checkIp s address =
+  if not (isEmpty s.ipPermitted)
+    && not (any (r => inRange r address) s.ipPermitted) then
+    Err (NotPermitted (IpName address))
+  else if any (r => inRange r address) s.ipExcluded then
+    Err (Excluded (IpName address))
+  else
+    Ok ()
+
+-- | One name of the certificate against the sorted constraints.
+checkName : Sorted -> GeneralName -> Result NameRefusal Unit
+checkName s (DnsName text) = checkDns s text
+checkName s (IpName address) = checkIp s address
+checkName s name =
+  if any (== formName name) s.otherForms then
+    Err (UnprocessedConstraint name)
+  else
+    Ok ()
+
+-- | The emailAddress attribute type (PKCS #9, RFC 5280 § 4.1.2.6).
+emailAddressId : Option Oid
+emailAddressId = oidOf [1, 2, 840, 113549, 1, 9, 1]
+
+-- | The rfc822Name an emailAddress attribute holds.
+emailOf : Attribute -> Option GeneralName
+emailOf (Attribute { attributeType = t, value = v }) =
+  if Some t == emailAddressId then
+    Some (Rfc822Name (B.decodeUtf8Lossy v))
+  else
+    None
+
+-- | The names a subject holds: itself when not empty, and each emailAddress as an rfc822Name.
+subjectNames : Name -> List GeneralName
+subjectNames subject = match subject.rdns
+  [] => []
+  rdns => DirectoryName subject :: filterMap emailOf (flatMap identity rdns)
+
+-- | The first refusal of the names, in order.
+firstRefusal : Sorted -> List GeneralName -> Result NameRefusal Unit
+firstRefusal _ [] = Ok ()
+firstRefusal s (name :: rest) = match checkName s name
+  Err refusal => Err refusal
+  Ok () => firstRefusal s rest
+
+{- | `Ok` when the names of one certificate, its subject and its
+   subjectAltName, satisfy the constraints. -}
+export
+withinConstraints : NameConstraints ->
+  Name ->
+  Option (List GeneralName) ->
+  Result NameRefusal Unit
+withinConstraints nc subject san =
+  let names = optionOr [] san ++ subjectNames subject
+  let comparisons = length names * (length nc.permitted + length nc.excluded)
+  if comparisons > comparisonBudget then
+    Err (BudgetSpent comparisons)
+  else
+    firstRefusal (sorted nc) names

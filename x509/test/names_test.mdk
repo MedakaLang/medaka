@@ -1,0 +1,1131 @@
+{- | `lib.names`: reference identities, matching against a subjectAltName,
+   and name constraints, each refusal paired with the accepted input that
+   differs from it by the one rule it breaks.
+
+   The `domain:` rows are pure and also run under the interpreter with
+   `medaka test --engines eval,native --filter domain:`. The `recorded:` rows
+   read `x509/test/recorded/names.json` (written by
+   `x509/testkit/gen/names_vectors.py`): signed certificates with the
+   verdicts of Python's cryptography verifier and of OpenSSL, and the verdict
+   this module must give. Every certificate is read by
+   `lib.certificate.certificateFromDer` and `lib.extensions.extensionsOf`
+   first, so the verdict is over the decoded values. The `recorded:` and
+   `large:` rows run natively only. -}
+import bytes.{Bytes, encodeUtf8}
+import hex as H
+import json.{Json(..), jObject}
+import json as J
+import list.{nub, range, replicate, sort}
+import string.{startsWith}
+import string as S
+import test.{Expectation, expectEqual, expectTrue, fail}
+import lib.certificate.{Attribute(..), Name(..), certificateFromDer}
+import lib.der.{Oid, Tag(..), TagClass(..), oidOf}
+import lib.extensions.{
+  Extensions(..),
+  NameConstraints(..),
+  Subtree(..),
+  extensionsOf,
+}
+import lib.general_name.{
+  GeneralName(..),
+  IpAddress,
+  IpRange,
+  ipAddressOf,
+  ipRangeOf,
+}
+import lib.names.{
+  NameRefusal(..),
+  ReferenceFault(..),
+  ServerIdentity(..),
+  matchesIdentity,
+  serverIdentity,
+  verifyServerName,
+  withinConstraints,
+}
+import testkit.shared.{recordedJson}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+
+-- # Helpers (test-local)
+
+-- | The `Oid` of `arcs`; arcs that no OID has are a fault of the test.
+oidV : List Int -> Oid
+oidV arcs = optionOrPanic "names_test: arcs that no OID has" (oidOf arcs)
+
+-- | The address of `octets`; a count that is no address is a fault of the test.
+addressV : List Int -> IpAddress
+addressV octets =
+  optionOrPanic
+    "names_test: octets that are no address"
+    (ipAddressOf (asBytes octets))
+
+-- | The range of `octets`; octets that are no range are a fault of the test.
+rangeV : List Int -> IpRange
+rangeV octets =
+  optionOrPanic
+    "names_test: octets that are no range"
+    (ipRangeOf (asBytes octets))
+
+-- | The sixteen octets of 2001:db8::`last`.
+docV6 : Int -> List Int
+docV6 last = [0x20, 0x01, 0x0d, 0xb8] ++ replicate 11 0 ++ [last]
+
+-- | The identity of `text`; text that is none is a fault of the test.
+identityV : String -> ServerIdentity
+identityV text = match serverIdentity text
+  Ok identity => identity
+  Err refusal => panic "names_test: \{display refusal}"
+
+-- | `Pass` when `text` reads as a DNS identity whose text is `expected`.
+readsAsDns : String -> String -> Expectation
+readsAsDns expected text = match serverIdentity text
+  Ok (DnsIdentity reference) =>
+    expectEqual expected (display (DnsIdentity reference))
+  other => fail "expected a DNS identity \"\{expected}\", got \{debug other}"
+
+-- | `Pass` when `text` reads as the IP identity of `octets`.
+readsAsIp : List Int -> String -> Expectation
+readsAsIp octets text =
+  expectEqual (Ok (IpIdentity (addressV octets))) (serverIdentity text)
+
+-- | `Pass` when `text` is refused as a malformed reference for `fault`.
+malformed : ReferenceFault -> String -> Expectation
+malformed fault text =
+  expectEqual (Err (MalformedReference text fault)) (serverIdentity text)
+
+utf8Tag : Tag
+utf8Tag = Tag { tagClass = Universal, constructed = False, number = 12 }
+
+ia5Tag : Tag
+ia5Tag = Tag { tagClass = Universal, constructed = False, number = 22 }
+
+-- | A Name of one RDN per attribute, each `(arcs, tag, text)`.
+nameOf : List (List Int, Tag, String) -> Name
+nameOf attributes = Name {
+  encoding = asBytes [],
+  rdns =
+    map
+      (a => match a
+        (arcs, tag, text) => [
+          Attribute {
+            attributeType = oidV arcs,
+            valueTag = tag,
+            value = encodeUtf8 text,
+          },
+        ])
+      attributes,
+}
+
+commonName : List Int
+commonName = [2, 5, 4, 3]
+
+emailAddress : List Int
+emailAddress = [1, 2, 840, 113549, 1, 9, 1]
+
+-- | The subject `CN=leaf`.
+leafSubject : Name
+leafSubject = nameOf [(commonName, utf8Tag, "leaf")]
+
+-- | The empty subject.
+emptySubject : Name
+emptySubject = nameOf []
+
+-- | Extensions holding only the subjectAltName `san`.
+sanOnly : Option (List GeneralName) -> Extensions
+sanOnly san = Extensions {
+  basicConstraints = None,
+  keyUsage = None,
+  extendedKeyUsage = None,
+  subjectAltName = san,
+  nameConstraints = None,
+}
+
+-- | Constraints of dNSName subtrees.
+dnsConstraints : List String -> List String -> NameConstraints
+dnsConstraints permitted excluded = NameConstraints {
+  permitted = map (t => NameSubtree (DnsName t)) permitted,
+  excluded = map (t => NameSubtree (DnsName t)) excluded,
+}
+
+-- | `withinConstraints` of `nc` over the subject `CN=leaf` and the SAN `names`.
+judged : NameConstraints -> List GeneralName -> Result NameRefusal Unit
+judged nc names = withinConstraints nc leafSubject (Some names)
+
+-- | `Pass` when the identity of `reference` is presented by `names` exactly when `expected`.
+matching : Bool -> String -> List GeneralName -> Expectation
+matching expected reference names =
+  expectEqual expected (matchesIdentity (identityV reference) names)
+
+-- # Reference identities (D9)
+
+name253 : String
+name253 =
+  "\{S.repeat 63 "a"}.\{S.repeat 63 "a"}.\{S.repeat 63 "a"}.\{S.repeat 61 "b"}"
+
+name254 : String
+name254 = "\{name253}b"
+
+label63 : String
+label63 = "\{S.repeat 63 "a"}.example.com"
+
+label64 : String
+label64 = "a\{label63}"
+
+referenceRows : List (String, Expectation)
+referenceRows = [
+  ("a DNS name is read", readsAsDns "example.com" "example.com"),
+  ("a trailing dot is refused", malformed TrailingDot "example.com."),
+  ("a single dot is a trailing dot", malformed TrailingDot "."),
+  ("upper case folds to lower case", readsAsDns "example.com" "EXAMPLE.Com"),
+  ("the Kelvin sign is not ASCII", malformed NotAscii "K.example.com"),
+  ("the ASCII K folds to k", readsAsDns "k.example.com" "K.example.com"),
+  ("a U-label is refused", malformed NotAscii "bücher.example"),
+  (
+    "its A-label is read",
+    readsAsDns "xn--bcher-kva.example" "xn--bcher-kva.example",
+  ),
+  ("the empty text is an empty label", malformed EmptyLabel ""),
+  ("a single label is read", readsAsDns "a" "a"),
+  ("two dots in a row are an empty label", malformed EmptyLabel "example..com"),
+  ("a leading dot is an empty label", malformed EmptyLabel ".example.com"),
+  ("253 octets are read", readsAsDns name253 name253),
+  ("254 octets are refused", malformed NameTooLong name254),
+  ("a label of 63 octets is read", readsAsDns label63 label63),
+  ("a label of 64 octets is refused", malformed LabelTooLong label64),
+  ("an underscore is refused", malformed BadCharacter "a_b.example.com"),
+  (
+    "a hyphen inside a label is read",
+    readsAsDns "a-b.example.com" "a-b.example.com",
+  ),
+  ("a space is refused", malformed BadCharacter "a b.example.com"),
+  ("a wildcard is refused", malformed BadCharacter "*.example.com"),
+  (
+    "a hyphen starting a label is refused",
+    malformed HyphenAtEdge "-a.example.com",
+  ),
+  (
+    "a hyphen ending a label is refused",
+    malformed HyphenAtEdge "a-.example.com",
+  ),
+  (
+    "an all-digit last label is refused",
+    malformed NumericLastLabel "example.123",
+  ),
+  ("an all-digit first label is read", readsAsDns "123.example" "123.example"),
+  ("four decimal octets are IPv4", readsAsIp [192, 0, 2, 1] "192.0.2.1"),
+  ("zero octets are IPv4", readsAsIp [0, 0, 0, 0] "0.0.0.0"),
+  ("a leading zero is not IPv4", malformed NumericLastLabel "192.0.2.01"),
+  ("an octet over 255 is not IPv4", malformed NumericLastLabel "192.0.2.256"),
+  ("three octets are not IPv4", malformed NumericLastLabel "192.0.2"),
+  ("five octets are not IPv4", malformed NumericLastLabel "192.0.2.1.1"),
+  ("compressed IPv6", readsAsIp (docV6 1) "2001:db8::1"),
+  ("IPv6 in upper case", readsAsIp (docV6 1) "2001:DB8::1"),
+  ("IPv6 in full", readsAsIp (docV6 1) "2001:0db8:0:0:0:0:0:1"),
+  ("the IPv6 zero address", readsAsIp (replicate 16 0) "::"),
+  ("IPv6 loopback", readsAsIp (replicate 15 0 ++ [1]) "::1"),
+  ("IPv6 ending in ::", readsAsIp ([0, 1] ++ replicate 14 0) "1::"),
+  (
+    "eight groups",
+    readsAsIp [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8] "1:2:3:4:5:6:7:8",
+  ),
+  ("nine groups are refused", malformed NotIpv6 "1:2:3:4:5:6:7:8:9"),
+  ("seven groups without :: are refused", malformed NotIpv6 "1:2:3:4:5:6:7"),
+  (
+    ":: for one group",
+    readsAsIp [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 0] "1:2:3:4:5:6:7::",
+  ),
+  ("eight groups and :: are refused", malformed NotIpv6 "1:2:3:4::5:6:7:8"),
+  ("two :: are refused", malformed NotIpv6 "1::2::3"),
+  ("three colons are refused", malformed NotIpv6 ":::"),
+  ("a lone leading colon is refused", malformed NotIpv6 ":1::"),
+  ("a group of five digits is refused", malformed NotIpv6 "12345::1"),
+  ("a group that is not hex is refused", malformed NotIpv6 "g::1"),
+  (
+    "IPv4 in the last 32 bits",
+    readsAsIp (replicate 10 0 ++ [0xff, 0xff, 192, 0, 2, 1]) "::ffff:192.0.2.1",
+  ),
+  (
+    "six groups and IPv4",
+    readsAsIp
+      [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 1, 2, 3, 4]
+      "1:2:3:4:5:6:1.2.3.4",
+  ),
+  (
+    "seven groups and IPv4 are refused",
+    malformed NotIpv6 "1:2:3:4:5:6:7:1.2.3.4",
+  ),
+  (
+    "embedded IPv4 with a leading zero is refused",
+    malformed NotIpv6 "::ffff:192.0.2.01",
+  ),
+  ("IPv4 before :: is refused", malformed NotIpv6 "1.2.3.4::"),
+  ("a zone is refused", malformed NotIpv6 "fe80::1%eth0"),
+  ("brackets are refused", malformed NotIpv6 "[2001:db8::1]"),
+]
+
+-- # Matching (D10)
+
+matchingRows : List (String, Expectation)
+matchingRows = [
+  (
+    "the same name matches",
+    matching True "example.com" [DnsName "example.com"],
+  ),
+  (
+    "another name does not",
+    matching False "example.com" [DnsName "example.org"],
+  ),
+  ("case is ignored", matching True "example.com" [DnsName "EXAMPLE.Com"]),
+  (
+    "a presented Kelvin sign does not fold to k",
+    matching False "k.example.com" [DnsName "K.example.com"],
+  ),
+  (
+    "a presented ASCII K folds to k",
+    matching True "k.example.com" [DnsName "K.example.com"],
+  ),
+  (
+    "a trailing dot never matches",
+    matching False "example.com" [DnsName "example.com."],
+  ),
+  (
+    "a presented name of bad syntax never matches",
+    matching False "ab.example.com" [
+      DnsName "a_b.example.com",
+      DnsName "-ab.example.com",
+    ],
+  ),
+  (
+    "a wildcard stands for one label",
+    matching True "a.example.com" [DnsName "*.example.com"],
+  ),
+  (
+    "a wildcard stands for no empty label",
+    matching False "example.com" [DnsName "*.example.com"],
+  ),
+  (
+    "a wildcard stands for no two labels",
+    matching False "a.b.example.com" [DnsName "*.example.com"],
+  ),
+  (
+    "a wildcard needs two labels after it",
+    matching False "example.com" [DnsName "*.com"],
+  ),
+  (
+    "no public suffix list: *.co.uk matches a.co.uk",
+    matching True "a.co.uk" [DnsName "*.co.uk"],
+  ),
+  (
+    "a partial wildcard before text never matches",
+    matching False "foo.example.com" [DnsName "f*.example.com"],
+  ),
+  (
+    "a partial wildcard after text never matches",
+    matching False "foo.example.com" [DnsName "*o.example.com"],
+  ),
+  (
+    "a wildcard inside an A-label prefix never matches",
+    matching False "xn--bcher-kva.example.com" [DnsName "xn--*.example.com"],
+  ),
+  (
+    "a wildcard stands for an A-label",
+    matching True "xn--bcher-kva.example.com" [DnsName "*.example.com"],
+  ),
+  (
+    "a wildcard not leftmost never matches",
+    matching False "a.b.example.com" [DnsName "a.*.example.com"],
+  ),
+  ("a wildcard alone never matches", matching False "example" [DnsName "*"]),
+  (
+    "a wildcard with a trailing dot never matches",
+    matching False "a.example.com" [DnsName "*.example.com."],
+  ),
+  (
+    "the second entry can match",
+    matching True "example.com" [DnsName "other.com", DnsName "example.com"],
+  ),
+  (
+    "a DNS reference does not meet an iPAddress",
+    matching False "example.com" [IpName (addressV [192, 0, 2, 1])],
+  ),
+  (
+    "an IP reference meets its iPAddress",
+    matching True "192.0.2.1" [IpName (addressV [192, 0, 2, 1])],
+  ),
+  (
+    "an IP reference does not meet a dNSName of its text",
+    matching False "192.0.2.1" [DnsName "192.0.2.1"],
+  ),
+  (
+    "an IPv4 reference does not meet its IPv4-mapped address",
+    matching False "192.0.2.1" [
+      IpName (addressV (replicate 10 0 ++ [0xff, 0xff, 192, 0, 2, 1])),
+    ],
+  ),
+  (
+    "an IPv6 reference meets its address however written",
+    matching True "2001:0DB8:0:0::1" [IpName (addressV (docV6 1))],
+  ),
+  (
+    "an rfc822Name or URI of the text never matches",
+    matching False "example.com" [Rfc822Name "example.com", Uri "example.com"],
+  ),
+  ("an empty list matches nothing", matching False "example.com" []),
+]
+
+verifyRows : List (String, Expectation)
+verifyRows = [
+  (
+    "no subjectAltName is NoSubjectAltName",
+    expectEqual
+      (Err NoSubjectAltName)
+      (verifyServerName (identityV "example.com") (sanOnly None)),
+  ),
+  (
+    "no matching entry is NoMatchingName",
+    expectEqual
+      (Err (NoMatchingName (identityV "example.com")))
+      (verifyServerName
+        (identityV "example.com")
+        (sanOnly (Some [DnsName "example.org"]))),
+  ),
+  (
+    "a matching entry is Ok",
+    expectEqual
+      (Ok ())
+      (verifyServerName
+        (identityV "example.com")
+        (sanOnly (Some [DnsName "example.com"]))),
+  ),
+]
+
+-- # Name constraints (D11)
+
+v4Range : List Int -> List Int -> Subtree
+v4Range address mask = IpSubtree (rangeV (address ++ mask))
+
+slash24 : List Int
+slash24 = [255, 255, 255, 0]
+
+ipConstraints : List Subtree -> List Subtree -> NameConstraints
+ipConstraints permitted excluded = NameConstraints {
+  permitted = permitted,
+  excluded = excluded,
+}
+
+v6Slash32 : Subtree
+v6Slash32 =
+  IpSubtree
+    (rangeV
+      ([0x20, 0x01, 0x0d, 0xb8]
+        ++ replicate 12 0
+        ++ replicate 4 0xff
+        ++ replicate 12 0))
+
+dnsConstraintRows : List (String, Expectation)
+dnsConstraintRows = [
+  (
+    "a subdomain is within",
+    expectEqual
+      (Ok ())
+      (judged (dnsConstraints ["example.com"] []) [DnsName "a.example.com"]),
+  ),
+  (
+    "the name itself is within",
+    expectEqual
+      (Ok ())
+      (judged (dnsConstraints ["example.com"] []) [DnsName "example.com"]),
+  ),
+  (
+    "a name ending in the same text but not its labels is NotPermitted",
+    expectEqual
+      (Err (NotPermitted (DnsName "badexample.com")))
+      (judged (dnsConstraints ["example.com"] []) [DnsName "badexample.com"]),
+  ),
+  (
+    "a constraint longer than the name is NotPermitted",
+    expectEqual
+      (Err (NotPermitted (DnsName "example.com")))
+      (judged (dnsConstraints ["a.example.com"] []) [DnsName "example.com"]),
+  ),
+  (
+    "case is ignored on both sides",
+    expectEqual
+      (Ok ())
+      (judged (dnsConstraints ["EXAMPLE.com"] []) [DnsName "a.example.COM"]),
+  ),
+  (
+    "one name outside every permitted subtree is NotPermitted",
+    expectEqual
+      (Err (NotPermitted (DnsName "evil.org")))
+      (judged (dnsConstraints ["example.com"] []) [
+        DnsName "a.example.com",
+        DnsName "evil.org",
+      ]),
+  ),
+  (
+    "a second permitted subtree can hold the name",
+    expectEqual
+      (Ok ())
+      (judged (dnsConstraints ["example.org", "example.com"] []) [
+        DnsName "a.example.com",
+      ]),
+  ),
+  (
+    "the empty constraint permits every name",
+    expectEqual
+      (Ok ())
+      (judged (dnsConstraints [""] []) [DnsName "a.example.com"]),
+  ),
+  (
+    "the empty excluded constraint excludes every name",
+    expectEqual
+      (Err (Excluded (DnsName "a.example.com")))
+      (judged (dnsConstraints [] [""]) [DnsName "a.example.com"]),
+  ),
+  (
+    "an excluded subtree holding the name is Excluded",
+    expectEqual
+      (Err (Excluded (DnsName "a.example.com")))
+      (judged (dnsConstraints [] ["example.com"]) [DnsName "a.example.com"]),
+  ),
+  (
+    "an excluded subtree not holding the name is passed",
+    expectEqual
+      (Ok ())
+      (judged (dnsConstraints [] ["example.com"]) [DnsName "a.example.org"]),
+  ),
+  (
+    "excluded case is ignored",
+    expectEqual
+      (Err (Excluded (DnsName "EXAMPLE.COM")))
+      (judged (dnsConstraints [] ["example.com"]) [DnsName "EXAMPLE.COM"]),
+  ),
+  (
+    "a leading dot is a MalformedConstraint",
+    expectEqual
+      (Err (MalformedConstraint ".example.com"))
+      (judged (dnsConstraints [".example.com"] []) [DnsName "a.example.com"]),
+  ),
+  (
+    "an empty label is a MalformedConstraint",
+    expectEqual
+      (Err (MalformedConstraint "example..com"))
+      (judged (dnsConstraints ["example..com"] []) [DnsName "a.example.com"]),
+  ),
+  (
+    "a wildcard is a MalformedConstraint",
+    expectEqual
+      (Err (MalformedConstraint "*.example.com"))
+      (judged (dnsConstraints ["*.example.com"] []) [DnsName "a.example.com"]),
+  ),
+  (
+    "a malformed excluded constraint is a MalformedConstraint",
+    expectEqual
+      (Err (MalformedConstraint ".evil.org"))
+      (judged (dnsConstraints ["example.com"] [".evil.org"]) [
+        DnsName "a.example.com",
+      ]),
+  ),
+  (
+    "a malformed constraint with no dNSName present is passed",
+    expectEqual
+      (Ok ())
+      (judged (dnsConstraints [".example.com"] []) [
+        IpName (addressV [192, 0, 2, 1]),
+      ]),
+  ),
+  (
+    "a dNSName of bad syntax under a dNSName constraint is MalformedDnsName",
+    expectEqual
+      (Err (MalformedDnsName "a_b.example.com"))
+      (judged (dnsConstraints ["example.com"] []) [DnsName "a_b.example.com"]),
+  ),
+  (
+    "a partial wildcard under a dNSName constraint is MalformedDnsName",
+    expectEqual
+      (Err (MalformedDnsName "f*.example.com"))
+      (judged (dnsConstraints [] ["evil.org"]) [DnsName "f*.example.com"]),
+  ),
+  (
+    "a wildcard over one label under a dNSName constraint is MalformedDnsName",
+    expectEqual
+      (Err (MalformedDnsName "*.com"))
+      (judged (dnsConstraints ["com"] []) [DnsName "*.com"]),
+  ),
+  (
+    "a dNSName of bad syntax under no dNSName constraint is passed",
+    expectEqual
+      (Ok ())
+      (judged (ipConstraints [v4Range [192, 0, 2, 0] slash24] []) [
+        DnsName "a_b.example.com",
+      ]),
+  ),
+  (
+    "a wildcard whose suffix is within is permitted",
+    expectEqual
+      (Ok ())
+      (judged (dnsConstraints ["example.com"] []) [DnsName "*.example.com"]),
+  ),
+  (
+    "a wildcard standing for names outside the permitted subtree is NotPermitted",
+    expectEqual
+      (Err (NotPermitted (DnsName "*.example.com")))
+      (judged (dnsConstraints ["a.example.com"] []) [DnsName "*.example.com"]),
+  ),
+  (
+    "a wildcard whose suffix is excluded is Excluded",
+    expectEqual
+      (Err (Excluded (DnsName "*.example.com")))
+      (judged (dnsConstraints [] ["example.com"]) [DnsName "*.example.com"]),
+  ),
+  (
+    "a wildcard standing for the excluded name, one label left of its suffix, is Excluded",
+    expectEqual
+      (Err (Excluded (DnsName "*.example.com")))
+      (judged (dnsConstraints [] ["a.example.com"]) [DnsName "*.example.com"]),
+  ),
+  (
+    "a wildcard and an excluded name two labels left of its suffix are passed",
+    expectEqual
+      (Ok ())
+      (judged (dnsConstraints [] ["b.a.example.com"]) [DnsName "*.example.com"]),
+  ),
+  (
+    "a wildcard and an excluded name elsewhere are passed",
+    expectEqual
+      (Ok ())
+      (judged (dnsConstraints [] ["a.example.org"]) [DnsName "*.example.com"]),
+  ),
+  (
+    "the common name is never checked",
+    expectEqual
+      (Ok ())
+      (withinConstraints
+        (dnsConstraints ["example.com"] [])
+        (nameOf [(commonName, utf8Tag, "evil.org")])
+        (Some [DnsName "a.example.com"])),
+  ),
+  (
+    "no subjectAltName and a dNSName constraint are passed",
+    expectEqual
+      (Ok ())
+      (withinConstraints (dnsConstraints ["example.com"] []) leafSubject None),
+  ),
+]
+
+ipConstraintRows : List (String, Expectation)
+ipConstraintRows = [
+  (
+    "an address in the permitted range is within",
+    expectEqual
+      (Ok ())
+      (judged (ipConstraints [v4Range [192, 0, 2, 0] slash24] []) [
+        IpName (addressV [192, 0, 2, 7]),
+      ]),
+  ),
+  (
+    "an address outside it is NotPermitted",
+    expectEqual
+      (Err (NotPermitted (IpName (addressV [198, 51, 100, 1]))))
+      (judged (ipConstraints [v4Range [192, 0, 2, 0] slash24] []) [
+        IpName (addressV [198, 51, 100, 1]),
+      ]),
+  ),
+  (
+    "the last address of a /25 is within",
+    expectEqual
+      (Ok ())
+      (judged (ipConstraints [v4Range [192, 0, 2, 0] [255, 255, 255, 128]] []) [
+        IpName (addressV [192, 0, 2, 127]),
+      ]),
+  ),
+  (
+    "the first address past a /25 is NotPermitted",
+    expectEqual
+      (Err (NotPermitted (IpName (addressV [192, 0, 2, 128]))))
+      (judged (ipConstraints [v4Range [192, 0, 2, 0] [255, 255, 255, 128]] []) [
+        IpName (addressV [192, 0, 2, 128]),
+      ]),
+  ),
+  (
+    "a /0 holds every IPv4 address",
+    expectEqual
+      (Ok ())
+      (judged (ipConstraints [v4Range [0, 0, 0, 0] [0, 0, 0, 0]] []) [
+        IpName (addressV [198, 51, 100, 1]),
+      ]),
+  ),
+  (
+    "a /32 holds its address",
+    expectEqual
+      (Ok ())
+      (judged (ipConstraints [v4Range [192, 0, 2, 7] [255, 255, 255, 255]] []) [
+        IpName (addressV [192, 0, 2, 7]),
+      ]),
+  ),
+  (
+    "a /32 holds no other address",
+    expectEqual
+      (Err (NotPermitted (IpName (addressV [192, 0, 2, 6]))))
+      (judged (ipConstraints [v4Range [192, 0, 2, 7] [255, 255, 255, 255]] []) [
+        IpName (addressV [192, 0, 2, 6]),
+      ]),
+  ),
+  (
+    "an IPv6 address under only IPv4 ranges is NotPermitted",
+    expectEqual
+      (Err (NotPermitted (IpName (addressV (docV6 1)))))
+      (judged (ipConstraints [v4Range [0, 0, 0, 0] [0, 0, 0, 0]] []) [
+        IpName (addressV (docV6 1)),
+      ]),
+  ),
+  (
+    "an IPv6 address in an IPv6 range beside an IPv4 one is within",
+    expectEqual
+      (Ok ())
+      (judged (ipConstraints
+        [v4Range [0, 0, 0, 0] [0, 0, 0, 0], v6Slash32]
+        []) [
+        IpName (addressV (docV6 1)),
+      ]),
+  ),
+  (
+    "an IPv6 address outside the IPv6 range is NotPermitted",
+    expectEqual
+      (Err
+        (NotPermitted
+          (IpName (addressV ([0x20, 0x01, 0x0d, 0xb9] ++ replicate 12 0)))))
+      (judged (ipConstraints [v6Slash32] []) [
+        IpName (addressV ([0x20, 0x01, 0x0d, 0xb9] ++ replicate 12 0)),
+      ]),
+  ),
+  (
+    "an address in an excluded range is Excluded",
+    expectEqual
+      (Err (Excluded (IpName (addressV [192, 0, 2, 7]))))
+      (judged (ipConstraints [] [v4Range [192, 0, 2, 0] slash24]) [
+        IpName (addressV [192, 0, 2, 7]),
+      ]),
+  ),
+  (
+    "an address outside the excluded range is passed",
+    expectEqual
+      (Ok ())
+      (judged (ipConstraints [] [v4Range [192, 0, 2, 0] slash24]) [
+        IpName (addressV [198, 51, 100, 1]),
+      ]),
+  ),
+  (
+    "an IPv4 range excludes no IPv6 address",
+    expectEqual
+      (Ok ())
+      (judged (ipConstraints [] [v4Range [0, 0, 0, 0] [0, 0, 0, 0]]) [
+        IpName (addressV (docV6 1)),
+      ]),
+  ),
+  (
+    "a dNSName under ranges only is passed",
+    expectEqual
+      (Ok ())
+      (judged (ipConstraints [v4Range [192, 0, 2, 0] slash24] []) [
+        DnsName "a.example.com",
+      ]),
+  ),
+  (
+    "an address under dNSName constraints only is passed",
+    expectEqual
+      (Ok ())
+      (judged (dnsConstraints ["example.com"] []) [
+        IpName (addressV [198, 51, 100, 1]),
+      ]),
+  ),
+]
+
+-- | Constraints of one permitted subtree of `name`'s form.
+permittedOnly : GeneralName -> NameConstraints
+permittedOnly name =
+  NameConstraints { permitted = [NameSubtree name], excluded = [] }
+
+unprocessedRows : List (String, Expectation)
+unprocessedRows = [
+  (
+    "an rfc822Name under an rfc822Name constraint is UnprocessedConstraint",
+    expectEqual
+      (Err (UnprocessedConstraint (Rfc822Name "a@evil.org")))
+      (judged (permittedOnly (Rfc822Name "example.com")) [
+        DnsName "a.example.com",
+        Rfc822Name "a@evil.org",
+      ]),
+  ),
+  (
+    "an rfc822Name constraint and no rfc822Name are passed",
+    expectEqual
+      (Ok ())
+      (judged (permittedOnly (Rfc822Name "example.com")) [
+        DnsName "a.example.com",
+      ]),
+  ),
+  (
+    "the subject's emailAddress under an rfc822Name constraint is UnprocessedConstraint",
+    expectEqual
+      (Err (UnprocessedConstraint (Rfc822Name "a@evil.org")))
+      (withinConstraints
+        (permittedOnly (Rfc822Name "example.com"))
+        (nameOf [(emailAddress, ia5Tag, "a@evil.org")])
+        (Some [DnsName "a.example.com"])),
+  ),
+  (
+    "a non-empty subject under a directoryName constraint is UnprocessedConstraint",
+    expectEqual
+      (Err (UnprocessedConstraint (DirectoryName leafSubject)))
+      (judged (permittedOnly (DirectoryName leafSubject)) [
+        DnsName "a.example.com",
+      ]),
+  ),
+  (
+    "an empty subject under a directoryName constraint is passed",
+    expectEqual
+      (Ok ())
+      (withinConstraints
+        (permittedOnly (DirectoryName leafSubject))
+        emptySubject
+        (Some [DnsName "a.example.com"])),
+  ),
+  (
+    "a URI under an excluded URI constraint is UnprocessedConstraint",
+    expectEqual
+      (Err (UnprocessedConstraint (Uri "https://evil.org/")))
+      (judged
+        NameConstraints {
+          permitted = [],
+          excluded = [NameSubtree (Uri "evil.org")],
+        }
+        [Uri "https://evil.org/"]),
+  ),
+  (
+    "a URI constraint and an rfc822Name present are passed",
+    expectEqual
+      (Ok ())
+      (judged (permittedOnly (Uri "example.com")) [Rfc822Name "a@example.com"]),
+  ),
+  (
+    "a registeredID under a registeredID constraint is UnprocessedConstraint",
+    expectEqual
+      (Err (UnprocessedConstraint (RegisteredId (oidV [1, 2, 3]))))
+      (judged (permittedOnly (RegisteredId (oidV [1, 2, 4]))) [
+        RegisteredId (oidV [1, 2, 3]),
+      ]),
+  ),
+]
+
+-- # The comparison budget
+
+-- | `n` dNSNames under example.com.
+manyNames : Int -> List GeneralName
+manyNames n = map (i => DnsName "n\{intToString i}.example.com") (range 0 n)
+
+{- | `n` permitted subtrees, only the last of which holds the names of
+   `manyNames`, so every name is compared with every subtree. -}
+manySubtrees : Int -> NameConstraints
+manySubtrees n = NameConstraints {
+  permitted =
+    map (i => NameSubtree (DnsName "s\{intToString i}.example.org")) (range 1 n)
+      ++ [NameSubtree (DnsName "example.com")],
+  excluded = [],
+}
+
+-- | `n` permitted subtrees, the first of which holds the names of `manyNames`.
+firstHolds : Int -> NameConstraints
+firstHolds n = NameConstraints {
+  permitted =
+    NameSubtree (DnsName "example.com")
+      :: map
+        (i => NameSubtree (DnsName "s\{intToString i}.example.org"))
+        (range 1 n),
+  excluded = [],
+}
+
+-- | `withinConstraints` of `nc` over the empty subject and the SAN `names`, so the SAN is every name.
+sanJudged : NameConstraints -> List GeneralName -> Result NameRefusal Unit
+sanJudged nc names = withinConstraints nc emptySubject (Some names)
+
+budgetRows : List (String, Expectation)
+budgetRows = [
+  (
+    "512 names by 512 subtrees, 2^18, are judged",
+    expectEqual (Ok ()) (sanJudged (firstHolds 512) (manyNames 512)),
+  ),
+  (
+    "513 names by 512 subtrees pass 2^18 and are BudgetSpent",
+    expectEqual
+      (Err (BudgetSpent (513 * 512)))
+      (sanJudged (firstHolds 512) (manyNames 513)),
+  ),
+  (
+    "the subject counts as a name",
+    expectEqual
+      (Err (BudgetSpent (513 * 512)))
+      (withinConstraints
+        (firstHolds 512)
+        (nameOf [(commonName, utf8Tag, "leaf")])
+        (Some (manyNames 512))),
+  ),
+]
+
+-- # The texts
+
+displayRows : List (String, Expectation)
+displayRows = [
+  (
+    "MalformedReference",
+    expectEqual
+      "the reference identity \"example.com.\" is malformed: it ends with a dot"
+      (display (MalformedReference "example.com." TrailingDot)),
+  ),
+  (
+    "NoSubjectAltName",
+    expectEqual
+      "the certificate has no subjectAltName, and its subject's common name is never matched"
+      (display NoSubjectAltName),
+  ),
+  (
+    "NoMatchingName of a DNS identity",
+    expectEqual
+      "no subjectAltName entry matches \"example.com\""
+      (display (NoMatchingName (identityV "EXAMPLE.com"))),
+  ),
+  (
+    "NoMatchingName of an IPv4 identity",
+    expectEqual
+      "no subjectAltName entry matches \"192.0.2.1\""
+      (display (NoMatchingName (identityV "192.0.2.1"))),
+  ),
+  (
+    "NoMatchingName of an IPv6 identity",
+    expectEqual
+      "no subjectAltName entry matches \"2001:0db8:0000:0000:0000:0000:0000:0001\""
+      (display (NoMatchingName (identityV "2001:db8::1"))),
+  ),
+  (
+    "NotPermitted",
+    expectEqual
+      "the dNSName \"evil.org\" is outside every permitted subtree of its form"
+      (display (NotPermitted (DnsName "evil.org"))),
+  ),
+  (
+    "Excluded",
+    expectEqual
+      "the iPAddress \"192.0.2.7\" is inside an excluded subtree"
+      (display (Excluded (IpName (addressV [192, 0, 2, 7])))),
+  ),
+  (
+    "MalformedConstraint",
+    expectEqual
+      "the dNSName constraint \".example.com\" is not a DNS name, so no dNSName can be judged against it"
+      (display (MalformedConstraint ".example.com")),
+  ),
+  (
+    "MalformedDnsName",
+    expectEqual
+      "the dNSName \"a_b.example.com\" is not a DNS name, so it cannot be judged against a dNSName constraint"
+      (display (MalformedDnsName "a_b.example.com")),
+  ),
+  (
+    "UnprocessedConstraint of a form with text",
+    expectEqual
+      "the certificate holds the rfc822Name \"a@evil.org\", and constraints of its form are not processed"
+      (display (UnprocessedConstraint (Rfc822Name "a@evil.org"))),
+  ),
+  (
+    "UnprocessedConstraint of a directoryName",
+    expectEqual
+      "the certificate holds the directoryName, and constraints of its form are not processed"
+      (display (UnprocessedConstraint (DirectoryName leafSubject))),
+  ),
+  (
+    "BudgetSpent",
+    expectEqual
+      "judging the names takes 262656 comparisons, past the 262144 allowed"
+      (display (BudgetSpent 262656)),
+  ),
+  (
+    "NotAscii",
+    expectEqual
+      "it holds a character outside ASCII (an internationalized name is given as its A-labels)"
+      (display NotAscii),
+  ),
+  (
+    "NameTooLong",
+    expectEqual "it is longer than 253 octets" (display NameTooLong),
+  ),
+  ("EmptyLabel", expectEqual "it has an empty label" (display EmptyLabel)),
+  (
+    "LabelTooLong",
+    expectEqual "a label is longer than 63 octets" (display LabelTooLong),
+  ),
+  (
+    "BadCharacter",
+    expectEqual
+      "a label holds a character other than a letter, a digit or a hyphen"
+      (display BadCharacter),
+  ),
+  (
+    "HyphenAtEdge",
+    expectEqual "a label starts or ends with a hyphen" (display HyphenAtEdge),
+  ),
+  (
+    "NumericLastLabel",
+    expectEqual
+      "its last label is all digits, and it is not four decimal octets of an IPv4 address"
+      (display NumericLastLabel),
+  ),
+  (
+    "NotIpv6",
+    expectEqual
+      "it holds a colon and is not an IPv6 address in RFC 4291 text, which has no zone and no brackets"
+      (display NotIpv6),
+  ),
+]
+
+-- # Domain tests
+
+test "domain: D9 reference identities, each refusal beside its accepted neighbour" =
+  expectRows referenceRows
+
+test "domain: D10 matching against a subjectAltName" = expectRows matchingRows
+
+test "domain: D10 verifyServerName reads the subjectAltName only" =
+  expectRows verifyRows
+
+test "domain: D11 dNSName constraints" = expectRows dnsConstraintRows
+
+test "domain: D11 iPAddress constraints" = expectRows ipConstraintRows
+
+test "domain: D11 constraints of the forms not processed" =
+  expectRows unprocessedRows
+
+test "domain: D11 the comparison budget" = expectRows budgetRows
+
+test "domain: every refusal's text" = expectRows displayRows
+
+-- # The recorded certificates
+
+-- | The recorded rows, in file order.
+recordedRows : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Json)
+recordedRows () = do
+  doc <- recordedJson "names.json"
+  rows <- toResult
+    "names.json has no `rows` array"
+    (J.get "rows" doc |> flatMap J.asArray)
+  Ok (toList rows)
+
+-- | The string member `key` of `row`, empty when there is none.
+text : String -> Json -> String
+text key row = optionOr "" (flatMap J.asString (J.get key row))
+
+-- | The DER in the hex member `key` of `row`.
+derOf : String -> Json -> Result String Bytes
+derOf key row = H.decode (text key row)
+
+-- | What the generator writes for the name a refusal names.
+namePayload : GeneralName -> String
+namePayload (DnsName s) = s
+namePayload (Rfc822Name s) = s
+namePayload (Uri s) = s
+namePayload (IpName address) = display (IpIdentity address)
+namePayload (DirectoryName _) = "directoryName"
+namePayload other = debug other
+
+-- | The constructor of a refusal and its payload, as the generator writes them.
+refusalParts : NameRefusal -> (String, String)
+refusalParts (MalformedReference _ fault) = ("MalformedReference", debug fault)
+refusalParts NoSubjectAltName = ("NoSubjectAltName", "")
+refusalParts (NoMatchingName identity) = ("NoMatchingName", display identity)
+refusalParts (NotPermitted name) = ("NotPermitted", namePayload name)
+refusalParts (Excluded name) = ("Excluded", namePayload name)
+refusalParts (MalformedConstraint c) = ("MalformedConstraint", c)
+refusalParts (MalformedDnsName n) = ("MalformedDnsName", n)
+refusalParts (UnprocessedConstraint name) =
+  ("UnprocessedConstraint", namePayload name)
+refusalParts (BudgetSpent n) = ("BudgetSpent", intToString n)
+
+-- | A verdict as the generator writes it.
+verdictJson : Result NameRefusal Unit -> Json
+verdictJson (Ok ()) = jObject [("verdict", JString "ok")]
+verdictJson (Err refusal) =
+  let (cls, payload) = refusalParts refusal
+  jObject [("verdict", JString cls), ("payload", JString payload)]
+
+-- | The certificate of the hex member `key` and its decoded extensions.
+decoded : String -> Json -> Result String (Name, Extensions)
+decoded key row = do
+  der <- derOf key row
+  cert <- mapErr
+    (e => "\{key}: certificateFromDer: \{display e}")
+    (certificateFromDer der)
+  exts <- mapErr (e => "\{key}: extensionsOf: \{display e}") (extensionsOf cert)
+  Ok (cert.subject, exts)
+
+-- | Our verdict on one recorded row.
+ourVerdict : Json -> Result String (Result NameRefusal Unit)
+ourVerdict row = do
+  (subject, leafExts) <- decoded "leaf" row
+  if text "kind" row == "constraint" then do
+    (_, caExts) <- decoded "ca" row
+    nc <- toResult "the CA has no nameConstraints" caExts.nameConstraints
+    Ok (withinConstraints nc subject leafExts.subjectAltName)
+  else
+    Ok
+      (flatMap
+        (id => verifyServerName id leafExts)
+        (serverIdentity (text "reference" row)))
+
+-- | Whether the recorded verdict `key` accepts.
+accepts : String -> Json -> Bool
+accepts key row = text key row == "accept"
+
+-- | Whether `expected` of the row is `ok`.
+expectedOk : Json -> Bool
+expectedOk row =
+  flatMap (J.get "verdict") (J.get "expected" row) == Some (JString "ok")
+
+-- | Each row as `check` grades it, labelled with its id.
+perRow : (Json -> Expectation) -> <FileRead, Env "MEDAKA_ROOT"> Expectation
+perRow check = match recordedRows ()
+  Err e => fail e
+  Ok [] => fail "names.json has no rows"
+  Ok rows => expectRows (map (row => (text "id" row, check row)) rows)
+
+test "recorded: every row's certificates are read and our verdict is the expected one" = perRow
+  (row => match ourVerdict row
+    Err e => fail e
+    Ok verdict =>
+      expectEqual (J.get "expected" row) (Some (verdictJson verdict)))
+
+test "recorded: a row whose expected verdict differs from either checker cites its decision" = perRow
+  (row =>
+    let departs =
+      accepts "python" row /= expectedOk row
+        || accepts "openssl" row /= expectedOk row
+    let cited =
+      startsWith "D9: " (text "rfc" row)
+        || startsWith "D10: " (text "rfc" row)
+        || startsWith "D11: " (text "rfc" row)
+    expectTrue (not departs || cited))
+
+test "recorded: the file holds rows of each kind" = match recordedRows ()
+  Err e => fail e
+  Ok rows =>
+    expectEqual
+      ["constraint", "identity", "reference"]
+      (nub (sort (map (text "kind") rows)))
+
+-- # Large
+
+{- | 2^12 names against 2^12 subtrees is 2^24 comparisons, past the budget:
+   refused before any comparison is made. -}
+test "large: 2^12 names against 2^12 subtrees are refused by the budget" =
+  expectEqual
+    (Err (BudgetSpent (4096 * 4096)))
+    (sanJudged (manySubtrees 4096) (manyNames 4096))

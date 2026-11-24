@@ -39,7 +39,7 @@ ledgerRows name = do
 -- | The names of the files the ledger `name` is expected to hold, in order.
 expectedPaths : String -> List String
 expectedPaths "VECTORS.toml" = ["ca-certificates.crt", "LICENSE"]
-expectedPaths _ = ["roots.json"]
+expectedPaths _ = ["roots.json", "names.json"]
 
 -- # The real tree
 
@@ -81,6 +81,7 @@ test "real tree: every generated file is its RECORDED.toml row, no findings" = e
       (checkLedger (inTests "RECORDED.toml") (inTests "recorded")),
     ledgerClaims "RECORDED.toml" "x509/testkit/gen/" "Apache-2.0" [
       "roots_expected.py",
+      "names_vectors.py",
     ],
   ]
 

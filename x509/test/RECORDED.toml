@@ -14,3 +14,12 @@ path = "roots.json"
 upstream = "roots_expected.py"
 sha256 = "88e7f100df601b86e4a62580e77fa8ccabdf3e85b7f2da4df97b36a9ef606137"
 bytes = 106146
+
+# names.json: varies = nothing. The keys are fixed and PKCS #1 v1.5 signatures
+# are deterministic, so a re-run writes the same bytes; it also runs the
+# openssl binary, 3.5.7, whose verdicts and messages the file records.
+[[file]]
+path = "names.json"
+upstream = "names_vectors.py"
+sha256 = "f28bb2eba8fdbe5e71ce42e5a55a109a09b816cf542c72c886cb7ea85de9001f"
+bytes = 262746
