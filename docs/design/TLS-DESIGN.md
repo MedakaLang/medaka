@@ -509,16 +509,18 @@ ledger like `docs/ops/PDS-CRYPTO-CLAIMS.md`:
 ## 7. Testing
 
 Vectors are vendored as files with a provenance row (source, tag, commit,
-SHA-256), as `pds/test/VECTOR-PROVENANCE.txt` does. None is an inline literal.
+SHA-256), as `pds/test/VECTOR-PROVENANCE.txt` does. None is an inline literal,
+except the expected values of four GeneralName forms the vendored roots do not
+hold (`x509/README.md`, "Not claimed").
 
 | What | Oracle |
 |---|---|
 | each primitive | the RFC's own vectors, then Wycheproof (`C2SP/wycheproof`, `testvectors_v1`), which is mostly negative cases |
 | path validation | `C2SP/x509-limbo`, a corpus of chains with expected verdicts |
-| host names and name constraints | Python `cryptography`'s server verifier and OpenSSL over signed certificates that committed scripts generate, each row where our verdict parts from either settled by the RFC and cited in the row; the extension decoders are also checked against what Python decodes from the roots of a system bundle, vendored whole (`x509/README.md`) |
+| host names and name constraints | Python `cryptography`'s server verifier and OpenSSL over signed certificates that committed scripts generate, each row where our verdict parts from either settled by a cited rule (an RFC clause, or the CA/Browser Forum, webpki or limbo case it follows); basicConstraints, keyUsage and subjectAltName are also checked against what Python decodes from the roots of a system bundle, vendored whole (`x509/README.md`); no root holds an extendedKeyUsage or a nameConstraints |
 | key schedule | the secrets, IVs, Finished messages and transcript hashes in the RFC 8448 traces: sections 3, 6 and 7 from the private keys (secrets, three of the four write IVs, Finished messages), every labelled block, including the rest, one by one |
 | engine, hostile peer | a scripted peer in the test, feeding records straight to `step`: truncated and oversized records, messages out of order, a bad Finished, a 1.2 downgrade, KeyUpdate floods |
-| interoperation | `openssl s_server` on loopback: a live handshake driven through `stdlib/process.mdk`'s synchronous handle and graded by the server's key log, one recorded session replayed offline, and ChaCha20-Poly1305 records graded against Python `cryptography`'s (`tls/README.md`). A test authority and a set of deliberately bad certificates are not built |
+| interoperation | `openssl s_server` on loopback: a live handshake driven through `stdlib/process.mdk`'s synchronous handle and graded by the server's key log, one recorded session replayed offline, and ChaCha20-Poly1305 records graded against Python `cryptography`'s (`tls/README.md`). A test authority and a set of deliberately bad certificates are not used against `s_server` (the name-constraint fixtures build certificates of that kind and judge them in-process) |
 | effect guarantees | the boundary test, a checked-in manifest for a pinned example, and fixtures that must be refused with the diagnostics in § 2.2 |
 
 Both Wycheproof and x509-limbo were reachable on 2026-11-16. Wycheproof is
@@ -527,8 +529,9 @@ known-answer vectors, so no vector is ever typed in by hand. The x509-limbo
 corpus is one 41.8 MB file and is not vendored; how it is carried (vendored,
 compressed, or filtered) is decided with path validation, the part of phase 3
 that grades against it. The DER half of phase 3 is graded against the 238
-`publicKeyDer` keys of the vendored Wycheproof suites and against certificates
-the tests build from parts (`x509/README.md`). The RFC 8448
+`publicKeyDer` keys of the vendored Wycheproof suites, against certificates
+the tests build from parts, against the 145 roots of a system bundle, and
+against generated certificates for names and constraints (`x509/README.md`). The RFC 8448
 traces use AES-128-GCM, so a full byte-for-byte replay waits for that suite;
 until then they check the secrets, which depend only on the hash. The phase-4
 codec vendors RFC 8446 and RFC 8448 whole under `tls/test/vectors/`, and reads

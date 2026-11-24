@@ -26,8 +26,8 @@ Built, in `x509/lib/`:
 
 Not built: path building and validation, a validity check against a clock,
 signature verification (`signatureAlgorithmOf` names a scheme and nothing
-verifies one), trust stores, and any integration with TLS. These are the later
-parts of the design's phase 3.
+verifies one), and trust stores. These are the later parts of the design's
+phase 3; the integration with TLS is phases 4 and 5.
 
 Nothing here is a security claim. The reader is variable time, and every byte
 it reads is public data. No claim of constant time is made for anything in
@@ -87,8 +87,8 @@ MEDAKA_ROOT="$PWD" ./medaka test x509/test/der_test.mdk
 The same form runs each test file in the layout. A test that reads a vendored
 or recorded file, spawns `medaka` or times a run is native only: `medaka test`
 binds no `readFile` under the interpreter, and the interpreter has no tail
-calls. The rows that need no file are the ones whose title starts `domain:`,
-and `--filter "domain:"` selects them. Those are the rows to run under the
+calls. The rows that run under the interpreter are the ones whose title starts
+`domain:`, and `--filter "domain:"` selects them. Those are the rows to run under the
 interpreter too, by hand:
 
 ```sh
@@ -323,7 +323,7 @@ directoryName of `lib/general_name.mdk` is read through it.
 
 `generalName` reads one GeneralName (RFC 5280 § 4.2.1.6) from a window, by its
 context tag and with the tag's constructed bit the form's, and returns it with
-the rest of the window; `generalNames` reads a non-empty SEQUENCE of them.
+the rest of the window; `generalNames` reads the names of a SEQUENCE's content window, which must hold at least one, to its end.
 `GeneralName` has one constructor per form: `OtherName`, `Rfc822Name`,
 `DnsName`, `X400Address`, `DirectoryName`, `EdiPartyName`, `Uri`, `IpName` and
 `RegisteredId`. The three IA5String forms are checked to be ASCII and no other
@@ -372,8 +372,8 @@ emailAddress attributes of the subject) against one `NameConstraints`. A
 dNSName is within a constraint when the constraint's labels end its own, and
 the empty constraint holds every name; an iPAddress is within a range of its
 own family; a wildcard name is judged by every name it can stand for. Every
-refusal is a `NameRefusal`, with a payload that names the name or constraint
-at fault. The rules, each with its RFC clause, are in the module doc.
+refusal is a `NameRefusal`; its payload names the name, constraint, form or
+count at fault, and `NoSubjectAltName` carries none. The rules, each with its RFC clause, are in the module doc.
 
 ### `x509/lib/pem.mdk`
 
@@ -477,7 +477,7 @@ module's doc.
 | Group | Claim | Test |
 |---|---|---|
 | `lib/parse_error.mdk` | Every constructor has its text pinned; `errorOffset` is each constructor's first payload; `byteHex` writes two lowercase hex digits. | `parse_error_test.mdk`: "every constructor's text is pinned", "errorOffset is each constructor's first payload", "byteHex is two lowercase hex digits of a byte" |
-| `lib/der.mdk`: elements | A tag in the high-tag-number form is `HighTagNumber`; a tag compares class, constructed bit and number; the indefinite form, a long form with a leading zero byte and a long form below 128 are `ForbiddenLength`; more than four length bytes are refused before any is accumulated, so 2^63 - 1, 2^64 - 1, 2^64 and 127 length bytes are errors, not a panic; a length or content past its window is `Truncated`; a child is read inside its parent's window; `windowOffset` is the window's start; `optional` reads only under a matching tag and `finish` refuses a byte left. | `der_test.mdk`: "domain: element refuses a truncated input", "domain: element refuses length fields of 2^63 - 1", "domain: element refuses a content that runs one byte past the window", "domain: an element's encoding and content are windows", "domain: expect compares the whole tag" |
+| `lib/der.mdk`: elements | A tag in the high-tag-number form is `HighTagNumber`; a tag compares class, constructed bit and number; the indefinite form, a long form with a leading zero byte and a long form below 128 are `ForbiddenLength`; more than four length bytes are refused before any is accumulated, so length fields of 2^63 - 1, 2^64 - 1 and 2^64, and one of 127 length bytes, are errors, not a panic; a length or content past its window is `Truncated`; a child is read inside its parent's window; `windowOffset` is the window's start; `optional` reads only under a matching tag and `finish` refuses a byte left. | `der_test.mdk`: "domain: element refuses a truncated input", "domain: element refuses length fields of 2^63 - 1", "domain: element refuses a content that runs one byte past the window", "domain: an element's encoding and content are windows", "domain: expect compares the whole tag" |
 | `lib/der.mdk`: content readers | BOOLEAN is `00` or `ff`; INTEGER is non-empty and minimal; `unsigned` refuses a negative INTEGER and drops the sign byte; `smallInteger` reads at most seven content bytes; NULL is empty; an OID has no leading `80` subidentifier and ends at a subidentifier's end; a BIT STRING has 0 to 7 unused bits, zero, and `octets` takes none. | `der_test.mdk`: "domain: boolean takes one byte", "domain: integer is non-empty and minimal", "domain: null is empty", "domain: oid takes minimal subidentifiers", "domain: bitString takes 0 to 7 unused bits" |
 | `lib/der.mdk`: OIDs | `oidOf` encodes arcs as X.690 § 8.19 does and refuses what no OID has; `oidText` renders an arc in decimal while it fits an `Int` and in hex past that, with no overflow; the first subidentifier is 40 times the first arc plus the second, and `oidOf` and `oidText` agree at each boundary. | `der_test.mdk`: "domain: oidOf encodes arcs", "domain: oidText renders an arc in decimal", "domain: the first subidentifier holds 40 times", "vendored: oidOf of rsaEncryption's arcs" |
 | `lib/der.mdk`: times | UTCTime is `YYMMDDHHMMSSZ` with 50 to 99 in the 1900s; GeneralizedTime is `YYYYMMDDHHMMSSZ`; both are held to the Gregorian calendar, a `Z` and a second below 60; `time` reads either by the element's tag and refuses another. | `der_test.mdk`: "domain: utcTime reads", "domain: generalizedTime reads", "domain: time reads either type" |
@@ -494,15 +494,15 @@ module's doc.
 | `lib/extensions.mdk`: extendedKeyUsage, subjectAltName | Each is a non-empty SEQUENCE, of OIDs and of GeneralNames; a non-OID in the first is `UnexpectedTag`; a repeated purpose is read. | `extensions_test.mdk`: "domain: extendedKeyUsage and the purposes", "domain: subjectAltName and every GeneralName form" |
 | `lib/extensions.mdk`: nameConstraints | Neither list present, and an empty list, are `BadContent`; a `minimum` of 1 and any `maximum` are `BadContent`, a `minimum` of 0 is read as the default; an iPAddress subtree is an `IpRange` of 8 or 32 octets with a prefix mask and no host bit; the permitted list comes before the excluded; a directoryName and an IPv6 subtree are read. | `extensions_test.mdk`: "domain: nameConstraints and the subtree rules" |
 | `lib/extensions.mdk`: `extensionsOf` | The wrong outer tag of any of the five is `UnexpectedTag`; `extensionsOf` decodes the five by OID, gives none for a certificate with none, ignores the rest whatever their value, and numbers a refusal in the value's bytes; the three subjectAltName shapes of the system roots, rebuilt by the builder, decode as the roots do; reading a SAN of 4 times the names takes under 10 times the time. | `extensions_test.mdk`: "domain: every value's outer tag", "domain: extensionsOf decodes the five by OID and numbers a refusal in the value", "domain: the three subjectAltName shapes of the system roots, rebuilt", "scaling: 4 times the names of a subjectAltName" |
-| `lib/pem.mdk`: blocks | Each of an unterminated block, an END of another label, a BEGIN inside a block, a line that is not base64 (a header among them), base64 that does not decode and a block with no base64 line is refused with its line, beside the accepted text that differs by that rule; several blocks, any line width, a missing final line end and text outside a block are read; the lines of a block are joined whatever their width; every refusal has its text pinned. | `pem_test.mdk`: "domain: what the grammar reads", "domain: an unterminated block", "domain: an END whose label differs", "domain: a BEGIN inside a block", "domain: a line that is not base64", "domain: base64 that does not decode", "domain: a block with no base64", "domain: every refusal is described with its line", "domain: the bytes base64 encodes are the bytes of the block" |
+| `lib/pem.mdk`: blocks | Each of an unterminated block, an END of another label, a BEGIN inside a block, a line that is not base64 (a header among them), base64 that does not decode and a block with no base64 line is refused with its line, beside the accepted text that differs by that rule; several blocks, any line width, a missing final line end and text outside a block are read; the lines of a block are joined whatever their width; every refusal has its text pinned (`NoCertificateBlock`'s in the row below). | `pem_test.mdk`: "domain: what the grammar reads", "domain: an unterminated block", "domain: an END whose label differs", "domain: a BEGIN inside a block", "domain: a line that is not base64", "domain: base64 that does not decode", "domain: a block with no base64", "domain: every refusal is described with its line", "domain: the bytes base64 encodes are the bytes of the block" |
 | `lib/pem.mdk`: boundary lines and line ends | Spaces and tabs around a BEGIN or END line are read and anything else on the line is not; CR, LF and CRLF each end a line, CRLF as one. | `pem_test.mdk`: "domain: spaces and tabs around a boundary line are read, anything else is not", "domain: CR, LF and CRLF each end a line" |
 | `lib/pem.mdk`: `certificatesFromPem` | A block of another label is `WrongLabel` and a text with no block is `NoCertificateBlock`, while `pemBlocks` of such a text is `Ok []`. | `pem_test.mdk`: "domain: certificatesFromPem refuses a block that is not a certificate", "domain: a text with no block is not a certificate" |
 | `lib/pem.mdk`: cost | Reading 4 times the blocks, or the lines of one block, takes under 10 times as long. | `pem_test.mdk`: "scaling: 4 times the blocks and the lines of a block" |
-| the vendored roots | The bundle gives as many DER certificates as `roots.json` has roots, each with its recorded SHA-256; every root is read by `certificateFromDer` and `extensionsOf`, its extension OIDs and criticality in encoded order are the recorded ones, and its basicConstraints, keyUsage (with the limit under "Not claimed"), extendedKeyUsage and subjectAltName equal what Python decoded. | `roots_test.mdk`: "vendored: the bundle gives as many certificates as roots.json has roots", "vendored: every root is read, and its extensions are the recorded OIDs", "vendored: every root's basicConstraints is the recorded one", "vendored: every root's keyUsage bits are the recorded ones", "vendored: every root's extendedKeyUsage and subjectAltName are the recorded ones" |
+| the vendored roots | The bundle gives as many DER certificates as `roots.json` has roots, each with its recorded SHA-256; every root is read by `certificateFromDer` and `extensionsOf`, its extension OIDs and criticality in encoded order are the recorded ones, and its basicConstraints, keyUsage (with the limit under "Not claimed") and subjectAltName equal what Python decoded; no vendored root holds an extendedKeyUsage or a nameConstraints, so those two decoders meet no real certificate. | `roots_test.mdk`: "vendored: the bundle gives as many certificates as roots.json has roots", "vendored: every root is read, and its extensions are the recorded OIDs", "vendored: every root's basicConstraints is the recorded one", "vendored: every root's keyUsage bits are the recorded ones", "vendored: every root's extendedKeyUsage and subjectAltName are the recorded ones" |
 | the roots' renderer | The renderer of `roots_test.mdk` writes a dNSName, a URI, an iPAddress (4 and 16 octets) and a registeredID as the generator's schema has them, from one built certificate (see "Not claimed"). | `roots_test.mdk`: "domain: the forms no vendored root holds are rendered as the generator writes them" |
 | `lib/names.mdk`: reference identities | A reference text is an IPv4 address, an IPv6 address or a DNS name as the module doc says, and each refusal (`NotAscii`, `TrailingDot`, `NameTooLong`, `EmptyLabel`, `LabelTooLong`, `BadCharacter`, `HyphenAtEdge`, `NumericLastLabel`, `NotIpv6`) is pinned beside its accepted neighbour; folding is after the ASCII check. | `names_test.mdk`: "domain: reference identities, each refusal beside its accepted neighbour" |
 | `lib/names.mdk`: matching | Matching is over the subjectAltName only, ASCII case-insensitive; a wildcard is the whole leftmost label, stands for one non-empty label and needs two labels after it; a partial wildcard, a wildcard not leftmost, a presented name of bad syntax and a trailing dot never match; a DNS reference meets dNSNames only and an IP reference iPAddresses only; no subjectAltName is `NoSubjectAltName` and no matching entry `NoMatchingName`. | `names_test.mdk`: "domain: matching against a subjectAltName", "domain: verifyServerName reads the subjectAltName only" |
-| `lib/names.mdk`: dNSName constraints | A name is within a constraint when the constraint's labels end its own, so `badexample.com` is `NotPermitted` under `example.com`; case is ignored; the empty constraint holds every name; a leading dot, an empty label or a wildcard in a constraint is `MalformedConstraint` when a dNSName is present; a dNSName of bad syntax under a dNSName constraint is `MalformedDnsName`; a wildcard name is judged by every name it stands for; the common name is never checked. | `names_test.mdk`: "domain: dNSName constraints" |
+| `lib/names.mdk`: dNSName constraints | A name is within a constraint when the constraint's labels end its own, so `badexample.com` is `NotPermitted` under `example.com`; case is ignored; the empty constraint holds every name; a constraint that is not a DNS name (a leading dot, an empty label, a wildcard, an underscore, a trailing dot, a name over 253 octets, non-ASCII text, an all-digit last label) is `MalformedConstraint` when a dNSName is present; a dNSName of bad syntax under a dNSName constraint is `MalformedDnsName`; a wildcard name is judged by every name it stands for; the common name is never checked. | `names_test.mdk`: "domain: dNSName constraints" |
 | `lib/names.mdk`: iPAddress constraints | An address is within a range of its own family sharing its prefix bits, at the edge of a /0, /25 and /32; an IPv6 address under only IPv4 ranges is `NotPermitted`; an IPv4 range excludes no IPv6 address. | `names_test.mdk`: "domain: iPAddress constraints" |
 | `lib/names.mdk`: forms not processed | A constraint of another form refuses a certificate that holds a name of that form (a SAN entry; the subject, when non-empty, for directoryName; the subject's emailAddress for rfc822Name), as `UnprocessedConstraint`, and passes one that holds none; a hand-built iPAddress general-name subtree is `MalformedConstraint`. | `names_test.mdk`: "domain: name constraints of the forms not processed", "domain: a general-name subtree of the iPAddress form is refused" |
 | `lib/names.mdk`: budget | 512 names against 512 subtrees are judged and 513 against 512 are `BudgetSpent`, the subject counting as a name; 2^12 names against 2^12 subtrees are refused. | `names_test.mdk`: "domain: the comparison budget", "large: 2^12 names against 2^12 subtrees are refused by the budget" |
@@ -565,7 +565,11 @@ module's doc.
   everything in it without an error from `pemBlocks`. Labels are compared as
   written. A header, a blank line or a space inside a block is refused;
   `certificatesFromPem` refuses any label but `CERTIFICATE` and a text with no
-  block.
+  block. Base64 whose last quantum has non-zero padding bits is read (the
+  stdlib decoder drops them; OpenSSL agrees, Python refuses).
+- **A DNS identity that a resolver reads as an address.** A reference such as
+  `1.2.3.0x4` is a DNS name here (only an all-digit last label is refused), and
+  an `inet_aton`-style resolver reads that text as `1.2.3.4`.
 - **The roots as a trust store.** The bundle is the Debian `ca-certificates`
   package, 20250419+deb13u1, vendored whole under the MPL-2.0 (`vectors/LICENSE`),
   frozen at that version; it is test data. No trust-store API exists, and
@@ -576,8 +580,8 @@ module's doc.
   are what those two tools said when the file was written.
 - **Distinguished names.** A `Name` is its encoding and its RDNs; a value is
   checked as DER by `wellFormed` and kept as its tag and its content bytes, its
-  string types' characters are not validated, and no comparison of two names
-  is defined. `lib/names.mdk` reads a subject only to see whether it is empty
+  string types' characters are not validated, and no RFC 5280 § 7.1 comparison of two
+  names is defined (`Name` has byte equality). `lib/names.mdk` reads a subject only to see whether it is empty
   and which emailAddress attributes it holds.
 - **The profile rules that are policy, not syntax.** The reader keeps what the
   bytes say: a zero or negative serial, a serial of any length, an empty issuer
@@ -614,10 +618,10 @@ module's doc.
   file.
 - **The stdlib's `Debug` of `Bytes`.** It is quadratic, and `expectEqual`
   renders both operands even when they are equal, so a 1 MiB `Bytes` compared
-  with `expectEqual` did not finish in 200 s (one run, held by no test). The
+  with `expectEqual` did not finish (one run, held by no test). The
   tests of 1 MiB values compare `digest`, a length and a hash, which is weaker
   than comparing the bytes.
 - **That a test is turned red by a change to the code.** A row says its test
   passes, and no control that turns it red is recorded here.
-- **Wall times, ratios and seconds.** No figure of that kind is written here;
-  no test holds one except the bound of 10 times of the scaling rows.
+- **Wall times, ratios and seconds.** Apart from the bound of 10 times that the
+  scaling rows hold, no figure of that kind is claimed.
