@@ -1533,6 +1533,25 @@ test "the typed writer quotes the names it renders, and the file reads back" = e
       (flatMap (db => map (map entrySql) (readSchema db)) quotedDb),
   ]
 
+-- A statement stores the text `sqlite3` stores for it (the source from the
+-- table's name to the last token), in the file it writes and after the bytes are
+-- read back; a table the typed writer builds stores the text it renders.
+test "a CREATE TABLE statement stores the text sqlite3 stores" = expectEqual
+  (Ok [
+    "CREATE TABLE t (a  INT,b)",
+    "CREATE TABLE \"u\"(x /* c */ INTEGER PRIMARY KEY,\n y)",
+    "CREATE TABLE [v](a)",
+  ])
+  (do
+    (d1, _) <- runOut
+      "create  table if not exists main.t (a  INT,b) ; -- done"
+      emptyDb
+    (d2, _) <- runOut
+      "CREATE TABLE \"main\".\"u\"(x /* c */ INTEGER PRIMARY KEY,\n y) /* t */"
+      d1
+    (d3, _) <- runOut "CREATE /* c */ TABLE [v](a)" d2
+    map (map entrySql) (readSchema d3))
+
 -- A file `sqlite3` only set a pragma on has schema format 0 (and text encoding
 -- 0); its first CREATE TABLE writes format 4 and keeps the pragma.
 pragmaOnlyDb : Result DbError Db

@@ -72,7 +72,7 @@ import lib.sqltoken.{
   isHexDigit,
   numberToken,
   trivia,
-  triviaSeen,
+  triviaText,
   word,
   quotedTail,
   bracketTail,
@@ -437,15 +437,32 @@ hasComment (Tok _ _ c) = c
 withComment : Bool -> Tok -> Tok
 withComment c (Tok kind text _) = Tok kind text c
 
-tokenP : Parser Tok
-tokenP = defer
-  commented <- triviaSeen
-  tok <- tokenBodyP
-  deferPure (withComment commented tok)
+-- A token with the source text around it: the white space and comments before
+-- it (`lexGap`) and its own spelling, quotes and doubled quotes as written
+-- (`lexRaw`).
+data Lexeme = Lexeme { lexGap : String, lexTok : Tok, lexRaw : String }
+
+lexemeP : Parser Lexeme
+lexemeP = defer
+  gap <- triviaText
+  (tok, raw) <- tokenBodyP
+  deferPure (lexemeOf gap tok raw)
+
+-- A token records whether a comment sits in its gap.
+lexemeOf : String -> Tok -> String -> Lexeme
+lexemeOf gap tok raw = Lexeme {
+  lexGap = gap,
+  lexTok = withComment (hasCommentText gap) tok,
+  lexRaw = raw,
+}
+
+-- White space holds neither `-` nor `/`, so a gap with one holds a comment.
+hasCommentText : String -> Bool
+hasCommentText gap = any (c => c == '-' || c == '/') (toChars gap)
 
 -- `;` ends the statement and is left unconsumed, so it is the one character no
 -- token accepts.
-tokenBodyP : Parser Tok
+tokenBodyP : Parser (Tok, String)
 tokenBodyP = choice [
   wordP,
   numP,
@@ -456,47 +473,56 @@ tokenBodyP = choice [
   punctP,
 ]
 
-wordP : Parser Tok
-wordP = deferMap (plainTok TWord) word
+wordP : Parser (Tok, String)
+wordP = deferMap (w => (plainTok TWord w, w)) word
 
 -- One numeric literal, cut where `sqlite3`'s tokenizer cuts it; an illegal one
 -- (`1e`, `12abc`, `1_`) is one bad token, as there.  The token keeps its source
 -- text.
-numP : Parser Tok
+numP : Parser (Tok, String)
 numP = deferMap numTok numberToken
 
-numTok : Result String String -> Tok
-numTok (Ok body) = plainTok TNum body
-numTok (Err _) = plainTok TBad "unrecognized token"
+numTok : Result String String -> (Tok, String)
+numTok (Ok body) = (plainTok TNum body, body)
+numTok (Err _) = (plainTok TBad "unrecognized token", "")
 
 -- `"a""b"` is the name `a"b`: a doubled quote is one quote.
-quotedP : Char -> TokKind -> Parser Tok
+quotedP : Char -> TokKind -> Parser (Tok, String)
 quotedP q kind = defer
   _ <- char q
   text <- quotedTail q
-  deferPure (closeTok kind text)
+  deferPure (closeTok kind text (quoteRaw q))
 
-bracketP : Parser Tok
+bracketP : Parser (Tok, String)
 bracketP = defer
   _ <- char '['
   text <- bracketTail
-  deferPure (closeTok TQuoted text)
+  deferPure (closeTok TQuoted text (s => "[\{s}]"))
 
-closeTok : TokKind -> Option String -> Tok
-closeTok kind (Some s) = plainTok kind s
-closeTok _ None = plainTok TBad "unterminated quoted text"
+closeTok : TokKind -> Option String -> (String -> String) -> (Tok, String)
+closeTok kind (Some s) spell = (plainTok kind s, spell s)
+closeTok _ None _ = (plainTok TBad "unterminated quoted text", "")
 
-punctP : Parser Tok
+-- The spelling of a quoted name `s` under quote `q`.
+quoteRaw : Char -> String -> String
+quoteRaw q s =
+  let one = fromChars [q]
+  "\{one}\{replaceAll one (one ++ one) s}\{one}"
+
+punctP : Parser (Tok, String)
 punctP = deferMap punctTok (satisfy (/= ';'))
 
-punctTok : Char -> Tok
-punctTok c = plainTok TPunct (fromChars [c])
+punctTok : Char -> (Tok, String)
+punctTok c = (plainTok TPunct (fromChars [c]), fromChars [c])
+
+lexemesP : Parser (List Lexeme)
+lexemesP = defer
+  ls <- many lexemeP
+  _ <- trivia
+  deferPure ls
 
 tokensP : Parser (List Tok)
-tokensP = defer
-  ts <- many tokenP
-  _ <- trivia
-  deferPure ts
+tokensP = deferMap (map (l => l.lexTok)) lexemesP
 
 -- ---------------------------------------------------------------------------
 -- Token helpers
@@ -1560,13 +1586,13 @@ refuseKeyword kw why = defer
   _ <- keyword kw
   failWith why
 
--- The tokens of a `CREATE TABLE …` statement after the `TABLE` keyword, up to a
+-- The lexemes of a `CREATE TABLE …` statement after the `TABLE` keyword, up to a
 -- `;` or the end of the text.
-tableHeadP : Parser (List Tok)
+tableHeadP : Parser (List Lexeme)
 tableHeadP = defer
   _ <- keyword "CREATE"
   _ <- tableKeyword
-  tokensP
+  lexemesP
 
 liftResult : Result String a -> Parser a
 liftResult (Ok x) = deferPure x
@@ -1574,22 +1600,41 @@ liftResult (Err e) = failWith e
 
 -- | The `CREATE TABLE` parser WITHOUT the end-of-input demand — the statement
 --   dispatcher in `lib.sqlparse` drops this into a `choice`.  It reads up to a
---   `;` or the end of the text.  The table's `createSql` is its canonical
---   rendering and its `rootPage` is 0.  The guard is what the text said:
---   `SkipIfExists` for the guarded form, otherwise `FailIfExists`.
+--   `;` or the end of the text.  The table's `createSql` is the text `sqlite3`
+--   stores (`storedText`) and its `rootPage` is 0.  The guard is what the text
+--   said: `SkipIfExists` for the guarded form, otherwise `FailIfExists`.
 --
--- > map (r => renderCreate (snd r)) (runParser createTableP "CREATE TABLE t(a INTEGER)")
--- Ok "CREATE TABLE t(a INTEGER)"
+-- > map ((_, t) => (t : Table).createSql) (runParser createTableP "create  table if not exists main.t (a  integer) ;")
+-- Ok "CREATE TABLE t (a  integer)"
 -- > map fst (runParser createTableP "create table if not exists t(a integer)")
 -- Ok SkipIfExists
 export
 createTableP : Parser (CreateGuard, Table)
 createTableP = defer
-  toks <- tableHeadP
+  lexes <- tableHeadP
+  let toks = map (l => l.lexTok) lexes
   p <- liftResult (tableOfTokens toks)
   _ <- liftResult (bareNamesOk toks)
   _ <- liftResult (notInternalName p)
-  deferPure (guardOf toks, tableOfStatement p)
+  stored <- liftResult (storedText lexes)
+  deferPure (guardOf toks, tableOfParsed p 0 stored)
+
+-- The text `sqlite3` stores for a `CREATE TABLE` statement: `CREATE TABLE `, then
+-- the source from the first character of the table's name (after a `main.` or
+-- an existence guard, quotes as written) to the last character of the last
+-- token.  Everything between is kept byte for byte, comments included; keyword
+-- case and spacing before the name, the guard and what follows the last token
+-- are not.
+storedText : List Lexeme -> Result String String
+storedText lexes = do
+  (_, afterName) <- tableHeader (map (l => l.lexTok) lexes)
+  match drop (length lexes - length afterName - 1) lexes
+    first :: rest =>
+      Ok "CREATE TABLE \{first.lexRaw}\{join "" (map spelled rest)}"
+    [] => Err "expected a table name"
+
+spelled : Lexeme -> String
+spelled l = l.lexGap ++ l.lexRaw
 
 -- A bare word `sqlite3` reads as a keyword where a column or table name belongs
 -- (`refusedBare`).  A quoted name is always accepted, and a name read from stored
@@ -1644,9 +1689,6 @@ notInternalName p =
   else
     Ok ()
 
-tableOfStatement : Parsed -> Table
-tableOfStatement p = tableOfParsed p 0 (renderParsed p)
-
 tableOfParsed : Parsed -> Int -> String -> Table
 tableOfParsed p root sql = Table {
   name = p.pName,
@@ -1670,8 +1712,8 @@ endOfText = defer
 
 readParsed : String -> Result String Parsed
 readParsed text = do
-  toks <- runParser (statementP tableHeadP) text
-  tableOfTokens toks
+  lexes <- runParser (statementP tableHeadP) text
+  tableOfTokens (map (l => l.lexTok) lexes)
 
 -- | Read one stored or typed `CREATE TABLE` text.  The table keeps `text` as its
 --   `createSql` and has root page 0.
@@ -2115,9 +2157,6 @@ createPrefix = "CREATE TABLE "
 
 createGuardedPrefix : String
 createGuardedPrefix = "CREATE TABLE IF NOT EXISTS "
-
-renderParsed : Parsed -> String
-renderParsed p = renderTable createPrefix p.pName p.pColumns p.pAlias
 
 renderTable : String -> String -> List Column -> Option Int -> String
 renderTable prefix name cols alias =

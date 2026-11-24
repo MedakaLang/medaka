@@ -27,6 +27,7 @@ import parsec.lib.parser.{
 import string.{
   toUpper,
   fromChars,
+  join,
   isAlpha,
   isAlphaNum,
   isDigit,
@@ -68,9 +69,19 @@ notStar c = c /= '*'
 -- Ok False
 export
 triviaSeen : Parser Bool
-triviaSeen = defer
-  items <- many triviaItem
-  deferPure (any (c => c) items)
+triviaSeen = deferMap (items => any fst items) triviaItems
+
+-- | The source text of what `triviaSeen` consumes, byte for byte.
+--
+-- > runParser triviaText " -- c\n/* d */ x"
+-- Ok " -- c\n/* d */ "
+-- > runParser triviaText "/**/ /*/ */x"
+-- Ok "/**/ /*/ */"
+-- > runParser triviaText "/* open"
+-- Ok "/* open"
+export
+triviaText : Parser String
+triviaText = deferMap (items => join "" (map snd items)) triviaItems
 
 -- | `triviaSeen`, without the answer.  A vertical tab is no white space.
 --
@@ -82,50 +93,59 @@ triviaSeen = defer
 -- Ok ["a"]
 export
 trivia : Parser Unit
-trivia = deferMap (_ => ()) triviaSeen
+trivia = deferMap (_ => ()) triviaItems
 
-triviaItem : Parser Bool
+-- Each item: whether it is a comment, and its source text.
+triviaItems : Parser (List (Bool, String))
+triviaItems = many triviaItem
+
+triviaItem : Parser (Bool, String)
 triviaItem = choice [
-  deferMap (_ => False) blankP,
-  deferMap (_ => True) lineCommentP,
-  deferMap (_ => True) blockCommentP,
+  deferMap (c => (False, fromChars [c])) (satisfy isBlank),
+  deferMap (s => (True, s)) lineCommentP,
+  deferMap (s => (True, s)) blockCommentP,
 ]
 
-blankP : Parser Unit
-blankP = deferMap (_ => ()) (satisfy isBlank)
-
-lineCommentP : Parser Unit
+lineCommentP : Parser String
 lineCommentP = defer
   _ <- string "--"
-  _ <- many (satisfy notNewline)
-  deferPure ()
+  cs <- many (satisfy notNewline)
+  deferPure ("--" ++ fromChars cs)
 
 -- A `/*` with nothing after it is no comment (a `/` then a `*`, as in SQLite).
-blockCommentP : Parser Unit
+blockCommentP : Parser String
 blockCommentP = defer
   _ <- string "/*"
   first <- satisfy (_ => True)
-  blockAfterFirst first
+  rest <- blockAfterFirst first
+  deferPure "/*\{fromChars [first]}\{rest}"
 
-blockAfterFirst : Char -> Parser Unit
+blockAfterFirst : Char -> Parser String
 blockAfterFirst '*' = blockAfterStar (Some '*')
 blockAfterFirst _ = blockBodyP
 
-blockBodyP : Parser Unit
+blockBodyP : Parser String
 blockBodyP = defer
-  _ <- many (satisfy notStar)
+  body <- many (satisfy notStar)
   star <- optional (char '*')
-  blockAfterStar star
+  rest <- blockAfterStar star
+  deferPure (fromChars body ++ charText star ++ rest)
 
-blockAfterStar : Option Char -> Parser Unit
-blockAfterStar None = deferPure ()
+-- The text after a `*` the caller has already read.
+blockAfterStar : Option Char -> Parser String
+blockAfterStar None = deferPure ""
 blockAfterStar (Some _) = defer
   slash <- optional (char '/')
-  blockAfterSlash slash
+  rest <- blockAfterSlash slash
+  deferPure (charText slash ++ rest)
 
-blockAfterSlash : Option Char -> Parser Unit
-blockAfterSlash (Some _) = deferPure ()
+blockAfterSlash : Option Char -> Parser String
+blockAfterSlash (Some _) = deferPure ""
 blockAfterSlash None = blockBodyP
+
+charText : Option Char -> String
+charText (Some c) = fromChars [c]
+charText None = ""
 
 -- ---------------------------------------------------------------------------
 -- Token helpers (a `lexeme` discipline: every token eats its TRAILING trivia,
