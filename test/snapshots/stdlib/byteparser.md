@@ -72,9 +72,9 @@ export type ByteParser a = ByteParserE <> a
    returns the raw `BResult`.
 
    A primitive that delegates to another parser (rather than composing with
-   the combinators above) must call `runBP` with the SAME `end` it was
-   itself handed, never `length input` — otherwise it escapes a bound set by
-   `runByteParserWithin`. `runByteParser`/`runByteParserWithin` are the forms
+   the combinators above) must call `runBP` with the same `end` it was
+   itself handed, never `length input`, or it escapes a bound set by
+   `runByteParserWithin`. `runByteParser` and `runByteParserWithin` are the forms
    that supply `end` themselves and return a `Result`.
 
    > runByteParserWithin 0 1 (ByteParserE (input pos end => runBP (takeBytes 2) input pos end)) (fromU8Array [|1, 2, 3|])
@@ -312,7 +312,7 @@ chainl1Rest p op acc0 = go acc0
 {- | Exactly `n` bytes, as a `Bytes`.
 
    Fails when fewer than `n` bytes remain, even when `n` is far larger than
-   any real input could hold — the bound check never overflows.
+   any real input could hold: the bound check never overflows.
 
    > runByteParser (takeBytes 3) (fromU8Array [|10, 20, 30, 40|])
    Ok (Bytes "0a141e")

@@ -1,22 +1,49 @@
 # process_async
 
-## `Deadline`
+Child processes under the async scheduler: reads, writes, waits and
+launches that park the task until they finish, a deadline passes, or
+they are cancelled.
+
+Each operation takes a `Deadline`, made with `after`, and a
+`CancelToken`, made with `newCancelToken`. It parks the task instead of
+blocking, so other tasks run meanwhile, and it returns as soon as the
+work is done, the deadline passes, or `cancel` is called on the token.
+When more than one of those is true at once, cancellation is reported
+first, then the deadline.
+
+`startUntil` launches a program, `readUntil` and `writeUntil` move bytes
+through its pipes, `waitUntil` waits for it to exit, and `terminateUntil`
+stops it. The `process` module holds the types they share and the forms
+that do not wait. Like `process`, this works only in a program built with
+`medaka build`.
+
+## Deadlines and cancellation
+
+### `Deadline`
 
 ```
 data Deadline (e : Effect)  -- abstract: the constructors are not exported
 ```
 
-An absolute monotonic deadline, created by `after`.
+A fixed point in time after which an operation gives up. Make one with
+`after`.
 
-## `CancelToken`
+The same deadline can be passed to several operations in turn. It does
+not start over: each one stops at the same moment.
+
+### `CancelToken`
 
 ```
 data CancelToken  -- abstract: the constructors are not exported
 ```
 
-A cooperative cancellation token shared by operations.
+A flag that asks operations to stop. Make one with `newCancelToken`
+and set it with `cancel`.
 
-## `ReadResult`
+One token can be shared by any number of operations, and cancelling it
+stops them all.
+
+### `ReadResult`
 
 ```
 data ReadResult
@@ -26,9 +53,10 @@ data ReadResult
   | ReadCancelled
 ```
 
-Read bytes, end of stream, or the reason the operation stopped.
+How a read ended: `Read` with the bytes that arrived, `EndOfStream`
+when the other side closed the stream, or the reason it stopped early.
 
-## `WriteResult`
+### `WriteResult`
 
 ```
 data WriteResult
@@ -37,9 +65,10 @@ data WriteResult
   | WriteCancelled Int
 ```
 
-The committed byte count on completion, timeout, or cancellation.
+How a write ended. Every case carries the number of bytes written
+before it ended, which for `Written` is all of them.
 
-## `WaitResult`
+### `WaitResult`
 
 ```
 data WaitResult
@@ -48,85 +77,107 @@ data WaitResult
   | WaitCancelled
 ```
 
-Direct-child exit status or the reason observation stopped.
+How a wait ended: `ChildExited` with the child's exit status, or the
+reason the wait stopped early.
 
-## `newCancelToken`
+### `newCancelToken`
 
 ```
 newCancelToken : Unit -> CancelToken
 ```
 
-Creates an uncancelled token.
+A new token, not yet cancelled.
 
-## `cancel`
+### `cancel`
 
 ```
 cancel : CancelToken -> Unit
 ```
 
-Cancels the token and wakes tasks waiting on it.
+Cancels the token. Every operation holding it stops, and tasks parked
+on it wake. A token cannot be reset.
 
-## `cancelled`
+### `cancelled`
 
 ```
 cancelled : CancelToken -> Bool
 ```
 
-Reports whether the token has been cancelled.
+Whether the token has been cancelled.
 
-## `cancelWait`
+### `cancelWait`
 
 ```
 cancelWait : CancelToken -> Wait e
 ```
 
-A wait satisfied when the token is cancelled.
+A wait that is satisfied once the token is cancelled, for
+`async.awaitAny`.
 
-## `after`
+### `after`
 
 ```
 after : Duration -> Async <Clock | e> (Deadline <Clock | e>)
 after duration
 ```
 
-Creates a deadline relative to when this deferred computation runs.
+A deadline `duration` from the moment this step runs.
 
-## `deadlineWait`
+### `deadlineWait`
 
 ```
 deadlineWait : Deadline e -> Wait e
 ```
 
-The wait for this deadline; it does not reset on reuse.
+A wait that is satisfied once the deadline has passed, for
+`async.awaitAny`.
 
-## `readUntil`
+## Reading and writing
+
+### `readUntil`
 
 ```
 readUntil : Process p -> OutputStream -> Int -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError ReadResult)
 readUntil p stream limit deadline token
 ```
 
-Reads a bounded chunk, stopping on cancellation or deadline.
+Reads one chunk of at most `limit` bytes from `stream`, parking until
+some arrive.
 
-## `writeUntil`
+The result is whatever one read delivers, not a whole message: call it
+again for more. A read that stops early has consumed nothing.
+
+### `writeUntil`
 
 ```
 writeUntil : Process p -> Bytes -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)
 writeUntil p bytes deadline token
 ```
 
-Writes bytes until completion or stop; errors retain the committed count.
+Writes all of `bytes` to the child's standard input, parking whenever
+the pipe is full.
 
-## `waitUntil`
+A write that stops early reports how many bytes it had written, and so
+does a failed one, in the second half of its `Err`. To resume, write the
+rest of `bytes`, from that count on.
+
+## Waiting and stopping
+
+### `waitUntil`
 
 ```
 waitUntil : Process p -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError WaitResult)
 waitUntil p deadline token
 ```
 
-Observes direct-child exit until cancellation or deadline.
+Waits for the child to exit.
 
-## `LaunchStop`
+Only the child itself is waited for. Processes it started may outlive
+it.
+
+## Launching
+
+### `LaunchStop`
 
 ```
 data LaunchStop ticket
@@ -135,9 +186,16 @@ data LaunchStop ticket
   | LaunchCleanupFailed ProcessError
 ```
 
-Cleanup outcome; a pending ticket must be retained and drained.
+What became of a launch that was stopped before it finished.
 
-## `StartResult`
+`LaunchStopped` means nothing is left to clean up. `LaunchCleanupPending`
+hands back the ticket of a child that may still exist, with the error
+that interrupted the cleanup when there was one. Keep the ticket and
+pass it to `process.abortStart` until that reports the launch settled.
+`LaunchCleanupFailed` is final, and carries the error the launch ended
+with.
+
+### `StartResult`
 
 ```
 data StartResult process ticket
@@ -146,18 +204,24 @@ data StartResult process ticket
   | StartCancelled (LaunchStop ticket)
 ```
 
-Launch transfer or a stop with its cleanup outcome.
+How `startUntil` ended: `Started` with the running process, or the
+reason it stopped early together with what became of the launch.
 
-## `startUntil`
+### `startUntil`
 
 ```
 startUntil : (program : String) -> SpawnOptions -> Deadline <Clock, Exec program | e> -> CancelToken -> Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))
 startUntil program opts deadline token
 ```
 
-Submits launch cooperatively and retains cleanup ownership on stop.
+Starts `program`, parking until the child is running.
 
-## `StopResult`
+The parking form of `process.start`. When the deadline passes or the
+token is cancelled first, the launch is aborted, and the result says
+whether that finished. An `Err` is a launch that failed on its own, as
+`process.start` reports it.
+
+### `StopResult`
 
 ```
 data StopResult
@@ -166,24 +230,34 @@ data StopResult
   | KillTimedOut
 ```
 
-How a supervised stop ended; `KillTimedOut` leaves the process owned.
+How `terminateUntil` ended.
 
-## `terminateUntil`
+`Stopped` means the child exited after being asked to. `Killed` means it
+had to be killed. Both carry its exit status. `KillTimedOut` means it was
+still running when the deadline passed, so the caller still owns the
+process.
+
+### `terminateUntil`
 
 ```
 terminateUntil : Process p -> Duration -> Deadline <Clock, Exec p | e> -> Async <Clock, Exec p | e> (Result ProcessError StopResult)
 terminateUntil p grace deadline
 ```
 
-Sends a terminate signal and waits for the direct child to exit
-(`Stopped`) for at most the grace duration or until the deadline, whichever
-comes first; a grace of zero or less skips the terminate and goes straight to
-the kill. Otherwise sends a kill signal and waits until the deadline (`Killed`).
-When the deadline has already passed, the child still gets one final
-observation after a short settle, so a child reaped by the kill is `Killed`. If it is still running
-(`KillTimedOut`) the process stays owned and undisposed, because a kill can
-stall in uninterruptible I/O. Cleanup ignores user cancellation, so no
-`CancelToken` is taken. With a child spawned in its own group the reap also
-kills the group. A signal or wait error, including the closed-process error for
-an already reaped child, is returned as `Err`.
+Stops the child: asks it to exit, waits up to `grace`, and kills it
+when it has not.
+
+The child is sent `process.Terminate` and given until `grace` has
+elapsed or `deadline` passes, whichever is first. When it exits in that
+time the result is `Stopped`. Otherwise it is sent `process.Kill` and
+waited for until `deadline`, giving `Killed`. A `grace` of zero or less
+goes straight to the kill. Even when `deadline` has already passed, the
+child is checked once more after the kill, so a child the kill ended is
+still `Killed`.
+
+`KillTimedOut` leaves the process running and undisposed, since a kill
+is not always immediate. There is no `CancelToken`: a stop is cleanup,
+and is not itself cancelled. A child started with `process.OwnGroup`
+takes its group with it. A signal or wait that fails is an `Err`, and so
+is stopping a child that has already been collected.
 

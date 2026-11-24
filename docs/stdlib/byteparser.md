@@ -76,9 +76,9 @@ Runs `p` on `input` from position `pos`, bounded to `[pos, end)`, and
 returns the raw `BResult`.
 
 A primitive that delegates to another parser (rather than composing with
-the combinators above) must call `runBP` with the SAME `end` it was
-itself handed, never `length input` — otherwise it escapes a bound set by
-`runByteParserWithin`. `runByteParser`/`runByteParserWithin` are the forms
+the combinators above) must call `runBP` with the same `end` it was
+itself handed, never `length input`, or it escapes a bound set by
+`runByteParserWithin`. `runByteParser` and `runByteParserWithin` are the forms
 that supply `end` themselves and return a `Result`.
 
 ```medaka
@@ -311,7 +311,7 @@ takeBytes n
 Exactly `n` bytes, as a `Bytes`.
 
 Fails when fewer than `n` bytes remain, even when `n` is far larger than
-any real input could hold — the bound check never overflows.
+any real input could hold: the bound check never overflows.
 
 ```medaka
 > runByteParser (takeBytes 3) (fromU8Array [|10, 20, 30, 40|])

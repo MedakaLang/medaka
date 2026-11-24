@@ -48,8 +48,9 @@ inline: the program came from stdin
 ```
 
 The program's own standard input is empty (`readAll ()` returns `""`), because the
-program text used it up. `medaka run /dev/stdin` does not work when the program arrives through a pipe or
-here-document: it reports `` no `main` in this file; add `main = ...` ``. Use `-`.
+program text used it up. `medaka run /dev/stdin` does not work when the program
+arrives through a pipe or here-document: it reports
+`` no `main` in this file; add `main = ...` ``. Use `-`.
 
 A program that draws random numbers gets a different seed on every run. Set
 `MEDAKA_SEED` to a decimal integer to make the draws repeat, for `run` and for a
@@ -71,11 +72,19 @@ $ MEDAKA_SEED=42 medaka run draw.mdk
 (The first line is one possible unseeded run; it differs every time.)
 
 `medaka test` seeds its draws the same way, once per run and for every engine. When a
-test fails, the run ends with `seed: N (rerun with MEDAKA_SEED=N)`; set that variable to
-replay the draws (under `--json` a failing run carries the number as a top-level `seed`
-member). Under the eval engine an abort (a runtime error, a stack overflow, running out of memory) ends the run without a summary, but the seed still follows the error, so the run can be replayed: a single-file run prints it on stderr after the error, a directory or project run prints it once on stdout, and under `--json` the error arrives as one JSON document on stderr, with the seed as a top-level `seed` member. A failing property prints two seeds: the property
-seed (`--seed`, used to generate its cases) and the run seed (`MEDAKA_SEED`, used for draws in
-the body); rerun with both when the body draws.
+test fails, the run ends with `seed: N (rerun with MEDAKA_SEED=N)`. Set that variable
+to replay the draws. Under `--json`, a failing run carries the number as a top-level
+`seed` member instead.
+
+A run that aborts under the eval engine (a runtime error, a stack overflow, running
+out of memory) ends without a summary, but the seed still follows the error, so the
+run can be replayed. A single-file run prints it on stderr after the error, and a
+directory or project run prints it once on stdout. Under `--json`, the error arrives
+as one JSON document on stderr with the seed as a top-level `seed` member.
+
+A failing property prints two seeds: the property seed (`--seed`, which generates its
+cases) and the run seed (`MEDAKA_SEED`, which feeds any draws the body makes). Rerun
+with both when the body draws.
 
 ## Four worked examples
 
@@ -737,12 +746,12 @@ GNU `diff -U3 --label A --label B` prints:
 
 ## Python and shell idioms in Medaka
 
-The thirty idioms below are the ones Python and shell scripts reach for most, ranked by
-how often they appear (the count is in the middle column), and where Python and shell
-spell the same thing differently, both are given. Each cell on the right is a line from a
-program that runs in the test suite, with these definitions in force. The cells that use
-`sh` or `runCommand` come from a second program that must be built, and its definitions
-follow.
+The thirty idioms below are the ones Python and shell scripts reach for most. The
+table is sorted by the middle column, which counts the scripts each idiom appeared in.
+Where Python and shell spell the same thing differently, both are given. Each cell on
+the right is a line from a program that runs in the test suite, with the first set of
+definitions below in force. The cells that use `sh` or `runCommand` come from a second
+program that must be built, and its definitions follow the first.
 
 ```medaka-nocheck: setup only; the table that follows holds the cells that complete this program
 import diff.{unified}

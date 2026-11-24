@@ -49,6 +49,21 @@ Open work is tracked in the
 [issue tracker](https://github.com/MedakaLang/medaka/issues); [PLAN.md](PLAN.md)
 is an older working log, not the current roadmap.
 
+Pipeline stages, in order:
+
+- **Lexer**: `compiler/frontend/lexer.mdk` (indentation-sensitive)
+- **Parser**: `compiler/frontend/parser.mdk` (recursive-descent)
+- **AST**: `compiler/frontend/ast.mdk`
+- **Desugar**: `compiler/frontend/desugar.mdk` (`deriving` → impls, record punning, do-blocks, default-method specialization)
+- **Resolver**: `compiler/frontend/resolve.mdk` (every reference bound; multi-module aware)
+- **Type checker**: `compiler/types/typecheck.mdk` (Hindley-Milner + interfaces + effects + exhaustiveness; marks method dispatch per binding group)
+- **Exhaustiveness**: `compiler/frontend/exhaust.mdk` (Maranget pattern-matrix; called from typecheck)
+- **Evaluator**: `compiler/eval/eval.mdk` (tree-walking interpreter with dict-passing typeclass dispatch)
+- **Core IR / LLVM emit**: `compiler/ir/core_ir_lower.mdk` → `compiler/backend/llvm_emit.mdk` → `clang`
+- **WasmGC backend**: `compiler/backend/wasm_emit.mdk` (2nd backend, browser playground)
+- **Loader / CLI**: `compiler/driver/loader.mdk` + `compiler/driver/medaka_cli.mdk`
+- **Tools**: `compiler/tools/` (fmt, printer, LSP, doctest, doc, repl, new_cmd, test_cmd, check)
+
 This repository is developed with coding agents. `AGENTS.md` and `.claude/` are their
 playbooks; they are the reason the tree carries more process files than a typical project.
 
@@ -63,21 +78,6 @@ written in the language, each with its own `medaka.toml`:
 - [`parsec/`](parsec/README.md): a general parser-combinator library (`sqlite/` uses it).
 - [`gzip/`](gzip/README.md): a DEFLATE/gzip codec.
 - [`demo/`](demo/README.md): two edge plugins used to demonstrate effect-policy checking.
-
-Pipeline stages, in order:
-
-- **Lexer** — `compiler/frontend/lexer.mdk` (indentation-sensitive)
-- **Parser** — `compiler/frontend/parser.mdk` (recursive-descent)
-- **AST** — `compiler/frontend/ast.mdk`
-- **Desugar** — `compiler/frontend/desugar.mdk` (`deriving` → impls, record punning, do-blocks, default-method specialization)
-- **Resolver** — `compiler/frontend/resolve.mdk` (every reference bound; multi-module aware)
-- **Type checker** — `compiler/types/typecheck.mdk` (Hindley-Milner + interfaces + effects + exhaustiveness; marks method dispatch per binding group)
-- **Exhaustiveness** — `compiler/frontend/exhaust.mdk` (Maranget pattern-matrix; called from typecheck)
-- **Evaluator** — `compiler/eval/eval.mdk` (tree-walking interpreter with dict-passing typeclass dispatch)
-- **Core IR / LLVM emit** — `compiler/ir/core_ir_lower.mdk` → `compiler/backend/llvm_emit.mdk` → `clang`
-- **WasmGC backend** — `compiler/backend/wasm_emit.mdk` (2nd backend, browser playground)
-- **Loader / CLI** — `compiler/driver/loader.mdk` + `compiler/driver/medaka_cli.mdk`
-- **Tools** — `compiler/tools/` (fmt, printer, LSP, doctest, doc, repl, new_cmd, test_cmd, check)
 
 ## Status
 

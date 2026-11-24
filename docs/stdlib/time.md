@@ -10,10 +10,10 @@ from Unix time, and `formatIso` and `parseIso` convert to and from ISO
 
 `now`, `monotonic`, `elapsedSince`, and `sleep` read and wait on the
 host clock. `medaka run`, `medaka test` and a built program read the real
-clock and really `sleep`; only `medaka test --engines eval` and
-`medaka repl` make `sleep` do nothing, and the pure interpreter the
-differential gates use returns fixed values. See
-[ENGINES](ENGINES.md) for every engine.
+clock and really `sleep`. Only `medaka test --engines eval` and
+`medaka repl` differ: there `sleep` returns at once without waiting.
+The [ENGINES](ENGINES.md) page lists what each way of running a program
+does with the clock.
 
 ## Durations
 

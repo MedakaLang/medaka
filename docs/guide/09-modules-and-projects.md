@@ -42,7 +42,7 @@ module and worth dropping once the module grows: a later addition to `greet.mdk`
 can collide with a name from another import, which is an error at the use site, or
 be silently hidden by a local definition with the same name.
 
-A selective member list may not name a `data` constructor directly —
+A selective member list may not name a `data` constructor directly.
 `import colors.{Red}` is rejected, since `Red` is a constructor of `Color`,
 not a type of its own. Write `import colors.{Color(..)}` to bring in all of
 `Color`'s constructors, or alias the module and write `C.Red`.
@@ -216,7 +216,7 @@ Importers of this module then see `reverse` and `take` as if it had defined them
 A re-export carries whatever the import spelling beside it carries, constructors
 included: `export import account.{Point(..)}` re-exports `Point` with its
 constructors, and `export import account.{Point}` re-exports it abstractly. There is
-no separate spelling for the first — `public` applies to `data` declarations, never
+no separate spelling for the first: `public` applies to `data` declarations, never
 to an import.
 
 ## `medaka.toml` and project layout
@@ -263,5 +263,5 @@ path. `medaka.toml` can also list `[dependencies]` on sibling projects and
 
 ---
 
-The last chapter, [Tooling & Workflow](10-tooling-and-workflow.md), is about the
+The next chapter, [Tooling & Workflow](10-tooling-and-workflow.md), is about the
 commands you run while writing Medaka: checking, formatting, linting, and testing.

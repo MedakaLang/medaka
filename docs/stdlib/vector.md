@@ -286,7 +286,7 @@ sortInPlaceBy cmp _
 
 Sorts the elements in place by `cmp`.
 
-The sortInPlace is stable: elements that compare equal keep their original
+The sort is stable: elements that compare equal keep their original
 order.
 
 ```medaka
@@ -303,7 +303,7 @@ sortInPlace ma
 
 Sorts the elements in place in ascending order.
 
-The sortInPlace is stable.
+The sort is stable.
 
 ```medaka
 > let v = fromList [3, 1, 2] in let _ = sortInPlace v in toList v
@@ -358,7 +358,7 @@ Panics with an index error when `i` is out of range; `get` is the
 impl IndexMut (Vector a) Int a
 ```
 
-`v[i] = x` replaces the element at index `i` in place, in `O(1)`.
+`v[i] := x` replaces the element at index `i` in place, in `O(1)`.
 
 Panics with an index error when `i` is out of range.
 
