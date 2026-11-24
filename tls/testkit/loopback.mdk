@@ -2,9 +2,9 @@
    a transport, so a live test passes a socket and the replay passes a
    recorded server.
 
-   `runClient entropy plan link` plays one fixed session. It offers
-   `TLS_CHACHA20_POLY1305_SHA256`, X25519 and TLS 1.3 and nothing else,
-   reads the ServerHello and the server's flight, checks the server Finished
+   `runClient identity entropy plan send receive` plays one fixed session. It
+   sends the ClientHello of `lib.client_hello` for `identity` (the offer is
+   that module's, and so is the layout), reads the ServerHello and the server's flight, checks the server Finished
    with `finishedKey` and `macVerify`, sends the client Finished, and then
    runs the `Plan`: a first request and its reply, a KeyUpdate that asks the
    peer to update too, a second request and its reply under the new keys,
@@ -23,9 +23,8 @@
 
    # What comes in, what goes out
 
-   `entropy` is 96 bytes in the order of design § 2.5: the ClientHello
-   `random` (32), the legacy_session_id (32), the X25519 private key (32).
-   The client reads no other source, so one entropy and one server stream
+   `entropy` is the 96 bytes of `lib.client_hello.handshakeEntropy`, in the
+   order of design § 2.5. The client reads no other source, so one entropy and one server stream
    give one set of client bytes. The transport is two functions: `send` sends
    bytes and `receive` returns some, and an empty result is the end of the
    connection.
@@ -55,38 +54,33 @@ import bytes.{Bytes}
 import bytes as B
 import crypto.sha256.{sha256}
 import hex.{decode, encode}
-import json.{Json(..), get, jObject, parse, pretty}
+import json.{Json(..), get, jArray, jObject, parse, pretty}
 import list.{lookup, reverse, sortBy}
 import string.{lines, split, startsWith, trim}
 import xcrypto.lib.derive.{mac, macVerify}
 import xcrypto.lib.hkdf.{Prk, prkMatches}
 import xcrypto.lib.refusal.{Refusal}
-import xcrypto.lib.x25519.{
-  PublicKey,
-  privateKeyFromBytes,
-  publicKey,
-  publicKeyBytes,
-  publicKeyFromBytes,
-}
+import xcrypto.lib.x25519.{PublicKey, publicKeyFromBytes}
+import x509.lib.names.{ServerIdentity}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
+import lib.client_hello.{
+  EntropyRefusal,
+  HandshakeEntropy,
+  clientHelloMessage,
+  entropyKey,
+  entropySessionId,
+  handshakeEntropy,
+}
 import lib.codec_error.{CodecError, alertOf}
 import lib.extensions.{
   Extension(..),
   KeyShareEntry(..),
-  ecdsaSecp256r1Sha256,
   extensionNamed,
   keyShareExtension,
   keyShareSelected,
-  keySharesOfferedBytes,
-  namedGroupsBytes,
-  rsaPssRsaeSha256,
-  signatureAlgorithmsExtension,
-  signatureSchemesBytes,
-  supportedGroupsExtension,
   supportedVersionsExtension,
   tls13,
   versionSelected,
-  versionsOfferedBytes,
   x25519,
 }
 import lib.handshake.{
@@ -111,7 +105,6 @@ import lib.key_schedule.{
   serverHandshakeTrafficLabel,
 }
 import lib.messages.{
-  ClientHello(..),
   HandshakeMessage(..),
   KeyUpdateRequest(..),
   ServerHello(..),
@@ -166,6 +159,7 @@ public export data ClientError =
   | RecordRefused ProtectionError
   | CodecRefused CodecError
   | KeyRefused Refusal
+  | EntropyRefused EntropyRefusal
   | AlertReceived AlertDescription
   | FinishedRefused
   | Unexpected String
@@ -189,6 +183,7 @@ clientAlert (CodecRefused e) = alertOf e
 clientAlert (AlertReceived d) = d
 clientAlert FinishedRefused = DecryptError
 clientAlert (KeyRefused _) = IllegalParameter
+clientAlert (EntropyRefused _) = InternalError
 clientAlert (Unexpected _) = UnexpectedMessage
 clientAlert PeerClosed = CloseNotify
 clientAlert (LinkFailed _) = InternalError
@@ -201,11 +196,6 @@ reversePlan a b = Plan {
   first = Exchange { request = a, replyLength = B.length a },
   second = Exchange { request = b, replyLength = B.length b },
 }
-
--- | The bytes of the entropy the client takes.
-export
-entropyLength : Int
-entropyLength = 96
 
 {- | The 96 bytes of entropy of a test: the SHA-256 of `label`, a space and
    the digit `0`, `1` and `2`, one after the other. -}
@@ -389,47 +379,7 @@ framed message = mapErr CodecRefused (messageBytes message)
 readMessage : Frame -> Result ClientError HandshakeMessage
 readMessage frame = mapErr CodecRefused (messageOf 32 frame)
 
--- # The ClientHello
-
--- | The ClientHello of the run: one suite, one group, one key share.
-clientHello : Bytes -> Bytes -> PublicKey -> Result ClientError HandshakeMessage
-clientHello random sessionId pub = do
-  versions <- mapErr CodecRefused (versionsOfferedBytes [tls13])
-  groups <- mapErr CodecRefused (namedGroupsBytes [x25519])
-  schemes <- mapErr
-    CodecRefused
-    (signatureSchemesBytes [ecdsaSecp256r1Sha256, rsaPssRsaeSha256])
-  shares <- mapErr
-    CodecRefused
-    (keySharesOfferedBytes [
-      KeyShareEntry { group = x25519, keyExchange = publicKeyBytes pub },
-    ])
-  Ok
-    (ClientHelloMessage ClientHello {
-      legacyVersion = 0x0303,
-      random = random,
-      legacySessionId = sessionId,
-      cipherSuites = [tlsChacha20Poly1305Sha256],
-      legacyCompressionMethods = B.fromArrayAssumeByteDomain [|0|],
-      extensions = [
-        Extension {
-          extensionType = supportedVersionsExtension,
-          extensionData = versions,
-        },
-        Extension {
-          extensionType = supportedGroupsExtension,
-          extensionData = groups,
-        },
-        Extension {
-          extensionType = signatureAlgorithmsExtension,
-          extensionData = schemes,
-        },
-        Extension {
-          extensionType = keyShareExtension,
-          extensionData = shares,
-        },
-      ],
-    })
+-- # The ServerHello
 
 -- | The server's key share, after the checks of a ServerHello for this
 -- client's one offer.
@@ -509,13 +459,14 @@ serverFlight s afterHello serverHs = do
 
 -- | The handshake: ClientHello to the client Finished sent. Leaves both
 -- protections at generation 0 of the application traffic secrets.
-handshake : Session e -> Bytes -> <e> Result ClientError Keys
-handshake s entropy = do
-  let random = B.take 32 entropy
-  let sessionId = B.take 32 (B.drop 32 entropy)
-  priv <- mapErr KeyRefused (privateKeyFromBytes (B.drop 64 entropy))
-  helloMessage <- clientHello random sessionId (publicKey priv)
-  hello <- framed helloMessage
+handshake : Session e ->
+  ServerIdentity ->
+  HandshakeEntropy ->
+  <e> Result ClientError Keys
+handshake s identity entropy = do
+  let sessionId = entropySessionId entropy
+  let priv = entropyKey entropy
+  hello <- mapErr CodecRefused (clientHelloMessage identity entropy None)
   wire <- plainHandshake hello
   () <- transmit s wire
   serverHelloFrame <- nextFrame s
@@ -685,39 +636,36 @@ secretsOf keys clientNext serverNext = [
   ("SERVER_TRAFFIC_SECRET_N", serverNext),
 ]
 
-{- | Plays the session of `plan` with the 96 bytes of `entropy` over the
-   transport `send` and `receive`. -}
+{- | Plays the session of `plan` for `identity` with the 96 bytes of `entropy`
+   over the transport `send` and `receive`. -}
 export
-runClient : Bytes ->
+runClient : ServerIdentity ->
+  Bytes ->
   Plan ->
   (Bytes -> <e> Result String Unit) ->
   (Unit -> <e> Result String Bytes) ->
   <e> Result ClientError Outcome
-runClient entropy plan send receive =
-  if B.length entropy /= entropyLength then
-    Err
-      (Unexpected
-        "the entropy is \{intToString (B.length entropy)} bytes, not \{intToString entropyLength}")
-  else
-    let s = newSession Link { out = send, inn = receive }
-    let Session { sentLog = sentLog, deliveredLog = deliveredLog, serverSecret = serverSecret, updates = updates, ticketCount = tickets, closed = closing } =
-      s
-    do
-      keys <- handshake s entropy
-      let _ = serverSecret := Some keys.serverAp
-      () <- exchange s plan.first
-      clientNext <- keyUpdate s keys.clientAp
-      () <- exchange s plan.second
-      () <- closeSession s
-      let serverNext = optionOr keys.serverAp !serverSecret
-      Ok Outcome {
-        sent = B.concat (reverse !sentLog),
-        delivered = B.concat (reverse !deliveredLog),
-        secrets = secretsOf keys clientNext serverNext,
-        keyUpdates = !updates,
-        tickets = !tickets,
-        serverClosed = !closing,
-      }
+runClient identity seed plan send receive =
+  let s = newSession Link { out = send, inn = receive }
+  let Session { sentLog = sentLog, deliveredLog = deliveredLog, serverSecret = serverSecret, updates = updates, ticketCount = tickets, closed = closing } =
+    s
+  do
+    entropy <- mapErr EntropyRefused (handshakeEntropy seed)
+    keys <- handshake s identity entropy
+    let _ = serverSecret := Some keys.serverAp
+    () <- exchange s plan.first
+    clientNext <- keyUpdate s keys.clientAp
+    () <- exchange s plan.second
+    () <- closeSession s
+    let serverNext = optionOr keys.serverAp !serverSecret
+    Ok Outcome {
+      sent = B.concat (reverse !sentLog),
+      delivered = B.concat (reverse !deliveredLog),
+      secrets = secretsOf keys clientNext serverNext,
+      keyUpdates = !updates,
+      tickets = !tickets,
+      serverClosed = !closing,
+    }
 
 -- # The key log
 
@@ -821,12 +769,17 @@ secretVerdict prk secretHex = match decode secretHex
 -- # A recorded session
 
 {- | One session as `record_loopback` writes it and `recorded_test` replays
-   it: the two request lines, the entropy, every byte the client sent, every
-   byte it received, the key log of the server, and the application data the
-   client delivered. -}
+   it: the two request lines, the host the client asked for (the text
+   `x509.lib.names.serverIdentity` reads), the time of the session as ISO 8601
+   (`time.parseIso`), the DER of each trust anchor, the entropy, every byte
+   the client sent, every byte it received, the key log of the server, and the
+   application data the client delivered. -}
 public export data Recording = Recording {
   requestOne : String,
   requestTwo : String,
+  host : String,
+  time : String,
+  anchors : List Bytes,
   entropy : Bytes,
   client : Bytes,
   server : Bytes,
@@ -843,6 +796,9 @@ recordingText r =
       (jObject [
         ("request_one", JString r.requestOne),
         ("request_two", JString r.requestTwo),
+        ("host", JString r.host),
+        ("time", JString r.time),
+        ("anchors", jArray (map (a => JString (encode a)) r.anchors)),
         ("entropy", JString (encode r.entropy)),
         ("client", JString (encode r.client)),
         ("server", JString (encode r.server)),
@@ -857,6 +813,17 @@ member name doc = match get name doc
   Some (JString text) => Ok text
   _ => Err "the recording has no string member \{name}"
 
+-- | The bytes of every hex string of the array member `name` of `doc`.
+hexArrayMember : String -> Json -> Result String (List Bytes)
+hexArrayMember name doc = match get name doc
+  Some (JArray items) => traverse (hexItem name) (toList items)
+  _ => Err "the recording has no array member \{name}"
+
+-- | The bytes of one hex string of the array `name`.
+hexItem : String -> Json -> Result String Bytes
+hexItem name (JString text) = mapErr (why => "\{name}: \{why}") (decode text)
+hexItem name _ = Err "\{name} holds an element that is not a string"
+
 -- | The bytes of the hex member `name` of `doc`.
 hexMember : String -> Json -> Result String Bytes
 hexMember name doc = do
@@ -870,6 +837,9 @@ recordingOf text = do
   doc <- parse text
   one <- member "request_one" doc
   two <- member "request_two" doc
+  hostName <- member "host" doc
+  clock <- member "time" doc
+  roots <- hexArrayMember "anchors" doc
   seed <- hexMember "entropy" doc
   sent <- hexMember "client" doc
   received <- hexMember "server" doc
@@ -878,6 +848,9 @@ recordingOf text = do
   Ok Recording {
     requestOne = one,
     requestTwo = two,
+    host = hostName,
+    time = clock,
+    anchors = roots,
     entropy = seed,
     client = sent,
     server = received,

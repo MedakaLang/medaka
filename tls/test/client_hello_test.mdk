@@ -1,0 +1,233 @@
+{- | `lib.client_hello`: the entropy, the offer and the ClientHello.
+
+   The layout rows write the expected message with `testkit.build`, which
+   imports no module of `tls/lib`, from the fields of RFC 8446 § 4.1.2 and
+   the extensions of § 4.2 in ascending type order: the bytes graded are
+   never produced by the code that is checked. A DNS identity carries
+   server_name; an address identity does not (RFC 6066 § 3). The second
+   hello of a HelloRetryRequest is the first with a cookie extension and
+   nothing else.
+
+   The rows titled `domain:` are pure and run under both engines. The row
+   that reads the recording runs natively: the ClientHello the recorded
+   session sent is the message this module makes from the recorded host and
+   entropy. -}
+import bytes.{Bytes}
+import bytes as B
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  fail,
+}
+import test_process.{underRoot}
+import xcrypto.lib.x25519.{privateKeyFromBytes, publicKey, publicKeyBytes}
+import x509.lib.names.{ServerIdentity, serverIdentity}
+import lib.client_hello.{
+  EntropyRefusal(..),
+  HandshakeEntropy,
+  clientHelloMessage,
+  entropyKey,
+  entropyRandom,
+  entropySessionId,
+  handshakeEntropy,
+  offeredGroups,
+  offeredSchemes,
+  offeredSuites,
+  offeredVersions,
+}
+import testkit.build.{
+  extensionBlockOf,
+  extensionOf,
+  handshakeOf,
+  recordOf,
+  uint16,
+  uint8,
+  vectorOf,
+}
+import testkit.loopback.{Recording(..), entropyFor, recordingOf}
+
+-- # The inputs
+
+-- | 96 bytes of entropy for the rows that need no recording.
+seed : Bytes
+seed = entropyFor "client hello layout"
+
+-- | The entropy of `seed`, or the refusal.
+entropyOfSeed : Result EntropyRefusal HandshakeEntropy
+entropyOfSeed = handshakeEntropy seed
+
+-- | The public key of the private key in `bytes` 64 and after.
+publicOf : Bytes -> Option Bytes
+publicOf bytes = match privateKeyFromBytes (B.drop 64 bytes)
+  Ok priv => Some (publicKeyBytes (publicKey priv))
+  Err _ => None
+
+-- | The identity of `text`, or the failure naming it.
+identityOf : String -> Result String ServerIdentity
+identityOf text =
+  mapErr
+    (why => "\{text} is not an identity: \{debug why}")
+    (serverIdentity text)
+
+-- # The expected bytes
+
+-- | The server_name extension for a host name.
+serverNamePart : String -> Bytes
+serverNamePart host =
+  extensionOf
+    0
+    (vectorOf 2 (B.concat [uint8 0, vectorOf 2 (B.encodeUtf8 host)]))
+
+-- | supported_groups: x25519.
+groupsPart : Bytes
+groupsPart = extensionOf 10 (vectorOf 2 (uint16 0x001d))
+
+-- | signature_algorithms: the eight schemes in the order the offer states.
+schemesPart : Bytes
+schemesPart =
+  extensionOf
+    13
+    (vectorOf
+      2
+      (B.concat
+        (map uint16 [
+          0x0403, 0x0503, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601
+        ])))
+
+-- | supported_versions: TLS 1.3, behind a one-byte length.
+versionsPart : Bytes
+versionsPart = extensionOf 43 (vectorOf 1 (uint16 0x0304))
+
+-- | cookie: the cookie behind a two-byte length.
+cookiePart : Bytes -> Bytes
+cookiePart cookie = extensionOf 44 (vectorOf 2 cookie)
+
+-- | key_share: one x25519 entry holding `key`.
+sharePart : Bytes -> Bytes
+sharePart key =
+  extensionOf 51 (vectorOf 2 (B.concat [uint16 0x001d, vectorOf 2 key]))
+
+-- | The framed ClientHello of `seed` with the extensions `parts`.
+helloOf : List Bytes -> Bytes
+helloOf parts =
+  handshakeOf
+    1
+    (B.concat [
+      uint16 0x0303,
+      B.take 32 seed,
+      vectorOf 1 (B.take 32 (B.drop 32 seed)),
+      vectorOf 2 (uint16 0x1303),
+      vectorOf 1 (uint8 0),
+      extensionBlockOf parts,
+    ])
+
+-- | The extensions after server_name, up to the cookie's place.
+fixedParts : List Bytes
+fixedParts = [groupsPart, schemesPart, versionsPart]
+
+-- | The message that `identity` and `cookie` ask for, from `seed`.
+messageFor : ServerIdentity -> Option Bytes -> Result String Bytes
+messageFor identity cookie = do
+  entropy <- mapErr (why => "the entropy: \{debug why}") entropyOfSeed
+  mapErr
+    (why => "the message: \{debug why}")
+    (clientHelloMessage identity entropy cookie)
+
+-- | The expected message, or why its parts cannot be made.
+expected : List Bytes -> Option Bytes -> Result String Bytes
+expected before cookie = match publicOf seed
+  None => Err "the seed holds no private key"
+  Some key =>
+    Ok
+      (helloOf
+        (before
+          ++ fixedParts
+          ++ (match cookie
+            Some c => [cookiePart c]
+            None => [])
+          ++ [sharePart key]))
+
+-- | `Ok` of `bytes` as an expectation against the message for `identity`.
+layoutRow : String -> List Bytes -> Option Bytes -> Expectation
+layoutRow host before cookie = match (
+  identityOf host,
+  expected before cookie,
+)
+  (Ok identity, Ok want) => expectEqual (Ok want) (messageFor identity cookie)
+  (Err why, _) => fail why
+  (_, Err why) => fail why
+
+-- # Rows
+
+test "domain: a DNS identity sends server_name first, then groups, schemes, versions and the key share" =
+  layoutRow "localhost" [serverNamePart "localhost"] None
+
+test "domain: a DNS name is sent in the lower case the identity folds it to" =
+  layoutRow "Example.COM" [serverNamePart "example.com"] None
+
+test "domain: an IPv4 identity sends no server_name" =
+  layoutRow "127.0.0.1" [] None
+
+test "domain: an IPv6 identity sends no server_name" = layoutRow "::1" [] None
+
+test "domain: the hello after a HelloRetryRequest is the first with the cookie extension before the key share, and nothing else" =
+  let cookie = B.encodeUtf8 "a cookie of the server"
+  expectAll [
+    layoutRow "localhost" [serverNamePart "localhost"] (Some cookie),
+    layoutRow "127.0.0.1" [] (Some cookie),
+  ]
+
+test "domain: 96 bytes are the random, the session id and the private key, in that order" =
+  match entropyOfSeed
+    Err why => fail "the seed was refused: \{debug why}"
+    Ok entropy => expectAll [
+      expectEqual (B.take 32 seed) (entropyRandom entropy),
+      expectEqual (B.take 32 (B.drop 32 seed)) (entropySessionId entropy),
+      expectEqual
+        (publicOf seed)
+        (Some (publicKeyBytes (publicKey (entropyKey entropy)))),
+    ]
+
+-- | The refusal `want` of `bytes`, or a failure naming what came.
+refusalRow : EntropyRefusal -> Bytes -> Expectation
+refusalRow want bytes = match handshakeEntropy bytes
+  Err got => expectEqual want got
+  Ok _ => fail "\{intToString (B.length bytes)} bytes were accepted"
+
+test "domain: 95 bytes are EntropyShort, 97 bytes are EntropyLong, and an empty input is EntropyShort" = expectAll
+  [
+    refusalRow (EntropyShort 95) (B.take 95 seed),
+    refusalRow (EntropyLong 97) (B.concat [seed, B.take 1 seed]),
+    refusalRow (EntropyShort 0) empty,
+  ]
+
+test "domain: the offer is one suite, one group, TLS 1.3, and the eight schemes in order" = expectAll
+  [
+    expectEqual [0x1303] offeredSuites,
+    expectEqual [0x001d] offeredGroups,
+    expectEqual [0x0304] offeredVersions,
+    expectEqual
+      [0x0403, 0x0503, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601]
+      offeredSchemes,
+  ]
+
+-- # The recording
+
+test "the ClientHello of the recorded session is the message for its host and entropy, in a plaintext record of version 0301" =
+  match readFile (underRoot "tls/test/recorded/openssl_session.json")
+    Err why => fail "could not read the recording: \{why}"
+    Ok text => match recordingOf text
+      Err why => fail why
+      Ok recording => match (
+        identityOf recording.host,
+        handshakeEntropy recording.entropy,
+      )
+        (Ok identity, Ok entropy) =>
+          match clientHelloMessage identity entropy None
+            Err why => fail "the message was refused: \{debug why}"
+            Ok message =>
+              let record = recordOf 22 0x0301 message
+              expectEqual record (B.take (B.length record) recording.client)
+        (Err why, _) => fail why
+        (_, Err why) => fail "the recorded entropy was refused: \{debug why}"

@@ -1,14 +1,16 @@
 {- | Runs one `openssl s_server` for a loopback test, and stops it on every
    path.
 
-   `withServer dir body` writes a self-signed certificate and its key into
-   `dir` (a new certificate for every call), starts
+   `withServer dir setup body` makes a test authority in `dir`
+   (`testkit.authority`: a root, an intermediate and a leaf for localhost,
+   new for every call), starts
 
    > openssl s_server -accept 0 -naccept 1 -tls1_3 -rev -msg
    >   -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups X25519
-   >   -cert <dir>/cert.pem -key <dir>/key.pem -keylogfile <dir>/keylog.txt
+   >   -cert <dir>/leaf.pem -key <dir>/leaf.key -cert_chain <dir>/inter.pem
+   >   -keylogfile <dir>/keylog.txt
 
-   reads the port from the `ACCEPT [::]:<port>` line it prints, runs `body`
+   with the changes `setup` asks for, reads the port from the `ACCEPT [::]:<port>` line it prints, runs `body`
    with the port and the key log path, and then stops the server: it waits
    for the server to exit by itself (`-naccept 1` ends the server with its
    one connection), asks it to terminate after that deadline, kills it after
@@ -22,7 +24,15 @@
    makes it print each protocol message it reads and writes, which the live
    test reads for the KeyUpdate and the close_notify.
 
-   `openssl` missing, or unable to make the certificate or start, is an
+   A `ServerSetup` names the leaf key (P-256 or RSA-2048), the groups the
+   server accepts, the number of tickets (`-num_tickets`), whether it asks
+   for a client certificate (`-verify 1`) or requires one (`-Verify 1`), and
+   whether it answers a ClientHello with a HelloRetryRequest that holds a
+   cookie (`-stateless`). With `-rev` the server does not take the stateless
+   path, so a setup that is `stateless` and `reversed` is an `Err`: it would
+   run a session that never retries.
+
+   `openssl` missing, or unable to make the authority or start, is an
    `Err` that names the tool: the live test fails, it never skips.
 
    The server's synchronous handle (`process.start`, `tryRead`, `pollExit`,
@@ -31,7 +41,6 @@
    deadlines are loop bounds a reader sees at once. -}
 import bytes as B
 import bytes.{Bytes}
-import fs.{isFile}
 import list.{findMap, last}
 import process.{
   ExitStatus(..),
@@ -48,12 +57,48 @@ import process.{
   start,
   tryRead,
 }
-import string.{lines, split, startsWith, toInt, trim}
+import string.{join, lines, split, startsWith, toInt, trim}
 import test_process.{boundedVerbSeconds}
 import time.{elapsedSince, millis, monotonic, sleep}
+import testkit.authority.{LeafKey(..), makeAuthority, toolFailure}
 
--- | Where the running server listens and where it writes its key log.
-public export data ServerInfo = ServerInfo { port : Int, keyLogPath : String }
+-- | Whether the server asks the client for a certificate.
+public export data ClientAuth =
+  | NoClientCertificate
+  | AskForCertificate
+  | RequireCertificate
+  deriving (Eq, Debug)
+
+-- | What differs between the servers of different tests.
+public export data ServerSetup = ServerSetup {
+  leaf : LeafKey,
+  groups : List String,
+  tickets : Option Int,
+  clientAuth : ClientAuth,
+  stateless : Bool,
+  reversed : Bool,
+} deriving (Eq, Debug)
+
+{- | The server of the straight-line session: a P-256 leaf, X25519, the
+   tickets OpenSSL sends by default, no client certificate, replies reversed. -}
+export
+defaultSetup : ServerSetup
+defaultSetup = ServerSetup {
+  leaf = EcLeaf,
+  groups = ["X25519"],
+  tickets = None,
+  clientAuth = NoClientCertificate,
+  stateless = False,
+  reversed = True,
+}
+
+-- | Where the running server listens, where it writes its key log, and the
+-- DER of the root that signed its chain.
+public export data ServerInfo = ServerInfo {
+  port : Int,
+  keyLogPath : String,
+  rootDer : Bytes,
+}
 
 -- | What is left once the server is stopped.
 public export data ServerEnd = ServerEnd {
@@ -76,53 +121,44 @@ exitSeconds = 20
 graceSeconds : Int
 graceSeconds = 3
 
+-- | The command-line words of the options of `setup` that take an argument or
+-- stand alone.
+setupArgs : ServerSetup -> List String
+setupArgs setup =
+  (if setup.reversed then ["-rev"] else [])
+    ++ (if setup.stateless then ["-stateless"] else [])
+    ++ ["-groups", join ":" setup.groups]
+    ++ (match setup.tickets
+      Some n => ["-num_tickets", intToString n]
+      None => [])
+    ++ (match setup.clientAuth
+      NoClientCertificate => []
+      AskForCertificate => ["-verify", "1"]
+      RequireCertificate => ["-Verify", "1"])
+
 -- | The server's command line after `s_server`.
-serverArgs : String -> List String
-serverArgs dir = [
-  "s_server",
-  "-accept",
-  "0",
-  "-naccept",
-  "1",
-  "-tls1_3",
-  "-rev",
-  "-msg",
-  "-ciphersuites",
-  "TLS_CHACHA20_POLY1305_SHA256",
-  "-groups",
-  "X25519",
-  "-cert",
-  "\{dir}/cert.pem",
-  "-key",
-  "\{dir}/key.pem",
-  "-keylogfile",
-  "\{dir}/keylog.txt",
-]
-
--- | The command that makes the certificate and its key.
-certificateArgs : String -> List String
-certificateArgs dir = [
-  "req",
-  "-x509",
-  "-newkey",
-  "ec",
-  "-pkeyopt",
-  "ec_paramgen_curve:P-256",
-  "-nodes",
-  "-keyout",
-  "\{dir}/key.pem",
-  "-out",
-  "\{dir}/cert.pem",
-  "-days",
-  "1",
-  "-subj",
-  "/CN=localhost",
-]
-
--- | The failure text for an `openssl` that is not there or that failed.
-toolFailure : String -> Int -> String -> String
-toolFailure what code detail =
-  "openssl \{what}: exit \{intToString code}, \{trim detail}. The live loopback test needs the `openssl` command line tool (3.x) on PATH."
+serverArgs : String -> ServerSetup -> List String
+serverArgs dir setup =
+  [
+      "s_server",
+      "-accept",
+      "0",
+      "-naccept",
+      "1",
+      "-tls1_3",
+      "-msg",
+      "-ciphersuites",
+      "TLS_CHACHA20_POLY1305_SHA256",
+      "-cert",
+      "\{dir}/leaf.pem",
+      "-key",
+      "\{dir}/leaf.key",
+      "-cert_chain",
+      "\{dir}/inter.pem",
+      "-keylogfile",
+      "\{dir}/keylog.txt",
+    ]
+    ++ setupArgs setup
 
 -- | The absolute path of the `openssl` on PATH. `process.start` takes an
 -- absolute program path only.
@@ -138,18 +174,6 @@ locateOpenssl () = match boundedVerbSeconds 10 "sh" ["-c", "command -v openssl"]
       Err (toolFailure "lookup" 0 "`command -v openssl` named no file")
   Ok (code, _, err) =>
     Err (toolFailure "lookup" code "`command -v openssl` found nothing \{err}")
-
--- | Writes the certificate and key of a run into `dir`.
-makeCertificate : String -> <Exec, FileRead> Result String Unit
-makeCertificate dir =
-  match boundedVerbSeconds 30 "openssl" (certificateArgs dir)
-    Err e =>
-      Err
-        "openssl req could not run: \{e}. The live loopback test needs the `openssl` command line tool."
-    Ok (0, _, _) => match (isFile "\{dir}/cert.pem", isFile "\{dir}/key.pem")
-      (Ok True, Ok True) => Ok ()
-      _ => Err "openssl req exited 0 and wrote no certificate"
-    Ok (code, _, err) => Err (toolFailure "req" code err)
 
 -- # Output
 
@@ -283,19 +307,24 @@ finish p out err keyLogPath =
    names the tool. -}
 export
 withServer : String ->
+  ServerSetup ->
   (ServerInfo -> <e> Result String a) ->
-  <Exec, Clock, FileRead | e> Result String (a, ServerEnd)
-withServer dir body = do
-  path <- locateOpenssl ()
-  () <- makeCertificate dir
-  match start path (options dir)
-    Err (StartRejected why) =>
-      Err
-        "openssl s_server could not be started (\{rejection why}): the `openssl` command line tool is needed on PATH"
-    Err (StartCleanupPending why _) =>
-      Err
-        "openssl s_server could not be started (\{rejection why}) and the half-launched process may still run: stop any `openssl s_server` left (`pgrep -a openssl`) and run the test again"
-    Ok p => runStarted p dir body
+  <Exec, Clock, FileRead, FileWrite | e> Result String (a, ServerEnd)
+withServer dir setup body =
+  if setup.stateless && setup.reversed then
+    Err
+      "openssl s_server does not retry a ClientHello under -rev: a stateless setup must not be reversed"
+  else do
+    path <- locateOpenssl ()
+    rootDer <- makeAuthority dir setup.leaf
+    match start path (options dir setup)
+      Err (StartRejected why) =>
+        Err
+          "openssl s_server could not be started (\{rejection why}): the `openssl` command line tool is needed on PATH"
+      Err (StartCleanupPending why _) =>
+        Err
+          "openssl s_server could not be started (\{rejection why}) and the half-launched process may still run: stop any `openssl s_server` left (`pgrep -a openssl`) and run the test again"
+      Ok p => runStarted p dir rootDer body
 
 -- | The part of a refused launch a message can name.
 rejection : ProcessError -> String
@@ -303,9 +332,9 @@ rejection (SpawnFailed _ code detail) = "errno \{intToString code}: \{detail}"
 rejection (InvalidSpawn detail) = "invalid spawn: \{detail}"
 rejection _ = "another launch error"
 
-options : String -> SpawnOptions
-options dir = SpawnOptions {
-  argv = serverArgs dir,
+options : String -> ServerSetup -> SpawnOptions
+options dir setup = SpawnOptions {
+  argv = serverArgs dir setup,
   cwd = dir,
   env = [],
   stdin = Null,
@@ -318,15 +347,20 @@ options dir = SpawnOptions {
 -- `body` gave.
 runStarted : Process p ->
   String ->
+  Bytes ->
   (ServerInfo -> <e> Result String a) ->
   <Exec p, Clock, FileRead | e> Result String (a, ServerEnd)
-runStarted p dir body =
+runStarted p dir rootDer body =
   let out = Ref empty
   let err = Ref empty
   let keyLogPath = "\{dir}/keylog.txt"
   let ran = do
     port <- awaitPort p out err (monotonic ())
-    body ServerInfo { port = port, keyLogPath = keyLogPath }
+    body ServerInfo {
+      port = port,
+      keyLogPath = keyLogPath,
+      rootDer = rootDer,
+    }
   let ended = finish p out err keyLogPath
   match ran
     Ok value => Ok (value, ended)

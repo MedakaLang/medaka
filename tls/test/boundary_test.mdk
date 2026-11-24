@@ -16,6 +16,14 @@
    dependency's test kit, and one that prints, each get their findings,
    named, and nothing else is found.
 
+   The entropy fence holds the one place that can make a `HandshakeEntropy`
+   from bytes: no module of `tls/lib` but `lib/client_hello.mdk` imports
+   `handshakeEntropy`. An import of `lib.client_hello` is allowed only as a
+   group import that does not name it, so a wildcard, an alias, a bare import
+   and a single-name import of the module are refused as well. The real-tree
+   row reads the compiler's parse of every other module and counts the modules
+   it judged; the controls write a scratch `tls/lib` module for each form.
+
    The import fence holds the names `tls/lib` takes from `xcrypto/lib`
    (design § 3): each import of an `xcrypto` module is a group import,
    `import xcrypto.lib.m.{a, b}`, whose module and every member are on
@@ -34,7 +42,7 @@
    Runs natively: the checker spawns the compiler, and the interpreter binds no
    subprocess extern. -}
 import list.{lookup, replicate}
-import string.{join}
+import string.{contains, join}
 import test.{
   Expectation,
   expectAll,
@@ -42,6 +50,7 @@ import test.{
   expectEqual,
   expectNoFindings,
   expectNotEqual,
+  expectTrue,
   fail,
 }
 import test_process.{medakaBin, scratchDir, underRoot}
@@ -74,6 +83,7 @@ import xcrypto.testkit.scratch.{
 expectedLib : List String
 expectedLib = [
   "lib/alert.mdk",
+  "lib/client_hello.mdk",
   "lib/codec_error.mdk",
   "lib/extensions.mdk",
   "lib/handshake.mdk",
@@ -289,10 +299,11 @@ fenceOf label path = do
 -- | `grade` of the fence over the scratch module `source`, written as a
 -- `scratch_fence` module under `tls/lib/` of a scratch tree and read by the
 -- compiler's own parse.
-withScratchModule : String ->
+withScratchModule : (String -> List Sexp -> (Int, List String)) ->
+  String ->
   (Result String (Int, List String) -> Expectation) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-withScratchModule source grade =
+withScratchModule judge source grade =
   let bin = medakaBin ()
   withTree
     [(scratchModule, source)]
@@ -301,7 +312,7 @@ withScratchModule source grade =
       Ok out => grade (do
         parsed <- parseInto bin out "\{dir}/\{scratchModule}"
         decls <- parsed
-        Ok (fenceReport scratchModule decls)))
+        Ok (judge scratchModule decls)))
 
 -- | The path of the scratch module in its tree.
 scratchModule : String
@@ -313,8 +324,10 @@ fenceRow : String ->
   Int ->
   List String ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-fenceRow source crossings findings = withScratchModule source (report =>
-  expectEqual (Ok (crossings, findings)) report)
+fenceRow source crossings findings = withScratchModule
+  fenceReport
+  source
+  (report => expectEqual (Ok (crossings, findings)) report)
 
 test "real tree: every xcrypto import of tls/lib is a group of listed names, and the fence judged at least one" =
   match traverse (m => fenceOf m (underRoot "tls/\{m}")) expectedLib
@@ -361,4 +374,119 @@ test "fence: the tag of mac, which returns Bytes, is refused; macVerify, the aud
     fenceRow "import xcrypto.lib.derive.{MacKey, mac}\n" 1 [
       "\{scratchModule}: imports mac from xcrypto.lib.derive, which the fence does not list",
     ],
+  ]
+
+-- # The entropy fence
+
+-- | The module whose import of `handshakeEntropy` is refused, as its import
+-- path spells it.
+entropyModule : List String
+entropyModule = ["lib", "client_hello"]
+
+-- | The function that makes a `HandshakeEntropy` from bytes.
+entropyConstructor : String
+entropyConstructor = "handshakeEntropy"
+
+-- | The findings of one import in the module at `path`.
+entropyUse : String -> Use -> List String
+entropyUse path use =
+  if not (elem "client_hello" use.segments) then
+    []
+  else if use.shape == "UseGroup"
+    && use.segments == entropyModule then match membersOf use.rest
+    None =>
+      ["\{path}: imports lib.client_hello with members the reader cannot name"]
+    Some names =>
+      if elem entropyConstructor names then
+        [
+          "\{path}: imports \{entropyConstructor} from lib.client_hello, which only lib/client_hello.mdk may do",
+        ]
+      else
+        []
+  else
+    [
+      "\{path}: imports \{join "." use.segments} as \{use.shape}; only a group import of lib.client_hello that does not name \{entropyConstructor} is allowed",
+    ]
+
+{- | How many imports of `lib.client_hello` the parse `decls` of `path` holds,
+   and the findings of the entropy fence over them. An import the reader
+   cannot name is a finding. -}
+entropyReport : String -> List Sexp -> (Int, List String)
+entropyReport path decls =
+  let uses = map useModule (nodesTagged "DUse" decls)
+  let named = filterMap (u => u) uses
+  (
+    count (u => elem "client_hello" u.segments) named,
+    replicate
+        (count isNone uses)
+        "\{path}: an import whose module the reader cannot name"
+      ++ flatMap (entropyUse path) named,
+  )
+
+-- | The entropy fence over the compiler's parse of the module at `path`.
+entropyOf : String ->
+  String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
+entropyOf label path = do
+  parsed <- moduleDecls path
+  decls <- parsed
+  Ok (entropyReport label decls)
+
+-- | The module that makes the entropy, as `expectedLib` names it.
+entropyHome : String
+entropyHome = "lib/client_hello.mdk"
+
+test "real tree: no module of tls/lib but client_hello.mdk imports handshakeEntropy, and client_hello.mdk defines it" =
+  let others = filter (/= entropyHome) expectedLib
+  match (
+    traverse (m => entropyOf m (underRoot "tls/\{m}")) others,
+    readFile (underRoot "tls/\{entropyHome}"),
+  )
+    (Ok reports, Ok source) => expectAll [
+      expectTrue (elem entropyHome expectedLib),
+      expectEqual (length expectedLib - 1) (length reports),
+      expectNoFindings "the real tls tree" (Ok (flatMap snd reports)),
+      expectTrue (contains "\n\{entropyConstructor} : " source),
+    ]
+    (Err why, _) => fail "the fence could not run: \{why}"
+    (_, Err why) => fail "could not read \{entropyHome}: \{why}"
+
+-- | The row of one scratch module under the entropy fence.
+entropyRow : String ->
+  Int ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+entropyRow source crossings findings = withScratchModule
+  entropyReport
+  source
+  (report => expectEqual (Ok (crossings, findings)) report)
+
+test "entropy fence: a group import that leaves handshakeEntropy out is accepted; naming it, and every other form of importing lib.client_hello, are refused" = expectAll
+  [
+    entropyRow
+      "import lib.client_hello.{HandshakeEntropy, clientHelloMessage}\n"
+      1
+      [],
+    entropyRow "import lib.client_hello.{handshakeEntropy}\n" 1 [
+      "\{scratchModule}: imports handshakeEntropy from lib.client_hello, which only lib/client_hello.mdk may do",
+    ],
+    entropyRow
+      "import lib.client_hello.{HandshakeEntropy, handshakeEntropy}\n"
+      1
+      [
+        "\{scratchModule}: imports handshakeEntropy from lib.client_hello, which only lib/client_hello.mdk may do",
+      ],
+    entropyRow "import lib.client_hello.*\n" 1 [
+      "\{scratchModule}: imports lib.client_hello as UseWild; only a group import of lib.client_hello that does not name handshakeEntropy is allowed",
+    ],
+    entropyRow "import lib.client_hello as C\n" 1 [
+      "\{scratchModule}: imports lib.client_hello as UseAlias; only a group import of lib.client_hello that does not name handshakeEntropy is allowed",
+    ],
+    entropyRow "import lib.client_hello.handshakeEntropy\n" 1 [
+      "\{scratchModule}: imports lib.client_hello.handshakeEntropy as UseName; only a group import of lib.client_hello that does not name handshakeEntropy is allowed",
+    ],
+    entropyRow "import lib.client_hello\n" 1 [
+      "\{scratchModule}: imports lib.client_hello as UseName; only a group import of lib.client_hello that does not name handshakeEntropy is allowed",
+    ],
+    entropyRow "import bytes.{Bytes}\nimport lib.wire.{uint8Bytes}\n" 0 [],
   ]

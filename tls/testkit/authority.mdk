@@ -1,0 +1,182 @@
+{- | A test certificate authority for `openssl s_server`, made with the
+   `openssl` command line tool in a directory the caller owns.
+
+   `makeAuthority dir leafKey` writes a chain of three: a root (P-256,
+   `CA:TRUE` critical, keyCertSign), an intermediate under it (P-256,
+   `CA:TRUE, pathlen:0`) and a leaf for `localhost` (CA:FALSE,
+   digitalSignature, extendedKeyUsage serverAuth, subjectAltName
+   `DNS:localhost`) whose key is P-256 or RSA-2048 as `leafKey` says. The
+   root is valid for two days and the others for the day the chain is made,
+   from the clock of the machine that makes it, so a recording keeps the
+   time it was made at (`testkit.record_loopback`).
+
+   The files are `root.pem`, `inter.pem`, `leaf.pem` and the leaf's key
+   `leaf.key`; a server is given `leaf.pem` and `leaf.key` and sends
+   `inter.pem` as the rest of its chain. `makeAuthority` returns the DER of
+   the root, the one trust anchor of the chain. Every key is made here and
+   stays in `dir`: no key is committed, and a run makes a new chain.
+
+   `openssl` missing, or failing on one of the steps, is an `Err` that names
+   the step and the tool. -}
+import bytes as B
+import bytes.{Bytes}
+import fs.{isFile}
+import string.{trim}
+import test_process.{boundedVerbSeconds}
+
+-- | The key of the leaf certificate.
+public export data LeafKey = EcLeaf | RsaLeaf deriving (Eq, Debug)
+
+-- | The failure text for an `openssl` that is not there or that failed.
+export
+toolFailure : String -> Int -> String -> String
+toolFailure what code detail =
+  "openssl \{what}: exit \{intToString code}, \{trim detail}. The live loopback test needs the `openssl` command line tool (3.x) on PATH."
+
+-- | Runs `openssl` on `args`; `what` names the step in a failure.
+openssl : String -> List String -> <Exec> Result String Unit
+openssl what args = match boundedVerbSeconds 60 "openssl" args
+  Err e =>
+    Err
+      "openssl \{what} could not run: \{e}. The live loopback test needs the `openssl` command line tool."
+  Ok (0, _, _) => Ok ()
+  Ok (code, _, err) => Err (toolFailure what code err)
+
+-- | The extensions of the root.
+rootExtensions : List String
+rootExtensions = [
+  "-addext",
+  "basicConstraints=critical,CA:TRUE",
+  "-addext",
+  "keyUsage=critical,keyCertSign,cRLSign",
+]
+
+-- | The extension file of the intermediate.
+interExtensionFile : String
+interExtensionFile =
+  """basicConstraints = critical, CA:TRUE, pathlen:0
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+"""
+
+-- | The extension file of the leaf.
+leafExtensionFile : String
+leafExtensionFile =
+  """basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:localhost
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+"""
+
+-- | The `req -newkey` arguments of a P-256 key.
+ecKey : List String
+ecKey = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256"]
+
+-- | The `req -newkey` arguments for a key of `leafKey`.
+keyArgs : LeafKey -> List String
+keyArgs EcLeaf = ecKey
+keyArgs RsaLeaf = ["-newkey", "rsa:2048"]
+
+-- | Makes the key and certificate request for `subject`, then the
+-- certificate under `issuer` with the extensions of `extFile`.
+issued : String ->
+  String ->
+  List String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <Exec> Result String Unit
+issued dir name key subject issuer extFile days = do
+  () <- openssl
+    "req \{name}"
+    ([
+        "req",
+        "-new",
+        "-nodes",
+        "-keyout",
+        "\{dir}/\{name}.key",
+        "-out",
+        "\{dir}/\{name}.csr",
+        "-subj",
+        subject,
+      ]
+      ++ key)
+  openssl "x509 \{name}" [
+    "x509",
+    "-req",
+    "-in",
+    "\{dir}/\{name}.csr",
+    "-CA",
+    "\{dir}/\{issuer}.pem",
+    "-CAkey",
+    "\{dir}/\{issuer}.key",
+    "-CAcreateserial",
+    "-out",
+    "\{dir}/\{name}.pem",
+    "-days",
+    days,
+    "-extfile",
+    "\{dir}/\{extFile}",
+  ]
+
+{- | The chain of the module comment in `dir` (which must exist), its leaf
+   keyed by `leafKey`. -}
+export
+makeAuthority : String ->
+  LeafKey ->
+  <Exec, FileRead, FileWrite> Result String Bytes
+makeAuthority dir leafKey = do
+  () <- writeFile "\{dir}/inter.ext" interExtensionFile
+  () <- writeFile "\{dir}/leaf.ext" leafExtensionFile
+  () <- openssl
+    "req root"
+    ([
+        "req",
+        "-x509",
+        "-nodes",
+        "-keyout",
+        "\{dir}/root.key",
+        "-out",
+        "\{dir}/root.pem",
+        "-days",
+        "2",
+        "-subj",
+        "/CN=medaka test root",
+      ]
+      ++ ecKey
+      ++ rootExtensions)
+  () <- issued
+    dir
+    "inter"
+    ecKey
+    "/CN=medaka test intermediate"
+    "root"
+    "inter.ext"
+    "2"
+  () <- issued
+    dir
+    "leaf"
+    (keyArgs leafKey)
+    "/CN=localhost"
+    "inter"
+    "leaf.ext"
+    "1"
+  () <- openssl "x509 root DER" [
+    "x509",
+    "-in",
+    "\{dir}/root.pem",
+    "-outform",
+    "DER",
+    "-out",
+    "\{dir}/root.der",
+  ]
+  der <- mapErr
+    (e => "could not read the root certificate: \{e}")
+    (readFileBytes "\{dir}/root.der")
+  match isFile "\{dir}/leaf.pem"
+    Ok True => Ok (B.fromArrayAssumeByteDomain der)
+    _ => Err "openssl wrote no leaf certificate"

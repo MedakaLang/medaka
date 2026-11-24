@@ -62,15 +62,18 @@ test "real tree: the row of record_vectors.json names its command, versions, ent
           "one"
           "not one"
 
-test "real tree: the row of openssl_session.json names its recorder, OpenSSL version, entropy source and variation" =
+test "real tree: the row of openssl_session.json names its recorder, OpenSSL version, authority, entropy source and variation" =
   match realRows ()
     Err e => Fail "could not read the ledger: \{e}" "rows" "an Err"
     Ok rows => match filter (r => r.path == "openssl_session.json") rows
       [row] => expectAll [
         expectTrue (contains "tls/testkit/record_loopback.mdk" row.command),
         expectTrue (contains "OpenSSL 3.5.7" row.library),
+        expectTrue (contains "tls/testkit/authority.mdk" row.library),
         expectTrue (contains "medaka tls loopback recorded" row.entropy),
         expectTrue (contains "X25519 key" row.varies),
+        expectTrue (contains "the time" row.varies),
+        expectTrue (contains "the anchor" row.varies),
       ]
       other =>
         Fail

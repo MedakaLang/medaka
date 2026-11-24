@@ -8,6 +8,13 @@
    record straddles two chunks). It is deterministic: nothing in it is
    random, and no clock or socket is read.
 
+   The recording also names the `host` the client asked for, the `time` of
+   the session and the `anchors` (the DER of the root): the replay asks for
+   that host, and a row holds the time to the validity of every certificate
+   the server sent and the anchor to the issuer of the last of them. The
+   record positions the controls name (the change_cipher_spec, the Finished)
+   are found by what the records open to, not typed.
+
    The first test is what the replay claims: the client's bytes equal the
    recorded ones (and OpenSSL accepted those bytes when they were recorded),
    every server record opens, the server Finished verifies, the plaintext
@@ -24,11 +31,14 @@
 import bytes.{Bytes}
 import bytes as B
 import crypto.sha256.{sha256}
-import list.{drop, lookup, take}
+import list.{elemIndex, head, last, lookup, range, replicate, take}
 import list as L
+import time.{DateTime, parseIso}
 import test.{
   Expectation(..),
   expectAll,
+  expectAtLeast,
+  expectAtMost,
   expectEqual,
   expectNotEqual,
   expectTrue,
@@ -42,6 +52,22 @@ import xcrypto.lib.x25519.{
   publicKeyFromBytes,
 }
 import lib.alert.{AlertDescription(..)}
+import x509.lib.certificate.{
+  Certificate(..),
+  Validity(..),
+  certificateFromDer,
+}
+import x509.lib.names.{serverIdentity}
+import lib.handshake.{
+  Frame,
+  HandshakeType(..),
+  emptyJoiner,
+  handshakeTypeCode,
+  headerSize,
+  popFrame,
+  pushFragment,
+}
+import lib.messages.{CertificateEntry(..), HandshakeMessage(..), messageOf}
 import lib.key_schedule.{
   clientHandshakeTrafficLabel,
   deriveSecret,
@@ -96,7 +122,10 @@ replay recording entropy server chunk =
     reversePlan
       (B.encodeUtf8 recording.requestOne)
       (B.encodeUtf8 recording.requestTwo)
-  let result = runClient entropy plan sendNowhere receive
+  let result = match serverIdentity recording.host
+    Err why =>
+      Err (Unexpected "the recorded host is not an identity: \{debug why}")
+    Ok identity => runClient identity entropy plan sendNowhere receive
   (result, B.length !unread)
 
 -- | The error of a run, if it stopped on one.
@@ -185,60 +214,109 @@ flipped i bytes =
 recordAt : Int -> Bytes -> Option (Int, Record)
 recordAt index stream = L.get index (recordsOf stream)
 
--- | The index of the server Finished among the records of the server stream.
--- Before it come the ServerHello, a change_cipher_spec, and the protected
--- EncryptedExtensions, Certificate and CertificateVerify.
-finishedIndex : Int
-finishedIndex = 5
-
 -- | The outer type of every record of a stream.
 outerTypes : Bytes -> List ContentType
 outerTypes stream = map (pair => (snd pair).contentType) (recordsOf stream)
 
-test "controls: the named inputs exist (record types, the Finished at record 5, the key bit)" = withRecording
-  (recording =>
-    let types = outerTypes recording.server
-    expectAll [
-      expectEqual
-        [
-          Handshake, ChangeCipherSpec, ApplicationData, ApplicationData,
-          ApplicationData, ApplicationData
-        ]
-        (take 6 types),
-      match replay recording recording.entropy recording.server 97
-        (Ok outcome, _) => finishedIsLastOf recording outcome
-        (Err why, _) => fail "the replay stopped: \{debug why}",
-      keyBitMatters recording.entropy,
-    ])
+-- | A handshake message the server sent under its handshake keys: the index,
+-- offset and size of its record, what the record opens to, and the protection
+-- that opens it.
+data Opened = Opened {
+  index : Int,
+  offset : Int,
+  size : Int,
+  plain : Bytes,
+  before : Protection,
+}
 
--- | The server Finished: record 5 opens, under the server handshake secret,
--- to a handshake message of type 20 and 36 bytes whose last byte exists.
-finishedIsLastOf : Recording -> Outcome -> Expectation
-finishedIsLastOf recording outcome = match finishedOf recording outcome
-  None => fail "record 5 does not open to the server Finished"
-  Some (_, _, content, _) =>
-    expectEqual (20, 36) (U8.toInt content[0], B.length content)
+-- | Whether the handshake message `content` is of type `t`.
+isType : HandshakeType -> Bytes -> Bool
+isType t content =
+  B.length content > 0 && U8.toInt content[0] == handshakeTypeCode t
 
--- | The offset and length of record 5, the content it opens to, and the
--- protection that opens it.
-finishedOf : Recording -> Outcome -> Option (Int, Int, Bytes, Protection)
-finishedOf recording outcome = do
+-- | The protected records of the stream in order, opened under `state`, up to
+-- and including the first that opens to a Finished. Records of another outer
+-- type are skipped; a record that does not open to a handshake message ends
+-- the list.
+flightOf : Protection -> List (Int, (Int, Record)) -> List Opened
+flightOf _ [] = []
+flightOf state ((i, (at, record)) :: rest) = match record.contentType
+  ApplicationData => match unprotect state record
+    Ok (Handshake, content, next) =>
+      let here = Opened {
+        index = i,
+        offset = at,
+        size = B.length record.fragment + 5,
+        plain = content,
+        before = state,
+      }
+      if isType FinishedType content then [here] else here :: flightOf next rest
+    _ => []
+  _ => flightOf state rest
+
+-- | The records the controls name, found by what they open to.
+data Landmarks = Landmarks {
+  changeSpec : Int,
+  firstProtected : Int,
+  flight : List Opened,
+  finished : Opened,
+}
+
+-- | The landmarks of a recording whose replay completed as `outcome`.
+landmarksOf : Recording -> Outcome -> Option Landmarks
+landmarksOf recording outcome = do
   secret <- lookup "SERVER_HANDSHAKE_TRAFFIC_SECRET" outcome.secrets
-  protections <- openedBefore
-    (protectionOf secret)
-    (take 3 (drop 2 (recordsOf recording.server)))
-  (at, record) <- recordAt finishedIndex recording.server
-  match unprotect protections record
-    Ok (Handshake, content, _) =>
-      Some (at, B.length record.fragment + 5, content, protections)
-    _ => None
+  ccs <- elemIndex ChangeCipherSpec (outerTypes recording.server)
+  let flight =
+    flightOf
+      (protectionOf secret)
+      (L.zip
+        (range 0 (length (recordsOf recording.server)))
+        (recordsOf recording.server))
+  begin <- head flight
+  end <- last flight
+  if isType FinishedType end.plain then
+    Some Landmarks {
+      changeSpec = ccs,
+      firstProtected = begin.index,
+      flight = flight,
+      finished = end,
+    }
+  else
+    None
 
--- | The protection after opening the records given, in order.
-openedBefore : Protection -> List (Int, Record) -> Option Protection
-openedBefore state [] = Some state
-openedBefore state ((_, record) :: rest) = match unprotect state record
-  Ok (_, _, next) => openedBefore next rest
-  Err _ => None
+-- | `check` of a recording that replays and whose landmarks are found.
+withLandmarks : (Recording -> Landmarks -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withLandmarks check = withRecording
+  (recording => match replay recording recording.entropy recording.server 97
+    (Err why, _) => fail "the replay stopped: \{debug why}"
+    (Ok outcome, _) => match landmarksOf recording outcome
+      None => fail "the server stream has no flight that ends in a Finished"
+      Some marks => check recording marks)
+
+test "controls: the named inputs exist (record types, the flight and its Finished, the key bit)" = withLandmarks
+  (recording =>
+    marks =>
+      let types = outerTypes recording.server
+      expectAll [
+        expectEqual
+          (Handshake
+            :: ChangeCipherSpec
+            :: replicate (marks.finished.index - 2) ApplicationData)
+          (take marks.finished.index types),
+        expectEqual 1 marks.changeSpec,
+        expectEqual
+          (map handshakeTypeCode [
+            EncryptedExtensionsType,
+            CertificateType,
+            CertificateVerifyType,
+            FinishedType,
+          ])
+          (map (o => U8.toInt o.plain[0]) marks.flight),
+        expectEqual (headerSize + 32) (B.length marks.finished.plain),
+        keyBitMatters recording.entropy,
+      ])
 
 -- | Whether flipping bit 0 of byte 16 of the private key (the clamping of
 -- X25519 changes bits 0 to 2 of byte 0 and bits 6 and 7 of byte 31 only)
@@ -257,48 +335,101 @@ publicOf entropy = match privateKeyFromBytes (B.drop 64 entropy)
   Ok priv => Some (publicKeyBytes (publicKey priv))
   Err _ => None
 
+-- # The host, the time and the anchor
+
+-- | The certificates the server sent, in order, as the Certificate message
+-- of the flight holds them.
+sentCertificates : Landmarks -> Option (List Certificate)
+sentCertificates marks = do
+  opened <- find (o => isType CertificateType o.plain) marks.flight
+  frame <- framed opened.plain
+  match messageOf 32 frame
+    Ok (CertificateMessage message) =>
+      traverse (e => fromResult (certificateFromDer e.certData)) message.entries
+    _ => None
+
+-- | The one frame that `content` holds.
+framed : Bytes -> Option Frame
+framed content = match pushFragment content emptyJoiner
+  Err _ => None
+  Ok joiner => match popFrame joiner
+    Ok (Some (frame, _)) => Some frame
+    _ => None
+
+-- | `time` lies inside the validity of `cert`.
+validAt : DateTime -> Certificate -> Expectation
+validAt time cert = expectAll [
+  expectAtLeast cert.validity.notBefore time,
+  expectAtMost cert.validity.notAfter time,
+]
+
+test "recording: the host is an identity, the time is inside the validity of every certificate sent, and the anchor is the issuer of the last of them" = withLandmarks
+  (recording =>
+    marks => match (
+      serverIdentity recording.host,
+      parseIso recording.time,
+      sentCertificates marks,
+      recording.anchors,
+    )
+      (Ok _, Some time, Some sent, [anchor]) => match (
+        last sent,
+        certificateFromDer anchor,
+      )
+        (Some top, Ok root) => expectAll [
+          expectEqual 2 (length sent),
+          expectAll (map (validAt time) (root :: sent)),
+          expectEqual top.issuer root.subject,
+        ]
+        _ => fail "the anchor or the last certificate could not be read"
+      _ =>
+        fail
+          "the recording needs an identity as host, an ISO time, certificates in the flight and one anchor")
+
 -- # Controls
 
-test "control: one byte inside an encrypted server record is bad_record_mac, and the unchanged stream opens" = withRecording
-  (recording => match recordAt 2 recording.server
-    None => fail "the server stream has no record 2"
-    Some (at, record) =>
-      let changed = flipped (at + 5) recording.server
-      let (refused, _) = replay recording recording.entropy changed 97
-      let (accepted, _) = replay recording recording.entropy recording.server 97
-      expectAll [
-        expectEqual ApplicationData record.contentType,
-        expectTrue (B.length record.fragment >= 17),
-        expectEqual (Some BadRecordMac) (alertOfRun refused),
-        expectEqual None (errorOf accepted),
-      ])
+test "control: one byte inside an encrypted server record is bad_record_mac, and the unchanged stream opens" = withLandmarks
+  (recording =>
+    marks =>
+      let first = marks.firstProtected
+      match recordAt first recording.server
+        None => fail "the server stream has no record \{first}"
+        Some (at, record) =>
+          let changed = flipped (at + 5) recording.server
+          let (refused, _) = replay recording recording.entropy changed 97
+          let (accepted, _) =
+            replay recording recording.entropy recording.server 97
+          expectAll [
+            expectEqual ApplicationData record.contentType,
+            expectTrue (B.length record.fragment >= 17),
+            expectEqual (Some BadRecordMac) (alertOfRun refused),
+            expectEqual None (errorOf accepted),
+          ])
 
-test "control: the server Finished with its last byte changed, sealed under the server's own key, is refused; sealed unchanged it is the recorded record" = withRecording
-  (recording => match replay recording recording.entropy recording.server 97
-    (Err why, _) => fail "the replay stopped: \{debug why}"
-    (Ok outcome, _) => match finishedOf recording outcome
-      None => fail "record 5 does not open to the server Finished"
-      Some (at, size, content, before) =>
-        let last = B.length content - 1
-        let original = B.sliceClamped at (at + size) recording.server
-        let resealed = reseal before content
-        let changed = reseal before (flipped last content)
-        expectAll [
-          expectEqual (Some original) resealed,
-          match changed
-            None => fail "the changed Finished could not be sealed"
-            Some record =>
-              let (refused, _) =
-                replay
-                  recording
-                  recording.entropy
-                  (replaced recording.server at size record)
-                  97
-              expectAll [
-                expectEqual (Some FinishedRefused) (errorOf refused),
-                expectEqual (Some DecryptError) (alertOfRun refused),
-              ],
-        ])
+test "control: the server Finished with its last byte changed, sealed under the server's own key, is refused; sealed unchanged it is the recorded record" = withLandmarks
+  (recording =>
+    marks =>
+      let Opened { offset = at, size = size, plain = content, before = before } =
+        marks.finished
+      let last = B.length content - 1
+      let original = B.sliceClamped at (at + size) recording.server
+      let resealed = reseal before content
+      let changed = reseal before (flipped last content)
+      expectAll [
+        expectEqual (Some original) resealed,
+        match changed
+          None => fail "the changed Finished could not be sealed"
+          Some record =>
+            let (refused, _) =
+              replay
+                recording
+                recording.entropy
+                (replaced recording.server at size record)
+                97
+            expectAll [
+              expectEqual (Some FinishedRefused) (errorOf refused),
+              expectEqual (Some DecryptError) (alertOfRun refused),
+            ],
+      ])
 
 -- | The record that carries `content` as a handshake message under `state`.
 reseal : Protection -> Bytes -> Option Bytes
@@ -374,36 +505,47 @@ verdictAfter recording index payload =
       (Err (Unexpected _), _) => "unexpected"
       (Err other, _) => debug other
 
-test "ccs: the recorded change_cipher_spec is the single byte 01 before the Finished; one more such record before the Finished is dropped" = withRecording
-  (recording => match recordAt 1 recording.server
-    None => fail "the server stream has no record 1"
-    Some (_, record) => expectAll [
-      expectEqual ChangeCipherSpec record.contentType,
-      expectEqual (B.fromArrayAssumeByteDomain [|1|]) record.fragment,
-      expectEqual "ok" (verdictAfter recording 1 [1]),
-      expectEqual "ok" (verdictAfter recording 3 [1]),
-    ])
+test "ccs: the recorded change_cipher_spec is the single byte 01 before the Finished; one more such record before the Finished is dropped" = withLandmarks
+  (recording =>
+    marks => match recordAt marks.changeSpec recording.server
+      None => fail "the server stream has no record \{marks.changeSpec}"
+      Some (_, record) => expectAll [
+        expectEqual ChangeCipherSpec record.contentType,
+        expectEqual (B.fromArrayAssumeByteDomain [|1|]) record.fragment,
+        expectEqual "ok" (verdictAfter recording marks.changeSpec [1]),
+        expectEqual "ok" (verdictAfter recording (marks.finished.index - 2) [1]),
+      ])
 
-test "ccs: before the Finished, a value other than 01 and a payload of two bytes are unexpected_message; the single byte 01 is dropped" = withRecording
-  (recording => expectAll [
-    expectEqual "ok" (verdictAfter recording 1 [1]),
-    expectEqual "unexpected" (verdictAfter recording 1 [2]),
-    expectEqual "unexpected" (verdictAfter recording 1 [0]),
-    expectEqual "unexpected" (verdictAfter recording 1 [1, 1]),
-    expectEqual "unexpected" (verdictAfter recording 3 [2]),
-  ])
+test "ccs: before the Finished, a value other than 01 and a payload of two bytes are unexpected_message; the single byte 01 is dropped" = withLandmarks
+  (recording =>
+    marks =>
+      let ccs = marks.changeSpec
+      expectAll [
+        expectEqual "ok" (verdictAfter recording ccs [1]),
+        expectEqual "unexpected" (verdictAfter recording ccs [2]),
+        expectEqual "unexpected" (verdictAfter recording ccs [0]),
+        expectEqual "unexpected" (verdictAfter recording ccs [1, 1]),
+        expectEqual
+          "unexpected"
+          (verdictAfter recording (marks.finished.index - 2) [2]),
+      ])
 
-test "ccs: after the server Finished, any change_cipher_spec, the single byte 01 and the value 02 alike, is unexpected_message; the same 01 before the Finished is dropped" = withRecording
-  (recording => expectAll [
-    expectEqual "ok" (verdictAfter recording 4 [1]),
-    expectEqual "unexpected" (verdictAfter recording finishedIndex [1]),
-    expectEqual "unexpected" (verdictAfter recording finishedIndex [2]),
-  ])
+test "ccs: after the server Finished, any change_cipher_spec, the single byte 01 and the value 02 alike, is unexpected_message; the same 01 before the Finished is dropped" = withLandmarks
+  (recording =>
+    marks =>
+      let finished = marks.finished.index
+      expectAll [
+        expectEqual "ok" (verdictAfter recording (finished - 1) [1]),
+        expectEqual "unexpected" (verdictAfter recording finished [1]),
+        expectEqual "unexpected" (verdictAfter recording finished [2]),
+      ])
 
-test "ccs: an unexpected change_cipher_spec asks for the alert unexpected_message" = withRecording
-  (recording => match splicedAfter 1 (ccsRecord [2]) recording.server
-    None => fail "the server stream has no record 1"
-    Some server =>
-      expectEqual
-        (Some UnexpectedMessage)
-        (alertOfRun (fst (replay recording recording.entropy server 97))))
+test "ccs: an unexpected change_cipher_spec asks for the alert unexpected_message" = withLandmarks
+  (recording =>
+    marks =>
+      match splicedAfter marks.changeSpec (ccsRecord [2]) recording.server
+        None => fail "the server stream has no record \{marks.changeSpec}"
+        Some server =>
+          expectEqual
+            (Some UnexpectedMessage)
+            (alertOfRun (fst (replay recording recording.entropy server 97))))

@@ -6,11 +6,15 @@
    > medaka build tls/testkit/record_loopback.mdk -o <binary>
    > MEDAKA_ROOT=<root> <binary>
 
-   It starts the server of `testkit.openssl_server`, plays the session of
-   `testkit.loopback` with the entropy of `recordedEntropyLabel`, keeps every
+   It starts the server of `testkit.openssl_server` with the P-256 chain of
+   `testkit.authority`, plays the session of `testkit.loopback` for
+   `recordedHost` with the entropy of `recordedEntropyLabel`, keeps every
    byte the socket carried each way, grades the server's key log against the
    client's secrets (a recording whose key log does not match is not
-   written), and writes `tls/test/recorded/openssl_session.json`. It prints
+   written), and writes `tls/test/recorded/openssl_session.json`: the host,
+   the clock at the end of the session (inside the leaf's validity, which
+   starts when the chain is made and lasts a day), and the DER of the root. It
+   prints
    the digest, the size and the OpenSSL version a row of
    `tls/test/RECORDED.toml` states, and the key log grades.
 
@@ -18,10 +22,11 @@
    test of `tls/test/loopback_test.mdk` runs the same session through them.
 
    What a second recording changes: the server's X25519 key, its `random`,
-   its certificate and signature, the tickets and every record it seals, so
-   every byte of the server and client streams and the key log's secrets.
-   What it keeps: the entropy, the requests and the delivered plaintext. The
-   client's streams change too, because its keys come from the server's. -}
+   the three certificates and their keys, the signature, the tickets and
+   every record it seals, the time and the root, so every byte of the server
+   and client streams and the key log's secrets. What it keeps: the host, the
+   entropy, the requests and the delivered plaintext. The client's streams
+   change too, because its keys come from the server's. -}
 import bytes.{Bytes}
 import bytes as B
 import crypto.sha256.{sha256}
@@ -31,7 +36,8 @@ import net.{Connection, close, connect, recv, sendAll, setTimeout}
 import list.{reverse}
 import string.{join, trim}
 import test_process.{boundedVerbSeconds, scratchDir, underRoot}
-import time.{seconds}
+import time.{formatIso, nowDateTime, seconds}
+import x509.lib.names.{ServerIdentity, serverIdentity}
 import testkit.loopback.{
   KeyLogVerdict(..),
   Outcome(..),
@@ -42,11 +48,29 @@ import testkit.loopback.{
   reversePlan,
   runClient,
 }
-import testkit.openssl_server.{ServerEnd(..), ServerInfo(..), withServer}
+import testkit.openssl_server.{
+  ServerEnd(..),
+  ServerInfo(..),
+  defaultSetup,
+  withServer,
+}
 
 -- | The label the recording's 96 bytes of entropy are made from.
 recordedEntropyLabel : String
 recordedEntropyLabel = "medaka tls loopback recorded"
+
+-- | The host the sessions ask for: the name of the leaf of the test authority.
+export
+recordedHost : String
+recordedHost = "localhost"
+
+-- | The identity of `recordedHost`, or why it is not one.
+export
+recordedIdentity : Unit -> Result String ServerIdentity
+recordedIdentity () =
+  mapErr
+    (why => "\{recordedHost} is not a reference identity: \{debug why}")
+    (serverIdentity recordedHost)
 
 -- | The first request line of the session.
 export
@@ -82,28 +106,32 @@ receiveKept conn kept _ = do
 -- | The outcome of the session against the server at `info`, with every chunk
 -- the socket delivered added to `kept`.
 export
-session : Bytes ->
+session : ServerIdentity ->
+  Bytes ->
   Ref (List Bytes) ->
   ServerInfo ->
   <Net "127.0.0.1"> Result String Outcome
-session entropy kept info = match connect "127.0.0.1" info.port
+session identity entropy kept info = match connect "127.0.0.1" info.port
   Err why => Err "could not connect to the server: \{why}"
   Ok conn => match setTimeout conn (seconds 20)
     Err why => Err "could not set the socket timeout: \{why}"
     Ok _ =>
       let plan = reversePlan (B.encodeUtf8 requestOne) (B.encodeUtf8 requestTwo)
-      let result = runClient entropy plan (sendOn conn) (receiveKept conn kept)
+      let result =
+        runClient identity entropy plan (sendOn conn) (receiveKept conn kept)
       bestEffort "the connection is closed whatever the run gave" (close conn)
       mapErr (why => "the client stopped: \{debug why}") result
 
 -- | The recording of a finished session, or why there is none: the key log
 -- must grade `match` on every line and for every secret.
-recordingFrom : Bytes ->
+recordingFrom : String ->
+  Bytes ->
+  Bytes ->
   Outcome ->
   Ref (List Bytes) ->
   ServerEnd ->
   Result String (Recording, List (String, KeyLogVerdict))
-recordingFrom entropy outcome kept ended =
+recordingFrom time rootDer entropy outcome kept ended =
   let grades = keyLogGrades (B.take 32 entropy) outcome.secrets ended.keyLog
   if any (g => snd g /= Matches) grades then
     Err "the key log does not match the client's secrets: \{debug grades}"
@@ -112,6 +140,9 @@ recordingFrom entropy outcome kept ended =
       Recording {
         requestOne = requestOne,
         requestTwo = requestTwo,
+        host = recordedHost,
+        time = time,
+        anchors = [rootDer],
         entropy = entropy,
         client = outcome.sent,
         server = B.concat (reverse !kept),
@@ -127,16 +158,20 @@ record : Unit ->
 record () = do
   versionRun <- boundedVerbSeconds 10 "openssl" ["version"]
   version <- versionText versionRun
+  identity <- recordedIdentity ()
   dir <- scratchDir ()
   let entropy = entropyFor recordedEntropyLabel
   let kept = Ref []
-  let ran = withServer dir (session entropy kept)
+  let ran = withServer dir defaultSetup (info => do
+    outcome <- session identity entropy kept info
+    Ok (outcome, info.rootDer))
   let _ =
     bestEffort
       "the scratch directory is removed whatever happened"
       (runVerb "rm" ["-rf", dir])
-  (outcome, ended) <- ran
-  (recording, grades) <- recordingFrom entropy outcome kept ended
+  ((outcome, rootDer), ended) <- ran
+  let time = formatIso (nowDateTime ())
+  (recording, grades) <- recordingFrom time rootDer entropy outcome kept ended
   let text = recordingText recording
   () <- writeFile (fixturePath ()) text
   let digest = encode (sha256 (B.encodeUtf8 text))

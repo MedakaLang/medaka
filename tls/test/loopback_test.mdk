@@ -3,7 +3,8 @@
 
    One session carries every claim, because every session costs a server, a
    certificate and a handshake: it completes the handshake with
-   ChaCha20-Poly1305 and X25519, sends a line and reads OpenSSL's reply
+   ChaCha20-Poly1305 and X25519 against the chain of the test authority
+   (`testkit.authority`), sends a line and reads OpenSSL's reply
    (`-rev` answers with the line reversed), sends a KeyUpdate that asks for
    the server's, sends a second line under the new keys, sends close_notify
    and reads the server's. The rows of its one test are graded together, so a
@@ -32,8 +33,8 @@ import testkit.loopback.{
   expectedGrades,
   keyLogGrades,
 }
-import testkit.openssl_server.{ServerEnd(..), withServer}
-import testkit.record_loopback.{session}
+import testkit.openssl_server.{ServerEnd(..), defaultSetup, withServer}
+import testkit.record_loopback.{recordedIdentity, session}
 
 -- | The replies OpenSSL's `-rev` gives to the two requests of
 -- `testkit.record_loopback`, which were read off `openssl s_client` by hand
@@ -78,9 +79,14 @@ test "live: handshake, data both ways, KeyUpdate, close_notify, and the key log"
     Err why => fail "no scratch directory: \{why}"
     Ok dir =>
       let entropy = entropyFor "medaka tls loopback live"
-      let graded = match withServer dir (session entropy (Ref []))
+      let graded = match recordedIdentity ()
         Err why => fail why
-        Ok (outcome, ended) => grade entropy outcome ended
+        Ok identity =>
+          let served =
+            withServer dir defaultSetup (session identity entropy (Ref []))
+          match served
+            Err why => fail why
+            Ok (outcome, ended) => grade entropy outcome ended
       let removed = runVerb "rm" ["-rf", dir]
       match removed
         Ok (0, _, _) => graded

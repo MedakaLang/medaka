@@ -13,10 +13,10 @@ varies = "nothing"
 
 [[file]]
 path = "openssl_session.json"
-sha256 = "683e256f404d41ac19a77586fe5c47c8c4f2ba33acfdc9940e46b8483236d919"
-bytes = 4882
+sha256 = "da1347a8630f0103cb64186ab2f4bd2420885f77665f4df129623bb8c5df8f17"
+bytes = 6860
 command = "medaka build tls/testkit/record_loopback.mdk -o <binary> && MEDAKA_ROOT=. <binary>, from the root of the tree"
 python = "not used"
-library = "OpenSSL 3.5.7 9 Jun 2026 (openssl s_server -rev -msg -tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups X25519)"
-entropy = "the client's 96 bytes (random, session id, X25519 private key) are SHA-256 of 'medaka tls loopback recorded 0', '... 1', '... 2', fixed in tls/testkit/record_loopback.mdk; the server's entropy is OpenSSL's own"
-varies = "everything the server chooses: its X25519 key, random, certificate and signature, ticket nonces and ticket bytes, so every server byte and, through the shared keys, every protected client byte, and the key log secrets; the entropy, the two request lines and the delivered plaintext stay the same. The sha256 and the byte count change with each regeneration, so a regeneration needs a new row"
+library = "OpenSSL 3.5.7 9 Jun 2026 (openssl s_server -rev -msg -tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups X25519 -cert leaf.pem -key leaf.key -cert_chain inter.pem, serving the P-256 root, intermediate and leaf that tls/testkit/authority.mdk makes with openssl req and openssl x509)"
+entropy = "the client's 96 bytes (random, session id, X25519 private key) are SHA-256 of 'medaka tls loopback recorded 0', '... 1', '... 2', fixed in tls/testkit/record_loopback.mdk; the server's entropy is OpenSSL's own; the authority's keys are OpenSSL's own"
+varies = "everything the server and the authority choose: the server's X25519 key, random, signature, ticket nonces and ticket bytes; the three certificates, their keys, serial numbers and validity periods; the time (the clock of the machine at the end of the session, ISO 8601) and the anchor (the DER of the new root). So every server byte and, through the shared keys, every protected client byte, and the key log secrets change; the host, the entropy, the two request lines and the delivered plaintext stay the same. The sha256 and the byte count change with each regeneration, so a regeneration needs a new row"
