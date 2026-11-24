@@ -16,6 +16,7 @@ import lib.dbwriter.{
   writeHeader,
 }
 import lib.sqlite.{Db, fromBytes}
+import lib.writer.{IndexOn, TableSchema, WriteTable(..), buildTables}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{RowType, tCells}
 import lib.dberror.{DbError(..), resultCode}
@@ -73,6 +74,15 @@ indexedBytes tables indexSqls = do
     indexSqls
   h <- writeHeader emptyHeader
   build DbImage { header = h, entries = ts ++ ixs }
+
+-- | The bytes of one table written through the typed API, with its indexes.
+export
+typedBytes : TableSchema ->
+  List (List Cell) ->
+  List IndexOn ->
+  Result DbError Bytes
+typedBytes schema rs ixs =
+  buildTables [WriteTable { schema = schema, rows = rs, indexes = ixs }]
 
 tableEntry : (String, List (List Cell)) -> Result DbError Entry
 tableEntry (sql, rows) = map TableEntry (tableFromSql sql rows)

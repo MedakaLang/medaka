@@ -4,7 +4,7 @@
 --        ./index_write_demo <out.db>
 --
 -- Writes ONE table plus TWO single-column secondary indexes into a `.sqlite`
--- file via `buildTableWithIndexes` and `commit`, exercising every index-key shape the write
+-- file via `buildTables` and `commit`, exercising every index-key shape the write
 -- path must get right for `PRAGMA integrity_check` to say `ok`:
 --
 --   CREATE TABLE people(id INTEGER PRIMARY KEY, name TEXT, age INTEGER)
@@ -27,7 +27,9 @@ import lib.writer.{
   TableSchema,
   Column,
   ColType(..),
-  buildTableWithIndexes,
+  IndexOn(..),
+  WriteTable(..),
+  buildTables,
 }
 import lib.dbfile.{commit}
 import lib.recordfmt.{Cell(..)}
@@ -51,8 +53,11 @@ peopleRows = [
   [CInt 5, CText "dave", CInt 25],
 ]
 
-indexes : List (String, String)
-indexes = [("idx_name", "name"), ("idx_age", "age")]
+peopleIndexes : List IndexOn
+peopleIndexes = [
+  IndexOn { indexName = "idx_name", column = "name" },
+  IndexOn { indexName = "idx_age", column = "age" },
+]
 
 main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
@@ -62,7 +67,13 @@ main = match args ()
 run : String -> <Stdout, FileRead, FileWrite> Unit
 run out =
   let res = do
-    img <- buildTableWithIndexes peopleSchema peopleRows indexes
+    img <- buildTables [
+      WriteTable {
+        schema = peopleSchema,
+        rows = peopleRows,
+        indexes = peopleIndexes,
+      },
+    ]
     commit out img
   match res
     Err e => println "Error: \{e}"

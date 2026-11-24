@@ -19,13 +19,8 @@
 
 import test.{Expectation, expectAll, expectEqual, fail}
 import lib.dberror.{DbError}
-import lib.writer.{
-  TableSchema,
-  Column,
-  ColType(..),
-  buildTableWithIndexes,
-}
-import test.dbfix.{databaseBytes}
+import lib.writer.{TableSchema, Column, ColType(..), IndexOn(..)}
+import test.dbfix.{databaseBytes, typedBytes}
 import lib.sqlite.{Db, fromBytes, scanTableRows}
 import lib.recordfmt.{Cell(..)}
 import lib.sqlast.{
@@ -49,8 +44,11 @@ buildDb : TableSchema ->
   List (String, String) ->
   Result DbError Db
 buildDb sch rows indexes = do
-  bytes <- buildTableWithIndexes sch rows indexes
+  bytes <- typedBytes sch rows (map indexOn indexes)
   fromBytes bytes
+
+indexOn : (String, String) -> IndexOn
+indexOn (n, c) = IndexOn { indexName = n, column = c }
 
 -- ---------------------------------------------------------------------------
 -- Fixture A — people(id, name, age, city)
