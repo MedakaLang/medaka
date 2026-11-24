@@ -1,0 +1,749 @@
+{- | `lib.key_schedule` against RFC 8448's key-schedule blocks.
+
+   The vendored rows read the RFC 8448 text and grade every block of a kind
+   the schedule produces; the counts of the loader are compared with the
+   census typed once below (`F1` of the sprint contract). A block is graded
+   by the verdict of an equality, never by revealing a secret: a `Prk` by
+   `prkMatches`, an `Iv` by `ivMatches`, a tag by `mac` (a sent
+   verify_data is public).
+
+   - `info` (101): `hkdfLabel` of the step's label, its context (the `hash`
+     block, none for a Finished or a key or an IV) and the octet count of
+     the output the step states.
+   - `expanded` (59): `expandPrk` of the block's PRK under the stated `info`.
+     48 of them also by `deriveSecret` from the PRK, the label and the hash.
+   - `iv expanded` (21): `expandIv` under the stated `info`, and `writeIv`
+     of the PRK.
+   - `key expanded` (21): `hkdf.expand` at 16 bytes under the stated `info`
+     and under `hkdfLabel "key" _ 16`. These are AES-128 keys: this
+     project has none, so only the label and the HKDF are graded.
+   - `secret` (15): `extract` under the stated salt, none when the text
+     says all zero octets, and, for the 10 stated salts, `extractWith`.
+   - `finished` (11): `mac (finishedKey base)` of the transcript hash.
+   - The chain from the private keys, in each trace that has one.
+
+   # Which traces the chain reaches
+
+   Section 3, section 6 and section 7: each is X25519 and has no PSK, so the
+   handshake secret follows from a private key and the peer's public key,
+   and everything after it follows from that and the transcript. Section 4
+   starts from a PSK, which `lib.key_schedule` does not take, and section 5
+   changes to a P-256 share after the HelloRetryRequest and this project
+   has no P-256, so neither's chain can be run from its keys. Their blocks
+   are graded one step at a time, from the PRK or the salt and the input
+   the text states, by the rows above and by `transcript_test`.
+
+   # Not an oracle
+
+   `writeKey` at 32 bytes and `nextTrafficSecret` are graded against
+   `hkdf.expand` of `hkdfLabel` only: RFC 8448 has AES-128 keys and no key
+   update, so the independent rows for them are the next slice's.
+
+   Runs natively: the vendored rows read a file. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{lookup, replicate}
+import string.{contains, join}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectErrContains,
+  expectNotEqual,
+  expectOk,
+  expectFalse,
+  expectTrue,
+  fail,
+}
+import testkit.build.{none}
+import testkit.rfc8448.{Block(..), withVendoredBlocks}
+import testkit.schedule_trace.{
+  Message,
+  Point(..),
+  Step(..),
+  blockOf,
+  hashOf,
+  labelOf,
+  messagesBefore,
+  messagesOf,
+  messagesThrough,
+  quotedOf,
+  statedOf,
+  stepLabel,
+  stepsOf,
+}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+import lib.key_schedule.{
+  clientApplicationTrafficLabel,
+  clientHandshakeTrafficLabel,
+  deriveSecret,
+  derivedLabel,
+  earlySecret,
+  exporterMasterLabel,
+  finishedLabel,
+  finishedKey,
+  handshakeSecret,
+  hkdfLabel,
+  ivLabel,
+  keyLabel,
+  masterSecret,
+  nextTrafficSecret,
+  resumptionMasterLabel,
+  serverApplicationTrafficLabel,
+  serverHandshakeTrafficLabel,
+  writeIv,
+  writeKey,
+}
+import xcrypto.lib.chacha20_poly1305.{
+  aeadKeyFromBytes, aeadNonceFromBytes, seal
+}
+import xcrypto.lib.derive.{expandIv, expandPrk, ivMatches, mac, macVerify}
+import xcrypto.lib.hkdf.{
+  Prk, expand, extract, extractWith, prkFromBytes, prkMatches
+}
+import xcrypto.lib.refusal.{Refusal(..)}
+import xcrypto.lib.x25519.{
+  PrivateKey, PublicKey, privateKeyFromBytes, publicKeyFromBytes
+}
+
+-- # The census of the vendored text
+
+-- | The `info`, `key info` and `iv info` blocks.
+infoCount : Int
+infoCount = 101
+
+-- | The `expanded` blocks.
+expandedCount : Int
+expandedCount = 59
+
+-- | The `expanded` blocks of a step that also has a hash: the 47 hashes of
+-- 32 octets and the ticket nonce of 2.
+deriveSecretCount : Int
+deriveSecretCount = 48
+
+-- | The `iv expanded` blocks.
+ivCount : Int
+ivCount = 21
+
+-- | The `key expanded` blocks.
+keyCount : Int
+keyCount = 21
+
+-- | The `secret` blocks.
+secretCount : Int
+secretCount = 15
+
+-- | The `salt` blocks: the other five extracts have an all-zero salt.
+saltCount : Int
+saltCount = 10
+
+-- | The `finished` blocks.
+finishedCount : Int
+finishedCount = 11
+
+-- # Helpers
+
+-- | The `Prk` of a block of 32 bytes or more; a shorter one is a fault of the
+-- test, which stops.
+prkOf : Bytes -> Prk
+prkOf bytes = resultOrPanic "a PRK block" (prkFromBytes bytes)
+
+-- | Rows for a step that has the blocks `fields`, and none for the others.
+whenBlocks : List String ->
+  Step ->
+  (List Bytes -> List (String, Expectation)) ->
+  List (String, Expectation)
+whenBlocks fields step rows = match traverse (f => blockOf f step) fields
+  Some blocks => rows blocks
+  None => []
+
+-- | The steps of `blocks` that hold every field of `fields`.
+stepsHolding : List String -> List Block -> List Step
+stepsHolding fields blocks =
+  filter (step => all (f => isSome (blockOf f step)) fields) (stepsOf blocks)
+
+-- | The blocks of `blocks` named one of `fields`, counted.
+countBlocks : List String -> List Block -> Int
+countBlocks fields blocks = count (isNamed fields) blocks
+
+-- | Whether the block is named one of `fields`.
+isNamed : List String -> Block -> Bool
+isNamed fields b = elem b.field fields
+
+-- | The context a step's label takes: its hash block, or none.
+contextOf : Step -> Bytes
+contextOf step = optionOr none (blockOf "hash" step)
+
+{- | The label text of RFC 8446 § 7.1 and the constant the module names it
+   by. The `info` rows encode the module's constant, not the text of the
+   step, so a constant that drifts from its text is red on the step's
+   `info`. -}
+labelConstants : List (String, String)
+labelConstants = [
+  ("derived", derivedLabel),
+  ("c hs traffic", clientHandshakeTrafficLabel),
+  ("s hs traffic", serverHandshakeTrafficLabel),
+  ("c ap traffic", clientApplicationTrafficLabel),
+  ("s ap traffic", serverApplicationTrafficLabel),
+  ("exp master", exporterMasterLabel),
+  ("res master", resumptionMasterLabel),
+  ("key", keyLabel),
+  ("iv", ivLabel),
+  ("finished", finishedLabel),
+]
+
+-- | The module's constant for a label's text; a label it has no constant
+-- for (c e traffic, resumption) is its own text.
+moduleLabel : String -> String
+moduleLabel label = optionOr label (lookup label labelConstants)
+
+-- # Constructed rows
+
+test "hkdfLabel: the encoding of RFC 8446 § 7.1 for the iv label, 12 bytes" =
+  expectEqual
+    (Ok (asBytes [0, 12, 8, 116, 108, 115, 49, 51, 32, 105, 118, 0]))
+    (hkdfLabel "iv" none 12)
+
+test "hkdfLabel: the bounds of the label, the context and the length, each accepted at its edge and refused one past it" = expectAll
+  [
+    expectOk (hkdfLabel (aLabel 249) none 32),
+    expectErrContains "label" (hkdfLabel (aLabel 250) none 32),
+    expectOk (hkdfLabel "a" none 32),
+    expectErrContains "label" (hkdfLabel "" none 32),
+    expectOk (hkdfLabel "key" (zeros 255) 32),
+    expectErrContains "context" (hkdfLabel "key" (zeros 256) 32),
+    expectOk (hkdfLabel "key" none 65535),
+    expectOk (hkdfLabel "key" none 0),
+    expectErrContains "length" (hkdfLabel "key" none 65536),
+    expectErrContains "length" (hkdfLabel "key" none (-1)),
+  ]
+
+test "hkdfLabel: the length field is the size asked for in two bytes, and the context follows its own length byte" = expectAll
+  [
+    expectEqual (Ok (asBytes [1, 2])) (map (B.take 2) (hkdfLabel "a" none 258)),
+    expectEqual
+      (Ok (asBytes [3, 1, 2, 3]))
+      (map (B.drop 11) (hkdfLabel "iv" (asBytes [1, 2, 3]) 12)),
+  ]
+
+-- | The label of `n` letters.
+aLabel : Int -> String
+aLabel n = join "" (replicate n "a")
+
+-- | `n` zero bytes.
+zeros : Int -> Bytes
+zeros n = asBytes (replicate n 0)
+
+-- | A fixed private key for rows that need one.
+aPrivate : PrivateKey
+aPrivate =
+  resultOrPanic
+    "a literal"
+    (privateKeyFromBytes (asBytes (map (i => (i * 7 + 3) % 256) [0..32])))
+
+-- | A public key that is not a low-order point.
+aPublic : PublicKey
+aPublic =
+  resultOrPanic
+    "a literal"
+    (publicKeyFromBytes (asBytes (map (i => (i * 11 + 9) % 256) [0..32])))
+
+-- | The all-zero public key, a low-order point.
+zeroPublic : PublicKey
+zeroPublic = resultOrPanic "a literal" (publicKeyFromBytes (zeros 32))
+
+test "handshakeSecret: a shared secret that is all zero is refused, the same call with another peer key is not" = expectAll
+  [
+    expectOk (map (_ => ()) (handshakeSecret aPrivate aPublic)),
+    expectEqual
+      (Err ZeroSharedSecret)
+      (map (_ => ()) (handshakeSecret aPrivate zeroPublic)),
+  ]
+
+test "writeKey, writeIv, finishedKey and nextTrafficSecret: each agrees with hkdf.expand of its hkdfLabel (agreement, not an oracle)" =
+  let secret = deriveSecret earlySecret "demo" none
+  let expanded label size = resultOrPanic "a literal" (do
+    info <- mapErr debug (hkdfLabel label none size)
+    mapErr debug (expand secret info size))
+  let nonce = resultOrPanic "a literal" (aeadNonceFromBytes (zeros 12))
+  let key32 = resultOrPanic "a literal" (aeadKeyFromBytes (expanded "key" 32))
+  let sealed key = seal key nonce none (asBytes [1, 2, 3])
+  expectAll [
+    expectEqual (sealed key32) (sealed (writeKey secret)),
+    expectNotEqual
+      (sealed key32)
+      (sealed (writeKey (nextTrafficSecret secret))),
+    expectTrue (ivMatches (writeIv secret) (expanded "iv" 12)),
+    expectTrue
+      (prkMatches (nextTrafficSecret secret) (expanded "traffic upd" 32)),
+    expectTrue
+      (macVerify
+        (finishedKey secret)
+        (asBytes [9])
+        (mac (finishedKey secret) (asBytes [9]))),
+    expectFalse
+      (macVerify
+        (finishedKey secret)
+        (asBytes [9])
+        (mac (finishedKey secret) (asBytes [8]))),
+  ]
+
+-- # Vendored rows: one kind at a time
+
+-- | The `info` row of a step: its label, context and size.
+infoRow : Step -> List (String, Expectation)
+infoRow step =
+  whenBlocks
+    ["info", "expanded"]
+    step
+    (blocks => match (labelOf step, statedOf "expanded" step, blocks)
+      (Some label, Some size, info :: _) => [
+        (
+          stepLabel step ++ " info",
+          expectEqual
+            (Ok info)
+            (hkdfLabel (moduleLabel label) (contextOf step) size),
+        ),
+      ]
+      _ => [(stepLabel step ++ " info", fail "the step has no label or size")])
+
+-- | The `key info` or `iv info` row of a step, `which` being `key` or `iv`.
+keyInfoRow : String -> Step -> List (String, Expectation)
+keyInfoRow which step =
+  whenBlocks
+    ["\{which} info", "\{which} expanded"]
+    step
+    (blocks => match (statedOf "\{which} expanded" step, blocks)
+      (Some size, info :: _) => [
+        (
+          "\{stepLabel step} \{which} info",
+          expectEqual (Ok info) (hkdfLabel (moduleLabel which) none size),
+        ),
+      ]
+      _ => [("\{stepLabel step} \{which} info", fail "the step has no size")])
+
+test "vendored: all 101 info blocks equal hkdfLabel of their label, context and stated length" = withVendoredBlocks
+  (blocks =>
+    let steps = stepsOf blocks
+    let rows =
+      flatMap infoRow steps
+        ++ flatMap (keyInfoRow "key") steps
+        ++ flatMap (keyInfoRow "iv") steps
+    expectAll [
+      expectEqual
+        infoCount
+        (countBlocks ["info", "key info", "iv info"] blocks),
+      expectEqual infoCount (length rows),
+      expectRows rows,
+    ])
+
+-- | The row of one `expanded` block: `expandPrk` under the stated `info`.
+expandedRow : Step -> List (String, Expectation)
+expandedRow step =
+  whenBlocks
+    ["PRK", "info", "expanded"]
+    step
+    (blocks => match blocks
+      [prk, info, expanded] => [
+        (
+          stepLabel step,
+          expectTrue (prkMatches (expandPrk (prkOf prk) info) expanded),
+        ),
+      ]
+      _ => [])
+
+-- | The row of one `expanded` block of a derive-secret step: `deriveSecret`
+-- of the PRK, the label and the hash.
+deriveRow : Step -> List (String, Expectation)
+deriveRow step =
+  whenBlocks
+    ["PRK", "hash", "expanded"]
+    step
+    (blocks => match (labelOf step, blocks)
+      (Some label, [prk, digest, expanded]) => [
+        (
+          stepLabel step,
+          expectTrue
+            (prkMatches (deriveSecret (prkOf prk) label digest) expanded),
+        ),
+      ]
+      _ => [(stepLabel step, fail "the step has no label")])
+
+test "vendored: all 59 expanded blocks are expandPrk of the PRK under the stated info, 48 of them also deriveSecret of the PRK, the label and the hash" = withVendoredBlocks
+  (blocks =>
+    let steps = stepsHolding ["PRK", "info", "expanded"] blocks
+    let derived = stepsHolding ["PRK", "hash", "expanded"] blocks
+    expectAll [
+      expectEqual expandedCount (countBlocks ["expanded"] blocks),
+      expectEqual expandedCount (length steps),
+      expectRows (flatMap expandedRow steps),
+      expectEqual deriveSecretCount (length (flatMap deriveRow derived)),
+      expectRows (flatMap deriveRow derived),
+    ])
+
+-- | The rows of one `iv expanded` block.
+ivRow : Step -> List (String, Expectation)
+ivRow step =
+  whenBlocks
+    ["PRK", "iv info", "iv expanded"]
+    step
+    (blocks => match blocks
+      [prk, info, expanded] => [
+        (
+          stepLabel step ++ " expandIv",
+          expectTrue (ivMatches (expandIv (prkOf prk) info) expanded),
+        ),
+        (
+          stepLabel step ++ " writeIv",
+          expectTrue (ivMatches (writeIv (prkOf prk)) expanded),
+        ),
+      ]
+      _ => [])
+
+test "vendored: the 21 iv expanded blocks are expandIv under the stated info and writeIv of the PRK" = withVendoredBlocks
+  (blocks =>
+    let steps = stepsHolding ["PRK", "iv info", "iv expanded"] blocks
+    expectAll [
+      expectEqual ivCount (countBlocks ["iv expanded"] blocks),
+      expectEqual ivCount (length steps),
+      expectRows (flatMap ivRow steps),
+    ])
+
+-- | The rows of one `key expanded` block, 16 bytes.
+keyRow : Step -> List (String, Expectation)
+keyRow step =
+  whenBlocks
+    ["PRK", "key info", "key expanded"]
+    step
+    (blocks => match blocks
+      [prk, info, expanded] => [
+        (
+          stepLabel step ++ " stated info",
+          expectEqual (Ok expanded) (mapErr debug (expand (prkOf prk) info 16)),
+        ),
+        (
+          stepLabel step ++ " hkdfLabel",
+          expectEqual (Ok expanded) (do
+            built <- mapErr debug (hkdfLabel "key" none 16)
+            mapErr debug (expand (prkOf prk) built 16)),
+        ),
+      ]
+      _ => [])
+
+test "vendored: the 21 key expanded blocks are hkdf.expand at 16 bytes under the stated info and under hkdfLabel key" = withVendoredBlocks
+  (blocks =>
+    let steps = stepsHolding ["PRK", "key info", "key expanded"] blocks
+    expectAll [
+      expectEqual keyCount (countBlocks ["key expanded"] blocks),
+      expectEqual keyCount (length steps),
+      expectRows (flatMap keyRow steps),
+    ])
+
+-- | The rows of one `secret` block.
+secretRow : Step -> List (String, Expectation)
+secretRow step =
+  whenBlocks
+    ["IKM", "secret"]
+    step
+    (blocks => match (blocks, blockOf "salt" step)
+      ([ikm, secret], Some salt) => [
+        (
+          stepLabel step ++ " extract",
+          expectTrue (prkMatches (extract salt ikm) secret),
+        ),
+        (
+          stepLabel step ++ " extractWith",
+          expectTrue (prkMatches (extractWith (prkOf salt) ikm) secret),
+        ),
+      ]
+      ([ikm, secret], None) => [
+        (
+          stepLabel step ++ " extract",
+          expectTrue (prkMatches (extract (zeros 32) ikm) secret),
+        ),
+      ]
+      _ => [])
+
+test "vendored: the 15 secret blocks are extract under the stated salt (none: all zero octets), the 10 stated salts also extractWith" = withVendoredBlocks
+  (blocks =>
+    let steps = stepsHolding ["IKM", "secret"] blocks
+    expectAll [
+      expectEqual secretCount (countBlocks ["secret"] blocks),
+      expectEqual secretCount (length steps),
+      expectEqual saltCount (countBlocks ["salt"] blocks),
+      expectRows (flatMap secretRow steps),
+    ])
+
+-- | The transcript hash a Finished step is computed over: the hash of the
+-- messages before it, or, for a PSK binder, its `binder hash` block.
+finishedHash : List Message -> Step -> Result String Bytes
+finishedHash messages step = match blockOf "binder hash" step
+  Some digest => Ok digest
+  None =>
+    mapErr debug (hashOf (messagesBefore step.section step.first messages))
+
+-- | The rows of one `finished` block.
+finishedRow : List Message -> Step -> List (String, Expectation)
+finishedRow messages step =
+  whenBlocks
+    ["PRK", "finished"]
+    step
+    (blocks => match blocks
+      [base, finished] => [
+        (
+          stepLabel step,
+          expectEqual
+            (Ok finished)
+            (map
+              (digest => mac (finishedKey (prkOf base)) digest)
+              (finishedHash messages step)),
+        ),
+        (
+          stepLabel step ++ " macVerify",
+          expectEqual
+            (Ok True)
+            (map
+              (digest => macVerify (finishedKey (prkOf base)) digest finished)
+              (finishedHash messages step)),
+        ),
+      ]
+      _ => [])
+
+test "vendored: the 11 finished blocks are mac of finishedKey of the PRK over the transcript hash, or the binder hash" = withVendoredBlocks
+  (blocks =>
+    let messages = messagesOf blocks
+    let steps = stepsHolding ["PRK", "info", "expanded", "finished"] blocks
+    expectAll [
+      expectEqual finishedCount (countBlocks ["finished"] blocks),
+      expectEqual finishedCount (length steps),
+      expectRows (flatMap (finishedRow messages) steps),
+    ])
+
+-- # The chain from the private keys
+
+-- | Whether the step is in section `section`, taken by `actor`.
+inStep : Int -> String -> Step -> Bool
+inStep section actor step = step.section == section && step.actor == actor
+
+-- | The first step of section `section` and actor `actor` that `holds`.
+stepWhere : Int -> String -> (Step -> Bool) -> List Step -> Option Step
+stepWhere section actor holds steps =
+  find (step => inStep section actor step && holds step) steps
+
+lineIs : String -> Step -> Bool
+lineIs line step = step.line == line
+
+labelIs : String -> Step -> Bool
+labelIs label step = labelOf step == Some label
+
+quotedIs : String -> Step -> Bool
+quotedIs quoted step = quotedOf step == Some quoted
+
+lineHas : String -> Step -> Bool
+lineHas needle step = contains needle step.line
+
+-- | The first block named `field` of the first step that `holds`.
+blockWhere : Int ->
+  List Step ->
+  String ->
+  (Step -> Bool) ->
+  String ->
+  Option Bytes
+blockWhere section steps actor holds field =
+  flatMap (blockOf field) (stepWhere section actor holds steps)
+
+-- | The vendored `block` is the `Prk`.
+matchRow : String -> Prk -> Option Bytes -> (String, Expectation)
+matchRow what prk (Some block) = (what, expectTrue (prkMatches prk block))
+matchRow what _ None = (what, fail "no vendored block for \{what}")
+
+-- | The vendored `block` is the write IV of the traffic secret.
+ivMatchRow : String -> Prk -> Option Bytes -> (String, Expectation)
+ivMatchRow what secret (Some block) =
+  (what, expectTrue (ivMatches (writeIv secret) block))
+ivMatchRow what _ None = (what, fail "no vendored block for \{what}")
+
+privateOf : Option Bytes -> Result String PrivateKey
+privateOf None = Err "no private key block"
+privateOf (Some bytes) = mapErr debug (privateKeyFromBytes bytes)
+
+publicOf : Option Bytes -> Result String PublicKey
+publicOf None = Err "no public key block"
+publicOf (Some bytes) = mapErr debug (publicKeyFromBytes bytes)
+
+-- | The step line of the key pair a side creates.
+pairLine : String
+pairLine = "create an ephemeral x25519 key pair:"
+
+-- | The step line of a Finished.
+finishedLine : String
+finishedLine = "calculate finished \"tls13 finished\":"
+
+-- | What a trace gives the chain: the handshake secret from each side's
+-- key, and the transcript hashes at the points the schedule takes.
+data Inputs = Inputs {
+  fromClient : Prk,
+  fromServer : Prk,
+  start : Bytes,
+  throughHello : Bytes,
+  throughFinished : Bytes,
+  throughClient : Bytes,
+}
+
+-- | The hash of the messages of section `section` through `point`.
+hashAt : Int -> List Message -> Point -> Result String Bytes
+hashAt section messages point =
+  mapErr debug (hashOf (messagesThrough point section messages))
+
+-- | The inputs of section `section`, or why they are missing.
+inputsOf : Int -> List Step -> List Message -> Result String Inputs
+inputsOf section steps messages = do
+  let at actor field = blockWhere section steps actor (lineIs pairLine) field
+  clientPrivate <- privateOf (at "client" "private key")
+  serverPublic <- publicOf (at "server" "public key")
+  serverPrivate <- privateOf (at "server" "private key")
+  clientPublic <- publicOf (at "client" "public key")
+  fromClient <- mapErr debug (handshakeSecret clientPrivate serverPublic)
+  fromServer <- mapErr debug (handshakeSecret serverPrivate clientPublic)
+  start <- hashAt section messages AtStart
+  throughHello <- hashAt section messages ThroughServerHello
+  throughFinished <- hashAt section messages ThroughServerFinished
+  throughClient <- hashAt section messages ThroughClientFinished
+  Ok Inputs {
+    fromClient = fromClient,
+    fromServer = fromServer,
+    start = start,
+    throughHello = throughHello,
+    throughFinished = throughFinished,
+    throughClient = throughClient,
+  }
+
+-- | The row of the Finished of `actor`, keyed from `base`, over the
+-- messages before its step.
+chainFinishedRow : Int ->
+  List Step ->
+  List Message ->
+  String ->
+  Prk ->
+  (String, Expectation)
+chainFinishedRow section steps messages actor base =
+  let what = "\{actor} finished"
+  match stepWhere section actor (lineIs finishedLine) steps
+    None => (what, fail "no finished step")
+    Some step => match (
+      blockOf "finished" step,
+      hashOf (messagesBefore section step.first messages),
+    )
+      (Some finished, Ok digest) =>
+        (what, expectEqual finished (mac (finishedKey base) digest))
+      _ => (what, fail "no finished block or no transcript")
+
+-- | The rows of one X25519 no-PSK trace, the schedule from its keys.
+chainRows : Int -> List Step -> List Message -> List (String, Expectation)
+chainRows section steps messages = match inputsOf section steps messages
+  Err why => [("inputs", fail why)]
+  Ok inp =>
+    let at actor holds field = blockWhere section steps actor holds field
+    let hs = inp.fromClient
+    let master = masterSecret hs
+    let clientHs = deriveSecret hs clientHandshakeTrafficLabel inp.throughHello
+    let serverHs = deriveSecret hs serverHandshakeTrafficLabel inp.throughHello
+    let clientAp =
+      deriveSecret master clientApplicationTrafficLabel inp.throughFinished
+    let serverAp =
+      deriveSecret master serverApplicationTrafficLabel inp.throughFinished
+    let appKeys = lineIs "derive write traffic keys for application data:"
+    let hsKeys = lineIs "derive write traffic keys for handshake data:"
+    [
+      matchRow
+        "early secret"
+        earlySecret
+        (at "server" (quotedIs "early") "secret"),
+      matchRow
+        "derived (handshake)"
+        (deriveSecret earlySecret derivedLabel inp.start)
+        (at "server" (lineHas "derive secret for handshake") "expanded"),
+      matchRow
+        "handshake secret from the client private key"
+        hs
+        (at "server" (quotedIs "handshake") "secret"),
+      matchRow
+        "handshake secret from the server private key"
+        inp.fromServer
+        (at "server" (quotedIs "handshake") "secret"),
+      matchRow
+        "c hs traffic"
+        clientHs
+        (at "server" (labelIs "c hs traffic") "expanded"),
+      matchRow
+        "s hs traffic"
+        serverHs
+        (at "server" (labelIs "s hs traffic") "expanded"),
+      matchRow
+        "derived (master)"
+        (deriveSecret hs derivedLabel inp.start)
+        (at "server" (lineHas "derive secret for master") "expanded"),
+      matchRow
+        "master secret"
+        master
+        (at "server" (quotedIs "master") "secret"),
+      matchRow
+        "c ap traffic"
+        clientAp
+        (at "server" (labelIs "c ap traffic") "expanded"),
+      matchRow
+        "s ap traffic"
+        serverAp
+        (at "server" (labelIs "s ap traffic") "expanded"),
+      matchRow
+        "exp master"
+        (deriveSecret master exporterMasterLabel inp.throughFinished)
+        (at "server" (labelIs "exp master") "expanded"),
+      matchRow
+        "res master"
+        (deriveSecret master resumptionMasterLabel inp.throughClient)
+        (at "client" (labelIs "res master") "expanded"),
+      ivMatchRow
+        "server handshake write iv"
+        serverHs
+        (at "server" hsKeys "iv expanded"),
+      ivMatchRow
+        "server application write iv"
+        serverAp
+        (at "server" appKeys "iv expanded"),
+      ivMatchRow
+        "client application write iv"
+        clientAp
+        (at "client" appKeys "iv expanded"),
+      chainFinishedRow section steps messages "server" serverHs,
+      chainFinishedRow section steps messages "client" clientHs,
+    ]
+
+-- | The X25519 traces without a PSK, whose chain starts from the private
+-- keys: sections 3, 6 and 7. Section 4 starts from a PSK, and section 5
+-- turns to P-256 after its HelloRetryRequest.
+chainSections : List Int
+chainSections = [3, 6, 7]
+
+-- | The rows `chainRows` makes for one trace.
+chainRowCount : Int
+chainRowCount = 17
+
+-- | The rows of the chain of one trace, labelled with its section.
+chainOf : Int -> List Step -> List Message -> List (String, Expectation)
+chainOf section steps messages =
+  map
+    (row => ("section \{intToString section}: \{fst row}", snd row))
+    (chainRows section steps messages)
+
+test "vendored: the chain from the private keys of sections 3, 6 and 7 reproduces every secret, IV and Finished the text gives" = withVendoredBlocks
+  (blocks =>
+    let steps = stepsOf blocks
+    let messages = messagesOf blocks
+    expectAll
+      (map
+        (section => expectAll [
+          expectEqual chainRowCount (length (chainOf section steps messages)),
+          expectRows (chainOf section steps messages),
+        ])
+        chainSections))

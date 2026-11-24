@@ -16,11 +16,42 @@
    dependency's test kit, and one that prints, each get their findings,
    named, and nothing else is found.
 
+   The import fence holds the names `tls/lib` takes from `xcrypto/lib`
+   (design § 3): each import of an `xcrypto` module is a group import,
+   `import xcrypto.lib.m.{a, b}`, whose module and every member are on
+   `fenceAllow`. No name import, alias, wildcard or bare import is allowed,
+   and a module or a member not listed is refused, so a new `xcrypto` export
+   is out of reach until it is listed. The list holds no export that returns
+   a secret as `Bytes`, no audited bit, no verdict `...Matches`, no
+   constructor of a key or a nonce from bytes, and not `lib.{chacha20,
+   poly1305, words, field25519}`. The real-tree row reads the compiler's own
+   parse of every `tls/lib` module (`moduleDecls`), and counts the imports
+   it judged, so a fence over nothing is red. The controls write a scratch
+   `tls/lib` module for each shape the fence refuses, beside the accepted
+   import of the same module, and read it the same way.
+
    Runs natively: the checker spawns the compiler, and the interpreter binds no
    subprocess extern. -}
-import test.{expectAll, expectEqual, expectNoFindings, expectNotEqual}
-import test_process.{underRoot}
-import xcrypto.testkit.boundary.{checkBoundary, tlsBoundary}
+import list.{lookup, replicate}
+import string.{join}
+import test.{
+  Expectation,
+  expectAll,
+  expectAtLeast,
+  expectEqual,
+  expectNoFindings,
+  expectNotEqual,
+  fail,
+}
+import test_process.{medakaBin, scratchDir, underRoot}
+import xcrypto.testkit.boundary.{checkBoundary, nodesTagged, tlsBoundary}
+import xcrypto.testkit.compiler_view.{
+  Sexp(..),
+  Use(..),
+  moduleDecls,
+  parseInto,
+  useModule,
+}
 import xcrypto.testkit.scratch.{
   findingsOf,
   holdsModules,
@@ -32,6 +63,7 @@ import xcrypto.testkit.scratch.{
   scannedOf,
   scratchClean,
   scratchFinds,
+  withTree,
   scratchManifest,
 }
 
@@ -44,8 +76,10 @@ expectedLib = [
   "lib/codec_error.mdk",
   "lib/extensions.mdk",
   "lib/handshake.mdk",
+  "lib/key_schedule.mdk",
   "lib/messages.mdk",
   "lib/record.mdk",
+  "lib/transcript.mdk",
   "lib/wire.mdk",
 ]
 
@@ -150,3 +184,169 @@ test "scratch: a lib module importing x509's test kit is found" =
       "tls/lib/uses_build.mdk: captured import not ruled out: \{root}/xcrypto/testkit/wycheproof.mdk is under the dependency xcrypto, whose instance views no module there",
       "tls/lib/uses_build.mdk: captured import not ruled out: \{root}/x509/testkit/build.mdk is under the dependency x509, whose instance views no module there",
     ])
+
+-- # The import fence
+
+{- | The `xcrypto` modules `tls/lib` may import from and, for each, the names
+   it may take: the allow-list of design § 3. A module or a name that is not
+   here is refused. -}
+fenceAllow : List (String, List String)
+fenceAllow = [
+  ("xcrypto.lib.hkdf", ["Prk", "extract", "extractWith"]),
+  (
+    "xcrypto.lib.derive",
+    [
+      "Iv",
+      "MacKey",
+      "expandPrk",
+      "expandAeadKey",
+      "expandIv",
+      "expandMacKey",
+      "recordNonce",
+      "extractShared",
+      "mac",
+      "macVerify",
+    ],
+  ),
+  (
+    "xcrypto.lib.chacha20_poly1305",
+    ["AeadKey", "AeadNonce", "seal", "open"],
+  ),
+  (
+    "xcrypto.lib.x25519",
+    [
+      "PrivateKey",
+      "PublicKey",
+      "privateKeyFromBytes",
+      "publicKeyFromBytes",
+      "publicKeyBytes",
+      "publicKey",
+    ],
+  ),
+  ("xcrypto.lib.refusal", ["Refusal"]),
+]
+
+-- | The name a group member `(mem name flag)` imports.
+memberName : Sexp -> Option String
+memberName (Node [Atom "mem", Str name, _]) = Some name
+memberName _ = None
+
+-- | The names of a group import, from the items after its path.
+membersOf : List Sexp -> Option (List String)
+membersOf [Node members] = traverse memberName members
+membersOf _ = None
+
+-- | The findings of one import of an `xcrypto` module, spelled as `use`.
+fenceUse : String -> Use -> List String
+fenceUse path use =
+  let spelled = join "." use.segments
+  if use.shape /= "UseGroup" then
+    [
+      "\{path}: imports \{spelled} as \{use.shape}; the fence allows a group import of listed names only",
+    ]
+  else match lookup spelled fenceAllow
+    None => ["\{path}: imports \{spelled}, which the fence does not list"]
+    Some allowed => match membersOf use.rest
+      None =>
+        ["\{path}: imports \{spelled} with members the reader cannot name"]
+      Some names =>
+        map
+          (n =>
+            "\{path}: imports \{n} from \{spelled}, which the fence does not list")
+          (filter (n => not (elem n allowed)) names)
+
+-- | Whether `use` imports a module of `xcrypto`.
+isXcrypto : Use -> Bool
+isXcrypto use = match use.segments
+  "xcrypto" :: _ => True
+  _ => False
+
+{- | How many imports of an `xcrypto` module the parse `decls` of `path`
+   holds, and the findings of the fence over them. An import the reader
+   cannot name is a finding. -}
+fenceReport : String -> List Sexp -> (Int, List String)
+fenceReport path decls =
+  let uses = map useModule (nodesTagged "DUse" decls)
+  let crossing = filter isXcrypto (filterMap (u => u) uses)
+  let unnamed = count isNone uses
+  (
+    length crossing,
+    replicate unnamed "\{path}: an import whose module the reader cannot name"
+      ++ flatMap (fenceUse path) crossing,
+  )
+
+-- | The fence over the compiler's parse of the module at `path`, `label`
+-- naming it in a finding.
+fenceOf : String ->
+  String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
+fenceOf label path = do
+  parsed <- moduleDecls path
+  decls <- parsed
+  Ok (fenceReport label decls)
+
+-- | `grade` of the fence over the scratch module `source`, written as
+-- `tls/lib/scratch_fence.mdk` in a scratch tree and read by the compiler's
+-- own parse.
+withScratchModule : String ->
+  (Result String (Int, List String) -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+withScratchModule source grade =
+  let bin = medakaBin ()
+  withTree
+    [(scratchModule, source)]
+    (dir => match scratchDir ()
+      Err why => fail "no scratch directory: \{why}"
+      Ok out => grade (do
+        parsed <- parseInto bin out "\{dir}/\{scratchModule}"
+        decls <- parsed
+        Ok (fenceReport scratchModule decls)))
+
+-- | The path of the scratch module in its tree.
+scratchModule : String
+scratchModule = "tls/lib/scratch_fence.mdk"
+
+-- | The row of one scratch module: the number of `xcrypto` imports the fence
+-- judged and its findings.
+fenceRow : String ->
+  Int ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+fenceRow source crossings findings = withScratchModule source (report =>
+  expectEqual (Ok (crossings, findings)) report)
+
+test "real tree: every xcrypto import of tls/lib is a group of listed names, and the fence judged at least one" =
+  match traverse (m => fenceOf m (underRoot "tls/\{m}")) expectedLib
+    Err why => fail "the fence could not run: \{why}"
+    Ok reports => expectAll [
+      expectAtLeast 1 (sum (map fst reports)),
+      expectNoFindings "the real tls tree" (Ok (flatMap snd reports)),
+    ]
+
+test "fence: a group import of listed names is accepted; a name outside the list, a module outside it, and every other import form are refused" = expectAll
+  [
+    fenceRow "import xcrypto.lib.hkdf.{Prk, extract, extractWith}\n" 1 [],
+    fenceRow "import xcrypto.lib.hkdf.{expand}\n" 1 [
+      "\{scratchModule}: imports expand from xcrypto.lib.hkdf, which the fence does not list",
+    ],
+    fenceRow "import xcrypto.lib.hkdf.{Prk, expand, prkFromBytes}\n" 1 [
+      "\{scratchModule}: imports expand from xcrypto.lib.hkdf, which the fence does not list",
+      "\{scratchModule}: imports prkFromBytes from xcrypto.lib.hkdf, which the fence does not list",
+    ],
+    fenceRow "import xcrypto.lib.hkdf as H\n" 1 [
+      "\{scratchModule}: imports xcrypto.lib.hkdf as UseAlias; the fence allows a group import of listed names only",
+    ],
+    fenceRow "import xcrypto.lib.hkdf.*\n" 1 [
+      "\{scratchModule}: imports xcrypto.lib.hkdf as UseWild; the fence allows a group import of listed names only",
+    ],
+    fenceRow "import xcrypto.lib.hkdf.extract\n" 1 [
+      "\{scratchModule}: imports xcrypto.lib.hkdf.extract as UseName; the fence allows a group import of listed names only",
+    ],
+    fenceRow "import xcrypto.lib.hkdf\n" 1 [
+      "\{scratchModule}: imports xcrypto.lib.hkdf as UseName; the fence allows a group import of listed names only",
+    ],
+    fenceRow "import xcrypto.lib.words.{isZero}\n" 1 [
+      "\{scratchModule}: imports xcrypto.lib.words, which the fence does not list",
+    ],
+    fenceRow "import bytes.{Bytes}\nimport lib.wire.{uint8Bytes}\n" 0 [],
+  ]

@@ -1,0 +1,217 @@
+{- | The TLS 1.3 key schedule (RFC 8446 § 7.1) and the labelled expansions of
+   § 7.3, written as calls on the opaque exports of `xcrypto`.
+
+   # What this module holds
+
+   Labels, contexts, transcript hashes and public values: the only `Bytes`
+   here. Every secret is a `Prk`, an `AeadKey`, an `Iv` or a `MacKey`, made
+   and used by `xcrypto.lib.hkdf` and `xcrypto.lib.derive`, and this module
+   imports from `xcrypto` the names of `tls/test/boundary_test.mdk`'s
+   allow-list and no others (design § 3). Nothing here reads, compares or
+   branches on a secret.
+
+   # `HkdfLabel`
+
+   `hkdfLabel label context size` is the `info` of `HKDF-Expand-Label`
+   (RFC 8446 § 7.1): the output length as a `uint16`, the label `tls13 `
+   followed by `label` as a vector of 7 to 255 bytes, and `context` as a
+   vector of 0 to 255 bytes. `label` is the text without `tls13 `, so a label
+   longer than 249 bytes, a context longer than 255 or a `size` outside 0 to
+   65535 is refused as `Unencodable`. The length field is the caller's `size`:
+   the caller agrees it with the size of what the derivation returns. The
+   functions below pass the size of their output.
+
+   # The chain
+
+   `earlySecret` is the extract of an all-zero input under no salt (no PSK).
+   `handshakeSecret` extracts the X25519 shared secret under
+   `Derive-Secret(earlySecret, "derived", "")`, and `masterSecret` an
+   all-zero input under `Derive-Secret(handshake, "derived", "")`.
+   `deriveSecret secret label context` is `HKDF-Expand-Label(secret, label,
+   context, 32)`, where `context` is the hash of a transcript at the point
+   the label names (§ 7.1, § 4.4.1): through ServerHello for the two
+   handshake traffic secrets, through the server Finished for the two
+   application traffic secrets and the exporter master secret, through the
+   client Finished for the resumption master secret. A label or a context
+   outside the bounds of `hkdfLabel` is a caller's mistake that no label of
+   this module and no hash makes, and it panics.
+
+   `finishedKey`, `writeKey` and `writeIv` expand a traffic secret into the
+   Finished key (§ 4.4.4), the AEAD key and the IV (§ 7.3), each with an
+   empty context and the size of its type. `nextTrafficSecret` is the update
+   of § 7.2. -}
+import bytes.{Bytes}
+import bytes as B
+import crypto.sha256.{sha256}
+import xcrypto.lib.chacha20_poly1305.{AeadKey}
+import lib.codec_error.{CodecError(..)}
+import xcrypto.lib.derive.{
+  Iv,
+  MacKey,
+  expandAeadKey,
+  expandIv,
+  expandMacKey,
+  expandPrk,
+  extractShared,
+}
+import xcrypto.lib.hkdf.{Prk, extract, extractWith}
+import xcrypto.lib.refusal.{Refusal}
+import lib.wire.{bounded, uint16Bytes, vectorBytes}
+import xcrypto.lib.x25519.{PrivateKey, PublicKey}
+
+-- # Labels
+
+-- | The label of the secret that salts the next extract.
+export
+derivedLabel : String
+derivedLabel = "derived"
+
+-- | The label of the client handshake traffic secret.
+export
+clientHandshakeTrafficLabel : String
+clientHandshakeTrafficLabel = "c hs traffic"
+
+-- | The label of the server handshake traffic secret.
+export
+serverHandshakeTrafficLabel : String
+serverHandshakeTrafficLabel = "s hs traffic"
+
+-- | The label of the client application traffic secret.
+export
+clientApplicationTrafficLabel : String
+clientApplicationTrafficLabel = "c ap traffic"
+
+-- | The label of the server application traffic secret.
+export
+serverApplicationTrafficLabel : String
+serverApplicationTrafficLabel = "s ap traffic"
+
+-- | The label of the exporter master secret.
+export
+exporterMasterLabel : String
+exporterMasterLabel = "exp master"
+
+-- | The label of the resumption master secret.
+export
+resumptionMasterLabel : String
+resumptionMasterLabel = "res master"
+
+-- | The label of an AEAD write key.
+export
+keyLabel : String
+keyLabel = "key"
+
+-- | The label of a write IV.
+export
+ivLabel : String
+ivLabel = "iv"
+
+-- | The label of a Finished key.
+export
+finishedLabel : String
+finishedLabel = "finished"
+
+-- | The label of the next generation of a traffic secret.
+export
+trafficUpdateLabel : String
+trafficUpdateLabel = "traffic upd"
+
+-- # HkdfLabel
+
+-- | The prefix every label of RFC 8446 § 7.1 carries.
+labelPrefix : String
+labelPrefix = "tls13 "
+
+-- | The size of a `Prk`, an `AeadKey` and a `MacKey`, and of a hash.
+secretSize : Int
+secretSize = 32
+
+-- | The size of an `Iv`.
+ivSize : Int
+ivSize = 12
+
+{- | The `info` of `HKDF-Expand-Label(_, label, context, size)` (RFC 8446
+   § 7.1): `size` as a `uint16`, `tls13 ` and `label` as a vector of 7 to
+   255 bytes, `context` as a vector of 0 to 255 bytes. -}
+export
+hkdfLabel : String -> Bytes -> Int -> Result CodecError Bytes
+hkdfLabel label context size = do
+  length <- uint16Bytes "length" size
+  name <- vectorBytes
+    "label"
+    (bounded 7 255)
+    (B.encodeUtf8 (labelPrefix ++ label))
+  scope <- vectorBytes "context" (bounded 0 255) context
+  Ok (B.concat [length, name, scope])
+
+-- | The `info` of an expansion at a label, context and size that cannot
+-- be refused: every caller here passes a label of this module, a hash or
+-- no context, and the size of its output.
+infoOf : String -> Bytes -> Int -> Bytes
+infoOf label context size =
+  resultOrPanic "key_schedule" (hkdfLabel label context size)
+
+-- # The chain
+
+-- | No bytes.
+noBytes : Bytes
+noBytes = empty
+
+-- | The hash of the empty transcript.
+emptyHash : Bytes
+emptyHash = sha256 noBytes
+
+-- | `size` zero bytes.
+zeros : Int -> Bytes
+zeros size = B.fromArrayAssumeByteDomain (arrayMakeWith size (_ => 0))
+
+{- | `HKDF-Expand-Label(secret, label, context, 32)` as a secret
+   (`Derive-Secret`, RFC 8446 § 7.1). -}
+export
+deriveSecret : Prk -> String -> Bytes -> Prk
+deriveSecret secret label context =
+  expandPrk secret (infoOf label context secretSize)
+
+{- | The early secret without a PSK: the extract of 32 zero bytes under an
+   empty salt. -}
+export
+earlySecret : Prk
+earlySecret = extract noBytes (zeros secretSize)
+
+{- | The handshake secret: the extract of the X25519 shared secret of `k`
+   and `u` under `Derive-Secret(earlySecret, "derived", "")`, or the
+   refusal of a shared secret that is all zero (RFC 8446 § 7.4.2). -}
+export
+handshakeSecret : PrivateKey -> PublicKey -> Result Refusal Prk
+handshakeSecret k u =
+  extractShared (deriveSecret earlySecret derivedLabel emptyHash) k u
+
+{- | The master secret: the extract of 32 zero bytes under
+   `Derive-Secret(handshake, "derived", "")`. -}
+export
+masterSecret : Prk -> Prk
+masterSecret handshake =
+  extractWith (deriveSecret handshake derivedLabel emptyHash) (zeros secretSize)
+
+-- # From a traffic secret
+
+{- | The Finished key of a traffic secret (RFC 8446 § 4.4.4). -}
+export
+finishedKey : Prk -> MacKey
+finishedKey base = expandMacKey base (infoOf finishedLabel noBytes secretSize)
+
+{- | The AEAD write key of a traffic secret (RFC 8446 § 7.3). -}
+export
+writeKey : Prk -> AeadKey
+writeKey secret = expandAeadKey secret (infoOf keyLabel noBytes secretSize)
+
+{- | The write IV of a traffic secret (RFC 8446 § 7.3). -}
+export
+writeIv : Prk -> Iv
+writeIv secret = expandIv secret (infoOf ivLabel noBytes ivSize)
+
+{- | The next generation of a traffic secret (RFC 8446 § 7.2). -}
+export
+nextTrafficSecret : Prk -> Prk
+nextTrafficSecret secret =
+  expandPrk secret (infoOf trafficUpdateLabel noBytes secretSize)

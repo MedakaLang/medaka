@@ -1,0 +1,88 @@
+{- | The running transcript of a handshake and its SHA-256 (RFC 8446 § 4.4.1).
+
+   A `Transcript` holds the handshake messages in the order they were
+   added, each one whole as it was sent or received: the type byte, the
+   `uint24` length and the body. `addMessage` keeps the bytes it is given and
+   never re-encodes them, so what is hashed is what was on the wire, and it
+   is one cons onto a list, constant time. `transcriptHash` joins the
+   messages once and hashes the result in one pass; the transcript is not
+   changed by it, so one transcript gives the hash of every point that is
+   asked for. A transcript is public: it holds messages and no secret.
+
+   # After a HelloRetryRequest
+
+   `retryTranscript` is the replacement RFC 8446 § 4.4.1 makes when the
+   server answers the first ClientHello with a HelloRetryRequest: the
+   transcript that holds exactly that ClientHello becomes the one synthetic
+   message message_hash (type 254, length 32) of the hash of that
+   ClientHello, `0xfe 00 00 20` followed by the 32 bytes. The messages that
+   follow, the HelloRetryRequest and the second ClientHello among them, are
+   added to it as any others. A transcript that holds no message, several,
+   or one that is not a ClientHello is refused as `CodecError`, since the
+   replacement is defined for the first ClientHello alone. -}
+import bytes.{Bytes}
+import bytes as B
+import crypto.sha256.{sha256}
+import list.{reverse}
+import u8 as U8
+import lib.codec_error.{CodecError(..)}
+import lib.wire.{uint24Bytes, uint8Bytes}
+
+{- | The handshake messages added so far, the newest first. -}
+export data Transcript = Transcript (List Bytes)
+
+-- | The handshake type of a ClientHello.
+clientHelloType : Int
+clientHelloType = 1
+
+-- | The type of the synthetic message_hash message.
+messageHashType : Int
+messageHashType = 254
+
+{- | The transcript of no message. -}
+export
+emptyTranscript : Transcript
+emptyTranscript = Transcript []
+
+{- | `message`, one whole framed handshake message as it was sent or
+   received, added at the end of the transcript. -}
+export
+addMessage : Transcript -> Bytes -> Transcript
+addMessage (Transcript messages) message = Transcript (message :: messages)
+
+{- | The SHA-256 of the messages of the transcript, in the order they were
+   added. The transcript of no message hashes the empty string. -}
+export
+transcriptHash : Transcript -> Bytes
+transcriptHash (Transcript messages) = sha256 (B.concat (reverse messages))
+
+-- | The message_hash message of the hash `digest`.
+messageHash : Bytes -> Result CodecError Bytes
+messageHash digest = do
+  kind <- uint8Bytes "msg_type" messageHashType
+  size <- uint24Bytes "length" (B.length digest)
+  Ok (B.concat [kind, size, digest])
+
+{- | The transcript that replaces one holding exactly a ClientHello, once the
+   server has sent a HelloRetryRequest (RFC 8446 § 4.4.1): the one message
+   message_hash, `0xfe 00 00 20` and the SHA-256 of that ClientHello. -}
+export
+retryTranscript : Transcript -> Result CodecError Transcript
+retryTranscript (Transcript [hello]) = match B.get 0 hello
+  None => Err (Truncated 0 "msg_type" 1 0)
+  Some kind =>
+    if U8.toInt kind /= clientHelloType then
+      Err
+        (ForbiddenValue
+          0
+          "msg_type"
+          (U8.toInt kind)
+          "the message a HelloRetryRequest replaces is a ClientHello")
+    else
+      map (message => Transcript [message]) (messageHash (sha256 hello))
+retryTranscript (Transcript messages) =
+  Err
+    (UnusableField
+      0
+      "transcript"
+      "a HelloRetryRequest replaces a transcript of exactly one message, not \{length messages}")

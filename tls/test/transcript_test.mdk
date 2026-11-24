@@ -1,0 +1,215 @@
+{- | `lib.transcript` against RFC 8448's `hash` blocks and the structure of
+   RFC 8446 § 4.4.1.
+
+   The vendored rows read RFC 8448: every `hash` block of 32 octets (47 of
+   them, the census typed once below) is the hash of the transcript the step
+   that owns it names (`testkit.schedule_trace` reads the point from the
+   step's label), built from the vendored messages by `addMessage` and, for
+   the HelloRetryRequest trace of section 5, through `retryTranscript`; the
+   `binder hash` block of section 4 is the hash of the ClientHello prefix.
+   The hash of two octets, the ticket nonce of the resumption step, is not a
+   transcript hash and is not graded here.
+
+   The constructed rows grade `addMessage` and `transcriptHash` against
+   `crypto.sha256` over the messages joined, and `retryTranscript` against
+   the message_hash bytes `fe 00 00 20` and the hash of the first
+   ClientHello, written here as bytes; each refusal row sits beside its
+   accepted counterpart.
+
+   Runs natively: the vendored rows read a file. -}
+import bytes.{Bytes}
+import bytes as B
+import crypto.sha256.{sha256}
+import hex.{decode}
+import test.{
+  expectAll,
+  expectEqual,
+  expectErrContains,
+  expectNotEqual,
+  expectOkThen,
+}
+import testkit.build.{handshakeOf, none, number}
+import testkit.rfc8448.{Block(..), withVendoredBlocks}
+import testkit.schedule_trace.{
+  Point(..),
+  Step(..),
+  blockOf,
+  hashOf,
+  labelOf,
+  messagesOf,
+  messagesThrough,
+  pointOf,
+  statedOf,
+  stepLabel,
+  stepsOf,
+}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+import lib.codec_error.{CodecError}
+import lib.transcript.{
+  Transcript,
+  addMessage,
+  emptyTranscript,
+  retryTranscript,
+  transcriptHash,
+}
+
+-- # The census of the vendored text
+
+-- | The `hash` blocks of 32 octets: one per transcript point of every trace.
+hashBlockCount : Int
+hashBlockCount = 47
+
+-- # Helpers
+
+-- | The bytes of a hex string that is a literal of this file.
+hexOf : String -> Bytes
+hexOf text = resultOrPanic "a literal" (decode text)
+
+-- | SHA-256 of the empty string (FIPS 180-4 test vector).
+emptyDigest : Bytes
+emptyDigest =
+  hexOf "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+-- | A message of type `t` with a body of `n` bytes counting up from `t`.
+aMessage : Int -> Int -> Bytes
+aMessage t n = handshakeOf t (asBytes (map (i => (t + i) % 256) [0..n]))
+
+-- | The hash of the transcript `retryTranscript` makes of `t`, or the refusal.
+retryHash : Transcript -> Result CodecError Bytes
+retryHash t = map transcriptHash (retryTranscript t)
+
+-- # Constructed rows
+
+test "transcript: the empty transcript hashes the empty string" =
+  expectEqual emptyDigest (transcriptHash emptyTranscript)
+
+test "transcript: the hash is SHA-256 of the messages joined in the order added, and moves with the order" =
+  let a = aMessage 1 40
+  let b = aMessage 2 70
+  let c = aMessage 11 5
+  let abc = addMessage (addMessage (addMessage emptyTranscript a) b) c
+  expectAll [
+    expectEqual (sha256 (B.concat [a, b, c])) (transcriptHash abc),
+    expectNotEqual
+      (sha256 (B.concat [a, b, c]))
+      (transcriptHash
+        (addMessage (addMessage (addMessage emptyTranscript c) b) a)),
+    expectEqual (sha256 a) (transcriptHash (addMessage emptyTranscript a)),
+  ]
+
+test "transcript: adding a message leaves the earlier transcript as it was" =
+  let a = aMessage 1 40
+  let t1 = addMessage emptyTranscript a
+  let t2 = addMessage t1 (aMessage 2 70)
+  expectAll [
+    expectEqual (sha256 a) (transcriptHash t1),
+    expectNotEqual (transcriptHash t1) (transcriptHash t2),
+    expectEqual (sha256 a) (transcriptHash t1),
+  ]
+
+test "retryTranscript: a transcript of exactly one ClientHello becomes fe 00 00 20 and its hash" =
+  let hello = aMessage 1 90
+  let replaced = B.concat [number 1 254, number 3 32, sha256 hello]
+  expectAll [
+    expectOkThen
+      (t => expectEqual (sha256 replaced) (transcriptHash t))
+      (retryTranscript (addMessage emptyTranscript hello)),
+    expectOkThen
+      (t =>
+        expectEqual
+          (sha256 (B.concat [replaced, aMessage 2 30, aMessage 1 20]))
+          (transcriptHash
+            (addMessage (addMessage t (aMessage 2 30)) (aMessage 1 20))))
+      (retryTranscript (addMessage emptyTranscript hello)),
+  ]
+
+test "retryTranscript: a transcript of no message, of several, or of one that is not a ClientHello is refused" =
+  let hello = aMessage 1 90
+  expectAll [
+    expectErrContains "transcript" (retryHash emptyTranscript),
+    expectErrContains
+      "transcript"
+      (retryHash (addMessage (addMessage emptyTranscript hello) hello)),
+    expectErrContains
+      "msg_type"
+      (retryHash (addMessage emptyTranscript (aMessage 2 90))),
+    expectErrContains "msg_type" (retryHash (addMessage emptyTranscript none)),
+  ]
+
+-- # Vendored rows
+
+-- | Whether a block is a `hash` of 32 octets.
+isHash32 : Block -> Bool
+isHash32 b = b.field == "hash" && b.stated == 32
+
+-- | Whether a hash block is one of the HelloRetryRequest trace's (section 5)
+-- taken through the ServerHello.
+isRetryOwner : (Step, Point, Bytes) -> Bool
+isRetryOwner (step, point, _) = step.section == 5 && point == ThroughServerHello
+
+-- | The steps that own a `hash` block of 32 octets, with the point their
+-- label puts it at and the block.
+owners : List Block -> List (Step, Point, Bytes)
+owners blocks = flatMap owner (stepsOf blocks)
+
+owner : Step -> List (Step, Point, Bytes)
+owner step = match (
+  flatMap pointOf (labelOf step),
+  blockOf "hash" step,
+  statedOf "hash" step,
+)
+  (Some point, Some digest, Some 32) => [(step, point, digest)]
+  _ => []
+
+test "vendored: all 47 hash blocks are the transcript hash of the point their step names, section 5's through retryTranscript" = withVendoredBlocks
+  (blocks =>
+    let messages = messagesOf blocks
+    expectAll [
+      expectEqual hashBlockCount (count isHash32 blocks),
+      expectEqual hashBlockCount (length (owners blocks)),
+      expectRows
+        (map
+          ((step, point, digest) => (
+            stepLabel step,
+            expectEqual
+              (Ok digest)
+              (hashOf (messagesThrough point step.section messages)),
+          ))
+          (owners blocks)),
+    ])
+
+test "vendored: section 5's hash blocks differ from the plain hash of the same messages, which is why retryTranscript replaces the first ClientHello" = withVendoredBlocks
+  (blocks =>
+    let messages = messagesOf blocks
+    expectRows
+      (map
+        ((step, point, digest) => (
+          stepLabel step,
+          expectNotEqual
+            digest
+            (transcriptHash
+              (fold
+                addMessage
+                emptyTranscript
+                (messagesThrough point step.section messages))),
+        ))
+        (filter isRetryOwner (owners blocks))))
+
+test "vendored: the binder hash of section 4 is the hash of the ClientHello prefix" = withVendoredBlocks
+  (blocks =>
+    expectRows
+      (flatMap
+        (step => match (
+          blockOf "ClientHello prefix" step,
+          blockOf "binder hash" step,
+        )
+          (Some prefix, Some digest) => [
+            (
+              stepLabel step,
+              expectEqual
+                digest
+                (transcriptHash (addMessage emptyTranscript prefix)),
+            ),
+          ]
+          _ => [])
+        (stepsOf blocks)))

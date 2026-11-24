@@ -1,0 +1,256 @@
+{- | The key-schedule steps of the vendored RFC 8448, read from its labelled
+   blocks, for the tests of `tls/lib/transcript.mdk` and
+   `tls/lib/key_schedule.mdk`.
+
+   A `Step` is the run of blocks that share one section, one actor and one
+   step line (`derive secret "tls13 c hs traffic":`), with the document
+   position of its first block. A `Message` is one whole handshake message
+   in document order: the block a `construct a ... handshake message` step
+   gives, or, for the one such block the text gives without the length it
+   states (RFC 8448 § 4's ClientHello before its binders), the `payload`
+   block after it, which starts with those bytes and is whole.
+
+   The point a hash block is taken at follows from its step's label, as RFC
+   8446 § 7.1 states: `derived` at the empty transcript, `c e traffic` and
+   `e exp master` through the ClientHello, `c hs traffic` and `s hs traffic`
+   through the ServerHello, `c ap traffic`, `s ap traffic` and `exp master`
+   through the server Finished, `res master` through the client Finished.
+   The messages a Finished covers are those before it in document order.
+
+   `transcriptOf` builds a `Transcript` from messages the way a handshake
+   adds them, through `lib.transcript`: a transcript with a second
+   ClientHello is the one a HelloRetryRequest made, so the first is replaced
+   by `retryTranscript` first. It is the one name the kit takes from
+   `tls/lib`; the bytes it is compared with are the vendored blocks. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{filter, findIndex, indexed, reverse, take, takeWhile}
+import string.{indexOf, startsWith, stripPrefix}
+import string as S
+import u8 as U8
+import testkit.rfc8448.{Block(..), isMessageField, isWholeMessage}
+import lib.codec_error.{CodecError}
+import lib.transcript.{
+  Transcript,
+  addMessage,
+  emptyTranscript,
+  retryTranscript,
+  transcriptHash,
+}
+
+-- | The blocks of one step and the document position of the first.
+public export data Step = Step {
+  section : Int,
+  actor : String,
+  line : String,
+  first : Int,
+  blocks : List Block,
+}
+
+-- | One whole handshake message and the document position of its block.
+public export data Message = Message {
+  position : Int,
+  section : Int,
+  actor : String,
+  field : String,
+  bytes : Bytes,
+}
+
+-- | A point of the handshake a transcript hash is taken at.
+public export data Point =
+  | AtStart
+  | ThroughClientHello
+  | ThroughServerHello
+  | ThroughServerFinished
+  | ThroughClientFinished
+  deriving (Eq, Debug)
+
+-- # Steps
+
+-- | Whether two blocks stand in the same step.
+sameStep : Block -> Block -> Bool
+sameStep a b = a.section == b.section && a.actor == b.actor && a.step == b.step
+
+-- | The steps of `blocks`, in order.
+export
+stepsOf : List Block -> List Step
+stepsOf blocks = stepsFrom (indexed blocks)
+
+stepsFrom : List (Int, Block) -> List Step
+stepsFrom [] = []
+stepsFrom ((i, b) :: rest) =
+  let (same, later) = spanSame b rest
+  Step {
+      section = b.section,
+      actor = b.actor,
+      line = b.step,
+      first = i,
+      blocks = b :: map snd same,
+    }
+    :: stepsFrom later
+
+spanSame : Block -> List (Int, Block) -> (List (Int, Block), List (Int, Block))
+spanSame b xs = (takeWhile (p => sameStep b (snd p)) xs, dropWhileSame b xs)
+
+dropWhileSame : Block -> List (Int, Block) -> List (Int, Block)
+dropWhileSame _ [] = []
+dropWhileSame b (x :: xs) =
+  if sameStep b (snd x) then dropWhileSame b xs else x :: xs
+
+-- | A row label for `step`: its section, actor and line.
+export
+stepLabel : Step -> String
+stepLabel step =
+  "section \{intToString step.section} \{step.actor} \{step.line}"
+
+-- | Whether the block is named `field`.
+named : String -> Block -> Bool
+named field b = b.field == field
+
+blockContent : Block -> Bytes
+blockContent b = b.content
+
+blockStated : Block -> Int
+blockStated b = b.stated
+
+inSection : Int -> Message -> Bool
+inSection section m = m.section == section
+
+positionBefore : Int -> Message -> Bool
+positionBefore at m = m.position < at
+
+-- | The bytes of the first block of `step` named `field`.
+export
+blockOf : String -> Step -> Option Bytes
+blockOf field step = map blockContent (find (named field) step.blocks)
+
+-- | The octet count the text states for the first block of `step` named `field`.
+export
+statedOf : String -> Step -> Option Int
+statedOf field step = map blockStated (find (named field) step.blocks)
+
+-- | The text between the first pair of double quotes of the step line.
+export
+quotedOf : Step -> Option String
+quotedOf step = do
+  open <- indexOf "\"" step.line
+  let after = S.drop (open + 1) step.line
+  close <- indexOf "\"" after
+  Some (S.take close after)
+
+{- | The label of an HKDF-Expand-Label a step line states: the quoted text
+   without `tls13 `, `finished` for a PSK binder, which the text does not
+   quote, and `None` for a step that quotes no `tls13` label. -}
+export
+labelOf : Step -> Option String
+labelOf step =
+  orElse
+    (do
+      quoted <- quotedOf step
+      stripPrefix "tls13 " quoted)
+    (if startsWith "calculate PSK binder" step.line then
+      Some "finished"
+    else
+      None)
+
+-- # Messages
+
+-- | The messages of `blocks` in document order.
+export
+messagesOf : List Block -> List Message
+messagesOf blocks = messagesFrom (indexed blocks)
+
+messagesFrom : List (Int, Block) -> List Message
+messagesFrom [] = []
+messagesFrom ((i, b) :: rest) =
+  if isMessageField b.field then
+    Message {
+        position = i,
+        section = b.section,
+        actor = b.actor,
+        field = b.field,
+        bytes = wholeOf b rest,
+      }
+      :: messagesFrom rest
+  else
+    messagesFrom rest
+
+-- | The bytes of the message block `b`, or those of the `payload` block that
+-- follows when `b` stops short of the length its header states.
+wholeOf : Block -> List (Int, Block) -> Bytes
+wholeOf b rest =
+  if isWholeMessage b.content then
+    b.content
+  else match find (p => named "payload" (snd p)) rest
+    Some (_, p) =>
+      if B.startsWith b.content p.content && isWholeMessage p.content then
+        p.content
+      else
+        b.content
+    None => b.content
+
+-- # Points
+
+-- | The point the hash block of a step labelled `label` is taken at.
+export
+pointOf : String -> Option Point
+pointOf "derived" = Some AtStart
+pointOf "c e traffic" = Some ThroughClientHello
+pointOf "e exp master" = Some ThroughClientHello
+pointOf "c hs traffic" = Some ThroughServerHello
+pointOf "s hs traffic" = Some ThroughServerHello
+pointOf "c ap traffic" = Some ThroughServerFinished
+pointOf "s ap traffic" = Some ThroughServerFinished
+pointOf "exp master" = Some ThroughServerFinished
+pointOf "res master" = Some ThroughClientFinished
+pointOf _ = None
+
+-- | Whether `m` is the message a point ends at.
+endsPoint : Point -> Message -> Bool
+endsPoint AtStart _ = False
+endsPoint ThroughClientHello m = m.field == "ClientHello"
+endsPoint ThroughServerHello m = m.field == "ServerHello"
+endsPoint ThroughServerFinished m = m.field == "Finished" && m.actor == "server"
+endsPoint ThroughClientFinished m = m.field == "Finished" && m.actor == "client"
+
+{- | The messages of section `section` through `point`: up to and including
+   the last message that ends it, or none for the start. -}
+export
+messagesThrough : Point -> Int -> List Message -> List Bytes
+messagesThrough point section messages =
+  let ofSection = filter (inSection section) messages
+  match findIndex (endsPoint point) (reverse ofSection)
+    Some back => map (m => m.bytes) (take (length ofSection - back) ofSection)
+    None => []
+
+-- | The messages of section `section` that come before document position
+-- `at`: what a Finished at `at` covers.
+export
+messagesBefore : Int -> Int -> List Message -> List Bytes
+messagesBefore section at all =
+  map
+    (m => m.bytes)
+    (filter (m => inSection section m && positionBefore at m) all)
+
+-- # Transcripts
+
+-- | Whether `message` is a ClientHello.
+isClientHello : Bytes -> Bool
+isClientHello message = map U8.toInt (B.get 0 message) == Some 1
+
+{- | The transcript of `messages`: each added in order, the first replaced
+   by its message_hash when the messages hold a second ClientHello. -}
+transcriptOf : List Bytes -> Result CodecError Transcript
+transcriptOf [] = Ok emptyTranscript
+transcriptOf (first :: rest) =
+  if any isClientHello rest then
+    map
+      (retried => fold addMessage retried rest)
+      (retryTranscript (addMessage emptyTranscript first))
+  else
+    Ok (fold addMessage emptyTranscript (first :: rest))
+
+-- | The hash of the transcript of `messages`, or the refusal.
+export
+hashOf : List Bytes -> Result CodecError Bytes
+hashOf messages = map transcriptHash (transcriptOf messages)
