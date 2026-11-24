@@ -531,56 +531,56 @@ joinOnRepros : List Repro
 joinOnRepros = [
   repro
     "17"
-    "SILENT"
+    "AGREE"
     (anyOrder
       "join-on"
       "join"
       "SELECT t.k, u.k FROM t JOIN u ON v.a = 9 JOIN v ON v.k = t.k"),
   repro
     "17"
-    "SILENT"
+    "AGREE"
     (inOrder
       "join-on"
       "join"
       "SELECT t.k, u.k, v.k FROM t JOIN u ON v.k = u.k LEFT JOIN v ON v.k = t.k ORDER BY 1,2"),
   repro
     "17"
-    "SILENT"
+    "AGREE"
     (inOrder
       "join-on"
       "join"
       "SELECT t.k, u.k, v.k FROM t JOIN u ON v.k = u.k JOIN v ON 1 ORDER BY 1,2,3"),
   repro
     "17"
-    "SILENT"
+    "AGREE"
     (anyOrder
       "join-on"
       "join"
       "SELECT count(*) FROM t JOIN u ON coalesce(v.a, 0) = 9 JOIN v ON v.k = t.k"),
   repro
     "S2"
-    "CLI-ACCEPTS"
+    "BOTH-REFUSE"
     (anyOrder
       "join-on"
       "join"
       "SELECT t.k FROM t LEFT JOIN u ON v.a = 9 JOIN v ON v.k = t.k"),
   repro
     "S2"
-    "CLI-ACCEPTS"
+    "BOTH-REFUSE"
     (anyOrder
       "join-on"
       "join"
       "SELECT t.k FROM t RIGHT JOIN u ON v.a = 9 JOIN v ON v.k = t.k"),
   repro
     "S2"
-    "CLI-ACCEPTS"
+    "BOTH-REFUSE"
     (anyOrder
       "join-on"
       "join"
       "SELECT t.k FROM t FULL JOIN u ON v.a = 9 JOIN v ON v.k = t.k"),
   repro
     "S2"
-    "CLI-ACCEPTS"
+    "BOTH-REFUSE"
     (anyOrder
       "join-on"
       "join"
@@ -599,6 +599,20 @@ joinOnRepros = [
       "join-on"
       "join"
       "SELECT t.k, u.k FROM t JOIN u ON k = 1 JOIN v ON 1"),
+  repro
+    "K10"
+    "LOUD"
+    (anyOrder
+      "join-on"
+      "join"
+      "SELECT count(*) FROM t LEFT OUTER JOIN u ON t.a = v.k INNER JOIN v ON t.k = u.k"),
+  repro
+    "K10"
+    "LOUD"
+    (anyOrder
+      "join-on"
+      "join"
+      "SELECT t.k, u.k, v.k FROM t LEFT JOIN u ON v.a = u.k JOIN v ON u.a = 9"),
 ]
 
 -- A grouped query naming a column in another spelling than its GROUP BY, and a

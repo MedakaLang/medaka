@@ -3290,11 +3290,16 @@ pin : String -> Verdict -> Int -> String -> Pin
 pin fam v n label =
   Pin { pinFamily = fam, pinVerdict = v, pinCount = n, pinLabel = label }
 
+-- The two join-on cases `sqlite3` accepts because it turns a LEFT JOIN into an
+-- inner join on a null-rejecting term; the library refuses them.
+k10Label : String
+k10Label =
+  "OPEN-deferred: K10: LEFT JOIN reduced to inner by a null-rejecting term, not analysed"
+
 -- The non-agreeing verdicts of `pinnedRepros`, by family.
 fuzzPins : List Pin
 fuzzPins = [
-  pin "join-on" Silent 4 "OPEN-S-on-scope",
-  pin "join-on" CliAccepts 4 "OPEN-S-on-scope",
+  pin "join-on" Loud 2 k10Label,
   pin
     "group"
     LoudUnsupported
@@ -3307,10 +3312,7 @@ fuzzPins = [
 -- at the sprint base draws them.  A fix slice deletes the pins of the families
 -- it owns.
 fixedSeedPins : List Pin
-fixedSeedPins = [
-  pin "join-on" CliAccepts 32 "OPEN-S-on-scope",
-  pin "join-on" Silent 4 "OPEN-S-on-scope",
-]
+fixedSeedPins = [pin "join-on" Loud 2 k10Label]
 
 -- A label names its owner: a K-label of `keptReasons`, the slice that fixes it,
 -- or, after the colon, what it waits for or the issue draft that records it.
