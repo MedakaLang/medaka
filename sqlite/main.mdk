@@ -71,7 +71,7 @@ import lib.recordfmt.{Cell(..), cellToString}
 import lib.sqlparse.{parseStmt}
 import lib.sqltoken.{triviaSeen, word}
 import lib.sqlexec.{outRows}
-import lib.dbfile.{load}
+import lib.dbfile.{load, refuseSiblingsResolved}
 import lib.dberror.{DbError, resultCode}
 import sql_path.{runStmt}
 import bytes as B
@@ -198,6 +198,12 @@ runArg path arg =
 runOpen : String ->
   (Db -> <Stdout, Stderr> Unit) ->
   <Stdout, Stderr, FileRead> Unit
-runOpen path k = match load path
+runOpen path k = match openDb path
   Err e => fail "Error opening \{path}: \{e}" e
   Ok db => k db
+
+-- The siblings are named through any symbolic link first, as `sqlite3` does.
+openDb : String -> <FileRead> Result DbError Db
+openDb path = do
+  _ <- refuseSiblingsResolved "open" path
+  load path

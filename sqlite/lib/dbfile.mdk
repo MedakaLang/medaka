@@ -1,6 +1,7 @@
 -- | sqlite.lib.dbfile — the one module of the project that reads or writes a
 --   database file.  Every other module is a pure function on a `Db`; the three
---   functions here carry every effect row, and each row names its path.
+--   functions here carry every effect row, and each row names its path, except
+--   `refuseSiblingsResolved`, which reads only the siblings of a resolved path.
 --
 -- ## The shell
 --
@@ -21,6 +22,12 @@
 -- not apply it.  One that exists and cannot be read is an `IoError`, never
 -- treated as absent: the answer would otherwise depend on who asks.  The tests
 -- of the magic are `lib.header.isHotJournal` and `isLiveWal`.
+--
+-- `sqlite3` resolves a symbolic link before it names the siblings, so the
+-- journal of a link is `<target>-journal`.  The three entry points name the
+-- siblings from the path as given (their rows admit nothing else), and the CLI
+-- resolves first through `refuseSiblingsResolved`; a library caller that may be
+-- handed a link should do the same.
 --
 -- ## The commit
 --
@@ -102,18 +109,16 @@ refuseSiblings : String ->
   (path : String @FileRead*) ->
   <FileRead path> Result DbError Unit
 refuseSiblings verb path = do
-  _ <- refuseSibling
-    verb
-    path
-    "-journal"
-    isHotJournal
-    "holds an unfinished transaction; sqlite3 rolls it back when it opens the database"
-  refuseSibling
-    verb
-    path
-    "-wal"
-    isLiveWal
-    "holds write-ahead log frames; sqlite3 reads them when it opens the database"
+  _ <- refuseSibling verb path "-journal" isHotJournal journalWhy
+  refuseSibling verb path "-wal" isLiveWal walWhy
+
+journalWhy : String
+journalWhy =
+  "holds an unfinished transaction; sqlite3 rolls it back when it opens the database"
+
+walWhy : String
+walWhy =
+  "holds write-ahead log frames; sqlite3 reads them when it opens the database"
 
 -- The file `<path><suffix>`, when it exists, is read for its first bytes: one
 -- that `holds` the magic is refused with `why`, one that cannot be read is an
@@ -126,18 +131,62 @@ refuseSibling : String ->
   <FileRead path> Result DbError Unit
 refuseSibling verb path suffix holds why =
   let sibling = "\{path}\{suffix}"
-  if fileExists sibling then match readFileBytes sibling
-    Err e =>
-      Err (IoError "cannot \{verb} \{path}: cannot read \{sibling}: \{e}")
-    Ok raw => match fromArray (A.take 8 raw)
-      None => Err (Internal "readFileBytes: an element outside 0..255")
-      Some head =>
-        if holds head then
-          Err (Unsupported "cannot \{verb} \{path}: \{sibling} \{why}")
-        else
-          Ok ()
+  if fileExists sibling then
+    judgeSibling verb path suffix holds why (readFileBytes sibling)
   else
     Ok ()
+
+-- | The refusals of `load` and `transact` for the siblings of the file `path`
+--   names, found through any symbolic link: `<canonical path>-journal` and
+--   `<canonical path>-wal` are the files `sqlite3` applies, and the text names
+--   `path` as the caller spelled it.  A path that cannot be resolved to an
+--   absolute one (a missing database) is named as given.  The row is the bare
+--   label because a resolved name is not an extension of any bound path; the
+--   library entry points keep their narrow rows and name the siblings from the
+--   path as given, so a library caller that may be handed a link calls this
+--   first.
+export
+refuseSiblingsResolved : String -> String -> <FileRead> Result DbError Unit
+refuseSiblingsResolved verb path =
+  let resolved = canonicalizePath path
+  let base = if startsWith "/" resolved then resolved else path
+  do
+    _ <- refuseSiblingAt verb path base "-journal" isHotJournal journalWhy
+    refuseSiblingAt verb path base "-wal" isLiveWal walWhy
+
+refuseSiblingAt : String ->
+  String ->
+  String ->
+  String ->
+  (Bytes -> Bool) ->
+  String ->
+  <FileRead> Result DbError Unit
+refuseSiblingAt verb path base suffix holds why =
+  let sibling = "\{base}\{suffix}"
+  if fileExists sibling then
+    judgeSibling verb path suffix holds why (readFileBytes sibling)
+  else
+    Ok ()
+
+-- What `readFileBytes` found at `<path><suffix>` decides: a head that `holds`
+-- the magic is refused with `why`, an unreadable file is an `IoError`.
+judgeSibling : String ->
+  String ->
+  String ->
+  (Bytes -> Bool) ->
+  String ->
+  Result String (Array Int) ->
+  Result DbError Unit
+judgeSibling verb path suffix _ _ (Err e) =
+  Err (IoError "cannot \{verb} \{path}: cannot read \{path}\{suffix}: \{e}")
+judgeSibling verb path suffix holds why (Ok raw) =
+  match fromArray (A.take 8 raw)
+    None => Err (Internal "readFileBytes: an element outside 0..255")
+    Some head =>
+      if holds head then
+        Err (Unsupported "cannot \{verb} \{path}: \{path}\{suffix} \{why}")
+      else
+        Ok ()
 
 -- | Replace the file at `path` with `img`: staged, flushed, then renamed over
 --   the path.  The checks run BEFORE anything is staged, so a refusal touches
