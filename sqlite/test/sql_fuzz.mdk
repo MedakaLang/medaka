@@ -12,11 +12,17 @@
    computes from the values themselves, a text as the hex of its bytes: both
    comparisons must hold for an agreement.  A write is graded by `sqlite3`'s
    dump of both files (every table's rows with their rowids, and
-   `sqlite_master`'s type, name, table name and text, each in both renderings)
-   and by `integrity_check` on the probe's file.  No Medaka
-   code reads a value of either answer: the shell hands back facts (exit
-   statuses, which streams spoke, which comparisons held) and `verdictFor`
-   turns them into a verdict.
+   `sqlite_master`'s type, name, table name and text, each in both renderings),
+   by `integrity_check` on the probe's file, by the 100-byte header of both
+   files (every field the file format gives a meaning, read with `od`, each
+   against `sqlite3`'s, the schema cookie by its own rule), by whether the probe
+   changed its file exactly where `sqlite3` changed its own, and by a read-back:
+   the probe reads every table of the file it wrote and `sqlite3` reads the same
+   file.  No Medaka
+   code reads a value of either answer or a byte of either file: the shell hands
+   back facts (exit statuses, which streams spoke, which comparisons held, the
+   names of the header fields that differ) and `verdictFor` turns them into a
+   verdict.
 
    This module imports no `lib.*` module, so the grader cannot read the
    library's output with the library's own reader. -}
@@ -80,7 +86,11 @@ public export data Compared =
   | NotCompared
   deriving (Eq, Debug)
 
--- | What the shell saw of one case.
+-- | What the shell saw of one case.  `mismatched` names, for a write both
+--   engines accepted, each fact of the file that differs from `sqlite3`'s: a
+--   header field by its name in the file format's documentation, `parity` (one
+--   engine changed its file and the other did not), `read-back` (the probe's read
+--   of the file it wrote), `dump` (the two files' tables); empty when none does.
 public export data Facts = Facts {
   sqliteExit : Int,
   probeExit : Int,
@@ -94,6 +104,7 @@ public export data Facts = Facts {
   seedCopied : Bool,
   answers : Compared,
   files : Compared,
+  mismatched : List String,
 }
 
 -- The status the CLI exits with for a statement the library declines by design
@@ -106,8 +117,9 @@ unsupportedStatus = 69
    so neither engine ran on it, a timeout, a panic, or a failure with no
    `error:` line), a broken stream (a refusal that printed rows,
    an answer that spoke on stderr), a corrupt file, a refusal that wrote, then
-   the pair of statuses, then the files and the answers.  A read that changed
-   its file wrote where `sqlite3` did not. -}
+   the pair of statuses, then the files (their tables, header, change parity and
+   read-back) and the answers.  A read that changed its file wrote where
+   `sqlite3` did not. -}
 export
 verdictFor : Bool -> Facts -> Verdict
 verdictFor isWriteCase f
@@ -124,7 +136,9 @@ verdictFor isWriteCase f
   | f.probeExit == unsupportedStatus = LoudUnsupported
   | f.probeExit /= 0 = Loud
   | f.sqliteExit /= 0 = CliAccepts
-  | f.files == Differs || not isWriteCase && f.fileChanged = SilentWrite
+  | f.files == Differs
+    || not (isEmpty f.mismatched)
+    || not isWriteCase && f.fileChanged = SilentWrite
   | f.answers == Differs = Silent
   | f.answers == EqualAt15Digits = RealAt15Digits
   | otherwise = Agree
@@ -264,26 +278,47 @@ dumpHexQuery =
   let q = quotedName "c.name"
   "SELECT 'SELECT ' || quote('hex ' || m.name) || ', _rowid_, ' || coalesce((SELECT group_concat('CASE typeof(' || \{q} || \{textArms q}, ', ') FROM pragma_table_info(m.name) c), '1') || ' FROM \"' || replace(m.name, '\"', '\"\"') || '\" ORDER BY _rowid_;' FROM sqlite_master m WHERE m.type = 'table' ORDER BY m.name;"
 
+-- For a database, one `SELECT *` per table, a line each, in the order of the
+-- table names; the tables `sqlite3` keeps for itself are left out.
+readBackQuery : String
+readBackQuery =
+  "SELECT 'SELECT * FROM \"' || replace(name, '\"', '\"\"') || '\"' FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name;"
+
 -- A statement that ends inside an unterminated block comment swallows the
 -- `;` that closes the view over it, and `sqlite3` then builds no view and says
 -- nothing, so an empty coarse answer builds the view a second time with the
 -- comment closed.
 --
+-- A seed whose script is empty is the intended 0-byte file; any other seed
+-- that leaves no bytes behind did not copy, which the canary reports.
+--
+-- `hdrdiff` reads the first 100 bytes of the seed's file, `sqlite3`'s and the
+-- probe's with `od`, and names every field of the file header that differs
+-- where the file format gives the field one meaning: the page count, the free
+-- list and the library version are not compared, because a rewrite compacts and
+-- `sqlite3` stamps its own version.  The schema cookie has its own rule: the
+-- seed's plus one when the probe changed its file, the seed's when not, and
+-- never below `sqlite3`'s.  `parity` is one engine changing its file where the
+-- other left it as it was.  `readback` has the probe read each table of the
+-- file it wrote and compares that with `sqlite3`'s read of the same file.
+--
 -- `$1` the probe, `$2` the scratch directory, `$3` the probe's ceiling, `$4`
--- the dump query, `$5` the hex dump query, `$6` the coarse query, `$7` the seed
--- count, then `name script` per seed and `index seed write ordered statement`
--- per case.  One `CASE` line of facts per case, then `ran <n>`.  A line that is
--- not a case's says why the run cannot be graded.
+-- the dump query, `$5` the hex dump query, `$6` the coarse query, `$7` the
+-- read-back query, `$8` the seed count, then `name script` per seed and `index
+-- seed write ordered statement` per case.  One `CASE` line of facts per case,
+-- then `ran <n>`.  A line that is not a case's says why the run cannot be
+-- graded.
 caseScript : String
 caseScript = join "\n" [
-  "probe=$1; d=$2; secs=$3; dumpq=$4; dumpx=$5; coarseq=$6; n=$7; shift 7",
+  "probe=$1; d=$2; secs=$3; dumpq=$4; dumpx=$5; coarseq=$6; readq=$7; n=$8; shift 8",
   "export LC_ALL=C",
   "[ -x \"$probe\" ] || { echo \"UNGRADABLE no executable probe at $probe\"; exit 0; }",
-  "mkdir -p \"$d\"",
+  "mkdir -p \"$d\"; rm -f \"$d\"/empty.*",
   "i=0",
   "while [ $i -lt \"$n\" ]; do",
   "  printf '%s\\n' \"$2\" | sqlite3 \"$d/base.$1.db\" > /dev/null 2> \"$d/seed.err\" || { echo \"UNGRADABLE seed $1 failed: $(head -c 200 \"$d/seed.err\" | tr '\\n' ' ')\"; exit 0; }",
   "  [ -f \"$d/base.$1.db\" ] || : > \"$d/base.$1.db\"",
+  "  [ -n \"$2\" ] || : > \"$d/empty.$1\"",
   "  i=$((i+1)); shift 2",
   "done",
   "render() {",
@@ -299,13 +334,28 @@ caseScript = join "\n" [
   "dump() {",
   "  if sqlite3 \"$1\" \"$dumpq\" > \"$d/g.sql\" 2> \"$d/g.err\" && [ ! -s \"$d/g.err\" ] && { echo '.mode insert'; cat \"$d/g.sql\"; echo 'SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name;'; } | sqlite3 -bail \"$1\" > \"$2\" 2> \"$d/g.err\" && [ ! -s \"$d/g.err\" ] && sqlite3 \"$1\" \"$dumpx\" > \"$d/g.sql\" 2> \"$d/g.err\" && [ ! -s \"$d/g.err\" ] && { cat \"$d/g.sql\"; echo 'SELECT type, name, tbl_name, hex(CAST(sql AS BLOB)) FROM sqlite_master ORDER BY type, name;'; } | sqlite3 -bail \"$1\" >> \"$2\" 2> \"$d/g.err\" && [ ! -s \"$d/g.err\" ]; then :; else echo \"?dump-failed $3\" >> \"$2\"; fi",
   "}",
+  "hdr() { od -An -tx1 -v -N100 \"$1\" 2> /dev/null | tr -d ' \\n'; }",
+  "hdrdiff() {",
+  "  awk -v hb=\"$(hdr \"$1\")\" -v hs=\"$(hdr \"$2\")\" -v hm=\"$(hdr \"$3\")\" -v ch=\"$4\" -v sch=\"$5\" 'function hx(s,  i, v) { v = 0; for (i = 1; i <= length(s); i++) v = v * 16 + index(\"0123456789abcdef\", substr(s, i, 1)) - 1; return v } function fld(h, a, z) { return substr(h, 2 * a + 1, 2 * (z - a + 1)) } function add(w) { out = out (out == \"\" ? \"\" : \",\") w } BEGIN { n = split(\"magic:0:15 page_size:16:17 format_versions:18:19 reserved_bytes:20:20 payload_fractions:21:23 change_counter:24:27 schema_format:44:47 default_cache_size:48:51 largest_root_page:52:55 text_encoding:56:59 user_version:60:63 incremental_vacuum:64:67 application_id:68:71 expansion:72:91 version_valid_for:92:95\", spec, \" \"); out = \"\"; for (i = 1; i <= n; i++) { split(spec[i], p, \":\"); if (fld(hs, p[2], p[3]) != fld(hm, p[2], p[3])) add(p[1]) } S = hx(fld(hb, 40, 43)); Q = hx(fld(hs, 40, 43)); P = hx(fld(hm, 40, 43)); e = (ch == 1) ? (S + 1) % 4294967296 : S; if (P != e || P < Q) add(\"schema_cookie\"); if (ch != sch) add(\"parity\"); print (out == \"\" ? \"-\" : out) }'",
+  "}",
+  "readback() {",
+  "  sqlite3 \"$1\" \"$readq\" > \"$d/rb.q\" 2> \"$d/rb.err\" < /dev/null; [ ! -s \"$d/rb.err\" ] || return 1",
+  "  while IFS= read -r q; do",
+  "    [ -n \"$q\" ] || continue",
+  "    sqlite3 -cmd '.mode insert' \"$1\" \"$q\" > \"$d/rb.s\" 2> \"$d/rb.err\" < /dev/null; [ ! -s \"$d/rb.err\" ] || return 1",
+  "    perl -e 'alarm shift; exec @ARGV' \"$secs\" \"$probe\" \"$1\" \"$q\" > \"$d/rb.m\" 2> \"$d/rb.err\" < /dev/null || return 1",
+  "    render \"$d/rb.m\" \"$d/rb.ins\"",
+  "    cmp -s \"$d/rb.s\" \"$d/rb.ins\" || return 1",
+  "  done < \"$d/rb.q\"",
+  "  return 0",
+  "}",
   "shown() { cat \"$@\" | head -c 100 | tr '\\n\\t' '  ' | tr -c '[:print:]' '?'; }",
   "ran=0",
   "while [ $# -ge 5 ]; do",
   "  idx=$1; seed=$2; w=$3; o=$4; stmt=$5; shift 5; ran=$((ran+1)); b=\"$d/base.$seed.db\"",
   "  [ -f \"$b\" ] || { echo \"UNGRADABLE case $idx names no seed $seed\"; exit 0; }",
   "  rm -f \"$d\"/s.db* \"$d\"/m.db*; cp \"$b\" \"$d/s.db\"; cp \"$b\" \"$d/m.db\"",
-  "  sd=0; [ -s \"$d/s.db\" ] && [ -s \"$d/m.db\" ] && sd=1",
+  "  sd=0; if [ -s \"$d/s.db\" ] && [ -s \"$d/m.db\" ]; then sd=1; elif [ -e \"$d/empty.$seed\" ] && [ -f \"$d/s.db\" ] && [ -f \"$d/m.db\" ]; then sd=1; fi",
   "  sqlite3 -cmd '.mode insert' \"$d/s.db\" \"$stmt\" > \"$d/s.out\" 2> \"$d/s.err\"; sr=$?",
   "  perl -e 'alarm shift; exec @ARGV' \"$secs\" \"$probe\" \"$d/m.db\" \"$stmt\" > \"$d/m.out\" 2> \"$d/m.err\"; mr=$?",
   "  tmo=0; [ $mr -eq \{intToString timeoutStatus} ] && tmo=1",
@@ -314,8 +364,9 @@ caseScript = join "\n" [
   "  mo=0; [ -s \"$d/m.out\" ] && mo=1",
   "  me=0; [ -s \"$d/m.err\" ] && me=1",
   "  ch=0; cmp -s \"$b\" \"$d/m.db\" || ch=1",
+  "  sch=0; cmp -s \"$b\" \"$d/s.db\" || sch=1",
   "  ig=1; if [ $ch = 1 ] && [ \"$(sqlite3 \"$d/m.db\" 'PRAGMA integrity_check' 2>&1)\" != ok ]; then ig=0; fi",
-  "  an=none; wd=none",
+  "  an=none; wd=none; mm=-",
   "  if [ $sr -eq 0 ] && [ $mr -eq 0 ]; then",
   "    render \"$d/m.out\" \"$d/m.ins\"",
   "    if [ \"$o\" = 1 ]; then cp \"$d/s.out\" \"$d/s.cmp\"; cp \"$d/m.ins\" \"$d/m.cmp\"; else sort \"$d/s.out\" > \"$d/s.cmp\"; sort \"$d/m.ins\" > \"$d/m.cmp\"; fi",
@@ -331,9 +382,15 @@ caseScript = join "\n" [
   "      if [ \"$o\" != 1 ]; then sort \"$d/s.crs\" > \"$d/s.srt\"; sort \"$d/m.crs\" > \"$d/m.srt\"; mv \"$d/s.srt\" \"$d/s.crs\"; mv \"$d/m.srt\" \"$d/m.crs\"; fi",
   "      if cmp -s \"$d/s.crs\" \"$d/m.crs\"; then if [ $f = same ]; then an=same; else an=digits15; fi; else an=differs; fi",
   "    fi",
-  "    if [ \"$w\" = 1 ]; then dump \"$d/s.db\" \"$d/s.dump\" sqlite3; dump \"$d/m.db\" \"$d/m.dump\" probe; if cmp -s \"$d/s.dump\" \"$d/m.dump\"; then wd=same; else wd=differs; fi; fi",
+  "    if [ \"$w\" = 1 ]; then",
+  "      dump \"$d/s.db\" \"$d/s.dump\" sqlite3; dump \"$d/m.db\" \"$d/m.dump\" probe; if cmp -s \"$d/s.dump\" \"$d/m.dump\"; then wd=same; else wd=differs; fi",
+  "      mm=$(hdrdiff \"$b\" \"$d/s.db\" \"$d/m.db\" $ch $sch); [ \"$mm\" = - ] && mm=",
+  "      readback \"$d/m.db\" || mm=\"${mm:+$mm,}read-back\"",
+  "      [ $wd = differs ] && mm=\"${mm:+$mm,}dump\"",
+  "      [ -n \"$mm\" ] || mm=-",
+  "    fi",
   "  fi",
-  "  printf 'CASE\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s | %s\\n' \"$idx\" $sr $mr $tmo $pan $eln $mo $me $ch $ig $an $wd $sd \"$(shown \"$d/s.out\" \"$d/s.err\")\" \"$(shown \"$d/m.out\" \"$d/m.err\")\"",
+  "  printf 'CASE\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s | %s\\n' \"$idx\" $sr $mr $tmo $pan $eln $mo $me $ch $ig $an $wd $mm $sd \"$(shown \"$d/s.out\" \"$d/s.err\")\" \"$(shown \"$d/m.out\" \"$d/m.err\")\"",
   "done",
   "echo \"ran $ran\"",
 ]
@@ -404,6 +461,7 @@ runCasesWithin secs probe cases = do
           dumpQuery,
           dumpHexQuery,
           coarseQuery,
+          readBackQuery,
           intToString (length seeds / 2),
         ]
         ++ seeds
@@ -430,14 +488,24 @@ gradeCase facts (i, c) = match M.get i facts
     gradedVerdict = verdictFor c.isWrite f,
     gradedSqlite = f.sqliteExit,
     gradedProbe = f.probeExit,
-    gradedEvidence = shownText,
+    gradedEvidence = evidenceOf f shownText,
   }
 
+-- What a graded case shows of the two engines, led by the facts of a write's
+-- file that differ.
+evidenceOf : Facts -> String -> String
+evidenceOf f shownText =
+  if isEmpty f.mismatched then
+    shownText
+  else
+    "differs in \{join ", " f.mismatched}: \{shownText}"
+
 -- One `CASE` line: index, the two statuses, the eight flags, the two
--- comparisons, the seed canary, then what each engine printed.
+-- comparisons, the names of the facts that differ (`-` for none), the seed
+-- canary, then what each engine printed.
 factLine : String -> Option (Int, (Facts, String))
 factLine line = match split "\t" line
-  ["CASE", i, sr, mr, tmo, pan, eln, mo, me, ch, ig, an, wd, sd, shownText] =>
+  ["CASE", i, sr, mr, tmo, pan, eln, mo, me, ch, ig, an, wd, mm, sd, shownText] =>
     do
       idx <- toInt i
       s <- toInt sr
@@ -460,6 +528,7 @@ factLine line = match split "\t" line
             seedCopied = sd == "1",
             answers = a,
             files = w,
+            mismatched = if mm == "-" then [] else split "," mm,
           },
           shownText,
         ),

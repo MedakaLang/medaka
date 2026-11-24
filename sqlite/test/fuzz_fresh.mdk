@@ -1,13 +1,15 @@
 -- | sqlite/test/fuzz_fresh.mdk — a fresh-seed run of the differential fuzzer.
 --
 --     medaka build sqlite/test/fuzz_fresh.mdk -o <bin>
---     <bin> <probe> <seed> <count> <out-dir>
+--     <bin> <probe> <seed> <count> <out-dir> [image]
 --
 -- `medaka run` refuses a program that spawns a process, so the driver is built.
 -- `<probe>` is a built `sqlite/fuzz_probe.mdk`.  Draws `<count>` cases under
 -- `<seed>` from `sql_gen`, grades them with `sql_fuzz`, prints the family table
 -- and every case that is not an agreement, and writes `<out-dir>/families.tsv`
--- and `<out-dir>/cases.tsv` (every case, one line each).
+-- and `<out-dir>/cases.tsv` (every case, one line each).  A last argument
+-- `image` draws from the image list (writes graded by the file they leave)
+-- instead of the main list.
 
 import fs.{mkdirAll}
 import io.{eprintln}
@@ -20,26 +22,35 @@ import test.sql_fuzz.{
   reportLines,
   runCases,
 }
-import test.sql_gen.{generate}
+import test.sql_gen.{GenCase, generate, imageCases}
 
 main : <Stdout, Stderr, Exec, IO, FileWrite> Unit
 main = match args ()
-  [probe, seed, count, outDir] => match (toInt seed, toInt count)
-    (Some s, Some n) => run probe s n outDir
-    _ => usage ()
+  [probe, seed, count, outDir] => start probe seed count outDir generate
+  [probe, seed, count, outDir, "image"] =>
+    start probe seed count outDir imageCases
+  _ => usage ()
+
+start : String ->
+  String ->
+  String ->
+  String ->
+  (Int -> Int -> List GenCase) ->
+  <Stdout, Stderr, Exec, IO, FileWrite> Unit
+start probe seed count outDir draw = match (toInt seed, toInt count)
+  (Some s, Some n) => run probe (draw s n) outDir
   _ => usage ()
 
 usage : Unit -> <Stderr> Unit
 usage () =
-  eprintln "usage: fuzz_fresh <probe> <seed> <count> <out-dir>"
+  eprintln "usage: fuzz_fresh <probe> <seed> <count> <out-dir> [image]"
   exit 2
 
 run : String ->
-  Int ->
-  Int ->
+  List GenCase ->
   String ->
   <Stdout, Stderr, Exec, IO, FileWrite> Unit
-run probe seed count outDir = match runCases probe (generate seed count)
+run probe cases outDir = match runCases probe cases
   Err e => fail e
   Ok graded =>
     each println (reportLines graded)
