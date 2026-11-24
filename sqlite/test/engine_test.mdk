@@ -47,6 +47,8 @@ import lib.writer.{
   Column(..),
   IndexOn(..),
   TableSchema(..),
+  WriteTable(..),
+  buildTables,
 }
 import lib.plan.{seekByIndex}
 import lib.mutate.{insert, update, delete, createTable, assign}
@@ -471,6 +473,141 @@ test "INSERT after the next-to-largest rowid takes the largest" = expectAll [
       (afterSql "INSERT INTO t VALUES (NULL, 'b')")
       (oneRowDb aliasSql (topRowid - 1))),
 ]
+
+-- ── Name collisions in one image ────────────────────────────────────────────
+
+-- `sqlite3` 3.46.1 calls a file malformed at the first entry whose name an
+-- earlier entry holds, and says the texts below (the kind in `already exists`
+-- is the earlier entry's).  An index may share the name of a table before it.
+tableE : String -> Result DbError Entry
+tableE n = map TableEntry (tableFromSql "CREATE TABLE \{n}(a, b)" [])
+
+viewE : String -> Result DbError Entry
+viewE n =
+  Ok
+    (ViewEntry SchemaEntry {
+      etype = "view",
+      ename = n,
+      tblName = n,
+      rootPage = 0,
+      sql = "CREATE VIEW \{n} AS SELECT 1",
+    })
+
+indexE : String -> String -> Result DbError Entry
+indexE n t =
+  map
+    IndexEntry
+    (mapErr SqlError (readCreateIndex "CREATE INDEX \{n} ON \{t}(b)"))
+
+-- What `build` answers for the entries: the refusal, or `Ok ()` for bytes.
+nameVerdict : List (Result DbError Entry) -> Result DbError Unit
+nameVerdict made = do
+  es <- traverse (r => r) made
+  h <- writeHeader emptyHeader
+  _ <- build DbImage { header = h, entries = es }
+  Ok ()
+
+test "build refuses a second index of one name, in any case" = expectAll [
+  expectEqual
+    (Err (SqlError "index ix already exists"))
+    (nameVerdict [tableE "t", indexE "ix" "t", indexE "ix" "t"]),
+  expectEqual
+    (Err (SqlError "index IX already exists"))
+    (nameVerdict [tableE "t", indexE "ix" "t", indexE "IX" "t"]),
+  expectEqual
+    (Err (SqlError "index ix already exists"))
+    (nameVerdict [
+      tableE "t",
+      tableE "u",
+      indexE "ix" "t",
+      indexE "ix" "u",
+    ]),
+  expectEqual
+    (Ok ())
+    (nameVerdict [tableE "t", indexE "ix" "t", indexE "iy" "t"]),
+]
+
+test "build refuses a table or view named like an earlier index, and takes an index named like a table" = expectAll
+  [
+    expectEqual
+      (Err (SqlError "there is already an index named u"))
+      (nameVerdict [tableE "t", indexE "u" "t", tableE "u"]),
+    expectEqual
+      (Err (SqlError "there is already an index named U"))
+      (nameVerdict [tableE "t", indexE "u" "t", tableE "U"]),
+    expectEqual
+      (Err (SqlError "there is already an index named v"))
+      (nameVerdict [tableE "t", indexE "v" "t", viewE "v"]),
+    expectEqual (Ok ()) (nameVerdict [tableE "t", indexE "t" "t"]),
+    expectEqual (Ok ()) (nameVerdict [tableE "t", tableE "u", indexE "u" "t"]),
+    expectEqual (Ok ()) (nameVerdict [tableE "u", indexE "u" "u", tableE "t"]),
+  ]
+
+test "build refuses a table or view of a taken name, naming the earlier entry's kind" = expectAll
+  [
+    expectEqual
+      (Err (SqlError "table t already exists"))
+      (nameVerdict [tableE "t", tableE "t"]),
+    expectEqual
+      (Err (SqlError "table T already exists"))
+      (nameVerdict [tableE "t", viewE "T"]),
+    expectEqual
+      (Err (SqlError "view V already exists"))
+      (nameVerdict [viewE "v", viewE "V"]),
+    expectEqual
+      (Err (SqlError "view t already exists"))
+      (nameVerdict [viewE "t", tableE "t"]),
+    expectEqual (Ok ()) (nameVerdict [tableE "t", viewE "tv", tableE "u"]),
+  ]
+
+test "build refuses a table or view named sqlite_master or sqlite_schema, and takes any other sqlite_ name" = expectAll
+  [
+    expectEqual
+      (Err (SqlError "table sqlite_master already exists"))
+      (nameVerdict [tableE "sqlite_master"]),
+    expectEqual
+      (Err (SqlError "table SQLITE_SCHEMA already exists"))
+      (nameVerdict [tableE "t", tableE "SQLITE_SCHEMA"]),
+    expectEqual
+      (Err (SqlError "table sqlite_master already exists"))
+      (nameVerdict [viewE "sqlite_master"]),
+    expectEqual (Ok ()) (nameVerdict [tableE "sqlite_foo"]),
+    expectEqual (Ok ()) (nameVerdict [tableE "t", viewE "sqlite_foo"]),
+    expectEqual (Ok ()) (nameVerdict [tableE "t", indexE "sqlite_foo" "t"]),
+  ]
+
+test "build refuses an index whose table is not an earlier entry" = expectAll [
+  expectEqual
+    (Err (SqlError "no such table: t"))
+    (nameVerdict [indexE "ix" "t"]),
+  expectEqual
+    (Err (SqlError "no such table: t"))
+    (nameVerdict [indexE "ix" "t", tableE "t"]),
+  expectEqual
+    (Err (SqlError "no such table: T2"))
+    (nameVerdict [tableE "t", indexE "ix" "T2"]),
+  expectEqual (Ok ()) (nameVerdict [tableE "t", indexE "ix" "T"]),
+]
+
+-- The typed API reaches the rule: a table `t` indexed under the name of the
+-- table `u` that follows it.
+test "the typed writer refuses an index named like a later table" =
+  expectEqual
+    (Err (SqlError "there is already an index named u"))
+    (map
+      (_ => ())
+      (buildTables [
+        WriteTable {
+          schema = pairSchema,
+          rows = [],
+          indexes = [indexOn "u" "name"],
+        },
+        WriteTable {
+          schema = { pairSchema | schemaTableName = "u" },
+          rows = [],
+          indexes = [],
+        },
+      ]))
 
 -- ── Refusals: every verb, every kind of refused database ────────────────────
 

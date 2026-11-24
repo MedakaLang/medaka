@@ -1064,7 +1064,7 @@ export
 build : DbImage -> Result DbError Bytes
 build img = do
   g <- geometryOf (imageHeader img)
-  _ <- refuseDuplicateTables (tableImagesOf (imageEntries img))
+  _ <- refuseNameCollisions (imageEntries img)
   tablePlans <- traverse (planTable g) (tableImagesOf (imageEntries img))
   plans <- traverse (planEntry g tablePlans) (imageEntries img)
   bytes <- assemble g (imageHeader img) plans
@@ -1089,19 +1089,80 @@ imageTable ti = ti.table
 imageRows : TableImage -> List Row
 imageRows ti = ti.rows
 
--- Two tables of one name (ASCII case folded, as SQLite names are) are
--- `sqlite3`'s `table <name> already exists`; the plan of a table is found by
--- name, so the second would otherwise be written with the first's rows.
-refuseDuplicateTables : List TableImage -> Result DbError Unit
-refuseDuplicateTables tis = go (S.fromList []) tis
+-- The names an image holds so far, ASCII case folded as SQLite names are.
+data Names = Names {
+  namesTables : S.Set String,
+  namesViews : S.Set String,
+  namesIndexes : S.Set String,
+}
+
+noNames : Names
+noNames = Names {
+  namesTables = S.fromList [],
+  namesViews = S.fromList [],
+  namesIndexes = S.fromList [],
+}
+
+-- `sqlite3` reads the entries in order and calls the file malformed at the
+-- first one whose name an earlier entry or its own catalog already holds, so
+-- the same refusals come here before anything is planned: a table or view of a
+-- taken name (`table <name> already exists`, `view <name> already exists`, the
+-- kind being the earlier entry's), a table or view named like an earlier index
+-- (`there is already an index named <name>`), sqlite_master and
+-- sqlite_schema (`table <name> already exists`), a second index of one name
+-- (`index <name> already exists`), and an index whose table is not an earlier
+-- entry (`no such table: <name>`).  An index may share the name of a table
+-- that comes before it, even its own table: `sqlite3` reads that file.
+refuseNameCollisions : List Entry -> Result DbError Unit
+refuseNameCollisions es = go noNames es
   where
     go _ [] = Ok ()
-    go seen (ti :: rest) =
-      let n = tableName (imageTable ti)
-      if S.has (toUpper n) seen then
-        Err (SqlError "table \{n} already exists")
-      else
-        go (S.insert (toUpper n) seen) rest
+    go seen (e :: rest) = do
+      seen2 <- admitEntry seen e
+      go seen2 rest
+
+admitEntry : Names -> Entry -> Result DbError Names
+admitEntry seen (TableEntry ti) = do
+  let n = tableName (imageTable ti)
+  _ <- admitObject seen n
+  Ok (withTable n seen)
+admitEntry seen (ViewEntry e) = do
+  _ <- admitObject seen e.ename
+  Ok (withView e.ename seen)
+admitEntry seen (IndexEntry ix) = do
+  let n = C.indexName ix
+  if S.has (toUpper n) seen.namesIndexes then
+    Err (SqlError "index \{n} already exists")
+  else if S.has (toUpper (indexTableOf ix)) seen.namesTables then
+    Ok (withIndex n seen)
+  else
+    Err (SqlError "no such table: \{indexTableOf ix}")
+
+withTable : String -> Names -> Names
+withTable n seen =
+  { seen | namesTables = S.insert (toUpper n) seen.namesTables }
+
+withView : String -> Names -> Names
+withView n seen = { seen | namesViews = S.insert (toUpper n) seen.namesViews }
+
+withIndex : String -> Names -> Names
+withIndex n seen =
+  { seen | namesIndexes = S.insert (toUpper n) seen.namesIndexes }
+
+-- A table or a view of the name `n`.
+admitObject : Names -> String -> Result DbError Unit
+admitObject seen n =
+  let k = toUpper n
+  if k == "SQLITE_MASTER" || k == "SQLITE_SCHEMA" then
+    Err (SqlError "table \{n} already exists")
+  else if S.has k seen.namesIndexes then
+    Err (SqlError "there is already an index named \{n}")
+  else if S.has k seen.namesViews then
+    Err (SqlError "view \{n} already exists")
+  else if S.has k seen.namesTables then
+    Err (SqlError "table \{n} already exists")
+  else
+    Ok ()
 
 -- A table whose key or `UNIQUE` needs an automatic index is refused: the image
 -- would hold no such index, and `sqlite3` reads that file as malformed.
