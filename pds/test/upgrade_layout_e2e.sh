@@ -45,9 +45,11 @@
 #
 # Knobs: PDSD=<binary> grades that binary and skips the build (a prebuilt head
 # or a build of an older commit); UPGRADE_HOSTFLAG="" runs the verb without
-# --hostname, for a binary that predates the flag; LAYOUT1_PDSD=<layout-1
-# binary> also starts the OLD server over each vintage's layout-1 copy and
-# compares its secret line and counts with the new server's.
+# --hostname, for a binary that predates the flag. The OLD server is started
+# over each vintage's layout-1 copy and its secret line and counts compared
+# with the new server's: LAYOUT1_PDSD=<layout-1 binary> names it, else it is
+# built from the commit LAYOUT1_COMMIT (default 61784331a); where that commit
+# is absent the layout-1 rows are skipped and the last lines say how many.
 set -u
 
 ROOT=${MEDAKA_ROOT:?set MEDAKA_ROOT to the repo root}
@@ -127,6 +129,24 @@ if [ -z "${PDSD:-}" ]; then
   PDSD="$WORK/pdsd"
 fi
 [ -x "$PDSD" ] || die "PDSD is not executable: $PDSD"
+
+# The layout-1 server, for the rows that compare the old reading with the new:
+# LAYOUT1_PDSD names it, else it is built from the commit that last wrote
+# layout 1 (LAYOUT1_COMMIT overrides it, and a commit this checkout lacks, as
+# a shallow clone does, skips the layout-1 rows and says how many). A build
+# that fails is a failure, not a skip.
+LAYOUT1_COMMIT=${LAYOUT1_COMMIT:-61784331a}
+L1_SKIPPED=0
+if [ -z "${LAYOUT1_PDSD:-}" ] && git -C "$ROOT" cat-file -e "$LAYOUT1_COMMIT^{commit}" 2> /dev/null; then
+  mkdir -p "$WORK/l1src"
+  git -C "$ROOT" archive "$LAYOUT1_COMMIT" pds stdlib runtime | tar -x -C "$WORK/l1src" || die "cannot archive $LAYOUT1_COMMIT"
+  MEDAKA_ROOT="$WORK/l1src" MEDAKA_STRICT=1 "$MEDAKA" build "$WORK/l1src/pds/serve.mdk" \
+    -o "$WORK/pdsd-l1" > "$WORK/build-l1.log" 2>&1 || {
+    cat "$WORK/build-l1.log" >&2
+    die "the layout-1 pdsd (commit $LAYOUT1_COMMIT) did not build"
+  }
+  LAYOUT1_PDSD="$WORK/pdsd-l1"
+fi
 
 # ── the row bookkeeping ─────────────────────────────────────────────────────
 CASES=0
@@ -321,9 +341,12 @@ L1_STARTED=0
 L1_COMPARED=0
 layout1_serves() {
   OLDOUT=''
-  [ -n "${LAYOUT1_PDSD:-}" ] || return 0
   # A half-upgraded directory is one the layout-1 server refuses by design.
   [ -e "$1/data/head" ] && [ -e "$1/secrets/key.hex" ] || return 0
+  if [ -z "${LAYOUT1_PDSD:-}" ]; then
+    L1_SKIPPED=$((L1_SKIPPED + 1))
+    return 0
+  fi
   lc="$WORK/l1/$TN"
   rm -rf "$lc"
   cp -R "$1" "$lc"
@@ -806,6 +829,8 @@ if [ -n "${LAYOUT1_PDSD:-}" ]; then
   cp -R "$T" "$WORK/l1/s0"
   serve_get "$WORK/l1/s0" "$OUT/s0.old" "$LAYOUT1_PDSD" --did "$DID" --handle "$HANDLE" --hostname "$HOST"
   blob_served "$OUT/s0.old"
+else
+  L1_SKIPPED=$((L1_SKIPPED + 1))
 fi
 check_refused "$T" "data/blobs/4b/$BLOBFILE.mime is a symbolic link"
 rm "$T/data/blobs/4b/$BLOBFILE.mime"
@@ -1122,6 +1147,7 @@ if [ -n "${LAYOUT1_PDSD:-}" ]; then
   reap "$rpid"
   [ ! -e "$T/data/events/.staged" ] || row_fail 'the layout-1 server did not settle the staged entry'
 else
+  L1_SKIPPED=$((L1_SKIPPED + 1))
   # Recovery settles an entry that is already promoted by removing the copy.
   rm "$T/data/events/.staged"
 fi
@@ -1518,7 +1544,8 @@ rh_no_secret() {
 RHARGS="--hostname $HOST --did $DID --handle $HANDLE --password-file $PWFILE"
 
 if [ -z "${LAYOUT1_PDSD:-}" ]; then
-  echo "rehearsal script: the passing and failing runs are skipped (LAYOUT1_PDSD is not set: the script needs the layout-1 binary)"
+  L1_SKIPPED=$((L1_SKIPPED + 2))
+  echo "rehearsal script: the passing and failing runs are skipped (no layout-1 binary)"
 else
   row_start 'RH a rehearsal over the fixture passes'
   new_tree
@@ -1552,6 +1579,45 @@ else
   [ -z "$(rh_leftover)" ] || row_fail "a server is left after a failure: $(rh_leftover)"
   rh_no_secret "$OUT/rh.fail.out" "$OUT/rh.fail.err"
   rm -f "$RHP/wrong-password"
+  row_end
+
+  # The script sends the password file's content minus ONE trailing newline, as
+  # the server reads it, in a body the server's JSON reader accepts. A body it
+  # could not parse is answered 400; a parsed one with another password, 401.
+  # rh_odd_password NAME FORMAT: the password file is printf FORMAT.
+  rh_odd_password() {
+    row_start "RH $1: the server grades the password as the file holds it"
+    new_tree
+    printf "$2" > "$RHP/odd-password"
+    chmod 600 "$RHP/odd-password"
+    rehearse "$OUT/rh.odd" --copy "$T" --old "$RHP/old-pdsd" --new "$RHP/new-pdsd" --hostname "$HOST" --did "$DID" --handle "$HANDLE" --password-file "$RHP/odd-password" --work "$WORK/rh.work"
+    [ "$RHRC" = 1 ] || row_fail "exit $RHRC, want 1"
+    grep -q 'createSession answered HTTP 401 (AuthenticationRequired)' "$OUT/rh.odd.err" || row_fail "not the wrong-password answer: $(grep 'createSession' "$OUT/rh.odd.err" | head -n 1 | cut200)"
+    rm -f "$RHP/odd-password"
+    row_end
+  }
+  rh_odd_password 'a password with a tab' 'a\tb\n'
+  rh_odd_password 'a password with two trailing newlines' 'test-only rehearsal password\n\n'
+
+  row_start 'RH --keep after a login that fails leaves neither login.json nor auth.curl, and the body escapes every byte JSON cannot carry'
+  new_tree
+  mkdir -p "$RHP/stubbin"
+  printf '#!/bin/sh\ncase "$*" in\n  *createSession*)\n    for a in "$@"; do case $a in @*) cp "${a#@}" "%s" ;; esac; done\n    exit 7 ;;\nesac\nexec %s "$@"\n' "$RHP/captured.json" "$(command -v curl)" > "$RHP/stubbin/curl"
+  chmod 755 "$RHP/stubbin/curl"
+  printf 'a\t"b\\c\r\001d\n' > "$RHP/odd-password"
+  chmod 600 "$RHP/odd-password"
+  rh_path=$PATH
+  PATH="$RHP/stubbin:$PATH"
+  rehearse "$OUT/rh.keep" --copy "$T" --old "$RHP/old-pdsd" --new "$RHP/new-pdsd" --hostname "$HOST" --did "$DID" --handle "$HANDLE" --password-file "$RHP/odd-password" --work "$WORK/rh.keepwork" --keep
+  PATH=$rh_path
+  [ "$RHRC" = 1 ] || row_fail "exit $RHRC, want 1"
+  grep -q 'login request failed' "$OUT/rh.keep.err" || row_fail "not the failed login: $(first_line "$OUT/rh.keep.err" | cut200)"
+  [ -d "$WORK/rh.keepwork" ] || row_fail '--keep did not keep the work directory'
+  [ -z "$(find "$WORK/rh.keepwork" \( -name login.json -o -name auth.curl \) 2> /dev/null)" ] || row_fail 'login.json or auth.curl is left'
+  rh_want='{"identifier":"'$HANDLE'","password":"a\u0009\"b\\c\u000d\u0001d"}'
+  [ "$(cat "$RHP/captured.json" 2> /dev/null)" = "$rh_want" ] || row_fail "the login body is [$(cat "$RHP/captured.json" 2> /dev/null | cut200)]"
+  chmod -R u+rwX "$WORK/rh.keepwork"
+  rm -rf "$WORK/rh.keepwork" "$RHP/odd-password" "$RHP/captured.json"
   row_end
 fi
 
@@ -1604,4 +1670,9 @@ if [ "$FAILED" -ne 0 ]; then
   printf 'failed rows:\n%s' "$FAILED_ROWS" >&2
   exit 1
 fi
-echo 'PASS'
+if [ "$L1_SKIPPED" -ne 0 ]; then
+  echo "SKIPPED: $L1_SKIPPED layout-1 comparison rows and the rehearsal script's passing/failing runs (no layout-1 binary)"
+  echo "PASS (with SKIPPED: $L1_SKIPPED)"
+else
+  echo 'PASS'
+fi

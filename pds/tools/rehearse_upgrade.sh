@@ -24,7 +24,9 @@
 #   --password-file F    a file (mode 0600 or 0400) holding the account's
 #                        password: the script logs in once through the NEW
 #                        server to make one write. It is read by the script
-#                        and never printed or put on a command line.
+#                        and never printed or put on a command line. The
+#                        password is the file's content minus ONE trailing
+#                        newline, as the server reads it.
 #   --work DIR           where to work: absent or an empty directory, mode 0700.
 #                        Default: a fresh `mktemp -d` under /var/tmp.
 #   --keep               leave the work directory (it holds a copy of the
@@ -196,6 +198,7 @@ fi
 
 # ── the work directory, servers and cleanup ─────────────────────────────────
 WORK=''
+OUT=''
 PIDS=''
 STEP=0
 CLEANED=0
@@ -216,6 +219,9 @@ cleanup() {
     wait "$p" 2> /dev/null
   done
   PIDS=''
+  # The login body holds the password and auth.curl the access token: neither
+  # outlives the run, --keep or not.
+  [ -z "$OUT" ] || rm -f "$OUT/login.json" "$OUT/auth.curl"
   if [ -n "$WORK" ] && [ -d "$WORK" ] && [ "$KEEP" = 0 ]; then
     chmod -R u+rwX "$WORK" 2> /dev/null
     rm -rf "$WORK"
@@ -404,6 +410,30 @@ secret_digest() {
   $SHA < "$1/$sp" | cut -c1-12
 }
 
+# json_byte N: the JSON text of the byte whose value is N inside a string.
+json_byte() {
+  case $1 in
+    34) printf '\\"' ;;
+    92) printf '\\\\' ;;
+    [0-9] | [12][0-9] | 3[01]) printf '\\u%04x' "$1" ;;
+    *) printf '%b' "\\0$(printf '%03o' "$1")" ;;
+  esac
+}
+# write_login_body: the createSession body on stdout. The password is the file
+# with exactly one trailing newline removed, as the server reads it, and every
+# byte JSON cannot carry as it is (a quote, a backslash, a control character)
+# is escaped.
+write_login_body() {
+  printf '{"identifier":"%s","password":"' "$HANDLE"
+  prev=''
+  for b in $(od -An -v -tu1 "$PWFILE"); do
+    [ -z "$prev" ] || json_byte "$prev"
+    prev=$b
+  done
+  [ -z "$prev" ] || [ "$prev" = 10 ] || json_byte "$prev"
+  printf '"}'
+}
+
 # ── step 1: the copies ──────────────────────────────────────────────────────
 say "old: $OLDVER"
 say "new: $NEWVER"
@@ -472,11 +502,7 @@ info "identical: describeRepo, getLatestCommit, every record page, getRecord, ev
 
 # ── step 6: one write through the new server ────────────────────────────────
 step 'one write through the new server, read back'
-PW=$(cat "$PWFILE")
-PWESC=$(printf '%s' "$PW" | sed 's/\\/\\\\/g; s/"/\\"/g')
-printf '{"identifier":"%s","password":"%s"}' "$HANDLE" "$PWESC" > "$OUT/login.json"
-PW=''
-PWESC=''
+write_login_body > "$OUT/login.json"
 lc=$(curl -sS --max-time 60 -o "$OUT/session.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary @"$OUT/login.json" "http://127.0.0.1:$SPORT/xrpc/com.atproto.server.createSession" 2> "$OUT/curl.err") || fail "login request failed: $(head -n 1 "$OUT/curl.err")"
 rm -f "$OUT/login.json"
 [ "$lc" = 200 ] || fail "createSession answered HTTP $lc ($(sed -n 's/.*"error":"\([^"]*\)".*/\1/p' "$OUT/session.json" | head -n 1)): is --password-file the account's password?"

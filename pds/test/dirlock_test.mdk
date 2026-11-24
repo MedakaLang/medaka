@@ -10,18 +10,27 @@ import fs.{mkdirAll}
 import list.{sort}
 import string.{contains, startsWith}
 import shell.dirlock.{
+  LockBeat(..),
   LockFault(..),
   LockOutcome(..),
   LockPeek(..),
   RefusedAt(..),
   acquireBeating,
   applyBeating,
+  holdDataLock,
   lockFaultDetail,
   lockFaultMessage,
   peekDataLock,
   writtenAfter,
 }
-import test.{expectAll, expectEqual}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectOkThen,
+  expectSatisfies,
+  expectTextContainsAll,
+}
 import test.vector_runner.{expectInScratch}
 import scratch_support.{dataOf, run}
 
@@ -94,7 +103,7 @@ test "a fault renders as the verb prints it, and its detail without the wording"
       "data/.lock/gen.1 now holds the directory; stopped before the next write. Run again once the other process is gone: every step is resumable",
       "step 3 failed: disk full. Run again to finish: every step is resumable",
       "locked",
-      "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again",
+      "data/ changed while this run was taking the data directory's lock (another process changed it); nothing but the lock was written. Run again",
       "disk full",
     ]
     [
@@ -109,6 +118,43 @@ test "a fault renders as the verb prints it, and its detail without the wording"
       lockFaultDetail (StepFailed 3 "disk full"),
     ]
 
+test "a lost lock's message that ends in a full stop is not given a second one before the stop-before-the-next-write sentence" =
+  expectEqual
+    "data/.lock/gen.1 now holds the directory; stopped before the next write. Run again once the other process is gone: every step is resumable"
+    (lockFaultMessage
+      (n => "step \{intToString n}")
+      (LockLostBeforeStep "data/.lock/gen.1 now holds the directory."))
+
+-- What the beat of a process whose lock another process took says, as the
+-- message alone.
+lostBeatMessage : LockBeat -> String
+lostBeatMessage (LockLost message) = message
+lostBeatMessage _ = ""
+
+-- A lost lock's message as a verb prints it, for the step wording the
+-- caller has no use for.
+printedLost : String -> String
+printedLost message =
+  lockFaultMessage (n => "step \{intToString n}") (LockLostBeforeStep message)
+
+test "the beat of a process whose lock another process took names another process, and prints with no doubled full stop" = expectInScratch
+  (scratch =>
+    expectOkThen
+      (message => expectAll [
+        expectTextContainsAll ["another process took the lock"] message,
+        expectSatisfies
+          "no full stop before the semicolon"
+          (not << contains ".;")
+          (printedLost message),
+      ])
+      (do
+        () <- mkdirAll "\{scratch}/data"
+        (lock, _) <- mapErr
+          lockFaultDetail
+          (acquireBeating False (dataOf scratch))
+        () <- mkdirAll "\{scratch}/data/.lock/gen.5"
+        Ok (lostBeatMessage (holdDataLock lock))))
+
 test "writtenAfter ends a refusal's message with what was left written, and adds no second full stop" = expectAll
   [
     expectEqual
@@ -122,15 +168,30 @@ test "writtenAfter ends a refusal's message with what was left written, and adds
       (writtenAfter UnderLock "x cannot be read"),
   ]
 
--- Whether the lock was refused as `LockNotTaken`, with a message that
--- contains `fragment`.
-refusedNamingFor : String -> Result (LockFault step) a -> Bool
-refusedNamingFor fragment (Err (LockNotTaken message)) =
-  contains fragment message
-refusedNamingFor _ _ = False
+-- The message the lock was refused with as `LockNotTaken`; any other outcome
+-- is an `Err` saying so.
+refusalOf : Result (LockFault step) a -> Result String String
+refusalOf (Err (LockNotTaken message)) = Ok message
+refusalOf (Err _) = Err "refused by something other than LockNotTaken"
+refusalOf (Ok _) = Err "the lock was taken"
+
+-- The lock was refused as `LockNotTaken`, with a message that contains
+-- `fragment`.
+refusedNamingFor : String -> Result (LockFault step) a -> Expectation
+refusedNamingFor fragment result =
+  expectOkThen (expectTextContainsAll [fragment]) (refusalOf result)
+
+-- The lock was refused as `LockNotTaken`, with a message that does not
+-- contain `fragment`.
+refusedNotNaming : String -> Result (LockFault step) a -> Expectation
+refusedNotNaming fragment result =
+  expectOkThen
+    (expectSatisfies "a refusal not naming \{fragment}" (message =>
+      not (contains fragment message)))
+    (refusalOf result)
 
 test "something that is not a directory at .lock is refused as foreign, however it got there, and --force-lock removes it" = expectInScratch
-  (scratch => expectEqual (Ok (True, True, Ok LockAcquired)) (do
+  (scratch => expectOkThen expectAll (do
     () <- mkdirAll "\{scratch}/data"
     () <- writeFile "\{scratch}/data/.lock" "x"
     let asFile =
@@ -144,20 +205,21 @@ test "something that is not a directory at .lock is refused as foreign, however 
         "is not a directory"
         (acquireBeating False (dataOf scratch))
     let forced = map snd (acquireBeating True (dataOf scratch))
-    Ok (asFile, asLink, mapErr lockFaultDetail forced)))
+    Ok [
+      asFile,
+      asLink,
+      expectEqual (Ok LockAcquired) (mapErr lockFaultDetail forced),
+    ]))
 
 test "a data directory that is not there is refused as one the lock directory cannot be made in, not as a foreign lock" = expectInScratch
-  (scratch =>
-    expectEqual
-      (True, False)
-      (
-        refusedNamingFor
-          "cannot create the lock directory"
-          (acquireBeating False (dataOf "\{scratch}/missing")),
-        refusedNamingFor
-          "is not a directory"
-          (acquireBeating False (dataOf "\{scratch}/missing")),
-      ))
+  (scratch => expectAll [
+    refusedNamingFor
+      "cannot create the lock directory"
+      (acquireBeating False (dataOf "\{scratch}/missing")),
+    refusedNotNaming
+      "is not a directory"
+      (acquireBeating False (dataOf "\{scratch}/missing")),
+  ])
 
 -- What `peekDataLock` says of the data directory under `scratch`, as the
 -- constructor alone: the held message is the lock's own refusal text.
