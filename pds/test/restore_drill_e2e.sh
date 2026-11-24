@@ -381,7 +381,7 @@ refusal_row 'a .. component among the archive members'
 mkdir -p "$WORK/t/dd/sub" "$WORK/t/dd/other"
 echo x > "$WORK/t/dd/other/file"
 tar -cPf "$WORK/a/dotdot.tar" -C "$WORK/t/dd/sub" ../other/file 2> /dev/null
-tar -tf "$WORK/a/dotdot.tar" | grep -q '^\.\./other/file$' || row_fail 'the archive holds no .. member'
+tar -tf "$WORK/a/dotdot.tar" 2> /dev/null | grep -q '^\.\./other/file$' || row_fail 'the archive holds no .. member'
 refuses "$OUT/r7" '--archive holds a member that leaves the work directory' --archive "$WORK/a/dotdot.tar" --pdsd "$WRAP" $L1
 row_end
 
