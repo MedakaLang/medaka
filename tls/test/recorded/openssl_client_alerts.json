@@ -229,6 +229,30 @@
       "verdict": "alert"
     },
     {
+      "alert": "missing_extension",
+      "level": "fatal",
+      "name": "HRR: no supported_versions, a cookie alone",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR: no supported_versions, compression method 1 and a cookie",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR: no supported_versions, renegotiation_info alone (a 5-byte block)",
+      "verdict": "alert"
+    },
+    {
+      "alert": "missing_extension",
+      "level": "fatal",
+      "name": "HRR: no supported_versions, an unknown extension alone (a 4-byte block)",
+      "verdict": "alert"
+    },
+    {
       "alert": "unexpected_message",
       "level": "fatal",
       "name": "HRR then a second HRR",

@@ -53,7 +53,6 @@ import test_process.{underRoot}
 import x509.lib.chain.{PathRefusal(..)}
 import x509.lib.signature.{SignatureRefusal(..)}
 import x509.testkit.shared.{expectLinear}
-import xcrypto.testkit.timing.{bestOf}
 import xcrypto.testkit.wycheproof.{expectRows}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..), fatal}
 import lib.codec_error.{CodecError(..)}
@@ -865,6 +864,18 @@ deviations sid =
     refused "HRR: supported_versions 0x0303" [
       inClear (retryWith sid 0x1303 [extensionOf 43 (uint16 0x0303), cookieOf]),
     ],
+    refused "HRR: no supported_versions, a cookie alone" [
+      inClear (retryWith sid 0x1303 [cookieOf]),
+    ],
+    refused "HRR: no supported_versions, compression method 1 and a cookie" [
+      inClear (helloWith sid 0x1303 1 retryRandom [cookieOf]),
+    ],
+    refused
+      "HRR: no supported_versions, renegotiation_info alone (a 5-byte block)"
+      [inClear (retryWith sid 0x1303 [renegotiationInfo])],
+    refused
+      "HRR: no supported_versions, an unknown extension alone (a 4-byte block)"
+      [inClear (retryWith sid 0x1303 [extensionOf 0x1234 none])],
     afterRetry "HRR then a second HRR" (retryWith sid 0x1303 askCookie) [
       retried askCookie,
     ],
@@ -900,6 +911,19 @@ departures = [
     shows = Alerted ProtocolVersion,
     clause =
       "RFC 8446 Appendix D.5: a hello with legacy_version 0x0300 is protocol_version",
+  },
+  Departure {
+    named = "HRR: no supported_versions, compression method 1 and a cookie",
+    shows = Alerted MissingExtension,
+    clause =
+      "RFC 8446 § 4.1.4: a HelloRetryRequest holds supported_versions, and one without it is missing_extension before any other of its faults",
+  },
+  Departure {
+    named =
+      "HRR: no supported_versions, renegotiation_info alone (a 5-byte block)",
+    shows = Alerted MissingExtension,
+    clause =
+      "RFC 8446 § 4.1.4: a HelloRetryRequest holds supported_versions, and one without it is missing_extension before any other of its faults",
   },
   Departure {
     named = "one change_cipher_spec record, then a ServerHello",
@@ -1226,26 +1250,39 @@ pending session size =
   let stream = renderedClear [inClear (paddedHello session.setup.legacyId size)]
   fed (fresh session.setup) (Received (B.take (B.length stream - 1) stream))
 
-{- | Later inputs that complete nothing cost what they cost whatever is
-   waiting: a record whose bytes were joined once is not joined again. The two
-   sides run the same inputs behind a small record and behind the largest, so
-   a cost per input that grows with the waiting bytes shows as the large side
-   taking a multiple of the small one. The bound sits above the noise of the
-   best-of timing and below that multiple. `expectLinear` over the number of
+-- | The reaction of `played` to `chunks`, and the bytes the program allocated
+-- while it was computed.
+allocatedBy : Played -> List Bytes -> <IO> (Float, Reaction)
+allocatedBy played chunks =
+  let before = allocBytes ()
+  match reactionOf (received played chunks).last
+    reaction => (allocBytes () - before, reaction)
+
+{- | Later inputs that complete nothing allocate what they allocate whatever
+   is waiting: a record whose bytes were joined once is not joined again. The
+   two sides run the same inputs behind a small record and behind the largest.
+   Joining the waiting record to an input allocates a block as long as the
+   record, so a join on every input would put the difference of the two
+   records' lengths, once per input, on the large side. The bound is a twentieth
+   of that, so a join on one input in twenty reaches it, and it sits
+   far above the few bytes by which the two sides differ when nothing is
+   joined. Allocation counts the same on an idle box and a busy one, where
+   a timing of the two sides would not. `expectLinear` over the number of
    inputs cannot tell the two apart: one join per input stays under its
    growth bound. -}
-test "cost: empty inputs after all but the last byte of the largest record cost about what the same inputs cost after all but the last byte of a small one" = withSession
+test "cost: empty inputs after all but the last byte of the largest record allocate about what the same inputs allocate after all but the last byte of a small one" = withSession
   (session =>
-    let small = pending session 128
+    let smallRecord = 128
+    let count = 20000
+    let small = pending session smallRecord
     let large = pending session maxPlaintext
-    let empties = replicate 20000 none
-    let (smallTime, smallReaction) =
-      bestOf 5 (_ => reactionOf (received small empties).last)
-    let (largeTime, largeReaction) =
-      bestOf 5 (_ => reactionOf (received large empties).last)
+    let empties = replicate count none
+    let (smallBytes, smallReaction) = allocatedBy small empties
+    let (largeBytes, largeReaction) = allocatedBy large empties
+    let joinPerInput = intToFloat (count * (maxPlaintext - smallRecord))
     expectAll [
       expectEqual (Waits, Waits) (smallReaction, largeReaction),
-      expectLessThan (2.0 * smallTime) largeTime,
+      expectLessThan (smallBytes + joinPerInput / 20.0) largeBytes,
     ])
 
 -- | The rows of the bound on the certificates of a list: the first entry of a

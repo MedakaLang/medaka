@@ -237,7 +237,9 @@ public export data Input =
   | Close
   deriving (Eq, Debug)
 
--- | How a connection ended.
+{- | How a connection ended. `AlertSent` names the alert the engine chose:
+   after our own close_notify (the write side closed) it is reported but
+   nothing is transmitted. -}
 public export data Ending =
   | Shutdown
   | Canceled

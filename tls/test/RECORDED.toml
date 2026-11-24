@@ -33,8 +33,8 @@ varies = "everything the server and the authority choose: the server's X25519 ke
 
 [[file]]
 path = "openssl_client_alerts.json"
-sha256 = "36b256c9a0c59da7d15b288533429e627c549fecc41a2815fe7c1c60ad416053"
-bytes = 6577
+sha256 = "2776b56956232971f7089ef1626a655a3302579d14caf689738210e01e20115c"
+bytes = 7284
 command = "python3 -I tls/testkit/gen/openssl_client_alerts.py tls/test/recorded/openssl_session.json tls/test/recorded/openssl_client_alerts.json, from the root of the tree"
 python = "3.13.5"
 library = "OpenSSL 3.5.7 9 Jun 2026 (openssl s_client -tls1_3 -msg -servername localhost -groups X25519 -ciphersuites TLS_CHACHA20_POLY1305_SHA256, the offer read from the ClientHello of tls/test/recorded/openssl_session.json, answered by the scripted server of the generator on a loopback port); cryptography 43.0.0 (the X25519 shares of the crafted answers)"
