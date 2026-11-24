@@ -23,3 +23,15 @@ path = "names.json"
 upstream = "names_vectors.py"
 sha256 = "69934265367ec59face284606197f18cc227e6d25598b867619989127e39279a"
 bytes = 262653
+
+# signatures.json: varies = nothing. The keys are fixed; PKCS #1 v1.5 and
+# Ed25519 signatures are deterministic, ECDSA signatures use the nonce of
+# RFC 6979, RSASSA-PSS signatures a salt taken from a hash of the signed bytes,
+# and the SHA-1 signatures are made by the openssl binary, 3.5.7, over
+# PKCS #1 v1.5. The file records that binary's verdicts and messages beside
+# Python's.
+[[file]]
+path = "signatures.json"
+upstream = "signature_vectors.py"
+sha256 = "89d74561dcce3c32fbadeeb8c61347248e261a7b0c8518d18d0681d332a0adf2"
+bytes = 43006

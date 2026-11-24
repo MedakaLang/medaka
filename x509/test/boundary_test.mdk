@@ -47,6 +47,7 @@ expectedLib = [
   "lib/names.mdk",
   "lib/parse_error.mdk",
   "lib/pem.mdk",
+  "lib/signature.mdk",
 ]
 
 test "real tree: x509/lib holds exactly the named modules, all scanned, no findings" =

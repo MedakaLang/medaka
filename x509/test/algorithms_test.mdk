@@ -21,7 +21,7 @@
    two runs; they run natively. -}
 import bytes.{Bytes}
 import bytes as B
-import list.{zip}
+import list.{nub, zip}
 import test.{
   Expectation,
   expectAll,
@@ -638,6 +638,43 @@ test "domain: each signature identifier is read with its parameter rule, and eve
     (flatMap ecdsaRows ecdsaSchemes
       ++ flatMap pkcs1Rows pkcs1Schemes
       ++ flatMap refusedRows refusedSchemes)
+
+-- | The OID of RSASSA-PSS (RFC 4055 § 3.1), as arcs.
+pssArcs : List Int
+pssArcs = [1, 2, 840, 113549, 1, 1, 10]
+
+-- | A row: the RSASSA-PSS identifier with `params` is refused, naming its OID.
+pssRow : String -> Option Bytes -> (String, Expectation)
+pssRow label params = (
+  label,
+  expectEqual
+    (unsupported 0 "the signature algorithm 1.2.840.113549.1.1.10")
+    (readScheme (identifierOf pssArcs params)),
+)
+
+test "domain: an RSASSA-PSS identifier is refused whatever its parameters, so no certificate reads a PSS scheme" = expectRows
+  [
+    pssRow "no parameters" None,
+    pssRow "NULL parameters" (Some nullOf),
+    pssRow "an empty SEQUENCE" (Some (asBytes [0x30, 0])),
+  ]
+
+-- | Every scheme, the three PSS ones last.
+allSchemes : List SignatureAlgorithm
+allSchemes = [
+  EcdsaSha256,
+  EcdsaSha384,
+  EcdsaSha512,
+  RsaPkcs1Sha256,
+  RsaPkcs1Sha384,
+  RsaPkcs1Sha512,
+  RsaPssSha256,
+  RsaPssSha384,
+  RsaPssSha512,
+]
+
+test "domain: the nine schemes are distinct values" =
+  expectEqual allSchemes (nub allSchemes)
 
 -- | The identifier that is the second element of the SEQUENCE `input`, so not at offset 0.
 readSecond : Bytes -> Result ParseError AlgorithmIdentifier

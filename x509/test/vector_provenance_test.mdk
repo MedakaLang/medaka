@@ -40,7 +40,7 @@ ledgerRows name = do
 -- ledger the test does not know is a fault of the test, which stops.
 expectedPaths : String -> List String
 expectedPaths "VECTORS.toml" = ["ca-certificates.crt", "LICENSE"]
-expectedPaths "RECORDED.toml" = ["roots.json", "names.json"]
+expectedPaths "RECORDED.toml" = ["roots.json", "names.json", "signatures.json"]
 expectedPaths "LIMBO.toml" = ["limbo.json.gz", "LICENSE"]
 expectedPaths other =
   panic "vector_provenance_test: no expectation for \{other}"
@@ -94,7 +94,11 @@ test "real tree: every generated file is its RECORDED.toml row, no findings" = e
       ledger = "RECORDED.toml",
       repo = "x509/testkit/gen/",
       licence = "Apache-2.0",
-      upstreams = ["roots_expected.py", "names_vectors.py"],
+      upstreams = [
+        "roots_expected.py",
+        "names_vectors.py",
+        "signature_vectors.py",
+      ],
     },
   ]
 

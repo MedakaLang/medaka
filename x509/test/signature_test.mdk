@@ -1,0 +1,748 @@
+{- | `lib.signature` over the vendored Wycheproof signature suites, over the
+   certificates of x509-limbo, and over the chains of `signatures.json`.
+
+   The vendored rows read the `publicKeyDer` of every group with
+   `spkiFromDer`, `publicKeyOf` and `verifyingKeyOf`, and verify every case
+   with the scheme its group names: every vendored RSASSA-PKCS1-v1_5 suite,
+   every RSASSA-PSS suite and both ECDSA suites, all groups and all cases. A
+   `valid` case must verify; an `invalid` or `acceptable` one must not. Each
+   suite is found by its file name prefix in the vendored directory, so a
+   suite added there is graded.
+
+   The limbo rows read the corpus through `testkit.limbo`. Every certificate
+   of an `online::*` case other than its anchors must verify under a
+   certificate of its case whose subject is its issuer, and under none of the
+   case's certificates once a byte of its TBSCertificate changes. The keys of
+   the cases that carry a weak key are refused at their class.
+
+   The recorded rows hold the edge each row of `signatures.json` names: the
+   leaf's signature under the anchor's key, by way of `signatureAlgorithmOf`,
+   `publicKeyOf`, `verifyingKeyOf` and `verifySignature`.
+
+   The domain rows (pure, also run under the interpreter) build keys from
+   public byte patterns and the generator points of the curves, so that no
+   key is typed: the key policy, each scheme against each kind of key, and the
+   text of every refusal.
+
+   Runs natively: it reads files. -}
+import bytes.{Bytes}
+import bytes as B
+import hex as H
+import json.{Json}
+import json as J
+import list.{nub, sort, zip}
+import string.{startsWith}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectFalse,
+  expectNoFindings,
+  expectNotEqual,
+  expectTrue,
+  fail,
+}
+import lib.algorithms.{
+  NamedCurve(..),
+  PublicKey(..),
+  SignatureAlgorithm(..),
+  publicKeyOf,
+  signatureAlgorithmOf,
+  spkiFromDer,
+}
+import lib.certificate.{Certificate, certificateFromDer}
+import lib.pem.{certificatesFromPem}
+import lib.signature.{
+  SignatureRefusal(..),
+  VerifyingKey,
+  verifyingKeyOf,
+  verifySignature,
+}
+import testkit.shared.{recordedArray}
+import xcrypto.lib.refusal.{Refusal(..)}
+import xcrypto.testkit.wycheproof as W
+import xcrypto.testkit.wycheproof.{
+  Group,
+  Verdict(..),
+  asBytes,
+  caseAt,
+  countOf,
+  expectRows,
+  gradeRows,
+  groupSha,
+  hexField,
+  loadCases,
+  patternBits,
+  vendoredSuites,
+  zeros,
+}
+import xcrypto.vartime.ec.{Curve(..), generator, pointToSec1}
+import testkit.limbo.{Case(..), loadLimbo}
+
+-- # Keys
+
+-- | An RSA key of `bits` bits whose modulus is an odd byte pattern, with the exponent 65537.
+patternKey : Int -> PublicKey
+patternKey bits = RsaKey {
+  modulus = patternBits 165 0 bits,
+  exponent = asBytes [1, 0, 1],
+}
+
+-- | An RSA key of `bits` bits whose exponent is the number `e`.
+patternKeyWith : Int -> List Int -> PublicKey
+patternKeyWith bits e = RsaKey {
+  modulus = patternBits 165 0 bits,
+  exponent = asBytes e,
+}
+
+-- | The key on `curve` that is its generator point.
+generatorKey : NamedCurve -> Curve -> PublicKey
+generatorKey named curve = EcKey {
+  curve = named,
+  point = pointToSec1 (generator curve),
+}
+
+-- | The key of `named` whose point is `bytes`.
+pointKey : NamedCurve -> Bytes -> PublicKey
+pointKey named bytes = EcKey { curve = named, point = bytes }
+
+-- | The verifying key of `key`, or the text of why it has none.
+verifying : PublicKey -> Result String VerifyingKey
+verifying key = mapErr display (verifyingKeyOf key)
+
+-- | `bytes` with its last byte changed.
+changedLast : Bytes -> Bytes
+changedLast bytes =
+  let n = B.length bytes
+  B.concat [
+    B.take (n - 1) bytes,
+    B.fromArrayAssumeByteDomain [|bitXor (B.toArray bytes)[n - 1] 1|],
+  ]
+
+-- # The key policy
+
+-- | The refusal of `key`, which must have one; an accepted key is shown as `Ok ()`.
+policyOf : PublicKey -> Result SignatureRefusal Unit
+policyOf key = map (_ => ()) (verifyingKeyOf key)
+
+policyRows : List (String, Expectation)
+policyRows = [
+  ("an RSA key of 2048 bits", expectEqual (Ok ()) (policyOf (patternKey 2048))),
+  (
+    "an RSA key of 2056 bits, a whole number of bytes",
+    expectEqual (Ok ()) (policyOf (patternKey 2056)),
+  ),
+  (
+    "an RSA key of 8192 bits",
+    expectEqual (Ok ()) (policyOf (patternKey 8192)),
+  ),
+  (
+    "an RSA key of 2049 bits",
+    expectEqual (Err (ModulusNotWholeBytes 2049)) (policyOf (patternKey 2049)),
+  ),
+  (
+    "an RSA key of 2052 bits",
+    expectEqual (Err (ModulusNotWholeBytes 2052)) (policyOf (patternKey 2052)),
+  ),
+  (
+    "an RSA key of 2055 bits",
+    expectEqual (Err (ModulusNotWholeBytes 2055)) (policyOf (patternKey 2055)),
+  ),
+  (
+    "an RSA key of 2040 bits is under the bound, not a whole number of bytes",
+    expectEqual
+      (Err (KeyRefused (OutOfRange "an RSA modulus in bits" 2048 8192 2040)))
+      (policyOf (patternKey 2040)),
+  ),
+  (
+    "an RSA key of 8196 bits is over the bound, which is judged before its bytes",
+    expectEqual
+      (Err (KeyRefused (OutOfRange "an RSA modulus in bits" 2048 8192 8196)))
+      (policyOf (patternKey 8196)),
+  ),
+  (
+    "an RSA key with an even modulus",
+    expectEqual
+      (Err (KeyRefused (NotOdd "an RSA modulus")))
+      (policyOf RsaKey {
+        modulus = patternBits 164 0 2048,
+        exponent = asBytes [1, 0, 1],
+      }),
+  ),
+  (
+    "an RSA key with the exponent 3",
+    expectEqual (Ok ()) (policyOf (patternKeyWith 2048 [3])),
+  ),
+  (
+    "an RSA key with an even exponent",
+    expectEqual
+      (Err (KeyRefused (NotOdd "an RSA public exponent")))
+      (policyOf (patternKeyWith 2048 [4])),
+  ),
+  (
+    "an RSA key with the exponent 1",
+    expectEqual
+      (Err
+        (KeyRefused
+          (OutOfRange "an RSA public exponent" 3 (shiftLeft 1 33 - 1) 1)))
+      (policyOf (patternKeyWith 2048 [1])),
+  ),
+  (
+    "a P-256 key that is the generator",
+    expectEqual (Ok ()) (policyOf (generatorKey Secp256r1 P256)),
+  ),
+  (
+    "a P-384 key that is the generator",
+    expectEqual (Ok ()) (policyOf (generatorKey Secp384r1 P384)),
+  ),
+  (
+    "a P-384 point under the P-256 curve",
+    expectEqual
+      (Err (KeyRefused (WrongLength "a P-256 point" 65 97)))
+      (policyOf (pointKey Secp256r1 (pointToSec1 (generator P384)))),
+  ),
+  (
+    "a P-256 point with a coordinate off the curve",
+    expectEqual
+      (Err (KeyRefused (NotOnCurve "P-256")))
+      (policyOf
+        (pointKey Secp256r1 (changedLast (pointToSec1 (generator P256))))),
+  ),
+  (
+    "a P-256 point in compressed form",
+    expectEqual
+      (Err (KeyRefused (WrongLength "a P-256 point" 65 33)))
+      (policyOf (pointKey Secp256r1 (B.take 33 (pointToSec1 (generator P256))))),
+  ),
+]
+
+test "domain: the key policy, each refusal beside an accepted neighbour" =
+  expectRows policyRows
+
+-- # Each scheme against each kind of key
+
+-- | The refusal of `scheme` over the empty message and a signature no key accepts, under `key`.
+verdictOf : PublicKey -> SignatureAlgorithm -> Result SignatureRefusal Unit
+verdictOf key scheme = do
+  verifyingKey <- verifyingKeyOf key
+  verifySignature verifyingKey scheme empty (zeros 256)
+
+-- | One row: `scheme` under `key` is refused as `refusal`.
+schemeRow : String ->
+  PublicKey ->
+  SignatureAlgorithm ->
+  SignatureRefusal ->
+  (String, Expectation)
+schemeRow label key scheme refusal = (
+  "\{label}: \{debug scheme}",
+  expectEqual (Err refusal) (verdictOf key scheme),
+)
+
+rsaRows : List (String, Expectation)
+rsaRows =
+  let key = patternKey 2048
+  [
+    schemeRow "RSA key" key EcdsaSha256 (EcdsaSchemeOnRsaKey EcdsaSha256),
+    schemeRow "RSA key" key EcdsaSha384 (EcdsaSchemeOnRsaKey EcdsaSha384),
+    schemeRow "RSA key" key EcdsaSha512 (EcdsaSchemeOnRsaKey EcdsaSha512),
+    schemeRow "RSA key" key RsaPkcs1Sha256 SignatureInvalid,
+    schemeRow "RSA key" key RsaPkcs1Sha384 SignatureInvalid,
+    schemeRow "RSA key" key RsaPkcs1Sha512 SignatureInvalid,
+    schemeRow "RSA key" key RsaPssSha256 SignatureInvalid,
+    schemeRow "RSA key" key RsaPssSha384 SignatureInvalid,
+    schemeRow "RSA key" key RsaPssSha512 SignatureInvalid,
+  ]
+
+p256Rows : List (String, Expectation)
+p256Rows =
+  let key = generatorKey Secp256r1 P256
+  [
+    schemeRow "P-256 key" key EcdsaSha256 SignatureInvalid,
+    schemeRow
+      "P-256 key"
+      key
+      EcdsaSha384
+      (HashNotOfCurve EcdsaSha384 Secp256r1),
+    schemeRow
+      "P-256 key"
+      key
+      EcdsaSha512
+      (HashNotOfCurve EcdsaSha512 Secp256r1),
+    schemeRow
+      "P-256 key"
+      key
+      RsaPkcs1Sha256
+      (RsaSchemeOnEcKey RsaPkcs1Sha256 Secp256r1),
+    schemeRow
+      "P-256 key"
+      key
+      RsaPkcs1Sha384
+      (RsaSchemeOnEcKey RsaPkcs1Sha384 Secp256r1),
+    schemeRow
+      "P-256 key"
+      key
+      RsaPkcs1Sha512
+      (RsaSchemeOnEcKey RsaPkcs1Sha512 Secp256r1),
+    schemeRow
+      "P-256 key"
+      key
+      RsaPssSha256
+      (RsaSchemeOnEcKey RsaPssSha256 Secp256r1),
+    schemeRow
+      "P-256 key"
+      key
+      RsaPssSha384
+      (RsaSchemeOnEcKey RsaPssSha384 Secp256r1),
+    schemeRow
+      "P-256 key"
+      key
+      RsaPssSha512
+      (RsaSchemeOnEcKey RsaPssSha512 Secp256r1),
+  ]
+
+p384Rows : List (String, Expectation)
+p384Rows =
+  let key = generatorKey Secp384r1 P384
+  [
+    schemeRow
+      "P-384 key"
+      key
+      EcdsaSha256
+      (HashNotOfCurve EcdsaSha256 Secp384r1),
+    schemeRow "P-384 key" key EcdsaSha384 SignatureInvalid,
+    schemeRow
+      "P-384 key"
+      key
+      EcdsaSha512
+      (HashNotOfCurve EcdsaSha512 Secp384r1),
+    schemeRow
+      "P-384 key"
+      key
+      RsaPkcs1Sha256
+      (RsaSchemeOnEcKey RsaPkcs1Sha256 Secp384r1),
+    schemeRow
+      "P-384 key"
+      key
+      RsaPkcs1Sha384
+      (RsaSchemeOnEcKey RsaPkcs1Sha384 Secp384r1),
+    schemeRow
+      "P-384 key"
+      key
+      RsaPkcs1Sha512
+      (RsaSchemeOnEcKey RsaPkcs1Sha512 Secp384r1),
+    schemeRow
+      "P-384 key"
+      key
+      RsaPssSha256
+      (RsaSchemeOnEcKey RsaPssSha256 Secp384r1),
+    schemeRow
+      "P-384 key"
+      key
+      RsaPssSha384
+      (RsaSchemeOnEcKey RsaPssSha384 Secp384r1),
+    schemeRow
+      "P-384 key"
+      key
+      RsaPssSha512
+      (RsaSchemeOnEcKey RsaPssSha512 Secp384r1),
+  ]
+
+test "domain: a scheme that does not fit its key is refused as such, and the schemes that fit refuse a signature no key made" =
+  expectRows (rsaRows ++ p256Rows ++ p384Rows)
+
+-- # The text of every refusal
+
+displayRows : List (String, Expectation)
+displayRows = [
+  (
+    "a key xcrypto refuses",
+    expectEqual
+      "the public key is refused: an RSA modulus in bits 2040 is outside 2048 to 8192"
+      (display
+        (KeyRefused (OutOfRange "an RSA modulus in bits" 2048 8192 2040))),
+  ),
+  (
+    "a modulus that is not whole bytes",
+    expectEqual
+      "the RSA modulus is 2052 bits, not a whole number of bytes"
+      (display (ModulusNotWholeBytes 2052)),
+  ),
+  (
+    "ECDSA with SHA-256 on an RSA key",
+    expectEqual
+      "ecdsa-with-SHA256 is an ECDSA scheme and cannot verify under an RSA key"
+      (display (EcdsaSchemeOnRsaKey EcdsaSha256)),
+  ),
+  (
+    "ECDSA with SHA-384 on an RSA key",
+    expectEqual
+      "ecdsa-with-SHA384 is an ECDSA scheme and cannot verify under an RSA key"
+      (display (EcdsaSchemeOnRsaKey EcdsaSha384)),
+  ),
+  (
+    "ECDSA with SHA-512 on an RSA key",
+    expectEqual
+      "ecdsa-with-SHA512 is an ECDSA scheme and cannot verify under an RSA key"
+      (display (EcdsaSchemeOnRsaKey EcdsaSha512)),
+  ),
+  (
+    "PKCS #1 with SHA-256 on a P-256 key",
+    expectEqual
+      "sha256WithRSAEncryption is an RSA scheme and cannot verify under a P-256 key"
+      (display (RsaSchemeOnEcKey RsaPkcs1Sha256 Secp256r1)),
+  ),
+  (
+    "PKCS #1 with SHA-384 on a P-384 key",
+    expectEqual
+      "sha384WithRSAEncryption is an RSA scheme and cannot verify under a P-384 key"
+      (display (RsaSchemeOnEcKey RsaPkcs1Sha384 Secp384r1)),
+  ),
+  (
+    "PKCS #1 with SHA-512 on a P-256 key",
+    expectEqual
+      "sha512WithRSAEncryption is an RSA scheme and cannot verify under a P-256 key"
+      (display (RsaSchemeOnEcKey RsaPkcs1Sha512 Secp256r1)),
+  ),
+  (
+    "PSS with SHA-256 on a P-256 key",
+    expectEqual
+      "rsa_pss_rsae_sha256 is an RSA scheme and cannot verify under a P-256 key"
+      (display (RsaSchemeOnEcKey RsaPssSha256 Secp256r1)),
+  ),
+  (
+    "PSS with SHA-384 on a P-384 key",
+    expectEqual
+      "rsa_pss_rsae_sha384 is an RSA scheme and cannot verify under a P-384 key"
+      (display (RsaSchemeOnEcKey RsaPssSha384 Secp384r1)),
+  ),
+  (
+    "PSS with SHA-512 on a P-256 key",
+    expectEqual
+      "rsa_pss_rsae_sha512 is an RSA scheme and cannot verify under a P-256 key"
+      (display (RsaSchemeOnEcKey RsaPssSha512 Secp256r1)),
+  ),
+  (
+    "ECDSA with SHA-384 on P-256",
+    expectEqual
+      "ecdsa-with-SHA384 does not pair with P-256, which is verified with SHA-256"
+      (display (HashNotOfCurve EcdsaSha384 Secp256r1)),
+  ),
+  (
+    "ECDSA with SHA-256 on P-384",
+    expectEqual
+      "ecdsa-with-SHA256 does not pair with P-384, which is verified with SHA-384"
+      (display (HashNotOfCurve EcdsaSha256 Secp384r1)),
+  ),
+  (
+    "a signature that does not verify",
+    expectEqual "the signature does not verify" (display SignatureInvalid),
+  ),
+]
+
+test "domain: every refusal's text names what it refuses" =
+  expectRows displayRows
+
+-- # The vendored Wycheproof suites
+
+-- | The family of schemes a suite is for.
+data Family = Pkcs1 | Pss | Ecdsa
+
+-- | The scheme `family` has with the hash `sha`, as the suites name it.
+schemeOf : Family -> String -> Result String SignatureAlgorithm
+schemeOf Pkcs1 "SHA-256" = Ok RsaPkcs1Sha256
+schemeOf Pkcs1 "SHA-384" = Ok RsaPkcs1Sha384
+schemeOf Pkcs1 "SHA-512" = Ok RsaPkcs1Sha512
+schemeOf Pss "SHA-256" = Ok RsaPssSha256
+schemeOf Pss "SHA-384" = Ok RsaPssSha384
+schemeOf Pss "SHA-512" = Ok RsaPssSha512
+schemeOf Ecdsa "SHA-256" = Ok EcdsaSha256
+schemeOf Ecdsa "SHA-384" = Ok EcdsaSha384
+schemeOf Ecdsa "SHA-512" = Ok EcdsaSha512
+schemeOf _ sha = Err "no scheme for the hash \{sha}"
+
+-- | The key of a group through the readers and the policy; a group without a `publicKeyDer` is a fault of the suite.
+groupKey : Group -> Result String (Result String VerifyingKey)
+groupKey g = do
+  der <- hexField "publicKeyDer" g.params
+  Ok (readKey der)
+
+-- | The key encoded as a SubjectPublicKeyInfo in `der`, or the text of the first refusal.
+readKey : Bytes -> Result String VerifyingKey
+readKey der = do
+  spki <- mapErr display (spkiFromDer der)
+  key <- mapErr display (publicKeyOf spki)
+  verifying key
+
+{- | The findings of one case: a `valid` case that is refused, and an `invalid`
+   or `acceptable` one that verifies. -}
+findingsOf : Family -> (Group, W.Case) -> Result String (List String)
+findingsOf family (g, c) = do
+  key <- groupKey g
+  sha <- groupSha g
+  scheme <- schemeOf family sha
+  message <- hexField "msg" c.fields
+  signature <- hexField "sig" c.fields
+  let outcome = do
+    verifyingKey <- key
+    mapErr display (verifySignature verifyingKey scheme message signature)
+  match (c.verdict, outcome)
+    (Valid, Err why) => Ok ["\{caseAt c}: valid, refused: \{why}"]
+    (Valid, Ok _) => Ok []
+    (Invalid, Ok _) => Ok ["\{caseAt c}: invalid, verified"]
+    (Invalid, Err _) => Ok []
+    (Acceptable, Ok _) => Ok ["\{caseAt c}: acceptable, verified"]
+    (Acceptable, Err _) => Ok []
+
+-- | The vendored suite `file` graded as `family`: no findings, and cases of every verdict to grade.
+suiteRow : Family ->
+  String ->
+  <FileRead, Env "MEDAKA_ROOT"> (String, Expectation)
+suiteRow family file =
+  let rows = loadCases file
+  (
+    file,
+    expectAll [
+      expectNoFindings file (andThen rows (gradeRows (findingsOf family))),
+      expectNotEqual (Ok 0) (map (countOf Valid) rows),
+      expectNotEqual (Ok 0) (map (countOf Invalid) rows),
+    ],
+  )
+
+-- | Every vendored suite whose file name starts with `prefix`, graded as `family`.
+suitesOf : String -> Family -> <FileRead, Env "MEDAKA_ROOT"> Expectation
+suitesOf prefix family = match vendoredSuites prefix
+  Err e => fail e
+  Ok files => expectRows (map (suiteRow family) files)
+
+test "wycheproof: every RSASSA-PKCS1-v1_5 case verifies exactly when it is valid" =
+  suitesOf "rsa_signature_" Pkcs1
+
+test "wycheproof: every RSASSA-PSS case verifies exactly when it is valid" =
+  suitesOf "rsa_pss_" Pss
+
+test "wycheproof: every ECDSA case verifies exactly when it is valid" =
+  suitesOf "ecdsa_" Ecdsa
+
+-- # Where a signature or a key stops
+
+-- | The certificates of the PEM files `pems`, each of which has to read.
+certificatesOf : List String -> Result String (List Certificate)
+certificatesOf pems = do
+  ders <- traverse (pem => mapErr display (certificatesFromPem pem)) pems
+  traverse
+    (der => mapErr display (certificateFromDer der))
+    (flatMap identity ders)
+
+-- | Where a signature or a key is refused, in the order the readers meet them.
+data Edge =
+  | Verified
+  | AlgorithmRefused
+  | KeyUnread
+  | KeyOutsidePolicy
+  | ModulusBitsRefused
+  | HashRefusedForCurve
+  | SchemeRefusedForKey
+  | SignatureFailed
+  deriving (Eq, Debug)
+
+-- | The edge a refusal of the entry is.
+edgeOfRefusal : SignatureRefusal -> Edge
+edgeOfRefusal (KeyRefused _) = KeyOutsidePolicy
+edgeOfRefusal (ModulusNotWholeBytes _) = ModulusBitsRefused
+edgeOfRefusal (EcdsaSchemeOnRsaKey _) = SchemeRefusedForKey
+edgeOfRefusal (RsaSchemeOnEcKey _ _) = SchemeRefusedForKey
+edgeOfRefusal (HashNotOfCurve _ _) = HashRefusedForCurve
+edgeOfRefusal SignatureInvalid = SignatureFailed
+
+-- | The name of an edge in `signatures.json`.
+edgeName : Edge -> String
+edgeName Verified = "ok"
+edgeName AlgorithmRefused = "algorithm-refused"
+edgeName KeyUnread = "key-unread"
+edgeName KeyOutsidePolicy = "key-refused"
+edgeName ModulusBitsRefused = "modulus-not-whole-bytes"
+edgeName HashRefusedForCurve = "hash-not-of-curve"
+edgeName SchemeRefusedForKey = "scheme-not-for-key"
+edgeName SignatureFailed = "invalid"
+
+-- | The signature of `child` under the key of `issuer`, or the edge it stops at.
+edgeCheck : Certificate -> Certificate -> Result Edge Unit
+edgeCheck child issuer = do
+  scheme <- mapErr
+    (_ => AlgorithmRefused)
+    (signatureAlgorithmOf child.signatureAlgorithm)
+  key <- mapErr (_ => KeyUnread) (publicKeyOf issuer.publicKeyInfo)
+  verifyingKey <- mapErr edgeOfRefusal (verifyingKeyOf key)
+  mapErr
+    edgeOfRefusal
+    (verifySignature verifyingKey scheme child.tbs child.signature)
+
+-- | Where the signature of `child` under the key of `issuer` stops.
+edgeOf : Certificate -> Certificate -> Edge
+edgeOf child issuer = match edgeCheck child issuer
+  Ok _ => Verified
+  Err edge => edge
+
+-- | Where the key of `c` stops; `None` for a key that is accepted.
+keyStop : Certificate -> Option Edge
+keyStop c = match publicKeyOf c.publicKeyInfo
+  Err _ => Some KeyUnread
+  Ok key => match verifyingKeyOf key
+    Ok _ => None
+    Err refusal => Some (edgeOfRefusal refusal)
+
+-- # The certificates of x509-limbo
+
+-- | `c` with a byte of its TBSCertificate changed.
+withTbsChanged : Certificate -> Certificate
+withTbsChanged c = { c | tbs = changedLast c.tbs }
+
+{- | `child` verifies under a certificate of `pool` whose subject is its
+   issuer, and with its TBSCertificate changed under none of `pool`. -}
+verifiedUnderIssuer : List Certificate -> Certificate -> Expectation
+verifiedUnderIssuer pool child =
+  let issuers = filter (y => y.subject.encoding == child.issuer.encoding) pool
+  let changed = withTbsChanged child
+  expectAll [
+    expectNotEqual [] issuers,
+    expectTrue (any (y => edgeOf child y == Verified) issuers),
+    expectFalse (any (y => edgeOf changed y == Verified) pool),
+  ]
+
+-- | One row per certificate of the case `c` that its server presents, each labelled with the case.
+onlineRows : Case -> List (String, Expectation)
+onlineRows c = match (
+  certificatesOf [c.peer],
+  certificatesOf c.intermediates,
+  certificatesOf c.trusted,
+)
+  (Ok leaf, Ok presented, Ok anchors) =>
+    let served = leaf ++ presented
+    zip [1..=length served] served
+      |> map (pair => (
+        "\{c.id}, certificate \{fst pair}",
+        verifiedUnderIssuer (served ++ anchors) (snd pair),
+      ))
+  (Err e, _, _) => [(c.id, fail e)]
+  (_, Err e, _) => [(c.id, fail e)]
+  (_, _, Err e) => [(c.id, fail e)]
+
+test "limbo: every certificate an online case presents verifies under an issuer of its case, and under none once a byte of it changes" =
+  match loadLimbo ()
+    Err e => fail e
+    Ok cases =>
+      cases
+        |> filter (c => startsWith "online::" c.id)
+        |> flatMap onlineRows
+        |> expectRows
+
+-- | A case of the corpus whose keys the policy judges, and the edge of each of its keys that is not accepted.
+weakKeys : List (String, List Edge)
+weakKeys = [
+  ("webpki::forbidden-weak-rsa-key-in-root", [KeyOutsidePolicy]),
+  ("webpki::forbidden-weak-rsa-in-leaf", [KeyOutsidePolicy]),
+  ("webpki::forbidden-rsa-not-divisible-by-8-in-root", [ModulusBitsRefused]),
+  (
+    "webpki::forbidden-rsa-key-not-divisible-by-8-in-leaf",
+    [ModulusBitsRefused],
+  ),
+  ("webpki::forbidden-p192-root", [KeyUnread]),
+  ("webpki::forbidden-p192-leaf", [KeyUnread]),
+  ("webpki::forbidden-dsa-root", [KeyUnread]),
+  ("webpki::forbidden-dsa-leaf", [KeyUnread]),
+  ("webpki::explicit-curve", [KeyUnread, KeyUnread]),
+]
+
+-- | The row of a case of `weakKeys`: the keys of its certificates that are refused stop at `edges`, and the others are accepted.
+weakKeyRow : List Case -> (String, List Edge) -> (String, Expectation)
+weakKeyRow cases (caseId, edges) = (
+  caseId,
+  match find (c => c.id == caseId) cases
+    None => fail "the corpus has no case \{caseId}"
+    Some c => match certificatesOf (c.peer :: c.intermediates ++ c.trusted)
+      Err e => fail e
+      Ok certs => expectEqual edges (filterMap keyStop certs),
+)
+
+test "limbo: the weak keys of the corpus are refused at their class, and the keys beside them are accepted" =
+  match loadLimbo ()
+    Err e => fail e
+    Ok cases => expectRows (map (weakKeyRow cases) weakKeys)
+
+-- # The recorded chains
+
+-- | The rows of `signatures.json`.
+recordedRows : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Json)
+recordedRows () = recordedArray "signatures.json" "rows"
+
+-- | The string member `key` of `row`, or of its `expected` member.
+member : List String -> Json -> Result String String
+member path row =
+  toResult
+    "the recorded row has no string at \{debug path}"
+    (fold (j key => flatMap (J.get key) j) (Some row) path
+      |> flatMap J.asString)
+
+-- | The certificate in the hex member `key` of `row`.
+certificateOf : String -> Json -> Result String Certificate
+certificateOf key row = do
+  der <- member [key] row |> flatMap H.decode
+  mapErr (e => "\{key}: \{display e}") (certificateFromDer der)
+
+-- | The row graded by `check`, labelled with its `id`.
+rowOf : (Json -> Result String Expectation) -> Json -> (String, Expectation)
+rowOf check row = match (member ["id"] row, check row)
+  (Err e, _) => (e, fail e)
+  (Ok id, Err e) => (id, fail e)
+  (Ok id, Ok verdict) => (id, verdict)
+
+-- | Every recorded row graded by `check`; an empty file is a failure.
+perRow : (Json -> Result String Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+perRow check = match recordedRows ()
+  Err e => fail e
+  Ok rows => expectRows (map (rowOf check) rows)
+
+-- | The edge the leaf of `row` stops at under the anchor of `row`.
+rowEdge : Json -> Result String Edge
+rowEdge row = do
+  anchor <- certificateOf "anchor" row
+  leaf <- certificateOf "leaf" row
+  Ok (edgeOf leaf anchor)
+
+test "recorded: the leaf of every row stops at the edge the row names" = perRow
+  (row => do
+    edge <- rowEdge row
+    named <- member ["expected", "edge"] row
+    Ok (expectEqual named (edgeName edge)))
+
+test "recorded: a chain is accepted exactly when its signature verifies, and a verdict that differs from a checker's cites its rule" = perRow
+  (row => do
+    edge <- member ["expected", "edge"] row
+    chain <- member ["expected", "chain"] row
+    reason <- member ["expected", "reason"] row
+    python <- member ["python"] row
+    openssl <- member ["openssl"] row
+    let differs = python /= chain || openssl /= chain
+    Ok
+      (expectAll [
+        expectEqual (if edge == "ok" then "accept" else "refuse") chain,
+        expectEqual differs (reason /= ""),
+      ]))
+
+test "recorded: the file holds a row at each edge a certificate can stop at" =
+  match recordedRows ()
+    Err e => fail e
+    Ok rows =>
+      expectEqual
+        (Ok [
+          "algorithm-refused",
+          "hash-not-of-curve",
+          "invalid",
+          "key-refused",
+          "key-unread",
+          "modulus-not-whole-bytes",
+          "ok",
+        ])
+        (traverse (member ["expected", "edge"]) rows
+          |> map (edges => nub (sort edges)))

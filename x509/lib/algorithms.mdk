@@ -91,7 +91,11 @@ public export data PublicKey =
   | EcKey { curve : NamedCurve, point : Bytes }
   deriving (Eq, Debug)
 
--- | The signature schemes this client knows.
+{- | The signature schemes this client knows. The `RsaPss` ones are RSASSA-PSS
+   under an `rsaEncryption` key with MGF1 over the same hash and a salt of the
+   hash's length (RFC 8446 § 4.2.3, `rsa_pss_rsae_*`): a signature of the
+   handshake is verified under one, but `signatureAlgorithmOf` never returns
+   one, so a certificate signed with PSS is refused. -}
 public export data SignatureAlgorithm =
   | EcdsaSha256
   | EcdsaSha384
@@ -99,6 +103,9 @@ public export data SignatureAlgorithm =
   | RsaPkcs1Sha256
   | RsaPkcs1Sha384
   | RsaPkcs1Sha512
+  | RsaPssSha256
+  | RsaPssSha384
+  | RsaPssSha512
   deriving (Eq, Debug)
 
 -- # The OIDs, each built once from its arcs
