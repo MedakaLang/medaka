@@ -1,0 +1,29 @@
+# x509-limbo, vendored whole as one gzip file with its licence. Each row is
+# held to its file by x509/test/vector_provenance_test.mdk. `limbo.json.gz` also
+# carries `inflated_sha256` and `inflated_bytes`: the hash and size of the
+# JSON it inflates to, which x509/testkit/limbo.mdk checks on every load. The
+# checker ignores keys it does not know, so a row may carry them.
+
+[source]
+repo = "https://github.com/C2SP/x509-limbo"
+commit = "b12423782a88abead01141fa6582254e3eb49e74"
+licence = "Apache-2.0"
+
+# The file is made from the upstream limbo.json at the commit, by
+#   gzip -9 -n -c limbo.json > x509/test/limbo/limbo.json.gz
+# (gzip 1.13). -n keeps the name and the modification time out of the header,
+# so the same input gives the same bytes on every run.
+[[file]]
+path = "limbo.json.gz"
+upstream = "https://raw.githubusercontent.com/C2SP/x509-limbo/b12423782a88abead01141fa6582254e3eb49e74/limbo.json"
+sha256 = "3746b99ad3b1a4579156d6dbb030a4ec462e84bb79e7c23767cb753952df0b8e"
+bytes = 8402558
+inflated_sha256 = "56799cefd65fc9e0bdb9cb0f97fce6734533b45df3de4fc17fdc7b7b79654fca"
+inflated_bytes = 41805636
+
+# The Apache-2.0 text of the upstream repository at the commit.
+[[file]]
+path = "LICENSE"
+upstream = "https://raw.githubusercontent.com/C2SP/x509-limbo/b12423782a88abead01141fa6582254e3eb49e74/LICENSE"
+sha256 = "aac73b3148f6d1d7111dbca32099f68d26c644c6813ae1e4f05f6579aa2663fe"
+bytes = 11360

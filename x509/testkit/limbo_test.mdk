@@ -1,0 +1,328 @@
+{- | `testkit.limbo`'s time reader and skip table against what each is for.
+
+   Every `domain:` row is pure and also runs under the interpreter. The corpus
+   itself, which is read from a file, is graded by `x509/test/limbo_test.mdk`.
+   A `Case` is built here from one plain in-scope case, changed one field at a
+   time, so each skip row and each guard is reached by the field it reads. -}
+import list.{nub}
+import string.{contains}
+import test.{expectAll, expectEqual, expectErrContains, expectNotEqual}
+import time.{DateTime(..)}
+import xcrypto.testkit.wycheproof.{expectRows}
+import testkit.limbo.{
+  Case(..),
+  Expected(..),
+  Scope(..),
+  SkipClass(..),
+  limboTime,
+  scopeOf,
+  scopeWithout,
+  skipClasses,
+  unsetTimeInstant,
+}
+
+-- # Times
+
+-- | A UTC date and time.
+at : Int -> Int -> Int -> Int -> Int -> Int -> DateTime
+at y mo d h mi s = DateTime {
+  year = y,
+  month = mo,
+  day = d,
+  hour = h,
+  minute = mi,
+  second = s,
+}
+
+test "domain: limboTime reads a whole second and floors a fraction" = expectRows
+  [
+    (
+      "a whole second",
+      expectEqual
+        (Some (at 2024 1 1 0 0 0))
+        (limboTime "2024-01-01T00:00:00+00:00"),
+    ),
+    (
+      "a fraction of a second is floored",
+      expectEqual
+        (Some (at 1970 1 1 0 0 0))
+        (limboTime "1970-01-01T00:00:00.999+00:00"),
+    ),
+    (
+      "a fraction past the second is not rounded up",
+      expectEqual
+        (Some (at 2024 12 31 23 59 59))
+        (limboTime "2024-12-31T23:59:59.999999+00:00"),
+    ),
+    (
+      "the date and time are read",
+      expectEqual
+        (Some (at 2999 9 8 7 6 5))
+        (limboTime "2999-09-08T07:06:05+00:00"),
+    ),
+  ]
+
+test "domain: limboTime refuses Z, another offset, a fraction that is not digits and a field out of range" = expectRows
+  [
+    ("Z", expectEqual None (limboTime "2024-01-01T00:00:00Z")),
+    ("no offset", expectEqual None (limboTime "2024-01-01T00:00:00")),
+    (
+      "another offset",
+      expectEqual None (limboTime "2024-01-01T00:00:00+01:00"),
+    ),
+    (
+      "the offset with a minus",
+      expectEqual None (limboTime "2024-01-01T00:00:00-00:00"),
+    ),
+    (
+      "an empty fraction",
+      expectEqual None (limboTime "2024-01-01T00:00:00.+00:00"),
+    ),
+    (
+      "a fraction that is not digits",
+      expectEqual None (limboTime "2024-01-01T00:00:00.x5+00:00"),
+    ),
+    (
+      "two fractions",
+      expectEqual None (limboTime "2024-01-01T00:00:00.1.2+00:00"),
+    ),
+    ("month 13", expectEqual None (limboTime "2024-13-01T00:00:00+00:00")),
+    ("hour 24", expectEqual None (limboTime "2024-01-01T24:00:00+00:00")),
+    (
+      "a space for the T",
+      expectEqual None (limboTime "2024-01-01 00:00:00+00:00"),
+    ),
+    ("no text", expectEqual None (limboTime "")),
+  ]
+
+test "domain: unsetTimeInstant is 2026-01-01 at midnight" =
+  expectEqual (at 2026 1 1 0 0 0) unsetTimeInstant
+
+-- # The cases
+
+-- | An in-scope case: a server validation with no feature and no parameter.
+plain : Case
+plain = Case {
+  id = "plain::case",
+  features = [],
+  server = True,
+  trusted = [],
+  intermediates = [],
+  peer = "",
+  time = None,
+  peerName = Some "example.com",
+  maxDepth = None,
+  keyUsage = [],
+  extendedKeyUsage = [],
+  signatureAlgorithms = [],
+  conflictsWith = [],
+  crlCount = 0,
+  expected = Accepts,
+}
+
+-- | `plain` with the features `fs`.
+withFeatures : List String -> Case
+withFeatures fs = { plain | features = fs }
+
+-- | `plain` with the id `name`.
+named : String -> Case
+named name = { plain | id = name }
+
+{- | One case for each skip row, built from the field its rule reads; every
+   row of the table has a case here, in the table's order. -}
+skipCases : List (SkipClass, Case)
+skipCases = [
+  (ClientValidation, { plain | server = False }),
+  (Revocation, withFeatures ["has-crl"]),
+  (PostQuantumSignature, withFeatures ["has-mldsa"]),
+  (DirectoryNameConstraint, withFeatures ["name-constraint-dn"]),
+  (PublicSuffixWildcard, withFeatures ["pedantic-public-suffix-wildcard"]),
+  (CommonName, named "webpki::cn::san-mismatch"),
+  (ConflictSideNotTaken, named "webpki::eku::ee-without-eku"),
+  (ConflictSideNotTaken, named "rfc5280::nc::permitted-dns-match-noncritical"),
+  (ConflictSideNotTaken, named "rfc5280::ca-as-leaf"),
+  (PolicyConstraints, withFeatures ["has-policy-constraints"]),
+  (SerialNumberProfile, withFeatures ["pedantic-serial-number"]),
+  (KeyIdentifierProfile, named "rfc5280::aki::leaf-missing-aki"),
+  (KeyIdentifierProfile, named "rfc5280::aki::intermediate-missing-aki"),
+  (KeyIdentifierProfile, named "rfc5280::aki::cross-signed-root-missing-aki"),
+  (KeyIdentifierProfile, named "rfc5280::ski::root-missing-ski"),
+  (KeyIdentifierProfile, named "rfc5280::ski::intermediate-missing-ski"),
+  (KeyIdentifierProfile, named "webpki::aki::anything"),
+  (BrowserForumProfile, named "webpki::eku::ee-critical-eku"),
+  (BrowserForumProfile, named "webpki::eku::root-has-eku"),
+  (
+    BrowserForumProfile,
+    named "webpki::san::san-critical-with-nonempty-subject",
+  ),
+  (
+    RootBasicConstraintsCriticality,
+    named "rfc5280::root-non-critical-basic-constraints",
+  ),
+  (CaInLeafPosition, named "pathlen::validation-ignores-pathlen-in-leaf"),
+]
+
+-- | A row of `skipCases` as a labelled expectation.
+skipRow : (SkipClass, Case) -> (String, Expectation)
+skipRow (class, c) =
+  (display class, expectEqual (Ok (Skipped class)) (scopeOf c))
+
+test "domain: scopeOf gives each skip row's case its class" =
+  expectRows (map skipRow skipCases)
+
+test "domain: the cases above reach every row of the table, in its order" =
+  expectEqual skipClasses (nub (map fst skipCases))
+
+test "domain: a case no row applies to is in scope" = expectRows [
+  ("plain", expectEqual (Ok InScope) (scopeOf plain)),
+  (
+    "a refused expected result is still in scope",
+    expectEqual (Ok InScope) (scopeOf { plain | expected = Refuses }),
+  ),
+  (
+    "a known feature that no row skips",
+    expectEqual (Ok InScope) (scopeOf (withFeatures ["denial-of-service"])),
+  ),
+  (
+    "digitalSignature",
+    expectEqual
+      (Ok InScope)
+      (scopeOf { plain | keyUsage = ["digitalSignature"] }),
+  ),
+  (
+    "serverAuth",
+    expectEqual
+      (Ok InScope)
+      (scopeOf { plain | extendedKeyUsage = ["serverAuth"] }),
+  ),
+  (
+    "a chain depth and a time",
+    expectEqual
+      (Ok InScope)
+      (scopeOf { plain | maxDepth = Some 1, time = Some unsetTimeInstant }),
+  ),
+]
+
+test "domain: the first matching row wins" = expectRows [
+  (
+    "a client case with a CRL is a client case",
+    expectEqual
+      (Ok (Skipped ClientValidation))
+      (scopeOf { plain | server = False, features = ["has-crl"] }),
+  ),
+  (
+    "a CRL before an ML-DSA signature",
+    expectEqual
+      (Ok (Skipped Revocation))
+      (scopeOf (withFeatures ["has-mldsa", "has-crl"])),
+  ),
+]
+
+test "domain: scopeOf refuses what the table does not know, and an in-scope parameter the harness does not carry" = expectRows
+  [
+    (
+      "an unlisted feature",
+      expectErrContains
+        "no-such-feature"
+        (scopeOf (withFeatures ["no-such-feature"])),
+    ),
+    (
+      "an unlisted feature beside a listed one",
+      expectErrContains
+        "no-such-feature"
+        (scopeOf (withFeatures ["has-crl", "no-such-feature"])),
+    ),
+    (
+      "an unlisted feature on a case a row would skip",
+      expectErrContains
+        "no-such-feature"
+        (scopeOf { plain | server = False, features = ["no-such-feature"] }),
+    ),
+    (
+      "a keyUsage other than digitalSignature",
+      expectErrContains
+        "keyUsage"
+        (scopeOf { plain | keyUsage = ["keyCertSign"] }),
+    ),
+    (
+      "a keyUsage of two",
+      expectErrContains
+        "keyUsage"
+        (scopeOf { plain | keyUsage = ["digitalSignature", "keyCertSign"] }),
+    ),
+    (
+      "an extendedKeyUsage other than serverAuth",
+      expectErrContains
+        "extendedKeyUsage"
+        (scopeOf { plain | extendedKeyUsage = ["clientAuth"] }),
+    ),
+    (
+      "signature algorithms",
+      expectErrContains
+        "signature algorithms"
+        (scopeOf { plain | signatureAlgorithms = ["RSA_PKCS1_SHA256"] }),
+    ),
+    ("a CRL", expectErrContains "CRL" (scopeOf { plain | crlCount = 1 })),
+    (
+      "no name to validate the leaf for",
+      expectErrContains "no name" (scopeOf { plain | peerName = None }),
+    ),
+    (
+      "the error names the case",
+      expectErrContains "plain::case" (scopeOf { plain | peerName = None }),
+    ),
+  ]
+
+test "domain: a skipped case is not held to the parameters of an in-scope one" = expectRows
+  [
+    (
+      "a client case with no name",
+      expectEqual
+        (Ok (Skipped ClientValidation))
+        (scopeOf { plain | server = False, peerName = None }),
+    ),
+    (
+      "a CRL case with a CRL",
+      expectEqual
+        (Ok (Skipped Revocation))
+        (scopeOf { plain | features = ["has-crl"], crlCount = 2 }),
+    ),
+  ]
+
+test "domain: scopeWithout moves a case to the next row that applies, or into scope" = expectRows
+  [
+    (
+      "the row dropped, no other applies",
+      expectEqual
+        (Ok InScope)
+        (scopeWithout [Revocation] (withFeatures ["has-crl"])),
+    ),
+    (
+      "the row dropped, a later one applies",
+      expectEqual
+        (Ok (Skipped PostQuantumSignature))
+        (scopeWithout [Revocation] (withFeatures ["has-crl", "has-mldsa"])),
+    ),
+    (
+      "another row dropped, this one still applies",
+      expectEqual
+        (Ok (Skipped Revocation))
+        (scopeWithout [PostQuantumSignature] (withFeatures ["has-crl"])),
+    ),
+    (
+      "the row dropped from a CRL case that has its CRL: an Err",
+      expectErrContains
+        "CRL"
+        (scopeWithout
+          [Revocation]
+          { plain | features = ["has-crl"], crlCount = 1 }),
+    ),
+  ]
+
+test "domain: every skip class has a reason of its own" =
+  let reasons = map display skipClasses
+  expectAll [
+    expectEqual (length skipClasses) (length (nub reasons)),
+    expectEqual [] (filter (r => not (contains " " r)) reasons),
+    expectNotEqual [] skipClasses,
+  ]

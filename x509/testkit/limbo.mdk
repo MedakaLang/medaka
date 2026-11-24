@@ -1,0 +1,444 @@
+{- | x509-limbo as data: the vendored corpus, read, and the table that sorts
+   its cases into those the validator is held to and those it is not.
+
+   The corpus is `x509/test/limbo/limbo.json.gz`, a gzip file of the JSON that
+   `x509/test/LIMBO.toml` describes. `loadCorpus` inflates it, holds the
+   inflated bytes to the digest and size the ledger records for them, and maps
+   every case to a `Case`. A case whose fields have the wrong shape is an `Err`
+   that names it, so the corpus never loads partly.
+
+   Certificates stay PEM text: like `testkit.build` and `testkit.shared` this
+   module imports no module of `x509/lib`, so nothing it reads is produced by
+   the code under test. It takes the stdlib and `gzip.lib.inflate`.
+
+   `scopeOf` gives a case's scope. The skip table is `skipTable`: each row is
+   a reason, a rule from the design or an RFC, and the cases it applies to,
+   chosen by the case's own data (its kind, features and id) and never by a
+   verdict the validator would give. The first matching row wins. A case with
+   a feature the table does not know, or an in-scope case that sets a
+   parameter the harness does not carry, is an `Err`, so a corpus that grows
+   fails the test instead of passing unjudged. -}
+import bytes.{Bytes}
+import bytes as B
+import crypto.sha256.{sha256}
+import gzip.lib.inflate.{gunzipMember}
+import hex.{encode}
+import json.{Json(..), asArray, asInt, asString}
+import json as J
+import list.{range}
+import path.{basename}
+import string.{isDigit, split, startsWith, stripSuffix, toChars}
+import test_process.{underRoot}
+import time.{DateTime(..), parseIso}
+import toml.{Toml, getInt, getString, parse, tableCount, tableEntry}
+
+-- # The cases
+
+-- | What limbo expects of the validation: `SUCCESS` or `FAILURE`.
+public export data Expected = Accepts | Refuses deriving (Eq, Debug)
+
+{- | One limbo testcase. `trusted` and `intermediates` hold PEM text, one
+   string per file the case supplies; `peer` is the leaf's PEM. `time` is
+   `None` when the case sets no validation time, and `maxDepth` when it sets
+   no chain depth. `peerName` is the DNS name or IP address the leaf is
+   validated for, as text. -}
+public export data Case = Case {
+  id : String,
+  features : List String,
+  server : Bool,
+  trusted : List String,
+  intermediates : List String,
+  peer : String,
+  time : Option DateTime,
+  peerName : Option String,
+  maxDepth : Option Int,
+  keyUsage : List String,
+  extendedKeyUsage : List String,
+  signatureAlgorithms : List String,
+  conflictsWith : List String,
+  crlCount : Int,
+  expected : Expected,
+} deriving (Eq, Debug)
+
+-- # Times
+
+-- | The offset the corpus writes every time with.
+utc : String
+utc = "+00:00"
+
+{- | A validation time as limbo writes it: `YYYY-MM-DDTHH:MM:SS`, an optional
+   fraction of a second, and `+00:00`. The fraction is floored, so a time
+   between two seconds is checked as the earlier one. `Z`, any other offset
+   and a field out of range are `None`. -}
+export
+limboTime : String -> Option DateTime
+limboTime text = do
+  local <- stripSuffix utc text
+  match split "." local
+    [whole] => parseIso "\{whole}Z"
+    [whole, fraction] =>
+      if fraction /= "" && all isDigit (toChars fraction) then
+        parseIso "\{whole}Z"
+      else
+        None
+    _ => None
+
+{- | The time a case with no validation time is checked at: every certificate
+   of such a case is valid from 1970 to 2969, bar one intermediate that
+   expired in 1988 on purpose, so any instant between those years gives the
+   verdicts limbo expects. -}
+export
+unsetTimeInstant : DateTime
+unsetTimeInstant = DateTime {
+  year = 2026,
+  month = 1,
+  day = 1,
+  hour = 0,
+  minute = 0,
+  second = 0,
+}
+
+-- # Reading the corpus
+
+-- | The member `key` of the object `j` read through `conv`, or an `Err` that
+-- starts with `who` and names the key.
+field : String -> String -> (Json -> Option a) -> Json -> Result String a
+field who key conv j = do
+  v <- toResult "\{who}: no key \"\{key}\"" (J.get key j)
+  toResult "\{who}: key \"\{key}\" has the wrong shape" (conv v)
+
+strings : Json -> Option (List String)
+strings j = asArray j |> flatMap (xs => traverse asString (toList xs))
+
+-- | `conv` over a member that may be `null`, which is `None`.
+nullable : (Json -> Option a) -> Json -> Option (Option a)
+nullable _ JNull = Some None
+nullable conv j = map Some (conv j)
+
+-- | The text of the name a case is validated for: a DNS name or an IP address.
+peerNameOf : Json -> Option String
+peerNameOf j = do
+  kind <- J.get "kind" j |> flatMap asString
+  value <- J.get "value" j |> flatMap asString
+  if kind == "DNS" || kind == "IP" then Some value else None
+
+-- | `SERVER` is a server validation and `CLIENT` a client one; limbo has no
+-- other kind.
+serverOf : String -> Option Bool
+serverOf "SERVER" = Some True
+serverOf "CLIENT" = Some False
+serverOf _ = None
+
+expectedOf : String -> Option Expected
+expectedOf "SUCCESS" = Some Accepts
+expectedOf "FAILURE" = Some Refuses
+expectedOf _ = None
+
+caseOf : Json -> Result String Case
+caseOf j = do
+  caseId <- field "a case" "id" asString j
+  let who = "case \{caseId}"
+  features <- field who "features" strings j
+  server <- field who "validation_kind" (v => asString v |> flatMap serverOf) j
+  trusted <- field who "trusted_certs" strings j
+  intermediates <- field who "untrusted_intermediates" strings j
+  peer <- field who "peer_certificate" asString j
+  time <- field
+    who
+    "validation_time"
+    (nullable (v => asString v |> flatMap limboTime))
+    j
+  peerName <- field who "expected_peer_name" (nullable peerNameOf) j
+  maxDepth <- field who "max_chain_depth" (nullable asInt) j
+  keyUsage <- field who "key_usage" strings j
+  extendedKeyUsage <- field who "extended_key_usage" strings j
+  signatureAlgorithms <- field who "signature_algorithms" strings j
+  conflictsWith <- field who "conflicts_with" strings j
+  crls <- field who "crls" asArray j
+  expected <- field
+    who
+    "expected_result"
+    (v => asString v |> flatMap expectedOf)
+    j
+  Ok Case {
+    id = caseId,
+    features = features,
+    server = server,
+    trusted = trusted,
+    intermediates = intermediates,
+    peer = peer,
+    time = time,
+    peerName = peerName,
+    maxDepth = maxDepth,
+    keyUsage = keyUsage,
+    extendedKeyUsage = extendedKeyUsage,
+    signatureAlgorithms = signatureAlgorithms,
+    conflictsWith = conflictsWith,
+    crlCount = length (toList crls),
+    expected = expected,
+  }
+
+{- | The digest and size the ledger `doc` records for what `file` inflates
+   to. -}
+inflatedClaim : String -> Toml -> Result String (String, Int)
+inflatedClaim file doc =
+  let rows =
+    filterMap (i => tableEntry "file" i doc) (range 0 (tableCount "file" doc))
+  match find (row => getString "path" row == Some file) rows
+    None => Err "the ledger has no row for \{file}"
+    Some row => match (
+      getString "inflated_sha256" row,
+      getInt "inflated_bytes" row,
+    )
+      (Some digest, Some size) => Ok (digest, size)
+      _ =>
+        Err "the ledger row of \{file} needs inflated_sha256 and inflated_bytes"
+
+-- | `Ok` when `inflated` has the digest and size the ledger records for it.
+inflatesTo : String -> (String, Int) -> Bytes -> Result String Unit
+inflatesTo gzPath (digest, size) inflated =
+  let got = encode (sha256 inflated)
+  if B.length inflated /= size then
+    Err
+      "\{gzPath} inflates to \{intToString (B.length inflated)} bytes, the ledger says \{intToString size}"
+  else if got /= digest then
+    Err "\{gzPath} inflates to sha256 \{got}, the ledger says \{digest}"
+  else
+    Ok ()
+
+{- | The cases of the corpus at `gzPath`, whose ledger is `ledger`.
+
+   The file is inflated and the result must have the size and SHA-256 the
+   ledger gives for it, or the load is an `Err` that says which differs. A
+   case that does not read is an `Err` that names it. -}
+export
+loadCorpus : String -> String -> <FileRead> Result String (List Case)
+loadCorpus ledger gzPath = do
+  src <- mapErr
+    (e => "could not read the ledger \{ledger}: \{e}")
+    (readFile ledger)
+  doc <- mapErr (e => "could not parse the ledger \{ledger}: \{e}") (parse src)
+  claim <- inflatedClaim (basename gzPath) doc
+  packed <- mapErr
+    (e => "could not read \{gzPath}: \{e}")
+    (readFileBytes gzPath)
+  inflated <- mapErr
+    (e => "\{gzPath} does not inflate: \{e}")
+    (gunzipMember (B.fromArrayAssumeByteDomain packed))
+  () <- inflatesTo gzPath claim inflated
+  text <- toResult "\{gzPath} does not inflate to UTF-8" (B.decodeUtf8 inflated)
+  doc <- mapErr (e => "\{gzPath} is not JSON: \{e}") (J.parse text)
+  cases <- field "the corpus" "testcases" asArray doc
+  traverse caseOf (toList cases)
+
+-- | The cases of the vendored corpus.
+export
+loadLimbo : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Case)
+loadLimbo () =
+  loadCorpus
+    (underRoot "x509/test/LIMBO.toml")
+    (underRoot "x509/test/limbo/limbo.json.gz")
+
+-- # The skip table
+
+{- | Why a case is not judged. `Display` gives the reason and the rule that
+   puts the case outside what the validator does. -}
+public export data SkipClass =
+  | ClientValidation
+  | Revocation
+  | PostQuantumSignature
+  | DirectoryNameConstraint
+  | PublicSuffixWildcard
+  | CommonName
+  | ConflictSideNotTaken
+  | PolicyConstraints
+  | SerialNumberProfile
+  | KeyIdentifierProfile
+  | BrowserForumProfile
+  | RootBasicConstraintsCriticality
+  | CaInLeafPosition
+  deriving (Eq, Debug)
+
+impl Display SkipClass where
+  display ClientValidation =
+    "validation of a client certificate: the validator authenticates servers (docs/design/TLS-DESIGN.md, out of scope)"
+  display Revocation =
+    "revocation by CRL: no revocation information is fetched or read (docs/design/TLS-DESIGN.md § 2.4)"
+  display PostQuantumSignature =
+    "an ML-DSA signature: the profile verifies RSA and ECDSA only (docs/design/TLS-DESIGN.md § 5.2)"
+  display DirectoryNameConstraint =
+    "a directoryName or rfc822Name constraint: constraints of the forms not processed refuse the certificate that holds a name of that form (docs/design/TLS-DESIGN.md § 5.3)"
+  display PublicSuffixWildcard =
+    "a wildcard over a public suffix: no public-suffix list is consulted (docs/design/TLS-DESIGN.md § 5.3)"
+  display CommonName =
+    "a name only in the common name: the common name is never consulted (docs/design/TLS-DESIGN.md § 5.3)"
+  display ConflictSideNotTaken =
+    "limbo holds two verdicts for the same certificate, and the validator takes the other one: an absent extendedKeyUsage is accepted, name constraints are held to whatever their criticality, and a CA in the leaf position is refused"
+  display PolicyConstraints =
+    "policyConstraints: certificate policies are not processed (docs/design/TLS-DESIGN.md § 5.3)"
+  display SerialNumberProfile =
+    "a serial number the profile does not read: RFC 5280 § 4.1.2.2 asks a client to accept the serial numbers that CAs issue wrongly"
+  display KeyIdentifierProfile =
+    "the presence and form of authority and subject key identifiers: RFC 5280 § 4.2.1.1 and § 4.2.1.2 bind the CA, and § 6 does not check them"
+  display BrowserForumProfile =
+    "a CA/Browser Forum rule that RFC 5280 does not make: an extendedKeyUsage in a root, a critical extendedKeyUsage in a leaf, a critical subjectAltName beside a subject"
+  display RootBasicConstraintsCriticality =
+    "basicConstraints not critical in a root: RFC 5280 § 4.2.1.9 asks for it, and vendored roots omit it"
+  display CaInLeafPosition =
+    "a CA in the leaf position: the case tests pathLenConstraint, and a CA is refused as a leaf before that is read"
+
+-- | A skip row: the class it gives, and the cases it applies to.
+data SkipRow = SkipRow { skip : SkipClass, applies : Case -> Bool }
+
+hasFeature : String -> Case -> Bool
+hasFeature feature c = elem feature c.features
+
+-- | The rows of the table, in the order they are tried.
+skipTable : List SkipRow
+skipTable = [
+  SkipRow { skip = ClientValidation, applies = c => not c.server },
+  SkipRow { skip = Revocation, applies = hasFeature "has-crl" },
+  SkipRow { skip = PostQuantumSignature, applies = hasFeature "has-mldsa" },
+  SkipRow {
+    skip = DirectoryNameConstraint,
+    applies = hasFeature "name-constraint-dn",
+  },
+  SkipRow {
+    skip = PublicSuffixWildcard,
+    applies = hasFeature "pedantic-public-suffix-wildcard",
+  },
+  SkipRow { skip = CommonName, applies = c => startsWith "webpki::cn::" c.id },
+  SkipRow {
+    skip = ConflictSideNotTaken,
+    applies = c => elem c.id conflictSidesNotTaken,
+  },
+  SkipRow {
+    skip = PolicyConstraints,
+    applies = hasFeature "has-policy-constraints",
+  },
+  SkipRow {
+    skip = SerialNumberProfile,
+    applies = hasFeature "pedantic-serial-number",
+  },
+  SkipRow {
+    skip = KeyIdentifierProfile,
+    applies =
+      c => elem c.id keyIdentifierCases || startsWith "webpki::aki::" c.id,
+  },
+  SkipRow {
+    skip = BrowserForumProfile,
+    applies = c => elem c.id browserForumCases,
+  },
+  SkipRow {
+    skip = RootBasicConstraintsCriticality,
+    applies = c => c.id == "rfc5280::root-non-critical-basic-constraints",
+  },
+  SkipRow {
+    skip = CaInLeafPosition,
+    applies = c => c.id == "pathlen::validation-ignores-pathlen-in-leaf",
+  },
+]
+
+{- | The side of each limbo conflict the validator does not take; the other
+   side of the pair is in scope. -}
+conflictSidesNotTaken : List String
+conflictSidesNotTaken = [
+  "webpki::eku::ee-without-eku",
+  "rfc5280::nc::permitted-dns-match-noncritical",
+  "rfc5280::ca-as-leaf",
+]
+
+keyIdentifierCases : List String
+keyIdentifierCases = [
+  "rfc5280::aki::leaf-missing-aki",
+  "rfc5280::aki::intermediate-missing-aki",
+  "rfc5280::aki::cross-signed-root-missing-aki",
+  "rfc5280::ski::root-missing-ski",
+  "rfc5280::ski::intermediate-missing-ski",
+]
+
+browserForumCases : List String
+browserForumCases = [
+  "webpki::eku::ee-critical-eku",
+  "webpki::eku::root-has-eku",
+  "webpki::san::san-critical-with-nonempty-subject",
+]
+
+-- | Every skip class, in the order of the table.
+export
+skipClasses : List SkipClass
+skipClasses = map (row => row.skip) skipTable
+
+-- # Scope
+
+-- | Whether the validator is held to a case, or why not. The constructors say
+-- which of the two a reader meets, where `Option SkipClass` would not.
+-- lint-disable-next-line rule-clone-type
+public export data Scope = InScope | Skipped SkipClass deriving (Eq, Debug)
+
+-- | Every feature limbo gives a case that the table has read.
+knownFeatures : List String
+knownFeatures = [
+  "has-crl",
+  "denial-of-service",
+  "pedantic-rfc5280",
+  "has-mldsa",
+  "max-chain-depth",
+  "name-constraint-dn",
+  "pedantic-webpki-eku",
+  "pedantic-webpki-subscriber-key",
+  "pedantic-serial-number",
+  "pedantic-public-suffix-wildcard",
+  "rfc5280-incompatible-with-webpki",
+  "has-policy-constraints",
+]
+
+-- | `Err` naming the case when a feature of it is not one the table knows.
+knownOnly : Case -> Result String Unit
+knownOnly c = match find (f => notElem f knownFeatures) c.features
+  None => Ok ()
+  Some feature =>
+    Err "case \{c.id}: the feature \"\{feature}\" is not in the skip table"
+
+-- | `Err` naming the case and the parameter when an in-scope case sets
+-- one the harness does not carry.
+carried : Case -> Result String Unit
+carried c =
+  forEach
+    (check => if fst check then Ok () else Err "case \{c.id}: \{snd check}")
+    [
+      (
+        elem c.keyUsage [[], ["digitalSignature"]],
+        "a keyUsage the harness does not carry",
+      ),
+      (
+        elem c.extendedKeyUsage [[], ["serverAuth"]],
+        "an extendedKeyUsage the harness does not carry",
+      ),
+      (
+        isEmpty c.signatureAlgorithms,
+        "signature algorithms the harness does not carry",
+      ),
+      (c.crlCount == 0, "a CRL the harness does not carry"),
+      (isSome c.peerName, "no name to validate the leaf for"),
+    ]
+
+{- | The scope of `c` under the table without the rows of `dropped`: the first
+   remaining row that applies gives the case its class. -}
+export
+scopeWithout : List SkipClass -> Case -> Result String Scope
+scopeWithout dropped c = do
+  () <- knownOnly c
+  match find (row => row.applies c && notElem row.skip dropped) skipTable
+    Some row => Ok (Skipped row.skip)
+    None => do
+      () <- carried c
+      Ok InScope
+
+{- | The scope of `c`. An `Err` names a case the table cannot place: a feature
+   it does not know, or an in-scope case with a `keyUsage` other than none or
+   `digitalSignature`, an `extendedKeyUsage` other than none or `serverAuth`,
+   signature algorithms, a CRL, or no name to validate. -}
+export
+scopeOf : Case -> Result String Scope
+scopeOf = scopeWithout []

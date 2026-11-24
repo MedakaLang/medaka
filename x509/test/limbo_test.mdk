@@ -1,0 +1,583 @@
+{- | The validator against x509-limbo, the vendored corpus of `limbo.json.gz`.
+
+   `testkit.limbo` reads the corpus and sorts every case into those the
+   validator is held to and those it is not. This file holds the sort itself
+   (every case placed, every skip row used by some case, every conflict
+   partner in scope, and a table without a row putting that row's cases in
+   scope) and the verdict of each in-scope case in three groups: the
+   name-constraint cases of bettertls, its path-building cases, and the rest.
+   A verdict test reports every case it fails, by id.
+
+   The adapter turns a case into what the validator takes: the leaf, the
+   anchors and the presented intermediates as parsed certificates, the
+   identity of the name, the time (a case with none is checked at
+   `unsetTimeInstant`) and the chain depth. An anchor or an intermediate that
+   `certificateFromDer` refuses is left out, as a server may send extra
+   certificates; a leaf it refuses is a refusal.
+
+   `judge` stands where the validator goes and judges no case, so no verdict
+   test passes by having nothing to compare. Until the validator is wired in,
+   every in-scope case whose leaf reads is a failing row.
+
+   The controls over the loader build a small corpus in a scratch directory,
+   compressed by `gzip`, and two more over the real file. Each shows a refusal
+   on its changed input beside the accepted unchanged one. Runs natively: it
+   reads files. -}
+import array.{setInPlace}
+import bytes.{Bytes}
+import bytes as B
+import crypto.sha256.{sha256}
+import fs.{copyFile, mkdirAll}
+import hex.{encode}
+import json.{Json(..), jArray, jObject, stringify}
+import list.{zip}
+import set as Set
+import string.{repeat, replaceAll, startsWith}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectErrContains,
+  expectFalse,
+  expectNotEqual,
+}
+import test_process.{underRoot, withScratchDir}
+import time.{DateTime(..)}
+import toml.{parse}
+import xcrypto.testkit.boundary.{Report}
+import xcrypto.testkit.provenance.{Row(..), checkLedger, rowsFrom}
+import xcrypto.testkit.scratch.{clean, ledgerRow, ledgerText, oneFinding}
+import xcrypto.testkit.wycheproof.{expectRows}
+import lib.certificate.{Certificate, certificateFromDer}
+import lib.names.{ServerIdentity, serverIdentity}
+import lib.pem.{certificatesFromPem}
+import gzip.lib.deflate.{gzipCompress}
+import testkit.limbo.{
+  Case(..),
+  Expected(..),
+  Scope(..),
+  SkipClass(..),
+  loadCorpus,
+  loadLimbo,
+  scopeOf,
+  scopeWithout,
+  skipClasses,
+  unsetTimeInstant,
+}
+
+-- # The adapter
+
+-- | What the validator takes for one case.
+data Inputs = Inputs {
+  anchors : List Certificate,
+  presented : List Certificate,
+  leaf : Certificate,
+  identity : ServerIdentity,
+  time : DateTime,
+  maxDepth : Option Int,
+}
+
+-- | A case as the validator meets it.
+data Prepared = Ready Inputs | LeafRefused | NameRefused | Unusable String
+
+-- | The DER certificates of the PEM text `pem`; text that does not read holds
+-- none.
+derOf : String -> List Bytes
+derOf pem = match certificatesFromPem pem
+  Ok ders => ders
+  Err _ => []
+
+-- | The value of an `Ok`.
+okOf : Result e a -> Option a
+okOf (Ok x) = Some x
+okOf (Err _) = None
+
+-- | The certificates of the PEM texts that `certificateFromDer` reads.
+readable : List String -> List Certificate
+readable pems =
+  flatMap derOf pems |> filterMap (der => okOf (certificateFromDer der))
+
+-- | The inputs of `c`, or why it has none.
+prepare : Case -> Prepared
+prepare c = match (certificatesFromPem c.peer, c.peerName)
+  (Err e, _) => Unusable "the peer certificate is not PEM: \{display e}"
+  (Ok [], _) => Unusable "the peer certificate holds no block"
+  (_, None) => Unusable "no name to validate the leaf for"
+  (Ok (der :: _), Some name) => match (
+    certificateFromDer der,
+    serverIdentity name,
+  )
+    (Err _, _) => LeafRefused
+    (_, Err _) => NameRefused
+    (Ok leaf, Ok who) => Ready Inputs {
+      anchors = readable c.trusted,
+      presented = readable c.intermediates,
+      leaf = leaf,
+      identity = who,
+      time = option unsetTimeInstant identity c.time,
+      maxDepth = c.maxDepth,
+    }
+
+{- | The verdict for a prepared case, or `None` when none is given. A leaf that
+   does not read, and a name that is no identity to look for, are refused
+   before a path is built; the validator judges nothing yet. -}
+judge : Prepared -> Option Expected
+judge LeafRefused = Some Refuses
+judge NameRefused = Some Refuses
+judge (Unusable _) = None
+judge (Ready _) = None
+
+-- | Whether the adapter could not prepare the case.
+unusable : Case -> Bool
+unusable c = match prepare c
+  Unusable _ => True
+  _ => False
+
+-- # The corpus
+
+-- | The cases of the corpus and their scopes.
+data Sorted = Sorted { cases : List Case, scopes : List Scope }
+
+sortedCorpus : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Sorted
+sortedCorpus () = do
+  cases <- loadLimbo ()
+  scopes <- traverse scopeOf cases
+  Ok Sorted { cases = cases, scopes = scopes }
+
+{- | `grade` over the sorted corpus, or a failure saying why it did not
+   sort. -}
+withSorted : (Sorted -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withSorted grade = match sortedCorpus ()
+  Err e => Fail "the corpus is not sorted: \{e}" "a sorted corpus" "an Err"
+  Ok sorted => grade sorted
+
+-- | The cases of `sorted` that have the scope `scope`.
+casesIn : Scope -> Sorted -> List Case
+casesIn scope sorted =
+  zip sorted.cases sorted.scopes
+    |> filter (pair => snd pair == scope)
+    |> map fst
+
+-- | How many of `scopes` are `scope`.
+countOf : Scope -> List Scope -> Int
+countOf scope scopes = count (== scope) scopes
+
+-- | The skip classes of the table no case of `scopes` falls under.
+staleClasses : List Scope -> List SkipClass
+staleClasses scopes =
+  filter (class => countOf (Skipped class) scopes == 0) skipClasses
+
+-- | The ids of the cases the conflict skip names as partners, which are not
+-- in scope.
+partnersOutOfScope : Sorted -> List String
+partnersOutOfScope sorted =
+  let inScope = Set.fromList (map (c => c.id) (casesIn InScope sorted))
+  flatMap (c => c.conflictsWith) (casesIn (Skipped ConflictSideNotTaken) sorted)
+    |> filter (partner => not (Set.has partner inScope))
+
+-- | The rows that hold the sort to what it claims.
+classification : Sorted -> Expectation
+classification sorted =
+  let ids = map (c => c.id) sorted.cases
+  let moved = traverse (scopeWithout [CommonName]) sorted.cases
+  expectRows [
+    ("the corpus has cases", expectFalse (isEmpty sorted.cases)),
+    (
+      "every id is its case's alone",
+      expectEqual (length ids) (Set.size (Set.fromList ids)),
+    ),
+    (
+      "every in-scope case has inputs the adapter can build",
+      expectEqual
+        []
+        (map (c => c.id) (filter unusable (casesIn InScope sorted))),
+    ),
+    (
+      "every skip class has a case",
+      expectEqual [] (staleClasses sorted.scopes),
+    ),
+    (
+      "the conflict skip has cases",
+      expectFalse (isEmpty (casesIn (Skipped ConflictSideNotTaken) sorted)),
+    ),
+    (
+      "every partner of a conflict skip is in scope",
+      expectEqual [] (partnersOutOfScope sorted),
+    ),
+    (
+      "control: a table without the common-name row puts its cases in scope",
+      match moved
+        Err e => Fail "the table without the row: \{e}" "a scope" "an Err"
+        Ok scopes => expectAll [
+          expectEqual
+            (countOf InScope sorted.scopes
+              + countOf (Skipped CommonName) sorted.scopes)
+            (countOf InScope scopes),
+          expectEqual [CommonName] (staleClasses scopes),
+          expectEqual 0 (countOf (Skipped CommonName) scopes),
+        ],
+    ),
+    (
+      "control: a table without the revocation row meets a CRL it does not carry",
+      expectErrContains
+        "CRL"
+        (map (_ => ()) (traverse (scopeWithout [Revocation]) sorted.cases)),
+    ),
+  ]
+
+test "limbo: every case is sorted, every skip class is used, every conflict partner is in scope, and the counts" =
+  withSorted classification
+
+-- # The verdicts
+
+-- | The groups of in-scope cases, each its own test.
+data Group = NameConstraints | PathBuilding | Remaining deriving (Eq, Debug)
+
+groupOf : Case -> Group
+groupOf c =
+  if startsWith "bettertls::nameconstraints" c.id then
+    NameConstraints
+  else if startsWith "bettertls::pathbuilding" c.id then
+    PathBuilding
+  else
+    Remaining
+
+-- | The verdict of one in-scope case, as a row labelled with its id.
+verdictRow : Case -> (String, Expectation)
+verdictRow c = (c.id, expectEqual (Some c.expected) (judge (prepare c)))
+
+-- | The rows of the in-scope cases of `group` of `sorted`.
+verdictsOf : Group -> Sorted -> Expectation
+verdictsOf group sorted =
+  expectRows
+    (map verdictRow (filter (c => groupOf c == group) (casesIn InScope sorted)))
+
+-- | Every in-scope case of `group` is judged as limbo expects.
+verdicts : Group -> <IO, FileRead, Env "MEDAKA_ROOT"> Expectation
+verdicts group = withSorted (verdictsOf group)
+
+test "limbo: the name-constraint cases of bettertls get limbo's verdict" =
+  verdicts NameConstraints
+
+test "limbo: the path-building cases of bettertls get limbo's verdict" =
+  verdicts PathBuilding
+
+test "limbo: every other in-scope case gets limbo's verdict" =
+  verdicts Remaining
+
+-- # The loader over a small corpus
+
+-- | The members of a valid case whose id is `name`, in the order limbo
+-- writes them.
+caseFields : String -> List (String, Json)
+caseFields name = [
+  ("id", JString name),
+  ("features", jArray [JString "has-crl"]),
+  ("validation_kind", JString "SERVER"),
+  ("trusted_certs", jArray [JString "anchor pem"]),
+  ("untrusted_intermediates", jArray []),
+  ("peer_certificate", JString "leaf pem"),
+  ("validation_time", JString "2024-01-01T00:00:00.5+00:00"),
+  ("signature_algorithms", jArray []),
+  ("key_usage", jArray [JString "digitalSignature"]),
+  ("extended_key_usage", jArray []),
+  ("expected_result", JString "SUCCESS"),
+  (
+    "expected_peer_name",
+    jObject [("kind", JString "DNS"), ("value", JString "example.com")],
+  ),
+  ("expected_peer_names", jArray []),
+  ("max_chain_depth", JInt 3),
+  ("conflicts_with", jArray [JString "other::case"]),
+  ("crls", jArray [JString "crl pem"]),
+]
+
+-- | `fields` with the member `key` set to `value`.
+setField : String -> Json -> List (String, Json) -> List (String, Json)
+setField key value fields =
+  map (kv => if fst kv == key then (key, value) else kv) fields
+
+-- | The text of a corpus of the cases whose members are `cases`.
+corpusText : List (List (String, Json)) -> String
+corpusText cases =
+  stringify
+    (jObject [
+      ("version", JInt 1),
+      ("testcases", jArray (map jObject cases)),
+    ])
+
+{- | A ledger for the file `limbo.json.gz` whose inflated bytes have
+   `digest` and `size`. -}
+ledgerFor : String -> Int -> String
+ledgerFor digest size = ledgerText [
+  ledgerRow "limbo.json.gz" "scratch" "0" 0
+    ++ "inflated_sha256 = \"\{digest}\"\ninflated_bytes = \{intToString size}\n",
+]
+
+-- | Flips one bit of the byte at `at` of the file `target`.
+flipByte : Int -> String -> <FileRead, FileWrite> Result String Unit
+flipByte at target = do
+  bytes <- readFileBytes target
+  let _ = setInPlace at (bitXor 1 bytes[at]) bytes
+  writeFileBytes target bytes
+
+{- | A scratch directory holding the gzip file of `text`, changed by `mutate`,
+   and the ledger `ledgerOf` renders from the digest and size of the text;
+   `check` is handed the ledger path and the gzip path. -}
+withCorpusFile : String ->
+  (String -> Int -> String) ->
+  (String -> <FileRead, FileWrite> Result String Unit) ->
+  (String -> String -> <FileRead> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withCorpusFile text ledgerOf mutate check = withScratchDir (dir =>
+  let raw = B.encodeUtf8 text
+  let gz = "\{dir}/limbo.json.gz"
+  let ledger = "\{dir}/LIMBO.toml"
+  let written = do
+    () <- writeFileBytes gz (B.toArray (gzipCompress raw))
+    () <- mutate gz
+    writeFile ledger (ledgerOf (encode (sha256 raw)) (B.length raw))
+  match written
+    Err e => Fail "could not build the scratch corpus: \{e}" "a corpus" "none"
+    Ok _ => check ledger gz)
+
+-- | The case `caseFields "tiny::case"` is, as the loader reads it.
+tinyCase : Case
+tinyCase = Case {
+  id = "tiny::case",
+  features = ["has-crl"],
+  server = True,
+  trusted = ["anchor pem"],
+  intermediates = [],
+  peer = "leaf pem",
+  time = Some DateTime {
+    year = 2024,
+    month = 1,
+    day = 1,
+    hour = 0,
+    minute = 0,
+    second = 0,
+  },
+  peerName = Some "example.com",
+  maxDepth = Some 3,
+  keyUsage = ["digitalSignature"],
+  extendedKeyUsage = [],
+  signatureAlgorithms = [],
+  conflictsWith = ["other::case"],
+  crlCount = 1,
+  expected = Accepts,
+}
+
+-- | The corpus `text` loaded through a ledger made by `ledgerOf`, graded by
+-- `grade`.
+loadWith : String ->
+  (String -> Int -> String) ->
+  (String -> <FileRead, FileWrite> Result String Unit) ->
+  (Result String (List Case) -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+loadWith text ledgerOf mutate grade = withCorpusFile
+  text
+  ledgerOf
+  mutate
+  (ledger gz => grade (loadCorpus ledger gz))
+
+-- | A corpus of the valid case with `key` set to `value`, loaded and graded.
+loadSet : String ->
+  Json ->
+  (Result String (List Case) -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+loadSet key value grade =
+  loadWith
+    (corpusText [setField key value (caseFields "tiny::case")])
+    ledgerFor
+    (_ => Ok ())
+    grade
+
+-- | What the loader says of a case with `key` set to `value`: an `Err` that
+-- names the case and the key.
+refusedAt : String -> Json -> <Exec, IO, FileRead, FileWrite> Expectation
+refusedAt key value = loadSet key value (r => expectAll [
+  expectErrContains "tiny::case" r,
+  expectErrContains key r,
+])
+
+test "limbo: control: a corpus whose ledger agrees loads, as the cases it holds" = expectRows
+  [
+    (
+      "a valid case, its fraction floored",
+      loadSet "id" (JString "tiny::case") (expectEqual (Ok [tinyCase])),
+    ),
+    (
+      "null time, name and depth",
+      loadWith
+        (corpusText [
+          setField "validation_time" JNull (caseFields "tiny::case")
+            |> setField "expected_peer_name" JNull
+            |> setField "max_chain_depth" JNull,
+        ])
+        ledgerFor
+        (_ => Ok ())
+        (expectEqual
+          (Ok [{ tinyCase | time = None, peerName = None, maxDepth = None }])),
+    ),
+    (
+      "a client case and a failing one",
+      loadWith
+        (corpusText [
+          setField
+              "validation_kind"
+              (JString "CLIENT")
+              (caseFields "tiny::case")
+            |> setField "expected_result" (JString "FAILURE"),
+        ])
+        ledgerFor
+        (_ => Ok ())
+        (expectEqual (Ok [{ tinyCase | server = False, expected = Refuses }])),
+    ),
+    (
+      "no case",
+      loadWith (corpusText []) ledgerFor (_ => Ok ()) (expectEqual (Ok [])),
+    ),
+  ]
+
+test "limbo: control: a corpus the ledger does not describe, or that does not read, is an Err" =
+  let text = corpusText [caseFields "tiny::case"]
+  expectRows [
+    (
+      "the inflated sha256 changed",
+      loadWith
+        text
+        (_ size => ledgerFor (repeat 64 "0") size)
+        (_ => Ok ())
+        (expectErrContains "sha256"),
+    ),
+    (
+      "the inflated size changed",
+      loadWith
+        text
+        (digest size => ledgerFor digest (size + 1))
+        (_ => Ok ())
+        (expectErrContains "bytes"),
+    ),
+    (
+      "a byte of the gzip file changed",
+      loadWith text ledgerFor (flipByte 20) (expectErrContains "inflate"),
+    ),
+    (
+      "a ledger without the inflated keys",
+      loadWith
+        text
+        (_ _ => ledgerText [ledgerRow "limbo.json.gz" "scratch" "0" 0])
+        (_ => Ok ())
+        (expectErrContains "inflated_sha256"),
+    ),
+    (
+      "a ledger without the row",
+      loadWith
+        text
+        (digest size =>
+          replaceAll "limbo.json.gz" "other.gz" (ledgerFor digest size))
+        (_ => Ok ())
+        (expectErrContains "no row"),
+    ),
+    (
+      "text that is not JSON",
+      loadWith "not json" ledgerFor (_ => Ok ()) (expectErrContains "not JSON"),
+    ),
+    (
+      "a document with no testcases",
+      loadWith
+        (stringify (jObject [("version", JInt 1)]))
+        ledgerFor
+        (_ => Ok ())
+        (expectErrContains "testcases"),
+    ),
+  ]
+
+test "limbo: control: a case of the wrong shape is an Err that names the case and the member" = expectRows
+  [
+    ("features a number", refusedAt "features" (JInt 1)),
+    ("a feature a number", refusedAt "features" (jArray [JInt 1])),
+    ("a kind that is neither", refusedAt "validation_kind" (JString "OTHER")),
+    (
+      "an expected result of another word",
+      refusedAt "expected_result" (JString "MAYBE"),
+    ),
+    (
+      "a time with Z",
+      refusedAt "validation_time" (JString "2024-01-01T00:00:00Z"),
+    ),
+    (
+      "a name of another kind",
+      refusedAt
+        "expected_peer_name"
+        (jObject [
+          ("kind", JString "EMAIL"),
+          ("value", JString "a@example.com"),
+        ]),
+    ),
+    ("a depth that is text", refusedAt "max_chain_depth" (JString "3")),
+    ("crls an object", refusedAt "crls" (jObject [])),
+    ("a peer certificate that is not text", refusedAt "peer_certificate" JNull),
+  ]
+
+-- # The loader over the real file
+
+{- | The ledger of the real corpus, the digest of the real gzip file named in
+   it, and a copy of the gzip file's row. -}
+realRow : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Row
+realRow () = do
+  let path = underRoot "x509/test/LIMBO.toml"
+  src <- mapErr (e => "could not read \{path}: \{e}") (readFile path)
+  doc <- mapErr (e => "could not parse \{path}: \{e}") (parse src)
+  rows <- rowsFrom doc
+  toResult
+    "the ledger has no limbo.json.gz row"
+    (find (r => r.path == "limbo.json.gz") rows)
+
+{- | A scratch directory holding a copy of the real gzip file, changed by
+   `mutate`, with its real row; grades `checkLedger` over it. -}
+withRealCopy : (String -> <FileRead, FileWrite> Result String Unit) ->
+  (Result String Report -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT"> Expectation
+withRealCopy mutate grade = withScratchDir (dir => match realRow ()
+  Err e => Fail "no real row to copy: \{e}" "a row" "an Err"
+  Ok row =>
+    let held = "\{dir}/limbo"
+    let copied = do
+      () <- mkdirAll held
+      () <- copyFile
+        (underRoot "x509/test/limbo/limbo.json.gz")
+        "\{held}/limbo.json.gz"
+      () <- mutate "\{held}/limbo.json.gz"
+      writeFile
+        "\{dir}/LIMBO.toml"
+        (ledgerText [ledgerRow row.path row.upstream row.digest row.size])
+    match copied
+      Err e => Fail "could not build the scratch tree: \{e}" "a tree" "none"
+      Ok _ => grade (checkLedger "\{dir}/LIMBO.toml" held))
+
+test "limbo: control: a copy of the gzip file with a byte changed is the ledger's one finding, the unchanged copy is clean" = expectAll
+  [
+    withRealCopy (_ => Ok ()) (clean 1),
+    withRealCopy (flipByte 1000) (oneFinding 1 ["limbo.json.gz", "sha256 is"]),
+  ]
+
+test "limbo: control: the real file under a ledger with another inflated sha256 is an Err" =
+  let path = underRoot "x509/test/LIMBO.toml"
+  match readFile path
+    Err e => Fail "could not read \{path}: \{e}" "the ledger" "an Err"
+    Ok ledger =>
+      let changed =
+        replaceAll "inflated_sha256 = \"5" "inflated_sha256 = \"6" ledger
+      withScratchDir (dir => match writeFile "\{dir}/LIMBO.toml" changed
+        Err e => Fail "could not write the ledger: \{e}" "a ledger" "an Err"
+        Ok _ => expectAll [
+          expectNotEqual changed ledger,
+          expectErrContains
+            "sha256"
+            (loadCorpus
+              "\{dir}/LIMBO.toml"
+              (underRoot "x509/test/limbo/limbo.json.gz")),
+        ])
