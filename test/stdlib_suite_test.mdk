@@ -189,7 +189,7 @@ suites = [
   ("csv_test", (18, EvalAndNative)),
   ("diff", (7, EvalAndNative)),
   ("diff_test", (18, EvalAndNative)),
-  ("file_test", (7, NativeCapability)),
+  ("file_test", (16, NativeCapability)),
   ("fs", (8, NativeCapability)),
   ("fs_test", (40, NativeCapability)),
   ("grapheme", (5, EvalAndNative)),
@@ -510,7 +510,7 @@ test "stdlib/diff.mdk executed >= 7 assertions" = floorExpectation "diff"
 test "stdlib/diff_test.mdk executed >= 18 assertions" =
   floorExpectation "diff_test"
 
-test "stdlib/file_test.mdk executed >= 7 assertions" =
+test "stdlib/file_test.mdk executed >= 16 assertions" =
   floorExpectation "file_test"
 
 test "stdlib/fs.mdk executed >= 8 assertions" = floorExpectation "fs"

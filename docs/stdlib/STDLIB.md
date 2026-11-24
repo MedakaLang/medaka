@@ -884,10 +884,21 @@ returns `Option`. No IO monad — an action runs when evaluated, so you can
 **Note:** `readLines` splits lines via the global `string*` kernel externs rather
 than `import string.{lines}`. `stdlib/string.mdk` is importable as of Phase 117,
 but `string.lines` keeps the final empty line a trailing newline produces while
-`readLines` drops it, so the local splitter stays. **Not yet provided:**
-stdin-line iteration helpers, `withFile`-style bracketing, `removeFile`/`rename`
-— add when needed.
+`readLines` drops it, so the local splitter stays.
 - 23 doctests + 8 props.
+
+### Buffered file records
+
+Use `file.withReader` to open a file for the duration of a callback. On the
+same reader, `file.readUntil` returns a binary record including its delimiter,
+`file.readLine` returns one UTF-8 line without its LF or CRLF ending, and
+`file.foldLines` processes successive lines with an accumulator. An empty
+line is `Some ""`. End of file is `None`. Memory for a record grows with the
+longest record read. [File reference](file.md)
+
+Keeping the delimiter lets callers distinguish a terminated record from a
+final partial one, as in Rust and Go.
+[Rust `BufRead::read_until`](https://doc.rust-lang.org/std/io/trait.BufRead.html#method.read_until) · [Go `bufio.Reader.ReadBytes`](https://pkg.go.dev/bufio#Reader.ReadBytes)
 
 ---
 

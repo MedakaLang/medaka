@@ -4,12 +4,14 @@
    The test derives its expected boundary offsets from those markers. -}
 
 import grapheme as G
+import file as F
 import seq as Seq
-import io.{readLines}
-import list.{mapWithIndex, reverse}
+import list.{reverse}
 import string as S
 import string.{fromChars, split, toChars, words}
-import test.{Expectation, expectEach, expectEqual, expectTrue}
+import test.{
+  Expectation(..), expectEach, expectEqual, expectTrue, fail, labelFail, pass
+}
 
 corpusPath : String
 corpusPath = "test/grapheme_fixtures/GraphemeBreakTest.txt"
@@ -51,9 +53,9 @@ clustersAt text (lo :: hi :: rest) =
   stringSlice lo hi text :: clustersAt text (hi :: rest)
 clustersAt _ _ = []
 
-row : Int -> String -> (String, Expectation)
-row number line =
-  let (text, expected) = parseTokens (words (caseText line)) 0 [] []
+row : Int -> List String -> (String, Expectation)
+row number tokens =
+  let (text, expected) = parseTokens tokens 0 [] []
   (
     "case \{intToString number}",
     expectEach [
@@ -66,13 +68,28 @@ row number line =
     ],
   )
 
+gradeLine : (Int, Expectation) ->
+  String ->
+  Result F.FileError (Int, Expectation)
+gradeLine (count, firstFailure) line =
+  let tokens = words (caseText line)
+  if isEmpty tokens then
+    Ok (count, firstFailure)
+  else
+    let number = count + 1
+    let (label, outcome) = row number tokens
+    let nextFailure = match firstFailure
+      Pass _ _ => labelFail label outcome
+      Fail _ _ _ => firstFailure
+    Ok (number, nextFailure)
+
 test "all Unicode grapheme boundary cases" =
-  let lines =
-    resultOrPanic "cannot read Unicode grapheme corpus" (readLines corpusPath)
-  let cases = filter (line => not (isEmpty (words (caseText line)))) lines
-  expectEach
-    ([("case count", expectEqual 766 (length cases))]
-      ++ mapWithIndex (i line => row (i + 1) line) cases)
+  let grade = reader => F.foldLines reader gradeLine (0, pass)
+  match F.withReader corpusPath grade
+    Err error => fail "cannot read Unicode grapheme corpus: \{error.message}"
+    Ok (count, firstFailure) => match expectEqual 766 count
+      Pass _ _ => firstFailure
+      failure => labelFail "case count" failure
 
 firstClusterCost : String -> <IO> (Option String, Float)
 firstClusterCost text =

@@ -16,10 +16,19 @@
    firstBlock : (path : String) -> <FileRead path> Result F.FileError Bytes
    firstBlock path = F.withReader path (reader => F.read reader 4096)
 
+   firstLine : (path : String) -> <FileRead path> Result F.FileError (Option String)
+   firstLine path = F.withReader path (reader => F.readLine reader)
+
+   countLines : (path : String) -> <FileRead path> Result F.FileError Int
+   countLines path =
+     F.withReader path (reader => F.foldLines reader (n _ => Ok (n + 1)) 0)
+
    main = match firstBlock "input.bin"
      Ok block => println (B.length block)
      Err error => eprintln error.message
    ```
+
+   The reader can also return UTF-8 lines and fold over them.
 
    A writer can call `write` repeatedly and use `flush` to report a buffered
    write failure before closing. Both scoped operations report a close failure
@@ -31,6 +40,7 @@
    stream handles. Wasm target checking rejects programs that reach them.
    -}
 
+import bytebuilder.{Builder, buildBytes, emitBytes, newBuilder}
 import bytes as B
 import bytes.{Bytes}
 import list.{reverse}
@@ -109,19 +119,183 @@ readBuffered : (path : String) ->
   Int ->
   <FileRead path> Result FileError Bytes
 readBuffered path token buffer count =
-  let (available, start) = !buffer
   if count == 0 then
     Ok (B.fromArrayAssumeByteDomain [||])
-  else if start < B.length available then
+  else do
+    _ <- refillReader path token buffer
+    let (available, start) = !buffer
     let end = start + min count (B.length available - start)
-    buffer := (available, end)
+    let () = buffer := (available, end)
     Ok (B.sliceClamped start end available)
+
+-- Ensure that the shared buffer has unread bytes, or return False at EOF.
+refillReader : (path : String) ->
+  Int ->
+  Ref (Bytes, Int) ->
+  <FileRead path> Result FileError Bool
+refillReader path token buffer =
+  let (available, start) = !buffer
+  if start < B.length available then
+    Ok True
   else match fileReadRaw path token 8192
-    Err e => Err (fileError e)
+    Err error => Err (fileError error)
     Ok raw =>
       let available = B.fromArrayAssumeByteDomain raw
-      buffer := (available, min count (B.length available))
-      Ok (B.take count available)
+      buffer := (available, 0)
+      Ok (B.length available > 0)
+
+-- | Reads through the next occurrence of a byte, including the delimiter.
+--
+-- Returns `None` at end of file when no bytes remain. A final unterminated
+-- record is returned once. The reader retains bytes after the delimiter for
+-- the next operation, so this can be mixed with `read` and `seekReader`.
+-- Memory usage grows with the record being read. On an I/O failure, bytes
+-- already consumed from the reader are not restored.
+export
+readUntil : Reader p -> U8 -> <FileRead p> Result FileError (Option Bytes)
+readUntil (Reader path token buffer) delimiter = do
+  _ <- mapErr fileError (fileReadRaw path token 0)
+  ready <- refillReader path token buffer
+  if not ready then
+    Ok None
+  else
+    let (available, start) = !buffer
+    match B.elemIndexWithin start (B.length available) delimiter available
+      Some i =>
+        buffer := (available, i + 1)
+        Ok (Some (B.sliceClamped start (i + 1) available))
+      None => do
+        let out = newBuilder ()
+        let remaining =
+          if start == 0 then
+            available
+          else
+            B.sliceClamped start (B.length available) available
+        let () = emitBytes remaining out
+        let () = buffer := (available, B.length available)
+        _ <- boundedSteps (readUntilStep path token buffer delimiter out) ()
+        Ok (Some (buildBytes out))
+
+-- A step consumes the current buffer and leaves any bytes past the delimiter
+-- available for the next read.
+readUntilStep : (path : String) ->
+  Int ->
+  Ref (Bytes, Int) ->
+  U8 ->
+  Builder ->
+  Unit ->
+  <FileRead path> Result FileError (ControlFlow Unit)
+readUntilStep path token buffer delimiter out _ = do
+  ready <- refillReader path token buffer
+  if not ready then
+    Ok (Break ())
+  else
+    let (available, start) = !buffer
+    match B.elemIndexWithin start (B.length available) delimiter available
+      Some i =>
+        let () = emitBytes (B.sliceClamped start (i + 1) available) out
+        buffer := (available, i + 1)
+        Ok (Break ())
+      None =>
+        let () = emitBytes available out
+        buffer := (available, B.length available)
+        Ok (Continue ())
+
+{- | Reads one UTF-8 line from a reader.
+
+   The terminating LF and a CR immediately before it are removed. A final
+   line without LF retains its bytes, including a trailing CR. An empty file
+   has no lines and a trailing LF does not add an extra line. Malformed UTF-8
+   returns `InvalidInput` after consuming the line, so reading may continue.
+   The line and the reader's buffer occupy memory while the line is read. -}
+export
+readLine : Reader p -> <FileRead p> Result FileError (Option String)
+readLine reader = do
+  line <- readUntil reader 10
+  match line
+    None => Ok None
+    Some bytes =>
+      let n = B.length bytes
+      let hasLF = B.get (n - 1) bytes == Some 10
+      let end = if hasLF then n - 1 else n
+      let end =
+        if hasLF && B.get (end - 1) bytes == Some 13 then end - 1 else end
+      let content = if end == n then bytes else B.sliceClamped 0 end bytes
+      match B.decodeUtf8 content
+        Some text => Ok (Some text)
+        None => Err FileError {
+          kind = InvalidInput,
+          message = "line is not valid UTF-8",
+        }
+
+-- | Folds UTF-8 lines from left to right, stopping at the first failure.
+--
+-- The callback receives the accumulator and the next line. A callback error
+-- is returned immediately, leaving the reader positioned after that line.
+-- Each line is read and released before the next one is requested, apart from
+-- values retained by the callback in its accumulator.
+export
+foldLines : Reader p ->
+  (a -> String -> <FileRead p | e> Result FileError a) ->
+  a ->
+  <FileRead p | e> Result FileError a
+foldLines reader f initial = boundedSteps (foldLinesStep reader f) initial
+
+foldLinesStep : Reader p ->
+  (a -> String -> <FileRead p | e> Result FileError a) ->
+  a ->
+  <FileRead p | e> Result FileError (ControlFlow a)
+foldLinesStep reader f acc = do
+  line <- readLine reader
+  match line
+    None => Ok (Break acc)
+    Some text => map Continue (f acc text)
+
+-- Short leaves and geometrically growing, balanced chunks keep the
+-- evaluator's call depth bounded while retaining early termination.
+boundedSteps : (a -> <e> Result FileError (ControlFlow a)) ->
+  a ->
+  <e> Result FileError a
+boundedSteps step initial = more initial 16
+  where
+    more acc size = do
+      progress <- boundedChunk step acc size
+      match progress
+        Break result => Ok result
+        Continue result =>
+          let nextSize = if size < 1073741824 then size * 2 else size
+          more result nextSize
+
+boundedChunk : (a -> <e> Result FileError (ControlFlow a)) ->
+  a ->
+  Int ->
+  <e> Result FileError (ControlFlow a)
+boundedChunk step initial size0 = go initial size0
+  where
+    go acc size =
+      if size <= 16 then
+        boundedLeaf step acc size
+      else do
+        let left = size / 2
+        progress <- go acc left
+        match progress
+          Break result => Ok (Break result)
+          Continue result => go result (size - left)
+
+boundedLeaf : (a -> <e> Result FileError (ControlFlow a)) ->
+  a ->
+  Int ->
+  <e> Result FileError (ControlFlow a)
+boundedLeaf step initial count0 = go initial count0
+  where
+    go acc count =
+      if count == 0 then
+        Ok (Continue acc)
+      else do
+        progress <- step acc
+        match progress
+          Break result => Ok (Break result)
+          Continue result => go result (count - 1)
 
 {- | Buffers bytes to write, flushing when the buffer fills.
    Call `flush` or `closeWriter` to report a deferred write failure. A failure

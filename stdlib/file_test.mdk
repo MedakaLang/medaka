@@ -1,7 +1,9 @@
 import bytes as B
 import array as A
 import file as F
+import list.{reverse}
 import path.{joinPath}
+import string.{repeat}
 import test.{Expectation, expectAll, expectEqual, fail}
 import test_process.{withScratchDir}
 
@@ -198,3 +200,261 @@ test "closing and reopening preserves independent stream identities" =
 
 test "many streams remain usable after registry growth" =
   withScratchDir manyHandlesCheck
+
+delimiterChecks : String -> <FileRead, FileWrite> Expectation
+delimiterChecks dir =
+  let path = joinPath dir "delimited.bin"
+  match writeFileBytes path [|0, 255, 44, 44, 65, 66, 44, 67|]
+    Err e => fail e
+    Ok _ => match F.openReader path
+      Err e => fail (debug e)
+      Ok reader =>
+        let first = map (map B.toArray) (F.readUntil reader 44)
+        let second = map (map B.toArray) (F.readUntil reader 44)
+        let raw = map B.toArray (F.read reader 1)
+        let third = map (map B.toArray) (F.readUntil reader 44)
+        let last = map (map B.toArray) (F.readUntil reader 44)
+        let eof = F.readUntil reader 44
+        let seek = F.seekReader reader 2
+        let reread = map (map B.toArray) (F.readUntil reader 44)
+        let closed = F.closeReader reader
+        let afterClose = F.readUntil reader 44
+        expectAll [
+          expectEqual (Ok (Some [|0, 255, 44|])) first,
+          expectEqual (Ok (Some [|44|])) second,
+          expectEqual (Ok [|65|]) raw,
+          expectEqual (Ok (Some [|66, 44|])) third,
+          expectEqual (Ok (Some [|67|])) last,
+          expectEqual (Ok None) eof,
+          expectEqual (Ok ()) seek,
+          expectEqual (Ok (Some [|44|])) reread,
+          expectEqual (Ok ()) closed,
+          expectEqual (Some F.Closed) (map (e => e.kind) (getError afterClose)),
+        ]
+
+lineChecks : String -> <FileRead, FileWrite> Expectation
+lineChecks dir =
+  let path = joinPath dir "lines.txt"
+  match writeFileBytes path [|10, 97, 13, 10, 10, 98, 13, 99, 10, 120, 13|]
+    Err e => fail e
+    Ok _ => match F.openReader path
+      Err e => fail (debug e)
+      Ok reader =>
+        let empty = F.readLine reader
+        let crlf = F.readLine reader
+        let blank = F.readLine reader
+        let embeddedCR = F.readLine reader
+        let finalCR = F.readLine reader
+        let eof = F.readLine reader
+        let closed = F.closeReader reader
+        let afterClose = F.readLine reader
+        expectAll [
+          expectEqual (Ok (Some "")) empty,
+          expectEqual (Ok (Some "a")) crlf,
+          expectEqual (Ok (Some "")) blank,
+          expectEqual (Ok (Some "b\rc")) embeddedCR,
+          expectEqual (Ok (Some "x\r")) finalCR,
+          expectEqual (Ok None) eof,
+          expectEqual (Ok ()) closed,
+          expectEqual (Some F.Closed) (map (e => e.kind) (getError afterClose)),
+        ]
+
+emptyLineChecks : String -> <FileRead, FileWrite> Expectation
+emptyLineChecks dir =
+  let path = joinPath dir "empty.txt"
+  match writeFileBytes path [||]
+    Err e => fail e
+    Ok _ => match F.openReader path
+      Err e => fail (debug e)
+      Ok reader =>
+        let line = F.readLine reader
+        let bytes = F.readUntil reader 10
+        let closed = F.closeReader reader
+        expectAll [
+          expectEqual (Ok None) line,
+          expectEqual (Ok None) bytes,
+          expectEqual (Ok ()) closed,
+        ]
+
+invalidLineChecks : String -> <FileRead, FileWrite> Expectation
+invalidLineChecks dir =
+  let path = joinPath dir "invalid-lines.txt"
+  match writeFileBytes path [|0x61, 0xc0, 0xaf, 10, 111, 107, 10, 0xe2, 0x82|]
+    Err e => fail e
+    Ok _ => match F.openReader path
+      Err e => fail (debug e)
+      Ok reader =>
+        let invalid = F.readLine reader
+        let next = F.readLine reader
+        let truncated = F.readLine reader
+        let eof = F.readLine reader
+        let closed = F.closeReader reader
+        expectAll [
+          expectEqual
+            (Some F.InvalidInput)
+            (map (e => e.kind) (getError invalid)),
+          expectEqual (Ok (Some "ok")) next,
+          expectEqual
+            (Some F.InvalidInput)
+            (map (e => e.kind) (getError truncated)),
+          expectEqual (Ok None) eof,
+          expectEqual (Ok ()) closed,
+        ]
+
+recordBoundaryChecks : String -> <FileRead, FileWrite> Expectation
+recordBoundaryChecks dir =
+  let path = joinPath dir "record-boundary.txt"
+  let first = A.makeWith 8191 (_ => 97)
+  let payload =
+    arrayFromList (toList first ++ [13, 10, 0xf0, 0x9f, 0x90, 0x9f, 10, 122])
+  match writeFileBytes path payload
+    Err e => fail e
+    Ok _ => match F.openReader path
+      Err e => fail (debug e)
+      Ok reader =>
+        let longLine = F.readLine reader
+        let unicode = F.readLine reader
+        let final = F.readLine reader
+        let eof = F.readLine reader
+        let closed = F.closeReader reader
+        expectAll [
+          expectEqual (Ok (Some (repeat 8191 "a"))) longLine,
+          expectEqual (Ok (Some "🐟")) unicode,
+          expectEqual (Ok (Some "z")) final,
+          expectEqual (Ok None) eof,
+          expectEqual (Ok ()) closed,
+        ]
+
+foldObserved : Ref (List String) ->
+  F.FileError ->
+  Int ->
+  String ->
+  Result F.FileError Int
+foldObserved seen expected acc line =
+  seen := line :: !seen
+  if line == "c" then Err expected else Ok (acc + 1)
+
+foldLineChecks : String -> <FileRead, FileWrite> Expectation
+foldLineChecks dir =
+  let path = joinPath dir "fold-lines.txt"
+  match writeFileBytes path [|97, 10, 98, 10, 99, 10, 100, 10|]
+    Err e => fail e
+    Ok _ => match F.openReader path
+      Err e => fail (debug e)
+      Ok reader =>
+        let seen = Ref ([] : List String)
+        let expected = F.FileError { kind = F.InvalidInput, message = "stop" }
+        let folded = F.foldLines reader (foldObserved seen expected) 5
+        let visited = reverse !seen
+        let next = F.readLine reader
+        let eof = F.readLine reader
+        let seek = F.seekReader reader 0
+        let full = F.foldLines reader (acc line => Ok (acc ++ line)) "initial:"
+        let closed = F.closeReader reader
+        expectAll [
+          expectEqual (Err expected) folded,
+          expectEqual ["a", "b", "c"] visited,
+          expectEqual (Ok (Some "d")) next,
+          expectEqual (Ok None) eof,
+          expectEqual (Ok ()) seek,
+          expectEqual (Ok "initial:abcd") full,
+          expectEqual (Ok ()) closed,
+        ]
+
+longRecordChecks : String -> <FileRead, FileWrite> Expectation
+longRecordChecks dir =
+  let path = joinPath dir "long-record.txt"
+  let payload = A.makeWith 150002 (i =>
+    if i == 150000 then 10 else if i == 150001 then 120 else 97)
+  match writeFileBytes path payload
+    Err e => fail e
+    Ok _ => match F.openReader path
+      Err e => fail (debug e)
+      Ok reader =>
+        let first = F.readLine reader
+        let second = F.readLine reader
+        let eof = F.readLine reader
+        let closed = F.closeReader reader
+        expectAll [
+          expectEqual (Ok (Some (repeat 150000 "a"))) first,
+          expectEqual (Ok (Some "x")) second,
+          expectEqual (Ok None) eof,
+          expectEqual (Ok ()) closed,
+        ]
+
+unicodeBoundaryChecks : String -> <FileRead, FileWrite> Expectation
+unicodeBoundaryChecks dir =
+  let path = joinPath dir "unicode-boundary.txt"
+  let payload = A.makeWith 8197 (i =>
+    if i < 8191 then
+      97
+    else if i == 8191 then
+      0xf0
+    else if i == 8192 then
+      0x9f
+    else if i == 8193 then
+      0x90
+    else if i == 8194 then
+      0x9f
+    else if i == 8195 then
+      10
+    else
+      120)
+  match writeFileBytes path payload
+    Err e => fail e
+    Ok _ => match F.openReader path
+      Err e => fail (debug e)
+      Ok reader =>
+        let first = F.readLine reader
+        let next = F.readLine reader
+        let closed = F.closeReader reader
+        expectAll [
+          expectEqual (Ok (Some (repeat 8191 "a" ++ "🐟"))) first,
+          expectEqual (Ok (Some "x")) next,
+          expectEqual (Ok ()) closed,
+        ]
+
+manyLinesChecks : String -> <FileRead, FileWrite> Expectation
+manyLinesChecks dir =
+  let path = joinPath dir "many-lines.txt"
+  let payload = A.makeWith 60000 (i => if isEven i then 120 else 10)
+  match writeFileBytes path payload
+    Err e => fail e
+    Ok _ => match F.openReader path
+      Err e => fail (debug e)
+      Ok reader =>
+        let count = F.foldLines reader (n _ => Ok (n + 1)) 0
+        let eof = F.readLine reader
+        let closed = F.closeReader reader
+        expectAll [
+          expectEqual (Ok 30000) count,
+          expectEqual (Ok None) eof,
+          expectEqual (Ok ()) closed,
+        ]
+
+test "delimiter reads retain the delimiter and share the byte cursor" =
+  withScratchDir delimiterChecks
+
+test "line reads handle empty lines, CRLF, and unterminated input" =
+  withScratchDir lineChecks
+
+test "an empty file returns no line or delimited record" =
+  withScratchDir emptyLineChecks
+
+test "invalid UTF-8 consumes its line and permits reading the next" =
+  withScratchDir invalidLineChecks
+
+test "line reads cross buffer boundaries without losing UTF-8 or CRLF" =
+  withScratchDir recordBoundaryChecks
+
+test "line folds stop at callback errors and leave the next line unread" =
+  withScratchDir foldLineChecks
+
+test "a line larger than several buffers is read in full" =
+  withScratchDir longRecordChecks
+
+test "a UTF-8 character can straddle the buffer boundary" =
+  withScratchDir unicodeBoundaryChecks
+
+test "line folds consume a long file without exhausting the stack" =
+  withScratchDir manyLinesChecks
