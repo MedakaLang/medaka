@@ -8,10 +8,17 @@
    `Received`, until the engine closes or the transport ends. It returns the
    engine, every output in order and every byte sent.
 
+   `runOver` is the same loop over the two functions themselves, for a caller
+   that holds a socket: the loop never mentions the `Transport` type, whose
+   effect index the typechecker does not instantiate afresh at each use
+   (a module that uses it at one effect and runs another client at another
+   is refused).
+
    `replayTransport size stream` serves a recorded server stream in chunks
    of `size` bytes (at least one) and sends nowhere: the run's record of the
-   bytes sent is what a replay compares. It reads no clock, socket or file,
-   so a replay is deterministic. -}
+   bytes sent is what a replay compares. `replayFunctions` is its two
+   functions as plain pure functions. It reads no clock, socket or file, so
+   a replay is deterministic. -}
 import bytes.{Bytes}
 import bytes as B
 import list.{reverse}
@@ -75,12 +82,14 @@ absorbOne loop PeerClosed = loop
 absorbOne loop (Closed _) = { loop | closed = True }
 
 -- | Sends the bytes of every `Transmit`, in order.
-transmitAll : Transport e -> List Output -> <e> Result String Unit
+transmitAll : (Bytes -> <e> Result String Unit) ->
+  List Output ->
+  <e> Result String Unit
 transmitAll _ [] = Ok ()
-transmitAll transport ((Transmit bytes) :: rest) = match transport.out bytes
+transmitAll send ((Transmit bytes) :: rest) = match send bytes
   Err why => Err why
-  Ok () => transmitAll transport rest
-transmitAll transport (_ :: rest) = transmitAll transport rest
+  Ok () => transmitAll send rest
+transmitAll send (_ :: rest) = transmitAll send rest
 
 -- | Whether the loop has reached a point.
 reached : Loop -> Point -> Bool
@@ -89,12 +98,15 @@ reached loop OnEstablished = loop.established
 reached loop (OnDelivered n) = loop.delivered >= n
 
 -- | `loop` after the engine's step on `input`, its outputs sent.
-stepped : Transport e -> Loop -> Input -> <e> Result String Loop
-stepped transport loop input =
+stepped : (Bytes -> <e> Result String Unit) ->
+  Loop ->
+  Input ->
+  <e> Result String Loop
+stepped send loop input =
   let (engine, outputs) = step loop.current input
   map
     (_ => absorb { loop | current = engine } outputs)
-    (transmitAll transport outputs)
+    (transmitAll send outputs)
 
 -- | The run once the loop stops.
 runOf : Loop -> Run
@@ -105,34 +117,40 @@ runOf loop = Run {
 }
 
 -- | Gives the first cue when its point is reached; else receives a chunk.
-driven : Transport e -> Loop -> <e> Result String Run
-driven transport loop = match loop.pending
-  cue :: rest if reached
-    loop
-    cue.at => match stepped transport { loop | pending = rest } cue.input
-    Err why => Err why
-    Ok next => driven transport next
-  _ =>
-    if loop.closed then
-      Ok (runOf loop)
-    else match transport.inn ()
-      Err why => Err why
-      Ok chunk =>
-        if B.isEmpty chunk then
+driven : (Bytes -> <e> Result String Unit) ->
+  (Unit -> <e> Result String Bytes) ->
+  Loop ->
+  <e> Result String Run
+driven send receive = go
+  where
+    go loop = match loop.pending
+      cue :: rest if reached
+        loop
+        cue.at => match stepped send { loop | pending = rest } cue.input
+        Err why => Err why
+        Ok next => go next
+      _ =>
+        if loop.closed then
           Ok (runOf loop)
-        else match stepped transport loop (Received chunk)
+        else match receive ()
           Err why => Err why
-          Ok next => driven transport next
+          Ok chunk =>
+            if B.isEmpty chunk then
+              Ok (runOf loop)
+            else match stepped send loop (Received chunk)
+              Err why => Err why
+              Ok next => go next
 
 {- | The run of an engine and its first outputs, as `start` returns them,
-   over `transport`, the application giving each of `cues`, in order, at its
-   point. -}
+   over a transport given as its two functions, the application giving each
+   of `cues`, in order, at its point. -}
 export
-runEngine : (Engine, List Output) ->
+runOver : (Engine, List Output) ->
   List Cue ->
-  Transport e ->
+  (Bytes -> <e> Result String Unit) ->
+  (Unit -> <e> Result String Bytes) ->
   <e> Result String Run
-runEngine (engine, first) cues transport = do
+runOver (engine, first) cues send receive = do
   let loop = Loop {
     current = engine,
     pending = cues,
@@ -142,22 +160,42 @@ runEngine (engine, first) cues transport = do
     delivered = 0,
     closed = False,
   }
-  () <- transmitAll transport first
-  driven transport (absorb loop first)
+  () <- transmitAll send first
+  driven send receive (absorb loop first)
+
+{- | `runOver` over a `Transport`. -}
+export
+runEngine : (Engine, List Output) ->
+  List Cue ->
+  Transport e ->
+  <e> Result String Run
+runEngine started cues (Transport { out = send, inn = receive }) =
+  runOver started cues send receive
+
+{- | The two functions of `replayTransport` as plain pure functions: a send
+   that sends nowhere, and a receive that serves `stream` in chunks of `size`
+   bytes (one at least), an empty result at its end. For a client written
+   over two functions rather than a `Transport`. -}
+export
+replayFunctions : Int ->
+  Bytes ->
+  (Bytes -> Result String Unit, Unit -> Result String Bytes)
+replayFunctions size stream =
+  let at = Ref 0
+  let width = max 1 size
+  (
+    _ => Ok (),
+    _ =>
+      let from = !at
+      let to = min (B.length stream) (from + width)
+      at := to
+      Ok (B.sliceClamped from to stream),
+  )
 
 -- | A transport that serves `stream` in chunks of `size` bytes (one at
 -- least) and sends nowhere.
 export
 replayTransport : Int -> Bytes -> Transport e
 replayTransport size stream =
-  let at = Ref 0
-  let width = max 1 size
-  Transport {
-    out = _ => Ok (),
-    inn =
-      _ =>
-        let from = !at
-        let to = min (B.length stream) (from + width)
-        at := to
-        Ok (B.sliceClamped from to stream),
-  }
+  let (send, receive) = replayFunctions size stream
+  Transport { out = send, inn = receive }

@@ -20,7 +20,9 @@
    code here can catch a panic.
 
    `-rev` makes the server answer each line it reads with the line reversed
-   and newline-terminated, which gives a test a reply it can state. `-msg`
+   and newline-terminated, which gives a test a reply it can state. Without
+   it `s_server` reads its standard input and stops at its end, so the pipe
+   to its input stays open until the handle is released. `-msg`
    makes it print each protocol message it reads and writes, which the live
    test reads for the KeyUpdate and the close_notify.
 
@@ -337,7 +339,7 @@ options dir setup = SpawnOptions {
   argv = serverArgs dir setup,
   cwd = dir,
   env = [],
-  stdin = Null,
+  stdin = if setup.reversed then Null else Piped,
   stdout = Piped,
   stderr = Piped,
   group = OwnGroup,

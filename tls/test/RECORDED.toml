@@ -20,3 +20,13 @@ python = "not used"
 library = "OpenSSL 3.5.7 9 Jun 2026 (openssl s_server -rev -msg -tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups X25519 -cert leaf.pem -key leaf.key -cert_chain inter.pem, serving the P-256 root, intermediate and leaf that tls/testkit/authority.mdk makes with openssl req and openssl x509)"
 entropy = "the client's 96 bytes (random, session id, X25519 private key) are SHA-256 of 'medaka tls loopback recorded 0', '... 1', '... 2', fixed in tls/testkit/record_loopback.mdk; the server's entropy is OpenSSL's own; the authority's keys are OpenSSL's own"
 varies = "everything the server and the authority choose: the server's X25519 key, random, signature, ticket nonces and ticket bytes; the three certificates, their keys, serial numbers and validity periods; the time (the clock of the machine at the end of the session, ISO 8601) and the anchor (the DER of the new root). So every server byte and, through the shared keys, every protected client byte, and the key log secrets change; the host, the entropy, the two request lines and the delivered plaintext stay the same. The sha256 and the byte count change with each regeneration, so a regeneration needs a new row"
+
+[[file]]
+path = "engine_sessions.json"
+sha256 = "8f5e0e254f0ce84b0c0cff90d0274dd23fcbd7dbb35149dd7be07dac797b70c5"
+bytes = 30569
+command = "medaka build tls/testkit/record_engine.mdk -o <binary> && MEDAKA_ROOT=. <binary>, from the root of the tree"
+python = "not used"
+library = "OpenSSL 3.5.7 9 Jun 2026 (one openssl s_server -msg -tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups X25519 per session, -cert leaf.pem -key leaf.key -cert_chain inter.pem, serving the P-256 root, intermediate and leaf, or an RSA-2048 leaf, that tls/testkit/authority.mdk makes with openssl req and openssl x509; the sessions add -rev, or -stateless without -rev, or -verify 1)"
+entropy = "the client's 96 bytes (random, session id, X25519 private key) of each session are SHA-256 of 'medaka tls engine <name> 0', '... 1', '... 2', fixed in tls/testkit/record_engine.mdk; the server's entropy is OpenSSL's own; the authority's keys are OpenSSL's own"
+varies = "everything the server and the authority choose: the server's X25519 key, random, cookie, signature, ticket nonces and ticket bytes; the three certificates of each session, their keys, serial numbers and validity periods; the time (the clock of the machine when the engine starts, ISO 8601) and the anchor (the DER of the new root). So every server byte and, through the shared keys, every protected client byte, and the key log secrets change; the host, the entropy, the script and the plaintext stay the same. The sha256 and the byte count change with each regeneration, so a regeneration needs a new row"

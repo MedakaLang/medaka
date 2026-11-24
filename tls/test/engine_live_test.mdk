@@ -1,0 +1,66 @@
+{- | The engine of `lib.engine` against live `openssl s_server` servers, one
+   row per kind of server of `testkit.record_engine.rows`.
+
+   Each row starts a server with its `ServerSetup` through `withServer`,
+   plays the row's script with the engine over a loopback socket
+   (`testkit.engine_run`), and holds the finished session to
+   `testkit.record_engine.problems`: the engine's ending and `Established`
+   (suite, group, scheme, a retry, a certificate asked for), the data it
+   delivered, the lines the server printed under `-msg`, the server's exit
+   status and key log. The rows are:
+
+   - a P-256 chain with data both ways, a KeyUpdate each way and
+     close_notify, the key log graded secret by secret with `prkMatches`
+     against the straight-line client over the same server stream;
+   - the same with an RSA-2048 leaf (CertificateVerify 0x0804);
+   - the server's cookie HelloRetryRequest (`-stateless`, which does not
+     retry under `-rev`, so this row has no echo reply);
+   - a client certificate asked for (`-verify 1`): the engine answers with an
+     empty Certificate and the server accepts it;
+   - a client certificate required (`-Verify 1`): the server's
+     certificate_required alert ends the connection as `AlertReceived`;
+   - no common group (`-groups P-256`): the server's handshake_failure is
+     `AlertReceived`.
+
+   A missing openssl fails the test with a message naming it. Runs natively
+   only: it spawns a process and opens a socket. -}
+import io.{runVerb}
+import test.{Expectation(..), expectAll, expectEqual, fail}
+import test_process.{scratchDir}
+import testkit.openssl_server.{withServer}
+import testkit.record_engine.{Row(..), problems, rows, runLive}
+
+-- | The row named `slug`, graded against a fresh server, or why it cannot be
+-- graded.
+liveRow : String ->
+  <Clock, Exec, FileRead, FileWrite, Net "127.0.0.1"> Expectation
+liveRow slug = match find (r => r.slug == slug) rows
+  None => fail "no row of the engine's live sessions is named \{slug}"
+  Some row => match scratchDir ()
+    Err why => fail "no scratch directory: \{why}"
+    Ok dir =>
+      let served = withServer dir row.setup (runLive row (Ref []))
+      let graded = match served
+        Err why => fail why
+        Ok (live, ended) => expectEqual [] (problems row live ended)
+      match runVerb "rm" ["-rf", dir]
+        Ok (0, _, _) => graded
+        _ => expectAll [graded, fail "could not remove \{dir}"]
+
+test "live: a P-256 chain, data both ways, a KeyUpdate each way, close_notify, and the key log" =
+  liveRow "p256"
+
+test "live: an RSA-2048 leaf, CertificateVerify rsa_pss_rsae_sha256" =
+  liveRow "rsa"
+
+test "live: the server's cookie HelloRetryRequest, answered by a second ClientHello" =
+  liveRow "stateless"
+
+test "live: a client certificate asked for is answered with an empty Certificate" =
+  liveRow "verify"
+
+test "live: a client certificate required ends with the server's certificate_required alert" =
+  liveRow "require"
+
+test "live: no common group ends with the server's handshake_failure alert" =
+  liveRow "groups"

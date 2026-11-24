@@ -11,9 +11,10 @@
    waits: for the ServerHello (or a HelloRetryRequest, once), the
    EncryptedExtensions, a Certificate or CertificateRequest, the Certificate
    after a request, the CertificateVerify and the Finished; then connected,
-   and closed. Each state's match on an arriving message ends in the arm that
-   refuses it as unexpected_message. A post-handshake handshake message is
-   refused the same way.
+   with the write side closed (our close_notify sent), with the read side
+   closed (the peer's close_notify read), and closed. Each state's match on
+   an arriving message ends in the arm that refuses it as
+   unexpected_message.
 
    # Rules
 
@@ -21,14 +22,27 @@
      write keys of the moment (a plaintext record while the ServerHello has
      not been accepted), and then `Closed (AlertSent d reason)`. A closed
      engine answers every input with `[Closed e]` and transmits nothing.
-   - Any alert received before the handshake is done, and any alert after
-     it, ends the connection: `Closed (AlertReceived a)`, nothing
-     transmitted.
+   - Any alert received before the handshake is done ends the connection:
+     `Closed (AlertReceived a)`, nothing transmitted. After it, a
+     close_notify is `PeerClosed` and the read side is closed: every later
+     byte is ignored (§ 6.1); a user_canceled is dropped; any other alert
+     ends the connection as above.
    - `Send` and `UpdateKeys` before `Established` are held, and done in
      order after the client Finished. `UpdateKeys` sends a KeyUpdate that
      asks the server to update too, then turns the write keys over.
-   - `Close` sends close_notify and ends the connection; before the
-     handshake is done, user_canceled first (RFC 8446 § 6.1).
+   - `Close` sends close_notify and closes the write side: nothing is sent
+     after it, so a later `Send`, `UpdateKeys` or `Close` gives no output.
+     The connection is `Closed Shutdown` once both sides are closed, in
+     whichever order. Before the handshake is done, `Close` sends
+     user_canceled and then close_notify and ends `Closed Canceled` (§ 6.1).
+   - After the handshake a KeyUpdate of the server's turns the read keys to
+     the next generation, and, when it asks for one, the engine sends one
+     KeyUpdate that asks for none under the write keys it has, and then
+     turns them (§ 4.6.3, § 7.2). A KeyUpdate must end its record. A
+     NewSessionTicket is read and dropped. Both count against
+     `maxPostHandshakeRun` until an application record arrives; any other
+     handshake message is refused as unexpected_message, a CertificateRequest
+     included, since post_handshake_auth was never offered (§ 4.6.2).
    - The first ClientHello is one plaintext record of version 0x0301, the
      second (after a HelloRetryRequest) one of 0x0303; every other
      handshake message the client sends is one protected record without
@@ -280,7 +294,13 @@ data State =
   | WaitCertificateVerify Keyed Authenticated
   | WaitFinished Keyed Authenticated Int
   | Connected
+  | WriteClosed
+  | ReadClosed
   | Ended Ending
+
+-- | The inbox with nothing in it.
+emptyInbox : Inbox
+emptyInbox = Inbox { front = readerOf empty, back = [], backSize = 0 }
 
 -- | One client connection. It has no instance.
 export data Engine = Engine {
@@ -294,6 +314,7 @@ export data Engine = Engine {
   writing : Option Protection,
   held : List Input,
   dropped : Int,
+  run : Int,
   state : State,
 }
 
@@ -382,12 +403,13 @@ start config entropy time identity =
     entropy = entropy,
     identity = identity,
     time = time,
-    inbox = Inbox { front = readerOf empty, back = [], backSize = 0 },
+    inbox = emptyInbox,
     joiner = emptyJoiner,
     reading = None,
     writing = None,
     held = [],
     dropped = 0,
+    run = 0,
     state = Ended Canceled,
   }
   orRefuse blank (do
@@ -413,6 +435,8 @@ step : Engine -> Input -> (Engine, List Output)
 step engine input = match engine.state
   Ended ending => (engine, [Closed ending])
   Connected => connectedInput engine input
+  WriteClosed => connectedInput engine input
+  ReadClosed => connectedInput engine input
   _ => match input
     Received bytes => received engine bytes
     Close => canceled engine
@@ -421,13 +445,28 @@ step engine input = match engine.state
 -- | An input once the handshake is done.
 connectedInput : Engine -> Input -> (Engine, List Output)
 connectedInput engine (Received bytes) = received engine bytes
-connectedInput engine (Send bytes) =
-  orRefuse engine (sealedAll engine ApplicationData (fragments bytes))
-connectedInput engine UpdateKeys = orRefuse engine (keyUpdate engine)
-connectedInput engine Close = orRefuse engine (do
+connectedInput engine (Send bytes) = match engine.state
+  WriteClosed => (engine, [])
+  _ => orRefuse engine (sealedAll engine ApplicationData (fragments bytes))
+connectedInput engine UpdateKeys = match engine.state
+  WriteClosed => (engine, [])
+  _ => orRefuse engine (keyUpdate engine UpdateRequested)
+connectedInput engine Close = match engine.state
+  WriteClosed => (engine, [])
+  ReadClosed =>
+    orRefuse engine (closeNotify engine (Ended Shutdown) [Closed Shutdown])
+  _ => orRefuse engine (closeNotify engine WriteClosed [])
+
+-- | The close_notify record, then the engine in `next` and `after` as the
+-- outputs that follow it.
+closeNotify : Engine ->
+  State ->
+  List Output ->
+  Result Reason (Engine, List Output)
+closeNotify engine next after = do
   payload <- alertPayload Warning CloseNotify
-  (after, record) <- sealedRecord engine AlertContent payload
-  Ok ({ after | state = Ended Shutdown }, [Transmit record, Closed Shutdown]))
+  (sealed, record) <- sealedRecord engine AlertContent payload
+  Ok ({ sealed | state = next }, Transmit record :: after)
 
 -- | `Close` before the handshake is done: user_canceled, then close_notify
 -- (RFC 8446 § 6.1).
@@ -438,11 +477,11 @@ canceled engine = orRefuse engine (do
   (after, sent) <- sealedAll engine AlertContent [cancel, notify]
   Ok ({ after | state = Ended Canceled, held = [] }, sent ++ [Closed Canceled]))
 
--- | A KeyUpdate that asks the server to update too, and the write keys
--- turned to the next generation (RFC 8446 § 4.6.3).
-keyUpdate : Engine -> Result Reason (Engine, List Output)
-keyUpdate engine = do
-  message <- codec (messageBytes (KeyUpdateMessage UpdateRequested))
+-- | A KeyUpdate of `request`, and the write keys turned to the next
+-- generation after it (RFC 8446 § 4.6.3, § 7.2).
+keyUpdate : Engine -> KeyUpdateRequest -> Result Reason (Engine, List Output)
+keyUpdate engine request = do
+  message <- codec (messageBytes (KeyUpdateMessage request))
   (after, record) <- sealedRecord engine Handshake message
   Ok ({ after | writing = map updated after.writing }, [Transmit record])
 
@@ -491,23 +530,26 @@ popRecord inbox = do
 -- | `bytes` received: every whole record they complete, in order, until the
 -- engine closes.
 received : Engine -> Bytes -> (Engine, List Output)
-received engine bytes =
-  let inbox = engine.inbox
-  let added =
-    if B.isEmpty bytes then
-      inbox
-    else
-      { inbox |
-        back = bytes :: inbox.back,
-        backSize = inbox.backSize + B.length bytes,
-      }
-  drain { engine | inbox = added } []
+received engine bytes = match engine.state
+  ReadClosed => (engine, [])
+  _ =>
+    let inbox = engine.inbox
+    let added =
+      if B.isEmpty bytes then
+        inbox
+      else
+        { inbox |
+          back = bytes :: inbox.back,
+          backSize = inbox.backSize + B.length bytes,
+        }
+    drain { engine | inbox = added } []
 
 -- | The records the inbox holds, each handled in turn, the outputs so far
 -- newest first.
 drain : Engine -> List (List Output) -> (Engine, List Output)
 drain engine acc = match engine.state
   Ended _ => (engine, flatten acc)
+  ReadClosed => (engine, flatten acc)
   _ => match popRecord engine.inbox
     Err e => closing (refuse engine (CodecRefused e)) acc
     Ok None => (engine, flatten acc)
@@ -544,6 +586,8 @@ dropsChangeCipherSpec (WaitCertificate _) = True
 dropsChangeCipherSpec (WaitCertificateVerify _ _) = True
 dropsChangeCipherSpec (WaitFinished _ _ _) = True
 dropsChangeCipherSpec Connected = False
+dropsChangeCipherSpec WriteClosed = False
+dropsChangeCipherSpec ReadClosed = False
 dropsChangeCipherSpec (Ended _) = False
 
 -- | A change_cipher_spec record, dropped while the state allows it and the
@@ -574,22 +618,51 @@ content engine other plain =
   else
     refuse engine (OutOfState (HandshakeInterleaved other))
 
+-- | Whether the state reads application data and post-handshake messages.
+reads : State -> Bool
+reads Connected = True
+reads WriteClosed = True
+reads _ = False
+
 -- | The content of a record that is not handshake.
 otherContent : Engine -> ContentType -> Bytes -> (Engine, List Output)
 otherContent engine ct plain = match (ct, engine.state)
+  (AlertContent, state) if reads state => peerAlert engine plain
   (AlertContent, _) => match readAlert plain
     Err e => refuse engine (CodecRefused e)
-    Ok alert =>
-      let ending = AlertReceived alert
-      ({ engine | state = Ended ending, held = [] }, [Closed ending])
-  (ApplicationData, Connected) =>
-    if B.isEmpty plain then (engine, []) else (engine, [Deliver plain])
+    Ok alert => alertEnded engine alert
+  (ApplicationData, state) if reads state => (
+    { engine | run = 0 },
+    if B.isEmpty plain then [] else [Deliver plain],
+  )
   _ => refuse engine (OutOfState (RecordArrived ct))
+
+-- | The connection ended by an alert of the peer's: nothing is sent.
+alertEnded : Engine -> Alert -> (Engine, List Output)
+alertEnded engine alert =
+  let ending = AlertReceived alert
+  ({ engine | state = Ended ending, held = [] }, [Closed ending])
+
+{- | An alert after the handshake: close_notify closes the read side, and
+   with the write side closed too it ends the connection; user_canceled is
+   dropped (RFC 8446 § 6.1); any other alert ends it. -}
+peerAlert : Engine -> Bytes -> (Engine, List Output)
+peerAlert engine plain = match readAlert plain
+  Err e => refuse engine (CodecRefused e)
+  Ok (Alert { description = CloseNotify }) => match engine.state
+    WriteClosed => (
+      { engine | state = Ended Shutdown, inbox = emptyInbox },
+      [PeerClosed, Closed Shutdown],
+    )
+    _ => ({ engine | state = ReadClosed, inbox = emptyInbox }, [PeerClosed])
+  Ok (Alert { description = UserCanceled }) => (engine, [])
+  Ok alert => alertEnded engine alert
 
 -- | Every whole message the joiner holds, each handled in turn.
 frames : Engine -> List (List Output) -> (Engine, List Output)
 frames engine acc = match engine.state
   Ended _ => (engine, flatten acc)
+  ReadClosed => (engine, flatten acc)
   _ => match popFrame engine.joiner
     Err e => closing (refuse engine (CodecRefused e)) acc
     Ok None => (engine, flatten acc)
@@ -653,8 +726,48 @@ onMessage engine frame message = match engine.state
     FinishedMessage verifyData =>
       serverFinished engine keyed auth scheme frame verifyData
     _ => unexpected engine frame
-  Connected => unexpected engine frame
+  Connected => postHandshake engine frame message
+  WriteClosed => postHandshake engine frame message
+  ReadClosed => (engine, [])
   Ended ending => (engine, [Closed ending])
+
+{- | A handshake message after the handshake: a NewSessionTicket is dropped
+   and a KeyUpdate turns the keys; both count against the bound. Anything
+   else is refused, a CertificateRequest included. -}
+postHandshake : Engine -> Frame -> HandshakeMessage -> (Engine, List Output)
+postHandshake engine _ (NewSessionTicketMessage _) = orRefuse engine (do
+  next <- counted engine
+  Ok (next, []))
+postHandshake engine _ (KeyUpdateMessage request) = orRefuse engine (do
+  next <- counted engine
+  peerKeyUpdate next request)
+postHandshake engine frame _ = unexpected engine frame
+
+-- | `engine` with one more post-handshake message counted, or the refusal
+-- when the bound is spent.
+counted : Engine -> Result Reason Engine
+counted engine =
+  let bound = engine.config.limits.maxPostHandshakeRun
+  if engine.run >= bound then
+    Err (OverBound PostHandshakeMessages bound)
+  else
+    Ok ({ engine | run = engine.run + 1 })
+
+{- | The server's KeyUpdate: the read keys turned to the next generation, and
+   when it asks for one, our KeyUpdate under the write keys we have before
+   they turn. A key change must end its record (RFC 8446 § 5.1). With the
+   write side closed nothing is sent. -}
+peerKeyUpdate : Engine ->
+  KeyUpdateRequest ->
+  Result Reason (Engine, List Output)
+peerKeyUpdate engine request =
+  if not (isAligned engine.joiner) then
+    Err (OutOfState (KeyChangeUnaligned KeyUpdateType))
+  else
+    let turned = { engine | reading = map updated engine.reading }
+    match (request, engine.state)
+      (UpdateRequested, Connected) => keyUpdate turned UpdateNotRequested
+      _ => Ok (turned, [])
 
 -- | `keyed` once the server has asked for a certificate.
 asked : Keyed -> Keyed

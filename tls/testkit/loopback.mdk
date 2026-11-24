@@ -131,14 +131,9 @@ import lib.record_protection.{
 }
 import lib.transcript.{Transcript, addMessage, emptyTranscript, transcriptHash}
 import lib.wire.{readerOf, windowBytes}
+import testkit.engine_run.{Transport(..)}
 
 -- # Types
-
--- | The two functions of a transport, as `runClient` was given them.
-data Link (e : Effect) = Link {
-  out : Bytes -> <e> Result String Unit,
-  inn : Unit -> <e> Result String Bytes,
-}
 
 -- | One request the client sends and the number of reply bytes it waits for.
 public export data Exchange = Exchange {
@@ -210,7 +205,7 @@ entropyFor label = B.concat (map block ["0", "1", "2"])
 -- | The state of one run: the buffers, the two protections (`None` while
 -- the keys are the plain ones), and what the run has seen.
 data Session (e : Effect) = Session {
-  link : Link e,
+  link : Transport e,
   pending : Ref Bytes,
   joiner : Ref Joiner,
   sentLog : Ref (List Bytes),
@@ -225,7 +220,7 @@ data Session (e : Effect) = Session {
   finishedRead : Ref Bool,
 }
 
-newSession : Link e -> Session e
+newSession : Transport e -> Session e
 newSession link = Session {
   link = link,
   pending = Ref empty,
@@ -244,7 +239,7 @@ newSession link = Session {
 
 -- | Sends `bytes` and keeps them in the log of what was sent.
 transmit : Session e -> Bytes -> <e> Result ClientError Unit
-transmit (Session { link = Link { out = send }, sentLog = log }) bytes =
+transmit (Session { link = Transport { out = send }, sentLog = log }) bytes =
   log := bytes :: !log
   mapErr LinkFailed (send bytes)
 
@@ -252,7 +247,7 @@ transmit (Session { link = Link { out = send }, sentLog = log }) bytes =
 -- not hold one.
 nextWire : Session e -> <e> Result ClientError Record
 nextWire s =
-  let Session { link = Link { inn = receive }, pending = buffer } = s
+  let Session { link = Transport { inn = receive }, pending = buffer } = s
   match nextRecord (readerOf !buffer)
     Err e => Err (CodecRefused e)
     Ok (Some (record, rest)) =>
@@ -646,7 +641,7 @@ runClient : ServerIdentity ->
   (Unit -> <e> Result String Bytes) ->
   <e> Result ClientError Outcome
 runClient identity seed plan send receive =
-  let s = newSession Link { out = send, inn = receive }
+  let s = newSession Transport { out = send, inn = receive }
   let Session { sentLog = sentLog, deliveredLog = deliveredLog, serverSecret = serverSecret, updates = updates, ticketCount = tickets, closed = closing } =
     s
   do

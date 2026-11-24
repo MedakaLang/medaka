@@ -1,16 +1,20 @@
-{- | The engine of `lib.engine` over the recorded session of
-   `tls/test/recorded/openssl_session.json`, replayed through
-   `testkit.engine_run`.
+{- | The engine of `lib.engine` over recorded sessions, replayed through
+   `testkit.engine_run`, and over constructed records after the handshake.
 
-   The recording holds the client's entropy, the host it asked for, the time
-   of the session, the DER of the anchor, every byte the client sent and
-   every byte the server sent. The replay starts an engine with those, gives
-   the first recorded request as a `Send` before any byte arrives (held until
-   the handshake is done), and serves the server's bytes in chunks. What it
-   claims: the bytes the engine sends equal the recorded client bytes
-   through the first application record, the handshake is established once
-   with the suite, group and scheme the server chose and a path of three
-   certificates, and a second replay gives the same outputs.
+   The recording `tls/test/recorded/openssl_session.json` holds the client's
+   entropy, the host it asked for, the time of the session, the DER of the
+   anchor, every byte the client sent and every byte the server sent. The
+   replay starts an engine with those, plays the script of the recording's
+   client (a request, a KeyUpdate, a second request, close_notify) at the
+   points its replies are delivered, and serves the server's bytes in chunks.
+   What it claims: every byte the engine sends equals the recorded client
+   bytes, the plaintext it delivers is the recorded plaintext, the handshake
+   is established once with the suite, group and scheme the server chose and
+   a path of three certificates, both directions close, and a second replay
+   gives the same outputs. `tls/test/recorded/engine_sessions.json` holds the
+   sessions of `testkit.record_engine` (a P-256 and an RSA chain, a cookie
+   HelloRetryRequest, a client certificate asked for), each replayed at two
+   chunk sizes to the bytes and plaintext it was recorded with.
 
    The controls change one input each and name it: the anchors without the
    root, and the time a day after the leaf's notAfter. Each ends in the
@@ -21,12 +25,19 @@
    and a scheme that does not fit the key (the other classes are the rows of
    `handshake_rules_test.mdk`).
 
+   The rules after the handshake are rows over an engine that has read the
+   server's flight of the recording: the records the server would send next
+   are built here and sealed under the traffic secrets of the recording's key
+   log, and what the engine sends is opened under the client's.
+
    Runs natively only: a replay validates a chain and opens the whole
    recorded stream, which the interpreter does too slowly to use. No file but
-   the fixture is read. -}
+   the fixtures is read. -}
 import bytes.{Bytes}
 import bytes as B
-import list.{drop, elemIndex, get, head, replicate, zip}
+import hex.{decode}
+import list.{drop, head, last, replicate, reverse, zip}
+import string.{lines, split, startsWith, trim}
 import time.{DateTime, fromEpochSeconds, parseIso, toEpochSeconds}
 import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue, fail}
 import x509.lib.certificate.{Certificate(..), Validity(..), certificateFromDer}
@@ -34,21 +45,28 @@ import x509.lib.algorithms.{NamedCurve(..), SignatureAlgorithm(..)}
 import x509.lib.chain.{PathRefusal(..), defaultLimits, pathCertificates}
 import x509.lib.names.{ServerIdentity, serverIdentity}
 import x509.lib.signature.{SignatureRefusal(..)}
+import xcrypto.lib.hkdf.{Prk, prkFromBytes}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
-import lib.alert.{AlertDescription(..)}
+import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
 import lib.client_hello.{HandshakeEntropy, clientHelloMessage, handshakeEntropy}
 import lib.engine.{
   Config,
   Ending(..),
+  Engine,
+  EngineLimits(..),
   Input(..),
   Negotiated(..),
   Output(..),
   configFor,
+  defaultEngineLimits,
   start,
   step,
 }
 import lib.extensions.{ecdsaSecp256r1Sha256, x25519}
+import lib.handshake.{HandshakeType(..)}
 import lib.handshake_rules.{
+  Arrival(..),
+  Bound(..),
   Reason(..),
   Validation(..),
   alertFor,
@@ -61,7 +79,9 @@ import lib.messages.{
   CertificateVerify(..),
   tlsChacha20Poly1305Sha256,
 }
+import lib.key_schedule.{nextTrafficSecret}
 import lib.record.{ContentType(..), Record(..), nextRecord}
+import lib.record_protection.{Protection, protect, protectionOf, unprotect}
 import lib.wire.{readerOf, remaining}
 import testkit.engine_run.{
   Cue(..),
@@ -71,7 +91,29 @@ import testkit.engine_run.{
   replayTransport,
   runEngine,
 }
+import testkit.build.{
+  byteOf,
+  extensionOf,
+  handshakeOf,
+  none,
+  recordOf,
+  uint16,
+  uint32,
+  uint8,
+  vectorOf,
+}
 import testkit.loopback.{Recording(..), recordingOf}
+import testkit.record_engine.{
+  Captured(..),
+  Row(..),
+  Shape(..),
+  agreement,
+  deliveredOf,
+  establishedOf,
+  rows,
+  sessionsOf,
+  sessionsPath,
+}
 import testkit.record_loopback.{fixturePath}
 
 -- # The session
@@ -117,12 +159,22 @@ withSession check = match loaded ()
   Err why => fail why
   Ok session => check session
 
--- | The first request, given before any byte arrives.
-requestCue : Session -> Cue
-requestCue session = Cue {
-  at = AtStart,
-  input = Send (B.encodeUtf8 session.recording.requestOne),
-}
+{- | The script of the recording's client: the first request before any byte
+   arrives (held until the handshake is done), a KeyUpdate and the second
+   request once the first reply is delivered, and `Close` once both replies
+   are. The server answers each line reversed, so a reply is as long as its
+   request, and the recording holds the plaintext delivered. -}
+scriptOf : Recording -> List Cue
+scriptOf recording =
+  let one = B.encodeUtf8 recording.requestOne
+  let two = B.encodeUtf8 recording.requestTwo
+  let first = B.length one
+  [
+    Cue { at = AtStart, input = Send one },
+    Cue { at = OnDelivered first, input = UpdateKeys },
+    Cue { at = OnDelivered first, input = Send two },
+    Cue { at = OnDelivered (B.length recording.delivered), input = Close },
+  ]
 
 -- | The run of the session under `config` at `time`, the server's bytes in
 -- chunks of `size`.
@@ -130,7 +182,7 @@ replayed : Session -> Config -> DateTime -> Int -> Result String Run
 replayed session config time size =
   runEngine
     (start config session.entropy time session.identity)
-    [requestCue session]
+    (scriptOf session.recording)
     (replayTransport size session.recording.server)
 
 -- | The run of the session as it was recorded.
@@ -139,15 +191,6 @@ replay session size =
   replayed session (configFor session.anchors) session.time size
 
 -- # What a run shows
-
--- | The handshakes a run established.
-establishedOf : List Output -> List Negotiated
-establishedOf outputs =
-  filterMap
-    (o => match o
-      Established n => Some n
-      _ => None)
-    outputs
 
 -- | The ending of a run that closed.
 endingOf : List Output -> Option Ending
@@ -213,43 +256,26 @@ recordEnds stream = go (readerOf stream)
       Ok (Some (_, rest)) => B.length stream - remaining rest :: go rest
       _ => []
 
--- | The outer types of the records of a stream, in order.
-recordTypes : Bytes -> List ContentType
-recordTypes stream = go (readerOf stream)
-  where
-    go reader = match nextRecord reader
-      Ok (Some (record, rest)) => record.contentType :: go rest
-      _ => []
-
-{- | The end of the client's first application record in the recorded client
-   stream: the record after the client Finished, which is the first record
-   of outer type application_data. -}
-firstApplicationEnd : Bytes -> Option Int
-firstApplicationEnd client = do
-  finished <- elemIndex ApplicationData (recordTypes client)
-  get (finished + 1) (recordEnds client)
-
 -- # Rows
 
-test "replay: in chunks of 97, of 1 and whole, the bytes sent equal the recorded client bytes through the first application record, and the handshake is established once" = withSession
+test "replay: in chunks of 97, of 1 and whole, the bytes sent equal the recorded client bytes, the recorded plaintext is delivered, and both directions close after one handshake" = withSession
   (session =>
-    let client = session.recording.client
     let wholeStream = B.length session.recording.server
-    match firstApplicationEnd client
-      None => fail "the recorded client stream has no application record"
-      Some through =>
-        expectRows
-          (map
-            (size => (
-              "chunks of \{size}",
-              match replay session size
-                Err why => fail "the replay stopped: \{why}"
-                Ok run => expectAll [
-                  expectEqual (B.take through client) (B.take through run.sent),
-                  expectEqual 1 (length (establishedOf run.outputs)),
-                ],
-            ))
-            [replayChunk, 1, wholeStream]))
+    expectRows
+      (map
+        (size => (
+          "chunks of \{size}",
+          match replay session size
+            Err why => fail "the replay stopped: \{why}"
+            Ok run => expectAll [
+              expectEqual session.recording.client run.sent,
+              expectEqual session.recording.delivered (deliveredOf run.outputs),
+              expectEqual 1 (length (establishedOf run.outputs)),
+              expectEqual (Some Shutdown) (endingOf run.outputs),
+              expectEqual 1 (count (== SeenPeerClosed) (map seenOf run.outputs)),
+            ],
+        ))
+        [replayChunk, 1, wholeStream]))
 
 test "replay: the handshake agreed ChaCha20-Poly1305, X25519 and ECDSA P-256 with SHA-256, over a path of three certificates, with no retry and no certificate asked for" = withSession
   (session => match replay session replayChunk
@@ -426,3 +452,660 @@ certificateClasses session =
       ),
     ]
     _ => fail "the recording needs one anchor, and the offer must be read"
+
+-- # Recorded sessions
+
+-- | The sessions of `engine_sessions.json`, or why they cannot be read.
+sessionsLoaded : Unit ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (List Captured)
+sessionsLoaded () = do
+  text <- mapErr
+    (why => "could not read the sessions: \{why}")
+    (readFile (sessionsPath ()))
+  sessionsOf text
+
+-- | The run of a captured session: the engine it was recorded with, its
+-- script, and its server's bytes in chunks of `size`.
+playedCaptured : Captured -> Int -> Result String Run
+playedCaptured c size = do
+  roots <- mapErr
+    (why => "an anchor is not a certificate: \{debug why}")
+    (traverse certificateFromDer c.anchors)
+  clock <- toResult "the time is not ISO 8601" (parseIso c.time)
+  name <- mapErr
+    (why => "the host is not an identity: \{debug why}")
+    (serverIdentity c.host)
+  seed <- mapErr
+    (why => "the entropy is refused: \{debug why}")
+    (handshakeEntropy c.entropy)
+  runEngine
+    (start (configFor roots) seed clock name)
+    c.script
+    (replayTransport size c.server)
+
+-- | Whether the handshake was retried and whether a certificate was asked
+-- for.
+flagsOf : Negotiated -> (Bool, Bool)
+flagsOf n = (n.retried, n.certificateRequested)
+
+-- | What a captured session claims of its replay.
+capturedClaims : Captured -> Run -> Expectation
+capturedClaims c run = expectAll [
+  expectEqual c.client run.sent,
+  expectEqual c.delivered (deliveredOf run.outputs),
+  expectEqual
+    [(c.retried, c.certificateRequested)]
+    (map flagsOf (establishedOf run.outputs)),
+  expectEqual (Some Shutdown) (endingOf run.outputs),
+]
+
+-- | The failures of the straight-line client's agreement with a session, if
+-- its row is one that client can play; none otherwise.
+agreementFailures : Captured -> List String
+agreementFailures c = match find (r => r.slug == c.name) rows
+  Some row if row.shape == StraightLine =>
+    map
+      snd
+      (filter
+        (check => not (fst check))
+        (agreement c.entropy c.server c.client c.keyLog))
+  _ => []
+
+test "recorded sessions: each completed live row is a session, and each replays in chunks of 97 and of 1 to its bytes, its plaintext and its handshake" =
+  match sessionsLoaded ()
+    Err why => fail why
+    Ok sessions => expectAll [
+      expectEqual
+        (map (r => r.slug) (filter (r => r.refusedBy == None) rows))
+        (map (c => c.name) sessions),
+      expectRows
+        (flatMap
+          (c =>
+            map
+              (size => (
+                "\{c.name}, chunks of \{size}",
+                match playedCaptured c size
+                  Err why => fail "the replay stopped: \{why}"
+                  Ok run => capturedClaims c run,
+              ))
+              [replayChunk, 1])
+          sessions),
+    ]
+
+test "recorded sessions: the straight-line client plays the sessions it can over the recorded server bytes, sends the engine's bytes, and every secret of the recorded key log is its own" =
+  match sessionsLoaded ()
+    Err why => fail why
+    Ok sessions =>
+      expectRows
+        (map (c => (c.name, expectEqual [] (agreementFailures c))) sessions)
+
+-- # After the handshake
+
+-- | The engine once it has read the server's flight of the recording, and the
+-- traffic secrets of the first generation: the server's seals what the
+-- engine reads, the client's opens what the engine sends.
+data Open = Open { ready : Engine, serverSecret : Prk, clientSecret : Prk }
+
+-- | The secret `label` of a key log.
+secretOf : String -> String -> Result String Prk
+secretOf keyLog label = do
+  line <- toResult
+    "the key log has no line for \{label}"
+    (find (l => startsWith "\{label} " l) (lines keyLog))
+  digits <- toResult
+    "the line for \{label} has no secret"
+    (last (split " " (trim line)))
+  bytes <- mapErr (why => "the secret of \{label}: \{why}") (decode digits)
+  mapErr (why => "the secret of \{label}: \{debug why}") (prkFromBytes bytes)
+
+-- | The records of a stream, each as its own bytes.
+recordsOf : Bytes -> List Bytes
+recordsOf stream = reverse (cut 0 (recordEnds stream) [])
+  where
+    cut from ends acc = match ends
+      [] => acc
+      end :: rest => cut end rest (B.sliceClamped from end stream :: acc)
+
+-- | The engine after the first record of `records` that establishes the
+-- handshake.
+establishedBy : Engine -> List Bytes -> Option Engine
+establishedBy _ [] = None
+establishedBy engine (record :: rest) =
+  let (next, out) = step engine (Received record)
+  if not (isEmpty (establishedOf out)) then
+    Some next
+  else
+    establishedBy next rest
+
+-- | The connection after the handshake of the session.
+connectionOf : Session -> Result String Open
+connectionOf session = do
+  serverSecret <- secretOf session.recording.keyLog "SERVER_TRAFFIC_SECRET_0"
+  clientSecret <- secretOf session.recording.keyLog "CLIENT_TRAFFIC_SECRET_0"
+  let (engine, _) = begin session
+  established <- toResult
+    "no record of the server's flight establishes the handshake"
+    (establishedBy engine (recordsOf session.recording.server))
+  Ok Open {
+    ready = established,
+    serverSecret = serverSecret,
+    clientSecret = clientSecret,
+  }
+
+-- | The engine of the session before it has read a byte, and its first
+-- outputs.
+begin : Session -> (Engine, List Output)
+begin session =
+  start
+    (configFor session.anchors)
+    session.entropy
+    session.time
+    session.identity
+
+-- | `check` of the connection of the fixture's session, or why it cannot be
+-- made.
+withConnection : (Session -> Open -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withConnection check = withSession (session => match connectionOf session
+  Err why => fail why
+  Ok open => check session open)
+
+-- | The secret `n` generations after `secret` (RFC 8446 § 7.2).
+generation : Int -> Prk -> Prk
+generation n secret =
+  if n <= 0 then secret else generation (n - 1) (nextTrafficSecret secret)
+
+-- | The records of `contents` sealed in order under `keys`, as one stream.
+sealed : Protection -> List (ContentType, Bytes) -> Result String Bytes
+sealed _ [] = Ok empty
+sealed keys ((ct, content) :: rest) = match protect keys ct content 0
+  Err why => Err "could not seal a record: \{debug why}"
+  Ok (record, next) => map (more => B.concat [record, more]) (sealed next rest)
+
+-- | The server's records of `contents` under the secret of generation `n`,
+-- from its first.
+sealedAt : Open -> Int -> List (ContentType, Bytes) -> Result String Bytes
+sealedAt open n contents =
+  sealed (protectionOf (generation n open.serverSecret)) contents
+
+-- | The engine after `input`, and the outputs.
+fed : Engine -> Input -> (Engine, List Seen)
+fed engine input =
+  let (next, out) = step engine input
+  (next, map seenOf out)
+
+-- | The type and content of a record the engine sent, opened under the
+-- client secret of generation `n` at its first record.
+sentUnder : Open -> Int -> Seen -> Result String (ContentType, Bytes)
+sentUnder open n (SeenTransmit bytes) = do
+  record <- toResult
+    "the engine sent no whole record"
+    (match nextRecord (readerOf bytes)
+      Ok (Some (r, _)) => Some r
+      _ => None)
+  (ct, content, _) <- mapErr
+    (why => "the record does not open: \{debug why}")
+    (unprotect (protectionOf (generation n open.clientSecret)) record)
+  Ok (ct, content)
+sentUnder _ _ _ = Err "that output is not a Transmit"
+
+-- | A KeyUpdate of `request_update` `value`.
+keyUpdateOf : Int -> Bytes
+keyUpdateOf value = handshakeOf 24 (uint8 value)
+
+-- | A NewSessionTicket that the codec reads.
+ticketMessage : Bytes
+ticketMessage =
+  handshakeOf
+    4
+    (B.concat [
+      uint32 3600,
+      uint32 7,
+      vectorOf 1 (asBytes [1, 2]),
+      vectorOf 2 (asBytes [3, 4, 5]),
+      vectorOf 2 none,
+    ])
+
+-- | An alert of `level` and `description` codes.
+alertWith : Int -> Int -> Bytes
+alertWith level description = B.concat [uint8 level, uint8 description]
+
+-- | The application data of the server's, as a content.
+dataOf : String -> (ContentType, Bytes)
+dataOf text = (ApplicationData, B.encodeUtf8 text)
+
+-- | The outputs of a refusal: one alert, then the ending, and nothing else.
+refusedWith : AlertDescription -> List Seen -> Expectation
+refusedWith alert [SeenTransmit _, SeenClosed (AlertSent d _)] =
+  expectEqual alert d
+refusedWith _ other =
+  fail
+    "expected one alert and the ending, got \{intToString (length other)} outputs: \{debug other}"
+
+-- | The reason of a refusal that is one alert and the ending.
+reasonOf : List Seen -> Option Reason
+reasonOf [SeenTransmit _, SeenClosed (AlertSent _ r)] = Some r
+reasonOf _ = None
+
+-- | The bound of post-handshake messages the engine's defaults set.
+runBound : Int
+runBound = defaultEngineLimits.maxPostHandshakeRun
+
+-- ## KeyUpdate
+
+test "after the handshake: a KeyUpdate not_requested turns the read keys and is not answered; data under the next generation is read, data under the old generation is bad_record_mac" = withConnection
+  (session open =>
+    let accepted = do
+      update <- sealedAt open 0 [(Handshake, keyUpdateOf 0)]
+      next <- sealedAt open 1 [dataOf "after"]
+      Ok (update, next)
+    let stale = sealedAt open 0 [(Handshake, keyUpdateOf 0), dataOf "stale"]
+    expectRows [
+      (
+        "not_requested, then data under generation 1",
+        match accepted
+          Err why => fail why
+          Ok (update, next) =>
+            let (turned, first) = fed open.ready (Received update)
+            let (_, second) = fed turned (Received next)
+            expectEqual
+              ([], [SeenDeliver (B.encodeUtf8 "after")])
+              (first, second),
+      ),
+      (
+        "not_requested, then data under generation 0",
+        match stale
+          Err why => fail why
+          Ok records =>
+            refusedWith BadRecordMac (snd (fed open.ready (Received records))),
+      ),
+    ])
+
+test "after the handshake: a KeyUpdate requested is answered with one KeyUpdate not_requested under the old write keys, and the next send is under the next generation" = withConnection
+  (session open => match sealedAt open 0 [(Handshake, keyUpdateOf 1)]
+    Err why => fail why
+    Ok update =>
+      let (turned, answer) = fed open.ready (Received update)
+      let (_, sent) = fed turned (Send (B.encodeUtf8 "next"))
+      match (answer, sent)
+        ([reply], [record]) => expectAll [
+          expectEqual (Ok (Handshake, keyUpdateOf 0)) (sentUnder open 0 reply),
+          expectEqual
+            (Ok (ApplicationData, B.encodeUtf8 "next"))
+            (sentUnder open 1 record),
+        ]
+        other =>
+          fail "expected one KeyUpdate and one record, got \{debug other}")
+
+-- | The outputs of the engine when `contents` arrive as the server's records
+-- under generation 0.
+arriving : Open -> List (ContentType, Bytes) -> Result String (List Seen)
+arriving open contents = do
+  records <- sealedAt open 0 contents
+  Ok (snd (fed open.ready (Received records)))
+
+-- | `check` of the outputs of a step that could be made, or why not.
+graded : Result String (List Seen) -> (List Seen -> Expectation) -> Expectation
+graded (Err why) _ = fail why
+graded (Ok out) check = check out
+
+test "after the handshake: a KeyUpdate with request_update 2 is illegal_parameter; one that does not end its record is unexpected_message whether the start or the whole of a message follows; the same KeyUpdate alone is accepted" = withConnection
+  (session open => expectRows [
+    (
+      "request_update 2",
+      graded
+        (arriving open [(Handshake, keyUpdateOf 2)])
+        (refusedWith IllegalParameter),
+    ),
+    (
+      "a KeyUpdate and the first two bytes of a message",
+      graded
+        (arriving open [(Handshake, B.concat [keyUpdateOf 0, asBytes [4, 0]])])
+        (refusedWith UnexpectedMessage),
+    ),
+    (
+      "a KeyUpdate and a whole NewSessionTicket",
+      graded
+        (arriving open [(Handshake, B.concat [keyUpdateOf 0, ticketMessage])])
+        (refusedWith UnexpectedMessage),
+    ),
+    (
+      "the KeyUpdate alone",
+      graded (arriving open [(Handshake, keyUpdateOf 0)]) (expectEqual []),
+    ),
+  ])
+
+-- ## Tickets and the bound
+
+-- | The server's records of `n` messages `message`, then `text` as data.
+flood : Open -> Int -> Bytes -> String -> Result String Bytes
+flood open n message text =
+  sealedAt open 0 (replicate n (Handshake, message) ++ [dataOf text])
+
+-- | The server's records of `n` KeyUpdates, each under the generation the
+-- last one turned to, then `text` as data under the generation after them.
+updateFlood : Open -> Int -> String -> Result String Bytes
+updateFlood open n text = do
+  updates <- traverse (i => sealedAt open i [(Handshake, keyUpdateOf 0)]) [0..n]
+  final <- sealedAt open n [dataOf text]
+  Ok (B.concat (updates ++ [final]))
+
+-- | The outputs of the connection's engine when `records` arrive.
+receiving : Open -> Result String Bytes -> Result String (List Seen)
+receiving open records = map (r => snd (fed open.ready (Received r))) records
+
+test "after the handshake: a NewSessionTicket is read and dropped; tickets and KeyUpdates are counted until an application record, one at the bound is accepted and one past it is unexpected_message" = withConnection
+  (session open =>
+    let overBound = Some (OverBound PostHandshakeMessages runBound)
+    expectRows [
+      (
+        "one ticket, then data",
+        graded
+          (receiving open (flood open 1 ticketMessage "after"))
+          (expectEqual [SeenDeliver (B.encodeUtf8 "after")]),
+      ),
+      (
+        "tickets at the bound, then data",
+        graded
+          (receiving open (flood open runBound ticketMessage "after"))
+          (expectEqual [SeenDeliver (B.encodeUtf8 "after")]),
+      ),
+      (
+        "tickets one past the bound",
+        graded (receiving
+          open
+          (flood open (runBound + 1) ticketMessage "after")) (out => expectAll [
+          refusedWith UnexpectedMessage out,
+          expectEqual overBound (reasonOf out),
+        ]),
+      ),
+      (
+        "tickets at the bound twice, an application record between",
+        graded
+          (receiving
+            open
+            (sealedAt
+              open
+              0
+              (replicate runBound (Handshake, ticketMessage)
+                ++ [dataOf "one"]
+                ++ replicate runBound (Handshake, ticketMessage)
+                ++ [dataOf "two"])))
+          (expectEqual [
+            SeenDeliver (B.encodeUtf8 "one"),
+            SeenDeliver (B.encodeUtf8 "two"),
+          ]),
+      ),
+      (
+        "KeyUpdates at the bound, then data under the last generation",
+        graded
+          (receiving open (updateFlood open runBound "after"))
+          (expectEqual [SeenDeliver (B.encodeUtf8 "after")]),
+      ),
+      (
+        "KeyUpdates one past the bound",
+        graded (receiving
+          open
+          (updateFlood open (runBound + 1) "after")) (out => expectAll [
+          refusedWith UnexpectedMessage out,
+          expectEqual overBound (reasonOf out),
+        ]),
+      ),
+    ])
+
+-- ## Messages and alerts the state does not take
+
+-- | The messages a server may not send after the handshake, each well
+-- formed: a name, the type, and the message.
+refusedMessages : List (String, HandshakeType, Bytes)
+refusedMessages = [
+  (
+    "CertificateRequest",
+    CertificateRequestType,
+    handshakeOf
+      13
+      (B.concat [
+        vectorOf 1 none,
+        vectorOf 2 (extensionOf 13 (vectorOf 2 (uint16 0x0403))),
+      ]),
+  ),
+  (
+    "EncryptedExtensions",
+    EncryptedExtensionsType,
+    handshakeOf 8 (vectorOf 2 none),
+  ),
+  (
+    "Certificate",
+    CertificateType,
+    handshakeOf 11 (B.concat [vectorOf 1 none, vectorOf 3 none]),
+  ),
+  ("Finished", FinishedType, handshakeOf 20 (asBytes (replicate 32 0))),
+]
+
+test "after the handshake: a CertificateRequest, which post_handshake_auth was never offered for, and every other handshake message but a ticket and a KeyUpdate is unexpected_message" = withConnection
+  (session open =>
+    expectRows
+      (map
+        (row =>
+          let (name, kind, bytes) = row
+          (
+            name,
+            graded (arriving open [(Handshake, bytes)]) (out => expectAll [
+              refusedWith UnexpectedMessage out,
+              expectEqual
+                (Some (OutOfState (MessageArrived kind)))
+                (reasonOf out),
+            ]),
+          ))
+        refusedMessages))
+
+test "after the handshake: user_canceled is dropped and the data after it is read; close_notify closes the read side; any other alert ends the connection and sends nothing" = withConnection
+  (session open => expectRows [
+    (
+      "user_canceled, then data",
+      graded
+        (arriving open [(AlertContent, alertWith 1 90), dataOf "after"])
+        (expectEqual [SeenDeliver (B.encodeUtf8 "after")]),
+    ),
+    (
+      "close_notify",
+      graded
+        (arriving open [(AlertContent, alertWith 1 0)])
+        (expectEqual [SeenPeerClosed]),
+    ),
+    (
+      "a fatal internal_error",
+      graded
+        (arriving open [(AlertContent, alertWith 2 80)])
+        (expectEqual [
+          SeenClosed
+            (AlertReceived Alert {
+              level = Fatal,
+              description = InternalError,
+            }),
+        ]),
+    ),
+    (
+      "a warning handshake_failure",
+      graded
+        (arriving open [(AlertContent, alertWith 1 40)])
+        (expectEqual [
+          SeenClosed
+            (AlertReceived Alert {
+              level = Warning,
+              description = HandshakeFailure,
+            }),
+        ]),
+    ),
+  ])
+
+-- ## Closing
+
+-- | The outputs after each of `inputs` is given to `engine` on its own.
+eachOn : Engine -> List Input -> List (List Seen)
+eachOn engine inputs = map (i => snd (fed engine i)) inputs
+
+test "after the handshake: Close sends close_notify and closes the write side, so nothing is sent after it; the peer's data is still read, and its close_notify then closes both directions" = withConnection
+  (session open =>
+    let (closed, sent) = fed open.ready Close
+    let afterwards =
+      sealedAt open 0 [dataOf "late", (AlertContent, alertWith 1 0)]
+    let (ended, theEnd) = match afterwards
+      Ok records => fed closed (Received records)
+      Err _ => (closed, [])
+    expectRows [
+      (
+        "close_notify is sent and opens as one",
+        match sent
+          [t] =>
+            expectEqual (Ok (AlertContent, alertWith 1 0)) (sentUnder open 0 t)
+          other => fail "expected one record, got \{debug other}",
+      ),
+      (
+        "no Send, UpdateKeys or Close sends anything after it",
+        expectEqual
+          [[], [], []]
+          (eachOn closed [Send (B.encodeUtf8 "x"), UpdateKeys, Close]),
+      ),
+      (
+        "the peer's data is delivered, then its close_notify ends both",
+        expectEqual
+          [
+            SeenDeliver (B.encodeUtf8 "late"),
+            SeenPeerClosed,
+            SeenClosed Shutdown,
+          ]
+          theEnd,
+      ),
+      (
+        "an engine that closed answers every input with its ending alone",
+        expectEqual
+          [
+            [SeenClosed Shutdown],
+            [SeenClosed Shutdown],
+            [SeenClosed Shutdown],
+            [SeenClosed Shutdown],
+          ]
+          (eachOn ended [
+            Received (B.encodeUtf8 "more"),
+            Send (B.encodeUtf8 "x"),
+            UpdateKeys,
+            Close,
+          ]),
+      ),
+    ])
+
+test "after the handshake: the peer's close_notify gives PeerClosed and what follows it is ignored; the write side stays open, and Close then sends close_notify and ends the connection" = withConnection
+  (session open =>
+    let first =
+      sealedAt open 0 [(AlertContent, alertWith 1 0), dataOf "ignored"]
+    match first
+      Err why => fail why
+      Ok records =>
+        let (halfClosed, out) = fed open.ready (Received records)
+        expectRows [
+          (
+            "close_notify, then data in the same bytes",
+            expectEqual [SeenPeerClosed] out,
+          ),
+          (
+            "later bytes, valid or not, are ignored",
+            expectEqual
+              [[], []]
+              (eachOn halfClosed [
+                Received records,
+                Received (B.encodeUtf8 "garbage"),
+              ]),
+          ),
+          (
+            "Send still sends, under the write keys",
+            match eachOn halfClosed [Send (B.encodeUtf8 "x")]
+              [[t]] =>
+                expectEqual
+                  (Ok (ApplicationData, B.encodeUtf8 "x"))
+                  (sentUnder open 0 t)
+              other => fail "expected one record, got \{debug other}",
+          ),
+          (
+            "Close sends close_notify and ends the connection",
+            match eachOn halfClosed [Close]
+              [[t, SeenClosed Shutdown]] =>
+                expectEqual
+                  (Ok (AlertContent, alertWith 1 0))
+                  (sentUnder open 0 t)
+              other =>
+                fail "expected close_notify and the ending, got \{debug other}",
+          ),
+        ])
+
+test "before the handshake: Close sends user_canceled and then close_notify, in plaintext before a ServerHello and under the handshake keys after one, and ends Canceled" = withSession
+  (session =>
+    let (engine, _) = begin session
+    let plain = recordOf 21 0x0303
+    let (closed, out) = fed engine Close
+    let afterHello = match recordsOf session.recording.server
+      hello :: _ => fed engine (Received hello)
+      [] => (engine, [])
+    expectRows [
+      (
+        "at the start",
+        expectEqual
+          [
+            SeenTransmit (plain (alertWith 1 90)),
+            SeenTransmit (plain (alertWith 1 0)),
+            SeenClosed Canceled,
+          ]
+          out,
+      ),
+      (
+        "afterwards every input gives the ending alone",
+        expectEqual
+          [[SeenClosed Canceled], [SeenClosed Canceled]]
+          (eachOn closed [Received (B.encodeUtf8 "x"), Send (B.encodeUtf8 "x")]),
+      ),
+      (
+        "after the ServerHello",
+        match fed (fst afterHello) Close
+          (_, [SeenTransmit a, SeenTransmit b, SeenClosed Canceled]) =>
+            expectEqual [23, 23] [byteOf 0 a, byteOf 0 b]
+          (_, other) =>
+            fail "expected two records and the ending, got \{debug other}",
+      ),
+    ])
+
+-- ## Held inputs
+
+-- | The outputs of the record of `records` that establishes the handshake,
+-- fed to `engine` one record at a time.
+establishing : Engine -> List Bytes -> List Seen
+establishing _ [] = []
+establishing engine (record :: rest) =
+  let (next, out) = fed engine (Received record)
+  if any
+    (o => match o
+      SeenEstablished _ _ _ _ _ _ => True
+      _ => False)
+    out then
+    out
+  else
+    establishing next rest
+
+test "before the handshake: UpdateKeys and Send are held and done in order after the client Finished, a KeyUpdate under the first application keys and the data under the next generation" = withConnection
+  (session open =>
+    let (engine, _) = begin session
+    let (afterKeys, first) = fed engine UpdateKeys
+    let (held, second) = fed afterKeys (Send (B.encodeUtf8 "held"))
+    match establishing held (recordsOf session.recording.server)
+      [SeenTransmit _, SeenEstablished _ _ _ _ _ _, SeenTransmit update, SeenTransmit record] => expectAll
+        [
+          expectEqual [[], []] [first, second],
+          expectEqual
+            (Ok (Handshake, keyUpdateOf 1))
+            (sentUnder open 0 (SeenTransmit update)),
+          expectEqual
+            (Ok (ApplicationData, B.encodeUtf8 "held"))
+            (sentUnder open 1 (SeenTransmit record)),
+        ]
+      other =>
+        fail
+          "expected the Finished, Established, a KeyUpdate and a record, got \{debug other}")

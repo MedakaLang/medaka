@@ -1,0 +1,685 @@
+{- | The engine of `lib.engine` against live `openssl s_server` servers, and
+   the recorder of the sessions that complete.
+
+   Build and run it from the root of the tree:
+
+   > medaka build tls/testkit/record_engine.mdk -o <binary>
+   > MEDAKA_ROOT=<root> <binary>
+
+   Each `Row` names a server (`testkit.openssl_server.ServerSetup`: the leaf
+   key, the groups, a cookie retry, a client certificate asked for or
+   required), the inputs the application gives (a script of
+   `testkit.engine_run.Cue`s), and how the session ends: completed, or
+   refused by the server's alert. `runLive` plays a row's script against a
+   server over loopback with the engine of `lib.engine` and
+   `testkit.engine_run`, and `problems` grades the finished session: the
+   engine's ending and `Established`, what it delivered, the lines the
+   server printed under `-msg`, the server's exit status, and the server's
+   key log. For a row the straight-line client of `testkit.loopback` can
+   play, the key log is graded secret by secret with `prkMatches`, after the
+   engine's bytes are shown equal to that independent client's over the same
+   server stream. For the others the lines must belong to the session and
+   cover every label of the handshake and the first traffic generation.
+
+   The recorder runs every row that completes and writes
+   `tls/test/recorded/engine_sessions.json` only when every row grades clean.
+   A recorded session holds the host, the time, the DER of the anchor, the
+   entropy, the script, every byte each side sent, the server's key log and
+   what the engine delivered, so `tls/test/engine_test.mdk` replays it
+   offline. What a second recording changes: every byte of the server, the
+   chain, the time and the anchor, and so every protected client byte; what
+   it keeps: the host, the entropy, the script and the plaintext. -}
+import bytes.{Bytes}
+import bytes as B
+import crypto.sha256.{sha256}
+import hex.{decode, encode}
+import io.{eprintln, runVerb}
+import json.{Json(..), asArray, asString, get, jArray, jObject, parse, pretty}
+import list.{last, reverse}
+import net.{close, connect, setTimeout}
+import process.{ExitStatus(..)}
+import string.{contains, join, trim}
+import test_process.{boundedVerbSeconds, scratchDir, underRoot}
+import time.{DateTime, formatIso, nowDateTime, seconds}
+import x509.lib.certificate.{certificateFromDer}
+import lib.alert.{Alert(..), AlertDescription(..)}
+import lib.client_hello.{handshakeEntropy}
+import lib.extensions.{ecdsaSecp256r1Sha256, rsaPssRsaeSha256, x25519}
+import lib.messages.{tlsChacha20Poly1305Sha256}
+import lib.engine.{
+  Ending(..),
+  Engine,
+  Input(..),
+  Negotiated(..),
+  Output(..),
+  configFor,
+  start,
+}
+import testkit.engine_run.{
+  Cue(..),
+  Point(..),
+  Run(..),
+  replayChunk,
+  replayFunctions,
+  runOver,
+}
+import testkit.loopback.{
+  KeyLogVerdict(..),
+  Outcome(..),
+  Why(..),
+  byLabel,
+  entropyFor,
+  expectedGrades,
+  keyLogGrades,
+  reversePlan,
+  runClient,
+}
+import testkit.openssl_server.{
+  ClientAuth(..),
+  ServerEnd(..),
+  ServerInfo(..),
+  ServerSetup(..),
+  defaultSetup,
+  withServer,
+}
+import testkit.authority.{LeafKey(..)}
+import testkit.record_loopback.{
+  receiveKept,
+  recordedHost,
+  recordedIdentity,
+  requestOne,
+  requestTwo,
+  sendOn,
+}
+
+-- # The rows
+
+-- | Whether the straight-line client can play the session.
+public export data Shape = StraightLine | Other deriving (Eq, Debug)
+
+-- | One live session: the server, the script, the alert the server refuses
+-- with (none for a session that completes), and what grades it.
+public export data Row = Row {
+  slug : String,
+  setup : ServerSetup,
+  script : List Cue,
+  refusedBy : Option AlertDescription,
+  shape : Shape,
+  scheme : Option Int,
+  delivers : String,
+  serverLines : List String,
+}
+
+-- | The replies OpenSSL's `-rev` gives to the two request lines.
+replyOne : String
+replyOne = "akadem olleh\n"
+
+replyTwo : String
+replyTwo = "etadpu retfa\n"
+
+-- | The script of a session with data: the first request before the
+-- handshake is done, a KeyUpdate once its reply is delivered, the second
+-- request, and `Close` once both replies are.
+dataScript : List Cue
+dataScript =
+  let one = B.encodeUtf8 requestOne
+  let two = B.encodeUtf8 requestTwo
+  let first = B.length one
+  [
+    Cue { at = AtStart, input = Send one },
+    Cue { at = OnDelivered first, input = UpdateKeys },
+    Cue { at = OnDelivered first, input = Send two },
+    Cue { at = OnDelivered (first + B.length two), input = Close },
+  ]
+
+-- | The server lines a session with data and a KeyUpdate both ways shows.
+dataLines : List String
+dataLines = [
+  "<<< TLS 1.3, Handshake [length 0005], KeyUpdate",
+  ">>> TLS 1.3, Handshake [length 0005], KeyUpdate",
+  "<<< TLS 1.3, Alert [length 0002], warning close_notify",
+]
+
+-- | The server's line for the client's empty Certificate.
+emptyCertificate : String
+emptyCertificate = "<<< TLS 1.3, Handshake [length 0008], Certificate"
+
+-- | Every row: the slug is the name of the session in the recording.
+export
+rows : List Row
+rows = [
+  Row {
+    slug = "p256",
+    setup = defaultSetup,
+    script = dataScript,
+    refusedBy = None,
+    shape = StraightLine,
+    scheme = Some ecdsaSecp256r1Sha256,
+    delivers = replyOne ++ replyTwo,
+    serverLines = dataLines,
+  },
+  Row {
+    slug = "rsa",
+    setup = { defaultSetup | leaf = RsaLeaf },
+    script = dataScript,
+    refusedBy = None,
+    shape = StraightLine,
+    scheme = Some rsaPssRsaeSha256,
+    delivers = replyOne ++ replyTwo,
+    serverLines = dataLines,
+  },
+  Row {
+    slug = "stateless",
+    setup = { defaultSetup | stateless = True, reversed = False },
+    script = [Cue { at = OnEstablished, input = Close }],
+    refusedBy = None,
+    shape = Other,
+    scheme = Some ecdsaSecp256r1Sha256,
+    delivers = "",
+    serverLines = [
+      "<<< TLS 1.3, Handshake [length 011e], ClientHello",
+      ">>> TLS 1.3, Handshake [length 00c0], ServerHello",
+      "<<< TLS 1.3, Alert [length 0002], warning close_notify",
+    ],
+  },
+  Row {
+    slug = "verify",
+    setup = { defaultSetup | clientAuth = AskForCertificate },
+    script = dataScript,
+    refusedBy = None,
+    shape = Other,
+    scheme = Some ecdsaSecp256r1Sha256,
+    delivers = replyOne ++ replyTwo,
+    serverLines = emptyCertificate :: dataLines,
+  },
+  Row {
+    slug = "require",
+    setup = { defaultSetup | clientAuth = RequireCertificate },
+    script = [],
+    refusedBy = Some CertificateRequired,
+    shape = Other,
+    scheme = None,
+    delivers = "",
+    serverLines = [emptyCertificate],
+  },
+  Row {
+    slug = "groups",
+    setup = { defaultSetup | groups = ["P-256"] },
+    script = [],
+    refusedBy = Some HandshakeFailure,
+    shape = Other,
+    scheme = None,
+    delivers = "",
+    serverLines = [],
+  },
+]
+
+-- | The 96 bytes of entropy of a row.
+export
+entropyOf : Row -> Bytes
+entropyOf row = entropyFor "medaka tls engine \{row.slug}"
+
+-- # A live session
+
+-- | What a live run leaves: the run, every byte the socket delivered, the
+-- clock the engine was given, as ISO 8601, and the DER of the anchor.
+public export data Live = Live {
+  run : Run,
+  server : Bytes,
+  time : String,
+  anchor : Bytes,
+}
+
+-- | The engine of `row` at `clock` for the server at `info`, trusting the root
+-- of the server's chain: the engine and its first outputs, or why it cannot be
+-- started.
+engineFor : Row -> DateTime -> ServerInfo -> Result String (Engine, List Output)
+engineFor row clock info = do
+  root <- mapErr
+    (why => "the root is not a certificate: \{debug why}")
+    (certificateFromDer info.rootDer)
+  identity <- recordedIdentity ()
+  seed <- mapErr
+    (why => "the entropy is refused: \{debug why}")
+    (handshakeEntropy (entropyOf row))
+  Ok (start (configFor [root]) seed clock identity)
+
+-- | The run of `row` against the server at `info`, with every chunk the
+-- socket delivered added to `kept`: the engine judges the server's chain at
+-- the clock of the moment it starts, which is after the server made its chain,
+-- so the leaf is inside its validity.
+export
+runLive : Row ->
+  Ref (List Bytes) ->
+  ServerInfo ->
+  <Clock, Net "127.0.0.1"> Result String Live
+runLive row kept info = match connect "127.0.0.1" info.port
+  Err why => Err "could not connect to the server: \{why}"
+  Ok conn => match setTimeout conn (seconds 20)
+    Err why => Err "could not set the socket timeout: \{why}"
+    Ok _ =>
+      let clock = nowDateTime ()
+      match engineFor row clock info
+        Err why =>
+          bestEffort
+            "the connection is closed whatever the run gave"
+            (close conn)
+          Err why
+        Ok started =>
+          let ran =
+            runOver started row.script (sendOn conn) (receiveKept conn kept)
+          bestEffort
+            "the connection is closed whatever the run gave"
+            (close conn)
+          match ran
+            Err why => Err "the engine stopped: \{why}"
+            Ok run => Ok Live {
+              run = run,
+              server = B.concat (reverse !kept),
+              time = formatIso clock,
+              anchor = info.rootDer,
+            }
+
+-- # What a run shows
+
+-- | The ending of the run, if it closed.
+endingOf : List Output -> Option Ending
+endingOf outputs =
+  last
+    (filterMap
+      (o => match o
+        Closed e => Some e
+        _ => None)
+      outputs)
+
+-- | The handshakes the run established.
+export
+establishedOf : List Output -> List Negotiated
+establishedOf outputs =
+  filterMap
+    (o => match o
+      Established n => Some n
+      _ => None)
+    outputs
+
+-- | The application data the run delivered, in order.
+export
+deliveredOf : List Output -> Bytes
+deliveredOf outputs =
+  B.concat
+    (filterMap
+      (o => match o
+        Deliver b => Some b
+        _ => None)
+      outputs)
+
+-- | Whether the ending is the one the row asks for: both sides closed, or
+-- the alert the server refused with.
+endingHolds : Option AlertDescription -> Option Ending -> Bool
+endingHolds None (Some Shutdown) = True
+endingHolds (Some d) (Some (AlertReceived (Alert { description = got }))) =
+  got == d
+endingHolds _ _ = False
+
+-- | How the server ended, in words a failure can show.
+export
+exitText : Option ExitStatus -> String
+exitText (Some (Exited code)) = "exited \{intToString code}"
+exitText (Some (Signalled sig _)) = "signalled \{intToString sig}"
+exitText None = "no status"
+
+-- | The checks of a session that completed, each with its failure text.
+completed : Row -> Live -> ServerEnd -> List (Bool, String)
+completed row live ended =
+  let established = establishedOf live.run.outputs
+  [
+    (
+      establishedOk row established,
+      "Established was not once with ChaCha20-Poly1305, X25519, scheme \{debug row.scheme}, retried = \{debug row.setup.stateless} and certificateRequested = \{debug (row.setup.clientAuth /= NoClientCertificate)}",
+    ),
+    (
+      deliveredOf live.run.outputs == B.encodeUtf8 row.delivers,
+      "the data delivered is not \{debug row.delivers}",
+    ),
+    (exitText ended.exit == "exited 0", "the server \{exitText ended.exit}"),
+  ]
+
+-- | Whether `established` is one handshake of the kind the row's server
+-- makes.
+establishedOk : Row -> List Negotiated -> Bool
+establishedOk row [n] =
+  n.retried == row.setup.stateless
+    && n.certificateRequested == (row.setup.clientAuth /= NoClientCertificate)
+    && Some n.scheme == row.scheme
+    && n.cipherSuite == tlsChacha20Poly1305Sha256
+    && n.group == x25519
+establishedOk _ _ = False
+
+-- | What a straight-line client says of the server stream a session
+-- recorded: it plays the session over the same stream with the same entropy,
+-- sends the engine's bytes, and every secret of the key log is its own
+-- (`prkMatches`).
+export
+agreement : Bytes -> Bytes -> Bytes -> String -> List (Bool, String)
+agreement entropy server client keyLog = match recordedIdentity ()
+  Err why => [(False, why)]
+  Ok identity =>
+    let plan = reversePlan (B.encodeUtf8 requestOne) (B.encodeUtf8 requestTwo)
+    let (sink, source) = replayFunctions replayChunk server
+    match runClient identity entropy plan sink source
+      Err why => [
+        (
+          False,
+          "the straight-line client stopped on the same stream: \{debug why}",
+        ),
+      ]
+      Ok outcome => [
+        (
+          outcome.sent == client,
+          "the engine's bytes differ from the straight-line client's",
+        ),
+        (
+          byLabel (keyLogGrades (B.take 32 entropy) outcome.secrets keyLog)
+            == expectedGrades,
+          "the key log does not match the client's secrets",
+        ),
+      ]
+
+-- | What the key log shows of a session the straight-line client cannot
+-- play: every line is of the session, and the labels of the handshake and of
+-- the first traffic generation are all there.
+keyLogLabels : Bytes -> String -> List (Bool, String)
+keyLogLabels entropy keyLog =
+  let grades = keyLogGrades (B.take 32 entropy) [] keyLog
+  [
+    (
+      all (g => snd g == Mismatch UnknownLabel) grades,
+      "a key log line is not of this session",
+    ),
+    (
+      all
+        (label => any (g => fst g == label) grades)
+        [
+          "CLIENT_HANDSHAKE_TRAFFIC_SECRET",
+          "SERVER_HANDSHAKE_TRAFFIC_SECRET",
+          "CLIENT_TRAFFIC_SECRET_0",
+          "SERVER_TRAFFIC_SECRET_0",
+          "EXPORTER_SECRET",
+        ],
+      "the key log lacks a label of the handshake or the first generation",
+    ),
+  ]
+
+-- | The key log checks of a session by the shape of its row.
+keyLogChecks : Row -> Live -> ServerEnd -> List (Bool, String)
+keyLogChecks row live ended = match row.shape
+  StraightLine =>
+    agreement (entropyOf row) live.server live.run.sent ended.keyLog
+  Other => keyLogLabels (entropyOf row) ended.keyLog
+
+-- | What is wrong with a finished session: the empty list when nothing is.
+export
+problems : Row -> Live -> ServerEnd -> List String
+problems row live ended =
+  let common = [
+    (
+      endingHolds row.refusedBy (endingOf live.run.outputs),
+      "the engine ended \{debug (endingOf live.run.outputs)}",
+    ),
+    (not ended.killed, "the server had to be killed"),
+    (
+      all (line => contains line ended.stdout) row.serverLines,
+      "the server did not print every line of \{debug row.serverLines}",
+    ),
+  ]
+  let more = match row.refusedBy
+    None => completed row live ended ++ keyLogChecks row live ended
+    Some d => [
+      (
+        contains "fatal \{display d}" ended.stdout,
+        "the server did not print its fatal alert \{display d}",
+      ),
+    ]
+  map snd (filter (c => not (fst c)) (common ++ more))
+
+-- # The recording
+
+-- | One recorded session: what the engine was given and what each side sent.
+public export data Captured = Captured {
+  name : String,
+  host : String,
+  time : String,
+  anchors : List Bytes,
+  entropy : Bytes,
+  script : List Cue,
+  client : Bytes,
+  server : Bytes,
+  keyLog : String,
+  delivered : Bytes,
+  retried : Bool,
+  certificateRequested : Bool,
+}
+
+-- | The captured session of a graded live run of `row`.
+capture : Row -> Live -> ServerEnd -> Captured
+capture row live ended =
+  let flags = match establishedOf live.run.outputs
+    [n] => (n.retried, n.certificateRequested)
+    _ => (False, False)
+  Captured {
+    name = row.slug,
+    host = recordedHost,
+    time = live.time,
+    anchors = [live.anchor],
+    entropy = entropyOf row,
+    script = row.script,
+    client = live.run.sent,
+    server = live.server,
+    keyLog = ended.keyLog,
+    delivered = deliveredOf live.run.outputs,
+    retried = fst flags,
+    certificateRequested = snd flags,
+  }
+
+-- | The members of a cue's point.
+pointJson : Point -> List (String, Json)
+pointJson AtStart = [("at", JString "start")]
+pointJson OnEstablished = [("at", JString "established")]
+pointJson (OnDelivered n) = [("at", JString "delivered"), ("count", JInt n)]
+
+-- | The members of a cue's input, or why the input is not one a script holds.
+inputJson : Input -> Result String (List (String, Json))
+inputJson (Send b) =
+  Ok [("input", JString "send"), ("data", JString (encode b))]
+inputJson UpdateKeys = Ok [("input", JString "update_keys")]
+inputJson Close = Ok [("input", JString "close")]
+inputJson (Received _) = Err "a script does not hold received bytes"
+
+-- | One cue as JSON.
+cueJson : Cue -> Result String Json
+cueJson cue =
+  map (members => jObject (pointJson cue.at ++ members)) (inputJson cue.input)
+
+-- | One captured session as JSON.
+capturedJson : Captured -> Result String Json
+capturedJson c = do
+  cues <- traverse cueJson c.script
+  Ok
+    (jObject [
+      ("name", JString c.name),
+      ("host", JString c.host),
+      ("time", JString c.time),
+      ("anchors", jArray (map (a => JString (encode a)) c.anchors)),
+      ("entropy", JString (encode c.entropy)),
+      ("script", jArray cues),
+      ("client", JString (encode c.client)),
+      ("server", JString (encode c.server)),
+      ("keylog", JString c.keyLog),
+      ("delivered", JString (encode c.delivered)),
+      ("retried", JBool c.retried),
+      ("certificate_requested", JBool c.certificateRequested),
+    ])
+
+-- | The text of a recording: a JSON object with one array of sessions.
+export
+capturedText : List Captured -> Result String String
+capturedText sessions = do
+  docs <- traverse capturedJson sessions
+  Ok (pretty 2 (jObject [("sessions", jArray docs)]) ++ "\n")
+
+-- | The string member `name` of `doc`.
+stringOf : String -> Json -> Result String String
+stringOf name doc =
+  toResult
+    "the recording has no string member \{name}"
+    (get name doc |> flatMap asString)
+
+-- | The integer member `name` of `doc`.
+intOf : String -> Json -> Result String Int
+intOf name doc = match get name doc
+  Some (JInt n) => Ok n
+  _ => Err "the recording has no integer member \{name}"
+
+-- | The boolean member `name` of `doc`.
+boolOf : String -> Json -> Result String Bool
+boolOf name doc = match get name doc
+  Some (JBool b) => Ok b
+  _ => Err "the recording has no boolean member \{name}"
+
+-- | The bytes of the hex string `text` of member `name`.
+hexText : String -> String -> Result String Bytes
+hexText name text = mapErr (why => "\{name}: \{why}") (decode text)
+
+-- | The bytes of the hex member `name` of `doc`.
+hexOf : String -> Json -> Result String Bytes
+hexOf name doc = do
+  text <- stringOf name doc
+  hexText name text
+
+-- | The elements of the array member `name` of `doc`.
+arrayOf : String -> Json -> Result String (List Json)
+arrayOf name doc = match get name doc
+  Some items => match asArray items
+    Some xs => Ok (toList xs)
+    None => Err "the recording member \{name} is not an array"
+  None => Err "the recording has no array member \{name}"
+
+-- | The point of a cue in `doc`.
+pointOf : Json -> Result String Point
+pointOf doc = do
+  at <- stringOf "at" doc
+  match at
+    "start" => Ok AtStart
+    "established" => Ok OnEstablished
+    "delivered" => map OnDelivered (intOf "count" doc)
+    other => Err "a cue has no point named \{other}"
+
+-- | The input of a cue in `doc`.
+inputOf : Json -> Result String Input
+inputOf doc = do
+  kind <- stringOf "input" doc
+  match kind
+    "send" => map Send (hexOf "data" doc)
+    "update_keys" => Ok UpdateKeys
+    "close" => Ok Close
+    other => Err "a cue has no input named \{other}"
+
+-- | One cue of a script.
+cueOf : Json -> Result String Cue
+cueOf doc = do
+  point <- pointOf doc
+  input <- inputOf doc
+  Ok Cue { at = point, input = input }
+
+-- | One captured session of the recording.
+capturedOf : Json -> Result String Captured
+capturedOf doc = do
+  slug <- stringOf "name" doc
+  hostName <- stringOf "host" doc
+  clock <- stringOf "time" doc
+  roots <- arrayOf "anchors" doc
+  anchorBytes <- traverse
+    (item => match item
+      JString text => hexText "anchors" text
+      _ => Err "anchors holds an element that is not a string")
+    roots
+  seed <- hexOf "entropy" doc
+  steps <- arrayOf "script" doc
+  cues <- traverse cueOf steps
+  sent <- hexOf "client" doc
+  received <- hexOf "server" doc
+  log <- stringOf "keylog" doc
+  plain <- hexOf "delivered" doc
+  retry <- boolOf "retried" doc
+  asked <- boolOf "certificate_requested" doc
+  Ok Captured {
+    name = slug,
+    host = hostName,
+    time = clock,
+    anchors = anchorBytes,
+    entropy = seed,
+    script = cues,
+    client = sent,
+    server = received,
+    keyLog = log,
+    delivered = plain,
+    retried = retry,
+    certificateRequested = asked,
+  }
+
+-- | The sessions that `text` holds.
+export
+sessionsOf : String -> Result String (List Captured)
+sessionsOf text = do
+  doc <- parse text
+  items <- arrayOf "sessions" doc
+  traverse capturedOf items
+
+-- | Where the recording goes, under the root of the tree.
+export
+sessionsPath : Unit -> <Env "MEDAKA_ROOT"> String
+sessionsPath () = underRoot "tls/test/recorded/engine_sessions.json"
+
+-- # The recorder
+
+-- | The session of `row` against a fresh server in a scratch directory: its
+-- captured form, or what is wrong with it.
+recordRow : Row ->
+  <Env "MEDAKA_ROOT", Clock, Exec, FileRead, FileWrite, Net "127.0.0.1"> Result String Captured
+recordRow row = do
+  dir <- scratchDir ()
+  let ran = withServer dir row.setup (runLive row (Ref []))
+  let _ =
+    bestEffort
+      "the scratch directory is removed whatever happened"
+      (runVerb "rm" ["-rf", dir])
+  (live, ended) <- ran
+  match problems row live ended
+    [] => Ok (capture row live ended)
+    wrong => Err "the session \{row.slug} is not clean: \{join "; " wrong}"
+
+-- | The version line of `openssl version`, or the failure that names the tool.
+versionText : (Int, String, String) -> Result String String
+versionText (0, out, _) = Ok (trim out)
+versionText (code, _, err) =
+  Err
+    "openssl version exited \{intToString code} (\{trim err}): the recorder needs the openssl command line tool"
+
+-- | Records the rows that complete and writes the fixture.
+record : Unit ->
+  <Env "MEDAKA_ROOT", Clock, Exec, FileRead, FileWrite, Net "127.0.0.1"> Result String String
+record () = do
+  versionRun <- boundedVerbSeconds 10 "openssl" ["version"]
+  version <- versionText versionRun
+  sessions <- traverse recordRow (filter (r => r.refusedBy == None) rows)
+  text <- capturedText sessions
+  () <- writeFile (sessionsPath ()) text
+  let digest = encode (sha256 (B.encodeUtf8 text))
+  Ok
+    "wrote \{sessionsPath ()}\nsha256 \{digest}\nbytes \{intToString (B.length (B.encodeUtf8 text))}\nopenssl \{version}\nsessions \{join ", " (map (s => s.name) sessions)}"
+
+main = match record ()
+  Ok report => println report
+  Err why =>
+    eprintln "recording failed: \{why}"
+    exit 1
