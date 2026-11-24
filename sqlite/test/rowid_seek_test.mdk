@@ -13,7 +13,7 @@
 import test.{Expectation, expectEqual, expectAll, fail, pass}
 import string.{repeat}
 import lib.dberror.{DbError(..)}
-import lib.dbwriter.{buildDatabaseMulti}
+import test.dbfix.{databaseBytes}
 import lib.header.{headerPageSize}
 import lib.sqlite.{
   Db,
@@ -60,7 +60,7 @@ rows = map mkRow [1..=n]
 
 fixture : Result DbError Db
 fixture = do
-  bytes <- buildDatabaseMulti [(tableName, createSql, Some 0, rows)]
+  bytes <- databaseBytes [(createSql, rows)]
   fromBytes bytes
 
 -- The B-tree header offset for a page: page 1 is displaced by the 100-byte

@@ -28,7 +28,6 @@
 --   sqlite3 db "SELECT id, t, hex(b), n FROM big"
 -- produces, so the two outputs can be diffed byte-for-byte.
 
-import lib.dbwriter.{buildDatabase}
 import lib.mutate.{delete, update, assign}
 import lib.dbfile.{transact, load, commit}
 import lib.recordfmt.{Cell(..), nthCell}
@@ -39,7 +38,7 @@ import lib.btree.{Row}
 import bytes.{fromArrayAssumeByteDomain}
 import hex.{encodeUpper}
 import list.{reverse}
-import demo_support.{printRows, parseN}
+import demo_support.{printRows, parseN, databaseBytes}
 import string.{fromUtf8}
 
 tableName : String
@@ -48,10 +47,6 @@ tableName = "big"
 createSql : String
 createSql =
   "CREATE TABLE big(id INTEGER PRIMARY KEY, t TEXT, b BLOB, n INTEGER)"
-
--- Column 0 (id) is the INTEGER PRIMARY KEY → stored as the rowid.
-ipkIdx : Option Int
-ipkIdx = Some 0
 
 -- ---------------------------------------------------------------------------
 -- Deterministic payload generators (mirrored in the oracle's Python)
@@ -143,7 +138,7 @@ main = match args ()
 doWrite : String -> List (List Cell) -> <Stdout, FileRead, FileWrite> Unit
 doWrite out rows =
   let res = do
-    img <- buildDatabase tableName createSql 4 ipkIdx rows
+    img <- databaseBytes [(createSql, rows)]
     commit out img
   match res
     Err e => println "Error: \{e}"

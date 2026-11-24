@@ -13,9 +13,11 @@ import u8 as U8
 import list.{replicate, take, sort, zip, zip3}
 import string.{toLower, join, startsWith}
 import test.dbfix.{
+  databaseBytes,
   engineErrOn,
   errOnly,
   expectErrClass,
+  indexedBytes,
   patchText,
   splicePage,
 }
@@ -33,9 +35,6 @@ import lib.dbwriter.{
   Row(..),
   TableImage(..),
   build,
-  buildDatabase,
-  buildDatabaseMulti,
-  buildDatabaseMultiWithIndexes,
   emptyHeader,
   emptyImage,
   tableFromSql,
@@ -82,15 +81,15 @@ pairSchema = TableSchema {
 -- A database holding `users`, built in memory.
 usersDb : Result DbError Db
 usersDb = do
-  img <- buildDatabaseMulti [("users", usersSql, Some 0, usersRows)]
+  img <- databaseBytes [(usersSql, usersRows)]
   fromBytes img
 
 -- A database the engine must refuse to rewrite, by the way the refusal arises.
 indexedDb : Result DbError Db
 indexedDb = do
-  img <- buildDatabaseMultiWithIndexes
-    [("users", usersSql, Some 0, usersRows)]
-    [("idx_name", "users", "CREATE INDEX idx_name ON users(name)", [])]
+  img <- indexedBytes
+    [(usersSql, usersRows)]
+    ["CREATE INDEX idx_name ON users(name)"]
   fromBytes img
 
 -- A table whose stored text the catalog reads but the library does not enforce
@@ -98,11 +97,9 @@ indexedDb = do
 -- not write one, so the text of a table it does write is patched to say so).
 blockedDb : Result DbError Db
 blockedDb = do
-  img <- buildDatabaseMulti [
+  img <- databaseBytes [
     (
-      "b",
       "CREATE TABLE b(id INTEGER PRIMARY KEY, n TEXT DEFAULT 'x')",
-      Some 0,
       [[CInt 1, CText "p"]],
     ),
   ]
@@ -110,8 +107,8 @@ blockedDb = do
 
 unreadableDb : Result DbError Db
 unreadableDb = do
-  img <- buildDatabaseMulti [
-    ("w", "CREATE TABLE w(a INTEGER PRIMARY KEY, b) /*---------*/", Some 0, []),
+  img <- databaseBytes [
+    ("CREATE TABLE w(a INTEGER PRIMARY KEY, b) /*---------*/", []),
   ]
   patched <- toResult
     (Internal "the fixture's text did not patch")
@@ -149,11 +146,9 @@ writeErr f = errOnly (whenUsers f)
 -- A table whose column refuses NULL.
 notNullDb : Result DbError Db
 notNullDb = do
-  img <- buildDatabaseMulti [
+  img <- databaseBytes [
     (
-      "nn",
       "CREATE TABLE nn(id INTEGER PRIMARY KEY, v TEXT NOT NULL)",
-      Some 0,
       [],
     ),
   ]
@@ -241,14 +236,10 @@ test "the builders name the class of a refusal" =
     [Err 1, Err 20, Err 69]
     [
       mapErr resultCode (buildTable pairSchema [[CInt 1]]),
+      mapErr resultCode (databaseBytes [(pairSql, [[CText "x", CNull]])]),
       mapErr
         resultCode
-        (buildDatabase "t" pairSql 2 (Some 0) [[CText "x", CNull]]),
-      mapErr
-        resultCode
-        (buildDatabase "t" pairSql 2 (Some 0) [
-          [CInt64 4611686018427387904, CNull],
-        ]),
+        (databaseBytes [(pairSql, [[CInt64 4611686018427387904, CNull]])]),
     ]
 
 test "the builders' refusals carry their text" =
@@ -643,17 +634,13 @@ test "the engine answers the corrupt index seek with Corrupt" =
 -- `sqlite3` 3.46.1 answer to the same statement on the same rows.
 compoundDb : Result DbError Db
 compoundDb = do
-  img <- buildDatabaseMulti [
+  img <- databaseBytes [
     (
-      "t",
       "CREATE TABLE t(a TEXT COLLATE NOCASE, p TEXT)",
-      None,
       map (v => [CText v, CText v]) ["b", "A", "a", "B"],
     ),
     (
-      "u",
       "CREATE TABLE u(c TEXT COLLATE NOCASE)",
-      None,
       [[CText "C"], [CText "a"]],
     ),
   ]
@@ -762,11 +749,9 @@ test "compound: IN over arms of one collation, or over UNION ALL, is answered" =
 -- `"t.x"` are two different references.
 dottedDb : Result DbError Db
 dottedDb = do
-  img <- buildDatabaseMulti [
+  img <- databaseBytes [
     (
-      "t",
       "CREATE TABLE t(x, y, \"t.x\")",
-      None,
       map (r => map CInt r) [[1, 30, 200], [2, 20, 100], [3, 10, 300]],
     ),
   ]
@@ -1000,32 +985,24 @@ test "an INSERT column naming the rowid is Unsupported, another unknown column a
 -- Five tables of two rows; every answer below is `sqlite3`'s on the same rows.
 onScopeDb : Result DbError Db
 onScopeDb = do
-  img <- buildDatabaseMulti [
+  img <- databaseBytes [
     (
-      "t",
       "CREATE TABLE t(k,a)",
-      None,
       [[CInt 1, CInt 1], [CInt 3, CInt 3]],
     ),
     (
-      "u",
       "CREATE TABLE u(k,a)",
-      None,
       [[CInt 1, CInt 1], [CInt 2, CInt 2]],
     ),
     (
-      "v",
       "CREATE TABLE v(k,a)",
-      None,
       [[CInt 1, CInt 9], [CInt 4, CInt 9]],
     ),
     (
-      "w",
       "CREATE TABLE w(k,a)",
-      None,
       [[CInt 1, CInt 1], [CInt 5, CInt 5]],
     ),
-    ("z", "CREATE TABLE z(zk,za)", None, [[CInt 1, CInt 5], [CInt 2, CInt 6]]),
+    ("CREATE TABLE z(zk,za)", [[CInt 1, CInt 5], [CInt 2, CInt 6]]),
   ]
   fromBytes img
 
@@ -1293,11 +1270,9 @@ test "kept divergence K10: a LEFT JOIN reduced to inner by a null-rejecting term
 -- kept.  Where an aggregate term filters the group both engines refuse.
 k11Db : Result DbError Db
 k11Db = do
-  img <- buildDatabaseMulti [
+  img <- databaseBytes [
     (
-      "s",
       "CREATE TABLE s(g,v)",
-      None,
       [
         [CInt 1, CInt 1],
         [CInt 1, CInt 2],
@@ -1405,7 +1380,7 @@ test "a file whose schema format is 0 takes a CREATE TABLE and is written as for
 -- nothing.
 emptyTableDb : Result DbError Db
 emptyTableDb = do
-  img <- buildDatabaseMulti [("e", "CREATE TABLE e(z)", None, [])]
+  img <- databaseBytes [("CREATE TABLE e(z)", [])]
   fromBytes img
 
 leftAloneOnEmpty : String -> Result DbError (Bool, Int)
@@ -1434,14 +1409,12 @@ test "DELETE FROM with no WHERE rewrites an empty table's file; a DELETE with an
 -- run in order and `table`'s `(a, v)` rows come back.
 rowsAfterAll : String -> List String -> Result DbError (List (List Cell))
 rowsAfterAll table sqls = do
-  img <- buildDatabaseMulti [
+  img <- databaseBytes [
     (
-      "u",
       "CREATE TABLE u(a INTEGER PRIMARY KEY, v)",
-      Some 0,
       [[CInt 5, CText "x"]],
     ),
-    ("n", "CREATE TABLE n(a INTEGER PRIMARY KEY, v)", Some 0, []),
+    ("CREATE TABLE n(a INTEGER PRIMARY KEY, v)", []),
   ]
   db <- fromBytes img
   done <- foldThen (d s => map fst (runOut s d)) db sqls

@@ -1,4 +1,5 @@
--- | sqlite.demo_support — shared, type-independent printer helpers for the
+-- | sqlite.demo_support — shared helpers (type-independent printers and the
+-- in-memory database builder) for the
 --   sqlite/ demo and probe programs.
 --
 -- These are pure display/parsing utilities that don't depend on any
@@ -7,6 +8,16 @@
 -- files.  Consolidated here so the demos `import demo_support` instead of
 -- each carrying its own copy.
 
+import bytes.{Bytes}
+import lib.dberror.{DbError}
+import lib.dbwriter.{
+  DbImage(..),
+  Entry(..),
+  build,
+  emptyHeader,
+  tableFromSql,
+  writeHeader,
+}
 import lib.recordfmt.{Cell, cellToString}
 import lib.rowtype.{RowType}
 import lib.select.{query}
@@ -114,3 +125,16 @@ grouped keys aggs =
   withColumns
     (map dottedCol keys ++ aggs)
     (withGroupCols keys (selectFrom "emp"))
+
+-- | The bytes of a new database holding the tables `(CREATE TABLE text, rows)`
+--   in the order given, as a file's first write commits them.  A row's rowid is
+--   its alias cell on an aliased table, else its place in `rows`, from 1.
+export
+databaseBytes : List (String, List (List Cell)) -> Result DbError Bytes
+databaseBytes tables = do
+  es <- traverse tableEntry tables
+  h <- writeHeader emptyHeader
+  build DbImage { header = h, entries = es }
+
+tableEntry : (String, List (List Cell)) -> Result DbError Entry
+tableEntry (sql, rows) = map TableEntry (tableFromSql sql rows)

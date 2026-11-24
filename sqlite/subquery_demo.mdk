@@ -1,7 +1,7 @@
 -- | subquery_demo — `WHERE col [NOT] IN (SELECT …)` driven from SQL TEXT, entirely
 -- in memory (no `.sqlite` file).
 --
--- Builds `users` + `orders` in memory (`buildDatabaseMulti` → `fromBytes`), then
+-- Builds `users` + `orders` in memory (`databaseBytes` → `fromBytes`), then
 -- runs a handful of SQL strings through `parseSelect` → `query`, exactly as a user
 -- would type them.  This is the whole subquery front-to-back path: the expression
 -- grammar parses `IN (SELECT …)` via the forward-referenced compound parser, the
@@ -14,12 +14,11 @@
 
 -- Self-contained demo; row-type/helper bodies duplicate other probes by design.
 
-import lib.dbwriter.{buildDatabaseMulti}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tCells}
 import lib.sqlexec.{queryString}
-import demo_support.{printRows, showCellRow}
+import demo_support.{printRows, showCellRow, databaseBytes}
 
 usersSql : String
 usersSql =
@@ -47,10 +46,10 @@ ordersRows = [
   [CInt 6, CInt 1, CInt 300, CInt 1],
 ]
 
-specs : List (String, String, Option Int, List (List Cell))
+specs : List (String, List (List Cell))
 specs = [
-  ("users", usersSql, Some 0, usersRows),
-  ("orders", ordersSql, Some 0, ordersRows),
+  (usersSql, usersRows),
+  (ordersSql, ordersRows),
 ]
 
 -- Echo the SQL, then its rows (or its error) — so the output names each query.
@@ -99,7 +98,7 @@ main : <Stdout> Unit
 -- lint-disable-next-line rule-duplicate-body
 main =
   println "-- CREATE users + orders (in-memory) --"
-  match buildDatabaseMulti specs
+  match databaseBytes specs
     Err e => println "build error: \{e}"
     Ok bytes => match fromBytes bytes
       Err e => println "fromBytes error: \{e}"

@@ -2,7 +2,7 @@
 -- lib.select join path.
 --
 -- Builds TWO tables (`users`, `orders`) entirely in memory
--- (`buildDatabaseMulti` → `fromBytes`, no file I/O) and runs `innerJoin`
+-- (`databaseBytes` → `fromBytes`, no file I/O) and runs `innerJoin`
 -- queries through `lib.select.query`, printing one line per combined row.
 -- Bytes-first, so it emits + runs IDENTICALLY under the native LLVM backend and
 -- the WasmGC backend; `test/wasm/diff_sqlite.sh` builds it for both targets and
@@ -13,7 +13,7 @@
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.dbwriter.{buildDatabaseMulti}
+import demo_support.{databaseBytes}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.sqlast.{Select}
@@ -112,10 +112,10 @@ runAll db =
           (eEq (eColInt "users.id") (eColInt "orders.uid"))
           (selectFrom "users"))))
 
-specs : List (String, String, Option Int, List (List Cell))
+specs : List (String, List (List Cell))
 specs = [
-  ("users", usersSql, Some 0, usersRows),
-  ("orders", ordersSql, Some 0, ordersRows),
+  (usersSql, usersRows),
+  (ordersSql, ordersRows),
 ]
 
 main : <Stdout> Unit
@@ -123,7 +123,7 @@ main : <Stdout> Unit
 -- lint-disable-next-line rule-duplicate-body
 main =
   println "-- CREATE users+orders (in-memory) --"
-  match buildDatabaseMulti specs
+  match databaseBytes specs
     Err e => println "build error: \{e}"
     Ok bytes => match fromBytes bytes
       Err e => println "fromBytes error: \{e}"

@@ -5,17 +5,16 @@
 -- and `pairs` (two-column, for multi-column DISTINCT) tables entirely in
 -- memory (`Array Int` image, no file I/O) and runs `queryDistinct` through
 -- lib.select, printing one line per deduped row. Because it is bytes-first
--- (buildDatabase → fromBytes → queryDistinct) it emits + runs IDENTICALLY
+-- (databaseBytes → fromBytes → queryDistinct) it emits + runs IDENTICALLY
 -- under the native LLVM backend and the WasmGC backend;
 -- `test/wasm/diff_sqlite.sh` builds it for both targets and diffs stdout.
 
-import lib.dbwriter.{buildDatabaseMulti}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.sqlbuild.{selectFrom, withDistinct, withLimit, withOrderBy}
 import lib.select.{queryDistinct}
 import lib.rowtype.{tInt, t2}
-import demo_support.{printInts, printPairs}
+import demo_support.{printInts, printPairs, databaseBytes}
 
 numsSql : String
 numsSql = "CREATE TABLE nums(n INTEGER)"
@@ -37,9 +36,6 @@ pairsRows = [
   [CInt 2, CInt 1],
   [CInt 1, CInt 2],
 ]
-
-noIpk : Option Int
-noIpk = None
 
 runAll : Db -> <Stdout> Unit
 runAll db =
@@ -73,9 +69,9 @@ runAll db =
 main : <Stdout> Unit
 main =
   println "-- CREATE nums, pairs (in-memory) --"
-  match buildDatabaseMulti [
-    ("nums", numsSql, noIpk, numsRows),
-    ("pairs", pairsSql, noIpk, pairsRows),
+  match databaseBytes [
+    (numsSql, numsRows),
+    (pairsSql, pairsRows),
   ]
     Err e => println "build error: \{e}"
     Ok bytes => match fromBytes bytes
