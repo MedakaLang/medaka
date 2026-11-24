@@ -3784,6 +3784,42 @@ test "UPDATE of a REAL column to a REAL that stores as the same bytes leaves the
     "text-0-to-neg0-text sqlite3=changed cli=changed ok\n",
   ]
 
+-- # A row stored before ADD COLUMN
+--
+-- A row written before `ALTER TABLE ... ADD COLUMN` holds fewer fields than the
+-- table has columns.  `sqlite3` rewrites such a row, at full width, whenever a
+-- statement matches it, even to the same values; the library sees the short row
+-- and the full row as the same cells, so an UPDATE that gives the rows they
+-- already hold writes nothing.  That is a kept divergence (the rows are equal
+-- either way; only the file's change counter differs).  A write to another
+-- table carries the short row and its column's default intact.
+
+shortScript : String
+shortScript = join "\n" [
+  "set +e; cd $d; cli=$d/cli",
+  "stored() { if cmp -s $1 $2; then echo same; else echo changed; fi; }",
+  "shortcase() { rm -rf sc; mkdir sc; sqlite3 sc/seed.db \"CREATE TABLE a(x); CREATE TABLE b(z); INSERT INTO a VALUES(1); ALTER TABLE a ADD COLUMN y $4; $2\"; cp sc/seed.db sc/s.db; cp sc/seed.db sc/c.db; sqlite3 sc/s.db \"$3\"; $cli sc/c.db \"$3\"; echo \"$1 sqlite3=$(stored sc/seed.db sc/s.db) cli=$(stored sc/seed.db sc/c.db) rows=$(sqlite3 sc/c.db 'SELECT x, y FROM a' | tr '\\n' ' ') $(sqlite3 sc/c.db 'PRAGMA integrity_check')\"; }",
+  "shortcase noop-same-values '' \"UPDATE a SET x = x\" ''",
+  "shortcase noop-same-value-where '' \"UPDATE a SET x = 1 WHERE x = 1\" ''",
+  "shortcase noop-no-match '' \"UPDATE a SET x = x WHERE x = 2\" ''",
+  "shortcase changed-value '' \"UPDATE a SET x = 2\" ''",
+  "shortcase other-table '' \"INSERT INTO b VALUES(9)\" ''",
+  "shortcase other-table-default '' \"INSERT INTO b VALUES(9)\" 'DEFAULT 5'",
+  "shortcase full-width-noop \"INSERT INTO a VALUES(2, 6);\" \"UPDATE a SET x = x WHERE x = 2\" ''",
+]
+
+test "a no-op UPDATE of a row stored before ADD COLUMN: sqlite3 rewrites it and the library writes nothing; every neighbour agrees, and a write elsewhere keeps the row" = scriptTest
+  shortScript
+  [
+    "noop-same-values sqlite3=changed cli=same rows=1|  ok\n",
+    "noop-same-value-where sqlite3=changed cli=same rows=1|  ok\n",
+    "noop-no-match sqlite3=same cli=same rows=1|  ok\n",
+    "changed-value sqlite3=changed cli=changed rows=2|  ok\n",
+    "other-table sqlite3=changed cli=changed rows=1|  ok\n",
+    "other-table-default sqlite3=changed cli=changed rows=1|5  ok\n",
+    "full-width-noop sqlite3=same cli=same rows=1| 2|6  ok\n",
+  ]
+
 -- # The corpus against `sqlite3`
 --
 -- One shell run per class: it builds each seed's database with `sqlite3`, then
