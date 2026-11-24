@@ -1079,6 +1079,67 @@ test "the sweeps' directories on disk: data/events, or a staging directory of ev
         ("blobs/.staging dangling", "ln -s nowhere blobs/.staging"),
       ])
 
+isEntryLinked : LayoutRefusal -> Bool
+isEntryLinked (EntryLinked _) = True
+isEntryLinked _ = False
+
+-- A shard directory, a block or blob file or its sidecar, or `.staging`
+-- beneath `blocks/` or `blobs/`, replaced by a link to where it was moved:
+-- one the layout-1 server reads through, and a rename of the directory would
+-- leave dangling (or, within `blocks/`, still pointing).
+test "a symbolic link beneath blocks/ or blobs/, at any depth and wherever it points, refuses before anything moves" =
+  expectEach
+    (map
+      (row => (
+        fst row,
+        refusedAsKind "an EntryLinked" isEntryLinked (scratch => run "sh" [
+          "-c",
+          "cd \{scratch}/data && s=$(ls \{fst (snd row)} | grep -v '^[.]' | head -n1) && \{snd (snd row)}",
+        ]),
+      ))
+      [
+        (
+          "a block shard directory",
+          ("blocks", "mv blocks/$s b.real && ln -s ../b.real blocks/$s"),
+        ),
+        (
+          "a block shard directory linked within blocks/",
+          ("blocks", "mv blocks/$s blocks/$s.real && ln -s $s.real blocks/$s"),
+        ),
+        (
+          "a block file",
+          (
+            "blocks",
+            "f=$(ls blocks/$s | head -n1) && mv blocks/$s/$f f.real && ln -s ../../f.real blocks/$s/$f",
+          ),
+        ),
+        (
+          "a blob shard directory",
+          ("blobs", "mv blobs/$s b.real && ln -s ../b.real blobs/$s"),
+        ),
+        (
+          "a blob file",
+          (
+            "blobs",
+            "f=$(ls blobs/$s | grep -v mime | head -n1) && mv blobs/$s/$f f.real && ln -s ../../f.real blobs/$s/$f",
+          ),
+        ),
+        (
+          "a blob's .mime file",
+          (
+            "blobs",
+            "f=$(ls blobs/$s | grep mime | head -n1) && mv blobs/$s/$f f.real && ln -s ../../f.real blobs/$s/$f",
+          ),
+        ),
+        (
+          "blocks/.staging",
+          (
+            "blocks",
+            "rm -rf blocks/.staging && mkdir st.real && ln -s ../st.real blocks/.staging",
+          ),
+        ),
+      ])
+
 test "CC2/CC4 on disk: a link, a dangling link or a fifo at secrets/key.hex refuses before any directory is made" =
   expectEach
     (map

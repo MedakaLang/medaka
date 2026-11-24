@@ -37,9 +37,11 @@
    event-log pointer, a password file still beside the credential at either
    path, tombstones under `accounts/.deleted`, a `--did` that is not the one
    an earlier interrupted run used, an entry present both at the top and in
-   the account's directory, a key or one of the account's entries that is a
-   symbolic link, the wrong kind of entry, or one this server cannot
-   examine, a residue that is a directory, and an account the start's own
+   the account's directory, a key, one of the account's entries or anything
+   beneath `blocks/` and `blobs/` that is a symbolic link, the wrong kind of
+   entry, or one this server cannot examine, a staging directory the start's
+   sweeps would refuse, a residue that is a directory, and an account the
+   start's own
    loaders refuse: the repository under the DID and the key (a mistyped
    `--did` would otherwise produce a layout-2 directory `serve` cannot load),
    the credential, the blobs, the preferences and the sessions. Each entry is
@@ -573,17 +575,17 @@ observeAdmission : DataDir d ->
 observeAdmission dir home oldKey keys account topNames homeNames legacyKey accountKey =
   let placeOf = name => if elem name homeNames then home else dir
   let did = accountDid account
+  let present = wanted => presentIn wanted (topNames ++ homeNames)
   do
-    () <- forEach
-      (name => gradeEntry (placeOf name) name)
-      (filter (name => elem name topNames || elem name homeNames) entryNames)
+    () <- forEach (name => gradeEntry (placeOf name) name) (present entryNames)
     () <- forEach (gradeResidue dir) (presentIn residueNames topNames)
+    () <- forEach
+      (name => gradeTree (placeOf name) name)
+      (present directoryEntries)
     () <- gradeStaging dir "events"
     () <- forEach
       (name => gradeStaging (placeOf name) name)
-      (filter
-        (name => elem name topNames || elem name homeNames)
-        directoryEntries)
+      (present directoryEntries)
     let headOnce = elem "head" topNames /= elem "head" homeNames
     match (headOnce, legacyKey, accountKey)
       (True, KeyFileRegular, KeyFileAbsent) => do
@@ -603,6 +605,35 @@ gradeEntry (place@(DataDir root)) name = do
   else
     requireRegularIn place name)
   if entryLinkedIn place name then Err (EntryLinked "\{root}\{name}") else Ok ()
+
+-- Nothing beneath the directory `name` of `place` is a symbolic link: a shard
+-- directory, a block or blob file, a sidecar or `.staging`. The upgrade moves
+-- `name` one directory deeper, so a relative link inside it would point at
+-- nothing there, and the start would refuse or drop what it served. Each entry
+-- is examined before it is judged a link or entered, so one the grant does not
+-- cover is refused by name and never followed, in the order of the sorted
+-- listing so the same run names the same entry.
+gradeTree : DataDir d -> String -> <FileRead d> Result LayoutRefusal Unit
+gradeTree (DataDir root) name =
+  let path = "\{root}\{name}"
+  do
+    names <- mapErr
+      (message => EntryRefused "unreadable \{path}: \{message}")
+      (listDir path)
+    forEach (gradeTreeEntry (DataDir "\{path}/")) (sort names)
+
+gradeTreeEntry : DataDir d -> String -> <FileRead d> Result LayoutRefusal Unit
+gradeTreeEntry (dir@(DataDir root)) name = do
+  kind <- mapErr
+    (message =>
+      EntryRefused
+        "\{root}\{name} is listed but cannot be examined: \{message}")
+    (listedEntryKindIn dir name)
+  () <- if entryLinkedIn dir name then
+    Err (EntryLinked "\{root}\{name}")
+  else
+    Ok ()
+  if kind == EntryDirectory then gradeTree dir name else Ok ()
 
 -- The staging directory of `name` at `place` as the start's sweep of it reads
 -- it: a directory, or not there.
