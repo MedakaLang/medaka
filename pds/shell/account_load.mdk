@@ -39,7 +39,6 @@ import lib.store.{
 import shell.blobfile.{BlobRow(..), blobFileRead}
 import shell.datadir.{
   DataDir(..),
-  EntryKind(..),
   requireDirectoryIn,
   requireRegularIn,
 }

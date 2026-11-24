@@ -1760,7 +1760,7 @@ planUpgradeLayout parsed =
   if flag "--force-lock" parsed then
     Err
       (UpgradeUsage
-        "--force-lock takes the data directory's lock, which --plan neither takes nor reads: give one or the other")
+        "--force-lock takes the data directory's lock, which --plan only looks at: give one or the other")
   else do
     account <- admittedUpgradeAccount parsed
     planLayoutUpgradeText
