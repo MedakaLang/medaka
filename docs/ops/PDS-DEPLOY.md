@@ -758,8 +758,9 @@ imports it into a second fresh directory, serves that and requires the same
   `getRepo` with the restored server's is what notices a bundle whose head is
   an older one.
 
-A restore drill on a real archive has not been run yet; it is owed to the
-owner, on their own machine's decrypted copy of the newest object.
+As of 2026-11-23 no restore drill has been run on a real archive. It is owed:
+the owner decrypts the newest object on their own machine and runs the drill
+above. Replace this sentence with the date of the first run.
 
 This procedure is rehearsed by a gate, not only written down: case 33 of
 `pds/test/serve_e2e.sh` takes a backup of a stopped server, restores it into a
