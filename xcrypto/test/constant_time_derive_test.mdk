@@ -1,0 +1,317 @@
+{- | The constant-time audit of `lib.derive`, the `Derive` row.
+
+   The row audits `lib.derive` over `xcrypto/test/ct/derive_probe.mdk`, as
+   `lib.derive`, `lib.hkdf`, `crypto.hmac`, `crypto.sha256`,
+   `lib.chacha20_poly1305`, `lib.chacha20`, `lib.x25519`, `lib.field25519`,
+   `lib.words` and `u32`, at `O0` and `O2`. `u64` is not audited: every
+   function of an audited module is a root of the division arm, and
+   `u64.decimal` divides by a non-literal radix. The probe taints a PRK, a
+   salt and an X25519 private key, and the `Iv`, `AeadKey` and `MacKey`
+   derived from the PRK carry the taint. Both levels must be clean, every
+   taint line non-zero (the harness fails the audit otherwise), the
+   collector idle (`gc 0`), and the declassified outputs equal to the
+   library's in this process, the verdict bits 1 for the right bytes and 0
+   for a changed tag.
+
+   Mutants follow, each made in a scratch copy of `xcrypto/` and audited
+   under the probe reduced to skip the ladder (`sharedSeeds` empty), since a
+   ladder is the slow part of an audit. In `recordNonce`: an `if` on the
+   secret nonce byte, red at `O0`; a read of a two-element array at a secret
+   bit, red at `O0` and `O2`; and a `panic` guard on nonce byte 11 equal to a
+   constant that the nonce of sequence number 2 under the probe's `Iv`
+   reaches, red at `O0` and `O2`, while no sequence number the probe runs
+   meets it. In `lib.words.equalBit`, which every verdict ends in: a
+   comparison that stops at the first byte that differs.
+
+   This row lives apart from `constant_time_test.mdk` so that file's run
+   time does not grow with the ladder's. Runs natively: the audit spawns
+   the compiler, clang and valgrind, and the interpreter binds no
+   subprocess extern. -}
+import bytes as B
+import hex.{encode}
+import lib.chacha20_poly1305.{
+  AeadNonce, aeadKeyFromBytes, aeadNonceFromBytes, seal
+}
+import lib.derive.{expandAeadKey, expandIv, expandMacKey, mac, recordNonce}
+import lib.hkdf.{Prk, expand, extractWith, prkFromBytes}
+import lib.refusal.{Refusal}
+import lib.x25519.{privateKeyFromBytes, publicKeyFromBytes, scalarMult}
+import string.{join, replaceOnce}
+import test.{Expectation, expectAll, expectEqual, fail}
+import test_process.{underRoot}
+import testkit.ct_audit.{Level(..), Probe(..)}
+import testkit.ct_rows.{Auditor, mutantAudit, primitiveRow, redAudit}
+
+deriveProbe : Unit -> <Env "MEDAKA_ROOT"> Probe
+deriveProbe () = Probe {
+  root = underRoot "xcrypto",
+  main = "test/ct/derive_probe.mdk",
+  audited = [
+    "lib.derive",
+    "lib.hkdf",
+    "crypto.hmac",
+    "crypto.sha256",
+    "lib.chacha20_poly1305",
+    "lib.chacha20",
+    "lib.x25519",
+    "lib.field25519",
+    "lib.words",
+    "u32",
+  ],
+}
+
+{- | Byte `i` of the public pattern for `seed` that the probe computes. It is
+   written again here, not shared with `derive_probe.mdk`: the probe is a
+   program of its own, so a pattern that drifted in one of them shows as an
+   output mismatch instead of agreeing with itself. -}
+derivePattern : Int -> Int -> Int
+derivePattern seed i = (i * 19 + seed * 43 + 5) % 256
+
+bytes : Int -> Int -> B.Bytes
+bytes seed n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (derivePattern seed))
+
+infoOf : Int -> B.Bytes
+infoOf n = bytes (n + 10) n
+
+infoLengths : List Int
+infoLengths = [0, 13, 49, 55]
+
+-- | 0, 1, 255, 2^32 and 2^62 - 1.
+sequences : List Int
+sequences = [0, 1, 255, 4294967296, 4611686018427387903]
+
+messageLengths : List Int
+messageLengths = [0, 32, 64]
+
+-- | The PRK the probe taints, here public.
+prk : Result Refusal Prk
+prk = prkFromBytes (bytes 1 32)
+
+outLine : String -> B.Bytes -> String
+outLine label out = join " " ["out", label, encode out]
+
+-- | The probe's `out` lines for the `info` of `n` bytes.
+infoLines : Prk -> Int -> Result Refusal (List String)
+infoLines p n = do
+  let info = infoOf n
+  nonce <- aeadNonceFromBytes (bytes 2 12)
+  sealed <- seal (expandAeadKey p info) nonce (bytes 3 0) (bytes 3 16)
+  Ok [
+    "out prk.\{intToString n} 1",
+    outLine "key.\{intToString n}" sealed,
+    "out iv.\{intToString n} 1",
+    outLine "mac.\{intToString n}" (mac (expandMacKey p info) (bytes 4 32)),
+  ]
+
+-- | `seal` under the probe's public key and `nonce`, over its 16-byte plaintext.
+sealedUnder : AeadNonce -> Result Refusal B.Bytes
+sealedUnder nonce = do
+  key <- aeadKeyFromBytes (bytes 7 32)
+  seal key nonce (bytes 3 0) (bytes 8 16)
+
+sequenceLine : Prk -> Int -> Result Refusal String
+sequenceLine p seq = do
+  nonce <- recordNonce (expandIv p (infoOf 13)) seq
+  sealed <- sealedUnder nonce
+  Ok (outLine "nonce.\{intToString seq}" sealed)
+
+messageLines : Prk -> Int -> List String
+messageLines p m = [
+  outLine
+    "tag.\{intToString m}"
+    (mac (expandMacKey p (infoOf 13)) (bytes (m + 20) m)),
+  "out ok.\{intToString m} 1",
+  "out bad.\{intToString m} 0",
+]
+
+peerOf : Int -> B.Bytes
+peerOf seed =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith 32 (i => if i == 31 then 0x35 else derivePattern seed i))
+
+sharedLine : Prk -> Int -> Result Refusal String
+sharedLine salt seed = do
+  key <- privateKeyFromBytes (bytes 3 32)
+  peer <- publicKeyFromBytes (peerOf seed)
+  out <- expand (extractWith salt (scalarMult key peer)) (infoOf 13) 32
+  Ok (outLine "shared.\{intToString seed}" out)
+
+{- | The probe's `out` lines computed in this process, over the same public
+   inputs: what the declassified outputs of the tainted run must equal. -}
+deriveOut : Result Refusal (List String)
+deriveOut = do
+  p <- prk
+  infos <- traverse (infoLines p) infoLengths
+  nonces <- traverse (sequenceLine p) sequences
+  salt <- prkFromBytes (bytes 2 32)
+  shared <- sharedLine salt 4
+  extracted <- expand (extractWith salt (bytes 5 40)) (infoOf 13) 32
+  Ok
+    (flatMap identity infos
+      ++ nonces
+      ++ flatMap (messageLines p) messageLengths
+      ++ [shared, outLine "extract" extracted])
+
+-- | The taint lines: 6 per `info`, 2 per sequence number, 4 per message, 2
+-- for the shared secret and 2 for the plain extract.
+taintLineCount : Int
+taintLineCount =
+  6 * length infoLengths + 2 * length sequences + 4 * length messageLengths + 4
+
+{- | The probe ran the four expanders over each `info`, `recordNonce` over
+   each sequence number, `mac` and `macCheck` over each message, and
+   `scalarMult` into `extractWith`, under a tainted PRK, salt and private
+   key. Both levels are clean, every taint line is non-zero, the collector
+   did not run, and the declassified outputs equal the library's. -}
+test "Derive: the expanders, recordNonce, mac, the verdicts and extractWith over tainted secrets are clean at O0 and O2" =
+  primitiveRow "Derive" (deriveProbe ()) deriveOut (Ok taintLineCount)
+
+-- # Mutants of the real module
+
+-- | The real modules besides `lib/derive.mdk` and `lib/words.mdk` the probe needs.
+probeModules : List String
+probeModules = [
+  "lib/hkdf.mdk",
+  "lib/chacha20_poly1305.mdk",
+  "lib/chacha20.mdk",
+  "lib/poly1305.mdk",
+  "lib/x25519.mdk",
+  "lib/field25519.mdk",
+  "lib/refusal.mdk",
+]
+
+{- | `mutantAudit` over the probe reduced to skip the ladder, with `old`
+   replaced in the module at `path` and `others` copied unchanged. -}
+reducedMutant : String ->
+  List String ->
+  String ->
+  String ->
+  (Auditor -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+reducedMutant path others old new grade =
+  mutantAudit
+    (deriveProbe ())
+    (others ++ probeModules)
+    (replaceOnce "sharedSeeds = [4]" "sharedSeeds = []")
+    path
+    [(old, new)]
+    grade
+
+-- | A mutant of `lib/derive.mdk`.
+deriveMutant : String ->
+  String ->
+  (Auditor -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+deriveMutant = reducedMutant "lib/derive.mdk" ["lib/words.mdk"]
+
+-- | The byte of the nonce `recordNonce` makes, as the real module writes it.
+nonceByteText : String
+nonceByteText =
+  """    let nonceByte j =
+      U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (sequenceByte seq j))
+"""
+
+test "Derive mutant: an if on the secret nonce byte in recordNonce is red at O0" = deriveMutant
+  nonceByteText
+  """    let nonceByte j =
+      let b = U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (sequenceByte seq j))
+      if b > 100 then b else b
+"""
+  (audit =>
+    redAudit "the nonce-if mutant at O0" ["O0:", "lib.derive"] (audit O0))
+
+test "Derive mutant: a read of a two-element array at a secret bit in recordNonce is red at O0 and O2" = deriveMutant
+  nonceByteText
+  """    let nonceByte j =
+      let b = U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (sequenceByte seq j))
+      let pair = arrayFromList [b, b]
+      pair[bitAnd b 1]
+"""
+  (audit => expectAll [
+    redAudit "the array-read mutant at O0" ["O0:", "lib.derive"] (audit O0),
+    redAudit "the array-read mutant at O2" ["O2:", "lib.derive"] (audit O2),
+  ])
+
+-- | The probe's `Iv` as bytes: 12 bytes of `expand` under its PRK and the
+-- 13-byte `info`.
+probeIvBytes : Result Refusal B.Bytes
+probeIvBytes = do
+  p <- prk
+  expand p (infoOf 13) 12
+
+{- | Byte 11 of the nonce of sequence number 2 under the probe's `Iv`: the
+   last byte of the `Iv` xored with 2. No sequence number the probe runs has
+   2 as its low byte, so the probe never meets it. -}
+guardByte : Result Refusal Int
+guardByte = map (iv => bitXor (B.toArray iv)[11] 2) probeIvBytes
+
+test "Derive mutant: the guard byte is reached by the nonce of sequence number 2" =
+  expectEqual
+    (do
+      iv <- probeIvBytes
+      c <- guardByte
+      nonce <- aeadNonceFromBytes
+        (B.fromArrayAssumeByteDomain
+          (arrayMakeWith 12 (j => if j == 11 then c else (B.toArray iv)[j])))
+      sealedUnder nonce)
+    (do
+      p <- prk
+      nonce <- recordNonce (expandIv p (infoOf 13)) 2
+      sealedUnder nonce)
+
+test "Derive mutant: a reachable panic guard on a secret nonce byte in recordNonce is red at O0 and O2" =
+  match guardByte
+    Err e => fail "the guard byte could not be computed: \{e}"
+    Ok c => deriveMutant
+      nonceByteText
+      """    let nonceByte j =
+      let b = U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (sequenceByte seq j))
+      if j == 11 && b == \{intToString c} then panic "derive: guard" else b
+"""
+      (audit => expectAll [
+        redAudit "the guard mutant at O0" ["O0:", "lib.derive"] (audit O0),
+        redAudit "the guard mutant at O2" ["O2:", "lib.derive"] (audit O2),
+      ])
+
+-- # A mutant of the shared verdict
+
+-- | The comparison of `lib.words.equalBit`, as the real module writes it.
+equalBitText : String
+equalBitText =
+  """  else
+    let differences =
+      fold
+        (acc i =>
+          U32.bitOr
+            acc
+            (U32.bitXor (U32.fromU8 expected[i]) (U32.fromU8 received[i])))
+        0
+        [0..=B.length expected - 1]
+    U32.toInt (isZero differences)
+"""
+
+{- | The comparison stops at the first byte that differs, so its time says
+   where the tag first went wrong. `equalBit` is the last binding of
+   `lib/words.mdk`, so the mutant's loop is added after it. -}
+test "Derive mutant: an equalBit that stops at the first differing byte is red at O0 and O2" =
+  reducedMutant
+    "lib/words.mdk"
+    ["lib/derive.mdk"]
+    equalBitText
+    """  else
+    sameFrom expected received 0
+
+sameFrom : Bytes -> Bytes -> Int -> Int
+sameFrom expected received i =
+  if i == B.length expected then
+    1
+  else if U32.fromU8 expected[i] /= U32.fromU8 received[i] then
+    0
+  else
+    sameFrom expected received (i + 1)
+"""
+    (audit => expectAll [
+      redAudit "the early-exit mutant at O0" ["O0:", "lib.words"] (audit O0),
+      redAudit "the early-exit mutant at O2" ["O2:", "lib.words"] (audit O2),
+    ])

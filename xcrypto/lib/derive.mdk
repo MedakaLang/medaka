@@ -1,0 +1,181 @@
+{- | The typed outputs of HKDF-Expand, the per-record nonce, the X25519 shared
+   secret into extract, and the HMAC tag and its verdict, so that no caller
+   holds a secret as `Bytes`.
+
+   `expandPrk`, `expandAeadKey`, `expandIv` and `expandMacKey` are
+   `lib.hkdf.expand` of a `Prk` and `info` at the size of their type: 32
+   bytes as a `Prk`, an `AeadKey` or a `MacKey`, 12 bytes as an `Iv`. `info`
+   is passed to `expand` as given and never parsed; agreeing its length field
+   with the output size is the caller's (RFC 8446 § 7.1's `HkdfLabel`).
+   `recordNonce iv seq` is the nonce of record `seq` (RFC 8446 § 5.3): the
+   12 bytes of `iv` xored with `seq` as 8 big-endian bytes left-padded with
+   zeros, refused with `OutOfRange` for a `seq` outside `0` to `2^62 - 1`,
+   the largest `Int`. `extractShared salt k u` is `lib.hkdf.extractWith salt` of
+   X25519(`k`, `u`), or `Err ZeroSharedSecret` when that value is all zero.
+   `mac key message` is the 32-byte HMAC-SHA-256 tag; a tag that is sent,
+   such as the verify_data of a TLS Finished, is public. `macVerify key message tag` and
+   `ivMatches iv bytes` are equality with given bytes as a `Bool`.
+
+   `Iv` and `MacKey` have no constructor outside this module, no `impl` and
+   no `deriving`: `==`, `debug`, string interpolation and `hash` of one do
+   not type check, and nothing exported gives their bytes back.
+
+   # Constant time
+
+   The `Prk`, the salt, the private key, the `Iv`, the `MacKey` and every
+   output but a sent tag are secret. `info`, the sequence number, the
+   message, a received tag and every length are public. The expanders call
+   `expand` at a literal size and the constructors of their type, which
+   branch on public lengths only. `recordNonce` compares the public `seq`
+   with its bounds and xors each byte of the `Iv` with a byte of `seq` in
+   `U32`, at a public index. No secret indexes, sizes or divides anything.
+
+   `macCheck` and `ivCheck` are audited verdict entries, the shape of
+   `lib.hkdf.prkCheck`: each is `lib.words.equalBit` of the expected bytes and
+   the given ones, which ors the xor of each pair into an accumulator, reduces
+   it to a bit with `lib.words.isZero`, and branches on the two public lengths
+   only, so a tag that is not 32 bytes gives 0. `macVerify` and `ivMatches` are the one
+   place each bit is branched on, the declassification points, in wrappers
+   the audit does not enter.
+
+   `extractShared` branches on the bit `lib.x25519.zeroCheck` gives for the
+   shared secret: a second declassification point of the bit that
+   `lib.x25519.sharedSecret` branches on, for the same reason. The bit says
+   only that the peer sent a low-order point, which the abort RFC 8446
+   § 7.4.2 requires tells the peer anyway. It is the one export outside the
+   audited path: the probe runs `scalarMult` into `extractWith` instead.
+
+   Each secret-bearing entry carries `@noinline`, so an audit finds its
+   frame. `xcrypto/test/constant_time_derive_test.mdk` runs the audit over
+   `xcrypto/test/ct/derive_probe.mdk`, which taints a `Prk`, a salt and a
+   private key and calls every entry but the four wrappers. -}
+import bytes.{Bytes}
+import bytes as B
+import crypto.hmac.{HmacSha256Key, hmacSha256Key, hmacSha256WithKey}
+import lib.chacha20_poly1305.{
+  AeadKey, AeadNonce, aeadKeyFromBytes, aeadNonceFromBytes
+}
+import lib.hkdf.{Prk, expand, extractWith, prkFromBytes}
+import lib.refusal.{Refusal(..)}
+import lib.words.{equalBit}
+import lib.x25519.{PrivateKey, PublicKey, scalarMult, zeroCheck}
+import u32 as U32
+
+{- | A record protection IV: 12 bytes. -}
+export data Iv = Iv Bytes
+
+{- | An HMAC-SHA-256 key of 32 bytes, such as a TLS 1.3 finished_key. -}
+export data MacKey = MacKey HmacSha256Key
+
+-- The length of an `Iv` and of a nonce.
+ivLength : Int
+ivLength = 12
+
+-- The length of a key, a `Prk` and a tag.
+keyLength : Int
+keyLength = 32
+
+-- The largest sequence number `recordNonce` takes: 2^62 - 1, the largest
+-- `Int`.
+maxSequence : Int
+maxSequence = 4611686018427387903
+
+-- `size` bytes of `expand prk info`. Every caller passes a literal size
+-- within `0` to `maxLength`, so the `Err` is never taken.
+expanded : Prk -> Bytes -> Int -> Bytes
+expanded prk info size = resultOrPanic "derive" (expand prk info size)
+
+{- | 32 bytes of `expand prk info` as a `Prk`. -}
+@noinline
+export
+expandPrk : Prk -> Bytes -> Prk
+expandPrk prk info =
+  resultOrPanic "derive" (prkFromBytes (expanded prk info keyLength))
+
+{- | 32 bytes of `expand prk info` as an `AeadKey`. -}
+@noinline
+export
+expandAeadKey : Prk -> Bytes -> AeadKey
+expandAeadKey prk info =
+  resultOrPanic "derive" (aeadKeyFromBytes (expanded prk info keyLength))
+
+{- | 12 bytes of `expand prk info` as an `Iv`. -}
+@noinline
+export
+expandIv : Prk -> Bytes -> Iv
+expandIv prk info = Iv (expanded prk info ivLength)
+
+{- | 32 bytes of `expand prk info` as a `MacKey`. -}
+@noinline
+export
+expandMacKey : Prk -> Bytes -> MacKey
+expandMacKey prk info = MacKey (hmacSha256Key (expanded prk info keyLength))
+
+-- Byte `j` of the 12 bytes that hold `seq` big-endian in their last 8.
+sequenceByte : Int -> Int -> U32
+sequenceByte seq j =
+  if j < ivLength - 8 then
+    0
+  else
+    U32.truncate (bitAnd (shiftRight seq (8 * (ivLength - 1 - j))) 255)
+
+{- | The nonce of record `seq` under `iv`: `iv` xored with `seq` as 8
+   big-endian bytes left-padded to 12 (RFC 8446 § 5.3). `Err` when `seq` is
+   below `0` or above 2^62 - 1. -}
+@noinline
+export
+recordNonce : Iv -> Int -> Result Refusal AeadNonce
+recordNonce (Iv iv) seq =
+  if seq < 0 || seq > maxSequence then
+    Err (OutOfRange "record sequence number" 0 maxSequence seq)
+  else
+    let nonceByte j =
+      U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (sequenceByte seq j))
+    aeadNonceFromBytes
+      (B.fromArrayAssumeByteDomain (arrayMakeWith ivLength nonceByte))
+
+{- | `extractWith salt` of the X25519 shared secret of `k` and the peer's
+   `u`, or `Err ZeroSharedSecret` when that secret is all zero
+   (RFC 8446 § 7.4.2). The branch on the bit `zeroCheck` returns is a
+   declassification point, the same bit `lib.x25519.sharedSecret` branches
+   on. -}
+export
+extractShared : Prk -> PrivateKey -> PublicKey -> Result Refusal Prk
+extractShared salt k u =
+  let shared = scalarMult k u
+  if zeroCheck shared == 1 then
+    Err ZeroSharedSecret
+  else
+    Ok (extractWith salt shared)
+
+{- | The 32-byte HMAC-SHA-256 tag of `message` under `key`. -}
+@noinline
+export
+mac : MacKey -> Bytes -> Bytes
+mac (MacKey key) message = hmacSha256WithKey key message
+
+{- | The audited verdict of `macVerify`: 1 when `tag` is `mac key message`,
+   0 otherwise, and 0 when `tag` is not 32 bytes. -}
+@noinline
+export
+macCheck : MacKey -> Bytes -> Bytes -> Int
+macCheck key message tag = equalBit (mac key message) tag
+
+{- | Whether `tag` is `mac key message`. The branch on the bit `macCheck`
+   returns is a declassification point. -}
+export
+macVerify : MacKey -> Bytes -> Bytes -> Bool
+macVerify key message tag = macCheck key message tag == 1
+
+{- | The audited verdict of `ivMatches`: 1 when `bytes` are the 12 bytes of
+   `iv`, 0 otherwise, and 0 when `bytes` is not 12 bytes. -}
+@noinline
+export
+ivCheck : Iv -> Bytes -> Int
+ivCheck (Iv iv) bytes = equalBit iv bytes
+
+{- | Whether `bytes` are the bytes of `iv`. The branch on the bit `ivCheck`
+   returns is a declassification point. -}
+export
+ivMatches : Iv -> Bytes -> Bool
+ivMatches iv bytes = ivCheck iv bytes == 1

@@ -996,7 +996,7 @@ test "ChaCha20 mutant: a secret if in twentyRounds' loop is red at O0" =
 test "HKDF mutant: a secret if in blocks' loop is red at O0" =
   mutantAudit
     (hkdfProbe ())
-    ["lib/refusal.mdk"]
+    ["lib/refusal.mdk", "lib/words.mdk"]
     Ok
     "lib/hkdf.mdk"
     [

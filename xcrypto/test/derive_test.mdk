@@ -1,0 +1,332 @@
+{- | `lib.derive`, `lib.hkdf`'s `prkMatches` and `lib.words.equalBit`, against
+   the graded primitives they are built on.
+
+   Each expander agrees with `lib.hkdf.expand` at the size of its type,
+   through the verdicts, `seal` and `hmacSha256`; `recordNonce` agrees,
+   through `seal`, with a nonce this file xors by hand, at the probe's
+   sequence numbers, and refuses -1; `extractShared` agrees with
+   `hmacSha256` of the salt and `sharedSecret`, and refuses a zero shared
+   secret. Each verdict is true for the right bytes and false for every
+   one-byte change, every wrong length and a changed message. These are
+   agreement with primitives graded elsewhere; RFC 8448 is the independent
+   oracle (the key schedule's tests). The last test is the must-refuse
+   fixture of `Iv` and `MacKey`: it spawns `medaka`, so the file runs
+   natively. -}
+import bytes as B
+import crypto.hmac.{hmacSha256}
+import lib.chacha20_poly1305.{
+  AeadNonce, aeadKeyFromBytes, aeadNonceFromBytes, seal
+}
+import lib.derive.{
+  expandAeadKey,
+  expandIv,
+  expandMacKey,
+  expandPrk,
+  extractShared,
+  ivMatches,
+  mac,
+  macVerify,
+  recordNonce,
+}
+import lib.hkdf.{Prk, expand, prkFromBytes, prkMatches}
+import lib.refusal.{Refusal(..)}
+import lib.words.{equalBit}
+import lib.x25519.{privateKeyFromBytes, publicKeyFromBytes, sharedSecret}
+import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue, fail}
+import testkit.scratch.{MustRefuse(..), forbiddenInterfaces, mustRefuse}
+
+-- | Byte `i` of a public pattern for `seed`.
+rowPattern : Int -> Int -> Int
+rowPattern seed i = (11 + 59 * seed + 31 * i) % 256
+
+bytes : Int -> Int -> B.Bytes
+bytes seed n = B.fromArrayAssumeByteDomain (arrayMakeWith n (rowPattern seed))
+
+-- | `b` with byte `i` xored with 1.
+changedAt : B.Bytes -> Int -> B.Bytes
+changedAt b i =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith (B.length b) (j =>
+      if j == i then bitXor (B.toArray b)[j] 1 else (B.toArray b)[j]))
+
+-- | `b` with one more byte after it.
+longer : B.Bytes -> B.Bytes
+longer b = B.concat [b, bytes 9 1]
+
+-- | `b` without its last byte.
+shorter : B.Bytes -> B.Bytes
+shorter b = B.take (B.length b - 1) b
+
+-- | The indices of `b` whose one-byte change `accepts` still takes.
+acceptedChanges : (B.Bytes -> Bool) -> B.Bytes -> List Int
+acceptedChanges accepts b =
+  filter (i => accepts (changedAt b i)) [0..=B.length b - 1]
+
+-- | The PRK the agreement rows expand.
+prk : Result Refusal Prk
+prk = prkFromBytes (bytes 1 32)
+
+-- | The `info` of `n` bytes.
+infoOf : Int -> B.Bytes
+infoOf n = bytes (n + 10) n
+
+-- | The `info` lengths of the probe: 0, 13, 49 and 55 bytes.
+infoLengths : List Int
+infoLengths = [0, 13, 49, 55]
+
+-- | `seal` under a fixed key and `nonce`, over a fixed `aad` and plaintext.
+sealedUnder : AeadNonce -> Result Refusal B.Bytes
+sealedUnder nonce = do
+  key <- aeadKeyFromBytes (bytes 7 32)
+  seal key nonce (bytes 3 5) (bytes 8 40)
+
+-- # Expanders
+
+{- | The four expanders of the `info` of `n` bytes agree with `expand` at 32
+   or 12 bytes: `expandPrk` and `expandIv` through their verdicts,
+   `expandAeadKey` through `seal`, `expandMacKey` through `hmacSha256`. -}
+expanderRow : Int -> Expectation
+expanderRow n =
+  let info = infoOf n
+  let message = bytes 4 50
+  let sealedBy key = do
+    nonce <- aeadNonceFromBytes (bytes 2 12)
+    seal key nonce (bytes 3 5) (bytes 8 40)
+  expectAll [
+    expectEqual (Ok True) (do
+      p <- prk
+      out <- expand p info 32
+      Ok (prkMatches (expandPrk p info) out)),
+    expectEqual (Ok True) (do
+      p <- prk
+      out <- expand p info 12
+      Ok (ivMatches (expandIv p info) out)),
+    expectEqual
+      (do
+        p <- prk
+        out <- expand p info 32
+        key <- aeadKeyFromBytes out
+        sealedBy key)
+      (do
+        p <- prk
+        sealedBy (expandAeadKey p info)),
+    expectEqual
+      (do
+        p <- prk
+        out <- expand p info 32
+        Ok (hmacSha256 out message))
+      (map (p => mac (expandMacKey p info) message) prk),
+  ]
+
+test "each expander agrees with expand at its size for info of 0, 13, 49 and 55 bytes" =
+  expectAll (map expanderRow infoLengths)
+
+-- # recordNonce
+
+-- | The probe's sequence numbers: 0, 1, 255, 2^32 and 2^62 - 1.
+sequences : List Int
+sequences = [0, 1, 255, 4294967296, 4611686018427387903]
+
+-- | `256^k`.
+power256 : Int -> Int
+power256 k = if k == 0 then 1 else 256 * power256 (k - 1)
+
+{- | Byte `j` of `seq` as 8 big-endian bytes left-padded with zeros to 12,
+   by division (the library shifts). -}
+paddedSequenceByte : Int -> Int -> Int
+paddedSequenceByte seq j = if j < 4 then 0 else seq / power256 (11 - j) % 256
+
+-- | The nonce of record `seq` under `iv`, xored here.
+xoredNonce : B.Bytes -> Int -> Result Refusal AeadNonce
+xoredNonce iv seq =
+  aeadNonceFromBytes
+    (B.fromArrayAssumeByteDomain
+      (arrayMakeWith 12 (j =>
+        bitXor (B.toArray iv)[j] (paddedSequenceByte seq j))))
+
+-- | `seal` under `recordNonce` and under the nonce xored here agree at `seq`.
+sequenceRow : Int -> Expectation
+sequenceRow seq =
+  expectEqual
+    (do
+      p <- prk
+      iv <- expand p (infoOf 13) 12
+      nonce <- xoredNonce iv seq
+      sealedUnder nonce)
+    (do
+      p <- prk
+      nonce <- recordNonce (expandIv p (infoOf 13)) seq
+      sealedUnder nonce)
+
+test "recordNonce agrees through seal with a nonce xored by hand at 0, 1, 255, 2^32 and 2^62 - 1" =
+  expectAll (map sequenceRow sequences)
+
+test "recordNonce refuses sequence number -1 and accepts 0" = expectAll [
+  expectEqual
+    (Err (OutOfRange "record sequence number" 0 4611686018427387903 (-1)))
+    (andThen prk (p =>
+      map (_ => ()) (recordNonce (expandIv p (infoOf 13)) (-1)))),
+  expectEqual
+    (Ok ())
+    (andThen prk (p => map (_ => ()) (recordNonce (expandIv p (infoOf 13)) 0))),
+]
+
+-- # extractShared
+
+-- | The peer `u` of `seed`: the pattern with bit 255 clear.
+peerOf : Int -> B.Bytes
+peerOf seed =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith 32 (i => if i == 31 then 0x35 else rowPattern seed i))
+
+test "extractShared is hmacSha256 of the salt and sharedSecret, and refuses a zero shared secret" =
+  let saltBytes = bytes 2 32
+  expectAll [
+    expectEqual (Ok True) (do
+      salt <- prkFromBytes saltBytes
+      k <- privateKeyFromBytes (bytes 3 32)
+      u <- publicKeyFromBytes (peerOf 4)
+      shared <- sharedSecret k u
+      derived <- extractShared salt k u
+      Ok (prkMatches derived (hmacSha256 saltBytes shared))),
+    expectEqual (Err ZeroSharedSecret) (do
+      salt <- prkFromBytes saltBytes
+      k <- privateKeyFromBytes (bytes 3 32)
+      u <- publicKeyFromBytes (B.fromArrayAssumeByteDomain (arrayMake 32 0))
+      map (_ => ()) (extractShared salt k u)),
+  ]
+
+-- # Verdicts
+
+-- | A tag of `n` bytes that starts as `tag` does, then goes on with a pattern.
+ofLength : B.Bytes -> Int -> B.Bytes
+ofLength tag n =
+  if n <= B.length tag then
+    B.take n tag
+  else
+    B.concat [tag, bytes 6 (n - B.length tag)]
+
+-- | The PRK, and `expand` of it over the 13-byte `info` at 32 and 12 bytes.
+material : Result Refusal (Prk, B.Bytes, B.Bytes)
+material = do
+  p <- prk
+  long <- expand p (infoOf 13) 32
+  short <- expand p (infoOf 13) 12
+  Ok (p, long, short)
+
+test "macVerify takes the right tag and refuses each byte changed, every length but 32 and a changed message" =
+  match material
+    Err e => fail "the PRK could not be expanded: \{e}"
+    Ok (p, keyBytes, _) =>
+      let key = expandMacKey p (infoOf 13)
+      let message = bytes 4 50
+      let tag = hmacSha256 keyBytes message
+      expectAll [
+        expectTrue (macVerify key message tag),
+        expectEqual [] (acceptedChanges (macVerify key message) tag),
+        expectEqual
+          []
+          (filter
+            (n => macVerify key message (ofLength tag n))
+            (filter (/= 32) [0..=64])),
+        expectFalse (macVerify key (changedAt message 0) tag),
+      ]
+
+test "prkMatches and ivMatches take their bytes and refuse each byte changed and a length off by one" =
+  match material
+    Err e => fail "the PRK could not be expanded: \{e}"
+    Ok (p, prkBytes, ivBytes) =>
+      let derived = expandPrk p (infoOf 13)
+      let iv = expandIv p (infoOf 13)
+      expectAll [
+        expectTrue (prkMatches derived prkBytes),
+        expectEqual [] (acceptedChanges (prkMatches derived) prkBytes),
+        expectFalse (prkMatches derived (shorter prkBytes)),
+        expectFalse (prkMatches derived (longer prkBytes)),
+        expectTrue (ivMatches iv ivBytes),
+        expectEqual [] (acceptedChanges (ivMatches iv) ivBytes),
+        expectFalse (ivMatches iv (shorter ivBytes)),
+        expectFalse (ivMatches iv (longer ivBytes)),
+      ]
+
+test "equalBit is 1 for equal bytes and both empty, 0 for a byte changed and each length off by one" =
+  let b = bytes 5 20
+  expectAll [
+    expectEqual 1 (equalBit b b),
+    expectEqual 1 (equalBit (bytes 5 0) (bytes 6 0)),
+    expectEqual [] (filter (i => equalBit b (changedAt b i) /= 0) [0..=19]),
+    expectEqual 0 (equalBit b (shorter b)),
+    expectEqual 0 (equalBit b (longer b)),
+    expectEqual 0 (equalBit (shorter b) b),
+    expectEqual 0 (equalBit (longer b) b),
+  ]
+
+-- # `Iv` and `MacKey` cannot be compared, shown, interpolated or hashed
+
+-- | Uses of an `Iv` and a `MacKey` that the types must refuse.
+misuseSource : String
+misuseSource =
+  r"""import bytes.{Bytes}
+import lib.derive.{expandIv, expandMacKey}
+import lib.hkdf.{extract}
+
+sameIv : Bytes -> Bool
+sameIv b = expandIv (extract b b) b == expandIv (extract b b) b
+
+shownIv : Bytes -> String
+shownIv b = debug (expandIv (extract b b) b)
+
+interpolatedIv : Bytes -> String
+interpolatedIv b = "\{expandIv (extract b b) b}"
+
+hashedIv : Bytes -> Int
+hashedIv b = hash (expandIv (extract b b) b)
+
+sameMacKey : Bytes -> Bool
+sameMacKey b = expandMacKey (extract b b) b == expandMacKey (extract b b) b
+
+shownMacKey : Bytes -> String
+shownMacKey b = debug (expandMacKey (extract b b) b)
+
+interpolatedMacKey : Bytes -> String
+interpolatedMacKey b = "\{expandMacKey (extract b b) b}"
+
+hashedMacKey : Bytes -> Int
+hashedMacKey b = hash (expandMacKey (extract b b) b)
+"""
+
+-- | The uses `lib.derive` is for, which must check clean in the same tree.
+honestSource : String
+honestSource =
+  r"""import bytes.{Bytes}
+import lib.derive.{expandIv, expandMacKey, ivMatches, mac, macVerify}
+import lib.hkdf.{extract}
+
+tagOf : Bytes -> Bytes
+tagOf b = mac (expandMacKey (extract b b) b) b
+
+verified : Bytes -> Bool
+verified b = macVerify (expandMacKey (extract b b) b) b (tagOf b)
+
+matches : Bytes -> Bool
+matches b = ivMatches (expandIv (extract b b) b) b
+"""
+
+test "must-refuse: ==, debug, interpolation and hash of an Iv and a MacKey fail medaka check" = mustRefuse
+  forbiddenInterfaces
+  MustRefuse {
+    target = "derive",
+    deps = [
+      "hkdf",
+      "chacha20_poly1305",
+      "chacha20",
+      "poly1305",
+      "x25519",
+      "field25519",
+      "words",
+      "refusal",
+    ],
+    types = ["Iv", "MacKey"],
+    misuse = misuseSource,
+    honest = honestSource,
+  }

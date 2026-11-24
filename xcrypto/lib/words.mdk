@@ -17,7 +17,11 @@
    against the public length only.
 
    `isZero acc` is the bit that is 1 exactly when `acc` is 0, with no branch;
-   the verdict entries `tagCheck` and `zeroCheck` end in it.
+   the verdict entries `tagCheck` and `zeroCheck` end in it. `equalBit expected
+   received` is 1 when the two byte strings are equal and 0 otherwise: it ors
+   the xor of each pair of bytes into an accumulator, ends in `isZero`, and
+   branches on the two public lengths only, so strings of unequal lengths give
+   0. The verdict entries `prkCheck`, `macCheck` and `ivCheck` end in it.
 
    # Constant time
 
@@ -58,3 +62,23 @@ storeLE words =
 export
 isZero : U32 -> U32
 isZero acc = U32.bitAnd (U32.shiftRight (acc - 1) 8) 1
+
+{- | 1 when `expected` and `received` hold the same bytes, 0 otherwise, and 0
+   when their lengths differ. The lengths are public; the bytes may be
+   secret. -}
+@noinline
+export
+equalBit : Bytes -> Bytes -> Int
+equalBit expected received =
+  if B.length expected /= B.length received then
+    0
+  else
+    let differences =
+      fold
+        (acc i =>
+          U32.bitOr
+            acc
+            (U32.bitXor (U32.fromU8 expected[i]) (U32.fromU8 received[i])))
+        0
+        [0..=B.length expected - 1]
+    U32.toInt (isZero differences)

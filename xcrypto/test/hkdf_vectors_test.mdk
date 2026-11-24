@@ -156,7 +156,7 @@ test "must-refuse: ==, debug, interpolation and hash of a Prk fail medaka check"
   forbiddenInterfaces
   MustRefuse {
     target = "hkdf",
-    deps = ["refusal"],
+    deps = ["refusal", "words"],
     types = ["Prk"],
     misuse = misuseSource,
     honest = honestSource,

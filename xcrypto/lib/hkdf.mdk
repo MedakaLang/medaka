@@ -11,6 +11,12 @@
    check. The output keying material is plain `Bytes`: this module does not
    keep it from being compared, shown or hashed by the caller.
 
+   `extractWith salt ikm` is the extract step under a salt that is itself a
+   `Prk`, such as the "derived" secret of a TLS 1.3 key schedule, so the salt
+   never leaves its type. A `Prk` keeps its bytes beside its HMAC key, in no
+   form a caller can read: `prkCheck prk bytes` is 1 when `bytes` are the
+   bytes of `prk` and 0 otherwise, and `prkMatches` is that bit as a `Bool`.
+
    An empty salt is HMAC under the empty key, which HMAC pads with zero
    bytes: the string of hash-width zeros that RFC 5869 § 2.2 names.
 
@@ -28,14 +34,25 @@
    constant and of a public value. Each secret-bearing entry carries
    `@noinline`, so an audit finds its frame. `xcrypto/test/constant_time_test.mdk`
    runs the audit over `xcrypto/test/ct/hkdf_probe.mdk`, which calls
-   `extract`, `prkFromBytes` and `expand` on tainted inputs. -}
+   `extract`, `prkFromBytes` and `expand` on tainted inputs.
+
+   `prkCheck` is an audited verdict entry: it is `lib.words.equalBit` of the
+   bytes of the `Prk` and `bytes`, which ors the xor of each pair of bytes
+   into an accumulator, reduces it to a bit with `lib.words.isZero`, and
+   branches on the two public lengths only, so bytes of another length give 0.
+   `prkMatches` is the one place the bit is branched on, the
+   declassification point, in a wrapper the audit does not enter.
+   `xcrypto/test/constant_time_derive_test.mdk` runs the audit over
+   `xcrypto/test/ct/derive_probe.mdk`, which calls `extractWith` and
+   `prkCheck` on tainted inputs. -}
 import bytes.{Bytes}
 import bytes as B
 import crypto.hmac.{HmacSha256Key, hmacSha256, hmacSha256Key, hmacSha256WithKey}
 import lib.refusal.{Refusal(..)}
+import lib.words.{equalBit}
 
 {- | The pseudorandom key of the extract step; the secret `expand` reads. -}
-export data Prk = Prk HmacSha256Key
+export data Prk = Prk HmacSha256Key Bytes
 
 -- | The longest output `expand` gives: 255 blocks of 32 bytes.
 export
@@ -52,7 +69,14 @@ hashWidth = 32
 @noinline
 export
 extract : Bytes -> Bytes -> Prk
-extract salt ikm = Prk (hmacSha256Key (hmacSha256 salt ikm))
+extract salt ikm = prkOf (hmacSha256 salt ikm)
+
+{- | The extract step under a salt held as a `Prk`: `HMAC-SHA-256(salt, ikm)`
+   as a `Prk`, where `salt` is keyed by its own bytes. -}
+@noinline
+export
+extractWith : Prk -> Bytes -> Prk
+extractWith (Prk salt _) ikm = prkOf (hmacSha256WithKey salt ikm)
 
 {- | A `Prk` from `secret`, which must be at least 32 bytes long. -}
 @noinline
@@ -62,7 +86,24 @@ prkFromBytes secret =
   if B.length secret < hashWidth then
     Err (TooShort "hkdf prk" hashWidth (B.length secret))
   else
-    Ok (Prk (hmacSha256Key secret))
+    Ok (prkOf secret)
+
+-- The `Prk` of `secret`: its HMAC key and its bytes.
+prkOf : Bytes -> Prk
+prkOf secret = Prk (hmacSha256Key secret) secret
+
+{- | The audited verdict of `prkMatches`: 1 when `bytes` are the bytes of
+   `prk`, 0 otherwise, and 0 when `bytes` is not as long as `prk`. -}
+@noinline
+export
+prkCheck : Prk -> Bytes -> Int
+prkCheck (Prk _ secret) bytes = equalBit secret bytes
+
+{- | Whether `bytes` are the bytes of `prk`. The branch on the bit `prkCheck`
+   returns is the declassification point of this module. -}
+export
+prkMatches : Prk -> Bytes -> Bool
+prkMatches prk bytes = prkCheck prk bytes == 1
 
 -- The one-byte block counter, `1` to `255`.
 counter : Int -> Bytes
@@ -87,7 +128,7 @@ blocks key info count = go 1 empty
 @noinline
 export
 expand : Prk -> Bytes -> Int -> Result Refusal Bytes
-expand (Prk key) info size =
+expand (Prk key _) info size =
   if size < 0 || size > maxLength then
     Err (OutOfRange "hkdf output length" 0 maxLength size)
   else
