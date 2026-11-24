@@ -10,7 +10,7 @@ import test.{Expectation, expectAll, expectEqual}
 import bytes.{Bytes, fromArray, toArray}
 import bytes as B
 import u8 as U8
-import list.{replicate, take, sort, zip, zip3}
+import list.{drop, replicate, take, sort, zip, zip3}
 import string.{toLower, join, startsWith}
 import test.dbfix.{
   databaseBytes,
@@ -29,6 +29,7 @@ import lib.catalog.{
   tableNamed,
 }
 import lib.dberror.{DbError(..), resultCode}
+import lib.header.{DbHeader}
 import lib.dbwriter.{
   DbImage(..),
   Entry(..),
@@ -522,6 +523,76 @@ test "a write keeps user_version, application_id and the cache size, and advance
     t <- tableOf "CREATE TABLE fresh(a)"
     made <- createTable db t
     Ok [carried ins, carried made])
+
+-- The header of a database with no file but for its page of `ps` bytes, `res` of
+-- them reserved.
+headerAt : (Int, Int) -> DbHeader
+headerAt (ps, res) = { emptyHeader | pageSize = ps, reserved = res }
+
+-- `usersDb`'s table in a file of `ps`-byte pages of which `res` are reserved.
+usersDbAt : (Int, Int) -> Result DbError Db
+usersDbAt (ps, res) = do
+  t <- tableOf usersSql
+  h <- writeHeader (headerAt (ps, res))
+  img <- build DbImage {
+    header = h,
+    entries = [
+      TableEntry TableImage {
+        table = t,
+        rows = map (cs => Row { rowid = None, cells = cs }) usersRows,
+      },
+    ],
+  }
+  fromBytes img
+
+-- The page size, the reserved bytes, the file's length modulo its page size and
+-- whether the rows of `users` are `want`, of a `Db` after a statement.
+fileFacts : List (List Cell) -> Db -> Result DbError (List Int)
+fileFacts want db = do
+  rows <- rowsOf "users" db
+  let h = dbHeader db
+  Ok [
+    h.pageSize,
+    h.reserved,
+    B.length (dbBytes db) % h.pageSize,
+    if rows == want then 1 else 0,
+  ]
+
+-- The facts of the file after an INSERT whose text spills into overflow pages, a
+-- CREATE TABLE on that file, and a DELETE of the first row.
+writeFacts : (Int, Int) -> Result DbError (List Int)
+writeFacts (ps, res) = do
+  db <- usersDbAt (ps, res)
+  let text = join "" (replicate (ps - res + 200) "z")
+  let all3 = usersRows ++ [[CInt 3, CText text]]
+  (ins, _) <- runOut "INSERT INTO users VALUES (3, '\{text}')" db
+  t <- tableOf "CREATE TABLE fresh(a)"
+  made <- createTable ins t
+  (del, _) <- runOut "DELETE FROM users WHERE id = 1" made
+  a <- fileFacts all3 ins
+  b <- fileFacts all3 made
+  c <- fileFacts (drop 1 all3) del
+  Ok (a ++ b ++ c)
+
+-- A write keeps the page size and the reserved bytes of the file it rewrites.
+-- The evaluator cannot hold a 25000-byte array, so the larger sizes are graded
+-- in `dml_oracle_test.mdk`.
+test "a write keeps the page size and the reserved bytes of its file, at every page size sqlite3 makes" =
+  expectAll
+    (map
+      ((ps, res) =>
+        expectEqual
+          (Ok ((ps, res), flatMap (_ => [ps, res, 0, 1]) [1, 2, 3]))
+          (map (fs => ((ps, res), fs)) (writeFacts (ps, res))))
+      [
+        (512, 0),
+        (1024, 0),
+        (2048, 0),
+        (4096, 0),
+        (4096, 8),
+        (512, 32),
+        (1024, 8),
+      ])
 
 -- A database `sqlite3` reads and this rewrite cannot carry: pointer-map pages
 -- (auto_vacuum, incremental vacuum) or a schema format other than 4, which
