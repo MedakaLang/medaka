@@ -13,7 +13,7 @@ import test.{expectAll, expectEqual, expectNotEqual}
 import bytes.{Bytes, encodeUtf8, fromArray, toArray}
 import bytes as B
 import lib.dberror.{DbError(..), resultCode}
-import lib.catalog.{readCreateTable}
+import lib.catalog.{readCreateIndex, readCreateTable}
 import lib.dbwriter.{
   DbImage(..),
   Entry(..),
@@ -26,8 +26,8 @@ import lib.dbwriter.{
 }
 import lib.header.{DbHeader}
 import test.dbfix.{databaseBytes}
-import list.{replicate, reverse, zip}
-import string.{join}
+import list.{reverse, zip}
+import string.{repeat}
 import u8 as U8
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tCells}
@@ -552,8 +552,7 @@ idNameSql = "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)"
 
 -- Rows `1..=n` whose text is `len` bytes.
 textRows : Int -> Int -> List (List Cell)
-textRows len n =
-  map (i => [CInt i, CText (join "" (replicate len "x"))]) [1..=n]
+textRows len n = map (i => [CInt i, CText (repeat len "x")]) [1..=n]
 
 -- The rows of a page of `ps` bytes: a twelfth of a page of text, so a leaf holds
 -- about eleven and every rowid is one varint byte.
@@ -620,7 +619,7 @@ test "build: at every page size and reserved bytes, one leaf holds what fits it 
 chainFacts : (Int, Int) -> Result DbError (List Int)
 chainFacts (ps, res) = do
   let usable = ps - res
-  let big = [CInt 1, CText (join "" (replicate (2 * usable + 17) "y"))]
+  let big = [CInt 1, CText (repeat (2 * usable + 17) "y")]
   img <- imageAt (ps, res) idNameSql [unnumbered big]
   rows <- readIdName (Ok img)
   let pages = B.length img / ps
@@ -653,6 +652,59 @@ test "build: a header that is not a SQLite page geometry is refused" =
               "dbwriter: the image header's page size \{intToString ps} with \{intToString res} reserved bytes is not a SQLite page geometry"))
           (imageAt (ps, res) idNameSql []))
       [(1000, 0), (256, 0), (131072, 0), (512, 33), (4096, 256), (4096, -1)])
+
+-- The image of `n INTEGER` table `t(id, n)` and a single-column index on `n`,
+-- written with a page of `ps` bytes of which `res` are reserved.
+indexedAt : (Int, Int) -> List Cell -> Result DbError Bytes
+indexedAt (ps, res) keys = do
+  t <- mapErr
+    SqlError
+    (readCreateTable "CREATE TABLE t(id INTEGER PRIMARY KEY, n)")
+  ix <- mapErr SqlError (readCreateIndex "CREATE INDEX i ON t(n)")
+  h <- writeHeader { emptyHeader | pageSize = ps, reserved = res }
+  build DbImage {
+    header = h,
+    entries = [
+      TableEntry TableImage {
+        table = t,
+        rows =
+          map ((i, k) => unnumbered [CInt i, k]) (zip [1..=length keys] keys),
+      },
+      IndexEntry ix,
+    ],
+  }
+
+-- The index page is page 3, below the table's page 2: a leaf of type 10 whose
+-- three cells of five, six and six bytes end at the usable size.
+test "build: an index page ends its cells at the usable size of its page" =
+  expectAll
+    (map
+      ((ps, res) =>
+        expectEqual
+          (Ok [10, ps - res - 17])
+          (map
+            (img => [byteAt (2 * ps) img, u16At (2 * ps + 5) img])
+            (indexedAt (ps, res) [CInt 10, CInt 20, CInt 30])))
+      [(512, 0), (1024, 32), (4096, 8)])
+
+-- A key record over what an index cell holds locally would need an overflow
+-- page, which an index does not have: 102 bytes at 512, 1002 at 4096.
+test "build: an index key too large for its page's cell is refused, and fits a larger page" = expectAll
+  [
+    expectEqual
+      (Err 69)
+      (mapErr
+        resultCode
+        (map (_ => ()) (indexedAt (512, 0) [CText (repeat 150 "k")]))),
+    expectEqual
+      (Ok ())
+      (map (_ => ()) (indexedAt (4096, 0) [CText (repeat 150 "k")])),
+    expectEqual
+      (Err 69)
+      (mapErr
+        resultCode
+        (map (_ => ()) (indexedAt (4096, 32) [CText (repeat 1000 "k")]))),
+  ]
 
 -- Cells of 300 bytes put one in each leaf of a 512-byte page, and the interior
 -- cells of two hundred leaves are more than one interior page holds, those of

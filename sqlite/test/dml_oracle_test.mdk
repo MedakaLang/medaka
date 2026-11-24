@@ -49,8 +49,8 @@ import list.{
   replicate, indexed, lookup, last, sort, nub, zip, drop, take, get, range
 }
 import string.{
-  contains, join, replaceAll, split, splitAt, startsWith, stripPrefix, toLower,
-  toUpper, trim, words
+  contains, join, repeat, replaceAll, split, splitAt, startsWith, stripPrefix,
+  toInt, toLower, toUpper, trim, words
 }
 import test.{
   Expectation(..),
@@ -1598,6 +1598,169 @@ test "write: a row without a rowid takes one more than the largest rowid, negati
   match rowidResult ()
     Err e => Fail e "the row did not run" "the row did not run"
     Ok e => e
+
+-- # Page size and reserved bytes
+--
+-- A write keeps both.  `sqlite3` makes a seed of each geometry; the CLI and
+-- `sqlite3` then run the same five writes on copies of it (fourteen rows that
+-- cross from one leaf to an interior page, a value that spills into overflow
+-- pages, a CREATE TABLE, a DELETE and an UPDATE), and the header bytes, the
+-- rows and the page of the empty table are compared with `sqlite3`'s own file.
+
+-- The page size and the reserved bytes of each seed.
+geometrySeeds : List (Int, Int)
+geometrySeeds = [
+  (512, 0),
+  (1024, 0),
+  (2048, 0),
+  (4096, 0),
+  (8192, 0),
+  (16384, 0),
+  (32768, 0),
+  (65536, 0),
+  (512, 8),
+  (1024, 32),
+  (4096, 8),
+  (32768, 8),
+  (65536, 32),
+]
+
+geometrySeedSql : (Int, Int) -> String
+geometrySeedSql (ps, _) =
+  "PRAGMA page_size = \{intToString ps}; CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t VALUES (1, 'a'), (2, 'b');"
+
+-- `sqlite3` reserves bytes only through a file control and a rewrite.
+makeGeometrySeed : String ->
+  (Int, Int) ->
+  <Exec, FileRead, IO> Result String Unit
+makeGeometrySeed db (ps, res) = do
+  _ <- seedDb db [SeedSql (geometrySeedSql (ps, res))]
+  if res == 0 then
+    Ok ()
+  else
+    map
+      (_ => ())
+      (spawnOut queryTimeoutSeconds "sqlite3" [
+        "-cmd",
+        ".filectrl reserve_bytes \{intToString res}",
+        db,
+        "VACUUM;",
+      ])
+
+-- The VALUES term of row `rid` of `t`, its text `len` bytes long.
+valuesRow : Int -> Int -> String
+valuesRow rid len =
+  let text = repeat len "x"
+  "(\{intToString rid}, '\{text}')"
+
+insertRows : List String -> String
+insertRows terms = "INSERT INTO t VALUES \{join ", " terms}"
+
+-- A command-line argument holds under 128 KiB, so the value that spills is a
+-- chain of pages up to a page of 32768 bytes and a page and a bit above it.
+geometryWrites : Int -> List String
+geometryWrites usable = [
+  insertRows (map (i => valuesRow i (usable / 8)) [3..=16]),
+  insertRows [
+    valuesRow 100 (if usable > 40000 then usable + 4000 else 3 * usable + 100),
+  ],
+  "CREATE TABLE u(a, b)",
+  "DELETE FROM t WHERE id = 5",
+  "UPDATE t SET name = 'q' WHERE id = 2",
+]
+
+geometryReadBack : String
+geometryReadBack =
+  "SELECT id, length(name), substr(name, 1, 3), substr(name, -3) FROM t ORDER BY id; SELECT name FROM sqlite_master ORDER BY 1; PRAGMA integrity_check; PRAGMA page_size;"
+
+-- The bytes of the file that say its page size (16, 17) and reserved bytes
+-- (20), and the content-area start of table `u`'s empty root page.
+geometryBytes : String -> <Exec, FileRead, IO> Result String (List Int)
+geometryBytes db = do
+  a <- readFileBytes db
+  root <- sqlite3Query db "SELECT rootpage FROM sqlite_master WHERE name = 'u';"
+  let page = 256 * a[16] + a[17]
+  let size = if page == 1 then 65536 else page
+  let at = (optionOr 0 (toInt (trim root)) - 1) * size + 5
+  Ok (fileSlice 16 18 a ++ fileSlice 20 21 a ++ fileSlice at (at + 2) a)
+
+geometryRow : String ->
+  String ->
+  String ->
+  (Int, Int) ->
+  <Exec, FileRead, IO> Result String Expectation
+geometryRow cli db ref (ps, res) = do
+  _ <- spawnOut queryTimeoutSeconds "rm" ["-f", db, ref]
+  _ <- makeGeometrySeed db (ps, res)
+  _ <- copyFile db ref
+  let writes = geometryWrites (ps - res)
+  said <- traverse (sql => spawnRaw queryTimeoutSeconds cli [db, sql]) writes
+  _ <- traverse (sql => sqlite3Query ref sql) writes
+  got <- sqlite3Query db geometryReadBack
+  want <- sqlite3Query ref geometryReadBack
+  gotBytes <- geometryBytes db
+  wantBytes <- geometryBytes ref
+  Ok
+    (labelFail
+      "page size \{intToString ps}, \{intToString res} reserved"
+      (expectAll [
+        expectEqual (map (_ => 0) writes) (map saidCode said),
+        expectEqual (map (_ => "") writes) (map saidErr said),
+        expectEqualLines want got,
+        expectEqual wantBytes gotBytes,
+        expectTextContainsAll ["ok", intToString ps] got,
+      ]))
+
+geometryResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+geometryResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-geometry"
+  let db = "\{prefix}-cli.db"
+  let ref = "\{prefix}-sqlite3.db"
+  finishScratch
+    [db, ref]
+    (do
+      rows <- traverse (geometryRow cli db ref) geometrySeeds
+      Ok (expectAll rows))
+
+test "write: a write keeps the page size and the reserved bytes of its file, through a leaf, an interior page and an overflow chain, at each size 512 to 65536" =
+  match geometryResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+-- A table of 512-byte pages with more leaves than one interior page holds is
+-- refused loudly, the file byte-identical, where `sqlite3` takes the rows.
+test "write: a table with more leaves than one interior page of a 512-byte page holds is refused with status 69, the file unchanged" =
+  match multiInteriorResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+multiInteriorRow : String ->
+  String ->
+  <Exec, FileRead, IO> Result String Expectation
+multiInteriorRow cli db = do
+  _ <- makeGeometrySeed db (512, 0)
+  before <- readFileBytes db
+  said <- spawnRaw queryTimeoutSeconds cli [
+    db,
+    insertRows (map (i => valuesRow i 300) [3..=202]),
+  ]
+  after <- readFileBytes db
+  Ok
+    (expectAll [
+      expectEqual unsupportedCode (saidCode said),
+      expectEqualLines
+        "error: interior page: table needs more than one interior page; multi-interior trees not supported"
+        (join "\n" (outLines (saidErr said))),
+      expectSatisfies unchangedProperty (u => u) (before == after),
+    ])
+
+multiInteriorResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+multiInteriorResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-multi-interior"
+  let db = "\{prefix}.db"
+  finishScratch [db] (multiInteriorRow cli db)
 
 -- A file `sqlite3` only set a pragma on: schema format 0, no schema.
 pragmaOnlySeedSql : String
@@ -3752,9 +3915,6 @@ fuzzPins = [
 
 -- The wrong facts of a rewrite, as the labels name them.  A pin that waits for
 -- several lists each.
-geometryFact : String
-geometryFact = "the page size or the reserved bytes are converted"
-
 textFact : String
 textFact = "CREATE TABLE stores the canonical text"
 
@@ -3765,32 +3925,20 @@ deferredOn facts = "OPEN-deferred: \{join "; " facts}"
 -- The non-agreeing verdicts of the fixed seed's cases, by family.  A hex
 -- `LIMIT` or `OFFSET` bound that is negative or past 63 bits is declined by
 -- design (K2); a fix that makes the library read one reds the pin until it goes.
--- Every write both engines accept is graded by the header it leaves; a write
--- that changes the file of a seed whose page size is not 4096 holds a row.
+-- Every write both engines accept is graded by the header it leaves.
 fixedSeedPins : List Pin
-fixedSeedPins = [
-  pin "join-on" Loud 1 k10Label,
-  pin "hex" Loud 7 "K2",
-  pin "blobfn" SilentWrite 6 (deferredOn [geometryFact]),
-  pin "dupset" SilentWrite 77 (deferredOn [geometryFact]),
-  pin "nan" SilentWrite 26 (deferredOn [geometryFact]),
-  pin "truth" SilentWrite 12 (deferredOn [geometryFact]),
-  pin "writes" SilentWrite 66 (deferredOn [geometryFact]),
-]
+fixedSeedPins = [pin "join-on" Loud 1 k10Label, pin "hex" Loud 7 "K2"]
 
 -- The non-agreeing verdicts of the image list's fixed-seed cases, by family.
 -- A database holding a trigger or using auto_vacuum is not written, by design
 -- (K13).
 imageSeedPins : List Pin
 imageSeedPins = [
-  pin "ddl" SilentWrite 56 (deferredOn [geometryFact, textFact]),
+  pin "ddl" SilentWrite 30 (deferredOn [textFact]),
   pin "ddl" LoudUnsupported 14 "K13",
   pin "ddl" BothRefuseCode 3 "K13",
-  pin "grow" SilentWrite 67 (deferredOn [geometryFact]),
   pin "grow" LoudUnsupported 26 "K13",
-  pin "hdr" SilentWrite 56 (deferredOn [geometryFact]),
   pin "hdr" LoudUnsupported 33 "K13",
-  pin "noop" SilentWrite 18 (deferredOn [geometryFact]),
   pin "noop" LoudUnsupported 29 "K13",
 ]
 

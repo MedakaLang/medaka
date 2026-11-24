@@ -372,10 +372,9 @@ writeLeafHeaderTyped page hdrOff typeByte nCells contentStart =
   page[hdrOff + 3] := bitAnd (nCells / 256) 255
   page[hdrOff + 4] := bitAnd nCells 255
   -- +5 cell-content-area start (u16); an empty page of 65536 usable bytes
-  --    starts at 65536, which the field holds as 0
-  let start = contentStart % 65536
-  page[hdrOff + 5] := bitAnd (start / 256) 255
-  page[hdrOff + 6] := bitAnd start 255
+  --    starts at 65536, which the two masked bytes hold as 0, as the format has it
+  page[hdrOff + 5] := bitAnd (contentStart / 256) 255
+  page[hdrOff + 6] := bitAnd contentStart 255
   -- +7 fragmented free bytes = 0
   page[hdrOff + 7] := 0
   ()
@@ -430,9 +429,8 @@ writeInteriorHeader page nCells contentStart rightmost =
   page[3] := bitAnd (nCells / 256) 255
   page[4] := bitAnd nCells 255
   -- +5 cell-content-area start (u16)
-  let start = contentStart % 65536
-  page[5] := bitAnd (start / 256) 255
-  page[6] := bitAnd start 255
+  page[5] := bitAnd (contentStart / 256) 255
+  page[6] := bitAnd contentStart 255
   -- +7 fragmented free bytes = 0
   page[7] := 0
   -- +8 right-most-child pointer (u32)
