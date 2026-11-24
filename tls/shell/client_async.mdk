@@ -17,9 +17,10 @@
    # Entropy and the clock
 
    `connect` draws 96 bytes of `osEntropyBytes` for the handshake, fresh per
-   connection, and reads the clock for the instant certificates are judged
-   at and for the handshake's deadline. After the handshake `send`, `recv`
-   and `close` read the clock only to park.
+   connection (`shell.client`'s `freshEntropy`), and reads the clock for the
+   handshake's deadline before it dials and for the instant certificates are
+   judged at once the TCP connection is open. After the handshake `send`,
+   `recv` and `close` read the clock only to park.
 
    # The engine cell
 
@@ -31,103 +32,119 @@
    operation reads nothing: a block runs when the scheduler runs it, not when
    a caller builds the value.
 
-   One task may send while another receives: each step is whole between two
-   awaits. Two tasks that send at once, or a receive whose step transmits
-   while another task's write is parked, can put the bytes of two records
-   into one another on the wire, since a write that parks is resumed later;
-   a session is shared by one sender and one receiver.
+   # Tasks that share a session
+
+   Every await yields to the scheduler, so a step and the writes of its
+   records are not one unit by themselves. A session has two turns, each a
+   `Ref Bool` that a task claims and gives back; a task that finds one taken
+   parks on `waitFlag` until it is given back, then tries again. The write
+   turn is held around a step and every write of that step's records: by
+   `send`, by `close`, and by each step of a `recv`, since whether a step
+   transmits (a KeyUpdate answer, an alert) is known only once it has run.
+   So records reach the wire in the order they were sealed. The read turn
+   is held by a `recv` from its first receive to its last step, so the
+   engine is fed the bytes in the order the socket gave them. Two senders,
+   or a sender and a receiver, may share a session; two receivers are served
+   one after the other, and a receive step waits while another task's write
+   is in progress. A turn is given back on every path, an error included,
+   and covers only the step and the socket's IO.
 
    # Bounds
 
-   The deadline covers the dial and the handshake. Each wait of the
-   handshake is the lesser of the per-operation timeout and what is left of
-   the deadline, at least a millisecond; a deadline is judged passed by the
-   clock, not by the host's message. The handshake, and each `recv`, read at
-   most `readBudget` bytes. After the handshake each send or receive waits
-   the per-operation timeout. The DNS lookup of `net_async.connect` blocks
-   and lies outside the deadline.
+   `connectWith` refuses options no connection can use (`lib.drive`'s
+   `checkedOptions`). The deadline covers the dial and the handshake. Each
+   wait of the handshake is the lesser of the per-operation timeout and what
+   is left of the deadline; a deadline is judged passed by the clock, not by
+   the host's message. The handshake, and each `recv`, compare the bytes
+   read with `readBudget` before each receive, so a call reads at most
+   `readBudget + readChunk - 1` bytes. After the handshake each send or
+   receive waits the per-operation timeout, and one that expires is
+   `OperationTimedOut`: a `recv` that expires has lost nothing (a record it
+   read part of stays in the engine), so the session stays usable and the
+   error does not stick; a `send` that expires may have written part of a
+   record, so the error sticks. The DNS lookup of `net_async.connect`
+   blocks and lies outside the deadline.
 
    # Endings
 
-   Every failure is a `TlsError`, and it sticks: the socket is closed when
-   it is met, and a later operation returns it with no step and no IO.
-   `recv` gives the data of the next record or records; it is `None` once the
-   peer's close_notify is read, and a TCP end without one is `PeerVanished`.
-   `close` sends close_notify and closes the socket without waiting for the
-   peer's. A `send` after `close` is `SessionClosed`, the engine's `Unsent`;
-   a `recv` after it is the same. -}
-import async.{Async, liftIO}
+   Every other failure is a `TlsError` that sticks: the socket is closed
+   when it is met, and a later operation returns it with no step and no IO.
+   `recv` gives the data of the next record or records; data the engine
+   delivered before a failure in the same read is given first, and the
+   failure on the next call. `recv` is `None` once the peer's close_notify
+   is read, and a TCP end without one is `PeerVanished`. `close` sends
+   close_notify and closes the socket without waiting for the peer's. A
+   `send` after `close` is `SessionClosed`, the engine's `Unsent`; a `recv`
+   after it is the same. -}
+import async.{Async, awaitAny, liftIO, waitFlag}
 import bytes.{Bytes}
 import bytes as B
 import net.{Connection}
 import net_async as A
-import time.{Duration, millis, monotonic, nowDateTime, toMillis}
+import time.{Duration, monotonic, nowDateTime, toMillis}
 import x509.lib.names.{serverIdentity}
-import x509.lib.trust.{TrustStore, storeAnchors}
-import lib.client_hello.{HandshakeEntropy, handshakeEntropy}
+import x509.lib.trust.{TrustStore}
 import lib.drive.{
   ConnectOptions(..),
+  Phase(..),
   Shown(..),
   TlsError(..),
   absorbed,
+  checkedOptions,
+  closingFault,
+  configOf,
   defaultConnectOptions,
-  deliveredBytes,
   emptyShown,
+  held,
+  loopEnd,
+  phaseAfter,
+  phaseFault,
+  receivedInto,
   stepCell,
+  waitFor,
 }
-import lib.engine.{
-  Config(..),
-  Engine,
-  Input(..),
-  Negotiated,
-  Output(..),
-  configFor,
-  start,
-}
-
--- | Where a session stands beside its engine: reading, with data received
--- and not yet returned; the peer's close_notify read, with data not yet
--- returned; closed by `close`; or failed.
-data Phase = Reading Bytes | PeerDone Bytes | Shut | Failed TlsError
+import lib.engine.{Engine, Input(..), Negotiated, Output(..), start}
+import shell.client.{freshEntropy}
 
 {- | A TLS session with the host `h`: its socket, its engine's one cell,
-   where it stands, what the handshake agreed and the options it was opened
-   with. -}
+   where it stands, what the handshake agreed, the options it was opened
+   with, and its write and read turns, each true while no task holds it. -}
 export data AsyncSession (h : Authority Net) = AsyncSession {
   socket : Connection h,
   engineRef : Ref Engine,
   standing : Ref Phase,
   settled : Negotiated,
   terms : ConnectOptions,
+  writerIdle : Ref Bool,
+  readerIdle : Ref Bool,
 }
 
--- | The bytes of entropy one handshake takes: the random, the legacy
--- session id and the X25519 key, 32 each.
-entropyLength : Int
-entropyLength = 96
+-- # Turns
 
-{- | Fresh entropy for one handshake. `osEntropyBytes` gives the length
-   asked or stops the program, so `handshakeEntropy` refusing it would be a
-   broken host. -}
-freshEntropy : Unit -> <Rand> HandshakeEntropy
-freshEntropy _ =
-  match (handshakeEntropy
-    (B.fromArrayAssumeByteDomain (osEntropyBytes entropyLength)))
-    Ok entropy => entropy
-    Err why =>
-      panic "osEntropyBytes gave bytes handshakeEntropy refuses: \{debug why}"
+-- | Takes the turn `idle` stands for, if no task holds it.
+claimed : Ref Bool -> Bool
+claimed idle =
+  if !idle then
+    idle := False
+    True
+  else
+    False
 
--- | `d`, or one millisecond when it is shorter: a zero wait is a wait that
--- has already passed.
-atLeastOneMilli : Duration -> Duration
-atLeastOneMilli d = millis (max 1 (toMillis d))
-
--- | The wait of one handshake step: the lesser of `timeout` and the `left`
--- seconds rounded up to a millisecond.
-waitFor : Duration -> Float -> Duration
-waitFor timeout left =
-  atLeastOneMilli
-    (millis (min (toMillis timeout) (floatToInt (left * 1000.0) + 1)))
+{- | `act`, run holding the turn `idle` stands for: a task that finds it held
+   parks until it is given back and tries again, and the turn is given back
+   whatever `act` returns. -}
+holding : Ref Bool -> Async e a -> Async e a
+holding idle act = attempt ()
+  where
+    attempt _ = defer
+      taken <- liftIO (u => claimed idle)
+      if taken then defer
+        outcome <- act
+        let () = idle := True
+        deferPure outcome
+      else defer
+        _ <- awaitAny [waitFlag idle]
+        attempt ()
 
 -- # The handshake's steps
 
@@ -175,6 +192,18 @@ closedWith conn e = defer
   _ <- A.close conn
   deferPure (Err e)
 
+-- # Data after the handshake
+
+-- | What `net_async` gives when the wait it was given expires.
+waitExpired : String
+waitExpired = "timed out"
+
+-- | The error of a send or receive after the handshake that waited `wait`
+-- and failed with `why`.
+operationError : Duration -> String -> TlsError
+operationError wait why =
+  if why == waitExpired then OperationTimedOut wait else TransportFailed why
+
 -- | Every byte on the socket, within `wait`.
 sendOn : Duration ->
   Connection h ->
@@ -182,7 +211,7 @@ sendOn : Duration ->
   Async <Clock, Net h | e> (Result TlsError Unit)
 sendOn wait conn bytes = defer
   sent <- A.sendAllWithin wait conn bytes
-  deferPure (mapErr TransportFailed sent)
+  deferPure (mapErr (operationError wait) sent)
 
 -- | Up to `size` bytes from the socket, within `wait`.
 recvOn : Duration ->
@@ -192,7 +221,7 @@ recvOn : Duration ->
   Async <Clock, Net h | e> (Result TlsError Bytes)
 recvOn wait conn size _ = defer
   got <- A.recvWithin wait conn size
-  deferPure (mapErr TransportFailed got)
+  deferPure (mapErr (operationError wait) got)
 
 -- # The loop
 
@@ -232,53 +261,36 @@ fedAsync stepper send shown input = defer
   outputs <- stepped stepper input
   emittedAsync send shown outputs
 
-{- | Receives and feeds the engine until `done` holds of what the outputs
-   showed, the engine closes or the transport ends; `OverBudget` when
-   `budget` bytes have been received with none of these. The loop of
-   `lib.drive.driveUntil` over `Async` steps: the stepper reads the engine's
-   cell after each receive returns. -}
-driveAsync : (Input -> List Output) ->
-  (Bytes -> Async e (Result TlsError Unit)) ->
+{- | Receives and feeds each chunk through `feed` until `done` holds of what
+   the outputs showed, the engine closes or the transport ends; `OverBudget`
+   when `budget` bytes have been received with none of these. The loop of
+   `lib.drive.driveUntil` over `Async` steps, with its guard `loopEnd`:
+   `feed` steps the engine after each receive returns. -}
+driveAsync : (Shown -> Input -> Async e (Result TlsError Shown)) ->
   (Unit -> Async e (Result TlsError Bytes)) ->
   Int ->
   (Shown -> Bool) ->
   Shown ->
   Async e (Result TlsError Shown)
-driveAsync stepper send receive budget done = go
+driveAsync feed receive budget done = go
   where
-    go shown =
-      if done shown || isSome shown.fault || shown.transportEnded then
-        deferPure (Ok shown)
-      else if shown.bytesRead >= budget then
-        deferPure (Err (OverBudget budget))
-      else defer
+    go shown = match loopEnd budget done shown
+      Some ended => deferPure ended
+      None => defer
         got <- receive ()
         match got
           Err e => deferPure (Err e)
           Ok chunk =>
-            if B.isEmpty chunk then
-              deferPure (Ok ({ shown | transportEnded = True }))
+            let counted = receivedInto shown chunk
+            if counted.transportEnded then
+              deferPure (Ok counted)
             else defer
-              let counted =
-                { shown | bytesRead = shown.bytesRead + B.length chunk }
-              next <- fedAsync stepper send counted (Received chunk)
+              next <- feed counted (Received chunk)
               match next
                 Err e => deferPure (Err e)
                 Ok after => go after
 
 -- # Connecting
-
--- | Where a session stands after what a read showed.
-phaseAfter : Shown -> Phase
-phaseAfter shown = match shown.fault
-  Some e => Failed e
-  None =>
-    if shown.peerClosed then
-      PeerDone (deliveredBytes shown)
-    else if shown.transportEnded then
-      Failed PeerVanished
-    else
-      Reading (deliveredBytes shown)
 
 -- | The session once the handshake showed `shown`, or why there is none.
 established : ConnectOptions ->
@@ -297,6 +309,8 @@ established options conn cell shown = match (shown.fault, shown.negotiation)
         standing = Ref (phaseAfter shown),
         settled = agreed,
         terms = options,
+        writerIdle = Ref True,
+        readerIdle = Ref True,
       })
 
 -- | The handshake of the engine `start` gave, over `conn`.
@@ -321,8 +335,7 @@ handshake options conn deadline (engine, first) = defer
             A.recvWithin wait conn options.readChunk)
         let agreed = shown => isSome shown.negotiation
         ended <- driveAsync
-          (stepCell cell)
-          send
+          (fedAsync (stepCell cell) send)
           receive
           options.readBudget
           agreed
@@ -333,31 +346,33 @@ handshake options conn deadline (engine, first) = defer
 
 {- | A session with `host` on `port` whose certificate `store` vouches for
    as `host`, under `options`; the dial and the handshake share the
-   handshake deadline. -}
+   handshake deadline, and the clock that judges certificates is read once
+   the TCP connection is open. -}
 export
 connectWith : ConnectOptions ->
   (host : String) ->
   Int ->
   TrustStore ->
   Async <Clock, Net host, Rand | e> (Result TlsError (AsyncSession host))
-connectWith options host port store = match serverIdentity host
-  Err why => deferPure (Err (NotAnIdentity why))
-  Ok identity => defer
+connectWith options host port store = match (
+  checkedOptions options,
+  serverIdentity host,
+)
+  (Err e, _) => deferPure (Err e)
+  (_, Err why) => deferPure (Err (NotAnIdentity why))
+  (Ok _, Ok identity) => defer
     began <- liftIO (u => monotonic ())
-    entropy <- liftIO (u => freshEntropy ())
-    instant <- liftIO (u => nowDateTime ())
     let deadline =
       began + intToFloat (toMillis options.handshakeDeadline) / 1000.0
-    let config = { configFor (storeAnchors store) |
-      pathLimits = options.pathBounds,
-      limits = options.engineBounds,
-    }
     dialled <- A.connectWithin options.handshakeDeadline host port
     opened <- stepResult options deadline dialled
     match opened
       Err e => deferPure (Err e)
-      Ok conn =>
-        handshake options conn deadline (start config entropy instant identity)
+      Ok conn => defer
+        entropy <- liftIO (u => freshEntropy ())
+        instant <- liftIO (u => nowDateTime ())
+        let started = start (configOf options store) entropy instant identity
+        handshake options conn deadline started
 
 -- | `connectWith` the default options.
 export
@@ -377,6 +392,7 @@ failWith : AsyncSession h -> TlsError -> Async <Net h | e> (Result TlsError a)
 failWith session e = match !session.standing
   Shut => deferPure (Err SessionClosed)
   Failed first => deferPure (Err first)
+  FailedAfter _ first => deferPure (Err first)
   _ =>
     session.standing := Failed e
     closedWith session.socket e
@@ -386,18 +402,29 @@ writer : AsyncSession h ->
   Bytes ->
   Async <Clock, Net h | e> (Result TlsError Unit)
 writer session bytes =
-  sendOn (atLeastOneMilli session.terms.operationTimeout) session.socket bytes
+  sendOn session.terms.operationTimeout session.socket bytes
+
+-- | `writer`, the session failed by a write that fails: a write cut short
+-- leaves part of a record on the wire.
+failingWriter : AsyncSession h ->
+  Bytes ->
+  Async <Clock, Net h | e> (Result TlsError Unit)
+failingWriter session bytes = defer
+  sent <- writer session bytes
+  match sent
+    Err e => failWith session e
+    Ok () => deferPure (Ok ())
 
 -- | Sends `bytes` as application data.
 export
 send : AsyncSession h ->
   Bytes ->
   Async <Clock, Net h | e> (Result TlsError Unit)
-send session bytes = defer
+send session bytes = holding session.writerIdle (defer
   standing <- liftIO (u => !session.standing)
-  match standing
-    Failed e => deferPure (Err e)
-    _ => defer
+  match phaseFault standing
+    Some e => deferPure (Err e)
+    None => defer
       sent <- fedAsync
         (stepCell session.engineRef)
         (writer session)
@@ -410,72 +437,80 @@ send session bytes = defer
             failWith session SessionClosed
           else match shown.fault
             Some e => failWith session e
-            None => deferPure (Ok ())
+            None => deferPure (Ok ()))
 
--- | What the session holds to return, with no IO.
-held : AsyncSession h -> Result TlsError (Option Bytes)
-held session = match !session.standing
-  Failed e => Err e
-  Shut => Err SessionClosed
-  PeerDone got =>
-    if B.isEmpty got then
-      Ok None
-    else
-      session.standing := PeerDone empty
-      Ok (Some got)
-  Reading got =>
-    session.standing := Reading empty
-    Ok (Some got)
+-- | What the session holds to hand out, with no IO.
+handOut : AsyncSession h -> Result TlsError (Option Bytes)
+handOut session =
+  let (out, next) = held !session.standing
+  session.standing := next
+  out
 
-{- | The session once a read showed `seen`, unless another task ended it
-   while this one waited: that ending stands. -}
+{- | The session once a read showed `seen`, the socket closed if it failed,
+   unless another task ended it while this one waited: that ending stands. -}
 afterRead : AsyncSession h ->
   Shown ->
   Async <Net h | e> (Result TlsError (Option Bytes))
 afterRead session seen = match (!session.standing, phaseAfter seen)
   (Failed e, _) => deferPure (Err e)
+  (FailedAfter _ e, _) => deferPure (Err e)
   (Shut, _) => deferPure (Err SessionClosed)
-  (_, Failed e) => failWith session e
   (_, next) =>
     session.standing := next
-    deferPure (held session)
+    match phaseFault next
+      Some _ => defer
+        _ <- A.close session.socket
+        deferPure (handOut session)
+      None => deferPure (handOut session)
+
+{- | A `recv` whose wait expired: the session as it stands, unless a write of
+   the read or another task ended it meanwhile. -}
+expiredRead : AsyncSession h -> Duration -> Result TlsError (Option Bytes)
+expiredRead session wait = match !session.standing
+  Failed e => Err e
+  FailedAfter _ e => Err e
+  Shut => Err SessionClosed
+  Reading _ => Err (OperationTimedOut wait)
+  PeerDone _ => Err (OperationTimedOut wait)
 
 {- | The data of the next record or records; `None` once the peer's
    close_notify is read. -}
 export
 recv : AsyncSession h ->
   Async <Clock, Net h | e> (Result TlsError (Option Bytes))
-recv session = defer
+recv session = holding session.readerIdle (defer
   standing <- liftIO (u => !session.standing)
   match standing
     Reading got if B.isEmpty got => defer
       let options = session.terms
       let receive =
-        recvOn
-          (atLeastOneMilli options.operationTimeout)
-          session.socket
-          options.readChunk
+        recvOn options.operationTimeout session.socket options.readChunk
+      let feed =
+        shown input =>
+          holding
+            session.writerIdle
+            (fedAsync
+              (stepCell session.engineRef)
+              (failingWriter session)
+              shown
+              input)
       let arrived = shown => shown.deliveredLength > 0 || shown.peerClosed
-      read <- driveAsync
-        (stepCell session.engineRef)
-        (writer session)
-        receive
-        options.readBudget
-        arrived
-        emptyShown
+      read <- driveAsync feed receive options.readBudget arrived emptyShown
       match read
+        Err (OperationTimedOut wait) => deferPure (expiredRead session wait)
         Err e => failWith session e
         Ok seen => afterRead session seen
-    _ => deferPure (held session)
+    _ => deferPure (handOut session))
 
 {- | Sends close_notify and closes the socket, without waiting for the
    peer's. A second `close` does nothing. -}
 export
 close : AsyncSession h -> Async <Clock, Net h | e> (Result TlsError Unit)
-close session = defer
+close session = holding session.writerIdle (defer
   standing <- liftIO (u => !session.standing)
   match standing
     Failed e => deferPure (Err e)
+    FailedAfter _ e => deferPure (Err e)
     Shut => deferPure (Ok ())
     _ => defer
       sent <- fedAsync
@@ -490,18 +525,12 @@ close session = defer
         (Ok None, Err e) => Err e
         (Ok None, Ok ()) => Ok ()
       let () = session.standing := closedPhase outcome
-      deferPure outcome
+      deferPure outcome)
 
 -- | Where a session stands once `close` ended as `outcome`.
 closedPhase : Result TlsError Unit -> Phase
 closedPhase (Err e) = Failed e
 closedPhase (Ok ()) = Shut
-
--- | The failure closing showed: both sides closed is none.
-closingFault : Shown -> Option TlsError
-closingFault shown = match shown.fault
-  Some SessionClosed => None
-  other => other
 
 -- | What the handshake agreed.
 export

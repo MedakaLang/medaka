@@ -224,8 +224,9 @@ xcryptoBoundary = Boundary {
   deps = [],
 }
 
-{- | The `x509` instance: `lib` pure, fenced off from the test kit, loading
-   `xcrypto`'s `lib` and `vartime`. -}
+{- | The `x509` instance: `lib` pure, where the label `Trust` is allowed,
+   fenced off from the test kit, loading `xcrypto`'s `lib` and `vartime`;
+   and the zone `shell`, allowed `FileRead` and `Trust`. -}
 export
 x509Boundary : Boundary
 x509Boundary = { xcryptoBoundary |
@@ -239,8 +240,9 @@ x509Boundary = { xcryptoBoundary |
 }
 
 {- | The `tls` instance: `lib` pure, fenced off from the test kit, loading
-   `xcrypto/lib` and `x509/lib`. It reaches `xcrypto/vartime` only through
-   `x509/lib`, and may not spell it. -}
+   `xcrypto/lib` and `x509/lib`; and the zone `shell`, allowed `Net`, `Rand`
+   and `Clock`. It reaches `xcrypto/vartime` only through `x509/lib`, and
+   may not spell it. -}
 export
 tlsBoundary : Boundary
 tlsBoundary = { xcryptoBoundary |

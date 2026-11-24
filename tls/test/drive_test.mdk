@@ -8,10 +8,13 @@
    checked before the first, the transport's end, an engine that closes);
    and one text per constructor of `Reason` (each constructor of the sums
    its payloads are), of `Ending` and of `TlsError`: none empty, none holding
-   the `Debug` form of `Bytes`, each naming its value or its clause. -}
+   the `Debug` form of `Bytes`, each naming its value or its clause. They
+   also hold the remedy of a refused certificate by its refusal's class, the
+   peer's faults ending with what to do, the check of the options, and what
+   a session hands out after a read that delivered data and then failed. -}
 import bytes.{Bytes}
 import list.{replicate}
-import string.{contains}
+import string.{contains, endsWith}
 import test.{
   Expectation,
   expectAll,
@@ -20,7 +23,8 @@ import test.{
   expectNotEqual,
   expectTrue,
 }
-import time.{seconds}
+import time.{fromEpochSeconds, millis, seconds}
+import x509.lib.certificate.{Validity(..)}
 import x509.lib.chain.{PathRefusal(..), Position(..)}
 import x509.lib.names.{NameRefusal(..)}
 import x509.lib.parse_error.{ParseError(..)}
@@ -31,12 +35,20 @@ import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
 import lib.codec_error.{CodecError(..)}
 import lib.drive.{
   AlertFate(..),
+  CertificateRemedy(..),
+  ConnectOptions(..),
+  OptionRefusal(..),
   Shown(..),
   TlsError(..),
   absorbed,
+  certificateRemedy,
+  checkedOptions,
+  defaultConnectOptions,
   driveUntil,
   emptyShown,
   endingError,
+  held,
+  phaseAfter,
   stepCell,
 }
 import lib.engine.{Ending(..), Engine, Output(..)}
@@ -433,7 +445,11 @@ errorRows = [
     "DeadlinePassed"
     "handshakeDeadline"
     (display (DeadlinePassed (seconds 10))),
-  textRow "OverBudget" "1048576 bytes" (display (OverBudget 1048576)),
+  textRow
+    "OperationTimedOut"
+    "operationTimeout"
+    (display (OperationTimedOut (seconds 30))),
+  textRow "OverBudget" "at least 1048576 bytes" (display (OverBudget 1048576)),
   textRow "PeerVanished" "close_notify" (display PeerVanished),
   textRow
     "PeerAlert"
@@ -456,7 +472,196 @@ errorRows = [
     "NotAnIdentity"
     "subjectAltName"
     (display (NotAnIdentity NoSubjectAltName)),
+  textRow
+    "BadOptions of readChunk"
+    "readChunk is 0"
+    (display (BadOptions (ReadChunkBelowOne 0))),
+  textRow
+    "BadOptions of readBudget"
+    "readBudget is -3"
+    (display (BadOptions (ReadBudgetBelowOne -3))),
+  textRow
+    "BadOptions of operationTimeout"
+    "operationTimeout is 0ms"
+    (display (BadOptions (OperationTimeoutNotPositive (millis 0)))),
 ]
 
 test "domain: the text of every TlsError names its value and what to do, and holds no bytes" =
   expectRows errorRows
+
+-- # Remedies
+
+-- | The window of a certificate valid for its first day after the epoch.
+firstDay : Validity
+firstDay = Validity {
+  notBefore = fromEpochSeconds 0,
+  notAfter = fromEpochSeconds 86400,
+}
+
+-- | A row of a path refusal: the remedy of its class, and the text of the
+-- refusal holding `needle`, the remedy's words.
+remedyRow : String ->
+  CertificateRemedy ->
+  String ->
+  PathRefusal ->
+  (String, Expectation)
+remedyRow label remedy needle refusal = (
+  label,
+  expectAll [
+    expectEqual remedy (certificateRemedy refusal),
+    expectTrue
+      (contains needle (display (CertificateRefused BadCertificate refusal))),
+  ],
+)
+
+test "domain: a refused certificate's text gives the remedy of its refusal's class" = expectRows
+  [
+    remedyRow
+      "a name refusal"
+      CheckHostName
+      "host name"
+      (NameRefused NoSubjectAltName Leaf),
+    remedyRow "no issuer" CheckTrustStore "trust store" (NoIssuer Leaf),
+    remedyRow
+      "a validity window"
+      CheckValidity
+      "clock"
+      (OutsideValidity (fromEpochSeconds 172800) firstDay Leaf),
+    remedyRow
+      "an algorithm"
+      CheckServerChain
+      "server's operator"
+      (AlgorithmRefused (HighTagNumber 9) Leaf),
+    remedyRow
+      "a path length"
+      CheckServerChain
+      "server's operator"
+      (PathLengthExceeded 0 1 (Intermediate 1)),
+    remedyRow
+      "a key usage"
+      CheckServerChain
+      "server's operator"
+      (NoServerAuth Leaf),
+    remedyRow
+      "a constraint"
+      CheckServerChain
+      "server's operator"
+      NameConstraintsInLeaf,
+  ]
+
+-- | What a user is told to do about a fault of the peer's.
+peerAction : String
+peerAction = "nothing to change locally: report it to the server's operator"
+
+-- | A row of a `Reason` whose text ends with `peerAction`.
+peerFaultRow : String -> Reason -> (String, Expectation)
+peerFaultRow label reason =
+  (label, expectTrue (endsWith peerAction (display reason)))
+
+test "domain: the text of a fault of the peer's ends with what to do, and a bound of this client's names its own remedy" = expectRows
+  [
+    peerFaultRow
+      "CodecRefused"
+      (CodecRefused (RecordTooLong 3 "length" 20000 16640)),
+    peerFaultRow "RecordRefused BadTag" (RecordRefused (BadTag 40)),
+    peerFaultRow "OutOfState" (OutOfState SecondRetry),
+    peerFaultRow "OfferMismatch" (OfferMismatch SessionIdNotEchoed),
+    peerFaultRow "FinishedRefused" FinishedRefused,
+    (
+      "TooManyCertificates",
+      expectFalse (contains peerAction (display (TooManyCertificates 10 11))),
+    ),
+  ]
+
+-- # Options
+
+-- | The check of the default options with one field changed.
+checkedWith : (ConnectOptions -> ConnectOptions) ->
+  Result TlsError ConnectOptions
+checkedWith change = checkedOptions (change defaultConnectOptions)
+
+test "domain: checkedOptions refuses each field no connection can use, and passes the defaults" = expectRows
+  [
+    (
+      "the defaults",
+      expectEqual (Ok defaultConnectOptions) (checkedWith identity),
+    ),
+    (
+      "readChunk 0",
+      expectEqual
+        (Err (BadOptions (ReadChunkBelowOne 0)))
+        (checkedWith (o => { o | readChunk = 0 })),
+    ),
+    (
+      "readChunk -1",
+      expectEqual
+        (Err (BadOptions (ReadChunkBelowOne -1)))
+        (checkedWith (o => { o | readChunk = -1 })),
+    ),
+    (
+      "readBudget 0",
+      expectEqual
+        (Err (BadOptions (ReadBudgetBelowOne 0)))
+        (checkedWith (o => { o | readBudget = 0 })),
+    ),
+    (
+      "operationTimeout 0",
+      expectEqual
+        (Err (BadOptions (OperationTimeoutNotPositive (millis 0))))
+        (checkedWith (o => { o | operationTimeout = millis 0 })),
+    ),
+    (
+      "operationTimeout -5",
+      expectEqual
+        (Err (BadOptions (OperationTimeoutNotPositive (millis -5))))
+        (checkedWith (o => { o | operationTimeout = millis -5 })),
+    ),
+  ]
+
+-- # What a session hands out
+
+-- | What three calls hand out, one after the other, from where a session
+-- stands after a read that showed `shown`.
+handedOut : Shown -> List (Result TlsError (Option Bytes))
+handedOut shown =
+  let (first, once) = held (phaseAfter shown)
+  let (second, twice) = held once
+  [first, second, fst (held twice)]
+
+-- | Data a read delivered.
+hello : Bytes
+hello = asBytes [72, 69, 76, 76, 79]
+
+-- | The refusal of `refusalEnding`, its alert withheld.
+withheldRefusal : TlsError
+withheldRefusal = LocalRefusal DecryptError FinishedRefused AlertWithheld
+
+test "domain: data delivered before a failure in the same read is handed out first, then the failure, which sticks" = expectRows
+  [
+    (
+      "data, then a refusal",
+      expectEqual
+        [Ok (Some hello), Err withheldRefusal, Err withheldRefusal]
+        (handedOut (absorbed emptyShown [Deliver hello, Closed refusalEnding])),
+    ),
+    (
+      "a refusal alone",
+      expectEqual
+        [Err withheldRefusal, Err withheldRefusal, Err withheldRefusal]
+        (handedOut (absorbed emptyShown [Closed refusalEnding])),
+    ),
+    (
+      "data, then the transport's end without close_notify",
+      expectEqual
+        [Ok (Some hello), Err PeerVanished, Err PeerVanished]
+        (handedOut { absorbed emptyShown [Deliver hello] |
+          transportEnded = True,
+        }),
+    ),
+    (
+      "data, then close_notify",
+      expectEqual
+        [Ok (Some hello), Ok None, Ok None]
+        (handedOut (absorbed emptyShown [Deliver hello, PeerClosed])),
+    ),
+  ]

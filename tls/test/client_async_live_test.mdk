@@ -15,31 +15,62 @@
    again by a later `send` and `recv`; and two connections sending different
    client randoms (the second field of the server's key-log lines).
 
+   Against a Python peer that decides every byte it writes (`peerProgram`):
+   two tasks sending at once while the peer reads nothing, so a write parks
+   on a full socket, every line reaching the peer in order; one task sending
+   while another receives a KeyUpdate that asks for an answer; two tasks
+   receiving from one session, every byte delivered once; a `recv` that
+   times out, before data and in the middle of a record, which loses
+   nothing; a `send` that times out, which sticks; and data with a bad
+   record in one read, which gives the data first, through each driver.
+
    Each connection reads the clock after the server has made its
    certificates, inside `connect`. Runs natively only: it spawns a process
    and opens a socket. -}
-import async.{Async, concurrent, runAsync}
+import async.{Async, concurrent, liftIO, runAsync}
 import base64 as B64
 import bytes as B
 import bytes.{Bytes}
+import io.{runVerb}
+import shell.client as C
 import shell.client_async as A
 import shell.client_async.{AsyncSession}
-import list.{nub}
+import list.{drop, nub, replicate, sort, take}
 import string.{contains, join, lines, reverse, split, startsWith}
 import test.{
-  Expectation, expectAll, expectEqual, expectNotEqual, expectTrue, fail
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectFalse,
+  expectLessThan,
+  expectNotEqual,
+  expectTextContainsAll,
+  expectTrue,
+  fail,
 }
+import test_process.{scratchDir}
+import time.{Duration, millis, monotonic, toMillis}
 import x509.lib.trust.{TrustStore, rootsFromPem}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
-import lib.drive.{TlsError(..)}
+import lib.drive.{
+  AlertFate(..),
+  ConnectOptions(..),
+  TlsError(..),
+  defaultConnectOptions,
+}
 import lib.engine.{Negotiated(..)}
+import lib.handshake_rules.{Reason(..)}
+import lib.record_protection.{ProtectionError(..)}
+import testkit.authority.{LeafKey(..), makeAuthority}
 import testkit.openssl_server.{
   ClientAuth(..),
+  Launch(..),
   ServerEnd(..),
   ServerInfo(..),
   ServerMode(..),
   ServerSetup(..),
   defaultSetup,
+  withLaunch,
   withScratchServer,
 }
 
@@ -340,3 +371,509 @@ test "live: two connections send different client randoms" = match (
       "each key log should hold one client random, not \{debug one} and \{debug two}"
   (Err why, _) => fail why
   (_, Err why) => fail why
+
+-- # A peer that controls every byte
+
+{- | The TLS peer of the rows below, a Python program run as
+   `python3 -I -c <program> <dir> <mode> <arguments>`: Python's `ssl` over
+   memory buffers, so the peer decides which bytes it writes and when. It
+   serves the leaf of the authority in `dir` on `::1`, prints its port as
+   openssl's server does, completes the handshake and then, by mode:
+
+   - `noread SECONDS TOTAL`, with a receive buffer of 16 KiB: reads nothing
+     for `SECONDS`, then reads up to `TOTAL` bytes of data and prints how
+     many, and how many lines are out of order for their tag (each line is
+     a tag, a number counting from one per tag, and padding);
+   - `keyupdate SECONDS TOTAL`: sends a KeyUpdate that asks for one, sealed
+     by hand from its key log, reads nothing for `SECONDS`, reads up to
+     `TOTAL` bytes, prints how many, then sends `done` under its next keys;
+   - `echo TOTAL`: reads `TOTAL` bytes, sends each line back as a record of
+     its own, then close_notify;
+   - `delay SECONDS`: sends `late data` after `SECONDS`;
+   - `split SECONDS`: sends half of one record, and the rest after
+     `SECONDS`;
+   - `silent SECONDS`: reads nothing for `SECONDS`;
+   - `junk`: sends a record of data and a record that fails its tag in one
+     write.
+
+   Then it reads until the client's close_notify or end, and exits; it ends
+   itself after a minute in any case. A refusal of `ssl` prints
+   `ssl error <reason>`. The hand-sealed records use the one suite offered,
+   ChaCha20-Poly1305, from Python's `cryptography`. -}
+peerProgram : String
+peerProgram =
+  r"""import hashlib, hmac, os, signal, socket, ssl, struct, sys, time
+signal.alarm(60)
+d, mode, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+def say(m):
+    print('peer: ' + m, flush=True)
+with open(os.path.join(d, 'chain.pem'), 'w') as f:
+    f.write(open(os.path.join(d, 'leaf.pem')).read() + open(os.path.join(d, 'inter.pem')).read())
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+ctx.load_cert_chain(os.path.join(d, 'chain.pem'), os.path.join(d, 'leaf.key'))
+ctx.num_tickets = 0
+ctx.keylog_filename = os.path.join(d, 'keylog.txt')
+ls = socket.socket(socket.AF_INET6)
+ls.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
+ls.bind(('::1', 0))
+ls.listen(1)
+print('ACCEPT [::1]:%d' % ls.getsockname()[1], flush=True)
+ls.settimeout(30)
+conn, _ = ls.accept()
+inc, out = ssl.MemoryBIO(), ssl.MemoryBIO()
+tls = ctx.wrap_bio(inc, out, server_side=True)
+def flush():
+    data = out.read()
+    if data:
+        conn.sendall(data)
+def take(total, seconds):
+    got = b''
+    end = time.monotonic() + seconds
+    while len(got) < total and time.monotonic() < end:
+        conn.settimeout(max(0.01, end - time.monotonic()))
+        try:
+            chunk = conn.recv(1 << 20)
+        except (socket.timeout, OSError):
+            break
+        if not chunk:
+            say('client ended')
+            break
+        inc.write(chunk)
+        while True:
+            try:
+                piece = tls.read(1 << 20)
+            except ssl.SSLWantReadError:
+                break
+            except ssl.SSLZeroReturnError:
+                say('close_notify read')
+                return got
+            except ssl.SSLError as e:
+                say('ssl error %s' % e.reason)
+                return got
+            if not piece:
+                break
+            got += piece
+    return got
+def label(secret, name, length):
+    full = b'tls13 ' + name
+    info = struct.pack('>H', length) + bytes([len(full)]) + full + b'\x00'
+    t, okm, i = b'', b'', 1
+    while len(okm) < length:
+        t = hmac.new(secret, t + info + bytes([i]), hashlib.sha256).digest()
+        okm, i = okm + t, i + 1
+    return okm[:length]
+def sealed(secret, content, ctype):
+    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+    key, iv = label(secret, b'key', 32), label(secret, b'iv', 12)
+    inner = content + bytes([ctype])
+    header = bytes([23, 3, 3]) + struct.pack('>H', len(inner) + 16)
+    return header + ChaCha20Poly1305(key).encrypt(iv, inner, header)
+def secret0():
+    for line in open(os.path.join(d, 'keylog.txt')):
+        parts = line.split()
+        if len(parts) == 3 and parts[0] == 'SERVER_TRAFFIC_SECRET_0':
+            return bytes.fromhex(parts[2])
+while True:
+    try:
+        tls.do_handshake()
+        flush()
+        break
+    except ssl.SSLWantReadError:
+        flush()
+        got = conn.recv(65536)
+        if not got:
+            say('client ended the handshake')
+            sys.exit(0)
+        inc.write(got)
+say('handshake done')
+if mode == 'noread':
+    time.sleep(float(args[0]))
+    got = take(int(args[1]), 20)
+    say('read %d bytes' % len(got))
+    seen, late = {}, 0
+    for line in got.split(b'\n')[:-1]:
+        tag, number = (line.split(b' ') + [b''])[:2]
+        seen[tag] = seen.get(tag, 0) + 1
+        late += number != str(seen[tag]).encode()
+    say('lines out of order %d' % late)
+elif mode == 'keyupdate':
+    first = secret0()
+    conn.sendall(sealed(first, bytes([24, 0, 0, 1, 1]), 22))
+    say('sent KeyUpdate update_requested')
+    time.sleep(float(args[0]))
+    got = take(int(args[1]), 20)
+    say('read %d bytes' % len(got))
+    conn.sendall(sealed(label(first, b'traffic upd', 32), b'done\n', 23))
+elif mode == 'echo':
+    got = take(int(args[0]), 20)
+    for line in got.split(b'\n')[:-1]:
+        tls.write(line + b'\n')
+    try:
+        tls.unwrap()
+    except ssl.SSLWantReadError:
+        pass
+    flush()
+    say('echoed %d bytes' % len(got))
+elif mode == 'delay':
+    time.sleep(float(args[0]))
+    tls.write(b'late data\n')
+    flush()
+elif mode == 'split':
+    tls.write(b'one whole record\n')
+    data = out.read()
+    conn.sendall(data[:len(data) // 2])
+    time.sleep(float(args[0]))
+    conn.sendall(data[len(data) // 2:])
+elif mode == 'silent':
+    time.sleep(float(args[0]))
+elif mode == 'junk':
+    tls.write(b'HELLO-DATA')
+    conn.sendall(out.read() + bytes([23, 3, 3, 0, 32]) + bytes(32))
+take(1 << 30, 10)
+say('done')
+"""
+
+-- | The seconds the peer has to exit by itself once a row is done.
+peerExitSeconds : Int
+peerExitSeconds = 20
+
+-- | The launch of the peer in `dir` with the mode and arguments `words`.
+peerLaunch : String -> List String -> Launch
+peerLaunch dir words = Launch {
+  peerName = "the Python TLS peer",
+  toolName = "python3",
+  arguments = ["-I", "-c", peerProgram, dir] ++ words,
+  workDir = dir,
+  holdsStdin = False,
+  waitSeconds = peerExitSeconds,
+  logPath = "\{dir}/keylog.txt",
+}
+
+{- | `body` over the port of the peer run with `words` and a store that trusts
+   its root, in a scratch directory removed after it; and what the peer
+   left. -}
+withPeer : List String ->
+  (Int -> TrustStore -> <e> Result String a) ->
+  <Clock, Exec, FileRead, FileWrite, Trust "custom" | e> Result String (a, ServerEnd)
+withPeer words body = do
+  dir <- scratchDir ()
+  let ran = do
+    root <- makeAuthority dir EcLeaf
+    store <- mapErr display (rootsFromPem (pemOf root))
+    withLaunch (peerLaunch dir words) (port => body port store)
+  match (ran, runVerb "rm" ["-rf", dir])
+    (_, Ok (0, _, _)) => ran
+    (Err why, _) => Err "\{why}; and \{dir} could not be removed"
+    (Ok _, _) => Err "\{dir} could not be removed"
+
+{- | `check` of what `body` returns over a session with the peer run with
+   `words`, opened under `options`, and of what the peer printed. -}
+peerRow : List String ->
+  ConnectOptions ->
+  (AsyncSession "localhost" -> Async <Clock, Net "localhost", Rand> a) ->
+  (a -> String -> Expectation) ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
+peerRow words options body check =
+  let run =
+    port store => runAsync (defer
+      opened <- A.connectWith options "localhost" port store
+      match opened
+        Err e => deferPure (Err (display e))
+        Ok session => defer
+          value <- body session
+          deferPure (Ok value))
+  match withPeer words run
+    Err why => fail why
+    Ok (value, ended) => check value ended.stdout
+
+-- # Tasks that share a session
+
+-- | The sends of each sending task.
+sendsPerTask : Int
+sendsPerTask = 20
+
+-- | The lines of each send.
+linesPerSend : Int
+linesPerSend = 1000
+
+-- | The seconds a peer reads nothing while a task sends.
+stallSeconds : Float
+stallSeconds = 2.0
+
+-- | The lines of `tag` that `sends` sends carry: the tag, a number counting
+-- from one, padding.
+taggedLines : String -> Int -> List String
+taggedLines tag sends =
+  map
+    (i => "\{tag} \{i} padding padding padding padding padding\n")
+    [1..=sends * linesPerSend]
+
+-- | The bytes of `lines`.
+bytesOf : List String -> Bytes
+bytesOf lines = B.encodeUtf8 (join "" lines)
+
+-- | Sends `lines`, `linesPerSend` to a send, and gives no bytes.
+sendInGroups : AsyncSession h ->
+  List String ->
+  Async <Clock, Net h | e> (Result TlsError Bytes)
+sendInGroups _ [] = deferPure (Ok empty)
+sendInGroups session pending = defer
+  sent <- A.send session (bytesOf (take linesPerSend pending))
+  match sent
+    Err e => deferPure (Err e)
+    Ok () => sendInGroups session (drop linesPerSend pending)
+
+test "live: two tasks send at once to a peer that reads nothing for a while, and every record reaches it in order" =
+  let total =
+    B.length
+      (bytesOf (taggedLines "A" sendsPerTask ++ taggedLines "B" sendsPerTask))
+  peerRow
+    ["noread", floatToString stallSeconds, intToString total]
+    defaultConnectOptions
+    (session => defer
+      both <- concurrent [
+        sendInGroups session (taggedLines "A" sendsPerTask),
+        sendInGroups session (taggedLines "B" sendsPerTask),
+      ]
+      closed <- A.close session
+      deferPure (both, closed))
+    ((both, closed) stdout => expectAll [
+      expectEqual [Ok empty, Ok empty] both,
+      expectEqual (Ok ()) closed,
+      expectTextContainsAll
+        ["peer: read \{total} bytes\n", "peer: lines out of order 0\n"]
+        stdout,
+      expectFalse (contains "ssl error" stdout),
+    ])
+
+-- | One `recv`, as bytes.
+recvOnce : AsyncSession h -> Async <Clock, Net h | e> (Result TlsError Bytes)
+recvOnce session = defer
+  got <- A.recv session
+  deferPure (map (optionOr empty) got)
+
+test "live: one task sends while another receives a KeyUpdate that asks for an answer, and the answer and the data reach the peer in order" =
+  let total = B.length (bytesOf (taggedLines "A" sendsPerTask))
+  peerRow
+    ["keyupdate", floatToString stallSeconds, intToString total]
+    defaultConnectOptions
+    (session => defer
+      both <- concurrent [
+        recvOnce session,
+        sendInGroups session (taggedLines "A" sendsPerTask),
+      ]
+      closed <- A.close session
+      deferPure (both, closed))
+    ((both, closed) stdout => expectAll [
+      expectEqual [Ok (B.encodeUtf8 "done\n"), Ok empty] both,
+      expectEqual (Ok ()) closed,
+      expectTextContainsAll ["peer: read \{total} bytes\n"] stdout,
+      expectFalse (contains "ssl error" stdout),
+    ])
+
+-- | The lines of the two-receiver row.
+echoLines : List String
+echoLines = map (i => "echo line \{i}\n") [1..=200]
+
+-- | Options that read a few bytes at a time, so a record takes several
+-- receives.
+smallReads : ConnectOptions
+smallReads = { defaultConnectOptions | readChunk = 64 }
+
+-- | Receives until it holds `wanted` bytes or `recv` is `None`.
+recvAtLeast : AsyncSession h ->
+  Int ->
+  Async <Clock, Net h | e> (Result TlsError Bytes)
+recvAtLeast session wanted = go empty
+  where
+    go got =
+      if B.length got >= wanted then
+        deferPure (Ok got)
+      else defer
+        next <- A.recv session
+        match next
+          Err e => deferPure (Err e)
+          Ok None => deferPure (Ok got)
+          Ok (Some more) => go (B.concat [got, more])
+
+test "live: two tasks receive from one session, each about half the echoes, and every byte is delivered once" =
+  let sent = bytesOf echoLines
+  let half = B.length sent / 2
+  peerRow
+    ["echo", intToString (B.length sent)]
+    smallReads
+    (session => defer
+      written <- A.send session sent
+      both <- concurrent [recvAtLeast session half, recvAtLeast session half]
+      closed <- A.close session
+      deferPure (written, both, closed))
+    ((written, both, closed) _ => match both
+      [Ok first, Ok second] => expectAll [
+        expectEqual (Ok ()) written,
+        expectEqual (Ok ()) closed,
+        expectNotEqual empty first,
+        expectNotEqual empty second,
+        expectEqual
+          (sort (lines (join "" echoLines)))
+          (sort (lines (B.decodeUtf8Lossy (B.concat [first, second])))),
+      ]
+      other => fail "the two receivers ended as \{debug other}")
+
+-- # Timeouts after the handshake
+
+-- | A per-operation timeout well under `stallSeconds`.
+shortTimeout : Duration
+shortTimeout = millis 300
+
+-- | Options with `shortTimeout`.
+shortOptions : ConnectOptions
+shortOptions = { defaultConnectOptions | operationTimeout = shortTimeout }
+
+-- | Calls `recv` while it times out, at most `left` times.
+recvPastTimeouts : AsyncSession h ->
+  Int ->
+  Async <Clock, Net h | e> (Result TlsError (Option Bytes))
+recvPastTimeouts session left = defer
+  got <- A.recv session
+  match got
+    Err (OperationTimedOut _) =>
+      if left <= 1 then deferPure got else recvPastTimeouts session (left - 1)
+    other => deferPure other
+
+{- | A `recv` that times out, then `recv` until it does not, then a `send` and
+   `close`: what each gave. -}
+timeoutThenData : AsyncSession h ->
+  Async <Clock, Net h | e> (Result TlsError (Option Bytes), Result TlsError (Option Bytes), Result TlsError Unit, Result TlsError Unit)
+timeoutThenData session = defer
+  first <- A.recv session
+  later <- recvPastTimeouts session maxReads
+  sent <- A.send session (B.encodeUtf8 "still usable\n")
+  closed <- A.close session
+  deferPure (first, later, sent, closed)
+
+-- | The judgement of a row whose data arrives after a timeout: `text` comes
+-- whole, and the session is usable after.
+deliveredLate : String ->
+  (Result TlsError (Option Bytes), Result TlsError (Option Bytes), Result TlsError Unit, Result TlsError Unit) ->
+  String ->
+  Expectation
+deliveredLate text (first, later, sent, closed) _ = expectAll [
+  expectEqual (Err (OperationTimedOut shortTimeout)) first,
+  expectEqual (Ok (Some (B.encodeUtf8 text))) later,
+  expectEqual (Ok ()) sent,
+  expectEqual (Ok ()) closed,
+]
+
+test "live: a recv that times out loses nothing, and the data that arrives after is returned by the next" =
+  peerRow
+    ["delay", floatToString stallSeconds]
+    shortOptions
+    timeoutThenData
+    (deliveredLate "late data\n")
+
+test "live: a recv that times out in the middle of a record keeps the part read, and the next returns the record whole" =
+  peerRow
+    ["split", floatToString stallSeconds]
+    shortOptions
+    timeoutThenData
+    (deliveredLate "one whole record\n")
+
+-- | A mebibyte of lines.
+mebibyte : Bytes
+mebibyte =
+  B.concat
+    (replicate
+      16384
+      (B.encodeUtf8
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n"))
+
+-- | The most mebibytes a send loop sends: more than the socket buffers of a
+-- peer that reads nothing hold.
+maxMebibytes : Int
+maxMebibytes = 96
+
+-- | Sends `mebibyte` until a send fails, at most `left` times.
+sendUntilFailure : AsyncSession h ->
+  Int ->
+  Async <Clock, Net h | e> (Result TlsError Unit)
+sendUntilFailure session left = defer
+  sent <- A.send session mebibyte
+  match sent
+    Ok () =>
+      if left <= 1 then deferPure sent else sendUntilFailure session (left - 1)
+    Err e => deferPure (Err e)
+
+-- | The seconds the silent peer reads nothing: past every send of its row.
+silentSeconds : Float
+silentSeconds = 6.0
+
+-- | The monotonic clock, read when the task runs.
+clockNow : Unit -> Async <Clock | e> Float
+clockNow _ = liftIO (u => monotonic ())
+
+-- | The seconds an operation of a failed session may take: well under
+-- `shortTimeout`, since it waits on nothing.
+noWaitSeconds : Float
+noWaitSeconds = intToFloat (toMillis shortTimeout) / 2000.0
+
+test "live: a send that times out ends the session, and the timeout sticks with no further wait" =
+  peerRow
+    ["silent", floatToString silentSeconds]
+    shortOptions
+    (session => defer
+      first <- sendUntilFailure session maxMebibytes
+      began <- clockNow ()
+      second <- A.send session (B.encodeUtf8 "again\n")
+      ended <- clockNow ()
+      received <- A.recv session
+      closed <- A.close session
+      deferPure (first, (second, ended - began), received, closed))
+    ((first, (second, took), received, closed) _ => expectAll [
+      expectEqual (Err (OperationTimedOut shortTimeout)) first,
+      expectEqual (Err (OperationTimedOut shortTimeout)) second,
+      expectLessThan noWaitSeconds took,
+      expectEqual (Err (OperationTimedOut shortTimeout)) received,
+      expectEqual (Err (OperationTimedOut shortTimeout)) closed,
+    ])
+
+-- # Data before an error
+
+-- | The refusal of the record that fails its tag.
+junkRefusal : TlsError
+junkRefusal =
+  LocalRefusal BadRecordMac (RecordRefused (BadTag 32)) AlertTransmitted
+
+-- | The judgement of the rows whose peer sends data and a bad record in one
+-- write: the data first, then the refusal, which sticks.
+dataThenRefusal : (Result TlsError (Option Bytes), Result TlsError (Option Bytes), Result TlsError (Option Bytes)) ->
+  String ->
+  Expectation
+dataThenRefusal (first, second, third) _ = expectAll [
+  expectEqual (Ok (Some (B.encodeUtf8 "HELLO-DATA"))) first,
+  expectEqual (Err junkRefusal) second,
+  expectEqual (Err junkRefusal) third,
+]
+
+test "live: data and a bad record in one read give the data first and then the refusal, which sticks, through the non-blocking driver" =
+  peerRow
+    ["junk"]
+    defaultConnectOptions
+    (session => defer
+      first <- A.recv session
+      second <- A.recv session
+      third <- A.recv session
+      deferPure (first, second, third))
+    dataThenRefusal
+
+test "live: data and a bad record in one read give the data first and then the refusal, which sticks, through the blocking driver" =
+  let run =
+    port store => do
+      session <- mapErr display (C.connect "localhost" port store)
+      let first = C.recv session
+      let second = C.recv session
+      let third = C.recv session
+      Ok (first, second, third)
+  match withPeer ["junk"] run
+    Err why => fail why
+    Ok (outcome, ended) => dataThenRefusal outcome ended.stdout

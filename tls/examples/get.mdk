@@ -2,8 +2,10 @@
 
    The trust store is the machine's CA bundle (`systemRoots`), and the
    session is to the one host named below. `medaka manifest` of this file
-   lists what the program may do: read the bundle, open a connection to that
-   host, draw entropy and read the clock. -}
+   lists what the program may do: read the bundle at each of the six paths
+   `systemRoots` tries, open a connection to that host, draw entropy, read
+   the clock, print to standard output, and trust the system's roots
+   (`Trust "system"`). -}
 import bytes as B
 import bytes.{Bytes}
 import string.{contains, split}

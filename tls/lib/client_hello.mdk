@@ -137,7 +137,8 @@ public export data EntropyRefusal =
 partLength : Int
 partLength = 32
 
--- | The bytes of a `HandshakeEntropy`.
+-- | The bytes of a `HandshakeEntropy`: what a driver draws for one handshake.
+export
 entropyLength : Int
 entropyLength = 3 * partLength
 

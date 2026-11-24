@@ -17,7 +17,12 @@
 
    After each row the peer's port refuses a connection and the bracket
    reports its exit status: the peer was stopped, not left to its own
-   lifetime. Runs natively only: it starts `python3` and opens sockets. -}
+   lifetime.
+
+   Options no connection can use (a `readChunk` or `readBudget` below one,
+   an `operationTimeout` that is not positive) are refused as `BadOptions`
+   by each driver before it dials a port no peer listens on. Runs natively
+   only: it starts `python3` and opens sockets. -}
 import async.{runAsync}
 import net as N
 import shell.client as C
@@ -27,10 +32,15 @@ import test.{
   expectTrue, fail
 }
 import test_process.{underRoot}
-import time.{Duration, monotonic, seconds}
+import time.{Duration, millis, monotonic, seconds}
 import x509.lib.trust.{TrustStore, rootsFromPem}
 import xcrypto.testkit.wycheproof.{expectRows}
-import lib.drive.{ConnectOptions(..), TlsError(..), defaultConnectOptions}
+import lib.drive.{
+  ConnectOptions(..),
+  OptionRefusal(..),
+  TlsError(..),
+  defaultConnectOptions,
+}
 import testkit.openssl_server.{Launch(..), ServerEnd(..), withLaunch}
 
 -- # The peers
@@ -228,3 +238,55 @@ test "hostile socket: a peer that fragments a ServerHello into one-byte records 
   FragmentPeer
   budgetOptions
   (outcome _ => expectEqual (Err (OverBudget loweredBudget)) outcome)
+
+-- # Options no connection can use
+
+-- | A port no peer listens on: a driver that dialled it would fail there, so
+-- a refusal of the options comes before the dial.
+unlistenedPort : Int
+unlistenedPort = 1
+
+-- | Each field of the options at a value no connection can use, and its
+-- refusal.
+unusable : List (String, ConnectOptions, OptionRefusal)
+unusable = [
+  (
+    "readChunk 0",
+    { defaultConnectOptions | readChunk = 0 },
+    ReadChunkBelowOne 0,
+  ),
+  (
+    "readChunk -1",
+    { defaultConnectOptions | readChunk = -1 },
+    ReadChunkBelowOne -1,
+  ),
+  (
+    "readBudget 0",
+    { defaultConnectOptions | readBudget = 0 },
+    ReadBudgetBelowOne 0,
+  ),
+  (
+    "operationTimeout 0",
+    { defaultConnectOptions | operationTimeout = millis 0 },
+    OperationTimeoutNotPositive (millis 0),
+  ),
+]
+
+-- | The row of one unusable value through one driver.
+refusalRow : TrustStore ->
+  (String, ConnectOptions, OptionRefusal) ->
+  (Driver, String) ->
+  <Clock, Net "127.0.0.1", Rand> (String, Expectation)
+refusalRow store (label, options, refusal) (driver, name) = (
+  "\{label}, \{name}",
+  expectEqual
+    (Err (BadOptions refusal))
+    (attempt driver options store unlistenedPort),
+)
+
+test "hostile socket: options no connection can use are refused by each driver before it dials" =
+  match bundleStore ()
+    Err why => fail why
+    Ok store =>
+      expectRows
+        (flatMap (value => map (refusalRow store value) drivers) unusable)

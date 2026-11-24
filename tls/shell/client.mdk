@@ -11,9 +11,11 @@
    # Entropy and the clock
 
    `connect` draws 96 bytes of `osEntropyBytes` for the handshake, fresh per
-   connection, and reads the clock for the instant certificates are judged
-   at and for the handshake's deadline. Nothing after the handshake reads a
-   clock: `send`, `recv` and `close` perform `Net` alone.
+   connection (`freshEntropy`, which the non-blocking driver shares), and
+   reads the clock once the TCP connection is open: for the instant
+   certificates are judged at and for the handshake's deadline. Nothing
+   after the handshake reads a clock: `send`, `recv` and `close` perform
+   `Net` alone.
 
    # The engine cell
 
@@ -24,57 +26,56 @@
 
    # Bounds
 
-   Each receive of the handshake waits the lesser of the per-operation
-   timeout and what is left of the deadline, at least a millisecond (a zero
-   timeout would mean none); a deadline is judged passed by the clock, not
-   by the host's message. The handshake, and each `recv`, read at most
-   `readBudget` bytes. After the handshake each send or receive waits the
-   per-operation timeout. The DNS lookup and TCP connect of `net.connect`
-   take no timeout and lie outside the deadline.
+   `connectWith` refuses options no connection can use (`lib.drive`'s
+   `checkedOptions`). Each receive of the handshake waits the lesser of the
+   per-operation timeout and what is left of the deadline; a deadline is
+   judged passed by the clock, not by the host's message. The handshake,
+   and each `recv`, compare the bytes read with `readBudget` before each
+   receive, so a call reads at most `readBudget + readChunk - 1` bytes.
+   After the handshake each send or receive waits the per-operation
+   timeout, and one that expires is the transport's failure, since no clock
+   is read to tell it from another. The DNS lookup and TCP connect of
+   `net.connect` take no timeout and lie outside the deadline.
 
    # Endings
 
    Every failure is a `TlsError`, and it sticks: the socket is closed when
    it is met, and a later operation returns it with no step and no IO.
-   `recv` gives the data of the next record or
-   records; it is `None` once the peer's close_notify is read, and a TCP end
-   without one is `PeerVanished`. `close` sends close_notify and closes the
-   socket without waiting for the peer's. A `send` after `close` is
-   `SessionClosed`, the engine's `Unsent`; a `recv` after it is the same. -}
+   `recv` gives the data of the next record or records; data the engine
+   delivered before a failure in the same read is given first, and the
+   failure on the next call. `recv` is `None` once the peer's close_notify
+   is read, and a TCP end without one is `PeerVanished`. `close` sends
+   close_notify and closes the socket without waiting for the peer's. A
+   `send` after `close` is `SessionClosed`, the engine's `Unsent`; a `recv`
+   after it is the same. -}
 import bytes.{Bytes}
 import bytes as B
 import net as N
 import net.{Connection}
-import time.{Duration, millis, monotonic, nowDateTime, toMillis}
+import time.{monotonic, nowDateTime, toMillis}
 import x509.lib.names.{serverIdentity}
-import x509.lib.trust.{TrustStore, storeAnchors}
-import lib.client_hello.{HandshakeEntropy, handshakeEntropy}
+import x509.lib.trust.{TrustStore}
+import lib.client_hello.{HandshakeEntropy, entropyLength, handshakeEntropy}
 import lib.drive.{
   ConnectOptions(..),
+  Phase(..),
   Shown(..),
   TlsError(..),
+  checkedOptions,
+  closingFault,
+  configOf,
   defaultConnectOptions,
-  deliveredBytes,
   driveUntil,
   emitted,
   emptyShown,
   fed,
+  held,
+  phaseAfter,
+  phaseFault,
   stepCell,
+  waitFor,
 }
-import lib.engine.{
-  Config(..),
-  Engine,
-  Input(..),
-  Negotiated,
-  Output,
-  configFor,
-  start,
-}
-
--- | Where a session stands beside its engine: reading, with data received
--- and not yet returned; the peer's close_notify read, with data not yet
--- returned; closed by `close`; or failed.
-data Phase = Reading Bytes | PeerDone Bytes | Shut | Failed TlsError
+import lib.engine.{Engine, Input(..), Negotiated, Output, start}
 
 -- | A TLS session with the host `h`: its socket, its engine's one cell, where
 -- it stands, what the handshake agreed and the options it was opened with.
@@ -86,14 +87,10 @@ export data Session (h : Authority Net) = Session {
   settings : ConnectOptions,
 }
 
--- | The bytes of entropy one handshake takes: the random, the legacy
--- session id and the X25519 key, 32 each.
-entropyLength : Int
-entropyLength = 96
-
-{- | Fresh entropy for one handshake. `osEntropyBytes` gives the length
-   asked or stops the program, so `handshakeEntropy` refusing it would be a
-   broken host. -}
+{- | Fresh entropy for one handshake, `entropyLength` bytes of
+   `osEntropyBytes`. `osEntropyBytes` gives the length asked or stops the
+   program, so `handshakeEntropy` refusing it would be a broken host. -}
+export
 freshEntropy : Unit -> <Rand> HandshakeEntropy
 freshEntropy _ =
   match (handshakeEntropy
@@ -101,17 +98,6 @@ freshEntropy _ =
     Ok entropy => entropy
     Err why =>
       panic "osEntropyBytes gave bytes handshakeEntropy refuses: \{debug why}"
-
--- | `d`, or one millisecond when it is shorter: a zero timeout means none.
-atLeastOneMilli : Duration -> Duration
-atLeastOneMilli d = millis (max 1 (toMillis d))
-
--- | The wait of one handshake receive: the lesser of `timeout` and the
--- `left` seconds rounded up to a millisecond.
-waitFor : Duration -> Float -> Duration
-waitFor timeout left =
-  atLeastOneMilli
-    (millis (min (toMillis timeout) (floatToInt (left * 1000.0) + 1)))
 
 -- | The error of a connection that failed, the socket closed first.
 closedWith : Connection h -> TlsError -> <Net h> Result TlsError a
@@ -151,18 +137,6 @@ handshakeRecv options conn deadline _ =
         else
           Err (TransportFailed why)
 
--- | Where a session stands after what a read showed.
-phaseAfter : Shown -> Phase
-phaseAfter shown = match shown.fault
-  Some e => Failed e
-  None =>
-    if shown.peerClosed then
-      PeerDone (deliveredBytes shown)
-    else if shown.transportEnded then
-      Failed PeerVanished
-    else
-      Reading (deliveredBytes shown)
-
 -- | The session once the handshake showed `shown`, or why there is none.
 established : ConnectOptions ->
   Connection h ->
@@ -172,16 +146,15 @@ established : ConnectOptions ->
 established options conn cell shown = match (shown.fault, shown.negotiation)
   (Some e, _) => closedWith conn e
   (None, None) => closedWith conn PeerVanished
-  (None, Some agreed) =>
-    match N.setTimeout conn (atLeastOneMilli options.operationTimeout)
-      Err why => closedWith conn (TransportFailed why)
-      Ok () => Ok Session {
-        connection = conn,
-        engineCell = cell,
-        phase = Ref (phaseAfter shown),
-        agreedOn = agreed,
-        settings = options,
-      }
+  (None, Some agreed) => match N.setTimeout conn options.operationTimeout
+    Err why => closedWith conn (TransportFailed why)
+    Ok () => Ok Session {
+      connection = conn,
+      engineCell = cell,
+      phase = Ref (phaseAfter shown),
+      agreedOn = agreed,
+      settings = options,
+    }
 
 -- | The handshake of the engine `start` gave, over `conn`.
 handshake : ConnectOptions ->
@@ -205,25 +178,27 @@ handshake options conn (engine, first) =
           Ok shown => established options conn cell shown
 
 {- | A session with `host` on `port` whose certificate `store` vouches for
-   as `host`, under `options`. -}
+   as `host`, under `options`. The clock is read once the TCP connection is
+   open, so the instant certificates are judged at is the handshake's. -}
 export
 connectWith : ConnectOptions ->
   (host : String) ->
   Int ->
   TrustStore ->
   <Net host, Rand, Clock> Result TlsError (Session host)
-connectWith options host port store = match serverIdentity host
-  Err why => Err (NotAnIdentity why)
-  Ok identity =>
-    let entropy = freshEntropy ()
-    let config = { configFor (storeAnchors store) |
-      pathLimits = options.pathBounds,
-      limits = options.engineBounds,
-    }
-    let started = start config entropy (nowDateTime ()) identity
-    match N.connect host port
-      Err why => Err (TransportFailed why)
-      Ok conn => handshake options conn started
+connectWith options host port store = match (
+  checkedOptions options,
+  serverIdentity host,
+)
+  (Err e, _) => Err e
+  (_, Err why) => Err (NotAnIdentity why)
+  (Ok _, Ok identity) => match N.connect host port
+    Err why => Err (TransportFailed why)
+    Ok conn =>
+      let entropy = freshEntropy ()
+      let started =
+        start (configOf options store) entropy (nowDateTime ()) identity
+      handshake options conn started
 
 -- | `connectWith` the default options.
 export
@@ -233,25 +208,32 @@ connect : (host : String) ->
   <Net host, Rand, Clock> Result TlsError (Session host)
 connect host port store = connectWith defaultConnectOptions host port store
 
-{- | `e`, kept as the session's failure, the socket closed on the way unless
-   `close` has closed it: a socket is closed once, since its number may be
-   reused after. -}
-failWith : Session h -> TlsError -> <Net h> Result TlsError a
-failWith session e = match !session.phase
-  Shut => Err e
+-- | Closes the socket, unless `close` has: a socket is closed once, since its
+-- number may be reused after.
+closeOnce : Session h -> <Net h> Unit
+closeOnce session = match !session.phase
+  Shut => ()
   _ =>
     bestEffort
       "the session's error says what failed"
       (N.close session.connection)
+
+-- | `e`, kept as the session's failure, the socket closed on the way, unless
+-- `close` has closed the session.
+failWith : Session h -> TlsError -> <Net h> Result TlsError a
+failWith session e = match !session.phase
+  Shut => Err e
+  _ =>
+    closeOnce session
     session.phase := Failed e
     Err e
 
 -- | Sends `bytes` as application data.
 export
 send : Session h -> Bytes -> <Net h> Result TlsError Unit
-send session bytes = match !session.phase
-  Failed e => Err e
-  _ =>
+send session bytes = match phaseFault !session.phase
+  Some e => Err e
+  None =>
     let stepper = stepCell session.engineCell
     match fed stepper (sendOn session.connection) emptyShown (Send bytes)
       Err e => failWith session e
@@ -262,20 +244,21 @@ send session bytes = match !session.phase
           Some e => failWith session e
           None => Ok ()
 
--- | What the session holds to return, with no IO.
-held : Session h -> Result TlsError (Option Bytes)
-held session = match !session.phase
-  Failed e => Err e
-  Shut => Err SessionClosed
-  PeerDone got =>
-    if B.isEmpty got then
-      Ok None
-    else
-      session.phase := PeerDone empty
-      Ok (Some got)
-  Reading got =>
-    session.phase := Reading empty
-    Ok (Some got)
+-- | What the session holds to hand out, with no IO.
+handOut : Session h -> Result TlsError (Option Bytes)
+handOut session =
+  let (out, next) = held !session.phase
+  session.phase := next
+  out
+
+{- | The session once a read showed `shown`: the socket closed if it failed,
+   and what it then holds handed out. -}
+afterRead : Session h -> Shown -> <Net h> Result TlsError (Option Bytes)
+afterRead session shown =
+  let next = phaseAfter shown
+  if isSome (phaseFault next) then closeOnce session
+  session.phase := next
+  handOut session
 
 {- | The data of the next record or records; `None` once the peer's
    close_notify is read. -}
@@ -290,12 +273,8 @@ recv session = match !session.phase
     let arrived = shown => shown.deliveredLength > 0 || shown.peerClosed
     match driveUntil stepper (sendOn conn) receive options.readBudget arrived
       Err e => failWith session e
-      Ok shown => match phaseAfter shown
-        Failed e => failWith session e
-        next =>
-          session.phase := next
-          held session
-  _ => held session
+      Ok shown => afterRead session shown
+  _ => handOut session
 
 {- | Sends close_notify and closes the socket, without waiting for the
    peer's. A second `close` does nothing. -}
@@ -303,6 +282,7 @@ export
 close : Session h -> <Net h> Result TlsError Unit
 close session = match !session.phase
   Failed e => Err e
+  FailedAfter _ e => Err e
   Shut => Ok ()
   _ =>
     let stepper = stepCell session.engineCell
@@ -317,12 +297,6 @@ close session = match !session.phase
       Err e => Failed e
       Ok () => Shut
     outcome
-
--- | The failure closing showed: both sides closed is none.
-closingFault : Shown -> Option TlsError
-closingFault shown = match shown.fault
-  Some SessionClosed => None
-  other => other
 
 -- | What the handshake agreed.
 export

@@ -1,8 +1,9 @@
 {- | What a driver of `lib.engine` does with the engine's outputs, shared by
    the blocking driver, the non-blocking one and the test kit's runs: the
-   error a caller is given, the options of a connection, the record of what
-   the outputs showed, and the one loop that feeds received bytes to an
-   engine and sends what it transmits.
+   error a caller is given, the options of a connection and their check, the
+   engine's configuration from them, the record of what the outputs showed,
+   where a session stands after a read and what it hands out, and the one
+   loop that feeds received bytes to an engine and sends what it transmits.
 
    # The engine cell
 
@@ -19,34 +20,48 @@
    `driveUntil` stops when the stop predicate holds of what the outputs
    showed, when the engine closes, or when the transport ends (an empty
    receive). Before each receive it compares the bytes read in the call with
-   its budget. A clock is the receiver's to read: a receiver that keeps a
-   deadline checks it before it waits.
+   its budget, so a call reads at most the budget and one chunk less a byte.
+   `loopEnd` is that guard, for a loop over another monad. A clock is the
+   receiver's to read: a receiver that keeps a deadline checks it before it
+   waits.
 
    # Errors
 
    `TlsError` has one constructor per way a connection ends other than as
    asked, and `endingError` maps each `Ending` of the engine to one. A
-   refusal of the server's certificate path is `CertificateRefused`; every
-   other refusal of this client's is `LocalRefusal`, which says whether the
-   alert went out: the engine sends none after this client's close_notify,
-   nor one it cannot seal. `endingError` cannot see that, so it reads an
-   alert as transmitted, and `absorbed` corrects it from the outputs of the
-   step that ended the connection. -}
+   refusal of the server's certificate path is `CertificateRefused`, whose
+   text names the remedy of the refusal's class; every other refusal of
+   this client's is `LocalRefusal`, which says whether the alert went out:
+   the engine sends none after this client's close_notify, nor one it cannot
+   seal. `endingError` cannot see that, so it reads an alert as transmitted,
+   and `absorbed` corrects it from the outputs of the step that ended the
+   connection.
+
+   # The session's standing
+
+   A `Phase` is where a session stands beside its engine. `phaseAfter` reads
+   it from what a read showed, and data the engine delivered before a fault
+   is kept with the fault, so `held` hands the data out first and the fault
+   on the next call. -}
 import bytes.{Bytes}
 import bytes as B
 import list.{reverse}
-import time.{Duration, seconds}
-import x509.lib.chain.{Limits, PathRefusal, defaultLimits}
+import time.{Duration, millis, seconds, toMillis}
+import x509.lib.chain.{Limits, PathRefusal(..), defaultLimits}
 import x509.lib.names.{NameRefusal}
+import x509.lib.trust.{TrustStore, storeAnchors}
 import lib.alert.{Alert, AlertDescription}
 import lib.engine.{
+  Config(..),
   Ending(..),
   Engine,
   EngineLimits,
   Input(..),
   Negotiated,
   Output(..),
+  configFor,
   defaultEngineLimits,
+  recordHeader,
   step,
 }
 import lib.handshake_rules.{Reason(..)}
@@ -60,16 +75,26 @@ public export data AlertFate =
   | AlertWithheld
   deriving (Eq, Debug)
 
+-- | A field of `ConnectOptions` that no connection can use, with its value.
+public export data OptionRefusal =
+  | ReadChunkBelowOne Int
+  | ReadBudgetBelowOne Int
+  | OperationTimeoutNotPositive Duration
+  deriving (Eq, Debug)
+
 {- | How a connection failed: the host's transport refused (its message); the
-   handshake deadline passed (the deadline); the peer sent the bytes of the
-   budget without completing what was asked (the budget); the peer ended
-   TCP without close_notify; the peer's alert; this client refused (its
-   alert, why, and whether the alert went out); this client refused the
+   handshake deadline passed (the deadline); one send or receive after the
+   handshake waited its whole timeout (the timeout); the peer sent the bytes
+   of the budget without completing what was asked (the budget); the peer
+   ended TCP without close_notify; the peer's alert; this client refused
+   (its alert, why, and whether the alert went out); this client refused the
    server's certificate path (its alert and x509's refusal); the session is
-   closed; the host is not a name a certificate can be checked against. -}
+   closed; the host is not a name a certificate can be checked against; the
+   options are refused. -}
 public export data TlsError =
   | TransportFailed String
   | DeadlinePassed Duration
+  | OperationTimedOut Duration
   | OverBudget Int
   | PeerVanished
   | PeerAlert Alert
@@ -77,17 +102,76 @@ public export data TlsError =
   | CertificateRefused AlertDescription PathRefusal
   | SessionClosed
   | NotAnIdentity NameRefusal
+  | BadOptions OptionRefusal
   deriving (Eq, Debug)
 
+-- | What a refusal of the server's certificate path asks someone to check.
+public export data CertificateRemedy =
+  | CheckHostName
+  | CheckTrustStore
+  | CheckValidity
+  | CheckServerChain
+  deriving (Eq, Debug)
+
+{- | The remedy of a path refusal's class: the name the host was dialled by,
+   the trust store, the certificate's dates or the clock, or the chain the
+   server presents. -}
+export
+certificateRemedy : PathRefusal -> CertificateRemedy
+certificateRemedy (NameRefused _ _) = CheckHostName
+certificateRemedy (NoIssuer _) = CheckTrustStore
+certificateRemedy (OutsideValidity _ _ _) = CheckValidity
+certificateRemedy (ExtensionRefused _ _) = CheckServerChain
+certificateRemedy (ExtensionNotWellFormed _ _ _) = CheckServerChain
+certificateRemedy (AlgorithmRefused _ _) = CheckServerChain
+certificateRemedy (KeyUnread _ _) = CheckServerChain
+certificateRemedy (KeyOrSignatureRefused _ _) = CheckServerChain
+certificateRemedy (IssuerNotCa _) = CheckServerChain
+certificateRemedy (PathLengthExceeded _ _ _) = CheckServerChain
+certificateRemedy (NoKeyCertSign _) = CheckServerChain
+certificateRemedy KeyCertSignWithoutCa = CheckServerChain
+certificateRemedy (CaWithEmptySubject _) = CheckServerChain
+certificateRemedy CaAsLeaf = CheckServerChain
+certificateRemedy NoDigitalSignature = CheckServerChain
+certificateRemedy (NoServerAuth _) = CheckServerChain
+certificateRemedy (UnknownCriticalExtension _ _) = CheckServerChain
+certificateRemedy NameConstraintsInLeaf = CheckServerChain
+certificateRemedy EmptySubjectWithoutCriticalSan = CheckServerChain
+certificateRemedy (TooManyIntermediates _) = CheckServerChain
+certificateRemedy (TooManySelfIssued _) = CheckServerChain
+certificateRemedy (BudgetExhausted _ _) = CheckServerChain
+
+-- | What to do about a refused certificate, by its remedy.
+remedyText : CertificateRemedy -> String
+remedyText CheckHostName =
+  "check that the host name is one the server's certificate is issued for"
+remedyText CheckTrustStore =
+  "check that the trust store holds the root the server's chain leads to"
+remedyText CheckValidity =
+  "the server's certificate needs renewing, or this machine's clock is wrong"
+remedyText CheckServerChain =
+  "the chain the server presents is at fault: report it to the server's operator"
+
+-- | The field at fault, its value and the bound it misses.
+optionText : OptionRefusal -> String
+optionText (ReadChunkBelowOne n) =
+  "readChunk is \{n}, and a receive must ask for at least one byte: set it to 1 or more (the default is \{defaultConnectOptions.readChunk})"
+optionText (ReadBudgetBelowOne n) =
+  "readBudget is \{n}, and a read must be allowed at least one byte: set it to 1 or more (the default is \{defaultConnectOptions.readBudget})"
+optionText (OperationTimeoutNotPositive d) =
+  "operationTimeout is \{d}, and a send or receive must wait a positive time (a zero socket timeout would mean no bound): set it to a millisecond or more (the default is \{defaultConnectOptions.operationTimeout})"
+
 {- | The value at fault and what to do about it. The payloads are a host
-   message, a duration, a count, an alert, a `Reason`, x509's refusals: none
-   holds a key or a secret. -}
+   message, a duration, a count, an alert, a `Reason`, x509's refusals,
+   an option's value: none holds a key or a secret. -}
 export impl Display TlsError where
   display (TransportFailed why) = "the connection failed: \{why}"
   display (DeadlinePassed d) =
     "the handshake did not complete within \{d}: the server is unreachable or slow; raise handshakeDeadline in ConnectOptions if it is only slow"
+  display (OperationTimedOut d) =
+    "the operation did not complete within \{d}, the operationTimeout of ConnectOptions: call recv again to keep waiting, as nothing it read was lost; a send that timed out may have written part of a record, so it ends the session; raise operationTimeout if the peer is only slow"
   display (OverBudget n) =
-    "the peer sent \{n} bytes without completing the handshake or a record of data: raise readBudget in ConnectOptions if the peer is honest"
+    "the peer sent at least \{n} bytes without completing the handshake or a record of data: raise readBudget in ConnectOptions if the peer is honest"
   display PeerVanished =
     "the peer ended the TCP connection without close_notify, so what it sent may be cut short (RFC 8446 § 6.1)"
   display (PeerAlert alert) = display (AlertReceived alert)
@@ -96,11 +180,12 @@ export impl Display TlsError where
   display (LocalRefusal d reason AlertWithheld) =
     "\{AlertSent d reason}; the alert was not sent, as the write side was closed"
   display (CertificateRefused d why) =
-    "this client refused the server's certificate with \{d}: \{why}; check the host name and that the trust store holds the server's root"
+    "this client refused the server's certificate with \{d}: \{why}; \{remedyText (certificateRemedy why)}"
   display SessionClosed =
     "the session is closed: nothing is sent or received after close, the peer's close_notify ends reading, and a new session needs connect"
   display (NotAnIdentity why) =
     "the host is not a name a certificate can be checked against: \{why}"
+  display (BadOptions why) = "the ConnectOptions are refused: \{optionText why}"
 
 {- | The error of an ending, an `AlertSent` read as transmitted. Both sides
    closing, or a handshake canceled, leaves the session closed. -}
@@ -112,27 +197,31 @@ endingError (AlertSent d (PathRefused why)) = CertificateRefused d why
 endingError (AlertSent d reason) = LocalRefusal d reason AlertTransmitted
 endingError (AlertReceived alert) = PeerAlert alert
 
--- | `e`, a refusal of this client's marked as withheld unless `sent`.
-withFate : Bool -> TlsError -> TlsError
-withFate False (LocalRefusal d reason _) = LocalRefusal d reason AlertWithheld
-withFate _ e = e
+-- | `e`, a refusal of this client's given the alert's `fate`.
+withFate : AlertFate -> TlsError -> TlsError
+withFate AlertTransmitted e = e
+withFate AlertWithheld (LocalRefusal d reason _) =
+  LocalRefusal d reason AlertWithheld
+withFate AlertWithheld e = e
 
 {- | The error of the ending among the outputs of one step, if one is there:
    the engine transmits a refusal's alert as the output just before the
-   `Closed`, or not at all. -}
-stepFault : Bool -> List Output -> Option TlsError
+   `Closed`, or not at all. `fate` is that of the output before the first. -}
+stepFault : AlertFate -> List Output -> Option TlsError
 stepFault _ [] = None
-stepFault sent ((Closed ending) :: _) =
-  Some (withFate sent (endingError ending))
-stepFault _ ((Transmit _) :: rest) = stepFault True rest
-stepFault _ (_ :: rest) = stepFault False rest
+stepFault fate ((Closed ending) :: _) =
+  Some (withFate fate (endingError ending))
+stepFault _ ((Transmit _) :: rest) = stepFault AlertTransmitted rest
+stepFault _ (_ :: rest) = stepFault AlertWithheld rest
 
 -- # Options
 
 {- | What a connection allows: how long the handshake may take, how long one
    send or receive may wait, the bytes asked of one receive, the bytes one
    handshake or one read of data may take, x509's bounds of the path, and
-   the engine's bounds. -}
+   the engine's bounds. `connectWith` refuses a `readChunk` or `readBudget`
+   below one and an `operationTimeout` that is not positive (a zero socket
+   timeout means none, so it is refused rather than read as no bound). -}
 public export data ConnectOptions = ConnectOptions {
   handshakeDeadline : Duration,
   operationTimeout : Duration,
@@ -141,10 +230,6 @@ public export data ConnectOptions = ConnectOptions {
   pathBounds : Limits,
   engineBounds : EngineLimits,
 } deriving (Eq, Debug)
-
--- | The five bytes of a record header (RFC 8446 § 5.1).
-recordHeader : Int
-recordHeader = 5
 
 {- | Ten seconds for the handshake, as Go's `http.DefaultTransport` allows;
    thirty for one send or receive; one receive asks for a whole protected
@@ -161,6 +246,35 @@ defaultConnectOptions = ConnectOptions {
   pathBounds = defaultLimits,
   engineBounds = defaultEngineLimits,
 }
+
+-- | `options`, or `BadOptions` naming the first field no connection can use.
+export
+checkedOptions : ConnectOptions -> Result TlsError ConnectOptions
+checkedOptions options =
+  if options.readChunk < 1 then
+    Err (BadOptions (ReadChunkBelowOne options.readChunk))
+  else if options.readBudget < 1 then
+    Err (BadOptions (ReadBudgetBelowOne options.readBudget))
+  else if toMillis options.operationTimeout < 1 then
+    Err (BadOptions (OperationTimeoutNotPositive options.operationTimeout))
+  else
+    Ok options
+
+-- | The engine's configuration under `options`, anchored in `store`.
+export
+configOf : ConnectOptions -> TrustStore -> Config
+configOf options store = { configFor (storeAnchors store) |
+  pathLimits = options.pathBounds,
+  limits = options.engineBounds,
+}
+
+{- | The wait of one handshake receive: the lesser of `timeout` and the
+   `left` seconds rounded up to a millisecond, so never zero while time is
+   left. -}
+export
+waitFor : Duration -> Float -> Duration
+waitFor timeout left =
+  millis (min (toMillis timeout) (floatToInt (left * 1000.0) + 1))
 
 -- # What the outputs showed
 
@@ -211,16 +325,12 @@ export
 followedBy : Shown -> Shown -> Shown
 followedBy earlier later = Shown {
   seenSteps = later.seenSteps ++ earlier.seenSteps,
-  negotiation = match earlier.negotiation
-    Some n => Some n
-    None => later.negotiation,
+  negotiation = orElse earlier.negotiation later.negotiation,
   deliveries = later.deliveries ++ earlier.deliveries,
   deliveredLength = earlier.deliveredLength + later.deliveredLength,
   peerClosed = earlier.peerClosed || later.peerClosed,
   unsentInput = earlier.unsentInput || later.unsentInput,
-  fault = match earlier.fault
-    Some e => Some e
-    None => later.fault,
+  fault = orElse earlier.fault later.fault,
   transportEnded = earlier.transportEnded || later.transportEnded,
   bytesRead = earlier.bytesRead + later.bytesRead,
 }
@@ -243,9 +353,70 @@ absorbed : Shown -> List Output -> Shown
 absorbed shown outputs =
   let seen =
     fold absorbOne { shown | seenSteps = outputs :: shown.seenSteps } outputs
-  match (seen.fault, stepFault False outputs)
+  match (seen.fault, stepFault AlertWithheld outputs)
     (None, Some e) => { seen | fault = Some e }
     _ => seen
+
+-- | The failure closing showed: both sides closed is none.
+export
+closingFault : Shown -> Option TlsError
+closingFault shown = match shown.fault
+  Some SessionClosed => None
+  other => other
+
+-- # The session's standing
+
+{- | Where a session stands beside its engine: reading, with data received
+   and not yet handed out; the peer's close_notify read, with data not yet
+   handed out; closed by `close`; failed; or failed after data the engine
+   delivered first, not yet handed out. -}
+public export data Phase =
+  | Reading Bytes
+  | PeerDone Bytes
+  | Shut
+  | Failed TlsError
+  | FailedAfter Bytes TlsError
+
+-- | The phase's failure, if it has one.
+export
+phaseFault : Phase -> Option TlsError
+phaseFault (Failed e) = Some e
+phaseFault (FailedAfter _ e) = Some e
+phaseFault (Reading _) = None
+phaseFault (PeerDone _) = None
+phaseFault Shut = None
+
+{- | Where a session stands after what a read showed. Data delivered before
+   a fault, or before the transport ended without close_notify, is kept
+   beside the failure. -}
+export
+phaseAfter : Shown -> Phase
+phaseAfter shown =
+  let got = deliveredBytes shown
+  let failing = e => if B.isEmpty got then Failed e else FailedAfter got e
+  match shown.fault
+    Some e => failing e
+    None =>
+      if shown.peerClosed then
+        PeerDone got
+      else if shown.transportEnded then
+        failing PeerVanished
+      else
+        Reading got
+
+{- | What a session standing at `phase` hands out with no IO, and where it
+   stands after: held data first, then the failure, which sticks. -}
+export
+held : Phase -> (Result TlsError (Option Bytes), Phase)
+held (Failed e) = (Err e, Failed e)
+held (FailedAfter got e) = (Ok (Some got), Failed e)
+held Shut = (Err SessionClosed, Shut)
+held (PeerDone got) =
+  if B.isEmpty got then
+    (Ok None, PeerDone empty)
+  else
+    (Ok (Some got), PeerDone empty)
+held (Reading got) = (Ok (Some got), Reading empty)
 
 -- # The loop
 
@@ -264,9 +435,9 @@ transmitAll : (Bytes -> <e> Result TlsError Unit) ->
   List Output ->
   <e> Result TlsError Unit
 transmitAll _ [] = Ok ()
-transmitAll send ((Transmit bytes) :: rest) = match send bytes
-  Err e => Err e
-  Ok () => transmitAll send rest
+transmitAll send ((Transmit bytes) :: rest) = do
+  () <- send bytes
+  transmitAll send rest
 transmitAll send (_ :: rest) = transmitAll send rest
 
 -- | `shown` once `outputs` are seen, their records sent first, in order.
@@ -287,6 +458,30 @@ fed : (Input -> List Output) ->
   <e> Result TlsError Shown
 fed stepper send shown input = emitted send shown (stepper input)
 
+{- | The end of a loop before its next receive, if it ends there: what was
+   shown, once `done` holds of it, the engine has closed or the transport
+   has ended; `OverBudget` once `budget` bytes have been received with none
+   of these. -}
+export
+loopEnd : Int -> (Shown -> Bool) -> Shown -> Option (Result TlsError Shown)
+loopEnd budget done shown =
+  if done shown || isSome shown.fault || shown.transportEnded then
+    Some (Ok shown)
+  else if shown.bytesRead >= budget then
+    Some (Err (OverBudget budget))
+  else
+    None
+
+-- | `shown` once `chunk` is received: counted, or the transport's end when
+-- it is empty.
+export
+receivedInto : Shown -> Bytes -> Shown
+receivedInto shown chunk =
+  if B.isEmpty chunk then
+    { shown | transportEnded = True }
+  else
+    { shown | bytesRead = shown.bytesRead + B.length chunk }
+
 {- | Receives and feeds the engine until `done` holds of what the outputs
    showed, the engine closes or the transport ends; `OverBudget` when
    `budget` bytes have been received with none of these. A failure of the
@@ -300,19 +495,13 @@ driveUntil : (Input -> List Output) ->
   <e> Result TlsError Shown
 driveUntil stepper send receive budget done = go emptyShown
   where
-    go shown =
-      if done shown || isSome shown.fault || shown.transportEnded then
-        Ok shown
-      else if shown.bytesRead >= budget then
-        Err (OverBudget budget)
-      else match receive ()
-        Err e => Err e
-        Ok chunk =>
-          if B.isEmpty chunk then
-            Ok ({ shown | transportEnded = True })
-          else
-            let counted =
-              { shown | bytesRead = shown.bytesRead + B.length chunk }
-            match fed stepper send counted (Received chunk)
-              Err e => Err e
-              Ok next => go next
+    go shown = match loopEnd budget done shown
+      Some ended => ended
+      None => do
+        chunk <- receive ()
+        let counted = receivedInto shown chunk
+        if counted.transportEnded then
+          Ok counted
+        else do
+          next <- fed stepper send counted (Received chunk)
+          go next

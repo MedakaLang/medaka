@@ -518,6 +518,7 @@ keyUpdate engine request = do
 -- # Records in
 
 -- | The five bytes of a record header (RFC 8446 § 5.1).
+export
 recordHeader : Int
 recordHeader = 5
 

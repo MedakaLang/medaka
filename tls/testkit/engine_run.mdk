@@ -105,12 +105,11 @@ cued stepper send receive cues shown = go cues shown
         given pending sofar
       else if isSome sofar.fault || sofar.transportEnded then
         Ok sofar
-      else
+      else do
         let budget = defaultConnectOptions.readBudget
         let due = later => cueDue pending (followedBy sofar later)
-        match driveUntil stepper send receive budget due
-          Err e => Err e
-          Ok later => go pending (followedBy sofar later)
+        later <- driveUntil stepper send receive budget due
+        go pending (followedBy sofar later)
     given [] sofar = Ok sofar
     given (cue :: rest) sofar = do
       next <- fed stepper send sofar cue.input

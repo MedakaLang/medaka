@@ -43,7 +43,7 @@
 
    `tls/shell` is a zone of its own under the labels `Net`, `Rand` and
    `Clock`, and holds exactly `expectedShell`; a scratch shell module that
-   prints is found. In it only the driver modules (`shellDrivers`) may
+   prints is found. In it only the entropy makers (`shellDrivers`) may
    import `handshakeEntropy`, and no module names a generator a seed fixes
    (`seededGenerators`, of `stdlib/runtime.mdk`): each scan reads the
    compiler's parse of every shell module and counts what it judged, and a
@@ -592,11 +592,12 @@ test "entropy fence: a group import that leaves handshakeEntropy out is accepted
 
 -- # The shell
 
-{- | The modules of `tls/shell` that drive a connection, as `expectedShell`
-   names them: the only ones of the zone that may import
+{- | The modules of `tls/shell` that make a handshake's entropy, as
+   `expectedShell` names them (the non-blocking driver takes
+   `shell/client.mdk`'s): the only ones of the zone that may import
    `entropyConstructor`. -}
 shellDrivers : List String
-shellDrivers = ["shell/client.mdk", "shell/client_async.mdk"]
+shellDrivers = ["shell/client.mdk"]
 
 {- | The entropy fence over a `tls/shell` module: a driver's imports are
    counted and allowed; any other module is held to the fence of `tls/lib`,
