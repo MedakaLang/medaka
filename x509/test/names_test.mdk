@@ -922,7 +922,7 @@ displayRows = [
   (
     "MalformedConstraint",
     expectEqual
-      "the dNSName constraint \".example.com\" is not a DNS name, so no dNSName can be judged against it"
+      "the constraint \".example.com\" is not well formed, so no name can be judged against it"
       (display (MalformedConstraint ".example.com")),
   ),
   (
@@ -1129,3 +1129,56 @@ test "large: 2^12 names against 2^12 subtrees are refused by the budget" =
   expectEqual
     (Err (BudgetSpent (4096 * 4096)))
     (sanJudged (manySubtrees 4096) (manyNames 4096))
+
+-- # A subtree no name can be judged against
+
+-- | The iPAddress `10.0.0.1` held as a general-name subtree, which only a hand-built value can be.
+handBuiltIp : Subtree
+handBuiltIp = NameSubtree (IpName (addressV [10, 0, 0, 1]))
+
+handBuiltRows : List (String, Expectation)
+handBuiltRows = [
+  (
+    "a permitted iPAddress general-name subtree is refused, not ignored",
+    expectEqual
+      (Err (MalformedConstraint "iPAddress \"10.0.0.1\""))
+      (judged (ipConstraints [handBuiltIp] []) [IpName (addressV [1, 2, 3, 4])]),
+  ),
+  (
+    "an excluded one is refused, whatever the name",
+    expectEqual
+      (Err (MalformedConstraint "iPAddress \"10.0.0.1\""))
+      (judged (ipConstraints [] [handBuiltIp]) [IpName (addressV [1, 2, 3, 4])]),
+  ),
+  (
+    "it is refused when the certificate holds no name",
+    expectEqual
+      (Err (MalformedConstraint "iPAddress \"10.0.0.1\""))
+      (withinConstraints (ipConstraints [handBuiltIp] []) emptySubject None),
+  ),
+  (
+    "its neighbour: a range subtree admits the address in it",
+    expectEqual
+      (Ok ())
+      (judged (ipConstraints [v4Range [10, 0, 0, 0] slash24] []) [
+        IpName (addressV [10, 0, 0, 1]),
+      ]),
+  ),
+  (
+    "its neighbour: a range subtree refuses the address outside it",
+    expectEqual
+      (Err (NotPermitted (IpName (addressV [1, 2, 3, 4]))))
+      (judged (ipConstraints [v4Range [10, 0, 0, 0] slash24] []) [
+        IpName (addressV [1, 2, 3, 4]),
+      ]),
+  ),
+  (
+    "MalformedConstraint is described as a constraint of any form",
+    expectEqual
+      "the constraint \"iPAddress \"10.0.0.1\"\" is not well formed, so no name can be judged against it"
+      (display (MalformedConstraint "iPAddress \"10.0.0.1\"")),
+  ),
+]
+
+test "domain: a general-name subtree of the iPAddress form is refused" =
+  expectRows handBuiltRows

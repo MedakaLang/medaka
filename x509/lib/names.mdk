@@ -187,7 +187,7 @@ impl Display NameRefusal where
   display (Excluded name) =
     "the \{described name} is inside an excluded subtree"
   display (MalformedConstraint constraint) =
-    "the dNSName constraint \"\{constraint}\" is not a DNS name, so no dNSName can be judged against it"
+    "the constraint \"\{constraint}\" is not well formed, so no name can be judged against it"
   display (MalformedDnsName name) =
     "the dNSName \"\{name}\" is not a DNS name, so it cannot be judged against a dNSName constraint"
   display (UnprocessedConstraint name) =
@@ -456,6 +456,17 @@ unprocessedForms subtrees =
       IpSubtree _ => None)
     subtrees
 
+-- | The description of an iPAddress held as a general-name subtree, which the decoder reads as a range and only a hand-built value holds.
+handBuilt : Subtree -> Option String
+handBuilt (NameSubtree (IpName address)) = Some (described (IpName address))
+handBuilt _ = None
+
+-- | The first subtree no name can be judged against.
+malformedSubtree : NameConstraints -> Option String
+malformedSubtree nc = match filterMap handBuilt (nc.permitted ++ nc.excluded)
+  [] => None
+  text :: _ => Some text
+
 -- | The constraints sorted by form.
 sorted : NameConstraints -> Sorted
 sorted nc =
@@ -568,10 +579,12 @@ withinConstraints : NameConstraints ->
   Name ->
   Option (List GeneralName) ->
   Result NameRefusal Unit
-withinConstraints nc subject san =
-  let names = optionOr [] san ++ subjectNames subject
-  let comparisons = length names * (length nc.permitted + length nc.excluded)
-  if comparisons > comparisonBudget then
-    Err (BudgetSpent comparisons)
-  else
-    firstRefusal (sorted nc) names
+withinConstraints nc subject san = match malformedSubtree nc
+  Some text => Err (MalformedConstraint text)
+  None =>
+    let names = optionOr [] san ++ subjectNames subject
+    let comparisons = length names * (length nc.permitted + length nc.excluded)
+    if comparisons > comparisonBudget then
+      Err (BudgetSpent comparisons)
+    else
+      firstRefusal (sorted nc) names

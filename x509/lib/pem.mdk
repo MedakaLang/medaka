@@ -1,8 +1,11 @@
 {- | PEM text to bytes, per RFC 7468: the certificate bundles a system holds.
 
    A block is a line `-----BEGIN <label>-----`, the base64 of its content on
-   the lines after, and a line `-----END <label>-----` with the same label.
-   Lines end in `\n` or `\r\n`. Text outside a block is ignored (RFC 7468 § 2),
+   the lines after, and a line `-----END <label>-----` with the same label,
+   each boundary line with spaces and tabs allowed before and after it (RFC
+   7468 § 3: `preeb *WSP eol`, and `laxtextualmsg = *W preeb`). A line ends in
+   `\n`, `\r` or `\r\n`, which is one end (RFC 7468 § 2: a parser must handle
+   the different newline conventions). Text outside a block is ignored (RFC 7468 § 2),
    so a bundle may carry comments between its blocks; inside a block the
    grammar is strict: every line holds only the base64 alphabet (RFC 7468
    defines no header, so one is refused like any other stray text), the lines
@@ -11,8 +14,10 @@
 
    `pemBlocks` reads every block whatever its label; `certificatesFromPem` is
    the one a trust anchor or a chain is read with, and refuses any block that
-   is not a `CERTIFICATE`: a private key in a bundle is an error, not an
-   ignored block. This module reads text only and parses no certificate.
+   is not a `CERTIFICATE`, and a text with no block at all: a private key in
+   a bundle is an error, not an ignored block, and a loader of trust anchors
+   must not be handed none without being told. This module reads text only
+   and parses no certificate.
 
    # Lines
 
@@ -21,7 +26,16 @@
    whole, the line itself for what is wrong with one line. -}
 import bytes.{Bytes}
 import list.{reverse}
-import string.{join, lines, stripPrefix, stripSuffix, toChars}
+import string.{
+  contains,
+  join,
+  lines,
+  replaceAll,
+  sliceClamped,
+  stripPrefix,
+  stripSuffix,
+  toChars,
+}
 import base64 as B64
 
 -- # Structures
@@ -35,6 +49,7 @@ public export data PemError =
   | BadBase64 Int String
   | EmptyBlock Int
   | WrongLabel Int String
+  | NoCertificateBlock
   deriving (Eq, Debug)
 
 impl Display PemError where
@@ -50,6 +65,8 @@ impl Display PemError where
   display (EmptyBlock at) = "line \{at}: a block with no base64 line"
   display (WrongLabel at label) =
     "line \{at}: a \{label} block, where only CERTIFICATE is read"
+  display NoCertificateBlock =
+    "no \"-----BEGIN CERTIFICATE-----\" block: the text holds none"
 
 -- | One block of a PEM text: its label, the line of its BEGIN, and its content.
 public export data PemBlock = PemBlock {
@@ -63,14 +80,50 @@ data OpenBlock = OpenBlock { began : Int, name : String, body : List String }
 
 -- # Lines
 
+-- | The lines of `text`, each ended by `\n`, `\r` or `\r\n`.
+textRows : String -> List String
+textRows text =
+  if contains "\r" text then
+    lines (replaceAll "\r" "\n" (replaceAll "\r\n" "\n" text))
+  else
+    lines text
+
+-- | Whether `c` is a space or a tab, the whitespace RFC 7468 allows around a boundary line.
+isWsp : Char -> Bool
+isWsp c = c == ' ' || c == '\t'
+
+-- | `line` without the spaces and tabs at its ends; no other whitespace is dropped.
+unpadded : String -> String
+unpadded line =
+  let chars = toChars line
+  let n = arrayLength chars
+  if n == 0 || not (isWsp chars[0] || isWsp chars[n - 1]) then
+    line
+  else
+    let first = firstNotWsp chars n
+    sliceClamped first (lastNotWsp chars first (n - 1) + 1) line
+
+-- | The first index of a character that is not a space or a tab, or `n`.
+firstNotWsp : Array Char -> Int -> Int
+firstNotWsp chars n = go 0
+  where
+    go i = if i < n && isWsp chars[i] then go (i + 1) else i
+
+-- | The last index at or after `lo` of a character that is not a space or a tab, or `lo - 1`.
+lastNotWsp : Array Char -> Int -> Int -> Int
+lastNotWsp chars lo end = go end
+  where
+    go i = if i >= lo && isWsp chars[i] then go (i - 1) else i
+
 -- | The label of a `-----BEGIN <label>-----` line.
 beginLabel : String -> Option String
 beginLabel line =
-  stripPrefix "-----BEGIN " line |> flatMap (stripSuffix "-----")
+  stripPrefix "-----BEGIN " (unpadded line) |> flatMap (stripSuffix "-----")
 
 -- | The label of a `-----END <label>-----` line.
 endLabel : String -> Option String
-endLabel line = stripPrefix "-----END " line |> flatMap (stripSuffix "-----")
+endLabel line =
+  stripPrefix "-----END " (unpadded line) |> flatMap (stripSuffix "-----")
 
 -- | Whether `c` is in the standard base64 alphabet or is the padding.
 base64Char : Char -> Bool
@@ -133,15 +186,19 @@ inside at (text :: rest) open done = match (endLabel text, beginLabel text)
    is ignored. -}
 export
 pemBlocks : String -> Result PemError (List PemBlock)
-pemBlocks text = outside 1 (lines text) []
+pemBlocks text = outside 1 (textRows text) []
 
 {- | The content of every block of `text`, each of which has to be a
-   `CERTIFICATE`: any other label is `WrongLabel`. -}
+   `CERTIFICATE`: any other label is `WrongLabel`, and a text with no block
+   is `NoCertificateBlock`. -}
 export
 certificatesFromPem : String -> Result PemError (List Bytes)
 certificatesFromPem text = do
   blocks <- pemBlocks text
-  traverse certificateOf blocks
+  if isEmpty blocks then
+    Err NoCertificateBlock
+  else
+    traverse certificateOf blocks
 
 -- | The content of `block`, when it is a certificate.
 certificateOf : PemBlock -> Result PemError Bytes

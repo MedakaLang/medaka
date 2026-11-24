@@ -1,7 +1,8 @@
 {- | `lib.pem` against RFC 7468: every refusal class pinned with its line, each
    beside the accepted text that differs from it by the one rule it breaks, and
-   what the grammar accepts: base64 lines of any length, LF and CRLF, text
-   outside a block, several blocks.
+   what the grammar accepts: base64 lines of any length, LF, CR and CRLF
+   line ends, spaces and tabs around a boundary line, text outside a block,
+   several blocks.
 
    The `domain:` rows are pure, so they also run under the interpreter with
    `medaka test --engines eval,native --filter domain:`. The `scaling:` row
@@ -86,11 +87,11 @@ acceptedRows = [
       [certBlock 5 "foo"]
       ("a note\n\n-----BEGIN CERTIFICATE\n-----END CERTIFICATE-----\n"
         ++ cert ["Zm9v"]
-        ++ "-----BEGIN CERTIFICATE----- \nZm9v\ntrailer\n"),
+        ++ "-----BEGIN CERTIFICATE-----x\nZm9v\ntrailer\n"),
   ),
   (
     "a BEGIN line with text after the dashes is outside text, and so is the body that follows",
-    readAs [] "-----BEGIN CERTIFICATE----- \nZm9v\n-----END CERTIFICATE-----\n",
+    readAs [] "-----BEGIN CERTIFICATE-----x\nZm9v\n-----END CERTIFICATE-----\n",
   ),
   (
     "CRLF line ends read as LF ones",
@@ -208,10 +209,6 @@ notBase64Rows = [
   ),
   ("a tab", refusedAs (NotBase64Line 2) (cert ["Zm9v\t"])),
   (
-    "a carriage return that is not part of a CRLF",
-    refusedAs (NotBase64Line 2) (cert ["Zm\r9v"]),
-  ),
-  (
     "the URL-safe alphabet",
     refusedAs (NotBase64Line 2) (cert ["Zm9-"]),
   ),
@@ -314,7 +311,6 @@ certificateRows = [
       (Ok [encodeUtf8 "foo", encodeUtf8 "bar"])
       (certificatesFromPem "\{cert ["Zm9v"]}text\n\{cert ["YmFy"]}"),
   ),
-  ("no block, no certificate", expectEqual (Ok []) (certificatesFromPem "")),
   (
     "a refusal of the grammar comes through",
     expectEqual
@@ -419,3 +415,197 @@ blockCount text = map length (pemBlocks text)
    would cost about 16 times as much for 4 times the blocks. -}
 test "scaling: 4 times the blocks and the lines of a block are read in under 10 times the time" =
   expectLinear bundleOf blockCount (n => Ok (n + 1)) 2000
+
+-- # Boundary whitespace, line ends, and a text with no certificate
+
+-- | A CERTIFICATE block of the one line `Zm9v`, its BEGIN line padded by `beginPad` on both sides and its END line by `endPad`.
+paddedBlock : String -> String -> String
+paddedBlock beginPad endPad =
+  "\{beginPad}-----BEGIN CERTIFICATE-----\{beginPad}\nZm9v\n\{endPad}-----END CERTIFICATE-----\{endPad}\n"
+
+-- | A CERTIFICATE block with `begin` after its BEGIN line and `end` after its END line.
+trailing : String -> String -> String
+trailing begin end =
+  "-----BEGIN CERTIFICATE-----\{begin}\nZm9v\n-----END CERTIFICATE-----\{end}\n"
+
+-- | A CERTIFICATE block with `begin` before its BEGIN line and `end` before its END line.
+leading : String -> String -> String
+leading begin end =
+  "\{begin}-----BEGIN CERTIFICATE-----\nZm9v\n\{end}-----END CERTIFICATE-----\n"
+
+boundaryRows : List (String, Expectation)
+boundaryRows = [
+  (
+    "no whitespace on either boundary line",
+    readAs [certBlock 1 "foo"] (trailing "" ""),
+  ),
+  (
+    "a trailing space on BEGIN",
+    readAs [certBlock 1 "foo"] (trailing " " ""),
+  ),
+  (
+    "a trailing tab on BEGIN",
+    readAs [certBlock 1 "foo"] (trailing "\t" ""),
+  ),
+  (
+    "a leading space on BEGIN",
+    readAs [certBlock 1 "foo"] (leading " " ""),
+  ),
+  (
+    "a leading tab on BEGIN",
+    readAs [certBlock 1 "foo"] (leading "\t" ""),
+  ),
+  (
+    "a trailing space on END",
+    readAs [certBlock 1 "foo"] (trailing "" " "),
+  ),
+  (
+    "a trailing tab on END",
+    readAs [certBlock 1 "foo"] (trailing "" "\t"),
+  ),
+  (
+    "a leading space on END",
+    readAs [certBlock 1 "foo"] (leading "" " "),
+  ),
+  (
+    "a leading tab on END",
+    readAs [certBlock 1 "foo"] (leading "" "\t"),
+  ),
+  (
+    "a run of spaces and tabs on both sides of both lines",
+    readAs [certBlock 1 "foo"] (paddedBlock " \t  " "\t \t"),
+  ),
+  (
+    "a padded BEGIN of the second block keeps its line",
+    readAs
+      [certBlock 1 "foo", certBlock 4 "foo"]
+      (trailing "" "" ++ trailing " " " "),
+  ),
+  (
+    "a padded block still refuses a mismatched label",
+    refusedAs
+      (MismatchedEnd 3 "CERTIFICATE" "KEY")
+      " -----BEGIN CERTIFICATE----- \nZm9v\n -----END KEY----- \n",
+  ),
+  (
+    "something else after the dashes of BEGIN leaves the line outside text",
+    readAs [] (trailing "x" ""),
+  ),
+  (
+    "so does something else before them",
+    readAs [] (leading "x" ""),
+  ),
+  (
+    "a form feed is not the whitespace RFC 7468 allows after BEGIN",
+    readAs [] (trailing "\u{0c}" ""),
+  ),
+  (
+    "something else after the dashes of END is not an END line",
+    refusedAs (NotBase64Line 3) (trailing "" "x"),
+  ),
+  (
+    "a padded line inside a block that is not a boundary stays refused",
+    refusedAs
+      (NotBase64Line 2)
+      "-----BEGIN CERTIFICATE-----\n Zm9v\n-----END CERTIFICATE-----\n",
+  ),
+]
+
+test "domain: spaces and tabs around a boundary line are read, anything else is not" =
+  expectRows boundaryRows
+
+lineEndRows : List (String, Expectation)
+lineEndRows = [
+  (
+    "LF line ends",
+    readAs [certBlock 1 "foobar"] (cert ["Zm9v", "YmFy"]),
+  ),
+  (
+    "CR line ends",
+    readAs [certBlock 1 "foobar"] (replaceAll "\n" "\r" (cert ["Zm9v", "YmFy"])),
+  ),
+  (
+    "a CR in the middle of a line ends it",
+    readAs [certBlock 1 "foo"] (cert ["Zm\r9v"]),
+  ),
+  (
+    "CR, LF and CRLF mixed",
+    readAs
+      [certBlock 1 "foobar"]
+      "-----BEGIN CERTIFICATE-----\rZm9v\r\nYmFy\n-----END CERTIFICATE-----\r",
+  ),
+  (
+    "a CR LF pair is one line end: the second block's line, with CRLF",
+    readAs
+      [certBlock 1 "foo", certBlock 4 "bar"]
+      (replaceAll "\n" "\r\n" (cert ["Zm9v"] ++ cert ["YmFy"])),
+  ),
+  (
+    "the same lines, with CR",
+    readAs
+      [certBlock 1 "foo", certBlock 4 "bar"]
+      (replaceAll "\n" "\r" (cert ["Zm9v"] ++ cert ["YmFy"])),
+  ),
+  (
+    "two CRs are two line ends, so a blank line in a block",
+    refusedAs
+      (NotBase64Line 3)
+      "-----BEGIN CERTIFICATE-----\rZm9v\r\rYmFy\r-----END CERTIFICATE-----\r",
+  ),
+  (
+    "a CR LF CR is two line ends",
+    refusedAs
+      (NotBase64Line 3)
+      "-----BEGIN CERTIFICATE-----\r\nZm9v\r\n\rYmFy\r\n-----END CERTIFICATE-----\r\n",
+  ),
+  (
+    "a bad line of a CR block is refused at its line",
+    refusedAs
+      (NotBase64Line 3)
+      (replaceAll "\n" "\r" (cert ["Zm9v", "not base64"])),
+  ),
+  (
+    "an unended CR block names its label, not the text",
+    refusedAs
+      (UnterminatedBlock 1 "CERTIFICATE")
+      "-----BEGIN CERTIFICATE-----\rZm9v\r",
+  ),
+]
+
+test "domain: CR, LF and CRLF each end a line" = expectRows lineEndRows
+
+noCertificateRows : List (String, Expectation)
+noCertificateRows = [
+  (
+    "the empty text has no certificate",
+    expectEqual (Err NoCertificateBlock) (certificatesFromPem ""),
+  ),
+  (
+    "a text with no block has no certificate",
+    expectEqual (Err NoCertificateBlock) (certificatesFromPem "no pem here\n"),
+  ),
+  (
+    "six dashes are not a BEGIN line",
+    expectEqual
+      (Err NoCertificateBlock)
+      (certificatesFromPem
+        "------BEGIN CERTIFICATE-----\nZm9v\n-----END CERTIFICATE-----\n"),
+  ),
+  (
+    "its neighbour: a text with one block has its certificate",
+    expectEqual (Ok [encodeUtf8 "foo"]) (certificatesFromPem (cert ["Zm9v"])),
+  ),
+  (
+    "pemBlocks still reads the block-free text as no blocks",
+    expectEqual (Ok []) (pemBlocks "no pem here\n"),
+  ),
+  (
+    "NoCertificateBlock is described",
+    expectEqual
+      "no \"-----BEGIN CERTIFICATE-----\" block: the text holds none"
+      (display NoCertificateBlock),
+  ),
+]
+
+test "domain: a text with no block is not a certificate" =
+  expectRows noCertificateRows
