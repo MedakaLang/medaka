@@ -344,9 +344,14 @@ openReadOnly path =
   map (conn => Db path (Ref conn)) (openConnection readOnlyFlags path)
 
 {- | Closes the connection. A second `close`, or any call on a closed handle,
-   is `Misuse`. A close that SQLite refuses leaves the handle open. -}
+   is `Misuse`. A close that SQLite refuses leaves the handle open.
+
+   The row charges the file for writing as well as reading: closing a WAL
+   database checkpoints it into the file and removes the `-wal` and `-shm`
+   files, and closing with a transaction open rolls it back. -}
 export
-close : Db p -> <FFI "c/sqlite3", FFI "c/libc"> Result DbError Unit
+close : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Unit
 close (Db _ ref) =
   let conn = !ref
   if conn == 0 then
@@ -359,7 +364,8 @@ close (Db _ ref) =
     else
       Err (errorFrom conn rc)
 
-closeQuietly : Db p -> <FFI "c/sqlite3", FFI "c/libc"> Unit
+closeQuietly : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Unit
 closeQuietly db = match close db
   _ => ()
 
@@ -378,7 +384,7 @@ withDb path body = do
 
 finishWith : Db p ->
   Result DbError a ->
-  <FFI "c/sqlite3", FFI "c/libc"> Result DbError a
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError a
 finishWith db (Err e) =
   closeQuietly db
   Err e
