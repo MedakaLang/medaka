@@ -281,7 +281,7 @@ impl Display SkipClass where
   display KeyIdentifierProfile =
     "the presence and form of authority and subject key identifiers: RFC 5280 § 4.2.1.1 and § 4.2.1.2 bind the CA, and § 6 does not check them"
   display BrowserForumProfile =
-    "a CA/Browser Forum rule that RFC 5280 does not make: an extendedKeyUsage in a root, a critical extendedKeyUsage in a leaf, a critical subjectAltName beside a subject"
+    "a CA/Browser Forum rule that RFC 5280 does not make: an extendedKeyUsage in a root, a critical extendedKeyUsage in a leaf, anyExtendedKeyUsage beside serverAuth in a leaf, a critical subjectAltName beside a subject"
   display RootBasicConstraintsCriticality =
     "basicConstraints not critical in a root: RFC 5280 § 4.2.1.9 asks for it, and vendored roots omit it"
   display CaInLeafPosition =
@@ -361,6 +361,7 @@ browserForumCases : List String
 browserForumCases = [
   "webpki::eku::ee-critical-eku",
   "webpki::eku::root-has-eku",
+  "webpki::eku::ee-anyeku",
   "webpki::san::san-critical-with-nonempty-subject",
 ]
 

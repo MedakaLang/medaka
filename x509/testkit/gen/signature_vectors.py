@@ -2,7 +2,7 @@
 """Generates x509/test/recorded/signatures.json: an anchor and a leaf it
 signed, per row, and what two independent checkers decide about each chain,
 so that x509/test/signature_test.mdk holds x509/lib/signature.mdk, and
-x509/test/path_test.mdk the validator, to a verdict that does not come from
+x509/test/chain_test.mdk the validator, to a verdict that does not come from
 this project's own code.
 
 Each row is one anchor and one leaf as DER, and the question: does the leaf

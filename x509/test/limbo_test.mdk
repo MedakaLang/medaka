@@ -50,7 +50,7 @@ import xcrypto.testkit.scratch.{clean, ledgerRow, ledgerText, oneFinding}
 import xcrypto.testkit.wycheproof.{expectRows}
 import lib.certificate.{Certificate, certificateFromDer}
 import lib.names.{ServerIdentity, serverIdentity}
-import lib.path.{Limits(..), defaultLimits, verifyServerPath}
+import lib.chain.{Limits(..), defaultLimits, verifyServerPath}
 import lib.pem.{certificatesFromPem}
 import gzip.lib.deflate.{gzipCompress}
 import testkit.limbo.{

@@ -1,4 +1,4 @@
-{- | `lib.path`: path building and the validation profile.
+{- | `lib.chain`: path building and the validation profile.
 
    The `domain:` rows are pure and also run under the interpreter with
    `medaka test --engines eval,native --filter domain:`: the text of every
@@ -27,7 +27,7 @@ import lib.certificate.{
 import lib.der.{Oid, oidOf}
 import lib.names.{NameRefusal(..), ServerIdentity, serverIdentity}
 import lib.parse_error.{ParseError(..)}
-import lib.path.{
+import lib.chain.{
   Budget(..),
   Limits(..),
   PathRefusal(..),

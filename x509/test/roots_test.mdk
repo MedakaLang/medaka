@@ -36,7 +36,7 @@ import lib.extensions.{
   extensionsOf,
 }
 import lib.general_name.{GeneralName(..), ipOctets}
-import lib.path.{PathRefusal(..), Position(..), checkAnchor}
+import lib.chain.{PathRefusal(..), Position(..), checkAnchor}
 import lib.pem.{certificatesFromPem}
 import testkit.build.{
   dnsNameOf,

@@ -151,6 +151,7 @@ skipCases = [
   (KeyIdentifierProfile, named "webpki::aki::anything"),
   (BrowserForumProfile, named "webpki::eku::ee-critical-eku"),
   (BrowserForumProfile, named "webpki::eku::root-has-eku"),
+  (BrowserForumProfile, named "webpki::eku::ee-anyeku"),
   (
     BrowserForumProfile,
     named "webpki::san::san-critical-with-nonempty-subject",
