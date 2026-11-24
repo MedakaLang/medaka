@@ -231,6 +231,8 @@ x509Boundary : Boundary
 x509Boundary = { xcryptoBoundary |
   project = "x509",
   pureDirs = ["lib"],
+  pureLabels = ["Trust"],
+  shellDirs = [("shell", ["FileRead", "Trust"])],
   imports = [("lib", ["lib"])],
   fences = [("lib", "testkit")],
   deps = [("lib", [("xcrypto", "lib"), ("xcrypto", "vartime")])],
@@ -244,6 +246,7 @@ tlsBoundary : Boundary
 tlsBoundary = { xcryptoBoundary |
   project = "tls",
   pureDirs = ["lib"],
+  shellDirs = [("shell", ["Net", "Rand", "Clock"])],
   imports = [("lib", ["lib"])],
   fences = [("lib", "testkit")],
   deps = [("lib", [("xcrypto", "lib"), ("x509", "lib")])],

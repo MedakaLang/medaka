@@ -1,11 +1,12 @@
 {- | The boundary checker of `xcrypto.testkit.boundary` over the `x509`
    project, under its registered instance `x509Boundary`: `x509/lib` is a pure
    directory that loads the stdlib, its own modules, and `xcrypto/lib` and
-   `xcrypto/vartime`, and never a test kit.
+   `xcrypto/vartime`, and never a test kit, and may name the `Trust` label;
+   `x509/shell` may perform `FileRead` and `Trust` and nothing else.
 
-   The real-tree test holds that `x509/lib` holds exactly `expectedLib`, that
-   the checker scans that many modules and finds nothing, the dependencies'
-   own checks included. The module-list control lays a scratch tree out like
+   The real-tree test holds that `x509/lib` holds exactly `expectedLib` and
+   `x509/shell` exactly `expectedShell`, that the checker scans that many
+   modules and finds nothing, the dependencies' own checks included. The module-list control lays a scratch tree out like
    `x509/` with a module added to the list and one taken away, and grades the
    module-list assertion over it. The scratch controls build a project named
    `x509` in a directory inside `MEDAKA_ROOT`, so that its manifest reaches
@@ -13,13 +14,40 @@
    project named by that path: a module of `lib/` that imports
    `xcrypto.vartime.nat` and one that imports `xcrypto.lib.hkdf` are clean;
    one that imports a module of `xcrypto/testkit`, and one that prints, each
-   get their findings, named, and nothing else is found.
+   get their findings, named, and nothing else is found. A shell module that
+   writes a file is found by the shell zone, and one that reads a file is not.
+
+   The system-store fence holds the one place that may make a store from the
+   machine's bundle: no module of `x509/lib` but `lib/trust.mdk`, and no
+   module of `x509/shell` but `shell/roots.mdk`, imports `systemStoreFromPem`.
+   An import of `lib.trust` is allowed only as a group import that does not
+   name it, so a wildcard, an alias, a bare import and a single-name import of
+   the module are refused as well. The real-tree row reads the compiler's parse
+   of every other module and counts the modules it judged; the controls write a
+   scratch module for each form.
 
    Runs natively: the checker spawns the compiler, and the interpreter binds no
    subprocess extern. -}
-import test.{expectAll, expectEqual, expectNoFindings, expectNotEqual}
-import test_process.{underRoot}
-import xcrypto.testkit.boundary.{checkBoundary, x509Boundary}
+import list.{replicate}
+import string.{contains, join}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectNoFindings,
+  expectNotEqual,
+  expectTrue,
+  fail,
+}
+import test_process.{medakaBin, scratchDir, underRoot}
+import xcrypto.testkit.boundary.{checkBoundary, nodesTagged, x509Boundary}
+import xcrypto.testkit.compiler_view.{
+  Sexp(..),
+  Use(..),
+  moduleDecls,
+  parseInto,
+  useModule,
+}
 import xcrypto.testkit.scratch.{
   findingsOf,
   holdsModules,
@@ -32,6 +60,7 @@ import xcrypto.testkit.scratch.{
   scratchClean,
   scratchFinds,
   scratchManifest,
+  withTree,
 }
 
 -- | The modules `x509/lib` holds, relative to `x509/`: the claim of what the
@@ -49,15 +78,22 @@ expectedLib = [
   "lib/parse_error.mdk",
   "lib/pem.mdk",
   "lib/signature.mdk",
+  "lib/trust.mdk",
 ]
 
-test "real tree: x509/lib holds exactly the named modules, all scanned, no findings" =
+-- | The modules `x509/shell` holds, relative to `x509/`.
+expectedShell : List String
+expectedShell = ["shell/roots.mdk"]
+
+test "real tree: x509/lib and x509/shell hold exactly the named modules, all scanned, no findings" =
   let r = checkBoundary x509Boundary
   expectAll [
     expectNotEqual [] expectedLib,
+    expectNotEqual [] expectedShell,
     holdsModules expectedLib (underRoot "x509") "lib",
+    holdsModules expectedShell (underRoot "x509") "shell",
     expectNoFindings "the real x509 tree" (findingsOf r),
-    expectEqual (Ok (length expectedLib)) (scannedOf r),
+    expectEqual (Ok (length expectedLib + length expectedShell)) (scannedOf r),
   ]
 
 test "module list: an unlisted module added to lib, and a listed one removed, each red the assertion" =
@@ -100,3 +136,216 @@ test "scratch: a lib module importing xcrypto's test kit, and one that prints, a
       "x509/lib/uses_timer.mdk: captured import not ruled out: \{root}/xcrypto/testkit/timing.mdk is under the dependency xcrypto, whose instance views no module there",
       "x509/lib/prints.mdk: names Stdout in say : Display a => a -> <Stdout> Unit",
     ])
+
+-- | A shell module that writes a file: its label is outside the zone's.
+writesFile : String
+writesFile =
+  """export
+save : (path : String) -> <FileWrite path> Result String Unit
+save path = writeFile path "x"
+"""
+
+-- | A shell module that reads a file: its label is the zone's.
+readsFile : String
+readsFile =
+  """export
+load : (path : String) -> <FileRead path> Result String String
+load path = readFile path
+"""
+
+test "scratch: a shell module that reads a file is clean, and one that writes a file is found" = expectAll
+  [
+    scratchClean x509Boundary [manifest, ("x509/shell/reads.mdk", readsFile)] 1,
+    scratchFinds
+      x509Boundary
+      [
+        manifest,
+        ("x509/shell/reads.mdk", readsFile),
+        ("x509/shell/writes.mdk", writesFile),
+      ]
+      2
+      (_ => [
+        "x509/shell/writes.mdk: names FileWrite in save : (path : String) -> <FileWrite path> Result String Unit",
+        "x509/shell/writes.mdk: declaration names FileWrite: DTypeSig save",
+      ]),
+  ]
+
+-- # The system-store fence
+
+-- | The module that defines `systemConstructor`, as an import spells it.
+trustModule : List String
+trustModule = ["lib", "trust"]
+
+-- | The function that makes a store from the machine's bundle.
+systemConstructor : String
+systemConstructor = "systemStoreFromPem"
+
+-- | The module that defines it.
+trustHome : String
+trustHome = "lib/trust.mdk"
+
+-- | The one other module that may import it.
+rootsHome : String
+rootsHome = "shell/roots.mdk"
+
+-- | The name a group member `(mem name flag)` imports.
+memberName : Sexp -> Option String
+memberName (Node [Atom "mem", Str name, _]) = Some name
+memberName _ = None
+
+-- | The names of a group import, from the items after its path.
+membersOf : List Sexp -> Option (List String)
+membersOf [Node members] = traverse memberName members
+membersOf _ = None
+
+-- | The imports of `lib.trust` the parse `decls` holds.
+trustUses : List Sexp -> List Use
+trustUses decls =
+  filter
+    (u => elem "trust" u.segments)
+    (filterMap (u => u) (map useModule (nodesTagged "DUse" decls)))
+
+-- | The findings of one import of `lib.trust` in the module at `path`.
+systemUse : String -> Use -> List String
+systemUse path use =
+  if use.shape == "UseGroup"
+    && use.segments == trustModule then match membersOf use.rest
+    None => ["\{path}: imports lib.trust with members the reader cannot name"]
+    Some names =>
+      if elem systemConstructor names then
+        [
+          "\{path}: imports \{systemConstructor} from lib.trust, which only \{rootsHome} may do",
+        ]
+      else
+        []
+  else
+    [
+      "\{path}: imports \{join "." use.segments} as \{use.shape}; only a group import of lib.trust that does not name \{systemConstructor} is allowed",
+    ]
+
+{- | How many imports of `lib.trust` the parse `decls` of `path` holds, and the
+   findings of the fence over them. An import whose module the reader cannot
+   name is a finding. -}
+systemReport : String -> List Sexp -> (Int, List String)
+systemReport path decls =
+  let unnamed = count isNone (map useModule (nodesTagged "DUse" decls))
+  let named = trustUses decls
+  (
+    length named,
+    replicate unnamed "\{path}: an import whose module the reader cannot name"
+      ++ flatMap (systemUse path) named,
+  )
+
+-- | The parse of the module at `path`, judged by `judge` with `label` naming it.
+judgedAt : (String -> List Sexp -> a) ->
+  String ->
+  String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String a
+judgedAt judge label path = do
+  parsed <- moduleDecls path
+  decls <- parsed
+  Ok (judge label decls)
+
+-- | The fence over the module `m`, relative to `x509/`.
+systemOf : String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
+systemOf m = judgedAt systemReport m (underRoot "x509/\{m}")
+
+-- | The names the group imports of `lib.trust` in the module `m` bring in.
+trustNames : String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List String)
+trustNames m =
+  map
+    (flatMap (u => optionOr [] (membersOf u.rest)))
+    (judgedAt (_ decls => trustUses decls) m (underRoot "x509/\{m}"))
+
+test "real tree: no module of x509/lib or x509/shell but trust.mdk and roots.mdk imports systemStoreFromPem, roots.mdk does, and trust.mdk defines it" =
+  let judged =
+    filter
+      (m => m /= trustHome && m /= rootsHome)
+      (expectedLib ++ expectedShell)
+  match (
+    traverse systemOf judged,
+    trustNames rootsHome,
+    readFile (underRoot "x509/\{trustHome}"),
+  )
+    (Ok reports, Ok names, Ok source) => expectAll [
+      expectTrue (elem trustHome expectedLib),
+      expectTrue (elem rootsHome expectedShell),
+      expectEqual
+        (length expectedLib + length expectedShell - 2)
+        (length reports),
+      expectNoFindings "the real x509 tree" (Ok (flatMap snd reports)),
+      expectTrue (elem systemConstructor names),
+      expectTrue (contains "\n\{systemConstructor} : " source),
+    ]
+    (Err why, _, _) => fail "the fence could not run: \{why}"
+    (_, Err why, _) => fail "the fence could not read \{rootsHome}: \{why}"
+    (_, _, Err why) => fail "could not read \{trustHome}: \{why}"
+
+{- | The row of the scratch module `source` written at `path` of a scratch
+   tree: the number of imports the fence judged, and its findings. -}
+systemRow : String ->
+  String ->
+  Int ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+systemRow path source crossings findings =
+  let bin = medakaBin ()
+  withTree
+    [(path, source)]
+    (dir => match scratchDir ()
+      Err why => fail "no scratch directory: \{why}"
+      Ok out => expectEqual (Ok (crossings, findings)) (do
+        parsed <- parseInto bin out "\{dir}/\{path}"
+        decls <- parsed
+        Ok (systemReport path decls)))
+
+-- | Where a scratch module sits in a lib directory.
+libScratch : String
+libScratch = "x509/lib/scratch_fence.mdk"
+
+-- | Where a scratch module sits in a shell directory.
+shellScratch : String
+shellScratch = "x509/shell/scratch_fence.mdk"
+
+-- | The finding of an import that names `systemStoreFromPem`.
+namedFinding : String -> String
+namedFinding path =
+  "\{path}: imports \{systemConstructor} from lib.trust, which only \{rootsHome} may do"
+
+-- | The finding of an import of `lib.trust` in a form other than a group.
+formFinding : String -> String -> String
+formFinding path spelled =
+  "\{path}: imports \{spelled}; only a group import of lib.trust that does not name \{systemConstructor} is allowed"
+
+test "system-store fence: a group import that leaves systemStoreFromPem out is accepted; naming it, and every other form of importing lib.trust, are refused" = expectAll
+  [
+    systemRow libScratch "import lib.trust.{TrustStore, rootsFromPem}\n" 1 [],
+    systemRow shellScratch "import lib.trust.{TrustStore, rootsFromPem}\n" 1 [],
+    systemRow libScratch "import lib.trust.{systemStoreFromPem}\n" 1 [
+      namedFinding libScratch,
+    ],
+    systemRow
+      shellScratch
+      "import lib.trust.{TrustStore, systemStoreFromPem}\n"
+      1
+      [namedFinding shellScratch],
+    systemRow libScratch "import lib.trust.*\n" 1 [
+      formFinding libScratch "lib.trust as UseWild",
+    ],
+    systemRow libScratch "import lib.trust as T\n" 1 [
+      formFinding libScratch "lib.trust as UseAlias",
+    ],
+    systemRow libScratch "import lib.trust.systemStoreFromPem\n" 1 [
+      formFinding libScratch "lib.trust.systemStoreFromPem as UseName",
+    ],
+    systemRow libScratch "import lib.trust\n" 1 [
+      formFinding libScratch "lib.trust as UseName",
+    ],
+    systemRow
+      libScratch
+      "import bytes.{Bytes}\nimport lib.pem.{PemError}\n"
+      0
+      [],
+  ]

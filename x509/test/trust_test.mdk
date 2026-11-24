@@ -1,0 +1,292 @@
+{- | `lib.trust`: the store a PEM bundle gives, the policy for the blocks it
+   cannot read, the text of its refusals, and what its anchors cost a call.
+
+   The vendored bundle decides how many anchors there are: the store holds
+   exactly the certificates `certificatesFromPem` and `certificateFromDer` read
+   from it, never a number typed here. The policy rows pair each refusal class
+   with the text that differs from it by the one rule it breaks: a bundle with
+   a block that is not PEM is refused as a whole, a bundle none of whose blocks
+   is a certificate is refused, and a bad block among good ones is skipped,
+   listed by its index, and leaves the other blocks.
+
+   The `domain:` row renders the text of each refusal and of a skipped root;
+   it is pure and also runs under the interpreter with `medaka test --engines
+   eval,native --filter domain:`. The `vendored:` and `cost:` rows read files
+   or the allocation counter and run natively only. -}
+import base64 as B64
+import bytes.{Bytes}
+import json.{Json}
+import test.{expectAll, expectEqual, expectLessThan, expectTrue, fail}
+import test_process.{underRoot}
+import time.{DateTime, parseIso}
+import lib.certificate.{Certificate, certificateFromDer}
+import lib.chain.{defaultLimits, verifyServerPath}
+import lib.names.{ServerIdentity, serverIdentity}
+import lib.parse_error.{ParseError(..)}
+import lib.pem.{PemError(..), certificatesFromPem}
+import lib.trust.{
+  SkippedRoot(..),
+  TrustRefusal(..),
+  TrustStore,
+  rootsFromPem,
+  skippedRoots,
+  storeAnchors,
+  systemStoreFromPem,
+}
+import testkit.shared.{recordedArray, recordedRead, stringAt}
+import xcrypto.testkit.wycheproof.{expectRows}
+
+-- # The bundle and its blocks
+
+-- | The vendored bundle, relative to the tree root.
+bundlePath : String
+bundlePath = "x509/test/vectors/ca-certificates.crt"
+
+-- | The text of the vendored bundle.
+bundleText : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String String
+bundleText () =
+  let path = underRoot bundlePath
+  mapErr (e => "could not read \{path}: \{e}") (readFile path)
+
+-- | The certificates `lib.pem` and `lib.certificate` read from `text`.
+certificatesOf : String -> Result String (List Certificate)
+certificatesOf text = do
+  ders <- mapErr display (certificatesFromPem text)
+  mapErr display (traverse certificateFromDer ders)
+
+-- | A CERTIFICATE block whose content is `der`.
+blockOf : Bytes -> String
+blockOf der =
+  "-----BEGIN CERTIFICATE-----\n\{B64.encode der}\n-----END CERTIFICATE-----\n"
+
+-- | The DER of each certificate of `text`.
+dersOf : String -> Result String (List Bytes)
+dersOf text = mapErr display (certificatesFromPem text)
+
+-- | A block that is PEM but whose content is three zero bytes, not a certificate.
+junkBlock : String
+junkBlock = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+
+-- | What `certificateFromDer` says of the three zero bytes of `junkBlock`.
+junkError : Result String ParseError
+junkError = do
+  der <- B64.decode "AAAA"
+  match certificateFromDer der
+    Err why => Ok why
+    Ok _ => Err "three zero bytes read as a certificate"
+
+-- | The stores of `text` made by each constructor, as the anchors and the skipped blocks.
+data Made = Made (List Certificate) (List SkippedRoot)
+
+-- | What a store holds.
+madeOf : TrustStore -> Made
+madeOf store = Made (storeAnchors store) (skippedRoots store)
+
+-- | The store `rootsFromPem` gives, read as what it holds.
+customOf : String -> <Trust "custom"> Result TrustRefusal Made
+customOf text = map madeOf (rootsFromPem text)
+
+-- | The store `systemStoreFromPem` gives, read as what it holds.
+systemOf : String -> <Trust "system"> Result TrustRefusal Made
+systemOf text = map madeOf (systemStoreFromPem text)
+
+-- | The anchors a result holds, or what refused.
+anchorsOf : Result TrustRefusal Made -> Result TrustRefusal (List Certificate)
+anchorsOf = map ((Made anchors _) => anchors)
+
+-- | The skipped blocks a result holds, or what refused.
+skippedOf : Result TrustRefusal Made -> Result TrustRefusal (List SkippedRoot)
+skippedOf = map ((Made _ skipped) => skipped)
+
+-- # The store
+
+test "vendored: the store of the bundle holds exactly the certificates lib.pem and lib.certificate read from it, from either constructor, and skips none" =
+  match (bundleText (), map certificatesOf (bundleText ()))
+    (Ok text, Ok (Ok expected)) => expectAll [
+      expectTrue (not (isEmpty expected)),
+      expectEqual (Ok expected) (anchorsOf (customOf text)),
+      expectEqual (Ok expected) (anchorsOf (systemOf text)),
+      expectEqual (Ok []) (skippedOf (customOf text)),
+      expectEqual (Ok []) (skippedOf (systemOf text)),
+    ]
+    (Err why, _) => fail why
+    (_, Ok (Err why)) => fail why
+    (_, Err why) => fail why
+
+test "vendored: a bad block between good ones is skipped and listed by its index, and the other blocks stay; without it nothing is skipped" =
+  match (bundleText (), map dersOf (bundleText ()))
+    (Ok _, Ok (Ok (a :: b :: c :: _))) =>
+      let good = [a, b, c]
+      let withJunk = blockOf a ++ junkBlock ++ blockOf b ++ blockOf c
+      let without = blockOf a ++ blockOf b ++ blockOf c
+      match (junkError, traverse certificateFromDer good)
+        (Ok why, Ok expected) => expectAll [
+          expectEqual (Ok expected) (anchorsOf (customOf without)),
+          expectEqual (Ok []) (skippedOf (customOf without)),
+          expectEqual (Ok expected) (anchorsOf (customOf withJunk)),
+          expectEqual
+            (Ok [SkippedRoot { blockIndex = 1, unreadable = why }])
+            (skippedOf (customOf withJunk)),
+          expectEqual
+            (Ok [SkippedRoot { blockIndex = 1, unreadable = why }])
+            (skippedOf (systemOf withJunk)),
+        ]
+        (Err why, _) => fail why
+        (_, Err why) => fail (display why)
+    (Err why, _) => fail why
+    (_, Err why) => fail why
+    _ => fail "the bundle holds fewer than three certificates"
+
+test "policy: text that is not PEM is refused as a whole, and a bundle none of whose blocks is a certificate is refused with what was skipped" =
+  match (junkError, map dersOf (bundleText ()))
+    (Ok why, Ok (Ok (a :: _))) =>
+      let unterminated = "-----BEGIN CERTIFICATE-----\nAAAA\n"
+      let wrongLabel =
+        "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
+      let junk = SkippedRoot { blockIndex = 0, unreadable = why }
+      expectAll [
+        expectEqual
+          (Err (PemUnreadable (UnterminatedBlock 1 "CERTIFICATE")))
+          (anchorsOf (customOf unterminated)),
+        expectEqual
+          (Err (PemUnreadable (UnterminatedBlock 1 "CERTIFICATE")))
+          (anchorsOf (systemOf unterminated)),
+        expectEqual
+          (Err (PemUnreadable (WrongLabel 4 "PRIVATE KEY")))
+          (anchorsOf (customOf (blockOf a ++ wrongLabel))),
+        expectEqual
+          (Err (PemUnreadable NoCertificateBlock))
+          (anchorsOf (customOf "no block here\n")),
+        expectEqual
+          (Err (NoUsableAnchor [junk]))
+          (anchorsOf (customOf junkBlock)),
+        expectEqual
+          (Err
+            (NoUsableAnchor [
+              junk,
+              SkippedRoot { blockIndex = 1, unreadable = why },
+            ]))
+          (anchorsOf (customOf (junkBlock ++ junkBlock))),
+        expectEqual
+          (Err (NoUsableAnchor [junk]))
+          (anchorsOf (systemOf junkBlock)),
+      ]
+    (Err why, _) => fail why
+    (_, Err why) => fail why
+    _ => fail "the bundle holds no certificate"
+
+-- # The text of a refusal
+
+test "domain: a refusal and a skipped root each say what is wrong and what to do" =
+  let skipped =
+    SkippedRoot { blockIndex = 2, unreadable = Truncated 3 "the length" }
+  expectRows [
+    (
+      "a text that is not PEM",
+      expectEqual
+        "the trust bundle is not readable PEM: line 4: the CERTIFICATE block is never ended; give a file of CERTIFICATE blocks only"
+        (display (PemUnreadable (UnterminatedBlock 4 "CERTIFICATE"))),
+    ),
+    (
+      "a text with no block",
+      expectEqual
+        "the trust bundle is not readable PEM: no \"-----BEGIN CERTIFICATE-----\" block: the text holds none; give a file of CERTIFICATE blocks only"
+        (display (PemUnreadable NoCertificateBlock)),
+    ),
+    (
+      "a bundle with no readable certificate",
+      expectEqual
+        "no block of the trust bundle is a certificate this library reads (1 skipped; the first is at index 2: byte 3: the input ends inside the length); give a bundle with at least one readable CERTIFICATE"
+        (display (NoUsableAnchor [skipped])),
+    ),
+    (
+      "a skipped root",
+      expectEqual
+        "the certificate block at index 2 (counting from 0) is skipped: byte 3: the input ends inside the length; the other blocks are kept"
+        (display skipped),
+    ),
+  ]
+
+-- # What the anchors cost a call
+
+-- | An anchor, a leaf, the time and the name of a recorded chain.
+data Chain = Chain {
+  chainRoot : Certificate,
+  chainLeaf : Certificate,
+  chainTime : DateTime,
+  chainIdentity : ServerIdentity,
+}
+
+-- | The chain a row holds.
+chainOf : Json -> Result String Chain
+chainOf row = do
+  root <- recordedRead certificateFromDer "anchor" row
+  leaf <- recordedRead certificateFromDer "leaf" row
+  timeText <- stringAt ["time"] row
+  t <- toResult "the time \{timeText} does not read" (parseIso timeText)
+  name <- stringAt ["reference"] row
+  who <- mapErr display (serverIdentity name)
+  Ok Chain {
+    chainRoot = root,
+    chainLeaf = leaf,
+    chainTime = t,
+    chainIdentity = who,
+  }
+
+-- | The row of `signatures.json` whose `id` is `name`, read as a chain.
+chainNamed : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Chain
+chainNamed name = do
+  rows <- recordedArray "signatures.json" "rows"
+  match filter (row => stringAt ["id"] row == Ok name) rows
+    [row] => chainOf row
+    _ => Err "signatures.json does not hold the row \{name} once"
+
+-- | The recorded chain the cost row judges: one P-256 signature, as the
+-- chain of a handshake holds.
+costChain : String
+costChain = "ecdsa-p256-sha256"
+
+-- | Whether the chain is accepted with `anchors`.
+accepts : Chain -> List Certificate -> Bool
+accepts chain anchors =
+  isOk
+    (verifyServerPath
+      defaultLimits
+      chain.chainTime
+      anchors
+      []
+      chain.chainLeaf
+      chain.chainIdentity)
+
+-- | The bytes `judge` allocates, and what it gave.
+allocatedBy : (Unit -> Bool) -> <IO> (Float, Bool)
+allocatedBy judge =
+  let before = allocBytes ()
+  match judge ()
+    verdict => (allocBytes () - before, verdict)
+
+{- | A call that judges a store of the whole bundle beside the root its chain
+   needs allocates under one and a half times what the call over that root
+   alone allocates: the anchors of a store are judged per call, so a store
+   that repeated work per anchor, or per call, would show here. The call after
+   a warm-up is measured, since the first of each pays for the library's own
+   set-up. Allocation is counted, not timed, so a busy box does not move it. -}
+test "cost: a call over the bundle's anchors and the chain's root allocates under 1.5 times the call over that root alone" =
+  match (bundleText (), chainNamed costChain)
+    (Ok text, Ok chain) => match rootsFromPem text
+      Err why => fail (display why)
+      Ok store =>
+        let alone = [chain.chainRoot]
+        let stored = storeAnchors store ++ alone
+        let warm = (accepts chain alone, accepts chain stored)
+        let (aloneBytes, aloneAccepted) = allocatedBy (_ => accepts chain alone)
+        let (storedBytes, storedAccepted) =
+          allocatedBy (_ => accepts chain (storeAnchors store ++ alone))
+        expectAll [
+          expectEqual (True, True) warm,
+          expectTrue (length stored > 1),
+          expectEqual (True, True) (aloneAccepted, storedAccepted),
+          expectLessThan (1.5 * aloneBytes) storedBytes,
+        ]
+    (Err why, _) => fail why
+    (_, Err why) => fail why

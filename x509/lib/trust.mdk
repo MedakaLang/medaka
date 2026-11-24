@@ -1,0 +1,106 @@
+{- | The anchors a path is judged against, and where they came from.
+
+   A `TrustStore` is the certificates of a PEM bundle that this library reads,
+   and the blocks it could not read. Every way to make one performs `Trust`,
+   indexed by the source: `rootsFromPem` is `Trust "custom"` (text the caller
+   chose), `systemStoreFromPem` is `Trust "system"` (the machine's own
+   bundle). A caller that holds a store therefore shows, in its row, which of
+   the two it relied on.
+
+   `systemStoreFromPem` is exported because `x509/shell` is a different
+   directory, and is meant for `shell/roots.mdk` alone: the label says the text
+   is the machine's only if the module that read the file says so, and a scan
+   of the parse (`x509/test/boundary_test.mdk`) holds every other module to
+   `rootsFromPem`.
+
+   # Policy
+
+   - Text that is not readable PEM, or holds a block that is not a
+     `CERTIFICATE`, is refused as a whole: `PemUnreadable`.
+   - A block that is PEM but not a certificate this library reads is skipped
+     and listed with its position and `ParseError`; the other blocks stay. One
+     root a platform ships and this library cannot read must not stop every
+     connection, and the list lets a caller see it.
+   - A bundle none of whose blocks is readable is refused: `NoUsableAnchor`.
+   - Whether an anchor is acceptable (not expired, a CA, and the rest) is
+     judged by `lib.chain` at each call, so an expired root is kept here and
+     goes unused there. -}
+import bytes.{Bytes}
+import list.{indexed, partitionResults}
+import lib.certificate.{Certificate, certificateFromDer}
+import lib.parse_error.{ParseError}
+import lib.pem.{PemError, certificatesFromPem}
+
+-- | What a store's anchors were chosen by; `rootsFromPem` and `systemStoreFromPem` carry it.
+export effect Trust Set
+
+-- | A block of a bundle that is PEM but not a certificate this library reads.
+public export data SkippedRoot = SkippedRoot {
+  blockIndex : Int,
+  unreadable : ParseError,
+} deriving (Eq, Debug)
+
+impl Display SkippedRoot where
+  display skipped =
+    "the certificate block at index \{skipped.blockIndex} (counting from 0) is skipped: \{skipped.unreadable}; the other blocks are kept"
+
+-- | Why a PEM text gives no store.
+public export data TrustRefusal =
+  | PemUnreadable PemError
+  | NoUsableAnchor (List SkippedRoot)
+  deriving (Eq, Debug)
+
+impl Display TrustRefusal where
+  display (PemUnreadable why) =
+    "the trust bundle is not readable PEM: \{why}; give a file of CERTIFICATE blocks only"
+  display (NoUsableAnchor skipped) =
+    "no block of the trust bundle is a certificate this library reads (\{length skipped} skipped; the first \{firstSkipped skipped}); give a bundle with at least one readable CERTIFICATE"
+
+-- | Where the first skipped block was and why it was skipped.
+firstSkipped : List SkippedRoot -> String
+firstSkipped [] = "is none"
+firstSkipped (skipped :: _) =
+  "is at index \{skipped.blockIndex}: \{skipped.unreadable}"
+
+-- | The anchors of a PEM bundle and the blocks it skipped. No constructor is exported.
+export data TrustStore = TrustStore {
+  anchorList : List Certificate,
+  skippedList : List SkippedRoot,
+}
+
+-- | The anchors of the store, in the order of the bundle.
+export
+storeAnchors : TrustStore -> List Certificate
+storeAnchors store = store.anchorList
+
+-- | The blocks the store skipped, in the order of the bundle.
+export
+skippedRoots : TrustStore -> List SkippedRoot
+skippedRoots store = store.skippedList
+
+-- | One block's content, read as a certificate, or skipped with its position.
+readBlock : (Int, Bytes) -> Result SkippedRoot Certificate
+readBlock (at, der) = match certificateFromDer der
+  Ok cert => Ok cert
+  Err why => Err SkippedRoot { blockIndex = at, unreadable = why }
+
+-- | The store `text` gives, under the policy above.
+storeFromPem : String -> Result TrustRefusal TrustStore
+storeFromPem text = match certificatesFromPem text
+  Err why => Err (PemUnreadable why)
+  Ok ders =>
+    let (skipped, anchors) = partitionResults (map readBlock (indexed ders))
+    if isEmpty anchors then
+      Err (NoUsableAnchor skipped)
+    else
+      Ok TrustStore { anchorList = anchors, skippedList = skipped }
+
+-- | The store of PEM text the caller chose.
+export
+rootsFromPem : String -> <Trust "custom"> Result TrustRefusal TrustStore
+rootsFromPem text = storeFromPem text
+
+-- | The store of the machine's own bundle; for `x509/shell` only.
+export
+systemStoreFromPem : String -> <Trust "system"> Result TrustRefusal TrustStore
+systemStoreFromPem text = storeFromPem text
