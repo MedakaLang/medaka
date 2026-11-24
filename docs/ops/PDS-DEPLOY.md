@@ -1667,7 +1667,13 @@ and the rollback both need the old binary.
     backups").
 
     Keep the old release directory, and the backup, until the new server has
-    served for a while: both are the rollback.
+    served for a while: both are the rollback. **Retention rule:** keep the
+    rollback archive from step 4 (`/backup/pds-pre-accounts-*.tar` as written
+    there; `/var/backups/pds-upgrade/*.tar` if you kept it in that directory)
+    and the previous release until the new server has served for a few days and
+    one scheduled backup and one restore drill ("Backup and restore") are good.
+    Then delete the archive: it holds a second plaintext copy of every signing
+    key, off the encrypted path the scheduled backups take.
 
 **Rollback.** The backup is the only rollback for the data; the verb has no
 inverse. Stop the service, move the upgraded `data/` and `secrets/` aside,
