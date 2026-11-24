@@ -22,7 +22,8 @@
    `fenceAllow`. No name import, alias, wildcard or bare import is allowed,
    and a module or a member not listed is refused, so a new `xcrypto` export
    is out of reach until it is listed. The list holds no export that returns
-   a secret as `Bytes`, no audited bit, no verdict `...Matches`, no
+   a secret as `Bytes` (so not `mac`, whose tag is the expected value of a
+   Finished), no audited bit, no verdict `...Matches`, no
    constructor of a key or a nonce from bytes, and not `lib.{chacha20,
    poly1305, words, field25519}`. The real-tree row reads the compiler's own
    parse of every `tls/lib` module (`moduleDecls`), and counts the imports
@@ -205,7 +206,6 @@ fenceAllow = [
       "expandMacKey",
       "recordNonce",
       "extractShared",
-      "mac",
       "macVerify",
     ],
   ),
@@ -350,4 +350,15 @@ test "fence: a group import of listed names is accepted; a name outside the list
       "\{scratchModule}: imports xcrypto.lib.words, which the fence does not list",
     ],
     fenceRow "import bytes.{Bytes}\nimport lib.wire.{uint8Bytes}\n" 0 [],
+  ]
+
+{- | `mac` returns the expected tag as `Bytes`, so a `tls/lib` module that
+   compared it with `==` would exit early on a secret byte. It is not on the
+   list: the fence refuses it beside `macVerify`, which is. -}
+test "fence: the tag of mac, which returns Bytes, is refused; macVerify, the audited verdict, is accepted" = expectAll
+  [
+    fenceRow "import xcrypto.lib.derive.{MacKey, macVerify}\n" 1 [],
+    fenceRow "import xcrypto.lib.derive.{MacKey, mac}\n" 1 [
+      "\{scratchModule}: imports mac from xcrypto.lib.derive, which the fence does not list",
+    ],
   ]

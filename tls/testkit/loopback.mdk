@@ -39,8 +39,10 @@
 
    # Limits
 
-   An incoming change_cipher_spec record is dropped, as RFC 8446 § 5
-   allows. A HelloRetryRequest, a server that asks for a key update (the
+   An incoming change_cipher_spec record of the single byte `0x01` is dropped
+   before the server Finished is read, as RFC 8446 § 5 allows; any other
+   change_cipher_spec (another value, another length, or one after the
+   Finished) is refused with `Unexpected`. A HelloRetryRequest, a server that asks for a key update (the
    client sends no answer) and any post-handshake message other than
    NewSessionTicket and KeyUpdate are refused with `Unexpected`. The client
    sends no alert of its own on a failure: it returns `Err`, and
@@ -226,6 +228,7 @@ data Session (e : Effect) = Session {
   ticketCount : Ref Int,
   closed : Ref Bool,
   serverSecret : Ref (Option Prk),
+  finishedRead : Ref Bool,
 }
 
 newSession : Link e -> Session e
@@ -242,6 +245,7 @@ newSession link = Session {
   ticketCount = Ref 0,
   closed = Ref False,
   serverSecret = Ref None,
+  finishedRead = Ref False,
 }
 
 -- | Sends `bytes` and keeps them in the log of what was sent.
@@ -272,14 +276,23 @@ nextWire s =
           buffer := B.concat [!buffer, chunk]
           nextWire s
 
-{- | The type and content of the next record that is not a
-   change_cipher_spec, opened under the read protection when there is one. -}
+{- | The type and content of the next record that is not a dropped
+   change_cipher_spec, opened under the read protection when there is one. A
+   change_cipher_spec is dropped only when it is the single byte `0x01` and
+   the server Finished has not been read (RFC 8446 § 5). -}
 nextContent : Session e -> <e> Result ClientError (ContentType, Bytes)
 nextContent s = do
   record <- nextWire s
-  let Session { readProt = keys } = s
+  let Session { readProt = keys, finishedRead = finished } = s
   match record.contentType
-    ChangeCipherSpec => nextContent s
+    ChangeCipherSpec =>
+      if not !finished
+        && record.fragment == B.fromArrayAssumeByteDomain [|1|] then
+        nextContent s
+      else
+        Err
+          (Unexpected
+            "a change_cipher_spec of \{B.length record.fragment} bytes, after the server Finished or not the single byte 01")
     _ => match !keys
       None => Ok (record.contentType, record.fragment)
       Some protection => match unprotect protection record
@@ -458,6 +471,8 @@ serverFlight s afterHello serverHs = do
       (addMessage (addMessage afterHello ee.encoding) cert.encoding)
       verify.encoding
   fin <- expectFrame s FinishedType
+  let Session { finishedRead = finished } = s
+  let _ = finished := True
   message <- readMessage fin
   match message
     FinishedMessage verifyData =>

@@ -148,7 +148,15 @@ extractShared salt k u =
   else
     Ok (extractWith salt shared)
 
-{- | The 32-byte HMAC-SHA-256 tag of `message` under `key`. -}
+{- | The 32-byte HMAC-SHA-256 tag of `message` under `key`: the
+   verify_data of a Finished to SEND, which is public once sent. A
+   verifier uses `macVerify`. Comparing a tag with `==` is not constant
+   time: `Bytes ==` exits early on a byte, and the audit of
+   `constant_time_derive_test` goes red on that comparison put inside
+   `macCheck`. No `tls/lib` module may import `mac` until the shape of the
+   client's Finished bytes is decided (an opaque `VerifyData` with an
+   accessor for the bytes to send, say); the import fence of
+   `tls/test/boundary_test.mdk` refuses it. -}
 @noinline
 export
 mac : MacKey -> Bytes -> Bytes

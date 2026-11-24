@@ -18,15 +18,17 @@
    ClientHello, `0xfe 00 00 20` followed by the 32 bytes. The messages that
    follow, the HelloRetryRequest and the second ClientHello among them, are
    added to it as any others. A transcript that holds no message, several,
-   or one that is not a ClientHello is refused as `CodecError`, since the
+   or one that is not a whole framed ClientHello (type 1, then a `uint24`
+   length equal to the bytes after it) is refused as `CodecError`, since the
    replacement is defined for the first ClientHello alone. -}
 import bytes.{Bytes}
 import bytes as B
 import crypto.sha256.{sha256}
 import list.{reverse}
-import u8 as U8
 import lib.codec_error.{CodecError(..)}
-import lib.wire.{uint24Bytes, uint8Bytes}
+import lib.wire.{
+  offsetOf, readerOf, remaining, uint24, uint24Bytes, uint8, uint8Bytes
+}
 
 {- | The handshake messages added so far, the newest first. -}
 export data Transcript = Transcript (List Bytes)
@@ -68,18 +70,24 @@ messageHash digest = do
    message_hash, `0xfe 00 00 20` and the SHA-256 of that ClientHello. -}
 export
 retryTranscript : Transcript -> Result CodecError Transcript
-retryTranscript (Transcript [hello]) = match B.get 0 hello
-  None => Err (Truncated 0 "msg_type" 1 0)
-  Some kind =>
-    if U8.toInt kind /= clientHelloType then
-      Err
-        (ForbiddenValue
-          0
-          "msg_type"
-          (U8.toInt kind)
-          "the message a HelloRetryRequest replaces is a ClientHello")
-    else
-      map (message => Transcript [message]) (messageHash (sha256 hello))
+retryTranscript (Transcript [hello]) = do
+  (kind, afterKind) <- uint8 "msg_type" (readerOf hello)
+  if kind /= clientHelloType then
+    Err
+      (ForbiddenValue
+        0
+        "msg_type"
+        kind
+        "the message a HelloRetryRequest replaces is a ClientHello")
+  else do
+    (size, body) <- uint24 "length" afterKind
+    if remaining body < size then
+      Err (Truncated (offsetOf body) "ClientHello" size (remaining body))
+    else if remaining body > size then
+      Err (TrailingBytes (offsetOf body + size) "ClientHello")
+    else do
+      message <- messageHash (sha256 hello)
+      Ok (Transcript [message])
 retryTranscript (Transcript messages) =
   Err
     (UnusableField

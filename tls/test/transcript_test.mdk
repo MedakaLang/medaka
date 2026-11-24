@@ -44,7 +44,7 @@ import testkit.schedule_trace.{
   stepsOf,
 }
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
-import lib.codec_error.{CodecError}
+import lib.codec_error.{CodecError(..)}
 import lib.transcript.{
   Transcript,
   addMessage,
@@ -134,6 +134,24 @@ test "retryTranscript: a transcript of no message, of several, or of one that is
       "msg_type"
       (retryHash (addMessage emptyTranscript (aMessage 2 90))),
     expectErrContains "msg_type" (retryHash (addMessage emptyTranscript none)),
+  ]
+
+test "retryTranscript: a message that is no framed ClientHello is refused: a lone type byte, a length one byte short, a length one byte long; the framed one is accepted" =
+  let hello = aMessage 1 90
+  let replaced = B.concat [number 1 254, number 3 32, sha256 hello]
+  expectAll [
+    expectEqual
+      (Ok (sha256 replaced))
+      (retryHash (addMessage emptyTranscript hello)),
+    expectEqual
+      (Err (Truncated 1 "length" 3 0))
+      (retryHash (addMessage emptyTranscript (number 1 1))),
+    expectEqual
+      (Err (Truncated 4 "ClientHello" 90 89))
+      (retryHash (addMessage emptyTranscript (B.take 93 hello))),
+    expectEqual
+      (Err (TrailingBytes 94 "ClientHello"))
+      (retryHash (addMessage emptyTranscript (B.concat [hello, number 1 0]))),
   ]
 
 -- # Vendored rows

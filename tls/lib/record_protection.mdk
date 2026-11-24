@@ -10,9 +10,16 @@
    so nothing here holds a secret as `Bytes`, and `Protection` has no `impl`
    and no `deriving`: it cannot be compared, shown or hashed. The sequence
    number is public. `protect` and `unprotect` return the state for the next
-   record, so a sequence number is used once under one key, and `updated`
-   makes the next generation from the traffic secret and starts at 0
-   (RFC 8446 § 5.3, § 7.2).
+   record, and `updated` makes the next generation from the traffic secret
+   and starts at 0 (RFC 8446 § 5.3, § 7.2).
+
+   A sequence number is used once under one key only if the caller keeps an
+   obligation that the type does not enforce, since a linear type is not
+   available: only the state that `protect` or `unprotect` returns may be
+   used again, a state value is never used twice, and each direction's
+   `Protection` lives in exactly one mutable cell. A second `protect` on one
+   state value seals a second record under the same nonce, so the two
+   records share a keystream.
 
    # The record
 
@@ -40,7 +47,9 @@
    is the largest `Int`, 2^62 - 1, so the sequence number stops 2^62 + 1
    records short of the wrap at 2^64 that RFC 8446 § 5.3 forbids. On sending, a
    content, its type byte and its padding over 2^14 + 1 bytes, a negative
-   padding and an empty handshake or alert content are refused. None of
+   padding, an empty handshake or alert content and a content of type
+   change_cipher_spec (a receiver aborts on a protected one, § 5, as
+   `unprotect` does) are refused. None of
    these is for the peer: `protectionAlert` names internal_error for them.
    A refused call returns no state.
 
@@ -83,6 +92,7 @@ public export data ProtectionError =
   | SequenceOutOfRange Int
   | ContentTooLong Int Int
   | NegativePadding Int
+  | ProtectedChangeCipherSpec
   | AeadRefused Refusal
   deriving (Eq, Debug)
 
@@ -200,8 +210,9 @@ lastNonZero inner i =
 
 {- | The whole record that carries `content` of type `ct` with `padding` zero
    bytes after it, and the protection for the next record. Refused: a
-   sequence number at `sequenceLimit`, a negative padding, an empty handshake
-   or alert content, and an inner plaintext over 2^14 + 1 bytes. -}
+   sequence number at `sequenceLimit`, a content of type change_cipher_spec,
+   a negative padding, an empty handshake or alert content, and an inner
+   plaintext over 2^14 + 1 bytes. -}
 export
 protect : Protection ->
   ContentType ->
@@ -212,6 +223,8 @@ protect state ct content padding =
   let size = B.length content
   if sequenceOf state >= sequenceLimit then
     Err (SequenceExhausted (sequenceOf state))
+  else if ct == ChangeCipherSpec then
+    Err ProtectedChangeCipherSpec
   else if padding < 0 then
     Err (NegativePadding padding)
   else if size == 0 && mustNotBeEmpty ct then

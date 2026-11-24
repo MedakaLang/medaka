@@ -369,3 +369,64 @@ test "control: the client's X25519 key one bit off is refused at the first encry
         (clientHandshakeGrade recording other),
       expectEqual (Some BadRecordMac) (alertOfRun refused),
     ])
+
+-- # A change_cipher_spec record
+
+-- | A change_cipher_spec record whose payload is `payload`.
+ccsRecord : List Int -> Bytes
+ccsRecord payload =
+  B.fromArrayAssumeByteDomain
+    (arrayFromList ([20, 3, 3, 0, length payload] ++ payload))
+
+-- | `stream` with `record` added after record `index`.
+splicedAfter : Int -> Bytes -> Bytes -> Option Bytes
+splicedAfter index record stream = do
+  (at, whole) <- recordAt index stream
+  let end = at + 5 + B.length whole.fragment
+  Some (B.concat [B.take end stream, record, B.drop end stream])
+
+-- | How a replay of the recorded server stream with a change_cipher_spec
+-- record of `payload` after record `index` ends: `ok`, `unexpected`, or the
+-- other error.
+verdictAfter : Recording -> Int -> List Int -> String
+verdictAfter recording index payload =
+  match splicedAfter index (ccsRecord payload) recording.server
+    None => "no record \{index}"
+    Some server => match replay recording recording.entropy server 97
+      (Ok _, _) => "ok"
+      (Err (Unexpected _), _) => "unexpected"
+      (Err other, _) => debug other
+
+test "ccs: the recorded change_cipher_spec is the single byte 01 before the Finished; one more such record before the Finished is dropped" = withRecording
+  (recording => match recordAt 1 recording.server
+    None => fail "the server stream has no record 1"
+    Some (_, record) => expectAll [
+      expectEqual ChangeCipherSpec record.contentType,
+      expectEqual (B.fromArrayAssumeByteDomain [|1|]) record.fragment,
+      expectEqual "ok" (verdictAfter recording 1 [1]),
+      expectEqual "ok" (verdictAfter recording 3 [1]),
+    ])
+
+test "ccs: before the Finished, a value other than 01 and a payload of two bytes are unexpected_message; the single byte 01 is dropped" = withRecording
+  (recording => expectAll [
+    expectEqual "ok" (verdictAfter recording 1 [1]),
+    expectEqual "unexpected" (verdictAfter recording 1 [2]),
+    expectEqual "unexpected" (verdictAfter recording 1 [0]),
+    expectEqual "unexpected" (verdictAfter recording 1 [1, 1]),
+    expectEqual "unexpected" (verdictAfter recording 3 [2]),
+  ])
+
+test "ccs: after the server Finished, any change_cipher_spec, the single byte 01 and the value 02 alike, is unexpected_message; the same 01 before the Finished is dropped" = withRecording
+  (recording => expectAll [
+    expectEqual "ok" (verdictAfter recording 4 [1]),
+    expectEqual "unexpected" (verdictAfter recording finishedIndex [1]),
+    expectEqual "unexpected" (verdictAfter recording finishedIndex [2]),
+  ])
+
+test "ccs: an unexpected change_cipher_spec asks for the alert unexpected_message" = withRecording
+  (recording => match splicedAfter 1 (ccsRecord [2]) recording.server
+    None => fail "the server stream has no record 1"
+    Some server =>
+      expectEqual
+        (Some UnexpectedMessage)
+        (alertOfRun (fst (replay recording recording.entropy server 97))))
