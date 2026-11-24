@@ -1,5 +1,5 @@
 -- | In-language test for the index-page decoders (`lib.btree.scanIndexPage`
---   family, S-index-pages).
+--   family).
 --
 -- Builds an in-memory fixture through `lib.dbwriter.build` with a TEXT-keyed
 -- index (`idx_name`) and an INT-keyed index (`idx_age`, with a NULL key and

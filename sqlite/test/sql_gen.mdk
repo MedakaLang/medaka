@@ -195,27 +195,14 @@ repro item verdict c = Repro {
 -- rowid past 63 bits.
 imageFixRepros : List Repro
 imageFixRepros = [
-  repro "empty-delete" "AGREE" (writeCase "hdr" "hdr" "DELETE FROM s1"),
-  repro "empty-delete" "AGREE" (writeCase "hdr" "hdr" "DELETE FROM s1 WHERE 1"),
-  repro
-    "next-rowid"
-    "AGREE"
-    (writeCase "hdr" "hdr" "INSERT INTO s3 VALUES (-5, 'a'), (NULL, 'b')"),
-  repro
-    "next-rowid"
-    "AGREE"
-    (writeCase "hdr" "hdr" "INSERT INTO s3(x) VALUES ('a')"),
-  repro
-    "next-rowid"
-    "AGREE"
-    (writeCase "hdr" "hdr" "INSERT INTO t(k, v) VALUES (0, 'a'), (NULL, 'b')"),
-  repro
+  agreeOnHdr "empty-delete" "DELETE FROM s1",
+  agreeOnHdr "empty-delete" "DELETE FROM s1 WHERE 1",
+  agreeOnHdr "next-rowid" "INSERT INTO s3 VALUES (-5, 'a'), (NULL, 'b')",
+  agreeOnHdr "next-rowid" "INSERT INTO s3(x) VALUES ('a')",
+  agreeOnHdr "next-rowid" "INSERT INTO t(k, v) VALUES (0, 'a'), (NULL, 'b')",
+  agreeOnHdr
     "top-rowid"
-    "AGREE"
-    (writeCase
-      "hdr"
-      "hdr"
-      "INSERT INTO s3 VALUES (4611686018427387903, 'a'), (1, 'b')"),
+    "INSERT INTO s3 VALUES (4611686018427387903, 'a'), (1, 'b')",
   repro
     "top-rowid"
     "LOUD-UNSUPPORTED"
@@ -224,6 +211,10 @@ imageFixRepros = [
       "hdr"
       "INSERT INTO s3 VALUES (4611686018427387903, 'a'), (NULL, 'b')"),
 ]
+
+-- A repro of `item` on the `hdr` seed whose verdict is AGREE.
+agreeOnHdr : String -> String -> Repro
+agreeOnHdr item stmt = repro item "AGREE" (writeCase "hdr" "hdr" stmt)
 
 -- | The repros of the defect list, each measured against `sqlite3` 3.46.1, with
 --   a control beside a family where the two engines agree.
@@ -1589,7 +1580,16 @@ generate : Int -> Int -> List GenCase
 generate seed count = map (caseAt seed) (range 0 count)
 
 caseAt : Int -> Int -> GenCase
-caseAt seed i = match nth ("", truthGen) (i % length familyGens) familyGens
+caseAt seed i = caseFrom ("", truthGen) familyGens seed i
+
+-- Case `i` of `seed`: the family `i` cycles to, drawn with the choices of the
+-- state `seed` and `i` give.  `dflt` stands in for an empty list.
+caseFrom : (String, Int -> GenCase) ->
+  List (String, Int -> GenCase) ->
+  Int ->
+  Int ->
+  GenCase
+caseFrom dflt gens seed i = match nth dflt (i % length gens) gens
   (_, gen) => gen (caseState seed i)
 
 -- # The image list
@@ -1676,7 +1676,12 @@ imageSeedScripts = [
   ("empty", ""),
   ("p512", "PRAGMA page_size = 512; \{tableT}"),
   ("p65536", "PRAGMA page_size = 65536; \{tableT}"),
-  ("res8", "\{tableT}\n.filectrl reserve_bytes 8\nVACUUM;"),
+  (
+    "res8",
+    """\{tableT}
+.filectrl reserve_bytes 8
+VACUUM;""",
+  ),
   ("av1", "PRAGMA auto_vacuum = 1; \{tableT}"),
   ("av2", "PRAGMA auto_vacuum = 2; \{tableT}"),
   (
@@ -1712,14 +1717,11 @@ writableSeeds = filter (/= "affview") imageSeedNames
 ddlSeeds : List String
 ddlSeeds = filter (/= "trig") imageSeedNames
 
--- The seeds a no-op draws on: those whose write the library accepts (not the
--- empty file, which has no table, nor the one with a trigger).
+-- The seeds a no-op and a statement that grows a table draw on: those whose
+-- write the library accepts and that hold a table (not the empty file, nor the
+-- one with a trigger).
 noopSeeds : List String
 noopSeeds = filter (s => s /= "empty" && s /= "trig") writableSeeds
-
--- The seeds a statement that grows a table draws on.
-growSeeds : List String
-growSeeds = filter (/= "trig") noopSeeds
 
 -- The page size a seed is built with.
 pageSizeOf : String -> Int
@@ -1803,15 +1805,13 @@ hdrGen : Int -> GenCase
 hdrGen s0 =
   let ds = draws s0
   let seed = at ds 0 writableSeeds
-  let sh = shapeOf ds 1 seed
-  let tbl = sh.shapeTable
-  let v = sh.shapeV
-  let w = sh.shapeW
+  let Shape { shapeTable = tbl, shapeV = v, shapeW = w, rowsV = litsV, ... } =
+    shapeOf ds 1 seed
   let l1 = at ds 2 imageLits
   let l2 = at ds 3 imageLits
   let l3 = at ds 4 imageLits
   let l4 = at ds 5 imageLits
-  let n = 1 + below ds 6 (length sh.rowsV)
+  let n = 1 + below ds 6 (length litsV)
   if seed == "empty" && below ds 7 3 > 0 then
     writeCase "hdr" seed "CREATE TABLE t(k INTEGER PRIMARY KEY, v, w TEXT)"
   else if seed == "hdr" && below ds 9 2 == 0 then
@@ -1875,14 +1875,12 @@ noopGen : Int -> GenCase
 noopGen s0 =
   let ds = draws s0
   let seed = at ds 0 noopSeeds
-  let sh = shapeOf ds 1 seed
-  let tbl = sh.shapeTable
-  let v = sh.shapeV
-  let w = sh.shapeW
-  let n = 1 + below ds 2 (length sh.rowsV)
+  let Shape { shapeTable = tbl, shapeV = v, shapeW = w, rowsV = litsV, rowsW = litsW } =
+    shapeOf ds 1 seed
+  let n = 1 + below ds 2 (length litsV)
   let k = intToString n
-  let same = rowLit sh.rowsV n
-  let sameW = rowLit sh.rowsW n
+  let same = rowLit litsV n
+  let sameW = rowLit litsW n
   let other = at ds 3 imageLits
   match below ds 4 13
     0 => writeCase "noop" seed "DELETE FROM \{tbl} WHERE 0"
@@ -1974,13 +1972,12 @@ bigRow k n = "(\{intToString k}, '\{fill n}')"
 growGen : Int -> GenCase
 growGen s0 =
   let ds = draws s0
-  let seed = at ds 0 growSeeds
-  let sh = shapeOf ds 1 seed
-  let tbl = sh.shapeTable
-  let v = sh.shapeV
+  let seed = at ds 0 noopSeeds
+  let Shape { shapeTable = tbl, shapeV = v, rowsV = litsV, ... } =
+    shapeOf ds 1 seed
   let ps = pageSizeOf seed
   let cap = 100000
-  let n = 1 + below ds 2 (length sh.rowsV)
+  let n = 1 + below ds 2 (length litsV)
   let rowChars = min cap (max 20 (ps / 8))
   let rows = (ps + ps / 10) / rowChars
   match below ds 3 6
@@ -2107,6 +2104,4 @@ imageCases : Int -> Int -> List GenCase
 imageCases seed count = map (imageCaseAt seed) (range 0 count)
 
 imageCaseAt : Int -> Int -> GenCase
-imageCaseAt seed i =
-  match nth ("", hdrGen) (i % length imageFamilyGens) imageFamilyGens
-    (_, gen) => gen (caseState seed i)
+imageCaseAt seed i = caseFrom ("", hdrGen) imageFamilyGens seed i

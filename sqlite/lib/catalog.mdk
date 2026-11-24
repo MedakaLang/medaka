@@ -1896,6 +1896,8 @@ tableOrViewNamed : Catalog -> String -> Bool
 tableOrViewNamed (Catalog es ts _) n =
   any (slotIs n) ts || any (isViewNamed n) es
 
+-- | Whether `e` is a view named `n`, folding ASCII case.
+export
 isViewNamed : String -> SchemaEntry -> Bool
 isViewNamed n e = e.etype == "view" && sameName e.ename n
 

@@ -960,7 +960,7 @@ storedRows = [
   ("-- lead\nCREATE TABLE t(a)", "CREATE TABLE t(a)"),
 ]
 
--- The classes the 27 statements above did not vary, each measured against
+-- The classes the statements above did not vary, each measured against
 -- `sqlite3` 3.46.1 with two statements.
 storedClassRows : List (String, String)
 storedClassRows = [

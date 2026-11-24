@@ -109,30 +109,44 @@ refuseSiblings : String ->
   (path : String @FileRead*) ->
   <FileRead path> Result DbError Unit
 refuseSiblings verb path = do
-  _ <- refuseSibling verb path "-journal" isHotJournal journalWhy
-  refuseSibling verb path "-wal" isLiveWal walWhy
+  _ <- refuseSibling verb path journalSibling
+  refuseSibling verb path walSibling
 
-journalWhy : String
-journalWhy =
-  "holds an unfinished transaction; sqlite3 rolls it back when it opens the database"
+-- A file `sqlite3` applies when it opens the database: the suffix of its name,
+-- the test of the magic its first bytes hold, and what a refusal says of it.
+data Sibling = Sibling {
+  siblingSuffix : String,
+  siblingHolds : Bytes -> Bool,
+  siblingWhy : String,
+}
 
-walWhy : String
-walWhy =
-  "holds write-ahead log frames; sqlite3 reads them when it opens the database"
+journalSibling : Sibling
+journalSibling = Sibling {
+  siblingSuffix = "-journal",
+  siblingHolds = isHotJournal,
+  siblingWhy =
+    "holds an unfinished transaction; sqlite3 rolls it back when it opens the database",
+}
+
+walSibling : Sibling
+walSibling = Sibling {
+  siblingSuffix = "-wal",
+  siblingHolds = isLiveWal,
+  siblingWhy =
+    "holds write-ahead log frames; sqlite3 reads them when it opens the database",
+}
 
 -- The file `<path><suffix>`, when it exists, is read for its first bytes: one
--- that `holds` the magic is refused with `why`, one that cannot be read is an
--- `IoError` naming it.
+-- that holds the magic is refused, one that cannot be read is an `IoError`
+-- naming it.
 refuseSibling : String ->
   (path : String @FileRead*) ->
-  String ->
-  (Bytes -> Bool) ->
-  String ->
+  Sibling ->
   <FileRead path> Result DbError Unit
-refuseSibling verb path suffix holds why =
-  let sibling = "\{path}\{suffix}"
+refuseSibling verb path sib =
+  let sibling = "\{path}\{sib.siblingSuffix}"
   if fileExists sibling then
-    judgeSibling verb path suffix holds why (readFileBytes sibling)
+    judgeSibling verb path sib (readFileBytes sibling)
   else
     Ok ()
 
@@ -151,42 +165,41 @@ refuseSiblingsResolved verb path =
   let resolved = canonicalizePath path
   let base = if startsWith "/" resolved then resolved else path
   do
-    _ <- refuseSiblingAt verb path base "-journal" isHotJournal journalWhy
-    refuseSiblingAt verb path base "-wal" isLiveWal walWhy
+    _ <- refuseSiblingAt verb path base journalSibling
+    refuseSiblingAt verb path base walSibling
 
 refuseSiblingAt : String ->
   String ->
   String ->
-  String ->
-  (Bytes -> Bool) ->
-  String ->
+  Sibling ->
   <FileRead> Result DbError Unit
-refuseSiblingAt verb path base suffix holds why =
-  let sibling = "\{base}\{suffix}"
+refuseSiblingAt verb path base sib =
+  let sibling = "\{base}\{sib.siblingSuffix}"
   if fileExists sibling then
-    judgeSibling verb path suffix holds why (readFileBytes sibling)
+    judgeSibling verb path sib (readFileBytes sibling)
   else
     Ok ()
 
--- What `readFileBytes` found at `<path><suffix>` decides: a head that `holds`
--- the magic is refused with `why`, an unreadable file is an `IoError`.
+-- What `readFileBytes` found at `<path><suffix>` decides: a head that holds the
+-- magic is refused, an unreadable file is an `IoError`.
 judgeSibling : String ->
   String ->
-  String ->
-  (Bytes -> Bool) ->
-  String ->
+  Sibling ->
   Result String (Array Int) ->
   Result DbError Unit
-judgeSibling verb path suffix _ _ (Err e) =
-  Err (IoError "cannot \{verb} \{path}: cannot read \{path}\{suffix}: \{e}")
-judgeSibling verb path suffix holds why (Ok raw) =
-  match fromArray (A.take 8 raw)
-    None => Err (Internal "readFileBytes: an element outside 0..255")
-    Some head =>
-      if holds head then
-        Err (Unsupported "cannot \{verb} \{path}: \{path}\{suffix} \{why}")
-      else
-        Ok ()
+judgeSibling verb path sib (Err e) =
+  Err
+    (IoError
+      "cannot \{verb} \{path}: cannot read \{path}\{sib.siblingSuffix}: \{e}")
+judgeSibling verb path sib (Ok raw) = match fromArray (A.take 8 raw)
+  None => Err (Internal "readFileBytes: an element outside 0..255")
+  Some head =>
+    if sib.siblingHolds head then
+      Err
+        (Unsupported
+          "cannot \{verb} \{path}: \{path}\{sib.siblingSuffix} \{sib.siblingWhy}")
+    else
+      Ok ()
 
 -- | Replace the file at `path` with `img`: staged, flushed, then renamed over
 --   the path.  The checks run BEFORE anything is staged, so a refusal touches

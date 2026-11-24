@@ -32,9 +32,7 @@ import test.sql_gen.{
 -- A checksum of the text of every case: seed, flags and statement.  The same
 -- bytes give the same number on every engine.
 digest : List GenCase -> Int
-digest cases = B.fold step 17 (B.encodeUtf8 (join "\n" (map caseText cases)))
-  where
-    step acc b = (acc * 31 + U8.toInt b) % 1000000007
+digest cases = digestOf (join "\n" (map caseText cases))
 
 caseText : GenCase -> String
 caseText c =
@@ -265,8 +263,7 @@ test "every case of the image list is a write that names a write verb and is nev
     expectEqual [] (filter (c => c.statement == "") imageFixed),
     expectEqual [] (filter (c => contains "\0" c.statement) imageFixed),
     expectTrue
-      (length
-          (nub (sort (map (c => "\{c.seedName}|\{c.statement}") imageFixed)))
+      ((imageFixed |> map (c => (c.seedName, c.statement)) |> nub |> length)
         >= 350),
   ]
 

@@ -1,4 +1,5 @@
--- sqlite writer_api_demo — entry point for writer_api_oracle.sh.
+-- sqlite writer_api_demo — entry point for the writer_api rows of
+-- `sqlite/test/writer_oracle_test.mdk`.
 --
 -- Usage: medaka build sqlite/writer_api_demo.mdk ; ./writer_api_demo <cmd> <out.db>
 --

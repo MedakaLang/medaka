@@ -559,14 +559,26 @@ textRows len n = map (i => [CInt i, CText (repeat len "x")]) [1..=n]
 wideCells : Int -> Int -> List (List Cell)
 wideCells ps n = textRows (ps / 12) n
 
-byteAt : Int -> Bytes -> Int
-byteAt i b = option (-1) U8.toInt (B.get i b)
+-- The byte of `b` at `i`, or the reason it has none.
+byteAt : Int -> Bytes -> Result DbError Int
+byteAt i b =
+  map
+    U8.toInt
+    (toResult
+      (Internal "the image has no byte at \{intToString i}")
+      (B.get i b))
 
-u16At : Int -> Bytes -> Int
-u16At i b = byteAt i b * 256 + byteAt (i + 1) b
+u16At : Int -> Bytes -> Result DbError Int
+u16At i b = do
+  hi <- byteAt i b
+  lo <- byteAt (i + 1) b
+  Ok (hi * 256 + lo)
 
-u32At : Int -> Bytes -> Int
-u32At i b = u16At i b * 65536 + u16At (i + 2) b
+u32At : Int -> Bytes -> Result DbError Int
+u32At i b = do
+  hi <- u16At i b
+  lo <- u16At (i + 2) b
+  Ok (hi * 65536 + lo)
 
 -- Every byte of the reserved tail of every page is zero.
 tailsZero : Int -> Int -> Bytes -> Bool
@@ -587,16 +599,19 @@ readIdName img = readBackAs "SELECT id, name FROM t ORDER BY id" img
 boundaryFacts : (Int, Int) -> Result DbError (List Int)
 boundaryFacts (ps, res) = do
   one <- imageAt (ps, res) idNameSql (map unnumbered (wideCells ps 1))
-  let cellLen = ps - res - u16At (ps + 5) one
+  contentStart <- u16At (ps + 5) one
+  let cellLen = ps - res - contentStart
   let k = (ps - res - 8) / (cellLen + 2)
   full <- imageAt (ps, res) idNameSql (map unnumbered (wideCells ps k))
   over <- imageAt (ps, res) idNameSql (map unnumbered (wideCells ps (k + 1)))
   fullRows <- readIdName (Ok full)
   overRows <- readIdName (Ok over)
+  fullType <- byteAt ps full
+  overType <- byteAt ps over
   Ok [
-    byteAt ps full,
+    fullType,
     B.length full / ps,
-    byteAt ps over,
+    overType,
     B.length over / ps,
     if fullRows == wideCells ps k then 1 else 0,
     if overRows == wideCells ps (k + 1) then 1 else 0,
@@ -623,13 +638,16 @@ chainFacts (ps, res) = do
   img <- imageAt (ps, res) idNameSql [unnumbered big]
   rows <- readIdName (Ok img)
   let pages = B.length img / ps
+  cellPointer <- u32At (ps + usable - 4) img
+  firstNext <- u32At (2 * ps) img
+  lastNext <- u32At ((pages - 1) * ps) img
   Ok [
     B.length img % ps,
     if pages == 4 || pages == 5 then 1 else 0,
     if rows == [big] then 1 else 0,
-    u32At (ps + usable - 4) img,
-    u32At (2 * ps) img,
-    u32At ((pages - 1) * ps) img,
+    cellPointer,
+    firstNext,
+    lastNext,
     if tailsZero ps res img then 1 else 0,
   ]
 
@@ -653,8 +671,8 @@ test "build: a header that is not a SQLite page geometry is refused" =
           (imageAt (ps, res) idNameSql []))
       [(1000, 0), (256, 0), (131072, 0), (512, 33), (4096, 256), (4096, -1)])
 
--- The image of `n INTEGER` table `t(id, n)` and a single-column index on `n`,
--- written with a page of `ps` bytes of which `res` are reserved.
+-- The image of table `t(id, n)`, whose `n` has no type, and a single-column
+-- index on `n`, written with a page of `ps` bytes of which `res` are reserved.
 indexedAt : (Int, Int) -> List Cell -> Result DbError Bytes
 indexedAt (ps, res) keys = do
   t <- mapErr
@@ -679,12 +697,11 @@ indexedAt (ps, res) keys = do
 test "build: an index page ends its cells at the usable size of its page" =
   expectAll
     (map
-      ((ps, res) =>
-        expectEqual
-          (Ok [10, ps - res - 17])
-          (map
-            (img => [byteAt (2 * ps) img, u16At (2 * ps + 5) img])
-            (indexedAt (ps, res) [CInt 10, CInt 20, CInt 30])))
+      ((ps, res) => expectEqual (Ok [10, ps - res - 17]) (do
+        img <- indexedAt (ps, res) [CInt 10, CInt 20, CInt 30]
+        pageType <- byteAt (2 * ps) img
+        contentStart <- u16At (2 * ps + 5) img
+        Ok [pageType, contentStart]))
       [(512, 0), (1024, 32), (4096, 8)])
 
 -- A key record over what an index cell holds locally would need an overflow
@@ -724,9 +741,7 @@ test "build: a table with more leaves than one interior page of a small page hol
           (_ => ())
           (imageAt (512, 0) idNameSql (map unnumbered (textRows 300 200))))),
     expectEqual
-      (Ok 30)
-      (map
-        length
-        (readIdName
-          (imageAt (512, 0) idNameSql (map unnumbered (textRows 300 30))))),
+      (Ok (textRows 300 30))
+      (readIdName
+        (imageAt (512, 0) idNameSql (map unnumbered (textRows 300 30)))),
   ]

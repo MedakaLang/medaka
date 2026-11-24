@@ -70,7 +70,9 @@ queryTimeoutSeconds = 120
 -- Every demo this file runs, built together in ONE batch by
 -- `test.oracle_support.buildBatch`. `sharedBuilds` memoizes it in a
 -- once-cell, so the batch runs once per process. No row writes to a binary
--- after its build, and no row's cleanup list names one.
+-- after its build, and no row's cleanup list names one.  Each gate file keeps
+-- its own list and cell (one process per file, one batch of the demos its rows
+-- run), so the accessors below are not shared with its siblings'.
 sharedDemos : List String
 sharedDemos = [
   "sqlite/main.mdk",
@@ -262,10 +264,9 @@ test "writer: report matches sqlite/test/writer.golden" = match writerResult ()
 
 -- # writer_api
 --
--- `sqlite/test/writer_api_oracle.sh`: the P4 API (`buildTables` then a commit), one row per
--- schema (users WITH IPK + NULL, kv WITHOUT IPK, blobs WITH a BLOB column,
--- reals WITH a REAL column), each checked the same three ways, plus one
--- combined golden covering all four.
+-- The P4 API (`buildTables` then a commit), one row per schema (users WITH IPK
+-- + NULL, kv WITHOUT IPK, blobs WITH a BLOB column, reals WITH a REAL column),
+-- each checked the same three ways, plus one combined golden covering all four.
 
 data WriterApiSchema = WriterApiSchema {
   apiHeader : String,

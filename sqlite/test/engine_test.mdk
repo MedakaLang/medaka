@@ -345,7 +345,10 @@ rowsDb : String -> List Row -> Result DbError Db
 rowsDb sql rows = do
   t <- tableFromSql sql []
   h <- writeHeader emptyHeader
-  img <- build DbImage { header = h, entries = [TableEntry (withRows rows t)] }
+  img <- build DbImage {
+    header = h,
+    entries = [TableEntry ({ t | rows = rows })],
+  }
   fromBytes img
 
 -- The rowid and `b` of every row of `t`, in rowid order.
@@ -750,16 +753,19 @@ patchOne b (offset, v) =
 
 -- The header fields a write carries, then the counter, the cookie and the
 -- version-valid-for number it advances, of the `Db` a statement leaves.
-carried : Db -> List Int
-carried db =
+carried : Db -> Result DbError (List Int)
+carried db = do
   let h = dbHeader db
-  [
+  validFor <- toResult
+    (Internal "the file has no byte 95")
+    (B.get 95 (dbBytes db))
+  Ok [
     h.userVersion,
     h.applicationId,
     h.defaultCacheSize,
     h.changeCounter,
     h.schemaCookie,
-    option (-1) U8.toInt (B.get 95 (dbBytes db)),
+    U8.toInt validFor,
   ]
 
 -- A user version of 42, an application id of 1234, a default cache size of
@@ -789,7 +795,9 @@ test "a write keeps user_version, application_id and the cache size, and advance
     (ins, _) <- runOut "INSERT INTO users VALUES (3, 'cy')" db
     t <- tableOf "CREATE TABLE fresh(a)"
     made <- createTable db t
-    Ok [carried ins, carried made])
+    keptOnInsert <- carried ins
+    keptOnCreate <- carried made
+    Ok [keptOnInsert, keptOnCreate])
 
 -- The header of a database with no file but for its page of `ps` bytes, `res` of
 -- them reserved.
@@ -1059,11 +1067,8 @@ indexedT rids = do
   let rows = map (p => Row { rowid = fst p, cells = snd p }) (zip rids cells)
   build DbImage {
     header = h,
-    entries = [TableEntry (withRows rows t), IndexEntry ix],
+    entries = [TableEntry ({ t | rows = rows }), IndexEntry ix],
   }
-
-withRows : List Row -> TableImage -> TableImage
-withRows rs ti = { ti | rows = rs }
 
 -- How many rows the seek for `column = target` found: `None` when no index serves.
 seekCount : String -> Cell -> Db -> Result DbError (Option Int)
@@ -1785,7 +1790,7 @@ test "kept divergence K11: a sum overflow in a group sqlite3 never forms or neve
       (k11Outcome "SELECT g, sum(v) FROM s WHERE g <> 2 GROUP BY g ORDER BY g"),
   ]
 
--- ── Defects found after the builder landed ──────────────────────────────────
+-- ── The typed writer's refusals and the builder's input rules ───────────────
 
 -- A TEXT key needs an automatic index the builder cannot write, and a file
 -- without it is one `sqlite3` calls malformed.
@@ -1854,6 +1859,8 @@ test "the typed writer refuses a key the catalog blocks, indexed or not" = expec
         []),
   ]
 
+-- The schema `writer_api_demo`'s `quoted` command builds, spelled again: the
+-- demo is a program with a `main` and a test does not import it.
 quotedSchema : TableSchema
 quotedSchema = TableSchema {
   schemaTableName = "my table",

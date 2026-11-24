@@ -11,19 +11,19 @@
 --      changed.  The header the rewrite commits comes from
 --      `lib.dbwriter.writeHeader`, which refuses what it cannot carry.
 --   3. Describe the database as a `lib.dbwriter.DbImage`: its `sqlite_master`
---      entries in order, each table with ALL its rows and their original
+--      entries in order, each table with all its rows and their original
 --      rowids (`scanTableRowsIpk`), each view as stored.
---   4. Hand the TARGET `Table` and its `(rowid, cells)` rows to a
+--   4. Hand the target `Table` and its `(rowid, cells)` rows to a
 --      caller-supplied pure transform, which returns the new row list and a
 --      changed-row count.  DELETE filters, UPDATE maps, INSERT appends.
 --   5. When the target's rows are what they were (same rowids, same encoded
 --      records), return the input `Db`: nothing is written.  Otherwise rebuild
---      the WHOLE database from the description with the new rows
+--      the whole database from the description with the new rows
 --      (`lib.dbwriter.build`) — preserving every surviving row's original rowid
 --      (gaps included) and every other entry.
 --   6. Return the new `Db` and the changed count.
 --
--- `createTable` is the odd one out: it ADDS a table rather than transforming an
+-- `createTable` is the odd one out: it adds a table rather than transforming an
 -- existing table's rows, so it appends an entry to the same description.
 --
 -- ## Where the schema comes from
@@ -100,6 +100,7 @@ import lib.catalog.{
   hasIndexes,
   intIfExact,
   isRowidName,
+  isViewNamed,
   tableAlias,
   tableName,
   tableNamed,
@@ -132,7 +133,6 @@ import lib.eval.{
 }
 import list.{findMap, get, head, reverse, sortBy, zip, zipWith}
 import set as S
-import string.{toUpper}
 import bytes.{Bytes, fromArray, fromArrayAssumeByteDomain}
 import hex.{encodeUpper}
 
@@ -168,11 +168,11 @@ refuseIfUnsupported cat =
       (Unsupported
         "cannot mutate: database has indexes (would be silently dropped)")
   else do
-    _ <- refuseNonTables (entries cat)
+    _ <- refuseUncarried (entries cat)
     refuseUnreadable (unreadableTables cat)
 
-refuseNonTables : List SchemaEntry -> Result DbError Unit
-refuseNonTables es = match find (e => not (isCarried e)) es
+refuseUncarried : List SchemaEntry -> Result DbError Unit
+refuseUncarried es = match find (e => not (isCarried e)) es
   None => Ok ()
   Some e =>
     Err
@@ -216,33 +216,24 @@ imageRowOf rid cs = Row { rowid = Some rid, cells = cs }
 
 -- The `(rowid, cells)` rows of the image's table stored as `name`.
 rowsOfTable : DbImage -> String -> Option (List (Int, List Cell))
-rowsOfTable img name = findMap (rowsIfNamed name) (imageEntries img)
-
-imageEntries : DbImage -> List Entry
-imageEntries img = img.entries
+rowsOfTable img name = findMap (rowsIfNamed name) img.entries
 
 rowsIfNamed : String -> Entry -> Option (List (Int, List Cell))
 rowsIfNamed name (TableEntry ti) =
-  if isImageOf name ti then Some (map rowPair (imageRows ti)) else None
+  if isImageOf name ti then traverse rowPair ti.rows else None
 rowsIfNamed _ _ = None
 
 isImageOf : String -> TableImage -> Bool
-isImageOf name ti = tableName (imageTable ti) == name
+isImageOf name ti = tableName ti.table == name
 
-imageTable : TableImage -> Table
-imageTable ti = ti.table
-
-imageRows : TableImage -> List Row
-imageRows ti = ti.rows
-
-rowPair : Row -> (Int, List Cell)
-rowPair r = (optionOr 0 r.rowid, r.cells)
+rowPair : Row -> Option (Int, List Cell)
+rowPair r = map (rid => (rid, r.cells)) r.rowid
 
 -- The image with the rows of its table stored as `name` replaced.
 withTableRows : String -> List (Int, List Cell) -> DbImage -> DbImage
 withTableRows name rows img =
   let given = map (r => imageRowOf (fst r) (snd r)) rows
-  { img | entries = map (replaceRowsOf name given) (imageEntries img) }
+  { img | entries = map (replaceRowsOf name given) img.entries }
 
 replaceRowsOf : String -> List Row -> Entry -> Entry
 replaceRowsOf name given (TableEntry ti) =
@@ -294,18 +285,22 @@ rewriteTable : String ->
   String ->
   (Table -> List (Int, List Cell) -> Result DbError (List (Int, List Cell), Int)) ->
   Result DbError (Db, Int)
-rewriteTable verb db table f = rewriteTableAs False verb db table f
+rewriteTable verb db table f = rewriteTableAs ByRows verb db table f
 
--- `rewriteTable`, where `truncating` marks a statement `sqlite3` runs as a
--- truncate (a `DELETE` with no `WHERE`): it dirties the table's root page even
--- when it removes nothing, so the file is rewritten whatever the rows.
-rewriteTableAs : Bool ->
+-- How a statement meets the table's rows: `Truncate` is a `DELETE` with no
+-- `WHERE`, which `sqlite3` runs as a truncate that dirties the table's root
+-- page even when it removes nothing, so the file is rewritten whatever the
+-- rows; `ByRows` is any other statement.
+data RewriteKind = ByRows | Truncate
+
+-- `rewriteTable` for a statement of the given kind.
+rewriteTableAs : RewriteKind ->
   String ->
   Db ->
   String ->
   (Table -> List (Int, List Cell) -> Result DbError (List (Int, List Cell), Int)) ->
   Result DbError (Db, Int)
-rewriteTableAs truncating verb db table f = do
+rewriteTableAs kind verb db table f = do
   h <- rewriteHeader db
   img <- imageOf db h
   target <- targetOf verb db table
@@ -314,12 +309,22 @@ rewriteTableAs truncating verb db table f = do
     (Internal "\{verb}: table not found: \{table}")
     (rowsOfTable img stored)
   (newRows, cnt) <- f target rows
-  if not truncating && sameStoredRows target rows newRows then
+  if changesNothing kind target rows newRows then
     Ok (db, cnt)
   else do
     bytes <- build (withTableRows stored newRows img)
     next <- fromBytes bytes
     Ok (next, cnt)
+
+-- Whether a statement of `kind` leaves the file as it was: a truncate never
+-- does, any other statement does when its target's rows store the same.
+changesNothing : RewriteKind ->
+  Table ->
+  List (Int, List Cell) ->
+  List (Int, List Cell) ->
+  Bool
+changesNothing Truncate _ _ _ = False
+changesNothing ByRows t before after = sameStoredRows t before after
 
 -- The catalog's table of that name (ASCII case folded), its error prefixed
 -- with the statement's verb.  A view of that name is `sqlite3`'s refusal,
@@ -332,9 +337,6 @@ targetOf verb db table = match viewNamed (dbCatalog db) table
 -- The view named `n`, folding ASCII case as the catalog folds names.
 viewNamed : Catalog -> String -> Option SchemaEntry
 viewNamed cat n = find (isViewNamed n) (entries cat)
-
-isViewNamed : String -> SchemaEntry -> Bool
-isViewNamed n e = e.etype == "view" && toUpper e.ename == toUpper n
 
 -- ---------------------------------------------------------------------------
 -- The target table (the constraint oracle)
@@ -404,7 +406,7 @@ delete db table where_ =
 --   `table` is empty, as `sqlite3` does.
 export
 deleteAll : Db -> String -> Result DbError (Db, Int)
-deleteAll db table = rewriteTableAs True "delete" db table (t rows =>
+deleteAll db table = rewriteTableAs Truncate "delete" db table (t rows =>
   deleteRows t rows (ELit (LInt 1)))
 
 deleteRows : Table ->

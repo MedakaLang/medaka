@@ -18,11 +18,10 @@
    against `sqlite3`'s, the schema cookie by its own rule), by whether the probe
    changed its file exactly where `sqlite3` changed its own, and by a read-back:
    the probe reads every table of the file it wrote and `sqlite3` reads the same
-   file.  No Medaka
-   code reads a value of either answer or a byte of either file: the shell hands
-   back facts (exit statuses, which streams spoke, which comparisons held, the
-   names of the header fields that differ) and `verdictFor` turns them into a
-   verdict.
+   file.  No Medaka code reads a value of either answer or a byte of either
+   file: the shell hands back facts (exit statuses, which streams spoke, which
+   comparisons held, the names of the header fields that differ) and
+   `verdictFor` turns them into a verdict.
 
    This module imports no `lib.*` module, so the grader cannot read the
    library's output with the library's own reader. -}
