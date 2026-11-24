@@ -12,12 +12,14 @@
    never from a run of the binding. The same binary is then run under
    valgrind memcheck. -}
 
+import list.{filter}
 import probe_support.{
   Case(..), buildProbe, expectSignatures, gradeAll, inScratch, makeVendor,
-  requireTool, runMemcheckIn, runProbeIn
+  requireTool, runMemcheckIn, runProbeIn, runStraceIn
 }
-
-import test.{Expectation, expectEach, fail}
+import string.{contains, lines}
+import test.{Expectation, expectAll, expectEach, expectNoFindings, fail, pass}
+import test_process.{boundedVerbSeconds}
 
 -- # Expected output, one block per probe case
 
@@ -312,6 +314,133 @@ closedCase = Case {
   oracles = [],
 }
 
+-- `PRAGMA optimize(0x10002)` (and its `=` and function spellings) writes
+-- sqlite_stat1 into a file the row only lets `query` and `fold` read. Under
+-- `PRAGMA query_only = 1` the shell answers each with `attempt to write a
+-- readonly database (8)`, leaves the file byte-identical (`cmp` against the
+-- copy made before) and no sqlite_stat1 appears. The plain `PRAGMA optimize`
+-- returns a column, so it passes both guards and meets the same refusal. The
+-- call and function spellings are graded on message and code, the `=`
+-- spelling on kind and code.
+optimizeCase : Case
+optimizeCase = Case {
+  name = "optimize",
+  setup = [
+    "sqlite3 t.db \"CREATE TABLE t(a INTEGER PRIMARY KEY, b); CREATE INDEX tb ON t(b); WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<5000) INSERT INTO t(b) SELECT x%7 FROM c\"",
+    "cp t.db before.db",
+  ],
+  expected =
+    """
+    optimize open ok
+    optimize query call kind=ReadOnly code=8 msg=attempt to write a readonly database
+    optimize query assign kind=ReadOnly code=8
+    optimize query function kind=ReadOnly code=8 msg=attempt to write a readonly database
+    optimize fold call kind=ReadOnly code=8 msg=attempt to write a readonly database
+    optimize fold function kind=ReadOnly code=8 msg=attempt to write a readonly database
+    optimize query plain kind=ReadOnly code=8
+    optimize select rows=1
+    optimize close ok
+    """,
+  files = ["before.db", "t.db"],
+  oracles = [
+    ("cmp t.db before.db && echo same", "same"),
+    (
+      "sqlite3 t.db \"SELECT count(*) FROM sqlite_master WHERE name = 'sqlite_stat1'\"",
+      "0",
+    ),
+  ],
+}
+
+-- `query` and `fold` hold `query_only` on while they run and put it back on
+-- every path: after a result, after a statement error (no such table), after a
+-- refusal (DELETE), after a fold whose callback tries to close the handle (the
+-- statement is still open, so SQLite answers Busy 5 and the handle stays
+-- usable), and inside a transaction. A `query_only` the program set itself is
+-- kept: writes then answer ReadOnly (8), and after the program clears it a
+-- write goes through. Each `exec` writes one row; the shell reads 1 to 9.
+restoreCase : Case
+restoreCase = Case {
+  name = "restore",
+  setup = ["sqlite3 r.db 'CREATE TABLE t(a)'"],
+  expected =
+    """
+    restore open ok
+    restore exec first changes=1
+    restore query rows=1
+    restore exec after query changes=1
+    restore query error kind=SqlError code=1 msg=no such table: nosuch
+    restore exec after query error changes=1
+    restore query refused kind=Misuse code=21
+    restore exec after refusal changes=1
+    restore fold n=4
+    restore exec after fold changes=1
+    restore fold callback close kind=Busy code=5
+    restore fold with close n=5
+    restore exec after callback close changes=1
+    restore transaction count=7
+    restore user query_only ok
+    restore query under user query_only rows=8
+    restore exec under user query_only kind=ReadOnly code=8 msg=attempt to write a readonly database
+    restore user query_only cleared ok
+    restore exec after user reset changes=1
+    restore close ok
+    """,
+  files = ["r.db"],
+  oracles =
+    [("sqlite3 r.db \"SELECT group_concat(a) FROM t\"", "1,2,3,4,5,6,7,8,9")],
+}
+
+-- SQL text that names the temp-file directory is refused as the binding's
+-- Unsupported (69) before prepare, in every entry: the shell shows that
+-- `PRAGMA temp_store_directory='tsd'` makes SQLite create `tsd/etilqs_*` for
+-- an anonymous temporary file. The refused statements, every spelling, create
+-- nothing in `tsd` (the shell reads 0 entries), the transaction whose body is
+-- refused leaves no row, and a script that forces a temp file still runs.
+tempdirCase : Case
+tempdirCase = Case {
+  name = "tempdir",
+  setup = ["mkdir tsd"],
+  expected =
+    """
+    tempdir open ok
+    tempdir exec assign kind=Unsupported code=69
+    tempdir exec spaced kind=Unsupported code=69
+    tempdir exec main kind=Unsupported code=69
+    tempdir exec read kind=Unsupported code=69
+    tempdir exec data kind=Unsupported code=69
+    tempdir query function kind=Unsupported code=69
+    tempdir execScript tail kind=Unsupported code=69
+    tempdir executeMany kind=Unsupported code=69
+    tempdir execRows kind=Unsupported code=69
+    tempdir fold kind=Unsupported code=69
+    tempdir transaction kind=Unsupported code=69
+    tempdir count after transaction=0
+    tempdir temp file forced ok
+    tempdir close ok
+    """,
+  files = ["d.db", "tsd"],
+  oracles = [("ls -A tsd | wc -l", "0")],
+}
+
+-- A body that runs `COMMIT` itself has its writes committed (the shell reads
+-- 1,2), and `transaction` then answers the commit's own error: SQLite's
+-- message for a COMMIT with no transaction open is `cannot commit - no
+-- transaction is active`, code 1. The behaviour is kept and documented.
+commitCase : Case
+commitCase = Case {
+  name = "commit",
+  setup = [],
+  expected =
+    """
+    commit open ok
+    commit create ok
+    commit transaction kind=SqlError code=1 msg=cannot commit - no transaction is active
+    commit close ok
+    """,
+  files = ["c.db"],
+  oracles = [("sqlite3 c.db \"SELECT group_concat(a) FROM t\"", "1,2")],
+}
+
 -- # Rows
 
 cases : List Case
@@ -323,6 +452,10 @@ cases = [
   txCase,
   bulkCase,
   closedCase,
+  optimizeCase,
+  restoreCase,
+  tempdirCase,
+  commitCase,
 ]
 
 type Runner = String -> String -> String -> <Exec, IO> Result String String
@@ -344,6 +477,34 @@ test "the tools the rows need are present" = expectEach [
 test "statement rows, native" = withProbe "native" runProbeIn
 
 test "statement rows, memcheck" = withProbe "memcheck" runMemcheckIn
+
+-- # The temp directory
+
+-- The lines of a trace that open a file under the named directory `tsd`.
+inTsd : String -> List String
+inTsd trace = filter (contains "tsd/") (lines trace)
+
+-- The lines that open an anonymous temporary file, wherever.
+tempFiles : String -> List String
+tempFiles trace = filter (contains "etilqs_") (lines trace)
+
+test "a refused temp_store_directory creates no file in the named directory" = inScratch
+  (scratch => match (makeVendor (), buildProbe scratch "db_query_probe")
+    (Err e, _) => fail e
+    (_, Err e) => fail e
+    (Ok _, Ok bin) =>
+      let dir = "\{scratch}/strace-run"
+      match boundedVerbSeconds 30 "sh" ["-c", "mkdir -p \"$1/tsd\"", "sh", dir]
+        Err e => fail e
+        Ok _ => match runStraceIn dir bin "tempdir" "\{scratch}/strace.out"
+          Err e => fail e
+          Ok trace => expectAll [
+            expectNoFindings "files opened in tsd" (Ok (inTsd trace)),
+            if isEmpty (tempFiles trace) then
+              fail "the trace never opens a temporary file:\n\{trace}"
+            else
+              pass,
+          ])
 
 -- # The signatures `medaka check` prints
 
