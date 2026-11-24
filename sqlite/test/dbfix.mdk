@@ -4,6 +4,8 @@
 --
 -- The `specs` table list is structurally identical to the demo probes' own
 -- specs by design (a table list is a table list); not worth a shared module.
+import bytes.{Bytes, concat, encodeUtf8, indexOf, sliceClamped}
+import bytes as B
 import lib.dbwriter.{buildDatabaseMulti}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
@@ -116,3 +118,42 @@ expectErrClass cls needle r = expectAll [
   expectErrContains needle r,
   expectEqual (Some (resultCode (cls ""))) (map resultCode (errOnly r)),
 ]
+
+-- | `into` with its page `n` (1-based, 4096-byte pages) replaced by page `n` of
+--   `from`.  The builder writes only well-formed databases, so a fixture that
+--   needs a damaged one (an index naming a rowid its table lacks) is two
+--   well-formed images spliced.  `None` when either image has no page `n`.
+export
+splicePage : Int -> Bytes -> Bytes -> Option Bytes
+splicePage n from into =
+  let lo = (n - 1) * 4096
+  let hi = lo + 4096
+  if n < 1 || B.length from < hi || B.length into < hi then
+    None
+  else
+    Some
+      (concat [
+        sliceClamped 0 lo into,
+        sliceClamped lo hi from,
+        sliceClamped hi (B.length into) into,
+      ])
+
+-- | `img` with the first occurrence of the text `old` replaced by `new`, of the
+--   same length in bytes, so every length and offset around it holds: a stored
+--   text the builder would refuse to write, put in place of one it writes.
+--   `None` when `old` does not occur or the lengths differ.
+export
+patchText : String -> String -> Bytes -> Option Bytes
+patchText old new img =
+  let o = encodeUtf8 old
+  let n = encodeUtf8 new
+  if B.length o /= B.length n then
+    None
+  else do
+    at <- indexOf o img
+    Some
+      (concat [
+        sliceClamped 0 at img,
+        n,
+        sliceClamped (at + B.length o) (B.length img) img,
+      ])

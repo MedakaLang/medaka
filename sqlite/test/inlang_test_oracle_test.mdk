@@ -76,8 +76,8 @@ suites = [
   ("plan_test", 29),
   ("blob_compare_test", 3),
   ("catalog_test", 179),
-  ("db_value_test", 6),
-  ("engine_test", 47),
+  ("db_value_test", 15),
+  ("engine_test", 55),
   ("sql_gen_test", 15),
 ]
 
@@ -132,6 +132,7 @@ libSuites = [
   ("btree", 1),
   ("catalog", 39),
   ("dberror", 6),
+  ("dbwriter", 4),
   ("eval", 18),
   ("header", 5),
   ("overflow", 23),
@@ -162,7 +163,6 @@ libExempt = [
     "dbfile",
     "no doctests: every function touches a file; tested through the CLI rows of dml_oracle_test and the wasm file probe",
   ),
-  ("dbwriter", "0 assertions"),
   ("mutate", "0 assertions"),
   ("plan", "0 assertions"),
   ("select", "0 assertions"),
@@ -204,6 +204,9 @@ test "sqlite/lib/catalog.mdk executed >= 39 assertions" =
 
 test "sqlite/lib/dberror.mdk executed >= 6 assertions" =
   libFloorExpectation "dberror"
+
+test "sqlite/lib/dbwriter.mdk executed >= 4 assertions" =
+  libFloorExpectation "dbwriter"
 
 test "sqlite/lib/eval.mdk executed >= 18 assertions" =
   libFloorExpectation "eval"
@@ -378,10 +381,10 @@ test "sqlite/test/blob_compare_test.mdk executed >= 3 assertions" =
 test "sqlite/test/catalog_test.mdk executed >= 179 assertions" =
   floorExpectation "catalog_test"
 
-test "sqlite/test/db_value_test.mdk executed >= 6 assertions" =
+test "sqlite/test/db_value_test.mdk executed >= 15 assertions" =
   floorExpectation "db_value_test"
 
-test "sqlite/test/engine_test.mdk executed >= 47 assertions" =
+test "sqlite/test/engine_test.mdk executed >= 55 assertions" =
   floorExpectation "engine_test"
 
 -- # Non-vacuity
@@ -870,8 +873,9 @@ test "the sqlite CLI's manifest grants no IO" = match manifestOf "manifest/main"
    - B3: no `sqlite/lib` binding has a `Ref` type, and no top-level value
      holds a `Ref` (in a `data` type's constructor too) or is an `Array`. -}
 
--- Each module of the SQL layer with the `sqlite/lib` modules (and `parsec`)
--- it may import. The standard library is not counted.
+-- Each module of the SQL layer, and the builder beneath it, with the
+-- `sqlite/lib` modules (and `parsec`) it may import. The standard library is
+-- not counted.
 importTable : List (String, List String)
 importTable = [
   ("sqlast", ["catalog"]),
@@ -925,9 +929,24 @@ importTable = [
       "dberror",
       "dbwriter",
       "eval",
+      "header",
+      "recordenc",
       "recordfmt",
       "sqlast",
       "sqlite",
+      "wideint",
+    ],
+  ),
+  (
+    "dbwriter",
+    [
+      "catalog",
+      "dberror",
+      "header",
+      "overflow",
+      "recordenc",
+      "recordfmt",
+      "varint",
       "wideint",
     ],
   ),
@@ -1029,7 +1048,6 @@ outsideSqlLayer = [
   "catalog",
   "dberror",
   "dbfile",
-  "dbwriter",
   "header",
   "overflow",
   "recordenc",
@@ -1065,6 +1083,18 @@ test "the import detector flags an import outside the table" = expectAll [
       "import parsec.lib.parser.{Parser}", "import string.{join}"
     ]),
 ]
+
+-- The builder sits below the engine: it reads the catalog and the format
+-- modules, never a module that reads or runs a database.
+test "the import detector flags an engine module imported by the builder" =
+  expectEqual
+    ["sqlite", "mutate"]
+    (disallowedImports (allowedFor "dbwriter") [
+      "import lib.sqlite.{Db}",
+      "import lib.catalog as C",
+      "import lib.header.{DbHeader(..), magicBytes}",
+      "import lib.mutate.{insert}",
+    ])
 
 test "the import detector flags a real module read against another module's row" = whenOk
   "a readable module"
