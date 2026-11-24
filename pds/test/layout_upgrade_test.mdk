@@ -44,7 +44,12 @@ import lib.hosting.{Account, accountDid}
 import lib.repo.{repoFromBlocks}
 import lib.sign.{secretKeyFromBytes}
 import shell.datadir.{DataDir(..), dataDirAt}
-import shell.dirlock.{LockFault(..), LockOutcome(..), acquireDataLock}
+import shell.dirlock.{
+  LockFault(..),
+  LockOutcome(..),
+  acquireDataLock,
+  lockFaultDetail,
+}
 import shell.eventlog.{eventLogStage}
 import shell.layout.{
   KeyFile(..),
@@ -1491,7 +1496,7 @@ test "the other lock faults read as every verb's do: the lock refused, a plan ch
           (LockNotTaken
             "data directory data/ is already locked by another process"))),
     expectEqual
-      "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
+      (lockFaultDetail ChangedUnderLock)
       (layoutRefusalMessage (UpgradeLock ChangedUnderLock)),
     expectEqual
       "data/.lock/gen.5 now holds the directory; stopped before the next write. Run again once the other process is gone: every step is resumable"

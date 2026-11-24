@@ -110,8 +110,10 @@ writtenSentence UnderLock = "Nothing but the lock was written"
    one. -}
 export
 writtenAfter : RefusedAt -> String -> String
-writtenAfter at message =
-  "\{optionOr message (stripSuffix "." message)}. \{writtenSentence at}"
+writtenAfter at message = "\{withoutFullStop message}. \{writtenSentence at}"
+
+withoutFullStop : String -> String
+withoutFullStop message = optionOr message (stripSuffix "." message)
 
 {- | How often the holder must refresh its heartbeat. `pds/serve.mdk` spawns
    the loop that does it, beside the loop that emits the stats line. -}
@@ -525,13 +527,13 @@ lockFaultMessage : (step -> String) -> LockFault step -> String
 lockFaultMessage _ (LockNotTaken message) = message
 lockFaultMessage _ ChangedUnderLock = changedUnderLockText
 lockFaultMessage _ (LockLostBeforeStep message) =
-  "\{message}; stopped before the next write. Run again once the other process is gone: every step is resumable"
+  "\{withoutFullStop message}; stopped before the next write. Run again once the other process is gone: every step is resumable"
 lockFaultMessage stepName (StepFailed step message) =
   "\{stepName step} failed: \{message}. Run again to finish: every step is resumable"
 
 changedUnderLockText : String
 changedUnderLockText =
-  "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
+  "data/ changed while this run was taking the data directory's lock (another process changed it); nothing but the lock was written. Run again"
 
 -- ── refusals ────────────────────────────────────────────────────────────────
 -- Every one of these names the path it is about and what to do about it. A
@@ -571,8 +573,8 @@ contendedMessage dir =
 
 supersededMessage : String -> Int -> Int -> String
 supersededMessage dir mine held =
-  "data directory \{dir}: this process held \{generationPath dir mine}, and \{generationPath dir held} now holds the directory — another server reclaimed it while this one went longer than \{intToString (lockStaleAfterMillis / 1000)}s without a heartbeat. This process must not write anything further beneath \{dir}; the server holding \{generationPath dir held} owns it."
+  "data directory \{dir}: this process held \{generationPath dir mine}, and \{generationPath dir held} now holds the directory — another process took the lock, either because this one went longer than \{intToString (lockStaleAfterMillis / 1000)}s without a heartbeat or because it was forced. This process must not write anything further beneath \{dir}; the process holding \{generationPath dir held} owns it."
 
 vanishedMessage : String -> Int -> String
 vanishedMessage dir mine =
-  "data directory \{dir}: this process held \{generationPath dir mine}, and \{dataLockPath dir} now records no holder at all — something removed it from under this server. This process must not write anything further beneath \{dir}; stop it and start one server over \{dir}."
+  "data directory \{dir}: this process held \{generationPath dir mine}, and \{dataLockPath dir} now records no holder at all — something removed it from under this process. This process must not write anything further beneath \{dir}; once it has stopped, run one process over \{dir}."

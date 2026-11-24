@@ -58,6 +58,7 @@ import shell.dirlock.{
   LockFault(..),
   LockOutcome(..),
   RefusedAt(..),
+  lockFaultDetail,
   requireSamePlan,
 }
 import shell.layout.{
@@ -726,7 +727,7 @@ test "each account-add refusal renders to the text the operator reads" = expectE
     (
       "AddLock, changed under the lock",
       expectEqual
-        "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
+        (lockFaultDetail ChangedUnderLock)
         (accountAddRefusalMessage (AddLock ChangedUnderLock)),
     ),
     (
