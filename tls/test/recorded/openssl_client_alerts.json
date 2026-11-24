@@ -1,0 +1,200 @@
+{
+  "client": "openssl s_client -connect 127.0.0.1:<port> -tls1_3 -msg -servername localhost -groups X25519 -ciphersuites TLS_CHACHA20_POLY1305_SHA256",
+  "openssl": "OpenSSL 3.5.7 9 Jun 2026 (Library: OpenSSL 3.5.7 9 Jun 2026)",
+  "rows": [
+    {
+      "name": "baseline: a well-formed ServerHello (the client then waits for encrypted records)",
+      "verdict": "waits"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "supported_versions selects 0x0303",
+      "verdict": "alert"
+    },
+    {
+      "alert": "protocol_version",
+      "level": "fatal",
+      "name": "a TLS 1.2 ServerHello (no supported_versions) with the downgrade sentinel",
+      "verdict": "alert"
+    },
+    {
+      "alert": "protocol_version",
+      "level": "fatal",
+      "name": "a TLS 1.2 ServerHello (no supported_versions) without the sentinel",
+      "verdict": "alert"
+    },
+    {
+      "name": "a TLS 1.3 ServerHello whose random ends in the TLS 1.2 sentinel",
+      "verdict": "waits"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "cipher suite not offered (0x1301)",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "legacy_session_id_echo differs",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "key_share names secp256r1, not offered",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "no key_share",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "an extension not offered (server_name, empty)",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "an offered extension not allowed in a ServerHello (supported_groups)",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "an X25519 share of all zeros",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "an X25519 share of 31 bytes",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "legacy_compression_method 1",
+      "verdict": "alert"
+    },
+    {
+      "name": "a ServerHello truncated by one byte (length field kept)",
+      "verdict": "waits"
+    },
+    {
+      "alert": "unexpected_message",
+      "level": "fatal",
+      "name": "an unassigned handshake type (99) first",
+      "verdict": "alert"
+    },
+    {
+      "alert": "unexpected_message",
+      "level": "fatal",
+      "name": "a Finished first, in plaintext",
+      "verdict": "alert"
+    },
+    {
+      "name": "HRR: cookie only",
+      "verdict": "second_client_hello"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR: key_share selects x25519, whose share was sent",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR: key_share selects secp256r1, not offered",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR: nothing that changes the ClientHello",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR: cipher suite not offered",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR: an extension not offered (server_name)",
+      "verdict": "alert"
+    },
+    {
+      "name": "an unknown extension type (0x1234)",
+      "verdict": "waits"
+    },
+    {
+      "alert": "unsupported_extension",
+      "level": "fatal",
+      "name": "ALPN (16), not offered",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "supported_versions twice",
+      "verdict": "alert"
+    },
+    {
+      "alert": "unexpected_message",
+      "level": "fatal",
+      "name": "two change_cipher_spec records, then a ServerHello",
+      "verdict": "alert"
+    },
+    {
+      "alert": "unexpected_message",
+      "level": "fatal",
+      "name": "one change_cipher_spec record, then a ServerHello",
+      "verdict": "alert"
+    },
+    {
+      "name": "a ServerHello, then two change_cipher_spec records",
+      "verdict": "waits"
+    },
+    {
+      "alert": "unexpected_message",
+      "level": "fatal",
+      "name": "a change_cipher_spec of 02 before the ServerHello",
+      "verdict": "alert"
+    },
+    {
+      "name": "a record version of 0x0000 on the ServerHello",
+      "verdict": "closed"
+    },
+    {
+      "name": "a warning-level alert (user_canceled) first",
+      "verdict": "waits"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR: supported_versions 0x0303",
+      "verdict": "alert"
+    },
+    {
+      "alert": "unexpected_message",
+      "level": "fatal",
+      "name": "HRR then a second HRR",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR (cookie) then a ServerHello with another cipher suite",
+      "verdict": "alert"
+    }
+  ]
+}
