@@ -87,8 +87,8 @@ queue bounce. They exit on the FIRST event with a `verdict:` line: 0 GREEN/MERGE
 🚨 **[W-GITLAB-INTERIM]** While the GitHub org is flagged, work lands on **GitLab** (public; remote
 `gitlab` = `git@gitlab.com:medakalang/medaka.git`). GitHub stays primary, so GitLab `main` only moves
 forward (no force-push, no rewritten history) and issue refs stay GitHub's: write `MedakaLang/medaka#N`,
-never a bare `#N`. `main` takes no direct pushes, and every MR goes through the merge train (the full
-compiler suite on the merged tree) before it merges; only the project owner can bypass it.
+never a bare `#N`. `main` takes no direct pushes; an MR's pipeline, run on the merged result, gates the merge.
+A merge train is configured but has NOT engaged for MRs armed through push options (!3, !4): see the dossier.
 ```sh
 sh scripts/mr.sh open --title 'T' --land     # create the MR, armed to merge when its pipeline passes
 sh scripts/mr.sh land --iid N                # as one background Bash call; also watch|status|jobs|log
