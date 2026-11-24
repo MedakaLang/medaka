@@ -93,7 +93,8 @@ result). One armed only by push options sits green with no train car: `mr.sh lan
 sh scripts/mr.sh open --title 'T' --land     # create the MR, armed to merge when its pipeline passes
 sh scripts/mr.sh land --iid N                # as one background Bash call; also watch|status|jobs|log
 ```
-`pr.sh` is GitHub-only. Access, settings and traps: `.claude/dossier/gitlab.md`, `docs/ops/MR-HELPER.md`.
+`pr.sh` is GitHub-only. After `medaka gate balance && make gen-ci`, also run `sh scripts/gitlab_sync_shards.sh --write`
+(the job `gitlab-shard-sync` reds otherwise). Access, settings and traps: `.claude/dossier/gitlab.md`, `docs/ops/MR-HELPER.md`.
 - **[W-ARCH-TRAILERS]** Commit-message trailers (not PR-body lines) opt out of the architecture
   ratchet: `Arch-Growth-Override:`, `Arch-Pin-Raise:`, `Hooks-Field:`. See `test/arch_ratchet.sh`.
 

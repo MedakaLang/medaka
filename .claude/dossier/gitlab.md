@@ -68,8 +68,13 @@ runner size, so read the project's usage page for the real figure.
 
 The gates matrix and the per-shard pattern variables (named PATTERNS_ plus the shard) were copied from the
 generated region of `ci.yml`.
-They are **not** regenerated automatically: when a gate's `shard` changes in `test/gates.toml`, re-sync them
-by hand.
+`make gen-ci` rewrites only `ci.yml`, so after `medaka gate balance && make gen-ci` run
+`sh scripts/gitlab_sync_shards.sh --write` and commit both. The GitLab job `gitlab-shard-sync` runs `--check` and
+reds when the copy has drifted, which keeps a newly enrolled gate from silently never running on GitLab.
+The cost side of the balancer stays GitHub-only: `gate-cost-autoadvance` and `ci-shard-cost-drift` read the
+GitHub Actions API and are not ported. The cost baseline is shared with GitHub, so do not feed GitLab runner
+timings into `test/gate_cost_baseline.json`. In full runs the GitLab shards took 497 to 729 s, below the
+`wasm` and `inlang-shard` jobs (about 1000 s), so rebalancing would not shorten a pipeline.
 
 ## Traps found porting it (each cost a pipeline)
 

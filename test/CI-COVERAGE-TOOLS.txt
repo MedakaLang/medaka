@@ -365,6 +365,9 @@ scripts/pr                     the verified PR-lifecycle helper (#1414): `body`/
 scripts/mr                     the GitLab twin of scripts/pr, for the interim GitLab host: `open`/`watch`/
                                `land`/`jobs`/`log` over curl and git push options — a dev tool, not a
                                gate. Its suite (test/mr_helper_test.sh) runs inside test/pr_helper_test.sh.
+scripts/gitlab_sync_shards       regenerates (or `--check`s) .gitlab-ci.yml's PATTERNS and SHARD blocks from ci.yml's
+                               generated gates-matrix region. The GitLab job `gitlab-shard-sync` runs `--check`;
+                               its suite (test/gitlab_sync_shards_test.sh) runs inside test/pr_helper_test.sh.
 scripts/cost_baseline_land     the BOX-SIDE half of #2180's baseline auto-advance: from cron on
                                the build box, finds nightly's pushed cost-baseline-autoadvance-*
                                branches, regenerates ci.yml in its own clone, opens the PR and
@@ -408,6 +411,8 @@ test/fixtures/mr_mock_curl     mock `curl` used ONLY by test/mr_helper_test.sh; 
 test/mr_helper_test            the scripts/mr.sh suite (mocked curl, throwaway git repos). Not a
                                gate of its own: test/pr_helper_test.sh, which is enrolled in
                                test/gates.toml, runs it.
+test/gitlab_sync_shards_test    the scripts/gitlab_sync_shards.sh suite (fixture ci.yml and .gitlab-ci.yml copies). Not a
+                               gate of its own: test/pr_helper_test.sh, which is enrolled in test/gates.toml, runs it.
 
 # ── pds corpus extraction (the GATES are pds/test/*.sh, placed in CI by cost) ──
 pds/tools/gen_field_corpus     regenerates pds/test/vectors/field_reference_corpus.txt from

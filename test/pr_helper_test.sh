@@ -590,6 +590,15 @@ else
   echo "FAIL: test/mr_helper_test.sh" >&2
 fi
 
+# The GitLab shard copy's sync script (scripts/gitlab_sync_shards.sh) rides the same gate; its suite also
+# fails if the real .gitlab-ci.yml has drifted from ci.yml's generated region.
+if sh "$ROOT/test/gitlab_sync_shards_test.sh"; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+  echo "FAIL: test/gitlab_sync_shards_test.sh" >&2
+fi
+
 # ---------------------------------------------------------------------------
 echo "pr_helper_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
