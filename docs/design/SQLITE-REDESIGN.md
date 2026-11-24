@@ -1,6 +1,6 @@
 # SQLite library redesign: a pure engine, one catalog, one shell
 
-**Status:** sprints 1, 2, 2b, 3, 4, 5 and 7 LANDED 2026-11-17, 2026-11-18 and 2026-11-23 on the branch `sqlite-redesign` (`sqlite-one-catalog`, `sqlite-one-shell`, `sqlite-sql-fidelity`, `sqlite-errors-have-a-class`, `sqlite-front-end-without-holes`, `sqlite-engine-split`, `sqlite-one-coercion`); the later sprints are PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
+**Status:** sprints 1, 2, 2b, 3, 4, 5, 7 and 8 LANDED 2026-11-17, 2026-11-18, 2026-11-23 and 2026-11-24 on the branch `sqlite-redesign` (`sqlite-one-catalog`, `sqlite-one-shell`, `sqlite-sql-fidelity`, `sqlite-errors-have-a-class`, `sqlite-front-end-without-holes`, `sqlite-engine-split`, `sqlite-one-coercion`, `sqlite-one-image`); sprint 6's question was answered by sprint 8, and the SQL surface and the writer are otherwise as §10 lists. A re-evaluation of the `sqlite/` dogfood project against
 the language as it is now, with a target architecture and a sprint order. The later
 sprints are outlined in §8. The decisions in §9 were run
 through the `decision-triage` skill and none is brought to Val; she can overturn any of
@@ -280,11 +280,30 @@ file as `emptyDb`, writes nothing for a step that fails or returns an unchanged 
 once otherwise. Checked on `run`, native and wasm (the wasm host binds every extern the protocol
 uses); the link refusal is exercised through the CLI on native.
 
+As landed (sprint 8): `load`, `transact` and `commit` also look at the database's siblings
+before they read or write. A `<path>-journal` that starts with the eight-byte rollback-journal
+magic, or a `<path>-wal` that starts with a write-ahead-log magic (`37 7f 06 82` or `37 7f 06 83`),
+is refused with status 69 and the file untouched, whether or not `<path>` exists, because
+`sqlite3` would roll the journal back or read the frames when it opens the database and this
+library would not. A sibling without the magic is ignored, as `sqlite3` ignores it; a sibling the
+caller cannot read is `IoError` (10), never absent. The names of the siblings extend the path, so
+`load`'s binder is `(path : String @FileRead*)` and a read-only program's manifest says
+`FileRead = "<path>*"` rather than `"<path>"`. A symbolic link is the exception the effect rule
+forces: a sibling named from `canonicalizePath path` would reach the whole domain, which the
+narrow binders reject, so the entry points name the siblings from the path as given, and the
+CLI (`sql_path.mdk`, `main.mdk` `runOpen`, where the rows are the bare `FileRead`) resolves the path
+first through one exported function, `dbfile.refuseSiblingsResolved`. A library caller that may
+be handed a link resolves it first (K16). The texts are `cannot open <path>: <path>-journal holds an unfinished
+transaction; sqlite3 rolls it back when it opens the database` and `cannot open <path>: <path>-wal holds write-ahead log
+frames; sqlite3 reads them when it opens the database` (`cannot commit <path>: ` before the same bodies from `commit`);
+an unreadable sibling is `cannot open <path>: cannot read <path>-journal: <host message>`, status 10.
+
 What the types buy, each *probed*:
 
 - `medaka manifest` on that program prints `FileRead = "data/app.db*"`,
   `FileWrite = "data/app.db*"`, `Stdout = true`. A program that only calls `load`
-  prints `FileRead = "data/app.db"` and no `FileWrite`. A handler's row says whether
+  prints `FileRead = "data/app.db*"` (sprint 8: it was `"data/app.db"`, before `load`
+  looked at the siblings) and no `FileWrite`. A handler's row says whether
   it can change the database.
 - The step's arrow has no row, so a step that prints or opens a file is refused by
   `check`. A statement cannot perform IO in the middle of a transaction, and a step
@@ -424,7 +443,7 @@ writes keep the declared columns.
 |---|---|---|---|
 | format | `varint`, `wideint`, `header`, `overflow`, `recordfmt`, `recordenc`, `btree` | unchanged | stdlib, format |
 | error | `dberror` | new (sprint 3); the class, the exit code and the text of every refusal | stdlib only |
-| format | `image` | `dbwriter`: one builder over table records, `Bytes` out | format, catalog |
+| format | `dbwriter` (the design's `image`; the file kept its name) | one `DbImage` and one `build` over table records, `Bytes` out; the typed `writer` lowers to it through the catalog | format, catalog |
 | catalog | `catalog` | new; the model and affinity rules of `schemadef`, the scanners and `SchemaEntry` of `sqlite` | format, `sqltoken` |
 | value | `sqlite` | `sqlite` without the scanners and without `openDb` | format, catalog |
 | SQL | `sqltoken` | unchanged | parsec |
@@ -434,7 +453,7 @@ writes keep the declared columns.
 | engine | `eval` | the evaluator, scalar functions and name resolution in `select` (landed sprint 5) | `sqlast`, `catalog`, format |
 | engine | `plan` | the planner in `select` and `indexlookup`'s seek (landed sprint 5) | format, catalog, value, `sqlast`, `eval` |
 | engine | `select` | the join, grouping and set-operation executor (landed sprint 5) | value, `plan`, `eval`, `rowtype` |
-| engine | `mutate`, `sqlexec` | the same modules, as functions on `Db`; both read `eval`, not `select`, for evaluation | value, `eval`, `select`, `image` |
+| engine | `mutate`, `sqlexec` | the same modules, as functions on `Db`; both read `eval`, not `select`, for evaluation | value, `eval`, `select`, `dbwriter` |
 | typed API | `rowtype`, `sqlbuild`, `writer` | `rowtype`; the builders in `select` (`sqlbuild` landed sprint 4); `writer` lowering to catalog tables | `sqlast`, catalog |
 | shell | `dbfile` | `openDb`, every `write*`, every path-taking function | value, engine |
 
@@ -472,9 +491,9 @@ whole-image write strategy. No sprint in this design adds a SQL feature.
 | 3 | `sqlite-errors-have-a-class` (landed 2026-11-17) | A caller never reads a message to decide. | E7 |
 | 4 | `sqlite-front-end-without-holes` (landed 2026-11-18) | The parser and renderer are wired by arguments. | E6, the tree's move |
 | 5 | `sqlite-engine-split` (landed 2026-11-18) | `select` is one executor, not six modules. | A4, A5 |
-| 6 | `sqlite-one-writer` (not run under this name; its question is sprint 8's) | One image builder over table records, indexes included. | A3; mutations on indexed databases |
+| 6 | `sqlite-one-writer` (not run under this name; sprint 8 answered its question) | One image builder over table records, indexes included. | A3; mutations on indexed databases |
 | 7 | `sqlite-one-coercion` (landed 2026-11-23) | One conversion and one lexer, graded by a standing differential fuzzer against `sqlite3`. | the silent wrong answers of the SQL surface (§10 lists what stays kept) |
-| 8 | `sqlite-one-image` (proposed) | One image type and one set of builders under the writer; the header is carried; a hot journal is refused; a duplicate rowid is an `Err`. | A3, the header and stored `CREATE TABLE` text divergences |
+| 8 | `sqlite-one-image` (landed 2026-11-24) | One image type and one set of builders under the writer; the header is carried; a hot journal is refused; a duplicate rowid is an `Err`. | A3, the header and stored `CREATE TABLE` text divergences |
 
 Sprint 2b sits before sprint 3 because X1 is a silent wrong answer, which the severity rule
 places ahead of the sprints that move code. Sprint 1 is first because it fixes silent wrong answers and because every later sprint
@@ -643,8 +662,64 @@ that value. Sprints 3 to 6 are independent of one another after 2.
   text function is rewritten (the library holds text as `String`); a TEXT with an embedded NUL has a `length` that counts
   past the NUL where `sqlite3` stops there.
 - Sprint 7's scope list for the next fidelity work: `SELECT a . k` (a gap around the dot) is refused; `LIMIT -1`, `LIMIT 2.0`
-  and a hex bound at or above 2^63 are declined (K2); `CREATE TABLE` stores `renderCreate t`, not the user's text (`.dump`
-  differs; sprint 8); `SELECT *` over same-named scope entries (K9).
+  and a hex bound at or above 2^63 are declined (K2); `SELECT *` over same-named scope entries (K9). (`CREATE TABLE` stored `renderCreate t` rather
+  than the user's text; closed by sprint 8, M14.)
+- Sprint 8 (`sqlite-one-image`) made the file the library writes one description. `dbwriter` holds `DbImage` (the header,
+  then the `sqlite_master` entries in order, a table being a catalog `Table` with its rows) and `build`, the only builder:
+  it sorts rows, refuses a duplicate rowid and a wrong width, derives each index's entries from its table, writes views
+  verbatim and emits the header; the five old builders and `writer`'s four typed ones are gone, replaced by `build` and
+  `writer.buildTables`, whose tables lower through the catalog (a `TableSchema` is one rendered `CREATE TABLE` text read
+  back by `catalog.readCreateTable`, so the alias, the affinities and the write blocker are the catalog's). The fuzzer
+  of sprint 7 gained an image list (its own fixed seed, count and pin table) that grades the file as well as the answer:
+  the header field by field, parity (a probe that changed its file where `sqlite3` did not, or the reverse, is
+  SILENT-WRITE) and a round trip. Across both lists at fresh seeds, 20,000 old and 3,250 image cases drew no SILENT,
+  SILENT-WRITE, CORRUPT or CRASH.
+- Sprint 8's moved answers: (M10) a write keeps `user_version`, `application_id` and `default_cache_size`, advances the
+  file change counter, the version-valid-for number and the schema cookie by one, leaves a database holding a view
+  writable (views are carried verbatim; it was 69), and writes nothing for an `UPDATE` or `DELETE` that changes no stored
+  row (it rewrote the file); an `INSERT` and a `CREATE TABLE` always write, `CREATE TABLE IF NOT EXISTS` over a taken name
+  does not; a write onto a view is `cannot modify <name> because it is a view` and `CREATE TABLE` over a view's name is
+  `view <name> already exists` (status 1, `sqlite3`'s texts). (M11) a write keeps a 512- to 65536-byte page size and
+  the reserved bytes of every page, where it converted to 4096 and none; an `auto_vacuum` or incremental-vacuum file, and
+  a file whose schema format is 1, 2 or 3, is refused 69 (`cannot mutate: the database uses auto_vacuum, whose
+  pointer-map pages a rewrite would drop`; `cannot mutate: the database's schema format is <n>; this library writes format
+  4`); format 0, which `sqlite3` writes when only a pragma was set, is written as format 4, as `sqlite3` does. (M12) none:
+  the builder callers that were not changed by a rule are byte-identical. (M13) a typed TEXT, REAL or second primary key
+  goes from a wrong or corrupt file to `Unsupported`, `cannot write to table <t>: <why>`; a name that needs quoting goes from
+  a file `sqlite3` refuses to a correct one (`sqltoken.quoteName`); a duplicate table name is `table <name> already exists`
+  and `build` refuses the other name collisions `sqlite3` refuses at `CREATE` with its own texts. (M14) the
+  `sqlite_master.sql` of a created table is `sqlite3`'s stored text: `CREATE TABLE ` and then the statement's source from the
+  first character of the table's name to the last token of its definition, with the quotes, case, spacing, newlines and
+  comments between kept byte for byte; the keywords' own spelling, `IF NOT EXISTS`, a `main.` qualifier and the comments and `;` outside the
+  definition are dropped. `.dump` now agrees; the typed writer stores the text it renders. (M15) a read or write over a hot journal or a live WAL goes from status 11, or exit 0
+  with the change later rolled back, to 69 with the file untouched (§5.2), and a read-only program's manifest says
+  `path*`. (M16) a symlinked database is judged by its target's siblings through the CLI; a row that needs the next
+  rowid when the table already holds 4611686018427387903 is `cannot insert into <t>: the next rowid does not fit in 63
+  bits` (69; it was a process abort); a REAL that differs from the stored one only in its sign of zero changes nothing.
+- Kept by sprint 8, each loud unless noted: (K13) a trigger, an `auto_vacuum` file and a schema format of 1 to 3 are
+  database-level blockers that answer 69 before the statement is validated (K7's order); the fuzzer pins them
+  (`av1`, `av2`, `trig`). (K14) the header fields a rewrite cannot keep (the page count, the freelist trunk and count, the
+  SQLite version number) are not graded, and the schema cookie advances on every committed write where `sqlite3` keeps
+  it on DML; a write also compacts the file. (K15) `UPDATE` that sets a column to the value a short record already
+  implies (an added column with no default) rewrites the file where `sqlite3` does not (pinned, silent but a parity
+  difference only); a typed `UNIQUE` index over duplicate keys is not detected because no caller builds one. (K16)
+  sibling files: a journal or `-wal` that holds only its magic or a zero-record header is refused 69 where `sqlite3` deletes
+  the journal and answers; so is a hot journal beside a missing database; a hot journal beside a symbolic link whose target
+  is clean is refused where `sqlite3` answers; a dangling-symlink `-journal` lets the CLI write where `sqlite3` returns
+  14; the refusal names the sibling of the path as the user gave it, so for a link `l.db` over `real.db` it says
+  `l.db-journal` although the hot file is `real.db-journal`; the dump forms print the path twice (`Error opening X: cannot
+  open X: ...`); a library program that calls `load`, `transact` or `commit` with a bound path (`notes_demo`) names the
+  siblings from the path as given, so a link there skips the refusal (a draft issue, S0, is owed). (K17) a database
+  whose `sqlite_master` is longer than one page: at a 512-byte page the schema of about five small tables fills page
+  1, so `CREATE TABLE` answers 69 where the old builder converted the file to 4096 (§10 lists the multi-page schema as
+  kept, and with six such tables every statement is refused at the read); the spill refusal says `CREATE TABLE text`
+  even when the entry is a long view; a table that needs more than one interior page at a small page size is refused
+  69. (K18) `CREATE TABLE Av(x)` over a view `av` says `view av already exists` (the stored spelling) where `sqlite3`
+  says `view Av already exists`; status 1 both. (K19) `INSERT` of NULL into a `NOT NULL INTEGER PRIMARY KEY` is
+  refused (19) where `sqlite3` assigns a rowid; the typed writer stores a cell without the column's affinity (the file
+  fails `integrity_check`, a pre-existing S2, draft issue owed); `build` writes a whole-number REAL in a REAL column as
+  eight bytes where `sqlite3` writes an integer (bytes only: `typeof`, `quote` and every read agree); the rowid limit is
+  2^62-1 and the CLI refuses the integer literal 9223372036854775808 where `sqlite3` reads it as a REAL.
 - Owed to the PR that merges `sqlite-redesign` into `main`: `make docs-links` is red until the two-line edit of
   `test/DOC-LINK-EXCEPTIONS.txt` (delete the stale `sqlite/lib/plan.mdk` exception, add one for the deleted
   `aggregate.mdk`) and the four citations of `aggregate.mdk` in `compiler/EMITTER-GAPS.md` and

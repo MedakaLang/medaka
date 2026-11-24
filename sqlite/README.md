@@ -11,8 +11,9 @@ checks and `findings/` records design findings from building it. Run a demo with
 
 Every function in `lib/` is a pure function on a `Db` (a database image plus its schema, read
 once). The one module that reads or writes a database file is `lib/dbfile.mdk`: `load`, `commit`
-and `transact`, each naming its path in its effect row. A commit is staged beside the file and
-renamed over it. `main.mdk` is the CLI; its manifest is checked in under `capabilities/` with the
+and `transact`, each naming its path in its effect row (`<path>*`: they also look at `<path>-journal` and
+`<path>-wal`, and refuse, status 69 with the file untouched, one that `sqlite3` would roll back or replay when it opens
+the database). A commit is staged beside the file and renamed over it. `main.mdk` is the CLI; its manifest is checked in under `capabilities/` with the
 manifests of `notes_demo.mdk`, which shows the narrow one for a program with a literal path, and
 `test/inlang_test_oracle_test.mdk` checks that `lib/` has no effect row outside `dbfile` and that
 the manifests are what `medaka manifest` prints.
@@ -43,6 +44,18 @@ to a name is refused); an `ON` may name a later table only where `sqlite3` accep
 (`sql_path.mdk`), `test/sql_fuzz.mdk` runs both engines and grades the pair, and `test/fuzz_fresh.mdk` runs fresh seeds
 (`medaka build` it; `medaka run` refuses a program that spawns processes). The census that grades the rest is
 `test/sql_corpus.mdk` run against `sqlite3`; what stays loud on purpose is listed in `docs/design/SQLITE-REDESIGN.md` §10.
+
+## What a write does to the file
+
+A write rebuilds the whole file from one description (`lib/dbwriter.mdk`: `DbImage` and `build`; the typed
+`lib/writer.mdk` `buildTables` lowers to it through the catalog). The rebuild keeps what `sqlite3` keeps: the page size
+and the reserved bytes of every page, `user_version`, `application_id`, `default_cache_size`, views (verbatim) and the text
+of each `CREATE TABLE` as `sqlite3` stores it. It advances the file change counter and the schema cookie, and a statement that
+changes no stored row writes nothing. It refuses, with status 69, a database that uses `auto_vacuum`, one whose schema
+format is 1, 2 or 3, and one that holds a trigger. A duplicate rowid, a row of the wrong width and a schema-name
+collision are an `Err`, not a corrupt file. `test/sql_fuzz.mdk` grades the written file against `sqlite3`'s (the header
+field by field, whether either changed the file, and a read of each). What differs on purpose is listed in
+`docs/design/SQLITE-REDESIGN.md` §10 (K13 to K19).
 
 ## The front end
 
