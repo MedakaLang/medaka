@@ -13,13 +13,20 @@
 #      `FAIL refused` last line: a --work or --archive under /opt/pds, a -dirty
 #      --pdsd, a link, a hard link, a fifo, an absolute path and a `..` among the
 #      archive's members, a password file that is not mode 0600, a missing
-#      --hostname, a layout-1 archive without --did;
+#      --hostname, a layout-1 archive without --did, a --work that is a symbolic
+#      link to an empty directory (with and without a trailing slash; the
+#      target must survive);
 #   3. mutations, one per check, each red at the named step with the named
 #      message: a wrong --expect-rev, --expect-records and --expect-blobs, a
 #      blob byte altered in a layout-1 and in a layout-2 archive, a truncated
-#      tar, a layout-2 archive asked for under another --did, and an export
+#      tar, a layout-2 archive asked for under another --did, an export
 #      bundle whose head was put back to the fixture's (it imports, and serves
-#      a getRepo that is not the restored server's).
+#      a getRepo that is not the restored server's), and a server whose printed
+#      config line says relay=yes or bind=0.0.0.0 (a wrapper rewrites the line;
+#      the drill must kill that server before the first request);
+#   4. mutants of the drill itself: a copy without the trailing-slash strip and
+#      a copy without the two config-line checks must each turn the rows above
+#      that grade them red.
 #
 # Every directory is in this script's own mktemp directory, every server binds
 # 127.0.0.1 with `--port 0` and no relay, and every server is started through
@@ -75,7 +82,7 @@ file_mode() { stat -c %a "$1" 2> /dev/null || stat -f %Lp "$1"; }
 # ── the binary under test ───────────────────────────────────────────────────
 if [ -z "${PDSD:-}" ]; then
   [ -x "$MEDAKA" ] || die "build medaka first (missing $MEDAKA)"
-  # Stamped as a deployed pdsd is, as serve_e2e builds it.
+  # Stamped as a deployed pdsd is: this builds it as pds/test/upgrade_layout_e2e.sh does.
   MEDAKA_ROOT="$ROOT" MEDAKA_STRICT=1 "$MEDAKA" build "$ROOT/pds/serve.mdk" \
     -o "$WORK/pdsd" --stamp-build > "$WORK/build.log" 2>&1 || {
     cat "$WORK/build.log" >&2
@@ -110,6 +117,33 @@ WRAP_PIDS="$WORK/pids"
 export WRAP_REAL WRAP_PIDS
 printf '#!/bin/sh\necho "pdsd 0.1.0 (0123456789-dirty, built 2026-01-01)"\n' > "$WORK/stub-dirty"
 chmod 755 "$WORK/stub-dirty"
+
+# A --pdsd that serves with the real binary but rewrites the first occurrence of
+# WRAP_CFG_FROM to WRAP_CFG_TO inside the `serve: config` line on its way to
+# stdout, so the drill is shown a config line the server did not print. Other
+# verbs run unchanged. The wrapper records its own pid and the server's, and
+# passes a TERM on to the server, so a refused start leaves nothing running.
+WRAPCFG="$WORK/pdsd-cfg"
+cat > "$WRAPCFG" << 'EOF'
+#!/bin/sh
+if [ "${1:-}" != '--hostname' ]; then exec "$WRAP_REAL" "$@"; fi
+fifo="$WRAP_TMP/cfg-fifo.$$"
+mkfifo "$fifo"
+awk -v f="$WRAP_CFG_FROM" -v t="$WRAP_CFG_TO" '
+  /^serve: config / { i = index($0, f); if (i > 0) $0 = substr($0, 1, i - 1) t substr($0, i + length(f)) }
+  { print; fflush() }' < "$fifo" &
+"$WRAP_REAL" "$@" > "$fifo" &
+child=$!
+echo "$$" >> "$WRAP_PIDS"
+echo "$child" >> "$WRAP_PIDS"
+trap 'kill "$child" 2> /dev/null; wait "$child"; wait; rm -f "$fifo"; exit 0' TERM INT
+wait "$child"
+wait
+rm -f "$fifo"
+EOF
+chmod 755 "$WRAPCFG"
+WRAP_TMP=$WORK
+export WRAP_TMP
 
 KEYHEX=$(tr -d '\n' < "$FIXTURE/secrets/key.hex")
 TOKENHEX=$(tr -d '\n' < "$FIXTURE/secrets/token.hex")
@@ -410,6 +444,29 @@ refusal_row 'a --port'
 refuses "$OUT/r13" '--port is not taken' --archive "$R_DONE" --pdsd "$WRAP" $L1 --port 8080
 row_end
 
+# --work given as a symbolic link, with or without a trailing slash: refused,
+# and the directory it points at is still there and still empty. (`lnk/` names
+# the link's target, so a test of `lnk/` alone would not see a link.)
+body_work_symlink() {
+  rm -rf "$WORK/t/lnkdst" "$WORK/t/lnk"
+  mkdir -p "$WORK/t/lnkdst"
+  ln -s "$WORK/t/lnkdst" "$WORK/t/lnk"
+  for ws in "$WORK/t/lnk" "$WORK/t/lnk/"; do
+    run_t 300 sh "$DRILL" --archive "$R_DONE" --pdsd "$WRAP" $L1 --work "$ws" < /dev/null > "$OUT/r14.out" 2> "$OUT/r14.err"
+    DRC=$?
+    [ "$DRC" = 1 ] || row_fail "--work $ws: exit $DRC, want 1"
+    head -n 1 "$OUT/r14.err" | grep -F -q -- "restore_drill: refused: --work $WORK/t/lnk is a symbolic link" || row_fail "--work $ws: first stderr line: $(head -n 1 "$OUT/r14.err" | cut200)"
+    [ -d "$WORK/t/lnkdst" ] || row_fail "--work $ws: the link's target was removed"
+    [ -z "$(ls -A "$WORK/t/lnkdst" 2> /dev/null)" ] || row_fail "--work $ws: something was written into the link's target"
+    no_server_left
+    mkdir -p "$WORK/t/lnkdst"
+  done
+}
+
+refusal_row 'a --work that is a symbolic link to an empty directory, with and without a trailing slash'
+body_work_symlink
+row_end
+
 row_start 'the refusals started no server'
 [ ! -s "$WORK/pids" ] || row_fail 'a refusal started a server'
 row_end
@@ -467,15 +524,88 @@ red "$OUT/m8" 'export and import' 'differs from the restored server' --archive "
 unset WRAP_HEAD_FROM
 row_end
 
+# body_config NAME FROM TO TEXT: a layout-2 restore whose server prints a config
+# line with FROM turned into TO. The drill must kill that server at the serve
+# step, naming TEXT, before the login and write it was asked for.
+body_config() {
+  WRAP_CFG_FROM=$2
+  WRAP_CFG_TO=$3
+  export WRAP_CFG_FROM WRAP_CFG_TO
+  red "$OUT/$1" serve "$4" --archive "$WORK/a/layout2.tar" --pdsd "$WRAPCFG" --hostname "$HOST" --password-file "$PWFILE"
+  unset WRAP_CFG_FROM WRAP_CFG_TO
+  grep -q '^restore_drill: step [5-9]' "$OUT/$1.out" && row_fail 'it went on past the serve step'
+  grep -q 'logged in' "$OUT/$1.out" && row_fail 'it logged in to a server whose config it had refused'
+}
+
+row_start 'mutation: a server whose config line says relay=yes'
+body_config m9 'relay=no' 'relay=yes' 'the config line does not say relay=no'
+row_end
+
+row_start 'mutation: a server whose config line says bind=0.0.0.0'
+body_config m10 'bind=127.0.0.1' 'bind=0.0.0.0' 'the config line does not say bind=127.0.0.1'
+row_end
+
 # ── 4. the control for the bundle mutation: the same archive without it passes ─
 row_start 'control for the bundle mutation: the same run without the corrupted bundle passes'
 passes "$OUT/c1" --archive "$WORK/a/layout1.tar" --pdsd "$WRAP" $L1 --password-file "$PWFILE"
 row_end
 
+row_start 'control for the config mutations: the config wrapper rewriting nothing passes'
+WRAP_CFG_FROM='relay=no' WRAP_CFG_TO='relay=no'
+export WRAP_CFG_FROM WRAP_CFG_TO
+passes "$OUT/c2" --archive "$WORK/a/layout2.tar" --pdsd "$WRAPCFG" --hostname "$HOST" --password-file "$PWFILE"
+unset WRAP_CFG_FROM WRAP_CFG_TO
+row_end
+
+# ── 5. mutants of the drill: the rows above must turn red ───────────────────
+DRILL_REAL=$DRILL
+DM_RED=0
+DM_BAD=0
+# drill_mutant LABEL SED-EXPRESSION BODY ARGS...: the drill with one check
+# removed, then BODY ARGS... run against it exactly as the real rows run it; the
+# row it sets must be red. Its output and bookkeeping are discarded.
+drill_mutant() {
+  dl=$1
+  dx=$2
+  shift 2
+  sed -e "$dx" "$DRILL_REAL" > "$WORK/drill-mutant.sh"
+  if cmp -s "$DRILL_REAL" "$WORK/drill-mutant.sh"; then
+    echo "FAIL drill mutant '$dl' changed nothing"
+    DM_BAD=$((DM_BAD + 1))
+    return 0
+  fi
+  DRILL=$WORK/drill-mutant.sh
+  saved_lines=$MUT_LINES
+  ROW="mutant of the drill: $dl"
+  ROWBAD=0
+  "$@" 2> /dev/null
+  DRILL=$DRILL_REAL
+  MUT_LINES=$saved_lines
+  if [ "$ROWBAD" = 1 ]; then
+    DM_RED=$((DM_RED + 1))
+    echo "ok   drill mutant '$dl': its row is red"
+  else
+    DM_BAD=$((DM_BAD + 1))
+    echo "FAIL drill mutant '$dl': its row stayed green"
+  fi
+  ROWBAD=0
+  no_server_left 2> /dev/null
+}
+
+drill_mutant 'the --work trailing-slash strip removed' \
+  's|?\*/) WORK_ARG=\${WORK_ARG%/} ;;|?*/) break ;;|' \
+  body_work_symlink
+drill_mutant 'the relay=no and bind=127.0.0.1 checks replaced by a no-op' \
+  '/^  case "\$cfg" in /s/.*/  :/' \
+  body_config m9x 'relay=no' 'relay=yes' 'the config line does not say relay=no'
+drill_mutant 'the same two checks removed, graded by the bind row' \
+  '/^  case "\$cfg" in /s/.*/  :/' \
+  body_config m10x 'bind=127.0.0.1' 'bind=0.0.0.0' 'the config line does not say bind=127.0.0.1'
+
 ELAPSED=$(($(date +%s) - START_TIME))
 printf 'mutations, each red where named:\n%s' "$MUT_LINES"
-echo "restore_drill_e2e: $CASES rows, $CROSSING of them cross the real pdsd binary, $MUTATIONS mutations red, $FAILED failed, ${ELAPSED}s"
-if [ "$FAILED" -ne 0 ]; then
+echo "restore_drill_e2e: $CASES rows, $CROSSING of them cross the real pdsd binary, $MUTATIONS mutations red, $DM_RED drill mutants red ($DM_BAD not caught), $FAILED failed, ${ELAPSED}s"
+if [ "$FAILED" -ne 0 ] || [ "$DM_BAD" -ne 0 ]; then
   printf 'failed rows:\n%s' "$FAILED_ROWS" >&2
   exit 1
 fi

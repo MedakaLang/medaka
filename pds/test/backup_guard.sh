@@ -9,7 +9,10 @@
 #              inactive with nobody running: archive, never start; inactive
 #              with a pdsd process or a beating lock owner: exit 1, nothing
 #              archived; inactive with a stale lock: archive, never start;
-#              failed: archive, never start; any other state: exit 1
+#              failed: archive, never start; any other state, a unit that is
+#              not loaded (not-found, masked) and an unreadable state: exit 1
+#   signals    a TERM to the shell alone, mid-archive, exits 143, starts the
+#              unit once and uploads nothing
 #   floor      layout 1 and layout 2 trees pass; an empty data/, a layout-2
 #              tree without an account, and an account without its key refuse
 #              before anything is uploaded
@@ -18,11 +21,18 @@
 #              stopped it
 #   ping       BACKUP_PING_URL is fetched after a good run, a failed fetch is
 #              logged and the run still exits 0, nothing is fetched when the
-#              run failed or no URL is configured
+#              run failed, when the remote size read-back is wrong, or when
+#              no URL is configured
 #
-# The gate then breaks the script four ways and requires the named row to go
+# The systemctl stub accepts only `show -p LoadState -p ActiveState <unit>`
+# and `stop|start <unit>`; any other call is logged as BAD STUB CALL and fails
+# the row that made it.
+#
+# The gate then breaks the script seven ways and requires the named row to go
 # red under each: the trap starting the unit unconditionally, pgrep dropped,
-# the heartbeat read dropped, the content floor dropped.
+# the heartbeat read dropped, the content floor dropped, the state read from
+# another property, the TERM trap dropped, the ping sent before the size
+# read-back.
 #
 # The sleep stub stands in for the server's heartbeat: with STUB_BEAT=yes it
 # advances the lock's owner file, as a live server would during the four
@@ -36,6 +46,7 @@ REAL_SCRIPT=${BACKUP_SH:-$HERE/../backup.sh}
 [ -r "$REAL_SCRIPT" ] || { echo "no script at $REAL_SCRIPT" >&2; exit 2; }
 
 REAL_TAR=$(command -v tar) || { echo 'tar is required' >&2; exit 2; }
+REAL_SLEEP=$(command -v sleep) || { echo 'sleep is required' >&2; exit 2; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/backup-guard.XXXXXX")
 trap 'rm -rf "$T"' EXIT HUP INT TERM
@@ -54,13 +65,48 @@ export TMPDIR PATH
 
 cat >"$BIN/systemctl" <<'EOF'
 #!/bin/sh
+# A call the script has no business making is recorded and refused, so a row
+# cannot pass on a stub that answers whatever it is asked.
+ALL="$*"
+bad() {
+  echo "BAD STUB CALL: $ALL" >>"$STUB_LOG"
+  exit 99
+}
 case $1 in
   show)
-    echo "show $*" >>"$STUB_LOG"
+    shift
+    load=
+    active=
+    unit=
+    while [ $# -gt 0 ]; do
+      case $1 in
+        -p)
+          shift
+          case ${1:-} in
+            LoadState) load=yes ;;
+            ActiveState) active=yes ;;
+            *) bad ;;
+          esac
+          ;;
+        -*) bad ;;
+        *)
+          [ -z "$unit" ] || bad
+          unit=$1
+          ;;
+      esac
+      shift
+    done
+    [ -n "$load" ] && [ -n "$active" ] && [ "$unit" = "$STUB_UNIT" ] || bad
+    echo "show $ALL" >>"$STUB_LOG"
     [ -z "$STUB_SHOW_FAIL" ] || exit 1
-    echo "$STUB_STATE"
+    echo "ActiveState=$STUB_STATE"
+    echo "LoadState=$STUB_LOAD"
     ;;
-  stop | start) echo "$1 $2" >>"$STUB_LOG" ;;
+  stop | start)
+    [ $# = 2 ] && [ "$2" = "$STUB_UNIT" ] || bad
+    echo "$1 $2" >>"$STUB_LOG"
+    ;;
+  *) bad ;;
 esac
 exit 0
 EOF
@@ -120,6 +166,10 @@ EOF
 
 cat >"$BIN/tar" <<EOF
 #!/bin/sh
+if [ -n "\$STUB_TAR_SLEEP" ]; then
+  : >"\$STUB_TAR_MARK"
+  "$REAL_SLEEP" 2
+fi
 if [ -n "\$STUB_TAR_FAIL" ]; then
   printf 'partial'
   exit 2
@@ -132,17 +182,22 @@ chmod +x "$BIN"/*
 STUB_LOG=$LOG
 STUB_REMOTE=$REMOTE
 STUB_BEAT_FILE=
+STUB_UNIT=pds
 STUB_STATE=active
+STUB_LOAD=loaded
 STUB_PGREP=no
 STUB_BEAT=no
 STUB_SHOW_FAIL=
 STUB_TAR_FAIL=
+STUB_TAR_SLEEP=
+STUB_TAR_MARK=$T/tar.mark
 STUB_RCLONE_FAIL=
 STUB_RCLONE_SIZE_ADD=0
 STUB_CURL_FAIL=
 PING=
-export STUB_LOG STUB_REMOTE STUB_BEAT_FILE STUB_STATE STUB_PGREP STUB_BEAT
-export STUB_SHOW_FAIL STUB_TAR_FAIL STUB_RCLONE_FAIL STUB_RCLONE_SIZE_ADD STUB_CURL_FAIL
+export STUB_LOG STUB_REMOTE STUB_BEAT_FILE STUB_UNIT STUB_STATE STUB_LOAD STUB_PGREP STUB_BEAT
+export STUB_SHOW_FAIL STUB_TAR_FAIL STUB_TAR_SLEEP STUB_TAR_MARK STUB_RCLONE_FAIL
+export STUB_RCLONE_SIZE_ADD STUB_CURL_FAIL
 
 # ── tree builders ────────────────────────────────────────────────────────────
 
@@ -200,9 +255,9 @@ row() {
   ROW=$1
   ROW_BAD=0
   : >"$LOG"
-  rm -rf "$REMOTE" "${TMPDIR:?}"/*
-  STUB_STATE=active STUB_PGREP=no STUB_BEAT=no STUB_BEAT_FILE=
-  STUB_SHOW_FAIL='' STUB_TAR_FAIL='' STUB_RCLONE_FAIL='' STUB_RCLONE_SIZE_ADD=0
+  rm -rf "$REMOTE" "${TMPDIR:?}"/* "$STUB_TAR_MARK"
+  STUB_STATE=active STUB_LOAD=loaded STUB_PGREP=no STUB_BEAT=no STUB_BEAT_FILE=
+  STUB_SHOW_FAIL='' STUB_TAR_FAIL='' STUB_TAR_SLEEP='' STUB_RCLONE_FAIL='' STUB_RCLONE_SIZE_ADD=0
   STUB_CURL_FAIL=
   PING=
   mktree layout1
@@ -212,17 +267,44 @@ bad() {
   echo "     $1"
 }
 
-run_backup() {
+write_config() {
   {
     echo "PDS_ROOT=$ROOT"
-    echo "PDS_UNIT=pds"
+    echo "PDS_UNIT=$STUB_UNIT"
     echo "AGE_RECIPIENT=age1stub"
     echo "RCLONE_CONFIG_PATH=$T/rclone.conf"
     echo "RCLONE_REMOTE=stub:bucket"
     [ -z "$PING" ] || echo "BACKUP_PING_URL=$PING"
   } >"$CONF"
+}
+
+# A stub call the row did not expect fails the row, whatever else it checked.
+check_stub_calls() {
+  ! grep -q '^BAD STUB CALL' "$LOG" || bad "$(grep '^BAD STUB CALL' "$LOG" | head -1)"
+}
+
+run_backup() {
+  write_config
   RC=0
   PDS_BACKUP_CONFIG=$CONF sh "$SUT" >"$T/out" 2>"$T/err" || RC=$?
+  check_stub_calls
+}
+
+# Runs the script, waits for the stub tar to be under way, then sends TERM to
+# the shell alone (not its process group), as `kill <pid>` would.
+run_backup_term() {
+  write_config
+  RC=0
+  PDS_BACKUP_CONFIG=$CONF sh "$SUT" >"$T/out" 2>"$T/err" &
+  pid=$!
+  n=0
+  while [ ! -e "$STUB_TAR_MARK" ] && [ "$n" -lt 100 ] && kill -0 "$pid" 2>/dev/null; do
+    "$REAL_SLEEP" 0.1
+    n=$((n + 1))
+  done
+  kill -TERM "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || RC=$?
+  check_stub_calls
 }
 
 want_rc() {
@@ -241,6 +323,9 @@ want_uploads() {
 }
 want_said() {
   cat "$T/out" "$T/err" | grep -q -- "$1" || bad "no message matching '$1'"
+}
+want_not_said() {
+  ! cat "$T/out" "$T/err" | grep -q -- "$1" || bad "unexpected message matching '$1'"
 }
 want_logged() {
   grep -q -- "$1" "$LOG" || bad "no stub call matching '$1'"
@@ -345,6 +430,25 @@ suite() {
   want_rc 1
   want_calls ''
   want_uploads 0
+  want_said 'cannot read the state'
+
+  row 'the unit is not loaded (not-found reads inactive): refuse before anything runs'
+  STUB_STATE=inactive STUB_LOAD=not-found
+  run_backup
+  want_rc 1
+  want_calls ''
+  want_uploads 0
+  want_said 'not loaded (LoadState=not-found)'
+  want_not_logged 'pgrep'
+  want_workdir_gone
+
+  row 'the unit is masked: refuse'
+  STUB_STATE=inactive STUB_LOAD=masked
+  run_backup
+  want_rc 1
+  want_calls ''
+  want_uploads 0
+  want_said 'not loaded (LoadState=masked)'
 
   row 'floor: layout 1 passes'
   run_backup
@@ -396,6 +500,15 @@ suite() {
   want_said 'tar failed'
   want_workdir_gone
 
+  row 'a TERM to the shell alone during the tar: exit 143, started once, nothing uploaded'
+  STUB_TAR_SLEEP=yes
+  run_backup_term
+  want_rc 143
+  want_calls 'stop pds,start pds,'
+  want_uploads 0
+  want_not_said 'empty archive'
+  want_workdir_gone
+
   row 'a failing tar on a stopped unit: unit stays stopped'
   STUB_STATE=inactive STUB_TAR_FAIL=yes
   run_backup
@@ -442,6 +555,12 @@ suite() {
   want_rc 1
   want_not_logged 'curl '
 
+  row 'ping: not fetched when the remote size read-back is wrong'
+  PING=https://ping.invalid/abc STUB_RCLONE_SIZE_ADD=-1
+  run_backup
+  want_rc 1
+  want_not_logged 'curl '
+
   row_end
 }
 
@@ -456,8 +575,7 @@ CROSSING=$CROSS
 
 # A mutant of the script must turn the named row red.
 MUT_BAD=0
-mutant() { # <label> <sed expression> <row that must go red>
-  sed -e "$2" "$REAL_SCRIPT" >"$T/mutant.sh"
+mutant_check() { # <label> <row that must go red>; the mutant is in $T/mutant.sh
   if cmp -s "$REAL_SCRIPT" "$T/mutant.sh"; then
     echo "FAIL mutant '$1' changed nothing"
     MUT_BAD=$((MUT_BAD + 1))
@@ -466,12 +584,16 @@ mutant() { # <label> <sed expression> <row that must go red>
   SUT=$T/mutant.sh
   suite >"$T/mutant.out"
   reds=$(grep -c '^FAIL' "$T/mutant.out")
-  if grep -q "^FAIL $3\$" "$T/mutant.out"; then
-    echo "ok   mutant '$1': $reds row(s) red, including '$3'"
+  if grep -q "^FAIL $2\$" "$T/mutant.out"; then
+    echo "ok   mutant '$1': $reds row(s) red, including '$2'"
   else
-    echo "FAIL mutant '$1': row '$3' stayed green"
+    echo "FAIL mutant '$1': row '$2' stayed green"
     MUT_BAD=$((MUT_BAD + 1))
   fi
+}
+mutant() { # <label> <sed expression> <row that must go red>
+  sed -e "$2" "$REAL_SCRIPT" >"$T/mutant.sh"
+  mutant_check "$1" "$3"
 }
 
 # shellcheck disable=SC2016
@@ -488,9 +610,25 @@ mutant 'heartbeat read dropped' \
 mutant 'content floor dropped' \
   's/^content_floor$/:/' \
   'floor: an empty data/ is refused, nothing uploaded, unit restarted'
+mutant 'state read from SubState' \
+  's/systemctl show -p LoadState -p ActiveState/systemctl show -p LoadState -p SubState/' \
+  'active: stop, archive, start, upload'
+# shellcheck disable=SC2016
+mutant 'TERM trap dropped' \
+  "s/^trap 'exit 143' TERM\$/:/" \
+  'a TERM to the shell alone during the tar: exit 143, started once, nothing uploaded'
+# The ping moves to between the upload and the size read-back.
+awk '
+  /^REMOTE_BYTES=\$\(rclone/ { print "[ -z \"${BACKUP_PING_URL:-}\" ] || curl -fsS --max-time 20 \"$BACKUP_PING_URL\" >/dev/null || log \"ping failed\"" }
+  /^if \[ -n "\$\{BACKUP_PING_URL:-\}" \]; then$/ { skip = 3 }
+  skip > 0 { skip--; next }
+  { print }
+' "$REAL_SCRIPT" >"$T/mutant.sh"
+mutant_check 'ping before the size read-back' \
+  'ping: not fetched when the remote size read-back is wrong'
 
 echo
-echo "$MAIN_ROWS rows, $MAIN_FAIL failing; $CROSSING rows made a side-effecting stub call; 4 mutants, $MUT_BAD not caught"
+echo "$MAIN_ROWS rows, $MAIN_FAIL failing; $CROSSING rows made a side-effecting stub call; 7 mutants, $MUT_BAD not caught"
 if [ "$MAIN_FAIL" = 0 ] && [ "$MUT_BAD" = 0 ] && [ "$MAIN_ROWS" -gt 0 ]; then
   echo PASS
   exit 0

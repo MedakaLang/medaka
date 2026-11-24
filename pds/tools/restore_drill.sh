@@ -55,8 +55,11 @@
 # every exit path.
 #
 # This script copies the guards of pds/tools/rehearse_upgrade.sh on purpose:
-# sourcing them would change a script that has run against live data. It goes
-# with that script when `pdsd upgrade-layout` is deleted.
+# sourcing them would change a script that has run against live data. When
+# `pdsd upgrade-layout` is deleted, the layout-1 branch of step 3 (the upgrade)
+# and the guards copied from that script go with it; the drill stays as the
+# restore proof. A refusal and a failure both exit 1, where rehearse_upgrade.sh
+# gives a refusal its own code 2.
 set -u
 umask 077
 
@@ -185,6 +188,10 @@ if [ -n "$WORK_ARG" ]; then
   if under_opt_pds "$WORK_ARG"; then
     refuse "--work $WORK_ARG is /opt/pds or under it" "work under /var/tmp or your home"
   fi
+  # `lnk/` names the symlink's target, so the -L test must see `lnk`.
+  while :; do
+    case $WORK_ARG in ?*/) WORK_ARG=${WORK_ARG%/} ;; *) break ;; esac
+  done
   [ -L "$WORK_ARG" ] && refuse "--work $WORK_ARG is a symbolic link" "pass a real directory or a new name"
   if [ -e "$WORK_ARG" ]; then
     [ -d "$WORK_ARG" ] || refuse "--work $WORK_ARG is not a directory" "pass a directory or a new name"
@@ -334,7 +341,7 @@ sha_of() { $SHA | cut -c1-12; }
 # snapshot PORT SNAPDIR DATADIR: what the server at PORT serves for the account:
 # describeRepo, getLatestCommit, getRepo, every listRecords page of every
 # collection, getRecord for the first three records, every listBlobs page, and
-# the bytes of up to 200 blobs. Sets SN_RECORDS, SN_BLOBS, SN_REV, SN_REPO,
+# the bytes of every blob. Sets SN_RECORDS, SN_BLOBS, SN_REV, SN_REPO,
 # SN_SEQ.
 snapshot() {
   sp=$1
