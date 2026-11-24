@@ -74,6 +74,10 @@ extern sqlite3Changes64 : Int -> <FFI "c/sqlite3"> I64
   bind c "sqlite3_changes64"
 
 export
+extern sqlite3TotalChanges64 : Int -> <FFI "c/sqlite3"> I64
+  bind c "sqlite3_total_changes64"
+
+export
 extern sqlite3LastInsertRowid : Int -> <FFI "c/sqlite3"> I64
   bind c "sqlite3_last_insert_rowid"
 
