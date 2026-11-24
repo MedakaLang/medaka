@@ -1,0 +1,147 @@
+{- | Records one session of the loopback client against a live
+   `openssl s_server` as a fixture of `tls/test/recorded/`.
+
+   Build and run it from the root of the tree:
+
+   > medaka build tls/testkit/record_loopback.mdk -o <binary>
+   > MEDAKA_ROOT=<root> <binary>
+
+   It starts the server of `testkit.openssl_server`, plays the session of
+   `testkit.loopback` with the entropy of `recordedEntropyLabel`, keeps every
+   byte the socket carried each way, grades the server's key log against the
+   client's secrets (a recording whose key log does not match is not
+   written), and writes `tls/test/recorded/openssl_session.json`. It prints
+   the digest, the size and the OpenSSL version a row of
+   `tls/test/RECORDED.toml` states, and the key log grades.
+
+   What a second recording changes: the server's X25519 key, its `random`,
+   its certificate and signature, the tickets and every record it seals, so
+   every byte of the server and client streams and the key log's secrets.
+   What it keeps: the entropy, the requests and the delivered plaintext. The
+   client's streams change too, because its keys come from the server's. -}
+import bytes.{Bytes}
+import bytes as B
+import crypto.sha256.{sha256}
+import hex.{encode}
+import io.{eprintln, runVerb}
+import net.{Connection, close, connect, recv, sendAll, setTimeout}
+import list.{reverse}
+import string.{join, trim}
+import test_process.{boundedVerbSeconds, scratchDir, underRoot}
+import time.{seconds}
+import testkit.loopback.{
+  Outcome(..),
+  Recording(..),
+  entropyFor,
+  keyLogGrades,
+  recordingText,
+  reversePlan,
+  runClient,
+}
+import testkit.openssl_server.{ServerEnd(..), ServerInfo(..), withServer}
+
+-- | The label the recording's 96 bytes of entropy are made from.
+recordedEntropyLabel : String
+recordedEntropyLabel = "medaka tls loopback recorded"
+
+requestOne : String
+requestOne = "hello medaka\n"
+
+requestTwo : String
+requestTwo = "after update\n"
+
+-- | Where the fixture goes, under the root of the tree.
+fixturePath : Unit -> <Env "MEDAKA_ROOT"> String
+fixturePath () = underRoot "tls/test/recorded/openssl_session.json"
+
+sendOn : Connection "127.0.0.1" -> Bytes -> <Net "127.0.0.1"> Result String Unit
+sendOn conn bytes = sendAll conn bytes
+
+-- | Receives from the socket and keeps what came, newest first.
+receiveKept : Connection "127.0.0.1" ->
+  Ref (List Bytes) ->
+  Unit ->
+  <Net "127.0.0.1"> Result String Bytes
+receiveKept conn kept _ = do
+  chunk <- recv conn 4096
+  let _ = kept := chunk :: !kept
+  Ok chunk
+
+-- | The outcome of the session and the bytes the server sent.
+session : Bytes ->
+  Ref (List Bytes) ->
+  ServerInfo ->
+  <Net "127.0.0.1"> Result String Outcome
+session entropy kept info = match connect "127.0.0.1" info.port
+  Err why => Err "could not connect to the server: \{why}"
+  Ok conn => match setTimeout conn (seconds 20)
+    Err why => Err "could not set the socket timeout: \{why}"
+    Ok _ =>
+      let plan = reversePlan (B.encodeUtf8 requestOne) (B.encodeUtf8 requestTwo)
+      let result = runClient entropy plan (sendOn conn) (receiveKept conn kept)
+      bestEffort "the connection is closed whatever the run gave" (close conn)
+      mapErr (why => "the client stopped: \{debug why}") result
+
+-- | The recording of a finished session, or why there is none: the key log
+-- must grade `match` on every line and for every secret.
+recordingFrom : Bytes ->
+  Outcome ->
+  Ref (List Bytes) ->
+  ServerEnd ->
+  Result String (Recording, List (String, String))
+recordingFrom entropy outcome kept ended =
+  let grades = keyLogGrades (B.take 32 entropy) outcome.secrets ended.keyLog
+  if any (g => snd g /= "match") grades then
+    Err "the key log does not match the client's secrets: \{debug grades}"
+  else
+    Ok (
+      Recording {
+        requestOne = requestOne,
+        requestTwo = requestTwo,
+        entropy = entropy,
+        client = outcome.sent,
+        server = B.concat (reverse !kept),
+        keyLog = ended.keyLog,
+        delivered = outcome.delivered,
+      },
+      grades,
+    )
+
+-- | Records one session in a scratch directory and writes the fixture.
+record : Unit ->
+  <Env "MEDAKA_ROOT", Clock, Exec, FileRead, FileWrite, Net "127.0.0.1"> Result String String
+record () = do
+  versionRun <- boundedVerbSeconds 10 "openssl" ["version"]
+  version <- versionText versionRun
+  dir <- scratchDir ()
+  let entropy = entropyFor recordedEntropyLabel
+  let kept = Ref []
+  let ran = withServer dir (session entropy kept)
+  let _ =
+    bestEffort
+      "the scratch directory is removed whatever happened"
+      (runVerb "rm" ["-rf", dir])
+  (outcome, ended) <- ran
+  (recording, grades) <- recordingFrom entropy outcome kept ended
+  let text = recordingText recording
+  () <- writeFile (fixturePath ()) text
+  let digest = encode (sha256 (B.encodeUtf8 text))
+  Ok
+    "wrote \{fixturePath ()}\nsha256 \{digest}\nbytes \{intToString (B.length (B.encodeUtf8 text))}\nopenssl \{version}\nkey log:\n\{describeGrades grades}"
+
+-- | The version line of `openssl version`, or the failure that names the tool.
+versionText : (Int, String, String) -> Result String String
+versionText (0, out, _) = Ok (trim out)
+versionText (code, _, err) =
+  Err
+    "openssl version exited \{intToString code} (\{trim err}): the recorder needs the openssl command line tool"
+
+-- | One line per graded key log label.
+describeGrades : List (String, String) -> String
+describeGrades grades = join "\n" (map (g => "  \{fst g}: \{snd g}") grades)
+
+main = match record ()
+  Ok report => println report
+  Err why =>
+    eprintln "recording failed: \{why}"
+    exit 1

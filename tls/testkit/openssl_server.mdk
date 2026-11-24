@@ -1,0 +1,332 @@
+{- | Runs one `openssl s_server` for a loopback test, and stops it on every
+   path.
+
+   `withServer dir body` writes a self-signed certificate and its key into
+   `dir` (a new certificate for every call), starts
+
+   > openssl s_server -accept 0 -naccept 1 -tls1_3 -rev
+   >   -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups X25519
+   >   -cert <dir>/cert.pem -key <dir>/key.pem -keylogfile <dir>/keylog.txt
+
+   reads the port from the `ACCEPT [::]:<port>` line it prints, runs `body`
+   with the port and the key log path, and then stops the server: it waits
+   for the server to exit by itself (`-naccept 1` ends the server with its
+   one connection), asks it to terminate after that deadline, kills it after
+   a second one, and releases the handle. `body` returns a `Result`, so a
+   failure of `body` stops the server as a success does. A panic in `body`
+   ends the whole test process and leaves the server to its own accept: no
+   code here can catch a panic.
+
+   `-rev` makes the server answer each line it reads with the line reversed
+   and newline-terminated, which gives a test a reply it can state.
+
+   `openssl` missing, or unable to make the certificate or start, is an
+   `Err` that names the tool: the live test fails, it never skips.
+
+   The server's synchronous handle (`process.start`, `tryRead`, `pollExit`,
+   `signal`) is the vehicle, rather than `process_async`: one child, one
+   reader, and a plain loop that polls and sleeps ten milliseconds, so the
+   deadlines are loop bounds a reader sees at once. -}
+import bytes as B
+import bytes.{Bytes}
+import fs.{isFile}
+import list.{findMap, last}
+import process.{
+  ExitStatus(..),
+  GroupChoice(..),
+  OutputStream(..),
+  PipeChoice(..),
+  ProcessError(..),
+  ProcessSignal(..),
+  SpawnOptions(..),
+  StartError(..),
+  dispose,
+  pollExit,
+  signal,
+  start,
+  tryRead,
+}
+import string.{lines, split, startsWith, toInt, trim}
+import test_process.{boundedVerbSeconds}
+import time.{elapsedSince, millis, monotonic, sleep}
+
+-- | Where the running server listens and where it writes its key log.
+public export data ServerInfo = ServerInfo { port : Int, keyLogPath : String }
+
+-- | What is left once the server is stopped.
+public export data ServerEnd = ServerEnd {
+  exit : Option ExitStatus,
+  killed : Bool,
+  stdout : String,
+  stderr : String,
+  keyLog : String,
+}
+
+-- | The seconds the server has to print its port.
+startSeconds : Int
+startSeconds = 10
+
+-- | The seconds the server has to exit by itself once `body` is done.
+exitSeconds : Int
+exitSeconds = 20
+
+-- | The seconds after a request to terminate, and after a kill.
+graceSeconds : Int
+graceSeconds = 3
+
+-- | The server's command line after `s_server`.
+serverArgs : String -> List String
+serverArgs dir = [
+  "s_server",
+  "-accept",
+  "0",
+  "-naccept",
+  "1",
+  "-tls1_3",
+  "-rev",
+  "-msg",
+  "-ciphersuites",
+  "TLS_CHACHA20_POLY1305_SHA256",
+  "-groups",
+  "X25519",
+  "-cert",
+  "\{dir}/cert.pem",
+  "-key",
+  "\{dir}/key.pem",
+  "-keylogfile",
+  "\{dir}/keylog.txt",
+]
+
+-- | The command that makes the certificate and its key.
+certificateArgs : String -> List String
+certificateArgs dir = [
+  "req",
+  "-x509",
+  "-newkey",
+  "ec",
+  "-pkeyopt",
+  "ec_paramgen_curve:P-256",
+  "-nodes",
+  "-keyout",
+  "\{dir}/key.pem",
+  "-out",
+  "\{dir}/cert.pem",
+  "-days",
+  "1",
+  "-subj",
+  "/CN=localhost",
+]
+
+-- | The failure text for an `openssl` that is not there or that failed.
+toolFailure : String -> Int -> String -> String
+toolFailure what code detail =
+  "openssl \{what}: exit \{intToString code}, \{trim detail}. The live loopback test needs the `openssl` command line tool (3.x) on PATH."
+
+-- | The absolute path of the `openssl` on PATH. `process.start` takes an
+-- absolute program path only.
+locateOpenssl : Unit -> <Exec> Result String String
+locateOpenssl () = match boundedVerbSeconds 10 "sh" ["-c", "command -v openssl"]
+  Err e =>
+    Err
+      "could not look for openssl: \{e}. The live loopback test needs the `openssl` command line tool."
+  Ok (0, out, _) =>
+    if startsWith "/" (trim out) then
+      Ok (trim out)
+    else
+      Err (toolFailure "lookup" 0 "`command -v openssl` named no file")
+  Ok (code, _, err) =>
+    Err (toolFailure "lookup" code "`command -v openssl` found nothing \{err}")
+
+-- | Writes the certificate and key of a run into `dir`.
+makeCertificate : String -> <Exec, FileRead> Result String Unit
+makeCertificate dir =
+  match boundedVerbSeconds 30 "openssl" (certificateArgs dir)
+    Err e =>
+      Err
+        "openssl req could not run: \{e}. The live loopback test needs the `openssl` command line tool."
+    Ok (0, _, _) => match (isFile "\{dir}/cert.pem", isFile "\{dir}/key.pem")
+      (Ok True, Ok True) => Ok ()
+      _ => Err "openssl req exited 0 and wrote no certificate"
+    Ok (code, _, err) => Err (toolFailure "req" code err)
+
+-- # Output
+
+{- | Adds what `p` has printed on `stream` to `acc`. `Err` when the read
+   fails. -}
+drain : Process p -> OutputStream -> Ref Bytes -> <Exec p> Result String Unit
+drain p stream acc = go ()
+  where
+    go _ = match tryRead p stream 4096
+      Ok (Some chunk) =>
+        if B.length chunk == 0 then
+          Ok ()
+        else
+          acc := B.concat [!acc, chunk]
+          go ()
+      Ok None => Ok ()
+      Err ProcessBusy => Ok ()
+      Err _ => Err "reading the output of openssl s_server failed"
+
+-- | Both streams of the server.
+drainBoth : Process p -> Ref Bytes -> Ref Bytes -> <Exec p> Result String Unit
+drainBoth p out err = do
+  () <- drain p ChildStdout out
+  drain p ChildStderr err
+
+-- | The port named by the `ACCEPT` line of `text`, if one is complete.
+portOf : String -> Option Int
+portOf text = findMap portOfLine (lines text)
+  where
+    portOfLine line =
+      if startsWith "ACCEPT " line then do
+        digits <- last (split ":" (trim line))
+        toInt digits
+      else
+        None
+
+-- # Waiting
+
+-- | The ten-millisecond pause of every polling loop.
+pause : Unit -> <Clock> Unit
+pause _ = sleep (millis 10)
+
+-- | Whether `secs` seconds have passed since `t0`.
+late : Float -> Int -> <Clock> Bool
+late t0 secs = elapsedSince t0 > intToFloat secs
+
+-- | Waits for the `ACCEPT` line, draining both streams.
+awaitPort : Process p ->
+  Ref Bytes ->
+  Ref Bytes ->
+  Float ->
+  <Exec p, Clock> Result String Int
+awaitPort p out err t0 = go ()
+  where
+    go _ = do
+      () <- drainBoth p out err
+      match portOf (B.decodeUtf8Lossy !out)
+        Some port => Ok port
+        None =>
+          if late t0 startSeconds then
+            Err
+              "openssl s_server printed no ACCEPT line in \{intToString startSeconds} s"
+          else match pollExit p
+            Ok (Some _) =>
+              Err "openssl s_server exited before it printed a port"
+            _ =>
+              pause ()
+              go ()
+
+-- | Waits up to `secs` for the server to exit, draining both streams.
+awaitExit : Process p ->
+  Ref Bytes ->
+  Ref Bytes ->
+  Int ->
+  Float ->
+  <Exec p, Clock> Option ExitStatus
+awaitExit p out err secs t0 = go ()
+  where
+    go _ =
+      bestEffort
+        "a failed read is seen as the server not exiting"
+        (drainBoth p out err)
+      match pollExit p
+        Ok (Some status) => Some status
+        _ =>
+          if late t0 secs then
+            None
+          else
+            pause ()
+            go ()
+
+{- | Stops `p`: waits for its own exit, then terminates it, then kills it, and
+   releases the handle. The status is `None` when the server had to be
+   killed and did not report one. -}
+finish : Process p ->
+  Ref Bytes ->
+  Ref Bytes ->
+  String ->
+  <Exec p, Clock, FileRead> ServerEnd
+finish p out err keyLogPath =
+  let own = awaitExit p out err exitSeconds (monotonic ())
+  let (status, killed) = match own
+    Some s => (Some s, False)
+    None =>
+      bestEffort
+        "a signal that fails leaves the kill below"
+        (signal p Terminate)
+      match awaitExit p out err graceSeconds (monotonic ())
+        Some s => (Some s, True)
+        None =>
+          bestEffort "a kill that fails shows as no exit status" (signal p Kill)
+          (awaitExit p out err graceSeconds (monotonic ()), True)
+  bestEffort "the output kept so far is what is reported" (drainBoth p out err)
+  bestEffort
+    "a handle that cannot be released is reported by its status"
+    (dispose p)
+  ServerEnd {
+    exit = status,
+    killed = killed,
+    stdout = B.decodeUtf8Lossy !out,
+    stderr = B.decodeUtf8Lossy !err,
+    keyLog = resultOr "" (readFile keyLogPath),
+  }
+
+-- # The bracket
+
+{- | Starts the server in `dir` (the caller makes and removes it), runs `body`
+   on its port, and stops the server. The result is `body`'s value and what
+   the server left; an `Err` of `body` or of the start carries the server's
+   output. -}
+export
+withServer : String ->
+  (ServerInfo -> <e> Result String a) ->
+  <Exec, Clock, FileRead | e> Result String (a, ServerEnd)
+withServer dir body = do
+  path <- locateOpenssl ()
+  () <- makeCertificate dir
+  match start path (options dir)
+    Err (StartRejected why) =>
+      Err
+        "openssl s_server could not be started (\{rejection why}): the `openssl` command line tool is needed on PATH"
+    Err (StartCleanupPending _ _) =>
+      Err
+        "openssl s_server could not be started and its launch is not cleaned up"
+    Ok p => runStarted p dir body
+
+-- | The part of a refused launch a message can name.
+rejection : ProcessError -> String
+rejection (SpawnFailed _ code detail) = "errno \{intToString code}: \{detail}"
+rejection (InvalidSpawn detail) = "invalid spawn: \{detail}"
+rejection _ = "another launch error"
+
+options : String -> SpawnOptions
+options dir = SpawnOptions {
+  argv = serverArgs dir,
+  cwd = dir,
+  env = [],
+  stdin = Null,
+  stdout = Piped,
+  stderr = Piped,
+  group = OwnGroup,
+}
+
+-- | The body of `withServer` once the process exists: the stop runs whatever
+-- `body` gave.
+runStarted : Process p ->
+  String ->
+  (ServerInfo -> <e> Result String a) ->
+  <Exec p, Clock, FileRead | e> Result String (a, ServerEnd)
+runStarted p dir body =
+  let out = Ref empty
+  let err = Ref empty
+  let keyLogPath = "\{dir}/keylog.txt"
+  let ran = do
+    port <- awaitPort p out err (monotonic ())
+    body ServerInfo { port = port, keyLogPath = keyLogPath }
+  let ended = finish p out err keyLogPath
+  match ran
+    Ok value => Ok (value, ended)
+    Err why =>
+      Err
+        "\{why}\nopenssl s_server stdout: \{ended.stdout}\nstderr: \{ended.stderr}"

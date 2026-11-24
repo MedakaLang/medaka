@@ -1,0 +1,371 @@
+{- | The recorded session of `tls/test/recorded/openssl_session.json`, replayed
+   offline through the same client function as the live test.
+
+   The recording holds the client's 96 bytes of entropy, every byte the
+   client sent, every byte the server sent, the server's key log and the
+   plaintext delivered. The replay runs `runClient` with that entropy and
+   serves the recorded server bytes from memory, in chunks of 97 bytes (so a
+   record straddles two chunks). It is deterministic: nothing in it is
+   random, and no clock or socket is read.
+
+   The first test is what the replay claims: the client's bytes equal the
+   recorded ones (and OpenSSL accepted those bytes when they were recorded),
+   every server record opens, the server Finished verifies, the plaintext
+   delivered is the recorded plaintext, the whole server stream was consumed,
+   and every line of the recorded key log is one of the client's secrets
+   (`prkMatches`). Each control changes one input and names it: a byte of
+   an encrypted server record, the last byte of the server Finished (re-sealed
+   under the server's own key so only the Finished is wrong), and one bit of
+   the client's X25519 private key.
+
+   Runs natively only for the 4 MB of hashing a replay does; no file but the
+   fixture is read. -}
+import bytes.{Bytes}
+import bytes as B
+import crypto.sha256.{sha256}
+import list.{drop, findMap, take}
+import list as L
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectNotEqual,
+  expectTrue,
+  fail,
+}
+import test_process.{underRoot}
+import u8 as U8
+import xcrypto.lib.x25519.{
+  privateKeyFromBytes,
+  publicKey,
+  publicKeyBytes,
+  publicKeyFromBytes,
+}
+import lib.alert.{AlertDescription(..)}
+import lib.key_schedule.{
+  clientHandshakeTrafficLabel,
+  deriveSecret,
+  handshakeSecret,
+}
+import lib.record.{ContentType(..), Record(..), nextRecord}
+import lib.record_protection.{
+  Protection,
+  protect,
+  protectionOf,
+  unprotect,
+}
+import lib.wire.{readerOf, remaining}
+import testkit.loopback.{
+  ClientError(..),
+  Outcome(..),
+  Recording(..),
+  clientAlert,
+  keyLogGrades,
+  recordingOf,
+  reversePlan,
+  runClient,
+}
+
+-- | The label and verdict of every key log line the session has, ordered as
+-- the log of OpenSSL 3.5.7 orders them for a client KeyUpdate that asks for
+-- an answer.
+expectedGrades : List (String, String)
+expectedGrades = [
+  ("SERVER_HANDSHAKE_TRAFFIC_SECRET", "match"),
+  ("CLIENT_HANDSHAKE_TRAFFIC_SECRET", "match"),
+  ("EXPORTER_SECRET", "match"),
+  ("SERVER_TRAFFIC_SECRET_0", "match"),
+  ("CLIENT_TRAFFIC_SECRET_0", "match"),
+  ("CLIENT_TRAFFIC_SECRET_N", "match"),
+  ("SERVER_TRAFFIC_SECRET_N", "match"),
+]
+
+-- # The recording and the replay
+
+fixturePath : Unit -> <Env "MEDAKA_ROOT"> String
+fixturePath () = underRoot "tls/test/recorded/openssl_session.json"
+
+-- | The recording of the fixture, or why it cannot be read.
+loaded : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Recording
+loaded () = do
+  text <- mapErr
+    (why => "could not read the fixture: \{why}")
+    (readFile (fixturePath ()))
+  recordingOf text
+
+-- | The outcome of the replay of `server` with `entropy`, in chunks of
+-- `chunk` bytes, and the number of server bytes the client did not read.
+replay : Recording -> Bytes -> Bytes -> Int -> (Result ClientError Outcome, Int)
+replay recording entropy server chunk =
+  let unread = Ref server
+  let receive _ =
+    let now = !unread
+    let n = min chunk (B.length now)
+    unread := B.drop n now
+    Ok (B.take n now)
+  let sendNowhere _ = Ok ()
+  let plan =
+    reversePlan
+      (B.encodeUtf8 recording.requestOne)
+      (B.encodeUtf8 recording.requestTwo)
+  let result = runClient entropy plan sendNowhere receive
+  (result, B.length !unread)
+
+-- | The error of a run, if it stopped on one.
+errorOf : Result ClientError Outcome -> Option ClientError
+errorOf (Err e) = Some e
+errorOf (Ok _) = None
+
+-- | The alert the run's refusal asks for, if it was refused.
+alertOfRun : Result ClientError Outcome -> Option AlertDescription
+alertOfRun result = map clientAlert (errorOf result)
+
+-- | `check` of a recording that could be read, or the failure to read it.
+withRecording : (Recording -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withRecording check = match loaded ()
+  Err why => fail why
+  Ok recording => check recording
+
+-- | The graded key log of a replay that completed.
+gradesOf : Recording -> Outcome -> List (String, String)
+gradesOf recording outcome =
+  keyLogGrades (B.take 32 recording.entropy) outcome.secrets recording.keyLog
+
+-- | The claims of a replay that completed, one row each.
+claims : Recording -> Outcome -> Int -> Expectation
+claims recording outcome unread = expectAll [
+  expectEqual recording.client outcome.sent,
+  expectEqual recording.delivered outcome.delivered,
+  expectEqual 1 outcome.keyUpdates,
+  expectTrue outcome.serverClosed,
+  expectEqual 0 unread,
+  expectEqual expectedGrades (gradesOf recording outcome),
+]
+
+test "replay: client bytes, delivered plaintext, whole server stream and key log are the recorded ones" = withRecording
+  (recording => match replay recording recording.entropy recording.server 97
+    (Ok outcome, unread) => claims recording outcome unread
+    (Err why, _) => fail "the replay stopped: \{debug why}")
+
+test "replay: a second run, in other chunk sizes, gives the same bytes and the same key log verdicts" = withRecording
+  (recording => match (
+    replay recording recording.entropy recording.server 97,
+    replay recording recording.entropy recording.server 1,
+    replay recording recording.entropy recording.server 100000,
+  )
+    ((Ok a, _), (Ok b, _), (Ok c, _)) => expectAll [
+      expectEqual a.sent b.sent,
+      expectEqual a.sent c.sent,
+      expectEqual a.delivered b.delivered,
+      expectEqual a.delivered c.delivered,
+      expectEqual (gradesOf recording a) (gradesOf recording b),
+      expectEqual (gradesOf recording a) (gradesOf recording c),
+    ]
+    _ => fail "a replay did not complete")
+
+-- # The records of the server stream
+
+-- | The stream offset and the record of every record of `stream`.
+recordsOf : Bytes -> List (Int, Record)
+recordsOf stream = go (readerOf stream)
+  where
+    go reader = match nextRecord reader
+      Ok (Some (record, rest)) =>
+        (B.length stream - remaining reader, record) :: go rest
+      _ => []
+
+-- | `stream` with the bytes from `at` for `len` bytes replaced by `new`.
+replaced : Bytes -> Int -> Int -> Bytes -> Bytes
+replaced stream at len new =
+  B.concat [B.take at stream, new, B.drop (at + len) stream]
+
+-- | `bytes` with the low bit of the byte at `i` flipped.
+flipped : Int -> Bytes -> Bytes
+flipped i bytes =
+  replaced
+    bytes
+    i
+    1
+    (B.fromArrayAssumeByteDomain [|bitXor 1 (U8.toInt bytes[i])|])
+
+-- | The record at `index` and its stream offset, if the stream has that many.
+recordAt : Int -> Bytes -> Option (Int, Record)
+recordAt index stream = L.get index (recordsOf stream)
+
+-- | The records of the server stream before the Finished: the ServerHello,
+-- a change_cipher_spec, then four protected records: EncryptedExtensions,
+-- Certificate, CertificateVerify and Finished.
+finishedIndex : Int
+finishedIndex = 5
+
+-- | The outer type of every record of a stream.
+outerTypes : Bytes -> List ContentType
+outerTypes stream = map (pair => (snd pair).contentType) (recordsOf stream)
+
+test "controls: the named inputs exist (record types, the Finished at record 5, the key bit)" = withRecording
+  (recording =>
+    let types = outerTypes recording.server
+    expectAll [
+      expectEqual
+        [
+          Handshake, ChangeCipherSpec, ApplicationData, ApplicationData,
+          ApplicationData, ApplicationData
+        ]
+        (take 6 types),
+      match replay recording recording.entropy recording.server 97
+        (Ok outcome, _) => finishedIsLastOf recording outcome
+        (Err why, _) => fail "the replay stopped: \{debug why}",
+      keyBitMatters recording.entropy,
+    ])
+
+-- | The server Finished: record 5 opens, under the server handshake secret,
+-- to a handshake message of type 20 and 36 bytes whose last byte exists.
+finishedIsLastOf : Recording -> Outcome -> Expectation
+finishedIsLastOf recording outcome = match finishedOf recording outcome
+  None => fail "record 5 does not open to the server Finished"
+  Some (_, _, content, _) =>
+    expectEqual (20, 36) (U8.toInt content[0], B.length content)
+
+-- | The offset and length of record 5, its state before it, its content and
+-- the content type.
+finishedOf : Recording -> Outcome -> Option (Int, Int, Bytes, Protection)
+finishedOf recording outcome = do
+  secret <- findMap
+    (pair =>
+      if fst pair == "SERVER_HANDSHAKE_TRAFFIC_SECRET" then
+        Some (snd pair)
+      else
+        None)
+    outcome.secrets
+  protections <- openedBefore
+    (protectionOf secret)
+    (take 3 (drop 2 (recordsOf recording.server)))
+  (at, record) <- recordAt finishedIndex recording.server
+  match unprotect protections record
+    Ok (Handshake, content, _) =>
+      Some (at, B.length record.fragment + 5, content, protections)
+    _ => None
+
+-- | The protection after opening the records given, in order.
+openedBefore : Protection -> List (Int, Record) -> Option Protection
+openedBefore state [] = Some state
+openedBefore state ((_, record) :: rest) = match unprotect state record
+  Ok (_, _, next) => openedBefore next rest
+  Err _ => None
+
+-- | Whether flipping bit 0 of byte 16 of the private key (the clamping of
+-- X25519 changes bits 0 to 2 of byte 0 and bits 6 and 7 of byte 31 only)
+-- changes the public key.
+keyBitMatters : Bytes -> Expectation
+keyBitMatters entropy = match (
+  publicOf entropy,
+  publicOf (flipped (64 + 16) entropy),
+)
+  (Some a, Some b) => expectNotEqual a b
+  _ => fail "the private key was refused"
+
+-- | The public key of the entropy's private key.
+publicOf : Bytes -> Option Bytes
+publicOf entropy = match privateKeyFromBytes (B.drop 64 entropy)
+  Ok priv => Some (publicKeyBytes (publicKey priv))
+  Err _ => None
+
+-- # Controls
+
+test "control: one byte inside an encrypted server record is bad_record_mac, and the unchanged stream opens" = withRecording
+  (recording => match recordAt 2 recording.server
+    None => fail "the server stream has no record 2"
+    Some (at, record) =>
+      let changed = flipped (at + 5) recording.server
+      let (refused, _) = replay recording recording.entropy changed 97
+      let (accepted, _) = replay recording recording.entropy recording.server 97
+      expectAll [
+        expectEqual ApplicationData record.contentType,
+        expectTrue (B.length record.fragment >= 17),
+        expectEqual (Some BadRecordMac) (alertOfRun refused),
+        expectEqual None (errorOf accepted),
+      ])
+
+test "control: the server Finished with its last byte changed, sealed under the server's own key, is refused; sealed unchanged it is the recorded record" = withRecording
+  (recording => match replay recording recording.entropy recording.server 97
+    (Err why, _) => fail "the replay stopped: \{debug why}"
+    (Ok outcome, _) => match finishedOf recording outcome
+      None => fail "record 5 does not open to the server Finished"
+      Some (at, size, content, before) =>
+        let last = B.length content - 1
+        let original = B.sliceClamped at (at + size) recording.server
+        let resealed = reseal before content
+        let changed = reseal before (flipped last content)
+        expectAll [
+          expectEqual (Some original) resealed,
+          match changed
+            None => fail "the changed Finished could not be sealed"
+            Some record =>
+              let (refused, _) =
+                replay
+                  recording
+                  recording.entropy
+                  (replaced recording.server at size record)
+                  97
+              expectAll [
+                expectEqual (Some FinishedRefused) (errorOf refused),
+                expectEqual (Some DecryptError) (alertOfRun refused),
+              ],
+        ])
+
+-- | The record that carries `content` as a handshake message under `state`.
+reseal : Protection -> Bytes -> Option Bytes
+reseal state content = match protect state Handshake content 0
+  Ok (record, _) => Some record
+  Err _ => None
+
+-- | The client handshake traffic secret derived from `priv`, the recorded
+-- ClientHello and ServerHello and the server's key share, graded against the
+-- recorded key log.
+clientHandshakeGrade : Recording -> Bytes -> Option (String, String)
+clientHandshakeGrade recording seed = do
+  (_, hello) <- recordAt 0 recording.client
+  (_, serverHello) <- recordAt 0 recording.server
+  let helloMessage = hello.fragment
+  let share = B.drop (B.length serverHello.fragment - 32) serverHello.fragment
+  priv <- okOf (privateKeyFromBytes (B.drop 64 seed))
+  server <- okOf (publicKeyFromBytes share)
+  hs <- okOf (handshakeSecret priv server)
+  let secret =
+    deriveSecret
+      hs
+      clientHandshakeTrafficLabel
+      (sha256 (B.concat [helloMessage, serverHello.fragment]))
+  findMap
+    (pair =>
+      if fst pair == clientHandshakeTrafficLabelLog then Some pair else None)
+    (keyLogGrades
+      (B.take 32 seed)
+      [(clientHandshakeTrafficLabelLog, secret)]
+      recording.keyLog)
+
+-- | The value of an `Ok`, if it is one.
+okOf : Result e a -> Option a
+okOf (Ok a) = Some a
+okOf (Err _) = None
+
+clientHandshakeTrafficLabelLog : String
+clientHandshakeTrafficLabelLog = "CLIENT_HANDSHAKE_TRAFFIC_SECRET"
+
+test "control: the client's X25519 key one bit off is refused at the first encrypted record, and its client handshake secret is not the key log's" = withRecording
+  (recording =>
+    let other = flipped (64 + 16) recording.entropy
+    let (refused, _) = replay recording other recording.server 97
+    expectAll [
+      expectEqual
+        (Some (clientHandshakeTrafficLabelLog, "match"))
+        (clientHandshakeGrade recording recording.entropy),
+      expectEqual
+        (Some (
+          clientHandshakeTrafficLabelLog,
+          "the secret differs from the run's",
+        ))
+        (clientHandshakeGrade recording other),
+      expectEqual (Some BadRecordMac) (alertOfRun refused),
+    ])

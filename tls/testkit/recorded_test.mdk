@@ -43,7 +43,7 @@ realRows () = do
   parseLedger src
 
 test "real tree: every recorded file is its ledger row, and the ledger has a row for each" =
-  clean 1 (checkRecorded (ledgerPath ()) (recordedDir ()))
+  clean 2 (checkRecorded (ledgerPath ()) (recordedDir ()))
 
 test "real tree: the row of record_vectors.json names its command, versions, entropy source and variation" =
   match realRows ()
@@ -55,6 +55,22 @@ test "real tree: the row of record_vectors.json names its command, versions, ent
         expectTrue (contains "tls/testkit/gen/record_vectors.py" row.command),
         expectTrue (contains "cryptography 43.0.0" row.library),
         expectTrue (contains "3." row.python),
+      ]
+      other =>
+        Fail
+          "the ledger has \{intToString (length other)} rows for the file"
+          "one"
+          "not one"
+
+test "real tree: the row of openssl_session.json names its recorder, OpenSSL version, entropy source and variation" =
+  match realRows ()
+    Err e => Fail "could not read the ledger: \{e}" "rows" "an Err"
+    Ok rows => match filter (r => r.path == "openssl_session.json") rows
+      [row] => expectAll [
+        expectTrue (contains "tls/testkit/record_loopback.mdk" row.command),
+        expectTrue (contains "OpenSSL 3.5.7" row.library),
+        expectTrue (contains "medaka tls loopback recorded" row.entropy),
+        expectTrue (contains "X25519 key" row.varies),
       ]
       other =>
         Fail

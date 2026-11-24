@@ -10,3 +10,13 @@ python = "3.13.5"
 library = "cryptography 43.0.0"
 entropy = "none"
 varies = "nothing"
+
+[[file]]
+path = "openssl_session.json"
+sha256 = "683e256f404d41ac19a77586fe5c47c8c4f2ba33acfdc9940e46b8483236d919"
+bytes = 4882
+command = "medaka build tls/testkit/record_loopback.mdk -o <binary> && MEDAKA_ROOT=. <binary>, from the root of the tree"
+python = "not used"
+library = "OpenSSL 3.5.7 9 Jun 2026 (openssl s_server -rev -msg -tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups X25519)"
+entropy = "the client's 96 bytes (random, session id, X25519 private key) are SHA-256 of 'medaka tls loopback recorded 0', '... 1', '... 2', fixed in tls/testkit/record_loopback.mdk; the server's entropy is OpenSSL's own"
+varies = "everything the server chooses: its X25519 key, random, certificate and signature, ticket nonces and ticket bytes, so every server byte and, through the shared keys, every protected client byte, and the key log secrets; the entropy, the two request lines and the delivered plaintext stay (two regenerations were measured: the client, server and key log members differed, the other four were identical, the sha256 differed, and the file size was 4882 and 4878 bytes)"

@@ -1,0 +1,813 @@
+{- | A straight-line TLS 1.3 client for the loopback tests: one function over
+   a transport, so a live test passes a socket and the replay passes a
+   recorded server.
+
+   `runClient entropy plan link` plays one fixed session. It offers
+   `TLS_CHACHA20_POLY1305_SHA256`, X25519 and TLS 1.3 and nothing else,
+   reads the ServerHello and the server's flight, checks the server Finished
+   with `finishedKey` and `macVerify`, sends the client Finished, and then
+   runs the `Plan`: a first request and its reply, a KeyUpdate that asks the
+   peer to update too, a second request and its reply under the new keys,
+   and close_notify, after which it reads until the server's
+   close_notify or the end of the connection.
+
+   # Certificates are not judged here
+
+   The client skips the validation of the Certificate and
+   CertificateVerify: it parses them (a refused encoding is refused) and
+   adds them to the transcript, and checks nothing else about them. The
+   server's identity is never established. That is permitted in `testkit`
+   alone: the library has no switch for it (design D8), `lib` is fenced from
+   `testkit`, and the real validation is `x509`'s. Nothing here is a model
+   for a client.
+
+   # What comes in, what goes out
+
+   `entropy` is 96 bytes in the order of design § 2.5: the ClientHello
+   `random` (32), the legacy_session_id (32), the X25519 private key (32).
+   The client reads no other source, so one entropy and one server stream
+   give one set of client bytes. The transport is two functions: `send` sends
+   bytes and `receive` returns some, and an empty result is the end of the
+   connection.
+
+   An `Outcome` holds every byte the client sent, the application data it
+   delivered, and the traffic secrets as opaque `Prk`s under the labels
+   of the NSS key log format, so `keyLogGrades` compares them with a key log
+   by `prkMatches` and no secret is ever held as `Bytes`. `prkMatches` is
+   not on the import list of `tls/lib` (design D4): this is `testkit`, and
+   it is the one place the key log's secrets are compared.
+
+   # Limits
+
+   An incoming change_cipher_spec record is dropped, as RFC 8446 § 5
+   allows. A HelloRetryRequest, a server that asks for a key update (the
+   client sends no answer) and any post-handshake message other than
+   NewSessionTicket and KeyUpdate are refused with `Unexpected`. The client
+   sends no alert of its own on a failure: it returns `Err`, and
+   `clientAlert` names the alert a refusal asks for. -}
+import bytes.{Bytes}
+import bytes as B
+import crypto.sha256.{sha256}
+import hex.{decode, encode}
+import json.{Json(..), get, jObject, parse, pretty}
+import list.{findMap, reverse}
+import string.{lines, split, startsWith, trim}
+import xcrypto.lib.derive.{mac, macVerify}
+import xcrypto.lib.hkdf.{Prk, prkMatches}
+import xcrypto.lib.refusal.{Refusal}
+import xcrypto.lib.x25519.{
+  PublicKey,
+  privateKeyFromBytes,
+  publicKey,
+  publicKeyBytes,
+  publicKeyFromBytes,
+}
+import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
+import lib.codec_error.{CodecError, alertOf}
+import lib.extensions.{
+  Extension(..),
+  KeyShareEntry(..),
+  ecdsaSecp256r1Sha256,
+  extensionNamed,
+  keyShareExtension,
+  keyShareSelected,
+  keySharesOfferedBytes,
+  namedGroupsBytes,
+  rsaPssRsaeSha256,
+  signatureAlgorithmsExtension,
+  signatureSchemesBytes,
+  supportedGroupsExtension,
+  supportedVersionsExtension,
+  tls13,
+  versionSelected,
+  versionsOfferedBytes,
+  x25519,
+}
+import lib.handshake.{
+  Frame(..),
+  HandshakeType(..),
+  Joiner,
+  emptyJoiner,
+  isAligned,
+  popFrame,
+  pushFragment,
+}
+import lib.key_schedule.{
+  clientApplicationTrafficLabel,
+  clientHandshakeTrafficLabel,
+  deriveSecret,
+  exporterMasterLabel,
+  finishedKey,
+  handshakeSecret,
+  masterSecret,
+  nextTrafficSecret,
+  serverApplicationTrafficLabel,
+  serverHandshakeTrafficLabel,
+}
+import lib.messages.{
+  ClientHello(..),
+  HandshakeMessage(..),
+  KeyUpdateRequest(..),
+  ServerHello(..),
+  messageBytes,
+  messageOf,
+  tlsChacha20Poly1305Sha256,
+}
+import lib.record.{
+  ContentType(..),
+  Record(..),
+  alertBytes,
+  nextRecord,
+  readAlert,
+  recordBytes,
+}
+import lib.record_protection.{
+  Protection,
+  ProtectionError,
+  protect,
+  protectionAlert,
+  protectionOf,
+  unprotect,
+  updated,
+}
+import lib.transcript.{Transcript, addMessage, emptyTranscript, transcriptHash}
+import lib.wire.{readerOf, windowBytes}
+
+-- # Types
+
+-- | The two functions of a transport, as `runClient` was given them.
+data Link (e : Effect) = Link {
+  out : Bytes -> <e> Result String Unit,
+  inn : Unit -> <e> Result String Bytes,
+}
+
+-- | One request the client sends and the number of reply bytes it waits for.
+public export data Exchange = Exchange {
+  request : Bytes,
+  replyLength : Int,
+} deriving (Eq, Debug)
+
+-- | The two exchanges of a session, a KeyUpdate between them.
+public export data Plan = Plan {
+  first : Exchange,
+  second : Exchange,
+} deriving (Eq, Debug)
+
+-- | Why a client run stopped.
+public export data ClientError =
+  | LinkFailed String
+  | PeerClosed
+  | RecordRefused ProtectionError
+  | CodecRefused CodecError
+  | KeyRefused Refusal
+  | AlertReceived AlertDescription
+  | FinishedRefused
+  | Unexpected String
+  deriving (Eq, Debug)
+
+-- | What a finished run leaves.
+public export data Outcome = Outcome {
+  sent : Bytes,
+  delivered : Bytes,
+  secrets : List (String, Prk),
+  keyUpdates : Int,
+  tickets : Int,
+  serverClosed : Bool,
+}
+
+-- | The alert a refusal asks for; one a peer sent is that peer's.
+export
+clientAlert : ClientError -> AlertDescription
+clientAlert (RecordRefused e) = protectionAlert e
+clientAlert (CodecRefused e) = alertOf e
+clientAlert (AlertReceived d) = d
+clientAlert FinishedRefused = DecryptError
+clientAlert (KeyRefused _) = IllegalParameter
+clientAlert (Unexpected _) = UnexpectedMessage
+clientAlert PeerClosed = CloseNotify
+clientAlert (LinkFailed _) = InternalError
+
+-- | The plan of a server that answers every line with the line reversed
+-- (`openssl s_server -rev`): each reply is as long as its request.
+export
+reversePlan : Bytes -> Bytes -> Plan
+reversePlan a b = Plan {
+  first = Exchange { request = a, replyLength = B.length a },
+  second = Exchange { request = b, replyLength = B.length b },
+}
+
+-- | The bytes of the entropy the client takes.
+export
+entropyLength : Int
+entropyLength = 96
+
+{- | The 96 bytes of entropy of a test: the SHA-256 of `label`, a space and
+   the digit `0`, `1` and `2`, one after the other. -}
+export
+entropyFor : String -> Bytes
+entropyFor label = B.concat (map block ["0", "1", "2"])
+  where
+    block digit = sha256 (B.encodeUtf8 "\{label} \{digit}")
+
+-- # The session
+
+-- | The state of one run: the buffers, the two protections (`None` while
+-- the keys are the plain ones), and what the run has seen.
+data Session (e : Effect) = Session {
+  link : Link e,
+  pending : Ref Bytes,
+  joiner : Ref Joiner,
+  sentLog : Ref (List Bytes),
+  readProt : Ref (Option Protection),
+  writeProt : Ref (Option Protection),
+  deliveredLog : Ref (List Bytes),
+  deliveredCount : Ref Int,
+  updates : Ref Int,
+  ticketCount : Ref Int,
+  closed : Ref Bool,
+  serverSecret : Ref (Option Prk),
+}
+
+newSession : Link e -> Session e
+newSession link = Session {
+  link = link,
+  pending = Ref empty,
+  joiner = Ref emptyJoiner,
+  sentLog = Ref [],
+  readProt = Ref None,
+  writeProt = Ref None,
+  deliveredLog = Ref [],
+  deliveredCount = Ref 0,
+  updates = Ref 0,
+  ticketCount = Ref 0,
+  closed = Ref False,
+  serverSecret = Ref None,
+}
+
+-- | Sends `bytes` and keeps them in the log of what was sent.
+transmit : Session e -> Bytes -> <e> Result ClientError Unit
+transmit (Session { link = Link { out = send }, sentLog = log }) bytes =
+  log := bytes :: !log
+  mapErr LinkFailed (send bytes)
+
+-- | The next record of the wire, receiving more bytes while the buffer does
+-- not hold one.
+nextWire : Session e -> <e> Result ClientError Record
+nextWire s =
+  let Session { link = Link { inn = receive }, pending = buffer } = s
+  match nextRecord (readerOf !buffer)
+    Err e => Err (CodecRefused e)
+    Ok (Some (record, rest)) =>
+      buffer := windowBytes rest
+      Ok record
+    Ok None => match mapErr LinkFailed (receive ())
+      Err e => Err e
+      Ok chunk =>
+        if B.isEmpty chunk then
+          if B.isEmpty !buffer then
+            Err PeerClosed
+          else
+            Err (Unexpected "the connection ended inside a record")
+        else
+          buffer := B.concat [!buffer, chunk]
+          nextWire s
+
+{- | The type and content of the next record that is not a
+   change_cipher_spec, opened under the read protection when there is one. -}
+nextContent : Session e -> <e> Result ClientError (ContentType, Bytes)
+nextContent s = do
+  record <- nextWire s
+  let Session { readProt = keys } = s
+  match record.contentType
+    ChangeCipherSpec => nextContent s
+    _ => match !keys
+      None => Ok (record.contentType, record.fragment)
+      Some protection => match unprotect protection record
+        Err why => Err (RecordRefused why)
+        Ok (ct, content, next) =>
+          keys := Some next
+          Ok (ct, content)
+
+-- | The next whole handshake message, reading handshake records while the
+-- joiner holds none.
+nextFrame : Session e -> <e> Result ClientError Frame
+nextFrame s =
+  let Session { joiner = queue } = s
+  match popFrame !queue
+    Err e => Err (CodecRefused e)
+    Ok (Some (frame, rest)) =>
+      queue := rest
+      Ok frame
+    Ok None => do
+      (ct, content) <- nextContent s
+      match ct
+        Handshake => do
+          next <- mapErr CodecRefused (pushFragment content !queue)
+          let _ = queue := next
+          nextFrame s
+        AlertContent => Err (alertOf' content)
+        _ =>
+          Err (Unexpected "a record of type \{display ct} inside the handshake")
+
+-- | The refusal an alert record's payload is.
+alertOf' : Bytes -> ClientError
+alertOf' payload = match readAlert payload
+  Err e => CodecRefused e
+  Ok (Alert { description = d }) => AlertReceived d
+
+-- | The next frame, which must be a `want`.
+expectFrame : Session e -> HandshakeType -> <e> Result ClientError Frame
+expectFrame s want = do
+  frame <- nextFrame s
+  if frame.msgType == want then
+    Ok frame
+  else
+    Err
+      (Unexpected
+        "expected \{display want}, the server sent \{display frame.msgType}")
+
+-- | Protects `content` of type `ct` under the write protection, which must
+-- exist, and sends it.
+transmitProtected : Session e ->
+  ContentType ->
+  Bytes ->
+  <e> Result ClientError Unit
+transmitProtected s ct content =
+  let Session { writeProt = keys } = s
+  match !keys
+    None => Err (Unexpected "no write protection yet")
+    Some protection => match protect protection ct content 0
+      Err why => Err (RecordRefused why)
+      Ok (record, next) =>
+        keys := Some next
+        transmit s record
+
+-- | The wire bytes of a handshake message in a plain record.
+plainHandshake : Bytes -> Result ClientError Bytes
+plainHandshake message = mapErr CodecRefused (recordBytes Handshake 769 message)
+
+-- | The framed handshake message of `message`.
+framed : HandshakeMessage -> Result ClientError Bytes
+framed message = mapErr CodecRefused (messageBytes message)
+
+-- | The bytes of a message as `messageOf` reads them, for a frame.
+readMessage : Frame -> Result ClientError HandshakeMessage
+readMessage frame = mapErr CodecRefused (messageOf 32 frame)
+
+-- # The ClientHello
+
+-- | The ClientHello of the run: one suite, one group, one key share.
+clientHello : Bytes -> Bytes -> PublicKey -> Result ClientError HandshakeMessage
+clientHello random sessionId pub = do
+  versions <- mapErr CodecRefused (versionsOfferedBytes [tls13])
+  groups <- mapErr CodecRefused (namedGroupsBytes [x25519])
+  schemes <- mapErr
+    CodecRefused
+    (signatureSchemesBytes [ecdsaSecp256r1Sha256, rsaPssRsaeSha256])
+  shares <- mapErr
+    CodecRefused
+    (keySharesOfferedBytes [
+      KeyShareEntry { group = x25519, keyExchange = publicKeyBytes pub },
+    ])
+  Ok
+    (ClientHelloMessage ClientHello {
+      legacyVersion = 771,
+      random = random,
+      legacySessionId = sessionId,
+      cipherSuites = [tlsChacha20Poly1305Sha256],
+      legacyCompressionMethods = B.fromArrayAssumeByteDomain [|0|],
+      extensions = [
+        Extension {
+          extensionType = supportedVersionsExtension,
+          extensionData = versions,
+        },
+        Extension {
+          extensionType = supportedGroupsExtension,
+          extensionData = groups,
+        },
+        Extension {
+          extensionType = signatureAlgorithmsExtension,
+          extensionData = schemes,
+        },
+        Extension {
+          extensionType = keyShareExtension,
+          extensionData = shares,
+        },
+      ],
+    })
+
+-- | The server's key share, after the checks of a ServerHello for this
+-- client's one offer.
+serverShare : Bytes -> HandshakeMessage -> Result ClientError PublicKey
+serverShare sessionId (ServerHelloMessage (ServerHello { legacySessionIdEcho = echo, cipherSuite = suite, extensions = exts })) =
+  if suite /= tlsChacha20Poly1305Sha256 then
+    Err (Unexpected "the server chose cipher suite \{intToString suite}")
+  else if echo /= sessionId then
+    Err (Unexpected "the server did not echo the session id")
+  else do
+    version <- partOf "supported_versions" supportedVersionsExtension exts
+    chosen <- mapErr CodecRefused (versionSelected version)
+    if chosen /= tls13 then
+      Err (Unexpected "the server selected version \{intToString chosen}")
+    else do
+      share <- partOf "key_share" keyShareExtension exts
+      entry <- mapErr CodecRefused (keyShareSelected share)
+      let KeyShareEntry { group = g, keyExchange = key } = entry
+      if g /= x25519 then
+        Err (Unexpected "the server selected group \{intToString g}")
+      else
+        mapErr KeyRefused (publicKeyFromBytes key)
+serverShare _ (HelloRetryRequestMessage _) =
+  Err (Unexpected "a HelloRetryRequest")
+serverShare _ _ = Err (Unexpected "not a ServerHello")
+
+-- | The data of the extension of type `t`, or an `Unexpected` naming it.
+partOf : String -> Int -> List Extension -> Result ClientError Bytes
+partOf name t exts = match extensionNamed t exts
+  Some (Extension { extensionData = d }) => Ok d
+  None => Err (Unexpected "the ServerHello has no \{name}")
+
+-- # The flight and the keys
+
+-- | The secrets of the handshake as the run derived them.
+data Keys = Keys {
+  clientHs : Prk,
+  serverHs : Prk,
+  clientAp : Prk,
+  serverAp : Prk,
+  exporter : Prk,
+}
+
+-- | The server's four messages after its ServerHello, and the transcript
+-- through the server Finished. The Finished is checked against the hash
+-- through CertificateVerify (RFC 8446 § 4.4.1); Certificate and
+-- CertificateVerify are read and not judged.
+serverFlight : Session e ->
+  Transcript ->
+  Prk ->
+  <e> Result ClientError Transcript
+serverFlight s afterHello serverHs = do
+  ee <- expectFrame s EncryptedExtensionsType
+  _ <- readMessage ee
+  cert <- expectFrame s CertificateType
+  _ <- readMessage cert
+  verify <- expectFrame s CertificateVerifyType
+  _ <- readMessage verify
+  let throughVerify =
+    addMessage
+      (addMessage (addMessage afterHello ee.encoding) cert.encoding)
+      verify.encoding
+  fin <- expectFrame s FinishedType
+  message <- readMessage fin
+  match message
+    FinishedMessage verifyData =>
+      if macVerify
+        (finishedKey serverHs)
+        (transcriptHash throughVerify)
+        verifyData then
+        Ok (addMessage throughVerify fin.encoding)
+      else
+        Err FinishedRefused
+    _ => Err (Unexpected "not a Finished")
+
+-- | The handshake: ClientHello to the client Finished sent. Leaves both
+-- protections at generation 0 of the application traffic secrets.
+handshake : Session e -> Bytes -> <e> Result ClientError Keys
+handshake s entropy = do
+  let random = B.take 32 entropy
+  let sessionId = B.take 32 (B.drop 32 entropy)
+  priv <- mapErr KeyRefused (privateKeyFromBytes (B.drop 64 entropy))
+  helloMessage <- clientHello random sessionId (publicKey priv)
+  hello <- framed helloMessage
+  wire <- plainHandshake hello
+  () <- transmit s wire
+  serverHelloFrame <- nextFrame s
+  serverHello <- readMessage serverHelloFrame
+  serverKey <- serverShare sessionId serverHello
+  let Session { joiner = queue, readProt = readKeys, writeProt = writeKeys } = s
+  if isAligned !queue then
+    Ok ()
+  else
+    Err (Unexpected "bytes of the server follow the ServerHello in its record")
+  let afterHello =
+    addMessage (addMessage emptyTranscript hello) serverHelloFrame.encoding
+  hs <- mapErr KeyRefused (handshakeSecret priv serverKey)
+  let clientHs =
+    deriveSecret hs clientHandshakeTrafficLabel (transcriptHash afterHello)
+  let serverHs =
+    deriveSecret hs serverHandshakeTrafficLabel (transcriptHash afterHello)
+  let _ = readKeys := Some (protectionOf serverHs)
+  let _ = writeKeys := Some (protectionOf clientHs)
+  afterServerFinished <- serverFlight s afterHello serverHs
+  let hashed = transcriptHash afterServerFinished
+  let master = masterSecret hs
+  let clientAp = deriveSecret master clientApplicationTrafficLabel hashed
+  let serverAp = deriveSecret master serverApplicationTrafficLabel hashed
+  let exporter = deriveSecret master exporterMasterLabel hashed
+  finished <- framed (FinishedMessage (mac (finishedKey clientHs) hashed))
+  () <- transmitProtected s Handshake finished
+  if isAligned !queue then
+    Ok ()
+  else
+    Err (Unexpected "bytes of the server follow its Finished in its record")
+  let _ = readKeys := Some (protectionOf serverAp)
+  let _ = writeKeys := Some (protectionOf clientAp)
+  Ok Keys {
+    clientHs = clientHs,
+    serverHs = serverHs,
+    clientAp = clientAp,
+    serverAp = serverAp,
+    exporter = exporter,
+  }
+
+-- # After the handshake
+
+-- | Handles one post-handshake message of the server.
+afterHandshake : Session e -> Frame -> <e> Result ClientError Unit
+afterHandshake s frame = do
+  message <- readMessage frame
+  let Session { readProt = readKeys, serverSecret = secret, updates = count, ticketCount = tickets } =
+    s
+  match message
+    NewSessionTicketMessage _ =>
+      tickets := !tickets + 1
+      Ok ()
+    KeyUpdateMessage UpdateNotRequested => match (!readKeys, !secret)
+      (Some protection, Some current) =>
+        readKeys := Some (updated protection)
+        secret := Some (nextTrafficSecret current)
+        count := !count + 1
+        Ok ()
+      _ => Err (Unexpected "a KeyUpdate before the application keys")
+    KeyUpdateMessage UpdateRequested =>
+      Err (Unexpected "the server asked for a key update")
+    _ =>
+      Err
+        (Unexpected
+          "a post-handshake message that is not a ticket or a KeyUpdate")
+
+-- | Reads and handles every message the joiner holds.
+handleFrames : Session e -> <e> Result ClientError Unit
+handleFrames s =
+  let Session { joiner = queue } = s
+  match popFrame !queue
+    Err e => Err (CodecRefused e)
+    Ok None => Ok ()
+    Ok (Some (frame, rest)) => do
+      let _ = queue := rest
+      () <- afterHandshake s frame
+      handleFrames s
+
+-- | Receives one record after the handshake and handles it: application
+-- data is delivered, handshake messages are handled, an alert is read.
+step : Session e -> <e> Result ClientError Unit
+step s = do
+  (ct, content) <- nextContent s
+  let Session { joiner = queue, deliveredLog = log, deliveredCount = count, closed = closing } =
+    s
+  match ct
+    ApplicationData =>
+      log := content :: !log
+      count := !count + B.length content
+      Ok ()
+    Handshake => do
+      next <- mapErr CodecRefused (pushFragment content !queue)
+      let _ = queue := next
+      () <- handleFrames s
+      if isAligned !queue then
+        Ok ()
+      else
+        Err (Unexpected "a handshake message continues past a key change")
+    AlertContent => match readAlert content
+      Err e => Err (CodecRefused e)
+      Ok (Alert { description = CloseNotify }) =>
+        closing := True
+        Ok ()
+      Ok (Alert { description = d }) => Err (AlertReceived d)
+    ChangeCipherSpec => Ok ()
+
+-- | Steps until the application data delivered reaches `target` bytes.
+awaitDelivered : Session e -> Int -> <e> Result ClientError Unit
+awaitDelivered s target = go ()
+  where
+    go _ =
+      let Session { deliveredCount = count } = s
+      if !count >= target then
+        Ok ()
+      else do
+        () <- step s
+        go ()
+
+-- | Sends the request of `exchange` and waits for its reply.
+exchange : Session e -> Exchange -> <e> Result ClientError Unit
+exchange s (Exchange { request = bytes, replyLength = want }) =
+  let Session { deliveredCount = count } = s
+  do
+    () <- transmitProtected s ApplicationData bytes
+    awaitDelivered s (!count + want)
+
+-- | Sends a KeyUpdate that asks for the server's and turns the write keys
+-- over. The server's KeyUpdate is not waited for: OpenSSL sends it with its
+-- next write, before the reply to the next request.
+keyUpdate : Session e -> Prk -> <e> Result ClientError Prk
+keyUpdate s clientSecret = do
+  message <- framed (KeyUpdateMessage UpdateRequested)
+  () <- transmitProtected s Handshake message
+  () <- rotateWrite s
+  Ok (nextTrafficSecret clientSecret)
+
+-- | Turns the write protection over to the next generation.
+rotateWrite : Session e -> Result ClientError Unit
+rotateWrite (Session { writeProt = keys }) = match !keys
+  None => Err (Unexpected "no write protection yet")
+  Some protection =>
+    keys := Some (updated protection)
+    Ok ()
+
+-- | Sends close_notify and reads until the server's close_notify or the end
+-- of the connection.
+closeSession : Session e -> <e> Result ClientError Unit
+closeSession s = do
+  alert <- mapErr
+    CodecRefused
+    (alertBytes Alert { level = Warning, description = CloseNotify })
+  () <- transmitProtected s AlertContent alert
+  readToClose s
+
+readToClose : Session e -> <e> Result ClientError Unit
+readToClose s =
+  let Session { closed = closing } = s
+  if !closing then
+    Ok ()
+  else match step s
+    Ok _ => readToClose s
+    Err PeerClosed => Ok ()
+    Err e => Err e
+
+-- # The run
+
+-- | The traffic secrets of a run under the labels of the NSS key log.
+secretsOf : Keys -> Prk -> Prk -> List (String, Prk)
+secretsOf keys clientNext serverNext = [
+  ("CLIENT_HANDSHAKE_TRAFFIC_SECRET", keys.clientHs),
+  ("SERVER_HANDSHAKE_TRAFFIC_SECRET", keys.serverHs),
+  ("EXPORTER_SECRET", keys.exporter),
+  ("CLIENT_TRAFFIC_SECRET_0", keys.clientAp),
+  ("SERVER_TRAFFIC_SECRET_0", keys.serverAp),
+  ("CLIENT_TRAFFIC_SECRET_N", clientNext),
+  ("SERVER_TRAFFIC_SECRET_N", serverNext),
+]
+
+{- | Plays the session of `plan` with the 96 bytes of `entropy` over the
+   transport `send` and `receive`. -}
+export
+runClient : Bytes ->
+  Plan ->
+  (Bytes -> <e> Result String Unit) ->
+  (Unit -> <e> Result String Bytes) ->
+  <e> Result ClientError Outcome
+runClient entropy plan send receive =
+  if B.length entropy /= entropyLength then
+    Err
+      (Unexpected
+        "the entropy is \{intToString (B.length entropy)} bytes, not \{intToString entropyLength}")
+  else
+    let s = newSession Link { out = send, inn = receive }
+    let Session { sentLog = sentLog, deliveredLog = deliveredLog, serverSecret = serverSecret, updates = updates, ticketCount = tickets, closed = closing } =
+      s
+    do
+      keys <- handshake s entropy
+      let _ = serverSecret := Some keys.serverAp
+      () <- exchange s plan.first
+      clientNext <- keyUpdate s keys.clientAp
+      () <- exchange s plan.second
+      () <- closeSession s
+      let serverNext = match !serverSecret
+        Some secret => secret
+        None => keys.serverAp
+      Ok Outcome {
+        sent = B.concat (reverse !sentLog),
+        delivered = B.concat (reverse !deliveredLog),
+        secrets = secretsOf keys clientNext serverNext,
+        keyUpdates = !updates,
+        tickets = !tickets,
+        serverClosed = !closing,
+      }
+
+-- # The key log
+
+{- | The `(label, verdict)` of every line of the key log `text` of the session
+   whose ClientHello random is `random`, then of every secret of `secrets`
+   that has no line. A verdict is `"match"` or the reason there is none. The
+   comparison is `prkMatches`. -}
+export
+keyLogGrades : Bytes -> List (String, Prk) -> String -> List (String, String)
+keyLogGrades random secrets text =
+  let logged = filter isLogLine (lines text)
+  let labelsLogged = map labelOf logged
+  let absent = filter (p => not (any (== fst p) labelsLogged)) secrets
+  map (gradeLine random secrets) logged ++ map missing absent
+
+-- | A line of the key log that is not a comment or blank.
+isLogLine : String -> Bool
+isLogLine line = not (startsWith "#" line) && trim line /= ""
+
+-- | The verdict for a secret that the key log does not have.
+missing : (String, Prk) -> (String, String)
+missing (label, _) = (label, "no line in the key log")
+
+-- | The label of a key log line.
+labelOf : String -> String
+labelOf line = match split " " (trim line)
+  label :: _ => label
+  [] => ""
+
+-- | The label and the verdict of one key log line.
+gradeLine : Bytes -> List (String, Prk) -> String -> (String, String)
+gradeLine random secrets line = match split " " (trim line)
+  [label, sessionRandom, secretHex] =>
+    (label, verdict random secrets label sessionRandom secretHex)
+  _ => (trim line, "not a key log line: label, random, secret")
+
+verdict : Bytes -> List (String, Prk) -> String -> String -> String -> String
+verdict random secrets label sessionRandom secretHex =
+  if sessionRandom /= encode random then
+    "the client random of the line is not this session's"
+  else match (findMap
+    (p => if fst p == label then Some (snd p) else None)
+    secrets)
+    None => "no secret of this label in the run"
+    Some prk => match decode secretHex
+      Err why => "the secret is not hex: \{why}"
+      Ok bytes =>
+        if prkMatches prk bytes then
+          "match"
+        else
+          "the secret differs from the run's"
+
+-- # A recorded session
+
+{- | One session as `record_loopback` writes it and `recorded_test` replays
+   it: the two request lines, the entropy, every byte the client sent, every
+   byte it received, the key log of the server, and the application data the
+   client delivered. -}
+public export data Recording = Recording {
+  requestOne : String,
+  requestTwo : String,
+  entropy : Bytes,
+  client : Bytes,
+  server : Bytes,
+  keyLog : String,
+  delivered : Bytes,
+}
+
+-- | The text of a recording: a JSON object, one member per line.
+export
+recordingText : Recording -> String
+recordingText r =
+  pretty
+      2
+      (jObject [
+        ("request_one", JString r.requestOne),
+        ("request_two", JString r.requestTwo),
+        ("entropy", JString (encode r.entropy)),
+        ("client", JString (encode r.client)),
+        ("server", JString (encode r.server)),
+        ("keylog", JString r.keyLog),
+        ("delivered", JString (encode r.delivered)),
+      ])
+    ++ "\n"
+
+-- | The string member `name` of the object `doc`.
+member : String -> Json -> Result String String
+member name doc = match get name doc
+  Some (JString text) => Ok text
+  _ => Err "the recording has no string member \{name}"
+
+-- | The bytes of the hex member `name` of `doc`.
+hexMember : String -> Json -> Result String Bytes
+hexMember name doc = do
+  text <- member name doc
+  mapErr (why => "\{name}: \{why}") (decode text)
+
+-- | The recording that `text` holds.
+export
+recordingOf : String -> Result String Recording
+recordingOf text = do
+  doc <- parse text
+  one <- member "request_one" doc
+  two <- member "request_two" doc
+  seed <- hexMember "entropy" doc
+  sent <- hexMember "client" doc
+  received <- hexMember "server" doc
+  log <- member "keylog" doc
+  plain <- hexMember "delivered" doc
+  Ok Recording {
+    requestOne = one,
+    requestTwo = two,
+    entropy = seed,
+    client = sent,
+    server = received,
+    keyLog = log,
+    delivered = plain,
+  }
