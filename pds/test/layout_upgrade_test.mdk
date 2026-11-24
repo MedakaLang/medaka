@@ -31,7 +31,7 @@ import fs.{isDir, mkdirAll, walkFiles}
 import hex.{decode, encode}
 import io.{writeFilePrivate}
 import list.{drop, reverse, sort, take, zip}
-import string.{startsWith, stripPrefix, trim, unlines}
+import string.{repeat, startsWith, stripPrefix, trim, unlines}
 import lib.cid.{cidToString}
 import lib.event_log_record.{EventLogEntry(..), eventLogFirstSeq}
 import lib.genesis_progress.{
@@ -967,10 +967,29 @@ test "X10 on disk: a key that did not sign the repository refuses with the tree 
   (scratch =>
     writeFilePrivate "\{scratch}/secrets/key.hex" "\{fixtureKeyHex}\n")
 
-test "X10 on disk: a key readable by other accounts refuses with the tree untouched" = refusedUnloadable
-  didOf
-  account
+test "X10 on disk: a key readable by other accounts refuses as an unusable key, with the tree untouched" = refusedAsKind
+  "a KeyUnusable"
+  isKeyUnusable
   (scratch => run "chmod" ["644", "\{scratch}/secrets/key.hex"])
+
+test "UG18 on disk: a key that is not hex, or is 33 bytes, refuses as an unusable key that names its path" = expectAll
+  [
+    refusedAsKind "a KeyUnusable" isKeyUnusable (scratch =>
+      writeFilePrivate "\{scratch}/secrets/key.hex" "not hex\n"),
+    refusedWithIn
+      (scratch =>
+        KeyUnusable
+          "signing key \{scratch}/secrets/key.hex: sign.secretKeyFromBytes: expected a 32-byte scalar in 1..n-1")
+      (scratch =>
+        writeFilePrivate "\{scratch}/secrets/key.hex" "\{repeat 33 "07"}\n"),
+  ]
+
+test "UG19 on disk: a file at secrets/accounts/<did> refuses as an unusable key, not as a password" = refusedAsKind
+  "a KeyUnusable"
+  isKeyUnusable
+  (scratch => do
+    () <- mkdirAll "\{scratch}/secrets/accounts"
+    writeFilePrivate "\{scratch}/secrets/accounts/\{didOf}" "x")
 
 -- # The admission on disk: every refusal the next start would make, first
 

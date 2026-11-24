@@ -717,7 +717,9 @@ export
 readSigningKeyAt : (path : String) -> <FileRead path> Result String SecretKey
 readSigningKeyAt path = do
   bytes <- readHexBytes "signing key" path
-  secretKeyFromBytes bytes
+  mapErr
+    (message => "signing key \{path}: \{message}")
+    (secretKeyFromBytes bytes)
 
 -- | `account`'s signing key under `keys` (`secretsAccountsDir` for the
 -- server), read by `readSigningKeyAt`.

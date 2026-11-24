@@ -462,6 +462,13 @@ legacyKeyFile secrets oldKey secretsNames =
         KeyFileRegular
     graded => graded
 
+-- Whether the entry for `did` in the listing `keyHolders` of `secrets/accounts/`
+-- is a directory. A password is looked for only in one; anything else there is
+-- the key's refusal, which names it.
+holderIsDirectory : DataDir a -> String -> List String -> <FileRead a> Bool
+holderIsDirectory keys did keyHolders =
+  elem did keyHolders && listedEntryKindIn keys did == Ok EntryDirectory
+
 -- What is at the account's key path: absent when `keyHolders`, the listing of
 -- `secrets/accounts/`, has no entry for the DID, else `keyFileIn`'s grade once
 -- that entry is known to be a directory.
@@ -527,7 +534,8 @@ observeLegacy (dir@(DataDir root)) secrets oldKey (keys@(DataDir keysRoot)) acco
       secretsNames = secretsNames,
       keyHolders = keyHolders,
       tombstones = elem deletedName hosted,
-      accountPassword = elem did keyHolders && passwordBeside keys did,
+      accountPassword =
+        holderIsDirectory keys did keyHolders && passwordBeside keys did,
       legacyKey = legacyKey,
       accountKey = accountKey,
       staged = isSome staged,
@@ -572,12 +580,10 @@ observeAdmission dir home oldKey keys account topNames homeNames legacyKey accou
     let headOnce = elem "head" topNames /= elem "head" homeNames
     match (headOnce, legacyKey, accountKey)
       (True, KeyFileRegular, KeyFileAbsent) => do
-        secret <- mapErr (RepositoryUnloadable did) (readSigningKeyAt oldKey)
+        secret <- mapErr KeyUnusable (readSigningKeyAt oldKey)
         loadAsStart placeOf did secret
       (True, KeyFileAbsent, KeyFileRegular) => do
-        secret <- mapErr
-          (RepositoryUnloadable did)
-          (readAccountKey keys account)
+        secret <- mapErr KeyUnusable (readAccountKey keys account)
         loadAsStart placeOf did secret
       _ => Ok ()
 
