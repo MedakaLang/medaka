@@ -1,6 +1,6 @@
 {- | The connection layer, `lib.db`: open, close, scripts, reach.
 
-   Each row builds `test/probes/db_open_probe.mdk` inside the project, runs one
+   Each row builds the probe `db_open_probe` inside the project, runs one
    case of it in a directory of its own, and compares three things with the
    text written here: the probe's stdout, the files left in the directory, and
    what the `sqlite3` command-line shell reads from the files afterwards. The

@@ -2,7 +2,7 @@
 
    The environment variable PROBE_CASE picks one case (`basic`, `refused`,
    `errors`, `symlink`, `reach`, `closed`, `busy`, `script`, `strace`); each
-   prints its rows to stdout and `test/db_open_test.mdk` grades them, the
+   prints its rows to stdout and the runner `db_open_test` grades them, the
    files the case leaves in its working directory, and what the `sqlite3`
    shell reads from them. A probe is a program because a test under
    `medaka test` cannot link a call to an extern. -}
