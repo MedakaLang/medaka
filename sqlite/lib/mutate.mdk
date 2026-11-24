@@ -59,7 +59,8 @@
 --   * A table whose `CREATE` text the catalog cannot read (`WITHOUT ROWID`, a
 --     virtual generated column), named with the catalog's reason.
 --   * A header the rewrite cannot carry: auto_vacuum or incremental vacuum, or
---     a schema format other than 4 (`lib.dbwriter.writeHeader`).
+--     a schema format that is neither 4 nor 0 (`lib.dbwriter.writeHeader`);
+--     format 0, a file `sqlite3` only set a pragma on, is written as format 4.
 --   * A target that is a view (`cannot modify <view> because it is a view`), and a
 --     `CREATE TABLE` over a view's name (`view <view> already exists`), as
 --     `sqlite3` says both.
@@ -87,6 +88,7 @@ import lib.sqlite.{
   withRowid,
 }
 import lib.catalog.{
+  Affinity(..),
   Catalog,
   Column,
   SchemaEntry,
@@ -96,6 +98,7 @@ import lib.catalog.{
   columnName,
   entries,
   hasIndexes,
+  intIfExact,
   isRowidName,
   tableAlias,
   tableName,
@@ -109,6 +112,7 @@ import lib.dbwriter.{
   build,
   DbImage(..),
   Entry(..),
+  nextRowid,
   Row(..),
   TableImage(..),
   writeHeader,
@@ -248,14 +252,28 @@ replaceRowsOf _ _ other = other
 withRows : List Row -> TableImage -> TableImage
 withRows given ti = { ti | rows = given }
 
--- Whether two row lists store the same: the same rowids, in order, with the
--- same encoded records.  A statement whose target's rows store the same
+-- Whether two row lists of `t` store the same: the same rowids, in order, with
+-- the same encoded records.  A statement whose target's rows store the same
 -- changes nothing, and `sqlite3` leaves such a file byte-identical.
-sameStoredRows : List (Int, List Cell) -> List (Int, List Cell) -> Bool
-sameStoredRows before after = map storedForm before == map storedForm after
+sameStoredRows : Table -> List (Int, List Cell) -> List (Int, List Cell) -> Bool
+sameStoredRows t before after =
+  let affs = map (c => c.affinity) t.columns
+  map (storedForm affs) before == map (storedForm affs) after
 
-storedForm : (Int, List Cell) -> (Int, Result String (Option Bytes))
-storedForm (rid, cells) = (rid, map fromArray (encodeRecord cells))
+storedForm : List Affinity ->
+  (Int, List Cell) ->
+  (Int, Result String (Option Bytes))
+storedForm affs (rid, cells) =
+  (rid, map fromArray (encodeRecord (storedCells affs cells)))
+
+-- `sqlite3` stores a whole-number REAL in a REAL column as the integer, so a
+-- REAL that differs from another only in its sign of zero is the same stored
+-- bytes; a column of any other affinity keeps the REAL as it is.
+storedCells : List Affinity -> List Cell -> List Cell
+storedCells (AffReal :: affs) ((CFloat f) :: cells) =
+  intIfExact f :: storedCells affs cells
+storedCells (_ :: affs) (c :: cells) = c :: storedCells affs cells
+storedCells _ cells = cells
 
 -- ---------------------------------------------------------------------------
 -- The shared read-transform-rewrite engine
@@ -296,7 +314,7 @@ rewriteTableAs truncating verb db table f = do
     (Internal "\{verb}: table not found: \{table}")
     (rowsOfTable img stored)
   (newRows, cnt) <- f target rows
-  if not truncating && sameStoredRows rows newRows then
+  if not truncating && sameStoredRows target rows newRows then
     Ok (db, cnt)
   else do
     bytes <- build (withTableRows stored newRows img)
@@ -674,11 +692,6 @@ maxRowid rows = match map rowidOf rows
   [] => None
   r :: rest => Some (fold max r rest)
 
--- `max(rowid) + 1`, or 1 for an empty table — sqlite3's auto-rowid rule.
-nextRowid : Option Int -> Int
-nextRowid None = 1
-nextRowid (Some top) = top + 1
-
 -- ---- values → full positional row -----------------------------------------
 
 mapRows : Table ->
@@ -765,7 +778,7 @@ assignRowids t alias top0 taken0 xs0 acc0 = go top0 taken0 xs0 acc0
     go _ _ [] acc = Ok (reverse acc)
     go top taken (row :: rest) acc = do
       coerced <- coerceRow t row
-      (rid, cells) <- rowWithRowid t alias (nextRowid top) coerced
+      (rid, cells) <- rowWithRowid t alias (nextRowid t top) coerced
       _ <- refuseDuplicate t alias rid taken
       go
         (Some (optionOr rid (map (max rid) top)))
@@ -776,16 +789,21 @@ assignRowids t alias top0 taken0 xs0 acc0 = go top0 taken0 xs0 acc0
 -- For a table with a rowid alias the rowid IS the alias cell (auto-assigned
 -- when NULL, and written back into the cell so the reader's `tableRowCells`
 -- sees it).  For a table without one the rowid is the running auto-increment.
+-- `next` is an `Err` when there is none, and only a row that needs it reads it.
 rowWithRowid : Table ->
   Option (Int, String) ->
-  Int ->
+  Result DbError Int ->
   List Cell ->
   Result DbError (Int, List Cell)
-rowWithRowid _ None next cells = Ok (next, cells)
+rowWithRowid _ None next cells = do
+  rid <- next
+  Ok (rid, cells)
 rowWithRowid t (Some (i, name)) next cells = match get i cells
   None =>
     Err (Internal "internal: IPK column \{intToString i} missing from row")
-  Some CNull => Ok (next, applyCellAssigns [(i, CInt next)] cells)
+  Some CNull => do
+    rid <- next
+    Ok (rid, applyCellAssigns [(i, CInt rid)] cells)
   Some (CInt v) => Ok (v, cells)
   Some (CInt64 x) => Err (W.rowidRangeError x)
   Some _ =>
