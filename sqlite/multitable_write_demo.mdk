@@ -16,7 +16,13 @@
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.writer.{TableSchema, Column, ColType(..), buildTables}
+import lib.writer.{
+  TableSchema,
+  Column,
+  ColType(..),
+  WriteTable(..),
+  buildTables,
+}
 import lib.dbfile.{commit}
 import lib.recordfmt.{Cell(..)}
 import list.{reverse}
@@ -65,6 +71,9 @@ bigRows : Int -> Int -> List (List Cell) -> List (List Cell)
 bigRows i n acc =
   if i > n then reverse acc else bigRows (i + 1) n (bigRow i :: acc)
 
+plainTable : TableSchema -> List (List Cell) -> WriteTable
+plainTable schema rs = WriteTable { schema = schema, rows = rs, indexes = [] }
+
 main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
   [nStr, out] => run (parseN nStr) out
@@ -72,8 +81,11 @@ main = match args ()
 
 run : Int -> String -> <Stdout, FileRead, FileWrite> Unit
 run n out =
-  let tables =
-    [(usersSchema, usersRows), (bigSchema, bigRows 1 n []), (kvSchema, kvRows)]
+  let tables = [
+    plainTable usersSchema usersRows,
+    plainTable bigSchema (bigRows 1 n []),
+    plainTable kvSchema kvRows,
+  ]
   let res = do
     img <- buildTables tables
     commit out img

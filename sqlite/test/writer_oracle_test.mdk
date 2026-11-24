@@ -262,7 +262,7 @@ test "writer: report matches sqlite/test/writer.golden" = match writerResult ()
 
 -- # writer_api
 --
--- `sqlite/test/writer_api_oracle.sh`: the P4 API (`buildTable` then a commit), one row per
+-- `sqlite/test/writer_api_oracle.sh`: the P4 API (`buildTables` then a commit), one row per
 -- schema (users WITH IPK + NULL, kv WITHOUT IPK, blobs WITH a BLOB column,
 -- reals WITH a REAL column), each checked the same three ways, plus one
 -- combined golden covering all four.
@@ -481,6 +481,73 @@ test "writer_api: report matches sqlite/test/writer_api.golden" =
         expectEqualLines
           (join "\n" (outLines text))
           (join "\n" (writerApiReport r))
+
+-- # writer_api: names that need quotes
+--
+-- `writer_api_demo quoted` writes a table, columns and two indexes whose names
+-- hold a space or a quote or are keywords.  `sqlite3` must read the file back:
+-- integrity_check ok, the schema it stores, the rows by their quoted names, and
+-- a query forced through each index (`INDEXED BY` is an error when the index
+-- cannot serve it); this build's reader answers the same rows.
+
+quotedSelectSql : String
+quotedSelectSql =
+  "SELECT \"id k\", \"select\", \"a\"\"b\" FROM \"my table\" ORDER BY rowid;"
+
+runQuoted : String -> <Exec, IO> Result String (List String)
+runQuoted db = do
+  writer <- writerApiDemoBin ()
+  reader <- readerBin ()
+  _ <- spawnOut queryTimeoutSeconds writer ["quoted", db]
+  ic <- sqlite3Query db "PRAGMA integrity_check;"
+  schema <- sqlite3Lines
+    db
+    "SELECT type, name, tbl_name FROM sqlite_master ORDER BY rowid;"
+  rows <- sqlite3Lines db quotedSelectSql
+  viaSelect <- sqlite3Lines
+    db
+    "SELECT \"id k\" FROM \"my table\" INDEXED BY \"my index\" WHERE \"select\" = 'y';"
+  viaGroup <- sqlite3Lines
+    db
+    "SELECT \"id k\" FROM \"my table\" INDEXED BY \"group\" WHERE \"a\"\"b\" = 10 ORDER BY 1;"
+  readerOut <- spawnOut queryTimeoutSeconds reader [db, quotedSelectSql]
+  Ok
+    (flatLines [
+      [trim ic],
+      schema,
+      rows,
+      viaSelect,
+      viaGroup,
+      outLines readerOut,
+    ])
+
+quotedResult : Unit -> <Exec, IO> Result String (List String)
+quotedResult () = do
+  prefix <- rowScratch "writer-quoted"
+  let db = "\{prefix}.db"
+  finishScratch [db] (runQuoted db)
+
+quotedExpectedLines : List String
+quotedExpectedLines = [
+  "ok",
+  "table|my table|my table",
+  "index|my index|my table",
+  "index|group|my table",
+  "1|x|10",
+  "2|y|",
+  "3|z|10",
+  "2",
+  "1",
+  "3",
+  "1|x|10",
+  "2|y|",
+  "3|z|10",
+]
+
+test "writer_api: quoted names, sqlite3 reads the file and serves a query from each index" =
+  match quotedResult ()
+    Err e => Fail e (join "\n" quotedExpectedLines) "the row did not run"
+    Ok ls => expectEqualLines (join "\n" quotedExpectedLines) (join "\n" ls)
 
 -- # multipage_write
 --

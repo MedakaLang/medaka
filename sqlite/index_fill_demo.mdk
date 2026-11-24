@@ -20,7 +20,9 @@ import lib.writer.{
   TableSchema,
   Column,
   ColType(..),
-  buildTableWithIndexes,
+  IndexOn(..),
+  WriteTable(..),
+  buildTables,
 }
 import lib.dbfile.{commit}
 import lib.recordfmt.{Cell(..)}
@@ -49,7 +51,13 @@ run : Int -> String -> <Stdout, FileRead, FileWrite> Unit
 run n out =
   let rows = numsRows 1 n []
   let res = do
-    img <- buildTableWithIndexes numsSchema rows [("idx_v", "v")]
+    img <- buildTables [
+      WriteTable {
+        schema = numsSchema,
+        rows = rows,
+        indexes = [IndexOn { indexName = "idx_v", column = "v" }],
+      },
+    ]
     commit out img
   match res
     Err e => println "Error: \{e}"

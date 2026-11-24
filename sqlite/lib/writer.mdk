@@ -1,19 +1,22 @@
 -- | sqlite.lib.writer — ergonomic CREATE TABLE + INSERT API on top of
 -- `lib.dbwriter.build`.
 --
--- This module provides a typed, schema-driven API for creating single-table
--- SQLite databases from Medaka values.  It sits one level above `dbwriter.mdk`
--- and handles:
+-- This module provides a typed, schema-driven API for creating SQLite
+-- databases from Medaka values.  It sits one level above `dbwriter.mdk` and
+-- handles:
 --
 --   * Column type descriptors (`ColType`) and column metadata (`Column`).
 --   * `TableSchema` — a table name + ordered list of columns.
---   * `createTableSql` — generates the exact `CREATE TABLE …` text that
---     sqlite3 and the Medaka reader's catalog expect.
---   * `buildTable` — one-shot: schema + rows → the bytes of a `.db` file.
---     Every builder here returns `Bytes`; writing the bytes to a file is
---     `lib.dbfile.commit`, not this module.
+--   * `createTableSql` — generates the `CREATE TABLE …` text that sqlite3
+--     stores and the Medaka reader's catalog reads.  Every name is rendered
+--     through `sqltoken.quoteName`.
+--   * `buildTables` — the one builder: tables, their rows and their secondary
+--     indexes → the bytes of a `.db` file.  Every table is the catalog's
+--     reading of its `createTableSql` text and every index the catalog's
+--     reading of its `CREATE INDEX` text, so the rowid alias, the affinities
+--     and what the writer cannot store are the catalog's to decide.  Writing
+--     the bytes to a file is `lib.dbfile.commit`, not this module.
 --   * Row validation (width == column count) with a clean `Err`.
---   * IPK derivation from the schema (finds the `isPrimaryKey = True` column).
 --
 -- Scope: INTEGER / TEXT / BLOB / REAL / NULL-affinity columns.  Rows may span
 -- any number of leaf pages, and a row too large for one leaf cell spills onto
@@ -22,11 +25,10 @@
 --
 -- Records here are taken apart by pattern, not by dot access.
 
-import lib.catalog.{Table, readCreateIndex, tableAlias}
+import lib.catalog.{readCreateIndex, tableAlias}
 import lib.dbwriter.{
   DbImage(..),
   Entry(..),
-  Row(..),
   TableImage(..),
   build,
   emptyHeader,
@@ -36,9 +38,10 @@ import lib.dbwriter.{
 import bytes.{Bytes}
 import lib.dberror.{DbError(..)}
 import lib.recordfmt.{Cell(..)}
+import lib.sqltoken.{quoteName}
 import lib.wideint as W
 import string.{join, toUpper}
-import list.{findIndex, get}
+import list.{get}
 
 -- ---------------------------------------------------------------------------
 -- Column-type affinity
@@ -64,6 +67,17 @@ public export data TableSchema = TableSchema {
   columns : List Column,
 }
 
+-- | A secondary index: its name and the one column it covers.
+public export data IndexOn = IndexOn { indexName : String, column : String }
+
+-- | One table to write: its schema, its rows (each a `List Cell` in column
+--   order) and its secondary indexes.
+public export data WriteTable = WriteTable {
+  schema : TableSchema,
+  rows : List (List Cell),
+  indexes : List IndexOn,
+}
+
 -- ---------------------------------------------------------------------------
 -- CREATE TABLE SQL generation
 -- ---------------------------------------------------------------------------
@@ -82,39 +96,38 @@ colTypeSql TReal = "REAL"
 --
 -- > colDefSql (Column { colName = "name", colType = TText, isPrimaryKey = False })
 -- "name TEXT"
+--
+-- > colDefSql (Column { colName = "order", colType = TText, isPrimaryKey = False })
+-- "\"order\" TEXT"
 colDefSql : Column -> String
 colDefSql (Column { colName, colType, isPrimaryKey }) =
-  let base = stringConcat [colName, " ", colTypeSql colType]
+  let base = stringConcat [quoteName colName, " ", colTypeSql colType]
   if isPrimaryKey then stringConcat [base, " PRIMARY KEY"] else base
 
 -- | Generate the `CREATE TABLE …` text from a `TableSchema`.
 -- The IPK column is rendered as `INTEGER PRIMARY KEY` (the exact text that
--- the Medaka reader's catalog and sqlite3 expect).
+-- the Medaka reader's catalog and sqlite3 expect).  A name that is not a plain
+-- name, or is a keyword, is double-quoted.
 --
 -- > createTableSql (TableSchema { schemaTableName = "users", columns = [Column { colName = "id", colType = TInteger, isPrimaryKey = True }, Column { colName = "name", colType = TText, isPrimaryKey = False }, Column { colName = "age", colType = TInteger, isPrimaryKey = False }] })
 -- "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT, age INTEGER)"
 --
 -- > createTableSql (TableSchema { schemaTableName = "kv", columns = [Column { colName = "k", colType = TText, isPrimaryKey = False }, Column { colName = "v", colType = TInteger, isPrimaryKey = False }] })
 -- "CREATE TABLE kv(k TEXT, v INTEGER)"
+--
+-- > createTableSql (TableSchema { schemaTableName = "my table", columns = [Column { colName = "a\"b", colType = TInteger, isPrimaryKey = False }] })
+-- "CREATE TABLE \"my table\"(\"a\"\"b\" INTEGER)"
 export
 createTableSql : TableSchema -> String
 createTableSql (TableSchema { schemaTableName, columns }) =
   let colDefs = map colDefSql columns
-  stringConcat ["CREATE TABLE ", schemaTableName, "(", join ", " colDefs, ")"]
-
--- ---------------------------------------------------------------------------
--- IPK index derivation
--- ---------------------------------------------------------------------------
-
--- | Find the 0-based index of the first column with `isPrimaryKey = True`,
--- or `None` if no such column exists.
-export
-schemaIpkIndex : TableSchema -> Option Int
-schemaIpkIndex (TableSchema { columns, ... }) =
-  findIndex
-    (c => match c
-      Column { isPrimaryKey, ... } => isPrimaryKey)
-    columns
+  stringConcat [
+    "CREATE TABLE ",
+    quoteName schemaTableName,
+    "(",
+    join ", " colDefs,
+    ")",
+  ]
 
 -- ---------------------------------------------------------------------------
 -- Column count validation
@@ -133,30 +146,38 @@ validateRows expected (r :: rest) =
         "row has \{intToString got} cells, expected \{intToString expected}")
 
 -- ---------------------------------------------------------------------------
--- One-shot write API
+-- The write API
 -- ---------------------------------------------------------------------------
-
--- | Build the byte image of a single-table SQLite database from a schema +
---   rows.  `lib.dbfile.commit` writes the image to a file; this is useful for
---   testing and round-trip inspection.
 --
--- * The schema drives `createTableSql` (used as the stored `CREATE TABLE`
---   text and as the IPK index oracle).
--- * Each row is a `List Cell` matching the schema's column order.
--- * Rows with `isPrimaryKey = True` on column `i` must supply a `CInt` value
---   at position `i`; that value becomes the cell's rowid and is stored as
---   `CNull` in the record (IPK affinity).  For tables without an IPK the
---   rowid auto-increments 1..N.
--- * A row too large for one leaf cell is stored on overflow pages — there is
---   no size limit on a TEXT/BLOB value.
--- * Returns `Err` on a row width mismatch or an IPK type mismatch.
+-- Write N tables, each with its secondary indexes, into ONE `.sqlite` file.
+-- The entries are laid out in the order given: each table, then the indexes
+-- on it (page 1 = sqlite_master with one record per entry, then each table's
+-- contiguous page range, then the index pages, then the overflow-page region).
+-- Each table may be single-leaf or multi-page independently, and any row may
+-- spill onto overflow pages.  Residual: the sqlite_master records must fit one
+-- leaf page (multi-page sqlite_master is out of scope — that yields a clean
+-- `Err "sqlite_master overflow: …"`), and an index must fit one page.
+--
+-- * The schema drives `createTableSql`, which the catalog reads back: a text it
+--   refuses is a `SqlError` with its reason, a table it reads but the writer
+--   cannot store (a key that needs an automatic index) is `Unsupported`.
+-- * A column flagged `isPrimaryKey` on an INTEGER column is the rowid alias; its
+--   cell is the row's rowid and is stored as NULL in the record.  Without an
+--   alias the rowid auto-increments 1..N.
+-- * Each index is `IndexOn { indexName, column }`.  `Err` on an unknown column
+--   or on the rowid alias (its index key encoding differs, so v1 does not emit
+--   it), and, on a table with an alias, on a row whose key cell is not an
+--   integer.
+-- * Returns `Err` on a row width mismatch.
+
+-- | Build the byte image of a multi-table SQLite database.  `lib.dbfile.commit`
+--   writes the image to a file; this is useful for testing and round-trip
+--   inspection.
 export
-buildTable : TableSchema -> List (List Cell) -> Result DbError Bytes
-buildTable schema rows = match schema
-  TableSchema { columns, ... } => do
-    _ <- validateRows (length columns) rows
-    t <- tableFromSql (createTableSql schema) rows
-    buildNew [TableEntry t]
+buildTables : List WriteTable -> Result DbError Bytes
+buildTables tables = do
+  groups <- traverse writeEntries tables
+  buildNew (flatMap identity groups)
 
 -- The database of `es` as a new file writes it: counter and cookie advanced
 -- from an empty header.
@@ -165,138 +186,35 @@ buildNew es = do
   h <- writeHeader emptyHeader
   build DbImage { header = h, entries = es }
 
--- ---------------------------------------------------------------------------
--- Multi-table write API
--- ---------------------------------------------------------------------------
---
--- Write N tables into ONE `.sqlite` file.  Each entry is a `(schema, rows)`
--- pair; the tables are laid out in the order given (page 1 = sqlite_master with
--- one record per table, then each table's contiguous page range, then the
--- overflow-page region).  Each table may be single-leaf or multi-page
--- independently, and any row may spill onto overflow pages.  Residual: the N
--- sqlite_master records must fit one leaf page (multi-page sqlite_master is out
--- of scope — that yields a clean `Err "sqlite_master overflow: …"`).
-
--- | The table entry of one `(schema, rows)` pair, validating row width.  The
--- table is the catalog's reading of `createTableSql schema`.
-tableEntry : (TableSchema, List (List Cell)) -> Result DbError Entry
-tableEntry (schema, rows) = match schema
-  TableSchema { columns, ... } => do
+-- The entries of one table: the table the catalog reads from its text, then
+-- one index entry per index, each read from its own text.
+writeEntries : WriteTable -> Result DbError (List Entry)
+writeEntries (WriteTable { schema, rows, indexes }) = match schema
+  TableSchema { schemaTableName, columns } => do
     _ <- validateRows (length columns) rows
-    map TableEntry (tableFromSql (createTableSql schema) rows)
-
--- | Build the byte image of a multi-table SQLite database from a list of
--- `(schema, rows)` entries.  The single-table case (`[entry]`) produces the
--- same image as `buildTable` (both route through the parameterized page
--- builder).
-export
-buildTables : List (TableSchema, List (List Cell)) -> Result DbError Bytes
-buildTables tables = do
-  es <- traverse tableEntry tables
-  buildNew es
-
--- ---------------------------------------------------------------------------
--- Explicit-rowid multi-table write API (rowid-faithful rewrite)
--- ---------------------------------------------------------------------------
---
--- Same as `buildTables`, but each table's rows carry an EXPLICIT
--- rowid (`(rowid, cells)`).  This is what a read→transform→rewrite mutation
--- uses to preserve the ORIGINAL rowids of a non-IPK table (gaps included)
--- instead of renumbering survivors to 1..N.  For an IPK table the explicit
--- rowid is ignored (the rowid is the IPK column value), so IPK output stays
--- byte-identical to the auto-rowid path.  Rows must be in rowid-ascending order.
-
--- | Validate that every explicit-rowid row has exactly `expected` cells.
-validateRowsExplicit : Int -> List (Int, List Cell) -> Result DbError Unit
-validateRowsExplicit _ [] = Ok ()
-validateRowsExplicit expected ((_, r) :: rest) =
-  let got = length r
-  if got == expected then
-    validateRowsExplicit expected rest
-  else
-    Err
-      (SqlError
-        "row has \{intToString got} cells, expected \{intToString expected}")
-
--- | The table entry of one explicit-rowid `(schema, rows)` pair, validating row
--- width.  A row of an aliased table takes its rowid from the alias cell, so the
--- rowid given with it is not read; any other row keeps the one it was given.
-explicitEntry : (TableSchema, List (Int, List Cell)) -> Result DbError Entry
-explicitEntry (schema, rows) = match schema
-  TableSchema { columns, ... } => do
-    _ <- validateRowsExplicit (length columns) rows
-    ti <- tableFromSql (createTableSql schema) []
-    let table = imageTableOf ti
-    let keep = isNone (tableAlias table)
-    Ok
-      (TableEntry TableImage {
-        table = table,
-        rows = map (givenRow keep) rows,
-      })
-
-imageTableOf : TableImage -> Table
-imageTableOf (TableImage { table, ... }) = table
-
-givenRow : Bool -> (Int, List Cell) -> Row
-givenRow keep (rid, cs) =
-  Row { rowid = if keep then Some rid else None, cells = cs }
-
--- | Build the byte image of a multi-table database from explicit-rowid entries.
-export
-buildTablesExplicit : List (TableSchema, List (Int, List Cell)) ->
-  Result DbError Bytes
-buildTablesExplicit tables = do
-  es <- traverse explicitEntry tables
-  buildNew es
-
--- ---------------------------------------------------------------------------
--- Single-table write API WITH secondary indexes
--- ---------------------------------------------------------------------------
---
--- Write ONE table plus one or more single-column secondary indexes into a
--- `.sqlite` file.  Each index is `(indexName, columnName)`; this layer derives
--- the `CREATE INDEX` text of each, checking its column and that an IPK table's
--- key cells are integers, then hands the table and its indexes to
--- `dbwriter.build`, which derives the index entries from the table's rows.
--- Reading is unchanged — the engine ignores the index and full-scans the table.
---
--- Rejections (clean `Err`, never a corrupt index):
---   * an index on an unknown column;
---   * an index on the INTEGER PRIMARY KEY column (that is the rowid alias — its
---     index key encoding differs, so v1 does not emit it).
-
--- | Build the byte image of a single table plus its secondary indexes.
---   `indexes` is a list of `(indexName, columnName)`.
-export
-buildTableWithIndexes : TableSchema ->
-  List (List Cell) ->
-  List (String, String) ->
-  Result DbError Bytes
-buildTableWithIndexes schema rows indexes = match schema
-  TableSchema { schemaTableName = name, columns } => do
-    _ <- validateRows (length columns) rows
-    let ipk = schemaIpkIndex schema
+    ti <- tableFromSql (createTableSql schema) rows
     texts <- traverse
-      (ix => match ix
-        (idxName, col) => indexSql name columns ipk rows idxName col)
+      (indexSql schemaTableName columns (aliasOf ti) rows)
       indexes
-    t <- tableFromSql (createTableSql schema) rows
     ixs <- traverse indexEntry texts
-    buildNew (TableEntry t :: ixs)
+    Ok (TableEntry ti :: ixs)
+
+aliasOf : TableImage -> Option Int
+aliasOf (TableImage { table, ... }) = tableAlias table
 
 -- The `CREATE INDEX` text of one index, after its checks.
 indexSql : String ->
   List Column ->
   Option Int ->
   List (List Cell) ->
-  String ->
-  String ->
+  IndexOn ->
   Result DbError String
-indexSql tbl cols ipk rows idxName col = do
-  colIdx <- requireColumn tbl col (columnIndexOf cols col)
-  _ <- refuseIpkIndex tbl col colIdx ipk
-  _ <- checkRowids ipk rows
-  Ok "CREATE INDEX \{idxName} ON \{tbl} (\{col})"
+indexSql tbl cols alias rows (IndexOn { indexName, column }) = do
+  colIdx <- requireColumn tbl column (columnIndexOf cols column)
+  _ <- refuseAliasIndex tbl column colIdx alias
+  _ <- checkRowids alias rows
+  Ok
+    "CREATE INDEX \{quoteName indexName} ON \{quoteName tbl} (\{quoteName column})"
 
 indexEntry : String -> Result DbError Entry
 indexEntry sql = map IndexEntry (mapErr SqlError (readCreateIndex sql))
@@ -306,15 +224,15 @@ requireColumn _ _ (Some i) = Ok i
 requireColumn tbl col None =
   Err (SqlError "cannot index unknown column '\{col}' on table '\{tbl}'")
 
-refuseIpkIndex : String -> String -> Int -> Option Int -> Result DbError Unit
-refuseIpkIndex tbl col colIdx (Some p) =
+refuseAliasIndex : String -> String -> Int -> Option Int -> Result DbError Unit
+refuseAliasIndex tbl col colIdx (Some p) =
   if colIdx == p then
     Err
       (Unsupported
         "cannot index the INTEGER PRIMARY KEY column '\{col}' of '\{tbl}' — it is the rowid alias (v1 limitation)")
   else
     Ok ()
-refuseIpkIndex _ _ _ None = Ok ()
+refuseAliasIndex _ _ _ None = Ok ()
 
 -- The 0-based index of the column named `col` (case-insensitive, as SQL
 -- identifiers are).
@@ -326,8 +244,8 @@ colIdxGo [] _ _ = None
 colIdxGo ((Column { colName, ... }) :: rest) target i =
   if toUpper colName == target then Some i else colIdxGo rest target (i + 1)
 
--- Every row of an IPK table must hold an integer at the key column, as the
--- table writer requires of the rowid it takes from it.
+-- Every row of an aliased table must hold an integer at the alias column, as
+-- the table writer requires of the rowid it takes from it.
 checkRowids : Option Int -> List (List Cell) -> Result DbError Unit
 checkRowids None _ = Ok ()
 checkRowids (Some p) rows0 = go rows0

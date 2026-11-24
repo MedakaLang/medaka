@@ -20,6 +20,7 @@ import test.dbfix.{
   indexedBytes,
   patchText,
   splicePage,
+  typedBytes,
 }
 import lib.catalog.{
   SchemaEntry(..),
@@ -44,10 +45,8 @@ import lib.dbwriter.{
 import lib.writer.{
   ColType(..),
   Column(..),
+  IndexOn(..),
   TableSchema(..),
-  buildTable,
-  buildTableWithIndexes,
-  buildTablesExplicit,
 }
 import lib.plan.{seekByIndex}
 import lib.mutate.{insert, update, delete, createTable, assign}
@@ -85,6 +84,9 @@ pairSchema = TableSchema {
     Column { colName = "name", colType = TText, isPrimaryKey = False },
   ],
 }
+
+indexOn : String -> String -> IndexOn
+indexOn n c = IndexOn { indexName = n, column = c }
 
 -- A database holding `users`, built in memory.
 usersDb : Result DbError Db
@@ -243,7 +245,7 @@ test "the builders name the class of a refusal" =
   expectEqual
     [Err 1, Err 20, Err 69]
     [
-      mapErr resultCode (buildTable pairSchema [[CInt 1]]),
+      mapErr resultCode (typedBytes pairSchema [[CInt 1]] []),
       mapErr resultCode (databaseBytes [(pairSql, [[CText "x", CNull]])]),
       mapErr
         resultCode
@@ -253,7 +255,7 @@ test "the builders name the class of a refusal" =
 test "the builders' refusals carry their text" =
   expectEqual
     (Err (SqlError "row has 1 cells, expected 2"))
-    (buildTable pairSchema [[CInt 1]])
+    (typedBytes pairSchema [[CInt 1]] [])
 
 -- The typed index builder checks, in this order: row width, the index's column,
 -- that column against the key, the key cells.
@@ -261,54 +263,23 @@ test "the typed index builder's refusals keep their text and their order" = expe
   [
     expectEqual
       (Err (SqlError "cannot index unknown column 'nope' on table 't'"))
-      (buildTableWithIndexes pairSchema [[CInt 1, CText "a"]] [("ix", "nope")]),
+      (typedBytes pairSchema [[CInt 1, CText "a"]] [indexOn "ix" "nope"]),
     expectEqual
       (Err
         (Unsupported
           "cannot index the INTEGER PRIMARY KEY column 'id' of 't' — it is the rowid alias (v1 limitation)"))
-      (buildTableWithIndexes pairSchema [[CInt 1, CText "a"]] [("ix", "id")]),
+      (typedBytes pairSchema [[CInt 1, CText "a"]] [indexOn "ix" "id"]),
     expectEqual
       (Err
         (Mismatch
           "INTEGER PRIMARY KEY column must be a non-NULL integer to build an index"))
-      (buildTableWithIndexes pairSchema [[CNull, CText "a"]] [("ix", "name")]),
+      (typedBytes pairSchema [[CNull, CText "a"]] [indexOn "ix" "name"]),
     expectEqual
       (Err (SqlError "row has 1 cells, expected 2"))
-      (buildTableWithIndexes pairSchema [[CInt 1]] [("ix", "nope")]),
+      (typedBytes pairSchema [[CInt 1]] [indexOn "ix" "nope"]),
     expectEqual
       (Err (SqlError "cannot index unknown column 'nope' on table 't'"))
-      (buildTableWithIndexes pairSchema [[CNull, CText "a"]] [("ix", "nope")]),
-  ]
-
-kvSchema : TableSchema
-kvSchema = TableSchema {
-  schemaTableName = "kv",
-  columns = [
-    Column { colName = "k", colType = TText, isPrimaryKey = False },
-    Column { colName = "v", colType = TText, isPrimaryKey = False },
-  ],
-}
-
-explicitRows : String -> Result DbError (List (List Cell))
-explicitRows sql = do
-  img <- buildTablesExplicit [
-    (kvSchema, [(3, [CText "a", CText "b"]), (7, [CText "c", CNull])]),
-    (pairSchema, [(99, [CInt 2, CText "z"])]),
-  ]
-  db <- fromBytes img
-  queryString db sql tCells
-
-test "buildTablesExplicit keeps the rowids of a table without an alias and reads an aliased table's from its alias cell" = expectAll
-  [
-    expectEqual
-      (Ok [[CInt 3, CText "a"], [CInt 7, CText "c"]])
-      (explicitRows "SELECT rowid, k FROM kv ORDER BY 1"),
-    expectEqual
-      (Ok [[CInt 2, CText "z"]])
-      (explicitRows "SELECT rowid, name FROM t"),
-    expectEqual
-      (Err (SqlError "row has 1 cells, expected 2"))
-      (buildTablesExplicit [(kvSchema, [(1, [CText "a"])])]),
+      (typedBytes pairSchema [[CNull, CText "a"]] [indexOn "ix" "nope"]),
   ]
 
 test "delete on a table the Db lacks is an Err naming it" =
@@ -1458,7 +1429,7 @@ test "the typed writer refuses a TEXT key, and names the table and the key" =
     (Err
       (Unsupported
         "cannot write to table k: PRIMARY KEY (name) is not the rowid alias"))
-    (buildTable
+    (typedBytes
       TableSchema {
         schemaTableName = "k",
         columns = [
@@ -1466,7 +1437,101 @@ test "the typed writer refuses a TEXT key, and names the table and the key" =
           Column { colName = "n", colType = TInteger, isPrimaryKey = False },
         ],
       }
-      [[CText "x", CInt 1]])
+      [[CText "x", CInt 1]]
+      [])
+
+keyedSchema : ColType -> TableSchema
+keyedSchema ty = TableSchema {
+  schemaTableName = "k",
+  columns = [
+    Column { colName = "name", colType = ty, isPrimaryKey = True },
+    Column { colName = "n", colType = TInteger, isPrimaryKey = False },
+  ],
+}
+
+-- The catalog reads the typed schema's text, so what it blocks, the typed
+-- writer refuses with `build`'s text, with an index on the table or without
+-- one; a second key is the catalog's own refusal.
+test "the typed writer refuses a key the catalog blocks, indexed or not" = expectAll
+  [
+    expectEqual
+      (Err
+        (Unsupported
+          "cannot write to table k: PRIMARY KEY (name) is not the rowid alias"))
+      (typedBytes (keyedSchema TText) [[CText "x", CInt 1]] [indexOn "ix" "n"]),
+    expectEqual
+      (Err
+        (Unsupported
+          "cannot write to table k: PRIMARY KEY (name) is not the rowid alias"))
+      (typedBytes
+        (keyedSchema TReal)
+        [[CFloat 1.5, CInt 1]]
+        [indexOn "ix" "n"]),
+    expectEqual
+      (Err
+        (Unsupported
+          "cannot write to table k: PRIMARY KEY (name) is not the rowid alias"))
+      (typedBytes
+        (keyedSchema TBlob)
+        [[CBlob (arrayFromList [1]), CInt 1]]
+        [indexOn "ix" "n"]),
+    expectEqual
+      (Err (SqlError "table has more than one primary key"))
+      (typedBytes
+        TableSchema {
+          schemaTableName = "k",
+          columns = [
+            Column { colName = "a", colType = TInteger, isPrimaryKey = True },
+            Column { colName = "b", colType = TInteger, isPrimaryKey = True },
+          ],
+        }
+        [[CInt 1, CInt 2]]
+        []),
+  ]
+
+quotedSchema : TableSchema
+quotedSchema = TableSchema {
+  schemaTableName = "my table",
+  columns = [
+    Column { colName = "id k", colType = TInteger, isPrimaryKey = True },
+    Column { colName = "select", colType = TText, isPrimaryKey = False },
+    Column { colName = "a\"b", colType = TInteger, isPrimaryKey = False },
+  ],
+}
+
+entrySql : SchemaEntry -> String
+entrySql (SchemaEntry { sql, ... }) = sql
+
+quotedDb : Result DbError Db
+quotedDb = do
+  img <- typedBytes
+    quotedSchema
+    [[CInt 1, CText "x", CInt 10], [CInt 2, CText "y", CNull]]
+    [indexOn "my index" "select", indexOn "group" "a\"b"]
+  fromBytes img
+
+-- A name that is not a plain name, or is a keyword, is stored quoted: the text
+-- of the table and of each index in `sqlite_master` is the one `sqlite3` would
+-- store for the statement, and the rows read back by the quoted names.
+test "the typed writer quotes the names it renders, and the file reads back" = expectAll
+  [
+    expectEqual
+      (Ok [[CInt 1, CText "x", CInt 10], [CInt 2, CText "y", CNull]])
+      (flatMap
+        (db =>
+          queryString
+            db
+            "SELECT \"id k\", \"select\", \"a\"\"b\" FROM \"my table\" ORDER BY 1"
+            tCells)
+        quotedDb),
+    expectEqual
+      (Ok [
+        "CREATE TABLE \"my table\"(\"id k\" INTEGER PRIMARY KEY, \"select\" TEXT, \"a\"\"b\" INTEGER)",
+        "CREATE INDEX \"my index\" ON \"my table\" (\"select\")",
+        "CREATE INDEX \"group\" ON \"my table\" (\"a\"\"b\")",
+      ])
+      (flatMap (db => map (map entrySql) (readSchema db)) quotedDb),
+  ]
 
 -- A file `sqlite3` only set a pragma on has schema format 0 (and text encoding
 -- 0); its first CREATE TABLE writes format 4 and keeps the pragma.

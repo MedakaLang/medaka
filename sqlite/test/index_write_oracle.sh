@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Differential oracle for the Medaka SQLite CREATE INDEX write path
-# (writer.mdk `buildTableWithIndexes` -> dbwriter.mdk `build`).
+# (writer.mdk `buildTables` -> dbwriter.mdk `build`).
 #
 # Builds ONE `.sqlite` file FROM SCRATCH with the Medaka writer, containing one
 # table plus TWO single-column secondary indexes, then checks that REAL sqlite3
