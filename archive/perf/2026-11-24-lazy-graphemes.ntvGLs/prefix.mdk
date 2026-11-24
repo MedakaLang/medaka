@@ -1,0 +1,23 @@
+import grapheme as G
+import seq as S
+import list.{head}
+import string.{repeat}
+
+measure : (String -> Option String) -> Int -> <IO> Unit
+measure first groups =
+  let input = repeat groups "áb"
+  let before = allocBytes ()
+  let result = first input
+  let allocated = allocBytes () - before
+  if result == Some "á" then println allocated else exit 1
+
+main = match args ()
+  ["eager", n] =>
+    measure
+      (s => head (G.split s))
+      (optionOrPanic "group count" (stringToInt n))
+  ["lazy", n] =>
+    measure
+      (s => head (S.toList (S.take 1 (G.lazySplit s))))
+      (optionOrPanic "group count" (stringToInt n))
+  _ => exit 2

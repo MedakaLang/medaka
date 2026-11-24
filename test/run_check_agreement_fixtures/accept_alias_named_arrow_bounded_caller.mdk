@@ -1,0 +1,15 @@
+-- A signature written as an alias of a named-authority arrow binds the alias's
+-- argument name, as the written-out signature does, so a caller under a file
+-- bound may call it within that bound.
+-- Expected value from the source: the file does not exist, so `missing`.
+type Reader = (path : String) -> <FileRead path> Result String String
+
+viaAlias : Reader
+viaAlias p = readFile p
+
+inCfg : Unit -> <FileRead "no-such-dir-5298/*"> String
+inCfg _u = match viaAlias "no-such-dir-5298/a.txt"
+  Ok _ => "read"
+  Err _ => "missing"
+
+main = println (inCfg ())

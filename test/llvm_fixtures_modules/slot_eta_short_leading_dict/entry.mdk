@@ -10,17 +10,8 @@ import fmt.{Fmt(..), Shown(..), fmtWith, shown}
 
 data Tag = Tag String
 
-impl Fmt Int where
-  fmtWith n = b => intToString n ++ "/" ++ shown b
-
 impl Fmt Tag where
   fmtWith (Tag t) b = t ++ "=" ++ shown b
-
-impl Fmt (List a) requires Fmt a where
-  fmtWith xs =
-    b => match xs
-      [] => "[]"
-      x :: _ => "[" ++ fmtWith x b ++ "]"
 
 viaDict : Fmt a => a -> String
 viaDict x = fmtWith x 7

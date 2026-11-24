@@ -1,0 +1,169 @@
+# seq
+
+Lazy, reusable sequences of values.
+
+A sequence computes each step when `next` requests it. Steps are not
+memoized, so observing the same sequence twice recomputes its steps.
+Generators and transformations are pure. Consumers such as `fold` and
+`find` may use effectful callbacks.
+
+Import with `import seq as S` to distinguish sequence operations from
+list operations.
+
+### `Seq`
+
+```
+data Seq a  -- abstract: the constructors are not exported
+```
+
+A sequence whose elements are produced on demand.
+
+## Construction
+
+### `unfold`
+
+```
+unfold : (s -> Option (a, s)) -> s -> Seq a
+unfold step state
+```
+
+A sequence generated from an initial state.
+
+The generator runs when an element is requested. It returns an element
+and the next state, or `None` to end the sequence.
+
+```medaka
+> toList (unfold (n => if n > 3 then None else Some (n, n + 1)) 1)
+[1, 2, 3]
+```
+
+### `fromList`
+
+```
+fromList : List a -> Seq a
+```
+
+A sequence containing the elements of a list in order.
+
+```medaka
+> toList (fromList [1, 2, 3])
+[1, 2, 3]
+```
+
+## Observation
+
+### `next`
+
+```
+next : Seq a -> Option (a, Seq a)
+```
+
+The next element and the remaining sequence, or `None` at the end.
+
+```medaka
+> Core.map fst (next (fromList [4, 5]))
+Some 4
+```
+
+## Transformations
+
+### `map`
+
+```
+map : (a -> b) -> Seq a -> Seq b
+map f source
+```
+
+A sequence of the results of applying a function to each element.
+
+The function runs only when the corresponding element is requested.
+
+```medaka
+> toList (map (n => n * 2) (fromList [1, 2, 3]))
+[2, 4, 6]
+```
+
+### `filter`
+
+```
+filter : (a -> Bool) -> Seq a -> Seq a
+filter predicate source
+```
+
+A sequence containing the elements that satisfy a predicate.
+
+Elements are examined as they are requested.
+
+```medaka
+> toList (filter (n => n > 2) (fromList [1, 2, 3, 4]))
+[3, 4]
+```
+
+### `take`
+
+```
+take : Int -> Seq a -> Seq a
+take n source
+```
+
+A sequence containing at most the first `n` elements.
+
+A non-positive `n` produces an empty sequence without examining the source.
+
+```medaka
+> toList (take 3 (unfold (n => Some (n, n + 1)) 10))
+[10, 11, 12]
+```
+
+## Consumption
+
+### `toList`
+
+```
+toList : Seq a -> List a
+toList source
+```
+
+The elements of a finite sequence as a list.
+
+This consumes the entire sequence. It does not return for an infinite
+sequence.
+
+```medaka
+> toList (take 2 (fromList [1, 2, 3]))
+[1, 2]
+```
+
+### `fold`
+
+```
+fold : (b -> a -> <e> b) -> b -> Seq a -> <e> b
+fold f initial source
+```
+
+Reduces a finite sequence from left to right.
+
+The callback receives the accumulator and the next element. This consumes
+the entire sequence.
+
+```medaka
+> fold (acc n => acc + n) 0 (fromList [1, 2, 3])
+6
+```
+
+### `find`
+
+```
+find : (a -> <e> Bool) -> Seq a -> <e> Option a
+find predicate source
+```
+
+The first element satisfying a predicate, or `None` at the end.
+
+Stops as soon as the predicate succeeds.
+
+```medaka
+> find (n => n > 2) (fromList [1, 2, 3, 4])
+Some 3
+```
+

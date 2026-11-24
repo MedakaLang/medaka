@@ -81,6 +81,14 @@ preorder reading of (b) the document now fixes, at (a) ⇒ (b) under the antisym
 one, and either way **(a) ⇏ (c)** — so C1's rigid half may not be derived from (a).
 See §6 C1's ⚠️ and §11's C1 row.
 
+**Revision (2026-11-14): §8 I5 is re-stated; instance candidacy is the import closure.**
+I5 read "instance candidacy is graph-global" and I2 "global instance environment". Both
+are replaced: a goal is answered from the instances of the import closure of the module
+it arises in (I5), and an impl may be declared only beside its interface or a type of
+its head (I5.1). C4 is restated as what the two together guarantee. The design and the
+census are in `docs/design/INSTANCE-SCOPE-DESIGN.md`. The 2026-08-07 revision below
+describes the clause this one replaces.
+
 **Revision (2026-08-07): two CLAIM repairs in §8 I5 and its §11 row — no rule changes.**
 Both were claims reaching past their evidence, in the clause that carries this document's
 one licensed acceptance widening, so they are corrected in place with the superseded text
@@ -126,13 +134,13 @@ local binder: uniform abstraction, the value-restriction gate, evaluation-timing
 neutrality, predicate deferral), **§5.1** (impl completeness, extraneous methods, and
 where a phantom-method rejection belongs), **§6.2** (group scheduling and when `inst`
 may commit), **§6.3** (numeric-literal defaulting), **§7.1** (driver unimodality), and
-**§8 I4/I5** (module-qualified identity in every namespace; graph-global instance
-candidacy). Each carries a §11 row, and not one of those rows reads ENFORCED-as-stated
+**§8 I4/I5** (module-qualified identity in every namespace; instance candidacy over
+the import closure). Each carries a §11 row, and not one of those rows reads ENFORCED-as-stated
 — they are UNIMPLEMENTED, PARTIAL, DIVERGENT or HOLED. **These clauses describe the
 target, not the tree.** Two of them license behaviour changes stated in the clause
-itself rather than left to a migration to discover — **I5** (whose consequences are
-*derived*, not enumerated, and only one of which is an acceptance widening) and
-**§6.2 T4** (which carries a normative "not before I5" constraint). And one, **§4.1
+itself rather than left to a migration to discover — **I5** (re-stated 2026-11-14;
+I5.3 lists where the scope is observable) and **§6.2 T4** (which carries a normative
+"not before I5" constraint). And one, **§4.1
 G3**, is explicitly a valid argument about a value set the implementation has never
 been **shown** to have — #1150, the last known counterexample, was fixed 2026-08-26,
 but no hole is not the same as set equality — so it may not be cited as discharged: it
@@ -477,7 +485,8 @@ it in both of its previous forms.** C1 bounds the winner from above ("at most on
 never could. Nor is entailment *"defined exactly where a matching instance
 exists"* — a briefly-written repair that is false in **both** directions, by this
 document's own cases: a non-empty matching set can still fail, when the selected
-instance's own context `Q` is underivable (§8 I5's class-4 shape); and an
+instance's own context `Q` is underivable (`inst` does not backtrack to a less
+specific instance); and an
 **empty** one can still succeed, when `assum` discharges the goal from `P`
 (§5.1 M3's first bullet, where `match(IE, Mk a)` is empty at rigid `a` and the
 program is nonetheless accepted). Where entailment is defined is `inst`'s
@@ -1774,10 +1783,11 @@ program.
   is not an incoherence: coherence quantifies over derivations of the **same**
   judgment, and a rigid use-site goal and the construction goal its evidence was
   built at are different judgments (§6.1.3).
-- **C4 — Single instance environment.** `IE`/`CE` are *global* after import
-  resolution (§8). Two modules resolving the same predicate must consult the
-  same instance set and produce the same evidence — otherwise C1/C2 hold only
-  locally and coherence fails across module boundaries.
+- **C4 — One answer per closed goal.** Two modules resolving the same closed
+  predicate produce the same evidence — otherwise C1/C2 hold only locally and
+  coherence fails across module boundaries. Each module consults the instances
+  of its own import closure (§8 I5); the orphan rule (§8 I5.1) is what makes
+  those sets agree on every instance that can match a closed goal.
 
 **Uniform resolution (corollary of C1+C3+C4 and the single judgment).** There
 is exactly one entailment judgment (§3), and *every* resolution position
@@ -1896,7 +1906,10 @@ to it later is a semantics change, not a bug fix.
    (`W-INCOMPARABLE-IMPLS`) and acceptance is per-goal, decided by `min⊑` — so C1's
    rigid half is live. The *extra* strength survives the change and must: a
    **mutually-`⊑`** pair is still a hard error, since it satisfies (a) while failing
-   C1, which is the hole this ⚠️ records. §11's C1 row carries the probes.
+   C1, which is the hole this ⚠️ records. §11's C1 row carries the probes. One
+   incomparable pair is also still a hard error: two instances in modules neither
+   of which imports the other (§8 I5.4), because per-goal acceptance needs a
+   module that has both in scope.
 
 3. **Non-ground goals: selection commits at the elaboration site
    (specialization is not retroactive).** `inst` fires on the goal *as it
@@ -2079,21 +2092,22 @@ an implementation matter.
 
 - **T4 — Quiescence.** Route resolution, `inst` commitment for goals not closed at
   their group's end, and numeric-literal defaulting for the same (§6.3) run as
-  **whole-graph post-passes at quiescence** — after every group of every module of
-  the graph has been inferred, in one pass, in one written order. At quiescence every
-  metavariable that anything in the program can determine has been determined, so the
-  goal `inst` sees is the goal the program means. A goal still not closed at
-  quiescence is genuinely undetermined: nothing in the program fixes it, and it is
-  **rejected as ambiguous** — never committed to a default instance, and never left
-  to an engine to pick. A *default instance* here means one of several: a goal of
+  **post-passes at the quiescence of the module the goal arose in** — after every
+  group of that module has been inferred, in one pass, in one written order. At
+  quiescence every metavariable that anything in the module can determine has been
+  determined, so the goal `inst` sees is the goal the module means. A goal still not
+  closed at quiescence is undetermined by its module, and it is
+  **rejected as ambiguous** — never committed to a default instance, never left
+  to an engine to pick, and never left for a later module to determine (T5). A *default instance* here means one of several: a goal of
   any arity with exactly one unifying instance is determined, not defaulted
   (§3, "Determination by the one unifying instance").
 
   Note what quiescence is *not* waiting for. `IE` and `CE` are assembled once, before
-  any body is elaborated, and do not grow during elaboration (C4, §8 I2/I5) — so the
-  only thing that changes between a group's end and quiescence is **the goal**. If
-  `IE` could still grow, deferring would be a second, independent order-dependence
-  rather than a cure for the first; it is I5 that makes T4 a purely beneficial delay.
+  any body is elaborated, and do not grow during elaboration (§8 I2), and a goal is
+  answered from the closure of the module it arose in whenever it is answered (§8
+  I5) — so the only thing that changes between a group's end and quiescence is
+  **the goal**. If the candidate set could still grow, deferring would be a second,
+  independent order-dependence rather than a cure for the first.
 
   🚨 **Normative migration constraint: T4 MUST NOT be implemented before I5.** This is
   not advice about ordering work, it is a condition on T4's soundness. While candidacy
@@ -2107,39 +2121,38 @@ an implementation matter.
   itself**. An implementation that lands T4 first has made the problem worse in the
   name of fixing it.
 
-- **T5 — The alternative is REJECTED, explicitly.** The alternative schedule is
-  *freeze at the module boundary*: when a module closes, reject any of its goals
-  still carrying a free metavariable as ambiguous, so that commitment is only ever
-  taken on a closed goal. It is **sound** — it never commits at a non-final type —
-  and it is nearer to what implementations naturally do, since a module's inference
-  state is normally torn down when the module closes. It is rejected for two reasons,
-  neither of which is convenience:
-  1. **It narrows the language.** A binding whose type only a later module determines
-     is well-formed under T4 and rejected under T5, with a diagnostic the author
-     cannot act on where it is reported (*"ambiguous"* — but it is not; a later
-     module determines it). Every other acceptance change in this document's vicinity
-     is a widening carried by a program that could not previously be written. A
-     narrowing has no such witness, and this one has no compensating soundness gain
-     over T4.
-  2. **It makes module partitioning semantically significant.** Moving two bindings
-     between files, changing nothing else, would change whether the program is
-     accepted. §3's order-freedom requirement is exactly the refusal to let that class
-     of fact matter, and C4's single global `IE` is the same refusal one level up.
+- **T5 — The module boundary freezes.** When a module closes, any of its goals
+  still carrying a free metavariable is rejected as ambiguous, so commitment is only
+  ever taken on a closed goal and a later module never determines an earlier
+  module's goal. `cell = Ref None` with `shown u = display !cell` is accepted when
+  the same module grounds `cell` (`cell := Some 1`) and rejected at the `display`
+  when only an importing module does
+  (`test/dict_fixtures/s6-2-t5-later-module-does-not-determine`).
 
-- **T6 — What T4 costs, stated rather than discovered.** Under T4 the elaboration of a
-  module is a function of the **whole loaded graph**, not of the module and its
-  imports. For the bindings T4 covers — the non-closed ones — that forecloses
-  elaborating a module once and reusing the result across different entry graphs.
-  This is the same price §6.1.3's alternative (ii) is rejected for, and it is bounded
-  in the same way: it applies to non-closed goals **only**. Every *closed* goal —
-  which is every goal of every generalized binding, and every ground goal — still
-  commits where it stands, at its own elaboration site, per §6.1.3, unaffected.
+  This clause read the other way until 2026-11-17: quiescence was the whole graph's
+  and the module-boundary freeze was the rejected alternative, on the grounds that it
+  narrows the language and makes module partitioning significant. Two things
+  settled it. The elaboration of a module must be a function of the module and its
+  imports, or a module cannot be elaborated once and reused in another program
+  (T6); and §8 I5 already makes the module the unit that decides which instances a
+  goal sees, so partitioning is significant to instance resolution with or without
+  this clause. OCaml rejects a non-generalized variable left at the end of a
+  compilation unit, and Haskell settles a restricted binding's type within its
+  module. The fixture above was already rejected before the clause changed; whether
+  every shape is, is §11's T3/T4 row.
+
+- **T6 — What T5 buys.** The elaboration of a module is a function of the module and
+  its imports: its instance environment is its import closure (§8 I5) and its goals
+  are closed or rejected when it closes (T5). A module can therefore be elaborated
+  once and the result reused in every program that loads it. Every *closed* goal —
+  which is every goal of every generalized binding, and every ground goal — commits
+  where it stands, at its own elaboration site, per §6.1.3.
 
   ⚠️ **T4 is not retroactive re-elaboration, and that distinction is the whole of why
   it is compatible with §6.1.3.** §6.1.3 refuses to *re-resolve* a goal already
   discharged at a rigid or generalizable variable, when a later instantiation would
   make a more specific instance match. T4 re-resolves nothing: a non-closed goal is
-  discharged **exactly once**, at the one type the program gives it, later than a
+  discharged **exactly once**, at the one type its module gives it, later than a
   naive schedule would have. Reading T4 as licence to revisit a settled commitment
   reinstates alternative (ii) and is not what it says.
 
@@ -2538,11 +2551,12 @@ module-qualified identity.
   parameters onto an unconstrained binding, whose use sites then under- or
   over-apply — a coherence and a type-preservation break at once.
 
-- **I2 — Global instance environment after import resolution.** Per C4, `IE`
-  and `CE` are assembled across the whole import graph before entailment runs.
-  Instance lookup in `inst` uses qualified instance identity; method projection
-  uses the resolved class. Import scoping affects *visibility* of names, not the
-  *identity* of the evidence a predicate resolves to.
+- **I2 — One instance environment, read through the module's scope.** `IE`
+  and `CE` are assembled once, across the whole import graph, before entailment
+  runs, and do not grow during elaboration. A module reads `IE` through its
+  import closure (I5). Instance lookup in `inst` uses qualified instance
+  identity; method projection uses the resolved class. Import scoping of *names*
+  does not change the *identity* of the evidence a predicate resolves to.
 
 - **I3 — Evidence travels, it is not re-derived.** When a constrained binding
   crosses a module boundary, its callers discharge its residual predicates from
@@ -2596,113 +2610,91 @@ module-qualified identity.
   Until it is settled, an implementation must not infer from I4 that effect labels are
   module-qualified.
 
-- **I5 — Instance candidacy is graph-global; import scoping filters NAMES, never
-  instances.** This is C4's own sentence, made operational. For a goal `C τ̄` arising
-  anywhere in a module graph, `match(IE, C τ̄)` (§3) ranges over **every** instance
-  declared in **every** module of the loaded graph. Not only the modules the goal's
-  own module imports; not only the modules that precede it in a load, topological, or
-  any other order; and not only the instances whose declarations are marked public —
-  an instance's visibility annotation, if the surface language has one, governs
-  nothing here. `IE` and `CE` are assembled once, before any body is elaborated (I2).
-  Import scoping decides which **names** a module may write. It never decides which
-  instances exist.
+- **I5 — Instance candidacy is the import closure.** For a goal `C τ̄` arising at
+  a site in module `m`, `match(IE, C τ̄)` (§3) ranges over the instances declared
+  in `reach(m)`: `m` itself, the prelude, and every module `m` imports,
+  transitively. An instance's visibility annotation governs nothing here, and
+  neither does the member list of an import: `import map` with no members binds
+  no names and still puts `map` in `reach(m)`. Every question asked of `IE` on
+  behalf of `m` reads this one set: the `⊑`-minimum for a goal, the `requires`
+  and super goals of the selected instance, whether another head unifies
+  (§6.1.3 R-STABLE), the one matching or unifying instance (§3 improvement and
+  determination), and whether a super's instance exists at an `impl`
+  declaration.
 
-  ⚠️ **This is a semantics change, and only the first of its consequences is an
-  acceptance widening.** The classes below are *derived*, not enumerated: a new
-  candidate can change the outcome at three points — whether a `⊑`-minimum exists
-  (C1), which instance it is (`inst`'s selection), and whether the selected instance's
-  own context `Q` is dischargeable (`inst`'s recursive premise) — and each point
-  yields one class, plus the trivial case of a goal that previously matched nothing.
-  **Do not treat this list as closed; derive against those four points instead.**
-  1. **New acceptances.** An impl declared in a module that no path reaches before the
-     goal's module — a topologically later one, or a sibling — becomes usable. A
-     program that did not compile now compiles. This is the orphan-instance-style
-     widening. ⚠️ **It is OWED a could-not-pass-before fixture and does not have one.**
-     This sentence read *"it is carried by a fixture that could not pass before"*, in
-     the present tense, from the clause's own authoring commit (`ab1e6e9d`, ARCH S-2)
-     until 2026-08-07 — while that same commit's message said the fixture is *A-3's*
-     and covers class (1) alone, and the design that ordered the clause
-     ([`TYPECHECK-TARGET-ARCHITECTURE.md`](../../compiler/TYPECHECK-TARGET-ARCHITECTURE.md)
-     §5 **R2**) says *"A-3's PR carries the could-not-pass-before fixture"* — a
-     **present-tense verb whose SUBJECT does not exist**. A-3 is
-     [#1112](https://github.com/MedakaLang/medaka/issues/1112) and is OPEN. ⚠️ That
-     distinction is worth stating rather than smoothing, because it is the axis this
-     repair turns on and an earlier draft of this very paragraph got it backwards by
-     calling R2's sentence "future tense": R2 is **not wrong** — it describes a PR yet
-     to be written — and the defect was importing it into a *specification* as a claim
-     about a fixture in the tree. Tense is not reference.
+  Instance selection in a module is therefore a function of the module and its
+  imports. Adding a module that `m` does not import cannot change which instance
+  a goal of `m` selects, whether `m`'s goals are satisfiable, or the context
+  inferred for one of its bindings. (§6.2 T6 records the one other way a module
+  can depend on its importers: a goal T4 defers because nothing in `m`
+  determines it. Such a goal is still answered from `reach(m)`.)
 
-     Derived, not assumed: the conformance corpus at `test/dict_fixtures/` holds `s8-*`
-     units for I1, I2 and I3 only — no I4, I5 or I6 unit exists — so **no class of I5
-     is gated by a CONFORMANCE fixture today.** ⚠️ **That was not the same as ungated,
-     and the difference was exactly class (3).** Class (3) *was* pinned, **inversely**,
-     by `test/must_fail_fixtures/1072-overlap-xmod-bare-head-arm-order/`, which asserted
-     that the class-(3)-wrong answer **still reproduced**: a general `impl Speak (Box
-     a)` in the site's own module and a strictly more specific `impl Speak (Box Int)`
-     in a module the site did not import, where the native binary printed `general` at
-     exit 0 while `medaka run` printed the correct `specific`. Implementing graph-global
-     candidacy was to flip that row's stdout to `specific` and turn the pin **red — the
-     red being the DRAIN, not a break** (the row's own note: *"When main.mdk's stdout
-     flips to `specific` with control.mdk still `specific`, close #1072 and delete this
-     fixture."*). 🚨 **THAT FIXTURE IS GONE FROM THE TREE** (derive: `ls
-     test/must_fail_fixtures | grep 1072`), so class (3) has NO pin today, in either
-     direction — see `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` §9.5a for the current
-     disposition, which also warns against reading the absence as "already drained".
-     Classes **(1), (2) and (4) are unpinned in either direction** as well. Do not cite
-     this clause as evidence the widening is covered.
-  2. **New rejections via C1.** Enlarging `match(IE, π)` can destroy a `⊑`-minimum
-     that a smaller candidate set had. Two `⊑`-incomparable instances, one of which
-     was previously invisible at the goal, make the goal **ambiguous overlap** under
-     C1 — so a program that compiles today can stop compiling. A candidate-set
-     widening is *not* an acceptance widening.
-  3. **Silent answer changes.** A newly-visible instance that is strictly more
-     specific than the previous winner *wins*, by §3. The program still compiles, and
-     prints something different. There is no diagnostic, because nothing is wrong: the
-     new answer is the specified one and the old answer was the artifact. Any
-     migration onto I5 must treat this as its primary hazard rather than as golden
-     churn.
-  4. **New rejections via an UNSATISFIABLE CONTEXT — with C1 fully satisfied.** The
-     newly-visible instance is strictly more specific, so it wins uncontested; but its
-     own `Q` cannot be discharged at the goal, and `inst` has no backtracking to the
-     runner-up. Given `impl Show2 (List a)` and `impl Show2 (List (Option a)) requires
-     Sized a`, the goal `Show2 (List (Option Blob))` with no `Sized Blob` in scope
-     compiles and prints `generic` while only the general instance is visible, and is
-     **rejected** — `No impl of Sized for Blob` — once both are. This is class (2)'s
-     outcome by class (3)'s mechanism, and it is neither: the two instances here are
-     perfectly `⊑`-comparable and C1 holds throughout, so the mechanism stated in (2)
-     does not apply. It falls out of §6.1 choice-point 1 (`⊑` compares heads only;
-     contexts play no role in selection) combined with `inst`'s commitment to the
-     `⊑`-minimum. ⚠️ **This class has the worst migration diagnostic of the four**: an
-     error naming an interface the author never wrote, arising from a module they
-     never imported, at a call site they did not change. A migration that plans only
-     for goldens and ambiguity will meet this one unprepared.
+  - **I5.1 — The orphan rule.** `impl C t1 … tn` may be declared only in a module
+    that declares `C` or declares a type constructor occurring anywhere in
+    `t1 … tn` (after alias expansion). A type the compiler provides counts as
+    declared in the prelude, except the sized integers and `Array`, which are the
+    standard library's as a whole: a stdlib module may declare an impl for one
+    (they sit in `u8` … `i64` and `array`) and a user module may not. Any other
+    impl is rejected at its declaration (`T-ORPHAN-IMPL`). The rule is stated for users in
+    `docs/spec/language-design.md` ("No Orphan Instances").
+  - **I5.2 — Why the closure is enough (C4).** Let `G = C τ̄` be a closed goal
+    arising in `m` and let instance `J`, declared in module `n`, match it. Every
+    type constructor of `J`'s head occurs in `τ̄`, and `J`'s interface is `C`. By
+    I5.1, `n` declares `C` or one of those constructors. A module can state a
+    type only from declarations in its import closure, and can state `C` only by
+    importing it, so `n ∈ reach(m)`. Every instance that matches `G` is in scope
+    wherever `G` can be stated, so two modules that solve `G` select the same
+    instance. The argument repeats for the selected instance's `requires` and
+    super goals, which are closed goals over subterms of `τ̄`.
 
-  The price I5 pays for coherence is that a program's meaning is a function of the
-  **whole loaded graph**: adding an unrelated module to a build can change an existing
-  module's dispatch. That is not a defect of I5 — it is what C4 buys coherence with,
-  and the alternative (per-module candidate sets) is exactly the state in which "C1/C2
-  hold only locally and coherence fails across module boundaries", which C4 forbids by
-  name.
+    The sized integers and `Array` are outside this argument. I5.1 lets any
+    stdlib module declare an impl on one, so a matching instance can sit in a
+    stdlib module that is not in `reach(m)`. The goal then has no instance
+    (I5.3.3). A specific instance in one stdlib module below a general one in
+    another would make a goal select by its imports; the stdlib declares no such
+    pair, and a user module cannot declare either half.
+  - **I5.3 — Where the scope is observable.** A goal that is not closed can
+    unify with an instance whose head mentions a type declared downstream. Such
+    an instance is outside the closure of the module the goal arises in, and
+    does not count there:
+    1. *R-STABLE at a generalizing binder.* A library binder's goal
+       `Pretty (List a)` is reduced through `impl Pretty (List a)` although an
+       importer declares `impl Pretty (List Color)`. The unsigned binder commits
+       exactly as its signed twin does (§6.1.3); a goal `Pretty (List Color)`
+       arising in the importer selects the importer's instance.
+    2. *Determination and improvement.* A library goal `Conv Int ?b` with one
+       unifying instance in the library's closure is determined by it; an
+       importer's `impl Conv Int Color` neither makes it ambiguous nor changes
+       it.
+    3. *A compiler-provided type named without its home.* `U8` can be written in
+       a module that does not import `u8`; a goal on it there has no instance,
+       whatever the rest of the program imports.
+  - **I5.4 — What stays whole-graph.** Two instances in modules that do not
+    import each other can overlap without either being more specific
+    (`impl C (Result TA b)` beside `impl C (Result a TB)`). The incomparability
+    warning of §6.1 is a statement about the program and is computed over every
+    instance in the loaded graph. A closed goal that both match is ambiguous by
+    C1 in every module where it arises, since by I5.2 both instances are in scope
+    there. A goal that is not closed commits by I5.3.1: `fa y = c (Result TA y)`
+    in the first module reduces through the first instance and its twin `fb` in
+    the second module through the second, so `fa TB` and `fb TA` would answer
+    `C (Result TA TB)` differently in one program, and no goal site in either
+    module sees the overlap. **Such a pair is therefore rejected, not warned
+    about: two instances that overlap without either being more specific, in
+    modules neither of which imports the other, are a `T-CONFLICTING-IMPL` error
+    of the program that loads both**, whether or not any goal meets them. When
+    one of the two modules imports the other, the pair stays the §6.1 warning:
+    both instances are in the importing module's scope, and a closed goal
+    matching both is reported there. This is the one legality rule that reads the
+    whole program: each module checks alone, and the error belongs to the program
+    that combines them. Conformance:
+    `test/dict_fixtures/i5-scope-incomparable-overlap-unrelated-modules` (rejected)
+    and `test/dict_fixtures/i5-scope-incomparable-overlap-importing-module`
+    (accepted with the warning).
 
-  🚨 **I5 does NOT extend that price to NAMES, and in particular it does not decide
-  shadow-hood.** This paragraph has been read as licence for *any* graph-global
-  name-set predicate, which it is not: I5's subject is `match(IE, C τ̄)`, and its
-  closing sentence (*"Import scoping decides which names a module may write. It
-  never decides which instances exist."*) is a **boundary clause** bounding I5's own
-  claim to instances — not a rule about how a predicate over names is scoped. The
-  coherence argument above does not transfer, either: two modules resolving the same
-  *name* differently is **scoping**, not incoherence, and C4 says nothing about it.
-  ⚠️ **The concrete instance this ambiguity produced, now ruled
-  (2026-08-06):** `SHADOW-SEMANTICS.md` **S1** decides whether a bare name is a
-  *shadow* by intersecting two **name** sets, and its operands are scoped — the
-  interface operand to what the occurrence's module can **name**, the standalone
-  operand to what is defined in or imported into it (that document's §1.0 and its
-  **S1-SCOPE** note) — **while S2's impl universe stays graph-global under this
-  clause**. Narrowing a name set does not narrow `IE`, and the two are compatible
-  rather than in tension. Ruling:
-  [#1375](https://github.com/MedakaLang/medaka/issues/1375). Anyone implementing
-  I5 must keep the two apart; anyone implementing S1 must not cite I5 as licence
-  to make its operands graph-global.
+  I5 is about instances. Whether a bare name is a shadow is name scoping and is
+  decided by `SHADOW-SEMANTICS.md` S1 over what the occurrence's module can
+  name; the instance set S2 consults is the one this clause defines.
 
 - **I6 — Heads that no declaration produced, and the empty origin.** I4 assigns an
   identity `(originModule, name)` to every *declaration*. Three heads this
@@ -3057,9 +3049,10 @@ specific clause; that mapping is the audit's starting point.
   bare-name arity table — and, per I4, any bare-name table at all: an interface's
   required-method list, a method scheme, a record's field owners, an interface
   parameter's kind. The failure is last-write-wins and therefore silent.
-- **An impl that is only usable from some modules** → §8 **I5** + C4: candidacy
-  narrowed to what a module happened to have loaded. Suspect any instance universe
-  that is *accumulated* in load order rather than assembled once.
+- **An impl whose reach depends on load order** → §8 **I5** + C4: candidacy decided
+  by what happened to be loaded before a module rather than by what the module
+  imports. Suspect any instance universe that is *accumulated* in load order rather
+  than assembled once and read through the module's import closure.
 - **A local helper that dispatches to the wrong impl** → §4.1 **G4**: a `let`/`where`
   binding that forwards a dictionary but abstracts none. Suspect any generalization
   site that answers "this local forwards a dict" by declining to generalize.
@@ -3203,8 +3196,8 @@ not this paragraph.
 | §6 uniform resolution corollary | no single dedicated site — structural consequence of every resolution position sharing `entail:11892` | all resolution positions agree on the same-goal evidence | audit-level claim, not an independently-checkable function |
 | §6.2 **T1** (groups = SCCs of the reference graph, topological order) | `processTopGroups` → `tarjanSCCs` over `depGraphMap` → `processSCCs` → `processSCC` (`compiler/types/tc_groups.mdk`, `compiler/types/tc_module.mdk`); `isLetrecGroup` distinguishes a multi-member group from a singleton | dependency-first group order; one shared `λd̄.` per mutually-recursive group | ⚠️ the graph's node set is **top-level value bindings only** — `depsOf` builds edges from `allEVars` over `clausesOf`, so `impl` bodies, `default` bodies, prop and test bodies are **not nodes**. They are inferred after every SCC has generalized (`processTopGroups`, then `inferUserImplBodies` — since #2705 on every driver), which satisfies T1 for them only because nothing schedules them at all |
 | §6.2 **T2** (a later group observes only the earlier group's scheme) | structural: `processSCCs:15600` threads the environment forward as `snd er ++ …` over `fst er`, and the only thing added is `extendVars env (dropSchemesNamed …) schemes` (`:15782`) | no evidence, route, or instance choice crosses a group boundary — only schemes | keyed by binder name into the environment. The second half of T2 (a non-generalized binding's monotype carries **live** metavariables into later groups) is structural too: `genBindingRestricted:3606`'s non-value arm returns `monoScheme t` after `lowerToCurrent:3582`, i.e. the same cells |
-| §6.2 **T3/T4** (`inst` commits only on a closed goal; non-closed goals resolve at graph quiescence) | ✅ the main graph driver queues one `StampCtx` per module in `checkModuleFullImpl` and runs the single `moduleStampOrder` through `drainStampQueue` at graph end (`driveGraphK`) | one graph-end resolution schedule after every module has inferred; a goal still open is determined by its one unifying instance or rejected (§4.2 OD3's row) | an open goal with no stable minimum is rejected at the selector and at the boundary that owns its variable (R-SC3), never committed by declaration order. ⚠️ the keyed module-chain memo may drain a closed prefix before snapshotting it; that explicitly documented cache schedule is the remaining path to audit against T4, not a second checking mode. ⚠️ the unkeyed drive keeps what its drain raises in the sticky accumulator (the keyed chain's tail and the memo paths still roll it back through `checkGraphFinish`), but `check` renders only the per-module diagnostics collected before the drain, so the drain's own verdict on a scheme-quantified goal is pinned in-process (`compiler/types/typecheck_test.mdk`, over the `test/dict_fixtures/s6-drain-quiescence-*.mdk` programs) rather than by `check` |
-| §6.2 **T5** (freeze-at-module-close REJECTED) | N/A — a rejected alternative | — | recorded so a later implementation does not adopt it as an optimization: it is sound but narrowing, and it makes module partitioning semantically significant |
+| §6.2 **T3/T4** (`inst` commits only on a closed goal; non-closed goals resolve at their module's quiescence) ⚠️ the schedule this row describes is one drain at graph end, written when T4 was whole-graph. A goal of one module grounded only by a later module is rejected (`test/dict_fixtures/s6-2-t5-later-module-does-not-determine`); that no other shape lets the graph-end drain determine an earlier module's goal is not established | ✅ the main graph driver queues one `StampCtx` per module in `checkModuleFullImpl` and runs the single `moduleStampOrder` through `drainStampQueue` at graph end (`driveGraphK`) | one graph-end resolution schedule after every module has inferred; a goal still open is determined by its one unifying instance or rejected (§4.2 OD3's row) | an open goal with no stable minimum is rejected at the selector and at the boundary that owns its variable (R-SC3), never committed by declaration order. ⚠️ the keyed module-chain memo may drain a closed prefix before snapshotting it; that explicitly documented cache schedule is the remaining path to audit against T4, not a second checking mode. ⚠️ the unkeyed drive keeps what its drain raises in the sticky accumulator (the keyed chain's tail and the memo paths still roll it back through `checkGraphFinish`), but `check` renders only the per-module diagnostics collected before the drain, so the drain's own verdict on a scheme-quantified goal is pinned in-process (`compiler/types/typecheck_test.mdk`, over the `test/dict_fixtures/s6-drain-quiescence-*.mdk` programs) rather than by `check` |
+| §6.2 **T5** (the module boundary freezes) | the boundary that owns a goal's variable rejects it when the module closes (R-SC3, the T3/T4 row) | a goal no group of its module closes is `T-AMBIGUOUS-INSTANCE` at the goal | one shape pinned (`test/dict_fixtures/s6-2-t5-later-module-does-not-determine`); see the T3/T4 row's ⚠️ |
 | §6.3 **D1** (defaulting placement) | `finalizeNumBoundary` is the one sequencer for the five local/member boundaries, the SCC boundary, and the method-body driver `inferMethodBody` (impl and default kinds); it runs the boundary's numeric defaulting primitive before `registerAmbiguousConstraintsOwnedBy`. Each method path finalizes only after body inference and rigidity, and before the later obligation drains | defaulting is the last determination step at its boundary | ✅ ENFORCED by one operation over `NumBoundary`; callers choose a policy/owner, but cannot reverse defaulting and ambiguity rejection |
 | §6.3 **D2** (defaulting substitutes, never discharges) | `groundNumVars:9273` grounds by `unify m (TCon "Int")` (`:9277`) — an ordinary unification, so the now-ground predicate is checked by whatever would have checked it | a defaulted variable's obligations are still obligations | ENFORCED by mechanism (substitution, not removal). Note the *choice* this encodes: the target is always `Int`, with no `default`-declaration analogue and no fall-through to a second type |
 | §6.3 **D3** (the taint rule) | candidate set from `numConstrainedIds`/`numObligIds`; `numChannelRootSet` intersects those roots with an impl-kind method body's instance-head and declared-method-dictionary roots, while the generic default supplies its declared method mono; `NumBoundary.nbSurvivingIds` feeds `defaultBodyLocalNumWith` | which `Num`-constrained variables may ground | ✅ ENFORCED at method bodies: shared head/dictionary roots survive local defaulting, `checkImplHeadNumObligations` rejects a missing impl-level prerequisite, and an unrelated body-local literal remains eligible for `Int` defaulting. The same owned boundary then checks non-`Num` ambiguity without changing those channels |
@@ -3215,7 +3208,7 @@ not this paragraph.
 | §8 **I2** (global instance environment after import resolution) | `importFormSchemes`/`aliasSchemes`/`aliasConstraintEntries` (`compiler/types/typecheck.mdk` for `importFormSchemes` and `aliasSchemes`, `compiler/types/tc_scope.mdk` for `aliasConstraintEntries`) | import scoping affects visibility, never evidence identity | — |
 | §8 **I3** (evidence travels, not re-derived) | No INDEPENDENT site — but not because none was located; re-audited with I1's vocabulary (`inferDictAtFound`, `crossModuleFunConstraintsQualRef`) rather than I3's, and the same site applies: `inferDictAtFound:4918` (row I1 above) is exactly the mechanism that lets a cross-module CALLER supply the callee's dict args rather than the callee re-deriving anything | a cross-module call passes evidence as ordinary leading dict arguments (`var`, row above), sized by the callee's identity-keyed arity (I1) — there is nothing *for* the callee to re-resolve; it receives dicts as parameters like any other argument | this is a structural consequence of dict-PASSING itself (the callee is a function of its dict params, not a re-resolver), not a separately-checkable rule — same shape as C2's finding: the right conclusion is "enforced by the calling convention," not "unimplemented" |
 | §8 **I4** (module-qualified identity in every namespace; use-site ambiguity) | 🟡 **PARTIAL.** `stampGraphTyOrigins` acquires graph-wide type/interface identity before the single graph driver runs; `sameTyConHead`, identity-keyed `TabKey` registries, and the resolve/typecheck ambiguity diagnostics consume it | a use site whose name yields no unique origin is rejected; declarations are keyed by module identity | values, constructors, types, aliases, interfaces, and receiver-directed fields are enforced; record-name lookup remains the documented bare-name residual. One-file APIs are graph projections, so there is no separate identity-less checking path |
-| §8 **I5** (instance candidacy is graph-global) | 🔴 **PARTIAL — cumulative, not global.** `foldModules` threads `accAll ++ prog` and `appendUniverseAccums` grows the persistent impl universe (`growImplUniverse` over `implDeclsWithReqs`) one module at a time, in the loader's dependency-first topological order (`compiler/driver/loader.mdk`, the DFS topological sort — `grep -n 'DFS topological sort' compiler/driver/loader.mdk`) | the candidate set a goal is resolved against | so a module's candidate set is *every impl of every module earlier in the topological order*, plus its own — which is **strictly more** than its transitive imports (an unrelated sibling subtree fully visited earlier is included) and **strictly less** than the graph (nothing later is). The first half is order-dependence of exactly #1072's kind; the second is what I5 removes. ✅ the visibility half of I5 already holds: `implDeclWithReqs` matches `DImpl { iface, tys, reqs, … }` and **never reads its `pub` field**, which `DImpl` does declare (`compiler/frontend/ast.mdk`, `grep -n 'DImpl {' compiler/frontend/ast.mdk` then read the record — `pub : Bool` is its first field), so an impl's declared visibility governs no candidacy today. ⚠️ **ALL SIX of this cell's line numbers had rotted, and all six are gone rather than refreshed** (2026-08-07). Cite by symbol; let `grep -n` supply the line, exactly as this table's preamble says. Measured at `bfee53b4`: `foldModules:17745` → actual `:22245` (off 4,500); `appendUniverseAccums:16925` → `:20953` (off 4,028); `implDeclsWithReqs:14030` → `:17867` (off 3,837); `implDeclWithReqs:14033` → `:17870` (off 3,837) — all four in `compiler/types/typecheck.mdk`; `ast.mdk:437-443` → `compiler/frontend/ast.mdk:1234` (off ~797). The sixth is **not** a drifted offset and must not be "refreshed" like one: `compiler/driver/loader.mdk:570` is a live line about **sibling-spelling rewrites**, not about ordering at all — the DFS topological sort it was cited for is ~156 lines later. A wrong-target citation and a stale-offset citation look identical from the doc and are repaired differently, which is why the numbers go rather than move. 🚨 **The first repair of this cell stripped ONE of the six and left five, and that is the lesson worth more than the numbers.** The retained `implDeclsWithReqs:14030` sits **three lines and one character** from the removed `implDeclWithReqs:14033`; a reader who saw one number deleted *with a derivation* could only infer the neighbours had been checked. **A citation sweep's unit is the CELL, never the sentence** — repairing the citation you were looking at manufactures exactly the false confidence the sweep exists to remove. 🔁 **RECIPROCAL CITATION — repaired 2026-08-07 (#1380 item 3).** `SHADOW-SEMANTICS.md` **S2**'s importer-shadow arm asks whether an impl exists *"…exists **anywhere in the loaded module graph** (the impl universe is **graph-global** — instances are coherent across modules, and import scoping never decides which instances exist: `DICT-SEMANTICS.md` §8 **I5**)"*, and cites this clause by name; this cell cites S2 back. The pair is what keeps SHADOW S1's **name**-scoping from being read as licence to narrow `IE` — see I5's own 🚨 boundary paragraph in §8. ⚠️ **This cell quoted S2's OLD gloss — *"GLOBAL — local ∪ imported ∪ prelude"* — until the repair. S2 retracted that phrase on 2026-08-06 (#1375) in its own words (*"Do not restore it: say **graph-global** here and **nameable in `M`** at S1 (§1.0)."*) because the three-item enumeration is strictly SMALLER than the loaded graph and was the same phrase S1 uses for a set that genuinely is those three. Do not restore it here either.** Note S2's assertion is about the routing rule it governs and is not evidence for this row's verdict: the verdict above stays 🔴 PARTIAL — cumulative, not global |
+| §8 **I5** (instance candidacy is the import closure) | `ieScopedFor` seats the module's scope on the instance environment once per module (`compiler/types/tc_module.mdk`); every row read applies it (`scopeRows`, `compiler/types/tc_env.mdk`); the orphan rule is `implPlacement` (`compiler/types/impl_orphan.mdk`) | the candidate set a goal is resolved against | ✅ ENFORCED. Conformance units: `test/dict_fixtures/i5-scope-*`. The incomparability sweep (`globalCoherenceConflict`) reads the whole graph by I5.4 |
 | §8 **I6.1** (a head fabricated from a type-parameter name is a rigid VARIABLE, not a declaration) | 🔴 **OWED — #1110. DIVERGENT where behaviour exists.** Two elaborators reify an unbindable type-parameter spelling as a nullary head. ⚠️ **CITATIONS RE-DERIVED 2026-08-02 after ARCH A-1 PR "A" (#1110) — the previous cell said `fromOption (TCon n) …` / `fromOption (TCon tp) …`, which no longer exists in the source.** Current: `fromAstTypeE`'s `TyVar` arm, `fromOption (TRigid n) (lookupAssoc n tvs)` (`compiler/types/typecheck.mdk:4372`), and `paramMonoOf`, `fromOption (TRigid tp) (lookupAssoc tp subst)` (`:10387`). 🔴 **The verdict is UNCHANGED and the row is still OWED**: the result is no longer byte-indistinguishable from a `data`-declared head — that half is fixed, and the I6 corollary row below records it — but I6.1 says a rigid *is a variable*, and `headTyconMono:13815` and `monoHeadCon:3191` still answer `Some n` for one, so a rigid is still usable as a dispatch key where I4 requires identity-keying. Both arms are explicit and carry a `⚠️ ANSWER-PRESERVING, NOT CORRECT` comment naming this clause, so the residue is greppable rather than inferred | — (nothing at the `Mono` level) | ⚠️ **DERIVATION CORRECTED — read this, not the verdict.** An earlier revision of this row said *"there is no predicate anywhere that separates the two populations"*. **That is false in one grep**, and this table's own preamble is what makes the error expensive: `checkType:341-345` (`compiler/frontend/resolve.mdk`) tests a `TyCon` for existence — `omHasKey n env.types \|\| omHasKey n env.imported \|\| isTupleCtorTyName n` — while `checkType:346` is a different arm entirely, `checkType _ _ (TyVar _) = []`. **The `Ty` AST separates the populations and resolve already acts on the difference.** The true, narrower claim is the one A-1 acts on: the distinction **exists in resolve and is destroyed at `fromAstTypeE`**, which mapped a `TyVar` onto the same node a `TyCon` maps onto — after which no predicate over the resulting `Mono` could recover it, and no resolve→typecheck channel carries resolve's knowledge forward (#1110 §2 derives the absence of that channel). ⚠️ **THE FIRST HALF OF THAT IS NOW OBSOLETE — corrected 2026-08-02, ARCH A-1 PR "A".** The producer is `:4372`, not `:4279`, and it mints `TRigid`, so **`TRigid` IS the recovering predicate** and the two populations are structurally distinguishable at the `Mono` level. **What remains OWED is the KEYING, not the REPRESENTATION**: `headTyconMono:13815`/`monoHeadCon:3191` still answer `Some n` for a rigid, so a rigid is still usable where I4 requires an identity-keyed head. The resolve→typecheck channel is likewise still absent. ⚠️ **The in-tree proof that the collapse is live, not hypothetical**: `candidateBucket:11986`'s `tag == noneHeadTag` guard exists because `paramMonoOf` can put a `"__none__"`-named head at `goals[0]` (`TCon "__none__"` pre-#1110; `TRigid "__none__"` since — `:10387` — which is precisely the point: the node kind changed, the KEY did not) from a user-written interface parameter, so `goalHeadCon` answers `Some "__none__"` — a **reserved internal tag** (`noneHeadTag`, `compiler/support/util.mdk:494`) reached from an ordinary type-variable spelling. Its own comment (`:11976-11985`) records that `data __none__ = N` is a parse error while `impl Q __none__` type-checks at exit 0 |
 | §8 **I6 corollary** (I6.1 ∧ I6.3 ⇒ a rigid variable must not be the type-CONSTRUCTOR node) | ✅ **SATISFIED (2026-08-02, ARCH A-1 PR "A", #1110).** The corollary's own stated resolution — *"a rigid variable is **a distinct constructor**"* (§8, above this table) — is now the representation: `Mono` is `\| TCon String TyConOrigin \| TRigid String \| …` (`compiler/types/typecheck.mdk:124,156` — `TCon` gained the identity field in #1110 unit D and `TRigid` deliberately did not, which is the corollary spelled in the types), with exactly two rigid producers, both `lookupAssoc` FALLBACKS: `fromAstTypeE:4372` and `paramMonoOf:10387`. "Carries no identity" is a structural fact about the node, as the corollary requires | that "carries no identity" is a structural fact about the node, not an empty field on it | ⚠️ **This row being ✅ does NOT drain I6.1 — read that row, which stays OWED.** The corollary constrains the *representation*; I6.1 constrains what may be used as a key, and the split was landed deliberately **answer-preserving**, so `headTyconMono:13815`/`monoHeadCon:3191` still hand a rigid out as a dispatch key. The gain the corollary buys is that the violation is now **greppable** (`grep -nw TRigid`) rather than invisible inside `TCon`, and that a module-identity field can now be added to `TCon` at all — which was the blocking reason this row existed, and which #1110 unit D then did. Derived from I6.1 ∧ I6.3, **neither of which states it alone**; kept as a row so the next implementer sees it was met at design time rather than at the first `cohIsCrossModule`-shaped site |
 | §8 **I6.2 (a)** — ONE type: the builtin head is the same in every module | 🟡 **HOLDS — and since #1110 unit D it is CARRIED BY A NAMED SITE rather than by the collapse. Still 🟡: the site is named, not fully gated.** Re-derived 2026-08-03 against the post-unit-D source. `Mono`'s `TCon` now carries a `TyConOrigin` (`compiler/types/typecheck.mdk:124`), so the conjunct can no longer rest on there being no field to get wrong. It rests instead on the tuple head having its OWN mint: `tconTupleHead:230-231` stamps `OriginBuiltin`, the same inhabitant and the same authority as the parser's `tyConBuiltin (tupleCtorTyName n)` (`compiler/frontend/parser.mdk:2132`), so a tuple head never picks up a writing module's id. `tupleMono:13945-13946` and `reqTyToMono`'s `TyTuple` arm (`:15428-15429`) are its only callers, and `tupleSpine:13963` still recognises a tuple by comparing the NAME string, so no answer moved. `test/typecheck_compiler_source.sh` pins that the four mints are the ONLY `TCon` constructions in the file, and separately checks that every `tconBuiltin "X"` names a member of resolve's `primitiveTypes`. 🚨 **THE MECHANISM IS NOT "one list read by both layers" — that reading is FALSE and this cell asserted it before 2026-08-03.** The `Ty` layer does not answer *from* `primitiveTypes`: `tyOriginScope:3227-3236` is a **last-wins fold whose builtin layer has the LOWEST precedence**, under prelude, imports and the module's own declarations — so membership alone would not stop a higher layer from overriding a name `tconBuiltin` still calls builtin. What actually holds the conjunct is a *different* fact about the same list: `primitiveTypes` is **also a reserved-name list for type declarations** — `duplicateErrors`' `reservedClashes "built-in type" primitiveTypes types`, unconditional (`programIsCore` gates only the prelude terms) — so **no module can declare a TYPE of one of these names**, not even `stdlib/core.mdk`, and the higher layers are therefore EMPTY at those keys. Since #3465 a program's own type may shadow a *prelude* type, but not a built-in one: `data Int = Foo` and `data Ref a = …` are still refused ("'Int' is a built-in type"), located at the name. ⚠️ **The narrowing to "a TYPE" is load-bearing and needs a second leg**: `primitiveTypes` is checked against type declarations only, not interface declarations, so `interface Int a where …` is **accepted** (measured, exit 0, no diagnostic). It cannot reach the same key because interfaces are keyed `iface:<Name>` (`ifaceKey:3956` / `ownIfaceOrigin:3962-3963`) while the builtin layer holds the BARE name — the two namespaces are disjoint by construction, witnessed in-tree by `test/references_fixtures/iface_ty_collide/` (unit E/F). That is exactly what `tyOriginScope`'s own comment means by *"the prelude beats builtins only vacuously (they are disjoint today)"*. 🚨 **SO THE CONJUNCT IS CONDITIONAL ON DUPLICATE-TYPE REJECTION, and no gate would notice it lapsing.** `tyOriginScope`'s comment already contemplates *"a future prelude `data List`"*; on that day an occurrence of `List` carries `OriginModule "core"` while `tconBuiltin "List"` still hands out `OriginBuiltin`, and the ratchet stays **green**, because it checks MEMBERSHIP, not AGREEMENT. Whoever relaxes that rejection owes this row and the two source sites it names. ⚠️ **What is NOT gated: WHICH mint a given caller picks.** The ratchet sees a construction outside the four, and a builtin claim for a non-primitive name; it does not see `tupleMono` being rewired to `tconFrom`. Resolve already treats the builtin as *not a declaration* — `checkType:342-346` accepts it via `isTupleCtorTyName` (`compiler/frontend/resolve.mdk:1263`) rather than by membership in `env.types` | that `(Int, Int)` written in two modules is one type, and the prelude's tuple instances apply everywhere | 🚨 **the keying assumption USED TO BE the ABSENCE of a key**, which is precisely what I4 removes. *A mechanical A-1 that stamps every `TCon` with the module under elaboration satisfies I4 and breaks this conjunct, with no diagnostic that names tuples* — that was this cell's standing warning, and #1110 unit D is the PR it was written for. It was avoided in two ways, both deliberate: the builtin heads got their own mints (`tconBuiltin` / `tconTupleHead`) so "the module under elaboration" is never even in scope for one, and `typecheck.mdk` still holds no ambient module id to stamp from (`grep -nE 'currentModule\|curModId\|moduleIdRef\|currentMid'` is empty). Still 🟡 rather than ✅: a wrong mint CHOICE at a caller remains ungated, so the property is now carried by a named, reviewed site instead of by an absence — a real improvement, not a proof |

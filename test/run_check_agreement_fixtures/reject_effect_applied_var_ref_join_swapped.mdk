@@ -1,0 +1,17 @@
+-- The same two cells in the other argument order.
+-- Expected diagnostic: effect row mismatch inside a non-covariant type
+-- argument.
+keep : f a -> f a -> f a
+keep x _y = x
+
+pureCaller : Unit -> Unit
+pureCaller _u =
+  let r : Ref (Unit -> Unit) = Ref (v => ())
+  let w : Ref (Unit -> <Stdout> Unit) = Ref (v => ())
+  let both = keep w r
+  both := v => putStr "LEAK\n"
+  r.value ()
+
+main =
+  pureCaller ()
+  println "done"

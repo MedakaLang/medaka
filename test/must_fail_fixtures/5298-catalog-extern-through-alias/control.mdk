@@ -1,5 +1,0 @@
--- The same redeclaration written inline keeps its binder.
-extern readFile : (path : String) -> <FileRead path> Result String String
-
-main : <FileRead, Stdout> Unit
-main = println (debug (readFile "cfg/a.txt"))

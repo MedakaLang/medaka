@@ -1,5 +1,3 @@
-public export data Wrap a = Wrap a
-
 export interface Tag t where
   tagOf : t -> String
 

@@ -1,0 +1,14 @@
+-- The alias stands as the result of an arrow: the binder is the second
+-- argument's name.
+-- Expected value from the source: the file does not exist, so `missing`.
+type Reader = (path : String) -> <FileRead path> Result String String
+
+pick : Int -> Reader
+pick _n p = readFile p
+
+inCfg : Unit -> <FileRead "no-such-dir-5298/*"> String
+inCfg _u = match pick 1 "no-such-dir-5298/a.txt"
+  Ok _ => "read"
+  Err _ => "missing"
+
+main = println (inCfg ())

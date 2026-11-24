@@ -215,7 +215,7 @@ is owed, not the design.
   `test/effect_param_fixtures` dropped their local declarations (the builtin
   labels already carry the domain). This is the type-shadowing rule applied to
   labels, not a defect.
-- *`α` reads syntax before types.* Typecheck sees `EVar`/`EVarId` (`EVarAt` is
+- *`α` reads syntax before types.* Typecheck sees `EVar`/`ERef` (formerly `EVarId`) (`EVarAt` is
   minted by `annotateProgram` after typecheck); the `EVarAt` arm in
   `effect_infer.mdk` is harmless but never hit during inference.
 - *A second application route was hiding in the standalone-shadow arms.* A

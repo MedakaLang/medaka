@@ -1,0 +1,134 @@
+import seq as S
+import array as A
+import test.{expectAll, expectEqual, expectNone, fail}
+
+test "fromList preserves empty and finite inputs" = expectAll [
+  expectEqual ([] : List Int) (S.toList (S.fromList [])),
+  expectEqual [3, 1, 3, 2] (S.toList (S.fromList [3, 1, 3, 2])),
+]
+
+test "next returns one value and a usable remaining sequence" =
+  let calls = Ref 0
+  let source =
+    S.unfold
+      (n =>
+        calls := !calls + 1
+        if n < 2 then Some (n, n + 1) else None)
+      0
+  match S.next source
+    None => fail "first value missing"
+    Some (first, rest) =>
+      let firstCalls = !calls
+      let tail = S.toList rest
+      expectAll [
+        expectEqual 0 first,
+        expectEqual 1 firstCalls,
+        expectEqual [1] tail,
+        expectEqual 3 !calls,
+      ]
+
+test "take handles nonpositive and oversized counts" =
+  let source = S.fromList [1, 2, 3]
+  expectAll [
+    expectEqual ([] : List Int) (S.toList (S.take (-1) source)),
+    expectEqual ([] : List Int) (S.toList (S.take 0 source)),
+    expectEqual [1, 2, 3] (S.toList (S.take 5 source)),
+  ]
+
+test "take leaves its source untouched until consumed and stops at its limit" =
+  let calls = Ref 0
+  let source =
+    S.unfold
+      (n =>
+        calls := !calls + 1
+        Some (n, n + 1))
+      0
+  let limited = S.take 3 source
+  let before = !calls
+  let result = S.toList limited
+  let after = !calls
+  let empty = S.toList (S.take 0 source)
+  expectAll [
+    expectEqual 0 before,
+    expectEqual [0, 1, 2] result,
+    expectEqual 3 after,
+    expectEqual ([] : List Int) empty,
+    expectEqual 3 !calls,
+  ]
+
+test "finding a match stops before the following element" =
+  let visited = Ref []
+  let source =
+    S.unfold
+      (n =>
+        visited := n :: !visited
+        Some (n, n + 1))
+      0
+  let found = S.find (== 3) source
+  expectAll [expectEqual (Some 3) found, expectEqual [3, 2, 1, 0] !visited]
+
+test "a sequence can be traversed again from the same value" =
+  let calls = Ref 0
+  let source =
+    S.unfold
+      (n =>
+        calls := !calls + 1
+        if n < 3 then Some (n, n + 1) else None)
+      0
+  let first = S.toList source
+  let firstCalls = !calls
+  let second = S.toList source
+  expectAll [
+    expectEqual [0, 1, 2] first,
+    expectEqual first second,
+    expectEqual 4 firstCalls,
+    expectEqual 8 !calls,
+  ]
+
+test "map and filter remain lazy and run in element order" =
+  let mapped = Ref []
+  let tested = Ref []
+  let source =
+    S.fromList [1, 2, 3, 4, 5]
+      |> S.map (x =>
+        mapped := x :: !mapped
+        x * 2)
+      |> S.filter (x =>
+        tested := x :: !tested
+        x >= 6)
+  let before = (!mapped, !tested)
+  let found = S.find (> 0) source
+  expectAll [
+    expectEqual ([] : List Int, [] : List Int) before,
+    expectEqual (Some 6) found,
+    expectEqual [3, 2, 1] !mapped,
+    expectEqual [6, 4, 2] !tested,
+  ]
+
+test "find returns None when no element matches" =
+  expectNone (S.find (> 9) (S.fromList [1, 2, 3]))
+
+test "filter can skip a long rejected prefix" =
+  let source = S.unfold (n => Some (n, n + 1)) 0
+  expectEqual (Some 30000) (S.find (_ => True) (S.filter (>= 30000) source))
+
+test "a long finite sequence folds and materializes in order" =
+  let source = S.take 30000 (S.unfold (n => Some (n, n + 1)) 1)
+  let values = arrayFromList (S.toList source)
+  expectAll [
+    expectEqual 30000 (arrayLength values),
+    expectEqual (Some 1) (A.get 0 values),
+    expectEqual (Some 30000) (A.get 29999 values),
+    expectEqual 450015000 (S.fold (+) 0 source),
+  ]
+
+test "fold visits elements in order with the provided seed" =
+  expectEqual
+    "seed:1:2:3"
+    (S.fold (acc n => "\{acc}:\{intToString n}") "seed" (S.fromList [1, 2, 3]))
+
+prop "mapping over a sequence agrees with mapping over a list" (xs : List Int) =
+  S.toList (S.map (+ 1) (S.fromList xs)) == map (+ 1) xs
+
+prop "filtering a sequence agrees with filtering a list" (xs : List Int) =
+  S.toList (S.filter (> 0) (S.fromList xs)) == filter (> 0) xs

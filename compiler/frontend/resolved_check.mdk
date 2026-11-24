@@ -1,0 +1,305 @@
+-- compiler/frontend/resolved_check.mdk — the scope invariants of a stamped tree.
+--
+-- Resolve's stamp walk (`stampExpr`, compiler/frontend/resolve.mdk) turns an
+-- `EVar` that a local binder holds into `ERef n (Local b)`.  This module reads a
+-- stamped body back against the same scoping rules and reports where the tree
+-- breaks them:
+--
+--   * a `Local b` whose `b` is not the innermost binder of its spelling in scope;
+--   * a `Global` stamp on a name a local binder in scope holds;
+--   * an `EVar` that spells a name a local binder in scope holds (the walk
+--     should have stamped it);
+--   * two binders of one scope that share a `BinderId`.  The alternatives of an
+--     or-pattern share ids by construction, so a scope contributes the binders
+--     of each pattern's first alternative only (`patBinders`).
+--
+-- An `EVar` no local binder holds is legal: imported, prelude, constructor and
+-- hint names stay `EVar`, and a top-level binder of the module is `Global`.
+
+import frontend.ast.{
+  Arm(..),
+  BinderId,
+  Decl,
+  DoStmt(..),
+  Expr(..),
+  FunClause(..),
+  Guard(..),
+  GuardArm(..),
+  LetBind(..),
+  Loc,
+  NameRef(..),
+  Pat(..),
+  PropParam(..),
+  isHint,
+  patBinders,
+}
+import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
+import support.util.{reverseL}
+
+-- A violated scope invariant, with the span of the nearest enclosing `ELoc`
+-- where the tree has one.
+public export data RefFault =
+  | DanglingLocal String BinderId (Option Loc)
+  | UnstampedLocal String (Option Loc)
+  | ShadowedGlobal String (Option Loc)
+  | SharedBinder String BinderId (Option Loc)
+
+-- The text a diagnostic carries for [f].
+export
+refFaultMessage : RefFault -> String
+refFaultMessage (DanglingLocal n (BinderId _ i) _) =
+  "internal error: the stamped reference `\{n}` names binder #\{intToString i}, which is not the innermost binder of that name in scope"
+refFaultMessage (UnstampedLocal n _) =
+  "internal error: the variable `\{n}` is held by a local binder in scope but was left unstamped"
+refFaultMessage (ShadowedGlobal n _) =
+  "internal error: the reference `\{n}` was stamped as a top-level name but a local binder in scope holds it"
+refFaultMessage (SharedBinder n (BinderId _ i) _) =
+  "internal error: two binders of one scope (`\{n}` among them) share binder #\{intToString i}"
+
+-- The span [f] is reported at, when the tree had one.
+export
+refFaultLoc : RefFault -> Option Loc
+refFaultLoc (DanglingLocal _ _ l) = l
+refFaultLoc (UnstampedLocal _ l) = l
+refFaultLoc (ShadowedGlobal _ l) = l
+refFaultLoc (SharedBinder _ _ l) = l
+
+-- The faults of every expression body a declaration holds.
+export
+localRefFaults : Decl -> List RefFault
+localRefFaults d = reverseL (bodiesFaults (declBodies d) [])
+
+-- The faults of one clause: its parameters bind over its body.
+export
+clauseRefFaults : List Pat -> Expr -> List RefFault
+clauseRefFaults ps body = reverseL (paramsFaults ps [] None body [])
+
+-- Every binder in scope, innermost first.  A body's scope holds a handful of
+-- binders, so a cons per binder and a scan per reference allocate less than a
+-- persistent map keyed by name.
+type Scope = List (String, BinderId)
+
+holdsName : String -> Scope -> Bool
+holdsName _ [] = False
+holdsName n ((m, _) :: rest) = n == m || holdsName n rest
+
+-- Whether [b] is the innermost binder of [n]: the scope is innermost first, so
+-- the first entry spelling [n] is the one a read must name.
+holdsBinder : String -> BinderId -> Scope -> Bool
+holdsBinder n b sc = go sc
+  where
+    go [] = False
+    go ((m, c) :: rest) = if n == m then b == c else go rest
+
+bodiesFaults : List DeclBody -> List RefFault -> List RefFault
+bodiesFaults [] acc = acc
+bodiesFaults ((DeclBody owner body) :: rest) acc =
+  bodiesFaults rest (ownerFaults owner body acc)
+
+ownerFaults : BodyOwner -> Expr -> List RefFault -> List RefFault
+ownerFaults (OwnerClause _ ps) body acc = paramsFaults ps [] None body acc
+ownerFaults (OwnerImplMethod _ _ ps) body acc = paramsFaults ps [] None body acc
+ownerFaults (OwnerIfaceDefault _ _ ps) body acc =
+  paramsFaults ps [] None body acc
+ownerFaults (OwnerLetGroup _ ps) body acc = paramsFaults ps [] None body acc
+ownerFaults (OwnerTest _) body acc = walk [] None body acc
+ownerFaults (OwnerProp _ params) body acc =
+  scopedFaults (map ((PropParam x _ b _) => (x, b)) params) [] None body acc
+
+paramsFaults : List Pat ->
+  Scope ->
+  Option Loc ->
+  Expr ->
+  List RefFault ->
+  List RefFault
+paramsFaults ps sc loc body acc =
+  scopedFaults (flatMap patBinders ps) sc loc body acc
+
+-- [body] under [binders] as one scope: its shared ids, then its body's faults.
+scopedFaults : List (String, BinderId) ->
+  Scope ->
+  Option Loc ->
+  Expr ->
+  List RefFault ->
+  List RefFault
+scopedFaults binders sc loc body acc =
+  walk (insertBinders binders sc) loc body (sharedFaults binders loc acc)
+
+insertBinders : List (String, BinderId) -> Scope -> Scope
+insertBinders [] sc = sc
+insertBinders (nb :: rest) sc = insertBinders rest (nb :: sc)
+
+-- One fault per binder that repeats an earlier binder's id.
+sharedFaults : List (String, BinderId) ->
+  Option Loc ->
+  List RefFault ->
+  List RefFault
+sharedFaults [] _ acc = acc
+sharedFaults [_] _ acc = acc
+sharedFaults binders loc acc = sharedGo binders [] loc acc
+
+sharedGo : List (String, BinderId) ->
+  List BinderId ->
+  Option Loc ->
+  List RefFault ->
+  List RefFault
+sharedGo [] _ _ acc = acc
+sharedGo ((n, b) :: rest) seen loc acc =
+  if any (== b) seen then
+    sharedGo rest seen loc (SharedBinder n b loc :: acc)
+  else
+    sharedGo rest (b :: seen) loc acc
+
+-- Faults are consed onto [acc], so a caller reverses once at the end.
+walk : Scope -> Option Loc -> Expr -> List RefFault -> List RefFault
+walk sc loc (EVar n) acc
+  | isHint n = acc
+  | holdsName n sc = UnstampedLocal n loc :: acc
+  | otherwise = acc
+walk sc loc (ERef n (Local b)) acc =
+  if holdsBinder n b sc then acc else DanglingLocal n b loc :: acc
+walk sc loc (ERef n (Global _)) acc =
+  if holdsName n sc then ShadowedGlobal n loc :: acc else acc
+walk sc _ (ELoc l e) acc = walk sc (Some l) e acc
+walk sc loc (EApp f x) acc = walk sc loc x (walk sc loc f acc)
+walk sc loc (ELam ps body) acc = paramsFaults ps sc loc body acc
+walk sc loc (ELet _ isRec pat e1 e2) acc =
+  let binders = patBinders pat
+  let inner = insertBinders binders sc
+  let rhsScope = if isRec && isPVar pat then inner else sc
+  let acc1 = sharedFaults binders loc acc
+  walk inner loc e2 (walk rhsScope loc e1 acc1)
+walk sc loc (ELetGroup binds body) acc =
+  let binders = map letBinder binds
+  let groupScope = insertBinders binders sc
+  let acc1 = sharedFaults binders loc acc
+  walk groupScope loc body (letBindsFaults groupScope loc binds acc1)
+walk sc loc (EMatch scrut arms) acc =
+  armsFaults sc loc arms (walk sc loc scrut acc)
+walk sc loc (EGuards arms) acc = guardArmsFaults sc loc arms acc
+walk sc loc (EBlock stmts) acc = stmtsFaults sc loc stmts acc
+walk sc loc (EDo _ stmts) acc = stmtsFaults sc loc stmts acc
+walk sc loc e acc = walkAll sc loc (childExprs e) acc
+
+walkAll : Scope -> Option Loc -> List Expr -> List RefFault -> List RefFault
+-- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+walkAll _ _ [] acc = acc
+walkAll sc loc (x :: rest) acc = walkAll sc loc rest (walk sc loc x acc)
+
+letBindsFaults : Scope ->
+  Option Loc ->
+  List LetBind ->
+  List RefFault ->
+  List RefFault
+-- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+letBindsFaults _ _ [] acc = acc
+letBindsFaults sc loc (lb :: rest) acc =
+  letBindsFaults sc loc rest (letBindFaults sc loc lb acc)
+
+armsFaults : Scope -> Option Loc -> List Arm -> List RefFault -> List RefFault
+-- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+armsFaults _ _ [] acc = acc
+armsFaults sc loc (arm :: rest) acc =
+  armsFaults sc loc rest (armFaults sc loc arm acc)
+
+guardArmsFaults : Scope ->
+  Option Loc ->
+  List GuardArm ->
+  List RefFault ->
+  List RefFault
+-- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+guardArmsFaults _ _ [] acc = acc
+guardArmsFaults sc loc (arm :: rest) acc =
+  guardArmsFaults sc loc rest (guardArmFaults sc loc arm acc)
+
+clausesFaults : Scope ->
+  Option Loc ->
+  List FunClause ->
+  List RefFault ->
+  List RefFault
+-- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+clausesFaults _ _ [] acc = acc
+clausesFaults sc loc ((FunClause ps body) :: rest) acc =
+  clausesFaults sc loc rest (paramsFaults ps sc loc body acc)
+
+isPVar : Pat -> Bool
+isPVar (PVar _ _ _) = True
+isPVar _ = False
+
+letBinder : LetBind -> (String, BinderId)
+letBinder (LetBind n _ _ b) = (n, b)
+
+letBindFaults : Scope -> Option Loc -> LetBind -> List RefFault -> List RefFault
+letBindFaults sc loc (LetBind _ clauses _ _) acc =
+  clausesFaults sc loc clauses acc
+
+armFaults : Scope -> Option Loc -> Arm -> List RefFault -> List RefFault
+armFaults sc loc (Arm pat gs body) acc =
+  let binders = patBinders pat
+  let (scope2, acc1) =
+    guardsFaults
+      (insertBinders binders sc)
+      loc
+      gs
+      (sharedFaults binders loc acc)
+  walk scope2 loc body acc1
+
+guardArmFaults : Scope ->
+  Option Loc ->
+  GuardArm ->
+  List RefFault ->
+  List RefFault
+guardArmFaults sc loc (GuardArm gs body) acc =
+  let (scope2, acc1) = guardsFaults sc loc gs acc
+  walk scope2 loc body acc1
+
+-- Guards bind left to right: a `GBind` pattern scopes over the guards after it
+-- and the body, and the scope that results is returned for the body.
+guardsFaults : Scope ->
+  Option Loc ->
+  List Guard ->
+  List RefFault ->
+  (Scope, List RefFault)
+guardsFaults sc _ [] acc = (sc, acc)
+guardsFaults sc loc ((GBool e) :: rest) acc =
+  guardsFaults sc loc rest (walk sc loc e acc)
+guardsFaults sc loc ((GBind p e) :: rest) acc =
+  let binders = patBinders p
+  guardsFaults
+    (insertBinders binders sc)
+    loc
+    rest
+    (sharedFaults binders loc (walk sc loc e acc))
+
+stmtsFaults : Scope ->
+  Option Loc ->
+  List DoStmt ->
+  List RefFault ->
+  List RefFault
+stmtsFaults _ _ [] acc = acc
+stmtsFaults sc loc ((DoExpr e) :: rest) acc =
+  stmtsFaults sc loc rest (walk sc loc e acc)
+stmtsFaults sc loc ((DoAssign _ e) :: rest) acc =
+  stmtsFaults sc loc rest (walk sc loc e acc)
+stmtsFaults sc loc ((DoFieldAssign _ _ e) :: rest) acc =
+  stmtsFaults sc loc rest (walk sc loc e acc)
+stmtsFaults sc loc ((DoBind p e) :: rest) acc =
+  let binders = patBinders p
+  stmtsFaults
+    (insertBinders binders sc)
+    loc
+    rest
+    (sharedFaults binders loc (walk sc loc e acc))
+stmtsFaults sc loc ((DoLet _ isRec p e _) :: rest) acc =
+  let binders = patBinders p
+  let inner = insertBinders binders sc
+  stmtsFaults
+    inner
+    loc
+    rest
+    (walk (if isRec then inner else sc) loc e (sharedFaults binders loc acc))

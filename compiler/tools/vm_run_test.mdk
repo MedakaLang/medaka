@@ -252,6 +252,17 @@ runCase source wanted = withScratchDir (dir =>
           ))
           ["eval", "vm"]))
 
+test "VM and evaluator create and clean up private temporary entries" = runCase
+  """
+  import temp.{createDirIn, withFileIn}
+  main = do
+    dir <- createDirIn "."
+    empty <- withFileIn dir (path => readFile path)
+    () <- removeDir dir
+    Ok (empty == "")
+  """
+  ["Ok True\n"]
+
 test "VM CLI completes finite tail loops beyond a billion instructions" =
   expectEqual
     (Ok (0, "999996\n", ""))

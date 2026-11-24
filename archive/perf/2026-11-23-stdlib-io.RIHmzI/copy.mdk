@@ -1,0 +1,9 @@
+import fs.{copyFile}
+
+main = match args ()
+  [src, dst] => match copyFile src dst
+    Ok () => ()
+    Err e =>
+      ePutStrLn e
+      exit 1
+  _ => exit 2

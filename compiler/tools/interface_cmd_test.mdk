@@ -424,7 +424,7 @@ exitOf : Result String (Int, String, String) -> Int
 exitOf (Ok (code, _, _)) = code
 exitOf (Err _) = -1
 
-test "the writer leaves a fresh pair whose counters describe its rows, the same bytes twice" = withStagedStdlib
+test "the writer leaves a fresh pair whose counters describe its trees, the same bytes twice" = withStagedStdlib
   (dir => match runCommandBatch "env" 1 [writeArgv dir]
     [first] =>
       let a = readFile "\{dir}/core.mdke"
@@ -448,8 +448,8 @@ test "the writer leaves a fresh pair whose counters describe its rows, the same 
                   && not (isEmpty pe.peEvidence)
                   && length pe.peEvidence <= pe.peEvCounter)),
             labelFail
-              "the binder count is the rows'"
-              (expectEqual (length pe.peBinders) pe.peBinderCount),
+              "the binder count covers every row (the trees also mint ids no row records)"
+              (expectTrue (pe.peBinderCount >= length pe.peBinders)),
             labelFail
               "a fresh process hands out core's binder ordinals from 0"
               (expectEqual 0 pe.peBinderBase),

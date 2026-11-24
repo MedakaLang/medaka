@@ -1,0 +1,6 @@
+import lib.{c, Pair(..)}
+import mb.{TB(..), onlyMa}
+
+main =
+  println onlyMa
+  println (c (Pair True TB))

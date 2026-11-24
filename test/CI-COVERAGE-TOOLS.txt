@@ -598,6 +598,8 @@ test/lib_engines_differential  the BODY of the three-engine differential, not a 
                                would run every fixture a second time on top of the parts. It sits
                                outside `diff_compiler_*` so no pattern resolves to it. Its
                                behavior IS asserted — by the three part gates.
+test/grapheme_conformance_test.mdk  The Makefile target inlang-grapheme-conformance-test runs the Unicode
+                               boundary and count corpus in the in-language CI suite.
 test/regex_conformance_test.mdk  the RE2/Go conformance table for stdlib/regex.mdk (#2924,
                                S-regex-engine): deliberately not a test/gates.toml `run` target —
                                adding a brand-new gate mid-slice would hit [W-SHARD-DERIVED]'s

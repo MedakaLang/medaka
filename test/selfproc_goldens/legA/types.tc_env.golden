@@ -107,7 +107,6 @@ funClausePair : FunClause -> (List Pat, Expr)
 funDefs : List Decl -> List (String, (List Pat, Expr))
 graphAmbigValues : GraphCtx -> String -> List (String, List String)
 graphPubDefiners : GraphCtx -> String -> List (String, (String, String))
-growImplUniverse : List (IfaceRef, List Ty, List Require) -> ImplUniverse -> ImplUniverse
 hasImportDefiner : ModuleCtx -> String -> Bool
 headBucketKey : Option HeadKey -> RegKey
 headKindsIn : Map String (List (TabKey, List Kind)) -> TyConOrigin -> String -> Option (List Kind)
@@ -117,9 +116,6 @@ headTabOf : Option HeadKey -> Option TabKey
 headlessBucketKey : RegKey
 ieAddRows : List ImplRow -> ImplEnv -> ImplEnv
 ieAnyRowForIface : List ImplRow -> IfaceRef -> Bool
-ieBuildSnaps : List ImplRow -> List (Int, ImplUniverse)
-ieBuildSnapsGo : List ImplRow -> (List (Int, ImplUniverse), ImplUniverse) -> (List (Int, ImplUniverse), ImplUniverse)
-ieCandidacyVisibleAt : Int -> Int -> Bool
 ieCandidatesForIface : ImplEnv -> HeadKey -> IfaceRef -> List Mono -> List KeyEntry
 ieCandidatesForMethod : GraphCtx -> ImplEnv -> HeadKey -> String -> Option (List IfaceRef) -> List Mono -> List KeyEntry
 ieDefinesReqMethodAt : ImplEnv -> String -> Option HeadKey -> Bool
@@ -132,6 +128,7 @@ ieHeadCandidateExists : ImplEnv -> IfaceRef -> HeadKey -> Bool
 ieHeadRows : Option HeadKey -> ImplEnv -> List ImplRow
 ieImplExistsForHeadGo : GraphCtx -> List ImplRow -> String -> TabKey -> Option (List IfaceRef) -> Bool
 ieImplExistsForHeadOf : ModuleCtx -> ImplEnv -> String -> HeadKey -> Option (List IfaceRef) -> Bool
+ieInScope : ImplScope -> Int -> Bool
 ieIndexRows : List ImplRow -> ImplEnv -> ImplEnv
 ieInsertRow : ImplRow -> ImplEnv -> ImplEnv
 ieInsertRowAt : TabKey -> ImplRow -> ImplEnv -> ImplEnv
@@ -154,12 +151,9 @@ ieRowTys : ImplRow -> List Ty
 ieRowWithSeq : List ImplRow -> Int -> Option ImplRow
 ieRowsAll : ImplEnv -> List ImplRow
 ieRowsOwnedBy : Int -> ImplEnv -> List ImplRow
-ieRowsVisibleAt : Int -> ImplEnv -> List ImplRow
-ieSameOrdRun : Int -> List ImplRow -> List ImplRow -> (List ImplRow, List ImplRow)
-ieSnapAt : Int -> List (Int, ImplUniverse) -> ImplUniverse -> ImplUniverse
-ieSnapStep : List ImplRow -> (List (Int, ImplUniverse), ImplUniverse) -> (List (Int, ImplUniverse), ImplUniverse)
-ieSnapZero : (List (Int, ImplUniverse), ImplUniverse)
-ieUniverseAt : Int -> ImplEnv -> ImplUniverse
+ieScopeFor : String -> DeclEnvs -> ImplScope
+ieScopedFor : String -> DeclEnvs -> ImplEnv -> ImplEnv
+ieUniverse : ImplEnv -> ImplUniverse
 ifaceExportsIndex : GraphCtx -> Unit -> Map String (List (String, List String))
 ifaceMethodIdentPair : TyConOrigin -> IfaceMethod -> List (String, Ident)
 ifaceMethodNames : List IfaceMethod -> List String
@@ -184,9 +178,6 @@ importedBindings : UsePath -> Option (List (String, String))
 importerEdgeIndex : List (String, List Decl) -> Map String (List String) -> Map String (List String)
 importerReachGo : Map String (List String) -> List (String, List Decl) -> Map String (Map String Unit) -> Map String (Map String Unit)
 importerReachIndex : List (String, List Decl) -> Map String (Map String Unit)
-insertUnivImpl : ImplUniverse -> (IfaceRef, List Ty, List Require) -> ImplUniverse
-insertUnivImplAt : TabKey -> List Ty -> List Require -> ImplUniverse -> ImplUniverse
-insertUnivImplKeys : List TabKey -> List Ty -> List Require -> ImplUniverse -> ImplUniverse
 instRefMid : InstRef -> String
 instRefSeq : InstRef -> Int
 isHeadArg : Ty -> Bool
@@ -286,6 +277,7 @@ sameCeRowKinds : List CeRow -> List CeRow -> Bool
 sameIfaceDecl : IfaceRef -> IfaceRef -> Bool
 sameKindRows : List (Option (TabKey, List Kind)) -> List (Option (TabKey, List Kind)) -> Bool
 sameVarKinds : List (String, Kind) -> List (String, Kind) -> Bool
+scopeRows : ImplScope -> List ImplRow -> List ImplRow
 seedAlphaLets : TcEnv -> String -> Expr -> TcEnv
 selectIfaceRows : UsePath -> List (String, List String) -> List (String, List String)
 superLookup : GraphCtx -> IfaceRef -> Option (List String, List Super)

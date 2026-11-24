@@ -266,7 +266,7 @@ ownerNames (OwnerProp _ params) = flatMap propParamNames params
 ownerNames (OwnerLetGroup _ ps) = flatMap patNames ps
 
 propParamNames : PropParam -> List String
-propParamNames (PropParam _ _ ty) = tyNames ty
+propParamNames (PropParam _ _ _ ty) = tyNames ty
 
 -- The names an expression node writes itself: annotations, record and
 -- collection literals, operators.  Its patterns are `patNames`' business.
@@ -426,7 +426,7 @@ ownerNameSites (OwnerProp _ params) = map propParamNameSite params
 ownerNameSites (OwnerLetGroup _ ps) = flatMap patNameSites ps
 
 propParamNameSite : PropParam -> NameSite
-propParamNameSite (PropParam n l _) = NameSite n l SitePlain
+propParamNameSite (PropParam n l _ _) = NameSite n l SitePlain
 
 binderSite : BinderKind -> NameSite -> Site
 binderSite k (NameSite n l _) = plainSite n l k
@@ -731,7 +731,7 @@ walkAssign w scope loc x e =
 (DFunDef false "ownerNames" ((PCon "OwnerProp" PWild (PVar "params"))) (EApp (EApp (EVar "flatMap") (EVar "propParamNames")) (EVar "params")))
 (DFunDef false "ownerNames" ((PCon "OwnerLetGroup" PWild (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNames")) (EVar "ps")))
 (DTypeSig false "propParamNames" (TyFun (TyCon "PropParam") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "propParamNames" ((PCon "PropParam" PWild PWild (PVar "ty"))) (EApp (EVar "tyNames") (EVar "ty")))
+(DFunDef false "propParamNames" ((PCon "PropParam" PWild PWild PWild (PVar "ty"))) (EApp (EVar "tyNames") (EVar "ty")))
 (DTypeSig false "leafNames" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "leafNames" ((PCon "EAnnot" PWild (PVar "ty"))) (EApp (EVar "tyNames") (EVar "ty")))
 (DFunDef false "leafNames" ((PCon "EHeadAnnot" PWild (PVar "ty"))) (EApp (EVar "tyNames") (EVar "ty")))
@@ -827,7 +827,7 @@ walkAssign w scope loc x e =
 (DFunDef false "ownerNameSites" ((PCon "OwnerProp" PWild (PVar "params"))) (EApp (EApp (EVar "map") (EVar "propParamNameSite")) (EVar "params")))
 (DFunDef false "ownerNameSites" ((PCon "OwnerLetGroup" PWild (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNameSites")) (EVar "ps")))
 (DTypeSig false "propParamNameSite" (TyFun (TyCon "PropParam") (TyCon "NameSite")))
-(DFunDef false "propParamNameSite" ((PCon "PropParam" (PVar "n") (PVar "l") PWild)) (EApp (EApp (EApp (EVar "NameSite") (EVar "n")) (EVar "l")) (EVar "SitePlain")))
+(DFunDef false "propParamNameSite" ((PCon "PropParam" (PVar "n") (PVar "l") PWild PWild)) (EApp (EApp (EApp (EVar "NameSite") (EVar "n")) (EVar "l")) (EVar "SitePlain")))
 (DTypeSig false "binderSite" (TyFun (TyCon "BinderKind") (TyFun (TyCon "NameSite") (TyCon "Site"))))
 (DFunDef false "binderSite" ((PVar "k") (PCon "NameSite" (PVar "n") (PVar "l") PWild)) (EApp (EApp (EApp (EVar "plainSite") (EVar "n")) (EVar "l")) (EVar "k")))
 (DTypeSig false "patSites" (TyFun (TyCon "BinderKind") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Site")))))
@@ -987,7 +987,7 @@ walkAssign w scope loc x e =
 (DFunDef false "ownerNames" ((PCon "OwnerProp" PWild (PVar "params"))) (EApp (EApp (EDictApp "flatMap") (EVar "propParamNames")) (EVar "params")))
 (DFunDef false "ownerNames" ((PCon "OwnerLetGroup" PWild (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNames")) (EVar "ps")))
 (DTypeSig false "propParamNames" (TyFun (TyCon "PropParam") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "propParamNames" ((PCon "PropParam" PWild PWild (PVar "ty"))) (EApp (EVar "tyNames") (EVar "ty")))
+(DFunDef false "propParamNames" ((PCon "PropParam" PWild PWild PWild (PVar "ty"))) (EApp (EVar "tyNames") (EVar "ty")))
 (DTypeSig false "leafNames" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "leafNames" ((PCon "EAnnot" PWild (PVar "ty"))) (EApp (EVar "tyNames") (EVar "ty")))
 (DFunDef false "leafNames" ((PCon "EHeadAnnot" PWild (PVar "ty"))) (EApp (EVar "tyNames") (EVar "ty")))
@@ -1083,7 +1083,7 @@ walkAssign w scope loc x e =
 (DFunDef false "ownerNameSites" ((PCon "OwnerProp" PWild (PVar "params"))) (EApp (EApp (EMethodRef "map") (EVar "propParamNameSite")) (EVar "params")))
 (DFunDef false "ownerNameSites" ((PCon "OwnerLetGroup" PWild (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNameSites")) (EVar "ps")))
 (DTypeSig false "propParamNameSite" (TyFun (TyCon "PropParam") (TyCon "NameSite")))
-(DFunDef false "propParamNameSite" ((PCon "PropParam" (PVar "n") (PVar "l") PWild)) (EApp (EApp (EApp (EVar "NameSite") (EVar "n")) (EVar "l")) (EVar "SitePlain")))
+(DFunDef false "propParamNameSite" ((PCon "PropParam" (PVar "n") (PVar "l") PWild PWild)) (EApp (EApp (EApp (EVar "NameSite") (EVar "n")) (EVar "l")) (EVar "SitePlain")))
 (DTypeSig false "binderSite" (TyFun (TyCon "BinderKind") (TyFun (TyCon "NameSite") (TyCon "Site"))))
 (DFunDef false "binderSite" ((PVar "k") (PCon "NameSite" (PVar "n") (PVar "l") PWild)) (EApp (EApp (EApp (EVar "plainSite") (EVar "n")) (EVar "l")) (EVar "k")))
 (DTypeSig false "patSites" (TyFun (TyCon "BinderKind") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Site")))))

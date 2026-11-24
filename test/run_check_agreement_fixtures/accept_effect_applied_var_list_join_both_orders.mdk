@@ -1,0 +1,24 @@
+-- A flexible applied variable solved to a covariant constructor takes that
+-- constructor's variance, so lists of a pure and an effectful callback join in
+-- either argument order.
+-- Expected value from the source: `loud` (first call runs the second list),
+-- nothing (second call runs the pure list), then `done`.
+pick : f a -> f a -> f a
+pick _x y = y
+
+quiet : Unit -> Unit
+quiet _u = ()
+
+loud : Unit -> <Stdout> Unit
+loud _u = putStr "loud\n"
+
+runAll : List (Unit -> <e> Unit) -> <e> Unit
+runAll [] = ()
+runAll (g :: rest) =
+  g ()
+  runAll rest
+
+main =
+  runAll (pick [quiet] [loud])
+  runAll (pick [loud] [quiet])
+  println "done"

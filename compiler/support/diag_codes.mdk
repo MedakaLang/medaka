@@ -188,8 +188,8 @@ public export data DiagCode =
   | TImplTooSpecific
   | TIncompleteImpl
   | TInfiniteType
-  | TInitUnimportedImpl
   | TInternalOrdinal
+  | TInternalStamp
   | TMainUsed
   | TManifestEntry
   | TManifestInvalid
@@ -203,6 +203,7 @@ public export data DiagCode =
   | TNotAFunction
   | TOrPatternBinderTypes
   | TOrPatternTooMany
+  | TOrphanImpl
   | TPhantomMethod
   | TRecursiveAlias
   | TRequiresCycle
@@ -398,8 +399,8 @@ codeText TImplMissingRequires = "T-IMPL-MISSING-REQUIRES"
 codeText TImplTooSpecific = "T-IMPL-TOO-SPECIFIC"
 codeText TIncompleteImpl = "T-INCOMPLETE-IMPL"
 codeText TInfiniteType = "T-INFINITE-TYPE"
-codeText TInitUnimportedImpl = "T-INIT-UNIMPORTED-IMPL"
 codeText TInternalOrdinal = "T-INTERNAL-ORDINAL"
+codeText TInternalStamp = "T-INTERNAL-STAMP"
 codeText TMainUsed = "T-MAIN-USED"
 codeText TManifestEntry = "T-MANIFEST-ENTRY"
 codeText TManifestInvalid = "T-MANIFEST-INVALID"
@@ -413,6 +414,7 @@ codeText TNonrecValueLet = "T-NONREC-VALUE-LET"
 codeText TNotAFunction = "T-NOT-A-FUNCTION"
 codeText TOrPatternBinderTypes = "T-OR-PATTERN-BINDER-TYPES"
 codeText TOrPatternTooMany = "T-OR-PATTERN-TOO-MANY"
+codeText TOrphanImpl = "T-ORPHAN-IMPL"
 codeText TPhantomMethod = "T-PHANTOM-METHOD"
 codeText TRecursiveAlias = "T-RECURSIVE-ALIAS"
 codeText TRequiresCycle = "T-REQUIRES-CYCLE"
@@ -510,11 +512,11 @@ allDiagCodes = [
   TFfiNoncrossable, TFfiNullary, TFfiReservedName, TFfiUnboundHost,
   TFfiUnknownHost, TFfiUnlabelled, TFieldNotInAllCtors, TFieldPositionDiffers,
   TFieldTypeDiffers, TFileBoundValue, TImplKindMismatch, TImplMissingRequires,
-  TImplTooSpecific, TIncompleteImpl, TInfiniteType, TInitUnimportedImpl,
-  TInternalOrdinal, TMainUsed, TManifestEntry, TManifestInvalid,
-  TManifestWrapper, TMethodMismatch, TMissingConstraint, TMissingField,
-  TMissingSuperImpl, TNoImpl, TNonrecValueLet, TNotAFunction,
-  TOrPatternBinderTypes, TOrPatternTooMany, TPhantomMethod, TRecursiveAlias,
+  TImplTooSpecific, TIncompleteImpl, TInfiniteType, TInternalOrdinal,
+  TInternalStamp, TMainUsed, TManifestEntry, TManifestInvalid, TManifestWrapper,
+  TMethodMismatch, TMissingConstraint, TMissingField, TMissingSuperImpl,
+  TNoImpl, TNonrecValueLet, TNotAFunction, TOrPatternBinderTypes,
+  TOrPatternTooMany, TOrphanImpl, TPhantomMethod, TRecursiveAlias,
   TRequiresCycle, TRequiresDepth, TRequiresUnrouted, TResidual,
   TSigOverExpansive, TTargetCapability, TTargetNoBinding, TTargetNotProvided,
   TToplevelEffect, TTypeMismatch, TTypeTooGeneral, TUnbound, TUnknownCtor,

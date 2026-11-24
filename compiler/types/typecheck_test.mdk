@@ -508,11 +508,10 @@ numericSchemeObserved key source =
 
 numericImportedObserved : Bool -> (Int, List NumericTraceView)
 numericImportedObserved reverseOrder =
-  let shape = ("numeric_shape", "public export data N = N Int")
   let numeric = (
     "numeric_impl",
     joinNl [
-      "import numeric_shape.{N(..)}",
+      "public export data N = N Int",
       "impl Num N where",
       "  fromInt n = N n",
     ],
@@ -520,7 +519,7 @@ numericImportedObserved reverseOrder =
   let forge = (
     "numeric_forge",
     joinNl [
-      "import numeric_shape.{N(..)}",
+      "import numeric_impl.{N(..)}",
       "export interface Forge a where",
       "  fromInt : Int -> a",
       "impl Forge N where",
@@ -529,19 +528,14 @@ numericImportedObserved reverseOrder =
   )
   let imports =
     if reverseOrder then
-      ["import numeric_forge.{Forge, fromInt}", "import numeric_impl"]
+      ["import numeric_forge.{Forge, fromInt}", "import numeric_impl.{N}"]
     else
-      ["import numeric_impl", "import numeric_forge.{Forge, fromInt}"]
+      ["import numeric_impl.{N}", "import numeric_forge.{Forge, fromInt}"]
   let entry = (
     "numeric_entry",
-    joinNl
-      (["import numeric_shape.{N}"] ++ imports ++ ["value : N", "value = 1"]),
+    joinNl (imports ++ ["value : N", "value = 1"]),
   )
-  let sources =
-    if reverseOrder then
-      [shape, forge, numeric, entry]
-    else
-      [shape, numeric, forge, entry]
+  let sources = [numeric, forge, entry]
   let sink = beginNumericPredicateTrace ()
   let (results, gctx) =
     chainDiagsGraph
@@ -565,7 +559,7 @@ test "numeric predicates survive module and import order permutations" =
       [NPTProduced, NPTChecked, NPTReturn]
       (numericStages (snd forward)),
     expectEqual
-      [("core::Num", "Num", "core::Num|numeric_shape.N|[]")]
+      [("core::Num", "Num", "core::Num|numeric_impl.N|[]")]
       (map
         (view => (view.ntvInterface, view.ntvSelected, view.ntvRoute))
         (filter (view => view.ntvStage == NPTReturn) (snd forward))),
@@ -925,11 +919,10 @@ test "generic remainder uses the same scoped Num evidence route" =
 
 arithmeticImportedObserved : Bool -> (Int, List NumericTraceView)
 arithmeticImportedObserved reverseOrder =
-  let shape = ("arithmetic_shape", "public export data Box a = Box a")
   let numeric = (
     "arithmetic_numeric",
     joinNl [
-      "import arithmetic_shape.{Box(..)}",
+      "public export data Box a = Box a",
       "impl Num (Box a) requires Num a where",
       "  add x _ = x",
       "  sub x _ = x",
@@ -945,7 +938,7 @@ arithmeticImportedObserved reverseOrder =
   let forge = (
     "arithmetic_forge",
     joinNl [
-      "import arithmetic_shape.{Box}",
+      "import arithmetic_numeric.{Box}",
       "export interface Forge a where",
       "  add : a -> a -> a",
       "  rem : a -> a -> a",
@@ -958,18 +951,17 @@ arithmeticImportedObserved reverseOrder =
     if reverseOrder then
       [
         "import arithmetic_forge.{Forge, add, rem}",
-        "import arithmetic_numeric",
+        "import arithmetic_numeric.{Box(..)}",
       ]
     else
       [
-        "import arithmetic_numeric",
+        "import arithmetic_numeric.{Box(..)}",
         "import arithmetic_forge.{Forge, add, rem}",
       ]
   let entry = (
     "arithmetic_entry",
     joinNl
-      (["import arithmetic_shape.{Box(..)}"]
-        ++ imports
+      (imports
         ++ [
           "left : Box Int",
           "left = Box 12",
@@ -987,11 +979,7 @@ arithmeticImportedObserved reverseOrder =
           "remValue = left % right",
         ]),
   )
-  let sources =
-    if reverseOrder then
-      [shape, forge, numeric, entry]
-    else
-      [shape, numeric, forge, entry]
+  let sources = [numeric, forge, entry]
   let sink = beginNumericPredicateTrace ()
   let (results, gctx) =
     chainDiagsGraph
@@ -1029,35 +1017,35 @@ test "arithmetic collision imports select the exact Num row and prerequisites" =
           "binding:remValue",
           "core::Num",
           "core::Num",
-          "core::Num|(arithmetic_shape.Box a)|[]",
+          "core::Num|(arithmetic_numeric.Box a)|[]",
           ["core::Num|Int|[]"],
         ),
         (
           "binding:divValue",
           "core::Num",
           "core::Num",
-          "core::Num|(arithmetic_shape.Box a)|[]",
+          "core::Num|(arithmetic_numeric.Box a)|[]",
           ["core::Num|Int|[]"],
         ),
         (
           "binding:mulValue",
           "core::Num",
           "core::Num",
-          "core::Num|(arithmetic_shape.Box a)|[]",
+          "core::Num|(arithmetic_numeric.Box a)|[]",
           ["core::Num|Int|[]"],
         ),
         (
           "binding:subValue",
           "core::Num",
           "core::Num",
-          "core::Num|(arithmetic_shape.Box a)|[]",
+          "core::Num|(arithmetic_numeric.Box a)|[]",
           ["core::Num|Int|[]"],
         ),
         (
           "binding:addValue",
           "core::Num",
           "core::Num",
-          "core::Num|(arithmetic_shape.Box a)|[]",
+          "core::Num|(arithmetic_numeric.Box a)|[]",
           ["core::Num|Int|[]"],
         ),
       ]
@@ -1224,8 +1212,9 @@ test "an unsigned recursive sibling cannot default a declared numeric root" =
 test "an erased sibling defaults its own contract copy; an expansive sibling fixes the universal" =
   let floatInstance =
     joinNl [
-        "impl Num Float where",
-        "  fromInt _ = 0.0",
+        "data Fl = Fl Int",
+        "impl Num Fl where",
+        "  fromInt n = Fl n",
       ]
       ++ "\n"
   let erased =
@@ -1236,7 +1225,7 @@ test "an erased sibling defaults its own contract copy; an expansive sibling fix
         "signed : Num a => Int -> a",
         "signed n = if ping n == 0 then fromInt n else fromInt n",
         "ping n = if n == 0 then 1 else consume (signed (n - 1))",
-        "floating : Float",
+        "floating : Fl",
         "floating = signed 2",
       ]
   let expansive =
@@ -1245,7 +1234,7 @@ test "an erased sibling defaults its own contract copy; an expansive sibling fix
         "signed : Num a => Int -> a",
         "signed n = if n == 0 then ping else fromInt n",
         "ping = signed 1",
-        "floating : Float",
+        "floating : Fl",
         "floating = signed 0",
       ]
   expectAll
@@ -1257,7 +1246,7 @@ test "an erased sibling defaults its own contract copy; an expansive sibling fix
             ++ joinNl [
               "signed : Num a => Int -> a",
               "signed n = fromInt n",
-              "floating : Float",
+              "floating : Fl",
               "floating = signed 2",
             ])),
       expectEqual [] (declaredNumErrorCodes erased),
@@ -3623,10 +3612,11 @@ test "an impl over an alias head is selected for the alias's expansion" = expect
         ([], "LB")
         (aliasHeadOutcome
           (aliasHeadModule [
-            "type LB = List Bool",
+            "data Color = Red",
+            "type LB = List Color",
             "impl Shw LB where",
             "  shw _ = \"LB\"",
-            "main = shw [True]",
+            "main = shw [Red]",
           ])),
     ),
     (
@@ -3688,30 +3678,21 @@ aliasHeadSelection aliased =
           "main = sup [True]",
         ]))
 
--- The alias is private to `lib`, so only an expansion made with `lib`'s own
--- aliases sees that `lib`'s impl and `entry`'s overlap.
+-- Both impls sit in the one module that may declare them; the alias spelling
+-- and the expansion are the same head, so they conflict under either spelling.
 aliasHeadCoherence : Bool -> (List String, String)
-aliasHeadCoherence aliased = aliasHeadOutcome [
-  (
-    "lib",
-    joinNl [
+aliasHeadCoherence aliased =
+  aliasHeadOutcome
+    (aliasHeadModule [
       "type LB = List Bool",
-      "export interface Nm a where",
+      "interface Nm a where",
       "  nm : a -> String",
       "impl Nm \{aliasHeadSpelling aliased} where",
-      "  nm _ = \"lib\"",
-    ],
-  ),
-  (
-    "entry",
-    joinNl [
-      "import lib.{Nm, nm}",
+      "  nm _ = \"first\"",
       "impl Nm (List Bool) where",
-      "  nm _ = \"entry\"",
+      "  nm _ = \"second\"",
       "main = nm [True]",
-    ],
-  ),
-]
+    ])
 
 -- The alias heads the super's impl, so the check that `impl Sub (List Bool)` has
 -- its super finds that impl through the alias.
@@ -3950,15 +3931,19 @@ collisionSuperConstruction collides =
   ]
 
 -- `lib`'s impl is the more specific of the three heads when only spellings are
--- compared, so the ranking must see the entry module's own two impls alone.
+-- compared, so the ranking must rank the entry module's own `List (ty a)` above
+-- `lib`'s general impl and ignore `lib`'s same-spelled one.
 collisionMinOrder : Bool -> (List String, String)
 collisionMinOrder collides =
   let ty = collisionSpelling collides
   aliasHeadOutcome [
-    collisionLib ["impl Sup (List (Box Bool)) where", "  sup _ = \"lib\""],
-    collisionEntry ty [
+    collisionLib [
       "impl Sup (List a) where",
       "  sup _ = \"general\"",
+      "impl Sup (List (Box Bool)) where",
+      "  sup _ = \"lib\"",
+    ],
+    collisionEntry ty [
       "impl Sup (List (\{ty} a)) where",
       "  sup _ = \"entry\"",
       "main = sup [\{ty} True]",
@@ -4071,52 +4056,43 @@ arrowHeadGeneral arrow = if arrow then "(a -> b)" else "(Box b)"
 arrowHeadValue : Bool -> String
 arrowHeadValue arrow = if arrow then "isPos" else "(Box True)"
 
-arrowHeadLib : (String, String)
-arrowHeadLib = (
-  "lib",
-  joinNl [
-    "export interface Show2 a where",
-    "  show2 : a -> String",
-    "impl Show2 Int where",
-    "  show2 _ = \"i\"",
-    "public export data Box a = Box a",
-    "export interface Sel a where",
-    "  sel : a -> String",
-    "impl Sel a where",
-    "  sel _ = \"GEN\"",
-    "export interface Sup a where",
-    "  sup : a -> String",
-    "export interface Sub a requires Sup a where",
-    "  sub : a -> String",
-    "impl Sup a where",
-    "  sup _ = \"GEN\"",
-    "export interface Lone a where",
-    "  lone : a -> String",
-    "export interface LoneSub a requires Lone a where",
-    "  loneSub : a -> String",
-    "export interface R a where",
-    "  r : a -> String",
-    "impl R a where",
-    "  r _ = \"GEN\"",
-    "export interface Mo a where",
-    "  mo : a -> String",
-  ],
-)
-
-arrowHeadEntry : List String -> (List String, String)
-arrowHeadEntry lines = aliasHeadOutcome [
-  arrowHeadLib,
-  (
-    "entry",
-    joinNl
-      ([
-          "import lib.*",
-          "isPos : Int -> Bool",
-          "isPos _ = True",
-        ]
-        ++ lines),
-  ),
+arrowHeadLib : List String
+arrowHeadLib = [
+  "export interface Show2 a where",
+  "  show2 : a -> String",
+  "impl Show2 Int where",
+  "  show2 _ = \"i\"",
+  "public export data Box a = Box a",
+  "export interface Sel a where",
+  "  sel : a -> String",
+  "impl Sel a where",
+  "  sel _ = \"GEN\"",
+  "export interface Sup a where",
+  "  sup : a -> String",
+  "export interface Sub a requires Sup a where",
+  "  sub : a -> String",
+  "impl Sup a where",
+  "  sup _ = \"GEN\"",
+  "export interface Lone a where",
+  "  lone : a -> String",
+  "export interface LoneSub a requires Lone a where",
+  "  loneSub : a -> String",
+  "export interface R a where",
+  "  r : a -> String",
+  "impl R a where",
+  "  r _ = \"GEN\"",
+  "export interface Mo a where",
+  "  mo : a -> String",
 ]
+
+-- One module holds the interfaces, their general fallback impls and the entry's
+-- impls: an arrow head has no declaring module, so only the interface's module
+-- may write an impl over it.
+arrowHeadEntry : List String -> (List String, String)
+arrowHeadEntry lines =
+  aliasHeadOutcome
+    (aliasHeadModule
+      (arrowHeadLib ++ ["isPos : Int -> Bool", "isPos _ = True"] ++ lines))
 
 arrowHeadSelection : Bool -> (List String, String)
 arrowHeadSelection arrow = arrowHeadEntry [
@@ -4346,8 +4322,8 @@ test "a mixed goal in an impl body is declared or rejected there" = expectEach [
   ),
 ]
 
--- A declared `Num` impl over an arrow answers a literal at that arrow, as one over a
--- `Box` does; a literal applied as a function is rejected where it is used.
+-- A declared `Num` impl over a local `Box` answers a literal at that type; over an
+-- arrow, which has no declaring module, the impl is an orphan of the prelude's `Num`.
 arrowNumOutcome : List String -> (List String, String)
 arrowNumOutcome lines =
   preludeOutcome numericPreludeSource (aliasHeadModule lines)
@@ -4374,8 +4350,14 @@ arrowNumImpl arrow =
       "main = unbox v 0",
     ]
 
-test "a Num impl over an arrow is selected like one over a Box" =
-  aliasHeadVerdicts ([], "FN") arrowNumImpl
+test "a Num impl over a local Box is selected; one over an arrow is an orphan" = expectEach
+  [
+    ("local Box", expectEqual ([], "FN") (arrowNumImpl False)),
+    (
+      "arrow",
+      expectEqual (["T-ORPHAN-IMPL"], "") (arrowNumImpl True),
+    ),
+  ]
 
 test "a literal applied as a function is rejected at its use" = expectEach [
   (
@@ -5410,7 +5392,7 @@ methodEvInExpr target (ELoc _ expr) = methodEvInExpr target expr
 methodEvInExpr target (EApp fn arg) = match methodEvInExpr target fn
   Some ev => Some ev
   None => methodEvInExpr target arg
-methodEvInExpr _ (ELit _ | EVar _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EDictAt _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+methodEvInExpr _ (ELit _ | EVar _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EDictAt _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
 methodEvInDecls : String -> List Decl -> Option EvId

@@ -175,6 +175,15 @@ test "inferParamPolarities reads each parameter against the given variants with 
     _ => ["<no data decl>"]
   expectEqual ["co", "contra"] rows
 
+test "an extern data parameter is invariant, where a constructor-less data parameter is phantom" =
+  let rows = chainRows [
+    moduleOf 1 "export extern data Chan a\nexport data Tag a = Tag Int",
+  ]
+  expectAll [
+    expectEqual (Some ["inv"]) (lookup "Chan" rows),
+    expectEqual (Some ["co"]) (lookup "Tag" rows),
+  ]
+
 test "recordParamPolarities publishes phantom as covariant and keeps the newest push first" =
   let m = blankModuleCtx (probeGraphCtx ()) "probe"
   let pushed = match parse "export data Ph a = Ph Int"

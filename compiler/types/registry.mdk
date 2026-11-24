@@ -473,14 +473,9 @@ mregAdd ident v mr = mregAddK (regKeyOf ident) v mr
 -- ONE of the two buckets that needs it. Attributing it to both overstates it, so
 -- name which is which.
 --
--- 🚨 ANCHOR: the two buckets are `ImplUniverse`'s, written by `insertUnivImplAt`
--- (`types/typecheck.mdk`). This paragraph named their
--- CARRIERS instead — the concrete and headless obligation-universe `CrossRun`
--- accumulators — and those three fields are now DELETED: the Module path's
--- universe is a projection of stage K's `IE` (`ieUniverseAt`, selecting from the
--- per-ordinal `ieUnivSnaps`), and the Flat path still calls `buildImplUniverse`.
--- The property below is unchanged and still live; only the names it can be
--- grepped by moved, from the retired refs to the value they held.
+-- The two buckets are `ImplUniverse`'s, a view of `ImplEnv`'s `ieConcrete`
+-- and `ieHeadless`, written by `ieInsertRowAt` (`types/tc_env.mdk`).  The property
+-- below holds there, not in a per-universe accumulator.
 --
 --   * the HEADLESS bucket (`univHeadless`) — THIS is the first-match reader.
 --     `findMatchingImplReqsU` reaches it directly, on both its clauses, as
@@ -492,27 +487,15 @@ mregAdd ident v mr = mregAddK (regKeyOf ident) v mr
 --     read by `findMatchingImplReqsU` at all. That function's concrete arm goes
 --     through `concreteReqMatchByIface` → `ieSelectRowByIface`, which reads
 --     `bodyImplEnvRef` — a DIFFERENT table (and a DIFFERENT population: the
---     graph-global `IE`; the order argument here is unaffected, since
+--     module's scoped `IE`; the order argument here is unaffected, since
 --     neither table is this bucket). The concrete bucket's own
 --     readers are `univConcreteBucket`'s, `implMatchesU`, `implMatchesWithReqsU`
 --     and `oblCallVerdict`, and all are boolean EXISTENCE tests
 --     (`bucketArgsMatch`/`bucketRecvMatch`, `||`-folded), for which bucket
 --     order is immaterial.
 --
--- A-3.4 PR2 ADDED A THIRD WRITER OF THE SAME ORDER PROPERTY, so it is a SET of
--- three and not a pair. That writer is now `ieSnapStep`
--- (`compiler/types/typecheck.mdk`), which folds `growImplUniverse` -- i.e.
--- `insertUnivImpl`, i.e. this same append through `insertUnivImplAt` -- over one
--- ordinal-ordered RUN of rows to extend a prefix snapshot.
---
--- It has TWO callers, and the pair is the re-read this paragraph asked for: the
--- whole-list `ieBuildSnapsGo`, which splits `ieRows` into same-ordinal runs, and
--- `buildImplEnvGo`, which hands it one module's rows as the envelope fold reaches
--- them. The order property survives both because a module's rows all carry that
--- module's ordinal and the envelope walks ordinals ascending, so the two spellings
--- present the SAME rows in the SAME order to the same writer. A further edit that
--- gives `IE` an insert path not routed through `ieSnapStep` owes this paragraph
--- another re-read.
+-- `ieInsertRowAt` is the only writer into `IE`'s two interface-keyed buckets, so an
+-- insert path that does not go through it owes this paragraph another re-read.
 --
 -- Both writers have always spelled `bucketOf k ++ [x]`; this is that spelling,
 -- once, inside the abstraction, at the same O(bucket) cost per add. Keeping the

@@ -2448,6 +2448,54 @@ emitFileExtern : Emit ->
   String ->
   List CExpr ->
   (String, LTy)
+emitFileExtern e env "fileOpenReadRaw" args = match emitArgs e env args
+  [a, b] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_file_open_read" (i64Ops [a, b]))
+    (r, LTCon)
+  _ => panic "llvm: fileOpenReadRaw takes 1 arguments and its grant"
+emitFileExtern e env "fileOpenWriteRaw" args = match emitArgs e env args
+  [a, b] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_file_open_write" (i64Ops [a, b]))
+    (r, LTCon)
+  _ => panic "llvm: fileOpenWriteRaw takes 1 arguments and its grant"
+emitFileExtern e env "fileReadRaw" args = match emitArgs e env args
+  [a, b, c, d] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_file_read" (i64Ops [a, b, c, d]))
+    (r, LTCon)
+  _ => panic "llvm: fileReadRaw takes 3 arguments and its grant"
+emitFileExtern e env "fileWriteRaw" args = match emitArgs e env args
+  [a, b, c, d] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_file_write" (i64Ops [a, b, c, d]))
+    (r, LTCon)
+  _ => panic "llvm: fileWriteRaw takes 3 arguments and its grant"
+emitFileExtern e env "fileSeekReadRaw" args = match emitArgs e env args
+  [a, b, c, d] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_file_seek_read" (i64Ops [a, b, c, d]))
+    (r, LTCon)
+  _ => panic "llvm: fileSeekReadRaw takes 3 arguments and its grant"
+emitFileExtern e env "fileSeekWriteRaw" args = match emitArgs e env args
+  [a, b, c, d] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_file_seek_write" (i64Ops [a, b, c, d]))
+    (r, LTCon)
+  _ => panic "llvm: fileSeekWriteRaw takes 3 arguments and its grant"
+emitFileExtern e env "fileCloseReadRaw" args = match emitArgs e env args
+  [a, b, c] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_file_close_read" (i64Ops [a, b, c]))
+    (r, LTCon)
+  _ => panic "llvm: fileCloseReadRaw takes 2 arguments and its grant"
+emitFileExtern e env "fileCloseWriteRaw" args = match emitArgs e env args
+  [a, b, c] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_file_close_write" (i64Ops [a, b, c]))
+    (r, LTCon)
+  _ => panic "llvm: fileCloseWriteRaw takes 2 arguments and its grant"
 emitFileExtern e env "readFile" args = match emitArgs e env args
   [p, g] =>
     let r = freshReg e
@@ -2460,6 +2508,19 @@ emitFileExtern e env "hashFile" args = match emitArgs e env args
     emit e (rtLine e r "i64" "mdk_hash_file" (i64Ops [p, g]))
     (r, LTCon)
   _ => panic "llvm: hashFile takes one argument and its grant"
+emitFileExtern e env "copyFileRaw" args = match emitArgs e env args
+  [src, dst, srcGrant, dstGrant] =>
+    let result = freshReg e
+    emit
+      e
+      (rtLine
+        e
+        result
+        "i64"
+        "mdk_copy_file"
+        (i64Ops [src, dst, srcGrant, dstGrant]))
+    (result, LTCon)
+  _ => panic "llvm: copyFileRaw takes two paths and their grants"
 emitFileExtern e env "readFileBytes" args = match emitArgs e env args
   [p, g] =>
     let r = freshReg e
@@ -2544,6 +2605,14 @@ emitFileExtern e env "readExactly" args = match emitArgs e env args
     emit e (rtLine e r "i64" "mdk_read_exactly" (i64Ops [n]))
     (r, LTCon)
   _ => panic "llvm: readExactly takes one (Int) argument"
+emitFileExtern e env "createPrivateEntryRaw" args = match emitArgs e env args
+  [p, directory, g] =>
+    let r = freshReg e
+    emit
+      e
+      (rtLine e r "i64" "mdk_create_private_entry" (i64Ops [p, directory, g]))
+    (r, LTCon)
+  _ => panic "llvm: createPrivateEntryRaw takes two arguments and its grant"
 emitFileExtern e env "makeDir" args = match emitArgs e env args
   [p, g] =>
     let r = freshReg e

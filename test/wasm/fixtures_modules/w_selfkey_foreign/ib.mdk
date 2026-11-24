@@ -1,2 +1,7 @@
+import common.{T}
+
 export interface IB a where
   walk : a -> Int -> Int
+
+export impl IB T where
+  walk _ n = n + 100

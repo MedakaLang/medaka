@@ -1,0 +1,7 @@
+import seq as S
+
+main =
+  S.unfold (n => Some (n, n + 1)) 1
+    |> S.filter (n => bitAnd n 1 == 0)
+    |> S.take 6
+    |> S.fold (+) 0

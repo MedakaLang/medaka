@@ -43,7 +43,7 @@ def grade(rows, pins, patches, out, root):
     operations = ('read', 'hash', 'read-bytes', 'write', 'append', 'telemetry', 'write-bytes', 'write-mode', 'fsync')
     expected = {'alias_%d_%d_%s' % (fd, alias, op) for fd in (0, 1) for alias in range(4) for op in operations}
     expected |= {prefix + op for prefix in ('caller_null_', 'pathname_control_') for op in operations}
-    expected |= set('required_read_source required_read_config required_write required_append required_telemetry required_write-bytes required_write-mode required_scratch_create required_regular_fsync directory_fsync directory_control identity_write_control identity_read_control worker_piped worker_null owner_disabled_control owner_overlap ambient_control sticky_control setup_rollback rollback_disabled_control cleanup_control compiled_legacy_guard compiled_partial_read_control compiled_lossy_read_control'.split())
+    expected |= set('required_read_source required_read_config required_write required_append required_telemetry required_write-bytes required_write-mode required_scratch_create required_regular_fsync required_copy directory_fsync directory_control identity_write_control identity_read_control worker_piped worker_null owner_disabled_control owner_overlap ambient_control sticky_control setup_rollback rollback_disabled_control cleanup_control compiled_legacy_guard compiled_partial_read_control compiled_lossy_read_control'.split())
     names = [r['name'] for r in cases]
     require(len(names) == len(set(names)) and set(names) == expected, 'lease case matrix mismatch')
     require(all(r['rc'] == (77 if r['name'] in ('owner_disabled_control', 'setup_rollback', 'cleanup_control') else 0) and r['stderr_hex'] == '' and r['fixture_reaped'] and r['worker_pids_absent'] for r in cases), 'case execution or cleanup')
@@ -54,10 +54,17 @@ def grade(rows, pins, patches, out, root):
         name = item['transformed']
         require(name in patches, 'transformation pins')
         require(digest(out / name) == item['sha256'] and digest(out / (name + '.patch')) == item['patch_sha256'], 'transformation bytes')
+        if name == 'stdio_lease_runtime.c':
+            require((item['open_replacements'], item['fopen_replacements'], item['tmpfile_replacements']) == (7, 9, 1),
+                    'content descriptor inventory')
     require(len(by_name['experimental_transformation']['files']) == len(patches), 'transformation count')
     for r in cases:
         if r['name'].startswith(('alias_', 'caller_null_')):
             require(r['endpoint_hex'] == '' and r['remaining_hex'] == '00ff41c3285a', 'protected endpoint effect')
+    copy = by_name['required_copy']
+    require(value(copy, 'content_ok') == 1 and value(copy, 'temporary_spool') == 1 and
+            copy['endpoint_hex'] == '' and copy['remaining_hex'] == '00ff41c3285a' and
+            (out / 'copy-destination').read_bytes() == b'\x00\xffstaged-copy\n', 'copy spool')
     require(by_name['identity_write_control']['endpoint_hex'] == '42595445530a', 'identity control effect')
     require(by_name['identity_read_control']['remaining_hex'] == '' and
             by_name['identity_read_control']['endpoint_hex'] == '', 'identity read effect')

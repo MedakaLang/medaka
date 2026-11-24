@@ -11,6 +11,7 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  SigVars(..),
   BuiltinClass(..),
   CohSweep(..),
   DeclaringBinder(..),
@@ -79,12 +80,14 @@ import types.tc_diag_text.{
   backticked,
   cohCrossModuleMsg,
   cohIncomparableHelp,
+  cohUnrelatedMsg,
   cohOverlapMsg,
   cohPreludeOverlapMsg,
   collapsesTyvarsMsg,
   derivableIface,
   implGoalFixesHeadMsg,
   implHeadIndexMsg,
+  implHeadQualifierMsg,
   implKindMismatchMsg,
   implTupleHeadKindMsg,
   methodBodyLaunderMsg,
@@ -103,7 +106,6 @@ import types.tc_state.{
   currentScopeStore,
   defaultReceiverOrdinal,
   dynAtIfSome,
-  emptySigVars,
   envAtIfSome,
   mctxAtIfSome,
   wMark,
@@ -136,7 +138,6 @@ import types.tc_env.{
   ieRowOrd,
   ieRowsAll,
   ieRowsOwnedBy,
-  ieRowsVisibleAt,
   ieRowTriple,
   ifaceTabKey,
   instRefMid,
@@ -157,7 +158,6 @@ import types.tc_unify.{
   closeScope,
   enterLevel,
   exitLevel,
-  freshAuthBinderRanged,
   freshTvMap,
   instantiateMethodTracked,
   rowInto,
@@ -165,20 +165,17 @@ import types.tc_unify.{
 }
 import types.tc_decls_types.{
   KindScope,
-  authArgBindersIn,
   bindingForceFromAst,
   fromAstType,
   fromAstTypeE,
   kindsEq,
   recoveredScope,
   reportWrittenKinds,
-  patternSlotNamesIn,
   rowArgNamesIn,
   sigConstraintsOf,
-  sigVarsWithAuths,
 }
 import types.tc_decls.{
-  dedupBinders,
+  implHeadScope,
   methodSchemesPure,
   sigToSchemeTvsIn,
   sigVarsFor,
@@ -269,7 +266,7 @@ import types.repr.{
   IfaceRef(..), Mono(..), lookupAssocI, normalize, ppEach, ppTy, ppTyAtom
 }
 import map.{Map(..)}
-import support.ordmap.{omEmpty, omFromNames, omHasKey, OrdMap}
+import support.ordmap.{omEmpty, omFromNames, omHasKey, omLookup, OrdMap}
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..)}
 import support.util.{
@@ -287,7 +284,7 @@ import support.util.{
 }
 import list.{drop, get, range, reverse, zip}
 import string.{join}
-import types.effect_rows.{effrowNorm}
+import types.effect_rows.{EffRow(..), effrowNorm}
 import frontend.desugar.{exprSpanLoc}
 import frontend.resolve.{firstExprLoc}
 import types.route_key.{ifaceWordOf}
@@ -552,27 +549,21 @@ numChannelRootSet obls channels =
 -- across args, e.g. `Conv a a`, is the SAME fresh tyvar — the oracle shares one
 -- tbl across the whole impl head; distinct impls get distinct ids).
 cohFreshTys : ModuleCtx -> List Ty -> List Mono
-cohFreshTys mctx tys = snd (implHeadMonos mctx tys)
+cohFreshTys mctx tys = match implHeadMonos mctx tys
+  (_, _, heads) => heads
 
 -- An impl head's variables under their declared kinds: a name in an
 -- `Authority`-kinded slot (`impl Eq (Handle p)`) is an authority binder, as
 -- in a signature; every other bare name is a type variable.  One map is
 -- shared across the head's arguments, so a name reused across them is one
 -- variable.
-implHeadMonos : ModuleCtx -> List Ty -> (List (String, Mono), List Mono)
+implHeadMonos : ModuleCtx ->
+  List Ty ->
+  (List (String, Mono), SigVars, List Mono)
 implHeadMonos mctx tys =
   each (checkImplHeadIndices mctx) tys
-  let auths = dedupBinders (flatMap (authArgBindersIn mctx) tys) []
-  let pats = flatMap (patternSlotNamesIn mctx) tys
-  let tvMap =
-    freshTvMap
-      mctx
-      (removeAllS (map fst auths) (dedup (flatMap tyVarNames tys)))
-  let etbl =
-    sigVarsWithAuths
-      (map (b => freshAuthBinderRanged mctx (contains (fst b) pats) b) auths)
-      emptySigVars
-  (tvMap, map (fromAstTypeE mctx etbl tvMap) tys)
+  each (checkImplHeadQualifiers mctx) tys
+  implHeadScope mctx tys
 
 -- An instance is chosen by its head's type constructor and the index is
 -- erased, so an impl covers every index of the head: an `Authority` slot of
@@ -596,6 +587,30 @@ checkImplHeadIndices mctx (TyApp a b) = match tyAppSpine (TyApp a b)
       _ => ()
   _ => ()
 checkImplHeadIndices _mctx _ = ()
+
+-- An instance head states no authority (EFFECTS-SEMANTICS §6.9): selection
+-- reads through a qualifier, and the instance holds at the unqualified type,
+-- so a qualifier a head writes could select nothing and bound nothing.
+checkImplHeadQualifiers : ModuleCtx -> Ty -> Unit
+checkImplHeadQualifiers mctx (TyQual inner terms loc) =
+  pushTypeErrorOncePerSite
+    mctx
+    TAuthorityKind
+    loc
+    (implHeadQualifierMsg (ppTy (TyQual inner terms loc)))
+  checkImplHeadQualifiers mctx inner
+checkImplHeadQualifiers mctx (TyApp a b) =
+  checkImplHeadQualifiers mctx a
+  checkImplHeadQualifiers mctx b
+checkImplHeadQualifiers mctx (TyFun a b) =
+  checkImplHeadQualifiers mctx a
+  checkImplHeadQualifiers mctx b
+checkImplHeadQualifiers mctx (TyTuple ts) =
+  each (checkImplHeadQualifiers mctx) ts
+checkImplHeadQualifiers mctx (TyEffect _ _ t | TyConstrained _ t | TyNamed _ t _) =
+  checkImplHeadQualifiers mctx t
+checkImplHeadQualifiers _mctx (TyVar _ | TyCon { tyConName = _ } | TyAuth _ _ | TyRow _ _ _) =
+  ()
 
 -- The `IE` row to `CohImpl` adapter: coherence's input.  Every one of the four
 -- things coherence judges on comes out of the row:
@@ -817,6 +832,15 @@ cohClassify sweep e1 xs ys mid1 mid2 (CohScan hard soft)
   -- would be a wrong classification, not a quieter one.
   | cohMutuallySubsumes xs ys = CohScan hard soft
   | not (cohSoftInScope sweep mid1 mid2) = CohScan hard soft
+  | cohUnrelated sweep mid1 mid2 =
+    CohScan
+      (cohKeepFirst
+        hard
+        (Some (
+          cohUnrelatedMsg (cohImplIfaceName e1) xs ys mid1 mid2,
+          cohImplLoc e1,
+        )))
+      soft
   | otherwise =
     CohScan
       hard
@@ -854,8 +878,24 @@ cohClassify sweep e1 xs ys mid1 mid2 (CohScan hard soft)
 --     arm answers `True` for a degenerate global input in which both ids are blank.
 cohSoftInScope : CohSweep -> String -> String -> Bool
 cohSoftInScope CohSweepOwn _ _ = True
-cohSoftInScope CohSweepGlobal "" "" = True
-cohSoftInScope CohSweepGlobal mid1 mid2 = cohIsCrossModule mid1 mid2
+cohSoftInScope (CohSweepGlobal _) "" "" = True
+cohSoftInScope (CohSweepGlobal _) mid1 mid2 = cohIsCrossModule mid1 mid2
+
+-- Whether an incomparable pair sits in two modules neither of which imports the
+-- other (DICT-SEMANTICS §8 I5.4).  Each module then reads only its own impl of the
+-- pair, so an open goal commits differently in each and no goal site in either
+-- sees the overlap.  A module `deReach` has no row for reaches nothing.
+cohUnrelated : CohSweep -> String -> String -> Bool
+cohUnrelated CohSweepOwn _ _ = False
+cohUnrelated (CohSweepGlobal reach) mid1 mid2 =
+  cohIsCrossModule mid1 mid2
+    && not (cohReaches reach mid1 mid2)
+    && not (cohReaches reach mid2 mid1)
+
+cohReaches : OrdMap (OrdMap Unit) -> String -> String -> Bool
+cohReaches reach from to = match omLookup from reach
+  Some row => omHasKey to row
+  None => False
 
 -- Which sweep OWNS a HARD (mutually-subsuming) pair.  #1449 / F8: the SAME rule as
 -- `cohSoftInScope`, and it is a delegation rather than a copy so the two classes can
@@ -1020,9 +1060,8 @@ cohPushSoft mctx (Some (msg, loc)) = pushCoherenceWarning mctx loc msg
 -- Checks each impl in [userDecls] against every direct super of its interface; see
 -- `checkImplSuperContexts`.  The supers come from `CE` at the reading ordinal [cur],
 -- keyed by the impl's `implOrigin`.  Existence of a super impl is asked of every
--- `IE` row in the graph (`ieRowsVisibleAt` reads `ieCandidacyVisibleAt`, the
--- predicate instance candidacy reads), so a super impl declared in a later module
--- counts, as it does for dispatch; a row counts only when its own interface identity
+-- `IE` row in [ie]'s scope (`ieRowsAll`: the module, the prelude and its transitive
+-- imports), as it is for dispatch; a row counts only when its own interface identity
 -- is the super's `superOrigin`, never a same-spelled interface.
 --
 -- The row list is bound here, once: it is O(rows), and the existence test runs per
@@ -1030,7 +1069,7 @@ cohPushSoft mctx (Some (msg, loc)) = pushCoherenceWarning mctx loc msg
 export
 checkSuperImpls : ModuleCtx -> List Decl -> ClassEnv -> ImplEnv -> Int -> Unit
 checkSuperImpls mctx userDecls ce ie cur =
-  let rows = ieRowsVisibleAt cur ie
+  let rows = ieRowsAll ie
   each (checkImplSuperContexts mctx userDecls ce cur rows) userDecls
 
 -- DICT-SEMANTICS §3, the declaration rule for supers: a dictionary for `C ts` carries
@@ -1066,10 +1105,10 @@ checkImplSuperContexts mctx decls ce cur rows (DImpl { iface, tys, reqs, implOri
   let loc = if derived then derivedImplDeclLoc decls tys else ifaceLoc
   match ceLookupAt (regKeyOfTab (ifaceTabKey o iface)) cur ce
     Some r if listLen (ceRowTyparams r) == listLen tys =>
-      let (implTvMap, headMonos) = implHeadMonos mctx tys
+      let (implTvMap, headSig, headMonos) = implHeadMonos mctx tys
       let roots = implHeadTypeVarRoots implTvMap
       let headIds = omFromNames (map (p => intToString (snd p)) roots) omEmpty
-      let declared = map (requirePredicateSlot mctx implTvMap) reqs
+      let declared = map (requirePredicateSlot mctx headSig implTvMap) reqs
       let givens =
         declared
           ++ flatMap
@@ -1450,14 +1489,26 @@ superHeadStep pat t = tyStep pat (stripTyWrap t)
 -- prelude at 0) and within a module by `implDeclFacts = flatMap implDeclFact prog`, in
 -- decl order.  `cohRowsOf` removes the prelude before the `reverse` below, so the
 -- filtered list's head is the first user module.
+-- [reach] is `deReach`: an incomparable pair whose modules do not import each other
+-- is a hard conflict (`cohUnrelated`).
 export
-globalCoherenceConflict : ModuleCtx -> ImplEnv -> (Option String, Option String)
-globalCoherenceConflict mctx env =
+globalCoherenceConflict : ModuleCtx ->
+  OrdMap (OrdMap Unit) ->
+  ImplEnv ->
+  (Option String, Option String)
+globalCoherenceConflict mctx reach env =
   match (cohScan
-    CohSweepGlobal
+    (CohSweepGlobal reach)
     (reverse (map (cohImplOfRow mctx) (cohRowsOf env)))
     [])
     CohScan hard soft => (map fst hard, map fst soft)
+
+-- The same over the graph [mctx] belongs to.
+export
+graphCoherenceConflict : ModuleCtx -> (Option String, Option String)
+graphCoherenceConflict mctx =
+  let envs = mctx.mcGraph.declEnvsRef.value
+  globalCoherenceConflict mctx envs.deReach envs.deImpls
 
 -- True for a DImpl whose head types carry NO type variable (a monomorphic receiver like
 -- `Eq Outer` / `Debug (List Int)`); False for a parametric head (`Eq (List a)`) and every
@@ -1743,13 +1794,14 @@ inferPlainImpl : TcEnv ->
   List ImplMethod ->
   Unit
 inferPlainImpl env ce cur iface tys methods =
-  let (implTvMap, headMonos) = implHeadMonos env.teDyn.dcModule tys
+  let (implTvMap, headSig, headMonos) = implHeadMonos env.teDyn.dcModule tys
   inferImplMethods
     env
     ce
     cur
     iface
     implTvMap
+    headSig
     headMonos
     []
     (scopeImplMethods
@@ -1772,18 +1824,28 @@ inferRequiresImpl : TcEnv ->
   List ImplMethod ->
   Unit
 inferRequiresImpl env rpNames ce cur iface tys reqs methods =
-  let (implTvMap, headMonos) = implHeadMonos env.teDyn.dcModule tys
+  let (implTvMap, headSig, headMonos) = implHeadMonos env.teDyn.dcModule tys
   let scopedMethods =
     scopeImplMethods
       env.teDyn.dcModule
       (captureScope env.teDyn.dcModule ())
       methods
-  inferImplMethods env ce cur iface implTvMap headMonos reqs scopedMethods
+  inferImplMethods
+    env
+    ce
+    cur
+    iface
+    implTvMap
+    headSig
+    headMonos
+    reqs
+    scopedMethods
   registerImplRequires
     env.teDyn.dcModule
     ce
     cur
     iface
+    headSig
     implTvMap
     rpNames
     reqs
@@ -1813,15 +1875,16 @@ inferImplMethods : TcEnv ->
   Int ->
   IfaceRef ->
   List (String, Mono) ->
+  SigVars ->
   List Mono ->
   List Require ->
   List ScopedImplMethod ->
   Unit
-inferImplMethods env ce cur iface implTvMap headMonos reqs xs0 = go xs0
+inferImplMethods env ce cur iface implTvMap headSig headMonos reqs xs0 = go xs0
   where
     go [] = ()
     go (m :: rest) =
-      inferImplMethod env ce cur iface implTvMap headMonos reqs m
+      inferImplMethod env ce cur iface implTvMap headSig headMonos reqs m
       go rest
 
 inferImplMethod : TcEnv ->
@@ -1829,11 +1892,12 @@ inferImplMethod : TcEnv ->
   Int ->
   IfaceRef ->
   List (String, Mono) ->
+  SigVars ->
   List Mono ->
   List Require ->
   ScopedImplMethod ->
   Unit
-inferImplMethod env ce cur iface implTvMap headMonos reqs scoped =
+inferImplMethod env ce cur iface implTvMap headSig headMonos reqs scoped =
   match scoped.simMethod
     ImplMethod mname pats body => match ceMethodTyAt iface mname cur ce
       None => ()
@@ -1843,6 +1907,7 @@ inferImplMethod env ce cur iface implTvMap headMonos reqs scoped =
           iface
           (ImplBody ImplBodySite {
             ibImplTvMap = implTvMap,
+            ibHeadSig = headSig,
             ibHeadMonos = headMonos,
             ibRequires = reqs,
             ibScope = scoped.simScope,
@@ -1916,7 +1981,7 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
   let inst = instantiateMethodBody env.teDyn.dcModule kind params mty gscope
   let headBefore = match kind
-    ImplBody site => implHeadVarRoots site.ibImplTvMap
+    ImplBody site => implHeadVarRoots (implHeadVars site)
     DefaultBody => []
   registerMethodBodyGrants
     env.teDyn.dcModule.mcGraph
@@ -2521,7 +2586,7 @@ implBodyLoc (ELoc l _) = Some l
 implBodyLoc (ELam _ b) = implBodyLoc b
 implBodyLoc (ELet _ _ _ e1 e2) = orElseLoc (implBodyLoc e1) (implBodyLoc e2)
 implBodyLoc (ELetGroup _ b) = implBodyLoc b
-implBodyLoc (ELit _ | EVar _ | EApp _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+implBodyLoc (ELit _ | EVar _ | EApp _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ | EDictAt _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
 -- #814 (S0): W3 method-scheme fidelity — the post-unify rigidity check, type-variable
@@ -2677,6 +2742,13 @@ requireArgsAreRoot id implTvMap [TyVar name] = match lookupAssoc name implTvMap
   None => False
 requireArgsAreRoot _ _ _ = False
 
+-- Every variable an impl head quantifies, under its written name: its type
+-- variables, and its row variables as the rows they stand for.
+implHeadVars : ImplBodySite -> List (String, Mono)
+implHeadVars site =
+  site.ibImplTvMap
+    ++ map (r => (fst r, TEff (EffRow [] (Some (snd r))))) site.ibHeadSig.svRows
+
 implHeadVarRoots : List (String, Mono) -> List (String, HeadVarRoot)
 implHeadVarRoots implTvMap =
   flatMap
@@ -2729,7 +2801,7 @@ checkImplHeadRigidity : ModuleCtx ->
   Option Loc ->
   Unit
 checkImplHeadRigidity mctx subject iface site before loc =
-  match headVarsNarrowedBy before site.ibImplTvMap
+  match headVarsNarrowedBy before (implHeadVars site)
     [] => ()
     narrowed =>
       pushTypeErrorOnceAt
@@ -2813,7 +2885,9 @@ implBodyGivens : ModuleCtx ->
   List PredicateSlot
 implBodyGivens mctx iface site methodTvs mty =
   let declared =
-    map (requirePredicateSlot mctx site.ibImplTvMap) site.ibRequires
+    map
+        (requirePredicateSlot mctx site.ibHeadSig site.ibImplTvMap)
+        site.ibRequires
       ++ map (constraintPredicateSlot mctx methodTvs) (sigConstraintsOf mty)
   knownPredicateSlot iface site.ibHeadMonos
     :: declared
@@ -2821,14 +2895,17 @@ implBodyGivens mctx iface site methodTvs mty =
         (s => map fst (predicateSlotKnownSupers mctx.mcGraph s))
         declared
 
+-- A `requires` predicate is written in its impl head's scope, so a row variable
+-- or an authority binder the head quantifies is that same variable here.
 requirePredicateSlot : ModuleCtx ->
+  SigVars ->
   List (String, Mono) ->
   Require ->
   PredicateSlot
-requirePredicateSlot mctx implTvMap (Require { requireHead = h, requireArgs = rargs, requireOrigin = o }) =
+requirePredicateSlot mctx headSig implTvMap (Require { requireHead = h, requireArgs = rargs, requireOrigin = o }) =
   knownPredicateSlot
     IfaceRef { irName = h, irOrigin = o }
-    (map (fromAstType mctx implTvMap) rargs)
+    (map (fromAstTypeE mctx headSig implTvMap) rargs)
 
 constraintPredicateSlot : ModuleCtx ->
   List (String, Mono) ->

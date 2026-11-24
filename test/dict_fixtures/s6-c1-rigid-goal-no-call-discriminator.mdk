@@ -22,10 +22,18 @@
 -- abstracted by §4 `gen` into a dict parameter -- C1's exit (ii) -- and the goal
 -- would never reach `inst` at all. The signature with NO declared context is
 -- precisely what makes the predicate residual-but-not-abstracted.
-impl Index (List (List b)) k c where
+-- The rows are `Cell`s, a type of this module, so the user impl sits below the
+-- prelude's `List` head and is legal; the goal and its two matching impls keep
+-- the shape they had at `List (List b)`.
+data Cell a = Cell a
+
+unCell : Cell a -> a
+unCell (Cell x) = x
+
+impl Index (List (Cell b)) k c where
   index _ _ = panic "user Index fired"
 
-firstRow : List (List a) -> List a
+firstRow : List (Cell a) -> Cell a
 firstRow xss = index xss 0
 
 main = println "firstRow is never called"

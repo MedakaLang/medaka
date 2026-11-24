@@ -250,7 +250,7 @@ isNonexpansive env (ELoc _ e) = isNonexpansive env e
 isNonexpansive env (EDoOrigin _ e) = isNonexpansive env e
 isNonexpansive _env (ELit _) = True
 isNonexpansive _env (EVar _) = True
-isNonexpansive _env (EVarId _ _) = True
+isNonexpansive _env (ERef _ _) = True
 -- `run`/`build` rewrite a method reference into a dictionary-marked node before
 -- typechecking (the dictionary pre-pass); the marked node is still a variable, so the value
 -- predicate must answer as it does for the `EVar` that `check` sees — otherwise
@@ -317,7 +317,7 @@ isCtorAppSpine env (ELoc _ e) = isCtorAppSpine env e
 isCtorAppSpine env (EDoOrigin _ e) = isCtorAppSpine env e
 isCtorAppSpine env (EApp f x) = isCtorAppSpine env f && isNonexpansive env x
 isCtorAppSpine env (EVar name) = isDeclaredCtorHead env name
-isCtorAppSpine env (EVarId name _) = isDeclaredCtorHead env name
+isCtorAppSpine env (ERef name _) = isDeclaredCtorHead env name
 isCtorAppSpine _env (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   False
 
@@ -575,7 +575,7 @@ clausesSpanLoc ((FunClause _ rhs) :: _) = exprSpanLoc rhs
 -- not eager).
 eagerRefs : Expr -> List String
 eagerRefs (EVar x) = [x]
-eagerRefs (EVarId x _) = [x]
+eagerRefs (ERef x _) = [x]
 -- #2705: a marked occurrence is still a reference to the name (every driver marks
 -- before inference now); dropping it here would make this check more permissive
 -- than the un-marked tree it mirrors.
@@ -952,7 +952,7 @@ prerequisiteUnreported walk g =
 export
 allEVars : Expr -> List String
 allEVars (EVar x) = [x]
-allEVars (EVarId x _) = [x]
+allEVars (ERef x _) = [x]
 allEVars (EMethodAt n _) = [n]
 allEVars (EDictAt n _) = [n]
 allEVars (ELit _) = []
@@ -1046,14 +1046,14 @@ fieldAssignEVars (FieldAssign _ e) = allEVars e
 -- occurrence names: a lambda's and a clause's params, a let's pattern (in its own
 -- right-hand side too when recursive), a let group's names, an arm's pattern and
 -- its `<-` guards, and a statement's pattern for the statements after it.  An
--- `EVarId` is read by its name: a local letrec's bodies are stamped before they
--- are grouped, and every local occurrence carries the same id 0.
--- A recursive `DoLet` and a recursive non-`PVar` `ELet` bind the pattern in their own
--- right-hand side here, wider than `stampExpr`; the worst case is a group split that
--- could have stayed merged.
+-- `ERef` is read by its name: a local letrec's bodies are stamped before they
+-- are grouped, so its binder's `Local` ref names no group.
+-- A recursive non-`PVar` `ELet` binds the pattern in its own right-hand side here,
+-- wider than `stampExpr`; the worst case is a group split that could have stayed
+-- merged.
 freeEVars : OrdMap Unit -> Expr -> List String
 freeEVars bound (EVar x) = freeName bound x
-freeEVars bound (EVarId x _) = freeName bound x
+freeEVars bound (ERef x _) = freeName bound x
 freeEVars _ (EMethodAt n _) = [n]
 freeEVars _ (EDictAt n _) = [n]
 freeEVars bound (EApp f x) = freeEVars bound f ++ freeEVars bound x

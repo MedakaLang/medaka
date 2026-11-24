@@ -1,16 +1,14 @@
 entry: main.mdk
-what: language-design I7 through an imported impl's body: rejected in every order
+what: an orphan impl reached through an imported impl's body is rejected in every order
 
 `b` initialises `bv = im MkT`, which selects `impl I T` in `t`, a module `b` imports.
-That impl's body selects `impl J (Wrap T)`, and the only one is the orphan in `a`, which
-reads `a`'s own value `av`. Neither `t` nor `b` imports `a`, so `a` can be initialised
-after `bv`. `t` records that running `impl I T` may run `a`'s impl, and `b`'s site that
-selects `impl I T` inherits that record, as a call of an imported function does.
+That impl's body needs `J (Wrap T)`, and the only impl is in `a`, which declares neither
+`J`, `Wrap` nor `T`: an orphan (DICT-SEMANTICS §8 I5.1), and outside `t`'s import closure
+(I5), so `t`'s goal has no instance.
 
-Before the record covered impl bodies, `check` accepted both orders: with `b` first
+While instance candidacy was graph-global, `check` accepted both orders: with `b` first
 `run` read `av` uninitialised (an internal error) and the emitter's plan validator
-refused; with `a` first every verb printed 42. Now `check`, `run` and `build` reject
-in every ordering, at `bv` in `b`, through `bv -> impl I T -> impl J (Wrap T)`. The
-same program is a row of test/rejection_parity_fixtures.txt.
+refused; with `a` first every verb printed 42. `check`, `run` and `build` reject in every
+ordering. The same program is a row of test/rejection_parity_fixtures.txt.
 
-codes: T-INIT-UNIMPORTED-IMPL
+codes: T-NO-IMPL,T-ORPHAN-IMPL

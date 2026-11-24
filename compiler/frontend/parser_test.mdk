@@ -1015,3 +1015,37 @@ m = (f : Int -> Int) => f 1
     expectEqual src (formatSource src),
     expectEqual (formatSource src) (formatSource (formatSource src)),
   ]
+
+-- A wildcard would print as `_`, so a formatted record pattern shows it was kept.
+test "record patterns in lambda and do-bind positions are kept" =
+  let src =
+    """data B2 = B2 { k : Int, j : Int }
+
+f = (B2 { k }) => k
+
+g = (B2 { k, j = n }) => k + n
+
+h = do
+  B2 { k = a } <- pure B2 { k = 5, j = 6 }
+  pure a
+"""
+  expectAll [
+    expectEqual src (formatSource src),
+    expectTextContainsAll ["(B2 { k }) =>"] (formatSource src),
+  ]
+
+-- A wildcard would print as `_`, so a formatted empty record pattern shows it was kept.
+test "empty record patterns in lambda and do-bind positions are kept" =
+  let src =
+    """data B2 = B2 { k : Int }
+
+f = (B2 {}) => 1
+
+h = do
+  B2 {} <- pure B2 { k = 5 }
+  pure 1
+"""
+  expectAll [
+    expectEqual src (formatSource src),
+    expectTextContainsAll ["(B2 {}) =>", "B2 {} <-"] (formatSource src),
+  ]

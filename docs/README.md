@@ -100,6 +100,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`EQ-DISPATCH-DESIGN.md`](design/EQ-DISPATCH-DESIGN.md) | `==`/`/=` → `Eq` Dispatch (Option A) — Design + Blast-Radius Census | OPEN |
 | [`GAP3-SLICE7-DESIGN.md`](design/GAP3-SLICE7-DESIGN.md) | Gap 3 — slice-7 arg-tag dispatch on a generic prelude free function | OPEN |
 | [`GZIP-DESIGN.md`](design/GZIP-DESIGN.md) | DEFLATE / gzip — a compression codec in pure Medaka | PARTIAL |
+| [`INSTANCE-SCOPE-DESIGN.md`](design/INSTANCE-SCOPE-DESIGN.md) | Instance scope: a module means what its imports say | implemented by sprint `instance-scope` |
 | [`INTEGER-TYPES-DESIGN.md`](design/INTEGER-TYPES-DESIGN.md) | The integer stack | — |
 | [`INTERFACE-CANDIDATES.md`](design/INTERFACE-CANDIDATES.md) | INTERFACE-CANDIDATES.md — which built-in constructs could generalize behind an interface | PARTIAL |
 | [`INTERPRETER-DESIGN.md`](design/INTERPRETER-DESIGN.md) | The interpreter: a bytecode VM over the native runtime | PROPOSED 2026-11-02; direction chosen by Val the same day |
@@ -177,7 +178,10 @@ What's in the standard library, what's planned, module-by-module status.
 | [`crypto.sha256_fast.md`](stdlib/crypto.sha256_fast.md) | crypto.sha256_fast | — |
 | [`csv.md`](stdlib/csv.md) | csv | — |
 | [`diff.md`](stdlib/diff.md) | diff | — |
+| [`file.md`](stdlib/file.md) | file | — |
 | [`fs.md`](stdlib/fs.md) | fs | — |
+| [`grapheme.md`](stdlib/grapheme.md) | grapheme | — |
+| [`grapheme_data.md`](stdlib/grapheme_data.md) | grapheme_data | — |
 | [`hash_map.md`](stdlib/hash_map.md) | hash_map | — |
 | [`hash_set.md`](stdlib/hash_set.md) | hash_set | — |
 | [`hex.md`](stdlib/hex.md) | hex | — |
@@ -187,6 +191,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`index.md`](stdlib/index.md) | Library Index | — |
 | [`io.md`](stdlib/io.md) | io | — |
 | [`json.md`](stdlib/json.md) | json | — |
+| [`json_decode.md`](stdlib/json_decode.md) | json_decode | — |
 | [`list.md`](stdlib/list.md) | list | — |
 | [`map.md`](stdlib/map.md) | map | — |
 | [`math.md`](stdlib/math.md) | math | — |
@@ -195,13 +200,16 @@ What's in the standard library, what's planned, module-by-module status.
 | [`net_async.md`](stdlib/net_async.md) | net_async | — |
 | [`nonempty.md`](stdlib/nonempty.md) | nonempty | — |
 | [`path.md`](stdlib/path.md) | path | — |
+| [`percent.md`](stdlib/percent.md) | percent | — |
 | [`process.md`](stdlib/process.md) | process | — |
 | [`process_async.md`](stdlib/process_async.md) | process_async | — |
 | [`regex.md`](stdlib/regex.md) | regex | — |
 | [`runtime.md`](stdlib/runtime.md) | runtime | — |
+| [`seq.md`](stdlib/seq.md) | seq | — |
 | [`set.md`](stdlib/set.md) | set | — |
 | [`stdio_async.md`](stdlib/stdio_async.md) | stdio_async | — |
 | [`string.md`](stdlib/string.md) | string | — |
+| [`temp.md`](stdlib/temp.md) | temp | — |
 | [`test.md`](stdlib/test.md) | test | — |
 | [`test_process.md`](stdlib/test_process.md) | test_process | — |
 | [`time.md`](stdlib/time.md) | time | — |

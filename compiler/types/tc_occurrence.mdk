@@ -141,6 +141,7 @@ import types.tc_shadow.{
   constraintMonosOf,
   declaredConstraintFor,
   declaredEffectsAt,
+  declaredRowsAt,
   shadowStandaloneDictSlots,
   standaloneValueBinding,
 }
@@ -1035,15 +1036,17 @@ export
 inferDictAtFound : ModuleCtx ->
   String ->
   EvId ->
-  (Mono, List (Int, Mono)) ->
+  MethodTrackedInstantiation ->
   Mono
-inferDictAtFound mctx name ev inst =
+inferDictAtFound mctx name ev occurrence =
+  let inst = (occurrence.mtiBody, occurrence.mtiSubstitution.misTypeSubst)
   let q = qualConstraintFor mctx name
   -- S-xmod-vector-supply (#1868/#1867): ONE resolution, two projections.  The slots and
   -- the argument vectors `zipSlotVecs` pairs them with below MUST come from the same
   -- entry decision — reading the slots qual-resolved and the vectors off the bare-name
   -- table is precisely the cross-module gap this slice closes.
-  let dc = declaredConstraintFor mctx name
+  let dc =
+    declaredRowsAt mctx.mcGraph occurrence (declaredConstraintFor mctx name)
   -- UNTRUNCATED on purpose — `map (s => s.csId) slots` is NOT the same list when the
   -- arity table hits and the iface table misses.  See `declaredConstraintIds`.
   let declaredIds = declaredConstraintIds mctx name
@@ -1540,7 +1543,7 @@ inferNumLitMethod mctx anchor tagRef =
     anchor.msrMethodSlots
     (Ref [])
     (Ref innerNone)
-    (snd inst)
+    (snd inst).misTypeSubst
   let _ =
     recordNumLitObligationGuarded mctx anchor predicate occurrence origin scope
   recordNumLitSite mctx predicate tagRef occurrence origin scope
@@ -1646,10 +1649,10 @@ taintAndDrop mctx id ((v, l) :: rest)
 -- to this call's fresh mono, recorded as a call obligation checked after inference.
 -- A binding with no recorded obligations takes the plain instantiate path (identical
 -- mono).  Re-checks inferred constraints at every use.
--- #837: [id] is the occurrence's binding id (from EVarId).  When id /= 0 the
+-- #837: [id] is the occurrence's binding id (from a `Global` ERef).  When id /= 0 the
 -- lookup keys EXACTLY (x, id) — so a top-level `g`'s use can never pick up a
--- where-helper `g`'s obligations.  id == 0 (local/where/cross-module/global, or
--- any non-EVarId caller) falls to the bare-name scan — byte-identical to today.
+-- where-helper `g`'s obligations.  id == 0 (a `Local` ERef, an imported EVar, or
+-- any non-ERef caller) falls to the bare-name scan — byte-identical to today.
 export
 instantiateVarTrackedId : TcEnv -> String -> Int -> Scheme -> Mono
 instantiateVarTrackedId env x id s =
@@ -2013,7 +2016,13 @@ instantiateStandaloneOccurrence outer name sym origin value =
     None => ()
   let key = if sym == "" then name else sym
   let dc =
-    optionOrElse (_ => declaredConstraintFor env.teDyn.dcModule key) declared
+    optionOrElse
+      (_ =>
+        declaredRowsAt
+          env.teDyn.dcModule.mcGraph
+          inst
+          (declaredConstraintFor env.teDyn.dcModule key))
+      declared
   SelectedValueOccurrence {
     svoScheme = value.vsScheme,
     svoInstance = inst,

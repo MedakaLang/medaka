@@ -28,6 +28,8 @@ import types.tc_solve_givens.{
   givenInScope,
   givenRoute,
   givensForScope,
+  givenVectorAt,
+  goalGivenAt,
   goalMatchesGiven,
   predicateRequestMatchesSlot,
   predicateSlotIds,
@@ -263,6 +265,48 @@ test "goalMatchesGiven answers on interface and exact arguments, and never an em
       expectFalse (goalMatchesGiven gctx outer (ifaceOf "B") [intM]),
     ),
     ("empty vector", expectFalse (goalMatchesGiven gctx outer (ifaceOf "A") [])),
+  ]
+
+test "givenVectorAt hands back the vector the answering given was built at" =
+  let gctx = probeGraphCtx ()
+  let (Scopes3 outer inner other) = threeScopes gctx
+  givenIn gctx outer 0 GMPredicate (slotOf "A" [intM] [])
+  expectEach [
+    (
+      "own scope",
+      expectEqual
+        (Some 1)
+        (map length (givenVectorAt gctx (ifaceOf "A") [intM] outer)),
+    ),
+    (
+      "nested scope",
+      expectEqual
+        (Some 1)
+        (map length (givenVectorAt gctx (ifaceOf "A") [intM] inner)),
+    ),
+    (
+      "sibling scope",
+      expectEqual
+        None
+        (map length (givenVectorAt gctx (ifaceOf "A") [intM] other)),
+    ),
+    (
+      "other args",
+      expectEqual
+        None
+        (map length (givenVectorAt gctx (ifaceOf "A") [boolM] outer)),
+    ),
+    (
+      "goalGivenAt is the same answer",
+      expectEqual
+        [True, True, False, False]
+        [
+          goalGivenAt gctx (ifaceOf "A") [intM] outer,
+          goalGivenAt gctx (ifaceOf "A") [intM] inner,
+          goalGivenAt gctx (ifaceOf "A") [intM] other,
+          goalGivenAt gctx (ifaceOf "A") [boolM] outer,
+        ],
+    ),
   ]
 
 test "a given witnessed only by tyvar id does not answer a goal by predicate alone" =

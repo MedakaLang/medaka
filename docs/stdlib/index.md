@@ -372,6 +372,29 @@ Differences between two sequences, and between two texts in the unified format t
 - [`editScript`](diff.md#editscript)
 - [`unified`](diff.md#unified)
 
+## [`file`](file.md)
+
+Scoped binary file access with explicit read and write failures.
+
+- [`FileErrorKind`](file.md#fileerrorkind)
+- [`FileError`](file.md#fileerror)
+- [`Reader`](file.md#reader)
+- [`Writer`](file.md#writer)
+- [`openReader`](file.md#openreader)
+- [`openWriter`](file.md#openwriter)
+- [`read`](file.md#read)
+- [`readUntil`](file.md#readuntil)
+- [`readLine`](file.md#readline)
+- [`foldLines`](file.md#foldlines)
+- [`write`](file.md#write)
+- [`flush`](file.md#flush)
+- [`seekReader`](file.md#seekreader)
+- [`seekWriter`](file.md#seekwriter)
+- [`closeReader`](file.md#closereader)
+- [`closeWriter`](file.md#closewriter)
+- [`withReader`](file.md#withreader)
+- [`withWriter`](file.md#withwriter)
+
 ## [`fs`](fs.md)
 
 Filesystem helpers built on the host file primitives.
@@ -393,6 +416,25 @@ Filesystem helpers built on the host file primitives.
 - [`fixtureFiles`](fs.md#fixturefiles)
 - [`fixtureDirs`](fs.md#fixturedirs)
 - [`expectUnitCount`](fs.md#expectunitcount)
+
+## [`grapheme`](grapheme.md)
+
+Unicode extended grapheme clusters.
+
+- [`count`](grapheme.md#count)
+- [`boundaries`](grapheme.md#boundaries)
+- [`fold`](grapheme.md#fold)
+- [`split`](grapheme.md#split)
+- [`lazySplit`](grapheme.md#lazysplit)
+
+## [`grapheme_data`](grapheme_data.md)
+
+Unicode 17.0.0 grapheme break property tables.
+
+- [`properties`](grapheme_data.md#properties)
+- [`graphemeProperty`](grapheme_data.md#graphemeproperty)
+- [`extendedPictographic`](grapheme_data.md#extendedpictographic)
+- [`conjunctProperty`](grapheme_data.md#conjunctproperty)
 
 ## [`hash_map`](hash_map.md)
 
@@ -596,6 +638,31 @@ A JSON value type with a parser and a serializer.
 - [`pretty`](json.md#pretty)
 - [`parseLines`](json.md#parselines)
 - [`stringifyLines`](json.md#stringifylines)
+
+## [`json_decode`](json_decode.md)
+
+Composable decoders from JSON values to application types.
+
+- [`PathSegment`](json_decode.md#pathsegment)
+- [`DecodeProblem`](json_decode.md#decodeproblem)
+- [`DecodeError`](json_decode.md#decodeerror)
+- [`errorMessage`](json_decode.md#errormessage)
+- [`DecoderE`](json_decode.md#decodere)
+- [`Decoder`](json_decode.md#decoder)
+- [`decode`](json_decode.md#decode)
+- [`value`](json_decode.md#value)
+- [`string`](json_decode.md#string)
+- [`int`](json_decode.md#int)
+- [`float`](json_decode.md#float)
+- [`number`](json_decode.md#number)
+- [`bool`](json_decode.md#bool)
+- [`nullable`](json_decode.md#nullable)
+- [`field`](json_decode.md#field)
+- [`optionalField`](json_decode.md#optionalfield)
+- [`index`](json_decode.md#index)
+- [`list`](json_decode.md#list)
+- [`oneOf`](json_decode.md#oneof)
+- [`failWith`](json_decode.md#failwith)
 
 ## [`list`](list.md)
 
@@ -831,6 +898,17 @@ Manipulation of `/`-separated paths as text.
 - [`stripPrefix`](path.md#stripprefix)
 - [`normalize`](path.md#normalize)
 
+## [`percent`](percent.md)
+
+Percent encoding for URI components.
+
+- [`PercentError`](percent.md#percenterror)
+- [`encode`](percent.md#encode)
+- [`encodeString`](percent.md#encodestring)
+- [`decodeBytesWithin`](percent.md#decodebyteswithin)
+- [`decode`](percent.md#decode)
+- [`decodeString`](percent.md#decodestring)
+
 ## [`process`](process.md)
 
 - [`PipeChoice`](process.md#pipechoice)
@@ -919,6 +997,7 @@ The host primitives.
 - [`readExactly`](runtime.md#readexactly)
 - [`Ref`](runtime.md#ref)
 - [`readFile`](runtime.md#readfile)
+- [`copyFileRaw`](runtime.md#copyfileraw)
 - [`readFileBytes`](runtime.md#readfilebytes)
 - [`writeFile`](runtime.md#writefile)
 - [`writeFileBytes`](runtime.md#writefilebytes)
@@ -1089,6 +1168,21 @@ The host primitives.
 - [`stdioFdRaw`](runtime.md#stdiofdraw)
 - [`stdioReleaseRaw`](runtime.md#stdioreleaseraw)
 
+## [`seq`](seq.md)
+
+Lazy, reusable sequences of values.
+
+- [`Seq`](seq.md#seq-1)
+- [`unfold`](seq.md#unfold)
+- [`fromList`](seq.md#fromlist)
+- [`next`](seq.md#next)
+- [`map`](seq.md#map)
+- [`filter`](seq.md#filter)
+- [`take`](seq.md#take)
+- [`toList`](seq.md#tolist)
+- [`fold`](seq.md#fold)
+- [`find`](seq.md#find)
+
 ## [`set`](set.md)
 
 An immutable set of distinct elements, ordered by `Ord`.
@@ -1189,6 +1283,14 @@ Operations on `String` and `Char`.
 - [`startCursor`](string.md#startcursor)
 - [`nextChar`](string.md#nextchar)
 - [`sliceBetween`](string.md#slicebetween)
+
+## [`temp`](temp.md)
+
+Private temporary files and directories in a caller-selected directory.
+
+- [`createFileIn`](temp.md#createfilein)
+- [`createDirIn`](temp.md#createdirin)
+- [`withFileIn`](temp.md#withfilein)
 
 ## [`test`](test.md)
 

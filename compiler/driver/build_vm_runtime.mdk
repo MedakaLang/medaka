@@ -4,6 +4,7 @@ import bytes.{encodeUtf8}
 import hex as Hex
 import list.{sort}
 import string.{endsWith, lines, trimAscii}
+import temp.{createFileIn}
 import support.path.{joinPath, chopExt}
 
 sourceFiles : String -> <IO> Result String (List String)
@@ -72,8 +73,7 @@ publishArchive : String -> String -> String -> <IO> String
 publishArchive directory destination archive =
   let publish = do
     _ <- runCommandOk "mkdir" ["-p", directory]
-    (temporary, _) <- runCommandOk "mktemp" [joinPath directory "vm_XXXXXX"]
-    let path = trimAscii temporary
+    path <- createFileIn directory
     let moved = do
       _ <- runCommandOk "cp" [archive, path]
       _ <- runCommandOk "mv" ["-f", path, destination]

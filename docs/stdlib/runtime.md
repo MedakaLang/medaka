@@ -123,6 +123,15 @@ The contents of a file as a string, or `Err` with the host's message.
 A file that is not valid UTF-8 is an `Err` naming the path; read it with
 `readFileBytes`.
 
+### `copyFileRaw`
+
+```
+copyFileRaw : (src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit
+```
+
+Copies bytes after reading the complete source. The source is staged in
+temporary disk space before the destination is opened.
+
 ### `readFileBytes`
 
 ```

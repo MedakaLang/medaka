@@ -1,0 +1,19 @@
+import file as F
+import io.{readLines}
+import list.{head}
+
+first : String -> (path : String) -> <FileRead path> Option String
+first "stream" path =
+  resultOrPanic
+    "readLine"
+    (mapErr (e => e.message) (F.withReader path F.readLine))
+first "whole" path = head (resultOrPanic "readLines" (readLines path))
+first _ _ = panic "expected stream or whole"
+
+main = match args ()
+  [mode, path] =>
+    let before = allocBytes ()
+    let line = first mode path
+    let allocated = allocBytes () - before
+    if line == Some "first line" then println allocated else exit 1
+  _ => exit 2

@@ -1,0 +1,11 @@
+-- The body moves a thunk at the head's index row to the empty index.
+-- Expected diagnostic: an effect index mismatch.
+data Later (e : Effect) a = Later (Unit -> <e> a)
+
+interface Purify f where
+  purify : f -> Later <> Int
+
+impl Purify (Later e Int) where
+  purify (Later t) = Later t
+
+main = println 1

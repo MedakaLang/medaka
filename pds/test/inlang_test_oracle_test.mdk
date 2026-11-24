@@ -112,7 +112,7 @@ suites =
       ("websocket_test", (43, NativeSpeed)),
       ("event_log_test", (22, NativeCapability)),
       ("sync_event_test", (7, NativeCapability)),
-      ("lexicon_corpus_test", (4, NativeCapability)),
+      ("lexicon_corpus_test", (5, NativeCapability)),
       ("lexicon_schemas_test", (3, NativeCapability)),
       ("lexicon_write_test", (21, NativeCapability)),
       -- these two spawn the compiler, and the interpreter binds no subprocess extern
@@ -364,12 +364,7 @@ libResultsCell : Ref (Option (List (String, (Int, Result String Int))))
 libResultsCell = Ref None
 
 libResults : Unit -> <Exec, IO> List (String, (Int, Result String Int))
-libResults () = match !libResultsCell
-  Some v => v
-  None =>
-    let v = resultsOfKind LibRow
-    libResultsCell := Some v
-    v
+libResults () = cachedResults LibRow libResultsCell
 
 -- Grades one `pds/lib/`/`pds/shell/` module's floor, same shape as
 -- `floorExpectation`.
@@ -539,11 +534,16 @@ resultsCell : Ref (Option (List (String, (Int, Result String Int))))
 resultsCell = Ref None
 
 results : Unit -> <Exec, IO> List (String, (Int, Result String Int))
-results () = match !resultsCell
+results () = cachedResults SuiteRow resultsCell
+
+cachedResults : RowKind ->
+  Ref (Option (List (String, (Int, Result String Int)))) ->
+  <Exec, IO> List (String, (Int, Result String Int))
+cachedResults kind cell = match !cell
   Some v => v
   None =>
-    let v = resultsOfKind SuiteRow
-    resultsCell := Some v
+    let v = resultsOfKind kind
+    cell := Some v
     v
 
 {- | Grades one suite's floor. The message names the file and both numbers
@@ -647,7 +647,7 @@ test "pds/test/sync_event_test.mdk executed >= 3 assertions" =
 test "pds/test/route_policy_test.mdk executed >= 4 assertions" =
   floorExpectation "route_policy_test"
 
-test "pds/test/lexicon_corpus_test.mdk executed >= 4 assertions" =
+test "pds/test/lexicon_corpus_test.mdk executed >= 5 assertions" =
   floorExpectation "lexicon_corpus_test"
 
 test "pds/test/lexicon_schemas_test.mdk executed >= 3 assertions" =

@@ -1,5 +1,5 @@
 # META
-source_lines=153
+source_lines=172
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/bytes.mdk`'s UTF-8 decoding, and for `string.fromUtf8`,
@@ -11,10 +11,13 @@ stages=DESUGAR,MARK
 -- the grid and the property compare two independent implementations of that
 -- rule.
 
-import bytes.{decodeUtf8Lossy, fromArrayAssumeByteDomain}
+import bytes.{
+  decodeUtf8, decodeUtf8Lossy, elemIndexWithin, encodeUtf8,
+  fromArrayAssumeByteDomain
+}
 import list.{replicate}
-import string.{fromUtf8, split, toChars}
-import test.{expectEqual}
+import string.{fromUtf8, repeat, split, toChars}
+import test.{expectAll, expectEqual}
 
 -- # The reference reading
 
@@ -141,6 +144,22 @@ prop "fromUtf8 and decodeUtf8Lossy agree with the reference reading" (raw : Arra
 
 -- # Fixed cases
 
+test "strict UTF-8 decoding carries whole scalars across scan boundaries" =
+  let text = repeat 30001 "x🐟"
+  let input = encodeUtf8 text
+  let truncated = fromArrayAssumeByteDomain [|0xf0, 0x9f, 0x90|]
+  expectAll [
+    expectEqual (Some text) (decodeUtf8 input),
+    expectEqual None (decodeUtf8 (input ++ truncated)),
+  ]
+
+test "bounded byte search returns the first offset in a long window" =
+  let raw = encodeUtf8 (repeat 50000 "x" ++ "%%")
+  expectAll [
+    expectEqual None (elemIndexWithin 0 50000 37 raw),
+    expectEqual (Some 50000) (elemIndexWithin 1 50002 37 raw),
+  ]
+
 -- 4000 stray continuation bytes are 4000 maximal subparts; `toChars` sizes
 -- its result from the count the string caches, so the two must agree.
 test "fromUtf8 of stray continuation bytes gives one U+FFFD each" =
@@ -157,10 +176,10 @@ test "split sees U+FFFD, not a 0xFF lead swallowing the comma after it" =
   expectEqual (replicate 64 "�" ++ [""]) (split "," (fromUtf8 raw))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("bytes") ((mem "decodeUtf8Lossy" false) (mem "fromArrayAssumeByteDomain" false))))
+(DUse false (UseGroup ("bytes") ((mem "decodeUtf8" false) (mem "decodeUtf8Lossy" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false))))
-(DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "split" false) (mem "toChars" false))))
-(DUse false (UseGroup ("test") ((mem "expectEqual" false))))
+(DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "repeat" false) (mem "split" false) (mem "toChars" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DTypeSig false "refByte" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "refByte" ((PVar "raw") (PVar "i")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EApp (EApp (EVar "$core.index") (EVar "raw")) (EVar "i")) (ELit (LInt 256))) (ELit (LInt 256))) (ELit (LInt 256))))
 (DTypeSig false "refCont" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Bool"))))
@@ -189,15 +208,17 @@ test "split sees U+FFFD, not a 0xFF lead swallowing the comma after it" =
 (DFunDef false "lossyTails" ((PVar "front")) (EListLit (EApp (EVar "arrayFromList") (EVar "front")) (EApp (EVar "arrayFromList") (EBinOp "++" (EVar "front") (EListLit (ELit (LInt 65))))) (EApp (EVar "arrayFromList") (EBinOp "++" (EVar "front") (EListLit (ELit (LInt 128)))))))
 (DTest false "fromUtf8 and decodeUtf8Lossy read every lead against edge bytes as the reference does" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "filter") (ELam ((PVar "raw")) (EApp (EVar "not") (EApp (EVar "lossyAgrees") (EVar "raw"))))) (EVar "lossyGrid"))))
 (DProp false "fromUtf8 and decodeUtf8Lossy agree with the reference reading" ((pp "raw" (TyApp (TyCon "Array") (TyCon "Int")))) (EApp (EVar "lossyAgrees") (EVar "raw")))
+(DTest false "strict UTF-8 decoding carries whole scalars across scan boundaries" (EBlock (DoLet false false (PVar "text") (EApp (EApp (EVar "repeat") (ELit (LInt 30001))) (ELit (LString "x🐟")))) (DoLet false false (PVar "input") (EApp (EVar "encodeUtf8") (EVar "text"))) (DoLet false false (PVar "truncated") (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 240)) (ELit (LInt 159)) (ELit (LInt 144))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "text"))) (EApp (EVar "decodeUtf8") (EVar "input"))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "decodeUtf8") (EBinOp "++" (EVar "input") (EVar "truncated")))))))))
+(DTest false "bounded byte search returns the first offset in a long window" (EBlock (DoLet false false (PVar "raw") (EApp (EVar "encodeUtf8") (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 50000))) (ELit (LString "x"))) (ELit (LString "%%"))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EApp (EApp (EVar "elemIndexWithin") (ELit (LInt 0))) (ELit (LInt 50000))) (ELit (LInt 37))) (EVar "raw"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 50000)))) (EApp (EApp (EApp (EApp (EVar "elemIndexWithin") (ELit (LInt 1))) (ELit (LInt 50002))) (ELit (LInt 37))) (EVar "raw"))))))))
 (DTest false "fromUtf8 of stray continuation bytes gives one U+FFFD each" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "arrayMake") (ELit (LInt 4000))) (ELit (LChar "�")))) (EApp (EVar "toChars") (EApp (EVar "fromUtf8") (EApp (EApp (EVar "arrayMake") (ELit (LInt 4000))) (ELit (LInt 128)))))))
 (DTest false "an overlong encoding is U+FFFD, never the ASCII it spells" (EApp (EApp (EVar "expectEqual") (EArrayLit (ELit (LChar "�")) (ELit (LChar "�")))) (EApp (EVar "toChars") (EApp (EVar "fromUtf8") (EArrayLit (ELit (LInt 192)) (ELit (LInt 174)))))))
 (DTest false "split sees U+FFFD, not a 0xFF lead swallowing the comma after it" (EBlock (DoLet false false (PVar "raw") (EApp (EApp (EVar "arrayMakeWith") (ELit (LInt 128))) (ELam ((PVar "i")) (EIf (EApp (EVar "isEven") (EVar "i")) (ELit (LInt 255)) (ELit (LInt 44)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EApp (EApp (EVar "replicate") (ELit (LInt 64))) (ELit (LString "�"))) (EListLit (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString ","))) (EApp (EVar "fromUtf8") (EVar "raw")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("bytes") ((mem "decodeUtf8Lossy" false) (mem "fromArrayAssumeByteDomain" false))))
+(DUse false (UseGroup ("bytes") ((mem "decodeUtf8" false) (mem "decodeUtf8Lossy" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false))))
-(DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "split" false) (mem "toChars" false))))
-(DUse false (UseGroup ("test") ((mem "expectEqual" false))))
+(DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "repeat" false) (mem "split" false) (mem "toChars" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DTypeSig false "refByte" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "refByte" ((PVar "raw") (PVar "i")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EApp (EApp (EVar "$core.index") (EVar "raw")) (EVar "i")) (ELit (LInt 256))) (ELit (LInt 256))) (ELit (LInt 256))))
 (DTypeSig false "refCont" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Bool"))))
@@ -226,6 +247,8 @@ test "split sees U+FFFD, not a 0xFF lead swallowing the comma after it" =
 (DFunDef false "lossyTails" ((PVar "front")) (EListLit (EApp (EVar "arrayFromList") (EVar "front")) (EApp (EVar "arrayFromList") (EBinOp "++" (EVar "front") (EListLit (ELit (LInt 65))))) (EApp (EVar "arrayFromList") (EBinOp "++" (EVar "front") (EListLit (ELit (LInt 128)))))))
 (DTest false "fromUtf8 and decodeUtf8Lossy read every lead against edge bytes as the reference does" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "raw")) (EApp (EVar "not") (EApp (EVar "lossyAgrees") (EVar "raw"))))) (EVar "lossyGrid"))))
 (DProp false "fromUtf8 and decodeUtf8Lossy agree with the reference reading" ((pp "raw" (TyApp (TyCon "Array") (TyCon "Int")))) (EApp (EVar "lossyAgrees") (EVar "raw")))
+(DTest false "strict UTF-8 decoding carries whole scalars across scan boundaries" (EBlock (DoLet false false (PVar "text") (EApp (EApp (EVar "repeat") (ELit (LInt 30001))) (ELit (LString "x🐟")))) (DoLet false false (PVar "input") (EApp (EVar "encodeUtf8") (EVar "text"))) (DoLet false false (PVar "truncated") (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 240)) (ELit (LInt 159)) (ELit (LInt 144))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "text"))) (EApp (EVar "decodeUtf8") (EVar "input"))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "decodeUtf8") (EBinOp "++" (EVar "input") (EVar "truncated")))))))))
+(DTest false "bounded byte search returns the first offset in a long window" (EBlock (DoLet false false (PVar "raw") (EApp (EVar "encodeUtf8") (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 50000))) (ELit (LString "x"))) (ELit (LString "%%"))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EApp (EApp (EVar "elemIndexWithin") (ELit (LInt 0))) (ELit (LInt 50000))) (ELit (LInt 37))) (EVar "raw"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 50000)))) (EApp (EApp (EApp (EApp (EVar "elemIndexWithin") (ELit (LInt 1))) (ELit (LInt 50002))) (ELit (LInt 37))) (EVar "raw"))))))))
 (DTest false "fromUtf8 of stray continuation bytes gives one U+FFFD each" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "arrayMake") (ELit (LInt 4000))) (ELit (LChar "�")))) (EApp (EVar "toChars") (EApp (EVar "fromUtf8") (EApp (EApp (EVar "arrayMake") (ELit (LInt 4000))) (ELit (LInt 128)))))))
 (DTest false "an overlong encoding is U+FFFD, never the ASCII it spells" (EApp (EApp (EVar "expectEqual") (EArrayLit (ELit (LChar "�")) (ELit (LChar "�")))) (EApp (EVar "toChars") (EApp (EVar "fromUtf8") (EArrayLit (ELit (LInt 192)) (ELit (LInt 174)))))))
 (DTest false "split sees U+FFFD, not a 0xFF lead swallowing the comma after it" (EBlock (DoLet false false (PVar "raw") (EApp (EApp (EVar "arrayMakeWith") (ELit (LInt 128))) (ELam ((PVar "i")) (EIf (EApp (EVar "isEven") (EVar "i")) (ELit (LInt 255)) (ELit (LInt 44)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EApp (EApp (EVar "replicate") (ELit (LInt 64))) (ELit (LString "�"))) (EListLit (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString ","))) (EApp (EVar "fromUtf8") (EVar "raw")))))))

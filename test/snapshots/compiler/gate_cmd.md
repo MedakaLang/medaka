@@ -1,5 +1,5 @@
 # META
-source_lines=3851
+source_lines=3848
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_cmd.mdk — `medaka gate`, the gate-registry driver (#2176, epic #2182).
@@ -43,7 +43,9 @@ import driver.build_cmd.{envOr, defaultMedakaRoot}
 import driver.loader.{entrySearchRoots, findProjectRootOrSelf, readDeps}
 import support.path.{dirOf, baseOf, joinPath}
 import path.{normalize}
+import fs.{mkdirAll}
 import io.{runCommandOk}
+import temp.{createDirIn}
 import args.{
   ArgSpec,
   Args,
@@ -406,7 +408,7 @@ runGateCmd (sub :: _) =
 -- the human (or the shard) above this command, exactly as with `run_gates.sh`.
 
 -- One gate's outcome.  `spawnError` is "" unless the process could not be
--- started at all (a missing script, a failed `mktemp`, an ENOENT on `env`) —
+-- started at all (a missing script, a scratch directory error, an ENOENT on `env`) —
 -- which is a DIFFERENT fact from "the gate ran and exited non-zero", and the
 -- two must not be blurred into one failure count without saying which.
 -- `vacuous` is set only for a `kind = "native"` gate whose `--json` summary
@@ -454,15 +456,10 @@ stripSlash s =
   let n = stringLength s
   if n > 1 && stringSlice (n - 1) n s == "/" then stringSlice 0 (n - 1) s else s
 
--- `mktemp -d` under the scratch root.  The 6-X template is accepted by both GNU
--- and BSD mktemp; `mkdir -p` first because the root may not exist yet.
 makeGateScratch : String -> <IO> Result String String
 makeGateScratch root = do
-  _ <- runCommand "mkdir" ["-p", root]
-  do
-    (out, _) <- runCommandOk "mktemp" ["-d", "\{root}/medaka_gate_XXXXXX"]
-    let d = trimAscii out
-    if d == "" then Err "mktemp -d printed no path" else Ok d
+  () <- mkdirAll root
+  createDirIn root
 
 -- Best-effort recursive removal.  A gate writes an arbitrary TREE under its
 -- scratch dir (fixtures, oracle output, its own nested mktemp dirs), so the
@@ -3860,7 +3857,9 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "readDeps" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("path") ((mem "normalize" false))))
+(DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
+(DUse false (UseGroup ("temp") ((mem "createDirIn" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "Trailing" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "withTrailing" false) (mem "withStrictDash" false) (mem "parseArgs" false) (mem "flag" false) (mem "flagValue" false) (mem "unknownFlagMessage" false) (mem "missingValueMessage" false))))
 (DUse false (UseGroup ("tools" "gate_registry") ((mem "Gate" false) (mem "Shard" false) (mem "Selector" false) (mem "parseRegistry" false) (mem "parseShards" false) (mem "globMatch" false) (mem "parseSelector" false) (mem "tierPartOf" false) (mem "selectGates" false) (mem "renderJson" false) (mem "renderShardsJson" false) (mem "renderShards" false) (mem "renderNames" false) (mem "joinSpace" false))))
 (DUse false (UseGroup ("tools" "gate_cost") ((mem "baselineKey" false))))
@@ -3918,7 +3917,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "stripSlash" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stripSlash" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 1))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "/")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s")) (EVar "s")))))
 (DTypeSig false "makeGateScratch" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "makeGateScratch" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommand") (ELit (LString "mkdir"))) (EListLit (ELit (LString "-p")) (EVar "root")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka_gate_XXXXXX")))))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "out") PWild) () (ELet false (PVar "d") (EApp (EVar "trimAscii") (EVar "out")) (EIf (EBinOp "==" (EVar "d") (ELit (LString ""))) (EApp (EVar "Err") (ELit (LString "mktemp -d printed no path"))) (EApp (EVar "Ok") (EVar "d")))))))))))
+(DFunDef false "makeGateScratch" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EVar "root"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (EApp (EVar "createDirIn") (EVar "root")))))))
 (DTypeSig false "cleanupScratch" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "cleanupScratch" ((PVar "dir")) (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the gate's scratch tree after the run; a leftover temp tree is harmless"))) (EApp (EApp (EVar "runCommand") (ELit (LString "rm"))) (EListLit (ELit (LString "-rf")) (EVar "dir")))))
 (DTypeSig false "hasSourceExt" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -4640,7 +4639,9 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "readDeps" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("path") ((mem "normalize" false))))
+(DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
+(DUse false (UseGroup ("temp") ((mem "createDirIn" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "Trailing" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "withTrailing" false) (mem "withStrictDash" false) (mem "parseArgs" false) (mem "flag" false) (mem "flagValue" false) (mem "unknownFlagMessage" false) (mem "missingValueMessage" false))))
 (DUse false (UseGroup ("tools" "gate_registry") ((mem "Gate" false) (mem "Shard" false) (mem "Selector" false) (mem "parseRegistry" false) (mem "parseShards" false) (mem "globMatch" false) (mem "parseSelector" false) (mem "tierPartOf" false) (mem "selectGates" false) (mem "renderJson" false) (mem "renderShardsJson" false) (mem "renderShards" false) (mem "renderNames" false) (mem "joinSpace" false))))
 (DUse false (UseGroup ("tools" "gate_cost") ((mem "baselineKey" false))))
@@ -4698,7 +4699,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "stripSlash" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stripSlash" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 1))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "/")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s")) (EVar "s")))))
 (DTypeSig false "makeGateScratch" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "makeGateScratch" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommand") (ELit (LString "mkdir"))) (EListLit (ELit (LString "-p")) (EVar "root")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka_gate_XXXXXX")))))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "out") PWild) () (ELet false (PVar "d") (EApp (EVar "trimAscii") (EVar "out")) (EIf (EBinOp "==" (EVar "d") (ELit (LString ""))) (EApp (EVar "Err") (ELit (LString "mktemp -d printed no path"))) (EApp (EVar "Ok") (EVar "d")))))))))))
+(DFunDef false "makeGateScratch" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EVar "root"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (EApp (EVar "createDirIn") (EVar "root")))))))
 (DTypeSig false "cleanupScratch" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "cleanupScratch" ((PVar "dir")) (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the gate's scratch tree after the run; a leftover temp tree is harmless"))) (EApp (EApp (EVar "runCommand") (ELit (LString "rm"))) (EListLit (ELit (LString "-rf")) (EVar "dir")))))
 (DTypeSig false "hasSourceExt" (TyFun (TyCon "String") (TyCon "Bool")))

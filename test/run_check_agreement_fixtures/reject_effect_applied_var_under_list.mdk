@@ -1,0 +1,8 @@
+-- The applied variable sits under a covariant constructor.
+-- Expected diagnostic: effect row mismatch inside a non-covariant type
+-- argument.
+export
+widenAll : List (f (Unit -> Unit)) -> List (f (Unit -> <Stdout> Unit))
+widenAll xs = xs
+
+main = println "x"

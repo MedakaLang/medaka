@@ -1,0 +1,42 @@
+-- An operator's operands are arguments of its method: comparing qualified
+-- values, at the top of a type and under constructors, asks nothing of their
+-- qualifiers, and the value is still used at its own authority afterwards.
+-- Two operands need not share a qualifier: each flows into the operator's slot.
+-- Expected value from the source: `True False True visited a.com/x False 2`.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+sameHost : (a : String) -> (b : String) -> Bool
+sameHost a b = a == b
+
+before : List (String @"a.com/*") -> List (String @"a.com/*") -> Bool
+before xs ys = xs < ys && Some xs /= Some ys && (xs, 1) == (xs, 1)
+
+known : (p : String) -> Bool
+known p = match p
+  "a.com/x" => True
+  _ => False
+
+visitKnown : (p : String) -> <Web p> String
+visitKnown p = if p == "a.com/x" && p <= "b" then visit p else "skipped"
+
+across : List (String @"a.com/*") -> List (String @"b.com/*") -> Bool
+across xs ys = xs == ys
+
+joined : List (String @"a.com/*") -> List (String @"b.com/*") -> Int
+joined xs ys = length (xs ++ ys)
+
+hostA : String @"a.com/*"
+hostA = "a.com/a"
+
+hostC : String @"b.com/*"
+hostC = "b.com/c"
+
+hostB : String @"a.com/*"
+hostB = "a.com/b"
+
+main =
+  println
+    "\{sameHost "a" "a"} \{before [hostB] [hostA]} \{known "a.com/x"} \{visitKnown "a.com/x"} \{across [hostA] [hostC]} \{joined [hostA] [hostC]}"

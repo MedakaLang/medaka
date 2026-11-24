@@ -71,5 +71,6 @@ reportEffectSummaryFailures : ModuleCtx -> List (SummaryFailure ObligationSite) 
 reportRowFailure : ModuleCtx -> SummaryFailure ObligationSite -> Unit
 retOccsEscape : GraphCtx -> List Atom -> List (String, List Atom) -> List Atom
 scopeRolesOf : List (BindingRole, Mono) -> ScopeRoles
+settleOpenScopeQualifiers : ModuleCtx -> Unit -> Unit
 summaryEscape : GraphCtx -> Bool -> List Atom -> List Atom -> List Atom
 undeterminedRetEffVars : ModuleCtx -> List (String, List Kind) -> Ty -> List String

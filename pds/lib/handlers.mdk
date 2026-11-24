@@ -97,7 +97,7 @@
    `Invalid <collection> record:` prefix and no more: it omits the reference's
    `(got …)` clause, and a record-key refusal is worded differently. A record
    it accepts is reported `validationStatus: "valid"`, and one it could not
-   decide in full (a grapheme bound, or a record with no `$type`, see
+   decide in full (a record with no `$type`, see
    `lib.lexicon`) `"unknown"`.
 
    Three choices were confirmed by Val (2026-09-29): validation applies when

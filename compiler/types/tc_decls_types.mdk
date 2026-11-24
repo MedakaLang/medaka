@@ -25,6 +25,8 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  ImplEnv,
+  ImplRow,
   Kind(..),
   SigVars(..),
   GraphCtx,
@@ -43,6 +45,7 @@ import types.tc_mono.{
   tyVarNames,
 }
 import types.tc_diag_text.{
+  orphanImplMsg,
   aliasArityMsg,
   authorityAsTypeMsg,
   authorityAtomicLabelMsg,
@@ -80,6 +83,9 @@ import types.tc_diag_text.{
 import types.tc_state.{emptySigVars, mctxAtIfSome, wAll}
 import types.publish.{TcDiag(..)}
 import types.tc_env.{
+  ieRowLoc,
+  ieRowTriple,
+  ieRowsOwnedBy,
   tabNameLookup,
   KindReads(..),
   ceParamKindsAt,
@@ -110,8 +116,7 @@ import types.tc_diag.{
   pushTypeErrorOncePerSite,
 }
 import types.tc_unify.{
-  atomBindersIn, authSlotNamesIn, freshAuthvarRanged, freshTvMap, freshVar,
-  openRow
+  atomBindersIn, authSlotNamesIn, freshAuthvarRanged, freshTvMap, freshVar
 }
 import types.tc_decls_variance.{payloadAstTypes, variantPayload}
 import types.effect_authority.{
@@ -165,7 +170,11 @@ import frontend.ast.{
   tabKeyEq,
   variantName,
 }
-import types.repr.{Mono(..), ppAuthArg, ppConName, ppTy}
+import types.repr.{
+  IfaceRef(..), Mono(..), normalize, ppAuthArg, ppConName, ppTy, ppTyAtom
+}
+import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacement}
+import support.ordmap.{omHasKey}
 import types.effect_domain.{
   Param(..),
   canonParam,
@@ -190,6 +199,7 @@ import support.util.{
   zipL,
 }
 import list.{drop, findMap, get}
+import string.{join}
 import types.effect_param_decode.{
   atomicLabelParamText,
   effectParamMsg,
@@ -203,9 +213,11 @@ export import types.tc_env.{kindsEq}
 
 -- The effect-label domain registry maps a label's identity key (`labelKey`) to the
 -- top param of its declared domain.  A `PPrefix None` entry means "Prefix domain
--- (carries a pattern)"; a `PPath None` entry is a Prefix domain whose runtime confines
--- by canonical path, so its order compares canonical paths (`FileRead`, `FileWrite`:
--- the labels of the file externs that take a grant); absence means atomic (Unit).
+-- (carries a pattern)"; a `PPath None` entry is a Prefix domain whose elements are
+-- file-system paths, so its order compares lexically normalized paths: `FileRead` and
+-- `FileWrite`, whose externs also take a grant the runtime checks against the
+-- canonical path, and `Exec`, whose element is the path of the program run.  Absence
+-- means atomic (Unit).
 -- Seeded with the builtin labels and extended per program from `effect Net Prefix`
 -- decls, each under its declaration's own identity, so two modules' same-spelled
 -- labels own separate schemas.  An assoc-list Ref (the label set is tiny).
@@ -216,7 +228,7 @@ seedEffectDomains gctx _ =
     ("FileRead", PPath None),
     ("FileWrite", PPath None),
     ("Env", PSet None),
-    ("Exec", PPrefix None),
+    ("Exec", PPath None),
     ("FFI", PPrefix None),
   ]
   gctx.effectDomains := builtins
@@ -695,7 +707,7 @@ tyCarries gctx seen p x0 = go x0
       (TyCon { tyConName = n, tyConOrigin = o }, args) =>
         argsCarry gctx seen p (tyTabKey o n) 0 args
       _ => False
-    go (TyCon {  } | TyFun _ _ | TyEffect _ _ _ | TyRow _ _ _ | TyAuth _ _) =
+    go (TyCon {} | TyFun _ _ | TyEffect _ _ _ | TyRow _ _ _ | TyAuth _ _) =
       False
 
 -- Argument [i] of head [key] carries [p] when the head's parameter [i]
@@ -822,7 +834,7 @@ tyVarTypeOcc mctx p x0 = go x0
             tyVarTypeOccSlots mctx p kinds args
           _ => anyList (tyVarTypeOcc mctx p) args
       (hd, args) => go hd || anyList (tyVarTypeOcc mctx p) args
-    go (TyCon {  } | TyAuth _ _) = False
+    go (TyCon {} | TyAuth _ _) = False
 
 -- per slot: a bare `p` at a KRow slot is a ROW occurrence (skipped); anything
 -- else is walked as a type.
@@ -956,7 +968,7 @@ checkEffectParamsTy mctx (TyRow labels _ _) = checkEffectAtoms mctx labels
 checkEffectParamsTy mctx (TyConstrained _ t) = checkEffectParamsTy mctx t
 checkEffectParamsTy mctx (TyNamed _ t _) = checkEffectParamsTy mctx t
 checkEffectParamsTy mctx (TyQual t _ _) = checkEffectParamsTy mctx t
-checkEffectParamsTy _mctx (TyCon {  } | TyVar _) = ()
+checkEffectParamsTy _mctx (TyCon {} | TyVar _) = ()
 
 checkEffectParamsTys : ModuleCtx -> List Ty -> Unit
 checkEffectParamsTys _mctx [] = ()
@@ -1206,7 +1218,7 @@ writtenQualifiers (TyFun a b) = writtenQualifiers a ++ writtenQualifiers b
 writtenQualifiers (TyTuple ts) = flatMap writtenQualifiers ts
 writtenQualifiers (TyConstrained _ t) = writtenQualifiers t
 writtenQualifiers (TyNamed _ t _) = writtenQualifiers t
-writtenQualifiers (TyCon {  } | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+writtenQualifiers (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
 
 -- The names written in authority position, atom parameters and qualifiers,
 -- each with the span of the atom or qualifier that writes it.
@@ -1225,7 +1237,7 @@ authorityNamesWritten gctx (TyTuple ts) =
   flatMap (authorityNamesWritten gctx) ts
 authorityNamesWritten gctx (TyConstrained _ t) = authorityNamesWritten gctx t
 authorityNamesWritten gctx (TyNamed _ t _) = authorityNamesWritten gctx t
-authorityNamesWritten _gctx (TyCon {  } | TyVar _ | TyAuth _ _) = []
+authorityNamesWritten _gctx (TyCon {} | TyVar _ | TyAuth _ _) = []
 
 atomAuthorityName : GraphCtx -> EffAtomTy -> List (String, Option Loc)
 atomAuthorityName gctx a = map (b => (fst b, a.eatLoc)) (namedAtomBinder gctx a)
@@ -1268,7 +1280,7 @@ binderDomainsIn gctx (TyTuple ts) = flatMap (binderDomainsIn gctx) ts
 binderDomainsIn gctx (TyEffect _ _ t) = binderDomainsIn gctx t
 binderDomainsIn gctx (TyConstrained _ t) = binderDomainsIn gctx t
 binderDomainsIn gctx (TyQual t _ _) = binderDomainsIn gctx t
-binderDomainsIn _gctx (TyCon {  } | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+binderDomainsIn _gctx (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
 
 -- The bare names sitting in `Authority`-kinded argument slots of registered
 -- heads, with the slot's domain: the twin of `rowArgNamesIn` for authorities.
@@ -2097,7 +2109,7 @@ rowArgNamesIn mctx scope x0 = go x0
     go (TyConstrained _ t) = go t
     go (TyNamed _ t _) = go t
     go (TyQual t _ _) = go t
-    go (TyCon {  } | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+    go (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
 
 rowArgNamesApp : ModuleCtx ->
   List (String, List Kind) ->
@@ -2180,6 +2192,9 @@ fieldTypeE mctx etbl tvs (Field _ ty) = fromAstTypeE mctx etbl tvs ty
 -- Convert a `Require`'s declared type arg to a mono under the head-match subst.
 -- Impl-typaram vars (the common case, `Display a`) resolve to their bound mono; an
 -- unbound name gets a fresh var (defers, never a spurious concrete head).
+-- An arrow carries the row written on it, read in the head's scope: a row
+-- variable is the row the substitution gives it, and an arrow with no row is
+-- pure, as it is wherever else a type is written.
 export
 reqTyToMono : ModuleCtx -> List (String, Mono) -> Ty -> Mono
 reqTyToMono mctx sub ty0 = go ty0
@@ -2187,7 +2202,11 @@ reqTyToMono mctx sub ty0 = go ty0
     go (TyVar n) = optionOrElse (_ => freshVar mctx ()) (lookupAssoc n sub)
     go (TyCon { tyConName = n, tyConOrigin = o }) = tconFrom o n
     go (TyApp a b) = TApp (go a) (go b)
-    go (TyFun a b) = TFun (go a) (openRow mctx ()) (go b)
+    go (TyFun a b) =
+      TFun
+        (go a)
+        (returnRowE mctx (substRowVars mctx.mcGraph sub) sub b)
+        (go (stripEff b))
     go (TyTuple ts) = tupleSpineOf (tconTupleHead (listLen ts)) (map go ts)
     go (TyEffect _ _ t) = go t
     go (TyConstrained _ t) = go t
@@ -2204,6 +2223,19 @@ reqTyToMono mctx sub ty0 = go ty0
         loc
         (rowKindMismatchMsg labels tail)
       tconBuiltin "Unit"
+
+-- The row variables a head-match substitution binds, as the signature table a
+-- written row is read through: each name stands for the row it was given.
+substRowVars : GraphCtx -> List (String, Mono) -> SigVars
+substRowVars gctx sub = SigVars {
+  svRows =
+    flatMap
+      (b => match normalize (snd b)
+        TEff row => [(fst b, Ref (ELink (newEffvarId gctx ()) row))]
+        _ => [])
+      sub,
+  svAuths = [],
+}
 
 -- Make an alias-NAMED arrow structurally visible, at the `Ty` (pre-`Mono`) level.
 --
@@ -2258,6 +2290,35 @@ expandAliasHeadTyWith aliases (t@(TyApp _ _)) = match tyAppSpine t
 expandAliasHeadTyWith _ (t@(TyVar _ | TyFun _ _ | TyTuple _ | TyEffect _ _ _ | TyConstrained _ _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _)) =
   t
 
+-- A written signature with its arrow spine exposed: an alias written where the
+-- signature, or the result of one of its arrows, stands is replaced by its
+-- expansion when that is itself an arrow, so every argument the signature
+-- takes is an arrow of the type returned.  A binder is an argument's name, and
+-- an alias means its expansion wherever a type is written, so the walks that
+-- read a signature's binders read this form: `f : Reader` over `type Reader =
+-- (path : String) -> <FileRead path> String` binds `path` as the written-out
+-- signature does.  Arguments and non-arrow results stay as written; the
+-- conversion expands those in their own scope.
+export
+signatureSpine : ModuleCtx -> Ty -> Ty
+signatureSpine mctx ty = match mctx.mcCells.aliasTableRef.value
+  [] => ty
+  aliases => signatureSpineWith aliases ty
+
+signatureSpineWith : List (TabKey, (List String, Ty)) -> Ty -> Ty
+signatureSpineWith aliases (TyFun a b) = TyFun a (signatureSpineWith aliases b)
+signatureSpineWith aliases (TyConstrained cs t) =
+  TyConstrained cs (signatureSpineWith aliases t)
+signatureSpineWith aliases (TyEffect es tails t) =
+  TyEffect es tails (signatureSpineWith aliases t)
+signatureSpineWith aliases (t@(TyCon {} | TyApp _ _)) =
+  match expandAliasHeadTyWith aliases t
+    expanded@(TyFun _ _ | TyEffect _ _ _ | TyConstrained _ _) =>
+      signatureSpineWith aliases expanded
+    _ => t
+signatureSpineWith _ (t@(TyVar _ | TyTuple _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _)) =
+  t
+
 -- substitute interface-typaram NAMES → impl type PATTERNS inside a declared Ty.
 --
 -- The `TyCon` arm preserves the matched node and clears only the span:
@@ -2272,7 +2333,7 @@ expandAliasHeadTyWith _ (t@(TyVar _ | TyFun _ _ | TyTuple _ | TyEffect _ _ _ | T
 -- byte-identical change; preserving `tyConOrigin` is.
 substTyVars : List (String, Ty) -> Ty -> Ty
 substTyVars sub (TyVar n) = optionOr (TyVar n) (lookupAssoc n sub)
-substTyVars _ (t@(TyCon {  })) = TyCon { t | tyConLoc = None }
+substTyVars _ (t@(TyCon {})) = TyCon { t | tyConLoc = None }
 substTyVars sub (TyApp a b) = TyApp (substTyVars sub a) (substTyVars sub b)
 substTyVars sub (TyFun a b) = TyFun (substTyVars sub a) (substTyVars sub b)
 substTyVars sub (TyTuple ts) = TyTuple (map (substTyVars sub) ts)
@@ -2802,3 +2863,47 @@ headParamKinds : KindScope ->
   List String ->
   List (String, Kind)
 headParamKinds sc o n ps = zipL ps (optionOr [] (sc.ksHeads o n))
+
+-- Reject each impl this module declares that it may not declare: it declares neither the
+-- interface nor a type constructor written in the head ([mid] is the module, [cur] its
+-- ordinal).
+export
+checkImplOrphans : ModuleCtx -> String -> ImplEnv -> Int -> Unit
+checkImplOrphans mctx mid env cur =
+  each
+    (orphanRowCheck mctx (implOwnerOf mctx.mcGraph mid))
+    (ieRowsOwnedBy cur env)
+
+-- `"__user__"` is the entry of a single-file check, whose ownership is the drive's
+-- flat-entry fact, and `""` is the prelude's own pass.  Any other id is a loaded
+-- module, owned by the stdlib iff the drive lists it (`driveInputsFor`).
+implOwnerOf : GraphCtx -> String -> ImplOwner
+implOwnerOf gctx mid =
+  let config = gctx.config.value
+  let owned =
+    if mid == "__user__" then
+      config.tcFlatEntryIsStdlib
+    else
+      mid == "" || omHasKey mid config.tcStdlibOwned
+  if not config.tcOwnershipKnown then
+    UnknownOwner mid
+  else if owned then
+    StdlibModule mid
+  else
+    UserModule mid
+
+orphanRowCheck : ModuleCtx -> ImplOwner -> ImplRow -> Unit
+orphanRowCheck mctx owner row =
+  let (iface, tys, _) = ieRowTriple row
+  match implPlacement owner iface tys
+    Orphan homes =>
+      pushTypeErrorAt
+        mctx
+        TOrphanImpl
+        (ieRowLoc row)
+        (orphanImplMsg iface.irName (orphanHeadText tys) homes)
+    _ => ()
+
+orphanHeadText : List Ty -> String
+orphanHeadText [t] = ppTy t
+orphanHeadText tys = join " " (map ppTyAtom tys)

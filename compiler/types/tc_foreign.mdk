@@ -27,6 +27,7 @@ import types.tc_decls_types.{
   atomsOfWrittenIn,
   expandAliasHeadTy,
   expandAliasHeadTyWith,
+  signatureSpine,
 }
 import types.effect_authority.{Authvar(..)}
 import frontend.ast.{
@@ -87,7 +88,7 @@ namedArgPositions (TyFun (TyNamed n _ _) b) i =
   (n, i) :: namedArgPositions b (i + 1)
 namedArgPositions (TyFun _ b) i = namedArgPositions b (i + 1)
 namedArgPositions (TyConstrained _ t) i = namedArgPositions t i
-namedArgPositions (TyCon {  } | TyVar _ | TyApp _ _ | TyTuple _ | TyEffect _ _ _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _) _ =
+namedArgPositions (TyCon {} | TyVar _ | TyApp _ _ | TyTuple _ | TyEffect _ _ _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _) _ =
   []
 
 -- Apply the four user-extern declaration rules unless the program under check is
@@ -337,7 +338,10 @@ ffiSigInstance mctx cat decl =
     mctx.mcCells.aliasTableRef.value
     cat
     decl
-    (Some (ffiBinderSeed (namedArgOrder cat) (namedArgOrder decl)))
+    (Some
+      (ffiBinderSeed
+        (namedArgOrder cat)
+        (namedArgOrder (signatureSpine mctx decl))))
 
 -- Each catalog binder against the declaration's binder at its position, or a
 -- name no declaration can write when the declaration names none there.
@@ -712,7 +716,7 @@ ffiCheckCatalogRowOne : ModuleCtx ->
   List EffAtomTy ->
   Unit
 ffiCheckCatalogRowOne mctx n ty arrow catRow catNames declRow =
-  let declNames = namedArgOrder ty
+  let declNames = namedArgOrder (signatureSpine mctx ty)
   let cells = positionCells mctx (catNames ++ declNames)
   let free =
     map

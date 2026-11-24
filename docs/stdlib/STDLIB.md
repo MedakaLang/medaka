@@ -336,6 +336,14 @@ implementations here — use the dispatch path instead:
 - ✅ `subsequences : List a -> List (List a)` — every subset of the list (2^N of them)
 - ✅ `permutations : List a -> List (List a)` — every ordering of the list (N! of them)
 
+### Lazy sequences
+
+Use `import seq as S` to generate values on demand. For example,
+`S.unfold (n => Some (n, n + 1)) 0 |> S.take 3 |> S.toList` produces
+`[0, 1, 2]`. A finite prefix can be taken from an unbounded source.
+`grapheme.lazySplit` lets callers read a prefix of a string's grapheme clusters.
+[Sequence reference](seq.md) · [Grapheme reference](grapheme.md)
+
 ### Folds and scans
 
 - ✅ `scanLeft : (b -> a -> b) -> b -> List a -> List b` — like `fold` but keeps every intermediate accumulator
@@ -876,10 +884,21 @@ returns `Option`. No IO monad — an action runs when evaluated, so you can
 **Note:** `readLines` splits lines via the global `string*` kernel externs rather
 than `import string.{lines}`. `stdlib/string.mdk` is importable as of Phase 117,
 but `string.lines` keeps the final empty line a trailing newline produces while
-`readLines` drops it, so the local splitter stays. **Not yet provided:**
-stdin-line iteration helpers, `withFile`-style bracketing, `removeFile`/`rename`
-— add when needed.
+`readLines` drops it, so the local splitter stays.
 - 23 doctests + 8 props.
+
+### Buffered file records
+
+Use `file.withReader` to open a file for the duration of a callback. On the
+same reader, `file.readUntil` returns a binary record including its delimiter,
+`file.readLine` returns one UTF-8 line without its LF or CRLF ending, and
+`file.foldLines` processes successive lines with an accumulator. An empty
+line is `Some ""`. End of file is `None`. Memory for a record grows with the
+longest record read. [File reference](file.md)
+
+Keeping the delimiter lets callers distinguish a terminated record from a
+final partial one, as in Rust and Go.
+[Rust `BufRead::read_until`](https://doc.rust-lang.org/std/io/trait.BufRead.html#method.read_until) · [Go `bufio.Reader.ReadBytes`](https://pkg.go.dev/bufio#Reader.ReadBytes)
 
 ---
 
@@ -1085,6 +1104,14 @@ standard + URL-safe alphabets. Pure, no externs. Not auto-prelude —
 whitespace skipping), `decodeUrlSafe`, `decodeString`. 18 doctests + 3 round-trip
 props.
 
+## URI component encoding
+
+The `percent` module encodes bytes or UTF-8 text for a single URI component.
+It leaves ASCII letters, digits, and `-._~` unchanged. A space becomes
+`%20`, and a literal plus becomes `%2B`. Decode a component after splitting
+the URI at its delimiters so an encoded slash or ampersand stays data.
+[Percent codec reference](percent.md) · [RFC 3986, section 2](https://datatracker.ietf.org/doc/html/rfc3986#section-2)
+
 ## Module 16 — `math` ✅ implemented (P1, 2026-07-01) — native/LLVM only
 
 `stdlib/math.mdk` — floating-point math over **22 libm `extern` primitives**
@@ -1127,6 +1154,12 @@ declares + the `LlvmFile` family's `emitFileExtern` arms in `llvm_emit.mdk`.
 recursion, EEXIST-tolerant), `walkDir` (recursive, full paths, depth-first),
 `isDir`/`isFile`/`fileSize`. Gated by 6 `test/llvm_fixtures/s13_*` build fixtures
 (effectful → no doctests).
+
+### Temporary entries
+
+`temp.createFileIn` and `temp.createDirIn` create private entries in an
+existing parent directory. `temp.withFileIn` removes its file after the
+callback returns. [Temporary file and directory reference](temp.md)
 
 ## Module 18 — `time` ✅ implemented (P1, 2026-07-01)
 

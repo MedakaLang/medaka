@@ -1,0 +1,31 @@
+-- A nullary interface method whose instance type is a function: each
+-- occurrence is the function itself, applied directly, through a binding and
+-- through a type ascription, beside the same function behind a data head.
+-- Expected: 2, hi!, 6, 2.
+interface Default a where
+  def : a
+
+inc : Int -> Int
+inc n = n + 1
+
+impl Default (Int -> Int) where
+  def = inc
+
+impl Default (String -> String) where
+  def = (s => s ++ "!")
+
+data Fn = Fn (Int -> Int)
+
+impl Default Fn where
+  def = Fn inc
+
+applyFn : Fn -> Int -> Int
+applyFn (Fn g) x = g x
+
+main =
+  let f : Int -> Int = def
+  let g : String -> String = def
+  println (f 1)
+  println (g "hi")
+  println ((def : Int -> Int) 5)
+  println (applyFn def 1)

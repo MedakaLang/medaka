@@ -46,6 +46,7 @@ checkEffectParamsTys : ModuleCtx -> List Ty -> Unit
 checkHeadKinds : ModuleCtx -> String -> List String -> List (Option KindAnn) -> List Ty -> Unit
 checkHeadKindsGo : ModuleCtx -> String -> List String -> List Ty -> List String -> List (Option KindAnn) -> Unit
 checkIfaceHeadKinds : ModuleCtx -> String -> List String -> List (Option KindAnn) -> List IfaceMethod -> Unit
+checkImplOrphans : ModuleCtx -> String -> ImplEnv -> Int -> Unit
 checkOneEffectParam : ModuleCtx -> String -> Param -> EffParamTy -> Unit
 checkPhantomAuthorityExport : ModuleCtx -> DataVis -> String -> List String -> List Variant -> Unit
 checkSuperKinds : ModuleCtx -> KindScope -> List Decl -> String -> List (String, Kind) -> List IfaceMethod -> List Super -> Unit
@@ -72,6 +73,7 @@ fromAstTypeE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 fromAstTypeVarApp : ModuleCtx -> SigVars -> List (String, Mono) -> String -> List Ty -> Ty -> Ty -> Mono
 headKindError : KindJudge -> Bool -> Option Kind -> String -> Bool -> Option Loc -> List Kind -> List Ty -> Option KindError
 headParamKinds : KindScope -> TyConOrigin -> String -> List String -> List (String, Kind)
+implOwnerOf : GraphCtx -> String -> ImplOwner
 isEPName : EffParamTy -> Bool
 isEPProduct : EffParamTy -> Bool
 isEPSet : EffParamTy -> Bool
@@ -95,6 +97,8 @@ namedArgTypes : Ty -> List (String, Ty)
 namedAtomBinder : GraphCtx -> EffAtomTy -> List (String, Param)
 namedAtomBinders : GraphCtx -> Ty -> List (String, Param)
 ordinaryBinderIn : SigVars -> Bool -> Ty -> Option String
+orphanHeadText : List Ty -> String
+orphanRowCheck : ModuleCtx -> ImplOwner -> ImplRow -> Unit
 paramCarries : GraphCtx -> List TabKey -> TabKey -> Int -> Bool
 patternArgVarNames : List Kind -> List Ty -> List String
 patternSlotNamesIn : ModuleCtx -> Ty -> List String
@@ -137,10 +141,13 @@ sigConstraintsOf : Ty -> List Constraint
 sigVarsUnion : SigVars -> SigVars -> SigVars
 sigVarsWithAuths : List (String, Ref Authvar) -> SigVars -> SigVars
 sigVarsWithRows : List (String, Ref Effvar) -> SigVars -> SigVars
+signatureSpine : ModuleCtx -> Ty -> Ty
+signatureSpineWith : List (TabKey, (List String, Ty)) -> Ty -> Ty
 spineKindError : KindJudge -> Option Kind -> Ty -> Option KindError
 spliceRowTails : List (String, Ty) -> List String -> (List EffAtomTy, List String)
 substAliasArgs : List (String, Ty) -> Ty -> Ty
 substRowTailsAt : List (String, Ty) -> Ty -> (Ty, Bool)
+substRowVars : GraphCtx -> List (String, Mono) -> SigVars
 substTyVars : List (String, Ty) -> Ty -> Ty
 tailCell : GraphCtx -> SigVars -> List String -> Option (Ref Effvar)
 tailCellsOf : SigVars -> List String -> List (Ref Effvar)

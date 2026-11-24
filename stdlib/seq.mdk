@@ -1,0 +1,198 @@
+{- | Lazy, reusable sequences of values.
+
+   A sequence computes each step when `next` requests it. Steps are not
+   memoized, so observing the same sequence twice recomputes its steps.
+   Generators and transformations are pure. Consumers such as `fold` and
+   `find` may use effectful callbacks.
+
+   Import with `import seq as S` to distinguish sequence operations from
+   list operations. -}
+
+import core as Core
+
+{- | A sequence whose elements are produced on demand. -}
+export data Seq a = Seq (Unit -> Option (a, Seq a))
+
+-- # Construction
+
+{- | A sequence generated from an initial state.
+
+   The generator runs when an element is requested. It returns an element
+   and the next state, or `None` to end the sequence.
+
+   > toList (unfold (n => if n > 3 then None else Some (n, n + 1)) 1)
+   [1, 2, 3] -}
+export
+unfold : (s -> Option (a, s)) -> s -> Seq a
+unfold step state = Seq (_ =>
+  Core.map ((value, nextState) => (value, unfold step nextState)) (step state))
+
+{- | A sequence containing the elements of a list in order.
+
+   > toList (fromList [1, 2, 3])
+   [1, 2, 3] -}
+export
+fromList : List a -> Seq a
+fromList [] = Seq (_ => None)
+fromList (value :: rest) = Seq (_ => Some (value, fromList rest))
+
+-- # Observation
+
+{- | The next element and the remaining sequence, or `None` at the end.
+
+   > Core.map fst (next (fromList [4, 5]))
+   Some 4 -}
+export
+next : Seq a -> Option (a, Seq a)
+next (Seq step) = step ()
+
+-- # Transformations
+
+{- | A sequence of the results of applying a function to each element.
+
+   The function runs only when the corresponding element is requested.
+
+   > toList (map (n => n * 2) (fromList [1, 2, 3]))
+   [2, 4, 6] -}
+export
+map : (a -> b) -> Seq a -> Seq b
+map f source =
+  Seq (_ => Core.map ((value, rest) => (f value, map f rest)) (next source))
+
+{- | A sequence containing the elements that satisfy a predicate.
+
+   Elements are examined as they are requested.
+
+   > toList (filter (n => n > 2) (fromList [1, 2, 3, 4]))
+   [3, 4] -}
+export
+filter : (a -> Bool) -> Seq a -> Seq a
+filter predicate source = Seq (_ => filterStep predicate source)
+
+filterStep : (a -> Bool) -> Seq a -> Option (a, Seq a)
+filterStep predicate source =
+  Core.map
+    ((value, rest) => (value, filter predicate rest))
+    (search predicate source)
+
+{- | A sequence containing at most the first `n` elements.
+
+   A non-positive `n` produces an empty sequence without examining the source.
+
+   > toList (take 3 (unfold (n => Some (n, n + 1)) 10))
+   [10, 11, 12] -}
+export
+take : Int -> Seq a -> Seq a
+take n source =
+  if n <= 0 then
+    Seq (_ => None)
+  else
+    Seq (_ =>
+      Core.map ((value, rest) => (value, take (n - 1) rest)) (next source))
+
+-- # Consumption
+
+{- | The elements of a finite sequence as a list.
+
+   This consumes the entire sequence. It does not return for an infinite
+   sequence.
+
+   > toList (take 2 (fromList [1, 2, 3]))
+   [1, 2] -}
+export
+toList : Seq a -> List a
+toList source =
+  let blocks = fold (acc block => block :: acc) [] (unfold reversedBlock source)
+  fold (acc block => Core.fold (xs x => x :: xs) acc block) [] (fromList blocks)
+
+-- Reversing the order of both the blocks and their elements restores source
+-- order. Each list fold visits at most 32 cells on the evaluator stack.
+reversedBlock : Seq a -> Option (List a, Seq a)
+reversedBlock source = match foldLeaf (acc x => x :: acc) 32 source []
+  FoldDone [] => None
+  FoldDone block => Some (block, fromList [])
+  FoldMore rest block => Some (block, rest)
+
+{- | Reduces a finite sequence from left to right.
+
+   The callback receives the accumulator and the next element. This consumes
+   the entire sequence.
+
+   > fold (acc n => acc + n) 0 (fromList [1, 2, 3])
+   6 -}
+export
+fold : (b -> a -> <e> b) -> b -> Seq a -> <e> b
+fold f initial source = more 16 source initial
+  where
+    more size remaining acc = match foldChunk f size remaining acc
+      FoldDone value => value
+      FoldMore rest value => more (nextChunkSize size) rest value
+
+data FoldProgress a b = FoldDone b | FoldMore (Seq a) b
+
+-- The short leaves keep the evaluator's call depth bounded. Splitting a
+-- range also prevents the number of pending calls from growing with its size.
+foldChunk : (b -> a -> <e> b) -> Int -> Seq a -> b -> <e> FoldProgress a b
+foldChunk f size source acc =
+  if size <= 16 then
+    foldLeaf f size source acc
+  else
+    let left = size / 2
+    match foldChunk f left source acc
+      FoldDone value => FoldDone value
+      FoldMore rest value => foldChunk f (size - left) rest value
+
+foldLeaf : (b -> a -> <e> b) -> Int -> Seq a -> b -> <e> FoldProgress a b
+foldLeaf _ 0 source acc = FoldMore source acc
+foldLeaf f count source acc = match next source
+  None => FoldDone acc
+  Some (value, rest) => foldLeaf f (count - 1) rest (f acc value)
+
+nextChunkSize : Int -> Int
+nextChunkSize size = if size < 1073741824 then size * 2 else size
+
+data SearchProgress a = SearchEnd | SearchFound a (Seq a) | SearchMore (Seq a)
+
+search : (a -> <e> Bool) -> Seq a -> <e> Option (a, Seq a)
+search predicate source = more 16 source
+  where
+    more size remaining = match searchChunk predicate size remaining
+      SearchEnd => None
+      SearchFound value rest => Some (value, rest)
+      SearchMore rest => more (nextChunkSize size) rest
+
+searchChunk : (a -> <e> Bool) -> Int -> Seq a -> <e> SearchProgress a
+searchChunk predicate size source =
+  if size <= 16 then
+    searchLeaf predicate size source
+  else
+    let left = size / 2
+    match searchChunk predicate left source
+      SearchMore rest => searchChunk predicate (size - left) rest
+      result => result
+
+searchLeaf : (a -> <e> Bool) -> Int -> Seq a -> <e> SearchProgress a
+searchLeaf _ 0 source = SearchMore source
+searchLeaf predicate count source = match next source
+  None => SearchEnd
+  Some (value, rest) =>
+    if predicate value then
+      SearchFound value rest
+    else
+      searchLeaf predicate (count - 1) rest
+
+{- | The first element satisfying a predicate, or `None` at the end.
+
+   Stops as soon as the predicate succeeds.
+
+   > find (n => n > 2) (fromList [1, 2, 3, 4])
+   Some 3 -}
+export
+find : (a -> <e> Bool) -> Seq a -> <e> Option a
+find predicate source = Core.map fst (search predicate source)
+
+prop "fromList followed by toList preserves the list" (values : List Int) =
+  toList (fromList values) == values
+
+prop "mapping a finite sequence preserves its length" (values : List Int) =
+  length (toList (map (+ 1) (fromList values))) == length values

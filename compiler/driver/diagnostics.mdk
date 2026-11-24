@@ -2287,7 +2287,7 @@ foldGraphPart chainFull outputs mods count pool =
     None
 
 declaresInterface : Decl -> Bool
-declaresInterface (DInterface {  }) = True
+declaresInterface (DInterface {}) = True
 declaresInterface (DAttrib _ d) = declaresInterface d
 declaresInterface _ = False
 
@@ -3176,6 +3176,7 @@ checkJsonFileParts allowInternal rsrc csrc target stdlibDir =
         _ => FrontGraph modsWithPath (desugaredModPairs modsWithPath)
       let chainKey = chainKeyOf target roots
       let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
+        diOwnershipKnown = True,
         diSibling = siblingPairsOf roots modsWithPath,
       }
       let front = frontEnd (stdlibExportsReader stdlibDir) (checkDriveReport

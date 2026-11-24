@@ -1,0 +1,20 @@
+-- The applied variable is an interface parameter with an honest impl at `Ref`.
+-- Expected diagnostic: effect row mismatch inside a non-covariant type
+-- argument.
+interface Pick f where
+  pickFirst : f a -> f a -> f a
+
+impl Pick Ref where
+  pickFirst x _y = x
+
+pureCaller : Unit -> Unit
+pureCaller _u =
+  let r : Ref (Unit -> Unit) = Ref (v => ())
+  let w : Ref (Unit -> <Stdout> Unit) = Ref (v => ())
+  let both = pickFirst r w
+  both := v => putStr "LEAK\n"
+  r.value ()
+
+main =
+  pureCaller ()
+  println "done"

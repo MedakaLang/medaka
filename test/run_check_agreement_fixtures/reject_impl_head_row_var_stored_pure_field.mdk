@@ -1,0 +1,11 @@
+-- The body stores a function at the head's row in a field typed pure.
+-- Expected diagnostic: an effect row mismatch at the field.
+data Box = Box (Unit -> Unit)
+
+interface ToBox f where
+  toBox : f -> Box
+
+impl ToBox (Unit -> <e> Unit) where
+  toBox f = Box f
+
+main = println 1

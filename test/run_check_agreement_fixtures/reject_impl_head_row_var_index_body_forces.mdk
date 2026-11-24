@@ -1,0 +1,12 @@
+-- The head's row variable sits in an `Effect` index and the body runs the
+-- stored thunk under a pure method arrow.  No use site.
+-- Expected diagnostic: performs the head's row where only <> is allowed.
+data Later (e : Effect) a = Later (Unit -> <e> a)
+
+interface Force f where
+  force : f -> Int
+
+impl Force (Later e Int) where
+  force (Later t) = t ()
+
+main = println 1

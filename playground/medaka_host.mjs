@@ -58,12 +58,12 @@ export const SLICES = {
       'mdk_read_file', 'mdk_file_exists', 'mdk_canonicalize_path',
       'mdk_write_file_reset', 'mdk_write_file_push', 'mdk_write_file_commit',
       'mdk_write_file', 'mdk_append_file', 'mdk_rename', 'mdk_list_dir', 'mdk_stat_file', 'mdk_stat_field',
-      'mdk_make_dir', 'mdk_remove_file', 'mdk_remove_dir', 'mdk_fsync', 'mdk_file_mode', 'mdk_write_file_mode',
+      'mdk_create_private_entry', 'mdk_make_dir', 'mdk_remove_file', 'mdk_remove_dir', 'mdk_fsync', 'mdk_file_mode', 'mdk_write_file_mode',
       ...PATH_KEYS, ...RESULT_KEYS, ...GRANT_KEYS,
     ],
     externs: [
       'readFile', 'readFileBytes', 'fileExists', 'canonicalizePath', 'writeFile', 'writeFileBytes',
-      'appendFile', 'writeFileMode', 'rename', 'listDir', 'statFile', 'fileMode', 'makeDir', 'removeFile', 'removeDir',
+      'appendFile', 'writeFileMode', 'rename', 'listDir', 'statFile', 'fileMode', 'makeDir', 'createPrivateEntryRaw', 'removeFile', 'removeDir',
       'fsync',
     ],
   },
@@ -163,7 +163,7 @@ export const KEY_EXTERN = {
   mdk_write_file_commit: 'writeFileBytes', mdk_write_file: 'writeFile', mdk_append_file: 'appendFile',
   mdk_rename: 'rename',
   mdk_list_dir: 'listDir', mdk_stat_file: 'statFile', mdk_stat_field: 'statFile', mdk_get_env: 'getEnv',
-  mdk_make_dir: 'makeDir', mdk_remove_file: 'removeFile', mdk_remove_dir: 'removeDir', mdk_fsync: 'fsync', mdk_file_mode: 'fileMode',
+  mdk_create_private_entry: 'createPrivateEntryRaw', mdk_make_dir: 'makeDir', mdk_remove_file: 'removeFile', mdk_remove_dir: 'removeDir', mdk_fsync: 'fsync', mdk_file_mode: 'fileMode',
   mdk_write_file_mode: 'writeFileMode',
   mdk_read_line: 'readLine', mdk_read_all: 'readAll', mdk_read_exactly: 'readExactly',
   mdk_os_entropy: 'osEntropyBytes', mdk_rng_seed: 'osEntropyBytes', mdk_executable_path: 'executablePath',
@@ -389,9 +389,8 @@ export class MemoryVfs {
   constructor(entries) {
     this.files = new Map();
     this.dirs = new Set(['']);
-    // A file's permission bits and modification time (seconds), by key.  A file made
-    // without a mode reads 0o644, as a file created under the usual umask does, and a
-    // directory 0o755.
+    // Permission bits and modification time (seconds), by key. Files default to
+    // 0o644 and directories to 0o755. Private entries store their restricted mode.
     this.modes = new Map();
     this.mtimes = new Map();
     for (const [p, bytes] of entries || []) {
@@ -475,7 +474,7 @@ export class MemoryVfs {
     const isDir = !error && this.dirs.has(key);
     if (error || !(isDir || this.files.has(key)))
       throw new Error(`ENOENT: no such file or directory, stat '${p}'`);
-    if (isDir) return { size: 0, isDir: true, isFile: false, mtime: 0, mode: 0o755 };
+    if (isDir) return { size: 0, isDir: true, isFile: false, mtime: 0, mode: this.modes.get(key) ?? 0o755 };
     return {
       size: this.files.get(key).length, isDir: false, isFile: true,
       mtime: this.mtimes.get(key) || 0, mode: this.modes.has(key) ? this.modes.get(key) : 0o644,
@@ -510,6 +509,8 @@ export class MemoryVfs {
     if (!srcDir && this.dirs.has(dk)) fail('EISDIR: illegal operation on a directory');
     if (srcDir && this.files.has(dk)) fail('ENOTDIR: not a directory');
     if (srcDir && this.dirs.has(dk) && this.readdir(dk).length > 0) fail('ENOTEMPTY: directory not empty');
+    this.modes.delete(dk);
+    this.mtimes.delete(dk);
     const move = (k) => dk + k.slice(sk.length);
     for (const [k, bytes] of [...this.files])
       if (k === sk || k.startsWith(sk + '/')) {
@@ -519,7 +520,11 @@ export class MemoryVfs {
       }
     if (srcDir)
       for (const k of [...this.dirs])
-        if (k === sk || k.startsWith(sk + '/')) { this.dirs.delete(k); this.dirs.add(move(k)); }
+        if (k === sk || k.startsWith(sk + '/')) {
+          this.dirs.delete(k); this.dirs.add(move(k));
+          for (const m of [this.modes, this.mtimes])
+            if (m.has(k)) { m.set(move(k), m.get(k)); m.delete(k); }
+        }
   }
   // unlink(2): removes a file; a directory is EISDIR, a missing path ENOENT.
   unlink(p) {
@@ -546,6 +551,17 @@ export class MemoryVfs {
     if (this.dirs.has(key) || this.files.has(key)) throw new Error(`EEXIST: file already exists, mkdir '${p}'`);
     this.dirs.add(key);
   }
+  // Create a private entry only if the complete path is absent.
+  createPrivateEntry(p, directory) {
+    const { key, error } = this.resolve(p);
+    if (error) throw new Error(`${error}, create '${p}'`);
+    if (this.dirs.has(key) || this.files.has(key)) return false;
+    if (directory) this.dirs.add(key);
+    else this.files.set(key, new Uint8Array(0));
+    this.modes.set(key, directory ? 0o700 : 0o600);
+    this.mtimes.set(key, Math.floor(Date.now() / 1000));
+    return true;
+  }
   // rmdir(2): removes an empty directory; a file is ENOTDIR, the root EBUSY.
   rmdir(p) {
     const { key, error } = this.resolve(p);
@@ -555,6 +571,8 @@ export class MemoryVfs {
     if (key === '') throw new Error(`EBUSY: resource busy or locked, rmdir '${p}'`);
     if (this.readdir(key).length > 0) throw new Error(`ENOTEMPTY: directory not empty, rmdir '${p}'`);
     this.dirs.delete(key);
+    this.modes.delete(key);
+    this.mtimes.delete(key);
   }
 }
 
@@ -930,6 +948,14 @@ export function createHost(profile, opts = {}) {
     // makeDir, removeFile and removeDir: the path is confined in entry mode, so a
     // symbolic link as the last component is the entry itself (makeDir finds it
     // present; the removals take it, not its target).
+    mdk_create_private_entry: (directory) => {
+      const p = takePath();
+      const refused = refusal(p, true, 1);
+      if (refused !== null) return refuse(refused);
+      if (p.includes('\0')) return refuse('invalid path');
+      try { return host.vfs.createPrivateEntry(p, !!directory) ? 1 : 2; }
+      catch (e) { return fail(e); }
+    },
     mdk_make_dir: () => {
       const p = takePath();
       const refused = refusal(p, true, 1);

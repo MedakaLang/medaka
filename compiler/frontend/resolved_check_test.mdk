@@ -1,0 +1,164 @@
+-- Sibling test for frontend/resolved_check.mdk: each scope invariant of a
+-- stamped tree is broken by a hand-built tree and held by its matching right
+-- tree.
+
+import test.{expectEqual}
+import frontend.ast.{
+  Arm(..),
+  BinderId(..),
+  Decl(..),
+  DoStmt(..),
+  Expr(..),
+  Ident(..),
+  Lit(..),
+  Loc(..),
+  NameRef(..),
+  Ns(..),
+  Pat(..),
+  identOriginBuiltin,
+  noDeclLoc,
+}
+import frontend.resolved_check.{
+  clauseRefFaults,
+  localRefFaults,
+  refFaultLoc,
+  refFaultMessage,
+}
+
+b1 : BinderId
+b1 = BinderId "m" 1
+
+b2 : BinderId
+b2 = BinderId "m" 2
+
+px : BinderId -> Pat
+px b = PVar "x" noDeclLoc b
+
+topIdent : Ident
+topIdent = Ident NsValue identOriginBuiltin "top"
+
+local : String -> BinderId -> Expr
+local n b = ERef n (Local b)
+
+fn : List Pat -> Expr -> Decl
+fn ps body = DFunDef False "f" ps body noDeclLoc (BinderId "m" 9)
+
+messages : Decl -> List String
+messages d = map refFaultMessage (localRefFaults d)
+
+danglingText : String
+danglingText =
+  "internal error: the stamped reference `x` names binder #1, which is not the innermost binder of that name in scope"
+
+unstampedText : String
+unstampedText =
+  "internal error: the variable `x` is held by a local binder in scope but was left unstamped"
+
+shadowedGlobalText : String
+shadowedGlobalText =
+  "internal error: the reference `x` was stamped as a top-level name but a local binder in scope holds it"
+
+sharedText : String
+sharedText =
+  "internal error: two binders of one scope (`z` among them) share binder #1"
+
+test "a Local naming its enclosing parameter is no fault" =
+  expectEqual [] (messages (fn [px b1] (local "x" b1)))
+
+test "a Local naming no enclosing binder is a fault" =
+  expectEqual [danglingText] (messages (fn [] (local "x" b1)))
+
+test "a Local naming the wrong binder of its name is a fault" =
+  expectEqual [danglingText] (messages (fn [px b2] (local "x" b1)))
+
+test "a Local outside the scope of its binder is a fault" =
+  expectEqual
+    [danglingText]
+    (messages (fn [] (EApp (ELam [px b1] (local "x" b1)) (local "x" b1))))
+
+test "an EVar the scope holds is a fault" =
+  expectEqual [unstampedText] (messages (fn [px b1] (EVar "x")))
+
+test "an EVar no local binder holds is no fault" =
+  expectEqual [] (messages (fn [px b1] (EVar "map")))
+
+test "an EVar spelling a hint is no fault" =
+  expectEqual [] (messages (fn [PVar "@x" noDeclLoc b1] (EVar "@x")))
+
+test "an EVar outside the scope of its binder is no fault" =
+  expectEqual
+    []
+    (messages (fn [] (EApp (ELam [px b1] (local "x" b1)) (EVar "x"))))
+
+test "an inner binder shadowing an outer one is no fault" =
+  expectEqual
+    []
+    (messages (fn [px b1] (EApp (ELam [px b2] (local "x" b2)) (local "x" b1))))
+
+test "two parameters sharing a binder id are a fault" =
+  expectEqual
+    [sharedText]
+    (messages
+      (fn [PVar "y" noDeclLoc b1, PVar "z" noDeclLoc b1] (ELit (LInt 0))))
+
+test "or-pattern alternatives sharing ids are no fault" =
+  expectEqual
+    []
+    (messages (fn [POr [PCon "A" [px b1], PCon "B" [px b1]]] (local "x" b1)))
+
+test "a recursive let binds in its own right-hand side" =
+  expectEqual
+    []
+    (messages
+      (fn [] (ELet noDeclLoc True (px b1) (local "x" b1) (local "x" b1))))
+
+test "a non-recursive let does not bind in its right-hand side" =
+  expectEqual
+    [danglingText]
+    (messages
+      (fn [] (ELet noDeclLoc False (px b1) (local "x" b1) (local "x" b1))))
+
+test "a match arm pattern scopes over its body" =
+  expectEqual
+    []
+    (messages (fn [] (EMatch (ELit (LInt 0)) [Arm (px b1) [] (local "x" b1)])))
+
+test "a do bind scopes over the statements after it only" =
+  expectEqual
+    [danglingText]
+    (messages
+      (fn
+        []
+        (EDo False [
+          DoExpr (local "x" b1),
+          DoBind (px b1) (ELit (LInt 0)),
+          DoExpr (local "x" b1),
+        ])))
+
+test "a clause entry faults a Local naming no parameter of its clause" =
+  expectEqual
+    [danglingText]
+    (map refFaultMessage (clauseRefFaults [px b2] (local "x" b1)))
+
+test "a fault carries the span of its nearest enclosing ELoc" =
+  expectEqual
+    [True]
+    (map
+      (f => refFaultLoc f == Some (Loc "t.mdk" 3 4 3 5))
+      (localRefFaults (fn [] (ELoc (Loc "t.mdk" 3 4 3 5) (local "x" b1)))))
+
+test "a Local naming a shadowed outer binder is a fault" =
+  expectEqual
+    [danglingText]
+    (messages (fn [px b1] (ELam [px b2] (local "x" b1))))
+
+test "a Local naming the shadowing inner binder is no fault" =
+  expectEqual [] (messages (fn [px b1] (ELam [px b2] (local "x" b2))))
+
+test "a Global stamp on a name a local binder holds is a fault" =
+  expectEqual
+    [shadowedGlobalText]
+    (messages (fn [px b1] (ERef "x" (Global topIdent))))
+
+test "a Global stamp on a name no local binder holds is no fault" =
+  expectEqual [] (messages (fn [px b1] (ERef "g" (Global topIdent))))

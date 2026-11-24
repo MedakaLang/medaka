@@ -1,0 +1,19 @@
+-- `Conv (Box Int) (a -> <b> c)` has no super goal, so `h` selects its
+-- instance where it stands, at a row `h` would quantify; the instance holds at
+-- the empty row only.
+interface Conv a b where
+  conv : a -> b -> String
+
+data Box a = Box a
+
+impl Conv (Box a) (b -> c) where
+  conv _ _ = "conv"
+
+h f = conv (Box (1 : Int)) (y => f y)
+
+noisy : Int -> <Stdout> Int
+noisy x =
+  println "LEAK"
+  x
+
+main = println (h noisy)

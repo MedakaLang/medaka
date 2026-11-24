@@ -30,6 +30,7 @@ import types.tc_global.{
 }
 import list.{range, take, zip}
 import support.util.{contains, joinNl, joinWith}
+import support.ordmap.{omEmpty, omFromNames, omFromPairs}
 import types.tc_env.{tabNameIndex, tyTabKey}
 import types.tc_decls_types.{kindScopeOf}
 import types.repr.{Mono, ppMono}
@@ -190,16 +191,21 @@ data Conflicts = Conflicts {
   foundSoft : Bool,
 } deriving (Eq, Debug)
 
--- The verdicts of the whole-graph sweep over the modules [sources], the first holding the
--- interface.
-sweepVerdicts : List String -> Conflicts
-sweepVerdicts sources =
+-- The verdicts of the whole-graph sweep over the modules [sources], named "a" and "b", the
+-- first holding the interface.  [bImportsA] is whether "b" imports "a".
+sweepVerdicts : Bool -> List String -> Conflicts
+sweepVerdicts bImportsA sources =
   let m = inRootScope (fresh ())
   let (_, ie) =
     envsOfModules
       m
       (map (p => (fst p, declsOf "m" (snd p))) (zip ["a", "b"] sources))
-  let (hard, soft) = globalCoherenceConflict m ie
+  let reach =
+    if bImportsA then
+      omFromPairs [("b", omFromNames ["a", "b"] omEmpty)] omEmpty
+    else
+      omEmpty
+  let (hard, soft) = globalCoherenceConflict m reach ie
   Conflicts (isSome hard) (isSome soft)
 
 boxIntImpl : String
@@ -227,17 +233,23 @@ impl Sz (Pair Int b) where
 """
 
 test "the whole-graph sweep finds a hard conflict between two modules' impls of one head" =
-  expectEqual (Conflicts True False) (sweepVerdicts [base, intImpl])
+  expectEqual (Conflicts True False) (sweepVerdicts True [base, intImpl])
 
-test "the whole-graph sweep finds a soft conflict between two modules' incomparable heads" =
+test "two modules' incomparable heads are a soft conflict when one imports the other, a hard one when neither does" =
   expectEqual
-    (Conflicts False True)
-    (sweepVerdicts [base ++ pairAInt, pairIntB])
+    (Conflicts False True, Conflicts True False)
+    (
+      sweepVerdicts True [base ++ pairAInt, pairIntB],
+      sweepVerdicts False [base ++ pairAInt, pairIntB],
+    )
 
 test "the whole-graph sweep finds nothing in a specific head of one module beside a general head of another" =
   expectEqual
-    (Conflicts False False)
-    (sweepVerdicts [base ++ parametricImpl, boxIntImpl])
+    (Conflicts False False, Conflicts False False)
+    (
+      sweepVerdicts True [base ++ parametricImpl, boxIntImpl],
+      sweepVerdicts False [base ++ parametricImpl, boxIntImpl],
+    )
 
 -- ── implHeadGround, implHeadParametric and implDeclLoc ────────────────────
 

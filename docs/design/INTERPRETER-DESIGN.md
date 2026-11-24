@@ -816,7 +816,10 @@ decision in §11 (D10 to D13); each changes `docs/spec/` and is filed as its own
   passing, not monomorphisation; coherence per instance; DCE is not semantic). V1 makes
   the stdlib separately compiled, so this becomes a law: a new feature whose semantics
   needs the whole program (specialisation-dependent meaning, global instance resolution
-  at link time) is a design finding, not a sprint slice.
+  at link time) is a design finding, not a sprint slice. The census missed one:
+  instance candidacy was graph-global, so a user impl could change what a library call
+  selected (#5288). `docs/design/INSTANCE-SCOPE-DESIGN.md` scopes candidacy to the import
+  closure and rejects orphan impls (`docs/spec/DICT-SEMANTICS.md` I5), which makes L5 hold.
 
 ## 11. Decisions
 
@@ -895,7 +898,7 @@ two, with no prebuilt ids, interface files or build changes.
 |---|---|---|
 | 1 | One checked program runs split: library modules as native code, user modules as bytecode. The VM calls compiled closures; the compiler emits the native half's export table and initialiser entry; a harness compares each split run with the whole-native build and ledgers what cannot split yet; bytecode reads native globals. A census counts what else crosses. | #5210 (sprint), #4801, part of #4793 |
 | 2 | Dictionaries and impls across the boundary, generated bindings owned by library modules, library types. `port_02` and `port_04` run split and are timed, which says whether the design meets 10x before the build work is spent. | #4802 |
-| 3 | The package: the emission mode for every stdlib module with the package identity range (§3.4), then the link into `medaka` together with `run` emitting user modules only. | #4793, #4794, #4800, #4803 |
+| 3 | Instance scope first (`docs/design/INSTANCE-SCOPE-DESIGN.md`, #5288). Then the package: the emission mode for every stdlib module with the package identity range (§3.4), then the link into `medaka` together with `run` emitting user modules only. | #5288, #4793, #4794, #4800, #4803 |
 | 4 | The default flip, the acceptance report, the architecture maps. | #4804, #4805, #4806 |
 
 Three lanes have their own surfaces and all land before step 4:

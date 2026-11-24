@@ -372,3 +372,49 @@ test "VM sequence append preserves list order and handles nested string results"
 test "VM value probes use empty program arguments" = withPrelude
   (runtime core =>
     expectEqual (Ok "0") (executeScalar runtime core "main = length (args ())"))
+
+test "VM OS entropy returns the requested number of bytes" = withPrelude
+  (runtime core =>
+    expectEqual
+      (Ok "16")
+      (executeScalar runtime core "main = arrayLength (osEntropyBytes 16)"))
+
+test "VM private entry creation keeps existing files and links" = withScratchDir
+  (dir =>
+    let existing = dir ++ "/existing"
+    let folder = dir ++ "/folder"
+    let link = dir ++ "/dangling"
+    let fresh = dir ++ "/fresh"
+    let freshDir = dir ++ "/new-folder"
+    let setup = do
+      () <- writeFile existing "keep"
+      () <- makeDir folder
+      (code, _, err) <- boundedVerb "ln" ["-s", "missing", link]
+      if code == 0 then Ok () else Err err
+    match setup
+      Err message => fail message
+      Ok () => withPrelude (runtime core =>
+        let source =
+          """
+          create : String -> Bool -> <FileWrite> Result String Bool
+          create path isDir = createPrivateEntryRaw path isDir
+          main = debug [
+            create \{debug existing} False,
+            create \{debug folder} True,
+            create \{debug link} False,
+            create \{debug fresh} False,
+            create \{debug freshDir} True,
+            create \{debug fresh} False,
+            create \{debug freshDir} True,
+          ]
+          """
+        let result = executeScalar runtime core source
+        expectAll [
+          expectEqual
+            (Ok
+              "[Ok False, Ok False, Ok False, Ok True, Ok True, Ok False, Ok False]")
+            result,
+          expectEqual (Ok "keep") (readFile existing),
+          expectEqual (Ok 0) (map (mode => bitAnd mode 127) (fileMode fresh)),
+          expectEqual (Ok 0) (map (mode => bitAnd mode 63) (fileMode freshDir)),
+        ]))

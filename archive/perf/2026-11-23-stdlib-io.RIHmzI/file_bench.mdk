@@ -1,0 +1,45 @@
+import bytes as B
+import file as F
+
+writeMany : F.Writer p ->
+  B.Bytes ->
+  Int ->
+  <FileWrite p> Result F.FileError Unit
+-- Keep the benchmark loops as direct tail calls to avoid retaining earlier blocks.
+-- lint-disable-next-line rule-threaded-invariant
+writeMany writer part remaining =
+  if remaining == 0 then
+    Ok ()
+  else match F.write writer part
+    Ok () => writeMany writer part (remaining - 1)
+    Err issue => Err issue
+
+readMany : F.Reader p -> Int -> Int -> <FileRead p> Result F.FileError Int
+-- A direct tail call lets the collector release the previous block on each iteration.
+-- lint-disable-next-line rule-threaded-invariant
+readMany reader size count = match F.read reader size
+  Err issue => Err issue
+  Ok block =>
+    if B.isEmpty block then
+      Ok count
+    else
+      readMany reader size (count + B.length block)
+
+exercise : (path : String) ->
+  Int ->
+  Int ->
+  <FileRead path, FileWrite path> Result F.FileError Int
+exercise path size n = do
+  let part = B.fromArrayAssumeByteDomain (arrayMake size 241)
+  () <- F.withWriter path (writer => writeMany writer part n)
+  F.withReader path (reader => readMany reader size 0)
+
+main = match args ()
+  [path, chunk, times] => match (stringToInt chunk, stringToInt times)
+    (Some size, Some n) if size > 0 && n >= 0 => match exercise path size n
+      Ok total => println total
+      Err issue =>
+        ePutStrLn issue.message
+        exit 1
+    _ => exit 2
+  _ => exit 2

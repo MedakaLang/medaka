@@ -1,5 +1,5 @@
 # META
-source_lines=2490
+source_lines=2469
 stages=DESUGAR,MARK
 # SOURCE
 {- | HTTP/1.1 message framing: request parsing, response building, and
@@ -19,7 +19,7 @@ stages=DESUGAR,MARK
    a matching `check*` predicate, so a caller can test a limit without
    building a request that reaches it. -}
 
-import bytebuilder.{Builder, emitBytes, buildBytes, emitU8, newBuilder}
+import bytebuilder.{Builder, emitBytes, buildBytes, newBuilder}
 import bytes as B
 import bytes.{
   Bytes,
@@ -33,6 +33,7 @@ import json.{Json, parse}
 import list.{reverse}
 import mut_bytes as MB
 import mut_bytes.{MutBytes}
+import percent as Percent
 import test.{expectEqual, expectTrue}
 import u8 as U8
 
@@ -2143,29 +2144,6 @@ public export data DecodedBody =
 -- query gave it none.
 public export data QueryParam = QueryParam String String
 
-percentNibble : Int -> Option Int
-percentNibble byte = hexDigit byte
-
-decodeQueryBytes : Bytes -> Int -> Int -> Builder -> Result String Unit
-decodeQueryBytes input pos0 end out = go pos0
-  where
-    go pos =
-      if pos >= end then
-        Ok ()
-      else if byteAt input pos /= 37 then
-        let () = emitU8 input[pos] out
-        go (pos + 1)
-      else if pos + 2 >= end then
-        Err "http: malformed percent escape in query"
-      else match (
-        percentNibble (byteAt input (pos + 1)),
-        percentNibble (byteAt input (pos + 2)),
-      )
-        (Some high, Some low) =>
-          let () = emitU8 (fromInt (high * 16 + low)) out
-          go (pos + 3)
-        _ => Err "http: malformed percent escape in query"
-
 continuation : Int -> Bool
 continuation byte = byte >= 128 && byte <= 191
 
@@ -2293,14 +2271,15 @@ validQueryTextFrom bytes i =
         && validQueryTextFrom bytes next
 
 decodeQueryPart : Bytes -> Int -> Int -> Result String String
-decodeQueryPart input start end = do
-  let out = newBuilder ()
-  () <- decodeQueryBytes input start end out
-  let decoded = buildBytes out
-  if not (validQueryTextFrom decoded 0) then
-    Err "http: query component is invalid UTF-8 or contains a control character"
-  else
-    Ok (verbatimString decoded)
+decodeQueryPart input start end =
+  match Percent.decodeBytesWithin start end input
+    Err _ => Err "http: malformed percent escape in query"
+    Ok decoded =>
+      if not (validQueryTextFrom decoded 0) then
+        Err
+          "http: query component is invalid UTF-8 or contains a control character"
+      else
+        Ok (verbatimString decoded)
 
 parseQueryFields : Bytes ->
   Int ->
@@ -2494,13 +2473,14 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
       Ok (RawBody mediaType packed)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("bytebuilder") ((mem "Builder" false) (mem "emitBytes" false) (mem "buildBytes" false) (mem "emitU8" false) (mem "newBuilder" false))))
+(DUse false (UseGroup ("bytebuilder") ((mem "Builder" false) (mem "emitBytes" false) (mem "buildBytes" false) (mem "newBuilder" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "adoptByteBlockUnsafe" false) (mem "decodeUtf8" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "lendByteBlockUnsafe" false))))
 (DUse false (UseGroup ("json") ((mem "Json" false) (mem "parse" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseAlias ("mut_bytes") "MB"))
 (DUse false (UseGroup ("mut_bytes") ((mem "MutBytes" false))))
+(DUse false (UseAlias ("percent") "Percent"))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig true "maxHttpRequestBytes" (TyCon "Int"))
@@ -2893,10 +2873,6 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DData Abstract "MediaType" () ((variant "MediaType" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DData Public "DecodedBody" () ((variant "JsonBody" (ConPos (TyCon "MediaType") (TyCon "Json"))) (variant "TextBody" (ConPos (TyCon "MediaType") (TyCon "String"))) (variant "RawBody" (ConPos (TyCon "MediaType") (TyCon "Bytes")))) ())
 (DData Public "QueryParam" () ((variant "QueryParam" (ConPos (TyCon "String") (TyCon "String")))) ())
-(DTypeSig false "percentNibble" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "percentNibble" ((PVar "byte")) (EApp (EVar "hexDigit") (EVar "byte")))
-(DTypeSig false "decodeQueryBytes" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Builder") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "decodeQueryBytes" ((PVar "input") (PVar "pos0") (PVar "end") (PVar "out")) (ELetGroup ((lgb "go" (clause ((PVar "pos")) (EIf (EBinOp ">=" (EVar "pos") (EVar "end")) (EApp (EVar "Ok") (ELit LUnit)) (EIf (EBinOp "/=" (EApp (EApp (EVar "byteAt") (EVar "input")) (EVar "pos")) (ELit (LInt 37))) (EBlock (DoLet false false (PLit LUnit) (EApp (EApp (EVar "emitU8") (EApp (EApp (EVar "$core.index") (EVar "input")) (EVar "pos"))) (EVar "out"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))) (EIf (EBinOp ">=" (EBinOp "+" (EVar "pos") (ELit (LInt 2))) (EVar "end")) (EApp (EVar "Err") (ELit (LString "http: malformed percent escape in query"))) (EMatch (ETuple (EApp (EVar "percentNibble") (EApp (EApp (EVar "byteAt") (EVar "input")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EApp (EVar "percentNibble") (EApp (EApp (EVar "byteAt") (EVar "input")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))))) (arm (PTuple (PCon "Some" (PVar "high")) (PCon "Some" (PVar "low"))) () (EBlock (DoLet false false (PLit LUnit) (EApp (EApp (EVar "emitU8") (EApp (EVar "fromInt") (EBinOp "+" (EBinOp "*" (EVar "high") (ELit (LInt 16))) (EVar "low")))) (EVar "out"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "pos") (ELit (LInt 3))))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "http: malformed percent escape in query"))))))))))) (EApp (EVar "go") (EVar "pos0"))))
 (DTypeSig false "continuation" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "continuation" ((PVar "byte")) (EBinOp "&&" (EBinOp ">=" (EVar "byte") (ELit (LInt 128))) (EBinOp "<=" (EVar "byte") (ELit (LInt 191)))))
 (DTypeSig false "utf8Step" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))))))
@@ -2906,7 +2882,7 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DTypeSig false "validQueryTextFrom" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "validQueryTextFrom" ((PVar "bytes") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "True") (EMatch (EApp (EApp (EVar "utf8Step") (EVar "bytes")) (EVar "i")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PTuple (PVar "code") (PVar "next"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "code") (ELit (LInt 31))) (EApp (EVar "not") (EBinOp "&&" (EBinOp ">=" (EVar "code") (ELit (LInt 127))) (EBinOp "<=" (EVar "code") (ELit (LInt 159)))))) (EApp (EApp (EVar "validQueryTextFrom") (EVar "bytes")) (EVar "next")))))))
 (DTypeSig false "decodeQueryPart" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
-(DFunDef false "decodeQueryPart" ((PVar "input") (PVar "start") (PVar "end")) (ELet false (PVar "out") (EApp (EVar "newBuilder") (ELit LUnit)) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "decodeQueryBytes") (EVar "input")) (EVar "start")) (EVar "end")) (EVar "out"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (ELet false (PVar "decoded") (EApp (EVar "buildBytes") (EVar "out")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "validQueryTextFrom") (EVar "decoded")) (ELit (LInt 0)))) (EApp (EVar "Err") (ELit (LString "http: query component is invalid UTF-8 or contains a control character"))) (EApp (EVar "Ok") (EApp (EVar "verbatimString") (EVar "decoded")))))))))))
+(DFunDef false "decodeQueryPart" ((PVar "input") (PVar "start") (PVar "end")) (EMatch (EApp (EApp (EApp (EVar "Percent.decodeBytesWithin") (EVar "start")) (EVar "end")) (EVar "input")) (arm (PCon "Err" PWild) () (EApp (EVar "Err") (ELit (LString "http: malformed percent escape in query")))) (arm (PCon "Ok" (PVar "decoded")) () (EIf (EApp (EVar "not") (EApp (EApp (EVar "validQueryTextFrom") (EVar "decoded")) (ELit (LInt 0)))) (EApp (EVar "Err") (ELit (LString "http: query component is invalid UTF-8 or contains a control character"))) (EApp (EVar "Ok") (EApp (EVar "verbatimString") (EVar "decoded")))))))
 (DTypeSig false "parseQueryFields" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "QueryParam")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "QueryParam")))))))
 (DFunDef false "parseQueryFields" ((PVar "input") (PVar "start") (PVar "acc")) (EBlock (DoLet false false (PVar "end") (EApp (EVar "B.length") (EVar "input"))) (DoExpr (EIf (EBinOp ">=" (EVar "start") (EVar "end")) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "acc"))) (EBlock (DoLet false false (PVar "amp") (EApp (EApp (EVar "optionOr") (EVar "end")) (EApp (EApp (EApp (EApp (EVar "findByte") (EVar "input")) (EVar "start")) (EVar "end")) (ELit (LInt 38))))) (DoLet false false (PVar "equals") (EApp (EApp (EVar "optionOr") (EVar "amp")) (EApp (EApp (EApp (EApp (EVar "findByte") (EVar "input")) (EVar "start")) (EVar "amp")) (ELit (LInt 61))))) (DoExpr (EIf (EBinOp "==" (EVar "equals") (EVar "start")) (EApp (EVar "Err") (ELit (LString "http: empty query parameter name"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decodeQueryPart") (EVar "input")) (EVar "start")) (EVar "equals"))) (ELam ((PVar "name")) (EIf (EBinOp "==" (EVar "name") (ELit (LString ""))) (EApp (EVar "Err") (ELit (LString "http: empty query parameter name"))) (EApp (EApp (EVar "$core.andThen") (EIf (EBinOp "==" (EVar "equals") (EVar "amp")) (EApp (EVar "Ok") (ELit (LString ""))) (EApp (EApp (EApp (EVar "decodeQueryPart") (EVar "input")) (EBinOp "+" (EVar "equals") (ELit (LInt 1)))) (EVar "amp")))) (ELam ((PVar "value")) (ELet false (PVar "next") (EIf (EBinOp "==" (EVar "amp") (EVar "end")) (EVar "end") (EBinOp "+" (EVar "amp") (ELit (LInt 1)))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "next") (EVar "end")) (EBinOp "<" (EVar "amp") (EVar "end"))) (EApp (EVar "Err") (ELit (LString "http: empty query parameter name"))) (EApp (EApp (EApp (EVar "parseQueryFields") (EVar "input")) (EVar "next")) (EBinOp "::" (EApp (EApp (EVar "QueryParam") (EVar "name")) (EVar "value")) (EVar "acc")))))))))))))))))
 (DTypeSig true "parseTargetQuery" (TyFun (TyCon "Request") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "QueryParam"))))))
@@ -2929,13 +2905,14 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DFunDef false "decodeRequestBody" ((PCon "Request" PWild PWild (PVar "headers") PWild (PVar "packed") PWild)) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contentType") (EVar "headers"))) (ELam ((PVar "mediaType")) (ELet false (PVar "size") (EApp (EVar "B.length") (EVar "packed")) (EMatch (EVar "mediaType") (arm (PCon "MediaType" (PLit (LString "application")) (PLit (LString "json"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "checkJsonBodyBytes") (EVar "size"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (EIf (EApp (EVar "not") (EApp (EApp (EVar "validUtf8From") (EVar "packed")) (ELit (LInt 0)))) (EApp (EVar "Err") (ELit (LString "http: JSON body is not valid UTF-8"))) (EMatch (EApp (EVar "parse") (EApp (EVar "verbatimString") (EVar "packed"))) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "http: invalid JSON body: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "value")) () (EApp (EVar "Ok") (EApp (EApp (EVar "JsonBody") (EVar "mediaType")) (EVar "value"))))))))))) (arm (PCon "MediaType" (PLit (LString "text")) PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "checkTextBodyBytes") (EVar "size"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (EIf (EApp (EVar "not") (EApp (EApp (EVar "validUtf8From") (EVar "packed")) (ELit (LInt 0)))) (EApp (EVar "Err") (ELit (LString "http: text body is not valid UTF-8"))) (EApp (EVar "Ok") (EApp (EApp (EVar "TextBody") (EVar "mediaType")) (EApp (EVar "verbatimString") (EVar "packed")))))))))) (arm PWild () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "checkRawBodyBytes") (EVar "size"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (EApp (EVar "Ok") (EApp (EApp (EVar "RawBody") (EVar "mediaType")) (EVar "packed")))))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("bytebuilder") ((mem "Builder" false) (mem "emitBytes" false) (mem "buildBytes" false) (mem "emitU8" false) (mem "newBuilder" false))))
+(DUse false (UseGroup ("bytebuilder") ((mem "Builder" false) (mem "emitBytes" false) (mem "buildBytes" false) (mem "newBuilder" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "adoptByteBlockUnsafe" false) (mem "decodeUtf8" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "lendByteBlockUnsafe" false))))
 (DUse false (UseGroup ("json") ((mem "Json" false) (mem "parse" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseAlias ("mut_bytes") "MB"))
 (DUse false (UseGroup ("mut_bytes") ((mem "MutBytes" false))))
+(DUse false (UseAlias ("percent") "Percent"))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig true "maxHttpRequestBytes" (TyCon "Int"))
@@ -3328,10 +3305,6 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DData Abstract "MediaType" () ((variant "MediaType" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DData Public "DecodedBody" () ((variant "JsonBody" (ConPos (TyCon "MediaType") (TyCon "Json"))) (variant "TextBody" (ConPos (TyCon "MediaType") (TyCon "String"))) (variant "RawBody" (ConPos (TyCon "MediaType") (TyCon "Bytes")))) ())
 (DData Public "QueryParam" () ((variant "QueryParam" (ConPos (TyCon "String") (TyCon "String")))) ())
-(DTypeSig false "percentNibble" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "percentNibble" ((PVar "byte")) (EApp (EVar "hexDigit") (EVar "byte")))
-(DTypeSig false "decodeQueryBytes" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Builder") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "decodeQueryBytes" ((PVar "input") (PVar "pos0") (PVar "end") (PVar "out")) (ELetGroup ((lgb "go" (clause ((PVar "pos")) (EIf (EBinOp ">=" (EVar "pos") (EVar "end")) (EApp (EVar "Ok") (ELit LUnit)) (EIf (EBinOp "/=" (EApp (EApp (EVar "byteAt") (EVar "input")) (EVar "pos")) (ELit (LInt 37))) (EBlock (DoLet false false (PLit LUnit) (EApp (EApp (EVar "emitU8") (EApp (EApp (EVar "$core.index") (EVar "input")) (EVar "pos"))) (EVar "out"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))) (EIf (EBinOp ">=" (EBinOp "+" (EVar "pos") (ELit (LInt 2))) (EVar "end")) (EApp (EVar "Err") (ELit (LString "http: malformed percent escape in query"))) (EMatch (ETuple (EApp (EVar "percentNibble") (EApp (EApp (EVar "byteAt") (EVar "input")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EApp (EVar "percentNibble") (EApp (EApp (EVar "byteAt") (EVar "input")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))))) (arm (PTuple (PCon "Some" (PVar "high")) (PCon "Some" (PVar "low"))) () (EBlock (DoLet false false (PLit LUnit) (EApp (EApp (EVar "emitU8") (EApp (EMethodRef "fromInt") (EBinOp "+" (EBinOp "*" (EVar "high") (ELit (LInt 16))) (EVar "low")))) (EVar "out"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "pos") (ELit (LInt 3))))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "http: malformed percent escape in query"))))))))))) (EApp (EVar "go") (EVar "pos0"))))
 (DTypeSig false "continuation" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "continuation" ((PVar "byte")) (EBinOp "&&" (EBinOp ">=" (EVar "byte") (ELit (LInt 128))) (EBinOp "<=" (EVar "byte") (ELit (LInt 191)))))
 (DTypeSig false "utf8Step" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))))))
@@ -3341,7 +3314,7 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DTypeSig false "validQueryTextFrom" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "validQueryTextFrom" ((PVar "bytes") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "True") (EMatch (EApp (EApp (EVar "utf8Step") (EVar "bytes")) (EVar "i")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PTuple (PVar "code") (PVar "next"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "code") (ELit (LInt 31))) (EApp (EVar "not") (EBinOp "&&" (EBinOp ">=" (EVar "code") (ELit (LInt 127))) (EBinOp "<=" (EVar "code") (ELit (LInt 159)))))) (EApp (EApp (EVar "validQueryTextFrom") (EVar "bytes")) (EVar "next")))))))
 (DTypeSig false "decodeQueryPart" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
-(DFunDef false "decodeQueryPart" ((PVar "input") (PVar "start") (PVar "end")) (ELet false (PVar "out") (EApp (EVar "newBuilder") (ELit LUnit)) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "decodeQueryBytes") (EVar "input")) (EVar "start")) (EVar "end")) (EVar "out"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PLit LUnit) () (ELet false (PVar "decoded") (EApp (EVar "buildBytes") (EVar "out")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "validQueryTextFrom") (EVar "decoded")) (ELit (LInt 0)))) (EApp (EVar "Err") (ELit (LString "http: query component is invalid UTF-8 or contains a control character"))) (EApp (EVar "Ok") (EApp (EVar "verbatimString") (EVar "decoded")))))))))))
+(DFunDef false "decodeQueryPart" ((PVar "input") (PVar "start") (PVar "end")) (EMatch (EApp (EApp (EApp (EVar "Percent.decodeBytesWithin") (EVar "start")) (EVar "end")) (EVar "input")) (arm (PCon "Err" PWild) () (EApp (EVar "Err") (ELit (LString "http: malformed percent escape in query")))) (arm (PCon "Ok" (PVar "decoded")) () (EIf (EApp (EVar "not") (EApp (EApp (EVar "validQueryTextFrom") (EVar "decoded")) (ELit (LInt 0)))) (EApp (EVar "Err") (ELit (LString "http: query component is invalid UTF-8 or contains a control character"))) (EApp (EVar "Ok") (EApp (EVar "verbatimString") (EVar "decoded")))))))
 (DTypeSig false "parseQueryFields" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "QueryParam")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "QueryParam")))))))
 (DFunDef false "parseQueryFields" ((PVar "input") (PVar "start") (PVar "acc")) (EBlock (DoLet false false (PVar "end") (EApp (EVar "B.length") (EVar "input"))) (DoExpr (EIf (EBinOp ">=" (EVar "start") (EVar "end")) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "acc"))) (EBlock (DoLet false false (PVar "amp") (EApp (EApp (EVar "optionOr") (EVar "end")) (EApp (EApp (EApp (EApp (EVar "findByte") (EVar "input")) (EVar "start")) (EVar "end")) (ELit (LInt 38))))) (DoLet false false (PVar "equals") (EApp (EApp (EVar "optionOr") (EVar "amp")) (EApp (EApp (EApp (EApp (EVar "findByte") (EVar "input")) (EVar "start")) (EVar "amp")) (ELit (LInt 61))))) (DoExpr (EIf (EBinOp "==" (EVar "equals") (EVar "start")) (EApp (EVar "Err") (ELit (LString "http: empty query parameter name"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decodeQueryPart") (EVar "input")) (EVar "start")) (EVar "equals"))) (ELam ((PVar "name")) (EIf (EBinOp "==" (EVar "name") (ELit (LString ""))) (EApp (EVar "Err") (ELit (LString "http: empty query parameter name"))) (EApp (EApp (EVar "$core.andThen") (EIf (EBinOp "==" (EVar "equals") (EVar "amp")) (EApp (EVar "Ok") (ELit (LString ""))) (EApp (EApp (EApp (EVar "decodeQueryPart") (EVar "input")) (EBinOp "+" (EVar "equals") (ELit (LInt 1)))) (EVar "amp")))) (ELam ((PVar "value")) (ELet false (PVar "next") (EIf (EBinOp "==" (EVar "amp") (EVar "end")) (EVar "end") (EBinOp "+" (EVar "amp") (ELit (LInt 1)))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "next") (EVar "end")) (EBinOp "<" (EVar "amp") (EVar "end"))) (EApp (EVar "Err") (ELit (LString "http: empty query parameter name"))) (EApp (EApp (EApp (EVar "parseQueryFields") (EVar "input")) (EVar "next")) (EBinOp "::" (EApp (EApp (EVar "QueryParam") (EVar "name")) (EVar "value")) (EVar "acc")))))))))))))))))
 (DTypeSig true "parseTargetQuery" (TyFun (TyCon "Request") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "QueryParam"))))))

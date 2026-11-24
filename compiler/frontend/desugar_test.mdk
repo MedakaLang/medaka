@@ -3,14 +3,19 @@
 -- bare name.  Each top-level binding below shares its name with one the sugar
 -- generates; the module's own written uses of those names still reach them.
 
-import test.{expectEqual, expectNotEqual, expectTrue}
+import test.{
+  Expectation, expectAll, expectEqual, expectNotEqual, expectSatisfies,
+  expectTrue, fail
+}
 import core as C
 import map.{Map, get}
 import async.{Async, runAsync, liftIO}
 import frontend.desugar.{desugar}
 import frontend.ast.{
-  Decl(..), Expr(..), InterpPart(..), Loc(..), UsePath(..), noBinderId
+  BinderId(..), Decl(..), Expr(..), InterpPart(..), Loc(..), PropParam(..),
+  UsePath(..), noBinderId
 }
+import frontend.parser.{parseLocatedResult}
 
 -- Each binding below shadows the prelude name the sugar generates; that shadow
 -- is what the tests exercise.
@@ -152,3 +157,39 @@ test "desugar scopes the prelude alias to a program that uses it" =
       heads (EStringInterp [InterpExpr (EVar "x")]),
       heads (EVar "x"),
     )
+
+-- Each property parameter is a binder that desugar gives its own id: one per
+-- parameter, so none keeps `noBinderId` and no two share one.
+propOrdinals : List Decl -> List Int
+propOrdinals [] = []
+propOrdinals ((DProp _ _ params _) :: rest) =
+  map paramOrdinal params ++ propOrdinals rest
+propOrdinals (_ :: rest) = propOrdinals rest
+
+paramOrdinal : PropParam -> Int
+paramOrdinal (PropParam _ _ (BinderId _ n) _) = n
+
+noRepeat : List Int -> Bool
+noRepeat [] = True
+noRepeat (x :: xs) = not (any (== x) xs) && noRepeat xs
+
+propIdsOk : List Decl -> Expectation
+propIdsOk decls =
+  let ords = propOrdinals (desugar decls)
+  expectAll [
+    expectEqual 4 (length ords),
+    expectSatisfies
+      "no property parameter keeps noBinderId"
+      (ns => all (>= 0) ns)
+      ords,
+    expectSatisfies "no two property parameters share a binder id" noRepeat ords,
+  ]
+
+test "each property parameter is minted its own binder id" =
+  match (parseLocatedResult
+    """
+prop "p" (a : Int) (b : Int) = a == b
+prop "q" (c : Int) (d : Int) = c == d
+""")
+    Ok decls => propIdsOk decls
+    Err _ => fail "the two-property program did not parse"

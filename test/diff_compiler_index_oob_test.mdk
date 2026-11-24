@@ -47,8 +47,10 @@
    corpus, neither of which the interpreter binds. -}
 
 import compiler_cli_test_support.{
-  RuntimeOutcome(..), fatalOutcomeSweep, rosterAgreement
+  RuntimeOutcome(..), fatalOutcomeSweep, expectVerbExitStartsWithAndContains,
+  rosterAgreement
 }
+import test.{expectAll}
 import test_process.{medakaRoot}
 
 corpus : Unit -> <IO> String
@@ -68,7 +70,7 @@ oobAt i = AbortsLocated "E-INDEX-OOB" "index \{i} out of bounds"
 -- | The size of the corpus, written down so that a corpus which silently
 -- shrank is red. Growing it is expected: add the row and raise this.
 declaredFixtureCount : Int
-declaredFixtureCount = 18
+declaredFixtureCount = 20
 
 rows : List (String, RuntimeOutcome)
 rows = [
@@ -97,6 +99,16 @@ rows = [
     "nonexhaustive_guard_chain",
     AbortsLocated "E-NONEXHAUSTIVE-MATCH" "non-exhaustive match",
   ),
+  -- An empty record pattern misses the other constructor: the refutable-binding
+  -- warning goes to stderr beside the trap, on `run` as on `check`.
+  (
+    "nonexhaustive_empty_record_pattern",
+    Aborts "E-NONEXHAUSTIVE-MATCH" "non-exhaustive match",
+  ),
+  (
+    "nonexhaustive_empty_record_lambda",
+    Aborts "E-NONEXHAUSTIVE-MATCH" "non-exhaustive match",
+  ),
   ("index_ok", Prints "5\n7\n50\n70\na\nc\n8\n9"),
 ]
 
@@ -105,3 +117,21 @@ test "every fixture pins a runtime outcome" =
 
 test "run and build+exec agree with every fixture's pinned outcome" =
   fatalOutcomeSweep (corpus ()) declaredFixtureCount rows
+
+-- The warning half of the empty-record-pattern miss: `check` accepts (exit 0)
+-- and names the missing constructor, where `run` goes on to trap.
+test "check warns on an empty record pattern that misses a constructor" = expectAll
+  [
+    expectVerbExitStartsWithAndContains
+      "check"
+      ["\{corpus ()}/nonexhaustive_empty_record_pattern.mdk"]
+      0
+      ""
+      ["warning: ", "non-exhaustive match on `S`: missing `B _`"],
+    expectVerbExitStartsWithAndContains
+      "check"
+      ["\{corpus ()}/nonexhaustive_empty_record_lambda.mdk"]
+      0
+      ""
+      ["warning: ", "refutable binding pattern on `S`: missing `B _`"],
+  ]

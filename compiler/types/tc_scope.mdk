@@ -585,9 +585,9 @@ dispatchIdxScoped mctx name byId = do
   iface <- methodIfaceHere mctx name
   lookupIdxById iface (originMethodName mctx name) byId
 
--- The impl-existence test uses graph-global semantics: it ranges over every module of
--- the loaded graph (`docs/spec/SHADOW-SEMANTICS.md`), never filtered by what the querying
--- module can name.
+-- The impl-existence test ranges over the impls in the module's scope, the import
+-- closure (`docs/spec/SHADOW-SEMANTICS.md`), never filtered by what the querying module
+-- can name.
 --
 -- The admitted declaration is read here, inside the one query, from `name` alone, so every
 -- caller names one population and asks one question.
@@ -597,10 +597,9 @@ dispatchIdxScoped mctx name byId = do
 -- query, which asks *"does an `impl` of THAT interface exist at the receiver's head
 -- tycon"* — never merely *"does some impl declaring a method spelled `name` exist at
 -- that head"*, which would answer True about an impl of a declaration the module
--- cannot even name. The impl universe itself is
--- unchanged (`DICT-SEMANTICS.md` §8 I5): this narrows what the query ASKS, never which
--- modules' instances may answer — `ieHeadRows … env` is still the graph-global bucket,
--- unfiltered.
+-- cannot even name. This narrows what the query ASKS, never which
+-- modules' instances may answer: the env's scope decides that (`DICT-SEMANTICS.md`
+-- §8 I5), and `ieHeadRows … env` applies it.
 export
 ieImplExistsForHead : ModuleCtx -> ImplEnv -> String -> HeadKey -> Bool
 ieImplExistsForHead mctx env name hk =

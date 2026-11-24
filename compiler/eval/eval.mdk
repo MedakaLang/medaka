@@ -1256,9 +1256,16 @@ stripResolved (VTypedImpl t k p s inner) =
 stripResolved v = v
 
 stripBody : Value e -> Value e -> <e> Value e
-stripBody wrapper (VThunk f) = stripBody wrapper (f ())
+stripBody _ (VThunk f) = forceThunks (f ())
 stripBody wrapper (VTypedImpl _ _ _ _ inner) = stripBody wrapper inner
 stripBody wrapper v = if awaitsArgs v then wrapper else v
+
+-- A nullary body is evaluated once per occurrence and the occurrence is the
+-- value, even when that value is a function: keeping the wrapper around the
+-- thunk would hand a later application a suspended body.
+forceThunks : Value e -> <e> Value e
+forceThunks (VThunk f) = forceThunks (f ())
+forceThunks v = v
 
 awaitsArgs : Value e -> Bool
 awaitsArgs (VClosure _ _ _ _) = True
@@ -1515,8 +1522,8 @@ eval _ (ELit (LByte n)) = VInt n
 eval _ (ELit (LBool b)) = VBool b
 eval _ (ELit LUnit) = VUnit
 eval env (EVar x) = if startsWithAt x then VUnit else lookupEnv env x
--- #837: EVarId is a resolve-only transparent tag; eval by name exactly as EVar.
-eval env (EVarId x _) = if startsWithAt x then VUnit else lookupEnv env x
+-- ERef is a resolve-only transparent tag; eval by name exactly as EVar.
+eval env (ERef x _) = if startsWithAt x then VUnit else lookupEnv env x
 -- DORMANT consume arm for the §2.0 lexical-addressing EMIT half: handles an
 -- `EVarAt` node (produced by annotate.mdk's annotateProgram) by slot-indexing
 -- the frame the address names.  It is NOT wired into the eval pipeline — the
@@ -2468,9 +2475,9 @@ clausesForName name ((n, c) :: rest)
 --
 --  2. SPELLING, plain `==` on the bare names.  Identity SUPPLY is partial: the
 --     flat/loader-less drivers (`medaka check` on a no-import file, `lsp`, `repl`,
---     `doc`, the playground) stamp nothing (`stampFlatTyOrigins`), so on those
---     paths every row and every query carries `""` and tier 1 answers None for
---     ALL of them.  Without this tier they would fall through to the miss default
+--     `doc`, the playground) stamp nothing (only `stampGraphTyOrigins` stamps
+--     user declarations), so on those paths every row and every query carries
+--     `""` and tier 1 answers None for ALL of them.  Without this tier they would fall through to the miss default
 --     and dispatch would change on the single-file path — the failure mode is
 --     "quietly plausible", not a crash.  Tier 2 reproduces today's answer exactly,
 --     so a program whose interfaces do not collide by spelling is byte-identical.
@@ -2809,6 +2816,28 @@ grantedPair f = VPrim
         (gb => confined True Entry ga a (_ => confined True Entry gb b (_ =>
           f a b))))))
 
+grantedCopy : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedCopy f = VPrim
+  (src => VPrim
+    (dst => VPrim
+      (srcGrant => VPrim
+        (dstGrant => confined False Follow srcGrant src (_ => match dstGrant
+          VList grants =>
+            match (confineFileBounds
+              True
+              False
+              (map unString grants)
+              (unString dst))
+              None => f src dst
+              Some msg => refusedCopy src msg
+          _ => panic "file extern: the granted authority is not a List")))))
+
+refusedCopy : Value <IO> -> String -> <IO> Value <IO>
+refusedCopy (VString src) msg = match hashFile src
+  Err err => VCon "Err" [VString err]
+  Ok _ => VCon "Err" [VString msg]
+refusedCopy _ _ = panic "copyFileRaw: expected String String"
+
 -- How a file extern resolves its path and reports a refusal: through the last
 -- component or at the entry itself, as an `Err` or as a panic.
 data Confine = Follow | Entry | FollowPanic
@@ -2944,10 +2973,19 @@ resolvePath p =
   else
     None
 
+-- The path the operating system sees: a C string ends at its first NUL, so the
+-- checker must judge that prefix, as `mdk_canon_path` does, and not the whole
+-- Medaka string.
+cPathText : String -> String
+cPathText p = match splitOnChar '\0' p
+  first :: _ => first
+  [] => p
+
 -- The canonical form of a path, or None when it has none.  In entry mode the
 -- last component is appended to its directory's canonical form unresolved.
 canonPath : Bool -> String -> <FileRead | e> Option String
-canonPath entry p =
+canonPath entry whole =
+  let p = cPathText whole
   if p == "" then
     None
   else
@@ -5146,7 +5184,80 @@ pEPutStrLn (VString s) =
   VUnit
 pEPutStrLn _ = panic "ePutStrLn: not a String"
 
+streamResult : (a -> Value e) -> Result (Int, String) a -> Value e
+streamResult f (Ok value) = VCon "Ok" [f value]
+streamResult _ (Err (kind, message)) =
+  VCon "Err" [VTuple [VInt kind, VString message]]
+
+streamConfined : Bool ->
+  Value <IO> ->
+  Value <IO> ->
+  (Unit -> <IO> Value <IO>) ->
+  <IO> Value <IO>
+streamConfined write (VList elems) path k =
+  match confineFileBounds write False (map unString elems) (unString path)
+    None => k ()
+    Some message => VCon "Err" [VTuple [VInt 2, VString message]]
+streamConfined _ _ _ _ =
+  panic "file stream: the granted authority is not a List"
+
+grantedStream1 : Bool -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedStream1 write f =
+  VPrim (a => VPrim (g => streamConfined write g a (_ => f a)))
+
+grantedStream3 : Bool ->
+  (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) ->
+  Value <IO>
+grantedStream3 write f = VPrim
+  (a => VPrim (b => VPrim (c => VPrim (g => streamConfined write g a (_ =>
+    f a b c)))))
+
+grantedStreamClose : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedStreamClose f = VPrim (a => VPrim (b => VPrim (_ => f a b)))
+
+pFileOpenRead : Value e -> <FileRead | e> Value e
+pFileOpenRead (VString path) = streamResult VInt (fileOpenReadRaw path)
+pFileOpenRead _ = panic "fileOpenReadRaw: expected String"
+
+pFileOpenWrite : Value e -> <FileWrite | e> Value e
+pFileOpenWrite (VString path) = streamResult VInt (fileOpenWriteRaw path)
+pFileOpenWrite _ = panic "fileOpenWriteRaw: expected String"
+
+pFileRead : Value e -> Value e -> Value e -> <FileRead | e> Value e
+pFileRead (VString path) (VInt token) (VInt count) =
+  streamResult vIntArray (fileReadRaw path token count)
+pFileRead _ _ _ = panic "fileReadRaw: expected String Int Int"
+
+pFileWrite : Value e -> Value e -> Value e -> <FileWrite | e> Value e
+pFileWrite (VString path) (VInt token) value =
+  streamResult (_ => VUnit) (fileWriteRaw path token (unIntArray value))
+pFileWrite _ _ _ = panic "fileWriteRaw: expected String Int (Array Int)"
+
+pFileSeekRead : Value e -> Value e -> Value e -> <FileRead | e> Value e
+pFileSeekRead (VString path) (VInt token) (VInt offset) =
+  streamResult (_ => VUnit) (fileSeekReadRaw path token offset)
+pFileSeekRead _ _ _ = panic "fileSeekReadRaw: expected String Int Int"
+
+pFileSeekWrite : Value e -> Value e -> Value e -> <FileWrite | e> Value e
+pFileSeekWrite (VString path) (VInt token) (VInt offset) =
+  streamResult (_ => VUnit) (fileSeekWriteRaw path token offset)
+pFileSeekWrite _ _ _ = panic "fileSeekWriteRaw: expected String Int Int"
+
+pFileCloseRead : Value e -> Value e -> <FileRead | e> Value e
+pFileCloseRead (VString path) (VInt token) =
+  streamResult (_ => VUnit) (fileCloseReadRaw path token)
+pFileCloseRead _ _ = panic "fileCloseReadRaw: expected String Int"
+
+pFileCloseWrite : Value e -> Value e -> <FileWrite | e> Value e
+pFileCloseWrite (VString path) (VInt token) =
+  streamResult (_ => VUnit) (fileCloseWriteRaw path token)
+pFileCloseWrite _ _ = panic "fileCloseWriteRaw: expected String Int"
+
 -- ── File ──────────────────────────────────────────────────────────────────
+pCopyFile : Value e -> Value e -> <FileRead, FileWrite | e> Value e
+pCopyFile (VString src) (VString dst) = unitResultToValue (copyFileRaw src dst)
+pCopyFile _ _ = panic "copyFileRaw: expected String String"
+
 pReadFileBytes : Value e -> <FileRead | e> Value e
 pReadFileBytes (VString path) =
   resultToValue (mapResultOk vIntArray (readFileBytes path))
@@ -5200,6 +5311,18 @@ pAppendFileExceptStdout (VString path) (VString s) =
   unitResultToValue (appendFileExceptStdout path s)
 pAppendFileExceptStdout _ _ =
   panic "appendFileExceptStdout: expected String String"
+
+pCreatePrivateEntry : Value e -> Value e -> <FileWrite | e> Value e
+pCreatePrivateEntry (VString path) (VBool directory) =
+  match createPrivateEntryRaw path directory
+    Ok created => VCon "Ok" [VBool created]
+    Err reason => VCon "Err" [VString reason]
+pCreatePrivateEntry _ _ = panic "createPrivateEntryRaw: expected String Bool"
+
+grantedEntry2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedEntry2 f = VPrim
+  (path => VPrim (kind => VPrim (grant => confined True Entry grant path (_ =>
+    f path kind))))
 
 pMakeDir : Value e -> <FileWrite | e> Value e
 pMakeDir (VString path) = unitResultToValue (makeDir path)
@@ -5380,8 +5503,17 @@ ioHostExterns _ = [
   ("randomState", prim1M runRandomState),
   ("restoreRandomState", prim1M (runSeeds (pRestoreRandomState runRngRef))),
   -- File
+  ("fileOpenReadRaw", grantedStream1 False pFileOpenRead),
+  ("fileOpenWriteRaw", grantedStream1 True pFileOpenWrite),
+  ("fileReadRaw", grantedStream3 False pFileRead),
+  ("fileWriteRaw", grantedStream3 True pFileWrite),
+  ("fileSeekReadRaw", grantedStream3 False pFileSeekRead),
+  ("fileSeekWriteRaw", grantedStream3 True pFileSeekWrite),
+  ("fileCloseReadRaw", grantedStreamClose pFileCloseRead),
+  ("fileCloseWriteRaw", grantedStreamClose pFileCloseWrite),
   ("readFile", granted1 False Follow pReadFile),
   ("readFileBytes", granted1 False Follow pReadFileBytes),
+  ("copyFileRaw", grantedCopy pCopyFile),
   ("hashFile", granted1 False Follow pHashFile),
   ("fileExists", granted1 False FollowPanic pFileExists),
   ("fileMode", granted1 False Follow pFileMode),
@@ -5394,6 +5526,7 @@ ioHostExterns _ = [
   ("appendFile", granted2 pAppendFile),
   ("appendFileExceptStdout", granted2 pAppendFileExceptStdout),
   ("makeDir", granted1 True Entry pMakeDir),
+  ("createPrivateEntryRaw", grantedEntry2 pCreatePrivateEntry),
   ("removeFile", granted1 True Entry pRemoveFile),
   ("removeDir", granted1 True Entry pRemoveDir),
   ("rename", grantedPair pRename),

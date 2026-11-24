@@ -1,0 +1,20 @@
+-- DICT-SEMANTICS §3 determination under §8 I5: `Conv Int ?b` in `go` is
+-- determined by the one instance of this module's import closure that unifies
+-- with it, `impl Conv Int String`. `main.mdk` declares `impl Conv Int Color`,
+-- which unifies too but is outside this closure, so it neither makes the goal
+-- ambiguous nor changes the answer.
+export interface Conv a b where
+  conv : a -> b
+
+export impl Conv Int String where
+  conv _ = "string"
+
+export interface Render a where
+  render : a -> String
+
+export impl Render String where
+  render s = s
+
+export
+go : Int -> String
+go n = render (conv n)
