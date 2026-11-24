@@ -948,11 +948,22 @@ litAtom = deferMap ELit literal
 -- Unary minus on a non-literal (a negative NUMBER is handled by `numLit`, which
 -- is tried first).  `SqlExpr` has no negation node, so `-x` becomes `0 - x`.
 -- The one hexadecimal literal `-` cannot negate is refused here too, because a
--- refusal inside `numLit` alone would lose to this arm's success.
+-- refusal inside `numLit` alone would lose to this arm's success.  SQLite keeps
+-- no node for parentheses, so the literal alone inside any run of them is still
+-- the operand of the `-`:
+--
+-- > runParser negAtom "-(0x8000000000000000)"
+-- Err "hex literal too big: -0x8000000000000000 at 21"
+-- > runParser negAtom "- ( ( 0x8000000000000000 ) )"
+-- Err "hex literal too big: -0x8000000000000000 at 28"
+-- > map dumpExpr (runParser negAtom "-(0x8000000000000000 + 1)")
+-- Ok "EArith ASub (ELit (LInt 0)) (EArith AAdd (ELit (LInt64 -9223372036854775808)) (ELit (LInt 1)))"
+-- > map dumpExpr (runParser negAtom "-(0x7FFFFFFFFFFFFFFF)")
+-- Ok "EArith ASub (ELit (LInt 0)) (ELit (LInt64 9223372036854775807))"
 negAtom : Parser SqlExpr
 negAtom = defer
   _ <- symbol "-"
-  smallest <- optional smallestHexText
+  smallest <- optional smallestOperand
   negated smallest
 
 negated : Option String -> Parser SqlExpr
@@ -960,6 +971,20 @@ negated (Some digits) = failWith (hexTooBig True digits)
 negated None = defer
   e <- atom
   deferPure (EArith ASub (ELit (LInt 0)) e)
+
+-- The smallest hexadecimal literal, bare or in parentheses that hold nothing
+-- else.
+smallestOperand : Parser String
+smallestOperand = defer
+  _ <- deferPure ()
+  choice [lexeme smallestHexText, attempt wrappedSmallest]
+
+wrappedSmallest : Parser String
+wrappedSmallest = defer
+  _ <- symbol "("
+  digits <- smallestOperand
+  _ <- symbol ")"
+  deferPure digits
 
 -- The text of the hexadecimal literal `0x8000000000000000`, which is the
 -- smallest 64-bit integer.

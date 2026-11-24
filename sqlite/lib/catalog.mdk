@@ -102,7 +102,6 @@ import list.{
   reverse,
   get,
   head,
-  dropWhile,
   drop,
   take,
   findIndex,
@@ -1105,7 +1104,7 @@ numberDefault : Bool -> String -> DefaultSrc
 numberDefault negative raw =
   let s = replaceAll "_" "" raw
   if startsWith "0x" s || startsWith "0X" s then
-    hexDefault negative (drop 2 (toList (toChars s)))
+    hexDefault negative s
   else if all isDigit (toList (toChars s)) then
     integerDefault (signed negative s)
   else
@@ -1117,18 +1116,10 @@ signed False s = s
 
 -- A hexadecimal literal of more than 16 significant digits is read by `sqlite3`
 -- as text (or, negated, as 0), which this reader does not follow.
-hexDefault : Bool -> List Char -> DefaultSrc
-hexDefault negative ds =
-  let significant = dropWhile (== '0') ds
-  if length significant > 16 then
-    DsOpaque
-  else
-    let v =
-      fold
-        (acc c => acc * W.widen 16 + W.widen (hexValue c))
-        (W.widen 0)
-        significant
-    if negative then negatedHex v else DsCell (intCell v)
+hexDefault : Bool -> String -> DefaultSrc
+hexDefault negative s = match W.parseHex s
+  None => DsOpaque
+  Some v => if negative then negatedHex v else DsCell (intCell v)
 
 -- `-0x8000000000000000` negates the smallest 64-bit integer, which overflows, so
 -- `sqlite3` reads it as the REAL 2^63; every other value negates exactly.

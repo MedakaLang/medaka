@@ -1303,6 +1303,24 @@ padCases = [
   ),
   ("hex", "CREATE TABLE t(a, b INT DEFAULT 0x10)", [CInt 1], [CInt 1, CInt 16]),
   (
+    "hex with a digit separator",
+    "CREATE TABLE t(a, b INT DEFAULT 0x1_0)",
+    [CInt 1],
+    [CInt 1, CInt 16],
+  ),
+  (
+    "negated hex with a digit separator",
+    "CREATE TABLE t(a, b INT DEFAULT -0x1_0)",
+    [CInt 1],
+    [CInt 1, CInt (0 - 16)],
+  ),
+  (
+    "hex of sixteen digits is two's complement",
+    "CREATE TABLE t(a, b INT DEFAULT 0xFFFFFFFFFFFFFFFF)",
+    [CInt 1],
+    [CInt 1, CInt (0 - 1)],
+  ),
+  (
     "true and false",
     "CREATE TABLE t(a, b INT DEFAULT TRUE, c INT DEFAULT FALSE)",
     [CInt 1],

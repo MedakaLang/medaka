@@ -255,6 +255,57 @@ test "sum and avg: a text is a number, the result type follows the terms, overfl
       (q "SELECT sum(9223372036854775807) FROM users"),
   ]
 
+-- A BLOB's bytes read as text are the UTF-8 they spell, as `sqlite3` reads them
+-- (`upper(x'c3a9')` is `é`, not the two characters of its Latin-1 reading).
+test "a blob holding UTF-8 reads as the text it spells in every text function" = expectAll
+  [
+    expectEqual
+      (q
+        "SELECT upper(x'c3a9'), lower(x'c3a9'), trim(x'c3a9'), ltrim(x'c3a9'), rtrim(x'c3a9'), replace(x'c3a9', 'x', 'y'), x'c3a9' || '', 'a' || x'c3a9' FROM users WHERE id = 1")
+      (Ok [
+        [
+          CText "é",
+          CText "é",
+          CText "é",
+          CText "é",
+          CText "é",
+          CText "é",
+          CText "é",
+          CText "aé",
+        ],
+      ]),
+    expectEqual
+      (q
+        "SELECT upper(x'61') || 'b', length(x'c3a9') FROM users WHERE id = 1 AND upper(x'c3a9') = 'é'")
+      (Ok [[CText "Ab", CInt 2]]),
+  ]
+
+-- The smallest 64-bit integer has no positive twin to negate, whatever the
+-- parentheses around it (`sqlite3` keeps no node for them); a literal that is
+-- not alone in them, and every other hexadecimal literal, negates.
+test "negating the smallest hexadecimal literal is refused through any run of parentheses" = expectAll
+  [
+    expectErrClass
+      SqlError
+      "hex literal too big: -0x8000000000000000"
+      (q "SELECT -(0x8000000000000000) FROM users"),
+    expectErrClass
+      SqlError
+      "hex literal too big: -0x8000000000000000"
+      (q "SELECT -((0x8000000000000000)) FROM users"),
+    expectErrClass
+      SqlError
+      "hex literal too big: -0x8000000000000000"
+      (q "SELECT - ( ( 0x8000000000000000 ) ) FROM users"),
+    expectErrClass
+      SqlError
+      "hex literal too big: -0x8000000000000000"
+      (q "SELECT -(0x8000000000000000) + 1 FROM users"),
+    expectEqual
+      (q "SELECT -(0x10), -(1), -((5)), -(0x8 + 1) FROM users WHERE id = 1")
+      (Ok [[CInt (0 - 16), CInt (0 - 1), CInt (0 - 5), CInt (0 - 9)]]),
+  ]
+
 test "LIKE with a blob on either side is false, NULL beside it included" = expectAll
   [
     expectEqual
