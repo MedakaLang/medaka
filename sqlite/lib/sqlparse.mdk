@@ -175,6 +175,7 @@ import parsec.lib.parser.{
   orElse,
 }
 import lib.sqltoken.{
+  wholeText,
   lexeme,
   trivia,
   symbol,
@@ -352,14 +353,10 @@ parseSqlExpr s = runWhole topLevel s
 runWhole : Parser a -> String -> Result DbError a
 runWhole p s = mapErr SqlError (runParser p s)
 
--- Skip leading trivia, read the body, tolerate `;`, then demand end of input.
+-- Skip leading trivia, read the body, tolerate `;`, then demand the end of the
+-- input, a leftover word being reported as unsupported SQL.
 wholeStatement : Parser a -> Parser a
-wholeStatement body = defer
-  _ <- trivia
-  x <- body
-  _ <- optional (symbol ";")
-  _ <- endOfStatement
-  deferPure x
+wholeStatement body = wholeText endOfStatement body
 
 -- A token that stands for a constant: match `tok`, answer `c`.
 tokenAs : Parser a -> b -> Parser b
@@ -547,15 +544,25 @@ numLit = lexeme (defer
 -- reports it where the literal starts; a refusal is an answer, raised after it,
 -- so that it is reported where the token ends and no sibling arm outranks it.
 numberLiteral : Bool -> Result String String -> Parser (Result String Literal)
-numberLiteral _ (Err t) = deferPure (Err (unrecognizedToken t))
-numberLiteral negative (Ok t) =
-  let digits = replaceAll "_" "" t
+numberLiteral negative = withDigits (literalOf negative)
+
+literalOf : Bool -> String -> Parser (Result String Literal)
+literalOf negative digits =
   if isHexNumber digits then
     deferPure (hexLiteral negative digits)
   else if contains "." digits || contains "e" digits || contains "E" digits then
     deferMap Ok (floatFrom "\{signText negative}\{floatDigits digits}")
   else
     deferMap Ok (intFrom "\{signText negative}\{digits}")
+
+-- What `body` makes of a numeric token's digits, `_` separators dropped; the
+-- token that is no number (a name character runs on from it, or an `_` is not
+-- between two digits) is refused.
+withDigits : (String -> Parser (Result String a)) ->
+  Result String String ->
+  Parser (Result String a)
+withDigits _ (Err t) = deferPure (Err (unrecognizedToken t))
+withDigits body (Ok t) = body (replaceAll "_" "" t)
 
 refusedOr : Result String a -> Parser a
 refusedOr (Ok v) = deferPure v
@@ -579,15 +586,16 @@ floatDigits s =
 -- the smallest 64-bit integer (which has no positive twin to negate).
 hexLiteral : Bool -> String -> Result String Literal
 hexLiteral negative digits = match W.parseHex digits
-  None => Err (hexTooBig negative digits)
+  None => Err (hexTooBig (signText negative ++ digits))
   Some v =>
-    if negative && smallestInt v then
-      Err (hexTooBig negative digits)
+    if negative && isSmallestInt v then
+      Err (hexTooBig (signText negative ++ digits))
     else
       Ok (wideLiteral (if negative then 0 - v else v))
 
-hexTooBig : Bool -> String -> String
-hexTooBig negative digits = "hex literal too big: \{signText negative}\{digits}"
+-- The refusal of the hexadecimal literal whose text, sign included, is `text`.
+hexTooBig : String -> String
+hexTooBig text = "hex literal too big: \{text}"
 
 wideLiteral : I64 -> Literal
 wideLiteral v = match W.narrow v
@@ -967,7 +975,7 @@ negAtom = defer
   negated smallest
 
 negated : Option String -> Parser SqlExpr
-negated (Some digits) = failWith (hexTooBig True digits)
+negated (Some digits) = failWith (hexTooBig ("-" ++ digits))
 negated None = defer
   e <- atom
   deferPure (EArith ASub (ELit (LInt 0)) e)
@@ -999,13 +1007,13 @@ smallestHexOf (Ok t) =
   let digits = replaceAll "_" "" t
   if isHexNumber digits then match W.parseHex digits
     Some v =>
-      if smallestInt v then deferPure digits else failWith "not smallest"
+      if isSmallestInt v then deferPure digits else failWith "not smallest"
     None => failWith "not a hexadecimal literal"
   else
     failWith "not a hexadecimal literal"
 
-smallestInt : I64 -> Bool
-smallestInt v = v < 0 && 0 - v == v
+isSmallestInt : I64 -> Bool
+isSmallestInt v = v < 0 && 0 - v == v
 
 -- ---------------------------------------------------------------------------
 -- CASE expressions
@@ -1867,9 +1875,10 @@ intLit =
       refusedOr r))
 
 limitFrom : Result String String -> Parser (Result String Int)
-limitFrom (Err t) = deferPure (Err (unrecognizedToken t))
-limitFrom (Ok t) =
-  let digits = replaceAll "_" "" t
+limitFrom = withDigits limitOf
+
+limitOf : String -> Parser (Result String Int)
+limitOf digits =
   if isHexNumber digits then
     hexLimit digits
   else if all isDigit (toChars digits) then
@@ -1879,7 +1888,7 @@ limitFrom (Ok t) =
 
 hexLimit : String -> Parser (Result String Int)
 hexLimit digits = match W.parseHex digits
-  None => deferPure (Err (hexTooBig False digits))
+  None => deferPure (Err (hexTooBig digits))
   Some v => match W.narrow v
     Some n => if n < 0 then notALimit () else deferPure (Ok n)
     None => notALimit ()

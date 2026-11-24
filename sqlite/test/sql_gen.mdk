@@ -23,10 +23,16 @@ public export data GenCase = GenCase {
   ordered : Bool,
 } deriving (Eq, Debug)
 
+-- | A case's flag as the grader's shell script and the generator's digest read
+--   it.
+export
+flag : Bool -> String
+flag b = if b then "1" else "0"
+
 -- | A hand-written repro: its case, the item of the defect list it shows (an
 --   item number, `S2` for an accept `sqlite3` refuses, or the fact it was
---   measured as) and the verdict the grader gives it at the current head.  A
---   fix that moves a repro edits `reproVerdict` and the pin table together.
+--   measured as) and the verdict the grader gives it.  A change to the library
+--   that moves a repro edits `reproVerdict` and the pin table together.
 public export data Repro = Repro {
   reproItem : String,
   reproVerdict : String,
@@ -75,8 +81,8 @@ valueLiterals = [
   "x'616263'",
 ]
 
--- Six columns, one of each affinity the repros read, and four rows whose TEXT
--- and BLOB values read as true, false or neither.
+-- Six columns of four affinities (integer, text, real and blob), and four rows
+-- whose text and blob values read as true, false or neither.
 mixedSeed : String
 mixedSeed =
   "CREATE TABLE t(x INTEGER, c TEXT, a INTEGER, b TEXT, y REAL, bl BLOB); INSERT INTO t VALUES(1,'a',1,'b',1.5,x'616263'),(2,'2a',6,'b',2.0,NULL),(3,'0.0',7,'b',0.0,x'00'),(4,'1',8,'b',NULL,NULL);"
@@ -90,6 +96,12 @@ blobUtf8Seed =
 joinSeed : String
 joinSeed =
   "CREATE TABLE t(k,a); CREATE TABLE u(k,a); CREATE TABLE v(k,a); INSERT INTO t VALUES(1,1),(2,2); INSERT INTO u VALUES(1,1),(2,2); INSERT INTO v VALUES(1,9),(2,9);"
+
+-- Tables and columns whose quoted names hold the markers of a comment, in the
+-- three quoting styles, and a row or two in each.
+quotedSeed : String
+quotedSeed =
+  "CREATE TABLE \"q--1\"(k INTEGER PRIMARY KEY, \"a--b\" INTEGER, [c/*d*/] TEXT, `e--f/*g*/`); CREATE TABLE [r/*2*/](k INTEGER PRIMARY KEY, \"x*/y\" INTEGER); INSERT INTO \"q--1\" VALUES(1,5,'p',7),(2,6,'q',8),(3,NULL,'r',NULL); INSERT INTO [r/*2*/] VALUES(1,10),(2,20);"
 
 -- | Each seed's name with the `sqlite3` script that builds it.  `unseeded`
 --   builds no database: the grader's own rows run it to prove that a case whose
@@ -160,24 +172,12 @@ anyOrder fam seed stmt = GenCase {
 -- | A read whose `ORDER BY` ends in a unique key, compared in order.
 export
 inOrder : String -> String -> String -> GenCase
-inOrder fam seed stmt = GenCase {
-  family = fam,
-  seedName = seed,
-  statement = stmt,
-  isWrite = False,
-  ordered = True,
-}
+inOrder fam seed stmt = { anyOrder fam seed stmt | ordered = True }
 
 -- | A write, graded by the files it leaves as well as by what it prints.
 export
 writeCase : String -> String -> String -> GenCase
-writeCase fam seed stmt = GenCase {
-  family = fam,
-  seedName = seed,
-  statement = stmt,
-  isWrite = True,
-  ordered = False,
-}
+writeCase fam seed stmt = { anyOrder fam seed stmt | isWrite = True }
 
 repro : String -> String -> GenCase -> Repro
 repro item verdict c = Repro {
@@ -624,7 +624,7 @@ joinOnRepros = [
 
 -- A grouped query naming a column in another spelling than its GROUP BY, and a
 -- star over two tables of one alias: refused or accepted here where `sqlite3`
--- does the other, and left to a later slice.
+-- does the other (kept divergence K9).
 groupRepros : List Repro
 groupRepros = [
   repro
@@ -700,7 +700,7 @@ nth dflt k xs = optionOr dflt (head (drop k xs))
 
 -- The element of `xs` that draw `k` of `ds` selects.
 at : List Int -> Int -> List String -> String
-at ds k xs = nth "" (nth 1 k ds / 64 % length xs) xs
+at ds k xs = nth "" (below ds k (length xs)) xs
 
 -- A number below `n` that draw `k` selects.
 below : List Int -> Int -> Int -> Int
@@ -719,7 +719,15 @@ fixedCount = 2000
 export
 generatorSeeds : List String
 generatorSeeds = [
-  "aff", "aff1024", "aff8192", "affview", "nocase", "join4", "sumint", "wholes"
+  "aff",
+  "aff1024",
+  "aff8192",
+  "affview",
+  "nocase",
+  "join4",
+  "sumint",
+  "wholes",
+  "quoted",
 ]
 
 -- The seeds a read of the typed table `a` runs on: the plain table, the table
@@ -838,6 +846,7 @@ generatorSeedScripts = [
     "wholes",
     "CREATE TABLE w(k INTEGER PRIMARY KEY, x REAL, y NUMERIC); INSERT INTO w VALUES (1,1.0,2),(2,3.0,4.0),(3,-0.0,'5'),(4,1e15,7.5);",
   ),
+  ("quoted", quotedSeed),
 ]
 
 -- A read on seed `seed` whose answer is in order, `ORDER BY` ending in `k`.
@@ -888,6 +897,10 @@ truthGen s0 =
     10 => writeCase "truth" wseed "DELETE FROM a WHERE \{c}"
     _ => writeCase "truth" wseed "UPDATE a SET u = 'w' WHERE \{c}"
 
+-- The scalar functions of one argument that read it as text.
+textFunctions : List String
+textFunctions = ["length", "upper", "lower", "trim", "ltrim", "rtrim"]
+
 -- The rows of `a` that hold a blob in every column: a scalar function of a
 -- blob is the `blobfn` family's.
 noBlobs : String
@@ -900,7 +913,7 @@ substrGen s0 =
   let c = at ds 1 typedCols
   let a1 = at ds 2 argLits
   let a2 = at ds 3 argLits
-  let fn = at ds 4 ["length", "upper", "lower", "trim", "ltrim", "rtrim"]
+  let fn = at ds 4 textFunctions
   match below ds 5 8
     0 => byK "substr" seed "SELECT k, substr(\{c}, \{a1}) FROM a \{noBlobs}"
     1 =>
@@ -917,19 +930,60 @@ substrGen s0 =
     6 => byK "substr" seed "SELECT k, coalesce(\{c}, \{a1}) FROM a \{noBlobs}"
     _ => byK "substr" seed "SELECT k, ifnull(\{c}, \{a1}) FROM a \{noBlobs}"
 
+-- BLOBs that hold UTF-8: a text function reads their bytes as the text they
+-- spell, as `sqlite3` does.  A BLOB that is not UTF-8 is not drawn: the library
+-- reads those one character per byte (see `blobTextRepros`).
+utf8Blobs : List String
+utf8Blobs = ["x'c3a9'", "x'e282ac'", "x'61c3a962'", "x'f09f9880'", "x'41'"]
+
 blobfnGen : Int -> GenCase
 blobfnGen s0 =
   let ds = draws s0
+  match below ds 5 4
+    0 => utf8BlobCase ds
+    _ => blobColumnCase ds
+
+-- A scalar function of the rows of `a` that hold a BLOB in every column.
+blobColumnCase : List Int -> GenCase
+blobColumnCase ds =
   let seed = at ds 0 readSeeds
   let c = at ds 1 typedCols
   let a1 = at ds 2 ["1", "2", "0", "-1"]
-  let fn = at ds 3 ["length", "upper", "lower", "trim", "ltrim", "rtrim"]
+  let fn = at ds 3 textFunctions
   let call = match below ds 4 4
     0 => "substr(\{c}, \{a1})"
     1 => "substr(\{c}, \{a1}, 1)"
     2 => "replace(\{c}, '1', '2')"
     _ => "\{fn}(\{c})"
   byK "blobfn" seed "SELECT k, \{call} FROM a WHERE k IN (17, 18)"
+
+-- A scalar function, a concatenation or a write of a UTF-8 BLOB literal.
+utf8BlobCase : List Int -> GenCase
+utf8BlobCase ds =
+  let seed = at ds 0 readSeeds
+  let wseed = at ds 1 writeSeeds
+  let col = at ds 2 ["t", "u", "n", "i"]
+  let fn = at ds 3 textFunctions
+  let b = at ds 6 utf8Blobs
+  match below ds 4 7
+    0 => anyOrder "blobfn" seed "SELECT \{fn}(\{b}) FROM a WHERE k = 1"
+    1 =>
+      anyOrder "blobfn" seed "SELECT replace(\{b}, 'a', 'b') FROM a WHERE k = 1"
+    2 => anyOrder "blobfn" seed "SELECT \{b} || '' FROM a WHERE k = 1"
+    3 =>
+      anyOrder
+        "blobfn"
+        seed
+        "SELECT substr(\{b}, 2), length(\{b} || 'z') FROM a WHERE k = 1"
+    4 =>
+      writeCase "blobfn" wseed "UPDATE a SET \{col} = \{fn}(\{b}) WHERE k = 2"
+    5 =>
+      writeCase "blobfn" wseed "UPDATE a SET \{col} = \{b} || 'z' WHERE k = 3"
+    _ =>
+      writeCase
+        "blobfn"
+        wseed
+        "INSERT INTO a(k, \{col}) VALUES (100, \{b} || '')"
 
 arithGen : Int -> GenCase
 arithGen s0 =
@@ -1067,56 +1121,165 @@ tokenStatements = [
   ),
 ]
 
--- The case that a (write, ordered, tokens) row stands for, with the statement
--- `text` made from its tokens.
-fromTokens : String -> String -> (Bool, Bool, List String) -> GenCase
-fromTokens fam text (isW, ord, _) = GenCase {
-  family = fam,
-  seedName = "aff",
-  statement = text,
-  isWrite = isW,
-  ordered = ord,
-}
+-- The case that a (write, ordered, tokens) row stands for on `seed`, with the
+-- statement `text` made from its tokens.
+fromTokens : String -> String -> String -> (Bool, Bool, List String) -> GenCase
+fromTokens fam seed text (isW, ord, _) =
+  { anyOrder fam seed text | isWrite = isW, ordered = ord }
+
+-- The row of `rows` that draw 0 selects.
+tokenRow : List Int ->
+  List (Bool, Bool, List String) ->
+  (Bool, Bool, List String)
+tokenRow ds rows = nth (False, False, []) (below ds 0 (length rows)) rows
+
+-- The number of tokens before a gap that draw `k` selects, never the first or
+-- the last position.
+gapAfter : List Int -> Int -> List String -> Int
+gapAfter ds k toks = 1 + below ds k (length toks - 1)
+
+-- The statement with `trivia` between token `gap - 1` and token `gap`.
+withTriviaAt : Int -> String -> List String -> String
+withTriviaAt gap trivia toks =
+  join " " (take gap toks) ++ trivia ++ join " " (drop gap toks)
+
+commentTrivia : List String
+commentTrivia = [
+  " -- c\n",
+  " --c\n",
+  "/**/",
+  " /* c */ ",
+  " /* a -- b */ ",
+  "--x\n",
+  "/* a */",
+  " --",
+  "-- c\n",
+]
+
+commentEndings : List String
+commentEndings = [" -- end", " --", " /* open", " /*", "--x", " /* c */"]
 
 commentGen : Int -> GenCase
 commentGen s0 =
   let ds = draws s0
-  let row = nth (False, False, []) (below ds 0 8) tokenStatements
+  match below ds 5 5
+    0 => quotedNameGen ds
+    _ => commentInStatement ds
+
+commentInStatement : List Int -> GenCase
+commentInStatement ds =
+  let row = tokenRow ds tokenStatements
   let (_, _, toks) = row
-  let gap = 1 + below ds 1 (length toks - 1)
-  let trivia = at ds 2 [
-    " -- c\n",
-    " --c\n",
-    "/**/",
-    " /* c */ ",
-    " /* a -- b */ ",
-    "--x\n",
-    "/* a */",
-    " --",
-    "-- c\n",
-  ]
-  let ending = at ds 3 [" -- end", " --", " /* open", " /*", "--x", " /* c */"]
-  let plain = join " " toks
-  let inside = join " " (take gap toks) ++ trivia ++ join " " (drop gap toks)
+  let gap = gapAfter ds 1 toks
+  let trivia = at ds 2 commentTrivia
+  let ending = at ds 3 commentEndings
   fromTokens
     "comment"
+    "aff"
     (match below ds 4 4
-      0 => plain ++ ending
-      _ => inside)
+      0 => join " " toks ++ ending
+      _ => withTriviaAt gap trivia toks)
+    row
+
+-- | Statements over the `quoted` seed, whose table and column names hold the
+-- markers of a comment: inside a quoted name they are not one.
+export
+quotedStatements : List (Bool, Bool, List String)
+quotedStatements = [
+  (
+    False,
+    True,
+    ["SELECT", "k", ",", "\"a--b\"", "FROM", "\"q--1\"", "ORDER", "BY", "k"],
+  ),
+  (
+    False,
+    True,
+    [
+      "SELECT", "[c/*d*/]", ",", "`e--f/*g*/`", "FROM", "[q--1]", "ORDER", "BY",
+      "k"
+    ],
+  ),
+  (
+    False,
+    True,
+    [
+      "SELECT", "k", "FROM", "\"q--1\"", "WHERE", "\"a--b\"", ">", "5", "ORDER",
+      "BY", "k"
+    ],
+  ),
+  (
+    False,
+    True,
+    [
+      "SELECT", "k", "AS", "\"n--m\"", "FROM", "\"q--1\"", "WHERE", "[c/*d*/]",
+      "<>", "'q'", "ORDER", "BY", "k"
+    ],
+  ),
+  (
+    False,
+    True,
+    ["SELECT", "k", ",", "\"x*/y\"", "FROM", "[r/*2*/]", "ORDER", "BY", "k"],
+  ),
+  (
+    False,
+    False,
+    ["SELECT", "count(\"a--b\")", ",", "sum(\"a--b\")", "FROM", "\"q--1\""],
+  ),
+  (
+    True,
+    False,
+    ["UPDATE", "\"q--1\"", "SET", "\"a--b\"", "=", "9", "WHERE", "k", "=", "1"],
+  ),
+  (
+    True,
+    False,
+    [
+      "UPDATE", "\"q--1\"", "SET", "[c/*d*/]", "=", "'z'", ",", "`e--f/*g*/`",
+      "=", "1", "WHERE", "k", "=", "2"
+    ],
+  ),
+  (
+    True,
+    False,
+    [
+      "INSERT", "INTO", "\"q--1\"", "(", "k", ",", "\"a--b\"", ")", "VALUES",
+      "(", "9", ",", "1", ")"
+    ],
+  ),
+  (True, False, ["DELETE", "FROM", "[r/*2*/]", "WHERE", "\"x*/y\"", "=", "10"]),
+]
+
+-- A statement of `quotedStatements`, plain, with a comment between two tokens
+-- or with one at its end.
+quotedNameGen : List Int -> GenCase
+quotedNameGen ds =
+  let row = tokenRow ds quotedStatements
+  let (_, _, toks) = row
+  let gap = gapAfter ds 1 toks
+  let trivia = at ds 2 commentTrivia
+  let ending = at ds 3 commentEndings
+  fromTokens
+    "comment"
+    "quoted"
+    (match below ds 4 4
+      0 => join " " toks
+      1 => join " " toks ++ ending
+      _ => withTriviaAt gap trivia toks)
     row
 
 wsGen : Int -> GenCase
 wsGen s0 =
   let ds = draws s0
-  let row = nth (False, False, []) (below ds 0 8) tokenStatements
+  let row = tokenRow ds tokenStatements
   let (_, _, toks) = row
-  let sep = at ds 1 ["\t", "\n", "\r", "\u{0c}", "\u{0b}", " ", "  "]
-  let gap = 1 + below ds 2 (length toks - 1)
+  let sep = at ds 1 ["\t", "\n", "\r", "\u{0c}", "\u{0b}", " ", "  "]
+  let gap = gapAfter ds 2 toks
   fromTokens
     "ws"
+    "aff"
     (match below ds 3 2
       0 => join sep toks
-      _ => join " " (take gap toks) ++ sep ++ join " " (drop gap toks))
+      _ => withTriviaAt gap sep toks)
     row
 
 hexLits : List String
@@ -1133,29 +1296,54 @@ hexLits = [
   "0x00000000000000001",
 ]
 
--- The hexadecimal literals a `LIMIT` or `OFFSET` takes: the library declines a
--- bound that is negative or past 63 bits, which `sqlite3` reads as no limit.
-hexBounds : List String
-hexBounds =
-  ["0x10", "0X1a", "0xFF", "0x0", "0x1FFFFFFFFFFFFFFFF", "0x00000000000000001"]
-
+-- | Hexadecimal literals in a literal position, as a function argument and in a
+--   `CASE`.
 hexGen : Int -> GenCase
 hexGen s0 =
   let ds = draws s0
   let h = at ds 0 hexLits
   let h2 = at ds 1 hexLits
-  let hb = at ds 0 hexBounds
-  match below ds 2 10
-    0 => anyOrder "hex" "aff" "SELECT \{h} FROM a WHERE k = 1"
-    1 => anyOrder "hex" "aff" "SELECT \{h} + 1 FROM a WHERE k = 1"
-    2 => byK "hex" "aff" "SELECT k FROM a WHERE k = \{h}"
-    3 => byK "hex" "aff" "SELECT k FROM a WHERE k IN (\{h}, 3)"
-    4 => byK "hex" "aff" "SELECT k FROM a WHERE i BETWEEN \{h} AND \{h2}"
-    5 => inOrder "hex" "aff" "SELECT k FROM a ORDER BY k LIMIT \{hb}"
-    6 => inOrder "hex" "aff" "SELECT k FROM a ORDER BY k LIMIT 3 OFFSET \{hb}"
-    7 => writeCase "hex" "aff" "INSERT INTO a(k, i) VALUES (100, \{h})"
-    8 => writeCase "hex" "aff" "UPDATE a SET i = \{h} WHERE k = 2"
-    _ => anyOrder "hex" "aff" "SELECT \{h} AS h FROM a WHERE k = 1"
+  match below ds 3 4
+    0 => hexInExpression ds h h2
+    _ => hexInPosition ds h h2
+
+-- A hexadecimal literal where the grammar takes a literal.  A `LIMIT` or
+-- `OFFSET` bound that is negative or past 63 bits is declined by the library,
+-- where `sqlite3` reads it as no limit (kept divergence K2); the pin table
+-- counts those draws.
+hexInPosition : List Int -> String -> String -> GenCase
+hexInPosition ds h h2 = match below ds 2 10
+  0 => anyOrder "hex" "aff" "SELECT \{h} FROM a WHERE k = 1"
+  1 => anyOrder "hex" "aff" "SELECT \{h} + 1 FROM a WHERE k = 1"
+  2 => byK "hex" "aff" "SELECT k FROM a WHERE k = \{h}"
+  3 => byK "hex" "aff" "SELECT k FROM a WHERE k IN (\{h}, 3)"
+  4 => byK "hex" "aff" "SELECT k FROM a WHERE i BETWEEN \{h} AND \{h2}"
+  5 => inOrder "hex" "aff" "SELECT k FROM a ORDER BY k LIMIT \{h}"
+  6 => inOrder "hex" "aff" "SELECT k FROM a ORDER BY k LIMIT 3 OFFSET \{h}"
+  7 => writeCase "hex" "aff" "INSERT INTO a(k, i) VALUES (100, \{h})"
+  8 => writeCase "hex" "aff" "UPDATE a SET i = \{h} WHERE k = 2"
+  _ => anyOrder "hex" "aff" "SELECT \{h} AS h FROM a WHERE k = 1"
+
+-- A hexadecimal literal as a function argument and in a `CASE`.
+hexInExpression : List Int -> String -> String -> GenCase
+hexInExpression ds h h2 = match below ds 4 8
+  0 => anyOrder "hex" "aff" "SELECT upper(\{h}) FROM a WHERE k = 1"
+  1 => anyOrder "hex" "aff" "SELECT coalesce(NULL, \{h}) FROM a WHERE k = 1"
+  2 =>
+    anyOrder
+      "hex"
+      "aff"
+      "SELECT substr('hello world', \{h}, \{h2}) FROM a WHERE k = 1"
+  3 => anyOrder "hex" "aff" "SELECT length(\{h}) FROM a WHERE k = 1"
+  4 =>
+    byK "hex" "aff" "SELECT k, CASE WHEN k = \{h} THEN \{h2} ELSE 0 END FROM a"
+  5 =>
+    byK
+      "hex"
+      "aff"
+      "SELECT k, CASE WHEN i > \{h} THEN 'big' ELSE 'small' END FROM a"
+  6 => byK "hex" "aff" "SELECT k, CASE k WHEN \{h} THEN \{h2} ELSE 0 END FROM a"
+  _ => byK "hex" "aff" "SELECT k, CASE WHEN k > 2 THEN \{h} END FROM a"
 
 numTokens : List String
 numTokens = [
@@ -1226,7 +1414,8 @@ dupsetGen s0 =
   writeCase "dupset" seed "UPDATE a SET \{c} = \{e1}, \{target} = \{e2}\{wh}"
 
 -- One ` <kind> <table> ON <predicate>` of join `j`, where the predicate may name
--- any table of the chain, a later one included.
+-- any table of the chain, a later one included; an inner join is sometimes a
+-- `CROSS JOIN` with no `ON`.
 joinClause : List Int -> List String -> List String -> Int -> String -> String
 joinClause ds tables kinds j tbl =
   let kind = at ds (1 + j) kinds
@@ -1240,7 +1429,13 @@ joinClause ds tables kinds j tbl =
     "1",
     "\{p}.a = \{q}.k",
   ]
-  " \{kind} \{tbl} ON \{pred}"
+  if isInner kind && below ds (18 + j) 4 == 0 then
+    " CROSS JOIN \{tbl}"
+  else
+    " \{kind} \{tbl} ON \{pred}"
+
+isInner : String -> Bool
+isInner kind = kind == "JOIN" || kind == "INNER JOIN"
 
 joinGen : Int -> GenCase
 joinGen s0 =

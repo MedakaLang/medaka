@@ -8,7 +8,7 @@
 -- the library exposes to SQL goes through a checked one below.
 
 import i64 as I64
-import string.{toChars}
+import string.{isDigit, toChars}
 import lib.dberror.{DbError(..)}
 
 -- | The `I64` an `Int` spells.
@@ -219,6 +219,8 @@ parseDigits cs i0 n negative acc0 = go i0 acc0
 -- "9223372036854775807"
 -- > saturatingTrunc (-1.0e30) |> display
 -- "-9223372036854775808"
+-- > saturatingTrunc (0.0 / 0.0) |> display
+-- "0"
 export
 saturatingTrunc : Float -> I64
 saturatingTrunc r
@@ -275,28 +277,41 @@ leadingInt s =
   let i2 = digitsEnd cs i1 n
   if i2 == i1 then
     0
-  else match parse ((if negative then "-" else "") ++ stringSlice i1 i2 s)
-    Some v => v
-    None => if negative then minBound else maxBound
+  else
+    optionOr
+      (if negative then minBound else maxBound)
+      (parse ((if negative then "-" else "") ++ stringSlice i1 i2 s))
 
+-- The first index in `i0 .. n` whose character fails `holds`, or `n`.
+scanWhile : (Char -> Bool) -> Array Char -> Int -> Int -> Int
+scanWhile holds cs i0 n = go i0
+  where
+    go i = if i < n && holds cs[i] then go (i + 1) else i
+
+-- SQLite's white space before a number: space, and tab to CR.
+isNumberBlank : Char -> Bool
+isNumberBlank c = c == ' ' || c >= '\t' && c <= '\r'
+
+-- | The end of the white space that starts at `i0` in the first `n` characters:
+--   space and the control characters from tab to carriage return.
+--
+-- > spaceEnd (toChars " \t\nx y") 0 6
+-- 3
+-- > spaceEnd (toChars "xy") 0 2
+-- 0
+export
 spaceEnd : Array Char -> Int -> Int -> Int
-spaceEnd cs i0 n = go i0
-  where
-    go i =
-      if i < n
-        && (cs[i] == ' ' || charCode cs[i] >= 9 && charCode cs[i] <= 13) then
-        go (i + 1)
-      else
-        i
+spaceEnd = scanWhile isNumberBlank
 
+-- | The end of the run of ASCII decimal digits that starts at `i0`.
+--
+-- > digitsEnd (toChars "12a4") 0 4
+-- 2
+-- > digitsEnd (toChars "12a4") 3 4
+-- 4
+export
 digitsEnd : Array Char -> Int -> Int -> Int
-digitsEnd cs i0 n = go i0
-  where
-    go i =
-      if i < n && charCode cs[i] >= 48 && charCode cs[i] <= 57 then
-        go (i + 1)
-      else
-        i
+digitsEnd = scanWhile isDigit
 
 -- | A hexadecimal literal (`0x`, then digits, either case) as `sqlite3` reads it:
 --   64 bits, two's complement, so `0xFFFFFFFFFFFFFFFF` is -1.  `None` when more
@@ -325,9 +340,7 @@ parseHex s =
   if n - first > 16 then None else Some (hexFold cs first n 0)
 
 zerosEnd : Array Char -> Int -> Int -> Int
-zerosEnd cs i0 n = go i0
-  where
-    go i = if i < n && cs[i] == '0' then go (i + 1) else i
+zerosEnd = scanWhile (== '0')
 
 hexFold : Array Char -> Int -> Int -> I64 -> I64
 hexFold cs i0 n acc0 = go i0 acc0
@@ -336,9 +349,14 @@ hexFold cs i0 n acc0 = go i0 acc0
       if i >= n then
         acc
       else
-        let k = charCode cs[i]
-        let d = if k >= 97 then k - 87 else if k >= 65 then k - 55 else k - 48
-        go (i + 1) (acc * 16 + widen d)
+        go (i + 1) (acc * 16 + widen (hexDigitValue cs[i]))
+
+-- The value of a hexadecimal digit, either case.
+hexDigitValue : Char -> Int
+hexDigitValue c
+  | isDigit c = charCode c - charCode '0'
+  | c >= 'a' = charCode c - charCode 'a' + 10
+  | otherwise = charCode c - charCode 'A' + 10
 
 -- | The value's 8 bytes, most significant first, as an 8-byte INTEGER body.
 --

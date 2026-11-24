@@ -3,8 +3,9 @@
 --     fuzz_probe <db> "<SQL>"
 --
 -- Runs ONE statement through the CLI's own SQL path (`parseStmt`, then
--- `sql_path.runStmt`, which `sqlite/main.mdk` runs it with), and prints each result row on one line as a comma-separated list of exact SQL
--- literals, so that `SELECT <line>` in `sqlite3` gives back the same values.
+-- `sql_path.runStmt`, which `sqlite/main.mdk` runs it with), and prints each
+-- result row on one line as a comma-separated list of exact SQL literals, so
+-- that `SELECT <line>` in `sqlite3` gives back the same values.
 -- The grader (`sqlite/test/sql_fuzz.mdk`) has `sqlite3` render both this
 -- output and its own answer; no Medaka code reads either rendering's values.
 --
@@ -57,14 +58,21 @@ textLiteral s =
 rawTextLiteral : B.Bytes -> String
 rawTextLiteral b = "CAST(X'\{encodeUpper b}' AS TEXT)"
 
+-- The first printable ASCII byte (space), and DEL.
+firstPrintableByte : Int
+firstPrintableByte = 32
+
+deleteByte : Int
+deleteByte = 127
+
 -- A byte below space, or DEL.  No byte of a multi-byte UTF-8 character is one.
 isControlByte : U8 -> Bool
 isControlByte b =
   let n = U8.toInt b
-  n < 32 || n == 127
+  n < firstPrintableByte || n == deleteByte
 
--- A REAL's literal always holds a `.` or an exponent, so `sqlite3` reads it as
--- a REAL and never as an INTEGER.
+-- A finite REAL's literal always holds a `.` or an exponent, so `sqlite3` reads
+-- it as a REAL and never as an INTEGER.
 realLiteral : Float -> String
 realLiteral f
   | isNaN f = "NaN"

@@ -14,9 +14,11 @@ import test.sql_gen.{
   families,
   fixedCount,
   fixedSeed,
+  flag,
   generate,
   generatorSeeds,
   genSeeds,
+  quotedStatements,
   tokenStatements,
   uniqueOrders,
 }
@@ -32,16 +34,13 @@ caseText : GenCase -> String
 caseText c =
   "\{c.family}|\{c.seedName}|\{flag c.isWrite}|\{flag c.ordered}|\{c.statement}"
 
-flag : Bool -> String
-flag b = if b then "1" else "0"
-
 fixedCases : List GenCase
 fixedCases = generate fixedSeed fixedCount
 
 -- The digest of the first 200 cases of the fixed seed, as the interpreter and a
 -- native build both compute it.
 pinnedDigest : Int
-pinnedDigest = 127075075
+pinnedDigest = 500862566
 
 test "the first 200 cases of the fixed seed have the pinned digest, on every engine" =
   expectEqual pinnedDigest (digest (take 200 fixedCases))
@@ -51,7 +50,7 @@ test "the same seed draws the same cases, a longer run extends a shorter one, an
     expectEqual (generate 7 120) (generate 7 120),
     expectEqual (generate 7 40) (take 40 (generate 7 120)),
     expectNotEqual (digest (generate 7 120)) (digest (generate 8 120)),
-    expectEqual 2000 (length fixedCases),
+    expectEqual fixedCount (length fixedCases),
   ]
 
 -- The families the fuzzer's contract names, which the generator may only add to.
@@ -92,6 +91,37 @@ test "the fixed seed runs on every seed of the generator, and every case names a
       (filter (c => not (any (s => fst s == c.seedName) genSeeds)) fixedCases),
   ]
 
+hasAny : List String -> String -> Bool
+hasAny markers stmt = any (m => contains m stmt) markers
+
+-- How many cases of `fam` have a statement with one of `markers`.
+drawnWith : String -> List String -> Int
+drawnWith fam markers =
+  count (c => c.family == fam && hasAny markers c.statement) fixedCases
+
+-- The `CROSS JOIN` of a chain over `t`, `u`, `v` and `w` takes no `ON`.
+crossJoinOn : List String
+crossJoinOn = map (t => " CROSS JOIN \{t} ON") ["t", "u", "v", "w"]
+
+test "the fixed seed draws a comment marker in a quoted name, a hex literal in a CASE and in a function argument, a UTF-8 BLOB in a text function, and a CROSS JOIN with no ON" = expectAll
+  [
+    expectTrue (count (c => c.seedName == "quoted") fixedCases > 10),
+    expectTrue
+      (drawnWith "comment" ["\"a--b\"", "[c/*d*/]", "`e--f/*g*/`", "\"x*/y\""]
+        > 10),
+    expectTrue (drawnWith "hex" [" CASE "] > 5),
+    expectTrue
+      (drawnWith "hex" [
+          "upper(0", "coalesce(NULL, 0", "substr('hello world', 0", "length(0"
+        ]
+        > 5),
+    expectTrue
+      (drawnWith "blobfn" ["x'c3a9'", "x'e282ac'", "x'61c3a962'", "x'f09f9880'"]
+        > 10),
+    expectTrue (drawnWith "join-on" [" CROSS JOIN "] > 5),
+    expectEqual 0 (drawnWith "join-on" crossJoinOn),
+  ]
+
 -- The statement up to its `LIMIT` or `OFFSET`, if it has one.
 beforeLimit : String -> String
 beforeLimit stmt =
@@ -127,7 +157,7 @@ test "every case compared in order has an ORDER BY that ends in a unique key, an
       (filter
         ((_, ord, toks) =>
           ord && drop (length toks - 3) toks /= ["ORDER", "BY", "k"])
-        tokenStatements),
+        (tokenStatements ++ quotedStatements)),
     expectTrue (count (c => c.ordered) fixedCases > 500),
     expectTrue (count hasLimit fixedCases > 50),
   ]

@@ -58,7 +58,6 @@ import parsec.lib.parser.{
   Parser,
   runParser,
   many,
-  optional,
   orElse,
   choice,
   eof,
@@ -67,6 +66,7 @@ import parsec.lib.parser.{
   char,
 }
 import lib.sqltoken.{
+  wholeText,
   keyword,
   NamePosition(..),
   isHexDigit,
@@ -1641,13 +1641,12 @@ tableOfParsed p root sql = Table {
 -- The text of one `CREATE` statement, read whole: a trailing `;` and trailing
 -- space or comments are free, anything else is an `Err`.
 statementP : Parser a -> Parser a
-statementP p = defer
+statementP body = wholeText endOfText body
+
+endOfText : Parser Unit
+endOfText = defer
   _ <- trivia
-  x <- p
-  _ <- optional (char ';')
-  _ <- trivia
-  _ <- eof
-  deferPure x
+  eof
 
 readParsed : String -> Result String Parsed
 readParsed text = do

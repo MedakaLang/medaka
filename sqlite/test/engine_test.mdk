@@ -7,7 +7,7 @@
 -- Run: `medaka test test/engine_test.mdk` from the sqlite root.
 
 import test.{Expectation, expectAll, expectEqual}
-import list.{take, sort, zip3}
+import list.{replicate, take, sort, zip3}
 import string.{toLower, join, startsWith}
 import test.dbfix.{engineErrOn, errOnly, expectErrClass}
 import lib.catalog.{Table, readCreateTable, tableNamed}
@@ -827,21 +827,33 @@ onScopeDb = do
 onRightText : String
 onRightText = "ON clause references tables to its right"
 
--- `R`: refused with the text above; `P`: refused by the parser; otherwise the
--- rows, cells joined by `|` (NULL empty) and each row closed by `;`.
-onOutcome : String -> String
-onOutcome sql = match onScopeDb
-  Err _ => "db"
-  Ok db => match queryString db sql tCells
-    Ok rows => join "" (map onRowText rows)
-    Err (SqlError m) =>
-      if m == onRightText then
-        "R"
-      else if startsWith "unsupported SQL:" m then
-        "P"
-      else
-        "E " ++ m
-    Err _ => "db"
+-- What a statement over `onScopeDb` comes to.  `OnRows` holds the rows, cells
+-- joined by `|` (NULL empty) and each row closed by `;`; `OnRefusedRight` is the
+-- refusal with the text above; `OnParseRefused` is a statement the parser
+-- declines as unsupported; `OnFailed` is any other refusal, with its text.
+data OnOutcome =
+  | OnRows String
+  | OnRefusedRight
+  | OnParseRefused
+  | OnFailed String
+  | OnNoDb
+  deriving (Eq, Debug)
+
+onOutcome : String -> OnOutcome
+onOutcome = outcomeOn onScopeDb
+
+outcomeOn : Result DbError Db -> String -> OnOutcome
+outcomeOn (Err _) _ = OnNoDb
+outcomeOn (Ok db) sql = match queryString db sql tCells
+  Ok rows => OnRows (join "" (map onRowText rows))
+  Err (SqlError m) =>
+    if m == onRightText then
+      OnRefusedRight
+    else if startsWith "unsupported SQL:" m then
+      OnParseRefused
+    else
+      OnFailed m
+  Err _ => OnNoDb
 
 onRowText : List Cell -> String
 onRowText cells = join "|" (map onCellText cells) ++ ";"
@@ -860,114 +872,121 @@ onShapes =
   flatMap
     (j1 =>
       flatMap
-        (j2 => map (onShape j1 j2) [
-          "", " JOIN w ON 1", " LEFT JOIN w ON 1", " RIGHT JOIN w ON w.k = t.k"
-        ])
+        (j2 =>
+          map
+            (tail => onShape (OnShape j1 j2 tail))
+            [
+              "", " JOIN w ON 1", " LEFT JOIN w ON 1",
+              " RIGHT JOIN w ON w.k = t.k"
+            ])
         ["JOIN", "LEFT JOIN", "RIGHT JOIN", "FULL JOIN"])
     ["JOIN", "LEFT JOIN", "RIGHT JOIN", "FULL JOIN", "INNER JOIN", "CROSS JOIN"]
 
-onShape : String -> String -> String -> String
-onShape j1 j2 tail =
+-- The kind of the first join, the kind of the second, and the text after it.
+data OnShape = OnShape String String String
+
+onShape : OnShape -> String
+onShape (OnShape j1 j2 tail) =
   "SELECT t.k, u.k, v.k FROM t \{j1} u ON u.k = t.k AND v.a = 9 \{j2} v ON v.k = t.k\{tail} ORDER BY 1,2,3"
 
-onShapeOutcomes : List String
+onShapeOutcomes : List OnOutcome
 onShapeOutcomes = [
-  "1|1|1;",
-  "1|1|1;1|1|1;",
-  "1|1|1;1|1|1;",
-  "R",
-  "1|1|1;",
-  "1|1|1;1|1|1;",
-  "1|1|1;1|1|1;",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "1|1|1;",
-  "1|1|1;1|1|1;",
-  "1|1|1;1|1|1;",
-  "R",
-  "1|1|1;",
-  "1|1|1;1|1|1;",
-  "1|1|1;1|1|1;",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "R",
-  "P",
-  "P",
-  "P",
-  "P",
-  "P",
-  "P",
-  "P",
-  "P",
-  "P",
-  "P",
-  "P",
-  "P",
-  "P",
-  "P",
-  "P",
-  "P",
+  OnRows "1|1|1;",
+  OnRows "1|1|1;1|1|1;",
+  OnRows "1|1|1;1|1|1;",
+  OnRefusedRight,
+  OnRows "1|1|1;",
+  OnRows "1|1|1;1|1|1;",
+  OnRows "1|1|1;1|1|1;",
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRows "1|1|1;",
+  OnRows "1|1|1;1|1|1;",
+  OnRows "1|1|1;1|1|1;",
+  OnRefusedRight,
+  OnRows "1|1|1;",
+  OnRows "1|1|1;1|1|1;",
+  OnRows "1|1|1;1|1|1;",
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnRefusedRight,
+  OnParseRefused,
+  OnParseRefused,
+  OnParseRefused,
+  OnParseRefused,
+  OnParseRefused,
+  OnParseRefused,
+  OnParseRefused,
+  OnParseRefused,
+  OnParseRefused,
+  OnParseRefused,
+  OnParseRefused,
+  OnParseRefused,
+  OnParseRefused,
+  OnParseRefused,
+  OnParseRefused,
+  OnParseRefused,
 ]
 
 test "an ON naming a later table is accepted only under an inner join and no RIGHT or FULL join" =
@@ -981,35 +1000,35 @@ test "an ON naming a later table is accepted only under an inner join and no RIG
 -- term does: the rows a later LEFT JOIN null-pads are kept or dropped by it.
 test "an accepted ON naming a later table filters the whole FROM" = expectAll [
   expectEqual
-    "1|1|1;3|1|;3|2|;"
+    (OnRows "1|1|1;3|1|;3|2|;")
     (onOutcome
       "SELECT t.k, u.k, v.k FROM t JOIN u ON v.k IS NULL OR v.k = u.k LEFT JOIN v ON v.k = t.k ORDER BY 1,2,3"),
   expectEqual
-    "1|1|1;1|2|1;"
+    (OnRows "1|1|1;1|2|1;")
     (onOutcome
       "SELECT t.k, u.k, v.k FROM t JOIN u ON v.a = 9 JOIN v ON v.k = t.k ORDER BY 1,2,3"),
   expectEqual
-    "1|1|4;1|2|4;3|1|4;3|2|4;"
+    (OnRows "1|1|4;1|2|4;3|1|4;3|2|4;")
     (onOutcome
       "SELECT t.k, u.k, v.k FROM t JOIN u ON v.k = 4 JOIN v ON 1 ORDER BY 1,2,3"),
   expectEqual
-    "1|1|2;1|2|2;3|1|2;3|2|2;"
+    (OnRows "1|1|2;1|2|2;3|1|2;3|2|2;")
     (onOutcome
       "SELECT t.k, u.k, z.zk FROM t JOIN u ON za = 6 JOIN z ON 1 ORDER BY 1,2,3"),
   expectEqual
-    "1|1;1|1;3|1;3|1;"
+    (OnRows "1|1;1|1;3|1;3|1;")
     (onOutcome
       "SELECT t.k, v.k FROM t JOIN u ON v.rowid = 1 JOIN v ON 1 ORDER BY 1,2"),
   expectEqual
-    "1|1|1;1|2|1;3|1|1;3|2|1;"
+    (OnRows "1|1|1;1|2|1;3|1|1;3|2|1;")
     (onOutcome
       "SELECT t.k, u.k, v.k FROM t JOIN u ON v.k IN (SELECT k FROM w) JOIN v ON 1 ORDER BY 1,2,3"),
   expectEqual
-    "1|1;3|1;"
+    (OnRows "1|1;3|1;")
     (onOutcome
       "SELECT t.k, u.k FROM t JOIN u ON 1 JOIN v ON v.k = u.k AND w.k = 1 JOIN w ON 1 ORDER BY 1,2"),
   expectEqual
-    "2;"
+    (OnRows "2;")
     (onOutcome
       "SELECT count(*) FROM t JOIN u ON coalesce(v.a, 0) = 9 JOIN v ON v.k = t.k"),
 ]
@@ -1018,22 +1037,22 @@ test "an accepted ON naming a later table filters the whole FROM" = expectAll [
 test "an ON that names a later table under a LEFT join is refused; a name that does not resolve keeps its own error" = expectAll
   [
     expectEqual
-      "R"
+      OnRefusedRight
       (onOutcome
         "SELECT t.k, v.k FROM t LEFT JOIN u ON v.rowid = 1 JOIN v ON 1 ORDER BY 1,2"),
     expectEqual
-      "R"
+      OnRefusedRight
       (onOutcome
         "SELECT t.k FROM t JOIN u ON v.k = 1 JOIN v ON 1 RIGHT JOIN w ON w.k = t.k"),
     expectEqual
-      "1|1;"
+      (OnRows "1|1;")
       (onOutcome
         "SELECT t.k, u.k FROM t LEFT JOIN u ON u.k = t.k AND t.k = 1 JOIN v ON v.k = u.k ORDER BY 1,2"),
     expectEqual
-      "E ambiguous column name: a"
+      (OnFailed "ambiguous column name: a")
       (onOutcome "SELECT t.k FROM t JOIN u ON a = 1 JOIN v ON 1"),
     expectEqual
-      "E compilePred: unknown column: nosuch.k"
+      (OnFailed "compilePred: unknown column: nosuch.k")
       (onOutcome "SELECT t.k FROM t JOIN u ON nosuch.k = 1 JOIN v ON 1"),
   ]
 
@@ -1056,8 +1075,10 @@ k10Inner = [
 
 test "kept divergence K10: a LEFT JOIN reduced to inner by a null-rejecting term, its ON naming a later table, is refused" = expectAll
   [
-    expectEqual ["R", "R"] (map onOutcome k10Statements),
-    expectEqual ["1|1|1;1|1|4;3|1|1;3|1|4;", "1|1|1;"] (map onOutcome k10Inner),
+    expectEqual [OnRefusedRight, OnRefusedRight] (map onOutcome k10Statements),
+    expectEqual
+      [OnRows "1|1|1;1|1|4;3|1|1;3|1|4;", OnRows "1|1|1;"]
+      (map onOutcome k10Inner),
   ]
 
 -- ── A sum overflow in a group sqlite3 never reaches ────────────────────────
@@ -1083,13 +1104,8 @@ k11Db = do
   ]
   fromBytes img
 
-k11Outcome : String -> String
-k11Outcome sql = match k11Db
-  Err _ => "db"
-  Ok db => match queryString db sql tCells
-    Ok rows => join "" (map onRowText rows)
-    Err (SqlError m) => "E " ++ m
-    Err _ => "db"
+k11Outcome : String -> OnOutcome
+k11Outcome = outcomeOn k11Db
 
 -- `sqlite3` answers these three: `1|3;3|4;`, `1|3;`, nothing.
 k11Kept : List String
@@ -1109,12 +1125,12 @@ k11Both = [
 test "kept divergence K11: a sum overflow in a group sqlite3 never forms or never reaches is refused" = expectAll
   [
     expectEqual
-      ["E integer overflow", "E integer overflow", "E integer overflow"]
+      (replicate 3 (OnFailed "integer overflow"))
       (map k11Outcome k11Kept),
     expectEqual
-      ["E integer overflow", "E integer overflow"]
+      (replicate 2 (OnFailed "integer overflow"))
       (map k11Outcome k11Both),
     expectEqual
-      "1|3;3|4;"
+      (OnRows "1|3;3|4;")
       (k11Outcome "SELECT g, sum(v) FROM s WHERE g <> 2 GROUP BY g ORDER BY g"),
   ]
