@@ -69,6 +69,7 @@ import shell.layout_upgrade.{
   planLines,
   planRefusalText,
   runLayoutUpgrade,
+  upgradeStepName,
 }
 import shell.persist.{persistLoad, persistLoadSessions}
 import test.{
@@ -1140,6 +1141,42 @@ test "a symbolic link beneath blocks/ or blobs/, at any depth and wherever it po
         ),
       ])
 
+-- A name a write step stages or replaces, where something that is not a file
+-- is: the first step to write there would fail after the moves before it, so
+-- the run refuses first and names the path that blocks it.
+test "a directory, a fifo or a link where a step writes refuses first, naming that path: layout.tmp, and handle, genesis and their .tmp in the account's directory" =
+  expectEach
+    (map
+      (row => (
+        fst row,
+        refusedAsKind "an EntryRefused" isEntryRefused (scratch => run "sh" [
+          "-c",
+          "cd \{scratch}/data && mkdir -m 700 accounts accounts/\{didOf} && \{snd row}",
+        ]),
+      ))
+      [
+        ("layout.tmp a directory", "mkdir layout.tmp"),
+        ("handle a directory", "mkdir accounts/\{didOf}/handle"),
+        ("handle.tmp a directory", "mkdir accounts/\{didOf}/handle.tmp"),
+        ("genesis a directory", "mkdir accounts/\{didOf}/genesis"),
+        ("genesis.tmp a directory", "mkdir accounts/\{didOf}/genesis.tmp"),
+        ("handle.tmp a fifo", "mkfifo -m 600 accounts/\{didOf}/handle.tmp"),
+        ("handle a link", "ln -s nowhere accounts/\{didOf}/handle"),
+      ])
+
+test "a status file in the account's directory that the start refuses (a value it does not know, or deleted) refuses first" =
+  expectEach
+    (map
+      (text => (
+        text,
+        refusedAsKind "an EntryRefused" isEntryRefused (scratch => do
+          () <- mkdirAll "\{scratch}/data/accounts/\{didOf}"
+          writeFilePrivate
+            "\{scratch}/data/accounts/\{didOf}/status"
+            "\{text}\n"),
+      ))
+      ["deleted", "zzz"])
+
 test "CC2/CC4 on disk: a link, a dangling link or a fifo at secrets/key.hex refuses before any directory is made" =
   expectEach
     (map
@@ -1372,7 +1409,7 @@ test "PL2 on disk: --plan refuses what the run refuses, with the same refusal an
 
 -- # The lock tail
 
-test "a failed step is named with the step and its path, and the remedy follows (LT4)" =
+test "a failed step is named with the step and its path, for the account the run holds, and the remedy follows (LT4)" =
   expectEach
     (map
       (row => (
@@ -1380,17 +1417,23 @@ test "a failed step is named with the step and its path, and the remedy follows 
         expectEqual
           "step `\{snd row}` failed: Is a directory. Run again to finish: every step is resumable"
           (layoutRefusalMessage
-            (UpgradeLock (StepFailed (fst row) "Is a directory"))),
+            (UpgradeLock
+              (StepFailed
+                (upgradeStepName account (fst row))
+                "Is a directory"))),
       ))
       [
-        (MoveKey, "move secrets/key.hex to secrets/accounts/<did>/key.hex"),
-        (MakeDirs, "create data/accounts/<did>/"),
-        (MoveEntry "head", "move data/head into data/accounts/<did>/"),
+        (
+          MoveKey,
+          "move secrets/key.hex to secrets/accounts/\{didOf}/key.hex",
+        ),
+        (MakeDirs, "create data/accounts/\{didOf}/"),
+        (MoveEntry "head", "move data/head into data/accounts/\{didOf}/"),
         (RemoveResidue "head.tmp", "remove data/head.tmp"),
-        (WriteHandle, "write data/accounts/<did>/handle: <handle>"),
+        (WriteHandle, "write data/accounts/\{didOf}/handle: \{handleOf}"),
         (
           WriteGenesis genesisComplete,
-          "write data/accounts/<did>/genesis: complete",
+          "write data/accounts/\{didOf}/genesis: complete",
         ),
         (WriteLayout, "write data/layout: 2"),
       ])

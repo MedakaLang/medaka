@@ -82,7 +82,7 @@ import shell.datadir.{
   requireStagingIn,
 }
 import shell.dirlock.{
-  LockFault,
+  LockFault(..),
   LockOutcome,
   RefusedAt(..),
   acquireBeating,
@@ -113,6 +113,8 @@ import shell.layout.{
   stagingName,
   writeGenesisProgress,
   writeHandle,
+  readHostedStatus,
+  statusName,
   writeLayout,
 }
 import shell.persist.{persistLoadPreferences}
@@ -179,7 +181,7 @@ public export data LayoutRefusal =
   | UpgradeSessionSecret String
   | UpgradeUnreadable String
   | UpgradeRefusedUnderLock LayoutRefusal
-  | UpgradeLock (LockFault UpgradeStep)
+  | UpgradeLock (LockFault String)
   deriving (Eq, Debug)
 
 {- | What the data directory and `secrets/` hold, as far as the plan reads
@@ -215,6 +217,14 @@ public export data Observation = Observation {
 entryNames : List String
 entryNames =
   ["head", "blocks", "blobs", "preferences", "sessions", "credential"]
+
+-- What the layout write stages at the top, and what the account's `handle` and
+-- `genesis` writes stage and replace in its directory.
+writtenNames : List String
+writtenNames = ["layout.tmp"]
+
+writtenHomeNames : List String
+writtenHomeNames = ["handle", "handle.tmp", "genesis", "genesis.tmp"]
 
 -- The staging files `persist` leaves at the top when a replace is cut short.
 residueNames : List String
@@ -388,8 +398,7 @@ layoutRefusalMessage (UpgradeSessionSecret message) =
 layoutRefusalMessage (UpgradeUnreadable message) = message
 layoutRefusalMessage (UpgradeRefusedUnderLock refusal) =
   writtenAfter UnderLock (layoutRefusalMessage refusal)
-layoutRefusalMessage (UpgradeLock fault) =
-  lockFaultMessage upgradeStepName fault
+layoutRefusalMessage (UpgradeLock fault) = lockFaultMessage identity fault
 
 -- # Observing
 
@@ -582,6 +591,12 @@ observeAdmission dir home oldKey keys account topNames homeNames legacyKey accou
     () <- forEach
       (name => gradeTree (placeOf name) name)
       (present directoryEntries)
+    () <- forEach (gradeWritten dir) (presentIn writtenNames topNames)
+    () <- forEach (gradeWritten home) (presentIn writtenHomeNames homeNames)
+    () <- if elem statusName homeNames then
+      mapErr EntryRefused (map (_ => ()) (readHostedStatus home))
+    else
+      Ok ()
     () <- gradeStaging dir "events"
     () <- forEach
       (name => gradeStaging (placeOf name) name)
@@ -634,6 +649,26 @@ gradeTreeEntry (dir@(DataDir root)) name = do
   else
     Ok ()
   if kind == EntryDirectory then gradeTree dir name else Ok ()
+
+-- A name a write step stages or replaces: absent, or a regular file that is
+-- not a link, since the write opens it (a fifo would block it and a directory
+-- fails it) and the replace renames over it.
+gradeWritten : DataDir d -> String -> <FileRead d> Result LayoutRefusal Unit
+gradeWritten (dir@(DataDir root)) name =
+  let path = "\{root}\{name}"
+  match listedEntryKindIn dir name
+    Err message => Err (EntryRefused "\{path} cannot be examined: \{message}")
+    Ok EntryFile =>
+      if entryLinkedIn dir name then
+        Err
+          (EntryRefused
+            "\{path} is a symbolic link, and the upgrade writes a file there: put the file itself in place of the link, or remove it, then run again")
+      else
+        Ok ()
+    Ok _ =>
+      Err
+        (EntryRefused
+          "\{path} is not a regular file, and the upgrade writes a file there: move it aside, then run again")
 
 -- The staging directory of `name` at `place` as the start's sweep of it reads
 -- it: a directory, or not there.
@@ -770,7 +805,7 @@ runLayoutUpgrade force dir secrets oldKey keys account = do
         (planNow dir secrets oldKey keys account)
       () <- mapErr UpgradeLock (requireSamePlan before under)
       _ <- mapErr
-        UpgradeLock
+        (fault => UpgradeLock (namedStep account fault))
         (applyBeating lock (applyStep dir secrets oldKey keys account) steps)
       Ok (Upgraded (length steps) outcome)
 
@@ -801,8 +836,7 @@ observeAndPlan dir secrets oldKey keys account = do
 -- # The plan, as the operator reads it
 
 -- The step as the plan lists it, for the account hosted as `did` with
--- `handle`. A step that failed is named with the placeholders, since a
--- refusal is worded without the account.
+-- `handle`.
 stepText : String -> String -> UpgradeStep -> String
 stepText did _ MoveKey =
   "move secrets/key.hex to secrets/accounts/\{did}/key.hex"
@@ -814,9 +848,20 @@ stepText did _ (WriteGenesis progress) =
   "write data/accounts/\{did}/genesis: \{trim (genesisEncode progress)}"
 stepText _ _ WriteLayout = "write data/layout: 2"
 
--- The step as a refusal names it.
-upgradeStepName : UpgradeStep -> String
-upgradeStepName step = "step `\{stepText "<did>" "<handle>" step}`"
+{- | The step as a refusal names it, for the account the run holds, so the
+   path it names is one the operator can open. -}
+export
+upgradeStepName : Account -> UpgradeStep -> String
+upgradeStepName account step =
+  "step `\{stepText (accountDid account) (accountHandle account) step}`"
+
+-- The fault of a run over `account`, with the step it names rendered.
+namedStep : Account -> LockFault UpgradeStep -> LockFault String
+namedStep account (StepFailed step message) =
+  StepFailed (upgradeStepName account step) message
+namedStep _ (LockNotTaken message) = LockNotTaken message
+namedStep _ ChangedUnderLock = ChangedUnderLock
+namedStep _ (LockLostBeforeStep message) = LockLostBeforeStep message
 
 -- The words in front of every line `--plan` prints.
 planPrefix : String
