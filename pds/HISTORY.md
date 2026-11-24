@@ -189,3 +189,6 @@ Times are PST.
   remote. The checked-in timers no longer carry `Requires=`.
 - **Not exercised live:** a login or a write, which need the owner's password.
   The rehearsals covered both.
+- **Installed: not yet.** The box still runs the `backup.sh` and the timer
+  files it had before this record (the backup timer carries `Requires=`).
+  Replace this line with the owner's install date.

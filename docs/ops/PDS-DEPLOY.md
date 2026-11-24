@@ -795,11 +795,17 @@ log and the secrets, or nothing. Two verbs move **one** account instead:
 Both are run **with the server stopped**, as the service account and from
 `/opt/pds`, like `account add`: each takes the data-directory lock, and a
 running server refuses it with everything as it was. `--force-lock` means what
-it means for `account add` (step 4 there). Neither verb prints a secret. A
-scheduled backup that finds the unit stopped and a verb holding the lock fails
-and pages (`OnFailure=`) instead of archiving a directory being written, so a
-verb run need not pause the backup timer. The check is made once, as the
-backup starts; a verb started in the seconds the archive takes is not seen.
+it means for `account add` (step 4 there). Neither verb prints a secret. With
+the `backup.sh` that reads the unit's state installed ("Scheduled encrypted
+backups" has the steps; `grep -c ActiveState /opt/pds/backup.sh` prints more
+than 0), a scheduled backup that finds the unit stopped and a verb holding the
+lock fails and pages (`OnFailure=`) instead of archiving a directory being
+written, so a verb run need not pause the backup timer. Until that script is
+installed, pause `pds-backup.timer` for any verb run (`systemctl stop
+pds-backup.timer`, then `systemctl start pds-backup.timer` when the verb is
+done): the old script archives mid-verb and starts the server regardless. The
+check is made once, as the backup starts; a verb started in the seconds the
+archive takes is not seen.
 
 **The bundle.** It is the deployment's own layout restricted to one account, so
 the same paths name the same things:
@@ -1017,7 +1023,10 @@ available, not a preference. The outage is the archive only: the server is
 started again before the upload runs.
 
 What `backup.sh` does depends on the state it finds the unit in, read once on
-entry (`systemctl show -p ActiveState`):
+entry (`systemctl show -p ActiveState`). This is the script in this repository:
+a box runs it only after the install steps below, and the script a box had
+installed before (no `ActiveState` in it) stops and starts the unit whatever the
+state.
 
 | The unit is | The run |
 |---|---|
@@ -1479,10 +1488,14 @@ and the rollback both need the old binary.
    `pds-backup.timer` (daily, 04:00) stops and restarts the service, and
    `pds-healthping.timer` pings an external service that alerts when pings
    stop; a start in the middle of the upgrade is refused by design, so this is
-   noise rather than damage, but it would also leave a confusing archive. A
-   backup that finds the unit stopped and the verb running now fails and pages
-   instead of archiving; pause the timers anyway, so the page is not one you
-   must explain.
+   noise rather than damage, but it would also leave a confusing archive. With
+   the `backup.sh` that reads the unit's state installed ("Scheduled encrypted
+   backups" has the steps), a backup that finds the unit stopped and the verb
+   running fails and pages instead of archiving; pause the timers anyway, so
+   the page is not one you must explain. Until that script is installed (the
+   box has the older one if `grep -c ActiveState /opt/pds/backup.sh` prints
+   0), the pause is not a courtesy: the old script archives mid-verb and
+   starts the server regardless.
 
    ```sh
    systemctl stop pds-backup.timer pds-healthping.timer
@@ -1742,9 +1755,12 @@ refuses each time without writing; `systemctl stop pds` ends it.
 A server hosts the accounts `data/accounts/` lists, one directory per DID
 ("Upgrading to account directories" says what is in one). `pdsd account add`
 adds one to a data directory **with the server stopped**: the verb takes the
-data-directory lock, so it refuses while a server holds it. (A scheduled backup
-that finds the unit stopped during the verb fails and pages rather than
-archiving; see "Backing up and restoring one account".) It leaves the
+data-directory lock, so it refuses while a server holds it. (With the
+`backup.sh` that reads the unit's state installed, a scheduled backup that
+finds the unit stopped during the verb fails and pages rather than archiving;
+until it is installed, pause `pds-backup.timer` for the verb, because the old
+script archives mid-verb and starts the server regardless. See "Backing up and
+restoring one account".) It leaves the
 account waiting for its genesis events, and the next start of the server
 emits them: an `#identity`, an `#account`, a `#commit` and a `#sync` event,
 after any account that was already waiting. The sequence is the whole of
@@ -2007,10 +2023,15 @@ Three verbs change whether the server hosts an account. Each is run **with the
 server stopped**: it takes the data-directory lock, as `account add` does, and
 a running server refuses it with the directory untouched. None of them writes
 the event log; the next start emits the event, once, even if that start is
-killed and run again. A scheduled backup that finds the unit stopped while one
-of them runs fails and pages instead of archiving, and a backup that finds the
-unit stopped and nobody running archives it as it is and leaves it stopped: it
-does not start the server, so a deactivation or delete announces nothing early.
+killed and run again. With the `backup.sh` that reads the unit's state
+installed ("Scheduled encrypted backups" has the steps), a scheduled backup that
+finds the unit stopped while one of them runs fails and pages instead of
+archiving, and a backup that finds the unit stopped and nobody running archives
+it as it is and leaves it stopped: it does not start the server, so a
+deactivation or delete announces nothing early. Until that script is installed,
+pause `pds-backup.timer` for any verb run, because the old script archives
+mid-verb and starts the server regardless, which would announce the change
+early.
 
 | Verb | What it does | What the next start emits |
 |---|---|---|
