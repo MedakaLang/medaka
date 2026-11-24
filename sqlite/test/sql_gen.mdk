@@ -105,7 +105,8 @@ quotedSeed =
 
 -- | Each seed's name with the `sqlite3` script that builds it.  `unseeded`
 --   builds no database: the grader's own rows run it to prove that a case whose
---   seed did not copy is never graded as an agreement.
+--   seed did not copy is never graded as an agreement.  `empty` builds none
+--   either, on purpose: its script is empty, which makes its file 0 bytes.
 export
 genSeeds : List (String, String)
 genSeeds =
@@ -157,6 +158,7 @@ genSeeds =
       ("blobutf8", blobUtf8Seed),
     ]
     ++ generatorSeedScripts
+    ++ imageSeedScripts
 
 -- | A read of `family` on `seed` whose answer is compared as a multiset.
 export
@@ -1551,3 +1553,431 @@ generate seed count = map (caseAt seed) (range 0 count)
 caseAt : Int -> Int -> GenCase
 caseAt seed i = match nth ("", truthGen) (i % length familyGens) familyGens
   (_, gen) => gen (caseState seed i)
+
+-- # The image list
+--
+-- A second list of cases, separate from `generate`'s so that list keeps every
+-- case: it grades what a write does to the file (the header, the parity of
+-- changing it, the read-back), on databases that carry what a rewrite can lose.
+-- Every case is a write, drawn from five families by case number.
+--
+--   `hdr`   DML of every kind on every seed that takes a write, on the seeds
+--           that hold a header field, a page size, reserved bytes, auto_vacuum,
+--           a trigger or several tables, and on the empty file.  Draws an
+--           INSERT of one or two rows, with and without a key, an UPDATE of one
+--           row, of a range and of every row, and a DELETE of one row, of a
+--           range and of every row.  Does not draw `REPLACE`, an upsert, an
+--           INSERT from a SELECT (the library's grammar declines it) or a
+--           subquery in a `WHERE`.
+--   `noop`  statements that may change nothing: a `WHERE` that matches no row,
+--           an `UPDATE` to the stored value or to a value of another storage
+--           class, to a value an affinity converts to the stored one, and to
+--           `-0.0`.  Does not draw an `INSERT` (it always writes).
+--   `ddl`   `CREATE TABLE` in the spellings of the stored-text rule (case,
+--           spacing, quotes, comments, a trailing `;`, `if not exists`, a
+--           `main.` qualifier), over a name that is free, taken (any case) or
+--           a view's, on every seed but the one with a trigger.  Does not draw
+--           `TEMP`, `STRICT` or a table-level key on a column of no integer
+--           type (the library's grammar declines them), `CREATE INDEX`,
+--           `CREATE VIEW`, `DROP` or `ALTER`.
+--   `grow`  one statement that adds a leaf, a root over leaves, an overflow
+--           chain or moves the root of a later table, sized from the seed's
+--           page size.  Does not draw a table that needs two interior levels.
+--   `view`  writes beside and onto the view `av`: INSERT, UPDATE and DELETE of
+--           the table and of the view, `CREATE TABLE` over the view's name.
+
+-- | The seed and the case count of the image list's fixed-seed row of the gate.
+export
+imageFixedSeed : Int
+imageFixedSeed = 20261124
+
+export
+imageFixedCount : Int
+imageFixedCount = 600
+
+-- A text of `n` copies of one character.
+fill : Int -> String
+fill n = join "" (replicate n "x")
+
+-- Table `t`: an integer key, a column of no affinity and a TEXT column, five
+-- rows that between them hold NULL, an INTEGER, a REAL, a text and a BLOB.
+tableT : String
+tableT =
+  "CREATE TABLE t(k INTEGER PRIMARY KEY, v, w TEXT); INSERT INTO t VALUES (1,'a','x'),(2,2,'y'),(3,NULL,'z'),(4,4.5,NULL),(5,x'31','');"
+
+-- Three tables of that shape, the first near the end of its leaf.
+multiTables : String
+multiTables =
+  "CREATE TABLE m1(k INTEGER PRIMARY KEY, v, w TEXT); CREATE TABLE m2(k INTEGER PRIMARY KEY, v, w TEXT); CREATE TABLE m3(k INTEGER PRIMARY KEY, v, w TEXT); INSERT INTO m1 VALUES \{join "," (map multiRow (range 1 31))}; INSERT INTO m2 VALUES (1,'a','x'),(2,2,'y'),(3,NULL,'z'); INSERT INTO m3 VALUES (1,'a','x'),(2,2,'y'),(3,NULL,'z');"
+
+multiRow : Int -> String
+multiRow k = "(\{intToString k}, \{intToString (k * 10)}, '\{fill 100}')"
+
+-- The seeds of the image list, each with the `sqlite3` script that builds it.
+-- The scripts that hold a dot-command put it on a line of its own.
+imageSeedScripts : List (String, String)
+imageSeedScripts = [
+  (
+    "hdr",
+    "\{tableT} PRAGMA user_version = 42; PRAGMA application_id = 1234; PRAGMA default_cache_size = 500; CREATE TABLE s1(x); CREATE TABLE s2(x);",
+  ),
+  ("empty", ""),
+  ("p512", "PRAGMA page_size = 512; \{tableT}"),
+  ("p65536", "PRAGMA page_size = 65536; \{tableT}"),
+  ("res8", "\{tableT}\n.filectrl reserve_bytes 8\nVACUUM;"),
+  ("av1", "PRAGMA auto_vacuum = 1; \{tableT}"),
+  ("av2", "PRAGMA auto_vacuum = 2; \{tableT}"),
+  (
+    "trig",
+    "\{tableT} CREATE TRIGGER tg AFTER INSERT ON t BEGIN UPDATE t SET w = 'trig' WHERE k = new.k; END;",
+  ),
+  ("multi", multiTables),
+]
+
+-- | The seeds the image list draws on: its own and three of the main list's.
+export
+imageSeedNames : List String
+imageSeedNames = [
+  "hdr",
+  "empty",
+  "p512",
+  "p65536",
+  "res8",
+  "av1",
+  "av2",
+  "trig",
+  "multi",
+  "aff1024",
+  "aff8192",
+  "affview",
+]
+
+-- The seeds that take a write: every seed but the one with a view.
+writableSeeds : List String
+writableSeeds = filter (/= "affview") imageSeedNames
+
+-- The seeds a `CREATE TABLE` draws on: every seed but the one with a trigger.
+ddlSeeds : List String
+ddlSeeds = filter (/= "trig") imageSeedNames
+
+-- The seeds a no-op draws on: those whose write the library accepts (not the
+-- empty file, which has no table, nor the one with a trigger).
+noopSeeds : List String
+noopSeeds = filter (s => s /= "empty" && s /= "trig") writableSeeds
+
+-- The seeds a statement that grows a table draws on.
+growSeeds : List String
+growSeeds = filter (/= "trig") noopSeeds
+
+-- The page size a seed is built with.
+pageSizeOf : String -> Int
+pageSizeOf "p512" = 512
+pageSizeOf "aff1024" = 1024
+pageSizeOf "aff8192" = 8192
+pageSizeOf "p65536" = 65536
+pageSizeOf _ = 4096
+
+-- The table a seed's statements name, with the two columns they write and the
+-- literal each holds in row `k` (the `k`th of the list).
+data Shape = Shape {
+  shapeTable : String,
+  shapeV : String,
+  shapeW : String,
+  rowsV : List String,
+  rowsW : List String,
+}
+
+-- Draw `k` of `ds` picks the table of a seed with several.
+shapeOf : List Int -> Int -> String -> Shape
+shapeOf ds k seed
+  | seed == "multi" =
+    let tbl = at ds k ["m1", "m2", "m3"]
+    Shape {
+      shapeTable = tbl,
+      shapeV = "v",
+      shapeW = "w",
+      rowsV =
+        if tbl == "m1" then
+          map (j => intToString (j * 10)) (range 1 31)
+        else
+          tRowsV,
+      rowsW = if tbl == "m1" then replicate 30 "'\{fill 100}'" else tRowsW,
+    }
+  | seed == "aff1024" || seed == "aff8192" || seed == "affview" = Shape {
+    shapeTable = "a",
+    shapeV = "u",
+    shapeW = "t",
+    rowsV = classLits,
+    rowsW = classLits,
+  }
+  | otherwise = Shape {
+    shapeTable = "t",
+    shapeV = "v",
+    shapeW = "w",
+    rowsV = tRowsV,
+    rowsW = tRowsW,
+  }
+
+-- The literals of table `t`'s five rows.
+tRowsV : List String
+tRowsV = ["'a'", "2", "NULL", "4.5", "x'31'"]
+
+tRowsW : List String
+tRowsW = ["'x'", "'y'", "'z'", "NULL", "''"]
+
+-- Literals for a value written: one of each storage class, the sign of zero
+-- and the extremes.
+imageLits : List String
+imageLits = [
+  "1",
+  "'x'",
+  "NULL",
+  "2.5",
+  "x'31'",
+  "'1'",
+  "1.0",
+  "-1",
+  "''",
+  "-0.0",
+  "9223372036854775807",
+  "'héllo'",
+]
+
+-- The key of row `n` and its literal in the column `rows`.
+rowLit : List String -> Int -> String
+rowLit rows n = nth "NULL" (n - 1) rows
+
+hdrGen : Int -> GenCase
+hdrGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 writableSeeds
+  let sh = shapeOf ds 1 seed
+  let tbl = sh.shapeTable
+  let v = sh.shapeV
+  let w = sh.shapeW
+  let l1 = at ds 2 imageLits
+  let l2 = at ds 3 imageLits
+  let l3 = at ds 4 imageLits
+  let l4 = at ds 5 imageLits
+  let n = 1 + below ds 6 (length sh.rowsV)
+  if seed == "empty" && below ds 7 3 > 0 then
+    writeCase "hdr" seed "CREATE TABLE t(k INTEGER PRIMARY KEY, v, w TEXT)"
+  else match below ds 8 11
+    0 => writeCase "hdr" seed "INSERT INTO \{tbl}(k, \{v}) VALUES (100, \{l1})"
+    1 =>
+      writeCase
+        "hdr"
+        seed
+        "INSERT INTO \{tbl}(k, \{v}, \{w}) VALUES (100, \{l1}, \{l2}), (101, \{l3}, \{l4})"
+    2 => writeCase "hdr" seed "INSERT INTO \{tbl}(\{v}) VALUES (\{l1})"
+    3 =>
+      writeCase
+        "hdr"
+        seed
+        "UPDATE \{tbl} SET \{v} = \{l1} WHERE k = \{intToString n}"
+    4 => writeCase "hdr" seed "UPDATE \{tbl} SET \{w} = \{l2}"
+    5 =>
+      writeCase
+        "hdr"
+        seed
+        "UPDATE \{tbl} SET \{v} = \{l1}, \{w} = \{l2} WHERE k <= \{intToString n}"
+    6 => writeCase "hdr" seed "DELETE FROM \{tbl} WHERE k = \{intToString n}"
+    7 => writeCase "hdr" seed "DELETE FROM \{tbl} WHERE \{v} IS NULL"
+    8 => writeCase "hdr" seed "DELETE FROM \{tbl} WHERE k > \{intToString n}"
+    9 => writeCase "hdr" seed "DELETE FROM \{tbl}"
+    _ =>
+      writeCase
+        "hdr"
+        seed
+        "UPDATE \{tbl} SET \{v} = \{l1} WHERE k > \{intToString n}"
+
+noopGen : Int -> GenCase
+noopGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 noopSeeds
+  let sh = shapeOf ds 1 seed
+  let tbl = sh.shapeTable
+  let v = sh.shapeV
+  let w = sh.shapeW
+  let n = 1 + below ds 2 (length sh.rowsV)
+  let k = intToString n
+  let same = rowLit sh.rowsV n
+  let sameW = rowLit sh.rowsW n
+  let other = at ds 3 imageLits
+  match below ds 4 13
+    0 => writeCase "noop" seed "DELETE FROM \{tbl} WHERE 0"
+    1 => writeCase "noop" seed "DELETE FROM \{tbl} WHERE k = 999"
+    2 => writeCase "noop" seed "DELETE FROM \{tbl} WHERE k > 1000"
+    3 => writeCase "noop" seed "UPDATE \{tbl} SET \{v} = \{v}"
+    4 => writeCase "noop" seed "UPDATE \{tbl} SET \{w} = \{w} WHERE k = \{k}"
+    5 => writeCase "noop" seed "UPDATE \{tbl} SET \{v} = \{same} WHERE k = \{k}"
+    6 =>
+      writeCase "noop" seed "UPDATE \{tbl} SET \{w} = \{sameW} WHERE k = \{k}"
+    7 =>
+      writeCase "noop" seed "UPDATE \{tbl} SET \{v} = \{other} WHERE k = \{k}"
+    8 => writeCase "noop" seed "UPDATE \{tbl} SET \{v} = 1 WHERE k = 999"
+    9 => writeCase "noop" seed "UPDATE \{tbl} SET \{v} = \{v} WHERE 0"
+    10 => writeCase "noop" seed "DELETE FROM \{tbl} WHERE k = \{k} AND 0"
+    11 => writeCase "noop" seed "UPDATE \{tbl} SET \{v} = -0.0 WHERE k = \{k}"
+    _ =>
+      writeCase "noop" seed "UPDATE \{tbl} SET \{v} = \{same}, \{w} = \{sameW}"
+
+-- `CREATE TABLE` statements of a free name `z`, in the spellings the stored
+-- text depends on: case, spacing, quotes, comments, a trailing `;`.
+ddlFresh : List String
+ddlFresh = [
+  "CREATE TABLE z(a INTEGER PRIMARY KEY, b)",
+  "create table z(a integer primary key, b text)",
+  "CREATE TABLE z (a  INT,b)",
+  "CREATE   TABLE   z(a)",
+  "CREATE TABLE IF NOT EXISTS z(a)",
+  "create table if not exists z(a)",
+  "CREATE TABLE main.z(a)",
+  "CREATE TABLE \"main\".\"z\"(a)",
+  "CREATE TABLE \"z\"(a)",
+  "CREATE TABLE [z](a)",
+  "CREATE TABLE z(a) -- trailing comment",
+  "CREATE TABLE z(a) /* trailing block */",
+  "CREATE TABLE z(a);",
+  "CREATE TABLE z(a) ;  ",
+  "CREATE TABLE z(a /* inside */, b -- line\n)",
+  "CREATE TABLE z(a varchar ( 10 ), b)",
+  "CREATE\nTABLE\nz\n(a)",
+  "CREATE TABLE /* c */ z(a)",
+  "CREATE TABLE z /* c */ (a)",
+  "CREATE TABLE z(a INTEGER, CONSTRAINT pk PRIMARY KEY(a))",
+  "CREATE TABLE z(`a` INTEGER)",
+  "CREATE TABLE z(a) WITHOUT ROWID",
+  "\tCREATE TABLE z(a)",
+  "/* lead */\nCREATE TABLE z(a)",
+]
+
+-- `CREATE TABLE` over the name of `tbl`: refused, except under `if not exists`,
+-- which writes nothing.
+ddlTaken : String -> List String
+ddlTaken tbl = [
+  "CREATE TABLE \{tbl}(x)",
+  "CREATE TABLE \{toUpper tbl}(x)",
+  "CREATE TABLE IF NOT EXISTS \{tbl}(x)",
+  "CREATE TABLE IF NOT EXISTS \{toUpper tbl}(x, y)",
+  "CREATE TABLE IF NOT EXISTS \"\{tbl}\"(x)",
+  "create table if not exists \{tbl} (x INTEGER PRIMARY KEY)",
+]
+
+-- `CREATE TABLE` over the name of the view `av`.
+ddlView : List String
+ddlView = [
+  "CREATE TABLE av(x)",
+  "CREATE TABLE AV(x)",
+  "CREATE TABLE IF NOT EXISTS av(x)",
+  "CREATE TABLE IF NOT EXISTS \"av\"(x)",
+  "CREATE TABLE main.av(x)",
+]
+
+ddlGen : Int -> GenCase
+ddlGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 ddlSeeds
+  let sh = shapeOf ds 1 seed
+  match below ds 2 4
+    0 => writeCase "ddl" seed (at ds 3 (ddlTaken sh.shapeTable))
+    1 => writeCase "ddl" seed (if seed == "affview" then
+      at ds 3 ddlView
+    else
+      at ds 3 ddlFresh)
+    _ => writeCase "ddl" seed (at ds 3 ddlFresh)
+
+-- The text of a row of `n` characters for key `k`.
+bigRow : Int -> Int -> String
+bigRow k n = "(\{intToString k}, '\{fill n}')"
+
+growGen : Int -> GenCase
+growGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 growSeeds
+  let sh = shapeOf ds 1 seed
+  let tbl = sh.shapeTable
+  let v = sh.shapeV
+  let ps = pageSizeOf seed
+  let cap = 100000
+  let n = 1 + below ds 2 (length sh.rowsV)
+  let rowChars = min cap (max 20 (ps / 8))
+  let rows = (ps + ps / 10) / rowChars
+  match below ds 3 6
+    0 =>
+      writeCase
+        "grow"
+        seed
+        "INSERT INTO \{tbl}(k, \{v}) VALUES \{bigRow 100 (min cap (ps / 4))}"
+    1 =>
+      writeCase
+        "grow"
+        seed
+        "INSERT INTO \{tbl}(k, \{v}) VALUES \{join ", " (map (j => bigRow (100 + j) rowChars) (range 0 rows))}"
+    2 =>
+      writeCase
+        "grow"
+        seed
+        "INSERT INTO \{tbl}(k, \{v}) VALUES \{bigRow 100 (min cap (ps * 3 / 2))}"
+    3 =>
+      writeCase
+        "grow"
+        seed
+        "INSERT INTO \{tbl}(k, \{v}) VALUES \{bigRow 100 (min cap (ps * 5 / 2))}"
+    4 =>
+      writeCase
+        "grow"
+        seed
+        "UPDATE \{tbl} SET \{v} = '\{fill (min cap (ps * 6 / 5))}' WHERE k = \{intToString n}"
+    _ =>
+      writeCase
+        "grow"
+        seed
+        "INSERT INTO \{tbl}(k, \{v}) VALUES \{join ", " (map (j => bigRow (100 + j) 130) (range 0 12))}"
+
+viewGen : Int -> GenCase
+viewGen s0 =
+  let ds = draws s0
+  let l1 = at ds 0 imageLits
+  let n = intToString (1 + below ds 1 19)
+  let stmt = at ds 2 [
+    "INSERT INTO a(k, u) VALUES (100, \{l1})",
+    "UPDATE a SET u = \{l1} WHERE k = \{n}",
+    "DELETE FROM a WHERE k = \{n}",
+    "INSERT INTO av VALUES (100, \{l1})",
+    "INSERT INTO av(k, i) VALUES (100, 1)",
+    "UPDATE av SET i = 1 WHERE k = \{n}",
+    "UPDATE av SET i = i",
+    "DELETE FROM av WHERE k = \{n}",
+    "DELETE FROM av",
+    "INSERT INTO AV(k) VALUES (100)",
+    "CREATE TABLE new1(x)",
+    "CREATE TABLE av(x)",
+    "CREATE TABLE IF NOT EXISTS av(x)",
+  ]
+  writeCase "view" "affview" stmt
+
+imageFamilyGens : List (String, Int -> GenCase)
+imageFamilyGens = [
+  ("hdr", hdrGen),
+  ("noop", noopGen),
+  ("ddl", ddlGen),
+  ("grow", growGen),
+  ("view", viewGen),
+]
+
+-- | The families of the image list, in the order it cycles through them.
+export
+imageFamilies : List String
+imageFamilies = map fst imageFamilyGens
+
+-- | `count` cases of the image list drawn under `seed`: case `i` is the next
+--   family's, with choices from the state `seed` and `i` give.
+export
+imageCases : Int -> Int -> List GenCase
+imageCases seed count = map (imageCaseAt seed) (range 0 count)
+
+imageCaseAt : Int -> Int -> GenCase
+imageCaseAt seed i =
+  match nth ("", hdrGen) (i % length imageFamilyGens) imageFamilyGens
+    (_, gen) => gen (caseState seed i)

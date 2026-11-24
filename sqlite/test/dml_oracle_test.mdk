@@ -128,6 +128,9 @@ import test.sql_gen.{
   fixedSeed,
   genSeeds,
   generate,
+  imageCases,
+  imageFixedCount,
+  imageFixedSeed,
   inOrder,
   pinnedCases,
   pinnedRepros,
@@ -3467,9 +3470,11 @@ k10Label =
 
 -- A BLOB whose bytes are not UTF-8, read as text: `sqlite3` keeps the bytes, the
 -- library's `String` functions cannot.
+blobRawFact : String
+blobRawFact = "a BLOB that is not UTF-8, read as text, keeps a per-byte reading"
+
 blobRawLabel : String
-blobRawLabel =
-  "OPEN-unowned: a BLOB that is not UTF-8, read as text, keeps a per-byte reading"
+blobRawLabel = "OPEN-unowned: \{blobRawFact}"
 
 -- `SELECT *` over two scope entries of one name, and a grouped column named in
 -- another spelling than its `GROUP BY` term: the library declines or accepts
@@ -3485,14 +3490,83 @@ fuzzPins = [
   pin "group" LoudUnsupported 2 starExpansionLabel,
   pin "group" CliAccepts 1 starExpansionLabel,
   pin "blobfn" Silent 1 blobRawLabel,
-  pin "blobfn" SilentWrite 1 blobRawLabel,
+  pin "truth" SilentWrite 2 (deferredOn [resetFact]),
+  pin "nan" SilentWrite 4 (deferredOn [resetFact]),
+  pin "comment" SilentWrite 3 (deferredOn [resetFact]),
+  pin "hex" SilentWrite 2 (deferredOn [resetFact]),
+  pin "dupset" SilentWrite 4 (deferredOn [resetFact]),
+  pin "blobfn" SilentWrite 2 (deferredOn [resetFact, blobRawFact]),
 ]
+
+-- The wrong facts of a rewrite, as the labels name them.  A pin that waits for
+-- several lists each.
+resetFact : String
+resetFact = "a write resets the header"
+
+noopFact : String
+noopFact = "a statement that changes nothing rewrites the file"
+
+viewFact : String
+viewFact = "a database holding a view is not written"
+
+vacuumFact : String
+vacuumFact = "auto_vacuum is dropped"
+
+geometryFact : String
+geometryFact = "the page size or the reserved bytes are converted"
+
+textFact : String
+textFact = "CREATE TABLE stores the canonical text"
+
+-- The label of a pin that waits for the rewrite to be fixed on `facts`.
+deferredOn : List String -> String
+deferredOn facts = "OPEN-deferred: \{join "; " facts}"
 
 -- The non-agreeing verdicts of the fixed seed's cases, by family.  A hex
 -- `LIMIT` or `OFFSET` bound that is negative or past 63 bits is declined by
 -- design (K2); a fix that makes the library read one reds the pin until it goes.
+-- Every write both engines accept is graded by the header it leaves, so each
+-- family that draws a write holds a row for what the rewrite gets wrong.
 fixedSeedPins : List Pin
-fixedSeedPins = [pin "join-on" Loud 1 k10Label, pin "hex" Loud 7 "K2"]
+fixedSeedPins = [
+  pin "join-on" Loud 1 k10Label,
+  pin "hex" Loud 7 "K2",
+  pin "blobfn" SilentWrite 11 (deferredOn [resetFact, geometryFact]),
+  pin "comment" SilentWrite 40 (deferredOn [resetFact]),
+  pin "dupset" SilentWrite 111 (deferredOn [resetFact, geometryFact]),
+  pin "hex" SilentWrite 19 (deferredOn [resetFact]),
+  pin "nan" SilentWrite 37 (deferredOn [resetFact, geometryFact]),
+  pin "truth" SilentWrite 18 (deferredOn [resetFact, geometryFact]),
+  pin "writes" SilentWrite 111 (deferredOn [resetFact, noopFact, geometryFact]),
+  pin "ws" SilentWrite 30 (deferredOn [resetFact]),
+]
+
+-- The non-agreeing verdicts of the image list's fixed-seed cases, by family.
+-- A database holding a trigger is not written, by design (K7).
+imageSeedPins : List Pin
+imageSeedPins = [
+  pin
+    "ddl"
+    SilentWrite
+    77
+    (deferredOn [resetFact, noopFact, vacuumFact, geometryFact, textFact]),
+  pin "ddl" LoudUnsupported 4 (deferredOn [viewFact]),
+  pin "ddl" BothRefuseCode 3 (deferredOn [viewFact]),
+  pin "grow" SilentWrite 120 (deferredOn [resetFact, vacuumFact, geometryFact]),
+  pin
+    "hdr"
+    SilentWrite
+    99
+    (deferredOn [resetFact, noopFact, vacuumFact, geometryFact]),
+  pin "hdr" LoudUnsupported 12 "K7",
+  pin
+    "noop"
+    SilentWrite
+    120
+    (deferredOn [resetFact, noopFact, vacuumFact, geometryFact]),
+  pin "view" LoudUnsupported 38 (deferredOn [viewFact]),
+  pin "view" BothRefuseCode 71 (deferredOn [viewFact]),
+]
 
 -- A label names its owner: a K-label of `keptReasons`, or, after the colon, what
 -- the pin waits for (`OPEN-deferred`) or what keeps it open (`OPEN-unowned`).
@@ -3519,10 +3593,11 @@ test "fuzz pins: each pins a verdict that is not agreement, under a label with a
     expectEqual [] (map pinCell (filter (p => p.pinCount < 1) allPins)),
     expectEqual 0 (adjacentEqual (sort (map pinCell fuzzPins))),
     expectEqual 0 (adjacentEqual (sort (map pinCell fixedSeedPins))),
+    expectEqual 0 (adjacentEqual (sort (map pinCell imageSeedPins))),
   ]
 
 allPins : List Pin
-allPins = fuzzPins ++ fixedSeedPins
+allPins = fuzzPins ++ fixedSeedPins ++ imageSeedPins
 
 pinnedRunCell : Ref (Option (Result String (List Graded)))
 pinnedRunCell = Ref None
@@ -3563,13 +3638,37 @@ test "fuzz: the fixed seed's family table is its pin table" = whenGraded
   (fixedRun ())
   (graded => expectPins fixedSeedPins (familyTable graded))
 
+imageRunCell : Ref (Option (Result String (List Graded)))
+imageRunCell = Ref None
+
+-- The image list's fixed-seed cases graded once per process.
+imageRun : Unit -> <Exec, IO> Result String (List Graded)
+imageRun () = once imageRunCell (_ =>
+  gradeCases (imageCases imageFixedSeed imageFixedCount))
+
+test "fuzz: the image list's fixed seed's family table is its pin table" = whenGraded
+  (imageRun ())
+  (graded => expectPins imageSeedPins (familyTable graded))
+
+-- The verdict a repro draws.  A write the library rewrites is graded by the
+-- header it leaves, so a write repro recorded as agreeing draws SILENT-WRITE
+-- until the rewrite carries the header.
+recordedVerdict : Repro -> String
+recordedVerdict r =
+  if r.reproCase.isWrite && r.reproVerdict == "AGREE" then
+    verdictName SilentWrite
+  else
+    r.reproVerdict
+
 test "fuzz: every repro draws the verdict recorded for it" = whenGraded
   (pinnedRun ())
   (graded =>
     expectEqualLines
       (join
         "\n"
-        (map ((r, g) => reproLine r.reproVerdict g) (zip pinnedRepros graded)))
+        (map
+          ((r, g) => reproLine (recordedVerdict r) g)
+          (zip pinnedRepros graded)))
       (join "\n" (map (g => reproLine (verdictName g.gradedVerdict) g) graded)))
 
 -- # The literal of every storage class
@@ -3779,11 +3878,11 @@ test "fuzz grader: the real probe agrees on every case the fake engines break" =
     Err e => Fail e "the probe built" "the probe did not build"
     Ok probe =>
       expectEqual
-        (Ok (map ((_, v, _) => v) graderCases ++ [Agree, Agree, Agree, Agree]))
+        (Ok (map ((_, v, _) => v) graderCases ++ [Agree, Agree]))
         (graderVerdicts
           probe
           (flatMap ((n, _, _) => graderCase n) graderCases
-            ++ [orderedGraderCase, graderWrite, nulCase, nulWrite]))
+            ++ [orderedGraderCase, nulCase]))
 
 -- `$1` the scratch directory, `$2` the fake's path, `$3` its text.
 fakeWriteScript : String
@@ -3798,11 +3897,11 @@ fakeVerdicts : String ->
   <Exec, IO> Result String (List Verdict)
 fakeVerdicts = fakeVerdictsWith graderVerdicts
 
-fakeVerdictsWith : (String -> List GenCase -> <Exec, IO> Result String (List Verdict)) ->
+fakeVerdictsWith : (String -> List GenCase -> <Exec, IO> Result String (List a)) ->
   String ->
   String ->
   List GenCase ->
-  <Exec, IO> Result String (List Verdict)
+  <Exec, IO> Result String (List a)
 fakeVerdictsWith grade name body cases = do
   real <- fuzzProbeBin ()
   dir <- rowScratch "fuzz-fake-\{name}"
@@ -3866,7 +3965,10 @@ zeroesDataPageType =
 test "fuzz grader: a probe that cuts a TEXT short after its NUL byte in the file it wrote is SILENT-WRITE" =
   fakeRow
     "nul-text-written"
-    "\"$real\" \"$@\"; rc=$?; sqlite3 \"$1\" \"UPDATE t SET c = CAST(x'610063' AS TEXT)\"; exit $rc"
+    (writerThen
+      realRead
+      (keepingHeader
+        "sqlite3 \"$1\" \"UPDATE t SET c = CAST(x'610063' AS TEXT)\""))
     [nulWrite]
     [SilentWrite]
 
@@ -3931,9 +4033,150 @@ test "fuzz grader: a probe that exits non-zero with nothing on stderr is CRASH, 
 test "fuzz grader: a probe that deletes a row of the file it wrote is SILENT-WRITE" =
   fakeRow
     "delete-written-row"
-    "\"$real\" \"$@\"; rc=$?; sqlite3 \"$1\" 'DELETE FROM t WHERE rowid = 2'; exit $rc"
+    (writerThen
+      realRead
+      (keepingHeader "sqlite3 \"$1\" 'DELETE FROM t WHERE rowid = 2'"))
     [graderWrite]
     [SilentWrite]
+
+-- The names of the facts of the file that a graded write differs in, as the
+-- evidence lists them (empty when it names none).
+namedFacts : Graded -> String
+namedFacts g = match stripPrefix "differs in " g.gradedEvidence
+  Some rest => match split ":" rest
+    names :: _ => names
+    [] => ""
+  None => ""
+
+-- The verdict and the named facts the grader gives each case of a probe.
+namedVerdicts : String ->
+  List GenCase ->
+  <Exec, IO> Result String (List (Verdict, String))
+namedVerdicts probe cases =
+  map (map (g => (g.gradedVerdict, namedFacts g))) (runCases probe cases)
+
+-- Writes as `sqlite3` does, reads as `read` says, and advances the schema
+-- cookie by one on a write that changes the file (the rule the grader holds a
+-- rewrite to), then runs `after` on the file it wrote.  `$1.pre` is the file as
+-- it was before the write.  `read` sets `rc` to the status to leave with, or
+-- exits.
+writerThen : String -> String -> String
+writerThen read after = join "\n" [
+  "advance() { perl -e 'open(P, \"<\", $ARGV[1]); binmode P; read(P, $h, 44); $s = length($h) >= 44 ? unpack(\"N\", substr($h, 40, 4)) : 0; open(F, \"+<\", $ARGV[0]) or exit 1; binmode F; seek(F, 40, 0); print F pack(\"N\", ($s + 1) % 4294967296)' \"$1\" \"$1.pre\"; }",
+  "case \"$2\" in",
+  "  INSERT*|UPDATE*|DELETE*|CREATE*)",
+  "    cp \"$1\" \"$1.pre\"; sqlite3 \"$1\" \"$2\" > /dev/null; rc=$?",
+  "    if [ $rc = 0 ] && ! cmp -s \"$1.pre\" \"$1\"; then advance \"$1\"; fi ;;",
+  "  *) \{read} ;;",
+  "esac",
+  after,
+  "exit $rc",
+]
+
+-- `edit` run on the file with its first 100 bytes put back afterwards, so the
+-- only fact of the file that differs is what `edit` changed after them.
+keepingHeader : String -> String
+keepingHeader edit =
+  "dd if=\"$1\" bs=100 count=1 of=\"$1.hdr\" 2> /dev/null; \{edit}; dd if=\"$1.hdr\" of=\"$1\" bs=100 count=1 conv=notrunc 2> /dev/null"
+
+-- A read through the real probe.
+realRead : String
+realRead = "\"$real\" \"$@\"; rc=$?"
+
+-- Four zero bytes written over the 4 bytes at `offset` of the file just written.
+zeroedAt : Int -> String
+zeroedAt offset =
+  "printf '\\000\\000\\000\\000' | dd of=\"$1\" bs=1 seek=\{intToString offset} conv=notrunc 2> /dev/null"
+
+-- The 4 bytes at `offset` of the file as it was before the write, put back.
+restoredAt : Int -> String
+restoredAt offset =
+  "dd if=\"$1.pre\" bs=1 skip=\{intToString offset} count=4 2> /dev/null | dd of=\"$1\" bs=1 seek=\{intToString offset} conv=notrunc 2> /dev/null"
+
+-- The schema cookie, set to 1.
+cookieOne : String
+cookieOne =
+  "printf '\\000\\000\\000\\001' | dd of=\"$1\" bs=1 seek=40 conv=notrunc 2> /dev/null"
+
+-- The SQLite version number (bytes 96 to 99) changed: no grading compares it,
+-- so the only fact that differs is that the file was rewritten.
+versionTouched : String
+versionTouched =
+  "printf '\\000\\000\\000\\001' | dd of=\"$1\" bs=1 seek=96 conv=notrunc 2> /dev/null"
+
+-- A write to a seed that holds `user_version` 42.
+userVersionWrite : GenCase
+userVersionWrite =
+  writeCase "grader" "aff1024" "UPDATE a SET u = 'q' WHERE k = 3"
+
+-- A write to a seed whose schema cookie is 3.
+cookieWrite : GenCase
+cookieWrite = writeCase "grader" "hdr" "UPDATE t SET v = 'q' WHERE k = 1"
+
+-- A statement that changes nothing.
+noopWrite : GenCase
+noopWrite = writeCase "grader" "hdr" "DELETE FROM t WHERE 0"
+
+headerWrites : List GenCase
+headerWrites = [userVersionWrite, cookieWrite, noopWrite, graderWrite, nulWrite]
+
+namedRow : String ->
+  String ->
+  List GenCase ->
+  List (Verdict, String) ->
+  <Exec, IO> Expectation
+namedRow name body cases want =
+  expectEqual (Ok want) (fakeVerdictsWith namedVerdicts name body cases)
+
+test "fuzz grader: a probe that writes as sqlite3 does, advances the cookie once and reads as the real probe agrees on every write the header fakes break" =
+  namedRow
+    "good-writer"
+    (writerThen realRead "")
+    headerWrites
+    (map (_ => (Agree, "")) headerWrites)
+
+test "fuzz grader: a probe that zeroes user_version in the file it wrote is SILENT-WRITE, naming user_version" =
+  namedRow
+    "user-version"
+    (writerThen realRead (zeroedAt 60))
+    [userVersionWrite]
+    [(SilentWrite, "user_version")]
+
+test "fuzz grader: a probe that leaves the change counter at the seed's on a write is SILENT-WRITE, naming change_counter" =
+  namedRow
+    "change-counter"
+    (writerThen realRead (restoredAt 24))
+    [graderWrite]
+    [(SilentWrite, "change_counter")]
+
+-- A probe that changed its file owes the schema cookie one advance, so the cookie
+-- is named beside the parity.
+test "fuzz grader: a probe that rewrites the file on a statement sqlite3 leaves alone is SILENT-WRITE, naming parity" =
+  namedRow
+    "rewrites-a-noop"
+    (writerThen realRead versionTouched)
+    [noopWrite]
+    [(SilentWrite, "schema_cookie, parity")]
+
+test "fuzz grader: a probe that sets the schema cookie back to 1 is SILENT-WRITE, naming schema_cookie" =
+  namedRow
+    "cookie-one"
+    (writerThen realRead cookieOne)
+    [cookieWrite]
+    [(SilentWrite, "schema_cookie")]
+
+test "fuzz grader: a probe whose every SELECT answer is altered is SILENT-WRITE on a write case, naming read-back" =
+  namedRow
+    "reads-altered"
+    (writerThen (editedAnswer "s/^/9,/") "")
+    [graderWrite]
+    [(SilentWrite, "read-back")]
+
+test "fuzz grader: a write on the empty seed is graded, not CRASH" = expectEqual
+  (Ok [Agree])
+  (do
+    probe <- fuzzProbeBin ()
+    graderVerdicts probe [writeCase "grader" "empty" "CREATE TABLE t(x)"])
 
 test "fuzz grader: a probe whose REAL is off in the 17th digit is REAL-15-DIGITS, never AGREE" = fakeRow
   "digits"
@@ -3956,6 +4199,7 @@ quietFacts = Facts {
   seedCopied = True,
   answers = Same,
   files = NotCompared,
+  mismatched = [],
 }
 
 -- A refusal with its `error:` line.
@@ -4005,6 +4249,20 @@ test "fuzz grader: each verdict follows from the facts the shell reports" = expe
     (
       Agree,
       { quietFacts | fileChanged = True, files = Same } |> verdictFor True,
+    ),
+    (
+      SilentWrite,
+      { quietFacts | fileChanged = True, files = Same, mismatched = ["parity"] }
+        |> verdictFor True,
+    ),
+    (
+      SilentWrite,
+      { quietFacts |
+          fileChanged = True,
+          files = Same,
+          mismatched = ["user_version"],
+        }
+        |> verdictFor True,
     ),
     (Silent, { quietFacts | answers = Differs } |> verdictFor False),
     (
