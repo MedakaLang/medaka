@@ -150,15 +150,24 @@ persistSave (datadir@(DataDir root)) head blocks = do
    a caller must never treat this result as trusted state on its own. -}
 export
 persistLoad : DataDir d -> <FileRead d> Result String (Cid, List (Cid, Bytes))
-persistLoad datadir = do
-  () <- requireRegularIn datadir "head"
+persistLoad datadir = persistLoadFrom datadir datadir
+
+{- | `persistLoad` with the head file read from `headDir` and `blocks/` from
+   `blocksDir`, for a directory part-way through being moved, where the one
+   entry has been moved and the other not yet. -}
+export
+persistLoadFrom : DataDir d ->
+  DataDir d ->
+  <FileRead d> Result String (Cid, List (Cid, Bytes))
+persistLoadFrom headDir blocksDir = do
+  () <- requireRegularIn headDir "head"
   text <- mapErr
     (message => "persist: unreadable head file: \{message}")
-    (readFile (headPath datadir))
+    (readFile (headPath headDir))
   head <- mapErr
     (message => "persist: head file is not a CID: \{message}")
     (cidFromString text)
-  blocks <- blockFileRead datadir
+  blocks <- blockFileRead blocksDir
   Ok (head, blocks)
 
 preferencesPath : DataDir d -> String @d

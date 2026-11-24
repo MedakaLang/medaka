@@ -57,7 +57,7 @@ import shell.account_status.{
   runAccountStatus,
   statusSteps,
 }
-import shell.dirlock.{LockFault(..), LockOutcome(..)}
+import shell.dirlock.{LockFault(..), LockOutcome(..), lockFaultDetail}
 import shell.layout.{
   Layout(..),
   legacyLayoutVerbMessage,
@@ -582,7 +582,7 @@ test "each account-status refusal renders to the text the operator reads" = expe
     (
       "StatusLock, changed under the lock",
       expectEqual
-        "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
+        (lockFaultDetail ChangedUnderLock)
         (accountStatusRefusalMessage (StatusLock ChangedUnderLock)),
     ),
     (

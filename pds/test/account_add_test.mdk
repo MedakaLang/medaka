@@ -58,6 +58,7 @@ import shell.dirlock.{
   LockFault(..),
   LockOutcome(..),
   RefusedAt(..),
+  lockFaultDetail,
   requireSamePlan,
 }
 import shell.layout.{
@@ -726,7 +727,7 @@ test "each account-add refusal renders to the text the operator reads" = expectE
     (
       "AddLock, changed under the lock",
       expectEqual
-        "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
+        (lockFaultDetail ChangedUnderLock)
         (accountAddRefusalMessage (AddLock ChangedUnderLock)),
     ),
     (
@@ -1178,6 +1179,17 @@ initOver scratch account setup = do
     (map
       (map accountDid)
       (admitLayout BeforeLock (StartInit account) (dataOf scratch)))
+
+test "a start over a layout-1 directory is refused with the whole text the operator reads, naming the verb that upgrades it" = expectInScratch
+  (scratch => expectEqual (Ok
+    (Err
+      "refusing to start: \{scratch}/data/ has no layout file and is not fresh (it holds blocks, head), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Stop, run `pdsd upgrade-layout --did <did> --handle <handle> --hostname <hostname>` over it as docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\" says, and start again; nothing was written")) (do
+    () <- mkdirAll "\{scratch}/data/blocks"
+    () <- writeFile "\{scratch}/data/head" "x"
+    Ok
+      (map
+        (map accountDid)
+        (admitLayout BeforeLock StartHosted (dataOf scratch)))))
 
 test "--init over the tombstone of the DID it would create is refused naming what is true: the account it would create and the tombstone" = expectInScratch
   (scratch =>

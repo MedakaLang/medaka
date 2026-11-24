@@ -26,7 +26,6 @@
 
 import io.{ownerOnlyMode}
 import list.{sort}
-import string.{contains}
 
 -- | A data directory at the authority `d`: the root path, with its trailing
 -- separator.
@@ -74,14 +73,44 @@ entryKindIn (dir@(DataDir root)) name = do
    listing does not hold is an `Err` from the runtime, not `EntryAbsent`. -}
 export
 listedEntryKindIn : DataDir d -> String -> <FileRead d> Result String EntryKind
-listedEntryKindIn (DataDir root) name = do
-  (_, isDirectory, isRegular, _) <- statFile "\{root}\{name}"
+listedEntryKindIn (DataDir root) name = entryKindAt "\{root}\{name}"
+
+{- | What the entry at `path` is, for a caller that has seen it in its
+   directory's listing but holds no authority over that directory as a
+   `DataDir`, such as a file of its own under `secrets/`. As for
+   `listedEntryKindIn`, an entry the listing lacks is an `Err`, not
+   `EntryAbsent`. -}
+export
+entryKindAt : (path : String) -> <FileRead path> Result String EntryKind
+entryKindAt path = do
+  (_, isDirectory, isRegular, _) <- statFile path
   Ok (if isDirectory then
     EntryDirectory
   else if isRegular then
     EntryFile
   else
     EntryOther)
+
+{- | Whether the entry `name` of `dir` is a symbolic link rather than the
+   entry itself: its canonical path is not the canonical path of `dir`
+   followed by its name. The runtime offers no lstat call, and this is the
+   one answer it gives about the entry rather than about what it points to.
+   A link that leaves the authority `d` is not answered, so the caller grades
+   the entry with `entryKindIn` first, which refuses one. -}
+export
+entryLinkedIn : DataDir d -> String -> <FileRead d> Bool
+entryLinkedIn (DataDir root) name = entryLinkedAt "\{root}\{name}" root name
+
+{- | The same answer for an entry `name` of the directory `parent` that is
+   named by its own `path`, for a caller that holds no `DataDir` over `parent`,
+   such as a file of its own under `secrets/`. -}
+export
+entryLinkedAt : (path : String) ->
+  (parent : String) ->
+  String ->
+  <FileRead path, FileRead parent> Bool
+entryLinkedAt path parent name =
+  canonicalizePath path /= "\{canonicalizePath parent}/\{name}"
 
 {- | Why an entry cannot be read, as a refusal ends: it is a fifo, a socket or
    a device, and opening one for reading blocks or fails. The one place the
@@ -136,6 +165,42 @@ requireRegularIn (dir@(DataDir root)) name = match entryKindIn dir name
   Ok EntryOther => Err "\{root}\{name} is \{notRegularReason}"
   Ok _ => Ok ()
 
+-- | `name` of `dir` is absent or a directory, and can be examined. A fifo or a
+-- file in a directory's place, and an entry the grant does not let this server
+-- examine (a link that leaves it), is refused by name.
+export
+requireDirectoryIn : DataDir d -> String -> <FileRead d> Result String Unit
+requireDirectoryIn (home@(DataDir root)) name = match entryKindIn home name
+  Err message =>
+    Err
+      "\{root}\{name} is listed but cannot be examined: \{message}; put the real directory there in place of the link, or remove it"
+  Ok EntryAbsent => Ok ()
+  Ok EntryDirectory => Ok ()
+  Ok _ =>
+    Err
+      "\{root}\{name} is not a directory, and a directory is read there; move it aside"
+
+-- | What a store's staging directory is called, beneath the store's own:
+-- `blocks/.staging`, `blobs/.staging` and `events/.staging`.
+export
+stagingDirName : String
+stagingDirName = ".staging"
+
+{- | Grade the directory `parent` of `dir` and the staging directory in it, as
+   the startup sweeps of `events/`, `blocks/` and `blobs/` read them: each is
+   absent or a directory that can be examined. A sweep lists a staging
+   directory it finds, and `fileExists` panics on a link the grant does not
+   cover, so both the sweeps and the verb that must foresee them grade with
+   this, which writes nothing. -}
+export
+requireStagingIn : DataDir d -> String -> <FileRead d> Result String Unit
+requireStagingIn (dir@(DataDir root)) parent = do
+  () <- requireDirectoryIn dir parent
+  match entryKindIn dir parent
+    Ok EntryDirectory =>
+      requireDirectoryIn (DataDir "\{root}\{parent}/") stagingDirName
+    _ => Ok ()
+
 {- | Remove the entry `name` of `dir` and everything under it. It is unlinked
    first, which removes a file and a symbolic link alike and never opens a
    link's target; only an entry `removeFile` refuses is listed, emptied the
@@ -174,7 +239,9 @@ ensureDirIn parent path =
     Ok ()
   else match makeDir path
     Ok () => fsync parent
-    Err message => if contains "exists" message then Ok () else Err message
+    Err message => match entryKindAt path
+      Ok _ => Ok ()
+      Err _ => Err message
 
 {- | Replace `target` with `content` so that a crash leaves either the old
    file or the new one, `replaceDurably`'s order: written to `staged` at mode

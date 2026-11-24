@@ -13,10 +13,13 @@ import fs.{mkdirAll}
 import shell.datadir.{
   EntryKind(..),
   dataDirAt,
+  ensureDirIn,
   entryKindIn,
   listedEntryKindIn,
   removeEntryIn,
+  requireDirectoryIn,
   requireRegularIn,
+  requireStagingIn,
 }
 import test.{expectAll, expectEqual, expectErrContains, expectSatisfies}
 import test.vector_runner.{expectInScratch}
@@ -100,4 +103,62 @@ test "removeEntryIn removes a directory tree, unlinks a link and never opens its
     expectErrContains
       "can be neither removed"
       (removeEntryIn (dataDirAt dir) "absent"),
+  ])
+
+test "ensureDirIn makes the directory once, leaves one that is there alone, and refuses a path whose parent is a file" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok [Ok EntryDirectory, Ok EntryDirectory]) (do
+      () <- ensureDirIn dir "\{dir}/made"
+      () <- ensureDirIn dir "\{dir}/made"
+      Ok (map (entryKindIn (dataDirAt dir)) ["made", "made"])),
+    expectEqual (Ok [Ok EntryFile, Ok EntryDirectory]) (do
+      () <- shapes dir
+      () <- ensureDirIn dir "\{dir}/file"
+      () <- ensureDirIn dir "\{dir}/sub"
+      Ok (map (entryKindIn (dataDirAt dir)) ["file", "sub"])),
+    expectSatisfies "a directory cannot be made under a file" isErr (do
+      () <- writeFile "\{dir}/plain" "x"
+      ensureDirIn "\{dir}/plain" "\{dir}/plain/inner"),
+  ])
+
+test "requireDirectoryIn accepts an absent name and a directory, and refuses a file, a fifo and a link to nothing naming the entry" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok [Ok (), Ok ()]) (do
+      () <- shapes dir
+      Ok (map (requireDirectoryIn (dataDirAt dir)) ["sub", "absent"])),
+    expectEqual
+      (Err
+        "\{dir}/file is not a directory, and a directory is read there; move it aside")
+      (requireDirectoryIn (dataDirAt dir) "file"),
+    expectEqual
+      (Err
+        "\{dir}/fifo is not a directory, and a directory is read there; move it aside")
+      (requireDirectoryIn (dataDirAt dir) "fifo"),
+    expectErrContains
+      "\{dir}/dangling is listed but cannot be examined"
+      (requireDirectoryIn (dataDirAt dir) "dangling"),
+  ])
+
+test "requireStagingIn accepts a store with no staging directory, or none of its own, and refuses a staging entry that is a file or a link to nothing, and a store that is a file" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok [Ok (), Ok (), Ok ()]) (do
+      () <- mkdirAll "\{dir}/with/.staging"
+      () <- mkdirAll "\{dir}/without"
+      Ok
+        (map (requireStagingIn (dataDirAt dir)) ["with", "without", "absent"])),
+    expectEqual (Err
+      "\{dir}/filed/.staging is not a directory, and a directory is read there; move it aside") (do
+      () <- mkdirAll "\{dir}/filed"
+      () <- writeFile "\{dir}/filed/.staging" "x"
+      requireStagingIn (dataDirAt dir) "filed"),
+    expectErrContains
+      "\{dir}/linked/.staging is listed but cannot be examined"
+      (do
+        () <- mkdirAll "\{dir}/linked"
+        () <- run "ln" ["-s", "../nowhere", "\{dir}/linked/.staging"]
+        requireStagingIn (dataDirAt dir) "linked"),
+    expectEqual (Err
+      "\{dir}/file is not a directory, and a directory is read there; move it aside") (do
+      () <- shapes dir
+      requireStagingIn (dataDirAt dir) "file"),
   ])
