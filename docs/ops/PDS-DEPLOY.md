@@ -1310,6 +1310,7 @@ and the rollback both need the old binary.
 
    ```sh
    readlink /opt/pds/current; /opt/pds/current/pdsd --version
+   systemctl cat pds > /var/tmp/pds.unit.before                                       # step 9 compares against this
    curl -sS 'http://127.0.0.1:8080/xrpc/com.atproto.sync.getLatestCommit?did=<did>'   # head rev
    curl -sS 'http://127.0.0.1:8080/xrpc/com.atproto.repo.describeRepo?repo=<did>'     # handle
    cat /opt/pds/data/events/.last                                                     # last event sequence
@@ -1476,10 +1477,15 @@ and the rollback both need the old binary.
    file or directory must be there): remove the link and copy the real thing
    to its path (`cp -pR`, keeping `0600` on a file), then run again.
 
-9. **Install the new unit**, `pds/pds.service`, replacing its placeholders as
-   step 6 of "Procedure" says. It passes `--hostname`, `--port` and
-   `--trusted-proxy` and **no** `--did` or `--handle`: a start that is given
-   either without `--init` is refused. Then:
+9. **Edit the live unit**: take `--did` and `--handle` off its `ExecStart`
+   and change nothing else. A start that is given either without `--init` is
+   refused. Do not install `pds/pds.service` afresh over a unit that already
+   runs: the template passes only `--hostname`, `--port` and
+   `--trusted-proxy`, so it would silently drop `--appview-did`,
+   `--egress-port`, `--proxy-audience` and `--relay-port` and any other flag
+   the box was given. After the edit, `systemctl cat pds | diff
+   /var/tmp/pds.unit.before -` (recorded in step 2) shows only the two removed
+   flags. Then:
 
    ```sh
    systemctl daemon-reload && systemctl start pds
