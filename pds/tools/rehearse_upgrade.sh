@@ -49,6 +49,8 @@
 #
 # It does not exercise: hard links (the copy is made with `cp -pR`, which
 # breaks them), ownership (the copy is yours), or the unit's sandbox.
+#
+# pds/tools/restore_drill.sh copies these guards, so a fix to one belongs in the other.
 set -u
 umask 077
 

@@ -14,7 +14,6 @@
 
 [Unit]
 Description=Five-minute health-gated dead-man's-switch ping
-Requires=pds-healthping.service
 
 [Timer]
 OnBootSec=2min

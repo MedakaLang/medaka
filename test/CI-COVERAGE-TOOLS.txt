@@ -508,16 +508,28 @@ pds/backup                     takes one encrypted off-box backup: STOPS the pds
                                `make preflight` — stopping a live service and writing to
                                someone's object store on a docs-only diff. That is not
                                hypothetical: playground/deploy_cloudflare.sh was missing its
-                               entry and preflight ran a live production deploy. Its config,
-                               its shape, and the age/rclone dependencies it refuses without
-                               are graded by pds/test/deploy_config_lint_test.mdk, which
-                               reads the units and the script as text and never runs them.
+                               entry and preflight ran a live production deploy. Its reading
+                               of the unit's state, its content floor, its failure exits and
+                               its ping are graded by pds/test/backup_guard.sh, which runs the real
+                               script under stub systemctl/pgrep/age/rclone/tar/curl commands.
+                               pds/test/deploy_config_lint_test.mdk grades only the units and
+                               timers that drive it, as text; it never reads this script.
 pds/tools/rehearse_upgrade     the owner's rehearsal of `pdsd upgrade-layout` over a COPY of a
                                layout-1 directory (old binary, plan, upgrade, new binary, one
                                write, restart, rollback drill). It starts servers and needs two
                                pdsd binaries and an account password, so preflight must not run
                                it bare; it is graded as a section of pds/test/upgrade_layout_e2e.sh,
                                which runs it over a copy of pds/fixtures/layout1/.
+pds/tools/restore_drill        the owner's drill of a decrypted off-box archive (a tar as
+                               pds/backup.sh makes it): extract into a 0700 directory, upgrade
+                               if it is layout 1, serve on 127.0.0.1 with `--port 0`, export the
+                               account and import it into a fresh directory. It starts servers
+                               and needs a pdsd binary, so preflight must not run it bare; it is
+                               graded by pds/test/restore_drill_e2e.sh, which runs it over tars
+                               of pds/fixtures/layout1/ in both layouts. It copies the guards of
+                               pds/tools/rehearse_upgrade.sh; when `pdsd upgrade-layout` is
+                               deleted its layout-1 branch (the upgrade step) and those guards
+                               go with it, and the drill stays as the restore proof.
 
 # ── sourced libraries (never executed; `sh <file>` is a no-op) ──
 test/lib_scratch               shell library, not a script: sourced by run_gates / build_oracles /

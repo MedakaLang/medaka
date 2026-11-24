@@ -154,3 +154,41 @@ elsewhere needs to know it was withdrawn on purpose.
   and became `pds/nightly/repo_vectors_eval_engine.sh` (#2208). Both shapes are
   written up in the README's "CI classification policy" as the precedent for
   the next expensive gate.
+
+## Deployments
+
+A dated record of changes made to the live box, one entry per change. It is
+not a description of the current state: what holds now is in
+`docs/ops/PDS-DEPLOY.md` and `pds/README.md`, and a later entry does not edit
+an earlier one.
+
+### 2026-11-23 — layout 1 to layout 2, release `89cf3ba87` to `78b57db18`
+
+The live directory (`did:web:pds.medaka-lang.dev`) was upgraded in place from
+layout 1 to layout 2, and the running release from `89cf3ba87` (built
+2026-10-22) to `78b57db18`, following "Upgrading to account directories".
+Times are PST.
+
+- **Window.** The two timers were stopped and the service stopped at 21:50:26.
+  `upgrade-layout --plan` listed 11 steps; the verb ran the 11 steps and exited
+  0. The unit was edited to drop `--did` and `--handle` and nothing else. The
+  server was listening again at 21:50:53, 27 s after the stop.
+- **Before and after were equal:** head rev `3n2mbc6ew4222`, 145 blocks, 9
+  blobs, last event sequence 39, the `describeRepo` answer, the session-token
+  secret's source line (`secrets/token.hex`), and 76 records over five
+  collections. No new event was emitted.
+- **Rehearsals.** Two, over a copy of the live data: the second as the `pds`
+  user. Both passed before the live run.
+- **Rollback archive.** `/var/backups/pds-upgrade/pds-pre-accounts-20261123T215026.tar`
+  (3,133,440 bytes, root `0700`), with the previous release directory.
+- **A second outage, caused by the timer.** The backup timer and the healthping
+  timer were restarted at about 21:51. The restarted backup timer ran a backup
+  at once, because its file carried `Requires=` on its service: `pds` was
+  stopped at 21:51:09 and listening again at 21:51:17 (8 s), and the run
+  uploaded `pds-20261124T055109Z.tar.age` (3,298,280 bytes), verified on the
+  remote. The checked-in timers no longer carry `Requires=`.
+- **Not exercised live:** a login or a write, which need the owner's password.
+  The rehearsals covered both.
+- **Installed: not yet.** The box still runs the `backup.sh` and the timer
+  files it had before this record (the backup timer carries `Requires=`).
+  Replace this line with the owner's install date.
