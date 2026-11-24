@@ -906,8 +906,10 @@ encodeKeyed g ipk k = do
 --
 -- Since `encodeLeafCell` caps a cell's local payload at `maxLocalPayload`
 -- (= usable - 35), a single cell can no longer exceed the page: the largest
--- possible cell is 35 - 4 = 31 bytes of slack below `usable`, comfortably
--- inside `leafCapacity`.  The guard below is therefore now DEFENSIVE (it can
+-- possible cell is `usable - 17` bytes (the local payload, a 5-byte payload
+-- length, a 9-byte rowid and a 4-byte overflow pointer) plus its 2-byte slot,
+-- against a `leafCapacity` of `usable - 8`, so it fits with a few bytes to
+-- spare.  The guard below is therefore now DEFENSIVE (it can
 -- only fire if the geometry constants are ever made inconsistent), not the
 -- "row too large" wall it used to be.
 packLeaves : Geom ->

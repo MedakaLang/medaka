@@ -259,7 +259,9 @@ storedForm affs (rid, cells) =
 
 -- `sqlite3` stores a whole-number REAL in a REAL column as the integer, so a
 -- REAL that differs from another only in its sign of zero is the same stored
--- bytes; a column of any other affinity keeps the REAL as it is.
+-- value there; a column of any other affinity keeps the REAL as it is.  This
+-- library's own encoder writes every REAL as eight bytes, so the rewrite is
+-- only a comparison key: both sides of a no-op test pass through it.
 storedCells : List Affinity -> List Cell -> List Cell
 storedCells (AffReal :: affs) ((CFloat f) :: cells) =
   intIfExact f :: storedCells affs cells
