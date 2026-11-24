@@ -672,10 +672,13 @@ curl -sS "http://127.0.0.1:8080/xrpc/com.atproto.sync.getRepo?did=<did>" \
 ```
 
 **Restore.** Restore into a directory of its own, never over a live one, and
-bring the secrets back with it:
+bring the secrets back with it. A restore into a directory of its own leaves a
+running server alone, so it needs no `systemctl stop pds`; stop the live server
+only if the restored one is to replace it. For an archive the scheduled backup
+made, run the drill below instead of these commands: it does the same steps
+with its guards.
 
 ```sh
-systemctl stop pds
 mkdir -p /opt/pds-restored
 tar -xpf /backup/pds-<stamp>.tar -C /opt/pds-restored
 chmod 0600 /opt/pds-restored/secrets/accounts/<did>/key.hex \
@@ -686,14 +689,78 @@ chmod 0600 /opt/pds-restored/secrets/accounts/<did>/key.hex \
 Then start `pds serve` from `/opt/pds-restored` as its working directory, so it
 reads the restored `secrets/` and serves the restored `data/`,
 **without `--init`** — the restored directory already holds a
-repository, and a second genesis against one is refused (`#2481`). Verify the
-restore rather than assuming it:
+repository, and a second genesis against one is refused (`#2481`). Start it
+with `--port 0` and no `--relay-port`: the kernel picks a free port, so it
+cannot collide with a live server, and with no relay port nothing is announced
+to a relay. An archive from before the box was upgraded to layout 2 has no
+`data/layout`; run `upgrade-layout` over the restored directory first
+("Upgrading to account directories"). Verify the restore rather than assuming
+it. The `repo-<stamp>.car` comparison below applies to a **manual** backup that
+also took the online snapshot above; the scheduled backup writes only the
+encrypted tar and never makes a `.car`:
 
 ```sh
 curl -sS "http://127.0.0.1:<port>/xrpc/com.atproto.sync.getRepo?did=<did>" \
   | cmp - /backup/repo-<stamp>.car       # identical bytes, or the restore is wrong
 curl -sS -D - -o /dev/null "http://127.0.0.1:<port>/xrpc/com.atproto.sync.getBlob?did=<did>&cid=<a known blob CID>"
 ```
+
+**The restore drill: an archive the scheduled backup made.** The archive is
+encrypted to a key that never reaches the box, so the first step happens on
+your own machine, and the drill runs on the box on the decrypted copy:
+
+```sh
+# on your own machine, with the identity file (the private half) that is not on the box
+age -d -i <identity> pds-<stamp>.tar.age > pds-<stamp>.tar
+# copy the tar to a 0700 scratch directory on the box, outside /opt/pds
+install -d -m 0700 /var/tmp/pds-drill
+# then, on the box, from a checkout of this repository:
+sh pds/tools/restore_drill.sh --archive /var/tmp/pds-drill/pds-<stamp>.tar \
+  --pdsd /opt/pds/current/pdsd --hostname <hostname> \
+  --expect-rev <rev> --expect-blobs <n> [--expect-records <n>] \
+  [--did <did> --handle <handle>] [--password-file <file>]
+```
+
+The decrypted tar holds the signing key in the clear: delete it when the drill
+has passed. `--did` and `--handle` are required for a layout-1 archive (no
+`data/layout`, taken before the upgrade) because nothing in a layout-1
+directory names the handle; give the values the layout-1 unit's `ExecStart`
+passed. A layout-2 archive names its own account, and `--did`/`--handle`, if
+given, must match it. `--password-file` is a `0600` file holding the account's
+password: with it the drill logs in once and writes one record, and without it
+the drill prints `step 5: no --password-file: login and write skipped` and
+goes on. The drill
+extracts the archive into a fresh `0700` directory under `/var/tmp`, runs
+`upgrade-layout` over a layout-1 copy (deleting a stray `secrets/password`
+from the copy and saying so), starts the server, prints what it serves,
+compares it with the `--expect-*` values, then cuts an `account export` bundle,
+imports it into a second fresh directory, serves that and requires the same
+`getRepo`. The last line is `restore_drill: PASS` or `restore_drill: FAIL …`.
+
+- **It never touches `/opt/pds`.** It refuses an `--archive` or `--work` at or
+  under `/opt/pds`; the only thing it uses from there is the `--pdsd` binary,
+  which it executes.
+- **It serves only on `127.0.0.1`, with the relay off:** every server it starts
+  gets `--port 0`, and it checks the server's own `serve: config` line for
+  `bind=127.0.0.1` and `relay=no` before the first request.
+- **It prints no secret.** The session-token secret appears as its source line
+  and a short digest of the value; the key, the token and the password are
+  never printed or put on a command line.
+- **The expected values come from the night the archive was made.** An archive
+  is older than the live server, so "equal to live" is the wrong comparison.
+  Read the head rev and the blob count from the `serve: stats account did=…
+  rev=… blobs=…` line the server printed on its restart after that night's
+  backup (`journalctl -u pds`, near the time in the object's name, which is
+  UTC). Pass `--expect-records` only if you recorded the count that night;
+  otherwise the drill prints the count it serves.
+- **`account import` takes whatever head a bundle carries and does not check
+  that it is the newest.** The drill's equality of the imported server's
+  `getRepo` with the restored server's is what notices a bundle whose head is
+  an older one.
+
+As of 2026-11-23 no restore drill has been run on a real archive. It is owed:
+the owner decrypts the newest object on their own machine and runs the drill
+above. Replace this sentence with the date of the first run.
 
 This procedure is rehearsed by a gate, not only written down: case 33 of
 `pds/test/serve_e2e.sh` takes a backup of a stopped server, restores it into a
@@ -728,7 +795,11 @@ log and the secrets, or nothing. Two verbs move **one** account instead:
 Both are run **with the server stopped**, as the service account and from
 `/opt/pds`, like `account add`: each takes the data-directory lock, and a
 running server refuses it with everything as it was. `--force-lock` means what
-it means for `account add` (step 4 there). Neither verb prints a secret.
+it means for `account add` (step 4 there). Neither verb prints a secret. A
+scheduled backup that finds the unit stopped and a verb holding the lock fails
+and pages (`OnFailure=`) instead of archiving a directory being written, so a
+verb run need not pause the backup timer. The check is made once, as the
+backup starts; a verb started in the seconds the archive takes is not seen.
 
 **The bundle.** It is the deployment's own layout restricted to one account, so
 the same paths name the same things:
@@ -937,14 +1008,34 @@ and is ignored by the import. Then import as above, into this data directory
 ## Scheduled encrypted backups
 
 The manual procedure above is what `pds/backup.sh` automates, driven by
-`pds/pds-backup.service` + `pds/pds-backup.timer` (daily, 04:00, randomized).
+`pds/pds-backup.service` + `pds/pds-backup.timer` (daily at 04:00, plus a random
+delay of up to 30 minutes).
 It follows the same consistency rule for the same reason: it **stops the
 server** to take the archive. This box has no snapshot facility to use instead
 — plain ext4, no LVM, no btrfs — so the stop is the only correct option
 available, not a preference. The outage is the archive only: the server is
-started again before the upload runs, and `backup.sh`'s `trap` restarts it on
-*any* exit, so a failed archive or a failed upload cannot leave the deployment
-down.
+started again before the upload runs.
+
+What `backup.sh` does depends on the state it finds the unit in, read once on
+entry (`systemctl show -p ActiveState`):
+
+| The unit is | The run |
+|---|---|
+| `active`, `activating` or `reloading` | stops it, archives, starts it again before the upload. A `trap` starts it again on any exit of a run that stopped it, so a failed archive or upload cannot leave a serving deployment down. |
+| `inactive`, and a `pdsd` process is running or the newest `data/.lock/gen.<n>/owner` changes within four seconds | an operator verb (`account …`, `upgrade-layout`) is rewriting `data/`: the run archives nothing, starts nothing and exits 1 naming the holder, so `OnFailure=` pushes. |
+| `inactive`, nobody running | archives it as found and leaves it stopped: the operator stopped it, and a start would announce a deleted account's removal early. |
+| `failed` | archives it as found and leaves it `failed`: a start would clear the failure the owner was paged for. |
+| anything else | exits 1 naming the state; archives nothing. |
+
+The run starts the unit only if it stopped it. Before the tar it also refuses
+an archive that lacks an account's head or key (layout 2: `data/layout`, and
+per account `data/accounts/<name>/head` with `secrets/accounts/<name>/key.hex`;
+layout 1: `data/head` and `secrets/key.hex`), logging the layout and the
+account count. If `BACKUP_PING_URL` is set in `backup.env`, it fetches that URL
+after the `ok` line and only then; a failed ping is logged and does not fail the
+run. The script does not take the data-directory lock itself, so the two verb
+tests above are all it has against an operator verb; a verb started during the
+seconds of the tar is not detected.
 
 Two dependencies, neither in the base system, both refused by name if absent:
 
@@ -1015,6 +1106,8 @@ PDS_UNIT=pds.service
 AGE_RECIPIENT=age1...
 RCLONE_CONFIG_PATH=/etc/pds/rclone.conf
 RCLONE_REMOTE=r2:medaka-pds-backups
+# optional, see below: a dead-man's-switch URL fetched after each good backup
+#BACKUP_PING_URL=https://hc-ping.com/your-uuid
 EOF
 chmod 0600 /etc/pds/backup.env
 install -m 0755 pds/backup.sh /opt/pds/backup.sh
@@ -1022,17 +1115,59 @@ cp pds/pds-backup.service pds/pds-backup.timer /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now pds-backup.timer
 ```
 
+`BACKUP_PING_URL` is optional. Set it to a dead-man's-switch URL (the same kind
+of service as `HEALTHCHECK_URL` in `alert.env`) and `backup.sh` fetches it after
+each backup that reached its `ok` line, and only then. A backup that fails
+sends nothing, so the switch fires on silence as well as on a push, which is
+what covers a timer that stopped or a box that is down. Set the service's
+**period to 1 day and its grace to at least 2 hours**: the timer fires at 04:00
+plus up to 30 minutes of random delay, and the run itself takes minutes.
+
+**The timers carry no `Requires=`, and an older copy did.** Both
+`pds-backup.timer` and `pds-healthping.timer` were once installed with a
+`Requires=` on their own service. That line made every start of the timer run
+the service at once, and made a stop of the service stop the timer. For the
+backup timer it meant two things. Starting it (a boot, `enable --now`, the
+restart in step 11 of "Upgrading to account directories") ran a backup
+immediately, which stopped `pds` for several seconds: the restart after the
+2026-11-23 upgrade stopped it for 8 s. And `systemctl stop pds-backup.service`,
+to abort a run, stopped the timer too, with no failure for `OnFailure=` to
+report and no backup after it. A timer already activates the unit of the same
+name, so the checked-in files carry no `Requires=` and a test forbids it. With
+them, starting the timer runs a backup only to catch up a 04:00 run missed
+while it was stopped (`Persistent=true`, systemd.timer(5), and then after the
+random delay).
+
+A box installed from the older files has to be moved to the new ones by the
+owner. **Do not `restart` or `start` either timer while the old file is
+loaded:** it runs a backup and stops the server for a few seconds. Install the
+files, reload, and check:
+
+```sh
+install -m 0755 pds/backup.sh /opt/pds/backup.sh
+cp pds/pds-backup.timer pds/pds-healthping.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl cat pds-backup.timer | grep -c '^Requires='       # must print 0
+systemctl cat pds-healthping.timer | grep -c '^Requires='   # must print 0
+```
+
+`systemctl cat` prints the file on disk, so run it after the copy, and expect
+the next 04:00 run to be the first backup under the new script: read it from
+`journalctl -u pds-backup.service`.
+
 Set an R2 lifecycle rule to expire old objects rather than pruning from the
 script: the box holds write credentials, and a box compromise that can also
 delete history is a worse position than one that can only add to it.
 
 🚨 **This box cannot verify its own backups are restorable.** It holds no
 private key, by design, so nothing here can decrypt what it just wrote.
-`backup.sh` checks that the archive is non-empty and that the uploaded object's
-size matches the local one — that is all it can honestly claim. **The restore
-drill (criterion D5) is a manual exercise on a machine that holds the private
-key, and it is the only thing that proves a backup is good.** Run it before the
-first real post, and on a stated interval after.
+`backup.sh` checks that the archive is non-empty, that the tree it archives
+holds an account's head and key, and that the uploaded object's size matches the
+local one — that is all it can honestly claim. **The restore drill (criterion
+D5) is a manual exercise that starts on a machine that holds the private key,
+and it is the only thing that proves a backup is good** ("Restore" above).
+Run it before the first real post. No interval for repeating it is set
+anywhere in the tree: choose one, and note the date of each run.
 
 ## Stopping the server
 
@@ -1048,9 +1183,7 @@ systemd does not kill the app before its logged deadline. Inspect the
 journal for `serve: shutdown complete; connections drained` (exit 0). A
 `shutdown deadline (95s)` line is a forced stop, not a drained one: inspect
 and verify event-log recovery on restart as in the runbook's
-[graceful stop](PDS-RUNBOOK.md#graceful-stop-during-a-soak). Do not infer
-backup behavior from this section; the backup deployment must be reconciled
-separately from the checked-in stop/start script.
+[graceful stop](PDS-RUNBOOK.md#graceful-stop-during-a-soak).
 
 ## Down-detection: two mechanisms, deliberately
 
@@ -1109,7 +1242,8 @@ dead-man's switch eligible to alert even after the push unit is saturated.
 `Persistent=` is set on the backup timer and deliberately absent from the
 healthping timer. A missed backup should run late — the point is to have an
 archive. A missed liveness ping must never be replayed: a catch-up ping at boot
-would report health for exactly the window the box spent switched off.
+would report health for exactly the window the box spent switched off. Neither
+timer carries a `Requires=` on its service (see "Scheduled encrypted backups").
 
 ```sh
 cat >/etc/pds/alert.env <<'EOF'
@@ -1328,7 +1462,10 @@ and the rollback both need the old binary.
    `pds-backup.timer` (daily, 04:00) stops and restarts the service, and
    `pds-healthping.timer` pings an external service that alerts when pings
    stop; a start in the middle of the upgrade is refused by design, so this is
-   noise rather than damage, but it would also leave a confusing archive.
+   noise rather than damage, but it would also leave a confusing archive. A
+   backup that finds the unit stopped and the verb running now fails and pages
+   instead of archiving; pause the timers anyway, so the page is not one you
+   must explain.
 
    ```sh
    systemctl stop pds-backup.timer pds-healthping.timer
@@ -1524,8 +1661,20 @@ and the rollback both need the old binary.
     systemctl start pds-backup.timer pds-healthping.timer
     ```
 
+    If the installed `pds-backup.timer` still has `Requires=` (check:
+    `systemctl cat pds-backup.timer | grep -c '^Requires='` prints more than
+    0), this start runs a backup at once and stops the server again for a few
+    seconds: install the current timer files first ("Scheduled encrypted
+    backups").
+
     Keep the old release directory, and the backup, until the new server has
-    served for a while: both are the rollback.
+    served for a while: both are the rollback. **Retention rule:** keep the
+    rollback archive from step 4 (`/backup/pds-pre-accounts-*.tar` as written
+    there; `/var/backups/pds-upgrade/*.tar` if you kept it in that directory)
+    and the previous release until the new server has served for a few days and
+    one scheduled backup and one restore drill ("Backup and restore") are good.
+    Then delete the archive: it holds a second plaintext copy of every signing
+    key, off the encrypted path the scheduled backups take.
 
 **Rollback.** The backup is the only rollback for the data; the verb has no
 inverse. Stop the service, move the upgraded `data/` and `secrets/` aside,
@@ -1544,7 +1693,7 @@ byte as it was.
 | `serve` or `--init` says | What it means | What to do |
 |---|---|---|
 | `refusing to start: <data>/ has no layout file and is not fresh (it holds …)` | A layout-1 directory, or an upgrade that did not finish (some entries moved, `layout` not yet written). | Stop, run the verb above, start again. |
-| `refusing to start: --did and --handle are taken only with --init` | The unit still passes them. The accounts are the listing of `data/accounts/`, not flags. | Install the new `pds/pds.service`. |
+| `refusing to start: --did and --handle are taken only with --init` | The unit still passes them. The accounts are the listing of `data/accounts/`, not flags. | Edit the live unit: take `--did` and `--handle` off its `ExecStart` and change nothing else (step 9). Do not install the template over it. |
 | `refusing to start: <data>/ hosts no account yet; create the first with --init …` | A fresh directory started without `--init`. | Create the account as "Procedure" step 5 says. |
 | `refusing to start: <data>/accounts/ hosts no account` | Layout 2 with no account directory. A server hosting nobody is a misconfiguration. | `--init`, or restore the backup. |
 | `--init refuses <data>/: it already hosts N account(s)` | `--init` over a directory that has an account. | Start without `--init`, `--did` and `--handle`. |
@@ -1576,7 +1725,9 @@ refuses each time without writing; `systemctl stop pds` ends it.
 A server hosts the accounts `data/accounts/` lists, one directory per DID
 ("Upgrading to account directories" says what is in one). `pdsd account add`
 adds one to a data directory **with the server stopped**: the verb takes the
-data-directory lock, so it refuses while a server holds it. It leaves the
+data-directory lock, so it refuses while a server holds it. (A scheduled backup
+that finds the unit stopped during the verb fails and pages rather than
+archiving; see "Backing up and restoring one account".) It leaves the
 account waiting for its genesis events, and the next start of the server
 emits them: an `#identity`, an `#account`, a `#commit` and a `#sync` event,
 after any account that was already waiting. The sequence is the whole of
@@ -1839,7 +1990,10 @@ Three verbs change whether the server hosts an account. Each is run **with the
 server stopped**: it takes the data-directory lock, as `account add` does, and
 a running server refuses it with the directory untouched. None of them writes
 the event log; the next start emits the event, once, even if that start is
-killed and run again.
+killed and run again. A scheduled backup that finds the unit stopped while one
+of them runs fails and pages instead of archiving, and a backup that finds the
+unit stopped and nobody running archives it as it is and leaves it stopped: it
+does not start the server, so a deactivation or delete announces nothing early.
 
 | Verb | What it does | What the next start emits |
 |---|---|---|
