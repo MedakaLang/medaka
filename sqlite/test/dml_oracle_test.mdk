@@ -3695,6 +3695,101 @@ test "a sibling that exists and cannot be read is an IoError, never taken for ab
     "commit-wal exit=0 Error: cannot commit x.db: cannot read x.db-wal: Permission denied untouched",
   ]
 
+-- # A symbolic link to a database
+--
+-- `sqlite3` resolves a link before it names the siblings, so a link to a
+-- database with a hot journal beside its TARGET is rolled back by `sqlite3` and
+-- must be refused by the CLI, which resolves the path first.  The rows make the
+-- hot pair `real.db` and `real.db-journal` in `L/data` and link to it in three
+-- ways: `rel` (a relative target beside the link), `abs` (an absolute target)
+-- and `dir` (a link in another directory, named by a relative path).  The text
+-- names the path as the caller spelled it.
+linkPrelude : String
+linkPrelude = join "\n" [
+  siblingPrelude,
+  "mk() { rm -rf L; mkdir -p L/data L/links; cp hot.db L/data/real.db; cp hot.db-journal L/data/real.db-journal; case $1 in rel) ln -s real.db L/data/l.db ;; abs) ln -s $d/L/data/real.db L/data/l.db ;; dir) ln -s ../data/real.db L/links/l.db ;; esac; }",
+  "where() { case $1 in dir) echo \"$d/L links/l.db\" ;; *) echo \"$d/L/data l.db\" ;; esac; }",
+  "hotsums() { cksum $d/L/data/real.db $d/L/data/real.db-journal 2>&1; }",
+  "linked() { label=$1; kind=$2; stmt=$3; mk $kind; set -- $(where $kind); rundir=$1; inv=$2; before=$(hotsums); out=$(cd $rundir; $cli $inv \"$stmt\" 2>&1); rc=$?; echo \"$label exit=$rc $out $(kept \"$before\" \"$(hotsums)\")\"; }",
+]
+
+-- `sqlite3` rolls the journal back and answers; the CLI refuses and leaves both
+-- files byte-identical.
+test "a link to a database with a hot journal beside its target is refused by a read and a write, whatever the link's spelling, and nothing is touched" = scriptTest
+  (join "\n" [
+    linkPrelude,
+    "for k in rel abs dir; do for v in read write; do linked \"$k/$v\" $k \"$(sqlfor exist $v)\"; done; done",
+    "for k in rel abs dir; do mk $k; set -- $(where $k); (cd $1; sqlite3 $2 'SELECT count(*) FROM t' > /dev/null 2>&1; echo \"sqlite3 $k rc=$?\"); done",
+  ])
+  [
+    "rel/read exit=69 error: cannot open l.db: l.db-journal \{journalWhy} untouched",
+    "rel/write exit=69 error: cannot open l.db: l.db-journal \{journalWhy} untouched",
+    "abs/read exit=69 error: cannot open l.db: l.db-journal \{journalWhy} untouched",
+    "abs/write exit=69 error: cannot open l.db: l.db-journal \{journalWhy} untouched",
+    "dir/read exit=69 error: cannot open links/l.db: links/l.db-journal \{journalWhy} untouched",
+    "dir/write exit=69 error: cannot open links/l.db: links/l.db-journal \{journalWhy} untouched",
+    "sqlite3 rel rc=0",
+    "sqlite3 abs rc=0",
+    "sqlite3 dir rc=0",
+  ]
+
+-- A link named by its absolute path resolves the same way, and the text then
+-- names the absolute spelling.
+test "a link named by an absolute path is refused as one named by a relative path is" = scriptTest
+  (join "\n" [
+    linkPrelude,
+    "mk rel; before=$(hotsums); out=$($cli $d/L/data/l.db 'SELECT count(*) FROM t' 2>&1); rc=$?; echo \"abs-name exit=$rc $out $(kept \"$before\" \"$(hotsums)\")\" | sed \"s|$d|D|g\"",
+  ])
+  [
+    "abs-name exit=69 error: cannot open D/L/data/l.db: D/L/data/l.db-journal \{journalWhy} untouched",
+  ]
+
+-- The converse: the journal is beside the link and the target is clean.
+-- `sqlite3` names `real.db-journal`, finds none and answers; the library
+-- entry points name the siblings from the path as given and so still refuse.
+-- Kept: an over-refusal, loud, nothing touched.
+test "a hot journal beside the link, not the target, is still refused where sqlite3 answers" = scriptTest
+  (join "\n" [
+    siblingPrelude,
+    "conv() { rm -rf L R; mkdir L; cp clean.db L/real.db; ln -s real.db L/l.db; cp hot.db-journal L/l.db-journal; cp -a L R; (cd R; sqlite3 l.db \"$2\" > /dev/null 2>&1; echo $? > ../sq.rc); sq=$(cat sq.rc); before=$(cd L; cksum real.db l.db-journal); out=$(cd L; $cli l.db \"$2\" 2>&1); rc=$?; echo \"$1 sqlite3=$sq cli=$rc $(kept \"$before\" \"$(cd L; cksum real.db l.db-journal)\")\"; }",
+    "conv converse/read 'SELECT count(*) FROM t'",
+    "conv converse/write 'INSERT INTO t VALUES (5000, 7)'",
+  ])
+  [
+    "converse/read sqlite3=0 cli=69 untouched",
+    "converse/write sqlite3=0 cli=69 untouched",
+  ]
+
+-- A link to a clean database with no sibling: a read answers, and a write is
+-- refused by the commit (a link is never replaced), as before; `sqlite3`
+-- writes through the link.
+test "a link to a clean database is read, and a write through it is refused by the commit" = scriptTest
+  (join "\n" [
+    siblingPrelude,
+    "cl() { rm -rf L R; mkdir L; cp clean.db L/real.db; ln -s real.db L/l.db; cp -a L R; (cd R; sqlite3 l.db \"$2\" > /dev/null 2>&1; echo $? > ../sq.rc); sq=$(cat sq.rc); before=$(cd L; cksum real.db); out=$(cd L; $cli l.db \"$2\" 2>&1); rc=$?; echo \"$1 sqlite3=$sq exit=$rc $out $(kept \"$before\" \"$(cd L; cksum real.db)\")\"; }",
+    "cl clean/read 'SELECT count(*) FROM t'",
+    "cl clean/write 'INSERT INTO t VALUES (5000, 7)'",
+  ])
+  [
+    "clean/read sqlite3=0 exit=0 1 untouched",
+    "clean/write sqlite3=0 exit=69 error: cannot commit: l.db is a symbolic link untouched",
+  ]
+
+-- A sibling that is a dangling link counts as absent (`fileExists` follows
+-- links), so the CLI reads and writes where `sqlite3` reads and then refuses
+-- the write (14).  Kept divergence: nothing can roll the write back.
+test "a dangling-link journal beside the database is taken for absent where sqlite3 refuses the write" = scriptTest
+  (join "\n" [
+    siblingPrelude,
+    "dg() { rm -rf L R; mkdir L; cp clean.db L/x.db; ln -s nowhere L/x.db-journal; cp -a L R; (cd R; sqlite3 x.db \"$2\" > /dev/null 2>&1; echo $? > ../sq.rc); sq=$(cat sq.rc); before=$(cd L; cksum x.db); out=$(cd L; $cli x.db \"$2\" 2>&1); rc=$?; if [ \"$before\" = \"$(cd L; cksum x.db)\" ]; then k=unchanged; else k=changed; fi; echo \"$1 sqlite3=$sq cli=$rc $out $k\"; }",
+    "dg dangling/read 'SELECT count(*) FROM t'",
+    "dg dangling/write 'INSERT INTO t VALUES (5000, 7)'",
+  ])
+  [
+    "dangling/read sqlite3=0 cli=0 1 unchanged",
+    "dangling/write sqlite3=14 cli=0  changed",
+  ]
+
 -- # The largest rowid
 --
 -- A row that has its own rowid never needs "one more than the largest", so an
@@ -4187,7 +4282,7 @@ keptReasons =
     ),
     (
       "K13",
-      "a database the rewrite cannot carry (auto_vacuum or incremental vacuum, a schema format other than 4, a trigger) refuses every write (\{code unsupportedCode}) before the statement is read, whatever sqlite3 makes of the statement",
+      "a database the rewrite cannot carry (auto_vacuum or incremental vacuum, a schema format of 1 to 3, a trigger; formats 0 and 4 are written as 4) refuses every write (\{code unsupportedCode}) before the statement is read, whatever sqlite3 makes of the statement",
     ),
   ]
 
