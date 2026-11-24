@@ -527,8 +527,9 @@ pds/tools/restore_drill        the owner's drill of a decrypted off-box archive 
                                and needs a pdsd binary, so preflight must not run it bare; it is
                                graded by pds/test/restore_drill_e2e.sh, which runs it over tars
                                of pds/fixtures/layout1/ in both layouts. It copies the guards of
-                               pds/tools/rehearse_upgrade.sh and goes with it when
-                               `pdsd upgrade-layout` is deleted.
+                               pds/tools/rehearse_upgrade.sh; when `pdsd upgrade-layout` is
+                               deleted its layout-1 branch (the upgrade step) and those guards
+                               go with it, and the drill stays as the restore proof.
 
 # ── sourced libraries (never executed; `sh <file>` is a no-op) ──
 test/lib_scratch               shell library, not a script: sourced by run_gates / build_oracles /
