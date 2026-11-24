@@ -19,8 +19,8 @@
      no file, so they run under both engines.
    - classes of a recorded session: the classes that need a sealed record or
      a certificate, each on a named mutation of the recorded flight.
-   - deviations: the 35 ServerHello and HelloRetryRequest deviations of
-     `tls/test/recorded/openssl_client_alerts.json`, each by name against the
+   - deviations: each ServerHello and HelloRetryRequest deviation of
+     `tls/test/recorded/openssl_client_alerts.json`, by name against the
      verdict of `openssl s_client`, except the rows that name the clause of
      RFC 8446 the engine follows where OpenSSL differs.
    - truncation: no prefix of the recorded server stream ends the handshake,
@@ -45,6 +45,7 @@ import test.{
   Expectation,
   expectAll,
   expectEqual,
+  expectLessThan,
   expectNotEqual,
   fail,
   pass,
@@ -55,6 +56,7 @@ import x509.lib.chain.{PathRefusal(..)}
 import x509.lib.names.{ServerIdentity, serverIdentity}
 import x509.lib.signature.{SignatureRefusal(..)}
 import x509.testkit.shared.{expectLinear}
+import xcrypto.testkit.timing.{bestOf}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..), fatal}
 import lib.client_hello.{HandshakeEntropy, clientHelloMessage, handshakeEntropy}
@@ -83,7 +85,6 @@ import lib.handshake_rules.{
   offerOf,
 }
 import lib.messages.{
-  CertificateEntry(..),
   HandshakeMessage(..),
   messageOf,
 }
@@ -284,6 +285,7 @@ describe (Transmit b) = "Transmit \{intToString (B.length b)}"
 describe (Deliver b) = "Deliver \{intToString (B.length b)}"
 describe (Established _) = "Established"
 describe PeerClosed = "PeerClosed"
+describe (Unsent i) = "Unsent \{debug i}"
 describe (Closed e) = "Closed \{debug e}"
 
 -- # What a step shows
@@ -441,6 +443,15 @@ selects13 = extensionOf 43 (uint16 0x0304)
 -- | The key_share extension of a ServerHello naming `group` with `key`.
 shareOf : Int -> Bytes -> Bytes
 shareOf group key = extensionOf 51 (B.concat [uint16 group, vectorOf 2 key])
+
+-- | The renegotiation_info extension of a TLS 1.2 ServerHello: an empty
+-- renegotiated_connection (RFC 5746 § 3.2).
+renegotiationInfo : Bytes
+renegotiationInfo = extensionOf 0xff01 (uint8 0)
+
+-- | The extended_master_secret extension of a TLS 1.2 ServerHello (RFC 7627).
+extendedMasterSecret : Bytes
+extendedMasterSecret = extensionOf 0x17 none
 
 -- | A cookie extension.
 cookieOf : Bytes
@@ -684,6 +695,52 @@ test "domain: change_cipher_spec records up to the bound are dropped and the Ser
       (afterChangeCipherSpecs setup (maxCcs + 1)),
   ])
 
+{- | The rows of hellos without supported_versions, each with the alert
+   `openssl s_client` sends for it: one is refused for its version
+   whatever else it holds, unless the codec cannot read its extension
+   block, and a HelloRetryRequest must hold the extension (RFC 8446
+   § 4.1.4). -}
+versionRows : Setup -> Peer -> List (String, Expectation)
+versionRows setup peer =
+  let sid = setup.legacyId
+  let tls12 compression exts =
+    helloWith sid 0xc02f compression serverRandom exts
+  let row name expected hello =
+    refusedRow
+      name
+      peer
+      expected
+      (configFor setup.anchors)
+      setup
+      (renderClear [inClear hello])
+  let versionMissing = expectingClear ProtocolVersion (== VersionMissing 0x0303)
+  [
+    row "TLS 1.2, an empty extension block" versionMissing (tls12 0 []),
+    row
+      "TLS 1.2, renegotiation_info alone (a 5-byte block)"
+      versionMissing
+      (tls12 0 [renegotiationInfo]),
+    row
+      "TLS 1.2, extended_master_secret and renegotiation_info (a 9-byte block)"
+      versionMissing
+      (tls12 0 [extendedMasterSecret, renegotiationInfo]),
+    row
+      "TLS 1.2, compression method 1 and a 9-byte block"
+      versionMissing
+      (tls12 1 [extendedMasterSecret, renegotiationInfo]),
+    row
+      "TLS 1.2, extended_master_secret twice: the block cannot be read"
+      (expectingClear IllegalParameter isDuplicate)
+      (tls12 0 [extendedMasterSecret, extendedMasterSecret]),
+    row
+      "the HelloRetryRequest random and no extensions"
+      (expectingClear MissingExtension (== ExtensionMissing InRetry 43))
+      (helloWith sid 0xc02f 0 retryRandom []),
+  ]
+
+test "domain: a ServerHello without supported_versions is protocol_version whatever else it holds, unless its extension block cannot be read; a HelloRetryRequest without it is missing_extension" =
+  withBare (setup peer => expectRows (versionRows setup peer))
+
 -- # The recorded session
 
 -- | The index of the EncryptedExtensions in the flight of the recording.
@@ -713,8 +770,7 @@ derOf message = do
       encoding = message,
     })
   match parsed
-    CertificateMessage c =>
-      Ok (map (e => (e : CertificateEntry).certData) c.entries)
+    CertificateMessage c => Ok (map (e => e.certData) c.entries)
     _ => Err "the message is not a Certificate"
 
 -- | The message `i` of the peer's flight, or the failure.
@@ -1263,6 +1319,18 @@ deviations sid =
     refused
       "a TLS 1.2 ServerHello (no supported_versions) without the sentinel"
       [inClear (helloWith sid 0xcca9 0 serverRandom [])],
+    refused
+      "a TLS 1.2 ServerHello (no supported_versions) with renegotiation_info alone (a 5-byte block)"
+      [inClear (helloWith sid 0xcca9 0 serverRandom [renegotiationInfo])],
+    refused
+      "a TLS 1.2 ServerHello (no supported_versions) with compression method 1"
+      [
+        inClear
+          (helloWith sid 0xcca9 1 serverRandom [
+            extendedMasterSecret,
+            renegotiationInfo,
+          ]),
+      ],
     takenIn "a TLS 1.3 ServerHello whose random ends in the TLS 1.2 sentinel" [
       inClear
         (helloWith
@@ -1392,63 +1460,43 @@ deviations sid =
       [inClear (helloWith sid 0x1301 0 serverRandom shares)],
   ]
 
--- | Why a row is not held to the verdict of OpenSSL: the engine follows a
--- clause of RFC 8446 where OpenSSL does not, or the engine's own reaction
--- differs from both OpenSSL and the alert table, which a row holds until
--- the engine is changed.
-data Departure = Follows String | Finding String Reaction
-
 {- | The rows held to the engine's reaction instead of the verdict of the
-   fixture: the reaction the engine must show, and why. A row here is held to
-   differ from the verdict of the fixture; one that stops differing fails. -}
-departures : List (String, (Reaction, Departure))
+   fixture, where the engine follows a clause of RFC 8446 and OpenSSL does
+   not: the reaction the engine must show, and the clause. A row here is held
+   to differ from the verdict of the fixture; one that stops differing
+   fails. -}
+departures : List (String, (Reaction, String))
 departures = [
   (
     "no key_share",
     (
       Alerted MissingExtension,
-      Follows
-        "RFC 8446 § 6.2: an extension a message needs is missing_extension",
+      "RFC 8446 § 6.2: an extension a message needs is missing_extension",
     ),
   ),
   (
     "an unknown extension type (0x1234)",
     (
       Alerted UnsupportedExtension,
-      Follows
-        "RFC 8446 § 4.2: an extension not offered is unsupported_extension",
+      "RFC 8446 § 4.2: an extension not offered is unsupported_extension",
     ),
   ),
   (
     "one change_cipher_spec record, then a ServerHello",
-    (Waits, Follows "RFC 8446 § 5: a change_cipher_spec of 01 is dropped"),
+    (Waits, "RFC 8446 § 5: a change_cipher_spec of 01 is dropped"),
   ),
   (
     "two change_cipher_spec records, then a ServerHello",
     (
       Waits,
-      Follows
-        "RFC 8446 § 5: a change_cipher_spec of 01 is dropped, up to the bound",
+      "RFC 8446 § 5: a change_cipher_spec of 01 is dropped, up to the bound",
     ),
   ),
   (
     "a record version of 0x0000 on the ServerHello",
-    (Waits, Follows "RFC 8446 § 5.1: legacy_record_version is not checked"),
-  ),
-  (
-    "a TLS 1.2 ServerHello (no supported_versions) with the downgrade sentinel",
-    (Alerted DecodeError, Finding shortBlock (Alerted ProtocolVersion)),
-  ),
-  (
-    "a TLS 1.2 ServerHello (no supported_versions) without the sentinel",
-    (Alerted DecodeError, Finding shortBlock (Alerted ProtocolVersion)),
+    (Waits, "RFC 8446 § 5.1: legacy_record_version is not checked"),
   ),
 ]
-
--- | The finding of the two TLS 1.2 rows.
-shortBlock : String
-shortBlock =
-  "the extension block of a ServerHello without supported_versions is under its 6-byte floor, so the codec refuses it as decode_error where the table says protocol_version"
 
 -- | The OpenSSL verdicts of the fixture, as the reaction each shows.
 verdictsOf : Unit ->
@@ -1523,8 +1571,7 @@ deviationRow : Setup ->
 deviationRow setup peer verdicts d =
   let clause = lookup d.name departures
   let label = match clause
-    Some (_, Follows why) => "\{d.name} (follows \{why})"
-    Some (_, Finding what _) => "\{d.name} (FINDING: \{what})"
+    Some (_, why) => "\{d.name} (follows \{why})"
     None => d.name
   (
     label,
@@ -1535,9 +1582,8 @@ deviationRow setup peer verdicts d =
         let reaction = reactionOf played.last
         expectAll [
           match clause
-            Some (expected, why) => expectAll [
+            Some (expected, _) => expectAll [
               expectEqual expected reaction,
-              tableHolds openssl why,
               if openssl /= expected then
                 pass
               else
@@ -1551,12 +1597,6 @@ deviationRow setup peer verdicts d =
           if d.accepted then expectEqual (Ok True) (keyedAfter played) else pass,
         ],
   )
-
--- | A finding's row also holds that the verdict of the fixture is the
--- reaction the alert table calls for.
-tableHolds : Reaction -> Departure -> Expectation
-tableHolds openssl (Finding _ table) = expectEqual table openssl
-tableHolds _ (Follows _) = pass
 
 -- | The rows for the recipes and for the names of one side without the other.
 deviationRows : Setup ->
@@ -1733,6 +1773,56 @@ test "cost: an extension list near the largest the codec reads, which ends in a 
       (_ => Alerted IllegalParameter)
       4000)
 
+-- | A ServerHello padded with an unoffered extension to `size` bytes.
+paddedHello : Bytes -> Int -> Bytes
+paddedHello sid size = helloPlus sid [
+  extensionOf
+    0x2a2a
+    (garbage (size - B.length (helloPlus sid [extensionOf 0x2a2a none]))),
+]
+
+-- | The stream of pieces in the clear.
+renderedClear : List Piece -> Bytes
+renderedClear pieces = match renderClear pieces
+  Ok stream => stream
+  Err why => panic why
+
+test "cost: a record that arrives one byte per Received is read in time linear in its size" = withTimedSession
+  (session =>
+    let started = fresh session.setup
+    expectLinear
+      (size =>
+        dripped
+          (renderedClear [inClear (paddedHello session.setup.legacyId size)]))
+      (chunks => reactionOf (received started chunks).last)
+      (_ => Alerted UnsupportedExtension)
+      (maxPlaintext / 4))
+
+-- | A fresh engine given all but the last byte of a record of a ServerHello
+-- of `size` bytes, in one input.
+pending : Session -> Int -> Played
+pending session size =
+  let stream = renderedClear [inClear (paddedHello session.setup.legacyId size)]
+  fed (fresh session.setup) (Received (B.take (B.length stream - 1) stream))
+
+{- | Later inputs that complete nothing cost what they cost whatever is
+   waiting: a record whose bytes were joined once is not joined again. The
+   bound of 2 sits between the two: joining the largest record again on
+   every input costs more than 3 times as much. -}
+test "cost: empty inputs after all but the last byte of the largest record cost under 2 times the same inputs after all but the last byte of a small one" = withTimedSession
+  (session =>
+    let small = pending session 128
+    let large = pending session maxPlaintext
+    let empties = replicate 20000 none
+    let (smallTime, smallReaction) =
+      bestOf 5 (_ => reactionOf (received small empties).last)
+    let (largeTime, largeReaction) =
+      bestOf 5 (_ => reactionOf (received large empties).last)
+    expectAll [
+      expectEqual (Waits, Waits) (smallReaction, largeReaction),
+      expectLessThan (2.0 * smallTime) largeTime,
+    ])
+
 -- | The rows of the bound on the certificates of a list: the first entry of a
 -- list at the bound is read, and a list one past it is refused before any is.
 certificateCountRows : Session -> List (String, Expectation)
@@ -1850,6 +1940,7 @@ data Seen =
   | SeenDeliver Bytes
   | SeenEstablished Int Int Int Bool Bool
   | SeenPeerClosed
+  | SeenUnsent Input
   | SeenClosed Ending
   deriving (Eq, Debug)
 
@@ -1865,6 +1956,7 @@ seenOf (Established n) =
     n.retried
     n.certificateRequested
 seenOf PeerClosed = SeenPeerClosed
+seenOf (Unsent i) = SeenUnsent i
 seenOf (Closed e) = SeenClosed e
 
 -- | What a run of the server's stream, in chunks of 97 bytes, shows.
