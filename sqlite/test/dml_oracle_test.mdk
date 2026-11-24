@@ -45,7 +45,9 @@
 import bytes.{toArray}
 import io.{runVerb}
 import lib.sqlite.{dbBytes, emptyDb}
-import list.{replicate, indexed, lookup, last, sort, nub, zip, drop, take, get}
+import list.{
+  replicate, indexed, lookup, last, sort, nub, zip, drop, take, get, range
+}
 import string.{
   contains, join, replaceAll, split, splitAt, startsWith, stripPrefix, toLower,
   toUpper, trim, words
@@ -1476,6 +1478,178 @@ refuseOntoViewResult () = do
 
 test "write: a write naming a view and a table over its name exit 1 as sqlite3 does, file byte-identical" =
   match refuseOntoViewResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+-- # A truncate, the next rowid, and a file with no schema yet
+--
+-- Rows of the defects found after the builder landed.  Each statement runs on
+-- a copy of one `sqlite3`-made seed in the CLI and in `sqlite3` itself, and
+-- what they leave is compared with `sqlite3`'s, not with a table of answers.
+
+-- The bytes `[lo, hi)` of a file as a list of numbers.
+fileSlice : Int -> Int -> Array Int -> List Int
+fileSlice lo hi a = map (i => a[i]) (range lo hi)
+
+-- Whether each statement changed the file: `sqlite3` runs a bare `DELETE` as a
+-- truncate, which rewrites an empty table's root page; a `DELETE` with a
+-- `WHERE` and an `UPDATE` that matches nothing change nothing.
+truncateStatements : List String
+truncateStatements = [
+  "DELETE FROM e",
+  "DELETE FROM e WHERE 1",
+  "DELETE FROM e WHERE 0",
+  "UPDATE e SET z = 1",
+]
+
+-- A file after the statement, and whether the statement changed it.
+afterStatement : String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Result String (Bool, Array Int)
+afterStatement prog db sql = do
+  _ <- spawnOut queryTimeoutSeconds "rm" ["-f", db]
+  _ <- seedDb db [SeedSql "CREATE TABLE e(z);"]
+  before <- readFileBytes db
+  _ <- spawnRaw queryTimeoutSeconds prog [db, sql]
+  after <- readFileBytes db
+  Ok (before /= after, after)
+
+truncateRow : String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Result String Expectation
+truncateRow cli mdb sdb = do
+  got <- traverse (afterStatement cli mdb) truncateStatements
+  want <- traverse (afterStatement "sqlite3" sdb) truncateStatements
+  Ok
+    (expectAll [
+      expectEqual [True, False, False, False] (map fst want),
+      expectEqual (map fst want) (map fst got),
+      expectEqual
+        (map (r => fileSlice 24 28 (snd r)) want)
+        (map (r => fileSlice 24 28 (snd r)) got),
+    ])
+
+truncateResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+truncateResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-truncate"
+  let mdb = "\{prefix}-m.db"
+  let sdb = "\{prefix}-s.db"
+  finishScratch [mdb, sdb] (truncateRow cli mdb sdb)
+
+test "write: a DELETE with no WHERE rewrites an empty table's file as sqlite3 does; a WHERE and an UPDATE of no row do not" =
+  match truncateResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+-- Tables whose rowids the statements below move: one with a rowid alias and no
+-- rows, one with a row at 5, and one with no alias whose rowid -5 `sqlite3`
+-- wrote.
+rowidSeedSql : String
+rowidSeedSql =
+  "CREATE TABLE u(a INTEGER PRIMARY KEY, v); CREATE TABLE b(a INTEGER PRIMARY KEY, v); INSERT INTO b VALUES (5, 'x'); CREATE TABLE r(v); INSERT INTO r(rowid, v) VALUES (-5, 'q');"
+
+rowidStatements : List String
+rowidStatements = [
+  "INSERT INTO u VALUES (-5, 'a')",
+  "INSERT INTO u(v) VALUES ('b')",
+  "INSERT INTO u VALUES (-9, 'c'), (NULL, 'd')",
+  "INSERT INTO b VALUES (3, 'a'), (NULL, 'c'), (NULL, 'd')",
+  "INSERT INTO b VALUES (0, 'e'), (NULL, 'f')",
+  "INSERT INTO r(v) VALUES ('b')",
+  "INSERT INTO r(v) VALUES ('c'), ('d')",
+]
+
+rowidReadBack : String
+rowidReadBack =
+  "SELECT rowid, a, v FROM u ORDER BY rowid; SELECT rowid, a, v FROM b ORDER BY rowid; SELECT rowid, v FROM r ORDER BY rowid; PRAGMA integrity_check;"
+
+rowidRow : String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Result String Expectation
+rowidRow cli mdb sdb = do
+  _ <- seedDb mdb [SeedSql rowidSeedSql]
+  _ <- seedDb sdb [SeedSql rowidSeedSql]
+  said <- traverse
+    (sql => spawnRaw queryTimeoutSeconds cli [mdb, sql])
+    rowidStatements
+  _ <- traverse (sql => sqlite3Query sdb sql) rowidStatements
+  got <- sqlite3Query mdb rowidReadBack
+  want <- sqlite3Query sdb rowidReadBack
+  Ok
+    (expectAll [
+      expectEqual (map (_ => 0) rowidStatements) (map saidCode said),
+      expectEqualLines want got,
+      expectTextContainsAll ["-4|-4|b", "-3|-3|d", "6|6|c", "7|7|d"] got,
+    ])
+
+rowidResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+rowidResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-rowid"
+  let mdb = "\{prefix}-m.db"
+  let sdb = "\{prefix}-s.db"
+  finishScratch [mdb, sdb] (rowidRow cli mdb sdb)
+
+test "write: a row without a rowid takes one more than the largest rowid, negative ones included, as sqlite3 does" =
+  match rowidResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+-- A file `sqlite3` only set a pragma on: schema format 0, no schema.
+pragmaOnlySeedSql : String
+pragmaOnlySeedSql = "PRAGMA user_version = 5;"
+
+pragmaOnlyStatements : List String
+pragmaOnlyStatements = [
+  "CREATE TABLE t(x INTEGER PRIMARY KEY, y)",
+  "INSERT INTO t(y) VALUES ('a')",
+]
+
+pragmaOnlyReadBack : String
+pragmaOnlyReadBack =
+  "PRAGMA user_version; PRAGMA integrity_check; SELECT type, name, tbl_name, sql FROM sqlite_master; SELECT rowid, x, y FROM t;"
+
+pragmaOnlyRow : String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Result String Expectation
+pragmaOnlyRow cli mdb sdb = do
+  _ <- seedDb mdb [SeedSql pragmaOnlySeedSql]
+  _ <- seedDb sdb [SeedSql pragmaOnlySeedSql]
+  seed <- readFileBytes mdb
+  said <- traverse
+    (sql => spawnRaw queryTimeoutSeconds cli [mdb, sql])
+    pragmaOnlyStatements
+  _ <- traverse (sql => sqlite3Query sdb sql) pragmaOnlyStatements
+  got <- sqlite3Query mdb pragmaOnlyReadBack
+  want <- sqlite3Query sdb pragmaOnlyReadBack
+  gotFile <- readFileBytes mdb
+  wantFile <- readFileBytes sdb
+  Ok
+    (expectAll [
+      expectEqual [0, 0, 0, 0] (fileSlice 44 48 seed),
+      expectEqual (map (_ => 0) pragmaOnlyStatements) (map saidCode said),
+      expectEqualLines want got,
+      expectEqual [0, 0, 0, 4] (fileSlice 44 48 gotFile),
+      expectEqual (fileSlice 24 28 wantFile) (fileSlice 24 28 gotFile),
+      expectEqual (fileSlice 44 48 wantFile) (fileSlice 44 48 gotFile),
+      expectEqual (fileSlice 60 64 wantFile) (fileSlice 60 64 gotFile),
+    ])
+
+pragmaOnlyResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+pragmaOnlyResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-pragma-only"
+  let mdb = "\{prefix}-m.db"
+  let sdb = "\{prefix}-s.db"
+  finishScratch [mdb, sdb] (pragmaOnlyRow cli mdb sdb)
+
+test "write: a file with a pragma set and no schema takes a CREATE TABLE and is written as format 4, as sqlite3 writes it" =
+  match pragmaOnlyResult ()
     Err e => Fail e "the row did not run" "the row did not run"
     Ok e => e
 
