@@ -45,9 +45,10 @@
    An incoming change_cipher_spec record of the single byte `0x01` is dropped
    before the server Finished is read, as RFC 8446 § 5 allows; any other
    change_cipher_spec (another value, another length, or one after the
-   Finished) is refused with `Unexpected`. A HelloRetryRequest, a server that asks for a key update (the
-   client sends no answer) and any post-handshake message other than
-   NewSessionTicket and KeyUpdate are refused with `Unexpected`. The client
+   Finished) is refused with `Unexpected`. A HelloRetryRequest, a server
+   that asks for a key update (the client sends no answer) and any
+   post-handshake message other than NewSessionTicket and KeyUpdate are
+   refused with `Unexpected`. The client
    sends no alert of its own on a failure: it returns `Err`, and
    `clientAlert` names the alert a refusal asks for. -}
 import bytes.{Bytes}

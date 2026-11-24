@@ -20,7 +20,9 @@
    used again, a state value is never used twice, and each direction's
    `Protection` lives in exactly one mutable cell. A second `protect` on one
    state value seals a second record under the same nonce, so the two
-   records share a keystream.
+   records share a keystream. `protectionOf`, `protectionAt` and `updated`
+   each make a fresh state, and two states built from one secret repeat
+   its key and nonces.
 
    # The record
 
