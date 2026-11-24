@@ -959,8 +959,9 @@ planHeader steps count =
 
 {- | The lines `upgrade-layout --plan` prints for `dir`: the plan the run
    makes before its lock, so with the same refusals. It takes no lock and
-   writes nothing, but it looks at the lock: a `.lock` that is not a directory
-   is refused as the run refuses it, and a live holder is added to its output. -}
+   writes nothing, but where the run would take the lock it looks at it: a
+   `.lock` that is not a directory is refused as the run refuses it, and a live
+   holder is added to its output. -}
 export
 planLayoutUpgradeText : DataDir d ->
   (secrets : String) ->
@@ -974,7 +975,9 @@ planLayoutUpgradeText dir secrets oldKey keys account = do
     dir
     (observeAndPlan dir secrets oldKey keys account)
   let lines = planLines account observed plan
-  match peekDataLock dir
+  if plan == UpgradeDone then
+    Ok lines
+  else match peekDataLock dir
     LockMisplaced message => Err (UpgradeLock (LockNotTaken message))
     LockHeldLive message => Ok (lines ++ [heldNote message])
     LockFree => Ok lines
