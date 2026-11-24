@@ -11,7 +11,9 @@
    agreement with primitives graded elsewhere; RFC 8448 is the independent
    oracle (the key schedule's tests). The last test is the must-refuse
    fixture of `Iv` and `MacKey`: it spawns `medaka`, so the file runs
-   natively. -}
+   natively. The public inputs are the ones of
+   `testkit.derive_fixtures`, which the constant-time test of `lib.derive`
+   shares. -}
 import bytes as B
 import crypto.hmac.{hmacSha256}
 import lib.chacha20_poly1305.{
@@ -32,15 +34,18 @@ import lib.hkdf.{Prk, expand, prkFromBytes, prkMatches}
 import lib.refusal.{Refusal(..)}
 import lib.words.{equalBit}
 import lib.x25519.{privateKeyFromBytes, publicKeyFromBytes, sharedSecret}
+import math.{powInt}
 import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue, fail}
+import testkit.derive_fixtures.{
+  bytes,
+  infoLengths,
+  infoOf,
+  peerOf,
+  prk,
+  sealedUnder,
+  sequences,
+}
 import testkit.scratch.{MustRefuse(..), forbiddenInterfaces, mustRefuse}
-
--- | Byte `i` of a public pattern for `seed`.
-rowPattern : Int -> Int -> Int
-rowPattern seed i = (11 + 59 * seed + 31 * i) % 256
-
-bytes : Int -> Int -> B.Bytes
-bytes seed n = B.fromArrayAssumeByteDomain (arrayMakeWith n (rowPattern seed))
 
 -- | `b` with byte `i` xored with 1.
 changedAt : B.Bytes -> Int -> B.Bytes
@@ -62,23 +67,10 @@ acceptedChanges : (B.Bytes -> Bool) -> B.Bytes -> List Int
 acceptedChanges accepts b =
   filter (i => accepts (changedAt b i)) [0..=B.length b - 1]
 
--- | The PRK the agreement rows expand.
-prk : Result Refusal Prk
-prk = prkFromBytes (bytes 1 32)
-
--- | The `info` of `n` bytes.
-infoOf : Int -> B.Bytes
-infoOf n = bytes (n + 10) n
-
--- | The `info` lengths of the probe: 0, 13, 49 and 55 bytes.
-infoLengths : List Int
-infoLengths = [0, 13, 49, 55]
-
--- | `seal` under a fixed key and `nonce`, over a fixed `aad` and plaintext.
-sealedUnder : AeadNonce -> Result Refusal B.Bytes
-sealedUnder nonce = do
-  key <- aeadKeyFromBytes (bytes 7 32)
-  seal key nonce (bytes 3 5) (bytes 8 40)
+-- | `seal` under the shared fixed key and `nonce`, over a 5-byte `aad` and a
+-- 40-byte plaintext.
+sealedOver : AeadNonce -> Result Refusal B.Bytes
+sealedOver nonce = sealedUnder (bytes 3 5) (bytes 8 40) nonce
 
 -- # Expanders
 
@@ -123,26 +115,17 @@ test "each expander agrees with expand at its size for info of 0, 13, 49 and 55 
 
 -- # recordNonce
 
--- | The probe's sequence numbers: 0, 1, 255, 2^32 and 2^62 - 1.
-sequences : List Int
-sequences = [0, 1, 255, 4294967296, 4611686018427387903]
-
--- | `256^k`.
-power256 : Int -> Int
-power256 k = if k == 0 then 1 else 256 * power256 (k - 1)
-
 {- | Byte `j` of `seq` as 8 big-endian bytes left-padded with zeros to 12,
    by division (the library shifts). -}
 paddedSequenceByte : Int -> Int -> Int
-paddedSequenceByte seq j = if j < 4 then 0 else seq / power256 (11 - j) % 256
+paddedSequenceByte seq j = if j < 4 then 0 else seq / powInt 256 (11 - j) % 256
 
 -- | The nonce of record `seq` under `iv`, xored here.
 xoredNonce : B.Bytes -> Int -> Result Refusal AeadNonce
 xoredNonce iv seq =
-  aeadNonceFromBytes
-    (B.fromArrayAssumeByteDomain
-      (arrayMakeWith 12 (j =>
-        bitXor (B.toArray iv)[j] (paddedSequenceByte seq j))))
+  arrayMakeWith 12 (j => bitXor (B.toArray iv)[j] (paddedSequenceByte seq j))
+    |> B.fromArrayAssumeByteDomain
+    |> aeadNonceFromBytes
 
 -- | `seal` under `recordNonce` and under the nonce xored here agree at `seq`.
 sequenceRow : Int -> Expectation
@@ -152,11 +135,11 @@ sequenceRow seq =
       p <- prk
       iv <- expand p (infoOf 13) 12
       nonce <- xoredNonce iv seq
-      sealedUnder nonce)
+      sealedOver nonce)
     (do
       p <- prk
       nonce <- recordNonce (expandIv p (infoOf 13)) seq
-      sealedUnder nonce)
+      sealedOver nonce)
 
 test "recordNonce agrees through seal with a nonce xored by hand at 0, 1, 255, 2^32 and 2^62 - 1" =
   expectAll (map sequenceRow sequences)
@@ -172,12 +155,6 @@ test "recordNonce refuses sequence number -1 and accepts 0" = expectAll [
 ]
 
 -- # extractShared
-
--- | The peer `u` of `seed`: the pattern with bit 255 clear.
-peerOf : Int -> B.Bytes
-peerOf seed =
-  B.fromArrayAssumeByteDomain
-    (arrayMakeWith 32 (i => if i == 31 then 0x35 else rowPattern seed i))
 
 test "extractShared is hmacSha256 of the salt and sharedSecret, and refuses a zero shared secret" =
   let saltBytes = bytes 2 32

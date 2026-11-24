@@ -35,7 +35,10 @@
    of the NSS key log format, so `keyLogGrades` compares them with a key log
    by `prkMatches` and no secret is ever held as `Bytes`. `prkMatches` is
    not on the import list of `tls/lib` (design D4): this is `testkit`, and
-   it is the one place the key log's secrets are compared.
+   it is the one place the key log's secrets are compared. The grading and
+   the `Recording` codec are here and in no module of their own because both
+   are written over this module's `Outcome` and `Recording`, and only the
+   live test, the recorder and the replay use them.
 
    # Limits
 
@@ -52,7 +55,7 @@ import bytes as B
 import crypto.sha256.{sha256}
 import hex.{decode, encode}
 import json.{Json(..), get, jObject, parse, pretty}
-import list.{findMap, reverse}
+import list.{lookup, reverse, sortBy}
 import string.{lines, split, startsWith, trim}
 import xcrypto.lib.derive.{mac, macVerify}
 import xcrypto.lib.hkdf.{Prk, prkMatches}
@@ -315,12 +318,23 @@ nextFrame s =
       (ct, content) <- nextContent s
       match ct
         Handshake => do
-          next <- mapErr CodecRefused (pushFragment content !queue)
-          let _ = queue := next
+          () <- pushed s content
           nextFrame s
         AlertContent => Err (alertOf' content)
         _ =>
           Err (Unexpected "a record of type \{display ct} inside the handshake")
+
+-- | Adds a handshake fragment to the joiner.
+pushed : Session e -> Bytes -> Result ClientError Unit
+pushed (Session { joiner = queue }) content = do
+  next <- mapErr CodecRefused (pushFragment content !queue)
+  let _ = queue := next
+  Ok ()
+
+-- | `Ok` when the joiner ends on a message boundary, else `Unexpected why`.
+alignedOr : String -> Session e -> Result ClientError Unit
+alignedOr why (Session { joiner = queue }) =
+  if isAligned !queue then Ok () else Err (Unexpected why)
 
 -- | The refusal an alert record's payload is.
 alertOf' : Bytes -> ClientError
@@ -355,15 +369,22 @@ transmitProtected s ct content =
         keys := Some next
         transmit s record
 
+-- | The legacy_record_version of the record that holds the first
+-- ClientHello, `0x0301` (RFC 8446 § 5.1: it may differ from the 0x0303 of
+-- every later record).
+initialRecordVersion : Int
+initialRecordVersion = 0x0301
+
 -- | The wire bytes of a handshake message in a plain record.
 plainHandshake : Bytes -> Result ClientError Bytes
-plainHandshake message = mapErr CodecRefused (recordBytes Handshake 769 message)
+plainHandshake message =
+  mapErr CodecRefused (recordBytes Handshake initialRecordVersion message)
 
 -- | The framed handshake message of `message`.
 framed : HandshakeMessage -> Result ClientError Bytes
 framed message = mapErr CodecRefused (messageBytes message)
 
--- | The bytes of a message as `messageOf` reads them, for a frame.
+-- | The message that `messageOf` reads from a frame.
 readMessage : Frame -> Result ClientError HandshakeMessage
 readMessage frame = mapErr CodecRefused (messageOf 32 frame)
 
@@ -384,7 +405,7 @@ clientHello random sessionId pub = do
     ])
   Ok
     (ClientHelloMessage ClientHello {
-      legacyVersion = 771,
+      legacyVersion = 0x0303,
       random = random,
       legacySessionId = sessionId,
       cipherSuites = [tlsChacha20Poly1305Sha256],
@@ -499,11 +520,8 @@ handshake s entropy = do
   serverHelloFrame <- nextFrame s
   serverHello <- readMessage serverHelloFrame
   serverKey <- serverShare sessionId serverHello
-  let Session { joiner = queue, readProt = readKeys, writeProt = writeKeys } = s
-  if isAligned !queue then
-    Ok ()
-  else
-    Err (Unexpected "bytes of the server follow the ServerHello in its record")
+  let Session { readProt = readKeys, writeProt = writeKeys } = s
+  () <- alignedOr "bytes of the server follow the ServerHello in its record" s
   let afterHello =
     addMessage (addMessage emptyTranscript hello) serverHelloFrame.encoding
   hs <- mapErr KeyRefused (handshakeSecret priv serverKey)
@@ -521,10 +539,7 @@ handshake s entropy = do
   let exporter = deriveSecret master exporterMasterLabel hashed
   finished <- framed (FinishedMessage (mac (finishedKey clientHs) hashed))
   () <- transmitProtected s Handshake finished
-  if isAligned !queue then
-    Ok ()
-  else
-    Err (Unexpected "bytes of the server follow its Finished in its record")
+  () <- alignedOr "bytes of the server follow its Finished in its record" s
   let _ = readKeys := Some (protectionOf serverAp)
   let _ = writeKeys := Some (protectionOf clientAp)
   Ok Keys {
@@ -578,7 +593,7 @@ handleFrames s =
 step : Session e -> <e> Result ClientError Unit
 step s = do
   (ct, content) <- nextContent s
-  let Session { joiner = queue, deliveredLog = log, deliveredCount = count, closed = closing } =
+  let Session { deliveredLog = log, deliveredCount = count, closed = closing } =
     s
   match ct
     ApplicationData =>
@@ -586,13 +601,9 @@ step s = do
       count := !count + B.length content
       Ok ()
     Handshake => do
-      next <- mapErr CodecRefused (pushFragment content !queue)
-      let _ = queue := next
+      () <- pushed s content
       () <- handleFrames s
-      if isAligned !queue then
-        Ok ()
-      else
-        Err (Unexpected "a handshake message continues past a key change")
+      alignedOr "a handshake message continues past a key change" s
     AlertContent => match readAlert content
       Err e => Err (CodecRefused e)
       Ok (Alert { description = CloseNotify }) =>
@@ -697,9 +708,7 @@ runClient entropy plan send receive =
       clientNext <- keyUpdate s keys.clientAp
       () <- exchange s plan.second
       () <- closeSession s
-      let serverNext = match !serverSecret
-        Some secret => secret
-        None => keys.serverAp
+      let serverNext = optionOr keys.serverAp !serverSecret
       Ok Outcome {
         sent = B.concat (reverse !sentLog),
         delivered = B.concat (reverse !deliveredLog),
@@ -713,52 +722,100 @@ runClient entropy plan send receive =
 
 {- | The `(label, verdict)` of every line of the key log `text` of the session
    whose ClientHello random is `random`, then of every secret of `secrets`
-   that has no line. A verdict is `"match"` or the reason there is none. The
-   comparison is `prkMatches`. -}
+   that has no line. The comparison is `prkMatches`. -}
 export
-keyLogGrades : Bytes -> List (String, Prk) -> String -> List (String, String)
+keyLogGrades : Bytes ->
+  List (String, Prk) ->
+  String ->
+  List (String, KeyLogVerdict)
 keyLogGrades random secrets text =
   let logged = filter isLogLine (lines text)
-  let labelsLogged = map labelOf logged
+  let labelsLogged = filterMap labelOf logged
   let absent = filter (p => not (any (== fst p) labelsLogged)) secrets
   map (gradeLine random secrets) logged ++ map missing absent
+
+-- | Why a key log line is not a match.
+public export data Why =
+  | OtherSession
+  | UnknownLabel
+  | NotHex String
+  | Differs
+  | NotALine
+  | NoLine
+  deriving (Eq, Debug)
+
+export impl Display Why where
+  display OtherSession = "the client random of the line is not this session's"
+  display UnknownLabel = "no secret of this label in the run"
+  display (NotHex why) = "the secret is not hex: \{why}"
+  display Differs = "the secret differs from the run's"
+  display NotALine = "not a key log line: label, random, secret"
+  display NoLine = "no line in the key log"
+
+-- | The verdict on one key log line, or on a secret that has none.
+public export data KeyLogVerdict = Matches | Mismatch Why deriving (Eq, Debug)
+
+export impl Display KeyLogVerdict where
+  display Matches = "match"
+  display (Mismatch why) = display why
+
+-- | The labels of the key log lines of the session, in the order of
+-- `keyLogGrades` once sorted by label.
+export
+keyLogLabels : List String
+keyLogLabels = [
+  "CLIENT_HANDSHAKE_TRAFFIC_SECRET",
+  "CLIENT_TRAFFIC_SECRET_0",
+  "CLIENT_TRAFFIC_SECRET_N",
+  "EXPORTER_SECRET",
+  "SERVER_HANDSHAKE_TRAFFIC_SECRET",
+  "SERVER_TRAFFIC_SECRET_0",
+  "SERVER_TRAFFIC_SECRET_N",
+]
+
+-- | The grades of a session in which every label of `keyLogLabels` matches,
+-- ordered by label.
+export
+expectedGrades : List (String, KeyLogVerdict)
+expectedGrades = map (label => (label, Matches)) keyLogLabels
+
+-- | The grades ordered by label.
+export
+byLabel : List (String, KeyLogVerdict) -> List (String, KeyLogVerdict)
+byLabel = sortBy (a b => compare (fst a) (fst b))
 
 -- | A line of the key log that is not a comment or blank.
 isLogLine : String -> Bool
 isLogLine line = not (startsWith "#" line) && trim line /= ""
 
 -- | The verdict for a secret that the key log does not have.
-missing : (String, Prk) -> (String, String)
-missing (label, _) = (label, "no line in the key log")
+missing : (String, Prk) -> (String, KeyLogVerdict)
+missing (label, _) = (label, Mismatch NoLine)
 
 -- | The label of a key log line.
-labelOf : String -> String
+labelOf : String -> Option String
 labelOf line = match split " " (trim line)
-  label :: _ => label
-  [] => ""
+  label :: _ => Some label
+  [] => None
 
 -- | The label and the verdict of one key log line.
-gradeLine : Bytes -> List (String, Prk) -> String -> (String, String)
+gradeLine : Bytes -> List (String, Prk) -> String -> (String, KeyLogVerdict)
 gradeLine random secrets line = match split " " (trim line)
   [label, sessionRandom, secretHex] =>
-    (label, verdict random secrets label sessionRandom secretHex)
-  _ => (trim line, "not a key log line: label, random, secret")
+    let verdict =
+      if sessionRandom /= encode random then
+        Mismatch OtherSession
+      else match lookup label secrets
+        None => Mismatch UnknownLabel
+        Some prk => secretVerdict prk secretHex
+    (label, verdict)
+  _ => (trim line, Mismatch NotALine)
 
-verdict : Bytes -> List (String, Prk) -> String -> String -> String -> String
-verdict random secrets label sessionRandom secretHex =
-  if sessionRandom /= encode random then
-    "the client random of the line is not this session's"
-  else match (findMap
-    (p => if fst p == label then Some (snd p) else None)
-    secrets)
-    None => "no secret of this label in the run"
-    Some prk => match decode secretHex
-      Err why => "the secret is not hex: \{why}"
-      Ok bytes =>
-        if prkMatches prk bytes then
-          "match"
-        else
-          "the secret differs from the run's"
+-- | The verdict on the hex `secretHex` of a line against the run's `prk`.
+secretVerdict : Prk -> String -> KeyLogVerdict
+secretVerdict prk secretHex = match decode secretHex
+  Err why => Mismatch (NotHex why)
+  Ok bytes => if prkMatches prk bytes then Matches else Mismatch Differs
 
 -- # A recorded session
 

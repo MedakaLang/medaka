@@ -7,11 +7,12 @@
    A `Protection` is the traffic secret of one generation, the write key and
    IV made from it by `lib.key_schedule`, and the sequence number of the next
    record. The key, the IV and the secret are the opaque types of `xcrypto`,
-   so nothing here holds a secret as `Bytes`, and `Protection` has no `impl`
-   and no `deriving`: it cannot be compared, shown or hashed. The sequence
-   number is public. `protect` and `unprotect` return the state for the next
-   record, and `updated` makes the next generation from the traffic secret
-   and starts at 0 (RFC 8446 § 5.3, § 7.2).
+   so nothing here holds a secret as `Bytes`. `Protection` has no `impl` and
+   no `deriving` in `tls/lib`, and its constructor and fields are not
+   exported, so an `impl` written elsewhere cannot reach the secret, the key
+   or the IV. The sequence number is public. `protect` and `unprotect` return
+   the state for the next record, and `updated` makes the next generation from
+   the traffic secret and starts at 0 (RFC 8446 § 5.3, § 7.2).
 
    A sequence number is used once under one key only if the caller keeps an
    obligation that the type does not enforce, since a linear type is not
@@ -44,7 +45,7 @@
      application_data: unexpected_message.
 
    In both directions a sequence number at `sequenceLimit` is refused. That
-   is the largest `Int`, 2^62 - 1, so the sequence number stops 2^62 + 1
+   is the largest `Int`, 2^62 - 1, so the sequence number stops 3 * 2^62 + 1
    records short of the wrap at 2^64 that RFC 8446 § 5.3 forbids. On sending, a
    content, its type byte and its padding over 2^14 + 1 bytes, a negative
    padding, an empty handshake or alert content and a content of type
@@ -69,8 +70,15 @@ import xcrypto.lib.derive.{Iv, recordNonce}
 import xcrypto.lib.hkdf.{Prk}
 import xcrypto.lib.refusal.{Refusal}
 import lib.alert.{AlertDescription(..)}
-import lib.key_schedule.{nextTrafficSecret, writeIv, writeKey}
-import lib.record.{ContentType(..), Record(..), contentTypeCode}
+import lib.key_schedule.{nextTrafficSecret, writeIv, writeKey, zeros}
+import lib.record.{
+  ContentType(..),
+  Record(..),
+  contentTypeCode,
+  contentTypeOf,
+  legacyRecordVersion,
+  mustNotBeEmpty,
+}
 
 -- | One direction's key, IV, traffic secret and sequence number.
 export data Protection = Protection {
@@ -112,22 +120,22 @@ maxInnerPlaintext = 16385
 tagSize : Int
 tagSize = 16
 
--- | The legacy_record_version of a record sent.
-sentVersion : Int
-sentVersion = 771
-
 -- # The state
+
+-- | The protection of `secret` at sequence number `n`.
+protectionFrom : Prk -> Int -> Protection
+protectionFrom secret n = Protection {
+  traffic = secret,
+  key = writeKey secret,
+  iv = writeIv secret,
+  sequence = n,
+}
 
 -- | The protection of the generation that `secret` is the traffic secret
 -- of, at sequence number 0.
 export
 protectionOf : Prk -> Protection
-protectionOf secret = Protection {
-  traffic = secret,
-  key = writeKey secret,
-  iv = writeIv secret,
-  sequence = 0,
-}
+protectionOf secret = protectionFrom secret 0
 
 -- | The protection of `secret` at sequence number `n`, which is a public
 -- start for a test to reach `sequenceLimit`; a negative `n` is refused. No
@@ -135,15 +143,7 @@ protectionOf secret = Protection {
 export
 protectionAt : Prk -> Int -> Result ProtectionError Protection
 protectionAt secret n =
-  if n < 0 then
-    Err (SequenceOutOfRange n)
-  else
-    Ok Protection {
-      traffic = secret,
-      key = writeKey secret,
-      iv = writeIv secret,
-      sequence = n,
-    }
+  if n < 0 then Err (SequenceOutOfRange n) else Ok (protectionFrom secret n)
 
 -- | The next generation (RFC 8446 § 7.2): the traffic secret updated, its
 -- key and IV, sequence number 0.
@@ -166,10 +166,6 @@ protectionAlert _ = InternalError
 
 -- # Framing
 
--- | `n` zero bytes.
-zeros : Int -> Bytes
-zeros n = B.fromArrayAssumeByteDomain (arrayMakeWith n (_ => 0))
-
 -- | The five bytes before a fragment of `len` bytes: the outer type
 -- application_data, `version` and the length (RFC 8446 § 5.2).
 headerOf : Int -> Int -> Bytes
@@ -181,30 +177,31 @@ headerOf version len = B.fromArrayAssumeByteDomain [|
   len % 256,
 |]
 
--- | Whether a content of this type may not be empty (RFC 8446 § 5.4).
-mustNotBeEmpty : ContentType -> Bool
-mustNotBeEmpty Handshake = True
-mustNotBeEmpty AlertContent = True
-mustNotBeEmpty _ = False
-
 -- | The type an inner content type byte names, for the three a protected
 -- record may carry; `None` for change_cipher_spec and the rest.
 innerTypeOf : Int -> Option ContentType
-innerTypeOf 21 = Some AlertContent
-innerTypeOf 22 = Some Handshake
-innerTypeOf 23 = Some ApplicationData
-innerTypeOf _ = None
+innerTypeOf code = match contentTypeOf code
+  Some ChangeCipherSpec => None
+  other => other
 
 -- | The index of the last byte of `inner` at or before `i` that is not
--- zero, or -1 when all of them are.
-lastNonZero : Bytes -> Int -> Int
+-- zero, or `None` when all of them are.
+lastNonZero : Bytes -> Int -> Option Int
 lastNonZero inner i =
   if i < 0 then
-    -1
+    None
   else if U8.toInt inner[i] /= 0 then
-    i
+    Some i
   else
     lastNonZero inner (i - 1)
+
+-- | `Ok` while the sequence number of `state` is below `sequenceLimit`.
+underLimit : Protection -> Result ProtectionError Unit
+underLimit state =
+  if sequenceOf state >= sequenceLimit then
+    Err (SequenceExhausted (sequenceOf state))
+  else
+    Ok ()
 
 -- # Protect
 
@@ -221,18 +218,18 @@ protect : Protection ->
   Result ProtectionError (Bytes, Protection)
 protect state ct content padding =
   let size = B.length content
-  if sequenceOf state >= sequenceLimit then
-    Err (SequenceExhausted (sequenceOf state))
-  else if ct == ChangeCipherSpec then
-    Err ProtectedChangeCipherSpec
-  else if padding < 0 then
-    Err (NegativePadding padding)
-  else if size == 0 && mustNotBeEmpty ct then
-    Err (EmptyContent ct)
-  else if padding > maxInnerPlaintext - 1 - size then
-    Err (ContentTooLong size padding)
-  else
-    sealed state ct content padding
+  do
+    () <- underLimit state
+    if ct == ChangeCipherSpec then
+      Err ProtectedChangeCipherSpec
+    else if padding < 0 then
+      Err (NegativePadding padding)
+    else if size == 0 && mustNotBeEmpty ct then
+      Err (EmptyContent ct)
+    else if padding > maxInnerPlaintext - 1 - size then
+      Err (ContentTooLong size padding)
+    else
+      sealed state ct content padding
 
 -- | The sequence number of the next record.
 sequenceOf : Protection -> Int
@@ -257,7 +254,7 @@ sealed state ct content padding =
     B.fromArrayAssumeByteDomain [|contentTypeCode ct|],
     zeros padding,
   ]
-  let header = headerOf sentVersion (B.length inner + tagSize)
+  let header = headerOf legacyRecordVersion (B.length inner + tagSize)
   do
     nonce <- mapErr AeadRefused (recordNonce v n)
     body <- mapErr AeadRefused (seal k nonce header inner)
@@ -274,14 +271,14 @@ unprotect : Protection ->
   Record ->
   Result ProtectionError (ContentType, Bytes, Protection)
 unprotect state (Record { contentType = outer, legacyVersion = version, fragment = body }) =
-  if sequenceOf state >= sequenceLimit then
-    Err (SequenceExhausted (sequenceOf state))
-  else if outer /= ApplicationData then
-    Err (OuterTypeRefused outer)
-  else if B.length body < tagSize + 1 then
-    Err (BadTag (B.length body))
-  else
-    opened state version body
+  do
+    () <- underLimit state
+    if outer /= ApplicationData then
+      Err (OuterTypeRefused outer)
+    else if B.length body < tagSize + 1 then
+      Err (BadTag (B.length body))
+    else
+      opened state version body
 
 -- | `unprotect` of an application_data fragment of at least 17 bytes.
 opened : Protection ->
@@ -302,17 +299,16 @@ opened state version body =
 innerOf : Bytes -> Result ProtectionError (ContentType, Bytes)
 innerOf inner =
   let size = B.length inner
-  let last = lastNonZero inner (size - 1)
   if size > maxInnerPlaintext then
     Err (InnerTooLong size)
-  else if last < 0 then
-    Err AllZeroInner
-  else
-    let code = U8.toInt inner[last]
-    match innerTypeOf code
-      None => Err (InnerTypeRefused code)
-      Some ct =>
-        if last == 0 && mustNotBeEmpty ct then
-          Err (EmptyContent ct)
-        else
-          Ok (ct, B.take last inner)
+  else match lastNonZero inner (size - 1)
+    None => Err AllZeroInner
+    Some last =>
+      let code = U8.toInt inner[last]
+      match innerTypeOf code
+        None => Err (InnerTypeRefused code)
+        Some ct =>
+          if last == 0 && mustNotBeEmpty ct then
+            Err (EmptyContent ct)
+          else
+            Ok (ct, B.take last inner)

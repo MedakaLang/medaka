@@ -17,11 +17,12 @@
    under the probe reduced to skip the ladder (`sharedSeeds` empty), since a
    ladder is the slow part of an audit. In `recordNonce`: an `if` on the
    secret nonce byte, red at `O0`; a read of a two-element array at a secret
-   bit, red at `O0` and `O2`; and a `panic` guard on nonce byte 11 equal to a
-   constant that the nonce of sequence number 2 under the probe's `Iv`
-   reaches, red at `O0` and `O2`, while no sequence number the probe runs
-   meets it. In `lib.words.equalBit`, which every verdict ends in: a
-   comparison that stops at the first byte that differs.
+   bit, red at `O0` and `O2`; and a `panic` guard that compares a secret nonce
+   byte with a constant, the class of a secret compare that guards a failure,
+   red at `O0` and `O2` whether or not any input meets the constant (memcheck
+   flags the comparison on a tainted byte, not its outcome). In
+   `lib.words.equalBit`, which every verdict ends in: a comparison that stops
+   at the first byte that differs.
 
    This row lives apart from `constant_time_test.mdk` so that file's run
    time does not grow with the ladder's. Runs natively: the audit spawns
@@ -29,16 +30,23 @@
    subprocess extern. -}
 import bytes as B
 import hex.{encode}
-import lib.chacha20_poly1305.{
-  AeadNonce, aeadKeyFromBytes, aeadNonceFromBytes, seal
-}
+import lib.chacha20_poly1305.{AeadNonce, aeadNonceFromBytes, seal}
 import lib.derive.{expandAeadKey, expandIv, expandMacKey, mac, recordNonce}
 import lib.hkdf.{Prk, expand, extractWith, prkFromBytes}
 import lib.refusal.{Refusal}
 import lib.x25519.{privateKeyFromBytes, publicKeyFromBytes, scalarMult}
 import string.{join, replaceOnce}
-import test.{Expectation, expectAll, expectEqual, fail}
+import test.{Expectation, expectAll}
 import test_process.{underRoot}
+import testkit.derive_fixtures.{
+  bytes,
+  infoLengths,
+  infoOf,
+  peerOf,
+  prk,
+  sealedUnder,
+  sequences,
+}
 import testkit.ct_audit.{Level(..), Probe(..)}
 import testkit.ct_rows.{Auditor, mutantAudit, primitiveRow, redAudit}
 
@@ -60,33 +68,9 @@ deriveProbe () = Probe {
   ],
 }
 
-{- | Byte `i` of the public pattern for `seed` that the probe computes. It is
-   written again here, not shared with `derive_probe.mdk`: the probe is a
-   program of its own, so a pattern that drifted in one of them shows as an
-   output mismatch instead of agreeing with itself. -}
-derivePattern : Int -> Int -> Int
-derivePattern seed i = (i * 19 + seed * 43 + 5) % 256
-
-bytes : Int -> Int -> B.Bytes
-bytes seed n =
-  B.fromArrayAssumeByteDomain (arrayMakeWith n (derivePattern seed))
-
-infoOf : Int -> B.Bytes
-infoOf n = bytes (n + 10) n
-
-infoLengths : List Int
-infoLengths = [0, 13, 49, 55]
-
--- | 0, 1, 255, 2^32 and 2^62 - 1.
-sequences : List Int
-sequences = [0, 1, 255, 4294967296, 4611686018427387903]
-
+-- | The message lengths of the probe.
 messageLengths : List Int
 messageLengths = [0, 32, 64]
-
--- | The PRK the probe taints, here public.
-prk : Result Refusal Prk
-prk = prkFromBytes (bytes 1 32)
 
 outLine : String -> B.Bytes -> String
 outLine label out = join " " ["out", label, encode out]
@@ -104,16 +88,15 @@ infoLines p n = do
     outLine "mac.\{intToString n}" (mac (expandMacKey p info) (bytes 4 32)),
   ]
 
--- | `seal` under the probe's public key and `nonce`, over its 16-byte plaintext.
-sealedUnder : AeadNonce -> Result Refusal B.Bytes
-sealedUnder nonce = do
-  key <- aeadKeyFromBytes (bytes 7 32)
-  seal key nonce (bytes 3 0) (bytes 8 16)
+-- | `seal` under the probe's public key and `nonce`, over its 16-byte
+-- plaintext and no additional data.
+sealedProbe : AeadNonce -> Result Refusal B.Bytes
+sealedProbe nonce = sealedUnder (bytes 3 0) (bytes 8 16) nonce
 
 sequenceLine : Prk -> Int -> Result Refusal String
 sequenceLine p seq = do
   nonce <- recordNonce (expandIv p (infoOf 13)) seq
-  sealed <- sealedUnder nonce
+  sealed <- sealedProbe nonce
   Ok (outLine "nonce.\{intToString seq}" sealed)
 
 messageLines : Prk -> Int -> List String
@@ -124,11 +107,6 @@ messageLines p m = [
   "out ok.\{intToString m} 1",
   "out bad.\{intToString m} 0",
 ]
-
-peerOf : Int -> B.Bytes
-peerOf seed =
-  B.fromArrayAssumeByteDomain
-    (arrayMakeWith 32 (i => if i == 31 then 0x35 else derivePattern seed i))
 
 sharedLine : Prk -> Int -> Result Refusal String
 sharedLine salt seed = do
@@ -233,46 +211,16 @@ test "Derive mutant: a read of a two-element array at a secret bit in recordNonc
     redAudit "the array-read mutant at O2" ["O2:", "lib.derive"] (audit O2),
   ])
 
--- | The probe's `Iv` as bytes: 12 bytes of `expand` under its PRK and the
--- 13-byte `info`.
-probeIvBytes : Result Refusal B.Bytes
-probeIvBytes = do
-  p <- prk
-  expand p (infoOf 13) 12
-
-{- | Byte 11 of the nonce of sequence number 2 under the probe's `Iv`: the
-   last byte of the `Iv` xored with 2. No sequence number the probe runs has
-   2 as its low byte, so the probe never meets it. -}
-guardByte : Result Refusal Int
-guardByte = map (iv => bitXor (B.toArray iv)[11] 2) probeIvBytes
-
-test "Derive mutant: the guard byte is reached by the nonce of sequence number 2" =
-  expectEqual
-    (do
-      iv <- probeIvBytes
-      c <- guardByte
-      nonce <- aeadNonceFromBytes
-        (B.fromArrayAssumeByteDomain
-          (arrayMakeWith 12 (j => if j == 11 then c else (B.toArray iv)[j])))
-      sealedUnder nonce)
-    (do
-      p <- prk
-      nonce <- recordNonce (expandIv p (infoOf 13)) 2
-      sealedUnder nonce)
-
-test "Derive mutant: a reachable panic guard on a secret nonce byte in recordNonce is red at O0 and O2" =
-  match guardByte
-    Err e => fail "the guard byte could not be computed: \{e}"
-    Ok c => deriveMutant
-      nonceByteText
-      """    let nonceByte j =
+test "Derive mutant: a panic guard that compares a secret nonce byte with a constant in recordNonce is red at O0 and O2" = deriveMutant
+  nonceByteText
+  """    let nonceByte j =
       let b = U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (sequenceByte seq j))
-      if j == 11 && b == \{intToString c} then panic "derive: guard" else b
+      if j == 11 && b == 90 then panic "derive: guard" else b
 """
-      (audit => expectAll [
-        redAudit "the guard mutant at O0" ["O0:", "lib.derive"] (audit O0),
-        redAudit "the guard mutant at O2" ["O2:", "lib.derive"] (audit O2),
-      ])
+  (audit => expectAll [
+    redAudit "the guard mutant at O0" ["O0:", "lib.derive"] (audit O0),
+    redAudit "the guard mutant at O2" ["O2:", "lib.derive"] (audit O2),
+  ])
 
 -- # A mutant of the shared verdict
 

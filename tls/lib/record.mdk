@@ -90,6 +90,12 @@ public export data Record = Record {
   fragment : Bytes,
 } deriving (Eq, Debug)
 
+-- | The `legacy_record_version` of every record a TLS 1.3 sender writes after
+-- its first ClientHello (RFC 8446 § 5.1), `0x0303`.
+export
+legacyRecordVersion : Int
+legacyRecordVersion = 0x0303
+
 -- | The longest plaintext fragment, 2^14 bytes (RFC 8446 § 5.1).
 export
 maxPlaintext : Int
@@ -113,6 +119,7 @@ headerSize : Int
 headerSize = lengthOffset + 2
 
 -- | The type a code names; `None` for any other code.
+export
 contentTypeOf : Int -> Option ContentType
 contentTypeOf 20 = Some ChangeCipherSpec
 contentTypeOf 21 = Some AlertContent
@@ -125,7 +132,8 @@ limitOf : ContentType -> Int
 limitOf ApplicationData = maxCiphertext
 limitOf _ = maxPlaintext
 
--- | Whether a record of this type may not be empty.
+-- | Whether a record of this type may not be empty (RFC 8446 § 5.1, § 5.4).
+export
 mustNotBeEmpty : ContentType -> Bool
 mustNotBeEmpty Handshake = True
 mustNotBeEmpty AlertContent = True

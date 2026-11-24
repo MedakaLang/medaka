@@ -2,10 +2,10 @@
 
    The vendored rows read the RFC 8448 text and grade every block of a kind
    the schedule produces; the counts of the loader are compared with the
-   census typed once below (`F1` of the sprint contract). A block is graded
-   by the verdict of an equality, never by revealing a secret: a `Prk` by
-   `prkMatches`, an `Iv` by `ivMatches`, a tag by `mac` (a sent
-   verify_data is public).
+   counts typed once below, taken from `tls/test/vectors/rfc8448.txt`. A
+   block is graded by the verdict of an equality, never by revealing a
+   secret: a `Prk` by `prkMatches`, an `Iv` by `ivMatches`, a tag by `mac` (a
+   sent verify_data is public).
 
    - `info` (101): `hkdfLabel` of the step's label, its context (the `hash`
      block, none for a Finished or a key or an IV) and the octet count of
@@ -37,7 +37,9 @@
 
    `writeKey` at 32 bytes and `nextTrafficSecret` are graded against
    `hkdf.expand` of `hkdfLabel` only: RFC 8448 has AES-128 keys and no key
-   update, so the independent rows for them are the next slice's.
+   update, so no vector of it grades them. `record_protection_test.mdk`
+   reaches generations 1 to 3 through them against records of Python's
+   cryptography package.
 
    Runs natively: the vendored rows read a file. -}
 import bytes.{Bytes}
@@ -72,7 +74,7 @@ import testkit.schedule_trace.{
   stepLabel,
   stepsOf,
 }
-import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows, zeros}
 import lib.key_schedule.{
   clientApplicationTrafficLabel,
   clientHandshakeTrafficLabel,
@@ -170,6 +172,23 @@ countBlocks fields blocks = count (isNamed fields) blocks
 isNamed : List String -> Block -> Bool
 isNamed fields b = elem b.field fields
 
+{- | The vendored blocks named `kind` number `total`, as do the steps that
+   hold every field of `fields`, and every row of `row` over those steps
+   holds. -}
+vendoredRows : List Block ->
+  Int ->
+  String ->
+  List String ->
+  (Step -> List (String, Expectation)) ->
+  Expectation
+vendoredRows blocks total kind fields row =
+  let steps = stepsHolding fields blocks
+  expectAll [
+    expectEqual total (countBlocks [kind] blocks),
+    expectEqual total (length steps),
+    expectRows (flatMap row steps),
+  ]
+
 -- | The context a step's label takes: its hash block, or none.
 contextOf : Step -> Bytes
 contextOf step = optionOr none (blockOf "hash" step)
@@ -229,10 +248,6 @@ test "hkdfLabel: the length field is the size asked for in two bytes, and the co
 -- | The label of `n` letters.
 aLabel : Int -> String
 aLabel n = join "" (replicate n "a")
-
--- | `n` zero bytes.
-zeros : Int -> Bytes
-zeros n = asBytes (replicate n 0)
 
 -- | A fixed private key for rows that need one.
 aPrivate : PrivateKey
@@ -402,12 +417,12 @@ ivRow step =
 
 test "vendored: the 21 iv expanded blocks are expandIv under the stated info and writeIv of the PRK" = withVendoredBlocks
   (blocks =>
-    let steps = stepsHolding ["PRK", "iv info", "iv expanded"] blocks
-    expectAll [
-      expectEqual ivCount (countBlocks ["iv expanded"] blocks),
-      expectEqual ivCount (length steps),
-      expectRows (flatMap ivRow steps),
-    ])
+    vendoredRows
+      blocks
+      ivCount
+      "iv expanded"
+      ["PRK", "iv info", "iv expanded"]
+      ivRow)
 
 -- | The rows of one `key expanded` block, 16 bytes.
 keyRow : Step -> List (String, Expectation)
@@ -432,12 +447,12 @@ keyRow step =
 
 test "vendored: the 21 key expanded blocks are hkdf.expand at 16 bytes under the stated info and under hkdfLabel key" = withVendoredBlocks
   (blocks =>
-    let steps = stepsHolding ["PRK", "key info", "key expanded"] blocks
-    expectAll [
-      expectEqual keyCount (countBlocks ["key expanded"] blocks),
-      expectEqual keyCount (length steps),
-      expectRows (flatMap keyRow steps),
-    ])
+    vendoredRows
+      blocks
+      keyCount
+      "key expanded"
+      ["PRK", "key info", "key expanded"]
+      keyRow)
 
 -- | The rows of one `secret` block.
 secretRow : Step -> List (String, Expectation)
@@ -465,14 +480,10 @@ secretRow step =
       _ => [])
 
 test "vendored: the 15 secret blocks are extract under the stated salt (none: all zero octets), the 10 stated salts also extractWith" = withVendoredBlocks
-  (blocks =>
-    let steps = stepsHolding ["IKM", "secret"] blocks
-    expectAll [
-      expectEqual secretCount (countBlocks ["secret"] blocks),
-      expectEqual secretCount (length steps),
-      expectEqual saltCount (countBlocks ["salt"] blocks),
-      expectRows (flatMap secretRow steps),
-    ])
+  (blocks => expectAll [
+    vendoredRows blocks secretCount "secret" ["IKM", "secret"] secretRow,
+    expectEqual saltCount (countBlocks ["salt"] blocks),
+  ])
 
 -- | The transcript hash a Finished step is computed over: the hash of the
 -- messages before it, or, for a PSK binder, its `binder hash` block.
@@ -511,13 +522,12 @@ finishedRow messages step =
 
 test "vendored: the 11 finished blocks are mac of finishedKey of the PRK over the transcript hash, or the binder hash" = withVendoredBlocks
   (blocks =>
-    let messages = messagesOf blocks
-    let steps = stepsHolding ["PRK", "info", "expanded", "finished"] blocks
-    expectAll [
-      expectEqual finishedCount (countBlocks ["finished"] blocks),
-      expectEqual finishedCount (length steps),
-      expectRows (flatMap (finishedRow messages) steps),
-    ])
+    vendoredRows
+      blocks
+      finishedCount
+      "finished"
+      ["PRK", "info", "expanded", "finished"]
+      (finishedRow (messagesOf blocks)))
 
 -- # The chain from the private keys
 
@@ -593,7 +603,7 @@ data Inputs = Inputs {
 -- | The hash of the messages of section `section` through `point`.
 hashAt : Int -> List Message -> Point -> Result String Bytes
 hashAt section messages point =
-  mapErr debug (hashOf (messagesThrough point section messages))
+  messagesThrough point section messages |> hashOf |> mapErr debug
 
 -- | The inputs of section `section`, or why they are missing.
 inputsOf : Int -> List Step -> List Message -> Result String Inputs
@@ -742,8 +752,7 @@ test "vendored: the chain from the private keys of sections 3, 6 and 7 reproduce
     let messages = messagesOf blocks
     expectAll
       (map
-        (section => expectAll [
-          expectEqual chainRowCount (length (chainOf section steps messages)),
-          expectRows (chainOf section steps messages),
-        ])
+        (section =>
+          let rows = chainOf section steps messages
+          expectAll [expectEqual chainRowCount (length rows), expectRows rows])
         chainSections))

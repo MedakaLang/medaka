@@ -153,15 +153,12 @@ infoOf label context size =
 
 -- # The chain
 
--- | No bytes.
-noBytes : Bytes
-noBytes = empty
-
 -- | The hash of the empty transcript.
 emptyHash : Bytes
-emptyHash = sha256 noBytes
+emptyHash = sha256 empty
 
 -- | `size` zero bytes.
+export
 zeros : Int -> Bytes
 zeros size = B.fromArrayAssumeByteDomain (arrayMakeWith size (_ => 0))
 
@@ -176,7 +173,7 @@ deriveSecret secret label context =
    empty salt. -}
 export
 earlySecret : Prk
-earlySecret = extract noBytes (zeros secretSize)
+earlySecret = extract empty (zeros secretSize)
 
 {- | The handshake secret: the extract of the X25519 shared secret of `k`
    and `u` under `Derive-Secret(earlySecret, "derived", "")`, or the
@@ -198,20 +195,20 @@ masterSecret handshake =
 {- | The Finished key of a traffic secret (RFC 8446 § 4.4.4). -}
 export
 finishedKey : Prk -> MacKey
-finishedKey base = expandMacKey base (infoOf finishedLabel noBytes secretSize)
+finishedKey base = expandMacKey base (infoOf finishedLabel empty secretSize)
 
 {- | The AEAD write key of a traffic secret (RFC 8446 § 7.3). -}
 export
 writeKey : Prk -> AeadKey
-writeKey secret = expandAeadKey secret (infoOf keyLabel noBytes secretSize)
+writeKey secret = expandAeadKey secret (infoOf keyLabel empty secretSize)
 
 {- | The write IV of a traffic secret (RFC 8446 § 7.3). -}
 export
 writeIv : Prk -> Iv
-writeIv secret = expandIv secret (infoOf ivLabel noBytes ivSize)
+writeIv secret = expandIv secret (infoOf ivLabel empty ivSize)
 
 {- | The next generation of a traffic secret (RFC 8446 § 7.2). -}
 export
 nextTrafficSecret : Prk -> Prk
 nextTrafficSecret secret =
-  expandPrk secret (infoOf trafficUpdateLabel noBytes secretSize)
+  expandPrk secret (infoOf trafficUpdateLabel empty secretSize)

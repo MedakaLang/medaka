@@ -4,7 +4,7 @@
    `withServer dir body` writes a self-signed certificate and its key into
    `dir` (a new certificate for every call), starts
 
-   > openssl s_server -accept 0 -naccept 1 -tls1_3 -rev
+   > openssl s_server -accept 0 -naccept 1 -tls1_3 -rev -msg
    >   -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups X25519
    >   -cert <dir>/cert.pem -key <dir>/key.pem -keylogfile <dir>/keylog.txt
 
@@ -18,7 +18,9 @@
    code here can catch a panic.
 
    `-rev` makes the server answer each line it reads with the line reversed
-   and newline-terminated, which gives a test a reply it can state.
+   and newline-terminated, which gives a test a reply it can state. `-msg`
+   makes it print each protocol message it reads and writes, which the live
+   test reads for the KeyUpdate and the close_notify.
 
    `openssl` missing, or unable to make the certificate or start, is an
    `Err` that names the tool: the live test fails, it never skips.
@@ -179,7 +181,7 @@ portOf text = findMap portOfLine (lines text)
   where
     portOfLine line =
       if startsWith "ACCEPT " line then do
-        digits <- last (split ":" (trim line))
+        digits <- trim line |> split ":" |> last
         toInt digits
       else
         None
@@ -248,18 +250,18 @@ finish : Process p ->
   String ->
   <Exec p, Clock, FileRead> ServerEnd
 finish p out err keyLogPath =
-  let own = awaitExit p out err exitSeconds (monotonic ())
-  let (status, killed) = match own
+  let waitFor secs = awaitExit p out err secs (monotonic ())
+  let (status, killed) = match waitFor exitSeconds
     Some s => (Some s, False)
     None =>
       bestEffort
         "a signal that fails leaves the kill below"
         (signal p Terminate)
-      match awaitExit p out err graceSeconds (monotonic ())
+      match waitFor graceSeconds
         Some s => (Some s, True)
         None =>
           bestEffort "a kill that fails shows as no exit status" (signal p Kill)
-          (awaitExit p out err graceSeconds (monotonic ()), True)
+          (waitFor graceSeconds, True)
   bestEffort "the output kept so far is what is reported" (drainBoth p out err)
   bestEffort
     "a handle that cannot be released is reported by its status"
@@ -276,8 +278,9 @@ finish p out err keyLogPath =
 
 {- | Starts the server in `dir` (the caller makes and removes it), runs `body`
    on its port, and stops the server. The result is `body`'s value and what
-   the server left; an `Err` of `body` or of the start carries the server's
-   output. -}
+   the server left. An `Err` of `body` or of the wait for the port carries the
+   server's output; an `Err` of the start itself is a fixed message that
+   names the tool. -}
 export
 withServer : String ->
   (ServerInfo -> <e> Result String a) ->
@@ -289,9 +292,9 @@ withServer dir body = do
     Err (StartRejected why) =>
       Err
         "openssl s_server could not be started (\{rejection why}): the `openssl` command line tool is needed on PATH"
-    Err (StartCleanupPending _ _) =>
+    Err (StartCleanupPending why _) =>
       Err
-        "openssl s_server could not be started and its launch is not cleaned up"
+        "openssl s_server could not be started (\{rejection why}) and the half-launched process may still run: stop any `openssl s_server` left (`pgrep -a openssl`) and run the test again"
     Ok p => runStarted p dir body
 
 -- | The part of a refused launch a message can name.

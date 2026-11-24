@@ -1,0 +1,60 @@
+{- | The public inputs that `xcrypto/test/derive_test.mdk` and
+   `xcrypto/test/constant_time_derive_test.mdk` both feed to `lib.derive`:
+   the byte pattern, the PRK, the `info` of each length, the sequence numbers,
+   the peer's public value, and a `seal` that turns a nonce into bytes a row
+   can compare.
+
+   The pattern is the one `xcrypto/test/ct/derive_probe.mdk` computes, written
+   again here and not imported by the probe: the probe is a program of its
+   own, so a pattern that drifted in one of them shows as an output mismatch
+   in the constant-time test instead of agreeing with itself. -}
+import bytes as B
+import lib.chacha20_poly1305.{AeadNonce, aeadKeyFromBytes, seal}
+import lib.hkdf.{Prk, prkFromBytes}
+import lib.refusal.{Refusal}
+
+-- | Byte `i` of the public pattern for `seed`.
+export
+derivePattern : Int -> Int -> Int
+derivePattern seed i = (i * 19 + seed * 43 + 5) % 256
+
+-- | `n` bytes of the pattern for `seed`.
+export
+bytes : Int -> Int -> B.Bytes
+bytes seed n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (derivePattern seed))
+
+-- | The PRK the rows expand, and the probe taints.
+export
+prk : Result Refusal Prk
+prk = prkFromBytes (bytes 1 32)
+
+-- | The `info` of `n` bytes.
+export
+infoOf : Int -> B.Bytes
+infoOf n = bytes (n + 10) n
+
+-- | The `info` lengths of the probe: 0, 13, 49 and 55 bytes.
+export
+infoLengths : List Int
+infoLengths = [0, 13, 49, 55]
+
+-- | The probe's sequence numbers: 0, 1, 255, 2^32 and 2^62 - 1.
+export
+sequences : List Int
+sequences = [0, 1, 255, 4294967296, 4611686018427387903]
+
+-- | The peer `u` of `seed`: the pattern with bit 255 clear.
+export
+peerOf : Int -> B.Bytes
+peerOf seed =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith 32 (i => if i == 31 then 0x35 else derivePattern seed i))
+
+-- | `seal` under the fixed key `bytes 7 32` and `nonce`, over `aad` and
+-- `plaintext`.
+export
+sealedUnder : B.Bytes -> B.Bytes -> AeadNonce -> Result Refusal B.Bytes
+sealedUnder aad plaintext nonce = do
+  key <- aeadKeyFromBytes (bytes 7 32)
+  seal key nonce aad plaintext

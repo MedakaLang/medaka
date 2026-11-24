@@ -18,12 +18,13 @@
    under the server's own key so only the Finished is wrong), and one bit of
    the client's X25519 private key.
 
-   Runs natively only for the 4 MB of hashing a replay does; no file but the
+   Runs natively only: a replay hashes and opens the whole recorded stream,
+   which the interpreter does too slowly to use (design D15). No file but the
    fixture is read. -}
 import bytes.{Bytes}
 import bytes as B
 import crypto.sha256.{sha256}
-import list.{drop, findMap, take}
+import list.{drop, lookup, take}
 import list as L
 import test.{
   Expectation(..),
@@ -33,7 +34,6 @@ import test.{
   expectTrue,
   fail,
 }
-import test_process.{underRoot}
 import u8 as U8
 import xcrypto.lib.x25519.{
   privateKeyFromBytes,
@@ -57,33 +57,21 @@ import lib.record_protection.{
 import lib.wire.{readerOf, remaining}
 import testkit.loopback.{
   ClientError(..),
+  KeyLogVerdict(..),
   Outcome(..),
   Recording(..),
+  Why(..),
+  byLabel,
   clientAlert,
+  expectedGrades,
   keyLogGrades,
   recordingOf,
   reversePlan,
   runClient,
 }
-
--- | The label and verdict of every key log line the session has, ordered as
--- the log of OpenSSL 3.5.7 orders them for a client KeyUpdate that asks for
--- an answer.
-expectedGrades : List (String, String)
-expectedGrades = [
-  ("SERVER_HANDSHAKE_TRAFFIC_SECRET", "match"),
-  ("CLIENT_HANDSHAKE_TRAFFIC_SECRET", "match"),
-  ("EXPORTER_SECRET", "match"),
-  ("SERVER_TRAFFIC_SECRET_0", "match"),
-  ("CLIENT_TRAFFIC_SECRET_0", "match"),
-  ("CLIENT_TRAFFIC_SECRET_N", "match"),
-  ("SERVER_TRAFFIC_SECRET_N", "match"),
-]
+import testkit.record_loopback.{fixturePath}
 
 -- # The recording and the replay
-
-fixturePath : Unit -> <Env "MEDAKA_ROOT"> String
-fixturePath () = underRoot "tls/test/recorded/openssl_session.json"
 
 -- | The recording of the fixture, or why it cannot be read.
 loaded : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Recording
@@ -128,9 +116,13 @@ withRecording check = match loaded ()
   Ok recording => check recording
 
 -- | The graded key log of a replay that completed.
-gradesOf : Recording -> Outcome -> List (String, String)
+gradesOf : Recording -> Outcome -> List (String, KeyLogVerdict)
 gradesOf recording outcome =
-  keyLogGrades (B.take 32 recording.entropy) outcome.secrets recording.keyLog
+  byLabel
+    (keyLogGrades
+      (B.take 32 recording.entropy)
+      outcome.secrets
+      recording.keyLog)
 
 -- | The claims of a replay that completed, one row each.
 claims : Recording -> Outcome -> Int -> Expectation
@@ -193,9 +185,9 @@ flipped i bytes =
 recordAt : Int -> Bytes -> Option (Int, Record)
 recordAt index stream = L.get index (recordsOf stream)
 
--- | The records of the server stream before the Finished: the ServerHello,
--- a change_cipher_spec, then four protected records: EncryptedExtensions,
--- Certificate, CertificateVerify and Finished.
+-- | The index of the server Finished among the records of the server stream.
+-- Before it come the ServerHello, a change_cipher_spec, and the protected
+-- EncryptedExtensions, Certificate and CertificateVerify.
 finishedIndex : Int
 finishedIndex = 5
 
@@ -227,17 +219,11 @@ finishedIsLastOf recording outcome = match finishedOf recording outcome
   Some (_, _, content, _) =>
     expectEqual (20, 36) (U8.toInt content[0], B.length content)
 
--- | The offset and length of record 5, its state before it, its content and
--- the content type.
+-- | The offset and length of record 5, the content it opens to, and the
+-- protection that opens it.
 finishedOf : Recording -> Outcome -> Option (Int, Int, Bytes, Protection)
 finishedOf recording outcome = do
-  secret <- findMap
-    (pair =>
-      if fst pair == "SERVER_HANDSHAKE_TRAFFIC_SECRET" then
-        Some (snd pair)
-      else
-        None)
-    outcome.secrets
+  secret <- lookup "SERVER_HANDSHAKE_TRAFFIC_SECRET" outcome.secrets
   protections <- openedBefore
     (protectionOf secret)
     (take 3 (drop 2 (recordsOf recording.server)))
@@ -323,32 +309,26 @@ reseal state content = match protect state Handshake content 0
 -- | The client handshake traffic secret derived from `priv`, the recorded
 -- ClientHello and ServerHello and the server's key share, graded against the
 -- recorded key log.
-clientHandshakeGrade : Recording -> Bytes -> Option (String, String)
+clientHandshakeGrade : Recording -> Bytes -> Option KeyLogVerdict
 clientHandshakeGrade recording seed = do
   (_, hello) <- recordAt 0 recording.client
   (_, serverHello) <- recordAt 0 recording.server
   let helloMessage = hello.fragment
   let share = B.drop (B.length serverHello.fragment - 32) serverHello.fragment
-  priv <- okOf (privateKeyFromBytes (B.drop 64 seed))
-  server <- okOf (publicKeyFromBytes share)
-  hs <- okOf (handshakeSecret priv server)
+  priv <- fromResult (privateKeyFromBytes (B.drop 64 seed))
+  server <- fromResult (publicKeyFromBytes share)
+  hs <- fromResult (handshakeSecret priv server)
   let secret =
     deriveSecret
       hs
       clientHandshakeTrafficLabel
       (sha256 (B.concat [helloMessage, serverHello.fragment]))
-  findMap
-    (pair =>
-      if fst pair == clientHandshakeTrafficLabelLog then Some pair else None)
+  lookup
+    clientHandshakeTrafficLabelLog
     (keyLogGrades
       (B.take 32 seed)
       [(clientHandshakeTrafficLabelLog, secret)]
       recording.keyLog)
-
--- | The value of an `Ok`, if it is one.
-okOf : Result e a -> Option a
-okOf (Ok a) = Some a
-okOf (Err _) = None
 
 clientHandshakeTrafficLabelLog : String
 clientHandshakeTrafficLabelLog = "CLIENT_HANDSHAKE_TRAFFIC_SECRET"
@@ -359,13 +339,10 @@ test "control: the client's X25519 key one bit off is refused at the first encry
     let (refused, _) = replay recording other recording.server 97
     expectAll [
       expectEqual
-        (Some (clientHandshakeTrafficLabelLog, "match"))
+        (Some Matches)
         (clientHandshakeGrade recording recording.entropy),
       expectEqual
-        (Some (
-          clientHandshakeTrafficLabelLog,
-          "the secret differs from the run's",
-        ))
+        (Some (Mismatch Differs))
         (clientHandshakeGrade recording other),
       expectEqual (Some BadRecordMac) (alertOfRun refused),
     ])

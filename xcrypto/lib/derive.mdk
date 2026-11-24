@@ -10,15 +10,19 @@
    `recordNonce iv seq` is the nonce of record `seq` (RFC 8446 § 5.3): the
    12 bytes of `iv` xored with `seq` as 8 big-endian bytes left-padded with
    zeros, refused with `OutOfRange` for a `seq` outside `0` to `2^62 - 1`,
-   the largest `Int`. `extractShared salt k u` is `lib.hkdf.extractWith salt` of
-   X25519(`k`, `u`), or `Err ZeroSharedSecret` when that value is all zero.
-   `mac key message` is the 32-byte HMAC-SHA-256 tag; a tag that is sent,
-   such as the verify_data of a TLS Finished, is public. `macVerify key message tag` and
-   `ivMatches iv bytes` are equality with given bytes as a `Bool`.
+   the largest `Int`. `extractShared salt k u` is `lib.hkdf.extractWith salt`
+   of X25519(`k`, `u`), or `Err ZeroSharedSecret` when that value is all
+   zero. `mac key message` is the 32-byte HMAC-SHA-256 tag; a tag that is
+   sent, such as the verify_data of a TLS Finished, is public.
+   `macVerify key message tag` and `ivMatches iv bytes` are equality with
+   given bytes as a `Bool`.
 
-   `Iv` and `MacKey` have no constructor outside this module, no `impl` and
-   no `deriving`: `==`, `debug`, string interpolation and `hash` of one do
-   not type check, and nothing exported gives their bytes back.
+   `Iv` and `MacKey` have no constructor outside this module, and neither
+   this module nor any other of `lib/` and `vartime/` has an `impl` or a
+   `deriving` for them, so `==`, `debug`, string interpolation and `hash` of
+   one do not type check against this library. An `impl` written in another
+   project type-checks, but it cannot reach the bytes: nothing exported gives
+   them back, and the constructor and the fields are out of reach.
 
    # Constant time
 
@@ -34,9 +38,9 @@
    `lib.hkdf.prkCheck`: each is `lib.words.equalBit` of the expected bytes and
    the given ones, which ors the xor of each pair into an accumulator, reduces
    it to a bit with `lib.words.isZero`, and branches on the two public lengths
-   only, so a tag that is not 32 bytes gives 0. `macVerify` and `ivMatches` are the one
-   place each bit is branched on, the declassification points, in wrappers
-   the audit does not enter.
+   only, so a tag that is not 32 bytes gives 0. `macVerify` and `ivMatches`
+   are the one place each bit is branched on, the declassification points, in
+   wrappers the audit does not enter.
 
    `extractShared` branches on the bit `lib.x25519.zeroCheck` gives for the
    shared secret: a second declassification point of the bit that
@@ -131,8 +135,9 @@ recordNonce (Iv iv) seq =
   else
     let nonceByte j =
       U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (sequenceByte seq j))
-    aeadNonceFromBytes
-      (B.fromArrayAssumeByteDomain (arrayMakeWith ivLength nonceByte))
+    arrayMakeWith ivLength nonceByte
+      |> B.fromArrayAssumeByteDomain
+      |> aeadNonceFromBytes
 
 {- | `extractWith salt` of the X25519 shared secret of `k` and the peer's
    `u`, or `Err ZeroSharedSecret` when that secret is all zero

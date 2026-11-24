@@ -24,7 +24,7 @@
    `tls/lib`; the bytes it is compared with are the vendored blocks. -}
 import bytes.{Bytes}
 import bytes as B
-import list.{filter, findIndex, indexed, reverse, take, takeWhile}
+import list.{filter, findIndex, indexed, reverse, span, take}
 import string.{indexOf, startsWith, stripPrefix}
 import string as S
 import u8 as U8
@@ -33,6 +33,7 @@ import lib.codec_error.{CodecError}
 import lib.transcript.{
   Transcript,
   addMessage,
+  clientHelloType,
   emptyTranscript,
   retryTranscript,
   transcriptHash,
@@ -79,7 +80,7 @@ stepsOf blocks = stepsFrom (indexed blocks)
 stepsFrom : List (Int, Block) -> List Step
 stepsFrom [] = []
 stepsFrom ((i, b) :: rest) =
-  let (same, later) = spanSame b rest
+  let (same, later) = span (p => sameStep b (snd p)) rest
   Step {
       section = b.section,
       actor = b.actor,
@@ -88,14 +89,6 @@ stepsFrom ((i, b) :: rest) =
       blocks = b :: map snd same,
     }
     :: stepsFrom later
-
-spanSame : Block -> List (Int, Block) -> (List (Int, Block), List (Int, Block))
-spanSame b xs = (takeWhile (p => sameStep b (snd p)) xs, dropWhileSame b xs)
-
-dropWhileSame : Block -> List (Int, Block) -> List (Int, Block)
-dropWhileSame _ [] = []
-dropWhileSame b (x :: xs) =
-  if sameStep b (snd x) then dropWhileSame b xs else x :: xs
 
 -- | A row label for `step`: its section, actor and line.
 export
@@ -236,7 +229,7 @@ messagesBefore section at all =
 
 -- | Whether `message` is a ClientHello.
 isClientHello : Bytes -> Bool
-isClientHello message = map U8.toInt (B.get 0 message) == Some 1
+isClientHello message = map U8.toInt (B.get 0 message) == Some clientHelloType
 
 {- | The transcript of `messages`: each added in order, the first replaced
    by its message_hash when the messages hold a second ClientHello. -}

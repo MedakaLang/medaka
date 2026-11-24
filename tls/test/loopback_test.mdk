@@ -21,73 +21,28 @@
 import bytes.{Bytes}
 import bytes as B
 import io.{runVerb}
-import list.{sortBy}
-import net.{Connection, close, connect, recv, sendAll, setTimeout}
 import process.{ExitStatus(..)}
 import string.{contains}
 import test.{Expectation(..), expectAll, expectEqual, expectTrue, fail}
 import test_process.{scratchDir}
-import time.{seconds}
 import testkit.loopback.{
   Outcome(..),
-  Plan,
+  byLabel,
   entropyFor,
+  expectedGrades,
   keyLogGrades,
-  reversePlan,
-  runClient,
 }
-import testkit.openssl_server.{ServerEnd(..), ServerInfo(..), withServer}
+import testkit.openssl_server.{ServerEnd(..), withServer}
+import testkit.record_loopback.{session}
 
--- | The lines the client sends and the replies OpenSSL's `-rev` gives, which
--- were read off `openssl s_client` by hand before the test was written.
-requestOne : String
-requestOne = "hello medaka\n"
-
+-- | The replies OpenSSL's `-rev` gives to the two requests of
+-- `testkit.record_loopback`, which were read off `openssl s_client` by hand
+-- before the test was written.
 replyOne : String
 replyOne = "akadem olleh\n"
 
-requestTwo : String
-requestTwo = "after update\n"
-
 replyTwo : String
 replyTwo = "etadpu retfa\n"
-
-plan : Plan
-plan = reversePlan (B.encodeUtf8 requestOne) (B.encodeUtf8 requestTwo)
-
--- | The label and verdict of every key log line a session is expected to
--- have, ordered by label.
-expectedGrades : List (String, String)
-expectedGrades = [
-  ("CLIENT_HANDSHAKE_TRAFFIC_SECRET", "match"),
-  ("CLIENT_TRAFFIC_SECRET_0", "match"),
-  ("CLIENT_TRAFFIC_SECRET_N", "match"),
-  ("EXPORTER_SECRET", "match"),
-  ("SERVER_HANDSHAKE_TRAFFIC_SECRET", "match"),
-  ("SERVER_TRAFFIC_SECRET_0", "match"),
-  ("SERVER_TRAFFIC_SECRET_N", "match"),
-]
-
--- | The sending half of the loopback link.
-sendOn : Connection "127.0.0.1" -> Bytes -> <Net "127.0.0.1"> Result String Unit
-sendOn conn bytes = sendAll conn bytes
-
--- | The receiving half of the loopback link.
-receiveOn : Connection "127.0.0.1" ->
-  Unit ->
-  <Net "127.0.0.1"> Result String Bytes
-receiveOn conn _ = recv conn 4096
-
--- | Connects to the server and plays the session over the socket.
-session : Bytes -> ServerInfo -> <Net "127.0.0.1"> Result String Outcome
-session entropy info = match connect "127.0.0.1" info.port
-  Err why => Err "could not connect to the server: \{why}"
-  Ok conn => match setTimeout conn (seconds 20)
-    Err why => Err "could not set the socket timeout: \{why}"
-    Ok _ =>
-      let result = runClient entropy plan (sendOn conn) (receiveOn conn)
-      bestEffort "the connection is closed whatever the run gave" (close conn)
-      mapErr (why => "the client stopped: \{debug why}") result
 
 -- | How the server ended, in words a failure can show.
 exitText : Option ExitStatus -> String
@@ -103,9 +58,7 @@ grade entropy outcome ended = expectAll [
   expectTrue outcome.serverClosed,
   expectEqual
     expectedGrades
-    (sortBy
-      (a b => compare (fst a) (fst b))
-      (keyLogGrades (B.take 32 entropy) outcome.secrets ended.keyLog)),
+    (byLabel (keyLogGrades (B.take 32 entropy) outcome.secrets ended.keyLog)),
   expectEqual "exited 0" (exitText ended.exit),
   expectTrue (not ended.killed),
   expectTrue
@@ -125,7 +78,7 @@ test "live: handshake, data both ways, KeyUpdate, close_notify, and the key log"
     Err why => fail "no scratch directory: \{why}"
     Ok dir =>
       let entropy = entropyFor "medaka tls loopback live"
-      let graded = match withServer dir (session entropy)
+      let graded = match withServer dir (session entropy (Ref []))
         Err why => fail why
         Ok (outcome, ended) => grade entropy outcome ended
       let removed = runVerb "rm" ["-rf", dir]

@@ -14,6 +14,9 @@
    the digest, the size and the OpenSSL version a row of
    `tls/test/RECORDED.toml` states, and the key log grades.
 
+   The requests, the socket link and `session` are exported, and the live
+   test of `tls/test/loopback_test.mdk` runs the same session through them.
+
    What a second recording changes: the server's X25519 key, its `random`,
    its certificate and signature, the tickets and every record it seals, so
    every byte of the server and client streams and the key log's secrets.
@@ -30,6 +33,7 @@ import string.{join, trim}
 import test_process.{boundedVerbSeconds, scratchDir, underRoot}
 import time.{seconds}
 import testkit.loopback.{
+  KeyLogVerdict(..),
   Outcome(..),
   Recording(..),
   entropyFor,
@@ -44,20 +48,28 @@ import testkit.openssl_server.{ServerEnd(..), ServerInfo(..), withServer}
 recordedEntropyLabel : String
 recordedEntropyLabel = "medaka tls loopback recorded"
 
+-- | The first request line of the session.
+export
 requestOne : String
 requestOne = "hello medaka\n"
 
+-- | The second request line, sent after the KeyUpdate.
+export
 requestTwo : String
 requestTwo = "after update\n"
 
 -- | Where the fixture goes, under the root of the tree.
+export
 fixturePath : Unit -> <Env "MEDAKA_ROOT"> String
 fixturePath () = underRoot "tls/test/recorded/openssl_session.json"
 
+-- | The sending half of the loopback link.
+export
 sendOn : Connection "127.0.0.1" -> Bytes -> <Net "127.0.0.1"> Result String Unit
 sendOn conn bytes = sendAll conn bytes
 
 -- | Receives from the socket and keeps what came, newest first.
+export
 receiveKept : Connection "127.0.0.1" ->
   Ref (List Bytes) ->
   Unit ->
@@ -67,7 +79,9 @@ receiveKept conn kept _ = do
   let _ = kept := chunk :: !kept
   Ok chunk
 
--- | The outcome of the session and the bytes the server sent.
+-- | The outcome of the session against the server at `info`, with every chunk
+-- the socket delivered added to `kept`.
+export
 session : Bytes ->
   Ref (List Bytes) ->
   ServerInfo ->
@@ -88,10 +102,10 @@ recordingFrom : Bytes ->
   Outcome ->
   Ref (List Bytes) ->
   ServerEnd ->
-  Result String (Recording, List (String, String))
+  Result String (Recording, List (String, KeyLogVerdict))
 recordingFrom entropy outcome kept ended =
   let grades = keyLogGrades (B.take 32 entropy) outcome.secrets ended.keyLog
-  if any (g => snd g /= "match") grades then
+  if any (g => snd g /= Matches) grades then
     Err "the key log does not match the client's secrets: \{debug grades}"
   else
     Ok (
@@ -137,7 +151,7 @@ versionText (code, _, err) =
     "openssl version exited \{intToString code} (\{trim err}): the recorder needs the openssl command line tool"
 
 -- | One line per graded key log label.
-describeGrades : List (String, String) -> String
+describeGrades : List (String, KeyLogVerdict) -> String
 describeGrades grades = join "\n" (map (g => "  \{fst g}: \{snd g}") grades)
 
 main = match record ()

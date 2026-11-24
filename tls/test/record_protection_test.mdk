@@ -3,7 +3,7 @@
 
    # The generated rows
 
-   `tls/test/recorded/record_vectors.json` holds 416 records that
+   `tls/test/recorded/record_vectors.json` holds the records that
    `tls/testkit/gen/record_vectors.py` sealed with Python's cryptography package's
    ChaCha20-Poly1305 and its own HKDF-Expand-Label, from the `s hs traffic`
    secret of RFC 8448 (`tls/test/vectors/rfc8448.txt:309`): generations 0 to
@@ -34,14 +34,16 @@ import bytes.{Bytes}
 import bytes as B
 import hex.{decode, encode}
 import json.{Json(..), asArray, asInt, asString, get, parse}
-import list.{drop, nub, replicate}
+import list.{drop, nub, replicate, sort}
 import list as L
 import string.{contains, join, lines, replaceAll, split, startsWith, unlines}
 import test.{
   Expectation(..),
   expectAll,
+  expectAtLeast,
   expectEqual,
   expectNotEqual,
+  expectTextContainsAll,
   expectTrue,
   fail,
 }
@@ -50,9 +52,10 @@ import xcrypto.lib.chacha20_poly1305.{seal}
 import xcrypto.lib.derive.{recordNonce}
 import xcrypto.lib.hkdf.{Prk, prkFromBytes}
 import xcrypto.testkit.scratch.{manifestWith, withTreeIn}
+import xcrypto.testkit.wycheproof.{asBytes}
 import lib.alert.{AlertDescription(..)}
 import lib.key_schedule.{nextTrafficSecret, writeIv, writeKey}
-import lib.record.{ContentType(..), Record(..), nextRecord}
+import lib.record.{ContentType(..), Record(..), legacyRecordVersion, nextRecord}
 import lib.record_protection.{
   Protection,
   ProtectionError(..),
@@ -182,15 +185,12 @@ firstDifference a b = go 0
     limit = min (B.length a) (B.length b)
     go i = if i >= limit || a[i] /= b[i] then i else go (i + 1)
 
--- | A failure line for a row that `protect` did not make, or `None`.
-protectFailure : Vectors -> Array Prk -> Row -> Option String
-protectFailure v secrets r =
+-- | A failure line for a row that `protect` from `state` did not make, or
+-- `None`.
+madeFailure : Vectors -> Protection -> Row -> Option String
+madeFailure v state r =
   let result =
-    protect
-      (stateAt secrets[r.generation] r.sequence)
-      (typeOfCode r.typeCode)
-      (contentOf v r.contentSize)
-      r.padding
+    protect state (typeOfCode r.typeCode) (contentOf v r.contentSize) r.padding
   match result
     Err e => Some "\{labelOf r}: protect refused with \{debug e}"
     Ok (made, _) =>
@@ -200,11 +200,16 @@ protectFailure v secrets r =
         Some
           "\{labelOf r}: first differing byte \{firstDifference made r.record}, \{B.length made} bytes against \{B.length r.record}"
 
+-- | A failure line for a row that `protect` did not make, or `None`.
+protectFailure : Vectors -> Array Prk -> Row -> Option String
+protectFailure v secrets r =
+  madeFailure v (stateAt secrets[r.generation] r.sequence) r
+
 -- | The fragment of a whole record, as `lib.record` reads it.
 recordOf : Bytes -> Record
 recordOf whole = Record {
   contentType = ApplicationData,
-  legacyVersion = 771,
+  legacyVersion = legacyRecordVersion,
   fragment = B.drop 5 whole,
 }
 
@@ -231,25 +236,10 @@ afterGenerations g state =
     Err e => panic "afterGenerations: \{debug e}"
     Ok (_, next) => afterGenerations (g - 1) (updated next)
 
-asBytes : List Int -> Bytes
-asBytes xs = B.fromArrayAssumeByteDomain (arrayFromList xs)
-
 -- | A failure line for a sequence-0 row that `updated` did not reach.
 updatedFailure : Vectors -> Prk -> Row -> Option String
 updatedFailure v first r =
-  let result =
-    protect
-      (afterGenerations r.generation (protectionOf first))
-      (typeOfCode r.typeCode)
-      (contentOf v r.contentSize)
-      r.padding
-  match result
-    Err e => Some "\{labelOf r}: protect refused with \{debug e}"
-    Ok (made, _) =>
-      if made == r.record then
-        None
-      else
-        Some "\{labelOf r}: differs from the row"
+  madeFailure v (afterGenerations r.generation (protectionOf first)) r
 
 withVectors : (Vectors -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
@@ -257,12 +247,33 @@ withVectors body = match loadVectors ()
   Err e => fail "the generated rows are not readable: \{e}"
   Ok v => body v
 
-test "rows: the file holds the 416 rows of 4 generations, 8 sequence numbers and 13 shapes, from the RFC 8448 secret" = withVectors
+-- | The distinct values of `field` over the rows of `cases`, ascending.
+axis : (Row -> Int) -> List Row -> List Int
+axis field cases = sort (nub (map field cases))
+
+-- | The file holds every generation, sequence number and content length of
+-- the generator, the same number of rows at each sequence number, and the
+-- RFC 8448 secret.
+gridHolds : Vectors -> Expectation
+gridHolds v =
+  let sequences = axis (r => r.sequence) v.cases
+  let rowsAt n = count (r => r.sequence == n) v.cases
+  expectAll [
+    expectEqual [0, 1, 2, 3] (axis (r => r.generation) v.cases),
+    expectEqual
+      [
+        0, 1, 255, 256, 4294967295, 4294967296, 281474976710661,
+        4611686018427387902
+      ]
+      sequences,
+    expectEqual [0, 1, 255, 16384] (axis (r => r.contentSize) v.cases),
+    expectEqual [] (filter (n => rowsAt n /= rowsAt 0) sequences),
+    expectAtLeast 400 (length v.cases),
+  ]
+
+test "rows: the file holds generations 0 to 3 and every sequence number and content length of the generator, the same number of rows at each sequence number, from the RFC 8448 secret" = withVectors
   (v => expectAll [
-    expectEqual 416 (length v.cases),
-    expectEqual 104 (count (r => r.generation == 0) v.cases),
-    expectEqual 52 (count (r => r.sequence == 0) v.cases),
-    expectEqual 32 (count (r => r.contentSize == 16384) v.cases),
+    gridHolds v,
     expectEqual (Ok (encode v.secret)) (rfc8448Secret ()),
   ])
 
@@ -297,7 +308,7 @@ test "rows: updated, after one record per generation, resets the sequence number
     let first = secretOf v.secret
     let fresh = filter (r => r.sequence == 0) v.cases
     expectAll [
-      expectEqual 52 (length fresh),
+      expectEqual [0, 1, 2, 3] (axis (r => r.generation) fresh),
       expectEqual [] (filterMap (updatedFailure v first) fresh),
     ])
 
@@ -416,7 +427,7 @@ sealedAt first n inner =
 fragmentRecord : Bytes -> Record
 fragmentRecord body = Record {
   contentType = ApplicationData,
-  legacyVersion = 771,
+  legacyVersion = legacyRecordVersion,
   fragment = body,
 }
 
@@ -424,9 +435,10 @@ fragmentRecord body = Record {
 -- inner plaintext is `inner`.
 readInner : Prk -> Bytes -> Result ProtectionError (ContentType, Bytes)
 readInner first inner =
-  map
-    dropState
-    (unprotect (stateAt first 5) (fragmentRecord (sealedAt first 5 inner)))
+  sealedAt first 5 inner
+    |> fragmentRecord
+    |> unprotect (stateAt first 5)
+    |> map dropState
 
 -- | `bytes` with the byte at `i` changed.
 withByteChanged : Int -> Bytes -> Bytes
@@ -569,7 +581,7 @@ test "refuse (receive): an outer type other than application_data is unexpected_
     let body = sealedAt first 5 (asBytes [9, 23])
     let outer ct = unprotect (stateAt first 5) Record {
       contentType = ct,
-      legacyVersion = 771,
+      legacyVersion = legacyRecordVersion,
       fragment = body,
     }
     expectAll [
@@ -727,17 +739,18 @@ unchecked k nonce aad body = match seal k nonce aad body
     extra = "",
   },
   Control {
-    label = "no all-zero check: an inner plaintext of zeros",
+    label =
+      "an all-zero inner plaintext accepted as empty application_data: an inner plaintext of zeros",
     probeLine = "zeros",
-    old = "let last = lastNonZero inner (size - 1)",
-    new = "let last = max 0 (lastNonZero inner (size - 1))",
+    old = "None => Err AllZeroInner",
+    new = "None => Ok (ApplicationData, B.take 0 inner)",
     extra = "",
   },
   Control {
     label = "inner change_cipher_spec accepted",
     probeLine = "ccs",
-    old = "innerTypeOf _ = None",
-    new = "innerTypeOf 20 = Some ChangeCipherSpec\ninnerTypeOf _ = None",
+    old = "  Some ChangeCipherSpec => None\n",
+    new = "",
     extra = "",
   },
   Control {
@@ -750,8 +763,8 @@ unchecked k nonce aad body = match seal k nonce aad body
   Control {
     label = "no outer-type check",
     probeLine = "outer",
-    old = "else if outer /= ApplicationData then",
-    new = "else if False then",
+    old = "if outer /= ApplicationData then",
+    new = "if False then",
     extra = "",
   },
   Control {
@@ -836,7 +849,7 @@ probeOf v first = do
     "  Ok s => s",
     "  Err _ => panic \"at\"",
     "",
-    "fragment ct body = Record { contentType = ct, legacyVersion = 771, fragment = unhex body }",
+    "fragment ct body = Record { contentType = ct, legacyVersion = \{legacyRecordVersion}, fragment = unhex body }",
     "",
     "read r = match r",
     "  Ok (ct, body, _) => \"Ok \" ++ debug ct ++ \" \" ++ encode body",
@@ -886,6 +899,38 @@ readModule : String ->
 readModule name =
   map (text => (name, text)) (readFile (underRoot "tls/lib/\{name}.mdk"))
 
+-- | `grade` of the directory of a scratch project whose `tls/lib` is the real
+-- one with `record_protection.mdk` replaced by `moduleText`, and whose
+-- `tls/<name>` is `source`.
+withScratchTls : String ->
+  String ->
+  String ->
+  (String -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+withScratchTls moduleText name source grade =
+  match traverse readModule copiedModules
+    Err e => fail "could not read tls/lib: \{e}"
+    Ok libs =>
+      let root = canonicalizePath (medakaRoot ())
+      let modules =
+        map
+          (m => match m
+            ("record_protection", _) => ("record_protection", moduleText)
+            other => other)
+          libs
+      let files =
+        [
+            (
+              "tls/medaka.toml",
+              manifestWith "tls" [
+                "xcrypto = \"../../xcrypto\"", "x509 = \"../../x509\""
+              ],
+            ),
+            ("tls/\{name}", source),
+          ]
+          ++ map (m => ("tls/lib/\{fst m}.mdk", snd m)) modules
+      withTreeIn root files grade
+
 -- | `grade` of the lines that `medaka run` printed for `probe`, over a scratch
 -- project whose `tls/lib` is the real one with `record_protection.mdk`
 -- replaced by `moduleText`. A probe that dies after some lines is graded
@@ -894,28 +939,8 @@ withProbe : String ->
   String ->
   (List String -> Expectation) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-withProbe moduleText probe grade = match traverse readModule copiedModules
-  Err e => fail "could not read tls/lib: \{e}"
-  Ok libs =>
-    let root = canonicalizePath (medakaRoot ())
-    let modules =
-      map
-        (m => match m
-          ("record_protection", _) => ("record_protection", moduleText)
-          other => other)
-        libs
-    let files =
-      [
-          (
-            "tls/medaka.toml",
-            manifestWith "tls" [
-              "xcrypto = \"../../xcrypto\"", "x509 = \"../../x509\""
-            ],
-          ),
-          ("tls/probe.mdk", probe),
-        ]
-        ++ map (m => ("tls/lib/\{fst m}.mdk", snd m)) modules
-    withTreeIn root files (dir => graded dir grade)
+withProbe moduleText probe grade =
+  withScratchTls moduleText "probe.mdk" probe (dir => graded dir grade)
 
 -- | Builds the probe of the scratch project at `dir` natively, runs it, and
 -- grades its lines. The interpreter has no tail calls, so it cannot read an
@@ -943,46 +968,44 @@ graded dir grade =
 
 -- | The line of the probe for `name`, if it printed one.
 lineFor : String -> List String -> Option String
-lineFor name printed = match filter (startsWith "\{name}: ") printed
-  l :: _ => Some l
-  [] => None
+lineFor name printed = find (startsWith "\{name}: ") printed
 
-test "controls: over the real module the probe prints the expected line for each named input" = withVectors
-  (v => match probeOf v (secretOf v.secret)
-    Err e => fail "no probe: \{e}"
-    Ok (probe, expected) =>
-      match readFile (underRoot "tls/lib/record_protection.mdk")
-        Err e => fail "could not read the module: \{e}"
-        Ok real =>
-          withProbe real probe (printed => expectEqual expected printed))
+-- | `body` over the text of the real module, the text of the probe and the
+-- lines the probe prints for the named inputs over the real module.
+overReal : (String -> String -> List String -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+overReal body = withVectors (v => match probeOf v (secretOf v.secret)
+  Err e => fail "no probe: \{e}"
+  Ok (probe, expected) =>
+    match readFile (underRoot "tls/lib/record_protection.mdk")
+      Err e => fail "could not read the module: \{e}"
+      Ok real => body real probe expected)
+
+test "controls: over the real module the probe prints the expected line for each named input" = overReal
+  (real probe expected =>
+    withProbe real probe (printed => expectEqual expected printed))
 
 -- | The control at `i` is red: the module with its change makes the probe
 -- print another line for its named input, or none, and the change was made.
 controlRed : Int ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-controlRed i = withVectors (v => match (
-  probeOf v (secretOf v.secret),
-  L.get i controls,
-)
-  (Err e, _) => fail "no probe: \{e}"
-  (_, None) => fail "no control \{i}"
-  (Ok (probe, expected), Some c) =>
-    match readFile (underRoot "tls/lib/record_protection.mdk")
-      Err e => fail "could not read the module: \{e}"
-      Ok real =>
-        if not (contains c.old real) then
-          fail "the text of control \{c.label} is not in the module"
-        else
-          withProbe (replaceAll c.old c.new real ++ c.extra) probe (printed =>
-            expectNotEqual
-              (lineFor c.probeLine expected)
-              (lineFor c.probeLine printed)))
+controlRed i = overReal (real probe expected => match L.get i controls
+  None => fail "no control \{i}"
+  Some c =>
+    if not (contains c.old real) then
+      fail "the text of control \{c.label} is not in the module"
+    else
+      withProbe (replaceAll c.old c.new real ++ c.extra) probe (printed =>
+        expectNotEqual
+          (lineFor c.probeLine expected)
+          (lineFor c.probeLine printed)))
 
 test "control 1: no tag check" = controlRed 0
 
 test "control 2: no inner-length check" = controlRed 1
 
-test "control 3: no all-zero check" = controlRed 2
+test "control 3: an all-zero inner plaintext accepted as empty application_data" =
+  controlRed 2
 
 test "control 4: inner change_cipher_spec accepted" = controlRed 3
 
@@ -1044,3 +1067,193 @@ test "refuse (send): a change_cipher_spec content is refused with a local error,
     expectEqual (Ok (5 + 2 + 16)) (map B.length (sent ApplicationData 1)),
     expectEqual InternalError (protectionAlert ProtectedChangeCipherSpec),
   ]
+
+-- # A `Protection` cannot be compared, shown, hashed or read from outside
+
+-- | `grade` of the exit code and the output of `medaka check` over the
+-- consumer `source`, in a scratch project whose `record_protection.mdk` is
+-- `moduleText`.
+checkedUse : String ->
+  String ->
+  (Int -> String -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+checkedUse moduleText source grade = withScratchTls
+  moduleText
+  "use.mdk"
+  source
+  (dir =>
+    match boundedVerbSeconds 120 (medakaBin ()) ["check", "\{dir}/tls/use.mdk"]
+      Err e => fail "could not run medaka check: \{e}"
+      Ok (code, out, err) => grade code (out ++ err))
+
+-- | A consumer module: the imports of the misuses, then `body`.
+consumer : String -> String
+consumer body =
+  """import xcrypto.lib.hkdf.{Prk}
+import lib.record_protection.{Protection, protectionOf}
+
+\{body}
+
+main = println "consumer"
+"""
+
+-- | A use of a `Protection` that its type must refuse, the refusal's text,
+-- and whether the refusal is about a missing `impl` (which an `impl` in the
+-- module lifts) or about the abstract export (which no `impl` lifts).
+data Misuse = Misuse {
+  name : String,
+  body : String,
+  refusal : String,
+  byImpl : Bool,
+}
+
+misuses : List Misuse
+misuses = [
+  Misuse {
+    name = "==",
+    body = "same : Protection -> Protection -> Bool\nsame a b = a == b",
+    refusal = "no impl of Eq for Protection",
+    byImpl = True,
+  },
+  Misuse {
+    name = "debug",
+    body = "shown : Protection -> String\nshown p = debug p",
+    refusal = "no impl of Debug for Protection",
+    byImpl = True,
+  },
+  Misuse {
+    name = "string interpolation",
+    body = "shown : Protection -> String\nshown p = \"\\{p}\"",
+    refusal = "no impl of Display for Protection",
+    byImpl = True,
+  },
+  Misuse {
+    name = "hash",
+    body = "hashed : Protection -> Int\nhashed p = hash p",
+    refusal = "no impl of Hashable for Protection",
+    byImpl = True,
+  },
+  Misuse {
+    name = "deriving",
+    body = "data Holder = Holder Protection deriving (Eq)",
+    refusal = "no impl of Eq for Protection",
+    byImpl = True,
+  },
+  Misuse {
+    name = "field read",
+    body = "number : Protection -> Int\nnumber p = p.sequence",
+    refusal = "`Protection` is exported abstractly, so its field `sequence`",
+    byImpl = False,
+  },
+  Misuse {
+    name = "key field read",
+    body = "ivOf : Protection -> Int\nivOf p = match p.iv\n  _ => 0",
+    refusal = "`Protection` is exported abstractly, so its field `iv`",
+    byImpl = False,
+  },
+  Misuse {
+    name = "record update",
+    body = "reset : Protection -> Protection\nreset p = { p | sequence = 0 }",
+    refusal = "unknown field `sequence`",
+    byImpl = False,
+  },
+  Misuse {
+    name = "pattern",
+    body =
+      "number : Protection -> Int\nnumber p = match p\n  Protection { sequence = n } => n",
+    refusal = "`Protection` is exported abstractly, so its field `sequence`",
+    byImpl = False,
+  },
+  Misuse {
+    name = "construction",
+    body =
+      "made : Prk -> Protection\nmade s = Protection { traffic = s, sequence = 0 }",
+    refusal = "`Protection` is exported abstractly, so its field `traffic`",
+    byImpl = False,
+  },
+]
+
+-- | The uses `lib.record_protection` is for, which check clean in the same
+-- scratch project.
+honestUse : String
+honestUse =
+  consumer
+    """import bytes.{Bytes}
+import lib.record.{ContentType(..)}
+import lib.record_protection.{ProtectionError, protect, updated}
+
+sealOne : Prk -> Bytes -> Result ProtectionError (Bytes, Protection)
+sealOne s content = protect (protectionOf s) ApplicationData content 0
+
+nextGeneration : Protection -> Protection
+nextGeneration p = updated p"""
+
+-- | An `impl` of each interface for `Protection`, as a module of `tls/lib`
+-- could write them.
+implsText : String
+implsText =
+  """
+
+impl Eq Protection where
+  eq _ _ = True
+
+impl Debug Protection where
+  debug _ = "Protection"
+
+impl Display Protection where
+  display _ = "Protection"
+
+impl Hashable Protection where
+  hash _ = 0
+"""
+
+-- | The module text that the fixture checks against.
+realModule : (String -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+realModule body = match readFile (underRoot "tls/lib/record_protection.mdk")
+  Err e => fail "could not read the module: \{e}"
+  Ok real => body real
+
+test "must-refuse: ==, debug, interpolation, hash and deriving of a Protection, and reading, updating, matching and building its fields, fail medaka check; the honest use checks clean" = realModule
+  (real =>
+    expectAll
+      (checkedUse real honestUse (code _ => expectEqual 0 code)
+        :: map
+          (m => checkedUse real (consumer m.body) (code out => expectAll [
+            expectEqual 1 code,
+            expectTextContainsAll [m.refusal] out,
+          ]))
+          misuses))
+
+test "must-refuse control: with an impl of each interface added to the module the impl misuses check clean, the field misuses are still refused, and an impl in a consumer checks but cannot read a field" = realModule
+  (real =>
+    expectAll
+      (map
+          (m => checkedUse (real ++ implsText) (consumer m.body) (code out =>
+            if m.byImpl then
+              expectEqual 0 code
+            else
+              expectAll [
+                expectEqual 1 code,
+                expectTextContainsAll [m.refusal] out,
+              ]))
+          misuses
+        ++ [
+          checkedUse real (consumer orphanImpl) (code _ => expectEqual 0 code),
+          checkedUse real (consumer orphanImplReading) (code out => expectAll [
+            expectEqual 1 code,
+            expectTextContainsAll
+              ["`Protection` is exported abstractly, so its field `sequence`"]
+              out,
+          ]),
+        ]))
+
+-- | An `impl` written in a consumer that does not read the type: it checks.
+orphanImpl : String
+orphanImpl =
+  "impl Debug Protection where\n  debug _ = \"Protection\"\n\nshown : Protection -> String\nshown p = debug p"
+
+-- | An `impl` written in a consumer that reads a field: it is refused.
+orphanImplReading : String
+orphanImplReading =
+  "impl Debug Protection where\n  debug p = intToString p.sequence\n\nshown : Protection -> String\nshown p = debug p"
