@@ -2,7 +2,7 @@
 
    The storage classes map one to one: INTEGER is `Integer I64`, REAL is
    `Real Float`, TEXT is `Text String`, BLOB is `Blob Bytes` and NULL is `Null`.
-   A getter converts between storage classes only where D-VALUE allows: an
+   A getter converts between storage classes only where the rules below allow: an
    INTEGER reads as an `Int` that fits, as a `Float` when exact, and as `I64`;
    a TEXT also reads as its bytes, and a BLOB as bytes only. Nothing else
    converts. A TEXT read from the file is decoded by `decodeText` before its

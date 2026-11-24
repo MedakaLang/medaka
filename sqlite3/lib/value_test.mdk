@@ -1,5 +1,5 @@
-{- | The values and rows of `lib.value`, one test per V rule of D-VALUE, with every
-   expected value written before the module exists.
+{- | The values and rows of `lib.value`: each storage-class conversion both ways,
+   at its edges.
 
    The edges are SQLite's and Medaka's: an `Int` holds 2^62 - 1 at most (the
    range of `i64.toInt`), a REAL is exact as an INTEGER up to 2^53, and the
@@ -70,9 +70,9 @@ test "the row keeps its names and reads values by index and by name" = expectAll
       (makeRow [|"a", "b"|] [|Null|]),
   ]
 
--- V1: INTEGER is Integer I64 both ways; an Int getter answers the Int range
--- (-2^62 to 2^62 - 1) or refuses with the message D-VALUE gives.
-test "V1: INTEGER is I64, and the Int getter refuses what does not fit" = expectAll
+-- An INTEGER is Integer I64 both ways; an Int getter answers the Int range
+-- (-2^62 to 2^62 - 1) or refuses with the message that names the I64 getter.
+test "INTEGER is I64, and the Int getter refuses what does not fit" = expectAll
   [
     expectEqual (Integer 5) (int 5),
     expectEqual (Ok 5) (getInt 0 (single (int 5))),
@@ -99,9 +99,9 @@ test "V1: INTEGER is I64, and the Int getter refuses what does not fit" = expect
     expectEqual (Ok 4611686018427387904) (getI64 5 fixture),
   ]
 
--- V2: REAL is Real Float; NaN is refused at bind; the Float getter takes an
+-- A REAL is Real Float; NaN is refused at bind; the Float getter takes an
 -- INTEGER only when it is exact, |n| <= 2^53; -0.0 keeps its sign.
-test "V2: REAL is Float, NaN is refused at bind, Float reads exact INTEGERs" = expectAll
+test "REAL is Float, NaN is refused at bind, Float reads exact INTEGERs" = expectAll
   [
     expectEqual (Ok 0.5) (getFloat 1 fixture),
     expectEqual (Ok ()) (checkBindable (Real 0.5)),
@@ -122,9 +122,9 @@ test "V2: REAL is Float, NaN is refused at bind, Float reads exact INTEGERs" = e
     signedZero (getFloat 6 fixture),
   ]
 
--- V3: TEXT is Text String; "" binds as empty TEXT, not NULL; a NUL is kept;
+-- A TEXT is Text String; "" binds as empty TEXT, not NULL; a NUL is kept;
 -- read by its bytes, a text is decoded strictly and refused when it is not UTF-8.
-test "V3: TEXT keeps its NUL, decodes strictly, and binds \"\" as TEXT" = expectAll
+test "TEXT keeps its NUL, decodes strictly, and binds \"\" as TEXT" = expectAll
   [
     expectEqual (Ok "a\0b") (getString 2 fixture),
     expectEqual (Ok (encodeUtf8 "a\0b")) (getBytes 2 fixture),
@@ -145,9 +145,9 @@ test "V3: TEXT keeps its NUL, decodes strictly, and binds \"\" as TEXT" = expect
       (decodeText "t" (fromArrayAssumeByteDomain [|255, 65|])),
   ]
 
--- V4: BLOB reads byte for byte, empty included, and the Bytes getter also takes
+-- A BLOB reads byte for byte, empty included, and the Bytes getter also takes
 -- TEXT as its raw bytes.
-test "V4: BLOB reads byte for byte, empty and past one word" = expectAll [
+test "BLOB reads byte for byte, empty and past one word" = expectAll [
   expectEqual (Ok (fromArrayAssumeByteDomain [|0, 1|])) (getBytes 3 fixture),
   expectEqual (Ok (encodeUtf8 "")) (getBytes 0 (single (Blob (encodeUtf8 "")))),
   expectEqual
@@ -160,8 +160,8 @@ test "V4: BLOB reads byte for byte, empty and past one word" = expectAll [
   expectEqual (Ok ()) (checkBindable (Blob (encodeUtf8 ""))),
 ]
 
--- V5: NULL is refused by a plain getter, and the Option twin answers None.
-test "V5: NULL is None through the Option twins and Mismatch through the rest" = expectAll
+-- NULL is refused by a plain getter, and the Option twin answers None.
+test "NULL is None through the Option twins and Mismatch through the rest" = expectAll
   [
     refusedWith
       Mismatch
@@ -183,9 +183,9 @@ test "V5: NULL is None through the Option twins and Mismatch through the rest" =
       (getIntOpt 2 fixture),
   ]
 
--- V6: no conversion between storage classes beyond the two V rules give; a
+-- No conversion between storage classes beyond the two named above; a
 -- column index or a name that is not there is Range.
-test "V6: no other conversion, and a missing column is Range" = expectAll [
+test "no other conversion, and a missing column is Range" = expectAll [
   refusedWith Mismatch "column t holds TEXT, not INTEGER" (getInt 2 fixture),
   refusedWith Mismatch "column i holds INTEGER, not TEXT" (getString 0 fixture),
   refusedWith Mismatch "column t holds TEXT, not REAL" (getFloat 2 fixture),
