@@ -32,7 +32,8 @@
      `IpSubtree`.
 
    `extensionsOf` reads the five of one certificate, each at most once (the
-   certificate reader refuses a repeated OID), and leaves the others.
+   certificate reader refuses a repeated OID), and leaves the others;
+   `isDecodedExtension` tells the five apart from those others.
 
    # Offsets
 
@@ -334,20 +335,42 @@ public export data Extensions = Extensions {
   nameConstraints : Option NameConstraints,
 } deriving (Eq, Debug)
 
+-- | The OID of basicConstraints (RFC 5280 § 4.2.1.9).
+export
 basicConstraintsId : Option Oid
 basicConstraintsId = oidOf [2, 5, 29, 19]
 
+-- | The OID of keyUsage (RFC 5280 § 4.2.1.3).
+export
 keyUsageId : Option Oid
 keyUsageId = oidOf [2, 5, 29, 15]
 
+-- | The OID of extendedKeyUsage (RFC 5280 § 4.2.1.12).
+export
 extendedKeyUsageId : Option Oid
 extendedKeyUsageId = oidOf [2, 5, 29, 37]
 
+-- | The OID of subjectAltName (RFC 5280 § 4.2.1.6).
+export
 subjectAltNameId : Option Oid
 subjectAltNameId = oidOf [2, 5, 29, 17]
 
+-- | The OID of nameConstraints (RFC 5280 § 4.2.1.10).
+export
 nameConstraintsId : Option Oid
 nameConstraintsId = oidOf [2, 5, 29, 30]
+
+{- | Whether `oid` names one of the five extensions `extensionsOf` decodes:
+   any other extension of a certificate is left unprocessed. -}
+export
+isDecodedExtension : Oid -> Bool
+isDecodedExtension oid = any (== Some oid) [
+  basicConstraintsId,
+  keyUsageId,
+  extendedKeyUsageId,
+  subjectAltNameId,
+  nameConstraintsId,
+]
 
 {- | The value of the extension of `cert` whose OID is `wanted`, decoded by
    `decode`; `None` when the certificate holds no such extension. -}

@@ -11,9 +11,12 @@
    certificates is never climbed past. No two certificates of a path share
    both subject and public key (RFC 4158 § 5.2), so a cycle is never followed.
 
-   Every check that reads no signature is made as a certificate joins the
-   path; the signatures of a candidate path are verified only once it reaches
-   an anchor and passes every other check, the top edge first.
+   The checks of each certificate on its own, the anchor rule's included, are
+   made once per call, before the search. A CA's pathLenConstraint and the
+   bounds on intermediates are checked as a certificate joins the path. The
+   checks that need the whole path are made when it reaches an anchor: the
+   anchor's own pathLenConstraint, the nameConstraints of every CA over the
+   certificates below it, and last the signatures, the top edge first.
 
    # The profile
 
@@ -53,18 +56,25 @@
 
    # Bounds
 
-   `Limits` bounds the intermediates of a path that are not self-issued, the
-   signature verifications of one call, and the candidates it may try. A
-   spent budget ends the search with its refusal; a path with too many
-   intermediates is a dead end, and the search goes on.
+   `Limits` bounds the intermediates of a path that are not self-issued, its
+   self-issued intermediates, the signature verifications of one call, and its
+   search steps. A step is one candidate issuer scanned, an anchor or a
+   presented certificate, whether it is refused, passed over because it is
+   already on the path, or tried; a path completed at an anchor is that
+   anchor's step. A spent budget ends the search with its refusal; a path
+   with too many intermediates of either kind is a dead end, and the search
+   goes on.
 
    # The refusal returned
 
    When no path is found, the refusal returned is the one met furthest from
    the leaf: that of a candidate at the greatest depth, the first met among
-   equals; when the leaf has no issuer at all, it is `NoIssuer Leaf`. -}
+   equals; when the leaf has no issuer at all, it is `NoIssuer Leaf`. It may
+   name a certificate on a branch other than the one the caller expected,
+   such as a decoy that shares the real issuer's subject, and which one it
+   names depends on the order the certificates are presented in. -}
 import bytes.{Bytes}
-import list.{reverse, zip}
+import list.{reverse, splitAt, zip}
 import map as M
 import set as S
 import time.{DateTime}
@@ -83,6 +93,8 @@ import lib.extensions.{
   KeyUsage(..),
   NameConstraints,
   extensionsOf,
+  isDecodedExtension,
+  subjectAltNameId,
 }
 import lib.names.{
   NameRefusal,
@@ -101,22 +113,36 @@ import lib.signature.{
 -- # Bounds
 
 {- | The bounds of one validation: the intermediates of a path that are not
-   self-issued, the signatures one call verifies, and the candidate
-   certificates it tries. -}
+   self-issued, its self-issued intermediates, the signatures one call
+   verifies, and the search steps it takes (one per candidate issuer scanned).
+   A negative bound allows nothing: it is read as zero. -}
 public export data Limits = Limits {
   maxIntermediates : Int,
+  maxSelfIssued : Int,
   signatureBudget : Int,
   searchBudget : Int,
 } deriving (Eq, Debug)
 
 {- | The bounds rustls-webpki takes: six intermediates, one hundred signature
-   verifications, and two hundred thousand candidates. -}
+   verifications, and two hundred thousand search steps; and beside the six,
+   one self-issued intermediate, the certificate a CA's key rollover puts on a
+   path (its old key certifying its new one, RFC 4210 § 4.4). -}
 export
 defaultLimits : Limits
 defaultLimits = Limits {
   maxIntermediates = 6,
+  maxSelfIssued = 1,
   signatureBudget = 100,
   searchBudget = 200000,
+}
+
+-- | `limits` with every negative bound read as zero.
+nonNegative : Limits -> Limits
+nonNegative limits = Limits {
+  maxIntermediates = max 0 limits.maxIntermediates,
+  maxSelfIssued = max 0 limits.maxSelfIssued,
+  signatureBudget = max 0 limits.signatureBudget,
+  searchBudget = max 0 limits.searchBudget,
 }
 
 -- # Refusals
@@ -133,12 +159,15 @@ impl Display Position where
   display (Intermediate n) = "intermediate \{n} above the leaf"
   display Anchor = "the anchor"
 
--- | The budget a search spent: signature verifications, or candidates tried.
+-- | The budget a search spent: signature verifications, or search steps.
 public export data Budget = SignatureChecks | SearchSteps deriving (Eq, Debug)
 
 {- | Why a path is refused. The last payload of a constructor that can meet
    more than the leaf says which certificate; the others are the leaf's. A
-   limit's payload is the limit that was passed. -}
+   limit's payload is the limit that was passed. When no path is found, the
+   refusal is the one met furthest from the leaf, the first among equals: it
+   may name a branch other than the one the caller expected, and it depends
+   on the order the certificates are presented in. -}
 public export data PathRefusal =
   | ExtensionRefused ParseError Position
   | ExtensionNotWellFormed Oid ParseError Position
@@ -160,6 +189,7 @@ public export data PathRefusal =
   | EmptySubjectWithoutCriticalSan
   | NameRefused NameRefusal Position
   | TooManyIntermediates Int
+  | TooManySelfIssued Int
   | BudgetExhausted Budget Int
   deriving (Eq, Debug)
 
@@ -198,6 +228,8 @@ impl Display PathRefusal where
   display (NameRefused why at) = "the names of \{at} are refused: \{why}"
   display (TooManyIntermediates limit) =
     "the path needs more than \{limit} intermediates that are not self-issued"
+  display (TooManySelfIssued limit) =
+    "the path needs more than \{limit} self-issued intermediates"
   display (BudgetExhausted SignatureChecks limit) =
     "the \{limit} signature verifications allowed are spent"
   display (BudgetExhausted SearchSteps limit) =
@@ -207,19 +239,6 @@ impl Display PathRefusal where
 type Fault = Position -> PathRefusal
 
 -- # The checks of one certificate
-
--- | The OID of the certificate extension of arc `arc` under id-ce (RFC 5280 § 4.2.1).
-certificateExtension : Int -> Option Oid
-certificateExtension arc = oidOf [2, 5, 29, arc]
-
--- | The extensions `lib.extensions` decodes: basicConstraints, keyUsage,
--- extendedKeyUsage, subjectAltName and nameConstraints.
-decodedExtensions : List (Option Oid)
-decodedExtensions = map certificateExtension [19, 15, 37, subjectAltNameArc, 30]
-
--- | The arc of subjectAltName under id-ce.
-subjectAltNameArc : Int
-subjectAltNameArc = 17
 
 -- | id-kp-serverAuth (RFC 5280 § 4.2.1.12).
 serverAuth : Option Oid
@@ -248,7 +267,7 @@ oneElement (Extension { extensionId = oid, value = v }) = mapErr
 -- | `Ok` unless `ext` is critical and not one of the extensions decoded.
 understood : Extension -> Result Fault Unit
 understood (Extension { extensionId = oid, critical = c }) =
-  if c && not (any (== Some oid) decodedExtensions) then
+  if c && not (isDecodedExtension oid) then
     Err (UnknownCriticalExtension oid)
   else
     Ok ()
@@ -302,11 +321,12 @@ caChecks c = match c.extensions.basicConstraints
       Ok ()
   _ => Err IssuerNotCa
 
--- | The pathLenConstraint of a CA, when it has one.
-pathLimit : Checked -> Option Int
-pathLimit c = match c.extensions.basicConstraints
-  Some (Ca limit) => limit
-  _ => None
+{- | `Ok` when the pathLenConstraint of the CA `ca`, at `at`, allows the
+   `below` intermediates under it that are not self-issued. -}
+withinPathLength : Checked -> Int -> Position -> Result PathRefusal Unit
+withinPathLength ca below at = match ca.extensions.basicConstraints
+  Some (Ca (Some n)) if below > n => Err (PathLengthExceeded n below at)
+  _ => Ok ()
 
 -- | The scheme the issuer of `cert` signed it with.
 schemeOf : Certificate -> Result Fault SignatureAlgorithm
@@ -315,12 +335,9 @@ schemeOf cert =
 
 -- | Whether the subjectAltName of `cert` is present and critical.
 criticalSan : Certificate -> Bool
-criticalSan cert =
-  match (flatMap
-    (o => extensionNamed o cert)
-    (certificateExtension subjectAltNameArc))
-    Some (Extension { critical = c }) => c
-    None => False
+criticalSan cert = match flatMap (o => extensionNamed o cert) subjectAltNameId
+  Some (Extension { critical = c }) => c
+  None => False
 
 -- | The checks only a leaf meets.
 leafRules : Checked -> Result PathRefusal Unit
@@ -374,7 +391,7 @@ anchorChecked t cert =
    that its own signature and signature algorithm are never read. -}
 export
 checkAnchor : DateTime -> Certificate -> Result PathRefusal Unit
-checkAnchor t cert = map (_ => ()) (anchorChecked t cert)
+checkAnchor t cert = discard (anchorChecked t cert)
 
 -- # Paths
 
@@ -386,27 +403,28 @@ export
 pathCertificates : ValidPath -> List Certificate
 pathCertificates (ValidPath certs) = certs
 
-{- | A presented certificate: its judgment as an intermediate, made once, and
-   the number shared by every presented certificate, and the leaf, with its
-   subject and public key. -}
-data Presented = Presented { pair : Int, judged : Result Fault Link }
+{- | A candidate issuer: the number of its subject and public key, and its
+   judgment, made once per call: as an intermediate for a presented
+   certificate, by the anchor rule for an anchor. -}
+data Candidate j = Candidate { pair : Int, judged : j }
 
--- | What a search holds fixed: its bounds, the time, the anchors and the presented certificates by subject.
+-- | What a search holds fixed: its bounds, and the anchors and the presented certificates by subject.
 data Search = Search {
   limits : Limits,
-  time : DateTime,
-  anchors : M.Map Bytes (List Certificate),
-  presented : M.Map Bytes (List Presented),
+  anchors : M.Map Bytes (List (Candidate (Result PathRefusal Checked))),
+  presented : M.Map Bytes (List (Candidate (Result Fault Link))),
 }
 
 {- | A path from the leaf to `top`, not yet at an anchor: the links below
    `top`, nearest first; the depth of `top`; its intermediates that are not
-   self-issued; and the subject-and-key numbers of its certificates. -}
+   self-issued, and its self-issued ones; and the subject-and-key numbers of
+   its certificates. -}
 data Partial = Partial {
   top : Link,
   below : List Link,
   depth : Int,
   counted : Int,
+  exempt : Int,
   seen : S.Set Int,
 }
 
@@ -435,15 +453,16 @@ positionAt n = Intermediate n
 fromLeaf : Partial -> List Link
 fromLeaf partial = reverse (partial.top :: partial.below)
 
--- | Whether a certificate of `partial` has the subject and the key of `cert`.
-onPath : Partial -> Certificate -> Bool
-onPath partial cert =
-  any
-    (l =>
-      l.checked.certificate.subject.encoding == cert.subject.encoding
-        && l.checked.certificate.publicKeyInfo.encoding
-          == cert.publicKeyInfo.encoding)
-    (partial.top :: partial.below)
+{- | `Ok` when `limits` allow a path of `counted` intermediates that are not
+   self-issued and `exempt` self-issued ones. -}
+withinLimits : Limits -> Int -> Int -> Result PathRefusal Unit
+withinLimits limits counted exempt =
+  if counted > limits.maxIntermediates then
+    Err (TooManyIntermediates limits.maxIntermediates)
+  else if exempt > limits.maxSelfIssued then
+    Err (TooManySelfIssued limits.maxSelfIssued)
+  else
+    Ok ()
 
 {- | `Ok` when the nameConstraints of each CA above a certificate admit it:
    `active` holds those of the CAs above the first of `links`, which go down
@@ -501,10 +520,10 @@ completed : Search -> Partial -> Checked -> Progress -> Outcome
 completed s partial anchor p =
   let depth = partial.depth + 1
   let links = downward partial
-  let cheap = match pathLimit anchor
-    Some n if partial.counted > n =>
-      Err (PathLengthExceeded n partial.counted Anchor)
-    _ => match anchor.extensions.nameConstraints
+  let cheap = do
+    withinLimits s.limits partial.counted partial.exempt
+    withinPathLength anchor partial.counted Anchor
+    match anchor.extensions.nameConstraints
       Some nc => constrainedDown [nc] links
       None => constrainedDown [] links
   match cheap
@@ -521,93 +540,65 @@ completed s partial anchor p =
             (map (l => l.checked.certificate) (fromLeaf partial)
               ++ [anchor.certificate]))
 
-{- | The search from `partial` through the anchors `anchors` whose subject is
-   its top's issuer, then the presented certificates `presented`; `tried`
-   says whether a candidate has been met. -}
-tryAnchors : Search ->
+-- | `partial` with the presented candidate `c` on top, or why it cannot go there.
+pushed : Limits ->
   Partial ->
-  List Certificate ->
-  List Presented ->
-  Bool ->
-  Progress ->
-  Outcome
--- The search's inner loop stays top-level: a where-local `go` allocates a
--- closure on every call.
--- lint-disable-next-line rule-threaded-invariant
-tryAnchors s partial [] presented tried p =
-  tryPresented s partial presented tried p
-tryAnchors s partial (a :: rest) presented tried p =
-  if onPath partial a then
-    tryAnchors s partial rest presented tried p
-  else match anchorChecked s.time a
-    Err why =>
-      tryAnchors s partial rest presented True (noted (partial.depth + 1) why p)
-    Ok anchor => match completed s partial anchor p
-      Exhausted next => tryAnchors s partial rest presented True next
-      done => done
-
--- | `partial` with `link` on top, or why it cannot go there.
-pushed : Limits -> Partial -> Int -> Link -> Result PathRefusal Partial
-pushed limits partial pair link =
+  Candidate (Result Fault Link) ->
+  Result PathRefusal Partial
+pushed limits partial c = do
   let depth = partial.depth + 1
-  let cert = link.checked.certificate
-  let counted = if selfIssued cert then partial.counted else partial.counted + 1
-  if counted > limits.maxIntermediates then
-    Err (TooManyIntermediates limits.maxIntermediates)
-  else match pathLimit link.checked
-    Some n if partial.counted > n =>
-      Err (PathLengthExceeded n partial.counted (Intermediate depth))
-    _ => Ok Partial {
-      top = link,
-      below = partial.top :: partial.below,
-      depth = depth,
-      counted = counted,
-      seen = S.insert pair partial.seen,
-    }
+  link <- mapErr (f => f (Intermediate depth)) c.judged
+  let issued = selfIssued link.checked.certificate
+  let counted = if issued then partial.counted else partial.counted + 1
+  let exempt = if issued then partial.exempt + 1 else partial.exempt
+  withinLimits limits counted exempt
+  withinPathLength link.checked partial.counted (Intermediate depth)
+  Ok Partial {
+    top = link,
+    below = partial.top :: partial.below,
+    depth = depth,
+    counted = counted,
+    exempt = exempt,
+    seen = S.insert c.pair partial.seen,
+  }
 
--- | The search from `partial` through the presented certificates `presented` whose subject is its top's issuer.
-tryPresented : Search ->
-  Partial ->
-  List Presented ->
-  Bool ->
-  Progress ->
-  Outcome
--- The search's inner loop stays top-level: a where-local `go` allocates a
--- closure on every call.
--- lint-disable-next-line rule-threaded-invariant
-tryPresented _ partial [] tried p =
-  if tried then
-    Exhausted p
-  else
-    Exhausted (noted partial.depth (NoIssuer (positionAt partial.depth)) p)
-tryPresented s partial (c :: rest) tried p =
-  if S.has c.pair partial.seen then
-    tryPresented s partial rest tried p
-  else if p.steps <= 0 then
-    Stopped (BudgetExhausted SearchSteps s.limits.searchBudget)
-  else
-    let spent = { p | steps = p.steps - 1 }
-    let depth = partial.depth + 1
-    let joined =
-      mapErr (f => f (Intermediate depth)) c.judged
-        |> flatMap (pushed s.limits partial c.pair)
-    match joined
-      Err why => tryPresented s partial rest True (noted depth why spent)
-      Ok next => match extend s next spent
-        Exhausted after => tryPresented s partial rest True after
-        done => done
-
--- | The search from `partial` up to an anchor.
+{- | The search from `partial` up to an anchor: the anchors whose subject is
+   its top's issuer, then the presented certificates, each scanned costing a
+   step. The missing issuer is noted first, at the depth of `partial`'s top:
+   a candidate met notes its refusal deeper, which takes its place. -}
 extend : Search -> Partial -> Progress -> Outcome
-extend s partial p =
-  let issuer = partial.top.checked.certificate.issuer.encoding
-  tryAnchors
-    s
-    partial
-    (optionOr [] (M.get issuer s.anchors))
-    (optionOr [] (M.get issuer s.presented))
-    False
-    p
+extend s partial p = fromAnchors (optionOr [] (M.get issuer s.anchors)) unmet
+  where
+    issuer = partial.top.checked.certificate.issuer.encoding
+    unmet = noted partial.depth (NoIssuer (positionAt partial.depth)) p
+    depth = partial.depth + 1
+    outOfSteps = Stopped (BudgetExhausted SearchSteps s.limits.searchBudget)
+    fromAnchors [] q = fromPresented (optionOr [] (M.get issuer s.presented)) q
+    fromAnchors (a :: rest) q =
+      if q.steps <= 0 then
+        outOfSteps
+      else
+        let stepped = { q | steps = q.steps - 1 }
+        if S.has a.pair partial.seen then
+          fromAnchors rest stepped
+        else match a.judged
+          Err why => fromAnchors rest (noted depth why stepped)
+          Ok anchor => match completed s partial anchor stepped
+            Exhausted next => fromAnchors rest next
+            done => done
+    fromPresented [] q = Exhausted q
+    fromPresented (c :: rest) q =
+      if q.steps <= 0 then
+        outOfSteps
+      else
+        let stepped = { q | steps = q.steps - 1 }
+        if S.has c.pair partial.seen then
+          fromPresented rest stepped
+        else match pushed s.limits partial c
+          Err why => fromPresented rest (noted depth why stepped)
+          Ok next => match extend s next stepped
+            Exhausted after => fromPresented rest after
+            done => done
 
 -- | The subject and key of a certificate, the pair no two path certificates may share.
 subjectAndKey : Certificate -> (Bytes, Bytes)
@@ -632,11 +623,28 @@ leafPair = 0
    equal to the leaf's, `first`, is `leafPair`. -}
 numberedAfter : (Bytes, Bytes) -> List (Bytes, Bytes) -> List Int
 numberedAfter first pairs =
-  reverse (snd (fold numberedOnto (M.singleton first leafPair, []) pairs))
+  pairs |> fold numberedOnto (M.singleton first leafPair, []) |> snd |> reverse
+
+{- | `certs` as candidates by subject, in the order given: each with its
+   number from `pairs` and its judgment by `judge`. -}
+bySubject : (Certificate -> j) ->
+  List Int ->
+  List Certificate ->
+  M.Map Bytes (List (Candidate j))
+bySubject judge pairs certs =
+  zip pairs certs
+    |> M.groupByKey (e => (snd e).subject.encoding)
+    |> map (es =>
+      map
+        ((pair, cert) => Candidate {
+          pair = pair,
+          judged = judge cert,
+        })
+        es)
 
 {- | The path from `leaf` through `presented` to one of `anchors`, valid at
-   `t` for `identity` within `limits`; or the refusal met furthest from the
-   leaf. An anchor `checkAnchor` refuses is not used. -}
+   `t` for `identity` within the bounds `given`; or the refusal met furthest
+   from the leaf. An anchor `checkAnchor` refuses is not used. -}
 export
 verifyServerPath : Limits ->
   DateTime ->
@@ -645,28 +653,24 @@ verifyServerPath : Limits ->
   Certificate ->
   ServerIdentity ->
   Result PathRefusal ValidPath
-verifyServerPath limits t anchors presented leaf identity = do
+verifyServerPath given t anchors presented leaf identity = do
   link <- leafLink t identity leaf
-  let pairs = numberedAfter (subjectAndKey leaf) (map subjectAndKey presented)
-  let entries =
-    zip pairs presented
-      |> map ((pair, cert) => (
-        cert,
-        Presented { pair = pair, judged = intermediateLink t cert },
-      ))
+  let limits = nonNegative given
+  let (anchorPairs, presentedPairs) =
+    map subjectAndKey (anchors ++ presented)
+      |> numberedAfter (subjectAndKey leaf)
+      |> splitAt (length anchors)
   let search = Search {
     limits = limits,
-    time = t,
-    anchors = M.groupByKey (a => a.subject.encoding) anchors,
-    presented =
-      M.groupByKey (e => (fst e).subject.encoding) entries
-        |> map (es => map snd es),
+    anchors = bySubject (anchorChecked t) anchorPairs anchors,
+    presented = bySubject (intermediateLink t) presentedPairs presented,
   }
   let start = Partial {
     top = link,
     below = [],
     depth = 0,
     counted = 0,
+    exempt = 0,
     seen = S.singleton leafPair,
   }
   let progress = Progress {

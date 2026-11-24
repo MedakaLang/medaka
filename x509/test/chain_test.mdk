@@ -18,13 +18,14 @@ import bytes.{Bytes}
 import hex as H
 import json.{Json}
 import json as J
-import list.{head}
+import list.{drop, head, take}
 import test.{Expectation, expectAll, expectEqual, fail}
 import time.{DateTime(..), parseIso}
 import lib.certificate.{
   Certificate(..), Extension(..), Validity(..), certificateFromDer
 }
 import lib.der.{Oid, oidOf}
+import lib.extensions.{basicConstraintsId, keyUsageId}
 import lib.names.{NameRefusal(..), ServerIdentity, serverIdentity}
 import lib.parse_error.{ParseError(..)}
 import lib.chain.{
@@ -40,7 +41,9 @@ import lib.chain.{
 }
 import lib.pem.{certificatesFromPem}
 import lib.signature.{SignatureRefusal(..)}
-import testkit.build.{bitStringOf, keyUsageArcs}
+import testkit.build.{
+  basicConstraintsValueOf, bitStringOf, oidElement, sequenceOf
+}
 import testkit.shared.{dt, recordedArray}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 import testkit.limbo.{Case(..), loadLimbo, unsetTimeInstant}
@@ -71,6 +74,7 @@ classOf NameConstraintsInLeaf = "NameConstraintsInLeaf"
 classOf EmptySubjectWithoutCriticalSan = "EmptySubjectWithoutCriticalSan"
 classOf (NameRefused _ at) = "NameRefused at \{debug at}"
 classOf (TooManyIntermediates _) = "TooManyIntermediates"
+classOf (TooManySelfIssued _) = "TooManySelfIssued"
 classOf (BudgetExhausted budget _) = "BudgetExhausted \{debug budget}"
 
 -- | What a validation gave: `accepted`, or the class of its refusal.
@@ -166,6 +170,10 @@ displayRows =
       "the path needs more than 6 intermediates that are not self-issued",
     ),
     (
+      TooManySelfIssued 1,
+      "the path needs more than 1 self-issued intermediates",
+    ),
+    (
       BudgetExhausted SignatureChecks 100,
       "the 100 signature verifications allowed are spent",
     ),
@@ -181,10 +189,11 @@ displayRows =
 test "domain: every refusal's text names the certificate or the value at fault" =
   expectRows displayRows
 
-test "domain: the default limits are six intermediates, a hundred signature verifications and two hundred thousand candidates" =
+test "domain: the default limits are six intermediates and one self-issued intermediate, a hundred signature verifications and two hundred thousand candidates" =
   expectEqual
     Limits {
       maxIntermediates = 6,
+      maxSelfIssued = 1,
       signatureBudget = 100,
       searchBudget = 200000,
     }
@@ -337,20 +346,18 @@ verdictRow cases label caseId change expected = (
 asGiven : List Case -> String -> String -> (String, Expectation)
 asGiven cases caseId expected = verdictRow cases "" caseId identity expected
 
--- | The keyUsage OID.
-keyUsageId : Oid
-keyUsageId = oidAt keyUsageArcs
+{- | `cert` with the critical extension `id` of value `value`, in place of the
+   one it has or after its extensions. -}
+withExtension : Option Oid -> Bytes -> Certificate -> Certificate
+withExtension None _ _ = panic "an extension of the tests has no OID"
+withExtension (Some oid) value cert =
+  let added = Extension { extensionId = oid, critical = True, value = value }
+  let others = filter (e => e.extensionId /= oid) cert.extensions
+  { cert | extensions = others ++ [added] }
 
 -- | `cert` with a keyUsage of the one byte of bits `bits`, in place of the one it has or after its extensions.
 withKeyUsage : Int -> Certificate -> Certificate
-withKeyUsage bits cert =
-  let usage = Extension {
-    extensionId = keyUsageId,
-    critical = True,
-    value = bitStringOf (asBytes [bits]),
-  }
-  let others = filter (e => e.extensionId /= keyUsageId) cert.extensions
-  { cert | extensions = others ++ [usage] }
+withKeyUsage bits = withExtension keyUsageId (bitStringOf (asBytes [bits]))
 
 -- | The keyUsage bit digitalSignature, in the first byte of the BIT STRING.
 digitalSignatureBit : Int
@@ -487,18 +494,92 @@ classRows cases = [
   asGiven
     cases
     "pathological::pathological-chain-same-subject-distinct-key"
-    "BudgetExhausted SearchSteps",
+    "TooManySelfIssued",
 ]
 
 -- | `inputs` under `defaultLimits` changed by `change`.
 limited : (Limits -> Limits) -> Inputs -> Inputs
 limited change inputs = { inputs | limits = change inputs.limits }
 
--- | The bounds at their edges, on a case of one intermediate and two signatures.
+{- | A row: the case `caseId`, changed by `change`, is refused with exactly
+   `expected`, its payloads included. -}
+refusalRow : List Case ->
+  String ->
+  String ->
+  (Inputs -> Inputs) ->
+  PathRefusal ->
+  (String, Expectation)
+refusalRow cases label caseId change expected = (
+  "\{caseId}\{label}",
+  onCase cases caseId change (inputs =>
+    expectEqual (Err expected) (discard (validated inputs))),
+)
+
+{- | A row: the case `caseId`, changed by `change`, is accepted on the path
+   `expected` gives for the changed inputs. -}
+pathRow : List Case ->
+  String ->
+  String ->
+  (Inputs -> Inputs) ->
+  (Inputs -> List Certificate) ->
+  (String, Expectation)
+pathRow cases label caseId change expected = (
+  "\{caseId}\{label}",
+  onCase cases caseId change (inputs =>
+    expectEqual
+      (Ok (expected inputs))
+      (map pathCertificates (validated inputs))),
+)
+
+-- | The bounds at their edges, on a case of one intermediate and two signatures, and on a direct path.
 boundRows : List Case -> List (String, Expectation)
 boundRows cases =
   let one = "pathlen::ee-with-intermediate-pathlen-0"
+  let direct = "webpki::san::exact-dns-san"
   [
+    asGiven cases direct "accepted",
+    verdictRow
+      cases
+      ", no intermediate allowed"
+      direct
+      (limited (l => { l | maxIntermediates = 0 }))
+      "accepted",
+    verdictRow
+      cases
+      ", a negative number of intermediates allowed"
+      direct
+      (limited (l => { l | maxIntermediates = -1 }))
+      "accepted",
+    refusalRow
+      cases
+      ", a negative number of intermediates allowed"
+      one
+      (limited (l => { l | maxIntermediates = -1 }))
+      (TooManyIntermediates 0),
+    refusalRow
+      cases
+      ", a negative number of candidates allowed"
+      direct
+      (limited (l => { l | searchBudget = -5 }))
+      (BudgetExhausted SearchSteps 0),
+    refusalRow
+      cases
+      ", a negative number of signature verifications allowed"
+      direct
+      (limited (l => { l | signatureBudget = -1 }))
+      (BudgetExhausted SignatureChecks 0),
+    verdictRow
+      cases
+      ", one candidate allowed, the anchor"
+      direct
+      (limited (l => { l | searchBudget = 1 }))
+      "accepted",
+    verdictRow
+      cases
+      ", no candidate allowed"
+      direct
+      (limited (l => { l | searchBudget = 0 }))
+      "BudgetExhausted SearchSteps",
     verdictRow
       cases
       ", one intermediate allowed"
@@ -525,10 +606,16 @@ boundRows cases =
       "BudgetExhausted SignatureChecks",
     verdictRow
       cases
+      ", two candidates allowed, its intermediate and the anchor"
+      one
+      (limited (l => { l | searchBudget = 2 }))
+      "accepted",
+    verdictRow
+      cases
       ", one candidate allowed"
       one
       (limited (l => { l | searchBudget = 1 }))
-      "accepted",
+      "BudgetExhausted SearchSteps",
     verdictRow
       cases
       ", no candidate allowed"
@@ -536,6 +623,142 @@ boundRows cases =
       (limited (l => { l | searchBudget = 0 }))
       "BudgetExhausted SearchSteps",
   ]
+
+{- | The search's bounds on self-issued intermediates and on its steps, over
+   limbo's group of one hundred self-issued certificates with one subject,
+   which no anchor issues. -}
+searchRows : List Case -> List (String, Expectation)
+searchRows cases =
+  let distinctKeys =
+    "pathological::pathological-chain-same-subject-distinct-key"
+  let sameKey = "pathological::pathological-chain-same-subject-same-key"
+  let twelve = inputs => { inputs | presented = take 12 inputs.presented }
+  [
+    asGiven cases "pathlen::max-chain-depth-1-self-issued" "accepted",
+    verdictRow
+      cases
+      ", no self-issued intermediate allowed: refused, and the refusal met deepest is the leaf's signature under its issuer that is not self-issued"
+      "pathlen::max-chain-depth-1-self-issued"
+      (limited (l => { l | maxSelfIssued = 0 }))
+      "KeyOrSignatureRefused at Leaf",
+    asGiven cases sameKey "NoIssuer at Intermediate 1",
+    verdictRow
+      cases
+      ", 150 candidates allowed: each scan of the group passes over every certificate on the path, at a step each"
+      sameKey
+      (limited (l => { l | searchBudget = 150 }))
+      "BudgetExhausted SearchSteps",
+    verdictRow cases ", twelve of them" distinctKeys twelve "TooManySelfIssued",
+    verdictRow
+      cases
+      ", twelve of them, all twelve self-issued allowed and 1000 candidates: the budget alone ends the search"
+      distinctKeys
+      (inputs =>
+        twelve inputs
+          |> limited (l => { l | maxSelfIssued = 12, searchBudget = 1000 }))
+      "BudgetExhausted SearchSteps",
+    verdictRow
+      cases
+      ", two self-issued intermediates allowed: the cycle is not followed"
+      "pathological::intermediate-cycle-same-logical-ca"
+      (limited (l => { l | maxSelfIssued = 2 }))
+      "NoIssuer at Intermediate 2",
+  ]
+
+-- | `inputs` with each anchor changed by `change`.
+anchorsChanged : (Certificate -> Certificate) -> Inputs -> Inputs
+anchorsChanged change inputs = { inputs | anchors = map change inputs.anchors }
+
+-- | `cert` with a basicConstraints of cA TRUE and a pathLenConstraint of 0.
+pathLenZero : Certificate -> Certificate
+pathLenZero =
+  withExtension
+    basicConstraintsId
+    (basicConstraintsValueOf (Some True) (Some 0))
+
+{- | The anchor's own pathLenConstraint, the path ending at the first anchor
+   reached, and an anchor `checkAnchor` refuses never used. -}
+anchorPathRows : List Case -> List (String, Expectation)
+anchorPathRows cases =
+  let one = "pathlen::ee-with-intermediate-pathlen-0"
+  [
+    verdictRow
+      cases
+      ", its anchor's pathLenConstraint 0"
+      one
+      (anchorsChanged pathLenZero)
+      "PathLengthExceeded at Anchor",
+    verdictRow
+      cases
+      ", its anchor's pathLenConstraint 0"
+      "webpki::san::exact-dns-san"
+      (anchorsChanged pathLenZero)
+      "accepted",
+    pathRow
+      cases
+      ", its anchor's pathLenConstraint 0: the path goes through its self-issued intermediate"
+      "rfc5280::nc::permitted-self-issued"
+      (anchorsChanged pathLenZero)
+      (inputs => [inputs.leaf] ++ inputs.presented ++ inputs.anchors),
+    pathRow cases "" one identity (inputs =>
+      [inputs.leaf] ++ inputs.presented ++ inputs.anchors),
+    pathRow
+      cases
+      ", its intermediate trusted too: the path ends at the intermediate"
+      one
+      (inputs => { inputs | anchors = inputs.presented ++ inputs.anchors })
+      (inputs => [inputs.leaf] ++ inputs.presented),
+    pathRow
+      cases
+      ", an expired copy of its anchor trusted first: the path ends at the anchor that is valid"
+      one
+      (inputs =>
+        { inputs | anchors = map expired inputs.anchors ++ inputs.anchors })
+      (inputs => [inputs.leaf] ++ inputs.presented ++ drop 1 inputs.anchors),
+    verdictRow
+      cases
+      ", only an expired copy of its anchor trusted"
+      one
+      (anchorsChanged expired)
+      "OutsideValidity at Anchor",
+  ]
+
+-- | id-ce-certificatePolicies (RFC 5280 § 4.2.1.4), an extension `lib.extensions` does not decode.
+certificatePoliciesId : Option Oid
+certificatePoliciesId = oidOf [2, 5, 29, 32]
+
+-- | `cert` with a critical certificatePolicies of anyPolicy alone.
+withCriticalPolicies : Certificate -> Certificate
+withCriticalPolicies =
+  withExtension
+    certificatePoliciesId
+    (sequenceOf [sequenceOf [oidElement [2, 5, 29, 32, 0]]])
+
+-- | A critical extension that is not decoded refuses whichever certificate of the path carries it.
+unprocessedRow : List Case -> (String, Expectation)
+unprocessedRow cases =
+  let one = "pathlen::ee-with-intermediate-pathlen-0"
+  let refusedAs =
+    (change, expected) => onCase cases one change (inputs =>
+      expectEqual expected (verdictOf (validated inputs)))
+  (
+    "\{one}, a critical certificatePolicies on the leaf, on its intermediate, on its anchor",
+    expectAll
+      (map refusedAs [
+        (
+          inputs => { inputs | leaf = withCriticalPolicies inputs.leaf },
+          "UnknownCriticalExtension at Leaf",
+        ),
+        (
+          firstPresented withCriticalPolicies,
+          "UnknownCriticalExtension at Intermediate 1",
+        ),
+        (
+          anchorsChanged withCriticalPolicies,
+          "UnknownCriticalExtension at Anchor",
+        ),
+      ]),
+  )
 
 -- | `cert` valid only before the time of the cases with none set.
 expired : Certificate -> Certificate
@@ -607,7 +830,7 @@ buildingRows cases = [
   asGiven
     cases
     "pathological::intermediate-cycle-same-logical-ca"
-    "NoIssuer at Intermediate 2",
+    "TooManySelfIssued",
   asGiven
     cases
     "pathological::intermediate-cycle-distinct-cas"
@@ -637,15 +860,18 @@ anchorRows cases =
     anchorRow "rfc5280::validity::expired-intermediate" "accepted",
   ]
 
-test "limbo: named cases reach each refusal class at its certificate, the bounds at their edges, backtracking, the self-issued exemptions and the anchor rule" =
+test "limbo: named cases reach each refusal class at its certificate, the bounds at their edges, the search's steps, backtracking, the self-issued exemptions, an unprocessed critical extension and the anchor rule" =
   match loadLimbo ()
     Err e => fail e
     Ok cases =>
       expectRows
         (classRows cases
           ++ boundRows cases
+          ++ searchRows cases
           ++ backtrackRows cases
           ++ buildingRows cases
+          ++ anchorPathRows cases
+          ++ [unprocessedRow cases]
           ++ anchorRows cases)
 
 -- | The anchor of the recorded row `id`, read.
