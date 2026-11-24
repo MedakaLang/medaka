@@ -3,9 +3,8 @@
 
    Codes come from SQLite's result-code table (`sqlite3.h` 3.46.1, lines
    448-473) and the extended code 2067 from `SQLITE_CONSTRAINT_UNIQUE`. The
-   resultCode of the eight shared classes is copied by value from
-   `sqlite/lib/dberror.mdk`, lines 41-49: this file imports nothing from
-   `sqlite/`. -}
+   resultCode of the eight shared classes is copied by value from the pure
+   sqlite project's error classes; nothing here imports that project. -}
 
 import lib.error.{ErrorKind(..), bindingError, fromCode, kindOf, resultCode}
 import test.{Expectation, expectAll, expectEach, expectEqual}
@@ -56,7 +55,7 @@ kindRow (c, k) = (
 test "every code of the D-ERROR table maps to its kind" =
   expectEach (map kindRow codeKinds)
 
--- The eight classes of sqlite/lib/dberror.mdk, lines 41-49, by value.
+-- The eight classes of the pure sqlite project's error module, by value.
 test "resultCode of the eight shared kinds" = expectAll [
   expectEqual 1 (resultCode (bindingError SqlError "m")),
   expectEqual 19 (resultCode (bindingError ConstraintFailed "m")),

@@ -428,8 +428,8 @@ test "no signature medaka check prints for lib/*.mdk names IO" =
 
 -- # No module of the library imports the pure project
 
--- `sqlite/` is a design reference on another branch. A binding module that
--- imports it would take that project's types and its build with it.
+-- The pure sqlite project is a design reference on another branch. A binding
+-- module that imports it would take that project's types and its build with it.
 importsPure : String -> Bool
 importsPure line =
   let t = trim line
