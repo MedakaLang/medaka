@@ -30,6 +30,11 @@ decides which bytes it writes and when) and then, by MODE:
   silent SECONDS           reads nothing for SECONDS.
   junk                     sends a record of data and a record that fails its
                            tag in one write.
+  stream TOTAL             reads, and sends each piece of data back at once
+                           with a blocking send, until it has read TOTAL
+                           bytes of data, and prints how many it read; it
+                           stops reading while its own send waits, so a
+                           client that does not read stalls it.
 
 Then it reads until the client's close_notify or end (at most ten seconds) and
 exits. It ends itself after sixty seconds in any case, so a test that dies
@@ -204,5 +209,30 @@ elif mode == 'silent':
 elif mode == 'junk':
     tls.write(b'HELLO-DATA')
     conn.sendall(out.read() + bytes([23, 3, 3, 0, 32]) + bytes(32))
+elif mode == 'stream':
+    total, n = int(args[0]), 0
+    conn.settimeout(READ_SECONDS)
+    while n < total:
+        try:
+            chunk = conn.recv(1 << 20)
+        except (socket.timeout, OSError):
+            break
+        if not chunk:
+            break
+        inc.write(chunk)
+        while True:
+            try:
+                piece = tls.read(1 << 20)
+            except (ssl.SSLWantReadError, ssl.SSLError):
+                break
+            if not piece:
+                break
+            n += len(piece)
+            tls.write(piece)
+        try:
+            flush()
+        except (socket.timeout, OSError):
+            break
+    say('streamed %d bytes' % n)
 take(1 << 30, CLOSE_SECONDS)
 say('done')

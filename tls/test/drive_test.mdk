@@ -446,6 +446,10 @@ errorRows = [
     "operationTimeout"
     (display (OperationTimedOut (seconds 30))),
   textRow
+    "WriteTimedOut"
+    "the session is closed"
+    (display (WriteTimedOut (seconds 30))),
+  textRow
     "OverBudget"
     "at least \{intToString defaultConnectOptions.readBudget} bytes"
     (display (OverBudget defaultConnectOptions.readBudget)),

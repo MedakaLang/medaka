@@ -83,18 +83,23 @@ public export data OptionRefusal =
   deriving (Eq, Debug)
 
 {- | How a connection failed: the host's transport refused (its message); the
-   handshake deadline passed (the deadline); one send or receive after the
-   handshake waited its whole timeout (the timeout); the peer sent the bytes
-   of the budget without completing what was asked (the budget); the peer
+   handshake deadline passed (the deadline); one receive after the handshake
+   waited its whole timeout, which loses nothing and does not end the
+   session (the timeout); one write after the handshake waited its whole
+   timeout, which ends the session (the timeout); the peer sent the bytes of
+   the budget without completing what was asked (the budget); the peer
    ended TCP without close_notify; the peer's alert; this client refused
    (its alert, why, and whether the alert went out); this client refused the
    server's certificate path (its alert and x509's refusal); the session is
    closed; the host is not a name a certificate can be checked against; the
-   options are refused. -}
+   options are refused. Only the non-blocking driver gives
+   `OperationTimedOut` and `WriteTimedOut`: the blocking one reads no clock
+   after the handshake, so an expired wait is its `TransportFailed`. -}
 public export data TlsError =
   | TransportFailed String
   | DeadlinePassed Duration
   | OperationTimedOut Duration
+  | WriteTimedOut Duration
   | OverBudget Int
   | PeerVanished
   | PeerAlert Alert
@@ -169,7 +174,9 @@ export impl Display TlsError where
   display (DeadlinePassed d) =
     "the handshake did not complete within \{d}: the server is unreachable or slow; raise handshakeDeadline in ConnectOptions if it is only slow"
   display (OperationTimedOut d) =
-    "the operation did not complete within \{d}, the operationTimeout of ConnectOptions: call recv again to keep waiting, as nothing it read was lost; a send that timed out may have written part of a record, so it ends the session; raise operationTimeout if the peer is only slow"
+    "the receive did not complete within \{d}, the operationTimeout of ConnectOptions: call recv again to keep waiting, as nothing it read was lost; raise operationTimeout if the peer is only slow"
+  display (WriteTimedOut d) =
+    "a write did not complete within \{d}, the operationTimeout of ConnectOptions; part of a record may have been written, so the session is closed: raise operationTimeout if the peer is only slow"
   display (OverBudget n) =
     "the peer sent at least \{n} bytes without completing the handshake or a record of data: raise readBudget in ConnectOptions if the peer is honest"
   display PeerVanished =
@@ -198,6 +205,7 @@ endingError (AlertSent d reason) = LocalRefusal d reason AlertTransmitted
 endingError (AlertReceived alert) = PeerAlert alert
 
 -- | `e`, a refusal of this client's given the alert's `fate`.
+export
 withFate : AlertFate -> TlsError -> TlsError
 withFate AlertTransmitted e = e
 withFate AlertWithheld (LocalRefusal d reason _) =
@@ -270,7 +278,8 @@ configOf options store = { configFor (storeAnchors store) |
 
 {- | The wait of one handshake receive: the lesser of `timeout` and the
    `left` seconds rounded up to a millisecond, so never zero while time is
-   left. -}
+   left. `timeout` must be a millisecond or more, as `checkedOptions`
+   demands of a connection's: a zero wait would mean no timeout. -}
 export
 waitFor : Duration -> Float -> Duration
 waitFor timeout left =

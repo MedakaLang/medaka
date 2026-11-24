@@ -19,10 +19,15 @@
    two tasks sending at once while the peer reads nothing, so a write parks
    on a full socket, every line reaching the peer in order; one task sending
    while another receives a KeyUpdate that asks for an answer; two tasks
-   receiving from one session, every byte delivered once; a `recv` that
-   times out, before data and in the middle of a record, which loses
-   nothing; a `send` that times out, which sticks; and data with a bad
-   record in one read, which gives the data first, through each driver.
+   receiving from one session, every byte delivered once; one task sending
+   while another receives what the peer streams back, every byte both ways,
+   in mebibyte sends and in sends of 16 KiB; a `recv` that returns the
+   peer's data while another task's write is parked; a `recv` that times
+   out, before data and in the middle of a record, which loses nothing; a
+   `send` that times out, which is `WriteTimedOut` and sticks, a later
+   `recv` returning it at once; a task waiting for its records, released
+   when the write ahead of it fails; and data with a bad record in one
+   read, which gives the data first, through each driver.
 
    Each connection reads the clock after the server has made its
    certificates, inside `connect`. Runs natively only: it spawns a process
@@ -33,11 +38,12 @@ import bytes.{Bytes}
 import shell.client as C
 import shell.client_async as A
 import shell.client_async.{AsyncSession}
-import list.{drop, replicate, sort, take}
+import list.{drop, replicate, reverse, sort, take}
 import string.{contains, join, lines, split}
 import test.{
   Expectation,
   expectAll,
+  expectAtLeast,
   expectEqual,
   expectFalse,
   expectLessThan,
@@ -317,6 +323,17 @@ test "live: two connections send different client randoms" =
 
 -- # A peer that controls every byte
 
+-- | The monotonic clock, read when the task runs.
+clockNow : Unit -> Async <Clock | e> Float
+clockNow _ = liftIO (u => monotonic ())
+
+-- | What `act` gave, and the seconds after `began` at which it ended.
+endedAt : Float -> Async <Clock | e> a -> Async <Clock | e> (a, Float)
+endedAt began act = defer
+  value <- act
+  now <- clockNow ()
+  deferPure (value, now - began)
+
 {- | `check` of what `body` returns over a session with the peer run with
    `words`, opened under `options`, and of what the peer printed. -}
 peerRow : List String ->
@@ -470,6 +487,136 @@ test "live: two tasks receive from one session, each about half the echoes, and 
       ]
       other => fail "the two receivers ended as \{debug other}")
 
+-- # A peer that streams back
+
+-- | A mebibyte of lines.
+mebibyte : Bytes
+mebibyte =
+  B.concat
+    (replicate
+      16384
+      (B.encodeUtf8
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n"))
+
+-- | The mebibytes a streaming row sends: more than the socket buffers of both
+-- sides hold, so each direction parks while the other is full.
+streamMebibytes : Int
+streamMebibytes = 8
+
+-- | The per-operation timeout of the streaming rows.
+streamTimeout : Duration
+streamTimeout = millis 3000
+
+-- | Options with `streamTimeout`.
+streamOptions : ConnectOptions
+streamOptions = { defaultConnectOptions | operationTimeout = streamTimeout }
+
+-- | The seconds a streaming task may take to end: a bound past any machine's
+-- pace that a session stalled until a write times out still meets.
+streamSeconds : Float
+streamSeconds = 20.0
+
+-- | Sends `piece` `left` times, and gives no bytes.
+sendTimes : AsyncSession h ->
+  Bytes ->
+  Int ->
+  Async <Clock, Net h | e> (Result TlsError Bytes)
+sendTimes session piece = go
+  where
+    go left =
+      if left <= 0 then
+        deferPure (Ok empty)
+      else defer
+        sent <- A.send session piece
+        match sent
+          Err e => deferPure (Err e)
+          Ok () => go (left - 1)
+
+-- | Receives until it holds `wanted` bytes or `recv` is `None`, and gives
+-- them, each piece kept until the end.
+recvWhole : AsyncSession h ->
+  Int ->
+  Async <Clock, Net h | e> (Result TlsError Bytes)
+recvWhole session wanted = go 0 []
+  where
+    go count pieces =
+      if count >= wanted then
+        deferPure (Ok (B.concat (reverse pieces)))
+      else defer
+        next <- A.recv session
+        match next
+          Err e => deferPure (Err e)
+          Ok None => deferPure (Ok (B.concat (reverse pieces)))
+          Ok (Some more) => go (count + B.length more) (more :: pieces)
+
+{- | The row of a peer that sends back each piece it reads at once: one task
+   sends `piece` until `streamMebibytes` are sent, another receives as many
+   bytes, and both end within `streamSeconds`, under `streamTimeout`. -}
+streamRow : Bytes ->
+  <Clock, Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Net "localhost", Rand, Trust "custom"> Expectation
+streamRow piece =
+  let total = streamMebibytes * B.length mebibyte
+  peerRow
+    ["stream", intToString total]
+    streamOptions
+    (session => defer
+      began <- clockNow ()
+      both <- concurrent [
+        endedAt began (sendTimes session piece (total / B.length piece)),
+        endedAt began (recvWhole session total),
+      ]
+      closed <- A.close session
+      deferPure (both, closed))
+    ((both, closed) stdout => match both
+      [(sent, sentAt), (received, receivedAt)] => expectAll [
+        expectEqual (Ok empty) sent,
+        expectEqual (Ok total) (map B.length received),
+        expectLessThan streamSeconds sentAt,
+        expectLessThan streamSeconds receivedAt,
+        expectEqual (Ok ()) closed,
+        expectTextContainsAll ["peer: streamed \{total} bytes\n"] stdout,
+      ]
+      other => fail "the two tasks ended as \{debug other}")
+
+test "live: one task sends mebibytes while another receives what the peer streams back, and every byte arrives both ways" =
+  streamRow mebibyte
+
+test "live: one task sends 16 KiB at a time while another receives what the peer streams back, and every byte arrives both ways" =
+  streamRow (B.take 16384 mebibyte)
+
+-- | The seconds the peer waits before it sends its line.
+lateSeconds : Float
+lateSeconds = 0.3
+
+-- | How far past `lateSeconds` the line may arrive: a loaded machine wakes
+-- late, and a wait for another task's write takes seconds.
+lateSlackSeconds : Float
+lateSlackSeconds = 1.5
+
+-- | The mebibytes the sender of the late-line row offers: more than the peer
+-- reads before its line.
+lateMebibytes : Int
+lateMebibytes = 40
+
+test "live: a recv returns the peer's data while another task's write is parked, within its own wait" =
+  peerRow
+    ["delay", floatToString lateSeconds]
+    streamOptions
+    (session => defer
+      began <- clockNow ()
+      both <- concurrent [
+        endedAt began (recvOnce session),
+        endedAt began (sendTimes session mebibyte lateMebibytes),
+      ]
+      deferPure both)
+    (both _ => match both
+      (received, receivedAt) :: _ => expectAll [
+        expectEqual (Ok (B.encodeUtf8 "late data\n")) received,
+        expectAtLeast lateSeconds receivedAt,
+        expectLessThan (lateSeconds + lateSlackSeconds) receivedAt,
+      ]
+      [] => fail "no task ended")
+
 -- # Timeouts after the handshake
 
 -- | A per-operation timeout well under `stallSeconds`.
@@ -529,15 +676,6 @@ test "live: a recv that times out in the middle of a record keeps the part read,
     timeoutThenData
     (deliveredLate "one whole record\n")
 
--- | A mebibyte of lines.
-mebibyte : Bytes
-mebibyte =
-  B.concat
-    (replicate
-      16384
-      (B.encodeUtf8
-        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n"))
-
 -- | The most mebibytes a send loop sends: more than the socket buffers of a
 -- peer that reads nothing hold.
 maxMebibytes : Int
@@ -558,33 +696,52 @@ sendUntilFailure session left = defer
 silentSeconds : Float
 silentSeconds = 6.0
 
--- | The monotonic clock, read when the task runs.
-clockNow : Unit -> Async <Clock | e> Float
-clockNow _ = liftIO (u => monotonic ())
-
 -- | The seconds an operation of a failed session may take: well under
 -- `shortTimeout`, since it waits on nothing.
 noWaitSeconds : Float
 noWaitSeconds = intToFloat (toMillis shortTimeout) / 2000.0
 
-test "live: a send that times out ends the session, and the timeout sticks with no further wait" =
+test "live: a send that times out is WriteTimedOut, which ends the session and sticks with no further wait, a later recv included" =
   peerRow
     ["silent", floatToString silentSeconds]
     shortOptions
     (session => defer
       first <- sendUntilFailure session maxMebibytes
       began <- clockNow ()
-      second <- A.send session (B.encodeUtf8 "again\n")
-      ended <- clockNow ()
-      received <- A.recv session
+      second <- endedAt began (A.send session (B.encodeUtf8 "again\n"))
+      received <- endedAt began (A.recv session)
       closed <- A.close session
-      deferPure (first, (second, ended - began), received, closed))
-    ((first, (second, took), received, closed) _ => expectAll [
-      expectEqual (Err (OperationTimedOut shortTimeout)) first,
-      expectEqual (Err (OperationTimedOut shortTimeout)) second,
-      expectLessThan noWaitSeconds took,
-      expectEqual (Err (OperationTimedOut shortTimeout)) received,
-      expectEqual (Err (OperationTimedOut shortTimeout)) closed,
+      deferPure (first, second, received, closed))
+    ((first, (second, sentAt), (received, receivedAt), closed) _ => expectAll [
+      expectEqual (Err (WriteTimedOut shortTimeout)) first,
+      expectEqual (Err (WriteTimedOut shortTimeout)) second,
+      expectEqual (Err (WriteTimedOut shortTimeout)) received,
+      expectLessThan noWaitSeconds receivedAt,
+      expectLessThan noWaitSeconds sentAt,
+      expectEqual (Err (WriteTimedOut shortTimeout)) closed,
+    ])
+
+-- | The seconds the two senders of the release row may take to end: the
+-- socket buffers fill, one write waits `shortTimeout`, and the waiting task
+-- wakes to its failure.
+releaseSeconds : Float
+releaseSeconds = 5.0
+
+test "live: a task waiting for its records is released with the failure when the write ahead of it times out" =
+  peerRow
+    ["silent", floatToString silentSeconds]
+    shortOptions
+    (session => defer
+      began <- clockNow ()
+      concurrent [
+        endedAt began (sendUntilFailure session maxMebibytes),
+        endedAt began (sendUntilFailure session maxMebibytes),
+      ])
+    (both _ => expectAll [
+      expectEqual
+        [Err (WriteTimedOut shortTimeout), Err (WriteTimedOut shortTimeout)]
+        (map fst both),
+      expectLessThan releaseSeconds (fold max 0.0 (map snd both)),
     ])
 
 -- # Data before an error

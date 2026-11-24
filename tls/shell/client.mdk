@@ -10,12 +10,12 @@
 
    # Entropy and the clock
 
-   `connect` draws 96 bytes of `osEntropyBytes` for the handshake, fresh per
-   connection (`freshEntropy`, which the non-blocking driver shares), and
-   reads the clock once the TCP connection is open: for the instant
-   certificates are judged at and for the handshake's deadline. Nothing
-   after the handshake reads a clock: `send`, `recv` and `close` perform
-   `Net` alone.
+   `connect` draws the bytes `handshakeEntropy` takes from `osEntropyBytes`,
+   fresh per connection (`freshEntropy`, which the non-blocking driver
+   shares), and reads the clock once the TCP connection is open: for the
+   instant certificates are judged at and for the handshake's deadline.
+   Nothing after the handshake reads a clock: `send`, `recv` and `close`
+   perform `Net` alone.
 
    # The engine cell
 
