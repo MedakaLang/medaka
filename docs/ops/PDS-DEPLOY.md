@@ -746,13 +746,25 @@ imports it into a second fresh directory, serves that and requires the same
 - **It prints no secret.** The session-token secret appears as its source line
   and a short digest of the value; the key, the token and the password are
   never printed or put on a command line.
+- **It restores exactly one account.** It refuses an archive whose
+  `data/accounts/` holds more than one, loudly: `restore_drill: step 3 FAILED:
+  data/accounts/ holds N accounts; the drill restores exactly one`, exit 1. The
+  scheduled backup archives every account, so once the box hosts a second
+  account the drill cannot run on its archive. Extending the drill is planned
+  with the second-account work; until then it is an exercise for a
+  one-account archive.
 - **The expected values come from the night the archive was made.** An archive
   is older than the live server, so "equal to live" is the wrong comparison.
   Read the head rev and the blob count from the `serve: stats account did=…
   rev=… blobs=…` line the server printed on its restart after that night's
   backup (`journalctl -u pds`, near the time in the object's name, which is
-  UTC). Pass `--expect-records` only if you recorded the count that night;
-  otherwise the drill prints the count it serves.
+  UTC). On a night the backup found the unit stopped or failed there was no
+  restart and so no such line: use the last `serve: stats account` line before
+  the unit was stopped, or omit `--expect-rev` and `--expect-blobs` (each
+  is optional) and compare the `head rev=… blobs=…` line the drill prints with
+  that line by eye.
+  Pass `--expect-records` only if you recorded the count that night; otherwise
+  the drill prints the count it serves.
 - **`account import` takes whatever head a bundle carries and does not check
   that it is the newest.** The drill's equality of the imported server's
   `getRepo` with the restored server's is what notices a bundle whose head is
