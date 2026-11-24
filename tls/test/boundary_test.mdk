@@ -30,10 +30,11 @@
    `fenceAllow`. No name import, alias, wildcard or bare import is allowed,
    and a module or a member not listed is refused, so a new `xcrypto` export
    is out of reach until it is listed. The list holds no export that returns
-   a secret as `Bytes` (so not `mac`, whose tag is the expected value of a
-   Finished), no audited bit, no verdict `...Matches`, no
+   a secret as `Bytes`, no audited bit, no verdict `...Matches`, no
    constructor of a key or a nonce from bytes, and not `lib.{chacha20,
-   poly1305, words, field25519}`. The real-tree row reads the compiler's own
+   poly1305, words, field25519}`. `importerAllow` adds names for one module
+   alone: `mac`, whose tag is the expected value of a Finished, for
+   `lib/key_schedule.mdk`, which returns it as an opaque `VerifyData`. The real-tree row reads the compiler's own
    parse of every `tls/lib` module (`moduleDecls`), and counts the imports
    it judged, so a fence over nothing is red. The controls write a scratch
    `tls/lib` module for each shape the fence refuses, beside the accepted
@@ -85,8 +86,10 @@ expectedLib = [
   "lib/alert.mdk",
   "lib/client_hello.mdk",
   "lib/codec_error.mdk",
+  "lib/engine.mdk",
   "lib/extensions.mdk",
   "lib/handshake.mdk",
+  "lib/handshake_rules.mdk",
   "lib/key_schedule.mdk",
   "lib/messages.mdk",
   "lib/record.mdk",
@@ -237,6 +240,21 @@ fenceAllow = [
   ("xcrypto.lib.refusal", ["Refusal"]),
 ]
 
+{- | Names one module of `tls/lib`, as `expectedLib` names it, may take from an
+   `xcrypto` module beside those of `fenceAllow`. -}
+importerAllow : List (String, String, List String)
+importerAllow = [("lib/key_schedule.mdk", "xcrypto.lib.derive", ["mac"])]
+
+-- | The names the module at `path` may take from `spelled`: the listed ones
+-- and its own.
+allowedFor : String -> String -> List String -> List String
+allowedFor path spelled listed =
+  listed
+    ++ flatMap
+      ((importer, m, names) =>
+        if importer == path && m == spelled then names else [])
+      importerAllow
+
 -- | The name a group member `(mem name flag)` imports.
 memberName : Sexp -> Option String
 memberName (Node [Atom "mem", Str name, _]) = Some name
@@ -264,7 +282,7 @@ fenceUse path use =
         map
           (n =>
             "\{path}: imports \{n} from \{spelled}, which the fence does not list")
-          (filter (n => not (elem n allowed)) names)
+          (filter (n => not (elem n (allowedFor path spelled allowed))) names)
 
 -- | Whether `use` imports a module of `xcrypto`.
 isXcrypto : Use -> Bool
@@ -374,6 +392,40 @@ test "fence: the tag of mac, which returns Bytes, is refused; macVerify, the aud
     fenceRow "import xcrypto.lib.derive.{MacKey, mac}\n" 1 [
       "\{scratchModule}: imports mac from xcrypto.lib.derive, which the fence does not list",
     ],
+  ]
+
+-- | The importer the per-importer row lists for `mac`.
+macImporter : String
+macImporter = "lib/key_schedule.mdk"
+
+-- | The finding of an import of `mac` by a module the row does not list.
+macFinding : String -> String
+macFinding path =
+  "\{path}: imports mac from xcrypto.lib.derive, which the fence does not list"
+
+test "fence: mac is accepted from lib/key_schedule.mdk alone; the same import from a scratch module or judged as any other lib module is refused, and the real key_schedule.mdk crosses that row" = expectAll
+  [
+    withScratchModule
+      (_ decls => fenceReport macImporter decls)
+      "import xcrypto.lib.derive.{MacKey, mac}\n"
+      (report => expectEqual (Ok (1, [])) report),
+    fenceRow "import xcrypto.lib.derive.{MacKey, mac}\n" 1 [
+      macFinding scratchModule,
+    ],
+    withScratchModule
+      (_ decls => fenceReport "lib/record_protection.mdk" decls)
+      "import xcrypto.lib.derive.{MacKey, mac}\n"
+      (report =>
+        expectEqual (Ok (1, [macFinding "lib/record_protection.mdk"])) report),
+    match (
+      fenceOf macImporter (underRoot "tls/\{macImporter}"),
+      fenceOf "lib/engine.mdk" (underRoot "tls/\{macImporter}"),
+    )
+      (Ok (_, own), Ok (_, other)) => expectAll [
+        expectEqual [] own,
+        expectEqual [macFinding "lib/engine.mdk"] other,
+      ]
+      _ => fail "the fence could not read \{macImporter}",
   ]
 
 -- # The entropy fence

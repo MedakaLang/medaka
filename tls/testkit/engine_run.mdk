@@ -1,0 +1,163 @@
+{- | Drives a `lib.engine` engine over a transport, live or replayed: the one
+   home of that loop for the tests of the `tls` project.
+
+   A `Transport` is two functions: `out` sends bytes, and `inn` returns
+   some, an empty result being the end of the connection. `runEngine` sends
+   every `Transmit` of the engine, gives the application's `Input`s at the
+   points their `Cue`s name, and feeds each chunk the transport returns as
+   `Received`, until the engine closes or the transport ends. It returns the
+   engine, every output in order and every byte sent.
+
+   `replayTransport size stream` serves a recorded server stream in chunks
+   of `size` bytes (at least one) and sends nowhere: the run's record of the
+   bytes sent is what a replay compares. It reads no clock, socket or file,
+   so a replay is deterministic. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{reverse}
+import lib.engine.{Engine, Input(..), Output(..), step}
+
+-- | The two functions of a transport: send bytes, and receive some (empty
+-- at the end of the connection).
+public export data Transport (e : Effect) = Transport {
+  out : Bytes -> <e> Result String Unit,
+  inn : Unit -> <e> Result String Bytes,
+}
+
+-- | Where the application gives an input: before any byte is received, once
+-- the handshake is established, or once that many bytes have been delivered.
+public export data Point =
+  | AtStart
+  | OnEstablished
+  | OnDelivered Int
+  deriving (Eq, Debug)
+
+-- | An input the application gives at a point.
+public export data Cue = Cue { at : Point, input : Input } deriving (Eq, Debug)
+
+-- | What a run leaves: the engine, every output in order, every byte sent.
+public export data Run = Run {
+  engine : Engine,
+  outputs : List Output,
+  sent : Bytes,
+}
+
+-- | The chunk size of a replay unless a test names another: a record then
+-- straddles two chunks.
+export
+replayChunk : Int
+replayChunk = 97
+
+-- | The loop's state: the engine, the cues not yet given, the outputs and
+-- bytes so far (newest first), and what the outputs have shown.
+data Loop = Loop {
+  current : Engine,
+  pending : List Cue,
+  seen : List (List Output),
+  sentLog : List Bytes,
+  established : Bool,
+  delivered : Int,
+  closed : Bool,
+}
+
+-- | `loop` once `outputs` are seen.
+absorb : Loop -> List Output -> Loop
+absorb loop outputs =
+  fold absorbOne { loop | seen = outputs :: loop.seen } outputs
+
+-- | `loop` once one output is seen.
+absorbOne : Loop -> Output -> Loop
+absorbOne loop (Transmit bytes) = { loop | sentLog = bytes :: loop.sentLog }
+absorbOne loop (Deliver bytes) =
+  { loop | delivered = loop.delivered + B.length bytes }
+absorbOne loop (Established _) = { loop | established = True }
+absorbOne loop PeerClosed = loop
+absorbOne loop (Closed _) = { loop | closed = True }
+
+-- | Sends the bytes of every `Transmit`, in order.
+transmitAll : Transport e -> List Output -> <e> Result String Unit
+transmitAll _ [] = Ok ()
+transmitAll transport ((Transmit bytes) :: rest) = match transport.out bytes
+  Err why => Err why
+  Ok () => transmitAll transport rest
+transmitAll transport (_ :: rest) = transmitAll transport rest
+
+-- | Whether the loop has reached a point.
+reached : Loop -> Point -> Bool
+reached _ AtStart = True
+reached loop OnEstablished = loop.established
+reached loop (OnDelivered n) = loop.delivered >= n
+
+-- | `loop` after the engine's step on `input`, its outputs sent.
+stepped : Transport e -> Loop -> Input -> <e> Result String Loop
+stepped transport loop input =
+  let (engine, outputs) = step loop.current input
+  map
+    (_ => absorb { loop | current = engine } outputs)
+    (transmitAll transport outputs)
+
+-- | The run once the loop stops.
+runOf : Loop -> Run
+runOf loop = Run {
+  engine = loop.current,
+  outputs = flatMap (out => out) (reverse loop.seen),
+  sent = B.concat (reverse loop.sentLog),
+}
+
+-- | Gives the first cue when its point is reached; else receives a chunk.
+driven : Transport e -> Loop -> <e> Result String Run
+driven transport loop = match loop.pending
+  cue :: rest if reached
+    loop
+    cue.at => match stepped transport { loop | pending = rest } cue.input
+    Err why => Err why
+    Ok next => driven transport next
+  _ =>
+    if loop.closed then
+      Ok (runOf loop)
+    else match transport.inn ()
+      Err why => Err why
+      Ok chunk =>
+        if B.isEmpty chunk then
+          Ok (runOf loop)
+        else match stepped transport loop (Received chunk)
+          Err why => Err why
+          Ok next => driven transport next
+
+{- | The run of an engine and its first outputs, as `start` returns them,
+   over `transport`, the application giving each of `cues`, in order, at its
+   point. -}
+export
+runEngine : (Engine, List Output) ->
+  List Cue ->
+  Transport e ->
+  <e> Result String Run
+runEngine (engine, first) cues transport = do
+  let loop = Loop {
+    current = engine,
+    pending = cues,
+    seen = [],
+    sentLog = [],
+    established = False,
+    delivered = 0,
+    closed = False,
+  }
+  () <- transmitAll transport first
+  driven transport (absorb loop first)
+
+-- | A transport that serves `stream` in chunks of `size` bytes (one at
+-- least) and sends nowhere.
+export
+replayTransport : Int -> Bytes -> Transport e
+replayTransport size stream =
+  let at = Ref 0
+  let width = max 1 size
+  Transport {
+    out = _ => Ok (),
+    inn =
+      _ =>
+        let from = !at
+        let to = min (B.length stream) (from + width)
+        at := to
+        Ok (B.sliceClamped from to stream),
+  }

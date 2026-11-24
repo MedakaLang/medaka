@@ -1,0 +1,416 @@
+{- | The refusal classes of `lib.handshake_rules`, one constructed row each,
+   and the alert each sends.
+
+   A row names its input: plaintext records a server could send first, built
+   with `testkit.build`, given to an engine that has sent its ClientHello; or
+   a message given to the rule that judges it. Each row holds the alert the
+   refusal sends and the class of its `Reason`. The engine rows hold that the
+   alert is the one record sent after the ClientHello and that a received
+   alert sends nothing.
+
+   Every row stops before any signature is verified and reads no file, so
+   every row is a `domain:` row and runs under both engines. The classes that
+   need a certificate (a refused path, a CertificateVerify that does not
+   verify, a scheme that does not fit the key) read the anchor of the
+   recorded session and are rows of `engine_test.mdk`, which runs natively. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{drop, replicate}
+import time.{DateTime, parseIso}
+import test.{Expectation, expectAll, expectEqual, fail}
+import x509.lib.algorithms.{SignatureAlgorithm(..)}
+import x509.lib.certificate.{Validity(..)}
+import x509.lib.chain.{Budget(..), PathRefusal(..), Position(..), defaultLimits}
+import x509.lib.names.{NameRefusal(..), ServerIdentity, serverIdentity}
+import x509.lib.parse_error.{ParseError(..)}
+import x509.lib.signature.{SignatureRefusal(..)}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
+import lib.client_hello.{
+  HandshakeEntropy,
+  clientHelloMessage,
+  entropySessionId,
+  handshakeEntropy,
+  offeredSchemes,
+}
+import lib.engine.{Ending(..), Input(..), Output(..), configFor, start, step}
+import lib.handshake_rules.{
+  Offer,
+  Reason(..),
+  Validation(..),
+  alertFor,
+  certificateAlert,
+  certificateRule,
+  offerOf,
+  schemeAlgorithm,
+  signedContent,
+}
+import lib.messages.{CertificateEntry(..), helloRetryRequestRandom}
+import testkit.build.{
+  extensionOf,
+  handshakeOf,
+  none,
+  recordOf,
+  serverHelloBody,
+  uint16,
+  uint8,
+  vectorOf,
+}
+
+-- # The client the rows answer
+
+-- | The 96 bytes of the client's entropy: a public pattern.
+seed : Bytes
+seed = asBytes (map (i => (i * 7 + 1) % 256) [0..96])
+
+entropy : HandshakeEntropy
+entropy = resultOrPanic "a literal" (mapErr debug (handshakeEntropy seed))
+
+identity : ServerIdentity
+identity = resultOrPanic "a literal" (mapErr debug (serverIdentity "localhost"))
+
+instant : DateTime
+instant = optionOrPanic "a literal" (parseIso "2026-11-24T12:00:00Z")
+
+-- | The offer of the client's first hello.
+offer : Offer
+offer =
+  resultOrPanic
+    "a literal"
+    (mapErr debug (do
+      hello <- clientHelloMessage identity entropy None
+      offerOf hello))
+
+-- | Everything the engine gives back, after its ClientHello, for `records`
+-- received in one input. It trusts no anchor.
+answer : List Bytes -> List Output
+answer records =
+  let (engine, _) = start (configFor []) entropy instant identity
+  snd (step engine (Received (B.concat records)))
+
+-- # Server messages
+
+-- | A plaintext handshake record of `message`.
+plain : Bytes -> Bytes
+plain message = recordOf 22 0x0303 message
+
+-- | A server's X25519 share that is not a low-order point.
+serverShare : Bytes
+serverShare = asBytes (map (i => (i * 11 + 9) % 256) [0..32])
+
+-- | supported_versions selecting TLS 1.3.
+versions : Bytes
+versions = extensionOf 43 (uint16 0x0304)
+
+-- | key_share selecting X25519 with the server's share.
+keyShare : Bytes
+keyShare = extensionOf 51 (B.concat [uint16 0x001d, vectorOf 2 serverShare])
+
+-- | A random that is not the HelloRetryRequest's.
+serverRandom : Bytes
+serverRandom = asBytes (replicate 32 7)
+
+-- | A ServerHello body with `suite`, `compression` and `extensions`, echoing
+-- the client's session id.
+helloBody : Int -> Int -> List Bytes -> Bytes
+helloBody suite compression extensions =
+  serverHelloBody
+    0x0303
+    serverRandom
+    (entropySessionId entropy)
+    suite
+    compression
+    extensions
+
+-- | A ServerHello record of `body`.
+helloOf : Bytes -> Bytes
+helloOf body = plain (handshakeOf 2 body)
+
+-- | The ServerHello this client accepts.
+goodHello : Bytes
+goodHello = helloOf (helloBody 0x1303 0 [versions, keyShare])
+
+-- # Verdicts
+
+-- | The class of a reason, one per constructor of `Reason`.
+data Class =
+  | Codec
+  | Protection
+  | State
+  | Version
+  | Offered
+  | Misplaced
+  | NotOffered
+  | Missing
+  | Context
+  | EmptyList
+  | Unreadable
+  | TooMany
+  | Path
+  | Signature
+  | Finished
+  | Bounded
+  deriving (Eq, Debug)
+
+classOf : Reason -> Class
+classOf (CodecRefused _) = Codec
+classOf (RecordRefused _) = Protection
+classOf (OutOfState _) = State
+classOf (VersionMissing _) = Version
+classOf (OfferMismatch _) = Offered
+classOf (ExtensionMisplaced _ _) = Misplaced
+classOf (ExtensionNotOffered _ _) = NotOffered
+classOf (ExtensionMissing _ _) = Missing
+classOf (ContextNotEmpty _ _) = Context
+classOf CertificateListEmpty = EmptyList
+classOf (CertificateUnreadable _ _) = Unreadable
+classOf (TooManyCertificates _ _) = TooMany
+classOf (PathRefused _) = Path
+classOf (SignatureRefused _) = Signature
+classOf FinishedRefused = Finished
+classOf (OverBound _ _) = Bounded
+
+-- | An output in a form a test can compare.
+data Seen = SeenTransmit | SeenOther | SeenClosed Ending deriving (Eq, Debug)
+
+seenOf : Output -> Seen
+seenOf (Transmit _) = SeenTransmit
+seenOf (Closed e) = SeenClosed e
+seenOf _ = SeenOther
+
+-- | The alert and the class of a refusal the engine sent: one record, then
+-- `Closed`, and nothing else.
+engineVerdict : List Output -> Option (AlertDescription, Class)
+engineVerdict outputs = match map seenOf outputs
+  [SeenTransmit, SeenClosed (AlertSent d r)] => Some (d, classOf r)
+  _ => None
+
+-- | The alert and the class of a rule's refusal.
+ruleVerdict : Result Reason a -> Option (AlertDescription, Class)
+ruleVerdict (Err r) = Some (alertFor r, classOf r)
+ruleVerdict (Ok _) = None
+
+-- | A row: its input named, the alert and the class expected.
+row : String ->
+  AlertDescription ->
+  Class ->
+  Option (AlertDescription, Class) ->
+  (String, Expectation)
+row name alert cls verdict = (name, expectEqual (Some (alert, cls)) verdict)
+
+-- | A change_cipher_spec record of the byte 01.
+changeCipherSpec : Bytes
+changeCipherSpec = recordOf 20 0x0303 (uint8 1)
+
+-- | The judgement of a Certificate whose entries hold `certs`.
+certificateOf : List Bytes -> Result Reason Unit
+certificateOf certs =
+  map
+    (_ => ())
+    (certificateRule
+      Validation {
+        anchors = [],
+        pathLimits = defaultLimits,
+        maxCertificates = 10,
+        time = instant,
+        identity = identity,
+        offer = offer,
+      }
+      none
+      (map (c => CertificateEntry { certData = c, extensions = [] }) certs))
+
+test "domain: one row per refusal class that stops before a signature, each with its alert and its class" = expectRows
+  [
+    row
+      "codec syntax: a ServerHello with one byte after its last field"
+      DecodeError
+      Codec
+      (engineVerdict
+        (answer [
+          helloOf (B.concat [helloBody 0x1303 0 [versions, keyShare], uint8 0]),
+        ])),
+    row
+      "codec rule: a ServerHello whose compression method is 1"
+      IllegalParameter
+      Codec
+      (engineVerdict
+        (answer [helloOf (helloBody 0x1303 1 [versions, keyShare])])),
+    row
+      "record protection: after the ServerHello, an application_data record of 17 zero bytes"
+      BadRecordMac
+      Protection
+      (engineVerdict
+        (answer [goodHello, recordOf 23 0x0303 (asBytes (replicate 17 0))])),
+    row
+      "record over its limit: a handshake record header of length 2^14 + 1"
+      RecordOverflow
+      Codec
+      (engineVerdict
+        (answer [B.concat [uint8 22, uint16 0x0303, uint16 16385]])),
+    row
+      "state: a Finished first, in plaintext"
+      UnexpectedMessage
+      State
+      (engineVerdict
+        (answer [plain (handshakeOf 20 (asBytes (replicate 32 0)))])),
+    row
+      "no supported_versions: a ServerHello with key_share alone"
+      ProtocolVersion
+      Version
+      (engineVerdict (answer [helloOf (helloBody 0x1303 0 [keyShare])])),
+    row
+      "offer comparison: a ServerHello selecting TLS_AES_128_GCM_SHA256 (0x1301)"
+      IllegalParameter
+      Offered
+      (engineVerdict
+        (answer [helloOf (helloBody 0x1301 0 [versions, keyShare])])),
+    row
+      "an offered extension a ServerHello may not hold: supported_groups"
+      IllegalParameter
+      Misplaced
+      (engineVerdict
+        (answer [
+          helloOf
+            (helloBody 0x1303 0 [
+              versions,
+              extensionOf 10 (vectorOf 2 (uint16 0x001d)),
+              keyShare,
+            ]),
+        ])),
+    row
+      "an extension not offered: ALPN (16) in a ServerHello"
+      UnsupportedExtension
+      NotOffered
+      (engineVerdict
+        (answer [
+          helloOf
+            (helloBody 0x1303 0 [
+              versions,
+              extensionOf 16 (vectorOf 2 (vectorOf 1 (B.encodeUtf8 "h2"))),
+              keyShare,
+            ]),
+        ])),
+    row
+      "a missing extension: a ServerHello without key_share"
+      MissingExtension
+      Missing
+      (engineVerdict (answer [helloOf (helloBody 0x1303 0 [versions])])),
+    row
+      "an empty certificate_list"
+      DecodeError
+      EmptyList
+      (ruleVerdict (certificateOf [])),
+    row
+      "more certificates than the bound: eleven unreadable entries, refused before any is read"
+      BadCertificate
+      TooMany
+      (ruleVerdict (certificateOf (replicate 11 (uint8 0)))),
+    row
+      "at the bound the entries are read: ten unreadable entries"
+      DecodeError
+      Unreadable
+      (ruleVerdict (certificateOf (replicate 10 (uint8 0)))),
+    row
+      "over maxDroppedCcs: three change_cipher_spec records before the ServerHello"
+      UnexpectedMessage
+      Bounded
+      (engineVerdict (answer (replicate 3 changeCipherSpec))),
+  ]
+
+test "domain: two change_cipher_spec records before the ServerHello are dropped, and the ServerHello after them is accepted" =
+  expectEqual
+    []
+    (map seenOf (answer [changeCipherSpec, changeCipherSpec, goodHello]))
+
+test "domain: an alert received before the handshake is done closes with it and sends nothing" =
+  expectEqual
+    [
+      SeenClosed
+        (AlertReceived Alert { level = Warning, description = UserCanceled }),
+    ]
+    (map seenOf (answer [recordOf 21 0x0303 (asBytes [1, 90])]))
+
+-- | A HelloRetryRequest that asks for nothing but `cookie` to be echoed.
+retryOf : Bytes -> Bytes
+retryOf cookie =
+  helloOf
+    (serverHelloBody 0x0303 helloRetryRequestRandom (entropySessionId
+      entropy) 0x1303 0 [
+      versions,
+      extensionOf 44 (vectorOf 2 cookie),
+    ])
+
+-- | The bytes of every `Transmit`, in order.
+transmitted : List Output -> List Bytes
+transmitted outputs =
+  filterMap
+    (o => match o
+      Transmit b => Some b
+      _ => None)
+    outputs
+
+test "domain: a HelloRetryRequest with a cookie is answered with one record of version 0x0303 holding the second hello, the same but for the cookie; a second HelloRetryRequest is unexpected_message" =
+  let cookie = B.encodeUtf8 "a cookie"
+  match clientHelloMessage identity entropy (Some cookie)
+    Err why => fail "no second hello: \{debug why}"
+    Ok second => expectAll [
+      expectEqual
+        [recordOf 22 0x0303 second]
+        (transmitted (answer [retryOf cookie])),
+      expectEqual
+        (Some (UnexpectedMessage, State))
+        (engineVerdict (drop 1 (answer [retryOf cookie, retryOf cookie]))),
+    ]
+
+-- # The certificate alert
+
+test "domain: certificateAlert names certificate_expired for a validity, unknown_ca for no issuer, unsupported_certificate for an algorithm, key or usage the policy refuses, bad_certificate for the rest" =
+  let validity = Validity { notBefore = instant, notAfter = instant }
+  expectRows
+    (map
+      (pair => (
+        debug (fst pair),
+        expectEqual (snd pair) (certificateAlert (fst pair)),
+      ))
+      [
+        (OutsideValidity instant validity Leaf, CertificateExpired),
+        (NoIssuer (Intermediate 1), UnknownCa),
+        (
+          AlgorithmRefused (Unsupported 0 "an algorithm") Leaf,
+          UnsupportedCertificate,
+        ),
+        (KeyUnread (Unsupported 0 "a key") Leaf, UnsupportedCertificate),
+        (
+          KeyOrSignatureRefused (EcdsaSchemeOnRsaKey EcdsaSha256) Leaf,
+          UnsupportedCertificate,
+        ),
+        (
+          KeyOrSignatureRefused SignatureInvalid (Intermediate 1),
+          BadCertificate,
+        ),
+        (NoServerAuth Leaf, UnsupportedCertificate),
+        (NoDigitalSignature, UnsupportedCertificate),
+        (CaAsLeaf, BadCertificate),
+        (NameRefused NoSubjectAltName Leaf, BadCertificate),
+        (BudgetExhausted SearchSteps 0, BadCertificate),
+      ])
+
+-- # The CertificateVerify
+
+test "domain: a CertificateVerify may use the offered schemes but RSASSA-PKCS1-v1_5, and signs 64 spaces, the context string, a zero byte and the hash" =
+  let hash = asBytes (replicate 32 0xab)
+  let content = signedContent hash
+  expectAll [
+    expectEqual
+      [True, True, True, True, True, False, False, False]
+      (map (s => isSome (schemeAlgorithm s)) offeredSchemes),
+    expectEqual None (schemeAlgorithm 0x0603),
+    expectEqual (asBytes (replicate 64 0x20)) (B.take 64 content),
+    expectEqual
+      (B.concat [
+        B.encodeUtf8 "TLS 1.3, server CertificateVerify",
+        uint8 0,
+        hash,
+      ])
+      (B.drop 64 content),
+  ]

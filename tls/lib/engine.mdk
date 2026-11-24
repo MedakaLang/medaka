@@ -1,0 +1,836 @@
+{- | The TLS 1.3 client as a pure state machine (design § 4.1): given an
+   entropy value, a clock value, the anchors and the server's identity, it
+   emits the ClientHello, judges each server message in the state it
+   arrives in, and carries application data once the handshake is done. It
+   owns no socket and reads no clock, entropy or file: `step` takes one
+   `Input` and returns the engine and the `Output`s, in order.
+
+   # States
+
+   One constructor per point of RFC 8446 Appendix A.1 where the client
+   waits: for the ServerHello (or a HelloRetryRequest, once), the
+   EncryptedExtensions, a Certificate or CertificateRequest, the Certificate
+   after a request, the CertificateVerify and the Finished; then connected,
+   and closed. Each state's match on an arriving message ends in the arm that
+   refuses it as unexpected_message. A post-handshake handshake message is
+   refused the same way.
+
+   # Rules
+
+   - A refusal transmits one fatal alert, protected under the client's
+     write keys of the moment (a plaintext record while the ServerHello has
+     not been accepted), and then `Closed (AlertSent d reason)`. A closed
+     engine answers every input with `[Closed e]` and transmits nothing.
+   - Any alert received before the handshake is done, and any alert after
+     it, ends the connection: `Closed (AlertReceived a)`, nothing
+     transmitted.
+   - `Send` and `UpdateKeys` before `Established` are held, and done in
+     order after the client Finished. `UpdateKeys` sends a KeyUpdate that
+     asks the server to update too, then turns the write keys over.
+   - `Close` sends close_notify and ends the connection; before the
+     handshake is done, user_canceled first (RFC 8446 § 6.1).
+   - The first ClientHello is one plaintext record of version 0x0301, the
+     second (after a HelloRetryRequest) one of 0x0303; every other
+     handshake message the client sends is one protected record without
+     padding; application data is cut into records of 2^14 bytes. No
+     change_cipher_spec is ever sent.
+   - A change_cipher_spec of the single byte 01 is dropped from the
+     ClientHello to the server Finished (RFC 8446 § 5), at most
+     `maxDroppedCcs` in all; any other, or one later, is refused.
+   - A key changes only on a record boundary: a ServerHello or a server
+     Finished followed by more handshake bytes in its record is refused
+     (§ 5.1), and so is a record of another type between the pieces of a
+     handshake message.
+
+   # Keys and transcript points
+
+   The handshake traffic secrets are derived from the transcript through the
+   ServerHello; the CertificateVerify is checked over the hash through the
+   Certificate, the server Finished over the hash through the
+   CertificateVerify, and the application traffic secrets over the hash
+   through the server Finished; the client Finished is over that hash, or,
+   when a CertificateRequest asked, over the hash through the client's empty
+   Certificate (§ 4.4.1, § 4.4.4, § 7.1). The transcript is hashed at those
+   points only. The client sends its Finished under the client handshake
+   keys and then turns both directions to the application keys (§ 7.2).
+
+   # Costs
+
+   Received bytes are kept as chunks and joined once a whole record is
+   there: the window of a record that is not whole is read for its header
+   only, so a record arriving one byte per input costs time linear in its
+   size. `maxCertificates` bounds a Certificate's list before any
+   certificate is read; x509's `Limits` bound the path search; the codec
+   bounds a record and a handshake message.
+
+   # The nonce obligation
+
+   `Engine` holds the two directions' `Protection`s. An engine value stepped
+   twice protects two records under one nonce: only the engine a `step`
+   returns may be stepped again. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{reverse}
+import time.{DateTime}
+import xcrypto.lib.hkdf.{Prk}
+import x509.lib.certificate as X509
+import x509.lib.chain.{Limits, ValidPath, defaultLimits}
+import x509.lib.names.{ServerIdentity}
+import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
+import lib.client_hello.{HandshakeEntropy, clientHelloMessage, entropyKey}
+import lib.codec_error.{CodecError}
+import lib.handshake.{
+  Frame(..),
+  HandshakeType(..),
+  Joiner,
+  emptyJoiner,
+  frameBytes,
+  isAligned,
+  popFrame,
+  pushFragment,
+}
+import lib.handshake_rules.{
+  Arrival(..),
+  Authenticated(..),
+  Bound(..),
+  Mismatch(..),
+  Offer,
+  Reason(..),
+  Retry(..),
+  Selected(..),
+  Validation(..),
+  alertFor,
+  certificateRequestRule,
+  certificateRule,
+  certificateVerifyRule,
+  encryptedExtensionsRule,
+  hashLength,
+  offerOf,
+  retryRule,
+  serverHelloRule,
+}
+import lib.key_schedule.{
+  clientApplicationTrafficLabel,
+  clientFinished,
+  clientHandshakeTrafficLabel,
+  deriveSecret,
+  finishedMatches,
+  handshakeSecret,
+  masterSecret,
+  serverApplicationTrafficLabel,
+  serverHandshakeTrafficLabel,
+  verifyDataBytes,
+}
+import lib.messages.{
+  Certificate(..),
+  HandshakeMessage(..),
+  KeyUpdateRequest(..),
+  ServerHello,
+  messageBytes,
+  messageOf,
+}
+import lib.record.{
+  ContentType(..),
+  Record(..),
+  alertBytes,
+  fragments,
+  legacyRecordVersion,
+  nextRecord,
+  readAlert,
+  readChangeCipherSpec,
+  recordBytes,
+}
+import lib.record_protection.{
+  Protection, protect, protectionOf, unprotect, updated
+}
+import lib.transcript.{
+  Transcript,
+  addMessage,
+  emptyTranscript,
+  retryTranscript,
+  transcriptHash,
+}
+import lib.wire.{
+  Reader,
+  bounded,
+  readerOf,
+  remaining,
+  uint16,
+  uint8,
+  vectorBytes,
+  windowBytes,
+}
+
+-- # Configuration
+
+-- | The bounds of one connection the engine keeps.
+public export data EngineLimits = EngineLimits {
+  maxCertificates : Int,
+  maxDroppedCcs : Int,
+  maxPostHandshakeRun : Int,
+} deriving (Eq, Debug)
+
+{- | Ten certificates (six intermediates, the leaf and three spare), two
+   change_cipher_specs (one per server flight), and thirty-two
+   post-handshake messages between two application records. -}
+export
+defaultEngineLimits : EngineLimits
+defaultEngineLimits = EngineLimits {
+  maxCertificates = 10,
+  maxDroppedCcs = 2,
+  maxPostHandshakeRun = 32,
+}
+
+-- | `limits` with every negative bound read as zero.
+nonNegative : EngineLimits -> EngineLimits
+nonNegative limits = EngineLimits {
+  maxCertificates = max 0 limits.maxCertificates,
+  maxDroppedCcs = max 0 limits.maxDroppedCcs,
+  maxPostHandshakeRun = max 0 limits.maxPostHandshakeRun,
+}
+
+-- | What a connection trusts and how much work it allows.
+public export data Config = Config {
+  anchors : List X509.Certificate,
+  pathLimits : Limits,
+  limits : EngineLimits,
+}
+
+-- | The configuration of `anchors` with x509's and the engine's default bounds.
+export
+configFor : List X509.Certificate -> Config
+configFor anchors = Config {
+  anchors = anchors,
+  pathLimits = defaultLimits,
+  limits = defaultEngineLimits,
+}
+
+-- # Inputs and outputs
+
+-- | What the engine is given: bytes that arrived, bytes to send, a request
+-- to update the sending keys, or the application closing.
+public export data Input =
+  | Received Bytes
+  | Send Bytes
+  | UpdateKeys
+  | Close
+  deriving (Eq, Debug)
+
+-- | How a connection ended.
+public export data Ending =
+  | Shutdown
+  | Canceled
+  | AlertSent AlertDescription Reason
+  | AlertReceived Alert
+  deriving (Eq, Debug)
+
+-- | What a completed handshake agreed: the suite, the group, the scheme of
+-- the CertificateVerify, the path to an anchor, whether the server asked for
+-- a retry and whether it asked for a certificate.
+public export data Negotiated = Negotiated {
+  cipherSuite : Int,
+  group : Int,
+  scheme : Int,
+  path : ValidPath,
+  retried : Bool,
+  certificateRequested : Bool,
+}
+
+-- | What the engine gives back.
+public export data Output =
+  | Transmit Bytes
+  | Deliver Bytes
+  | Established Negotiated
+  | PeerClosed
+  | Closed Ending
+
+-- # State
+
+-- | Received bytes not yet read as records: the window of the bytes merged so
+-- far, and the chunks after it, the newest first.
+data Inbox = Inbox { front : Reader, back : List Bytes, backSize : Int }
+
+-- | What the client knows while it waits for a ServerHello.
+data Hello = Hello {
+  helloTranscript : Transcript,
+  offer : Offer,
+  retry : Option Retry,
+}
+
+-- | What the client knows once a ServerHello is accepted.
+data Keyed = Keyed {
+  transcript : Transcript,
+  handshake : Prk,
+  clientHandshake : Prk,
+  serverHandshake : Prk,
+  keyedOffer : Offer,
+  suite : Int,
+  keyedGroup : Int,
+  wasRetried : Bool,
+  requested : Bool,
+}
+
+-- | The points of RFC 8446 A.1 where the client waits, then connected, then
+-- closed.
+data State =
+  | WaitServerHello Hello
+  | WaitEncryptedExtensions Keyed
+  | WaitCertificateOrRequest Keyed
+  | WaitCertificate Keyed
+  | WaitCertificateVerify Keyed Authenticated
+  | WaitFinished Keyed Authenticated Int
+  | Connected
+  | Ended Ending
+
+-- | One client connection. It has no instance.
+export data Engine = Engine {
+  config : Config,
+  entropy : HandshakeEntropy,
+  identity : ServerIdentity,
+  time : DateTime,
+  inbox : Inbox,
+  joiner : Joiner,
+  reading : Option Protection,
+  writing : Option Protection,
+  held : List Input,
+  dropped : Int,
+  state : State,
+}
+
+-- # Records out
+
+-- | The legacy_record_version of the record of the first ClientHello
+-- (RFC 8446 § 5.1).
+initialRecordVersion : Int
+initialRecordVersion = 0x0301
+
+-- | A codec refusal as a `Reason`.
+codec : Result CodecError a -> Result Reason a
+codec r = mapErr CodecRefused r
+
+{- | `content` of type `ct` as one record under the write keys, and the
+   engine whose write keys have moved past it; a plaintext record when there
+   are none. -}
+sealedRecord : Engine -> ContentType -> Bytes -> Result Reason (Engine, Bytes)
+sealedRecord engine ct content = match engine.writing
+  None => do
+    record <- codec (recordBytes ct legacyRecordVersion content)
+    Ok (engine, record)
+  Some keys => match protect keys ct content 0
+    Err e => Err (RecordRefused e)
+    Ok (record, next) => Ok ({ engine | writing = Some next }, record)
+
+-- | The records of `contents`, in order, each of type `ct`, as `Transmit`s.
+sealedAll : Engine ->
+  ContentType ->
+  List Bytes ->
+  Result Reason (Engine, List Output)
+sealedAll engine ct contents = sealedFrom engine ct contents []
+
+-- | `sealedAll` with the records so far, newest first.
+sealedFrom : Engine ->
+  ContentType ->
+  List Bytes ->
+  List Output ->
+  Result Reason (Engine, List Output)
+sealedFrom engine _ [] acc = Ok (engine, reverse acc)
+sealedFrom engine ct (c :: cs) acc = do
+  (next, record) <- sealedRecord engine ct c
+  sealedFrom next ct cs (Transmit record :: acc)
+
+-- | The bytes of an alert.
+alertPayload : AlertLevel -> AlertDescription -> Result Reason Bytes
+alertPayload lvl d = codec (alertBytes Alert { level = lvl, description = d })
+
+{- | The engine closed for `reason`: the fatal alert of the reason under the
+   write keys of the moment, then `Closed`. An alert that cannot be sealed is
+   not sent. -}
+refuse : Engine -> Reason -> (Engine, List Output)
+refuse engine reason =
+  let d = alertFor reason
+  let ending = AlertSent d reason
+  let closed = { engine | state = Ended ending, held = [] }
+  let sent = do
+    payload <- alertPayload Fatal d
+    sealedRecord closed AlertContent payload
+  match sent
+    Ok (after, record) => (after, [Transmit record, Closed ending])
+    Err _ => (closed, [Closed ending])
+
+-- | The step a rule allows, or the refusal of the reason it gives.
+orRefuse : Engine ->
+  Result Reason (Engine, List Output) ->
+  (Engine, List Output)
+orRefuse engine (Err reason) = refuse engine reason
+orRefuse _ (Ok done) = done
+
+-- # Starting
+
+{- | The engine of one connection and its first output: the ClientHello for
+   `identity`, from `entropy`, in a plaintext record. `time` is the instant
+   every certificate is judged at. A negative bound of the configuration
+   reads as zero. -}
+export
+start : Config ->
+  HandshakeEntropy ->
+  DateTime ->
+  ServerIdentity ->
+  (Engine, List Output)
+start config entropy time identity =
+  let blank = Engine {
+    config = { config | limits = nonNegative config.limits },
+    entropy = entropy,
+    identity = identity,
+    time = time,
+    inbox = Inbox { front = readerOf empty, back = [], backSize = 0 },
+    joiner = emptyJoiner,
+    reading = None,
+    writing = None,
+    held = [],
+    dropped = 0,
+    state = Ended Canceled,
+  }
+  orRefuse blank (do
+    hello <- codec (clientHelloMessage identity entropy None)
+    offer <- codec (offerOf hello)
+    record <- codec (recordBytes Handshake initialRecordVersion hello)
+    Ok (
+      { blank |
+        state = WaitServerHello Hello {
+          helloTranscript = addMessage emptyTranscript hello,
+          offer = offer,
+          retry = None,
+        },
+      },
+      [Transmit record],
+    ))
+
+-- # Stepping
+
+-- | The engine after `input`, and what it gives back.
+export
+step : Engine -> Input -> (Engine, List Output)
+step engine input = match engine.state
+  Ended ending => (engine, [Closed ending])
+  Connected => connectedInput engine input
+  _ => match input
+    Received bytes => received engine bytes
+    Close => canceled engine
+    later => ({ engine | held = later :: engine.held }, [])
+
+-- | An input once the handshake is done.
+connectedInput : Engine -> Input -> (Engine, List Output)
+connectedInput engine (Received bytes) = received engine bytes
+connectedInput engine (Send bytes) =
+  orRefuse engine (sealedAll engine ApplicationData (fragments bytes))
+connectedInput engine UpdateKeys = orRefuse engine (keyUpdate engine)
+connectedInput engine Close = orRefuse engine (do
+  payload <- alertPayload Warning CloseNotify
+  (after, record) <- sealedRecord engine AlertContent payload
+  Ok ({ after | state = Ended Shutdown }, [Transmit record, Closed Shutdown]))
+
+-- | `Close` before the handshake is done: user_canceled, then close_notify
+-- (RFC 8446 § 6.1).
+canceled : Engine -> (Engine, List Output)
+canceled engine = orRefuse engine (do
+  cancel <- alertPayload Warning UserCanceled
+  notify <- alertPayload Warning CloseNotify
+  (after, sent) <- sealedAll engine AlertContent [cancel, notify]
+  Ok ({ after | state = Ended Canceled, held = [] }, sent ++ [Closed Canceled]))
+
+-- | A KeyUpdate that asks the server to update too, and the write keys
+-- turned to the next generation (RFC 8446 § 4.6.3).
+keyUpdate : Engine -> Result Reason (Engine, List Output)
+keyUpdate engine = do
+  message <- codec (messageBytes (KeyUpdateMessage UpdateRequested))
+  (after, record) <- sealedRecord engine Handshake message
+  Ok ({ after | writing = map updated after.writing }, [Transmit record])
+
+-- # Records in
+
+-- | The five bytes of a record header (RFC 8446 § 5.1).
+recordHeader : Int
+recordHeader = 5
+
+{- | The bytes the record at the window's start needs, header included: the
+   header alone while fewer than five bytes are there. -}
+recordNeed : Reader -> Int
+recordNeed r =
+  let declared = do
+    (_, afterType) <- uint8 "content_type" r
+    (_, afterVersion) <- uint16 "legacy_record_version" afterType
+    (n, _) <- uint16 "length" afterVersion
+    Ok n
+  match declared
+    Ok n => recordHeader + n
+    Err _ => recordHeader
+
+-- | The inbox with the chunks after its window joined to what is left of it.
+merged : Inbox -> Inbox
+merged inbox = Inbox {
+  front = readerOf (B.concat (windowBytes inbox.front :: reverse inbox.back)),
+  back = [],
+  backSize = 0,
+}
+
+{- | The next whole record and the inbox after it, or `None` while the bytes
+   received do not hold one. The chunks are joined only when they complete
+   the header or the record the window starts. -}
+popRecord : Inbox -> Result CodecError (Option (Record, Inbox))
+popRecord inbox = do
+  found <- nextRecord inbox.front
+  match found
+    Some (record, rest) => Ok (Some (record, { inbox | front = rest }))
+    None =>
+      if inbox.backSize > 0
+        && remaining inbox.front + inbox.backSize >= recordNeed inbox.front then
+        popRecord (merged inbox)
+      else
+        Ok None
+
+-- | `bytes` received: every whole record they complete, in order, until the
+-- engine closes.
+received : Engine -> Bytes -> (Engine, List Output)
+received engine bytes =
+  let inbox = engine.inbox
+  let added =
+    if B.isEmpty bytes then
+      inbox
+    else
+      { inbox |
+        back = bytes :: inbox.back,
+        backSize = inbox.backSize + B.length bytes,
+      }
+  drain { engine | inbox = added } []
+
+-- | The records the inbox holds, each handled in turn, the outputs so far
+-- newest first.
+drain : Engine -> List (List Output) -> (Engine, List Output)
+drain engine acc = match engine.state
+  Ended _ => (engine, flatten acc)
+  _ => match popRecord engine.inbox
+    Err e => closing (refuse engine (CodecRefused e)) acc
+    Ok None => (engine, flatten acc)
+    Ok (Some (record, rest)) =>
+      let (next, out) = onRecord { engine | inbox = rest } record
+      drain next (out :: acc)
+
+-- | The outputs gathered newest first, in order.
+flatten : List (List Output) -> List Output
+flatten acc = flatMap identity (reverse acc)
+
+-- | The last step's outputs after those gathered.
+closing : (Engine, List Output) -> List (List Output) -> (Engine, List Output)
+closing (engine, out) acc = (engine, flatten (out :: acc))
+
+-- | One record: a change_cipher_spec, or a record opened under the read keys
+-- when there are any.
+onRecord : Engine -> Record -> (Engine, List Output)
+onRecord engine record = match record.contentType
+  ChangeCipherSpec => changeCipherSpec engine record.fragment
+  _ => match engine.reading
+    None => content engine record.contentType record.fragment
+    Some keys => match unprotect keys record
+      Err e => refuse engine (RecordRefused e)
+      Ok (ct, plain, next) => content { engine | reading = Some next } ct plain
+
+-- | Whether the state drops a change_cipher_spec: from the ClientHello to the
+-- server Finished (RFC 8446 § 5).
+dropsChangeCipherSpec : State -> Bool
+dropsChangeCipherSpec (WaitServerHello _) = True
+dropsChangeCipherSpec (WaitEncryptedExtensions _) = True
+dropsChangeCipherSpec (WaitCertificateOrRequest _) = True
+dropsChangeCipherSpec (WaitCertificate _) = True
+dropsChangeCipherSpec (WaitCertificateVerify _ _) = True
+dropsChangeCipherSpec (WaitFinished _ _ _) = True
+dropsChangeCipherSpec Connected = False
+dropsChangeCipherSpec (Ended _) = False
+
+-- | A change_cipher_spec record, dropped while the state allows it and the
+-- bound is not spent.
+changeCipherSpec : Engine -> Bytes -> (Engine, List Output)
+changeCipherSpec engine payload =
+  let bound = engine.config.limits.maxDroppedCcs
+  if not (dropsChangeCipherSpec engine.state) then
+    refuse engine (OutOfState (RecordArrived ChangeCipherSpec))
+  else if not (isAligned engine.joiner) then
+    refuse engine (OutOfState (HandshakeInterleaved ChangeCipherSpec))
+  else match readChangeCipherSpec payload
+    Err e => refuse engine (CodecRefused e)
+    Ok () =>
+      if engine.dropped >= bound then
+        refuse engine (OverBound DroppedChangeCipherSpecs bound)
+      else
+        ({ engine | dropped = engine.dropped + 1 }, [])
+
+-- | The content of a record of type `ct`.
+content : Engine -> ContentType -> Bytes -> (Engine, List Output)
+content engine Handshake plain = match pushFragment plain engine.joiner
+  Err e => refuse engine (CodecRefused e)
+  Ok joiner => frames { engine | joiner = joiner } []
+content engine other plain =
+  if isAligned engine.joiner then
+    otherContent engine other plain
+  else
+    refuse engine (OutOfState (HandshakeInterleaved other))
+
+-- | The content of a record that is not handshake.
+otherContent : Engine -> ContentType -> Bytes -> (Engine, List Output)
+otherContent engine ct plain = match (ct, engine.state)
+  (AlertContent, _) => match readAlert plain
+    Err e => refuse engine (CodecRefused e)
+    Ok alert =>
+      let ending = AlertReceived alert
+      ({ engine | state = Ended ending, held = [] }, [Closed ending])
+  (ApplicationData, Connected) =>
+    if B.isEmpty plain then (engine, []) else (engine, [Deliver plain])
+  _ => refuse engine (OutOfState (RecordArrived ct))
+
+-- | Every whole message the joiner holds, each handled in turn.
+frames : Engine -> List (List Output) -> (Engine, List Output)
+frames engine acc = match engine.state
+  Ended _ => (engine, flatten acc)
+  _ => match popFrame engine.joiner
+    Err e => closing (refuse engine (CodecRefused e)) acc
+    Ok None => (engine, flatten acc)
+    Ok (Some (frame, rest)) =>
+      let (next, out) = onFrame { engine | joiner = rest } frame
+      frames next (out :: acc)
+
+-- # Messages
+
+-- | One handshake message, read and judged in the state it arrives in.
+onFrame : Engine -> Frame -> (Engine, List Output)
+onFrame engine frame = match messageOf hashLength frame
+  Err e => refuse engine (CodecRefused e)
+  Ok message => onMessage engine frame message
+
+-- | The refusal of a message the state does not allow.
+unexpected : Engine -> Frame -> (Engine, List Output)
+unexpected engine frame =
+  refuse engine (OutOfState (MessageArrived frame.msgType))
+
+-- | `message` in the engine's state.
+onMessage : Engine -> Frame -> HandshakeMessage -> (Engine, List Output)
+onMessage engine frame message = match engine.state
+  WaitServerHello hello => match message
+    ServerHelloMessage sh => serverHello engine hello frame sh
+    HelloRetryRequestMessage hrr => match hello.retry
+      None => orRefuse engine (helloRetry engine hello frame hrr)
+      Some _ => refuse engine (OutOfState SecondRetry)
+    _ => unexpected engine frame
+  WaitEncryptedExtensions keyed => match message
+    EncryptedExtensionsMessage exts => orRefuse engine (do
+      encryptedExtensionsRule keyed.keyedOffer exts
+      Ok (
+        { engine | state = WaitCertificateOrRequest (added keyed frame) },
+        [],
+      ))
+    _ => unexpected engine frame
+  WaitCertificateOrRequest keyed => match message
+    CertificateRequestMessage request => orRefuse engine (do
+      certificateRequestRule keyed.keyedOffer request
+      Ok ({ engine | state = WaitCertificate (asked (added keyed frame)) }, []))
+    CertificateMessage certificate =>
+      orRefuse engine (serverCertificate engine keyed frame certificate)
+    _ => unexpected engine frame
+  WaitCertificate keyed => match message
+    CertificateMessage certificate =>
+      orRefuse engine (serverCertificate engine keyed frame certificate)
+    _ => unexpected engine frame
+  WaitCertificateVerify keyed auth => match message
+    CertificateVerifyMessage verify => orRefuse engine (do
+      scheme <- certificateVerifyRule
+        auth.leaf
+        (transcriptHash keyed.transcript)
+        verify
+      Ok (
+        { engine | state = WaitFinished (added keyed frame) auth scheme },
+        [],
+      ))
+    _ => unexpected engine frame
+  WaitFinished keyed auth scheme => match message
+    FinishedMessage verifyData =>
+      serverFinished engine keyed auth scheme frame verifyData
+    _ => unexpected engine frame
+  Connected => unexpected engine frame
+  Ended ending => (engine, [Closed ending])
+
+-- | `keyed` once the server has asked for a certificate.
+asked : Keyed -> Keyed
+asked keyed = { keyed | requested = True }
+
+-- | `keyed` with the message of `frame` added to its transcript.
+added : Keyed -> Frame -> Keyed
+added keyed frame =
+  { keyed | transcript = addMessage keyed.transcript frame.encoding }
+
+-- | A HelloRetryRequest the rules accept: the second ClientHello, with its
+-- cookie, in a record of version 0x0303 (RFC 8446 § 4.1.4, § 4.4.1).
+helloRetry : Engine ->
+  Hello ->
+  Frame ->
+  ServerHello ->
+  Result Reason (Engine, List Output)
+helloRetry engine hello frame hrr = do
+  retry <- retryRule hello.offer hrr
+  replaced <- codec (retryTranscript hello.helloTranscript)
+  second <- codec
+    (clientHelloMessage engine.identity engine.entropy (Some retry.retryCookie))
+  offer <- codec (offerOf second)
+  record <- codec (recordBytes Handshake legacyRecordVersion second)
+  Ok (
+    { engine |
+      state = WaitServerHello Hello {
+        helloTranscript =
+          addMessage (addMessage replaced frame.encoding) second,
+        offer = offer,
+        retry = Some retry,
+      },
+    },
+    [Transmit record],
+  )
+
+{- | A ServerHello the rules accept: the handshake secret of the client's key
+   and the server's share, the handshake traffic secrets over the transcript
+   through it, and both directions turned to the handshake keys. -}
+serverHello : Engine -> Hello -> Frame -> ServerHello -> (Engine, List Output)
+serverHello engine hello frame sh =
+  match serverHelloRule hello.offer hello.retry sh
+    Err reason => refuse engine reason
+    Ok selected =>
+      match handshakeSecret (entropyKey engine.entropy) selected.share
+        Err why => refuse engine (OfferMismatch (ShareRefused why))
+        Ok secret =>
+          let transcript = addMessage hello.helloTranscript frame.encoding
+          let hash = transcriptHash transcript
+          let clientHs = deriveSecret secret clientHandshakeTrafficLabel hash
+          let serverHs = deriveSecret secret serverHandshakeTrafficLabel hash
+          let keyed = Keyed {
+            transcript = transcript,
+            handshake = secret,
+            clientHandshake = clientHs,
+            serverHandshake = serverHs,
+            keyedOffer = hello.offer,
+            suite = selected.suite,
+            keyedGroup = selected.group,
+            wasRetried = isSome hello.retry,
+            requested = False,
+          }
+          let turned = { engine |
+            reading = Some (protectionOf serverHs),
+            writing = Some (protectionOf clientHs),
+            state = WaitEncryptedExtensions keyed,
+          }
+          if isAligned engine.joiner then
+            (turned, [])
+          else
+            refuse turned (OutOfState (KeyChangeUnaligned ServerHelloType))
+
+-- | The server's Certificate, judged against the configuration.
+serverCertificate : Engine ->
+  Keyed ->
+  Frame ->
+  Certificate ->
+  Result Reason (Engine, List Output)
+serverCertificate engine keyed frame certificate = do
+  auth <- certificateRule
+    Validation {
+      anchors = engine.config.anchors,
+      pathLimits = engine.config.pathLimits,
+      maxCertificates = engine.config.limits.maxCertificates,
+      time = engine.time,
+      identity = engine.identity,
+      offer = keyed.keyedOffer,
+    }
+    (certificate : Certificate).requestContext
+    certificate.entries
+  Ok ({ engine | state = WaitCertificateVerify (added keyed frame) auth }, [])
+
+{- | The server Finished: checked over the hash through the CertificateVerify,
+   then the client's flight (an empty Certificate when one was asked for, and
+   the Finished) under the client handshake keys, both directions turned to
+   the application keys, `Established`, and the inputs held until now. -}
+serverFinished : Engine ->
+  Keyed ->
+  Authenticated ->
+  Int ->
+  Frame ->
+  Bytes ->
+  (Engine, List Output)
+serverFinished engine keyed auth scheme frame verifyData =
+  if not
+    (finishedMatches
+      keyed.serverHandshake
+      (transcriptHash keyed.transcript)
+      verifyData) then
+    refuse engine FinishedRefused
+  else if not (isAligned engine.joiner) then
+    refuse engine (OutOfState (KeyChangeUnaligned FinishedType))
+  else
+    let throughServer = addMessage keyed.transcript frame.encoding
+    let serverHash = transcriptHash throughServer
+    let master = masterSecret keyed.handshake
+    orRefuse engine (do
+      (certificates, clientHash) <- clientCertificate
+        keyed.requested
+        throughServer
+        serverHash
+      finished <- codec
+        (messageBytes
+          (FinishedMessage
+            (verifyDataBytes
+              (clientFinished keyed.clientHandshake clientHash))))
+      (sent, flight) <- sealedAll engine Handshake (certificates ++ [finished])
+      let connected = { sent |
+        reading =
+          Some
+            (protectionOf
+              (deriveSecret master serverApplicationTrafficLabel serverHash)),
+        writing =
+          Some
+            (protectionOf
+              (deriveSecret master clientApplicationTrafficLabel serverHash)),
+        state = Connected,
+        held = [],
+      }
+      let negotiated = Negotiated {
+        cipherSuite = keyed.suite,
+        group = keyed.keyedGroup,
+        scheme = scheme,
+        path = auth.path,
+        retried = keyed.wasRetried,
+        certificateRequested = keyed.requested,
+      }
+      Ok
+        (heldDone connected (reverse engine.held) [
+          flight ++ [Established negotiated],
+        ]))
+
+{- | The client's empty Certificate when one was asked for, and the
+   transcript hash the client Finished covers: through that Certificate, or
+   `serverHash`, the hash through the server Finished. The message is framed
+   from its two empty vectors (§ 4.4.2): in a module that also imports
+   `x509.lib.certificate`, the native build lowers the record syntax of
+   `lib.messages`' `Certificate` to x509's record. -}
+clientCertificate : Bool ->
+  Transcript ->
+  Bytes ->
+  Result Reason (List Bytes, Bytes)
+clientCertificate False _ serverHash = Ok ([], serverHash)
+clientCertificate True throughServer _ = do
+  context <- codec
+    (vectorBytes "certificate_request_context" (bounded 0 255) empty)
+  list <- codec (vectorBytes "certificate_list" (bounded 0 16777215) empty)
+  certificate <- codec (frameBytes CertificateType (B.concat [context, list]))
+  Ok ([certificate], transcriptHash (addMessage throughServer certificate))
+
+-- | The held inputs done in order, stopping at a refusal, with the outputs
+-- so far newest first.
+heldDone : Engine -> List Input -> List (List Output) -> (Engine, List Output)
+heldDone engine [] acc = (engine, flatten acc)
+heldDone engine (input :: rest) acc =
+  let (next, out) = connectedInput engine input
+  match next.state
+    Ended _ => (next, flatten (out :: acc))
+    _ => heldDone next rest (out :: acc)

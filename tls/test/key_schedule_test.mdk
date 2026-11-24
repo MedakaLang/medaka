@@ -21,6 +21,10 @@
      says all zero octets, and, for the 10 stated salts, `extractWith`.
    - `finished` (11): `mac (finishedKey base)` of the transcript hash.
    - The chain from the private keys, in each trace that has one.
+   - The Finished of section 3 through the module's own exports: the client
+     Finished is `clientFinished` of the client handshake secret over the
+     hash through the server Finished, `finishedMatches` holds both
+     Finisheds, and does not hold the client's over another hash.
 
    # Which traces the chain reaches
 
@@ -77,6 +81,7 @@ import testkit.schedule_trace.{
 import xcrypto.testkit.wycheproof.{asBytes, expectRows, zeros}
 import lib.key_schedule.{
   clientApplicationTrafficLabel,
+  clientFinished,
   clientHandshakeTrafficLabel,
   deriveSecret,
   derivedLabel,
@@ -84,6 +89,7 @@ import lib.key_schedule.{
   exporterMasterLabel,
   finishedLabel,
   finishedKey,
+  finishedMatches,
   handshakeSecret,
   hkdfLabel,
   ivLabel,
@@ -93,6 +99,7 @@ import lib.key_schedule.{
   resumptionMasterLabel,
   serverApplicationTrafficLabel,
   serverHandshakeTrafficLabel,
+  verifyDataBytes,
   writeIv,
   writeKey,
 }
@@ -756,3 +763,49 @@ test "vendored: the chain from the private keys of sections 3, 6 and 7 reproduce
           let rows = chainOf section steps messages
           expectAll [expectEqual chainRowCount (length rows), expectRows rows])
         chainSections))
+
+-- | The vendored Finished of `actor` in section `section`, and the hash of
+-- the messages before it.
+finishedOf : Int ->
+  List Step ->
+  List Message ->
+  String ->
+  Result String (Bytes, Bytes)
+finishedOf section steps messages actor = do
+  step <- toResult
+    "no \{actor} finished step"
+    (stepWhere section actor (lineIs finishedLine) steps)
+  finished <- toResult "no finished block" (blockOf "finished" step)
+  digest <- mapErr debug (hashOf (messagesBefore section step.first messages))
+  Ok (finished, digest)
+
+test "vendored: the client Finished of section 3 is clientFinished over the hash through the server Finished; finishedMatches holds both Finisheds and not the client's over the hash through the ServerHello" = withVendoredBlocks
+  (blocks =>
+    let steps = stepsOf blocks
+    let messages = messagesOf blocks
+    match (
+      inputsOf 3 steps messages,
+      finishedOf 3 steps messages "client",
+      finishedOf 3 steps messages "server",
+    )
+      (Ok inp, Ok (client, throughServer), Ok (server, throughVerify)) =>
+        let clientHs =
+          deriveSecret
+            inp.fromClient
+            clientHandshakeTrafficLabel
+            inp.throughHello
+        let serverHs =
+          deriveSecret
+            inp.fromClient
+            serverHandshakeTrafficLabel
+            inp.throughHello
+        expectAll [
+          expectEqual inp.throughFinished throughServer,
+          expectEqual
+            client
+            (verifyDataBytes (clientFinished clientHs throughServer)),
+          expectTrue (finishedMatches clientHs throughServer client),
+          expectTrue (finishedMatches serverHs throughVerify server),
+          expectFalse (finishedMatches clientHs inp.throughHello client),
+        ]
+      _ => fail "section 3 lacks its keys or a Finished")

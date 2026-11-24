@@ -1,0 +1,428 @@
+{- | The engine of `lib.engine` over the recorded session of
+   `tls/test/recorded/openssl_session.json`, replayed through
+   `testkit.engine_run`.
+
+   The recording holds the client's entropy, the host it asked for, the time
+   of the session, the DER of the anchor, every byte the client sent and
+   every byte the server sent. The replay starts an engine with those, gives
+   the first recorded request as a `Send` before any byte arrives (held until
+   the handshake is done), and serves the server's bytes in chunks. What it
+   claims: the bytes the engine sends equal the recorded client bytes
+   through the first application record, the handshake is established once
+   with the suite, group and scheme the server chose and a path of three
+   certificates, and a second replay gives the same outputs.
+
+   The controls change one input each and name it: the anchors without the
+   root, and the time a day after the leaf's notAfter. Each ends in the
+   alert x509's refusal asks for, and nothing is sent after it.
+
+   The refusal classes that need a certificate are rows here, over the
+   recorded anchor: a refused path, a CertificateVerify that does not verify
+   and a scheme that does not fit the key (the other classes are the rows of
+   `handshake_rules_test.mdk`).
+
+   Runs natively only: a replay validates a chain and opens the whole
+   recorded stream, which the interpreter does too slowly to use. No file but
+   the fixture is read. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{drop, elemIndex, get, head, replicate, zip}
+import time.{DateTime, fromEpochSeconds, parseIso, toEpochSeconds}
+import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue, fail}
+import x509.lib.certificate.{Certificate(..), Validity(..), certificateFromDer}
+import x509.lib.algorithms.{NamedCurve(..), SignatureAlgorithm(..)}
+import x509.lib.chain.{PathRefusal(..), defaultLimits, pathCertificates}
+import x509.lib.names.{ServerIdentity, serverIdentity}
+import x509.lib.signature.{SignatureRefusal(..)}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+import lib.alert.{AlertDescription(..)}
+import lib.client_hello.{HandshakeEntropy, clientHelloMessage, handshakeEntropy}
+import lib.engine.{
+  Config,
+  Ending(..),
+  Input(..),
+  Negotiated(..),
+  Output(..),
+  configFor,
+  start,
+  step,
+}
+import lib.extensions.{ecdsaSecp256r1Sha256, x25519}
+import lib.handshake_rules.{
+  Reason(..),
+  Validation(..),
+  alertFor,
+  certificateRule,
+  certificateVerifyRule,
+  offerOf,
+}
+import lib.messages.{
+  CertificateEntry(..),
+  CertificateVerify(..),
+  tlsChacha20Poly1305Sha256,
+}
+import lib.record.{ContentType(..), Record(..), nextRecord}
+import lib.wire.{readerOf, remaining}
+import testkit.engine_run.{
+  Cue(..),
+  Point(..),
+  Run(..),
+  replayChunk,
+  replayTransport,
+  runEngine,
+}
+import testkit.loopback.{Recording(..), recordingOf}
+import testkit.record_loopback.{fixturePath}
+
+-- # The session
+
+-- | What a replay starts from: the recording and the values read from it.
+data Session = Session {
+  recording : Recording,
+  anchors : List Certificate,
+  time : DateTime,
+  identity : ServerIdentity,
+  entropy : HandshakeEntropy,
+}
+
+-- | The session of the fixture, or why it cannot be read.
+loaded : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Session
+loaded () = do
+  text <- mapErr
+    (why => "could not read the fixture: \{why}")
+    (readFile (fixturePath ()))
+  recording <- recordingOf text
+  roots <- mapErr
+    (why => "an anchor is not a certificate: \{debug why}")
+    (traverse certificateFromDer recording.anchors)
+  clock <- toResult "the time is not ISO 8601" (parseIso recording.time)
+  name <- mapErr
+    (why => "the host is not an identity: \{debug why}")
+    (serverIdentity recording.host)
+  seed <- mapErr
+    (why => "the entropy is refused: \{debug why}")
+    (handshakeEntropy recording.entropy)
+  Ok Session {
+    recording = recording,
+    anchors = roots,
+    time = clock,
+    identity = name,
+    entropy = seed,
+  }
+
+-- | `check` of a session that could be read, or the failure to read it.
+withSession : (Session -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withSession check = match loaded ()
+  Err why => fail why
+  Ok session => check session
+
+-- | The first request, given before any byte arrives.
+requestCue : Session -> Cue
+requestCue session = Cue {
+  at = AtStart,
+  input = Send (B.encodeUtf8 session.recording.requestOne),
+}
+
+-- | The run of the session under `config` at `time`, the server's bytes in
+-- chunks of `size`.
+replayed : Session -> Config -> DateTime -> Int -> Result String Run
+replayed session config time size =
+  runEngine
+    (start config session.entropy time session.identity)
+    [requestCue session]
+    (replayTransport size session.recording.server)
+
+-- | The run of the session as it was recorded.
+replay : Session -> Int -> Result String Run
+replay session size =
+  replayed session (configFor session.anchors) session.time size
+
+-- # What a run shows
+
+-- | The handshakes a run established.
+establishedOf : List Output -> List Negotiated
+establishedOf outputs =
+  filterMap
+    (o => match o
+      Established n => Some n
+      _ => None)
+    outputs
+
+-- | The ending of a run that closed.
+endingOf : List Output -> Option Ending
+endingOf outputs =
+  head
+    (filterMap
+      (o => match o
+        Closed e => Some e
+        _ => None)
+      outputs)
+
+-- | An output in a form a test can compare.
+data Seen =
+  | SeenTransmit Bytes
+  | SeenDeliver Bytes
+  | SeenEstablished Int Int Int (List Certificate) Bool Bool
+  | SeenPeerClosed
+  | SeenClosed Ending
+  deriving (Eq, Debug)
+
+seenOf : Output -> Seen
+seenOf (Transmit b) = SeenTransmit b
+seenOf (Deliver b) = SeenDeliver b
+seenOf (Established n) =
+  SeenEstablished
+    n.cipherSuite
+    n.group
+    n.scheme
+    (pathCertificates n.path)
+    n.retried
+    n.certificateRequested
+seenOf PeerClosed = SeenPeerClosed
+seenOf (Closed e) = SeenClosed e
+
+-- | The outputs after the last `Transmit`.
+afterLastTransmit : List Output -> List Seen
+afterLastTransmit outputs =
+  let seen = map seenOf outputs
+  let isTransmit s = match s
+    SeenTransmit _ => True
+    _ => False
+  match lastIndexWhere isTransmit seen
+    None => seen
+    Some i => drop (i + 1) seen
+
+-- | The index of the last element that `holds`.
+lastIndexWhere : (a -> Bool) -> List a -> Option Int
+lastIndexWhere holds xs =
+  fold
+    (acc pair => if holds (snd pair) then Some (fst pair) else acc)
+    None
+    (zip [0..length xs] xs)
+
+-- | The leaf of an established path.
+leafOf : Negotiated -> Option Certificate
+leafOf n = head (pathCertificates n.path)
+
+-- | The end offsets of the records of a stream, in order.
+recordEnds : Bytes -> List Int
+recordEnds stream = go (readerOf stream)
+  where
+    go reader = match nextRecord reader
+      Ok (Some (_, rest)) => B.length stream - remaining rest :: go rest
+      _ => []
+
+-- | The outer types of the records of a stream, in order.
+recordTypes : Bytes -> List ContentType
+recordTypes stream = go (readerOf stream)
+  where
+    go reader = match nextRecord reader
+      Ok (Some (record, rest)) => record.contentType :: go rest
+      _ => []
+
+{- | The end of the client's first application record in the recorded client
+   stream: the record after the client Finished, which is the first record
+   of outer type application_data. -}
+firstApplicationEnd : Bytes -> Option Int
+firstApplicationEnd client = do
+  finished <- elemIndex ApplicationData (recordTypes client)
+  get (finished + 1) (recordEnds client)
+
+-- # Rows
+
+test "replay: in chunks of 97, of 1 and whole, the bytes sent equal the recorded client bytes through the first application record, and the handshake is established once" = withSession
+  (session =>
+    let client = session.recording.client
+    let wholeStream = B.length session.recording.server
+    match firstApplicationEnd client
+      None => fail "the recorded client stream has no application record"
+      Some through =>
+        expectRows
+          (map
+            (size => (
+              "chunks of \{size}",
+              match replay session size
+                Err why => fail "the replay stopped: \{why}"
+                Ok run => expectAll [
+                  expectEqual (B.take through client) (B.take through run.sent),
+                  expectEqual 1 (length (establishedOf run.outputs)),
+                ],
+            ))
+            [replayChunk, 1, wholeStream]))
+
+test "replay: the handshake agreed ChaCha20-Poly1305, X25519 and ECDSA P-256 with SHA-256, over a path of three certificates, with no retry and no certificate asked for" = withSession
+  (session => match replay session replayChunk
+    Err why => fail "the replay stopped: \{why}"
+    Ok run => match establishedOf run.outputs
+      [n] => expectAll [
+        expectEqual tlsChacha20Poly1305Sha256 n.cipherSuite,
+        expectEqual x25519 n.group,
+        expectEqual ecdsaSecp256r1Sha256 n.scheme,
+        expectEqual 3 (length (pathCertificates n.path)),
+        expectFalse n.retried,
+        expectFalse n.certificateRequested,
+      ]
+      _ => fail "the handshake was not established exactly once")
+
+test "replay: a second run gives the same outputs" = withSession
+  (session => match (replay session replayChunk, replay session replayChunk)
+    (Ok a, Ok b) => expectEqual (map seenOf a.outputs) (map seenOf b.outputs)
+    _ => fail "a replay stopped")
+
+-- # Controls
+
+-- | The ending of a run, whether its last `Transmit` is the alert of that
+-- ending, and what a closed engine gives back for each kind of input.
+closedRows : String ->
+  (Ending -> Bool) ->
+  AlertDescription ->
+  Result String Run ->
+  List (String, Expectation)
+closedRows name _ _ (Err why) = [(name, fail "the replay stopped: \{why}")]
+closedRows name isEnding alert (Ok run) = match endingOf run.outputs
+  None => [(name, fail "the run did not close")]
+  Some ending => [
+    ("\{name}: the ending", expectTrue (isEnding ending)),
+    (
+      "\{name}: the alert",
+      expectEqual (Some alert) (alertOfEnding ending),
+    ),
+    (
+      "\{name}: nothing after the alert",
+      expectEqual [SeenClosed ending] (afterLastTransmit run.outputs),
+    ),
+    (
+      "\{name}: a closed engine answers every input with its ending alone",
+      expectEqual
+        (map (_ => [SeenClosed ending]) closedInputs)
+        (map (i => map seenOf (snd (step run.engine i))) closedInputs),
+    ),
+  ]
+
+-- | One input of each kind.
+closedInputs : List Input
+closedInputs = [
+  Received (B.encodeUtf8 "more"),
+  Send (B.encodeUtf8 "data"),
+  UpdateKeys,
+  Close,
+]
+
+-- | The alert an ending sent, if it sent one.
+alertOfEnding : Ending -> Option AlertDescription
+alertOfEnding (AlertSent d _) = Some d
+alertOfEnding _ = None
+
+-- | Whether the refusal is x509's for no issuer.
+isNoIssuer : Ending -> Bool
+isNoIssuer (AlertSent _ (PathRefused (NoIssuer _))) = True
+isNoIssuer _ = False
+
+-- | Whether the refusal is x509's for a validity.
+isOutsideValidity : Ending -> Bool
+isOutsideValidity (AlertSent _ (PathRefused (OutsideValidity _ _ _))) = True
+isOutsideValidity _ = False
+
+test "control: without the root among the anchors the path has no issuer, unknown_ca is sent and nothing after it; the recorded anchors are that root alone, the last certificate of the accepted path" = withSession
+  (session => match replay session replayChunk
+    Err why => fail "the replay stopped: \{why}"
+    Ok accepted => match establishedOf accepted.outputs
+      [n] => expectAll [
+        expectEqual session.anchors (drop 2 (pathCertificates n.path)),
+        expectRows
+          (closedRows
+            "no anchor"
+            isNoIssuer
+            UnknownCa
+            (replayed session (configFor []) session.time replayChunk)),
+      ]
+      _ => fail "the recorded session was not established")
+
+test "control: a day after the leaf's notAfter the leaf is outside its validity, certificate_expired is sent and nothing after it; at the recorded time it is inside" = withSession
+  (session => match replay session replayChunk
+    Err why => fail "the replay stopped: \{why}"
+    Ok accepted => match flatMap leafOf (head (establishedOf accepted.outputs))
+      Some leaf =>
+        let after =
+          fromEpochSeconds (toEpochSeconds leaf.validity.notAfter + 86400)
+        expectAll [
+          expectTrue
+            (toEpochSeconds session.time
+              <= toEpochSeconds leaf.validity.notAfter),
+          expectRows
+            (closedRows
+              "expired"
+              isOutsideValidity
+              CertificateExpired
+              (replayed session (configFor session.anchors) after replayChunk)),
+        ]
+      _ => fail "the recorded session was not established")
+
+-- # The certificate classes
+
+-- | A CertificateVerify of `scheme` whose signature is a DER
+-- `ECDSA-Sig-Value` of r = s = 1.
+verifyOf : Int -> CertificateVerify
+verifyOf scheme = CertificateVerify {
+  scheme = scheme,
+  signature = asBytes [0x30, 6, 2, 1, 1, 2, 1, 1],
+}
+
+-- | The alert and the reason of a rule's refusal.
+refusalOf : Result Reason a -> Option (AlertDescription, Reason)
+refusalOf (Err r) = Some (alertFor r, r)
+refusalOf (Ok _) = None
+
+-- | The alert of a refused path, if the rule refused the path.
+pathAlert : Result Reason a -> Option AlertDescription
+pathAlert (Err (PathRefused why)) = Some (alertFor (PathRefused why))
+pathAlert _ = None
+
+test "certificate classes: the recorded anchor presented as the leaf is a refused path (bad_certificate); under its P-256 key an ECDSA CertificateVerify of r = s = 1 does not verify (decrypt_error), and rsa_pss_rsae_sha256 does not fit the key (illegal_parameter)" =
+  withSession certificateClasses
+
+-- | The rows of the classes that need a certificate, over the session's
+-- anchor.
+certificateClasses : Session -> Expectation
+certificateClasses session =
+  let offered = do
+    hello <- clientHelloMessage session.identity session.entropy None
+    offerOf hello
+  let hash = asBytes (replicate 32 0xab)
+  match (session.anchors, session.recording.anchors, offered)
+    ([ca], [der], Ok offer) => expectRows [
+      (
+        "path refused: the anchor as the leaf, at the recorded time",
+        expectEqual
+          (Some BadCertificate)
+          (pathAlert
+            (certificateRule
+              Validation {
+                anchors = [ca],
+                pathLimits = defaultLimits,
+                maxCertificates = 10,
+                time = session.time,
+                identity = session.identity,
+                offer = offer,
+              }
+              empty
+              [CertificateEntry { certData = der, extensions = [] }])),
+      ),
+      (
+        "signature invalid: ECDSA P-256 with SHA-256, r = s = 1",
+        expectEqual
+          (Some (DecryptError, SignatureRefused SignatureInvalid))
+          (refusalOf (certificateVerifyRule ca hash (verifyOf 0x0403))),
+      ),
+      (
+        "a scheme that does not fit the key: rsa_pss_rsae_sha256 under P-256",
+        expectEqual
+          (Some (
+            IllegalParameter,
+            SignatureRefused (RsaSchemeOnEcKey RsaPssSha256 Secp256r1),
+          ))
+          (refusalOf (certificateVerifyRule ca hash (verifyOf 0x0804))),
+      ),
+    ]
+    _ => fail "the recording needs one anchor, and the offer must be read"

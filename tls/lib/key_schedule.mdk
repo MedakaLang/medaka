@@ -39,7 +39,17 @@
    `finishedKey`, `writeKey` and `writeIv` expand a traffic secret into the
    Finished key (§ 4.4.4), the AEAD key and the IV (§ 7.3), each with an
    empty context and the size of its type. `nextTrafficSecret` is the update
-   of § 7.2. -}
+   of § 7.2.
+
+   # The Finished
+
+   `clientFinished base hash` is the verify_data of a Finished to send: the
+   HMAC of the transcript hash under the Finished key of `base` (§ 4.4.4).
+   It is a `VerifyData`, which has no instance, so it is never compared or
+   shown; `verifyDataBytes` gives the bytes to send, which are public once
+   sent. A received Finished is checked by `finishedMatches`, whose verdict
+   is the audited `macVerify`: no tag is ever compared with `==`. This is the
+   one module of `tls/lib` that imports `mac`. -}
 import bytes.{Bytes}
 import bytes as B
 import crypto.sha256.{sha256}
@@ -53,6 +63,8 @@ import xcrypto.lib.derive.{
   expandMacKey,
   expandPrk,
   extractShared,
+  mac,
+  macVerify,
 }
 import xcrypto.lib.hkdf.{Prk, extract, extractWith}
 import xcrypto.lib.refusal.{Refusal}
@@ -212,3 +224,25 @@ export
 nextTrafficSecret : Prk -> Prk
 nextTrafficSecret secret =
   expandPrk secret (infoOf trafficUpdateLabel empty secretSize)
+
+-- # The Finished
+
+-- | The verify_data of a Finished this client sends. It has no instance.
+export data VerifyData = VerifyData Bytes
+
+{- | The verify_data of the Finished keyed from the traffic secret `base`
+   over the transcript hash `hash` (RFC 8446 § 4.4.4). -}
+export
+clientFinished : Prk -> Bytes -> VerifyData
+clientFinished base hash = VerifyData (mac (finishedKey base) hash)
+
+-- | The bytes of a verify_data, to send.
+export
+verifyDataBytes : VerifyData -> Bytes
+verifyDataBytes (VerifyData tag) = tag
+
+{- | Whether `received` is the verify_data of the Finished keyed from the
+   traffic secret `base` over the transcript hash `hash` (RFC 8446 § 4.4.4). -}
+export
+finishedMatches : Prk -> Bytes -> Bytes -> Bool
+finishedMatches base hash received = macVerify (finishedKey base) hash received
