@@ -1,0 +1,243 @@
+{- | Probe for the connection layer: `lib.db` against the system SQLite.
+
+   The environment variable PROBE_CASE picks one case (`basic`, `refused`,
+   `errors`, `symlink`, `reach`, `closed`, `busy`, `script`, `strace`); each
+   prints its rows to stdout and `test/db_open_test.mdk` grades them, the
+   files the case leaves in its working directory, and what the `sqlite3`
+   shell reads from them. A probe is a program because a test under
+   `medaka test` cannot link a call to an extern. -}
+
+import io.{getEnvOr}
+import lib.db.{
+  Db, close, execScript, libVersion, open, openReadOnly, setBusyTimeout, vacuum,
+  withDb
+}
+import lib.error.{DbError}
+
+-- One row: `ok`, or the error's kind, code and message.
+report : String -> Result DbError a -> <Stdout> Unit
+report label (Ok _) = println "\{label} ok"
+report label (Err e) =
+  println "\{label} kind=\{debug e.kind} code=\{e.code} msg=\{e.message}"
+
+-- One row of a refusal the binding makes itself: its kind and code, which
+-- are what a caller decides by.
+refusal : String -> Result DbError a -> <Stdout> Unit
+refusal label (Ok _) = println "\{label} unexpectedly ok"
+refusal label (Err e) = println "\{label} kind=\{debug e.kind} code=\{e.code}"
+
+-- Opens `path` for writing, runs `k` on the handle, then closes it; an open
+-- that fails prints its error under `label`.
+withOpen : (path : String @FileWrite*) ->
+  String ->
+  (Db path -> <e> Unit) ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead path, FileWrite path, Stdout | e> Unit
+withOpen path label k = match open path
+  Err e => report label (Err e)
+  Ok db =>
+    k db
+    finish db
+
+-- `withOpen`, printing `label ok` once the open succeeded.
+using : (path : String @FileWrite*) ->
+  String ->
+  (Db path -> <e> Unit) ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead path, FileWrite path, Stdout | e> Unit
+using path label k = withOpen path label (db =>
+  println "\{label} ok"
+  k db)
+
+usingReadOnly : (path : String @FileRead*) ->
+  String ->
+  (Db path -> <e> Unit) ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead path, Stdout | e> Unit
+usingReadOnly path label k = match openReadOnly path
+  Err e => report label (Err e)
+  Ok db =>
+    println "\{label} ok"
+    k db
+    finish db
+
+finish : Db p -> <FFI "c/sqlite3", FFI "c/libc"> Unit
+finish db = match close db
+  _ => ()
+
+-- # basic
+
+caseBasic : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseBasic () =
+  println "basic version=\{libVersion ()}"
+  match open "a.db"
+    Err e => report "basic open" (Err e)
+    Ok db =>
+      println "basic open ok"
+      report
+        "basic script"
+        (execScript
+          db
+          "CREATE TABLE t(a INTEGER); INSERT INTO t VALUES (1),(2),(3);")
+      report "basic close" (close db)
+      refusal "basic close again" (close db)
+  usingReadOnly "a.db" "basic openReadOnly" (db =>
+    report "basic read" (execScript db "SELECT a FROM t")
+    report "basic close readonly" (close db))
+  match withDb "a.db" (_ => Ok 7)
+    Ok n => println "basic withDb value=\{n}"
+    Err e => report "basic withDb value" (Err e)
+  let seen = Ref []
+  report
+    "basic withDb insert"
+    (withDb "a.db" (db =>
+      seen := [db]
+      execScript db "INSERT INTO t VALUES (4)"))
+  report
+    "basic withDb error"
+    (withDb "a.db" (db =>
+      seen := db :: !seen
+      execScript db "SELEKT 1"))
+  match !seen
+    [second, first] =>
+      refusal "basic withDb closed after ok" (close first)
+      refusal "basic withDb closed after error" (close second)
+    _ => println "basic withDb handles lost"
+  withOpen "a.db" "basic busyTimeout open" (db =>
+    report "basic busyTimeout" (setBusyTimeout db 250)
+    refusal "basic busyTimeout negative" (setBusyTimeout db (-1)))
+
+-- # refused
+
+caseRefused : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseRefused () =
+  refusal "refused empty" (open "")
+  refusal "refused uri" (open "file:x.db")
+  refusal "refused uri readonly" (openReadOnly "file:x.db?mode=ro")
+  refusal "refused nul" (open "x.db\0y")
+  refusal "refused withDb" (withDb "" (_ => Ok ()))
+
+-- # errors
+
+caseErrors : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseErrors () =
+  report "errors missing readonly" (openReadOnly "missing.db")
+  usingReadOnly "ro.db" "errors openReadOnly" (db =>
+    report "errors read" (execScript db "SELECT a FROM t")
+    report "errors write" (execScript db "INSERT INTO t VALUES (9)"))
+  report "errors text file" (open "text.db")
+  report "errors missing directory" (open "nodir/x.db")
+
+-- # symlink
+
+caseSymlink : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseSymlink () =
+  report "symlink open" (open "link.db")
+  report "symlink openReadOnly" (openReadOnly "link.db")
+  using "real.db" "symlink target" (_ => ())
+
+-- # reach
+
+caseReach : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseReach () = using "r.db" "reach open" (db =>
+  report
+    "reach create"
+    (execScript db "CREATE TABLE t(a INTEGER); INSERT INTO t VALUES (1)")
+  report "reach attach" (execScript db "ATTACH 'other.db' AS o")
+  report "reach vacuum into" (execScript db "VACUUM INTO 'into.db'")
+  report "reach plain vacuum" (execScript db "VACUUM")
+  report "reach vacuum" (vacuum db)
+  report "reach attach after vacuum" (execScript db "ATTACH 'other.db' AS o")
+  report "reach begin" (execScript db "BEGIN")
+  report "reach vacuum in transaction" (vacuum db)
+  report
+    "reach attach after failed vacuum"
+    (execScript db "ATTACH 'other.db' AS o")
+  report "reach rollback" (execScript db "ROLLBACK")
+  report "reach load_extension" (execScript db "SELECT load_extension('x')"))
+
+-- # closed
+
+caseClosed : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseClosed () = match open "c.db"
+  Err e => report "closed open" (Err e)
+  Ok db =>
+    println "closed open ok"
+    report "closed close" (close db)
+    report "closed close again" (close db)
+    report "closed execScript" (execScript db "SELECT 1")
+    report "closed vacuum" (vacuum db)
+    report "closed setBusyTimeout" (setBusyTimeout db 100)
+
+-- # busy
+
+caseBusy : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseBusy () = using
+  "b.db"
+  "busy open first"
+  (first => using "b.db" "busy open second" (second =>
+    report "busy create" (execScript first "CREATE TABLE t(a)")
+    report "busy begin" (execScript first "BEGIN IMMEDIATE")
+    report "busy timeout" (setBusyTimeout second 100)
+    report "busy second write" (execScript second "CREATE TABLE t2(a)")
+    report "busy commit" (execScript first "COMMIT")
+    report "busy second write retry" (execScript second "CREATE TABLE t2(a)")
+    report "busy close first" (close first)
+    report "busy close second" (close second)))
+
+-- # script
+
+caseScript : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseScript () = withOpen "s.db" "script open" (db =>
+  report "script empty" (execScript db "")
+  report "script blank" (execScript db "  -- a comment\n  ")
+  report
+    "script many"
+    (execScript
+      db
+      "CREATE TABLE s(a); INSERT INTO s VALUES (1); SELECT a FROM s; INSERT INTO s VALUES (2);\n")
+  report
+    "script error"
+    (execScript
+      db
+      "INSERT INTO s VALUES (3); INSERT INTO nosuch VALUES (9); INSERT INTO s VALUES (4)")
+  report "script syntax" (execScript db "SELEKT 1")
+  report
+    "script multibyte"
+    (execScript
+      db
+      "CREATE TABLE u(a); INSERT INTO u VALUES ('héllo'); INSERT INTO u VALUES ('wörld ✓')")
+  refusal "script nul" (execScript db "SELECT 1;\0SELECT 2"))
+
+-- # strace
+
+caseStrace : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseStrace () = using "a.db" "strace open" (db =>
+  report
+    "strace write"
+    (execScript db "CREATE TABLE t(a INTEGER); INSERT INTO t VALUES (1)")
+  report "strace attach" (execScript db "ATTACH 'other.db' AS o")
+  report "strace vacuum into" (execScript db "VACUUM INTO 'into.db'")
+  report "strace close" (close db))
+
+runCase : String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+runCase "basic" = caseBasic ()
+runCase "refused" = caseRefused ()
+runCase "errors" = caseErrors ()
+runCase "symlink" = caseSymlink ()
+runCase "reach" = caseReach ()
+runCase "closed" = caseClosed ()
+runCase "busy" = caseBusy ()
+runCase "script" = caseScript ()
+runCase "strace" = caseStrace ()
+runCase other = println "unknown case \{other}"
+
+main : <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout, Env "PROBE_CASE"> Unit
+main = runCase (getEnvOr "PROBE_CASE" "")
