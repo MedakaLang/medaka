@@ -972,7 +972,7 @@ test "X10 on disk: a key readable by other accounts refuses as an unusable key, 
   isKeyUnusable
   (scratch => run "chmod" ["644", "\{scratch}/secrets/key.hex"])
 
-test "UG18 on disk: a key that is not hex, or is 33 bytes, refuses as an unusable key that names its path" = expectAll
+test "a key on disk that is not hex, or is 33 bytes, refuses as an unusable key that names its path" = expectAll
   [
     refusedAsKind "a KeyUnusable" isKeyUnusable (scratch =>
       writeFilePrivate "\{scratch}/secrets/key.hex" "not hex\n"),
@@ -984,7 +984,7 @@ test "UG18 on disk: a key that is not hex, or is 33 bytes, refuses as an unusabl
         writeFilePrivate "\{scratch}/secrets/key.hex" "\{repeat 33 "07"}\n"),
   ]
 
-test "UG19 on disk: a file at secrets/accounts/<did> refuses as an unusable key, not as a password" = refusedAsKind
+test "a file on disk at secrets/accounts/<did> refuses as an unusable key, not as a password" = refusedAsKind
   "a KeyUnusable"
   isKeyUnusable
   (scratch => do
@@ -1058,6 +1058,26 @@ test "CC5 on disk: a residue that is a directory refuses before the first move" 
   refusedWithIn
     (scratch => ResidueDirectory "\{scratch}/data/head.tmp")
     (scratch => mkdirAll "\{scratch}/data/head.tmp")
+
+test "the sweeps' directories on disk: data/events, or a staging directory of events, blocks or blobs, that is a file or a dangling link refuses by name before anything moves" =
+  expectEach
+    (map
+      (row => (
+        fst row,
+        refusedAsKind "an EntryRefused" isEntryRefused (scratch => run "sh" [
+          "-c",
+          "cd \{scratch}/data && \{snd row}",
+        ]),
+      ))
+      [
+        ("events a file", "rm -rf events && printf x > events"),
+        ("events/.staging a file", "printf x > events/.staging"),
+        ("events/.staging dangling", "ln -s nowhere events/.staging"),
+        ("blocks/.staging a file", "printf x > blocks/.staging"),
+        ("blocks/.staging dangling", "ln -s nowhere blocks/.staging"),
+        ("blobs/.staging a file", "printf x > blobs/.staging"),
+        ("blobs/.staging dangling", "ln -s nowhere blobs/.staging"),
+      ])
 
 test "CC2/CC4 on disk: a link, a dangling link or a fifo at secrets/key.hex refuses before any directory is made" =
   expectEach

@@ -155,6 +155,42 @@ requireRegularIn (dir@(DataDir root)) name = match entryKindIn dir name
   Ok EntryOther => Err "\{root}\{name} is \{notRegularReason}"
   Ok _ => Ok ()
 
+-- | `name` of `dir` is absent or a directory, and can be examined. A fifo or a
+-- file in a directory's place, and an entry the grant does not let this server
+-- examine (a link that leaves it), is refused by name.
+export
+requireDirectoryIn : DataDir d -> String -> <FileRead d> Result String Unit
+requireDirectoryIn (home@(DataDir root)) name = match entryKindIn home name
+  Err message =>
+    Err
+      "\{root}\{name} is listed but cannot be examined: \{message}; put the real directory there in place of the link, or remove it"
+  Ok EntryAbsent => Ok ()
+  Ok EntryDirectory => Ok ()
+  Ok _ =>
+    Err
+      "\{root}\{name} is not a directory, and a directory is read there; move it aside"
+
+-- | What a store's staging directory is called, beneath the store's own:
+-- `blocks/.staging`, `blobs/.staging` and `events/.staging`.
+export
+stagingDirName : String
+stagingDirName = ".staging"
+
+{- | Grade the directory `parent` of `dir` and the staging directory in it, as
+   the startup sweeps of `events/`, `blocks/` and `blobs/` read them: each is
+   absent or a directory that can be examined. A sweep lists a staging
+   directory it finds, and `fileExists` panics on a link the grant does not
+   cover, so both the sweeps and the verb that must foresee them grade with
+   this, which writes nothing. -}
+export
+requireStagingIn : DataDir d -> String -> <FileRead d> Result String Unit
+requireStagingIn (dir@(DataDir root)) parent = do
+  () <- requireDirectoryIn dir parent
+  match entryKindIn dir parent
+    Ok EntryDirectory =>
+      requireDirectoryIn (DataDir "\{root}\{parent}/") stagingDirName
+    _ => Ok ()
+
 {- | Remove the entry `name` of `dir` and everything under it. It is unlinked
    first, which removes a file and a symbolic link alike and never opens a
    link's target; only an entry `removeFile` refuses is listed, emptied the

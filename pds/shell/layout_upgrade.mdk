@@ -67,7 +67,6 @@ import shell.account_load.{
   loadCredential,
   loadRepoFrom,
   loadSessions,
-  requireDirectoryIn,
 }
 import shell.datadir.{
   DataDir(..),
@@ -76,7 +75,9 @@ import shell.datadir.{
   entryKindAt,
   entryLinkedIn,
   listedEntryKindIn,
+  requireDirectoryIn,
   requireRegularIn,
+  requireStagingIn,
 }
 import shell.dirlock.{
   LockFault,
@@ -577,6 +578,12 @@ observeAdmission dir home oldKey keys account topNames homeNames legacyKey accou
       (name => gradeEntry (placeOf name) name)
       (filter (name => elem name topNames || elem name homeNames) entryNames)
     () <- forEach (gradeResidue dir) (presentIn residueNames topNames)
+    () <- gradeStaging dir "events"
+    () <- forEach
+      (name => gradeStaging (placeOf name) name)
+      (filter
+        (name => elem name topNames || elem name homeNames)
+        directoryEntries)
     let headOnce = elem "head" topNames /= elem "head" homeNames
     match (headOnce, legacyKey, accountKey)
       (True, KeyFileRegular, KeyFileAbsent) => do
@@ -596,6 +603,11 @@ gradeEntry (place@(DataDir root)) name = do
   else
     requireRegularIn place name)
   if entryLinkedIn place name then Err (EntryLinked "\{root}\{name}") else Ok ()
+
+-- The staging directory of `name` at `place` as the start's sweep of it reads
+-- it: a directory, or not there.
+gradeStaging : DataDir d -> String -> <FileRead d> Result LayoutRefusal Unit
+gradeStaging place name = mapErr EntryRefused (requireStagingIn place name)
 
 -- A residue is removed by unlinking it, which a file, a fifo and a link of
 -- any kind allow; a directory is the one entry it does not.

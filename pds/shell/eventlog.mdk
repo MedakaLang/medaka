@@ -80,6 +80,8 @@ import shell.datadir.{
   ensureDirIn,
   entryKindIn,
   replaceDurablyIn,
+  requireStagingIn,
+  stagingDirName,
 }
 
 -- | The log directory beneath a data directory.
@@ -90,7 +92,7 @@ eventLogDir (DataDir root) = "\{root}events"
 -- Entries are promoted out of this directory, and the two pointer files sit
 -- beside it, so a listing of the log directory is not simply its entries.
 stagingName : String
-stagingName = ".staging"
+stagingName = stagingDirName
 
 stagedName : String
 stagedName = ".staged"
@@ -436,7 +438,10 @@ removeStagingResidue dir (name :: rest) = match isDir "\{dir}/\{name}"
    never staged an entry reads as nothing to sweep, not as a failure. -}
 export
 eventLogSweepStaging : DataDir d -> <FileRead d, FileWrite d> Result String Unit
-eventLogSweepStaging (DataDir root) =
+eventLogSweepStaging (dir@(DataDir root)) = do
+  () <- mapErr
+    (message => "eventlog: \{message}")
+    (requireStagingIn dir "events")
   let staging = "\{root}events/\{stagingName}"
   if not (fileExists staging) then
     Ok ()
