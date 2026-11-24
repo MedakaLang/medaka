@@ -1,0 +1,206 @@
+{- | `connect` against live `openssl s_server` servers that present each
+   kind of certificate chain a client must judge, beside what
+   `openssl s_client -verify_return_error -verify_hostname localhost` does
+   against a server of the same setup.
+
+   Each row serves one case of `testkit.authority` twice, to two
+   connections: one by `connect "localhost"` trusting the case's anchor, one
+   by OpenSSL's client trusting the same anchor. The row holds this client's
+   outcome (accepted, or the refusal with its alert and the class of the path
+   fault), the alert the server read from each client in its `-msg` log, and
+   OpenSSL's exit code. Where this client's alert is the one OpenSSL sends,
+   the two are held equal. Four rows differ from OpenSSL on purpose: each
+   names the rule it follows and fails if OpenSSL ever gives this client's
+   verdict.
+
+   Every connection reads the clock after the server has made its
+   certificates, inside `connect`. Runs natively only: it spawns processes and
+   opens sockets. -}
+import test.{Expectation, expectAll, expectEqual, expectNotEqual, fail}
+import x509.lib.chain.{PathRefusal(..), Position(..)}
+import x509.lib.names.{NameRefusal(..)}
+import x509.lib.trust.{rootsFromPem}
+import xcrypto.testkit.wycheproof.{expectRows}
+import lib.alert.{AlertDescription(..)}
+import lib.drive.{TlsError(..)}
+import shell.client.{close, connect}
+import testkit.authority.{CertCase(..), allCases, caseName}
+import testkit.openssl_server.{
+  ServerEnd(..),
+  ServerInfo(..),
+  ServerSetup(..),
+  defaultSetup,
+  fatalAlertsRead,
+  verifyingClient,
+  withScratchServer,
+}
+
+-- # What a client finds
+
+{- | The fault of a refused path, without the instants and counts of x509's
+   refusals: which check failed, and at which certificate where one is named. -}
+data Fault =
+  | OutsideWindow Position
+  | NameMismatch Position
+  | NoIssuerFound Position
+  | CaUsedAsLeaf
+  | SignatureFailed Position
+  | NoServerUsage Position
+  | TooManyIntermediatesPresented
+  | NameNotPermitted Position
+  | OtherFault String
+  deriving (Eq, Debug)
+
+-- | The fault of a path refusal.
+faultOf : PathRefusal -> Fault
+faultOf (OutsideValidity _ _ at) = OutsideWindow at
+faultOf (NameRefused (NoMatchingName _) at) = NameMismatch at
+faultOf (NoIssuer at) = NoIssuerFound at
+faultOf CaAsLeaf = CaUsedAsLeaf
+faultOf (KeyOrSignatureRefused _ at) = SignatureFailed at
+faultOf (NoServerAuth at) = NoServerUsage at
+faultOf (TooManyIntermediates _) = TooManyIntermediatesPresented
+faultOf (NameRefused (NotPermitted _) at) = NameNotPermitted at
+faultOf other = OtherFault (display other)
+
+-- | What `connect` did with a server's chain.
+data Outcome =
+  | Accepted
+  | Refused AlertDescription Fault
+  | Ended TlsError
+  deriving (Eq, Debug)
+
+-- | The outcome of a connection and its close.
+outcomeOf : Result TlsError Unit -> Outcome
+outcomeOf (Ok ()) = Accepted
+outcomeOf (Err (CertificateRefused alert why)) = Refused alert (faultOf why)
+outcomeOf (Err other) = Ended other
+
+-- | The fatal alerts the server should have read from this client.
+alertsOf : Outcome -> List String
+alertsOf (Refused alert _) = [display alert]
+alertsOf _ = []
+
+-- # The cases
+
+{- | What each case should show: this client's outcome, the alert OpenSSL's
+   client sends (none when it accepts), and, for a case where the two differ,
+   the rule this client follows. -}
+data Verdicts = Verdicts {
+  ours : Outcome,
+  theirs : Option AlertDescription,
+  departure : Option String,
+}
+
+-- | The verdicts of a case, from the position of each fault as the chain
+-- presents it (the leaf, or the first intermediate above it).
+verdictsOf : CertCase -> Verdicts
+verdictsOf GoodChain = Verdicts {
+  ours = Accepted,
+  theirs = None,
+  departure = None,
+}
+verdictsOf ExpiredLeaf = Verdicts {
+  ours = Refused CertificateExpired (OutsideWindow Leaf),
+  theirs = Some CertificateExpired,
+  departure = None,
+}
+verdictsOf WrongNameLeaf = Verdicts {
+  ours = Refused BadCertificate (NameMismatch Leaf),
+  theirs = Some BadCertificate,
+  departure = None,
+}
+verdictsOf UnknownRoot = Verdicts {
+  ours = Refused UnknownCa (NoIssuerFound (Intermediate 1)),
+  theirs = Some UnknownCa,
+  departure = None,
+}
+verdictsOf SelfSignedLeaf = Verdicts {
+  ours = Refused BadCertificate CaUsedAsLeaf,
+  theirs = Some UnknownCa,
+  departure =
+    Some
+      "a self-signed leaf made by `openssl req -x509` carries CA:TRUE, so this client refuses it as a CA presented as the leaf (bad_certificate), where OpenSSL looks for its issuer among the anchors and finds none (unknown_ca)",
+}
+verdictsOf BadSignatureLeaf = Verdicts {
+  ours = Refused BadCertificate (SignatureFailed Leaf),
+  theirs = Some DecryptError,
+  departure =
+    Some
+      "a certificate signature that does not verify is a fault of the certificate (bad_certificate), where OpenSSL sends decrypt_error, the alert of a bad CertificateVerify or Finished",
+}
+verdictsOf ClientOnlyLeaf = Verdicts {
+  ours = Refused UnsupportedCertificate (NoServerUsage Leaf),
+  theirs = Some UnsupportedCertificate,
+  departure = None,
+}
+verdictsOf OverlongChain = Verdicts {
+  ours = Refused BadCertificate TooManyIntermediatesPresented,
+  theirs = None,
+  departure =
+    Some
+      "a path with more intermediates than the default limit of x509 is refused (bad_certificate), where OpenSSL accepts a chain of that length",
+}
+verdictsOf ConstrainedChain = Verdicts {
+  ours = Refused BadCertificate (NameNotPermitted Leaf),
+  theirs = Some CertificateUnknown,
+  departure =
+    Some
+      "a name outside the permitted subtrees of an intermediate is a fault of the certificate (bad_certificate), where OpenSSL sends certificate_unknown",
+}
+
+-- # The two clients
+
+{- | This client's outcome against the server of `presented`, and what the
+   server left. -}
+ourSide : CertCase ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Result String (Outcome, ServerEnd)
+ourSide presented =
+  withScratchServer
+    { defaultSetup | presents = presented }
+    (info => do
+      pem <- readFile info.anchorPath
+      store <- mapErr display (rootsFromPem pem)
+      Ok
+        (outcomeOf (do
+          session <- connect "localhost" info.port store
+          close session)))
+
+{- | OpenSSL's client against the server of `presented`: its exit code, and
+   what the server left. -}
+theirSide : CertCase ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Result String (Int, ServerEnd)
+theirSide presented =
+  withScratchServer
+    { defaultSetup | presents = presented }
+    (info => verifyingClient info.port info.anchorPath)
+
+-- | The row of one case.
+caseRow : CertCase ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> (String, Expectation)
+caseRow presented =
+  let want = verdictsOf presented
+  let label = match want.departure
+    Some rule => "\{caseName presented} (departs from OpenSSL: \{rule})"
+    None => caseName presented
+  (
+    label,
+    match (ourSide presented, theirSide presented)
+      (Err why, _) => fail why
+      (_, Err why) => fail why
+      (Ok (outcome, oursEnded), Ok (code, theirsEnded)) =>
+        let ourAlerts = fatalAlertsRead oursEnded.stdout
+        let theirAlerts = fatalAlertsRead theirsEnded.stdout
+        expectAll [
+          expectEqual want.ours outcome,
+          expectEqual (alertsOf want.ours) ourAlerts,
+          expectEqual (option [] (d => [display d]) want.theirs) theirAlerts,
+          expectEqual (isNone want.theirs) (code == 0),
+          match want.departure
+            Some _ => expectNotEqual ourAlerts theirAlerts
+            None => expectEqual ourAlerts theirAlerts,
+        ],
+  )
+
+test "every chain a server can present is judged as OpenSSL's client judges it, or by the rule a row names" =
+  expectRows (map caseRow allCases)

@@ -1,0 +1,51 @@
+{- | Fetches `https://example.com/` and prints the status line of the answer.
+
+   The trust store is the machine's CA bundle (`systemRoots`), and the
+   session is to the one host named below. `medaka manifest` of this file
+   lists what the program may do: read the bundle, open a connection to that
+   host, draw entropy and read the clock. -}
+import bytes as B
+import bytes.{Bytes}
+import string.{contains, split}
+import list.{head}
+import lib.drive.{TlsError}
+import shell.client.{Session, recv, send, withSession}
+import x509.shell.roots.{systemRoots}
+
+-- | The request: HTTP/1.1, closing the connection after the answer.
+request : String
+request = "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"
+
+-- | The most reads the status line may take.
+maxReads : Int
+maxReads = 16
+
+-- | The text up to the first line break.
+firstLine : Bytes -> String
+firstLine got = optionOr "" (head (split "\r\n" (B.decodeUtf8Lossy got)))
+
+-- | The first line of the answer, read until a line ends or `left` reads are
+-- spent.
+statusLine : Session "example.com" ->
+  Int ->
+  Bytes ->
+  <Net "example.com"> Result TlsError String
+statusLine session left got =
+  if contains "\r\n" (B.decodeUtf8Lossy got) || left <= 0 then
+    Ok (firstLine got)
+  else match recv session
+    Err e => Err e
+    Ok None => Ok (firstLine got)
+    Ok (Some more) => statusLine session (left - 1) (B.concat [got, more])
+
+-- | Sends the request and reads the status line of the answer.
+fetch : Session "example.com" -> <Net "example.com"> Result TlsError String
+fetch session = do
+  () <- send session (B.encodeUtf8 request)
+  statusLine session maxReads empty
+
+main = match systemRoots ()
+  Err why => println "no trust store: \{why}"
+  Ok store => match withSession "example.com" 443 store fetch
+    Ok line => println line
+    Err why => println "the request failed: \{why}"

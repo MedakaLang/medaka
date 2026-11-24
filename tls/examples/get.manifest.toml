@@ -1,0 +1,7 @@
+[package.capabilities]
+Clock = true
+FileRead = ["/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/pki/tls/cacert.pem", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt"]
+Net = "example.com"
+Rand = true
+Stdout = true
+Trust = ["system"]

@@ -1,0 +1,153 @@
+{- | The program `tls/examples/get.mdk` and the programs the compiler refuses
+   for a session or a trust store.
+
+   The example's capability manifest, as `medaka manifest` prints it, is the
+   checked-in file `tls/examples/get.manifest.toml`, byte for byte, and
+   `medaka check` accepts the example. The programs the checker must refuse
+   are each written inline into a scratch project below the repo root that
+   depends on the real `tls`, `x509` and `xcrypto`, so none is a file of the
+   tree that fails to type-check: a function bounded to one host that dials another, one
+   that dials a computed host, one bounded to `Trust "system"` that makes a
+   store from a named file, and one bounded to a literal `FileRead` that reads
+   a computed path. Each is held to the verdict of the checker, exit 1 and
+   the effect it names as performed and the bound it exceeds, and not to the
+   line and column it reports.
+
+   Runs natively only: it spawns the compiler. -}
+import test.{Expectation, expectAll, expectEqual, expectTextContainsAll, fail}
+import test_process.{boundedVerb, medakaBin, medakaRoot, underRoot}
+import xcrypto.testkit.boundary.{Boundary(..), tlsBoundary}
+import xcrypto.testkit.scratch.{scratchManifest, withTreeIn}
+import xcrypto.testkit.wycheproof.{expectRows}
+
+-- # The example
+
+-- | The example program, relative to the repo root.
+examplePath : String
+examplePath = "tls/examples/get.mdk"
+
+-- | The manifest checked in beside the example, relative to the repo root.
+manifestPath : String
+manifestPath = "tls/examples/get.manifest.toml"
+
+test "the manifest of the example is the checked-in file, byte for byte" =
+  match (
+    boundedVerb (medakaBin ()) ["manifest", underRoot examplePath],
+    readFile (underRoot manifestPath),
+  )
+    (Err why, _) => fail "could not run medaka manifest: \{why}"
+    (_, Err why) => fail "could not read the checked-in manifest: \{why}"
+    (Ok (code, out, err), Ok checkedIn) => expectAll [
+      expectEqual 0 code,
+      expectEqual "" err,
+      expectEqual checkedIn out,
+    ]
+
+test "the example type-checks" =
+  match boundedVerb (medakaBin ()) ["check", underRoot examplePath]
+    Err why => fail "could not run medaka check: \{why}"
+    Ok (code, _, err) => expectAll [expectEqual 0 code, expectEqual "" err]
+
+-- # The refused programs
+
+-- | A program the checker refuses: what it is, its source, the effect the
+-- checker reports it performs, and the bound it reports it exceeds.
+data Refused = Refused {
+  title : String,
+  source : String,
+  performed : String,
+  bound : String,
+}
+
+-- | The imports every refused program takes.
+header : String
+header =
+  """import tls.shell.client.{connect}
+import x509.lib.trust.{TrustStore}
+import x509.shell.roots.{rootsFromFile}
+
+"""
+
+-- | A program that dials a host other than the one its row names.
+otherHost : Refused
+otherHost = Refused {
+  title = "a literal host other than the one the row allows",
+  source =
+    "\{header}pinned : TrustStore -> <Net \"example.com\", Rand, Clock> Bool\npinned roots = isOk (connect \"evil.example.net\" 443 roots)\n",
+  performed = "<Net \"evil.example.net\">",
+  bound = "<Clock, Net \"example.com\", Rand>",
+}
+
+-- | A program that dials a host it computes.
+computedHost : Refused
+computedHost = Refused {
+  title = "a host computed at run time",
+  source =
+    "\{header}computed : String -> TrustStore -> <Net \"example.com\", Rand, Clock> Bool\ncomputed host roots = isOk (connect host 443 roots)\n",
+  performed = "<Net>",
+  bound = "<Clock, Net \"example.com\", Rand>",
+}
+
+-- | A program bounded to the system store that makes a store from a file.
+fileUnderSystem : Refused
+fileUnderSystem = Refused {
+  title = "a store from a named file under a bound of Trust \"system\"",
+  source =
+    "\{header}fromFile : Unit -> <FileRead \"/etc/ssl/certs/ca-certificates.crt\", Trust \"system\"> Bool\nfromFile u = isOk (rootsFromFile \"/etc/ssl/certs/ca-certificates.crt\")\n",
+  performed = "<Trust {\"custom\"}>",
+  bound =
+    "<FileRead \"/etc/ssl/certs/ca-certificates.crt\", Trust {\"system\"}>",
+}
+
+-- | A program bounded to one literal path that reads a path it computes.
+computedPath : Refused
+computedPath = Refused {
+  title = "a path computed at run time under a bound of one literal FileRead",
+  source =
+    "\{header}fromPath : String -> <FileRead \"/etc/ssl/certs/ca-certificates.crt\", Trust \"custom\"> Bool\nfromPath path = isOk (rootsFromFile path)\n",
+  performed = "<FileRead>",
+  bound =
+    "<FileRead \"/etc/ssl/certs/ca-certificates.crt\", Trust {\"custom\"}>",
+}
+
+-- | The refused programs.
+refused : List Refused
+refused = [otherHost, computedHost, fileUnderSystem, computedPath]
+
+-- | The scratch project the programs are written into: a project named
+-- `fixture`, one directory below the repo root, that depends on the three
+-- real projects.
+fixtureBoundary : Boundary
+fixtureBoundary = { tlsBoundary | project = "fixture" }
+
+-- | The checker's diagnostic for a program that performs `performed` where
+-- only `bound` is allowed.
+diagnostic : Refused -> String
+diagnostic r = "performs \{r.performed} where only \{r.bound} is allowed"
+
+-- | The row of one program: `medaka check` refuses it with exit 1 and the
+-- diagnostic of its class.
+refusedRow : Refused ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> (String, Expectation)
+refusedRow r =
+  let root = canonicalizePath (medakaRoot ())
+  let files = [
+    scratchManifest fixtureBoundary ["tls", "x509", "xcrypto"],
+    ("fixture/main.mdk", r.source),
+  ]
+  (
+    r.title,
+    withTreeIn
+      root
+      files
+      (dir =>
+        match boundedVerb (medakaBin ()) ["check", "\{dir}/fixture/main.mdk"]
+          Err why => fail "could not run medaka check: \{why}"
+          Ok (code, out, err) => expectAll [
+            expectEqual 1 code,
+            expectTextContainsAll [diagnostic r] "\{out}\n\{err}",
+          ]),
+  )
+
+test "each program the compiler refuses for a session or a store is refused with the diagnostic of its class" =
+  expectRows (map refusedRow refused)

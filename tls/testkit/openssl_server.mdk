@@ -36,6 +36,14 @@
    (`-rev`), `Plain` (none), `Stateless` (`-stateless`) and `WebPage`
    (`-www`, which answers a GET with a page and then close_notify).
 
+   `presents` names the chain the server serves (`testkit.authority.CertCase`:
+   the good chain, or one a client refuses); `rootDer` and `anchorPath` of
+   the `ServerInfo` are the anchor a client of that chain trusts.
+   `verifyingClient` runs `openssl s_client` against the server, and
+   `fatalAlertsRead` names the fatal alerts the server's `-msg` log shows it
+   read, so a test can hold this library's client beside OpenSSL's on the
+   same setup.
+
    `withScratchServer setup body` is `withServer` in a scratch directory it
    makes and removes, for a caller that has no use for the directory.
 
@@ -76,7 +84,14 @@ import string.{join, lines, split, startsWith, toInt, trim}
 import io.{runVerb}
 import test_process.{boundedVerbSeconds, scratchDir}
 import time.{elapsedSince, millis, monotonic, sleep}
-import testkit.authority.{LeafKey(..), makeAuthority, toolFailure}
+import testkit.authority.{
+  CertCase(..),
+  LeafKey(..),
+  Served(..),
+  makeAuthority,
+  makeCase,
+  toolFailure,
+}
 
 -- | Whether the server asks the client for a certificate.
 public export data ClientAuth =
@@ -103,6 +118,7 @@ public export data ServerSetup = ServerSetup {
   tickets : Option Int,
   clientAuth : ClientAuth,
   mode : ServerMode,
+  presents : CertCase,
 } deriving (Eq, Debug)
 
 {- | The server of the straight-line session: a P-256 leaf, X25519, the
@@ -115,14 +131,16 @@ defaultSetup = ServerSetup {
   tickets = None,
   clientAuth = NoClientCertificate,
   mode = Reversed,
+  presents = GoodChain,
 }
 
 -- | Where the running server listens, where it writes its key log, and the
--- DER of the root that signed its chain.
+-- anchor of its chain, as DER and as a PEM file.
 public export data ServerInfo = ServerInfo {
   port : Int,
   keyLogPath : String,
   rootDer : Bytes,
+  anchorPath : String,
 }
 
 -- | What is left once the server is stopped.
@@ -190,9 +208,15 @@ setupArgs setup =
       AskForCertificate => ["-verify", "1"]
       RequireCertificate => ["-Verify", "1"])
 
+-- | The command-line words that name the chain after the leaf.
+chainArgs : Served -> List String
+chainArgs served = match served.chainFile
+  Some file => ["-cert_chain", file]
+  None => []
+
 -- | The server's command line after `s_server`.
-serverArgs : String -> ServerSetup -> List String
-serverArgs dir setup =
+serverArgs : String -> Served -> ServerSetup -> List String
+serverArgs dir served setup =
   [
       "s_server",
       "-accept",
@@ -204,11 +228,12 @@ serverArgs dir setup =
       "-ciphersuites",
       "TLS_CHACHA20_POLY1305_SHA256",
       "-cert",
-      "\{dir}/leaf.pem",
+      served.certFile,
       "-key",
-      "\{dir}/leaf.key",
-      "-cert_chain",
-      "\{dir}/inter.pem",
+      served.keyFile,
+    ]
+    ++ chainArgs served
+    ++ [
       "-keylogfile",
       "\{dir}/keylog.txt",
     ]
@@ -387,12 +412,14 @@ withServer : String ->
   (ServerInfo -> <e> Result String a) ->
   <Exec, Clock, FileRead, FileWrite | e> Result String (a, ServerEnd)
 withServer dir setup body = do
-  rootDer <- makeAuthority dir setup.leaf
+  _ <- makeAuthority dir setup.leaf
+  served <- makeCase dir setup.presents
   let keyLogPath = "\{dir}/keylog.txt"
-  withLaunch (serverLaunch dir setup) (port => body ServerInfo {
+  withLaunch (serverLaunch dir served setup) (port => body ServerInfo {
     port = port,
     keyLogPath = keyLogPath,
-    rootDer = rootDer,
+    rootDer = served.anchorDer,
+    anchorPath = served.anchorFile,
   })
 
 {- | `withServer` in a scratch directory made for the call and removed after
@@ -410,6 +437,51 @@ withScratchServer setup body = do
     (Err why, _) => Err "\{why}; and \{dir} could not be removed"
     (Ok _, _) => Err "\{dir} could not be removed"
 
+-- | The seconds `s_client` has to end its one connection.
+clientSeconds : Int
+clientSeconds = 30
+
+{- | `openssl s_client` against the server on `port`, trusting the PEM file
+   `anchor` alone and judging the server's certificate for `localhost` as
+   a client does (`-verify_return_error`): the exit code, 0 when it accepted
+   the certificate. Its standard input is empty, so it ends its session
+   after the handshake. -}
+export
+verifyingClient : Int -> String -> <Exec> Result String Int
+verifyingClient port anchor =
+  let args = [
+    "s_client",
+    "-connect",
+    "127.0.0.1:\{intToString port}",
+    "-tls1_3",
+    "-servername",
+    "localhost",
+    "-verify_return_error",
+    "-verify_hostname",
+    "localhost",
+    "-CAfile",
+    anchor,
+  ]
+  match boundedVerbSeconds clientSeconds "openssl" args
+    Err e =>
+      Err
+        "openssl s_client could not run: \{e}. The interop test needs the `openssl` command line tool."
+    Ok (code, _, _) => Ok code
+
+{- | The fatal alerts the `-msg` log of a server shows it read, by their
+   names, in order. -}
+export
+fatalAlertsRead : String -> List String
+fatalAlertsRead log = filterMap alertRead (lines log)
+  where
+    alertRead line = match split ", fatal " line
+      [before, name] =>
+        if startsWith "<<< TLS 1.3, Alert" before then
+          Some (trim name)
+        else
+          None
+      _ => None
+
 -- | The part of a refused launch a message can name.
 rejection : ProcessError -> String
 rejection (SpawnFailed _ code detail) = "errno \{intToString code}: \{detail}"
@@ -417,11 +489,11 @@ rejection (InvalidSpawn detail) = "invalid spawn: \{detail}"
 rejection _ = "another launch error"
 
 -- | The launch of `openssl s_server` for `setup`, in `dir`.
-serverLaunch : String -> ServerSetup -> Launch
-serverLaunch dir setup = Launch {
+serverLaunch : String -> Served -> ServerSetup -> Launch
+serverLaunch dir served setup = Launch {
   peerName = "openssl s_server",
   toolName = "openssl",
-  arguments = serverArgs dir setup,
+  arguments = serverArgs dir served setup,
   workDir = dir,
   holdsStdin = readsInput setup.mode,
   waitSeconds = exitSeconds,
