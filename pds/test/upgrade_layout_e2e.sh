@@ -1580,6 +1580,45 @@ else
   rh_no_secret "$OUT/rh.fail.out" "$OUT/rh.fail.err"
   rm -f "$RHP/wrong-password"
   row_end
+
+  # The script sends the password file's content minus ONE trailing newline, as
+  # the server reads it, in a body the server's JSON reader accepts. A body it
+  # could not parse is answered 400; a parsed one with another password, 401.
+  # rh_odd_password NAME FORMAT: the password file is printf FORMAT.
+  rh_odd_password() {
+    row_start "RH $1: the server grades the password as the file holds it"
+    new_tree
+    printf "$2" > "$RHP/odd-password"
+    chmod 600 "$RHP/odd-password"
+    rehearse "$OUT/rh.odd" --copy "$T" --old "$RHP/old-pdsd" --new "$RHP/new-pdsd" --hostname "$HOST" --did "$DID" --handle "$HANDLE" --password-file "$RHP/odd-password" --work "$WORK/rh.work"
+    [ "$RHRC" = 1 ] || row_fail "exit $RHRC, want 1"
+    grep -q 'createSession answered HTTP 401 (AuthenticationRequired)' "$OUT/rh.odd.err" || row_fail "not the wrong-password answer: $(grep 'createSession' "$OUT/rh.odd.err" | head -n 1 | cut200)"
+    rm -f "$RHP/odd-password"
+    row_end
+  }
+  rh_odd_password 'a password with a tab' 'a\tb\n'
+  rh_odd_password 'a password with two trailing newlines' 'test-only rehearsal password\n\n'
+
+  row_start 'RH --keep after a login that fails leaves neither login.json nor auth.curl, and the body escapes every byte JSON cannot carry'
+  new_tree
+  mkdir -p "$RHP/stubbin"
+  printf '#!/bin/sh\ncase "$*" in\n  *createSession*)\n    for a in "$@"; do case $a in @*) cp "${a#@}" "%s" ;; esac; done\n    exit 7 ;;\nesac\nexec %s "$@"\n' "$RHP/captured.json" "$(command -v curl)" > "$RHP/stubbin/curl"
+  chmod 755 "$RHP/stubbin/curl"
+  printf 'a\t"b\\c\r\001d\n' > "$RHP/odd-password"
+  chmod 600 "$RHP/odd-password"
+  rh_path=$PATH
+  PATH="$RHP/stubbin:$PATH"
+  rehearse "$OUT/rh.keep" --copy "$T" --old "$RHP/old-pdsd" --new "$RHP/new-pdsd" --hostname "$HOST" --did "$DID" --handle "$HANDLE" --password-file "$RHP/odd-password" --work "$WORK/rh.keepwork" --keep
+  PATH=$rh_path
+  [ "$RHRC" = 1 ] || row_fail "exit $RHRC, want 1"
+  grep -q 'login request failed' "$OUT/rh.keep.err" || row_fail "not the failed login: $(first_line "$OUT/rh.keep.err" | cut200)"
+  [ -d "$WORK/rh.keepwork" ] || row_fail '--keep did not keep the work directory'
+  [ -z "$(find "$WORK/rh.keepwork" \( -name login.json -o -name auth.curl \) 2> /dev/null)" ] || row_fail 'login.json or auth.curl is left'
+  rh_want='{"identifier":"'$HANDLE'","password":"a\u0009\"b\\c\u000d\u0001d"}'
+  [ "$(cat "$RHP/captured.json" 2> /dev/null)" = "$rh_want" ] || row_fail "the login body is [$(cat "$RHP/captured.json" 2> /dev/null | cut200)]"
+  chmod -R u+rwX "$WORK/rh.keepwork"
+  rm -rf "$WORK/rh.keepwork" "$RHP/odd-password" "$RHP/captured.json"
+  row_end
 fi
 
 # refuses NAME FRAGMENT ARGS...: exit 2, FRAGMENT in the first stderr line, a fix
