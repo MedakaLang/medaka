@@ -34,9 +34,10 @@
    constructor of a key or a nonce from bytes, and not `lib.{chacha20,
    poly1305, words, field25519}`. `importerAllow` adds names for one module
    alone: `mac`, whose tag is the expected value of a Finished, for
-   `lib/key_schedule.mdk`, which returns it as an opaque `VerifyData`. The real-tree row reads the compiler's own
-   parse of every `tls/lib` module (`moduleDecls`), and counts the imports
-   it judged, so a fence over nothing is red. The controls write a scratch
+   `lib/key_schedule.mdk`, which returns it as an opaque `VerifyData`. The
+   real-tree row reads the compiler's own parse of every `tls/lib` module
+   (`moduleDecls`), and counts the imports it judged, so a fence over
+   nothing is red. The controls write a scratch
    `tls/lib` module for each shape the fence refuses, beside the accepted
    import of the same module, and read it the same way.
 
@@ -240,10 +241,23 @@ fenceAllow = [
   ("xcrypto.lib.refusal", ["Refusal"]),
 ]
 
-{- | Names one module of `tls/lib`, as `expectedLib` names it, may take from an
-   `xcrypto` module beside those of `fenceAllow`. -}
-importerAllow : List (String, String, List String)
-importerAllow = [("lib/key_schedule.mdk", "xcrypto.lib.derive", ["mac"])]
+-- | Names one module of `tls/lib`, as `expectedLib` names it, may take from
+-- the `xcrypto` module spelled `spelled` beside those of `fenceAllow`.
+data Allowance = Allowance {
+  importer : String,
+  spelled : String,
+  names : List String,
+}
+
+-- | The names each importer may take beside `fenceAllow`.
+importerAllow : List Allowance
+importerAllow = [
+  Allowance {
+    importer = "lib/key_schedule.mdk",
+    spelled = "xcrypto.lib.derive",
+    names = ["mac"],
+  },
+]
 
 -- | The names the module at `path` may take from `spelled`: the listed ones
 -- and its own.
@@ -251,8 +265,7 @@ allowedFor : String -> String -> List String -> List String
 allowedFor path spelled listed =
   listed
     ++ flatMap
-      ((importer, m, names) =>
-        if importer == path && m == spelled then names else [])
+      (a => if a.importer == path && a.spelled == spelled then a.names else [])
       importerAllow
 
 -- | The name a group member `(mem name flag)` imports.
@@ -304,15 +317,22 @@ fenceReport path decls =
       ++ flatMap (fenceUse path) crossing,
   )
 
--- | The fence over the compiler's parse of the module at `path`, `label`
--- naming it in a finding.
+-- | A fence `report` over the compiler's parse of the module at `path`,
+-- `label` naming it in a finding.
+judgedAt : (String -> List Sexp -> (Int, List String)) ->
+  String ->
+  String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
+judgedAt report label path = do
+  parsed <- moduleDecls path
+  decls <- parsed
+  Ok (report label decls)
+
+-- | The fence over the module at `path`, `label` naming it in a finding.
 fenceOf : String ->
   String ->
   <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
-fenceOf label path = do
-  parsed <- moduleDecls path
-  decls <- parsed
-  Ok (fenceReport label decls)
+fenceOf label path = judgedAt fenceReport label path
 
 -- | `grade` of the fence over the scratch module `source`, written as a
 -- `scratch_fence` module under `tls/lib/` of a scratch tree and read by the
@@ -336,16 +356,25 @@ withScratchModule judge source grade =
 scratchModule : String
 scratchModule = "tls/lib/scratch_fence.mdk"
 
--- | The row of one scratch module: the number of `xcrypto` imports the fence
--- judged and its findings.
+-- | The row of one scratch module under a fence `report`: the number of
+-- imports the fence judged and its findings.
+scratchRow : (String -> List Sexp -> (Int, List String)) ->
+  String ->
+  Int ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+scratchRow judge source crossings findings = withScratchModule
+  judge
+  source
+  (report => expectEqual (Ok (crossings, findings)) report)
+
+-- | The row of one scratch module under the `xcrypto` fence.
 fenceRow : String ->
   Int ->
   List String ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-fenceRow source crossings findings = withScratchModule
-  fenceReport
-  source
-  (report => expectEqual (Ok (crossings, findings)) report)
+fenceRow source crossings findings =
+  scratchRow fenceReport source crossings findings
 
 test "real tree: every xcrypto import of tls/lib is a group of listed names, and the fence judged at least one" =
   match traverse (m => fenceOf m (underRoot "tls/\{m}")) expectedLib
@@ -475,14 +504,12 @@ entropyReport path decls =
       ++ flatMap (entropyUse path) named,
   )
 
--- | The entropy fence over the compiler's parse of the module at `path`.
+-- | The entropy fence over the module at `path`, `label` naming it in a
+-- finding.
 entropyOf : String ->
   String ->
   <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
-entropyOf label path = do
-  parsed <- moduleDecls path
-  decls <- parsed
-  Ok (entropyReport label decls)
+entropyOf label path = judgedAt entropyReport label path
 
 -- | The module that makes the entropy, as `expectedLib` names it.
 entropyHome : String
@@ -508,10 +535,8 @@ entropyRow : String ->
   Int ->
   List String ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-entropyRow source crossings findings = withScratchModule
-  entropyReport
-  source
-  (report => expectEqual (Ok (crossings, findings)) report)
+entropyRow source crossings findings =
+  scratchRow entropyReport source crossings findings
 
 test "entropy fence: a group import that leaves handshakeEntropy out is accepted; naming it, and every other form of importing lib.client_hello, are refused" = expectAll
   [

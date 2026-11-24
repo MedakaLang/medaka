@@ -1,0 +1,520 @@
+{- | A scripted server against the engine of `lib.engine`: the engine driven
+   over the inputs a test gives it (`Played`), the reaction it shows
+   (`Reaction`), and the refusal a row holds it to (`refusal`: one alert and
+   the ending, an alert that opens under the keys of its epoch and is the one
+   `lib.handshake_rules.alertFor` names for the reason, and silence after it).
+
+   It also holds the plaintext hellos and records a hostile server sends,
+   built from constants (`helloWith`, `retryWith`, `goodHello`), so a row
+   over them reads no file and runs under both engines. -}
+import bytes.{Bytes}
+import bytes as B
+import crypto.sha256.{sha256}
+import list.{replicate, reverse}
+import time.{DateTime, formatIso, fromEpochSeconds}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  fail,
+  pass,
+}
+import x509.lib.certificate.{Certificate}
+import x509.lib.chain.{PathRefusal(..)}
+import x509.lib.names.{ServerIdentity}
+import x509.lib.signature.{SignatureRefusal(..)}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..), fatal}
+import lib.client_hello.{HandshakeEntropy, clientHelloMessage}
+import lib.codec_error.{CodecError(..)}
+import lib.engine.{
+  Config(..),
+  Ending(..),
+  Engine,
+  EngineLimits(..),
+  Input(..),
+  Negotiated(..),
+  Output(..),
+  configFor,
+  defaultEngineLimits,
+  start,
+  step,
+}
+import lib.handshake.{Frame(..), HandshakeType(..)}
+import lib.handshake_rules.{
+  Arrival(..),
+  Bound(..),
+  Holder(..),
+  Mismatch(..),
+  Reason(..),
+  offerOf,
+}
+import lib.messages.{
+  HandshakeMessage(..),
+}
+import lib.record.{
+  ContentType(..),
+  Record(..),
+  legacyRecordVersion,
+  nextRecord,
+  readAlert,
+}
+import lib.record_protection.{ProtectionError(..), protectionOf, unprotect}
+import lib.wire.{readerOf}
+import testkit.build.{
+  extensionOf,
+  handshakeOf,
+  none,
+  serverHelloBody,
+  uint16,
+  uint8,
+  vectorOf,
+}
+import testkit.engine_session.{
+  Seen(..),
+  Start,
+  closedInputs,
+  endingIn,
+  startFrom,
+  withLoaded,
+}
+import testkit.scripted_peer.{
+  Epoch(..),
+  Peer(..),
+  Piece(..),
+  clientSecretOf,
+}
+
+-- # What a run starts from
+
+-- | What an engine is started with: the entropy, the identity, the clock,
+-- the anchors, and the session id its ClientHello carries.
+public export data Setup = Setup {
+  entropy : HandshakeEntropy,
+  identity : ServerIdentity,
+  time : DateTime,
+  anchors : List Certificate,
+  legacyId : Bytes,
+  clientHello : Bytes,
+}
+
+-- | The setup of the values an engine starts from: the ClientHello it sends
+-- and the session id that carries.
+export
+setupFor : Start -> Result String Setup
+setupFor at = do
+  hello <- mapErr
+    (why => "the ClientHello is refused: \{debug why}")
+    (clientHelloMessage at.peerIdentity at.seed None)
+  offer <- mapErr (why => "the offer is refused: \{debug why}") (offerOf hello)
+  Ok Setup {
+    entropy = at.seed,
+    identity = at.peerIdentity,
+    time = at.clock,
+    anchors = at.roots,
+    legacyId = offer.sessionId,
+    clientHello = hello,
+  }
+
+-- | A session of constructed bytes: no file, no anchor, the host localhost.
+export
+bare : Unit -> Result String (Setup, Peer)
+bare () = do
+  at <- startFrom
+    []
+    (formatIso (fromEpochSeconds 1700000000))
+    "localhost"
+    (B.fromArrayAssumeByteDomain (arrayMakeWith 96 (+ 1)))
+  setup <- setupFor at
+  Ok (
+    setup,
+    Peer {
+      entropy = setup.entropy,
+      clientHello = setup.clientHello,
+      hello = goodHello setup.legacyId,
+      flight = [],
+    },
+  )
+
+-- | `check` of the constructed session, or the failure to make it.
+export
+withBare : (Setup -> Peer -> Expectation) -> Expectation
+withBare check = withLoaded (bare ()) (pair => check (fst pair) (snd pair))
+
+-- # Driving an engine
+
+-- | An engine after some inputs: the outputs of the last step, and of each
+-- step, newest first.
+public export data Played = Played {
+  engine : Engine,
+  last : List Output,
+  steps : List (List Output),
+}
+
+-- | The engine of `setup` under `config`, and its first output.
+export
+begin : Config -> Setup -> Played
+begin config setup =
+  let (engine, first) = start config setup.entropy setup.time setup.identity
+  Played { engine = engine, last = first, steps = [first] }
+
+-- | The engine of `setup` under the default bounds and its anchors.
+export
+fresh : Setup -> Played
+fresh setup = begin (configFor setup.anchors) setup
+
+-- | `played` after one input.
+export
+fed : Played -> Input -> Played
+fed played input =
+  let (engine, outputs) = step played.engine input
+  Played {
+    engine = engine,
+    last = outputs,
+    steps = outputs :: played.steps,
+  }
+
+-- | `played` after each chunk, received in order.
+export
+received : Played -> List Bytes -> Played
+received played chunks = fold (p b => fed p (Received b)) played chunks
+
+-- | Every output of a run, in order.
+export
+outputsOf : Played -> List Output
+outputsOf played = flatMap identity (reverse played.steps)
+
+-- | Whether an output is a `Transmit`.
+export
+isTransmit : Output -> Bool
+isTransmit (Transmit _) = True
+isTransmit _ = False
+
+-- | Whether an output is `Established`.
+export
+isEstablished : Output -> Bool
+isEstablished (Established _) = True
+isEstablished _ = False
+
+-- | An output, as text.
+export
+describe : Output -> String
+describe (Transmit b) = "Transmit \{intToString (B.length b)}"
+describe (Deliver b) = "Deliver \{intToString (B.length b)}"
+describe (Established _) = "Established"
+describe PeerClosed = "PeerClosed"
+describe (Unsent i) = "Unsent \{debug i}"
+describe (Closed e) = "Closed \{debug e}"
+
+-- # What a step shows
+
+{- | What an engine did after a step on a stream: it sent an alert, it sent
+   something else (a second ClientHello), it sent nothing and went on, it
+   ended on an alert of the peer's, or (what only OpenSSL does) it closed
+   the connection with no alert. -}
+public export data Reaction =
+  | Alerted AlertDescription
+  | Retried
+  | Waits
+  | Ended
+  | Closes
+  deriving (Eq, Debug)
+
+-- | The reaction the outputs of a step show.
+export
+reactionOf : List Output -> Reaction
+reactionOf outputs = match filterMap endingIn outputs
+  (AlertSent d _) :: _ => Alerted d
+  (AlertReceived _) :: _ => Ended
+  _ => if any isTransmit outputs then Retried else Waits
+
+-- | What a peer sees of a reaction: an engine that ended on the peer's alert
+-- sent nothing, as one that waits does.
+export
+onTheWire : Reaction -> Reaction
+onTheWire Ended = Waits
+onTheWire other = other
+
+-- | The reaction of a fresh engine of `setup` to `stream`, fed whole.
+export
+reactionToStream : Setup -> Bytes -> Reaction
+reactionToStream setup stream =
+  reactionOf (received (fresh setup) [stream]).last
+
+-- | The first record of `bytes`.
+export
+firstRecord : Bytes -> Result String Record
+firstRecord bytes = match nextRecord (readerOf bytes)
+  Ok (Some (record, _)) => Ok record
+  _ => Err "the bytes hold no whole record"
+
+{- | The alert a transmitted record holds, opened under the client keys of an
+   epoch of the peer's session (a plaintext alert for `InClear`). -}
+export
+alertOpened : Peer -> Epoch -> Bytes -> Result String Alert
+alertOpened peer epoch bytes = do
+  record <- firstRecord bytes
+  match epoch
+    InClear =>
+      if record.contentType == AlertContent then
+        mapErr
+          (why => "the alert is refused: \{debug why}")
+          (readAlert record.fragment)
+      else
+        Err "the record is not an alert"
+    _ => do
+      secret <- clientSecretOf peer epoch
+      (kind, plain, _) <- mapErr
+        (why => "the record does not open: \{debug why}")
+        (unprotect (protectionOf secret) record)
+      if kind == AlertContent then
+        mapErr (why => "the alert is refused: \{debug why}") (readAlert plain)
+      else
+        Err "the record is not an alert"
+
+-- # Refusals
+
+{- | What a refusal must be: the alert, the class of reason, and the keys the
+   alert is sealed under. -}
+public export data Expected = Expected {
+  alert : AlertDescription,
+  reason : Reason -> Bool,
+  under : Epoch,
+}
+
+-- | A refusal sealed under the client handshake keys.
+export
+expecting : AlertDescription -> (Reason -> Bool) -> Expected
+expecting d holds =
+  Expected { alert = d, reason = holds, under = UnderHandshakeKeys }
+
+-- | A refusal sent in the clear.
+export
+expectingClear : AlertDescription -> (Reason -> Bool) -> Expected
+expectingClear d holds = Expected { alert = d, reason = holds, under = InClear }
+
+-- | Every later input gives the ending alone, and nothing is transmitted.
+export
+silentAfter : Engine -> Ending -> Expectation
+silentAfter engine ending =
+  expectRows
+    (map
+      (input => (
+        debug input,
+        match snd (step engine input)
+          [Closed e] => expectEqual ending e
+          other => fail "a closed engine answered \{debug (map describe other)}",
+      ))
+      closedInputs)
+
+{- | A refusal: the step that refused outputs one alert and the ending and
+   nothing else; the alert is fatal, has the description of `expected`, and
+   opens under the keys it names; the reason is of the class; and a closed
+   engine is silent. -}
+export
+refusal : Peer -> Expected -> Played -> Expectation
+refusal peer expected played = match played.last
+  [Transmit record, Closed (AlertSent d why)] => expectAll [
+    expectEqual expected.alert d,
+    if expected.reason why then pass else fail "the reason is \{debug why}",
+    expectEqual
+      (Ok (fatal expected.alert))
+      (alertOpened peer expected.under record),
+    silentAfter played.engine (AlertSent d why),
+  ]
+  other =>
+    fail "expected one alert and the ending, got \{debug (map describe other)}"
+
+-- | A row that feeds `stream` whole to a fresh engine of `setup` under
+-- `config` and expects `expected`.
+export
+refusedRow : String ->
+  Peer ->
+  Expected ->
+  Config ->
+  Setup ->
+  Result String Bytes ->
+  (String, Expectation)
+refusedRow name peer expected config setup built = (
+  name,
+  match built
+    Err why => fail "the peer cannot build the stream: \{why}"
+    Ok stream => refusal peer expected (received (begin config setup) [stream]),
+)
+
+-- # Messages the recording cannot give
+
+-- | The random of a ServerHello: 32 bytes.
+export
+serverRandom : Bytes
+serverRandom = B.fromArrayAssumeByteDomain (arrayMakeWith 32 (_ => 0x42))
+
+-- | The random that marks a HelloRetryRequest (RFC 8446 § 4.1.3).
+export
+retryRandom : Bytes
+retryRandom = sha256 (B.encodeUtf8 "HelloRetryRequest")
+
+-- | The last eight bytes a TLS 1.2 downgrade marks the random with.
+export
+downgradeMark : Bytes
+downgradeMark = asBytes [0x44, 0x4f, 0x57, 0x4e, 0x47, 0x52, 0x44, 0x01]
+
+-- | An X25519 share that is not the zero point: the base point.
+export
+goodShare : Bytes
+goodShare = asBytes (9 :: replicate 31 0)
+
+-- | The supported_versions extension of a ServerHello that selects TLS 1.3.
+export
+selects13 : Bytes
+selects13 = extensionOf 43 (uint16 0x0304)
+
+-- | The key_share extension of a ServerHello naming `group` with `key`.
+export
+shareOf : Int -> Bytes -> Bytes
+shareOf group key = extensionOf 51 (B.concat [uint16 group, vectorOf 2 key])
+
+-- | The renegotiation_info extension of a TLS 1.2 ServerHello: an empty
+-- renegotiated_connection (RFC 5746 § 3.2).
+export
+renegotiationInfo : Bytes
+renegotiationInfo = extensionOf 0xff01 (uint8 0)
+
+-- | The extended_master_secret extension of a TLS 1.2 ServerHello (RFC 7627).
+export
+extendedMasterSecret : Bytes
+extendedMasterSecret = extensionOf 0x17 none
+
+-- | A cookie extension.
+export
+cookieOf : Bytes
+cookieOf = extensionOf 44 (vectorOf 2 (B.encodeUtf8 "abcd"))
+
+-- | A ServerHello that answers `sessionId` with `suite`, the compression
+-- byte `compression`, the random `random` and the extensions `exts`.
+export
+helloWith : Bytes -> Int -> Int -> Bytes -> List Bytes -> Bytes
+helloWith sessionId suite compression random exts =
+  helloVersioned 0x0303 sessionId suite compression random exts
+
+-- | `helloWith` whose legacy_version is `version`.
+export
+helloVersioned : Int -> Bytes -> Int -> Int -> Bytes -> List Bytes -> Bytes
+helloVersioned version sessionId suite compression random exts =
+  handshakeOf
+    2
+    (serverHelloBody version random sessionId suite compression exts)
+
+-- | A ServerHello with TLS 1.3 selected, the base point as its share and
+-- the extensions `more` after them.
+export
+helloPlus : Bytes -> List Bytes -> Bytes
+helloPlus sessionId more =
+  helloWith
+    sessionId
+    0x1303
+    0
+    serverRandom
+    ([selects13, shareOf 0x001d goodShare] ++ more)
+
+-- | A ServerHello the engine accepts.
+export
+goodHello : Bytes -> Bytes
+goodHello sessionId = helloPlus sessionId []
+
+-- | A HelloRetryRequest of `suite` that holds `exts`.
+export
+retryWith : Bytes -> Int -> List Bytes -> Bytes
+retryWith sessionId suite exts = helloWith sessionId suite 0 retryRandom exts
+
+-- | A handshake message in a record of the clear.
+export
+inClear : Bytes -> Piece
+inClear message = Plain Handshake legacyRecordVersion message
+
+-- | A change_cipher_spec record of the clear.
+export
+changeCipherSpec : Piece
+changeCipherSpec = Plain ChangeCipherSpec legacyRecordVersion (uint8 1)
+
+-- | A KeyUpdate message that asks for nothing.
+export
+keyUpdateMessage : Bytes
+keyUpdateMessage = handshakeOf 24 (uint8 0)
+
+-- | The header of a record of type `ct` whose length field says `len`.
+export
+headerOf : Int -> Int -> Bytes
+headerOf ct len = B.concat [uint8 ct, uint16 legacyRecordVersion, uint16 len]
+
+-- | The first record of an engine whose keys turned: a record of the
+-- application_data type that no key opens.
+export
+junkRecord : Piece
+junkRecord =
+  Plain
+    ApplicationData
+    legacyRecordVersion
+    (B.fromArrayAssumeByteDomain (arrayMakeWith 17 (_ => 0)))
+
+-- | `n` bytes of a repeating pattern.
+export
+garbage : Int -> Bytes
+garbage n = B.fromArrayAssumeByteDomain (arrayMakeWith n (i => bitAnd i 255))
+
+-- # Reasons
+
+export
+isTrailing : Reason -> Bool
+isTrailing (CodecRefused (TrailingBytes _ _)) = True
+isTrailing _ = False
+
+export
+isDuplicate : Reason -> Bool
+isDuplicate (CodecRefused (Duplicate _ _ _)) = True
+isDuplicate _ = False
+
+export
+isBadTag : Reason -> Bool
+isBadTag (RecordRefused (BadTag _)) = True
+isBadTag _ = False
+
+export
+isInnerTooLong : Reason -> Bool
+isInnerTooLong (RecordRefused (InnerTooLong _)) = True
+isInnerTooLong _ = False
+
+export
+isRecordTooLong : Reason -> Bool
+isRecordTooLong (CodecRefused (RecordTooLong _ _ _ _)) = True
+isRecordTooLong _ = False
+
+export
+isCompression : Reason -> Bool
+isCompression (CodecRefused (ForbiddenValue _ _ _ _)) = True
+isCompression _ = False
+
+export
+isUnreadable : Reason -> Bool
+isUnreadable (CertificateUnreadable 0 _) = True
+isUnreadable _ = False
+
+export
+isSchemeMisfit : Reason -> Bool
+isSchemeMisfit (SignatureRefused (RsaSchemeOnEcKey _ _)) = True
+isSchemeMisfit _ = False
+
+-- | The bound of dropped change_cipher_spec records.
+export
+maxCcs : Int
+maxCcs = defaultEngineLimits.maxDroppedCcs
+
+-- | The bound of certificates in a list.
+export
+maxCerts : Int
+maxCerts = defaultEngineLimits.maxCertificates
+
+-- | The bound of post-handshake messages between application records.
+export
+maxRun : Int
+maxRun = defaultEngineLimits.maxPostHandshakeRun

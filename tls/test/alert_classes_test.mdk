@@ -1,0 +1,287 @@
+{- | The classes of refusal that stop before any signature, each on a named
+   plaintext message or record of a scripted server, over constructed bytes
+   and no file, so every test here runs under both engines.
+
+   Each row is held to the alert `lib.handshake_rules.alertFor` names for its
+   reason, the class of the reason, and silence afterwards, by the `refusal`
+   combinator of `testkit.refusal`. -}
+import bytes as B
+import list.{replicate}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+}
+import x509.lib.chain.{PathRefusal(..)}
+import x509.lib.signature.{SignatureRefusal(..)}
+import xcrypto.testkit.wycheproof.{expectRows}
+import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
+import lib.codec_error.{CodecError(..)}
+import lib.engine.{
+  Config(..),
+  Ending(..),
+  EngineLimits(..),
+  Input(..),
+  Negotiated(..),
+  Output(..),
+  configFor,
+}
+import lib.handshake.{Frame(..), HandshakeType(..)}
+import lib.handshake_rules.{
+  Arrival(..),
+  Bound(..),
+  Holder(..),
+  Mismatch(..),
+  Reason(..),
+}
+import lib.messages.{
+  HandshakeMessage(..),
+}
+import lib.record.{
+  ContentType(..),
+  Record(..),
+}
+import lib.record_protection.{ProtectionError(..)}
+import testkit.build.{
+  extensionOf,
+  handshakeOf,
+  serverHelloBody,
+  uint16,
+  uint8,
+  vectorOf,
+}
+import testkit.engine_session.{
+  Seen(..),
+}
+import testkit.refusal.*
+import testkit.scripted_peer.{
+  Epoch(..),
+  Peer(..),
+  Piece(..),
+  renderClear,
+}
+
+-- # Rows of the classes that stop before a signature
+
+-- | The rows of the `domain:` test: one control for each class of the alert
+-- table that a plaintext message or record reaches, each on a named input.
+domainRows : Setup -> Peer -> List (String, Expectation)
+domainRows setup peer =
+  let sid = setup.legacyId
+  let row name expected pieces =
+    refusedRow
+      name
+      peer
+      expected
+      (configFor setup.anchors)
+      setup
+      (renderClear pieces)
+  [
+    row
+      "codec syntax: a ServerHello with one byte after its extension block"
+      (expectingClear DecodeError isTrailing)
+      [
+        inClear
+          (handshakeOf
+            2
+            (B.concat [
+              serverHelloBody 0x0303 serverRandom sid 0x1303 0 [
+                selects13,
+                shareOf 0x001d goodShare,
+              ],
+              uint8 0,
+            ])),
+      ],
+    row "codec rule: compression method 1" (expectingClear
+      IllegalParameter
+      isCompression) [
+      inClear
+        (helloWith sid 0x1303 1 serverRandom [
+          selects13,
+          shareOf 0x001d goodShare,
+        ]),
+    ],
+    row
+      "record over its limit: a handshake record whose header says 2^14 + 1"
+      (expectingClear RecordOverflow isRecordTooLong)
+      [Raw (headerOf 22 16385)],
+    row "state: a Finished where a ServerHello is due" (expectingClear
+      UnexpectedMessage
+      (== OutOfState (MessageArrived FinishedType))) [
+      inClear (handshakeOf 20 (B.concat (replicate 32 (uint8 0)))),
+    ],
+    row
+      "protocol version: a ServerHello without supported_versions"
+      (expectingClear ProtocolVersion (== VersionMissing 0x0303))
+      [
+        inClear (helloWith sid 0xcca9 0 serverRandom [shareOf 0x001d goodShare]),
+      ],
+    row
+      "offer comparison: the cipher suite 0x1301, which was not offered"
+      (expectingClear
+        IllegalParameter
+        (== OfferMismatch (SuiteNotOffered 0x1301)))
+      [
+        inClear
+          (helloWith sid 0x1301 0 serverRandom [
+            selects13,
+            shareOf 0x001d goodShare,
+          ]),
+      ],
+    row
+      "an offered extension in a message that may not hold it: supported_groups in a ServerHello"
+      (expectingClear IllegalParameter (== ExtensionMisplaced InServerHello 10))
+      [inClear (helloPlus sid [extensionOf 10 (vectorOf 2 (uint16 0x001d))])],
+    row "an extension not offered: ALPN in a ServerHello" (expectingClear
+      UnsupportedExtension
+      (== ExtensionNotOffered InServerHello 16)) [
+      inClear
+        (helloPlus sid [
+          extensionOf 16 (vectorOf 2 (vectorOf 1 (B.encodeUtf8 "h2"))),
+        ]),
+    ],
+    row "missing extension: a ServerHello without key_share" (expectingClear
+      MissingExtension
+      (== ExtensionMissing InServerHello 51)) [
+      inClear (helloWith sid 0x1303 0 serverRandom [selects13]),
+    ],
+    row
+      "a bound: one change_cipher_spec past the bound of dropped ones"
+      (expectingClear
+        UnexpectedMessage
+        (== OverBound DroppedChangeCipherSpecs maxCcs))
+      (replicate (maxCcs + 1) changeCipherSpec),
+    row
+      "key change not aligned: a ServerHello with bytes after it in its record"
+      (expecting
+        UnexpectedMessage
+        (== OutOfState (KeyChangeUnaligned ServerHelloType)))
+      [inClear (B.concat [goodHello sid, uint8 8])],
+  ]
+
+test "domain: one control per class of `lib.handshake_rules.alertFor` that is refused before any signature, each with its alert, its class and silence after it" =
+  withBare (setup peer => expectRows (domainRows setup peer))
+
+-- | The reaction of a fresh engine to `count` change_cipher_spec records, a
+-- ServerHello it accepts and a record no key opens, all in the clear: the
+-- last record is refused under keys only when the ServerHello was taken in.
+afterChangeCipherSpecs : Setup -> Int -> Result String Reaction
+afterChangeCipherSpecs setup count = do
+  stream <- renderClear
+    (replicate count changeCipherSpec
+      ++ [inClear (goodHello setup.legacyId), junkRecord])
+  Ok (reactionToStream setup stream)
+
+test "domain: change_cipher_spec records up to the bound are dropped and the ServerHello after them is accepted; one more is refused" = withBare
+  (setup _ => expectAll [
+    expectEqual
+      (Ok (Alerted BadRecordMac))
+      (afterChangeCipherSpecs setup maxCcs),
+    expectEqual
+      (Ok (Alerted UnexpectedMessage))
+      (afterChangeCipherSpecs setup (maxCcs + 1)),
+  ])
+
+{- | The rows of hellos without supported_versions, each with the alert
+   `openssl s_client` sends for it: one is refused for its version
+   whatever else it holds, unless the codec cannot read its extension
+   block, and a HelloRetryRequest must hold the extension (RFC 8446
+   § 4.1.4). -}
+versionRows : Setup -> Peer -> List (String, Expectation)
+versionRows setup peer =
+  let sid = setup.legacyId
+  let tls12 compression exts =
+    helloWith sid 0xc02f compression serverRandom exts
+  let row name expected hello =
+    refusedRow
+      name
+      peer
+      expected
+      (configFor setup.anchors)
+      setup
+      (renderClear [inClear hello])
+  let versionMissing = expectingClear ProtocolVersion (== VersionMissing 0x0303)
+  [
+    row "TLS 1.2, an empty extension block" versionMissing (tls12 0 []),
+    row
+      "TLS 1.2, renegotiation_info alone (a 5-byte block)"
+      versionMissing
+      (tls12 0 [renegotiationInfo]),
+    row
+      "TLS 1.2, extended_master_secret and renegotiation_info (a 9-byte block)"
+      versionMissing
+      (tls12 0 [extendedMasterSecret, renegotiationInfo]),
+    row
+      "TLS 1.2, compression method 1 and a 9-byte block"
+      versionMissing
+      (tls12 1 [extendedMasterSecret, renegotiationInfo]),
+    row
+      "TLS 1.2, extended_master_secret twice: the block cannot be read"
+      (expectingClear IllegalParameter isDuplicate)
+      (tls12 0 [extendedMasterSecret, extendedMasterSecret]),
+    row
+      "the HelloRetryRequest random and no extensions"
+      (expectingClear MissingExtension (== ExtensionMissing InRetry 43))
+      (helloWith sid 0xc02f 0 retryRandom []),
+  ]
+
+{- | The rows of a hello's legacy_version when it holds supported_versions: a
+   HelloRetryRequest must hold 0x0303, and 0x0300 aborts the handshake with
+   protocol_version for either hello; any other value in a ServerHello is
+   ignored. -}
+legacyVersionRows : Setup -> Peer -> List (String, Expectation)
+legacyVersionRows setup peer =
+  let sid = setup.legacyId
+  let retryAs version =
+    inClear
+      (helloVersioned version sid 0x1303 0 retryRandom [selects13, cookieOf])
+  let helloAs version =
+    inClear
+      (helloVersioned version sid 0x1303 0 serverRandom [
+        selects13,
+        shareOf 0x001d goodShare,
+      ])
+  let row name expected piece =
+    refusedRow
+      name
+      peer
+      expected
+      (configFor setup.anchors)
+      setup
+      (renderClear [piece])
+  let taken name piece = (
+    name,
+    expectEqual (Ok Waits) (map (reactionToStream setup) (renderClear [piece])),
+  )
+  [
+    (
+      "HRR: legacy_version 0x0303 is answered by a second ClientHello",
+      expectEqual
+        (Ok Retried)
+        (map (reactionToStream setup) (renderClear [retryAs 0x0303])),
+    ),
+    row
+      "HRR: legacy_version 0x0301"
+      (expectingClear IllegalParameter (== RetryLegacyVersion 0x0301))
+      (retryAs 0x0301),
+    row
+      "HRR: legacy_version 0x0304"
+      (expectingClear IllegalParameter (== RetryLegacyVersion 0x0304))
+      (retryAs 0x0304),
+    row
+      "HRR: legacy_version 0x0300"
+      (expectingClear ProtocolVersion (== LegacyVersionObsolete 0x0300))
+      (retryAs 0x0300),
+    row
+      "ServerHello: legacy_version 0x0300"
+      (expectingClear ProtocolVersion (== LegacyVersionObsolete 0x0300))
+      (helloAs 0x0300),
+    taken "ServerHello: legacy_version 0x0301 is ignored" (helloAs 0x0301),
+    taken "ServerHello: legacy_version 0x0304 is ignored" (helloAs 0x0304),
+  ]
+
+test "domain: a hello that holds supported_versions is protocol_version for a legacy_version of 0x0300; a HelloRetryRequest with a legacy_version other than 0x0303 is illegal_parameter, and a ServerHello's other values are ignored" =
+  withBare (setup peer => expectRows (legacyVersionRows setup peer))
+
+test "domain: a ServerHello without supported_versions is protocol_version whatever else it holds, unless its extension block cannot be read; a HelloRetryRequest without it is missing_extension" =
+  withBare (setup peer => expectRows (versionRows setup peer))

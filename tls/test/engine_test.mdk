@@ -453,33 +453,31 @@ agreementFailures c = match find (r => r.slug == c.name) rows
     failuresOf (agreement c.entropy c.server c.client c.keyLog)
   _ => []
 
-test "recorded sessions: each completed live row is a session, and each replays in chunks of 97 and of 1 to its bytes, its plaintext and its handshake" =
-  match sessionsLoaded ()
-    Err why => fail why
-    Ok sessions => expectAll [
-      expectEqual
-        (map (r => r.slug) (filter (r => r.refusedBy == None) rows))
-        (map (c => c.name) sessions),
-      expectRows
-        (flatMap
-          (c =>
-            map
-              (size => (
-                "\{c.name}, chunks of \{size}",
-                match playedCaptured c size
-                  Err why => fail "the replay stopped: \{why}"
-                  Ok run => capturedClaims c run,
-              ))
-              [replayChunk, 1])
-          sessions),
-    ]
+test "recorded sessions: each completed live row is a session, and each replays in chunks of 97 and of 1 to its bytes, its plaintext and its handshake" = withLoaded
+  (sessionsLoaded ())
+  (sessions => expectAll [
+    expectEqual
+      (map (r => r.slug) (filter (r => r.refusedBy == None) rows))
+      (map (c => c.name) sessions),
+    expectRows
+      (flatMap
+        (c =>
+          map
+            (size => (
+              "\{c.name}, chunks of \{size}",
+              match playedCaptured c size
+                Err why => fail "the replay stopped: \{why}"
+                Ok run => capturedClaims c run,
+            ))
+            [replayChunk, 1])
+        sessions),
+  ])
 
-test "recorded sessions: the straight-line client plays the sessions it can over the recorded server bytes, sends the engine's bytes, and every secret of the recorded key log is its own" =
-  match sessionsLoaded ()
-    Err why => fail why
-    Ok sessions =>
-      expectRows
-        (map (c => (c.name, expectEqual [] (agreementFailures c))) sessions)
+test "recorded sessions: the straight-line client plays the sessions it can over the recorded server bytes, sends the engine's bytes, and every secret of the recorded key log is its own" = withLoaded
+  (sessionsLoaded ())
+  (sessions =>
+    expectRows
+      (map (c => (c.name, expectEqual [] (agreementFailures c))) sessions))
 
 -- # After the handshake
 
@@ -630,10 +628,8 @@ test "after the handshake: a KeyUpdate not_requested turns the read keys and is 
       ),
       (
         "not_requested, then data under generation 0",
-        match stale
-          Err why => fail why
-          Ok records =>
-            refusedWith BadRecordMac (snd (fed open.ready (Received records))),
+        withLoaded stale (records =>
+          refusedWith BadRecordMac (snd (fed open.ready (Received records)))),
       ),
     ])
 
@@ -1027,44 +1023,42 @@ test "after the handshake: the peer's close_notify gives PeerClosed and what fol
   (session open =>
     let first =
       sealedAt open 0 [(AlertContent, alertWith 1 0), dataOf "ignored"]
-    match first
-      Err why => fail why
-      Ok records =>
-        let (halfClosed, out) = fed open.ready (Received records)
-        expectRows [
-          (
-            "close_notify, then data in the same bytes",
-            expectEqual [SeenPeerClosed] out,
-          ),
-          (
-            "later bytes, valid or not, are ignored",
-            expectEqual
-              [[], []]
-              (eachOn halfClosed [
-                Received records,
-                Received (B.encodeUtf8 "garbage"),
-              ]),
-          ),
-          (
-            "Send still sends, under the write keys",
-            match eachOn halfClosed [Send (B.encodeUtf8 "x")]
-              [[t]] =>
-                expectEqual
-                  (Ok (ApplicationData, B.encodeUtf8 "x"))
-                  (sentUnder open 0 t)
-              other => fail "expected one record, got \{debug other}",
-          ),
-          (
-            "Close sends close_notify and ends the connection",
-            match eachOn halfClosed [Close]
-              [[t, SeenClosed Shutdown]] =>
-                expectEqual
-                  (Ok (AlertContent, alertWith 1 0))
-                  (sentUnder open 0 t)
-              other =>
-                fail "expected close_notify and the ending, got \{debug other}",
-          ),
-        ])
+    withLoaded first (records =>
+      let (halfClosed, out) = fed open.ready (Received records)
+      expectRows [
+        (
+          "close_notify, then data in the same bytes",
+          expectEqual [SeenPeerClosed] out,
+        ),
+        (
+          "later bytes, valid or not, are ignored",
+          expectEqual
+            [[], []]
+            (eachOn halfClosed [
+              Received records,
+              Received (B.encodeUtf8 "garbage"),
+            ]),
+        ),
+        (
+          "Send still sends, under the write keys",
+          match eachOn halfClosed [Send (B.encodeUtf8 "x")]
+            [[t]] =>
+              expectEqual
+                (Ok (ApplicationData, B.encodeUtf8 "x"))
+                (sentUnder open 0 t)
+            other => fail "expected one record, got \{debug other}",
+        ),
+        (
+          "Close sends close_notify and ends the connection",
+          match eachOn halfClosed [Close]
+            [[t, SeenClosed Shutdown]] =>
+              expectEqual
+                (Ok (AlertContent, alertWith 1 0))
+                (sentUnder open 0 t)
+            other =>
+              fail "expected close_notify and the ending, got \{debug other}",
+        ),
+      ]))
 
 -- | The outputs of a refusal after our close_notify: the ending alone, with
 -- the alert it names, and nothing transmitted.
