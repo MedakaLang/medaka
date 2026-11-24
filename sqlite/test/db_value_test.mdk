@@ -21,6 +21,7 @@ import lib.dbwriter.{
   TableImage(..),
   build,
   buildDatabase,
+  buildDatabaseMulti,
   emptyHeader,
   emptyImage,
   writeHeader,
@@ -431,4 +432,95 @@ test "build: a given rowid that disagrees with the rowid alias is an internal fa
       (readBackAs
         "SELECT rowid, id, name FROM t"
         (imageOfRows createSql [given 1 [CInt 1, CText "a"]])),
+  ]
+
+test "build: a row with no rowid after only negative rowids takes one more than the largest, and an empty table starts at 1" = expectAll
+  [
+    expectEqual
+      (Ok [
+        [CInt (-5), CText "a"],
+        [CInt (-4), CText "b"],
+        [CInt (-3), CText "c"],
+      ])
+      (readBack
+        (imageOfRows plainSql [
+          given (-5) [CText "a"],
+          unnumbered [CText "b"],
+          unnumbered [CText "c"],
+        ])),
+    expectEqual
+      (Ok [[CInt 3, CText "b"], [CInt 7, CText "a"], [CInt 8, CText "c"]])
+      (readBack
+        (imageOfRows plainSql [
+          given 7 [CText "a"],
+          given 3 [CText "b"],
+          unnumbered [CText "c"],
+        ])),
+    expectEqual
+      (Ok [[CInt 1, CText "a"], [CInt 2, CText "b"]])
+      (readBack
+        (imageOfRows plainSql [unnumbered [CText "a"], unnumbered [CText "b"]])),
+  ]
+
+-- `sqlite3` calls a table whose key or UNIQUE needs an automatic index, written
+-- without that index, malformed (`integrity_check`: wrong # of entries in index
+-- sqlite_autoindex_k_1).
+test "build: a table that needs an automatic index is refused, and one that does not is written" = expectAll
+  [
+    expectEqual
+      (Err
+        (Unsupported
+          "cannot write to table k: PRIMARY KEY (name) is not the rowid alias"))
+      (imageOfRows "CREATE TABLE k(name TEXT PRIMARY KEY, n INTEGER)" [
+        unnumbered [CText "x", CInt 1],
+      ]),
+    expectEqual
+      (Err (Unsupported "cannot write to table k: UNIQUE on column 'a'"))
+      (imageOfRows "CREATE TABLE k(a UNIQUE, b)" []),
+    expectEqual
+      (Err (Unsupported "cannot write to table k: UNIQUE table constraint"))
+      (imageOfRows "CREATE TABLE k(a, b, UNIQUE (a))" []),
+    expectEqual
+      (Err
+        (Unsupported
+          "cannot write to table k: PRIMARY KEY (a, b) is not the rowid alias"))
+      (buildDatabase "k" "CREATE TABLE k(a, b, PRIMARY KEY (a, b))" 2 None []),
+    expectEqual
+      (Ok [[CInt 1, CInt 1, CNull]])
+      (readBackAs
+        "SELECT rowid, a, b FROM k"
+        (imageOfRows "CREATE TABLE k(a INTEGER PRIMARY KEY, b DEFAULT 1)" [
+          unnumbered [CInt 1, CNull],
+        ])),
+  ]
+
+test "build: two tables of one name, in any case, are sqlite3's already-exists refusal" = expectAll
+  [
+    expectEqual (Err (SqlError "table T already exists")) (do
+      a <- mapErr SqlError (readCreateTable "CREATE TABLE t(a)")
+      b <- mapErr SqlError (readCreateTable "CREATE TABLE T(a)")
+      h <- writeHeader emptyHeader
+      build DbImage {
+        header = h,
+        entries = [
+          TableEntry TableImage { table = a, rows = [unnumbered [CInt 1]] },
+          TableEntry TableImage { table = b, rows = [unnumbered [CInt 2]] },
+        ],
+      }),
+    expectEqual
+      (Err (SqlError "table t already exists"))
+      (buildDatabaseMulti [
+        ("t", "CREATE TABLE t(a)", None, [[CInt 1]]),
+        ("t", "CREATE TABLE t(a)", None, [[CInt 2]]),
+      ]),
+    expectEqual (Ok [[CInt 1], [CInt 2]]) (do
+      bytes <- buildDatabaseMulti [
+        ("t", "CREATE TABLE t(a)", None, [[CInt 1]]),
+        ("u", "CREATE TABLE u(a)", None, [[CInt 2]]),
+      ]
+      d <- fromBytes bytes
+      queryString
+        d
+        "SELECT a FROM t UNION ALL SELECT a FROM u ORDER BY 1"
+        tCells),
   ]

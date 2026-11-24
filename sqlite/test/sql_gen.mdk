@@ -188,6 +188,27 @@ repro item verdict c = Repro {
   reproCase = c,
 }
 
+-- A bare `DELETE` over an empty table changes the file (`sqlite3` truncates),
+-- one with a `WHERE` does not; the next rowid is the largest plus one, whatever
+-- its sign, and an explicit rowid below the largest leaves it alone.
+imageFixRepros : List Repro
+imageFixRepros = [
+  repro "empty-delete" "AGREE" (writeCase "hdr" "hdr" "DELETE FROM s1"),
+  repro "empty-delete" "AGREE" (writeCase "hdr" "hdr" "DELETE FROM s1 WHERE 1"),
+  repro
+    "next-rowid"
+    "AGREE"
+    (writeCase "hdr" "hdr" "INSERT INTO s3 VALUES (-5, 'a'), (NULL, 'b')"),
+  repro
+    "next-rowid"
+    "AGREE"
+    (writeCase "hdr" "hdr" "INSERT INTO s3(x) VALUES ('a')"),
+  repro
+    "next-rowid"
+    "AGREE"
+    (writeCase "hdr" "hdr" "INSERT INTO t(k, v) VALUES (0, 'a'), (NULL, 'b')"),
+]
+
 -- | The repros of the defect list, each measured against `sqlite3` 3.46.1, with
 --   a control beside a family where the two engines agree.
 export
@@ -209,6 +230,7 @@ pinnedRepros =
     ++ joinOnRepros
     ++ groupRepros
     ++ blobTextRepros
+    ++ imageFixRepros
 
 -- | The cases of `pinnedRepros`, in order.
 export
@@ -1619,7 +1641,7 @@ imageSeedScripts : List (String, String)
 imageSeedScripts = [
   (
     "hdr",
-    "\{tableT} PRAGMA user_version = 42; PRAGMA application_id = 1234; PRAGMA default_cache_size = 500; CREATE TABLE s1(x); CREATE TABLE s2(x);",
+    "\{tableT} PRAGMA user_version = 42; PRAGMA application_id = 1234; PRAGMA default_cache_size = 500; CREATE TABLE s1(x); CREATE TABLE s2(x); CREATE TABLE s3(k INTEGER PRIMARY KEY, x);",
   ),
   ("empty", ""),
   ("p512", "PRAGMA page_size = 512; \{tableT}"),
@@ -1762,6 +1784,8 @@ hdrGen s0 =
   let n = 1 + below ds 6 (length sh.rowsV)
   if seed == "empty" && below ds 7 3 > 0 then
     writeCase "hdr" seed "CREATE TABLE t(k INTEGER PRIMARY KEY, v, w TEXT)"
+  else if seed == "hdr" && below ds 9 2 == 0 then
+    emptyTableGen ds l1 l2
   else match below ds 8 11
     0 => writeCase "hdr" seed "INSERT INTO \{tbl}(k, \{v}) VALUES (100, \{l1})"
     1 =>
@@ -1790,6 +1814,32 @@ hdrGen s0 =
         "hdr"
         seed
         "UPDATE \{tbl} SET \{v} = \{l1} WHERE k > \{intToString n}"
+
+-- A write on the `hdr` seed's empty tables (`s1`, `s2`, and `s3` with a rowid
+-- alias) or on a rowid below the largest of `t`: `sqlite3` runs a bare DELETE
+-- as a truncate, which changes the file of an empty table, and takes the next
+-- rowid from the largest one, a negative one included.
+emptyTableGen : List Int -> String -> String -> GenCase
+emptyTableGen ds l1 l2 =
+  let small = at ds 11 ["-5", "-1", "0", "-1000"]
+  match below ds 10 5
+    0 => writeCase "hdr" "hdr" "DELETE FROM \{at ds 12 ["s1", "s2", "s3"]}"
+    1 =>
+      writeCase
+        "hdr"
+        "hdr"
+        "INSERT INTO s3 VALUES (\{small}, \{l1}), (NULL, \{l2})"
+    2 =>
+      writeCase
+        "hdr"
+        "hdr"
+        "INSERT INTO s3 VALUES (\{small}, \{l1}), (NULL, \{l2}), (NULL, \{l1})"
+    3 => writeCase "hdr" "hdr" "INSERT INTO s3(x) VALUES (\{l1})"
+    _ =>
+      writeCase
+        "hdr"
+        "hdr"
+        "INSERT INTO t(k, v) VALUES (\{small}, \{l1}), (NULL, \{l2})"
 
 noopGen : Int -> GenCase
 noopGen s0 =

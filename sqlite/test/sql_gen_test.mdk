@@ -198,8 +198,11 @@ imageFixed = imageCases imageFixedSeed imageFixedCount
 
 -- A checksum of the image list's cases: a growing statement is as long as a
 -- page, so each statement is cut at 200 characters and followed by its length.
+-- Each case is summed on its own and the sums are folded, so the interpreter's
+-- call depth is a case's length, not the list's.
 imageDigest : List GenCase -> Int
-imageDigest cases = digestOf (join "\n" (map imageText cases))
+imageDigest cases =
+  fold (acc c => (acc * 31 + digestOf (imageText c)) % 1000000007) 17 cases
 
 digestOf : String -> Int
 digestOf text = B.fold step 17 (B.encodeUtf8 text)
@@ -212,13 +215,13 @@ imageText c =
   let shown = if n > 200 then stringSlice 0 200 c.statement else c.statement
   "\{c.family}|\{c.seedName}|\{flag c.isWrite}|\{flag c.ordered}|\{shown}|\{intToString n}"
 
--- The digest of the first 100 cases of the image list's fixed seed, as the
--- interpreter and a native build both compute it.
+-- The digest of every case of the image list's fixed seed, as the interpreter
+-- and a native build both compute it.
 pinnedImageDigest : Int
-pinnedImageDigest = 981462311
+pinnedImageDigest = 884474779
 
-test "the first 100 cases of the image list's fixed seed have the pinned digest, on every engine" =
-  expectEqual pinnedImageDigest (imageDigest (take 100 imageFixed))
+test "the image list's fixed seed has the pinned digest, on every engine" =
+  expectEqual pinnedImageDigest (imageDigest imageFixed)
 
 test "the image list draws the same cases for the same seed, a shorter run is a prefix, another seed differs, and the fixed run has its count" = expectAll
   [
