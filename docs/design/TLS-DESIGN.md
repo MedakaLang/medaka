@@ -271,8 +271,8 @@ key-share scalar. Nothing later needs more, which is what lets G6 hold.
 `Rand` covers both `osEntropyBytes` and the seeded generator, so the row
 cannot prove which one was used. The engine instead takes an opaque
 `HandshakeEntropy`. Its raw constructor has to be exported for the shell to
-call, so the boundary test refuses an import of it anywhere but the shell
-driver and the test files its ledger names. That is a source scan, not a type
+call, so the boundary test refuses an import of it in every module of `tls/lib`
+but `lib/client_hello.mdk` (the test kit is not scanned). That is a source scan, not a type
 guarantee, the same arrangement `pds/lib/sign.mdk` documents for key bytes.
 
 ### 2.6 What was considered and not done
@@ -344,7 +344,8 @@ data Output = Transmit Bytes | Deliver Bytes | Established Negotiated | PeerClos
 ```
 
 A refusal is an output, not an error value: the engine transmits the alert RFC
-8446 § 6.2 prescribes, under the keys of the moment, and then gives `Closed`,
+8446 § 6.2 prescribes, under the keys of the moment, unless it cannot be sealed,
+and then gives `Closed`,
 and every later input gives `Closed` alone.
 
 The states are one sum type, one constructor per point in the RFC 8446
@@ -396,9 +397,9 @@ alert sent and a certificate rejection, each with the reason.
   record (2^14 bytes of plaintext, 2^14 + 256 of ciphertext) and a handshake
   message (2^16 bytes of body, 2^18 for a Certificate); `EngineLimits` bounds
   the certificates of a server's list (`maxCertificates`), the
-  change_cipher_spec records dropped (`maxDroppedCcs`) and the post-handshake
-  records a peer may send between two application records
-  (`maxPostHandshakeRun`); x509's `Limits` bound the path search.
+  change_cipher_spec records dropped (`maxDroppedCcs`) and the tickets,
+  KeyUpdates and user_canceled alerts a peer may send between two application
+  records that hold data (`maxPostHandshakeRun`); x509's `Limits` bound the path search.
 
 ChaCha20-Poly1305 comes first because it is constant-time by construction:
 additions, rotations and exclusive-ors, with no table. AES-128-GCM is the suite
@@ -553,7 +554,7 @@ hold (`x509/README.md`, "Not claimed").
 | signature verification and the key policy | the vendored Wycheproof RSA PKCS #1 v1.5, RSASSA-PSS and ECDSA suites, graded case by case through `x509/lib/signature.mdk`; the certificates of limbo's online cases; and chains a committed script generates, with the verdicts of Python `cryptography`'s server verifier and OpenSSL, each row where our verdict parts from either settled by a cited rule |
 | host names and name constraints | Python `cryptography`'s server verifier and OpenSSL over signed certificates that committed scripts generate, each row where our verdict parts from either settled by a cited rule (an RFC clause, or the CA/Browser Forum, webpki or limbo case it follows); basicConstraints, keyUsage and subjectAltName are also checked against what Python decodes from the roots of a system bundle, vendored whole (`x509/README.md`); no root holds an extendedKeyUsage or a nameConstraints |
 | key schedule | the secrets, IVs, Finished messages and transcript hashes in the RFC 8448 traces: sections 3, 6 and 7 from the private keys (secrets, three of the four write IVs, Finished messages), every labelled block, including the rest, one by one |
-| engine, hostile peer | a scripted peer (`tls/testkit/scripted_peer.mdk`) over recorded sessions, feeding records straight to `step`: truncated and oversized records, messages out of order, a bad Finished, a 1.2 downgrade, KeyUpdate and ticket floods; and each ServerHello and HelloRetryRequest deviation held to the verdict of `openssl s_client` (`tls/README.md`) |
+| engine, hostile peer | a scripted peer (`tls/testkit/scripted_peer.mdk`) over recorded sessions, feeding records straight to `step`: truncated and oversized records, messages out of order, a bad Finished, a 1.2 downgrade, KeyUpdate and ticket floods; and each ServerHello and HelloRetryRequest deviation held to the verdict of `openssl s_client`, or to the RFC 8446 clause the engine follows where that verdict differs (`tls/README.md`) |
 | interoperation | `openssl s_server` on loopback, serving a test authority (a root, an intermediate and a leaf, P-256 or RSA-2048): live handshakes of the test client and of the engine, driven through `stdlib/process.mdk`'s synchronous handle and graded by the server's key log, its replies and its `-msg` lines, the recorded sessions replayed offline, and ChaCha20-Poly1305 records graded against Python `cryptography`'s (`tls/README.md`). Deliberately bad certificates are not used against `s_server` (the name-constraint fixtures build certificates of that kind and judge them in-process) |
 | effect guarantees | the boundary test, a checked-in manifest for a pinned example, and fixtures that must be refused with the diagnostics in § 2.2 |
 
@@ -619,7 +620,7 @@ sites is a manual probe and never a gate.
 | 2 | variable-time set: natural numbers, SHA-384 and SHA-512, RSA verify (PKCS #1 v1.5 and PSS), and ECDSA verify over P-256 with SHA-256 and P-384 with SHA-384 are built | 0 |
 | 3 | the `x509` project. Built: strict DER, algorithm identifiers and public keys, the certificate envelope, the extension decoders, GeneralName, PEM, host-name matching and name constraints, signature verification through one entry over `xcrypto/vartime`, and path validation (`x509/README.md`). Not built: trust stores, which move to phase 5 | 2 |
 | 4 | the `tls` project and its engine. Built: the codec, which is record framing, handshake framing and reassembly, and the extension and message readers and writers, against vendored RFC 8446 and RFC 8448; the transcript hash; the key schedule; ChaCha20-Poly1305 record protection; the ClientHello, the rules a server's messages are judged by, and the client engine, which handles a HelloRetryRequest for a cookie and gives alerts as outputs; and, in `tls/testkit`, a test client, a scripted peer, and live and recorded sessions against `openssl s_server` (`tls/README.md`). Not built: AES-128-GCM records | 1, 3 |
-| 5 | drivers, `connect`, the trust store, OpenSSL interoperation of the engine (the test-only client of phase 4 is built), manifests | 3, 4 |
+| 5 | drivers, `connect`, the trust store, OpenSSL interoperation of the drivers (the engine's own, over a socket pair `s_server` serves, is built in phase 4), manifests | 3, 4 |
 | 6 | an HTTPS GET and an interoperation survey | 5 |
 | 7 | AES-128-GCM in constant time, then the full RFC 8448 replay | 6 |
 

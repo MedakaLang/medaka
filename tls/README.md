@@ -77,7 +77,7 @@ time; `medaka test` prints the count of a file.
 
 ### The generated fixture class
 
-`tls/test/recorded/` holds four files that a command made. `record_vectors.json`
+`tls/test/recorded/` holds the files that a command made. `record_vectors.json`
 is made by `tls/testkit/gen/record_vectors.py` from RFC 8448's `s hs traffic`
 secret with Python `cryptography`'s ChaCha20-Poly1305 and HKDF-Expand (the
 label is encoded by the script itself), reading no entropy.
@@ -182,12 +182,13 @@ takes lands on the arm that refuses it as unexpected_message.
 
 **A refusal.** The engine transmits one fatal alert, protected under the
 client's write keys of the moment (a plaintext record while no ServerHello has
-been accepted), and then `Closed (AlertSent d reason)`. After that every input
+been accepted, unless the alert cannot be sealed, a sequence number at its
+limit, when only `Closed` is given), and then `Closed (AlertSent d reason)`. After that every input
 gives `[Closed e]` and nothing is transmitted. After our own close_notify the
 ending is the same but no alert is transmitted (RFC 8446 § 6.1).
 
 **An alert received** before `Established`, of any kind, gives `Closed
-(AlertReceived a)` and transmits nothing. After it, a close_notify gives
+(AlertReceived a)` and transmits nothing. After `Established`, a close_notify gives
 `PeerClosed` and every later byte is ignored; a user_canceled is dropped; any
 other alert ends the connection as above.
 
@@ -202,8 +203,8 @@ before the ServerHello and after it (the recorded flight holds one), at most
 - A server KeyUpdate turns the read keys to the next generation, and a record
   under the old generation is bad_record_mac. One that asks for an update is
   answered by one KeyUpdate that asks for none, under the write keys the engine
-  has, which then turn; the requests among the records of one `Received` are
-  answered once. A KeyUpdate must end its record (§ 5.1), and a value other than
+  has, which then turn (after our own close_notify none is sent); the requests
+  among the records of one `Received` are answered once. A KeyUpdate must end its record (§ 5.1), and a value other than
   0 or 1 is illegal_parameter.
 - A NewSessionTicket is read and dropped. Any other handshake message, a
   CertificateRequest included (post_handshake_auth is not offered, § 4.6.2), is
@@ -223,7 +224,8 @@ that was sent.
   selected version, the suite, the session id echo and the group must be what
   was offered, and the key share must be one X25519 accepts. An extension must be
   one that was offered and that § 4.2 lets the message hold; a key_share is
-  required. A hello whose random ends in a downgrade sentinel is accepted: this
+  required. A hello that holds supported_versions and whose random ends in a
+  downgrade sentinel is accepted: this
   client offers TLS 1.3 alone.
 - *HelloRetryRequest* (`retryRule`). It must hold supported_versions and have a
   legacy_version of 0x0303, and its suite must be one that was offered. It
@@ -254,7 +256,7 @@ that was sent.
 
 **The alert table.** Every refusal is a `Reason` of `lib/handshake_rules.mdk`,
 and `alertFor` names its alert; a `PathRefusal` of x509 goes through
-`certificateAlert`. Neither has a `_` arm. `alertOf` of `lib/codec_error.mdk` and
+`certificateAlert`. Neither has a `_` arm (`protectionAlert` ends in one that names internal_error). `alertOf` of `lib/codec_error.mdk` and
 `protectionAlert` of `lib/record_protection.mdk` name the alerts of the codec's
 and the protection's refusals. A row is a class; "Not claimed" lists the classes
 no engine test names an input for.
@@ -347,8 +349,7 @@ input costs under 10 times the time.
 
 One row per export group. The test is where it is checked: a file and words
 from a test's title, which `--filter` takes. A row says its test passes over the
-claim; the mutation controls that were run belong to the sprint reports, not to
-this file. A claim with no row is not made.
+claim. A claim with no row is not made.
 
 | Group | Claim | Test |
 |---|---|---|
@@ -379,7 +380,7 @@ this file. A claim with no row is not made.
 | `lib/client_hello.mdk` | The ClientHello is legacy_version 0x0303, the entropy's random and session id, the one suite, the null compression method and the extensions in ascending type order: server_name for a DNS identity (in the lower case the identity folds it to), none for an IPv4 or an IPv6 identity, then supported_groups, signature_algorithms, supported_versions, the cookie (the second hello only) and one X25519 key_share. The hello after a HelloRetryRequest is the first with the cookie extension and nothing else. `handshakeEntropy` takes exactly 96 bytes, the random, the session id and the private key in that order, and refuses 95 and 97. The offer is one suite, one group, TLS 1.3 and the schemes of `offeredSchemes` in order. The ClientHello of the recorded session is the message for its host and entropy, in a plaintext record of version 0x0301. | `client_hello_test.mdk`: "domain: a DNS identity sends server_name first, then groups, schemes, versions and the key share", "domain: a DNS name is sent in the lower case", "domain: an IPv4 identity sends no server_name", "domain: an IPv6 identity sends no server_name", "domain: the hello after a HelloRetryRequest is the first with the cookie extension", "domain: 96 bytes are the random, the session id and the private key, in that order", "domain: 95 bytes are EntropyShort, 97 bytes are EntropyLong", "domain: the offer is one suite, one group, TLS 1.3", "the ClientHello of the recorded session is the message for its host and entropy" |
 | `lib/handshake_rules.mdk` | Each class of the alert table that stops before a signature is refused on a named input with its alert, the class of its `Reason` and silence after it, over constructed bytes and under both engines. A hello without supported_versions is protocol_version whatever else it holds unless its extension block cannot be read, and a HelloRetryRequest without it is missing_extension; a legacy_version of 0x0300 is protocol_version in either hello, a HelloRetryRequest's other than 0x0303 is illegal_parameter, and a ServerHello's other values are ignored. A HelloRetryRequest with a cookie is answered by one second hello in a record of version 0x0303; a second HelloRetryRequest, and one that does not end its record, are unexpected_message. Change_cipher_spec records up to `maxDroppedCcs` are dropped before the ServerHello and one more is refused. An alert received before the handshake is done closes the connection with it and sends nothing. `certificateAlert` names certificate_expired for a validity, unknown_ca for no issuer, unsupported_certificate for an algorithm, a key or a usage the policy refuses, bad_certificate for the rest; its rows name some constructors, and the other arms are the match's own. A CertificateVerify may use the offered schemes but RSASSA-PKCS1-v1_5 and signs the content of § 4.4.3. The classes that need a signature or a sealed record are rows of the engine, below. | `handshake_rules_test.mdk`: "domain: one row per refusal class that stops before a signature", "domain: two change_cipher_spec records before the ServerHello are dropped", "domain: an alert received before the handshake is done closes with it and sends nothing", "domain: a HelloRetryRequest with a cookie is answered with one record of version 0x0303", "domain: a HelloRetryRequest must end its record", "domain: certificateAlert names certificate_expired", "domain: a CertificateVerify may use the offered schemes but RSASSA-PKCS1-v1_5"; `alert_classes_test.mdk`: "domain: one control per class of", "domain: change_cipher_spec records up to the bound are dropped", "domain: a hello that holds supported_versions is protocol_version for a legacy_version of 0x0300", "domain: a ServerHello without supported_versions is protocol_version whatever else it holds" |
 | `lib/engine.mdk`: the handshake | A recorded session replays through `start` and `step` in chunks of `replayChunk` bytes, of 1 byte and whole: the bytes sent equal the recorded client bytes, the recorded plaintext is delivered, `Established` comes once with ChaCha20-Poly1305, X25519 and an ECDSA P-256 CertificateVerify over the path of the recorded chain, with no retry and no certificate asked for, both directions close, and a second run gives the same outputs. Each session of `engine_sessions.json` (an RSA-2048 leaf, a cookie HelloRetryRequest, an empty client Certificate) replays in chunks of `replayChunk` bytes and of 1 to its client bytes, plaintext and handshake, and the straight-line client sends the same bytes over the same server stream, with every key-log secret its own, for the sessions it can play. Without the root among the anchors the path has no issuer and unknown_ca is sent; a day after the leaf's notAfter certificate_expired is sent; each with nothing after. A path that is refused, a signature that does not verify and a scheme that does not fit the key are each refused with their alert. No prefix of the recorded server stream makes an alert, and the handshake is established exactly when the last byte of the Finished arrives. | `engine_test.mdk`: "replay: in chunks of 97, of 1 and whole", "replay: the handshake agreed", "replay: a second run gives the same outputs", "recorded sessions: each completed live row is a session", "recorded sessions: the straight-line client plays the sessions it can", "control: without the root among the anchors", "control: a day after the leaf's notAfter", "certificate classes: the recorded anchor presented as the leaf"; `hostile_peer_test.mdk`: "truncation: no prefix of the recorded server stream makes an alert" |
-| `lib/engine.mdk`: refusals | A refusal sends the alert the table names, once, under the keys of the moment, and the engine is silent afterwards: on a named input for each class of the table, over the recorded flight, over its records and after the handshake. An alert of the peer's ends the connection and transmits nothing. The ServerHello and HelloRetryRequest deviations of `openssl_client_alerts.json` are each held to the verdict of `openssl s_client`, or to the clause of RFC 8446 a named row follows in its place, and each is refused with silence after it. | `hostile_peer_test.mdk`: "recorded session: each class that needs a sealed record or a certificate is refused", "records: the classes a record makes are refused", "after the handshake: a flood of tickets and of KeyUpdates", "deviations: each ServerHello and HelloRetryRequest deviation", "unheld rows: an alert of the peer's ends the connection and sends nothing" |
+| `lib/engine.mdk`: refusals | A refusal sends the alert the table names, once, under the keys of the moment, and the engine is silent afterwards: on a named input for each class of the table but those "Not claimed" lists, over the recorded flight, over its records and after the handshake. An alert of the peer's ends the connection and transmits nothing. The ServerHello and HelloRetryRequest deviations of `openssl_client_alerts.json` are each held to the verdict of `openssl s_client`, or to the clause of RFC 8446 a named row follows in its place, and each the engine refuses is refused with silence after it. | `hostile_peer_test.mdk`: "recorded session: each class that needs a sealed record or a certificate is refused", "records: the classes a record makes are refused", "after the handshake: a flood of tickets and of KeyUpdates", "deviations: each ServerHello and HelloRetryRequest deviation", "unheld rows: an alert of the peer's ends the connection and sends nothing" |
 | `lib/engine.mdk`: after the handshake | A KeyUpdate that asks for none turns the read keys, and data under the old generation is bad_record_mac. One that asks is answered by one KeyUpdate under the old write keys, and a run of them in one input by one; a request_update of 2 is illegal_parameter and a KeyUpdate that does not end its record is unexpected_message. A NewSessionTicket is read and dropped. Tickets, KeyUpdates and user_canceled alerts are counted until an application record that holds data: one at the bound is accepted and one past it is unexpected_message, and an empty application record neither counts nor ends the run. A CertificateRequest, and every handshake message but a ticket and a KeyUpdate, is unexpected_message. user_canceled is dropped, close_notify closes the read side and what follows it is ignored, and any other alert ends the connection. `Close` sends close_notify and nothing after it, `Send` and `UpdateKeys` then give `Unsent`, the peer's data is still read and its close_notify closes both directions; a refusal after our close_notify ends the connection and transmits nothing. Before the handshake is done `Close` sends user_canceled and then close_notify and ends `Canceled`, and `UpdateKeys` and `Send` are held and done in order after the client Finished. A record under a key already discarded is refused. | `engine_test.mdk`: "after the handshake: a KeyUpdate not_requested turns the read keys", "after the handshake: a KeyUpdate requested is answered with one KeyUpdate", "after the handshake: five KeyUpdates that ask for an update", "after the handshake: a KeyUpdate with request_update 2 is illegal_parameter", "after the handshake: a NewSessionTicket is read and dropped", "after the handshake: a user_canceled alert counts in the run", "after the handshake: a CertificateRequest, which post_handshake_auth was never offered for", "after the handshake: user_canceled is dropped and the data after it is read", "after the handshake: Close sends close_notify and closes the write side", "after the handshake: the peer's close_notify gives PeerClosed", "after the handshake: a refusal after our close_notify ends the connection", "before the handshake: Close sends user_canceled and then close_notify", "before the handshake: UpdateKeys and Send are held"; `hostile_peer_test.mdk`: "a record under a key already discarded is refused" |
 | `lib/engine.mdk`: limits and cost | A list of certificates at `maxCertificates` reaches its first certificate and one past it is refused before any is read. Change_cipher_spec records up to `maxDroppedCcs` are dropped and one more is refused. A bound below zero reads as zero. A record that arrives one byte per `Received`, a Certificate of the largest size in records of one byte and an extension list near the largest are each read in time that grows with the size by less than the bound of `expectLinear`; empty inputs behind a waiting record allocate about what they allocate behind a small one. | `hostile_peer_test.mdk`: "cost: a Certificate of the bound's size reaches its first certificate", "a bound below zero reads as zero", "cost: a Certificate message of the largest size", "cost: an extension list near the largest", "cost: a record that arrives one byte per Received", "cost: empty inputs after all but the last byte"; `alert_classes_test.mdk`: "domain: change_cipher_spec records up to the bound are dropped" |
 | engine, live | The engine completes handshakes with `openssl s_server` serving the chain of `testkit/authority.mdk`: a P-256 chain with data both ways, a KeyUpdate each way and close_notify; an RSA-2048 leaf with a rsa_pss_rsae_sha256 CertificateVerify; the server's cookie HelloRetryRequest; a client certificate asked for, answered with an empty Certificate. Each is graded by the engine's ending and `Established`, the data delivered, the server's `-msg` lines and exit, and its key log. A client certificate required ends with the server's certificate_required alert and no common group with its handshake_failure, each as `AlertReceived`. | `engine_live_test.mdk`: "live: a P-256 chain, data both ways, a KeyUpdate each way, close_notify, and the key log", "live: an RSA-2048 leaf", "live: the server's cookie HelloRetryRequest", "live: a client certificate asked for is answered with an empty Certificate", "live: a client certificate required ends with the server's certificate_required alert", "live: no common group ends with the server's handshake_failure alert" |
@@ -391,13 +392,15 @@ The constant-time audit and the type-level claims about `Prk`, `AeadKey`, `Iv` a
 
 ## Not claimed
 
-- **Constant time, for anything in `tls/`.** `tls/lib` holds no secret byte:
-  every key, IV and traffic secret in it is an opaque `xcrypto` type, and what it
+- **Constant time, for anything in `tls/`.** `tls/lib` holds no secret byte once
+  a key is made: every key, IV and traffic secret in it is an opaque `xcrypto` type, and what it
   branches on is plaintext and public lengths, the padding scan of
   `record_protection.mdk` included (it reads the inner plaintext after the tag
   verified, and the peer sees the padding length by the protocol's design). The
-  one `Bytes` in it that comes from a key is the client's Finished, in
-  `VerifyData`, which is public once sent. So there is nothing in it to time.
+  `Bytes` in it that come from a key are the client's Finished, in `VerifyData`,
+  which is public once sent, and the 32 bytes of X25519 private key inside the 96
+  bytes `handshakeEntropy` takes, which `lib/client_hello.mdk` slices and gives to
+  `privateKeyFromBytes` without a branch on them. So there is nothing in it to time.
   The constant-time claims are `xcrypto/`'s, for the inputs its probes run.
 - **Audit, or proof of security.** No one outside the project has audited it.
   Agreement with RFC 8448, with OpenSSL and with Python `cryptography` shows
@@ -427,7 +430,10 @@ The constant-time audit and the type-level claims about `Prk`, `AeadKey`, `Iv` a
   engine judges them.
 - **Classes of the alert table with no engine row.** `codec_error_test.mdk` and
   `record_protection_test.mdk` hold `alertOf` and `protectionAlert` class by class.
-  No engine test names an input for an extension on a certificate entry, a
+  No engine test names an input for a message over its bound, a zero-length
+  handshake or alert record, an unassigned record type, a field cut short, a length
+  out of range or a partial element inside a message (the codec's tests hold each),
+  an extension on a certificate entry, a
   server_name that is not empty in an EncryptedExtensions, a server Finished that
   does not end its record, a change_cipher_spec after the server Finished
   (the engine refuses it; only the straight-line client's `ccs:` rows hold that
@@ -463,7 +469,8 @@ The constant-time audit and the type-level claims about `Prk`, `AeadKey`, `Iv` a
   holds it.
 - **Inputs held during the handshake, when it ends without `Established`.** A
   `Send` or an `UpdateKeys` held before `Established` is dropped, with no
-  `Unsent`, when the engine refuses or `Close` cancels; `Closed` says the
+  `Unsent`, when the engine refuses, `Close` cancels or the peer's alert ends the
+  connection; `Closed` says the
   connection never established.
 - **A warning user_canceled before the ServerHello.** It ends the connection
   (`AlertReceived`), where `openssl s_client` waits (the row "a warning-level
@@ -472,11 +479,13 @@ The constant-time audit and the type-level claims about `Prk`, `AeadKey`, `Iv` a
 - **A HelloRetryRequest and a ServerHello in one record.** The engine refuses
   the pair, since a ServerHello must end its record (RFC 8446 § 5.1). No row
   compares that with `openssl s_client`.
-- **`certificateAlert` is not rustls's mapping.** It differs in the four places
-  the comment of `certificateAlert` in `lib/handshake_rules.mdk` lists: an issuer
-  signature that does not verify, a signature algorithm refused or a key or
-  scheme that does not fit, an issuer without keyCertSign, and a refusal of the
+- **`certificateAlert` is not rustls's mapping.** It differs in the places the
+  comment of `certificateAlert` in `lib/handshake_rules.mdk` lists: an issuer
+  signature that does not verify, a signature algorithm refused or an issuer's key
+  or scheme that does not fit, an issuer without keyCertSign, and a refusal of the
   path's shape.
+- **Revocation.** The engine does not check revocation: no CRL, no OCSP, no
+  stapled response (`x509/README.md`, "Not claimed").
 - **A ServerHello's legacy_version.** A value other than 0x0300 is ignored when
   supported_versions is present (RFC 8446 § 4.2.1).
 - **An RSA key that carries the RSASSA-PSS object identifier.** A CertificateVerify
@@ -500,7 +509,8 @@ The constant-time audit and the type-level claims about `Prk`, `AeadKey`, `Iv` a
   of each recorded session is SHA-256 of a public string its ledger row names,
   every key log is in the file, and the authority's keys are not committed.
 - **That a test is turned red by a change to the code.** A row says its test
-  passes; the controls that were run are in the sprint reports.
+  passes; whether a change to the code turns it red is not held by a committed
+  check.
 - **PSK, 0-RTT and post-handshake authentication** have no typed reader.
 - **Certificate contents and host names in the codec.** `lib/messages.mdk` reads
   `cert_data` as opaque bytes and a server_name's host name as bytes it does
