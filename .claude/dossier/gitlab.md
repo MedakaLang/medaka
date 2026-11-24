@@ -93,6 +93,8 @@ by hand.
   the MR's own pipeline, run on the merged result by merged-results pipelines, is the last check before merge, and
   the full pipeline on `main` afterwards is the backstop. This file and AGENTS.md claimed a train guarantee that did
   not hold twice; verify with the train list (an empty list for a merged MR means it bypassed the train), never by
+  Experiment under way (2026-11-24): enforcement is now set for all users, with no owner exemption, and the next MR
+  armed through push options is the probe; its train entry tells which of the two causes it was.
   reading the setting. If a train does engage: a failed train pipeline cannot be retried and drops the MR
   (re-add it), and a plain API merge gets a 405 unless it passes `auto_merge=true`.
 - **A new branch's first pipeline counts every file as changed.** The image rule compares the Dockerfile to
