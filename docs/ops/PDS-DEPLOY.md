@@ -672,10 +672,13 @@ curl -sS "http://127.0.0.1:8080/xrpc/com.atproto.sync.getRepo?did=<did>" \
 ```
 
 **Restore.** Restore into a directory of its own, never over a live one, and
-bring the secrets back with it:
+bring the secrets back with it. A restore into a directory of its own leaves a
+running server alone, so it needs no `systemctl stop pds`; stop the live server
+only if the restored one is to replace it. For an archive the scheduled backup
+made, run the drill below instead of these commands: it does the same steps
+with its guards.
 
 ```sh
-systemctl stop pds
 mkdir -p /opt/pds-restored
 tar -xpf /backup/pds-<stamp>.tar -C /opt/pds-restored
 chmod 0600 /opt/pds-restored/secrets/accounts/<did>/key.hex \
@@ -686,14 +689,77 @@ chmod 0600 /opt/pds-restored/secrets/accounts/<did>/key.hex \
 Then start `pds serve` from `/opt/pds-restored` as its working directory, so it
 reads the restored `secrets/` and serves the restored `data/`,
 **without `--init`** — the restored directory already holds a
-repository, and a second genesis against one is refused (`#2481`). Verify the
-restore rather than assuming it:
+repository, and a second genesis against one is refused (`#2481`). Start it
+with `--port 0` and no `--relay-port`: the kernel picks a free port, so it
+cannot collide with a live server, and with no relay port nothing is announced
+to a relay. An archive from before the box was upgraded to layout 2 has no
+`data/layout`; run `upgrade-layout` over the restored directory first
+("Upgrading to account directories"). Verify the restore rather than assuming
+it. The `repo-<stamp>.car` comparison below applies to a **manual** backup that
+also took the online snapshot above; the scheduled backup writes only the
+encrypted tar and never makes a `.car`:
 
 ```sh
 curl -sS "http://127.0.0.1:<port>/xrpc/com.atproto.sync.getRepo?did=<did>" \
   | cmp - /backup/repo-<stamp>.car       # identical bytes, or the restore is wrong
 curl -sS -D - -o /dev/null "http://127.0.0.1:<port>/xrpc/com.atproto.sync.getBlob?did=<did>&cid=<a known blob CID>"
 ```
+
+**The restore drill: an archive the scheduled backup made.** The archive is
+encrypted to a key that never reaches the box, so the first step happens on
+your own machine, and the drill runs on the box on the decrypted copy:
+
+```sh
+# on your own machine, with the identity file (the private half) that is not on the box
+age -d -i <identity> pds-<stamp>.tar.age > pds-<stamp>.tar
+# copy the tar to a 0700 scratch directory on the box, outside /opt/pds
+install -d -m 0700 /var/tmp/pds-drill
+# then, on the box, from a checkout of this repository:
+sh pds/tools/restore_drill.sh --archive /var/tmp/pds-drill/pds-<stamp>.tar \
+  --pdsd /opt/pds/current/pdsd --hostname <hostname> \
+  --expect-rev <rev> --expect-blobs <n> [--expect-records <n>] \
+  [--did <did> --handle <handle>] [--password-file <file>]
+```
+
+The decrypted tar holds the signing key in the clear: delete it when the drill
+has passed. `--did` and `--handle` are required for a layout-1 archive (no
+`data/layout`, taken before the upgrade) because nothing in a layout-1
+directory names the handle; give the values the layout-1 unit's `ExecStart`
+passed. A layout-2 archive names its own account, and `--did`/`--handle`, if
+given, must match it. `--password-file` is a `0600` file holding the account's
+password: with it the drill logs in once and writes one record, and without it
+the drill prints `step 5: no --password-file: login and write skipped` and
+goes on. The drill
+extracts the archive into a fresh `0700` directory under `/var/tmp`, runs
+`upgrade-layout` over a layout-1 copy (deleting a stray `secrets/password`
+from the copy and saying so), starts the server, prints what it serves,
+compares it with the `--expect-*` values, then cuts an `account export` bundle,
+imports it into a second fresh directory, serves that and requires the same
+`getRepo`. The last line is `restore_drill: PASS` or `restore_drill: FAIL …`.
+
+- **It never touches `/opt/pds`.** It refuses an `--archive` or `--work` at or
+  under `/opt/pds`; the only thing it uses from there is the `--pdsd` binary,
+  which it executes.
+- **It serves only on `127.0.0.1`, with the relay off:** every server it starts
+  gets `--port 0`, and it checks the server's own `serve: config` line for
+  `bind=127.0.0.1` and `relay=no` before the first request.
+- **It prints no secret.** The session-token secret appears as its source line
+  and a short digest of the value; the key, the token and the password are
+  never printed or put on a command line.
+- **The expected values come from the night the archive was made.** An archive
+  is older than the live server, so "equal to live" is the wrong comparison.
+  Read the head rev and the blob count from the `serve: stats account did=…
+  rev=… blobs=…` line the server printed on its restart after that night's
+  backup (`journalctl -u pds`, near the time in the object's name, which is
+  UTC). Pass `--expect-records` only if you recorded the count that night;
+  otherwise the drill prints the count it serves.
+- **`account import` takes whatever head a bundle carries and does not check
+  that it is the newest.** The drill's equality of the imported server's
+  `getRepo` with the restored server's is what notices a bundle whose head is
+  an older one.
+
+A restore drill on a real archive has not been run yet; it is owed to the
+owner, on their own machine's decrypted copy of the newest object.
 
 This procedure is rehearsed by a gate, not only written down: case 33 of
 `pds/test/serve_e2e.sh` takes a backup of a stopped server, restores it into a
