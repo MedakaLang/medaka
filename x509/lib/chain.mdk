@@ -164,10 +164,10 @@ public export data Budget = SignatureChecks | SearchSteps deriving (Eq, Debug)
 
 {- | Why a path is refused. The last payload of a constructor that can meet
    more than the leaf says which certificate; the others are the leaf's. A
-   limit's payload is the limit that was passed. When no path is found, the
-   refusal is the one met furthest from the leaf, the first among equals: it
-   may name a branch other than the one the caller expected, and it depends
-   on the order the certificates are presented in. -}
+   limit's payload is the limit as read: a negative bound reads as zero. When
+   no path is found, the refusal is the one met furthest from the leaf, the
+   first among equals: it may name a branch other than the one the caller
+   expected, and it depends on the order the certificates are presented in. -}
 public export data PathRefusal =
   | ExtensionRefused ParseError Position
   | ExtensionNotWellFormed Oid ParseError Position
