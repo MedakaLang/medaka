@@ -1,0 +1,152 @@
+{- | PEM text to bytes, per RFC 7468: the certificate bundles a system holds.
+
+   A block is a line `-----BEGIN <label>-----`, the base64 of its content on
+   the lines after, and a line `-----END <label>-----` with the same label.
+   Lines end in `\n` or `\r\n`. Text outside a block is ignored (RFC 7468 § 2),
+   so a bundle may carry comments between its blocks; inside a block the
+   grammar is strict: every line holds only the base64 alphabet (RFC 7468
+   defines no header, so one is refused like any other stray text), the lines
+   of a block are joined and decoded as one base64 text, whatever their
+   length, and a block holds at least one line.
+
+   `pemBlocks` reads every block whatever its label; `certificatesFromPem` is
+   the one a trust anchor or a chain is read with, and refuses any block that
+   is not a `CERTIFICATE`: a private key in a bundle is an error, not an
+   ignored block. This module reads text only and parses no certificate.
+
+   # Lines
+
+   A line number is 1-based, counted over the whole text. Every refusal
+   carries one: the line of the BEGIN for what is wrong with a block as a
+   whole, the line itself for what is wrong with one line. -}
+import bytes.{Bytes}
+import list.{reverse}
+import string.{join, lines, stripPrefix, stripSuffix, toChars}
+import base64 as B64
+
+-- # Structures
+
+-- | Why a PEM text was refused; the first payload is the 1-based line.
+public export data PemError =
+  | UnterminatedBlock Int String
+  | MismatchedEnd Int String String
+  | NestedBegin Int Int
+  | NotBase64Line Int
+  | BadBase64 Int String
+  | EmptyBlock Int
+  | WrongLabel Int String
+  deriving (Eq, Debug)
+
+impl Display PemError where
+  display (UnterminatedBlock at label) =
+    "line \{at}: the \{label} block is never ended"
+  display (MismatchedEnd at opened closed) =
+    "line \{at}: END \{closed} closes a block that BEGIN \{opened} opened"
+  display (NestedBegin at opened) =
+    "line \{at}: a BEGIN inside the block begun at line \{opened}"
+  display (NotBase64Line at) =
+    "line \{at}: inside a block, a line that is not base64 (RFC 7468 has no headers)"
+  display (BadBase64 at why) = "line \{at}: the block does not decode: \{why}"
+  display (EmptyBlock at) = "line \{at}: a block with no base64 line"
+  display (WrongLabel at label) =
+    "line \{at}: a \{label} block, where only CERTIFICATE is read"
+
+-- | One block of a PEM text: its label, the line of its BEGIN, and its content.
+public export data PemBlock = PemBlock {
+  label : String,
+  line : Int,
+  bytes : Bytes,
+} deriving (Eq, Debug)
+
+-- | A block being read: the line and label of its BEGIN and its base64 lines, last first.
+data OpenBlock = OpenBlock { began : Int, name : String, body : List String }
+
+-- # Lines
+
+-- | The label of a `-----BEGIN <label>-----` line.
+beginLabel : String -> Option String
+beginLabel line =
+  stripPrefix "-----BEGIN " line |> flatMap (stripSuffix "-----")
+
+-- | The label of a `-----END <label>-----` line.
+endLabel : String -> Option String
+endLabel line = stripPrefix "-----END " line |> flatMap (stripSuffix "-----")
+
+-- | Whether `c` is in the standard base64 alphabet or is the padding.
+base64Char : Char -> Bool
+base64Char c =
+  let n = charCode c
+  n >= 65 && n <= 90
+    || n >= 97 && n <= 122
+    || n >= 48 && n <= 57
+    || n == 43
+    || n == 47
+    || n == 61
+
+-- | A non-empty line of the base64 alphabet.
+base64Line : String -> Bool
+base64Line text = text /= "" && all base64Char (toChars text)
+
+-- # Blocks
+
+-- | The block `open` holds, closed by an END line labelled `closed` at line `at`.
+closeBlock : Int -> String -> OpenBlock -> Result PemError PemBlock
+closeBlock at closed (OpenBlock { began = began, name = name, body = body }) =
+  if closed /= name then
+    Err (MismatchedEnd at name closed)
+  else match body
+    [] => Err (EmptyBlock began)
+    _ => match B64.decode (join "" (reverse body))
+      Err why => Err (BadBase64 began why)
+      Ok bytes => Ok PemBlock { label = name, line = began, bytes = bytes }
+
+-- | The rest of the text from line `at`, outside any block; `done` holds the finished blocks, last first.
+outside : Int -> List String -> List PemBlock -> Result PemError (List PemBlock)
+outside _ [] done = Ok (reverse done)
+outside at (text :: rest) done = match beginLabel text
+  Some name =>
+    inside (at + 1) rest OpenBlock { began = at, name = name, body = [] } done
+  None => outside (at + 1) rest done
+
+{- | The rest of the text from line `at`, inside the block `open`. A last
+   piece that is empty is the line end of the line before it, not a blank
+   line. -}
+inside : Int ->
+  List String ->
+  OpenBlock ->
+  List PemBlock ->
+  Result PemError (List PemBlock)
+inside _ [] open _ = Err (UnterminatedBlock open.began open.name)
+inside _ [""] open _ = Err (UnterminatedBlock open.began open.name)
+inside at (text :: rest) open done = match (endLabel text, beginLabel text)
+  (Some closed, _) => do
+    block <- closeBlock at closed open
+    outside (at + 1) rest (block :: done)
+  (None, Some _) => Err (NestedBegin at open.began)
+  (None, None) =>
+    if base64Line text then
+      inside (at + 1) rest OpenBlock { open | body = text :: open.body } done
+    else
+      Err (NotBase64Line at)
+
+{- | Every block of `text`, in order, whatever its label. Text outside a block
+   is ignored. -}
+export
+pemBlocks : String -> Result PemError (List PemBlock)
+pemBlocks text = outside 1 (lines text) []
+
+{- | The content of every block of `text`, each of which has to be a
+   `CERTIFICATE`: any other label is `WrongLabel`. -}
+export
+certificatesFromPem : String -> Result PemError (List Bytes)
+certificatesFromPem text = do
+  blocks <- pemBlocks text
+  traverse certificateOf blocks
+
+-- | The content of `block`, when it is a certificate.
+certificateOf : PemBlock -> Result PemError Bytes
+certificateOf block =
+  if block.label == "CERTIFICATE" then
+    Ok block.bytes
+  else
+    Err (WrongLabel block.line block.label)

@@ -1,0 +1,199 @@
+{- | The roots of the vendored system bundle, read by `lib.pem`,
+   `lib.certificate` and `lib.extensions`, against what Python's cryptography library
+   decoded from the same bundle (`x509/testkit/gen/roots_expected.py`, its
+   output `x509/test/recorded/roots.json`).
+
+   The recorded file decides how many roots there are: the bundle must give as
+   many DER certificates, never a number typed here. Each root is one row of
+   each test, so a run names every root that differs and what it differs in.
+   A decoded value is turned into the JSON the generator writes and compared
+   with the recorded value, so no second decoder stands between the two.
+
+   The tests read files and run natively only. -}
+import bytes.{Bytes}
+import crypto.sha256.{sha256}
+import hex.{encode}
+import json.{Json(..), jArray, jObject}
+import json as J
+import list.{range, zip}
+import test.{Expectation, expectEqual, fail}
+import test_process.{underRoot}
+import lib.certificate.{
+  Certificate(..),
+  Extension(..),
+  Name(..),
+  certificateFromDer,
+}
+import lib.der.{Oid, oidText}
+import lib.extensions.{
+  BasicConstraints(..),
+  Extensions(..),
+  KeyUsage(..),
+  extensionsOf,
+}
+import lib.general_name.{GeneralName(..), ipOctets}
+import lib.pem.{certificatesFromPem}
+import testkit.shared.{recordedJson}
+import xcrypto.testkit.wycheproof.{expectRows}
+
+-- # The two sources
+
+-- | The vendored bundle, relative to the tree root.
+bundlePath : String
+bundlePath = "x509/test/vectors/ca-certificates.crt"
+
+-- | The recorded roots, in bundle order.
+recordedRoots : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Json)
+recordedRoots () = do
+  doc <- recordedJson "roots.json"
+  rows <- toResult
+    "roots.json has no `roots` array"
+    (J.get "roots" doc |> flatMap J.asArray)
+  Ok (toList rows)
+
+-- | The DER of each certificate of the bundle, read through `lib.pem`.
+bundleDers : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Bytes)
+bundleDers () = do
+  let path = underRoot bundlePath
+  text <- mapErr (e => "could not read \{path}: \{e}") (readFile path)
+  mapErr (e => "\{path}: \{display e}") (certificatesFromPem text)
+
+{- | `check` over each root, as a row labelled with its index; a failure when
+   the two sources hold different numbers of roots. -}
+perRoot : (Json -> Bytes -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+perRoot check = match (recordedRoots (), bundleDers ())
+  (Err e, _) => fail e
+  (_, Err e) => fail e
+  (Ok rows, Ok ders) =>
+    if length rows /= length ders then
+      fail
+        "the bundle has \{intToString (length ders)} certificates, roots.json \{intToString (length rows)}"
+    else
+      expectRows
+        (map
+          (p =>
+            ("root \{intToString (fst p)}", check (fst (snd p)) (snd (snd p))))
+          (zip (range 0 (length rows)) (zip rows ders)))
+
+-- | The certificate of `der` and the extensions decoded from it, or a failure.
+decodedOf : Bytes -> (Certificate -> Extensions -> Expectation) -> Expectation
+decodedOf der use = match certificateFromDer der
+  Err e => fail "certificateFromDer: \{display e}"
+  Ok cert => match extensionsOf cert
+    Err e => fail "extensionsOf: \{display e}"
+    Ok exts => use cert exts
+
+-- # What each decoder gives, as the generator writes it
+
+extensionJson : Extension -> Json
+extensionJson (Extension { extensionId = id, critical = c }) =
+  jObject [("oid", JString (oidText id)), ("critical", JBool c)]
+
+basicConstraintsJson : Option BasicConstraints -> Json
+basicConstraintsJson None = JNull
+basicConstraintsJson (Some NotCa) =
+  jObject [("ca", JBool False), ("pathLength", JNull)]
+basicConstraintsJson (Some (Ca limit)) =
+  jObject [("ca", JBool True), ("pathLength", option JNull JInt limit)]
+
+keyUsageJson : Option KeyUsage -> Json
+keyUsageJson None = JNull
+keyUsageJson (Some ku) = jObject [
+  ("digitalSignature", JBool ku.digitalSignature),
+  ("nonRepudiation", JBool ku.nonRepudiation),
+  ("keyEncipherment", JBool ku.keyEncipherment),
+  ("dataEncipherment", JBool ku.dataEncipherment),
+  ("keyAgreement", JBool ku.keyAgreement),
+  ("keyCertSign", JBool ku.keyCertSign),
+  ("crlSign", JBool ku.crlSign),
+  ("encipherOnly", JBool ku.encipherOnly),
+  ("decipherOnly", JBool ku.decipherOnly),
+]
+
+{- | The recorded keyUsage with each bit Python would not answer (null: the
+   standard leaves it undefined without keyAgreement) read as clear, which is
+   what the encoding of every root that has no keyAgreement holds. -}
+answered : Json -> Json
+answered (JObject members) =
+  JObject (map (m => (fst m, clearIfNull (snd m))) members)
+answered other = other
+
+clearIfNull : Json -> Json
+clearIfNull JNull = JBool False
+clearIfNull other = other
+
+extendedKeyUsageJson : Option (List Oid) -> Json
+extendedKeyUsageJson None = JNull
+extendedKeyUsageJson (Some purposes) =
+  jArray (map (p => JString (oidText p)) purposes)
+
+{- | A name as the generator writes it. A form the generator does not write is
+   an entry that equals nothing it records, so a root holding one is a
+   difference, not a silent pass. -}
+generalNameJson : GeneralName -> Json
+generalNameJson (Rfc822Name s) =
+  jObject [("type", JString "rfc822Name"), ("value", JString s)]
+generalNameJson (DnsName s) =
+  jObject [("type", JString "dnsName"), ("value", JString s)]
+generalNameJson (Uri s) =
+  jObject [("type", JString "uri"), ("value", JString s)]
+generalNameJson (DirectoryName name) = jObject [
+  ("type", JString "directoryName"),
+  ("der", JString (encode name.encoding)),
+]
+generalNameJson (IpName ip) = jObject [
+  ("type", JString "ipAddress"),
+  ("hex", JString (encode (ipOctets ip))),
+]
+generalNameJson (RegisteredId oid) =
+  jObject [("type", JString "registeredId"), ("value", JString (oidText oid))]
+generalNameJson _ =
+  jObject [("type", JString "a form roots.json does not record")]
+
+subjectAltNameJson : Option (List GeneralName) -> Json
+subjectAltNameJson None = JNull
+subjectAltNameJson (Some names) = jArray (map generalNameJson names)
+
+-- # The roots
+
+-- | The recorded member `key` of `row`, `JNull` when there is none.
+member : String -> Json -> Json
+member key row = option JNull identity (J.get key row)
+
+test "vendored: the bundle gives as many certificates as roots.json has roots, each with its recorded SHA-256" = perRoot
+  (row der => expectEqual (member "sha256" row) (JString (encode (sha256 der))))
+
+test "vendored: every root is read, and its extensions are the recorded OIDs and criticalities in encoded order" = perRoot
+  (row der => decodedOf der (cert _ =>
+    expectEqual
+      (member "extensions" row)
+      (jArray (map extensionJson cert.extensions))))
+
+test "vendored: every root's basicConstraints is the recorded one" = perRoot
+  (row der => decodedOf der (_ exts =>
+    expectEqual
+      (member "basicConstraints" row)
+      (basicConstraintsJson exts.basicConstraints)))
+
+test "vendored: every root's keyUsage bits are the recorded ones" = perRoot
+  (row der => decodedOf der (_ exts =>
+    expectEqual
+      (answered (member "keyUsage" row))
+      (keyUsageJson exts.keyUsage)))
+
+test "vendored: every root's extendedKeyUsage and subjectAltName are the recorded ones" = perRoot
+  (row der => decodedOf der (_ exts => expectRows [
+    (
+      "extendedKeyUsage",
+      expectEqual
+        (member "extendedKeyUsage" row)
+        (extendedKeyUsageJson exts.extendedKeyUsage),
+    ),
+    (
+      "subjectAltName",
+      expectEqual
+        (member "subjectAltName" row)
+        (subjectAltNameJson exts.subjectAltName),
+    ),
+  ]))

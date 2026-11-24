@@ -6,7 +6,9 @@
    `xcrypto.testkit.timing` for the clock. -}
 import bytes.{Bytes}
 import bytes as B
+import json as J
 import test.{Expectation, expectAll, expectEqual, expectLessThan}
+import test_process.{underRoot}
 import time.{DateTime(..)}
 import xcrypto.testkit.timing.{bestOf}
 import xcrypto.testkit.wycheproof.{
@@ -61,6 +63,17 @@ firstPublicKey : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Bytes
 firstPublicKey name = do
   g <- firstGroup name
   hexField "publicKeyDer" g.params
+
+-- # The recorded files
+
+{- | The JSON file `name` of `x509/test/recorded/`, parsed; an `Err` names the
+   path. The file is one a generator under `x509/testkit/gen/` wrote. -}
+export
+recordedJson : String -> <FileRead, Env "MEDAKA_ROOT"> Result String J.Json
+recordedJson name = do
+  let path = underRoot "x509/test/recorded/\{name}"
+  src <- mapErr (e => "could not read \{path}: \{e}") (readFile path)
+  mapErr (e => "\{path}: \{e}") (J.parse src)
 
 -- # Scaling
 

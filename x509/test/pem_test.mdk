@@ -1,0 +1,421 @@
+{- | `lib.pem` against RFC 7468: every refusal class pinned with its line, each
+   beside the accepted text that differs from it by the one rule it breaks, and
+   what the grammar accepts: base64 lines of any length, LF and CRLF, text
+   outside a block, several blocks.
+
+   The `domain:` rows are pure, so they also run under the interpreter with
+   `medaka test --engines eval,native --filter domain:`. The `scaling:` row
+   reads a clock and runs natively only. -}
+import base64 as B64
+import bytes.{Bytes, encodeUtf8}
+import bytes as B
+import list.{range, replicate}
+import string.{join, replaceAll, sliceClamped, toChars, unlines}
+import test.{Expectation, expectEqual}
+import lib.pem.{
+  PemBlock(..),
+  PemError(..),
+  certificatesFromPem,
+  pemBlocks,
+}
+import testkit.shared.{expectLinear}
+import xcrypto.testkit.wycheproof.{expectRows}
+
+-- # Texts
+
+-- | A `label` block whose base64 lines are `body`, ended by a newline.
+blockOf : String -> List String -> String
+blockOf label body =
+  "-----BEGIN \{label}-----\n" ++ unlines body ++ "-----END \{label}-----\n"
+
+-- | A CERTIFICATE block of the base64 lines `body`.
+cert : List String -> String
+cert body = blockOf "CERTIFICATE" body
+
+-- | The block a CERTIFICATE of the ASCII `text` is read as, begun at line `at`.
+certBlock : Int -> String -> PemBlock
+certBlock at text =
+  PemBlock { label = "CERTIFICATE", line = at, bytes = encodeUtf8 text }
+
+-- | A refusal with the text of a base64 failure dropped: that text is the
+-- stdlib's, and the class and line are what is claimed.
+classOf : Result PemError a -> Result PemError Unit
+classOf (Ok _) = Ok ()
+classOf (Err (BadBase64 at _)) = Err (BadBase64 at "")
+classOf (Err e) = Err e
+
+-- | `Pass` when `text` is refused by `pemBlocks` with `err` (a `BadBase64`'s reason dropped).
+refusedAs : PemError -> String -> Expectation
+refusedAs err text = expectEqual (Err err) (classOf (pemBlocks text))
+
+-- | `Pass` when `text` is read as exactly `blocks`.
+readAs : List PemBlock -> String -> Expectation
+readAs blocks text = expectEqual (Ok blocks) (pemBlocks text)
+
+-- # Accepted
+
+acceptedRows : List (String, Expectation)
+acceptedRows = [
+  ("one block", readAs [certBlock 1 "foobar"] (cert ["Zm9vYmFy"])),
+  (
+    "the lines of a block are joined, wherever they are cut",
+    expectRows [
+      (
+        "two lines of a quad each",
+        readAs [certBlock 1 "foobar"] (cert ["Zm9v", "YmFy"]),
+      ),
+      (
+        "a line cut inside a quad",
+        readAs [certBlock 1 "foobar"] (cert ["Zm", "9vYm", "Fy"]),
+      ),
+      (
+        "padding on the last line",
+        readAs [certBlock 1 "foob"] (cert ["Zm9v", "Yg=="]),
+      ),
+    ],
+  ),
+  (
+    "several blocks, each with the line of its BEGIN over the whole text",
+    readAs
+      [certBlock 1 "foo", certBlock 4 "bar", certBlock 7 "baz"]
+      (cert ["Zm9v"] ++ cert ["YmFy"] ++ cert ["YmF6"]),
+  ),
+  (
+    "text outside a block is ignored, a near-BEGIN among it",
+    readAs
+      [certBlock 5 "foo"]
+      ("a note\n\n-----BEGIN CERTIFICATE\n-----END CERTIFICATE-----\n"
+        ++ cert ["Zm9v"]
+        ++ "-----BEGIN CERTIFICATE----- \nZm9v\ntrailer\n"),
+  ),
+  (
+    "a BEGIN line with text after the dashes is outside text, and so is the body that follows",
+    readAs [] "-----BEGIN CERTIFICATE----- \nZm9v\n-----END CERTIFICATE-----\n",
+  ),
+  (
+    "CRLF line ends read as LF ones",
+    expectEqual
+      (pemBlocks (cert ["Zm9v", "YmFy"]))
+      (pemBlocks (replaceAll "\n" "\r\n" (cert ["Zm9v", "YmFy"]))),
+  ),
+  (
+    "CRLF line ends give the blocks themselves",
+    readAs
+      [certBlock 1 "foobar"]
+      (replaceAll "\n" "\r\n" (cert ["Zm9v", "YmFy"])),
+  ),
+  (
+    "the last line needs no line end",
+    readAs
+      [certBlock 1 "foo"]
+      "-----BEGIN CERTIFICATE-----\nZm9v\n-----END CERTIFICATE-----",
+  ),
+  ("a text with no block is no blocks", readAs [] "no pem here\n"),
+  ("the empty text is no blocks", readAs [] ""),
+  (
+    "pemBlocks keeps any label, with the line of its BEGIN",
+    readAs
+      [PemBlock { label = "PRIVATE KEY", line = 1, bytes = encodeUtf8 "foo" }]
+      (blockOf "PRIVATE KEY" ["Zm9v"]),
+  ),
+  (
+    "an END with no BEGIN is outside text",
+    readAs [certBlock 2 "foo"] ("-----END CERTIFICATE-----\n" ++ cert ["Zm9v"]),
+  ),
+]
+
+test "domain: what the grammar reads" = expectRows acceptedRows
+
+-- # Refused, each class beside its neighbour
+
+unterminatedRows : List (String, Expectation)
+unterminatedRows = [
+  (
+    "no END is UnterminatedBlock at the BEGIN",
+    refusedAs
+      (UnterminatedBlock 1 "CERTIFICATE")
+      "-----BEGIN CERTIFICATE-----\nZm9v\n",
+  ),
+  (
+    "its neighbour, with the END",
+    readAs [certBlock 1 "foo"] (cert ["Zm9v"]),
+  ),
+  (
+    "the second block never ended, the first read",
+    refusedAs
+      (UnterminatedBlock 4 "CERTIFICATE")
+      (cert ["Zm9v"] ++ "-----BEGIN CERTIFICATE-----\nYmFy\n"),
+  ),
+]
+
+test "domain: an unterminated block" = expectRows unterminatedRows
+
+mismatchedRows : List (String, Expectation)
+mismatchedRows = [
+  (
+    "an END of another label is MismatchedEnd at the END",
+    refusedAs
+      (MismatchedEnd 3 "CERTIFICATE" "PRIVATE KEY")
+      "-----BEGIN CERTIFICATE-----\nZm9v\n-----END PRIVATE KEY-----\n",
+  ),
+  (
+    "labels are compared as written",
+    refusedAs
+      (MismatchedEnd 3 "CERTIFICATE" "certificate")
+      "-----BEGIN CERTIFICATE-----\nZm9v\n-----END certificate-----\n",
+  ),
+  (
+    "its neighbour, the same label",
+    readAs
+      [PemBlock { label = "PRIVATE KEY", line = 1, bytes = encodeUtf8 "foo" }]
+      (blockOf "PRIVATE KEY" ["Zm9v"]),
+  ),
+]
+
+test "domain: an END whose label differs" = expectRows mismatchedRows
+
+nestedRows : List (String, Expectation)
+nestedRows = [
+  (
+    "a BEGIN inside a block is NestedBegin, with the line of both",
+    refusedAs
+      (NestedBegin 3 1)
+      "-----BEGIN CERTIFICATE-----\nZm9v\n-----BEGIN CERTIFICATE-----\nYmFy\n-----END CERTIFICATE-----\n",
+  ),
+  (
+    "its neighbour, two blocks one after the other",
+    readAs
+      [certBlock 1 "foo", certBlock 4 "bar"]
+      (cert ["Zm9v"] ++ cert ["YmFy"]),
+  ),
+]
+
+test "domain: a BEGIN inside a block" = expectRows nestedRows
+
+notBase64Rows : List (String, Expectation)
+notBase64Rows = [
+  (
+    "an encapsulated header is NotBase64Line (RFC 7468 has none)",
+    refusedAs (NotBase64Line 2) (cert ["Proc-Type: 4,ENCRYPTED", "Zm9v"]),
+  ),
+  (
+    "a blank line inside a block",
+    refusedAs (NotBase64Line 3) (cert ["Zm9v", "", "YmFy"]),
+  ),
+  (
+    "a space after the base64",
+    refusedAs (NotBase64Line 2) (cert ["Zm9v "]),
+  ),
+  ("a tab", refusedAs (NotBase64Line 2) (cert ["Zm9v\t"])),
+  (
+    "a carriage return that is not part of a CRLF",
+    refusedAs (NotBase64Line 2) (cert ["Zm\r9v"]),
+  ),
+  (
+    "the URL-safe alphabet",
+    refusedAs (NotBase64Line 2) (cert ["Zm9-"]),
+  ),
+  ("a non-ASCII letter", refusedAs (NotBase64Line 2) (cert ["Zm9é"])),
+  (
+    "a BEGIN line short of its dashes, inside a block",
+    refusedAs
+      (NotBase64Line 3)
+      "-----BEGIN CERTIFICATE-----\nZm9v\n-----BEGIN CERTIFICATE\n-----END CERTIFICATE-----\n",
+  ),
+  (
+    "its neighbour, the standard alphabet's '+', '/' and padding",
+    expectEqual
+      (Ok [
+        PemBlock {
+          label = "CERTIFICATE",
+          line = 1,
+          bytes = B.fromArrayAssumeByteDomain [|251, 255, 190|],
+        },
+      ])
+      (pemBlocks (cert ["+/++"])),
+  ),
+]
+
+test "domain: a line that is not base64" = expectRows notBase64Rows
+
+badBase64Rows : List (String, Expectation)
+badBase64Rows = [
+  (
+    "a length that is not a multiple of four is BadBase64 at the BEGIN",
+    refusedAs (BadBase64 1 "") (cert ["Zm9"]),
+  ),
+  (
+    "padding that is not at the end",
+    refusedAs (BadBase64 1 "") (cert ["Zg==", "YmFy"]),
+  ),
+  (
+    "three of padding",
+    refusedAs (BadBase64 1 "") (cert ["Zg==="]),
+  ),
+  (
+    "the second block's refusal is numbered at its own BEGIN",
+    refusedAs (BadBase64 4 "") (cert ["Zm9v"] ++ cert ["YmF"]),
+  ),
+  (
+    "its neighbour, the same text whole",
+    readAs [certBlock 1 "foo"] (cert ["Zm9v"]),
+  ),
+  (
+    "its neighbour, padding at the end",
+    readAs [certBlock 1 "f"] (cert ["Zg=="]),
+  ),
+]
+
+test "domain: base64 that does not decode" = expectRows badBase64Rows
+
+emptyRows : List (String, Expectation)
+emptyRows = [
+  (
+    "a block with no line is EmptyBlock at the BEGIN",
+    refusedAs
+      (EmptyBlock 1)
+      "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n",
+  ),
+  (
+    "the second block is the empty one",
+    refusedAs
+      (EmptyBlock 4)
+      (cert ["Zm9v"]
+        ++ "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"),
+  ),
+  ("its neighbour, one line", readAs [certBlock 1 "foo"] (cert ["Zm9v"])),
+]
+
+test "domain: a block with no base64" = expectRows emptyRows
+
+certificateRows : List (String, Expectation)
+certificateRows = [
+  (
+    "a block of another label is WrongLabel at its BEGIN",
+    expectEqual
+      (Err (WrongLabel 1 "PRIVATE KEY"))
+      (certificatesFromPem (blockOf "PRIVATE KEY" ["Zm9v"])),
+  ),
+  (
+    "WrongLabel for the second block of a bundle, the first read",
+    expectEqual
+      (Err (WrongLabel 4 "X509 CRL"))
+      (certificatesFromPem (cert ["Zm9v"] ++ blockOf "X509 CRL" ["YmFy"])),
+  ),
+  (
+    "its neighbour: pemBlocks reads the same text",
+    expectEqual
+      (Ok ["PRIVATE KEY"])
+      (map (map (b => b.label)) (pemBlocks (blockOf "PRIVATE KEY" ["Zm9v"]))),
+  ),
+  (
+    "certificates are the blocks' bytes, in order",
+    expectEqual
+      (Ok [encodeUtf8 "foo", encodeUtf8 "bar"])
+      (certificatesFromPem "\{cert ["Zm9v"]}text\n\{cert ["YmFy"]}"),
+  ),
+  ("no block, no certificate", expectEqual (Ok []) (certificatesFromPem "")),
+  (
+    "a refusal of the grammar comes through",
+    expectEqual
+      (Err (EmptyBlock 1))
+      (certificatesFromPem
+        "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"),
+  ),
+]
+
+test "domain: certificatesFromPem refuses a block that is not a certificate" =
+  expectRows certificateRows
+
+displayRows : List (String, Expectation)
+displayRows = [
+  (
+    "UnterminatedBlock",
+    expectEqual
+      "line 3: the CERTIFICATE block is never ended"
+      (display (UnterminatedBlock 3 "CERTIFICATE")),
+  ),
+  (
+    "MismatchedEnd",
+    expectEqual
+      "line 5: END B closes a block that BEGIN A opened"
+      (display (MismatchedEnd 5 "A" "B")),
+  ),
+  (
+    "NestedBegin",
+    expectEqual
+      "line 4: a BEGIN inside the block begun at line 1"
+      (display (NestedBegin 4 1)),
+  ),
+  (
+    "NotBase64Line",
+    expectEqual
+      "line 2: inside a block, a line that is not base64 (RFC 7468 has no headers)"
+      (display (NotBase64Line 2)),
+  ),
+  (
+    "BadBase64",
+    expectEqual
+      "line 1: the block does not decode: why"
+      (display (BadBase64 1 "why")),
+  ),
+  (
+    "EmptyBlock",
+    expectEqual "line 1: a block with no base64 line" (display (EmptyBlock 1)),
+  ),
+  (
+    "WrongLabel",
+    expectEqual
+      "line 1: a X block, where only CERTIFICATE is read"
+      (display (WrongLabel 1 "X")),
+  ),
+]
+
+test "domain: every refusal is described with its line" = expectRows displayRows
+
+-- # Against base64
+
+-- | `n` bytes of a fixed pattern that uses every byte value.
+patternOf : Int -> Bytes
+patternOf n =
+  B.fromArrayAssumeByteDomain
+    (arrayFromList (map (i => (i * 7 + 3) % 256) (range 0 n)))
+
+-- | `text` cut into lines of `width` characters.
+wrap : Int -> String -> List String
+wrap width text =
+  let count = (length (toChars text) + width - 1) / width
+  map (i => sliceClamped (i * width) ((i + 1) * width) text) (range 0 count)
+
+-- | The row for `n` bytes written as the encoder of `base64` writes them, in lines of `width`.
+roundTrip : Int -> Int -> (String, Expectation)
+roundTrip width n = (
+  "\{intToString n} bytes in lines of \{intToString width}",
+  expectEqual
+    (Ok [patternOf n])
+    (certificatesFromPem (cert (wrap width (B64.encode (patternOf n))))),
+)
+
+test "domain: the bytes base64 encodes are the bytes of the block, whatever the line width" =
+  expectRows
+    (map (roundTrip 64) [1, 2, 3, 47, 48, 49, 63, 64, 65, 255, 256, 1000]
+      ++ map (roundTrip 76) [1, 100, 1000]
+      ++ map (roundTrip 4) [5, 1000]
+      ++ map (roundTrip 100000) [1000])
+
+-- # Scaling
+
+{- | `n` blocks of one line each, then one block of `n` lines: the bundle
+   grows in its block count and in the length of a block together. -}
+bundleOf : Int -> String
+bundleOf n = join "" (replicate n (cert ["Zm9v"])) ++ cert (replicate n "Zm9v")
+
+-- | The count of blocks, or the refusal.
+blockCount : String -> Result PemError Int
+blockCount text = map length (pemBlocks text)
+
+{- | A reader that appended each block to the end of the blocks read, joined a
+   block's lines by appending to a string, or rescanned the text per block,
+   would cost about 16 times as much for 4 times the blocks. -}
+test "scaling: 4 times the blocks and the lines of a block are read in under 10 times the time" =
+  expectLinear bundleOf blockCount (n => Ok (n + 1)) 2000

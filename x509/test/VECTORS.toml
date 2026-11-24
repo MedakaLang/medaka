@@ -1,0 +1,21 @@
+# The Debian `ca-certificates` bundle, as `update-ca-certificates` wrote it from
+# this box's /etc/ca-certificates.conf (145 of the package's roots selected),
+# vendored whole so that no test reads /etc/ssl. The package's Mozilla roots
+# are under the MPL-2.0, whose text is vectors/LICENSE.
+
+[source]
+repo = "https://packages.debian.org/trixie/ca-certificates"
+commit = "ca-certificates 20250419+deb13u1"
+licence = "MPL-2.0"
+
+[[file]]
+path = "ca-certificates.crt"
+upstream = "/etc/ssl/certs/ca-certificates.crt"
+sha256 = "a64a7205d5f84706413d7a29721382d7f406f0c1fc89099a8e09822709c1df0d"
+bytes = 218700
+
+[[file]]
+path = "LICENSE"
+upstream = "/usr/share/common-licenses/MPL-2.0"
+sha256 = "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85"
+bytes = 16726

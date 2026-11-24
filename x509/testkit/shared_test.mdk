@@ -12,6 +12,7 @@ import test.{
   expectationTag,
   fail,
 }
+import json as J
 import time.{DateTime(..)}
 import testkit.shared.{
   digest,
@@ -20,6 +21,7 @@ import testkit.shared.{
   firstGroup,
   firstPublicKey,
   mebibyte,
+  recordedJson,
 }
 import xcrypto.testkit.wycheproof.{
   Group(..),
@@ -102,3 +104,13 @@ test "scaling: expectLinear fails a reader that answers wrongly" =
   expectEqual
     "Fail"
     (expectationTag (expectLinear identity sumTo (n => triangle n + 1) 100000))
+
+test "vendored: recordedJson reads a recorded file as parsed JSON, and a missing one is an error" =
+  match recordedJson "roots.json"
+    Err e => fail "could not read the recorded roots: \{e}"
+    Ok doc => expectAll [
+      expectEqual
+        (Some True)
+        (map (a => arrayLength a > 0) (J.get "roots" doc |> flatMap J.asArray)),
+      expectErr (map (_ => ()) (recordedJson "no_such_file.json")),
+    ]

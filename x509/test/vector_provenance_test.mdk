@@ -1,0 +1,132 @@
+{- | The vendored files and the generated files of `x509/test/` against their
+   ledgers, `VECTORS.toml` and `RECORDED.toml`.
+
+   Both ledgers are read by `xcrypto.testkit.provenance.checkLedger`: a row
+   is a `path`, the `upstream` it has (for a generated file, its generator),
+   a `sha256` and a `bytes` count. The real-tree arms hash every file, expect
+   one row per file on disk, and expect each ledger to name its source and
+   licence. Two controls over a scratch copy of the bundle, with its row from
+   the real ledger, show that the wiring can fail: the unchanged copy is clean,
+   and the copy with one bit of one byte changed raises exactly one finding.
+   The checker's own controls (a row with no file, a file with no row) are
+   `xcrypto/test/vector_provenance_test.mdk`'s.
+
+   Runs natively: it hashes every vendored file through the pure-Medaka
+   SHA-256. -}
+import array.{setInPlace}
+import fs.{copyFile, mkdirAll}
+import test.{Expectation(..), expectAll, expectEqual}
+import test_process.{underRoot, withScratchDir}
+import toml.{Toml, getString, parse}
+import xcrypto.testkit.boundary.{Report}
+import xcrypto.testkit.provenance.{Row(..), checkLedger, rowsFrom}
+import xcrypto.testkit.scratch.{clean, ledgerRow, ledgerText, oneFinding}
+
+-- | The ledger or the directory `name` of `x509/test/`.
+inTests : String -> <Env "MEDAKA_ROOT"> String
+inTests name = underRoot "x509/test/\{name}"
+
+-- | The parsed ledger `name` and its rows.
+ledgerRows : String ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (Toml, List Row)
+ledgerRows name = do
+  let path = inTests name
+  src <- mapErr (e => "could not read \{path}: \{e}") (readFile path)
+  doc <- mapErr (e => "could not parse the ledger: \{e}") (parse src)
+  rows <- rowsFrom doc
+  Ok (doc, rows)
+
+-- | The names of the files the ledger `name` is expected to hold, in order.
+expectedPaths : String -> List String
+expectedPaths "VECTORS.toml" = ["ca-certificates.crt", "LICENSE"]
+expectedPaths _ = ["roots.json"]
+
+-- # The real tree
+
+{- | Each ledger names its source and licence, and the rows are the files
+   expected, with the upstream each is read from. -}
+ledgerClaims : String ->
+  String ->
+  String ->
+  List String ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+ledgerClaims name repo licence upstreams = match ledgerRows name
+  Err e => Fail "could not read the ledger \{name}: \{e}" "rows" "an Err"
+  Ok (doc, rows) => expectAll [
+    expectEqual (Some repo) (getString "source.repo" doc),
+    expectEqual (Some licence) (getString "source.licence" doc),
+    expectEqual (expectedPaths name) (map (r => r.path) rows),
+    expectEqual upstreams (map (r => r.upstream) rows),
+  ]
+
+test "real tree: every vendored file is its VECTORS.toml row, no findings" = expectAll
+  [
+    clean
+      (length (expectedPaths "VECTORS.toml"))
+      (checkLedger (inTests "VECTORS.toml") (inTests "vectors")),
+    ledgerClaims
+      "VECTORS.toml"
+      "https://packages.debian.org/trixie/ca-certificates"
+      "MPL-2.0"
+      [
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/usr/share/common-licenses/MPL-2.0"
+      ],
+  ]
+
+test "real tree: every generated file is its RECORDED.toml row, no findings" = expectAll
+  [
+    clean
+      (length (expectedPaths "RECORDED.toml"))
+      (checkLedger (inTests "RECORDED.toml") (inTests "recorded")),
+    ledgerClaims "RECORDED.toml" "x509/testkit/gen/" "Apache-2.0" [
+      "roots_expected.py",
+    ],
+  ]
+
+-- # Control over a copy of the bundle
+
+-- | The vendored bundle, the file the controls change.
+bundle : String
+bundle = "ca-certificates.crt"
+
+-- | The ledger row of the bundle.
+bundleRow : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Row
+bundleRow () = do
+  (_, rows) <- ledgerRows "VECTORS.toml"
+  match filter (r => r.path == bundle) rows
+    [] => Err "the ledger has no row for \{bundle}"
+    r :: _ => Ok r
+
+{- | Builds a scratch tree holding a copy of the bundle under `vectors/` with
+   its real row, lets `mutate` change the copy, and grades the check over it. -}
+withCopy : (String -> <FileRead, FileWrite> Result String Unit) ->
+  (Result String Report -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT"> Expectation
+withCopy mutate grade = withScratchDir (dir => match bundleRow ()
+  Err e => Fail "no real row to copy: \{e}" "a row" "an Err"
+  Ok row =>
+    let vectors = "\{dir}/vectors"
+    let copied = do
+      () <- mkdirAll vectors
+      () <- copyFile "\{inTests "vectors"}/\{bundle}" "\{vectors}/\{bundle}"
+      () <- mutate "\{vectors}/\{bundle}"
+      writeFile
+        "\{dir}/VECTORS.toml"
+        (ledgerText [ledgerRow row.path row.upstream row.digest row.size])
+    match copied
+      Err e => Fail "could not build the scratch tree: \{e}" "a tree" "none"
+      Ok _ => grade (checkLedger "\{dir}/VECTORS.toml" vectors))
+
+-- | Flips one bit of one byte in the middle of the copy.
+flipOneByte : String -> <FileRead, FileWrite> Result String Unit
+flipOneByte target = do
+  bytes <- readFileBytes target
+  let _ = setInPlace 1000 (bitXor 1 bytes[1000]) bytes
+  writeFileBytes target bytes
+
+test "control: the unchanged copy of the bundle with its real row is clean" =
+  withCopy (_ => Ok ()) (clean 1)
+
+test "control: one byte changed in the copy of the bundle is found, as its one finding" =
+  withCopy flipOneByte (oneFinding 1 [bundle, "sha256 is"])

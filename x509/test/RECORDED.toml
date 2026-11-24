@@ -1,0 +1,16 @@
+# The generated files of x509/test/recorded/, each held to its row by
+# x509/test/vector_provenance_test.mdk through the reader of vectors. `upstream`
+# names the generator, `commit` the command and the tools it ran under.
+
+[source]
+repo = "x509/testkit/gen/"
+commit = "python3 -I <generator> from the repository root; Python 3.13.5, cryptography 43.0.0"
+licence = "Apache-2.0"
+
+# roots.json: varies = nothing. The generator reads only the vendored bundle
+# and no entropy or clock, so a re-run writes the same bytes.
+[[file]]
+path = "roots.json"
+upstream = "roots_expected.py"
+sha256 = "88e7f100df601b86e4a62580e77fa8ccabdf3e85b7f2da4df97b36a9ef606137"
+bytes = 106146
