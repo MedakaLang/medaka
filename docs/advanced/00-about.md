@@ -5,9 +5,10 @@ chapters here go deeper into one part of the language at a time, for readers who
 have finished the guide and want to know how a feature actually works, what it can
 express, and where its edges are.
 
-Each topic is a short sequence of chapters that starts from what the guide already
-taught and builds up from there. Read a topic in order the first time; the later
-chapters assume the earlier ones.
+Some topics are a short sequence of chapters that starts from what the guide
+already taught and builds up from there. Read those in order the first time; the
+later chapters assume the earlier ones. The rest are single chapters that stand
+on their own.
 
 Every example that can run does run. As in the guide, a ` ```medaka ` block is
 compiled by the test suite before a change can merge, and a block with output shown
@@ -16,6 +17,39 @@ beneath it is executed and the output compared. Where a chapter shows what
 pasted from the compiler, not paraphrased.
 
 ## Topics
+
+**Interfaces.** How the compiler chooses an implementation, the interfaces that
+describe a type constructor or relate several types, and how to make a type of
+your own work in a `do` block.
+
+1. [How an Implementation Is Chosen](interfaces-1-selection.md). Selection by
+   argument and by result, ambiguity, most-specific-wins, how a signature moves
+   the choice, and where an `impl` may live.
+2. [Type Constructors and Several Parameters](interfaces-2-shapes.md). Kinds,
+   `Mappable` and `Foldable` for your own types, `Index` and `FromEntries`,
+   defaults, and interfaces that require others.
+3. [A Thenable of Your Own](interfaces-3-thenable.md). What `do` asks for, a
+   worked implementation, the three laws, and the deferred family for types that
+   hold a function.
+
+**Writing and running programs.** One chapter each, in no particular order.
+
+- [Layout](layout.md). The indentation rule: what opens a block, what continues
+  a line, and how to read the errors.
+- [Testing in Depth](testing.md). Failures, generators and shrinking, seeds, and
+  test files that see a module's private names.
+- [Engines and Targets](engines-and-targets.md). How `run`, `build` and
+  WebAssembly differ, which primitives each provides, and checking a program
+  against a target.
+- [Projects with Dependencies](projects-with-dependencies.md). A library, an
+  application that depends on it, and what the boundary between them enforces.
+
+**Working with the machine.**
+
+- [Bytes and Binary Formats](bytes-and-binary-formats.md). Sized integers,
+  `Bytes`, and encoding and decoding a binary layout.
+- [Calling C](foreign-functions.md). Declaring and linking a foreign function,
+  what can cross the boundary, and what the `FFI` label does not promise.
 
 **Playground graphics.** [Canvas Animation](playground-animation.md) introduces
 pure pictures, time and pointer input, retained simulation models, and the

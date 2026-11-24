@@ -69,6 +69,7 @@ The guide's sequel: each topic (effects first) is a run of chapters that starts 
 | Doc | What it is | Status |
 |-----|------------|--------|
 | [`00-about.md`](advanced/00-about.md) | Advanced Topics | — |
+| [`bytes-and-binary-formats.md`](advanced/bytes-and-binary-formats.md) | Bytes and Binary Formats | — |
 | [`effects-1-rows.md`](advanced/effects-1-rows.md) | Effects I: What the Row Says | — |
 | [`effects-2-polymorphism.md`](advanced/effects-2-polymorphism.md) | Effects II: Effect Polymorphism | — |
 | [`effects-3-labels.md`](advanced/effects-3-labels.md) | Effects III: Labels, Manifests, and the Host | — |
@@ -76,7 +77,15 @@ The guide's sequel: each topic (effects first) is a run of chapters that starts 
 | [`effects-5-data.md`](advanced/effects-5-data.md) | Effects V: Authority in Data | — |
 | [`effects-6-indexed.md`](advanced/effects-6-indexed.md) | Effects VI: Effect-Indexed Types | — |
 | [`effects-7-reference.md`](advanced/effects-7-reference.md) | Effects VII: Reference and Open Edges | — |
+| [`engines-and-targets.md`](advanced/engines-and-targets.md) | Engines and Targets | — |
+| [`foreign-functions.md`](advanced/foreign-functions.md) | Calling C | — |
+| [`interfaces-1-selection.md`](advanced/interfaces-1-selection.md) | Interfaces I: How an Implementation Is Chosen | — |
+| [`interfaces-2-shapes.md`](advanced/interfaces-2-shapes.md) | Interfaces II: Type Constructors and Several Parameters | — |
+| [`interfaces-3-thenable.md`](advanced/interfaces-3-thenable.md) | Interfaces III: A Thenable of Your Own | — |
+| [`layout.md`](advanced/layout.md) | Layout: How Indentation Is Read | — |
 | [`playground-animation.md`](advanced/playground-animation.md) | Canvas Animation in the Playground | — |
+| [`projects-with-dependencies.md`](advanced/projects-with-dependencies.md) | Projects with Dependencies | — |
+| [`testing.md`](advanced/testing.md) | Testing in Depth | — |
 
 ### design — open/partial work
 
