@@ -747,18 +747,27 @@ test "the effect-row detector finds rows in dbfile" = whenSpawned
     let dbfile = filter ((m, _) => m == "dbfile") rows
     expectTrue (count hasRow (map snd dbfile) >= 8))
 
-test "every FileRead and FileWrite label in dbfile names its path" = whenSpawned
+-- The two bindings whose row is the bare `FileRead`: a resolved sibling name
+-- extends no bound path, so no narrower row admits it.
+bareRowBindings : List String
+bareRowBindings = ["refuseSiblingsResolved", "refuseSiblingAt"]
+
+isBareRowBinding : String -> Bool
+isBareRowBinding sig = any (n => startsWith "\{n} : " sig) bareRowBindings
+
+test "every FileRead and FileWrite label in dbfile names its path, except the resolved-sibling check's" = whenSpawned
   (signaturesOfKind "lib")
   (rows =>
-    let labels =
+    let sigs = map snd (filter ((m, _) => m == "dbfile") rows)
+    let pathLabels =
       filter
         (l => elem (labelName l) ["FileRead", "FileWrite"])
-        (flatMap
-          (sig => labelsOf sig)
-          (map snd (filter ((m, _) => m == "dbfile") rows)))
+        (flatMap labelsOf (filter (sig => not (isBareRowBinding sig)) sigs))
+    let bareLabels = flatMap labelsOf (filter isBareRowBinding sigs)
     expectAll [
-      expectEqual [] (filter (l => words l == [labelName l]) labels),
-      expectTrue (length labels >= 16),
+      expectEqual [] (filter (l => words l == [labelName l]) pathLabels),
+      expectTrue (length pathLabels >= 16),
+      expectEqual ["FileRead", "FileRead"] bareLabels,
     ])
 
 -- The printed signatures of the library modules and of the top-level programs.
