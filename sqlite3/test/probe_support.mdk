@@ -21,7 +21,9 @@ export
 probeSource : String -> <IO> String
 probeSource name = "\{projectDir ()}/test/probes/\{name}.mdk"
 
--- A spawn that must exit 0, its stdout on success.
+-- | A spawn that must exit 0 (and be found: env answers 127 for a missing
+-- tool); Ok its stdout, or Err naming `what`.
+export
 okStdout : String -> Result String (Int, String, String) -> Result String String
 okStdout what (Err e) = Err "\{what}: could not spawn: \{e}"
 okStdout what (Ok (code, out, err)) =

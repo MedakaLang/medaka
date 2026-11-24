@@ -6,12 +6,18 @@
    (`typeof`, `hex`, `substr`, `changes()`), or arithmetic, and never from a run
    of the binding. The same binary is then run under valgrind memcheck. -}
 
+import list.{filter, findMap, lookup, reverse, sort}
 import probe_support.{
-  buildProbe, gradeLines, inScratch, makeVendor, oracleLine, requireTool,
-  runMemcheck, runProbe
+  buildProbe, gradeLines, inScratch, makeVendor, okStdout, oracleLine,
+  projectDir, requireTool, runMemcheck, runProbe
 }
-import string.{split, toInt}
-import test.{Expectation, expectEach, fail}
+import string as S
+import string.{
+  contains, cutBetween, endsWith, indexOf, isAlphaNum, join, lastIndexOf, lines,
+  replaceAll, split, startsWith, stripPrefix, toChars, toInt, trim, words
+}
+import test.{Expectation, expectEach, expectEqual, expectNoFindings, fail, pass}
+import test_process.{boundedVerbSeconds, medakaBin}
 
 -- # Expected output, one block per probe case
 
@@ -167,3 +173,255 @@ test "raw and cmem rows, memcheck" = inScratch (scratch => match makeVendor ()
   Ok _ => match buildProbe scratch "raw_probe"
     Err e => fail e
     Ok bin => expectEach (gradeAll (runMemcheck bin) cases))
+
+-- # Prototype rows: every extern against the C prototype
+
+-- The C types and what each crosses as: int is I32, unsigned char is U8,
+-- sqlite3_int64 is I64, sqlite3_uint64 is U64, double is Float, a pointer or
+-- size_t is Int, an out-pointer (a pointer to a pointer) is a one-word array,
+-- a function pointer is Int, and void is Unit.
+scalarTypes : List (String, String)
+scalarTypes = [
+  ("unsigned char", "U8"),
+  ("sqlite3_uint64", "U64"),
+  ("sqlite3_int64", "I64"),
+  ("double", "Float"),
+  ("int", "I32"),
+  ("size_t", "Int"),
+]
+
+-- A result of `const char *` is a String only where the library returns static
+-- text; any other pointer, including text that can come from a database, is Int.
+staticTextSymbols : List String
+staticTextSymbols = [
+  "sqlite3_libversion",
+  "sqlite3_sourceid",
+  "sqlite3_errstr",
+]
+
+-- The copy primitives take an array where C takes a pointer: (symbol, index of
+-- the parameter that is a one-word array).
+arrayParameters : List (String, Int)
+arrayParameters = [("memmove", 0), ("memcpy", 1)]
+
+-- The text of `s` without its /* ... */ comments.
+stripComments : String -> String
+stripComments s = match cutBetween "/*" "*/" s
+  Err _ => s
+  Ok (before, _, after) => "\{before} \{stripComments after}"
+
+-- One prototype per entry: the table's lines up to each semicolon, joined, with
+-- comments and the SQLITE_API marker removed.
+prototypeEntries : List String -> List String
+prototypeEntries ls = entriesGo ls "" []
+
+entriesGo : List String -> String -> List String -> List String
+entriesGo [] _ acc = reverse acc
+entriesGo (l :: rest) cur acc
+  | startsWith "#" l || trim l == "" = entriesGo rest cur acc
+  | contains ";" l = entriesGo rest "" (flattenEntry "\{cur} \{l}" :: acc)
+  | otherwise = entriesGo rest "\{cur} \{l}" acc
+
+flattenEntry : String -> String
+flattenEntry s =
+  replaceAll "SQLITE_API " "" (join " " (words (stripComments s)))
+
+isIdentChar : Char -> Bool
+isIdentChar c = isAlphaNum c || c == '_'
+
+-- Splits `const char *name` into (`const char *`, `name`): the trailing
+-- identifier is the name.
+splitName : String -> (String, String)
+splitName s =
+  let t = trim s
+  let start = identStart (toChars t) (S.length t)
+  (trim (S.take start t), S.drop start t)
+
+identStart : Array Char -> Int -> Int
+identStart cs i =
+  if i > 0 && isIdentChar cs[i - 1] then identStart cs (i - 1) else i
+
+typeIs : String -> (String, String) -> Bool
+typeIs decl (c, _) = decl == c || startsWith "\{c} " decl
+
+-- The type word of a scalar parameter or result; a parameter name is dropped.
+scalarOf : String -> String
+scalarOf decl = match find (typeIs (trim decl)) scalarTypes
+  Some (_, medaka) => medaka
+  None => "?\{decl}"
+
+parameterType : String -> String
+parameterType p
+  | contains "(*)" p = "Int"
+  | contains "**" p = "Array Int"
+  | contains "*" p = "Int"
+  | otherwise = scalarOf p
+
+resultType : String -> String -> String
+resultType sym ret
+  | trim ret == "void" = "Unit"
+  | contains "*" ret =
+    if startsWith "const char *" (trim ret) && elem sym staticTextSymbols then
+      "String"
+    else
+      "Int"
+  | otherwise = scalarOf ret
+
+-- Parameter i of `sym` is a one-word array where the table above says so.
+withArrays : String -> Int -> List String -> List String
+withArrays _ _ [] = []
+withArrays sym i (p :: rest) =
+  let t = if elem (sym, i) arrayParameters then "Array Int" else p
+  t :: withArrays sym (i + 1) rest
+
+cut : String -> String -> Result String (String, String)
+cut needle s = match indexOf needle s
+  None => Err "no \{needle} in prototype: \{s}"
+  Some i => Ok (S.take i s, S.drop (i + S.length needle) s)
+
+cutLast : String -> String -> Result String (String, String)
+cutLast needle s = match lastIndexOf needle s
+  None => Err "no closing \{needle} in prototype: \{s}"
+  Some i => Ok (S.take i s, S.drop (i + S.length needle) s)
+
+-- The C symbol of a prototype and the Medaka signature that binds it.
+expectedSignature : String -> Result String (String, String)
+expectedSignature entry = do
+  (head, afterOpen) <- cut "(" entry
+  (inner, _) <- cutLast ")" afterOpen
+  let (ret, sym) = splitName head
+  let declared = map trim (split "," inner)
+  let params =
+    if declared == ["void"] then
+      ["Unit"]
+    else
+      withArrays sym 0 (map parameterType declared)
+  let lib = if startsWith "sqlite3_" sym then "c/sqlite3" else "c/libc"
+  Ok (
+    sym,
+    "\{join " -> " params} -> <FFI \"\{lib}\"> \{resultType sym ret}",
+  )
+
+parseTable : List String -> Result String (List (String, String))
+parseTable [] = Ok []
+parseTable (e :: es) = do
+  one <- expectedSignature e
+  rest <- parseTable es
+  Ok (one :: rest)
+
+-- The bound externs of lib/raw.mdk as (Medaka name, C symbol), in source order.
+boundExterns : String -> List (String, String)
+boundExterns src = boundGo (lines src) None []
+
+boundGo : List String ->
+  Option String ->
+  List (String, String) ->
+  List (String, String)
+boundGo [] _ acc = reverse acc
+boundGo (l :: rest) current acc
+  | startsWith "extern " l = match words l
+    _ :: name :: _ => boundGo rest (Some name) acc
+    _ => boundGo rest current acc
+  | contains "bind c \"" l = match (current, cutBetween "bind c \"" "\"" l)
+    (Some name, Ok (_, sym, _)) => boundGo rest None ((name, sym) :: acc)
+    _ => boundGo rest current acc
+  | otherwise = boundGo rest current acc
+
+-- The signature `medaka check` prints for `name`, if any.
+printedSignature : String -> String -> Option String
+printedSignature checkOut name =
+  findMap (stripPrefix "\{name} : ") (lines checkOut)
+
+symbolOf : (String, String) -> String
+symbolOf (_, sym) = sym
+
+-- A bound extern's printed signature is the one its prototype requires.
+externRow : List (String, String) ->
+  String ->
+  (String, String) ->
+  (String, Expectation)
+externRow table checkOut (name, sym) = (
+  sym,
+  match lookup sym table
+    None => fail "prototypes.txt has no prototype for \{sym}"
+    Some want => match printedSignature checkOut name
+      None => fail "medaka check printed no signature for \{name}"
+      Some got => expectEqual want got,
+)
+
+-- A table entry whose symbol lib/raw.mdk does not bind is stale.
+tableRow : List String -> (String, String) -> (String, Expectation)
+tableRow bound (sym, _) = (
+  "table:\{sym}",
+  if elem sym bound then
+    pass
+  else
+    fail "prototypes.txt names \{sym}, which lib/raw.mdk does not bind",
+)
+
+prototypeRows : String ->
+  String ->
+  List (String, String) ->
+  List (String, Expectation)
+prototypeRows rawSrc checkOut table =
+  let externs = boundExterns rawSrc
+  map (externRow table checkOut) externs
+    ++ map (tableRow (map symbolOf externs)) table
+
+rawPath : Unit -> <IO> String
+rawPath () = "\{projectDir ()}/lib/raw.mdk"
+
+test "every extern in lib.raw matches its C prototype" =
+  match prototypeInputs ()
+    Err e => fail e
+    Ok (rawSrc, checkOut, tableText) =>
+      match parseTable (prototypeEntries (lines tableText))
+        Err e => fail e
+        Ok table => expectEach (prototypeRows rawSrc checkOut table)
+
+prototypeInputs : Unit -> <Exec, IO> Result String (String, String, String)
+prototypeInputs () = do
+  rawSrc <- readFile (rawPath ())
+  tableText <- readFile "\{projectDir ()}/test/prototypes.txt"
+  checkOut <- checkOutput (rawPath ())
+  Ok (rawSrc, checkOut, tableText)
+
+checkOutput : String -> <Exec, IO> Result String String
+checkOutput file =
+  okStdout
+    "medaka check \{file}"
+    (boundedVerbSeconds 120 (medakaBin ()) ["check", file])
+
+-- # No signature of the library names IO
+
+-- A signature that says IO makes a program's file bound vacuous, so the library
+-- signatures name only FFI and the file atoms.
+punctuation : List String
+punctuation = ["<", ">", ",", "(", ")", ":", "|", "-", "=", "{", "}"]
+
+namesIO : String -> Bool
+namesIO line =
+  elem "IO" (words (fold (s c => replaceAll c " " s) line punctuation))
+
+libSources : Unit -> <IO> Result String (List String)
+libSources () =
+  map
+    (names => sort (filter librarySource names))
+    (listDir "\{projectDir ()}/lib")
+
+librarySource : String -> Bool
+librarySource n = endsWith ".mdk" n && not (endsWith "_test.mdk" n)
+
+ioRows : List String -> <Exec, IO> List (String, Expectation)
+ioRows [] = []
+ioRows (f :: fs) =
+  let found =
+    map
+      (out => filter namesIO (lines out))
+      (checkOutput "\{projectDir ()}/lib/\{f}")
+  (f, expectNoFindings "signatures naming IO" found) :: ioRows fs
+
+test "no signature medaka check prints for lib/*.mdk names IO" =
+  match libSources ()
+    Err e => fail e
+    Ok files => expectEach (ioRows files)
