@@ -111,7 +111,7 @@ expectedLib = [
 
 -- | The modules `tls/shell` holds, relative to `tls/`.
 expectedShell : List String
-expectedShell = ["shell/client.mdk"]
+expectedShell = ["shell/client.mdk", "shell/client_async.mdk"]
 
 test "real tree: tls/lib and tls/shell hold exactly the named modules, all scanned, no findings" =
   let r = checkBoundary tlsBoundary
@@ -596,7 +596,7 @@ test "entropy fence: a group import that leaves handshakeEntropy out is accepted
    names them: the only ones of the zone that may import
    `entropyConstructor`. -}
 shellDrivers : List String
-shellDrivers = ["shell/client.mdk"]
+shellDrivers = ["shell/client.mdk", "shell/client_async.mdk"]
 
 {- | The entropy fence over a `tls/shell` module: a driver's imports are
    counted and allowed; any other module is held to the fence of `tls/lib`,

@@ -1,0 +1,342 @@
+{- | The non-blocking driver of `tls/shell/client_async.mdk` against live
+   `openssl s_server` servers, through `connect "localhost"` under
+   `runAsync`, trusting the root the test authority made for each server (a
+   `rootsFromPem` store of it).
+
+   The rows: a P-256 leaf with a line sent and its reversal received over
+   `-rev`, and `close` putting close_notify in the server's `-msg` log; ten
+   lines sent one after the other, each echoed reversed, so the server opens
+   every record the one engine sealed across the awaits between them; a GET
+   over `-www` read until `recv` is `None`, the server's close_notify; two
+   tasks sharing one session under `concurrent`, one sending lines while the
+   other reads the echoes, every line echoed; a send and a receive after
+   `close`, which are `SessionClosed`; a client certificate required
+   (`-Verify 1`), which is the server's certificate_required alert, given
+   again by a later `send` and `recv`; and two connections sending different
+   client randoms (the second field of the server's key-log lines).
+
+   Each connection reads the clock after the server has made its
+   certificates, inside `connect`. Runs natively only: it spawns a process
+   and opens a socket. -}
+import async.{Async, concurrent, runAsync}
+import base64 as B64
+import bytes as B
+import bytes.{Bytes}
+import shell.client_async as A
+import shell.client_async.{AsyncSession}
+import list.{nub}
+import string.{contains, join, lines, reverse, split, startsWith}
+import test.{
+  Expectation, expectAll, expectEqual, expectNotEqual, expectTrue, fail
+}
+import x509.lib.trust.{TrustStore, rootsFromPem}
+import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
+import lib.drive.{TlsError(..)}
+import lib.engine.{Negotiated(..)}
+import testkit.openssl_server.{
+  ClientAuth(..),
+  ServerEnd(..),
+  ServerInfo(..),
+  ServerMode(..),
+  ServerSetup(..),
+  defaultSetup,
+  withScratchServer,
+}
+
+-- # Sessions
+
+-- | The PEM text of a certificate's DER.
+pemOf : Bytes -> String
+pemOf der =
+  "-----BEGIN CERTIFICATE-----\n\{B64.encode der}\n-----END CERTIFICATE-----\n"
+
+-- | The store that trusts the root of the server at `info`.
+storeOf : ServerInfo -> <Trust "custom"> Result String TrustStore
+storeOf info = mapErr display (rootsFromPem (pemOf info.rootDer))
+
+-- | `r` with its error as text.
+asText : Result TlsError a -> Result String a
+asText r = mapErr display r
+
+-- | The most `recv` calls a row makes for one reply.
+maxReads : Int
+maxReads = 64
+
+-- | What a `-rev` server answers to `line`.
+reversal : String -> String
+reversal line = "\{reverse line}\n"
+
+-- | The server's `-msg` line for a close_notify it read.
+closeNotifyRead : String
+closeNotifyRead = "<<< TLS 1.3, Alert [length 0002], warning close_notify"
+
+-- | TLS_CHACHA20_POLY1305_SHA256 and X25519, the one suite and group offered.
+offered : (Int, Int)
+offered = (0x1303, 0x001d)
+
+-- | The number of newlines `text` holds.
+newlines : String -> Int
+newlines text = length (split "\n" text) - 1
+
+-- | Reads until the bytes received hold `wanted` newlines, at most `left`
+-- reads.
+linesReply : AsyncSession h ->
+  Int ->
+  Int ->
+  Bytes ->
+  Async <Clock, Net h | e> (Result TlsError Bytes)
+linesReply session wanted = go
+  where
+    go left got =
+      if newlines (B.decodeUtf8Lossy got) >= wanted || left <= 0 then
+        deferPure (Ok got)
+      else defer
+        next <- A.recv session
+        match next
+          Err e => deferPure (Err e)
+          Ok None => deferPure (Ok got)
+          Ok (Some more) => go (left - 1) (B.concat [got, more])
+
+-- | Reads until `recv` is `None`, at most `left` reads.
+untilNone : AsyncSession h ->
+  Int ->
+  Bytes ->
+  Async <Clock, Net h | e> (Result TlsError (Bytes, Bool))
+untilNone session left got =
+  if left <= 0 then
+    deferPure (Ok (got, False))
+  else defer
+    next <- A.recv session
+    match next
+      Err e => deferPure (Err e)
+      Ok None => deferPure (Ok (got, True))
+      Ok (Some more) => untilNone session (left - 1) (B.concat [got, more])
+
+-- | Sends `line` and a newline, and the reply the server gives.
+echoed : AsyncSession h ->
+  String ->
+  Async <Clock, Net h | e> (Result TlsError String)
+echoed session line = defer
+  sent <- A.send session (B.encodeUtf8 "\{line}\n")
+  match sent
+    Err e => deferPure (Err e)
+    Ok () => defer
+      reply <- linesReply session 1 maxReads empty
+      deferPure (map B.decodeUtf8Lossy reply)
+
+-- | Each line sent and its reply, in order.
+echoAll : AsyncSession h ->
+  List String ->
+  Async <Clock, Net h | e> (Result TlsError (List String))
+echoAll _ [] = deferPure (Ok [])
+echoAll session (line :: rest) = defer
+  reply <- echoed session line
+  match reply
+    Err e => deferPure (Err e)
+    Ok text => defer
+      replies <- echoAll session rest
+      deferPure (map (text :: _) replies)
+
+-- | Opens a session with the server at `info`, runs `body` over it, closes
+-- it, and gives what the handshake agreed and what `body` returned.
+sessionOf : ServerInfo ->
+  TrustStore ->
+  (AsyncSession "localhost" -> Async <Clock, Net "localhost", Rand | e> (Result TlsError a)) ->
+  Async <Clock, Net "localhost", Rand | e> (Result TlsError (Negotiated, a))
+sessionOf info store body = defer
+  opened <- A.connect "localhost" info.port store
+  match opened
+    Err e => deferPure (Err e)
+    Ok session => defer
+      let agreed = A.negotiated session
+      outcome <- body session
+      closed <- A.close session
+      deferPure (do
+        value <- outcome
+        () <- closed
+        Ok (agreed, value))
+
+-- | `check` of what `body` returns over a session with the server of
+-- `setup` and what the server left, or the failure to run it.
+liveRow : ServerSetup ->
+  (AsyncSession "localhost" -> Async <Clock, Net "localhost", Rand> (Result TlsError a)) ->
+  ((Negotiated, a) -> ServerEnd -> Expectation) ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
+liveRow setup body check =
+  let run =
+    info => do
+      store <- storeOf info
+      asText (runAsync (sessionOf info store body))
+  match withScratchServer setup run
+    Err why => fail why
+    Ok (outcome, ended) => check outcome ended
+
+test "live: a P-256 leaf, a line sent and its reversal received, close_notify sent" =
+  liveRow
+    defaultSetup
+    (session => echoed session "hello, tls")
+    ((agreed, reply) ended => expectAll [
+      expectEqual offered (
+        (agreed : Negotiated).cipherSuite,
+        (agreed : Negotiated).group,
+      ),
+      expectEqual (reversal "hello, tls") reply,
+      expectTrue (contains closeNotifyRead (ended : ServerEnd).stdout),
+    ])
+
+-- | The ten lines of the ten-send row.
+tenLines : List String
+tenLines = map (i => "line \{i} of ten") [1..=10]
+
+test "live: ten lines sent one after the other, each echoed reversed" =
+  liveRow
+    defaultSetup
+    (session => echoAll session tenLines)
+    ((_, replies) _ => expectEqual (map reversal tenLines) replies)
+
+test "live: a GET over -www is read until recv is None, the server's close_notify" =
+  liveRow
+    { defaultSetup | mode = WebPage }
+    (session => defer
+      sent <- A.send session (B.encodeUtf8 "GET / HTTP/1.0\r\n\r\n")
+      match sent
+        Err e => deferPure (Err e)
+        Ok () => untilNone session maxReads empty)
+    ((_, (page, ended)) _ => expectAll [
+      expectTrue ended,
+      expectTrue (startsWith "HTTP/1.0 200 ok" (B.decodeUtf8Lossy page)),
+      expectTrue (contains "</pre>" (B.decodeUtf8Lossy page)),
+    ])
+
+-- | The lines the two-task row sends.
+sharedLines : List String
+sharedLines = map (i => "shared line \{i}") [1..=20]
+
+-- | Sends every line, one `send` each, and gives no bytes.
+sendLines : AsyncSession h ->
+  List String ->
+  Async <Clock, Net h | e> (Result TlsError Bytes)
+sendLines _ [] = deferPure (Ok empty)
+sendLines session (line :: rest) = defer
+  sent <- A.send session (B.encodeUtf8 "\{line}\n")
+  match sent
+    Err e => deferPure (Err e)
+    Ok () => sendLines session rest
+
+{- | The two tasks of the shared-session row: one sends the lines, the other
+   reads until it holds a reply for each. The reader starts first, so it is
+   parked in `recv` while the sender seals records and writes them. -}
+sharedSession : AsyncSession h ->
+  Async <Clock, Net h | e> (Result TlsError (List (Result TlsError Bytes)))
+sharedSession session = defer
+  both <- concurrent [
+    linesReply session (length sharedLines) (maxReads * 2) empty,
+    sendLines session sharedLines,
+  ]
+  deferPure (Ok both)
+
+test "live: two tasks share one session, one sends lines and one reads the echoes, every line echoed" = liveRow
+  defaultSetup
+  sharedSession
+  ((_, both) _ => match both
+    [Ok received, Ok sentNothing] => expectAll [
+      expectEqual
+        (join "" (map reversal sharedLines))
+        (B.decodeUtf8Lossy received),
+      expectEqual empty sentNothing,
+    ]
+    other => fail "the two tasks ended as \{debug other}")
+
+test "live: a send after close is SessionClosed, and so is a recv" =
+  let run =
+    info => do
+      store <- storeOf info
+      asText
+        (runAsync (defer
+          opened <- A.connect "localhost" info.port store
+          match opened
+            Err e => deferPure (Err e)
+            Ok session => defer
+              _ <- A.close session
+              sent <- A.send session (B.encodeUtf8 "late\n")
+              received <- A.recv session
+              deferPure (Ok (sent, received))))
+  match withScratchServer defaultSetup run
+    Err why => fail why
+    Ok ((sent, received), _) => expectAll [
+      expectEqual (Err SessionClosed) sent,
+      expectEqual (Err SessionClosed) received,
+    ]
+
+{- | A session with the server at `info`: what its first `recv` gives, and
+   then a `send` and a `recv` after it. The server's alert comes after the
+   client's Finished, so `connect` completes first. -}
+afterAlert : ServerInfo ->
+  TrustStore ->
+  Async <Clock, Net "localhost", Rand> (Result TlsError (Result TlsError (Option Bytes), Result TlsError Unit, Result TlsError (Option Bytes)))
+afterAlert info store = defer
+  opened <- A.connect "localhost" info.port store
+  match opened
+    Err e => deferPure (Err e)
+    Ok session => defer
+      first <- A.recv session
+      sent <- A.send session (B.encodeUtf8 "late\n")
+      again <- A.recv session
+      deferPure (Ok (first, sent, again))
+
+-- | The server's certificate_required alert.
+requiredAlert : TlsError
+requiredAlert =
+  PeerAlert Alert { level = Fatal, description = CertificateRequired }
+
+test "live: a client certificate required ends with the server's certificate_required alert, which sticks" =
+  let run =
+    info => do
+      store <- storeOf info
+      asText (runAsync (afterAlert info store))
+  match withScratchServer { defaultSetup | clientAuth = RequireCertificate } run
+    Err why => fail why
+    Ok ((first, sent, again), _) => expectAll [
+      expectEqual (Err requiredAlert) first,
+      expectEqual (Err requiredAlert) sent,
+      expectEqual (Err requiredAlert) again,
+    ]
+
+-- | The client randoms of a key log: the second field of each line that is
+-- not a `#` comment.
+clientRandoms : String -> List String
+clientRandoms keyLog =
+  lines keyLog
+    |> filter (line => not (startsWith "#" line))
+    |> filterMap (line => match split " " line
+      _ :: random :: _ => Some random
+      _ => None)
+    |> nub
+
+-- | The client randoms the server of one connection logged.
+randomsOfOne : Unit ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Result String (List String)
+randomsOfOne _ =
+  let run =
+    info => do
+      store <- storeOf info
+      asText
+        (runAsync (defer
+          opened <- A.connect "localhost" info.port store
+          match opened
+            Err e => deferPure (Err e)
+            Ok session => A.close session))
+  map
+    (((), ended) => clientRandoms ended.keyLog)
+    (withScratchServer defaultSetup run)
+
+test "live: two connections send different client randoms" = match (
+  randomsOfOne (),
+  randomsOfOne (),
+)
+  (Ok [first], Ok [second]) => expectNotEqual first second
+  (Ok one, Ok two) =>
+    fail
+      "each key log should hold one client random, not \{debug one} and \{debug two}"
+  (Err why, _) => fail why
+  (_, Err why) => fail why

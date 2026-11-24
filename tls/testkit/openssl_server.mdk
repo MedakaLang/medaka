@@ -42,6 +42,14 @@
    `openssl` missing, or unable to make the authority or start, is an
    `Err` that names the tool: the live test fails, it never skips.
 
+   The bracket itself is `withLaunch`, which starts any program that prints
+   an `ACCEPT <host>:<port>` line: a `Launch` names the tool, its arguments,
+   its directory, whether its standard input stays open, the seconds it is
+   given to exit by itself before it is terminated, and its key log. A peer
+   that never exits by itself is given none (`waitSeconds = 0`) and is
+   terminated, then killed, as soon as `body` is done. `withServer` is
+   `withLaunch` over `openssl s_server`, after the authority is made.
+
    The server's synchronous handle (`process.start`, `tryRead`, `pollExit`,
    `signal`) is the vehicle, rather than `process_async`: one child, one
    reader, and a plain loop that polls and sleeps ten milliseconds, so the
@@ -126,6 +134,21 @@ public export data ServerEnd = ServerEnd {
   keyLog : String,
 }
 
+{- | A program the bracket starts: how its messages name it, the tool on
+   `PATH` it runs, its arguments and directory, whether its standard input
+   stays open (a program that stops at its input's end), the seconds it has
+   to exit by itself once `body` is done, and where it writes a key log (a
+   path that is never written reads as empty). -}
+public export data Launch = Launch {
+  peerName : String,
+  toolName : String,
+  arguments : List String,
+  workDir : String,
+  holdsStdin : Bool,
+  waitSeconds : Int,
+  logPath : String,
+}
+
 -- | The seconds the server has to print its port.
 startSeconds : Int
 startSeconds = 10
@@ -191,20 +214,20 @@ serverArgs dir setup =
     ]
     ++ setupArgs setup
 
--- | The absolute path of the `openssl` on PATH. `process.start` takes an
--- absolute program path only.
-locateOpenssl : Unit -> <Exec> Result String String
-locateOpenssl () = match boundedVerbSeconds 10 "sh" ["-c", "command -v openssl"]
+-- | The absolute path of `tool` on PATH. `process.start` takes an absolute
+-- program path only.
+locateTool : String -> <Exec> Result String String
+locateTool tool = match boundedVerbSeconds 10 "sh" ["-c", "command -v \{tool}"]
   Err e =>
     Err
-      "could not look for openssl: \{e}. The live loopback test needs the `openssl` command line tool."
+      "could not look for \{tool}: \{e}. The live test needs the `\{tool}` command line tool."
   Ok (0, out, _) =>
     if startsWith "/" (trim out) then
       Ok (trim out)
     else
-      Err (toolFailure "lookup" 0 "`command -v openssl` named no file")
+      Err (toolFailure "lookup" 0 "`command -v \{tool}` named no file")
   Ok (code, _, err) =>
-    Err (toolFailure "lookup" code "`command -v openssl` found nothing \{err}")
+    Err (toolFailure "lookup" code "`command -v \{tool}` found nothing \{err}")
 
 -- # Output
 
@@ -251,13 +274,15 @@ pause _ = sleep (millis 10)
 late : Float -> Int -> <Clock> Bool
 late t0 secs = elapsedSince t0 > intToFloat secs
 
--- | Waits for the `ACCEPT` line, draining both streams.
-awaitPort : Process p ->
+-- | Waits for the `ACCEPT` line of the program `name`, draining both
+-- streams.
+awaitPort : String ->
+  Process p ->
   Ref Bytes ->
   Ref Bytes ->
   Float ->
   <Exec p, Clock> Result String Int
-awaitPort p out err t0 = go ()
+awaitPort name p out err t0 = go ()
   where
     go _ = do
       () <- drainBoth p out err
@@ -266,10 +291,9 @@ awaitPort p out err t0 = go ()
         None =>
           if late t0 startSeconds then
             Err
-              "openssl s_server printed no ACCEPT line in \{intToString startSeconds} s"
+              "\{name} printed no ACCEPT line in \{intToString startSeconds} s"
           else match pollExit p
-            Ok (Some _) =>
-              Err "openssl s_server exited before it printed a port"
+            Ok (Some _) => Err "\{name} exited before it printed a port"
             _ =>
               pause ()
               go ()
@@ -296,17 +320,18 @@ awaitExit p out err secs t0 = go ()
             pause ()
             go ()
 
-{- | Stops `p`: waits for its own exit, then terminates it, then kills it, and
-   releases the handle. The status is `None` when the server had to be
-   killed and did not report one. -}
+{- | Stops `p`: waits `exitWait` seconds for its own exit, then terminates it,
+   then kills it, and releases the handle. The status is `None` when the
+   server had to be killed and did not report one. -}
 finish : Process p ->
   Ref Bytes ->
   Ref Bytes ->
+  Int ->
   String ->
   <Exec p, Clock, FileRead> ServerEnd
-finish p out err keyLogPath =
+finish p out err exitWait keyLogPath =
   let waitFor secs = awaitExit p out err secs (monotonic ())
-  let (status, killed) = match waitFor exitSeconds
+  let (status, killed) = match waitFor exitWait
     Some s => (Some s, False)
     None =>
       bestEffort
@@ -331,6 +356,26 @@ finish p out err keyLogPath =
 
 -- # The bracket
 
+{- | Starts `launch`, runs `body` on the port it prints, and stops it: the
+   stop runs whatever `body` gave. The result is `body`'s value and what the
+   program left. An `Err` of `body` or of the wait for the port carries the
+   program's output; an `Err` of the start itself is a fixed message that
+   names the tool. -}
+export
+withLaunch : Launch ->
+  (Int -> <e> Result String a) ->
+  <Exec, Clock, FileRead | e> Result String (a, ServerEnd)
+withLaunch launch body = do
+  path <- locateTool launch.toolName
+  match start path (options launch)
+    Err (StartRejected why) =>
+      Err
+        "\{launch.peerName} could not be started (\{rejection why}): the `\{launch.toolName}` command line tool is needed on PATH"
+    Err (StartCleanupPending why _) =>
+      Err
+        "\{launch.peerName} could not be started (\{rejection why}) and the half-launched process may still run: stop any `\{launch.peerName}` left (`pgrep -a \{launch.toolName}`) and run the test again"
+    Ok p => runStarted p launch body
+
 {- | Starts the server in `dir` (the caller makes and removes it), runs `body`
    on its port, and stops the server. The result is `body`'s value and what
    the server left. An `Err` of `body` or of the wait for the port carries the
@@ -342,16 +387,13 @@ withServer : String ->
   (ServerInfo -> <e> Result String a) ->
   <Exec, Clock, FileRead, FileWrite | e> Result String (a, ServerEnd)
 withServer dir setup body = do
-  path <- locateOpenssl ()
   rootDer <- makeAuthority dir setup.leaf
-  match start path (options dir setup)
-    Err (StartRejected why) =>
-      Err
-        "openssl s_server could not be started (\{rejection why}): the `openssl` command line tool is needed on PATH"
-    Err (StartCleanupPending why _) =>
-      Err
-        "openssl s_server could not be started (\{rejection why}) and the half-launched process may still run: stop any `openssl s_server` left (`pgrep -a openssl`) and run the test again"
-    Ok p => runStarted p dir rootDer body
+  let keyLogPath = "\{dir}/keylog.txt"
+  withLaunch (serverLaunch dir setup) (port => body ServerInfo {
+    port = port,
+    keyLogPath = keyLogPath,
+    rootDer = rootDer,
+  })
 
 {- | `withServer` in a scratch directory made for the call and removed after
    it. A directory that cannot be removed is an `Err`, which names the
@@ -374,38 +416,44 @@ rejection (SpawnFailed _ code detail) = "errno \{intToString code}: \{detail}"
 rejection (InvalidSpawn detail) = "invalid spawn: \{detail}"
 rejection _ = "another launch error"
 
-options : String -> ServerSetup -> SpawnOptions
-options dir setup = SpawnOptions {
-  argv = serverArgs dir setup,
-  cwd = dir,
+-- | The launch of `openssl s_server` for `setup`, in `dir`.
+serverLaunch : String -> ServerSetup -> Launch
+serverLaunch dir setup = Launch {
+  peerName = "openssl s_server",
+  toolName = "openssl",
+  arguments = serverArgs dir setup,
+  workDir = dir,
+  holdsStdin = readsInput setup.mode,
+  waitSeconds = exitSeconds,
+  logPath = "\{dir}/keylog.txt",
+}
+
+options : Launch -> SpawnOptions
+options launch = SpawnOptions {
+  argv = launch.arguments,
+  cwd = launch.workDir,
   env = [],
-  stdin = if readsInput setup.mode then Piped else Null,
+  stdin = if launch.holdsStdin then Piped else Null,
   stdout = Piped,
   stderr = Piped,
   group = OwnGroup,
 }
 
--- | The body of `withServer` once the process exists: the stop runs whatever
+-- | The body of `withLaunch` once the process exists: the stop runs whatever
 -- `body` gave.
 runStarted : Process p ->
-  String ->
-  Bytes ->
-  (ServerInfo -> <e> Result String a) ->
+  Launch ->
+  (Int -> <e> Result String a) ->
   <Exec p, Clock, FileRead | e> Result String (a, ServerEnd)
-runStarted p dir rootDer body =
+runStarted p launch body =
   let out = Ref empty
   let err = Ref empty
-  let keyLogPath = "\{dir}/keylog.txt"
   let ran = do
-    port <- awaitPort p out err (monotonic ())
-    body ServerInfo {
-      port = port,
-      keyLogPath = keyLogPath,
-      rootDer = rootDer,
-    }
-  let ended = finish p out err keyLogPath
+    port <- awaitPort launch.peerName p out err (monotonic ())
+    body port
+  let ended = finish p out err launch.waitSeconds launch.logPath
   match ran
     Ok value => Ok (value, ended)
     Err why =>
       Err
-        "\{why}\nopenssl s_server stdout: \{ended.stdout}\nstderr: \{ended.stderr}"
+        "\{why}\n\{launch.peerName} stdout: \{ended.stdout}\nstderr: \{ended.stderr}"
