@@ -3546,52 +3546,54 @@ committedLine : String -> String -> String -> String
 committedLine label sibling why =
   "\{label} exit=0 Error: cannot commit x.db: x.db\{sibling} \{why} untouched"
 
-sweepRefused : String -> String -> String
-sweepRefused suffix source =
-  "for s in exist zero missing; do for v in read write; do refused \"$s/$v\" $s \{suffix} \{source} \"$(sqlfor $s $v)\"; done; done"
+-- `tag` starts every label, so two sweeps of one row print different lines.
+sweepRefused : String -> String -> String -> String
+sweepRefused tag suffix source =
+  "for s in exist zero missing; do for v in read write; do refused \"\{tag}$s/$v\" $s \{suffix} \{source} \"$(sqlfor $s $v)\"; done; done"
 
-sweepCommitted : String -> String -> String
-sweepCommitted suffix source =
-  "for s in exist zero missing; do committed \"$s/commit\" $s \{suffix} \{source}; done"
+sweepCommitted : String -> String -> String -> String
+sweepCommitted tag suffix source =
+  "for s in exist zero missing; do committed \"\{tag}$s/commit\" $s \{suffix} \{source}; done"
 
-refusedLines : String -> String -> List String
-refusedLines suffix why =
+refusedLines : String -> String -> String -> List String
+refusedLines tag suffix why =
   flatLines
     (map
-      (s => map (v => refusedLine "\{s}/\{v}" suffix why) ["read", "write"])
+      (s =>
+        map (v => refusedLine "\{tag}\{s}/\{v}" suffix why) ["read", "write"])
       siblingStates)
 
-committedLines : String -> String -> List String
-committedLines suffix why =
-  map (s => committedLine "\{s}/commit" suffix why) siblingStates
+committedLines : String -> String -> String -> List String
+committedLines tag suffix why =
+  map (s => committedLine "\{tag}\{s}/commit" suffix why) siblingStates
 
 test "a hot journal beside the database is refused by a read and a write, whether or not the database exists, and nothing is touched" =
   scriptTest
-    (join "\n" [siblingPrelude, sweepRefused "-journal" "hot.db-journal"])
-    (["pair: d9d505f920a163d7"] ++ refusedLines "-journal" journalWhy)
+    (join "\n" [siblingPrelude, sweepRefused "" "-journal" "hot.db-journal"])
+    (["pair: d9d505f920a163d7"] ++ refusedLines "" "-journal" journalWhy)
 
 test "a hot journal beside the database is refused by commit, whether or not the database exists, and nothing is touched" =
   commitScriptTest
-    (join "\n" [siblingPrelude, sweepCommitted "-journal" "hot.db-journal"])
-    (committedLines "-journal" journalWhy)
+    (join "\n" [siblingPrelude, sweepCommitted "" "-journal" "hot.db-journal"])
+    (committedLines "" "-journal" journalWhy)
 
 test "a -wal that starts with a WAL magic is refused by a read and a write, whether or not the database exists, and nothing is touched" =
   scriptTest
     (join "\n" [
       siblingPrelude,
-      sweepRefused "-wal" "w_82",
-      sweepRefused "-wal" "w_83",
+      sweepRefused "w82:" "-wal" "w_82",
+      sweepRefused "w83:" "-wal" "w_83",
     ])
-    (refusedLines "-wal" walWhy)
+    (refusedLines "w82:" "-wal" walWhy ++ refusedLines "w83:" "-wal" walWhy)
 
 test "a -wal that starts with a WAL magic is refused by commit, whether or not the database exists, and nothing is touched" =
   commitScriptTest
     (join "\n" [
       siblingPrelude,
-      sweepCommitted "-wal" "w_82",
-      sweepCommitted "-wal" "w_83",
+      sweepCommitted "w82:" "-wal" "w_82",
+      sweepCommitted "w83:" "-wal" "w_83",
     ])
-    (committedLines "-wal" walWhy)
+    (committedLines "w82:" "-wal" walWhy ++ committedLines "w83:" "-wal" walWhy)
 
 -- The refusal is on the first bytes alone, so a journal that holds only the
 -- magic or a header with no records is refused, although `sqlite3` deletes both
