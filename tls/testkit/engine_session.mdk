@@ -35,6 +35,7 @@ import lib.engine.{
   configFor,
   start,
 }
+import lib.handshake.{Frame, emptyJoiner, popFrame, pushFragment}
 import lib.handshake_rules.{Reason(..)}
 import lib.key_schedule.{nextTrafficSecret}
 import lib.record.{Record, nextRecord}
@@ -166,6 +167,22 @@ ticketMessage =
       vectorOf 2 (asBytes [3, 4, 5]),
       vectorOf 2 none,
     ])
+
+{- | The frame of the one framed message `message`, as the joiner of
+   `lib.handshake` cuts it. A message with a header the codec refuses, or
+   that is cut short, is an `Err`. -}
+export
+frameOf : Bytes -> Result String Frame
+frameOf message = do
+  joiner <- mapErr
+    (why => "the message is refused: \{debug why}")
+    (pushFragment message emptyJoiner)
+  popped <- mapErr
+    (why => "the header is refused: \{debug why}")
+    (popFrame joiner)
+  match popped
+    Some (frame, _) => Ok frame
+    None => Err "the message is cut short"
 
 -- | The secret `n` generations after `secret` (RFC 8446 § 7.2).
 export

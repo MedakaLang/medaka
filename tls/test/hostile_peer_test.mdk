@@ -102,6 +102,7 @@ import testkit.engine_fixture as ES
 import testkit.engine_session.{
   Seen(..),
   endingIn,
+  frameOf,
   isNoIssuer,
   recordEnds,
   seenOf,
@@ -165,13 +166,10 @@ finishedAt = 3
 -- | The certificates of a Certificate message, as DER.
 derOf : Bytes -> Result String (List Bytes)
 derOf message = do
+  frame <- frameOf message
   parsed <- mapErr
     (why => "the Certificate is refused: \{debug why}")
-    (messageOf hashLength Frame {
-      msgType = CertificateType,
-      body = B.drop headerSize message,
-      encoding = message,
-    })
+    (messageOf hashLength frame)
   match parsed
     CertificateMessage c => Ok (map (e => e.certData) c.entries)
     _ => Err "the message is not a Certificate"

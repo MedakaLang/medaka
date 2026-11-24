@@ -35,6 +35,9 @@
    path, so a `ServerMode` is one of the three the server runs: `Reversed`
    (`-rev`), `Plain` (neither) and `Stateless` (`-stateless`).
 
+   `withScratchServer setup body` is `withServer` in a scratch directory it
+   makes and removes, for a caller that has no use for the directory.
+
    `openssl` missing, or unable to make the authority or start, is an
    `Err` that names the tool: the live test fails, it never skips.
 

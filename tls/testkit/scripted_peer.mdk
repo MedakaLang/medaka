@@ -8,7 +8,10 @@
    it, up to its Finished. A `Peer` is that and nothing more, so a mutation
    is a function over it: `replaceAt`, `dropAt`, `swapAt`, `truncateAt` and
    `insertMessage` act on the messages of the flight, `withHello` on the
-   ServerHello.
+   ServerHello. An index outside the flight, or outside the bytes `flippedAt`
+   acts on, fails the test at the call with the name of the mutation, the
+   index and the size: a mutation that changed nothing would let a row that
+   expects acceptance pass for the wrong reason.
 
    `refinish` recomputes the Finished over the transcript the peer now
    holds, with the server's handshake traffic secret, so a mutation of an
@@ -28,8 +31,9 @@
    test cuts or adds to that list with the helpers below: `inRecords` cuts
    a message into records of a given size, and `Tampered` flips the last
    byte of one record. `renderClear` renders pieces that are all in the
-   clear, which needs no peer. `clientSecretOf` gives the secret the engine
-   seals its own records under, to open an alert it sent.
+   clear, which needs no peer. `serverSecretOf` gives the secret the peer
+   seals under and `clientSecretOf` the one the engine seals its own records
+   under, to open an alert it sent.
 
    Records are sealed here with the AEAD of `xcrypto`, not with
    `lib.record_protection`, so a record the engine opens was not made by the
@@ -49,7 +53,6 @@ import lib.handshake.{
   HandshakeType(..),
   Joiner,
   emptyJoiner,
-  headerSize,
   popFrame,
   pushFragment,
 }
@@ -79,7 +82,7 @@ import lib.record.{
 import lib.record_protection.{Protection, protectionOf, unprotect}
 import lib.transcript.{addMessage, emptyTranscript, transcriptHash}
 import testkit.build.{handshakeOf, uint16, uint8}
-import testkit.engine_session.{generation, recordsIn}
+import testkit.engine_session.{frameOf, generation, recordsIn}
 
 -- # The peer
 
@@ -152,13 +155,10 @@ isFinished message = map U8.toInt (B.get 0 message) == Some finishedType
 -- | The framed ServerHello as a message the rules read.
 serverHelloOf : Bytes -> Result String ServerHello
 serverHelloOf hello = do
+  frame <- frameOf hello
   message <- mapErr
     (why => "the ServerHello is refused: \{debug why}")
-    (messageOf hashLength Frame {
-      msgType = ServerHelloType,
-      body = B.drop headerSize hello,
-      encoding = hello,
-    })
+    (messageOf hashLength frame)
   match message
     ServerHelloMessage sh => Ok sh
     _ => Err "the first record of the server is not a ServerHello"
