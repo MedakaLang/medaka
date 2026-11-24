@@ -3913,15 +3913,6 @@ fuzzPins = [
   pin "blobfn" SilentWrite 1 blobRawLabel,
 ]
 
--- The wrong facts of a rewrite, as the labels name them.  A pin that waits for
--- several lists each.
-textFact : String
-textFact = "CREATE TABLE stores the canonical text"
-
--- The label of a pin that waits for the rewrite to be fixed on `facts`.
-deferredOn : List String -> String
-deferredOn facts = "OPEN-deferred: \{join "; " facts}"
-
 -- The non-agreeing verdicts of the fixed seed's cases, by family.  A hex
 -- `LIMIT` or `OFFSET` bound that is negative or past 63 bits is declined by
 -- design (K2); a fix that makes the library read one reds the pin until it goes.
@@ -3934,7 +3925,6 @@ fixedSeedPins = [pin "join-on" Loud 1 k10Label, pin "hex" Loud 7 "K2"]
 -- (K13).
 imageSeedPins : List Pin
 imageSeedPins = [
-  pin "ddl" SilentWrite 30 (deferredOn [textFact]),
   pin "ddl" LoudUnsupported 14 "K13",
   pin "ddl" BothRefuseCode 3 "K13",
   pin "grow" LoudUnsupported 26 "K13",

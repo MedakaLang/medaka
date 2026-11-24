@@ -97,7 +97,6 @@ import lib.catalog.{
   entries,
   hasIndexes,
   isRowidName,
-  renderCreate,
   tableAlias,
   tableName,
   tableNamed,
@@ -833,15 +832,9 @@ dupKeyName (Some (_, name)) = name
 --   (sqlite3 says `table t already exists`), never a silent replacement.  On
 --   `emptyDb` the result is a fresh single-table database.
 --
---   The stored `CREATE` text is `renderCreate t`, NOT the user's verbatim SQL.
---   `sqlite3` reads it back to the same column names and order, the same NOT
---   NULL flags and rowid alias, and declared types of the same affinity.  The
---   type text is rewritten: bare type words are upper-cased, a size is re-spaced
---   (`VARCHAR ( 10 )` becomes `VARCHAR(10)`), and a bracket or backtick quote
---   becomes double quotes.  What the statement said
---   beyond that is not kept: a `CONSTRAINT` name, a table-level primary key
---   (rendered as a column key on the alias), comments and white space.  A table
---   with any other constraint has a write blocker and is refused.
+--   The stored `CREATE` text is `t.createSql`: for a table read from a
+--   statement, the text `sqlite3` stores (`createTableP`).  A table with a
+--   constraint this library does not enforce has a write blocker and is refused.
 export
 createTable : Db -> Table -> Result DbError Db
 createTable db t = match writableTable t
@@ -853,12 +846,9 @@ createTable db t = match writableTable t
     bytes <- build (withEntry (freshEntry t) img)
     fromBytes bytes
 
--- The new table as an entry: no rows, its stored text `renderCreate t`.
+-- The new table as an entry: no rows, its stored text `t.createSql`.
 freshEntry : Table -> Entry
-freshEntry t = TableEntry TableImage { table = renderedTable t, rows = [] }
-
-renderedTable : Table -> Table
-renderedTable t = { t | createSql = renderCreate t }
+freshEntry t = TableEntry TableImage { table = t, rows = [] }
 
 -- The image with `e` after its last entry, where `sqlite3` adds a new table.
 withEntry : Entry -> DbImage -> DbImage
