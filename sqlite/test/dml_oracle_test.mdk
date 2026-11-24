@@ -1681,7 +1681,7 @@ geometryBytes db = do
   root <- sqlite3Query db "SELECT rootpage FROM sqlite_master WHERE name = 'u';"
   let page = 256 * a[16] + a[17]
   let size = if page == 1 then 65536 else page
-  let at = (optionOr 0 (toInt (trim root)) - 1) * size + 5
+  let at = max 0 ((optionOr 0 (toInt (trim root)) - 1) * size + 5)
   Ok (fileSlice 16 18 a ++ fileSlice 20 21 a ++ fileSlice at (at + 2) a)
 
 geometryRow : String ->
