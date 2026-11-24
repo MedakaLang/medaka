@@ -1266,13 +1266,25 @@ over the fixture and over a store of 1,000 records written by the layout-1
 binary. Nothing has been run against a live box's data directory; the first run
 on it is the operator's, after the rehearsal on a copy.
 
+**A large store.** The verb plans twice: before it takes the lock, and again
+under it, because the directory could have changed while a stale lock was
+waited out. The second plan loads the repository, the blobs and the credential
+as the start does and makes no heartbeat in between: it takes about 0.12 s per
+1,000 records, so from about 25,000 records it outlasts the 3 s window after
+which another process may take the lock. Only a contender can take it then, and when one does the run stops before
+any write, with `stopped before the next write` below, and can be run again. On
+a store that size, make sure no other process is running over the directory.
+A refusal made within 3 s of a run that was killed says the directory is held
+by another process: the killed run's lock has not gone stale yet. Wait, and run
+again.
+
 **Stop conditions.** Stop, and leave the service stopped, on: any refusal of
 `--plan`; a non-zero exit from the rehearsal script or from the verb; a
 `rehearse: FAIL` line; a recorded value in step 10 that differs. A refusal is
 read in "What the refusal messages mean" below. A verb that exited non-zero
 after its first write is resumable: fix what it names and run it again (a
-re-run converges). If the live `--plan` refuses, nothing was written: repoint
-`current` at the old release (step 6) and start the service as it was.
+re-run converges). If the live `--plan` (step 7) refuses, nothing was written and
+`current` was not repointed: start the service as it was.
 
 **Procedure**, from `/opt/pds`, as root unless a line says `runuser`. The old
 release stays installed throughout: the remedy for a staged event-log entry
@@ -1322,6 +1334,8 @@ and the rollback both need the old binary.
    ```
 
    Silence or extend the external dead-man's switch for the window yourself.
+   The timers are enabled, so a reboot brings both back: do not leave the box
+   between this step and step 11.
 
 4. **Stop the service, and take a backup.** The backup is the rollback.
 
@@ -1366,14 +1380,7 @@ and the rollback both need the old binary.
    the remedy before you need it: the old binary over the upgraded directory
    refuses and says why, and restoring the untouched copy makes it serve again.
 
-6. **Install the new release, now that the verb has passed on a copy.**
-   This is the first change to anything live. Keep the old release directory.
-
-   ```sh
-   ln -sfn /opt/pds/releases/$STAMP /opt/pds/current
-   ```
-
-7. **Delete `secrets/password` if it is still there**, and
+6. **Delete `secrets/password` if it is still there**, and
    `secrets/accounts/<did>/password` too. The verb refuses a directory that
    still has the password beside the credential at either path (the same rule
    `serve` has), and a directory with no `credential` at all, because a
@@ -1384,8 +1391,27 @@ and the rollback both need the old binary.
    test -f data/credential && rm -f secrets/password secrets/accounts/<did>/password
    ```
 
-8. **Plan, then run the verb as the service account.** `--plan` is the first
-   command: it makes every refusal the run makes before its lock and prints
+7. **Plan on the live directory, then install the new release.** Run the
+   live `--plan` first, as the staged release's own binary, while `current`
+   still names the old one (step 8 describes what it prints and the flags it
+   takes):
+
+   ```sh
+   cd /opt/pds && runuser -u pds -- /opt/pds/releases/$STAMP/pdsd upgrade-layout --plan \
+     --did <did> --handle <handle> --hostname <hostname>
+   ```
+
+   A refusal here is a stop condition: nothing was written and nothing was
+   repointed, so start the service as it was. When it exits 0, install the new
+   release; that is the first change to which release the service runs. Keep the
+   old release directory.
+
+   ```sh
+   ln -sfn /opt/pds/releases/$STAMP /opt/pds/current
+   ```
+
+8. **Run the verb as the service account**, after the `--plan` of step 7. `--plan`
+   makes every refusal the run makes before its lock and prints
    the steps instead of taking them, so nothing is written, not even the lock
    (the tree is byte-identical afterwards), and it prints no secret. It exits 0
    with the steps, or with `data/ is already layout 2; nothing to do`, and 1
@@ -1415,12 +1441,7 @@ and the rollback both need the old binary.
    mount's `lost+found`). A directory an interrupted run left part-way lists
    only the steps that are left, numbered from 1.
 
-   ```sh
-   cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd upgrade-layout --plan \
-     --did <did> --handle <handle> --hostname <hostname>
-   ```
-
-   Then run it. `--did` and `--handle` are the
+   `--did` and `--handle` are the
    account the layout-1 directory holds: the DID its signing key and
    repository were made for, and its handle. A `--did` that is not that DID is
    refused (the repository does not load under it) before anything moves.
@@ -1431,10 +1452,12 @@ and the rollback both need the old binary.
    from memory. `--hostname` is required, and is the `--hostname` the new unit
    (step 9) passes, exactly as the unit spells it: a `did:web` DID whose host
    is that hostname in different case is refused, as the start refuses it.
-   Run it with `umask 077`: the verb creates the four directories of the new
+   Run it with `umask 077`, and do not skip that: the runtime's directory
+   primitive takes no mode, so the verb creates the four directories of the new
    layout (`data/accounts/`, `data/accounts/<did>/`, `secrets/accounts/`,
    `secrets/accounts/<did>/`) with the process's umask, and under a looser one
-   they are made `0755`.
+   they are made `0755` and show the DID to every local user. The key and the
+   files the verb writes are `0600` either way.
 
    ```sh
    cd /opt/pds && runuser -u pds -- sh -c 'umask 077 && exec /opt/pds/current/pdsd upgrade-layout --did "$1" --handle "$2" --hostname "$3"' sh <did> <handle> <hostname>
@@ -1522,7 +1545,7 @@ byte as it was.
 | `upgrade-layout: data directory <data>/ is already locked by another process` | A server, or another operator verb, holds the lock. | Stop the server (`systemctl stop pds`), or wait for the other run to finish. |
 | `upgrade-layout: data/ changed while this run was taking the data directory's lock …` | Something changed `data/` while a stale lock was waited out, so the plan under the lock was not the one printed before it. Nothing but the lock was written. | Run `--plan` and then the verb again. |
 | ``upgrade-layout: step `…` failed: …. Run again to finish: every step is resumable`` | A step failed after the first write (a full disk, a read-only mount, a directory where a staged file was). The message names the step and its path. | Fix what it names, then run the verb again: a re-run plans only what is left. |
-| `upgrade-layout: … stopped before the next write. Run again once the other process is gone: …` | Another process took over the lock between two steps. | Find that process and stop it, then run the verb again. |
+| `upgrade-layout: … stopped before the next write. Run again once the other process is gone: …` | Another process took the lock between two steps, because this run went longer than 3 s without a heartbeat or because it was forced (see "A large store"). | Find that process and stop it, then run the verb again. |
 | `upgrade-layout --plan: --force-lock takes the data directory's lock, which --plan neither takes nor reads: …` | `--plan` and `--force-lock` were given together. | Drop `--force-lock`. |
 | `upgrade-layout:` a staged event-log entry, or a lost event-log pointer | The last write did not finish. | Start the OLD release's binary once over the directory (`/opt/pds/releases/<old-stamp>/pdsd --did <did> --handle <handle> --hostname <hostname>`, which stays installed for this) and stop it, so its recovery settles the entry, then run the verb. |
 | `upgrade-layout: secrets/password is still present beside the credential` | See step 2. | Delete `secrets/password`. |
