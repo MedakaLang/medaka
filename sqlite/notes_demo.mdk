@@ -3,7 +3,8 @@
 -- `main` records one note and lists the notes; `listNotes` only lists them.
 -- Both name the file as a literal, so `medaka manifest sqlite/notes_demo.mdk`
 -- derives the narrowest grant the program needs, and
--- `medaka manifest sqlite/notes_demo.mdk --fn listNotes` a read-only one.
+-- `medaka manifest sqlite/notes_demo.mdk --fn listNotes` a read-only one, which
+-- names `notes.db*` because `load` reads the file's `-journal` and `-wal`.
 -- The grants are checked in under `sqlite/capabilities/` and compared with a
 -- fresh manifest by `sqlite/test/inlang_test_oracle_test.mdk`; nothing runs
 -- this program.
@@ -47,7 +48,7 @@ addNote () = do
     Ok (next, ()))
 
 -- The notes stored in `notes.db`.
-fetchNotes : Unit -> <FileRead "notes.db"> Result DbError (List (List Cell))
+fetchNotes : Unit -> <FileRead "notes.db*"> Result DbError (List (List Cell))
 fetchNotes () = do
   db <- load "notes.db"
   queryString db selectNotes tCells
@@ -56,7 +57,7 @@ printNotes : List (List Cell) -> <Stdout> Unit
 printNotes rows = each (row => println (showCellRow row)) rows
 
 export
-listNotes : Unit -> <FileRead "notes.db", Stdout> Unit
+listNotes : Unit -> <FileRead "notes.db*", Stdout> Unit
 listNotes () = match fetchNotes ()
   Err e => println "error: \{e}"
   Ok rows => printNotes rows

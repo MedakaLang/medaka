@@ -184,6 +184,51 @@ isDatabaseHeader bytes =
 byteOrZero : Bytes -> Int -> Int
 byteOrZero bytes i = option 0 U8.toInt (get i bytes)
 
+-- The first eight bytes of a rollback journal's header.
+journalMagic : Bytes
+journalMagic = fromU8Array [|217, 213, 5, 249, 32, 161, 99, 215|]
+
+-- | Whether the bytes of a `<database>-journal` file start with the rollback
+--   journal's magic.  `sqlite3` rolls such a journal back when it opens the
+--   database; a journal whose first byte is 0, an empty one or one with another
+--   start is not applied and is ignored.
+--
+-- > isHotJournal (fromU8Array [|217, 213, 5, 249, 32, 161, 99, 215, 0, 0, 0, 0|])
+-- True
+-- > isHotJournal (fromU8Array [|217, 213, 5, 249, 32, 161, 99, 215|])
+-- True
+-- > isHotJournal (fromU8Array [|217, 213, 5, 249, 32, 161, 99|])
+-- False
+-- > isHotJournal (fromU8Array [|0, 213, 5, 249, 32, 161, 99, 215|])
+-- False
+-- > isHotJournal (fromU8Array [|1, 213, 5, 249, 32, 161, 99, 215, 0, 0|])
+-- False
+-- > isHotJournal (fromU8Array [||])
+-- False
+export
+isHotJournal : Bytes -> Bool
+isHotJournal bytes = startsWith journalMagic bytes
+
+-- | Whether the bytes of a `<database>-wal` file start with a write-ahead log's
+--   magic, `37 7f 06 82` or `37 7f 06 83`.  `sqlite3` reads the frames of such a
+--   file when it opens the database; an empty file or another start is ignored.
+--
+-- > isLiveWal (fromU8Array [|55, 127, 6, 130, 0, 0, 0, 0|])
+-- True
+-- > isLiveWal (fromU8Array [|55, 127, 6, 131|])
+-- True
+-- > isLiveWal (fromU8Array [|55, 127, 6, 132, 0, 0, 0, 0|])
+-- False
+-- > isLiveWal (fromU8Array [|55, 127, 6|])
+-- False
+-- > isLiveWal (fromU8Array [||])
+-- False
+export
+isLiveWal : Bytes -> Bool
+isLiveWal bytes =
+  startsWith (fromU8Array [|55, 127, 6, 130|]) bytes
+    || startsWith (fromU8Array [|55, 127, 6, 131|]) bytes
+
 -- | Render a parsed header (or error) as "pageSize|pageCount|encoding" for
 --   doctests.
 export

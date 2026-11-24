@@ -10,6 +10,18 @@
 --     `commit`.  The step's own type carries no row, so a step cannot perform
 --     anything: the file is touched only here, and only once.
 --
+-- ## The siblings
+--
+-- `sqlite3` rolls back a hot `<path>-journal` and reads the frames of a
+-- `<path>-wal` when it opens `path`, so the bytes of `path` alone are not the
+-- database while either holds its format's magic.  `load`, `transact` and
+-- `commit` therefore refuse (`Unsupported`) before they read or write anything,
+-- whether or not `path` exists, and never delete or apply a sibling.  A sibling
+-- without the magic (empty, or any other start) is ignored, as `sqlite3` does
+-- not apply it.  One that exists and cannot be read is an `IoError`, never
+-- treated as absent: the answer would otherwise depend on who asks.  The tests
+-- of the magic are `lib.header.isHotJournal` and `isLiveWal`.
+--
 -- ## The commit
 --
 -- An image is written to `<path>.medaka-staged`, flushed, and renamed over
@@ -58,21 +70,74 @@
 -- No doctests: each would touch a file.  The CLI rows of
 -- `sqlite/test/dml_oracle_test.mdk` and the wasm file probe test the commit.
 
+import array as A
 import bytes.{Bytes, fromArray, toArray}
 import string.{endsWith, startsWith}
 import lib.sqlite.{Db, fromBytes, emptyDb, dbBytes}
+import lib.header.{isHotJournal, isLiveWal}
 import lib.dberror.{DbError(..)}
 
 -- | Read and parse the database at `path`.  A missing or unreadable file is
---   `Err (IoError "readFileBytes: <host message>")`; nothing is created.
+--   `Err (IoError "readFileBytes: <host message>")`; nothing is created.  A hot
+--   `<path>-journal` or a live `<path>-wal` is `Unsupported`, and an unreadable
+--   one `IoError` (the siblings above), before `path` is read.
 export
-load : (path : String) -> <FileRead path> Result DbError Db
+load : (path : String @FileRead*) -> <FileRead path> Result DbError Db
 load path = do
+  _ <- refuseSiblings "open" path
+  readDb path
+
+readDb : (path : String @FileRead*) -> <FileRead path> Result DbError Db
+readDb path = do
   raw <- mapErr (e => IoError "readFileBytes: \{e}") (readFileBytes path)
   bytes <- toResult
     (Internal "readFileBytes: an element outside 0..255")
     (fromArray raw)
   fromBytes bytes
+
+-- `verb` is the word the refusal starts with after `cannot`: `open` for a read,
+-- `commit` for a write.  The journal is checked first, so a database with both
+-- siblings is refused for its journal.
+refuseSiblings : String ->
+  (path : String @FileRead*) ->
+  <FileRead path> Result DbError Unit
+refuseSiblings verb path = do
+  _ <- refuseSibling
+    verb
+    path
+    "-journal"
+    isHotJournal
+    "holds an unfinished transaction; sqlite3 rolls it back when it opens the database"
+  refuseSibling
+    verb
+    path
+    "-wal"
+    isLiveWal
+    "holds write-ahead log frames; sqlite3 reads them when it opens the database"
+
+-- The file `<path><suffix>`, when it exists, is read for its first bytes: one
+-- that `holds` the magic is refused with `why`, one that cannot be read is an
+-- `IoError` naming it.
+refuseSibling : String ->
+  (path : String @FileRead*) ->
+  String ->
+  (Bytes -> Bool) ->
+  String ->
+  <FileRead path> Result DbError Unit
+refuseSibling verb path suffix holds why =
+  let sibling = "\{path}\{suffix}"
+  if fileExists sibling then match readFileBytes sibling
+    Err e =>
+      Err (IoError "cannot \{verb} \{path}: cannot read \{sibling}: \{e}")
+    Ok raw => match fromArray (A.take 8 raw)
+      None => Err (Internal "readFileBytes: an element outside 0..255")
+      Some head =>
+        if holds head then
+          Err (Unsupported "cannot \{verb} \{path}: \{sibling} \{why}")
+        else
+          Ok ()
+  else
+    Ok ()
 
 -- | Replace the file at `path` with `img`: staged, flushed, then renamed over
 --   the path.  The checks run BEFORE anything is staged, so a refusal touches
@@ -87,6 +152,7 @@ commit : (path : String @FileWrite*) ->
   <FileRead path, FileWrite path> Result DbError Unit
 commit path img = do
   _ <- refuseUnusableName path
+  _ <- refuseSiblings "commit" path
   _ <- checkTarget path
   _ <- checkNotLink path
   mode <- named path (fileMode path)
@@ -228,13 +294,14 @@ transact : (path : String @FileWrite*) ->
   <FileRead path, FileWrite path> Result DbError a
 transact path step = do
   _ <- refuseUnusableName path
+  _ <- refuseSiblings "open" path
   db <- loadOrEmpty path
   (next, out) <- step db
   _ <- commitChanged path db next
   Ok out
 
 loadOrEmpty : (path : String @FileWrite*) -> <FileRead path> Result DbError Db
-loadOrEmpty path = if fileExists path then load path else Ok emptyDb
+loadOrEmpty path = if fileExists path then readDb path else Ok emptyDb
 
 commitChanged : (path : String @FileWrite*) ->
   Db ->

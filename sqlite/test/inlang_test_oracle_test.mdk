@@ -134,7 +134,7 @@ libSuites = [
   ("dberror", 6),
   ("dbwriter", 6),
   ("eval", 18),
-  ("header", 5),
+  ("header", 16),
   ("overflow", 23),
   ("recordenc", 7),
   ("recordfmt", 29),
@@ -211,7 +211,7 @@ test "sqlite/lib/dbwriter.mdk executed >= 6 assertions" =
 test "sqlite/lib/eval.mdk executed >= 18 assertions" =
   libFloorExpectation "eval"
 
-test "sqlite/lib/header.mdk executed >= 5 assertions" =
+test "sqlite/lib/header.mdk executed >= 16 assertions" =
   libFloorExpectation "header"
 
 test "sqlite/lib/overflow.mdk executed >= 23 assertions" =
