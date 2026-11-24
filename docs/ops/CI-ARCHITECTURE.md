@@ -5,6 +5,10 @@
 scope ledgers that point back here. Companion:
 [GATE-REGISTRY-DESIGN.md](GATE-REGISTRY-DESIGN.md) (the registry format).
 
+> **GitLab twin.** While the GitHub org is flagged, `.gitlab-ci.yml` and `.gitlab/ci/` carry a port of this
+> CI on GitLab: the same build-once / oracles-once / sharded-gates shape, `detect` narrowing, and merge trains
+> in the role of the merge queue. `ci.yml` stays the reference. See `.claude/dossier/gitlab.md`.
+
 Per-section status — derive the authoritative version from the issues
 (`gh issue view 2182`), never from this table alone:
 

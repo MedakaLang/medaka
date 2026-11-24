@@ -17,6 +17,7 @@ carries a bracketed ID and a link into one of the files below.
 | `gates.md` | `make preflight`, the gate suite, oracle staleness, golden capture, the must-fail tracker |
 | `tooling.md` | The pre-commit hook, `fmt`/`lint`/snapshot blessing, and every `.mdk` debugging probe |
 | `traps.md` | The Traps section, dogfooding, writing tests, the shell-gate traps, and the skill table |
+| `gitlab.md` | The interim GitLab host: how to reach it, how work lands there, keeping it mergeable back to GitHub, and the traps found porting the CI |
 | `website.md` | The playground deploy: `--branch`, the explicit file list, stale `dist/`, `og:image`, playground scripts as gates |
 | `ci.md` | `ci.yml` incident narrative: shard-cost derivation, build-once/fan-out, and the per-shard job-guard mechanisms |
 | `sprint.md` | The incidents behind the rules in the `sprint-plan`, `sprint-orchestrator` and `sprint-packet` skills |

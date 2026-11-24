@@ -138,6 +138,7 @@ Cross-cutting process docs: how the test suite is organized, how a build ships, 
 | [`GATE-REGISTRY-DESIGN.md`](ops/GATE-REGISTRY-DESIGN.md) | GATE-REGISTRY-DESIGN.md — the gate registry format and `medaka gate` driver | LANDED |
 | [`LINT-RULES.md`](ops/LINT-RULES.md) | Lint rules | — |
 | [`MCP.md`](ops/MCP.md) | MCP.md — `medaka mcp`, the LSP-for-agents | IMPLEMENTED |
+| [`MR-HELPER.md`](ops/MR-HELPER.md) | MR-HELPER.md — `scripts/mr.sh`, the GitLab merge-request helper | IMPLEMENTED 2026-11-24 |
 | [`PDS-B14-ATTACK-LIST.md`](ops/PDS-B14-ATTACK-LIST.md) | PDS B14 running-instance attack list | — |
 | [`PDS-CONFORMANCE-WALKTHROUGH.md`](ops/PDS-CONFORMANCE-WALKTHROUGH.md) | PDS-CONFORMANCE-WALKTHROUGH.md — criterion A8, run by hand from the official app | written ahead of the first G-QUIET deploy |
 | [`PDS-CRYPTO-CLAIMS.md`](ops/PDS-CRYPTO-CLAIMS.md) | PDS-CRYPTO-CLAIMS.md — what the PDS cryptography claims, and what it does not | written for G-ANNOUNCE |

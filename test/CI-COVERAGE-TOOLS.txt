@@ -362,6 +362,9 @@ scripts/medaka-mcp-wrapper     stdio launch shim that .mcp.json execs into `meda
 scripts/pr                     the verified PR-lifecycle helper (#1414): `body`/`watch`/`enqueue`/
                                `complete` over gh — a dev tool, not a gate. Its test
                                (test/pr_helper_test.sh) is in the `tools` shard and exercises it.
+scripts/mr                     the GitLab twin of scripts/pr, for the interim GitLab host: `open`/`watch`/
+                               `land`/`jobs`/`log` over curl and git push options — a dev tool, not a
+                               gate. Its suite (test/mr_helper_test.sh) runs inside test/pr_helper_test.sh.
 scripts/cost_baseline_land     the BOX-SIDE half of #2180's baseline auto-advance: from cron on
                                the build box, finds nightly's pushed cost-baseline-autoadvance-*
                                branches, regenerates ci.yml in its own clone, opens the PR and
@@ -400,6 +403,11 @@ scripts/sprint-report-check    sprint-orchestration intake tool: shape check for
                                compiler. Exit 1 means "bounce this report to its author".
 test/fixtures/pr_mock_gh       mock `gh` used ONLY by test/pr_helper_test.sh (which is in the
                                `tools` shard); running it directly proves nothing.
+test/fixtures/mr_mock_curl     mock `curl` used ONLY by test/mr_helper_test.sh; running it directly
+                               proves nothing.
+test/mr_helper_test            the scripts/mr.sh suite (mocked curl, throwaway git repos). Not a
+                               gate of its own: test/pr_helper_test.sh, which is enrolled in
+                               test/gates.toml, runs it.
 
 # ── pds corpus extraction (the GATES are pds/test/*.sh, placed in CI by cost) ──
 pds/tools/gen_field_corpus     regenerates pds/test/vectors/field_reference_corpus.txt from
