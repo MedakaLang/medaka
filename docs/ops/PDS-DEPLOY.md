@@ -1031,8 +1031,8 @@ The run starts the unit only if it stopped it. Before the tar it also refuses
 an archive that lacks an account's head or key (layout 2: `data/layout`, and
 per account `data/accounts/<name>/head` with `secrets/accounts/<name>/key.hex`;
 layout 1: `data/head` and `secrets/key.hex`), logging the layout and the
-account count. If `BACKUP_PING_URL` is set in `backup.env`, it fetches that URL
-after the `ok` line and only then; a failed ping is logged and does not fail the
+account count. If `BACKUP_PING_URL` is set in `backup.env` (an install step,
+below), it fetches that URL after the `ok` line and only then; a failed ping is logged and does not fail the
 run. The script does not take the data-directory lock itself, so the two verb
 tests above are all it has against an operator verb; a verb started during the
 seconds of the tar is not detected.
@@ -1106,7 +1106,7 @@ PDS_UNIT=pds.service
 AGE_RECIPIENT=age1...
 RCLONE_CONFIG_PATH=/etc/pds/rclone.conf
 RCLONE_REMOTE=r2:medaka-pds-backups
-# optional, see below: a dead-man's-switch URL fetched after each good backup
+# an install step, see below: a dead-man's-switch URL fetched after each good backup
 #BACKUP_PING_URL=https://hc-ping.com/your-uuid
 EOF
 chmod 0600 /etc/pds/backup.env
@@ -1115,13 +1115,20 @@ cp pds/pds-backup.service pds/pds-backup.timer /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now pds-backup.timer
 ```
 
-`BACKUP_PING_URL` is optional. Set it to a dead-man's-switch URL (the same kind
-of service as `HEALTHCHECK_URL` in `alert.env`) and `backup.sh` fetches it after
-each backup that reached its `ok` line, and only then. A backup that fails
-sends nothing, so the switch fires on silence as well as on a push, which is
-what covers a timer that stopped or a box that is down. Set the service's
-**period to 1 day and its grace to at least 2 hours**: the timer fires at 04:00
-plus up to 30 minutes of random delay, and the run itself takes minutes.
+One more install step, before the `install` and `cp` lines above: create a
+second check at your dead-man's-switch service (the same kind of service as
+`HEALTHCHECK_URL` in `alert.env`, but its own check, not the healthping one)
+with **period 1 day and grace at least 2 hours**, because the timer fires at
+04:00 plus up to 30 minutes of random delay and the run itself takes minutes.
+Put its URL in `/etc/pds/backup.env` as `BACKUP_PING_URL=...` (owned by root,
+mode `0600`, as the other variables are; the sample above has the line
+commented out only because it holds a placeholder). `backup.sh` then fetches the
+URL after each backup that reached its `ok` line, and only then. A backup that
+fails sends nothing, so the switch fires on silence as well as on a push, which
+is what covers a timer that stopped or a box that is down. **Until
+`BACKUP_PING_URL` is set, nothing reports a backup timer that stops being
+scheduled:** a stopped or disabled timer runs nothing, so `OnFailure=` never
+fires.
 
 **The timers carry no `Requires=`, and an older copy did.** Both
 `pds-backup.timer` and `pds-healthping.timer` were once installed with a
@@ -1149,11 +1156,21 @@ cp pds/pds-backup.timer pds/pds-healthping.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl cat pds-backup.timer | grep -c '^Requires='       # must print 0
 systemctl cat pds-healthping.timer | grep -c '^Requires='   # must print 0
+grep -c ActiveState /opt/pds/backup.sh                      # must print more than 0
 ```
 
 `systemctl cat` prints the file on disk, so run it after the copy, and expect
 the next 04:00 run to be the first backup under the new script: read it from
-`journalctl -u pds-backup.service`.
+`journalctl -u pds-backup.service`. The last line is the check that the
+installed `backup.sh` is the one that reads the unit's state (the table above);
+the older script has no `ActiveState` in it. This install also needs the
+dead-man's-switch check and its `BACKUP_PING_URL=...` line in
+`/etc/pds/backup.env` described above, which an older install never had.
+
+**Run a backup by hand with `systemctl start pds-backup.service`, never
+`sh /opt/pds/backup.sh`.** The unit is a oneshot, so systemd serializes its
+runs; two direct runs overlap, and the second archives across the first one's
+restart of the server.
 
 Set an R2 lifecycle rule to expire old objects rather than pruning from the
 script: the box holds write credentials, and a box compromise that can also
@@ -1165,7 +1182,7 @@ private key, by design, so nothing here can decrypt what it just wrote.
 holds an account's head and key, and that the uploaded object's size matches the
 local one — that is all it can honestly claim. **The restore drill (criterion
 D5) is a manual exercise that starts on a machine that holds the private key,
-and it is the only thing that proves a backup is good** ("Restore" above).
+and it is the only thing that proves a backup is good** ("Backup and restore" above).
 Run it before the first real post. No interval for repeating it is set
 anywhere in the tree: choose one, and note the date of each run.
 
