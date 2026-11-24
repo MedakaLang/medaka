@@ -37,8 +37,7 @@ sh scripts/mr.sh land --iid N                            # as one background Bas
   the **full compiler suite** on the merged result. That is what makes the narrowing safe, exactly as the
   merge queue does on GitHub. It requires the project settings below.
 - Project settings (applied 2026-11-24): merge commits; "Pipelines must succeed"; merged-results pipelines
-  and merge trains on; train enforcement set to owner-override (see the trap below, it did not take
-  effect as expected); source branch removed after merge; `main` pushes by no one, merges by Maintainers.
+  and merge trains on; train enforcement set for all users (see the trap below); source branch removed after merge; `main` pushes by no one, merges by Maintainers.
 - A nightly schedule exists on `main` (`17 7 * * *` UTC) for the jobs in `.gitlab/ci/nightly.yml`.
 - Waiting: `scripts/pr.sh` is GitHub-only. Use `scripts/mr.sh watch|land`. The PreToolUse hook's advice
   names `pr.sh`; for a GitLab pipeline use `mr.sh`, and only if you truly hand-roll a poll set `PR_WAIT_OK=1`.
@@ -84,19 +83,17 @@ by hand.
 - **Gates run as the non-root `ci` user** (`runuser -u ci`): `process_authority` needs a non-root caller.
   `ci` needs a writable `/var/tmp/medaka-scratch`, or every gate dies at `mktemp`.
 - **Rehearse a shard in a FRESH container.** A pre-created `/tmp/runner` hid a real failure once.
-- **Enabling merge trains does not route merges through them, and setting enforcement did not either.**
-  With enforcement at its default (allow bypass), MR !3 merged right after its merged-results pipeline: no train
-  car, no train pipeline. With enforcement set to owner-override, MR !4 did the same. Both MRs were created and
-  armed by `scripts/mr.sh open --land`, i.e. through git push options, by the project owner. Not yet known: whether
-  the owner override is the cause, or whether arming through push options never reaches the train. Ways to find
-  out: arm an MR from the UI ("Add to merge train"), or set enforcement for all users. Until that is resolved,
-  the MR's own pipeline, run on the merged result by merged-results pipelines, is the last check before merge, and
-  the full pipeline on `main` afterwards is the backstop. This file and AGENTS.md claimed a train guarantee that did
-  not hold twice; verify with the train list (an empty list for a merged MR means it bypassed the train), never by
-  Experiment under way (2026-11-24): enforcement is now set for all users, with no owner exemption, and the next MR
-  armed through push options is the probe; its train entry tells which of the two causes it was.
-  reading the setting. If a train does engage: a failed train pipeline cannot be retried and drops the MR
-  (re-add it), and a plain API merge gets a 405 unless it passes `auto_merge=true`.
+- **An MR armed by push options does not join the merge train once enforcement is on.** Observed 2026-11-24:
+  with enforcement at allow-bypass (!3) and owner-override (!4, !5), MRs armed by `scripts/mr.sh open --land` merged
+  on their merged-results pipeline alone, with no train car and no train pipeline. With enforcement set for all
+  users, !6 (armed the same way) sat green and unmerged on its merged-results pipeline (`refs/merge-requests/6/merge`)
+  with no car. A `PUT /merge_requests/6/merge` with `auto_merge=true`, sent with the owner's token, created the car;
+  a `refs/merge-requests/6/train` pipeline ran, passed, and the MR merged. `mr.sh land` now sends that call itself
+  when a token file is set; with no token it reports STUCK, and the UI's "Add to merge train" is the way out (not
+  tried). Not established: whether enforcement for all users is what stopped the push-option merge, or whether
+  arming never reaches the train whatever the setting. Never infer the train from the setting: an MR merged with
+  no `/train` pipeline bypassed it. A failed train pipeline cannot be retried and drops the MR (re-add it), and a
+  plain API merge gets a 405 unless it passes `auto_merge=true`.
 - **A new branch's first pipeline counts every file as changed.** The image rule compares the Dockerfile to
   `main` for that reason.
 - **`inlang-shard` 2/3 flaked once in about eight runs** (`process_async_test`, a wall-clock deadline).

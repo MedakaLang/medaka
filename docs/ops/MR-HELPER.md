@@ -50,8 +50,8 @@ Pushes the branch with the push options `merge_request.create`, `merge_request.t
 the read-back catches that and fails instead of reporting success.
 
 The description is one line, because a push option cannot carry a newline. Write a long description in
-the UI. `open` refuses to push the target branch itself. With the project's settings, an armed MR joins
-the **merge train** once its pipeline succeeds.
+the UI. `open` refuses to push the target branch itself. Arming through push options does not put the MR on the
+**merge train** under the project's current settings: `land` does that (below).
 
 ### `watch` and `land` — the one MR waiter
 
@@ -81,12 +81,11 @@ Each poll reads the MR and its newest pipeline and prints one line per change
 | 8 | `NOT_ON_MAIN` | (`land`) merged, but the head is not on `main` |
 | 9 | `ERROR` | ten consecutive failed reads, bad arguments, or `main` could not be fetched |
 
-**Arming in `land`.** Green is not the end: the MR must be armed so the train takes it. Whether
-arming through push options routes the MR to the merge train is unresolved: MRs armed that way have merged
-without a train pipeline (see `.claude/dossier/gitlab.md`). If it is not
-armed and `$GITLAB_TOKEN_FILE` is set, `land` arms it through the API and re-reads. With no token it
-waits three polls and reports `STUCK` with the ways to arm it (the UI, or a push with
-`-o merge_request.merge_when_pipeline_succeeds`). A cancelled **train** pipeline is not RED: a car
+**The train in `land`.** Green is not the end: the MR must be on the merge train. An MR that is unarmed, or
+armed by push options but still green on its merged-results pipeline (`refs/merge-requests/N/merge`, no
+`/train`), is not on it (see `.claude/dossier/gitlab.md`). If `$GITLAB_TOKEN_FILE` is set, `land` sends
+`PUT /merge_requests/N/merge` with `auto_merge=true` once and re-reads. With no token it waits three polls and
+reports `STUCK`; use the UI's "Add to merge train". A cancelled **train** pipeline is not RED: a car
 restarts its pipeline when the car ahead leaves the train.
 
 **Limits.** The train itself is not visible without a token, so a train is recognized by its pipeline's

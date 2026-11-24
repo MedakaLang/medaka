@@ -252,19 +252,23 @@ wait_mr() {
               fi
               prev_green="$PL_ID"   # unverified link to the head: require the same pipeline twice
             else
-              # land: green is not the end. It must be armed so the train picks it up.
-              if [ "$MR_ARMED" != true ]; then
+              # land: green is not the end. The MR must be on the merge train. Arming through push options sets
+              # the flag but, once the project enforces trains, never creates a car: the MR then sits green on
+              # its merged-results pipeline (ref .../merge) until the API merge call puts it on the train.
+              off_train=0
+              [ "$MR_ARMED" = true ] || off_train=1
+              case "$PL_REF" in */merge) off_train=1 ;; esac
+              if [ "$off_train" = 1 ]; then
                 unarmed=$((unarmed + 1))
                 if have_token && [ "$arm_tried" = 0 ]; then
                   arm_tried=1
                   api PUT "/merge_requests/$IID/merge" --data 'auto_merge=true' >/dev/null 2>&1 || true
-                  echo "armed it via the API (re-reading to verify)"
+                  echo "put it on the merge train via the API (re-reading to verify)"
                   continue
                 fi
                 if [ "$unarmed" -ge 3 ]; then
-                  verdict 6 STUCK "green but not armed to merge, and no token to arm it" \
-                    "click 'Add to merge train' / 'Merge' in the UI, or set GITLAB_TOKEN_FILE and re-run" \
-                    "or push a new commit with: git push -o merge_request.merge_when_pipeline_succeeds <branch>"
+                  verdict 6 STUCK "green but not on the merge train, and no token to put it there" \
+                    "click 'Add to merge train' in the UI, or set GITLAB_TOKEN_FILE and re-run"
                 fi
               else
                 unarmed=0
