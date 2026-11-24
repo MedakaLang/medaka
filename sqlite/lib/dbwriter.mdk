@@ -19,10 +19,10 @@
 --
 -- ### 100-byte file header (inverse of `parseHeader`)
 --   0..15   magic "SQLite format 3\0"
---   16  u16  page size            = 4096   (0x1000)
+--   16  u16  page size            = the image header's (65536 is written as 1)
 --   18  u8   write version        = 1      (legacy rollback)
 --   19  u8   read version         = 1
---   20  u8   reserved-per-page    = 0
+--   20  u8   reserved-per-page    = the image header's
 --   21  u8   max payload frac     = 64     (0x40)
 --   22  u8   min payload frac     = 32     (0x20)
 --   23  u8   leaf payload frac    = 32     (0x20)
@@ -42,18 +42,25 @@
 --   92  u32  version-valid-for    = the change counter
 --   96  u32  sqlite version number= 3046000
 --
--- ### Table-leaf page (inverse of `decodeLeafPage`) — 4096 bytes, zero-filled
+-- ### Table-leaf page (inverse of `decodeLeafPage`) — one page, zero-filled
 --   8-byte page header at the page's b-tree-header offset (file offset 100 for
 --   page 1; page base for page 2):
 --     +0  u8   0x0D (table leaf)
 --     +1  u16  first freeblock   = 0
 --     +3  u16  cell count N
---     +5  u16  cell-content-area start (lowest cell offset)
+--     +5  u16  cell-content-area start (lowest cell offset; 0 means 65536)
 --     +7  u8   fragmented free   = 0
 --   then the N×u16 page-relative cell-pointer array (rowid-ascending), then the
 --   cell content area packed from the page END downward.  A table-leaf cell is
 --   `[payload-len varint][rowid varint][local payload][4-byte BE overflow page]`
 --   — the trailing pointer present only when the payload spills (see below).
+--
+-- ### Page geometry
+-- The page size and the reserved bytes per page are the image header's.  The
+-- USABLE size (`pageSize - reserved`) is where the cell content area ends and
+-- the size the overflow arithmetic is defined over; the reserved bytes at the
+-- end of each page are zero.  A page size of 65536 is written as 1 in the file
+-- header, and an empty 65536-byte page's content-area start as 0.
 --
 -- ### OVERFLOW PAGES (the exact inverse of `btree.gatherPayload`)
 -- A record longer than the leaf's local capacity is SPLIT: `lib.overflow`'s
@@ -135,8 +142,38 @@ import i64
 -- Constants
 -- ---------------------------------------------------------------------------
 
-pageSize : Int
-pageSize = 4096
+-- The page size of a database this library creates; a rewrite keeps its
+-- source's.
+defaultPageSize : Int
+defaultPageSize = 4096
+
+-- The size of a page and the part of it the b-tree may use (`pageSize` minus
+-- the reserved bytes).
+data Geom = Geom { geomPage : Int, geomUsable : Int }
+
+pageOf : Geom -> Int
+pageOf g = g.geomPage
+
+usableOf : Geom -> Int
+usableOf g = g.geomUsable
+
+-- The geometry of the pages of an image with header `h`: a power-of-two page
+-- size of 512 to 65536 and a usable size of at least 480, as `sqlite3` reads.
+-- A header read from a file already passes this test.
+geometryOf : DbHeader -> Result DbError Geom
+geometryOf h =
+  if elem h.pageSize pageSizes
+    && h.reserved >= 0
+    && h.reserved <= 255
+    && h.pageSize - h.reserved >= 480 then
+    Ok Geom { geomPage = h.pageSize, geomUsable = h.pageSize - h.reserved }
+  else
+    Err
+      (Internal
+        "dbwriter: the image header's page size \{intToString h.pageSize} with \{intToString h.reserved} reserved bytes is not a SQLite page geometry")
+
+pageSizes : List Int
+pageSizes = [512, 1024, 2048, 4096, 8192, 16384, 32768, 65536]
 
 -- Page 1's b-tree header starts at file offset 100 (after the file header).
 fileHeaderSize : Int
@@ -162,17 +199,11 @@ pageTableInteriorByte = 5  -- 0x05
 pageIndexLeafByte : Int
 pageIndexLeafByte = 10  -- 0x0A
 
--- We reserve no bytes per page (file-header byte 20 = 0), so the USABLE page
--- size — the size SQLite's overflow arithmetic is defined over — is the whole
--- page.  Named separately because `lib.overflow` is parameterized by it.
-usableSize : Int
-usableSize = pageSize
-
 -- Usable bytes for cells + cell-pointer array on an ordinary leaf page
 -- (header at offset 0).  A batch of leaf cells must satisfy
 -- `sum(cellLen) + 2*count <= leafCapacity`.
-leafCapacity : Int
-leafCapacity = pageSize - leafHeaderSize  -- 4088
+leafCapacity : Geom -> Int
+leafCapacity g = usableOf g - leafHeaderSize
 
 -- The largest index-record payload that fits entirely in an index-leaf cell
 -- (for U=4096 this is 1002).  A key record larger than this would need an
@@ -239,10 +270,10 @@ varintAsBytes n = asBytes (arrayFromList (sqVarintBytes n))
 --
 --   When the record fits, the emitted cell is byte-for-byte what this writer
 --   emitted before overflow support: `sliceClamped 0 len rec == rec` and no trailer.
-encodeLeafCell : Int -> Array Int -> (Array Int, Array Int)
-encodeLeafCell rowid recBytes =
+encodeLeafCell : Geom -> Int -> Array Int -> (Array Int, Array Int)
+encodeLeafCell g rowid recBytes =
   let plen = arrayLength recBytes
-  let local = localPayloadSize usableSize plen
+  let local = localPayloadSize (usableOf g) plen
   let buf = newBuilder ()
   emitBytes (varintAsBytes plen) buf
   emitBytes (varintAsBytes rowid) buf
@@ -257,7 +288,7 @@ encodeLeafCell rowid recBytes =
 -- ---------------------------------------------------------------------------
 --
 -- A leaf page needs RANDOM-ACCESS layout (header forward, cells from the end),
--- so we allocate `arrayMake pageSize 0` and write at absolute offsets.  Cells
+-- so we allocate `arrayMake (pageOf g) 0` and write at absolute offsets.  Cells
 -- are packed back-to-front; pointers go right after the page header in the same
 -- order the cells were supplied (rowid-ascending).
 --
@@ -265,14 +296,14 @@ encodeLeafCell rowid recBytes =
 -- buffer: 0 for an ordinary page, 100 for page 1 (its file header occupies
 -- bytes 0..99 of the same page).
 
--- | Build a 4096-byte table-leaf page image from a list of already-encoded
+-- | Build a table-leaf page image from a list of already-encoded
 --   leaf cells (each a full `[len][rowid][record]` byte array), in
 --   rowid-ascending order.  `hdrOff` = 0 for page 2, 100 for page 1.
 --   Returns `Err` if the cells + pointer array overflow the page.
-buildLeafPage : Int -> List (Array Int) -> Result DbError (Array Int)
-buildLeafPage hdrOff cells = do
+buildLeafPage : Geom -> Int -> List (Array Int) -> Result DbError (Array Int)
+buildLeafPage g hdrOff cells = do
   let nCells = length cells
-  let page = arrayMake pageSize 0
+  let page = arrayMake (pageOf g) 0
   -- The cell-pointer array sits right after the 8-byte page header.
   let cpStart = hdrOff + leafHeaderSize
   let cpEnd = cpStart + nCells * 2
@@ -284,7 +315,7 @@ buildLeafPage hdrOff cells = do
     page
     cells
     cpStart
-    pageSize
+    (usableOf g)
     cpEnd
     0
     "table exceeds one page; multi-page not supported in v1"
@@ -294,7 +325,7 @@ buildLeafPage hdrOff cells = do
 -- Pack cells back-to-front; write each cell's page-relative pointer into the
 -- cell-pointer array as we go (pointer index 0 = first/lowest-rowid cell).
 -- `contentTop` is the current bottom of used content (cells fill DOWN from
--- pageSize); `floor` is the highest offset the cells may not cross (= cpEnd,
+-- the usable size); `floor` is the highest offset the cells may not cross (= cpEnd,
 -- the end of the pointer array).  `errMsg` is returned on overflow.  Returns
 -- the final content-area start.  Shared by leaf and interior page assembly.
 packCells : Array Int ->
@@ -340,11 +371,11 @@ writeLeafHeaderTyped page hdrOff typeByte nCells contentStart =
   -- +3 cell count (u16)
   page[hdrOff + 3] := bitAnd (nCells / 256) 255
   page[hdrOff + 4] := bitAnd nCells 255
-  -- +5 cell-content-area start (u16; 0 means 65536, but our pages are 4096 so
-  --    contentStart is always in range and never 0 unless empty — an empty
-  --    page writes contentStart = pageSize = 4096, which is the correct value)
-  page[hdrOff + 5] := bitAnd (contentStart / 256) 255
-  page[hdrOff + 6] := bitAnd contentStart 255
+  -- +5 cell-content-area start (u16); an empty page of 65536 usable bytes
+  --    starts at 65536, which the field holds as 0
+  let start = contentStart % 65536
+  page[hdrOff + 5] := bitAnd (start / 256) 255
+  page[hdrOff + 6] := bitAnd start 255
   -- +7 fragmented free bytes = 0
   page[hdrOff + 7] := 0
   ()
@@ -399,21 +430,22 @@ writeInteriorHeader page nCells contentStart rightmost =
   page[3] := bitAnd (nCells / 256) 255
   page[4] := bitAnd nCells 255
   -- +5 cell-content-area start (u16)
-  page[5] := bitAnd (contentStart / 256) 255
-  page[6] := bitAnd contentStart 255
+  let start = contentStart % 65536
+  page[5] := bitAnd (start / 256) 255
+  page[6] := bitAnd start 255
   -- +7 fragmented free bytes = 0
   page[7] := 0
   -- +8 right-most-child pointer (u32)
   setU32BE page 8 rightmost
 
--- | Build a 4096-byte interior page over the given non-rightmost (child,key)
+-- | Build an interior page over the given non-rightmost (child,key)
 --   entries plus the right-most child page number.  Returns `Err` if the
 --   interior cells overflow a single interior page (multi-interior trees are
 --   not supported).
-buildInteriorPage : List (Int, Int) -> Int -> Result DbError (Array Int)
-buildInteriorPage entries rightmost = do
+buildInteriorPage : Geom -> List (Int, Int) -> Int -> Result DbError (Array Int)
+buildInteriorPage g entries rightmost = do
   let nCells = length entries
-  let page = arrayMake pageSize 0
+  let page = arrayMake (pageOf g) 0
   let cells = encodeInteriorCells entries []
   let cpStart = interiorHeaderSize
   let cpEnd = cpStart + nCells * 2
@@ -421,7 +453,7 @@ buildInteriorPage entries rightmost = do
     page
     cells
     cpStart
-    pageSize
+    (usableOf g)
     cpEnd
     0
     "table needs more than one interior page; multi-interior trees not supported"
@@ -444,29 +476,36 @@ patchOverflowPtr : Array Int -> Int -> Unit
 patchOverflowPtr cell page = setU32BE cell (arrayLength cell - 4) page
 
 -- | Build the overflow chain carrying `spill`, starting at page `firstPage`.
---   Each page is `[4-byte BE next][chunk]`, zero-padded to `pageSize`; the last
---   page's next pointer is 0.  Pages come back in file order.
-buildOverflowChain : Array Int -> Int -> List (Array Int)
-buildOverflowChain spill firstPage =
+--   Each page is `[4-byte BE next][chunk]`, zero-padded to the page size; the
+--   last page's next pointer is 0.  Pages come back in file order.
+buildOverflowChain : Geom -> Array Int -> Int -> List (Array Int)
+buildOverflowChain g spill firstPage =
   chainGo
+    g
     spill
     firstPage
     0
-    (overflowPageCount usableSize (arrayLength spill))
+    (overflowPageCount (usableOf g) (arrayLength spill))
     []
 
-chainGo : Array Int -> Int -> Int -> Int -> List (Array Int) -> List (Array Int)
-chainGo spill firstPage i0 total acc0 = go i0 acc0
+chainGo : Geom ->
+  Array Int ->
+  Int ->
+  Int ->
+  Int ->
+  List (Array Int) ->
+  List (Array Int)
+chainGo g spill firstPage i0 total acc0 = go i0 acc0
   where
     go i acc =
       if i >= total then
         reverse acc
       else
-        let cap = overflowCapacity usableSize
+        let cap = overflowCapacity (usableOf g)
         let off = i * cap
         let chunk = min cap (arrayLength spill - off)
         let next = if i == total - 1 then 0 else firstPage + i + 1
-        let page = arrayMake pageSize 0
+        let page = arrayMake (pageOf g) 0
         setU32BE page 0 next
         blit spill off page 4 chunk
         go (i + 1) (page :: acc)
@@ -474,37 +513,43 @@ chainGo spill firstPage i0 total acc0 = go i0 acc0
 -- | Assign overflow pages to every spilling row in `rows`, patching each cell's
 --   pointer and emitting its chain.  Threads the next free page number.
 --   `acc` accumulates chain pages in REVERSE file order (the caller reverses).
-assignOverflow : List PRow -> Int -> List (Array Int) -> (Int, List (Array Int))
-assignOverflow [] next acc = (next, acc)
-assignOverflow (row :: rest) next acc =
+assignOverflow : Geom ->
+  List PRow ->
+  Int ->
+  List (Array Int) ->
+  (Int, List (Array Int))
+assignOverflow _ [] next acc = (next, acc)
+assignOverflow g (row :: rest) next acc =
   let spill = prowSpill row
   if arrayLength spill == 0 then
-    assignOverflow rest next acc
+    assignOverflow g rest next acc
   else
-    let nPages = overflowPageCount usableSize (arrayLength spill)
+    let nPages = overflowPageCount (usableOf g) (arrayLength spill)
     patchOverflowPtr (prowCell row) next
-    let pages = buildOverflowChain spill next
-    assignOverflow rest (next + nPages) (reverse pages ++ acc)
+    let pages = buildOverflowChain g spill next
+    assignOverflow g rest (next + nPages) (reverse pages ++ acc)
 
 -- | Assign overflow pages across every leaf batch of every table plan, in file
 --   order (table by table, leaf by leaf, cell by cell).
-assignOverflowPlans : List TablePlan ->
+assignOverflowPlans : Geom ->
+  List TablePlan ->
   Int ->
   List (Array Int) ->
   (Int, List (Array Int))
-assignOverflowPlans [] next acc = (next, acc)
-assignOverflowPlans (p :: rest) next acc =
-  let (next2, acc2) = assignOverflowBatches (planBatchesOf p) next acc
-  assignOverflowPlans rest next2 acc2
+assignOverflowPlans _ [] next acc = (next, acc)
+assignOverflowPlans g (p :: rest) next acc =
+  let (next2, acc2) = assignOverflowBatches g (planBatchesOf p) next acc
+  assignOverflowPlans g rest next2 acc2
 
-assignOverflowBatches : List (List PRow) ->
+assignOverflowBatches : Geom ->
+  List (List PRow) ->
   Int ->
   List (Array Int) ->
   (Int, List (Array Int))
-assignOverflowBatches [] next acc = (next, acc)
-assignOverflowBatches (b :: rest) next acc =
-  let (next2, acc2) = assignOverflow b next acc
-  assignOverflowBatches rest next2 acc2
+assignOverflowBatches _ [] next acc = (next, acc)
+assignOverflowBatches g (b :: rest) next acc =
+  let (next2, acc2) = assignOverflow g b next acc
+  assignOverflowBatches g rest next2 acc2
 
 -- ---------------------------------------------------------------------------
 -- The description of a database
@@ -585,7 +630,7 @@ rowOfCells cs = Row { rowid = None, cells = cs }
 export
 emptyHeader : DbHeader
 emptyHeader = DbHeader {
-  pageSize = pageSize,
+  pageSize = defaultPageSize,
   pageCount = 1,
   encoding = 1,
   reserved = 0,
@@ -615,6 +660,8 @@ emptyHeader = DbHeader {
 -- Err (Unsupported "cannot mutate: the database's schema format is 1; this library writes format 4")
 -- > map (h => h.schemaFormat) (writeHeader { emptyHeader | schemaFormat = 0 })
 -- Ok 4
+-- > map (h => (h.pageSize, h.reserved)) (writeHeader { emptyHeader | pageSize = 512, reserved = 8 })
+-- Ok (512, 8)
 export
 writeHeader : DbHeader -> Result DbError DbHeader
 writeHeader h =
@@ -655,17 +702,17 @@ buildFileHeader h pageCount =
   buildArray buf
 
 -- Emit the 100-byte file header into `buf`.  The change counter, schema
--- cookie, default cache size, user version and application id are `h`'s, and
--- the version-valid-for number is its change counter; every other field is
--- what this writer's pages need (page size, no reserved bytes, schema format 4,
--- no auto_vacuum, UTF-8) or what a rewrite resets (page count, free list).
+-- cookie, default cache size, user version, application id, page size and
+-- reserved bytes are `h`'s, and the version-valid-for number is its change
+-- counter; every other field is what this writer's pages need (schema format
+-- 4, no auto_vacuum, UTF-8) or what a rewrite resets (page count, free list).
 emitFileHeader : DbHeader -> Int -> Builder -> Unit
 emitFileHeader h pageCount buf =
   emitBytes magicBytes buf  -- 0..15  magic (16 bytes)
-  emitU16BE (fromInt pageSize) buf  -- 16     page size
+  emitU16BE (fromInt (if h.pageSize == 65536 then 1 else h.pageSize)) buf  -- 16     page size (65536 is 1)
   emitU8 1 buf  -- 18     write version
   emitU8 1 buf  -- 19     read version
-  emitU8 0 buf  -- 20     reserved per page
+  emitU8 (fromInt h.reserved) buf  -- 20     reserved per page
   emitU8 64 buf  -- 21     max payload frac
   emitU8 32 buf  -- 22     min payload frac
   emitU8 32 buf  -- 23     leaf payload frac
@@ -690,7 +737,7 @@ emitFileHeader h pageCount buf =
   emitU32BE (fromInt sqliteVersionNumber) buf  -- 96     sqlite version number
 
 -- | The image of a database with no tables and no file: `emptyHeader` and one
---   4096-byte page whose `sqlite_master` leaf holds no cell.  Total (no
+--   page of the default size whose `sqlite_master` leaf holds no cell.  Total (no
 --   `Result`), and the same bytes `build` assembles for `emptyHeader` and no
 --   entries.
 export
@@ -701,10 +748,11 @@ emptyImage =
   emitU8 (fromInt pageTableLeafByte) buf  -- 100  page type
   emitU16BE 0 buf  -- 101  first freeblock
   emitU16BE 0 buf  -- 103  cell count
-  emitU16BE (fromInt pageSize) buf  -- 105  cell-content-area start
+  emitU16BE (fromInt defaultPageSize) buf  -- 105  cell-content-area start
   emitU8 0 buf  -- 107  fragmented free bytes
   emitBytes
-    (fromU8Array (arrayMake (pageSize - fileHeaderSize - leafHeaderSize) 0))
+    (fromU8Array
+      (arrayMake (defaultPageSize - fileHeaderSize - leafHeaderSize) 0))
     buf
   buildBytes buf
 
@@ -843,10 +891,10 @@ keyName t = match tableAlias t
 --   NULL in the record.  Returns the pending row; the rowid is kept for interior-page key construction when
 --   the table spans multiple leaves, and the spill (empty for a row that fits)
 --   for overflow allocation.
-encodeKeyed : Option Int -> Keyed -> Result DbError PRow
-encodeKeyed ipk k = do
+encodeKeyed : Geom -> Option Int -> Keyed -> Result DbError PRow
+encodeKeyed g ipk k = do
   recBytes <- mapErr Internal (encodeRecord (nullifyIpk ipk (keyedCellsOf k)))
-  let (cell, spill) = encodeLeafCell (keyedRowidOf k) recBytes
+  let (cell, spill) = encodeLeafCell g (keyedRowidOf k) recBytes
   Ok PRow {
     pendingRowid = keyedRowidOf k,
     pendingCell = cell,
@@ -871,26 +919,27 @@ encodeKeyed ipk k = do
 -- inside `leafCapacity`.  The guard below is therefore now DEFENSIVE (it can
 -- only fire if the geometry constants are ever made inconsistent), not the
 -- "row too large" wall it used to be.
-packLeaves : List PRow ->
+packLeaves : Geom ->
+  List PRow ->
   List PRow ->
   List (List PRow) ->
   Int ->
   Result DbError (List (List PRow))
-packLeaves [] cur done _used = Ok (reverse (reverse cur :: done))
-packLeaves (p :: rest) cur done used =
+packLeaves _ [] cur done _used = Ok (reverse (reverse cur :: done))
+packLeaves g (p :: rest) cur done used =
   let clen = arrayLength (prowCell p)
   let need = clen + 2
-  if need > leafCapacity then
+  if need > leafCapacity g then
     Err
       (Internal
-        "internal: leaf cell of \{intToString clen} bytes exceeds the page (leafCapacity = \{intToString leafCapacity})")
+        "internal: leaf cell of \{intToString clen} bytes exceeds the page (leafCapacity = \{intToString (leafCapacity g)})")
   else match cur
-    [] => packLeaves rest [p] done need
+    [] => packLeaves g rest [p] done need
     _ =>
-      if used + need <= leafCapacity then
-        packLeaves rest (p :: cur) done (used + need)
+      if used + need <= leafCapacity g then
+        packLeaves g rest (p :: cur) done (used + need)
       else
-        packLeaves rest [p] (reverse cur :: done) need
+        packLeaves g rest [p] (reverse cur :: done) need
 
 -- | The largest rowid in a rowid-ascending batch (its last element's rowid).
 --   Used as the interior-cell key for a non-rightmost leaf.
@@ -915,19 +964,24 @@ lastRowid (_ :: rest) = lastRowid rest
 --
 -- Returns the pages in file order; the table's rootpage is always `basePage`.
 
-buildTablePages : Int -> List (List PRow) -> Result DbError (List (Array Int))
-buildTablePages _basePage [single] = do
-  leaf <- mapErr (prefixed "data page") (buildLeafPage 0 (map prowCell single))
+buildTablePages : Geom ->
+  Int ->
+  List (List PRow) ->
+  Result DbError (List (Array Int))
+buildTablePages g _basePage [single] = do
+  leaf <- mapErr
+    (prefixed "data page")
+    (buildLeafPage g 0 (map prowCell single))
   Ok [leaf]
-buildTablePages basePage batches = do
+buildTablePages g basePage batches = do
   let nLeaves = length batches
   -- Leaves occupy pages basePage+1 .. basePage+nLeaves; interior is basePage.
-  leafPages <- buildLeafPages batches (basePage + 1) []
+  leafPages <- buildLeafPages g batches (basePage + 1) []
   let entries = interiorEntries batches (basePage + 1) []
   let rightmost = basePage + nLeaves
   interior <- mapErr
     (prefixed "interior page")
-    (buildInteriorPage entries rightmost)
+    (buildInteriorPage g entries rightmost)
   Ok (interior :: leafPages)
 
 -- | How many B-TREE file pages a table with these leaf batches occupies:
@@ -996,16 +1050,18 @@ data EntryPlan =
 --   of one rowid a `ConstraintFailed`, a rowid alias that is not an integer
 --   `rowidFor`'s refusal), each index's entries are derived from its table's
 --   placed rows, and the header fields are `img`'s, written as they are: a
---   write advances them first with `writeHeader`.  Returns `Err` on more
+--   write advances them first with `writeHeader`.  The pages are the header's
+--   page size, with its reserved bytes left zero.  Returns `Err` on more
 --   leaves than fit one interior page, an index of more than one page, a
 --   sqlite_master record too large for one page, or any record-encoding error.
 export
 build : DbImage -> Result DbError Bytes
 build img = do
+  g <- geometryOf (imageHeader img)
   _ <- refuseDuplicateTables (tableImagesOf (imageEntries img))
-  tablePlans <- traverse planTable (tableImagesOf (imageEntries img))
-  plans <- traverse (planEntry tablePlans) (imageEntries img)
-  bytes <- assemble (imageHeader img) plans
+  tablePlans <- traverse (planTable g) (tableImagesOf (imageEntries img))
+  plans <- traverse (planEntry g tablePlans) (imageEntries img)
+  bytes <- assemble g (imageHeader img) plans
   imageBytes bytes
 
 imageHeader : DbImage -> DbHeader
@@ -1052,22 +1108,22 @@ autoIndexReason : Table -> Option String
 autoIndexReason t = t.indexBlocker
 
 -- Place, encode and partition one table's rows.
-planTable : TableImage -> Result DbError TablePlan
-planTable ti = do
+planTable : Geom -> TableImage -> Result DbError TablePlan
+planTable g ti = do
   let t = imageTable ti
   _ <- refuseAutoIndex t
   placed <- placeRows t (imageRows ti)
-  pending <- traverse (encodeKeyed (tableAlias t)) placed
-  batches <- packLeaves pending [] [] 0
+  pending <- traverse (encodeKeyed g (tableAlias t)) placed
+  batches <- packLeaves g pending [] [] 0
   Ok TablePlan { planTable = t, planRows = placed, planBatches = batches }
 
 -- The plan of one entry; a table's plan is the one `tablePlans` holds for it.
-planEntry : List TablePlan -> Entry -> Result DbError EntryPlan
-planEntry tablePlans (TableEntry ti) =
+planEntry : Geom -> List TablePlan -> Entry -> Result DbError EntryPlan
+planEntry _ tablePlans (TableEntry ti) =
   map PlannedTable (planNamed tablePlans (tableName (imageTable ti)))
-planEntry tablePlans (IndexEntry ix) =
-  map PlannedIndex (planIndex tablePlans ix)
-planEntry _ (ViewEntry e) = Ok (PlannedView e)
+planEntry g tablePlans (IndexEntry ix) =
+  map PlannedIndex (planIndex g tablePlans ix)
+planEntry _ _ (ViewEntry e) = Ok (PlannedView e)
 
 -- The plan of the table named `n`, folding ASCII case as SQLite names do.
 planNamed : List TablePlan -> String -> Result DbError TablePlan
@@ -1082,24 +1138,24 @@ sameTableName a b = toUpper a == toUpper b
 -- Assemble the file: overflow assignment FIRST (it patches each spilling
 -- cell's trailing pointer in place, and the page builders blit those cell
 -- bytes), then the table and index pages, then page 1 with the header.
-assemble : DbHeader -> List EntryPlan -> Result DbError (Array Int)
-assemble h plans = do
+assemble : Geom -> DbHeader -> List EntryPlan -> Result DbError (Array Int)
+assemble g h plans = do
   let tablePlans = filterMap plannedTableOf plans
   let indexPlans = filterMap plannedIndexOf plans
   let btreeTotal = totalPageCount tablePlans 1
   let nIndexes = length indexPlans
-  masterRows <- buildMasterRows plans 2 (btreeTotal + 1) 1 []
+  masterRows <- buildMasterRows g plans 2 (btreeTotal + 1) 1 []
   _ <- refuseMasterOverflow masterRows
   let (endPage, ovRev) =
-    assignOverflowPlans tablePlans (btreeTotal + nIndexes + 1) []
-  tablePages <- buildAllTablePages tablePlans 2 []
-  indexPages <- buildAllIndexPages indexPlans []
+    assignOverflowPlans g tablePlans (btreeTotal + nIndexes + 1) []
+  tablePages <- buildAllTablePages g tablePlans 2 []
+  indexPages <- buildAllIndexPages g indexPlans []
   page1 <- mapErr
     (prefixed "sqlite_master overflow")
-    (buildLeafPage fileHeaderSize (map prowCell masterRows))
+    (buildLeafPage g fileHeaderSize (map prowCell masterRows))
   let fileHdr = buildFileHeader h (endPage - 1)
   let _ = blit fileHdr 0 page1 0 fileHeaderSize
-  Ok (concatPageList (page1 :: tablePages ++ indexPages ++ reverse ovRev))
+  Ok (concatPageList g (page1 :: tablePages ++ indexPages ++ reverse ovRev))
 
 plannedTableOf : EntryPlan -> Option TablePlan
 plannedTableOf (PlannedTable p) = Some p
@@ -1112,19 +1168,21 @@ plannedIndexOf _ = None
 -- One sqlite_master pending row per entry, rowids 1..N in entry order: a
 -- table's rootpage is the first page of its contiguous range (walked from page
 -- 2), an index's the next index page (walked from `indexRoot`), a view's 0.
-buildMasterRows : List EntryPlan ->
+buildMasterRows : Geom ->
+  List EntryPlan ->
   Int ->
   Int ->
   Int ->
   List PRow ->
   Result DbError (List PRow)
-buildMasterRows [] _ _ _ acc = Ok (reverse acc)
-buildMasterRows (p :: rest) tableRoot indexRoot rid acc = do
+buildMasterRows _ [] _ _ _ acc = Ok (reverse acc)
+buildMasterRows g (p :: rest) tableRoot indexRoot rid acc = do
   recBytes <- mapErr
     (e => Internal "sqlite_master record: \{e}")
     (encodeRecord (masterCellsOf p tableRoot indexRoot))
-  let (cell, spill) = encodeLeafCell rid recBytes
+  let (cell, spill) = encodeLeafCell g rid recBytes
   buildMasterRows
+    g
     rest
     (tableRoot + tablePagesOf p)
     (indexRoot + indexPagesOf p)
@@ -1177,14 +1235,19 @@ refuseMasterOverflow (r :: rest) =
 
 -- Build every table's b-tree pages, walking the contiguous page ranges from
 -- `base` (page 2) upward.  Returns them flattened in file order.
-buildAllTablePages : List TablePlan ->
+buildAllTablePages : Geom ->
+  List TablePlan ->
   Int ->
   List (List (Array Int)) ->
   Result DbError (List (Array Int))
-buildAllTablePages [] _ acc = Ok (flattenPages (reverse acc))
-buildAllTablePages (p :: rest) base acc = do
-  pages <- buildTablePages base (planBatchesOf p)
-  buildAllTablePages rest (base + pageCountOf (planBatchesOf p)) (pages :: acc)
+buildAllTablePages _ [] _ acc = Ok (flattenPages (reverse acc))
+buildAllTablePages g (p :: rest) base acc = do
+  pages <- buildTablePages g base (planBatchesOf p)
+  buildAllTablePages
+    g
+    rest
+    (base + pageCountOf (planBatchesOf p))
+    (pages :: acc)
 
 -- Total B-TREE file pages: page 1 (sqlite_master) plus every table's page span.
 -- Overflow pages are allocated on top of this (see `assemble`).
@@ -1199,16 +1262,17 @@ flattenPages [] = []
 flattenPages (p :: rest) = p ++ flattenPages rest
 
 -- Build one leaf page per batch, numbering pages from `pageNum` upward.
-buildLeafPages : List (List PRow) ->
+buildLeafPages : Geom ->
+  List (List PRow) ->
   Int ->
   List (Array Int) ->
   Result DbError (List (Array Int))
-buildLeafPages [] _ acc = Ok (reverse acc)
-buildLeafPages (b :: rest) pageNum acc = do
+buildLeafPages _ [] _ acc = Ok (reverse acc)
+buildLeafPages g (b :: rest) pageNum acc = do
   page <- mapErr
     (prefixed "data page \{intToString pageNum}")
-    (buildLeafPage 0 (map prowCell b))
-  buildLeafPages rest (pageNum + 1) (page :: acc)
+    (buildLeafPage g 0 (map prowCell b))
+  buildLeafPages g rest (pageNum + 1) (page :: acc)
 
 -- Interior cell (child-page, max-rowid) entries for every NON-rightmost leaf,
 -- ascending by key.  The last batch is the right-most child (no cell).
@@ -1219,9 +1283,9 @@ interiorEntries (b :: rest) pageNum acc =
   interiorEntries rest (pageNum + 1) ((pageNum, lastRowid b) :: acc)
 
 -- Concatenate a list of equal-sized page images into one byte array, in order.
-concatPageList : List (Array Int) -> Array Int
-concatPageList pages =
-  let file = arrayMake (pageSize * length pages) 0
+concatPageList : Geom -> List (Array Int) -> Array Int
+concatPageList g pages =
+  let file = arrayMake (pageOf g * length pages) 0
   blitPages pages file 0
 
 blitPages : List (Array Int) -> Array Int -> Int -> Array Int
@@ -1272,10 +1336,10 @@ compareIndexEntry a b =
 --   NO rowid varint (that is a table-leaf-only field — the rowid rides inside the
 --   record as its trailing column).  A record too large to fit locally would need
 --   an overflow chain, which v1 does not emit for indexes, so it is refused.
-encodeIndexLeafCell : Array Int -> Result DbError (Array Int)
-encodeIndexLeafCell recBytes =
+encodeIndexLeafCell : Geom -> Array Int -> Result DbError (Array Int)
+encodeIndexLeafCell g recBytes =
   let plen = arrayLength recBytes
-  if plen > indexMaxLocalPayload usableSize then
+  if plen > indexMaxLocalPayload (usableOf g) then
     Err
       (Unsupported
         "index key record of \{intToString plen} bytes needs an overflow page; multi-page/overflow indexes are not supported in v1")
@@ -1287,23 +1351,24 @@ encodeIndexLeafCell recBytes =
 
 -- | Encode every entry of one index, already in SQLite record order, as the
 --   record `[keyCell, CInt rowid]` wrapped in its `[len][record]` cell.
-encodeIndexCells : List IndexKey ->
+encodeIndexCells : Geom ->
+  List IndexKey ->
   List (Array Int) ->
   Result DbError (List (Array Int))
-encodeIndexCells [] acc = Ok (reverse acc)
-encodeIndexCells (k :: rest) acc = do
+encodeIndexCells _ [] acc = Ok (reverse acc)
+encodeIndexCells g (k :: rest) acc = do
   recBytes <- mapErr
     Internal
     (encodeRecord [indexKeyCellOf k, CInt (indexKeyRowidOf k)])
-  cell <- encodeIndexLeafCell recBytes
-  encodeIndexCells rest (cell :: acc)
+  cell <- encodeIndexLeafCell g recBytes
+  encodeIndexCells g rest (cell :: acc)
 
 -- | Plan one index: its entries are its column's cell and the rowid of every
 --   placed row of its table, sorted and encoded, so its page count (always 1)
 --   is known before page assignment.  One column ordered by bytes, as the read
 --   side seeks; any other index is `Unsupported`.
-planIndex : List TablePlan -> Index -> Result DbError IndexPlan
-planIndex tablePlans ix = do
+planIndex : Geom -> List TablePlan -> Index -> Result DbError IndexPlan
+planIndex g tablePlans ix = do
   p <- planNamed tablePlans (indexTableOf ix)
   let t = planTableOf p
   col <- indexColumnOf t (indexColumnsOf ix)
@@ -1314,7 +1379,7 @@ planIndex tablePlans ix = do
         indexKeyRowid = keyedRowidOf k,
       })
       (planRowsOf p)
-  cells <- encodeIndexCells (sortBy compareIndexEntry entries) []
+  cells <- encodeIndexCells g (sortBy compareIndexEntry entries) []
   Ok IndexPlan {
     indexPlanName = C.indexName ix,
     indexPlanTable = tableName t,
@@ -1358,17 +1423,17 @@ cellAt i cs = optionOr CNull (get i cs)
 --   index cells.  Cell pointers are written in the supplied (ascending-key)
 --   order, so the caller MUST pass sorted cells (`planIndex` does).  Returns
 --   `Err` if the cells overflow one page (multi-page indexes are out of scope).
-buildIndexLeafPage : List (Array Int) -> Result DbError (Array Int)
-buildIndexLeafPage cells = do
+buildIndexLeafPage : Geom -> List (Array Int) -> Result DbError (Array Int)
+buildIndexLeafPage g cells = do
   let nCells = length cells
-  let page = arrayMake pageSize 0
+  let page = arrayMake (pageOf g) 0
   let cpStart = leafHeaderSize
   let cpEnd = cpStart + nCells * 2
   contentStart <- packCells
     page
     cells
     cpStart
-    pageSize
+    (usableOf g)
     cpEnd
     0
     "index has more entries than fit one page; multi-page indexes are not supported in v1"
@@ -1377,12 +1442,13 @@ buildIndexLeafPage cells = do
 
 -- | Build one index-leaf page per index plan, in plan order (which matches the
 --   page numbering used for their rootpages).
-buildAllIndexPages : List IndexPlan ->
+buildAllIndexPages : Geom ->
+  List IndexPlan ->
   List (Array Int) ->
   Result DbError (List (Array Int))
-buildAllIndexPages [] acc = Ok (reverse acc)
-buildAllIndexPages (p :: rest) acc = do
+buildAllIndexPages _ [] acc = Ok (reverse acc)
+buildAllIndexPages g (p :: rest) acc = do
   page <- mapErr
     (prefixed "index page")
-    (buildIndexLeafPage (indexPlanCellsOf p))
-  buildAllIndexPages rest (page :: acc)
+    (buildIndexLeafPage g (indexPlanCellsOf p))
+  buildAllIndexPages g rest (page :: acc)

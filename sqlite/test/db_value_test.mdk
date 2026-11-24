@@ -26,7 +26,9 @@ import lib.dbwriter.{
 }
 import lib.header.{DbHeader}
 import test.dbfix.{databaseBytes}
-import list.{reverse, zip}
+import list.{replicate, reverse, zip}
+import string.{join}
+import u8 as U8
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tCells}
 import lib.sqlite.{
@@ -519,4 +521,160 @@ test "build: two tables of one name, in any case, are sqlite3's already-exists r
         d
         "SELECT a FROM t UNION ALL SELECT a FROM u ORDER BY 1"
         tCells),
+  ]
+
+-- # The builder's page geometry
+--
+-- The page size and the reserved bytes per page are the header's: a database of
+-- each size `sqlite3` makes, with none, 8 and 32 reserved bytes, is a whole
+-- number of pages of that size, and its pages hold their cells below the usable
+-- size.
+
+-- The page sizes whose images the evaluator can pack (it cannot hold a 25000-byte
+-- array); the larger sizes are graded in `dml_oracle_test.mdk`, against `sqlite3`.
+geometries : List (Int, Int)
+geometries =
+  flatMap (ps => map (res => (ps, res)) [0, 8, 32]) [512, 1024, 2048, 4096]
+
+-- The image of one table holding `rows`, written with a page of `ps` bytes of
+-- which `res` are reserved.
+imageAt : (Int, Int) -> String -> List Row -> Result DbError Bytes
+imageAt (ps, res) ddl rows = do
+  t <- mapErr SqlError (readCreateTable ddl)
+  h <- writeHeader { emptyHeader | pageSize = ps, reserved = res }
+  build DbImage {
+    header = h,
+    entries = [TableEntry TableImage { table = t, rows = rows }],
+  }
+
+idNameSql : String
+idNameSql = "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)"
+
+-- Rows `1..=n` whose text is `len` bytes.
+textRows : Int -> Int -> List (List Cell)
+textRows len n =
+  map (i => [CInt i, CText (join "" (replicate len "x"))]) [1..=n]
+
+-- The rows of a page of `ps` bytes: a twelfth of a page of text, so a leaf holds
+-- about eleven and every rowid is one varint byte.
+wideCells : Int -> Int -> List (List Cell)
+wideCells ps n = textRows (ps / 12) n
+
+byteAt : Int -> Bytes -> Int
+byteAt i b = option (-1) U8.toInt (B.get i b)
+
+u16At : Int -> Bytes -> Int
+u16At i b = byteAt i b * 256 + byteAt (i + 1) b
+
+u32At : Int -> Bytes -> Int
+u32At i b = u16At i b * 65536 + u16At (i + 2) b
+
+-- Every byte of the reserved tail of every page is zero.
+tailsZero : Int -> Int -> Bytes -> Bool
+tailsZero ps res img =
+  all
+    (p =>
+      all
+        (== 0)
+        (toArray (B.sliceClamped (p * ps + ps - res) (p * ps + ps) img)))
+    [0..=B.length img / ps - 1]
+
+readIdName : Result DbError Bytes -> Result DbError (List (List Cell))
+readIdName img = readBackAs "SELECT id, name FROM t ORDER BY id" img
+
+-- At `k` rows (the most one leaf holds, from the cell length the image itself
+-- records) the table is one leaf; at `k + 1` it is an interior page over two
+-- leaves.  Both read back, and the reserved tails are zero.
+boundaryFacts : (Int, Int) -> Result DbError (List Int)
+boundaryFacts (ps, res) = do
+  one <- imageAt (ps, res) idNameSql (map unnumbered (wideCells ps 1))
+  let cellLen = ps - res - u16At (ps + 5) one
+  let k = (ps - res - 8) / (cellLen + 2)
+  full <- imageAt (ps, res) idNameSql (map unnumbered (wideCells ps k))
+  over <- imageAt (ps, res) idNameSql (map unnumbered (wideCells ps (k + 1)))
+  fullRows <- readIdName (Ok full)
+  overRows <- readIdName (Ok over)
+  Ok [
+    byteAt ps full,
+    B.length full / ps,
+    byteAt ps over,
+    B.length over / ps,
+    if fullRows == wideCells ps k then 1 else 0,
+    if overRows == wideCells ps (k + 1) then 1 else 0,
+    if tailsZero ps res full && tailsZero ps res over then 1 else 0,
+  ]
+
+test "build: at every page size and reserved bytes, one leaf holds what fits it and one more row needs an interior page, and both read back" =
+  expectAll
+    (map
+      (geo =>
+        expectEqual
+          (Ok (geo, [13, 2, 5, 4, 1, 1, 1]))
+          (map (fs => (geo, fs)) (boundaryFacts geo)))
+      geometries)
+
+-- A value of two pages and a bit spills into a chain of overflow pages, each
+-- `[next page][usable - 4 bytes]`: the leaf cell ends at the usable size with
+-- the first page's number, the chain's pages point at their successors and the
+-- last at 0.
+chainFacts : (Int, Int) -> Result DbError (List Int)
+chainFacts (ps, res) = do
+  let usable = ps - res
+  let big = [CInt 1, CText (join "" (replicate (2 * usable + 17) "y"))]
+  img <- imageAt (ps, res) idNameSql [unnumbered big]
+  rows <- readIdName (Ok img)
+  let pages = B.length img / ps
+  Ok [
+    B.length img % ps,
+    if pages == 4 || pages == 5 then 1 else 0,
+    if rows == [big] then 1 else 0,
+    u32At (ps + usable - 4) img,
+    u32At (2 * ps) img,
+    u32At ((pages - 1) * ps) img,
+    if tailsZero ps res img then 1 else 0,
+  ]
+
+test "build: an overflow chain at every page size and reserved bytes is read back, starts where the cell says and ends at 0" =
+  expectAll
+    (map
+      (geo =>
+        expectEqual
+          (Ok (geo, [0, 1, 1, 3, 4, 0, 1]))
+          (map (fs => (geo, fs)) (chainFacts geo)))
+      geometries)
+
+test "build: a header that is not a SQLite page geometry is refused" =
+  expectAll
+    (map
+      ((ps, res) =>
+        expectEqual
+          (Err
+            (Internal
+              "dbwriter: the image header's page size \{intToString ps} with \{intToString res} reserved bytes is not a SQLite page geometry"))
+          (imageAt (ps, res) idNameSql []))
+      [(1000, 0), (256, 0), (131072, 0), (512, 33), (4096, 256), (4096, -1)])
+
+-- Cells of 300 bytes put one in each leaf of a 512-byte page, and the interior
+-- cells of two hundred leaves are more than one interior page holds, those of
+-- thirty are not.
+test "build: a table with more leaves than one interior page of a small page holds is refused as unsupported, never written" = expectAll
+  [
+    expectEqual
+      (Err
+        (Unsupported
+          "interior page: table needs more than one interior page; multi-interior trees not supported"))
+      (imageAt (512, 0) idNameSql (map unnumbered (textRows 300 200))),
+    expectEqual
+      (Err 69)
+      (mapErr
+        resultCode
+        (map
+          (_ => ())
+          (imageAt (512, 0) idNameSql (map unnumbered (textRows 300 200))))),
+    expectEqual
+      (Ok 30)
+      (map
+        length
+        (readIdName
+          (imageAt (512, 0) idNameSql (map unnumbered (textRows 300 30))))),
   ]
