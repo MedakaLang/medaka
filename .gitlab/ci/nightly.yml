@@ -1,0 +1,143 @@
+# Nightly (port of .github/workflows/nightly.yml). Runs on a pipeline SCHEDULE (create one in
+# CI/CD > Schedules; the GitHub cron was `17 7 * * *`), or a web pipeline with NIGHTLY=1 once the
+# project allows pipeline variables for the runner's role.
+# Neither runs the per-commit jobs: those exclude schedule/NIGHTLY pipelines.
+#
+# Each job takes the binary from the pipeline's single `build` job and fails on red. GitHub
+# also filed a known-red issue per failure; here a failed scheduled pipeline notifies the
+# schedule's owner, which is the equivalent signal.
+#
+# NOT PORTED, on purpose: must-fail-census, ci-shard-cost-drift and gate-cost-autoadvance.
+# They read the GitHub issue tracker and GitHub Actions run history (`gh`) and open GitHub
+# PRs, so on GitLab they would have nothing to read and would pass vacuously. They come
+# along when the tracker and the CI history live on GitLab.
+
+.nightly:
+  stage: test
+  extends: [.medium, .binary]
+  needs: [build]
+  variables:
+    MEDAKA_ROOT: $CI_PROJECT_DIR
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $NIGHTLY == "1"
+
+nightly-check-removed-constructs:
+  extends: .nightly
+  timeout: 30 minutes
+  script:
+    - bash test/check_removed_constructs.sh
+
+nightly-perf-scaling-deep:
+  extends: .nightly
+  timeout: 45 minutes
+  script:
+    - FORCE=1 sh test/build_oracles.sh --for 'diff_compiler_perf_scaling'
+    - PERF_DEEP=1 sh test/diff_compiler_perf_scaling.sh
+
+# continue-on-error on GitHub: a red here informs, it does not gate.
+nightly-stage-ir-scaling-full:
+  extends: .nightly
+  timeout: 60 minutes
+  allow_failure: true
+  script:
+    - FORCE=1 sh test/build_oracles.sh --for 'diff_compiler_stage_ir_scaling'
+    - STAGE_IR_TIER=full sh test/diff_compiler_stage_ir_scaling.sh
+
+# Findings are REPORTED, not failed: exit 42 is the "findings" signal, which GitLab shows as
+# a warning (allow_failure exit_codes) with the reproducers attached. Zero cases run is an
+# infra failure and fails the job.
+nightly-fuzz-diff:
+  extends: .nightly
+  timeout: 60 minutes
+  allow_failure:
+    exit_codes: 42
+  script:
+    - FORCE=1 sh test/build_oracles.sh --for 'fuzz_diff'
+    - |
+      set +e
+      timeout 45m bash test/fuzz_diff.sh 1 1000 2 12 1 150 > "$RUNNER_TEMP/fuzz.log" 2>&1
+      rc=$?
+      set -e
+      cat "$RUNNER_TEMP/fuzz.log"
+      tierA_ran=$(sed -n 's/^ran=\([0-9]*\).*/\1/p' "$RUNNER_TEMP/fuzz.log" | head -1)
+      tierC_ran=$(sed -n 's/^native: ran=\([0-9]*\).*/\1/p' "$RUNNER_TEMP/fuzz.log" | head -1)
+      result_line=$(grep -m1 '^RESULT:' "$RUNNER_TEMP/fuzz.log" || true)
+      findings=0
+      if printf '%s' "$result_line" | grep -q 'NEW finding'; then
+        findings=$(printf '%s' "$result_line" | sed -n 's/^RESULT: \([0-9]*\) NEW.*/\1/p')
+      fi
+      echo "fuzz_diff: tier-A ran=${tierA_ran:-0} tier-C ran=${tierC_ran:-0} findings=${findings:-0} rc=$rc"
+      if [ -z "$tierA_ran" ] || [ "$tierA_ran" = "0" ]; then
+        echo "ERROR: fuzz_diff.sh ran ZERO Tier-A cases (rc=$rc): an infra failure, NOT a clean fuzz pass."
+        exit 1
+      fi
+      [ "${findings:-0}" = "0" ] || exit 42
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: ["test/fuzz_failures/*.mdk"]
+
+nightly-playground-e2e:
+  extends: .nightly
+  timeout: 40 minutes
+  script:
+    - |
+      if ! command -v google-chrome >/dev/null 2>&1 && ! command -v google-chrome-stable >/dev/null 2>&1; then
+        key="$(mktemp)"
+        curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o "$key" https://dl.google.com/linux/linux_signing_key.pub
+        gpg --batch --yes --dearmor -o /usr/share/keyrings/google-chrome.gpg "$key"
+        echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list
+        apt-get update -qq
+        apt-get install -y -qq google-chrome-stable
+      fi
+      google-chrome-stable --version || google-chrome --version
+    - cd playground/e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps firefox webkit && cd ../..
+    - bash playground/build_playground_wasm.sh
+    - bash playground/build_site.sh
+    # Wall-clock latency ceiling: nightly-only because it is flappy.
+    - bash test/wasm/diff_visitor_analyze_latency.sh
+    - SITE=1 bash playground/e2e/run.sh
+  artifacts:
+    when: on_failure
+    expire_in: 14 days
+    paths: ["playground/e2e/screenshots/*.png"]
+
+nightly-pds-load-harness:
+  extends: .nightly
+  timeout: 40 minutes
+  script:
+    - sh pds/nightly/load_harness.sh
+
+nightly-pds-repo-vectors-eval-engine:
+  extends: .nightly
+  timeout: 40 minutes
+  script:
+    - ./medaka test --native pds/nightly/repo_vectors_eval_engine_test.mdk
+
+# Every engine suite runs even if an earlier one is red, as on GitHub.
+nightly-pds-eval-engines:
+  extends: .nightly
+  timeout: 60 minutes
+  script:
+    - |
+      rc=0
+      for t in inlang mst_vectors read_routes did_key secp256k1_point; do
+        echo "== pds/nightly/${t}_eval_engine_test.mdk"
+        ./medaka test --native "pds/nightly/${t}_eval_engine_test.mdk" || rc=1
+      done
+      exit "$rc"
+
+nightly-pds-signing-parity:
+  extends: .nightly
+  timeout: 40 minutes
+  script:
+    - export MEDAKA_EMITTER="$PWD/medaka_emitter"
+    - sh test/wasm/build_wasm_oracle.sh --modules-only
+    - SIGNING_DEEP=1 ./medaka test --native pds/test/signing_parity_test.mdk
+
+nightly-macos-smoke:
+  extends: .macos-smoke
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $NIGHTLY == "1"
