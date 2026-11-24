@@ -49,7 +49,13 @@ DIST="$ROOT/playground/dist"
 # every doc page gained link-preview tags. main alone measured 8,827,017 bytes
 # here, already within 0.3% of the old ceiling; the new total is 8,898,933.
 # Same ~16% headroom: 8,898,933 * 1.16 ≈ 10,322,800, rounded down.
-SITE_BYTES_CEIL=10320000
+# RETUNED again (GitLab MR !12, 2026-11-24): Advanced Topics grew from nine
+# pages to twenty-one (interfaces, concurrency, layout, testing, engines, bytes,
+# C, dependencies). With the first nine new ones the train measured 10,419,520 bytes
+# (pipeline 3111041284); the three concurrency pages add 142,383 as rendered by
+# render_docs.mjs, for 10,561,903. Same ~16% headroom: 10,561,903 * 1.16 ≈
+# 12,251,800, rounded down.
+SITE_BYTES_CEIL=12250000
 
 NODE=node
 major=$("$NODE" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
