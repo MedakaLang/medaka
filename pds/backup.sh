@@ -127,6 +127,32 @@ verb_running() {
   return 1
 }
 
+# A layout-2 tree has data/layout and one data/accounts/<name>/head per
+# account, each with secrets/accounts/<name>/key.hex; a layout-1 tree has no
+# data/layout and keeps its one account at data/head and secrets/key.hex. An
+# archive of anything else would restore into a server that cannot serve.
+content_floor() {
+  if [ -f "$PDS_ROOT/data/layout" ]; then
+    layout=2
+    accounts=0
+    for h in "$PDS_ROOT"/data/accounts/*/head; do
+      [ -f "$h" ] || continue
+      name=${h%/head}
+      name=${name##*/}
+      [ -f "$PDS_ROOT/secrets/accounts/$name/key.hex" ] \
+        || fail "account $name has no secrets/accounts/$name/key.hex; nothing uploaded"
+      accounts=$((accounts + 1))
+    done
+    [ "$accounts" -ge 1 ] || fail 'layout 2 tree has no data/accounts/*/head; nothing uploaded'
+  else
+    layout=1
+    [ -f "$PDS_ROOT/data/head" ] || fail 'layout 1 tree has no data/head; nothing uploaded'
+    [ -f "$PDS_ROOT/secrets/key.hex" ] || fail 'layout 1 tree has no secrets/key.hex; nothing uploaded'
+    accounts=1
+  fi
+  log "layout $layout, $accounts account(s)"
+}
+
 STATE=$(systemctl show -p ActiveState --value "$PDS_UNIT") \
   || fail "cannot read the state of $PDS_UNIT"
 case $STATE in
@@ -148,6 +174,8 @@ case $STATE in
     fail "$PDS_UNIT is $STATE; archived nothing"
     ;;
 esac
+
+content_floor
 
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 ARCHIVE="$WORK/pds-$STAMP.tar.age"
