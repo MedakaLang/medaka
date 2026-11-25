@@ -13,6 +13,7 @@
    peer's faults ending with what to do, the check of the options, and what
    a session hands out after a read that delivered data and then failed. -}
 import bytes.{Bytes}
+import bytes as B
 import list.{replicate}
 import string.{contains, endsWith}
 import test.{
@@ -60,6 +61,7 @@ import lib.handshake_rules.{
   Holder(..),
   Mismatch(..),
   Reason(..),
+  Requirement(..),
 }
 import lib.record.{ContentType(..)}
 import lib.record_protection.{ProtectionError(..)}
@@ -302,6 +304,27 @@ reasonRows = [
     "RecordRefused AeadRefused"
     "x25519 public key"
     (RecordRefused (AeadRefused lengthRefusal)),
+  reasonRow "RecordRefused BadTag12" "40 bytes" (RecordRefused (BadTag12 40)),
+  reasonRow
+    "RecordRefused EmptyContent12"
+    "alert"
+    (RecordRefused (EmptyContent12 AlertContent)),
+  reasonRow
+    "RecordRefused PlaintextTooLong"
+    "16385"
+    (RecordRefused (PlaintextTooLong 16385)),
+  reasonRow
+    "RecordRefused OpenedTooLong"
+    "16385"
+    (RecordRefused (OpenedTooLong 16385)),
+  reasonRow
+    "RecordRefused CiphertextTooLong"
+    "18433"
+    (RecordRefused (CiphertextTooLong 18433)),
+  reasonRow
+    "RecordRefused ChangeCipherSpecAfterKeys"
+    "change_cipher_spec"
+    (RecordRefused ChangeCipherSpecAfterKeys),
   reasonRow
     "OutOfState MessageArrived"
     "finished"
@@ -363,6 +386,26 @@ reasonRows = [
     "0x0401"
     (OfferMismatch (SchemeForCertificatesOnly 0x0401)),
   reasonRow
+    "OfferMismatch Tls12SuiteNotOffered"
+    "0x1303"
+    (OfferMismatch (Tls12SuiteNotOffered 0x1303)),
+  reasonRow
+    "OfferMismatch SessionResumed"
+    "§ 7.4.1.3"
+    (OfferMismatch SessionResumed),
+  reasonRow
+    "OfferMismatch UncompressedPointMissing"
+    "[1, 2]"
+    (OfferMismatch (UncompressedPointMissing [1, 2])),
+  reasonRow
+    "OfferMismatch ProtocolNotOffered"
+    "h2"
+    (OfferMismatch (ProtocolNotOffered (B.encodeUtf8 "h2"))),
+  reasonRow
+    "OfferMismatch KeyExchangeScheme"
+    "0x0804"
+    (OfferMismatch (KeyExchangeScheme 0x0804 0xcca9)),
+  reasonRow
     "ExtensionMisplaced in the ServerHello"
     "ServerHello holds extension 0"
     (ExtensionMisplaced InServerHello 0),
@@ -382,6 +425,10 @@ reasonRows = [
     "ExtensionMissing in the CertificateRequest"
     "CertificateRequest lacks extension 13"
     (ExtensionMissing InCertificateRequest 13),
+  reasonRow
+    "ExtensionNotOffered in a TLS 1.2 ServerHello"
+    "TLS 1.2 ServerHello holds extension 35"
+    (ExtensionNotOffered InServerHello12 35),
   reasonRow
     "ContextNotEmpty"
     "4 bytes"
@@ -403,6 +450,25 @@ reasonRows = [
     "OverBound PostHandshakeMessages"
     "more than 32"
     (OverBound PostHandshakeMessages 32),
+  reasonRow "LegacyVersionRefused" "0x0302" (LegacyVersionRefused 0x0302),
+  reasonRow "DowngradeMarked" "§ 4.1.3" DowngradeMarked,
+  reasonRow
+    "RequirementUnmet NoExtendedMasterSecret"
+    "RFC 7627"
+    (RequirementUnmet NoExtendedMasterSecret),
+  reasonRow
+    "RequirementUnmet NoRenegotiationInfo"
+    "RFC 5746"
+    (RequirementUnmet NoRenegotiationInfo),
+  reasonRow
+    "RequirementUnmet RenegotiatedConnection"
+    "3 bytes"
+    (RequirementUnmet (RenegotiatedConnection 3)),
+  reasonRow "KeyExchangeGroupRefused" "0x0017" (KeyExchangeGroupRefused 0x0017),
+  reasonRow
+    "KeyExchangeRefused"
+    "RFC 5246 § 7.4.3"
+    (KeyExchangeRefused SignatureInvalid),
 ]
 
 test "domain: the text of every Reason names its value or its clause, and holds no bytes" =
@@ -570,6 +636,7 @@ test "domain: the text of a fault of the peer's ends with what to do, and a boun
     peerFaultRow "RecordRefused BadTag" (RecordRefused (BadTag 40)),
     peerFaultRow "OutOfState" (OutOfState SecondRetry),
     peerFaultRow "OfferMismatch" (OfferMismatch SessionIdNotEchoed),
+    peerFaultRow "RequirementUnmet" (RequirementUnmet NoRenegotiationInfo),
     peerFaultRow "FinishedRefused" FinishedRefused,
     (
       "TooManyCertificates",

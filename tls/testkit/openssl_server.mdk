@@ -10,7 +10,8 @@
    >   -cert <dir>/leaf.pem -key <dir>/leaf.key -cert_chain <dir>/inter.pem
    >   -keylogfile <dir>/keylog.txt
 
-   with the changes `setup` asks for, reads the port from the
+   with the changes `setup` asks for (`-tls1_2` and its `-cipher` list in
+   place of the first line's version and suite, for a server of TLS 1.2), reads the port from the
    `ACCEPT [::]:<port>` line it prints, runs `body` with the port and the key
    log path, and then stops the server: it waits
    for the server to exit by itself (`-naccept 1` ends the server with its
@@ -112,8 +113,18 @@ public export data ServerMode =
   | WebPage
   deriving (Eq, Debug)
 
+{- | The one protocol version the server speaks, each with the
+   ChaCha20-Poly1305 suites of that version this client offers: TLS 1.3
+   (`-tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256`) or TLS 1.2
+   (`-tls1_2 -cipher ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-CHACHA20-POLY1305`). -}
+public export data ServerVersion =
+  | SpeaksTls13
+  | SpeaksTls12
+  deriving (Eq, Debug)
+
 -- | What differs between the servers of different tests.
 public export data ServerSetup = ServerSetup {
+  speaks : ServerVersion,
   leaf : LeafKey,
   groups : List String,
   tickets : Option Int,
@@ -122,11 +133,13 @@ public export data ServerSetup = ServerSetup {
   presents : CertCase,
 } deriving (Eq, Debug)
 
-{- | The server of the straight-line session: a P-256 leaf, X25519, the
-   tickets OpenSSL sends by default, no client certificate, replies reversed. -}
+{- | The server of the straight-line session: TLS 1.3, a P-256 leaf, X25519,
+   the tickets OpenSSL sends by default, no client certificate, replies
+   reversed. -}
 export
 defaultSetup : ServerSetup
 defaultSetup = ServerSetup {
+  speaks = SpeaksTls13,
   leaf = EcLeaf,
   groups = ["X25519"],
   tickets = None,
@@ -215,6 +228,17 @@ setupArgs setup =
       AskForCertificate => ["-verify", "1"]
       RequireCertificate => ["-Verify", "1"])
 
+-- | The command-line words of the version the server speaks and its suites.
+versionArgs : ServerVersion -> List String
+versionArgs SpeaksTls13 =
+  ["-tls1_3", "-msg", "-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256"]
+versionArgs SpeaksTls12 = [
+  "-tls1_2",
+  "-msg",
+  "-cipher",
+  "ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-CHACHA20-POLY1305",
+]
+
 -- | The command-line words that name the chain after the leaf.
 chainArgs : Served -> List String
 chainArgs served = match served.chainFile
@@ -224,21 +248,9 @@ chainArgs served = match served.chainFile
 -- | The server's command line after `s_server`.
 serverArgs : String -> Served -> ServerSetup -> List String
 serverArgs dir served setup =
-  [
-      "s_server",
-      "-accept",
-      "0",
-      "-naccept",
-      "1",
-      "-tls1_3",
-      "-msg",
-      "-ciphersuites",
-      "TLS_CHACHA20_POLY1305_SHA256",
-      "-cert",
-      served.certFile,
-      "-key",
-      served.keyFile,
-    ]
+  ["s_server", "-accept", "0", "-naccept", "1"]
+    ++ versionArgs setup.speaks
+    ++ ["-cert", served.certFile, "-key", served.keyFile]
     ++ chainArgs served
     ++ [
       "-keylogfile",

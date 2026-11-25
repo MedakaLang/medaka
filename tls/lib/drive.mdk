@@ -304,8 +304,8 @@ waitFor timeout left =
 {- | What a drive's outputs showed: each step's outputs (the newest step
    first), the handshake agreed, the data delivered (the newest first) and
    its length, whether the peer's close_notify was read, whether an input
-   came back `Unsent`, the ending as an error, whether the transport ended,
-   and the bytes received. -}
+   came back with nothing of it sent (`Unsent` or `UnsupportedInput`), the ending
+   as an error, whether the transport ended, and the bytes received. -}
 public export data Shown = Shown {
   seenSteps : List (List Output),
   negotiation : Option Negotiated,
@@ -368,6 +368,7 @@ absorbOne shown (Deliver bytes) = { shown |
 absorbOne shown (Established n) = { shown | negotiation = Some n }
 absorbOne shown PeerClosed = { shown | peerClosed = True }
 absorbOne shown (Unsent _) = { shown | unsentInput = True }
+absorbOne shown (UnsupportedInput _) = { shown | unsentInput = True }
 absorbOne shown (Closed _) = shown
 
 -- | `shown` once the outputs of one step are seen.

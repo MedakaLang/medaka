@@ -125,12 +125,14 @@ withLoaded (Ok value) check = check value
 
 -- | What a handshake agreed, as an output shows it.
 public export data Agreed = Agreed {
+  settledVersion : Version,
   suite : Int,
   namedGroup : Int,
   signature : Int,
   certificates : List Certificate,
   afterRetry : Bool,
   certificateAsked : Bool,
+  alpnName : Option String,
 } deriving (Eq, Debug)
 
 -- | An output in a form a test can compare.
@@ -140,6 +142,7 @@ public export data Seen =
   | SeenEstablished Agreed
   | SeenPeerClosed
   | SeenUnsent Input
+  | SeenUnsupportedInput Input
   | SeenClosed Ending
   deriving (Eq, Debug)
 
@@ -149,15 +152,18 @@ seenOf : Output -> Seen
 seenOf (Transmit b) = SeenTransmit b
 seenOf (Deliver b) = SeenDeliver b
 seenOf (Established n) = SeenEstablished Agreed {
+  settledVersion = n.protocolVersion,
   suite = n.cipherSuite,
   namedGroup = n.group,
   signature = n.scheme,
   certificates = pathCertificates n.path,
   afterRetry = n.retried,
   certificateAsked = n.certificateRequested,
+  alpnName = n.applicationProtocol,
 }
 seenOf PeerClosed = SeenPeerClosed
 seenOf (Unsent i) = SeenUnsent i
+seenOf (UnsupportedInput i) = SeenUnsupportedInput i
 seenOf (Closed e) = SeenClosed e
 
 -- | The ending a run closed with, if it closed.

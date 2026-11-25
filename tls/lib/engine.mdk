@@ -1,41 +1,52 @@
-{- | The TLS 1.3 client as a pure state machine (design § 4.1): given an
-   entropy value, a clock value, the anchors and the server's identity, it
-   emits the ClientHello, judges each server message in the state it
-   arrives in, and carries application data once the handshake is done. It
-   owns no socket and reads no clock, entropy or file: `step` takes one
-   `Input` and returns the engine and the `Output`s, in order.
+{- | The TLS client as a pure state machine (design § 4.1): given an entropy
+   value, a clock value, the anchors and the server's identity, it emits the
+   ClientHello, judges each server message in the state it arrives in, and
+   carries application data once the handshake is done. It owns no socket
+   and reads no clock, entropy or file: `step` takes one `Input` and returns
+   the engine and the `Output`s, in order.
 
    # States
 
-   One constructor per point of RFC 8446 Appendix A.1 where the client
-   waits: for the ServerHello (or a HelloRetryRequest, once), the
-   EncryptedExtensions, a Certificate or CertificateRequest, the Certificate
-   after a request, the CertificateVerify and the Finished; then connected,
-   with the write side closed (our close_notify sent), with the read side
-   closed (the peer's close_notify read), and closed. Each state's match on
-   an arriving message ends in the arm that refuses it as
-   unexpected_message.
+   One constructor per point where the client waits. For the ServerHello
+   (or a HelloRetryRequest, once), which settles the version. Under TLS 1.3
+   (RFC 8446 Appendix A.1): the EncryptedExtensions, a Certificate or
+   CertificateRequest, the Certificate after a request, the
+   CertificateVerify and the Finished. Under TLS 1.2 (RFC 5246 Appendix A.1
+   and § 7.3): the Certificate, the ServerKeyExchange, a CertificateRequest
+   or the ServerHelloDone, the ServerHelloDone after a request, then, with
+   the client's flight sent, the server's change_cipher_spec and its
+   Finished. Then connected, with the write side closed (our close_notify
+   sent), with the read side closed (the peer's close_notify read), and
+   closed. A state of TLS 1.3, and the wait for the ServerHello, reads
+   messages with `lib.messages`; a state of TLS 1.2 with `lib.messages12`,
+   and a connected one with the reader of its keys' version. Each state's
+   match on an arriving message ends in the arm that refuses it as
+   unexpected_message. Before a ServerHello settles on TLS 1.2 the joiner
+   reads TLS 1.3's types alone (`lib.handshake.WireTypes`), so a TLS 1.2
+   type is unexpected_message at its header, whatever its length.
 
    # Rules
 
    - The ClientHello is the offer of the configuration's floor and ALPN
-     names (`lib.client_hello`), and the rules of `lib.handshake_rules` judge
-     the server's messages against that offer as read back from the bytes
-     sent. Only a ServerHello that selects TLS 1.3 is read: one that selects
-     an earlier version is refused.
+     names (`lib.client_hello`), and the rules of `lib.handshake_rules` and
+     `lib.handshake_rules12` judge the server's messages against that offer
+     as read back from the bytes sent. `helloVersion` settles a ServerHello's
+     version before either version's rules read it.
    - A refusal transmits one fatal alert, protected under the client's
-     write keys of the moment (a plaintext record while the ServerHello has
-     not been accepted), and then `Closed (AlertSent d reason)`; after our
-     close_notify it transmits nothing and ends the same way. A closed
-     engine answers every input with `[Closed e]` and transmits nothing.
+     write keys of the moment (a plaintext record while there are none), and
+     then `Closed (AlertSent d reason)`; after our close_notify it transmits
+     nothing and ends the same way. A closed engine answers every input with
+     `[Closed e]` and transmits nothing.
    - Any alert received before the handshake is done ends the connection:
      `Closed (AlertReceived a)`, nothing transmitted. After it, a
      close_notify is `PeerClosed` and the read side is closed: every later
      byte is ignored (§ 6.1); a user_canceled is dropped; any other alert
      ends the connection as above.
    - `Send` and `UpdateKeys` before `Established` are held, and done in
-     order after the client Finished. `UpdateKeys` sends a KeyUpdate that
-     asks the server to update too, then turns the write keys over.
+     order once the server's Finished is verified (no data before it under
+     TLS 1.2). `UpdateKeys` sends a KeyUpdate that asks the server to update
+     too, then turns the write keys over; TLS 1.2 has no KeyUpdate, so there
+     it gives `UnsupportedInput UpdateKeys` and changes nothing.
    - `Close` sends close_notify and closes the write side: nothing is sent
      after it. A later `Send` or `UpdateKeys` gives `Unsent` with the input
      and changes nothing; a later `Close` gives no output. The read side
@@ -43,9 +54,9 @@
      closed, in whichever order. Before the handshake is done, `Close`
      sends user_canceled and then close_notify and ends `Closed Canceled`
      (§ 6.1).
-   - After the handshake a KeyUpdate of the server's turns the read keys to
-     the next generation. One that asks for an update is answered by one
-     KeyUpdate that asks for none, under the write keys the engine has,
+   - After a TLS 1.3 handshake a KeyUpdate of the server's turns the read
+     keys to the next generation. One that asks for an update is answered by
+     one KeyUpdate that asks for none, under the write keys the engine has,
      which then turn; the requests among the records of one input are
      answered once, after those records (§ 4.6.3, § 7.2). A KeyUpdate must
      end its record. A NewSessionTicket is read and dropped. Both, and a
@@ -53,30 +64,52 @@
      application record that holds data arrives; any other handshake
      message is refused as unexpected_message, a CertificateRequest
      included, since post_handshake_auth was never offered (§ 4.6.2).
+   - After a TLS 1.2 handshake a HelloRequest is answered by one warning
+     no_renegotiation (RFC 5246 § 7.2.2) and the session
+     goes on; it counts against `maxPostHandshakeRun` as above, and with the
+     write side closed it is counted and not answered. Any other handshake
+     message is unexpected_message. A HelloRequest before the handshake is
+     done is unexpected_message too, where RFC 5246 § 7.4.1.1 has it
+     ignored, and none is ever in the transcript.
    - The first ClientHello is one plaintext record of version 0x0301, the
      second (after a HelloRetryRequest) one of 0x0303; every other
-     handshake message the client sends is one protected record without
-     padding; application data is cut into records of 2^14 bytes. No
-     change_cipher_spec is ever sent.
+     handshake message the client sends is one record of 0x0303, protected
+     under the keys of the moment, without padding; application data is cut
+     into records of 2^14 bytes. Under TLS 1.3 no change_cipher_spec is ever
+     sent; under TLS 1.2 one is, in the clear, after the ClientKeyExchange.
    - A change_cipher_spec of the single byte 01 is dropped from the
-     ClientHello to the server Finished (RFC 8446 § 5), at most
-     `maxDroppedCcs` in all; any other, or one later, is refused.
-   - A key changes only on a record boundary: a ServerHello, a
-     HelloRetryRequest or a server Finished followed by more handshake bytes
-     in its record is refused (§ 5.1), and so is a record of another type
-     between the pieces of a handshake message.
+     ClientHello to a TLS 1.3 server Finished (RFC 8446 § 5), at most
+     `maxDroppedCcs` in all. Under TLS 1.2 the server's one change_cipher_spec
+     is read after our Finished, before the server's, on a record boundary,
+     and it turns the read keys on; it is not counted as dropped. Any other,
+     or one later, is refused.
+   - A key changes only on a record boundary: a TLS 1.3 ServerHello, a
+     HelloRetryRequest or a TLS 1.3 server Finished followed by more
+     handshake bytes in its record is refused (§ 5.1), and so is a record of
+     another type between the pieces of a handshake message.
 
    # Keys and transcript points
 
-   The handshake traffic secrets are derived from the transcript through the
-   ServerHello; the CertificateVerify is checked over the hash through the
-   Certificate, the server Finished over the hash through the
-   CertificateVerify, and the application traffic secrets over the hash
-   through the server Finished; the client Finished is over that hash, or,
-   when a CertificateRequest asked, over the hash through the client's empty
-   Certificate (§ 4.4.1, § 4.4.4, § 7.1). The transcript is hashed at those
-   points only. The client sends its Finished under the client handshake
-   keys and then turns both directions to the application keys (§ 7.2).
+   Under TLS 1.3 the handshake traffic secrets are derived from the
+   transcript through the ServerHello; the CertificateVerify is checked over
+   the hash through the Certificate, the server Finished over the hash
+   through the CertificateVerify, and the application traffic secrets over
+   the hash through the server Finished; the client Finished is over that
+   hash, or, when a CertificateRequest asked, over the hash through the
+   client's empty Certificate (§ 4.4.1, § 4.4.4, § 7.1). The client sends its
+   Finished under the client handshake keys and then turns both directions
+   to the application keys (§ 7.2).
+
+   Under TLS 1.2 the master secret is derived from the X25519 shared secret
+   of the key share's private key and the ServerKeyExchange's point, over the
+   hash through the ClientKeyExchange (RFC 7627 § 3), and the key block from
+   it and the two randoms (RFC 5246 § 6.3, RFC 7905 § 2). The client
+   Finished is over the hash through the ClientKeyExchange, the server
+   Finished over the hash through the client Finished (RFC 5246 § 7.4.9).
+   The write keys turn on at our change_cipher_spec and the read keys at the
+   server's; neither turns again. Each sequence number starts at 0.
+
+   The transcript is hashed at those points only.
 
    # Costs
 
@@ -86,18 +119,31 @@
    its size, and an input that completes nothing joins nothing.
    `maxCertificates` bounds a Certificate's list before any
    certificate is read; x509's `Limits` bound the path search; the codec
-   bounds a record and a handshake message.
+   bounds a record and a handshake message. A record's length is judged by
+   `lib.record`'s limits under either version: 2^14 for a handshake, alert
+   or change_cipher_spec record and 2^14 + 256 for application_data, under
+   the 2^14 + 2048 RFC 5246 § 6.2.3 allows; a ChaCha20-Poly1305 record of
+   TLS 1.2 is its plaintext and 16 bytes, so a peer within its own limits
+   never meets them.
 
    # The nonce obligation
 
-   `Engine` holds the two directions' `Protection`s. An engine value stepped
-   twice protects two records under one nonce: only the engine a `step`
-   returns may be stepped again. -}
+   `Engine` holds the two directions' keys. An engine value stepped twice
+   protects two records under one nonce: only the engine a `step` returns
+   may be stepped again. -}
 import bytes.{Bytes}
 import bytes as B
 import list.{reverse}
 import time.{DateTime}
 import xcrypto.lib.hkdf.{Prk}
+import xcrypto.lib.prf.{
+  MasterSecret,
+  clientVerifyData,
+  keyBlock,
+  masterSecret,
+  serverFinishedMatches,
+}
+import xcrypto.lib.x25519.{publicKey, publicKeyBytes}
 import x509.lib.certificate as X509
 import x509.lib.chain.{Limits, ValidPath, defaultLimits}
 import x509.lib.names.{ServerIdentity}
@@ -107,17 +153,20 @@ import lib.client_hello.{
   Version(..),
   clientHelloMessage,
   entropyKey,
+  entropyRandom,
 }
 import lib.codec_error.{CodecError}
 import lib.handshake.{
   Frame(..),
   HandshakeType(..),
   Joiner,
-  emptyJoiner,
+  WireTypes(..),
   frameBytes,
   isAligned,
+  joinerOf,
   popFrame,
   pushFragment,
+  readingTypes,
 }
 import lib.handshake_rules.{
   Arrival(..),
@@ -136,9 +185,17 @@ import lib.handshake_rules.{
   codec,
   encryptedExtensionsRule,
   hashLength,
+  helloVersion,
   offerOf,
   retryRule,
   serverHelloRule,
+}
+import lib.handshake_rules12.{
+  Chosen12(..),
+  Exchanged12(..),
+  certificateRule12,
+  keyExchangeRule,
+  serverHelloRule12,
 }
 import lib.key_schedule.{
   clientApplicationTrafficLabel,
@@ -147,11 +204,11 @@ import lib.key_schedule.{
   deriveSecret,
   finishedMatches,
   handshakeSecret,
-  masterSecret,
   serverApplicationTrafficLabel,
   serverHandshakeTrafficLabel,
   verifyDataBytes,
 }
+import lib.key_schedule as Schedule
 import lib.messages.{
   Certificate(..),
   HandshakeMessage(..),
@@ -160,10 +217,19 @@ import lib.messages.{
   messageBytes,
   messageOf,
 }
+import lib.messages12.{
+  KeyExchange12,
+  Message12(..),
+  certificateBytes12,
+  clientKeyExchangeBytes,
+  finishedBytes12,
+  messageOf12,
+}
 import lib.record.{
   ContentType(..),
   Record(..),
   alertBytes,
+  changeCipherSpecPayload,
   fragments,
   legacyRecordVersion,
   nextRecord,
@@ -173,6 +239,9 @@ import lib.record.{
 }
 import lib.record_protection.{
   Protection, protect, protectionOf, unprotect, updated
+}
+import lib.record_protection12.{
+  Protection12, protect12, protection12Of, unprotect12
 }
 import lib.transcript.{
   Transcript,
@@ -282,27 +351,34 @@ export impl Display Ending where
   display (AlertReceived alert) =
     "the peer ended the connection with the \{levelText alert.level} alert \{alert.description} (RFC 8446 § 6.2): the peer's own log says why"
 
--- | What a completed handshake agreed: the suite, the group, the scheme of
--- the CertificateVerify, the path to an anchor, whether the server asked for
--- a retry and whether it asked for a certificate.
+{- | What a completed handshake agreed: the version, the suite, the group,
+   the scheme the server signed with (its CertificateVerify, or its
+   ServerKeyExchange), the path to an anchor, whether the server asked for a
+   retry (never under TLS 1.2) and for a certificate, and the ALPN protocol
+   it selected, if any. -}
 public export data Negotiated = Negotiated {
+  protocolVersion : Version,
   cipherSuite : Int,
   group : Int,
   scheme : Int,
   path : ValidPath,
   retried : Bool,
   certificateRequested : Bool,
+  applicationProtocol : Option String,
 }
 
 {- | What the engine gives back. `Unsent input` answers a `Send` or an
    `UpdateKeys` given after our close_notify: nothing of it was sent, and the
-   engine is as it was, its read side still open. -}
+   engine is as it was, its read side still open. `UnsupportedInput input`
+   answers an input the version of the connection has no message for, an
+   `UpdateKeys` under TLS 1.2: nothing was sent and the engine is as it was. -}
 public export data Output =
   | Transmit Bytes
   | Deliver Bytes
   | Established Negotiated
   | PeerClosed
   | Unsent Input
+  | UnsupportedInput Input
   | Closed Ending
 
 -- # State
@@ -318,7 +394,7 @@ data Hello = Hello {
   retry : Option Retry,
 }
 
--- | What the client knows once a ServerHello is accepted.
+-- | What the client knows once a TLS 1.3 ServerHello is accepted.
 data Keyed = Keyed {
   transcript : Transcript,
   handshake : Prk,
@@ -329,10 +405,34 @@ data Keyed = Keyed {
   keyedGroup : Int,
   wasRetried : Bool,
   requested : Bool,
+  keyedProtocol : Option String,
 }
 
--- | The points of RFC 8446 A.1 where the client waits, then connected, then
--- closed.
+-- | What the client knows once a TLS 1.2 ServerHello is accepted: the
+-- transcript so far, the offer and what the hello chose.
+data Flight12 = Flight12 {
+  flightTranscript : Transcript,
+  flightOffer : Offer,
+  chosen : Chosen12,
+}
+
+{- | What the client keeps once its TLS 1.2 flight is sent: the master
+   secret, the hash the server's Finished is over, the server's read keys
+   that turn on at its change_cipher_spec, and what was agreed. -}
+data Finishing12 = Finishing12 {
+  master : MasterSecret,
+  finishedHash : Bytes,
+  pendingRead : Protection12,
+  agreed : Negotiated,
+}
+
+-- | One direction's keys: TLS 1.3's or TLS 1.2's record protection. Both
+-- alternatives are keys in use; the tag is the version, not an outcome.
+-- lint-disable-next-line rule-clone-type
+data Keys = Keys13 Protection | Keys12 Protection12
+
+{- | The points of RFC 8446 A.1 and RFC 5246 A.1 where the client waits, then
+   connected, then closed. -}
 data State =
   | WaitServerHello Hello
   | WaitEncryptedExtensions Keyed
@@ -340,6 +440,12 @@ data State =
   | WaitCertificate Keyed
   | WaitCertificateVerify Keyed Authenticated
   | WaitFinished Keyed Authenticated Int
+  | WaitCertificate12 Flight12
+  | WaitKeyExchange12 Flight12 Authenticated
+  | WaitRequestOrDone12 Flight12 Authenticated Exchanged12
+  | WaitHelloDone12 Flight12 Authenticated Exchanged12
+  | WaitChangeCipherSpec12 Finishing12
+  | WaitFinished12 Finishing12
   | Connected
   | WriteClosed
   | ReadClosed
@@ -357,8 +463,8 @@ export data Engine = Engine {
   time : DateTime,
   inbox : Inbox,
   joiner : Joiner,
-  reading : Option Protection,
-  writing : Option Protection,
+  reading : Option Keys,
+  writing : Option Keys,
   held : List Input,
   dropped : Int,
   run : Int,
@@ -381,9 +487,12 @@ sealedRecord engine ct content = match engine.writing
   None => do
     record <- codec (recordBytes ct legacyRecordVersion content)
     Ok (engine, record)
-  Some keys => match protect keys ct content 0
+  Some (Keys13 keys) => match protect keys ct content 0
     Err e => Err (RecordRefused e)
-    Ok (record, next) => Ok ({ engine | writing = Some next }, record)
+    Ok (record, next) => Ok ({ engine | writing = Some (Keys13 next) }, record)
+  Some (Keys12 keys) => match protect12 keys ct content
+    Err e => Err (RecordRefused e)
+    Ok (record, next) => Ok ({ engine | writing = Some (Keys12 next) }, record)
 
 -- | The records of `contents`, in order, each of type `ct`, as `Transmit`s.
 sealedAll : Engine ->
@@ -445,7 +554,7 @@ start config entropy time identity =
     identity = identity,
     time = time,
     inbox = emptyInbox,
-    joiner = emptyJoiner,
+    joiner = joinerOf Tls13Types,
     reading = None,
     writing = None,
     held = [],
@@ -530,13 +639,17 @@ canceled engine = resultOrElse (refuse engine) (do
   (after, sent) <- sealedAll engine AlertContent [cancel, notify]
   Ok ({ after | state = Ended Canceled, held = [] }, sent ++ [Closed Canceled]))
 
--- | A KeyUpdate of `request`, and the write keys turned to the next
--- generation after it (RFC 8446 § 4.6.3, § 7.2).
+{- | A KeyUpdate of `request`, and the write keys turned to the next
+   generation after it (RFC 8446 § 4.6.3, § 7.2). TLS 1.2's keys have no next
+   generation: there the request is `UnsupportedInput` and nothing changes. -}
 keyUpdate : Engine -> KeyUpdateRequest -> Result Reason (Engine, List Output)
-keyUpdate engine request = do
-  message <- codec (messageBytes (KeyUpdateMessage request))
-  (after, record) <- sealedRecord engine Handshake message
-  Ok ({ after | writing = map updated after.writing }, [Transmit record])
+keyUpdate engine request = match engine.writing
+  Some (Keys13 keys) => do
+    message <- codec (messageBytes (KeyUpdateMessage request))
+    (record, next) <- mapErr RecordRefused (protect keys Handshake message 0)
+    Ok ({ engine | writing = Some (Keys13 (updated next)) }, [Transmit record])
+  Some (Keys12 _) => Ok (engine, [UnsupportedInput UpdateKeys])
+  None => Ok (engine, [UnsupportedInput UpdateKeys])
 
 -- # Records in
 
@@ -645,12 +758,18 @@ onRecord engine record = match record.contentType
   ChangeCipherSpec => changeCipherSpec engine record.fragment
   _ => match engine.reading
     None => content engine record.contentType record.fragment
-    Some keys => match unprotect keys record
+    Some (Keys13 keys) => match unprotect keys record
       Err e => refuse engine (RecordRefused e)
-      Ok (ct, plain, next) => content { engine | reading = Some next } ct plain
+      Ok (ct, plain, next) =>
+        content { engine | reading = Some (Keys13 next) } ct plain
+    Some (Keys12 keys) => match unprotect12 keys record
+      Err e => refuse engine (RecordRefused e)
+      Ok (ct, plain, next) =>
+        content { engine | reading = Some (Keys12 next) } ct plain
 
--- | Whether the state drops a change_cipher_spec: from the ClientHello to the
--- server Finished (RFC 8446 § 5).
+{- | Whether the state drops a change_cipher_spec: from the ClientHello to a
+   TLS 1.3 server Finished (RFC 8446 § 5). No TLS 1.2 state drops one: the
+   server's one change_cipher_spec is read in `WaitChangeCipherSpec12`. -}
 dropsChangeCipherSpec : State -> Bool
 dropsChangeCipherSpec (WaitServerHello _) = True
 dropsChangeCipherSpec (WaitEncryptedExtensions _) = True
@@ -658,15 +777,30 @@ dropsChangeCipherSpec (WaitCertificateOrRequest _) = True
 dropsChangeCipherSpec (WaitCertificate _) = True
 dropsChangeCipherSpec (WaitCertificateVerify _ _) = True
 dropsChangeCipherSpec (WaitFinished _ _ _) = True
+dropsChangeCipherSpec (WaitCertificate12 _) = False
+dropsChangeCipherSpec (WaitKeyExchange12 _ _) = False
+dropsChangeCipherSpec (WaitRequestOrDone12 _ _ _) = False
+dropsChangeCipherSpec (WaitHelloDone12 _ _ _) = False
+dropsChangeCipherSpec (WaitChangeCipherSpec12 _) = False
+dropsChangeCipherSpec (WaitFinished12 _) = False
 dropsChangeCipherSpec Connected = False
 dropsChangeCipherSpec WriteClosed = False
 dropsChangeCipherSpec ReadClosed = False
 dropsChangeCipherSpec (Ended _) = False
 
--- | A change_cipher_spec record, dropped while the state allows it and the
--- bound is not spent.
+{- | A change_cipher_spec record: the server's one under TLS 1.2, read where
+   it is due; otherwise dropped while the state allows it and the bound is
+   not spent. -}
 changeCipherSpec : Engine -> Bytes -> (Engine, List Output)
-changeCipherSpec engine payload =
+changeCipherSpec engine payload = match engine.state
+  WaitChangeCipherSpec12 finishing =>
+    serverChangeCipherSpec engine finishing payload
+  _ => droppedChangeCipherSpec engine payload
+
+-- | A change_cipher_spec record dropped while the state allows it and the
+-- bound is not spent, and refused otherwise.
+droppedChangeCipherSpec : Engine -> Bytes -> (Engine, List Output)
+droppedChangeCipherSpec engine payload =
   let bound = engine.config.limits.maxDroppedCcs
   if not (dropsChangeCipherSpec engine.state) then
     refuse engine (OutOfState (RecordArrived ChangeCipherSpec))
@@ -679,6 +813,23 @@ changeCipherSpec engine payload =
         refuse engine (OverBound DroppedChangeCipherSpecs bound)
       else
         ({ engine | dropped = engine.dropped + 1 }, [])
+
+{- | The server's change_cipher_spec under TLS 1.2 (RFC 5246 § 7.1): on a
+   record boundary and the single byte 01, it turns the read keys on, and
+   the server's Finished is due. -}
+serverChangeCipherSpec : Engine -> Finishing12 -> Bytes -> (Engine, List Output)
+serverChangeCipherSpec engine finishing payload =
+  if not (isAligned engine.joiner) then
+    refuse engine (OutOfState (HandshakeInterleaved ChangeCipherSpec))
+  else match readChangeCipherSpec payload
+    Err e => refuse engine (CodecRefused e)
+    Ok () => (
+      { engine |
+        reading = Some (Keys12 finishing.pendingRead),
+        state = WaitFinished12 finishing,
+      },
+      [],
+    )
 
 -- | The content of a record of type `ct`.
 content : Engine -> ContentType -> Bytes -> (Engine, List Output)
@@ -754,18 +905,51 @@ frames engine acc = match engine.state
 
 -- # Messages
 
--- | One handshake message, read and judged in the state it arrives in.
+{- | The version whose messages the state reads: TLS 1.2 in a state of a
+   TLS 1.2 handshake, and once connected under TLS 1.2's keys; TLS 1.3
+   otherwise, the wait for the ServerHello included. -}
+readsVersion : Engine -> Version
+readsVersion engine = match engine.state
+  WaitServerHello _ => Tls13
+  WaitEncryptedExtensions _ => Tls13
+  WaitCertificateOrRequest _ => Tls13
+  WaitCertificate _ => Tls13
+  WaitCertificateVerify _ _ => Tls13
+  WaitFinished _ _ _ => Tls13
+  WaitCertificate12 _ => Tls12
+  WaitKeyExchange12 _ _ => Tls12
+  WaitRequestOrDone12 _ _ _ => Tls12
+  WaitHelloDone12 _ _ _ => Tls12
+  WaitChangeCipherSpec12 _ => Tls12
+  WaitFinished12 _ => Tls12
+  Connected => keysVersion engine.writing
+  WriteClosed => keysVersion engine.writing
+  ReadClosed => keysVersion engine.writing
+  Ended _ => keysVersion engine.writing
+
+-- | The version of a direction's keys; TLS 1.3 when there are none.
+keysVersion : Option Keys -> Version
+keysVersion (Some (Keys12 _)) = Tls12
+keysVersion (Some (Keys13 _)) = Tls13
+keysVersion None = Tls13
+
+-- | One handshake message, read by the codec of the state's version and
+-- judged in the state it arrives in.
 onFrame : Engine -> Frame -> (Engine, List Output)
-onFrame engine frame = match messageOf hashLength frame
-  Err e => refuse engine (CodecRefused e)
-  Ok message => onMessage engine frame message
+onFrame engine frame = match readsVersion engine
+  Tls13 => match messageOf hashLength frame
+    Err e => refuse engine (CodecRefused e)
+    Ok message => onMessage engine frame message
+  Tls12 => match messageOf12 frame
+    Err e => refuse engine (CodecRefused e)
+    Ok message => onMessage12 engine frame message
 
 -- | The refusal of a message the state does not allow.
 unexpected : Engine -> Frame -> (Engine, List Output)
 unexpected engine frame =
   refuse engine (OutOfState (MessageArrived frame.msgType))
 
--- | `message` in the engine's state.
+-- | `message`, read by `lib.messages`, in the engine's state.
 onMessage : Engine -> Frame -> HandshakeMessage -> (Engine, List Output)
 onMessage engine frame message = match engine.state
   WaitServerHello hello => match message
@@ -776,9 +960,12 @@ onMessage engine frame message = match engine.state
     _ => unexpected engine frame
   WaitEncryptedExtensions keyed => match message
     EncryptedExtensionsMessage exts => resultOrElse (refuse engine) (do
-      encryptedExtensionsRule keyed.keyedOffer exts
+      protocol <- encryptedExtensionsRule keyed.keyedOffer exts
+      let withProtocol = { keyed | keyedProtocol = protocol }
       Ok (
-        { engine | state = WaitCertificateOrRequest (added keyed frame) },
+        { engine |
+          state = WaitCertificateOrRequest (added withProtocol frame),
+        },
         [],
       ))
     _ => unexpected engine frame
@@ -812,14 +999,68 @@ onMessage engine frame message = match engine.state
     FinishedMessage verifyData =>
       serverFinished engine keyed auth scheme frame verifyData
     _ => unexpected engine frame
+  WaitCertificate12 _ => unexpected engine frame
+  WaitKeyExchange12 _ _ => unexpected engine frame
+  WaitRequestOrDone12 _ _ _ => unexpected engine frame
+  WaitHelloDone12 _ _ _ => unexpected engine frame
+  WaitChangeCipherSpec12 _ => unexpected engine frame
+  WaitFinished12 _ => unexpected engine frame
   Connected => postHandshake engine frame message
   WriteClosed => postHandshake engine frame message
   ReadClosed => (engine, [])
   Ended ending => (engine, [Closed ending])
 
-{- | A handshake message after the handshake: a NewSessionTicket is dropped
-   and a KeyUpdate turns the keys; both count against the bound. Anything
-   else is refused, a CertificateRequest included. -}
+-- | `message`, read by `lib.messages12`, in the engine's state.
+onMessage12 : Engine -> Frame -> Message12 -> (Engine, List Output)
+onMessage12 engine frame message = match engine.state
+  WaitCertificate12 flight => match message
+    Certificate12 certs => resultOrElse (refuse engine) (do
+      auth <- certificateRule12 (validation engine flight.flightOffer) certs
+      Ok (
+        { engine | state = WaitKeyExchange12 (added12 flight frame) auth },
+        [],
+      ))
+    _ => unexpected engine frame
+  WaitKeyExchange12 flight auth => match message
+    ServerKeyExchange12 kx =>
+      resultOrElse (refuse engine) (keyExchange12 engine flight auth frame kx)
+    _ => unexpected engine frame
+  WaitRequestOrDone12 flight auth exchanged => match message
+    CertificateRequest12 _ => (
+      { engine |
+        state = WaitHelloDone12 (added12 flight frame) auth exchanged,
+      },
+      [],
+    )
+    ServerHelloDone12 =>
+      resultOrElse
+        (refuse engine)
+        (clientFlight12 engine flight auth exchanged False frame)
+    _ => unexpected engine frame
+  WaitHelloDone12 flight auth exchanged => match message
+    ServerHelloDone12 =>
+      resultOrElse
+        (refuse engine)
+        (clientFlight12 engine flight auth exchanged True frame)
+    _ => unexpected engine frame
+  WaitChangeCipherSpec12 _ => unexpected engine frame
+  WaitFinished12 finishing => match message
+    Finished12 verifyData => serverFinished12 engine finishing verifyData
+    _ => unexpected engine frame
+  WaitServerHello _ => unexpected engine frame
+  WaitEncryptedExtensions _ => unexpected engine frame
+  WaitCertificateOrRequest _ => unexpected engine frame
+  WaitCertificate _ => unexpected engine frame
+  WaitCertificateVerify _ _ => unexpected engine frame
+  WaitFinished _ _ _ => unexpected engine frame
+  Connected => postHandshake12 engine frame message
+  WriteClosed => postHandshake12 engine frame message
+  ReadClosed => (engine, [])
+  Ended ending => (engine, [Closed ending])
+
+{- | A handshake message after a TLS 1.3 handshake: a NewSessionTicket is
+   dropped and a KeyUpdate turns the keys; both count against the bound.
+   Anything else is refused, a CertificateRequest included. -}
 postHandshake : Engine -> Frame -> HandshakeMessage -> (Engine, List Output)
 postHandshake engine _ (NewSessionTicketMessage _) =
   resultOrElse (refuse engine) (map (next => (next, [])) (counted engine))
@@ -829,6 +1070,21 @@ postHandshake engine _ (KeyUpdateMessage request) =
     peerKeyUpdate next request
   resultOrElse (refuse engine) turned
 postHandshake engine frame _ = unexpected engine frame
+
+{- | A handshake message after a TLS 1.2 handshake: a HelloRequest counts
+   against the bound and is answered by one warning no_renegotiation, while
+   the write side is open (RFC 5246 § 7.2.2, § 7.4.1.1). Anything else is
+   refused. -}
+postHandshake12 : Engine -> Frame -> Message12 -> (Engine, List Output)
+postHandshake12 engine _ HelloRequest12 = resultOrElse (refuse engine) (do
+  next <- counted engine
+  match next.state
+    WriteClosed => Ok (next, [])
+    _ => do
+      payload <- alertPayload Warning NoRenegotiation
+      (sealed, record) <- sealedRecord next AlertContent payload
+      Ok (sealed, [Transmit record]))
+postHandshake12 engine frame _ = unexpected engine frame
 
 -- | `engine` with one more post-handshake record counted, or the refusal
 -- when the bound is spent.
@@ -843,16 +1099,20 @@ counted engine =
 {- | The server's KeyUpdate: the read keys turned to the next generation, and
    when it asks for one, our KeyUpdate owed (`answered` sends it). A key
    change must end its record (RFC 8446 § 5.1). With the write side closed
-   nothing is owed. -}
+   nothing is owed. Only TLS 1.3's keys turn: `lib.messages12` reads no
+   KeyUpdate, so one never reaches TLS 1.2's. -}
 peerKeyUpdate : Engine ->
   KeyUpdateRequest ->
   Result Reason (Engine, List Output)
 peerKeyUpdate engine request = do
   endsRecord engine KeyUpdateType
-  let turned = { engine | reading = map updated engine.reading }
-  match (request, engine.state)
-    (UpdateRequested, Connected) => Ok ({ turned | updateOwed = True }, [])
-    _ => Ok (turned, [])
+  match engine.reading
+    Some (Keys13 keys) =>
+      let turned = { engine | reading = Some (Keys13 (updated keys)) }
+      match (request, engine.state)
+        (UpdateRequested, Connected) => Ok ({ turned | updateOwed = True }, [])
+        _ => Ok (turned, [])
+    _ => Err (OutOfState (MessageArrived KeyUpdateType))
 
 -- | `Ok` when the message of type `t` just read ended its record (§ 5.1).
 endsRecord : Engine -> HandshakeType -> Result Reason Unit
@@ -870,6 +1130,12 @@ asked keyed = { keyed | requested = True }
 added : Keyed -> Frame -> Keyed
 added keyed frame =
   { keyed | transcript = addMessage keyed.transcript frame.encoding }
+
+-- | `flight` with the message of `frame` added to its transcript.
+added12 : Flight12 -> Frame -> Flight12
+added12 flight frame = { flight |
+  flightTranscript = addMessage flight.flightTranscript frame.encoding,
+}
 
 {- | A HelloRetryRequest the rules accept: the second ClientHello, with its
    cookie, in a record of version 0x0303 (RFC 8446 § 4.1.4, § 4.4.1). It
@@ -905,11 +1171,21 @@ helloRetry engine hello frame hrr = do
     [Transmit record],
   )
 
-{- | A ServerHello the rules accept: the handshake secret of the client's key
-   and the server's share, the handshake traffic secrets over the transcript
-   through it, and both directions turned to the handshake keys. -}
+-- | A ServerHello, judged by the rules of the version `helloVersion` settles.
 serverHello : Engine -> Hello -> Frame -> ServerHello -> (Engine, List Output)
 serverHello engine hello frame sh =
+  match helloVersion engine.config.minimumVersion hello.retry sh
+    Err reason => refuse engine reason
+    Ok Tls13 => serverHello13 engine hello frame sh
+    Ok Tls12 =>
+      resultOrElse (refuse engine) (serverHello12 engine hello frame sh)
+
+{- | A TLS 1.3 ServerHello the rules accept: the handshake secret of the
+   client's key and the server's share, the handshake traffic secrets over
+   the transcript through it, and both directions turned to the handshake
+   keys. -}
+serverHello13 : Engine -> Hello -> Frame -> ServerHello -> (Engine, List Output)
+serverHello13 engine hello frame sh =
   match serverHelloRule hello.offer hello.retry sh
     Err reason => refuse engine reason
     Ok selected =>
@@ -930,16 +1206,51 @@ serverHello engine hello frame sh =
             keyedGroup = selected.group,
             wasRetried = isSome hello.retry,
             requested = False,
+            keyedProtocol = None,
           }
           let turned = { engine |
-            reading = Some (protectionOf serverHs),
-            writing = Some (protectionOf clientHs),
+            reading = Some (Keys13 (protectionOf serverHs)),
+            writing = Some (Keys13 (protectionOf clientHs)),
             state = WaitEncryptedExtensions keyed,
           }
           if isAligned engine.joiner then
             (turned, [])
           else
             refuse turned (OutOfState (KeyChangeUnaligned ServerHelloType))
+
+{- | A TLS 1.2 ServerHello the rules accept: the joiner reads TLS 1.2's types
+   from here on, and the server's Certificate is due. No key changes, so the
+   messages after it may share its record. -}
+serverHello12 : Engine ->
+  Hello ->
+  Frame ->
+  ServerHello ->
+  Result Reason (Engine, List Output)
+serverHello12 engine hello frame sh = do
+  chosen <- serverHelloRule12 hello.offer frame sh
+  let flight = Flight12 {
+    flightTranscript = addMessage hello.helloTranscript frame.encoding,
+    flightOffer = hello.offer,
+    chosen = chosen,
+  }
+  Ok (
+    { engine |
+      joiner = readingTypes Tls12Types engine.joiner,
+      state = WaitCertificate12 flight,
+    },
+    [],
+  )
+
+-- | What a server's Certificate is judged against under `offer`.
+validation : Engine -> Offer -> Validation
+validation engine offer = Validation {
+  anchors = engine.config.anchors,
+  pathLimits = engine.config.pathLimits,
+  maxCertificates = engine.config.limits.maxCertificates,
+  time = engine.time,
+  identity = engine.identity,
+  offer = offer,
+}
 
 -- | The server's Certificate, judged against the configuration.
 serverCertificate : Engine ->
@@ -949,17 +1260,116 @@ serverCertificate : Engine ->
   Result Reason (Engine, List Output)
 serverCertificate engine keyed frame certificate = do
   auth <- certificateRule
-    Validation {
-      anchors = engine.config.anchors,
-      pathLimits = engine.config.pathLimits,
-      maxCertificates = engine.config.limits.maxCertificates,
-      time = engine.time,
-      identity = engine.identity,
-      offer = keyed.keyedOffer,
-    }
+    (validation engine keyed.keyedOffer)
     certificate.requestContext
     certificate.entries
   Ok ({ engine | state = WaitCertificateVerify (added keyed frame) auth }, [])
+
+-- | The server's ServerKeyExchange, judged against the offer and the leaf.
+keyExchange12 : Engine ->
+  Flight12 ->
+  Authenticated ->
+  Frame ->
+  KeyExchange12 ->
+  Result Reason (Engine, List Output)
+keyExchange12 engine flight auth frame kx = do
+  exchanged <- keyExchangeRule
+    flight.flightOffer
+    flight.chosen.chosenSuite
+    auth.leaf
+    (entropyRandom engine.entropy)
+    flight.chosen.chosenRandom
+    kx
+  Ok (
+    { engine |
+      state = WaitRequestOrDone12 (added12 flight frame) auth exchanged,
+    },
+    [],
+  )
+
+{- | The client's flight once the ServerHelloDone is read: an empty
+   Certificate when one was asked for and the ClientKeyExchange carrying the
+   key share's public key, in the clear; the master secret over the hash
+   through them; change_cipher_spec in the clear; the write keys turned on;
+   and the Finished over the same hash under them. The server's change_cipher_spec
+   is due next. -}
+clientFlight12 : Engine ->
+  Flight12 ->
+  Authenticated ->
+  Exchanged12 ->
+  Bool ->
+  Frame ->
+  Result Reason (Engine, List Output)
+clientFlight12 engine flight auth exchanged requested frame = do
+  certificate <- askedCertificate requested
+  exchange <- codec
+    (clientKeyExchangeBytes
+      (publicKeyBytes (publicKey (entropyKey engine.entropy))))
+  let sent = certificate ++ [exchange]
+  let throughExchange =
+    fold addMessage (addMessage flight.flightTranscript frame.encoding) sent
+  let sessionHash = transcriptHash throughExchange
+  master <- mapErr
+    (why => OfferMismatch (ShareRefused why))
+    (masterSecret
+      (entropyKey engine.entropy)
+      exchanged.exchangedShare
+      sessionHash)
+  let block =
+    keyBlock master flight.chosen.chosenRandom (entropyRandom engine.entropy)
+  finished <- codec (finishedBytes12 (clientVerifyData master sessionHash))
+  (clear, plainRecords) <- sealedAll engine Handshake sent
+  changeSpec <- codec
+    (recordBytes ChangeCipherSpec legacyRecordVersion changeCipherSpecPayload)
+  let keyed = { clear |
+    writing =
+      Some (Keys12 (protection12Of block.clientWriteKey block.clientWriteIv)),
+  }
+  (sealed, finishedRecord) <- sealedRecord keyed Handshake finished
+  let agreed = Negotiated {
+    protocolVersion = Tls12,
+    cipherSuite = flight.chosen.chosenSuite,
+    group = exchanged.exchangedGroup,
+    scheme = exchanged.exchangeScheme,
+    path = auth.path,
+    retried = False,
+    certificateRequested = requested,
+    applicationProtocol = flight.chosen.chosenProtocol,
+  }
+  Ok (
+    { sealed |
+      state = WaitChangeCipherSpec12 Finishing12 {
+        master = master,
+        finishedHash = transcriptHash (addMessage throughExchange finished),
+        pendingRead = protection12Of block.serverWriteKey block.serverWriteIv,
+        agreed = agreed,
+      },
+    },
+    plainRecords ++ [Transmit changeSpec, Transmit finishedRecord],
+  )
+
+-- | The client's empty Certificate when the server asked for one (RFC 5246
+-- § 7.4.6), and nothing when it did not.
+askedCertificate : Bool -> Result Reason (List Bytes)
+askedCertificate False = Ok []
+askedCertificate True = map (c => [c]) (codec (certificateBytes12 []))
+
+{- | The server's TLS 1.2 Finished: checked over the hash through the client
+   Finished, then `Established` and the inputs held until now. No key changes
+   after it. -}
+serverFinished12 : Engine -> Finishing12 -> Bytes -> (Engine, List Output)
+serverFinished12 engine finishing verifyData =
+  if not
+    (serverFinishedMatches
+      finishing.master
+      finishing.finishedHash
+      verifyData) then
+    refuse engine FinishedRefused
+  else
+    heldDone
+      { engine | state = Connected, held = [] }
+      (reverse engine.held)
+      [[Established finishing.agreed]]
 
 {- | The server Finished: checked over the hash through the CertificateVerify,
    then the client's flight (an empty Certificate when one was asked for, and
@@ -984,7 +1394,7 @@ serverFinished engine keyed auth scheme frame verifyData =
   else
     let throughServer = addMessage keyed.transcript frame.encoding
     let serverHash = transcriptHash throughServer
-    let master = masterSecret keyed.handshake
+    let master = Schedule.masterSecret keyed.handshake
     resultOrElse (refuse engine) (do
       (certificates, clientHash) <- clientCertificate
         keyed.requested
@@ -999,22 +1409,32 @@ serverFinished engine keyed auth scheme frame verifyData =
       let connected = { sent |
         reading =
           Some
-            (protectionOf
-              (deriveSecret master serverApplicationTrafficLabel serverHash)),
+            (Keys13
+              (protectionOf
+                (deriveSecret
+                  master
+                  serverApplicationTrafficLabel
+                  serverHash))),
         writing =
           Some
-            (protectionOf
-              (deriveSecret master clientApplicationTrafficLabel serverHash)),
+            (Keys13
+              (protectionOf
+                (deriveSecret
+                  master
+                  clientApplicationTrafficLabel
+                  serverHash))),
         state = Connected,
         held = [],
       }
       let negotiated = Negotiated {
+        protocolVersion = Tls13,
         cipherSuite = keyed.suite,
         group = keyed.keyedGroup,
         scheme = scheme,
         path = auth.path,
         retried = keyed.wasRetried,
         certificateRequested = keyed.requested,
+        applicationProtocol = keyed.keyedProtocol,
       }
       Ok
         (heldDone connected (reverse engine.held) [

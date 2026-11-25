@@ -105,6 +105,7 @@ expectedLib = [
   "lib/extensions.mdk",
   "lib/handshake.mdk",
   "lib/handshake_rules.mdk",
+  "lib/handshake_rules12.mdk",
   "lib/key_schedule.mdk",
   "lib/messages.mdk",
   "lib/messages12.mdk",

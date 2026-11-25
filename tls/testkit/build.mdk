@@ -151,3 +151,33 @@ certificateBody context entries = B.concat [
   where
     entry (certData, extensions) =
       B.concat [vectorOf 3 certData, extensionBlockOf extensions]
+
+{- | A TLS 1.2 Certificate body (RFC 5246 § 7.4.2): certificate_list, each
+   certificate behind a three-byte length. -}
+export
+certificateBody12 : List Bytes -> Bytes
+certificateBody12 certs = vectorOfParts 3 (map (vectorOf 3) certs)
+
+{- | A ServerKeyExchange body of a named curve (RFC 8422 § 5.4): the curve
+   type `named_curve(3)`, the group, the point behind a one-byte length,
+   the scheme and the signature behind a two-byte length. -}
+export
+keyExchangeBody : Int -> Bytes -> Int -> Bytes -> Bytes
+keyExchangeBody group point scheme signature = B.concat [
+  uint8 3,
+  uint16 group,
+  vectorOf 1 point,
+  uint16 scheme,
+  vectorOf 2 signature,
+]
+
+{- | A TLS 1.2 CertificateRequest body (RFC 5246 § 7.4.4): the certificate
+   types behind a one-byte length, the schemes behind a two-byte length,
+   and the authorities, each behind a two-byte length, behind another. -}
+export
+certificateRequestBody12 : List Int -> List Int -> List Bytes -> Bytes
+certificateRequestBody12 types schemes authorities = B.concat [
+  vectorOf 1 (asBytes types),
+  vectorOf 2 (u16s schemes),
+  vectorOfParts 2 (map (vectorOf 2) authorities),
+]

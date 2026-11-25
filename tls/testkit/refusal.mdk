@@ -205,6 +205,7 @@ describe (Deliver b) = "Deliver \{intToString (B.length b)}"
 describe (Established _) = "Established"
 describe PeerClosed = "PeerClosed"
 describe (Unsent i) = "Unsent \{debug i}"
+describe (UnsupportedInput i) = "UnsupportedInput \{debug i}"
 describe (Closed e) = "Closed \{debug e}"
 
 -- # What a step shows

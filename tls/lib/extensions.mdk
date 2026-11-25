@@ -477,8 +477,8 @@ ecPointFormatsBytes formats = do
 
 -- | The names of an ALPN body (RFC 7301 § 3.1), as a ClientHello offers them.
 export
-alpnProtocols : Bytes -> Result CodecError (List Bytes)
-alpnProtocols body = do
+alpnOffered : Bytes -> Result CodecError (List Bytes)
+alpnOffered body = do
   (names, rest) <- vector
     "protocol_name_list"
     protocolListBounds
@@ -492,7 +492,7 @@ alpnProtocols body = do
 export
 alpnSelected : Bytes -> Result CodecError Bytes
 alpnSelected body = do
-  names <- alpnProtocols body
+  names <- alpnOffered body
   match names
     [name] => Ok name
     _ =>

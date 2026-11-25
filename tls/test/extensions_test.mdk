@@ -42,7 +42,7 @@ import lib.codec_error.{CodecError(..), alertOf}
 import lib.extensions.{
   Extension(..),
   KeyShareEntry(..),
-  alpnProtocols,
+  alpnOffered,
   alpnProtocolsBytes,
   alpnSelected,
   cookie,
@@ -1359,13 +1359,13 @@ test "domain: an ALPN body is read with its names in order, and refused empty, w
       "one name",
       expectEqual
         (Ok [B.encodeUtf8 "h2"])
-        (alpnProtocols (protocolList [protocolName "h2"])),
+        (alpnOffered (protocolList [protocolName "h2"])),
     ),
     (
       "two names, in order",
       expectEqual
         (Ok [B.encodeUtf8 "h2", B.encodeUtf8 "http/1.1"])
-        (alpnProtocols
+        (alpnOffered
           (protocolList [protocolName "h2", protocolName "http/1.1"])),
     ),
     (
@@ -1374,44 +1374,44 @@ test "domain: an ALPN body is read with its names in order, and refused empty, w
         (Ok [255])
         (map
           (map B.length)
-          (alpnProtocols (protocolList [vectorOf 1 (pattern 1 255)]))),
+          (alpnOffered (protocolList [vectorOf 1 (pattern 1 255)]))),
     ),
     (
       "00 00 (no names)",
       expectEqual
         (Err (LengthOutOfRange 0 "protocol_name_list" 0 2 65535))
-        (alpnProtocols (protocolList [])),
+        (alpnOffered (protocolList [])),
     ),
     (
       "a list of one byte",
       expectEqual
         (Err (LengthOutOfRange 0 "protocol_name_list" 1 2 65535))
-        (alpnProtocols (vectorOf 2 (asBytes [0]))),
+        (alpnOffered (vectorOf 2 (asBytes [0]))),
     ),
     (
       "an empty name beside a whole one",
       expectEqual
         (Err (LengthOutOfRange 2 "protocol_name" 0 1 255))
-        (alpnProtocols (protocolList [vectorOf 1 none, protocolName "h2"])),
+        (alpnOffered (protocolList [vectorOf 1 none, protocolName "h2"])),
     ),
     (
       "a name declaring 5 bytes with 2 left in the list",
       expectEqual
         (Err (Truncated 2 "protocol_name" 6 3))
-        (alpnProtocols (protocolList [asBytes [5, 0x68, 0x32]])),
+        (alpnOffered (protocolList [asBytes [5, 0x68, 0x32]])),
     ),
     (
       "a byte after the list",
       expectEqual
         (Err (TrailingBytes 5 "protocol_name_list"))
-        (alpnProtocols
+        (alpnOffered
           (B.concat [protocolList [protocolName "h2"], asBytes [0xaa]])),
     ),
     (
       "a list declaring 4 bytes with 3 present",
       expectEqual
         (Err (Truncated 0 "protocol_name_list" 6 5))
-        (alpnProtocols (prefixed 2 4 (protocolName "h2"))),
+        (alpnOffered (prefixed 2 4 (protocolName "h2"))),
     ),
   ]
 
@@ -1451,7 +1451,7 @@ test "domain: the ALPN writer gives the bytes the builder builds, and refuses wh
       "one name, read back",
       expectEqual
         (Ok [B.encodeUtf8 "h2"])
-        (alpnProtocolsBytes [B.encodeUtf8 "h2"] |> flatMap alpnProtocols),
+        (alpnProtocolsBytes [B.encodeUtf8 "h2"] |> flatMap alpnOffered),
     ),
     (
       "no name",
@@ -1566,19 +1566,19 @@ test "domain: a body cut short, empty or followed by a byte is decode_error, and
       "ALPN, no name",
       expectEqual
         (Err DecodeError)
-        (mapErr alertOf (alpnProtocols (protocolList []))),
+        (mapErr alertOf (alpnOffered (protocolList []))),
     ),
     (
       "ALPN, an empty name",
       expectEqual
         (Err DecodeError)
-        (mapErr alertOf (alpnProtocols (protocolList [vectorOf 1 none]))),
+        (mapErr alertOf (alpnOffered (protocolList [vectorOf 1 none]))),
     ),
     (
       "ALPN, cut",
       expectEqual
         (Err DecodeError)
-        (mapErr alertOf (alpnProtocols (prefixed 2 4 (protocolName "h2")))),
+        (mapErr alertOf (alpnOffered (prefixed 2 4 (protocolName "h2")))),
     ),
     (
       "ALPN of a ServerHello, two names",

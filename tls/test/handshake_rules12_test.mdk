@@ -1,0 +1,731 @@
+{- | The rules of a TLS 1.2 server's messages (`lib.handshake_rules12`), the
+   seam that settles a ServerHello's version (`lib.handshake_rules.helloVersion`)
+   and the states of `lib.engine` a plaintext TLS 1.2 flight reaches, one
+   constructed row per refusal class beside its accepted counterpart.
+
+   A row names its input: plaintext records a server could send, built with
+   `testkit.build` and `testkit.refusal`, fed to an engine that has sent its
+   ClientHello; or a message given to the rule that judges it. An engine row
+   holds the one fatal alert, the class of its `Reason` and silence after it
+   (`testkit.refusal.refusal`). The states after a ServerKeyExchange need a
+   signature this tree cannot make, so their rows are those of
+   `engine12_test.mdk`, over a flight an OpenSSL server signed.
+
+   RFC 8446 is the only RFC text vendored here (`test/vectors/rfc8446.txt`).
+   § 4.1.3 there: "TLS 1.3 clients receiving a ServerHello indicating TLS 1.2
+   or below MUST check that the last 8 bytes are not equal to either of
+   these values" (`44 4F 57 4E 47 52 44 01` and `... 00`), "If a match is
+   found, the client MUST abort the handshake with an "illegal_parameter"
+   alert." The clauses of RFC 5246, 5746, 7627, 7301 and 8422 behind the
+   other rows are quoted from memory in `lib.handshake_rules12`.
+
+   Every row reads no file, so every test is a `domain:` test and runs under
+   both engines. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{replicate}
+import test.{Expectation, expectEqual, fail}
+import x509.lib.certificate.{certificateFromDer}
+import x509.lib.algorithms.{SignatureAlgorithm(..)}
+import x509.testkit.build.{plainCertificateOf}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+import lib.alert.{AlertDescription(..)}
+import lib.client_hello.{Version(..), clientHelloMessage}
+import lib.codec_error.{CodecError(..)}
+import lib.engine.{Config(..), Ending(..), Output(..), configFor}
+import lib.handshake.{HandshakeType(..)}
+import lib.handshake_rules.{
+  Arrival(..),
+  Bound(..),
+  Holder(..),
+  Mismatch(..),
+  Offer,
+  Reason(..),
+  Requirement(..),
+  alertFor,
+  offerOf,
+  schemeAlgorithm,
+}
+import lib.handshake_rules12.{keyExchangeAlgorithm, keyExchangeRule}
+import lib.messages12.{KeyExchange12(..)}
+import lib.record.{ContentType(..)}
+import testkit.build.{
+  certificateBody12,
+  certificateRequestBody12,
+  extensionOf,
+  handshakeOf,
+  keyExchangeBody,
+  none,
+  uint16,
+  uint8,
+  vectorOf,
+}
+import testkit.engine_session.{pinnedConfig}
+import testkit.refusal.{
+  Expected,
+  Reaction(..),
+  Setup,
+  begin,
+  changeCipherSpec,
+  downgradeMark,
+  expecting,
+  expectingClear,
+  extendedMasterSecret,
+  garbage,
+  goodHello,
+  goodShare,
+  helloVersioned,
+  helloWith,
+  inClear,
+  junkRecord,
+  maxCcs,
+  maxCerts,
+  reactionOf,
+  received,
+  refusal,
+  refusedRow,
+  renegotiationInfo,
+  retryWith,
+  cookieOf,
+  selects13,
+  withBare,
+}
+import testkit.scripted_peer.{
+  Epoch(..), Peer, Piece, render, renderClear, sealed
+}
+
+-- # The TLS 1.2 hellos
+
+-- | A session id that is not the one the ClientHello offered.
+newSession : Bytes
+newSession = asBytes (replicate 32 0x5a)
+
+-- | A server random with no downgrade sentinel.
+random12 : Bytes
+random12 = asBytes (replicate 32 0x33)
+
+-- | ec_point_formats naming uncompressed alone.
+pointFormats : Bytes
+pointFormats = extensionOf 11 (vectorOf 1 (uint8 0))
+
+-- | The extensions of a TLS 1.2 ServerHello this client accepts.
+required12 : List Bytes
+required12 = [extendedMasterSecret, renegotiationInfo, pointFormats]
+
+-- | A TLS 1.2 ServerHello this client accepts, of `suite`.
+good12Of : Int -> Bytes
+good12Of suite = helloWith newSession suite 0 random12 required12
+
+-- | A TLS 1.2 ServerHello this client accepts.
+good12 : Bytes
+good12 = good12Of 0xcca8
+
+-- | The ServerHello `helloWith` with the extensions `exts`.
+with12 : List Bytes -> Bytes
+with12 exts = helloWith newSession 0xcca8 0 random12 exts
+
+-- | An ALPN extension naming `names`.
+alpnOf : List String -> Bytes
+alpnOf names =
+  extensionOf
+    16
+    (vectorOf 2 (B.concat (map (n => vectorOf 1 (B.encodeUtf8 n)) names)))
+
+-- # Running an engine
+
+-- | The configuration of the default floor that trusts the setup's anchors.
+defaultOf : Setup -> Config
+defaultOf setup = configFor setup.anchors
+
+-- | The configuration of the pin that trusts the setup's anchors.
+pinOf : Setup -> Config
+pinOf setup = pinnedConfig setup.anchors
+
+-- | The reaction of a fresh engine of `config` to the plaintext `pieces`,
+-- fed whole.
+reactionUnder : Config -> Setup -> List Piece -> Result String Reaction
+reactionUnder config setup pieces = do
+  stream <- renderClear pieces
+  Ok (reactionOf (received (begin config setup) [stream]).last)
+
+-- | A row of `pieces` in the clear, refused under `config` as `expected`.
+clearRow : String ->
+  Peer ->
+  Expected ->
+  Config ->
+  Setup ->
+  List Piece ->
+  (String, Expectation)
+clearRow name peer expected config setup pieces =
+  refusedRow name peer expected config setup (renderClear pieces)
+
+-- | A row whose input the engine takes in and waits after.
+waitsRow : String -> Config -> Setup -> List Piece -> (String, Expectation)
+waitsRow name config setup pieces =
+  (name, expectEqual (Ok Waits) (reactionUnder config setup pieces))
+
+-- # Reasons
+
+-- | Whether the refusal is the codec's of a handshake type it does not read
+-- there, of `code`, wherever it sits.
+unexpectedType : Int -> Reason -> Bool
+unexpectedType code (CodecRefused (UnexpectedHandshakeType _ _ c)) = c == code
+unexpectedType _ _ = False
+
+-- | Whether the refusal is a message over the bound of its type, `bound`.
+tooLarge : Int -> Reason -> Bool
+tooLarge bound (CodecRefused (MessageTooLarge _ _ _ b)) = b == bound
+tooLarge _ _ = False
+
+-- | Whether the refusal is a message of type `t` where the state takes none.
+outOfState : HandshakeType -> Reason -> Bool
+outOfState t reason = reason == OutOfState (MessageArrived t)
+
+-- | Whether the refusal is the codec's, of the class `alert` names.
+codecOf : AlertDescription -> Reason -> Bool
+codecOf d (CodecRefused e) = alertFor (CodecRefused e) == d
+codecOf _ _ = False
+
+-- # The seam
+
+test "domain: a ServerHello without supported_versions under the floor TLS 1.2 is read as TLS 1.2 when its legacy_version is 0x0303 and its random holds no downgrade sentinel; any other legacy_version is protocol_version and a sentinel illegal_parameter" = withBare
+  (setup peer =>
+    let floor12 = defaultOf setup
+    let pin = pinOf setup
+    let versioned =
+      v => inClear (helloVersioned v newSession 0xcca8 0 random12 required12)
+    let marked =
+      last => B.concat [B.take 24 random12, B.take 7 downgradeMark, uint8 last]
+    expectRows [
+      waitsRow "accepted: legacy_version 0x0303, no sentinel" floor12 setup [
+        inClear good12,
+      ],
+      clearRow "legacy_version 0x0302 (TLS 1.1)" peer (expectingClear
+        ProtocolVersion
+        (== LegacyVersionRefused 0x0302)) floor12 setup [
+        versioned 0x0302,
+      ],
+      clearRow "legacy_version 0x0301 (TLS 1.0)" peer (expectingClear
+        ProtocolVersion
+        (== LegacyVersionRefused 0x0301)) floor12 setup [
+        versioned 0x0301,
+      ],
+      clearRow
+        "legacy_version 0x0300 keeps its own refusal"
+        peer
+        (expectingClear ProtocolVersion (== LegacyVersionObsolete 0x0300))
+        floor12
+        setup
+        [versioned 0x0300],
+      clearRow
+        "legacy_version 0x0304 with no supported_versions"
+        peer
+        (expectingClear ProtocolVersion (== LegacyVersionRefused 0x0304))
+        floor12
+        setup
+        [versioned 0x0304],
+      clearRow "the TLS 1.2 sentinel DOWNGRD 01" peer (expectingClear
+        IllegalParameter
+        (== DowngradeMarked)) floor12 setup [
+        inClear (helloWith newSession 0xcca8 0 (marked 1) required12),
+      ],
+      clearRow
+        "the sentinel of TLS 1.1 and below, DOWNGRD 00"
+        peer
+        (expectingClear IllegalParameter (== DowngradeMarked))
+        floor12
+        setup
+        [inClear (helloWith newSession 0xcca8 0 (marked 0) required12)],
+      waitsRow
+        "accepted: the sentinel's first seven bytes and another last byte"
+        floor12
+        setup
+        [inClear (helloWith newSession 0xcca8 0 (marked 2) required12)],
+      clearRow
+        "under the pin the same hello is VersionMissing, as before"
+        peer
+        (expectingClear ProtocolVersion (== VersionMissing 0x0303))
+        pin
+        setup
+        [inClear good12],
+      (
+        "after a HelloRetryRequest the same hello is VersionMissing",
+        match (
+          renderClear [
+            inClear (retryWith setup.legacyId 0x1303 [selects13, cookieOf]),
+          ],
+          renderClear [inClear good12],
+        )
+          (Ok retry, Ok hello) =>
+            refusal
+              peer
+              (expectingClear ProtocolVersion (== VersionMissing 0x0303))
+              (received (begin floor12 setup) [retry, hello])
+          _ => fail "the streams cannot be built",
+      ),
+    ])
+
+-- # The TLS 1.2 ServerHello
+
+test "domain: a TLS 1.2 ServerHello is refused for each departure from the offer, each with its alert and class, beside the hello that is taken" = withBare
+  (setup peer =>
+    let floor12 = defaultOf setup
+    let alpn = { floor12 | alpnProtocols = ["http/1.1"] }
+    let row =
+      name expected exts =>
+        clearRow name peer expected floor12 setup [inClear (with12 exts)]
+    expectRows [
+      waitsRow "accepted: ECDHE-RSA (0xcca8)" floor12 setup [
+        inClear (good12Of 0xcca8),
+      ],
+      waitsRow "accepted: ECDHE-ECDSA (0xcca9)" floor12 setup [
+        inClear (good12Of 0xcca9),
+      ],
+      waitsRow "accepted: no ec_point_formats" floor12 setup [
+        inClear (with12 [extendedMasterSecret, renegotiationInfo]),
+      ],
+      waitsRow "accepted: an empty server_name" floor12 setup [
+        inClear (with12 (extensionOf 0 none :: required12)),
+      ],
+      clearRow "a TLS 1.3 suite (0x1303)" peer (expectingClear
+        IllegalParameter
+        (== OfferMismatch (Tls12SuiteNotOffered 0x1303))) floor12 setup [
+        inClear (good12Of 0x1303),
+      ],
+      clearRow "a TLS 1.2 suite not offered (0xc02f)" peer (expectingClear
+        IllegalParameter
+        (== OfferMismatch (Tls12SuiteNotOffered 0xc02f))) floor12 setup [
+        inClear (good12Of 0xc02f),
+      ],
+      clearRow "compression method 1" peer (expectingClear
+        IllegalParameter
+        (codecOf IllegalParameter)) floor12 setup [
+        inClear (helloWith newSession 0xcca8 1 random12 required12),
+      ],
+      clearRow "the session id offered echoed" peer (expectingClear
+        IllegalParameter
+        (== OfferMismatch SessionResumed)) floor12 setup [
+        inClear (helloWith setup.legacyId 0xcca8 0 random12 required12),
+      ],
+      waitsRow "accepted: an empty session id" floor12 setup [
+        inClear (helloWith none 0xcca8 0 random12 required12),
+      ],
+      row
+        "session_ticket (35), which was not offered"
+        (expectingClear
+          UnsupportedExtension
+          (== ExtensionNotOffered InServerHello12 35))
+        (extensionOf 35 none :: required12),
+      row
+        "key_share (51), offered but not a TLS 1.2 ServerHello's"
+        (expectingClear
+          IllegalParameter
+          (== ExtensionMisplaced InServerHello12 51))
+        (required12
+          ++ [extensionOf 51 (B.concat [uint16 0x001d, vectorOf 2 goodShare])]),
+      row "no extended_master_secret" (expectingClear
+        HandshakeFailure
+        (== RequirementUnmet NoExtendedMasterSecret)) [
+        renegotiationInfo, pointFormats
+      ],
+      row "extended_master_secret with one byte of data" (expectingClear
+        DecodeError
+        (codecOf DecodeError)) [
+        extensionOf 23 (uint8 0),
+        renegotiationInfo,
+      ],
+      row "no renegotiation_info" (expectingClear
+        HandshakeFailure
+        (== RequirementUnmet NoRenegotiationInfo)) [
+        extendedMasterSecret, pointFormats
+      ],
+      row "renegotiation_info holding two bytes" (expectingClear
+        HandshakeFailure
+        (== RequirementUnmet (RenegotiatedConnection 2))) [
+        extendedMasterSecret,
+        extensionOf 0xff01 (vectorOf 1 (asBytes [1, 2])),
+      ],
+      row "ec_point_formats without uncompressed" (expectingClear
+        IllegalParameter
+        (== OfferMismatch (UncompressedPointMissing [1, 2]))) [
+        extendedMasterSecret,
+        renegotiationInfo,
+        extensionOf 11 (vectorOf 1 (asBytes [1, 2])),
+      ],
+      row
+        "a server_name with data"
+        (expectingClear DecodeError (codecOf DecodeError))
+        (extensionOf 0 (uint8 0) :: required12),
+      row
+        "ALPN, which was not offered"
+        (expectingClear
+          UnsupportedExtension
+          (== ExtensionNotOffered InServerHello12 16))
+        (alpnOf ["http/1.1"] :: required12),
+      waitsRow "accepted: ALPN answering the one name offered" alpn setup [
+        inClear (with12 (alpnOf ["http/1.1"] :: required12)),
+      ],
+      clearRow "ALPN answering a name not offered" peer (expectingClear
+        IllegalParameter
+        (== OfferMismatch
+          (ProtocolNotOffered (B.encodeUtf8 "h2")))) alpn setup [
+        inClear (with12 (alpnOf ["h2"] :: required12)),
+      ],
+      clearRow "ALPN answering two names" peer (expectingClear
+        IllegalParameter
+        (codecOf IllegalParameter)) alpn setup [
+        inClear (with12 (alpnOf ["http/1.1", "h2"] :: required12)),
+      ],
+    ])
+
+-- # The states of a TLS 1.2 flight
+
+-- | A Certificate of TLS 1.2 holding `certs`.
+certificate12 : List Bytes -> Bytes
+certificate12 certs = handshakeOf 11 (certificateBody12 certs)
+
+-- | The messages that may not follow a TLS 1.2 ServerHello, each with its
+-- type and how the engine reads it: by the state's rule or by the codec.
+outOfOrder : List (String, Bytes, Reason -> Bool)
+outOfOrder = [
+  (
+    "a ServerKeyExchange",
+    handshakeOf 12 (keyExchangeBody 0x001d goodShare 0x0804 (uint8 0)),
+    outOfState ServerKeyExchangeType,
+  ),
+  (
+    "a CertificateRequest",
+    handshakeOf 13 (certificateRequestBody12 [1] [0x0804] []),
+    outOfState CertificateRequestType,
+  ),
+  ("a ServerHelloDone", handshakeOf 14 none, outOfState ServerHelloDoneType),
+  (
+    "a Finished",
+    handshakeOf 20 (garbage 12),
+    outOfState FinishedType,
+  ),
+  (
+    "a HelloRequest, during the handshake",
+    handshakeOf 0 none,
+    outOfState HelloRequestType,
+  ),
+  ("a second ServerHello", good12, unexpectedType 2),
+  (
+    "an EncryptedExtensions, a type of TLS 1.3 alone",
+    handshakeOf 8 (vectorOf 2 none),
+    unexpectedType 8,
+  ),
+  (
+    "a CertificateVerify",
+    handshakeOf 15 (B.concat [uint16 0x0804, vectorOf 2 (uint8 0)]),
+    unexpectedType 15,
+  ),
+  (
+    "a NewSessionTicket",
+    handshakeOf 4 (garbage 12),
+    unexpectedType 4,
+  ),
+  ("a KeyUpdate", handshakeOf 24 (uint8 0), unexpectedType 24),
+  (
+    "a ClientKeyExchange",
+    handshakeOf 16 (vectorOf 1 goodShare),
+    unexpectedType 16,
+  ),
+]
+
+-- | The two rows of one message of `outOfOrder`: in a record after the
+-- hello's, and in the hello's record.
+outOfOrderRows : Setup ->
+  Peer ->
+  (String, Bytes, Reason -> Bool) ->
+  List (String, Expectation)
+outOfOrderRows setup peer (name, message, holds) = [
+  clearRow "\{name}, in a record after the hello's" peer (expectingClear
+    UnexpectedMessage
+    holds) (defaultOf setup) setup [
+    inClear good12,
+    inClear message,
+  ],
+  clearRow "\{name}, in the hello's record" peer (expectingClear
+    UnexpectedMessage
+    holds) (defaultOf setup) setup [
+    inClear (B.concat [good12, message]),
+  ],
+]
+
+test "domain: after a TLS 1.2 ServerHello only a Certificate is taken: each other message, a change_cipher_spec and application_data are unexpected_message, whether in the hello's record or the next" = withBare
+  (setup peer =>
+    let floor12 = defaultOf setup
+    expectRows
+      (flatMap (outOfOrderRows setup peer) outOfOrder
+        ++ [
+          clearRow
+            "a change_cipher_spec between the ServerHello and the ServerHelloDone"
+            peer
+            (expectingClear
+              UnexpectedMessage
+              (== OutOfState (RecordArrived ChangeCipherSpec)))
+            floor12
+            setup
+            [inClear good12, changeCipherSpec],
+          clearRow "an application_data record" peer (expectingClear
+            UnexpectedMessage
+            (== OutOfState (RecordArrived ApplicationData))) floor12 setup [
+            inClear good12,
+            junkRecord,
+          ],
+        ]))
+
+test "domain: a change_cipher_spec before the ServerHello is dropped under the floor TLS 1.2 as under TLS 1.3, up to the bound, and the TLS 1.2 hello after them is taken" = withBare
+  (setup peer =>
+    let floor12 = defaultOf setup
+    expectRows [
+      waitsRow
+        "the bound of change_cipher_spec records, then the hello"
+        floor12
+        setup
+        (replicate maxCcs changeCipherSpec ++ [inClear good12]),
+      clearRow
+        "one more than the bound"
+        peer
+        (expectingClear
+          UnexpectedMessage
+          (== OverBound DroppedChangeCipherSpecs maxCcs))
+        floor12
+        setup
+        (replicate (maxCcs + 1) changeCipherSpec ++ [inClear good12]),
+    ])
+
+test "domain: a TLS 1.2 Certificate is held to the bound and read before its path: no certificate, one over the bound and one x509 cannot read are refused" = withBare
+  (setup peer =>
+    let floor12 = defaultOf setup
+    let row =
+      name expected certs => clearRow name peer expected floor12 setup [
+        inClear good12,
+        inClear (certificate12 certs),
+      ]
+    expectRows [
+      row
+        "an empty certificate_list"
+        (expectingClear DecodeError (== CertificateListEmpty))
+        [],
+      row
+        "one more than the bound, each unreadable: refused before any is read"
+        (expectingClear
+          BadCertificate
+          (== TooManyCertificates maxCerts (maxCerts + 1)))
+        (replicate (maxCerts + 1) (uint8 0)),
+      row
+        "at the bound the entries are read: the first is unreadable"
+        (expectingClear DecodeError (reason => match reason
+          CertificateUnreadable 0 _ => True
+          _ => False))
+        (replicate maxCerts (uint8 0)),
+      row
+        "a certificate x509 reads goes to its path: outside its validity at the clock"
+        (expectingClear CertificateExpired (reason => match reason
+          PathRefused _ => True
+          _ => False))
+        [plainCertificateOf []],
+    ])
+
+-- # The ServerKeyExchange rule
+
+-- | The offer of the default floor, read back from the hello of the setup's
+-- entropy and identity.
+offerOfSetup : Setup -> Result String Offer
+offerOfSetup setup = mapErr debug (do
+  hello <- clientHelloMessage Tls12 [] setup.identity setup.entropy None
+  offerOf hello)
+
+-- | A ServerKeyExchange of `group`, `point` and `scheme`, signed with
+-- bytes no key verifies.
+exchangeOf : Int -> Bytes -> Int -> KeyExchange12
+exchangeOf group point scheme = KeyExchange12 {
+  ecdheGroup = group,
+  ecdhePoint = point,
+  ecdheScheme = scheme,
+  ecdheSignature = garbage 64,
+  ecdheParams = B.concat [uint8 3, uint16 group, vectorOf 1 point],
+}
+
+-- | Whether the refusal is of the server's share.
+shareRefused : Reason -> Bool
+shareRefused (OfferMismatch (ShareRefused _)) = True
+shareRefused _ = False
+
+-- | The verdict of the rule, the alert and the reason, for a refusal.
+judged : Result Reason a -> Option (AlertDescription, Reason)
+judged (Err reason) = Some (alertFor reason, reason)
+judged (Ok _) = None
+
+test "domain: a ServerKeyExchange is refused for a group no share was sent for, a point X25519 refuses, and a scheme that was not offered or is not of the suite's key type, each before its signature is checked" = withBare
+  (setup _ => match (
+    offerOfSetup setup,
+    certificateFromDer (plainCertificateOf []),
+  )
+    (Ok offer, Ok leaf) =>
+      let rule =
+        suite kx =>
+          judged (keyExchangeRule offer suite leaf random12 random12 kx)
+      expectRows [
+        (
+          "secp256r1 (0x0017), which was not shared",
+          expectEqual
+            (Some (HandshakeFailure, KeyExchangeGroupRefused 0x0017))
+            (rule 0xcca9 (exchangeOf 0x0017 goodShare 0x0403)),
+        ),
+        (
+          "a point of 31 bytes",
+          expectEqual
+            (Some (IllegalParameter, True))
+            (map
+              (pair => (fst pair, shareRefused (snd pair)))
+              (rule 0xcca9 (exchangeOf 0x001d (B.take 31 goodShare) 0x0403))),
+        ),
+        (
+          "rsa_pss_rsae_sha256 under ECDHE-ECDSA",
+          expectEqual
+            (Some (
+              IllegalParameter,
+              OfferMismatch (KeyExchangeScheme 0x0804 0xcca9),
+            ))
+            (rule 0xcca9 (exchangeOf 0x001d goodShare 0x0804)),
+        ),
+        (
+          "ecdsa_secp256r1_sha256 under ECDHE-RSA",
+          expectEqual
+            (Some (
+              IllegalParameter,
+              OfferMismatch (KeyExchangeScheme 0x0403 0xcca8),
+            ))
+            (rule 0xcca8 (exchangeOf 0x001d goodShare 0x0403)),
+        ),
+        (
+          "a scheme that was not offered (0x0201, rsa_pkcs1_sha1)",
+          expectEqual
+            (Some (
+              IllegalParameter,
+              OfferMismatch (KeyExchangeScheme 0x0201 0xcca8),
+            ))
+            (rule 0xcca8 (exchangeOf 0x001d goodShare 0x0201)),
+        ),
+        (
+          "ecdsa_secp256r1_sha256 under ECDHE-ECDSA passes the scheme rule and reaches the leaf's key, which x509 refuses",
+          expectEqual
+            (Some UnsupportedCertificate)
+            (map fst (rule 0xcca9 (exchangeOf 0x001d goodShare 0x0403))),
+        ),
+        (
+          "rsa_pkcs1_sha256 under ECDHE-RSA passes the scheme rule and reaches the leaf's key",
+          expectEqual
+            (Some UnsupportedCertificate)
+            (map fst (rule 0xcca8 (exchangeOf 0x001d goodShare 0x0401))),
+        ),
+      ]
+    (Err why, _) => fail why
+    (_, Err why) => fail "the leaf is refused: \{debug why}")
+
+test "domain: RSASSA-PKCS1-v1_5 signs a TLS 1.2 ServerKeyExchange of an RSA suite and never a TLS 1.3 CertificateVerify; each scheme is of one suite's key type" = expectRows
+  [
+    (
+      "rsa_pkcs1_sha256 under ECDHE-RSA",
+      expectEqual (Some RsaPkcs1Sha256) (keyExchangeAlgorithm 0xcca8 0x0401),
+    ),
+    (
+      "rsa_pkcs1_sha256 in a CertificateVerify",
+      expectEqual None (schemeAlgorithm 0x0401),
+    ),
+    (
+      "rsa_pss_rsae_sha384 under ECDHE-RSA",
+      expectEqual (Some RsaPssSha384) (keyExchangeAlgorithm 0xcca8 0x0805),
+    ),
+    (
+      "ecdsa_secp384r1_sha384 under ECDHE-ECDSA",
+      expectEqual (Some EcdsaSha384) (keyExchangeAlgorithm 0xcca9 0x0503),
+    ),
+    (
+      "rsa_pkcs1_sha256 under ECDHE-ECDSA",
+      expectEqual None (keyExchangeAlgorithm 0xcca9 0x0401),
+    ),
+    (
+      "ecdsa_secp256r1_sha256 under the TLS 1.3 suite",
+      expectEqual None (keyExchangeAlgorithm 0x1303 0x0403),
+    ),
+  ]
+
+-- # The TLS 1.2 types under TLS 1.3
+
+-- | The four messages of TLS 1.2 types whose body is over the bound TLS 1.2
+-- sets, each with its type code and that bound.
+overBound : List (String, Int, Bytes, Int)
+overBound = [
+  ("a hello_request of one byte", 0, handshakeOf 0 (uint8 0), 0),
+  ("a server_hello_done of one byte", 14, handshakeOf 14 (uint8 0), 0),
+  ("a client_key_exchange of 257 bytes", 16, handshakeOf 16 (garbage 257), 256),
+  (
+    "a server_key_exchange of 1065 bytes",
+    12,
+    handshakeOf 12 (garbage 1065),
+    1064,
+  ),
+]
+
+test "domain: a message of a TLS 1.2 type is unexpected_message at its header before a ServerHello and in a TLS 1.3 state, whatever its length, and decode_error over its bound in a TLS 1.2 state" = withBare
+  (setup peer =>
+    let pin = pinOf setup
+    expectRows
+      (flatMap (overBoundRows setup peer) overBound
+        ++ [
+          refusedRow
+            "an empty server_hello_done after a TLS 1.3 ServerHello (pin)"
+            peer
+            (expecting UnexpectedMessage (unexpectedType 14))
+            pin
+            setup
+            (render peer [
+              inClear (goodHello setup.legacyId),
+              sealed UnderHandshakeKeys Handshake (handshakeOf 14 none),
+            ]),
+        ]))
+
+-- | The rows of one message of `overBound`: before a ServerHello under each
+-- floor, after a TLS 1.3 ServerHello, and after a TLS 1.2 one.
+overBoundRows : Setup ->
+  Peer ->
+  (String, Int, Bytes, Int) ->
+  List (String, Expectation)
+overBoundRows setup peer (name, code, message, bound) =
+  let floor12 = defaultOf setup
+  let pin = pinOf setup
+  [
+    clearRow "\{name}, before the ServerHello (pin)" peer (expectingClear
+      UnexpectedMessage
+      (unexpectedType code)) pin setup [
+      inClear message,
+    ],
+    clearRow
+      "\{name}, before the ServerHello (default floor)"
+      peer
+      (expectingClear UnexpectedMessage (unexpectedType code))
+      floor12
+      setup
+      [inClear message],
+    refusedRow
+      "\{name}, after a TLS 1.3 ServerHello, under the handshake keys (pin)"
+      peer
+      (expecting UnexpectedMessage (unexpectedType code))
+      pin
+      setup
+      (render peer [
+        inClear (goodHello setup.legacyId),
+        sealed UnderHandshakeKeys Handshake message,
+      ]),
+    clearRow
+      "\{name}, after a TLS 1.2 ServerHello: over the TLS 1.2 bound"
+      peer
+      (expectingClear DecodeError (tooLarge bound))
+      floor12
+      setup
+      [inClear good12, inClear message],
+  ]

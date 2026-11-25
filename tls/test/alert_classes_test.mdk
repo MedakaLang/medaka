@@ -24,6 +24,7 @@ import lib.engine.{
   Input(..),
   Negotiated(..),
   Output(..),
+  configFor,
 }
 import lib.handshake.{Frame(..), HandshakeType(..)}
 import lib.handshake_rules.{
@@ -32,6 +33,7 @@ import lib.handshake_rules.{
   Holder(..),
   Mismatch(..),
   Reason(..),
+  Requirement(..),
 }
 import lib.messages.{
   HandshakeMessage(..),
@@ -285,3 +287,45 @@ test "domain: a hello that holds supported_versions is protocol_version for a le
 
 test "domain: a ServerHello without supported_versions is protocol_version whatever else it holds, unless its extension block cannot be read; a HelloRetryRequest without it is missing_extension" =
   withBare (setup peer => expectRows (versionRows setup peer))
+
+{- | The rows of the classes a TLS 1.2 ServerHello adds under the default
+   floor, each on a hello without supported_versions: protocol_version for
+   a legacy_version below 0x0303, illegal_parameter for a random that ends
+   in a downgrade sentinel, handshake_failure for a hello without
+   extended_master_secret. -}
+tls12Rows : Setup -> Peer -> List (String, Expectation)
+tls12Rows setup peer =
+  let random = B.concat [B.take 24 serverRandom, downgradeMark]
+  let fresh12 = B.fromArrayAssumeByteDomain (arrayMakeWith 32 (_ => 0x5a))
+  let row name expected hello =
+    refusedRow
+      name
+      peer
+      expected
+      (configFor setup.anchors)
+      setup
+      (renderClear [inClear hello])
+  [
+    row
+      "protocol version: legacy_version 0x0302 and no supported_versions"
+      (expectingClear ProtocolVersion (== LegacyVersionRefused 0x0302))
+      (helloVersioned 0x0302 fresh12 0xcca8 0 serverRandom [
+        extendedMasterSecret,
+        renegotiationInfo,
+      ]),
+    row
+      "a downgrade sentinel in the random of a TLS 1.2 ServerHello"
+      (expectingClear IllegalParameter (== DowngradeMarked))
+      (helloWith fresh12 0xcca8 0 random [
+        extendedMasterSecret, renegotiationInfo
+      ]),
+    row
+      "a TLS 1.2 ServerHello without extended_master_secret"
+      (expectingClear
+        HandshakeFailure
+        (== RequirementUnmet NoExtendedMasterSecret))
+      (helloWith fresh12 0xcca8 0 serverRandom [renegotiationInfo]),
+  ]
+
+test "domain: the classes a TLS 1.2 ServerHello adds, each with its alert, its class and silence after it" =
+  withBare (setup peer => expectRows (tls12Rows setup peer))

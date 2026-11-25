@@ -188,6 +188,9 @@ data Class =
   | Signature
   | Finished
   | Bounded
+  | Downgrade
+  | Required
+  | GroupRefused
   deriving (Eq, Debug)
 
 classOf : Reason -> Class
@@ -209,6 +212,11 @@ classOf (PathRefused _) = Path
 classOf (SignatureRefused _) = Signature
 classOf FinishedRefused = Finished
 classOf (OverBound _ _) = Bounded
+classOf (LegacyVersionRefused _) = Version
+classOf DowngradeMarked = Downgrade
+classOf (RequirementUnmet _) = Required
+classOf (KeyExchangeGroupRefused _) = GroupRefused
+classOf (KeyExchangeRefused _) = Signature
 
 -- | An output in a form a test can compare.
 data Seen = SeenTransmit | SeenOther | SeenClosed Ending deriving (Eq, Debug)
