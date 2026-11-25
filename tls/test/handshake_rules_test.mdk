@@ -31,6 +31,7 @@ import x509.lib.chain.{Budget(..), PathRefusal(..), Position(..), defaultLimits}
 import x509.lib.names.{NameRefusal(..), ServerIdentity, serverIdentity}
 import x509.lib.parse_error.{ParseError(..)}
 import x509.lib.signature.{SignatureRefusal(..)}
+import xcrypto.lib.aead.{Aead(..)}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
 import lib.client_hello.{
@@ -58,6 +59,7 @@ import lib.handshake_rules.{
   Mismatch(..),
   Offer(..),
   Reason(..),
+  Selected(..),
   Validation(..),
   alertFor,
   certificateAlert,
@@ -83,7 +85,7 @@ import testkit.build.{
   uint8,
   vectorOf,
 }
-import testkit.engine_session.{pinnedConfig, pinnedHello}
+import testkit.engine_session.{pinnedCiphers, pinnedConfig, pinnedHello}
 
 -- # The client the rows answer
 
@@ -109,13 +111,17 @@ offer =
       hello <- pinnedHello identity entropy None
       offerOf hello))
 
+-- | The AEADs the default configuration offers.
+defaultAeads : List Aead
+defaultAeads = (configFor []).ciphers
+
 -- | The offer of the client's first hello under the default floor.
 defaultOffer : Offer
 defaultOffer =
   resultOrPanic
     "a literal"
     (mapErr debug (do
-      hello <- clientHelloMessage Tls12 [] identity entropy None
+      hello <- clientHelloMessage Tls12 defaultAeads [] identity entropy None
       offerOf hello))
 
 -- | Everything an engine of `config` gives back, after its ClientHello, for
@@ -490,7 +496,13 @@ test "domain: a HelloRetryRequest that selects supported_versions 0x0303 is ille
             extensionOf 44 (vectorOf 2 cookie),
           ]))
   let secondHello =
-    match clientHelloMessage Tls12 [] identity entropy (Some cookie)
+    match (clientHelloMessage
+      Tls12
+      defaultAeads
+      []
+      identity
+      entropy
+      (Some cookie))
       Ok hello => [recordOf 22 0x0303 hello]
       Err _ => []
   expectRows [
@@ -505,11 +517,12 @@ test "domain: a HelloRetryRequest that selects supported_versions 0x0303 is ille
       (engineVerdict (answerDefault [retryAt 0x0303])),
   ]
 
--- | The framed ClientHello of `floor` and `names`, in a plaintext record of
--- version 0x0301, as the engine's first output; none when it is refused.
-firstRecordOf : Version -> List String -> List Bytes
-firstRecordOf floor names =
-  match clientHelloMessage floor names identity entropy None
+-- | The framed ClientHello of `floor`, `aeads` and `names`, in a plaintext
+-- record of version 0x0301, as the engine's first output; none when it is
+-- refused.
+firstRecordOf : Version -> List Aead -> List String -> List Bytes
+firstRecordOf floor aeads names =
+  match clientHelloMessage floor aeads names identity entropy None
     Ok hello => [recordOf 22 0x0301 hello]
     Err _ => []
 
@@ -519,21 +532,29 @@ test "domain: the first record the engine sends holds the ClientHello of the flo
   expectRows [
     (
       "the default configuration",
-      expectEqual (firstRecordOf Tls12 []) (sentBy (configFor [])),
+      expectEqual (firstRecordOf Tls12 defaultAeads []) (sentBy (configFor [])),
     ),
     (
       "the pin",
-      expectEqual (firstRecordOf Tls13 []) (sentBy (pinnedConfig [])),
+      expectEqual
+        (firstRecordOf Tls13 pinnedCiphers [])
+        (sentBy (pinnedConfig [])),
     ),
     (
       "the default configuration with two ALPN names",
       expectEqual
-        (firstRecordOf Tls12 ["h2", "http/1.1"])
+        (firstRecordOf Tls12 defaultAeads ["h2", "http/1.1"])
         (sentBy { configFor [] | alpnProtocols = ["h2", "http/1.1"] }),
     ),
     (
       "the pin differs from the default",
       expectNotEqual (sentBy (pinnedConfig [])) (sentBy (configFor [])),
+    ),
+    (
+      "the default configuration with AES-128-GCM alone",
+      expectEqual
+        (firstRecordOf Tls12 [Aes128Gcm] [])
+        (sentBy { configFor [] | ciphers = [Aes128Gcm] }),
     ),
   ]
 
@@ -559,7 +580,7 @@ test "domain: an ALPN name list no ClientHello can carry ends the engine at star
     (
       "accepted: two names, one ClientHello record",
       expectEqual
-        (firstRecordOf Tls12 ["h2", "http/1.1"])
+        (firstRecordOf Tls12 defaultAeads ["h2", "http/1.1"])
         (transmitted (startedWith ["h2", "http/1.1"])),
     ),
     ("an empty name", expectUnwritable (startedWith [""])),
@@ -567,6 +588,31 @@ test "domain: an ALPN name list no ClientHello can carry ends the engine at star
     (
       "names of 255 bytes past one record's 2^14 bytes",
       expectUnwritable (startedWith (replicate 70 (name 255))),
+    ),
+  ]
+
+test "domain: an AEAD list that offers no cipher suite ends the engine at start with nothing transmitted, under either floor, beside the default list" =
+  let startedWith = config => snd (start config entropy instant identity)
+  expectRows [
+    (
+      "accepted: the default AEADs, one ClientHello record",
+      expectEqual
+        (firstRecordOf Tls12 defaultAeads [])
+        (transmitted (startedWith (configFor []))),
+    ),
+    (
+      "accepted: AES-128-GCM alone, one ClientHello record",
+      expectEqual
+        (firstRecordOf Tls12 [Aes128Gcm] [])
+        (transmitted (startedWith { configFor [] | ciphers = [Aes128Gcm] })),
+    ),
+    (
+      "no AEAD under the default floor",
+      expectUnwritable (startedWith { configFor [] | ciphers = [] }),
+    ),
+    (
+      "no AEAD under the pin's floor",
+      expectUnwritable (startedWith { pinnedConfig [] | ciphers = [] }),
     ),
   ]
 
@@ -647,6 +693,82 @@ test "domain: the rules judge a ServerHello and a HelloRetryRequest against the 
       expectEqual
         (Err (OfferMismatch (GroupNotOffered 0x0017)))
         (held (retryRule defaultOffer (retry 0x0017))),
+    ),
+  ]
+
+-- | A HelloRetryRequest of `suite` that names `group` and a cookie.
+retryHello : Int -> Int -> ServerHello
+retryHello suite group = ServerHello {
+  legacyVersion = 0x0303,
+  random = helloRetryRequestRandom,
+  legacySessionIdEcho = entropySessionId entropy,
+  cipherSuite = suite,
+  extensions = [
+    versionsData 0x0304,
+    Extension { extensionType = 44, extensionData = vectorOf 2 (asBytes [1]) },
+    Extension { extensionType = 51, extensionData = uint16 group },
+  ],
+}
+
+-- | The AEAD of the suite a ServerHello of `suite` selects under `offer`.
+selectedAead : Offer -> Int -> Result Reason Aead
+selectedAead sent suite =
+  map
+    (s => (s : Selected).aead)
+    (serverHelloRule
+      sent
+      None
+      (hello13 suite [versionsData 0x0304, shareData 0x001d]))
+
+test "domain: a TLS 1.3 suite is selected iff the offer carried it and the table names it for TLS 1.3, and the AEAD comes with it: 0x1301 under the default offer, not under the pin, each beside 0x1303" = expectRows
+  [
+    (
+      "accepted: 0x1301 under the default offer is AES-128-GCM",
+      expectEqual (Ok Aes128Gcm) (selectedAead defaultOffer 0x1301),
+    ),
+    (
+      "accepted: 0x1303 under the default offer is ChaCha20-Poly1305",
+      expectEqual (Ok ChaCha20Poly1305) (selectedAead defaultOffer 0x1303),
+    ),
+    (
+      "accepted: 0x1303 under the pin is ChaCha20-Poly1305",
+      expectEqual (Ok ChaCha20Poly1305) (selectedAead offer 0x1303),
+    ),
+    (
+      "0x1301 under the pin, which did not carry it",
+      expectEqual
+        (Err (OfferMismatch (SuiteNotOffered 0x1301)))
+        (selectedAead offer 0x1301),
+    ),
+    (
+      "0x1303 under an offer of AES-128-GCM alone",
+      expectEqual
+        (Err (OfferMismatch (SuiteNotOffered 0x1303)))
+        (selectedAead { defaultOffer | sentSuites = [0x1301] } 0x1303),
+    ),
+    (
+      "accepted: 0x1301 under an offer of AES-128-GCM alone",
+      expectEqual
+        (Ok Aes128Gcm)
+        (selectedAead { defaultOffer | sentSuites = [0x1301] } 0x1301),
+    ),
+    (
+      "0x1302, which the table does not name, though the offer lists it",
+      expectEqual
+        (Err (OfferMismatch (SuiteNotOffered 0x1302)))
+        (selectedAead { defaultOffer | sentSuites = [0x1302] } 0x1302),
+    ),
+    (
+      "a HelloRetryRequest of 0x1301 under the pin",
+      expectEqual
+        (Err (OfferMismatch (SuiteNotOffered 0x1301)))
+        (held (retryRule offer (retryHello 0x1301 0x0017))),
+    ),
+    (
+      "a HelloRetryRequest of 0x1301 under the default offer reaches the group rule",
+      expectEqual
+        (Err (OfferMismatch (GroupNotOffered 0x0017)))
+        (held (retryRule defaultOffer (retryHello 0x1301 0x0017))),
     ),
   ]
 

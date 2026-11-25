@@ -19,14 +19,26 @@
    token in Appendix B: the vendored ServerHellos hold it, in the tests of
    the messages. The two cipher suites of `lib.messages` are held by their
    B.4 table rows, `| NAME | {0x13,0x0N} |`, and the two `request_update`
-   values of a KeyUpdate by the byte `messageBytes` writes for each.
+   values of a KeyUpdate by the byte `messageBytes` writes for each. The four
+   TLS 1.2 suites of `lib.extensions` are RFC 7905 and RFC 5289 codes, which
+   the vendored RFC does not hold: each is held by the line `openssl ciphers
+   -V` prints for its name, which spawns a process and so runs natively only.
 
    The rows that read the vendored file run natively only. -}
 import bytes as B
 import hex.{encodeUpper}
 import list.{nub}
-import string.{toLower}
-import test.{Expectation(..), expectAll, expectAtLeast, expectEqual, expectNone}
+import string.{contains, toLower}
+import test_process.{boundedVerbSeconds}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectAtLeast,
+  expectEqual,
+  expectFalse,
+  expectNone,
+  expectTrue,
+}
 import testkit.build.{byteOf, uint16}
 import testkit.codec.{namedDescriptions}
 import testkit.rfc8446.{findSuiteRow, findToken, withVendoredAppendixB}
@@ -49,6 +61,10 @@ import lib.extensions.{
   signatureAlgorithmsExtension,
   supportedGroupsExtension,
   supportedVersionsExtension,
+  tlsEcdheEcdsaAes128GcmSha256,
+  tlsEcdheEcdsaChacha20Poly1305Sha256,
+  tlsEcdheRsaAes128GcmSha256,
+  tlsEcdheRsaChacha20Poly1305Sha256,
   x25519,
 }
 import lib.handshake.{HandshakeType(..), handshakeTypeCode}
@@ -356,6 +372,45 @@ test "messages: a suite with another code than its constant is not a row of the 
       (map
         ((name, code, _) => (name, expectNone (findSuiteRow name (code + 1) b)))
         suites))
+
+-- | The four TLS 1.2 suites this client offers: OpenSSL's name for each and
+-- the constant.
+openSslSuites12 : List (String, Int)
+openSslSuites12 = [
+  ("ECDHE-ECDSA-CHACHA20-POLY1305", tlsEcdheEcdsaChacha20Poly1305Sha256),
+  ("ECDHE-RSA-CHACHA20-POLY1305", tlsEcdheRsaChacha20Poly1305Sha256),
+  ("ECDHE-ECDSA-AES128-GCM-SHA256", tlsEcdheEcdsaAes128GcmSha256),
+  ("ECDHE-RSA-AES128-GCM-SHA256", tlsEcdheRsaAes128GcmSha256),
+]
+
+-- | A suite code as `openssl ciphers -V` prints it: `0xC0,0x2B`.
+listedCode : Int -> String
+listedCode code =
+  let bytes = uint16 code
+  "0x\{encodeUpper (B.take 1 bytes)},0x\{encodeUpper (B.drop 1 bytes)}"
+
+-- | What `openssl ciphers -V` prints for the suite named `name`, or why it
+-- cannot be asked.
+listedAs : String -> <Exec> Result String String
+listedAs name = match boundedVerbSeconds 10 "openssl" ["ciphers", "-V", name]
+  Ok (0, out, _) => Ok out
+  Ok (code, _, err) =>
+    Err "openssl ciphers -V \{name} exited \{intToString code}: \{err}"
+  Err why => Err "openssl ciphers -V \{name} could not run: \{why}"
+
+test "extensions: each cipher suite of TLS 1.2 is the code openssl ciphers -V lists for its name, and no other code is listed there" =
+  expectRows
+    (map
+      ((name, code) => (
+        name,
+        match listedAs name
+          Err why => Fail why "a listing" "an Err"
+          Ok out => expectAll [
+            expectTrue (contains "\{listedCode code} - \{name} " out),
+            expectFalse (contains "\{listedCode (code + 1)} - \{name} " out),
+          ],
+      ))
+      openSslSuites12)
 
 -- | The two `request_update` values by the RFC's name and the KeyUpdate that
 -- carries each.

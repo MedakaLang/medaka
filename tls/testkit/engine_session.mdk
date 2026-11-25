@@ -6,7 +6,9 @@
    host, the entropy), whether the recording is the loopback fixture
    (`testkit.engine_fixture`), a session of `testkit.record_engine` or a
    constructed one. `pinnedConfig`, `pinnedHello` and `startedOf` are the one
-   place the version floor of a test that recorded TLS 1.3 alone is set.
+   place the version floor and the AEAD of a test that recorded TLS 1.3 alone
+   are set, and `recorded12Config` and `startedRecorded12` the one place the
+   AEAD of a recorded session of TLS 1.2 is.
 
    `seenOf` turns an `Output` into a value a test compares, `recordsIn` cuts
    a stream into its whole records with their offsets, and `closedInputs` is
@@ -24,6 +26,7 @@ import test.{Expectation, fail}
 import x509.lib.certificate.{Certificate, certificateFromDer}
 import x509.lib.chain.{PathRefusal(..), pathCertificates}
 import x509.lib.names.{ServerIdentity, serverIdentity}
+import xcrypto.lib.aead.{Aead(..)}
 import xcrypto.lib.hkdf.{Prk}
 import xcrypto.testkit.wycheproof.{asBytes}
 import lib.client_hello.{
@@ -94,10 +97,20 @@ export
 pinnedFloor : Version
 pinnedFloor = Tls13
 
--- | The configuration of `anchors` under the pin: TLS 1.3 alone, no ALPN.
+{- | The AEAD list of a test whose recording or oracle offered
+   ChaCha20-Poly1305 alone, under either version, or whose title claims a
+   verdict only that offer gives. Every other test keeps the default of
+   `configFor`. -}
+export
+pinnedCiphers : List Aead
+pinnedCiphers = [ChaCha20Poly1305]
+
+-- | The configuration of `anchors` under the pin: TLS 1.3 alone, no ALPN,
+-- ChaCha20-Poly1305 alone.
 export
 pinnedConfig : List Certificate -> Config
-pinnedConfig anchors = { configFor anchors | minimumVersion = pinnedFloor }
+pinnedConfig anchors =
+  { configFor anchors | minimumVersion = pinnedFloor, ciphers = pinnedCiphers }
 
 -- | The framed ClientHello of the pin for `identity` and `entropy` with
 -- `cookie`, as the engine of `pinnedConfig` sends it.
@@ -107,7 +120,7 @@ pinnedHello : ServerIdentity ->
   Option Bytes ->
   Result CodecError Bytes
 pinnedHello identity entropy cookie =
-  clientHelloMessage pinnedFloor [] identity entropy cookie
+  clientHelloMessage pinnedFloor pinnedCiphers [] identity entropy cookie
 
 -- | The engine of `start` under the pin that trusts its anchors, and its
 -- first outputs.
@@ -115,11 +128,31 @@ export
 startedOf : Start -> (Engine, List Output)
 startedOf s = startedUnder (pinnedConfig s.roots) s
 
--- | The engine of `start` under the default floor that trusts its anchors,
+{- | The configuration of `anchors` a recorded session of TLS 1.2 started
+   from: the default floor, which offers both versions, and
+   ChaCha20-Poly1305 alone. -}
+export
+recorded12Config : List Certificate -> Config
+recorded12Config anchors = { configFor anchors | ciphers = pinnedCiphers }
+
+-- | The engine of `start` under `recorded12Config` that trusts its anchors,
 -- and its first outputs: the one a recording of TLS 1.2 starts from.
 export
-startedDefault : Start -> (Engine, List Output)
-startedDefault s = startedUnder (configFor s.roots) s
+startedRecorded12 : Start -> (Engine, List Output)
+startedRecorded12 s = startedUnder (recorded12Config s.roots) s
+
+-- | The engine of `start` under the default configuration that trusts its
+-- anchors, and its first outputs: the one a recording of the default offer
+-- starts from.
+export
+startedDefaultOffer : Start -> (Engine, List Output)
+startedDefaultOffer s = startedUnder (configFor s.roots) s
+
+-- | The engine of `start` under the default configuration with
+-- AES-128-GCM alone, that trusts its anchors, and its first outputs.
+export
+startedAesOnly : Start -> (Engine, List Output)
+startedAesOnly s = startedUnder { configFor s.roots | ciphers = [Aes128Gcm] } s
 
 -- | `check` of what was read, or the failure to read it.
 export

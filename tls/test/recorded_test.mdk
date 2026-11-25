@@ -96,7 +96,7 @@ import testkit.loopback.{
 import testkit.authority.{certificatesSent}
 import testkit.engine_run.{replayChunk}
 import testkit.engine_fixture.{recordingLoaded}
-import testkit.engine_session.{slicesOf, withLoaded}
+import testkit.engine_session.{pinnedCiphers, pinnedFloor, slicesOf, withLoaded}
 
 -- # The recording and the replay
 
@@ -118,7 +118,15 @@ replay recording entropy server chunk =
   let result = match serverIdentity recording.host
     Err why =>
       Err (Unexpected "the recorded host is not an identity: \{debug why}")
-    Ok identity => runClient identity entropy plan sendNowhere receive
+    Ok identity =>
+      runClient
+        pinnedFloor
+        pinnedCiphers
+        identity
+        entropy
+        plan
+        sendNowhere
+        receive
   (result, B.length !unread)
 
 -- | The error of a run, if it stopped on one.

@@ -52,6 +52,7 @@ import testkit.loopback.{
   reversePlan,
   runClient,
 }
+import testkit.engine_session.{pinnedCiphers, pinnedFloor}
 import testkit.openssl_server.{
   ServerEnd(..),
   ServerInfo(..),
@@ -166,7 +167,14 @@ session identity entropy kept info = overConnection info (conn =>
   let plan = reversePlan (B.encodeUtf8 requestOne) (B.encodeUtf8 requestTwo)
   mapErr
     (why => "the client stopped: \{debug why}")
-    (runClient identity entropy plan (sendOn conn) (receiveKept conn kept)))
+    (runClient
+      pinnedFloor
+      pinnedCiphers
+      identity
+      entropy
+      plan
+      (sendOn conn)
+      (receiveKept conn kept)))
 
 -- | The recording of a finished session, or why there is none: the key log
 -- must grade `match` on every line and for every secret.

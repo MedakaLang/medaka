@@ -89,6 +89,7 @@ import testkit.engine_session.{
   Slice(..),
   Start,
   endingOf,
+  pinnedCiphers,
   slicesOf,
   startFrom,
   startedUnder,
@@ -374,9 +375,11 @@ test "live: a server that sends no extended_master_secret (-no_ems) is refused w
       expectTrue (contains "fatal handshake_failure" ran.leftBehind.stdout),
     ]
 
-test "live: a server restricted to a suite this client does not offer is its fatal handshake_failure" =
+test "live: a server restricted to a suite this client does not offer (ChaCha20-Poly1305 alone, against ECDHE-RSA-AES128-GCM-SHA256) is its fatal handshake_failure" =
   let server = { setup12 RsaLeaf | suites = Some "ECDHE-RSA-AES128-GCM-SHA256" }
-  match withScratchServer server (runLive12 [] (Ref []))
+  let chachaOnly =
+    runLiveWith (c => { c | ciphers = pinnedCiphers }) None [] (Ref [])
+  match withScratchServer server chachaOnly
     Err why => fail why
     Ok ran =>
       expectEqual

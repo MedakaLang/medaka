@@ -30,8 +30,8 @@
 
    # Rules
 
-   - The ClientHello is the offer of the configuration's floor and ALPN
-     names (`lib.client_hello`), and the rules of `lib.handshake_rules` and
+   - The ClientHello is the offer of the configuration's floor, AEADs and
+     ALPN names (`lib.client_hello`), and the rules of `lib.handshake_rules` and
      `lib.handshake_rules12` judge the server's messages against that offer
      as read back from the bytes sent. `helloVersion` settles a ServerHello's
      version before either version's rules read it.
@@ -143,7 +143,7 @@ import bytes.{Bytes}
 import bytes as B
 import list.{reverse}
 import time.{DateTime}
-import xcrypto.lib.aead.{Aead}
+import xcrypto.lib.aead.{Aead(..)}
 import xcrypto.lib.hkdf.{Prk}
 import xcrypto.lib.prf.{
   MasterSecret,
@@ -302,18 +302,21 @@ nonNegative limits = EngineLimits {
 }
 
 {- | What a connection trusts, how much work it allows, the lowest version it
-   settles on and the ALPN names it offers (none, or one or more). -}
+   settles on, the AEADs it offers (in order of preference; none leaves no
+   cipher suite to offer) and the ALPN names it offers (none, or one or
+   more). -}
 public export data Config = Config {
   anchors : List X509.Certificate,
   pathLimits : Limits,
   limits : EngineLimits,
   minimumVersion : Version,
+  ciphers : List Aead,
   alpnProtocols : List String,
 }
 
 {- | The configuration of `anchors` with x509's and the engine's default
-   bounds, a floor of TLS 1.2 (the offer names both versions) and no ALPN
-   names. -}
+   bounds, a floor of TLS 1.2 (the offer names both versions), ChaCha20-
+   Poly1305 and then AES-128-GCM, and no ALPN names. -}
 export
 configFor : List X509.Certificate -> Config
 configFor anchors = Config {
@@ -321,6 +324,7 @@ configFor anchors = Config {
   pathLimits = defaultLimits,
   limits = defaultEngineLimits,
   minimumVersion = Tls12,
+  ciphers = [ChaCha20Poly1305, Aes128Gcm],
   alpnProtocols = [],
 }
 
@@ -365,7 +369,7 @@ export impl Display Ending where
   display (AlertReceived alert) =
     "the peer ended the connection with the \{levelText alert.level} alert \{alert.description} (RFC 8446 § 6.2): the peer's own log says why"
   display (HelloUnwritable e) =
-    "this client cannot write a ClientHello from its configuration, so nothing was sent: \{e}; check the ALPN names and the server name it offers"
+    "this client cannot write a ClientHello from its configuration, so nothing was sent: \{e}; check the AEADs, the ALPN names and the server name it offers"
 
 {- | What a completed handshake agreed: the version, the suite, the group,
    the scheme the server signed with (its CertificateVerify, or its
@@ -590,6 +594,7 @@ start config entropy time identity =
   let written = do
     hello <- clientHelloMessage
       config.minimumVersion
+      config.ciphers
       config.alpnProtocols
       identity
       entropy
@@ -1192,6 +1197,7 @@ helloRetry engine hello frame hrr = do
   second <- codec
     (clientHelloMessage
       engine.config.minimumVersion
+      engine.config.ciphers
       engine.config.alpnProtocols
       engine.identity
       engine.entropy

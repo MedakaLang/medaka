@@ -87,6 +87,7 @@ import testkit.scripted_peer.{
   Piece(..),
   clientAlert,
   clientSecretOf,
+  peerAead,
 }
 
 -- # What a run starts from
@@ -280,9 +281,10 @@ alertOpened peer epoch bytes = do
         Err "the record is not an alert"
     _ => do
       secret <- clientSecretOf peer epoch
+      aead <- peerAead peer
       (kind, plain, _) <- mapErr
         (why => "the record does not open: \{debug why}")
-        (unprotect (protectionOf ChaCha20Poly1305 secret) record)
+        (unprotect (protectionOf aead secret) record)
       if kind == AlertContent then
         mapErr (why => "the alert is refused: \{debug why}") (readAlert plain)
       else

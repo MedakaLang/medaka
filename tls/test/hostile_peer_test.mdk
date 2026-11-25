@@ -108,13 +108,19 @@ import testkit.engine_session.{
   frameOf,
   isNoIssuer,
   pinnedConfig,
+  recorded12Config,
   recordEnds,
   seenOf,
   startFrom,
   ticketMessage,
   withLoaded,
 }
-import testkit.record_engine.{Captured(..), sessionsAt, sessionsPath12}
+import testkit.record_engine.{
+  Captured(..),
+  sessionsAt,
+  sessionsPath12,
+  sessionsPathAes,
+}
 import testkit.loopback.{Recording(..), member}
 import testkit.refusal.*
 import testkit.scripted_peer.{
@@ -483,13 +489,19 @@ test "records: the classes a record makes are refused with their alerts; an inne
 
 -- # The scripted peer itself
 
--- | The recorded server stream through the end of its Finished record.
-recordedHandshake : Scripted -> Result String Bytes
-recordedHandshake session = do
+-- | The bytes of `server`, a recorded server stream, through the end of the
+-- Finished record of `peer`'s flight.
+handshakeThrough : Bytes -> Peer -> Result String Bytes
+handshakeThrough server peer = do
   end <- toResult
     "the recording has no record for every message of the flight"
-    (get (length session.peer.flight + 1) (recordEnds session.recorded.server))
-  Ok (B.take end session.recorded.server)
+    (get (length peer.flight + 1) (recordEnds server))
+  Ok (B.take end server)
+
+-- | The recorded server stream through the end of its Finished record.
+recordedHandshake : Scripted -> Result String Bytes
+recordedHandshake session =
+  handshakeThrough session.recorded.server session.peer
 
 -- | The offset in the ServerHello of a byte of its random, which the
 -- transcript, and so every key after it, covers.
@@ -1096,18 +1108,22 @@ test "deviations: each ServerHello and HelloRetryRequest deviation is held to th
 data Scripted12 = Scripted12 {
   captured12 : Captured,
   setup12 : Setup,
+  engineConfig12 : Config,
   secrets12 : Derived,
   flight12 : ServerFlight12,
 }
 
--- | The recorded session of TLS 1.2 with the PSS signature, or why it cannot
--- be read.
-loaded12 : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Scripted12
-loaded12 () = do
-  sessions <- sessionsAt (sessionsPath12 ())
+{- | The session of TLS 1.2 named `name` among `sessions`, started under the
+   configuration `offer` makes of its setup: the offer its recording was made
+   with. -}
+scripted12 : String ->
+  (Setup -> Config) ->
+  List Captured ->
+  Result String Scripted12
+scripted12 name offer sessions = do
   c <- toResult
-    "no session of TLS 1.2 is named rsa_pss"
-    (find (s => s.name == "rsa_pss") sessions)
+    "no session of TLS 1.2 is named \{name}"
+    (find (s => s.name == name) sessions)
   at <- startFrom c.anchors c.time c.host c.entropy
   setup <- setupFor at
   secrets <- derivedOf c.entropy c.client c.server
@@ -1115,9 +1131,17 @@ loaded12 () = do
   Ok Scripted12 {
     captured12 = c,
     setup12 = setup,
+    engineConfig12 = offer setup,
     secrets12 = secrets,
     flight12 = flight,
   }
+
+-- | The recorded session of TLS 1.2 with the PSS signature, or why it cannot
+-- be read.
+loaded12 : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Scripted12
+loaded12 () = do
+  sessions <- sessionsAt (sessionsPath12 ())
+  scripted12 "rsa_pss" (s => recorded12Config (s : Setup).anchors) sessions
 
 -- | `check` of the session of TLS 1.2, or the failure to read it.
 withSession12 : (Scripted12 -> <e> Expectation) ->
@@ -1126,9 +1150,9 @@ withSession12 check = match loaded12 ()
   Ok session => check session
   Err why => fail why
 
--- | The engine of the default floor of `session`, fresh.
+-- | The engine of `session` under the offer its recording was made with, fresh.
 engine12 : Scripted12 -> Played
-engine12 session = begin (configFor session.setup12.anchors) session.setup12
+engine12 session = begin session.engineConfig12 session.setup12
 
 -- | The engine of `session` after `chunks`, received in order.
 reacting12 : Scripted12 -> List Bytes -> Played
@@ -1916,3 +1940,203 @@ test "unheld rows: an alert of the peer's ends the connection and sends nothing;
         (replayOf session server)
         (replayOf session (flippedAt inside server)),
     ])
+
+-- # AES-128-GCM servers
+
+{- | The sessions of servers that speak AES-128-GCM alone, as the engine of
+   the default offer replayed them (`engine_sessions_aes.json`): TLS 1.3 with
+   the peer rebuilt from it, and TLS 1.2 with the secrets its bytes derive. -}
+data AesSessions = AesSessions {
+  aesCaptured : Captured,
+  aesSetup : Setup,
+  aesPeer : Peer,
+  tls12Session : Scripted12,
+}
+
+-- | The AES-128-GCM sessions of TLS 1.3 (`aes_p256`) and TLS 1.2
+-- (`aes12_rsa`), or why they cannot be read.
+loadedAes : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String AesSessions
+loadedAes () = do
+  sessions <- sessionsAt (sessionsPathAes ())
+  c <- toResult
+    "no session of an AES-128-GCM server of TLS 1.3 is named aes_p256"
+    (find (s => s.name == "aes_p256") sessions)
+  at <- startFrom c.anchors c.time c.host c.entropy
+  setup <- setupFor at
+  peer <- peerOf setup.entropy c.client c.server
+  twelve <- scripted12 "aes12_rsa" (s => configFor (s : Setup).anchors) sessions
+  Ok AesSessions {
+    aesCaptured = c,
+    aesSetup = setup,
+    aesPeer = peer,
+    tls12Session = twelve,
+  }
+
+-- | `check` of the AES-128-GCM sessions, or the failure to read them.
+withAes : (AesSessions -> <e> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT" | e> Expectation
+withAes check = match loadedAes ()
+  Ok sessions => check sessions
+  Err why => fail why
+
+-- | The engine of the default offer of the TLS 1.3 session, fresh.
+aesStart : AesSessions -> Played
+aesStart sessions =
+  begin (configFor sessions.aesSetup.anchors) sessions.aesSetup
+
+-- | The stream of `pieces` the AES-128-GCM peer of TLS 1.3 renders; a piece it
+-- cannot render fails the row.
+aesStream : AesSessions -> List Piece -> Bytes
+aesStream sessions pieces = match render sessions.aesPeer pieces
+  Ok stream => stream
+  Err why => panic why
+
+-- | The engine of the TLS 1.3 session after the server's flight through its
+-- Finished.
+aesConnected : AesSessions -> Played
+aesConnected sessions =
+  fed
+    (aesStart sessions)
+    (Received (aesStream sessions (recordedPieces sessions.aesPeer)))
+
+-- | The application records of `contents`, each one record under the server's
+-- first application keys.
+aesRecords : List Bytes -> List Piece
+aesRecords contents =
+  map (sealed (UnderApplicationKeys 0) ApplicationData) contents
+
+-- | The bytes of application data the outputs of a run delivered.
+deliveredLength : Played -> Int
+deliveredLength played =
+  sum
+    (map
+      (o => match o
+        Deliver b => B.length b
+        _ => 0)
+      (outputsOf played))
+
+-- | One byte of application data.
+oneByte : Bytes
+oneByte = asBytes [0x61]
+
+-- | The refusal a tag that does not verify earns under the first application
+-- keys: bad_record_mac, sealed under the client's.
+badTagAtApplication : Expected
+badTagAtApplication = Expected {
+  alert = BadRecordMac,
+  reason = isBadTag,
+  under = UnderApplicationKeys 0,
+}
+
+test "AES-128-GCM peer of TLS 1.3: an unchanged peer rebuilds the recorded handshake byte for byte, the engine of the default offer establishes on it, and an application record it seals is delivered" = withAes
+  (sessions =>
+    let peer = sessions.aesPeer
+    let connected = aesConnected sessions
+    expectAll [
+      expectEqual
+        (handshakeThrough sessions.aesCaptured.server peer)
+        (render peer (recordedPieces peer)),
+      expectEqual 1 (count isEstablished (outputsOf connected)),
+      expectEqual
+        1
+        (deliveredLength
+          (fed
+            connected
+            (Received (aesStream sessions (aesRecords [oneByte]))))),
+    ])
+
+test "AES-128-GCM records of TLS 1.3: a tag that does not verify ends the connection with exactly one bad_record_mac, in the handshake and after it, each beside the record that is read" = withAes
+  (sessions =>
+    let peer = sessions.aesPeer
+    let hs = UnderHandshakeKeys
+    let ee = flightAt eeAt peer
+    let config = configFor sessions.aesSetup.anchors
+    let sealedEe = [sealed hs Handshake ee]
+    let tamperedApp = aesStream sessions [
+      Tampered (sealed (UnderApplicationKeys 0) ApplicationData oneByte),
+    ]
+    expectAll [
+      expectRows [
+        refusedRow
+          "the last byte of the tag of the EncryptedExtensions record changed"
+          peer
+          (expecting BadRecordMac isBadTag)
+          config
+          sessions.aesSetup
+          (render
+            peer
+            (openingPieces peer ++ [Tampered (sealed hs Handshake ee)])),
+      ],
+      expectEqual
+        Waits
+        (reactionOf
+          (received (aesStart sessions) [
+            aesStream sessions (openingPieces peer ++ sealedEe),
+          ]).last),
+      refusal
+        peer
+        badTagAtApplication
+        (fed (aesConnected sessions) (Received tamperedApp)),
+    ])
+
+-- | A one-byte application record of the TLS 1.2 session at sequence number
+-- `n`, as a stream of the server's records.
+sealed12 : Scripted12 -> Int -> List Bytes -> Bytes
+sealed12 session n contents =
+  let records = map (c => (ApplicationData, c)) contents
+  match serverSealed session.secrets12.derivedBlock n records
+    Ok stream => stream
+    Err why => panic why
+
+-- | Whether the refusal is a TLS 1.2 record whose tag does not verify.
+isBadTag12 : Reason -> Bool
+isBadTag12 (RecordRefused (BadTag12 _)) = True
+isBadTag12 _ = False
+
+test "AES-128-GCM records of TLS 1.2: a tag that does not verify ends the connection with exactly one bad_record_mac under the client's keys, beside the record that is read" = withAes
+  (sessions =>
+    let session = sessions.tls12Session
+    let connected = connected12 session
+    let good = sealed12 session 1 [oneByte]
+    let bad = flippedAt (B.length good - 1) good
+    expectAll [
+      expectEqual 1 (deliveredLength (fed connected (Received good))),
+      refusal12
+        session.secrets12.derivedBlock
+        (Some 1)
+        BadRecordMac
+        isBadTag12
+        (fed connected (Received bad)),
+    ])
+
+test "cost of AES-128-GCM records: one-byte application records after the handshake are read in time linear in their count, and one record of the largest size, one byte per Received, in time linear in its size, under TLS 1.3 and under TLS 1.2" = withAes
+  (sessions =>
+    let session = sessions.tls12Session
+    let connected13 = aesConnected sessions
+    let connected12 = connected12 session
+    expectAll [
+      expectLinear
+        (n => aesStream sessions (aesRecords (replicate n oneByte)))
+        (stream => deliveredLength (fed connected13 (Received stream)))
+        (n => n)
+        recordCount,
+      expectLinear
+        (n => aesStream sessions (aesRecords [garbage n]))
+        (stream => deliveredLength (received connected13 (dripped stream)))
+        (n => n)
+        (maxPlaintext / 4),
+      expectLinear
+        (n => sealed12 session 1 (replicate n oneByte))
+        (stream => deliveredLength (fed connected12 (Received stream)))
+        (n => n)
+        recordCount,
+      expectLinear
+        (n => sealed12 session 1 [garbage n])
+        (stream => deliveredLength (received connected12 (dripped stream)))
+        (n => n)
+        (maxPlaintext / 4),
+    ])
+
+-- | The number of one-byte records of the smaller of two sizes of a cost row.
+recordCount : Int
+recordCount = 1000

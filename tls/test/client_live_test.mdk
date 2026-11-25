@@ -44,10 +44,11 @@ import lib.client_hello.{Version(..)}
 import lib.drive.{ConnectOptions(..), TlsError(..), defaultConnectOptions}
 import lib.engine.{Negotiated(..)}
 import lib.extensions.{
+  tlsEcdheRsaAes128GcmSha256,
   tlsEcdheRsaChacha20Poly1305Sha256,
   x25519,
 }
-import lib.messages.{tlsChacha20Poly1305Sha256}
+import lib.messages.{tlsAes128GcmSha256, tlsChacha20Poly1305Sha256}
 import shell.client.{
   Session,
   close,
@@ -80,6 +81,7 @@ import testkit.live.{
   storeOf,
   tenLines,
 }
+import testkit.record_engine.{openSslDefaultSuites}
 import testkit.openssl_server.{
   ClientAuth(..),
   Launched(..),
@@ -487,3 +489,48 @@ test "live: a floor of TLS 1.3 against a server that speaks TLS 1.2 alone ends t
     attemptRow server12 defaultConnectOptions (result =>
       expectEqual (Ok ()) result),
   ]
+
+-- # AES-128-GCM
+
+-- | A TLS 1.3 server of AES-128-GCM alone, replies reversed.
+aesServer13 : ServerSetup
+aesServer13 = { defaultSetup | suites = Some "TLS_AES_128_GCM_SHA256" }
+
+-- | A TLS 1.2 server of AES-128-GCM with an RSA-2048 leaf, replies reversed.
+aesServer12 : ServerSetup
+aesServer12 = { server12 | suites = Some "ECDHE-RSA-AES128-GCM-SHA256" }
+
+test "live: a TLS 1.3 server of AES-128-GCM alone is completed by the default offer, naming TLS_AES_128_GCM_SHA256, and a line sent comes back reversed; a server with OpenSSL's own list, which takes the client's order, keeps TLS_CHACHA20_POLY1305_SHA256" = expectAll
+  [
+    echoRow
+      aesServer13
+      defaultConnectOptions
+      ((named, reply) ended => expectAll [
+        expectEqual (namesOf Tls13 tlsAes128GcmSha256 None) named,
+        expectEqual (reversal "hello, tls") reply,
+        expectTrue (contains closeNotifyRead (ended : ServerEnd).stdout),
+      ]),
+    echoRow
+      { defaultSetup | suites = Some openSslDefaultSuites }
+      defaultConnectOptions
+      ((named, _) _ =>
+        expectEqual (namesOf Tls13 tlsChacha20Poly1305Sha256 None) named),
+  ]
+
+test "live: a TLS 1.2 server of AES-128-GCM with an RSA-2048 leaf: the handshake names TLS 1.2, ECDHE-RSA-AES128-GCM-SHA256 and X25519, and a line sent comes back reversed" = echoRow
+  aesServer12
+  defaultConnectOptions
+  ((named, reply) ended => expectAll [
+    expectEqual (namesOf Tls12 tlsEcdheRsaAes128GcmSha256 None) named,
+    expectEqual (reversal "hello, tls") reply,
+    expectTrue (contains "warning close_notify" (ended : ServerEnd).stdout),
+  ])
+
+test "live: a TLS 1.2 server of AES-128-GCM with a P-256 leaf is its fatal handshake_failure, since this client lists X25519 alone, beside the RSA-2048 server above, which completes" =
+  attemptRow
+    { aesServer12 |
+      leaf = EcLeaf,
+      suites = Some "ECDHE-ECDSA-AES128-GCM-SHA256",
+    }
+    defaultConnectOptions
+    (result => expectEqual (Err (PeerAlert (fatal HandshakeFailure))) result)

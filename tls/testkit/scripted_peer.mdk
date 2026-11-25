@@ -37,9 +37,12 @@
 
    Records are sealed here with the AEAD of `xcrypto`, not with
    `lib.record_protection`, so a record the engine opens was not made by the
-   code that opens it, and a padding the engine refuses can be written.
-   Rendering the recorded layout of an unchanged peer gives the bytes of the
-   recording: a test holds that. -}
+   code that opens it, and a padding the engine refuses can be written. The
+   AEAD of a peer is the one its ServerHello's suite names in
+   `lib.client_hello.suiteTable`, so a recording of an AES-128-GCM suite is
+   served as it is and a ServerHello changed to another suite changes the
+   keys with it. Rendering the recorded layout of an unchanged peer gives the
+   bytes of the recording: a test holds that. -}
 import bytes.{Bytes}
 import bytes as B
 import u8 as U8
@@ -66,7 +69,13 @@ import xcrypto.lib.prf.{KeyBlock(..), MasterSecret, keyBlock}
 import xcrypto.lib.prf as Prf
 import xcrypto.lib.x25519.{publicKeyFromBytes}
 import lib.alert.{Alert}
-import lib.client_hello.{HandshakeEntropy, entropyKey, handshakeEntropy}
+import lib.client_hello.{
+  HandshakeEntropy,
+  Suite(..),
+  entropyKey,
+  handshakeEntropy,
+  tls12SuiteOf,
+}
 import lib.handshake.{
   Frame(..),
   HandshakeType(..),
@@ -195,8 +204,11 @@ serverHelloOf hello = do
     _ => Err "the first record of the server is not a ServerHello"
 
 {- | The handshake secret of the client's key and the share of the ServerHello
-   `hello`, which answers `clientHello`. -}
-handshakeOfHello : HandshakeEntropy -> Bytes -> Bytes -> Result String Prk
+   `hello`, which answers `clientHello`, and the AEAD of its suite. -}
+handshakeOfHello : HandshakeEntropy ->
+  Bytes ->
+  Bytes ->
+  Result String (Prk, Aead)
 handshakeOfHello entropy clientHello hello = do
   offer <- mapErr
     (why => "the ClientHello is refused: \{debug why}")
@@ -205,9 +217,10 @@ handshakeOfHello entropy clientHello hello = do
   selected <- mapErr
     (why => "the ServerHello is refused: \{debug why}")
     (serverHelloRule offer None sh)
-  mapErr
+  secret <- mapErr
     (why => "the shared secret is refused: \{debug why}")
     (handshakeSecret (entropyKey entropy) selected.share)
+  Ok (secret, selected.aead)
 
 {- | The peer of a recording: the entropy of the client, the stream the client
    sent and the stream the server sent. -}
@@ -224,9 +237,9 @@ peerOf entropy client server = do
     hello = hello,
     flight = [],
   }
-  secret <- serverSecretOf peer UnderHandshakeKeys
+  (secret, aead) <- serverKeysOf peer UnderHandshakeKeys
   flight <- openFlight
-    (protectionOf ChaCha20Poly1305 secret)
+    (protectionOf aead secret)
     emptyJoiner
     []
     (drop 1 serverRecords)
@@ -363,22 +376,25 @@ starts width total = map (* width) [0..max 1 ((total + width - 1) / width)]
 
 -- # Rendering
 
-{- | A traffic secret of the peer's ServerHello and Finished in an epoch: the
-   handshake traffic secret of the transcript through the ServerHello under
-   `handshakeLabel`, or generation `n` of the application traffic secret of
-   the transcript through the Finished under `applicationLabel`. -}
-secretOf : Peer -> String -> String -> Epoch -> Result String Prk
+{- | A traffic secret of the peer's ServerHello and Finished in an epoch, and
+   the AEAD of the suite its ServerHello names: the handshake traffic secret
+   of the transcript through the ServerHello under `handshakeLabel`, or
+   generation `n` of the application traffic secret of the transcript
+   through the Finished under `applicationLabel`. -}
+secretOf : Peer -> String -> String -> Epoch -> Result String (Prk, Aead)
 secretOf _ _ _ InClear = Err "nothing is sealed in the clear"
 secretOf peer handshakeLabel _ UnderHandshakeKeys = do
-  secret <- handshakeOfHello peer.entropy peer.clientHello peer.hello
-  Ok
-    (deriveSecret
+  (secret, aead) <- handshakeOfHello peer.entropy peer.clientHello peer.hello
+  Ok (
+    deriveSecret
       secret
       handshakeLabel
       (transcriptHash
-        (addMessage (addMessage emptyTranscript peer.clientHello) peer.hello)))
+        (addMessage (addMessage emptyTranscript peer.clientHello) peer.hello)),
+    aead,
+  )
 secretOf peer _ applicationLabel (UnderApplicationKeys n) = do
-  secret <- handshakeOfHello peer.entropy peer.clientHello peer.hello
+  (secret, aead) <- handshakeOfHello peer.entropy peer.clientHello peer.hello
   i <- toResult
     "the flight holds no Finished"
     (findIndex isFinished peer.flight)
@@ -388,39 +404,58 @@ secretOf peer _ applicationLabel (UnderApplicationKeys n) = do
         addMessage
         emptyTranscript
         ([peer.clientHello, peer.hello] ++ take (i + 1) peer.flight))
-  Ok (generation n (deriveSecret (masterSecret secret) applicationLabel hash))
+  Ok (
+    generation n (deriveSecret (masterSecret secret) applicationLabel hash),
+    aead,
+  )
+
+-- | The server's write direction in an epoch: its traffic secret and AEAD.
+serverKeysOf : Peer -> Epoch -> Result String (Prk, Aead)
+serverKeysOf peer =
+  secretOf peer serverHandshakeTrafficLabel serverApplicationTrafficLabel
 
 {- | The traffic secret of the server's write direction in an epoch of the
    peer's ServerHello and Finished, which opens the records the peer seals. -}
 export
 serverSecretOf : Peer -> Epoch -> Result String Prk
-serverSecretOf peer =
-  secretOf peer serverHandshakeTrafficLabel serverApplicationTrafficLabel
+serverSecretOf peer epoch = map fst (serverKeysOf peer epoch)
 
 {- | The traffic secret of the client's write direction in an epoch of the
    peer's ServerHello and Finished, which opens the records the engine
    sends. -}
 export
 clientSecretOf : Peer -> Epoch -> Result String Prk
-clientSecretOf peer =
-  secretOf peer clientHandshakeTrafficLabel clientApplicationTrafficLabel
+clientSecretOf peer epoch =
+  map
+    fst
+    (secretOf
+      peer
+      clientHandshakeTrafficLabel
+      clientApplicationTrafficLabel
+      epoch)
+
+{- | The AEAD of the peer's ServerHello's suite, which seals the records of
+   both directions. -}
+export
+peerAead : Peer -> Result String Aead
+peerAead peer = map snd (serverKeysOf peer UnderHandshakeKeys)
 
 -- | The sequence of the next record of an epoch, and the keys it is sealed
 -- under.
 data Counter = Counter { epoch : Epoch, key : TrafficKey, iv : Iv, next : Int }
 
 -- | The counter of an epoch: the one in use, or a new one at sequence 0.
-counterFor : (Epoch -> Result String Prk) ->
+counterFor : (Epoch -> Result String (Prk, Aead)) ->
   Epoch ->
   List Counter ->
   Result String Counter
 counterFor secrets epoch counters = match find (c => c.epoch == epoch) counters
   Some counter => Ok counter
   None => do
-    secret <- secrets epoch
+    (secret, aead) <- secrets epoch
     Ok Counter {
       epoch = epoch,
-      key = writeKey ChaCha20Poly1305 secret,
+      key = writeKey aead secret,
       iv = writeIv secret,
       next = 0,
     }
@@ -455,7 +490,7 @@ sealRecord counter ct content padding =
 
 -- | The bytes of a piece that is not tampered with, and the counters after
 -- it.
-renderUntampered : (Epoch -> Result String Prk) ->
+renderUntampered : (Epoch -> Result String (Prk, Aead)) ->
   Piece ->
   List Counter ->
   Result String (Bytes, List Counter)
@@ -472,7 +507,7 @@ renderUntampered secrets (Sealed epoch ct content padding) counters = do
 renderUntampered _ (Tampered _) _ = Err "a record is tampered with once"
 
 -- | The bytes of one piece, and the counters after it.
-renderOne : (Epoch -> Result String Prk) ->
+renderOne : (Epoch -> Result String (Prk, Aead)) ->
   Piece ->
   List Counter ->
   Result String (Bytes, List Counter)
@@ -483,7 +518,7 @@ renderOne secrets piece counters = renderUntampered secrets piece counters
 
 -- | The bytes of the pieces from here on, after those rendered (newest
 -- first).
-renderFrom : (Epoch -> Result String Prk) ->
+renderFrom : (Epoch -> Result String (Prk, Aead)) ->
   List Piece ->
   List Counter ->
   List Bytes ->
@@ -497,8 +532,7 @@ renderFrom secrets (piece :: rest) counters acc = do
    the keys of its epoch, which are those of `peer`. -}
 export
 render : Peer -> List Piece -> Result String Bytes
-render peer pieces =
-  map B.concat (renderFrom (serverSecretOf peer) pieces [] [])
+render peer pieces = map B.concat (renderFrom (serverKeysOf peer) pieces [] [])
 
 {- | The stream of pieces that are all in the clear or `Raw`, which needs no
    peer: a piece sealed under keys is refused. -}
@@ -553,16 +587,25 @@ keyExchangeIn frames =
         _ => None)
       frames)
 
--- | The random of the ServerHello among `frames`.
-serverRandomIn : List Frame -> Result String Bytes
-serverRandomIn frames =
+-- | The ServerHello among `frames`.
+serverHelloIn : List Frame -> Result String ServerHello
+serverHelloIn frames =
   toResult
     "the flight holds no ServerHello"
     (findMap
       (frame => match messageOf 32 frame
-        Ok (ServerHelloMessage hello) => Some hello.random
+        Ok (ServerHelloMessage hello) => Some hello
         _ => None)
       frames)
+
+-- | The AEAD of a TLS 1.2 ServerHello's suite.
+helloAead12 : ServerHello -> Result String Aead
+helloAead12 hello =
+  map
+    (s => s.suiteAead)
+    (toResult
+      "the ServerHello names no suite of TLS 1.2 the table holds"
+      (tls12SuiteOf hello.cipherSuite))
 
 -- | The encodings of `frames`, in order.
 encodings : List Frame -> List Bytes
@@ -577,7 +620,8 @@ derivedOf entropy client server = do
   clientFrames <- framesIn (handshakeBefore (slicesOf client))
   serverFrames <- framesIn (handshakeBefore (slicesOf server))
   kx <- keyExchangeIn serverFrames
-  random <- serverRandomIn serverFrames
+  serverHello <- serverHelloIn serverFrames
+  aead <- helloAead12 serverHello
   share <- mapErr debug (publicKeyFromBytes kx.ecdhePoint)
   let hash =
     sha256
@@ -589,7 +633,7 @@ derivedOf entropy client server = do
   Ok Derived {
     derivedMaster = master,
     derivedBlock =
-      keyBlock ChaCha20Poly1305 master random (B.take randomLength entropy),
+      keyBlock aead master serverHello.random (B.take randomLength entropy),
     serverFlight = encodings serverFrames,
   }
 

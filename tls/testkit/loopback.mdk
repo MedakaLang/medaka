@@ -2,9 +2,11 @@
    a transport, so a live test passes a socket and the replay passes a
    recorded server.
 
-   `runClient identity entropy plan send receive` plays one fixed session. It
-   sends the ClientHello of `lib.client_hello` for `identity` (the offer is
-   that module's, and so is the layout), reads the ServerHello and the
+   `runClient floor aeads identity entropy plan send receive` plays one fixed
+   session. It sends the ClientHello of `lib.client_hello` of the offer
+   `floor` and `aeads` name, for `identity` (the offer is that module's, and
+   so is the layout), reads the ServerHello, whose suite must be one of that
+   offer that the table names for TLS 1.3 (its AEAD makes the record keys), and the
    server's flight, checks the server Finished with `finishedKey` and
    `macVerify`, sends the client Finished, and then
    runs the `Plan`: a first request and its reply, a KeyUpdate that asks the
@@ -69,14 +71,19 @@ import xcrypto.lib.x25519.{
   publicKeyFromBytes,
 }
 import x509.lib.names.{ServerIdentity}
-import xcrypto.lib.aead.{Aead(..)}
+import xcrypto.lib.aead.{Aead}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
 import lib.client_hello.{
   EntropyRefusal,
   HandshakeEntropy,
+  Suite(..),
+  Version,
+  clientHelloMessage,
   entropyKey,
   entropySessionId,
   handshakeEntropy,
+  offeredSuites,
+  tls13SuiteOf,
 }
 import lib.codec_error.{CodecError, alertOf}
 import lib.extensions.{
@@ -117,7 +124,6 @@ import lib.messages.{
   ServerHello(..),
   messageBytes,
   messageOf,
-  tlsChacha20Poly1305Sha256,
 }
 import lib.record.{
   ContentType(..),
@@ -139,7 +145,6 @@ import lib.record_protection.{
 import lib.transcript.{Transcript, addMessage, emptyTranscript, transcriptHash}
 import lib.wire.{readerOf, windowBytes}
 import testkit.engine_run.{Transport(..)}
-import testkit.engine_session.{pinnedHello}
 
 -- # Types
 
@@ -392,30 +397,38 @@ readMessage frame = mapErr CodecRefused (messageOf 32 frame)
 
 -- # The ServerHello
 
--- | The server's key share, after the checks of a ServerHello for this
--- client's one offer.
-serverShare : Bytes -> HandshakeMessage -> Result ClientError PublicKey
-serverShare sessionId (ServerHelloMessage (ServerHello { legacySessionIdEcho = echo, cipherSuite = suite, extensions = exts })) =
-  if suite /= tlsChacha20Poly1305Sha256 then
-    Err (Unexpected "the server chose cipher suite \{intToString suite}")
-  else if echo /= sessionId then
-    Err (Unexpected "the server did not echo the session id")
-  else do
-    version <- partOf "supported_versions" supportedVersionsExtension exts
-    chosen <- mapErr CodecRefused (versionSelected version)
-    if chosen /= tls13 then
-      Err (Unexpected "the server selected version \{intToString chosen}")
-    else do
-      share <- partOf "key_share" keyShareExtension exts
-      entry <- mapErr CodecRefused (keyShareSelected share)
-      let KeyShareEntry { group = g, keyExchange = key } = entry
-      if g /= x25519 then
-        Err (Unexpected "the server selected group \{intToString g}")
-      else
-        mapErr KeyRefused (publicKeyFromBytes key)
-serverShare _ (HelloRetryRequestMessage _) =
+{- | The AEAD of the suite the server chose and its key share, after the
+   checks of a ServerHello for the offer of `sent`: the suite is one of
+   them that the table names for TLS 1.3. -}
+serverShare : List Int ->
+  Bytes ->
+  HandshakeMessage ->
+  Result ClientError (Aead, PublicKey)
+serverShare sent sessionId (ServerHelloMessage (ServerHello { legacySessionIdEcho = echo, cipherSuite = suite, extensions = exts })) =
+  match find (s => s.suiteCode == suite) (filterMap tls13SuiteOf sent)
+    None =>
+      Err (Unexpected "the server chose cipher suite \{intToString suite}")
+    Some agreed =>
+      if echo /= sessionId then
+        Err (Unexpected "the server did not echo the session id")
+      else do
+        version <- partOf "supported_versions" supportedVersionsExtension exts
+        chosen <- mapErr CodecRefused (versionSelected version)
+        if chosen /= tls13 then
+          Err (Unexpected "the server selected version \{intToString chosen}")
+        else do
+          share <- partOf "key_share" keyShareExtension exts
+          entry <- mapErr CodecRefused (keyShareSelected share)
+          let KeyShareEntry { group = g, keyExchange = key } = entry
+          if g /= x25519 then
+            Err (Unexpected "the server selected group \{intToString g}")
+          else
+            map
+              (k => (agreed.suiteAead, k))
+              (mapErr KeyRefused (publicKeyFromBytes key))
+serverShare _ _ (HelloRetryRequestMessage _) =
   Err (Unexpected "a HelloRetryRequest")
-serverShare _ _ = Err (Unexpected "not a ServerHello")
+serverShare _ _ _ = Err (Unexpected "not a ServerHello")
 
 -- | The data of the extension of type `t`, or an `Unexpected` naming it.
 partOf : String -> Int -> List Extension -> Result ClientError Bytes
@@ -471,18 +484,25 @@ serverFlight s afterHello serverHs = do
 -- | The handshake: ClientHello to the client Finished sent. Leaves both
 -- protections at generation 0 of the application traffic secrets.
 handshake : Session e ->
+  Version ->
+  List Aead ->
   ServerIdentity ->
   HandshakeEntropy ->
   <e> Result ClientError Keys
-handshake s identity entropy = do
+handshake s floor aeads identity entropy = do
   let sessionId = entropySessionId entropy
   let priv = entropyKey entropy
-  hello <- mapErr CodecRefused (pinnedHello identity entropy None)
+  hello <- mapErr
+    CodecRefused
+    (clientHelloMessage floor aeads [] identity entropy None)
   wire <- plainHandshake hello
   () <- transmit s wire
   serverHelloFrame <- nextFrame s
   serverHello <- readMessage serverHelloFrame
-  serverKey <- serverShare sessionId serverHello
+  (aead, serverKey) <- serverShare
+    (offeredSuites floor aeads)
+    sessionId
+    serverHello
   let Session { readProt = readKeys, writeProt = writeKeys } = s
   () <- alignedOr "bytes of the server follow the ServerHello in its record" s
   let afterHello =
@@ -492,8 +512,8 @@ handshake s identity entropy = do
     deriveSecret hs clientHandshakeTrafficLabel (transcriptHash afterHello)
   let serverHs =
     deriveSecret hs serverHandshakeTrafficLabel (transcriptHash afterHello)
-  let _ = readKeys := Some (protectionOf ChaCha20Poly1305 serverHs)
-  let _ = writeKeys := Some (protectionOf ChaCha20Poly1305 clientHs)
+  let _ = readKeys := Some (protectionOf aead serverHs)
+  let _ = writeKeys := Some (protectionOf aead clientHs)
   afterServerFinished <- serverFlight s afterHello serverHs
   let hashed = transcriptHash afterServerFinished
   let master = masterSecret hs
@@ -503,8 +523,8 @@ handshake s identity entropy = do
   finished <- framed (FinishedMessage (mac (finishedKey clientHs) hashed))
   () <- transmitProtected s Handshake finished
   () <- alignedOr "bytes of the server follow its Finished in its record" s
-  let _ = readKeys := Some (protectionOf ChaCha20Poly1305 serverAp)
-  let _ = writeKeys := Some (protectionOf ChaCha20Poly1305 clientAp)
+  let _ = readKeys := Some (protectionOf aead serverAp)
+  let _ = writeKeys := Some (protectionOf aead clientAp)
   Ok Keys {
     clientHs = clientHs,
     serverHs = serverHs,
@@ -647,22 +667,24 @@ secretsOf keys clientNext serverNext = [
   ("SERVER_TRAFFIC_SECRET_N", serverNext),
 ]
 
-{- | Plays the session of `plan` for `identity` with the 96 bytes of `entropy`
-   over the transport `send` and `receive`. -}
+{- | Plays the session of `plan` for `identity` with the 96 bytes of `seed`
+   over the transport `send` and `receive`, offering `aeads` under `floor`. -}
 export
-runClient : ServerIdentity ->
+runClient : Version ->
+  List Aead ->
+  ServerIdentity ->
   Bytes ->
   Plan ->
   (Bytes -> <e> Result String Unit) ->
   (Unit -> <e> Result String Bytes) ->
   <e> Result ClientError Outcome
-runClient identity seed plan send receive =
+runClient floor aeads identity seed plan send receive =
   let s = newSession Transport { out = send, inn = receive }
   let Session { sentLog = sentLog, deliveredLog = deliveredLog, serverSecret = serverSecret, updates = updates, ticketCount = tickets, closed = closing } =
     s
   do
     entropy <- mapErr EntropyRefused (handshakeEntropy seed)
-    keys <- handshake s identity entropy
+    keys <- handshake s floor aeads identity entropy
     let _ = serverSecret := Some keys.serverAp
     () <- exchange s plan.first
     clientNext <- keyUpdate s keys.clientAp

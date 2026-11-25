@@ -24,23 +24,44 @@
    - the rows of `testkit.record_engine.rows12`, servers of TLS 1.2 with an
      RSA-2048 leaf signing the key exchange with PSS and with PKCS #1 v1.5:
      the same grading, with the key log's master secret held against the one
-     the session's bytes derive.
+     the session's bytes derive;
+   - the rows of `testkit.record_engine.rowsAes`, servers that speak
+     AES-128-GCM alone (TLS 1.3 with a P-256 and an RSA-2048 leaf, TLS 1.2 with
+     an RSA-2048 leaf), completed under the default offer and graded the same
+     way;
+   - the rows of `testkit.record_engine.rowsOffer`: a server with OpenSSL's own
+     TLS 1.3 list takes the client's order, so the default offer keeps
+     TLS_CHACHA20_POLY1305_SHA256 and an offer of AES-128-GCM alone gets
+     TLS_AES_128_GCM_SHA256; a server of ChaCha20-Poly1305 alone refuses that
+     offer with handshake_failure; a TLS 1.2 server of
+     ECDHE-ECDSA-AES128-GCM-SHA256 with a P-256 leaf refuses this client
+     (X25519 alone), beside the RSA row that completes.
 
    A missing openssl fails the test with a message naming it. Runs natively
    only: it spawns a process and opens a socket. -}
 import test.{Expectation(..), expectEqual, fail}
 import testkit.openssl_server.{Launched(..), withScratchServer}
-import testkit.record_engine.{Row(..), problems, rows, rows12, runLive}
+import testkit.record_engine.{
+  Row(..),
+  problems,
+  rows,
+  rows12,
+  rowsAes,
+  rowsOffer,
+  runLive,
+}
 
 -- | The row named `slug`, graded against a fresh server, or why it cannot be
 -- graded.
 liveRow : String ->
   <Clock, Exec, FileRead, FileWrite, Net "127.0.0.1"> Expectation
-liveRow slug = match find (r => r.slug == slug) (rows ++ rows12)
-  None => fail "no row of the engine's live sessions is named \{slug}"
-  Some row => match withScratchServer row.setup (runLive row (Ref []))
-    Err why => fail why
-    Ok ran => expectEqual [] (problems row ran.launchedValue ran.leftBehind)
+liveRow slug =
+  let named = rows ++ rows12 ++ rowsAes ++ rowsOffer
+  match find (r => r.slug == slug) named
+    None => fail "no row of the engine's live sessions is named \{slug}"
+    Some row => match withScratchServer row.setup (runLive row (Ref []))
+      Err why => fail why
+      Ok ran => expectEqual [] (problems row ran.launchedValue ran.leftBehind)
 
 test "live: a P-256 chain, data both ways, a KeyUpdate each way, close_notify, and the key log" =
   liveRow "p256"
@@ -65,3 +86,24 @@ test "live: a TLS 1.2 server with an RSA-2048 leaf signing the key exchange with
 
 test "live: a TLS 1.2 server with an RSA-2048 leaf signing the key exchange with PKCS #1 v1.5 (-sigalgs RSA+SHA256), data both ways, close_notify, and the key log's master secret" =
   liveRow "rsa_pkcs1"
+
+test "live: an AES-128-GCM-only TLS 1.3 server with a P-256 chain: TLS_AES_128_GCM_SHA256, data both ways, a KeyUpdate each way, close_notify, and the key log" =
+  liveRow "aes_p256"
+
+test "live: an AES-128-GCM-only TLS 1.3 server with an RSA-2048 leaf: TLS_AES_128_GCM_SHA256 and CertificateVerify rsa_pss_rsae_sha256" =
+  liveRow "aes_rsa"
+
+test "live: an AES-128-GCM-only TLS 1.2 server with an RSA-2048 leaf: ECDHE-RSA-AES128-GCM-SHA256, data both ways over -rev, close_notify, and the key log's master secret" =
+  liveRow "aes12_rsa"
+
+test "live: an AES-128-GCM-only TLS 1.2 server with a P-256 leaf ends with the server's handshake_failure, since this client lists X25519 alone; the completing counterpart is the RSA-2048 row above" =
+  liveRow "aes12_ecdsa"
+
+test "live: a server with OpenSSL's own TLS 1.3 list takes the client's order, so the default offer keeps TLS_CHACHA20_POLY1305_SHA256" =
+  liveRow "default_list"
+
+test "live: the same server under an offer of AES-128-GCM alone agrees TLS_AES_128_GCM_SHA256" =
+  liveRow "aes_only_offer"
+
+test "live: an offer of AES-128-GCM alone against a server of ChaCha20-Poly1305 alone ends with the server's handshake_failure" =
+  liveRow "aes_only_offer_chacha_server"

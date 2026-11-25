@@ -12,10 +12,18 @@
    offered for the signatures of certificates; a CertificateVerify under one
    is refused (§ 4.2.3, § 4.4.3).
 
-   | floor | versions | suites |
+   | floor | versions | suites of one AEAD |
    |---|---|---|
-   | `Tls13` | 0x0304 | `TLS_CHACHA20_POLY1305_SHA256` |
-   | `Tls12` | 0x0304, 0x0303 | that suite, then the two ChaCha20-Poly1305 suites of RFC 7905 |
+   | `Tls13` | 0x0304 | the TLS 1.3 suite |
+   | `Tls12` | 0x0304, 0x0303 | that suite, then the TLS 1.2 suites, ECDSA before RSA |
+
+   The suites are those `suiteTable` names for each AEAD of a list the caller
+   gives, in that order, each AEAD once: `[ChaCha20Poly1305, Aes128Gcm]` is
+   `TLS_CHACHA20_POLY1305_SHA256` and `TLS_AES_128_GCM_SHA256`, then under
+   `Tls12` the two ChaCha20-Poly1305 suites of RFC 7905 and the two
+   AES-128-GCM suites of RFC 5289 (codes from `openssl ciphers -V`; the RFCs'
+   clauses are cited from memory). `[ChaCha20Poly1305]` is the offer of a
+   client that speaks that AEAD alone, byte for byte.
 
    `suiteTable` names every suite this client can complete, offered or not:
    its code, the protocol version that names it and, for TLS 1.2, the key
@@ -45,7 +53,7 @@
 
    # The message
 
-   `clientHelloMessage floor protocols identity entropy cookie` is the framed
+   `clientHelloMessage floor aeads protocols identity entropy cookie` is the framed
    handshake message, not a record. Its legacy_version is 0x0303, its suites
    and its one compression method (null) are the offer's, and its extensions
    come in ascending type order:
@@ -68,6 +76,7 @@
    not already carry. -}
 import bytes.{Bytes}
 import bytes as B
+import list.{nub}
 import xcrypto.lib.aead.{Aead(..)}
 import xcrypto.lib.refusal.{Refusal}
 import xcrypto.lib.x25519.{
@@ -215,24 +224,29 @@ isTls12 Tls13Suite = False
 isTls12 Tls12EcdsaSuite = True
 isTls12 Tls12RsaSuite = True
 
--- | The cipher suites TLS 1.3 names that the client offers.
-export
-tls13Suites : List Int
-tls13Suites = [tlsChacha20Poly1305Sha256]
+{- | The suites of `aeads` that satisfy `use`, each AEAD in list order and a
+   repeated one once, in the table's order within an AEAD. -}
+suitesOfAeads : (SuiteUse -> Bool) -> List Aead -> List Suite
+suitesOfAeads use aeads =
+  flatMap
+    (aead => filter (s => s.suiteAead == aead && use s.suiteUse) suiteTable)
+    (nub aeads)
 
--- | The cipher suites of TLS 1.2 that the client offers, ECDSA first.
+{- | The cipher suites the client offers under a floor for the AEADs in
+   `aeads`: the TLS 1.3 suite of each AEAD in list order, then, under `Tls12`,
+   the TLS 1.2 suites of each AEAD, ECDSA before RSA. An AEAD named twice is
+   offered once, and an empty list offers no suite. -}
 export
-tls12Suites : List Int
-tls12Suites = [
-  tlsEcdheEcdsaChacha20Poly1305Sha256,
-  tlsEcdheRsaChacha20Poly1305Sha256,
-]
+offeredSuites : Version -> List Aead -> List Int
+offeredSuites floor aeads =
+  map
+    (s => s.suiteCode)
+    (suitesOfAeads (== Tls13Suite) aeads ++ suitesUnder floor aeads)
 
--- | The cipher suites the client offers under a floor, the TLS 1.3 suite first.
-export
-offeredSuites : Version -> List Int
-offeredSuites Tls13 = tls13Suites
-offeredSuites Tls12 = tls13Suites ++ tls12Suites
+-- | The TLS 1.2 suites of `aeads` that a floor offers: none under `Tls13`.
+suitesUnder : Version -> List Aead -> List Suite
+suitesUnder Tls13 _ = []
+suitesUnder Tls12 aeads = suitesOfAeads isTls12 aeads
 
 -- | The groups the client offers, and the one it sends a key share for.
 export
@@ -375,17 +389,20 @@ alpnExtensions protocols = do
     None => []
     Some body => [extensionOf alpnExtension body])
 
-{- | The framed ClientHello of the offer under `floor` and the ALPN names
-   `protocols`, for `identity` with `entropy`; `cookie` is the one a
-   HelloRetryRequest sent, `None` for the first hello. -}
+{- | The framed ClientHello of the offer under `floor` for the AEADs `aeads`
+   and the ALPN names `protocols`, for `identity` with `entropy`; `cookie` is
+   the one a HelloRetryRequest sent, `None` for the first hello. An `aeads`
+   that names none leaves the hello no suite to carry, and the codec refuses
+   it. -}
 export
 clientHelloMessage : Version ->
+  List Aead ->
   List String ->
   ServerIdentity ->
   HandshakeEntropy ->
   Option Bytes ->
   Result CodecError Bytes
-clientHelloMessage floor protocols identity entropy cookie = do
+clientHelloMessage floor aeads protocols identity entropy cookie = do
   names <- serverNameExtensions identity
   groups <- namedGroupsBytes offeredGroups
   formats <- pointFormatExtensions floor
@@ -405,7 +422,7 @@ clientHelloMessage floor protocols identity entropy cookie = do
       legacyVersion = tls12,
       random = entropyRandom entropy,
       legacySessionId = entropySessionId entropy,
-      cipherSuites = offeredSuites floor,
+      cipherSuites = offeredSuites floor aeads,
       legacyCompressionMethods = nullCompression,
       extensions =
         names

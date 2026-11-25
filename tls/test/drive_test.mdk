@@ -431,6 +431,18 @@ reasonRows = [
     "0x0804"
     (OfferMismatch (KeyExchangeScheme 0x0804 0xcca9)),
   reasonRow
+    "OfferMismatch KeyExchangeScheme of an ECDSA suite names its key type"
+    "key type is an ECDSA key"
+    (OfferMismatch (KeyExchangeScheme 0x0804 0xc02b)),
+  reasonRow
+    "OfferMismatch KeyExchangeScheme of an RSA suite names its key type"
+    "key type is an RSA key"
+    (OfferMismatch (KeyExchangeScheme 0x0403 0xc02f)),
+  reasonRow
+    "OfferMismatch KeyExchangeScheme of a code the table lacks names no key type"
+    "key type is no key type"
+    (OfferMismatch (KeyExchangeScheme 0x0403 0xc030)),
+  reasonRow
     "ExtensionMisplaced in the ServerHello"
     "ServerHello holds extension 0"
     (ExtensionMisplaced InServerHello 0),
@@ -650,6 +662,10 @@ endingRows = [
   textRow
     "HelloUnwritable"
     "nothing was sent"
+    (display (HelloUnwritable unwritableName)),
+  textRow
+    "HelloUnwritable names the AEADs among what to check"
+    "check the AEADs"
     (display (HelloUnwritable unwritableName)),
 ]
 

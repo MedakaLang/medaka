@@ -28,7 +28,10 @@
    completes, and writes `tls/test/recorded/engine_sessions12.json`; a session
    of TLS 1.2 is graded by the key log's `CLIENT_RANDOM` master secret, which
    is held against the one the session's bytes derive
-   (`testkit.scripted_peer.derivedOf`).
+   (`testkit.scripted_peer.derivedOf`). With `MEDAKA_RECORD=aes` it runs
+   `rowsAes`, the sessions of servers that speak AES-128-GCM alone, which the
+   engine of the default offer completes, and writes
+   `tls/test/recorded/engine_sessions_aes.json`.
    A recorded session holds the host, the time, the DER of the anchor, the
    entropy, the script, every byte each side sent, the server's key log and
    what the engine delivered, so `tls/test/engine_test.mdk` replays it
@@ -47,23 +50,37 @@ import time.{DateTime, formatIso, nowDateTime}
 import lib.alert.{Alert(..), AlertDescription(..)}
 import io.{getEnvOr}
 import xcrypto.lib.prf.{masterMatches}
+import xcrypto.lib.aead.{Aead(..)}
 import lib.client_hello.{Version(..)}
 import lib.extensions.{
   ecdsaSecp256r1Sha256,
   rsaPkcs1Sha256,
   rsaPssRsaeSha256,
+  tlsEcdheEcdsaAes128GcmSha256,
+  tlsEcdheRsaAes128GcmSha256,
   tlsEcdheRsaChacha20Poly1305Sha256,
   x25519,
 }
-import lib.messages.{tlsChacha20Poly1305Sha256}
+import lib.messages.{tlsAes128GcmSha256, tlsChacha20Poly1305Sha256}
 import lib.engine.{
+  Config(..),
   Ending(..),
   Engine,
   Input(..),
   Negotiated(..),
   Output(..),
+  configFor,
 }
-import testkit.engine_session.{endingOf, startFrom, startedDefault, startedOf}
+import testkit.engine_session.{
+  endingOf,
+  pinnedCiphers,
+  pinnedFloor,
+  startFrom,
+  startedAesOnly,
+  startedDefaultOffer,
+  startedOf,
+  startedRecorded12,
+}
 import testkit.engine_run.{
   Cue(..),
   Point(..),
@@ -125,11 +142,23 @@ public export data Shape =
   | MasterSecret12
   deriving (Eq, Debug)
 
--- | One live session: the server, the script, the alert the server refuses
--- with (none for a session that completes), and what grades it.
+{- | What the engine of a row offers: ChaCha20-Poly1305 alone (the pin of
+   `testkit.engine_session`, under the floor of the row's version), the
+   default offer of `configFor`, or the default floor with AES-128-GCM alone. -}
+public export data Offers =
+  | ChaChaOnly
+  | DefaultOffer
+  | AesOnly
+  deriving (Eq, Debug)
+
+{- | One live session: the server, the engine's offer, the cipher suite the
+   server agrees, the script, the alert the server refuses with (none for a
+   session that completes), and what grades it. -}
 public export data Row = Row {
   slug : String,
   setup : ServerSetup,
+  offers : Offers,
+  agreedSuite : Int,
   script : List Cue,
   refusedBy : Option AlertDescription,
   shape : Shape,
@@ -165,6 +194,8 @@ rows = [
   Row {
     slug = "p256",
     setup = defaultSetup,
+    offers = ChaChaOnly,
+    agreedSuite = tlsChacha20Poly1305Sha256,
     script = dataScript,
     refusedBy = None,
     shape = StraightLine,
@@ -175,6 +206,8 @@ rows = [
   Row {
     slug = "rsa",
     setup = { defaultSetup | leaf = RsaLeaf },
+    offers = ChaChaOnly,
+    agreedSuite = tlsChacha20Poly1305Sha256,
     script = dataScript,
     refusedBy = None,
     shape = StraightLine,
@@ -185,6 +218,8 @@ rows = [
   Row {
     slug = "stateless",
     setup = { defaultSetup | mode = Stateless },
+    offers = ChaChaOnly,
+    agreedSuite = tlsChacha20Poly1305Sha256,
     script = [Cue { at = OnEstablished, input = Close }],
     refusedBy = None,
     shape = Other,
@@ -199,6 +234,8 @@ rows = [
   Row {
     slug = "verify",
     setup = { defaultSetup | clientAuth = AskForCertificate },
+    offers = ChaChaOnly,
+    agreedSuite = tlsChacha20Poly1305Sha256,
     script = dataScript,
     refusedBy = None,
     shape = Other,
@@ -209,6 +246,8 @@ rows = [
   Row {
     slug = "require",
     setup = { defaultSetup | clientAuth = RequireCertificate },
+    offers = ChaChaOnly,
+    agreedSuite = tlsChacha20Poly1305Sha256,
     script = [],
     refusedBy = Some CertificateRequired,
     shape = Other,
@@ -219,6 +258,8 @@ rows = [
   Row {
     slug = "groups",
     setup = { defaultSetup | groups = ["P-256"] },
+    offers = ChaChaOnly,
+    agreedSuite = tlsChacha20Poly1305Sha256,
     script = [],
     refusedBy = Some HandshakeFailure,
     shape = Other,
@@ -269,6 +310,8 @@ rows12 = [
   Row {
     slug = "rsa_pss",
     setup = setup12,
+    offers = ChaChaOnly,
+    agreedSuite = tlsEcdheRsaChacha20Poly1305Sha256,
     script = dataScript12,
     refusedBy = None,
     shape = MasterSecret12,
@@ -279,6 +322,8 @@ rows12 = [
   Row {
     slug = "rsa_pkcs1",
     setup = { setup12 | sigalgs = Some "RSA+SHA256" },
+    offers = ChaChaOnly,
+    agreedSuite = tlsEcdheRsaChacha20Poly1305Sha256,
     script = dataScript12,
     refusedBy = None,
     shape = MasterSecret12,
@@ -288,17 +333,143 @@ rows12 = [
   },
 ]
 
+-- | The sessions of servers that speak AES-128-GCM alone, which the engine of
+-- the default offer completes: TLS 1.3 with a P-256 and an RSA-2048 leaf, and
+-- TLS 1.2 with an RSA-2048 leaf. A P-256 leaf over TLS 1.2 is refused by the
+-- server (handshake_failure): this client lists X25519 alone.
+export
+rowsAes : List Row
+rowsAes = [
+  Row {
+    slug = "aes_p256",
+    setup = { defaultSetup | suites = Some "TLS_AES_128_GCM_SHA256" },
+    offers = DefaultOffer,
+    agreedSuite = tlsAes128GcmSha256,
+    script = dataScript,
+    refusedBy = None,
+    shape = StraightLine,
+    scheme = Some ecdsaSecp256r1Sha256,
+    delivers = replyOne ++ replyTwo,
+    serverLines = keyUpdateLines,
+  },
+  Row {
+    slug = "aes_rsa",
+    setup = { defaultSetup |
+      leaf = RsaLeaf,
+      suites = Some "TLS_AES_128_GCM_SHA256",
+    },
+    offers = DefaultOffer,
+    agreedSuite = tlsAes128GcmSha256,
+    script = dataScript,
+    refusedBy = None,
+    shape = StraightLine,
+    scheme = Some rsaPssRsaeSha256,
+    delivers = replyOne ++ replyTwo,
+    serverLines = keyUpdateLines,
+  },
+  Row {
+    slug = "aes12_rsa",
+    setup = { setup12 | suites = Some "ECDHE-RSA-AES128-GCM-SHA256" },
+    offers = DefaultOffer,
+    agreedSuite = tlsEcdheRsaAes128GcmSha256,
+    script = dataScript12,
+    refusedBy = None,
+    shape = MasterSecret12,
+    scheme = Some rsaPssRsaeSha256,
+    delivers = replyOne ++ replyTwo,
+    serverLines = flight12Lines,
+  },
+]
+
+-- | The suites OpenSSL's own default list holds for TLS 1.3, which a server
+-- that is not given a list settles by the client's order.
+export
+openSslDefaultSuites : String
+openSslDefaultSuites =
+  "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"
+
+{- | The rows that only run live, none of which is recorded: the offer
+   against servers whose suites it only partly shares. A server with
+   OpenSSL's own TLS 1.3 list takes the client's order, so the default offer
+   gets ChaCha20-Poly1305 and AES-128-GCM alone gets AES-128-GCM; a server of
+   ChaCha20-Poly1305 alone refuses AES-128-GCM alone; a TLS 1.2 server of
+   ECDHE-ECDSA-AES128-GCM-SHA256 refuses this client, which lists X25519
+   alone and so cannot complete an ECDSA P-256 key exchange (the completing
+   counterpart is the RSA session of `rowsAes`). -}
+export
+rowsOffer : List Row
+rowsOffer = [
+  Row {
+    slug = "default_list",
+    setup = { defaultSetup | suites = Some openSslDefaultSuites },
+    offers = DefaultOffer,
+    agreedSuite = tlsChacha20Poly1305Sha256,
+    script = dataScript,
+    refusedBy = None,
+    shape = StraightLine,
+    scheme = Some ecdsaSecp256r1Sha256,
+    delivers = replyOne ++ replyTwo,
+    serverLines = keyUpdateLines,
+  },
+  Row {
+    slug = "aes_only_offer",
+    setup = { defaultSetup | suites = Some openSslDefaultSuites },
+    offers = AesOnly,
+    agreedSuite = tlsAes128GcmSha256,
+    script = dataScript,
+    refusedBy = None,
+    shape = StraightLine,
+    scheme = Some ecdsaSecp256r1Sha256,
+    delivers = replyOne ++ replyTwo,
+    serverLines = keyUpdateLines,
+  },
+  Row {
+    slug = "aes_only_offer_chacha_server",
+    setup = defaultSetup,
+    offers = AesOnly,
+    agreedSuite = tlsChacha20Poly1305Sha256,
+    script = [],
+    refusedBy = Some HandshakeFailure,
+    shape = Other,
+    scheme = None,
+    delivers = "",
+    serverLines = [],
+  },
+  Row {
+    slug = "aes12_ecdsa",
+    setup = { setup12 |
+      leaf = EcLeaf,
+      suites = Some "ECDHE-ECDSA-AES128-GCM-SHA256",
+    },
+    offers = DefaultOffer,
+    agreedSuite = tlsEcdheEcdsaAes128GcmSha256,
+    script = [],
+    refusedBy = Some HandshakeFailure,
+    shape = Other,
+    scheme = None,
+    delivers = "",
+    serverLines = [],
+  },
+]
+
 -- | The version a row's server speaks.
+export
 versionOf : Row -> Version
 versionOf row = match row.setup.speaks
   SpeaksTls13 => Tls13
   SpeaksTls12 => Tls12
 
--- | The cipher suite a row's server agrees.
-suiteOf : Row -> Int
-suiteOf row = match row.setup.speaks
-  SpeaksTls13 => tlsChacha20Poly1305Sha256
-  SpeaksTls12 => tlsEcdheRsaChacha20Poly1305Sha256
+{- | The floor and the AEADs of an offer a TLS 1.3 straight-line client plays:
+   the pin, or the default of `configFor`. -}
+export
+offeringOf : Offers -> (Version, List Aead)
+offeringOf ChaChaOnly = (pinnedFloor, pinnedCiphers)
+offeringOf DefaultOffer =
+  let defaults : Config = configFor []
+  (defaults.minimumVersion, defaults.ciphers)
+offeringOf AesOnly =
+  let defaults : Config = configFor []
+  (defaults.minimumVersion, [Aes128Gcm])
 
 -- | The 96 bytes of entropy of a row.
 export
@@ -322,9 +493,11 @@ public export data Live = Live {
 engineFor : Row -> DateTime -> ServerInfo -> Result String (Engine, List Output)
 engineFor row clock info = do
   at <- startFrom [info.rootDer] (formatIso clock) recordedHost (entropyOf row)
-  Ok (match row.setup.speaks
-    SpeaksTls13 => startedOf at
-    SpeaksTls12 => startedDefault at)
+  Ok (match (row.offers, row.setup.speaks)
+    (DefaultOffer, _) => startedDefaultOffer at
+    (AesOnly, _) => startedAesOnly at
+    (ChaChaOnly, SpeaksTls13) => startedOf at
+    (ChaChaOnly, SpeaksTls12) => startedRecorded12 at)
 
 -- | The run of `row` against the server at `info`, with every chunk the
 -- socket delivered added to `kept`: the engine judges the server's chain at
@@ -405,7 +578,7 @@ completed row live ended =
     Check {
       holds = establishedOk row established,
       failure =
-        "Established was not once with \{debug (versionOf row)}, ChaCha20-Poly1305, X25519, scheme \{debug row.scheme}, retried = \{debug (retries row)} and certificateRequested = \{debug (asks row)}",
+        "Established was not once with \{debug (versionOf row)}, cipher suite \{debug row.agreedSuite}, X25519, scheme \{debug row.scheme}, retried = \{debug (retries row)} and certificateRequested = \{debug (asks row)}",
     },
     Check {
       holds = deliveredOf live.run.outputs == B.encodeUtf8 row.delivers,
@@ -425,7 +598,7 @@ establishedOk row [n] =
     && n.certificateRequested == asks row
     && Some n.scheme == row.scheme
     && n.protocolVersion == versionOf row
-    && n.cipherSuite == suiteOf row
+    && n.cipherSuite == row.agreedSuite
     && n.group == x25519
 establishedOk _ _ = False
 
@@ -434,13 +607,14 @@ establishedOk _ _ = False
 -- sends the engine's bytes, and every secret of the key log is its own
 -- (`prkMatches`).
 export
-agreement : Bytes -> Bytes -> Bytes -> String -> List Check
-agreement entropy server client keyLog = match recordedIdentity ()
+agreement : Offers -> Bytes -> Bytes -> Bytes -> String -> List Check
+agreement offers entropy server client keyLog = match recordedIdentity ()
   Err why => [Check { holds = False, failure = why }]
   Ok identity =>
     let plan = reversePlan (B.encodeUtf8 requestOne) (B.encodeUtf8 requestTwo)
     let (sink, source) = replayFunctions replayChunk server
-    match runClient identity entropy plan sink source
+    let (floor, aeads) = offeringOf offers
+    match runClient floor aeads identity entropy plan sink source
       Err why => [
         Check {
           holds = False,
@@ -508,7 +682,7 @@ masterLogged entropy server client keyLog = [
 keyLogChecks : Row -> Live -> ServerEnd -> List Check
 keyLogChecks row live ended = match row.shape
   StraightLine =>
-    agreement (entropyOf row) live.server live.run.sent ended.keyLog
+    agreement row.offers (entropyOf row) live.server live.run.sent ended.keyLog
   Other => keyLogLabels (entropyOf row) ended.keyLog
   MasterSecret12 =>
     masterLogged (entropyOf row) live.server live.run.sent ended.keyLog
@@ -729,6 +903,11 @@ export
 sessionsPath12 : Unit -> <Env "MEDAKA_ROOT"> String
 sessionsPath12 () = underRoot "tls/test/recorded/engine_sessions12.json"
 
+-- | Where the sessions of AES-128-GCM servers go, under the root of the tree.
+export
+sessionsPathAes : Unit -> <Env "MEDAKA_ROOT"> String
+sessionsPathAes () = underRoot "tls/test/recorded/engine_sessions_aes.json"
+
 -- # The recorder
 
 -- | The session of `row` against a fresh server in a scratch directory: its
@@ -744,10 +923,12 @@ recordRow row = do
     wrong => Err "the session \{row.slug} is not clean: \{join "; " wrong}"
 
 -- | The rows to record and the file they go to: those of TLS 1.2 when
--- `MEDAKA_RECORD` is `tls12`, those of TLS 1.3 otherwise.
+-- `MEDAKA_RECORD` is `tls12`, those of the AES-128-GCM servers when it is
+-- `aes`, those of TLS 1.3 otherwise.
 chosen : Unit -> <Env "MEDAKA_ROOT", Env "MEDAKA_RECORD"> (List Row, String)
 chosen () = match getEnvOr "MEDAKA_RECORD" "tls13"
   "tls12" => (rows12, sessionsPath12 ())
+  "aes" => (rowsAes, sessionsPathAes ())
   _ => (rows, sessionsPath ())
 
 -- | Records the rows that complete and writes the fixture.

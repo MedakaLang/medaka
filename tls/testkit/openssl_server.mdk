@@ -122,7 +122,8 @@ public export data ServerMode =
   deriving (Eq, Debug)
 
 {- | The one protocol version the server speaks, each with the
-   ChaCha20-Poly1305 suites of that version this client offers: TLS 1.3
+   ChaCha20-Poly1305 suites of that version this client offers unless a
+   setup's `suites` names others: TLS 1.3
    (`-tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256`) or TLS 1.2
    (`-tls1_2 -cipher ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-CHACHA20-POLY1305`). -}
 public export data ServerVersion =

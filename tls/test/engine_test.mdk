@@ -41,7 +41,7 @@
 import bytes.{Bytes}
 import bytes as B
 import hex.{decode}
-import list.{drop, findMap, head, last, nub, replicate, zip}
+import list.{drop, findMap, head, last, nub, replicate, take, zip}
 import string.{lines, split, startsWith, trim}
 import time.{DateTime, fromEpochSeconds, toEpochSeconds}
 import test.{
@@ -72,9 +72,7 @@ import lib.client_hello.{
   offeredSuites,
   suiteTable,
   tls12SuiteOf,
-  tls12Suites,
   tls13SuiteOf,
-  tls13Suites,
 }
 import lib.extensions.{
   ecdsaSecp256r1Sha256,
@@ -133,8 +131,9 @@ import testkit.engine_session.{
   seenOf,
   slicesOf,
   startFrom,
-  startedDefault,
+  startedDefaultOffer,
   startedOf,
+  startedRecorded12,
   startedUnder,
   ticketMessage,
   withLoaded,
@@ -151,9 +150,12 @@ import testkit.record_engine.{
   masterLogged,
   rows,
   rows12,
+  rowsAes,
   sessionsAt,
   sessionsPath,
   sessionsPath12,
+  sessionsPathAes,
+  versionOf,
 }
 
 -- # The session
@@ -465,13 +467,19 @@ capturedClaims c run = expectAll [
   expectEqual (Some Shutdown) (endingOf run.outputs),
 ]
 
--- | The failures of the straight-line client's agreement with a session, if
--- its row is one that client can play; none otherwise.
-agreementFailures : Captured -> List String
-agreementFailures c = match find (r => r.slug == c.name) rows
+-- | The failures of the straight-line client's agreement with a session of
+-- the rows `candidates`, if its row is one that client can play; none
+-- otherwise.
+agreementFailuresIn : List Row -> Captured -> List String
+agreementFailuresIn candidates c = match find (r => r.slug == c.name) candidates
   Some row if row.shape == StraightLine =>
-    failuresOf (agreement c.entropy c.server c.client c.keyLog)
+    failuresOf (agreement row.offers c.entropy c.server c.client c.keyLog)
   _ => []
+
+-- | The failures of the straight-line client's agreement with a session of
+-- TLS 1.3 under the pin.
+agreementFailures : Captured -> List String
+agreementFailures = agreementFailuresIn rows
 
 test "recorded sessions: each completed live row is a session, and each replays in chunks of 97 and of 1 to its bytes, its plaintext and its handshake" = withLoaded
   (sessionsAt (sessionsPath ()))
@@ -533,7 +541,7 @@ test "recorded sessions of TLS 1.2: each completed row is a session, and each re
           map
             (size => (
               "\{c.name}, chunks of \{size}",
-              match playedCaptured startedDefault c size
+              match playedCaptured startedRecorded12 c size
                 Err why => fail "the replay stopped: \{why}"
                 Ok run => expectAll [
                   capturedClaims c run,
@@ -542,6 +550,59 @@ test "recorded sessions of TLS 1.2: each completed row is a session, and each re
                 ],
             ))
             [replayChunk, 1, B.length c.server])
+        sessions),
+  ])
+
+-- | What a captured session of an AES-128-GCM server claims of the handshake
+-- it replays: the version, the suite and the scheme of its row, and X25519.
+agreedClaimsAes : Captured -> Run -> Expectation
+agreedClaimsAes c run = match find (r => r.slug == c.name) rowsAes
+  None => fail "no row of the AES-128-GCM servers is named \{c.name}"
+  Some row =>
+    expectEqual
+      [(versionOf row, row.agreedSuite, x25519, row.scheme)]
+      (map
+        ((n : Negotiated) => (
+          n.protocolVersion,
+          n.cipherSuite,
+          n.group,
+          Some n.scheme,
+        ))
+        (establishedOf run.outputs))
+
+-- | The failures of the key log of a captured session of an AES-128-GCM
+-- server: the straight-line client's agreement for a session of TLS 1.3, the
+-- master secret the bytes derive for one of TLS 1.2.
+keyLogFailuresAes : Captured -> List String
+keyLogFailuresAes c = match find (r => r.slug == c.name) rowsAes
+  None => ["no row of the AES-128-GCM servers is named \{c.name}"]
+  Some row => match row.shape
+    StraightLine => agreementFailuresIn rowsAes c
+    MasterSecret12 =>
+      failuresOf (masterLogged c.entropy c.server c.client c.keyLog)
+    Other => []
+
+test "recorded sessions of AES-128-GCM servers: each completed row is a session, and each replays under the default offer in chunks of 97 and of 1 to its bytes, its plaintext and its handshake naming AES-128-GCM and the suite of its row, and its key log's secrets are the ones its bytes derive" = withLoaded
+  (sessionsAt (sessionsPathAes ()))
+  (sessions => expectAll [
+    expectEqual
+      (map (r => r.slug) (filter (r => r.refusedBy == None) rowsAes))
+      (map (c => c.name) sessions),
+    expectRows
+      (flatMap
+        (c =>
+          map
+            (size => (
+              "\{c.name}, chunks of \{size}",
+              match playedCaptured startedDefaultOffer c size
+                Err why => fail "the replay stopped: \{why}"
+                Ok run => expectAll [
+                  capturedClaims c run,
+                  agreedClaimsAes c run,
+                  expectEqual [] (keyLogFailuresAes c),
+                ],
+            ))
+            [replayChunk, 1])
         sessions),
   ])
 
@@ -1244,7 +1305,13 @@ aeadOf13 code = map (s => s.suiteAead) (tls13SuiteOf code)
 aeadOf12 : Int -> Option (Aead, SuiteUse)
 aeadOf12 code = map (s => (s.suiteAead, s.suiteUse)) (tls12SuiteOf code)
 
-test "domain: the suite table names each suite once with its AEAD, TLS 1.3 suites are not TLS 1.2 suites, and every suite the offer lists is in it for the version that offers it" = expectAll
+-- | The suites the offer of every AEAD lists under TLS 1.3, and under TLS 1.2.
+offeredBoth : (List Int, List Int)
+offeredBoth =
+  let aeads = [ChaCha20Poly1305, Aes128Gcm]
+  (offeredSuites Tls13 aeads, offeredSuites Tls12 aeads)
+
+test "domain: the suite table names each suite once with its AEAD, TLS 1.3 suites are not TLS 1.2 suites, and every suite the offer lists is in it for the version that offers it, the offer of every AEAD naming each of them" = expectAll
   [
     expectEqual
       [Some ChaCha20Poly1305, Some Aes128Gcm, None]
@@ -1263,7 +1330,16 @@ test "domain: the suite table names each suite once with its AEAD, TLS 1.3 suite
     expectEqual
       (length suiteTable)
       (length (nub (map (s => s.suiteCode) suiteTable))),
-    expectEqual [] (filter (c => isNone (tls13SuiteOf c)) tls13Suites),
-    expectEqual [] (filter (c => isNone (tls12SuiteOf c)) tls12Suites),
-    expectEqual (offeredSuites Tls12) (tls13Suites ++ tls12Suites),
+    expectEqual [] (filter (c => isNone (tls13SuiteOf c)) (fst offeredBoth)),
+    expectEqual
+      (fst offeredBoth)
+      (take (length (fst offeredBoth)) (snd offeredBoth)),
+    expectEqual
+      []
+      (filter
+        (c => isNone (tls12SuiteOf c))
+        (drop (length (fst offeredBoth)) (snd offeredBoth))),
+    expectEqual
+      []
+      (filter (s => not (elem s.suiteCode (snd offeredBoth))) suiteTable),
   ]
