@@ -1,0 +1,12 @@
+-- L1/L2: parameters spelled `__ft__<label>` are ordinary binders; a clause's own fall-through label is a different name
+g : Int -> Int -> Int
+g __ft__x n
+  | n > 0 = __ft__x
+  | otherwise = 0 - __ft__x
+
+h __ft__a = (__ft__a, 1)
+
+main =
+  println (g 7 1)
+  println (g 7 0)
+  println (h 42)

@@ -124,13 +124,34 @@ test "VM declared file bounds reject symlink escapes and keep modes separate" = 
           Ok (_, _, err) => fail err
           Err reason => fail reason)
 
+-- The source route reads stdlib/runtime.mdk itself: its fall-through extern must
+-- typecheck under the name desugar references and have an extern-catalog row.
+test "VM source route checks and emits a guard fall-through against the real runtime" = withScratchDir
+  (dir =>
+    let path = dir ++ "/guard.mdk"
+    let result = do
+      _ <- writeFile
+        path
+        """
+        sign : Int -> Int
+        sign n
+          | n > 0 = 1
+          | n < 0 = 0 - 1
+        main = sign 5 + 41
+        """
+      runVmSource
+        (underRoot "stdlib/runtime.mdk")
+        (underRoot "stdlib/core.mdk")
+        path
+    expectEqual (Ok "42") result)
+
 withPrelude : (List Decl -> List Decl -> <IO> Expectation) -> <IO> Expectation
 withPrelude check = match (
   readFile (underRoot "stdlib/runtime.mdk"),
   readFile (underRoot "stdlib/core.mdk"),
 )
   (Ok runtime, Ok core) =>
-    check (parseLocated runtime) (desugar (parseLocated core))
+    check (desugar (parseLocated runtime)) (desugar (parseLocated core))
   _ => fail "could not read the real prelude"
 
 runObject : (BytecodeObject, Int) -> <IO> Result String Int

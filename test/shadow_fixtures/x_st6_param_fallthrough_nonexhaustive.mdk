@@ -1,0 +1,6 @@
+-- L1/L2: a guard chain with no matching arm traps; the parameter spelled `__fallthrough__` does not swallow it
+s : (Unit -> Int) -> Int -> Int
+s __fallthrough__ n
+  | n > 0 = 1
+
+main = println (s (u => 99) 0)

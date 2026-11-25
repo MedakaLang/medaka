@@ -1,0 +1,5 @@
+-- L6: the parameter `not` is a value, never the generated negation of `/=`, so `f 2` is True
+f : Int -> Bool
+f not = [1] /= [not]
+
+main = println (f 2)

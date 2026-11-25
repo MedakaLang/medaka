@@ -23,7 +23,7 @@
    take no part in the choice (L1). The coverage assertion below refuses a
    fixture that is present in the corpus but absent from the table.
 
-   Two value modes are live. A future row needing a different one adds a
+   Three value modes are live. A future row needing a different one adds a
    `Mode` constructor and an arm in `gradeValue`; `Agreement` keeps the built
    binary's exit code, stdout and stderr apart, so a mode can pin a crash
    signature or a wrong integer. No row pins a known-wrong answer.
@@ -69,8 +69,10 @@ corpus () = "\{medakaRoot ()}/test/shadow_fixtures"
    `NoValue` is for a cell that owes no stdout: every verb rejects, or the
    verbs that accept ran nothing the cell prints.
    `AllExact` requires the run engine's stdout, the built binary's stdout
-   and the pinned value to be byte-identical. -}
-data Mode = NoValue | AllExact
+   and the pinned value to be byte-identical.
+   `PanicsWith` is for a cell whose program must panic: `run` and the built
+   binary both exit 1 with no stdout, and the pinned text is in each stderr. -}
+data Mode = NoValue | AllExact | PanicsWith
 
 {- | One matrix cell: the entry path under the corpus, the label carrying
    why the cell reads as it does, the verdict each verb owes, and what the
@@ -84,6 +86,21 @@ data Row = Row {
   mode : Mode,
   pinned : String,
   diag : String,
+}
+
+-- A cell every verb accepts, whose run engine, built binary and pinned value
+-- agree byte for byte.  A cell that rejects, or that must panic, writes its
+-- `Row` out.
+accepts : String -> String -> String -> Row
+accepts entry label pinned = Row {
+  entry = entry,
+  label = label,
+  expCheck = "ACCEPT",
+  expRun = "ACCEPT",
+  expBuild = "ACCEPT",
+  mode = AllExact,
+  pinned = pinned,
+  diag = "",
 }
 
 table : List Row
@@ -121,61 +138,26 @@ table = [
     pinned = "",
     diag = "type mismatch",
   },
-  Row {
-    entry = "d12_definer_ungrounded_literal.mdk",
-    label =
-      "L2 rung 2 over rung 5: the module's own `eq` is the bare name although the prelude binds a method `eq`; an ungrounded literal receiver does not change it (L1)",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "3\n30\n",
-    diag = "",
-  },
-  Row {
-    entry = "d23_definer_sibling_method_silent/main.mdk",
-    label =
-      "L2 rung 2: the own `size` answers; `import ifc.{tag}` binds only `tag`, not its sibling method `size`",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "42\n",
-    diag = "",
-  },
-  Row {
-    entry = "d24_definer_return_pos_not_nameable/main.mdk",
-    label =
-      "L2 rung 2: the own return-position `zed` answers; the interface `Zed` is not imported at all",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "42\n",
-    diag = "",
-  },
-  Row {
-    entry = "d25_definer_return_pos_nameable/main.mdk",
-    label =
-      "L2 rung 2: `import smod.{Zed, sf}` binds no bare method name, so the own `zed` answers",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "42\n",
-    diag = "",
-  },
-  Row {
-    entry = "d27_definer_wildcard_import_own_wins/main.mdk",
-    label =
-      "L4 (F-R3): a wildcard import loses silently to the module's own `get`; L2 rung 2 and L5 make `get 3 1` the own function",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "3\n",
-    diag = "",
-  },
+  accepts
+    "d12_definer_ungrounded_literal.mdk"
+    "L2 rung 2 over rung 5: the module's own `eq` is the bare name although the prelude binds a method `eq`; an ungrounded literal receiver does not change it (L1)"
+    "3\n30\n",
+  accepts
+    "d23_definer_sibling_method_silent/main.mdk"
+    "L2 rung 2: the own `size` answers; `import ifc.{tag}` binds only `tag`, not its sibling method `size`"
+    "42\n",
+  accepts
+    "d24_definer_return_pos_not_nameable/main.mdk"
+    "L2 rung 2: the own return-position `zed` answers; the interface `Zed` is not imported at all"
+    "42\n",
+  accepts
+    "d25_definer_return_pos_nameable/main.mdk"
+    "L2 rung 2: `import smod.{Zed, sf}` binds no bare method name, so the own `zed` answers"
+    "42\n",
+  accepts
+    "d27_definer_wildcard_import_own_wins/main.mdk"
+    "L4 (F-R3): a wildcard import loses silently to the module's own `get`; L2 rung 2 and L5 make `get 3 1` the own function"
+    "3\n",
   Row {
     entry = "d28_definer_constrained_receiver_own_wins/main.mdk",
     label =
@@ -308,17 +290,10 @@ table = [
     pinned = "",
     diag = "type mismatch",
   },
-  Row {
-    entry = "i12_importer_iface_not_nameable/main.mdk",
-    label =
-      "L2 rung 3: the explicitly imported standalone `size` answers; the interface is not imported",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
+  accepts
+    "i12_importer_iface_not_nameable/main.mdk"
+    "L2 rung 3: the explicitly imported standalone `size` answers; the interface is not imported"
+    "99\n",
   Row {
     entry = "i13_importer_not_nameable_liveimpl/main.mdk",
     label =
@@ -352,105 +327,42 @@ table = [
     pinned = "",
     diag = "type mismatch",
   },
-  Row {
-    entry = "i15_importer_iface_one_hop_unbound/main.mdk",
-    label =
-      "L2 rung 3: the explicitly imported standalone `size` answers; `import smod.{sf}` binds no method",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i15_importer_iface_one_hop_unbound/bare.mdk",
-    label =
-      "L2 rung 3: a bare `import smod` binds no names, so the explicitly imported `size` answers",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i16_importer_iface_via_chain_silent/main.mdk",
-    label =
-      "L2 rung 3: `import reexp.{Sizeable}` binds no bare method name through a re-export hop, so the explicit `fmod.size` answers 99, not the impl's 7",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i16_importer_iface_via_chain_silent/direct.mdk",
-    label =
-      "L2 rung 3: the same graph without the re-export hop; the two must agree",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i17_importer_two_ifaces_neither_nameable/main.mdk",
-    label =
-      "L2 rung 3: two interfaces declaring `mth` are both unimported; the explicit `fmodI.mth` answers",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i17_importer_two_ifaces_neither_nameable/order-swapped.mdk",
-    label =
-      "L3: import order never decides; the same graph with two import lines swapped gives the same 99",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i18_importer_alias_not_nameable/main.mdk",
-    label =
-      "L2 rung 3: `import smod as S` binds no bare name, so the explicit `fmod.size` answers 99",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i18_importer_alias_not_nameable/both.mdk",
-    label =
-      "L8: `size` is the explicit import (99) and `S.size` reaches the method through the module alias (7)",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n7\n",
-    diag = "",
-  },
-  Row {
-    entry = "i18_importer_alias_not_nameable/alias-first.mdk",
-    label =
-      "L3: import order never decides; with the alias written first the explicit `fmod.size` still answers 99",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
+  accepts
+    "i15_importer_iface_one_hop_unbound/main.mdk"
+    "L2 rung 3: the explicitly imported standalone `size` answers; `import smod.{sf}` binds no method"
+    "99\n",
+  accepts
+    "i15_importer_iface_one_hop_unbound/bare.mdk"
+    "L2 rung 3: a bare `import smod` binds no names, so the explicitly imported `size` answers"
+    "99\n",
+  accepts
+    "i16_importer_iface_via_chain_silent/main.mdk"
+    "L2 rung 3: `import reexp.{Sizeable}` binds no bare method name through a re-export hop, so the explicit `fmod.size` answers 99, not the impl's 7"
+    "99\n",
+  accepts
+    "i16_importer_iface_via_chain_silent/direct.mdk"
+    "L2 rung 3: the same graph without the re-export hop; the two must agree"
+    "99\n",
+  accepts
+    "i17_importer_two_ifaces_neither_nameable/main.mdk"
+    "L2 rung 3: two interfaces declaring `mth` are both unimported; the explicit `fmodI.mth` answers"
+    "99\n",
+  accepts
+    "i17_importer_two_ifaces_neither_nameable/order-swapped.mdk"
+    "L3: import order never decides; the same graph with two import lines swapped gives the same 99"
+    "99\n",
+  accepts
+    "i18_importer_alias_not_nameable/main.mdk"
+    "L2 rung 3: `import smod as S` binds no bare name, so the explicit `fmod.size` answers 99"
+    "99\n",
+  accepts
+    "i18_importer_alias_not_nameable/both.mdk"
+    "L8: `size` is the explicit import (99) and `S.size` reaches the method through the module alias (7)"
+    "99\n7\n",
+  accepts
+    "i18_importer_alias_not_nameable/alias-first.mdk"
+    "L3: import order never decides; with the alias written first the explicit `fmod.size` still answers 99"
+    "99\n",
   Row {
     entry = "i18_importer_alias_not_nameable/alias-only.mdk",
     label =
@@ -462,301 +374,114 @@ table = [
     pinned = "",
     diag = "unbound variable",
   },
-  Row {
-    entry = "i19_importer_sibling_method_silent/main.mdk",
-    label =
-      "L2 rung 3: the explicit `fmod.size` answers; `import ifc.{tag}` binds only `tag`",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "42\n",
-    diag = "",
-  },
-  Row {
-    entry = "i21_importer_return_pos_not_nameable/main.mdk",
-    label =
-      "L2 rung 3: the explicit `fmod.zed` answers; the interface `Zed` is not imported",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "42\n",
-    diag = "",
-  },
-  Row {
-    entry = "i22_importer_member_alias_not_nameable/main.mdk",
-    label =
-      "L8: `import ifc.{size as sz}` binds `sz`, not `size`, so the explicit `fmod.size` answers 99",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i22_importer_member_alias_not_nameable/bare.mdk",
-    label =
-      "L2 rung 3: a bare `import ifc` binds no names, so the explicit `fmod.size` answers",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i23_importer_admitted_iface_holds_impl/main.mdk",
-    label =
-      "L2 rung 3: `import amodI.{IA, af}` binds no bare method name even though IA holds an impl at String, so the explicit `fmodI.mth` answers (99, not 55)",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i24_importer_samespelled_ifaces_admitted_holds_impl/main.mdk",
-    label =
-      "L2 rung 3: the same with two interfaces of one name; the explicit `fmodI2.mth` answers (99, not 55)",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i25_importer_alias_qualified_prelude_method/main.mdk",
-    label = "L2: `A.shrink` is a qualified occurrence of amod's function, 6",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "6\n",
-    diag = "",
-  },
-  Row {
-    entry = "i25_importer_alias_qualified_prelude_method/bare.mdk",
-    label = "L2 rung 3: the explicitly imported `shrink` answers, 6",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "6\n",
-    diag = "",
-  },
-  Row {
-    entry = "i26b_importer_nonzero_dispatch_idx_rename_control/main.mdk",
-    label =
-      "L2 rung 2: the own method `mth` has no collision with the imported `mthx`; the plain call and the dict-bound call both mean the method",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "12\n707\n",
-    diag = "",
-  },
-  Row {
-    entry = "i27_importer_two_admitted_disagree/main.mdk",
-    label =
-      "L2 rung 3: `import amodI.{IA, af}` and `import zmodI.{IZ, zf}` bind no method `mth`, so the explicit `fmodI.mth` answers",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i27_importer_two_admitted_disagree/order-swapped.mdk",
-    label =
-      "L3: import order never decides; the swapped graph gives the same 99",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i29_importer_selective_import_displaced/main.mdk",
-    label =
-      "L2 rung 3: the explicit `box.peek` answers; `import peekable.{Peekable}` binds no method `peek`",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "peek=(\"box\", 7)\n",
-    diag = "",
-  },
-  Row {
-    entry = "i30_importer_selective_import_same_scheme/main.mdk",
-    label =
-      "L2 rung 3: the explicit `prov.tagOf` answers; `import ifc.{Taggable, Box(..)}` binds no method `tagOf`",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "prov\n",
-    diag = "",
-  },
-  Row {
-    entry = "i31_importer_standalone_via_reexport_hop/main.mdk",
-    label =
-      "L3: `peek` imported through a re-export hop is one declaration, so `box.peek` answers",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "peek=(\"box\", 7)\n",
-    diag = "",
-  },
-  Row {
-    entry = "i32_importer_constraints_differ/main.mdk",
-    label =
-      "L2 rung 3: the explicit `prov.tagOf` answers although the interface method's constraints differ",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "prov\n",
-    diag = "",
-  },
-  Row {
-    entry = "i33_importer_constraints_reordered/main.mdk",
-    label =
-      "L2 rung 3: the explicit `prov.tagOf` answers; constraint order is irrelevant",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "prov\n",
-    diag = "",
-  },
-  Row {
-    entry = "i34_importer_wildcard_binds_method_name/main.mdk",
-    label =
-      "L2 rungs 2 and 4: `own.ol` uses own's `length` (2) and `main`'s `length` is the wildcard-imported list function (3)",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "2\n3\n",
-    diag = "",
-  },
-  Row {
-    entry = "i35_importer_iface_member_standalone_elsewhere/main.mdk",
-    label =
-      "L2 rung 3: `import ifc.{Sizeable, size}` binds the method `size`; a standalone `size` that `sh` declares is not imported, so the impl for BoxS answers",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "20\n",
-    diag = "",
-  },
-  Row {
-    entry = "i36_importer_iface_wildcard_standalone_elsewhere/main.mdk",
-    label =
-      "L2 rung 4: `import ifc.*` binds the method `size`; a standalone `size` that `sh` declares is not imported, so the impl for BoxS answers",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "20\n",
-    diag = "",
-  },
-  Row {
-    entry = "i37_importer_two_admitted_value_occurrence/main.mdk",
-    label =
-      "L1: the explicit `fmodI.mth` answers 99 in value position (`main`); position and import order take no part",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i37_importer_two_admitted_value_occurrence/value_za.mdk",
-    label =
-      "L1: the explicit `fmodI.mth` answers 99 in value position (`value_za`); position and import order take no part",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i37_importer_two_admitted_value_occurrence/pointfree_az.mdk",
-    label =
-      "L1: the explicit `fmodI.mth` answers 99 in value position (`pointfree_az`); position and import order take no part",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i37_importer_two_admitted_value_occurrence/pointfree_za.mdk",
-    label =
-      "L1: the explicit `fmodI.mth` answers 99 in value position (`pointfree_za`); position and import order take no part",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i37_importer_two_admitted_value_occurrence/let_az.mdk",
-    label =
-      "L1: the explicit `fmodI.mth` answers 99 in value position (`let_az`); position and import order take no part",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i37_importer_two_admitted_value_occurrence/let_za.mdk",
-    label =
-      "L1: the explicit `fmodI.mth` answers 99 in value position (`let_za`); position and import order take no part",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i37_importer_two_admitted_value_occurrence/flip_az.mdk",
-    label =
-      "L1: the explicit `fmodI.mth` answers 99 in value position (`flip_az`); position and import order take no part",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
-  Row {
-    entry = "i37_importer_two_admitted_value_occurrence/flip_za.mdk",
-    label =
-      "L1: the explicit `fmodI.mth` answers 99 in value position (`flip_za`); position and import order take no part",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "99\n",
-    diag = "",
-  },
+  accepts
+    "i19_importer_sibling_method_silent/main.mdk"
+    "L2 rung 3: the explicit `fmod.size` answers; `import ifc.{tag}` binds only `tag`"
+    "42\n",
+  accepts
+    "i21_importer_return_pos_not_nameable/main.mdk"
+    "L2 rung 3: the explicit `fmod.zed` answers; the interface `Zed` is not imported"
+    "42\n",
+  accepts
+    "i22_importer_member_alias_not_nameable/main.mdk"
+    "L8: `import ifc.{size as sz}` binds `sz`, not `size`, so the explicit `fmod.size` answers 99"
+    "99\n",
+  accepts
+    "i22_importer_member_alias_not_nameable/bare.mdk"
+    "L2 rung 3: a bare `import ifc` binds no names, so the explicit `fmod.size` answers"
+    "99\n",
+  accepts
+    "i23_importer_admitted_iface_holds_impl/main.mdk"
+    "L2 rung 3: `import amodI.{IA, af}` binds no bare method name even though IA holds an impl at String, so the explicit `fmodI.mth` answers (99, not 55)"
+    "99\n",
+  accepts
+    "i24_importer_samespelled_ifaces_admitted_holds_impl/main.mdk"
+    "L2 rung 3: the same with two interfaces of one name; the explicit `fmodI2.mth` answers (99, not 55)"
+    "99\n",
+  accepts
+    "i25_importer_alias_qualified_prelude_method/main.mdk"
+    "L2: `A.shrink` is a qualified occurrence of amod's function, 6"
+    "6\n",
+  accepts
+    "i25_importer_alias_qualified_prelude_method/bare.mdk"
+    "L2 rung 3: the explicitly imported `shrink` answers, 6"
+    "6\n",
+  accepts
+    "i26b_importer_nonzero_dispatch_idx_rename_control/main.mdk"
+    "L2 rung 2: the own method `mth` has no collision with the imported `mthx`; the plain call and the dict-bound call both mean the method"
+    "12\n707\n",
+  accepts
+    "i27_importer_two_admitted_disagree/main.mdk"
+    "L2 rung 3: `import amodI.{IA, af}` and `import zmodI.{IZ, zf}` bind no method `mth`, so the explicit `fmodI.mth` answers"
+    "99\n",
+  accepts
+    "i27_importer_two_admitted_disagree/order-swapped.mdk"
+    "L3: import order never decides; the swapped graph gives the same 99"
+    "99\n",
+  accepts
+    "i29_importer_selective_import_displaced/main.mdk"
+    "L2 rung 3: the explicit `box.peek` answers; `import peekable.{Peekable}` binds no method `peek`"
+    "peek=(\"box\", 7)\n",
+  accepts
+    "i30_importer_selective_import_same_scheme/main.mdk"
+    "L2 rung 3: the explicit `prov.tagOf` answers; `import ifc.{Taggable, Box(..)}` binds no method `tagOf`"
+    "prov\n",
+  accepts
+    "i31_importer_standalone_via_reexport_hop/main.mdk"
+    "L3: `peek` imported through a re-export hop is one declaration, so `box.peek` answers"
+    "peek=(\"box\", 7)\n",
+  accepts
+    "i32_importer_constraints_differ/main.mdk"
+    "L2 rung 3: the explicit `prov.tagOf` answers although the interface method's constraints differ"
+    "prov\n",
+  accepts
+    "i33_importer_constraints_reordered/main.mdk"
+    "L2 rung 3: the explicit `prov.tagOf` answers; constraint order is irrelevant"
+    "prov\n",
+  accepts
+    "i34_importer_wildcard_binds_method_name/main.mdk"
+    "L2 rungs 2 and 4: `own.ol` uses own's `length` (2) and `main`'s `length` is the wildcard-imported list function (3)"
+    "2\n3\n",
+  accepts
+    "i35_importer_iface_member_standalone_elsewhere/main.mdk"
+    "L2 rung 3: `import ifc.{Sizeable, size}` binds the method `size`; a standalone `size` that `sh` declares is not imported, so the impl for BoxS answers"
+    "20\n",
+  accepts
+    "i36_importer_iface_wildcard_standalone_elsewhere/main.mdk"
+    "L2 rung 4: `import ifc.*` binds the method `size`; a standalone `size` that `sh` declares is not imported, so the impl for BoxS answers"
+    "20\n",
+  accepts
+    "i37_importer_two_admitted_value_occurrence/main.mdk"
+    "L1: the explicit `fmodI.mth` answers 99 in value position (`main`); position and import order take no part"
+    "99\n",
+  accepts
+    "i37_importer_two_admitted_value_occurrence/value_za.mdk"
+    "L1: the explicit `fmodI.mth` answers 99 in value position (`value_za`); position and import order take no part"
+    "99\n",
+  accepts
+    "i37_importer_two_admitted_value_occurrence/pointfree_az.mdk"
+    "L1: the explicit `fmodI.mth` answers 99 in value position (`pointfree_az`); position and import order take no part"
+    "99\n",
+  accepts
+    "i37_importer_two_admitted_value_occurrence/pointfree_za.mdk"
+    "L1: the explicit `fmodI.mth` answers 99 in value position (`pointfree_za`); position and import order take no part"
+    "99\n",
+  accepts
+    "i37_importer_two_admitted_value_occurrence/let_az.mdk"
+    "L1: the explicit `fmodI.mth` answers 99 in value position (`let_az`); position and import order take no part"
+    "99\n",
+  accepts
+    "i37_importer_two_admitted_value_occurrence/let_za.mdk"
+    "L1: the explicit `fmodI.mth` answers 99 in value position (`let_za`); position and import order take no part"
+    "99\n",
+  accepts
+    "i37_importer_two_admitted_value_occurrence/flip_az.mdk"
+    "L1: the explicit `fmodI.mth` answers 99 in value position (`flip_az`); position and import order take no part"
+    "99\n",
+  accepts
+    "i37_importer_two_admitted_value_occurrence/flip_za.mdk"
+    "L1: the explicit `fmodI.mth` answers 99 in value position (`flip_za`); position and import order take no part"
+    "99\n",
   Row {
     entry = "i38_importer_extern_over_method/main.mdk",
     label =
@@ -768,17 +493,10 @@ table = [
     pinned = "",
     diag = "",
   },
-  Row {
-    entry = "i38_importer_extern_over_method/control.mdk",
-    label =
-      "L2 rung 3: the control; an imported function `plus` from the same module answers 42",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "42\n",
-    diag = "",
-  },
+  accepts
+    "i38_importer_extern_over_method/control.mdk"
+    "L2 rung 3: the control; an imported function `plus` from the same module answers 42"
+    "42\n",
   Row {
     entry = "i39_importer_reexport_hub_collision/main.mdk",
     label =
@@ -790,61 +508,26 @@ table = [
     pinned = "",
     diag = "ambiguous occurrence",
   },
-  Row {
-    entry = "i39_importer_reexport_hub_collision/control.mdk",
-    label =
-      "L3: the control; a hub re-exporting one declaration is one binding, so `mth 1` is 2",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "2\n",
-    diag = "",
-  },
-  Row {
-    entry = "i40_importer_core_member_over_wildcard/main.mdk",
-    label =
-      "L2 rung 3 over rung 4: `import core.{clamp}` binds the prelude's constrained `clamp`; the wildcard-imported `clamp` is not it, so 5",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "5\n",
-    diag = "",
-  },
-  Row {
-    entry = "i40_importer_core_member_over_wildcard/swapped.mdk",
-    label =
-      "L3: import order never decides; with the wildcard written first the prelude's `clamp` still answers 5",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "5\n",
-    diag = "",
-  },
-  Row {
-    entry = "i41_importer_explicit_method_over_wildcard_method/main.mdk",
-    label =
-      "L2 rung 3 over rung 4: `import szmod.{sz}` binds `Sz`'s method; the wildcard's `Tz` method of the same name is not it, so 1001",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "1001\n",
-    diag = "",
-  },
-  Row {
-    entry = "i41_importer_explicit_method_over_wildcard_method/swapped.mdk",
-    label =
-      "L3: the roles swapped; `import tzmod.{sz}` binds `Tz`'s method, so 2001",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "2001\n",
-    diag = "",
-  },
+  accepts
+    "i39_importer_reexport_hub_collision/control.mdk"
+    "L3: the control; a hub re-exporting one declaration is one binding, so `mth 1` is 2"
+    "2\n",
+  accepts
+    "i40_importer_core_member_over_wildcard/main.mdk"
+    "L2 rung 3 over rung 4: `import core.{clamp}` binds the prelude's constrained `clamp`; the wildcard-imported `clamp` is not it, so 5"
+    "5\n",
+  accepts
+    "i40_importer_core_member_over_wildcard/swapped.mdk"
+    "L3: import order never decides; with the wildcard written first the prelude's `clamp` still answers 5"
+    "5\n",
+  accepts
+    "i41_importer_explicit_method_over_wildcard_method/main.mdk"
+    "L2 rung 3 over rung 4: `import szmod.{sz}` binds `Sz`'s method; the wildcard's `Tz` method of the same name is not it, so 1001"
+    "1001\n",
+  accepts
+    "i41_importer_explicit_method_over_wildcard_method/swapped.mdk"
+    "L3: the roles swapped; `import tzmod.{sz}` binds `Tz`'s method, so 2001"
+    "2001\n",
   Row {
     entry = "i42_importer_own_method_over_wildcard_standalone/main.mdk",
     label =
@@ -856,50 +539,22 @@ table = [
     pinned = "",
     diag = "no impl of Sizeable for",
   },
-  Row {
-    entry = "i42_importer_own_method_over_wildcard_standalone/withimpl.mdk",
-    label =
-      "L2 rung 2 over rung 4, L5: with `impl Sizeable Int` the own method answers 3 then 103; the standalone's 4 is never reached (#4950)",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "3\n103\n",
-    diag = "",
-  },
-  Row {
-    entry = "i43_importer_own_method_import_order/main.mdk",
-    label =
-      "L2 rung 2 over rung 4: the own method `size` beats the wildcard-imported `size : String -> Int`, so `size 1` is 101 (#4961)",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "101\n",
-    diag = "",
-  },
-  Row {
-    entry = "i43_importer_own_method_import_order/after.mdk",
-    label =
-      "L1: import order takes no part; the wildcard written after the interface still leaves the own method answering 101 (#4961)",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "101\n",
-    diag = "",
-  },
-  Row {
-    entry = "i44_importer_explicit_method_over_wildcard_standalone/main.mdk",
-    label =
-      "L2 rung 3 over rung 4: `import ifc.{size}` binds the method; the wildcard's standalone `size` is not it, so 3 then the Int impl's 30",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "3\n30\n",
-    diag = "",
-  },
+  accepts
+    "i42_importer_own_method_over_wildcard_standalone/withimpl.mdk"
+    "L2 rung 2 over rung 4, L5: with `impl Sizeable Int` the own method answers 3 then 103; the standalone's 4 is never reached (#4950)"
+    "3\n103\n",
+  accepts
+    "i43_importer_own_method_import_order/main.mdk"
+    "L2 rung 2 over rung 4: the own method `size` beats the wildcard-imported `size : String -> Int`, so `size 1` is 101 (#4961)"
+    "101\n",
+  accepts
+    "i43_importer_own_method_import_order/after.mdk"
+    "L1: import order takes no part; the wildcard written after the interface still leaves the own method answering 101 (#4961)"
+    "101\n",
+  accepts
+    "i44_importer_explicit_method_over_wildcard_standalone/main.mdk"
+    "L2 rung 3 over rung 4: `import ifc.{size}` binds the method; the wildcard's standalone `size` is not it, so 3 then the Int impl's 30"
+    "3\n30\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
@@ -933,145 +588,58 @@ table = [
     pinned = "",
     diag = "takes 1 argument",
   },
-  Row {
-    entry = "x4_prelude_standalone_live_impl_receiver.mdk",
-    label =
-      "L2 rung 2 over rung 5, L5: the own method `isEven` dispatches to its Int impl",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "True\n",
-    diag = "",
-  },
-  Row {
-    entry = "x5_prelude_constrained_standalone_live_impl.mdk",
-    label =
-      "L2 rung 2 over rung 5, L5: the own method `count` dispatches at Box",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "7\n",
-    diag = "",
-  },
-  Row {
-    entry = "x6_prelude_iface_method_unit_main.mdk",
-    label = "L2 rung 2: an own method `println` leaves a `putStr` main alone",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "hi\n",
-    diag = "",
-  },
-  Row {
-    entry = "x7_composite_main_autoprint_no_shadow.mdk",
-    label =
-      "L6: the auto-printed composite `main` shows through the prelude's display",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "(1, abc)\n",
-    diag = "",
-  },
-  Row {
-    entry = "x8_prelude_iface_method_dispatches.mdk",
-    label = "L2 rung 2, L5: the own method `println` dispatches at Box, 42",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "42\n",
-    diag = "",
-  },
-  Row {
-    entry = "x9_prelude_numlit_iface_method_own_impl.mdk",
-    label =
-      "L2 rung 2: the own method `fromInt` types the annotated binding (1005); the literal sum `1 + 2` is 3",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "1005\n3\n",
-    diag = "",
-  },
-  Row {
-    entry = "x10_prelude_numlit_iface_method_declared_only.mdk",
-    label =
-      "L2 rung 2: an own method `fromInt` with no impl leaves `1 + 2` at 3",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "3\n",
-    diag = "",
-  },
-  Row {
-    entry = "x11_println_ordinary_redef_nonunit_main.mdk",
-    label = "L2 rung 2: an own function `println` leaves a `putStr` main alone",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "hi\n",
-    diag = "",
-  },
-  Row {
-    entry = "x12_autoprint_wrap_prelude_pin.mdk",
-    label =
-      "L6: the auto-print wrap denotes the prelude's `println` whatever the module binds; `main = 7` prints 7",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "7\n",
-    diag = "",
-  },
-  Row {
-    entry = "x13_autoprint_wrap_prelude_pin_noimpl.mdk",
-    label =
-      "L6: the same with no impl of the module's `println` method; `main = 1` prints 1",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "1\n",
-    diag = "",
-  },
-  Row {
-    entry = "x14_autoprint_wrap_display_pin.mdk",
-    label =
-      "L6: the wrap's `display` denotes the prelude's whatever the module binds; `main = 7` prints 7",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "7\n",
-    diag = "",
-  },
-  Row {
-    entry = "x15_autoprint_wrap_display_pin_noimpl.mdk",
-    label = "L6: the same with no impl of the module's `display` method",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "7\n",
-    diag = "",
-  },
-  Row {
-    entry = "x17_autoprint_wrap_display_pin_xmod/main.mdk",
-    label =
-      "L6: the same with the colliding `display` method imported from another module",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "7\n",
-    diag = "",
-  },
+  accepts
+    "x4_prelude_standalone_live_impl_receiver.mdk"
+    "L2 rung 2 over rung 5, L5: the own method `isEven` dispatches to its Int impl"
+    "True\n",
+  accepts
+    "x5_prelude_constrained_standalone_live_impl.mdk"
+    "L2 rung 2 over rung 5, L5: the own method `count` dispatches at Box"
+    "7\n",
+  accepts
+    "x6_prelude_iface_method_unit_main.mdk"
+    "L2 rung 2: an own method `println` leaves a `putStr` main alone"
+    "hi\n",
+  accepts
+    "x7_composite_main_autoprint_no_shadow.mdk"
+    "L6: the auto-printed composite `main` shows through the prelude's display"
+    "(1, abc)\n",
+  accepts
+    "x8_prelude_iface_method_dispatches.mdk"
+    "L2 rung 2, L5: the own method `println` dispatches at Box, 42"
+    "42\n",
+  accepts
+    "x9_prelude_numlit_iface_method_own_impl.mdk"
+    "L2 rung 2: the own method `fromInt` types the annotated binding (1005); the literal sum `1 + 2` is 3"
+    "1005\n3\n",
+  accepts
+    "x10_prelude_numlit_iface_method_declared_only.mdk"
+    "L2 rung 2: an own method `fromInt` with no impl leaves `1 + 2` at 3"
+    "3\n",
+  accepts
+    "x11_println_ordinary_redef_nonunit_main.mdk"
+    "L2 rung 2: an own function `println` leaves a `putStr` main alone"
+    "hi\n",
+  accepts
+    "x12_autoprint_wrap_prelude_pin.mdk"
+    "L6: the auto-print wrap denotes the prelude's `println` whatever the module binds; `main = 7` prints 7"
+    "7\n",
+  accepts
+    "x13_autoprint_wrap_prelude_pin_noimpl.mdk"
+    "L6: the same with no impl of the module's `println` method; `main = 1` prints 1"
+    "1\n",
+  accepts
+    "x14_autoprint_wrap_display_pin.mdk"
+    "L6: the wrap's `display` denotes the prelude's whatever the module binds; `main = 7` prints 7"
+    "7\n",
+  accepts
+    "x15_autoprint_wrap_display_pin_noimpl.mdk"
+    "L6: the same with no impl of the module's `display` method"
+    "7\n",
+  accepts
+    "x17_autoprint_wrap_display_pin_xmod/main.mdk"
+    "L6: the same with the colliding `display` method imported from another module"
+    "7\n",
   Row {
     entry = "x18_prelude_standalone_zeroimpls_xmod/main.mdk",
     label =
@@ -1083,28 +651,14 @@ table = [
     pinned = "",
     diag = "no impl of",
   },
-  Row {
-    entry = "x19_prelude_module_alias_escapes_shadow.mdk",
-    label =
-      "L8: `C.eq` reaches the prelude method past the own `eq` through the module alias `import core as C`",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "(False, True)\n",
-    diag = "",
-  },
-  Row {
-    entry = "x20_prelude_member_rename_lands_on_shadow.mdk",
-    label =
-      "L8: `import core.{eq as eqM}` reaches the prelude method past the own `eq`",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "(False, True)\n",
-    diag = "",
-  },
+  accepts
+    "x19_prelude_module_alias_escapes_shadow.mdk"
+    "L8: `C.eq` reaches the prelude method past the own `eq` through the module alias `import core as C`"
+    "(False, True)\n",
+  accepts
+    "x20_prelude_member_rename_lands_on_shadow.mdk"
+    "L8: `import core.{eq as eqM}` reaches the prelude method past the own `eq`"
+    "(False, True)\n",
   Row {
     entry = "x21_prelude_alias_private_helper_reject.mdk",
     label =
@@ -1116,249 +670,94 @@ table = [
     pinned = "",
     diag = "unbound variable",
   },
-  Row {
-    entry = "x22_prelude_alias_constrained_standalone.mdk",
-    label =
-      "L8: `C.clamp` reaches the constrained prelude function through the alias, 10",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "10\n",
-    diag = "",
-  },
-  Row {
-    entry = "x23_prelude_alias_denotes_bare_name.mdk",
-    label =
-      "L8: the module alias and the member rename denote the same prelude `isEven` as the bare name",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "True\n",
-    diag = "",
-  },
-  Row {
-    entry = "x24_prelude_alias_standalone_escapes_shadow.mdk",
-    label =
-      "L8: the bare `isEven` is the own method (False); `C.isEven` is the prelude function (True)",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "(False, True)\n",
-    diag = "",
-  },
-  Row {
-    entry = "x25_prelude_standalone_beside_iface_name_import/main.mdk",
-    label =
-      "L2 rung 5: `import pickc.{Pick}` binds the interface name, not its method, so the bare `fst` is the prelude standalone, 1",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "1\n",
-    diag = "",
-  },
-  Row {
-    entry = "x26_prelude_standalone_beside_iface_name_import_noimpl/main.mdk",
-    label =
-      "L2 rung 5: the same with no `Pick` impl at the receiver's type; the prelude `fst` answers, \"x\"",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "x\n",
-    diag = "",
-  },
-  Row {
-    entry = "x27_prelude_standalone_iface_in_graph_not_imported/main.mdk",
-    label =
-      "L2 rung 5: an interface method another module brings into the graph does not bind this module's bare `fst` (1); the declaring module's own `fst` stays its method (rung 2, 1001)",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "1\n1001\n",
-    diag = "",
-  },
-  Row {
-    entry = "x28_prelude_constrained_via_hub/main.mdk",
-    label =
-      "L3: the prelude's constrained `clamp` reached through `export import core.{clamp}` is the same declaration, context included, 5",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "5\n",
-    diag = "",
-  },
-  Row {
-    entry = "x29_prelude_constrained_via_hub_over_wildcard/main.mdk",
-    label =
-      "L2 rung 3 over rung 4, then L3: the named hub import of the prelude `clamp` beats a wildcard `clamp` and keeps its context, 5",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "5\n",
-    diag = "",
-  },
-  Row {
-    entry = "x30_prelude_constrained_direct_import/main.mdk",
-    label =
-      "L3: a direct `import core.{clamp}` names the prelude declaration, 5",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "5\n",
-    diag = "",
-  },
-  Row {
-    entry = "x31_prelude_method_via_hub/main.mdk",
-    label =
-      "L3: the prelude method `max` re-exported by a hub is still the method, 5",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "5\n",
-    diag = "",
-  },
-  Row {
-    entry = "x32_prelude_constrained_via_hub_wildcard/main.mdk",
-    label =
-      "L3: a wildcard import of the hub binds the prelude `clamp` with its context, 5",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "5\n",
-    diag = "",
-  },
-  Row {
-    entry = "x33_prelude_constrained_via_hub_member_alias/main.mdk",
-    label =
-      "L3: `import hub.{clamp as c}` renames the spelling, not the declaration; `c` keeps the prelude context, 5",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "5\n",
-    diag = "",
-  },
-  Row {
-    entry = "x34_prelude_constrained_via_two_hubs/main.mdk",
-    label =
-      "L3: two re-export hops still name the prelude `clamp`, context included, 5",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "5\n",
-    diag = "",
-  },
-  Row {
-    entry = "x35_prelude_constrained_via_hub_module_alias/main.mdk",
-    label =
-      "L3: `import hub as H` names the same declaration; `H.clamp` keeps the prelude context, 10",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "10\n",
-    diag = "",
-  },
-  Row {
-    entry = "x36_prelude_count_via_hub_module_alias/main.mdk",
-    label =
-      "L3: `H.count` through a module alias of a hub is the prelude `count`, context included, 2",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "2\n",
-    diag = "",
-  },
-  Row {
-    entry = "x37_prelude_println_via_hub_module_alias/main.mdk",
-    label =
-      "L3: `H.println` through a module alias of a hub keeps its `Display` context and prints 5",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "5\n",
-    diag = "",
-  },
-  Row {
-    entry = "x38_prelude_and_own_constrained_via_hub_module_alias/main.mdk",
-    label =
-      "L3: one module alias reaches the hub's own constrained `mine` (2) and its re-exported prelude `clamp` (10)",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "2\n10\n",
-    diag = "",
-  },
-  Row {
-    entry = "x39_prelude_standalone_beside_method_member_alias/main.mdk",
-    label =
-      "L2: `import pickc.{fst as pf}` binds only `pf`; `pf 5` is the method (1005) and the bare `fst` is the prelude standalone, \"x\"",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "1005\nx\n",
-    diag = "",
-  },
-  Row {
-    entry = "x40_prelude_standalone_beside_unused_method_member_alias/main.mdk",
-    label =
-      "L2: an unused member alias of a method binds no bare `fst`; the prelude standalone answers, 1",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "1\n",
-    diag = "",
-  },
-  Row {
-    entry =
-      "x41_prelude_standalone_and_method_member_alias_one_module/main.mdk",
-    label =
-      "L2: in one module the alias `pf` is the method (555, [555]) and the bare `fst` the prelude standalone (1, [1]), applied and as a value",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "555\n1\n[1]\n[555]\n",
-    diag = "",
-  },
-  Row {
-    entry = "x42_prelude_standalone_method_member_alias_other_module/main.mdk",
-    label =
-      "L2: a member alias in another module binds nothing in the entry; the method answers through it (555), the bare `fst` is the prelude's (1)",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "555\n1\n",
-    diag = "",
-  },
-  Row {
-    entry = "x43_method_member_alias_beside_same_spelled_method/main.mdk",
-    label =
-      "L2 rung 3: `pf` is `Pick.fst` (555) and the bare `fst` is the same-spelled `Other.fst` imported by name (777)",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "555\n777\n",
-    diag = "",
-  },
+  accepts
+    "x22_prelude_alias_constrained_standalone.mdk"
+    "L8: `C.clamp` reaches the constrained prelude function through the alias, 10"
+    "10\n",
+  accepts
+    "x23_prelude_alias_denotes_bare_name.mdk"
+    "L8: the module alias and the member rename denote the same prelude `isEven` as the bare name"
+    "True\n",
+  accepts
+    "x24_prelude_alias_standalone_escapes_shadow.mdk"
+    "L8: the bare `isEven` is the own method (False); `C.isEven` is the prelude function (True)"
+    "(False, True)\n",
+  accepts
+    "x25_prelude_standalone_beside_iface_name_import/main.mdk"
+    "L2 rung 5: `import pickc.{Pick}` binds the interface name, not its method, so the bare `fst` is the prelude standalone, 1"
+    "1\n",
+  accepts
+    "x26_prelude_standalone_beside_iface_name_import_noimpl/main.mdk"
+    "L2 rung 5: the same with no `Pick` impl at the receiver's type; the prelude `fst` answers, \"x\""
+    "x\n",
+  accepts
+    "x27_prelude_standalone_iface_in_graph_not_imported/main.mdk"
+    "L2 rung 5: an interface method another module brings into the graph does not bind this module's bare `fst` (1); the declaring module's own `fst` stays its method (rung 2, 1001)"
+    "1\n1001\n",
+  accepts
+    "x28_prelude_constrained_via_hub/main.mdk"
+    "L3: the prelude's constrained `clamp` reached through `export import core.{clamp}` is the same declaration, context included, 5"
+    "5\n",
+  accepts
+    "x29_prelude_constrained_via_hub_over_wildcard/main.mdk"
+    "L2 rung 3 over rung 4, then L3: the named hub import of the prelude `clamp` beats a wildcard `clamp` and keeps its context, 5"
+    "5\n",
+  accepts
+    "x30_prelude_constrained_direct_import/main.mdk"
+    "L3: a direct `import core.{clamp}` names the prelude declaration, 5"
+    "5\n",
+  accepts
+    "x31_prelude_method_via_hub/main.mdk"
+    "L3: the prelude method `max` re-exported by a hub is still the method, 5"
+    "5\n",
+  accepts
+    "x32_prelude_constrained_via_hub_wildcard/main.mdk"
+    "L3: a wildcard import of the hub binds the prelude `clamp` with its context, 5"
+    "5\n",
+  accepts
+    "x33_prelude_constrained_via_hub_member_alias/main.mdk"
+    "L3: `import hub.{clamp as c}` renames the spelling, not the declaration; `c` keeps the prelude context, 5"
+    "5\n",
+  accepts
+    "x34_prelude_constrained_via_two_hubs/main.mdk"
+    "L3: two re-export hops still name the prelude `clamp`, context included, 5"
+    "5\n",
+  accepts
+    "x35_prelude_constrained_via_hub_module_alias/main.mdk"
+    "L3: `import hub as H` names the same declaration; `H.clamp` keeps the prelude context, 10"
+    "10\n",
+  accepts
+    "x36_prelude_count_via_hub_module_alias/main.mdk"
+    "L3: `H.count` through a module alias of a hub is the prelude `count`, context included, 2"
+    "2\n",
+  accepts
+    "x37_prelude_println_via_hub_module_alias/main.mdk"
+    "L3: `H.println` through a module alias of a hub keeps its `Display` context and prints 5"
+    "5\n",
+  accepts
+    "x38_prelude_and_own_constrained_via_hub_module_alias/main.mdk"
+    "L3: one module alias reaches the hub's own constrained `mine` (2) and its re-exported prelude `clamp` (10)"
+    "2\n10\n",
+  accepts
+    "x39_prelude_standalone_beside_method_member_alias/main.mdk"
+    "L2: `import pickc.{fst as pf}` binds only `pf`; `pf 5` is the method (1005) and the bare `fst` is the prelude standalone, \"x\""
+    "1005\nx\n",
+  accepts
+    "x40_prelude_standalone_beside_unused_method_member_alias/main.mdk"
+    "L2: an unused member alias of a method binds no bare `fst`; the prelude standalone answers, 1"
+    "1\n",
+  accepts
+    "x41_prelude_standalone_and_method_member_alias_one_module/main.mdk"
+    "L2: in one module the alias `pf` is the method (555, [555]) and the bare `fst` the prelude standalone (1, [1]), applied and as a value"
+    "555\n1\n[1]\n[555]\n",
+  accepts
+    "x42_prelude_standalone_method_member_alias_other_module/main.mdk"
+    "L2: a member alias in another module binds nothing in the entry; the method answers through it (555), the bare `fst` is the prelude's (1)"
+    "555\n1\n",
+  accepts
+    "x43_method_member_alias_beside_same_spelled_method/main.mdk"
+    "L2 rung 3: `pf` is `Pick.fst` (555) and the bare `fst` is the same-spelled `Other.fst` imported by name (777)"
+    "555\n777\n",
   Row {
     entry = "w1_where_split_values.mdk",
     label =
@@ -1392,17 +791,163 @@ table = [
     pinned = "",
     diag = "must be contiguous",
   },
+  accepts
+    "w4_where_contiguous_control.mdk"
+    "L3 (#5277) control: the same group with the clauses contiguous is accepted; go 0 5 = 5, k = 3"
+    "8\n",
+  accepts
+    "x_gb1_section_right_user_s.mdk"
+    "L1 (MedakaLang/medaka#4952): `(+ _s)` reads the user's local `_s` (10), so [1, 2] becomes [11, 12]"
+    "[11, 12]\n",
+  accepts
+    "x_gb1b_section_left_user_s.mdk"
+    "L1 (MedakaLang/medaka#4952): `(_s + _)` reads the user's local `_s` (10), so [1, 2] becomes [11, 12]"
+    "[11, 12]\n",
+  accepts
+    "x_gb2_toplevel_s_section.mdk"
+    "L1 (MedakaLang/medaka#4827): `(+ _s)` reads the top-level `_s` (5), so `f 1` is 6"
+    "6\n",
+  accepts
+    "x_gb3_refutable_do_binder.mdk"
+    "L1 (MedakaLang/medaka#4955): the parameter `__do_x` (30) is not the refutable bind's binder, so the result is Some (3, 30)"
+    "Some (3, 30)\n",
+  accepts
+    "x_gb4_derive_beside_user_dunder.mdk"
+    "L1: top-level `__x` (7) and `__a0` (9) beside `deriving (Eq, Debug)` are not the derived bodies' binders"
+    "A 1\nTrue\n7\n",
+  accepts
+    "x_gj1_guard_bind_captures_fallthrough.mdk"
+    "L2 rung 1: the `otherwise` fall-through reads the top-level `y` (10), not the `y` bound by `Some y <-` earlier in the chain (MedakaLang/medaka#4080 (guard fall-through capture)), so `f (Some 5)` is 10"
+    "10\n",
+  accepts
+    "x_gj2_loud_two_ys.mdk"
+    "L2 rung 1 / L1: the fall-through `y` is the top-level Float, the parameter Float, or the Int parameter, never the differently typed binder of `Some y <-`: check accepts and each answers its own `y`"
+    "2.5\n7.5\n4\n",
+  accepts
+    "x_gj3_fallthrough_effect_once.mdk"
+    "L2 rung 1: a fall-through that prints runs once, and its `y` is the top-level 10"
+    "fell through\n10\n",
+  accepts
+    "x_gj4_or_pattern_retry_order.mdk"
+    "L2 rung 1: or-pattern alternatives are tried left to right and a failing later guard re-tries the next one; the fall-through `y` is the top-level 10 where an earlier plain bind binds `y`"
+    "200\n300\n0\n201\n301\n10\n10\n",
+  accepts
+    "x_gj5_next_clause_fallthrough.mdk"
+    "L2 rung 1: a clause whose guards all fail falls to the next clause, and the fall-through qualifiers read the parameter `y` (60), not the `y` bound by `Some y <-`"
+    "11\n120\n500\n120\n",
+  accepts
+    "x_gj6_trigger_surface_expressions.mdk"
+    "L2 rung 1: a fall-through naming the captured `y` through an interpolation, record pun, sections, lambda, map literal or pipe reads the top-level 10"
+    "v=10\n10\n11\n20\n11\nv=10\n10\n11\n",
+  accepts
+    "x_gj7_trigger_surface_control.mdk"
+    "L2 rung 1: a fall-through naming the captured `y` inside a nested match, let, do block, if, list, tuple, range or negation reads the top-level 10"
+    "10\n1\n11\n11\nSome 11\n10\n10\n10\n10\n-10\n",
+  accepts
+    "x_gj8_trigger_surface_later_arms.mdk"
+    "L2 rung 1: later arms of the chain read the top-level `y` (10); an arm whose own `let y` shadows it still answers the let's 3 where the capture test over-fires"
+    "10\n99\n3\n",
+  accepts
+    "x_gj9_trigger_surface_index.mdk"
+    "L2 rung 1: an indexed fall-through reads the top-level array `y` (head 7), whose type differs from the Int bound by `Some y <-`"
+    "7\n",
+  accepts
+    "x_gj10_trigger_surface_field.mdk"
+    "L2 rung 1: a field access on the fall-through `y` reads the top-level record (v = 10), whose type differs from the Int bound by `Some y <-`"
+    "10\n",
+  accepts
+    "x_ow1_param_otherwise.mdk"
+    "L2 rung 1 over rung 5 (MedakaLang/medaka#5254): the parameter `otherwise` (41) is the bare name, so `f 41` is 42"
+    "42\n",
+  accepts
+    "x_ow2_let_otherwise.mdk"
+    "L2 rung 1 over rung 5 (MedakaLang/medaka#5254): the let-bound `otherwise` (20 * 2) is the bare name, so `f 20` is 41"
+    "41\n",
+  accepts
+    "x_st1_param_fallthrough_value.mdk"
+    "L2 rung 1 (MedakaLang/medaka#5255): a parameter spelled `__fallthrough__` is an Int binder, not the generated fall-through, so `g 7 1` is 7"
+    "7\n",
+  accepts
+    "x_st2_param_fallthrough_capture.mdk"
+    "L2 rung 1: the guard chain falls through to the next clause, not into the parameter spelled `__fallthrough__`, so `g (u => 99) 0` is 2"
+    "2\n",
+  accepts
+    "x_st3_param_fallthrough_called.mdk"
+    "L2 rung 1: a call of the parameter spelled `__fallthrough__` calls the parameter, so `k (u => 99) 1` is 99"
+    "99\n",
+  accepts
+    "x_st4_param_fallthrough_argument.mdk"
+    "L2 rung 1: the parameter spelled `__fallthrough__` passed as an argument is the argument value, so `apply 42` is 42"
+    "42\n",
+  accepts
+    "x_st5_param_fallthrough_tuple.mdk"
+    "L2 rung 1 (MedakaLang/medaka#4697): the parameter spelled `__fallthrough__` in a tuple is its value, so `apply 42` is (42, 1)"
+    "(42, 1)\n",
   Row {
-    entry = "w4_where_contiguous_control.mdk",
+    entry = "x_st6_param_fallthrough_nonexhaustive.mdk",
     label =
-      "L3 (#5277) control: the same group with the clauses contiguous is accepted; go 0 5 = 5, k = 3",
+      "L2 rung 1: a guard chain with no matching arm traps as nonexhaustive; the parameter spelled `__fallthrough__` does not swallow it, on `run` and in the built binary, exit 1",
     expCheck = "ACCEPT",
-    expRun = "ACCEPT",
+    expRun = "REJECT",
     expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "8\n",
+    mode = PanicsWith,
+    pinned = "runtime error [E-NONEXHAUSTIVE-MATCH]",
     diag = "",
   },
+  Row {
+    entry = "x_st7_param_site_trap.mdk",
+    label =
+      "L2 rung 1: a parameter spelled `__site__` is an Int binder, not the trap site, so `f (0 - 1)` panics with \"neg\" on `run` and in the built binary, exit 1",
+    expCheck = "ACCEPT",
+    expRun = "REJECT",
+    expBuild = "ACCEPT",
+    mode = PanicsWith,
+    pinned = "runtime error [E-PANIC]: neg",
+    diag = "",
+  },
+  accepts
+    "x_st8_param_site_called.mdk"
+    "L2 rung 1: a call of the parameter spelled `__site__` calls the parameter, so `app (s x y ex ey => x + y)` is 2 + 3 = 5"
+    "5\n",
+  accepts
+    "x_st9_param_ft_prefix.mdk"
+    "L2 rung 1: parameters spelled `__ft__x` and `__ft__a` are ordinary binders, so the lines are 7, -7 and (42, 1)"
+    "7\n-7\n(42, 1)\n",
+  accepts
+    "x_pr1_list_neq_toplevel_not.mdk"
+    "L6 MedakaLang/medaka#5328 (a /= over lists called the user's own not): the module's `not _ = False` is not the negation `/=` generates, so `[1] /= [2]` is True"
+    "True\n",
+  accepts
+    "x_pr2_list_neq_param_not.mdk"
+    "L6 MedakaLang/medaka#5328 (a /= over lists called the user's own not): the parameter `not` is not the negation `/=` generates, so `f 2` is True"
+    "True\n",
+  accepts
+    "x_pr3_list_neq_no_shadow.mdk"
+    "L6: with no `not` in scope `[1] /= [1]` is False and `[1] /= [2]` is True"
+    "False True\n",
+  Row {
+    entry = "x_pr4_param_panicat.mdk",
+    label =
+      "L6 (MedakaLang/medaka#5257): the parameter `panicAt` is not the located-panic extern, so `panic \"big\"` panics with \"big\" on `run` and in the built binary, exit 1",
+    expCheck = "ACCEPT",
+    expRun = "REJECT",
+    expBuild = "ACCEPT",
+    mode = PanicsWith,
+    pinned = "runtime error [E-PANIC]: big",
+    diag = "",
+  },
+  accepts
+    "x_pr5_user_display_interpolation.mdk"
+    "L6 (MedakaLang/medaka#3634): a user `display` is not the interpolation's, so the string is `x`"
+    "x\n",
+  accepts
+    "x_pr6_user_defer_then.mdk"
+    "L6 (MedakaLang/medaka#4939): a user `deferThen` is not the `defer` block's, so the result is 20 + 22 = 42"
+    "42\n",
+  accepts
+    "x_pr7_user_slice_inclusive_end.mdk"
+    "L6 (MedakaLang/medaka#4399): a user `sliceInclusiveEnd` is not the inclusive slice's, so `xs.[1..=2]` is [|20, 30|]"
+    "[|20, 30|]\n",
 ]
 
 {- | The diagnostic a rejecting cell owes: for `run` and for `build`, when the
@@ -1449,11 +994,24 @@ data Graded = Graded {
 
 gradeValue : Mode -> String -> Agreement -> String
 gradeValue NoValue _ _ = "-"
+gradeValue PanicsWith pinned a = gradePanic pinned a
 gradeValue AllExact pinned a =
   if a.runCode /= 0 || a.buildCode /= 0 then
     "n/a"
   else if a.runOut == a.binOut && a.runOut == pinned then
     if binaryRanClean a then "ok" else "BINPANIC"
+  else
+    "DIFF"
+
+gradePanic : String -> Agreement -> String
+gradePanic pinned a =
+  let exits = a.runCode == 1 && a.binCode == 1
+  let silent = a.runOut == "" && a.binOut == ""
+  if exits
+    && silent
+    && contains pinned a.runErr
+    && contains pinned a.binErr then
+    "ok"
   else
     "DIFF"
 

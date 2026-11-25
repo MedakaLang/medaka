@@ -1,5 +1,5 @@
 # META
-source_lines=76
+source_lines=77
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Decl(..), ExternDecl(..), Ty(..)}
@@ -8,7 +8,7 @@ import types.runtime_abi_data.{runtimeAbiRows}
 import types.runtime_grants.{runtimePathCount}
 import types.repr.{ppTy}
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
-import support.util.{listLen, escStr, joinWith}
+import support.util.{listLen, escStr, joinWith, sentinelExternName}
 
 export
 runtimeAbiIndex : OrdMap CallableShape
@@ -57,10 +57,11 @@ runtimeRowsFromSource : List Decl -> List (String, CallableShape)
 runtimeRowsFromSource [] = []
 runtimeRowsFromSource ((DExtern ed) :: rest) =
   let shape = sourceShape ed.edTy
+  let name = sentinelExternName ed.edName
   (
-      ed.edName,
+      name,
       { shape |
-        loweredCoreArity = shape.writtenValueArity + runtimePathCount ed.edName,
+        loweredCoreArity = shape.writtenValueArity + runtimePathCount name,
       },
     )
     :: runtimeRowsFromSource rest
@@ -86,7 +87,7 @@ renderRow (name, s) =
 (DUse false (UseGroup ("types" "runtime_grants") ((mem "runtimePathCount" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "ppTy" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "escStr" false) (mem "joinWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "escStr" false) (mem "joinWith" false) (mem "sentinelExternName" false))))
 (DTypeSig true "runtimeAbiIndex" (TyApp (TyCon "OrdMap") (TyCon "CallableShape")))
 (DFunDef false "runtimeAbiIndex" () (EApp (EApp (EVar "omFromPairs") (EVar "runtimeAbiRows")) (EVar "omEmpty")))
 (DTypeSig true "runtimeAbi" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CallableShape"))))
@@ -111,7 +112,7 @@ renderRow (name, s) =
 (DFunDef false "sourceShape" ((PVar "ty")) (EBlock (DoLet false false (PTuple (PVar "params") (PVar "ret")) (EApp (EVar "signatureHeads") (EVar "ty"))) (DoLet false false (PVar "arity") (EApp (EVar "listLen") (EVar "params"))) (DoExpr (ERecordCreate "CallableShape" ((fa "writtenValueArity" (EVar "arity")) (fa "loweredCoreArity" (EVar "arity")) (fa "parameterHeads" (EVar "params")) (fa "resultHead" (EVar "ret")) (fa "canonicalSignature" (EBinOp "++" (ELit (LString "v1:")) (EApp (EVar "ppTy") (EVar "ty")))))))))
 (DTypeSig true "runtimeRowsFromSource" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CallableShape")))))
 (DFunDef false "runtimeRowsFromSource" ((PList)) (EListLit))
-(DFunDef false "runtimeRowsFromSource" ((PCons (PCon "DExtern" (PVar "ed")) (PVar "rest"))) (EBlock (DoLet false false (PVar "shape") (EApp (EVar "sourceShape") (EFieldAccess (EVar "ed") "edTy"))) (DoExpr (EBinOp "::" (ETuple (EFieldAccess (EVar "ed") "edName") (ERecordUpdate (EVar "shape") ((fa "loweredCoreArity" (EBinOp "+" (EFieldAccess (EVar "shape") "writtenValueArity") (EApp (EVar "runtimePathCount") (EFieldAccess (EVar "ed") "edName"))))))) (EApp (EVar "runtimeRowsFromSource") (EVar "rest"))))))
+(DFunDef false "runtimeRowsFromSource" ((PCons (PCon "DExtern" (PVar "ed")) (PVar "rest"))) (EBlock (DoLet false false (PVar "shape") (EApp (EVar "sourceShape") (EFieldAccess (EVar "ed") "edTy"))) (DoLet false false (PVar "name") (EApp (EVar "sentinelExternName") (EFieldAccess (EVar "ed") "edName"))) (DoExpr (EBinOp "::" (ETuple (EVar "name") (ERecordUpdate (EVar "shape") ((fa "loweredCoreArity" (EBinOp "+" (EFieldAccess (EVar "shape") "writtenValueArity") (EApp (EVar "runtimePathCount") (EVar "name"))))))) (EApp (EVar "runtimeRowsFromSource") (EVar "rest"))))))
 (DFunDef false "runtimeRowsFromSource" ((PCons (PCon "DAttrib" PWild (PVar "inner")) (PVar "rest"))) (EApp (EVar "runtimeRowsFromSource") (EBinOp "::" (EVar "inner") (EVar "rest"))))
 (DFunDef false "runtimeRowsFromSource" ((PCons PWild (PVar "rest"))) (EApp (EVar "runtimeRowsFromSource") (EVar "rest")))
 (DTypeSig true "renderRuntimeAbi" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CallableShape"))) (TyCon "String")))
@@ -126,7 +127,7 @@ renderRow (name, s) =
 (DUse false (UseGroup ("types" "runtime_grants") ((mem "runtimePathCount" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "ppTy" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "escStr" false) (mem "joinWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "escStr" false) (mem "joinWith" false) (mem "sentinelExternName" false))))
 (DTypeSig true "runtimeAbiIndex" (TyApp (TyCon "OrdMap") (TyCon "CallableShape")))
 (DFunDef false "runtimeAbiIndex" () (EApp (EApp (EVar "omFromPairs") (EVar "runtimeAbiRows")) (EVar "omEmpty")))
 (DTypeSig true "runtimeAbi" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CallableShape"))))
@@ -151,7 +152,7 @@ renderRow (name, s) =
 (DFunDef false "sourceShape" ((PVar "ty")) (EBlock (DoLet false false (PTuple (PVar "params") (PVar "ret")) (EApp (EVar "signatureHeads") (EVar "ty"))) (DoLet false false (PVar "arity") (EApp (EVar "listLen") (EVar "params"))) (DoExpr (ERecordCreate "CallableShape" ((fa "writtenValueArity" (EVar "arity")) (fa "loweredCoreArity" (EVar "arity")) (fa "parameterHeads" (EVar "params")) (fa "resultHead" (EVar "ret")) (fa "canonicalSignature" (EBinOp "++" (ELit (LString "v1:")) (EApp (EVar "ppTy") (EVar "ty")))))))))
 (DTypeSig true "runtimeRowsFromSource" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CallableShape")))))
 (DFunDef false "runtimeRowsFromSource" ((PList)) (EListLit))
-(DFunDef false "runtimeRowsFromSource" ((PCons (PCon "DExtern" (PVar "ed")) (PVar "rest"))) (EBlock (DoLet false false (PVar "shape") (EApp (EVar "sourceShape") (EFieldAccess (EVar "ed") "edTy"))) (DoExpr (EBinOp "::" (ETuple (EFieldAccess (EVar "ed") "edName") (ERecordUpdate (EVar "shape") ((fa "loweredCoreArity" (EBinOp "+" (EFieldAccess (EVar "shape") "writtenValueArity") (EApp (EVar "runtimePathCount") (EFieldAccess (EVar "ed") "edName"))))))) (EApp (EVar "runtimeRowsFromSource") (EVar "rest"))))))
+(DFunDef false "runtimeRowsFromSource" ((PCons (PCon "DExtern" (PVar "ed")) (PVar "rest"))) (EBlock (DoLet false false (PVar "shape") (EApp (EVar "sourceShape") (EFieldAccess (EVar "ed") "edTy"))) (DoLet false false (PVar "name") (EApp (EVar "sentinelExternName") (EFieldAccess (EVar "ed") "edName"))) (DoExpr (EBinOp "::" (ETuple (EVar "name") (ERecordUpdate (EVar "shape") ((fa "loweredCoreArity" (EBinOp "+" (EFieldAccess (EVar "shape") "writtenValueArity") (EApp (EVar "runtimePathCount") (EVar "name"))))))) (EApp (EVar "runtimeRowsFromSource") (EVar "rest"))))))
 (DFunDef false "runtimeRowsFromSource" ((PCons (PCon "DAttrib" PWild (PVar "inner")) (PVar "rest"))) (EApp (EVar "runtimeRowsFromSource") (EBinOp "::" (EVar "inner") (EVar "rest"))))
 (DFunDef false "runtimeRowsFromSource" ((PCons PWild (PVar "rest"))) (EApp (EVar "runtimeRowsFromSource") (EVar "rest")))
 (DTypeSig true "renderRuntimeAbi" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CallableShape"))) (TyCon "String")))

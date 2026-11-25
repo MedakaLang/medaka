@@ -461,7 +461,7 @@ lowerErasedClause facts pats body
       [orTested facts pats lowered [miss]]
   | otherwise = [(pats, lower facts body)]
 
--- Whether [e] can reach the `__fallthrough__` sentinel of its own clause: a
+-- Whether [e] can reach the fall-through sentinel of its own clause: a
 -- lambda's body belongs to the lambda.
 cFallsThrough : CExpr -> Bool
 cFallsThrough (CVar x _) = x == fallthroughName
@@ -2329,11 +2329,13 @@ siteTrapCalls facts prog =
   let twins = indexTwins (topFunNames prog omEmpty)
   map (siteTrapDecl facts twins) prog
 
--- The Core IR cannot tell the `panic` extern from a local of the same name, so
--- a declaration that binds `panic` anywhere keeps every `panic` call as it was.
+-- The Core IR cannot tell the `panic` or `panicAt` extern from a local of the
+-- same name, so a declaration that binds either anywhere keeps every `panic`
+-- call as it was.
 siteTrapDecl : ProgramFacts -> OrdMap String -> Decl -> Decl
 siteTrapDecl facts twins d =
-  let panicFree = not (contains "panic" (declBinders d))
+  let binders = declBinders d
+  let panicFree = not (contains "panic" binders || contains "panicAt" binders)
   match mapProg (siteTrapExpr facts panicFree twins) [d]
     [d2] => d2
     _ => d

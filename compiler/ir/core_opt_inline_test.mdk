@@ -1,3 +1,4 @@
+import support.util.{fallthroughName}
 import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue}
 import string.{contains}
 import frontend.ast.{
@@ -290,7 +291,7 @@ shiftBody =
     (CIf
       (CVar coreOtherwise AGlobal)
       (mkApp (CVar "kern" AGlobal) [CVar "x" AGlobal, CVar "k" AGlobal])
-      (mkApp (CVar "__fallthrough__" AGlobal) [CLit LUnit]))
+      (mkApp (CVar fallthroughName AGlobal) [CLit LUnit]))
 
 -- The callee with its body as given; the table holds it with the otherwise arm
 -- decided.
@@ -301,7 +302,7 @@ shiftWith body = Callee {
     PVar "k" noDeclLoc (BinderId "t" 900002),
   ],
   ceBody = body,
-  ceFree = ["kern", "panic", coreOtherwise, "__fallthrough__"],
+  ceFree = ["kern", "panic", coreOtherwise, fallthroughName],
   ceSigned = None,
   ceBranches = True,
   ceFallsThrough = readsFallthrough body,

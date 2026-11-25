@@ -36,7 +36,7 @@ withTarget runtimeSrc preludeSrc targetPath = match readFile targetPath
   Ok targetSrc =>
     putStr
       (resolveToLines
-        (parse runtimeSrc)
+        (desugar (parse runtimeSrc))
         (parse preludeSrc)
         (desugar (parse targetSrc)))
   Err msg => ePutStrLn msg

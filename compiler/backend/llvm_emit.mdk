@@ -184,7 +184,6 @@ import support.util.{
   filterList,
   anyList,
   startsWith,
-  fallthroughName,
   dedup,
   dedupBy,
   lenKey,
@@ -290,8 +289,8 @@ import list.{zip}
 import backend.emit_support.{
   bindNameMap,
   moduleInitBinds,
-  ftPrefix,
   ftLabelOf,
+  isFallthroughSentinel,
   labelFallthrough,
   rngBound,
   appParts,
@@ -357,15 +356,9 @@ data GapMode = Strict | Record
 -- still built exactly as before, so any occurrence that does NOT take this path —
 -- an escaping occurrence, a partial or over-application — reads an unchanged
 -- closure value.
---
--- is this CVar name the fall-through sentinel — either BARE (`__fallthrough__`, no
--- enclosing clause chain) or LABELLED by emit_support's `labelFallthrough`
--- (`__ft__<block>`, "resume at that clause's block")?
-isFallthroughVar : String -> Bool
-isFallthroughVar x = x == fallthroughName || startsWith ftPrefix x
 
 -- lower the fall-through sentinel: a LABELLED one branches to the next clause's
--- block; a BARE one (single-clause fn, or a `__fallthrough__` under a CLam, which
+-- block; a BARE one (single-clause fn, or a sentinel under a CLam, which
 -- labelFallthrough deliberately does not enter) has no next clause, so the guard
 -- chain is non-exhaustive → @mdk_nonexhaustive_match, the same abort the interpreter
 -- and the EMatch decision tree raise for an unmatched scrutinee.  `@mdk_nonexhaustive_match`
@@ -1240,10 +1233,9 @@ isKnownFn e name = match !e.knownFnMap
 -- Canonicalize a referenced function name to the actual emitted symbol.  An emit
 -- driver that runs `mangleUnits` BEFORE `elaborateModules` renames every prelude
 -- definition `core__<name>` while `elaborateModules` SYNTHESIZES bare references
--- afterwards — notably the `/=` rewrite (`typecheck.mdk` binopMethodApp)
--- which builds `EApp (EVar "not") …`.  Such a bare prelude name is absent from the
+-- afterwards.  Such a bare prelude name is absent from the
 -- `core__`-keyed known-fn table → it falls through to a closure-load and the emitter
--- aborts `unbound variable 'not'`.  The repair: a bare name that is not a known fn
+-- aborts `unbound variable '<name>'`.  The repair: a bare name that is not a known fn
 -- but whose `core__`-mangled form IS resolves to the mangled symbol.  A name already
 -- known (incl. a user `core__`-collision) is returned unchanged, and a genuinely
 -- unbound name still falls through to the original gap.
@@ -1767,8 +1759,9 @@ staticWords e env xs = map (x => fst (emitStaticData e env x)) xs
 --
 -- The math/bound constants (`pi`/`e`/`intMaxBound`/…) are ordinary PRELUDE
 -- bindings, so a LOCAL of the same name must shadow them — check the local env
--- FIRST for those.  (`True`/`False`/`otherwise` and constructors are reserved
--- value keywords a local can never rebind, so they stay ahead of the env check.)
+-- FIRST for those; `otherwise` is one of them (a local `otherwise` is that local,
+-- and the prelude's reaches the emitter under its core-encoded name).  `True`/`False`
+-- and constructors are reserved, so they stay ahead of the env check.
 -- This matters for real code: the self-hosted lexer uses `e` as a parameter name
 -- pervasively (`let e = identEnd …`); intercepting it as Euler's number wrecked
 -- every `substr … e` call (B1 bootstrap bug).
@@ -1778,8 +1771,6 @@ emitVar e env x =
     ("3", LTBool)
   else if x == "False" then
     ("1", LTBool)
-  else if x == "otherwise" then
-    ("3", LTBool)
   else if isLocal env x then
     lookupVarG e env x
   else if isConstantName e x then
@@ -4083,7 +4074,7 @@ type ExternEmitter = Emit -> OrdMap (String, LTy) -> String -> List CExpr -> (St
 
 -- The emitter for a family a saturated call dispatches through.  `LlvmRefCell`,
 -- `LlvmConstant` and `LlvmFallthrough` have none: `emitApp`, `emitVar` and
--- `isFallthroughVar` match those names at their own sites.
+-- `isFallthroughSentinel` match those names at their own sites.
 externEmitter : LlvmFamily -> Option ExternEmitter
 externEmitter LlvmStr = Some emitStrExtern
 externEmitter LlvmNum = Some emitNumExtern
@@ -6543,7 +6534,7 @@ emitAppBody e env app =
             ""
             (bareMethodDeclaredArity e fname)
             argOps
-        else if isFallthroughVar fname then
+        else if isFallthroughSentinel fname then
           emitFallthrough e fname
         else
           emitIndirect e env hd args mode
@@ -8878,7 +8869,7 @@ emitClauseTree e env arity clauses outer site =
 -- Emit the clauses as a CHAIN of single-clause decision trees sharing one result
 -- slot + end label.  Each clause passes the NEXT clause's
 -- entry block to emitTree, so a pattern miss (CTFail) or a guard fallthrough
--- (`__fallthrough__`) resumes the next clause — the interpreter's "try next
+-- (the fall-through sentinel) resumes the next clause — the interpreter's "try next
 -- clause" semantics.  The scrutinee is emitted ONCE, before the chain.  (A lone
 -- clause degenerates to the historical single-tree path: no next label → CTFail
 -- stays `unreachable`, fallthrough stays oob.)
@@ -8905,7 +8896,7 @@ emitClauseChain e env arity xs0 roots slot endL rty outer site = go xs0
     go [] = ()
     go (c :: rest) =
       let nextL = chainNextLabel e rest outer
-      -- Stamp this clause's next-clause label INTO its `__fallthrough__` sentinels
+      -- Stamp this clause's next-clause label INTO its fall-through sentinels
       -- (emit_support's labelFallthrough) before building the arms, so the sentinel
       -- lowers to `br %nextL` from the var name alone.  Leaving the sentinel
       -- bare and having emitFallthrough read a module-level fallthrough Ref — which
@@ -10033,13 +10024,13 @@ emitTree : Emit ->
 -- (`emitFailTrap`: E-NONEXHAUSTIVE-MATCH or E-LET-REFUTE, located as the
 -- interpreter's message is) before the `unreachable`, mirroring the div-by-zero
 -- trap.  (The GUARD-chain half of "try the
--- next clause" is NOT this arm — that is the `__fallthrough__` sentinel, lowered by
+-- next clause" is NOT this arm — that is the fall-through sentinel, lowered by
 -- emitFallthrough from the label stamped into the node.)
 --
 -- `ftL` is a PLAIN PARAMETER, not ambient state (issue #354).  A
 -- module-level Ref that four entry points save+NULL+restore makes "is the
 -- fallthrough live here?" a whole-call-graph question — the exact shape that made the
--- `__fallthrough__` sentinel branch to @mdk_oob instead of the next clause (a run≠build
+-- fall-through sentinel branch to @mdk_oob instead of the next clause (a run≠build
 -- miscompile, fixed 2026-07-13 by moving THAT label into the node).  Threading it makes
 -- the answer local and the hazard structurally impossible: an entry point that means
 -- "a miss here is a genuine abort" passes "" and cannot forget to restore.

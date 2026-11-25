@@ -1,10 +1,13 @@
 allFunDefNames : List Decl -> List String
 applyRenames : List String -> List Decl -> List Decl
+armBinds : String -> Arm -> Bool
 armBound : Arm -> List String
 armVars : Arm -> List String
+bindsLocalName : String -> List Decl -> Bool
 collectVars : Expr -> List String
 constrainedAdd : String -> Ty -> List String -> List String
 constrainedFnNames : List Decl -> List String
+declBindsLocal : String -> Decl -> Bool
 declBodies : Decl -> List Expr
 declDefines : Decl -> List String
 declExternalRefs : Decl -> List String
@@ -13,29 +16,37 @@ declRefs : Decl -> List String
 doStmtBound : DoStmt -> List String
 doStmtVars : DoStmt -> List String
 droppablePreludeFns : List Decl -> List String
+exprBindsLocal : String -> Expr -> Bool
 externalRefs : List Decl -> List String
+fieldAssignBinds : String -> FieldAssign -> Bool
 fieldAssignBound : FieldAssign -> List String
 fieldAssignVars : FieldAssign -> List String
+funClauseBinds : String -> FunClause -> Bool
 funClauseBody : FunClause -> Expr
 funClauseBound : FunClause -> List String
 funClauseVars : FunClause -> List String
+guardArmBinds : String -> GuardArm -> Bool
 guardArmBound : GuardArm -> List String
 guardArmVars : GuardArm -> List String
+guardBinds : String -> Guard -> Bool
 guardBound : Guard -> List String
 guardVars : Guard -> List String
 ifaceMethodBodies : IfaceMethod -> List Expr
 implMethodBody : ImplMethod -> Expr
 implMethodNameOf : ImplMethod -> String
 interfaceMethodNames : List Decl -> List String
+interpBinds : String -> InterpPart -> Bool
 interpBound : InterpPart -> List String
 interpVars : InterpPart -> List String
 keepIn : List String -> List String -> List String
 keepNotIn : List String -> List String -> List String
+letBindBinds : String -> LetBind -> Bool
 letBindBodies : LetBind -> List Expr
 letBindBound : LetBind -> List String
 letBindVars : LetBind -> List String
 localBoundExpr : Expr -> List String
 localBoundNames : List Decl -> List String
+mapLitPairBinds : String -> (Expr, Expr) -> Bool
 mapLitPairBound : (Expr, Expr) -> List String
 mapLitPairVars : (Expr, Expr) -> List String
 markDecl : Map String Unit -> Map String Unit -> Decl -> Decl
@@ -46,6 +57,7 @@ markVar : Map String Unit -> Map String Unit -> String -> Expr
 markWith : List String -> List String -> List String -> List Decl -> List Decl
 markWithPrelude : List Decl -> List Decl -> List Decl
 markerFor : List Decl -> List Decl -> List Decl
+patsBindName : String -> List Pat -> Bool
 preludePlainFnNames : List Decl -> List String
 preludeStandaloneSet : List Decl -> Map String Unit
 preludeStandaloneShadows : List Decl -> List Decl -> List (String, String, Option Loc)
@@ -55,5 +67,6 @@ renameVar : List String -> Expr -> Expr
 shadowRename : List String -> List Decl -> List Decl
 shadowRenames : List String -> List Decl -> List String
 shadowedMethodsOf : Map String Unit -> String -> List IfaceMethod -> List (String, String, Option Loc)
+stmtBinds : String -> DoStmt -> Bool
 subName : List String -> String -> String
 userValueNames : List Decl -> List String

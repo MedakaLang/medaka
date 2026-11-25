@@ -12,6 +12,7 @@ import frontend.exhaust.{
   buildOracle,
   buildOracleOver,
   builtinOracle,
+  checkGuardExhaustivenessWith,
   oracleAccEmpty,
   oracleAccExtend,
   desugarPat,
@@ -67,6 +68,33 @@ check () = match fixtureFiles "test/exhaust_fixtures"
     ]
 
 test "exhaust: guard warnings match each fixture's .expected" = check ()
+
+countAsk : Ref Int -> Bool
+countAsk asked =
+  asked := !asked + 1
+  False
+
+-- (warning count, how many times the guard pass asked whether `otherwise` is
+-- bound); the count is forced before the cell is read.
+otherwiseAsks : String -> (Int, Int)
+otherwiseAsks src =
+  let asked = Ref 0
+  let warns = checkGuardExhaustivenessWith (_ => countAsk asked) [] (parse src)
+  let n = length warns
+  (n, !asked)
+
+test "a module with no guard spelled otherwise never asks whether it is bound" =
+  expectEqual
+    0
+    (snd
+      (otherwiseAsks "g : Int -> Int\ng x\n  | x > 100 = 1\n  | x > 5 = 2\n"))
+
+test "a guard spelled otherwise asks whether it is bound" =
+  expectAtLeast
+    1
+    (snd
+      (otherwiseAsks
+        "g : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n"))
 
 readBuiltinOracle : Int -> Int -> Int
 readBuiltinOracle 0 found = found

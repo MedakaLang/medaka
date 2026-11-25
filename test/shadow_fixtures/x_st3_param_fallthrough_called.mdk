@@ -1,0 +1,7 @@
+-- L1/L2: a call of the parameter spelled `__fallthrough__` calls the parameter
+k : (Unit -> Int) -> Int -> Int
+k __fallthrough__ n
+  | n > 0 = __fallthrough__ ()
+k _ n = 0 - n
+
+main = println (k (u => 99) 1)
