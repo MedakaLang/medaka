@@ -8,12 +8,14 @@
    hello of a HelloRetryRequest is the first with a cookie extension and
    nothing else.
 
-   The offer is a function of a version floor and a list of ALPN names. The
-   pinned hello (floor TLS 1.3, no ALPN, `testkit.engine_session.pinnedHello`)
-   is the ClientHello a client that speaks TLS 1.3 alone sends: the layout
-   rows and the recording hold it. The default hello, whose floor is TLS 1.2,
-   is held to its own layout and read back as an `Offer` against lists typed
-   here.
+   The offer is a function of a version floor, a list of AEADs and a list of
+   ALPN names. The pinned hello (floor TLS 1.3, ChaCha20-Poly1305 alone, no
+   ALPN, `testkit.engine_session.pinnedHello`) is the ClientHello a client
+   that speaks TLS 1.3 with that AEAD alone sends: the layout rows and the
+   recording hold it. The default hello, whose floor is TLS 1.2 and whose
+   AEADs are those of `configFor`, is held to its own layout and read back as
+   an `Offer` against lists typed here, as is the offer of each other list of
+   AEADs.
 
    The rows titled `domain:` are pure and run under both engines. The row
    that reads the recording runs natively: the ClientHello the recorded
@@ -28,8 +30,11 @@ import test.{
   fail,
 }
 import test_process.{underRoot}
+import xcrypto.lib.aead.{Aead(..)}
 import xcrypto.lib.x25519.{publicKey, publicKeyBytes}
 import x509.lib.names.{ServerIdentity, serverIdentity}
+import lib.codec_error.{CodecError(..)}
+import lib.engine.{Config(..), configFor}
 import lib.client_hello.{
   EntropyRefusal(..),
   HandshakeEntropy,
@@ -56,10 +61,14 @@ import testkit.build.{
   uint8,
   vectorOf,
 }
-import testkit.engine_session.{pinnedHello}
+import testkit.engine_session.{pinnedCiphers, pinnedHello}
 import testkit.loopback.{Recording(..), entropyFor, entropyPublic, recordingOf}
 
 -- # The inputs
+
+-- | The AEADs the default configuration offers, in its order.
+defaultAeads : List Aead
+defaultAeads = (configFor []).ciphers
 
 -- | 96 bytes of entropy for the rows that need no recording.
 seed : Bytes
@@ -211,9 +220,9 @@ test "domain: 95 bytes are EntropyShort, 97 bytes are EntropyLong, and an empty 
     refusalRow (EntropyShort 0) empty,
   ]
 
-test "domain: the offer of the floor TLS 1.3 is one suite, one group, TLS 1.3, and the eight schemes in order" = expectAll
+test "domain: the offer of the floor TLS 1.3 with ChaCha20-Poly1305 alone is one suite, one group, TLS 1.3, and the eight schemes in order" = expectAll
   [
-    expectEqual [0x1303] (offeredSuites Tls13),
+    expectEqual [0x1303] (offeredSuites Tls13 pinnedCiphers),
     expectEqual [0x001d] offeredGroups,
     expectEqual [0x0304] (offeredVersions Tls13),
     expectEqual
@@ -221,13 +230,47 @@ test "domain: the offer of the floor TLS 1.3 is one suite, one group, TLS 1.3, a
       offeredSchemes,
   ]
 
-test "domain: the offer of the floor TLS 1.2 names both versions, the TLS 1.3 suite first and then the two ChaCha20-Poly1305 suites of TLS 1.2, and the one group" = expectAll
+test "domain: the offer of the floor TLS 1.2 with ChaCha20-Poly1305 alone names both versions, the TLS 1.3 suite first and then the two ChaCha20-Poly1305 suites of TLS 1.2, and the one group" = expectAll
   [
-    expectEqual [0x1303, 0xcca9, 0xcca8] (offeredSuites Tls12),
+    expectEqual [0x1303, 0xcca9, 0xcca8] (offeredSuites Tls12 pinnedCiphers),
     expectEqual [0x001d] offeredGroups,
     expectEqual [0x0304, 0x0303] (offeredVersions Tls12),
     expectEqual [0x0303, 0x0304] (map versionCode [Tls12, Tls13]),
   ]
+
+test "domain: the default offer is ChaCha20-Poly1305 then AES-128-GCM in each version: the two TLS 1.3 suites, then under TLS 1.2 the ChaCha20-Poly1305 suites and the AES-128-GCM suites, ECDSA before RSA" = expectAll
+  [
+    expectEqual [ChaCha20Poly1305, Aes128Gcm] defaultAeads,
+    expectEqual [0x1303, 0x1301] (offeredSuites Tls13 defaultAeads),
+    expectEqual
+      [0x1303, 0x1301, 0xcca9, 0xcca8, 0xc02b, 0xc02f]
+      (offeredSuites Tls12 defaultAeads),
+  ]
+
+test "domain: AES-128-GCM alone offers its TLS 1.3 suite, and under TLS 1.2 its ECDSA suite and then its RSA suite" = expectAll
+  [
+    expectEqual [0x1301] (offeredSuites Tls13 [Aes128Gcm]),
+    expectEqual [0x1301, 0xc02b, 0xc02f] (offeredSuites Tls12 [Aes128Gcm]),
+  ]
+
+test "domain: the AEADs are offered in the order given, TLS 1.3 suites before TLS 1.2 suites, and an AEAD named twice is offered once, at its first place" = expectAll
+  [
+    expectEqual
+      [0x1301, 0x1303, 0xc02b, 0xc02f, 0xcca9, 0xcca8]
+      (offeredSuites Tls12 [Aes128Gcm, ChaCha20Poly1305]),
+    expectEqual
+      [0x1303, 0xcca9, 0xcca8]
+      (offeredSuites Tls12 [ChaCha20Poly1305, ChaCha20Poly1305]),
+    expectEqual
+      [0x1301, 0x1303, 0xc02b, 0xc02f, 0xcca9, 0xcca8]
+      (offeredSuites Tls12 [Aes128Gcm, ChaCha20Poly1305, Aes128Gcm]),
+    expectEqual [0x1301] (offeredSuites Tls13 [Aes128Gcm, Aes128Gcm]),
+  ]
+
+test "domain: no AEAD offers no suite under either floor" = expectAll [
+  expectEqual [] (offeredSuites Tls13 []),
+  expectEqual [] (offeredSuites Tls12 []),
+]
 
 -- # The default hello
 
@@ -267,7 +310,7 @@ defaultFor protocols host = do
   entropy <- mapErr (why => "the entropy: \{debug why}") entropyOfSeed
   mapErr
     (why => "the message: \{debug why}")
-    (clientHelloMessage Tls12 protocols identity entropy None)
+    (clientHelloMessage Tls12 defaultAeads protocols identity entropy None)
 
 -- | The default hello expected for `host` offering `protocols`.
 defaultExpected : List String -> Bytes
@@ -275,12 +318,12 @@ defaultExpected protocols = match entropyPublic seed
   None => panic "the seed holds no private key"
   Some key =>
     helloOf
-      [0x1303, 0xcca9, 0xcca8]
+      [0x1303, 0x1301, 0xcca9, 0xcca8, 0xc02b, 0xc02f]
       ([serverNamePart "localhost", groupsPart, formatsPart, schemesPart]
         ++ alpnParts protocols
         ++ [masterPart, bothVersionsPart, sharePart key, renegotiationPart])
 
-test "domain: the default hello offers both versions and the three suites, with ec_point_formats, extended_master_secret and renegotiation_info, in ascending type order" =
+test "domain: the default hello offers both versions and the six suites, with ec_point_formats, extended_master_secret and renegotiation_info, in ascending type order" =
   expectEqual (Ok (defaultExpected [])) (defaultFor [] "localhost")
 
 test "domain: the default hello with ALPN names holds the extension between the schemes and extended_master_secret" = expectAll
@@ -293,15 +336,25 @@ test "domain: the default hello with ALPN names holds the extension between the 
       (defaultFor ["http/1.1"] "localhost"),
   ]
 
--- | The offer read back from the hello of `floor` and `protocols`.
-offerRead : Version -> List String -> Result String Offer
-offerRead floor protocols = do
+-- | The hello of `floor` for the AEADs `aeads` and the names `protocols`.
+helloFor : Version -> List Aead -> List String -> Result String Bytes
+helloFor floor aeads protocols = do
   identity <- identityOf "localhost"
   entropy <- mapErr (why => "the entropy: \{debug why}") entropyOfSeed
-  hello <- mapErr
+  mapErr
     (why => "the message: \{debug why}")
-    (clientHelloMessage floor protocols identity entropy None)
+    (clientHelloMessage floor aeads protocols identity entropy None)
+
+-- | The offer read back from the hello of `floor` for `aeads` and `protocols`.
+offerReadFor : Version -> List Aead -> List String -> Result String Offer
+offerReadFor floor aeads protocols = do
+  hello <- helloFor floor aeads protocols
   mapErr (why => "the offer: \{debug why}") (offerOf hello)
+
+-- | The offer read back from the hello of `floor` and `protocols` of the
+-- default AEADs.
+offerRead : Version -> List String -> Result String Offer
+offerRead floor = offerReadFor floor defaultAeads
 
 -- | What an offer read back holds of what was offered: its versions, suites,
 -- groups listed, groups shared, and names.
@@ -323,27 +376,55 @@ offered o = Held {
   heldProtocols = o.sentProtocols,
 }
 
-test "domain: the default hello read back offers TLS 1.3 and 1.2, the three suites, x25519 listed and shared, and no ALPN name" =
+test "domain: the default hello read back offers TLS 1.3 and 1.2, the six suites, x25519 listed and shared, and no ALPN name" =
   expectEqual
     (Ok Held {
       heldVersions = [0x0304, 0x0303],
-      heldSuites = [0x1303, 0xcca9, 0xcca8],
+      heldSuites = [0x1303, 0x1301, 0xcca9, 0xcca8, 0xc02b, 0xc02f],
       heldGroups = [0x001d],
       heldShares = [0x001d],
       heldProtocols = [],
     })
     (map offered (offerRead Tls12 []))
 
-test "domain: the hello of the floor TLS 1.3 read back offers TLS 1.3, one suite, and x25519 listed and shared" =
-  expectEqual
-    (Ok Held {
-      heldVersions = [0x0304],
-      heldSuites = [0x1303],
-      heldGroups = [0x001d],
-      heldShares = [0x001d],
-      heldProtocols = [],
-    })
-    (map offered (offerRead Tls13 []))
+test "domain: the hello of the floor TLS 1.3 read back offers TLS 1.3, the suite of each AEAD of the list, and x25519 listed and shared" = expectAll
+  [
+    expectEqual
+      (Ok Held {
+        heldVersions = [0x0304],
+        heldSuites = [0x1303],
+        heldGroups = [0x001d],
+        heldShares = [0x001d],
+        heldProtocols = [],
+      })
+      (map offered (offerReadFor Tls13 pinnedCiphers [])),
+    expectEqual
+      (Ok [0x1301])
+      (map (o => o.sentSuites) (offerReadFor Tls13 [Aes128Gcm] [])),
+    expectEqual
+      (Ok [0x1301, 0xc02b, 0xc02f])
+      (map (o => o.sentSuites) (offerReadFor Tls12 [Aes128Gcm] [])),
+  ]
+
+test "domain: a hello of no AEAD is refused by the codec under both floors, as a cipher_suites vector of no element, and the default AEADs are not" = expectAll
+  [
+    expectEqual (Some "cipher_suites") (refusedField (helloCodec Tls12 [])),
+    expectEqual (Some "cipher_suites") (refusedField (helloCodec Tls13 [])),
+    expectEqual None (refusedField (helloCodec Tls12 defaultAeads)),
+  ]
+
+-- | The field the codec could not write a hello for a length of zero in, if
+-- it refused one.
+refusedField : Result CodecError Bytes -> Option String
+refusedField (Err (Unencodable _ field 0 _)) = Some field
+refusedField _ = None
+
+-- | The hello of `floor` for `aeads`, or the codec's refusal.
+helloCodec : Version -> List Aead -> Result CodecError Bytes
+helloCodec floor aeads = match (identityOf "localhost", entropyOfSeed)
+  (Ok identity, Ok entropy) =>
+    clientHelloMessage floor aeads [] identity entropy None
+  _ => Err (UnusableField 0 "test" "the identity or the entropy was refused")
 
 test "domain: ALPN is in the hello iff names were asked for, under either floor, and the names read back in order" = expectAll
   [
