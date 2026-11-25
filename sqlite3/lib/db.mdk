@@ -18,9 +18,10 @@
    limit is 0, which refuses `ATTACH`, `VACUUM INTO` and plain `VACUUM` (all
    three attach a database); `vacuum` raises it for its own statement and
    restores it on both outcomes. The empty path (a private temporary database),
-   a `file:` path (the system library accepts URIs) and a path with a NUL byte
-   (C would stop at it) are refused, and a path through a symbolic link is
-   refused by the open flags. SQL text is program code: this bounds the files a
+   a `file:` path (the system library accepts URIs), a path with a NUL byte
+   (C would stop at it) and a path ending in a slash, `.` or `..` (SQLite
+   opens the file before it, which the effect row does not name) are refused,
+   and a path through a symbolic link is refused by the open flags. SQL text is program code: this bounds the files a
    statement can name, it does not make untrusted SQL safe.
 
    A statement call takes one statement, binds its parameters, and decodes
@@ -55,7 +56,7 @@ import lib.raw.{
 }
 import lib.value.{Row, Value(..), checkBindable, decodeText, makeRow, valueAt}
 import list.{reverse}
-import string.{contains, startsWith, toLower}
+import string.{contains, split, startsWith, toLower}
 import u64 as U64
 
 {- | An open connection to the database file `p`.
@@ -69,6 +70,22 @@ export data Db (p : Authority FileWrite*) = Db (String @p) (Ref Int)
 -- The refusal every entry answers on a closed handle.
 closedError : DbError
 closedError = bindingError Misuse "the database is closed"
+
+transactionOpenError : DbError
+transactionOpenError =
+  bindingError Misuse "a transaction is open; commit or roll back first"
+
+transactionEndedError : DbError
+transactionEndedError =
+  bindingError
+    Misuse
+    "the transaction body ended the transaction itself, so COMMIT was not run; its writes are committed or discarded as the statement it ran said"
+
+transactionDiscardedError : DbError
+transactionDiscardedError =
+  bindingError
+    Misuse
+    "a transaction was still open when the body returned; it was rolled back, so the body's writes were not kept"
 
 noMemError : DbError
 noMemError = bindingError NoMem "sqlite3_malloc64 could not allocate"
@@ -272,6 +289,18 @@ readOnlyFlags =
 minLibraryNumber : Int
 minLibraryNumber = 3037000
 
+-- What follows the last `/` of a path: its final component.
+lastComponent : String -> String
+lastComponent path = match reverse (split "/" path)
+  component :: _ => component
+  [] => path
+
+-- Whether the path ends in a directory rather than a file name. SQLite drops
+-- an empty or `.` component, so `x.db/` and `x.db/.` open `x.db` and its
+-- journal, which the effect row (`x.db/*`) does not name.
+endsInDirectory : String -> Bool
+endsInDirectory path = elem (lastComponent path) ["", ".", ".."]
+
 -- The reason a path is refused before any C call, if it is.
 pathRefusal : String -> Option String
 pathRefusal path
@@ -280,6 +309,8 @@ pathRefusal path
   | startsWith "file:" path =
     Some "a path starting with file: is a URI; name a file"
   | hasNul (encodeUtf8 path) = Some "a path may not contain a NUL byte"
+  | endsInDirectory path =
+    Some "a path ending in a slash, `.` or `..` is not a file name; name a file"
   | otherwise = None
 
 -- The connection sqlite3_open_v2 made for `path`, configured: attached
@@ -340,8 +371,8 @@ releaseOnFailure _ (Ok a) = Ok a
 {- | Opens or creates the database file `path` for reading and writing.
 
    The path is refused, with `Unsupported`, when it is empty, starts with
-   `file:` or holds a NUL byte, and `CantOpen` when it is a symbolic link or
-   has one in it. A file that is not a database is `NotADatabase` here, not at
+   `file:`, holds a NUL byte or ends in a slash, `.` or `..`, and `CantOpen`
+   when it is a symbolic link or has one in it. A file that is not a database is `NotADatabase` here, not at
    the first statement. The busy timeout is 5000 ms; foreign keys keep
    SQLite's default (off). -}
 export
@@ -361,9 +392,13 @@ openReadOnly path =
 {- | Closes the connection. A second `close`, or any call on a closed handle,
    is `Misuse`. A close that SQLite refuses leaves the handle open.
 
+   A transaction that is still open (a `BEGIN` or `SAVEPOINT` the program ran
+   itself) is `Misuse`: closing would roll it back and lose its writes, so the
+   handle stays open and usable and the program commits or rolls back first.
+
    The row charges the file for writing as well as reading: closing a WAL
    database checkpoints it into the file and removes the `-wal` and `-shm`
-   files, and closing with a transaction open rolls it back. -}
+   files. -}
 export
 close : Db p ->
   <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Unit
@@ -371,6 +406,8 @@ close (Db _ ref) =
   let conn = !ref
   if conn == 0 then
     Err closedError
+  else if I32.toInt (sqlite3GetAutocommit conn) == 0 then
+    Err transactionOpenError
   else
     let rc = sqlite3Close conn
     if rc == sqliteOk then
@@ -379,16 +416,33 @@ close (Db _ ref) =
     else
       Err (errorFrom conn rc)
 
+-- Whether the open connection is inside a transaction (autocommit is off).
+inTransaction : Db p -> <FFI "c/sqlite3"> Bool
+inTransaction (Db _ ref) =
+  let conn = !ref
+  conn /= 0 && I32.toInt (sqlite3GetAutocommit conn) == 0
+
+-- Rolls back the open transaction, if any, then closes the handle; the answer
+-- is not needed where the result of the call is already decided.
 closeQuietly : Db p ->
   <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Unit
-closeQuietly db = match close db
+closeQuietly db =
+  rollbackQuietly db
+  match close db
+    _ => ()
+
+rollbackQuietly : Db p -> <FFI "c/sqlite3", FFI "c/libc"> Unit
+rollbackQuietly db = match rollbackOpen db
   _ => ()
 
 {- | Opens `path`, runs `body` on the handle and closes it on both outcomes.
 
    The body's `Err` is answered even if the close fails; after an `Ok`, a close
    that fails is the answer. A body that closed the handle itself is left
-   alone. -}
+   alone. A body that returns `Ok` with a transaction still open (a `BEGIN` it
+   ran and did not end) has it rolled back, and the answer is `Misuse` saying
+   so: the body's writes were not kept. After an `Err` the transaction is
+   rolled back too and the body's error is answered. -}
 export
 withDb : (path : String @FileWrite*) ->
   (Db path -> <e> Result DbError a) ->
@@ -403,7 +457,14 @@ finishWith : Db p ->
 finishWith db (Err e) =
   closeQuietly db
   Err e
-finishWith db (Ok a) = if isOpen db then map (_ => a) (close db) else Ok a
+finishWith db (Ok a) =
+  if not (isOpen db) then
+    Ok a
+  else if inTransaction db then
+    closeQuietly db
+    Err transactionDiscardedError
+  else
+    map (_ => a) (close db)
 
 -- # Operations
 
@@ -516,12 +577,16 @@ checkParams stmt values =
   let want = I32.toInt (sqlite3BindParameterCount stmt)
   let got = length values
   if want /= got then
-    Err
-      (bindingError
-        Range
-        "the statement takes \{want} parameters and \{got} values were given")
+    Err (bindingError Range (countMessage want got))
   else
     checkValues values
+
+-- "takes 1 parameter and 2 values were given", with the grammar of each count.
+countMessage : Int -> Int -> String
+countMessage want got =
+  let parameters = if want == 1 then "parameter" else "parameters"
+  let given = if got == 1 then "value was" else "values were"
+  "the statement takes \{want} \{parameters} and \{got} \{given} given"
 
 checkRows : Int -> List (List Value) -> <FFI "c/sqlite3"> Result DbError Unit
 checkRows _ [] = Ok ()
@@ -534,7 +599,7 @@ checkRows stmt (row :: rest) = match checkParams stmt row
 columnTotal : Int -> <FFI "c/sqlite3"> Int
 columnTotal stmt = I32.toInt (sqlite3ColumnCount stmt)
 
--- The name of result column `i`, copied before any step.
+-- The name of result column `i`, copied before the next step.
 columnNameOf : Int -> Int -> <FFI "c/sqlite3", FFI "c/libc"> String
 columnNameOf stmt i =
   decodeUtf8Lossy (peekCString (sqlite3ColumnName stmt (c32 i)))
@@ -586,32 +651,52 @@ readRow stmt names = go 0 []
 
 -- Steps the statement to its end, folding `f` over the decoded rows. A row
 -- that cannot be decoded, or a failing step, ends the fold with the error.
+--
+-- The column count and names are read after the first step returns a row, not
+-- at prepare: sqlite3_prepare_v2 compiles against the connection's cached
+-- schema, and the first step re-prepares when another connection changed it
+-- since, possibly with other columns. A statement that holds its read
+-- transaction cannot be re-prepared again. A statement with no row has no
+-- names to show.
 foldStatement : Int ->
   Int ->
   b ->
   (b -> Row -> <e> b) ->
   <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError b
 foldStatement conn stmt init f =
-  foldRows conn stmt (A.makeWith (columnTotal stmt) (columnNameOf stmt)) init f
+  let rc = sqlite3Step stmt
+  if rc == sqliteRow then
+    foldRows
+      conn
+      stmt
+      (A.makeWith (columnTotal stmt) (columnNameOf stmt))
+      init
+      f
+  else if rc == sqliteDone then
+    Ok init
+  else
+    Err (errorFrom conn rc)
 
+-- The rows of a statement whose first step has returned a row: decodes the
+-- current row, folds it in and steps on.
 foldRows : Int ->
   Int ->
   Array String ->
   b ->
   (b -> Row -> <e> b) ->
   <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError b
-foldRows conn stmt names init f = go init
+foldRows conn stmt names init f = go init (readRow stmt names)
   where
-    go acc =
+    go _ (Err e) = Err e
+    go acc (Ok row) =
+      let acc2 = f acc row
       let rc = sqlite3Step stmt
       if rc == sqliteRow then
-        next acc (readRow stmt names)
+        go acc2 (readRow stmt names)
       else if rc == sqliteDone then
-        Ok acc
+        Ok acc2
       else
         Err (errorFrom conn rc)
-    next _ (Err e) = Err e
-    next acc (Ok row) = go (f acc row)
 
 collectRows : Int ->
   Int ->
@@ -855,9 +940,12 @@ finishTransaction : Db p ->
   Result DbError a ->
   <FFI "c/sqlite3", FFI "c/libc"> Result DbError a
 finishTransaction db (Err e) = Err (withRollbackNote e (rollbackOpen db))
-finishTransaction db (Ok a) = match commit db
-  Ok _ => Ok a
-  Err e => Err (withRollbackNote e (rollbackOpen db))
+finishTransaction db (Ok a) =
+  if isOpen db && not (inTransaction db) then
+    Err transactionEndedError
+  else match commit db
+    Ok _ => Ok a
+    Err e => Err (withRollbackNote e (rollbackOpen db))
 
 -- # Statements with values
 
@@ -942,7 +1030,14 @@ fold db sql params init f = do
 {- | Runs `body` inside `BEGIN IMMEDIATE`: its `Ok` commits and its `Err` rolls
    back and is answered. A COMMIT that fails is rolled back and its error is the
    answer; a rollback that also fails adds its message. Beginning while a
-   transaction is open, nested or by hand, is `Misuse`. -}
+   transaction is open, nested or by hand, is `Misuse`.
+
+   A body that ends the transaction itself (`COMMIT`, `END` or `ROLLBACK`)
+   gets `Misuse` after an `Ok`, and no COMMIT is run: its writes are committed
+   or discarded as the statement it ran said, and the message says that. After
+   an `Err` the body's error is answered and no ROLLBACK is run. A body that
+   ends the transaction and begins another leaves the handle in one, which is
+   committed: the call cannot tell it from an ordinary body. -}
 export
 transaction : Db p ->
   (Db p -> <e> Result DbError a) ->

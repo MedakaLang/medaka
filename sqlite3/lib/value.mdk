@@ -55,11 +55,21 @@ valueAt i (Row _ values) = match A.get i values
   Some v => Ok v
   None => Err (outOfRange i (length values))
 
--- The value of the column with this name.
+-- The value of the column with this name. A name that two columns carry
+-- (`SELECT 1 AS a, 2 AS a`, a join of two tables on `id`) is `Range`: the cells
+-- are still there by index, and picking the first would read another column's
+-- value without a word.
 export
 valueOf : String -> Row -> Result DbError Value
 valueOf name (Row names values) = match A.findIndex (== name) names
-  Some i => valueAt i (Row names values)
+  Some i =>
+    if isSome (A.findIndex (== name) (A.drop (i + 1) names)) then
+      Err
+        (bindingError
+          Range
+          "column name \{name} is ambiguous; read it by index")
+    else
+      valueAt i (Row names values)
   None => Err (bindingError Range "no column named \{name}")
 
 outOfRange : Int -> Int -> DbError

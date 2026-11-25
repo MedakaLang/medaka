@@ -111,6 +111,10 @@ twin of each for NULL.
   `sqlite3_bind_zeroblob`, since a NULL pointer would bind NULL.
 - NULL is decided by the column type before any read; a plain getter on NULL
   is `Mismatch`, its `Option` twin answers `None`.
+- A by-name getter on a name that two columns of the row carry (`SELECT 1 AS
+  a, 2 AS a`, a join of two tables on `id`) is `Range`, "column name a is
+  ambiguous"; read those cells by index. Names are compared exactly, so `a` and
+  `A` are two names.
 - A statement takes exactly one statement and exactly as many values as it has
   parameters (SQLite binds a missing one as NULL; this refuses it).
 
@@ -151,8 +155,15 @@ Other files are reachable only by the named path:
   limit is 0; `vacuum` raises it for its own statement and restores it on both
   outcomes). Extension loading is never enabled.
 - The empty path (a private temporary database), a `file:` path (the system
-  library accepts URIs) and a path with a NUL byte are `Unsupported`; a path
-  through a symbolic link is `CantOpen` (`SQLITE_OPEN_NOFOLLOW`).
+  library accepts URIs), a path with a NUL byte and a path whose last
+  component is empty, `.` or `..` (`x.db/`, `x.db/.`, `.`: SQLite drops the
+  empty and `.` component and opens `x.db` with its journal, which the row
+  `x.db/*` does not name) are `Unsupported`; a path through a symbolic link is
+  `CantOpen` (`SQLITE_OPEN_NOFOLLOW`). The refusal is at run time: the
+  manifest of a program that opens the literal `data/notes.db/` still prints
+  `FileWrite = "data/notes.db/*"`, a pattern that names no file the program
+  could open. The effect checker itself rejects literals such as `x.db/.`,
+  `..` and `d/../x.db`.
 - SQL text that names `temp_store_directory` or `data_store_directory`
   (the pragma, in any case or spacing, or its `pragma_` function) is
   `Unsupported` before the statement is prepared, because the setting is
@@ -174,25 +185,37 @@ These are stated limits, each measured where a number is given.
   whose `-wal` and `-shm` are gone creates them. The manifest's
   `FileRead "x.db*"` is therefore not read-only in effect for WAL databases
   (the `immutable` flag needs a URI, which the binding refuses).
-- **`close` charges a write.** It checkpoints a WAL database into the file,
-  removes `-wal` and `-shm`, and rolls an open transaction back, so a
-  read-only program names a `FileWrite` bound on the same path too. A split
-  type for read-only handles is later work.
+- **`close` charges a write.** It checkpoints a WAL database into the file
+  and removes `-wal` and `-shm`, so a read-only program names a `FileWrite`
+  bound on the same path too. A split type for read-only handles is later
+  work.
 - **Reading a large value costs memory.** A TEXT or BLOB is copied through an
   `Array Int` of one word per byte on the way out: about 14.6 bytes of
   resident memory per byte read (`SELECT zeroblob(100000000)` through `fold`:
   0.68 s and 1,466,508 KB; 20 MB: 296 MB). A value near SQLite's 1 GB limit
   needs about 14 GB and fails loudly, never wrongly.
-- **`close` with a hand-managed transaction open** rolls it back and answers
-  `Ok`. Commit or roll back first.
-- **Column names and count are read before the first step.** If another
-  connection changes the schema between `prepare` and the first `step`,
-  SQLite re-prepares and a `SELECT *` could return more columns than were
-  read; the extra ones are dropped. The window is microseconds.
-- **A `transaction` body that runs `COMMIT` itself** has its writes committed,
-  and `transaction` then answers the commit's own `SqlError` 1, `cannot commit
-  - no transaction is active`. The behaviour is kept; a row pins it. Leave
-  the commit to `transaction`.
+- **`close` with a hand-managed transaction open** (a `BEGIN` or `SAVEPOINT`
+  the program ran) is `Misuse`, and the handle stays open and usable: closing
+  would roll the transaction back and lose its writes. Commit or roll back
+  first. `withDb` after a body that returned `Ok` with a transaction open
+  rolls it back, closes the handle and answers that `Misuse`, whose message
+  says the body's writes were not kept; after an `Err` it rolls back, closes
+  and answers the body's error.
+- **Column names and count are read after the first step.** `prepare`
+  compiles against the schema the connection cached, and the first step
+  re-prepares the statement when another connection or process changed the
+  table since (`ALTER TABLE ... DROP COLUMN` between two calls changes what
+  `SELECT *` returns). The binding therefore reads the count and every name
+  once the first row is back, when the statement holds its read transaction
+  and cannot be re-prepared again. A call that returns no rows has no names
+  to read, and none is shown.
+- **A `transaction` body that ends the transaction itself** (`COMMIT`, `END`
+  or `ROLLBACK`) is answered `Misuse` after an `Ok`, with a message saying so,
+  and no COMMIT is run: the writes are committed (`COMMIT`, `END`) or
+  discarded (`ROLLBACK`) as the statement the body ran said. After an `Err`
+  the body's error is answered and no ROLLBACK is run. A body that ends the
+  transaction and begins another cannot be told from an ordinary one; its
+  second transaction is committed. Leave the commit to `transaction`.
 - **-0.0 in a REAL column reads back as `0.0`.** That is SQLite's REAL
   affinity (the shell does the same); in an untyped column, or through
   `SELECT ?1`, the sign is kept.

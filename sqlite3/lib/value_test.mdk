@@ -10,8 +10,8 @@ import lib.error.{DbError, ErrorKind(..)}
 import lib.value.{
   Row, Value(..), checkBindable, columnNames, decodeText, getBytes,
   getBytesNamed, getBytesOpt, getFloat, getFloatNamed, getFloatOpt, getI64,
-  getI64Named, getI64Opt, getInt, getIntNamed, getIntOpt, getString,
-  getStringNamed, getStringOpt, int, makeRow, valueAt, valueOf
+  getI64Named, getI64Opt, getInt, getIntNamed, getIntOpt, getIntOptNamed,
+  getString, getStringNamed, getStringOpt, int, makeRow, valueAt, valueOf
 }
 import test.{Expectation, expectAll, expectEqual, expectLessThan, fail}
 
@@ -214,3 +214,27 @@ test "the name getters read the same cells as the index getters" = expectAll [
     (getI64Named "v" (single (Integer 9223372036854775807))),
   refusedWith Range "no column named nope" (getIntNamed "nope" fixture),
 ]
+
+-- A name that two columns carry is ambiguous by name, in the plain getter and
+-- its Option twin; the cells stay readable by index, and a name the row has
+-- once is unaffected.
+test "a duplicated column name is ambiguous by name and readable by index" =
+  match makeRow [|"a", "b", "a"|] [|Integer 1, Integer 2, Integer 3|]
+    Err e => fail "row: \{e}"
+    Ok row => expectAll [
+      refusedWith
+        Range
+        "column name a is ambiguous; read it by index"
+        (valueOf "a" row),
+      refusedWith
+        Range
+        "column name a is ambiguous; read it by index"
+        (getIntNamed "a" row),
+      refusedWith
+        Range
+        "column name a is ambiguous; read it by index"
+        (getIntOptNamed "a" row),
+      expectEqual (Ok 2) (getIntNamed "b" row),
+      expectEqual (Ok 1) (getInt 0 row),
+      expectEqual (Ok 3) (getInt 2 row),
+    ]

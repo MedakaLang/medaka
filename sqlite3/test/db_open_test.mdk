@@ -198,6 +198,60 @@ busyCase = Case {
   ],
 }
 
+-- A path whose last component is empty, `.` or `..` is the binding's own
+-- Unsupported (69), answered before any C call. SQLite itself drops an empty
+-- or `.` component, so `x.db/` and `x.db/.` open (and create) `x.db` and its
+-- journal, which the manifest's `x.db/*` does not name; `.`, `..`, `d/` and
+-- `d/..` are directories. Nothing is created: the directory holds `d` alone
+-- and `d` is empty.
+trailingCase : Case
+trailingCase = Case {
+  name = "trailing",
+  setup = ["mkdir d"],
+  expected =
+    """
+    trailing x.db/ kind=Unsupported code=69
+    trailing x.db// kind=Unsupported code=69
+    trailing x.db/. kind=Unsupported code=69
+    trailing x.db/.. kind=Unsupported code=69
+    trailing x.db/./ kind=Unsupported code=69
+    trailing . kind=Unsupported code=69
+    trailing .. kind=Unsupported code=69
+    trailing / kind=Unsupported code=69
+    trailing d/ kind=Unsupported code=69
+    trailing d/. kind=Unsupported code=69
+    trailing d/.. kind=Unsupported code=69
+    trailing d/./ kind=Unsupported code=69
+    trailing readonly x.db/ kind=Unsupported code=69
+    trailing readonly .. kind=Unsupported code=69
+    trailing withDb x.db/ kind=Unsupported code=69
+    """,
+  files = ["d"],
+  oracles = [("ls -A d | wc -l", "0")],
+}
+
+-- The neighbours that still open, because the kernel and SQLite resolve them
+-- alike: a name after a real directory, after `.`, after `d/..` (the case
+-- directory again, so `x.db` is one file), after `d/.`, and names made of
+-- dots that are not `.` or `..`. The shell lists the files they made.
+trailingOkCase : Case
+trailingOkCase = Case {
+  name = "trailingok",
+  setup = ["mkdir d"],
+  expected =
+    """
+    trailingok d/x.db ok
+    trailingok ./x.db ok
+    trailingok d/../x.db ok
+    trailingok d/./y.db ok
+    trailingok d/..x.db ok
+    trailingok d/... ok
+    trailingok readonly ./x.db ok
+    """,
+  files = ["d", "x.db"],
+  oracles = [("ls -A d | LC_ALL=C sort", "...\n..x.db\nx.db\ny.db")],
+}
+
 -- Scripts: an empty script and a comment-only script are no statements; many
 -- statements run in order, a statement that returns rows is stepped to its end,
 -- and the first failure stops the script, the earlier statements having run
@@ -262,6 +316,8 @@ cases version = [
   busyCase,
   scriptCase,
   straceCase,
+  trailingCase,
+  trailingOkCase,
 ]
 
 -- Builds the probe in a scratch directory and grades every case in a
