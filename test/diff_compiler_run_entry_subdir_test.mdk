@@ -55,6 +55,21 @@ fixtureDirs t = [
   "\{t}/lone",
   "\{t}/sib",
   "\{t}/npl",
+  "\{t}/transdep/P/foo",
+  "\{t}/transdep/A",
+  "\{t}/transdep/F",
+  "\{t}/twofoo/P",
+  "\{t}/twofoo/A",
+  "\{t}/twofoo/B",
+  "\{t}/twofoo/F1",
+  "\{t}/twofoo/F2",
+  "\{t}/depintree/vendor/d",
+  "\{t}/depimpl/vendor/d",
+  "\{t}/trust/P/foo",
+  "\{t}/trust/A",
+  "\{t}/trust/F",
+  "\{t}/symdir/ext/vendor",
+  "\{t}/symdir/proj",
 ]
 
 fixtureFiles : String -> List (String, String)
@@ -230,6 +245,172 @@ fixtureFiles t = [
   ),
 ]
 
+-- A manifest for the package `name` declaring `deps`, each `name = "path"`.
+manifest : String -> List (String, String) -> String
+manifest name deps =
+  let header = ["[package]", "name = \"\{name}\"", "version = \"0.1.0\""]
+  let lines = map (d => "\{fst d} = \"\{snd d}\"") deps
+  unlines (header ++ ("[dependencies]" :: lines))
+
+-- The dependency layouts: two files the dotted spellings of a load would
+-- give one key, and one file two spellings reach.
+dependencyFixtureFiles : String -> List (String, String)
+dependencyFixtureFiles t = [
+  -- `P` declares `a`; `a` declares `foo`, which is also a directory of `P`.
+  ("\{t}/transdep/P/medaka.toml", manifest "p" [("a", "../A")]),
+  ("\{t}/transdep/A/medaka.toml", manifest "a" [("foo", "../F")]),
+  ("\{t}/transdep/F/medaka.toml", manifest "f" []),
+  ("\{t}/transdep/F/x.mdk", unlines ["export v : Int", "v = 1"]),
+  ("\{t}/transdep/P/foo/x.mdk", unlines ["export v : Int", "v = 2"]),
+  (
+    "\{t}/transdep/A/lib.mdk",
+    unlines ["import foo.x.{v}", "export av : Int", "av = v"],
+  ),
+  (
+    "\{t}/transdep/P/main.mdk",
+    unlines
+      [
+        "import foo.x.{v}",
+        "import a.lib.{av}",
+        "main = println (\"v=\" ++ intToString v ++ \" av=\" ++ intToString av)",
+      ],
+  ),
+  -- `a` and `b` each declare a `foo`, for two different roots.
+  ("\{t}/twofoo/P/medaka.toml", manifest "p" [("a", "../A"), ("b", "../B")]),
+  ("\{t}/twofoo/A/medaka.toml", manifest "a" [("foo", "../F1")]),
+  ("\{t}/twofoo/B/medaka.toml", manifest "b" [("foo", "../F2")]),
+  ("\{t}/twofoo/F1/medaka.toml", manifest "f1" []),
+  ("\{t}/twofoo/F2/medaka.toml", manifest "f2" []),
+  ("\{t}/twofoo/F1/x.mdk", unlines ["export v : Int", "v = 1"]),
+  ("\{t}/twofoo/F2/x.mdk", unlines ["export v : Int", "v = 2"]),
+  (
+    "\{t}/twofoo/A/lib.mdk",
+    unlines ["import foo.x.{v}", "export got : Int", "got = v"],
+  ),
+  (
+    "\{t}/twofoo/B/lib.mdk",
+    unlines ["import foo.x.{v}", "export got : Int", "got = v"],
+  ),
+  (
+    "\{t}/twofoo/P/main.mdk",
+    unlines
+      [
+        "import a.lib as A",
+        "import b.lib as B",
+        "main = println (\"a=\" ++ intToString A.got ++ \" b=\" ++ intToString B.got)",
+      ],
+  ),
+  -- A declared dependency inside the project tree, imported as `d.x` by `a`
+  -- and as `vendor.d.x` by `main`: one module, one counter.
+  ("\{t}/depintree/medaka.toml", manifest "p" [("d", "./vendor/d")]),
+  ("\{t}/depintree/vendor/d/medaka.toml", manifest "d" []),
+  (
+    "\{t}/depintree/vendor/d/x.mdk",
+    unlines ["export counter : Ref Int", "counter = Ref 0"],
+  ),
+  (
+    "\{t}/depintree/a.mdk",
+    unlines [
+      "import d.x.{counter}",
+      "export bumpA : Unit -> Unit",
+      "bumpA () = counter := !counter + 1",
+    ],
+  ),
+  (
+    "\{t}/depintree/main.mdk",
+    unlines
+      [
+        "import a.{bumpA}",
+        "import vendor.d.x.{counter}",
+        "main =",
+        "  bumpA ()",
+        "  bumpA ()",
+        "  println (\"count=\" ++ intToString !counter)",
+      ],
+  ),
+  -- The same, with an instance declared in the dependency.
+  ("\{t}/depimpl/medaka.toml", manifest "p" [("d", "./vendor/d")]),
+  ("\{t}/depimpl/vendor/d/medaka.toml", manifest "d" []),
+  (
+    "\{t}/depimpl/vendor/d/x.mdk",
+    unlines [
+      "public export data Tag = Tag Int",
+      "export interface Show2 a where",
+      "  show2 : a -> String",
+      "export impl Show2 Tag where",
+      "  show2 (Tag n) = \"tag\" ++ intToString n",
+    ],
+  ),
+  (
+    "\{t}/depimpl/a.mdk",
+    unlines [
+      "import d.x.{Tag(..), Show2, show2}",
+      "export mk : Int -> Tag",
+      "mk n = Tag n",
+    ],
+  ),
+  (
+    "\{t}/depimpl/main.mdk",
+    unlines
+      [
+        "import a.{mk}",
+        "import vendor.d.x.{Tag(..), show2}",
+        "main = println (show2 (mk 3))",
+      ],
+  ),
+  -- The transdep layout in a project that allows internal externs: the
+  -- dependency's `foo.x` uses one, and stays untrusted.
+  (
+    "\{t}/trust/P/medaka.toml",
+    unlines [
+      "[package]",
+      "name = \"p\"",
+      "version = \"0.1.0\"",
+      "allow-internal = true",
+      "[dependencies]",
+      "a = \"../A\"",
+    ],
+  ),
+  ("\{t}/trust/A/medaka.toml", manifest "a" [("foo", "../F")]),
+  ("\{t}/trust/F/medaka.toml", manifest "f" []),
+  (
+    "\{t}/trust/F/x.mdk",
+    unlines ["export v : Int", "v = arrayGetUnsafe 0 (arrayFromList [1, 2])"],
+  ),
+  ("\{t}/trust/P/foo/x.mdk", unlines ["export v : Int", "v = 2"]),
+  (
+    "\{t}/trust/A/lib.mdk",
+    unlines ["import foo.x.{v}", "export av : Int", "av = v"],
+  ),
+  (
+    "\{t}/trust/P/main.mdk",
+    unlines [
+      "import a.lib.{av}",
+      "import foo.x.{v}",
+      "main = println (v + av)",
+    ],
+  ),
+  (
+    "\{t}/trust/P/rev.mdk",
+    unlines
+      [
+        "import foo.x.{v}",
+        "import a.lib.{av}",
+        "main = println (v + av)",
+      ],
+  ),
+  -- `proj/vendor` links to `../ext/vendor` (the test makes the link).
+  ("\{t}/symdir/proj/medaka.toml", manifest "p" []),
+  (
+    "\{t}/symdir/ext/vendor/util.mdk",
+    unlines ["export three : Int", "three = 3"],
+  ),
+  (
+    "\{t}/symdir/proj/bad.mdk",
+    unlines ["import vendor.util.{nothere}", "main = println 1"],
+  ),
+]
+
 shadowListLines : Unit -> List String
 shadowListLines () = [
   "export",
@@ -279,7 +460,7 @@ writeAll ((p, s) :: rest) = match writeFile p s
 fixtures : String -> <FileWrite, IO> Result String Unit
 fixtures t = match makeAll (fixtureDirs t)
   Err e => Err e
-  Ok _ => writeAll (fixtureFiles t)
+  Ok _ => writeAll (fixtureFiles t ++ dependencyFixtureFiles t)
 
 -- Build the fixture tree in a fresh directory, then hand its root to `body`.
 onFixtures : (String -> <Exec, IO> Expectation) ->
@@ -319,13 +500,20 @@ expectStdout cmd args expected = match boundedVerb cmd args
 -- `cmd args` exits nonzero having printed nothing to standard output, and its
 -- standard error contains `needle`.
 expectRejected : String -> List String -> String -> <Exec, IO> Expectation
-expectRejected cmd args needle = match boundedVerb cmd args
+expectRejected cmd args needle = expectRejectedAll cmd args [needle]
+
+-- `expectRejected` with every one of `needles` in standard error.
+expectRejectedAll : String ->
+  List String ->
+  List String ->
+  <Exec, IO> Expectation
+expectRejectedAll cmd args needles = match boundedVerb cmd args
   Err e => fail "could not run `\{cmd}`: \{e}"
   Ok (code, out, err) =>
     if code == 0 || out /= "" then
       fail "`\{cmd}` exited \{intToString code} with stdout \{debug out}"
     else
-      expectTextContainsAll [needle] err
+      expectTextContainsAll needles err
 
 -- `cmd args` exits nonzero, and its output (stdout and stderr together)
 -- contains `needle`.
@@ -471,3 +659,53 @@ test "a native property over a type of a path-keyed module names that module" = 
       "sh"
       (inDirArgs "\{t}/npl" ["test", "main.mdk"])
       "the native probe cannot import `")
+
+test "a dependency's own dependency named like a project directory is another module (MedakaLang/medaka#5259)" =
+  onFixtures (t => expectOnEngines "\{t}/transdep/P" "main.mdk" ["v=2 av=1"])
+
+test "two dependencies each declaring foo for different roots are two modules (MedakaLang/medaka#5259)" =
+  onFixtures (t => expectOnEngines "\{t}/twofoo/P" "main.mdk" ["a=1 b=2"])
+
+test "a dependency inside the project tree is one module under both spellings (MedakaLang/medaka#5259)" =
+  onFixtures (t => expectOnEngines "\{t}/depintree" "main.mdk" ["count=2"])
+
+test "an instance of a dependency inside the project tree is found under both spellings" =
+  onFixtures (t => expectOnEngines "\{t}/depimpl" "main.mdk" ["tag3"])
+
+test "a dependency's internal-only extern is rejected whatever the import order" = onFixtures
+  (t =>
+    let needles =
+      ["/F/x.mdk:", "`arrayGetUnsafe` is an internal-only primitive"]
+    let dir = "\{t}/trust/P"
+    expectAll
+      (flatMap
+        (entry => [
+          expectRejectedAll "sh" (inDirArgs dir ["run", entry]) needles,
+          expectRejectedAll
+            "sh"
+            (inDirArgs dir ["run", "--engine", "vm", entry])
+            needles,
+          expectRejectedAll
+            "sh"
+            (inDirArgs dir ["build", entry, "-o", "\{dir}/out"])
+            needles,
+        ])
+        ["main.mdk", "rev.mdk"]))
+
+test "a module behind a symlinked directory keeps the spelling it was imported by" = onFixtures
+  (t =>
+    let dir = "\{t}/symdir/proj"
+    let needle = "module `vendor.util` has no export `nothere`"
+    match boundedVerb "ln" ["-s", "../ext/vendor", "\{dir}/vendor"]
+      Ok (0, _, _) => expectAll [
+        expectRejected "sh" (inDirArgs dir ["run", "bad.mdk"]) needle,
+        expectRejected
+          "sh"
+          (inDirArgs dir ["run", "--engine", "vm", "bad.mdk"])
+          needle,
+        expectRejected
+          "sh"
+          (inDirArgs dir ["build", "bad.mdk", "-o", "\{dir}/out"])
+          needle,
+      ]
+      _ => fail "could not link \{dir}/vendor")
