@@ -1,0 +1,204 @@
+# Packages v0: git dependencies pinned to a commit
+
+**Status:** DECIDED in outline (Val, 2026-11-24: exact commit pins with no version ranges
+are acceptable for v0). Not implemented. The rules in §2 that go beyond that sentence were
+adopted under the `decision-triage` skill and are listed in §7; Val can overturn any of
+them. The measurements in §1 were taken at GitLab `main` `9736f72a1`.
+
+The goal is the smallest thing that lets one Medaka project use another that lives
+somewhere else, and that a later registry can be built on without undoing it.
+
+---
+
+## 0. The decision
+
+**A dependency is a git repository at an exact commit. It is fetched into a local cache by
+an explicit command, and a build contains one copy of each package.** There is no
+registry, no version range, no solver and no lockfile.
+
+```toml
+[dependencies]
+parsec = "../parsec"                                                  # a path: works today
+json5  = "git+https://gitlab.com/someone/json5#3f2a9c1e5b7d…40 hex…"  # new: URL and full commit
+```
+
+Why this and not more: the loader already takes a list of `(package name, root
+directory)` pairs and does the rest. Package management is then a step that runs before
+the loader and produces that list. Everything in this note is either a rule that list
+must satisfy (§2) or the command that fills the cache (§3).
+
+Why no lockfile: every package pins its own dependencies by commit, and a commit covers
+the manifest inside it. The root manifest therefore determines the whole graph. A
+lockfile earns its place when a manifest can say "any 1.x"; v0 cannot say that.
+
+A word on the word. In this note a **package** is a directory with a `medaka.toml`: source.
+The interpreter work (#4811, the VM over the native runtime) uses "package" for the
+compiled form of one, planned by `compiler/backend/package_plan.mdk`. They are the same
+unit seen at two stages. `docs/design/INSTANCE-SCOPE-DESIGN.md` is what makes that sound:
+a module means what its imports say, so a source package can be compiled once.
+
+## 1. What exists
+
+`medaka.toml` has a `[dependencies]` section whose values are paths. `readDeps` in
+`compiler/driver/loader.mdk` reads it; `resolveDepFile` resolves an import whose first
+segment is a dependency's name under that dependency's root; `childDeps` adds a
+dependency's own dependencies when the walk crosses into it. `sqlite/` depends on
+`parsec/` this way.
+
+Probed with scratch projects on `check`, `run` and `build`:
+
+| behaviour | result |
+|---|---|
+| two packages each have a private module called `util` | each sees its own; correct |
+| one directory declared under two dependency names | one module, one type; correct |
+| a dependency's own dependencies resolve | correct |
+| two packages declare `gamma` at different paths | both get whichever is imported first; swapping two imports in `main` swaps the answer; no diagnostic. #5351 (same dependency name at two paths) |
+| a dependency named `crypto` that has a `sha256` module | replaces the stdlib's `crypto.sha256`; a dependency named `lib` blends file by file with the project's own `lib/`. #5341 (dependency name takes over a namespace) |
+| the entry imports a package only its dependency declares | accepted if that dependency is imported first, `unknown module` otherwise. #5352 (undeclared dependency accepted by import order) |
+| a dependency path that does not exist, or a module the dependency lacks | `unknown module`, followed by the stdlib's module list. #5342 (missing dependency reported as unknown module) |
+
+Two further facts the design leans on:
+
+- The loader reads the manifest with its own line scanner, and
+  `compiler/support/manifest.mdk` reads the same file with `stdlib/toml.mdk`. They
+  disagree in places: #4863 (loader scanner and the toml module disagree).
+- There is no manifest schema document, and `compiler/medaka.toml` writes `[project]`
+  where `medaka new` and every other manifest write `[package]`: #2105 (no manifest
+  schema doc).
+
+## 2. The rules
+
+**P1. A package is a directory with a `medaka.toml`, and its name is `[package] name`.**
+A module's identity is the package name followed by the module's path under the package
+root: `parsec.lib.parser`. This is already how the loader names a dependency's modules.
+
+**P2. One name, one root.** In a build, a package name maps to exactly one root
+directory. When two packages require the same name at different roots (a different path,
+or a different commit), the build is rejected with both requirers and both sources named.
+The one exception: if the root manifest declares that dependency itself, the root's
+choice is used everywhere and a note says which requirements it replaced.
+
+Two copies of one package in a build would be two copies of each of its types and impls.
+Rust permits this and the result is its "expected `Foo`, found `Foo`" class of error; Go
+and Elm forbid it. With instance scope decided by the import closure, forbidding it is
+also what keeps "the impl for this type" one thing.
+
+**P3. A dependency name owns its namespace.** The key in `[dependencies]` must equal the
+dependency's own `[package] name`, so a package has the same name in every project that
+uses it. A dependency may not be named after a top-level stdlib module or namespace
+(`list`, `crypto`), nor after a top-level module or directory of the package that
+declares it. An import under a dependency's name that the dependency does not have is
+an error naming the package; it does not fall through to another root.
+
+**P4. A module imports only what its own package declares.** `import gamma.core` inside
+package `app` is legal only if `app`'s manifest lists `gamma`. That `alpha` depends on
+`gamma` gives `app` nothing.
+
+**P5. A git dependency names a full commit.** The value is
+`git+<url>#<40 hex digits>`. A branch, a tag or a shortened hash is rejected in the
+manifest; `medaka add` (§3) is where a tag is turned into a commit. The spelling is
+npm's for a git source (pip's differs by one separator), and it is a plain string, so it
+needs nothing `stdlib/toml.mdk` does not parse today (inline tables are rejected there).
+
+**P6. Building never touches the network.** `check`, `build`, `run`, `test`, the language
+server and the MCP server read the cache and nothing else. A git dependency that is not
+in the cache is an error at its manifest line that says to run `medaka fetch`.
+
+**P7. A package is source and nothing else.** No build script, no install hook: fetching
+a package never runs code from it. A dependency is never trusted for internal externs,
+whatever its manifest says (the loader already enforces this). Foreign libraries are
+declared by the root manifest only, which is what `medaka build` reads today.
+
+**P8. A fetched package's path dependencies stay inside its repository.** A path
+dependency in a fetched package is resolved against the fetched tree. One that leaves the
+tree is rejected.
+
+## 3. Commands
+
+```text
+medaka fetch              fetch every git dependency of this project, transitively
+medaka add <url>[@<ref>]  resolve <ref> (default: the remote's HEAD) to a commit, read the
+                          package's name from its manifest, write the [dependencies] line,
+                          then fetch
+```
+
+`medaka fetch` runs `git` as a child process. Medaka has no TLS and no HTTP client of its
+own yet, and a git URL does not tie a package to one host. It is the only verb that
+needs the network or the `git` binary.
+
+There is no `medaka update` in v0. With no ranges there is nothing to re-resolve:
+moving to a newer commit is `medaka add` again with the new ref. `medaka remove` is
+deleting a line.
+
+## 4. The cache
+
+Fetched packages live under the cache directory `medaka build` already uses
+(`$MEDAKA_CACHE_DIR`, else `$XDG_CACHE_HOME/medaka`, else `$HOME/.cache/medaka`), in
+`pkg/<name>/<commit>/`. An entry is written to a temporary directory and renamed into
+place, so a half-fetched package is never visible, and it is never modified afterwards:
+the commit is the key, so there is nothing to invalidate.
+
+To work on a dependency locally, replace its line with a path. That is the whole
+override mechanism, and with P2's exception it applies to the whole graph.
+
+## 5. What v0 leaves out
+
+Each of these is a later addition, not a redesign.
+
+- **Version ranges, a solver and `medaka.lock`.** They arrive together, when
+  exact pins conflict often enough to hurt. Go's minimal version selection is the
+  candidate: it needs no solver.
+- **A registry.** A registry is an index from a name and a version to a git URL and a
+  commit. The cache, P1 to P8 and `medaka fetch` are unchanged underneath it.
+- **A package in a subdirectory of a repository.** `parsec/` inside this repository is
+  the first case, so this is probably the first addition. Its spelling is not chosen.
+- **A content hash.** The commit id is the only integrity check in v0; git verifies
+  objects as it fetches. A hash of the fetched tree belongs in the lockfile.
+- **A declared public surface.** Any module of a dependency can be imported. An
+  `exposed` list, as in Elm, can narrow that later.
+- **A required compiler version, workspaces, `medaka publish`.**
+
+`[package] version` stays descriptive. Nothing in v0 reads it to choose anything.
+
+## 6. Precedent
+
+| system | how a dependency is named | what v0 takes or declines |
+|---|---|---|
+| Zig (`build.zig.zon`) | a URL and a content hash, fetched into a global cache, no registry | the model for v0: usable without a registry, and the pin is exact |
+| Go, before modules | a git URL, always the default branch | the failure v0 avoids: builds changed under people, which is why P5 demands a commit |
+| Go modules | a module path and a version, minimal version selection, one major version per path | P2, and the candidate for ranges later. Go still downloads during a build; v0 does not (P6) |
+| Cargo | a registry by default, git and path sources, a solver, `Cargo.lock`; two versions of a crate may coexist | git and path sources and the manifest's shape; not the coexistence (P2) and not `build.rs` (P7) |
+| npm | hoisted `node_modules`, install scripts | two regretted forms: a package importing what it never declared (P4), and code that runs at install (P7) |
+| Elm | exact versions for applications, one version of each package per build | P2, with a healthy small ecosystem to show it holds |
+
+## 7. Decisions
+
+| | decision | settled by |
+|---|---|---|
+| PK1 | Git dependencies at an exact commit; no ranges, solver, registry or lockfile in v0. | Val, 2026-11-24. |
+| PK2 | One name, one root; the root manifest's own declaration breaks a tie (P2). | Q2: Go and Elm forbid two copies and do not regret it; Cargo permits them and the cost is a known class of confusing type errors. Q3: one copy of a type and of its impls. Go's `replace` and Cargo's `[patch]` are likewise honoured in the root only. |
+| PK3 | The dependency key is the package's own name, with no renaming (P3). | Q3: a module has one identity in every build. The loader today reconciles two names for one directory by canonicalising paths; with P3 that case cannot arise. |
+| PK4 | A dependency name may not collide with a stdlib or local top-level name, and an import under it never falls through (P3). | Q1: a name resolves once (the rule of `docs/design/NAME-IDENTITY-DESIGN.md`, applied to module paths). #5341 is the silent form. |
+| PK5 | Strict dependencies (P4). | Q2: Cargo and Bazel enforce it; npm's hoisting allowed the opposite, and pnpm's strict layout is the correction. |
+| PK6 | No network outside `medaka fetch` (P6). | Q3: `check`, the language server and the MCP server stay functions of the files on disk, and a verb an editor runs on every save never starts `git`. Precedent is split: Bazel and Nix separate fetching from building, Cargo and Go download during a build. This is the cheapest of these rules to relax. |
+| PK7 | No build scripts or install hooks (P7). | Q1: `docs/design/CAPABILITY-PLATFORM.md` rests on reading what a program may do from its types; code that runs at install is outside that. Q2: Go has none; npm's are a standing supply-chain problem. |
+| PK8 | The source is one string, `git+<url>#<commit>` (P5). | Q2: npm's spelling. It parses today. A table form can be accepted beside it later without breaking it. |
+| PK9 | Fetching shells out to `git`; the cache sits under the existing cache directory (§3, §4). | Internal and reversible. |
+
+## 8. Order of work
+
+1. **Make path dependencies obey P2 to P4.** This closes #5351 (same dependency name at
+   two paths), #5341 (dependency name takes over a namespace), #5352 (undeclared
+   dependency accepted by import order) and #5342 (missing dependency reported as
+   unknown module). It needs no new surface and is worth doing whether or not the rest
+   follows. It should read the manifest through one reader, which settles #4863
+   (loader scanner and the toml module disagree), and it is the occasion to write the
+   schema document #2105 (no manifest schema doc) asks for.
+2. **Git sources.** The manifest reader accepts P5; a git dependency resolves to its
+   cache directory or to the P6 error; `medaka fetch`. Tests fetch from repositories
+   created on local disk, so no gate needs the network.
+3. **`medaka add`.**
+
+Step 1 changes which programs are accepted. The in-tree projects (`sqlite/` on
+`parsec/`) already satisfy P2 to P4, so nothing in the tree should move; a census
+before the rejection is switched on confirms that.
