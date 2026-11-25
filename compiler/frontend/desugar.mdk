@@ -272,11 +272,7 @@ derivedImpl iface tyName methods =
 
 -- two-parameter impl method: `m a b = body`
 binMethod : String -> String -> String -> Expr -> ImplMethod
-binMethod m a b body =
-  ImplMethod
-    m
-    [PVar a (Loc "" 0 0 0 0) noBinderId, PVar b (Loc "" 0 0 0 0) noBinderId]
-    body
+binMethod m a b body = ImplMethod m [genPVar a, genPVar b] body
 
 -- ── Pass: desugar_sugar (guards / function / sections / interpolation) ────
 -- Applied bottom-up by mapProg.
@@ -325,7 +321,7 @@ assignIndexLhs : Expr -> Expr -> Expr -> EvId -> Expr
 assignIndexLhs (EIndex a i) _ v _ = EApp (callPrelude "setIndex" a i) v
 assignIndexLhs _ lhs v r = EBinOp ":=" lhs v r
 
--- guard arms → nested if/match, terminated by `__fallthrough__ ()` (fold_right)
+-- guard arms → nested if/match, terminated by the fall-through sentinel call (fold_right)
 guardsToCore : List GuardArm -> Expr
 guardsToCore [] = fallthrough
 guardsToCore ((GuardArm quals body) :: rest) =
@@ -336,19 +332,19 @@ fallthrough = EApp (EVar fallthroughName) (ELit LUnit)
 
 armChain : List Guard -> Expr -> Expr -> Expr
 armChain quals body els =
-  guardChain (mentionsAny (fallthroughScopers quals) els) quals body els
+  guardChain (mentionsAny (guardBindNames quals) els) quals body els
 
 -- The names bound by a non-or guard-bind that later qualifiers follow: the
 -- default chain copies `els` inside that pattern's scope.  A last qualifier's
 -- pattern has no `els` copy under it, and an or-pattern keeps its guards on
 -- its arm already.
-fallthroughScopers : List Guard -> List String
-fallthroughScopers [] = []
-fallthroughScopers [_] = []
-fallthroughScopers ((GBind p _) :: rest)
+guardBindNames : List Guard -> List String
+guardBindNames [] = []
+guardBindNames [_] = []
+guardBindNames ((GBind p _) :: rest)
   | patHasOr p = []
-  | otherwise = patBoundNames p ++ fallthroughScopers rest
-fallthroughScopers ((GBool _) :: rest) = fallthroughScopers rest
+  | otherwise = patBoundNames p ++ guardBindNames rest
+guardBindNames ((GBool _) :: rest) = guardBindNames rest
 
 mentionsAny : List String -> Expr -> Bool
 mentionsAny [] _ = False
@@ -429,6 +425,41 @@ annotName n = "$annot$" ++ intToString n ++ "$"
 -- from `$annot$<n>$` and from another family's stems.
 genName : String -> String -> String
 genName family stem = "$\{family}$\{stem}"
+
+-- The generated binders more than one site names: sections (`sec`), the
+-- refutable do bind (`do`), and the deriving bodies (`der`).  One spelling per
+-- binder, so a mistyped stem cannot silently mint a different name.
+secA : String
+secA = genName "sec" "a"
+
+secB : String
+secB = genName "sec" "b"
+
+secS : String
+secS = genName "sec" "s"
+
+doX : String
+doX = genName "do" "x"
+
+derX : String
+derX = genName "der" "x"
+
+derY : String
+derY = genName "der" "y"
+
+derA : String
+derA = genName "der" "a"
+
+derB : String
+derB = genName "der" "b"
+
+derC : String
+derC = genName "der" "c"
+
+-- A pattern variable naming a binder desugar generates, with no source
+-- location and no binder id yet.
+genPVar : String -> Pat
+genPVar name = PVar name (Loc "" 0 0 0 0) noBinderId
 
 -- [p] without its annotations, the checks they leave in source order (each a
 -- Unit expression to evaluate ahead of the scope), and the next fresh-name
@@ -568,18 +599,12 @@ sectionToCore : Section -> Expr
 sectionToCore (SecBare op) =
   ELam
     [
-      PVar (genName "sec" "a") (Loc "" 0 0 0 0) noBinderId,
-      PVar (genName "sec" "b") (Loc "" 0 0 0 0) noBinderId,
+      genPVar secA,
+      genPVar secB,
     ]
-    (binOp op (EVar (genName "sec" "a")) (EVar (genName "sec" "b")))
-sectionToCore (SecRight op e) =
-  ELam
-    [PVar (genName "sec" "s") (Loc "" 0 0 0 0) noBinderId]
-    (binOp op (EVar (genName "sec" "s")) e)
-sectionToCore (SecLeft e op) =
-  ELam
-    [PVar (genName "sec" "s") (Loc "" 0 0 0 0) noBinderId]
-    (binOp op e (EVar (genName "sec" "s")))
+    (binOp op (EVar secA) (EVar secB))
+sectionToCore (SecRight op e) = ELam [genPVar secS] (binOp op (EVar secS) e)
+sectionToCore (SecLeft e op) = ELam [genPVar secS] (binOp op e (EVar secS))
 
 -- `"a\{e}b"` → `"a" ++ display e ++ "b"` (left-associated `++`)
 interpToCore : List InterpPart -> Expr
@@ -752,10 +777,7 @@ callAndThen d e cont = locatedAt (exprSpanLoc e) (match exprLoc e
 doCont : Pat -> Expr -> Expr
 doCont (pat@(PVar _ _ _)) body = ELam [pat] body
 doCont PWild body = ELam [PWild] body
-doCont pat body =
-  ELam
-    [PVar (genName "do" "x") (Loc "" 0 0 0 0) noBinderId]
-    (EMatch (EVar (genName "do" "x")) [Arm pat [] body])
+doCont pat body = ELam [genPVar doX] (EMatch (EVar doX) [Arm pat [] body])
 
 -- ── Pass: expand_decl (`deriving` → generated impls) ──────────────────────
 -- The Eq/Debug/Display/Ord/Generic
@@ -1014,7 +1036,7 @@ conArity : Variant -> Int
 conArity (Variant _ (ConPos tys)) = listLen tys
 conArity (Variant _ (ConNamed fs _)) = listLen fs
 
--- positional binder names: genVars (genName "der" "a") 2 = ["$der$a0", "$der$a1"]
+-- positional binder names: genVars derA 2 = ["$der$a0", "$der$a1"]
 genVars : String -> Int -> List String
 genVars prefix n = genVarsGo prefix 0 n
 
@@ -1032,8 +1054,7 @@ genVarsGo prefix i n
 -- VRecord, which a positional `PCon` cannot match (only `PRec` can), whereas the
 -- emitter accepts both — so PRec makes the derived match work in BOTH pipelines.
 conBindPat : Variant -> List String -> Pat
-conBindPat (Variant cname (ConPos _)) vars =
-  PCon cname (map (v => PVar v (Loc "" 0 0 0 0) noBinderId) vars)
+conBindPat (Variant cname (ConPos _)) vars = PCon cname (map genPVar vars)
 conBindPat (Variant cname (ConNamed fs _)) vars =
   PRec cname (recPatFields fs vars) False
 
@@ -1041,11 +1062,7 @@ recPatFields : List Field -> List String -> List RecPatField
 recPatFields [] _ = []
 recPatFields _ [] = []
 recPatFields ((Field n _) :: fs) (v :: vs) =
-  RecPatField
-      n
-      (Loc "" 0 0 0 0)
-      noBinderId
-      (Some (PVar v (Loc "" 0 0 0 0) noBinderId))
+  RecPatField n (Loc "" 0 0 0 0) noBinderId (Some (genPVar v))
     :: recPatFields fs vs
 
 -- Debug and Display share the rendering ("Con " ++ <call> a0 ++ " " ++ …);
@@ -1054,13 +1071,13 @@ deriveShowData : String -> String -> String -> List Variant -> Decl
 deriveShowData iface callName name variants = derivedImpl iface name [
   ImplMethod
     callName
-    [PVar (genName "der" "x") (Loc "" 0 0 0 0) noBinderId]
-    (EMatch (EVar (genName "der" "x")) (map (showArm callName) variants)),
+    [genPVar derX]
+    (EMatch (EVar derX) (map (showArm callName) variants)),
 ]
 
 showArm : String -> Variant -> Arm
 showArm callName (v@(Variant cname payload)) =
-  let vars = genVars (genName "der" "a") (conArity v)
+  let vars = genVars derA (conArity v)
   Arm (conBindPat v vars) [] (showBody callName cname payload vars)
 
 -- A positional variant renders `Con a0 a1 …`; a named-field (ConNamed /
@@ -1114,11 +1131,9 @@ deriveEqData : String -> List Variant -> Decl
 deriveEqData name variants = derivedImpl "Eq" name [
   binMethod
     "eq"
-    (genName "der" "x")
-    (genName "der" "y")
-    (EMatch
-      (ETuple [EVar (genName "der" "x"), EVar (genName "der" "y")])
-      (eqArms variants)),
+    derX
+    derY
+    (EMatch (ETuple [EVar derX, EVar derY]) (eqArms variants)),
 ]
 
 eqArms : List Variant -> List Arm
@@ -1132,11 +1147,11 @@ eqSameConArm (v@(Variant _ _)) =
   let n = conArity v
   Arm
     (PTuple [
-      conBindPat v (genVars (genName "der" "a") n),
-      conBindPat v (genVars (genName "der" "b") n),
+      conBindPat v (genVars derA n),
+      conBindPat v (genVars derB n),
     ])
     []
-    (eqBody n (genVars (genName "der" "a") n) (genVars (genName "der" "b") n))
+    (eqBody n (genVars derA n) (genVars derB n))
 
 eqBody : Int -> List String -> List String -> Expr
 eqBody 0 _ _ = EVar "True"
@@ -1163,11 +1178,9 @@ deriveOrdData : String -> List Variant -> Decl
 deriveOrdData name variants = derivedImpl "Ord" name [
   binMethod
     "compare"
-    (genName "der" "x")
-    (genName "der" "y")
-    (EMatch
-      (ETuple [EVar (genName "der" "x"), EVar (genName "der" "y")])
-      (ordArms variants)),
+    derX
+    derY
+    (EMatch (ETuple [EVar derX, EVar derY]) (ordArms variants)),
 ]
 
 ordArms : List Variant -> List Arm
@@ -1184,8 +1197,8 @@ ordRow indexed (i, vi) = map (ordCell i vi) indexed
 
 ordCell : Int -> Variant -> (Int, Variant) -> Arm
 ordCell i vi (j, vj) =
-  let avars = genVars (genName "der" "a") (conArity vi)
-  let bvars = genVars (genName "der" "b") (conArity vj)
+  let avars = genVars derA (conArity vi)
+  let bvars = genVars derB (conArity vj)
   Arm
     (PTuple [conBindPat vi avars, conBindPat vj bvars])
     []
@@ -1210,10 +1223,7 @@ lexCompareExprs [] = EVar "Eq"
 lexCompareExprs [(ea, eb)] = callPrelude "compare" ea eb
 lexCompareExprs ((ea, eb) :: rest) = EMatch (callPrelude "compare" ea eb) [
   Arm (PCon "Eq" []) [] (lexCompareExprs rest),
-  Arm
-    (PVar (genName "der" "c") (Loc "" 0 0 0 0) noBinderId)
-    []
-    (EVar (genName "der" "c")),
+  Arm (genPVar derC) [] (EVar derC),
 ]
 
 -- Hashable: the djb2-style fold core.mdk's `Hashable` doc specifies — seed the
@@ -1233,13 +1243,13 @@ deriveHashData : String -> List Variant -> Decl
 deriveHashData name variants = derivedImpl "Hashable" name [
   ImplMethod
     "hash"
-    [PVar (genName "der" "x") (Loc "" 0 0 0 0) noBinderId]
-    (EMatch (EVar (genName "der" "x")) (map hashArm (indexFrom 0 variants))),
+    [genPVar derX]
+    (EMatch (EVar derX) (map hashArm (indexFrom 0 variants))),
 ]
 
 hashArm : (Int, Variant) -> Arm
 hashArm (i, v) =
-  let vars = genVars (genName "der" "a") (conArity v)
+  let vars = genVars derA (conArity v)
   Arm (conBindPat v vars) [] (hashFold (intLit i) vars)
 
 -- `derivedHashStep acc (hash field)` per field, left-to-right.  A field-less
@@ -1258,13 +1268,13 @@ deriveGenericData : String -> List Variant -> Decl
 deriveGenericData name variants = derivedImpl "Generic" name [
   ImplMethod
     "to_rep"
-    [PVar (genName "der" "x") (Loc "" 0 0 0 0) noBinderId]
-    (EMatch (EVar (genName "der" "x")) (map genericArm variants)),
+    [genPVar derX]
+    (EMatch (EVar derX) (map genericArm variants)),
 ]
 
 genericArm : Variant -> Arm
 genericArm (v@(Variant cname payload)) =
-  let vars = genVars (genName "der" "a") (conArity v)
+  let vars = genVars derA (conArity v)
   Arm (conBindPat v vars) [] (genericRep cname payload vars)
 
 -- Positional variant → `RCon name [to_rep a0, …]`; named-field (record-shaped)
