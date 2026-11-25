@@ -32,6 +32,17 @@
      RSA-2048 leaf signing the key exchange with PSS and with PKCS #1 v1.5:
      the same grading, with the key log's master secret held against the one
      the session's bytes derive;
+   - the rows of `testkit.record_engine.rowsP256Tls12`, servers of TLS 1.2 of
+     P-256 alone (`-groups P-256`): the ServerKeyExchange names P-256, the
+     engine of the default groups answers with its own P-256 point at the
+     ClientKeyExchange, and the key log's master secret is held against the
+     one the session's bytes derive, for a P-256 leaf with ChaCha20-Poly1305
+     and with AES-128-GCM and for an RSA-2048 leaf;
+   - a TLS 1.2 server of OpenSSL's own groups with a P-256 leaf follows the
+     client's order: the default groups agree X25519 with 0xcca9 and, under
+     `-cipher ECDHE-ECDSA-AES128-GCM-SHA256`, with 0xc02b; the pinned groups
+     (X25519 alone) are refused by the same kind of server with
+     handshake_failure, since the leaf's curve is not listed;
    - the rows of `testkit.record_engine.rowsAes`, servers that speak
      AES-128-GCM alone (TLS 1.3 with a P-256 and an RSA-2048 leaf, TLS 1.2 with
      an RSA-2048 leaf), completed under the default floor and AEADs, listing
@@ -57,6 +68,7 @@ import testkit.record_engine.{
   rowsAes,
   rowsOffer,
   rowsP256,
+  rowsP256Tls12,
   runLive,
 }
 
@@ -65,7 +77,8 @@ import testkit.record_engine.{
 liveRow : String ->
   <Clock, Exec, FileRead, FileWrite, Net "127.0.0.1"> Expectation
 liveRow slug =
-  let named = rows ++ rows12 ++ rowsAes ++ rowsOffer ++ rowsP256
+  let named =
+    rows ++ rows12 ++ rowsAes ++ rowsOffer ++ rowsP256 ++ rowsP256Tls12
   match find (r => r.slug == slug) named
     None => fail "no row of the engine's live sessions is named \{slug}"
     Some row => match withScratchServer row.setup (runLive row (Ref []))
@@ -101,6 +114,18 @@ test "live: a TLS 1.2 server with an RSA-2048 leaf signing the key exchange with
 
 test "live: a TLS 1.2 server with an RSA-2048 leaf signing the key exchange with PKCS #1 v1.5 (-sigalgs RSA+SHA256), data both ways, close_notify, and the key log's master secret" =
   liveRow "rsa_pkcs1"
+
+test "live: a TLS 1.2 server of P-256 alone with a P-256 leaf completes the default groups with a P-256 key exchange: group 0x0017 and no retry, ECDHE-ECDSA-CHACHA20-POLY1305 and ECDHE-ECDSA-AES128-GCM-SHA256, data both ways over -rev, close_notify, and the key log's master secret" =
+  expectAll [liveRow "p256_12_ecdsa_chacha", liveRow "p256_12_ecdsa_aes"]
+
+test "live: a TLS 1.2 server of P-256 alone with an RSA-2048 leaf completes the default groups with a P-256 key exchange signed with RSASSA-PSS: group 0x0017, ECDHE-RSA-CHACHA20-POLY1305" =
+  liveRow "p256_12_rsa_chacha"
+
+test "live: a TLS 1.2 server of OpenSSL's own groups with a P-256 leaf takes the client's order, so the default groups agree X25519: ECDHE-ECDSA-CHACHA20-POLY1305, and ECDHE-ECDSA-AES128-GCM-SHA256 under -cipher" = expectAll
+  [
+    liveRow "p256_leaf_12_default_groups",
+    liveRow "p256_leaf_12_aes_default_groups",
+  ]
 
 test "live: an AES-128-GCM-only TLS 1.3 server with a P-256 chain: TLS_AES_128_GCM_SHA256, data both ways, a KeyUpdate each way, close_notify, and the key log" =
   liveRow "aes_p256"

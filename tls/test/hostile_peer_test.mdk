@@ -29,6 +29,16 @@
      X = p), by name against the verdict of `openssl s_client -groups
      X25519:P-256`, to an engine of the default groups. The P-256 shares are
      `testkit.scripted_peer`'s, made with the code under test.
+   - deviations of TLS 1.2 naming P-256: the well-formed flight of the
+     recorded session against a server of P-256 alone, and the same flight with
+     its ServerKeyExchange's point compressed, hybrid, off the curve, of 64 and
+     of 66 bytes, with X = p and one byte, and one naming secp384r1, each by
+     name against the verdict of `openssl s_client -groups X25519:P-256` in
+     `tls/test/recorded/openssl_client_alerts12_p256.json`, except the rows
+     that name the departure (a compressed or hybrid point, which OpenSSL's
+     client takes, the one byte it answers with internal_error, and a group
+     not listed). The points are `testkit.scripted_peer`'s, made with the code
+     under test.
    - cost of the group retry: the shares every ClientHello of a retry script
      carries, one P-256 share at most, and whether the engine agreed.
    - truncation: no prefix of the recorded server stream ends the handshake,
@@ -130,9 +140,13 @@ import testkit.engine_session.{
 }
 import testkit.record_engine.{
   Captured(..),
+  Row(..),
   sessionsAt,
+  rowConfig,
+  rowsP256Tls12,
   sessionsPath12,
   sessionsPathAes,
+  sessionsPathP256Tls12,
 }
 import testkit.loopback.{Recording(..), member}
 import testkit.refusal.*
@@ -147,6 +161,7 @@ import testkit.scripted_peer.{
   flippedAt,
   inRecords,
   p256Deviations,
+  p256PointDeviations,
   p256Share,
   insertMessage,
   peerOf,
@@ -1005,6 +1020,7 @@ verdictsAt path = do
 namedAlerts : List AlertDescription
 namedAlerts = [
   HandshakeFailure,
+  InternalError,
   UnexpectedMessage,
   IllegalParameter,
   ProtocolVersion,
@@ -1518,12 +1534,13 @@ departures12 = [
 -- | The row of one deviation of the flight of TLS 1.2: the reaction of the
 -- engine held to the verdict of `s_client`, or to the reaction of its
 -- departure; an alert is one alert in the clear and silence after it.
-deviationRow12 : Scripted12 ->
+deviationRow12 : List Departure ->
+  Scripted12 ->
   List (String, Reaction) ->
   Deviation12 ->
   (String, Expectation)
-deviationRow12 session verdicts d =
-  let departure = find (p => p.named == d.label12) departures12
+deviationRow12 table session verdicts d =
+  let departure = find (p => p.named == d.label12) table
   let label = match departure
     Some p => "\{d.label12} (follows \{p.clause})"
     None => d.label12
@@ -1551,15 +1568,16 @@ deviationRow12 session verdicts d =
         ],
   )
 
--- | The rows of the deviations, and a row for each name that only one of the
--- recipes and the fixture holds.
-deviationRows12 : Scripted12 ->
+-- | The rows of the deviations `recipes`, held to the departures `table`, and
+-- a row for each name that only one of the recipes and the fixture holds.
+deviationRows12 : List Departure ->
+  List Deviation12 ->
+  Scripted12 ->
   List (String, Reaction) ->
   List (String, Expectation)
-deviationRows12 session verdicts =
-  let recipes = deviations12 session
+deviationRows12 table recipes session verdicts =
   let recipeNames = map (d => d.label12) recipes
-  map (deviationRow12 session verdicts) recipes
+  map (deviationRow12 table session verdicts) recipes
     ++ map
       (name => ("the fixture row \{name} has no recipe", fail "no recipe"))
       (filter (n => not (elem n recipeNames)) (map fst verdicts))
@@ -1567,20 +1585,140 @@ deviationRows12 session verdicts =
       (name => ("the recipe \{name} has no fixture row", fail "no fixture row"))
       (filter (n => not (elem n (map fst verdicts))) recipeNames)
 
--- | `check` of the session of TLS 1.2 and the verdicts of `s_client` on its
--- deviations.
-withVerdicts12 : (Scripted12 -> List (String, Reaction) -> Expectation) ->
+-- | `check` of the session `load` reads and the verdicts of `s_client` at
+-- `path` on its deviations.
+withVerdicts12From : (Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Scripted12) ->
+  String ->
+  (Scripted12 -> List (String, Reaction) -> Expectation) ->
   <FileRead, Env "MEDAKA_ROOT"> Expectation
-withVerdicts12 check = match (
-  loaded12 (),
-  verdictsAt "tls/test/recorded/openssl_client_alerts12.json",
-)
+withVerdicts12From load path check = match (load (), verdictsAt path)
   (Ok session, Ok verdicts) => check session verdicts
   (Err why, _) => fail why
   (_, Err why) => fail why
 
+-- | `check` of the session of TLS 1.2 and the verdicts of `s_client` on its
+-- deviations.
+withVerdicts12 : (Scripted12 -> List (String, Reaction) -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withVerdicts12 check =
+  withVerdicts12From
+    loaded12
+    "tls/test/recorded/openssl_client_alerts12.json"
+    check
+
 test "deviations of TLS 1.2: each deviation of the server's flight is held to the verdict of OpenSSL's s_client on the same recipe, or to the clause it departs on, and refused with one alert in the clear and silence after it" = withVerdicts12
-  (session verdicts => expectRows (deviationRows12 session verdicts))
+  (session verdicts =>
+    expectRows
+      (deviationRows12 departures12 (deviations12 session) session verdicts))
+
+-- # A TLS 1.2 server that names P-256
+
+{- | The recorded session of TLS 1.2 against a server of P-256 alone with the
+   RSA-2048 leaf, started under the offer its recording was made with (the
+   default groups), or why it cannot be read. -}
+loadedP256 : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Scripted12
+loadedP256 () = do
+  sessions <- sessionsAt (sessionsPathP256Tls12 ())
+  row <- toResult
+    "no row of the servers of P-256 alone has the RSA-2048 leaf"
+    (find (r => r.slug == "p256_12_rsa_chacha") rowsP256Tls12)
+  scripted12 row.slug (s => rowConfig row (s : Setup).anchors) sessions
+
+-- | The deviations of a ServerKeyExchange that names a group, each as the
+-- fixture names it: the recorded flight with its ServerKeyExchange's group and
+-- point changed and its scheme and signature as the server sent them, which is
+-- refused before the signature is read.
+p256Deviations12 : Scripted12 -> List Deviation12
+p256Deviations12 session =
+  let f = session.flight12
+  let params = f.openingParams
+  let flightOf =
+    exchange => [
+      inClear f.openingHello,
+      inClear f.openingCertificate,
+      exchange,
+      inClear f.openingDone,
+    ]
+  let naming =
+    group point =>
+      flightOf
+        (inClear
+          (handshakeOf
+            12
+            (keyExchangeBody
+              group
+              point
+              params.ecdheScheme
+              params.ecdheSignature)))
+  [
+      Deviation12 {
+        label12 =
+          "baseline: a well-formed flight naming secp256r1 (the client then sends its key exchange)",
+        pieces12 = flightOf (inClear f.openingExchange),
+      },
+    ]
+    ++ map
+      (pair => Deviation12 {
+        label12 = pointRefusal (fst pair),
+        pieces12 = naming 0x0017 (snd pair),
+      })
+      p256PointDeviations
+    ++ [
+      Deviation12 {
+        label12 = "a ServerKeyExchange naming secp384r1, not listed",
+        pieces12 = naming 0x0018 (B.concat [uint8 4, garbage 96]),
+      },
+    ]
+
+-- | The name of the row of a ServerKeyExchange naming secp256r1 with a point
+-- of the class `point`.
+pointRefusal : String -> String
+pointRefusal point =
+  "a ServerKeyExchange naming secp256r1 with a point \{point}"
+
+{- | The rows of the ServerKeyExchange of P-256 held to the engine's reaction
+   instead of the verdict of `s_client`, where the engine follows RFC 8446
+   § 4.2.8.2 (the one form of a P-256 point) and OpenSSL's client does not. A
+   row here is held to differ from the verdict of the fixture; one that stops
+   differing fails. -}
+departuresP256 : List Departure
+departuresP256 = [
+  Departure {
+    named = pointRefusal "compressed: 02 or 03 and X, 33 bytes",
+    shows = Alerted IllegalParameter,
+    clause =
+      "RFC 8446 § 4.2.8.2 fixes the uncompressed form of a P-256 point, and this client takes no other in a TLS 1.2 ServerKeyExchange either; RFC 8422 § 5.4 (from memory) lets a TLS 1.2 server send a compressed point, which OpenSSL's client takes",
+  },
+  Departure {
+    named = pointRefusal "hybrid: 06 or 07, X and Y, 65 bytes",
+    shows = Alerted IllegalParameter,
+    clause =
+      "RFC 8446 § 4.2.8.2 fixes the uncompressed form of a P-256 point, and this client takes no other in a TLS 1.2 ServerKeyExchange either; OpenSSL's client takes a hybrid point",
+  },
+  Departure {
+    named = pointRefusal "the single byte 00",
+    shows = Alerted IllegalParameter,
+    clause =
+      "a point that is not an uncompressed point of 65 bytes is illegal_parameter here, as every other point this client refuses; OpenSSL's client answers a one-byte point with internal_error",
+  },
+  Departure {
+    named = "a ServerKeyExchange naming secp384r1, not listed",
+    shows = Alerted HandshakeFailure,
+    clause =
+      "RFC 8422 § 5.4 (from memory): the curve must be one the client listed (X25519 and secp256r1 here); a curve not listed is handshake_failure here and illegal_parameter in OpenSSL",
+  },
+]
+
+test "deviations of TLS 1.2 naming P-256: the ServerKeyExchange of a well-formed flight, and each with a point of a class this client refuses or a group it did not list, are held to the verdict of OpenSSL's s_client offering X25519 and P-256, or to the clause they depart on, and refused with one alert in the clear and silence after it" = withVerdicts12From
+  loadedP256
+  "tls/test/recorded/openssl_client_alerts12_p256.json"
+  (session verdicts =>
+    expectRows
+      (deviationRows12
+        departuresP256
+        (p256Deviations12 session)
+        session
+        verdicts))
 
 -- # Bounds of a TLS 1.2 server
 

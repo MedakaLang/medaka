@@ -20,8 +20,11 @@
    answers, which ends at its lowered deadline; a server of P-256 alone,
    whose HelloRetryRequest the default offer answers with a P-256 share,
    beside a server of OpenSSL's own groups, which keeps the X25519 share;
-   and a TLS 1.2 server of an ECDSA P-256 leaf, which the default offer
-   completes since it lists P-256.
+   a TLS 1.2 server of an ECDSA P-256 leaf, which the default offer
+   completes since it lists P-256; and a TLS 1.2 server of P-256 alone, whose
+   ServerKeyExchange names P-256 and whose point the client answers with its
+   own, for an ECDSA leaf with ChaCha20-Poly1305 and with AES-128-GCM and
+   for an RSA-2048 leaf.
 
    Each connection reads the clock after the server has made its
    certificates, inside `connect`. Runs natively only: it spawns a process
@@ -51,6 +54,7 @@ import lib.engine.{Negotiated(..)}
 import lib.extensions.{
   secp256r1,
   tlsEcdheEcdsaAes128GcmSha256,
+  tlsEcdheEcdsaChacha20Poly1305Sha256,
   tlsEcdheRsaAes128GcmSha256,
   tlsEcdheRsaChacha20Poly1305Sha256,
   x25519,
@@ -579,4 +583,42 @@ test "live: a server of P-256 alone answers the default offer's X25519 share wit
         expectFalse retried,
         expectEqual (reversal "hello, groups") reply,
       ]),
+  ]
+
+-- | A session with the TLS 1.2 server of `setup`, which agrees `suite` over
+-- `group` with no retry: a line sent and its reversal received.
+group12Row : ServerSetup ->
+  Int ->
+  Int ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
+group12Row setup suite group = groupRow
+  setup
+  (named retried reply => expectAll [
+    expectEqual { namesOf Tls12 suite None | namedGroup = group } named,
+    expectFalse retried,
+    expectEqual (reversal "hello, groups") reply,
+  ])
+
+test "live: a TLS 1.2 server of P-256 alone is completed by the default offer with a P-256 key made at the ClientKeyExchange, naming group 0x0017 with no retry: 0xcca9 with a P-256 leaf, 0xc02b with AES-128-GCM, 0xcca8 with an RSA-2048 leaf; a TLS 1.2 server of OpenSSL's own groups with a P-256 leaf keeps X25519" = expectAll
+  [
+    group12Row
+      { server12 | leaf = EcLeaf, groups = ["P-256"] }
+      tlsEcdheEcdsaChacha20Poly1305Sha256
+      secp256r1,
+    group12Row
+      { server12 |
+        leaf = EcLeaf,
+        groups = ["P-256"],
+        suites = Some "ECDHE-ECDSA-AES128-GCM-SHA256",
+      }
+      tlsEcdheEcdsaAes128GcmSha256
+      secp256r1,
+    group12Row
+      { server12 | groups = ["P-256"] }
+      tlsEcdheRsaChacha20Poly1305Sha256
+      secp256r1,
+    group12Row
+      { server12 | leaf = EcLeaf, groups = [] }
+      tlsEcdheEcdsaChacha20Poly1305Sha256
+      x25519,
   ]

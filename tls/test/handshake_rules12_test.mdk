@@ -23,14 +23,24 @@
    both engines. -}
 import bytes.{Bytes}
 import bytes as B
+import hex.{decode}
 import list.{replicate}
-import test.{Expectation, expectEqual, fail}
+import string.{contains}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectFalse,
+  expectTextContainsAll,
+  fail,
+}
 import x509.lib.certificate.{certificateFromDer}
 import x509.lib.algorithms.{SignatureAlgorithm(..)}
 import x509.testkit.build.{plainCertificateOf}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 import lib.alert.{AlertDescription(..)}
 import lib.client_hello.{Version(..), clientHelloMessage}
+import xcrypto.lib.key_share.{Group}
 import lib.codec_error.{CodecError(..), alertOf}
 import lib.engine.{Config(..), Ending(..), Output(..), configFor}
 import lib.handshake.{HandshakeType(..)}
@@ -44,6 +54,7 @@ import lib.handshake_rules.{
   Requirement(..),
   alertFor,
   offerOf,
+  reasonUnder,
   schemeAlgorithm,
 }
 import lib.handshake_rules12.{keyExchangeAlgorithm, keyExchangeRule}
@@ -60,7 +71,7 @@ import testkit.build.{
   uint8,
   vectorOf,
 }
-import testkit.engine_session.{pinnedConfig, recorded12Config}
+import testkit.engine_session.{pinnedConfig, pinnedGroups, recorded12Config}
 import testkit.refusal.{
   Expected,
   Reaction(..),
@@ -648,19 +659,23 @@ test "domain: a TLS 1.2 Certificate is held to the bound and read before its pat
 
 -- # The ServerKeyExchange rule
 
--- | The default offer of the default floor, read back from the hello of the
--- setup's entropy and identity.
-offerOfSetup : Setup -> Result String Offer
-offerOfSetup setup = mapErr debug (do
+-- | The offer of the default floor and AEADs that lists `groups`, read back
+-- from the hello of the setup's entropy and identity.
+offerListing : List Group -> Setup -> Result String Offer
+offerListing groups setup = mapErr debug (do
   hello <- clientHelloMessage
     Tls12
     (configFor []).ciphers
-    (configFor []).groups
+    groups
     []
     setup.identity
     setup.entropy
     None
   offerOf hello)
+
+-- | The default offer of the default floor.
+offerOfSetup : Setup -> Result String Offer
+offerOfSetup setup = offerListing (configFor []).groups setup
 
 -- | A ServerKeyExchange of `group`, `point` and `scheme`, signed with
 -- bytes no key verifies.
@@ -683,7 +698,7 @@ judged : Result Reason a -> Option (AlertDescription, Reason)
 judged (Err reason) = Some (alertFor reason, reason)
 judged (Ok _) = None
 
-test "domain: a ServerKeyExchange is refused for a group no share was sent for, a point X25519 refuses, and a scheme that was not offered or is not of the suite's key type, each before its signature is checked" = withBare
+test "domain: a ServerKeyExchange is refused for a point X25519 refuses, and a scheme that was not offered or is not of the suite's key type, each before its signature is checked" = withBare
   (setup _ => match (
     offerOfSetup setup,
     certificateFromDer (plainCertificateOf []),
@@ -693,12 +708,6 @@ test "domain: a ServerKeyExchange is refused for a group no share was sent for, 
         suite kx =>
           judged (keyExchangeRule offer suite leaf random12 random12 kx)
       expectRows [
-        (
-          "secp256r1 (0x0017), which was not shared",
-          expectEqual
-            (Some (HandshakeFailure, KeyExchangeGroupRefused 0x0017))
-            (rule 0xcca9 (exchangeOf 0x0017 goodShare 0x0403)),
-        ),
         (
           "a point of 31 bytes",
           expectEqual
@@ -780,6 +789,182 @@ test "domain: a ServerKeyExchange is refused for a group no share was sent for, 
     (Err why, _) => fail why
     (_, Err why) => fail "the leaf is refused: \{debug why}")
 
+-- | The bytes of the point of secp256r1 whose coordinates are the hex strings
+-- `x` and `y`, uncompressed.
+pointOf : String -> String -> Bytes
+pointOf x y = B.concat [
+  uint8 4,
+  resultOrPanic "a literal" (decode x),
+  resultOrPanic "a literal" (decode y),
+]
+
+{- | A point of secp256r1 as an uncompressed share: 2G, the double of the base
+   point (SP 800-186 § 3.2.1.3, cited from memory; checked against the curve
+   equation in pure Python), so the rule's acceptance checks that it is on the
+   curve and no row multiplies it. Its Y is odd. -}
+p256Point : Bytes
+p256Point =
+  pointOf
+    "7cf27b188d034f7e8a52380304b51ac3c08969e277f21b35a60b48fc47669978"
+    "07775510db8ed040293d9ac69f7430dbba7dade63ce982299e04b79d227873d1"
+
+-- | The prime of secp256r1 as 32 bytes.
+p256Prime : Bytes
+p256Prime =
+  resultOrPanic
+    "a literal"
+    (decode "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff")
+
+{- | The point classes this client refuses in a ServerKeyExchange of secp256r1,
+   each made from `p256Point`: its name and its bytes. OpenSSL's client takes
+   the compressed and the hybrid form; RFC 8446 § 4.2.8.2 fixes the one form
+   this client takes. -}
+refusedPoints : List (String, Bytes)
+refusedPoints =
+  let x = B.sliceClamped 1 33 p256Point
+  let y = B.drop 33 p256Point
+  [
+    ("compressed: 03 and X, 33 bytes", B.concat [uint8 3, x]),
+    ("hybrid: 07, X and Y, 65 bytes", B.concat [uint8 7, x, y]),
+    (
+      "off the curve: the last byte of Y changed",
+      B.concat [B.take 64 p256Point, uint8 0xd0],
+    ),
+    ("with X = p", B.concat [uint8 4, p256Prime, y]),
+    ("with Y = p", B.concat [uint8 4, x, p256Prime]),
+    ("of 64 bytes: X and Y without the 04", B.drop 1 p256Point),
+    ("of 66 bytes: a zero byte after Y", B.concat [p256Point, uint8 0]),
+    ("the single byte 00", uint8 0),
+    ("empty", none),
+  ]
+
+-- | Whether the refusal is of the server's share under TLS 1.2.
+shareRefused12 : Reason -> Bool
+shareRefused12 (OfferMismatch (ShareRefused12 _)) = True
+shareRefused12 _ = False
+
+test "domain: a ServerKeyExchange naming a group is admitted when the ClientHello listed it and the group table names it, and is handshake_failure otherwise: secp256r1 reaches the leaf's key under the default groups, and is refused under the pin, as is a group nobody listed and one the offer lists and the table does not name" = withBare
+  (setup _ => match (
+    offerOfSetup setup,
+    offerListing pinnedGroups setup,
+    certificateFromDer (plainCertificateOf []),
+  )
+    (Ok offer, Ok pinned, Ok leaf) =>
+      let rule =
+        under kx =>
+          judged (keyExchangeRule under 0xcca9 leaf random12 random12 kx)
+      let listedUnnamed = { offer | sentGroups = 0x0018 :: offer.sentGroups }
+      let unnamed = exchangeOf 0x0018 (B.concat [uint8 4, garbage 96]) 0x0403
+      expectRows [
+        (
+          "secp256r1 (0x0017), listed, a point on the curve: past the group and the point, to the leaf's key",
+          expectEqual
+            (Some UnsupportedCertificate)
+            (map fst (rule offer (exchangeOf 0x0017 p256Point 0x0403))),
+        ),
+        (
+          "x25519 (0x001d), listed under both offers: to the leaf's key",
+          expectEqual
+            [Some UnsupportedCertificate, Some UnsupportedCertificate]
+            (map
+              (under =>
+                map fst (rule under (exchangeOf 0x001d goodShare 0x0403)))
+              [offer, pinned]),
+        ),
+        (
+          "secp256r1 under the pin, which lists X25519 alone",
+          expectEqual
+            (Some (HandshakeFailure, KeyExchangeGroupRefused 0x0017))
+            (rule pinned (exchangeOf 0x0017 p256Point 0x0403)),
+        ),
+        (
+          "secp384r1 (0x0018), which nobody listed and the table does not name",
+          expectEqual
+            (Some (HandshakeFailure, KeyExchangeGroupRefused 0x0018))
+            (rule offer unnamed),
+        ),
+        (
+          "secp384r1 (0x0018), listed and not named by the table",
+          expectEqual
+            (Some (HandshakeFailure, KeyExchangeGroupRefused 0x0018))
+            (rule listedUnnamed unnamed),
+        ),
+        (
+          "a code no one names (0x0000), unlisted",
+          expectEqual
+            (Some (HandshakeFailure, KeyExchangeGroupRefused 0))
+            (rule offer (exchangeOf 0 goodShare 0x0403)),
+        ),
+      ]
+    (Err why, _, _) => fail why
+    (_, Err why, _) => fail why
+    (_, _, Err why) => fail "the leaf is refused: \{debug why}")
+
+test "domain: a P-256 point of a ServerKeyExchange is refused as illegal_parameter before the scheme and the signature when it is compressed, hybrid, off the curve, of 64 or 66 bytes, with X = p or Y = p, one byte or empty; a point on the curve is taken to the leaf's key" = withBare
+  (setup _ => match (
+    offerOfSetup setup,
+    certificateFromDer (plainCertificateOf []),
+  )
+    (Ok offer, Ok leaf) =>
+      let rule =
+        kx => judged (keyExchangeRule offer 0xcca9 leaf random12 random12 kx)
+      expectRows
+        ([
+            (
+              "accepted: a point on the curve, to the leaf's key",
+              expectEqual
+                (Some UnsupportedCertificate)
+                (map fst (rule (exchangeOf 0x0017 p256Point 0x0403))),
+            ),
+            (
+              "accepted: the same point under a scheme not of the suite is refused at the scheme, after the point",
+              expectEqual
+                (Some (
+                  IllegalParameter,
+                  OfferMismatch (KeyExchangeScheme 0x0804 0xcca9),
+                ))
+                (rule (exchangeOf 0x0017 p256Point 0x0804)),
+            ),
+            (
+              "a refused point under a scheme not of the suite: the point is judged first",
+              expectEqual
+                (Some (IllegalParameter, True))
+                (map
+                  (pair => (fst pair, shareRefused (snd pair)))
+                  (rule (exchangeOf 0x0017 (uint8 0) 0x0804))),
+            ),
+            (
+              "a refused point is ShareRefused12 under TLS 1.2, still illegal_parameter",
+              expectEqual
+                (Some (IllegalParameter, True))
+                (map
+                  (pair => (
+                    alertFor (reasonUnder Tls12 (snd pair)),
+                    shareRefused12 (reasonUnder Tls12 (snd pair)),
+                  ))
+                  (rule (exchangeOf 0x0017 (uint8 0) 0x0403))),
+            ),
+          ]
+          ++ map
+            (named => (
+              "a point \{fst named}",
+              expectEqual
+                (Some (IllegalParameter, True))
+                (map
+                  (pair => (fst pair, shareRefused (snd pair)))
+                  (rule (exchangeOf 0x0017 (snd named) 0x0403))),
+            ))
+            refusedPoints)
+    (Err why, _) => fail why
+    (_, Err why) => fail "the leaf is refused: \{debug why}")
+
+test "domain: the text of a ServerKeyExchange group refusal says the group was not listed, and cites no clause of RFC 8446" =
+  let text = display (KeyExchangeGroupRefused 0x0017)
+  expectAll [
+    expectTextContainsAll ["0x0017", "did not list", "RFC 8422 § 5.4"] text,
+    expectFalse (contains "RFC 8446" text),
+  ]
+
 test "domain: RSASSA-PKCS1-v1_5 signs a TLS 1.2 ServerKeyExchange of an RSA suite and never a TLS 1.3 CertificateVerify; each scheme is of one suite's key type" = expectRows
   [
     (
@@ -847,6 +1032,13 @@ data Oversize = Oversize {
   overBound : Int,
 }
 
+{- | The largest ServerKeyExchange body this client reads: the parameters of
+   a point of 65 bytes (the uncompressed point of secp256r1; an X25519 point
+   has 32), then the scheme and the signature of an 8192-bit RSA key, each
+   behind its length. -}
+largestKeyExchange : Int
+largestKeyExchange = 1 + 2 + 1 + 65 + (2 + 2 + 8192 / 8)
+
 -- | The four messages of TLS 1.2 types whose body is over the bound TLS 1.2
 -- sets.
 oversize : List Oversize
@@ -870,10 +1062,10 @@ oversize = [
     overBound = 256,
   },
   Oversize {
-    overName = "a server_key_exchange of 1065 bytes",
+    overName = "a server_key_exchange one byte over the bound of a P-256 point",
     overCode = 12,
-    overMessage = handshakeOf 12 (garbage 1065),
-    overBound = 1064,
+    overMessage = handshakeOf 12 (garbage (largestKeyExchange + 1)),
+    overBound = largestKeyExchange,
   },
 ]
 

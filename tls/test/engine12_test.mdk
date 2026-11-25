@@ -25,6 +25,12 @@
    - a replay of the server's bytes to a fresh engine of the same entropy and
      clock, in chunks of `replayChunk` bytes and of one: the same bytes sent,
      the same data delivered;
+   - the recorded sessions of a TLS 1.2 server of P-256 alone
+     (`tls/test/recorded/engine_sessions12_p256.json`, the rows of
+     `testkit.record_engine.rowsP256Tls12`), replayed the same way to an
+     engine of the default groups: each agrees TLS 1.2, the suite and scheme
+     of its row and group 0x0017 with no retry, and the key log's
+     `CLIENT_RANDOM` master secret is the one the session's bytes derive;
    - every state of the TLS 1.2 flight refuses each message RFC 5246 § 7.3
      does not allow there with unexpected_message and silence,
      over the server's own messages and a CertificateRequest built here; a
@@ -58,6 +64,7 @@ import xcrypto.testkit.wycheproof.{expectRows}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..), fatal}
 import lib.client_hello.{Version(..)}
 import lib.codec_error.{CodecError(..)}
+import lib.extensions.{secp256r1}
 import lib.engine.{
   Config(..),
   Ending(..),
@@ -94,6 +101,7 @@ import testkit.engine_session.{
   slicesOf,
   startFrom,
   startedUnder,
+  withLoaded,
 }
 import testkit.loopback.{entropyFor}
 import testkit.openssl_server.{
@@ -107,7 +115,19 @@ import testkit.openssl_server.{
   defaultSetup,
   withScratchServer,
 }
-import testkit.record_engine.{dataScript}
+import testkit.record_engine.{
+  Captured(..),
+  Row(..),
+  dataScript,
+  deliveredOf,
+  establishedOf,
+  failuresOf,
+  masterLogged,
+  rowConfig,
+  rowsP256Tls12,
+  sessionsAt,
+  sessionsPathP256Tls12,
+}
 import testkit.record_loopback.{
   exitText,
   overConnection,
@@ -461,6 +481,61 @@ test "live: the server's bytes replayed to a fresh engine of the same entropy an
               Err why => fail why,
           ))
           [replayChunk, 1])
+
+-- # The recorded sessions of a server of P-256 alone
+
+-- | The run of a captured session of `row`: its engine over the server's bytes
+-- in chunks of `size`.
+playedP256 : Row -> Captured -> Int -> Result String Run
+playedP256 row c size = do
+  at <- startFrom c.anchors c.time c.host c.entropy
+  let (send, receive) = replayFunctions size c.server
+  runOver (startedUnder (rowConfig row at.roots) at) c.script send receive
+
+-- | What a session agreed, as its replay reports it: the version, the suite,
+-- the group, the scheme and whether it was retried.
+agreedOf : Negotiated -> (Version, Int, Int, Option Int, Bool)
+agreedOf n =
+  (n.protocolVersion, n.cipherSuite, n.group, Some n.scheme, n.retried)
+
+-- | The rows of a captured session's replays, one for each chunk size.
+replayRows : Captured -> List (String, Expectation)
+replayRows c = match find (r => r.slug == c.name) rowsP256Tls12
+  None =>
+    [(c.name, fail "no row of the servers of P-256 alone is named \{c.name}")]
+  Some row =>
+    map
+      (size => (
+        "\{c.name}, chunks of \{size}",
+        match playedP256 row c size
+          Err why => fail "the replay stopped: \{why}"
+          Ok run => expectAll [
+            expectEqual c.client run.sent,
+            expectEqual c.delivered (deliveredOf run.outputs),
+            expectEqual
+              [(Tls12, row.agreedSuite, secp256r1, row.scheme, False)]
+              (map agreedOf (establishedOf run.outputs)),
+            expectEqual (Some Shutdown) (endingOf run.outputs),
+          ],
+      ))
+      [replayChunk, 1]
+
+-- | The row of a captured session's key log: its master secret is the one the
+-- bytes derive.
+masterRow : Captured -> (String, Expectation)
+masterRow c = (
+  "\{c.name}: the key log's master secret",
+  expectEqual
+    []
+    (failuresOf (masterLogged c.entropy c.server c.client c.keyLog)),
+)
+
+test "replay: the sessions of TLS 1.2 against a server of P-256 alone replay in chunks of 97 and of one to the bytes the engine sent and the data it delivered, each agreeing TLS 1.2, its suite and scheme and group 0x0017 with no retry, and each key log's CLIENT_RANDOM master secret is the one its bytes derive" = withLoaded
+  (sessionsAt (sessionsPathP256Tls12 ()))
+  (sessions => expectAll [
+    expectEqual (map (r => r.slug) rowsP256Tls12) (map (c => c.name) sessions),
+    expectRows (flatMap replayRows sessions ++ map masterRow sessions),
+  ])
 
 -- | The server's messages a TLS 1.2 flight may hold, named: its own, a
 -- CertificateRequest, a HelloRequest and a Finished in the clear.

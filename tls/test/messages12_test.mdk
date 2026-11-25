@@ -291,29 +291,42 @@ test "domain: a ServerKeyExchange reads one named curve, its point, a scheme and
     ),
   ]
 
--- | The body bound of a ServerKeyExchange of X25519 and a signature as long
--- as an RSA modulus of 8192 bits: the params (1 + 2 + 1 + 32), the scheme (2),
+-- | The uncompressed point of secp256r1, the largest a listed group sends.
+point65 : Bytes
+point65 = pattern 3 65
+
+-- | The body bound of a ServerKeyExchange of secp256r1 and a signature as long
+-- as an RSA modulus of 8192 bits: the params (1 + 2 + 1 + 65), the scheme (2),
 -- the signature's length (2) and the signature (8192 / 8).
 skeBound : Int
-skeBound = 36 + 2 + 2 + 1024
+skeBound = 1 + 2 + 1 + 65 + 2 + 2 + 1024
 
-test "domain: a ServerKeyExchange of X25519 and an 8192-bit RSA signature is read, and one byte more is over the bound of its type" = expectRows
+test "domain: a ServerKeyExchange of secp256r1 and an 8192-bit RSA signature is read, and one byte more is over the bound of its type, which is the largest point's: a ServerKeyExchange of X25519 with one byte more than that signature is read" = expectRows
   [
     (
       "the body at the bound",
       expectEqual
         (Ok skeBound)
         (map
-          (_ => B.length (skeBody 0x001d point32 0x0804 (pattern 7 1024)))
+          (_ => B.length (skeBody 0x0017 point65 0x0804 (pattern 7 1024)))
           (readMsg
-            (handshakeOf 12 (skeBody 0x001d point32 0x0804 (pattern 7 1024))))),
+            (handshakeOf 12 (skeBody 0x0017 point65 0x0804 (pattern 7 1024))))),
     ),
     (
       "one byte over the bound",
       expectEqual
         (Err (MessageTooLarge 1 "length" (skeBound + 1) skeBound))
         (readMsg
-          (handshakeOf 12 (skeBody 0x001d point32 0x0804 (pattern 7 1025)))),
+          (handshakeOf 12 (skeBody 0x0017 point65 0x0804 (pattern 7 1025)))),
+    ),
+    (
+      "an X25519 point and a signature one byte over 1024 is under the bound",
+      expectEqual
+        (Ok ())
+        (map
+          (_ => ())
+          (readMsg
+            (handshakeOf 12 (skeBody 0x001d point32 0x0804 (pattern 7 1025))))),
     ),
   ]
 
@@ -540,7 +553,7 @@ test "domain: a message cut short, empty where it may not be, partial or followe
       expectEqual
         (Ok DecodeError)
         (alertOfRead
-          (handshakeOf 12 (skeBody 0x001d point32 0x0804 (pattern 7 1025)))),
+          (handshakeOf 12 (skeBody 0x0017 point65 0x0804 (pattern 7 1025)))),
     ),
     (
       "CertificateRequest, a scheme list of three bytes",
