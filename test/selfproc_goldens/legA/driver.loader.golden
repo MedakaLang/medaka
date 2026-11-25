@@ -19,6 +19,7 @@ entryHome : MintScope -> List String -> String -> <IO> ModuleHome
 entryModIdOf : List (String, List Decl) -> String
 entryModuleIds : String -> String -> List String -> <IO> List String
 entrySearchRoots : String -> <IO> List String
+entryUnder : String -> String -> Bool
 entryUnderRoots : List String -> String -> <IO> Option (String, String)
 fileHome : MintScope -> String -> Option (ModuleHome, String)
 fileOfModuleId : String -> String -> String
@@ -66,6 +67,7 @@ mintAt : MintScope -> String -> String -> <IO> Option (ModuleId, String)
 mintEntry : MintScope -> List String -> String -> String -> <IO> ModuleId
 mintImported : MintScope -> String -> String -> <IO> (ModuleId, String)
 mintScopeOf : List (String, String) -> List String -> <IO> MintScope
+mintSpelled : MintScope -> String -> String -> String -> <IO> Option (ModuleId, String)
 modIdToPath : (String, String, List Decl) -> (String, String)
 moduleFileOf : List (String, String) -> List String -> String -> <IO> Option String
 moduleHomeOf : List (String, String) -> List String -> String -> <IO> Option (String, String)
