@@ -16,6 +16,7 @@ import driver.package_graph.{
   PackageCtx(..),
   PackageError(..),
   PackageGraph,
+  ShadowKind(..),
   ShadowOwner(..),
   Shadowed(..),
   contextOf,
@@ -28,6 +29,7 @@ import driver.package_graph.{
   rootOverrides,
   shadowedBy,
 }
+import list.{get, take}
 import string.{lines}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
 import support.util.{reverseL, sortUniqS}
@@ -127,26 +129,34 @@ test "a declared name is checked against the root package's top-level entries" =
       expectEqual
         (Some Shadowed {
           shOwner = RootPackage,
-          shModule = False,
+          shKind = ShadowDirectory,
           shPath = "\{rootname}/app/util",
         })
-        (shadowedBy "\{rootname}/alpha" "\{rootname}/app" "stdlib" "util"),
+        (shadowedBy
+          "\{rootname}/alpha"
+          "\{rootname}/app"
+          (Some "stdlib")
+          "util"),
     ),
     (
       "declaring package first",
       expectEqual
         (Some Shadowed {
           shOwner = DeclaringPackage,
-          shModule = False,
+          shKind = ShadowDirectory,
           shPath = "\{rootname}/app/util",
         })
-        (shadowedBy "\{rootname}/app" "\{rootname}/app" "stdlib" "util"),
+        (shadowedBy "\{rootname}/app" "\{rootname}/app" (Some "stdlib") "util"),
     ),
     (
       "elsewhere",
       expectEqual
         None
-        (shadowedBy "\{rootname}/alpha" "\{rootname}/utilpkg" "stdlib" "util"),
+        (shadowedBy
+          "\{rootname}/alpha"
+          "\{rootname}/utilpkg"
+          (Some "stdlib")
+          "util"),
     ),
   ]
 
@@ -164,48 +174,57 @@ targets = ["/p1", "/p2", "/p3", "/p4"]
 pick : List String -> Int -> String
 pick xs n =
   let k = length xs
-  optionOr "" (nth ((n % k + k) % k) xs)
+  optionOr "" (get ((n % k + k) % k) xs)
 
-nth : Int -> List a -> Option a
-nth _ [] = None
-nth 0 (x :: _) = Some x
-nth i (_ :: xs) = nth (i - 1) xs
+-- One dependency line: the requiring package, the name, the directory.
+data Requirement = Requirement {
+  rqFrom : String,
+  rqName : String,
+  rqDir : String,
+}
 
--- A generated requirement: requiring package, name, directory.
-requirement : (Int, Int, Int) -> (String, String, String)
-requirement (q, n, t) = (pick packages q, pick names n, pick targets t)
+req : String -> String -> String -> Requirement
+req from name dir = Requirement { rqFrom = from, rqName = name, rqDir = dir }
 
-factsOf : List (String, String, String) -> Facts
+-- Where a generated requirement's parts sit in `packages`, `names` and
+-- `targets`.
+data Indices = Indices { ixFrom : Int, ixName : Int, ixDir : Int }
+
+requirement : Indices -> Requirement
+requirement i =
+  req (pick packages i.ixFrom) (pick names i.ixName) (pick targets i.ixDir)
+
+factsOf : List Requirement -> Facts
 factsOf reqs = Facts {
   fRoots = ["/r", "/stdlib"],
-  fStdlib = "/stdlib",
+  fStdlib = Some "/stdlib",
   fCanon = omInsert "/stdlib" "/stdlib" (omInsert "/r" "/r" omEmpty),
   fRootCanon = "/r",
   fPackages = packageFacts reqs packages omEmpty,
 }
 
-packageFacts : List (String, String, String) ->
+packageFacts : List Requirement ->
   List String ->
   OrdMap (List LineFact) ->
   OrdMap (List LineFact)
 packageFacts _ [] m = m
 packageFacts reqs (p :: ps) m =
-  let lines = numbered p 1 (filter ((q, _, _) => q == p) reqs)
+  let lines = numbered p 1 (filter (rq => rq.rqFrom == p) reqs)
   packageFacts reqs ps (omInsert p lines m)
 
-numbered : String -> Int -> List (String, String, String) -> List LineFact
+numbered : String -> Int -> List Requirement -> List LineFact
 numbered _ _ [] = []
-numbered p i ((_, name, target) :: rest) =
+numbered p i (rq :: rest) =
   LineFact {
       lfLine = DepLine {
         dlManifest = "\{p}/medaka.toml",
         dlLine = i,
-        dlName = name,
-        dlPath = target,
-        dlRoot = target,
+        dlName = rq.rqName,
+        dlPath = rq.rqDir,
+        dlRoot = rq.rqDir,
       },
-      lfCanon = target,
-      lfExists = target /= "/p4",
+      lfCanon = rq.rqDir,
+      lfExists = rq.rqDir /= "/p4",
       lfShadows = None,
     }
     :: numbered p (i + 1) rest
@@ -237,13 +256,14 @@ rootNames g = map (t => "\{t} \{optionOr "-" (rootName g t)}") targets
 
 -- Whether one manifest names one directory under two names, the one case in
 -- which `rootName` follows manifest order.
-twoNamesInOneManifest : List (String, String, String) -> Bool
-twoNamesInOneManifest reqs =
-  any
-    ((q, n, t) => any ((q2, n2, t2) => q2 == q && t2 == t && n2 /= n) reqs)
-    reqs
+twoNamesInOneManifest : List Requirement -> Bool
+twoNamesInOneManifest reqs = any (a => any (sameDirOtherName a) reqs) reqs
 
-prop "the verdict and each package's names do not depend on the order of dependency lines" (raw : List (Int, Int, Int)) =
+sameDirOtherName : Requirement -> Requirement -> Bool
+sameDirOtherName a b =
+  b.rqFrom == a.rqFrom && b.rqDir == a.rqDir && b.rqName /= a.rqName
+
+prop "the verdict and each package's names do not depend on the order of dependency lines" (raw : List Indices) =
   let reqs = map requirement raw
   let there = factsOf reqs
   let back = factsOf (reverseL reqs)
@@ -254,50 +274,39 @@ prop "the verdict and each package's names do not depend on the order of depende
           && (twoNamesInOneManifest reqs || rootNames g1 == rootNames g2)
       _ => True)
 
-prop "an accepted load gives each name one directory in every package" (raw : List (Int, Int, Int)) =
-  match decide (factsOf (map requirement raw))
+prop "an accepted load gives each name one directory in every package" (raw : List Indices) =
+  match raw |> map requirement |> factsOf |> decide
     Ok g => all (n => length (directoriesOf g n) <= 1) names
     Err _ => True
 
 directoriesOf : PackageGraph -> String -> List String
 directoriesOf g n =
   sortUniqS
-    (flatMap (p => optionToList (omLookup n (contextOf g p).pcNames)) packages)
+    (flatMap (p => toList (omLookup n (contextOf g p).pcNames)) packages)
 
-optionToList : Option a -> List a
-optionToList (Some x) = [x]
-optionToList None = []
+-- Which of the first three directories the entry manifest gives each name.
+data Choice = Choice { forA : Int, forB : Int, forC : Int }
 
-prop "a name the entry's manifest declares means its directory in every package" (raw : List (Int, Int, Int)) (choice : (Int, Int, Int)) =
-  let (x, y, z) = choice
+prop "a name the entry's manifest declares means its directory in every package" (raw : List Indices) (choice : Choice) =
+  let chosenDir i = pick (take 3 targets) i
   let chosen = [
-    ("/r", "a", pick (take3 targets) x),
-    ("/r", "b", pick (take3 targets) y),
-    ("/r", "c", pick (take3 targets) z),
+    req "/r" "a" (chosenDir choice.forA),
+    req "/r" "b" (chosenDir choice.forB),
+    req "/r" "c" (chosenDir choice.forC),
   ]
   match decide (factsOf (chosen ++ map requirement raw))
-    Ok g => all (row => directoriesOf g (snd3 row) == [thd3 row]) chosen
-    Err errs => any (rootFault chosen) errs
+    Ok g => all (rq => directoriesOf g rq.rqName == [rq.rqDir]) chosen
+    Err errs => any rootFault errs
 
 -- The faults a chosen entry manifest can still carry: its own extra lines.
-rootFault : List (String, String, String) -> PackageError -> Bool
-rootFault _ (TwoRoots a b) =
+rootFault : PackageError -> Bool
+rootFault (TwoRoots a b) =
   a.dlManifest == "/r/medaka.toml" && b.dlManifest == "/r/medaka.toml"
-rootFault _ (MissingDirectory l) = l.dlManifest == "/r/medaka.toml"
-rootFault _ (ShadowingName _ _) = False
-
-take3 : List String -> List String
-take3 (a :: b :: c :: _) = [a, b, c]
-take3 xs = xs
-
-snd3 : (String, String, String) -> String
-snd3 (_, b, _) = b
-
-thd3 : (String, String, String) -> String
-thd3 (_, _, c) = c
+rootFault (MissingDirectory l) = l.dlManifest == "/r/medaka.toml"
+rootFault (ShadowingName _ _) = False
 
 test "the entry manifest's choice replaces a dependency's requirement" =
-  let reqs = [("/r", "a", "/p1"), ("/r", "g", "/p3"), ("/p1", "g", "/p2")]
+  let reqs = [req "/r" "a" "/p1", req "/r" "g" "/p3", req "/p1" "g" "/p2"]
   match decide (factsOf reqs)
     Ok g => expectEach [
       ("one directory", expectEqual ["/p3"] (directoriesOf g "g")),
@@ -312,15 +321,15 @@ test "the entry manifest's choice replaces a dependency's requirement" =
 
 test "two dependencies requiring one name at two directories are rejected" =
   let reqs = [
-    ("/r", "a", "/p1"),
-    ("/r", "b", "/p2"),
-    ("/p1", "g", "/p3"),
-    ("/p2", "g", "/p1"),
+    req "/r" "a" "/p1",
+    req "/r" "b" "/p2",
+    req "/p1" "g" "/p3",
+    req "/p2" "g" "/p1",
   ]
   expectEqual ["two g /p1 /p3"] (verdict (factsOf reqs))
 
 test "a name is known by the nearest manifest's name for its directory" =
-  let reqs = [("/r", "a", "/p1"), ("/p1", "far", "/p2"), ("/r", "near", "/p2")]
+  let reqs = [req "/r" "a" "/p1", req "/p1" "far" "/p2", req "/r" "near" "/p2"]
   match decide (factsOf reqs)
     Ok g => expectEqual (Some "near") (rootName g "/p2")
     Err errs => expectEqual [] errs
