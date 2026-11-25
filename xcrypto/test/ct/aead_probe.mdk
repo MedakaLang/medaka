@@ -51,8 +51,7 @@ flipLast bytes =
 
 -- | The value of an `Ok`; an `Err` here would be the probe's own bug.
 unwrap : Result Refusal a -> a
-unwrap (Ok v) = v
-unwrap (Err e) = panic "aead_probe: \{e}"
+unwrap result = resultOrPanic "aead_probe" result
 
 -- | The taint of the first and last byte of `sealed`, then its hex declassified.
 reportSealed : String -> Bytes -> <IO, FFI "c"> Unit
