@@ -442,7 +442,7 @@ protectionText (AeadLimitReached n) =
   "the sequence number reached \{n}, the most records this client seals or opens under one AES-128-GCM key: 2^24, below the 2^24.5 full-size records of AES-GCM that RFC 8446 § 5.5 allows under TLS 1.3; under TLS 1.2 this client keeps the same limit as its own policy, and cites no TLS 1.2 clause for it: open a new connection"
 protectionText (BadTag12 n) =
   peerFault
-    "a record of \{n} bytes of ciphertext fails its authentication tag: it was altered, or sealed under other keys (RFC 5246 § 6.2.3.3, RFC 7905 § 2)"
+    "a record of \{n} bytes of ciphertext fails its authentication tag: it was altered, or sealed under other keys (RFC 5246 § 6.2.3.3)"
 protectionText (EmptyContent12 ct) =
   "a protected \{ct} record has no content (RFC 5246 § 6.2.1)"
 protectionText (PlaintextTooLong n) =

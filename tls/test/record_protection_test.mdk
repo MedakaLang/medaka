@@ -1335,6 +1335,7 @@ test "gcm rows: the file holds the sequence numbers 0, 1, 2^16 and 2^24 - 1, eve
       (axisOf (r => r.sequence) v.cases),
     expectEqual [0, 1, 16383, 16384] (axisOf (r => r.contentSize) v.cases),
     expectEqual 32 (B.length v.secret),
+    expectNotEqual [] (filterMap ((r : Row) => r.record) v.cases),
   ])
 
 test "gcm rows: protect makes every generated record, by digest and by the bytes the file writes" = withAes

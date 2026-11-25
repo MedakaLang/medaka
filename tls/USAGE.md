@@ -13,8 +13,9 @@ choose AES-128-GCM. It has been tried against real hosts only by a manual survey
 ([tls/survey/](survey/README.md)), made with an offer of ChaCha20-Poly1305 alone,
 and a real server may refuse that offer: an OpenSSL server whose certificate is
 ECDSA P-256 and that speaks no TLS 1.3 does, and still does under the AES-128-GCM
-offer, because the offer lists X25519 alone (OpenSSL 3.5.7 on loopback, and
-`nginx.org` in the survey).
+offer, because the offer lists X25519 alone (OpenSSL 3.5.7 on loopback under
+both offers; `nginx.org` in the survey, under an offer of ChaCha20-Poly1305
+alone).
 
 The whole of a small program is `tls/examples/get.mdk`, which GETs
 `https://example.com/` and prints the status line. Its parts are quoted below.
