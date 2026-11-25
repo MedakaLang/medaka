@@ -551,12 +551,10 @@ evalMangleCandidate n = not (evalMangleExemptCtor n)
 -- program that happens to declare a colliding `Pass`/`Fail` down `runOneTest`'s
 -- `other => Errored` arm.
 --
--- ⚠️ A BARE-NAME list, deliberately — the module-scoped alternative ("exempt only
--- stdlib's `Pass`/`Fail`") has no input at this seam: `loader.moduleIdOfPath`
--- discards which ROOT a module came from, so a stdlib `test.mdk` and a user
--- `test.mdk` both arrive as the byte-identical mid `"test"`.  The cost is that
--- #1292 stays live for programs colliding on those two spellings — strictly no
--- worse than today, where EVERY spelling collides.
+-- A bare-name list, so a program declaring a `Pass` or `Fail` of its own keeps
+-- MedakaLang/medaka#1292 live.  The exemption could be scoped to the stdlib's
+-- `test` module instead: it is the one module keyed `test`, since a user
+-- `test.mdk` is keyed by its path.
 --
 -- Kept SEPARATE from `isReservedCtor` rather than added to it: `isReservedCtor` is
 -- the EMITTER's fixed-tag set, and widening it would stop `mangleUnits` renaming a

@@ -1,7 +1,6 @@
 availableModuleIds : String -> <IO> List String
 availableModulesHint : String -> <IO> String
 availableModulesText : String -> <IO> String
-canonRoundTrips : List (String, String) -> List String -> String -> String -> <IO> Bool
 canonicalPathId : List (String, String) -> List String -> String -> <IO> String
 childDeps : List (String, String) -> String -> List String -> <IO> List (String, String)
 childRoots : String -> List String -> List String
@@ -59,10 +58,13 @@ mintEntry : MintScope -> List String -> String -> String -> <IO> ModuleId
 mintImported : MintScope -> List (String, String) -> String -> String -> <IO> ModuleId
 mintScopeOf : List (String, String) -> List String -> <IO> MintScope
 modIdToPath : (String, String, List Decl) -> (String, String)
+moduleFileOf : List (String, String) -> List String -> String -> <IO> Option String
 moduleHomeOf : List (String, String) -> List String -> String -> <IO> Option (String, String)
 moduleIdOfPath : List String -> String -> String
 moduleIdsUnder : String -> String -> <IO> List String
 namesDependency : List String -> List String -> Bool
+notImportableFile : String -> List String -> String -> <IO> Option String
+notImportableMessage : String -> String -> String
 noteLoadedHome : String -> String -> String -> Unit
 noteLoadedSource : String -> String -> Unit
 otherRootHas : String -> String -> String -> String -> <IO> Bool
@@ -101,6 +103,7 @@ siteFile : String -> String -> Option (String, Loc) -> String
 slashToDot : String -> String
 sourceNotUtf8Message : String -> String
 spelledOrFile : MintScope -> String -> ModuleId -> <IO> ModuleId
+spellingPaths : List String -> List String
 spellingTaken : MintScope -> String -> ModuleId -> <IO> Bool
 splitDot : String -> List String
 splitOnChar : String -> String -> List String
