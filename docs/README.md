@@ -122,6 +122,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`MESSAGE-AUDIT.md`](design/MESSAGE-AUDIT.md) | MESSAGE-AUDIT.md | PARTIAL |
 | [`MUT-SCOPING-DESIGN.md`](design/MUT-SCOPING-DESIGN.md) | `<Mut>` scoping — effect masking for allocate→fill→freeze | CLOSED |
 | [`NAME-IDENTITY-DESIGN.md`](design/NAME-IDENTITY-DESIGN.md) | Name identity: a name is resolved once | PROPOSED 2026-11-12 |
+| [`PACKAGES-DESIGN.md`](design/PACKAGES-DESIGN.md) | Packages v0: git dependencies pinned to a commit | DECIDED in outline |
 | [`PERF-CI-COVERAGE.md`](design/PERF-CI-COVERAGE.md) | PERF-CI-COVERAGE.md — a comprehensive design for catching quadratics in CI | DESIGN |
 | [`PROCESS-SUPERVISION.md`](design/PROCESS-SUPERVISION.md) | Owned-process supervision boundary | Native owner and launch-ticket runtime implemented with independent C controls |
 | [`REFERENCES-RENAME-DESIGN.md`](design/REFERENCES-RENAME-DESIGN.md) | Cross-file `references` + `rename` (#254) — Design / Scoping | DESIGN |
