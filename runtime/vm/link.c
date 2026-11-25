@@ -859,15 +859,21 @@ mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *faul
   return load_object(bytes, length, NULL, NULL, fault);
 }
 
-mdk_vm_program *mdk_vm_load_with_exports(const void *bytes, size_t length,
-                                        const mdk_vm_native_export *exports, size_t count,
-                                        mdk_vm_fault *fault) {
+static mdk_vm_program *load_with_index(const void *bytes, size_t length,
+                                       const mdk_vm_native_export *exports, size_t count,
+                                       const mdk_vm_package *package, mdk_vm_fault *fault) {
   mdk_vm_export_index index;
   const char *reason = mdk_vm_exports_init(&index, exports, count);
   if (reason) { mdk_vm_error(fault, UINT32_MAX, 0, reason); return NULL; }
-  mdk_vm_program *program = load_object(bytes, length, &index, NULL, fault);
+  mdk_vm_program *program = load_object(bytes, length, &index, package, fault);
   mdk_vm_exports_destroy(&index);
   return program;
+}
+
+mdk_vm_program *mdk_vm_load_with_exports(const void *bytes, size_t length,
+                                        const mdk_vm_native_export *exports, size_t count,
+                                        mdk_vm_fault *fault) {
+  return load_with_index(bytes, length, exports, count, NULL, fault);
 }
 
 mdk_vm_program *mdk_vm_load_with_package(const void *bytes, size_t length,
@@ -876,10 +882,5 @@ mdk_vm_program *mdk_vm_load_with_package(const void *bytes, size_t length,
     mdk_vm_error(fault, UINT32_MAX, 0, "invalid package");
     return NULL;
   }
-  mdk_vm_export_index index;
-  const char *reason = mdk_vm_exports_init(&index, package->exports, package->export_count);
-  if (reason) { mdk_vm_error(fault, UINT32_MAX, 0, reason); return NULL; }
-  mdk_vm_program *program = load_object(bytes, length, &index, package, fault);
-  mdk_vm_exports_destroy(&index);
-  return program;
+  return load_with_index(bytes, length, package->exports, package->export_count, package, fault);
 }

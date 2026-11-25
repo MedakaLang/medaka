@@ -16,7 +16,6 @@ import backend.package_identity.{planPackageIdentity, renderIdentityDefect}
 import backend.package_identity_sexp.{hash}
 import backend.package_interface.{PackageInterface(..), interfaceDigest}
 import backend.package_plan.{PackagePlan(..)}
-import ir.core_ir.{CProgram}
 import ir.core_ir_lower.{
   lowerProgramEmitChecked, ctorFieldTypeNames, noInlineFnNames
 }
@@ -87,18 +86,9 @@ moduleIdOf root path = do
   else
     Some (replaceAll "/" "." stem)
 
--- The program a package lowers: every declaration of [core] and [modules] is a
--- root, so nothing a module defines is dropped for being unreferenced.
-export
-lowerPackage : PassConfig ->
-  ProgramFacts ->
-  List Decl ->
-  List (String, List Decl) ->
-  CProgram
-lowerPackage config facts core modules =
-  let (declarations, loweredFacts) = packageDecls facts core modules
-  lowerProgramEmitChecked config loweredFacts [] declarations
-
+-- The declarations a package lowers, with the facts that name their origins:
+-- every declaration of [core] and [modules] is a root, so nothing a module
+-- defines is dropped for being unreferenced.
 packageDecls : ProgramFacts ->
   List Decl ->
   List (String, List Decl) ->

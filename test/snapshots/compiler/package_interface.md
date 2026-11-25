@@ -1,5 +1,5 @@
 # META
-source_lines=180
+source_lines=183
 stages=DESUGAR,MARK
 # SOURCE
 -- A package's facts as one value with one digest that survives the process
@@ -74,9 +74,12 @@ interfaceDigest p = hash (renderSExp (body p))
 export
 encodeInterface : PackageInterface -> String
 encodeInterface p =
-  let b = body p
   renderSExp
-    (SList [SAtom "medaka-package-interface", SAtom (hash (renderSExp b)), b])
+    (SList [
+      SAtom "medaka-package-interface",
+      SAtom (interfaceDigest p),
+      body p,
+    ])
 
 shapeErr : String -> Result String a
 shapeErr what = Err "interface: \{what}"
@@ -208,7 +211,7 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DTypeSig true "interfaceDigest" (TyFun (TyCon "PackageInterface") (TyCon "String")))
 (DFunDef false "interfaceDigest" ((PVar "p")) (EApp (EVar "hash") (EApp (EVar "renderSExp") (EApp (EVar "body") (EVar "p")))))
 (DTypeSig true "encodeInterface" (TyFun (TyCon "PackageInterface") (TyCon "String")))
-(DFunDef false "encodeInterface" ((PVar "p")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "body") (EVar "p"))) (DoExpr (EApp (EVar "renderSExp") (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "medaka-package-interface"))) (EApp (EVar "SAtom") (EApp (EVar "hash") (EApp (EVar "renderSExp") (EVar "b")))) (EVar "b")))))))
+(DFunDef false "encodeInterface" ((PVar "p")) (EApp (EVar "renderSExp") (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "medaka-package-interface"))) (EApp (EVar "SAtom") (EApp (EVar "interfaceDigest") (EVar "p"))) (EApp (EVar "body") (EVar "p"))))))
 (DTypeSig false "shapeErr" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))
 (DFunDef false "shapeErr" ((PVar "what")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "interface: ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString "")))))
 (DTypeSig false "sexpErr" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))
@@ -272,7 +275,7 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DTypeSig true "interfaceDigest" (TyFun (TyCon "PackageInterface") (TyCon "String")))
 (DFunDef false "interfaceDigest" ((PVar "p")) (EApp (EMethodRef "hash") (EApp (EVar "renderSExp") (EApp (EVar "body") (EVar "p")))))
 (DTypeSig true "encodeInterface" (TyFun (TyCon "PackageInterface") (TyCon "String")))
-(DFunDef false "encodeInterface" ((PVar "p")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "body") (EVar "p"))) (DoExpr (EApp (EVar "renderSExp") (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "medaka-package-interface"))) (EApp (EVar "SAtom") (EApp (EMethodRef "hash") (EApp (EVar "renderSExp") (EVar "b")))) (EVar "b")))))))
+(DFunDef false "encodeInterface" ((PVar "p")) (EApp (EVar "renderSExp") (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "medaka-package-interface"))) (EApp (EVar "SAtom") (EApp (EVar "interfaceDigest") (EVar "p"))) (EApp (EVar "body") (EVar "p"))))))
 (DTypeSig false "shapeErr" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))
 (DFunDef false "shapeErr" ((PVar "what")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "interface: ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString "")))))
 (DTypeSig false "sexpErr" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))

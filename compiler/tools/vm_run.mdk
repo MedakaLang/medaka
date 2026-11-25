@@ -11,7 +11,7 @@ import types.capability_manifest.{EntryKey(..)}
 import backend.bc_emit.{emitProgramObject, emitProgramObjectWithNatives}
 import backend.bc_emit_impls.{libraryImplFrames}
 import backend.bc_native_exports.{
-  classifyLibraryBindings, LibraryLinks(..), libraryTypeNames
+  classifyLibraryBindings, LibraryLinks(..), HeldInBytecode, libraryTypeNames
 }
 import backend.bc_object.{
   BytecodeObject, FunctionCode, Reference(..), encodeObject
@@ -40,7 +40,7 @@ import support.ordmap.{omKeys, omFromNames, omEmpty, omHasKey}
 import ir.dce.{dceFilter, valueRoots}
 import bytes as B
 import string.{join, startsWith}
-import list.{lookup}
+import list.{lookup, partitionResults}
 import tools.vm_report.{VmReportSpec, prepareVmReport}
 
 export
@@ -148,6 +148,27 @@ prepareExecutedVm : List (String, String) ->
   (List Decl, List (String, List Decl)) ->
   Result String PreparedVm
 prepareExecutedVm paths outputs runtime facts (core, unstamped) = do
+  let (modules, executedFacts, owner) =
+    executedUnits paths outputs facts core unstamped
+  (object, entry) <- compilePreparedVm
+    (executedMainRequirement modules)
+    owner
+    runtime
+    executedFacts
+    core
+    modules
+  bytes <- runtimeObjectBytes object
+  Ok (PreparedVm object entry bytes)
+
+-- The program's modules with the paths they were read from stamped, the facts
+-- its lowering reads, and the id of its entry module.
+executedUnits : List (String, String) ->
+  DriveOutputs ->
+  ProgramFacts ->
+  List Decl ->
+  List (String, List Decl) ->
+  (List (String, List Decl), ProgramFacts, String)
+executedUnits paths outputs facts core unstamped =
   let modules = stampModulePaths paths unstamped
   let externFacts =
     withCheckedExternSources
@@ -157,15 +178,7 @@ prepareExecutedVm paths outputs runtime facts (core, unstamped) = do
       modules
       facts
   let (EntryKey owner _) = mainEntryKey modules
-  (object, entry) <- compilePreparedVm
-    (executedMainRequirement modules)
-    owner
-    runtime
-    (factsForExecutedTrees externFacts modules)
-    core
-    modules
-  bytes <- runtimeObjectBytes object
-  Ok (PreparedVm object entry bytes)
+  (modules, factsForExecutedTrees externFacts modules, owner)
 
 -- What a program linked against a package holds: the library rows it calls by
 -- native reference, the library instances it imports, the library impl frames
@@ -175,11 +188,7 @@ public export data LinkCounts = LinkCounts {
   linked : Int,
   instances : Int,
   libraryFrames : Int,
-  synthesized : Int,
-  specialised : Int,
-  lifted : Int,
-  dead : Int,
-  kept : Int,
+  held : HeldInBytecode,
 }
 
 -- Prepares the program for `run --engine vm` against [pkg]: the object
@@ -203,23 +212,11 @@ prepareLinkedVm : PackageInterface ->
 prepareLinkedVm pkg fingerprint stdlibRoot paths outputs runtime facts (core, unstamped) =
   do
     _ <- refuseOtherSources pkg fingerprint
-    let modules = stampModulePaths paths unstamped
+    let (modules, executedFacts, owner) =
+      executedUnits paths outputs facts core unstamped
     _ <- refuseShadowingModules pkg stdlibRoot paths modules
-    let externFacts =
-      withCheckedExternSources
-        checkedFfiExternTypeNamesModules
-        outputs
-        core
-        modules
-        facts
-    let (EntryKey owner _) = mainEntryKey modules
     let program =
-      lowerPreparedVm
-        defaultPassConfig
-        owner
-        (factsForExecutedTrees externFacts modules)
-        core
-        modules
+      lowerPreparedVm defaultPassConfig owner executedFacts core modules
     let domain = runtimeDomain (externDecls runtime)
     let libs = pkg.modules
     let links =
@@ -277,11 +274,7 @@ prepareLinkedVm pkg fingerprint stdlibRoot paths outputs runtime facts (core, un
         linked = length links.natives,
         instances = length imported,
         libraryFrames = frames,
-        synthesized = links.synthesized,
-        specialised = links.specialised,
-        lifted = links.lifted,
-        dead = links.dead,
-        kept = links.kept,
+        held = links.held,
       },
     )
 
@@ -356,15 +349,8 @@ linkInstances pkg planned (CProgram _ _ _ impls _ facts) =
           (None, _) => Err "\{label}: the program's plan has no row for it"
           (_, None) => Err "\{label}: not an instance of the package")
       keys
-  let messages = flatMap failure results
-  if isEmpty messages then
-    mapErr (message => [message]) (traverse (result => result) results)
-  else
-    Err messages
-
-failure : Result String a -> List String
-failure (Err message) = [message]
-failure (Ok _) = []
+  let (messages, linked) = partitionResults results
+  if isEmpty messages then Ok linked else Err messages
 
 export
 runPreparedVm : List String -> PreparedVm -> <IO> Result String Unit

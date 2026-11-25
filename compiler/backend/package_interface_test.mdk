@@ -13,8 +13,8 @@ import backend.runtime_layout.{abiVersion}
 import support.ordmap.{omEmpty, omInsert}
 import string.{replaceOnce, take}
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectErr, expectFalse,
-  expectNotEqual, expectOkThen, expectTextContainsAll, expectTrue
+  Expectation, expectAll, expectEach, expectEqual, expectErrContains,
+  expectFalse, expectNotEqual, expectOkThen, expectTextContainsAll, expectTrue
 }
 
 fixtureIdentity : PackageIdentity
@@ -49,9 +49,16 @@ withPlan plan = PackageInterface fixtureIdentity fixtureModules plan
 reordered : PackageInterface
 reordered = withPlan { fixturePlan | initializers = ["b", "a"] }
 
-refused : Result String String -> Expectation
-refused (Ok bad) = expectErr (map (_ => ()) (decodeInterface bad))
-refused (Err e) = expectEqual "an edited text" e
+-- The text [bad] is refused with a message that names [reason]; [bad] itself
+-- failing to be built is not a refusal.
+refused : String -> Result String String -> Expectation
+refused reason (Ok bad) = decodedWith reason bad
+refused _ (Err e) = expectEqual "an edited text" e
+
+-- Decoding [text] is refused with a message that names [reason].
+decodedWith : String -> String -> Expectation
+decodedWith reason text =
+  expectErrContains reason (map (_ => ()) (decodeInterface text))
 
 test "an interface round trips through its text with every field intact" =
   expectOkThen
@@ -80,11 +87,12 @@ test "a damaged text is refused" =
   expectEach [
     (
       "one byte of the body edited",
-      refused (replaceOnce "fp-one" "fp-onf" text),
+      refused "integrity failure" (replaceOnce "fp-one" "fp-onf" text),
     ),
     (
       "new body under the old digest",
       refused
+        "integrity failure"
         (replaceOnce
           (interfaceDigest reordered)
           (interfaceDigest fixture)
@@ -92,10 +100,9 @@ test "a damaged text is refused" =
     ),
     (
       "truncated",
-      expectErr
-        (map (_ => ()) (decodeInterface (take (stringLength text - 1) text))),
+      decodedWith "unbalanced open paren" (take (stringLength text - 1) text),
     ),
-    ("empty", expectErr (map (_ => ()) (decodeInterface ""))),
+    ("empty", decodedWith "empty input" ""),
   ]
 
 firstInstance : (PackageInstance -> PackageInstance) -> PackageInterface

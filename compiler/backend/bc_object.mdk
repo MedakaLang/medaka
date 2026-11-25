@@ -273,21 +273,21 @@ readSite = defer
         deferPure (SourceSite file line column endLine endColumn)
     _ => BP.failWith "unknown source site tag"
 
-readInitializer : BP.ByteParser (Option Int)
-readInitializer = defer
+-- An optional field: tag 0 for none, tag 1 then the [payload]; [fault] is the
+-- failure for any other tag.
+readTagged : BP.ByteParser a -> String -> BP.ByteParser (Option a)
+readTagged payload fault = defer
   tag <- BP.anyByte
   match u8ToInt tag
     0 => deferPure None
-    1 => deferMap Some readWord
-    _ => BP.failWith "invalid initializer tag"
+    1 => deferMap Some payload
+    _ => BP.failWith fault
+
+readInitializer : BP.ByteParser (Option Int)
+readInitializer = readTagged readWord "invalid initializer tag"
 
 readPackage : BP.ByteParser (Option String)
-readPackage = defer
-  tag <- BP.anyByte
-  match u8ToInt tag
-    0 => deferPure None
-    1 => deferMap Some readText
-    _ => BP.failWith "invalid package tag"
+readPackage = readTagged readText "invalid package tag"
 
 readObject : BP.ByteParser BytecodeObject
 readObject = defer
@@ -482,21 +482,22 @@ writeSite builder (SourceSite file line column endLine endColumn) = do
   writeWord builder endLine
   writeWord builder endColumn
 
-writeInitializer : BB.Builder -> Option Int -> Result ObjectFault Unit
-writeInitializer builder None =
+writeTagged : (BB.Builder -> a -> Result ObjectFault Unit) ->
+  BB.Builder ->
+  Option a ->
+  Result ObjectFault Unit
+writeTagged _ builder None =
   writeTag builder 0
   Ok ()
-writeInitializer builder (Some index) =
+writeTagged write builder (Some value) =
   writeTag builder 1
-  writeWord builder index
+  write builder value
+
+writeInitializer : BB.Builder -> Option Int -> Result ObjectFault Unit
+writeInitializer = writeTagged writeWord
 
 writePackage : BB.Builder -> Option String -> Result ObjectFault Unit
-writePackage builder None =
-  writeTag builder 0
-  Ok ()
-writePackage builder (Some digest) =
-  writeTag builder 1
-  writeText builder digest
+writePackage = writeTagged writeText
 
 export
 encodeObject : BytecodeObject -> Result ObjectFault B.Bytes

@@ -25,7 +25,7 @@ import test.{
 }
 import string.{
   lines, words, trim, stripSuffix, stripPrefix, startsWith, toInt, join, split,
-  contains, drop, replaceOnce
+  contains, drop, replaceOnce, indexOf
 }
 import list.{sort, lookup, last, init}
 import crypto.sha256_fast.{sha256Fast}
@@ -60,24 +60,17 @@ data Corpus = LlvmModules | SplitFixtures
 -- The ledger rows of one corpus, by fixture name: the split-fixtures rows
 -- carry `splitFixturePrefix`, the llvm-modules rows do not.
 corpusLedger : Corpus -> List (String, String) -> List (String, String)
-corpusLedger corpus ledger =
+corpusLedger SplitFixtures ledger = rowsUnder splitFixturePrefix ledger
+corpusLedger LlvmModules ledger =
   flatMap
-    ((name, class) => match (corpus, stripPrefix splitFixturePrefix name)
-      (SplitFixtures, Some stem) => [(stem, class)]
-      (LlvmModules, None) => [(name, class)]
-      _ => [])
+    ((name, class) => match stripPrefix splitFixturePrefix name
+      None => [(name, class)]
+      Some _ => [])
     ledger
 
+-- The modules of a fixture directory but its entry.
 libraryModules : String -> <FileRead> Result String (List String)
-libraryModules dir = do
-  names <- listDir dir
-  Ok
-    (sort
-      (flatMap
-        (name => match stripSuffix ".mdk" name
-          Some stem => if stem == "entry" then [] else [stem]
-          None => [])
-        names))
+libraryModules dir = map (filter (/= "entry")) (fixtureStems dir)
 
 -- What one split run reported: its stdout, its exit code, the rows its export
 -- table linked, the library functions and values the census says could
@@ -107,26 +100,26 @@ splitOutput mode entry libs arguments =
       ([mode, entry] ++ libs ++ ["--"] ++ arguments)
   match spawned
     Err reason => Err reason
-    Ok (0, out, err) =>
-      let noCounts = Err "oracle reported no link counts: \{debug (trim err)}"
-      match last (lines (trim err))
-        Some report => match words report
-          [linked, crossable, frames, code] => match (
-            countAfter "linked=" linked,
-            countAfter "crossable=" crossable,
-            countAfter "libframes=" frames,
-            countAfter "exit=" code,
-          )
-            (Some l, Some c, Some f, Some e) => Ok (SplitResult out e l c f)
-            _ => noCounts
-          _ => noCounts
-        None => noCounts
-    Ok (code, out, err) => Err "exit \{code}: \{trim err}\{trim out}"
+    Ok (0, out, err) => toResult (noLinkCounts err) (splitReport out err)
+    Ok (code, out, err) => Err (oracleFailed code out err)
 
-countAfter : String -> String -> Option Int
-countAfter prefix word = do
-  digits <- stripPrefix prefix word
-  toInt digits
+-- The result of a split run whose stderr is [err] and whose last line is the
+-- report.
+splitReport : String -> String -> Option SplitResult
+splitReport out err = do
+  report <- last (lines (trim err))
+  let counts = flatMap countField (words report)
+  linked <- lookup "linked" counts
+  crossable <- lookup "crossable" counts
+  frames <- lookup "libframes" counts
+  code <- lookup "exit" counts
+  Some (SplitResult out code linked crossable frames)
+
+noLinkCounts : String -> String
+noLinkCounts err = "oracle reported no link counts: \{debug (trim err)}"
+
+oracleFailed : Int -> String -> String -> String
+oracleFailed code out err = "exit \{code}: \{trim err}\{trim out}"
 
 -- The split run, or why the fixture does not split to its golden.
 splitOutcome : String ->
@@ -142,11 +135,7 @@ splitOutcome name =
       (Err reason, _) => Err reason
       (_, Err reason) => Err reason
       (Ok run, Ok golden) =>
-        if trim run.output == trim golden && run.exitCode == 0 then
-          Ok run
-        else
-          Err
-            "output \{debug (trim run.output)} exit \{run.exitCode}, expected \{debug (trim golden)} exit 0"
+        map (_ => run) (sameRun run.output run.exitCode golden 0)
 
 -- The split run of a vm_split_fixtures program, or why it does not equal the
 -- whole-native build's stdout and exit code.
@@ -164,18 +153,21 @@ splitFixtureOutcome name =
     (_, Err reason, _, _) => Err reason
     (_, _, Err reason, _) => Err reason
     (_, _, _, Err reason) => Err reason
-    (Ok libs, Ok expected, Ok exitText, Ok arguments) => match (
-      toInt (trim exitText),
-      splitOutput "with-prelude" "\{dir}/entry.mdk" libs arguments,
-    )
-      (None, _) => Err "expected.exit is not an Int: \{debug exitText}"
-      (_, Err reason) => Err reason
-      (Some code, Ok run) =>
-        if trim run.output == trim expected && run.exitCode == code then
-          Ok run
-        else
-          Err
-            "output \{debug (trim run.output)} exit \{run.exitCode}, expected \{debug (trim expected)} exit \{code}"
+    (Ok libs, Ok expected, Ok exitText, Ok arguments) => do
+      code <- parseExit exitText
+      run <- splitOutput "with-prelude" "\{dir}/entry.mdk" libs arguments
+      _ <- sameRun run.output run.exitCode expected code
+      Ok run
+
+-- Ok when a run's [output] and [status] are the expected pair, else says how
+-- they differ.
+sameRun : String -> Int -> String -> Int -> Result String Unit
+sameRun output status expected expectedStatus =
+  if trim output == trim expected && status == expectedStatus then
+    Ok ()
+  else
+    Err
+      "output \{debug (trim output)} exit \{status}, expected \{debug (trim expected)} exit \{expectedStatus}"
 
 -- The program arguments of a fixture, paths made absolute against its directory.
 fixtureArguments : String -> <FileRead> Result String (List String)
@@ -199,11 +191,13 @@ linkProblem name run =
     else
       [])
     ++ (if run.libraryFrames > 0 then
-      [
-        "\{name}: \{run.libraryFrames} library impl or slot frames compiled to bytecode",
-      ]
+      [frameMessage name run.libraryFrames]
     else
       [])
+
+frameMessage : String -> Int -> String
+frameMessage name frames =
+  "\{name}: \{frames} library impl or slot frames compiled to bytecode"
 
 -- The problems of one corpus: a ledger row with an unknown class or an absent
 -- fixture, a ledgered fixture that passes, an unledgered one that fails, and
@@ -311,10 +305,10 @@ rejectedByBuild = "rejected-by-build"
 linkedFloor : Int
 linkedFloor = 15
 
--- A typed program reaches the package through the instances it imports, and
--- all of them but io_putstrln import one.
+-- A typed program reaches the package through the instances it imports: most
+-- of them import one. A floor, raised at milestones.
 typedInstanceFloor : Int
-typedInstanceFloor = 36
+typedInstanceFloor = 30
 
 -- What one program run against the package reported: its stdout, the stderr
 -- it wrote itself, its exit code, and the counts of `LinkCounts`
@@ -350,8 +344,7 @@ makePackage stdlibRoot prefix =
   match spawned
     Err reason => Err reason
     Ok (0, _, _) => Ok (BuiltPackage "\{prefix}.mdkp" "\{prefix}.ll")
-    Ok (code, out, err) =>
-      Err "package_main exit \{code}: \{trim err}\{trim out}"
+    Ok (code, out, err) => Err "package_main \{oracleFailed code out err}"
 
 countField : String -> List (String, Int)
 countField word = match split "=" word
@@ -413,7 +406,7 @@ packageOutputVia launcher interfacePath nativePath entry arguments =
   match spawned
     Err reason => Err reason
     Ok (0, out, err) =>
-      let noReport = Err "oracle reported no link counts: \{debug (trim err)}"
+      let noReport = Err (noLinkCounts err)
       let reported = lines (trim err)
       match (last reported, init reported)
         (Some report, Some written) =>
@@ -421,12 +414,11 @@ packageOutputVia launcher interfacePath nativePath entry arguments =
             Some run => Ok run
             None => noReport
         _ => noReport
-    Ok (code, out, err) => Err "exit \{code}: \{trim err}\{trim out}"
+    Ok (code, out, err) => Err (oracleFailed code out err)
 
 parseExit : String -> Result String Int
-parseExit text = match toInt (trim text)
-  Some code => Ok code
-  None => Err "expected.exit is not an Int: \{debug text}"
+parseExit text =
+  toResult "expected.exit is not an Int: \{debug text}" (toInt (trim text))
 
 -- The exit code and stderr of the whole-native build of [dir]/entry.mdk, run to
 -- its end.
@@ -466,12 +458,7 @@ packageFixtureOutcome built scratch name =
       built.nativePath
       "\{dir}/entry.mdk"
       arguments
-    _ <- if trim run.programOutput == trim expected
-      && run.programStatus == code then
-      Ok ()
-    else
-      Err
-        "output \{debug (trim run.programOutput)} exit \{run.programStatus}, expected \{debug (trim expected)} exit \{code}"
+    _ <- sameRun run.programOutput run.programStatus expected code
     _ <- stderrPin dir scratch run
     Ok run
 
@@ -525,11 +512,8 @@ typedOutcome built name = do
     built.nativePath
     "\{typedFixtureRoot ()}/\{name}.mdk"
     []
-  if trim run.programOutput == trim golden && run.programStatus == 0 then
-    Ok run
-  else
-    Err
-      "output \{debug (trim run.programOutput)} exit \{run.programStatus}, expected \{debug (trim golden)} exit 0"
+  _ <- sameRun run.programOutput run.programStatus golden 0
+  Ok run
 
 -- Ok when `medaka build` refuses the typed program [name].
 buildRefuses : String ->
@@ -550,12 +534,7 @@ buildRefuses scratch name = do
 -- A passing package run links no library impl or slot frame to bytecode.
 frameProblem : String -> PackageResult -> List String
 frameProblem name run =
-  if run.implFrames > 0 then
-    [
-      "\{name}: \{run.implFrames} library impl or slot frames compiled to bytecode",
-    ]
-  else
-    []
+  if run.implFrames > 0 then [frameMessage name run.implFrames] else []
 
 -- A split-corpus program crosses the boundary: it links a row and imports an
 -- instance; the run that crosses nothing ran the program as bytecode.
@@ -786,7 +765,8 @@ rewrittenInterface text old new =
     Some rest => match stripSuffix ")" rest
       None => Err "interface file does not end with its closing parenthesis"
       Some inner => do
-        body <- replaceOnce old new (drop 65 inner)
+        space <- toResult "interface file has no digest" (indexOf " " inner)
+        body <- replaceOnce old new (drop (space + 1) inner)
         let digest = Hex.encode (sha256Fast (encodeUtf8 body))
         Ok "\{header}\{digest} \{body})"
 

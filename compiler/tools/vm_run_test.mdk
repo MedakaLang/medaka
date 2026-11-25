@@ -5,19 +5,16 @@ import test.{
 }
 import json.{parse}
 import frontend.parser as P
-import frontend.desugar.{desugar, desugarIn}
+import frontend.desugar.{desugarIn}
 import frontend.ast.{Decl}
-import types.program_facts.{
-  ProgramFacts, factsOfElab, factsOfElabSources, factsWithEvidence
-}
-import types.typecheck.{
-  checkedFfiExternTypeNamesModules, driveInputsFor, elaborateModulesWithReport
-}
+import types.program_facts.{factsOfElab}
+import types.typecheck.{driveInputsFor, elaborateModulesWithReport}
 import types.capability_manifest.{EntryKey(..)}
 import driver.main_autoprint.{
   valueMainCandidate, executedMainInputs, executedTrees
 }
 import tools.package_build.{PackageArtifact(..), buildPackage}
+import tools.package_fixture.{libraryModules, elaborateLibraries}
 import tools.vm_run.{prepareLinkedVm, PreparedVm(..), LinkCounts(..)}
 import backend.package_interface.{PackageInterface(..), interfaceDigest}
 import backend.package_plan.{
@@ -1036,52 +1033,6 @@ test "VM JSON perf notices survive success and abort without prose" = withScratc
 
 -- ── a program prepared against a package ─────────────────────────────────────
 
--- Two library modules, prelude-free: `a` has a type with an interface and an
--- instance of it, `b` imports `a` and holds a value, so it has an initialiser.
-libraryModules : List (String, String)
-libraryModules = [
-  (
-    "a",
-    """
-  public export data Box = Box Int
-
-  export
-  interface Sized t where
-    size : t -> Int
-
-  export
-  impl Sized Box where
-    size (Box n) = n
-
-  export
-  used : Int -> Int
-  used x = x
-
-  export
-  unbox : Box -> Int
-  unbox (Box n) = n
-
-  export
-  measure : Sized t => t -> Int
-  measure x = size x
-  """,
-  ),
-  (
-    "b",
-    """
-  import a.{used}
-
-  export
-  twice : Int -> Int
-  twice x = used x
-
-  export
-  seed : Int
-  seed = 7
-  """,
-  ),
-]
-
 -- The program imports both library modules, builds and measures a library type
 -- through the library's interface, and calls library functions.
 programBoth : String
@@ -1102,28 +1053,12 @@ main : Int
 main = used 3
 """
 
-type Library = (List Decl, ProgramFacts, List (String, List Decl))
-
-elaborateLibraries : List (String, String) ->
-  <IO, FileRead> Result String Library
-elaborateLibraries sources = do
-  rsrc <- readFile (underRoot "stdlib/runtime.mdk")
-  let runtime = desugar (P.parse rsrc)
-  let (elab, _, outputs) =
-    elaborateModulesWithReport
-      (driveInputsFor None False [])
-      False
-      None
-      runtime
-      []
-      (map ((m, src) => (m, desugarIn m (P.parse src))) sources)
-  let facts =
-    factsOfElabSources
-      checkedFfiExternTypeNamesModules
-      outputs
-      elab
-      elab.erEvidence
-  Ok (runtime, factsWithEvidence elab.erEvidence facts, elab.erModules)
+-- The runtime and the package built from the two library modules.
+libraryBuilt : Unit -> <IO, FileRead> Result String (List Decl, PackageArtifact)
+libraryBuilt () = do
+  (runtime, facts, trees) <- elaborateLibraries libraryModules
+  artifact <- buildPackage "test" runtime facts [] trees
+  Ok (runtime, artifact)
 
 -- The package of the two library modules, `tweak`ed (a defect the package is
 -- given), and the program [source] prepared against it with [paths] as the
@@ -1144,8 +1079,7 @@ linkedFrom : String ->
   List (String, String) ->
   <IO, FileRead> Result String (PreparedVm, LinkCounts)
 linkedFrom fingerprint tweak loads source paths = do
-  (runtime, libraryFacts, libraryTrees) <- elaborateLibraries libraryModules
-  artifact <- buildPackage "test" runtime libraryFacts [] libraryTrees
+  (runtime, artifact) <- libraryBuilt ()
   let sources =
     filter ((m, _) => elem m loads) libraryModules ++ [("app", source)]
   let desugared = map ((m, src) => (m, desugarIn m (P.parse src))) sources
@@ -1217,29 +1151,28 @@ withArity owner name arity package = { package |
 
 test "a program is linked by reference to the package it was prepared against" =
   expectOkThen
-    ((prepared, counts) => expectAll [
-      expectEqual ["core", "a", "b"] prepared.object.needs,
+    ((program, counts) => expectAll [
+      expectEqual ["core", "a", "b"] program.object.needs,
       expectEqual 0 counts.libraryFrames,
       expectEqual 1 counts.instances,
-      expectEqual 0 counts.kept,
+      expectEqual 0 counts.held.kept,
       expectNotEqual 0 counts.linked,
     ])
     (linkedAgainst untouched ["a", "b"] programBoth libraryPaths)
 
 test "the object names the digest of the interface and only the modules the program loads" =
   expectOkThen
-    ((digest, prepared) => expectAll [
-      expectEqual (Some digest) prepared.object.package,
-      expectEqual ["core", "a"] prepared.object.needs,
+    ((digest, program) => expectAll [
+      expectEqual (Some digest) program.object.package,
+      expectEqual ["core", "a"] program.object.needs,
     ])
     (digestAndLinked ())
 
 digestAndLinked : Unit -> <IO, FileRead> Result String (String, PreparedVm)
 digestAndLinked () = do
-  (runtime, facts, trees) <- elaborateLibraries libraryModules
-  artifact <- buildPackage "test" runtime facts [] trees
-  (prepared, _) <- linkedAgainst untouched ["a"] programOnlyA libraryPaths
-  Ok (interfaceDigest artifact.packageInterface, prepared)
+  (program, _) <- linkedAgainst untouched ["a"] programOnlyA libraryPaths
+  (_, artifact) <- libraryBuilt ()
+  Ok (interfaceDigest artifact.packageInterface, program)
 
 test "a library row the package lacks that the program calls is refused before emission" = expectAll
   [
