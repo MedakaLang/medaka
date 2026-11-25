@@ -56,23 +56,28 @@ makeVendor () =
     "make -C sqlite3 vendor"
     (boundedVerbSeconds 120 "make" ["-C", projectDir (), "vendor"])
 
-{- | Builds the probe `test/probes/<name>.mdk` into `scratch` with
-   `medaka build`, with TMPDIR set to `scratch` so the build writes nothing
-   elsewhere. Ok the path of the binary. -}
+{- | Builds the program `source` into `scratch/<name>` with `medaka build`,
+   with TMPDIR set to `scratch` so the build writes nothing elsewhere. Ok the
+   path of the binary. -}
 export
-buildProbe : String -> String -> <Exec, IO> Result String String
-buildProbe scratch name =
+buildProgram : String -> String -> String -> <Exec, IO> Result String String
+buildProgram scratch source name =
   let out = "\{scratch}/\{name}"
   let spawn = boundedVerbSeconds 600 "env" [
     "TMPDIR=\{scratch}",
     "MEDAKA_ROOT=\{medakaRoot ()}",
     medakaBin (),
     "build",
-    probeSource name,
+    source,
     "-o",
     out,
   ]
   map (_ => out) (okStdout "medaka build \{name}" spawn)
+
+{- | `buildProgram` of the probe `test/probes/<name>.mdk`. -}
+export
+buildProbe : String -> String -> <Exec, IO> Result String String
+buildProbe scratch name = buildProgram scratch (probeSource name) name
 
 -- A probe binary with PROBE_CASE set to `which`.
 probeCommand : String -> List String -> List String
