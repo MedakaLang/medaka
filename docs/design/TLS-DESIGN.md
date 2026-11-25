@@ -284,8 +284,8 @@ key-share scalar. Nothing later needs more, which is what lets G6 hold.
 cannot prove which one was used. The engine instead takes an opaque
 `HandshakeEntropy`. Its raw constructor has to be exported for the shell to
 call, so the boundary test refuses an import of it in every module of `tls/lib`
-but `lib/client_hello.mdk`, and in every module of `tls/shell` but the two
-drivers, and no module of `tls/shell` may name a seeded generator (the test kit
+but `lib/client_hello.mdk`, and in every module of `tls/shell` but
+`shell/client.mdk`, and no module of `tls/shell` may name a seeded generator (the test kit
 is not scanned). That is a source scan, not a type
 guarantee, the same arrangement `pds/lib/sign.mdk` documents for key bytes.
 
@@ -395,7 +395,8 @@ are two types, `Session` of `tls/shell/client.mdk` and `AsyncSession` of
 non-blocking socket. Errors are one public sum type, `TlsError` of
 `tls/lib/drive.mdk`, that separates a transport failure, an alert received, an
 alert sent and a certificate rejection, each with the reason; each constructor
-has a `Display` that names the value at fault and what to do.
+has a `Display` that names the value at fault and, but for `TransportFailed`, which
+gives the host's message alone, what to do.
 
 ## 5. Protocol and cryptography
 

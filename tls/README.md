@@ -11,7 +11,7 @@ and two Python peers. It is a separate project, outside the stdlib. The
 design, and the reasons for each decision, are in
 [docs/design/TLS-DESIGN.md](../docs/design/TLS-DESIGN.md); the sibling projects
 are [xcrypto/](../xcrypto/README.md) (the primitives, and the opaque key types
-this project uses) and [x509/](../x509/README.md) (the certificate reader, signature verification and path validation).
+this project uses) and [x509/](../x509/README.md) (the certificate reader, signature verification, path validation and the trust store).
 
 **Status.** Built: the client engine, from the ClientHello through `Established`
 and application data, KeyUpdate in both directions and close; the two drivers
@@ -32,8 +32,8 @@ MEDAKA_ROOT="$PWD" ./medaka test tls/test/wire_test.mdk
 
 The live tests `tls/test/loopback_test.mdk`, `engine_live_test.mdk`,
 `client_live_test.mdk`, `client_async_live_test.mdk` and `interop_test.mdk` need
-`openssl` on the path; `client_async_live_test.mdk` and `hostile_socket_test.mdk`
-also need `python3`. `manifest_test.mdk` runs `medaka` and builds a copy of the
+`openssl` on the path; `client_async_live_test.mdk` also needs `python3`, and
+`hostile_socket_test.mdk` needs `python3` and no `openssl`. `manifest_test.mdk` runs `medaka` and builds a copy of the
 example. All of them open a socket or start a process and run natively only.
 `tls/test/hostile_peer_test.mdk` takes minutes. The rows titled `domain:` of
 `client_hello_test.mdk`, `handshake_rules_test.mdk`, `alert_classes_test.mdk` and
@@ -75,7 +75,7 @@ time; `medaka test` prints the count of a file.
 | `tls/testkit/recorded.mdk` | the reader and checker of `tls/test/RECORDED.toml` |
 | `tls/testkit/loopback.mdk` | the straight-line test client over a transport, its key-log grading and the codec of a recording |
 | `tls/testkit/authority.mdk` | the test certificate authority for `openssl s_server`: a root, an intermediate and a leaf for `localhost`, made with the `openssl` tool, and a maker for each chain a client must judge (`CertCase`, `allCases`) |
-| `tls/testkit/openssl_server.mdk` | starts `openssl s_server` for a test, with the chain of `authority.mdk` and the options a `ServerSetup` names, and stops it on every path; `Launch` and `withLaunch`, the bracket that starts and stops any program a test needs (`openssl`, `python3`); `verifyingClient`, the run of `openssl s_client` and `fatalAlertsRead`, the alerts a server's `-msg` log shows |
+| `tls/testkit/openssl_server.mdk` | starts `openssl s_server` for a test, with the chain of `authority.mdk` and the options a `ServerSetup` names, and stops it when the body returns, whatever it returns (not after a panic: "Not claimed"); `Launch` and `withLaunch`, the bracket that starts and stops a program that prints its `ACCEPT host:port` line (`openssl s_server`, `python3`); `verifyingClient`, the run of `openssl s_client` and `fatalAlertsRead`, the alerts a server's `-msg` log shows |
 | `tls/testkit/live.mdk` | what the live tests of the two drivers share: the store of a server's anchor, the helpers of a line-echoing server, the shape of a handshake, a session after a fatal alert, distinct client randoms and the deadline judgement |
 | `tls/testkit/tls_peer.mdk`, `tls/testkit/tls_peer.py` | a Python TLS peer that writes the bytes and the timing a test chooses (modes in the docstring of the script), started through the bracket |
 | `tls/testkit/slow_peer.py` | a Python peer that speaks no TLS: `silent`, `drip`, `vanish` and `fragments`, for the bounds of both drivers |
@@ -146,7 +146,8 @@ bare import and a name import of the module are refused.
 The fence of the `xcrypto` imports and of `mac` reads `tls/lib` only. The test kit
 is not fenced: `tls/testkit/loopback.mdk` imports `mac` and `prkMatches`, which
 `tls/lib` may not. The entropy fence reads `tls/shell` too: there only the two
-drivers import `handshakeEntropy`, and no module of `tls/shell` names a seeded
+`shell/client.mdk` imports `handshakeEntropy` (the non-blocking driver takes its
+entropy from that module's `freshEntropy` and is held to the fence), and no module of `tls/shell` names a seeded
 generator of `stdlib/runtime.mdk` or an `Arbitrary` method of `core`, so a
 connection's entropy is `osEntropyBytes`.
 
@@ -337,7 +338,8 @@ runs it over `net_async`, as `Async` values for a program under `runAsync`
 authority, `Session h` and `AsyncSession h`, both abstract, and exports
 `connect`, `connectWith`, `send`, `recv`, `close` and `negotiated`; only the
 blocking one has `withSession`. What both do with the engine's outputs is in
-`lib/drive.mdk`, so the rules below are one set.
+`lib/drive.mdk`, so the engine's outputs are handled alike; the timeouts, the dial
+and the sharing of a session differ and are named below.
 
 ```
 connect     : (host : String) -> Int -> TrustStore -> <Net host, Rand, Clock> Result TlsError (Session host)
@@ -388,19 +390,20 @@ The non-blocking `send`, `recv` and `close` have the same arguments and give
 | Constructor | When |
 |---|---|
 | `TransportFailed message` | the host's transport failed: the dial, a send or a receive, with the host's message |
-| `DeadlinePassed duration` | the handshake did not complete within its deadline, judged by the clock |
+| `DeadlinePassed duration` | the handshake did not complete within its deadline, judged by the clock; a handshake wait that expires at `operationTimeout` before the deadline is `TransportFailed` with the host's text instead |
 | `OperationTimedOut duration` | a receive after the handshake waited its whole timeout (non-blocking driver only); it lost nothing and does not end the session |
 | `WriteTimedOut duration` | a write after the handshake waited its whole timeout (non-blocking driver only); part of a record may be on the wire, so the session ends |
 | `OverBudget bytes` | the peer sent at least that many bytes without completing the handshake or a record of data |
 | `PeerVanished` | the peer ended TCP without close_notify |
-| `PeerAlert alert` | the peer sent a fatal alert |
+| `PeerAlert alert` | the peer ended the connection with an alert: any but close_notify and, after the handshake, user_canceled, of any level |
 | `LocalRefusal alert reason fate` | this client refused the server for `reason` and sent `alert`, or could not (`AlertTransmitted`, `AlertWithheld`) |
 | `CertificateRefused alert refusal` | this client refused the server's certificate path (x509's `PathRefusal`) |
 | `SessionClosed` | the session is closed |
 | `NotAnIdentity refusal` | the host is not a name a certificate can be checked against |
 | `BadOptions refusal` | a field of `ConnectOptions` that no connection can use |
 
-`Display` of `TlsError` names the value at fault and what to do. A refused
+`Display` of `TlsError` names the value at fault and, but for `TransportFailed`,
+which gives the host's message alone, what to do. A refused
 certificate names the remedy of its refusal's class: the host name for a name
 refusal, the trust store for a missing issuer, the certificate's dates or this
 machine's clock for a validity, and the server's chain for the rest. The text of
@@ -417,10 +420,10 @@ positive (zero would mean no bound at the socket).
 
 | Field | Bounds |
 |---|---|
-| `handshakeDeadline` | the handshake. Each wait of it is the lesser of `operationTimeout` and what is left, never zero. The blocking driver's deadline starts when the TCP connection is open; the non-blocking driver's covers the dial |
+| `handshakeDeadline` | the handshake. Each receive and each send of it is the lesser of `operationTimeout` and what is left, never zero. A silent server is `DeadlinePassed` only when `operationTimeout` is not below `handshakeDeadline`; below it the first wait that expires is `TransportFailed`. The blocking driver's deadline starts when the TCP connection is open; the non-blocking driver's covers the dial, which waits the whole `handshakeDeadline` after the DNS lookup, not `operationTimeout` |
 | `operationTimeout` | each socket wait after the handshake: a receive, and a write of one record |
 | `readChunk` | the bytes one receive asks for |
-| `readBudget` | the bytes the handshake, and each `recv`, read before a record completes: it is compared before each receive, so a call reads less than `readBudget` plus one `readChunk` |
+| `readBudget` | the bytes the handshake may read in all, and the bytes each `recv` reads before a record of data completes: it is compared before each receive, so a call reads less than `readBudget` plus one `readChunk` |
 | `pathBounds` | x509's `Limits` for the path search |
 | `engineBounds` | the engine's `EngineLimits` |
 
@@ -474,21 +477,22 @@ OpenSSL ever gives this client's alert.
 | an anchor that is not a CA | bad_certificate | unknown_ca |
 | a server certificate that is the anchor | unknown_ca | accepted |
 
-Two departures are prose only, with no row: a leaf signed with SHA-1 (this
+Some departures are prose only, with no row: a leaf signed with SHA-1 (this
 client refuses it as `unsupported_certificate`, `s_client` sends
 bad_certificate), which `s_server` serves only at a lowered security level the
 rows do not set; and a partial wildcard `s*.test.localhost` (this client
 refuses it, `s_client` accepts it), which needs a dialled name of three labels
-where each row's effect row names `localhost`. Both were observed once by hand
-and no committed file reproduces them. Each departure follows x509's
+where each row's effect row names `localhost`. No committed file reproduces
+either verdict of `s_client`, so neither is held. Each departure follows x509's
 documented profile (`x509/README.md`), not a defect.
 
 ### The example and its manifest
 
 `examples/get.mdk` GETs `https://example.com/` with the machine's roots and
-prints the status line of the answer; a refused store, a failed connection and
-an answer with no status line each print their reason to standard error and end
-with status 1. `medaka manifest tls/examples/get.mdk` prints the checked-in
+prints the status line of the answer; a refused store and a failed connection
+each print their reason to standard error and end with status 1 (a run holds
+those two), and an answer with no status line does too, by the source of
+`get.mdk`. `medaka manifest tls/examples/get.mdk` prints the checked-in
 `tls/examples/get.manifest.toml`, byte for byte: `Clock`, `FileRead` (the six
 literal paths of `systemRoots`), `Net = "example.com"`, `Rand`, `Stderr`,
 `Stdout` and `Trust = ["system"]`. The programs design § 2.2 refuses are refused
@@ -500,13 +504,13 @@ no file of the tree fails to type-check.
 
 ### Hostile sockets
 
-`hostile_socket_test.mdk` runs each of four peers of `testkit/slow_peer.py`
+`hostile_socket_test.mdk` runs each peer of `testkit/slow_peer.py`
 against both drivers, under a lowered deadline or byte budget:
 
 | Peer | Both drivers end with |
 |---|---|
 | `silent`: accepts and says nothing | `DeadlinePassed`, within the deadline and a slack the test states |
-| `drip`: a record header, then a byte of it at a time | `DeadlinePassed`, within the same |
+| `drip`: a record header, then a byte of its body at a time | `DeadlinePassed`, within the same |
 | `vanish`: closes after the ClientHello | `PeerVanished` or a transport error, never a session |
 | `fragments`: a ServerHello header cut into one-byte records | `OverBudget` |
 
@@ -516,7 +520,8 @@ and the bracket reports its exit status.
 ### The live harness and the Python peers
 
 The live rows start `openssl s_server` through `testkit/openssl_server.mdk`,
-which serves the chain of `testkit/authority.mdk`, and stop it on every path.
+which serves the chain of `testkit/authority.mdk`, and stop it when the body
+returns, whatever it returns (not after a panic: "Not claimed").
 `testkit/tls_peer.py` is a TLS peer written in Python that decides which bytes
 it writes and when (a record that fails its tag, a record in halves, a KeyUpdate
 sealed by hand, a peer that reads nothing for a while); `testkit/slow_peer.py`
@@ -589,7 +594,7 @@ claim. A claim with no row is not made.
 | `lib/record_protection.mdk`: refusals | On receipt a tag that does not verify or a ciphertext under 17 bytes is bad_record_mac; an inner plaintext over 2^14 + 1 bytes is record_overflow; an all-zero inner plaintext, an inner type of change_cipher_spec or an unassigned one, a zero-length handshake or alert content, and an outer type other than application_data are unexpected_message. On sending, a content, type byte and padding over 2^14 + 1 bytes, a negative padding, an empty handshake or alert content, and a change_cipher_spec content are refused. A sequence number at `sequenceLimit` (2^62 - 1) is refused in both directions and the one below is made and read. | `record_protection_test.mdk`: "refuse (receive): a tag that does not verify", "a ciphertext under 17 bytes", "an inner plaintext over 2^14 + 1", "an inner plaintext of zeros only", "an inner type of change_cipher_spec or an unassigned one", "a zero-length handshake or alert content", "an outer type other than application_data", "refuse (send): content, type byte and padding over 2^14 + 1", "refuse (send): a negative padding", "refuse (send): a change_cipher_spec content", "limit: the sequence number at sequenceLimit is refused in both directions", "alerts: each refusal asks for the alert of RFC 8446 section 5" |
 | `Protection` | A `Protection` has no `==`, `debug`, interpolation, `hash` or `deriving`, and its fields cannot be read, updated, matched or built from outside. An `impl` written in a consumer type-checks, and cannot read a field. | `record_protection_test.mdk`: "must-refuse: ==, debug, interpolation, hash and deriving of a Protection", "must-refuse control" |
 | the fence | Every `xcrypto` import of `tls/lib` is a group of listed names, and the fence judged at least one; a name outside the list, a module outside it, an alias, a wildcard, a name import and a bare import are each refused; `mac` is accepted from `lib/key_schedule.mdk` alone, refused from any other module, and `macVerify` is accepted. No `tls/lib` module but `lib/client_hello.mdk` imports `handshakeEntropy`, which that module defines; a group import of `lib.client_hello` that leaves it out is accepted, and naming it, an alias, a wildcard, a bare import and a name import are each refused. | `boundary_test.mdk`: "real tree: every xcrypto import of tls/lib is a group of listed names", "fence: a group import of listed names is accepted", "fence: the tag of mac, which returns Bytes, is refused", "fence: mac is accepted from lib/key_schedule.mdk alone", "real tree: no module of tls/lib but client_hello.mdk imports handshakeEntropy", "entropy fence: a group import that leaves handshakeEntropy out is accepted" |
-| the boundary checker | `tls/lib` holds exactly the modules `expectedLib` names and the checker finds nothing; a module that spells `xcrypto.vartime`, prints, or imports a dependency's or `x509`'s test kit is found, one that imports `xcrypto.lib.hkdf` or `x509.lib.algorithms` is not. | `boundary_test.mdk`: "real tree: tls/lib holds exactly the named modules", "module list: an unlisted module added to lib", "scratch: lib modules importing xcrypto.lib.hkdf and x509.lib.algorithms are clean", "scratch: a lib module spelling xcrypto.vartime, and one that prints", "scratch: a lib module importing a dependency's test kit is found", "scratch: a lib module importing x509's test kit is found" |
+| the boundary checker | `tls/lib` holds exactly the modules `expectedLib` names and the checker finds nothing; a module that spells `xcrypto.vartime`, prints, or imports a dependency's or `x509`'s test kit is found, one that imports `xcrypto.lib.hkdf` or `x509.lib.algorithms` is not. | `boundary_test.mdk`: "real tree: tls/lib and tls/shell hold exactly the named modules", "module list: an unlisted module added to lib", "scratch: lib modules importing xcrypto.lib.hkdf and x509.lib.algorithms are clean", "scratch: a lib module spelling xcrypto.vartime, and one that prints", "scratch: a lib module importing a dependency's test kit is found", "scratch: a lib module importing x509's test kit is found" |
 | generated fixtures | Each file of `tls/test/recorded/` is its `RECORDED.toml` row (sha256, bytes); each row names its command, versions, entropy source and what varies; a changed byte, a file with no row, a row with no file, a wrong size and a row without its entropy field are each found. | `testkit/recorded_test.mdk`: "real tree: every recorded file is its ledger row", "real tree: the row of record_vectors.json names its command", "real tree: the row of openssl_session.json names its recorder", "real tree: the row of engine_sessions.json names its recorder", "real tree: the row of openssl_client_alerts.json names its generator", "control (a)" to "control (e)" |
 | live loopback | A client that offers `TLS_CHACHA20_POLY1305_SHA256`, X25519 and TLS 1.3 completes a handshake with `openssl s_server` over loopback, serving the chain of `testkit/authority.mdk`, verifies the server Finished, sends data and gets OpenSSL's `-rev` replies, sends a KeyUpdate that asks for one and exchanges data under the new keys, and sends close_notify; the server reports the KeyUpdate and the close_notify. Every key-log secret OpenSSL wrote for the session, the `CLIENT_TRAFFIC_SECRET_N` and `SERVER_TRAFFIC_SECRET_N` lines included, equals the client's by `prkMatches`. | `loopback_test.mdk`: "live: handshake, data both ways, KeyUpdate, close_notify, and the key log" |
 | replay | From the recorded session the client re-derives the bytes it sent, opens every server record, verifies the server Finished, delivers the recorded plaintext and matches the recorded key log, also when the server stream arrives in other chunk sizes. The recording's time is inside the validity of every certificate the server sent, and its anchor is the issuer of the last of them. One flipped byte inside an encrypted server record is bad_record_mac; the server Finished with its last byte changed is refused; the client's X25519 key one bit off stops at the first encrypted record. A `01` change_cipher_spec before the server Finished is dropped; a value other than `01`, a payload of two bytes, and any change_cipher_spec after the Finished are unexpected_message. | `recorded_test.mdk`: "replay: client bytes, delivered plaintext, whole server stream and key log are the recorded ones", "replay: a second run, in other chunk sizes", "recording: the host is an identity, the time is inside the validity of every certificate sent", "control: one byte inside an encrypted server record is bad_record_mac", "control: the server Finished with its last byte changed", "control: the client's X25519 key one bit off", "ccs: before the Finished, a value other than 01", "ccs: after the server Finished, any change_cipher_spec" |
@@ -609,11 +614,11 @@ claim. A claim with no row is not made.
 | `shell/client_async.mdk`: sessions | The blocking driver's rows hold for the non-blocking one over `runAsync`: a P-256 leaf with close_notify sent, ten lines each echoed through one cell across awaits, a GET read to `None`, a required certificate that sticks, distinct client randoms, a send and a `recv` after `close` that are `SessionClosed`; two tasks share one session, one sending lines and one reading the echoes, every line echoed; data and a bad record in one read give the data first and then the refusal, which sticks, through both drivers. | `client_async_live_test.mdk`: "live: a P-256 leaf, a line sent and its reversal received, close_notify sent", "live: ten lines sent one after the other, each echoed reversed", "live: a GET over -www is read until recv is None", "live: a client certificate required ends with the server's certificate_required alert, which sticks", "live: two connections send different client randoms", "live: a send after close is SessionClosed, and so is a recv", "live: two tasks share one session", "live: data and a bad record in one read give the data first and then the refusal, which sticks, through the non-blocking driver", "... through the blocking driver" |
 | `shell/client_async.mdk`: tasks that share a session | Two tasks that send at once to a peer that reads nothing for a while reach it with every record in seal order; a sender and a receiver that answers a KeyUpdate reach it in order; a `recv` returns the peer's data while another task's write is parked, and a sender and a receiver complete a streaming duplex in both sizes of record; two receivers deliver every byte once and both end `None` at the peer's close_notify, a third `recv` and `close` clean; a record that fails its tag, met while another task sends or while another task's write is parked on a full socket, is answered with its alert before the socket closes; a task waiting for its records, and a `close` behind a stalled write, wake to the failure of the write ahead; a `close` among three senders leaves the peer exactly the plaintext of the sends that returned `Ok`, in order. | `client_async_live_test.mdk`: "live: two tasks send at once to a peer that reads nothing for a while", "live: one task sends while another receives a KeyUpdate that asks for an answer", "live: a recv returns the peer's data while another task's write is parked", "live: one task sends mebibytes while another receives what the peer streams back", "live: one task sends 16 KiB at a time while another receives what the peer streams back", "live: two tasks receive from one session", "live: two tasks receive to the peer's close_notify", "live: a record that fails its tag, met while another task is sending", "live: a record that fails its tag, met while another task's write is parked on a full socket", "live: a task waiting for its records is released with the failure when the write ahead of it times out", "live: a task calling close while the write ahead is stalled is released with that write's failure", "live: a task calling close while three tasks send ends them with SessionClosed" |
 | `shell/client_async.mdk`: timeouts | A receive that waits its whole `operationTimeout` is `OperationTimedOut`, loses nothing, also in the middle of a record, and the next `recv` returns what arrives; a write that waits its whole `operationTimeout` is `WriteTimedOut`, ends the session and sticks with no further wait, a later `recv` included. | `client_async_live_test.mdk`: "live: a recv that times out loses nothing", "live: a recv that times out in the middle of a record keeps the part read", "live: a send that times out is WriteTimedOut" |
-| both drivers: bounds | A peer that says nothing, and one that drips a record header a byte at a time, end each driver with `DeadlinePassed` within the lowered deadline and a slack the test states; a peer that closes after the ClientHello ends each with the peer's vanishing or a transport error, never a session; a peer that fragments a ServerHello into one-byte records ends each over a lowered byte budget; options no connection can use are `BadOptions` from each, before it dials; after each row the peer's port refuses a connection and the bracket read its exit. | `hostile_socket_test.mdk`: "hostile socket: a peer that says nothing ends each driver at its lowered deadline", "hostile socket: a peer that drips a record a byte at a time", "hostile socket: a peer that closes after the ClientHello", "hostile socket: a peer that fragments a ServerHello into one-byte records", "hostile socket: options no connection can use are refused by each driver before it dials" |
+| both drivers: bounds | A peer that says nothing, and one that sends a record header and then drips the record's body a byte at a time, end each driver with `DeadlinePassed` within the lowered deadline and a slack the test states; a peer that closes after the ClientHello ends each with the peer's vanishing or a transport error, never a session; a peer that fragments a ServerHello into one-byte records ends each over a lowered byte budget; options no connection can use are `BadOptions` from each, before it dials; after each row the peer's port refuses a connection and the bracket read its exit. | `hostile_socket_test.mdk`: "hostile socket: a peer that says nothing ends each driver at its lowered deadline", "hostile socket: a peer that drips a record a byte at a time", "hostile socket: a peer that closes after the ClientHello", "hostile socket: a peer that fragments a ServerHello into one-byte records", "hostile socket: options no connection can use are refused by each driver before it dials" |
 | interoperation | Each chain of `allCases` is judged by `connect` as the row records, and the alert the OpenSSL server reads from this client is the recorded one; where `s_client`'s alert for the same server is this client's the two are held equal, and a departure row fails if OpenSSL ever gives this client's alert; the departures are those of the table above. | `interop_test.mdk`: "every chain a server can present is judged as OpenSSL's client judges it, or by the rule a row names" |
 | the example and the refused programs | `medaka manifest` of the example is the checked-in file byte for byte and `medaka check` accepts the example; a copy aimed at a local port with no listener ends with status 1, nothing on standard output and its reason on standard error; each program of design § 2.2 that must not type-check (another host, a computed host, a named file under `Trust "system"`, a computed path under a literal `FileRead`) exits 1 with the diagnostic of its class. | `manifest_test.mdk`: "the manifest of the example is the checked-in file, byte for byte", "the example type-checks", "the example ends with status 1 and its reason on standard error", "each program the compiler refuses for a session or a store is refused with the diagnostic of its class" |
-| the shell boundary | `tls/lib` and `tls/shell` hold exactly the modules the test lists, all scanned, and the tls instance finds nothing; a shell module that prints is found; in `tls/shell` only the two drivers import `handshakeEntropy`, any other shell module that does is found; no module of `tls/shell` names a seeded generator, the scan read its references, and a shell module naming a generator or an `Arbitrary` method of `core` is found, one drawing `osEntropyBytes` is not. | `boundary_test.mdk`: "real tree: tls/lib and tls/shell hold exactly the named modules", "scratch: a shell module that prints is found", "real tree: in tls/shell only the driver modules import handshakeEntropy", "shell entropy fence: a driver may import handshakeEntropy", "real tree: no module of tls/shell names a seeded generator", "seeded-generator scan: a shell module naming each generator is found", "seeded-generator scan: a shell module naming an Arbitrary method of core is found" |
-| test kit: live helpers and bracket | The live files of both drivers judge a handshake, a session after a fatal alert, distinct client randoms and a deadline through the helpers of `testkit/live.mdk`; `withLaunch` starts `openssl s_server`, `openssl s_client` or `python3`, runs the body on the port the program prints and stops the program, which the rows of the hostile sockets read after each run. | `client_live_test.mdk`, `client_async_live_test.mdk` and `interop_test.mdk` import `testkit/live.mdk` and `testkit/openssl_server.mdk`; `hostile_socket_test.mdk`: "hostile socket: a peer that says nothing ends each driver at its lowered deadline" |
+| the shell boundary | `tls/lib` and `tls/shell` hold exactly the modules the test lists, all scanned, and the tls instance finds nothing; a shell module that prints is found; in `tls/shell` only `shell/client.mdk` imports `handshakeEntropy`, and any other shell module that does, `shell/client_async.mdk` included, is found; no module of `tls/shell` names a seeded generator, the scan read its references, and a shell module naming a generator or an `Arbitrary` method of `core` is found, one drawing `osEntropyBytes` is not. | `boundary_test.mdk`: "real tree: tls/lib and tls/shell hold exactly the named modules", "scratch: a shell module that prints is found", "real tree: in tls/shell only the driver modules import handshakeEntropy", "shell entropy fence: a driver may import handshakeEntropy", "real tree: no module of tls/shell names a seeded generator", "seeded-generator scan: a shell module naming each generator is found", "seeded-generator scan: a shell module naming an Arbitrary method of core is found" |
+| test kit: live helpers and bracket | The live files of both drivers judge a handshake, a session after a fatal alert, distinct client randoms and a deadline through the helpers of `testkit/live.mdk`; `withLaunch` starts `openssl s_server` or `python3`, runs the body on the port the program prints and stops the program, which the rows of the hostile sockets read after each run. | `client_live_test.mdk`, `client_async_live_test.mdk` and `interop_test.mdk` import `testkit/live.mdk` and `testkit/openssl_server.mdk`; `hostile_socket_test.mdk`: "hostile socket: a peer that says nothing ends each driver at its lowered deadline" |
 | test kit: peers, cases and fixtures | `testkit/tls_peer.py` writes the bytes and timing the async rows above name (a record that fails its tag with data in one write, a peer that reads nothing for a while, a KeyUpdate sealed by hand, a streaming echo); `testkit/slow_peer.py` is the peer of the hostile sockets; `testkit/authority.mdk` has one maker per `CertCase`, each served by `s_server` in the interoperation row; `x509/testkit/fixtures.mdk` gives the vendored bundle's path and DER certificates the trust-store tests read. | the rows named in the drivers' rows above that start `tls_peer.py` and `slow_peer.py`; `interop_test.mdk` (the makers); `x509/test/trust_test.mdk`, `x509/test/system_roots_test.mdk` (the fixtures) |
 
 The constant-time audit and the type-level claims about `Prk`, `AeadKey`, `Iv` and
@@ -794,7 +799,10 @@ The constant-time audit and the type-level claims about `Prk`, `AeadKey`, `Iv` a
   queuing of its records are one `liftIO` is held by construction and by no row
   that goes red when they are split.
 - **The order of two receivers.** They are served in turn by the read turn; no
-  row goes red without the turn, and a third receiver is not exercised.
+  row goes red without the turn, and a third receiver is not exercised. A
+  receiver whose read ends at the transport's end before the receiver that read
+  the peer's close_notify has stored it can see `PeerVanished` for a clean close;
+  no row builds it.
 - **What a receiver sees when another task fails the session.** A `recv` that
   another task's failure overtakes while it waits returns that failure, and a
   record the engine delivered from the same chunk is dropped with the session. A

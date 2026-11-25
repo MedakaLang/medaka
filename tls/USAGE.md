@@ -65,7 +65,9 @@ Several tasks may share one `AsyncSession`: two may send at once, a sender and a
 receiver may share it, and two may receive. Records reach the wire in the order
 they were sealed. A `send` waits until its own records are written, and a `recv`
 queued behind another waits its turn. The limits of this are under "What to know
-about time".
+about time" and, for a task that fails the session while another waits, a
+cancelled task and a closed descriptor, in the "Not claimed" of
+[tls/README.md](README.md).
 
 ## The stores
 
@@ -77,25 +79,30 @@ A `TrustStore` is the anchors a server's chain must lead to. It is x509's, and
 - `rootsFromFile path` reads a PEM file you name, and performs `Trust "custom"`;
 - `rootsFromPem text` reads PEM text you hold, and performs `Trust "custom"`.
 
-A block of the bundle that is not a certificate this library reads is skipped,
-and `skippedRoots store` lists it. A store is refused when the text is not PEM or
-no block is a certificate. A program's manifest says which of the two it relied
+A CERTIFICATE block this library cannot read is skipped, and `skippedRoots
+store` lists it. A store is refused when the text is not PEM, holds a block of
+another label, or has no block it can read. `systemRoots` stops at the first path
+that reads: if that bundle is refused, that is its error and the later paths are
+not tried. `systemRoots ()` and `rootsFromFile` give a `RootsError`,
+`rootsFromPem` a `TrustRefusal`; both have a `Display`. A program's manifest says which of the two it relied
 on, so a program bounded to `Trust "system"` cannot make a store from a file.
 
 ## What an error means
 
-Every ending is a `TlsError`, and `display` of it names the value at fault and
+Every ending is a `TlsError`, but one: `connect` stops the program if the
+operating system's entropy source fails. `display` of a `TlsError` names the value
+at fault and, but for `TransportFailed`, which gives the host's message alone,
 what to do. What to do about each:
 
 | Error | Do |
 |---|---|
 | `TransportFailed message` | read the host's message; it is the host's text for the dial, a send or a receive that failed |
-| `DeadlinePassed duration` | the server is unreachable or slow: raise `handshakeDeadline` if it is only slow |
+| `DeadlinePassed duration` | the server is unreachable or slow: raise `handshakeDeadline` if it is only slow, and keep `operationTimeout` at least as long, since a handshake wait that expires at `operationTimeout` first is a `TransportFailed` |
 | `OperationTimedOut duration` | (non-blocking) call `recv` again to keep waiting, as nothing it read was lost; raise `operationTimeout` if the peer is only slow |
 | `WriteTimedOut duration` | (non-blocking) the session is closed, since part of a record may have been written: open a new one, and raise `operationTimeout` if the peer is only slow |
 | `OverBudget bytes` | the peer sent that many bytes without completing a record: raise `readBudget` if the peer is honest |
 | `PeerVanished` | the peer ended the connection without close_notify, so what it sent may be cut short |
-| `PeerAlert alert` | the server refused us: read the alert |
+| `PeerAlert alert` | the server ended the connection with an alert: read it, and its level |
 | `LocalRefusal alert reason fate` | this client refused the server for `reason`; the text says whether the alert was sent |
 | `CertificateRefused alert refusal` | the text names what to check: the host name, the trust store, the certificate's dates or this machine's clock, or (for the rest) the chain the server presents, which is the server operator's to fix |
 | `SessionClosed` | the session is closed: open a new one with `connect` |
@@ -108,8 +115,9 @@ is given first, and the error on the next call.
 
 ## What to know about time
 
-- The handshake has a deadline, `handshakeDeadline`, and every wait is bounded by
-  `operationTimeout`. After the handshake each call is bounded per operation, not
+- The handshake has a deadline, `handshakeDeadline`, and each receive and send of
+  it is bounded by `operationTimeout`, which ends the handshake as a
+  `TransportFailed` when it is the shorter. After the handshake each call is bounded per operation, not
   in total: a non-blocking `send` waits for the records ahead of its own, each
   under its own `operationTimeout`, and a `recv` queued behind another waits for
   the receives ahead of it.
@@ -130,8 +138,8 @@ is given first, and the error on the next call.
 capabilities `Clock`, `FileRead` (the six paths of `systemRoots`), `Net =
 "example.com"`, `Rand`, `Stderr`, `Stdout` and `Trust = ["system"]`. A manifest
 lists what a program may do, not what it does. The example ends with status 1
-and its reason on standard error when its trust store is refused, its connection
-fails or the answer holds no status line.
+and its reason on standard error when its trust store is refused or its
+connection fails, and, by its source, when the answer holds no status line.
 
 The interpreter has no sockets: build the example with `medaka build` and run
 the program. A project outside `tls/` declares `tls`, `x509` and `xcrypto` as
