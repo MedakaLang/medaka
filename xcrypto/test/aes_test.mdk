@@ -32,22 +32,14 @@
 
    # The table-free rule
 
-   `tableFree path` is what the compiler's parse of the module at `path`
-   shows a lookup table needs. A table in this language is a sequence of
-   entries read at a position the data decides, so the rule refuses each of
-   the ways to write one: an index `e[i]` whose position is not an integer
-   literal, a call of a stdlib function that reads or writes a container at
-   a position (`positionAccessors`), and a list or array literal of more than
-   `literalBound` elements. A table built by `arrayMakeWith` from a function
-   passes the third clause and is caught at its read. The rule is necessary
-   and not sufficient: it does not see a read through `B.drop`, a slice or a
-   fold at a secret offset, a `match` with one arm per byte value (a branch,
-   which the audit finds), or code in another module, such as `lib.words`,
-   which reads bytes at public offsets. The audit of
-   `constant_time_aes_test.mdk` is the sufficient check, for the inputs its
-   probe runs. Three mutants of the real module are refused beside the
+   `tableFree` of `testkit.aes_reference` is what the compiler's parse of a
+   module shows a lookup table needs; its header states what it refuses and
+   that it is necessary and not sufficient. This file holds it green on
+   `lib/aes.mdk` and red on three mutants of the real module, beside the
    module itself: SubWord by a 256-entry literal table, by a computed table
-   read with `e[i]`, and by a computed table read with `index`.
+   read with `e[i]`, and by a computed table read with `index`. The audit of
+   `constant_time_aes_test.mdk` is the sufficient check, for the inputs its
+   probe runs.
 
    The file reads files and spawns `medaka`, so it runs natively. -}
 import bytes as B
@@ -57,12 +49,18 @@ import lib.refusal.{Refusal(..)}
 import string.{join, replaceOnce}
 import test.{Expectation(..), expectAll, expectEqual, expectLessThan}
 import test_process.{underRoot}
-import testkit.aes_reference.{counterBlock, sbox, tableCtr, tableEncrypt}
-import testkit.boundary.{nodesTagged}
-import testkit.compiler_view.{Sexp(..), moduleDecls}
-import testkit.scratch.{
-  MustRefuse(..), forbiddenInterfaces, mustRefuse, withTree
+import testkit.aes_reference.{
+  counterBlock,
+  dataFacts,
+  declLabel,
+  mutantFindings,
+  parseOf,
+  sbox,
+  tableCtr,
+  tableEncrypt,
+  tableFree,
 }
+import testkit.scratch.{MustRefuse(..), forbiddenInterfaces, mustRefuse}
 import testkit.timing.{bestOf}
 import testkit.wycheproof.{expectRows, pattern, zeros}
 
@@ -307,126 +305,15 @@ test "must-refuse: ==, debug, interpolation and hash of an AesKey fail medaka ch
     honest = honestSource,
   }
 
--- | The compiler's parse of the module at `path`.
-parseOf : String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List Sexp)
-parseOf path = match moduleDecls path
-  Err e => Err "could not run the compiler's parse of \{path}: \{e}"
-  Ok parsed => mapErr (e => "could not parse \{path}: \{e}") parsed
-
--- | The name of each `data` in `decls` that derives an interface.
-derivingData : List Sexp -> List String
-derivingData decls =
-  filterMap
-    (items => match items
-      [_, Str _, _, _, Node []] => None
-      [_, Str name, _, _, _] => Some name
-      _ => Some "a `data` the reader cannot read")
-    (nodesTagged "DData" decls)
-
 {- | The module declares `AesKey`, `Slices` and `RoundWords` and no `impl` at
    all, and none of the three derives. `Slices` and `RoundWords` are not
    exported, so no other module can write an `impl` of either. -}
 test "lib/aes.mdk has no impl and no deriving, for the key, the state or the round words" =
-  let decls = parseOf (underRoot "xcrypto/lib/aes.mdk")
-  expectAll [
-    expectEqual
-      (Ok ["Slices", "AesKey", "RoundWords"])
-      (map (ds => filterMap dataName (nodesTagged "DData" ds)) decls),
-    expectEqual (Ok 0) (map (ds => length (nodesTagged "DImpl" ds)) decls),
-    expectEqual (Ok []) (map derivingData decls),
-  ]
-
-dataName : List Sexp -> Option String
-dataName (_ :: (Str name) :: _) = Some name
-dataName _ = None
+  expectEqual
+    (Ok (["Slices", "AesKey", "RoundWords"], 0, []))
+    (dataFacts (underRoot "xcrypto/lib/aes.mdk"))
 
 -- # The table-free rule
-
-{- | The most elements a list or array literal may hold: the largest
-   `lib/aes.mdk` writes holds 4, and the smallest table AES or GHASH reads,
-   one entry per value of a nibble, holds 16. -}
-literalBound : Int
-literalBound = 8
-
--- | The stdlib functions that read or write a container at a position.
-positionAccessors : List String
-positionAccessors = [
-  "index",
-  "setIndex",
-  "get",
-  "lookup",
-  "arrayIndexAt",
-  "arrayGetUnsafe",
-  "arraySetUnsafe",
-]
-
--- | The name a declaration binds, or its tag when the reader finds none.
-declLabel : Sexp -> String
-declLabel (Node [Atom "DAttrib", _, inner]) = declLabel inner
-declLabel (Node ((Atom tag) :: items)) = match filterMap strOf items
-  name :: _ => name
-  [] => tag
-declLabel _ = "a declaration the reader cannot name"
-
-strOf : Sexp -> Option String
-strOf (Str s) = Some s
-strOf _ = None
-
--- | Whether the position of an `EIndex` node is an integer literal.
-literalPosition : List Sexp -> Bool
-literalPosition [_, Node [Atom "ELit", Node [Atom "LInt", _]]] = True
-literalPosition _ = False
-
--- | The finding for a literal of the items `items`, when it is too long.
-longLiteral : List Sexp -> Option String
-longLiteral items =
-  if length items > literalBound then
-    Some "a list or array literal of \{intToString (length items)} elements"
-  else
-    None
-
--- | The finding for a name that reads or writes at a position.
-accessorName : String -> Option String
-accessorName name =
-  if elem name positionAccessors then
-    Some "a read or write at a position through `\{name}`"
-  else
-    None
-
--- | The name an `EVar` or `EFieldAccess` node refers to.
-referredName : List Sexp -> Option String
-referredName [Str name] = Some name
-referredName [_, Str name] = Some name
-referredName _ = None
-
--- | What a lookup table needs, in one top-level declaration.
-declTableFindings : Sexp -> List String
-declTableFindings decl =
-  let at = [decl]
-  let names =
-    filterMap
-      referredName
-      (nodesTagged "EVar" at ++ nodesTagged "EFieldAccess" at)
-  map
-    (finding => "\{declLabel decl}: \{finding}")
-    (map
-        (_ => "an index at a computed position")
-        (filter
-          (items => not (literalPosition items))
-          (nodesTagged "EIndex" at))
-      ++ filterMap
-        longLiteral
-        (nodesTagged "EListLit" at ++ nodesTagged "EArrayLit" at)
-      ++ filterMap accessorName names)
-
-{- | The findings of the table-free rule over the module at `path`, one per
-   index at a computed position, per read or write through a position
-   accessor and per literal of more than `literalBound` elements, each
-   prefixed with its declaration. -}
-tableFree : String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List String)
-tableFree path = map (decls => flatMap declTableFindings decls) (parseOf path)
 
 {- | The rule reads the real module: its parse declares `sbox`, `subWord` and
    `ctr32`, and nothing in it is a table. -}
@@ -482,15 +369,6 @@ tableMutant definition read = do
     "xr (subWordByTable (rotWord w.k3)) constant"
     text
   Ok (edited ++ tableDecl definition ++ subWordByTable read)
-
--- | The rule's findings over `mutant`, written to a scratch module.
-mutantFindings : Result String String ->
-  (Result String (List String) -> Expectation) ->
-  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-mutantFindings (Err e) _ =
-  Fail "the mutant could not be made: \{e}" "a mutant" "an Err"
-mutantFindings (Ok text) grade =
-  withTree [("aes.mdk", text)] (dir => grade (tableFree "\{dir}/aes.mdk"))
 
 -- | A table computed by the circuit itself, so no literal holds it.
 computedTable : String

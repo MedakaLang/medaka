@@ -1,0 +1,176 @@
+{- | The AES-128-GCM AEAD with a 12-byte nonce and a 16-byte tag (RFC 5116 §
+   5.1; SP 800-38D § 7), the second cipher of TLS 1.3 and the AES suites of TLS
+   1.2.
+
+   `seal key nonce aad plaintext` is the ciphertext followed by the 16-byte
+   tag. `open key nonce aad sealed` is `Some plaintext` when `sealed` is a
+   ciphertext and a tag that `seal` could have made under the same `key`,
+   `nonce` and `aad`, and `None` for every other input: one failure value for
+   a sealed input shorter than 16 bytes, a wrong tag, a wrong `aad`, a wrong
+   key or a wrong nonce. No plaintext leaves this module before the tag is
+   verified, and nothing exported returns unverified plaintext. The clauses
+   of RFC 5116 and SP 800-38D cited here are cited from memory: neither
+   document is in the repository.
+
+   `GcmKey` holds the `AesKey` of exactly 16 bytes and the `HashKey` of
+   E(K, 0), and `GcmNonce` exactly 12 bytes; `gcmKeyFromBytes` and
+   `gcmNonceFromBytes`, which return an `Err` for any other length, are their
+   only constructors. Neither has an `impl` or a `deriving`: `==`, `debug` and
+   string interpolation of a `GcmKey` or a `GcmNonce` do not type check. The
+   nonce is public in TLS; it is opaque here so that a length other than 12
+   cannot reach the cipher, not to hide it.
+
+   The first counter block J0 is the nonce followed by 00000001. The tag is
+   GHASH of `aad` and the ciphertext, xored with E(K, J0); the keystream
+   starts at inc32(J0), the nonce followed by 00000002 (SP 800-38D § 7.1).
+   `seal` is an `Err` for a plaintext of more than 2^36 - 32 bytes (SP
+   800-38D § 5.2.1.1), which is the most that fits between that counter and
+   2^32 blocks, so the keystream never wraps.
+
+   # What this module does not protect
+
+   Nonce uniqueness is the caller's: two `seal`s under one key and nonce leak
+   the xor of their plaintexts and the hash key, which lets a forger make a
+   tag, and nothing here can tell the caller it happened. The key is plain
+   `Bytes` before `gcmKeyFromBytes` and the plaintext and ciphertext are plain
+   `Bytes` throughout: this module does not keep them from being compared,
+   shown or hashed by the caller.
+
+   # Constant time
+
+   The key and the plaintext are secret. The nonce, `aad`, the ciphertext, the
+   received tag and every length are public. `seal` is `ctr32`, `ghash` and
+   `encryptBlock` of the two lower modules over public lengths, and branches
+   on nothing secret; the multiplier's timing is the one `lib.ghash` says it
+   assumes.
+
+   `tagCheck` is the audited verdict entry: it recomputes the tag over `aad`
+   and the ciphertext part of `sealed` and compares it with the received tag
+   by `lib.words.equalBit`, a bit that is 1 for a match and 0 otherwise,
+   which reads all 16 bytes of both whatever they hold and branches only on
+   public lengths. It has no `if`, `match` or `&&` on a byte of either tag.
+
+   `open` is the one place the bit is branched on, the declassification point,
+   in the exported wrapper that the audit does not enter, as in
+   `lib.chacha20_poly1305`. `open` decrypts only after the bit is 1. The probe
+   calls `seal` and `tagCheck`, never `open`:
+   `xcrypto/test/constant_time_gcm_test.mdk` runs the audit over
+   `xcrypto/test/ct/aes_gcm_probe.mdk`, which taints the key and the plaintext
+   for `seal` and the key for `tagCheck`. Each secret-bearing entry carries
+   `@noinline`, so an audit finds its frame. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.aes.{AesKey, aesKeyFromBytes, ctr32, encryptBlock}
+import lib.ghash.{HashKey, ghash, hashKeyFromBytes}
+import lib.refusal.{Refusal(..), exactLength}
+import lib.words.{equalBit, loadLE, storeLE}
+import list.{zipWith}
+import u32 as U32
+
+{- | The AEAD key: the cipher key and the hash key it derives. -}
+export data GcmKey = GcmKey AesKey HashKey
+
+{- | The AEAD nonce: 12 bytes. -}
+export data GcmNonce = GcmNonce Bytes
+
+keyLength : Int
+keyLength = 16
+
+nonceLength : Int
+nonceLength = 12
+
+-- Length of the tag that ends a sealed input.
+tagLength : Int
+tagLength = 16
+
+-- The most plaintext bytes one nonce may seal: 2^36 - 32.
+plaintextLimit : Int
+plaintextLimit = 68719476704
+
+-- `n` zero bytes.
+zeroBytes : Int -> Bytes
+zeroBytes n = B.fromArrayAssumeByteDomain (arrayMake n 0)
+
+{- | A `GcmKey` from exactly 16 bytes, an `Err` for any other length. -}
+@noinline
+export
+gcmKeyFromBytes : Bytes -> Result Refusal GcmKey
+gcmKeyFromBytes secret = do
+  aes <- aesKeyFromBytes secret
+  h <- encryptBlock aes (zeroBytes keyLength)
+  hash <- hashKeyFromBytes h
+  Ok (GcmKey aes hash)
+
+{- | A `GcmNonce` from exactly 12 bytes, an `Err` for any other length. -}
+@noinline
+export
+gcmNonceFromBytes : Bytes -> Result Refusal GcmNonce
+gcmNonceFromBytes bytes =
+  map GcmNonce (exactLength "gcm nonce" nonceLength bytes)
+
+-- The counter block of the nonce and the counter `n` (at most 255).
+counterBlock : GcmNonce -> Int -> Bytes
+counterBlock (GcmNonce nonce) n =
+  B.concat [nonce, B.fromArrayAssumeByteDomain (arrayFromList [0, 0, 0, n])]
+
+-- The four little-endian words of a 16-byte block.
+blockWords : Bytes -> List U32
+blockWords block = map (i => loadLE block (4 * i)) [0..=3]
+
+-- The two 16-byte blocks xored.
+xorBlocks : Bytes -> Bytes -> Bytes
+xorBlocks a b = storeLE (zipWith U32.bitXor (blockWords a) (blockWords b))
+
+-- The tag over `aad` and the ciphertext `ct`: GHASH xor E(K, J0).
+tagOver : GcmKey -> GcmNonce -> Bytes -> Bytes -> Result Refusal Bytes
+tagOver (GcmKey aes hash) nonce aad ct = do
+  mask <- encryptBlock aes (counterBlock nonce 1)
+  Ok (xorBlocks (ghash hash aad ct) mask)
+
+-- `message` xored with the keystream from inc32(J0).
+keystreamed : GcmKey -> GcmNonce -> Bytes -> Result Refusal Bytes
+keystreamed (GcmKey aes _) nonce message =
+  ctr32 aes (counterBlock nonce 2) message
+
+{- | `plaintext` encrypted under `key` and `nonce`, followed by the tag over
+   `aad` and the ciphertext. An `Err` only for a plaintext of more than 2^36
+   - 32 bytes. -}
+@noinline
+export
+seal : GcmKey -> GcmNonce -> Bytes -> Bytes -> Result Refusal Bytes
+seal key nonce aad plaintext =
+  if B.length plaintext > plaintextLimit then
+    Err (OutOfRange "gcm plaintext" 0 plaintextLimit (B.length plaintext))
+  else do
+    ct <- keystreamed key nonce plaintext
+    tag <- tagOver key nonce aad ct
+    Ok (B.concat [ct, tag])
+
+{- | The audited verdict of `open`: 1 when the last 16 bytes of `sealed` are the
+   tag over `aad` and the rest of `sealed`, 0 otherwise, and 0 when `sealed` is
+   shorter than 16 bytes. It decrypts nothing and returns no byte. -}
+@noinline
+export
+tagCheck : GcmKey -> GcmNonce -> Bytes -> Bytes -> Int
+tagCheck key nonce aad sealed =
+  let size = B.length sealed
+  if size < tagLength then
+    0
+  else match tagOver key nonce aad (B.take (size - tagLength) sealed)
+    Ok expected => equalBit expected (B.drop (size - tagLength) sealed)
+    Err _ => 0
+
+-- The ciphertext part of `sealed` decrypted; only called once its tag has verified.
+decrypt : GcmKey -> GcmNonce -> Bytes -> Option Bytes
+decrypt key nonce sealed =
+  match keystreamed key nonce (B.take (B.length sealed - tagLength) sealed)
+    Ok plaintext => Some plaintext
+    Err _ => None
+
+{- | The plaintext of `sealed` (the output of `seal`), or `None` when the tag
+   does not verify for any reason. The branch on the bit `tagCheck` returns is
+   the declassification point of this module. -}
+export
+open : GcmKey -> GcmNonce -> Bytes -> Bytes -> Option Bytes
+open key nonce aad sealed =
+  if tagCheck key nonce aad sealed == 1 then decrypt key nonce sealed else None

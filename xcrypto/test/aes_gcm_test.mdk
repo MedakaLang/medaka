@@ -1,0 +1,614 @@
+{- | `lib.ghash` and `lib.aes_gcm` against the GCM test cases, the bit-serial
+   and table-driven references, Python's cryptography package, their own
+   length limits and tamper checks, and a parse-level check that neither
+   declares a table.
+
+   The example rows are test cases 1 to 4 of McGrew and Viega's GCM
+   specification (`testkit.aes_reference.gcmTestCases`, cited from memory,
+   each also equal to the output of Python's cryptography 43.0.0). The
+   reference rows compare `ghash` with `bitGhash` over a grid of hash keys
+   and lengths, and `seal` with `tableGcmSeal` over plaintexts of 0 to 65 and
+   1000 bytes and additional data of 0, 1, 13, 16 and 17 bytes; the reference
+   shares no code with the modules. The Python rows were made with
+   cryptography 43.0.0, whose AES-GCM is OpenSSL 3.5.7's (the same library
+   as the interop peer, so not an independent oracle), over the patterns
+   `p(s, n) = bytes((s + 7 * i) % 256 for i in range(n))` of
+   `testkit.wycheproof.pattern`:
+
+   ```
+   python3 -c 'from cryptography.hazmat.primitives.ciphers.aead import AESGCM; p = lambda s, n: bytes((s + 7 * i) % 256 for i in range(n)); print(AESGCM(p(1, 16)).encrypt(p(2, 12), p(4, 40), p(3, 13)).hex())'
+   ```
+
+   with, for the other two rows, key `p(5, 16)`, nonce `p(6, 12)`, no data and
+   no plaintext; and key `p(7, 16)`, nonce `p(8, 12)`, data `p(9, 17)` and
+   plaintext `p(10, 65)`.
+
+   The `open` rows hold that it returns the plaintext of every sealed input
+   of the grid, and `None` for a sealed input of under 16 bytes, for a tag of
+   15 or 17 bytes, and for each one-byte change of the ciphertext, the tag,
+   the additional data, the nonce and the key. The `tagCheck` rows hold the
+   bit of each. The scaling rows hold `ghash` and `seal` linear in the
+   length. The must-refuse rows hold that a `HashKey`, a `GcmKey` and a
+   `GcmNonce` cannot be compared, shown, interpolated or hashed, and that no
+   pure directory has an `impl` or a `deriving` for one; the parse rows hold
+   the same for the types the modules do not export, which no other module
+   can name.
+
+   # The table-free rule
+
+   `tableFree` of `testkit.aes_reference` is what the compiler's parse of a
+   module shows a lookup table needs; its header states what it refuses and
+   that it is necessary and not sufficient. This file holds it green on
+   `lib/ghash.mdk` and `lib/aes_gcm.mdk` and red on two mutants of the
+   real GHASH: its first product replaced by one read from a 16-entry table
+   at a nibble of the data, the table written as a literal and the table
+   computed.
+
+   The file reads files and spawns `medaka`, so it runs natively. -}
+import bytes as B
+import hex.{decode, encode}
+import lib.aes_gcm.{gcmKeyFromBytes, gcmNonceFromBytes, open, seal, tagCheck}
+import lib.ghash.{hashKeyFromBytes, ghash}
+import lib.refusal.{Refusal(..)}
+import string.{join, replaceOnce}
+import test.{Expectation(..), expectAll, expectEqual, expectLessThan}
+import test_process.{underRoot}
+import testkit.aes_reference.{
+  GcmVector(..),
+  bitGhash,
+  dataFacts,
+  declLabel,
+  gcmTestCases,
+  mutantFindings,
+  parseOf,
+  tableFree,
+  tableGcmSeal,
+}
+import testkit.scratch.{MustRefuse(..), forbiddenInterfaces, mustRefuse}
+import testkit.timing.{bestOf}
+import testkit.wycheproof.{expectRows, pattern, zeros}
+import u8 as U8
+
+-- | The bytes a hex string writes; a bad string is the test's own bug.
+unhex : String -> B.Bytes
+unhex text = match decode text
+  Ok bytes => bytes
+  Err e => panic "aes_gcm_test: \{e}"
+
+-- | `seal` through the module, by the bytes of the key and the nonce.
+sealedBy : B.Bytes -> B.Bytes -> B.Bytes -> B.Bytes -> Result Refusal B.Bytes
+sealedBy key nonce aad plain = do
+  k <- gcmKeyFromBytes key
+  n <- gcmNonceFromBytes nonce
+  seal k n aad plain
+
+-- | `open` through the module, its plaintext as hex.
+openedBy : B.Bytes ->
+  B.Bytes ->
+  B.Bytes ->
+  B.Bytes ->
+  Result Refusal (Option String)
+openedBy key nonce aad sealed = do
+  k <- gcmKeyFromBytes key
+  n <- gcmNonceFromBytes nonce
+  Ok (map encode (open k n aad sealed))
+
+-- | `open` of what `seal` made, its plaintext as hex.
+openedAfterSeal : B.Bytes ->
+  B.Bytes ->
+  B.Bytes ->
+  B.Bytes ->
+  Result Refusal (Option String)
+openedAfterSeal key nonce aad plain = do
+  sealed <- sealedBy key nonce aad plain
+  openedBy key nonce aad sealed
+
+-- | `tagCheck` through the module.
+bitBy : B.Bytes -> B.Bytes -> B.Bytes -> B.Bytes -> Result Refusal Int
+bitBy key nonce aad sealed = do
+  k <- gcmKeyFromBytes key
+  n <- gcmNonceFromBytes nonce
+  Ok (tagCheck k n aad sealed)
+
+-- | A value that must be an `Ok`; an `Err` is the test's own bug.
+mustBe : Result Refusal a -> a
+mustBe (Ok v) = v
+mustBe (Err e) = panic "aes_gcm_test: \{e}"
+
+-- # The GCM test cases
+
+-- | The row of one test case: sealed to its bytes, and opened back.
+caseRow : GcmVector -> (String, Expectation)
+caseRow v =
+  let key = unhex v.vectorKey
+  let nonce = unhex v.vectorNonce
+  let aad = unhex v.vectorAad
+  let plain = unhex v.vectorPlain
+  (
+    "plaintext of \{intToString (B.length plain)} bytes, data of \{intToString (B.length aad)}",
+    expectAll [
+      expectEqual
+        (Ok v.vectorSealed)
+        (map encode (sealedBy key nonce aad plain)),
+      expectEqual
+        (Ok (Some v.vectorPlain))
+        (openedBy key nonce aad (unhex v.vectorSealed)),
+    ],
+  )
+
+test "seal and open give the ciphertexts and tags of GCM test cases 1 to 4" =
+  expectRows (map caseRow gcmTestCases)
+
+-- # The references
+
+-- | The hash keys of the grid: patterns, all zeros and all ones.
+gridHashKeys : List B.Bytes
+gridHashKeys =
+  zeros 16 :: B.map (_ => 255) (zeros 16) :: map (s => pattern s 16) [1, 2]
+
+-- | The lengths of additional data and of ciphertext of the grid: none,
+-- inside a block, a block's edges, and several blocks.
+gridLengths : List Int
+gridLengths = [0, 1, 15, 16, 17, 33, 100]
+
+-- | `ghash` of `a` bytes of data and `c` of ciphertext under `h`, as hex.
+ghashHex : B.Bytes -> Int -> Int -> Result Refusal String
+ghashHex h a c = do
+  key <- hashKeyFromBytes h
+  Ok (encode (ghash key (pattern 3 a) (pattern 4 c)))
+
+-- | One GHASH row: the module's value against the bit-serial reference's.
+ghashRow : B.Bytes -> (Int, Int) -> (String, Expectation)
+ghashRow h (a, c) = (
+  "hash key \{encode h}, \{intToString a} bytes of data, \{intToString c} of ciphertext",
+  expectEqual
+    (Ok (encode (bitGhash h (pattern 3 a) (pattern 4 c))))
+    (ghashHex h a c),
+)
+
+test "ghash agrees with the bit-serial reference over hash keys and lengths" =
+  expectRows
+    (flatMap
+      (h =>
+        map
+          (ghashRow h)
+          (flatMap (a => map (c => (a, c)) gridLengths) gridLengths))
+      gridHashKeys)
+
+-- | The plaintext lengths of the grid: 0 to 65 and 1000.
+plainLengths : List Int
+plainLengths = [0..=65] ++ [1000]
+
+-- | The lengths of additional data of the grid.
+aadLengths : List Int
+aadLengths = [0, 1, 13, 16, 17]
+
+-- | The key, nonce, data and plaintext the rows seal, by length.
+inputsOf : Int -> Int -> (B.Bytes, B.Bytes, B.Bytes, B.Bytes)
+inputsOf m a = (pattern 1 16, pattern 2 12, pattern 3 a, pattern 4 m)
+
+-- | One composition row: `seal` against the reference's.
+sealRow : (Int, Int) -> (String, Expectation)
+sealRow (m, a) =
+  let (key, nonce, aad, plain) = inputsOf m a
+  (
+    "\{intToString m} bytes of plaintext, \{intToString a} of data",
+    expectEqual
+      (Ok (encode (tableGcmSeal key nonce aad plain)))
+      (map encode (sealedBy key nonce aad plain)),
+  )
+
+-- | One row of `open`: it returns the plaintext of what `seal` made.
+openRow : (Int, Int) -> (String, Expectation)
+openRow (m, a) =
+  let (key, nonce, aad, plain) = inputsOf m a
+  (
+    "\{intToString m} bytes of plaintext, \{intToString a} of data",
+    expectEqual (Ok (Some (encode plain))) (openedAfterSeal key nonce aad plain),
+  )
+
+-- | Every pair of a plaintext length and a length of data.
+gridPairs : List (Int, Int)
+gridPairs = flatMap (m => map (a => (m, a)) aadLengths) plainLengths
+
+test "seal agrees with the table-driven reference over plaintexts of 0 to 65 and 1000 bytes and data of 0, 1, 13, 16 and 17" =
+  expectRows (map sealRow gridPairs)
+
+test "open returns the plaintext of every sealed input of the grid" =
+  expectRows (map openRow gridPairs)
+
+-- # Tamper
+
+-- | `bytes` with the low bit of byte `i` changed.
+flipAt : B.Bytes -> Int -> B.Bytes
+flipAt bytes i =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith (B.length bytes) (k =>
+      if k == i then bitXor (U8.toInt bytes[k]) 1 else U8.toInt bytes[k]))
+
+-- | The three sealed shapes the tamper rows run over: plaintext and data
+-- lengths 40 and 13, none and none, 65 and 17.
+tamperShapes : List (Int, Int)
+tamperShapes = [(40, 13), (0, 0), (65, 17)]
+
+-- | A row that says `open` gives `None`.
+refusedRow : String -> Result Refusal (Option String) -> (String, Expectation)
+refusedRow label verdict = (label, expectEqual (Ok None) verdict)
+
+-- | The rows for one shape: one per byte of the sealed input, of the data, of
+-- the nonce and of the key.
+tamperRows : (Int, Int) -> List (String, Expectation)
+tamperRows (m, a) =
+  let (key, nonce, aad, plain) = inputsOf m a
+  let sealed = mustBe (sealedBy key nonce aad plain)
+  let tag = "\{intToString m} + \{intToString a}"
+  map
+      (i =>
+        refusedRow
+          "\{tag}: sealed byte \{intToString i}"
+          (openedBy key nonce aad (flipAt sealed i)))
+      [0..=B.length sealed - 1]
+    ++ map
+      (i =>
+        refusedRow
+          "\{tag}: data byte \{intToString i}"
+          (openedBy key nonce (flipAt aad i) sealed))
+      [0..=a - 1]
+    ++ map
+      (i =>
+        refusedRow
+          "\{tag}: nonce byte \{intToString i}"
+          (openedBy key (flipAt nonce i) aad sealed))
+      [0..=B.length nonce - 1]
+    ++ map
+      (i =>
+        refusedRow
+          "\{tag}: key byte \{intToString i}"
+          (openedBy (flipAt key i) nonce aad sealed))
+      [0..=B.length key - 1]
+
+test "open gives None for every one-byte change of the ciphertext, tag, data, nonce and key" =
+  expectRows (flatMap tamperRows tamperShapes)
+
+-- | The rows for a sealed input cut or lengthened at its end.
+lengthRows : List (String, Expectation)
+lengthRows =
+  let (key, nonce, aad, plain) = inputsOf 40 13
+  let sealed = mustBe (sealedBy key nonce aad plain)
+  let size = B.length sealed
+  map
+      (n =>
+        refusedRow
+          "a sealed input of \{intToString n} bytes"
+          (openedBy key nonce aad (B.take n sealed)))
+      [0..=15]
+    ++ [
+      refusedRow
+        "a tag of 15 bytes"
+        (openedBy key nonce aad (B.take (size - 1) sealed)),
+      refusedRow
+        "a tag of 17 bytes"
+        (openedBy key nonce aad (B.concat [sealed, zeros 1])),
+    ]
+
+test "open gives None for a sealed input of under 16 bytes and for a tag of 15 or 17 bytes" =
+  expectRows lengthRows
+
+-- | A row of `tagCheck`.
+bitRow : String -> Int -> Result Refusal Int -> (String, Expectation)
+bitRow label want bit = (label, expectEqual (Ok want) bit)
+
+test "tagCheck is 1 for a sealed input and 0 for a changed one, a short one and a tag of 15 or 17 bytes" =
+  let (key, nonce, aad, plain) = inputsOf 40 13
+  let sealed = mustBe (sealedBy key nonce aad plain)
+  let size = B.length sealed
+  expectRows [
+    bitRow "the sealed input" 1 (bitBy key nonce aad sealed),
+    bitRow
+      "its last byte changed"
+      0
+      (bitBy key nonce aad (flipAt sealed (size - 1))),
+    bitRow "its first byte changed" 0 (bitBy key nonce aad (flipAt sealed 0)),
+    bitRow "other data" 0 (bitBy key nonce (pattern 5 13) sealed),
+    bitRow
+      "other data of the same length changed at one byte"
+      0
+      (bitBy key nonce (flipAt aad 6) sealed),
+    bitRow
+      "a tag of 15 bytes"
+      0
+      (bitBy key nonce aad (B.take (size - 1) sealed)),
+    bitRow
+      "a tag of 17 bytes"
+      0
+      (bitBy key nonce aad (B.concat [sealed, zeros 1])),
+    bitRow "nothing" 0 (bitBy key nonce aad (zeros 0)),
+    bitRow "15 bytes" 0 (bitBy key nonce aad (B.take 15 sealed)),
+    bitRow "16 zero bytes" 0 (bitBy key nonce aad (zeros 16)),
+  ]
+
+-- # Lengths
+
+-- | Every length from 0 to 64 but 12.
+otherNonceLengths : List Int
+otherNonceLengths = filter (/= 12) [0..=64]
+
+-- | Every length from 0 to 64 but 16.
+otherKeyLengths : List Int
+otherKeyLengths = [0..=15] ++ [17..=64]
+
+keyVerdict : Int -> Result Refusal Int
+keyVerdict n = map (_ => n) (gcmKeyFromBytes (pattern 1 n))
+
+nonceVerdict : Int -> Result Refusal Int
+nonceVerdict n = map (_ => n) (gcmNonceFromBytes (pattern 2 n))
+
+hashKeyVerdict : Int -> Result Refusal Int
+hashKeyVerdict n = map (_ => n) (hashKeyFromBytes (pattern 3 n))
+
+test "a key, a hash key and a nonce of 16, 16 and 12 bytes are the only ones accepted" = expectAll
+  [
+    expectEqual (Ok 16) (keyVerdict 16),
+    expectEqual (Ok 16) (hashKeyVerdict 16),
+    expectEqual (Ok 12) (nonceVerdict 12),
+    expectEqual
+      (map (n => Err (WrongLength "aes-128 key" 16 n)) otherKeyLengths)
+      (map keyVerdict otherKeyLengths),
+    expectEqual
+      (map (n => Err (WrongLength "ghash key" 16 n)) otherKeyLengths)
+      (map hashKeyVerdict otherKeyLengths),
+    expectEqual
+      (map (n => Err (WrongLength "gcm nonce" 12 n)) otherNonceLengths)
+      (map nonceVerdict otherNonceLengths),
+  ]
+
+-- # Python
+
+-- | The Python value for a key, nonce, data and plaintext of the given
+-- seeds and lengths, against `seal`.
+pythonRow : (Int, Int, Int, Int, Int, Int) -> String -> (String, Expectation)
+pythonRow (k, n, a, aLen, m, mLen) want = (
+  "key \{intToString k}, nonce \{intToString n}, data \{intToString aLen} bytes, plaintext \{intToString mLen}",
+  expectEqual
+    (Ok want)
+    (map
+      encode
+      (sealedBy
+        (pattern k 16)
+        (pattern n 12)
+        (pattern a aLen)
+        (pattern m mLen))),
+)
+
+test "seal gives the values of Python's cryptography" = expectRows [
+  pythonRow
+    (1, 2, 3, 13, 4, 40)
+    "fbde46449f9387338ed8fa80dfecce242ccb081e338089f0394820c5d9c1d33193310c019546e135f3cc815319fea9715ec8289745678f30",
+  pythonRow (5, 6, 0, 0, 0, 0) "b2681c645b9efa92eb4aa0888ff41fc3",
+  pythonRow
+    (7, 8, 9, 17, 10, 65)
+    "05cba45e8dbcd370a9a48aa812f76a1b3e2759e1b089f1fcf51f5f7b649ef55c4e5c7a29747d1be4c19c1823538b3f830a39cab8e9a08bbd9d35ed6c819a29535c8415160e87db5c46adb563bf2658a281",
+]
+
+-- # Scaling
+
+-- | The fastest of five `ghash` of `n` pattern bytes, with the output's length.
+ghashTime : Int -> <Clock> (Float, Int)
+ghashTime n =
+  let key = mustBe (hashKeyFromBytes (pattern 1 16))
+  let message = pattern 3 n
+  bestOf 5 (_ => B.length (ghash key (zeros 0) message))
+
+-- | The fastest of five `seal` of `n` pattern bytes, with the output's length.
+sealTime : Int -> <Clock> (Float, Result Refusal Int)
+sealTime n =
+  let message = pattern 3 n
+  bestOf 5 (_ =>
+    map B.length (sealedBy (pattern 1 16) (pattern 2 12) (zeros 0) message))
+
+-- | A linear function costs 4 times as much on 1 MiB as on 256 KiB; one that
+-- copies the rest of the message per block grows with the square of the
+-- length and costs 16 times. The bound of 10 sits between and compares two
+-- runs on one machine.
+test "ghash takes linear time: 1 MiB costs under 10 times 256 KiB" =
+  let (small, lenSmall) = ghashTime 262144
+  let (large, lenLarge) = ghashTime 1048576
+  expectAll [
+    expectEqual (16, 16) (lenSmall, lenLarge),
+    expectLessThan (10.0 * small) large,
+  ]
+
+test "seal takes linear time: 1 MiB costs under 10 times 256 KiB" =
+  let (small, lenSmall) = sealTime 262144
+  let (large, lenLarge) = sealTime 1048576
+  expectAll [
+    expectEqual (Ok 262160, Ok 1048592) (lenSmall, lenLarge),
+    expectLessThan (10.0 * small) large,
+  ]
+
+-- # Secret types
+
+-- | Uses of a `HashKey` that must be refused: `==`, `debug`, interpolation and `hash`.
+hashMisuse : String
+hashMisuse =
+  r"""import lib.ghash.{HashKey}
+
+sameKey : HashKey -> HashKey -> Bool
+sameKey k l = k == l
+
+shownKey : HashKey -> String
+shownKey k = debug k
+
+interpolatedKey : HashKey -> String
+interpolatedKey k = "\{k}"
+
+hashedKey : HashKey -> Int
+hashedKey k = hash k
+"""
+
+-- | The one use `lib.ghash` is for, which must check clean in the same tree.
+hashHonest : String
+hashHonest =
+  r"""import bytes.{Bytes}
+import lib.ghash.{ghash, hashKeyFromBytes}
+import lib.refusal.{Refusal}
+
+digest : Bytes -> Bytes -> Bytes -> Result Refusal Bytes
+digest h aad ct = do
+  key <- hashKeyFromBytes h
+  Ok (ghash key aad ct)
+"""
+
+-- | The same misuses of a `GcmKey` and of a `GcmNonce`.
+gcmMisuse : String
+gcmMisuse =
+  r"""import lib.aes_gcm.{GcmKey, GcmNonce}
+
+sameKey : GcmKey -> GcmKey -> Bool
+sameKey k l = k == l
+
+shownKey : GcmKey -> String
+shownKey k = debug k
+
+interpolatedKey : GcmKey -> String
+interpolatedKey k = "\{k}"
+
+hashedKey : GcmKey -> Int
+hashedKey k = hash k
+
+sameNonce : GcmNonce -> GcmNonce -> Bool
+sameNonce n m = n == m
+
+shownNonce : GcmNonce -> String
+shownNonce n = debug n
+
+interpolatedNonce : GcmNonce -> String
+interpolatedNonce n = "\{n}"
+
+hashedNonce : GcmNonce -> Int
+hashedNonce n = hash n
+"""
+
+-- | The one use `lib.aes_gcm` is for, which must check clean in the same tree.
+gcmHonest : String
+gcmHonest =
+  r"""import bytes.{Bytes}
+import lib.aes_gcm.{gcmKeyFromBytes, gcmNonceFromBytes, open, seal, tagCheck}
+import lib.refusal.{Refusal}
+
+roundTrip : Bytes -> Bytes -> Bytes -> Bytes -> Result Refusal (Option Bytes)
+roundTrip k n aad m = do
+  key <- gcmKeyFromBytes k
+  nonce <- gcmNonceFromBytes n
+  sealed <- seal key nonce aad m
+  Ok (if tagCheck key nonce aad sealed == 1 then open key nonce aad sealed else None)
+"""
+
+test "must-refuse: ==, debug, interpolation and hash of a HashKey fail medaka check" = mustRefuse
+  forbiddenInterfaces
+  MustRefuse {
+    target = "ghash",
+    deps = ["words", "refusal"],
+    types = ["HashKey"],
+    misuse = hashMisuse,
+    honest = hashHonest,
+  }
+
+test "must-refuse: ==, debug, interpolation and hash of a GcmKey and a GcmNonce fail medaka check" = mustRefuse
+  forbiddenInterfaces
+  MustRefuse {
+    target = "aes_gcm",
+    deps = ["aes", "ghash", "words", "refusal"],
+    types = ["GcmKey", "GcmNonce"],
+    misuse = gcmMisuse,
+    honest = gcmHonest,
+  }
+
+-- | The path of a module of `lib/`.
+libPath : String -> <Env "MEDAKA_ROOT"> String
+libPath name = underRoot "xcrypto/lib/\{name}.mdk"
+
+{- | `lib/ghash.mdk` declares `HashKey` and the private `Parts` and `Accum`,
+   and `lib/aes_gcm.mdk` `GcmKey` and `GcmNonce`; neither holds an `impl` and
+   no `data` derives. The private types are not exported, so no other module
+   can write an `impl` of one. -}
+test "lib/ghash.mdk and lib/aes_gcm.mdk have no impl and no deriving, for the keys, the nonce or the state" = expectAll
+  [
+    expectEqual
+      (Ok (["HashKey", "Parts", "Accum"], 0, []))
+      (dataFacts (libPath "ghash")),
+    expectEqual
+      (Ok (["GcmKey", "GcmNonce"], 0, []))
+      (dataFacts (libPath "aes_gcm")),
+  ]
+
+-- # The table-free rule
+
+-- | Whether the parse of the module at `path` declares each of `names`.
+declares : String ->
+  List String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List Bool)
+declares path names =
+  map
+    (decls => map (name => any (d => declLabel d == name) decls) names)
+    (parseOf path)
+
+{- | The rule reads the real modules: the parse of `lib/ghash.mdk` declares
+   `bmul64`, `step` and `ghash` and that of `lib/aes_gcm.mdk` `seal`,
+   `tagCheck` and `open`, and nothing in either is a table. -}
+test "the table-free rule finds nothing in lib/ghash.mdk or lib/aes_gcm.mdk" = expectAll
+  [
+    expectEqual
+      (Ok [True, True, True])
+      (declares (libPath "ghash") ["bmul64", "step", "ghash"]),
+    expectEqual
+      (Ok [True, True, True])
+      (declares (libPath "aes_gcm") ["seal", "tagCheck", "open"]),
+    expectEqual (Ok []) (tableFree (libPath "ghash")),
+    expectEqual (Ok []) (tableFree (libPath "aes_gcm")),
+  ]
+
+-- | The first product of a block in the real `step`.
+firstProduct : String
+firstProduct = "  let z0 = bmul64 y0 h.h0\n"
+
+-- | The declarations of the mutant: `nibbleTable` defined as `definition`,
+-- and a product that reads it at the low nibble of its first operand.
+nibbleDecls : String -> String
+nibbleDecls definition =
+  """
+
+nibbleTable : Array Int
+nibbleTable = \{definition}
+
+nibbleProduct : U64 -> U64 -> U64
+nibbleProduct x y =
+  U64.bitXor y (U64.truncate nibbleTable[U64.toIntTruncating (U64.bitAnd x 15)])
+"""
+
+-- | The real GHASH with its first product read from `nibbleTable`, defined as
+-- `definition`; an `Err` when the product does not occur exactly once.
+nibbleMutant : String -> <FileRead, Env "MEDAKA_ROOT"> Result String String
+nibbleMutant definition = do
+  text <- readFile (libPath "ghash")
+  edited <- replaceOnce firstProduct "  let z0 = nibbleProduct y0 h.h0\n" text
+  Ok (edited ++ nibbleDecls definition)
+
+-- | A table of the 16 values of a nibble, written as an array literal.
+literalNibbles : String
+literalNibbles = "[|" ++ join ", " (map intToString [0..=15]) ++ "|]"
+
+test "the table-free rule refuses GHASH by a 16-entry literal table read at a nibble of the data" = mutantFindings
+  (nibbleMutant literalNibbles)
+  (found =>
+    expectEqual
+      (Ok [
+        "nibbleTable: a list or array literal of 16 elements",
+        "nibbleProduct: an index at a computed position",
+      ])
+      found)
+
+test "the table-free rule refuses GHASH by a computed 16-entry table read at a nibble of the data" = mutantFindings
+  (nibbleMutant "arrayMakeWith 16 (v => 3 * v)")
+  (found =>
+    expectEqual (Ok ["nibbleProduct: an index at a computed position"]) found)

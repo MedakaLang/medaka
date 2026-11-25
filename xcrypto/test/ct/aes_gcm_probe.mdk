@@ -1,0 +1,105 @@
+{- | The constant-time probe for `lib.aes_gcm` and `lib.ghash`, run by
+   `xcrypto/test/constant_time_gcm_test.mdk` under `testkit.ct_audit`.
+
+   The key, every plaintext and the input of GHASH are public patterns
+   computed here and tainted byte by byte with `ctTaint`; the nonce and the
+   additional data stay public in `seal` and `tagCheck`. For each plaintext
+   length in 0, 1, 16, 65 and 130 and each additional-data length in 0, 1 and
+   17 (the public length classes the modules branch on: none, inside a
+   block, exactly a block, a batch of four blocks and a part, and the
+   padding of the data) it runs two things. `seal` under a tainted key over
+   a tainted plaintext prints `taint seal.<m>.<a>.first` and `.last` for the
+   sealed output, then `out` of a declassified copy. `tagCheck` under the
+   same tainted key over a public sealed input, made by `seal` under the
+   public key of the same pattern, prints `taint ok.<m>.<a>` and `out` of the
+   bit (1); over the same input with its last byte changed it prints `bad`
+   (0). It then runs `ghash` under a tainted hash key over tainted data and
+   a tainted ciphertext of the lengths in `ghashClasses` and prints the taint
+   of the first and last byte of the output and its `out`. It never calls
+   `open`, whose branch on the bit is the declassification point (the module
+   doc). At the end it prints `gc <n>`. The test computes the same outputs
+   in its own process and compares. -}
+import bytes.{Bytes}
+import bytes as B
+import hex.{encode}
+import lib.aes_gcm.{gcmKeyFromBytes, gcmNonceFromBytes, seal, tagCheck}
+import lib.ghash.{ghash, hashKeyFromBytes}
+import lib.refusal.{Refusal}
+import u8 as U8
+
+extern ctTaint : Int -> <FFI "c"> Int
+extern ctDeclassify : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+
+-- | Byte `i` of the public pattern for `seed`.
+pattern : Int -> Int -> Int
+pattern seed i = (5 + 43 * seed + 19 * i) % 256
+
+publicBytes : Int -> Int -> Bytes
+publicBytes seed n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (pattern seed))
+
+-- | `publicBytes seed n` with the low byte of every element marked undefined.
+secretBytes : Int -> Int -> <FFI "c"> Bytes
+secretBytes seed n =
+  B.map (b => U8.truncate (ctTaint (U8.toInt b))) (publicBytes seed n)
+
+-- | `bytes` with its last byte xored with 1.
+flipLast : Bytes -> Bytes
+flipLast bytes =
+  let last = B.length bytes - 1
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith (B.length bytes) (i =>
+      if i == last then bitXor (U8.toInt bytes[i]) 1 else U8.toInt bytes[i]))
+
+-- | The value of an `Ok`; an `Err` here would be the probe's own bug.
+unwrap : Result Refusal a -> a
+unwrap (Ok v) = v
+unwrap (Err e) = panic "aes_gcm_probe: \{e}"
+
+-- | The taint of the first and last byte of a non-empty `bytes`, then its
+-- hex declassified.
+reportBytes : String -> Bytes -> <IO, FFI "c"> Unit
+reportBytes label bytes =
+  println "taint \{label}.first \{ctVbits (U8.toInt bytes[0])}"
+  println "taint \{label}.last \{ctVbits (U8.toInt bytes[B.length bytes - 1])}"
+  println
+    "out \{label} \{encode (B.map (b => U8.truncate (ctDeclassify (U8.toInt b))) bytes)}"
+
+-- | The taint of a verdict bit, then the bit declassified.
+reportBit : String -> Int -> <IO, FFI "c"> Unit
+reportBit label bit =
+  println "taint \{label} \{ctVbits bit}"
+  println "out \{label} \{ctDeclassify bit}"
+
+-- | `seal` and `tagCheck` for a plaintext of `m` bytes and data of `a`.
+runCase : (Int, Int) -> <IO, FFI "c"> Unit
+runCase (m, a) =
+  let label = "\{m}.\{a}"
+  let nonce = unwrap (gcmNonceFromBytes (publicBytes 2 12))
+  let aad = publicBytes (a + 5) a
+  let key = unwrap (gcmKeyFromBytes (secretBytes 1 16))
+  let publicKey = unwrap (gcmKeyFromBytes (publicBytes 1 16))
+  reportBytes
+    "seal.\{label}"
+    (unwrap (seal key nonce aad (secretBytes (m + 7) m)))
+  let received = unwrap (seal publicKey nonce aad (publicBytes (m + 7) m))
+  reportBit "ok.\{label}" (tagCheck key nonce aad received)
+  reportBit "bad.\{label}" (tagCheck key nonce aad (flipLast received))
+
+-- | `ghash` for data of `a` bytes and a ciphertext of `c`, all tainted, under
+-- a tainted hash key.
+runGhash : (Int, Int) -> <IO, FFI "c"> Unit
+runGhash (a, c) =
+  let key = unwrap (hashKeyFromBytes (secretBytes 9 16))
+  reportBytes
+    "ghash.\{a}.\{c}"
+    (ghash key (secretBytes (a + 11) a) (secretBytes (c + 13) c))
+
+main : <IO, FFI "c*"> Unit
+main =
+  let gc0 = ctGcCount 0
+  each runCase (flatMap (m => map (a => (m, a)) [0, 1, 17]) [0, 1, 16, 65, 130])
+  each runGhash [(0, 0), (1, 16), (17, 65), (16, 130)]
+  println "gc \{ctGcCount 0 - gc0}"

@@ -8,13 +8,24 @@
    a permutation of the 256 bytes, {63} at 0 and {ED} at {53} (the example
    of FIPS 197 § 5.1.1). The counter-mode rows hold `tableCtr` to its
    definition through `tableEncrypt`, including the wrap of the last four
-   bytes of the counter block. -}
+   bytes of the counter block.
+
+   The GCM rows hold `tableGcmSeal` to test cases 1 to 4 of McGrew and
+   Viega's GCM specification (cited from memory; each equals the output of
+   Python's cryptography 43.0.0, whose AES-GCM is OpenSSL 3.5.7's, for its
+   key, nonce, additional data and plaintext:
+   `python3 -c 'from cryptography.hazmat.primitives.ciphers.aead import AESGCM; h = bytes.fromhex; print(AESGCM(h(k)).encrypt(h(n), h(m), h(a)).hex())'`
+   with the hex strings of the case for `k`, `n`, `m` and `a`), and
+   `bitGhash` to a value that follows from two of them. -}
 import bytes as B
 import hex.{decode, encode}
 import list.{sort}
-import test.{expectAll, expectEqual}
-import testkit.aes_reference.{sbox, tableCtr, tableEncrypt}
-import testkit.wycheproof.{pattern, zeros}
+import test.{Expectation, expectAll, expectEqual}
+import testkit.aes_reference.{
+  GcmVector(..), bitGhash, gcmTestCases, sbox, tableCtr, tableEncrypt,
+  tableGcmSeal
+}
+import testkit.wycheproof.{expectRows, pattern, zeros}
 
 -- | The bytes a hex string writes; a bad string is the test's own bug.
 unhex : String -> B.Bytes
@@ -75,4 +86,42 @@ test "tableCtr is its own inverse and keeps the message length" =
   expectAll [
     expectEqual 37 (B.length (tableCtr key cb message)),
     expectEqual message (tableCtr key cb (tableCtr key cb message)),
+  ]
+
+-- # GHASH and GCM
+
+-- | The vector's key, nonce, additional data and plaintext as bytes.
+vectorBytes : GcmVector -> (B.Bytes, B.Bytes, B.Bytes, B.Bytes)
+vectorBytes v = (
+  unhex v.vectorKey,
+  unhex v.vectorNonce,
+  unhex v.vectorAad,
+  unhex v.vectorPlain,
+)
+
+-- | The row of one GCM test case: its sealed bytes against the reference's.
+sealRow : GcmVector -> (String, Expectation)
+sealRow v =
+  let (key, nonce, aad, plain) = vectorBytes v
+  (
+    "key \{v.vectorKey} plaintext of \{intToString (B.length plain)} bytes",
+    expectEqual v.vectorSealed (encode (tableGcmSeal key nonce aad plain)),
+  )
+
+test "tableGcmSeal gives the ciphertext and tag of GCM test cases 1 to 4" =
+  expectRows (map sealRow gcmTestCases)
+
+{- | The hash key of the zero key is the encryption of a zero block, and
+   GHASH of the one ciphertext block of test case 2 and no additional data
+   is that case's tag xor the tag of test case 1, which is E(K, J0) alone:
+   ab6e47d42cec13bdf53a67b21257bddf xor 58e2fccefa7e3061367f1d57a4e7455a. -}
+test "bitGhash of test case 2 is its tag xor E(K, J0), and of nothing is zero" =
+  let h = tableEncrypt (zeros 16) (zeros 16)
+  expectAll [
+    expectEqual "66e94bd4ef8a2c3b884cfa59ca342b2e" (encode h),
+    expectEqual
+      "f38cbb1ad69223dcc3457ae5b6b0f885"
+      (encode
+        (bitGhash h (zeros 0) (unhex "0388dace60b6a392f328c2b971b2fe78"))),
+    expectEqual (encode (zeros 16)) (encode (bitGhash h (zeros 0) (zeros 0))),
   ]
