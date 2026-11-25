@@ -198,7 +198,7 @@ import frontend.resolve.{
 }
 import list.{findMap}
 import types.effect_bindings.{newBindingSummary}
-import types.tc_diag.{pushTypeError, pushTypeErrorAt}
+import types.tc_diag.{pushTypeError, pushTypeErrorAt, pushTypeErrorOnce}
 import types.tc_elab.{selfDeclArities, selfDeclMask}
 import types.tc_pat.{recordBinderType, settleDeferredPatLits}
 import types.tc_infer_records.{recordFieldNames}
@@ -426,7 +426,8 @@ checkInterfaceCycles mctx prog ce cur =
 -- contain the prelude at ordinal 0, since coherence pairs the module's own rows with the
 -- prelude's.
 --
--- The `-1` sentinel is fail-closed here, and it has to be announced at this reader.  [cur]
+-- The `-1` sentinel is fail-closed here, and it has to be announced at this reader (and, for
+-- the readers inside the body check, at `checkBodyImpl`'s entry, by the same guard).  [cur]
 -- is `declEnvsOrdOf mid` on the Module arm, whose miss
 -- value is `0 - 1` (see that function: a miss is documented fail-CLOSED, and it says in
 -- so many words that the remedy for a stray id is at the READER — "abstain loudly / fail
@@ -468,11 +469,13 @@ runFinalChecks mctx mid cohDecls ownCe cycCe cohIe cycIe cur =
 
 -- The sentinel guard is split out so the arm is a guard and not a `whenL`.  Medaka is strict:
 -- `whenL (cur < 0) (pushTypeError …)` would evaluate the push on EVERY call — the
--- documented not-a-stub trap.  A guarded function does not.
+-- documented not-a-stub trap.  A guarded function does not.  It is called at the head of
+-- `checkBodyImpl` and again at the tail (`runFinalChecks`), so a miss is pushed ONCE per
+-- module record: the second call is the dedup short-circuit.
 ordinalSentinelGuard : ModuleCtx -> Int -> Unit
 ordinalSentinelGuard mctx cur
   | ordinalIsSentinel cur =
-    pushTypeError mctx TInternalOrdinal ordinalSentinelMsg
+    pushTypeErrorOnce mctx TInternalOrdinal ordinalSentinelMsg
   | otherwise = ()
 
 -- is [cur] `declEnvsOrdOf`'s miss sentinel?  A real ordinal is an index into the list
@@ -593,6 +596,10 @@ checkBodyImpl : GraphCtx ->
 checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   let seed = moduleSeed.msSchemes
   let mctx = freshModuleCtx gctx runSeed mid
+  -- Every ordinal read below keys on [mid] (`declEnvsOrdOf`), and two of them CHECK
+  -- (`checkGradedImplHeads`, the written-type kind judge `kindScopeOf`): at the miss
+  -- they read no row and accept.  Announce the miss once, here, before any of them.
+  ordinalSentinelGuard mctx (declEnvsOrdOf mid gctx.declEnvsRef.value)
   let moduleScope =
     Scopes.freshScope
       (currentScopeStore gctx ())
