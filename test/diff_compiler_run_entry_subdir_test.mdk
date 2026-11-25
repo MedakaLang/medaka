@@ -52,6 +52,7 @@ fixtureDirs t = [
   "\{t}/imp/probe",
   "\{t}/shadow",
   "\{t}/strmod",
+  "\{t}/groupmod",
   "\{t}/both/a",
   "\{t}/coremod",
   "\{t}/lone",
@@ -161,12 +162,37 @@ fixtureFiles t = [
   ),
   (
     "\{t}/strmod/main.mdk",
+    unlines
+      [
+        "import string.{mine}",
+        "import json.{parse}",
+        "main =",
+        "  println mine",
+        "  println (debug (parse \"[1, 2]\"))",
+      ],
+  ),
+  -- A module keyed by its path whose local `go` the LLVM emitter inlines as a
+  -- dispatch group: the group's block labels carry the local's name, path and all.
+  (
+    "\{t}/groupmod/csv.mdk",
     unlines [
-      "import string.{mine}",
-      "import json.{parse}",
-      "main =",
-      "  println mine",
-      "  println (debug (parse \"[1, 2]\"))",
+      "export",
+      "doubled : Int -> Int -> <Stdout> List Int",
+      "doubled n start = go start",
+      "  where",
+      "    go i =",
+      "      if i >= n then",
+      "        []",
+      "      else",
+      "        println \"at \\{display i}\"",
+      "        (i * 2) :: go (i + 1)",
+    ],
+  ),
+  (
+    "\{t}/groupmod/main.mdk",
+    unlines [
+      "import csv.{doubled}",
+      "main = println (display (doubled 4 2))",
     ],
   ),
   (
@@ -663,6 +689,9 @@ test "hash_map beside a user list.mdk renders ascending (control for MedakaLang/
 
 test "a user string.mdk does not replace the string json imports" =
   onFixtures (t => expectOnEngines "\{t}/strmod" "main.mdk" ["7", "Ok [1,2]"])
+
+test "a user csv.mdk whose local function is a dispatch group builds natively" = onFixtures
+  (t => expectOnEngines "\{t}/groupmod" "main.mdk" ["at 2", "at 3", "[4, 6]"])
 
 test "an entry a.b.mdk importing a.b reads the nested a/b.mdk (MedakaLang/medaka#1955)" = onFixtures
   (t => expectOnEngines "\{t}/both" "a.b.mdk" [
