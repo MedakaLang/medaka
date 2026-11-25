@@ -45,18 +45,18 @@ section named `[project]`: the keys that manifest holds (`allow-internal`,
 | `[package]` | `entry` | string | none | Not consulted by any verb. `compiler/support/manifest.mdk:54` has an accessor with no caller |
 | `[workspace]` | `members` | array of strings | none | Not consulted. `compiler/support/manifest.mdk:66` has an accessor with no caller |
 | `[dependencies]` | `<name>` | path string | `scanDeps`, `compiler/driver/package_graph.mdk:94` | Declares a dependency; see the next section |
-| `[foreign-libraries]` | `<lib>` | search directory string, possibly `""` | `collectLibs`, `compiler/driver/loader.mdk:275` | Libraries `medaka build` links; see below |
+| `[foreign-libraries]` | `<lib>` | search directory string, possibly `""` | `collectLibs`, `compiler/driver/loader.mdk:276` | Libraries `medaka build` links; see below |
 | `[target]` | `profile` | string naming a target profile | `targetProfile`, `compiler/support/manifest.mdk:86` | The profile `check`, `run`, `build` and the language server typecheck under, unless `--target` is given |
-| `[lint]` | `internal` | the bare token `true` | `scanLintInternal`, `compiler/driver/loader.mdk:1206` | Turns on the linter's internal-scope rules for every file of the project |
-| any section but `[dependencies]` | `allow-internal` | the bare token `true` | `scanAllowInternal`, `compiler/driver/loader.mdk:1138` | Lets the entry project's own modules use internal-only externs |
-| any section but `[dependencies]` | `site-root` | string, a directory relative to the manifest's | `scanSiteRoot`, `compiler/driver/loader.mdk:1173` | The directory a native build names trap sites relative to |
+| `[lint]` | `internal` | the bare token `true` | `scanLintInternal`, `compiler/driver/loader.mdk:1253` | Turns on the linter's internal-scope rules for every file of the project |
+| any section but `[dependencies]` | `allow-internal` | the bare token `true` | `scanAllowInternal`, `compiler/driver/loader.mdk:1185` | Lets the entry project's own modules use internal-only externs |
+| any section but `[dependencies]` | `site-root` | string, a directory relative to the manifest's | `scanSiteRoot`, `compiler/driver/loader.mdk:1220` | The directory a native build names trap sites relative to |
 
 `allow-internal` and `site-root` are accepted before any section header, in
 `[package]`, in `[project]` or in `[lint]`; only the `[dependencies]` section is
 skipped, because a dependency line is `name = "path"` and a package may be named
 `allow-internal`. Each is read from the project root of the entry, never from a
 dependency's manifest: a dependency is not trusted for internal externs whatever
-its manifest says (`projectTrustedMods`, `compiler/driver/loader.mdk:1027`).
+its manifest says (`projectTrustedMods`, `compiler/driver/loader.mdk:1073`).
 `internal` is honoured only inside `[lint]`.
 
 A boolean key is true only when its value is the bare token `true`, with at most a
@@ -119,12 +119,12 @@ A package is the directory of a manifest. The entry's package is the directory o
 the nearest manifest above the entry file; its dependencies are the lines of its
 `[dependencies]`; a dependency's own dependencies are the lines of its manifest in
 turn. The set of packages of one load is every package reachable through those
-lines (`packageGraphOf`, `compiler/driver/package_graph.mdk:322`).
+lines (`packageGraphOf`, `compiler/driver/package_graph.mdk:346`).
 
 ### What a module may import
 
 A module's imports resolve against its own package alone (`contextOf` and
-`resolveImport`, `compiler/driver/package_graph.mdk:570` and `:617`):
+`resolveImport`, `compiler/driver/package_graph.mdk:594` and `:641`):
 
 - a module of the entry's package sees its own root first, then the load's search
   roots (the directory of the entry file, the project root, the stdlib last), and
@@ -134,7 +134,8 @@ A module's imports resolve against its own package alone (`contextOf` and
 - a module of the stdlib sees the stdlib alone, and no declared name.
 
 Nothing is inherited along the import chain. The rules below hold on `check`,
-`run` and `build` alike; each message is the text the compiler prints for the
+`run`, `build` and `medaka test` alike (`medaka test` judges the project's packages,
+not the scratch project its native probe runs in); each message is the text the compiler prints for the
 case, taken from a run of the probe named beside it. Paths are printed as the
 loader spells them, so a dependency reached as `../alpha` and then `../gamma1`
 prints as `app/../alpha/../gamma1`.
@@ -154,10 +155,34 @@ declared by the project that depends on it:
 error: app/../alpha/api.mdk:1:0: import `gamma.core` in app/../alpha/api.mdk: `gamma` is a dependency of `app` (declared at app/medaka.toml:7); `alpha` does not declare it. Add `gamma = "../gamma"` under `[dependencies]` in app/../alpha/medaka.toml.
 ```
 
-(probe `pinherit`.) A search root is not inherited either: a dependency that
-imports a module only its dependent has (`import apponly`, probe `pupward`) fails
-with the ordinary unknown-module error, `unknown module: apponly; available
-modules: ` followed by the stdlib's module list.
+(probe `pinherit`.) The line to add is written from the importer's manifest, so a
+nested importer gets a different path from its declarer's: with `app` declaring
+`gamma = "../gamma"` and the importer at `libs/alpha`, the line reads `../../gamma`
+(`test/cross_project_fixtures/graph/pdepth`):
+
+```
+error: app/../libs/alpha/api.mdk:1:0: import `gamma.core` in app/../libs/alpha/api.mdk: `gamma` is a dependency of `app` (declared at app/medaka.toml:6); `alpha` does not declare it. Add `gamma = "../../gamma"` under `[dependencies]` in app/../libs/alpha/medaka.toml.
+  |
+1 | import gamma.core as G
+  | ^
+```
+
+A search root is not inherited either: a dependency that imports a module only
+its dependent has (`import apponly`, `test/cross_project_fixtures/graph/pupwardown`) is rejected at that
+import, in the dependency's file. The message names the package, its directory
+and the dependencies it declares, or ends `` `alpha` declares no dependencies.``
+when it declares none:
+
+```
+error: app/../alpha/api.mdk:1:0: import `apponly` in app/../alpha/api.mdk: no module `apponly` in package `alpha` (app/../alpha) or the stdlib. `alpha` declares: `gamma`, `delta`.
+  |
+1 | import apponly as G
+  | ^
+```
+
+An import in the entry's own package that finds nothing is the ordinary
+unknown-module error, `unknown module: X; available modules: ` followed by the
+stdlib's module list.
 
 **I2. One name, one root.** In one load a dependency name means one directory. Two
 packages that require one name at two directories are rejected:
@@ -168,18 +193,26 @@ dependency `gamma` names two directories: `app/../alpha/../gamma1` (required by 
 
 (probe `p5351`, with `app` declaring `alpha` and `beta`, each declaring `gamma` at a
 different directory. The result does not depend on the order of the imports or of
-the lines.) Two spellings of one directory are one directory, so `../gamma` and
+the lines.) Two lines for one name in one manifest are the same fault, and say so
+instead (`test/cross_project_fixtures/graph/pduplicate`, `app` declaring `gamma` on lines 7 and 8):
+
+```
+dependency `gamma` is declared twice in app/medaka.toml (lines 7 and 8): keep one.
+```
+
+ Two spellings of one directory are one directory, so `../gamma` and
 `../alpha/../gamma` do not conflict. The exception is the entry manifest: when it
 declares the name itself, its directory holds for every package, and the load is
 accepted (probe `proottie`: `alpha`'s own `gamma` line is replaced by `app`'s).
 Today that choice is silent: the compiler does not print which requirements the
-entry manifest replaced (`rootOverrides`, `compiler/driver/package_graph.mdk:545`,
+entry manifest replaced (`rootOverrides`, `compiler/driver/package_graph.mdk:569`,
 has no reader in a verb), and a `check` of `proottie` writes nothing to stderr.
 
 **I3. A name owns its namespace.** A dependency key may not be the name of a
-top-level module or directory of the stdlib, nor of the package that declares it
-(the directory of the declaring manifest). The manifest is rejected, whichever file
-is the entry, at the manifest line:
+top-level module or directory of the stdlib, of the package that declares it (the
+directory of the declaring manifest), or of the root package (the directory of the
+entry's manifest), whose modules are known by unprefixed ids as the stdlib's are.
+The manifest is rejected, whichever file is the entry, at the manifest line:
 
 ```
 app/medaka.toml:6: dependency `crypto` has the name of a directory `crypto` of the stdlib, so `import crypto.x` could mean either. Rename the key: the key is the name imports use (`mylib = "../fakecrypto"`).
@@ -196,6 +229,14 @@ directory of the package (probe `p5341b`):
 
 ```
 app/medaka.toml:6: dependency `lib` has the name of the directory `app/lib` of this package, so `import lib.x` could mean either. Rename the key: the key is the name imports use (`mylib = "../libdep"`).
+```
+
+A name that a dependency declares and the root package also holds is refused the
+same way, at the dependency's line, and the message names the root package (`test/cross_project_fixtures/graph/prootname`,
+where `alpha` declares `util` and `app` has a `util/` directory):
+
+```
+app/../alpha/medaka.toml:5: dependency `util` has the name of the directory `app/util` of the root package `app`, so `import util.x` could mean either. Rename the key: the key is the name imports use (`mylib = "../utilpkg"`).
 ```
 
 The check reads the package root and not the entry's directory, so the verdict is
@@ -244,8 +285,10 @@ A manifest fault (two roots, a shadowing name, a missing directory) carries the
 diagnostic code `R-PACKAGE-MANIFEST` and is located at the manifest line in the
 message, with no source span in `check --json`. A fault at an import (a package
 without the module, an undeclared package, a bare package import) carries
-`R-MODULE-LOAD`, located at the import. Both are in
-`compiler/support/diag_codes.mdk`.
+`R-MODULE-LOAD`, located at the import, which for an import in a dependency is
+that dependency's file. Both are in `compiler/support/diag_codes.mdk`. The
+language server publishes a manifest fault on the manifest and also, at the start
+of its first line, on the document whose load it failed.
 
 ### Not enforced
 
@@ -276,7 +319,7 @@ mylib = "vendor/lib"
 The key is the linker's library name, the `<name>` of `-l<name>`; the value is an
 optional search directory (`-L`), relative to the project root unless absolute,
 and `""` means wherever the linker already looks (`collectLibs`,
-`compiler/driver/loader.mdk:275`; `readForeignLibs`, `:304`). A line whose key is
+`compiler/driver/loader.mdk:276`; `readForeignLibs`, `:304`). A line whose key is
 empty is skipped, as is a blank line or a `#` line. The section ends at the next
 line that starts with `[`.
 
@@ -300,11 +343,11 @@ reads through `stdlib/toml.mdk` and is imported by `profile_select.mdk` alone.
 |---|---|
 | `compiler/driver/package_graph.mdk:43` `findManifestDir` | the existence of the file: the project root |
 | `compiler/driver/package_graph.mdk:53` `readDepLines`, `:94` `scanDeps` | `[dependencies]` |
-| `compiler/driver/package_graph.mdk:72` `readPackageName`, `:81` `packageNameOf` | `[package] name` |
-| `compiler/driver/loader.mdk:304` `readForeignLibs`, `:275` `collectLibs` | `[foreign-libraries]` |
-| `compiler/driver/loader.mdk:1118` `manifestAllowsInternal`, `:1138` `scanAllowInternal` | `allow-internal` |
-| `compiler/driver/loader.mdk:1164` `manifestSiteRoot`, `:1173` `scanSiteRoot` | `site-root` |
-| `compiler/driver/loader.mdk:1197` `manifestLintInternal`, `:1206` `scanLintInternal` | `[lint] internal` |
+| `compiler/driver/package_graph.mdk:71` `readPackageName`, `:81` `packageNameOf` | `[package] name` |
+| `compiler/driver/loader.mdk:304` `readForeignLibs`, `:276` `collectLibs` | `[foreign-libraries]` |
+| `compiler/driver/loader.mdk:1165` `manifestAllowsInternal`, `:1185` `scanAllowInternal` | `allow-internal` |
+| `compiler/driver/loader.mdk:1210` `manifestSiteRoot`, `:1220` `scanSiteRoot` | `site-root` |
+| `compiler/driver/loader.mdk:1243` `manifestLintInternal`, `:1253` `scanLintInternal` | `[lint] internal` |
 | `compiler/driver/profile_select.mdk:25` `manifestProfileOf`, `compiler/support/manifest.mdk:86` `targetProfile`, `:113` `statesTargetSection` | `[target] profile` |
 | `compiler/support/manifest.mdk:32`, `:43`, `:54`, `:66` | accessors for `[package] name`, `version`, `entry` and `[workspace] members`; no caller outside their doctests |
 | `compiler/tools/test_cmd.mdk:620` `underMedakaRepoTestDir` | the existence of `compiler/medaka.toml` beside a `test/` directory |

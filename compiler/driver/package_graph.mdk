@@ -63,7 +63,6 @@ readDepLines dir =
 -- The `[dependencies]` lines of a manifest's text [src], whose directory is
 -- [dir].  A `#` comment, on its own line or after a value, is ignored; a
 -- quoted value ends at its closing quote.
-export
 depLinesOf : String -> String -> List DepLine
 depLinesOf dir src =
   scanDeps dir (stringConcat [dir, "/medaka.toml"]) (splitNl src)

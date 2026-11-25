@@ -1,0 +1,4 @@
+import alpha.api as A
+
+main : <IO> Unit
+main = println A.d

@@ -354,8 +354,9 @@ test "graph: a dependency of a dependency is not the entry's, in either import o
 test "graph: a dependency cannot use a name only its dependent declares" =
   rejectedEverywhere "pinherit/app/main.mdk" ["`gamma`"]
 
-test "graph: a dependency cannot import a module of its dependent" =
-  rejectedEverywhere "pupward/app/main.mdk" ["apponly"]
+test "graph: a dependency cannot import a module of its dependent" = rejectedEverywhere
+  "pupward/app/main.mdk"
+  ["no module `apponly` in package `alpha`", "alpha/api.mdk"]
 
 test "graph: a declared directory that does not exist is rejected though nothing imports it" =
   rejectedEverywhere "p5342c/app/main.mdk" ["`beta`"]
@@ -577,3 +578,37 @@ test "graph message: a bare import of a package says it is a package and suggest
     "R-MODULE-LOAD"
     (graphEntry "pbareimport/app/main.mdk")
     "import `gamma`: `gamma` is a package, not a module. Import one of its modules, for example `import gamma.core`."
+
+test "graph message: an import a dependency cannot see is reported at that import" =
+  let up = graphEntry "pupward"
+  let own = graphEntry "pupwardown"
+  expectAll [
+    saysSo
+      "pupward/app/main.mdk"
+      "R-MODULE-LOAD"
+      "\{up}/app/../alpha/api.mdk"
+      "import `apponly` in \{up}/app/../alpha/api.mdk: no module `apponly` in package `alpha` (\{up}/app/../alpha) or the stdlib. `alpha` declares no dependencies.",
+    saysSo
+      "pupwardown/app/main.mdk"
+      "R-MODULE-LOAD"
+      "\{own}/app/../alpha/api.mdk"
+      "import `apponly` in \{own}/app/../alpha/api.mdk: no module `apponly` in package `alpha` (\{own}/app/../alpha) or the stdlib. `alpha` declares: `gamma`, `delta`.",
+  ]
+
+-- `app` declares `gamma = "../gamma"`; the importer is `libs/alpha`, two
+-- directories below `app`'s parent, so the line it needs reads `../../gamma`.
+test "graph message: the line to add is written from the importer's own directory" =
+  let fix = graphEntry "pdepth"
+  saysSo
+    "pdepth/app/main.mdk"
+    "R-MODULE-LOAD"
+    "\{fix}/app/../libs/alpha/api.mdk"
+    "import `gamma.core` in \{fix}/app/../libs/alpha/api.mdk: `gamma` is a dependency of `app` (declared at \{fix}/app/medaka.toml:6); `alpha` does not declare it. Add `gamma = \"../../gamma\"` under `[dependencies]` in \{fix}/app/../libs/alpha/medaka.toml."
+
+test "graph message: two lines for one name in one manifest say so and ask for one" =
+  let fix = graphEntry "pduplicate"
+  saysSo
+    "pduplicate/app/main.mdk"
+    "R-PACKAGE-MANIFEST"
+    "\{fix}/app/medaka.toml"
+    "dependency `gamma` is declared twice in \{fix}/app/medaka.toml (lines 7 and 8): keep one."

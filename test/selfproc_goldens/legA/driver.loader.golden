@@ -11,6 +11,7 @@ clearLoadedSourceRecords : Unit -> Unit
 collectLibs : String -> List String -> List (String, String)
 collectLibsIn : String -> List String -> List (String, String)
 cycleChain : String -> List String -> List String
+declaresText : String -> List String -> String
 directImports : List Decl -> List String
 dropPathTriple : (String, String, List Decl) -> (String, List Decl)
 dropPrefix : Int -> String -> String
@@ -27,9 +28,9 @@ finishCachedLoad : Ref (Map String (List Decl)) -> Result LoadError (List String
 finishLoad : Result LoadError (List String, List (String, String, List Decl)) -> Result LoadError (List (String, String, List Decl))
 firstRoot : List String -> String
 foundRoot : ImportTarget -> String
-importEdges : PackageGraph -> List String -> PackageCtx -> List Decl -> <IO> List Edge
+importEdges : PackageGraph -> List String -> String -> PackageCtx -> List Decl -> <IO> List Edge
 importErrorText : String -> String -> ImportTarget -> ImportNotes -> String
-importNotes : String -> ImportTarget -> <IO> ImportNotes
+importNotes : String -> String -> ImportTarget -> <IO> ImportNotes
 importSiteOf : String -> String -> Option (String, Loc)
 inImporter : String -> String
 joinArrow : List String -> String
@@ -69,6 +70,7 @@ packageOf : PackageNotes -> DepLine -> String
 parentDir : String -> String
 parseCachedLocated : Ref (Map String (List Decl)) -> String -> Result ParseError (List Decl)
 parsedModule : (String -> String -> Result ParseError (List Decl)) -> String -> String -> Result LoadError (List Decl)
+pathFromManifest : String -> DepLine -> <IO> String
 projectTrustedMods : String -> List String -> String -> List (String, List Decl) -> <IO> List String
 readDeps : String -> <IO> List (String, String)
 readFileNotUtf8Suffix : String
@@ -106,6 +108,7 @@ targetSearchRoots : String -> String -> <IO> List String
 testImportViolation : String -> String -> String -> <IO> Option LoadError
 trustedModsGo : List (String, String) -> List String -> String -> List String -> List String -> <IO> List String
 underDir : String -> String -> Bool
+uniqueNames : List String -> List String
 unknownModuleIdOf : String -> Option String
 visitModChecked : (String -> String -> Result ParseError (List Decl)) -> (String -> Option String) -> PackageGraph -> List String -> List String -> List String -> List (String, String, List Decl) -> String -> Edge -> String -> <IO> Result LoadError (List String, List (String, String, List Decl))
 visitModF : (String -> String -> Result ParseError (List Decl)) -> (String -> Option String) -> PackageGraph -> List String -> List String -> List String -> List (String, String, List Decl) -> String -> Edge -> <IO> Result LoadError (List String, List (String, String, List Decl))

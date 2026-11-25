@@ -21,6 +21,7 @@ import driver.loader.{
 import driver.package_graph.{contextOf, packageGraphOf, resolveImport}
 import frontend.ast.{Loc(..)}
 import list.{take}
+import support.path.{relativeBetween}
 import support.util.{joinWith}
 
 proj : String
@@ -167,3 +168,20 @@ test "more than twenty modules are cut and counted" =
   let names = map (n => "m\{intToString n}") [1..=23]
   let shown = joinWith ", " (map (n => "`\{n}`") (take 20 names))
   expectEqual "Its modules: \{shown} and 3 more." (modulesText names)
+
+-- ── the path from one directory to another ───────────────────────────────────
+
+test "a sibling directory is one step up and one down" =
+  expectEqual "../gamma" (relativeBetween "/r/alpha" "/r/gamma")
+
+test "a deeper importer climbs one step for each of its own directories" =
+  expectEqual "../../gamma" (relativeBetween "/r/libs/alpha" "/r/gamma")
+
+test "a directory below the importer is written downward" =
+  expectEqual "./vendor/gamma" (relativeBetween "/r/app" "/r/app/vendor/gamma")
+
+test "a directory is its own relative path" =
+  expectEqual "." (relativeBetween "/r/app" "/r/app")
+
+test "a directory above the importer is only steps up" =
+  expectEqual "../.." (relativeBetween "/r/a/b" "/r")
