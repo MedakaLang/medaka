@@ -6,13 +6,19 @@
 /* A library compiled once and linked by many objects. `modules` lists its
    library modules in initialisation order; `init` is NULL for a module with no
    values. The digest is NUL-terminated and compared with the object's by bytes.
-   The record, its tables and its init functions must outlive every program
-   loaded against it. */
+   `interface` is the package's interface text, byte for byte the `.mdkp` file,
+   `interface_length` bytes long. `site_files` is the cell the package's
+   `mdk_site_files` names (the NULL-terminated table of source paths the runtime
+   prints trap locations from), writable so a loader can replace the table; NULL
+   for a record with no table. The record, its tables and its init functions must
+   outlive every program loaded against it. */
 typedef struct { const char *name; void (*init)(void); } mdk_vm_package_module;
 typedef struct {
   const char *digest;
   const mdk_vm_native_export *exports; size_t export_count;
   const mdk_vm_package_module *modules; size_t module_count;
+  const char *interface; size_t interface_length;
+  const char *const **site_files;
 } mdk_vm_package;
 
 /* Loads like mdk_vm_load_with_exports over `package->exports`, after checking

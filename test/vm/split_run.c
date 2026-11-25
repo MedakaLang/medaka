@@ -14,6 +14,8 @@
 #ifdef MDK_SPLIT_PACKAGE
 /* The compiled package: its digest, export table and module initialisers. */
 extern const mdk_vm_package mdk_pkg;
+/* A package defines no program ABI symbol: the host is the program. */
+const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 #else
 /* The table and initialiser come from the compiled native half. */
 extern const mdk_vm_native_export mdk_vm_export_table[];
@@ -31,6 +33,17 @@ extern long long mdk_float_to_string(double);
    arguments, what `args ()` returns. `exit n` leaves through the runtime with
    the program's code; a normal return is 0. */
 int mdk_program_main(int argc, char **argv) {
+#ifdef MDK_SPLIT_PACKAGE
+  /* `--record <file>` writes the record's interface text to <file> and exits 0
+     when the record names a site-file cell, else 70. */
+  if (argc == 3 && !strcmp(argv[1], "--record")) {
+    FILE *interface = fopen(argv[2], "wb");
+    if (!interface) return 65;
+    size_t written = fwrite(mdk_pkg.interface, 1, mdk_pkg.interface_length, interface);
+    if (fclose(interface) || written != mdk_pkg.interface_length) return 65;
+    return mdk_pkg.site_files ? 0 : 70;
+  }
+#endif
   if (argc < 4) return 64;
   /* mdk_args reads argv[1..], so the kind word stands in for argv[0]. */
   mdk_set_args(argc - 3, argv + 3);

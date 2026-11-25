@@ -10,11 +10,13 @@ import backend.emit_plan.{buildEmitPlan}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{runtimeDomain}
 import backend.llvm_emit.{
-  emitPackage, makeEmitInput, withNoInlineFns, PackageEmission(..)
+  emitPackage, makeEmitInput, withNoInlineFns, cStringParts, PackageEmission(..)
 }
 import backend.package_identity.{planPackageIdentity, renderIdentityDefect}
 import backend.package_identity_sexp.{hash}
-import backend.package_interface.{PackageInterface(..), interfaceDigest}
+import backend.package_interface.{
+  PackageInterface(..), interfaceDigest, encodeInterface
+}
 import backend.package_plan.{PackagePlan(..)}
 import ir.core_ir_lower.{
   lowerProgramEmitChecked, ctorFieldTypeNames, noInlineFnNames
@@ -23,7 +25,8 @@ import ir.core_pass.{PassConfig(..), defaultPassConfig}
 import fs.{walkFiles}
 import list.{sort, indexed}
 import string.{
-  join, endsWith, stripPrefix, stripSuffix, replaceAll, toChars, isAlphaNum
+  join, endsWith, stripPrefix, stripSuffix, replaceAll, toChars, isAlphaNum,
+  contains
 }
 
 -- The package's native module text, with its `mdk_pkg` record, and the interface
@@ -148,16 +151,21 @@ buildPackageWith config fingerprint runtime facts core modules =
       modules = libs,
       plan = emission.plan,
     }
-    record <- packageRecord (interfaceDigest described) emission
+    record <- packageRecord
+      (interfaceDigest described)
+      (encodeInterface described)
+      emission
     Ok PackageArtifact {
       nativeText = "\{emission.text}\n\{record}",
       packageInterface = described,
     }
 
 -- The `mdk_pkg` global (`runtime/vm/package.h`): the interface digest, the export
--- table, and the modules in initialisation order with each initialiser.
-packageRecord : String -> PackageEmission -> Result String String
-packageRecord digest emission = do
+-- table, the modules in initialisation order with each initialiser, the interface
+-- text [text] as the `.mdkp` file holds it, and the cell of the site-file
+-- table (`mdk_site_files`, null when the emission defines none).
+packageRecord : String -> String -> PackageEmission -> Result String String
+packageRecord digest text emission = do
   digestConstant <- cString "mdk_pkg_digest" digest
   names <- traverse
     (pair => cString (nameSymbol (fst pair)) (snd pair))
@@ -168,16 +176,22 @@ packageRecord digest emission = do
         "{ ptr, ptr } { ptr @\{nameSymbol (fst pair)}, ptr \{initRef (snd (snd pair))} }")
       (indexed emission.initialisers)
   let moduleCount = length emission.initialisers
+  let (interfaceLength, _, interfaceConstant) = cStringParts text
   let exportCount =
     length emission.plan.bindings + length emission.plan.instances
+  let siteCell =
+    if contains "\n@mdk_site_files = " emission.text then
+      "@mdk_site_files"
+    else
+      "null"
   Ok
     (join
       "\n"
-      ([digestConstant]
+      ([digestConstant, "@mdk_pkg_interface = \{interfaceConstant}"]
         ++ names
         ++ [
           "@mdk_pkg_modules = private constant [\{intToString moduleCount} x { ptr, ptr }] [\{join ", " rows}]",
-          "@mdk_pkg = constant { ptr, ptr, i64, ptr, i64 } { ptr @mdk_pkg_digest, ptr @mdk_vm_export_table, i64 \{intToString exportCount}, ptr @mdk_pkg_modules, i64 \{intToString moduleCount} }",
+          "@mdk_pkg = constant { ptr, ptr, i64, ptr, i64, ptr, i64, ptr } { ptr @mdk_pkg_digest, ptr @mdk_vm_export_table, i64 \{intToString exportCount}, ptr @mdk_pkg_modules, i64 \{intToString moduleCount}, ptr @mdk_pkg_interface, i64 \{intToString interfaceLength}, ptr \{siteCell} }",
         ]))
 
 nameSymbol : Int -> String

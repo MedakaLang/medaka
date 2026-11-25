@@ -5404,7 +5404,8 @@ siteTrapDeclares e =
 
 -- The site file table, a NULL-terminated array of the files' paths behind the
 -- `mdk_site_files` pointer the runtime reads (a weak null there when a program
--- defines none). The prelude half never defines a table.
+-- defines none). The prelude half never defines a table. A library package's
+-- pointer is a writable cell its record names, so a loader can replace the table.
 siteFileTable : Emit -> List String
 siteFileTable e =
   match (if e.input.emitHalf == emitHalfPrelude then
@@ -5420,7 +5421,10 @@ siteFileTable e =
         ++ siteFileStrings e 0 files
         ++ [
           "@.sitefiles = private unnamed_addr constant [\{intToString (n + 1)} x ptr] [\{siteFileElems 0 n}ptr null]",
-          "@mdk_site_files = constant ptr @.sitefiles",
+          if e.input.noMain then
+            "@mdk_site_files = global ptr @.sitefiles"
+          else
+            "@mdk_site_files = constant ptr @.sitefiles",
         ]
 
 -- the table's first [n] elements, from [i], each followed by ", ".
@@ -5440,9 +5444,21 @@ siteFileStrings e i (f :: rest) =
 -- A NUL-terminated byte string's array type and its private constant.
 cStringConstant : String -> (String, String)
 cStringConstant text =
+  let (_, ty, constant) = cStringParts text
+  (ty, constant)
+
+-- The byte count of [text] (the NUL not counted), with its array type and
+-- private constant.
+export
+cStringParts : String -> (Int, String, String)
+cStringParts text =
   let bytes = strBytes text
   let ty = "[\{intToString (lengthS bytes + 1)} x i8]"
-  (ty, "private unnamed_addr constant \{ty} c\"\{escBytes bytes}\\00\"")
+  (
+    lengthS bytes,
+    ty,
+    "private unnamed_addr constant \{ty} c\"\{escBytes bytes}\\00\"",
+  )
 
 -- A decision tree's miss: the abort its site names, then `unreachable`.
 emitFailTrap : Emit -> FailSite -> Unit
@@ -11795,10 +11811,11 @@ gDispLabel m = "gdisp_" ++ m
 
 -- the group define a member's bind position emits: the whole group for the root
 -- (with the census markers), the group entered at the member for an entry, and
--- nothing for any other member.
+-- nothing for any other member.  A library package has a row for every binding,
+-- so each of its members is an entry.
 emitGDispFor : Emit -> DispGroup -> String -> Unit
 emitGDispFor e grp name =
-  if hasGroupDefine grp name then
+  if e.input.noMain || hasGroupDefine grp name then
     if dispRootOf grp == name then tmcGroupMarkers e name (dispMembersOf grp)
     emitGDispGroup e grp name
 
@@ -13110,11 +13127,12 @@ emitGlobalDecls e ((CBind name _ site _) :: rest) =
   -- prelude.o, so the program half only declares it (issue #118).
   let external = hiddenBind e name
   registerGlobal e external (LN.llvmName (LN.LUserGlobal name)) "i64"
+  let linkage = if e.input.noMain then "internal global" else "global"
   let line =
     if external then
       "@" ++ LN.llvmName (LN.LUserGlobal name) ++ " = external global i64"
     else
-      "@" ++ LN.llvmName (LN.LUserGlobal name) ++ " = global i64 0"
+      "@\{LN.llvmName (LN.LUserGlobal name)} = \{linkage} i64 0"
   emitGlobal e line
   emitGlobalDecls e rest
 
@@ -14277,15 +14295,7 @@ emitPackage libs input plan cp = do
     Ok (PackagePlan [] [] [] [])
   else
     mapErr (joinWith "; ") (planPackage plan cp)
-  let rows =
-    filter
-      (row =>
-        optionOr
-          True
-          (map
-            (grp => hasGroupDefine grp row.coreName)
-            (dispGroupOf plan.dispGroups row.coreName)))
-      (exportRowsFor libs package)
+  let rows = exportRowsFor libs package
   let instances = instanceRowsFor libs package
   let inits = packageInitialisers libs plan
   text <- emitVmProgram
@@ -14335,7 +14345,7 @@ emitPackageInits e inits =
         let _ = beginDefine e
         defineHeaderAs
           e
-          "define"
+          "define internal"
           TopLevelDefine
           sym
           (FuncProto CCall "void" [] "")
@@ -14367,15 +14377,16 @@ emitExportTable e libs rows instances plan =
     map (emitExportRow e rowTy) rows ++ map (emitInstanceRow e rowTy) instances
   setScope e scopeProgram
   registerGlobal e False "mdk_vm_export_table" tableTy
+  let linkage = if e.input.noMain then "internal constant" else "constant"
   emitGlobal
     e
-    "@mdk_vm_export_table = constant \{tableTy} [\{joinWith ", " entries}]"
+    "@mdk_vm_export_table = \{linkage} \{tableTy} [\{joinWith ", " entries}]"
   registerGlobal e False "mdk_vm_export_count" "i64"
-  emitGlobal e "@mdk_vm_export_count = constant i64 \{intToString count}"
+  emitGlobal e "@mdk_vm_export_count = \{linkage} i64 \{intToString count}"
   let _ = beginDefine e
   defineHeaderAs
     e
-    "define"
+    (if e.input.noMain then "define internal" else "define")
     TopLevelDefine
     "mdk_vm_export_init"
     (FuncProto CCall "void" [] "")
@@ -14733,7 +14744,7 @@ emitAbiGlobals e =
     e
     (declareSymbol (Foreign runtimeSym) (DataProto "i64") moduleOrigin)
   emitGlobal e "@\{runtimeSym} = external constant i64"
-  if e.input.emitHalf == emitHalfPrelude then
+  if e.input.emitHalf == emitHalfPrelude || e.input.noMain then
     ()
   else
     let programSym = LN.llvmName LN.LProgramAbi
@@ -14799,7 +14810,8 @@ emitModuleInit e bindMap row =
   let _ = beginDefine e
   defineHeader e TopLevelDefine sym (FuncProto TailCC "void" [] "")
   emit e "entry:"
-  if e.input.emitHalf == emitHalfPrelude then emitAbiRead e LN.LRuntimeAbi
+  if e.input.emitHalf == emitHalfPrelude || e.input.noMain then
+    emitAbiRead e LN.LRuntimeAbi
   emitTopGlobals e (moduleInitBinds bindMap row.values)
   emit e "  ret void"
   closeDefine e
