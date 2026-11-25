@@ -1,7 +1,8 @@
 {- | Probe for the connection layer: `lib.db` against the system SQLite.
 
    The environment variable PROBE_CASE picks one case (`basic`, `refused`,
-   `errors`, `symlink`, `reach`, `closed`, `busy`, `script`, `strace`); each
+   `errors`, `symlink`, `reach`, `closed`, `busy`, `script`, `strace`, `trailing`,
+   `trailingok`); each
    prints its rows to stdout and the runner `db_open_test` grades them, the
    files the case leaves in its working directory, and what the `sqlite3`
    shell reads from them. A probe is a program because a test under
@@ -228,6 +229,81 @@ caseStrace () = using "a.db" "strace open" (db =>
   report "strace vacuum into" (execScript db "VACUUM INTO 'into.db'")
   report "strace close" (close db))
 
+-- # trailing
+
+-- The effect checker refuses a literal path with a `.` or `..` component (it
+-- cannot bound it by prefix), so these rows build each path as a named root
+-- and a suffix, which the checker admits and the binding must still judge.
+
+-- `open` of the path `root ++ rest`, which the binding must refuse.
+refuseUnder : (root : String @FileWrite*) ->
+  String ->
+  String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead root, FileWrite root, Stdout> Unit
+refuseUnder root rest label = refusal label (open (root ++ rest))
+
+refuseReadOnlyUnder : (root : String @FileRead*) ->
+  String ->
+  String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead root, Stdout> Unit
+refuseReadOnlyUnder root rest label =
+  refusal label (openReadOnly (root ++ rest))
+
+refuseWithDbUnder : (root : String @FileWrite*) ->
+  String ->
+  String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead root, FileWrite root, Stdout> Unit
+refuseWithDbUnder root rest label =
+  refusal label (withDb (root ++ rest) (_ => Ok ()))
+
+-- A path whose last component is empty, `.` or `..` names a directory or, to
+-- SQLite, the file before the slash; the binding refuses all of them.
+caseTrailing : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseTrailing () =
+  refuseUnder "x.db" "/" "trailing x.db/"
+  refuseUnder "x.db" "//" "trailing x.db//"
+  refuseUnder "x.db" "/." "trailing x.db/."
+  refuseUnder "x.db" "/.." "trailing x.db/.."
+  refuseUnder "x.db/" "./" "trailing x.db/./"
+  refuseUnder "" "." "trailing ."
+  refuseUnder "" ".." "trailing .."
+  refuseUnder "" "/" "trailing /"
+  refuseUnder "d" "/" "trailing d/"
+  refuseUnder "d" "/." "trailing d/."
+  refuseUnder "d" "/.." "trailing d/.."
+  refuseUnder "d" "/./" "trailing d/./"
+  refuseReadOnlyUnder "x.db" "/" "trailing readonly x.db/"
+  refuseReadOnlyUnder "" ".." "trailing readonly .."
+  refuseWithDbUnder "x.db" "/" "trailing withDb x.db/"
+
+-- `using` of the path `root ++ rest`.
+usingUnder : (root : String @FileWrite*) ->
+  String ->
+  String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead root, FileWrite root, Stdout> Unit
+usingUnder root rest label = using (root ++ rest) label (_ => ())
+
+usingReadOnlyUnder : (root : String @FileWrite*) ->
+  String ->
+  String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead root, FileWrite root, Stdout> Unit
+usingReadOnlyUnder root rest label =
+  usingReadOnly (root ++ rest) label (_ => ())
+
+-- The paths that still open: a last component that is a name, including names
+-- made of dots, with `.` and `..` earlier in the path.
+caseTrailingOk : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseTrailingOk () =
+  usingUnder "d" "/x.db" "trailingok d/x.db"
+  usingUnder "" "./x.db" "trailingok ./x.db"
+  usingUnder "d" "/../x.db" "trailingok d/../x.db"
+  usingUnder "d" "/./y.db" "trailingok d/./y.db"
+  usingUnder "d" "/..x.db" "trailingok d/..x.db"
+  usingUnder "d" "/..." "trailingok d/..."
+  usingReadOnlyUnder "" "./x.db" "trailingok readonly ./x.db"
+
 runCase : String ->
   <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
 runCase "basic" = caseBasic ()
@@ -239,6 +315,8 @@ runCase "closed" = caseClosed ()
 runCase "busy" = caseBusy ()
 runCase "script" = caseScript ()
 runCase "strace" = caseStrace ()
+runCase "trailing" = caseTrailing ()
+runCase "trailingok" = caseTrailingOk ()
 runCase other = println "unknown case \{other}"
 
 main : <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout, Env "PROBE_CASE"> Unit
