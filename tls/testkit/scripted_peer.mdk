@@ -535,16 +535,12 @@ handshakeBefore slices =
 
 -- | The frames a joiner of every wire type cuts from `bytes`, in order.
 framesIn : Bytes -> Result String (List Frame)
-framesIn bytes = match pushFragment bytes emptyJoiner
-  Err why => Err "the messages are refused: \{debug why}"
-  Ok joiner => popped joiner []
-
--- | The frames `joiner` holds, after `acc`, newest first.
-popped : Joiner -> List Frame -> Result String (List Frame)
-popped joiner acc = match popFrame joiner
-  Err why => Err "a message is refused: \{debug why}"
-  Ok None => Ok (reverse acc)
-  Ok (Some (frame, rest)) => popped rest (frame :: acc)
+framesIn bytes = do
+  joiner <- mapErr
+    (why => "the messages are refused: \{debug why}")
+    (pushFragment bytes emptyJoiner)
+  (_, gathered) <- framesOf joiner []
+  traverse frameOf (reverse gathered)
 
 -- | The ServerKeyExchange among `frames`.
 keyExchangeIn : List Frame -> Result String KeyExchange12
@@ -592,16 +588,21 @@ derivedOf entropy client server = do
   master <- mapErr debug (Prf.masterSecret (entropyKey seed) share hash)
   Ok Derived {
     derivedMaster = master,
-    derivedBlock = keyBlock master random (B.take 32 entropy),
+    derivedBlock = keyBlock master random (B.take randomLength entropy),
     serverFlight = encodings serverFrames,
   }
+
+-- | The bytes of a client random: the first of the entropy a session starts
+-- with, as the test kit reads it without the code under test.
+randomLength : Int
+randomLength = 32
 
 -- | The master secret of the key log's `CLIENT_RANDOM` line whose client
 -- random is the first 32 bytes of `entropy`, as bytes.
 export
 keyLogMaster : Bytes -> String -> Result String Bytes
 keyLogMaster entropy log =
-  let random = encode (B.take 32 entropy)
+  let random = encode (B.take randomLength entropy)
   let found = findMap (masterOfLine random) (lines log)
   match found
     Some secret => decode secret
@@ -670,7 +671,7 @@ clientAlert block n bytes = do
    is a new record of this type; the signature of the ServerKeyExchange covers
    both randoms, so a mutation of the ServerHello or of the parameters is
    refused before the signature or at it, never accepted. -}
-public export data Flight12 = Flight12 {
+public export data ServerFlight12 = ServerFlight12 {
   openingHello : Bytes,
   openingCertificate : Bytes,
   openingExchange : Bytes,
@@ -681,14 +682,14 @@ public export data Flight12 = Flight12 {
 -- | The flight of `derived`, or why it is not the four messages of an RSA or
 -- an ECDSA key exchange.
 export
-flight12Of : Derived -> Result String Flight12
+flight12Of : Derived -> Result String ServerFlight12
 flight12Of derived = match derived.serverFlight
   [hello, certificate, exchange, done] => do
     frame <- frameOf exchange
     params <- match messageOf12 frame
       Ok (ServerKeyExchange12 kx) => Ok kx
       _ => Err "the third message of the flight is not a ServerKeyExchange"
-    Ok Flight12 {
+    Ok ServerFlight12 {
       openingHello = hello,
       openingCertificate = certificate,
       openingExchange = exchange,

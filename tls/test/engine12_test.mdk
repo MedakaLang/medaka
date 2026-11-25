@@ -25,8 +25,8 @@
    - a replay of the server's bytes to a fresh engine of the same entropy and
      clock, in chunks of `replayChunk` bytes and of one: the same bytes sent,
      the same data delivered;
-   - every state of the TLS 1.2 flight refuses each message RFC 5246
-     Appendix A.1 does not allow there with unexpected_message and silence,
+   - every state of the TLS 1.2 flight refuses each message RFC 5246 § 7.3
+     does not allow there with unexpected_message and silence,
      over the server's own messages and a CertificateRequest built here; a
      Finished that does not verify is decrypt_error;
    - after the handshake, a HelloRequest is answered with one warning
@@ -226,10 +226,10 @@ liveSession leaf script =
 
 -- | Whether a refusal is of a message the state does not take: by the
 -- state's rule, or by the codec of the state's version.
-outOfOrder : Reason -> Bool
-outOfOrder (OutOfState (MessageArrived12 _)) = True
-outOfOrder (CodecRefused12 (UnexpectedHandshakeType _ _ _)) = True
-outOfOrder _ = False
+isOutOfOrder : Reason -> Bool
+isOutOfOrder (OutOfState (MessageArrived12 _)) = True
+isOutOfOrder (CodecRefused12 (UnexpectedHandshakeType _ _ _)) = True
+isOutOfOrder _ = False
 
 -- | A plaintext handshake record of `messages`, joined.
 plainOf : List Bytes -> Bytes
@@ -486,55 +486,67 @@ messageNamed messages name =
     none
     (findMap (m => if fst m == name then Some (snd m) else None) messages)
 
-{- | The states of a TLS 1.2 flight in the clear: the messages that reach
-   it, and those it takes; every other message of `named` is refused there. -}
-plainStates : List (String, List String, List String)
+-- | A state of a TLS 1.2 flight in the clear: its name, the messages that
+-- reach it, and those it takes; every other message of `named` is refused
+-- there.
+data PlainState = PlainState {
+  stateName : String,
+  reached : List String,
+  taken : List String,
+}
+
+-- | The states of a TLS 1.2 flight in the clear.
+plainStates : List PlainState
 plainStates = [
-  ("after the ServerHello", ["ServerHello"], ["Certificate"]),
-  (
-    "after the Certificate",
-    ["ServerHello", "Certificate"],
-    ["ServerKeyExchange"],
-  ),
-  (
-    "after the ServerKeyExchange",
-    ["ServerHello", "Certificate", "ServerKeyExchange"],
-    ["CertificateRequest", "ServerHelloDone"],
-  ),
-  (
-    "after a CertificateRequest",
-    ["ServerHello", "Certificate", "ServerKeyExchange", "CertificateRequest"],
-    ["ServerHelloDone"],
-  ),
-  (
-    "after the ServerHelloDone, with the client's flight sent",
-    ["ServerHello", "Certificate", "ServerKeyExchange", "ServerHelloDone"],
-    [],
-  ),
+  PlainState {
+    stateName = "after the ServerHello",
+    reached = ["ServerHello"],
+    taken = ["Certificate"],
+  },
+  PlainState {
+    stateName = "after the Certificate",
+    reached = ["ServerHello", "Certificate"],
+    taken = ["ServerKeyExchange"],
+  },
+  PlainState {
+    stateName = "after the ServerKeyExchange",
+    reached = ["ServerHello", "Certificate", "ServerKeyExchange"],
+    taken = ["CertificateRequest", "ServerHelloDone"],
+  },
+  PlainState {
+    stateName = "after a CertificateRequest",
+    reached =
+      ["ServerHello", "Certificate", "ServerKeyExchange", "CertificateRequest"],
+    taken = ["ServerHelloDone"],
+  },
+  PlainState {
+    stateName = "after the ServerHelloDone, with the client's flight sent",
+    reached =
+      ["ServerHello", "Certificate", "ServerKeyExchange", "ServerHelloDone"],
+    taken = [],
+  },
 ]
 
 -- | The rows of one state of `plainStates`.
-stateRows : Setup ->
-  Derived ->
-  (String, List String, List String) ->
-  List (String, Expectation)
-stateRows setup d (state, reach, taken) =
+stateRows : Setup -> Derived -> PlainState -> List (String, Expectation)
+stateRows setup d state =
   let messages = named d
-  let prefix = plainOf (map (messageNamed messages) reach)
-  let sealedAfter = if elem "ServerHelloDone" reach then Some 1 else None
+  let prefix = plainOf (map (messageNamed messages) state.reached)
+  let sealedAfter =
+    if elem "ServerHelloDone" state.reached then Some 1 else None
   map
     (m => (
-      "\{state}: a \{fst m}",
+      "\{state.stateName}: a \{fst m}",
       refusal12
         d.derivedBlock
         sealedAfter
         UnexpectedMessage
-        outOfOrder
+        isOutOfOrder
         (fedAll setup [prefix, plainOf [snd m]]),
     ))
-    (filter (m => not (elem (fst m) taken)) messages)
+    (filter (m => not (elem (fst m) state.taken)) messages)
 
-test "live flight: every state of a TLS 1.2 handshake in the clear refuses each message Appendix A.1 does not allow there with unexpected_message and silence" =
+test "live flight: every state of a TLS 1.2 handshake in the clear refuses each message RFC 5246 § 7.3 does not allow there with unexpected_message and silence" =
   withFlight (_ setup d => expectRows (flatMap (stateRows setup d) plainStates))
 
 -- | The stream of the flight through the ServerHelloDone and the server's
@@ -603,7 +615,7 @@ test "live flight: after the client's flight a change_cipher_spec other than 01,
           (m => sealedRow
             "under the server's keys: a \{fst m}"
             UnexpectedMessage
-            outOfOrder
+            isOutOfOrder
             [(Handshake, snd m)])
           (filter (m => fst m /= "Finished") (named d))))
 
@@ -781,7 +793,7 @@ test "live flight: after the handshake UpdateKeys gives UnsupportedInput and sen
         match sealedFed block start 1 [(Handshake, handshakeOf 24 (uint8 0))]
           Err why => fail why
           Ok refusedRun =>
-            refusal12 block (Some 1) UnexpectedMessage outOfOrder refusedRun,
+            refusal12 block (Some 1) UnexpectedMessage isOutOfOrder refusedRun,
       ),
       (
         "a change_cipher_spec",

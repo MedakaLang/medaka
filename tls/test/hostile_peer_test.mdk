@@ -114,15 +114,15 @@ import testkit.engine_session.{
   ticketMessage,
   withLoaded,
 }
-import testkit.record_engine.{Captured(..), sessionsOf, sessionsPath12}
+import testkit.record_engine.{Captured(..), sessionsAt, sessionsPath12}
 import testkit.loopback.{Recording(..), member}
 import testkit.refusal.*
 import testkit.scripted_peer.{
   Derived(..),
   Epoch(..),
-  Flight12(..),
   Peer(..),
   Piece(..),
+  ServerFlight12(..),
   derivedOf,
   flight12Of,
   flippedAt,
@@ -1097,17 +1097,14 @@ data Scripted12 = Scripted12 {
   captured12 : Captured,
   setup12 : Setup,
   secrets12 : Derived,
-  flight12 : Flight12,
+  flight12 : ServerFlight12,
 }
 
 -- | The recorded session of TLS 1.2 with the PSS signature, or why it cannot
 -- be read.
 loaded12 : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Scripted12
 loaded12 () = do
-  text <- mapErr
-    (why => "could not read the sessions of TLS 1.2: \{why}")
-    (readFile (sessionsPath12 ()))
-  sessions <- sessionsOf text
+  sessions <- sessionsAt (sessionsPath12 ())
   c <- toResult
     "no session of TLS 1.2 is named rsa_pss"
     (find (s => s.name == "rsa_pss") sessions)

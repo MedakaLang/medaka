@@ -65,7 +65,6 @@ import lib.engine.{
   defaultEngineLimits,
   step,
 }
-import xcrypto.lib.prf.{masterMatches}
 import lib.client_hello.{Version(..)}
 import lib.extensions.{
   ecdsaSecp256r1Sha256,
@@ -120,6 +119,7 @@ import testkit.engine_session.{
   pinnedConfig,
   pinnedHello,
   recordEnds,
+  Start,
   seenOf,
   slicesOf,
   startFrom,
@@ -129,7 +129,6 @@ import testkit.engine_session.{
   ticketMessage,
   withLoaded,
 }
-import testkit.scripted_peer.{derivedOf, keyLogMaster}
 import testkit.loopback.{Recording(..)}
 import testkit.record_engine.{
   Captured(..),
@@ -139,9 +138,10 @@ import testkit.record_engine.{
   deliveredOf,
   establishedOf,
   failuresOf,
+  masterLogged,
   rows,
   rows12,
-  sessionsOf,
+  sessionsAt,
   sessionsPath,
   sessionsPath12,
 }
@@ -429,21 +429,15 @@ certificateClasses session =
 
 -- # Recorded sessions
 
--- | The sessions of `engine_sessions.json`, or why they cannot be read.
-sessionsLoaded : Unit ->
-  <FileRead, Env "MEDAKA_ROOT"> Result String (List Captured)
-sessionsLoaded () = do
-  text <- mapErr
-    (why => "could not read the sessions: \{why}")
-    (readFile (sessionsPath ()))
-  sessionsOf text
-
--- | The run of a captured session: the engine it was recorded with, its
--- script, and its server's bytes in chunks of `size`.
-playedCaptured : Captured -> Int -> Result String Run
-playedCaptured c size = do
+-- | The run of a captured session: the engine `starter` makes of its start,
+-- its script, and its server's bytes in chunks of `size`.
+playedCaptured : (Start -> (Engine, List Output)) ->
+  Captured ->
+  Int ->
+  Result String Run
+playedCaptured starter c size = do
   at <- startFrom c.anchors c.time c.host c.entropy
-  runEngine (startedOf at) c.script (replayTransport size c.server)
+  runEngine (starter at) c.script (replayTransport size c.server)
 
 -- | What a captured session claims of its replay.
 capturedClaims : Captured -> Run -> Expectation
@@ -470,7 +464,7 @@ agreementFailures c = match find (r => r.slug == c.name) rows
   _ => []
 
 test "recorded sessions: each completed live row is a session, and each replays in chunks of 97 and of 1 to its bytes, its plaintext and its handshake" = withLoaded
-  (sessionsLoaded ())
+  (sessionsAt (sessionsPath ()))
   (sessions => expectAll [
     expectEqual
       (map (r => r.slug) (filter (r => r.refusedBy == None) rows))
@@ -481,7 +475,7 @@ test "recorded sessions: each completed live row is a session, and each replays 
           map
             (size => (
               "\{c.name}, chunks of \{size}",
-              match playedCaptured c size
+              match playedCaptured startedOf c size
                 Err why => fail "the replay stopped: \{why}"
                 Ok run => capturedClaims c run,
             ))
@@ -490,27 +484,10 @@ test "recorded sessions: each completed live row is a session, and each replays 
   ])
 
 test "recorded sessions: the straight-line client plays the sessions it can over the recorded server bytes, sends the engine's bytes, and every secret of the recorded key log is its own" = withLoaded
-  (sessionsLoaded ())
+  (sessionsAt (sessionsPath ()))
   (sessions =>
     expectRows
       (map (c => (c.name, expectEqual [] (agreementFailures c))) sessions))
-
--- | The sessions of `engine_sessions12.json`, or why they cannot be read.
-sessions12Loaded : Unit ->
-  <FileRead, Env "MEDAKA_ROOT"> Result String (List Captured)
-sessions12Loaded () = do
-  text <- mapErr
-    (why => "could not read the sessions of TLS 1.2: \{why}")
-    (readFile (sessionsPath12 ()))
-  sessionsOf text
-
--- | The run of a captured session of TLS 1.2: the engine of the default floor
--- it was recorded with, its script, and its server's bytes in chunks of
--- `size`.
-playedCaptured12 : Captured -> Int -> Result String Run
-playedCaptured12 c size = do
-  at <- startFrom c.anchors c.time c.host c.entropy
-  runEngine (startedDefault at) c.script (replayTransport size c.server)
 
 -- | What a captured session of TLS 1.2 claims of the handshake it replays:
 -- the version, the suite, X25519, and the scheme of its row.
@@ -531,17 +508,13 @@ agreedClaims12 c run =
 -- | Whether the key log's master secret of a captured session of TLS 1.2 is
 -- the one its bytes derive.
 masterHeld : Captured -> Expectation
-masterHeld c = match (
-  derivedOf c.entropy c.client c.server,
-  keyLogMaster c.entropy c.keyLog,
-)
-  (Ok derived, Ok logged) =>
-    expectTrue (masterMatches derived.derivedMaster logged)
-  (Err why, _) => fail why
-  (_, Err why) => fail why
+masterHeld c =
+  expectEqual
+    []
+    (failuresOf (masterLogged c.entropy c.server c.client c.keyLog))
 
 test "recorded sessions of TLS 1.2: each completed row is a session, and each replays in chunks of 97, of 1 and whole to its bytes, its plaintext and its handshake naming TLS 1.2, ChaCha20-Poly1305 with an RSA key exchange and X25519, and the key log's master secret is the one its bytes derive" = withLoaded
-  (sessions12Loaded ())
+  (sessionsAt (sessionsPath12 ()))
   (sessions => expectAll [
     expectEqual (map (r => r.slug) rows12) (map (c => c.name) sessions),
     expectRows
@@ -550,7 +523,7 @@ test "recorded sessions of TLS 1.2: each completed row is a session, and each re
           map
             (size => (
               "\{c.name}, chunks of \{size}",
-              match playedCaptured12 c size
+              match playedCaptured startedDefault c size
                 Err why => fail "the replay stopped: \{why}"
                 Ok run => expectAll [
                   capturedClaims c run,

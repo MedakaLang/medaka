@@ -468,8 +468,8 @@ certificate12 certs = handshakeOf 11 (certificateBody12 certs)
 
 -- | The messages that may not follow a TLS 1.2 ServerHello, each with its
 -- type and how the engine reads it: by the state's rule or by the codec.
-outOfOrder : List (String, Bytes, Reason -> Bool)
-outOfOrder = [
+outOfOrderMessages : List (String, Bytes, Reason -> Bool)
+outOfOrderMessages = [
   (
     "a ServerKeyExchange",
     handshakeOf 12 (keyExchangeBody 0x001d goodShare 0x0804 (uint8 0)),
@@ -515,7 +515,7 @@ outOfOrder = [
   ),
 ]
 
--- | The two rows of one message of `outOfOrder`: in a record after the
+-- | The two rows of one message of `outOfOrderMessages`: in a record after the
 -- hello's, and in the hello's record.
 outOfOrderRows : Setup ->
   Peer ->
@@ -539,7 +539,7 @@ test "domain: after a TLS 1.2 ServerHello only a Certificate is taken: each othe
   (setup peer =>
     let floor12 = defaultOf setup
     expectRows
-      (flatMap (outOfOrderRows setup peer) outOfOrder
+      (flatMap (outOfOrderRows setup peer) outOfOrderMessages
         ++ [
           clearRow
             "a change_cipher_spec between the ServerHello and the ServerHelloDone"
@@ -738,26 +738,50 @@ test "domain: RSASSA-PKCS1-v1_5 signs a TLS 1.2 ServerKeyExchange of an RSA suit
 
 -- # The TLS 1.2 types under TLS 1.3
 
+-- | A message of a TLS 1.2 type whose body is over the bound TLS 1.2 sets: its
+-- name, its type code, its bytes and that bound.
+data Oversize = Oversize {
+  overName : String,
+  overCode : Int,
+  overMessage : Bytes,
+  overBound : Int,
+}
+
 -- | The four messages of TLS 1.2 types whose body is over the bound TLS 1.2
--- sets, each with its type code and that bound.
-overBound : List (String, Int, Bytes, Int)
-overBound = [
-  ("a hello_request of one byte", 0, handshakeOf 0 (uint8 0), 0),
-  ("a server_hello_done of one byte", 14, handshakeOf 14 (uint8 0), 0),
-  ("a client_key_exchange of 257 bytes", 16, handshakeOf 16 (garbage 257), 256),
-  (
-    "a server_key_exchange of 1065 bytes",
-    12,
-    handshakeOf 12 (garbage 1065),
-    1064,
-  ),
+-- sets.
+oversize : List Oversize
+oversize = [
+  Oversize {
+    overName = "a hello_request of one byte",
+    overCode = 0,
+    overMessage = handshakeOf 0 (uint8 0),
+    overBound = 0,
+  },
+  Oversize {
+    overName = "a server_hello_done of one byte",
+    overCode = 14,
+    overMessage = handshakeOf 14 (uint8 0),
+    overBound = 0,
+  },
+  Oversize {
+    overName = "a client_key_exchange of 257 bytes",
+    overCode = 16,
+    overMessage = handshakeOf 16 (garbage 257),
+    overBound = 256,
+  },
+  Oversize {
+    overName = "a server_key_exchange of 1065 bytes",
+    overCode = 12,
+    overMessage = handshakeOf 12 (garbage 1065),
+    overBound = 1064,
+  },
 ]
 
 test "domain: a message of a TLS 1.2 type is unexpected_message at its header before a ServerHello and in a TLS 1.3 state, whatever its length, and decode_error over its bound in a TLS 1.2 state" = withBare
   (setup peer =>
     let pin = pinOf setup
     expectRows
-      (flatMap (overBoundRows setup peer) overBound
+      (flatMap (oversizeRows setup peer) oversize
         ++ [
           refusedRow
             "an empty server_hello_done after a TLS 1.3 ServerHello (pin)"
@@ -771,13 +795,14 @@ test "domain: a message of a TLS 1.2 type is unexpected_message at its header be
             ]),
         ]))
 
--- | The rows of one message of `overBound`: before a ServerHello under each
+-- | The rows of one message of `oversize`: before a ServerHello under each
 -- floor, after a TLS 1.3 ServerHello, and after a TLS 1.2 one.
-overBoundRows : Setup ->
-  Peer ->
-  (String, Int, Bytes, Int) ->
-  List (String, Expectation)
-overBoundRows setup peer (name, code, message, bound) =
+oversizeRows : Setup -> Peer -> Oversize -> List (String, Expectation)
+oversizeRows setup peer over =
+  let name = over.overName
+  let code = over.overCode
+  let message = over.overMessage
+  let bound = over.overBound
   let floor12 = defaultOf setup
   let pin = pinOf setup
   [

@@ -492,6 +492,7 @@ keyLogLabels entropy keyLog =
    holds the master secret that the session's own bytes derive (the key
    share's private key, the ServerKeyExchange's point and the hash through
    the ClientKeyExchange). -}
+export
 masterLogged : Bytes -> Bytes -> Bytes -> String -> List Check
 masterLogged entropy server client keyLog = [
   Check {
@@ -710,6 +711,13 @@ sessionsOf text = do
   doc <- parse text
   items <- arrayOf "sessions" doc
   traverse capturedOf items
+
+-- | The sessions of the file at `path`, or why it cannot be read.
+export
+sessionsAt : (path : String) -> <FileRead path> Result String (List Captured)
+sessionsAt path = do
+  text <- mapErr (why => "could not read the sessions: \{why}") (readFile path)
+  sessionsOf text
 
 -- | Where the recording goes, under the root of the tree.
 export

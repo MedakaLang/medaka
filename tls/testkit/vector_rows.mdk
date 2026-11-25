@@ -1,0 +1,64 @@
+{- | What the tests of `lib.record_protection` and `lib.record_protection12`
+   share in reading a file of generated record vectors: a JSON file read and
+   parsed, its fields, the content pattern the generators write, the content
+   type a code names, and the outcome of a test over rows that may not have
+   been readable (`testkit.engine_session.withLoaded` is the same shape, but
+   importing it brings the engine's records into a test that reads none).
+
+   The two files differ in their rows and in what a row holds, so each test
+   keeps its own row and vector types and reads them from the `Json` this
+   module returns. -}
+import bytes.{Bytes}
+import bytes as B
+import json.{Json, asInt, get, parse}
+import list.{nub, sort}
+import test.{Expectation, fail}
+import lib.record.{ContentType(..)}
+
+-- | The field `name` of the object `doc`.
+export
+field : String -> Json -> Result String Json
+field name doc = toResult "no field \{name}" (get name doc)
+
+-- | The field `name` of the object `doc`, as an integer.
+export
+intField : String -> Json -> Result String Int
+intField name doc = do
+  v <- field name doc
+  toResult "\{name} is not an integer" (asInt v)
+
+-- | The rows the file at `path` holds, read by `read` from its JSON.
+export
+loadRows : (path : String) ->
+  (Json -> Result String a) ->
+  <FileRead path> Result String a
+loadRows path read = do
+  text <- mapErr (e => "could not read the rows: \{e}") (readFile path)
+  doc <- mapErr (e => "could not parse the rows: \{e}") (parse text)
+  read doc
+
+-- | The content of a row: `n` bytes of the generator's pattern, where byte
+-- `i` is `(mul * i + add + n) mod 256`.
+export
+contentPattern : Int -> Int -> Int -> Bytes
+contentPattern mul add n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (i => (mul * i + add + n) % 256))
+
+-- | The content type of a type code the generators use.
+export
+typeOfCode : Int -> ContentType
+typeOfCode 21 = AlertContent
+typeOfCode 22 = Handshake
+typeOfCode _ = ApplicationData
+
+-- | `body` over the rows of `loaded`, or a failure naming why they are not
+-- readable.
+export
+withRows : Result String a -> (a -> <e> Expectation) -> <e> Expectation
+withRows (Err e) _ = fail "the generated rows are not readable: \{e}"
+withRows (Ok rows) body = body rows
+
+-- | The distinct values of `pick` over `rows`, ascending.
+export
+axisOf : (a -> Int) -> List a -> List Int
+axisOf pick rows = sort (nub (map pick rows))

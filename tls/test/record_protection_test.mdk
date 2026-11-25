@@ -33,8 +33,8 @@ import array.{setInPlace}
 import bytes.{Bytes}
 import bytes as B
 import hex.{decode, encode}
-import json.{Json(..), asArray, asInt, asString, get, parse}
-import list.{drop, nub, replicate, sort}
+import json.{Json(..), asArray, asString}
+import list.{drop, nub, replicate}
 import list as L
 import string.{contains, join, lines, replaceAll, split, startsWith, unlines}
 import test.{
@@ -53,6 +53,15 @@ import xcrypto.lib.derive.{recordNonce}
 import xcrypto.lib.hkdf.{Prk, prkFromBytes}
 import xcrypto.testkit.scratch.{manifestWith, withTreeIn}
 import xcrypto.testkit.wycheproof.{asBytes}
+import testkit.vector_rows.{
+  axisOf,
+  contentPattern,
+  field,
+  intField,
+  loadRows,
+  typeOfCode,
+  withRows,
+}
 import lib.alert.{AlertDescription(..)}
 import lib.key_schedule.{nextTrafficSecret, writeIv, writeKey}
 import lib.record.{ContentType(..), Record(..), legacyRecordVersion, nextRecord}
@@ -91,17 +100,6 @@ data Vectors = Vectors {
   cases : List Row,
 }
 
-vectorsPath : Unit -> <Env "MEDAKA_ROOT"> String
-vectorsPath () = underRoot "tls/test/recorded/record_vectors.json"
-
-field : String -> Json -> Result String Json
-field name doc = toResult "no field \{name}" (get name doc)
-
-intField : String -> Json -> Result String Int
-intField name doc = do
-  v <- field name doc
-  toResult "\{name} is not an integer" (asInt v)
-
 hexField : String -> Json -> Result String Bytes
 hexField name doc = do
   v <- field name doc
@@ -136,25 +134,9 @@ vectorsOf doc = do
   rows <- traverse rowOf (toList items)
   Ok Vectors { secret = secret, mul = mul, add = add, cases = rows }
 
-loadVectors : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Vectors
-loadVectors () = do
-  text <- mapErr
-    (e => "could not read the rows: \{e}")
-    (readFile (vectorsPath ()))
-  doc <- mapErr (e => "could not parse the rows: \{e}") (parse text)
-  vectorsOf doc
-
 -- | The content of a row: `n` bytes of the generator's pattern.
 contentOf : Vectors -> Int -> Bytes
-contentOf v n =
-  B.fromArrayAssumeByteDomain
-    (arrayMakeWith n (i => (v.mul * i + v.add + n) % 256))
-
--- | The content type of an inner type code the generator uses.
-typeOfCode : Int -> ContentType
-typeOfCode 21 = AlertContent
-typeOfCode 22 = Handshake
-typeOfCode _ = ApplicationData
+contentOf v n = contentPattern v.mul v.add n
 
 -- | The traffic secret of generation 0.
 secretOf : Bytes -> Prk
@@ -243,30 +225,27 @@ updatedFailure v first r =
 
 withVectors : (Vectors -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-withVectors body = match loadVectors ()
-  Err e => fail "the generated rows are not readable: \{e}"
-  Ok v => body v
-
--- | The distinct values of `field` over the rows of `cases`, ascending.
-axis : (Row -> Int) -> List Row -> List Int
-axis field cases = sort (nub (map field cases))
+withVectors body =
+  withRows
+    (loadRows (underRoot "tls/test/recorded/record_vectors.json") vectorsOf)
+    body
 
 -- | The file holds every generation, sequence number and content length of
 -- the generator, the same number of rows at each sequence number, and the
 -- RFC 8448 secret.
 gridHolds : Vectors -> Expectation
 gridHolds v =
-  let sequences = axis (r => r.sequence) v.cases
+  let sequences = axisOf (r => r.sequence) v.cases
   let rowsAt n = count (r => r.sequence == n) v.cases
   expectAll [
-    expectEqual [0, 1, 2, 3] (axis (r => r.generation) v.cases),
+    expectEqual [0, 1, 2, 3] (axisOf (r => r.generation) v.cases),
     expectEqual
       [
         0, 1, 255, 256, 4294967295, 4294967296, 281474976710661,
         4611686018427387902
       ]
       sequences,
-    expectEqual [0, 1, 255, 16384] (axis (r => r.contentSize) v.cases),
+    expectEqual [0, 1, 255, 16384] (axisOf (r => r.contentSize) v.cases),
     expectEqual [] (filter (n => rowsAt n /= rowsAt 0) sequences),
     expectAtLeast 400 (length v.cases),
   ]
@@ -308,7 +287,7 @@ test "rows: updated, after one record per generation, resets the sequence number
     let first = secretOf v.secret
     let fresh = filter (r => r.sequence == 0) v.cases
     expectAll [
-      expectEqual [0, 1, 2, 3] (axis (r => r.generation) fresh),
+      expectEqual [0, 1, 2, 3] (axisOf (r => r.generation) fresh),
       expectEqual [] (filterMap (updatedFailure v first) fresh),
     ])
 
