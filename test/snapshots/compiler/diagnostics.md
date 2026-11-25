@@ -1,5 +1,5 @@
 # META
-source_lines=3373
+source_lines=3401
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -29,12 +29,12 @@ import types.capability_manifest.{EntryKey(..)}
 import frontend.ast.{
   Decl(..),
   Expr(..),
+  Lit(..),
   Loc(..),
   Pat,
   UsePath(..),
   UseMember(..),
   useMemberLocal,
-  letBindName,
 }
 import frontend.parser.{
   parse,
@@ -83,11 +83,12 @@ import support.ordmap.{
   omRestrict,
 }
 import frontend.exhaust.{
-  checkGuardExhaustivenessWith, collectLetBinds, topFunDefClauses
+  checkGuardExhaustivenessWith,
+  exhaustToLinesWith,
+  topFunDefClauses,
 }
-import frontend.ast_walk.{DeclBody(..), declBodies}
 import frontend.marker.{
-  localBoundNames,
+  bindsLocalName,
   preludeStandaloneShadows,
   preludeStandaloneSet,
   preludeStandaloneShadowsWith,
@@ -826,23 +827,58 @@ checkFrontDrive target roots d =
 -- variable.  The raw guard pass has no scope, so it reads a guard spelled
 -- `otherwise` as the prelude's `True` only when this is False.  Over-conservative
 -- by design: a module that binds the name loses the reading for every guard in
--- it.  An import of the name (shadow ladder rung 3/4) is not seen.
-export
+-- it, even when the binder is an unrelated parameter.  A top-level
+-- `otherwise = True` is the prelude's own binding (the same value) and does not
+-- count.  An import of the name (shadow ladder rung 3/4) is not seen.
 moduleBindsOtherwise : List Decl -> Bool
 moduleBindsOtherwise decls =
-  anyList isOtherwise (map fst (topFunDefClauses decls))
-    || anyList isOtherwise (localBoundNames decls)
-    || anyList declLetBindsOtherwise decls
+  anyList topBindsOtherwise (topFunDefClauses decls)
+    || bindsLocalName "otherwise" decls
+
+topBindsOtherwise : (String, (List Pat, Expr)) -> Bool
+topBindsOtherwise (name, (pats, body)) =
+  isOtherwise name && not (isEmpty pats && exprIsTrue body)
+
+exprIsTrue : Expr -> Bool
+exprIsTrue (ELoc _ e) = exprIsTrue e
+exprIsTrue (EDoOrigin _ e) = exprIsTrue e
+exprIsTrue (EVar "True") = True
+exprIsTrue (ELit (LBool True)) = True
+exprIsTrue _ = False
+
+-- The guard pass's question "does `decls` bind `otherwise`".  The walks behind
+-- `moduleBindsOtherwise` run on the first guard spelled `otherwise` and the
+-- answer is kept, so a module with no such guard pays for none of them.
+otherwiseBoundIn : List Decl -> Unit -> Bool
+otherwiseBoundIn decls =
+  let memo = Ref None
+  _ => memoBindsOtherwise memo decls
+
+memoBindsOtherwise : Ref (Option Bool) -> List Decl -> Bool
+memoBindsOtherwise memo decls = match !memo
+  Some bound => bound
+  None =>
+    let bound = moduleBindsOtherwise decls
+    memo := Some bound
+    bound
+
+-- The guard-exhaustiveness warnings of `checked`, with the module's own answer
+-- to whether it binds `otherwise`.  Every caller that checks a module's guards
+-- goes through this pair, so none can forget the answer.
+export
+checkedGuardWarnings : List Decl ->
+  List Decl ->
+  List (DiagCode, String, Option Loc)
+checkedGuardWarnings oracleDecls checked =
+  checkGuardExhaustivenessWith (otherwiseBoundIn checked) oracleDecls checked
+
+export
+checkedGuardLines : List Decl -> List Decl -> String
+checkedGuardLines oracleDecls checked =
+  exhaustToLinesWith (otherwiseBoundIn checked) oracleDecls checked
 
 isOtherwise : String -> Bool
 isOtherwise n = n == "otherwise"
-
-declLetBindsOtherwise : Decl -> Bool
-declLetBindsOtherwise d = anyList bodyLetBindsOtherwise (declBodies d)
-
-bodyLetBindsOtherwise : DeclBody -> Bool
-bodyLetBindsOtherwise (DeclBody _ body) =
-  anyList (b => isOtherwise (letBindName b)) (collectLetBinds body)
 
 -- `frontEnd`'s raw-tree passes over a single file: everything but the drive.
 analyzeSurface : (List String -> <e> List (String, List String)) ->
@@ -862,11 +898,7 @@ analyzeSurface exportsFor modName runtimeSrc coreSrc raw internalGuard =
   let preludeKey = Some (preludeGeneration runtimeSrc coreSrc)
   -- Oracle superset = target + prelude (runtime + core) so exhaustiveness of a
   -- multi-clause function over a prelude ADT (Result/Option/…) isn't false-flagged.
-  let guardWarns =
-    checkGuardExhaustivenessWith
-      (moduleBindsOtherwise raw)
-      (raw ++ runtimeP ++ coreP)
-      raw
+  let guardWarns = checkedGuardWarnings (raw ++ runtimeP ++ coreP) raw
   -- #1375 clause (b) / #1499: an interface method of THIS module whose name is a
   -- prelude standalone.  Unlike the guard-exhaustiveness pass above, this predicate
   -- has no surface-sugar dependency, so it reads the DESUGARED decls — a defaulted
@@ -2153,11 +2185,7 @@ rawTreeDiags passes known (mid, _, prog) =
     (passes.rpSubjectOf mid)
     known
     (mid, desugared)
-  let guardWarns =
-    checkGuardExhaustivenessWith
-      (moduleBindsOtherwise prog)
-      (imported ++ passes.rpPrelude)
-      prog
+  let guardWarns = checkedGuardWarnings (imported ++ passes.rpPrelude) prog
   -- #1375 clause (b) / #1499, per module: this module's own interface methods
   -- against the prelude standalones, named by its own module id.  Reads the
   -- DESUGARED decls, not raw — see the FLAT-half comment in `analyzeSurface`
@@ -3382,7 +3410,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "executedMainInputs" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Loc" true) (mem "Pat" false) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberLocal" false) (mem "letBindName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" false) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberLocal" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocated" false) (mem "parseResult" false) (mem "ParseError" false) (mem "parseErrorDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "checkDerives" false))))
@@ -3391,9 +3419,8 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omRestrict" false))))
-(DUse false (UseGroup ("frontend" "exhaust") ((mem "checkGuardExhaustivenessWith" false) (mem "collectLetBinds" false) (mem "topFunDefClauses" false))))
-(DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "declBodies" false))))
-(DUse false (UseGroup ("frontend" "marker") ((mem "localBoundNames" false) (mem "preludeStandaloneShadows" false) (mem "preludeStandaloneSet" false) (mem "preludeStandaloneShadowsWith" false))))
+(DUse false (UseGroup ("frontend" "exhaust") ((mem "checkGuardExhaustivenessWith" false) (mem "exhaustToLinesWith" false) (mem "topFunDefClauses" false))))
+(DUse false (UseGroup ("frontend" "marker") ((mem "bindsLocalName" false) (mem "preludeStandaloneShadows" false) (mem "preludeStandaloneSet" false) (mem "preludeStandaloneShadowsWith" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "pubSchemes" false) (mem "TcReport" true) (mem "PartialAnalysis" true) (mem "partialAnalysis" false) (mem "noEntryTables" false) (mem "publishedEntrySchemes" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true) (mem "chainFullKey" false) (mem "checkModulesChainReportFor" false) (mem "checkModulesEntryFullReportK" false) (mem "checkModulesPartialK" false) (mem "driveInputsFor" false) (mem "dropModSchemes" false) (mem "entrySplit" false) (mem "ModDiags" false) (mem "schemeLines" false) (mem "tcMsg" false))))
@@ -3504,16 +3531,28 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DFunDef false "checkDriveReport" ((PVar "chainKey") (PVar "d")) (EBlock (DoLet false false (PTuple (PVar "r") (PVar "outputs")) (EApp (EApp (EApp (EVar "checkReportOf") (EVar "NoSteps")) (EVar "chainKey")) (EVar "d"))) (DoLet false false (PVar "drive") (EMatch (ETuple (EFieldAccess (EVar "d") "fdMods") (EFieldAccess (EVar "d") "fdPairs")) (arm (PTuple (PList) (PList PWild)) () (EBlock (DoLet false false (PTuple (PVar "coreSchemes") (PVar "schemes") PWild PWild) (EApp (EVar "entrySplit") (EVar "r"))) (DoExpr (ERecordCreate "CheckDrive" ((fa "cdEntrySchemes" (EApp (EVar "pubSchemes") (EVar "schemes"))) (fa "cdCoreSchemes" (EApp (EVar "pubSchemes") (EVar "coreSchemes"))) (fa "cdOutputs" (EVar "outputs")) (fa "cdMods" (EFieldAccess (EVar "d") "fdPairs")) (fa "cdPaths" (EListLit))))))) (arm (PTuple (PVar "mods") (PVar "pairs")) () (EApp (EApp (EApp (EApp (EVar "graphCheckDrive") (EVar "r")) (EVar "outputs")) (EVar "pairs")) (EApp (EApp (EVar "map") (EVar "modIdToPath")) (EVar "mods")))))) (DoExpr (ETuple (EVar "drive") (EVar "r") (EVar "outputs")))))
 (DTypeSig true "checkFrontDrive" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FrontDriveIn") (TyTuple (TyCon "CheckDump") (TyCon "TcReport") (TyCon "DriveOutputs"))))))
 (DFunDef false "checkFrontDrive" ((PVar "target") (PVar "roots") (PVar "d")) (EBlock (DoLet false false (PTuple (PVar "drive") (PVar "r") (PVar "outputs")) (EApp (EApp (EVar "checkDriveReport") (EApp (EApp (EVar "chainKeyOf") (EVar "target")) (EVar "roots"))) (EVar "d"))) (DoLet false false (PVar "lines") (EMatch (ETuple (EFieldAccess (EVar "d") "fdMods") (EFieldAccess (EVar "d") "fdPairs")) (arm (PTuple (PList) (PList PWild)) () (EBlock (DoLet false false (PTuple PWild (PVar "schemes") PWild (PVar "tcWarns")) (EApp (EVar "entrySplit") (EVar "r"))) (DoExpr (EBinOp "++" (EApp (EVar "schemeLines") (EVar "schemes")) (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "tcWarns")))))) (arm PWild () (EListLit)))) (DoExpr (ETuple (ERecordCreate "CheckDump" ((fa "cdLines" (EVar "lines")) (fa "cdDrive" (EVar "drive")))) (EVar "r") (EVar "outputs")))))
-(DTypeSig true "moduleBindsOtherwise" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
-(DFunDef false "moduleBindsOtherwise" ((PVar "decls")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "anyList") (EVar "isOtherwise")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "topFunDefClauses") (EVar "decls")))) (EApp (EApp (EVar "anyList") (EVar "isOtherwise")) (EApp (EVar "localBoundNames") (EVar "decls")))) (EApp (EApp (EVar "anyList") (EVar "declLetBindsOtherwise")) (EVar "decls"))))
+(DTypeSig false "moduleBindsOtherwise" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
+(DFunDef false "moduleBindsOtherwise" ((PVar "decls")) (EBinOp "||" (EApp (EApp (EVar "anyList") (EVar "topBindsOtherwise")) (EApp (EVar "topFunDefClauses") (EVar "decls"))) (EApp (EApp (EVar "bindsLocalName") (ELit (LString "otherwise"))) (EVar "decls"))))
+(DTypeSig false "topBindsOtherwise" (TyFun (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyCon "Bool")))
+(DFunDef false "topBindsOtherwise" ((PTuple (PVar "name") (PTuple (PVar "pats") (PVar "body")))) (EBinOp "&&" (EApp (EVar "isOtherwise") (EVar "name")) (EApp (EVar "not") (EBinOp "&&" (EApp (EVar "isEmpty") (EVar "pats")) (EApp (EVar "exprIsTrue") (EVar "body"))))))
+(DTypeSig false "exprIsTrue" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "exprIsTrue" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "exprIsTrue") (EVar "e")))
+(DFunDef false "exprIsTrue" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "exprIsTrue") (EVar "e")))
+(DFunDef false "exprIsTrue" ((PCon "EVar" (PLit (LString "True")))) (EVar "True"))
+(DFunDef false "exprIsTrue" ((PCon "ELit" (PCon "LBool" (PCon "True")))) (EVar "True"))
+(DFunDef false "exprIsTrue" (PWild) (EVar "False"))
+(DTypeSig false "otherwiseBoundIn" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Unit") (TyCon "Bool"))))
+(DFunDef false "otherwiseBoundIn" ((PVar "decls")) (EBlock (DoLet false false (PVar "memo") (EApp (EVar "Ref") (EVar "None"))) (DoExpr (ELam (PWild) (EApp (EApp (EVar "memoBindsOtherwise") (EVar "memo")) (EVar "decls"))))))
+(DTypeSig false "memoBindsOtherwise" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool"))))
+(DFunDef false "memoBindsOtherwise" ((PVar "memo") (PVar "decls")) (EMatch (EUnOp "!" (EVar "memo")) (arm (PCon "Some" (PVar "bound")) () (EVar "bound")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "bound") (EApp (EVar "moduleBindsOtherwise") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "memo")) (EApp (EVar "Some") (EVar "bound")))) (DoExpr (EVar "bound"))))))
+(DTypeSig true "checkedGuardWarnings" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DFunDef false "checkedGuardWarnings" ((PVar "oracleDecls") (PVar "checked")) (EApp (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EApp (EVar "otherwiseBoundIn") (EVar "checked"))) (EVar "oracleDecls")) (EVar "checked")))
+(DTypeSig true "checkedGuardLines" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
+(DFunDef false "checkedGuardLines" ((PVar "oracleDecls") (PVar "checked")) (EApp (EApp (EApp (EVar "exhaustToLinesWith") (EApp (EVar "otherwiseBoundIn") (EVar "checked"))) (EVar "oracleDecls")) (EVar "checked")))
 (DTypeSig false "isOtherwise" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isOtherwise" ((PVar "n")) (EBinOp "==" (EVar "n") (ELit (LString "otherwise"))))
-(DTypeSig false "declLetBindsOtherwise" (TyFun (TyCon "Decl") (TyCon "Bool")))
-(DFunDef false "declLetBindsOtherwise" ((PVar "d")) (EApp (EApp (EVar "anyList") (EVar "bodyLetBindsOtherwise")) (EApp (EVar "declBodies") (EVar "d"))))
-(DTypeSig false "bodyLetBindsOtherwise" (TyFun (TyCon "DeclBody") (TyCon "Bool")))
-(DFunDef false "bodyLetBindsOtherwise" ((PCon "DeclBody" PWild (PVar "body"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "b")) (EApp (EVar "isOtherwise") (EApp (EVar "letBindName") (EVar "b"))))) (EApp (EVar "collectLetBinds") (EVar "body"))))
 (DTypeSig false "analyzeSurface" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyCon "SurfaceAnalysis")))))))))
-(DFunDef false "analyzeSurface" ((PVar "exportsFor") (PVar "modName") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "raw") (PVar "internalGuard")) (EBlock (DoLet false false (PVar "desugared") (EApp (EVar "desugar") (EVar "raw"))) (DoLet false false (PVar "runtimeP") (EApp (EVar "desugaredPrelude") (EVar "runtimeSrc"))) (DoLet false false (PVar "coreP") (EApp (EVar "desugaredPrelude") (EVar "coreSrc"))) (DoLet false false (PVar "preludeKey") (EApp (EVar "Some") (EApp (EApp (EVar "preludeGeneration") (EVar "runtimeSrc")) (EVar "coreSrc")))) (DoLet false false (PVar "guardWarns") (EApp (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EApp (EVar "moduleBindsOtherwise") (EVar "raw"))) (EBinOp "++" (EBinOp "++" (EVar "raw") (EVar "runtimeP")) (EVar "coreP"))) (EVar "raw"))) (DoLet false false (PVar "shadowWarns") (EApp (EApp (EVar "preludeStandaloneShadows") (EBinOp "++" (EVar "runtimeP") (EVar "coreP"))) (EVar "desugared"))) (DoLet false false (PVar "deriveDiags") (EApp (EApp (EVar "map") (EVar "deriveErrToDiag")) (EApp (EVar "checkDerives") (EVar "raw")))) (DoLet false false (PVar "resErrs") (EApp (EApp (EVar "hintResErrors") (EVar "exportsFor")) (EApp (EApp (EApp (EApp (EVar "resolveProgramG2") (EVar "internalGuard")) (EVar "runtimeP")) (EVar "coreP")) (EVar "desugared")))) (DoLet false false (PVar "resDiags") (EApp (EApp (EVar "map") (EVar "diagOfResError")) (EVar "resErrs"))) (DoLet false false (PVar "guardDiags") (EApp (EApp (EVar "map") (EVar "guardWarnToDiag")) (EVar "guardWarns"))) (DoLet false false (PVar "shadowDiags") (EApp (EApp (EVar "map") (EApp (EVar "preludeShadowWarnToDiag") (EVar "modName"))) (EVar "shadowWarns"))) (DoLet false false (PVar "clean") (EMatch (EVar "resErrs") (arm (PList) () (EVar "True")) (arm PWild () (EVar "False")))) (DoExpr (ERecordCreate "SurfaceAnalysis" ((fa "surfaceDiags" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "deriveDiags") (EVar "guardDiags")) (EVar "shadowDiags")) (EVar "resDiags"))) (fa "resolveClean" (EVar "clean")) (fa "surfaceDesugared" (EVar "desugared")) (fa "surfaceRuntimeP" (EVar "runtimeP")) (fa "surfaceCoreP" (EVar "coreP")) (fa "surfacePreludeKey" (EVar "preludeKey")))))))
+(DFunDef false "analyzeSurface" ((PVar "exportsFor") (PVar "modName") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "raw") (PVar "internalGuard")) (EBlock (DoLet false false (PVar "desugared") (EApp (EVar "desugar") (EVar "raw"))) (DoLet false false (PVar "runtimeP") (EApp (EVar "desugaredPrelude") (EVar "runtimeSrc"))) (DoLet false false (PVar "coreP") (EApp (EVar "desugaredPrelude") (EVar "coreSrc"))) (DoLet false false (PVar "preludeKey") (EApp (EVar "Some") (EApp (EApp (EVar "preludeGeneration") (EVar "runtimeSrc")) (EVar "coreSrc")))) (DoLet false false (PVar "guardWarns") (EApp (EApp (EVar "checkedGuardWarnings") (EBinOp "++" (EBinOp "++" (EVar "raw") (EVar "runtimeP")) (EVar "coreP"))) (EVar "raw"))) (DoLet false false (PVar "shadowWarns") (EApp (EApp (EVar "preludeStandaloneShadows") (EBinOp "++" (EVar "runtimeP") (EVar "coreP"))) (EVar "desugared"))) (DoLet false false (PVar "deriveDiags") (EApp (EApp (EVar "map") (EVar "deriveErrToDiag")) (EApp (EVar "checkDerives") (EVar "raw")))) (DoLet false false (PVar "resErrs") (EApp (EApp (EVar "hintResErrors") (EVar "exportsFor")) (EApp (EApp (EApp (EApp (EVar "resolveProgramG2") (EVar "internalGuard")) (EVar "runtimeP")) (EVar "coreP")) (EVar "desugared")))) (DoLet false false (PVar "resDiags") (EApp (EApp (EVar "map") (EVar "diagOfResError")) (EVar "resErrs"))) (DoLet false false (PVar "guardDiags") (EApp (EApp (EVar "map") (EVar "guardWarnToDiag")) (EVar "guardWarns"))) (DoLet false false (PVar "shadowDiags") (EApp (EApp (EVar "map") (EApp (EVar "preludeShadowWarnToDiag") (EVar "modName"))) (EVar "shadowWarns"))) (DoLet false false (PVar "clean") (EMatch (EVar "resErrs") (arm (PList) () (EVar "True")) (arm PWild () (EVar "False")))) (DoExpr (ERecordCreate "SurfaceAnalysis" ((fa "surfaceDiags" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "deriveDiags") (EVar "guardDiags")) (EVar "shadowDiags")) (EVar "resDiags"))) (fa "resolveClean" (EVar "clean")) (fa "surfaceDesugared" (EVar "desugared")) (fa "surfaceRuntimeP" (EVar "runtimeP")) (fa "surfaceCoreP" (EVar "coreP")) (fa "surfacePreludeKey" (EVar "preludeKey")))))))
 (DTypeSig true "surfaceErrors" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
 (DFunDef false "surfaceErrors" ((PVar "exportsFor") (PVar "runtimeP") (PVar "coreP") (PVar "raw") (PVar "desugared") (PVar "internalGuard")) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "deriveErrToDiag")) (EApp (EVar "checkDerives") (EVar "raw"))) (EApp (EApp (EVar "map") (EVar "diagOfResError")) (EApp (EApp (EVar "hintResErrors") (EVar "exportsFor")) (EApp (EApp (EApp (EApp (EVar "resolveProgramG2") (EVar "internalGuard")) (EVar "runtimeP")) (EVar "coreP")) (EVar "desugared"))))))
 (DTypeSig false "tcHalfOfPerModule" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))) (TyApp (TyCon "List") (TyCon "Diag"))))
@@ -3689,7 +3728,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DTypeSig false "foldModuleTc" (TyFun (TyCon "RawPasses") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))))))
 (DFunDef false "foldModuleTc" ((PVar "passes") (PVar "graph") (PVar "k0") (PVar "i0") (PVar "ms0") (PVar "b0")) (ELetGroup ((lgb "go" (clause (PWild PWild (PList) (PVar "buckets")) (EVar "buckets")) (clause ((PVar "known") (PVar "ids") (PCons (PTuple (PVar "mid") (PVar "path") (PVar "prog")) (PVar "rest")) (PVar "buckets")) (EBlock (DoLet false false (PVar "sibling") (EApp (EVar "isSome") (EApp (EFieldAccess (EVar "passes") "rpSubjectOf") (EVar "mid")))) (DoLet false false (PTuple (PVar "rawDiags") (PVar "exp") (PVar "ident")) (EApp (EApp (EApp (EApp (EApp (EVar "servedPass") (EVar "FoldKind")) (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EApp (EVar "joinNl") (EListLit (EVar "k") (EApp (EVar "boolKey") (EVar "sibling")))))) (EVar "graph"))) (EVar "ids")) (ETuple (EVar "mid") (EVar "path") (EVar "prog"))) (ELam (PWild) (EApp (EApp (EApp (EVar "rawTreeDiags") (EVar "passes")) (EVar "known")) (ETuple (EVar "mid") (EVar "path") (EVar "prog")))))) (DoLet false false (PTuple (PVar "tcErrs") (PVar "tcWarns")) (EApp (EApp (EVar "optionOr") (ETuple (EListLit) (EListLit))) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "passes") "rpTc")))) (DoLet false false (PVar "tcReported") (EMatch (EApp (EApp (EVar "lookupBucket") (EVar "path")) (EVar "buckets")) (arm (PCon "Some" (PVar "existing")) () (EApp (EVar "not") (EApp (EVar "resolveRejected") (EVar "existing")))) (arm (PCon "None") () (EVar "True")))) (DoLet false false (PVar "errDiags") (EIf (EVar "tcReported") (EApp (EApp (EVar "map") (EVar "diagOfTypeError")) (EVar "tcErrs")) (EListLit))) (DoLet false false (PVar "warnDiags") (EIf (EVar "tcReported") (EApp (EApp (EVar "map") (EVar "diagOfTypeWarning")) (EVar "tcWarns")) (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "exp") "modId")) (EVar "exp")) (EVar "known"))) (EApp (EApp (EApp (EVar "withIdentity") (EVar "mid")) (EVar "ident")) (EVar "ids"))) (EVar "rest")) (EApp (EApp (EApp (EVar "pushDiags") (EVar "path")) (EBinOp "++" (EBinOp "++" (EVar "rawDiags") (EVar "errDiags")) (EVar "warnDiags"))) (EVar "buckets")))))))) (EApp (EApp (EApp (EApp (EVar "go") (EVar "k0")) (EVar "i0")) (EVar "ms0")) (EVar "b0"))))
 (DTypeSig false "rawTreeDiags" (TyFun (TyCon "RawPasses") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "ModuleExports"))))))
-(DFunDef false "rawTreeDiags" ((PVar "passes") (PVar "known") (PTuple (PVar "mid") PWild (PVar "prog"))) (EBlock (DoLet false false (PVar "desugared") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "passes") "rpDesugared")))) (DoLet false false (PTuple (PVar "imported") (PVar "exp")) (EApp (EApp (EApp (EApp (EApp (EVar "importedCtorDeclsStep") (EFieldAccess (EVar "passes") "rpCoreExports")) (EFieldAccess (EVar "passes") "rpPool")) (EApp (EFieldAccess (EVar "passes") "rpSubjectOf") (EVar "mid"))) (EVar "known")) (ETuple (EVar "mid") (EVar "desugared")))) (DoLet false false (PVar "guardWarns") (EApp (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EApp (EVar "moduleBindsOtherwise") (EVar "prog"))) (EBinOp "++" (EVar "imported") (EFieldAccess (EVar "passes") "rpPrelude"))) (EVar "prog"))) (DoLet false false (PVar "shadowDiags") (EApp (EApp (EVar "map") (EApp (EVar "preludeShadowWarnToDiag") (EVar "mid"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EFieldAccess (EVar "passes") "rpShadowPool")) (EVar "desugared")))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "deriveErrToDiag")) (EApp (EVar "checkDerives") (EVar "prog"))) (EApp (EApp (EVar "map") (EVar "guardWarnToDiag")) (EVar "guardWarns"))) (EVar "shadowDiags")) (EVar "exp")))))
+(DFunDef false "rawTreeDiags" ((PVar "passes") (PVar "known") (PTuple (PVar "mid") PWild (PVar "prog"))) (EBlock (DoLet false false (PVar "desugared") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "passes") "rpDesugared")))) (DoLet false false (PTuple (PVar "imported") (PVar "exp")) (EApp (EApp (EApp (EApp (EApp (EVar "importedCtorDeclsStep") (EFieldAccess (EVar "passes") "rpCoreExports")) (EFieldAccess (EVar "passes") "rpPool")) (EApp (EFieldAccess (EVar "passes") "rpSubjectOf") (EVar "mid"))) (EVar "known")) (ETuple (EVar "mid") (EVar "desugared")))) (DoLet false false (PVar "guardWarns") (EApp (EApp (EVar "checkedGuardWarnings") (EBinOp "++" (EVar "imported") (EFieldAccess (EVar "passes") "rpPrelude"))) (EVar "prog"))) (DoLet false false (PVar "shadowDiags") (EApp (EApp (EVar "map") (EApp (EVar "preludeShadowWarnToDiag") (EVar "mid"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EFieldAccess (EVar "passes") "rpShadowPool")) (EVar "desugared")))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "deriveErrToDiag")) (EApp (EVar "checkDerives") (EVar "prog"))) (EApp (EApp (EVar "map") (EVar "guardWarnToDiag")) (EVar "guardWarns"))) (EVar "shadowDiags")) (EVar "exp")))))
 (DData Private "PassKey" () ((variant "PassKey" (ConNamed (field "pkGraph" (TyCon "String")) (field "pkPath" (TyCon "String")) (field "pkSource" (TyCon "String")) (field "pkImports" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Int"))))))) ())
 (DImpl true "Eq" ((TyCon "PassKey")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "PassKey" ((rf "pkGraph" (PVar "$der$a0")) (rf "pkPath" (PVar "$der$a1")) (rf "pkSource" (PVar "$der$a2")) (rf "pkImports" (PVar "$der$a3"))) false) (PRec "PassKey" ((rf "pkGraph" (PVar "$der$b0")) (rf "pkPath" (PVar "$der$b1")) (rf "pkSource" (PVar "$der$b2")) (rf "pkImports" (PVar "$der$b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
 (DData Private "PassEntry" () ((variant "PassEntry" (ConNamed (field "peKey" (TyCon "PassKey")) (field "peIdentity" (TyCon "Int")) (field "peDiags" (TyApp (TyCon "List") (TyCon "Diag"))) (field "peExports" (TyCon "ModuleExports"))))) ())
@@ -3934,7 +3973,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "executedMainInputs" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Loc" true) (mem "Pat" false) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberLocal" false) (mem "letBindName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" false) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberLocal" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocated" false) (mem "parseResult" false) (mem "ParseError" false) (mem "parseErrorDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "checkDerives" false))))
@@ -3943,9 +3982,8 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omRestrict" false))))
-(DUse false (UseGroup ("frontend" "exhaust") ((mem "checkGuardExhaustivenessWith" false) (mem "collectLetBinds" false) (mem "topFunDefClauses" false))))
-(DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "declBodies" false))))
-(DUse false (UseGroup ("frontend" "marker") ((mem "localBoundNames" false) (mem "preludeStandaloneShadows" false) (mem "preludeStandaloneSet" false) (mem "preludeStandaloneShadowsWith" false))))
+(DUse false (UseGroup ("frontend" "exhaust") ((mem "checkGuardExhaustivenessWith" false) (mem "exhaustToLinesWith" false) (mem "topFunDefClauses" false))))
+(DUse false (UseGroup ("frontend" "marker") ((mem "bindsLocalName" false) (mem "preludeStandaloneShadows" false) (mem "preludeStandaloneSet" false) (mem "preludeStandaloneShadowsWith" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "pubSchemes" false) (mem "TcReport" true) (mem "PartialAnalysis" true) (mem "partialAnalysis" false) (mem "noEntryTables" false) (mem "publishedEntrySchemes" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true) (mem "chainFullKey" false) (mem "checkModulesChainReportFor" false) (mem "checkModulesEntryFullReportK" false) (mem "checkModulesPartialK" false) (mem "driveInputsFor" false) (mem "dropModSchemes" false) (mem "entrySplit" false) (mem "ModDiags" false) (mem "schemeLines" false) (mem "tcMsg" false))))
@@ -4056,16 +4094,28 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DFunDef false "checkDriveReport" ((PVar "chainKey") (PVar "d")) (EBlock (DoLet false false (PTuple (PVar "r") (PVar "outputs")) (EApp (EApp (EApp (EVar "checkReportOf") (EVar "NoSteps")) (EVar "chainKey")) (EVar "d"))) (DoLet false false (PVar "drive") (EMatch (ETuple (EFieldAccess (EVar "d") "fdMods") (EFieldAccess (EVar "d") "fdPairs")) (arm (PTuple (PList) (PList PWild)) () (EBlock (DoLet false false (PTuple (PVar "coreSchemes") (PVar "schemes") PWild PWild) (EApp (EVar "entrySplit") (EVar "r"))) (DoExpr (ERecordCreate "CheckDrive" ((fa "cdEntrySchemes" (EApp (EVar "pubSchemes") (EVar "schemes"))) (fa "cdCoreSchemes" (EApp (EVar "pubSchemes") (EVar "coreSchemes"))) (fa "cdOutputs" (EVar "outputs")) (fa "cdMods" (EFieldAccess (EVar "d") "fdPairs")) (fa "cdPaths" (EListLit))))))) (arm (PTuple (PVar "mods") (PVar "pairs")) () (EApp (EApp (EApp (EApp (EVar "graphCheckDrive") (EVar "r")) (EVar "outputs")) (EVar "pairs")) (EApp (EApp (EMethodRef "map") (EVar "modIdToPath")) (EVar "mods")))))) (DoExpr (ETuple (EVar "drive") (EVar "r") (EVar "outputs")))))
 (DTypeSig true "checkFrontDrive" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FrontDriveIn") (TyTuple (TyCon "CheckDump") (TyCon "TcReport") (TyCon "DriveOutputs"))))))
 (DFunDef false "checkFrontDrive" ((PVar "target") (PVar "roots") (PVar "d")) (EBlock (DoLet false false (PTuple (PVar "drive") (PVar "r") (PVar "outputs")) (EApp (EApp (EVar "checkDriveReport") (EApp (EApp (EVar "chainKeyOf") (EVar "target")) (EVar "roots"))) (EVar "d"))) (DoLet false false (PVar "lines") (EMatch (ETuple (EFieldAccess (EVar "d") "fdMods") (EFieldAccess (EVar "d") "fdPairs")) (arm (PTuple (PList) (PList PWild)) () (EBlock (DoLet false false (PTuple PWild (PVar "schemes") PWild (PVar "tcWarns")) (EApp (EVar "entrySplit") (EVar "r"))) (DoExpr (EBinOp "++" (EApp (EVar "schemeLines") (EVar "schemes")) (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "tcWarns")))))) (arm PWild () (EListLit)))) (DoExpr (ETuple (ERecordCreate "CheckDump" ((fa "cdLines" (EVar "lines")) (fa "cdDrive" (EVar "drive")))) (EVar "r") (EVar "outputs")))))
-(DTypeSig true "moduleBindsOtherwise" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
-(DFunDef false "moduleBindsOtherwise" ((PVar "decls")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "anyList") (EVar "isOtherwise")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "topFunDefClauses") (EVar "decls")))) (EApp (EApp (EVar "anyList") (EVar "isOtherwise")) (EApp (EVar "localBoundNames") (EVar "decls")))) (EApp (EApp (EVar "anyList") (EVar "declLetBindsOtherwise")) (EVar "decls"))))
+(DTypeSig false "moduleBindsOtherwise" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
+(DFunDef false "moduleBindsOtherwise" ((PVar "decls")) (EBinOp "||" (EApp (EApp (EVar "anyList") (EVar "topBindsOtherwise")) (EApp (EVar "topFunDefClauses") (EVar "decls"))) (EApp (EApp (EVar "bindsLocalName") (ELit (LString "otherwise"))) (EVar "decls"))))
+(DTypeSig false "topBindsOtherwise" (TyFun (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyCon "Bool")))
+(DFunDef false "topBindsOtherwise" ((PTuple (PVar "name") (PTuple (PVar "pats") (PVar "body")))) (EBinOp "&&" (EApp (EVar "isOtherwise") (EVar "name")) (EApp (EVar "not") (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EVar "pats")) (EApp (EVar "exprIsTrue") (EVar "body"))))))
+(DTypeSig false "exprIsTrue" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "exprIsTrue" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "exprIsTrue") (EVar "e")))
+(DFunDef false "exprIsTrue" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "exprIsTrue") (EVar "e")))
+(DFunDef false "exprIsTrue" ((PCon "EVar" (PLit (LString "True")))) (EVar "True"))
+(DFunDef false "exprIsTrue" ((PCon "ELit" (PCon "LBool" (PCon "True")))) (EVar "True"))
+(DFunDef false "exprIsTrue" (PWild) (EVar "False"))
+(DTypeSig false "otherwiseBoundIn" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Unit") (TyCon "Bool"))))
+(DFunDef false "otherwiseBoundIn" ((PVar "decls")) (EBlock (DoLet false false (PVar "memo") (EApp (EVar "Ref") (EVar "None"))) (DoExpr (ELam (PWild) (EApp (EApp (EVar "memoBindsOtherwise") (EVar "memo")) (EVar "decls"))))))
+(DTypeSig false "memoBindsOtherwise" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool"))))
+(DFunDef false "memoBindsOtherwise" ((PVar "memo") (PVar "decls")) (EMatch (EUnOp "!" (EVar "memo")) (arm (PCon "Some" (PVar "bound")) () (EVar "bound")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "bound") (EApp (EVar "moduleBindsOtherwise") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "memo")) (EApp (EVar "Some") (EVar "bound")))) (DoExpr (EVar "bound"))))))
+(DTypeSig true "checkedGuardWarnings" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DFunDef false "checkedGuardWarnings" ((PVar "oracleDecls") (PVar "checked")) (EApp (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EApp (EVar "otherwiseBoundIn") (EVar "checked"))) (EVar "oracleDecls")) (EVar "checked")))
+(DTypeSig true "checkedGuardLines" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
+(DFunDef false "checkedGuardLines" ((PVar "oracleDecls") (PVar "checked")) (EApp (EApp (EApp (EVar "exhaustToLinesWith") (EApp (EVar "otherwiseBoundIn") (EVar "checked"))) (EVar "oracleDecls")) (EVar "checked")))
 (DTypeSig false "isOtherwise" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isOtherwise" ((PVar "n")) (EBinOp "==" (EVar "n") (ELit (LString "otherwise"))))
-(DTypeSig false "declLetBindsOtherwise" (TyFun (TyCon "Decl") (TyCon "Bool")))
-(DFunDef false "declLetBindsOtherwise" ((PVar "d")) (EApp (EApp (EVar "anyList") (EVar "bodyLetBindsOtherwise")) (EApp (EVar "declBodies") (EVar "d"))))
-(DTypeSig false "bodyLetBindsOtherwise" (TyFun (TyCon "DeclBody") (TyCon "Bool")))
-(DFunDef false "bodyLetBindsOtherwise" ((PCon "DeclBody" PWild (PVar "body"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "b")) (EApp (EVar "isOtherwise") (EApp (EVar "letBindName") (EVar "b"))))) (EApp (EVar "collectLetBinds") (EVar "body"))))
 (DTypeSig false "analyzeSurface" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyCon "SurfaceAnalysis")))))))))
-(DFunDef false "analyzeSurface" ((PVar "exportsFor") (PVar "modName") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "raw") (PVar "internalGuard")) (EBlock (DoLet false false (PVar "desugared") (EApp (EVar "desugar") (EVar "raw"))) (DoLet false false (PVar "runtimeP") (EApp (EVar "desugaredPrelude") (EVar "runtimeSrc"))) (DoLet false false (PVar "coreP") (EApp (EVar "desugaredPrelude") (EVar "coreSrc"))) (DoLet false false (PVar "preludeKey") (EApp (EVar "Some") (EApp (EApp (EVar "preludeGeneration") (EVar "runtimeSrc")) (EVar "coreSrc")))) (DoLet false false (PVar "guardWarns") (EApp (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EApp (EVar "moduleBindsOtherwise") (EVar "raw"))) (EBinOp "++" (EBinOp "++" (EVar "raw") (EVar "runtimeP")) (EVar "coreP"))) (EVar "raw"))) (DoLet false false (PVar "shadowWarns") (EApp (EApp (EVar "preludeStandaloneShadows") (EBinOp "++" (EVar "runtimeP") (EVar "coreP"))) (EVar "desugared"))) (DoLet false false (PVar "deriveDiags") (EApp (EApp (EMethodRef "map") (EVar "deriveErrToDiag")) (EApp (EVar "checkDerives") (EVar "raw")))) (DoLet false false (PVar "resErrs") (EApp (EApp (EVar "hintResErrors") (EVar "exportsFor")) (EApp (EApp (EApp (EApp (EVar "resolveProgramG2") (EVar "internalGuard")) (EVar "runtimeP")) (EVar "coreP")) (EVar "desugared")))) (DoLet false false (PVar "resDiags") (EApp (EApp (EMethodRef "map") (EVar "diagOfResError")) (EVar "resErrs"))) (DoLet false false (PVar "guardDiags") (EApp (EApp (EMethodRef "map") (EVar "guardWarnToDiag")) (EVar "guardWarns"))) (DoLet false false (PVar "shadowDiags") (EApp (EApp (EMethodRef "map") (EApp (EVar "preludeShadowWarnToDiag") (EVar "modName"))) (EVar "shadowWarns"))) (DoLet false false (PVar "clean") (EMatch (EVar "resErrs") (arm (PList) () (EVar "True")) (arm PWild () (EVar "False")))) (DoExpr (ERecordCreate "SurfaceAnalysis" ((fa "surfaceDiags" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "deriveDiags") (EVar "guardDiags")) (EVar "shadowDiags")) (EVar "resDiags"))) (fa "resolveClean" (EVar "clean")) (fa "surfaceDesugared" (EVar "desugared")) (fa "surfaceRuntimeP" (EVar "runtimeP")) (fa "surfaceCoreP" (EVar "coreP")) (fa "surfacePreludeKey" (EVar "preludeKey")))))))
+(DFunDef false "analyzeSurface" ((PVar "exportsFor") (PVar "modName") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "raw") (PVar "internalGuard")) (EBlock (DoLet false false (PVar "desugared") (EApp (EVar "desugar") (EVar "raw"))) (DoLet false false (PVar "runtimeP") (EApp (EVar "desugaredPrelude") (EVar "runtimeSrc"))) (DoLet false false (PVar "coreP") (EApp (EVar "desugaredPrelude") (EVar "coreSrc"))) (DoLet false false (PVar "preludeKey") (EApp (EVar "Some") (EApp (EApp (EVar "preludeGeneration") (EVar "runtimeSrc")) (EVar "coreSrc")))) (DoLet false false (PVar "guardWarns") (EApp (EApp (EVar "checkedGuardWarnings") (EBinOp "++" (EBinOp "++" (EVar "raw") (EVar "runtimeP")) (EVar "coreP"))) (EVar "raw"))) (DoLet false false (PVar "shadowWarns") (EApp (EApp (EVar "preludeStandaloneShadows") (EBinOp "++" (EVar "runtimeP") (EVar "coreP"))) (EVar "desugared"))) (DoLet false false (PVar "deriveDiags") (EApp (EApp (EMethodRef "map") (EVar "deriveErrToDiag")) (EApp (EVar "checkDerives") (EVar "raw")))) (DoLet false false (PVar "resErrs") (EApp (EApp (EVar "hintResErrors") (EVar "exportsFor")) (EApp (EApp (EApp (EApp (EVar "resolveProgramG2") (EVar "internalGuard")) (EVar "runtimeP")) (EVar "coreP")) (EVar "desugared")))) (DoLet false false (PVar "resDiags") (EApp (EApp (EMethodRef "map") (EVar "diagOfResError")) (EVar "resErrs"))) (DoLet false false (PVar "guardDiags") (EApp (EApp (EMethodRef "map") (EVar "guardWarnToDiag")) (EVar "guardWarns"))) (DoLet false false (PVar "shadowDiags") (EApp (EApp (EMethodRef "map") (EApp (EVar "preludeShadowWarnToDiag") (EVar "modName"))) (EVar "shadowWarns"))) (DoLet false false (PVar "clean") (EMatch (EVar "resErrs") (arm (PList) () (EVar "True")) (arm PWild () (EVar "False")))) (DoExpr (ERecordCreate "SurfaceAnalysis" ((fa "surfaceDiags" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "deriveDiags") (EVar "guardDiags")) (EVar "shadowDiags")) (EVar "resDiags"))) (fa "resolveClean" (EVar "clean")) (fa "surfaceDesugared" (EVar "desugared")) (fa "surfaceRuntimeP" (EVar "runtimeP")) (fa "surfaceCoreP" (EVar "coreP")) (fa "surfacePreludeKey" (EVar "preludeKey")))))))
 (DTypeSig true "surfaceErrors" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
 (DFunDef false "surfaceErrors" ((PVar "exportsFor") (PVar "runtimeP") (PVar "coreP") (PVar "raw") (PVar "desugared") (PVar "internalGuard")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "deriveErrToDiag")) (EApp (EVar "checkDerives") (EVar "raw"))) (EApp (EApp (EMethodRef "map") (EVar "diagOfResError")) (EApp (EApp (EVar "hintResErrors") (EVar "exportsFor")) (EApp (EApp (EApp (EApp (EVar "resolveProgramG2") (EVar "internalGuard")) (EVar "runtimeP")) (EVar "coreP")) (EVar "desugared"))))))
 (DTypeSig false "tcHalfOfPerModule" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))) (TyApp (TyCon "List") (TyCon "Diag"))))
@@ -4241,7 +4291,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DTypeSig false "foldModuleTc" (TyFun (TyCon "RawPasses") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))))))
 (DFunDef false "foldModuleTc" ((PVar "passes") (PVar "graph") (PVar "k0") (PVar "i0") (PVar "ms0") (PVar "b0")) (ELetGroup ((lgb "go" (clause (PWild PWild (PList) (PVar "buckets")) (EVar "buckets")) (clause ((PVar "known") (PVar "ids") (PCons (PTuple (PVar "mid") (PVar "path") (PVar "prog")) (PVar "rest")) (PVar "buckets")) (EBlock (DoLet false false (PVar "sibling") (EApp (EVar "isSome") (EApp (EFieldAccess (EVar "passes") "rpSubjectOf") (EVar "mid")))) (DoLet false false (PTuple (PVar "rawDiags") (PVar "exp") (PVar "ident")) (EApp (EApp (EApp (EApp (EApp (EVar "servedPass") (EVar "FoldKind")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EApp (EVar "joinNl") (EListLit (EVar "k") (EApp (EVar "boolKey") (EVar "sibling")))))) (EVar "graph"))) (EVar "ids")) (ETuple (EVar "mid") (EVar "path") (EVar "prog"))) (ELam (PWild) (EApp (EApp (EApp (EVar "rawTreeDiags") (EVar "passes")) (EVar "known")) (ETuple (EVar "mid") (EVar "path") (EVar "prog")))))) (DoLet false false (PTuple (PVar "tcErrs") (PVar "tcWarns")) (EApp (EApp (EVar "optionOr") (ETuple (EListLit) (EListLit))) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "passes") "rpTc")))) (DoLet false false (PVar "tcReported") (EMatch (EApp (EApp (EVar "lookupBucket") (EVar "path")) (EVar "buckets")) (arm (PCon "Some" (PVar "existing")) () (EApp (EVar "not") (EApp (EVar "resolveRejected") (EVar "existing")))) (arm (PCon "None") () (EVar "True")))) (DoLet false false (PVar "errDiags") (EIf (EVar "tcReported") (EApp (EApp (EMethodRef "map") (EVar "diagOfTypeError")) (EVar "tcErrs")) (EListLit))) (DoLet false false (PVar "warnDiags") (EIf (EVar "tcReported") (EApp (EApp (EMethodRef "map") (EVar "diagOfTypeWarning")) (EVar "tcWarns")) (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "exp") "modId")) (EVar "exp")) (EVar "known"))) (EApp (EApp (EApp (EVar "withIdentity") (EVar "mid")) (EVar "ident")) (EVar "ids"))) (EVar "rest")) (EApp (EApp (EApp (EVar "pushDiags") (EVar "path")) (EBinOp "++" (EBinOp "++" (EVar "rawDiags") (EVar "errDiags")) (EVar "warnDiags"))) (EVar "buckets")))))))) (EApp (EApp (EApp (EApp (EVar "go") (EVar "k0")) (EVar "i0")) (EVar "ms0")) (EVar "b0"))))
 (DTypeSig false "rawTreeDiags" (TyFun (TyCon "RawPasses") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "ModuleExports"))))))
-(DFunDef false "rawTreeDiags" ((PVar "passes") (PVar "known") (PTuple (PVar "mid") PWild (PVar "prog"))) (EBlock (DoLet false false (PVar "desugared") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "passes") "rpDesugared")))) (DoLet false false (PTuple (PVar "imported") (PVar "exp")) (EApp (EApp (EApp (EApp (EApp (EVar "importedCtorDeclsStep") (EFieldAccess (EVar "passes") "rpCoreExports")) (EFieldAccess (EVar "passes") "rpPool")) (EApp (EFieldAccess (EVar "passes") "rpSubjectOf") (EVar "mid"))) (EVar "known")) (ETuple (EVar "mid") (EVar "desugared")))) (DoLet false false (PVar "guardWarns") (EApp (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EApp (EVar "moduleBindsOtherwise") (EVar "prog"))) (EBinOp "++" (EVar "imported") (EFieldAccess (EVar "passes") "rpPrelude"))) (EVar "prog"))) (DoLet false false (PVar "shadowDiags") (EApp (EApp (EMethodRef "map") (EApp (EVar "preludeShadowWarnToDiag") (EVar "mid"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EFieldAccess (EVar "passes") "rpShadowPool")) (EVar "desugared")))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "deriveErrToDiag")) (EApp (EVar "checkDerives") (EVar "prog"))) (EApp (EApp (EMethodRef "map") (EVar "guardWarnToDiag")) (EVar "guardWarns"))) (EVar "shadowDiags")) (EVar "exp")))))
+(DFunDef false "rawTreeDiags" ((PVar "passes") (PVar "known") (PTuple (PVar "mid") PWild (PVar "prog"))) (EBlock (DoLet false false (PVar "desugared") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "passes") "rpDesugared")))) (DoLet false false (PTuple (PVar "imported") (PVar "exp")) (EApp (EApp (EApp (EApp (EApp (EVar "importedCtorDeclsStep") (EFieldAccess (EVar "passes") "rpCoreExports")) (EFieldAccess (EVar "passes") "rpPool")) (EApp (EFieldAccess (EVar "passes") "rpSubjectOf") (EVar "mid"))) (EVar "known")) (ETuple (EVar "mid") (EVar "desugared")))) (DoLet false false (PVar "guardWarns") (EApp (EApp (EVar "checkedGuardWarnings") (EBinOp "++" (EVar "imported") (EFieldAccess (EVar "passes") "rpPrelude"))) (EVar "prog"))) (DoLet false false (PVar "shadowDiags") (EApp (EApp (EMethodRef "map") (EApp (EVar "preludeShadowWarnToDiag") (EVar "mid"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EFieldAccess (EVar "passes") "rpShadowPool")) (EVar "desugared")))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "deriveErrToDiag")) (EApp (EVar "checkDerives") (EVar "prog"))) (EApp (EApp (EMethodRef "map") (EVar "guardWarnToDiag")) (EVar "guardWarns"))) (EVar "shadowDiags")) (EVar "exp")))))
 (DData Private "PassKey" () ((variant "PassKey" (ConNamed (field "pkGraph" (TyCon "String")) (field "pkPath" (TyCon "String")) (field "pkSource" (TyCon "String")) (field "pkImports" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Int"))))))) ())
 (DImpl true "Eq" ((TyCon "PassKey")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "PassKey" ((rf "pkGraph" (PVar "$der$a0")) (rf "pkPath" (PVar "$der$a1")) (rf "pkSource" (PVar "$der$a2")) (rf "pkImports" (PVar "$der$a3"))) false) (PRec "PassKey" ((rf "pkGraph" (PVar "$der$b0")) (rf "pkPath" (PVar "$der$b1")) (rf "pkSource" (PVar "$der$b2")) (rf "pkImports" (PVar "$der$b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
 (DData Private "PassEntry" () ((variant "PassEntry" (ConNamed (field "peKey" (TyCon "PassKey")) (field "peIdentity" (TyCon "Int")) (field "peDiags" (TyApp (TyCon "List") (TyCon "Diag"))) (field "peExports" (TyCon "ModuleExports"))))) ())

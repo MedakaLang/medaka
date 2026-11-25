@@ -74,8 +74,7 @@ import backend.llvm_emit.{emitProgram, makeEmitInput}
 import backend.wasm_emit.{emitProgram as wasmText, makeWasmEmitInput}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects, refuseSymbolDefects}
 import tools.fmt.{formatSource}
-import frontend.exhaust.{checkGuardExhaustivenessWith}
-import driver.diagnostics.{moduleBindsOtherwise}
+import driver.diagnostics.{checkedGuardWarnings}
 import support.timer.{
   perfEnabled,
   perfWasmEnabled,
@@ -166,7 +165,7 @@ runStaged on targetPath rsrc csrc tsrc =
   let tX0 = now ()
   let aX0 = allocSnap ()
   let oX0 = opSnap ()
-  let _ = checkGuardExhaustivenessWith (moduleBindsOtherwise raw) cRaw raw
+  let _ = checkedGuardWarnings cRaw raw
   let tX1 = now ()
   emitPhaseAO
     on
