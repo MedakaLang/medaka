@@ -71,6 +71,16 @@ export data Db (p : Authority FileWrite*) = Db (String @p) (Ref Int)
 closedError : DbError
 closedError = bindingError Misuse "the database is closed"
 
+transactionOpenError : DbError
+transactionOpenError =
+  bindingError Misuse "a transaction is open; commit or roll back first"
+
+transactionDiscardedError : DbError
+transactionDiscardedError =
+  bindingError
+    Misuse
+    "a transaction was still open when the body returned; it was rolled back, so the body's writes were not kept"
+
 noMemError : DbError
 noMemError = bindingError NoMem "sqlite3_malloc64 could not allocate"
 
@@ -376,9 +386,13 @@ openReadOnly path =
 {- | Closes the connection. A second `close`, or any call on a closed handle,
    is `Misuse`. A close that SQLite refuses leaves the handle open.
 
+   A transaction that is still open (a `BEGIN` or `SAVEPOINT` the program ran
+   itself) is `Misuse`: closing would roll it back and lose its writes, so the
+   handle stays open and usable and the program commits or rolls back first.
+
    The row charges the file for writing as well as reading: closing a WAL
    database checkpoints it into the file and removes the `-wal` and `-shm`
-   files, and closing with a transaction open rolls it back. -}
+   files. -}
 export
 close : Db p ->
   <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Unit
@@ -386,6 +400,8 @@ close (Db _ ref) =
   let conn = !ref
   if conn == 0 then
     Err closedError
+  else if I32.toInt (sqlite3GetAutocommit conn) == 0 then
+    Err transactionOpenError
   else
     let rc = sqlite3Close conn
     if rc == sqliteOk then
@@ -394,16 +410,33 @@ close (Db _ ref) =
     else
       Err (errorFrom conn rc)
 
+-- Whether the open connection is inside a transaction (autocommit is off).
+inTransaction : Db p -> <FFI "c/sqlite3"> Bool
+inTransaction (Db _ ref) =
+  let conn = !ref
+  conn /= 0 && I32.toInt (sqlite3GetAutocommit conn) == 0
+
+-- Rolls back the open transaction, if any, then closes the handle; the answer
+-- is not needed where the result of the call is already decided.
 closeQuietly : Db p ->
   <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Unit
-closeQuietly db = match close db
+closeQuietly db =
+  rollbackQuietly db
+  match close db
+    _ => ()
+
+rollbackQuietly : Db p -> <FFI "c/sqlite3", FFI "c/libc"> Unit
+rollbackQuietly db = match rollbackOpen db
   _ => ()
 
 {- | Opens `path`, runs `body` on the handle and closes it on both outcomes.
 
    The body's `Err` is answered even if the close fails; after an `Ok`, a close
    that fails is the answer. A body that closed the handle itself is left
-   alone. -}
+   alone. A body that returns `Ok` with a transaction still open (a `BEGIN` it
+   ran and did not end) has it rolled back, and the answer is `Misuse` saying
+   so: the body's writes were not kept. After an `Err` the transaction is
+   rolled back too and the body's error is answered. -}
 export
 withDb : (path : String @FileWrite*) ->
   (Db path -> <e> Result DbError a) ->
@@ -418,7 +451,14 @@ finishWith : Db p ->
 finishWith db (Err e) =
   closeQuietly db
   Err e
-finishWith db (Ok a) = if isOpen db then map (_ => a) (close db) else Ok a
+finishWith db (Ok a) =
+  if not (isOpen db) then
+    Ok a
+  else if inTransaction db then
+    closeQuietly db
+    Err transactionDiscardedError
+  else
+    map (_ => a) (close db)
 
 -- # Operations
 

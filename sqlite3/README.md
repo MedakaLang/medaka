@@ -181,17 +181,22 @@ These are stated limits, each measured where a number is given.
   whose `-wal` and `-shm` are gone creates them. The manifest's
   `FileRead "x.db*"` is therefore not read-only in effect for WAL databases
   (the `immutable` flag needs a URI, which the binding refuses).
-- **`close` charges a write.** It checkpoints a WAL database into the file,
-  removes `-wal` and `-shm`, and rolls an open transaction back, so a
-  read-only program names a `FileWrite` bound on the same path too. A split
-  type for read-only handles is later work.
+- **`close` charges a write.** It checkpoints a WAL database into the file
+  and removes `-wal` and `-shm`, so a read-only program names a `FileWrite`
+  bound on the same path too. A split type for read-only handles is later
+  work.
 - **Reading a large value costs memory.** A TEXT or BLOB is copied through an
   `Array Int` of one word per byte on the way out: about 14.6 bytes of
   resident memory per byte read (`SELECT zeroblob(100000000)` through `fold`:
   0.68 s and 1,466,508 KB; 20 MB: 296 MB). A value near SQLite's 1 GB limit
   needs about 14 GB and fails loudly, never wrongly.
-- **`close` with a hand-managed transaction open** rolls it back and answers
-  `Ok`. Commit or roll back first.
+- **`close` with a hand-managed transaction open** (a `BEGIN` or `SAVEPOINT`
+  the program ran) is `Misuse`, and the handle stays open and usable: closing
+  would roll the transaction back and lose its writes. Commit or roll back
+  first. `withDb` after a body that returned `Ok` with a transaction open
+  rolls it back, closes the handle and answers that `Misuse`, whose message
+  says the body's writes were not kept; after an `Err` it rolls back, closes
+  and answers the body's error.
 - **Column names and count are read after the first step.** `prepare`
   compiles against the schema the connection cached, and the first step
   re-prepares the statement when another connection or process changed the
