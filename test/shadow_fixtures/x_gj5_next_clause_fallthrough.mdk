@@ -1,0 +1,12 @@
+-- L1/L2: when every guard of clause 1 fails the next clause answers, and the fall-through qualifiers see the parameter `y`, not the `y` bound by `Some y <-`
+g : Option Int -> Int -> Int
+g x y
+  | Some y <- x, y > 100 = y
+  | y > 50 = y * 2
+g _ y = y + 1
+
+main =
+  println (g (Some 5) 10)
+  println (g (Some 5) 60)
+  println (g (Some 500) 10)
+  println (g None 60)

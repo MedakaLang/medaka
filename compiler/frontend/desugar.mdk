@@ -11,6 +11,7 @@
 import support.stage_count.{stageBump}
 import frontend.ast.{
   patHasOr,
+  patBoundNames,
   patHasAnnot,
   firstTyLoc,
   noDeclLoc,
@@ -333,14 +334,38 @@ fallthrough : Expr
 fallthrough = EApp (EVar fallthroughName) (ELit LUnit)
 
 armChain : List Guard -> Expr -> Expr -> Expr
-armChain quals0 body els = go quals0
+armChain quals body els =
+  guardChain (mentionsAny (fallthroughScopers quals) els) quals body els
+
+-- The names bound by a non-or guard-bind that later qualifiers follow: the
+-- default chain copies `els` inside that pattern's scope.  A last qualifier's
+-- pattern has no `els` copy under it, and an or-pattern keeps its guards on
+-- its arm already.
+fallthroughScopers : List Guard -> List String
+fallthroughScopers [] = []
+fallthroughScopers [_] = []
+fallthroughScopers ((GBind p _) :: rest)
+  | patHasOr p = []
+  | otherwise = patBoundNames p ++ fallthroughScopers rest
+fallthroughScopers ((GBool _) :: rest) = fallthroughScopers rest
+
+mentionsAny : List String -> Expr -> Bool
+mentionsAny [] _ = False
+mentionsAny names (EVar n) = contains n names
+mentionsAny names e = any (mentionsAny names) (childExprs e)
+
+guardChain : Bool -> List Guard -> Expr -> Expr -> Expr
+guardChain onArm quals0 body els = go quals0
   where
     go [] = body
     go ((GBool e) :: qs) = EIf e (go qs) els
-    -- A guard-bind through an or-pattern keeps the guards after it on its match
-    -- arm, so a later guard that fails under one alternative re-tries the next.
+    -- Keeping the guards after a guard-bind on its match arm serves two ends: a
+    -- later guard that fails under an or-pattern re-tries the next alternative,
+    -- and no copy of `els` sits inside the pattern's scope, where a binder
+    -- spelling a name free in `els` would capture it (`onArm`).
     go ((GBind p e) :: qs)
-      | patHasOr p = eraseMatchAnnots e [Arm p qs body, Arm PWild [] els]
+      | onArm || patHasOr p =
+        eraseMatchAnnots e [Arm p qs body, Arm PWild [] els]
       | otherwise = eraseMatchAnnots e [Arm p [] (go qs), Arm PWild [] els]
 
 -- ── Pattern annotations ───────────────────────────────────────────────────

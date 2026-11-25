@@ -1461,6 +1461,116 @@ table = [
     diag = "",
   },
   Row {
+    entry = "x_gj1_guard_bind_captures_fallthrough.mdk",
+    label =
+      "L2 rung 1: the `otherwise` fall-through reads the top-level `y` (10), not the `y` bound by `Some y <-` earlier in the chain (MedakaLang/medaka#4080 (guard fall-through capture)), so `f (Some 5)` is 10",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "10\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_gj2_loud_two_ys.mdk",
+    label =
+      "L2 rung 1 / L1: the fall-through `y` is the top-level Float, the parameter Float, or the Int parameter, never the differently typed binder of `Some y <-`: check accepts and each answers its own `y`",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "2.5\n7.5\n4\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_gj3_fallthrough_effect_once.mdk",
+    label =
+      "L2 rung 1: a fall-through that prints runs once, and its `y` is the top-level 10",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "fell through\n10\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_gj4_or_pattern_retry_order.mdk",
+    label =
+      "L2 rung 1: or-pattern alternatives are tried left to right and a failing later guard re-tries the next one; the fall-through `y` is the top-level 10 where an earlier plain bind binds `y`",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "200\n300\n0\n201\n301\n10\n10\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_gj5_next_clause_fallthrough.mdk",
+    label =
+      "L2 rung 1: a clause whose guards all fail falls to the next clause, and the fall-through qualifiers read the parameter `y` (60), not the `y` bound by `Some y <-`",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "11\n120\n500\n120\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_gj6_trigger_surface_expressions.mdk",
+    label =
+      "L2 rung 1: a fall-through naming the captured `y` through an interpolation, record pun, sections, lambda, map literal or pipe reads the top-level 10",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "v=10\n10\n11\n20\n11\nv=10\n10\n11\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_gj7_trigger_surface_control.mdk",
+    label =
+      "L2 rung 1: a fall-through naming the captured `y` inside a nested match, let, do block, if, list, tuple, range or negation reads the top-level 10",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "10\n1\n11\n11\nSome 11\n10\n10\n10\n10\n-10\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_gj8_trigger_surface_later_arms.mdk",
+    label =
+      "L2 rung 1: later arms of the chain read the top-level `y` (10); an arm whose own `let y` shadows it still answers the let's 3 where the capture test over-fires",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "10\n99\n3\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_gj9_trigger_surface_index.mdk",
+    label =
+      "L2 rung 1: an indexed fall-through reads the top-level array `y` (head 7), whose type differs from the Int bound by `Some y <-`",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_gj10_trigger_surface_field.mdk",
+    label =
+      "L2 rung 1: a field access on the fall-through `y` reads the top-level record (v = 10), whose type differs from the Int bound by `Some y <-`",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "10\n",
+    diag = "",
+  },
+  Row {
     entry = "x_ow1_param_otherwise.mdk",
     label =
       "L2 rung 1 over rung 5 (MedakaLang/medaka#5254): the parameter `otherwise` (41) is the bare name, so `f 41` is 42",
