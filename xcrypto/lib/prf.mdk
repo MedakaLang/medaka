@@ -80,7 +80,8 @@ import bytes.{Bytes, encodeUtf8}
 import bytes as B
 import crypto.hmac.{HmacSha256Key, hmacSha256Key, hmacSha256WithKey}
 import lib.aead.{Aead(..), TrafficKey, keyLength, trafficKeyFromBytes}
-import lib.derive.{Iv, ivFromBytes}
+import lib.aes.{zeroBytes}
+import lib.derive.{Iv, ivFromBytes, ivLength}
 import lib.refusal.{Refusal(..)}
 import lib.words.{equalBit}
 import lib.x25519.{PrivateKey, PublicKey, scalarMult, zeroCheck}
@@ -109,10 +110,6 @@ masterSecretLength = 48
 verifyDataLength : Int
 verifyDataLength = 12
 
--- The length of an `Iv`: 12 bytes, the length of a nonce.
-ivLength : Int
-ivLength = 12
-
 -- The bytes of the fixed IV the key block holds for `aead`: all 12 of a
 -- ChaCha20-Poly1305 IV (RFC 7905 § 2), the 4 of a GCM salt (RFC 5288 § 3).
 fixedIvLength : Aead -> Int
@@ -122,10 +119,6 @@ fixedIvLength Aes128Gcm = 4
 -- The bytes of the key block of `aead`: two write keys and two fixed IVs.
 keyBlockLength : Aead -> Int
 keyBlockLength aead = 2 * keyLength aead + 2 * fixedIvLength aead
-
--- `n` zero bytes.
-zeroBytes : Int -> Bytes
-zeroBytes n = B.fromArrayAssumeByteDomain (arrayMake n 0)
 
 -- The first `count` blocks of P_SHA256 over `seed`: block `i` is
 -- `HMAC(key, A(i) ++ seed)`, where `A(0)` is `seed` and `A(i)` is

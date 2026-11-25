@@ -308,6 +308,7 @@ largest : Int -> Int
 largest width = shiftLeft 1 (8 * width) - 1
 
 -- | `n`, which `width` bytes hold, as `width` big-endian bytes.
+export
 bigEndianBytes : Int -> Int -> Bytes
 bigEndianBytes width n =
   B.fromArrayAssumeByteDomain

@@ -493,7 +493,8 @@ expand key =
   let first = RoundWords { k0 = w 0, k1 = w 1, k2 = w 2, k3 = w 3 }
   AesKey (roundKey first) (map roundKey (scheduleAfter first roundConstants))
 
--- `n` zero bytes.
+-- | `n` zero bytes.
+export
 zeroBytes : Int -> Bytes
 zeroBytes n = B.fromArrayAssumeByteDomain (arrayMake n 0)
 

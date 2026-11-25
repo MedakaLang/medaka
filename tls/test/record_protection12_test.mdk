@@ -936,9 +936,13 @@ test "gcm foreign: the same record with one explicit byte changed does not open,
         at r.gcmSequence (changedExplicit whole),
         at (r.gcmSequence + 1) whole,
       ]
-    expectEqual
-      []
-      (flatMap failures (filter (r => r.gcmSize == 40) v.gcmForeign)))
+    let selected = filter (r => r.gcmSize == 40) v.gcmForeign
+    let sequences rows = axisOf (r => r.gcmSequence) rows
+    expectAll [
+      expectNotEqual [] (map gcmLabel selected),
+      expectEqual (sequences v.gcmForeign) (sequences selected),
+      expectEqual [] (flatMap failures selected),
+    ])
 
 -- | A record of type `ct` that carries `plaintext`, sealed here under the
 -- file's key and salt at sequence number `n` with the explicit bytes

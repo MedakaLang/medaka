@@ -29,10 +29,11 @@
 
    The key and the plaintext are secret. The nonce, `aad`, the ciphertext, the
    tag and every length are public. The only branch added here is on which
-   AEAD a key is for, which is public. `seal` and `open` call the audited
-   entries of the two ciphers and are not entered by an audit themselves;
-   `xcrypto/test/ct/derive_probe.mdk` and `xcrypto/test/ct/prf_probe.mdk` call
-   `seal` for a key of each AEAD. -}
+   AEAD a key is for, which is public. The audit rows of `lib.derive` and
+   `lib.prf` audit this module: `xcrypto/test/ct/derive_probe.mdk` and
+   `xcrypto/test/ct/prf_probe.mdk` call `seal` for a key of each AEAD, and the
+   first also `trafficKeyFromBytes` and `keyLength`. `open` is the
+   declassification wrapper and is not audited. -}
 import bytes.{Bytes}
 import lib.aes_gcm as G
 import lib.chacha20_poly1305 as C
@@ -42,6 +43,7 @@ import lib.refusal.{Refusal}
 public export data Aead = ChaCha20Poly1305 | Aes128Gcm deriving (Eq, Debug)
 
 {- | A record key of either AEAD, at the length of its AEAD. -}
+-- Two AEADs' keys, not a success and a failure.
 -- lint-disable-next-line rule-clone-type
 export data TrafficKey = ChaChaKey C.AeadKey | GcmKey128 G.GcmKey
 

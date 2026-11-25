@@ -121,9 +121,9 @@ shapeOf n = Shape {
   shapeAsked = n.certificateRequested,
 }
 
-{- | The shape of the straight handshake: TLS_CHACHA20_POLY1305_SHA256 and
-   X25519, the one suite and group offered, no retry and no certificate
-   asked for. -}
+{- | The shape of the straight handshake with a server that selects
+   ChaCha20-Poly1305: TLS_CHACHA20_POLY1305_SHA256 and X25519, the one group
+   offered, no retry and no certificate asked for. -}
 export
 plainShape : Shape
 plainShape = Shape {

@@ -94,6 +94,7 @@ import lib.record.{
   mustNotBeEmpty,
 }
 import lib.record_protection.{ProtectionError(..), tagSize, withinLimit}
+import lib.wire.{bigEndianBytes}
 
 -- | One direction's write key, fixed IV and sequence number.
 export data Protection12 = Protection12 {
@@ -147,20 +148,11 @@ explicitLength Aes128Gcm = 8
 leastFragment : Aead -> Int
 leastFragment aead = explicitLength aead + tagSize
 
--- | The sequence number `n` as 8 big-endian bytes.
-sequenceBytes : Int -> Bytes
-sequenceBytes n =
-  B.fromArrayAssumeByteDomain
-    (arrayFromList
-      (map
-        (shift => bitAnd (shiftRight n shift) 255)
-        [56, 48, 40, 32, 24, 16, 8, 0]))
-
 -- | The explicit bytes this module sends for the record numbered `n`: none
 -- for ChaCha20-Poly1305, `n` as 8 bytes for AES-128-GCM.
 sentExplicit : Aead -> Int -> Bytes
 sentExplicit ChaCha20Poly1305 _ = empty
-sentExplicit Aes128Gcm n = sequenceBytes n
+sentExplicit Aes128Gcm n = bigEndianBytes 8 n
 
 -- | The nonce of the record numbered `n` whose fragment starts with
 -- `explicit`: `recordNonce` for ChaCha20-Poly1305, and for AES-128-GCM the
@@ -187,7 +179,7 @@ headerOf ct version len = B.fromArrayAssumeByteDomain [|
 -- the plaintext.
 additionalData : Int -> ContentType -> Int -> Int -> Bytes
 additionalData n ct version size = B.concat [
-  sequenceBytes n,
+  bigEndianBytes 8 n,
   headerOf ct version size,
 ]
 

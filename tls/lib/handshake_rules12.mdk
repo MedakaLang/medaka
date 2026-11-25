@@ -30,8 +30,7 @@
    was sent for; any other is handshake_failure, since the client has no key
    for it. The scheme must be one offered and of the key type the table names
    for the suite: ECDSA for `TLS_ECDHE_ECDSA_WITH_*`, RSASSA-PSS or
-   RSASSA-PKCS1-v1_5 for `TLS_ECDHE_RSA_WITH_*`. The suite must be one the
-   ClientHello carried.
+   RSASSA-PKCS1-v1_5 for `TLS_ECDHE_RSA_WITH_*`.
    RSASSA-PKCS1-v1_5 signs a TLS 1.2 ServerKeyExchange, never a TLS 1.3
    CertificateVerify. An ECDSA signature keeps x509's rule that its hash is
    the one of the key's curve. The signature covers the client random, the
@@ -249,9 +248,9 @@ signedParams : Bytes -> Bytes -> KeyExchange12 -> Bytes
 signedParams clientRandom serverRandom kx =
   B.concat [clientRandom, serverRandom, kx.ecdheParams]
 
-{- | A ServerKeyExchange of `suite` judged against the offer and the leaf of
-   the path already verified: that the suite was sent, the group, the point,
-   the scheme, then the signature over `signedParams`. -}
+{- | A ServerKeyExchange of `suite`, the suite `serverHelloRule12` admitted,
+   judged against the offer and the leaf of the path already verified: the
+   group, the point, the scheme, then the signature over `signedParams`. -}
 export
 keyExchangeRule : Offer ->
   Int ->
@@ -261,9 +260,7 @@ keyExchangeRule : Offer ->
   KeyExchange12 ->
   Result Reason Exchanged12
 keyExchangeRule offer suite leaf clientRandom serverRandom kx =
-  if not (elem suite offer.sentSuites) then
-    Err (OfferMismatch (Tls12SuiteNotOffered suite))
-  else if not (elem kx.ecdheGroup offer.sentShares) then
+  if not (elem kx.ecdheGroup offer.sentShares) then
     Err (KeyExchangeGroupRefused kx.ecdheGroup)
   else do
     share <- mapErr

@@ -60,7 +60,7 @@
    `@noinline`, so an audit finds its frame. -}
 import bytes.{Bytes}
 import bytes as B
-import lib.aes.{AesKey, aesKeyFromBytes, ctr32, encryptBlock}
+import lib.aes.{AesKey, aesKeyFromBytes, ctr32, encryptBlock, zeroBytes}
 import lib.ghash.{HashKey, ghash, hashKeyFromBytes}
 import lib.refusal.{Refusal(..), exactLength}
 import lib.words.{equalBit, loadLE, storeLE}
@@ -86,10 +86,6 @@ tagLength = 16
 -- The most plaintext bytes one nonce may seal: 2^36 - 32.
 plaintextLimit : Int
 plaintextLimit = 68719476704
-
--- `n` zero bytes.
-zeroBytes : Int -> Bytes
-zeroBytes n = B.fromArrayAssumeByteDomain (arrayMake n 0)
 
 {- | A `GcmKey` from exactly 16 bytes, an `Err` for any other length. -}
 @noinline

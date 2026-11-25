@@ -111,7 +111,8 @@
    Under TLS 1.2 the master secret is derived from the X25519 shared secret
    of the key share's private key and the ServerKeyExchange's point, over the
    hash through the ClientKeyExchange (RFC 7627 § 3), and the key block from
-   it and the two randoms (RFC 5246 § 6.3, RFC 7905 § 2). The client
+   it and the two randoms (RFC 5246 § 6.3), cut for the suite's AEAD by
+   `xcrypto.lib.prf.keyBlock`. The client
    Finished is over the hash through the ClientKeyExchange, the server
    Finished over the hash through the client Finished (RFC 5246 § 7.4.9).
    The write keys turn on at our change_cipher_spec and the read keys at the
@@ -130,8 +131,9 @@
    bounds a record and a handshake message. A record's length is judged by
    `lib.record`'s limits under either version: 2^14 for a handshake, alert
    or change_cipher_spec record and 2^14 + 256 for application_data, under
-   the 2^14 + 2048 RFC 5246 § 6.2.3 allows; a ChaCha20-Poly1305 record of
-   TLS 1.2 is its plaintext and 16 bytes, so a peer within its own limits
+   the 2^14 + 2048 RFC 5246 § 6.2.3 allows; a record of TLS 1.2 is its
+   plaintext and 16 bytes under ChaCha20-Poly1305, and 24 under AES-128-GCM
+   (an 8-byte explicit nonce and the tag), so a peer within its own limits
    never meets them.
 
    # The nonce obligation
