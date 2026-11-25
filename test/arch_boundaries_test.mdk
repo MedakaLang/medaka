@@ -1255,8 +1255,8 @@ test "arch_boundaries: the generated-name census sees the settled rows" =
     "frontend.desugar callBin \"setRef\" spellable",
     "ir.core_ir_lower EVar \"panicAt\" spellable",
     "support.util fallthroughName \"$fallthrough\" unspellable",
-    "ir.core_ir siteSentinelName \"__site__\" spellable",
-    "backend.emit_support ftPrefix \"__ft__\" spellable",
+    "ir.core_ir siteSentinelName \"$site\" unspellable",
+    "backend.emit_support ftPrefix \"$ft.\" unspellable",
     "frontend.desugar annotName \"$annot$\" unspellable",
     "frontend.desugar genName \"$\\{family}$\\{stem}\" unspellable"
   ]

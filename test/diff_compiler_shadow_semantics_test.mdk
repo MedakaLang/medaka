@@ -1659,6 +1659,39 @@ table = [
     diag = "",
   },
   Row {
+    entry = "x_st7_param_site_trap.mdk",
+    label =
+      "L2 rung 1: a parameter spelled `__site__` is an Int binder, not the trap site, so `f (0 - 1)` panics with \"neg\" on `run` and in the built binary, exit 1",
+    expCheck = "ACCEPT",
+    expRun = "REJECT",
+    expBuild = "ACCEPT",
+    mode = PanicsWith,
+    pinned = "runtime error [E-PANIC]: neg",
+    diag = "",
+  },
+  Row {
+    entry = "x_st8_param_site_called.mdk",
+    label =
+      "L2 rung 1: a call of the parameter spelled `__site__` calls the parameter, so `app (s x y ex ey => x + y)` is 2 + 3 = 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_st9_param_ft_prefix.mdk",
+    label =
+      "L2 rung 1: parameters spelled `__ft__x` and `__ft__a` are ordinary binders, so the lines are 7, -7 and (42, 1)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n-7\n(42, 1)\n",
+    diag = "",
+  },
+  Row {
     entry = "x_pr1_list_neq_toplevel_not.mdk",
     label =
       "L6 (MedakaLang/medaka#<new /= not capture>): the module's `not _ = False` is not the negation `/=` generates, so `[1] /= [2]` is True",

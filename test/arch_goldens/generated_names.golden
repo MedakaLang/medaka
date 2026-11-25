@@ -9,7 +9,7 @@ backend.core_validate quoteName "'" unspellable	1
 backend.core_validate shapeName "a \{runtimeTypeName t} literal" unspellable	1
 backend.core_validate shapeName "a constructor cell" unspellable	1
 backend.core_validate shapeName "an integer literal" unspellable	1
-backend.emit_support ftPrefix "__ft__" spellable	1
+backend.emit_support ftPrefix "$ft." unspellable	1
 backend.emit_target backendName "eval" spellable	1
 backend.emit_target backendName "llvm" spellable	1
 backend.emit_target backendName "vm" spellable	1
@@ -137,7 +137,7 @@ frontend.parser tupleCtorTyName "__tuple5__" spellable	1
 frontend.resolve dbName "" unspellable	1
 frontend.resolve dupSigName "" unspellable	1
 frontend.resolve dvbName "" unspellable	1
-ir.core_ir siteSentinelName "__site__" spellable	1
+ir.core_ir siteSentinelName "$site" unspellable	1
 ir.core_ir_eval CVar "$eta" unspellable	1
 ir.core_ir_eval PVar "$d0" unspellable	1
 ir.core_ir_eval PVar "$d1" unspellable	1

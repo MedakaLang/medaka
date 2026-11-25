@@ -499,10 +499,10 @@ nthArm [] _ = None
 -- CLetGroup / CBlock / CDecision arms+guards) and deliberately does NOT enter a
 -- `CLam`: a closure owns its own clause scope, so a `__fallthrough__` under a
 -- lambda is not this clause's — it stays BARE and each backend lowers a bare
--- sentinel to its non-exhaustive abort.
+-- sentinel to its non-exhaustive abort.  The `$` makes the prefix unspellable.
 export
 ftPrefix : String
-ftPrefix = "__ft__"
+ftPrefix = "$ft."
 
 -- `Some lbl` when `x` is a labelled fall-through sentinel (`__ft__<lbl>`); `None`
 -- for anything else — including a BARE `__fallthrough__`, which means "no enclosing

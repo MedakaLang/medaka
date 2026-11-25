@@ -23,7 +23,8 @@ import support.util.{fallthroughName}
 import frontend.ast.{Decl, Expr(..), Lit(..), Loc(..), Route(..), Addr(..)}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import ir.core_ir.{
-  CProgram(..), CExpr(..), MethodEvidence, CallSite(..), CallMode(..)
+  CProgram(..), CExpr(..), MethodEvidence, CallSite(..), CallMode(..),
+  siteSentinelName
 }
 import ir.core_walk.{rewriteProgram}
 import string.{join, contains}
@@ -1388,7 +1389,7 @@ test "site literals become object-local IDs without runtime calls" =
   let replace expr = match expr
     CLit (LInt 42) =>
       CApp
-        (CVar "__site__" AGlobal)
+        (CVar siteSentinelName AGlobal)
         [
           CLit (LString "fish.mdk"),
           CLit (LInt 12),

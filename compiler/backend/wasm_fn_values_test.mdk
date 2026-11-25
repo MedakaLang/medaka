@@ -10,6 +10,7 @@ import ir.core_ir.{
 }
 import support.ordmap.{omEmpty, omFromNames, omKeys}
 import support.symbol_encoding.{encodePair}
+import backend.emit_support.{ftPrefix}
 import support.util.{fallthroughName}
 import test.{Expectation, expectEqual, expectEach}
 
@@ -291,7 +292,10 @@ test "selected control skips operands" =
             "labeled raw",
             expectEqual
               []
-              (uses [] [] (call CallDynamic tail "__ft__clause" [operand])),
+              (uses
+                []
+                []
+                (call CallDynamic tail (ftPrefix ++ "clause") [operand])),
           ),
           (
             "raw local",
@@ -322,13 +326,13 @@ test "selected control skips operands" =
 
 test "bare sentinel precedence" =
   let sentinel = fun fallthroughName [pat "x"] unit
-  let labeled = fun "__ft__clause" [pat "x"] unit
+  let labeled = fun (ftPrefix ++ "clause") [pat "x"] unit
   let ctrl = fun "ctrl" [pat "x"] unit
   expectEach [
     ("raw top", expectEqual [] (uses [] [sentinel] (var fallthroughName))),
     (
       "labeled raw top",
-      expectEqual [] (uses [] [labeled] (var "__ft__clause")),
+      expectEqual [] (uses [] [labeled] (var (ftPrefix ++ "clause"))),
     ),
     (
       "raw local preserves #4697 trap",
