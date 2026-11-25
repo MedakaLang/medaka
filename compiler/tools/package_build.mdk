@@ -1,0 +1,194 @@
+-- A library package, lowered and emitted from its modules alone: no entry, no
+-- reach filter, no source DCE, the whole-program passes off, no program `main`.
+-- `vm_run.mdk` owns the same lowering for one program.
+
+import frontend.ast.{Decl, externDecls}
+import types.program_facts.{ProgramFacts(..), withSymbolOrigins}
+import types.private_mangle.{mangleUnitsEvFor}
+import types.capability_manifest.{ManifestRequirement(..)}
+import backend.emit_plan.{buildEmitPlan}
+import backend.emit_target.{Backend(..)}
+import backend.extern_catalog.{runtimeDomain}
+import backend.llvm_emit.{
+  emitPackage, makeEmitInput, withNoInlineFns, PackageEmission(..)
+}
+import backend.package_identity.{planPackageIdentity, renderIdentityDefect}
+import backend.package_interface.{PackageInterface(..), interfaceDigest}
+import backend.package_plan.{PackagePlan(..)}
+import ir.core_ir.{CProgram}
+import ir.core_ir_lower.{
+  lowerProgramEmitChecked, ctorFieldTypeNames, noInlineFnNames
+}
+import ir.core_pass.{PassConfig(..), defaultPassConfig}
+import fs.{walkFiles}
+import list.{sort, indexed}
+import string.{
+  join, endsWith, stripPrefix, stripSuffix, replaceAll, toChars, isAlphaNum
+}
+
+-- The package's native module text, with its `mdk_pkg` record, and the interface
+-- the record's digest names.
+public export data PackageArtifact = PackageArtifact {
+  nativeText : String,
+  packageInterface : PackageInterface,
+}
+
+-- Every non-test module under the stdlib root [root] but `runtime`, as module
+-- ids in sorted order.
+export
+packageModules : String -> <FileRead> Result String (List String)
+packageModules root = do
+  paths <- walkFiles root
+  Ok
+    (sort
+      (flatMap
+        (path => match moduleIdOf root path
+          Some mid => [mid]
+          None => [])
+        paths))
+
+-- The source of the one-line-per-module entry a loader needs to reach [ids]; `core`
+-- is the auto-prelude and is not imported. Aliased, because a bare dotted import
+-- binds no module a loader can name.
+export
+packageEntrySource : List String -> String
+packageEntrySource ids =
+  join
+      "\n"
+      (map
+        (pair => "import \{snd pair} as P\{intToString (fst pair)}")
+        (indexed (filter (/= "core") ids)))
+    ++ "\n"
+
+moduleIdOf : String -> String -> Option String
+moduleIdOf root path = do
+  below <- stripPrefix "\{root}/" path
+  stem <- stripSuffix ".mdk" below
+  if endsWith "_test" stem || stem == "runtime" then
+    None
+  else
+    Some (replaceAll "/" "." stem)
+
+-- The program a package lowers: every declaration of [core] and [modules] is a
+-- root, so nothing a module defines is dropped for being unreferenced.
+export
+lowerPackage : PassConfig ->
+  ProgramFacts ->
+  List Decl ->
+  List (String, List Decl) ->
+  CProgram
+lowerPackage config facts core modules =
+  let (declarations, loweredFacts) = packageDecls facts core modules
+  lowerProgramEmitChecked config loweredFacts [] declarations
+
+packageDecls : ProgramFacts ->
+  List Decl ->
+  List (String, List Decl) ->
+  (List Decl, ProgramFacts)
+packageDecls facts core modules =
+  let (coreD, modulesD, origins) = mangleUnitsEvFor facts.pfSibling core modules
+  (coreD ++ flatMap snd modulesD, withSymbolOrigins origins facts)
+
+export
+buildPackage : String ->
+  List Decl ->
+  ProgramFacts ->
+  List Decl ->
+  List (String, List Decl) ->
+  Result String PackageArtifact
+buildPackage = buildPackageWith defaultPassConfig
+
+-- A package lowered with the whole-program passes on would be specialised to the
+-- modules it was lowered with, so a config that asks for them is refused.
+export
+buildPackageWith : PassConfig ->
+  String ->
+  List Decl ->
+  ProgramFacts ->
+  List Decl ->
+  List (String, List Decl) ->
+  Result String PackageArtifact
+buildPackageWith config fingerprint runtime facts core modules =
+  if config.wholeProgram then
+    Err "package: a package is not lowered with the whole-program passes"
+  else do
+    let (declarations, loweredFacts) = packageDecls facts core modules
+    let program = lowerProgramEmitChecked config loweredFacts [] declarations
+    let domain = runtimeDomain (externDecls runtime)
+    let input =
+      withNoInlineFns
+        (noInlineFnNames declarations)
+        (makeEmitInput
+          RawUnchecked
+          domain
+          (ctorFieldTypeNames declarations)
+          0
+          []
+          []
+          "package")
+    identity <- mapErr
+      (defects => join "; " (map renderIdentityDefect defects))
+      (planPackageIdentity fingerprint program)
+    let libs = "core" :: map fst modules
+    emission <- emitPackage
+      libs
+      input
+      (buildEmitPlan LlvmBackend domain program)
+      program
+    let described = PackageInterface {
+      identity = identity,
+      modules = libs,
+      plan = emission.plan,
+    }
+    record <- packageRecord (interfaceDigest described) emission
+    Ok PackageArtifact {
+      nativeText = "\{emission.text}\n\{record}",
+      packageInterface = described,
+    }
+
+-- The `mdk_pkg` global (`runtime/vm/package.h`): the interface digest, the export
+-- table, and the modules in initialisation order with each initialiser.
+packageRecord : String -> PackageEmission -> Result String String
+packageRecord digest emission = do
+  digestConstant <- cString "mdk_pkg_digest" digest
+  names <- traverse
+    (pair => cString (nameSymbol (fst pair)) (snd pair))
+    (indexed (map fst emission.initialisers))
+  let rows =
+    map
+      (pair =>
+        "{ ptr, ptr } { ptr @\{nameSymbol (fst pair)}, ptr \{initRef (snd (snd pair))} }")
+      (indexed emission.initialisers)
+  let moduleCount = length emission.initialisers
+  let exportCount =
+    length emission.plan.bindings + length emission.plan.instances
+  Ok
+    (join
+      "\n"
+      ([digestConstant]
+        ++ names
+        ++ [
+          "@mdk_pkg_modules = private constant [\{intToString moduleCount} x { ptr, ptr }] [\{join ", " rows}]",
+          "@mdk_pkg = constant { ptr, ptr, i64, ptr, i64 } { ptr @mdk_pkg_digest, ptr @mdk_vm_export_table, i64 \{intToString exportCount}, ptr @mdk_pkg_modules, i64 \{intToString moduleCount} }",
+        ]))
+
+nameSymbol : Int -> String
+nameSymbol k = "mdk_pkg_module_\{intToString k}"
+
+initRef : Option String -> String
+initRef None = "null"
+initRef (Some symbol) = "@\{symbol}"
+
+-- A NUL-terminated constant of [text]. A module id or a hex digest has no
+-- character that needs an escape; anything else is refused rather than
+-- escaped.
+cString : String -> String -> Result String String
+cString symbol text =
+  if all isPlain (toChars text) then
+    Ok
+      "@\{symbol} = private unnamed_addr constant [\{intToString (length (toChars text) + 1)} x i8] c\"\{text}\\00\""
+  else
+    Err "package: `\{text}` is not a plain symbol text"
+
+isPlain : Char -> Bool
+isPlain c = isAlphaNum c || c == '_' || c == '.'

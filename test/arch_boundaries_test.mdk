@@ -1593,3 +1593,6 @@ test "arch_boundaries: tools.run_finish owns checked execution and reporting" =
 
 test "arch_boundaries: tools.vm_report owns native diagnostic templates" =
   closurePin "tools.vm_report"
+
+test "arch_boundaries: tools.package_build lowers and emits a library package" =
+  closurePin "tools.package_build"

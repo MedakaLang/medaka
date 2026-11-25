@@ -1,0 +1,100 @@
+import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
+import frontend.source_sites.{stampModulePaths}
+import types.typecheck.{
+  elaborateModulesWithReport, tcMsg, checkedFfiExternTypeNamesModules,
+  driveInputsFor
+}
+import types.tc_types.{DriveInputs(..)}
+import types.program_facts.{factsOfElab, withCheckedExternSources}
+import types.publish.{TcReport}
+import types.target_profile.{selectedProfile}
+import driver.loader.{
+  loadProgramFilesLocatedE, loadErrorMessage, stdinEntry, stdinReadOverride,
+  stdlibOwnership, modIdToPath, dropPathTriple
+}
+import driver.diagnostics.{siblingPairsOf}
+import entries.entry_support.{failWith, desugarPair}
+import tools.package_build.{packageModules, packageEntrySource, buildPackage}
+import backend.package_interface.{encodeInterface}
+import backend.package_identity_sexp.{hash}
+import list.{last}
+import string.{join}
+
+usage : String
+usage =
+  "usage: package_main <runtime.mdk> <core.mdk> <stdlib-root> <out-prefix>"
+
+-- Lowers and emits the whole stdlib as one package: `<out-prefix>.ll` is the
+-- native module and `<out-prefix>.mdkp` its interface. The graph is the stdlib
+-- root's modules and nothing else; the one-line entry the loader needs to reach
+-- them is read from memory and dropped once the graph is elaborated.
+export
+oracleMain : Unit -> <IO, FileRead, FileWrite> Unit
+oracleMain () = match args ()
+  [runtimeP, coreP, stdlibRoot, out] =>
+    match build runtimeP coreP stdlibRoot out
+      Ok () => ()
+      Err reason => failWith reason
+  _ => failWith usage
+
+build : String ->
+  String ->
+  String ->
+  String ->
+  <IO, FileRead, FileWrite> Result String Unit
+build runtimeP coreP stdlibRoot out = do
+  rsrc <- readFile runtimeP
+  csrc <- readFile coreP
+  let root = canonicalizePath stdlibRoot
+  ids <- packageModules root
+  let roots = [".", root]
+  let entrySrc = packageEntrySource ids
+  loaded <- mapErr
+    loadErrorMessage
+    (loadProgramFilesLocatedE (stdinReadOverride entrySrc) stdinEntry roots)
+  let mods = map dropPathTriple loaded
+  entryId <- match last mods
+    Some (mid, _) => Ok mid
+    None => Err "package: the stdlib graph is empty"
+  let (flat, owned) = stdlibOwnership stdinEntry roots root mods
+  let inputs = { driveInputsFor !selectedProfile flat owned |
+    diOwnershipKnown = True,
+    diPreludeKey = Some (preludeGeneration rsrc csrc),
+    diSibling = siblingPairsOf roots loaded,
+  }
+  let (elab, report, outputs) =
+    elaborateModulesWithReport
+      inputs
+      False
+      None
+      (desugaredPrelude rsrc)
+      (desugaredPrelude csrc)
+      (map desugarPair mods)
+  let errors =
+    flatMap
+      ((_, (_, errors, _)) => map tcMsg errors)
+      (report : TcReport).trDiagnostics
+  _ <- if isEmpty errors then Ok () else Err (join "\n" errors)
+  let libraries = filter ((mid, _) => mid /= entryId) elab.erModules
+  let stamped = stampModulePaths (map modIdToPath loaded) libraries
+  let facts =
+    withCheckedExternSources
+      checkedFfiExternTypeNamesModules
+      outputs
+      elab.erCore
+      stamped
+      (factsOfElab elab)
+  sources <- traverse
+    ((_, path, _) => readFile path)
+    (filter ((_, path, _) => path /= stdinEntry) loaded)
+  let fingerprint = hash (join "\n" (rsrc :: csrc :: sources))
+  artifact <- buildPackage
+    fingerprint
+    (desugaredPrelude rsrc)
+    facts
+    elab.erCore
+    stamped
+  _ <- writeFile "\{out}.ll" artifact.nativeText
+  writeFile "\{out}.mdkp" (encodeInterface artifact.packageInterface)
+
+main = oracleMain ()
