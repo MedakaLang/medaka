@@ -148,7 +148,9 @@ opcodeRows = [
   row 56 "APPEND" [ValueKind] (Fixed 2) 1 Next None,
   row 57 "REF" [] (Fixed 1) 1 Next (Some "Ref"),
   row 58 "SET_REF" [] (Fixed 2) 1 Next (Some "setRef"),
-  row 59 "FALLTHROUGH" [] (Fixed 0) 0 Trap (Some "__fallthrough__"),
+  -- The extern key is `support.util.fallthroughName`, spelled out because this
+  -- table imports nothing; bc_emit_extern_test fails if the two differ.
+  row 59 "FALLTHROUGH" [] (Fixed 0) 0 Trap (Some "$fallthrough"),
   row 60 "SOCKET_FD" [] (Fixed 1) 1 Next (Some "socketFd"),
   row 61 "LISTEN_SOCKET_FD" [] (Fixed 1) 1 Next (Some "listenSocketFd"),
   row 62 "PI" [] (Fixed 0) 1 Next (Some "pi"),

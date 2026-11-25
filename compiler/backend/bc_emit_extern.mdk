@@ -9,6 +9,7 @@ import backend.extern_requirements.{
   ExternRequirements, ExternRequirement, RequirementBinding(..)
 }
 import map as M
+import support.util.{fallthroughName}
 
 export
 inlineShape : String -> Int -> Int -> Result EmitFault (OpcodeRow, List Int)
@@ -21,7 +22,7 @@ inlineShape key opcode arity = match opcodeAt opcode
       _ => None
     let compatible = match (row.consumes, row.produces, row.flow)
       (Fixed count, 1, Next) => count == arity
-      (Fixed 0, 0, Trap) => key == "__fallthrough__" && arity == 1
+      (Fixed 0, 0, Trap) => key == fallthroughName && arity == 1
       _ => False
     match operands
       Some values if row.inlineExtern == Some key && compatible =>

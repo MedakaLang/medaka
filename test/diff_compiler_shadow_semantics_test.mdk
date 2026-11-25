@@ -1593,6 +1593,72 @@ table = [
     diag = "",
   },
   Row {
+    entry = "x_st1_param_fallthrough_value.mdk",
+    label =
+      "L2 rung 1 (MedakaLang/medaka#5255): a parameter spelled `__fallthrough__` is an Int binder, not the generated fall-through, so `g 7 1` is 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_st2_param_fallthrough_capture.mdk",
+    label =
+      "L2 rung 1: the guard chain falls through to the next clause, not into the parameter spelled `__fallthrough__`, so `g (u => 99) 0` is 2",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "2\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_st3_param_fallthrough_called.mdk",
+    label =
+      "L2 rung 1: a call of the parameter spelled `__fallthrough__` calls the parameter, so `k (u => 99) 1` is 99",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "99\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_st4_param_fallthrough_argument.mdk",
+    label =
+      "L2 rung 1: the parameter spelled `__fallthrough__` passed as an argument is the argument value, so `apply 42` is 42",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "42\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_st5_param_fallthrough_tuple.mdk",
+    label =
+      "L2 rung 1 (MedakaLang/medaka#4697): the parameter spelled `__fallthrough__` in a tuple is its value, so `apply 42` is (42, 1)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "(42, 1)\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_st6_param_fallthrough_nonexhaustive.mdk",
+    label =
+      "L2 rung 1: a guard chain with no matching arm traps as nonexhaustive; the parameter spelled `__fallthrough__` does not swallow it, on `run` and in the built binary, exit 1",
+    expCheck = "ACCEPT",
+    expRun = "REJECT",
+    expBuild = "ACCEPT",
+    mode = PanicsWith,
+    pinned = "runtime error [E-NONEXHAUSTIVE-MATCH]",
+    diag = "",
+  },
+  Row {
     entry = "x_pr1_list_neq_toplevel_not.mdk",
     label =
       "L6 (MedakaLang/medaka#<new /= not capture>): the module's `not _ = False` is not the negation `/=` generates, so `[1] /= [2]` is True",

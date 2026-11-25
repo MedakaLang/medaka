@@ -36,6 +36,7 @@ import frontend.ast.{Decl(..), ExternDecl(..), Ty(..)}
 import frontend.parser.{parse}
 import eval.eval.{externBindings, ioExternBindings, testCapableExterns}
 import set as S
+import support.util.{sentinelExternName}
 import string.{unlines}
 
 public export data Cell = Real | Canned | Refused deriving (Eq)
@@ -219,7 +220,9 @@ mkRow vm oracle run tst (name, effectful) = do
 -- (name, has an effect row) for every extern declared in runtime.mdk.
 declaredExterns : List Decl -> List (String, Bool)
 declaredExterns decls =
-  map (ed => (ed.edName, hasEffect ed.edTy)) (externDeclsOf decls)
+  map
+    (ed => (sentinelExternName ed.edName, hasEffect ed.edTy))
+    (externDeclsOf decls)
 
 rowsOf : M.Map String Cell -> List Decl -> List EngineRow
 rowsOf vm decls =

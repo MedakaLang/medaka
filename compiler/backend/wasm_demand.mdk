@@ -39,7 +39,7 @@ import support.ordmap.{
 }
 import support.util.{
   reverseL, filterList, listLen, contains, startsWith, isEmptyL, isNonEmptyL,
-  anyList, lookupAssoc, joinWith, lenKey
+  anyList, lookupAssoc, joinWith, lenKey, fallthroughName
 }
 
 -- A reached user extern's `js` binding (docs/spec/WASM-SEMANTICS.md section
@@ -3015,7 +3015,7 @@ ctorFloatFieldIndex fields =
 
 export
 exprHasFallthrough : CExpr -> Bool
-exprHasFallthrough (CVar x _) = x == "__fallthrough__"
+exprHasFallthrough (CVar x _) = x == fallthroughName
 exprHasFallthrough (CApp f args _) =
   exprHasFallthrough f || anyList exprHasFallthrough args
 exprHasFallthrough (CIf c t f) =

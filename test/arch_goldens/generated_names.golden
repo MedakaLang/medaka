@@ -155,7 +155,7 @@ ir.core_opt_simplify PVar "\{field}$same" unspellable	1
 ir.sexp deferNodeName "EDefer" unspellable	1
 ir.sexp deferNodeName "EDo" unspellable	1
 support.stage_count stagePrefix "[stage]\t" unspellable	1
-support.util fallthroughName "__fallthrough__" spellable	1
+support.util fallthroughName "$fallthrough" unspellable	1
 tools.doc headArgName "_" spellable	1
 tools.doctest engineName "eval" spellable	1
 tools.doctest engineName "native" spellable	1

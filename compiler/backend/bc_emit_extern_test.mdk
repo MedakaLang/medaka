@@ -1,3 +1,4 @@
+import support.util.{fallthroughName}
 import backend.bc_emit_extern.{reserveRuntimeExterns, inlineShape, wrapperCode}
 import backend.bc_emit_state.{newState, EmitState}
 import backend.bc_extern.{VmLowering(..)}
@@ -91,11 +92,11 @@ test "inline opcode selection rejects wrong keys and arities" = expectAll [
   expectErrContains "disagrees" (map (_ => ()) (inlineShape "floatToInt" 68 1)),
   expectErrContains
     "disagrees"
-    (map (_ => ()) (inlineShape "__fallthrough__" 59 0)),
+    (map (_ => ()) (inlineShape fallthroughName 59 0)),
   expectErrContains "missing" (map (_ => ()) (inlineShape "missing" 999 1)),
 ]
 
 test "canonical fallthrough wrappers terminate without loading the unit slot" =
   expectEqual
     (Ok [Emit 59 []])
-    (wrapperCode (newState ()) "__fallthrough__" 1 (VmOpcode 59))
+    (wrapperCode (newState ()) fallthroughName 1 (VmOpcode 59))
