@@ -873,8 +873,8 @@ canonRoundTrips ctx c cPath = match resolveImport ctx c
 
 -- The canonical module id of the import [m], resolved from [ctx] to [target],
 -- and the root the id is measured from: the dependency's root, the search root
--- `canonRootFor` picks, or, for an id that keeps its spelling, the root that
--- spelling resolved under.  The module's own imports resolve in that root's
+-- `canonRootFor` picks, as the load writes it (`writtenRoot`), or, for an id
+-- that keeps its spelling, the root that spelling resolved under.  The module's own imports resolve in that root's
 -- package, so every spelling that reaches one id gives it one context, and a
 -- link to a stdlib file is read as the stdlib's.  An import that did not
 -- resolve keeps its spelling.  The dependency arm mints through the same lossy
