@@ -26,8 +26,7 @@ import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import frontend.resolve.{resolveToLines}
-import frontend.exhaust.{exhaustToLinesWith}
-import driver.diagnostics.{moduleBindsOtherwise}
+import driver.diagnostics.{checkedGuardLines}
 import types.typecheck.{defaultDriveInputs, checkOneToLinesWithRuntime}
 import entries.entry_support.{driveParseSources}
 
@@ -64,11 +63,8 @@ reportFor "" runtimeP coreP raw desugared =
 reportFor resDiags _ _ _ _ = resDiags
 
 cleanReport : List Decl -> List Decl -> List Decl -> List Decl -> String
--- Intentional cross-file duplicate of the same helper in check.mdk; not consolidating (tiny helper / divergent-by-design backend pair).
--- lint-disable-next-line rule-duplicate-body
 cleanReport runtimeP coreP raw desugared =
-  let exWarns =
-    exhaustToLinesWith (moduleBindsOtherwise raw) (raw ++ runtimeP ++ coreP) raw
+  let exWarns = checkedGuardLines (raw ++ runtimeP ++ coreP) raw
   let schemes =
     fst
       (checkOneToLinesWithRuntime

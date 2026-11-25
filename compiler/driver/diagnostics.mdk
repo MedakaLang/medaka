@@ -25,12 +25,12 @@ import types.capability_manifest.{EntryKey(..)}
 import frontend.ast.{
   Decl(..),
   Expr(..),
+  Lit(..),
   Loc(..),
   Pat,
   UsePath(..),
   UseMember(..),
   useMemberLocal,
-  letBindName,
 }
 import frontend.parser.{
   parse,
@@ -79,11 +79,12 @@ import support.ordmap.{
   omRestrict,
 }
 import frontend.exhaust.{
-  checkGuardExhaustivenessWith, collectLetBinds, topFunDefClauses
+  checkGuardExhaustivenessWith,
+  exhaustToLinesWith,
+  topFunDefClauses,
 }
-import frontend.ast_walk.{DeclBody(..), declBodies}
 import frontend.marker.{
-  localBoundNames,
+  bindsLocalName,
   preludeStandaloneShadows,
   preludeStandaloneSet,
   preludeStandaloneShadowsWith,
@@ -822,23 +823,58 @@ checkFrontDrive target roots d =
 -- variable.  The raw guard pass has no scope, so it reads a guard spelled
 -- `otherwise` as the prelude's `True` only when this is False.  Over-conservative
 -- by design: a module that binds the name loses the reading for every guard in
--- it.  An import of the name (shadow ladder rung 3/4) is not seen.
-export
+-- it, even when the binder is an unrelated parameter.  A top-level
+-- `otherwise = True` is the prelude's own binding (the same value) and does not
+-- count.  An import of the name (shadow ladder rung 3/4) is not seen.
 moduleBindsOtherwise : List Decl -> Bool
 moduleBindsOtherwise decls =
-  anyList isOtherwise (map fst (topFunDefClauses decls))
-    || anyList isOtherwise (localBoundNames decls)
-    || anyList declLetBindsOtherwise decls
+  anyList topBindsOtherwise (topFunDefClauses decls)
+    || bindsLocalName "otherwise" decls
+
+topBindsOtherwise : (String, (List Pat, Expr)) -> Bool
+topBindsOtherwise (name, (pats, body)) =
+  isOtherwise name && not (isEmpty pats && exprIsTrue body)
+
+exprIsTrue : Expr -> Bool
+exprIsTrue (ELoc _ e) = exprIsTrue e
+exprIsTrue (EDoOrigin _ e) = exprIsTrue e
+exprIsTrue (EVar "True") = True
+exprIsTrue (ELit (LBool True)) = True
+exprIsTrue _ = False
+
+-- The guard pass's question "does `decls` bind `otherwise`".  The walks behind
+-- `moduleBindsOtherwise` run on the first guard spelled `otherwise` and the
+-- answer is kept, so a module with no such guard pays for none of them.
+otherwiseBoundIn : List Decl -> Unit -> Bool
+otherwiseBoundIn decls =
+  let memo = Ref None
+  _ => memoBindsOtherwise memo decls
+
+memoBindsOtherwise : Ref (Option Bool) -> List Decl -> Bool
+memoBindsOtherwise memo decls = match !memo
+  Some bound => bound
+  None =>
+    let bound = moduleBindsOtherwise decls
+    memo := Some bound
+    bound
+
+-- The guard-exhaustiveness warnings of `checked`, with the module's own answer
+-- to whether it binds `otherwise`.  Every caller that checks a module's guards
+-- goes through this pair, so none can forget the answer.
+export
+checkedGuardWarnings : List Decl ->
+  List Decl ->
+  List (DiagCode, String, Option Loc)
+checkedGuardWarnings oracleDecls checked =
+  checkGuardExhaustivenessWith (otherwiseBoundIn checked) oracleDecls checked
+
+export
+checkedGuardLines : List Decl -> List Decl -> String
+checkedGuardLines oracleDecls checked =
+  exhaustToLinesWith (otherwiseBoundIn checked) oracleDecls checked
 
 isOtherwise : String -> Bool
 isOtherwise n = n == "otherwise"
-
-declLetBindsOtherwise : Decl -> Bool
-declLetBindsOtherwise d = anyList bodyLetBindsOtherwise (declBodies d)
-
-bodyLetBindsOtherwise : DeclBody -> Bool
-bodyLetBindsOtherwise (DeclBody _ body) =
-  anyList (b => isOtherwise (letBindName b)) (collectLetBinds body)
 
 -- `frontEnd`'s raw-tree passes over a single file: everything but the drive.
 analyzeSurface : (List String -> <e> List (String, List String)) ->
@@ -858,11 +894,7 @@ analyzeSurface exportsFor modName runtimeSrc coreSrc raw internalGuard =
   let preludeKey = Some (preludeGeneration runtimeSrc coreSrc)
   -- Oracle superset = target + prelude (runtime + core) so exhaustiveness of a
   -- multi-clause function over a prelude ADT (Result/Option/…) isn't false-flagged.
-  let guardWarns =
-    checkGuardExhaustivenessWith
-      (moduleBindsOtherwise raw)
-      (raw ++ runtimeP ++ coreP)
-      raw
+  let guardWarns = checkedGuardWarnings (raw ++ runtimeP ++ coreP) raw
   -- #1375 clause (b) / #1499: an interface method of THIS module whose name is a
   -- prelude standalone.  Unlike the guard-exhaustiveness pass above, this predicate
   -- has no surface-sugar dependency, so it reads the DESUGARED decls — a defaulted
@@ -2149,11 +2181,7 @@ rawTreeDiags passes known (mid, _, prog) =
     (passes.rpSubjectOf mid)
     known
     (mid, desugared)
-  let guardWarns =
-    checkGuardExhaustivenessWith
-      (moduleBindsOtherwise prog)
-      (imported ++ passes.rpPrelude)
-      prog
+  let guardWarns = checkedGuardWarnings (imported ++ passes.rpPrelude) prog
   -- #1375 clause (b) / #1499, per module: this module's own interface methods
   -- against the prelude standalones, named by its own module id.  Reads the
   -- DESUGARED decls, not raw — see the FLAT-half comment in `analyzeSurface`

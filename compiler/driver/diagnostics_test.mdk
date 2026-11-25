@@ -21,11 +21,10 @@ import driver.diagnostics.{
   CheckDump(..), analyzeFrom, frontEnd, checkFrontDrive, FrontInput(..),
   FrontPolicy(..), FrontProgram(..), FrontOutput(..), Diag(..), diagIdText,
   passCacheRef, PassCaches(..), PassEntry(..), checkJsonFileParts, ppCheckJson,
-  stdlibExportsReader, desugaredModPairs, moduleBindsOtherwise, ChainSteps(..),
+  stdlibExportsReader, desugaredModPairs, checkedGuardLines, ChainSteps(..),
   ppDiagCliSrc, DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic
 }
 import frontend.ast.{Loc(..)}
-import frontend.exhaust.{exhaustToLinesWith}
 import driver.loader.{loadProgramFilesLocatedCachedSourcesE}
 import support.source_index.{indexSource, offsetToUtf16Position}
 import types.typecheck.{defaultDriveInputs}
@@ -1489,9 +1488,7 @@ test "a file's JSON diagnostics render as each diagnostic rendered alone" =
 guardsWarning : String -> Option Int
 guardsWarning src =
   let raw = parse src
-  indexOf
-    "guards may not be exhaustive"
-    (exhaustToLinesWith (moduleBindsOtherwise raw) raw raw)
+  indexOf "guards may not be exhaustive" (checkedGuardLines raw raw)
 
 test "a guard chain ending in the prelude otherwise is exhaustive" =
   expectNone
@@ -1506,6 +1503,29 @@ test "a top-level otherwise is not the prelude's True in a guard" =
   expectSome
     (guardsWarning
       "otherwise : Bool\notherwise = False\n\ng : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n")
+
+test "the prelude's own top-level otherwise = True is the prelude's True in a guard" =
+  expectNone
+    (guardsWarning
+      "otherwise : Bool\notherwise = True\n\ng : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n")
+
+guardTail : String
+guardTail = "\n\ng : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n"
+
+test "a lambda, match or local-function binder named otherwise turns off the guard reading" = expectAll
+  [
+    expectSome
+      (guardsWarning
+        ("h : Int -> Int\nh n = (otherwise => otherwise + 1) n" ++ guardTail)),
+    expectSome
+      (guardsWarning
+        ("h : Option Int -> Int\nh m = match m\n  Some otherwise => otherwise\n  None => 0"
+          ++ guardTail)),
+    expectSome
+      (guardsWarning
+        ("h : Int -> Int\nh n =\n  let f otherwise = otherwise\n  f n"
+          ++ guardTail)),
+  ]
 
 test "a let-bound otherwise anywhere in the module turns off the guard reading" =
   expectSome

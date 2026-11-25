@@ -1,7 +1,7 @@
 addAbsent : Map String a -> List (String, a) -> Map String a
 allCovered : List String -> Map String (List (List Pat)) -> Bool
 anyWildHead : List (List Pat) -> Bool
-boolAlwaysTrue : Bool -> Expr -> Bool
+boolAlwaysTrue : (Unit -> Bool) -> Expr -> Bool
 bucketClauses : List (String, (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr))
 bucketFor : String -> Map String (List (List Pat, Expr)) -> List (List Pat, Expr)
 buildOracle : List Decl -> Oracle
@@ -17,12 +17,12 @@ checkGroup : Oracle -> String -> List (List Pat, Expr) -> List (DiagCode, String
 checkGroupClauses : Oracle -> String -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
 checkGroupCovered : Oracle -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
 checkGuardExhaustiveness : List Decl -> List String
-checkGuardExhaustivenessWith : Bool -> List Decl -> List Decl -> List (DiagCode, String, Option Loc)
+checkGuardExhaustivenessWith : (Unit -> Bool) -> List Decl -> List Decl -> List (DiagCode, String, Option Loc)
 checkLetBind : Oracle -> LetBind -> List (DiagCode, String, Option Loc)
 checkNamedGroup : Oracle -> (String, List (List Pat, Expr)) -> List (DiagCode, String, Option Loc)
 clauseBodyLoc : Expr -> Option Loc
-clauseGuardsTotal : Bool -> (List Pat, Expr) -> Bool
-clauseIsGuardedPartial : Bool -> (List Pat, Expr) -> Bool
+clauseGuardsTotal : (Unit -> Bool) -> (List Pat, Expr) -> Bool
+clauseIsGuardedPartial : (Unit -> Bool) -> (List Pat, Expr) -> Bool
 clausePats : (List Pat, Expr) -> List Pat
 collectArmBinds : Arm -> List LetBind
 collectLetBindInner : LetBind -> List LetBind
@@ -41,7 +41,7 @@ desugarRecPat : Oracle -> String -> List RecPatField -> Pat
 digitVal : Char -> Int
 doStmtBinds : DoStmt -> List LetBind
 exhaustToLines : List Decl -> String
-exhaustToLinesWith : Bool -> List Decl -> List Decl -> String
+exhaustToLinesWith : (Unit -> Bool) -> List Decl -> List Decl -> String
 expandOrHeads : Oracle -> List (List Pat) -> List (List Pat)
 expandOrRows : List (List Pat) -> List (List Pat)
 fieldAssignBinds : FieldAssign -> List LetBind
@@ -54,15 +54,15 @@ funClauseToClause : FunClause -> (List Pat, Expr)
 groupArity : List (List Pat, Expr) -> Int
 groupByName : List (String, (List Pat, Expr)) -> List (String, List (List Pat, Expr))
 groupLoc : List (List Pat, Expr) -> Option Loc
-guardAlwaysFires : Bool -> Guard -> Bool
+guardAlwaysFires : (Unit -> Bool) -> Guard -> Bool
 guardArmBinds : GuardArm -> List LetBind
-guardArmTotal : Bool -> GuardArm -> Bool
+guardArmTotal : (Unit -> Bool) -> GuardArm -> Bool
 guardArmsLoc : List GuardArm -> Option Loc
-guardArmsTotal : Bool -> List GuardArm -> Bool
+guardArmsTotal : (Unit -> Bool) -> List GuardArm -> Bool
 guardBinds : Guard -> List LetBind
 guardCondsLoc : List Guard -> Option Loc
 guardWarning : String
-guardsDecidablyExhaustive : Bool -> List Guard -> Bool
+guardsDecidablyExhaustive : (Unit -> Bool) -> List Guard -> Bool
 headBucketRow : List Pat -> Map String (List (List Pat)) -> Map String (List (List Pat))
 headBuckets : List (List Pat) -> Map String (List (List Pat)) -> Map String (List (List Pat))
 headCtors : List (List Pat) -> List String
@@ -97,6 +97,7 @@ oracleCtorName : Oracle -> String -> String
 oracleForPats : Oracle -> List Pat -> Oracle
 oracleKnownName : Oracle -> String -> String -> String
 oracleMap : List (String, a) -> Map String a
+otherwiseUnbound : Unit -> Bool
 parenWrapWit : Bool -> String -> String
 parseDigits : Array Char -> Int -> Int -> Option Int
 parseDigitsGo : Array Char -> Int -> Int -> Int -> Bool -> Option Int
