@@ -3,7 +3,7 @@
 
    The private key is a public pattern computed here and tainted byte by byte
    with `ctTaint`; every peer point stays public. It calls `publicKey` on the
-   key, then `scalarMult` and `infinityCheck` over the points `G`, `2G`, `-G`
+   key, then `scalarMult`, `sharedPointX` and `infinityCheck` over the points `G`, `2G`, `-G`
    (from `vartime.ec`) and `(0, sqrt b)`, the on-curve point with x zero. It
    then runs `scalarMult` of a tainted `n` with `G`, whose product is
    infinity, so the verdict bit takes both values over the run, and
@@ -14,7 +14,9 @@
    For `publicKey` it prints `taint pub.first <vbits>` and
    `taint pub.last <vbits>` of the first byte of `X` and the last of `Y`
    (the leading `04` is a constant), then `out pub <hex>` of a declassified
-   copy; for each verdict it prints `taint <label> <vbits>` and
+   copy; for `sharedPointX` of each peer product it prints
+   `taint x.<label>.first <vbits>` and `taint x.<label>.last <vbits>` of the
+   first and last byte of the 32 and `out x.<label> <hex>`; for each verdict it prints `taint <label> <vbits>` and
    `out <label> <bit>`. At the end it prints `gc <n>`. The test computes the
    same outputs in its own process and compares. -}
 import bytes.{Bytes}
@@ -29,6 +31,7 @@ import lib.p256.{
   publicKeyFromBytes,
   scalarCheck,
   scalarMult,
+  sharedPointX,
 }
 import u8 as U8
 import vartime.ec as E
@@ -110,11 +113,21 @@ reportBit label bit =
   println "taint \{label} \{ctVbits bit}"
   println "out \{label} \{ctDeclassify bit}"
 
--- | `scalarMult` of the key and the peer `label`, then `infinityCheck`.
+-- | The taint of the first and last byte of the 32 bytes `x`, then its hex.
+reportX : String -> Bytes -> <IO, FFI "c"> Unit
+reportX label x =
+  println "taint \{label}.first \{ctVbits (U8.toInt x[0])}"
+  println "taint \{label}.last \{ctVbits (U8.toInt x[31])}"
+  println "out \{label} \{encode (B.map declassifyByte x)}"
+
+-- | `scalarMult` of the key and the peer `label`, then `infinityCheck` and
+-- `sharedPointX` of the product.
 runPeer : PrivateKey -> String -> <IO, FFI "c"> Unit
 runPeer key label =
   let peer = resultOrPanic "p256_probe" (publicKeyFromBytes (peerBytes label))
-  reportBit "inf.\{label}" (infinityCheck (scalarMult key peer))
+  let product = scalarMult key peer
+  reportBit "inf.\{label}" (infinityCheck product)
+  reportX "x.\{label}" (sharedPointX product)
 
 main : <IO, FFI "c*"> Unit
 main =
