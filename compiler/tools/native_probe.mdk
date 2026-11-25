@@ -141,7 +141,7 @@ mergedPropLeaf held target tsrc userDecls fixed _ _ modules requests =
   match !held
     Some _ => runNativePlannedPropRequests target tsrc modules requests
     None =>
-      let plan = planNativePropRequests tsrc modules requests
+      let plan = planNativePropRequests target tsrc modules requests
       match nativePropsSettled plan
         Some rows => rows
         None =>
