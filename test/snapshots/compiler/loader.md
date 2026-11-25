@@ -1,5 +1,5 @@
 # META
-source_lines=1887
+source_lines=1896
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -747,8 +747,10 @@ loadedHomes ((key, _, _) :: rest) = match loadedHomeOf key
 -- file's `ModuleId` (`mintImported`) from the realpath of the file and the
 -- load's `MintScope`, which is fixed before the walk starts.  The importing
 -- module, the import's spelling and the root that resolved it do not enter,
--- so a file has one id in a load, the entry excepted: it keeps its
--- first-root id (MedakaLang/medaka#1223).  The walk dedups, detects cycles and records trust by that
+-- so a file has one id in a load, with two exceptions: the entry keeps its
+-- first-root id (MedakaLang/medaka#1223), and a file whose realpath leaves
+-- every root is named by the path its import resolved, so two symlinks to it
+-- give it two ids.  The walk dedups, detects cycles and records trust by that
 -- id, never by a string, and never resolves a key back to a file.  Each `DUse`
 -- is rewritten to the module's `moduleKey`, which is what resolve, typecheck
 -- and eval key on.
@@ -824,12 +826,19 @@ segmentsUnder cRoot cPath =
 
 -- The id of the file at `path`, which an import resolved under `owningRoot`,
 -- and the canonical root of its home, which trust judges.  The id is read
--- from the file's realpath (`fileHome`), not from `owningRoot`.  A file no
--- root holds is keyed by its path.
+-- from the file's realpath (`fileHome`), not from `owningRoot`.  A file whose
+-- realpath leaves every root, through a symlinked directory or file, is named
+-- by the path the import resolved with its root canonicalized, so it keeps
+-- the spelling it was imported by.
 mintImported : MintScope -> String -> String -> <IO> (ModuleId, String)
 mintImported scope path owningRoot =
   let cPath = canonicalizePath path
-  optionOr (ModuleFile cPath, owningRoot) (mintAt scope cPath cPath)
+  match mintAt scope cPath cPath
+    Some minted => minted
+    None =>
+      let spelled =
+        "\{canonicalizePath owningRoot}/\{relUnderRoots [owningRoot] path}"
+      optionOr (ModuleFile cPath, owningRoot) (mintAt scope cPath spelled)
 
 -- The id of the file at the canonical path `cPath`, measured at `at`, which
 -- is `cPath` itself or an import's spelling of it, with the root of its home.
@@ -2056,7 +2065,7 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DTypeSig false "segmentsUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "segmentsUnder" ((PVar "cRoot") (PVar "cPath")) (EApp (EApp (EVar "splitOnChar") (ELit (LString "/"))) (EApp (EVar "stripMdk") (EApp (EApp (EVar "relUnderRoots") (EListLit (EVar "cRoot"))) (EVar "cPath")))))
 (DTypeSig false "mintImported" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "ModuleId") (TyCon "String")))))))
-(DFunDef false "mintImported" ((PVar "scope") (PVar "path") (PVar "owningRoot")) (EBlock (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EApp (EApp (EVar "optionOr") (ETuple (EApp (EVar "ModuleFile") (EVar "cPath")) (EVar "owningRoot"))) (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EVar "cPath"))))))
+(DFunDef false "mintImported" ((PVar "scope") (PVar "path") (PVar "owningRoot")) (EBlock (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EVar "cPath")) (arm (PCon "Some" (PVar "minted")) () (EVar "minted")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "spelled") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "canonicalizePath") (EVar "owningRoot")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "relUnderRoots") (EListLit (EVar "owningRoot"))) (EVar "path")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EVar "optionOr") (ETuple (EApp (EVar "ModuleFile") (EVar "cPath")) (EVar "owningRoot"))) (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EVar "spelled"))))))))))
 (DTypeSig false "mintAt" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleId") (TyCon "String"))))))))
 (DFunDef false "mintAt" ((PVar "scope") (PVar "cPath") (PVar "at")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "home") (PVar "cRoot"))) (ETuple (EApp (EApp (EApp (EVar "spelledOrFile") (EVar "scope")) (EVar "cPath")) (EApp (EApp (EVar "ModuleAt") (EVar "home")) (EApp (EApp (EVar "segmentsUnder") (EVar "cRoot")) (EVar "at")))) (EVar "cRoot")))) (EApp (EApp (EVar "fileHome") (EVar "scope")) (EVar "at"))))
 (DTypeSig false "fileHome" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleHome") (TyCon "String"))))))
@@ -2392,7 +2401,7 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DTypeSig false "segmentsUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "segmentsUnder" ((PVar "cRoot") (PVar "cPath")) (EApp (EApp (EVar "splitOnChar") (ELit (LString "/"))) (EApp (EVar "stripMdk") (EApp (EApp (EVar "relUnderRoots") (EListLit (EVar "cRoot"))) (EVar "cPath")))))
 (DTypeSig false "mintImported" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "ModuleId") (TyCon "String")))))))
-(DFunDef false "mintImported" ((PVar "scope") (PVar "path") (PVar "owningRoot")) (EBlock (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EApp (EApp (EVar "optionOr") (ETuple (EApp (EVar "ModuleFile") (EVar "cPath")) (EVar "owningRoot"))) (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EVar "cPath"))))))
+(DFunDef false "mintImported" ((PVar "scope") (PVar "path") (PVar "owningRoot")) (EBlock (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EVar "cPath")) (arm (PCon "Some" (PVar "minted")) () (EVar "minted")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "spelled") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "canonicalizePath") (EVar "owningRoot")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "relUnderRoots") (EListLit (EVar "owningRoot"))) (EVar "path")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EVar "optionOr") (ETuple (EApp (EVar "ModuleFile") (EVar "cPath")) (EVar "owningRoot"))) (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EVar "spelled"))))))))))
 (DTypeSig false "mintAt" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleId") (TyCon "String"))))))))
 (DFunDef false "mintAt" ((PVar "scope") (PVar "cPath") (PVar "at")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "home") (PVar "cRoot"))) (ETuple (EApp (EApp (EApp (EVar "spelledOrFile") (EVar "scope")) (EVar "cPath")) (EApp (EApp (EVar "ModuleAt") (EVar "home")) (EApp (EApp (EVar "segmentsUnder") (EVar "cRoot")) (EVar "at")))) (EVar "cRoot")))) (EApp (EApp (EVar "fileHome") (EVar "scope")) (EVar "at"))))
 (DTypeSig false "fileHome" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleHome") (TyCon "String"))))))

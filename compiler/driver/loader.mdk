@@ -743,8 +743,10 @@ loadedHomes ((key, _, _) :: rest) = match loadedHomeOf key
 -- file's `ModuleId` (`mintImported`) from the realpath of the file and the
 -- load's `MintScope`, which is fixed before the walk starts.  The importing
 -- module, the import's spelling and the root that resolved it do not enter,
--- so a file has one id in a load, the entry excepted: it keeps its
--- first-root id (MedakaLang/medaka#1223).  The walk dedups, detects cycles and records trust by that
+-- so a file has one id in a load, with two exceptions: the entry keeps its
+-- first-root id (MedakaLang/medaka#1223), and a file whose realpath leaves
+-- every root is named by the path its import resolved, so two symlinks to it
+-- give it two ids.  The walk dedups, detects cycles and records trust by that
 -- id, never by a string, and never resolves a key back to a file.  Each `DUse`
 -- is rewritten to the module's `moduleKey`, which is what resolve, typecheck
 -- and eval key on.
@@ -820,12 +822,19 @@ segmentsUnder cRoot cPath =
 
 -- The id of the file at `path`, which an import resolved under `owningRoot`,
 -- and the canonical root of its home, which trust judges.  The id is read
--- from the file's realpath (`fileHome`), not from `owningRoot`.  A file no
--- root holds is keyed by its path.
+-- from the file's realpath (`fileHome`), not from `owningRoot`.  A file whose
+-- realpath leaves every root, through a symlinked directory or file, is named
+-- by the path the import resolved with its root canonicalized, so it keeps
+-- the spelling it was imported by.
 mintImported : MintScope -> String -> String -> <IO> (ModuleId, String)
 mintImported scope path owningRoot =
   let cPath = canonicalizePath path
-  optionOr (ModuleFile cPath, owningRoot) (mintAt scope cPath cPath)
+  match mintAt scope cPath cPath
+    Some minted => minted
+    None =>
+      let spelled =
+        "\{canonicalizePath owningRoot}/\{relUnderRoots [owningRoot] path}"
+      optionOr (ModuleFile cPath, owningRoot) (mintAt scope cPath spelled)
 
 -- The id of the file at the canonical path `cPath`, measured at `at`, which
 -- is `cPath` itself or an import's spelling of it, with the root of its home.
