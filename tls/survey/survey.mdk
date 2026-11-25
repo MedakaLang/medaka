@@ -1,0 +1,183 @@
+{- | Dials each host of `hosts` once and prints one line about the attempt.
+
+   This is a program for a person to run by hand, not a test: it opens a
+   connection to each real host named below. The trust store is the machine's
+   CA bundle (`systemRoots`). Each host gets one `GET /` (`Host`,
+   `Connection: close` and `User-Agent` are the only headers), the status line
+   and at least the first 4 KiB of the answer are read, and the session is
+   closed. No attempt is retried, and the hosts are dialled one after the
+   other with a pause between them.
+
+   A line has six fields, separated by ` | `: the host, the outcome (the
+   constructor of the `TlsError`, or `established`), the alert (`received:` or
+   `sent:` and its name, or `-`), a class (what was agreed, or the
+   constructor of the refusal), the milliseconds `connectWith` took (DNS, TCP
+   and handshake), and the status line or the `Display` of the error.
+
+   The host of each session is a runtime value, so `medaka manifest` of this
+   file grants `Net` with no host, where `tls/examples/get.mdk` names one. -}
+import bytes as B
+import bytes.{Bytes}
+import string.{join, split}
+import time.{elapsedSince, monotonic, seconds, sleep}
+import u16 as U16
+import x509.lib.chain.{PathRefusal(..)}
+import x509.lib.trust.{TrustStore}
+import lib.alert.{Alert(..)}
+import lib.drive.{ConnectOptions(..), TlsError(..), defaultConnectOptions}
+import lib.engine.{Negotiated(..)}
+import lib.handshake_rules.{Reason(..)}
+import shell.client.{Session, close, connectWith, negotiated, recv, send}
+import x509.shell.roots.{systemRoots}
+
+-- | The front pages the survey dials: large, well-known public sites.
+hosts : List String
+hosts = [
+  "example.com",
+  "www.google.com",
+  "cloudflare.com",
+  "www.wikipedia.org",
+  "github.com",
+  "www.amazon.com",
+  "www.microsoft.com",
+  "www.apple.com",
+  "www.mozilla.org",
+  "www.debian.org",
+  "www.python.org",
+  "www.rust-lang.org",
+  "go.dev",
+  "www.openssl.org",
+  "letsencrypt.org",
+  "nginx.org",
+  "www.bbc.co.uk",
+  "www.nytimes.com",
+  "stackoverflow.com",
+  "www.reddit.com",
+  "www.kernel.org",
+  "www.eff.org",
+  "www.facebook.com",
+  "www.linkedin.com",
+  "www.netflix.com",
+  "www.paypal.com",
+  "www.ibm.com",
+  "www.cnn.com",
+]
+
+-- | Ten seconds for the handshake and for each wait of it.
+bounds : ConnectOptions
+bounds = { defaultConnectOptions |
+  handshakeDeadline = seconds 10,
+  operationTimeout = seconds 10,
+}
+
+-- | The bytes of the answer to read before closing.
+answerBytes : Int
+answerBytes = 4096
+
+-- | The most receives one answer may take.
+maxReads : Int
+maxReads = 16
+
+-- | What reading the answer gave.
+data Reading = Status String | NoStatus | ReadFailed TlsError
+
+request : String -> String
+request host =
+  "GET / HTTP/1.1\r\nHost: \{host}\r\nConnection: close\r\nUser-Agent: medaka-tls-survey\r\n\r\n"
+
+{- | The text up to the first line break, if it holds one. Splitting at a
+   separator that occurs gives at least two pieces, the first of them the
+   text before it. -}
+firstLine : String -> Option String
+firstLine text = match split "\r\n" text
+  line :: _ :: _ => Some line
+  _ => None
+
+-- | The reading of what was `got`, when no more comes.
+readingOf : Bytes -> Reading
+readingOf got = match firstLine (B.decodeUtf8Lossy got)
+  Some line => Status line
+  None => NoStatus
+
+{- | Reads until `answerBytes` are in, the peer is done or `left` receives are
+   spent. A failure after a status line arrived keeps the line. -}
+readAnswer : Session h -> Int -> Bytes -> <Net h> Reading
+readAnswer session left got =
+  if B.length got >= answerBytes || left <= 0 then
+    readingOf got
+  else match recv session
+    Err why => match readingOf got
+      NoStatus => ReadFailed why
+      reading => reading
+    Ok None => readingOf got
+    Ok (Some more) => readAnswer session (left - 1) (B.concat [got, more])
+
+-- | Sends the request and reads the answer.
+exchange : String -> Session h -> <Net h> Reading
+exchange host session = match send session (B.encodeUtf8 (request host))
+  Err why => ReadFailed why
+  Ok () => readAnswer session maxReads empty
+
+-- | A 16-bit code as `0x` and four hex digits.
+hex16 : Int -> String
+hex16 n = "0x\{U16.toHex (U16.truncate n)}"
+
+-- | The constructor at the head of a value's `debug` text.
+constructorOf : Debug a => a -> String
+constructorOf value = match split " " (debug value)
+  name :: _ => name
+  [] => ""
+
+-- | The alert of an error, as `received:` or `sent:` and its name.
+alertOf : TlsError -> String
+alertOf (PeerAlert alert) = "received:\{alert.description}"
+alertOf (LocalRefusal d _ _) = "sent:\{d}"
+alertOf (CertificateRefused d _) = "sent:\{d}"
+alertOf _ = "-"
+
+-- | What kind of refusal an error is, one level below its constructor.
+classOf : TlsError -> String
+classOf (LocalRefusal _ (OfferMismatch why) _) =
+  "OfferMismatch \{constructorOf why}"
+classOf (LocalRefusal _ why _) = constructorOf why
+classOf (CertificateRefused _ why) = constructorOf why
+classOf _ = "-"
+
+line : String -> String -> String -> String -> Int -> String -> String
+line host outcome alert class took text =
+  join " | " [host, outcome, alert, class, "\{took}ms", text]
+
+failureLine : String -> Int -> TlsError -> String
+failureLine host took why =
+  line host (constructorOf why) (alertOf why) (classOf why) took "\{why}"
+
+-- | The agreement of a handshake: suite, group, and whether a retry happened.
+agreement : Negotiated -> String
+agreement agreed =
+  "suite=\{hex16 agreed.cipherSuite} group=\{hex16 agreed.group} retried=\{agreed.retried}"
+
+establishedLine : String -> Int -> Negotiated -> Reading -> String
+establishedLine host took agreed (Status text) =
+  line host "established" "-" (agreement agreed) took text
+establishedLine host took agreed NoStatus =
+  line host "established" "-" (agreement agreed) took "no status line"
+establishedLine host took agreed (ReadFailed why) =
+  line host "established" "-" (agreement agreed) took "read failed: \{why}"
+
+-- | Dials `host` once and prints the line of the attempt.
+visit : TrustStore -> String -> <Net, Rand, Clock, Stdout> Unit
+visit store host =
+  let began = monotonic ()
+  let dialled = connectWith bounds host 443 store
+  let took = floatToInt (elapsedSince began * 1000.0)
+  match dialled
+    Err why => println (failureLine host took why)
+    Ok session =>
+      let reading = exchange host session
+      bestEffort "the survey reports the answer, not the close" (close session)
+      println (establishedLine host took (negotiated session) reading)
+  sleep (seconds 1)
+
+main = match systemRoots ()
+  Err why => println "no trust store: \{why}"
+  Ok store => each (visit store) hosts
