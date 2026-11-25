@@ -1,5 +1,5 @@
 # META
-source_lines=2231
+source_lines=2254
 stages=DESUGAR,MARK
 # SOURCE
 -- Native property runner.  It deliberately compiles one probe per target, then
@@ -216,12 +216,35 @@ plannedOutcomes env modules ((d@(DProp _ _ _ _)) :: rest) requests =
           :: plannedOutcomes env modules rest requests
       Some ps => match planParameters env (propName d) ps []
         Ok plans =>
-          NativeRunnable d r plans :: plannedOutcomes env modules rest requests
+          match (unimportableOwner
+            modules
+            (sharedGraph env [NativeRunnable d r plans]))
+            None =>
+              NativeRunnable d r plans
+                :: plannedOutcomes env modules rest requests
+            Some owner =>
+              NativeCapability d r (unimportableOwnerMessage owner)
+                :: plannedOutcomes env modules rest requests
         Err e =>
           NativeCapability d r (planErrorText e)
             :: plannedOutcomes env modules rest requests
 plannedOutcomes env modules (_ :: rest) requests =
   plannedOutcomes env modules rest requests
+
+-- A module the probe would import (`importLine`) to name a type the law
+-- generates, whose key is its file's path.  The loader keys a module so when
+-- its dotted spelling names another module or is not an identifier, and an
+-- `import` line cannot spell a path.
+unimportableOwner : List PlanModule -> NativeGraph -> Option String
+unimportableOwner modules graph =
+  find
+    (owner =>
+      isSome (stripPrefix "/" owner) && isSome (moduleAlias "" modules owner))
+    (omKeys (graphImportOwners graph omEmpty))
+
+unimportableOwnerMessage : String -> String
+unimportableOwnerMessage owner =
+  "the native probe cannot import `\{owner}`, which declares a type this property generates, because its name is another module's or is not an identifier; rename the file"
 
 runtimePropParams : List PlanModule -> String -> Option (List PropParam)
 runtimePropParams [] _ = None
@@ -2290,8 +2313,12 @@ paramName (PropParam n _ _ _) = n
 (DData Private "NativePlanOutcome" () ((variant "NativeRunnable" (ConPos (TyCon "Decl") (TyCon "PropRequest") (TyApp (TyCon "List") (TyCon "GenPlan")))) (variant "NativeCapability" (ConPos (TyCon "Decl") (TyCon "PropRequest") (TyCon "String")))) ())
 (DTypeSig false "plannedOutcomes" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "PropRequest")) (TyApp (TyCon "List") (TyCon "NativePlanOutcome")))))))
 (DFunDef false "plannedOutcomes" (PWild PWild (PList) PWild) (EListLit))
-(DFunDef false "plannedOutcomes" ((PVar "env") (PVar "modules") (PCons (PAs "d" (PCon "DProp" PWild PWild PWild PWild)) (PVar "rest")) (PVar "requests")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "propName") (EVar "d"))) (EVar "requests")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests"))) (arm (PCon "Some" (PVar "r")) () (EMatch (EApp (EApp (EVar "runtimePropParams") (EVar "modules")) (EApp (EVar "propName") (EVar "d"))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (ELit (LString "property declaration was absent from the elaborated module"))) (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests")))) (arm (PCon "Some" (PVar "ps")) () (EMatch (EApp (EApp (EApp (EApp (EVar "planParameters") (EVar "env")) (EApp (EVar "propName") (EVar "d"))) (EVar "ps")) (EListLit)) (arm (PCon "Ok" (PVar "plans")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans")) (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests")))) (arm (PCon "Err" (PVar "e")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EVar "planErrorText") (EVar "e"))) (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests"))))))))))
+(DFunDef false "plannedOutcomes" ((PVar "env") (PVar "modules") (PCons (PAs "d" (PCon "DProp" PWild PWild PWild PWild)) (PVar "rest")) (PVar "requests")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "propName") (EVar "d"))) (EVar "requests")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests"))) (arm (PCon "Some" (PVar "r")) () (EMatch (EApp (EApp (EVar "runtimePropParams") (EVar "modules")) (EApp (EVar "propName") (EVar "d"))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (ELit (LString "property declaration was absent from the elaborated module"))) (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests")))) (arm (PCon "Some" (PVar "ps")) () (EMatch (EApp (EApp (EApp (EApp (EVar "planParameters") (EVar "env")) (EApp (EVar "propName") (EVar "d"))) (EVar "ps")) (EListLit)) (arm (PCon "Ok" (PVar "plans")) () (EMatch (EApp (EApp (EVar "unimportableOwner") (EVar "modules")) (EApp (EApp (EVar "sharedGraph") (EVar "env")) (EListLit (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans"))))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans")) (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests")))) (arm (PCon "Some" (PVar "owner")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EVar "unimportableOwnerMessage") (EVar "owner"))) (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests")))))) (arm (PCon "Err" (PVar "e")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EVar "planErrorText") (EVar "e"))) (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests"))))))))))
 (DFunDef false "plannedOutcomes" ((PVar "env") (PVar "modules") (PCons PWild (PVar "rest")) (PVar "requests")) (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests")))
+(DTypeSig false "unimportableOwner" (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "NativeGraph") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "unimportableOwner" ((PVar "modules") (PVar "graph")) (EApp (EApp (EVar "find") (ELam ((PVar "owner")) (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "stripPrefix") (ELit (LString "/"))) (EVar "owner"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "moduleAlias") (ELit (LString ""))) (EVar "modules")) (EVar "owner")))))) (EApp (EVar "omKeys") (EApp (EApp (EVar "graphImportOwners") (EVar "graph")) (EVar "omEmpty")))))
+(DTypeSig false "unimportableOwnerMessage" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "unimportableOwnerMessage" ((PVar "owner")) (EBinOp "++" (EBinOp "++" (ELit (LString "the native probe cannot import `")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "`, which declares a type this property generates, because its name is another module's or is not an identifier; rename the file"))))
 (DTypeSig false "runtimePropParams" (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PropParam"))))))
 (DFunDef false "runtimePropParams" ((PList) PWild) (EVar "None"))
 (DFunDef false "runtimePropParams" ((PList (PCon "PlanModule" PWild PWild (PVar "runtime"))) (PVar "name")) (EApp (EApp (EVar "runtimePropParamsIn") (EVar "runtime")) (EVar "name")))
@@ -2859,8 +2886,12 @@ paramName (PropParam n _ _ _) = n
 (DData Private "NativePlanOutcome" () ((variant "NativeRunnable" (ConPos (TyCon "Decl") (TyCon "PropRequest") (TyApp (TyCon "List") (TyCon "GenPlan")))) (variant "NativeCapability" (ConPos (TyCon "Decl") (TyCon "PropRequest") (TyCon "String")))) ())
 (DTypeSig false "plannedOutcomes" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "PropRequest")) (TyApp (TyCon "List") (TyCon "NativePlanOutcome")))))))
 (DFunDef false "plannedOutcomes" (PWild PWild (PList) PWild) (EListLit))
-(DFunDef false "plannedOutcomes" ((PVar "env") (PVar "modules") (PCons (PAs "d" (PCon "DProp" PWild PWild PWild PWild)) (PVar "rest")) (PVar "requests")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "propName") (EVar "d"))) (EVar "requests")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests"))) (arm (PCon "Some" (PVar "r")) () (EMatch (EApp (EApp (EVar "runtimePropParams") (EVar "modules")) (EApp (EVar "propName") (EVar "d"))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (ELit (LString "property declaration was absent from the elaborated module"))) (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests")))) (arm (PCon "Some" (PVar "ps")) () (EMatch (EApp (EApp (EApp (EApp (EVar "planParameters") (EVar "env")) (EApp (EVar "propName") (EVar "d"))) (EVar "ps")) (EListLit)) (arm (PCon "Ok" (PVar "plans")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans")) (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests")))) (arm (PCon "Err" (PVar "e")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EVar "planErrorText") (EVar "e"))) (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests"))))))))))
+(DFunDef false "plannedOutcomes" ((PVar "env") (PVar "modules") (PCons (PAs "d" (PCon "DProp" PWild PWild PWild PWild)) (PVar "rest")) (PVar "requests")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "propName") (EVar "d"))) (EVar "requests")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests"))) (arm (PCon "Some" (PVar "r")) () (EMatch (EApp (EApp (EVar "runtimePropParams") (EVar "modules")) (EApp (EVar "propName") (EVar "d"))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (ELit (LString "property declaration was absent from the elaborated module"))) (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests")))) (arm (PCon "Some" (PVar "ps")) () (EMatch (EApp (EApp (EApp (EApp (EVar "planParameters") (EVar "env")) (EApp (EVar "propName") (EVar "d"))) (EVar "ps")) (EListLit)) (arm (PCon "Ok" (PVar "plans")) () (EMatch (EApp (EApp (EVar "unimportableOwner") (EVar "modules")) (EApp (EApp (EVar "sharedGraph") (EVar "env")) (EListLit (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans"))))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans")) (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests")))) (arm (PCon "Some" (PVar "owner")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EVar "unimportableOwnerMessage") (EVar "owner"))) (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests")))))) (arm (PCon "Err" (PVar "e")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EVar "planErrorText") (EVar "e"))) (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests"))))))))))
 (DFunDef false "plannedOutcomes" ((PVar "env") (PVar "modules") (PCons PWild (PVar "rest")) (PVar "requests")) (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "modules")) (EVar "rest")) (EVar "requests")))
+(DTypeSig false "unimportableOwner" (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "NativeGraph") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "unimportableOwner" ((PVar "modules") (PVar "graph")) (EApp (EApp (EDictApp "find") (ELam ((PVar "owner")) (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "stripPrefix") (ELit (LString "/"))) (EVar "owner"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "moduleAlias") (ELit (LString ""))) (EVar "modules")) (EVar "owner")))))) (EApp (EVar "omKeys") (EApp (EApp (EVar "graphImportOwners") (EVar "graph")) (EVar "omEmpty")))))
+(DTypeSig false "unimportableOwnerMessage" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "unimportableOwnerMessage" ((PVar "owner")) (EBinOp "++" (EBinOp "++" (ELit (LString "the native probe cannot import `")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "`, which declares a type this property generates, because its name is another module's or is not an identifier; rename the file"))))
 (DTypeSig false "runtimePropParams" (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PropParam"))))))
 (DFunDef false "runtimePropParams" ((PList) PWild) (EVar "None"))
 (DFunDef false "runtimePropParams" ((PList (PCon "PlanModule" PWild PWild (PVar "runtime"))) (PVar "name")) (EApp (EApp (EVar "runtimePropParamsIn") (EVar "runtime")) (EVar "name")))

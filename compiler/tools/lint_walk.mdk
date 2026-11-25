@@ -40,9 +40,9 @@ import frontend.parser.{
 }
 import driver.loader.{
   entrySearchRoots,
-  fileOfModuleId,
+  canonicalPathId,
   findProjectRootOrSelf,
-  moduleIdOfPath,
+  moduleFileOf,
   readDeps,
 }
 import support.cli_targets.{collectMdkFiles}
@@ -76,7 +76,6 @@ import support.util.{
   isNonEmptyL,
   reverseL,
   splitNl,
-  splitOnChar,
   joinWith,
   startsWith,
   endsWith,
@@ -88,7 +87,7 @@ import list.{take, drop, indexed, nub}
 import string.{indexOf, lines, split as splitString}
 import array.{fromList}
 import tools.printer.{declToString}
-import support.path.{dirOf, stripMdk}
+import support.path.{dirOf}
 import frontend.marker.{declRefs}
 import frontend.exhaust.{Oracle, buildOracle}
 import support.stage_count.{stageBump}
@@ -221,9 +220,7 @@ localModsIn roots (m :: rest) =
   if hasModuleFile roots m then m :: others else others
 
 hasModuleFile : List String -> String -> <IO> Bool
-hasModuleFile [] _ = False
-hasModuleFile (r :: rs) m =
-  fileExists (fileOfModuleId r m) || hasModuleFile rs m
+hasModuleFile roots m = isSome (moduleFileOf [] roots m)
 
 wildPathsOf : Decl -> List (List String)
 wildPathsOf (DUse _ (UseWild p) _) = [p]
@@ -951,7 +948,7 @@ stdlibRowsGo dir stamp sdir xs0 = go xs0
     go [] = Ok ([], [])
     go (rel :: rest) =
       let path = "\{sdir}/\{rel}"
-      let modId = joinWith "." (splitOnChar '/' (stripMdk rel))
+      let modId = canonicalPathId [] [sdir] path
       match fileRows True lintParseSource dir stamp modId path
         Err (src, e) => Err StdlibIndexError {
           path = path,
@@ -985,7 +982,7 @@ projectFileRows dir stamp root path =
     lintParseSource
     dir
     stamp
-    (moduleIdOfPath [root] path)
+    (canonicalPathId [] [root] path)
     path)
     Err _ => ("", [])
     Ok (digest, rows) => (digest, rows)

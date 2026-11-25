@@ -212,12 +212,35 @@ plannedOutcomes env modules ((d@(DProp _ _ _ _)) :: rest) requests =
           :: plannedOutcomes env modules rest requests
       Some ps => match planParameters env (propName d) ps []
         Ok plans =>
-          NativeRunnable d r plans :: plannedOutcomes env modules rest requests
+          match (unimportableOwner
+            modules
+            (sharedGraph env [NativeRunnable d r plans]))
+            None =>
+              NativeRunnable d r plans
+                :: plannedOutcomes env modules rest requests
+            Some owner =>
+              NativeCapability d r (unimportableOwnerMessage owner)
+                :: plannedOutcomes env modules rest requests
         Err e =>
           NativeCapability d r (planErrorText e)
             :: plannedOutcomes env modules rest requests
 plannedOutcomes env modules (_ :: rest) requests =
   plannedOutcomes env modules rest requests
+
+-- A module the probe would import (`importLine`) to name a type the law
+-- generates, whose key is its file's path.  The loader keys a module so when
+-- its dotted spelling names another module or is not an identifier, and an
+-- `import` line cannot spell a path.
+unimportableOwner : List PlanModule -> NativeGraph -> Option String
+unimportableOwner modules graph =
+  find
+    (owner =>
+      isSome (stripPrefix "/" owner) && isSome (moduleAlias "" modules owner))
+    (omKeys (graphImportOwners graph omEmpty))
+
+unimportableOwnerMessage : String -> String
+unimportableOwnerMessage owner =
+  "the native probe cannot import `\{owner}`, which declares a type this property generates, because its name is another module's or is not an identifier; rename the file"
 
 runtimePropParams : List PlanModule -> String -> Option (List PropParam)
 runtimePropParams [] _ = None
