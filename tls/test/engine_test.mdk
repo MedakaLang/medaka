@@ -41,7 +41,7 @@
 import bytes.{Bytes}
 import bytes as B
 import hex.{decode}
-import list.{drop, findMap, head, last, nub, replicate, take, zip}
+import list.{drop, head, last, nub, replicate, take, zip}
 import string.{lines, split, startsWith, trim}
 import time.{DateTime, fromEpochSeconds, toEpochSeconds}
 import test.{
@@ -76,7 +76,6 @@ import lib.client_hello.{
 }
 import lib.extensions.{
   ecdsaSecp256r1Sha256,
-  tlsEcdheRsaChacha20Poly1305Sha256,
   x25519,
 }
 import lib.handshake.{HandshakeType(..)}
@@ -507,21 +506,40 @@ test "recorded sessions: the straight-line client plays the sessions it can over
     expectRows
       (map (c => (c.name, expectEqual [] (agreementFailures c))) sessions))
 
--- | What a captured session of TLS 1.2 claims of the handshake it replays:
--- the version, the suite, X25519, and the scheme of its row.
-agreedClaims12 : Captured -> Run -> Expectation
-agreedClaims12 c run =
-  let scheme = findMap (r => if r.slug == c.name then r.scheme else None) rows12
-  expectEqual
-    [(Tls12, tlsEcdheRsaChacha20Poly1305Sha256, x25519, scheme)]
-    (map
-      ((n : Negotiated) => (
-        n.protocolVersion,
-        n.cipherSuite,
-        n.group,
-        Some n.scheme,
-      ))
-      (establishedOf run.outputs))
+-- | What a session claims of its handshake: the version, the suite, the group
+-- and the scheme, as the engine reports them or as a row expects them.
+data Claimed = Claimed {
+  claimedVersion : Version,
+  claimedSuite : Int,
+  claimedGroup : Int,
+  claimedScheme : Option Int,
+} deriving (Eq, Debug)
+
+-- | What the engine reports of the handshake it established.
+claimedOf : Negotiated -> Claimed
+claimedOf n = Claimed {
+  claimedVersion = n.protocolVersion,
+  claimedSuite = n.cipherSuite,
+  claimedGroup = n.group,
+  claimedScheme = Some n.scheme,
+}
+
+-- | What a captured session of a row of `candidates` claims of the handshake
+-- it replays: the version, the suite and the scheme of its row, and X25519.
+agreedClaimsIn : List Row -> Captured -> Run -> Expectation
+agreedClaimsIn candidates c run = match find (r => r.slug == c.name) candidates
+  None => fail "no row of the recorded servers is named \{c.name}"
+  Some row =>
+    expectEqual
+      [
+        Claimed {
+          claimedVersion = versionOf row,
+          claimedSuite = row.agreedSuite,
+          claimedGroup = x25519,
+          claimedScheme = row.scheme,
+        },
+      ]
+      (map claimedOf (establishedOf run.outputs))
 
 -- | Whether the key log's master secret of a captured session of TLS 1.2 is
 -- the one its bytes derive.
@@ -545,30 +563,13 @@ test "recorded sessions of TLS 1.2: each completed row is a session, and each re
                 Err why => fail "the replay stopped: \{why}"
                 Ok run => expectAll [
                   capturedClaims c run,
-                  agreedClaims12 c run,
+                  agreedClaimsIn rows12 c run,
                   masterHeld c,
                 ],
             ))
             [replayChunk, 1, B.length c.server])
         sessions),
   ])
-
--- | What a captured session of an AES-128-GCM server claims of the handshake
--- it replays: the version, the suite and the scheme of its row, and X25519.
-agreedClaimsAes : Captured -> Run -> Expectation
-agreedClaimsAes c run = match find (r => r.slug == c.name) rowsAes
-  None => fail "no row of the AES-128-GCM servers is named \{c.name}"
-  Some row =>
-    expectEqual
-      [(versionOf row, row.agreedSuite, x25519, row.scheme)]
-      (map
-        ((n : Negotiated) => (
-          n.protocolVersion,
-          n.cipherSuite,
-          n.group,
-          Some n.scheme,
-        ))
-        (establishedOf run.outputs))
 
 -- | The failures of the key log of a captured session of an AES-128-GCM
 -- server: the straight-line client's agreement for a session of TLS 1.3, the
@@ -598,7 +599,7 @@ test "recorded sessions of AES-128-GCM servers: each completed row is a session,
                 Err why => fail "the replay stopped: \{why}"
                 Ok run => expectAll [
                   capturedClaims c run,
-                  agreedClaimsAes c run,
+                  agreedClaimsIn rowsAes c run,
                   expectEqual [] (keyLogFailuresAes c),
                 ],
             ))
