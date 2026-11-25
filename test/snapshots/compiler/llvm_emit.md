@@ -1,5 +1,5 @@
 # META
-source_lines=15020
+source_lines=15021
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -11793,9 +11793,10 @@ emitTrmcBase e env ex destSlot exitL =
 
 -- the member's basic-block label inside the group define (member names are
 -- unique within a group; LLVM labels are function-scoped, so two groups may
--- reuse the scheme).
+-- reuse the scheme).  The name is encoded: a local member's name carries its
+-- module's key, which may be a file path, and `/` is not an LLVM label character.
 gDispLabel : String -> String
-gDispLabel m = "gdisp_" ++ m
+gDispLabel m = "gdisp_" ++ encodeComponent m
 
 -- the group define a member's bind position emits: the whole group for the root
 -- (with the census markers), the group entered at the member for an entry, and
@@ -16939,7 +16940,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "emitTrmcBase" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit")))))))
 (DFunDef false "emitTrmcBase" ((PVar "e") (PVar "env") (PVar "ex") (PVar "destSlot") (PVar "exitL")) (EBlock (DoLet false false (PTuple (PVar "v") PWild) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "ex"))) (DoLet false false (PVar "d") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString " = load ptr, ptr "))) (EApp (EVar "$core.display") (EVar "destSlot"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  store i64 ")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  br label %")) (EVar "exitL"))))))
 (DTypeSig false "gDispLabel" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "gDispLabel" ((PVar "m")) (EBinOp "++" (ELit (LString "gdisp_")) (EVar "m")))
+(DFunDef false "gDispLabel" ((PVar "m")) (EBinOp "++" (ELit (LString "gdisp_")) (EApp (EVar "encodeComponent") (EVar "m"))))
 (DTypeSig false "emitGDispFor" (TyFun (TyCon "Emit") (TyFun (TyCon "DispGroup") (TyFun (TyCon "String") (TyCon "Unit")))))
 (DFunDef false "emitGDispFor" ((PVar "e") (PVar "grp") (PVar "name")) (EIf (EApp (EApp (EVar "hasGroupDefine") (EVar "grp")) (EVar "name")) (EBlock (DoExpr (EIf (EBinOp "==" (EApp (EVar "dispRootOf") (EVar "grp")) (EVar "name")) (EApp (EApp (EApp (EVar "tmcGroupMarkers") (EVar "e")) (EVar "name")) (EApp (EVar "dispMembersOf") (EVar "grp"))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "emitGDispGroup") (EVar "e")) (EVar "grp")) (EVar "name")))) (ELit LUnit)))
 (DTypeSig false "hasGroupDefine" (TyFun (TyCon "DispGroup") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -19482,7 +19483,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "emitTrmcBase" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit")))))))
 (DFunDef false "emitTrmcBase" ((PVar "e") (PVar "env") (PVar "ex") (PVar "destSlot") (PVar "exitL")) (EBlock (DoLet false false (PTuple (PVar "v") PWild) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "ex"))) (DoLet false false (PVar "d") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString " = load ptr, ptr "))) (EApp (EVar "$core.display") (EVar "destSlot"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  store i64 ")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  br label %")) (EVar "exitL"))))))
 (DTypeSig false "gDispLabel" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "gDispLabel" ((PVar "m")) (EBinOp "++" (ELit (LString "gdisp_")) (EVar "m")))
+(DFunDef false "gDispLabel" ((PVar "m")) (EBinOp "++" (ELit (LString "gdisp_")) (EApp (EVar "encodeComponent") (EVar "m"))))
 (DTypeSig false "emitGDispFor" (TyFun (TyCon "Emit") (TyFun (TyCon "DispGroup") (TyFun (TyCon "String") (TyCon "Unit")))))
 (DFunDef false "emitGDispFor" ((PVar "e") (PVar "grp") (PVar "name")) (EIf (EApp (EApp (EVar "hasGroupDefine") (EVar "grp")) (EVar "name")) (EBlock (DoExpr (EIf (EBinOp "==" (EApp (EVar "dispRootOf") (EVar "grp")) (EVar "name")) (EApp (EApp (EApp (EVar "tmcGroupMarkers") (EVar "e")) (EVar "name")) (EApp (EVar "dispMembersOf") (EVar "grp"))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "emitGDispGroup") (EVar "e")) (EVar "grp")) (EVar "name")))) (ELit LUnit)))
 (DTypeSig false "hasGroupDefine" (TyFun (TyCon "DispGroup") (TyFun (TyCon "String") (TyCon "Bool"))))
