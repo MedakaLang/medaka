@@ -73,6 +73,8 @@ fixtureDirs t = [
   "\{t}/depintree/vendor/d",
   "\{t}/depimpl/vendor/d",
   "\{t}/depsib/vendor/d",
+  "\{t}/ctxsym/P/e",
+  "\{t}/ctxsym/ext",
   "\{t}/trust/P",
   "\{t}/trust/A",
   "\{t}/trust/F",
@@ -473,6 +475,40 @@ dependencyFixtureFiles t = [
         "main = println (w ++ \", \" ++ w2)",
       ],
   ),
+  -- A module whose file is a link to a file outside every load root, imported
+  -- as `x` from the entry's directory `e` and as `e.x` from the project root
+  -- in either order: it is one module, so its `import helper` reads the
+  -- project root's `helper` (the home's context) whichever spelling is first.
+  ("\{t}/ctxsym/P/medaka.toml", manifest "p" []),
+  (
+    "\{t}/ctxsym/ext/x.mdk",
+    unlines ["import helper.{which}", "export w : String", "w = which"],
+  ),
+  (
+    "\{t}/ctxsym/P/e/helper.mdk",
+    unlines ["export which : String", "which = \"entry-helper\""],
+  ),
+  (
+    "\{t}/ctxsym/P/helper.mdk",
+    unlines ["export which : String", "which = \"root-helper\""],
+  ),
+  (
+    "\{t}/ctxsym/P/e/main_xfirst.mdk",
+    unlines [
+      "import x.{w}",
+      "import e.x.{w as w2}",
+      "main = println (w ++ \", \" ++ w2)",
+    ],
+  ),
+  (
+    "\{t}/ctxsym/P/e/main_efirst.mdk",
+    unlines
+      [
+        "import e.x.{w as w2}",
+        "import x.{w}",
+        "main = println (w ++ \", \" ++ w2)",
+      ],
+  ),
   -- A project that allows internal externs, and its dependency `a`, both
   -- declare `foo` for one directory: `foo.x` uses an internal extern and
   -- stays untrusted whichever of the two imports of it is read first.
@@ -851,6 +887,22 @@ test "a dependency reached first by its directory resolves its imports in its ow
 test "a dependency reached first by its name resolves its imports in its own package" = onFixtures
   (t =>
     expectOnEngines "\{t}/depsib" "main_dfirst.mdk" ["dep-helper, dep-helper"])
+
+test "a linked module reached first by the entry's directory resolves its imports in its home's package" = onFixtures
+  (t =>
+    let dir = "\{t}/ctxsym/P"
+    match boundedVerb "ln" ["-s", "../../ext/x.mdk", "\{dir}/e/x.mdk"]
+      Ok (0, _, _) =>
+        expectOnEngines dir "e/main_xfirst.mdk" ["root-helper, root-helper"]
+      _ => fail "could not link \{dir}/e/x.mdk")
+
+test "a linked module reached first by its project path resolves its imports in its home's package" = onFixtures
+  (t =>
+    let dir = "\{t}/ctxsym/P"
+    match boundedVerb "ln" ["-s", "../../ext/x.mdk", "\{dir}/e/x.mdk"]
+      Ok (0, _, _) =>
+        expectOnEngines dir "e/main_efirst.mdk" ["root-helper, root-helper"]
+      _ => fail "could not link \{dir}/e/x.mdk")
 
 test "a dependency's internal-only extern is rejected whatever the import order" = onFixtures
   (t =>

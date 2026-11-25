@@ -1265,8 +1265,12 @@ canonRoundTrips ctx c cPath = match resolveImport ctx c
 -- writes it (`writtenRoot`); else the last load root that contains the file
 -- (`canonRootFor`), as the load writes it, when the file's spelling under that
 -- root resolves back to it from that root's own context (`canonRoundTrips`);
--- else [found].  So a dependency inside the project tree resolves its imports
--- in its own package whether it was imported by its name or by its directory,
+-- else, when a load root contains the file but its spelling there does not
+-- resolve back, [found], the only context that reads the file's own siblings;
+-- else, when no load root contains it (a link to a file outside every root),
+-- [homeRoot] as the load writes it, which is what the same file placed at its
+-- home would resolve in.  So a dependency inside the project tree resolves its
+-- imports in its own package whether it was imported by its name or by its directory,
 -- a file under the entry's directory reached as `util` and as `src.util`
 -- resolves its imports in one context, and a link to a stdlib file is read as
 -- the stdlib's.  Which context a module resolves in is the package graph's
@@ -1282,7 +1286,7 @@ contextRootOf graph roots path found homeRoot = match rootName graph homeRoot
   None =>
     let cPath = canonicalizePath path
     match canonRootFor roots cPath
-      None => found
+      None => writtenRoot found roots homeRoot
       Some cr =>
         let written = writtenRoot found roots cr
         if canonRoundTrips
