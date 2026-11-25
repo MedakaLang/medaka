@@ -534,7 +534,7 @@ checkRows stmt (row :: rest) = match checkParams stmt row
 columnTotal : Int -> <FFI "c/sqlite3"> Int
 columnTotal stmt = I32.toInt (sqlite3ColumnCount stmt)
 
--- The name of result column `i`, copied before any step.
+-- The name of result column `i`, copied before the next step.
 columnNameOf : Int -> Int -> <FFI "c/sqlite3", FFI "c/libc"> String
 columnNameOf stmt i =
   decodeUtf8Lossy (peekCString (sqlite3ColumnName stmt (c32 i)))
@@ -586,32 +586,52 @@ readRow stmt names = go 0 []
 
 -- Steps the statement to its end, folding `f` over the decoded rows. A row
 -- that cannot be decoded, or a failing step, ends the fold with the error.
+--
+-- The column count and names are read after the first step returns a row, not
+-- at prepare: sqlite3_prepare_v2 compiles against the connection's cached
+-- schema, and the first step re-prepares when another connection changed it
+-- since, possibly with other columns. A statement that holds its read
+-- transaction cannot be re-prepared again. A statement with no row has no
+-- names to show.
 foldStatement : Int ->
   Int ->
   b ->
   (b -> Row -> <e> b) ->
   <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError b
 foldStatement conn stmt init f =
-  foldRows conn stmt (A.makeWith (columnTotal stmt) (columnNameOf stmt)) init f
+  let rc = sqlite3Step stmt
+  if rc == sqliteRow then
+    foldRows
+      conn
+      stmt
+      (A.makeWith (columnTotal stmt) (columnNameOf stmt))
+      init
+      f
+  else if rc == sqliteDone then
+    Ok init
+  else
+    Err (errorFrom conn rc)
 
+-- The rows of a statement whose first step has returned a row: decodes the
+-- current row, folds it in and steps on.
 foldRows : Int ->
   Int ->
   Array String ->
   b ->
   (b -> Row -> <e> b) ->
   <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError b
-foldRows conn stmt names init f = go init
+foldRows conn stmt names init f = go init (readRow stmt names)
   where
-    go acc =
+    go _ (Err e) = Err e
+    go acc (Ok row) =
+      let acc2 = f acc row
       let rc = sqlite3Step stmt
       if rc == sqliteRow then
-        next acc (readRow stmt names)
+        go acc2 (readRow stmt names)
       else if rc == sqliteDone then
-        Ok acc
+        Ok acc2
       else
         Err (errorFrom conn rc)
-    next _ (Err e) = Err e
-    next acc (Ok row) = go (f acc row)
 
 collectRows : Int ->
   Int ->

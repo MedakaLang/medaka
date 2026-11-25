@@ -185,10 +185,14 @@ These are stated limits, each measured where a number is given.
   needs about 14 GB and fails loudly, never wrongly.
 - **`close` with a hand-managed transaction open** rolls it back and answers
   `Ok`. Commit or roll back first.
-- **Column names and count are read before the first step.** If another
-  connection changes the schema between `prepare` and the first `step`,
-  SQLite re-prepares and a `SELECT *` could return more columns than were
-  read; the extra ones are dropped. The window is microseconds.
+- **Column names and count are read after the first step.** `prepare`
+  compiles against the schema the connection cached, and the first step
+  re-prepares the statement when another connection or process changed the
+  table since (`ALTER TABLE ... DROP COLUMN` between two calls changes what
+  `SELECT *` returns). The binding therefore reads the count and every name
+  once the first row is back, when the statement holds its read transaction
+  and cannot be re-prepared again. A call that returns no rows has no names
+  to read, and none is shown.
 - **A `transaction` body that runs `COMMIT` itself** has its writes committed,
   and `transaction` then answers the commit's own `SqlError` 1, `cannot commit
   - no transaction is active`. The behaviour is kept; a row pins it. Leave
