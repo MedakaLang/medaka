@@ -304,6 +304,14 @@ public export data GcmVector = GcmVector {
   vectorSealed : String,
 }
 
+-- | The key, the nonce, the additional data and the plaintext of one seal.
+public export data GcmInputs = GcmInputs {
+  key : Bytes,
+  nonce : Bytes,
+  aad : Bytes,
+  plain : Bytes,
+}
+
 -- The 64-byte plaintext of the third and fourth test cases.
 longPlain : String
 longPlain =

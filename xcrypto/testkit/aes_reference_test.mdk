@@ -22,8 +22,8 @@ import hex.{decode, encode}
 import list.{sort}
 import test.{Expectation, expectAll, expectEqual}
 import testkit.aes_reference.{
-  GcmVector(..), bitGhash, gcmTestCases, sbox, tableCtr, tableEncrypt,
-  tableGcmSeal
+  GcmInputs(..), GcmVector(..), bitGhash, gcmTestCases, sbox, tableCtr,
+  tableEncrypt, tableGcmSeal
 }
 import testkit.wycheproof.{expectRows, pattern, zeros}
 
@@ -89,18 +89,19 @@ test "tableCtr is its own inverse and keeps the message length" =
 -- # GHASH and GCM
 
 -- | The vector's key, nonce, additional data and plaintext as bytes.
-vectorBytes : GcmVector -> (B.Bytes, B.Bytes, B.Bytes, B.Bytes)
-vectorBytes v = (
-  unhex v.vectorKey,
-  unhex v.vectorNonce,
-  unhex v.vectorAad,
-  unhex v.vectorPlain,
-)
+vectorBytes : GcmVector -> GcmInputs
+vectorBytes v = GcmInputs {
+  key = unhex v.vectorKey,
+  nonce = unhex v.vectorNonce,
+  aad = unhex v.vectorAad,
+  plain = unhex v.vectorPlain,
+}
 
 -- | The row of one GCM test case: its sealed bytes against the reference's.
 sealRow : GcmVector -> (String, Expectation)
 sealRow v =
-  let (key, nonce, aad, plain) = vectorBytes v
+  let GcmInputs { key = key, nonce = nonce, aad = aad, plain = plain } =
+    vectorBytes v
   (
     "key \{v.vectorKey} plaintext of \{intToString (B.length plain)} bytes",
     expectEqual v.vectorSealed (encode (tableGcmSeal key nonce aad plain)),

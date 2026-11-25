@@ -54,6 +54,7 @@ import string.{join, replaceOnce}
 import test.{Expectation(..), expectAll, expectEqual, expectLessThan}
 import test_process.{underRoot}
 import testkit.aes_reference.{
+  GcmInputs(..),
   GcmVector(..),
   bitGhash,
   dataFacts,
@@ -181,13 +182,19 @@ aadLengths : List Int
 aadLengths = [0, 1, 13, 16, 17]
 
 -- | The key, nonce, data and plaintext the rows seal, by length.
-inputsOf : Int -> Int -> (B.Bytes, B.Bytes, B.Bytes, B.Bytes)
-inputsOf m a = (pattern 1 16, pattern 2 12, pattern 3 a, pattern 4 m)
+inputsOf : Int -> Int -> GcmInputs
+inputsOf m a = GcmInputs {
+  key = pattern 1 16,
+  nonce = pattern 2 12,
+  aad = pattern 3 a,
+  plain = pattern 4 m,
+}
 
 -- | One composition row: `seal` against the reference's.
 sealRow : (Int, Int) -> (String, Expectation)
 sealRow (m, a) =
-  let (key, nonce, aad, plain) = inputsOf m a
+  let GcmInputs { key = key, nonce = nonce, aad = aad, plain = plain } =
+    inputsOf m a
   (
     "\{intToString m} bytes of plaintext, \{intToString a} of data",
     expectEqual
@@ -198,7 +205,8 @@ sealRow (m, a) =
 -- | One row of `open`: it returns the plaintext of what `seal` made.
 openRow : (Int, Int) -> (String, Expectation)
 openRow (m, a) =
-  let (key, nonce, aad, plain) = inputsOf m a
+  let GcmInputs { key = key, nonce = nonce, aad = aad, plain = plain } =
+    inputsOf m a
   (
     "\{intToString m} bytes of plaintext, \{intToString a} of data",
     expectEqual (Ok (Some (encode plain))) (openedAfterSeal key nonce aad plain),
@@ -236,7 +244,8 @@ refusedRow label verdict = (label, expectEqual (Ok None) verdict)
 -- the nonce and of the key.
 tamperRows : (Int, Int) -> List (String, Expectation)
 tamperRows (m, a) =
-  let (key, nonce, aad, plain) = inputsOf m a
+  let GcmInputs { key = key, nonce = nonce, aad = aad, plain = plain } =
+    inputsOf m a
   let sealed = mustBe (sealedBy key nonce aad plain)
   let tag = "\{intToString m} + \{intToString a}"
   map
@@ -270,7 +279,8 @@ test "open gives None for every one-byte change of the ciphertext, tag, data, no
 -- | The rows for a sealed input cut or lengthened at its end.
 lengthRows : List (String, Expectation)
 lengthRows =
-  let (key, nonce, aad, plain) = inputsOf 40 13
+  let GcmInputs { key = key, nonce = nonce, aad = aad, plain = plain } =
+    inputsOf 40 13
   let sealed = mustBe (sealedBy key nonce aad plain)
   let size = B.length sealed
   map
@@ -296,7 +306,8 @@ bitRow : String -> Int -> Result Refusal Int -> (String, Expectation)
 bitRow label want bit = (label, expectEqual (Ok want) bit)
 
 test "tagCheck is 1 for a sealed input and 0 for a changed one, a short one and a tag of 15 or 17 bytes" =
-  let (key, nonce, aad, plain) = inputsOf 40 13
+  let GcmInputs { key = key, nonce = nonce, aad = aad, plain = plain } =
+    inputsOf 40 13
   let sealed = mustBe (sealedBy key nonce aad plain)
   let size = B.length sealed
   expectRows [
@@ -361,29 +372,63 @@ test "a key, a hash key and a nonce of 16, 16 and 12 bytes are the only ones acc
 
 -- # Python
 
--- | The Python value for a key, nonce, data and plaintext of the given
--- seeds and lengths, against `seal`.
-pythonRow : (Int, Int, Int, Int, Int, Int) -> String -> (String, Expectation)
-pythonRow (k, n, a, aLen, m, mLen) want = (
-  "key \{intToString k}, nonce \{intToString n}, data \{intToString aLen} bytes, plaintext \{intToString mLen}",
+-- | The seeds of a key, a nonce, data and a plaintext, and the lengths of the
+-- data and the plaintext; the key is 16 bytes and the nonce 12.
+data PythonCase = PythonCase {
+  keySeed : Int,
+  nonceSeed : Int,
+  aadSeed : Int,
+  aadLength : Int,
+  plainSeed : Int,
+  plainLength : Int,
+}
+
+-- | The Python value for the key, nonce, data and plaintext of `c`, against
+-- `seal`.
+pythonRow : PythonCase -> String -> (String, Expectation)
+pythonRow c want = (
+  "key \{intToString c.keySeed}, nonce \{intToString c.nonceSeed}, data \{intToString c.aadLength} bytes, plaintext \{intToString c.plainLength}",
   expectEqual
     (Ok want)
     (map
       encode
       (sealedBy
-        (pattern k 16)
-        (pattern n 12)
-        (pattern a aLen)
-        (pattern m mLen))),
+        (pattern c.keySeed 16)
+        (pattern c.nonceSeed 12)
+        (pattern c.aadSeed c.aadLength)
+        (pattern c.plainSeed c.plainLength))),
 )
 
 test "seal gives the values of Python's cryptography" = expectRows [
   pythonRow
-    (1, 2, 3, 13, 4, 40)
+    PythonCase {
+      keySeed = 1,
+      nonceSeed = 2,
+      aadSeed = 3,
+      aadLength = 13,
+      plainSeed = 4,
+      plainLength = 40,
+    }
     "fbde46449f9387338ed8fa80dfecce242ccb081e338089f0394820c5d9c1d33193310c019546e135f3cc815319fea9715ec8289745678f30",
-  pythonRow (5, 6, 0, 0, 0, 0) "b2681c645b9efa92eb4aa0888ff41fc3",
   pythonRow
-    (7, 8, 9, 17, 10, 65)
+    PythonCase {
+      keySeed = 5,
+      nonceSeed = 6,
+      aadSeed = 0,
+      aadLength = 0,
+      plainSeed = 0,
+      plainLength = 0,
+    }
+    "b2681c645b9efa92eb4aa0888ff41fc3",
+  pythonRow
+    PythonCase {
+      keySeed = 7,
+      nonceSeed = 8,
+      aadSeed = 9,
+      aadLength = 17,
+      plainSeed = 10,
+      plainLength = 65,
+    }
     "05cba45e8dbcd370a9a48aa812f76a1b3e2759e1b089f1fcf51f5f7b649ef55c4e5c7a29747d1be4c19c1823538b3f830a39cab8e9a08bbd9d35ed6c819a29535c8415160e87db5c46adb563bf2658a281",
 ]
 
