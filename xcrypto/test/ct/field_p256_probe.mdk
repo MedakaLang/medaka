@@ -1,0 +1,106 @@
+{- | The constant-time probe for `lib.field_p256`, run by
+   `xcrypto/test/constant_time_p256_test.mdk` under `testkit.ct_audit`.
+
+   Every element is the big-endian encoding of a public pattern computed
+   here, tainted byte by byte with `ctTaint`: one below `p` with a small top
+   byte, one with a large top byte, all ones (`2^256 - 1`, past `p`), and
+   zero. It calls each export directly: `fromBytes` and `toBytes` on the
+   four encodings; `add`, with a sum of two elements past `p`; `sub` both
+   ways, so the borrow chain borrows once and once not, and of an element
+   from itself; `mul` and `square`; `invert` of zero and of a non-zero
+   element; `select` under a tainted mask of 0 and of 1; and `isZero` of
+   zero and of a non-zero element. `zero` and `one` are constants and take
+   no taint, so the probe does not import them. For each element it prints
+   `taint <label>.first <vbits>` and `taint <label>.last <vbits>` of its
+   encoding, then `out <label> <hex>` of a declassified copy; for each
+   `isZero` bit it prints `taint <label> <vbits>` and `out <label> <bit>`. At
+   the end it prints `gc <n>`. The test computes the same outputs in its own
+   process and compares. -}
+import bytes.{Bytes}
+import bytes as B
+import hex.{encode}
+import lib.field_p256.{
+  add,
+  fromBytes,
+  invert,
+  isZero,
+  mul,
+  select,
+  square,
+  sub,
+  toBytes,
+}
+import u64 as U64
+import u8 as U8
+
+extern ctTaint : Int -> <FFI "c"> Int
+extern ctDeclassify : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+
+-- | Byte `i` of the public pattern for `seed`.
+pattern : Int -> Int -> Int
+pattern seed i = (17 + 61 * seed + 31 * i) % 256
+
+-- | `bytes` with the low byte of every element marked undefined.
+taintedBytes : Bytes -> <FFI "c"> Bytes
+taintedBytes bytes = B.map (b => U8.truncate (ctTaint (U8.toInt b))) bytes
+
+-- | 32 tainted bytes: `top`, then 31 of the pattern for `seed`.
+tainted : Int -> Int -> <FFI "c"> Bytes
+tainted seed top =
+  taintedBytes
+    (B.fromArrayAssumeByteDomain
+      (arrayMakeWith 32 (i => if i == 0 then top else pattern seed i)))
+
+-- | 32 tainted bytes all equal to `byte`.
+taintedFill : Int -> <FFI "c"> Bytes
+taintedFill byte =
+  taintedBytes (B.fromArrayAssumeByteDomain (arrayMake 32 byte))
+
+-- | A tainted mask, 0 or 1.
+taintedMask : Int -> <FFI "c"> U64
+taintedMask bit = U64.bitAnd (U64.truncate (ctTaint bit)) 1
+
+declassifyByte : U8 -> <FFI "c"> U8
+declassifyByte b = U8.truncate (ctDeclassify (U8.toInt b))
+
+-- | The taint of the first and last byte of `encoded`, then its hex.
+report : String -> Bytes -> <IO, FFI "c"> Unit
+report label encoded =
+  println "taint \{label}.first \{ctVbits (U8.toInt encoded[0])}"
+  println "taint \{label}.last \{ctVbits (U8.toInt encoded[31])}"
+  println "out \{label} \{encode (B.map declassifyByte encoded)}"
+
+-- | The taint of a verdict bit, then the bit declassified.
+reportBit : String -> U64 -> <IO, FFI "c"> Unit
+reportBit label bit =
+  let b = U64.toIntTruncating bit
+  println "taint \{label} \{ctVbits b}"
+  println "out \{label} \{ctDeclassify b}"
+
+main : <IO, FFI "c*"> Unit
+main =
+  let gc0 = ctGcCount 0
+  let low = fromBytes (tainted 1 0x35)
+  let high = fromBytes (tainted 2 0xd3)
+  let full = fromBytes (taintedFill 0xff)
+  let none = fromBytes (taintedFill 0)
+  report "enc.low" (toBytes low)
+  report "enc.high" (toBytes high)
+  report "enc.max" (toBytes full)
+  report "add" (toBytes (add low high))
+  report "add.max" (toBytes (add full full))
+  report "sub.borrow" (toBytes (sub low high))
+  report "sub" (toBytes (sub high low))
+  report "sub.self" (toBytes (sub low low))
+  report "mul" (toBytes (mul low high))
+  report "mul.max" (toBytes (mul full high))
+  report "square" (toBytes (square high))
+  report "inv.zero" (toBytes (invert none))
+  report "inv" (toBytes (invert low))
+  report "select0" (toBytes (select (taintedMask 0) low high))
+  report "select1" (toBytes (select (taintedMask 1) low high))
+  reportBit "zero.none" (isZero none)
+  reportBit "zero.low" (isZero low)
+  println "gc \{ctGcCount 0 - gc0}"

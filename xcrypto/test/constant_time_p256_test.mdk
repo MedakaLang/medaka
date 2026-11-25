@@ -1,0 +1,217 @@
+{- | The constant-time audit of the P-256 modules.
+
+   The `FieldP256` row audits `lib.field_p256` over
+   `xcrypto/test/ct/field_p256_probe.mdk`, whose encodings and select masks
+   are tainted, at `O0` and `O2`, as `lib.field_p256`, `lib.words` and
+   `u32`. `u64` is not audited: every function of an audited module is a
+   root of the division arm, and `u64.decimal` divides by a non-literal
+   radix; a division in a `u64` operation the field calls is still reached
+   from the field's roots. Both levels must be clean, every taint line
+   non-zero (the harness fails the audit otherwise), the collector idle
+   (`gc 0`), and the declassified outputs equal to the library's in this
+   process.
+
+   Three mutants of the real module follow, each made in a scratch copy of
+   `xcrypto/` and audited under the real probe, and each reached by an input
+   the probe runs: the conditional subtraction choosing by an `if` on the
+   final borrow, red at `O0` (at `O2` clang may turn it into a select); the
+   carry chain of `add` through `U64.addCarry`, whose carry is a `Bool`
+   compared and matched on, red at `O0` and `O2`; and `invert` returning
+   early when its operand is zero, red at `O0`. The real module, the
+   accepted counterpart of each, is the clean row.
+
+   Runs natively: the audit spawns the compiler, clang and valgrind, and the
+   interpreter binds no subprocess extern. -}
+import bytes as B
+import hex.{encode}
+import lib.field_p256.{
+  Fe256,
+  add,
+  fromBytes,
+  invert,
+  isZero,
+  mul,
+  select,
+  square,
+  sub,
+  toBytes,
+}
+import test.{Expectation, expectAll, expectEqual}
+import test_process.{underRoot}
+import testkit.ct_audit.{Level(..), Probe(..)}
+import testkit.ct_rows.{
+  Auditor, mutantAudit, primitiveRowWith, redAudit, stdoutLines
+}
+import u64 as U64
+
+-- # FieldP256
+
+fieldProbe : Unit -> <Env "MEDAKA_ROOT"> Probe
+fieldProbe () = Probe {
+  root = underRoot "xcrypto",
+  main = "test/ct/field_p256_probe.mdk",
+  audited = ["lib.field_p256", "lib.words", "u32"],
+}
+
+{- | Byte `i` of the public pattern for `seed` that the probe computes. It is
+   written again here, not shared with `field_p256_probe.mdk`: the probe is
+   a program of its own, so a pattern that drifted in one of them shows as
+   an output mismatch instead of agreeing with itself. -}
+fieldPattern : Int -> Int -> Int
+fieldPattern seed i = (i * 31 + seed * 61 + 17) % 256
+
+-- | 32 bytes: `top`, then 31 of the pattern for `seed`.
+withTop : Int -> Int -> B.Bytes
+withTop seed top =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith 32 (i => if i == 0 then top else fieldPattern seed i))
+
+-- | 32 bytes all equal to `byte`.
+filled : Int -> B.Bytes
+filled byte = B.fromArrayAssumeByteDomain (arrayMake 32 byte)
+
+-- | The probe's `out` line for an element.
+outLine : (String, Fe256) -> String
+outLine (label, f) = "out \{label} \{encode (toBytes f)}"
+
+-- | The probe's `out` line for a verdict bit.
+bitLine : (String, U64) -> String
+bitLine (label, bit) = "out \{label} \{intToString (U64.toIntTruncating bit)}"
+
+-- | The elements the probe reports, computed in this process over the same
+-- public inputs.
+fieldElements : List (String, Fe256)
+fieldElements =
+  let low = fromBytes (withTop 1 0x35)
+  let high = fromBytes (withTop 2 0xd3)
+  let full = fromBytes (filled 0xff)
+  let none = fromBytes (filled 0)
+  [
+    ("enc.low", low),
+    ("enc.high", high),
+    ("enc.max", full),
+    ("add", add low high),
+    ("add.max", add full full),
+    ("sub.borrow", sub low high),
+    ("sub", sub high low),
+    ("sub.self", sub low low),
+    ("mul", mul low high),
+    ("mul.max", mul full high),
+    ("square", square high),
+    ("inv.zero", invert none),
+    ("inv", invert low),
+    ("select0", select 0 low high),
+    ("select1", select 1 low high),
+  ]
+
+-- | The verdict bits the probe reports: `isZero` of zero, then of `low`.
+verdictLines : List String
+verdictLines = map bitLine [
+  ("zero.none", isZero (fromBytes (filled 0))),
+  ("zero.low", isZero (fromBytes (withTop 1 0x35))),
+]
+
+-- | The probe's `out` lines: what the declassified outputs of the tainted
+-- run must equal.
+fieldOut : List String
+fieldOut = map outLine fieldElements ++ verdictLines
+
+-- | The taint lines the probe prints: two for each element, one for each bit.
+taintLineCount : Int
+taintLineCount = 2 * length fieldElements + length verdictLines
+
+{- | The probe ran every export over tainted encodings below `p` and past
+   it, sums and products of those, `sub` with and without a borrow,
+   `invert` of zero and of a non-zero element, `select` under both masks
+   and `isZero` of zero and of a non-zero element. Both levels are clean,
+   every output has its taint lines, the collector did not run, the
+   declassified outputs equal the library's, and the verdict is 1 for zero
+   and 0 for the other. -}
+test "FieldP256: every export over tainted elements and masks is clean at O0 and O2" = primitiveRowWith
+  "FieldP256"
+  (fieldProbe ())
+  (Ok fieldOut)
+  (Ok taintLineCount)
+  (o0 o2 => expectAll [
+    expectEqual
+      (Ok ["out zero.none 1", "out zero.low 0"])
+      (stdoutLines "out zero." o0),
+    expectEqual
+      (Ok ["out zero.none 1", "out zero.low 0"])
+      (stdoutLines "out zero." o2),
+  ])
+
+-- # Mutants of the real field
+
+-- | `mutantAudit` over the field probe, with `edits` made in
+-- `lib/field_p256.mdk`.
+fieldMutant : List (String, String) ->
+  (Auditor -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+fieldMutant edits grade =
+  mutantAudit
+    (fieldProbe ())
+    ["lib/words.mdk"]
+    Ok
+    "lib/field_p256.mdk"
+    edits
+    grade
+
+{- | The final borrow of the conditional subtraction chooses by an `if`.
+   Every `add` and `mul` the probe runs ends in it, over tainted limbs. -}
+test "FieldP256 mutant: the conditional subtraction by an if on the borrow is red at O0" =
+  fieldMutant
+    [
+      (
+        "  let keep = 0 - borrowOf s8\n",
+        "  let keep = if borrowOf s8 == 1 then U64.bitNot 0 else 0\n",
+      ),
+    ]
+    (audit =>
+      redAudit
+        "the borrow-if mutant at O0"
+        ["O0:", "lib.field_p256"]
+        (audit O0))
+
+{- | The first two links of `add`'s carry chain through `U64.addCarry`, the
+   carry of the first passed into the second. The probe's `add` and
+   `add.max` run it over tainted limbs. -}
+test "FieldP256 mutant: U64.addCarry in the carry chain of add is red at O0 and O2" =
+  fieldMutant
+    [
+      (
+        "  let s1 = f.m1 + g.m1 + high29 s0\n",
+        "  let (s1, carry1) = U64.addCarry (f.m1 + g.m1) (high29 s0) False\n",
+      ),
+      (
+        "  let s2 = f.m2 + g.m2 + high29 s1\n",
+        "  let (s2, _) = U64.addCarry (f.m2 + g.m2) (high29 s1) carry1\n",
+      ),
+    ]
+    (audit => expectAll [
+      redAudit
+        "the addCarry mutant at O0"
+        ["O0:", "lib.field_p256.add"]
+        (audit O0),
+      redAudit
+        "the addCarry mutant at O2"
+        ["O2:", "lib.field_p256.add"]
+        (audit O2),
+    ])
+
+{- | `invert` tests its operand for zero and returns early. The probe's
+   `inv.zero` and `inv` run it over a tainted zero and a tainted non-zero
+   element. -}
+test "FieldP256 mutant: invert returning early on zero is red at O0" =
+  fieldMutant
+    [
+      (
+        "invert z =\n",
+        "invert z = if isZero z == 1 then z else invertNonZero z\n\ninvertNonZero : Fe256 -> Fe256\ninvertNonZero z =\n",
+      ),
+    ]
+    (audit =>
+      redAudit
+        "the early-return mutant at O0"
+        ["O0:", "lib.field_p256.invert"]
+        (audit O0))

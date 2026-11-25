@@ -1,0 +1,581 @@
+{- | Arithmetic modulo the P-256 prime on nine 29-bit limbs in `U64`, in
+   Montgomery form.
+
+   The prime is `p = 2^256 - 2^224 + 2^192 + 2^96 - 1`, the field of the
+   curve P-256 (SP 800-186 § 3.2.1.3, cited from memory: RFC 8446 is the only
+   standard in the repository). An `Fe256` is an element of that field:
+   `fromBytes` reads one from 32 big-endian bytes, `toBytes` writes its
+   canonical encoding, `add`, `sub`, `mul`, `square` and `invert` compute in
+   the field, `select` picks one of two elements by the low bit of a mask,
+   and `isZero` is 1 for zero and 0 otherwise. `Fe256` has no `impl`, so
+   `==`, `debug`, string interpolation and arithmetic operators do not type
+   check on one.
+
+   `fromBytes` reads the first 32 bytes as a number below 2^256 and reduces
+   it, so a value in `[p, 2^256)` is accepted as its residue; a caller that
+   must refuse such a value checks the range itself. `invert` is
+   `x^(p - 2)`: it inverts every element but zero and gives zero for zero.
+
+   # Representation
+
+   Limb `i` holds bits `29 i` to `29 i + 28`, so an element held as limbs
+   `m0` to `m8` is `V = m0 + 2^29 m1 + ... + 2^232 m8`. Its value is
+   `x R mod p`, the Montgomery form of `x`, with `R = 2^261 = 2^(9 * 29)`.
+   Every `Fe256` this module returns is canonical: `V` is below `p`, so
+   limbs 0 to 7 are below 2^29 and limb 8, which holds the bits from 232,
+   below 2^24. Each element has one representation, which is why `isZero`
+   can read the limbs and `toBytes` needs no final reduction.
+
+   `zero` is `V = 0` and `one` is `V = R mod p`. `fromBytes` multiplies the
+   limbs it reads by `R^2 mod p`, which gives `x R mod p`, and `toBytes`
+   multiplies by the plain integer 1, which gives `x`.
+
+   # The product
+
+   `mul x y` is Montgomery's product, `x y / R mod p` (Montgomery 1985,
+   cited from memory). With `V` and `W` the two operands' limb values, it
+   computes the seventeen columns `t_k` of the schoolbook product `V W`,
+   then adds a multiple `Q p`, `Q = q_0 + 2^29 q_1 + ... + 2^232 q_8`, chosen
+   one limb at a time so that the low 261 bits of `V W + Q p` are zero.
+   Since `p = -1 (mod 2^29)`, the factor that cancels limb `k` is that
+   limb's own low 29 bits: `q_k = low29 c_k` (the constant `p'` of
+   Montgomery's method is 1). The columns, from 0 up:
+
+   - `c_k = t_k + sum over j in 1, 2, 3, 6, 7, 8 of q_(k-j) p_j + carry_(k-1)`,
+     where `p_j` is limb `j` of `p` and a `q` outside 0 to 8 is absent
+     (limbs 4 and 5 of `p` are zero; limb 0 enters through the carry);
+   - for `k` from 0 to 8, `q_k = low29 c_k` and the carry is
+     `high29 c_k + q_k`: limb 0 of `p` is `2^29 - 1`, so
+     `c_k + q_k p_0 = (high29 c_k + q_k) 2^29` exactly;
+   - for `k` from 9 to 16, the result limb `k - 9` is `low29 c_k`, the carry
+     `high29 c_k`, and the carry out of column 16 is limb 8.
+
+   The result is `(V W + Q p) / R`. With `V, W < 2^256` and one of them
+   below `p` (an operand from this module, or `R^2 mod p` in `fromBytes`),
+   it is below `(2^256 p + R p) / R < 2p`, so its limb 8 is below 2^25, and
+   one conditional subtraction of `p` makes it canonical.
+
+   # Bounds
+
+   Every limb is a `U64`, so a sum or a product wraps only past 2^64. Each
+   row is a strict upper bound, derived from the rows above it. The widest
+   value anywhere is a column `c_k`, below 2^62, so nothing wraps.
+
+   | value | bound | from |
+   |---|---|---|
+   | a limb of an operand | < 2^29; limb 8 < 2^24 | canonical, or `fromBytes`'s limbs of a value below 2^256 |
+   | `q_k` | < 2^29 | `low29` |
+   | a product term `x_i y_j` | < 2^58; < 2^53 when `i` or `j` is 8 | |
+   | a term `q_i p_j` | < 2^58 for `j` = 1, 2, 7; < 2^53 for 8; < 2^47 for 6; < 2^38 for 3 | the limbs of `p` |
+   | a carry into a column | < 2^34 | `high29` of a column below 2^62, plus a `q` |
+   | `c_7`, the widest column | < 11 * 2^58 + 2^48 < 2^61.5 | eight product terms and three `q_i p_j` below 2^58, the rest below 2^48 |
+   | any other `c_k` | < `c_7`'s bound | at most ten terms below 2^58, three below 2^53, the rest below 2^48 |
+
+   Column 8 has nine product terms, but two of them hold limb 8; column 9
+   has eight with two of limb 8. The extreme limbs (all ones, limb 8 at
+   2^24 - 1, every `q` at 2^29 - 1) give a widest column of about 2^61.0.
+
+   `add` sums limb by limb with a carry chain: each limb below 2^30, limb 8
+   below 2^25 + 1, the value below `2p`. `sub` computes `V - W` with a
+   borrow chain (each step `v_i + 2^29 - w_i - borrow`, in `[0, 2^30)`), and
+   adds `p` back under a mask when the chain borrowed out of limb 8, through
+   a carry chain whose sums stay below 2^31; the carry out of limb 8 is the
+   `2^261` the borrow lent, and is dropped.
+
+   # The conditional subtraction
+
+   `belowP r`, for `r` with every limb below 2^29 and a value below `2p`,
+   computes `r - p` by a borrow chain, each step
+   `r_i + 2^29 - p_i - borrow` in `[0, 2^30)`, its low 29 bits the limb and
+   `1 - (step >> 29)` the next borrow. The last borrow is 1 exactly when
+   `r < p`; `0 - borrow` is then all ones and keeps `r`, and otherwise the
+   mask keeps `r - p`, which is below `p` since `r < 2p`. Both values are
+   computed every time.
+
+   # Inversion
+
+   `invert z` is `z^(p - 2)` by a fixed chain of 255 squarings and 12
+   multiplications, read off the binary form of `p - 2`: 32 ones, 31 zeros
+   and a one, 96 zeros, 94 ones, a zero and a one. Writing `x_n` for
+   `z^(2^n - 1)`, it builds `x_2`, `x_3`, `x_6 = x_3^(2^3) x_3`,
+   `x_12 = x_6^(2^6) x_6`, `x_15 = x_12^(2^3) x_3`, `x_30 = x_15^(2^15) x_15`
+   and `x_32 = x_30^(2^2) x_2`, then `a = x_32^(2^32) z`, `a^(2^96)`,
+   `a^(2^32) x_32` twice, `a^(2^30) x_30`, and last `a^(2^2) z`. The chain is
+   the same for every `z`, and every power of zero is zero.
+
+   # Constant time
+
+   Every element is secret. Every operation on a limb is `U64` `+`, `-`,
+   `*`, `bitAnd`, `bitOr`, `bitXor` or `shiftRight` and `shiftLeft` by a
+   literal, so each operation runs the same instructions for every element;
+   no `U64.addCarry` or `subBorrow`, whose carry is a `Bool`. The
+   conditional subtractions choose by a mask made from a borrow bit, never
+   by a comparison. `select` blends by the low bit of its mask: 1 takes the
+   first element and 0 the second, and no mask can mix the limbs of the
+   two. `isZero` ors the limbs together and reduces the sum to a bit with a
+   subtraction and a shift. Bytes enter and leave through `lib.words`,
+   whose offsets are public, and byte order is turned by shifts. The only
+   branches are on public values: the counts of squarings in `invert`'s
+   chain. Nothing indexes, sizes or divides by a secret. Each exported
+   function carries `@noinline`, so an audit finds its frame; `zero` and
+   `one` are constants, not functions, and hold no secret.
+   `xcrypto/test/constant_time_p256_test.mdk` runs the audit over
+   `xcrypto/test/ct/field_p256_probe.mdk`, which taints the encodings and the
+   masks and calls every exported function. -}
+import bytes.{Bytes}
+import lib.words.{loadLE, storeLE}
+import u32 as U32
+import u64 as U64
+
+{- | An element of the field modulo the P-256 prime, in Montgomery form. -}
+export data Fe256 = Fe256 {
+  m0 : U64,
+  m1 : U64,
+  m2 : U64,
+  m3 : U64,
+  m4 : U64,
+  m5 : U64,
+  m6 : U64,
+  m7 : U64,
+  m8 : U64,
+}
+
+{- | Zero. -}
+export
+zero : Fe256
+zero = Fe256 {
+  m0 = 0,
+  m1 = 0,
+  m2 = 0,
+  m3 = 0,
+  m4 = 0,
+  m5 = 0,
+  m6 = 0,
+  m7 = 0,
+  m8 = 0,
+}
+
+{- | One: `R mod p` in the limbs. -}
+export
+one : Fe256
+one = Fe256 {
+  m0 = 0x20,
+  m1 = 0,
+  m2 = 0,
+  m3 = 0x1fffc000,
+  m4 = 0x1fffffff,
+  m5 = 0x1fffffff,
+  m6 = 0x1f7fffff,
+  m7 = 0x3ffffff,
+  m8 = 0,
+}
+
+-- The plain integer 1, not in Montgomery form: `mul f plainOne` takes `f`
+-- out of it.
+plainOne : Fe256
+plainOne = { zero | m0 = 1 }
+
+-- `R^2 mod p`: `mul raw rSquared` puts `raw` into Montgomery form.
+rSquared : Fe256
+rSquared = Fe256 {
+  m0 = 0xc00,
+  m1 = 0,
+  m2 = 0x1fff0000,
+  m3 = 0x1fdfffff,
+  m4 = 0x1fbfffff,
+  m5 = 0x1fffffff,
+  m6 = 0x1fffffff,
+  m7 = 0x1ffffffe,
+  m8 = 0x13,
+}
+
+-- The limbs of `p`: limbs 0 to 2 are `2^29 - 1`, limbs 4 and 5 are zero.
+primeLow : U64
+primeLow = 0x1fffffff
+
+prime3 : U64
+prime3 = 0x1ff
+
+prime6 : U64
+prime6 = 0x40000
+
+prime7 : U64
+prime7 = 0x1fe00000
+
+prime8 : U64
+prime8 = 0xffffff
+
+-- 2^29, added before a limb is subtracted so the step cannot go below zero.
+limbBase : U64
+limbBase = 0x20000000
+
+-- The low 29 bits, the width of a limb.
+low29 : U64 -> U64
+low29 x = U64.bitAnd x 0x1fffffff
+
+-- Everything above the low 29 bits.
+high29 : U64 -> U64
+high29 x = U64.shiftRight x 29
+
+-- The borrow out of a step `r_i + 2^29 - s_i - borrow`, which is in
+-- `[0, 2^30)`: 1 when the step is below 2^29.
+borrowOf : U64 -> U64
+borrowOf step = 1 - high29 step
+
+-- `a` where `mask` is all ones and `b` where it is zero, bit by bit.
+blend : U64 -> U64 -> U64 -> U64
+blend mask a b = U64.bitXor b (U64.bitAnd mask (U64.bitXor a b))
+
+-- `r` reduced below `p`, for every limb below 2^29 and a value below `2p`:
+-- `r - p` by a borrow chain, kept unless it borrowed.
+belowP : Fe256 -> Fe256
+belowP r =
+  let s0 = r.m0 + limbBase - primeLow
+  let s1 = r.m1 + limbBase - primeLow - borrowOf s0
+  let s2 = r.m2 + limbBase - primeLow - borrowOf s1
+  let s3 = r.m3 + limbBase - prime3 - borrowOf s2
+  let s4 = r.m4 + limbBase - borrowOf s3
+  let s5 = r.m5 + limbBase - borrowOf s4
+  let s6 = r.m6 + limbBase - prime6 - borrowOf s5
+  let s7 = r.m7 + limbBase - prime7 - borrowOf s6
+  let s8 = r.m8 + limbBase - prime8 - borrowOf s7
+  let keep = 0 - borrowOf s8
+  Fe256 {
+    m0 = blend keep r.m0 (low29 s0),
+    m1 = blend keep r.m1 (low29 s1),
+    m2 = blend keep r.m2 (low29 s2),
+    m3 = blend keep r.m3 (low29 s3),
+    m4 = blend keep r.m4 (low29 s4),
+    m5 = blend keep r.m5 (low29 s5),
+    m6 = blend keep r.m6 (low29 s6),
+    m7 = blend keep r.m7 (low29 s7),
+    m8 = blend keep r.m8 (low29 s8),
+  }
+
+-- `w` with its four bytes in the opposite order.
+byteSwap : U32 -> U32
+byteSwap w =
+  U32.bitOr
+    (U32.bitOr (U32.shiftLeft w 24) (U32.bitAnd (U32.shiftLeft w 8) 0xff0000))
+    (U32.bitOr (U32.bitAnd (U32.shiftRight w 8) 0xff00) (U32.shiftRight w 24))
+
+-- The 32-bit word `k` (0 least significant) of 32 big-endian bytes: bytes
+-- `28 - 4k` to `31 - 4k`, most significant first.
+wordAt : Bytes -> Int -> U64
+wordAt bytes k = U64.fromU32 (byteSwap (loadLE bytes (28 - 4 * k)))
+
+{- | The element whose encoding is the first 32 bytes of `bytes`, big-endian,
+   reduced modulo `p`; a value in `[p, 2^256)` is accepted as its residue.
+   The index panics when `bytes` is shorter than 32, as `bytes[i]` does. -}
+@noinline
+export
+fromBytes : Bytes -> Fe256
+fromBytes bytes =
+  let u0 = wordAt bytes 0
+  let u1 = wordAt bytes 1
+  let u2 = wordAt bytes 2
+  let u3 = wordAt bytes 3
+  let u4 = wordAt bytes 4
+  let u5 = wordAt bytes 5
+  let u6 = wordAt bytes 6
+  let u7 = wordAt bytes 7
+  let raw = Fe256 {
+    m0 = low29 u0,
+    m1 = low29 (U64.bitOr (U64.shiftRight u0 29) (U64.shiftLeft u1 3)),
+    m2 = low29 (U64.bitOr (U64.shiftRight u1 26) (U64.shiftLeft u2 6)),
+    m3 = low29 (U64.bitOr (U64.shiftRight u2 23) (U64.shiftLeft u3 9)),
+    m4 = low29 (U64.bitOr (U64.shiftRight u3 20) (U64.shiftLeft u4 12)),
+    m5 = low29 (U64.bitOr (U64.shiftRight u4 17) (U64.shiftLeft u5 15)),
+    m6 = low29 (U64.bitOr (U64.shiftRight u5 14) (U64.shiftLeft u6 18)),
+    m7 = low29 (U64.bitOr (U64.shiftRight u6 11) (U64.shiftLeft u7 21)),
+    m8 = U64.shiftRight u7 8,
+  }
+  mul raw rSquared
+
+{- | The canonical encoding of `f`: 32 bytes, big-endian, of its value below
+   `p`. Word `k` holds bits `32 k` to `32 k + 31` of the value, and the
+   words go out most significant first, each byte-swapped, so `storeLE`
+   writes them big-endian. -}
+@noinline
+export
+toBytes : Fe256 -> Bytes
+toBytes f =
+  let r = mul f plainOne
+  let w0 = U64.bitOr r.m0 (U64.shiftLeft r.m1 29)
+  let w1 = U64.bitOr (U64.shiftRight r.m1 3) (U64.shiftLeft r.m2 26)
+  let w2 = U64.bitOr (U64.shiftRight r.m2 6) (U64.shiftLeft r.m3 23)
+  let w3 = U64.bitOr (U64.shiftRight r.m3 9) (U64.shiftLeft r.m4 20)
+  let w4 = U64.bitOr (U64.shiftRight r.m4 12) (U64.shiftLeft r.m5 17)
+  let w5 = U64.bitOr (U64.shiftRight r.m5 15) (U64.shiftLeft r.m6 14)
+  let w6 = U64.bitOr (U64.shiftRight r.m6 18) (U64.shiftLeft r.m7 11)
+  let w7 = U64.bitOr (U64.shiftRight r.m7 21) (U64.shiftLeft r.m8 8)
+  storeLE
+    (map (w => byteSwap (U32.truncateU64 w)) [w7, w6, w5, w4, w3, w2, w1, w0])
+
+{- | `f + g`. -}
+@noinline
+export
+add : Fe256 -> Fe256 -> Fe256
+add f g =
+  let s0 = f.m0 + g.m0
+  let s1 = f.m1 + g.m1 + high29 s0
+  let s2 = f.m2 + g.m2 + high29 s1
+  let s3 = f.m3 + g.m3 + high29 s2
+  let s4 = f.m4 + g.m4 + high29 s3
+  let s5 = f.m5 + g.m5 + high29 s4
+  let s6 = f.m6 + g.m6 + high29 s5
+  let s7 = f.m7 + g.m7 + high29 s6
+  let s8 = f.m8 + g.m8 + high29 s7
+  belowP Fe256 {
+    m0 = low29 s0,
+    m1 = low29 s1,
+    m2 = low29 s2,
+    m3 = low29 s3,
+    m4 = low29 s4,
+    m5 = low29 s5,
+    m6 = low29 s6,
+    m7 = low29 s7,
+    m8 = s8,
+  }
+
+{- | `f - g`: the difference by a borrow chain, and `p` added back when it
+   borrowed. -}
+@noinline
+export
+sub : Fe256 -> Fe256 -> Fe256
+sub f g =
+  let v0 = f.m0 + limbBase - g.m0
+  let v1 = f.m1 + limbBase - g.m1 - borrowOf v0
+  let v2 = f.m2 + limbBase - g.m2 - borrowOf v1
+  let v3 = f.m3 + limbBase - g.m3 - borrowOf v2
+  let v4 = f.m4 + limbBase - g.m4 - borrowOf v3
+  let v5 = f.m5 + limbBase - g.m5 - borrowOf v4
+  let v6 = f.m6 + limbBase - g.m6 - borrowOf v5
+  let v7 = f.m7 + limbBase - g.m7 - borrowOf v6
+  let v8 = f.m8 + limbBase - g.m8 - borrowOf v7
+  let addP = 0 - borrowOf v8
+  let e0 = low29 v0 + U64.bitAnd primeLow addP
+  let e1 = low29 v1 + U64.bitAnd primeLow addP + high29 e0
+  let e2 = low29 v2 + U64.bitAnd primeLow addP + high29 e1
+  let e3 = low29 v3 + U64.bitAnd prime3 addP + high29 e2
+  let e4 = low29 v4 + high29 e3
+  let e5 = low29 v5 + high29 e4
+  let e6 = low29 v6 + U64.bitAnd prime6 addP + high29 e5
+  let e7 = low29 v7 + U64.bitAnd prime7 addP + high29 e6
+  let e8 = low29 v8 + U64.bitAnd prime8 addP + high29 e7
+  Fe256 {
+    m0 = low29 e0,
+    m1 = low29 e1,
+    m2 = low29 e2,
+    m3 = low29 e3,
+    m4 = low29 e4,
+    m5 = low29 e5,
+    m6 = low29 e6,
+    m7 = low29 e7,
+    m8 = low29 e8,
+  }
+
+{- | `f * g`: Montgomery's product of the two limb values, which is the
+   product of the elements in Montgomery form. -}
+@noinline
+export
+mul : Fe256 -> Fe256 -> Fe256
+mul x y =
+  let t0 = x.m0 * y.m0
+  let t1 = x.m0 * y.m1 + x.m1 * y.m0
+  let t2 = x.m0 * y.m2 + x.m1 * y.m1 + x.m2 * y.m0
+  let t3 = x.m0 * y.m3 + x.m1 * y.m2 + x.m2 * y.m1 + x.m3 * y.m0
+  let t4 = x.m0 * y.m4 + x.m1 * y.m3 + x.m2 * y.m2 + x.m3 * y.m1 + x.m4 * y.m0
+  let t5 =
+    x.m0 * y.m5
+      + x.m1 * y.m4
+      + x.m2 * y.m3
+      + x.m3 * y.m2
+      + x.m4 * y.m1
+      + x.m5 * y.m0
+  let t6 =
+    x.m0 * y.m6
+      + x.m1 * y.m5
+      + x.m2 * y.m4
+      + x.m3 * y.m3
+      + x.m4 * y.m2
+      + x.m5 * y.m1
+      + x.m6 * y.m0
+  let t7 =
+    x.m0 * y.m7
+      + x.m1 * y.m6
+      + x.m2 * y.m5
+      + x.m3 * y.m4
+      + x.m4 * y.m3
+      + x.m5 * y.m2
+      + x.m6 * y.m1
+      + x.m7 * y.m0
+  let t8 =
+    x.m0 * y.m8
+      + x.m1 * y.m7
+      + x.m2 * y.m6
+      + x.m3 * y.m5
+      + x.m4 * y.m4
+      + x.m5 * y.m3
+      + x.m6 * y.m2
+      + x.m7 * y.m1
+      + x.m8 * y.m0
+  let t9 =
+    x.m1 * y.m8
+      + x.m2 * y.m7
+      + x.m3 * y.m6
+      + x.m4 * y.m5
+      + x.m5 * y.m4
+      + x.m6 * y.m3
+      + x.m7 * y.m2
+      + x.m8 * y.m1
+  let t10 =
+    x.m2 * y.m8
+      + x.m3 * y.m7
+      + x.m4 * y.m6
+      + x.m5 * y.m5
+      + x.m6 * y.m4
+      + x.m7 * y.m3
+      + x.m8 * y.m2
+  let t11 =
+    x.m3 * y.m8
+      + x.m4 * y.m7
+      + x.m5 * y.m6
+      + x.m6 * y.m5
+      + x.m7 * y.m4
+      + x.m8 * y.m3
+  let t12 = x.m4 * y.m8 + x.m5 * y.m7 + x.m6 * y.m6 + x.m7 * y.m5 + x.m8 * y.m4
+  let t13 = x.m5 * y.m8 + x.m6 * y.m7 + x.m7 * y.m6 + x.m8 * y.m5
+  let t14 = x.m6 * y.m8 + x.m7 * y.m7 + x.m8 * y.m6
+  let t15 = x.m7 * y.m8 + x.m8 * y.m7
+  let t16 = x.m8 * y.m8
+  let c0 = t0
+  let q0 = low29 c0
+  let c1 = t1 + q0 * primeLow + high29 c0 + q0
+  let q1 = low29 c1
+  let c2 = t2 + (q1 + q0) * primeLow + high29 c1 + q1
+  let q2 = low29 c2
+  let c3 = t3 + (q2 + q1) * primeLow + q0 * prime3 + high29 c2 + q2
+  let q3 = low29 c3
+  let c4 = t4 + (q3 + q2) * primeLow + q1 * prime3 + high29 c3 + q3
+  let q4 = low29 c4
+  let c5 = t5 + (q4 + q3) * primeLow + q2 * prime3 + high29 c4 + q4
+  let q5 = low29 c5
+  let c6 =
+    t6 + (q5 + q4) * primeLow + q3 * prime3 + q0 * prime6 + high29 c5 + q5
+  let q6 = low29 c6
+  let c7 =
+    t7
+      + (q6 + q5) * primeLow
+      + q4 * prime3
+      + q1 * prime6
+      + q0 * prime7
+      + high29 c6
+      + q6
+  let q7 = low29 c7
+  let c8 =
+    t8
+      + (q7 + q6) * primeLow
+      + q5 * prime3
+      + q2 * prime6
+      + q1 * prime7
+      + q0 * prime8
+      + high29 c7
+      + q7
+  let q8 = low29 c8
+  let c9 =
+    t9
+      + (q8 + q7) * primeLow
+      + q6 * prime3
+      + q3 * prime6
+      + q2 * prime7
+      + q1 * prime8
+      + high29 c8
+      + q8
+  let c10 =
+    t10
+      + q8 * primeLow
+      + q7 * prime3
+      + q4 * prime6
+      + q3 * prime7
+      + q2 * prime8
+      + high29 c9
+  let c11 =
+    t11 + q8 * prime3 + q5 * prime6 + q4 * prime7 + q3 * prime8 + high29 c10
+  let c12 = t12 + q6 * prime6 + q5 * prime7 + q4 * prime8 + high29 c11
+  let c13 = t13 + q7 * prime6 + q6 * prime7 + q5 * prime8 + high29 c12
+  let c14 = t14 + q8 * prime6 + q7 * prime7 + q6 * prime8 + high29 c13
+  let c15 = t15 + q8 * prime7 + q7 * prime8 + high29 c14
+  let c16 = t16 + q8 * prime8 + high29 c15
+  belowP Fe256 {
+    m0 = low29 c9,
+    m1 = low29 c10,
+    m2 = low29 c11,
+    m3 = low29 c12,
+    m4 = low29 c13,
+    m5 = low29 c14,
+    m6 = low29 c15,
+    m7 = low29 c16,
+    m8 = high29 c16,
+  }
+
+{- | `f * f`. -}
+@noinline
+export
+square : Fe256 -> Fe256
+square f = mul f f
+
+-- `f` squared `n` times, for a public `n`.
+squareTimes : Fe256 -> Int -> Fe256
+squareTimes f n = fold (acc _ => square acc) f [1..=n]
+
+{- | `z^(p - 2)`: the inverse of a non-zero `z`, and zero for zero. -}
+@noinline
+export
+invert : Fe256 -> Fe256
+invert z =
+  let x2 = mul (square z) z
+  let x3 = mul (square x2) z
+  let x6 = mul (squareTimes x3 3) x3
+  let x12 = mul (squareTimes x6 6) x6
+  let x15 = mul (squareTimes x12 3) x3
+  let x30 = mul (squareTimes x15 15) x15
+  let x32 = mul (squareTimes x30 2) x2
+  let top64 = mul (squareTimes x32 32) z
+  let top192 = mul (squareTimes (squareTimes top64 96) 32) x32
+  let top224 = mul (squareTimes top192 32) x32
+  let top254 = mul (squareTimes top224 30) x30
+  mul (squareTimes top254 2) z
+
+{- | `f` when the low bit of `mask` is 1 and `g` when it is 0. The masks a
+   caller is meant to pass are 1 and 0 or all ones and 0; any other is read
+   by its low bit alone, so no mask can mix the limbs of the two. -}
+@noinline
+export
+select : U64 -> Fe256 -> Fe256 -> Fe256
+select mask f g =
+  let sel = 0 - U64.bitAnd mask 1
+  Fe256 {
+    m0 = blend sel f.m0 g.m0,
+    m1 = blend sel f.m1 g.m1,
+    m2 = blend sel f.m2 g.m2,
+    m3 = blend sel f.m3 g.m3,
+    m4 = blend sel f.m4 g.m4,
+    m5 = blend sel f.m5 g.m5,
+    m6 = blend sel f.m6 g.m6,
+    m7 = blend sel f.m7 g.m7,
+    m8 = blend sel f.m8 g.m8,
+  }
+
+{- | 1 when `f` is zero and 0 otherwise, with no branch: the limbs ored
+   together are below 2^29, and that sum minus 1 wraps to set bit 63 exactly
+   when it is zero. -}
+@noinline
+export
+isZero : Fe256 -> U64
+isZero f =
+  let acc =
+    U64.bitOr
+      (U64.bitOr (U64.bitOr f.m0 f.m1) (U64.bitOr f.m2 f.m3))
+      (U64.bitOr (U64.bitOr f.m4 f.m5) (U64.bitOr (U64.bitOr f.m6 f.m7) f.m8))
+  U64.shiftRight (acc - 1) 63

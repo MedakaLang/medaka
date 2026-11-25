@@ -1,0 +1,500 @@
+{- | `lib.field_p256` against the whole-number reference `testkit.refnum` and
+   against pure-Python integers.
+
+   Every element here is built through the exported functions, and its value
+   modulo `p = 2^256 - 2^224 + 2^192 + 2^96 - 1` is computed beside it by
+   `testkit.refnum`, whose `divMod` shares no limb width, carry chain or
+   Montgomery step with the library. An element is graded by its encoding:
+   `toBytes` must give the reference's value as 32 big-endian bytes. A
+   failed comparison prints the names of the elements that disagree, never
+   the 32-byte values.
+
+   The inputs are the edges of the field (0, 1, `p - 1`, `p - 2`, 2^255,
+   2^224, 2^96 - 1, 2^96, 2^96 + 1, `(p - 1) / 2`), values in `[p, 2^256)`,
+   which `fromBytes` reduces, and a grid of public byte patterns. Every
+   binary operation runs over every ordered pair, and `square` and `invert`
+   over each element; `invert` is held both to the reference's
+   `x^(p - 2)` and to `invert x * x` being one.
+
+   The Python row holds four results to values computed by plain Python
+   integers, independent of any cryptographic library:
+
+   ```
+   python3 -c 'p=2**256-2**224+2**192+2**96-1; x=int("0123456789abcdeffedcba9876543210"*2,16); y=int("deadbeef"*8,16); [print(format(v,"064x")) for v in (x*y%p,(x+y)%p,(x-y)%p,pow(x,p-2,p),(2**256-1)%p)]'
+   ```
+
+   The table-free rule of `testkit.aes_reference` finds nothing in the
+   module and finds the table of a mutant; the last test is the must-refuse
+   fixture for `Fe256`. It reads files and spawns `medaka`, so the file runs
+   natively. -}
+import bytes.{Bytes}
+import bytes as B
+import hex.{decode, encode}
+import lib.field_p256.{
+  Fe256,
+  add,
+  fromBytes,
+  invert,
+  isZero,
+  mul,
+  one,
+  select,
+  square,
+  sub,
+  toBytes,
+  zero,
+}
+import string.{replaceOnce}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectFalse, expectTrue
+}
+import test_process.{underRoot}
+import testkit.aes_reference.{
+  dataFacts, declLabel, mutantFindings, parseOf, tableFree
+}
+import testkit.refnum.{
+  Whole, divMod, fromBytesBE, minus, ofInt, plus, pow2, times, toBytesBE
+}
+import testkit.scratch.{
+  MustRefuse(..), arithmeticInterfaces, forbiddenInterfaces, mustRefuse
+}
+import testkit.wycheproof.{strided}
+import u64 as U64
+
+-- # The reference
+
+-- | `p = 2^256 - 2^224 + 2^192 + 2^96 - 1`.
+prime : Whole
+prime =
+  minus
+    (plus (plus (minus (pow2 256) (pow2 224)) (pow2 192)) (pow2 96))
+    (ofInt 1)
+
+-- | `n` modulo `p`.
+residueOf : Whole -> Whole
+residueOf n = match divMod n prime
+  Some (_, r) => r
+  None => panic "field_p256_test: the modulus is zero"
+
+-- | The canonical encoding of `n`, which must be below `p`.
+encoding : Whole -> Bytes
+encoding n = toBytesBE 32 n
+
+-- | The bits of `n` below 2^256, most significant first.
+bitsOf : Whole -> List Int
+bitsOf n =
+  flatMap
+    (b => map (i => bitAnd (shiftRight b (7 - i)) 1) [0..=7])
+    (toList (B.toArray (toBytesBE 32 n)))
+
+-- | `x^(p - 2)` modulo `p`, square and multiply over the bits of `p - 2`.
+inverseOf : Whole -> Whole
+inverseOf x =
+  fold
+    (acc bit =>
+      let squared = residueOf (times acc acc)
+      if bit == 1 then residueOf (times squared x) else squared)
+    (ofInt 1)
+    (bitsOf (minus prime (ofInt 2)))
+
+-- | An element, its value modulo `p` by the reference, and how it was built.
+data Known = Known { tag : String, fe : Fe256, residue : Whole }
+
+-- | The element `fromBytes` reads from the 32 bytes `b`.
+decoded : String -> Bytes -> Known
+decoded tag b = Known {
+  tag = tag,
+  fe = fromBytes b,
+  residue = residueOf (fromBytesBE b),
+}
+
+-- | The element whose encoding is the 32 big-endian bytes of `n`.
+ofWhole : String -> Whole -> Known
+ofWhole tag n = decoded tag (toBytesBE 32 n)
+
+knownAdd : Known -> Known -> Known
+knownAdd x y = Known {
+  tag = "(\{x.tag} + \{y.tag})",
+  fe = add x.fe y.fe,
+  residue = residueOf (plus x.residue y.residue),
+}
+
+-- | `x - y`; `x + p - y` is not negative, since `y`'s value is below `p`.
+knownSub : Known -> Known -> Known
+knownSub x y = Known {
+  tag = "(\{x.tag} - \{y.tag})",
+  fe = sub x.fe y.fe,
+  residue = residueOf (minus (plus x.residue prime) y.residue),
+}
+
+knownMul : Known -> Known -> Known
+knownMul x y = Known {
+  tag = "(\{x.tag} * \{y.tag})",
+  fe = mul x.fe y.fe,
+  residue = residueOf (times x.residue y.residue),
+}
+
+knownSquare : Known -> Known
+knownSquare x = Known {
+  tag = "(\{x.tag})^2",
+  fe = square x.fe,
+  residue = residueOf (times x.residue x.residue),
+}
+
+knownInvert : Known -> Known
+knownInvert x = Known {
+  tag = "(\{x.tag})^-1",
+  fe = invert x.fe,
+  residue = inverseOf x.residue,
+}
+
+-- | The names of the rows whose check is false: on a failure the names
+-- alone, never the 32-byte values.
+failing : List (String, Bool) -> List String
+failing rows = map fst (filter (row => not (snd row)) rows)
+
+-- | Every row holds, and there is at least one, so the check is not vacuous.
+allHold : List (String, Bool) -> Expectation
+allHold rows =
+  expectAll [expectFalse (isEmpty rows), expectEqual [] (failing rows)]
+
+-- | `toBytes` of each element is the reference's encoding of its value.
+agree : List Known -> Expectation
+agree ks = allHold (map (k => (k.tag, encoding k.residue == toBytes k.fe)) ks)
+
+-- | A list of elements is not empty, so a check over it is not vacuous.
+nonEmpty : String -> List a -> (String, Expectation)
+nonEmpty tag xs = (tag, expectFalse (isEmpty xs))
+
+-- # The inputs
+
+-- | `(p - 1) / 2`.
+halfP : Whole
+halfP = match divMod (minus prime (ofInt 1)) (ofInt 2)
+  Some (q, _) => q
+  None => panic "field_p256_test: the divisor is zero"
+
+-- | The edges of the field, each below `p`, with their names.
+edgeValues : List (String, Whole)
+edgeValues = [
+  ("0", ofInt 0),
+  ("1", ofInt 1),
+  ("p-1", minus prime (ofInt 1)),
+  ("p-2", minus prime (ofInt 2)),
+  ("2^255", pow2 255),
+  ("2^224", pow2 224),
+  ("2^96-1", minus (pow2 96) (ofInt 1)),
+  ("2^96", pow2 96),
+  ("2^96+1", plus (pow2 96) (ofInt 1)),
+  ("(p-1)/2", halfP),
+]
+
+-- | Values in `[p, 2^256)`, which `fromBytes` reduces, with their names.
+pastValues : List (String, Whole)
+pastValues = [
+  ("p", prime),
+  ("p+1", plus prime (ofInt 1)),
+  ("p+2^96", plus prime (pow2 96)),
+  ("2^256-2^192", minus (pow2 256) (pow2 192)),
+  ("2^256-1", minus (pow2 256) (ofInt 1)),
+]
+
+-- | The element of each named value.
+named : List (String, Whole) -> List Known
+named values = map (v => ofWhole (fst v) (snd v)) values
+
+edges : List Known
+edges = named edgeValues
+
+pastP : List Known
+pastP = named pastValues
+
+-- | The 32-byte pattern `(seed + stride * i) % 256`.
+plainPattern : (Int, Int) -> Bytes
+plainPattern (seed, stride) = strided seed stride 32
+
+-- | Four bytes `ff`, then 28 of the pattern: past `p` unless the pattern
+-- starts with three bytes `00`.
+toppedPattern : (Int, Int) -> Bytes
+toppedPattern (seed, stride) =
+  B.concat [strided 0xff 0 4, strided seed stride 28]
+
+-- | The bytes of the grid: small, middle and top first bytes, and two past `p`.
+gridBytes : List Bytes
+gridBytes =
+  map plainPattern [
+      (0x01, 37),
+      (0x5a, 101),
+      (0x80, 7),
+      (0xc3, 211),
+      (0xff, 1),
+      (0xff, 255),
+    ]
+    ++ map toppedPattern [(0x12, 47), (0xa5, 3)]
+
+-- | The elements of the grid.
+patterns : List Known
+patterns = map (b => decoded "pattern \{encode (B.take 6 b)}" b) gridBytes
+
+-- | Whether the 32 bytes `b` encode a value in `[p, 2^256)`.
+isPastP : Bytes -> Bool
+isPastP b = residueOf (fromBytesBE b) /= fromBytesBE b
+
+test "every input class is held: the edges, values past p and the grid" = expectEach
+  [
+    nonEmpty "edges" edges,
+    (
+      "every edge is below p",
+      expectTrue (all (v => not (isPastP (toBytesBE 32 (snd v)))) edgeValues),
+    ),
+    nonEmpty "past p" pastP,
+    (
+      "every value of pastP is past p",
+      expectTrue (all (v => isPastP (toBytesBE 32 (snd v))) pastValues),
+    ),
+    nonEmpty "patterns" patterns,
+    ("the grid holds a value past p", expectTrue (any isPastP gridBytes)),
+    (
+      "the grid holds a value below p",
+      expectTrue (any (b => not (isPastP b)) gridBytes),
+    ),
+  ]
+
+-- # Encodings
+
+test "toBytes of fromBytes is the value modulo p, below p and in [p, 2^256)" =
+  agree (edges ++ pastP ++ patterns)
+
+{- | Below `p` an encoding is its own canonical encoding, so `toBytes`
+   returns its input unchanged. -}
+test "toBytes of fromBytes is the identity below p" =
+  allHold
+    (map
+      (v =>
+        let b = encoding (snd v)
+        (fst v, toBytes (fromBytes b) == b))
+      edgeValues)
+
+test "zero and one encode as 0 and 1" = allHold [
+  ("zero", toBytes zero == encoding (ofInt 0)),
+  ("one", toBytes one == encoding (ofInt 1)),
+]
+
+-- # The operations
+
+-- | Every binary operation over every ordered pair of `ks`.
+pairwise : List Known -> List Known
+pairwise ks =
+  flatMap (x => flatMap (y => [knownAdd x y, knownSub x y, knownMul x y]) ks) ks
+
+test "add, sub and mul equal the reference over every pair of edges and patterns" =
+  agree (pairwise (edges ++ patterns))
+
+test "add, sub and mul equal the reference over values past p" =
+  agree (pairwise pastP ++ pairwise [ofWhole "p-1" (minus prime (ofInt 1))])
+
+test "square and invert equal the reference over the edges, past p and the grid" =
+  let inputs = edges ++ pastP ++ patterns
+  agree (map knownSquare inputs ++ map knownInvert inputs)
+
+-- | The non-zero elements `invert` is checked on.
+nonZero : List Known
+nonZero = filter (k => k.residue /= ofInt 0) (edges ++ pastP ++ patterns)
+
+test "invert x * x is one for every non-zero x" =
+  allHold
+    (map
+      (x => (x.tag, toBytes (mul (invert x.fe) x.fe) == toBytes one))
+      nonZero)
+
+test "invert of zero is zero, for each encoding of zero" =
+  let zeros = [ofWhole "0" (ofInt 0), ofWhole "p" prime]
+  allHold (map (z => (z.tag, toBytes (invert z.fe) == toBytes zero)) zeros)
+
+-- # Python values
+
+-- | The bytes a hex string writes; a bad string is the test's own bug.
+unhex : String -> Bytes
+unhex text = resultOrPanic "field_p256_test" (decode text)
+
+-- | The two operands of the Python row.
+pythonX : Fe256
+pythonX =
+  fromBytes
+    (unhex "0123456789abcdeffedcba98765432100123456789abcdeffedcba9876543210")
+
+pythonY : Fe256
+pythonY =
+  fromBytes
+    (unhex "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
+
+-- | The Python row: each result with the value Python printed for it.
+pythonRows : List (String, Fe256, String)
+pythonRows = [
+  (
+    "x * y",
+    mul pythonX pythonY,
+    "cefb49e08a1f5f7b320211fd98a66fa7556d6310cdfdee02665c3479bacc3baa",
+  ),
+  (
+    "x + y",
+    add pythonX pythonY,
+    "dfd1045768598cdfdd8a79885501f0ffdfd1045768598cdfdd8a79885501f0ff",
+  ),
+  (
+    "x - y",
+    sub pythonX pythonY,
+    "22758676aafe0f01202efba897a6732022758678aafe0f00202efba897a67320",
+  ),
+  (
+    "1 / x",
+    invert pythonX,
+    "06cdfe6b15a46487c0a4eb6bc203f65d195dc5e5ae94eaf0761285883499f915",
+  ),
+  (
+    "2^256 - 1 mod p",
+    fromBytes (strided 0xff 0 32),
+    "00000000fffffffeffffffffffffffffffffffff000000000000000000000000",
+  ),
+]
+
+test "products, sums, differences, an inverse and a reduction equal pure-Python values" =
+  allHold
+    (map
+      (row =>
+        let (what, f, want) = row
+        (what, encode (toBytes f) == want))
+      pythonRows)
+
+-- # select and isZero
+
+-- | The encoding `select mask` returns.
+selected : U64 -> Known -> Known -> Bytes
+selected mask x y = toBytes (select mask x.fe y.fe)
+
+{- | Masks with whether their low bit is set: the two a caller passes, all
+   ones, and masks whose other bits would mix the limbs if `select` blended
+   by the whole mask. -}
+masks : List (U64, Bool)
+masks = [
+  (U64.truncate 0, False),
+  (U64.truncate 1, True),
+  (U64.bitNot (U64.truncate 0), True),
+  (U64.truncate 0x1fffffff, True),
+  (U64.truncate 2, False),
+  (U64.shiftLeft (U64.truncate 1) 63, False),
+  (U64.bitNot (U64.truncate 1), False),
+]
+
+test "select takes the first element for a low bit of 1 and the second for 0" =
+  let x = decoded "pattern" (plainPattern (0x5a, 101))
+  let y = ofWhole "p-1" (minus prime (ofInt 1))
+  allHold
+    (map
+      (m =>
+        let (mask, odd) = m
+        let want = if odd then encoding x.residue else encoding y.residue
+        ("mask \{debug mask}", selected mask x y == want))
+      masks)
+
+test "isZero is 1 for every encoding of zero and 0 for the other elements" =
+  let zeros = [
+    zero,
+    fromBytes (encoding (ofInt 0)),
+    fromBytes (toBytesBE 32 prime),
+    sub one one,
+    add
+      (fromBytes (encoding (ofInt 1)))
+      (fromBytes (toBytesBE 32 (minus prime (ofInt 1)))),
+  ]
+  let others =
+    map (k => k.fe) (filter (k => k.residue /= ofInt 0) (edges ++ patterns))
+  expectAll [
+    expectEqual (map (_ => U64.truncate 1) zeros) (map isZero zeros),
+    expectEqual (map (_ => U64.truncate 0) others) (map isZero others),
+    expectFalse (isEmpty others),
+  ]
+
+-- # The module's shape and the table-free rule
+
+test "lib/field_p256.mdk has no impl and no deriving" =
+  expectEqual
+    (Ok (["Fe256"], 0, []))
+    (dataFacts (underRoot "xcrypto/lib/field_p256.mdk"))
+
+{- | The rule reads the real module: its parse declares `fromBytes`,
+   `toBytes`, `mul` and `select`, and nothing in it is a table. -}
+test "the table-free rule finds nothing in lib/field_p256.mdk" =
+  let path = underRoot "xcrypto/lib/field_p256.mdk"
+  expectAll [
+    expectEqual
+      (Ok [True, True, True, True])
+      (map
+        (decls =>
+          map
+            (name => any (d => declLabel d == name) decls)
+            ["fromBytes", "toBytes", "mul", "select"])
+        (parseOf path)),
+    expectEqual (Ok []) (tableFree path),
+  ]
+
+-- | The blend of limb 0 in `select`, as the real module writes it.
+blendLine : String
+blendLine = "    m0 = blend sel f.m0 g.m0,\n"
+
+test "the table-free rule refuses select by a two-entry table read at the mask bit" =
+  let mutant = do
+    text <- readFile (underRoot "xcrypto/lib/field_p256.mdk")
+    replaceOnce
+      blendLine
+      "    m0 = (arrayFromList [g.m0, f.m0])[U64.toIntTruncating (U64.bitAnd mask 1)],\n"
+      text
+  mutantFindings mutant (found =>
+    expectEqual (Ok ["select: an index at a computed position"]) found)
+
+-- # An `Fe256` cannot be compared, shown, interpolated or hashed
+
+-- | Uses of an `Fe256` the type must refuse: `==`, `debug`, interpolation,
+-- `hash`, `+` and `<`.
+misuseSource : String
+misuseSource =
+  r"""import lib.field_p256.{Fe256}
+
+same : Fe256 -> Fe256 -> Bool
+same x y = x == y
+
+shown : Fe256 -> String
+shown x = debug x
+
+interpolated : Fe256 -> String
+interpolated x = "\{x}"
+
+hashed : Fe256 -> Int
+hashed x = hash x
+
+summed : Fe256 -> Fe256 -> Fe256
+summed x y = x + y
+
+ordered : Fe256 -> Fe256 -> Bool
+ordered x y = x < y
+"""
+
+-- | A use `lib.field_p256` is for, which must check clean in the same tree.
+honestSource : String
+honestSource =
+  r"""import bytes.{Bytes}
+import lib.field_p256.{fromBytes, mul, toBytes}
+
+product : Bytes -> Bytes -> Bytes
+product a b = toBytes (mul (fromBytes a) (fromBytes b))
+"""
+
+test "must-refuse: ==, debug, interpolation, hash, + and < of an Fe256 fail medaka check" = mustRefuse
+  (forbiddenInterfaces ++ arithmeticInterfaces)
+  MustRefuse {
+    target = "field_p256",
+    deps = ["words"],
+    types = ["Fe256"],
+    misuse = misuseSource,
+    honest = honestSource,
+  }
