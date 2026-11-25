@@ -79,14 +79,11 @@ flipLast bytes =
 -- | The value of an `Ok`; an `Err` here would be the probe's own bug, and
 -- its tag is public.
 unwrap : Result Refusal a -> a
-unwrap (Ok v) = v
-unwrap (Err e) = panic "prf_probe: \{e}"
+unwrap result = resultOrPanic "prf_probe" result
 
 -- | The bytes a hex string writes; a bad string is the probe's own bug.
 unhex : String -> Bytes
-unhex text = match decode text
-  Ok bytes => bytes
-  Err e => panic "prf_probe: \{e}"
+unhex text = resultOrPanic "prf_probe" (decode text)
 
 -- | The master secret of the shared secret `publicBytes 1 32` over
 -- `publicBytes 2 32`, its key block over the server and client randoms
