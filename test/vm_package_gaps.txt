@@ -1,0 +1,32 @@
+# Programs the package arm of diff_compiler_vm_split does not run.
+# Row: <corpus>/<fixture> <class>. Class `rejected-by-build`: `medaka build`
+# refuses the fixture (a prelude interface or constructor named again, an
+# internal-only primitive), so it has no whole-native reference; the gate checks
+# that `medaka build` still refuses it. Classes C1..C6 (as CONTRACT 4 defines
+# them) are programs the package cannot run yet: a ledgered program that passes
+# fails the gate, so a row is deleted when its class lands.
+llvm_fixtures_typed/arr_get rejected-by-build
+llvm_fixtures_typed/arr_make rejected-by-build
+llvm_fixtures_typed/arr_makewith rejected-by-build
+llvm_fixtures_typed/dict_clamp rejected-by-build
+llvm_fixtures_typed/dict_debug_list rejected-by-build
+llvm_fixtures_typed/dict_hash_list rejected-by-build
+llvm_fixtures_typed/dict_when rejected-by-build
+llvm_fixtures_typed/disp_arg_clauses rejected-by-build
+llvm_fixtures_typed/disp_arg_prim_compare rejected-by-build
+llvm_fixtures_typed/disp_arg_prim_display rejected-by-build
+llvm_fixtures_typed/disp_constr_elem_int rejected-by-build
+llvm_fixtures_typed/disp_constr_fold_int rejected-by-build
+llvm_fixtures_typed/disp_constr_forward_int rejected-by-build
+llvm_fixtures_typed/disp_constr_pick_int rejected-by-build
+llvm_fixtures_typed/disp_ord_default_gte rejected-by-build
+llvm_fixtures_typed/disp_ord_default_gt rejected-by-build
+llvm_fixtures_typed/disp_ord_default_lte rejected-by-build
+llvm_fixtures_typed/disp_ord_default_lt rejected-by-build
+llvm_fixtures_typed/disp_req_compare_list_int rejected-by-build
+llvm_fixtures_typed/disp_req_eq_list_int rejected-by-build
+llvm_fixtures_typed/iface_default_scalar_cells rejected-by-build
+llvm_fixtures_typed/impl_append_list rejected-by-build
+llvm_fixtures_typed/impl_append_str rejected-by-build
+llvm_fixtures_typed/rep_all_nullary rejected-by-build
+llvm_fixtures_typed/rep_two_split rejected-by-build
