@@ -69,6 +69,10 @@ The guide's sequel: each topic (effects first) is a run of chapters that starts 
 | Doc | What it is | Status |
 |-----|------------|--------|
 | [`00-about.md`](advanced/00-about.md) | Advanced Topics | — |
+| [`bytes-and-binary-formats.md`](advanced/bytes-and-binary-formats.md) | Bytes and Binary Formats | — |
+| [`concurrency-1-tasks.md`](advanced/concurrency-1-tasks.md) | Concurrency I: Tasks | — |
+| [`concurrency-2-sockets.md`](advanced/concurrency-2-sockets.md) | Concurrency II: Sockets | — |
+| [`concurrency-3-processes.md`](advanced/concurrency-3-processes.md) | Concurrency III: Child Processes | — |
 | [`effects-1-rows.md`](advanced/effects-1-rows.md) | Effects I: What the Row Says | — |
 | [`effects-2-polymorphism.md`](advanced/effects-2-polymorphism.md) | Effects II: Effect Polymorphism | — |
 | [`effects-3-labels.md`](advanced/effects-3-labels.md) | Effects III: Labels, Manifests, and the Host | — |
@@ -76,7 +80,15 @@ The guide's sequel: each topic (effects first) is a run of chapters that starts 
 | [`effects-5-data.md`](advanced/effects-5-data.md) | Effects V: Authority in Data | — |
 | [`effects-6-indexed.md`](advanced/effects-6-indexed.md) | Effects VI: Effect-Indexed Types | — |
 | [`effects-7-reference.md`](advanced/effects-7-reference.md) | Effects VII: Reference and Open Edges | — |
+| [`engines-and-targets.md`](advanced/engines-and-targets.md) | Engines and Targets | — |
+| [`foreign-functions.md`](advanced/foreign-functions.md) | Calling C | — |
+| [`interfaces-1-selection.md`](advanced/interfaces-1-selection.md) | Interfaces I: How an Implementation Is Chosen | — |
+| [`interfaces-2-shapes.md`](advanced/interfaces-2-shapes.md) | Interfaces II: Type Constructors and Several Parameters | — |
+| [`interfaces-3-thenable.md`](advanced/interfaces-3-thenable.md) | Interfaces III: A Thenable of Your Own | — |
+| [`layout.md`](advanced/layout.md) | Layout: How Indentation Is Read | — |
 | [`playground-animation.md`](advanced/playground-animation.md) | Canvas Animation in the Playground | — |
+| [`projects-with-dependencies.md`](advanced/projects-with-dependencies.md) | Projects with Dependencies | — |
+| [`testing.md`](advanced/testing.md) | Testing in Depth | — |
 
 ### design — open/partial work
 
@@ -110,6 +122,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`MESSAGE-AUDIT.md`](design/MESSAGE-AUDIT.md) | MESSAGE-AUDIT.md | PARTIAL |
 | [`MUT-SCOPING-DESIGN.md`](design/MUT-SCOPING-DESIGN.md) | `<Mut>` scoping — effect masking for allocate→fill→freeze | CLOSED |
 | [`NAME-IDENTITY-DESIGN.md`](design/NAME-IDENTITY-DESIGN.md) | Name identity: a name is resolved once | PROPOSED 2026-11-12 |
+| [`PACKAGES-DESIGN.md`](design/PACKAGES-DESIGN.md) | Packages v0: git dependencies pinned to a commit | DECIDED in outline |
 | [`PERF-CI-COVERAGE.md`](design/PERF-CI-COVERAGE.md) | PERF-CI-COVERAGE.md — a comprehensive design for catching quadratics in CI | DESIGN |
 | [`PROCESS-SUPERVISION.md`](design/PROCESS-SUPERVISION.md) | Owned-process supervision boundary | Native owner and launch-ticket runtime implemented with independent C controls |
 | [`REFERENCES-RENAME-DESIGN.md`](design/REFERENCES-RENAME-DESIGN.md) | Cross-file `references` + `rename` (#254) — Design / Scoping | DESIGN |
@@ -117,6 +130,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`REVIEW-WORKFLOW-DESIGN.md`](design/REVIEW-WORKFLOW-DESIGN.md) | Review workflow: a cheap reviewer and the benchmark that measures it | — |
 | [`RUNTIME-TRAP-UNIFY-DESIGN.md`](design/RUNTIME-TRAP-UNIFY-DESIGN.md) | Runtime-trap-format unification — design | OPEN, but the `Array.set`/`Vector.set` OOB row is discharged: `setInPlace` |
 | [`SOURCE-POSITION-DESIGN.md`](design/SOURCE-POSITION-DESIGN.md) | SOURCE-POSITION-DESIGN.md — principled, unified line:column (source-span) tracking; #331 as increment 1 | DESIGN |
+| [`SQLITE3-BINDING.md`](design/SQLITE3-BINDING.md) | sqlite3: libsqlite3 through Medaka's FFI | as built by sprint `sqlite-ffi-core` |
 | [`STYLE-RUBRIC.md`](design/STYLE-RUBRIC.md) | Style rubric | — |
 | [`STYLE-RULINGS.md`](design/STYLE-RULINGS.md) | Style rulings | — |
 | [`TARGETS-DESIGN.md`](design/TARGETS-DESIGN.md) | Targets and host profiles | ratified 2026-10-01; the host-binding half |

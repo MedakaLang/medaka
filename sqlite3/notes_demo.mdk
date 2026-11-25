@@ -1,0 +1,115 @@
+{- | A notes table in `notes.db`: the whole of `sqlite3` in one program.
+
+   Opens the file, saves three notes in one transaction with parameters, reads
+   them back through typed getters, adds up a column with a fold, and shows a
+   mistake arriving as a typed error. The ids are fixed, so running it again
+   prints the same text over the same rows.
+
+   `main`'s row names the one file it can touch (`notes.db` and its journal,
+   wal and shm siblings) and has no `IO`, so `medaka manifest` of this file is
+   `capabilities/notes_demo.toml`. Native builds only: `medaka build`, from
+   inside this project (its manifest declares the library). -}
+
+import lib.db.{
+  Db, executeMany, execScript, exec, fold, query, transaction, withDb
+}
+import lib.error.{DbError, ErrorKind(..), bindingError}
+import lib.value.{Row, Value(..), getInt, getString, getStringOpt, int}
+
+-- The notes saved on every run: id, title, body (the second has none) and
+-- stars.
+notes : List (List Value)
+notes = [
+  [int 1, Text "Groceries", Text "milk, eggs, bread", int 4],
+  [int 2, Text "Café ☕", Null, int 5],
+  [int 3, Text "Reading list", Text "Hyperion; Dune", int 3],
+]
+
+schema : String
+schema =
+  "CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT, stars INTEGER NOT NULL)"
+
+save : Db p ->
+  <FFI "c/libc", FFI "c/sqlite3", FileRead p, FileWrite p> Result DbError Int
+save db = transaction db (d =>
+  executeMany
+    d
+    "INSERT OR REPLACE INTO notes(id, title, body, stars) VALUES (?1, ?2, ?3, ?4)"
+    notes)
+
+-- One line of the listing: a column that may be NULL is read through its
+-- `Option` twin, so a missing body is a value and not an error.
+noteLine : Row -> Result DbError String
+noteLine row = do
+  id <- getInt 0 row
+  title <- getString 1 row
+  body <- getStringOpt 2 row
+  stars <- getInt 3 row
+  Ok "\{id} \{title}: \{optionOr "(no body)" body} (\{stars} stars)"
+
+-- Prints a line and answers Ok, so a `do` block over `Result` can say things.
+say : String -> <Stdout> Result DbError Unit
+say line =
+  println line
+  Ok ()
+
+printNote : Row -> <Stdout> Result DbError Unit
+printNote row = do
+  line <- noteLine row
+  say line
+
+-- The running total of the stars: a row that holds no `Int` there ends the sum
+-- with its error.
+addStars : Result DbError Int -> Row -> Result DbError Int
+addStars total row = do
+  sum <- total
+  stars <- getInt 0 row
+  Ok (sum + stars)
+
+-- The number of rows in `notes`.
+countNotes : Db p ->
+  <FFI "c/libc", FFI "c/sqlite3", FileRead p> Result DbError Int
+countNotes db = do
+  rows <- query db "SELECT count(*) FROM notes" []
+  match rows
+    [row] => getInt 0 row
+    _ => Err (bindingError Internal "count(*) did not answer one row")
+
+-- What came of saving a note with no title.
+untitledLine : Result DbError Int -> String
+untitledLine (Ok _) = "a note without a title was saved"
+untitledLine (Err e) =
+  "a note without a title: kind=\{debug e.kind} code=\{e.code} (\{e.message})"
+
+-- Saves a note with no title, which the table refuses.
+saveUntitled : Db p ->
+  <FFI "c/libc", FFI "c/sqlite3", FileRead p, FileWrite p> Result DbError Int
+saveUntitled db = exec
+  db
+  "INSERT INTO notes(id, title, stars) VALUES (?1, ?2, ?3)"
+  [
+    int 9,
+    Null,
+    int 1,
+  ]
+
+tour : Db p ->
+  <FFI "c/libc", FFI "c/sqlite3", FileRead p, FileWrite p, Stdout> Result DbError Unit
+tour db = do
+  _ <- execScript db schema
+  saved <- save db
+  _ <- say "saved \{saved} notes"
+  listing <- query db "SELECT id, title, body, stars FROM notes ORDER BY id" []
+  _ <- forEach printNote listing
+  total <- fold db "SELECT stars FROM notes" [] (Ok 0) addStars
+  stars <- total
+  _ <- say "\{stars} stars in total"
+  _ <- saveUntitled db |> untitledLine |> say
+  remaining <- countNotes db
+  say "still \{remaining} notes"
+
+main : <FFI "c/libc", FFI "c/sqlite3", FileRead "notes.db*", FileWrite "notes.db*", Stdout> Unit
+main = match withDb "notes.db" tour
+  Ok _ => ()
+  Err e =>
+    println "notes.db: kind=\{debug e.kind} code=\{e.code} (\{e.message})"

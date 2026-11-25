@@ -1,0 +1,238 @@
+# Engines and Targets
+
+A Medaka program can be run three ways. `medaka run` interprets it, `medaka build`
+compiles it to a native executable, and the WebAssembly backend compiles it for a
+JavaScript host, which is how the [playground](https://medaka-lang.dev) runs
+programs in a browser. The guide treats these as interchangeable, and for most
+programs they are. This chapter is about where they differ: speed and recursion
+depth, which built-in operations each one provides, and how to ask the compiler
+whether a program fits the place you mean to run it.
+
+All three share one front end. Parsing, name resolution, type checking and effect
+checking are the same code whichever way the program is then run, so a program
+that `medaka check` accepts is accepted everywhere. What differs is what happens
+after the check.
+
+## `run` and `build`
+
+`medaka run` starts at once and executes the program by walking it. `medaka build`
+spends a few seconds compiling, and the result runs at native speed. For a script
+that finishes in a moment the interpreter is the better choice, and for anything
+that computes it is not.
+
+The second difference is recursion. The interpreter gives every call a frame,
+including a call in tail position, and stops at a depth of 25,000. Compiled code
+turns a tail call into a jump. This program shows both kinds of recursion:
+
+```medaka
+count : Int -> Int
+count 0 = 0
+count n = 1 + count (n - 1)
+
+loop : Int -> Int -> Int
+loop acc 0 = acc
+loop acc n = loop (acc + 1) (n - 1)
+
+main =
+  println (count 20000)
+  println (loop 0 20000)
+  println (loop 0 30000)
+```
+
+`count` is not tail-recursive: it still has an addition to do after each call
+returns. `loop` is, because its recursive call is the whole result. Under
+`medaka run` the difference does not help:
+
+```
+$ medaka run deep.mdk
+20000
+20000
+deep.mdk:7:25: runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; `medaka run` has no tail-call optimisation, so build a native binary with `medaka build`
+```
+
+Built, the same program finishes:
+
+```
+$ medaka build deep.mdk -o deep
+built deep.mdk -> deep
+$ ./deep
+20000
+20000
+30000
+```
+
+A compiled `loop` runs in constant stack space however large `n` is. A compiled
+`count` still uses a frame per call, and a native stack is far deeper than the
+interpreter's limit but not endless: `count 1000000` returns, and
+`count 100000000` ends with `runtime error [E-STACK-OVERFLOW]: stack overflow
+(recursion too deep)`. For a loop over a large input, write it tail-recursively
+or use a fold, and build it.
+
+This is also why some standard library functions that are fine when compiled
+overflow under `run` on a large input. The guide's
+[scripts chapter](../guide/11-writing-scripts.md#limits-of-medaka-run) has
+measured limits for the common ones.
+
+## Not every engine provides every primitive
+
+The built-in operations, the externs listed on the
+[`runtime` page](../stdlib/runtime.md), are implemented once per engine, and not
+every engine implements all of them. The type checker does not know which engine
+you will use, so this is checked separately, before the program starts.
+
+The clearest case is running a subprocess. `runCommand` is implemented natively
+and deliberately left out of the interpreter:
+
+```medaka
+main = match runCommand "/bin/echo" ["hi"]
+  Ok (_, out, _) => print out
+  Err e => println e
+```
+
+```
+$ medaka run echo.mdk
+error: echo.mdk:1:0: the built-in `runCommand` is reached via `main → runCommand`, and `medaka run` refuses it on purpose (implemented by llvm; running a subprocess from the interpreter waits on a security decision)
+help: build it with `medaka build echo.mdk -o <bin>`, then run `<bin>`
+  |
+1 | main = match runCommand "/bin/echo" ["hi"]
+  | ^
+```
+
+The refusal comes before anything runs, and it names the chain of calls from
+`main` that reaches the primitive, so a `runCommand` buried in a library function
+is reported the same way. Built, the program prints `hi`.
+
+The [engines table](../stdlib/ENGINES.md) is the full account. It has a row for
+each extern that does not behave the same everywhere and a column for each way of
+running a program. A cell is one of three words:
+
+- `real`: the operation does what its documentation says.
+- `canned`: the name is bound, but the effect is not performed. The call returns
+  a fixed value, does nothing, or writes to a buffer.
+- `refused`: the name is not bound, and a program that reaches it is rejected or
+  stopped.
+
+Two columns are worth knowing by name. **run** is `medaka run`, and
+**test --engines eval, repl** is the stricter interpreter that `medaka repl` and
+`medaka test --engines eval` use. In that column the file and environment
+primitives are `refused`, printing is `canned` because the output is captured,
+and `sleepMs` returns at once, so that an example cannot depend on the machine it
+runs on. Plain `medaka test` compiles the file and runs it natively, which is the
+**native** column.
+
+## Target profiles
+
+An engine says how a program runs. A *target profile* says where: which host the
+program is for, and which effect labels that host grants. The profiles are:
+
+| Profile | Runs as | Grants |
+|---|---|---|
+| `llvm/native-posix` | a native executable | every label, and `FFI` |
+| `eval/run` | `medaka run` | every label except `FFI` |
+| `wasmgc/node` | WebAssembly under Node.js | `Stdout`, `Stderr`, `Stdin`, `Clock`, `Env`, `Rand`, `FileRead`, `FileWrite`, `FFI` |
+| `wasmgc/browser-worker` | WebAssembly in a browser worker | `Stdout`, `Stderr`, `Clock`, `Rand`, `FileRead`, `FileWrite`, `FFI` |
+| `wasmgc/edge` | WebAssembly on an edge runtime | `Stdout`, `Stderr`, `Clock`, `Rand`, `Net`, `FFI` |
+
+`native` is accepted as a short name for `llvm/native-posix`, and `wasm` for
+`wasmgc/node`. The browser profile's files live in an in-memory file system, and
+the edge profile's `Net` is an HTTP `fetch`, not a socket. Subprocesses and raw
+sockets exist only natively.
+
+Because a program's effects are in its type, whether it fits a profile is a
+question the compiler can answer without running anything. `--target` on
+`medaka check` asks it:
+
+```
+$ medaka check --target wasmgc/node echo.mdk
+error: echo.mdk:1:0: `main` performs <Exec "/bin/echo">, and the target `wasmgc/node` does not grant Exec
+  |
+1 | main = match runCommand "/bin/echo" ["hi"]
+  | ^
+```
+
+The check compares the row of `main` with the profile's grants. It is the same
+row [`medaka manifest`](effects-3-labels.md#the-manifest) prints, so everything
+the effects topic says about that row applies: it is inferred, it covers every
+function `main` can reach, and a dependency that starts using the network changes
+the answer.
+
+Here is a program that reads a file and an environment variable:
+
+```medaka
+main =
+  match readFile "notes.txt"
+    Ok text => print text
+    Err e => println "cannot read: \{e}"
+  println (optionOr "unset" (getEnv "HOME"))
+```
+
+`medaka check` prints its row as
+`main : <Env {"HOME"}, FileRead "notes.txt", Stdout> Unit`, and each profile
+answers from that:
+
+```
+$ medaka check --target wasmgc/browser-worker config.mdk
+error: config.mdk:1:0: `main` performs <Env {"HOME"}>, and the target `wasmgc/browser-worker` does not grant Env
+  |
+1 | main =
+  | ^
+$ medaka check --target wasmgc/edge config.mdk
+error: config.mdk:1:0: `main` performs <Env {"HOME"}, FileRead "notes.txt">, and the target `wasmgc/edge` does not grant Env, FileRead
+  |
+1 | main =
+  | ^
+```
+
+Under `wasmgc/node` the same program is accepted.
+
+A project that is always built for one profile can say so in `medaka.toml`, and
+`check`, `run` and `build` then apply it without the flag:
+
+```toml
+[package]
+name = "worker"
+version = "0.1.0"
+entry = "main.mdk"
+
+[target]
+profile = "wasmgc/edge"
+```
+
+Selecting a profile also narrows the `IO` label. With no profile, `<IO>` stands
+for all eleven host labels. Under a profile it stands for the labels that profile
+grants, so an `<IO>` function that runs a command is refused under `wasmgc/node`
+at the call to `runCommand`.
+[What the Row Says](effects-1-rows.md#the-built-in-labels) has the details.
+
+## Building for WebAssembly
+
+`medaka build --target` takes the same profile names, and the profile's backend
+decides what is produced: an executable for `llvm/native-posix`, a `.wasm` module
+with a loader for the `wasmgc` profiles. The program is checked against the
+profile first, so a build never produces a module its host would refuse.
+
+The WebAssembly backend is not part of the default build of the compiler yet. A
+`medaka` built from source with `make medaka` checks against any profile, but
+building for one of the `wasmgc` profiles also needs the backend's emitter, which
+is built separately from the source tree:
+
+```
+$ medaka build --target wasm echo.mdk
+error: --target wasm needs a wasm emitter; build one with `sh test/wasm/build_wasm_oracle.sh` and set MEDAKA_WASM_EMITTER to its path
+```
+
+[`docs/ops/EDGE-DEPLOY.md`](../ops/EDGE-DEPLOY.md) walks through building the
+emitter and deploying a module to an edge runtime. The playground is the same
+backend with the `wasmgc/browser-worker` profile, compiled ahead of time and
+served as a static page.
+
+## Choosing
+
+| You want to | Use |
+|---|---|
+| try something, or run a short script | `medaka run` |
+| run tests | `medaka test`, which compiles natively |
+| process a large input, or recurse deeply | `medaka build` |
+| start a subprocess, open a socket, call C | `medaka build` |
+| know whether a program can run in a browser or on an edge host | `medaka check --target <profile>` |
+| find out why an operation behaves differently under one engine | the [engines table](../stdlib/ENGINES.md) |

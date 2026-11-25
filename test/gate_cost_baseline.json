@@ -1,6 +1,6 @@
 {
   "schema": "gate-cost-baseline/1",
-  "note": "Per-gate wall-clock cost, measured by test/run_gates.sh on UNNARROWED CI runs and folded in by test/gate_cost_ingest.sh. medianMs is the LOWER median of the retained raw ms samples; a balancer packs shards from it. GENERATED — do not hand-edit; re-derive from the artifacts instead.",
+  "note": "Per-gate wall-clock cost, measured by test/run_gates.sh on UNNARROWED CI runs and folded in by test/gate_cost_ingest.sh. medianMs is the LOWER median of the retained raw ms samples; a balancer packs shards from it. GENERATED — do not hand-edit; re-derive from the artifacts instead. The seven sqlite3_test_* rows are one-sample local-box timings (sampleRuns marker local-box-2026-11-25, not a CI run id), to be replaced by the first GitHub CI ingest.",
   "generated": "2026-11-13T15:33:34Z",
   "maxSamples": 9,
   "runs": [
@@ -252,6 +252,13 @@
     {"name": "selfcompile_build_fixpoint", "medianMs": 149074, "samples": 9, "ms": [143788, 172054, 172832, 142270, 139622, 203239, 137990, 149074, 223656], "sampleRuns": ["43170640152", "43213363854", "43348502022", "43333639334", "43352189372", "43335814543", "43338346746", "43339104751", "43344573078"]},
     {"name": "selfcompile_emit", "medianMs": 60432, "samples": 9, "ms": [60432, 72266, 53501, 61400, 65675, 63794, 56056, 56576, 54996], "sampleRuns": ["43170640152", "43213363854", "43348502022", "43333639334", "43352189372", "43335814543", "43338346746", "43339104751", "43344573078"]},
     {"name": "selfcompile_lex", "medianMs": 61358, "samples": 9, "ms": [61558, 73934, 57986, 60822, 69741, 68003, 58105, 59835, 61358], "sampleRuns": ["43170640152", "43213363854", "43348502022", "43333639334", "43352189372", "43335814543", "43338346746", "43339104751", "43344573078"]},
+    {"name": "sqlite3_test_db_open", "medianMs": 22840, "samples": 1, "ms": [22840], "sampleRuns": ["local-box-2026-11-25"]},
+    {"name": "sqlite3_test_db_query", "medianMs": 41160, "samples": 1, "ms": [41160], "sampleRuns": ["local-box-2026-11-25"]},
+    {"name": "sqlite3_test_demo", "medianMs": 11160, "samples": 1, "ms": [11160], "sampleRuns": ["local-box-2026-11-25"]},
+    {"name": "sqlite3_test_differential", "medianMs": 45670, "samples": 1, "ms": [45670], "sampleRuns": ["local-box-2026-11-25"]},
+    {"name": "sqlite3_test_lib", "medianMs": 3560, "samples": 1, "ms": [3560], "sampleRuns": ["local-box-2026-11-25"]},
+    {"name": "sqlite3_test_raw", "medianMs": 14570, "samples": 1, "ms": [14570], "sampleRuns": ["local-box-2026-11-25"]},
+    {"name": "sqlite3_test_value_gen", "medianMs": 2090, "samples": 1, "ms": [2090], "sampleRuns": ["local-box-2026-11-25"]},
     {"name": "sqlite_test_dml_oracle", "medianMs": 21632, "samples": 9, "ms": [20969, 25491, 20326, 21061, 22455, 21241, 21651, 27543, 21632], "sampleRuns": ["43170640152", "43213363854", "43348502022", "43333639334", "43352189372", "43335814543", "43338346746", "43339104751", "43344573078"]},
     {"name": "sqlite_test_index_write_oracle", "medianMs": 19886, "samples": 9, "ms": [19886, 24579, 21308, 17438, 17314, 26592, 18142, 17952, 27361], "sampleRuns": ["43170640152", "43213363854", "43348502022", "43333639334", "43352189372", "43335814543", "43338346746", "43339104751", "43344573078"]},
     {"name": "sqlite_test_inlang_test_oracle", "medianMs": 21292, "samples": 9, "ms": [21439, 24481, 21635, 19756, 17703, 17386, 22867, 21292, 19412], "sampleRuns": ["43170640152", "43213363854", "43348502022", "43333639334", "43352189372", "43335814543", "43338346746", "43339104751", "43344573078"]},

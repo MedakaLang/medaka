@@ -218,10 +218,12 @@ idea. "Stop at the first failure" is what the context happens to do for `Option`
 `Result`.
 
 In the prelude, `Option`, `Result e`, and `List` implement `Thenable`, which
-requires `Applicative`, which requires `Mappable`. Writing your own, for a parser or
-a state threader, is an ordinary `impl` in the style of chapter 5. The laws such an
-implementation should satisfy are beyond this guide. The practical rule is that `do`
-behaves the way you expect as long as your `andThen` does nothing but sequence.
+requires `Applicative`, which requires `Mappable`. Writing your own is an ordinary
+`impl` in the style of chapter 5.
+[A Thenable of Your Own](../advanced/interfaces-3-thenable.md) in Advanced Topics
+works through one and states the laws an implementation should satisfy. The
+practical rule is that `do` behaves the way you expect as long as your `andThen`
+does nothing but sequence.
 
 > **Coming from Haskell?** `andThen` is `>>=` with the arguments swapped so the value
 > comes first, `pure` is `pure`, and `Thenable` is `Monad` without the

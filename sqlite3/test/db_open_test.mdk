@@ -1,0 +1,424 @@
+{- | The connection layer, `lib.db`: open, close, scripts, reach.
+
+   Each row builds the probe `db_open_probe` inside the project, runs one
+   case of it in a directory of its own, and compares three things with the
+   text written here: the probe's stdout, the files left in the directory, and
+   what the `sqlite3` command-line shell reads from the files afterwards. The
+   expected text comes from the shell (messages and result codes of the same
+   act), from the header (`sqlite3.h` 3.46.1), or from the binding's own
+   refusals, and never from a run of the binding. The same binary is then run
+   under valgrind memcheck, and once under strace for the files it opens. -}
+
+import list.{filter}
+import path.{basename}
+import probe_support.{
+  Case(..), Mode(..), Probe(..), ensureDir, expectSignatures, gradeAll,
+  oracleLine, requireTools, runStraceIn, withBuiltProbe
+}
+import string.{contains, cutBetween, endsWith, lines, startsWith, stripPrefix}
+import test.{Expectation, expectAll, expectEach, expectNoFindings, fail, pass}
+
+-- # Expected output, one block per probe case
+
+-- Open, write, close, reopen read-only, `withDb` on both outcomes. The shell's
+-- `sqlite_version()` is the library version. The syntax error is the shell's
+-- text for `SELEKT 1` with the library's primary code 1. A negative busy
+-- timeout is the binding's own Range refusal (25). After `withDb` returns the
+-- handle is closed on either outcome: closing it again is Misuse (21).
+-- The shell reads 4 rows in `t` afterwards: three from the script and one
+-- from the `withDb` insert.
+basicCase : String -> Case
+basicCase version = Case {
+  name = "basic",
+  setup = [],
+  expected =
+    """
+    basic version=\{version}
+    basic open ok
+    basic script ok
+    basic close ok
+    basic close again kind=Misuse code=21
+    basic openReadOnly ok
+    basic read ok
+    basic close readonly ok
+    basic withDb value=7
+    basic withDb insert ok
+    basic withDb error kind=SqlError code=1 msg=near "SELEKT": syntax error
+    basic withDb closed after ok kind=Misuse code=21
+    basic withDb closed after error kind=Misuse code=21
+    basic busyTimeout ok
+    basic busyTimeout negative kind=Range code=25
+    """,
+  files = ["a.db"],
+  oracles = [("sqlite3 a.db \"SELECT count(*) FROM t\"", "4")],
+}
+
+-- The empty path, a `file:` path and a path with a NUL byte are refused with
+-- the binding's own Unsupported (69) before any C call; no file appears.
+refusedCase : Case
+refusedCase = Case {
+  name = "refused",
+  setup = [],
+  expected =
+    """
+    refused empty kind=Unsupported code=69
+    refused uri kind=Unsupported code=69
+    refused uri readonly kind=Unsupported code=69
+    refused nul kind=Unsupported code=69
+    refused withDb kind=Unsupported code=69
+    """,
+  files = [],
+  oracles = [],
+}
+
+-- Messages and codes the shell prints for the same acts: a read-only open of a
+-- missing file (`unable to open database file`, 14), an INSERT through a
+-- read-only handle (`attempt to write a readonly database`, 8), a file of
+-- text (`file is not a database`, 26) and a missing directory (14). A failed
+-- open creates nothing.
+errorsCase : Case
+errorsCase = Case {
+  name = "errors",
+  setup = [
+    "sqlite3 ro.db 'CREATE TABLE t(a INTEGER); INSERT INTO t VALUES (1)'",
+    "head -c 300 /dev/zero | tr '\\0' x > text.db",
+  ],
+  expected =
+    """
+    errors missing readonly kind=CantOpen code=14 msg=unable to open database file
+    errors openReadOnly ok
+    errors read ok
+    errors write kind=ReadOnly code=8 msg=attempt to write a readonly database
+    errors text file kind=NotADatabase code=26 msg=file is not a database
+    errors missing directory kind=CantOpen code=14 msg=unable to open database file
+    """,
+  files = ["ro.db", "text.db"],
+  oracles = [("sqlite3 ro.db \"SELECT count(*) FROM t\"", "1")],
+}
+
+-- A symbolic link to a database is refused by NOFOLLOW (the shell's `-nofollow`
+-- says `unable to open database file`); the extended code is
+-- SQLITE_CANTOPEN_SYMLINK = 14 | (6 << 8) = 1550 (header). The target itself opens.
+symlinkCase : Case
+symlinkCase = Case {
+  name = "symlink",
+  setup = [
+    "sqlite3 real.db 'CREATE TABLE t(a)'",
+    "ln -s real.db link.db",
+  ],
+  expected =
+    """
+    symlink open kind=CantOpen code=1550 msg=unable to open database file
+    symlink openReadOnly kind=CantOpen code=1550 msg=unable to open database file
+    symlink target ok
+    """,
+  files = ["link.db", "real.db"],
+  oracles = [],
+}
+
+-- With the shell's `.limit attached 0`, `ATTACH`, `VACUUM INTO` and a plain
+-- `VACUUM` all answer `too many attached databases - max 0` (code 1) and create no
+-- file; `vacuum` raises the limit for its own VACUUM and restores it on both
+-- outcomes (a VACUUM inside a transaction says `cannot VACUUM from within a
+-- transaction`). The shell's `PRAGMA integrity_check` then reads `ok`.
+-- `load_extension` answers `not authorized` through the library.
+reachCase : Case
+reachCase = Case {
+  name = "reach",
+  setup = [],
+  expected =
+    """
+    reach open ok
+    reach create ok
+    reach attach kind=SqlError code=1 msg=too many attached databases - max 0
+    reach vacuum into kind=SqlError code=1 msg=too many attached databases - max 0
+    reach plain vacuum kind=SqlError code=1 msg=too many attached databases - max 0
+    reach vacuum ok
+    reach attach after vacuum kind=SqlError code=1 msg=too many attached databases - max 0
+    reach begin ok
+    reach vacuum in transaction kind=SqlError code=1 msg=cannot VACUUM from within a transaction
+    reach attach after failed vacuum kind=SqlError code=1 msg=too many attached databases - max 0
+    reach rollback ok
+    reach load_extension kind=SqlError code=1 msg=not authorized
+    """,
+  files = ["r.db"],
+  oracles = [
+    ("sqlite3 r.db 'PRAGMA integrity_check'", "ok"),
+    ("sqlite3 r.db 'SELECT count(*) FROM t'", "1"),
+  ],
+}
+
+-- After `close`, a second `close` and every other entry are Misuse (21)
+-- answered without a call into C.
+closedCase : Case
+closedCase = Case {
+  name = "closed",
+  setup = [],
+  expected =
+    """
+    closed open ok
+    closed close ok
+    closed close again kind=Misuse code=21 msg=the database is closed
+    closed execScript kind=Misuse code=21 msg=the database is closed
+    closed vacuum kind=Misuse code=21 msg=the database is closed
+    closed setBusyTimeout kind=Misuse code=21 msg=the database is closed
+    """,
+  files = ["c.db"],
+  oracles = [],
+}
+
+-- Two connections to one file in one process: the first holds BEGIN
+-- IMMEDIATE, so the second's write is Busy (5, `database is locked`, as the
+-- shell answers a second writer after `.timeout 200`); once the first
+-- commits the second's write goes through. The shell reads both tables.
+busyCase : Case
+busyCase = Case {
+  name = "busy",
+  setup = [],
+  expected =
+    """
+    busy open first ok
+    busy open second ok
+    busy create ok
+    busy begin ok
+    busy timeout ok
+    busy second write kind=Busy code=5 msg=database is locked
+    busy commit ok
+    busy second write retry ok
+    busy close first ok
+    busy close second ok
+    """,
+  files = ["b.db"],
+  oracles = [
+    (
+      "sqlite3 b.db \"SELECT group_concat(name) FROM (SELECT name FROM sqlite_master ORDER BY name)\"",
+      "t,t2",
+    ),
+  ],
+}
+
+-- A path whose last component is empty, `.` or `..` is the binding's own
+-- Unsupported (69), answered before any C call. SQLite itself drops an empty
+-- or `.` component, so `x.db/` and `x.db/.` open (and create) `x.db` and its
+-- journal, which the manifest's `x.db/*` does not name; `.`, `..`, `d/` and
+-- `d/..` are directories. Nothing is created: the directory holds `d` alone
+-- and `d` is empty.
+trailingCase : Case
+trailingCase = Case {
+  name = "trailing",
+  setup = ["mkdir d"],
+  expected =
+    """
+    trailing x.db/ kind=Unsupported code=69
+    trailing x.db// kind=Unsupported code=69
+    trailing x.db/. kind=Unsupported code=69
+    trailing x.db/.. kind=Unsupported code=69
+    trailing x.db/./ kind=Unsupported code=69
+    trailing . kind=Unsupported code=69
+    trailing .. kind=Unsupported code=69
+    trailing / kind=Unsupported code=69
+    trailing d/ kind=Unsupported code=69
+    trailing d/. kind=Unsupported code=69
+    trailing d/.. kind=Unsupported code=69
+    trailing d/./ kind=Unsupported code=69
+    trailing readonly x.db/ kind=Unsupported code=69
+    trailing readonly .. kind=Unsupported code=69
+    trailing withDb x.db/ kind=Unsupported code=69
+    """,
+  files = ["d"],
+  oracles = [("ls -A d | wc -l", "0")],
+}
+
+-- The neighbours that still open, because the kernel and SQLite resolve them
+-- alike: a name after a real directory, after `.`, after `d/..` (the case
+-- directory again, so `x.db` is one file), after `d/.`, and names made of
+-- dots that are not `.` or `..`. The shell lists the files they made.
+trailingOkCase : Case
+trailingOkCase = Case {
+  name = "trailingok",
+  setup = ["mkdir d"],
+  expected =
+    """
+    trailingok d/x.db ok
+    trailingok ./x.db ok
+    trailingok d/../x.db ok
+    trailingok d/./y.db ok
+    trailingok d/..x.db ok
+    trailingok d/... ok
+    trailingok readonly ./x.db ok
+    """,
+  files = ["d", "x.db"],
+  oracles = [("ls -A d | LC_ALL=C sort", "...\n..x.db\nx.db\ny.db")],
+}
+
+-- Scripts: an empty script and a comment-only script are no statements; many
+-- statements run in order, a statement that returns rows is stepped to its end,
+-- and the first failure stops the script, the earlier statements having run
+-- (the shell reads `1,2,3`). Multibyte text before a later statement checks
+-- the tail offset in bytes (the shell reads both strings back). A NUL byte in
+-- SQL is the binding's own Misuse (21).
+scriptCase : Case
+scriptCase = Case {
+  name = "script",
+  setup = [],
+  expected =
+    """
+    script empty ok
+    script blank ok
+    script many ok
+    script error kind=SqlError code=1 msg=no such table: nosuch
+    script syntax kind=SqlError code=1 msg=near "SELEKT": syntax error
+    script multibyte ok
+    script nul kind=Misuse code=21
+    """,
+  files = ["s.db"],
+  oracles = [
+    ("sqlite3 s.db 'SELECT group_concat(a) FROM s'", "1,2,3"),
+    ("sqlite3 s.db \"SELECT group_concat(a, '|') FROM u\"", "héllo|wörld ✓"),
+  ],
+}
+
+-- The program the strace row traces: open, write, ATTACH and VACUUM INTO
+-- (refused, nothing created), close.
+straceCase : Case
+straceCase = Case {
+  name = "strace",
+  setup = [],
+  expected =
+    """
+    strace open ok
+    strace write ok
+    strace attach kind=SqlError code=1 msg=too many attached databases - max 0
+    strace vacuum into kind=SqlError code=1 msg=too many attached databases - max 0
+    strace close ok
+    """,
+  files = ["a.db"],
+  oracles = [("sqlite3 a.db \"SELECT count(*) FROM t\"", "1")],
+}
+
+-- # Rows
+
+-- The shell's `sqlite_version()`: the `basic` case prints the library's.
+shellVersion : Unit -> <Exec> Result String String
+shellVersion () = oracleLine "sqlite3" [":memory:", "SELECT sqlite_version()"]
+
+cases : String -> List Case
+cases version = [
+  basicCase version,
+  refusedCase,
+  errorsCase,
+  symlinkCase,
+  reachCase,
+  closedCase,
+  busyCase,
+  scriptCase,
+  straceCase,
+  trailingCase,
+  trailingOkCase,
+]
+
+-- Builds the probe in a scratch directory and grades every case in `mode` in
+-- a directory of its own.
+withProbe : Mode -> <Exec, IO, FileRead, FileWrite> Expectation
+withProbe mode = withBuiltProbe
+  "db_open_probe"
+  (scratch bin => match shellVersion ()
+    Err e => fail e
+    Ok version => expectEach (gradeAll mode bin scratch (cases version)))
+
+test "the tools the rows need are present" =
+  requireTools ["valgrind", "sqlite3", "strace"]
+
+test "connection rows, native" = withProbe Native
+
+test "connection rows, memcheck" = withProbe Memcheck
+
+-- # The files a program opens
+
+-- The names the strace row allows inside the case directory: the database and
+-- its journal, wal and shm siblings, and the directory itself.
+allowedNames : List String
+allowedNames = ["a.db", "a.db-journal", "a.db-wal", "a.db-shm", ".", ""]
+
+-- Whether `path` (as strace shows it) is in the allowed set for the case
+-- directory `dir`: `allowedNames`, the entropy device, the loader's files and
+-- shared libraries, /proc and /sys, and an anonymous temporary file.
+allowedPath : String -> String -> Bool
+allowedPath dir path =
+  let rel = optionOr path (stripPrefix "\{dir}/" path)
+  elem rel allowedNames
+    || path == dir
+    || path == "/dev/urandom"
+    || startsWith "/proc/" path
+    || startsWith "/sys/" path
+    || startsWith "/etc/ld.so." path
+    || endsWith ".so" path
+    || contains ".so." path
+    || startsWith "etilqs_" (basename path)
+
+-- The path of an open, unlink or rename line of a trace, if it has one.
+tracedPath : String -> Option String
+tracedPath line =
+  if contains "openat(" line
+    || contains "open(" line
+    || contains "unlink(" line
+    || contains "rename(" line then match cutBetween "\"" "\"" line
+    Ok (_, path, _) => Some path
+    Err _ => None
+  else
+    None
+
+disallowedLines : String -> String -> List String
+disallowedLines dir trace =
+  filter
+    (l => match tracedPath l
+      Some p => not (allowedPath dir p)
+      None => False)
+    (lines trace)
+
+-- The lines that open the database itself: the trace is not vacuous.
+opensDatabase : String -> String -> List String
+opensDatabase dir trace =
+  filter (l => contains "\{dir}/a.db\"" l && contains "openat(" l) (lines trace)
+
+test "a program that opens, writes, attaches and vacuums into opens only the allowed files" = withBuiltProbe
+  "db_open_probe"
+  (scratch bin =>
+    let dir = "\{scratch}/strace-run"
+    let probe = Probe { dir = dir, bin = bin, which = "strace" }
+    match ensureDir dir
+      Err e => fail e
+      Ok _ => match runStraceIn probe "\{scratch}/strace.out"
+        Err e => fail e
+        Ok trace => expectAll [
+          expectNoFindings
+            "files outside the allowed set"
+            (Ok (disallowedLines dir trace)),
+          if isEmpty (opensDatabase dir trace) then
+            fail "the trace never opens a.db:\n\{trace}"
+          else
+            pass,
+        ])
+
+-- # The signatures `medaka check` prints
+
+-- The rows of the contract's shapes: the path-indexed open charges the file it
+-- names, a read-only open charges only the read, the handle operations charge
+-- the handle's own index (`close` too: it checkpoints a WAL database and
+-- removes the -wal and -shm files, and refuses while a transaction is open),
+-- `withDb` carries its body's row, and no signature names IO. The printer
+-- sorts atoms and renames type variables in order.
+expectedSignatures : List String
+expectedSignatures = [
+  "open : (path : String) -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead path, FileWrite path> Result DbError (Db path)",
+  "openReadOnly : (path : String) -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead path> Result DbError (Db path)",
+  "close : Db p -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p, FileWrite p> Result DbError Unit",
+  "withDb : (path : String) -> (Db path -> <a> Result DbError b) -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead path, FileWrite path | a> Result DbError b",
+  "setBusyTimeout : Db p -> Int -> <FFI \"c/libc\", FFI \"c/sqlite3\"> Result DbError Unit",
+  "vacuum : Db p -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p, FileWrite p> Result DbError Unit",
+  "execScript : Db p -> String -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p, FileWrite p> Result DbError Unit",
+  "libVersion : Unit -> <FFI \"c/sqlite3\"> String",
+]
+
+test "lib.db prints the contract's signatures" =
+  expectSignatures expectedSignatures
