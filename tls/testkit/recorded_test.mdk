@@ -106,6 +106,20 @@ test "real tree: the row of engine_sessions.json names its recorder, OpenSSL ver
     expectTrue (contains "the anchor" row.varies),
   ])
 
+test "real tree: the row of engine_sessions12.json names its recorder and its environment, OpenSSL version, TLS 1.2 server, entropy source and variation" = withRow
+  "engine_sessions12.json"
+  (row => expectAll [
+    expectTrue (contains "tls/testkit/record_engine.mdk" row.command),
+    expectTrue (contains "MEDAKA_RECORD=tls12" row.command),
+    expectTrue (contains "OpenSSL 3.5.7" row.library),
+    expectTrue (contains "-tls1_2" row.library),
+    expectTrue (contains "tls/testkit/authority.mdk" row.library),
+    expectTrue (contains "medaka tls engine" row.entropy),
+    expectTrue (contains "X25519 key" row.varies),
+    expectTrue (contains "the time" row.varies),
+    expectTrue (contains "the anchor" row.varies),
+  ])
+
 test "real tree: the row of openssl_client_alerts.json names its generator, OpenSSL version, entropy source and what does not reach the file" = withRow
   "openssl_client_alerts.json"
   (row => expectAll [

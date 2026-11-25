@@ -53,7 +53,7 @@ import test_process.{underRoot}
 import x509.lib.chain.{PathRefusal(..)}
 import x509.lib.signature.{SignatureRefusal(..)}
 import x509.testkit.shared.{expectLinear}
-import xcrypto.testkit.wycheproof.{expectRows}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..), fatal}
 import lib.codec_error.{CodecError(..)}
 import lib.engine.{
@@ -63,6 +63,7 @@ import lib.engine.{
   Input(..),
   Negotiated(..),
   Output(..),
+  configFor,
   defaultEngineLimits,
 }
 import lib.handshake.{Frame(..), HandshakeType(..), headerSize, maxMessage}
@@ -87,11 +88,15 @@ import lib.record.{
 import lib.record_protection.{ProtectionError(..)}
 import testkit.build.{
   certificateBody,
+  certificateBody12,
   extensionBlockOf,
   extensionOf,
   handshakeOf,
+  keyExchangeBody,
   none,
+  recordOf,
   uint16,
+  uint24,
   uint8,
   vectorOf,
 }
@@ -105,15 +110,21 @@ import testkit.engine_session.{
   pinnedConfig,
   recordEnds,
   seenOf,
+  startFrom,
   ticketMessage,
   withLoaded,
 }
+import testkit.record_engine.{Captured(..), sessionsOf, sessionsPath12}
 import testkit.loopback.{Recording(..), member}
 import testkit.refusal.*
 import testkit.scripted_peer.{
+  Derived(..),
   Epoch(..),
+  Flight12(..),
   Peer(..),
   Piece(..),
+  derivedOf,
+  flight12Of,
   flippedAt,
   inRecords,
   insertMessage,
@@ -124,12 +135,18 @@ import testkit.scripted_peer.{
   renderClear,
   replaceAt,
   sealed,
+  serverSealed,
   swapAt,
+  throughServerFinished,
   withHello,
 }
 
 -- | The recording, what an engine starts from, and the peer rebuilt from it.
-data Scripted = Scripted { recorded : Recording, setup : Setup, peer : Peer }
+data Scripted = Scripted {
+  recorded : Recording,
+  engineSetup : Setup,
+  peer : Peer,
+}
 
 -- | The session of the recorded fixture, or why it cannot be read.
 loaded : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Scripted
@@ -137,7 +154,7 @@ loaded () = do
   shared <- ES.loaded ()
   setup <- setupFor shared.given
   peer <- peerOf setup.entropy shared.recording.client shared.recording.server
-  Ok Scripted { recorded = shared.recording, setup = setup, peer = peer }
+  Ok Scripted { recorded = shared.recording, engineSetup = setup, peer = peer }
 
 -- | `check` of the recorded session, or the failure to read it.
 withSession : (Scripted -> <e> Expectation) ->
@@ -203,8 +220,8 @@ flightRow session name expected change =
     name
     session.peer
     expected
-    (pinnedConfig session.setup.anchors)
-    session.setup
+    (pinnedConfig session.engineSetup.anchors)
+    session.engineSetup
     (render peer (recordedPieces peer))
 
 -- | The rows of the classes that need a sealed record or a certificate, each
@@ -389,8 +406,8 @@ piecesRow session name expected pieces =
     name
     session.peer
     expected
-    (pinnedConfig session.setup.anchors)
-    session.setup
+    (pinnedConfig session.engineSetup.anchors)
+    session.engineSetup
     (render session.peer (openingPieces session.peer ++ pieces))
 
 -- | The EncryptedExtensions of the recorded flight.
@@ -438,7 +455,7 @@ recordRows session =
 afterHello : Scripted -> List Piece -> Result String Reaction
 afterHello session pieces = do
   stream <- render session.peer (openingPieces session.peer ++ pieces)
-  Ok (reactionToStream session.setup stream)
+  Ok (reactionToStream session.engineSetup stream)
 
 test "records: the classes a record makes are refused with their alerts; an inner plaintext of exactly 2^14 + 1 bytes is read; a handshake message split over two records is read" = withSession
   (session =>
@@ -483,7 +500,7 @@ randomOffset = 10
 reactionToLayout : Scripted -> Peer -> Result String Reaction
 reactionToLayout session peer = do
   stream <- render peer (recordedPieces peer)
-  Ok (reactionToStream session.setup stream)
+  Ok (reactionToStream session.engineSetup stream)
 
 test "scripted peer: an unchanged peer rebuilds the recorded handshake byte for byte and the engine establishes on it; the Finished recomputed is the recorded one; with the Finished changed and recomputed the engine establishes, and without it the engine refuses; a ServerHello changed in one byte changes the keys, so the flight opens and the CertificateVerify, signed over the old transcript, is refused" = withSession
   (session =>
@@ -508,7 +525,7 @@ test "scripted peer: an unchanged peer rebuilds the recorded handshake byte for 
           (stream =>
             count
               isEstablished
-              (outputsOf (received (fresh session.setup) [stream])))
+              (outputsOf (received (fresh session.engineSetup) [stream])))
           (handshakeStream session)),
       expectEqual
         (Ok (Alerted DecryptError))
@@ -522,7 +539,7 @@ test "scripted peer: an unchanged peer rebuilds the recorded handshake byte for 
                 (o => match endingIn o
                   Some (AlertSent _ why) => Some why
                   _ => None)
-                (received (fresh session.setup) [stream]).last))
+                (received (fresh session.engineSetup) [stream]).last))
           (render changed (recordedPieces changed))),
     ])
 
@@ -535,7 +552,7 @@ afterHandshakeWith : Config -> Scripted -> List Piece -> Result String Played
 afterHandshakeWith config session later = do
   handshake <- handshakeStream session
   whole <- render session.peer (recordedPieces session.peer ++ later)
-  let established = received (begin config session.setup) [handshake]
+  let established = received (begin config session.engineSetup) [handshake]
   if count isEstablished (outputsOf established) == 1 then
     Ok (received established [B.drop (B.length handshake) whole])
   else
@@ -655,7 +672,7 @@ test "after the handshake: a flood of tickets and of KeyUpdates is read at the b
    stage the engine is given (a stage is one `Received`), and whether the
    engine must have accepted the ServerHello at the end. -}
 data Deviation = Deviation {
-  name : String,
+  deviationName : String,
   stages : List (List Piece),
   accepted : Bool,
 }
@@ -663,7 +680,7 @@ data Deviation = Deviation {
 -- | A deviation of one stage, whose ServerHello the engine accepts or not.
 oneStage : Bool -> String -> List Piece -> Deviation
 oneStage taken name pieces =
-  Deviation { name = name, stages = [pieces], accepted = taken }
+  Deviation { deviationName = name, stages = [pieces], accepted = taken }
 
 -- | A deviation of one stage that the engine does not accept.
 refused : String -> List Piece -> Deviation
@@ -676,7 +693,7 @@ takenIn name pieces = oneStage True name pieces
 -- | A deviation of two stages: a HelloRetryRequest and then more.
 afterRetry : String -> Bytes -> List Piece -> Deviation
 afterRetry name retry second = Deviation {
-  name = name,
+  deviationName = name,
   stages = [[inClear retry], second],
   accepted = False,
 }
@@ -943,13 +960,14 @@ departures = [
   },
 ]
 
--- | The OpenSSL verdicts of the fixture, as the reaction each shows.
-verdictsOf : Unit ->
+-- | The OpenSSL verdicts of the fixture at `path` (under the root of the
+-- tree), as the reaction each shows.
+verdictsAt : String ->
   <FileRead, Env "MEDAKA_ROOT"> Result String (List (String, Reaction))
-verdictsOf () = do
+verdictsAt path = do
   text <- mapErr
     (why => "could not read the verdicts: \{why}")
-    (readFile (underRoot "tls/test/recorded/openssl_client_alerts.json"))
+    (readFile (underRoot path))
   doc <- mapErr (why => "the verdicts do not parse: \{why}") (parse text)
   rows <- match J.get "rows" doc
     Some (JArray items) => Ok (toList items)
@@ -959,6 +977,7 @@ verdictsOf () = do
 -- | The alerts a verdict can name.
 namedAlerts : List AlertDescription
 namedAlerts = [
+  HandshakeFailure,
   UnexpectedMessage,
   IllegalParameter,
   ProtocolVersion,
@@ -983,6 +1002,7 @@ verdictRow row = do
     "waits" => Ok Waits
     "closed" => Ok Closes
     "second_client_hello" => Ok Retried
+    "client_flight" => Ok Continued
     other => Err "the verdict \{other} is not known"
   Ok (name, reaction)
 
@@ -1007,13 +1027,13 @@ deviationRow : Setup ->
   Deviation ->
   (String, Expectation)
 deviationRow setup peer verdicts d =
-  let departure = find (p => p.named == d.name) departures
+  let departure = find (p => p.named == d.deviationName) departures
   let label = match departure
-    Some p => "\{d.name} (follows \{p.clause})"
-    None => d.name
+    Some p => "\{d.deviationName} (follows \{p.clause})"
+    None => d.deviationName
   (
     label,
-    match (lookup d.name verdicts, playStages setup d.stages)
+    match (lookup d.deviationName verdicts, playStages setup d.stages)
       (None, _) => fail "the fixture has no row of this name"
       (_, Err why) => fail why
       (Some openssl, Ok played) =>
@@ -1043,7 +1063,7 @@ deviationRows : Setup ->
   List (String, Expectation)
 deviationRows setup peer verdicts =
   let recipes = deviations setup.legacyId
-  let recipeNames = map (d => d.name) recipes
+  let recipeNames = map (d => d.deviationName) recipes
   map (deviationRow setup peer verdicts) recipes
     ++ map
       (name => ("the fixture row \{name} has no recipe", fail "no recipe"))
@@ -1055,14 +1075,482 @@ deviationRows setup peer verdicts =
 -- | `check` of the recorded session and the verdicts of the fixture.
 withVerdicts : (Scripted -> List (String, Reaction) -> Expectation) ->
   <FileRead, Env "MEDAKA_ROOT"> Expectation
-withVerdicts check = match (loaded (), verdictsOf ())
+withVerdicts check = match (
+  loaded (),
+  verdictsAt "tls/test/recorded/openssl_client_alerts.json",
+)
   (Ok session, Ok verdicts) => check session verdicts
   (Err why, _) => fail why
   (_, Err why) => fail why
 
 test "deviations: each ServerHello and HelloRetryRequest deviation is held to the verdict of OpenSSL's s_client, or to the clause of RFC 8446 it follows instead, and refused with silence after it" = withVerdicts
   (session verdicts =>
-    expectRows (deviationRows session.setup session.peer verdicts))
+    expectRows (deviationRows session.engineSetup session.peer verdicts))
+
+-- # A TLS 1.2 server
+
+{- | The session of TLS 1.2 the rows below start from: the recording the
+   engine of the default floor replayed (`engine_sessions12.json`), the
+   setup of that engine, the secrets its bytes derive, and the server's
+   flight in the clear. -}
+data Scripted12 = Scripted12 {
+  captured12 : Captured,
+  setup12 : Setup,
+  secrets12 : Derived,
+  flight12 : Flight12,
+}
+
+-- | The recorded session of TLS 1.2 with the PSS signature, or why it cannot
+-- be read.
+loaded12 : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Scripted12
+loaded12 () = do
+  text <- mapErr
+    (why => "could not read the sessions of TLS 1.2: \{why}")
+    (readFile (sessionsPath12 ()))
+  sessions <- sessionsOf text
+  c <- toResult
+    "no session of TLS 1.2 is named rsa_pss"
+    (find (s => s.name == "rsa_pss") sessions)
+  at <- startFrom c.anchors c.time c.host c.entropy
+  setup <- setupFor at
+  secrets <- derivedOf c.entropy c.client c.server
+  flight <- flight12Of secrets
+  Ok Scripted12 {
+    captured12 = c,
+    setup12 = setup,
+    secrets12 = secrets,
+    flight12 = flight,
+  }
+
+-- | `check` of the session of TLS 1.2, or the failure to read it.
+withSession12 : (Scripted12 -> <e> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT" | e> Expectation
+withSession12 check = match loaded12 ()
+  Ok session => check session
+  Err why => fail why
+
+-- | The engine of the default floor of `session`, fresh.
+engine12 : Scripted12 -> Played
+engine12 session = begin (configFor session.setup12.anchors) session.setup12
+
+-- | The engine of `session` after `chunks`, received in order.
+reacting12 : Scripted12 -> List Bytes -> Played
+reacting12 session chunks = received (engine12 session) chunks
+
+-- | A refusal of the engine of TLS 1.2 in the clear: `alert`, whatever the
+-- reason, and silence after it.
+refusedClear12 : Scripted12 -> AlertDescription -> Played -> Expectation
+refusedClear12 session alert =
+  refusal12 session.secrets12.derivedBlock None alert (_ => True)
+
+-- | A deviation of the flight of TLS 1.2: its name, which is the name of a
+-- row of the fixture, and the pieces the server sends.
+data Deviation12 = Deviation12 { label12 : String, pieces12 : List Piece }
+
+-- | The ServerHello of TLS 1.2 that answers the session id `sid` with
+-- `version`, `random`, `suite`, `compression` and `exts`, in the clear.
+helloOf12 : Int -> Bytes -> Bytes -> Int -> Int -> List Bytes -> Piece
+helloOf12 version sid random suite compression exts =
+  inClear (helloVersioned version sid suite compression random exts)
+
+-- | The deviations of the flight of TLS 1.2, each as the fixture names it.
+deviations12 : Scripted12 -> List Deviation12
+deviations12 session =
+  let f = session.flight12
+  let sid = session.setup12.legacyId
+  let fresh12 = garbage 32
+  let good = [renegotiationInfo, extendedMasterSecret, pointFormats]
+  let rsaSuite = 0xcca8
+  let hello = exts => helloOf12 0x0303 fresh12 serverRandom rsaSuite 0 exts
+  let after =
+    map inClear [f.openingCertificate, f.openingExchange, f.openingDone]
+  let tail = map inClear [f.openingExchange, f.openingDone]
+  let first = inClear f.openingHello
+  let certificate = inClear f.openingCertificate
+  let exchangeOf = body => inClear (handshakeOf 12 body)
+  let params = f.openingParams
+  let baseline = [first, certificate] ++ tail
+  [
+    Deviation12 {
+      label12 =
+        "baseline: a well-formed flight (the client then sends its key exchange)",
+      pieces12 = baseline,
+    },
+    Deviation12 {
+      label12 =
+        "a ServerHello whose random ends in the TLS 1.3 downgrade sentinel",
+      pieces12 =
+        [
+            helloOf12
+              0x0303
+              fresh12
+              (B.concat [B.take 24 serverRandom, downgradeMark])
+              rsaSuite
+              0
+              good,
+          ]
+          ++ after,
+    },
+    Deviation12 {
+      label12 = "a ServerHello with legacy_version 0x0302",
+      pieces12 =
+        [helloOf12 0x0302 fresh12 serverRandom rsaSuite 0 good] ++ after,
+    },
+    Deviation12 {
+      label12 = "a ServerHello without renegotiation_info",
+      pieces12 = [hello [extendedMasterSecret, pointFormats]] ++ after,
+    },
+    Deviation12 {
+      label12 = "a ServerHello with a non-empty renegotiation_info",
+      pieces12 =
+        [
+            hello [
+              extensionOf 0xff01 (vectorOf 1 (asBytes [0xaa])),
+              extendedMasterSecret,
+              pointFormats,
+            ],
+          ]
+          ++ after,
+    },
+    Deviation12 {
+      label12 = "a ServerHello without extended_master_secret",
+      pieces12 = [hello [renegotiationInfo, pointFormats]] ++ after,
+    },
+    Deviation12 {
+      label12 = "a ServerHello that echoes the session id of the ClientHello",
+      pieces12 = [helloOf12 0x0303 sid serverRandom rsaSuite 0 good] ++ after,
+    },
+    Deviation12 {
+      label12 = "a ServerHello with a session_ticket extension, not offered",
+      pieces12 = [hello (good ++ [extensionOf 0x23 none])] ++ after,
+    },
+    Deviation12 {
+      label12 = "a ServerHello with compression method 1",
+      pieces12 =
+        [helloOf12 0x0303 fresh12 serverRandom rsaSuite 1 good] ++ after,
+    },
+    Deviation12 {
+      label12 =
+        "a ServerHello of a TLS 1.3 suite (0x1303) without supported_versions",
+      pieces12 = [helloOf12 0x0303 fresh12 serverRandom 0x1303 0 good] ++ after,
+    },
+    Deviation12 {
+      label12 = "a change_cipher_spec after the ServerHello",
+      pieces12 = [first, changeCipherSpec],
+    },
+    Deviation12 {
+      label12 = "a ServerKeyExchange naming secp256r1",
+      pieces12 = [
+        first,
+        certificate,
+        exchangeOf
+          (keyExchangeBody
+            0x0017
+            (B.concat [uint8 4, garbage 64])
+            params.ecdheScheme
+            params.ecdheSignature),
+      ],
+    },
+    Deviation12 {
+      label12 = "a ServerKeyExchange of an explicit curve (curve_type 1)",
+      pieces12 =
+        [first, certificate, exchangeOf (B.concat [uint8 1, garbage 40])],
+    },
+    Deviation12 {
+      label12 =
+        "a ServerKeyExchange signed with an ECDSA scheme under an RSA certificate",
+      pieces12 = [
+        first,
+        certificate,
+        exchangeOf
+          (keyExchangeBody
+            params.ecdheGroup
+            params.ecdhePoint
+            0x0403
+            params.ecdheSignature),
+      ],
+    },
+    Deviation12 {
+      label12 = "a HelloRequest after the ServerHello",
+      pieces12 = [first, inClear (handshakeOf 0 none), certificate] ++ tail,
+    },
+    Deviation12 {
+      label12 =
+        "a CertificateStatus after the Certificate, status_request not offered",
+      pieces12 =
+        [
+            first,
+            certificate,
+            inClear (handshakeOf 22 (B.concat [uint8 1, uint24 0])),
+          ]
+          ++ tail,
+    },
+  ]
+
+{- | The rows held to the engine's reaction instead of the verdict of
+   `s_client`, where the engine follows a clause of the RFCs and OpenSSL does
+   not: the reaction the engine must show, and the clause. A row here is held
+   to differ from the verdict of the fixture; one that stops differing fails. -}
+departures12 : List Departure
+departures12 = [
+  Departure {
+    named = "a ServerHello with a non-empty renegotiation_info",
+    shows = Alerted HandshakeFailure,
+    clause =
+      "RFC 5746 § 3.4: a client that sees a renegotiated_connection that is not empty on an initial handshake aborts it, with handshake_failure here and illegal_parameter in OpenSSL",
+  },
+  Departure {
+    named = "a ServerHello without extended_master_secret",
+    shows = Alerted HandshakeFailure,
+    clause =
+      "RFC 7627 § 5.2: a client may abort a handshake whose ServerHello has no extended_master_secret, and this client always does, since the master secret of a session without it is the one RFC 7627 exists to replace",
+  },
+  Departure {
+    named = "a ServerHello that echoes the session id of the ClientHello",
+    shows = Alerted IllegalParameter,
+    clause =
+      "RFC 5246 § 7.4.1.3: an echoed session id is a resumption, which this client never offers; OpenSSL, with no session to resume, runs a full handshake",
+  },
+  Departure {
+    named = "a ServerKeyExchange naming secp256r1",
+    shows = Alerted HandshakeFailure,
+    clause =
+      "RFC 8422 § 5.4: the curve must be one the client listed (X25519 alone here); a curve not listed is handshake_failure here and illegal_parameter in OpenSSL",
+  },
+  Departure {
+    named = "a HelloRequest after the ServerHello",
+    shows = Alerted UnexpectedMessage,
+    clause =
+      "RFC 5246 § 7.4.1.1 says a client ignores a HelloRequest; this client refuses one inside a handshake, where OpenSSL skips it",
+  },
+]
+
+-- | The row of one deviation of the flight of TLS 1.2: the reaction of the
+-- engine held to the verdict of `s_client`, or to the reaction of its
+-- departure; an alert is one alert in the clear and silence after it.
+deviationRow12 : Scripted12 ->
+  List (String, Reaction) ->
+  Deviation12 ->
+  (String, Expectation)
+deviationRow12 session verdicts d =
+  let departure = find (p => p.named == d.label12) departures12
+  let label = match departure
+    Some p => "\{d.label12} (follows \{p.clause})"
+    None => d.label12
+  (
+    label,
+    match (lookup d.label12 verdicts, renderClear d.pieces12)
+      (None, _) => fail "the fixture has no row of this name"
+      (_, Err why) => fail why
+      (Some openssl, Ok stream) =>
+        let played = reacting12 session [stream]
+        let reaction = reactionOf12 played.last
+        expectAll [
+          match departure
+            Some p => expectAll [
+              expectEqual p.shows reaction,
+              if openssl /= p.shows then
+                pass
+              else
+                fail "OpenSSL now gives the same verdict, \{debug openssl}",
+            ]
+            None => expectEqual openssl (onTheWire reaction),
+          match reaction
+            Alerted alert => refusedClear12 session alert played
+            _ => pass,
+        ],
+  )
+
+-- | The rows of the deviations, and a row for each name that only one of the
+-- recipes and the fixture holds.
+deviationRows12 : Scripted12 ->
+  List (String, Reaction) ->
+  List (String, Expectation)
+deviationRows12 session verdicts =
+  let recipes = deviations12 session
+  let recipeNames = map (d => d.label12) recipes
+  map (deviationRow12 session verdicts) recipes
+    ++ map
+      (name => ("the fixture row \{name} has no recipe", fail "no recipe"))
+      (filter (n => not (elem n recipeNames)) (map fst verdicts))
+    ++ map
+      (name => ("the recipe \{name} has no fixture row", fail "no fixture row"))
+      (filter (n => not (elem n (map fst verdicts))) recipeNames)
+
+-- | `check` of the session of TLS 1.2 and the verdicts of `s_client` on its
+-- deviations.
+withVerdicts12 : (Scripted12 -> List (String, Reaction) -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withVerdicts12 check = match (
+  loaded12 (),
+  verdictsAt "tls/test/recorded/openssl_client_alerts12.json",
+)
+  (Ok session, Ok verdicts) => check session verdicts
+  (Err why, _) => fail why
+  (_, Err why) => fail why
+
+test "deviations of TLS 1.2: each deviation of the server's flight is held to the verdict of OpenSSL's s_client on the same recipe, or to the clause it departs on, and refused with one alert in the clear and silence after it" = withVerdicts12
+  (session verdicts => expectRows (deviationRows12 session verdicts))
+
+-- # Bounds of a TLS 1.2 server
+
+-- | The engine of `session` after the server's bytes through its Finished.
+connected12 : Scripted12 -> Played
+connected12 session =
+  reacting12 session [throughServerFinished session.captured12.server]
+
+-- | A handshake record of `messages`, joined, in the clear.
+plainOf12 : List Bytes -> Bytes
+plainOf12 messages = recordOf 22 legacyRecordVersion (B.concat messages)
+
+-- | A Certificate of TLS 1.2 of `count` entries that are not certificates.
+bigCertificate12 : Int -> Bytes
+bigCertificate12 count =
+  handshakeOf 11 (certificateBody12 (replicate count (garbage 8)))
+
+-- | A ServerKeyExchange whose body is `size` bytes: a named curve, an X25519
+-- point, a scheme and a signature of the length that fills the rest.
+exchangeOfSize : Scripted12 -> Int -> Bytes
+exchangeOfSize session size =
+  let params = session.flight12.openingParams
+  let overhead = 4 + 1 + 2 + 1 + B.length params.ecdhePoint + 2 + 2
+  handshakeOf
+    12
+    (keyExchangeBody
+      params.ecdheGroup
+      params.ecdhePoint
+      params.ecdheScheme
+      (garbage (size - overhead + 4)))
+
+test "bounds of TLS 1.2: a ServerKeyExchange of the largest size the codec reads is read whole and refused with one alert, one byte more is decode_error at its header, and a Certificate over maxCertificates entries is refused before any is read" = withSession12
+  (session =>
+    let f = session.flight12
+    let largest = maxMessage ServerKeyExchangeType
+    let stream =
+      messages => reacting12 session [plainOf12 ([f.openingHello] ++ messages)]
+    expectRows [
+      (
+        "a ServerKeyExchange of the largest size",
+        refusedClear12
+          session
+          DecryptError
+          (stream [f.openingCertificate, exchangeOfSize session largest]),
+      ),
+      (
+        "a ServerKeyExchange one byte over it",
+        refusedClear12
+          session
+          DecodeError
+          (stream [f.openingCertificate, exchangeOfSize session (largest + 1)]),
+      ),
+      (
+        "a Certificate of maxCertificates entries: the first is read and refused as unreadable",
+        refusal12
+          session.secrets12.derivedBlock
+          None
+          DecodeError
+          isUnreadable
+          (stream [bigCertificate12 maxCerts]),
+      ),
+      (
+        "a Certificate of one entry over: refused for its count, no entry read",
+        refusal12
+          session.secrets12.derivedBlock
+          None
+          BadCertificate
+          (== TooManyCertificates maxCerts (maxCerts + 1))
+          (stream [bigCertificate12 (maxCerts + 1)]),
+      ),
+    ])
+
+test "bounds of TLS 1.2: change_cipher_spec records before the ServerHello are dropped up to the bound and the flight then completes, one more is unexpected_message; a second change_cipher_spec after the server's is unexpected_message" = withSession12
+  (session =>
+    let server = session.captured12.server
+    let spec = renderedClear [changeCipherSpec]
+    let established =
+      played => count isEstablished (flatMap identity played.steps)
+    expectRows [
+      (
+        "maxCcs dropped, then the whole server stream",
+        expectEqual
+          1
+          (established (reacting12 session (replicate maxCcs spec ++ [server]))),
+      ),
+      (
+        "one more",
+        refusedClear12
+          session
+          UnexpectedMessage
+          (reacting12 session (replicate (maxCcs + 1) spec)),
+      ),
+      (
+        "a second one after the server's",
+        refusal12
+          session.secrets12.derivedBlock
+          (Some 1)
+          UnexpectedMessage
+          (== OutOfState (RecordArrived ChangeCipherSpec))
+          (reacting12 session [
+            plainOf12 session.secrets12.serverFlight,
+            spec,
+            spec,
+          ]),
+      ),
+    ])
+
+test "bounds of TLS 1.2: HelloRequests after the handshake are answered up to maxPostHandshakeRun in a run, and one more is unexpected_message under the client's keys" = withSession12
+  (session =>
+    let block = session.secrets12.derivedBlock
+    let hello = handshakeOf 0 none
+    let sealedAt =
+      n count =>
+        serverSealed block n [(Handshake, B.concat (replicate count hello))]
+    match (sealedAt 1 maxRun, sealedAt 2 1)
+      (Ok within, Ok over) =>
+        let answered = fed (connected12 session) (Received within)
+        expectAll [
+          expectEqual maxRun (count isTransmit answered.last),
+          refusal12
+            block
+            (Some (maxRun + 1))
+            UnexpectedMessage
+            (== OverBound PostHandshakeMessages maxRun)
+            (fed answered (Received over)),
+        ]
+      (Err why, _) => fail why
+      (_, Err why) => fail why)
+
+-- | A Certificate message of TLS 1.2 whose body is `size` bytes: one entry
+-- that is not a certificate.
+bigCertificateOf : Int -> Bytes
+bigCertificateOf size = handshakeOf 11 (certificateBody12 [garbage (size - 6)])
+
+test "cost of TLS 1.2: a Certificate and a ServerKeyExchange of the largest sizes the codec reads, each one byte per Received after the ServerHello, are read in time linear in their size" = withSession12
+  (session =>
+    let f = session.flight12
+    let started = reacting12 session [plainOf12 [f.openingHello]]
+    expectAll [
+      expectLinear
+        (size =>
+          dripped
+            (renderedClear
+              (inRecords maxPlaintext inClear (bigCertificateOf size))))
+        (chunks => reactionOf12 (received started chunks).last)
+        (_ => Alerted DecodeError)
+        (maxMessage CertificateType / 4),
+      expectLinear
+        (size =>
+          dripped
+            (renderedClear
+              (inClear f.openingCertificate
+                :: inRecords
+                  maxPlaintext
+                  inClear
+                  (exchangeOfSize session size))))
+        (chunks => reactionOf12 (received started chunks).last)
+        (_ => Alerted DecryptError)
+        (maxMessage ServerKeyExchangeType / 4),
+    ])
 
 -- # Truncation
 
@@ -1105,7 +1593,7 @@ marksOf session stream =
   reverse
     (fold
       traced
-      Trace { played = fresh session.setup, marks = [] }
+      Trace { played = fresh session.engineSetup, marks = [] }
       (dripped stream)).marks
 
 -- | The 1-based length of the first prefix that satisfies `holds`.
@@ -1121,7 +1609,7 @@ test "truncation: no prefix of the recorded server stream makes an alert, and th
       let changed = flippedAt (finishedEnd - 1) server
       let ends = take (length session.peer.flight + 2) (recordEnds server)
       let wholeAt cut =
-        (received (fresh session.setup) [B.take cut server]).last
+        (received (fresh session.engineSetup) [B.take cut server]).last
       expectAll [
         expectEqual
           None
@@ -1153,7 +1641,7 @@ test "truncation: no prefix of the recorded server stream makes an alert, and th
 
 -- | The configuration of a recorded session with the default bounds.
 configOf : Scripted -> Config
-configOf session = pinnedConfig session.setup.anchors
+configOf session = pinnedConfig session.engineSetup.anchors
 
 -- | A Certificate message whose body is `size` bytes: one entry that is not a
 -- certificate, so the message is read whole and then refused as unreadable.
@@ -1175,7 +1663,7 @@ afterFlightStart session pieces =
 
 test "cost: a Certificate message of the largest size the codec reads, in records of one byte, is read in time linear in its size" = withSession
   (session =>
-    let started = fresh session.setup
+    let started = fresh session.engineSetup
     let largest = maxMessage CertificateType
     expectLinear
       (size =>
@@ -1203,14 +1691,14 @@ manyExtensions sid count =
 
 test "cost: an extension list near the largest the codec reads, which ends in a repeat of its first extension, is read in time linear in its size, not quadratic" = withSession
   (session =>
-    let started = fresh session.setup
+    let started = fresh session.engineSetup
     expectLinear
       (count =>
         let layout =
           inRecords
             maxPlaintext
             inClear
-            (manyExtensions session.setup.legacyId count)
+            (manyExtensions session.engineSetup.legacyId count)
         match renderClear layout
           Ok stream => stream
           Err why => panic why)
@@ -1234,11 +1722,13 @@ renderedClear pieces = match renderClear pieces
 
 test "cost: a record that arrives one byte per Received is read in time linear in its size" = withSession
   (session =>
-    let started = fresh session.setup
+    let started = fresh session.engineSetup
     expectLinear
       (size =>
         dripped
-          (renderedClear [inClear (paddedHello session.setup.legacyId size)]))
+          (renderedClear [
+            inClear (paddedHello session.engineSetup.legacyId size),
+          ]))
       (chunks => reactionOf (received started chunks).last)
       (_ => Alerted UnsupportedExtension)
       (maxPlaintext / 4))
@@ -1247,8 +1737,11 @@ test "cost: a record that arrives one byte per Received is read in time linear i
 -- of `size` bytes, in one input.
 pending : Scripted -> Int -> Played
 pending session size =
-  let stream = renderedClear [inClear (paddedHello session.setup.legacyId size)]
-  fed (fresh session.setup) (Received (B.take (B.length stream - 1) stream))
+  let stream =
+    renderedClear [inClear (paddedHello session.engineSetup.legacyId size)]
+  fed
+    (fresh session.engineSetup)
+    (Received (B.take (B.length stream - 1) stream))
 
 -- | The reaction of `played` to `chunks`, and the bytes the program allocated
 -- while it was computed.
@@ -1315,7 +1808,7 @@ test "cost: a Certificate of the bound's size reaches its first certificate, and
 playedWith : Scripted -> EngineLimits -> Bytes -> Played
 playedWith session limits stream =
   let config = configOf session
-  received (begin { config | limits = limits } session.setup) [stream]
+  received (begin { config | limits = limits } session.engineSetup) [stream]
 
 -- | The rows of bounds that are negative: each reads as zero.
 negativeRows : Scripted -> List (String, Expectation)
@@ -1374,7 +1867,7 @@ endedRow : Scripted -> String -> List Piece -> (String, Expectation)
 endedRow session name pieces = (
   name,
   withLoaded (render session.peer pieces) (stream =>
-    let played = received (fresh session.setup) [stream]
+    let played = received (fresh session.engineSetup) [stream]
     match played.last
       [Closed (AlertReceived alert)] => expectAll [
         expectEqual (fatal HandshakeFailure) alert,
@@ -1396,7 +1889,7 @@ replayOf session stream =
     seenOf
     (outputsOf
       (received
-        (fresh session.setup)
+        (fresh session.engineSetup)
         (map
           ((* replayChunk) >> (i => B.sliceClamped i (i + replayChunk) stream))
           [0..(B.length stream + replayChunk - 1) / replayChunk])))

@@ -23,6 +23,7 @@ import x509.lib.certificate.{Certificate}
 import x509.lib.chain.{PathRefusal(..)}
 import x509.lib.names.{ServerIdentity}
 import x509.lib.signature.{SignatureRefusal(..)}
+import xcrypto.lib.prf.{KeyBlock}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..), fatal}
 import lib.client_hello.{HandshakeEntropy}
@@ -83,6 +84,7 @@ import testkit.scripted_peer.{
   Epoch(..),
   Peer(..),
   Piece(..),
+  clientAlert,
   clientSecretOf,
 }
 
@@ -211,12 +213,14 @@ describe (Closed e) = "Closed \{debug e}"
 -- # What a step shows
 
 {- | What an engine did after a step on a stream: it sent an alert, it sent
-   something else (a second ClientHello), it sent nothing and went on, it
-   ended on an alert of the peer's, or (what only OpenSSL does) it closed
-   the connection with no alert. -}
+   something else (a second ClientHello), it sent its client flight (a key
+   exchange), it sent nothing and went on, it ended on an alert of the
+   peer's, or (what only OpenSSL does) it closed the connection with no
+   alert. -}
 public export data Reaction =
   | Alerted AlertDescription
   | Retried
+  | Continued
   | Waits
   | Ended
   | Closes
@@ -229,6 +233,15 @@ reactionOf outputs = match filterMap endingIn outputs
   (AlertSent d _) :: _ => Alerted d
   (AlertReceived _) :: _ => Ended
   _ => if any isTransmit outputs then Retried else Waits
+
+{- | The reaction of an engine of TLS 1.2 to the flight of a server: what
+   `reactionOf` shows, with the transmission that is no alert read as the
+   client's flight, since a second ClientHello does not exist there. -}
+export
+reactionOf12 : List Output -> Reaction
+reactionOf12 outputs = match reactionOf outputs
+  Retried => Continued
+  other => other
 
 -- | What a peer sees of a reaction: an engine that ended on the peer's alert
 -- sent nothing, as one that waits does.
@@ -322,6 +335,27 @@ refusal peer expected played = match played.last
     expectEqual
       (Ok (fatal expected.alert))
       (alertOpened peer expected.under record),
+    silentAfter played.engine (AlertSent d why),
+  ]
+  other =>
+    fail "expected one alert and the ending, got \{debug (map describe other)}"
+
+{- | A refusal of an engine of TLS 1.2: the step that refused sent one fatal
+   alert of `alert`, opened under the client keys of `block` at sequence
+   number `n` (in the clear when `n` is `None`), and the ending, nothing
+   else; the reason holds; a closed engine is silent. -}
+export
+refusal12 : KeyBlock ->
+  Option Int ->
+  AlertDescription ->
+  (Reason -> Bool) ->
+  Played ->
+  Expectation
+refusal12 block n alert holds played = match played.last
+  [Transmit record, Closed (AlertSent d why)] => expectAll [
+    expectEqual alert d,
+    if holds why then pass else fail "the reason is \{debug why}",
+    expectEqual (Ok (fatal alert)) (clientAlert block n record),
     silentAfter played.engine (AlertSent d why),
   ]
   other =>
@@ -428,6 +462,12 @@ goodHello sessionId = helloPlus sessionId []
 export
 retryWith : Bytes -> Int -> List Bytes -> Bytes
 retryWith sessionId suite exts = helloWith sessionId suite 0 retryRandom exts
+
+-- | The ec_point_formats extension of a TLS 1.2 ServerHello: the one format
+-- of an uncompressed point (RFC 8422 § 5.1.2).
+export
+pointFormats : Bytes
+pointFormats = extensionOf 11 (vectorOf 1 (uint8 0))
 
 -- | A handshake message in a record of the clear.
 export

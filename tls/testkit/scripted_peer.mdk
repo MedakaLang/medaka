@@ -43,11 +43,30 @@
 import bytes.{Bytes}
 import bytes as B
 import u8 as U8
-import list.{drop, findIndex, get, insertAt, removeAt, reverse, take, updateAt}
+import crypto.sha256.{sha256}
+import hex.{decode, encode}
+import list.{
+  drop,
+  findIndex,
+  findMap,
+  get,
+  insertAt,
+  last,
+  removeAt,
+  reverse,
+  take,
+  takeWhile,
+  updateAt,
+}
+import string.{lines, split, trim}
 import xcrypto.lib.chacha20_poly1305.{AeadKey, seal}
 import xcrypto.lib.derive.{Iv, mac, recordNonce}
 import xcrypto.lib.hkdf.{Prk}
-import lib.client_hello.{HandshakeEntropy, entropyKey}
+import xcrypto.lib.prf.{KeyBlock(..), MasterSecret, keyBlock}
+import xcrypto.lib.prf as Prf
+import xcrypto.lib.x25519.{publicKeyFromBytes}
+import lib.alert.{Alert}
+import lib.client_hello.{HandshakeEntropy, entropyKey, handshakeEntropy}
 import lib.handshake.{
   Frame(..),
   HandshakeType(..),
@@ -71,18 +90,30 @@ import lib.key_schedule.{
   zeros,
 }
 import lib.messages.{HandshakeMessage(..), ServerHello, messageOf}
+import lib.messages12.{KeyExchange12(..), Message12(..), messageOf12}
 import lib.record.{
   ContentType(..),
   Record(..),
   changeCipherSpecPayload,
   contentTypeCode,
   legacyRecordVersion,
+  nextRecord,
+  readAlert,
   recordBytes,
 }
 import lib.record_protection.{Protection, protectionOf, unprotect}
+import lib.record_protection12.{
+  Protection12,
+  protect12,
+  protection12At,
+  unprotect12,
+}
 import lib.transcript.{addMessage, emptyTranscript, transcriptHash}
+import lib.wire.{readerOf}
 import testkit.build.{handshakeOf, uint16, uint8}
-import testkit.engine_session.{frameOf, generation, recordsIn}
+import testkit.engine_session.{
+  Slice(..), frameOf, generation, recordsIn, slicesOf
+}
 
 -- # The peer
 
@@ -475,3 +506,207 @@ export
 renderClear : List Piece -> Result String Bytes
 renderClear pieces =
   map B.concat (renderFrom (_ => Err "the stream is in the clear") pieces [] [])
+
+-- # A TLS 1.2 session
+
+{- | What the bytes of a TLS 1.2 session derive, from the client's entropy:
+   the master secret of the key share's private key and the
+   ServerKeyExchange's point over the hash of the ClientHello, the server's
+   flight and the client's messages after the ClientHello (RFC 7627 § 3), the
+   key block of it and the two randoms, and the server's messages before its
+   change_cipher_spec, framed. The server's flight is a ServerHello, a
+   Certificate, a ServerKeyExchange and a ServerHelloDone for an RSA or an
+   ECDSA key exchange. -}
+public export data Derived = Derived {
+  derivedMaster : MasterSecret,
+  derivedBlock : KeyBlock,
+  serverFlight : List Bytes,
+}
+
+-- | Every message of the handshake records of `slices` before the first
+-- change_cipher_spec, joined in order.
+handshakeBefore : List Slice -> Bytes
+handshakeBefore slices =
+  slices
+    |> takeWhile (s => s.record.contentType /= ChangeCipherSpec)
+    |> filter (s => s.record.contentType == Handshake)
+    |> map (s => s.record.fragment)
+    |> B.concat
+
+-- | The frames a joiner of every wire type cuts from `bytes`, in order.
+framesIn : Bytes -> Result String (List Frame)
+framesIn bytes = match pushFragment bytes emptyJoiner
+  Err why => Err "the messages are refused: \{debug why}"
+  Ok joiner => popped joiner []
+
+-- | The frames `joiner` holds, after `acc`, newest first.
+popped : Joiner -> List Frame -> Result String (List Frame)
+popped joiner acc = match popFrame joiner
+  Err why => Err "a message is refused: \{debug why}"
+  Ok None => Ok (reverse acc)
+  Ok (Some (frame, rest)) => popped rest (frame :: acc)
+
+-- | The ServerKeyExchange among `frames`.
+keyExchangeIn : List Frame -> Result String KeyExchange12
+keyExchangeIn frames =
+  toResult
+    "the flight holds no ServerKeyExchange"
+    (findMap
+      (frame => match messageOf12 frame
+        Ok (ServerKeyExchange12 kx) => Some kx
+        _ => None)
+      frames)
+
+-- | The random of the ServerHello among `frames`.
+serverRandomIn : List Frame -> Result String Bytes
+serverRandomIn frames =
+  toResult
+    "the flight holds no ServerHello"
+    (findMap
+      (frame => match messageOf 32 frame
+        Ok (ServerHelloMessage hello) => Some hello.random
+        _ => None)
+      frames)
+
+-- | The encodings of `frames`, in order.
+encodings : List Frame -> List Bytes
+encodings frames = map (f => (f : Frame).encoding) frames
+
+{- | The secrets of the session whose client, started with the 96 bytes of
+   `entropy`, sent `client` and whose server sent `server`. -}
+export
+derivedOf : Bytes -> Bytes -> Bytes -> Result String Derived
+derivedOf entropy client server = do
+  seed <- mapErr debug (handshakeEntropy entropy)
+  clientFrames <- framesIn (handshakeBefore (slicesOf client))
+  serverFrames <- framesIn (handshakeBefore (slicesOf server))
+  kx <- keyExchangeIn serverFrames
+  random <- serverRandomIn serverFrames
+  share <- mapErr debug (publicKeyFromBytes kx.ecdhePoint)
+  let hash =
+    sha256
+      (B.concat
+        (encodings (take 1 clientFrames)
+          ++ encodings serverFrames
+          ++ encodings (drop 1 clientFrames)))
+  master <- mapErr debug (Prf.masterSecret (entropyKey seed) share hash)
+  Ok Derived {
+    derivedMaster = master,
+    derivedBlock = keyBlock master random (B.take 32 entropy),
+    serverFlight = encodings serverFrames,
+  }
+
+-- | The master secret of the key log's `CLIENT_RANDOM` line whose client
+-- random is the first 32 bytes of `entropy`, as bytes.
+export
+keyLogMaster : Bytes -> String -> Result String Bytes
+keyLogMaster entropy log =
+  let random = encode (B.take 32 entropy)
+  let found = findMap (masterOfLine random) (lines log)
+  match found
+    Some secret => decode secret
+    None => Err "the key log has no CLIENT_RANDOM line of this session"
+
+-- | The secret of a `CLIENT_RANDOM` line whose client random is `random`.
+masterOfLine : String -> String -> Option String
+masterOfLine random line = match split " " (trim line)
+  ["CLIENT_RANDOM", r, secret] => if r == random then Some secret else None
+  _ => None
+
+-- | `contents`, each of its type, as records sealed under the server's keys
+-- of `block` from sequence number `n` on.
+export
+serverSealed : KeyBlock ->
+  Int ->
+  List (ContentType, Bytes) ->
+  Result String Bytes
+serverSealed block n contents = do
+  first <- mapErr
+    debug
+    (protection12At block.serverWriteKey block.serverWriteIv n)
+  sealedFrom first contents []
+
+-- | The records of `contents` under `keys`, after `acc`, newest first.
+sealedFrom : Protection12 ->
+  List (ContentType, Bytes) ->
+  List Bytes ->
+  Result String Bytes
+sealedFrom _ [] acc = Ok (B.concat (reverse acc))
+sealedFrom keys ((ct, content) :: rest) acc = do
+  (record, next) <- mapErr debug (protect12 keys ct content)
+  sealedFrom next rest (record :: acc)
+
+-- | The content of the one record `bytes`, opened under the client's keys
+-- of `block` at sequence number `n`, or in the clear when `n` is `None`.
+export
+clientOpened : KeyBlock ->
+  Option Int ->
+  Bytes ->
+  Result String (ContentType, Bytes)
+clientOpened block n bytes = match nextRecord (readerOf bytes)
+  Ok (Some (record, _)) => match n
+    None => Ok (record.contentType, record.fragment)
+    Some seq => do
+      keys <- mapErr
+        debug
+        (protection12At block.clientWriteKey block.clientWriteIv seq)
+      (ct, plain, _) <- mapErr debug (unprotect12 keys record)
+      Ok (ct, plain)
+  _ => Err "the bytes hold no whole record"
+
+-- | The alert of the one record `bytes`, opened as `clientOpened` opens it.
+export
+clientAlert : KeyBlock -> Option Int -> Bytes -> Result String Alert
+clientAlert block n bytes = do
+  (ct, plain) <- clientOpened block n bytes
+  if ct == AlertContent then
+    mapErr debug (readAlert plain)
+  else
+    Err "the record is not an alert"
+
+{- | The server's flight of a TLS 1.2 session in the clear, message by message:
+   the framed ServerHello, Certificate, ServerKeyExchange and ServerHelloDone,
+   and the ServerKeyExchange as the codec reads it. A mutation of one message
+   is a new record of this type; the signature of the ServerKeyExchange covers
+   both randoms, so a mutation of the ServerHello or of the parameters is
+   refused before the signature or at it, never accepted. -}
+public export data Flight12 = Flight12 {
+  openingHello : Bytes,
+  openingCertificate : Bytes,
+  openingExchange : Bytes,
+  openingDone : Bytes,
+  openingParams : KeyExchange12,
+}
+
+-- | The flight of `derived`, or why it is not the four messages of an RSA or
+-- an ECDSA key exchange.
+export
+flight12Of : Derived -> Result String Flight12
+flight12Of derived = match derived.serverFlight
+  [hello, certificate, exchange, done] => do
+    frame <- frameOf exchange
+    params <- match messageOf12 frame
+      Ok (ServerKeyExchange12 kx) => Ok kx
+      _ => Err "the third message of the flight is not a ServerKeyExchange"
+    Ok Flight12 {
+      openingHello = hello,
+      openingCertificate = certificate,
+      openingExchange = exchange,
+      openingDone = done,
+      openingParams = params,
+    }
+  _ =>
+    Err
+      "the flight is not a ServerHello, a Certificate, a ServerKeyExchange and a ServerHelloDone"
+
+-- | The server's bytes through the record after its change_cipher_spec, its
+-- Finished: the whole stream when it holds no change_cipher_spec.
+export
+throughServerFinished : Bytes -> Bytes
+throughServerFinished server =
+  let slices = slicesOf server
+  let cut = do
+    i <- findIndex (s => s.record.contentType == ChangeCipherSpec) slices
+    finished <- last (take (i + 2) slices)
+    Some finished.to
+  B.take (optionOrElse (_ => B.length server) cut) server

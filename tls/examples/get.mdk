@@ -13,9 +13,13 @@
 import bytes as B
 import bytes.{Bytes}
 import string.{split}
-import lib.drive.{TlsError}
-import shell.client.{Session, recv, send, withSession}
+import lib.drive.{ConnectOptions(..), TlsError, defaultConnectOptions}
+import shell.client.{Session, close, connectWith, recv, send}
 import x509.shell.roots.{systemRoots}
+
+-- | The options: ALPN offers `http/1.1`, the one protocol this program speaks.
+options : ConnectOptions
+options = { defaultConnectOptions | alpnProtocols = ["http/1.1"] }
 
 -- | The request: HTTP/1.1, closing the connection after the answer.
 request : String
@@ -57,6 +61,16 @@ fetch session = do
   () <- send session (B.encodeUtf8 request)
   statusLine session maxReads empty
 
+-- | The status line over `session`, which is then closed: the error of the
+-- fetch comes first, then the error of the close.
+overSession : Session "example.com" ->
+  <Net "example.com"> Result TlsError (Option String)
+overSession session = do
+  let fetched = fetch session
+  let closed = close session
+  line <- fetched
+  map (_ => line) closed
+
 -- | Prints `reason` to standard error and ends the program with status 1.
 giveUp : String -> <Stderr> Unit
 giveUp reason =
@@ -65,7 +79,9 @@ giveUp reason =
 
 main = match systemRoots ()
   Err why => giveUp "no trust store: \{why}"
-  Ok store => match withSession "example.com" 443 store fetch
+  Ok store => match connectWith options "example.com" 443 store
     Err why => giveUp "the request failed: \{why}"
-    Ok None => giveUp "the answer held no status line"
-    Ok (Some line) => println line
+    Ok session => match overSession session
+      Err why => giveUp "the request failed: \{why}"
+      Ok None => giveUp "the answer held no status line"
+      Ok (Some line) => println line

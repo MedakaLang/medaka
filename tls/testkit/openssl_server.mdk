@@ -37,6 +37,14 @@
    (`-rev`), `Plain` (none), `Stateless` (`-stateless`) and `WebPage`
    (`-www`, which answers a GET with a page and then close_notify).
 
+   `suites` replaces the cipher list of the version, `sigalgs` restricts the
+   signature algorithms the server signs with (`-sigalgs`), `extendedMasterSecret`
+   False is `-no_ems`, `alpn` the protocol names the server offers (`-alpn`),
+   and `takesInput` gives the server a standard input a test writes to
+   through `inputPath` of the `ServerInfo` (`R` makes a server of TLS 1.2
+   send a HelloRequest). The input is a named pipe the server's shell holds
+   open for reading and writing, so the server never reads its end.
+
    `presents` names the chain the server serves (`testkit.authority.CertCase`:
    the good chain, or one a client refuses); `rootDer` and `anchorPath` of
    the `ServerInfo` are the anchor a client of that chain trusts.
@@ -131,6 +139,11 @@ public export data ServerSetup = ServerSetup {
   clientAuth : ClientAuth,
   mode : ServerMode,
   presents : CertCase,
+  suites : Option String,
+  sigalgs : Option String,
+  extendedMasterSecret : Bool,
+  alpn : List String,
+  takesInput : Bool,
 } deriving (Eq, Debug)
 
 {- | The server of the straight-line session: TLS 1.3, a P-256 leaf, X25519,
@@ -146,6 +159,11 @@ defaultSetup = ServerSetup {
   clientAuth = NoClientCertificate,
   mode = Reversed,
   presents = GoodChain,
+  suites = None,
+  sigalgs = None,
+  extendedMasterSecret = True,
+  alpn = [],
+  takesInput = False,
 }
 
 -- | Where the running server listens, where it writes its key log, and the
@@ -155,6 +173,7 @@ public export data ServerInfo = ServerInfo {
   keyLogPath : String,
   rootDer : Bytes,
   anchorPath : String,
+  inputPath : Option String,
 }
 
 -- | What is left once the server is stopped.
@@ -227,16 +246,28 @@ setupArgs setup =
       NoClientCertificate => []
       AskForCertificate => ["-verify", "1"]
       RequireCertificate => ["-Verify", "1"])
+    ++ (match setup.sigalgs
+      Some algs => ["-sigalgs", algs]
+      None => [])
+    ++ (if setup.extendedMasterSecret then [] else ["-no_ems"])
+    ++ (match setup.alpn
+      [] => []
+      names => ["-alpn", join "," names])
 
--- | The command-line words of the version the server speaks and its suites.
-versionArgs : ServerVersion -> List String
-versionArgs SpeaksTls13 =
-  ["-tls1_3", "-msg", "-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256"]
-versionArgs SpeaksTls12 = [
+-- | The command-line words of the version the server speaks and its suites
+-- (`suites` when the setup names them).
+versionArgs : ServerVersion -> Option String -> List String
+versionArgs SpeaksTls13 suites = [
+  "-tls1_3",
+  "-msg",
+  "-ciphersuites",
+  optionOr "TLS_CHACHA20_POLY1305_SHA256" suites,
+]
+versionArgs SpeaksTls12 suites = [
   "-tls1_2",
   "-msg",
   "-cipher",
-  "ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-CHACHA20-POLY1305",
+  optionOr "ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-CHACHA20-POLY1305" suites,
 ]
 
 -- | The command-line words that name the chain after the leaf.
@@ -249,7 +280,7 @@ chainArgs served = match served.chainFile
 serverArgs : String -> Served -> ServerSetup -> List String
 serverArgs dir served setup =
   ["s_server", "-accept", "0", "-naccept", "1"]
-    ++ versionArgs setup.speaks
+    ++ versionArgs setup.speaks setup.suites
     ++ ["-cert", served.certFile, "-key", served.keyFile]
     ++ chainArgs served
     ++ [
@@ -441,12 +472,28 @@ withServer dir setup body = do
   _ <- makeAuthority dir setup.leaf
   served <- makeCase dir setup.presents
   let keyLogPath = "\{dir}/keylog.txt"
-  withLaunch (serverLaunch dir served setup) (port => body ServerInfo {
+  let inputPath = if setup.takesInput then Some "\{dir}/input.fifo" else None
+  () <- madeInput inputPath
+  withLaunch (serverLaunch
+    dir
+    served
+    setup
+    inputPath) (port => body ServerInfo {
     port = port,
     keyLogPath = keyLogPath,
     rootDer = served.anchorDer,
     anchorPath = served.anchorFile,
+    inputPath = inputPath,
   })
+
+-- | Makes the named pipe at `path`, if there is one.
+madeInput : Option String -> <Exec> Result String Unit
+madeInput None = Ok ()
+madeInput (Some path) = match runVerb "mkfifo" [path]
+  Ok (0, _, _) => Ok ()
+  Ok (code, _, err) =>
+    Err "mkfifo \{path} exited \{intToString code}: \{trim err}"
+  Err e => Err "mkfifo \{path} could not run: \{e}"
 
 {- | `withServer` in a scratch directory made for the call and removed after
    it. A directory that cannot be removed is an `Err`, which names the
@@ -526,14 +573,24 @@ rejection LaunchCancelled = "the launch was cancelled"
 rejection SubmissionQueueFull = "the submission queue is full"
 rejection ProcessBusy = "the process is busy"
 
--- | The launch of `openssl s_server` for `setup`, in `dir`.
-serverLaunch : String -> Served -> ServerSetup -> Launch
-serverLaunch dir served setup = Launch {
+-- | The shell that holds the named pipe `$0` open for reading and writing as
+-- the standard input of the program that replaces it.
+inputShell : String
+inputShell = "exec 3<>\"$0\"; exec openssl \"$@\" <&3"
+
+{- | The launch of `openssl s_server` for `setup`, in `dir`: through the
+   shell of `inputShell` when the setup takes input at `inputPath`. -}
+serverLaunch : String -> Served -> ServerSetup -> Option String -> Launch
+serverLaunch dir served setup inputPath = Launch {
   peerName = "openssl s_server",
-  toolName = "openssl",
-  arguments = serverArgs dir served setup,
+  toolName = match inputPath
+    Some _ => "sh"
+    None => "openssl",
+  arguments = match inputPath
+    Some fifo => ["-c", inputShell, fifo] ++ serverArgs dir served setup
+    None => serverArgs dir served setup,
   workDir = dir,
-  holdsStdin = readsInput setup.mode,
+  holdsStdin = readsInput setup.mode && inputPath == None,
   waitSeconds = Some exitSeconds,
   logPath = Some "\{dir}/keylog.txt",
 }

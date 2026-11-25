@@ -15,6 +15,11 @@
    sessions of `testkit.record_engine` (a P-256 and an RSA chain, a cookie
    HelloRetryRequest, a client certificate asked for), each replayed at two
    chunk sizes to the bytes and plaintext it was recorded with.
+   `tls/test/recorded/engine_sessions12.json` holds the sessions of
+   `openssl s_server -tls1_2` (an RSA leaf signed with PSS and with PKCS #1
+   v1.5), each replayed to an engine of the default floor in chunks of 97, of
+   one and whole, and each key log's master secret held against the one the
+   session's bytes derive.
 
    The controls change one input each and name it: the anchors without the
    root, and the time a day after the leaf's notAfter. Each ends in the
@@ -36,7 +41,7 @@
 import bytes.{Bytes}
 import bytes as B
 import hex.{decode}
-import list.{drop, head, last, replicate, zip}
+import list.{drop, findMap, head, last, replicate, zip}
 import string.{lines, split, startsWith, trim}
 import time.{DateTime, fromEpochSeconds, toEpochSeconds}
 import test.{
@@ -60,7 +65,13 @@ import lib.engine.{
   defaultEngineLimits,
   step,
 }
-import lib.extensions.{ecdsaSecp256r1Sha256, x25519}
+import xcrypto.lib.prf.{masterMatches}
+import lib.client_hello.{Version(..)}
+import lib.extensions.{
+  ecdsaSecp256r1Sha256,
+  tlsEcdheRsaChacha20Poly1305Sha256,
+  x25519,
+}
 import lib.handshake.{HandshakeType(..)}
 import lib.handshake_rules.{
   Arrival(..),
@@ -112,11 +123,13 @@ import testkit.engine_session.{
   seenOf,
   slicesOf,
   startFrom,
+  startedDefault,
   startedOf,
   startedUnder,
   ticketMessage,
   withLoaded,
 }
+import testkit.scripted_peer.{derivedOf, keyLogMaster}
 import testkit.loopback.{Recording(..)}
 import testkit.record_engine.{
   Captured(..),
@@ -127,8 +140,10 @@ import testkit.record_engine.{
   establishedOf,
   failuresOf,
   rows,
+  rows12,
   sessionsOf,
   sessionsPath,
+  sessionsPath12,
 }
 
 -- # The session
@@ -479,6 +494,73 @@ test "recorded sessions: the straight-line client plays the sessions it can over
   (sessions =>
     expectRows
       (map (c => (c.name, expectEqual [] (agreementFailures c))) sessions))
+
+-- | The sessions of `engine_sessions12.json`, or why they cannot be read.
+sessions12Loaded : Unit ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (List Captured)
+sessions12Loaded () = do
+  text <- mapErr
+    (why => "could not read the sessions of TLS 1.2: \{why}")
+    (readFile (sessionsPath12 ()))
+  sessionsOf text
+
+-- | The run of a captured session of TLS 1.2: the engine of the default floor
+-- it was recorded with, its script, and its server's bytes in chunks of
+-- `size`.
+playedCaptured12 : Captured -> Int -> Result String Run
+playedCaptured12 c size = do
+  at <- startFrom c.anchors c.time c.host c.entropy
+  runEngine (startedDefault at) c.script (replayTransport size c.server)
+
+-- | What a captured session of TLS 1.2 claims of the handshake it replays:
+-- the version, the suite, X25519, and the scheme of its row.
+agreedClaims12 : Captured -> Run -> Expectation
+agreedClaims12 c run =
+  let scheme = findMap (r => if r.slug == c.name then r.scheme else None) rows12
+  expectEqual
+    [(Tls12, tlsEcdheRsaChacha20Poly1305Sha256, x25519, scheme)]
+    (map
+      ((n : Negotiated) => (
+        n.protocolVersion,
+        n.cipherSuite,
+        n.group,
+        Some n.scheme,
+      ))
+      (establishedOf run.outputs))
+
+-- | Whether the key log's master secret of a captured session of TLS 1.2 is
+-- the one its bytes derive.
+masterHeld : Captured -> Expectation
+masterHeld c = match (
+  derivedOf c.entropy c.client c.server,
+  keyLogMaster c.entropy c.keyLog,
+)
+  (Ok derived, Ok logged) =>
+    expectTrue (masterMatches derived.derivedMaster logged)
+  (Err why, _) => fail why
+  (_, Err why) => fail why
+
+test "recorded sessions of TLS 1.2: each completed row is a session, and each replays in chunks of 97, of 1 and whole to its bytes, its plaintext and its handshake naming TLS 1.2, ChaCha20-Poly1305 with an RSA key exchange and X25519, and the key log's master secret is the one its bytes derive" = withLoaded
+  (sessions12Loaded ())
+  (sessions => expectAll [
+    expectEqual (map (r => r.slug) rows12) (map (c => c.name) sessions),
+    expectRows
+      (flatMap
+        (c =>
+          map
+            (size => (
+              "\{c.name}, chunks of \{size}",
+              match playedCaptured12 c size
+                Err why => fail "the replay stopped: \{why}"
+                Ok run => expectAll [
+                  capturedClaims c run,
+                  agreedClaims12 c run,
+                  masterHeld c,
+                ],
+            ))
+            [replayChunk, 1, B.length c.server])
+        sessions),
+  ])
 
 -- # After the handshake
 

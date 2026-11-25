@@ -39,19 +39,8 @@
    naming it. Runs natively only: it spawns a process and opens a socket. -}
 import bytes.{Bytes}
 import bytes as B
-import list.{
-  drop,
-  findIndex,
-  findMap,
-  last,
-  replicate,
-  reverse,
-  take,
-  takeWhile,
-  zip,
-}
-import string.{contains, lines, split, trim}
-import hex.{decode, encode}
+import list.{findMap, last, replicate, reverse, zip}
+import string.{contains, lines}
 import crypto.sha256.{sha256}
 import time.{formatIso, nowDateTime}
 import test.{
@@ -61,21 +50,13 @@ import test.{
   expectFalse,
   expectTrue,
   fail,
-  pass,
 }
 import x509.lib.certificate.{certificateFromDer}
 import x509.lib.chain.{pathCertificates}
-import xcrypto.lib.prf.{
-  KeyBlock(..),
-  MasterSecret,
-  keyBlock,
-  masterMatches,
-  masterSecret,
-}
-import xcrypto.lib.x25519.{publicKeyFromBytes}
+import xcrypto.lib.prf.{KeyBlock(..), masterMatches}
 import xcrypto.testkit.wycheproof.{expectRows}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..), fatal}
-import lib.client_hello.{Version(..), entropyKey}
+import lib.client_hello.{Version(..)}
 import lib.codec_error.{CodecError(..)}
 import lib.engine.{
   Config(..),
@@ -86,15 +67,8 @@ import lib.engine.{
   configFor,
   step,
 }
-import lib.handshake.{Frame(..), Joiner, emptyJoiner, popFrame, pushFragment}
-import lib.handshake_rules.{Arrival(..), Bound(..), Reason(..)}
-import lib.messages.{HandshakeMessage(..), messageOf}
-import lib.messages12.{KeyExchange12(..), Message12(..), messageOf12}
-import lib.record.{ContentType(..), Record(..), nextRecord, readAlert}
-import lib.record_protection12.{
-  Protection12, protect12, protection12At, unprotect12
-}
-import lib.wire.{readerOf}
+import lib.handshake_rules.{Arrival(..), Bound(..), Reason(..), Requirement(..)}
+import lib.record.{ContentType(..), Record(..)}
 import testkit.authority.{LeafKey(..)}
 import testkit.build.{
   certificateRequestBody12,
@@ -115,7 +89,6 @@ import testkit.engine_session.{
   Slice(..),
   Start,
   endingOf,
-  slicesOf,
   startFrom,
   startedUnder,
 }
@@ -125,11 +98,13 @@ import testkit.openssl_server.{
   Launched(..),
   ServerEnd(..),
   ServerInfo(..),
+  ServerMode(..),
   ServerSetup(..),
   ServerVersion(..),
   defaultSetup,
   withScratchServer,
 }
+import testkit.record_engine.{dataScript}
 import testkit.record_loopback.{
   exitText,
   overConnection,
@@ -137,8 +112,6 @@ import testkit.record_loopback.{
   recordedHost,
   replyOne,
   replyTwo,
-  requestOne,
-  requestTwo,
   sendOn,
 }
 import testkit.refusal.{
@@ -151,8 +124,16 @@ import testkit.refusal.{
   maxCcs,
   maxRun,
   received,
+  refusal12,
   setupFor,
-  silentAfter,
+}
+import testkit.scripted_peer.{
+  Derived(..),
+  clientOpened,
+  derivedOf,
+  keyLogMaster,
+  serverSealed,
+  throughServerFinished,
 }
 
 -- # A live session
@@ -165,21 +146,6 @@ setup12 leaf = { defaultSetup | speaks = SpeaksTls12, leaf = leaf }
 -- | The 96 bytes of entropy of every session here.
 entropy12 : Bytes
 entropy12 = entropyFor "medaka tls engine tls12"
-
--- | The script of a session with data: the first request before the
--- handshake is done, `UpdateKeys` once its reply is delivered, the second
--- request, and `Close` once both replies are.
-script12 : List Cue
-script12 =
-  let one = B.encodeUtf8 requestOne
-  let two = B.encodeUtf8 requestTwo
-  let first = B.length one
-  [
-    Cue { at = AtStart, input = Send one },
-    Cue { at = OnDelivered first, input = UpdateKeys },
-    Cue { at = OnDelivered first, input = Send two },
-    Cue { at = OnDelivered (first + B.length two), input = Close },
-  ]
 
 -- | What a live run leaves: the run, every byte the server sent, the clock
 -- as ISO 8601 and the anchor's DER.
@@ -194,22 +160,31 @@ data Live12 = Live12 {
 startAt : String -> Bytes -> Result String Start
 startAt clock anchor = startFrom [anchor] clock recordedHost entropy12
 
--- | The run of `script` against the server at `info` with the engine of the
--- default floor, every chunk the socket delivered added to `kept`.
-runLive12 : List Cue ->
+{- | The run of `script` against the server at `info` with the engine of the
+   default floor changed by `tweak`, every chunk the socket delivered added to
+   `kept`. When `feed` is a text and the server takes input, the text is
+   written to its input just before the engine's first application record
+   is sent. -}
+runLiveWith : (Config -> Config) ->
+  Option String ->
+  List Cue ->
   Ref (List Bytes) ->
   ServerInfo ->
-  <Clock, Net "127.0.0.1"> Result String Live12
-runLive12 script kept info = overConnection info (conn =>
+  <Clock, FileWrite, Net "127.0.0.1"> Result String Live12
+runLiveWith tweak feed script kept info = overConnection info (conn =>
   let clock = formatIso (nowDateTime ())
+  let send =
+    bytes => do
+      () <- feedBefore feed info bytes
+      sendOn conn bytes
   do
     at <- startAt clock info.rootDer
     run <- mapErr
       (why => "the engine stopped: \{why}")
       (runOver
-        (startedUnder (configFor at.roots) at)
+        (startedUnder (tweak (configFor at.roots)) at)
         script
-        (sendOn conn)
+        send
         (receiveKept conn kept))
     Ok Live12 {
       liveRun = run,
@@ -218,181 +193,34 @@ runLive12 script kept info = overConnection info (conn =>
       liveAnchor = info.rootDer,
     })
 
+-- | Writes `feed` to the server's input when `bytes` is an application_data
+-- record, if the server has one.
+feedBefore : Option String ->
+  ServerInfo ->
+  Bytes ->
+  <FileWrite> Result String Unit
+feedBefore (Some text) (ServerInfo { inputPath = (Some path) }) bytes =
+  if map (== 23) (B.get 0 bytes) == Some True then
+    mapErr
+      (why => "the server's input is not written: \{why}")
+      (writeFile path text)
+  else
+    Ok ()
+feedBefore _ _ _ = Ok ()
+
+-- | `runLiveWith` over the engine of the default floor, nothing fed.
+runLive12 : List Cue ->
+  Ref (List Bytes) ->
+  ServerInfo ->
+  <Clock, FileWrite, Net "127.0.0.1"> Result String Live12
+runLive12 = runLiveWith identity None
+
 -- | A live session of `script` against a fresh server with the leaf `leaf`.
 liveSession : LeafKey ->
   List Cue ->
   <Clock, Exec, FileRead, FileWrite, Net "127.0.0.1"> Result String (Launched Live12)
 liveSession leaf script =
   withScratchServer (setup12 leaf) (runLive12 script (Ref []))
-
--- # What the bytes hold
-
--- | Every message of the handshake records of `slices` before the first
--- change_cipher_spec, joined in order.
-handshakeBefore : List Slice -> Bytes
-handshakeBefore slices =
-  slices
-    |> takeWhile (s => s.record.contentType /= ChangeCipherSpec)
-    |> filter (s => s.record.contentType == Handshake)
-    |> map (s => s.record.fragment)
-    |> B.concat
-
--- | The frames a joiner of every wire type cuts from `bytes`, in order.
-framesIn : Bytes -> Result String (List Frame)
-framesIn bytes = match pushFragment bytes emptyJoiner
-  Err why => Err "the messages are refused: \{debug why}"
-  Ok joiner => popped joiner []
-
--- | The frames `joiner` holds, after `acc`, newest first.
-popped : Joiner -> List Frame -> Result String (List Frame)
-popped joiner acc = match popFrame joiner
-  Err why => Err "a message is refused: \{debug why}"
-  Ok None => Ok (reverse acc)
-  Ok (Some (frame, rest)) => popped rest (frame :: acc)
-
--- | The ServerKeyExchange among `frames`.
-keyExchangeIn : List Frame -> Result String KeyExchange12
-keyExchangeIn frames =
-  toResult
-    "the flight holds no ServerKeyExchange"
-    (findMap
-      (frame => match messageOf12 frame
-        Ok (ServerKeyExchange12 kx) => Some kx
-        _ => None)
-      frames)
-
--- | The random of the ServerHello among `frames`.
-serverRandomIn : List Frame -> Result String Bytes
-serverRandomIn frames =
-  toResult
-    "the flight holds no ServerHello"
-    (findMap
-      (frame => match messageOf 32 frame
-        Ok (ServerHelloMessage hello) => Some hello.random
-        _ => None)
-      frames)
-
--- | The encodings of `frames`, in order.
-encodings : List Frame -> List Bytes
-encodings frames = map (f => (f : Frame).encoding) frames
-
-{- | What the bytes of a session derive: the master secret, the key block,
-   and the server's messages before its change_cipher_spec, framed. -}
-data Derived = Derived {
-  derivedMaster : MasterSecret,
-  derivedBlock : KeyBlock,
-  serverFlight : List Bytes,
-}
-
-{- | The secrets of the session whose client sent `client` and whose server
-   sent `server`, from the client's entropy: the master secret of the key
-   share's private key and the ServerKeyExchange's point over the hash of the
-   ClientHello, the server's flight and the client's messages after the
-   ClientHello (RFC 7627 § 3), and the key block of it and the two randoms. -}
-derivedOf : Bytes -> Bytes -> Start -> Result String Derived
-derivedOf client server at = do
-  clientFrames <- framesIn (handshakeBefore (slicesOf client))
-  serverFrames <- framesIn (handshakeBefore (slicesOf server))
-  kx <- keyExchangeIn serverFrames
-  random <- serverRandomIn serverFrames
-  share <- mapErr debug (publicKeyFromBytes kx.ecdhePoint)
-  let hash =
-    sha256
-      (B.concat
-        (encodings (take 1 clientFrames)
-          ++ encodings serverFrames
-          ++ encodings (drop 1 clientFrames)))
-  master <- mapErr debug (masterSecret (entropyKey at.seed) share hash)
-  Ok Derived {
-    derivedMaster = master,
-    derivedBlock = keyBlock master random (B.take 32 entropy12),
-    serverFlight = encodings serverFrames,
-  }
-
--- | The master secret of the key log's `CLIENT_RANDOM` line for this
--- session's client random, as bytes.
-keyLogMaster : String -> Result String Bytes
-keyLogMaster log =
-  let random = encode (B.take 32 entropy12)
-  let found = findMap (masterOfLine random) (lines log)
-  match found
-    Some secret => decode secret
-    None => Err "the key log has no CLIENT_RANDOM line of this session"
-
--- | The secret of a `CLIENT_RANDOM` line whose client random is `random`.
-masterOfLine : String -> String -> Option String
-masterOfLine random line = match split " " (trim line)
-  ["CLIENT_RANDOM", r, secret] => if r == random then Some secret else None
-  _ => None
-
--- # Records of the server's, and the client's alerts
-
--- | `contents`, each of its type, as records sealed under the server's keys
--- of `block` from sequence number `n` on.
-serverSealed : KeyBlock ->
-  Int ->
-  List (ContentType, Bytes) ->
-  Result String Bytes
-serverSealed block n contents = do
-  first <- mapErr
-    debug
-    (protection12At block.serverWriteKey block.serverWriteIv n)
-  sealedFrom first contents []
-
--- | The records of `contents` under `keys`, after `acc`, newest first.
-sealedFrom : Protection12 ->
-  List (ContentType, Bytes) ->
-  List Bytes ->
-  Result String Bytes
-sealedFrom _ [] acc = Ok (B.concat (reverse acc))
-sealedFrom keys ((ct, content) :: rest) acc = do
-  (record, next) <- mapErr debug (protect12 keys ct content)
-  sealedFrom next rest (record :: acc)
-
--- | The content of the one record `bytes`, opened under the client's keys
--- of `block` at sequence number `n`, or in the clear when `n` is `None`.
-clientOpened : KeyBlock ->
-  Option Int ->
-  Bytes ->
-  Result String (ContentType, Bytes)
-clientOpened block n bytes = match nextRecord (readerOf bytes)
-  Ok (Some (record, _)) => match n
-    None => Ok (record.contentType, record.fragment)
-    Some seq => do
-      keys <- mapErr
-        debug
-        (protection12At block.clientWriteKey block.clientWriteIv seq)
-      (ct, plain, _) <- mapErr debug (unprotect12 keys record)
-      Ok (ct, plain)
-  _ => Err "the bytes hold no whole record"
-
--- | The alert of the one record `bytes`, opened as `clientOpened` opens it.
-clientAlert : KeyBlock -> Option Int -> Bytes -> Result String Alert
-clientAlert block n bytes = do
-  (ct, plain) <- clientOpened block n bytes
-  if ct == AlertContent then
-    mapErr debug (readAlert plain)
-  else
-    Err "the record is not an alert"
-
-{- | The step that refused sent one fatal alert of `alert`, opened as
-   `clientOpened` opens it, and the ending, nothing else; the reason holds;
-   a closed engine is silent. -}
-refused12 : KeyBlock ->
-  Option Int ->
-  AlertDescription ->
-  (Reason -> Bool) ->
-  Played ->
-  Expectation
-refused12 block n alert holds played = match played.last
-  [Transmit record, Closed (AlertSent d why)] => expectAll [
-    expectEqual alert d,
-    if holds why then pass else fail "the reason is \{debug why}",
-    expectEqual (Ok (fatal alert)) (clientAlert block n record),
-    silentAfter played.engine (AlertSent d why),
-  ]
-  other =>
-    fail "expected one alert and the ending, got \{debug (map describe other)}"
 
 -- | Whether a refusal is of a message the state does not take: by the
 -- state's rule, or by the codec of the state's version.
@@ -482,8 +310,8 @@ rsaChecks live ended =
       (
         "the key log's master secret is the one the session's bytes derive",
         match (
-          derivedOf live.liveRun.sent live.serverBytes at,
-          keyLogMaster ended.keyLog,
+          derivedOf entropy12 live.liveRun.sent live.serverBytes,
+          keyLogMaster entropy12 ended.keyLog,
         )
           (Ok d, Ok logged) => expectTrue (masterMatches d.derivedMaster logged)
           (Err why, _) => fail why
@@ -496,7 +324,7 @@ rsaChecks live ended =
         "expected one Established, got \{debug (map describe outputs)}; server: \{ended.stdout}"
 
 test "live: an RSA-2048 leaf over TLS 1.2: Established naming the version, the suite, X25519, the scheme and the path; data both ways; UpdateKeys unsupported; OpenSSL reads our Finished; the key log's master secret is the session's" =
-  match liveSession RsaLeaf script12
+  match liveSession RsaLeaf dataScript
     Err why => fail why
     Ok ran => rsaChecks ran.launchedValue ran.leftBehind
 
@@ -530,6 +358,55 @@ test "live: a P-256 leaf over TLS 1.2 is refused by the server with handshake_fa
         (Some (AlertReceived (fatal HandshakeFailure)))
         (endingOf ran.launchedValue.liveRun.outputs)
 
+test "live: a server that sends no extended_master_secret (-no_ems) is refused with handshake_failure after its flight, and the server reads that alert" =
+  let server = { setup12 RsaLeaf | extendedMasterSecret = False }
+  match withScratchServer server (runLive12 [] (Ref []))
+    Err why => fail why
+    Ok ran => expectAll [
+      expectEqual
+        (Some
+          (AlertSent
+            HandshakeFailure
+            (RequirementUnmet NoExtendedMasterSecret)))
+        (endingOf ran.launchedValue.liveRun.outputs),
+      expectTrue (contains "fatal handshake_failure" ran.leftBehind.stdout),
+    ]
+
+test "live: a server restricted to a suite this client does not offer is its fatal handshake_failure" =
+  let server = { setup12 RsaLeaf | suites = Some "ECDHE-RSA-AES128-GCM-SHA256" }
+  match withScratchServer server (runLive12 [] (Ref []))
+    Err why => fail why
+    Ok ran =>
+      expectEqual
+        (Some (AlertReceived (fatal HandshakeFailure)))
+        (endingOf ran.launchedValue.liveRun.outputs)
+
+-- | The lines of the server's `-msg` log that read an alert of the client's.
+alertsReadBy : String -> List String
+alertsReadBy log = filter (contains "<<< TLS 1.2, Alert") (lines log)
+
+test "live: a HelloRequest of the server's (R on its input) after the handshake is answered with exactly one warning no_renegotiation; the server, which OpenSSL makes treat that refusal as fatal, then ends the connection with handshake_failure" =
+  let server = { setup12 RsaLeaf | mode = Plain, takesInput = True }
+  let script =
+    [Cue { at = OnEstablished, input = Send (B.encodeUtf8 "ping\n") }]
+  let run = runLiveWith identity (Some "R\n") script (Ref [])
+  match withScratchServer server run
+    Err why => fail why
+    Ok ran =>
+      let log = ran.leftBehind.stdout
+      expectAll [
+        expectTrue
+          (contains ">>> TLS 1.2, Handshake [length 0004], HelloRequest" log),
+        expectEqual
+          1
+          (count (contains "warning no_renegotiation") (alertsReadBy log)),
+        expectEqual 1 (length (alertsReadBy log)),
+        expectTrue (contains "ping" log),
+        expectEqual
+          (Some (AlertReceived (fatal HandshakeFailure)))
+          (endingOf ran.launchedValue.liveRun.outputs),
+      ]
+
 -- # Over the flight a server signed
 
 -- | `check` of a live RSA session that completed, and the values its bytes
@@ -544,7 +421,7 @@ withFlight check =
       let made = do
         at <- startAt live.liveClock live.liveAnchor
         setup <- setupFor at
-        d <- derivedOf live.liveRun.sent live.serverBytes at
+        d <- derivedOf entropy12 live.liveRun.sent live.serverBytes
         Ok (setup, d)
       match made
         Err why => fail why
@@ -559,7 +436,7 @@ fedAll : Setup -> List Bytes -> Played
 fedAll setup chunks = received (begin (configFor setup.anchors) setup) chunks
 
 test "live: the server's bytes replayed to a fresh engine of the same entropy and clock, in chunks of 97 and of one, give the same bytes sent and the same data" =
-  match liveSession RsaLeaf script12
+  match liveSession RsaLeaf dataScript
     Err why => fail why
     Ok ran =>
       let live = ran.launchedValue
@@ -567,7 +444,7 @@ test "live: the server's bytes replayed to a fresh engine of the same entropy an
         size => do
           at <- startAt live.liveClock live.liveAnchor
           let (send, receive) = replayFunctions size live.serverBytes
-          runOver (startedUnder (configFor at.roots) at) script12 send receive
+          runOver (startedUnder (configFor at.roots) at) dataScript send receive
       expectRows
         (map
           (size => (
@@ -646,7 +523,7 @@ stateRows setup d (state, reach, taken) =
   map
     (m => (
       "\{state}: a \{fst m}",
-      refused12
+      refusal12
         d.derivedBlock
         sealedAfter
         UnexpectedMessage
@@ -672,7 +549,7 @@ test "live flight: after the client's flight a change_cipher_spec other than 01,
         name,
         match serverSealed block 0 contents
           Ok record =>
-            refused12
+            refusal12
               block
               (Some 1)
               alert
@@ -684,7 +561,7 @@ test "live flight: after the client's flight a change_cipher_spec other than 01,
       ([
           (
             "a change_cipher_spec of the byte 02",
-            refused12
+            refusal12
               block
               (Some 1)
               UnexpectedMessage
@@ -695,7 +572,7 @@ test "live flight: after the client's flight a change_cipher_spec other than 01,
           ),
           (
             "application_data in the clear",
-            refused12
+            refusal12
               block
               (Some 1)
               UnexpectedMessage
@@ -707,7 +584,7 @@ test "live flight: after the client's flight a change_cipher_spec other than 01,
           ),
           (
             "a second change_cipher_spec",
-            refused12
+            refusal12
               block
               (Some 1)
               UnexpectedMessage
@@ -728,20 +605,9 @@ test "live flight: after the client's flight a change_cipher_spec other than 01,
             [(Handshake, snd m)])
           (filter (m => fst m /= "Finished") (named d))))
 
--- | The server's bytes through the record after its change_cipher_spec, its
--- Finished.
-throughFinished : Live12 -> Bytes
-throughFinished live =
-  let slices = slicesOf live.serverBytes
-  let cut = do
-    i <- findIndex (s => s.record.contentType == ChangeCipherSpec) slices
-    finished <- last (take (i + 2) slices)
-    Some finished.to
-  B.take (optionOrElse (_ => B.length live.serverBytes) cut) live.serverBytes
-
 -- | The engine after the server's bytes through its Finished.
 connected12 : Live12 -> Setup -> Played
-connected12 live setup = fedAll setup [throughFinished live]
+connected12 live setup = fedAll setup [throughServerFinished live.serverBytes]
 
 -- | A run that established one session.
 establishedOnce : Played -> Expectation
@@ -754,7 +620,8 @@ test "live flight: the server's change_cipher_spec of TLS 1.2 is not counted wit
     establishedOnce
       (fedAll
         setup
-        (replicate maxCcs (changeSpecOf 1) ++ [throughFinished live])),
+        (replicate maxCcs (changeSpecOf 1)
+          ++ [throughServerFinished live.serverBytes])),
   ])
 
 -- | `played` after the records of `contents` sealed under the server's keys
@@ -826,7 +693,7 @@ test "live flight: after the handshake a HelloRequest is answered with one warni
           Ok answered => match sealedFed block answered 2 [(Handshake, hello)]
             Err why => fail why
             Ok refusedRun =>
-              refused12
+              refusal12
                 block
                 (Some (maxRun + 1))
                 UnexpectedMessage
@@ -857,11 +724,11 @@ test "live flight: after the handshake UpdateKeys gives UnsupportedInput and sen
         match sealedFed block start 1 [(Handshake, handshakeOf 24 (uint8 0))]
           Err why => fail why
           Ok refusedRun =>
-            refused12 block (Some 1) UnexpectedMessage outOfOrder refusedRun,
+            refusal12 block (Some 1) UnexpectedMessage outOfOrder refusedRun,
       ),
       (
         "a change_cipher_spec",
-        refused12
+        refusal12
           block
           (Some 1)
           UnexpectedMessage
@@ -888,7 +755,7 @@ test "live flight: a TLS 1.2 record is held to lib.record's limits: 2^14 bytes o
         match sealedFed block start 1 [(Handshake, B.take 16369 full)]
           Err why => fail why
           Ok refusedRun =>
-            refused12
+            refusal12
               block
               (Some 1)
               RecordOverflow

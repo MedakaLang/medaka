@@ -39,9 +39,15 @@ import x509.lib.chain.{PathRefusal(..), Position(..)}
 import x509.lib.names.{NameRefusal(..), serverIdentity}
 import x509.lib.trust.{TrustStore}
 import x509.testkit.fixtures.{bundlePath}
-import lib.alert.{AlertDescription(..)}
-import lib.drive.{TlsError(..)}
-import lib.engine.{Negotiated}
+import lib.alert.{AlertDescription(..), fatal}
+import lib.client_hello.{Version(..)}
+import lib.drive.{ConnectOptions(..), TlsError(..), defaultConnectOptions}
+import lib.engine.{Negotiated(..)}
+import lib.extensions.{
+  tlsEcdheRsaChacha20Poly1305Sha256,
+  x25519,
+}
+import lib.messages.{tlsChacha20Poly1305Sha256}
 import shell.client.{
   Session,
   close,
@@ -81,6 +87,7 @@ import testkit.openssl_server.{
   ServerInfo(..),
   ServerMode(..),
   ServerSetup(..),
+  ServerVersion(..),
   defaultSetup,
   withScratchServer,
 }
@@ -330,3 +337,153 @@ test "live: a handshake with a peer that sends nothing ends at its lowered deadl
     Ok (Ok session, _) =>
       bestEffort "the row fails on the session" (close session)
       fail "a silent peer gave a session"
+
+-- # TLS 1.2, the version floor and ALPN
+
+-- | The server of a TLS 1.2 session with an RSA-2048 leaf, replies reversed.
+server12 : ServerSetup
+server12 = { defaultSetup | speaks = SpeaksTls12, leaf = RsaLeaf }
+
+-- | `sessionOver` under `options` instead of the defaults.
+sessionWith : ConnectOptions ->
+  (Session "localhost" -> <Net "localhost"> Result TlsError a) ->
+  ServerInfo ->
+  TrustStore ->
+  <Clock, Net "localhost", Rand> Result TlsError (Negotiated, a)
+sessionWith options body info store = do
+  session <- connectWith options "localhost" info.port store
+  let agreed = negotiated session
+  value <- body session
+  () <- close session
+  Ok (agreed, value)
+
+-- | The options that offer `http/1.1`.
+offersHttp : ConnectOptions
+offersHttp = { defaultConnectOptions | alpnProtocols = ["http/1.1"] }
+
+-- | What a handshake named: the version, the suite, the group and the
+-- protocol of the application.
+data Named = Named {
+  namedVersion : Version,
+  namedSuite : Int,
+  namedGroup : Int,
+  namedProtocol : Option String,
+} deriving (Eq, Debug)
+
+-- | What a session of `version` names with `suite`, X25519 and `protocol`.
+namesOf : Version -> Int -> Option String -> Named
+namesOf version suite protocol = Named {
+  namedVersion = version,
+  namedSuite = suite,
+  namedGroup = x25519,
+  namedProtocol = protocol,
+}
+
+-- | What `agreed` named.
+namedBy : Negotiated -> Named
+namedBy agreed = Named {
+  namedVersion = agreed.protocolVersion,
+  namedSuite = agreed.cipherSuite,
+  namedGroup = agreed.group,
+  namedProtocol = agreed.applicationProtocol,
+}
+
+-- | A session over `options` with the server of `setup` that sends a line
+-- and reads its reversal: what the handshake named and the reply.
+echoRow : ServerSetup ->
+  ConnectOptions ->
+  ((Named, String) -> ServerEnd -> Expectation) ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
+echoRow setup options check =
+  liveRowOver
+    setup
+    (info store => do
+      (agreed, reply) <- sessionWith
+        options
+        (session => echoed session "hello, tls")
+        info
+        store
+      Ok (agreed, (namedBy agreed, reply)))
+    ((_, pair) ended => check pair ended)
+
+test "live: a TLS 1.2 server with an RSA-2048 leaf: the handshake names TLS 1.2, 0xcca8 and X25519, and a line sent comes back reversed" = echoRow
+  server12
+  defaultConnectOptions
+  ((named, reply) ended => expectAll [
+    expectEqual (namesOf Tls12 tlsEcdheRsaChacha20Poly1305Sha256 None) named,
+    expectEqual (reversal "hello, tls") reply,
+    expectTrue (contains "warning close_notify" (ended : ServerEnd).stdout),
+  ])
+
+test "live: a TLS 1.3 server names TLS 1.3 beside it, and a floor of TLS 1.3 reaches it as well" = expectAll
+  [
+    echoRow defaultSetup defaultConnectOptions ((named, _) _ =>
+      expectEqual (namesOf Tls13 tlsChacha20Poly1305Sha256 None) named),
+    echoRow
+      defaultSetup
+      { defaultConnectOptions | minimumVersion = Tls13 }
+      ((named, _) _ =>
+        expectEqual (namesOf Tls13 tlsChacha20Poly1305Sha256 None) named),
+  ]
+
+test "live: http/1.1 offered through connectWith is the protocol both a TLS 1.2 and a TLS 1.3 server name" = expectAll
+  [
+    echoRow
+      { server12 | alpn = ["http/1.1"] }
+      offersHttp
+      ((named, _) _ =>
+        expectEqual
+          (namesOf Tls12 tlsEcdheRsaChacha20Poly1305Sha256 (Some "http/1.1"))
+          named),
+    echoRow
+      { defaultSetup | alpn = ["http/1.1"] }
+      offersHttp
+      ((named, _) _ =>
+        expectEqual
+          (namesOf Tls13 tlsChacha20Poly1305Sha256 (Some "http/1.1"))
+          named),
+  ]
+
+-- | What connecting with `options` to the server at `info` gave: the error,
+-- or nothing when the session opened and closed.
+attempt : ConnectOptions ->
+  ServerInfo ->
+  <Clock, FileRead, Net "localhost", Rand, Trust "custom"> Result String (Result TlsError Unit)
+attempt options info = do
+  store <- storeOf info
+  Ok (do
+    session <- connectWith options "localhost" info.port store
+    close session)
+
+-- | `check` of what `attempt` gave against the server of `setup`.
+attemptRow : ServerSetup ->
+  ConnectOptions ->
+  (Result TlsError Unit -> Expectation) ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
+attemptRow setup options check = match withScratchServer setup (attempt options)
+  Err why => fail why
+  Ok ran => check ran.launchedValue
+
+test "live: a server that names only h2, against an offer of http/1.1, is its fatal no_application_protocol, for a TLS 1.2 and a TLS 1.3 server" = expectAll
+  [
+    attemptRow
+      { server12 | alpn = ["h2"] }
+      offersHttp
+      (result =>
+        expectEqual (Err (PeerAlert (fatal NoApplicationProtocol))) result),
+    attemptRow
+      { defaultSetup | alpn = ["h2"] }
+      offersHttp
+      (result =>
+        expectEqual (Err (PeerAlert (fatal NoApplicationProtocol))) result),
+  ]
+
+test "live: a floor of TLS 1.3 against a server that speaks TLS 1.2 alone ends the connection, and the floor of TLS 1.2 reaches the same server" = expectAll
+  [
+    attemptRow
+      server12
+      { defaultConnectOptions | minimumVersion = Tls13 }
+      (result => expectEqual (Err (PeerAlert (fatal ProtocolVersion))) result),
+    attemptRow server12 defaultConnectOptions (result =>
+      expectEqual (Ok ()) result),
+  ]

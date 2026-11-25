@@ -115,6 +115,12 @@ export
 startedOf : Start -> (Engine, List Output)
 startedOf s = startedUnder (pinnedConfig s.roots) s
 
+-- | The engine of `start` under the default floor that trusts its anchors,
+-- and its first outputs: the one a recording of TLS 1.2 starts from.
+export
+startedDefault : Start -> (Engine, List Output)
+startedDefault s = startedUnder (configFor s.roots) s
+
 -- | `check` of what was read, or the failure to read it.
 export
 withLoaded : Result String a -> (a -> <e> Expectation) -> <e> Expectation
