@@ -83,12 +83,13 @@ import frontend.ast.{
 }
 import support.util.{
   u64HalvesHex, i64HalvesLiteral, zipL, joinWith, listLen, allList, isEmptyL,
-  isNonEmptyL, escOneHex2
+  isNonEmptyL, escOneHex2, dedup, lookupAssoc, reverseL
 }
 import list.{last, sortBy}
 import hex as Hex
 import bytes as B
-import support.char.{isUpper}
+import support.char.{isUpper, isIdentChar}
+import string as S
 
 -- ── Document algebra ──────────────────────────────
 
@@ -2917,6 +2918,109 @@ ppConstr (Constraint { constraintHead = iface, constraintArgs = args }) =
 export
 exprToString : Expr -> String
 exprToString e = render (printExpr precTop e)
+
+-- `exprToString` for text the lexer reads again.  Desugar's generated binders
+-- (`$sec$s`, `$do$x`, `$annot$0$`) are not source-spellable, so each distinct
+-- one is renamed to a fresh `__pt<n>`; `fmt` and the lint messages keep
+-- printing through `exprToString`, which leaves every name as it is.
+export
+exprToLexableString : Expr -> String
+exprToLexableString e = spellGenerated (exprToString e)
+
+spellGenerated : String -> String
+spellGenerated text =
+  let pieces = generatedPieces text
+  let names = dedup (generatedNames pieces)
+  if isEmptyL names then
+    text
+  else
+    let spelled = spellings (freshNamePrefix 0 text) 0 names
+    stringConcat (map (spellPiece spelled) pieces)
+
+generatedNames : List (String, String) -> List String
+generatedNames [] = []
+generatedNames ((_, "") :: rest) = generatedNames rest
+generatedNames ((_, g) :: rest) = g :: generatedNames rest
+
+-- The prefix occurs nowhere in [text], so no spelling can capture a name that
+-- is already there.
+freshNamePrefix : Int -> String -> String
+freshNamePrefix n text =
+  let prefix = "__pt\{S.repeat n "x"}"
+  if S.contains prefix text then freshNamePrefix (n + 1) text else prefix
+
+spellings : String -> Int -> List String -> List (String, String)
+spellings _ _ [] = []
+spellings prefix i (g :: rest) =
+  (g, "\{prefix}\{intToString i}") :: spellings prefix (i + 1) rest
+
+spellPiece : List (String, String) -> (String, String) -> String
+spellPiece spelled (before, g) = before ++ optionOr g (lookupAssoc g spelled)
+
+-- Splits printed source into (verbatim text, the `$`-led name after it) pairs;
+-- the last name is "".  A `$` inside a string literal (an interpolation is
+-- code again) or a char literal is text.
+generatedPieces : String -> List (String, String)
+generatedPieces text = scanCode 0 0 [] [] ' ' ' '
+  where
+    cs = stringToChars text
+    n = arrayLength cs
+    at i = arrayGetUnsafe i cs
+    finish from pieces = reverseL ((stringSlice from n text, "") :: pieces)
+    -- `from` starts the pending verbatim text, `stack` holds the open `\{`
+    -- brace depths, and `p1`/`p2` are the two previous characters.
+    scanCode i from stack pieces p1 p2 =
+      if i >= n then
+        finish from pieces
+      else
+        codeAt (at i) i from stack pieces p1 p2
+    codeAt c i from stack pieces p1 p2
+      | c == '"' = scanStr (i + 1) from stack pieces
+      | c == '$' =
+        let j = identEnd (i + 1)
+        scanCode
+          j
+          j
+          stack
+          ((stringSlice from i text, stringSlice i j text) :: pieces)
+          'x'
+          'x'
+      | c == '\'' && startsCharLit p1 p2 =
+        scanCode (charLitEnd i) from stack pieces '\'' ' '
+      | c == '{' = scanCode (i + 1) from (openBrace stack) pieces c p1
+      | c == '}' = match stack
+        [] => scanCode (i + 1) from stack pieces c p1
+        1 :: outer => scanStr (i + 1) from outer pieces
+        d :: outer => scanCode (i + 1) from (d - 1 :: outer) pieces c p1
+      | otherwise = scanCode (i + 1) from stack pieces c p1
+    scanStr i from stack pieces =
+      if i >= n then finish from pieces else strAt (at i) i from stack pieces
+    strAt c i from stack pieces
+      | c == '\\' && i + 1 < n && at (i + 1) == '{' =
+        scanCode (i + 2) from (1 :: stack) pieces ' ' ' '
+      | c == '\\' = scanStr (i + 2) from stack pieces
+      | c == '"' = scanCode (i + 1) from stack pieces '"' ' '
+      | otherwise = scanStr (i + 1) from stack pieces
+    identEnd j =
+      if j < n && (isIdentChar (at j) || at j == '$') then
+        identEnd (j + 1)
+      else
+        j
+    -- The index just past the closing `'` of the char literal opened at `i`.
+    charLitEnd i =
+      charLitClose (if i + 1 < n && at (i + 1) == '\\' then i + 3 else i + 2)
+    charLitClose j
+      | j >= n = n
+      | at j == '\'' = j + 1
+      | otherwise = charLitClose (j + 1)
+
+openBrace : List Int -> List Int
+openBrace [] = []
+openBrace (d :: outer) = d + 1 :: outer
+
+-- A `'` after an identifier is a prime; `b'x'` is a byte literal.
+startsCharLit : Char -> Char -> Bool
+startsCharLit p1 p2 = not (isIdentChar p1) || p1 == 'b' && not (isIdentChar p2)
 
 export
 declToString : Decl -> String
