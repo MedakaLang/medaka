@@ -1,0 +1,7 @@
+import alpha.api as A
+import beta.api as B
+
+main : <IO> Unit
+main =
+  println A.describe
+  println B.describe

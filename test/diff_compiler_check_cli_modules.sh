@@ -1399,7 +1399,7 @@ esac
 # 🚨 THESE THREE LEGS EXIST BECAUSE THE FIX ABOVE INTRODUCED A WORSE BUG THAN THE
 # ONE IT CLOSED, AND EVERY ACCEPT LEG ABOVE STAYED GREEN THROUGH IT.  `canonicalModId`
 # mints an id with `moduleIdOfPath`, which is a LOSSY path→id map (`slashToDot`), and
-# hands it straight back to `findModuleFile` — which reads it in a DIFFERENT namespace:
+# hands it straight back to `resolveImport` — which reads it in a DIFFERENT namespace:
 # declared dependency NAMES are consulted first, and every dot is a directory
 # separator.  Measured on three binaries (`origin/main` 40756bea, PR-head-without-the-
 # loader-hunk, PR head): main answers 42 to all three; the unguarded fix answers
@@ -1415,14 +1415,16 @@ esac
 #
 # THE GUARD: accept the mint only if it re-resolves to the file it was derived
 # from, else keep the raw spelling (`canonRoundTrips`, compiler/driver/loader.mdk).
-# Delete the `canonRoundTrips` call and all three of these go red; the accept legs
-# above do not.
+# Delete the `canonRoundTrips` call and (b) and (c) go red; the accept legs above
+# do not.  (a)'s manifest is rejected before any import resolves.
 
-# (a) DEP-NAME CAPTURE — the nastiest, because it is a silent wrong FILE at exit 0.
-#     `src` is both the entry's own directory AND a declared dependency name.  The
-#     import `util` resolves next to the entry, canonicalizes to `src.util`, and
-#     re-resolution hits `resolveDepFile` first — so the DEP's `other/util.mdk` is
-#     loaded in place of the sibling the programmer wrote.  42 -> 99, exit 0.
+# (a) DEP-NAME CAPTURE.  `src` is both a directory of the project root and a
+#     declared dependency name.  Before the round-trip guard, the import `util`
+#     resolved next to the entry, canonicalized to `src.util`, and re-resolution
+#     read the dependency's `other/util.mdk` in place of the sibling (42 -> 99,
+#     exit 0).  A dependency name that is also a top-level directory of its
+#     declaring package is now a manifest error (`driver/package_graph.mdk`), so
+#     the load is rejected and the message names `src`.
 mkdir -p "$TMP/rtdep/src" "$TMP/rtdep/other"
 cat > "$TMP/rtdep/medaka.toml" <<'EOF'
 name = "rtdep"
@@ -1445,10 +1447,11 @@ main = println answer
 EOF
 rt_a="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" run "$TMP/rtdep/src/main.mdk" 2>&1)"
 rt_a_code=$?
-if [ "$rt_a_code" -eq 0 ] && [ "$rt_a" = "42" ]; then
-  pass=$((pass+1)); printf 'ok   A-2.10/canon-roundtrip-depname (the sibling util.mdk is loaded, not the same-named dep)\n'
+case "$rt_a" in *'`src`'*) rt_a_names=yes ;; *) rt_a_names=no ;; esac
+if [ "$rt_a_code" -eq 1 ] && [ "$rt_a_names" = yes ]; then
+  pass=$((pass+1)); printf 'ok   A-2.10/canon-roundtrip-depname (a dependency named after a directory of its package is rejected)\n'
 else
-  fail=$((fail+1)); printf 'FAIL A-2.10/canon-roundtrip-depname (SILENT WRONG FILE: exit %d, got [%s], want 42)\n' "$rt_a_code" "$rt_a"
+  fail=$((fail+1)); printf 'FAIL A-2.10/canon-roundtrip-depname (want exit 1 naming `src`: exit %d, got [%s])\n' "$rt_a_code" "$rt_a"
 fi
 
 # (b) DOTTED DIRECTORY, SHADOWED — silent wrong file at exit 0.  The entry lives in

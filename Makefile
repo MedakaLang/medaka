@@ -745,6 +745,12 @@ inlang-frontend-name-scope-alloc-test:
 inlang-driver-loader-test:
 	./medaka test compiler/driver/loader_test.mdk
 
+## compiler/driver/package_graph_test.mdk is a `*_test.mdk` sibling, outside
+## every entry's import closure ([W-MODULE-BLIND]): it pins the dependency
+## scanner and the package-graph decision.
+inlang-driver-package-graph-test:
+	./medaka test compiler/driver/package_graph_test.mdk
+
 ## S-the-libraries-nobody-runs (#2984-adjacent): `gzip/`'s whole
 ## in-language suite (lib + main) has no floor gate of any kind, and a
 ## directory target already grades every assertion in it with one exit

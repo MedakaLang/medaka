@@ -50,10 +50,13 @@ import compiler_cli_test_support.{
   chompNewlines, emitterBin, fixtureIn, runMedaka
 }
 import string.{contains, lines, replaceAll}
-import test.{Expectation, expectEqualText, fail, pass}
+import test.{
+  Expectation, expectAll, expectEqual, expectEqualText, expectTextContainsAll,
+  fail, labelFail, pass
+}
 import test_process.{
-  boundedVerb, boundedVerbSeconds, medakaBin, medakaRoot, scratchDir,
-  spawnTimeoutSeconds
+  boundedVerb, boundedVerbSeconds, expectSpawnOk, medakaBin, medakaRoot,
+  scratchDir, spawnTimeoutSeconds
 }
 
 corpus : String
@@ -237,3 +240,128 @@ test "cross_project_twonames: build + exec" =
     "twonames.bin"
     (fixtureIn twonamesCorpus "app/main.mdk")
     (fixtureIn twonamesCorpus "goldens/build.golden")
+
+-- # graph: each import resolves from its own package
+
+-- Trees under `graph/`, one per rule of a load's packages: a dependency name
+-- means one directory in one load, a module imports only what its own package
+-- declares, and a declared name owns its namespace.  A rejection row asserts
+-- the exit code and that the output names the dependency; the wording is not
+-- pinned here.
+
+graphEntry : String -> <IO> String
+graphEntry rel = fixtureIn corpus "graph/\{rel}"
+
+-- The arguments of `medaka <verb> <entry>`; a build writes into a fresh
+-- scratch directory.
+verbArgs : String -> String -> <IO> Result String (List String)
+verbArgs "build" entry =
+  map (dir => ["build", entry, "-o", "\{dir}/graph.bin"]) (scratchDir ())
+verbArgs verb entry = Ok [verb, entry]
+
+rejectsOn : List String -> String -> String -> <Exec, IO> Expectation
+rejectsOn needles entry verb = match verbArgs verb entry
+  Err e => fail "could not make a scratch directory: \{e}"
+  Ok args => match runMedaka args
+    Err e => fail "could not run `medaka \{verb} \{entry}`: \{e}"
+    Ok (code, out) =>
+      if code /= 1 then
+        fail
+          "medaka \{verb} \{entry}: expected exit 1, got \{intToString code}: \{debug out}"
+      else
+        labelFail verb (expectTextContainsAll needles out)
+
+-- `medaka check`, `run` and `build` each reject [rel] with exit 1, naming
+-- each of [needles].
+rejectedEverywhere : String -> List String -> <Exec, IO> Expectation
+rejectedEverywhere rel needles =
+  let entry = graphEntry rel
+  expectAll (map (rejectsOn needles entry) ["check", "run", "build"])
+
+-- `medaka check` accepts [rel], and both `run` and the built binary print
+-- [expected].
+acceptedEverywhere : String -> String -> <Exec, FileRead, IO> Expectation
+acceptedEverywhere rel expected =
+  let entry = graphEntry rel
+  expectAll [
+    labelFail "check" (expectSpawnOk (medakaBin ()) ["check", entry]),
+    labelFail "run" (runPrints entry expected),
+    labelFail "build" (builtPrints entry expected),
+  ]
+
+runPrints : String -> String -> <Exec, IO> Expectation
+runPrints entry expected = match runMedaka ["run", entry]
+  Err e => fail "could not run `medaka run \{entry}`: \{e}"
+  Ok (code, out) =>
+    expectAll [expectEqual 0 code, expectEqualText expected (chompNewlines out)]
+
+builtPrints : String -> String -> <Exec, IO> Expectation
+builtPrints entry expected = match verbArgs "build" entry
+  Err e => fail "could not make a scratch directory: \{e}"
+  Ok args => match runMedaka args
+    Err e => fail "could not run `medaka build \{entry}`: \{e}"
+    Ok (buildCode, buildLog) =>
+      if buildCode /= 0 then
+        fail
+          "medaka build \{entry} exited \{intToString buildCode}: \{debug buildLog}"
+      else match boundedVerb (optionOr "" (lastArg args)) []
+        Err e => fail "could not run the built binary: \{e}"
+        Ok (binCode, binOut, binErr) => expectAll [
+          expectEqual 0 binCode,
+          expectEqualText expected (chompNewlines (binOut ++ binErr)),
+        ]
+
+lastArg : List String -> Option String
+lastArg [] = None
+lastArg [x] = Some x
+lastArg (_ :: rest) = lastArg rest
+
+test "graph: one name required at two directories is rejected, whichever is imported first" = expectAll
+  [
+    rejectedEverywhere "p5351/app/main_ab.mdk" ["`gamma`"],
+    rejectedEverywhere "p5351/app/main_ba.mdk" ["`gamma`"],
+  ]
+
+test "graph: the entry manifest's choice of a name holds for every package" =
+  acceptedEverywhere "proottie/app/main.mdk" "alpha over gamma-2\ngamma-2"
+
+test "graph: two spellings of one directory are one package" =
+  acceptedEverywhere
+    "psamedir/app/main.mdk"
+    "alpha over gamma-1\nbeta over gamma-1"
+
+test "graph: a dependency named after a stdlib directory is rejected" =
+  rejectedEverywhere "p5341a/app/main.mdk" ["`crypto`"]
+
+test "graph: a dependency named after a stdlib directory cannot capture the stdlib's own import" =
+  rejectedEverywhere "pcapture/app/main.mdk" ["`crypto`"]
+
+test "graph: a dependency named after a stdlib module is rejected" =
+  rejectedEverywhere "pbare/app/main.mdk" ["`list`"]
+
+test "graph: a dependency named after a directory of its declaring package is rejected" =
+  rejectedEverywhere "p5341b/app/main.mdk" ["`lib`"]
+
+test "graph: an import under a dependency name the dependency lacks does not fall through" =
+  rejectedEverywhere "pfallthrough/app/src/main.mdk" ["`gamma`"]
+
+test "graph: a dependency of a dependency is not the entry's, in either import order" = expectAll
+  [
+    rejectedEverywhere "p5352/app/first.mdk" ["`gamma`"],
+    rejectedEverywhere "p5352/app/second.mdk" ["`gamma`"],
+  ]
+
+test "graph: a dependency cannot use a name only its dependent declares" =
+  rejectedEverywhere "pinherit/app/main.mdk" ["`gamma`"]
+
+test "graph: a dependency cannot import a module of its dependent" =
+  rejectedEverywhere "pupward/app/main.mdk" ["apponly"]
+
+test "graph: a declared directory that does not exist is rejected though nothing imports it" =
+  rejectedEverywhere "p5342c/app/main.mdk" ["`beta`"]
+
+test "graph: a comment after a dependency line is not part of its path" =
+  acceptedEverywhere "pcomment/app/main.mdk" "gamma-1"
+
+test "graph: a dependency's own imports resolve in its own package" =
+  acceptedEverywhere "pctl/app/main.mdk" "alpha util over gamma-1\napp util"

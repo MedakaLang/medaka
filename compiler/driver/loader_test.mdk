@@ -13,7 +13,6 @@ import driver.loader.{
   loadProgramFilesE,
   LoadError(..),
   lineValueIsTrue,
-  collectDeps,
   scanLintInternal,
   scanSiteRoot,
 }
@@ -127,11 +126,5 @@ test "a trailing form feed or vertical tab on a manifest value is trimmed like a
       "scanLintInternal key side",
       expectTrue
         (scanLintInternal inLintSection ["[lint]", "internal\u{0c}= true"]),
-    ),
-    (
-      "collectDeps key side",
-      expectEqual
-        [("dep", "r/../dep")]
-        (collectDeps "r" ["[dependencies]", "dep\u{0c}= \"../dep\""]),
     ),
   ]
