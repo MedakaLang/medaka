@@ -368,13 +368,13 @@ A refusal is an output, not an error value: the engine transmits the alert RFC
 and then gives `Closed`,
 and every later input gives `Closed` alone.
 
-The states are one sum type, one constructor per point in the RFC 8446
-handshake where the client waits. A message that arrives in the wrong state
+The states are one sum type, one constructor per point in the RFC 8446 or the
+TLS 1.2 handshake where the client waits. A message that arrives in the wrong state
 has no arm to land in except the one that sends `unexpected_message`. Keys and
 secrets are opaque types with no `Debug` or `Display` impl, so they cannot be
 interpolated into a diagnostic. `Prk`, `AeadKey`, `Iv`, `MacKey` and
-`PrivateKey` are such types in `xcrypto/lib`, and `Protection` is one in
-`tls/lib`: no module of the tree gives them an impl (held for `Protection` only over a scratch copy of its module), and an `impl` written
+`PrivateKey` are such types in `xcrypto/lib`, and `Protection` and `Protection12`
+are such types in `tls/lib`: no module of the tree gives them an impl (held for `Protection` only over a scratch copy of its module), and an `impl` written
 elsewhere type-checks but cannot reach the bytes. The key schedule compares a
 secret with known bytes only through an equality verdict, never by reading it
 out (`xcrypto/README.md`, "Derivations").
@@ -429,9 +429,10 @@ gives the host's message alone, what to do.
 - The one group is X25519 in every offer because one ClientHello serves both
   versions: a group the client cannot share, listed, lets a TLS 1.3 server that
   prefers it answer with a HelloRetryRequest the client must refuse, and a host
-  that works under TLS 1.3 alone would fail. The cost is that a server whose
-  certificate is ECDSA P-256 and that speaks no TLS 1.3 refuses a TLS 1.2 client
-  whose groups exclude P-256, so it stays unreached, and the suite
+  that works under TLS 1.3 alone would fail. The cost is that an OpenSSL server
+  (3.5.7 measured on loopback, and `nginx.org`) whose certificate is ECDSA P-256
+  and that speaks no TLS 1.3 refuses a TLS 1.2 client whose groups exclude P-256,
+  so it stays unreached, and the suite
   `TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` is not agreed against a live
   server, until a P-256 key share is built.
 - HelloRetryRequest is handled for a cookie. A request for another group

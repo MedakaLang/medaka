@@ -857,6 +857,16 @@ expectAlpnRefused (Err other) =
 expectAlpnRefused (Ok _) =
   fail "expected the ALPN names refused, got the options accepted"
 
+-- | The check accepted the options and kept exactly the ALPN names `names`.
+-- Not an `expectEqual`: its failure text would print every name, and the
+-- longest list is 65 KB, past the evaluator's call depth.
+expectAlpnKept : List String -> Result TlsError ConnectOptions -> Expectation
+expectAlpnKept names (Ok o) = match (o : ConnectOptions).alpnProtocols == names
+  True => pass
+  False => fail "the options were accepted with other ALPN names"
+expectAlpnKept _ (Err other) =
+  fail "expected the options accepted, got \{other}"
+
 {- | 255 names of 255 bytes and one of `last` bytes: a protocol_name_list of
    65280 + 1 + `last` bytes, which an extension's 2^16 - 1 bytes of data
    hold, with the list's own two-byte length, up to a `last` of 252. -}
@@ -896,11 +906,7 @@ test "domain: checkedOptions refuses ALPN names the extension's bounds refuse, a
     ),
     (
       "accepted: the longest list the extension's data holds, which no one ClientHello record carries",
-      expectEqual
-        (Ok (fullList 252))
-        (map
-          (o => (o : ConnectOptions).alpnProtocols)
-          (checkedNames (fullList 252))),
+      expectAlpnKept (fullList 252) (checkedNames (fullList 252)),
     ),
     (
       "accepted: no names",

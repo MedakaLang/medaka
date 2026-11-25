@@ -7,8 +7,9 @@ client offers TLS 1.3 and TLS 1.2 and one group (X25519). Under TLS 1.3 it offer
 one cipher suite (ChaCha20-Poly1305); under TLS 1.2 a subset, ECDHE over X25519
 with the two ChaCha20-Poly1305 suites, which requires extended_master_secret. It
 has been tried against real hosts only by a manual survey
-([tls/survey/](survey/README.md)), and a real server may refuse that offer: one
-whose certificate is ECDSA P-256 and that speaks no TLS 1.3 does.
+([tls/survey/](survey/README.md)), and a real server may refuse that offer: an
+OpenSSL server whose certificate is ECDSA P-256 and that speaks no TLS 1.3 does
+(OpenSSL 3.5.7 on loopback, and `nginx.org` in the survey).
 
 The whole of a small program is `tls/examples/get.mdk`, which GETs
 `https://example.com/` and prints the status line. Its parts are quoted below.
@@ -70,8 +71,9 @@ default, which offers TLS 1.3 and TLS 1.2 and lets the server choose; `Tls13`
 offers TLS 1.3 alone, and a server that speaks TLS 1.2 alone then ends the
 connection with a `PeerAlert` of protocol_version. `alpnProtocols` is the list of
 ALPN names to offer, none by default: with names, `negotiated` gives the one the
-server chose, and a server that speaks none of them ends the connection with
-its no_application_protocol alert. `negotiated session` also names the version,
+server chose, and a server that insists on ALPN and speaks none of them (OpenSSL's
+`s_server -alpn` does) ends the connection with its no_application_protocol
+alert; a server that ignores ALPN chooses none, and `negotiated` gives `None`. `negotiated session` also names the version,
 the suite and the group.
 
 ## A session shared by tasks
