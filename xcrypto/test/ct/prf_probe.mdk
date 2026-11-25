@@ -16,8 +16,9 @@
    `masterHashLengths` bytes into `masterCheck` against the master secret of
    the 32-byte hash (1 for that length, 0 for the others). Over the 32-byte
    hash it runs `masterCheck` with the right bytes and with the last byte
-   changed, `keyBlock` over a server random and a client random, `seal`
-   under each write key and `ivCheck` of each fixed IV against its 12 bytes,
+   changed, `keyBlock` of each `Aead` over a server random and a client
+   random, `lib.aead.seal` under each write key and `ivCheck` of each fixed IV
+   against its 12 bytes (the 4 bytes of a GCM salt and 8 zero bytes),
    `clientVerifyData` over each hash of `verifyLengths` bytes, and
    `serverFinishedCheck` with the right tag (1) and with its last byte changed
    (0). A tag of another length gives 0 from the public lengths alone, before
@@ -34,7 +35,8 @@
 import bytes.{Bytes}
 import bytes as B
 import hex.{decode, encode}
-import lib.chacha20_poly1305.{aeadNonceFromBytes, seal}
+import lib.aead.{Aead(..), seal}
+import lib.chacha20_poly1305.{aeadNonceFromBytes}
 import lib.derive.{ivCheck}
 import lib.prf.{
   KeyBlock(..),
@@ -101,6 +103,24 @@ clientIvHex = "c4f6aa947662ef9cf7c705d1"
 serverIvHex : String
 serverIvHex = "f3034dd2039c866a3d08df31"
 
+-- | The two salts of the 40-byte key block of AES-128-GCM, its bytes 32 to 35
+-- and 36 to 39, each with the 8 zero bytes that complete an `Iv`.
+clientSaltHex : String
+clientSaltHex = "dc1759990000000000000000"
+
+serverSaltHex : String
+serverSaltHex = "48e07e980000000000000000"
+
+-- | The label the probe prints for `stem` under `aead`: the stem itself for
+-- ChaCha20-Poly1305, with `gcm` before it for AES-128-GCM.
+labelOf : Aead -> String -> String
+labelOf aead stem = if aead == Aes128Gcm then "gcm\{stem}" else stem
+
+-- | The two fixed IVs of the key block of `aead`, as the bytes of an `Iv`.
+ivHexes : Aead -> (String, String)
+ivHexes ChaCha20Poly1305 = (clientIvHex, serverIvHex)
+ivHexes Aes128Gcm = (clientSaltHex, serverSaltHex)
+
 serverVerifyHex : String
 serverVerifyHex = "54ac5a227e8b5ce1a29b124a"
 
@@ -140,21 +160,27 @@ runMasterVerdicts master =
   reportBit "master.ok" (masterCheck master (unhex masterHex))
   reportBit "master.bad" (masterCheck master (flipLast (unhex masterHex)))
 
--- | The key block: `seal` under each write key and the verdict of each IV.
-runKeyBlock : MasterSecret -> <IO, FFI "c"> Unit
-runKeyBlock master =
-  let block = keyBlock master (publicBytes 3 32) (publicBytes 4 32)
+-- | The key block of `aead`: `seal` under each write key and the verdict of
+-- each IV.
+runKeyBlock : MasterSecret -> Aead -> <IO, FFI "c"> Unit
+runKeyBlock master aead =
+  let block = keyBlock aead master (publicBytes 3 32) (publicBytes 4 32)
   let nonce = unwrap (aeadNonceFromBytes (publicBytes 7 12))
+  let (clientIv, serverIv) = ivHexes aead
   report
-    "key.client"
+    (labelOf aead "key.client")
     (unwrap
       (seal block.clientWriteKey nonce (publicBytes 8 5) (publicBytes 9 40)))
   report
-    "key.server"
+    (labelOf aead "key.server")
     (unwrap
       (seal block.serverWriteKey nonce (publicBytes 8 5) (publicBytes 9 40)))
-  reportBit "iv.client" (ivCheck block.clientWriteIv (unhex clientIvHex))
-  reportBit "iv.server" (ivCheck block.serverWriteIv (unhex serverIvHex))
+  reportBit
+    (labelOf aead "iv.client")
+    (ivCheck block.clientWriteIv (unhex clientIv))
+  reportBit
+    (labelOf aead "iv.server")
+    (ivCheck block.serverWriteIv (unhex serverIv))
 
 -- | `clientVerifyData` over a hash of `n` bytes.
 runVerify : MasterSecret -> Int -> <IO, FFI "c"> Unit
@@ -177,7 +203,7 @@ main =
   each (runMaster shared) masterHashLengths
   let master = masterOfShared shared (publicBytes 2 32)
   runMasterVerdicts master
-  runKeyBlock master
+  each (runKeyBlock master) [ChaCha20Poly1305, Aes128Gcm]
   each (runVerify master) verifyLengths
   runFinished master
   println "gc \{ctGcCount 0 - gc0}"

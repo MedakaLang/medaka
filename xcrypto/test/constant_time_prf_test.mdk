@@ -1,10 +1,11 @@
 {- | The constant-time audit of `lib.prf`, the `Prf` row.
 
    The row audits `lib.prf` over `xcrypto/test/ct/prf_probe.mdk`, as
-   `lib.prf`, `lib.derive`, `crypto.hmac`, `crypto.sha256`,
-   `lib.chacha20_poly1305`, `lib.chacha20`, `lib.words` and `u32`, at `O0`
-   and `O2`. The probe taints the shared secret, so the master secret, the
-   key block's keys and fixed IVs and every verify data derive from taint.
+   `lib.prf`, `lib.derive`, `crypto.hmac`, `crypto.sha256`, `lib.aead`,
+   `lib.chacha20_poly1305`, `lib.chacha20`, `lib.aes_gcm`, `lib.ghash`,
+   `lib.aes`, `lib.words` and `u32`, at `O0` and `O2`. The probe taints the
+   shared secret, so the master secret, the key block's keys and fixed IVs
+   (for each `Aead`) and every verify data derive from taint.
    Both levels must be clean, every taint line non-zero (the harness fails
    the audit otherwise), the collector idle (`gc 0`), and the declassified
    outputs equal to the library's in this process, the verdict bits 1 for the
@@ -26,8 +27,15 @@
    clang and valgrind, and the interpreter binds no subprocess extern. -}
 import bytes as B
 import hex.{encode}
-import lib.chacha20_poly1305.{aeadNonceFromBytes, seal}
-import lib.prf.{KeyBlock(..), clientVerifyData, keyBlock, masterOfShared}
+import lib.aead.{Aead(..), seal}
+import lib.chacha20_poly1305.{aeadNonceFromBytes}
+import lib.prf.{
+  KeyBlock(..),
+  MasterSecret,
+  clientVerifyData,
+  keyBlock,
+  masterOfShared,
+}
 import lib.refusal.{Refusal}
 import test.{Expectation, expectAll}
 import test_process.{underRoot}
@@ -44,8 +52,12 @@ prfProbe () = Probe {
     "lib.derive",
     "crypto.hmac",
     "crypto.sha256",
+    "lib.aead",
     "lib.chacha20_poly1305",
     "lib.chacha20",
+    "lib.aes_gcm",
+    "lib.ghash",
+    "lib.aes",
     "lib.words",
     "u32",
   ],
@@ -67,21 +79,14 @@ outLine label out = "out \{label} \{encode out}"
 prfOut : Result Refusal (List String)
 prfOut =
   let master = masterOfShared (bytes 1 32) (bytes 2 32)
-  let block = keyBlock master (bytes 3 32) (bytes 4 32)
   do
-    nonce <- aeadNonceFromBytes (bytes 7 12)
-    clientKey <- seal block.clientWriteKey nonce (bytes 8 5) (bytes 9 40)
-    serverKey <- seal block.serverWriteKey nonce (bytes 8 5) (bytes 9 40)
+    chacha <- keyBlockLines master ChaCha20Poly1305
+    gcm <- keyBlockLines master Aes128Gcm
     Ok
       (map (n => "out master.\{intToString n} \{matchBit n}") masterHashLengths
-        ++ [
-          "out master.ok 1",
-          "out master.bad 0",
-          outLine "key.client" clientKey,
-          outLine "key.server" serverKey,
-          "out iv.client 1",
-          "out iv.server 1",
-        ]
+        ++ ["out master.ok 1", "out master.bad 0"]
+        ++ chacha
+        ++ gcm
         ++ map
           (n =>
             outLine
@@ -90,16 +95,38 @@ prfOut =
           verifyLengths
         ++ ["out finished.ok 1", "out finished.bad 0"])
 
+-- | What the probe prints before a label under `aead`.
+stemOf : Aead -> String
+stemOf ChaCha20Poly1305 = ""
+stemOf Aes128Gcm = "gcm"
+
+-- | The probe's `out` lines for the key block of `aead`: `seal` under each
+-- write key, and the verdict of each IV.
+keyBlockLines : MasterSecret -> Aead -> Result Refusal (List String)
+keyBlockLines master aead = do
+  let block = keyBlock aead master (bytes 3 32) (bytes 4 32)
+  let stem = stemOf aead
+  nonce <- aeadNonceFromBytes (bytes 7 12)
+  clientKey <- seal block.clientWriteKey nonce (bytes 8 5) (bytes 9 40)
+  serverKey <- seal block.serverWriteKey nonce (bytes 8 5) (bytes 9 40)
+  Ok [
+    outLine "\{stem}key.client" clientKey,
+    outLine "\{stem}key.server" serverKey,
+    "out \{stem}iv.client 1",
+    "out \{stem}iv.server 1",
+  ]
+
 -- | The verdict of the master secret over a hash of `n` bytes against the
 -- one over 32 bytes.
 matchBit : Int -> String
 matchBit n = if n == 32 then "1" else "0"
 
 -- | The taint lines: one per master verdict, one per verdict of the master
--- and of the IVs and finished tags, two per byte output.
+-- and of the IVs and finished tags, two per byte output, and for each of the
+-- two `Aead`s two keys and two IVs.
 taintLineCount : Int
 taintLineCount =
-  length masterHashLengths + 2 + 2 * 2 + 2 + 2 * length verifyLengths + 2
+  length masterHashLengths + 2 + 2 * (2 * 2 + 2) + 2 * length verifyLengths + 2
 
 {- | The probe ran `masterOfShared` over each hash length, `keyBlock`, `seal`
    under each write key, the fixed IVs' verdicts, `clientVerifyData` over each
@@ -117,6 +144,10 @@ probeModules = [
   "lib/derive.mdk",
   "lib/hkdf.mdk",
   "lib/words.mdk",
+  "lib/aead.mdk",
+  "lib/aes_gcm.mdk",
+  "lib/aes.mdk",
+  "lib/ghash.mdk",
   "lib/chacha20_poly1305.mdk",
   "lib/chacha20.mdk",
   "lib/poly1305.mdk",
