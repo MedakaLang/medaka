@@ -111,7 +111,8 @@ serverSaltHex = "48e07e980000000000000000"
 -- | The label the probe prints for `stem` under `aead`: the stem itself for
 -- ChaCha20-Poly1305, with `gcm` before it for AES-128-GCM.
 labelOf : Aead -> String -> String
-labelOf aead stem = if aead == Aes128Gcm then "gcm\{stem}" else stem
+labelOf ChaCha20Poly1305 stem = stem
+labelOf Aes128Gcm stem = "gcm\{stem}"
 
 -- | The two fixed IVs of the key block of `aead`, as the bytes of an `Iv`.
 ivHexes : Aead -> (String, String)
