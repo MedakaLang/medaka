@@ -37,7 +37,7 @@
 -- elaborateDict/evalProgram anymore.  An import-bearing target loads and
 -- elaborates its graph exactly ONCE per invocation: `prepareMulti` owns that
 -- load, that elaboration and the typecheck gate derived from it.
--- ARCH E-5 (#1521, owns #1223): `rootId` is `canonicalPathId deps roots target`,
+-- `rootId` is `canonicalPathId deps roots target`,
 -- the key the loader's mint gives this file when a sibling's `import <name>`
 -- reaches it: measured from the outermost search root containing it, and the
 -- file's own path when its spelling names another module (a stdlib module's

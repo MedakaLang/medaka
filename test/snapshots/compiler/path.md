@@ -1,5 +1,5 @@
 # META
-source_lines=52
+source_lines=54
 stages=DESUGAR,MARK
 # SOURCE
 -- Compiler-private POSIX-"/" path string operations: dirOf / baseOf, chopExt,
@@ -50,7 +50,9 @@ stripMdk s =
   else
     s
 
--- Module id from a path: basename with the ".mdk" extension stripped.
+-- A file's basename with the ".mdk" extension stripped.  Not a loader module id
+-- (no root, no collision rule): it labels the files a harness entry reads in
+-- `compiler/entries/resolve_modules_main.mdk`, which loads no graph.
 export
 modIdOf : String -> String
 modIdOf path = stripMdk (baseName path)

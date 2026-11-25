@@ -36,7 +36,8 @@ import test.{
   Expectation, expectAll, expectEqualLines, expectTextContainsAll, fail
 }
 import test_process.{
-  boundedVerb, expectSpawnOk, expectSpawnOkLine, medakaBin, withScratchDir
+  boundedVerb, expectSpawnFailsAll, expectSpawnOk, expectSpawnOkLine, medakaBin,
+  withScratchDir
 }
 
 -- The fixture tree, rooted at `t`. Each test gets its own directory from
@@ -551,17 +552,6 @@ expectRejectedAll cmd args needles = match boundedVerb cmd args
     else
       expectTextContainsAll needles err
 
--- `cmd args` exits nonzero, and its output (stdout and stderr together)
--- contains every one of `needles`.
-expectFailsWith : String -> List String -> List String -> <Exec, IO> Expectation
-expectFailsWith cmd args needles = match boundedVerb cmd args
-  Err e => fail "could not run `\{cmd}`: \{e}"
-  Ok (code, out, err) =>
-    if code == 0 then
-      fail "`\{cmd}` exited 0: \{out}\{err}"
-    else
-      expectTextContainsAll needles (out ++ err)
-
 -- `medaka <verb args…> <entry>` from `dir`; for `build`, the built binary's
 -- output.  Each prints exactly `expected`.
 expectOnEngines : String -> String -> List String -> <Exec, IO> Expectation
@@ -715,7 +705,7 @@ test "a native property over a type of a plain module passes (control)" = onFixt
       "OK (100 tests passed)")
 
 test "a native property over a type of a module no import reaches says which file the import reads" = onFixtures
-  (t => expectFailsWith "sh" (inDirArgs "\{t}/npshadow" [
+  (t => expectSpawnFailsAll "sh" (inDirArgs "\{t}/npshadow" [
     "test", "src/main.mdk"
   ]) [
     "the native probe cannot import `",

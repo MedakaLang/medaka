@@ -10,7 +10,7 @@
 import test.{Expectation(..), expectEach, expectEqual, expectTrue}
 import test_process.{withScratchDir}
 import fs.{mkdirAll}
-import list.{drop, take}
+import list.{get, nub, take}
 import string.{stripPrefix}
 import driver.loader.{
   siblingSubjectId,
@@ -165,10 +165,9 @@ mintRootsReordered : String -> List String
 mintRootsReordered dir =
   ["\{dir}/lib", "\{dir}/proj", "\{dir}/proj/src", "\{dir}/std"]
 
+-- The `n`th of `xs`, wrapping; every caller passes a non-empty list.
 pickOf : List String -> Int -> String
-pickOf xs n = match drop ((n % length xs + length xs) % length xs) xs
-  x :: _ => x
-  [] => ""
+pickOf xs n = optionOr "" (get ((n % length xs + length xs) % length xs) xs)
 
 mintDirs : List String
 mintDirs = [
@@ -305,8 +304,7 @@ allSame (x :: rest) = all (== x) rest
 allSame [] = True
 
 allDistinct : Eq a => List a -> Bool
-allDistinct [] = True
-allDistinct (x :: rest) = not (elem x rest) && allDistinct rest
+allDistinct xs = length (nub xs) == length xs
 
 -- The tree of `tree`'s files and `declared`'s manifests mints one id per
 -- file whatever reached it, root order does not move an id, and no two files

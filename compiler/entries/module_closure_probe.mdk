@@ -25,11 +25,11 @@
 import frontend.ast.{Decl}
 import driver.loader.{entrySearchRoots, loadProgramFilesE, loadErrorMessage}
 import support.path.{dirOf}
+import string.{unlines}
 
 main = match args ()
   "--keys" :: entry :: roots => runKeys entry roots
-  "--roots" :: entry :: _ =>
-    putStr (stringConcat (map lineOf (entrySearchRoots (dirOf entry))))
+  "--roots" :: entry :: _ => putStr (unlines (entrySearchRoots (dirOf entry)))
   entry :: roots => run entry (rootsOrDefault entry roots)
   _ =>
     ePutStrLn
@@ -39,19 +39,16 @@ rootsOrDefault : String -> List String -> List String
 rootsOrDefault entry [] = [dirOf entry]
 rootsOrDefault _ roots = roots
 
-pathLine : (String, String, List Decl) -> String
-pathLine (_, path, _) = path ++ "\n"
+pathOf : (String, String, List Decl) -> String
+pathOf (_, path, _) = path
 
 run : String -> List String -> <IO> Unit
 run entry roots = match loadProgramFilesE (_ => None) entry roots
   Err e => ePutStrLn (loadErrorMessage e)
-  Ok mods => putStr (stringConcat (map pathLine mods))
-
-lineOf : String -> String
-lineOf s = s ++ "\n"
+  Ok mods => putStr (unlines (map pathOf mods))
 
 keyLine : (String, String, List Decl) -> String
-keyLine (key, path, _) = "\{key}\t\{path}\n"
+keyLine (key, path, _) = "\{key}\t\{path}"
 
 runKeys : String -> List String -> <IO> Unit
 runKeys entry extra =
@@ -60,4 +57,4 @@ runKeys entry extra =
     Err e =>
       ePutStrLn (loadErrorMessage e)
       exit 1
-    Ok mods => putStr (stringConcat (map keyLine mods))
+    Ok mods => putStr (unlines (map keyLine mods))

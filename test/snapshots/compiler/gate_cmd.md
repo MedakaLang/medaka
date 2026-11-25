@@ -3029,7 +3029,7 @@ explainCmdBody argv = match parseExplainArgs argv
 --      import-grep graph invents edges no manifest declares.  Dep VALUES are
 --      compared realpath-canonicalized rather than matched by the manifest KEY,
 --      so `parsec = "../parsec"` and `pc = "../parsec"` are ONE edge —
---      `loader.revLookupRoot` draws exactly the same line for the same reason.
+--      `loader.dependencyDecls` draws exactly the same line for the same reason.
 --   3. CORPUS — a gate whose `corpus` names a PROJECT reads that project's tree
 --      as its fixture corpus (`wasm/diff_gzip` -> gzip, `wasm/diff_sqlite` ->
 --      `sqlite`, both owned by `compiler`).  Those are reverse edges no manifest

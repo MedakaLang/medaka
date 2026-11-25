@@ -118,13 +118,17 @@ findingsOf = map (f => (f.dfModule, codeText (tcCode f.dfDiag)))
 -- body check queues no stamping context.
 export
 bodyChecked : ModuleCtx -> List (String, List Decl) -> ModuleCtx
-bodyChecked m decls =
+bodyChecked m decls = bodyCheckedAs "m" m decls
+
+-- The same with the module checked as [mid], which the envelope may not have indexed.
+bodyCheckedAs : String -> ModuleCtx -> List (String, List Decl) -> ModuleCtx
+bodyCheckedAs mid m decls =
   let (_, _, ctx) =
     checkBodyImpl
       m.mcGraph
       (checkRunResidue m)
       (plainModuleSeed [])
-      "m"
+      mid
       []
       (flatMap snd decls)
   ctx
@@ -390,18 +394,10 @@ x = 1
 
 -- The module [mid] over the envelope `prepared` built for the one module "m", checked by
 -- `checkBodyImpl` alone.
-bodyCheckedAs : String -> List String
-bodyCheckedAs mid =
+codesBodyCheckedAs : String -> List String
+codesBodyCheckedAs mid =
   let (m, decls) = prepared [("m", "x : Int\nx = 1\n")]
-  let (_, _, ctx) =
-    checkBodyImpl
-      m.mcGraph
-      (checkRunResidue m)
-      (plainModuleSeed [])
-      mid
-      []
-      (flatMap snd decls)
-  codesOf ctx
+  codesOf (bodyCheckedAs mid m decls)
 
 -- The same over `checkModuleFullDiags`, whose tail runs the whole-program final checks.
 fullCheckedAs : String -> List String
@@ -413,15 +409,15 @@ fullCheckedAs mid =
 
 test "a body check under a module id the envelope indexed raises no ordinal error" = expectAll
   [
-    expectEqual [] (bodyCheckedAs "m"),
+    expectEqual [] (codesBodyCheckedAs "m"),
     expectEqual [] (fullCheckedAs "m"),
-    expectEqual [] (bodyCheckedAs ""),
+    expectEqual [] (codesBodyCheckedAs ""),
     expectEqual [] (fullCheckedAs ""),
   ]
 
 test "a body check under a module id the envelope never indexed says so, once" = expectAll
   [
-    expectEqual ["T-INTERNAL-ORDINAL"] (bodyCheckedAs "ghost"),
+    expectEqual ["T-INTERNAL-ORDINAL"] (codesBodyCheckedAs "ghost"),
     expectEqual ["T-INTERNAL-ORDINAL"] (fullCheckedAs "ghost"),
   ]
 

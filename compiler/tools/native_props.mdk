@@ -269,6 +269,8 @@ probeImportSpellings target modules =
     omEmpty
     modules
 
+-- A `ModuleFile` key is its file's path, which starts with `/`, while every
+-- other module key is a dotted spelling (`moduleKey`, `compiler/frontend/ast.mdk`).
 isPathKey : String -> Bool
 isPathKey key = isSome (stripPrefix "/" key)
 

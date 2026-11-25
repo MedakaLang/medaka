@@ -1,5 +1,5 @@
 # META
-source_lines=2329
+source_lines=2331
 stages=DESUGAR,MARK
 # SOURCE
 -- Native property runner.  It deliberately compiles one probe per target, then
@@ -273,6 +273,8 @@ probeImportSpellings target modules =
     omEmpty
     modules
 
+-- A `ModuleFile` key is its file's path, which starts with `/`, while every
+-- other module key is a dotted spelling (`moduleKey`, `compiler/frontend/ast.mdk`).
 isPathKey : String -> Bool
 isPathKey key = isSome (stripPrefix "/" key)
 

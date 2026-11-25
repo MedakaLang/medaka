@@ -542,7 +542,7 @@ ppDiagBucketLines ((file, diags) :: rest) =
 -- `./` is stripped here, at the render boundary, and from both arms: a user who
 -- types `./main.mdk` gets that spelling back from the single-file arm, so
 -- stripping only the module-graph arm would move the divergence, not remove
--- it.  Sole call site is `ppDiagCliLines`.
+-- it.  Called from `ppDiagCliLines` and `ppMainEntryError`.
 --
 -- Not in the loader: the path it records is the one it reads.
 --
