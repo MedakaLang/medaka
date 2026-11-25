@@ -117,7 +117,7 @@ echo "liveSourceFingerprint on $ROOT/compiler — PASS (mirror agrees)."
 # computed by test/emitter_source_set.awk, a STATIC walker — src_fingerprint_full()
 # runs on the cold path with no ./medaka in existence, so it cannot ask the real
 # loader. So this is the SAME hand-synced-implementations hazard as arm 1, one
-# level up: a reimplementation of driver.loader's `directImports`/`findInRoots`
+# level up: a reimplementation of driver.loader's import resolution (`findModuleFile`)
 # that can drift from the thing it models.
 #
 # The asymmetry is what makes this worth a gate rather than a comment. An

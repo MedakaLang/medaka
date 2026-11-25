@@ -108,6 +108,7 @@ rootSpelling : String -> String -> <IO> List (List String)
 scanAllowInternal : Bool -> List String -> Bool
 scanLintInternal : Bool -> List String -> Bool
 scanSiteRoot : Bool -> List String -> Option String
+segmentsBelow : List String -> String -> List String
 segmentsUnder : String -> String -> List String
 settleLoad : List (String, String, List Decl) -> List String
 siblingSubjectId : List (String, String) -> List String -> String -> <IO> Option String
@@ -116,13 +117,12 @@ siteFile : String -> String -> Option (String, Loc) -> String
 slashToDot : String -> String
 sourceNotUtf8Message : String -> String
 spelledOrFile : MintScope -> String -> ModuleId -> <IO> ModuleId
-spellingPaths : List String -> List String
 spellingTaken : MintScope -> String -> ModuleId -> <IO> Bool
 splitDot : String -> List String
 splitOnChar : String -> String -> List String
 stdinEntry : String
 stdinReadOverride : String -> String -> Option String
-stdlibHas : String -> String -> <IO> Bool
+stdlibHas : Option String -> String -> <IO> Bool
 stdlibOwnedMods : String -> List String -> String -> List (String, List Decl) -> <IO> List String
 stdlibOwnership : String -> List String -> String -> List (String, List Decl) -> <IO> (Bool, List String)
 takeTo : String -> List String -> List String

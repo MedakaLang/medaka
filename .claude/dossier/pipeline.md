@@ -13,27 +13,24 @@ first compute `livePrelude = dropShadowedExp userNames coreDecls` and needs a
 Both are workarounds for the flatten; under DICT §7.1 U1 (prelude is a node) a genuine
 2-node graph needs neither, since SHADOW S1's per-module scoping already answers them.
 
-⚠️ **A third residual existed here, not of the flatten, and it is now PARTIALLY fixed**
-(ARCH E-5, #1521, owns but does not close #1223): the prelude-only doctest path used to
-stamp its one node under a synthetic id, `"__user__"`, hardcoded at four sites, while the
-loader stamped the same file under its loader-derived id — one declaration, two identities
-in a single `medaka test <dir>` process (#1223, S2). Every prelude-only arm — `runChosen`'s
-`DtSingle` clause for doctests, `prepareSingle` for the prop and `test "…"` phases — now
-computes `canonicalPathId` (`driver/loader.mdk`) through the shared `singleRootId`: the SAME
-last-containing-root, round-trip-guarded convention a sibling's import canonicalizes
-through, over roots derived from the target's own directory.
-
-⚠️ A first pass at this fix used plain `moduleIdOfPath` (first-root) instead, which agrees
-with the loader only when a project has ONE root and still diverged the moment a target sat
-below its own `medaka.toml` — caught in adversarial review before merge (#1526); see
-the now-retired nested-origin fixture for the discriminating witness.
+⚠️ **A third residual existed here, not of the flatten, and it is PARTIALLY fixed**
+(ARCH E-5, #1521, owns but does not close #1223): the prelude-only doctest path once
+stamped its one node under a synthetic id, `"__user__"`, while the loader stamped the same
+file under its loader-derived id, so one declaration carried two identities in a single
+`medaka test <dir>` process (#1223, S2). Every prelude-only arm (`runChosen`'s `DtSingle`
+clause for doctests, `prepareSingle` for the prop and `test "…"` phases) now names its node
+`canonicalPathId` (`driver/loader.mdk`) through the shared `singleRootId`: the loader's own
+mint, the key a sibling's import of the file gets, which depends on the file's realpath and
+the roots and dependencies of its project and not on the importing module or the import's
+spelling. Plain `moduleIdOfPath` (first root) is not that key; it diverges when a target
+sits below its own `medaka.toml`.
 
 Orthogonal to the flatten: the prelude-only arm was already on the Module path; only the
-node's NAME was wrong. **This closes only the NO-IMPORT case.** `driver/loader.mdk:662-669`
-documents a separate, still-open residual for IMPORT-BEARING files (`prepareMulti`'s
-`loadProgramFilesLocatedE`, untouched by this fix):
-an entry's own id is first-root while the same file reached as another target's dependency
-is last-root — MEASURED still reproducing in the residual-origin fixture. The dedicated
+node's NAME was wrong. **This closes only the NO-IMPORT case.** A separate residual is still
+open for IMPORT-BEARING files (`prepareMulti`'s `loadProgramFilesLocatedE`, untouched by this
+fix): the entry of a graph load keeps the id its first search root gives it (`mintEntry`),
+while the same file reached as another target's dependency gets the mint's id, measured from
+the outermost root holding it. The dedicated
 origin-agreement control has since been retired; #1223 stays OPEN.
 
 Derive rather than trust this row: `grep -n 'SAME multi-module path' compiler/tools/test_cmd.mdk`
