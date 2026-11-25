@@ -177,3 +177,11 @@ Family: a sprint that wraps a C library through the FFI and keeps a handle or po
 - **A by-name read that returns another column's value at exit 0 is S0 whatever the size of the window.** The same site was rated S3 ("microseconds") by one reader and S0 by the next; the rating follows the answer, not the odds.
 - **A probe for a path-taking open lists the trailing-component cases (`x/`, `x/.`, `x/..`, `.`, `..`) beside the literal ones**, graded on "no file or directory created". Dotted literals do not type-check against an effect row (#5333); build them as `root ++ suffix`, which the effect checker admits.
 - **The binding cannot be tested by `medaka test` alone** (#5330): each runner builds a probe in the project and runs it natively and under valgrind. Factor the probe helpers into one shared module before the second probe is written; the duplicate-body hook only sees copies staged together (#5335).
+
+## Name-identity / generated-names sprints (the NM series)
+
+Family: a sprint that changes how a name is spelled, minted or resolved (`$`-spelled generated names, sentinels, module ids). First sighting: `names-nm1-generated-names` (sprint branch `sprint/names-nm1-generated-names`, 2026-11-24); a family note needs one.
+
+- **A contract claim that a name's behaviour is fixed or unaffected cites a probe per route the name reaches**: a scalar and a non-scalar operand (`/=` at Int and at a list), a parameter spelled like the name, the prelude-free emitter drivers (`wasm_emit_main`, `llvm_emit_main` bind no `otherwise`), and every engine (check, run, vm, build, wasm). Three of five refusals in names-nm1 came from one narrow probe.
+- **The contract pre-licenses the snapshot corpus under a class rule** ("every moved line is a pure rename of a generated spelling, verified by multiset match") **and lists the consumers of the printed spelling in §5**, native_props re-lexing printer text among them. 187 and 231 goldens each needed an orchestrator ruling in names-nm1, and the printer's lexability fix was a missed consumer.
+- **A slice that touches a file consumed raw runs the gates `medaka gate explain` names for it**, not a search by reading. Four readers of `stdlib/runtime.mdk` without `desugar` were missed by a read-through and found by the merge train (names-nm1 FIX-5).
