@@ -63,11 +63,14 @@ hosts = [
   "www.cnn.com",
 ]
 
--- | Ten seconds for the handshake and for each wait of it.
+-- | Ten seconds for the handshake and for each wait of it, and `http/1.1`
+-- offered through ALPN, since the request below is HTTP/1.1. The floor is the
+-- default one, TLS 1.2.
 bounds : ConnectOptions
 bounds = { defaultConnectOptions |
   handshakeDeadline = seconds 10,
   operationTimeout = seconds 10,
+  alpnProtocols = ["http/1.1"],
 }
 
 -- | The bytes of the answer to read before closing.
