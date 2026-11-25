@@ -59,6 +59,8 @@ public export data BytecodeObject = BytecodeObject {
   isaVersion : Int,
   nativeAbiVersion : Int,
   moduleName : String,
+  package : Option String,
+  needs : List String,
   constants : List Constant,
   references : List Reference,
   functions : List FunctionCode,
@@ -72,7 +74,7 @@ public export data ObjectFault =
 
 export
 formatVersion : Int
-formatVersion = 5
+formatVersion = 6
 
 numberTag : NumberKind -> Int
 numberTag IntBits = 0
@@ -279,6 +281,14 @@ readInitializer = defer
     1 => deferMap Some readWord
     _ => BP.failWith "invalid initializer tag"
 
+readPackage : BP.ByteParser (Option String)
+readPackage = defer
+  tag <- BP.anyByte
+  match u8ToInt tag
+    0 => deferPure None
+    1 => deferMap Some readText
+    _ => BP.failWith "invalid package tag"
+
 readObject : BP.ByteParser BytecodeObject
 readObject = defer
   _ <- BP.byte 0x4d
@@ -292,6 +302,8 @@ readObject = defer
     isa <- readWord
     abi <- readWord
     moduleName <- readText
+    package <- readPackage
+    needs <- readList 4 readText
     constants <- readList 1 readConstant
     references <- readList 5 readReference
     functions <- readList 20 readFunction
@@ -302,6 +314,8 @@ readObject = defer
         isa
         abi
         moduleName
+        package
+        needs
         constants
         references
         functions
@@ -476,6 +490,14 @@ writeInitializer builder (Some index) =
   writeTag builder 1
   writeWord builder index
 
+writePackage : BB.Builder -> Option String -> Result ObjectFault Unit
+writePackage builder None =
+  writeTag builder 0
+  Ok ()
+writePackage builder (Some digest) =
+  writeTag builder 1
+  writeText builder digest
+
 export
 encodeObject : BytecodeObject -> Result ObjectFault B.Bytes
 encodeObject object = do
@@ -485,6 +507,8 @@ encodeObject object = do
   writeWord builder object.isaVersion
   writeWord builder object.nativeAbiVersion
   writeText builder object.moduleName
+  writePackage builder object.package
+  writeList builder (writeText builder) object.needs
   writeList builder (writeConstant builder) object.constants
   writeList builder (writeReference builder) object.references
   writeList builder (writeFunction builder) object.functions

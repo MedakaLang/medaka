@@ -25,7 +25,7 @@ static void number(object *o, int64_t n) { uint64_t b = (uint64_t)n; byte(o, 0);
 static void cnst(object *o, unsigned n) { byte(o, MDK_BC_CONST); word(o, n); }
 static object fixture(unsigned op, const char *external, int64_t site, int even, const char *file) {
   object o = {{'M','D','K','B'}, 4, 0, 0, 0};
-  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION); blob(&o, "m", 1);
+  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION); blob(&o, "m", 1); byte(&o, 0); word(&o, 0);
   word(&o, 2);
   if (even) { byte(&o, 1); blob(&o, "x", 1); }
   else number(&o, external ? site : op == MDK_BC_ADD_CHECKED ? INT64_C(4611686018427387903) : 1);
