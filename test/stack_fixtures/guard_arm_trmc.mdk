@@ -10,7 +10,7 @@
 build : Int -> List Int
 build n
   | n <= 0 = []
-  | otherwise = n :: build (n - 1)
+  | True = n :: build (n - 1)
 
 keepBig : List Int -> List Int
 keepBig [] = []
