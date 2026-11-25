@@ -1198,6 +1198,110 @@ corpus = []
 toolchain = ["sqlite3"]
 link = "production"
 
+# sqlite3/ (FFI binding to libsqlite3, docs/design/SQLITE3-BINDING.md): one native
+# runner per test file. Each `test/*_test.mdk` runner builds probe programs under
+# sqlite3/test/probes/ with `medaka build` (clang), runs them natively and under
+# valgrind memcheck, and compares against the `sqlite3` shell; `db_open` also runs
+# one probe under strace. A missing tool is a failed row, never a skip.
+# sqlite3/lib/{error,value}_test.mdk have no row: a native row whose `run` is outside
+# sqlite3/test/ fails the PREFLIGHT leg of test/diff_compiler_project_enrolment.sh.
+
+[[gate]]
+name = "sqlite3/test/db_open"
+area = "engines"
+shard = "gates_2"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/db_open_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/db_query"
+area = "engines"
+shard = "gates_2"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "medium"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/db_query_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/demo"
+area = "engines"
+shard = "gates_2"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/demo_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/differential"
+area = "engines"
+shard = "gates_2"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "medium"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/differential_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/raw"
+area = "engines"
+shard = "gates_2"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/raw_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/value_gen"
+area = "engines"
+shard = "gates_2"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/value_gen_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+link = "production"
+
 [[gate]]
 name = "bootstrap_eval"
 area = "eval"
