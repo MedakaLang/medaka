@@ -94,6 +94,146 @@ nativeNamesOwnedBy libs facts binds =
         [])
     binds
 
+-- What a program does with the library bindings its Core holds, against a
+-- package that exports some rows. [natives] are linked by reference; [refused]
+-- names each library binding the package lacks that code left in bytecode
+-- calls; the counts are the library bindings that stay in bytecode: a
+-- compiler-made wrapper whose local name no source can spell, specialised
+-- copies and lifted locals of library functions, a library function nothing
+-- retained calls, and a library function the package has but this program
+-- cannot link by reference.
+public export data LibraryLinks = LibraryLinks {
+  natives : List String,
+  refused : List String,
+  synthesized : Int,
+  specialised : Int,
+  lifted : Int,
+  dead : Int,
+  kept : Int,
+}
+
+data LinkVerdict =
+  | Linked String
+  | Refused String
+  | Synthesized
+  | Specialised
+  | Lifted
+  | Dead
+  | Kept
+
+-- [missing] answers the package's side: the messages for one wanted row
+-- (owner, name, physical arity), empty when the package exports it so.
+export
+classifyLibraryBindings : List String ->
+  ((String, String, Int) -> List String) ->
+  CProgram ->
+  LibraryLinks
+classifyLibraryBindings libs missing (program@(CProgram binds _ _ _ _ facts)) =
+  let referrers =
+    fold
+      (acc (referrer, ref) =>
+        if M.has ref acc then acc else M.set ref referrer acc)
+      empty
+      (outsideRefPairs libs program)
+  let verdicts =
+    flatMap (bind => libraryVerdict libs missing facts referrers bind) binds
+  LibraryLinks {
+    natives =
+      flatMap
+        (v => match v
+          Linked name => [name]
+          _ => [])
+        verdicts,
+    refused =
+      flatMap
+        (v => match v
+          Refused message => [message]
+          _ => [])
+        verdicts,
+    synthesized = count isSynthesized verdicts,
+    specialised = count isSpecialised verdicts,
+    lifted = count isLifted verdicts,
+    dead = count isDead verdicts,
+    kept = count isKept verdicts,
+  }
+
+isSynthesized : LinkVerdict -> Bool
+isSynthesized Synthesized = True
+isSynthesized _ = False
+
+isSpecialised : LinkVerdict -> Bool
+isSpecialised Specialised = True
+isSpecialised _ = False
+
+isLifted : LinkVerdict -> Bool
+isLifted Lifted = True
+isLifted _ = False
+
+isDead : LinkVerdict -> Bool
+isDead Dead = True
+isDead _ = False
+
+isKept : LinkVerdict -> Bool
+isKept Kept = True
+isKept _ = False
+
+libraryVerdict : List String ->
+  ((String, String, Int) -> List String) ->
+  DeclFacts ->
+  M.Map String String ->
+  CBind ->
+  List LinkVerdict
+libraryVerdict libs missing facts referrers (CBind name clauses _ _) =
+  match originOf facts name
+    Some (ModuleOrigin mid source) =>
+      if not (isLibrary libs mid) then
+        []
+      else
+        let defects = missing (mid, source, physicalArity clauses)
+        if isEmpty defects then
+          [if acceptedShape facts name clauses then Linked name else Kept]
+        else if startsWithDigit source then
+          [Synthesized]
+        else match M.get name referrers
+          Some referrer =>
+            [Refused "\{S.join "; " defects}, referenced by \{referrer}"]
+          None => [Dead]
+    Some (GeneratedOrigin family _) => match (
+      generatedSource facts family name,
+      family,
+    )
+      (Some mid, "dictionary-worker") =>
+        if isLibrary libs mid then [Specialised] else []
+      (Some mid, "lifted-local") => if isLibrary libs mid then [Lifted] else []
+      _ => []
+    _ => []
+
+-- The arity a package row records for a binding: what it is selected at.
+physicalArity : List CClause -> Int
+physicalArity clauses = match layoutFunction clauses
+  Ok frame => frame.argumentCount
+  Err _ => match clauses
+    (CClause pats _) :: _ => length pats
+    [] => 0
+
+startsWithDigit : String -> Bool
+startsWithDigit name =
+  elem (S.take 1 name) ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+
+-- The types of [libs] that constructors in the program's Core belong to.
+export
+libraryTypeNames : List String -> CProgram -> List String
+libraryTypeNames libs (CProgram _ _ ctorTypes _ _ facts) =
+  toList
+    (Elems.fromList
+      (flatMap
+        ((ctor, ty) =>
+          if isLibrary libs (optionOr "" (constructorModule facts ty ctor)) then
+            [ty]
+          else
+            [])
+        ctorTypes))
+
 acceptedShape : DeclFacts -> String -> List CClause -> Bool
 acceptedShape facts name clauses = match layoutFunction clauses
   Ok frame =>
@@ -148,16 +288,24 @@ censusBlockers libs program =
 
 -- Every name code outside L mentions: bindings, instance keys and constructors.
 outsideRefs : List String -> CProgram -> List String
-outsideRefs libs (CProgram binds _ _ impls _ facts) =
+outsideRefs libs program = map snd (outsideRefPairs libs program)
+
+-- Each name code outside L mentions with the binding or instance key that
+-- mentions it.
+outsideRefPairs : List String -> CProgram -> List (String, String)
+outsideRefPairs libs (CProgram binds _ _ impls _ facts) =
   flatMap
-      ((bind@(CBind _ clauses _ _)) =>
-        if bindOutside libs facts bind then clausesRefs clauses else [])
+      ((bind@(CBind name clauses _ _)) =>
+        if bindOutside libs facts bind then
+          map (ref => (name, ref)) (clausesRefs clauses)
+        else
+          [])
       binds
     ++ flatMap
       (entry =>
         if implOutside libs facts entry then
           let (pats, body) = entryParts entry
-          clausesRefs [CClause pats body]
+          map (ref => (entryKey entry, ref)) (clausesRefs [CClause pats body])
         else
           [])
       impls
