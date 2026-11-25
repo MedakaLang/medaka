@@ -185,3 +185,12 @@ Family: a sprint that changes how a name is spelled, minted or resolved (`$`-spe
 - **A contract claim that a name's behaviour is fixed or unaffected cites a probe per route the name reaches**: a scalar and a non-scalar operand (`/=` at Int and at a list), a parameter spelled like the name, the prelude-free emitter drivers (`wasm_emit_main`, `llvm_emit_main` bind no `otherwise`), and every engine (check, run, vm, build, wasm). Three of five refusals in names-nm1 came from one narrow probe.
 - **The contract pre-licenses the snapshot corpus under a class rule** ("every moved line is a pure rename of a generated spelling, verified by multiset match") **and lists the consumers of the printed spelling in §5**, native_props re-lexing printer text among them. 187 and 231 goldens each needed an orchestrator ruling in names-nm1, and the printer's lexability fix was a missed consumer.
 - **A slice that touches a file consumed raw runs the gates `medaka gate explain` names for it**, not a search by reading. Four readers of `stdlib/runtime.mdk` without `desugar` were missed by a read-through and found by the merge train (names-nm1 FIX-5).
+
+## A module-walk or package-graph sprint
+
+Family: a sprint that changes how the loader walks modules, resolves roots or spells paths (`compiler/driver/loader.mdk`). First sighting: `packages-one-name-one-root` (MedakaLang/medaka#5353, MR !17, 2026-11-25).
+
+- **A load census runs every entry in both spellings, absolute and relative** (`census/run_census_rel.sh`): a path-spelling move is verdict-neutral to the absolute census (the relative one moved 707 rows at head, 0 after the fix).
+- **A probe row that claims "an import means the same whoever loaded the module" runs with the imports in both orders** (p1/p1b, pc): three S0s were order-dependent and no one-order row saw them.
+- **The census cannot see manifests or fixtures written at run time.** The packet lists the run-time writers (`scratchProbeManifest`, the test generators) and sweeps them by hand: a fixture manifest holding `allow-internal = true` reached the queue and reddened `diff_compiler_internal_extern` cases 19/20.
+- **Enumerate every in-tree caller that passes explicit roots before a packet defines "the stdlib root" positionally**: two callers were found only at the refusal moment.
