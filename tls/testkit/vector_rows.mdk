@@ -13,6 +13,7 @@ import bytes as B
 import json.{Json, asInt, get, parse}
 import list.{nub, sort}
 import test.{Expectation, fail}
+import xcrypto.testkit.wycheproof.{hexField}
 import lib.record.{ContentType(..)}
 
 -- | The field `name` of the object `doc`.
@@ -26,6 +27,13 @@ intField : String -> Json -> Result String Int
 intField name doc = do
   v <- field name doc
   toResult "\{name} is not an integer" (asInt v)
+
+-- | The field `name` of `doc` as bytes, `None` when `doc` has none.
+export
+optionalHex : String -> Json -> Result String (Option Bytes)
+optionalHex name doc = match get name doc
+  None => Ok None
+  Some _ => map Some (hexField name doc)
 
 -- | The rows the file at `path` holds, read by `read` from its JSON.
 export

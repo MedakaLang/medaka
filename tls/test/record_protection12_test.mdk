@@ -29,7 +29,7 @@ import bytes as B
 import crypto.sha256.{sha256}
 import hex.{encode}
 import io.{runVerb}
-import json.{Json, asArray, get}
+import json.{Json, asArray}
 import list.{head}
 import test.{
   Expectation(..),
@@ -44,13 +44,14 @@ import xcrypto.lib.derive.{Iv, explicitNonce, ivFromBytes, recordNonce}
 import xcrypto.lib.refusal.{Refusal(..)}
 import xcrypto.testkit.boundary.{nodesTagged}
 import xcrypto.testkit.compiler_view.{Sexp(..), moduleDecls}
-import xcrypto.testkit.wycheproof.{expectRows, hexField}
+import xcrypto.testkit.wycheproof.{expectRows, hexField, zeros}
 import testkit.vector_rows.{
   axisOf,
   contentPattern,
   field,
   intField,
   loadRows,
+  optionalHex,
   typeOfCode,
   withRows,
 }
@@ -73,38 +74,45 @@ import lib.record_protection12.{
 
 -- # The rows
 
--- | One generated row: where it was made, what it carries, the digest of the
--- record, and the record where the file writes it.
+-- | One generated row: where it was made, what it carries, the digest of its
+-- record where it has one, and the record where the file writes it.
 data Row = Row {
   sequence : Int,
   typeCode : Int,
   contentSize : Int,
-  digest : Bytes,
+  digest : Option Bytes,
   whole : Option Bytes,
 }
 
--- | The key and IV the generator sealed under, the content pattern, and the
--- rows: byte `i` of a content of `n` bytes is `(mul * i + add + n) mod 256`.
+-- | The AEAD and the key the generator sealed under, the implicit part of its
+-- IV (the whole 12-byte IV of ChaCha20-Poly1305, the 4-byte salt of
+-- AES-128-GCM), the content pattern, the rows, and the rows sealed under an
+-- explicit nonce that is not the sequence number (the ChaCha20-Poly1305 file
+-- has none): byte `i` of a content of `n` bytes is
+-- `(mul * i + add + n) mod 256`.
 data Vectors = Vectors {
+  aead : Aead,
   keyBytes : Bytes,
   ivBytes : Bytes,
   mul : Int,
   add : Int,
   grid : List Row,
+  foreign : List Row,
 }
 
 vectorsPath : Unit -> <Env "MEDAKA_ROOT"> String
 vectorsPath () = underRoot "tls/test/recorded/record_vectors12.json"
+
+gcmPath : Unit -> <Env "MEDAKA_ROOT"> String
+gcmPath () = underRoot "tls/test/recorded/record_vectors_gcm.json"
 
 rowOf : Json -> Result String Row
 rowOf doc = do
   s <- intField "sequence" doc
   t <- intField "content_type" doc
   n <- intField "length" doc
-  d <- hexField "record_sha256" doc
-  w <- match get "record" doc
-    None => Ok None
-    Some _ => map Some (hexField "record" doc)
+  d <- optionalHex "record_sha256" doc
+  w <- optionalHex "record" doc
   Ok Row {
     sequence = s,
     typeCode = t,
@@ -113,6 +121,13 @@ rowOf doc = do
     whole = w,
   }
 
+-- | The rows of the array `name` of `doc`.
+rowsOf : String -> Json -> Result String (List Row)
+rowsOf name doc = do
+  rowsJson <- field name doc
+  items <- toResult "\{name} is not an array" (asArray rowsJson)
+  traverse rowOf (toList items)
+
 vectorsOf : Json -> Result String Vectors
 vectorsOf doc = do
   key <- hexField "key" doc
@@ -120,28 +135,52 @@ vectorsOf doc = do
   content <- field "content" doc
   mul <- intField "mul" content
   add <- intField "add" content
-  rowsJson <- field "rows" doc
-  items <- toResult "rows is not an array" (asArray rowsJson)
-  rows <- traverse rowOf (toList items)
+  rows <- rowsOf "rows" doc
   Ok Vectors {
+    aead = ChaCha20Poly1305,
     keyBytes = key,
     ivBytes = iv,
     mul = mul,
     add = add,
     grid = rows,
+    foreign = [],
+  }
+
+gcmVectorsOf : Json -> Result String Vectors
+gcmVectorsOf doc = do
+  content <- field "content" doc
+  mul <- intField "mul" content
+  add <- intField "add" content
+  section <- field "tls12" doc
+  key <- hexField "key" section
+  salt <- hexField "salt" section
+  grid <- rowsOf "rows" section
+  foreign <- rowsOf "foreign" section
+  Ok Vectors {
+    aead = Aes128Gcm,
+    keyBytes = key,
+    ivBytes = salt,
+    mul = mul,
+    add = add,
+    grid = grid,
+    foreign = foreign,
   }
 
 -- | The content of a row: `n` bytes of the generator's pattern.
 contentOf : Vectors -> Int -> Bytes
 contentOf v n = contentPattern v.mul v.add n
 
--- | The key and the IV of the file, which are 32 and 12 bytes.
+-- | The key of the file, under its AEAD.
 vectorsKey : Vectors -> TrafficKey
-vectorsKey v =
-  resultOrPanic "test" (trafficKeyFromBytes ChaCha20Poly1305 v.keyBytes)
+vectorsKey v = resultOrPanic "test" (trafficKeyFromBytes v.aead v.keyBytes)
 
+-- | The IV of the file: its implicit bytes, then the zero bytes that make 12
+-- (the 8 explicit bytes of an AES-128-GCM nonce are the record's own).
 vectorsIv : Vectors -> Iv
-vectorsIv v = resultOrPanic "test" (ivFromBytes v.ivBytes)
+vectorsIv v =
+  resultOrPanic
+    "test"
+    (ivFromBytes (B.concat [v.ivBytes, zeros (12 - B.length v.ivBytes)]))
 
 -- | The state of the file's key and IV at sequence number `n`, which must
 -- be in range.
@@ -177,7 +216,7 @@ madeFailure : Vectors -> Row -> Option String
 madeFailure v r = match madeFor v r
   Err e => Some "\{labelOf r}: protect12 refused with \{debug e}"
   Ok made =>
-    if sha256 made /= r.digest then
+    if r.digest /= Some (sha256 made) then
       Some "\{labelOf r}: the digest of the record differs"
     else if r.whole == None || r.whole == Some made then
       None
@@ -726,169 +765,31 @@ test "no impl, no deriving: the module declares no impl, and Protection12 derive
 
 -- # AES-128-GCM
 
--- | One row of the AES-128-GCM file: where it was made, what it carries, the
--- digest of its record where it has one, and the record where it is written.
-data GcmRow = GcmRow {
-  gcmSequence : Int,
-  gcmTypeCode : Int,
-  gcmSize : Int,
-  gcmDigest : Option Bytes,
-  gcmWhole : Option Bytes,
-}
-
--- | The key and salt the generator sealed under, its content pattern, its
--- rows, and the rows sealed under an explicit nonce that is not the number.
-data GcmVectors = GcmVectors {
-  gcmKeyBytes : Bytes,
-  gcmSaltBytes : Bytes,
-  gcmMul : Int,
-  gcmAdd : Int,
-  gcmGrid : List GcmRow,
-  gcmForeign : List GcmRow,
-}
-
-gcmPath : Unit -> <Env "MEDAKA_ROOT"> String
-gcmPath () = underRoot "tls/test/recorded/record_vectors_gcm.json"
-
--- | The field `name` of `doc` as bytes, `None` when the row has none.
-optionalHex : String -> Json -> Result String (Option Bytes)
-optionalHex name doc = match get name doc
-  None => Ok None
-  Some _ => map Some (hexField name doc)
-
-gcmRowOf : Json -> Result String GcmRow
-gcmRowOf doc = do
-  s <- intField "sequence" doc
-  t <- intField "content_type" doc
-  n <- intField "length" doc
-  d <- optionalHex "record_sha256" doc
-  w <- optionalHex "record" doc
-  Ok GcmRow {
-    gcmSequence = s,
-    gcmTypeCode = t,
-    gcmSize = n,
-    gcmDigest = d,
-    gcmWhole = w,
-  }
-
-gcmRowsOf : String -> Json -> Result String (List GcmRow)
-gcmRowsOf name doc = do
-  rowsJson <- field name doc
-  items <- toResult "\{name} is not an array" (asArray rowsJson)
-  traverse gcmRowOf (toList items)
-
-gcmVectorsOf : Json -> Result String GcmVectors
-gcmVectorsOf doc = do
-  content <- field "content" doc
-  mul <- intField "mul" content
-  add <- intField "add" content
-  section <- field "tls12" doc
-  key <- hexField "key" section
-  salt <- hexField "salt" section
-  grid <- gcmRowsOf "rows" section
-  foreign <- gcmRowsOf "foreign" section
-  Ok GcmVectors {
-    gcmKeyBytes = key,
-    gcmSaltBytes = salt,
-    gcmMul = mul,
-    gcmAdd = add,
-    gcmGrid = grid,
-    gcmForeign = foreign,
-  }
-
-withGcm : (GcmVectors -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+-- | `gcmVectorsOf` read from its file.
+withGcm : (Vectors -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
 withGcm body = withRows (loadRows (gcmPath ()) gcmVectorsOf) body
-
--- | The content of a row: `n` bytes of the generator's pattern.
-gcmContent : GcmVectors -> Int -> Bytes
-gcmContent v n = contentPattern v.gcmMul v.gcmAdd n
-
-gcmKey : GcmVectors -> TrafficKey
-gcmKey v = resultOrPanic "test" (trafficKeyFromBytes Aes128Gcm v.gcmKeyBytes)
-
--- | The salt of the file with the 8 zero bytes that make it an `Iv`.
-gcmIv : GcmVectors -> Iv
-gcmIv v =
-  resultOrPanic
-    "test"
-    (ivFromBytes
-      (B.concat [v.gcmSaltBytes, B.fromArrayAssumeByteDomain (arrayMake 8 0)]))
-
--- | The state of the file's key and salt at sequence number `n`, which must
--- be in range.
-gcmStateAt : GcmVectors -> Int -> Protection12
-gcmStateAt v n = match protection12At (gcmKey v) (gcmIv v) n
-  Ok state => state
-  Err e => panic "gcmStateAt: \{debug e}"
-
-gcmLabel : GcmRow -> String
-gcmLabel r = "seq \{r.gcmSequence} type \{r.gcmTypeCode} len \{r.gcmSize}"
-
--- | The record `protect12` makes for a row, or its refusal.
-gcmMadeFor : GcmVectors -> GcmRow -> Result ProtectionError Bytes
-gcmMadeFor v r =
-  map
-    fst
-    (protect12
-      (gcmStateAt v r.gcmSequence)
-      (typeOfCode r.gcmTypeCode)
-      (gcmContent v r.gcmSize))
-
--- | A failure line for a row that `protect12` did not make, or `None`: the
--- digest of its record, and the bytes where the file writes them.
-gcmMadeFailure : GcmVectors -> GcmRow -> Option String
-gcmMadeFailure v r = match gcmMadeFor v r
-  Err e => Some "\{gcmLabel r}: protect12 refused with \{debug e}"
-  Ok made =>
-    if r.gcmDigest /= Some (sha256 made) then
-      Some "\{gcmLabel r}: the digest of the record differs"
-    else if r.gcmWhole == None || r.gcmWhole == Some made then
-      None
-    else
-      Some "\{gcmLabel r}: the record differs from the bytes the file writes"
-
--- | The record to read for a row: the file's bytes where it has them, else
--- the record `protect12` made, which `gcmMadeFailure` holds to the digest.
-gcmRecordFor : GcmVectors -> GcmRow -> Bytes
-gcmRecordFor v r = match r.gcmWhole
-  Some w => w
-  None => resultOrPanic "test" (mapErr debug (gcmMadeFor v r))
-
--- | A failure line for a row that `unprotect12` did not read back, or `None`.
-gcmReadFailure : GcmVectors -> GcmRow -> Option String
-gcmReadFailure v r =
-  let ct = typeOfCode r.gcmTypeCode
-  let attempt =
-    unprotect12 (gcmStateAt v r.gcmSequence) (recordOf ct (gcmRecordFor v r))
-  match attempt
-    Err e => Some "\{gcmLabel r}: unprotect12 refused with \{debug e}"
-    Ok (got, content, _) =>
-      if got == ct && content == gcmContent v r.gcmSize then
-        None
-      else
-        Some "\{gcmLabel r}: read back a different type or content"
 
 test "gcm rows: the file holds the sequence numbers 0, 1, 2^16 and 2^24 - 1, every content length of the generator, and a 16-byte key and 4-byte salt" = withGcm
   (v => expectAll [
     expectEqual
       [0, 1, 65536, gcmRecordLimit - 1]
-      (axisOf (r => r.gcmSequence) v.gcmGrid),
-    expectEqual [0, 1, 16383, 16384] (axisOf (r => r.gcmSize) v.gcmGrid),
-    expectEqual 16 (B.length v.gcmKeyBytes),
-    expectEqual 4 (B.length v.gcmSaltBytes),
+      (axisOf (r => r.sequence) v.grid),
+    expectEqual [0, 1, 16383, 16384] (axisOf (r => r.contentSize) v.grid),
+    expectEqual 16 (B.length v.keyBytes),
+    expectEqual 4 (B.length v.ivBytes),
   ])
 
 test "gcm rows: protect12 makes every generated record, by digest and by the bytes the file writes" =
-  withGcm (v => expectEqual [] (filterMap (gcmMadeFailure v) v.gcmGrid))
+  withGcm (v => expectEqual [] (filterMap (madeFailure v) v.grid))
 
 test "gcm rows: unprotect12 reads every generated record back to its type and content" =
-  withGcm (v => expectEqual [] (filterMap (gcmReadFailure v) v.gcmGrid))
+  withGcm (v => expectEqual [] (filterMap (readFailure v) v.grid))
 
 test "gcm foreign: a record sealed under an explicit nonce that is not its sequence number opens at its sequence number" = withGcm
   (v => expectAll [
-    expectEqual [0, 5] (axisOf (r => r.gcmSequence) v.gcmForeign),
-    expectEqual [] (filterMap (gcmReadFailure v) v.gcmForeign),
+    expectEqual [0, 5] (axisOf (r => r.sequence) v.foreign),
+    expectEqual [] (filterMap (readFailure v) v.foreign),
   ])
 
 -- | The explicit bytes of a record: the first 8 of its fragment.
@@ -897,8 +798,8 @@ explicitOf whole = B.take 8 (B.drop 5 whole)
 
 test "gcm send: the 8 explicit bytes of a record are its sequence number, the fragment is 8 + plaintext + 16 bytes, and the next record takes the next number" = withGcm
   (v =>
-    let content = gcmContent v 5
-    let sent n = protect12 (gcmStateAt v n) ApplicationData content
+    let content = contentOf v 5
+    let sent n = protect12 (stateAt v n) ApplicationData content
     expectAll [
       expectEqual (Ok (sequenceBytes 0, sequenceBytes 65536)) (do
         (zero, _) <- sent 0
@@ -924,30 +825,30 @@ changedExplicit whole = B.concat [
 test "gcm foreign: the same record with one explicit byte changed does not open, and nor does one opened at the next sequence number" = withGcm
   (v =>
     let failures r =
-      let whole = gcmRecordFor v r
+      let whole = recordFor v r
       let size = B.length whole - 5
       let at n bytes =
         map
           (_ => ())
-          (unprotect12
-            (gcmStateAt v n)
-            (recordOf (typeOfCode r.gcmTypeCode) bytes))
+          (unprotect12 (stateAt v n) (recordOf (typeOfCode r.typeCode) bytes))
       filter (/= Err (BadTag12 size)) [
-        at r.gcmSequence (changedExplicit whole),
-        at (r.gcmSequence + 1) whole,
+        at r.sequence (changedExplicit whole),
+        at (r.sequence + 1) whole,
       ]
-    let selected = filter (r => r.gcmSize == 40) v.gcmForeign
-    let sequences rows = axisOf (r => r.gcmSequence) rows
+    let selected = filter (r => r.contentSize == 40) v.foreign
+    let sequences rows = axisOf (r => r.sequence) rows
+    let types rows = axisOf (r => r.typeCode) rows
     expectAll [
-      expectNotEqual [] (map gcmLabel selected),
-      expectEqual (sequences v.gcmForeign) (sequences selected),
+      expectNotEqual [] (map labelOf selected),
+      expectEqual (sequences v.foreign) (sequences selected),
+      expectEqual (types v.foreign) (types selected),
       expectEqual [] (flatMap failures selected),
     ])
 
 -- | A record of type `ct` that carries `plaintext`, sealed here under the
 -- file's key and salt at sequence number `n` with the explicit bytes
 -- `explicit`, `version` in its header and in the additional data.
-gcmHostile : GcmVectors -> Int -> Bytes -> Int -> ContentType -> Bytes -> Record
+gcmHostile : Vectors -> Int -> Bytes -> Int -> ContentType -> Bytes -> Record
 gcmHostile v n explicit version ct plaintext =
   let size = B.length plaintext
   let aad = B.concat [
@@ -961,27 +862,23 @@ gcmHostile v n explicit version ct plaintext =
     |],
   ]
   let sealed = do
-    nonce <- explicitNonce (gcmIv v) explicit
-    seal (gcmKey v) nonce aad plaintext
+    nonce <- explicitNonce (vectorsIv v) explicit
+    seal (vectorsKey v) nonce aad plaintext
   Record {
     contentType = ct,
     legacyVersion = version,
     fragment = B.concat [explicit, resultOrPanic "test" (mapErr debug sealed)],
   }
 
--- | `unprotect12` of `record` at sequence number `n`.
-gcmOpenedAt : GcmVectors -> Int -> Record -> Result ProtectionError Opened
-gcmOpenedAt v n record = map opened (unprotect12 (gcmStateAt v n) record)
-
 -- | A record under the file's key with its own sequence number `n` as the
 -- explicit bytes, as this module sends them.
-gcmOwn : GcmVectors -> Int -> ContentType -> Bytes -> Record
+gcmOwn : Vectors -> Int -> ContentType -> Bytes -> Record
 gcmOwn v n ct plaintext =
   gcmHostile v n (sequenceBytes n) legacyRecordVersion ct plaintext
 
 test "gcm refuse (receive): a tag that does not verify is bad_record_mac, for each byte changed of the explicit bytes, the ciphertext and the tag; the record unchanged is read" = withGcm
   (v =>
-    let record = gcmOwn v 3 Handshake (gcmContent v 20)
+    let record = gcmOwn v 3 Handshake (contentOf v 20)
     let size = B.length record.fragment
     let changedAt i =
       B.fromArrayAssumeByteDomain
@@ -992,39 +889,39 @@ test "gcm refuse (receive): a tag that does not verify is bad_record_mac, for ea
             (B.toArray record.fragment)[j]))
     expectAll [
       expectEqual
-        (Ok (openedAs Handshake (gcmContent v 20)))
-        (gcmOpenedAt v 3 record),
+        (Ok (openedAs Handshake (contentOf v 20)))
+        (openedAt v 3 record),
       expectEqual
         []
         (filter
           (i =>
-            gcmOpenedAt v 3 { record | fragment = changedAt i }
+            openedAt v 3 { record | fragment = changedAt i }
               /= Err (BadTag12 size))
           [0..=size - 1]),
       expectEqual
         (Err (BadTag12 size))
-        (gcmOpenedAt v 3 { record | contentType = AlertContent }),
+        (openedAt v 3 { record | contentType = AlertContent }),
       expectEqual
         (Err (BadTag12 size))
-        (gcmOpenedAt v 3 { record | legacyVersion = 0x0301 }),
+        (openedAt v 3 { record | legacyVersion = 0x0301 }),
       expectEqual
-        (Ok (openedAs Handshake (gcmContent v 20)))
-        (gcmOpenedAt
+        (Ok (openedAs Handshake (contentOf v 20)))
+        (openedAt
           v
           3
-          (gcmHostile v 3 (sequenceBytes 3) 0x0301 Handshake (gcmContent v 20))),
+          (gcmHostile v 3 (sequenceBytes 3) 0x0301 Handshake (contentOf v 20))),
     ])
 
 test "gcm refuse (receive): a fragment under 24 bytes is bad_record_mac; one of 24, the empty application_data record, is read" = withGcm
   (v =>
-    let whole = gcmOwn v 0 ApplicationData (gcmContent v 0)
-    let at n = gcmOpenedAt v 0 { whole | fragment = B.take n whole.fragment }
+    let whole = gcmOwn v 0 ApplicationData (contentOf v 0)
+    let at n = openedAt v 0 { whole | fragment = B.take n whole.fragment }
     expectAll [
       expectEqual (Err (BadTag12 0)) (at 0),
       expectEqual (Err (BadTag12 8)) (at 8),
       expectEqual (Err (BadTag12 16)) (at 16),
       expectEqual (Err (BadTag12 23)) (at 23),
-      expectEqual (Ok (openedAs ApplicationData (gcmContent v 0))) (at 24),
+      expectEqual (Ok (openedAs ApplicationData (contentOf v 0))) (at 24),
     ])
 
 test "gcm refuse (receive): a fragment over 2^14 + 2048 bytes is record_overflow before any decryption; one of exactly 2^14 + 2048 is judged by its tag" = withGcm
@@ -1038,8 +935,8 @@ test "gcm refuse (receive): a fragment over 2^14 + 2048 bytes is record_overflow
       refusedWith
         (CiphertextTooLong 18433)
         RecordOverflow
-        (gcmOpenedAt v 0 (ofSize 18433)),
-      refusedWith (BadTag12 18432) BadRecordMac (gcmOpenedAt v 0 (ofSize 18432)),
+        (openedAt v 0 (ofSize 18433)),
+      refusedWith (BadTag12 18432) BadRecordMac (openedAt v 0 (ofSize 18432)),
     ])
 
 test "gcm refuse (receive): a plaintext over 2^14 bytes, opened, is record_overflow; one of exactly 2^14 is read" = withGcm
@@ -1047,15 +944,15 @@ test "gcm refuse (receive): a plaintext over 2^14 bytes, opened, is record_overf
     refusedWith
       (OpenedTooLong 16385)
       RecordOverflow
-      (gcmOpenedAt v 0 (gcmOwn v 0 ApplicationData (gcmContent v 16385))),
+      (openedAt v 0 (gcmOwn v 0 ApplicationData (contentOf v 16385))),
     expectEqual
-      (Ok (openedAs ApplicationData (gcmContent v 16384)))
-      (gcmOpenedAt v 0 (gcmOwn v 0 ApplicationData (gcmContent v 16384))),
+      (Ok (openedAs ApplicationData (contentOf v 16384)))
+      (openedAt v 0 (gcmOwn v 0 ApplicationData (contentOf v 16384))),
   ])
 
 test "gcm refuse (receive): a zero-length handshake or alert plaintext and a change_cipher_spec record are unexpected_message; an empty application_data plaintext is read" = withGcm
   (v =>
-    let empty ct = gcmOpenedAt v 0 (gcmOwn v 0 ct (gcmContent v 0))
+    let empty ct = openedAt v 0 (gcmOwn v 0 ct (contentOf v 0))
     expectAll [
       refusedWith
         (EmptyContent12 Handshake)
@@ -1070,7 +967,7 @@ test "gcm refuse (receive): a zero-length handshake or alert plaintext and a cha
         UnexpectedMessage
         (empty ChangeCipherSpec),
       expectEqual
-        (Ok (openedAs ApplicationData (gcmContent v 0)))
+        (Ok (openedAs ApplicationData (contentOf v 0)))
         (empty ApplicationData),
     ])
 
@@ -1086,8 +983,8 @@ chachaKey =
 test "gcm limit: the sequence number 2^24 is refused in both directions as the AEAD's limit, internal_error; 2^24 - 1 is made and read, then the limit is reached; ChaCha20-Poly1305 is not limited there" = withGcm
   (v =>
     let last = gcmRecordLimit - 1
-    let content = gcmContent v 5
-    let sentAt n = protect12 (gcmStateAt v n) ApplicationData content
+    let content = contentOf v 5
+    let sentAt n = protect12 (stateAt v n) ApplicationData content
     expectAll [
       expectEqual 16777216 gcmRecordLimit,
       refusedWith
@@ -1097,19 +994,19 @@ test "gcm limit: the sequence number 2^24 is refused in both directions as the A
       refusedWith
         (AeadLimitReached gcmRecordLimit)
         InternalError
-        (gcmOpenedAt v gcmRecordLimit (gcmOwn v last ApplicationData content)),
+        (openedAt v gcmRecordLimit (gcmOwn v last ApplicationData content)),
       expectEqual
         (Ok (5 + 8 + 5 + 16))
         (map (made => B.length (fst made)) (sentAt last)),
       expectEqual
         (Ok (openedAs ApplicationData content))
-        (gcmOpenedAt v last (gcmOwn v last ApplicationData content)),
+        (openedAt v last (gcmOwn v last ApplicationData content)),
       expectEqual (Err (AeadLimitReached gcmRecordLimit)) (do
         (_, next) <- sentAt last
         map (_ => ()) (protect12 next ApplicationData content)),
       expectEqual
         (Ok ())
-        (map (_ => ()) (protection12At chachaKey (gcmIv v) gcmRecordLimit)),
+        (map (_ => ()) (protection12At chachaKey (vectorsIv v) gcmRecordLimit)),
     ])
 
 -- | `python3 -I` of the AES-128-GCM generator, writing `out`.
