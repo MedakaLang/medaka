@@ -11,6 +11,7 @@ collectLibs : String -> List String -> List (String, String)
 collectLibsIn : String -> List String -> List (String, String)
 cycleChain : String -> List String -> List String
 cycleSite : MintScope -> List (String, String) -> List String -> String -> String -> <IO> Option (String, Loc)
+dependencyDecls : List (String, String) -> <IO> List (String, String)
 dropPathTriple : (String, String, List Decl) -> (String, List Decl)
 dropPrefix : Int -> String -> String
 entryHome : MintScope -> List String -> String -> <IO> ModuleHome
@@ -18,6 +19,7 @@ entryModIdOf : List (String, List Decl) -> String
 entryModuleIds : String -> String -> List String -> <IO> List String
 entrySearchRoots : String -> <IO> List String
 entryUnderRoots : List String -> String -> <IO> Option (String, String)
+fileHome : MintScope -> String -> Option (ModuleHome, String)
 fileOfModuleId : String -> String -> String
 findImportLoc : String -> List Decl -> Option Loc
 findInRoots : List String -> String -> <IO> Option (String, String)
@@ -27,8 +29,11 @@ findProjectRootOrSelf : String -> <IO> String
 findRootGo : String -> <IO> Option String
 finishCachedLoad : Ref (Map String (List Decl)) -> Result LoadError (List ModuleId, List (String, String, List Decl)) -> Result LoadError (List (String, String, List Decl))
 finishLoad : Result LoadError (List ModuleId, List (String, String, List Decl)) -> Result LoadError (List (String, String, List Decl))
+firstNamePerRoot : List (String, String) -> List (String, String)
+homeSpellingTaken : List String -> List (String, String) -> List String -> String -> ModuleHome -> List String -> <IO> Bool
 importOf : MintScope -> List (String, String) -> List String -> Decl -> <IO> (Decl, Option ImportEdge)
 importSite : MintScope -> List (String, String) -> List String -> String -> String -> <IO> (String, Option (String, Loc))
+innerPackageOf : String -> Option (String, String) -> (String, String) -> Option (String, String)
 isTestFile : String -> <IO> Bool
 joinArrow : List String -> String
 joinPathL : String -> String -> String
@@ -54,8 +59,9 @@ manifestAllowsInternal : String -> <IO> Bool
 manifestLintInternal : String -> <IO> Bool
 manifestSiteRoot : String -> <IO> Option String
 mdkBaseName : String -> Option String
+mintAt : MintScope -> String -> String -> <IO> Option (ModuleId, String)
 mintEntry : MintScope -> List String -> String -> String -> <IO> ModuleId
-mintImported : MintScope -> List (String, String) -> String -> String -> <IO> ModuleId
+mintImported : MintScope -> String -> String -> <IO> (ModuleId, String)
 mintScopeOf : List (String, String) -> List String -> <IO> MintScope
 modIdToPath : (String, String, List Decl) -> (String, String)
 moduleFileOf : List (String, String) -> List String -> String -> <IO> Option String
@@ -65,10 +71,13 @@ moduleIdsUnder : String -> String -> <IO> List String
 namesDependency : List String -> List String -> Bool
 notImportableFile : String -> List String -> String -> <IO> Option String
 notImportableMessage : String -> String -> String
+notPlainName : ModuleHome -> Bool
 noteLoadedHome : String -> String -> String -> Unit
 noteLoadedSource : String -> String -> Unit
+otherPackageHas : String -> String -> String -> String -> (String, String) -> <IO> Bool
 otherRootHas : String -> String -> String -> String -> <IO> Bool
 outerOf : String -> Option String -> String -> Option String
+packageWins : String -> Option String -> Bool
 parentDir : String -> String
 parseCachedLocated : Ref (Map String (List Decl)) -> String -> Result ParseError (List Decl)
 parsedModule : (String -> String -> Result ParseError (List Decl)) -> String -> String -> Result LoadError (List Decl)
@@ -87,14 +96,12 @@ resolveDepFile : List (String, String) -> String -> <IO> Option (String, String)
 resolveImports : MintScope -> List (String, String) -> List String -> List Decl -> <IO> (List Decl, List ImportEdge)
 retainParsed : Ref (Map String (List Decl)) -> List String -> Unit
 retainedEntries : Map String (List Decl) -> List String -> List (String, List Decl)
-revLookupRoot : String -> List (String, String) -> <IO> Option String
 rewriteDecls : MintScope -> List (String, String) -> List String -> List Decl -> <IO> List Decl
 rewriteUsePath : String -> UsePath -> UsePath
-rootSpellingTaken : List String -> List String -> String -> ModuleHome -> List String -> <IO> Bool
+rootHome : String -> (ModuleHome, String)
 scanAllowInternal : Bool -> List String -> Bool
 scanLintInternal : Bool -> List String -> Bool
 scanSiteRoot : Bool -> List String -> Option String
-searchHome : MintScope -> String -> Option (ModuleHome, String)
 segmentsUnder : String -> String -> List String
 settleLoad : List (String, String, List Decl) -> List String
 siblingSubjectId : List (String, String) -> List String -> String -> <IO> Option String

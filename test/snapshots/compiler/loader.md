@@ -1,5 +1,5 @@
 # META
-source_lines=1806
+source_lines=1896
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -679,9 +679,10 @@ parsedModule parseFn path src =
 --     loader actually parsed, and by `readDiagSrc`, which renders from it —
 --     re-reading the file after the load could race an edit and key or render
 --     the wrong content.
---   * module key -> (file, owning root) of the module a load gave that key, so
+--   * module key -> (file, home root) of the module a load gave that key, so
 --     the trust predicates (`trustedModsGo`) judge the file a module was read
---     from rather than whatever its key resolves to.
+--     from and the package the mint put it in, rather than whatever its key
+--     resolves to.  Keys are injective over a load, so each key has one row.
 -- A load that returns narrows both to that graph (`settleLoad`), so they are
 -- bounded by the graph and no graph size evicts a module mid-load.
 data LoadRecords = LoadRecords (OrdMap String) (OrdMap (String, String))
@@ -699,10 +700,10 @@ noteLoadedSource path src = match !loadedSourcesRef
     loadedSourcesRef := LoadRecords (omInsert path src sources) homes
 
 noteLoadedHome : String -> String -> String -> Unit
-noteLoadedHome key path owningRoot = match !loadedSourcesRef
+noteLoadedHome key path homeRoot = match !loadedSourcesRef
   LoadRecords sources homes =>
     loadedSourcesRef :=
-      LoadRecords sources (omInsert key (path, owningRoot) homes)
+      LoadRecords sources (omInsert key (path, homeRoot) homes)
 
 -- The source the loader last parsed for `path` (None if it never did).
 export
@@ -743,53 +744,79 @@ loadedHomes ((key, _, _) :: rest) = match loadedHomeOf key
 -- ── module ids: the mint and the import rewrite ─────────────────────────────
 --
 -- The walk follows each import to the file it resolves to and mints that
--- file's `ModuleId` (`mintImported`), so one file has one id however it is
--- spelled and whichever module imports it.  The walk dedups, detects cycles
--- and records trust by that id, never by a string, and never resolves a key
--- back to a file.  Each `DUse` is rewritten to the module's `moduleKey`, which
--- is what resolve, typecheck and eval key on.
+-- file's `ModuleId` (`mintImported`) from the realpath of the file and the
+-- load's `MintScope`, which is fixed before the walk starts.  The importing
+-- module, the import's spelling and the root that resolved it do not enter,
+-- so a file has one id in a load, with two exceptions: the entry keeps its
+-- first-root id (MedakaLang/medaka#1223), and a file whose realpath leaves
+-- every root is named by the path its import resolved, so two symlinks to it
+-- give it two ids.  The walk dedups, detects cycles and records trust by that
+-- id, never by a string, and never resolves a key back to a file.  Each `DUse`
+-- is rewritten to the module's `moduleKey`, which is what resolve, typecheck
+-- and eval key on.
 --
--- A module keeps its dotted spelling as its key unless that spelling also
--- names another module (`spellingTaken`); then it is `ModuleFile` and its key
--- is its path.  That covers a user module named like a stdlib module
--- (MedakaLang/medaka#2435), a dotted file or directory name, which
+-- A module keeps its dotted spelling as its key unless another module of the
+-- load could have that spelling (`spellingTaken`); then it is `ModuleFile`
+-- and its key is its path.  That covers a user module named like a stdlib
+-- module (MedakaLang/medaka#2435), a dotted file or directory name, which
 -- `slashToDot` cannot tell from a separator (MedakaLang/medaka#1955), a
--- spelling a declared dependency's name captures, and two unrelated search
--- roots holding one path.  The stdlib always keeps its spelling, so adding a
--- stdlib module re-keys a same-named user module.
+-- spelling the name of any dependency of the load captures, two dependency
+-- packages declared under one name, and two unrelated search roots holding
+-- one path.  The stdlib always keeps its spelling, so adding a stdlib module
+-- re-keys a same-named user module.
 
 splitDot : String -> List String
 splitDot s = splitOnChar "." s
 
--- reverse-lookup a declared dependency NAME by its resolved root path, comparing
--- REALPATH-canonicalized roots.  Two spellings of one physical directory — the
--- entry's `pc = "../parsec"` and a transitive dep's `parsec = "../parsec"`,
--- which `joinPathL` produces as DIFFERENT literal `..`-bearing strings — realpath to
--- the SAME absolute path, so the SAME dep name is chosen for both.  First match wins,
--- so the canonical name is deterministic: the entry's deps lead the list (childDeps
--- appends a crossed-into package's own deps AFTER the inherited ones), so both
--- spellings pick the same first-declared name.  `cr` is the caller's already-realpath'd
--- owning root (canonicalize once, compare against each dep root's realpath).
-revLookupRoot : String -> List (String, String) -> <IO> Option String
-revLookupRoot _ [] = None
-revLookupRoot cr ((n, dr) :: rest) =
-  if canonicalizePath dr == cr then Some n else revLookupRoot cr rest
-
--- What a load mints ids against, fixed for the whole load so a file's id
--- does not depend on which module imported it or in what order the roots are
--- listed: the canonical stdlib root (the last root the load was given), the
--- other roots canonicalized, and the names of the entry project's declared
--- dependencies.
-data MintScope = MintScope String (List String) (List String)
+-- What a load mints ids against, fixed before the walk so that a file's id
+-- does not depend on which module imported it, how the import spelled it or
+-- the order of the roots: the canonical stdlib root (the last root the load
+-- was given), the other roots canonicalized, the load's dependency packages
+-- as (name, canonical root), one per root, and every dependency name declared
+-- anywhere in the load.
+data MintScope =
+  MintScope String (List String) (List (String, String)) (List String)
 
 mintScopeOf : List (String, String) -> List String -> <IO> MintScope
-mintScopeOf _ [] = MintScope "" [] []
 mintScopeOf deps roots =
-  let cStdlib = canonicalizePath (lastOr "" roots)
+  let decls = dependencyDecls deps
+  let cStdlib = match roots
+    [] => ""
+    _ => canonicalizePath (lastOr "" roots)
   MintScope
     cStdlib
     (filter (/= cStdlib) (map canonicalizePath roots))
-    (map fst deps)
+    (firstNamePerRoot decls)
+    (sortUniqS (map fst decls))
+
+-- Every dependency declaration of a load as (name, canonical root): the entry
+-- project's `deps`, then, breadth first, the manifest of each package reached
+-- for the first time, each in declaration order.  A module resolves a
+-- dependency name only through a manifest on its path from the entry
+-- (`childDeps`), so these are all the packages the walk can cross into; they
+-- are read once, before it.  Roots are compared by realpath, so the entry's
+-- `pc = "../parsec"` and a transitive `parsec = "../parsec"` are one package.
+dependencyDecls : List (String, String) -> <IO> List (String, String)
+dependencyDecls deps = go omEmpty deps
+  where
+    go _ [] = []
+    go seen ((name, root) :: rest) =
+      let cRoot = canonicalizePath root
+      match omLookup cRoot seen
+        Some _ => (name, cRoot) :: go seen rest
+        None =>
+          (name, cRoot) :: go (omInsert cRoot name seen) (rest ++ readDeps root)
+
+-- One row per canonical root, with the first name declared for it.  The
+-- entry's declarations come first, so a package the entry declares is spelled
+-- by the entry's name for it.
+firstNamePerRoot : List (String, String) -> List (String, String)
+firstNamePerRoot decls = go omEmpty decls
+  where
+    go _ [] = []
+    go seen ((name, cRoot) :: rest) = match omLookup cRoot seen
+      Some _ => go seen rest
+      None => (name, cRoot) :: go (omInsert cRoot name seen) rest
 
 -- `cPath` below the canonical root `cRoot` as segments, `.mdk` dropped: the
 -- segments `moduleIdOfPath [cRoot] cPath` joins with dots.
@@ -797,42 +824,64 @@ segmentsUnder : String -> String -> List String
 segmentsUnder cRoot cPath =
   splitOnChar "/" (stripMdk (relUnderRoots [cRoot] cPath))
 
--- The id of the file at `path`, which an import resolved under `owningRoot`
--- with the module's `deps` in force.  The owning root and the file are
--- realpath-canonicalized first, so a file reached under two dependency names
--- or two search-root spellings gets one id.  A file outside every dependency
--- is the stdlib's when it lies under the stdlib root, else it is measured from
--- the outermost search root containing it, so `src/util.mdk` under a project
--- root is `src.util` whether it was imported as `util` from `src/` or as
--- `src.util`, and the stdlib stays bare even inside a project tree.
-mintImported : MintScope ->
-  List (String, String) ->
-  String ->
-  String ->
-  <IO> ModuleId
-mintImported scope deps path owningRoot =
+-- The id of the file at `path`, which an import resolved under `owningRoot`,
+-- and the canonical root of its home, which trust judges.  The id is read
+-- from the file's realpath (`fileHome`), not from `owningRoot`.  A file whose
+-- realpath leaves every root, through a symlinked directory or file, is named
+-- by the path the import resolved with its root canonicalized, so it keeps
+-- the spelling it was imported by.
+mintImported : MintScope -> String -> String -> <IO> (ModuleId, String)
+mintImported scope path owningRoot =
   let cPath = canonicalizePath path
-  match revLookupRoot (canonicalizePath owningRoot) deps
-    Some name =>
-      let cOwn = canonicalizePath owningRoot
-      spelledOrFile
-        scope
-        cPath
-        (ModuleAt (DependencyHome name cOwn) (segmentsUnder cOwn cPath))
-    None => match searchHome scope cPath
-      Some (home, cRoot) =>
-        spelledOrFile scope cPath (ModuleAt home (segmentsUnder cRoot cPath))
-      None => ModuleFile cPath
+  match mintAt scope cPath cPath
+    Some minted => minted
+    None =>
+      let spelled =
+        "\{canonicalizePath owningRoot}/\{relUnderRoots [owningRoot] path}"
+      optionOr (ModuleFile cPath, owningRoot) (mintAt scope cPath spelled)
 
--- The home of a file outside every dependency, with the root it is measured
--- from: the stdlib's, or the outermost search root containing it.  The roots
--- containing one file all lie on its path, so their order does not matter.
-searchHome : MintScope -> String -> Option (ModuleHome, String)
-searchHome (MintScope cStdlib roots _) cPath =
-  if cStdlib /= "" && underDir cStdlib cPath then
+-- The id of the file at the canonical path `cPath`, measured at `at`, which
+-- is `cPath` itself or an import's spelling of it, with the root of its home.
+-- `None` when no root holds `at`.
+mintAt : MintScope -> String -> String -> <IO> Option (ModuleId, String)
+mintAt scope cPath at =
+  map
+    ((home, cRoot) => (
+      spelledOrFile scope cPath (ModuleAt home (segmentsUnder cRoot at)),
+      cRoot,
+    ))
+    (fileHome scope at)
+
+-- The home of the file at `at` and the root its segments are measured from:
+-- the stdlib's when it lies under the stdlib root; else the innermost
+-- dependency package holding it, unless the outermost search root holding it
+-- is that package's root or lies inside it; else that outermost search root.
+-- Every root holding one file lies on its path, so neither the order of the
+-- roots nor the root an import resolved under decides the home: a dependency
+-- inside the project tree is the dependency's whether it was imported by its
+-- name or by its directory, and `src/util.mdk` under a project root is
+-- `src.util` whether it was imported as `util` from `src/` or as `src.util`.
+fileHome : MintScope -> String -> Option (ModuleHome, String)
+fileHome (MintScope cStdlib roots packages _) at =
+  if cStdlib /= "" && underDir cStdlib at then
     Some (StdlibHome, cStdlib)
   else
-    map (r => (RootHome r, r)) (fold (outerOf cPath) None roots)
+    let search = fold (outerOf at) None roots
+    match fold (innerPackageOf at) None packages
+      Some (name, cRoot) =>
+        if packageWins cRoot search then
+          Some (DependencyHome name cRoot, cRoot)
+        else
+          map rootHome search
+      None => map rootHome search
+
+rootHome : String -> (ModuleHome, String)
+rootHome r = (RootHome r, r)
+
+-- Both roots hold the file, so the longer one lies inside the other.
+packageWins : String -> Option String -> Bool
+packageWins _ None = True
+packageWins cRoot (Some r) = stringLength cRoot > stringLength r
 
 outerOf : String -> Option String -> String -> Option String
 outerOf cPath best r =
@@ -841,6 +890,18 @@ outerOf cPath best r =
   else match best
     Some b => if stringLength b <= stringLength r then best else Some r
     None => Some r
+
+innerPackageOf : String ->
+  Option (String, String) ->
+  (String, String) ->
+  Option (String, String)
+innerPackageOf cPath best (name, cRoot) =
+  if not (underDir cRoot cPath) then
+    best
+  else match best
+    Some (_, b) =>
+      if stringLength b >= stringLength cRoot then best else Some (name, cRoot)
+    None => Some (name, cRoot)
 
 -- The entry's id: its path below the first root containing it, as the entry
 -- has always been keyed (MedakaLang/medaka#1223 keeps that convention).
@@ -855,7 +916,7 @@ mintEntry scope roots entry path =
     spelledOrFile scope (canonicalizePath path) id
 
 entryHome : MintScope -> List String -> String -> <IO> ModuleHome
-entryHome (MintScope cStdlib _ _) roots0 entry = go roots0
+entryHome (MintScope cStdlib _ _ _) roots0 entry = go roots0
   where
     go [] = RootHome ""
     go (r :: rs) =
@@ -865,41 +926,53 @@ entryHome (MintScope cStdlib _ _) roots0 entry = go roots0
       else
         go rs
 
--- `id` when its dotted spelling names this module alone, else the file's own
--- path (see the section comment).
+-- `id` when its dotted spelling can name this module alone, else the file's
+-- own path (see the section comment).
 spelledOrFile : MintScope -> String -> ModuleId -> <IO> ModuleId
 spelledOrFile scope cPath id =
   if spellingTaken scope cPath id then ModuleFile cPath else id
 
 -- Whether the dotted spelling of `id`, the module at `cPath`, cannot be its
--- key: (a) a segment holds a dot, so the spelling reads as a deeper path;
--- (b) the stdlib has a module of that spelling and this is not it; (c) its
--- first segment names a declared dependency, whose modules are spelled that
--- way; (d) another search root, not inside this module's own root, holds a
--- different file at that path.
+-- key because another module of the load could be spelled that way: (a) a
+-- segment holds a dot, or the dependency name it is spelled under is not a
+-- plain name, so the spelling reads as another path; (b) the stdlib has a
+-- module of that spelling and this is not it; (c) it is a search root's
+-- module whose first segment names a dependency declared anywhere in the
+-- load; (d) another search root, not inside this module's own root, holds a
+-- different file at that path; (e) another dependency package spelled by the
+-- same name holds a different file at that path.
 spellingTaken : MintScope -> String -> ModuleId -> <IO> Bool
 spellingTaken _ _ (ModuleFile _) = False
-spellingTaken (MintScope cStdlib roots depNames) cPath (ModuleAt home segments) =
+spellingTaken (MintScope cStdlib roots packages depNames) cPath (ModuleAt home segments) =
   let s = moduleKey (ModuleAt home segments)
   any (seg => Str.contains "." seg) segments
+    || notPlainName home
     || home /= StdlibHome && stdlibHas cStdlib s
-    || rootSpellingTaken roots depNames cPath home segments
+    || homeSpellingTaken roots packages depNames cPath home segments
+
+notPlainName : ModuleHome -> Bool
+notPlainName (DependencyHome name _) =
+  name == "" || Str.contains "." name || Str.contains "/" name
+notPlainName _ = False
 
 stdlibHas : String -> String -> <IO> Bool
 stdlibHas cStdlib s = cStdlib /= "" && fileExists (fileOfModuleId cStdlib s)
 
--- Rules (c) and (d) of `spellingTaken`, which only a search root's module
--- can break.
-rootSpellingTaken : List String ->
+-- Rules (c) to (e) of `spellingTaken`, which compare a module with the other
+-- roots of its kind.
+homeSpellingTaken : List String ->
+  List (String, String) ->
   List String ->
   String ->
   ModuleHome ->
   List String ->
   <IO> Bool
-rootSpellingTaken roots depNames cPath (RootHome own) segments =
+homeSpellingTaken roots _ depNames cPath (RootHome own) segments =
   namesDependency depNames segments
     || any (otherRootHas own cPath (joinDot segments)) roots
-rootSpellingTaken _ _ _ _ _ = False
+homeSpellingTaken _ packages _ cPath (DependencyHome name own) segments =
+  any (otherPackageHas name own cPath (joinDot segments)) packages
+homeSpellingTaken _ _ _ _ StdlibHome _ = False
 
 namesDependency : List String -> List String -> Bool
 namesDependency depNames (first :: _ :: _) = contains first depNames
@@ -915,6 +988,18 @@ otherRootHas own cPath s r =
     && fileExists p
     && canonicalizePath p /= cPath
 
+-- `(n, r)` is a dependency package other than `own` spelled `name`, holding a
+-- file at `s` other than `cPath`.
+otherPackageHas : String ->
+  String ->
+  String ->
+  String ->
+  (String, String) ->
+  <IO> Bool
+otherPackageHas name own cPath s (n, r) =
+  let p = fileOfModuleId r s
+  n == name && r /= own && fileExists p && canonicalizePath p /= cPath
+
 -- The key a load with `deps` and the search `roots` (the stdlib root last)
 -- gives the module in the file at `path` when an import reaches it: the
 -- mint's own answer, so a file whose dotted spelling names another module is
@@ -923,14 +1008,15 @@ otherRootHas own cPath s r =
 -- test driver for a single-file target (MedakaLang/medaka#1223 keeps the
 -- entry's own first-root key, `mintEntry`).  A caller with one root and no
 -- stdlib passes that root alone; its files then keep their dotted spellings,
--- except one with a dot in a segment.
+-- except one with a dot in a segment.  A file outside every root has no
+-- spelling here and is keyed by its path.
 export
 canonicalPathId : List (String, String) -> List String -> String -> <IO> String
 canonicalPathId deps roots path =
   let scope = mintScopeOf deps roots
   let cPath = canonicalizePath path
-  match searchHome scope cPath
-    Some (_, cRoot) => moduleKey (mintImported scope deps cPath cRoot)
+  match mintAt scope cPath cPath
+    Some (id, _) => moduleKey id
     None => moduleKey (ModuleFile cPath)
 
 -- The file an `import` spelled `spelling` reads in a load with `deps` and the
@@ -992,9 +1078,11 @@ rewriteUsePath c (UseGroup _ ms) = UseGroup (splitDot c) ms
 rewriteUsePath c (UseWild _) = UseWild (splitDot c)
 rewriteUsePath c (UseAlias _ a) = UseAlias (splitDot c) a
 
--- An import as the walk follows it: the module it resolved to, with the file
--- and the root it was found under, or the spelling that resolved to nothing.
-data ImportEdge = EdgeTo ModuleId String String | EdgeMissing String
+-- An import as the walk follows it: the module it resolved to, with the file,
+-- the root it was found under (its own imports resolve there first) and the
+-- root of its home (trust judges that one), or the spelling that resolved to
+-- nothing.
+data ImportEdge = EdgeTo ModuleId String String String | EdgeMissing String
 
 -- One decl with its imports resolved: a `DUse` is rewritten to the key of the
 -- module it resolves to (unchanged when the key is its own spelling) and
@@ -1013,14 +1101,14 @@ importOf scope deps roots (DUse exported path loc) =
   else match findModuleFile deps roots m
     None => (DUse exported path loc, Some (EdgeMissing m))
     Some (file, owningRoot) =>
-      let id = mintImported scope deps file owningRoot
+      let (id, homeRoot) = mintImported scope file owningRoot
       let key = moduleKey id
       let use =
         if key == m then
           DUse exported path loc
         else
           DUse exported (rewriteUsePath key path) loc
-      (use, Some (EdgeTo id file owningRoot))
+      (use, Some (EdgeTo id file owningRoot homeRoot))
 importOf _ _ _ d = (d, None)
 
 -- A module's decls with every import rewritten, and its edges in import order.
@@ -1160,12 +1248,12 @@ childDeps deps owningRoot roots =
 -- security boundary: a user who wants the kernels can write the key, exactly as
 -- they can pass the flag.  The point is that they must do so on purpose.
 --
--- Judges the file each module was read from and the root it was found under,
--- as the load recorded them (`moduleHomeOf`), against the trusted set — never
--- the name: a user `array.mdk` and the stdlib's `array` are different files.
--- Realpath-canonicalize BOTH sides (`revLookupRoot`'s pattern for the "two
--- spellings, one physical dir" problem — `owningRoot` may be a RELATIVE
--- `roots` entry while the physical dir is absolute) so the comparison is
+-- Judges the file each module was read from and the root of its home, as the
+-- load recorded them (`moduleHomeOf`), against the trusted set — never the
+-- name: a user `array.mdk` and the stdlib's `array` are different files, and a
+-- dependency inside the project tree is the dependency's whichever spelling
+-- imported it.  Realpath-canonicalize BOTH sides (a `roots` entry may be
+-- RELATIVE while the physical dir is absolute) so the comparison is
 -- spelling-independent.
 export
 projectTrustedMods : String ->
@@ -1368,7 +1456,7 @@ lineValueIsTrue t = match splitOnChar "#" (rawValAfterEq t)
   value :: _ => Str.trimAscii value == "true"
   [] => False
 
--- A module is trusted when the root it resolved under is a trusted root, or
+-- A module is trusted when the root of its home is a trusted root, or
 -- when its file lies anywhere under `stdlibRoot`. The second arm is what
 -- trusts a nested stdlib module (`stdlib/crypto/hmac.mdk`) checked as the
 -- entry: its own directory comes first in `roots`, so it resolves under
@@ -1385,8 +1473,8 @@ trustedModsGo deps roots stdlibRoot trustedRoots xs0 = go xs0
     go (m :: ms) =
       let rest = go ms
       match moduleHomeOf deps roots m
-        Some (path, owningRoot) =>
-          if contains (canonicalizePath owningRoot) trustedRoots
+        Some (path, homeRoot) =>
+          if contains (canonicalizePath homeRoot) trustedRoots
             || underDir
               (canonicalizePath stdlibRoot)
               (canonicalizePath path) then
@@ -1395,8 +1483,8 @@ trustedModsGo deps roots stdlibRoot trustedRoots xs0 = go xs0
             rest
         None => rest
 
--- The file the module keyed `key` was read from and the root it was found
--- under, as the last load recorded them.  A key that load did not produce
+-- The file the module keyed `key` was read from and the root of its home, as
+-- the last load recorded them.  A key that load did not produce
 -- (a graph the caller assembled some other way) is resolved as an import
 -- spelling with `deps`/`roots`.
 moduleHomeOf : List (String, String) ->
@@ -1508,7 +1596,7 @@ testImportViolation : MintScope ->
   String ->
   ImportEdge ->
   <IO> Option LoadError
-testImportViolation scope deps roots importer (EdgeTo id path _) =
+testImportViolation scope deps roots importer (EdgeTo id path _ _) =
   if importer == "" || not (isTestFile path) || isTestFile importer then
     None
   else
@@ -1572,7 +1660,7 @@ visitModChecked _ _ scope deps roots _ _ _ importer (EdgeMissing m) =
           (notImportableMessage m file)
           importer
           (snd (importSite scope deps roots importer m)))
-visitModChecked parseFn read scope deps roots stack visited acc importer (EdgeTo id path owningRoot) =
+visitModChecked parseFn read scope deps roots stack visited acc importer (EdgeTo id path owningRoot homeRoot) =
   let key = moduleKey id
   if elem id visited then
     Ok (visited, acc)
@@ -1584,7 +1672,7 @@ visitModChecked parseFn read scope deps roots stack visited acc importer (EdgeTo
         (cycleSite scope deps roots importer key))
   else do
     prog <- readModuleAt parseFn read path
-    let _ = noteLoadedHome key path owningRoot
+    let _ = noteLoadedHome key path homeRoot
     let croots = childRoots owningRoot roots
     let cdeps = childDeps deps owningRoot roots
     let (prog2, edges) = resolveImports scope cdeps croots prog
@@ -1660,11 +1748,13 @@ walkFromEntry parseFn read entry roots =
   let deps = readDeps (findProjectRootOrSelf (parentDir entry))
   let scope = mintScopeOf deps roots
   let edge = match entryUnderRoots roots entry
-    Some (path, root) => EdgeTo (mintEntry scope roots entry path) path root
+    Some (path, root) =>
+      EdgeTo (mintEntry scope roots entry path) path root root
     None =>
       let spelled = moduleIdOfPath roots entry
       match findModuleFile deps roots spelled
-        Some (path, root) => EdgeTo (mintEntry scope roots entry path) path root
+        Some (path, root) =>
+          EdgeTo (mintEntry scope roots entry path) path root root
         None => EdgeMissing spelled
   visitModF parseFn read scope deps roots [] [] [] "" edge
 
@@ -1950,7 +2040,7 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DTypeSig false "noteLoadedSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))
 (DFunDef false "noteLoadedSource" ((PVar "path") (PVar "src")) (EMatch (EUnOp "!" (EVar "loadedSourcesRef")) (arm (PCon "LoadRecords" (PVar "sources") (PVar "homes")) () (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (EApp (EApp (EVar "LoadRecords") (EApp (EApp (EApp (EVar "omInsert") (EVar "path")) (EVar "src")) (EVar "sources"))) (EVar "homes"))))))
 (DTypeSig false "noteLoadedHome" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit")))))
-(DFunDef false "noteLoadedHome" ((PVar "key") (PVar "path") (PVar "owningRoot")) (EMatch (EUnOp "!" (EVar "loadedSourcesRef")) (arm (PCon "LoadRecords" (PVar "sources") (PVar "homes")) () (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (EApp (EApp (EVar "LoadRecords") (EVar "sources")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ETuple (EVar "path") (EVar "owningRoot"))) (EVar "homes")))))))
+(DFunDef false "noteLoadedHome" ((PVar "key") (PVar "path") (PVar "homeRoot")) (EMatch (EUnOp "!" (EVar "loadedSourcesRef")) (arm (PCon "LoadRecords" (PVar "sources") (PVar "homes")) () (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (EApp (EApp (EVar "LoadRecords") (EVar "sources")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ETuple (EVar "path") (EVar "homeRoot"))) (EVar "homes")))))))
 (DTypeSig true "loadedSourceOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "loadedSourceOf" ((PVar "path")) (EMatch (EUnOp "!" (EVar "loadedSourcesRef")) (arm (PCon "LoadRecords" (PVar "sources") PWild) () (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")))))
 (DTypeSig false "loadedHomeOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
@@ -1965,42 +2055,57 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DFunDef false "loadedHomes" ((PCons (PTuple (PVar "key") PWild PWild) (PVar "rest"))) (EMatch (EApp (EVar "loadedHomeOf") (EVar "key")) (arm (PCon "Some" (PVar "home")) () (EBinOp "::" (ETuple (EVar "key") (EVar "home")) (EApp (EVar "loadedHomes") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "loadedHomes") (EVar "rest")))))
 (DTypeSig false "splitDot" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "splitDot" ((PVar "s")) (EApp (EApp (EVar "splitOnChar") (ELit (LString "."))) (EVar "s")))
-(DTypeSig false "revLookupRoot" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "revLookupRoot" (PWild (PList)) (EVar "None"))
-(DFunDef false "revLookupRoot" ((PVar "cr") (PCons (PTuple (PVar "n") (PVar "dr")) (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "canonicalizePath") (EVar "dr")) (EVar "cr")) (EApp (EVar "Some") (EVar "n")) (EApp (EApp (EVar "revLookupRoot") (EVar "cr")) (EVar "rest"))))
-(DData Private "MintScope" () ((variant "MintScope" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))) ())
+(DData Private "MintScope" () ((variant "MintScope" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DTypeSig false "mintScopeOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "MintScope")))))
-(DFunDef false "mintScopeOf" (PWild (PList)) (EApp (EApp (EApp (EVar "MintScope") (ELit (LString ""))) (EListLit)) (EListLit)))
-(DFunDef false "mintScopeOf" ((PVar "deps") (PVar "roots")) (EBlock (DoLet false false (PVar "cStdlib") (EApp (EVar "canonicalizePath") (EApp (EApp (EVar "lastOr") (ELit (LString ""))) (EVar "roots")))) (DoExpr (EApp (EApp (EApp (EVar "MintScope") (EVar "cStdlib")) (EApp (EApp (EVar "filter") (ELam ((PVar "_s")) (EBinOp "/=" (EVar "_s") (EVar "cStdlib")))) (EApp (EApp (EVar "map") (EVar "canonicalizePath")) (EVar "roots")))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "deps"))))))
+(DFunDef false "mintScopeOf" ((PVar "deps") (PVar "roots")) (EBlock (DoLet false false (PVar "decls") (EApp (EVar "dependencyDecls") (EVar "deps"))) (DoLet false false (PVar "cStdlib") (EMatch (EVar "roots") (arm (PList) () (ELit (LString ""))) (arm PWild () (EApp (EVar "canonicalizePath") (EApp (EApp (EVar "lastOr") (ELit (LString ""))) (EVar "roots")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "MintScope") (EVar "cStdlib")) (EApp (EApp (EVar "filter") (ELam ((PVar "_s")) (EBinOp "/=" (EVar "_s") (EVar "cStdlib")))) (EApp (EApp (EVar "map") (EVar "canonicalizePath")) (EVar "roots")))) (EApp (EVar "firstNamePerRoot") (EVar "decls"))) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "decls")))))))
+(DTypeSig false "dependencyDecls" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "dependencyDecls" ((PVar "deps")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PTuple (PVar "name") (PVar "root")) (PVar "rest"))) (EBlock (DoLet false false (PVar "cRoot") (EApp (EVar "canonicalizePath") (EVar "root"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "cRoot")) (EVar "seen")) (arm (PCon "Some" PWild) () (EBinOp "::" (ETuple (EVar "name") (EVar "cRoot")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")))) (arm (PCon "None") () (EBinOp "::" (ETuple (EVar "name") (EVar "cRoot")) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "cRoot")) (EVar "name")) (EVar "seen"))) (EBinOp "++" (EVar "rest") (EApp (EVar "readDeps") (EVar "root")))))))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "deps"))))
+(DTypeSig false "firstNamePerRoot" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "firstNamePerRoot" ((PVar "decls")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PTuple (PVar "name") (PVar "cRoot")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "cRoot")) (EVar "seen")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (arm (PCon "None") () (EBinOp "::" (ETuple (EVar "name") (EVar "cRoot")) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "cRoot")) (EVar "name")) (EVar "seen"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "decls"))))
 (DTypeSig false "segmentsUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "segmentsUnder" ((PVar "cRoot") (PVar "cPath")) (EApp (EApp (EVar "splitOnChar") (ELit (LString "/"))) (EApp (EVar "stripMdk") (EApp (EApp (EVar "relUnderRoots") (EListLit (EVar "cRoot"))) (EVar "cPath")))))
-(DTypeSig false "mintImported" (TyFun (TyCon "MintScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ModuleId")))))))
-(DFunDef false "mintImported" ((PVar "scope") (PVar "deps") (PVar "path") (PVar "owningRoot")) (EBlock (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "revLookupRoot") (EApp (EVar "canonicalizePath") (EVar "owningRoot"))) (EVar "deps")) (arm (PCon "Some" (PVar "name")) () (EBlock (DoLet false false (PVar "cOwn") (EApp (EVar "canonicalizePath") (EVar "owningRoot"))) (DoExpr (EApp (EApp (EApp (EVar "spelledOrFile") (EVar "scope")) (EVar "cPath")) (EApp (EApp (EVar "ModuleAt") (EApp (EApp (EVar "DependencyHome") (EVar "name")) (EVar "cOwn"))) (EApp (EApp (EVar "segmentsUnder") (EVar "cOwn")) (EVar "cPath"))))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "searchHome") (EVar "scope")) (EVar "cPath")) (arm (PCon "Some" (PTuple (PVar "home") (PVar "cRoot"))) () (EApp (EApp (EApp (EVar "spelledOrFile") (EVar "scope")) (EVar "cPath")) (EApp (EApp (EVar "ModuleAt") (EVar "home")) (EApp (EApp (EVar "segmentsUnder") (EVar "cRoot")) (EVar "cPath"))))) (arm (PCon "None") () (EApp (EVar "ModuleFile") (EVar "cPath")))))))))
-(DTypeSig false "searchHome" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleHome") (TyCon "String"))))))
-(DFunDef false "searchHome" ((PCon "MintScope" (PVar "cStdlib") (PVar "roots") PWild) (PVar "cPath")) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "cStdlib") (ELit (LString ""))) (EApp (EApp (EVar "underDir") (EVar "cStdlib")) (EVar "cPath"))) (EApp (EVar "Some") (ETuple (EVar "StdlibHome") (EVar "cStdlib"))) (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EApp (EVar "RootHome") (EVar "r")) (EVar "r")))) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "outerOf") (EVar "cPath"))) (EVar "None")) (EVar "roots")))))
+(DTypeSig false "mintImported" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "ModuleId") (TyCon "String")))))))
+(DFunDef false "mintImported" ((PVar "scope") (PVar "path") (PVar "owningRoot")) (EBlock (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EVar "cPath")) (arm (PCon "Some" (PVar "minted")) () (EVar "minted")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "spelled") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "canonicalizePath") (EVar "owningRoot")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "relUnderRoots") (EListLit (EVar "owningRoot"))) (EVar "path")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EVar "optionOr") (ETuple (EApp (EVar "ModuleFile") (EVar "cPath")) (EVar "owningRoot"))) (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EVar "spelled"))))))))))
+(DTypeSig false "mintAt" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleId") (TyCon "String"))))))))
+(DFunDef false "mintAt" ((PVar "scope") (PVar "cPath") (PVar "at")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "home") (PVar "cRoot"))) (ETuple (EApp (EApp (EApp (EVar "spelledOrFile") (EVar "scope")) (EVar "cPath")) (EApp (EApp (EVar "ModuleAt") (EVar "home")) (EApp (EApp (EVar "segmentsUnder") (EVar "cRoot")) (EVar "at")))) (EVar "cRoot")))) (EApp (EApp (EVar "fileHome") (EVar "scope")) (EVar "at"))))
+(DTypeSig false "fileHome" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleHome") (TyCon "String"))))))
+(DFunDef false "fileHome" ((PCon "MintScope" (PVar "cStdlib") (PVar "roots") (PVar "packages") PWild) (PVar "at")) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "cStdlib") (ELit (LString ""))) (EApp (EApp (EVar "underDir") (EVar "cStdlib")) (EVar "at"))) (EApp (EVar "Some") (ETuple (EVar "StdlibHome") (EVar "cStdlib"))) (EBlock (DoLet false false (PVar "search") (EApp (EApp (EApp (EVar "fold") (EApp (EVar "outerOf") (EVar "at"))) (EVar "None")) (EVar "roots"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "fold") (EApp (EVar "innerPackageOf") (EVar "at"))) (EVar "None")) (EVar "packages")) (arm (PCon "Some" (PTuple (PVar "name") (PVar "cRoot"))) () (EIf (EApp (EApp (EVar "packageWins") (EVar "cRoot")) (EVar "search")) (EApp (EVar "Some") (ETuple (EApp (EApp (EVar "DependencyHome") (EVar "name")) (EVar "cRoot")) (EVar "cRoot"))) (EApp (EApp (EVar "map") (EVar "rootHome")) (EVar "search")))) (arm (PCon "None") () (EApp (EApp (EVar "map") (EVar "rootHome")) (EVar "search"))))))))
+(DTypeSig false "rootHome" (TyFun (TyCon "String") (TyTuple (TyCon "ModuleHome") (TyCon "String"))))
+(DFunDef false "rootHome" ((PVar "r")) (ETuple (EApp (EVar "RootHome") (EVar "r")) (EVar "r")))
+(DTypeSig false "packageWins" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Bool"))))
+(DFunDef false "packageWins" (PWild (PCon "None")) (EVar "True"))
+(DFunDef false "packageWins" ((PVar "cRoot") (PCon "Some" (PVar "r"))) (EBinOp ">" (EApp (EVar "stringLength") (EVar "cRoot")) (EApp (EVar "stringLength") (EVar "r"))))
 (DTypeSig false "outerOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "outerOf" ((PVar "cPath") (PVar "best") (PVar "r")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "underDir") (EVar "r")) (EVar "cPath"))) (EVar "best") (EMatch (EVar "best") (arm (PCon "Some" (PVar "b")) () (EIf (EBinOp "<=" (EApp (EVar "stringLength") (EVar "b")) (EApp (EVar "stringLength") (EVar "r"))) (EVar "best") (EApp (EVar "Some") (EVar "r")))) (arm (PCon "None") () (EApp (EVar "Some") (EVar "r"))))))
+(DTypeSig false "innerPackageOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "innerPackageOf" ((PVar "cPath") (PVar "best") (PTuple (PVar "name") (PVar "cRoot"))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "underDir") (EVar "cRoot")) (EVar "cPath"))) (EVar "best") (EMatch (EVar "best") (arm (PCon "Some" (PTuple PWild (PVar "b"))) () (EIf (EBinOp ">=" (EApp (EVar "stringLength") (EVar "b")) (EApp (EVar "stringLength") (EVar "cRoot"))) (EVar "best") (EApp (EVar "Some") (ETuple (EVar "name") (EVar "cRoot"))))) (arm (PCon "None") () (EApp (EVar "Some") (ETuple (EVar "name") (EVar "cRoot")))))))
 (DTypeSig false "mintEntry" (TyFun (TyCon "MintScope") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ModuleId")))))))
 (DFunDef false "mintEntry" ((PVar "scope") (PVar "roots") (PVar "entry") (PVar "path")) (EBlock (DoLet false false (PVar "segments") (EApp (EApp (EVar "splitOnChar") (ELit (LString "/"))) (EApp (EVar "stripMdk") (EApp (EApp (EVar "relUnderRoots") (EVar "roots")) (EVar "entry"))))) (DoLet false false (PVar "id") (EApp (EApp (EVar "ModuleAt") (EApp (EApp (EApp (EVar "entryHome") (EVar "scope")) (EVar "roots")) (EVar "entry"))) (EVar "segments"))) (DoExpr (EIf (EBinOp "==" (EVar "entry") (EVar "stdinEntry")) (EVar "id") (EApp (EApp (EApp (EVar "spelledOrFile") (EVar "scope")) (EApp (EVar "canonicalizePath") (EVar "path"))) (EVar "id"))))))
 (DTypeSig false "entryHome" (TyFun (TyCon "MintScope") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ModuleHome"))))))
-(DFunDef false "entryHome" ((PCon "MintScope" (PVar "cStdlib") PWild PWild) (PVar "roots0") (PVar "entry")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "RootHome") (ELit (LString "")))) (clause ((PCons (PVar "r") (PVar "rs"))) (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString "/")))) (EVar "entry")) (EBlock (DoLet false false (PVar "cr") (EApp (EVar "canonicalizePath") (EVar "r"))) (DoExpr (EIf (EBinOp "==" (EVar "cr") (EVar "cStdlib")) (EVar "StdlibHome") (EApp (EVar "RootHome") (EVar "cr"))))) (EApp (EVar "go") (EVar "rs")))))) (EApp (EVar "go") (EVar "roots0"))))
+(DFunDef false "entryHome" ((PCon "MintScope" (PVar "cStdlib") PWild PWild PWild) (PVar "roots0") (PVar "entry")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "RootHome") (ELit (LString "")))) (clause ((PCons (PVar "r") (PVar "rs"))) (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString "/")))) (EVar "entry")) (EBlock (DoLet false false (PVar "cr") (EApp (EVar "canonicalizePath") (EVar "r"))) (DoExpr (EIf (EBinOp "==" (EVar "cr") (EVar "cStdlib")) (EVar "StdlibHome") (EApp (EVar "RootHome") (EVar "cr"))))) (EApp (EVar "go") (EVar "rs")))))) (EApp (EVar "go") (EVar "roots0"))))
 (DTypeSig false "spelledOrFile" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "ModuleId") (TyEffect ("IO") None (TyCon "ModuleId"))))))
 (DFunDef false "spelledOrFile" ((PVar "scope") (PVar "cPath") (PVar "id")) (EIf (EApp (EApp (EApp (EVar "spellingTaken") (EVar "scope")) (EVar "cPath")) (EVar "id")) (EApp (EVar "ModuleFile") (EVar "cPath")) (EVar "id")))
 (DTypeSig false "spellingTaken" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "ModuleId") (TyEffect ("IO") None (TyCon "Bool"))))))
 (DFunDef false "spellingTaken" (PWild PWild (PCon "ModuleFile" PWild)) (EVar "False"))
-(DFunDef false "spellingTaken" ((PCon "MintScope" (PVar "cStdlib") (PVar "roots") (PVar "depNames")) (PVar "cPath") (PCon "ModuleAt" (PVar "home") (PVar "segments"))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "moduleKey") (EApp (EApp (EVar "ModuleAt") (EVar "home")) (EVar "segments")))) (DoExpr (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "any") (ELam ((PVar "seg")) (EApp (EApp (EVar "Str.contains") (ELit (LString "."))) (EVar "seg")))) (EVar "segments")) (EBinOp "&&" (EBinOp "/=" (EVar "home") (EVar "StdlibHome")) (EApp (EApp (EVar "stdlibHas") (EVar "cStdlib")) (EVar "s")))) (EApp (EApp (EApp (EApp (EApp (EVar "rootSpellingTaken") (EVar "roots")) (EVar "depNames")) (EVar "cPath")) (EVar "home")) (EVar "segments"))))))
+(DFunDef false "spellingTaken" ((PCon "MintScope" (PVar "cStdlib") (PVar "roots") (PVar "packages") (PVar "depNames")) (PVar "cPath") (PCon "ModuleAt" (PVar "home") (PVar "segments"))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "moduleKey") (EApp (EApp (EVar "ModuleAt") (EVar "home")) (EVar "segments")))) (DoExpr (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "any") (ELam ((PVar "seg")) (EApp (EApp (EVar "Str.contains") (ELit (LString "."))) (EVar "seg")))) (EVar "segments")) (EApp (EVar "notPlainName") (EVar "home"))) (EBinOp "&&" (EBinOp "/=" (EVar "home") (EVar "StdlibHome")) (EApp (EApp (EVar "stdlibHas") (EVar "cStdlib")) (EVar "s")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "homeSpellingTaken") (EVar "roots")) (EVar "packages")) (EVar "depNames")) (EVar "cPath")) (EVar "home")) (EVar "segments"))))))
+(DTypeSig false "notPlainName" (TyFun (TyCon "ModuleHome") (TyCon "Bool")))
+(DFunDef false "notPlainName" ((PCon "DependencyHome" (PVar "name") PWild)) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EApp (EApp (EVar "Str.contains") (ELit (LString "."))) (EVar "name"))) (EApp (EApp (EVar "Str.contains") (ELit (LString "/"))) (EVar "name"))))
+(DFunDef false "notPlainName" (PWild) (EVar "False"))
 (DTypeSig false "stdlibHas" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
 (DFunDef false "stdlibHas" ((PVar "cStdlib") (PVar "s")) (EBinOp "&&" (EBinOp "/=" (EVar "cStdlib") (ELit (LString ""))) (EApp (EVar "fileExists") (EApp (EApp (EVar "fileOfModuleId") (EVar "cStdlib")) (EVar "s")))))
-(DTypeSig false "rootSpellingTaken" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "ModuleHome") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))))
-(DFunDef false "rootSpellingTaken" ((PVar "roots") (PVar "depNames") (PVar "cPath") (PCon "RootHome" (PVar "own")) (PVar "segments")) (EBinOp "||" (EApp (EApp (EVar "namesDependency") (EVar "depNames")) (EVar "segments")) (EApp (EApp (EVar "any") (EApp (EApp (EApp (EVar "otherRootHas") (EVar "own")) (EVar "cPath")) (EApp (EVar "joinDot") (EVar "segments")))) (EVar "roots"))))
-(DFunDef false "rootSpellingTaken" (PWild PWild PWild PWild PWild) (EVar "False"))
+(DTypeSig false "homeSpellingTaken" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "ModuleHome") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool")))))))))
+(DFunDef false "homeSpellingTaken" ((PVar "roots") PWild (PVar "depNames") (PVar "cPath") (PCon "RootHome" (PVar "own")) (PVar "segments")) (EBinOp "||" (EApp (EApp (EVar "namesDependency") (EVar "depNames")) (EVar "segments")) (EApp (EApp (EVar "any") (EApp (EApp (EApp (EVar "otherRootHas") (EVar "own")) (EVar "cPath")) (EApp (EVar "joinDot") (EVar "segments")))) (EVar "roots"))))
+(DFunDef false "homeSpellingTaken" (PWild (PVar "packages") PWild (PVar "cPath") (PCon "DependencyHome" (PVar "name") (PVar "own")) (PVar "segments")) (EApp (EApp (EVar "any") (EApp (EApp (EApp (EApp (EVar "otherPackageHas") (EVar "name")) (EVar "own")) (EVar "cPath")) (EApp (EVar "joinDot") (EVar "segments")))) (EVar "packages")))
+(DFunDef false "homeSpellingTaken" (PWild PWild PWild PWild (PCon "StdlibHome") PWild) (EVar "False"))
 (DTypeSig false "namesDependency" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "namesDependency" ((PVar "depNames") (PCons (PVar "first") (PCons PWild PWild))) (EApp (EApp (EVar "contains") (EVar "first")) (EVar "depNames")))
 (DFunDef false "namesDependency" (PWild PWild) (EVar "False"))
 (DTypeSig false "otherRootHas" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))))
 (DFunDef false "otherRootHas" ((PVar "own") (PVar "cPath") (PVar "s") (PVar "r")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "fileOfModuleId") (EVar "r")) (EVar "s"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "r") (EVar "own")) (EApp (EVar "not") (EApp (EApp (EVar "underDir") (EVar "own")) (EVar "r")))) (EApp (EVar "fileExists") (EVar "p"))) (EBinOp "/=" (EApp (EVar "canonicalizePath") (EVar "p")) (EVar "cPath"))))))
+(DTypeSig false "otherPackageHas" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))))
+(DFunDef false "otherPackageHas" ((PVar "name") (PVar "own") (PVar "cPath") (PVar "s") (PTuple (PVar "n") (PVar "r"))) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "fileOfModuleId") (EVar "r")) (EVar "s"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "n") (EVar "name")) (EBinOp "/=" (EVar "r") (EVar "own"))) (EApp (EVar "fileExists") (EVar "p"))) (EBinOp "/=" (EApp (EVar "canonicalizePath") (EVar "p")) (EVar "cPath"))))))
 (DTypeSig true "canonicalPathId" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
-(DFunDef false "canonicalPathId" ((PVar "deps") (PVar "roots") (PVar "path")) (EBlock (DoLet false false (PVar "scope") (EApp (EApp (EVar "mintScopeOf") (EVar "deps")) (EVar "roots"))) (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "searchHome") (EVar "scope")) (EVar "cPath")) (arm (PCon "Some" (PTuple PWild (PVar "cRoot"))) () (EApp (EVar "moduleKey") (EApp (EApp (EApp (EApp (EVar "mintImported") (EVar "scope")) (EVar "deps")) (EVar "cPath")) (EVar "cRoot")))) (arm (PCon "None") () (EApp (EVar "moduleKey") (EApp (EVar "ModuleFile") (EVar "cPath"))))))))
+(DFunDef false "canonicalPathId" ((PVar "deps") (PVar "roots") (PVar "path")) (EBlock (DoLet false false (PVar "scope") (EApp (EApp (EVar "mintScopeOf") (EVar "deps")) (EVar "roots"))) (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EVar "cPath")) (arm (PCon "Some" (PTuple (PVar "id") PWild)) () (EApp (EVar "moduleKey") (EVar "id"))) (arm (PCon "None") () (EApp (EVar "moduleKey") (EApp (EVar "ModuleFile") (EVar "cPath"))))))))
 (DTypeSig true "moduleFileOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "moduleFileOf" ((PVar "deps") (PVar "roots") (PVar "spelling")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EVar "findModuleFile") (EVar "deps")) (EVar "roots")) (EVar "spelling"))))
 (DTypeSig true "siblingSubjectId" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
@@ -2012,9 +2117,9 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DFunDef false "rewriteUsePath" ((PVar "c") (PCon "UseGroup" PWild (PVar "ms"))) (EApp (EApp (EVar "UseGroup") (EApp (EVar "splitDot") (EVar "c"))) (EVar "ms")))
 (DFunDef false "rewriteUsePath" ((PVar "c") (PCon "UseWild" PWild)) (EApp (EVar "UseWild") (EApp (EVar "splitDot") (EVar "c"))))
 (DFunDef false "rewriteUsePath" ((PVar "c") (PCon "UseAlias" PWild (PVar "a"))) (EApp (EApp (EVar "UseAlias") (EApp (EVar "splitDot") (EVar "c"))) (EVar "a")))
-(DData Private "ImportEdge" () ((variant "EdgeTo" (ConPos (TyCon "ModuleId") (TyCon "String") (TyCon "String"))) (variant "EdgeMissing" (ConPos (TyCon "String")))) ())
+(DData Private "ImportEdge" () ((variant "EdgeTo" (ConPos (TyCon "ModuleId") (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "EdgeMissing" (ConPos (TyCon "String")))) ())
 (DTypeSig false "importOf" (TyFun (TyCon "MintScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Decl") (TyEffect ("IO") None (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "ImportEdge")))))))))
-(DFunDef false "importOf" ((PVar "scope") (PVar "deps") (PVar "roots") (PCon "DUse" (PVar "exported") (PVar "path") (PVar "loc"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "m") (ELit (LString "core"))) (ETuple (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EVar "None")) (EMatch (EApp (EApp (EApp (EVar "findModuleFile") (EVar "deps")) (EVar "roots")) (EVar "m")) (arm (PCon "None") () (ETuple (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EApp (EVar "Some") (EApp (EVar "EdgeMissing") (EVar "m"))))) (arm (PCon "Some" (PTuple (PVar "file") (PVar "owningRoot"))) () (EBlock (DoLet false false (PVar "id") (EApp (EApp (EApp (EApp (EVar "mintImported") (EVar "scope")) (EVar "deps")) (EVar "file")) (EVar "owningRoot"))) (DoLet false false (PVar "key") (EApp (EVar "moduleKey") (EVar "id"))) (DoLet false false (PVar "use") (EIf (EBinOp "==" (EVar "key") (EVar "m")) (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EApp (EApp (EVar "rewriteUsePath") (EVar "key")) (EVar "path"))) (EVar "loc")))) (DoExpr (ETuple (EVar "use") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "EdgeTo") (EVar "id")) (EVar "file")) (EVar "owningRoot"))))))))))))
+(DFunDef false "importOf" ((PVar "scope") (PVar "deps") (PVar "roots") (PCon "DUse" (PVar "exported") (PVar "path") (PVar "loc"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "m") (ELit (LString "core"))) (ETuple (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EVar "None")) (EMatch (EApp (EApp (EApp (EVar "findModuleFile") (EVar "deps")) (EVar "roots")) (EVar "m")) (arm (PCon "None") () (ETuple (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EApp (EVar "Some") (EApp (EVar "EdgeMissing") (EVar "m"))))) (arm (PCon "Some" (PTuple (PVar "file") (PVar "owningRoot"))) () (EBlock (DoLet false false (PTuple (PVar "id") (PVar "homeRoot")) (EApp (EApp (EApp (EVar "mintImported") (EVar "scope")) (EVar "file")) (EVar "owningRoot"))) (DoLet false false (PVar "key") (EApp (EVar "moduleKey") (EVar "id"))) (DoLet false false (PVar "use") (EIf (EBinOp "==" (EVar "key") (EVar "m")) (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EApp (EApp (EVar "rewriteUsePath") (EVar "key")) (EVar "path"))) (EVar "loc")))) (DoExpr (ETuple (EVar "use") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "EdgeTo") (EVar "id")) (EVar "file")) (EVar "owningRoot")) (EVar "homeRoot"))))))))))))
 (DFunDef false "importOf" (PWild PWild PWild (PVar "d")) (ETuple (EVar "d") (EVar "None")))
 (DTypeSig false "resolveImports" (TyFun (TyCon "MintScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ImportEdge")))))))))
 (DFunDef false "resolveImports" ((PVar "scope") (PVar "deps") (PVar "roots") (PVar "decls")) (EBlock (DoLet false false (PVar "pairs") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "importOf") (EVar "scope")) (EVar "deps")) (EVar "roots"))) (EVar "decls"))) (DoExpr (ETuple (EApp (EApp (EVar "map") (EVar "fst")) (EVar "pairs")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EApp (EVar "toList") (EApp (EVar "snd") (EVar "p"))))) (EVar "pairs"))))))
@@ -2062,7 +2167,7 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DTypeSig false "lineValueIsTrue" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "lineValueIsTrue" ((PVar "t")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LString "#"))) (EApp (EVar "rawValAfterEq") (EVar "t"))) (arm (PCons (PVar "value") PWild) () (EBinOp "==" (EApp (EVar "Str.trimAscii") (EVar "value")) (ELit (LString "true")))) (arm (PList) () (EVar "False"))))
 (DTypeSig false "trustedModsGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "trustedModsGo" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "trustedRoots") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "m") (PVar "ms"))) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "go") (EVar "ms"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "moduleHomeOf") (EVar "deps")) (EVar "roots")) (EVar "m")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "owningRoot"))) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EApp (EVar "canonicalizePath") (EVar "owningRoot"))) (EVar "trustedRoots")) (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalizePath") (EVar "stdlibRoot"))) (EApp (EVar "canonicalizePath") (EVar "path")))) (EBinOp "::" (EVar "m") (EVar "rest")) (EVar "rest"))) (arm (PCon "None") () (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "trustedModsGo" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "trustedRoots") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "m") (PVar "ms"))) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "go") (EVar "ms"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "moduleHomeOf") (EVar "deps")) (EVar "roots")) (EVar "m")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "homeRoot"))) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EApp (EVar "canonicalizePath") (EVar "homeRoot"))) (EVar "trustedRoots")) (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalizePath") (EVar "stdlibRoot"))) (EApp (EVar "canonicalizePath") (EVar "path")))) (EBinOp "::" (EVar "m") (EVar "rest")) (EVar "rest"))) (arm (PCon "None") () (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "moduleHomeOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "moduleHomeOf" ((PVar "deps") (PVar "roots") (PVar "key")) (EMatch (EApp (EVar "loadedHomeOf") (EVar "key")) (arm (PCon "Some" (PVar "home")) () (EApp (EVar "Some") (EVar "home"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "findModuleFile") (EVar "deps")) (EVar "roots")) (EVar "key")))))
 (DTypeSig false "underDir" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -2085,7 +2190,7 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DFunDef false "writtenImport" ((PVar "mid") (PCons PWild (PVar "rs")) (PCons PWild (PVar "cs"))) (EApp (EApp (EApp (EVar "writtenImport") (EVar "mid")) (EVar "rs")) (EVar "cs")))
 (DFunDef false "writtenImport" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "testImportViolation" (TyFun (TyCon "MintScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "ImportEdge") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "LoadError")))))))))
-(DFunDef false "testImportViolation" ((PVar "scope") (PVar "deps") (PVar "roots") (PVar "importer") (PCon "EdgeTo" (PVar "id") (PVar "path") PWild)) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "importer") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "isTestFile") (EVar "path")))) (EApp (EVar "isTestFile") (EVar "importer"))) (EVar "None") (EBlock (DoLet false false (PTuple (PVar "written") (PVar "site")) (EApp (EApp (EApp (EApp (EApp (EVar "importSite") (EVar "scope")) (EVar "deps")) (EVar "roots")) (EVar "importer")) (EApp (EVar "moduleKey") (EVar "id")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "LoadTestImport") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import `")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` in "))) (EApp (EVar "$core.display") (EVar "importer"))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` is a test module; only `*_test.mdk` files may import one. Move the shared code out of the test file.")))) (EVar "importer")) (EVar "site")))))))
+(DFunDef false "testImportViolation" ((PVar "scope") (PVar "deps") (PVar "roots") (PVar "importer") (PCon "EdgeTo" (PVar "id") (PVar "path") PWild PWild)) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "importer") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "isTestFile") (EVar "path")))) (EApp (EVar "isTestFile") (EVar "importer"))) (EVar "None") (EBlock (DoLet false false (PTuple (PVar "written") (PVar "site")) (EApp (EApp (EApp (EApp (EApp (EVar "importSite") (EVar "scope")) (EVar "deps")) (EVar "roots")) (EVar "importer")) (EApp (EVar "moduleKey") (EVar "id")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "LoadTestImport") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import `")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` in "))) (EApp (EVar "$core.display") (EVar "importer"))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` is a test module; only `*_test.mdk` files may import one. Move the shared code out of the test file.")))) (EVar "importer")) (EVar "site")))))))
 (DFunDef false "testImportViolation" (PWild PWild PWild PWild (PCon "EdgeMissing" PWild)) (EVar "None"))
 (DTypeSig false "isTestFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "isTestFile" ((PVar "path")) (EApp (EApp (EVar "endsWith") (EVar "testFileSuffix")) (EApp (EVar "canonicalizePath") (EVar "path"))))
@@ -2093,7 +2198,7 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DFunDef false "visitModF" ((PVar "parseFn") (PVar "read") (PVar "scope") (PVar "deps") (PVar "roots") (PVar "stack") (PVar "visited") (PVar "acc") (PVar "importer") (PVar "edge")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "testImportViolation") (EVar "scope")) (EVar "deps")) (EVar "roots")) (EVar "importer")) (EVar "edge")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModChecked") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "deps")) (EVar "roots")) (EVar "stack")) (EVar "visited")) (EVar "acc")) (EVar "importer")) (EVar "edge")))))
 (DTypeSig false "visitModChecked" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl"))))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "MintScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "ModuleId")) (TyFun (TyApp (TyCon "List") (TyCon "ModuleId")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyFun (TyCon "ImportEdge") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))))))))))
 (DFunDef false "visitModChecked" (PWild PWild (PVar "scope") (PVar "deps") (PVar "roots") PWild PWild PWild (PVar "importer") (PCon "EdgeMissing" (PVar "m"))) (EMatch (EApp (EApp (EApp (EVar "notImportableFile") (EVar "importer")) (EVar "roots")) (EVar "m")) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "LoadMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown module: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))) (arm (PCon "Some" (PVar "file")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "LoadNotImportable") (EApp (EApp (EVar "notImportableMessage") (EVar "m")) (EVar "file"))) (EVar "importer")) (EApp (EVar "snd") (EApp (EApp (EApp (EApp (EApp (EVar "importSite") (EVar "scope")) (EVar "deps")) (EVar "roots")) (EVar "importer")) (EVar "m"))))))))
-(DFunDef false "visitModChecked" ((PVar "parseFn") (PVar "read") (PVar "scope") (PVar "deps") (PVar "roots") (PVar "stack") (PVar "visited") (PVar "acc") (PVar "importer") (PCon "EdgeTo" (PVar "id") (PVar "path") (PVar "owningRoot"))) (EBlock (DoLet false false (PVar "key") (EApp (EVar "moduleKey") (EVar "id"))) (DoExpr (EIf (EApp (EApp (EVar "elem") (EVar "id")) (EVar "visited")) (EApp (EVar "Ok") (ETuple (EVar "visited") (EVar "acc"))) (EIf (EApp (EApp (EVar "elem") (EVar "id")) (EVar "stack")) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "LoadCycle") (EBinOp "++" (EBinOp "++" (ELit (LString "cyclic dependency: ")) (EApp (EVar "$core.display") (EApp (EVar "joinArrow") (EApp (EApp (EVar "cycleChain") (EVar "key")) (EApp (EApp (EVar "map") (EVar "moduleKey")) (EVar "stack")))))) (ELit (LString "")))) (EVar "importer")) (EApp (EApp (EApp (EApp (EApp (EVar "cycleSite") (EVar "scope")) (EVar "deps")) (EVar "roots")) (EVar "importer")) (EVar "key")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "readModuleAt") (EVar "parseFn")) (EVar "read")) (EVar "path"))) (ELam ((PVar "prog")) (ELet false PWild (EApp (EApp (EApp (EVar "noteLoadedHome") (EVar "key")) (EVar "path")) (EVar "owningRoot")) (ELet false (PVar "croots") (EApp (EApp (EVar "childRoots") (EVar "owningRoot")) (EVar "roots")) (ELet false (PVar "cdeps") (EApp (EApp (EApp (EVar "childDeps") (EVar "deps")) (EVar "owningRoot")) (EVar "roots")) (ELet false (PTuple (PVar "prog2") (PVar "edges")) (EApp (EApp (EApp (EApp (EVar "resolveImports") (EVar "scope")) (EVar "cdeps")) (EVar "croots")) (EVar "prog")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "visited2") (PVar "acc2"))) (ETuple (EBinOp "::" (EVar "id") (EVar "visited2")) (EBinOp "++" (EVar "acc2") (EListLit (ETuple (EVar "key") (EVar "path") (EVar "prog2"))))))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModsF") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "cdeps")) (EVar "croots")) (EBinOp "::" (EVar "id") (EVar "stack"))) (EVar "visited")) (EVar "acc")) (EVar "path")) (EVar "edges"))))))))))))))
+(DFunDef false "visitModChecked" ((PVar "parseFn") (PVar "read") (PVar "scope") (PVar "deps") (PVar "roots") (PVar "stack") (PVar "visited") (PVar "acc") (PVar "importer") (PCon "EdgeTo" (PVar "id") (PVar "path") (PVar "owningRoot") (PVar "homeRoot"))) (EBlock (DoLet false false (PVar "key") (EApp (EVar "moduleKey") (EVar "id"))) (DoExpr (EIf (EApp (EApp (EVar "elem") (EVar "id")) (EVar "visited")) (EApp (EVar "Ok") (ETuple (EVar "visited") (EVar "acc"))) (EIf (EApp (EApp (EVar "elem") (EVar "id")) (EVar "stack")) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "LoadCycle") (EBinOp "++" (EBinOp "++" (ELit (LString "cyclic dependency: ")) (EApp (EVar "$core.display") (EApp (EVar "joinArrow") (EApp (EApp (EVar "cycleChain") (EVar "key")) (EApp (EApp (EVar "map") (EVar "moduleKey")) (EVar "stack")))))) (ELit (LString "")))) (EVar "importer")) (EApp (EApp (EApp (EApp (EApp (EVar "cycleSite") (EVar "scope")) (EVar "deps")) (EVar "roots")) (EVar "importer")) (EVar "key")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "readModuleAt") (EVar "parseFn")) (EVar "read")) (EVar "path"))) (ELam ((PVar "prog")) (ELet false PWild (EApp (EApp (EApp (EVar "noteLoadedHome") (EVar "key")) (EVar "path")) (EVar "homeRoot")) (ELet false (PVar "croots") (EApp (EApp (EVar "childRoots") (EVar "owningRoot")) (EVar "roots")) (ELet false (PVar "cdeps") (EApp (EApp (EApp (EVar "childDeps") (EVar "deps")) (EVar "owningRoot")) (EVar "roots")) (ELet false (PTuple (PVar "prog2") (PVar "edges")) (EApp (EApp (EApp (EApp (EVar "resolveImports") (EVar "scope")) (EVar "cdeps")) (EVar "croots")) (EVar "prog")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "visited2") (PVar "acc2"))) (ETuple (EBinOp "::" (EVar "id") (EVar "visited2")) (EBinOp "++" (EVar "acc2") (EListLit (ETuple (EVar "key") (EVar "path") (EVar "prog2"))))))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModsF") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "cdeps")) (EVar "croots")) (EBinOp "::" (EVar "id") (EVar "stack"))) (EVar "visited")) (EVar "acc")) (EVar "path")) (EVar "edges"))))))))))))))
 (DTypeSig false "notImportableFile" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "notImportableFile" ((PLit (LString "")) PWild PWild) (EVar "None"))
 (DFunDef false "notImportableFile" (PWild (PVar "roots") (PVar "m")) (EBlock (DoLet false false (PVar "rels") (EApp (EApp (EVar "filter") (EApp (EVar "Str.contains") (ELit (LString ".")))) (EApp (EVar "spellingPaths") (EApp (EVar "splitDot") (EVar "m"))))) (DoExpr (EBinOp "|>" (EApp (EApp (EVar "find") (ELam ((PVar "rel")) (EApp (EApp (EVar "any") (ELam ((PVar "r")) (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "rel"))) (ELit (LString ".mdk")))))) (EVar "roots")))) (EVar "rels")) (EApp (EVar "map") (ELam ((PVar "rel")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rel"))) (ELit (LString ".mdk")))))))))
@@ -2105,7 +2210,7 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DTypeSig false "visitModsF" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl"))))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "MintScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "ModuleId")) (TyFun (TyApp (TyCon "List") (TyCon "ModuleId")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ImportEdge")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))))))))))
 (DFunDef false "visitModsF" ((PVar "parseFn") (PVar "read") (PVar "scope") (PVar "deps") (PVar "roots") (PVar "stack") (PVar "seen0") (PVar "a0") (PVar "importer") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "visited") (PVar "acc") (PList)) (EApp (EVar "Ok") (ETuple (EVar "visited") (EVar "acc")))) (clause ((PVar "visited") (PVar "acc") (PCons (PVar "e") (PVar "es"))) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModF") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "deps")) (EVar "roots")) (EVar "stack")) (EVar "visited")) (EVar "acc")) (EVar "importer")) (EVar "e")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EVar "err"))) (arm (PCon "Ok" (PTuple (PVar "v2") (PVar "a2"))) () (EApp (EApp (EApp (EVar "go") (EVar "v2")) (EVar "a2")) (EVar "es"))))))) (EApp (EApp (EApp (EVar "go") (EVar "seen0")) (EVar "a0")) (EVar "xs0"))))
 (DTypeSig false "walkFromEntry" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl"))))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))))
-(DFunDef false "walkFromEntry" ((PVar "parseFn") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "parentDir") (EVar "entry"))))) (DoLet false false (PVar "scope") (EApp (EApp (EVar "mintScopeOf") (EVar "deps")) (EVar "roots"))) (DoLet false false (PVar "edge") (EMatch (EApp (EApp (EVar "entryUnderRoots") (EVar "roots")) (EVar "entry")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "root"))) () (EApp (EApp (EApp (EVar "EdgeTo") (EApp (EApp (EApp (EApp (EVar "mintEntry") (EVar "scope")) (EVar "roots")) (EVar "entry")) (EVar "path"))) (EVar "path")) (EVar "root"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "spelled") (EApp (EApp (EVar "moduleIdOfPath") (EVar "roots")) (EVar "entry"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "findModuleFile") (EVar "deps")) (EVar "roots")) (EVar "spelled")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "root"))) () (EApp (EApp (EApp (EVar "EdgeTo") (EApp (EApp (EApp (EApp (EVar "mintEntry") (EVar "scope")) (EVar "roots")) (EVar "entry")) (EVar "path"))) (EVar "path")) (EVar "root"))) (arm (PCon "None") () (EApp (EVar "EdgeMissing") (EVar "spelled"))))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModF") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "deps")) (EVar "roots")) (EListLit)) (EListLit)) (EListLit)) (ELit (LString ""))) (EVar "edge")))))
+(DFunDef false "walkFromEntry" ((PVar "parseFn") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "parentDir") (EVar "entry"))))) (DoLet false false (PVar "scope") (EApp (EApp (EVar "mintScopeOf") (EVar "deps")) (EVar "roots"))) (DoLet false false (PVar "edge") (EMatch (EApp (EApp (EVar "entryUnderRoots") (EVar "roots")) (EVar "entry")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "root"))) () (EApp (EApp (EApp (EApp (EVar "EdgeTo") (EApp (EApp (EApp (EApp (EVar "mintEntry") (EVar "scope")) (EVar "roots")) (EVar "entry")) (EVar "path"))) (EVar "path")) (EVar "root")) (EVar "root"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "spelled") (EApp (EApp (EVar "moduleIdOfPath") (EVar "roots")) (EVar "entry"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "findModuleFile") (EVar "deps")) (EVar "roots")) (EVar "spelled")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "root"))) () (EApp (EApp (EApp (EApp (EVar "EdgeTo") (EApp (EApp (EApp (EApp (EVar "mintEntry") (EVar "scope")) (EVar "roots")) (EVar "entry")) (EVar "path"))) (EVar "path")) (EVar "root")) (EVar "root"))) (arm (PCon "None") () (EApp (EVar "EdgeMissing") (EVar "spelled"))))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModF") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "deps")) (EVar "roots")) (EListLit)) (EListLit)) (EListLit)) (ELit (LString ""))) (EVar "edge")))))
 (DTypeSig false "finishLoad" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))) (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "finishLoad" ((PCon "Ok" (PTuple PWild (PVar "acc")))) (EBlock (DoLet false false PWild (EApp (EVar "settleLoad") (EVar "acc"))) (DoExpr (EApp (EVar "Ok") (EVar "acc")))))
 (DFunDef false "finishLoad" ((PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EVar "e")))
@@ -2271,7 +2376,7 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DTypeSig false "noteLoadedSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))
 (DFunDef false "noteLoadedSource" ((PVar "path") (PVar "src")) (EMatch (EUnOp "!" (EVar "loadedSourcesRef")) (arm (PCon "LoadRecords" (PVar "sources") (PVar "homes")) () (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (EApp (EApp (EVar "LoadRecords") (EApp (EApp (EApp (EVar "omInsert") (EVar "path")) (EVar "src")) (EVar "sources"))) (EVar "homes"))))))
 (DTypeSig false "noteLoadedHome" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit")))))
-(DFunDef false "noteLoadedHome" ((PVar "key") (PVar "path") (PVar "owningRoot")) (EMatch (EUnOp "!" (EVar "loadedSourcesRef")) (arm (PCon "LoadRecords" (PVar "sources") (PVar "homes")) () (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (EApp (EApp (EVar "LoadRecords") (EVar "sources")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ETuple (EVar "path") (EVar "owningRoot"))) (EVar "homes")))))))
+(DFunDef false "noteLoadedHome" ((PVar "key") (PVar "path") (PVar "homeRoot")) (EMatch (EUnOp "!" (EVar "loadedSourcesRef")) (arm (PCon "LoadRecords" (PVar "sources") (PVar "homes")) () (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (EApp (EApp (EVar "LoadRecords") (EVar "sources")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ETuple (EVar "path") (EVar "homeRoot"))) (EVar "homes")))))))
 (DTypeSig true "loadedSourceOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "loadedSourceOf" ((PVar "path")) (EMatch (EUnOp "!" (EVar "loadedSourcesRef")) (arm (PCon "LoadRecords" (PVar "sources") PWild) () (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")))))
 (DTypeSig false "loadedHomeOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
@@ -2286,42 +2391,57 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DFunDef false "loadedHomes" ((PCons (PTuple (PVar "key") PWild PWild) (PVar "rest"))) (EMatch (EApp (EVar "loadedHomeOf") (EVar "key")) (arm (PCon "Some" (PVar "home")) () (EBinOp "::" (ETuple (EVar "key") (EVar "home")) (EApp (EVar "loadedHomes") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "loadedHomes") (EVar "rest")))))
 (DTypeSig false "splitDot" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "splitDot" ((PVar "s")) (EApp (EApp (EVar "splitOnChar") (ELit (LString "."))) (EVar "s")))
-(DTypeSig false "revLookupRoot" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "revLookupRoot" (PWild (PList)) (EVar "None"))
-(DFunDef false "revLookupRoot" ((PVar "cr") (PCons (PTuple (PVar "n") (PVar "dr")) (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "canonicalizePath") (EVar "dr")) (EVar "cr")) (EApp (EVar "Some") (EVar "n")) (EApp (EApp (EVar "revLookupRoot") (EVar "cr")) (EVar "rest"))))
-(DData Private "MintScope" () ((variant "MintScope" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))) ())
+(DData Private "MintScope" () ((variant "MintScope" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DTypeSig false "mintScopeOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "MintScope")))))
-(DFunDef false "mintScopeOf" (PWild (PList)) (EApp (EApp (EApp (EVar "MintScope") (ELit (LString ""))) (EListLit)) (EListLit)))
-(DFunDef false "mintScopeOf" ((PVar "deps") (PVar "roots")) (EBlock (DoLet false false (PVar "cStdlib") (EApp (EVar "canonicalizePath") (EApp (EApp (EVar "lastOr") (ELit (LString ""))) (EVar "roots")))) (DoExpr (EApp (EApp (EApp (EVar "MintScope") (EVar "cStdlib")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "_s")) (EBinOp "/=" (EVar "_s") (EVar "cStdlib")))) (EApp (EApp (EMethodRef "map") (EVar "canonicalizePath")) (EVar "roots")))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "deps"))))))
+(DFunDef false "mintScopeOf" ((PVar "deps") (PVar "roots")) (EBlock (DoLet false false (PVar "decls") (EApp (EVar "dependencyDecls") (EVar "deps"))) (DoLet false false (PVar "cStdlib") (EMatch (EVar "roots") (arm (PList) () (ELit (LString ""))) (arm PWild () (EApp (EVar "canonicalizePath") (EApp (EApp (EVar "lastOr") (ELit (LString ""))) (EVar "roots")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "MintScope") (EVar "cStdlib")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "_s")) (EBinOp "/=" (EVar "_s") (EVar "cStdlib")))) (EApp (EApp (EMethodRef "map") (EVar "canonicalizePath")) (EVar "roots")))) (EApp (EVar "firstNamePerRoot") (EVar "decls"))) (EApp (EVar "sortUniqS") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "decls")))))))
+(DTypeSig false "dependencyDecls" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "dependencyDecls" ((PVar "deps")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PTuple (PVar "name") (PVar "root")) (PVar "rest"))) (EBlock (DoLet false false (PVar "cRoot") (EApp (EVar "canonicalizePath") (EVar "root"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "cRoot")) (EVar "seen")) (arm (PCon "Some" PWild) () (EBinOp "::" (ETuple (EVar "name") (EVar "cRoot")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")))) (arm (PCon "None") () (EBinOp "::" (ETuple (EVar "name") (EVar "cRoot")) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "cRoot")) (EVar "name")) (EVar "seen"))) (EBinOp "++" (EVar "rest") (EApp (EVar "readDeps") (EVar "root")))))))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "deps"))))
+(DTypeSig false "firstNamePerRoot" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "firstNamePerRoot" ((PVar "decls")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PTuple (PVar "name") (PVar "cRoot")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "cRoot")) (EVar "seen")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (arm (PCon "None") () (EBinOp "::" (ETuple (EVar "name") (EVar "cRoot")) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "cRoot")) (EVar "name")) (EVar "seen"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "decls"))))
 (DTypeSig false "segmentsUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "segmentsUnder" ((PVar "cRoot") (PVar "cPath")) (EApp (EApp (EVar "splitOnChar") (ELit (LString "/"))) (EApp (EVar "stripMdk") (EApp (EApp (EVar "relUnderRoots") (EListLit (EVar "cRoot"))) (EVar "cPath")))))
-(DTypeSig false "mintImported" (TyFun (TyCon "MintScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ModuleId")))))))
-(DFunDef false "mintImported" ((PVar "scope") (PVar "deps") (PVar "path") (PVar "owningRoot")) (EBlock (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "revLookupRoot") (EApp (EVar "canonicalizePath") (EVar "owningRoot"))) (EVar "deps")) (arm (PCon "Some" (PVar "name")) () (EBlock (DoLet false false (PVar "cOwn") (EApp (EVar "canonicalizePath") (EVar "owningRoot"))) (DoExpr (EApp (EApp (EApp (EVar "spelledOrFile") (EVar "scope")) (EVar "cPath")) (EApp (EApp (EVar "ModuleAt") (EApp (EApp (EVar "DependencyHome") (EVar "name")) (EVar "cOwn"))) (EApp (EApp (EVar "segmentsUnder") (EVar "cOwn")) (EVar "cPath"))))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "searchHome") (EVar "scope")) (EVar "cPath")) (arm (PCon "Some" (PTuple (PVar "home") (PVar "cRoot"))) () (EApp (EApp (EApp (EVar "spelledOrFile") (EVar "scope")) (EVar "cPath")) (EApp (EApp (EVar "ModuleAt") (EVar "home")) (EApp (EApp (EVar "segmentsUnder") (EVar "cRoot")) (EVar "cPath"))))) (arm (PCon "None") () (EApp (EVar "ModuleFile") (EVar "cPath")))))))))
-(DTypeSig false "searchHome" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleHome") (TyCon "String"))))))
-(DFunDef false "searchHome" ((PCon "MintScope" (PVar "cStdlib") (PVar "roots") PWild) (PVar "cPath")) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "cStdlib") (ELit (LString ""))) (EApp (EApp (EVar "underDir") (EVar "cStdlib")) (EVar "cPath"))) (EApp (EVar "Some") (ETuple (EVar "StdlibHome") (EVar "cStdlib"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EApp (EVar "RootHome") (EVar "r")) (EVar "r")))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "outerOf") (EVar "cPath"))) (EVar "None")) (EVar "roots")))))
+(DTypeSig false "mintImported" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "ModuleId") (TyCon "String")))))))
+(DFunDef false "mintImported" ((PVar "scope") (PVar "path") (PVar "owningRoot")) (EBlock (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EVar "cPath")) (arm (PCon "Some" (PVar "minted")) () (EVar "minted")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "spelled") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "canonicalizePath") (EVar "owningRoot")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "relUnderRoots") (EListLit (EVar "owningRoot"))) (EVar "path")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EVar "optionOr") (ETuple (EApp (EVar "ModuleFile") (EVar "cPath")) (EVar "owningRoot"))) (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EVar "spelled"))))))))))
+(DTypeSig false "mintAt" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleId") (TyCon "String"))))))))
+(DFunDef false "mintAt" ((PVar "scope") (PVar "cPath") (PVar "at")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "home") (PVar "cRoot"))) (ETuple (EApp (EApp (EApp (EVar "spelledOrFile") (EVar "scope")) (EVar "cPath")) (EApp (EApp (EVar "ModuleAt") (EVar "home")) (EApp (EApp (EVar "segmentsUnder") (EVar "cRoot")) (EVar "at")))) (EVar "cRoot")))) (EApp (EApp (EVar "fileHome") (EVar "scope")) (EVar "at"))))
+(DTypeSig false "fileHome" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleHome") (TyCon "String"))))))
+(DFunDef false "fileHome" ((PCon "MintScope" (PVar "cStdlib") (PVar "roots") (PVar "packages") PWild) (PVar "at")) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "cStdlib") (ELit (LString ""))) (EApp (EApp (EVar "underDir") (EVar "cStdlib")) (EVar "at"))) (EApp (EVar "Some") (ETuple (EVar "StdlibHome") (EVar "cStdlib"))) (EBlock (DoLet false false (PVar "search") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "outerOf") (EVar "at"))) (EVar "None")) (EVar "roots"))) (DoExpr (EMatch (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "innerPackageOf") (EVar "at"))) (EVar "None")) (EVar "packages")) (arm (PCon "Some" (PTuple (PVar "name") (PVar "cRoot"))) () (EIf (EApp (EApp (EVar "packageWins") (EVar "cRoot")) (EVar "search")) (EApp (EVar "Some") (ETuple (EApp (EApp (EVar "DependencyHome") (EVar "name")) (EVar "cRoot")) (EVar "cRoot"))) (EApp (EApp (EMethodRef "map") (EVar "rootHome")) (EVar "search")))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (EVar "rootHome")) (EVar "search"))))))))
+(DTypeSig false "rootHome" (TyFun (TyCon "String") (TyTuple (TyCon "ModuleHome") (TyCon "String"))))
+(DFunDef false "rootHome" ((PVar "r")) (ETuple (EApp (EVar "RootHome") (EVar "r")) (EVar "r")))
+(DTypeSig false "packageWins" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Bool"))))
+(DFunDef false "packageWins" (PWild (PCon "None")) (EVar "True"))
+(DFunDef false "packageWins" ((PVar "cRoot") (PCon "Some" (PVar "r"))) (EBinOp ">" (EApp (EVar "stringLength") (EVar "cRoot")) (EApp (EVar "stringLength") (EVar "r"))))
 (DTypeSig false "outerOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "outerOf" ((PVar "cPath") (PVar "best") (PVar "r")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "underDir") (EVar "r")) (EVar "cPath"))) (EVar "best") (EMatch (EVar "best") (arm (PCon "Some" (PVar "b")) () (EIf (EBinOp "<=" (EApp (EVar "stringLength") (EVar "b")) (EApp (EVar "stringLength") (EVar "r"))) (EVar "best") (EApp (EVar "Some") (EVar "r")))) (arm (PCon "None") () (EApp (EVar "Some") (EVar "r"))))))
+(DTypeSig false "innerPackageOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "innerPackageOf" ((PVar "cPath") (PVar "best") (PTuple (PVar "name") (PVar "cRoot"))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "underDir") (EVar "cRoot")) (EVar "cPath"))) (EVar "best") (EMatch (EVar "best") (arm (PCon "Some" (PTuple PWild (PVar "b"))) () (EIf (EBinOp ">=" (EApp (EVar "stringLength") (EVar "b")) (EApp (EVar "stringLength") (EVar "cRoot"))) (EVar "best") (EApp (EVar "Some") (ETuple (EVar "name") (EVar "cRoot"))))) (arm (PCon "None") () (EApp (EVar "Some") (ETuple (EVar "name") (EVar "cRoot")))))))
 (DTypeSig false "mintEntry" (TyFun (TyCon "MintScope") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ModuleId")))))))
 (DFunDef false "mintEntry" ((PVar "scope") (PVar "roots") (PVar "entry") (PVar "path")) (EBlock (DoLet false false (PVar "segments") (EApp (EApp (EVar "splitOnChar") (ELit (LString "/"))) (EApp (EVar "stripMdk") (EApp (EApp (EVar "relUnderRoots") (EVar "roots")) (EVar "entry"))))) (DoLet false false (PVar "id") (EApp (EApp (EVar "ModuleAt") (EApp (EApp (EApp (EVar "entryHome") (EVar "scope")) (EVar "roots")) (EVar "entry"))) (EVar "segments"))) (DoExpr (EIf (EBinOp "==" (EVar "entry") (EVar "stdinEntry")) (EVar "id") (EApp (EApp (EApp (EVar "spelledOrFile") (EVar "scope")) (EApp (EVar "canonicalizePath") (EVar "path"))) (EVar "id"))))))
 (DTypeSig false "entryHome" (TyFun (TyCon "MintScope") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ModuleHome"))))))
-(DFunDef false "entryHome" ((PCon "MintScope" (PVar "cStdlib") PWild PWild) (PVar "roots0") (PVar "entry")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "RootHome") (ELit (LString "")))) (clause ((PCons (PVar "r") (PVar "rs"))) (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString "/")))) (EVar "entry")) (EBlock (DoLet false false (PVar "cr") (EApp (EVar "canonicalizePath") (EVar "r"))) (DoExpr (EIf (EBinOp "==" (EVar "cr") (EVar "cStdlib")) (EVar "StdlibHome") (EApp (EVar "RootHome") (EVar "cr"))))) (EApp (EVar "go") (EVar "rs")))))) (EApp (EVar "go") (EVar "roots0"))))
+(DFunDef false "entryHome" ((PCon "MintScope" (PVar "cStdlib") PWild PWild PWild) (PVar "roots0") (PVar "entry")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "RootHome") (ELit (LString "")))) (clause ((PCons (PVar "r") (PVar "rs"))) (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString "/")))) (EVar "entry")) (EBlock (DoLet false false (PVar "cr") (EApp (EVar "canonicalizePath") (EVar "r"))) (DoExpr (EIf (EBinOp "==" (EVar "cr") (EVar "cStdlib")) (EVar "StdlibHome") (EApp (EVar "RootHome") (EVar "cr"))))) (EApp (EVar "go") (EVar "rs")))))) (EApp (EVar "go") (EVar "roots0"))))
 (DTypeSig false "spelledOrFile" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "ModuleId") (TyEffect ("IO") None (TyCon "ModuleId"))))))
 (DFunDef false "spelledOrFile" ((PVar "scope") (PVar "cPath") (PVar "id")) (EIf (EApp (EApp (EApp (EVar "spellingTaken") (EVar "scope")) (EVar "cPath")) (EVar "id")) (EApp (EVar "ModuleFile") (EVar "cPath")) (EVar "id")))
 (DTypeSig false "spellingTaken" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "ModuleId") (TyEffect ("IO") None (TyCon "Bool"))))))
 (DFunDef false "spellingTaken" (PWild PWild (PCon "ModuleFile" PWild)) (EVar "False"))
-(DFunDef false "spellingTaken" ((PCon "MintScope" (PVar "cStdlib") (PVar "roots") (PVar "depNames")) (PVar "cPath") (PCon "ModuleAt" (PVar "home") (PVar "segments"))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "moduleKey") (EApp (EApp (EVar "ModuleAt") (EVar "home")) (EVar "segments")))) (DoExpr (EBinOp "||" (EBinOp "||" (EApp (EApp (EDictApp "any") (ELam ((PVar "seg")) (EApp (EApp (EVar "Str.contains") (ELit (LString "."))) (EVar "seg")))) (EVar "segments")) (EBinOp "&&" (EBinOp "/=" (EVar "home") (EVar "StdlibHome")) (EApp (EApp (EVar "stdlibHas") (EVar "cStdlib")) (EVar "s")))) (EApp (EApp (EApp (EApp (EApp (EVar "rootSpellingTaken") (EVar "roots")) (EVar "depNames")) (EVar "cPath")) (EVar "home")) (EVar "segments"))))))
+(DFunDef false "spellingTaken" ((PCon "MintScope" (PVar "cStdlib") (PVar "roots") (PVar "packages") (PVar "depNames")) (PVar "cPath") (PCon "ModuleAt" (PVar "home") (PVar "segments"))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "moduleKey") (EApp (EApp (EVar "ModuleAt") (EVar "home")) (EVar "segments")))) (DoExpr (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EApp (EDictApp "any") (ELam ((PVar "seg")) (EApp (EApp (EVar "Str.contains") (ELit (LString "."))) (EVar "seg")))) (EVar "segments")) (EApp (EVar "notPlainName") (EVar "home"))) (EBinOp "&&" (EBinOp "/=" (EVar "home") (EVar "StdlibHome")) (EApp (EApp (EVar "stdlibHas") (EVar "cStdlib")) (EVar "s")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "homeSpellingTaken") (EVar "roots")) (EVar "packages")) (EVar "depNames")) (EVar "cPath")) (EVar "home")) (EVar "segments"))))))
+(DTypeSig false "notPlainName" (TyFun (TyCon "ModuleHome") (TyCon "Bool")))
+(DFunDef false "notPlainName" ((PCon "DependencyHome" (PVar "name") PWild)) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EApp (EApp (EVar "Str.contains") (ELit (LString "."))) (EVar "name"))) (EApp (EApp (EVar "Str.contains") (ELit (LString "/"))) (EVar "name"))))
+(DFunDef false "notPlainName" (PWild) (EVar "False"))
 (DTypeSig false "stdlibHas" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
 (DFunDef false "stdlibHas" ((PVar "cStdlib") (PVar "s")) (EBinOp "&&" (EBinOp "/=" (EVar "cStdlib") (ELit (LString ""))) (EApp (EVar "fileExists") (EApp (EApp (EVar "fileOfModuleId") (EVar "cStdlib")) (EVar "s")))))
-(DTypeSig false "rootSpellingTaken" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "ModuleHome") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))))
-(DFunDef false "rootSpellingTaken" ((PVar "roots") (PVar "depNames") (PVar "cPath") (PCon "RootHome" (PVar "own")) (PVar "segments")) (EBinOp "||" (EApp (EApp (EVar "namesDependency") (EVar "depNames")) (EVar "segments")) (EApp (EApp (EDictApp "any") (EApp (EApp (EApp (EVar "otherRootHas") (EVar "own")) (EVar "cPath")) (EApp (EVar "joinDot") (EVar "segments")))) (EVar "roots"))))
-(DFunDef false "rootSpellingTaken" (PWild PWild PWild PWild PWild) (EVar "False"))
+(DTypeSig false "homeSpellingTaken" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "ModuleHome") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool")))))))))
+(DFunDef false "homeSpellingTaken" ((PVar "roots") PWild (PVar "depNames") (PVar "cPath") (PCon "RootHome" (PVar "own")) (PVar "segments")) (EBinOp "||" (EApp (EApp (EVar "namesDependency") (EVar "depNames")) (EVar "segments")) (EApp (EApp (EDictApp "any") (EApp (EApp (EApp (EVar "otherRootHas") (EVar "own")) (EVar "cPath")) (EApp (EVar "joinDot") (EVar "segments")))) (EVar "roots"))))
+(DFunDef false "homeSpellingTaken" (PWild (PVar "packages") PWild (PVar "cPath") (PCon "DependencyHome" (PVar "name") (PVar "own")) (PVar "segments")) (EApp (EApp (EDictApp "any") (EApp (EApp (EApp (EApp (EVar "otherPackageHas") (EVar "name")) (EVar "own")) (EVar "cPath")) (EApp (EVar "joinDot") (EVar "segments")))) (EVar "packages")))
+(DFunDef false "homeSpellingTaken" (PWild PWild PWild PWild (PCon "StdlibHome") PWild) (EVar "False"))
 (DTypeSig false "namesDependency" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "namesDependency" ((PVar "depNames") (PCons (PVar "first") (PCons PWild PWild))) (EApp (EApp (EVar "contains") (EVar "first")) (EVar "depNames")))
 (DFunDef false "namesDependency" (PWild PWild) (EVar "False"))
 (DTypeSig false "otherRootHas" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))))
 (DFunDef false "otherRootHas" ((PVar "own") (PVar "cPath") (PVar "s") (PVar "r")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "fileOfModuleId") (EVar "r")) (EVar "s"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "r") (EVar "own")) (EApp (EVar "not") (EApp (EApp (EVar "underDir") (EVar "own")) (EVar "r")))) (EApp (EVar "fileExists") (EVar "p"))) (EBinOp "/=" (EApp (EVar "canonicalizePath") (EVar "p")) (EVar "cPath"))))))
+(DTypeSig false "otherPackageHas" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))))
+(DFunDef false "otherPackageHas" ((PVar "name") (PVar "own") (PVar "cPath") (PVar "s") (PTuple (PVar "n") (PVar "r"))) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "fileOfModuleId") (EVar "r")) (EVar "s"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "n") (EVar "name")) (EBinOp "/=" (EVar "r") (EVar "own"))) (EApp (EVar "fileExists") (EVar "p"))) (EBinOp "/=" (EApp (EVar "canonicalizePath") (EVar "p")) (EVar "cPath"))))))
 (DTypeSig true "canonicalPathId" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
-(DFunDef false "canonicalPathId" ((PVar "deps") (PVar "roots") (PVar "path")) (EBlock (DoLet false false (PVar "scope") (EApp (EApp (EVar "mintScopeOf") (EVar "deps")) (EVar "roots"))) (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "searchHome") (EVar "scope")) (EVar "cPath")) (arm (PCon "Some" (PTuple PWild (PVar "cRoot"))) () (EApp (EVar "moduleKey") (EApp (EApp (EApp (EApp (EVar "mintImported") (EVar "scope")) (EVar "deps")) (EVar "cPath")) (EVar "cRoot")))) (arm (PCon "None") () (EApp (EVar "moduleKey") (EApp (EVar "ModuleFile") (EVar "cPath"))))))))
+(DFunDef false "canonicalPathId" ((PVar "deps") (PVar "roots") (PVar "path")) (EBlock (DoLet false false (PVar "scope") (EApp (EApp (EVar "mintScopeOf") (EVar "deps")) (EVar "roots"))) (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EVar "cPath")) (arm (PCon "Some" (PTuple (PVar "id") PWild)) () (EApp (EVar "moduleKey") (EVar "id"))) (arm (PCon "None") () (EApp (EVar "moduleKey") (EApp (EVar "ModuleFile") (EVar "cPath"))))))))
 (DTypeSig true "moduleFileOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "moduleFileOf" ((PVar "deps") (PVar "roots") (PVar "spelling")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EVar "findModuleFile") (EVar "deps")) (EVar "roots")) (EVar "spelling"))))
 (DTypeSig true "siblingSubjectId" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
@@ -2333,9 +2453,9 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DFunDef false "rewriteUsePath" ((PVar "c") (PCon "UseGroup" PWild (PVar "ms"))) (EApp (EApp (EVar "UseGroup") (EApp (EVar "splitDot") (EVar "c"))) (EVar "ms")))
 (DFunDef false "rewriteUsePath" ((PVar "c") (PCon "UseWild" PWild)) (EApp (EVar "UseWild") (EApp (EVar "splitDot") (EVar "c"))))
 (DFunDef false "rewriteUsePath" ((PVar "c") (PCon "UseAlias" PWild (PVar "a"))) (EApp (EApp (EVar "UseAlias") (EApp (EVar "splitDot") (EVar "c"))) (EVar "a")))
-(DData Private "ImportEdge" () ((variant "EdgeTo" (ConPos (TyCon "ModuleId") (TyCon "String") (TyCon "String"))) (variant "EdgeMissing" (ConPos (TyCon "String")))) ())
+(DData Private "ImportEdge" () ((variant "EdgeTo" (ConPos (TyCon "ModuleId") (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "EdgeMissing" (ConPos (TyCon "String")))) ())
 (DTypeSig false "importOf" (TyFun (TyCon "MintScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Decl") (TyEffect ("IO") None (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "ImportEdge")))))))))
-(DFunDef false "importOf" ((PVar "scope") (PVar "deps") (PVar "roots") (PCon "DUse" (PVar "exported") (PVar "path") (PVar "loc"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "m") (ELit (LString "core"))) (ETuple (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EVar "None")) (EMatch (EApp (EApp (EApp (EVar "findModuleFile") (EVar "deps")) (EVar "roots")) (EVar "m")) (arm (PCon "None") () (ETuple (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EApp (EVar "Some") (EApp (EVar "EdgeMissing") (EVar "m"))))) (arm (PCon "Some" (PTuple (PVar "file") (PVar "owningRoot"))) () (EBlock (DoLet false false (PVar "id") (EApp (EApp (EApp (EApp (EVar "mintImported") (EVar "scope")) (EVar "deps")) (EVar "file")) (EVar "owningRoot"))) (DoLet false false (PVar "key") (EApp (EVar "moduleKey") (EVar "id"))) (DoLet false false (PVar "use") (EIf (EBinOp "==" (EVar "key") (EVar "m")) (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EApp (EApp (EVar "rewriteUsePath") (EVar "key")) (EVar "path"))) (EVar "loc")))) (DoExpr (ETuple (EVar "use") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "EdgeTo") (EVar "id")) (EVar "file")) (EVar "owningRoot"))))))))))))
+(DFunDef false "importOf" ((PVar "scope") (PVar "deps") (PVar "roots") (PCon "DUse" (PVar "exported") (PVar "path") (PVar "loc"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "m") (ELit (LString "core"))) (ETuple (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EVar "None")) (EMatch (EApp (EApp (EApp (EVar "findModuleFile") (EVar "deps")) (EVar "roots")) (EVar "m")) (arm (PCon "None") () (ETuple (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EApp (EVar "Some") (EApp (EVar "EdgeMissing") (EVar "m"))))) (arm (PCon "Some" (PTuple (PVar "file") (PVar "owningRoot"))) () (EBlock (DoLet false false (PTuple (PVar "id") (PVar "homeRoot")) (EApp (EApp (EApp (EVar "mintImported") (EVar "scope")) (EVar "file")) (EVar "owningRoot"))) (DoLet false false (PVar "key") (EApp (EVar "moduleKey") (EVar "id"))) (DoLet false false (PVar "use") (EIf (EBinOp "==" (EVar "key") (EVar "m")) (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EApp (EApp (EVar "rewriteUsePath") (EVar "key")) (EVar "path"))) (EVar "loc")))) (DoExpr (ETuple (EVar "use") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "EdgeTo") (EVar "id")) (EVar "file")) (EVar "owningRoot")) (EVar "homeRoot"))))))))))))
 (DFunDef false "importOf" (PWild PWild PWild (PVar "d")) (ETuple (EVar "d") (EVar "None")))
 (DTypeSig false "resolveImports" (TyFun (TyCon "MintScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ImportEdge")))))))))
 (DFunDef false "resolveImports" ((PVar "scope") (PVar "deps") (PVar "roots") (PVar "decls")) (EBlock (DoLet false false (PVar "pairs") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "importOf") (EVar "scope")) (EVar "deps")) (EVar "roots"))) (EVar "decls"))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "pairs")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EApp (EMethodRef "toList") (EApp (EVar "snd") (EVar "p"))))) (EVar "pairs"))))))
@@ -2383,7 +2503,7 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DTypeSig false "lineValueIsTrue" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "lineValueIsTrue" ((PVar "t")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LString "#"))) (EApp (EVar "rawValAfterEq") (EVar "t"))) (arm (PCons (PVar "value") PWild) () (EBinOp "==" (EApp (EVar "Str.trimAscii") (EVar "value")) (ELit (LString "true")))) (arm (PList) () (EVar "False"))))
 (DTypeSig false "trustedModsGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "trustedModsGo" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "trustedRoots") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "m") (PVar "ms"))) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "go") (EVar "ms"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "moduleHomeOf") (EVar "deps")) (EVar "roots")) (EVar "m")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "owningRoot"))) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EApp (EVar "canonicalizePath") (EVar "owningRoot"))) (EVar "trustedRoots")) (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalizePath") (EVar "stdlibRoot"))) (EApp (EVar "canonicalizePath") (EVar "path")))) (EBinOp "::" (EVar "m") (EVar "rest")) (EVar "rest"))) (arm (PCon "None") () (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "trustedModsGo" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "trustedRoots") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "m") (PVar "ms"))) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "go") (EVar "ms"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "moduleHomeOf") (EVar "deps")) (EVar "roots")) (EVar "m")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "homeRoot"))) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EApp (EVar "canonicalizePath") (EVar "homeRoot"))) (EVar "trustedRoots")) (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalizePath") (EVar "stdlibRoot"))) (EApp (EVar "canonicalizePath") (EVar "path")))) (EBinOp "::" (EVar "m") (EVar "rest")) (EVar "rest"))) (arm (PCon "None") () (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "moduleHomeOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "moduleHomeOf" ((PVar "deps") (PVar "roots") (PVar "key")) (EMatch (EApp (EVar "loadedHomeOf") (EVar "key")) (arm (PCon "Some" (PVar "home")) () (EApp (EVar "Some") (EVar "home"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "findModuleFile") (EVar "deps")) (EVar "roots")) (EVar "key")))))
 (DTypeSig false "underDir" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -2406,7 +2526,7 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DFunDef false "writtenImport" ((PVar "mid") (PCons PWild (PVar "rs")) (PCons PWild (PVar "cs"))) (EApp (EApp (EApp (EVar "writtenImport") (EVar "mid")) (EVar "rs")) (EVar "cs")))
 (DFunDef false "writtenImport" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "testImportViolation" (TyFun (TyCon "MintScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "ImportEdge") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "LoadError")))))))))
-(DFunDef false "testImportViolation" ((PVar "scope") (PVar "deps") (PVar "roots") (PVar "importer") (PCon "EdgeTo" (PVar "id") (PVar "path") PWild)) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "importer") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "isTestFile") (EVar "path")))) (EApp (EVar "isTestFile") (EVar "importer"))) (EVar "None") (EBlock (DoLet false false (PTuple (PVar "written") (PVar "site")) (EApp (EApp (EApp (EApp (EApp (EVar "importSite") (EVar "scope")) (EVar "deps")) (EVar "roots")) (EVar "importer")) (EApp (EVar "moduleKey") (EVar "id")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "LoadTestImport") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import `")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` in "))) (EApp (EVar "$core.display") (EVar "importer"))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` is a test module; only `*_test.mdk` files may import one. Move the shared code out of the test file.")))) (EVar "importer")) (EVar "site")))))))
+(DFunDef false "testImportViolation" ((PVar "scope") (PVar "deps") (PVar "roots") (PVar "importer") (PCon "EdgeTo" (PVar "id") (PVar "path") PWild PWild)) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "importer") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "isTestFile") (EVar "path")))) (EApp (EVar "isTestFile") (EVar "importer"))) (EVar "None") (EBlock (DoLet false false (PTuple (PVar "written") (PVar "site")) (EApp (EApp (EApp (EApp (EApp (EVar "importSite") (EVar "scope")) (EVar "deps")) (EVar "roots")) (EVar "importer")) (EApp (EVar "moduleKey") (EVar "id")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "LoadTestImport") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import `")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` in "))) (EApp (EVar "$core.display") (EVar "importer"))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` is a test module; only `*_test.mdk` files may import one. Move the shared code out of the test file.")))) (EVar "importer")) (EVar "site")))))))
 (DFunDef false "testImportViolation" (PWild PWild PWild PWild (PCon "EdgeMissing" PWild)) (EVar "None"))
 (DTypeSig false "isTestFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "isTestFile" ((PVar "path")) (EApp (EApp (EVar "endsWith") (EVar "testFileSuffix")) (EApp (EVar "canonicalizePath") (EVar "path"))))
@@ -2414,7 +2534,7 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DFunDef false "visitModF" ((PVar "parseFn") (PVar "read") (PVar "scope") (PVar "deps") (PVar "roots") (PVar "stack") (PVar "visited") (PVar "acc") (PVar "importer") (PVar "edge")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "testImportViolation") (EVar "scope")) (EVar "deps")) (EVar "roots")) (EVar "importer")) (EVar "edge")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModChecked") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "deps")) (EVar "roots")) (EVar "stack")) (EVar "visited")) (EVar "acc")) (EVar "importer")) (EVar "edge")))))
 (DTypeSig false "visitModChecked" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl"))))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "MintScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "ModuleId")) (TyFun (TyApp (TyCon "List") (TyCon "ModuleId")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyFun (TyCon "ImportEdge") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))))))))))
 (DFunDef false "visitModChecked" (PWild PWild (PVar "scope") (PVar "deps") (PVar "roots") PWild PWild PWild (PVar "importer") (PCon "EdgeMissing" (PVar "m"))) (EMatch (EApp (EApp (EApp (EVar "notImportableFile") (EVar "importer")) (EVar "roots")) (EVar "m")) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "LoadMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown module: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))) (arm (PCon "Some" (PVar "file")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "LoadNotImportable") (EApp (EApp (EVar "notImportableMessage") (EVar "m")) (EVar "file"))) (EVar "importer")) (EApp (EVar "snd") (EApp (EApp (EApp (EApp (EApp (EVar "importSite") (EVar "scope")) (EVar "deps")) (EVar "roots")) (EVar "importer")) (EVar "m"))))))))
-(DFunDef false "visitModChecked" ((PVar "parseFn") (PVar "read") (PVar "scope") (PVar "deps") (PVar "roots") (PVar "stack") (PVar "visited") (PVar "acc") (PVar "importer") (PCon "EdgeTo" (PVar "id") (PVar "path") (PVar "owningRoot"))) (EBlock (DoLet false false (PVar "key") (EApp (EVar "moduleKey") (EVar "id"))) (DoExpr (EIf (EApp (EApp (EDictApp "elem") (EVar "id")) (EVar "visited")) (EApp (EVar "Ok") (ETuple (EVar "visited") (EVar "acc"))) (EIf (EApp (EApp (EDictApp "elem") (EVar "id")) (EVar "stack")) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "LoadCycle") (EBinOp "++" (EBinOp "++" (ELit (LString "cyclic dependency: ")) (EApp (EVar "$core.display") (EApp (EVar "joinArrow") (EApp (EApp (EVar "cycleChain") (EVar "key")) (EApp (EApp (EMethodRef "map") (EVar "moduleKey")) (EVar "stack")))))) (ELit (LString "")))) (EVar "importer")) (EApp (EApp (EApp (EApp (EApp (EVar "cycleSite") (EVar "scope")) (EVar "deps")) (EVar "roots")) (EVar "importer")) (EVar "key")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "readModuleAt") (EVar "parseFn")) (EVar "read")) (EVar "path"))) (ELam ((PVar "prog")) (ELet false PWild (EApp (EApp (EApp (EVar "noteLoadedHome") (EVar "key")) (EVar "path")) (EVar "owningRoot")) (ELet false (PVar "croots") (EApp (EApp (EVar "childRoots") (EVar "owningRoot")) (EVar "roots")) (ELet false (PVar "cdeps") (EApp (EApp (EApp (EVar "childDeps") (EVar "deps")) (EVar "owningRoot")) (EVar "roots")) (ELet false (PTuple (PVar "prog2") (PVar "edges")) (EApp (EApp (EApp (EApp (EVar "resolveImports") (EVar "scope")) (EVar "cdeps")) (EVar "croots")) (EVar "prog")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "visited2") (PVar "acc2"))) (ETuple (EBinOp "::" (EVar "id") (EVar "visited2")) (EBinOp "++" (EVar "acc2") (EListLit (ETuple (EVar "key") (EVar "path") (EVar "prog2"))))))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModsF") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "cdeps")) (EVar "croots")) (EBinOp "::" (EVar "id") (EVar "stack"))) (EVar "visited")) (EVar "acc")) (EVar "path")) (EVar "edges"))))))))))))))
+(DFunDef false "visitModChecked" ((PVar "parseFn") (PVar "read") (PVar "scope") (PVar "deps") (PVar "roots") (PVar "stack") (PVar "visited") (PVar "acc") (PVar "importer") (PCon "EdgeTo" (PVar "id") (PVar "path") (PVar "owningRoot") (PVar "homeRoot"))) (EBlock (DoLet false false (PVar "key") (EApp (EVar "moduleKey") (EVar "id"))) (DoExpr (EIf (EApp (EApp (EDictApp "elem") (EVar "id")) (EVar "visited")) (EApp (EVar "Ok") (ETuple (EVar "visited") (EVar "acc"))) (EIf (EApp (EApp (EDictApp "elem") (EVar "id")) (EVar "stack")) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "LoadCycle") (EBinOp "++" (EBinOp "++" (ELit (LString "cyclic dependency: ")) (EApp (EVar "$core.display") (EApp (EVar "joinArrow") (EApp (EApp (EVar "cycleChain") (EVar "key")) (EApp (EApp (EMethodRef "map") (EVar "moduleKey")) (EVar "stack")))))) (ELit (LString "")))) (EVar "importer")) (EApp (EApp (EApp (EApp (EApp (EVar "cycleSite") (EVar "scope")) (EVar "deps")) (EVar "roots")) (EVar "importer")) (EVar "key")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "readModuleAt") (EVar "parseFn")) (EVar "read")) (EVar "path"))) (ELam ((PVar "prog")) (ELet false PWild (EApp (EApp (EApp (EVar "noteLoadedHome") (EVar "key")) (EVar "path")) (EVar "homeRoot")) (ELet false (PVar "croots") (EApp (EApp (EVar "childRoots") (EVar "owningRoot")) (EVar "roots")) (ELet false (PVar "cdeps") (EApp (EApp (EApp (EVar "childDeps") (EVar "deps")) (EVar "owningRoot")) (EVar "roots")) (ELet false (PTuple (PVar "prog2") (PVar "edges")) (EApp (EApp (EApp (EApp (EVar "resolveImports") (EVar "scope")) (EVar "cdeps")) (EVar "croots")) (EVar "prog")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "visited2") (PVar "acc2"))) (ETuple (EBinOp "::" (EVar "id") (EVar "visited2")) (EBinOp "++" (EVar "acc2") (EListLit (ETuple (EVar "key") (EVar "path") (EVar "prog2"))))))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModsF") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "cdeps")) (EVar "croots")) (EBinOp "::" (EVar "id") (EVar "stack"))) (EVar "visited")) (EVar "acc")) (EVar "path")) (EVar "edges"))))))))))))))
 (DTypeSig false "notImportableFile" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "notImportableFile" ((PLit (LString "")) PWild PWild) (EVar "None"))
 (DFunDef false "notImportableFile" (PWild (PVar "roots") (PVar "m")) (EBlock (DoLet false false (PVar "rels") (EApp (EApp (EMethodRef "filter") (EApp (EVar "Str.contains") (ELit (LString ".")))) (EApp (EVar "spellingPaths") (EApp (EVar "splitDot") (EVar "m"))))) (DoExpr (EBinOp "|>" (EApp (EApp (EDictApp "find") (ELam ((PVar "rel")) (EApp (EApp (EDictApp "any") (ELam ((PVar "r")) (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "rel"))) (ELit (LString ".mdk")))))) (EVar "roots")))) (EVar "rels")) (EApp (EMethodRef "map") (ELam ((PVar "rel")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rel"))) (ELit (LString ".mdk")))))))))
@@ -2426,7 +2546,7 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DTypeSig false "visitModsF" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl"))))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "MintScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "ModuleId")) (TyFun (TyApp (TyCon "List") (TyCon "ModuleId")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ImportEdge")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))))))))))
 (DFunDef false "visitModsF" ((PVar "parseFn") (PVar "read") (PVar "scope") (PVar "deps") (PVar "roots") (PVar "stack") (PVar "seen0") (PVar "a0") (PVar "importer") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "visited") (PVar "acc") (PList)) (EApp (EVar "Ok") (ETuple (EVar "visited") (EVar "acc")))) (clause ((PVar "visited") (PVar "acc") (PCons (PVar "e") (PVar "es"))) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModF") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "deps")) (EVar "roots")) (EVar "stack")) (EVar "visited")) (EVar "acc")) (EVar "importer")) (EVar "e")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EVar "err"))) (arm (PCon "Ok" (PTuple (PVar "v2") (PVar "a2"))) () (EApp (EApp (EApp (EVar "go") (EVar "v2")) (EVar "a2")) (EVar "es"))))))) (EApp (EApp (EApp (EVar "go") (EVar "seen0")) (EVar "a0")) (EVar "xs0"))))
 (DTypeSig false "walkFromEntry" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl"))))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))))
-(DFunDef false "walkFromEntry" ((PVar "parseFn") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "parentDir") (EVar "entry"))))) (DoLet false false (PVar "scope") (EApp (EApp (EVar "mintScopeOf") (EVar "deps")) (EVar "roots"))) (DoLet false false (PVar "edge") (EMatch (EApp (EApp (EVar "entryUnderRoots") (EVar "roots")) (EVar "entry")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "root"))) () (EApp (EApp (EApp (EVar "EdgeTo") (EApp (EApp (EApp (EApp (EVar "mintEntry") (EVar "scope")) (EVar "roots")) (EVar "entry")) (EVar "path"))) (EVar "path")) (EVar "root"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "spelled") (EApp (EApp (EVar "moduleIdOfPath") (EVar "roots")) (EVar "entry"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "findModuleFile") (EVar "deps")) (EVar "roots")) (EVar "spelled")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "root"))) () (EApp (EApp (EApp (EVar "EdgeTo") (EApp (EApp (EApp (EApp (EVar "mintEntry") (EVar "scope")) (EVar "roots")) (EVar "entry")) (EVar "path"))) (EVar "path")) (EVar "root"))) (arm (PCon "None") () (EApp (EVar "EdgeMissing") (EVar "spelled"))))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModF") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "deps")) (EVar "roots")) (EListLit)) (EListLit)) (EListLit)) (ELit (LString ""))) (EVar "edge")))))
+(DFunDef false "walkFromEntry" ((PVar "parseFn") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "parentDir") (EVar "entry"))))) (DoLet false false (PVar "scope") (EApp (EApp (EVar "mintScopeOf") (EVar "deps")) (EVar "roots"))) (DoLet false false (PVar "edge") (EMatch (EApp (EApp (EVar "entryUnderRoots") (EVar "roots")) (EVar "entry")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "root"))) () (EApp (EApp (EApp (EApp (EVar "EdgeTo") (EApp (EApp (EApp (EApp (EVar "mintEntry") (EVar "scope")) (EVar "roots")) (EVar "entry")) (EVar "path"))) (EVar "path")) (EVar "root")) (EVar "root"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "spelled") (EApp (EApp (EVar "moduleIdOfPath") (EVar "roots")) (EVar "entry"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "findModuleFile") (EVar "deps")) (EVar "roots")) (EVar "spelled")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "root"))) () (EApp (EApp (EApp (EApp (EVar "EdgeTo") (EApp (EApp (EApp (EApp (EVar "mintEntry") (EVar "scope")) (EVar "roots")) (EVar "entry")) (EVar "path"))) (EVar "path")) (EVar "root")) (EVar "root"))) (arm (PCon "None") () (EApp (EVar "EdgeMissing") (EVar "spelled"))))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModF") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "deps")) (EVar "roots")) (EListLit)) (EListLit)) (EListLit)) (ELit (LString ""))) (EVar "edge")))))
 (DTypeSig false "finishLoad" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))) (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "finishLoad" ((PCon "Ok" (PTuple PWild (PVar "acc")))) (EBlock (DoLet false false PWild (EApp (EVar "settleLoad") (EVar "acc"))) (DoExpr (EApp (EVar "Ok") (EVar "acc")))))
 (DFunDef false "finishLoad" ((PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EVar "e")))

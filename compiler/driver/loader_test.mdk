@@ -10,7 +10,8 @@
 import test.{Expectation(..), expectEach, expectEqual, expectTrue}
 import test_process.{withScratchDir}
 import fs.{mkdirAll}
-import list.{drop}
+import list.{drop, take}
+import string.{stripPrefix}
 import driver.loader.{
   siblingSubjectId,
   loadProgramFilesE,
@@ -21,10 +22,11 @@ import driver.loader.{
   scanSiteRoot,
   mintScopeOf,
   mintImported,
+  readDeps,
 }
 import frontend.ast.{Loc(..), ModuleId(..), moduleKey}
 import support.path.{dirOf}
-import support.util.{sortUniqS, startsWith}
+import support.util.{contains, sortUniqS, startsWith}
 
 proj : String
 proj = "test/loader_sibling_fixtures/proj"
@@ -143,12 +145,17 @@ test "a trailing form feed or vertical tab on a manifest value is trimmed like a
     ),
   ]
 
--- The module-id mint over generated file trees.  Each generated file sits
--- under one of three roots (`proj`, whose `src` directory is also the entry's
--- root; an unrelated `lib`; and `std`, the stdlib, last), in one of a few
--- directories, with one of a few stems.  The alphabets collide on purpose:
--- `list` is a module of `std`, `a.b` is both a stem and a directory, `src` is
--- both a stem and the entry directory.
+-- The module-id mint over generated file trees and dependency manifests.
+-- Each generated file sits in one of the search roots (`proj`, whose `src`
+-- directory is also the entry's root; an unrelated `lib`; and `std`, the
+-- stdlib, last) or in a dependency package: two outside the project (`dA`,
+-- `dB`), one inside it (`proj/vendor/d`) and one nested in another
+-- (`dA/sub`).  Each generated declaration is a manifest line of one package
+-- naming another.  The alphabets collide on purpose: `list` is a module of
+-- `std`; `a.b` is both a stem and a directory; `src` is both a stem and the
+-- entry directory; `foo`, `src` and `a` are project directories and
+-- dependency names; and two packages can declare one name for two roots, or
+-- two names for one root.
 
 mintRoots : String -> List String
 mintRoots dir = ["\{dir}/proj/src", "\{dir}/proj", "\{dir}/lib", "\{dir}/std"]
@@ -163,61 +170,176 @@ pickOf xs n = match drop ((n % length xs + length xs) % length xs) xs
   x :: _ => x
   [] => ""
 
--- The file a generated triple names, relative to the scratch directory.
-mintFile : (Int, Int, Int) -> String
-mintFile (root, sub, stem) =
-  let dirPart = pickOf ["", "src/", "a/", "a.b/"] sub
-  let stemPart = pickOf ["list", "util", "b", "a.b", "src"] stem
-  "\{pickOf ["proj", "lib", "std"] root}/\{dirPart}\{stemPart}.mdk"
+mintDirs : List String
+mintDirs = [
+  "proj", "lib", "std", "dA", "dB", "proj/vendor/d", "dA/sub", "proj/foo",
+  "proj/src"
+]
 
--- Write the files, then answer `check dir paths`; the directory is removed
--- afterwards.
+mintPackages : List String
+mintPackages = ["dA", "dB", "proj/vendor/d", "dA/sub"]
+
+-- The files a generated triple names, relative to the scratch directory: one
+-- path, placed under each of `mintDirs` whose bit is set in `dirs`, so that
+-- packages holding the same path are common.
+mintFiles : (Int, Int, Int) -> List String
+mintFiles (dirs, sub, stem) =
+  let dirPart = pickOf ["", "src/", "a/", "a.b/", "foo/"] sub
+  let stemPart = pickOf ["list", "b", "a.b", "src", "x"] stem
+  map
+    (d => "\{d}/\{dirPart}\{stemPart}.mdk")
+    (byMask mintDirs ((dirs % 512 + 512) % 512))
+
+byMask : List String -> Int -> List String
+byMask [] _ = []
+byMask (x :: xs) mask =
+  let rest = byMask xs (mask / 2)
+  if mask % 2 == 1 then x :: rest else rest
+
+-- A generated declaration: the declaring package, the name, the package
+-- named.  The project declares only `a` and `d`, so `foo` and `src` are
+-- names only a dependency declares.
+mintDecl : (Int, Int, Int) -> (String, String, String)
+mintDecl (declarer, name, target) =
+  let from = pickOf ("proj" :: mintPackages) declarer
+  let names = if from == "proj" then ["a", "d"] else ["foo", "src", "d"]
+  (from, pickOf names name, pickOf mintPackages target)
+
+-- How a declaration spells its package's root: some through `lib/..`, so one
+-- root has two spellings.
+declSpelling : String -> (String, String, String) -> String
+declSpelling dir (_, name, target) =
+  if name == "d" || name == "src" then
+    "\{dir}/lib/../\{target}"
+  else
+    "\{dir}/\{target}"
+
+manifestOf : String -> List (String, String, String) -> String -> String
+manifestOf dir decls declarer =
+  let lines =
+    map
+      (d => match d
+        (_, name, _) => "\{name} = \"\{declSpelling dir d}\"")
+      (filter (d => declarerOf d == declarer) decls)
+  stringJoin "\n" ("[dependencies]" :: lines) ++ "\n"
+
+declarerOf : (String, String, String) -> String
+declarerOf (declarer, _, _) = declarer
+
+-- The packages a load whose entry is in `proj` can cross into: `proj`, then
+-- every package a package already reached declares.
+reachedPackages : List (String, String, String) -> List String -> List String
+reachedPackages decls seen =
+  let next =
+    sortUniqS
+      (seen
+        ++ map
+          (d => match d
+            (_, _, target) => target)
+          (filter (d => contains (declarerOf d) seen) decls))
+  if length next == length seen then seen else reachedPackages decls next
+
+-- Every root an import can resolve a file under, as (directory relative to
+-- the scratch directory, the root as the walk spells it): the search roots,
+-- and each reached package under each spelling of each name declared for it.
+reachRoots : String ->
+  List String ->
+  List (String, String, String) ->
+  List (String, String)
+reachRoots dir roots decls =
+  let reached = reachedPackages decls ["proj"]
+  map (r => (optionOr r (stripPrefix "\{dir}/" r), r)) roots
+    ++ map
+      (d => match d
+        (_, _, target) => (target, declSpelling dir d))
+      (filter (d => contains (declarerOf d) reached) decls)
+
+-- Write the files and the manifests, then answer `check dir`; the directory
+-- is removed afterwards.
 onMintTree : List String ->
-  (String -> List String -> <IO> Bool) ->
+  List (String, String, String) ->
+  (String -> <IO> Bool) ->
   <Exec, IO, FileRead, FileWrite> Bool
-onMintTree files check =
+onMintTree files decls check =
   let result = withScratchDir (dir =>
+    let declarers = sortUniqS (map declarerOf decls)
     let made =
       map (r => mkdirAll r) (mintRoots dir)
+        ++ map (p => mkdirAll "\{dir}/\{p}") mintPackages
         ++ map (f => mkdirAll (dirOf "\{dir}/\{f}")) files
-    let written = map (f => writeFile "\{dir}/\{f}" "") files
+    let written =
+      map (f => writeFile "\{dir}/\{f}" "") files
+        ++ map
+          (p => writeFile "\{dir}/\{p}/medaka.toml" (manifestOf dir decls p))
+          declarers
     if all isOk (made ++ written) then
-      expectTrue (check dir (map (f => "\{dir}/\{f}") files))
+      expectTrue (check dir)
     else
       expectTrue False)
   match result
     Pass _ _ => True
     _ => False
 
--- The id each root that holds `path` mints for it, as if an import had
--- resolved there: one root per import spelling that reaches the file.
-idsVia : List String -> String -> <IO> List ModuleId
-idsVia roots path =
-  let scope = mintScopeOf [] roots
+-- The id each root that holds `file` mints for it, as if an import had
+-- resolved there: one per import spelling that reaches the file.  `[]` for a
+-- file no import reaches.
+idsVia : List String ->
+  List (String, String, String) ->
+  String ->
+  String ->
+  <IO> List ModuleId
+idsVia roots decls dir file =
+  let scope = mintScopeOf (readDeps "\{dir}/proj") roots
   map
-    (r => mintImported scope [] path r)
-    (filter (r => startsWith "\{r}/" path) roots)
+    (reach => match reach
+      (rel, spelled) =>
+        let below = optionOr file (stripPrefix (rel ++ "/") file)
+        fst (mintImported scope "\{spelled}/\{below}" spelled))
+    (filter
+      (reach => match reach
+        (rel, _) => startsWith "\{rel}/" file)
+      (reachRoots dir roots decls))
 
 allSame : List ModuleId -> Bool
 allSame (x :: rest) = all (== x) rest
-allSame [] = False
+allSame [] = True
 
 allDistinct : Eq a => List a -> Bool
 allDistinct [] = True
 allDistinct (x :: rest) = not (elem x rest) && allDistinct rest
 
-prop "a module id names one file, whatever spelling or root order reached it" (tree : List (Int, Int, Int)) =
-  let files = sortUniqS (map mintFile tree)
-  onMintTree files (dir paths =>
-    let viaRoots = map (idsVia (mintRoots dir)) paths
-    let viaReordered = map (idsVia (mintRootsReordered dir)) paths
-    let ids =
-      map
-        (vs => match vs
-          v :: _ => v
-          [] => ModuleFile "")
-        viaRoots
+-- The tree of `tree`'s files and `declared`'s manifests mints one id per
+-- file whatever reached it, root order does not move an id, and no two files
+-- share an id or a key.
+mintHolds : List (Int, Int, Int) ->
+  List (Int, Int, Int) ->
+  <Exec, IO, FileRead, FileWrite> Bool
+mintHolds tree declared =
+  let files = sortUniqS (flatMap mintFiles tree)
+  let decls = map mintDecl declared
+  onMintTree files decls (dir =>
+    let viaRoots = map (idsVia (mintRoots dir) decls dir) files
+    let viaReordered = map (idsVia (mintRootsReordered dir) decls dir) files
+    let ids = flatMap (vs => take 1 vs) viaRoots
     all allSame viaRoots
       && viaRoots == viaReordered
       && allDistinct ids
       && allDistinct (map moduleKey ids))
+
+prop "a module id names one file, whatever spelling, root or dependency reached it" (tree : List (Int, Int, Int)) (declared : List (Int, Int, Int)) =
+  mintHolds tree declared
+
+-- Three layouts of the property's alphabets, as fixed rows.  `proj` declares
+-- `a = dA`, `dA` declares `foo = dB`, and `proj/foo/x.mdk` and `dB/x.mdk`
+-- are both spelled `foo.x`.
+test "a dependency's own dependency named like a project directory does not share its key" =
+  expectTrue (mintHolds [(1, 4, 4), (16, 0, 4)] [(0, 0, 0), (1, 0, 1)])
+
+-- `proj` declares `d = proj/vendor/d`; its `x.mdk` is `d.x` and `vendor.d.x`.
+test "a dependency inside the project tree has one id under both spellings" =
+  expectTrue (mintHolds [(32, 0, 4)] [(0, 1, 2)])
+
+-- `dA` and `dB` each declare `foo`, for `dA/sub` and `proj/vendor/d`.
+test "two dependencies declared under one name for two roots do not share a key" =
+  expectTrue
+    (mintHolds [(96, 0, 4)] [(0, 0, 0), (0, 1, 1), (1, 0, 3), (2, 0, 2)])
