@@ -1,0 +1,209 @@
+import tools.package_build.{
+  PackageArtifact(..), buildPackage, buildPackageWith, packageModules,
+  packageEntrySource
+}
+import backend.package_interface.{
+  PackageInterface(..), interfaceDigest, decodeInterface, encodeInterface
+}
+import backend.package_plan.{
+  PackagePlan(..), PackageBinding(..), PackageBindingKind(..)
+}
+import backend.llvm_symbol_names as LN
+import ir.core_ir_lower.{wholeProgramConfig}
+import frontend.ast.{Decl}
+import frontend.parser.{parse}
+import frontend.desugar.{desugar, desugarIn}
+import types.program_facts.{ProgramFacts, factsOfElabSources, factsWithEvidence}
+import types.typecheck.{
+  checkedFfiExternTypeNamesModules, driveInputsFor, elaborateModulesWithReport
+}
+import test_process.{underRoot}
+import string.{contains, startsWith, lines}
+import list.{sort}
+import test.{
+  expectAll, expectEqual, expectFalse, expectTrue, expectOkThen,
+  expectTextContainsAll, expectErrContains, fail
+}
+
+-- Two modules, prelude-free: `a` holds a function nothing references, `b`
+-- imports `a` and holds a value, so it has an initialiser.
+fixture : List (String, String)
+fixture = [
+  (
+    "a",
+    """
+  export
+  used : Int -> Int
+  used x = x
+
+  export
+  unused : Int -> Int
+  unused x = x
+  """,
+  ),
+  (
+    "b",
+    """
+  import a.{used}
+
+  export
+  twice : Int -> Int
+  twice x = used x
+
+  export
+  seed : Int
+  seed = 7
+  """,
+  ),
+]
+
+-- [fixture], elaborated prelude-free, as `package_main` hands a package its
+-- modules (without an entry module).
+type Elaborated = (List Decl, ProgramFacts, List (String, List Decl))
+
+elaborated : Unit -> <IO, FileRead> Result String Elaborated
+elaborated () = do
+  rsrc <- readFile (underRoot "stdlib/runtime.mdk")
+  let runtime = desugar (parse rsrc)
+  let (elab, _, outputs) =
+    elaborateModulesWithReport
+      (driveInputsFor None False [])
+      False
+      None
+      runtime
+      []
+      (map ((m, src) => (m, desugarIn m (parse src))) fixture)
+  let facts =
+    factsOfElabSources
+      checkedFfiExternTypeNamesModules
+      outputs
+      elab
+      elab.erEvidence
+  Ok (runtime, factsWithEvidence elab.erEvidence facts, elab.erModules)
+
+built : Unit -> <IO, FileRead> Result String PackageArtifact
+built () = do
+  (runtime, facts, modules) <- elaborated ()
+  buildPackage "test" runtime facts [] modules
+
+isFunction : PackageBinding -> Bool
+isFunction row = match row.kind
+  PackageFunction _ => True
+  PackageGlobal => False
+
+defined : String -> String -> Bool
+defined coreName text =
+  let needle = "@\{LN.llvmName (LN.LUserFunction coreName)}("
+  any (line => startsWith "define " line && contains needle line) (lines text)
+
+rowNamed : String -> String -> PackagePlan -> List PackageBinding
+rowNamed owner name plan =
+  filter
+    ((row : PackageBinding) => row.owner == owner && row.name == name)
+    plan.bindings
+
+test "a binding nothing references is a plan row and a defined symbol" =
+  expectOkThen
+    (artifact => match rowNamed "a" "unused" artifact.packageInterface.plan
+      [row] =>
+        expectTextContainsAll
+          ["@\{LN.llvmName (LN.LUserFunction row.coreName)}("]
+          artifact.nativeText
+      rows =>
+        fail "expected one row for a.unused, got \{display (length rows)}")
+    (built ())
+
+test "every function row of the table has a define in the text" =
+  expectOkThen
+    (artifact =>
+      expectEqual
+        []
+        (map
+          ((row : PackageBinding) => row.coreName)
+          (filter
+            ((row : PackageBinding) =>
+              not (defined row.coreName artifact.nativeText) && isFunction row)
+            artifact.packageInterface.plan.bindings)))
+    (built ())
+
+test "a package has no program main" =
+  expectOkThen
+    (artifact => expectFalse (contains "program_main" artifact.nativeText))
+    (built ())
+
+test "the mdk_pkg record names the modules in order, core first" =
+  expectOkThen
+    (artifact => expectAll [
+      expectEqual ["core", "a", "b"] artifact.packageInterface.modules,
+      expectTextContainsAll
+        [
+          "@mdk_pkg_module_0 = private unnamed_addr constant [5 x i8] c\"core\\00\"",
+          "@mdk_pkg_module_1 = private unnamed_addr constant [2 x i8] c\"a\\00\"",
+          "@mdk_pkg_module_2 = private unnamed_addr constant [2 x i8] c\"b\\00\"",
+          "@mdk_pkg_modules = private constant [3 x { ptr, ptr }] [{ ptr, ptr } { ptr @mdk_pkg_module_0, ptr null }, { ptr, ptr } { ptr @mdk_pkg_module_1, ptr null }, { ptr, ptr } { ptr @mdk_pkg_module_2, ptr @mdk_pkg_init_2 }]",
+        ]
+        artifact.nativeText,
+    ])
+    (built ())
+
+test "the digest in the record is the digest of the interface" =
+  expectOkThen
+    (artifact =>
+      expectTextContainsAll
+        [
+          "@mdk_pkg_digest = private unnamed_addr constant [65 x i8] c\"\{interfaceDigest artifact.packageInterface}\\00\"",
+          "@mdk_pkg = constant { ptr, ptr, i64, ptr, i64 } { ptr @mdk_pkg_digest, ptr @mdk_vm_export_table,",
+        ]
+        artifact.nativeText)
+    (built ())
+
+test "the interface survives the codec that carries it to the host" =
+  expectOkThen
+    (artifact =>
+      expectOkThen
+        (decoded =>
+          expectEqual
+            (interfaceDigest artifact.packageInterface)
+            (interfaceDigest decoded))
+        (decodeInterface (encodeInterface artifact.packageInterface)))
+    (built ())
+
+test "a package lowered with the whole-program passes is refused" =
+  expectOkThen
+    ((runtime, facts, modules) =>
+      expectErrContains
+        "whole-program"
+        (map
+          (_ => ())
+          (buildPackageWith
+            wholeProgramConfig
+            "test"
+            runtime
+            facts
+            []
+            modules)))
+    (elaborated ())
+
+test "the entry source imports every module but core, each under an alias" =
+  expectEqual
+    "import a as P0\nimport crypto.hmac as P1\n"
+    (packageEntrySource ["a", "core", "crypto.hmac"])
+
+test "the stdlib's package modules are its non-test modules but runtime" =
+  expectOkThen
+    (ids =>
+      expectAll
+        (map
+            (mid => expectTrue (elem mid ids))
+            [
+              "core",
+              "list",
+              "crypto.sha256",
+              "string",
+            ]
+          ++ [
+            expectFalse (elem "runtime" ids),
+            expectFalse (elem "list_test" ids),
+            expectEqual (sort ids) ids,
+          ]))
+    (packageModules (underRoot "stdlib"))
