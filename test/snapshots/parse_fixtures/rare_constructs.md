@@ -111,8 +111,8 @@ shape s = match s
   Empty { ... } => 0
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DFunDef false "leftSection" () (ELam ((PVar "_s")) (EBinOp "*" (ELit (LInt 2)) (EVar "_s"))))
-(DFunDef false "cmpSection" () (ELam ((PVar "_s")) (EBinOp "==" (EVar "_s") (ELit (LInt 0)))))
+(DFunDef false "leftSection" () (ELam ((PVar "$sec$s")) (EBinOp "*" (ELit (LInt 2)) (EVar "$sec$s"))))
+(DFunDef false "cmpSection" () (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 0)))))
 (DFunDef false "notFlag" ((PVar "b")) (EApp (EVar "not") (EVar "b")))
 (DFunDef false "classify" () (ELam ((PVar "x")) (EMatch (EVar "x") (arm (PLit (LInt 0)) () (ELit (LString "zero"))) (arm (PVar "n") ((GBool (EBinOp "<" (EVar "n") (ELit (LInt 0))))) (ELit (LString "neg"))) (arm (PVar "n") () (ELit (LString "pos"))))))
 (DFunDef false "arrRange" () (ERangeArray (ELit (LInt 1)) (ELit (LInt 5)) false))
@@ -127,8 +127,8 @@ shape s = match s
 (DFunDef false "shape" ((PVar "s")) (EMatch (EVar "s") (arm (PRec "Point" ((rf "x" (PVar "px")) (rf "y" (PVar "py"))) false) () (EBinOp "+" (EVar "px") (EVar "py"))) (arm (PRec "Circle" ((rf "radius" None)) false) () (EVar "radius")) (arm (PRec "Box" ((rf "w" None)) true) () (EVar "w")) (arm (PRec "Empty" () true) () (ELit (LInt 0)))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DFunDef false "leftSection" () (ELam ((PVar "_s")) (EBinOp "*" (ELit (LInt 2)) (EVar "_s"))))
-(DFunDef false "cmpSection" () (ELam ((PVar "_s")) (EBinOp "==" (EVar "_s") (ELit (LInt 0)))))
+(DFunDef false "leftSection" () (ELam ((PVar "$sec$s")) (EBinOp "*" (ELit (LInt 2)) (EVar "$sec$s"))))
+(DFunDef false "cmpSection" () (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 0)))))
 (DFunDef false "notFlag" ((PVar "b")) (EApp (EVar "not") (EVar "b")))
 (DFunDef false "classify" () (ELam ((PVar "x")) (EMatch (EVar "x") (arm (PLit (LInt 0)) () (ELit (LString "zero"))) (arm (PVar "n") ((GBool (EBinOp "<" (EVar "n") (ELit (LInt 0))))) (ELit (LString "neg"))) (arm (PVar "n") () (ELit (LString "pos"))))))
 (DFunDef false "arrRange" () (ERangeArray (ELit (LInt 1)) (ELit (LInt 5)) false))
