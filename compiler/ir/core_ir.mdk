@@ -387,10 +387,11 @@ synthBind : String -> List CClause -> CBind
 synthBind name clauses = CBind name clauses noDeclLoc noBinderId
 
 -- Trap-site literals carry a file and four range coordinates. Native and Wasm
--- pack the start into an Int; the VM interns the full range in its object.
+-- pack the start into an Int; the VM interns the full range in its object. The
+-- `$` makes it unspellable, so no user binder can hold or capture it.
 export
 siteSentinelName : String
-siteSentinelName = "__site__"
+siteSentinelName = "$site"
 public export data CClause = CClause (List Pat) CExpr
 
 -- ── typeclass impls (slice 5) ───────────────────────────────────────────────

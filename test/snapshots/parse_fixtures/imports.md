@@ -63,7 +63,7 @@ clampMin lo x
 (DTypeSig true "neq" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Bool")))))
 (DFunDef false "neq" ((PVar "x") (PVar "y")) (EApp (EVar "not") (EApp (EApp (EVar "eq") (EVar "x")) (EVar "y"))))
 (DTypeSig true "clampMin" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyVar "a") (TyVar "a")))))
-(DFunDef false "clampMin" ((PVar "lo") (PVar "x")) (EIf (EBinOp "<" (EVar "x") (EVar "lo")) (EVar "lo") (EIf (EVar "True") (EVar "x") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "clampMin" ((PVar "lo") (PVar "x")) (EIf (EBinOp "<" (EVar "x") (EVar "lo")) (EVar "lo") (EIf (EVar "True") (EVar "x") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 # MARK
 (DUse false (UseGroup ("core") ((mem "Eq" false) (mem "Ord" false) (mem "Option" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
@@ -76,4 +76,4 @@ clampMin lo x
 (DTypeSig true "neq" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Bool")))))
 (DFunDef false "neq" ((PVar "x") (PVar "y")) (EApp (EVar "not") (EApp (EApp (EMethodRef "eq") (EVar "x")) (EVar "y"))))
 (DTypeSig true "clampMin" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyVar "a") (TyVar "a")))))
-(DFunDef false "clampMin" ((PVar "lo") (PVar "x")) (EIf (EBinOp "<" (EVar "x") (EVar "lo")) (EVar "lo") (EIf (EVar "True") (EVar "x") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "clampMin" ((PVar "lo") (PVar "x")) (EIf (EBinOp "<" (EVar "x") (EVar "lo")) (EVar "lo") (EIf (EVar "True") (EVar "x") (EApp (EVar "$fallthrough") (ELit LUnit)))))

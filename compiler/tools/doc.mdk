@@ -1337,8 +1337,8 @@ mdName (ModuleDoc n _ _ _) = n
 -- so every other page keeps these names.
 -- `internalExterns` is imported, not copied: a name added to the resolver
 -- guard leaves the page in the same change. Each name here is a compiler or
--- harness internal that the resolver does not guard. `__fallthrough__` must
--- stay out of the resolver guard, because desugar emits it into user programs.
+-- harness internal that the resolver does not guard. `__fallthrough__` is the
+-- spelling in the raw runtime.mdk this page reads, before desugar renames it.
 -- This list is doc-only: `resolve.mdk` never imports it.
 docOnlyExcluded : List String
 docOnlyExcluded = [

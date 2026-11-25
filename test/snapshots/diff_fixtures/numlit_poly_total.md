@@ -60,10 +60,10 @@ NEWLINE
 NEWLINE
 EOF
 # DESUGAR
-(DFunDef false "total" ((PVar "xs")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "_a") (PVar "_b")) (EBinOp "+" (EVar "_a") (EVar "_b")))) (ELit (LInt 0))) (EVar "xs")))
+(DFunDef false "total" ((PVar "xs")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 0))) (EVar "xs")))
 (DTypeSig false "main" (TyEffect ("IO") None (TyCon "Unit")))
 (DFunDef false "main" () (EBlock (DoExpr (EApp (EVar "println") (EApp (EVar "total") (EListLit (ELit (LFloat 1.0)) (ELit (LFloat 2.0)))))) (DoExpr (EApp (EVar "println") (EApp (EVar "total") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))))))
 # MARK
-(DFunDef false "total" ((PVar "xs")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "_a") (PVar "_b")) (EBinOp "+" (EVar "_a") (EVar "_b")))) (ELit (LInt 0))) (EVar "xs")))
+(DFunDef false "total" ((PVar "xs")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 0))) (EVar "xs")))
 (DTypeSig false "main" (TyEffect ("IO") None (TyCon "Unit")))
 (DFunDef false "main" () (EBlock (DoExpr (EApp (EDictApp "println") (EApp (EVar "total") (EListLit (ELit (LFloat 1.0)) (ELit (LFloat 2.0)))))) (DoExpr (EApp (EDictApp "println") (EApp (EVar "total") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))))))

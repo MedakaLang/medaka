@@ -1,0 +1,274 @@
+backend.bc_isa flowName "BRANCH" unspellable	1
+backend.bc_isa flowName "DISPATCH" unspellable	1
+backend.bc_isa flowName "JUMP" unspellable	1
+backend.bc_isa flowName "NEXT" unspellable	1
+backend.bc_isa flowName "RETURN" unspellable	1
+backend.bc_isa flowName "TAIL" unspellable	1
+backend.bc_isa flowName "TRAP" unspellable	1
+backend.core_validate quoteName "'" unspellable	1
+backend.core_validate shapeName "a \{runtimeTypeName t} literal" unspellable	1
+backend.core_validate shapeName "a constructor cell" unspellable	1
+backend.core_validate shapeName "an integer literal" unspellable	1
+backend.emit_support ftPrefix "$ft." unspellable	1
+backend.emit_target backendName "eval" spellable	1
+backend.emit_target backendName "llvm" spellable	1
+backend.emit_target backendName "vm" spellable	1
+backend.emit_target backendName "wasm" spellable	1
+backend.extern_catalog gapKindName "BUG" unspellable	1
+backend.extern_catalog gapKindName "DEAD" unspellable	1
+backend.extern_catalog gapKindName "PERMANENT" unspellable	1
+backend.extern_catalog gapKindName "TODO" unspellable	1
+backend.extern_catalog gapKindName "WASM-GAP" unspellable	1
+backend.llvm_emit defaultFnPrefix "mdk.default." unspellable	1
+backend.llvm_emit valueRelName "ge" spellable	1
+backend.llvm_emit valueRelName "gt" spellable	1
+backend.llvm_emit valueRelName "le" spellable	1
+backend.llvm_emit valueRelName "lt" spellable	1
+backend.llvm_symbol_names llvmName "mdk.ctor." unspellable	1
+backend.llvm_symbol_names llvmName "mdk.global." unspellable	1
+backend.llvm_symbol_names llvmName "mdk.init." unspellable	1
+backend.llvm_symbol_names llvmName "mdk.prelude.abi." unspellable	1
+backend.llvm_symbol_names llvmName "mdk.slotcall." unspellable	1
+backend.llvm_symbol_names llvmName "mdk.supers." unspellable	1
+backend.llvm_symbol_names llvmName "mdk.user." unspellable	1
+backend.llvm_symbol_names llvmName "mdk.vectorcall." unspellable	1
+backend.llvm_symbol_names llvmName "mdk.vmbridge." unspellable	1
+backend.llvm_symbol_names llvmName "mdk.worker.float." unspellable	1
+backend.llvm_symbol_names llvmName "mdk.worker.raw." unspellable	1
+backend.llvm_symbol_names llvmName "mdk_program_abi_" spellable	1
+backend.llvm_symbol_names llvmName "mdk_runtime_abi_" spellable	1
+backend.package_identity kindName "file" spellable	1
+backend.package_identity kindName "type" spellable	1
+backend.trmc_analysis ctorTailName "Cons" unspellable	1
+backend.wasm_demand intOpName "add" spellable	1
+backend.wasm_demand intOpName "div" spellable	1
+backend.wasm_demand intOpName "mul" spellable	1
+backend.wasm_demand intOpName "sub" spellable	1
+backend.wasm_demand reservedTypeRootName "T_" unspellable	1
+backend.wasm_demand slotTypeName "slot" spellable	1
+backend.wasm_emit headCtorStructName "C_Cons" unspellable	1
+backend.wasm_emit headCtorStructName "C_Nil" unspellable	1
+backend.wasm_emit intChkName "add" spellable	1
+backend.wasm_emit intChkName "div" spellable	1
+backend.wasm_emit intChkName "mul" spellable	1
+backend.wasm_emit intChkName "sub" spellable	1
+backend.wasm_emit labelName "$" unspellable	1
+backend.wasm_emit patName "_" spellable	1
+backend.wasm_emit projLocalName "$proj$p\{projPathWord path}" unspellable	1
+backend.wasm_emit projLocalName "\{d}$p\{projPathWord path}" unspellable	2
+backend.wasm_emit switchTypeName "List" unspellable	2
+backend.wasm_emit tupleCtorName "Tup" unspellable	1
+backend.wasm_emit valueArithName "add" spellable	1
+backend.wasm_emit valueArithName "div" spellable	1
+backend.wasm_emit valueArithName "mod" spellable	1
+backend.wasm_emit valueArithName "mul" spellable	1
+backend.wasm_emit valueArithName "sub" spellable	1
+backend.wasm_emit valueRelName "ge" spellable	1
+backend.wasm_emit valueRelName "gt" spellable	1
+backend.wasm_emit valueRelName "le" spellable	1
+backend.wasm_emit valueRelName "lt" spellable	1
+backend.wasm_loader edgeProfileName "wasmgc/edge" unspellable	1
+backend.wasm_symbol_names constGlobalPrefix "g.const." unspellable	1
+backend.wasm_symbol_names wasmName "f.init." unspellable	1
+backend.wasm_symbol_names wasmName "f.js.import." unspellable	1
+backend.wasm_symbol_names wasmName "f.js.wrapper." unspellable	1
+backend.wasm_symbol_names wasmName "f.user." unspellable	1
+backend.wasm_symbol_names wasmName "g.dispatch.dest." unspellable	1
+backend.wasm_symbol_names wasmName "g.dispatch.first." unspellable	1
+backend.wasm_symbol_names wasmName "g.dispatch.head." unspellable	1
+backend.wasm_symbol_names wasmName "g.user." unspellable	1
+backend.wasm_symbol_names wasmName "t.ctor." unspellable	1
+backend.wasm_symbol_names wasmName "t.user." unspellable	1
+backend.wasm_symbol_names wasmName "u." unspellable	1
+driver.build_cmd programModuleName "source_filename = \"program.ll\"\n" unspellable	1
+driver.build_vm_runtime objectName "vm_" spellable	1
+driver.main_autoprint asyncMainPinName "0runasync" unspellable	1
+driver.main_autoprint autoPrintPinName "0autoprintln" unspellable	1
+eval.eval EVar "$eta" unspellable	1
+eval.eval PVar "$eta" unspellable	1
+eval.eval evalFileTagName "$__evalFile__" unspellable	1
+frontend.desugar EVar "" unspellable	1
+frontend.desugar EVar "Eq" unspellable	1
+frontend.desugar EVar "False" unspellable	1
+frontend.desugar EVar "Gt" unspellable	1
+frontend.desugar EVar "Lt" unspellable	1
+frontend.desugar EVar "True" unspellable	2
+frontend.desugar annotName "$annot$" unspellable	1
+frontend.desugar bindMethodName "andThen" spellable	1
+frontend.desugar bindMethodName "deferThen" spellable	1
+frontend.desugar callBin "RCon" unspellable	1
+frontend.desugar callBin "RRecord" unspellable	1
+frontend.desugar callBin "setRef" spellable	1
+frontend.desugar genName "$\{family}$\{stem}" unspellable	1
+frontend.desugar pureMethodName "deferPure" spellable	1
+frontend.desugar pureMethodName "pure" spellable	1
+frontend.exhaust tupleCtorName "__tuple\{n}__" unspellable	1
+frontend.parse_hints contextualKwName "" unspellable	1
+frontend.parse_hints contextualKwName "else" spellable	1
+frontend.parse_hints contextualKwName "if" spellable	1
+frontend.parse_hints contextualKwName "let" spellable	1
+frontend.parse_hints contextualKwName "rec" spellable	1
+frontend.parse_hints contextualKwName "then" spellable	1
+frontend.parse_hints foreignKwName "for" spellable	1
+frontend.parser EVar "_" spellable	1
+frontend.parser binOpName "%" unspellable	1
+frontend.parser binOpName "&&" unspellable	1
+frontend.parser binOpName "*" unspellable	1
+frontend.parser binOpName "+" unspellable	1
+frontend.parser binOpName "++" unspellable	1
+frontend.parser binOpName "-" unspellable	2
+frontend.parser binOpName "/" unspellable	1
+frontend.parser binOpName "/=" unspellable	1
+frontend.parser binOpName "::" unspellable	1
+frontend.parser binOpName "<" unspellable	1
+frontend.parser binOpName "<<" unspellable	1
+frontend.parser binOpName "<=" unspellable	1
+frontend.parser binOpName "==" unspellable	1
+frontend.parser binOpName ">" unspellable	1
+frontend.parser binOpName ">=" unspellable	1
+frontend.parser binOpName ">>" unspellable	1
+frontend.parser binOpName "|>" unspellable	1
+frontend.parser binOpName "||" unspellable	1
+frontend.parser tupleCtorTyName "__tuple0__" spellable	1
+frontend.parser tupleCtorTyName "__tuple2__" spellable	1
+frontend.parser tupleCtorTyName "__tuple3__" spellable	1
+frontend.parser tupleCtorTyName "__tuple4__" spellable	1
+frontend.parser tupleCtorTyName "__tuple5__" spellable	1
+frontend.resolve dbName "" unspellable	1
+frontend.resolve dupSigName "" unspellable	1
+frontend.resolve dvbName "" unspellable	1
+ir.core_ir siteSentinelName "$site" unspellable	1
+ir.core_ir_eval CVar "$eta" unspellable	1
+ir.core_ir_eval PVar "$d0" unspellable	1
+ir.core_ir_eval PVar "$d1" unspellable	1
+ir.core_ir_eval PVar "$eta" unspellable	1
+ir.core_ir_lower EVar "panicAt" spellable	1
+ir.core_ir_lower consName "__cons__" spellable	1
+ir.core_ir_lower etaParamName "$eta_" unspellable	1
+ir.core_ir_lower nilName "__nil__" spellable	1
+ir.core_ir_lower recTempName "$rf$" unspellable	1
+ir.core_ir_lower tupleName "__tuple__" spellable	1
+ir.core_ir_lower tyHeadName "" unspellable	1
+ir.core_ir_lower unitName "__unit__" spellable	1
+ir.core_opt_simplify CVar "\{field}$same" unspellable	1
+ir.core_opt_simplify PVar "\{field}$same" unspellable	1
+ir.sexp deferNodeName "EDefer" unspellable	1
+ir.sexp deferNodeName "EDo" unspellable	1
+support.stage_count stagePrefix "[stage]\t" unspellable	1
+support.util fallthroughName "$fallthrough" unspellable	1
+tools.doc headArgName "_" spellable	1
+tools.doctest engineName "eval" spellable	1
+tools.doctest engineName "native" spellable	1
+tools.doctest synthName "__dt_" spellable	1
+tools.doctest text "__dt_" text-level	1
+tools.gate_cmd binTokenPrefix "test/bin/" unspellable	1
+tools.gate_pack budgetOverridePrefix "Gate-Budget-Override: " unspellable	1
+tools.lint_calls headName "" unspellable	1
+tools.lint_calls headName "Unit" unspellable	1
+tools.lint_rule_andthen_pure_map EVar "map" spellable	2
+tools.lint_rule_bool_simplify EVar "not" spellable	1
+tools.lint_rule_clause_map EVar "map" spellable	1
+tools.lint_rule_internal_passthrough_arm ownerName "" unspellable	2
+tools.lint_rule_internal_test_bool_literal_equal EVar "expectFalse" spellable	2
+tools.lint_rule_internal_test_bool_literal_equal EVar "expectTrue" spellable	2
+tools.lint_rule_match_to_map EVar "map" spellable	1
+tools.lint_rule_option_eliminators EVar "isNone" spellable	1
+tools.lint_rule_option_eliminators EVar "isSome" spellable	1
+tools.lint_rule_when_unless EVar "unless" spellable	1
+tools.lint_rule_when_unless EVar "when" spellable	1
+tools.mcp primaryEngineName "unknown" spellable	1
+tools.mcp reasonName "invalidDeclaration" spellable	1
+tools.mcp reasonName "mismatchedDelimiter" spellable	1
+tools.mcp reasonName "recoveryBudget" spellable	1
+tools.mcp reasonName "terminalLexError" spellable	1
+tools.mcp reasonName "unclosedDelimiter" spellable	1
+tools.mcp reasonName "untrustedBoundary" spellable	1
+tools.mcp stopName "exhaustedBudget" spellable	1
+tools.mcp stopName "reachedEnd" spellable	1
+tools.mcp stopName "stoppedBoundary" spellable	1
+tools.mcp stopName "stoppedDelimiter" spellable	1
+tools.mcp stopName "stoppedLexically" spellable	1
+tools.mcp syntheticSourceName "<source>" unspellable	1
+tools.native_doctest probeBindingName "__ndt_\{probeNameNonce nonce}_\{intToString i}__" unspellable	1
+tools.native_doctest scratchEntryName "dt_" spellable	1
+tools.native_doctest text "__ndt_" text-level	2
+tools.native_probe entryName "__nps_\{probeNameNonce nonce}_\{intToString k}__" unspellable	1
+tools.native_probe text "__nps_" text-level	2
+tools.native_props displayNodeName "\{prefix}_display_\{intToString ident}" unspellable	1
+tools.native_props fnName "\{generatedPrefix nonce}prop_\{intToString i}" unspellable	1
+tools.native_props genNodePrefix "\{generatedPrefix nonce}gen" unspellable	1
+tools.native_props generatedPrefix "__np_\{probeNameNonce nonce}_" unspellable	1
+tools.native_props graphNodeName "\{prefix}_node_\{intToString ident}" unspellable	1
+tools.native_props propName "<invalid prop>" unspellable	1
+tools.native_props runName "\{generatedPrefix nonce}run_\{intToString i}" unspellable	1
+tools.native_props scratchEntryName "prop_" spellable	1
+tools.native_props shrinkName "\{generatedPrefix nonce}shrink_\{intToString i}" unspellable	1
+tools.native_props shrinkNodeName "\{prefix}_shrink_\{intToString ident}" unspellable	1
+tools.native_props text "__np_" text-level	2
+tools.native_test_decls bindingName "__ts_\{probeNameNonce nonce}_\{intToString i}__" unspellable	1
+tools.native_test_decls printerName "__tse_\{probeNameNonce nonce}_\{intToString i}__" unspellable	1
+tools.native_test_decls scratchEntryName "ts_" spellable	1
+tools.native_test_decls valueName "__tsv_\{probeNameNonce nonce}_\{intToString i}__" unspellable	1
+tools.probe_transcript noncedPrefix "\{base}\{nonce}@@ " unspellable	1
+tools.probe_transcript runtimeDependencyPrefix "np_runtime_dep_" spellable	1
+tools.probe_transcript userMainName "__probe_user_main__" spellable	1
+tools.prop_helpers EVar "$prop_core.arbitrary" unspellable	1
+tools.prop_helpers EVar "$prop_core.shrink" unspellable	1
+tools.prop_helpers EVar "$prop_value" unspellable	1
+tools.prop_helpers PVar "$prop_value" unspellable	1
+tools.prop_helpers generatorName "$prop_gen_\{intToString i}" unspellable	1
+tools.prop_helpers shrinkerName "$prop_shrink_\{intToString i}" unspellable	1
+tools.prop_runner lineDetailPrefix "" unspellable	1
+tools.prop_runner lineDetailPrefix "line \{intToString line}: " unspellable	1
+tools.prop_runner propLocPrefix "" unspellable	1
+tools.prop_runner propLocPrefix "\{target}:\{intToString line}: " unspellable	1
+tools.repl replWrapPrefix "__repl__ () = " unspellable	1
+tools.snapshot tmpPrefix "/medaka_build_" unspellable	1
+tools.target_check withheldName "any host label for `IO` to join" unspellable	1
+tools.test_cmd cliPrimaryEngineName "unknown" spellable	1
+tools.test_pins pinKindName "property" spellable	1
+tools.test_pins pinKindName "test" spellable	1
+tools.test_pins rowPrefix "\{pinOrigin}: [[pin]] #\{intToString i}" unspellable	1
+tools.test_pins_io ledgerName "medaka-test-pins.toml" unspellable	1
+types.repr ppEffectPrefix "" unspellable	1
+types.runtime_types runtimeTypeName "RTBool" unspellable	1
+types.runtime_types runtimeTypeName "RTChar" unspellable	1
+types.runtime_types runtimeTypeName "RTCon" unspellable	1
+types.runtime_types runtimeTypeName "RTFloat" unspellable	1
+types.runtime_types runtimeTypeName "RTI32" unspellable	1
+types.runtime_types runtimeTypeName "RTI64" unspellable	1
+types.runtime_types runtimeTypeName "RTInt" unspellable	1
+types.runtime_types runtimeTypeName "RTString" unspellable	1
+types.runtime_types runtimeTypeName "RTU16" unspellable	1
+types.runtime_types runtimeTypeName "RTU32" unspellable	1
+types.runtime_types runtimeTypeName "RTU64" unspellable	1
+types.runtime_types runtimeTypeName "RTU8" unspellable	1
+types.runtime_types runtimeTypeName "RTUnit" unspellable	1
+types.runtime_types runtimeTypeName "RTValue" unspellable	1
+types.target_profile backendName "eval" spellable	1
+types.target_profile backendName "llvm" spellable	1
+types.target_profile backendName "wasmgc" spellable	1
+types.tc_decls_types recoveredName "$kind$\{intToString i}$" unspellable	1
+types.tc_diag_text kindDomainName "(\{kindName (KArrow d r)})" unspellable	1
+types.tc_diag_text kindName "Authority \{effLabelName l}\{patternMark pat}" unspellable	1
+types.tc_diag_text kindName "Effect" unspellable	1
+types.tc_diag_text kindName "Type" unspellable	1
+types.tc_diag_text kindName "\{kindDomainName d} -> \{kindName r}" unspellable	1
+types.tc_elab grantParamName "$auth_\{n}_\{intToString i}" unspellable	1
+types.tc_env builtinClassName "Eq" unspellable	1
+types.tc_env builtinClassName "Num" unspellable	1
+types.tc_env builtinClassName "Ord" unspellable	1
+types.tc_env builtinClassName "Semigroup" unspellable	1
+types.tc_solve goalKindName "GKArgStamp" unspellable	1
+types.tc_solve goalKindName "GKArithSite" unspellable	1
+types.tc_solve goalKindName "GKBinopSite" unspellable	1
+types.tc_solve goalKindName "GKDictApp" unspellable	1
+types.tc_solve goalKindName "GKMethodDict" unspellable	1
+types.tc_solve goalKindName "GKRecDictApp" unspellable	1
+types.tc_solve goalKindName "GKReturnSite" unspellable	1
+types.tc_solve goalKindName "GKUnopSite" unspellable	1
+types.tc_state dictParamName "$dict_\{fn}_\{intToString slot}" unspellable	1
+types.tc_test_support kindName "Bool" unspellable	1
+types.tc_test_support kindName "Char" unspellable	1
+types.tc_test_support kindName "String" unspellable	1
+types.tc_test_support kindName "Unit" unspellable	1

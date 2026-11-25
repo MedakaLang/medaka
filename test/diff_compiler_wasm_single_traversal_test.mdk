@@ -601,7 +601,17 @@ main = match apply 42
   (a, b) => a + b
 """
               "43"),
-          trapRow dir "typed" "issue-4697" fallthroughWitness "unreachable",
+          valueRow
+            dir
+            "typed"
+            (ValueCase
+              "issue-4697-binder"
+              """
+apply __fallthrough__ = (__fallthrough__, 1)
+main = match apply 42
+  (a, b) => a + b
+"""
+              "43"),
         ]
 
 runJudges : String -> <IO, Exec, FileRead, FileWrite> Expectation

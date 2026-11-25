@@ -34,6 +34,11 @@ concatStrings : List Expr -> Expr
 dataDerivers : String -> List String -> List (Option KindAnn) -> List Variant -> List (String, Unit -> Decl)
 declDeriveErrors : Decl -> List (String, Option Loc)
 declHasPreludeRef : Decl -> Bool
+derA : String
+derB : String
+derC : String
+derX : String
+derY : String
 deriveEqData : String -> List Variant -> Decl
 deriveForData : String -> List String -> List (Option KindAnn) -> List Variant -> String -> Option Decl
 deriveForNewtype : String -> List String -> List (Option KindAnn) -> String -> Ty -> String -> Option Decl
@@ -49,6 +54,7 @@ desugarRecordPuns : List Decl -> List Decl
 doCont : Pat -> Expr -> Expr
 doResultLoc : List DoStmt -> Option Loc
 doStmtLoc : DoStmt -> Option Loc
+doX : String
 dropAnnots : Pat -> Pat
 dropBinders : Pat -> Pat
 dropFieldAnnots : RecPatField -> RecPatField
@@ -67,11 +73,15 @@ fieldAnnotsOut : List RecPatField -> Int -> (List RecPatField, List Expr, Int)
 firstDoStmtLoc : List DoStmt -> Option Loc
 foldlMethods : (Map String IfaceMethod, List String) -> List IfaceMethod -> (Map String IfaceMethod, List String)
 freshBinderId : String -> BinderId
+genName : String -> String -> String
+genPVar : String -> Pat
 genVars : String -> Int -> List String
 genVarsGo : String -> Int -> Int -> List String
 genericArm : Variant -> Arm
 genericRFields : List Field -> List String -> List Expr
 genericRep : String -> ConPayload -> List String -> Expr
+guardBindNames : List Guard -> List String
+guardChain : Bool -> List Guard -> Expr -> Expr -> Expr
 guardHasAnnot : Guard -> Bool
 guardsAnnotsOut : List Guard -> Int -> List Guard
 guardsToCore : List GuardArm -> Expr
@@ -106,6 +116,7 @@ mapKids : (Expr -> Expr) -> Expr -> Expr
 mapKv : (Expr -> Expr) -> (Expr, Expr) -> (Expr, Expr)
 mapLetBind : (Expr -> Expr) -> LetBind -> LetBind
 mapProg : (Expr -> Expr) -> List Decl -> List Decl
+mentionsAny : List String -> Expr -> Bool
 mergeIfaceDecl : Decl -> Decl
 mergeIfaceDefaults : List Decl -> List Decl
 mergeIfaceMethods : List IfaceMethod -> List IfaceMethod
@@ -140,6 +151,7 @@ qualifyAliasRefs : List Decl -> List Decl
 qualifyAliasRefsWith : List String -> List Decl -> List Decl
 recFieldBinderIds : RecPatField -> List (String, BinderId)
 recPatFields : List Field -> List String -> List RecPatField
+renameSentinelExtern : Decl -> Decl
 reserveBinderOrdinals : Int -> Int
 rewriteAliasQual : List String -> Expr -> Expr
 rewriteAssignIndex : Expr -> Expr
@@ -148,6 +160,9 @@ rewriteDo : Expr -> Expr
 rewriteRecordPun : List String -> Expr -> Expr
 rewriteSugar : Expr -> Expr
 scopePreludeRefs : Bool -> List Decl -> List Decl
+secA : String
+secB : String
+secS : String
 sectionToCore : Section -> Expr
 sharedBinderId : (String -> BinderId) -> List (String, BinderId) -> String -> BinderId
 showArm : String -> Variant -> Arm

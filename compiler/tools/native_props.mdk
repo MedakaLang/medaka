@@ -25,7 +25,7 @@ import tools.probe_transcript.{
   renameUserMain, runtimeAlias, runtimeDependencyName, runtimeDependencyPrefix,
   sentinelLine, startTag, tagsInOrder, valuePrintExprWith
 }
-import tools.printer.{exprToString, ppTy}
+import tools.printer.{exprToLexableString, ppTy}
 import tools.prop_plan.{
   PlanModule(..), TypeKey(..), CustomPlan(..), PlanEnv(..), GenPlan(..),
   PlanDef(..), PlanCtor(..), PlanField(..), PlanError(..), PlanErrorReason(..),
@@ -2214,7 +2214,7 @@ runName nonce i = "\{generatedPrefix nonce}run_\{intToString i}"
 
 fnLines : String -> Int -> List PropParam -> Expr -> List String
 fnLines nonce i ps body = [
-  "\{fnName nonce i} \{joinWith " " (map paramName ps)} = \{exprToString (mapExpr (probeCoreRef nonce) body)}",
+  "\{fnName nonce i} \{joinWith " " (map paramName ps)} = \{exprToLexableString (mapExpr (probeCoreRef nonce) body)}",
   "",
 ]
 

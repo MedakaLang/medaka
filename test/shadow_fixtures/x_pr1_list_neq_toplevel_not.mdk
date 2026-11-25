@@ -1,0 +1,5 @@
+-- L6: the `/=` negation is the prelude's, not the module's `not` (which is always False), so `[1] /= [2]` is True
+not : Bool -> Bool
+not _ = False
+
+main = println ([1] /= [2])

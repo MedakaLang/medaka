@@ -36,7 +36,7 @@ import frontend.resolve.{
   ppResError,
   importedCtorDeclsLast,
 }
-import frontend.exhaust.{exhaustToLinesWith}
+import driver.diagnostics.{checkedGuardLines}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import types.typecheck.{
   defaultDriveInputs,
@@ -63,7 +63,7 @@ export
 runCheckFromDecls : String -> String -> List Decl -> String
 runCheckFromDecls rsrc csrc raw =
   let desugared = desugar raw
-  let runtimeP = parsePrelude rsrc
+  let runtimeP = desugaredPrelude rsrc
   let coreP = parsePrelude csrc
   let importErrs = singleFileImportErrors desugared
   let importDiags = joinNl (map ppResError importErrs)
@@ -110,10 +110,8 @@ cleanReport : String ->
   List Decl ->
   List Decl ->
   String
--- Intentional cross-file duplicate of the same helper in check_batch.mdk; not consolidating (tiny helper / divergent-by-design backend pair).
--- lint-disable-next-line rule-duplicate-body
 cleanReport rsrc csrc runtimeP coreP raw desugared =
-  let exWarns = exhaustToLinesWith (raw ++ runtimeP ++ coreP) raw
+  let exWarns = checkedGuardLines (raw ++ runtimeP ++ coreP) raw
   -- The typecheck runs over the desugar cache's trees, keyed by the prelude
   -- sources, so the core check is memoized: `analyzeFrom` already checked this
   -- prelude in this process, and a keyless check would redo it from scratch.
@@ -150,7 +148,7 @@ checkHasErrors : String -> String -> String -> Bool
 checkHasErrors rsrc csrc tsrc =
   let raw = parse tsrc
   let desugared = desugar raw
-  let runtimeP = parsePrelude rsrc
+  let runtimeP = desugaredPrelude rsrc
   let coreP = parsePrelude csrc
   let importErrs = singleFileImportErrors desugared
   match importErrs
@@ -161,7 +159,7 @@ checkHasErrors rsrc csrc tsrc =
         "" =>
           checkOneErrorsWithRuntime
             defaultDriveInputs
-            (desugar runtimeP)
+            runtimeP
             (desugar coreP)
             desugared
         _ => True
@@ -200,6 +198,6 @@ entryExhaust : List Decl ->
 entryExhaust rtD coreD sibling mods = match last mods
   None => ""
   Some (_, prog) =>
-    exhaustToLinesWith
+    checkedGuardLines
       (importedCtorDeclsLast coreD sibling mods mods ++ (rtD ++ coreD))
       prog

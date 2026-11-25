@@ -198,12 +198,14 @@ neither is one:
 - #4677 (a record pun in a lambda parameter does not bind its field) is the parser.
   `exprToPat` has no arm for a record pattern, so `B2 { k }` in a lambda parameter falls
   to the catch-all at `frontend/parser.mdk:332` and becomes a wildcard.
-- #4080 (a guard fall-through arm reads an earlier arm's binder) is desugar. `armChain`
-  (`frontend/desugar.mdk:335`) lowers `| p <- e, q = body` to a match whose `p` arm holds
+- #4080 (a guard fall-through arm reads an earlier arm's binder) is desugar. `guardChain`
+  (`frontend/desugar.mdk`) lowers `| p <- e, q = body` to a match whose `p` arm holds
   a copy of every later arm, so a later arm's free `y` sits inside the scope of `p`'s
-  `y` before resolve sees the tree. Resolve answers that tree correctly. The fix is a
-  join point: bind the later arms once, outside the match, and call it from both places.
-  It belongs to `Names: NM1` (a generated name cannot be captured) as a third kind of
+  `y` before resolve sees the tree. Resolve answers that tree correctly. The fix is the
+  match-arm shape the or-pattern branch already uses, `match e | p <later guards> => body
+  | _ => els`: the fall-through `els` stays outside `p`'s scope, in tail position, and
+  its clause sentinel stays in the clause. A join point (a lambda over unit) is unsound,
+  because every engine reads a sentinel under a lambda as that lambda's own. It belongs to `Names: NM1` (a generated name cannot be captured) as a third kind of
   capture, by generated structure, beside generated binders and generated references.
 
 `core_validate` gains clause 2 for Core IR under `Names: NM4`.

@@ -192,7 +192,7 @@ public export data Value (e : Effect) =
   -- the content of a top-level value's cell between installation and its
   -- initialiser; a read of it is an internal error naming the value
   | VUninit
-  -- sentinel for `__fallthrough__ ()`: a guard chain fell through, so the
+  -- sentinel for the fall-through call (`fallthroughName`): a guard chain fell through, so the
   -- enclosing clause "did not match" and dispatch should try the next one
   -- (stands in for the reference's Impl_no_match exception)
   | VFallthrough

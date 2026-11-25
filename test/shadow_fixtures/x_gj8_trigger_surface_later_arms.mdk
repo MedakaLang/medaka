@@ -1,0 +1,27 @@
+-- L1/L2: later arms of the chain read the top-level `y` (10) too: a bool guard, a bind guard, and an arm whose own `let y` shadows it (the trigger over-fires there; the value is still the let's 3)
+y : Int
+y = 10
+
+laterBool : Option Int -> Int
+laterBool x
+  | Some y <- x, y > 100 = y
+  | y > 5 = y
+  | otherwise = 0
+
+laterBind : Option Int -> Int
+laterBind x
+  | Some y <- x, y > 100 = y
+  | Some z <- x, z + y > 12 = 99
+  | otherwise = 0
+
+rebind : Option Int -> Int
+rebind x
+  | Some y <- x, y > 100 = y
+  | otherwise =
+    let y = 3
+    y
+
+main =
+  println (laterBool (Some 5))
+  println (laterBind (Some 5))
+  println (rebind (Some 5))
