@@ -90,8 +90,10 @@ outOfRange i n =
 cellAt : Int -> Row -> Result DbError (String, Value)
 cellAt i row = map (v => (nameAt i row, v)) (valueAt i row)
 
+-- The name of column `i`, which `valueAt` has found: a row holds one name per
+-- value.
 nameAt : Int -> Row -> String
-nameAt i (Row names _) = optionOr "" (A.get i names)
+nameAt i (Row names _) = names[i]
 
 cellNamed : String -> Row -> Result DbError (String, Value)
 cellNamed name row = map (v => (name, v)) (valueOf name row)
@@ -100,19 +102,25 @@ cellNamed name row = map (v => (name, v)) (valueOf name row)
 strictly : (String -> Value -> Result DbError a) ->
   Result DbError (String, Value) ->
   Result DbError a
-strictly _ (Err e) = Err e
-strictly _ (Ok (c, Null)) =
-  Err
-    (bindingError Mismatch "column \{c} is NULL; read it with an Option getter")
-strictly conv (Ok (c, v)) = conv c v
+strictly conv cell = do
+  (c, v) <- cell
+  match v
+    Null =>
+      Err
+        (bindingError
+          Mismatch
+          "column \{c} is NULL; read it with an Option getter")
+    _ => conv c v
 
 -- An Option getter: NULL is `None`, anything else is `Some` of the conversion.
 nullably : (String -> Value -> Result DbError a) ->
   Result DbError (String, Value) ->
   Result DbError (Option a)
-nullably _ (Err e) = Err e
-nullably _ (Ok (_, Null)) = Ok None
-nullably conv (Ok (c, v)) = map Some (conv c v)
+nullably conv cell = do
+  (c, v) <- cell
+  match v
+    Null => Ok None
+    _ => map Some (conv c v)
 
 storageName : Value -> String
 storageName Null = "NULL"
@@ -139,12 +147,16 @@ i64Of : String -> Value -> Result DbError I64
 i64Of _ (Integer n) = Ok n
 i64Of c v = mismatch c "INTEGER" v
 
+-- The largest magnitude at which every INTEGER is exact as a Float: 2^53.
+maxExactInt : Int
+maxExactInt = 9007199254740992
+
 -- An INTEGER reads as a Float only when the conversion is exact: |n| <= 2^53.
 floatOf : String -> Value -> Result DbError Float
 floatOf _ (Real x) = Ok x
 floatOf c (Integer n) = match I.toInt n
   Some k =>
-    if k >= -9007199254740992 && k <= 9007199254740992 then
+    if k >= negate maxExactInt && k <= maxExactInt then
       Ok (intToFloat k)
     else
       inexact c n

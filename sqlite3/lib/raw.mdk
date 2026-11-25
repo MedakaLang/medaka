@@ -1,5 +1,5 @@
 {- | The SQLite C API as Medaka externs, one per C function, with its
-   constants and `c32`, and nothing else.
+   constants and the two helpers `c32` and `orFlags`, and nothing else.
 
    Every extern is typed as its C prototype: `int` is `I32`, `unsigned char` is
    `U8`, sqlite3_int64 is `I64`, sqlite3_uint64 is `U64`, double is `Float`, a
@@ -223,6 +223,11 @@ extern libcStrlen : Int -> <FFI "c/libc"> Int
 export
 c32 : Int -> I32
 c32 n = I32.truncate n
+
+{- | The bitwise or of C `int` flags. -}
+export
+orFlags : List I32 -> I32
+orFlags flags = fold I32.bitOr 0 flags
 
 {- | `SQLITE_OK`, the result code of success. -}
 export

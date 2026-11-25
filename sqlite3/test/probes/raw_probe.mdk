@@ -15,18 +15,18 @@ import i32 as I32
 import io.{getEnvOr}
 import lib.cmem.{peekBytes, peekCString, withCopy}
 import lib.raw.{
-  c32, sqlite3BindBlob64, sqlite3BindDouble, sqlite3BindInt64, sqlite3BindNull,
-  sqlite3BindParameterCount, sqlite3BindText64, sqlite3BindZeroblob,
-  sqlite3BusyTimeout, sqlite3Changes64, sqlite3ClearBindings, sqlite3Close,
-  sqlite3ColumnBlob, sqlite3ColumnBytes, sqlite3ColumnCount,
-  sqlite3ColumnDouble, sqlite3ColumnInt64, sqlite3ColumnName, sqlite3ColumnText,
-  sqlite3ColumnType, sqlite3Errmsg, sqlite3Errstr, sqlite3ExtendedErrcode,
-  sqlite3Finalize, sqlite3GetAutocommit, sqlite3LastInsertRowid,
-  sqlite3Libversion, sqlite3LibversionNumber, sqlite3Limit, sqlite3OpenV2,
-  sqlite3PrepareV2, sqlite3Reset, sqlite3Sourceid, sqlite3Step,
-  sqlite3StmtReadonly, sqliteLimitAttached, sqliteOk, sqliteOpenCreate,
-  sqliteOpenExResCode, sqliteOpenReadWrite, sqliteDone, sqliteRow,
-  sqliteTransient, sqliteUtf8
+  c32, orFlags, sqlite3BindBlob64, sqlite3BindDouble, sqlite3BindInt64,
+  sqlite3BindNull, sqlite3BindParameterCount, sqlite3BindText64,
+  sqlite3BindZeroblob, sqlite3BusyTimeout, sqlite3Changes64,
+  sqlite3ClearBindings, sqlite3Close, sqlite3ColumnBlob, sqlite3ColumnBytes,
+  sqlite3ColumnCount, sqlite3ColumnDouble, sqlite3ColumnInt64,
+  sqlite3ColumnName, sqlite3ColumnText, sqlite3ColumnType, sqlite3Errmsg,
+  sqlite3Errstr, sqlite3ExtendedErrcode, sqlite3Finalize, sqlite3GetAutocommit,
+  sqlite3LastInsertRowid, sqlite3Libversion, sqlite3LibversionNumber,
+  sqlite3Limit, sqlite3OpenV2, sqlite3PrepareV2, sqlite3Reset, sqlite3Sourceid,
+  sqlite3Step, sqlite3StmtReadonly, sqliteLimitAttached, sqliteOk,
+  sqliteOpenCreate, sqliteOpenExResCode, sqliteOpenReadWrite, sqliteDone,
+  sqliteRow, sqliteTransient, sqliteUtf8
 }
 import math.{isInfinite, isNaN}
 import test.value_gen.{patternByte}
@@ -44,9 +44,7 @@ openMem : Unit -> <FFI "c/sqlite3", FFI "c/libc"> Int
 openMem () =
   let handle = [|0|]
   let flags =
-    I32.bitOr
-      sqliteOpenReadWrite
-      (I32.bitOr sqliteOpenCreate sqliteOpenExResCode)
+    orFlags [sqliteOpenReadWrite, sqliteOpenCreate, sqliteOpenExResCode]
   let rc =
     must
       (withCopy (nulTerminated ":memory:") (p _ =>
