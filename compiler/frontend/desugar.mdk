@@ -69,6 +69,7 @@ import support.util.{
   contains,
   allList,
   fallthroughName,
+  sentinelExternName,
   reverseL,
   lookupAssoc,
 }
@@ -1509,9 +1510,9 @@ qualifiedAt _ _ e = e
 -- ── The pass pipeline ─────────────────────────────────────────────────────
 -- Pass order: qualifyAliasRefs → mergeIfaceDefaults → expandDecl →
 -- desugarRecordPuns → lowerContainerLiterals → rewriteDo → rewriteAssignIndex →
--- rewriteSugar → scopePreludeRefs → stampBinderIds. The last step mints every
--- binder's id, with `""` as the module half; `desugarIn` is the same pipeline
--- for a caller that knows the module.
+-- rewriteSugar → scopePreludeRefs → stampBinderIds → renameSentinelExtern. The
+-- stamp step mints every binder's id, with `""` as the module half; `desugarIn`
+-- is the same pipeline for a caller that knows the module.
 export
 desugar : List Decl -> List Decl
 desugar prog = desugarIn "" prog
@@ -1530,6 +1531,14 @@ desugarIn mid prog =
     |> mapProg rewriteSugar
     |> scopePreludeRefs (programIsCore prog)
     |> stampBinderIds mid
+    |> map renameSentinelExtern
+
+-- The runtime extern declaration of a generated sentinel takes the sentinel's
+-- unspellable name, so the declaration and the generated reference agree.
+renameSentinelExtern : Decl -> Decl
+renameSentinelExtern (DExtern d) =
+  DExtern ({ d | edName = sentinelExternName d.edName })
+renameSentinelExtern d = d
 
 -- ── Pass: scope the generated prelude references ──────────────────────────
 -- A program that uses a `preludeRef` gets the `import core as $core` that binds

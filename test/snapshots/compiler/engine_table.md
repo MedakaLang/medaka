@@ -1,5 +1,5 @@
 # META
-source_lines=318
+source_lines=321
 stages=DESUGAR,MARK
 # SOURCE
 -- The per-extern engine matrix: for every `stdlib/runtime.mdk` extern, what the
@@ -40,6 +40,7 @@ import frontend.ast.{Decl(..), ExternDecl(..), Ty(..)}
 import frontend.parser.{parse}
 import eval.eval.{externBindings, ioExternBindings, testCapableExterns}
 import set as S
+import support.util.{sentinelExternName}
 import string.{unlines}
 
 public export data Cell = Real | Canned | Refused deriving (Eq)
@@ -223,7 +224,9 @@ mkRow vm oracle run tst (name, effectful) = do
 -- (name, has an effect row) for every extern declared in runtime.mdk.
 declaredExterns : List Decl -> List (String, Bool)
 declaredExterns decls =
-  map (ed => (ed.edName, hasEffect ed.edTy)) (externDeclsOf decls)
+  map
+    (ed => (sentinelExternName ed.edName, hasEffect ed.edTy))
+    (externDeclsOf decls)
 
 rowsOf : M.Map String Cell -> List Decl -> List EngineRow
 rowsOf vm decls =
@@ -334,6 +337,7 @@ renderEngineTable rows =
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "externBindings" false) (mem "ioExternBindings" false) (mem "testCapableExterns" false))))
 (DUse false (UseAlias ("set") "S"))
+(DUse false (UseGroup ("support" "util") ((mem "sentinelExternName" false))))
 (DUse false (UseGroup ("string") ((mem "unlines" false))))
 (DData Public "Cell" () ((variant "Real" (ConPos)) (variant "Canned" (ConPos)) (variant "Refused" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Cell")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Real") (PCon "Real")) () (EVar "True")) (arm (PTuple (PCon "Canned") (PCon "Canned")) () (EVar "True")) (arm (PTuple (PCon "Refused") (PCon "Refused")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -382,7 +386,7 @@ renderEngineTable rows =
 (DTypeSig false "mkRow" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Cell")) (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "Bool")) (TyApp (TyCon "Option") (TyCon "EngineRow"))))))))
 (DFunDef false "mkRow" ((PVar "vm") (PVar "oracle") (PVar "run") (PVar "tst") (PTuple (PVar "name") (PVar "effectful"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "find") (ELam ((PVar "r")) (EBinOp "==" (EApp (EVar "rowName") (EVar "r")) (EVar "name")))) (EVar "catalogRows"))) (ELam ((PVar "r")) (ELet false (PVar "oracleCell") (EIf (EApp (EApp (EVar "S.has") (EVar "name")) (EVar "oracle")) (EIf (EVar "effectful") (EVar "Canned") (EVar "Real")) (EVar "Refused")) (ELet false (PVar "runCell") (EIf (EApp (EApp (EVar "S.has") (EVar "name")) (EVar "run")) (EVar "Real") (EVar "oracleCell")) (ELet false (PVar "testCell") (EIf (EApp (EApp (EVar "S.has") (EVar "name")) (EVar "tst")) (EVar "Real") (EVar "oracleCell")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "EngineRow") (EVar "name")) (EVar "oracleCell")) (EVar "runCell")) (EVar "testCell")) (EApp (EVar "cellOfDisposition") (EApp (EVar "rowLlvm") (EVar "r")))) (EApp (EVar "cellOfDisposition") (EApp (EVar "rowWasm") (EVar "r")))) (EBinOp "|>" (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "vm")) (EApp (EVar "optionOr") (EVar "Refused")))))))))))
 (DTypeSig false "declaredExterns" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "declaredExterns" ((PVar "decls")) (EApp (EApp (EVar "map") (ELam ((PVar "ed")) (ETuple (EFieldAccess (EVar "ed") "edName") (EApp (EVar "hasEffect") (EFieldAccess (EVar "ed") "edTy"))))) (EApp (EVar "externDeclsOf") (EVar "decls"))))
+(DFunDef false "declaredExterns" ((PVar "decls")) (EApp (EApp (EVar "map") (ELam ((PVar "ed")) (ETuple (EApp (EVar "sentinelExternName") (EFieldAccess (EVar "ed") "edName")) (EApp (EVar "hasEffect") (EFieldAccess (EVar "ed") "edTy"))))) (EApp (EVar "externDeclsOf") (EVar "decls"))))
 (DTypeSig false "rowsOf" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Cell")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "EngineRow")))))
 (DFunDef false "rowsOf" ((PVar "vm") (PVar "decls")) (EBlock (DoLet false false (PVar "oracle") (EApp (EVar "nameSet") (EApp (EVar "externBindings") (ELit LUnit)))) (DoLet false false (PVar "run") (EApp (EApp (EVar "S.union") (EApp (EVar "nameSet") (EApp (EVar "ioExternBindings") (ELit LUnit)))) (EApp (EVar "S.fromList") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "oracleIntendedOnRun"))))) (DoLet false false (PVar "tst") (EApp (EVar "nameSet") (EApp (EVar "testCapableExterns") (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "filterMap") (EApp (EApp (EApp (EApp (EVar "mkRow") (EVar "vm")) (EVar "oracle")) (EVar "run")) (EVar "tst"))) (EApp (EVar "declaredExterns") (EVar "decls"))))))
 (DTypeSig false "driftOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -417,6 +421,7 @@ renderEngineTable rows =
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "externBindings" false) (mem "ioExternBindings" false) (mem "testCapableExterns" false))))
 (DUse false (UseAlias ("set") "S"))
+(DUse false (UseGroup ("support" "util") ((mem "sentinelExternName" false))))
 (DUse false (UseGroup ("string") ((mem "unlines" false))))
 (DData Public "Cell" () ((variant "Real" (ConPos)) (variant "Canned" (ConPos)) (variant "Refused" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Cell")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Real") (PCon "Real")) () (EVar "True")) (arm (PTuple (PCon "Canned") (PCon "Canned")) () (EVar "True")) (arm (PTuple (PCon "Refused") (PCon "Refused")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -465,7 +470,7 @@ renderEngineTable rows =
 (DTypeSig false "mkRow" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Cell")) (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "Bool")) (TyApp (TyCon "Option") (TyCon "EngineRow"))))))))
 (DFunDef false "mkRow" ((PVar "vm") (PVar "oracle") (PVar "run") (PVar "tst") (PTuple (PVar "name") (PVar "effectful"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EDictApp "find") (ELam ((PVar "r")) (EBinOp "==" (EApp (EVar "rowName") (EVar "r")) (EVar "name")))) (EVar "catalogRows"))) (ELam ((PVar "r")) (ELet false (PVar "oracleCell") (EIf (EApp (EApp (EVar "S.has") (EVar "name")) (EVar "oracle")) (EIf (EVar "effectful") (EVar "Canned") (EVar "Real")) (EVar "Refused")) (ELet false (PVar "runCell") (EIf (EApp (EApp (EVar "S.has") (EVar "name")) (EVar "run")) (EVar "Real") (EVar "oracleCell")) (ELet false (PVar "testCell") (EIf (EApp (EApp (EVar "S.has") (EVar "name")) (EVar "tst")) (EVar "Real") (EVar "oracleCell")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "EngineRow") (EVar "name")) (EVar "oracleCell")) (EVar "runCell")) (EVar "testCell")) (EApp (EVar "cellOfDisposition") (EApp (EVar "rowLlvm") (EVar "r")))) (EApp (EVar "cellOfDisposition") (EApp (EVar "rowWasm") (EVar "r")))) (EBinOp "|>" (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "vm")) (EApp (EVar "optionOr") (EVar "Refused")))))))))))
 (DTypeSig false "declaredExterns" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "declaredExterns" ((PVar "decls")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "ed")) (ETuple (EFieldAccess (EVar "ed") "edName") (EApp (EVar "hasEffect") (EFieldAccess (EVar "ed") "edTy"))))) (EApp (EVar "externDeclsOf") (EVar "decls"))))
+(DFunDef false "declaredExterns" ((PVar "decls")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "ed")) (ETuple (EApp (EVar "sentinelExternName") (EFieldAccess (EVar "ed") "edName")) (EApp (EVar "hasEffect") (EFieldAccess (EVar "ed") "edTy"))))) (EApp (EVar "externDeclsOf") (EVar "decls"))))
 (DTypeSig false "rowsOf" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Cell")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "EngineRow")))))
 (DFunDef false "rowsOf" ((PVar "vm") (PVar "decls")) (EBlock (DoLet false false (PVar "oracle") (EApp (EVar "nameSet") (EApp (EVar "externBindings") (ELit LUnit)))) (DoLet false false (PVar "run") (EApp (EApp (EVar "S.union") (EApp (EVar "nameSet") (EApp (EVar "ioExternBindings") (ELit LUnit)))) (EApp (EVar "S.fromList") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "oracleIntendedOnRun"))))) (DoLet false false (PVar "tst") (EApp (EVar "nameSet") (EApp (EVar "testCapableExterns") (ELit LUnit)))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EApp (EApp (EVar "mkRow") (EVar "vm")) (EVar "oracle")) (EVar "run")) (EVar "tst"))) (EApp (EVar "declaredExterns") (EVar "decls"))))))
 (DTypeSig false "driftOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))

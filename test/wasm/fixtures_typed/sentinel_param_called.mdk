@@ -1,0 +1,5 @@
+-- a call of a parameter spelled `__fallthrough__` calls the parameter
+call : (Int -> Int) -> Int
+call __fallthrough__ = __fallthrough__ 41
+
+main = call (x => x + 1)

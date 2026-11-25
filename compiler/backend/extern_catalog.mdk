@@ -938,7 +938,7 @@ catalogRows = [
       "internal `medaka run` CLI plumbing (arms the abort-time flush for the \"run drops stdout on panic\" fix) — the compiler is only ever built via the LLVM backend, never wasm, so no WasmGC program ever exercises this")
     Interpreted,
   ExternRow
-    "__fallthrough__"
+    "$fallthrough"
     (Inline LlvmFallthrough)
     (Inline WasmFallthrough)
     Interpreted,

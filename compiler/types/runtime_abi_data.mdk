@@ -635,7 +635,7 @@ runtimeAbiRows = [
     },
   ),
   (
-    "__fallthrough__",
+    "$fallthrough",
     CallableShape {
       writtenValueArity = 1,
       loweredCoreArity = 1,

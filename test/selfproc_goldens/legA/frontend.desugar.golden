@@ -144,6 +144,7 @@ qualifyAliasRefs : List Decl -> List Decl
 qualifyAliasRefsWith : List String -> List Decl -> List Decl
 recFieldBinderIds : RecPatField -> List (String, BinderId)
 recPatFields : List Field -> List String -> List RecPatField
+renameSentinelExtern : Decl -> Decl
 reserveBinderOrdinals : Int -> Int
 rewriteAliasQual : List String -> Expr -> Expr
 rewriteAssignIndex : Expr -> Expr

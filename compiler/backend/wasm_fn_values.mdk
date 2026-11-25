@@ -8,7 +8,8 @@ import support.ordmap.{
   OrdMap, omEmpty, omInsert, omLookup, omHasKey, omFromNames
 }
 import support.symbol_encoding.{encodePair}
-import support.util.{startsWith}
+import backend.emit_support.{ftPrefix}
+import support.util.{startsWith, fallthroughName}
 
 data ValueScope = ValueScope {
   functions : OrdMap String,
@@ -68,7 +69,7 @@ withBinds scope binds = { scope |
 }
 
 rawSentinel : String -> Bool
-rawSentinel name = name == "__fallthrough__" || startsWith "__ft__" name
+rawSentinel name = name == fallthroughName || startsWith ftPrefix name
 
 noteName : ValueScope -> OrdMap Unit -> String -> OrdMap Unit
 noteName scope acc name =

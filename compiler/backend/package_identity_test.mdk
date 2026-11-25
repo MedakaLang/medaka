@@ -9,7 +9,9 @@ import backend.package_identity.{
   IdentityDefect(..), IdentityKind(..), packSite
 }
 import backend.runtime_layout.{abiVersion, reservedTypeBase}
-import ir.core_ir.{CProgram(..), CBind(..), CClause(..), CExpr(..), noDeclFacts}
+import ir.core_ir.{
+  CProgram(..), CBind(..), CClause(..), CExpr(..), noDeclFacts, siteSentinelName
+}
 import frontend.ast.{Loc(..), Lit(..), noBinderId, noDeclLoc}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
@@ -177,7 +179,7 @@ siteExpr file =
 test "inventory visits nested sites and explicit literals" =
   let literal =
     CApp
-      (CVar "__site__" AGlobal)
+      (CVar siteSentinelName AGlobal)
       [
         CLit (LString "literal"),
         CLit (LInt 2),

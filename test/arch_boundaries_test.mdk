@@ -1249,14 +1249,14 @@ test "arch_boundaries: generated binder names match generated_names.golden" =
 test "arch_boundaries: import readers match import_readers.golden" =
   pin "import_readers.golden" (importReaderRows (loadModules ()))
 
-test "arch_boundaries: the generated-name census sees the settled spellable rows" =
+test "arch_boundaries: the generated-name census sees the settled rows" =
   let rows = generatedNameRows (loadModules ())
   let required = [
     "frontend.desugar callBin \"setRef\" spellable",
     "ir.core_ir_lower EVar \"panicAt\" spellable",
-    "support.util fallthroughName \"__fallthrough__\" spellable",
-    "ir.core_ir siteSentinelName \"__site__\" spellable",
-    "backend.emit_support ftPrefix \"__ft__\" spellable",
+    "support.util fallthroughName \"$fallthrough\" unspellable",
+    "ir.core_ir siteSentinelName \"$site\" unspellable",
+    "backend.emit_support ftPrefix \"$ft.\" unspellable",
     "frontend.desugar annotName \"$annot$\" unspellable",
     "frontend.desugar genName \"$\\{family}$\\{stem}\" unspellable"
   ]

@@ -1,0 +1,4 @@
+-- L1/L2: the parameter spelled `__fallthrough__` in a tuple is a value
+apply __fallthrough__ = (__fallthrough__, 1)
+
+main = println (apply 42)
