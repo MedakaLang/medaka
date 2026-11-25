@@ -254,7 +254,6 @@ types.tc_diag_text kindName "Authority \{effLabelName l}\{patternMark pat}" unsp
 types.tc_diag_text kindName "Effect" unspellable	1
 types.tc_diag_text kindName "Type" unspellable	1
 types.tc_diag_text kindName "\{kindDomainName d} -> \{kindName r}" unspellable	1
-types.tc_elab EVar "not" spellable	1
 types.tc_elab grantParamName "$auth_\{n}_\{intToString i}" unspellable	1
 types.tc_env builtinClassName "Eq" unspellable	1
 types.tc_env builtinClassName "Num" unspellable	1

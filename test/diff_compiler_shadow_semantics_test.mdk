@@ -23,7 +23,7 @@
    take no part in the choice (L1). The coverage assertion below refuses a
    fixture that is present in the corpus but absent from the table.
 
-   Two value modes are live. A future row needing a different one adds a
+   Three value modes are live. A future row needing a different one adds a
    `Mode` constructor and an arm in `gradeValue`; `Agreement` keeps the built
    binary's exit code, stdout and stderr apart, so a mode can pin a crash
    signature or a wrong integer. No row pins a known-wrong answer.
@@ -69,8 +69,10 @@ corpus () = "\{medakaRoot ()}/test/shadow_fixtures"
    `NoValue` is for a cell that owes no stdout: every verb rejects, or the
    verbs that accept ran nothing the cell prints.
    `AllExact` requires the run engine's stdout, the built binary's stdout
-   and the pinned value to be byte-identical. -}
-data Mode = NoValue | AllExact
+   and the pinned value to be byte-identical.
+   `PanicsWith` is for a cell whose program must panic: `run` and the built
+   binary both exit 1 with no stdout, and the pinned text is in each stderr. -}
+data Mode = NoValue | AllExact | PanicsWith
 
 {- | One matrix cell: the entry path under the corpus, the label carrying
    why the cell reads as it does, the verdict each verb owes, and what the
@@ -1480,6 +1482,83 @@ table = [
     pinned = "41\n",
     diag = "",
   },
+  Row {
+    entry = "x_pr1_list_neq_toplevel_not.mdk",
+    label =
+      "L6 (MedakaLang/medaka#<new /= not capture>): the module's `not _ = False` is not the negation `/=` generates, so `[1] /= [2]` is True",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "True\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_pr2_list_neq_param_not.mdk",
+    label =
+      "L6 (MedakaLang/medaka#<new /= not capture>): the parameter `not` is not the negation `/=` generates, so `f 2` is True",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "True\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_pr3_list_neq_no_shadow.mdk",
+    label =
+      "L6: with no `not` in scope `[1] /= [1]` is False and `[1] /= [2]` is True",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "False True\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_pr4_param_panicat.mdk",
+    label =
+      "L6 (MedakaLang/medaka#5257): the parameter `panicAt` is not the located-panic extern, so `panic \"big\"` panics with \"big\" on `run` and in the built binary, exit 1",
+    expCheck = "ACCEPT",
+    expRun = "REJECT",
+    expBuild = "ACCEPT",
+    mode = PanicsWith,
+    pinned = "runtime error [E-PANIC]: big",
+    diag = "",
+  },
+  Row {
+    entry = "x_pr5_user_display_interpolation.mdk",
+    label =
+      "L6 (MedakaLang/medaka#3634): a user `display` is not the interpolation's, so the string is `x`",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "x\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_pr6_user_defer_then.mdk",
+    label =
+      "L6 (MedakaLang/medaka#4939): a user `deferThen` is not the `defer` block's, so the result is 20 + 22 = 42",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "42\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_pr7_user_slice_inclusive_end.mdk",
+    label =
+      "L6 (MedakaLang/medaka#4399): a user `sliceInclusiveEnd` is not the inclusive slice's, so `xs.[1..=2]` is [|20, 30|]",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "[|20, 30|]\n",
+    diag = "",
+  },
 ]
 
 {- | The diagnostic a rejecting cell owes: for `run` and for `build`, when the
@@ -1526,11 +1605,24 @@ data Graded = Graded {
 
 gradeValue : Mode -> String -> Agreement -> String
 gradeValue NoValue _ _ = "-"
+gradeValue PanicsWith pinned a = gradePanic pinned a
 gradeValue AllExact pinned a =
   if a.runCode /= 0 || a.buildCode /= 0 then
     "n/a"
   else if a.runOut == a.binOut && a.runOut == pinned then
     if binaryRanClean a then "ok" else "BINPANIC"
+  else
+    "DIFF"
+
+gradePanic : String -> Agreement -> String
+gradePanic pinned a =
+  let exits = a.runCode == 1 && a.binCode == 1
+  let silent = a.runOut == "" && a.binOut == ""
+  if exits
+    && silent
+    && contains pinned a.runErr
+    && contains pinned a.binErr then
+    "ok"
   else
     "DIFF"
 

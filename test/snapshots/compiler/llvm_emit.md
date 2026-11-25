@@ -1,5 +1,5 @@
 # META
-source_lines=14919
+source_lines=14918
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -1240,8 +1240,7 @@ isKnownFn e name = match !e.knownFnMap
 -- Canonicalize a referenced function name to the actual emitted symbol.  An emit
 -- driver that runs `mangleUnits` BEFORE `elaborateModules` renames every prelude
 -- definition `core__<name>` while `elaborateModules` SYNTHESIZES bare references
--- afterwards — notably the `/=` rewrite (`typecheck.mdk` binopMethodApp)
--- which builds `EApp (EVar "not") …`.  Such a bare prelude name is absent from the
+-- afterwards.  Such a bare prelude name (say `not`) is absent from the
 -- `core__`-keyed known-fn table → it falls through to a closure-load and the emitter
 -- aborts `unbound variable 'not'`.  The repair: a bare name that is not a known fn
 -- but whose `core__`-mangled form IS resolves to the mangled symbol.  A name already

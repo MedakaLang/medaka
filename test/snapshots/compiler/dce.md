@@ -1,5 +1,5 @@
 # META
-source_lines=630
+source_lines=629
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -163,8 +163,7 @@ filterReachable reach (d :: rest) = d :: filterReachable reach rest
 -- ── prelude-reference canonicalization (a mangle-first accommodation) ────────
 -- An emit driver that runs `mangleUnits` BEFORE `elaborateModules` renames
 -- every prelude definition to `core__<name>`, while `elaborateModules` SYNTHESIZES
--- bare references AFTERWARDS — notably the `/=` rewrite (typecheck.mdk
--- binopMethodApp builds `EApp (EVar "not") …`).  Such a bare name (`not`) does not
+-- bare references AFTERWARDS.  Such a bare prelude name (say `not`) does not
 -- match its mangled definition (`core__not`) by string equality, so a naive
 -- reachability walk treats the def as unreached and DCE DROPS it → the emitter
 -- aborts `unbound variable 'not'` (and `canonFnName` in the emitter cannot recover

@@ -356,6 +356,7 @@ shape : Expr -> String
 shape (EApp f x) = "(\{shape f} \{shape x})"
 shape (EMethodAt n _) = "method \{n}"
 shape (EDictAt n _) = "dict \{n}"
+shape (EIf c t e) = "(if \{shape c} \{shape t} \{shape e})"
 shape (ELoc _ e) = shape e
 shape e = exprSexp e
 
@@ -490,9 +491,10 @@ test "an inequality routed to an instance is the negation of its equality method
   expectEqual
     (Some
       (shape
-        (EApp
-          (EVar "not")
-          (EApp (EApp (methodAt "eq") (EVar "a")) (EVar "b")))))
+        (EIf
+          (EApp (EApp (methodAt "eq") (EVar "a")) (EVar "b"))
+          (ELit (LBool False))
+          (ELit (LBool True)))))
     (map
       shape
       (bodyAt (RKey "Eq|Foo|" [] []) (EBinOp "/=" (EVar "a") (EVar "b") site0)))
@@ -1282,7 +1284,10 @@ opModel (OpCase op route) =
     RScalar tag => exprSexp (EAnnot plain (tyConBuiltin tag None))
     _ =>
       let call = EApp (EApp (methodAt method) (EVar "a")) (EVar "b")
-      shape (if name == "/=" then EApp (EVar "not") call else call)
+      shape (if name == "/=" then
+        EIf call (ELit (LBool False)) (ELit (LBool True))
+      else
+        call)
 
 -- Law: what the pass makes of a binary operator depends on its route alone.
 prop "a binary operator is rewritten by its route alone" (c : OpCase) =
