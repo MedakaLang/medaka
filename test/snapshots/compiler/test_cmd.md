@@ -43,8 +43,8 @@ stages=DESUGAR,MARK
 -- load, that elaboration and the typecheck gate derived from it.
 -- ARCH E-5 (#1521, owns #1223): `rootId` is `canonicalPathId deps roots target`
 -- — the SAME canonicalized id a sibling's `import <name>` resolves to when it
--- reaches this file through the loader (`canonicalModId`'s
--- last-containing-root, round-trip-guarded convention — NOT plain
+-- reaches this file through the loader (`mintImported`'s
+-- outermost-root, round-trip-guarded convention — NOT plain
 -- `moduleIdOfPath`'s first-root, which agrees with it only when a project has
 -- one root; a target below its own `medaka.toml` is the case that needs the
 -- distinction, see `canonicalPathId`'s own comment in `driver/loader.mdk`), so a
@@ -2176,7 +2176,7 @@ pcHasFoldable (_ :: rest) = pcHasFoldable rest
 -- sidesteps recomputation entirely (position, not a recomputed id) because it
 -- must MATCH an id the loader ALREADY minted for the multi-module entry
 -- (`loadProgramFilesE`'s own `moduleIdOfPath roots entry`, first-root — a
--- recompute via `canonicalModId`'s last-root convention would NOT match it, and
+-- recompute via `mintImported`'s outermost-root convention would NOT match it, and
 -- a mismatch here means injecting into the wrong module or none).  The
 -- single-file arm's `rootId` has no existing id to match — it MINTS the single node's only id — so
 -- recomputing it via the loader's own dependency-resolution convention

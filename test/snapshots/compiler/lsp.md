@@ -665,7 +665,7 @@ hoverFor runtimeSrc coreSrc uri src params docs = match sourceCursor src params
 -- locals and the import seed its drive captured.  The buffer is seeded into
 -- `docs` under its own uri so the import-bearing project load (projectEntryEnv) sees exactly this
 -- text as the entry module; imported siblings resolve from disk through the
--- loader's read/disk fallback (readModuleProgF).  None ⇒ off any identifier or
+-- loader's read/disk fallback (readModuleAt).  None ⇒ off any identifier or
 -- not in scope — the caller maps that to a clean "no symbol" result, never a
 -- crash.
 export
