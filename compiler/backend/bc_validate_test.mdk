@@ -16,6 +16,8 @@ sample =
     isaVersion
     abiVersion
     "sample"
+    None
+    []
     [NumberConstant IntBits 42, BoolConstant True]
     [BytecodeFunction 0]
     [FunctionCode "main" 0 0 0 (code [Instruction 0 [0], Instruction 35 []])]
@@ -116,6 +118,22 @@ test "bytecode validator rejects incompatible versions and ambiguous identities"
     refuses { sample | functions = sample.functions ++ sample.functions },
     refuses { sample | references = [RuntimeExtern "bad\0name"] },
   ]
+
+test "package digest and required modules are validated" = expectAll [
+  expectEqual
+    (Ok ())
+    (validateObject { sample |
+      package = Some "d1",
+      needs = ["core", "map"],
+    }),
+  expectEqual (Ok ()) (validateObject { sample | package = Some "d1" }),
+  refuses { sample | needs = ["core"] },
+  refuses { sample | package = Some "" },
+  refuses { sample | package = Some "d\0" },
+  refuses { sample | package = Some "d1", needs = [""] },
+  refuses { sample | package = Some "d1", needs = ["core", "core"] },
+  refuses { sample | package = Some "d1", needs = ["a\0b"] },
+]
 
 test "bytecode validator rejects malformed scalar and symbolic metadata" = expectAll
   [

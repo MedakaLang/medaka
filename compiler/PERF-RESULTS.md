@@ -3396,3 +3396,44 @@ All five arms printed `expected.out` byte for byte.
 Split meets "within 10x of native on the ports": 1.3x and 0.7x. Both runs are under 1 s, so there is
 no time to attribute; the 0.7x is run-to-run noise at this resolution (native 0.10 s on port 04 is
 slower than split 0.07 s), not a speedup.
+
+## 2026-11-25: ports against one package, by phase (#4803, #4805)
+
+Workloads are survey ports 02 and 04 (`test/vm_split_fixtures/port_02`, `port_04`, run with their `args`
+made absolute). Base `c0ce64ca9e1ca80d35435f0ba98a3893ca487b96`, one machine, median of 3, every command run
+under `nice`, box load average 3.3 to 6.8 (`uptime`), seconds. Every arm's stdout equalled `expected.out`
+(asserted in the script) except Python, whose output was not compared.
+
+- package: `test/bin/vm_split_main package <pkg.mdkp> <pkg.ll> <entry> -- <args>` against the package
+  `test/bin/package_main <stdlib>/runtime.mdk <stdlib>/core.mdk <stdlib> <prefix>` wrote (7.4 s to build,
+  10.5 MB `.ll`, 148 KB `.mdkp`), host built once at `-O0` beside the `.ll` (the first run of the command took 3.9 s in all; the table is warm).
+  `total` is the unstraced wall of that command.
+- whole-program VM: `medaka run --engine vm <entry> <args>` (the whole program including the stdlib as one
+  bytecode object). `total` is its unstraced wall.
+- native: `medaka build <entry> -o <bin>`, then `<bin> <args>`; `total` is build plus run.
+- Python: the survey's Python originals of ports 02 and 04, run with `python3` (the repository has no Python
+  sibling of the `port_*` fixtures).
+- check: wall of `medaka check <entry>`, a separate process of its own startup and prelude load.
+- No flag separates lower from emit in any arm, so they share one column. For package mode it is the
+  time from the start of `vm_split_main` to the `execve` of the host, minus check; load+init is that
+  `execve` to the program's first `openat` of its first argument file, and run is that `openat` to the end
+  (`strace -f -ttt --seccomp-bpf -e trace=execve,openat,exit_group`). For the whole-program VM, lower, emit,
+  load and init are one in-process phase: first `openat` of the argument file minus check. The `lower+emit`
+  cells subtract two separately timed processes, so they carry the run-to-run spread of check (0.28 to 0.36 on
+  port 02, 0.39 to 0.52 on port 04); the port 04 VM cell is inside that spread.
+
+| Port | arm | check | lower+emit | load+init | run | total |
+|---|---|---:|---:|---:|---:|---:|
+| 02 | package (`-O0` host) | 0.29 | 0.63 | 0.005 | 0.10 | 0.89 |
+| 02 | whole-program VM | 0.29 | 0.13 (with load+init) | | 3.92 | 4.33 |
+| 02 | native | 0.29 | 2.56 (with clang) | | 0.03 | 2.88 |
+| 02 | Python | | | | | 0.03 |
+| 04 | package (`-O0` host) | 0.52 | 0.47 | 0.005 | 0.18 | 1.11 |
+| 04 | whole-program VM | 0.52 | 0.02 (with load+init) | | 2.33 | 3.08 |
+| 04 | native | 0.52 | 2.63 (with clang) | | 0.08 | 3.23 |
+| 04 | Python | | | | | 0.04 |
+
+`run` in package mode is 39x (port 02) and 13x (port 04) below the whole-program VM's, and `total` is 4.9x and
+2.8x below it. Native is 3.2x (port 02) and 2.9x (port 04) above package mode in `total` only because `medaka
+build` runs clang on every program; its `run` is 0.03 and 0.08. Against Python's whole command (0.03, 0.04) the
+package command is 33x and 27x slower. Only the `-O0` host was measured; `MEDAKA_SPLIT_OPT=-O2` was not.

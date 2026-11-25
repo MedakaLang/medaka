@@ -1,7 +1,8 @@
 import backend.bc_emit_state.{EmitFault(..)}
 import backend.bc_native_exports.{
-  CensusItem(..), NativeSelection(..), censusBlockers, censusItems,
-  nativeNamesOwnedBy, partitionNativeBindings, splitCensus
+  CensusItem(..), NativeSelection(..), LibraryLinks(..), censusBlockers,
+  censusItems, classifyLibraryBindings, libraryTypeNames, nativeNamesOwnedBy,
+  partitionNativeBindings, splitCensus
 }
 import frontend.ast.{
   Addr(..), Lit(..), Pat(..), BinderId(..), noDeclLoc, noBinderId
@@ -11,7 +12,7 @@ import ir.core_ir.{
   CProgram(..), CallMode(..), CallSite(..), DeclFacts, noDeclFacts, noImplSym
 }
 import support.ordmap.{omEmpty, omInsert}
-import test.{expectEqual}
+import test.{expectEqual, expectAll}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 
 libs : List String
@@ -242,3 +243,166 @@ test "partitionNativeBindings refuses a module's main as a global" = expectEqual
   (match partitionNativeBindings "lib" facts [entry] ["main"]
     Err fault => Some fault
     Ok _ => None)
+
+-- ── linking a program against a package ──────────────────────────────────────
+
+-- The package exports `lib.id` (arity 1) and `lib.answer` (a value). The
+-- program holds those, a library function the package lacks that the entry
+-- calls (`reader`), one it lacks that nothing calls (`spare`), the wrapper the
+-- driver makes around `main` (`0autoprintln`), a specialised copy and a lifted
+-- local of a library function, and the entry.
+packageMissing : (String, String, Int) -> List String
+packageMissing (owner, name, arity) =
+  if elem (owner, name, arity) [("lib", "id", 1), ("lib", "answer", 0)] then
+    []
+  else
+    ["\{owner}.\{name}: not exported"]
+
+spare : CBind
+spare = fn "spare" [p "x"] (local "x")
+
+wrapper : CBind
+wrapper = fn "0autoprintln" [p "x"] (local "x")
+
+worker : CBind
+worker = fn "$specialize$2:id" [p "x"] (local "x")
+
+callerOf : List String -> CBind
+callerOf names =
+  fn
+    "main"
+    []
+    (CApp (local "f") (map (name => CVar name AGlobal) names) undecided)
+
+linkFacts : DeclFacts
+linkFacts = { facts |
+  factSymbolOrigins = Some CoreSymbolOrigins {
+    functions =
+      fold
+        (acc row => omInsert (fst row) (snd row) acc)
+        omEmpty
+        [
+          ("id", ModuleOrigin "lib" "id"),
+          ("answer", ModuleOrigin "lib" "answer"),
+          ("reader", ModuleOrigin "lib" "reader"),
+          ("spare", ModuleOrigin "lib" "spare"),
+          ("0autoprintln", ModuleOrigin "core" "0autoprintln"),
+          ("$specialize$2:id", GeneratedOrigin "dictionary-worker" ["id"]),
+          ("go$lib$0$lb", GeneratedOrigin "lifted-local" ["go$lib$0$lb"]),
+          ("main", ModuleOrigin "main" "main"),
+        ],
+    constructors = omEmpty,
+    impls = omEmpty,
+  },
+}
+
+linking : List String -> LibraryLinks
+linking calls =
+  classifyLibraryBindings
+    libs
+    packageMissing
+    (CProgram
+      [idFn, answer, reader, spare, wrapper, worker, libLift, callerOf calls]
+      []
+      []
+      []
+      []
+      linkFacts)
+
+counts : LibraryLinks -> (Int, Int, Int, Int, Int)
+counts links = (
+  links.held.synthesized,
+  links.held.specialised,
+  links.held.lifted,
+  links.held.dead,
+  links.held.kept,
+)
+
+test "a library row the package has is linked, one the entry calls and the package lacks is refused" = expectAll
+  [
+    expectEqual ["id", "answer"] (linking ["reader", "id"]).natives,
+    expectEqual
+      ["lib.reader: not exported, referenced by main"]
+      (linking ["reader", "id"]).refused,
+  ]
+
+test "a library row nothing retained calls is a dead copy, not a refusal" = expectAll
+  [
+    expectEqual [] (linking []).refused,
+    expectEqual (1, 1, 1, 2, 0) (counts (linking [])),
+  ]
+
+test "the wrapper whose name no source can spell stays in bytecode, even when called" = expectAll
+  [
+    expectEqual
+      ["lib.reader: not exported, referenced by main"]
+      (linking ["reader", "0autoprintln"]).refused,
+    expectEqual (1, 1, 1, 1, 0) (counts (linking ["reader", "0autoprintln"])),
+  ]
+
+test "a package row of another arity is not linked and is refused when called" = expectAll
+  [
+    expectEqual
+      ["lib.id: not exported, referenced by main"]
+      (classifyLibraryBindings
+        libs
+        (row =>
+          if row == ("lib", "id", 1) then ["lib.id: not exported"] else [])
+        (CProgram [idFn, callerOf ["id"]] [] [] [] [] linkFacts)).refused,
+    expectEqual
+      []
+      (classifyLibraryBindings
+        libs
+        (_ => [])
+        (CProgram [idFn, callerOf ["id"]] [] [] [] [] linkFacts)).refused,
+  ]
+
+test "the library types a program's constructors belong to" =
+  expectEqual ["lib.Box"] (libraryTypeNames libs program)
+
+-- A specialised copy or a lifted local of a library function stays in bytecode
+-- when code that stays reaches it, so what it names counts as named by
+-- bytecode; one that nothing retained reaches is dead, and so is what it names.
+copyNaming : String -> String -> CBind
+copyNaming copy name =
+  fn copy [p "x"] (CApp (local "f") [CVar name AGlobal] undecided)
+
+linkingCopies : List CBind -> List String -> LibraryLinks
+linkingCopies copies calls =
+  classifyLibraryBindings
+    libs
+    packageMissing
+    (CProgram
+      ([idFn, answer, reader, spare, wrapper] ++ copies ++ [callerOf calls])
+      []
+      []
+      []
+      []
+      linkFacts)
+
+test "an absent row a retained specialised copy or lifted local names is refused" = expectAll
+  [
+    expectEqual
+      ["lib.reader: not exported, referenced by $specialize$2:id"]
+      (linkingCopies
+        [copyNaming "$specialize$2:id" "reader"]
+        ["$specialize$2:id"]).refused,
+    expectEqual
+      ["lib.reader: not exported, referenced by go$lib$0$lb"]
+      (linkingCopies
+        [
+          copyNaming "$specialize$2:id" "go$lib$0$lb",
+          copyNaming "go$lib$0$lb" "reader",
+        ]
+        ["$specialize$2:id"]).refused,
+  ]
+
+test "an absent row only a copy nothing retained reaches names is dead" = expectAll
+  [
+    expectEqual
+      []
+      (linkingCopies [copyNaming "$specialize$2:id" "reader"] []).refused,
+    expectEqual
+      (1, 1, 0, 2, 0)
+      (counts (linkingCopies [copyNaming "$specialize$2:id" "reader"] [])),
+  ]

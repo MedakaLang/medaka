@@ -1,5 +1,5 @@
 # META
-source_lines=224
+source_lines=227
 stages=DESUGAR,MARK
 # SOURCE
 import backend.emit_plan.{EmitPlan, InstanceTable(..)}
@@ -152,6 +152,9 @@ bindingIdentity coreName _ (Some (ModuleOrigin owner name)) =
 bindingIdentity coreName _ _ =
   Err ["package: binding `\{coreName}` has no declaring module"]
 
+-- What a binding's clauses make of it as an export: a value, or a function of
+-- the one arity all its clauses take.
+export
 bindingKind : String -> List CClause -> Result (List String) PackageBindingKind
 bindingKind name [] = Err ["package: binding `\{name}` has no clauses"]
 bindingKind _ [CClause [] _] = Ok PackageGlobal
@@ -264,7 +267,7 @@ validatePackagePlan emission program candidate =
 (DFunDef false "bindingIdentity" (PWild (PCon "PackageFunction" PWild) (PCon "Some" (PCon "GeneratedOrigin" PWild PWild))) (EApp (EVar "Ok") (EVar "None")))
 (DFunDef false "bindingIdentity" ((PVar "coreName") PWild (PCon "Some" (PCon "ModuleOrigin" (PVar "owner") (PVar "name")))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "owner") (ELit (LString ""))) (EBinOp "==" (EVar "name") (ELit (LString "")))) (EBinOp "==" (EVar "coreName") (ELit (LString "")))) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: empty binding identity for `")) (EApp (EVar "$core.display") (EVar "coreName"))) (ELit (LString "`"))))) (EApp (EVar "Ok") (EApp (EVar "Some") (ETuple (EVar "owner") (EVar "name"))))))
 (DFunDef false "bindingIdentity" ((PVar "coreName") PWild PWild) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: binding `")) (EApp (EVar "$core.display") (EVar "coreName"))) (ELit (LString "` has no declaring module"))))))
-(DTypeSig false "bindingKind" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PackageBindingKind")))))
+(DTypeSig true "bindingKind" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PackageBindingKind")))))
 (DFunDef false "bindingKind" ((PVar "name") (PList)) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: binding `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` has no clauses"))))))
 (DFunDef false "bindingKind" (PWild (PList (PCon "CClause" (PList) PWild))) (EApp (EVar "Ok") (EVar "PackageGlobal")))
 (DFunDef false "bindingKind" ((PVar "name") (PCons (PCon "CClause" (PVar "parameters") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "arity") (EApp (EVar "length") (EVar "parameters"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "arity") (ELit (LInt 0))) (EApp (EApp (EVar "all") (ELam ((PVar "clause")) (EMatch (EVar "clause") (arm (PCon "CClause" (PVar "other") PWild) () (EBinOp "==" (EApp (EVar "length") (EVar "other")) (EVar "arity")))))) (EVar "rest"))) (EApp (EVar "Ok") (EApp (EVar "PackageFunction") (EVar "arity"))) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: inconsistent physical arity for `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`")))))))))
@@ -314,7 +317,7 @@ validatePackagePlan emission program candidate =
 (DFunDef false "bindingIdentity" (PWild (PCon "PackageFunction" PWild) (PCon "Some" (PCon "GeneratedOrigin" PWild PWild))) (EApp (EVar "Ok") (EVar "None")))
 (DFunDef false "bindingIdentity" ((PVar "coreName") PWild (PCon "Some" (PCon "ModuleOrigin" (PVar "owner") (PVar "name")))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "owner") (ELit (LString ""))) (EBinOp "==" (EVar "name") (ELit (LString "")))) (EBinOp "==" (EVar "coreName") (ELit (LString "")))) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: empty binding identity for `")) (EApp (EVar "$core.display") (EVar "coreName"))) (ELit (LString "`"))))) (EApp (EVar "Ok") (EApp (EVar "Some") (ETuple (EVar "owner") (EVar "name"))))))
 (DFunDef false "bindingIdentity" ((PVar "coreName") PWild PWild) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: binding `")) (EApp (EVar "$core.display") (EVar "coreName"))) (ELit (LString "` has no declaring module"))))))
-(DTypeSig false "bindingKind" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PackageBindingKind")))))
+(DTypeSig true "bindingKind" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PackageBindingKind")))))
 (DFunDef false "bindingKind" ((PVar "name") (PList)) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: binding `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` has no clauses"))))))
 (DFunDef false "bindingKind" (PWild (PList (PCon "CClause" (PList) PWild))) (EApp (EVar "Ok") (EVar "PackageGlobal")))
 (DFunDef false "bindingKind" ((PVar "name") (PCons (PCon "CClause" (PVar "parameters") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "arity") (EApp (EMethodRef "length") (EVar "parameters"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "arity") (ELit (LInt 0))) (EApp (EApp (EDictApp "all") (ELam ((PVar "clause")) (EMatch (EVar "clause") (arm (PCon "CClause" (PVar "other") PWild) () (EBinOp "==" (EApp (EMethodRef "length") (EVar "other")) (EVar "arity")))))) (EVar "rest"))) (EApp (EVar "Ok") (EApp (EVar "PackageFunction") (EVar "arity"))) (EApp (EVar "Err") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "package: inconsistent physical arity for `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`")))))))))

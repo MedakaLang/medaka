@@ -8,13 +8,15 @@ import test.{
 }
 
 emptyObject : BytecodeObject
-emptyObject = BytecodeObject 1 2 "" [] [] [] [] None
+emptyObject = BytecodeObject 1 2 "" None [] [] [] [] [] None
 
 sampleObject : BytecodeObject
 sampleObject = BytecodeObject {
   isaVersion = 1,
   nativeAbiVersion = 2,
   moduleName = "pkg.mod",
+  package = Some "digest-1",
+  needs = ["core", "map"],
   constants = [
     NumberConstant IntBits 0xffffffffffffffff,
     NumberConstant FloatBits 0x8000000000000000,
@@ -68,11 +70,25 @@ test "empty bytecode object has a fixed little-endian envelope" =
     (encoded =>
       expectEqual
         [|
-          77, 68, 75, 66, 5, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+          77, 68, 75, 66, 6, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
         |]
         (B.toArray encoded))
     (encodeObject emptyObject)
+
+test "a package digest and the required module list sit directly after the module name" =
+  let object = { emptyObject | package = Some "d", needs = ["core", "map"] }
+  expectOkThen
+    (encoded => expectAll [
+      expectEqual
+        [|
+          1, 1, 0, 0, 0, 100, 2, 0, 0, 0, 4, 0, 0, 0, 99, 111, 114, 101, 3, 0,
+          0, 0, 109, 97, 112
+        |]
+        (B.toArray (slice encoded 20 45)),
+      expectEqual (Ok object) (decodeObject encoded),
+    ])
+    (encodeObject object)
 
 test "numeric constant payload bytes preserve NaN bits and unsigned high bits" =
   let builder = BB.newBuilder ()
@@ -128,6 +144,7 @@ test "object decoder refuses magic, version, huge lengths, invalid UTF-8 and tra
       refuses (replaceByte 4 2 encoded),
       refuses (replaceByte 4 3 encoded),
       refuses (replaceByte 4 4 encoded),
+      refuses (replaceByte 4 5 encoded),
       refuses (replaceByte 19 255 encoded),
       refuses (replaceByte 20 255 encoded),
       refuses (B.concat [encoded, B.fromArrayAssumeByteDomain [|0|]]),
@@ -137,11 +154,13 @@ test "object decoder refuses magic, version, huge lengths, invalid UTF-8 and tra
 test "impossible section counts and invalid initializer tags are refused" =
   expectOkThen
     (encoded => expectAll [
-      refuses (replaceByte 23 255 encoded),
-      refuses (replaceByte 27 255 encoded),
-      refuses (replaceByte 31 255 encoded),
-      refuses (replaceByte 35 255 encoded),
-      refuses (replaceByte 36 2 encoded),
+      refuses (replaceByte 20 2 encoded),
+      refuses (replaceByte 24 255 encoded),
+      refuses (replaceByte 28 255 encoded),
+      refuses (replaceByte 32 255 encoded),
+      refuses (replaceByte 36 255 encoded),
+      refuses (replaceByte 40 255 encoded),
+      refuses (replaceByte 41 2 encoded),
     ])
     (encodeObject emptyObject)
 

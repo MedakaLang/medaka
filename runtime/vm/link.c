@@ -1,5 +1,6 @@
 #include "object.h"
 #include "exports.h"
+#include "package.h"
 #include "number.h"
 #include "dictionary.h"
 #include "constructor.h"
@@ -738,8 +739,37 @@ void mdk_vm_program_destroy(mdk_vm_program *p) {
   GC_free(root);
 }
 
+/* The two header checks run before any reference is resolved, so an object of
+   the wrong package is refused by its digest and not by a missing symbol. */
+static void package_header(reader *r, mdk_vm_program *p, const mdk_vm_package *library) {
+  const unsigned char *digest = NULL;
+  uint32_t digest_size = 0;
+  unsigned tag = byte(r);
+  if (tag == 1) digest = identity(r, &digest_size);
+  else if (tag != 0) reject(r, "invalid package tag");
+  uint32_t n = count(r, 4);
+  if (r->failed) return;
+  if (!digest && n) { reject(r, "required modules without a package"); return; }
+  const char *reason = NULL;
+  if (library) reason = mdk_vm_package_check_digest(library, digest, digest_size);
+  else if (digest) reason = mdk_vm_package_unsupplied(digest, digest_size);
+  if (reason) { reject(r, reason); return; }
+  p->library = library;
+  p->needed = heap_table(r, n, sizeof(*p->needed), 1);
+  for (uint32_t i = 0; i < n && !r->failed; ++i) {
+    uint32_t size;
+    const unsigned char *name = identity(r, &size);
+    if (r->failed) return;
+    reason = mdk_vm_package_find_module(library, name, size, p->needed + i);
+    if (reason) reject(r, reason);
+  }
+  if (!r->failed && mdk_vm_package_order(p->needed, n)) reject(r, "duplicate required module");
+  p->needed_count = n;
+}
+
 static mdk_vm_program *load_object(const void *bytes, size_t length,
-                                    const mdk_vm_export_index *exports, mdk_vm_fault *fault) {
+                                    const mdk_vm_export_index *exports,
+                                    const mdk_vm_package *library, mdk_vm_fault *fault) {
   if (fault) *fault = (mdk_vm_fault){NULL, UINT32_MAX, 0};
   if (!bytes || length < 16 || !GC_is_init_called()) {
     mdk_vm_error(fault, UINT32_MAX, 0, "invalid input or collector not initialized");
@@ -768,6 +798,7 @@ static mdk_vm_program *load_object(const void *bytes, size_t length,
   if (word(&r) != MDK_BC_ISA_VERSION) reject(&r, "incompatible instruction set");
   if (word(&r) != MDK_ABI_VERSION) reject(&r, "incompatible native ABI");
   p->module = identity(&r, &p->module_size);
+  if (!r.failed) package_header(&r, p, library);
   if (!r.failed) constants(&r, p);
   if (!r.failed) references(&r, p, exports);
   if (!r.failed) functions(&r, p);
@@ -820,21 +851,36 @@ static mdk_vm_program *load_object(const void *bytes, size_t length,
   for (uint32_t i = 0; i < p->function_count && !r.failed; ++i)
     if (!validate_function(p, i, &switch_budget, fault)) r.failed = 1;
   if (r.failed) { mdk_vm_program_destroy(p); return NULL; }
-  p->init_state = p->initializer == UINT32_MAX ? MDK_VM_READY : MDK_VM_LOADED;
+  p->init_state = p->initializer == UINT32_MAX && !p->needed_count ? MDK_VM_READY : MDK_VM_LOADED;
   return p;
 }
 
 mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *fault) {
-  return load_object(bytes, length, NULL, fault);
+  return load_object(bytes, length, NULL, NULL, fault);
+}
+
+static mdk_vm_program *load_with_index(const void *bytes, size_t length,
+                                       const mdk_vm_native_export *exports, size_t count,
+                                       const mdk_vm_package *package, mdk_vm_fault *fault) {
+  mdk_vm_export_index index;
+  const char *reason = mdk_vm_exports_init(&index, exports, count);
+  if (reason) { mdk_vm_error(fault, UINT32_MAX, 0, reason); return NULL; }
+  mdk_vm_program *program = load_object(bytes, length, &index, package, fault);
+  mdk_vm_exports_destroy(&index);
+  return program;
 }
 
 mdk_vm_program *mdk_vm_load_with_exports(const void *bytes, size_t length,
                                         const mdk_vm_native_export *exports, size_t count,
                                         mdk_vm_fault *fault) {
-  mdk_vm_export_index index;
-  const char *reason = mdk_vm_exports_init(&index, exports, count);
-  if (reason) { mdk_vm_error(fault, UINT32_MAX, 0, reason); return NULL; }
-  mdk_vm_program *program = load_object(bytes, length, &index, fault);
-  mdk_vm_exports_destroy(&index);
-  return program;
+  return load_with_index(bytes, length, exports, count, NULL, fault);
+}
+
+mdk_vm_program *mdk_vm_load_with_package(const void *bytes, size_t length,
+                                        const mdk_vm_package *package, mdk_vm_fault *fault) {
+  if (!package || !package->digest) {
+    mdk_vm_error(fault, UINT32_MAX, 0, "invalid package");
+    return NULL;
+  }
+  return load_with_index(bytes, length, package->exports, package->export_count, package, fault);
 }

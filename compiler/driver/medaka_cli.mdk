@@ -160,6 +160,7 @@ import driver.front_gate.{
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
   desugaredModPairs,
+  preludeDriveInputs,
   CheckDrive(..),
   CheckDump(..),
   frontEnd,
@@ -2853,11 +2854,14 @@ runRunCmd argv =
       -- one is stdlib-root ownership with no `allow-internal` opt-out.
       let (flatStdlib, ownedStdlib) =
         stdlibOwnership target roots stdlibDir mods
-      let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
-        diOwnershipKnown = True,
-        diPreludeKey = Some (preludeGeneration rsrc csrc),
-        diSibling = siblingPairsOf roots modsWithPath,
-      }
+      let inputs =
+        preludeDriveInputs
+          !selectedProfile
+          rsrc
+          csrc
+          flatStdlib
+          ownedStdlib
+          (siblingPairsOf roots modsWithPath)
       let perfTLoad = now ()
       emitPhase perfOn "load" (perfTLoad - perfT0) target
       -- One front-end run (`frontEnd`), the same raw-tree passes and resolve

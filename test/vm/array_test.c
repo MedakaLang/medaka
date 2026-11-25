@@ -14,7 +14,7 @@ static void word(object *o, uint32_t value) {
 static object fixture(unsigned length, int bad_callback) {
   object o = {{'M', 'D', 'K', 'B'}, 4};
   word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
-  word(&o, 1); o.data[o.size++] = 'm';
+  word(&o, 1); o.data[o.size++] = 'm'; o.data[o.size++] = 0; word(&o, 0);
   word(&o, 1); o.data[o.size++] = 0; o.data[o.size++] = 0; word(&o, length); word(&o, 0);
   word(&o, 1); o.data[o.size++] = 0; word(&o, 1);
   word(&o, 2); word(&o, 1); o.data[o.size++] = 'm';

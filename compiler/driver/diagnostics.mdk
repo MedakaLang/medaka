@@ -108,7 +108,7 @@ import types.typecheck.{
   tcMsg,
 }
 import types.tc_types.{DriveInputs(..), DriveOutputs(..), emptyDriveOutputs}
-import types.target_profile.{selectedProfile}
+import types.target_profile.{TargetProfile, selectedProfile}
 import types.module_interface.{retainModuleInterfaces}
 import driver.loader.{
   LoadError(..),
@@ -3264,6 +3264,29 @@ siblingPairsOf : List String ->
   <IO> List SiblingPair
 siblingPairsOf roots mods =
   flatMap ((mid, path, _) => siblingPairFor roots mods mid path) mods
+
+-- The inputs of a drive under [profile] when the graph's stdlib ownership is
+-- known ([flatEntry], [owned]) and its prelude decls were desugared from the
+-- sources [rsrc] and [csrc]; [sibling] is the graph's test sibling pairs.
+export
+preludeDriveInputs : Option TargetProfile ->
+  String ->
+  String ->
+  Bool ->
+  List String ->
+  List SiblingPair ->
+  DriveInputs
+preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor profile flatEntry owned |
+  diOwnershipKnown = True,
+  diPreludeKey = Some (preludeGeneration rsrc csrc),
+  diSibling = sibling,
+}
+
+-- The message of every type error in [report], module by module.
+export
+reportErrorMessages : TcReport -> List String
+reportErrorMessages report =
+  flatMap ((_, (_, errors, _)) => map tcMsg errors) report.trDiagnostics
 
 -- `siblingPairsOf` with the entry's sibling relation read off `path` rather than
 -- off the entry's own file: a scratch build (`medaka test`'s native runners) names

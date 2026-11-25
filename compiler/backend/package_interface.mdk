@@ -1,0 +1,183 @@
+-- A package's facts as one value with one digest that survives the process
+-- that built it: its identity, its modules in initialisation order, and the
+-- export plan. The identity travels through its own codec as one quoted atom,
+-- so its integrity check and ABI gate stay where they are.
+
+import backend.package_identity.{PackageIdentity(..)}
+import backend.package_identity_sexp.{
+  encodePackageIdentity, decodePackageIdentity, renderPackageIdentityError, hash
+}
+import backend.package_plan.{
+  PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
+  PackageInstance(..)
+}
+import support.sexp_value.{
+  SExp(..), SexpError, parseSExp, renderSExp, expectAtom, atomInt
+}
+import map as M
+
+public export data PackageInterface = PackageInterface {
+  identity : PackageIdentity,
+  modules : List String,
+  plan : PackagePlan,
+}
+
+formatVersion : String
+formatVersion = "1"
+
+atoms : List String -> SExp
+atoms xs = SList (map SAtom xs)
+
+int : Int -> SExp
+int n = SAtom (intToString n)
+
+bindingRow : PackageBinding -> SExp
+bindingRow b =
+  SList [SAtom b.owner, SAtom b.name, SAtom b.coreName, kindNode b.kind]
+
+kindNode : PackageBindingKind -> SExp
+kindNode (PackageFunction n) = SList [SAtom "fn", int n]
+kindNode PackageGlobal = SAtom "global"
+
+instanceRow : PackageInstance -> SExp
+instanceRow i = SList [
+  SAtom i.owner,
+  SAtom i.key,
+  SAtom i.iface,
+  int i.supers,
+  int i.requirements,
+  int i.slots,
+]
+
+body : PackageInterface -> SExp
+body p = SList [
+  SAtom "package-interface",
+  SAtom formatVersion,
+  SAtom (encodePackageIdentity p.identity),
+  atoms p.modules,
+  SList (map bindingRow p.plan.bindings),
+  SList (map ((m, k) => atoms [m, k]) p.plan.methods),
+  atoms p.plan.initializers,
+  SList (map instanceRow p.plan.instances),
+]
+
+-- The hash of the rendered body: equal digests mean equal interfaces,
+-- whichever process rendered them.
+export
+interfaceDigest : PackageInterface -> String
+interfaceDigest p = hash (renderSExp (body p))
+
+export
+encodeInterface : PackageInterface -> String
+encodeInterface p =
+  renderSExp
+    (SList [
+      SAtom "medaka-package-interface",
+      SAtom (interfaceDigest p),
+      body p,
+    ])
+
+shapeErr : String -> Result String a
+shapeErr what = Err "interface: \{what}"
+
+sexpErr : Result SexpError a -> Result String a
+sexpErr r = mapErr (e => "interface: \{e.seWhat}") r
+
+readAtoms : String -> SExp -> Result String (List String)
+readAtoms what (SList xs) = traverse (x => sexpErr (expectAtom what x)) xs
+readAtoms what _ = shapeErr "expected a list of \{what}"
+
+readKind : SExp -> Result String PackageBindingKind
+readKind (SAtom "global") = Ok PackageGlobal
+readKind (SList [SAtom "fn", n]) =
+  map PackageFunction (sexpErr (atomInt "arity" n))
+readKind _ = shapeErr "invalid binding kind"
+
+readBinding : SExp -> Result String PackageBinding
+readBinding (SList [SAtom owner, SAtom name, SAtom coreName, kind]) = do
+  k <- readKind kind
+  Ok (PackageBinding owner name coreName k)
+readBinding _ = shapeErr "invalid binding row"
+
+readMethod : SExp -> Result String (String, String)
+readMethod (SList [SAtom method, SAtom key]) = Ok (method, key)
+readMethod _ = shapeErr "invalid method row"
+
+readInstance : SExp -> Result String PackageInstance
+readInstance (SList [SAtom owner, SAtom key, SAtom iface, supers, requirements, slots]) =
+  do
+    s <- sexpErr (atomInt "supers" supers)
+    r <- sexpErr (atomInt "requirements" requirements)
+    n <- sexpErr (atomInt "slots" slots)
+    Ok (PackageInstance owner key iface s r n)
+readInstance _ = shapeErr "invalid instance row"
+
+readList : (SExp -> Result String a) -> SExp -> Result String (List a)
+readList f (SList xs) = traverse f xs
+readList _ _ = shapeErr "expected a list of rows"
+
+-- The package carries its own identity, so the fingerprint it records is the
+-- one its codec is asked to expect; staleness against a compiler is the
+-- caller's, by `interfaceDigest`.
+readIdentity : String -> Result String PackageIdentity
+readIdentity text = do
+  node <- sexpErr (parseSExp text)
+  fingerprint <- match node
+    SList [_, _, SList (_ :: _ :: _ :: (SAtom fp) :: _)] => Ok fp
+    _ => shapeErr "malformed identity"
+  mapErr renderPackageIdentityError (decodePackageIdentity fingerprint text)
+
+readBody : SExp -> Result String PackageInterface
+readBody (SList [SAtom "package-interface", SAtom version, SAtom identityText, mods, bindings, methods, inits, instances]) =
+  do
+    if version /= formatVersion then shapeErr "incompatible format" else Ok ()
+    identity <- readIdentity identityText
+    modules <- readAtoms "modules" mods
+    bs <- readList readBinding bindings
+    ms <- readList readMethod methods
+    is <- readAtoms "initializers" inits
+    insts <- readList readInstance instances
+    Ok (PackageInterface identity modules (PackagePlan bs ms is insts))
+readBody _ = shapeErr "malformed body"
+
+export
+decodeInterface : String -> Result String PackageInterface
+decodeInterface text = do
+  node <- sexpErr (parseSExp text)
+  match node
+    SList [SAtom "medaka-package-interface", SAtom digest, b] =>
+      if digest /= hash (renderSExp b) then
+        shapeErr "integrity failure"
+      else
+        readBody b
+    _ => shapeErr "malformed envelope"
+
+-- One message per wanted row (owner, name, physical arity, 0 for a value)
+-- the interface does not export as asked.
+export
+missingExports : PackageInterface -> List (String, String, Int) -> List String
+missingExports p wanted =
+  let have =
+    M.fromList
+      (map
+        ((b : PackageBinding) => ((b.owner, b.name), b.kind))
+        p.plan.bindings)
+  flatMap (w => wantedDefect have w) wanted
+
+wantedDefect : M.Map (String, String) PackageBindingKind ->
+  (String, String, Int) ->
+  List String
+wantedDefect have (owner, name, arity) =
+  let label = "\{owner}.\{name}"
+  let asked = if arity == 0 then PackageGlobal else PackageFunction arity
+  match M.get (owner, name) have
+    None => ["\{label}: not exported"]
+    Some kind =>
+      if kind == asked then
+        []
+      else
+        ["\{label}: exported as \{describe kind}, wanted \{describe asked}"]
+
+describe : PackageBindingKind -> String
+describe PackageGlobal = "a value"
+describe (PackageFunction n) = "a function of arity \{intToString n}"

@@ -10,12 +10,27 @@
 -- relative to the fixture directory.
 -- test/vm_split_gaps.txt ledgers the programs that cannot split yet; a row for
 -- the second corpus names the fixture as `vm_split_fixtures/<name>`.
-import test_process.{underRoot, boundedVerbSeconds}
-import test.{fail, pass, Expectation}
-import string.{
-  lines, words, trim, stripSuffix, stripPrefix, startsWith, toInt, join
+--
+-- The package arm builds ONE package per run (`package_main`, into a fresh
+-- scratch directory) and ONE host, and runs the vm_split_fixtures programs and
+-- test/llvm_fixtures_typed against them with `vm_split_main package`: stdout
+-- and exit code must equal the whole-native build's. test/vm_package_gaps.txt
+-- is its ledger. It also holds the refusals a package run must produce.
+import test_process.{
+  underRoot, boundedVerb, boundedVerbSeconds, medakaBin, withScratchDir
 }
-import list.{sort, lookup, last}
+import test.{
+  fail, pass, Expectation, expectAll, expectEach, expectEqual,
+  expectErrContains, expectOkThen, expectTextContainsAll
+}
+import string.{
+  lines, words, trim, stripSuffix, stripPrefix, startsWith, toInt, join, split,
+  contains, drop, replaceOnce, indexOf
+}
+import list.{sort, lookup, last, init}
+import crypto.sha256_fast.{sha256Fast}
+import bytes.{encodeUtf8}
+import hex as Hex
 
 fixtureRoot : Unit -> <Env "MEDAKA_ROOT"> String
 fixtureRoot () = underRoot "test/llvm_fixtures_modules"
@@ -27,7 +42,7 @@ splitFixturePrefix : String
 splitFixturePrefix = "vm_split_fixtures/"
 
 ledgerClasses : List String
-ledgerClasses = ["C1", "C2", "C3", "C4", "C5", "C6"]
+ledgerClasses = ["C1", "C2", "C3", "C4", "C5", "C6", "P1"]
 
 parseLedger : String -> List (String, String)
 parseLedger text =
@@ -45,24 +60,17 @@ data Corpus = LlvmModules | SplitFixtures
 -- The ledger rows of one corpus, by fixture name: the split-fixtures rows
 -- carry `splitFixturePrefix`, the llvm-modules rows do not.
 corpusLedger : Corpus -> List (String, String) -> List (String, String)
-corpusLedger corpus ledger =
+corpusLedger SplitFixtures ledger = rowsUnder splitFixturePrefix ledger
+corpusLedger LlvmModules ledger =
   flatMap
-    ((name, class) => match (corpus, stripPrefix splitFixturePrefix name)
-      (SplitFixtures, Some stem) => [(stem, class)]
-      (LlvmModules, None) => [(name, class)]
-      _ => [])
+    ((name, class) => match stripPrefix splitFixturePrefix name
+      None => [(name, class)]
+      Some _ => [])
     ledger
 
+-- The modules of a fixture directory but its entry.
 libraryModules : String -> <FileRead> Result String (List String)
-libraryModules dir = do
-  names <- listDir dir
-  Ok
-    (sort
-      (flatMap
-        (name => match stripSuffix ".mdk" name
-          Some stem => if stem == "entry" then [] else [stem]
-          None => [])
-        names))
+libraryModules dir = map (filter (/= "entry")) (fixtureStems dir)
 
 -- What one split run reported: its stdout, its exit code, the rows its export
 -- table linked, the library functions and values the census says could
@@ -92,26 +100,26 @@ splitOutput mode entry libs arguments =
       ([mode, entry] ++ libs ++ ["--"] ++ arguments)
   match spawned
     Err reason => Err reason
-    Ok (0, out, err) =>
-      let noCounts = Err "oracle reported no link counts: \{debug (trim err)}"
-      match last (lines (trim err))
-        Some report => match words report
-          [linked, crossable, frames, code] => match (
-            countAfter "linked=" linked,
-            countAfter "crossable=" crossable,
-            countAfter "libframes=" frames,
-            countAfter "exit=" code,
-          )
-            (Some l, Some c, Some f, Some e) => Ok (SplitResult out e l c f)
-            _ => noCounts
-          _ => noCounts
-        None => noCounts
-    Ok (code, out, err) => Err "exit \{code}: \{trim err}\{trim out}"
+    Ok (0, out, err) => toResult (noLinkCounts err) (splitReport out err)
+    Ok (code, out, err) => Err (oracleFailed code out err)
 
-countAfter : String -> String -> Option Int
-countAfter prefix word = do
-  digits <- stripPrefix prefix word
-  toInt digits
+-- The result of a split run whose stderr is [err] and whose last line is the
+-- report.
+splitReport : String -> String -> Option SplitResult
+splitReport out err = do
+  report <- last (lines (trim err))
+  let counts = flatMap countField (words report)
+  linked <- lookup "linked" counts
+  crossable <- lookup "crossable" counts
+  frames <- lookup "libframes" counts
+  code <- lookup "exit" counts
+  Some (SplitResult out code linked crossable frames)
+
+noLinkCounts : String -> String
+noLinkCounts err = "oracle reported no link counts: \{debug (trim err)}"
+
+oracleFailed : Int -> String -> String -> String
+oracleFailed code out err = "exit \{code}: \{trim err}\{trim out}"
 
 -- The split run, or why the fixture does not split to its golden.
 splitOutcome : String ->
@@ -127,11 +135,7 @@ splitOutcome name =
       (Err reason, _) => Err reason
       (_, Err reason) => Err reason
       (Ok run, Ok golden) =>
-        if trim run.output == trim golden && run.exitCode == 0 then
-          Ok run
-        else
-          Err
-            "output \{debug (trim run.output)} exit \{run.exitCode}, expected \{debug (trim golden)} exit 0"
+        map (_ => run) (sameRun run.output run.exitCode golden 0)
 
 -- The split run of a vm_split_fixtures program, or why it does not equal the
 -- whole-native build's stdout and exit code.
@@ -149,18 +153,21 @@ splitFixtureOutcome name =
     (_, Err reason, _, _) => Err reason
     (_, _, Err reason, _) => Err reason
     (_, _, _, Err reason) => Err reason
-    (Ok libs, Ok expected, Ok exitText, Ok arguments) => match (
-      toInt (trim exitText),
-      splitOutput "with-prelude" "\{dir}/entry.mdk" libs arguments,
-    )
-      (None, _) => Err "expected.exit is not an Int: \{debug exitText}"
-      (_, Err reason) => Err reason
-      (Some code, Ok run) =>
-        if trim run.output == trim expected && run.exitCode == code then
-          Ok run
-        else
-          Err
-            "output \{debug (trim run.output)} exit \{run.exitCode}, expected \{debug (trim expected)} exit \{code}"
+    (Ok libs, Ok expected, Ok exitText, Ok arguments) => do
+      code <- parseExit exitText
+      run <- splitOutput "with-prelude" "\{dir}/entry.mdk" libs arguments
+      _ <- sameRun run.output run.exitCode expected code
+      Ok run
+
+-- Ok when a run's [output] and [status] are the expected pair, else says how
+-- they differ.
+sameRun : String -> Int -> String -> Int -> Result String Unit
+sameRun output status expected expectedStatus =
+  if trim output == trim expected && status == expectedStatus then
+    Ok ()
+  else
+    Err
+      "output \{debug (trim output)} exit \{status}, expected \{debug (trim expected)} exit \{expectedStatus}"
 
 -- The program arguments of a fixture, paths made absolute against its directory.
 fixtureArguments : String -> <FileRead> Result String (List String)
@@ -180,22 +187,27 @@ fixtureArguments dir = match fileExists "\{dir}/args"
 linkProblem : String -> SplitResult -> List String
 linkProblem name run =
   (if run.crossable > 0 && run.linked == 0 then
-    ["\{name}: \{run.crossable} crossable items but the table linked 0 rows"]
-  else
-    [])
+      ["\{name}: \{run.crossable} crossable items but the table linked 0 rows"]
+    else
+      [])
     ++ (if run.libraryFrames > 0 then
-      ["\{name}: \{run.libraryFrames} library impl or slot frames compiled to bytecode"]
+      [frameMessage name run.libraryFrames]
     else
       [])
 
+frameMessage : String -> Int -> String
+frameMessage name frames =
+  "\{name}: \{frames} library impl or slot frames compiled to bytecode"
+
 -- The problems of one corpus: a ledger row with an unknown class or an absent
--- fixture, a ledgered fixture that passes, an unledgered one that fails, and a
--- passing split that linked nothing it could.
-corpusProblems : List String ->
+-- fixture, a ledgered fixture that passes, an unledgered one that fails, and
+-- what `check` finds in a passing run (a split that linked nothing it could).
+corpusProblems : (String -> a -> List String) ->
+  List String ->
   List (String, String) ->
-  List (String, Result String SplitResult) ->
+  List (String, Result String a) ->
   List String
-corpusProblems fixtures ledger outcomes =
+corpusProblems check fixtures ledger outcomes =
   let badClass =
     flatMap
       ((name, class) =>
@@ -213,10 +225,10 @@ corpusProblems fixtures ledger outcomes =
     flatMap
       ((name, outcome) => match (outcome, lookup name ledger)
         (Ok run, Some class) =>
-          ["\{name}: ledgered \{class} but passes"] ++ linkProblem name run
+          ["\{name}: ledgered \{class} but passes"] ++ check name run
         (Err reason, None) => ["\{name}: fails unledgered: \{reason}"]
         (Err _, Some _) => []
-        (Ok run, None) => linkProblem name run
+        (Ok run, None) => check name run
         _ => [])
       outcomes
   badClass ++ unknown ++ verdicts
@@ -259,7 +271,7 @@ corpusVerdict corpus root outcomeOf report = match (
     let summary = corpusSummary outcomes ledger
     println summary
     report outcomes
-    verdictOf summary (corpusProblems fixtures ledger outcomes)
+    verdictOf summary (corpusProblems linkProblem fixtures ledger outcomes)
 
 test "every llvm_fixtures_modules program splits or is ledgered" =
   corpusVerdict LlvmModules (fixtureRoot ()) splitOutcome (_ => ())
@@ -269,9 +281,554 @@ test "every vm_split_fixtures program equals the whole-native build or is ledger
     SplitFixtures
     (splitFixtureRoot ())
     splitFixtureOutcome
-    (each
-      ((name, outcome) => match outcome
-        Ok run =>
-          println
-            "\{name}: pass linked=\{run.linked} crossable=\{run.crossable} libframes=\{run.libraryFrames} exit=\{run.exitCode}"
-        Err reason => println "\{name}: \{reason}"))
+    (each ((name, outcome) => match outcome
+      Ok run =>
+        println
+          "\{name}: pass linked=\{run.linked} crossable=\{run.crossable} libframes=\{run.libraryFrames} exit=\{run.exitCode}"
+      Err reason => println "\{name}: \{reason}"))
+
+-- # The package arm
+
+typedFixtureRoot : Unit -> <Env "MEDAKA_ROOT"> String
+typedFixtureRoot () = underRoot "test/llvm_fixtures_typed"
+
+typedFixturePrefix : String
+typedFixturePrefix = "llvm_fixtures_typed/"
+
+-- The class of a typed fixture `medaka build` refuses: it has no reference to
+-- compare with, so it is not run against the package.
+rejectedByBuild : String
+rejectedByBuild = "rejected-by-build"
+
+-- The programs of vm_split_fixtures that run must link a row each: with the
+-- ports and the pins, at least this many do.
+linkedFloor : Int
+linkedFloor = 15
+
+-- A typed program reaches the package through the instances it imports: most
+-- of them import one. A floor, raised at milestones.
+typedInstanceFloor : Int
+typedInstanceFloor = 30
+
+-- What one program run against the package reported: its stdout, the stderr
+-- it wrote itself, its exit code, and the counts of `LinkCounts`
+-- (compiler/tools/vm_run.mdk).
+data PackageResult = PackageResult {
+  programOutput : String,
+  programErrors : String,
+  programStatus : Int,
+  linkedRows : Int,
+  instanceKeys : Int,
+  implFrames : Int,
+  synthesized : Int,
+  specialised : Int,
+  lifted : Int,
+  dead : Int,
+} deriving (Debug)
+
+-- A built package: its interface file and its native module.
+data BuiltPackage = BuiltPackage { interfacePath : String, nativePath : String }
+
+-- The package of the stdlib at [stdlibRoot], written as `<prefix>.mdkp` and
+-- `<prefix>.ll` by the oracle.
+makePackage : String ->
+  String ->
+  <Exec, Env "MEDAKA_ROOT"> Result String BuiltPackage
+makePackage stdlibRoot prefix =
+  let spawned = boundedVerbSeconds 300 (underRoot "test/bin/package_main") [
+    "\{stdlibRoot}/runtime.mdk",
+    "\{stdlibRoot}/core.mdk",
+    stdlibRoot,
+    prefix,
+  ]
+  match spawned
+    Err reason => Err reason
+    Ok (0, _, _) => Ok (BuiltPackage "\{prefix}.mdkp" "\{prefix}.ll")
+    Ok (code, out, err) => Err "package_main \{oracleFailed code out err}"
+
+countField : String -> List (String, Int)
+countField word = match split "=" word
+  [key, digits] => match toInt digits
+    Some n => [(key, n)]
+    None => []
+  _ => []
+
+-- The result of a run whose last stderr line is [report]
+-- (`package linked=<n> instances=<n> libframes=<n> G1=<n> ... exit=<n>`).
+packageResult : String -> String -> String -> Option PackageResult
+packageResult out programErr report = do
+  rest <- stripPrefix "package " report
+  let counts = flatMap countField (words rest)
+  linked <- lookup "linked" counts
+  instances <- lookup "instances" counts
+  frames <- lookup "libframes" counts
+  g1 <- lookup "G1" counts
+  g2 <- lookup "G2" counts
+  g3 <- lookup "G3" counts
+  g4 <- lookup "G4" counts
+  code <- lookup "exit" counts
+  Some (PackageResult out programErr code linked instances frames g1 g2 g3 g4)
+
+-- The oracle runs [entry] against the package whose interface is
+-- [interfacePath] and whose native module is [nativePath]: it prints the
+-- program's stdout, then its stderr, then the report line. A refusal to
+-- compile, link or load is the oracle failing, with the reason on stderr; a
+-- non-zero program exit is a result.
+packageOutput : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, Env "MEDAKA_ROOT"> Result String PackageResult
+packageOutput = packageOutputVia []
+
+-- As `packageOutput`, with [launcher] in front of the oracle's command line.
+packageOutputVia : List String ->
+  String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, Env "MEDAKA_ROOT"> Result String PackageResult
+packageOutputVia launcher interfacePath nativePath entry arguments =
+  let spawned = match launcher
+    [] =>
+      boundedVerbSeconds
+        300
+        (underRoot "test/bin/vm_split_main")
+        (["package", interfacePath, nativePath, entry, "--"] ++ arguments)
+    command :: leading =>
+      boundedVerbSeconds
+        300
+        command
+        (leading
+          ++ [underRoot "test/bin/vm_split_main"]
+          ++ ["package", interfacePath, nativePath, entry, "--"]
+          ++ arguments)
+  match spawned
+    Err reason => Err reason
+    Ok (0, out, err) =>
+      let noReport = Err (noLinkCounts err)
+      let reported = lines (trim err)
+      match (last reported, init reported)
+        (Some report, Some written) =>
+          match packageResult out (join "\n" written) report
+            Some run => Ok run
+            None => noReport
+        _ => noReport
+    Ok (code, out, err) => Err (oracleFailed code out err)
+
+parseExit : String -> Result String Int
+parseExit text =
+  toResult "expected.exit is not an Int: \{debug text}" (toInt (trim text))
+
+-- The exit code and stderr of the whole-native build of [dir]/entry.mdk, run to
+-- its end.
+referenceRun : String ->
+  String ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, String)
+referenceRun dir scratch = do
+  (status, out, err) <- boundedVerbSeconds 300 (medakaBin ()) [
+    "build",
+    "\{dir}/entry.mdk",
+    "-o",
+    scratch,
+  ]
+  _ <- if status == 0 then
+    Ok ()
+  else
+    Err "medaka build exit \{status}: \{trim err}\{trim out}"
+  (code, _, programErr) <- boundedVerb scratch []
+  Ok (code, programErr)
+
+-- The package run of a vm_split_fixtures program, or why it does not equal the
+-- whole-native build's stdout and exit code. A fixture with a `pin-stderr` file
+-- also has the stderr of the build's binary.
+packageFixtureOutcome : BuiltPackage ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String PackageResult
+packageFixtureOutcome built scratch name =
+  let dir = "\{splitFixtureRoot ()}/\{name}"
+  do
+    expected <- readFile "\{dir}/expected.out"
+    exitText <- readFile "\{dir}/expected.exit"
+    code <- parseExit exitText
+    arguments <- fixtureArguments dir
+    run <- packageOutput
+      built.interfacePath
+      built.nativePath
+      "\{dir}/entry.mdk"
+      arguments
+    _ <- sameRun run.programOutput run.programStatus expected code
+    _ <- stderrPin dir scratch run
+    Ok run
+
+-- A fixture with a `pin-stderr` file: the run's own stderr equals the build's.
+stderrPin : String ->
+  String ->
+  PackageResult ->
+  <Exec, IO, FileRead, FileWrite> Result String Unit
+stderrPin dir scratch run =
+  if fileExists "\{dir}/pin-stderr" then do
+    (referenceCode, reference) <- referenceRun dir scratch
+    if run.programStatus == referenceCode
+      && trim run.programErrors == trim reference then
+      Ok ()
+    else
+      Err
+        "exit \{run.programStatus} stderr \{debug (trim run.programErrors)}, the build's is exit \{referenceCode} stderr \{debug (trim reference)}"
+  else
+    Ok ()
+
+-- A fixture with a `package-refusal` file is a program the package refuses and
+-- the whole-native build accepts: the file holds the text the refusal names.
+packageRefusalOutcome : BuiltPackage ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String Unit
+packageRefusalOutcome built name =
+  let dir = "\{splitFixtureRoot ()}/\{name}"
+  do
+    needle <- readFile "\{dir}/package-refusal"
+    refusalNamed
+      (trim needle)
+      (packageOutput built.interfacePath built.nativePath "\{dir}/entry.mdk" [])
+
+refusalNamed : String -> Result String PackageResult -> Result String Unit
+refusalNamed needle outcome = match outcome
+  Err reason =>
+    if contains needle reason then
+      Ok ()
+    else
+      Err "refused, but not for \{debug needle}: \{reason}"
+  Ok run => Err "ran (exit \{run.programStatus}), expected a refusal"
+
+-- The package run of a typed program, or why it does not equal its golden.
+typedOutcome : BuiltPackage ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String PackageResult
+typedOutcome built name = do
+  golden <- readFile "\{typedFixtureRoot ()}/\{name}.eval.golden"
+  run <- packageOutput
+    built.interfacePath
+    built.nativePath
+    "\{typedFixtureRoot ()}/\{name}.mdk"
+    []
+  _ <- sameRun run.programOutput run.programStatus golden 0
+  Ok run
+
+-- Ok when `medaka build` refuses the typed program [name].
+buildRefuses : String ->
+  String ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Unit
+buildRefuses scratch name = do
+  (status, _, err) <- boundedVerbSeconds 300 (medakaBin ()) [
+    "build",
+    "\{typedFixtureRoot ()}/\{name}.mdk",
+    "-o",
+    scratch,
+  ]
+  if status /= 0 && contains "error:" err then
+    Ok ()
+  else
+    Err "built (exit \{status}) or failed without a diagnostic"
+
+-- A passing package run links no library impl or slot frame to bytecode.
+frameProblem : String -> PackageResult -> List String
+frameProblem name run =
+  if run.implFrames > 0 then [frameMessage name run.implFrames] else []
+
+-- A split-corpus program crosses the boundary: it links a row and imports an
+-- instance; the run that crosses nothing ran the program as bytecode.
+crossingProblem : String -> PackageResult -> List String
+crossingProblem name run =
+  frameProblem name run
+    ++ (if run.linkedRows == 0 then
+      ["\{name}: linked no row of the package"]
+    else
+      [])
+    ++ (if run.instanceKeys == 0 then
+      ["\{name}: imported no instance of the package"]
+    else
+      [])
+
+rowsUnder : String -> List (String, String) -> List (String, String)
+rowsUnder prefix ledger =
+  flatMap
+    ((name, class) => match stripPrefix prefix name
+      Some stem => [(stem, class)]
+      None => [])
+    ledger
+
+fixtureStems : String -> <FileRead> Result String (List String)
+fixtureStems dir = do
+  names <- listDir dir
+  Ok
+    (sort
+      (flatMap
+        (name => match stripSuffix ".mdk" name
+          Some stem => [stem]
+          None => [])
+        names))
+
+floorProblem : String -> Int -> Int -> List String
+floorProblem what floor actual =
+  if actual < floor then
+    ["\{what}: \{actual} programs, the floor is \{floor}"]
+  else
+    []
+
+-- The count line the arm prints: programs, how many passed, how many are
+-- ledgered, how many crossed the boundary by a row and by an instance, how
+-- many keep a library type in bytecode, and what stayed bytecode.
+packageSummary : Int -> Int -> Int -> List PackageResult -> String
+packageSummary programs passes ledgered runs =
+  let linked = count (r => r.linkedRows > 0) runs
+  let instances = count (r => r.instanceKeys > 0) runs
+  let libraryTypes = count (r => r.specialised + r.lifted > 0) runs
+  let frames = fold (m r => max m r.implFrames) 0 runs
+  let synthesized = sum (map (r => r.synthesized) runs)
+  "programs \{programs} / pass \{passes} / ledgered \{ledgered} / linked>=1 \{linked} / instances>=1 \{instances} / library type in bytecode (G2 or G3 >0) \{libraryTypes} / lib-impl-frames max \{frames} / G1 total \{synthesized}"
+
+okRuns : List (String, Result String a) -> List a
+okRuns outcomes =
+  flatMap
+    ((_, outcome) => match outcome
+      Ok run => [run]
+      Err _ => [])
+    outcomes
+
+problemsOf : List (String, Result String Unit) -> List String
+problemsOf outcomes =
+  flatMap
+    ((name, outcome) => match outcome
+      Ok _ => []
+      Err reason => ["\{name}: \{reason}"])
+    outcomes
+
+-- Every vm_split_fixtures and typed program against [built], then checked
+-- against the ledger [ledgerText].
+packageCorpusVerdict : String ->
+  BuiltPackage ->
+  String ->
+  List String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+packageCorpusVerdict dir built ledgerText splitNames typedNames =
+  let ledger = parseLedger ledgerText
+  let splitLedger = rowsUnder splitFixturePrefix ledger
+  let typedLedger = rowsUnder typedFixturePrefix ledger
+  let refusalNames =
+    filter
+      (name => fileExists "\{splitFixtureRoot ()}/\{name}/package-refusal")
+      splitNames
+  let rejected =
+    flatMap
+      ((name, class) => if class == rejectedByBuild then [name] else [])
+      typedLedger
+  let splitOutcomes =
+    map
+      (name =>
+        (name, packageFixtureOutcome built "\{dir}/reference-\{name}" name))
+      (filter (name => not (elem name refusalNames)) splitNames)
+  let typedOutcomes =
+    map
+      (name => (name, typedOutcome built name))
+      (filter (name => not (elem name rejected)) typedNames)
+  let refusals =
+    map (name => (name, packageRefusalOutcome built name)) refusalNames
+  let rejections =
+    map
+      (name => (
+        name,
+        if elem name typedNames then
+          buildRefuses "\{dir}/rejected" name
+        else
+          Err "ledgered but absent",
+      ))
+      rejected
+  let splitRuns = okRuns splitOutcomes
+  let typedRuns = okRuns typedOutcomes
+  let runs = splitRuns ++ typedRuns
+  let passes = length runs + count (o => isOk (snd o)) refusals
+  let summary =
+    packageSummary
+      (length splitNames + length typedNames)
+      passes
+      (length ledger)
+      runs
+  println summary
+  println
+    "split: \{length splitRuns} run, \{length refusals} refused; typed: \{length typedRuns} run, \{length rejected} \{rejectedByBuild}; linked>=1: split \{count (r => r.linkedRows > 0) splitRuns}, typed \{count (r => r.linkedRows > 0) typedRuns}; instances>=1: split \{count (r => r.instanceKeys > 0) splitRuns}, typed \{count (r => r.instanceKeys > 0) typedRuns}; rows linked \{sum (map (r => r.linkedRows) runs)}"
+  verdictOf
+    summary
+    (corpusProblems crossingProblem splitNames splitLedger splitOutcomes
+      ++ corpusProblems
+        frameProblem
+        typedNames
+        (filter ((_, class) => class /= rejectedByBuild) typedLedger)
+        typedOutcomes
+      ++ problemsOf rejections
+      ++ problemsOf refusals
+      ++ floorProblem
+        "split programs linking a row"
+        linkedFloor
+        (count (r => r.linkedRows > 0) splitRuns)
+      ++ floorProblem
+        "typed programs importing an instance"
+        typedInstanceFloor
+        (count (r => r.instanceKeys > 0) typedRuns))
+
+-- A tree root whose stdlib has one line more in list.mdk, with the runtime
+-- and the host's C main of this tree (timestamps kept, so a host built from
+-- this tree's runtime is not stale for it).
+changedRoot : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String String
+changedRoot dir name = do
+  let root = "\{dir}/\{name}"
+  _ <- spawnOk "mkdir" ["-p", "\{root}/test/vm"]
+  _ <- spawnOk "cp" ["-rp", underRoot "stdlib", "\{root}/stdlib"]
+  _ <- spawnOk "cp" ["-rp", underRoot "runtime", "\{root}/runtime"]
+  _ <- spawnOk "cp" [
+    "-p",
+    underRoot "test/vm/package_run.c",
+    underRoot "test/vm/split_run.c",
+    "\{root}/test/vm",
+  ]
+  text <- readFile "\{root}/stdlib/list.mdk"
+  _ <- writeFile "\{root}/stdlib/list.mdk" (text ++ "\n-- one line more\n")
+  Ok root
+
+spawnOk : String -> List String -> <Exec> Result String Unit
+spawnOk command arguments = match boundedVerb command arguments
+  Ok (0, _, _) => Ok ()
+  Ok (code, _, err) => Err "\{command} exit \{code}: \{trim err}"
+  Err reason => Err reason
+
+-- A package of the stdlib with one line more in list.mdk: another digest.
+changedPackage : String ->
+  <Exec, IO, FileRead, FileWrite> Result String BuiltPackage
+changedPackage dir = do
+  root <- changedRoot dir "changed-root"
+  makePackage "\{root}/stdlib" "\{dir}/package-changed"
+
+-- A program lowered against a stdlib whose sources are not the ones the
+-- package was built from is refused before anything is lowered, naming both
+-- fingerprints. The package is [built]'s, the program's tree is the changed one.
+otherSources : String ->
+  BuiltPackage ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+otherSources dir built =
+  let fixture = "\{splitFixtureRoot ()}/port_02"
+  let outcome = do
+    root <- changedRoot dir "other-sources-root"
+    arguments <- fixtureArguments fixture
+    packageOutputVia
+      ["env", "MEDAKA_ROOT=\{root}"]
+      built.interfacePath
+      built.nativePath
+      "\{fixture}/entry.mdk"
+      arguments
+  expectErrContains
+    "built from other stdlib sources than the program is lowered against: package fingerprint "
+    outcome
+
+-- A program compiled against [built]'s interface and loaded on the host of a
+-- package with another digest is refused by the loader, naming both.
+digestMismatch : String ->
+  BuiltPackage ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+digestMismatch dir built =
+  let outcome = do
+    changed <- changedPackage dir
+    packageOutput
+      built.interfacePath
+      changed.nativePath
+      "\{splitFixtureRoot ()}/split_exit_code/entry.mdk"
+      []
+  expectOkThen
+    (run => expectAll [
+      expectEqual 66 run.programStatus,
+      expectTextContainsAll
+        ["object compiled against package", "loaded with package"]
+        run.programErrors,
+    ])
+    outcome
+
+-- The text of an interface file, `(medaka-package-interface <digest> <body>)`,
+-- with [old] replaced by [new] in the body and the digest recomputed over the
+-- new body as `encodeInterface` does. Err when [old] is not in the body once.
+rewrittenInterface : String -> String -> String -> Result String String
+rewrittenInterface text old new =
+  let header = "(medaka-package-interface "
+  match stripPrefix header (trim text)
+    None => Err "interface file does not start with \{debug header}"
+    Some rest => match stripSuffix ")" rest
+      None => Err "interface file does not end with its closing parenthesis"
+      Some inner => do
+        space <- toResult "interface file has no digest" (indexOf " " inner)
+        body <- replaceOnce old new (drop (space + 1) inner)
+        let digest = Hex.encode (sha256Fast (encodeUtf8 body))
+        Ok "\{header}\{digest} \{body})"
+
+-- port_02 calls string.lines: an interface that lacks the row or holds it with
+-- another arity is refused at compile time, naming the row and its referrer.
+rowMutation : String ->
+  BuiltPackage ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+rowMutation dir built old new message =
+  let fixture = "\{splitFixtureRoot ()}/port_02"
+  let path = "\{dir}/mutated.mdkp"
+  let outcome = do
+    arguments <- fixtureArguments fixture
+    text <- readFile built.interfacePath
+    mutated <- rewrittenInterface text old new
+    _ <- writeFile path mutated
+    packageOutput path built.nativePath "\{fixture}/entry.mdk" arguments
+  expectErrContains message outcome
+
+stringLinesRow : String
+stringLinesRow = "(string lines m737472696e67__lines (fn 1))"
+
+packageArmVerdict : String -> <Exec, IO, FileRead, FileWrite> Expectation
+packageArmVerdict dir = match (
+  readFile (underRoot "test/vm_package_gaps.txt"),
+  listDir (splitFixtureRoot ()),
+  fixtureStems (typedFixtureRoot ()),
+  makePackage (underRoot "stdlib") "\{dir}/package",
+)
+  (Err reason, _, _, _) => fail reason
+  (_, Err reason, _, _) => fail reason
+  (_, _, Err reason, _) => fail reason
+  (_, _, _, Err reason) => fail reason
+  (Ok ledgerText, Ok splitNames, Ok typedNames, Ok built) => expectEach [
+    (
+      "corpus",
+      packageCorpusVerdict dir built ledgerText (sort splitNames) typedNames,
+    ),
+    ("another digest", digestMismatch dir built),
+    ("other stdlib sources", otherSources dir built),
+    (
+      "row of another arity",
+      rowMutation
+        dir
+        built
+        stringLinesRow
+        "(string lines m737472696e67__lines (fn 5))"
+        "string.lines: exported as a function of arity 5, wanted a function of arity 1, referenced by main",
+    ),
+    (
+      "row removed",
+      rowMutation
+        dir
+        built
+        " \{stringLinesRow}"
+        ""
+        "string.lines: not exported, referenced by main",
+    ),
+  ]
+
+test "every program runs against one package, is ledgered, or is refused as pinned" =
+  withScratchDir packageArmVerdict
