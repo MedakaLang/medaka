@@ -23,6 +23,7 @@
    refusals (21, 25, 69) are graded by kind and code. The expected values are
    never a first run of the binding. -}
 
+import io.{getEnvOr}
 import lib.value.{Value(..)}
 import list.{drop, filter, take, zip}
 import probe_support.{
@@ -477,6 +478,16 @@ bulkRow mode n memcheck = withBuilt
       (Err e, _) => fail e
       (_, Err e) => fail e)
 
+-- Appends a timing line to the file named by SQLITE3_TIMING_FILE when it is
+-- set: a passing row prints nothing, and the times are for a person to read.
+recordTiming : String -> <IO> Unit
+recordTiming line =
+  let file = getEnvOr "SQLITE3_TIMING_FILE" ""
+  if file == "" then
+    ()
+  else match appendFile file "\{line}\n"
+    _ => ()
+
 timedBulk : String -> String -> String -> Int -> <Exec, IO> Expectation
 timedBulk dir launcher bin n =
   let write = bulkCommand launcher bin "bulkwrite" n "bind.db" "w.txt"
@@ -493,8 +504,8 @@ timedBulk dir launcher bin n =
   )
   match times
     (Ok bw, Ok sw, Ok br, Ok sr, Ok bx) =>
-      println
-        "timing \{n} rows: write binding \{bw} ms, sqlite3 \{sw} ms; read binding \{br} ms, sqlite3 \{sr} ms, binding over the shell's file \{bx} ms"
+      recordTiming
+        "\{n} rows: write binding \{bw} ms, sqlite3 \{sw} ms; read binding \{br} ms, sqlite3 \{sr} ms, binding over the shell's file \{bx} ms"
       expectAll [
         gradeLines "bulk write changes=\{n}" (inDir dir "cat w.txt"),
         gradeLines (probeExpected n) (inDir dir "cat r1.txt"),
