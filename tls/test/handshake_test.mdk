@@ -36,13 +36,16 @@ import lib.handshake.{
   Frame(..),
   HandshakeType(..),
   Joiner,
+  WireTypes(..),
   emptyJoiner,
   frameBytes,
   handshakeTypeCode,
   isAligned,
+  joinerOf,
   maxMessage,
   popFrame,
   pushFragment,
+  readingTypes,
 }
 
 -- # Helpers (test-local)
@@ -123,7 +126,46 @@ splitMessages b =
 
 -- | The error of a push, or the frames and alignment of what was pushed.
 pushed : List Bytes -> Result CodecError Bool
-pushed fragments = map isAligned (pushAll fragments emptyJoiner)
+pushed = pushedUnder Tls12Types
+
+-- | `pushed` to a joiner that reads `types`.
+pushedUnder : WireTypes -> List Bytes -> Result CodecError Bool
+pushedUnder types fragments = map isAligned (pushAll fragments (joinerOf types))
+
+-- | The types of the messages a joiner that reads `types` pops from
+-- `fragments`, all of them, in order.
+poppedUnder : WireTypes -> List Bytes -> Result CodecError (List HandshakeType)
+poppedUnder types fragments = do
+  j <- pushAll fragments (joinerOf types)
+  (frames, _) <- popAll j []
+  Ok (map (f => f.msgType) frames)
+
+-- | The type of the first message of `fragments`, pushed to a joiner that
+-- reads `pushing` and popped from it after it reads `popping` instead.
+firstUnder : WireTypes ->
+  WireTypes ->
+  List Bytes ->
+  Result CodecError (Option HandshakeType)
+firstUnder pushing popping fragments = do
+  j <- pushAll fragments (joinerOf pushing)
+  first <- popFrame (readingTypes popping j)
+  Ok (map (found => (fst found).msgType) first)
+
+-- | The type of the second message of `fragments`, pushed to a joiner that
+-- reads `pushing` and popped from it after it reads `popping` from the
+-- first message on: `None` when there are fewer than two.
+secondUnder : WireTypes ->
+  WireTypes ->
+  List Bytes ->
+  Result CodecError (Option HandshakeType)
+secondUnder pushing popping fragments = do
+  j <- pushAll fragments (joinerOf pushing)
+  first <- popFrame j
+  match first
+    None => Ok None
+    Some (_, rest) => do
+      second <- popFrame (readingTypes popping rest)
+      Ok (map (found => (fst found).msgType) second)
 
 -- | `b` as `n`-byte fragments, the last one the shorter.
 chunksOf : Int -> Bytes -> List Bytes
@@ -262,6 +304,79 @@ test "domain: the four types of RFC 5246 that TLS 1.3 dropped read from their he
 tls12Message : HandshakeType -> Bytes
 tls12Message t =
   handshakeOf (handshakeTypeCode t) (pattern 1 (min 3 (maxMessage t)))
+
+test "domain: a joiner of the TLS 1.3 types refuses each of the four types of RFC 5246 at its header as unexpected_message, whatever its length, where a joiner of every type reads them" =
+  expectRows
+    ([
+        (
+          "00 00 00 00 (hello_request, reserved)",
+          expectEqual
+            (Err (UnexpectedHandshakeType 0 "msg_type" 0))
+            (pushedUnder Tls13Types [asBytes [0, 0, 0, 0]]),
+        ),
+        (
+          "0e 00 00 00 (server_hello_done, reserved)",
+          expectEqual
+            (Err (UnexpectedHandshakeType 0 "msg_type" 14))
+            (pushedUnder Tls13Types [asBytes [0x0e, 0, 0, 0]]),
+        ),
+        (
+          "a server_key_exchange over its bound",
+          expectEqual
+            (Err (UnexpectedHandshakeType 0 "msg_type" 12))
+            (pushedUnder Tls13Types [
+              handshakeOf 12 (pattern 1 (maxMessage ServerKeyExchangeType + 1)),
+            ]),
+        ),
+        (
+          "a client_key_exchange over its bound",
+          expectEqual
+            (Err (UnexpectedHandshakeType 0 "msg_type" 16))
+            (pushedUnder Tls13Types [
+              handshakeOf 16 (pattern 1 (maxMessage ClientKeyExchangeType + 1)),
+            ]),
+        ),
+      ]
+      ++ map
+        (t => (
+          "\{display t} with its bound's bytes, read by a joiner of every type",
+          expectEqual
+            (Ok [t])
+            (poppedUnder Tls12Types [
+              handshakeOf (handshakeTypeCode t) (pattern 1 (maxMessage t)),
+            ]),
+        ))
+        tls12Types)
+
+test "domain: a message is judged at its header under the types its joiner reads when it is popped, whichever types it read when the header was pushed" =
+  let hello = handshakeOf 2 (pattern 1 3)
+  let done = handshakeOf 14 none
+  expectRows [
+    (
+      "a server_hello_done after a server_hello, popped under the TLS 1.3 types",
+      expectEqual
+        (Err (UnexpectedHandshakeType (B.length hello) "msg_type" 14))
+        (secondUnder Tls13Types Tls13Types [B.concat [hello, done]]),
+    ),
+    (
+      "the same bytes, popped after the joiner reads every type",
+      expectEqual
+        (Ok (Some ServerHelloDoneType))
+        (secondUnder Tls13Types Tls12Types [B.concat [hello, done]]),
+    ),
+    (
+      "a server_hello_done read under every type, popped after the joiner reads the TLS 1.3 types",
+      expectEqual
+        (Err (UnexpectedHandshakeType 0 "msg_type" 14))
+        (firstUnder Tls12Types Tls13Types [done]),
+    ),
+    (
+      "a server_hello_done and a server_hello popped under every type",
+      expectEqual
+        (Ok [ServerHelloDoneType, ServerHelloType])
+        (poppedUnder Tls12Types [B.concat [done, hello]]),
+    ),
+  ]
 
 test "domain: hello_request and server_hello_done have no body, client_key_exchange holds a point of at most 255 bytes, and a server_key_exchange the params of an X25519 share and a signature of an 8192-bit RSA key; one byte over each is refused" = expectRows
   [

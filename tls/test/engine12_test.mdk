@@ -39,7 +39,7 @@
    naming it. Runs natively only: it spawns a process and opens a socket. -}
 import bytes.{Bytes}
 import bytes as B
-import list.{findMap, last, replicate, reverse, zip}
+import list.{drop, findMap, head, last, replicate, reverse, zip}
 import string.{contains, lines}
 import crypto.sha256.{sha256}
 import time.{formatIso, nowDateTime}
@@ -89,6 +89,7 @@ import testkit.engine_session.{
   Slice(..),
   Start,
   endingOf,
+  slicesOf,
   startFrom,
   startedUnder,
 }
@@ -121,6 +122,7 @@ import testkit.refusal.{
   describe,
   fed,
   isEstablished,
+  isTransmit,
   maxCcs,
   maxRun,
   received,
@@ -701,6 +703,61 @@ test "live flight: after the handshake a HelloRequest is answered with one warni
                 refusedRun,
       ),
     ])
+
+-- | The offset of the change_cipher_spec record in the server's stream.
+changeSpecOffset : Bytes -> Option Int
+changeSpecOffset server =
+  findMap
+    (s =>
+      if (s : Slice).record.contentType == ChangeCipherSpec then
+        Some s.from
+      else
+        None)
+    (slicesOf server)
+
+test "live flight: data given before the server's Finished verifies is held, whether given before the server's flight or after the client's, and follows Established under the client's keys at the next sequence numbers, in order" = withFlight
+  (live setup d => match changeSpecOffset live.serverBytes
+    None => fail "the server's stream holds no change_cipher_spec"
+    Some at =>
+      let block = d.derivedBlock
+      let begun = fedAll setup []
+      let beforeFlight = fed begun (Send (B.encodeUtf8 "first"))
+      let flight = received beforeFlight [B.take at live.serverBytes]
+      let afterFlight = fed flight (Send (B.encodeUtf8 "early"))
+      let finished =
+        fed
+          afterFlight
+          (Received (B.drop at (throughServerFinished live.serverBytes)))
+      expectRows [
+        (
+          "given before the server's flight: nothing",
+          expectEqual [] (map describe beforeFlight.last),
+        ),
+        (
+          "the client's flight: three records, no Established",
+          expectAll [
+            expectEqual 3 (count isTransmit flight.last),
+            expectEqual 3 (length flight.last),
+          ],
+        ),
+        (
+          "given after the client's flight: nothing",
+          expectEqual [] (map describe afterFlight.last),
+        ),
+        (
+          "the server's Finished: Established, then both, in order",
+          expectAll [
+            expectEqual (Some True) (map isEstablished (head finished.last)),
+            expectEqual 3 (length finished.last),
+            expectEqual
+              [
+                Ok (ApplicationData, B.encodeUtf8 "first"),
+                Ok (ApplicationData, B.encodeUtf8 "early"),
+              ]
+              (openedFrom block 1 (drop 1 finished.last)),
+          ],
+        ),
+      ])
 
 test "live flight: after the handshake UpdateKeys gives UnsupportedInput and sends nothing, and data after it is sealed at the next sequence number; a KeyUpdate or a change_cipher_spec of the server's is unexpected_message" = withFlight
   (live setup d =>

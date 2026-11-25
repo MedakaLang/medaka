@@ -85,6 +85,7 @@ import testkit.refusal.{
   refusal,
   refusedRow,
   renegotiationInfo,
+  retryRandom,
   retryWith,
   cookieOf,
   selects13,
@@ -124,20 +125,25 @@ good12 = good12Of 0xcca8
 with12 : List Bytes -> Bytes
 with12 exts = helloWith newSession 0xcca8 0 random12 exts
 
-{- | A TLS 1.2 ServerHello whose body ends after its compression method with
-   `tail`: no extension block when `tail` is empty. -}
-bareHello12 : Bytes -> Bytes
-bareHello12 tail =
+{- | A ServerHello of `random` whose body ends after its compression method
+   with `tail`: no extension block when `tail` is empty. -}
+bareHelloOf : Bytes -> Bytes -> Bytes
+bareHelloOf random tail =
   handshakeOf
     2
     (B.concat [
       uint16 0x0303,
-      random12,
+      random,
       vectorOf 1 newSession,
       uint16 0xcca8,
       uint8 0,
       tail,
     ])
+
+-- | A TLS 1.2 ServerHello whose body ends after its compression method with
+-- `tail`: no extension block when `tail` is empty.
+bareHello12 : Bytes -> Bytes
+bareHello12 = bareHelloOf random12
 
 -- | An ALPN extension naming `names`.
 alpnOf : List String -> Bytes
@@ -405,7 +411,7 @@ test "domain: a TLS 1.2 ServerHello is refused for each departure from the offer
       ],
     ])
 
-test "domain: a TLS 1.2 ServerHello may have no extension block, which reads as an empty one; the pin and a block cut short keep decode_error" = withBare
+test "domain: a TLS 1.2 ServerHello may have no extension block, which reads as an empty one; the pin, a block cut short and a bare hello after a HelloRetryRequest keep decode_error, and the HelloRetryRequest's random with no block is missing_extension" = withBare
   (setup peer =>
     let floor12 = defaultOf setup
     let noExtensions =
@@ -433,6 +439,25 @@ test "domain: a TLS 1.2 ServerHello may have no extension block, which reads as 
       clearRow "an extension block cut to one byte" peer unread floor12 setup [
         inClear (bareHello12 (uint8 0)),
       ],
+      clearRow
+        "no extension block with the HelloRetryRequest's random: a HelloRetryRequest with no supported_versions"
+        peer
+        (expectingClear MissingExtension (== ExtensionMissing InRetry 43))
+        floor12
+        setup
+        [inClear (bareHelloOf retryRandom none)],
+      (
+        "no extension block in the hello after a HelloRetryRequest, where the block is required",
+        match (
+          renderClear [
+            inClear (retryWith setup.legacyId 0x1303 [selects13, cookieOf]),
+          ],
+          renderClear [inClear (bareHello12 none)],
+        )
+          (Ok retry, Ok hello) =>
+            refusal peer unread (received (begin floor12 setup) [retry, hello])
+          _ => fail "the streams cannot be built",
+      ),
     ])
 
 -- # The states of a TLS 1.2 flight
