@@ -31,6 +31,7 @@ import frontend.parser.{parse, parseLocated}
 import frontend.resolve.{
   ResError,
   aliasShadowedCtors,
+  bestOfNames,
   filterNsInSetFor,
   findExports,
   importNamesIn,
@@ -42,6 +43,7 @@ import frontend.resolve.{
   resErrorDidYouMean,
   resErrorLoc,
   resolveProgram,
+  sugQueryOf,
   stampDeclWith,
   stampTopScope,
 }
@@ -430,6 +432,46 @@ desugaredCodes src =
   map
     (e => codeText (resErrorCode e))
     (resolveProgram [] [] (desugar (parseLocated src)))
+
+-- The unbound-variable messages for [src] after desugar, with the runtime's
+-- `extern __fallthrough__` declared so the generated `$fallthrough` is a
+-- top-level name resolve can see.
+unboundMessages : String -> List String
+unboundMessages src =
+  map
+    ppResError
+    (filterList
+      (e => codeText (resErrorCode e) == "R-UNBOUND")
+      (resolveProgram
+        []
+        []
+        (desugar
+          (parseLocated ("extern __fallthrough__ : Unit -> a\n" ++ src)))))
+
+test "a generated name is never offered as a did-you-mean, for every near spelling" = expectEach
+  [
+    (
+      "the bare name",
+      expectEqual
+        ["unbound variable `fallthrough`"]
+        (unboundMessages "main = fallthrough ()\n"),
+    ),
+    (
+      "one letter short",
+      expectEqual
+        ["unbound variable `fallthroug`"]
+        (unboundMessages "main = fallthroug ()\n"),
+    ),
+    (
+      "a leading underscore pair",
+      expectEqual
+        ["unbound variable `__fallthrough`"]
+        (unboundMessages "main = __fallthrough ()\n"),
+    ),
+  ]
+
+test "a generated local binder is not a candidate in the scope arm either" =
+  expectNone (bestOfNames (sugQueryOf "sec") ["$sec"])
 
 test "a lambda parameter annotation is resolved as a written type" = expectEach
   [
