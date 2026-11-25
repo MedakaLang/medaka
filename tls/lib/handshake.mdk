@@ -6,11 +6,16 @@
    A message is a one-byte type, a `uint24` length and that many bytes. On
    the wire the types are the ten of Appendix B.3 other than
    `message_hash(254)`, which exists only as the synthetic message the key
-   schedule hashes (§ 4.4.1): `MessageHashType` is for `frameBytes`, and
-   `254`, every reserved type and every unassigned code read from bytes are
-   refused as unexpected_message. A message longer than `maxMessage` is
-   refused as soon as its header is whole, before any of its body is
-   buffered: 2^16 bytes of body, 2^18 for a Certificate. These bounds are
+   schedule hashes (§ 4.4.1), and the four TLS 1.2 types a TLS 1.2 handshake
+   adds (RFC 5246 § 7.4): hello_request(0), server_key_exchange(12),
+   server_hello_done(14) and client_key_exchange(16). `MessageHashType` is
+   for `frameBytes`, and `254`, every reserved type and every unassigned code
+   read from bytes are refused as unexpected_message. A message longer than
+   `maxMessage` is refused as soon as its header is whole, before any of its
+   body is buffered: 2^16 bytes of body, 2^18 for a Certificate, and for the
+   TLS 1.2 types the largest body each can hold (none for hello_request and
+   server_hello_done; for a server_key_exchange the parameters of an X25519
+   share and a signature of the largest RSA key x509 admits). These bounds are
    this codec's policy, not the RFC's: a legal EncryptedExtensions,
    NewSessionTicket or ClientHello can be longer. Measured, not claimed for
    other peers: an OpenSSL 3.5.7 server reads a ClientHello of 131396 bytes
@@ -49,24 +54,34 @@ import u8 as U8
 import lib.codec_error.{CodecError(..)}
 import lib.wire.{uint24Bytes, uint8Bytes}
 
--- | A handshake message type (RFC 8446 Appendix B.3). `MessageHashType` is
--- the key schedule's synthetic message and is never read from the wire.
+{- | A handshake message type: RFC 8446 Appendix B.3, and the four types of
+   RFC 5246 § 7.4 that TLS 1.3 dropped and a TLS 1.2 handshake uses.
+   `MessageHashType` is the key schedule's synthetic message and is never
+   read from the wire. -}
 public export data HandshakeType =
+  | HelloRequestType
   | ClientHelloType
   | ServerHelloType
   | NewSessionTicketType
   | EndOfEarlyDataType
   | EncryptedExtensionsType
   | CertificateType
+  | ServerKeyExchangeType
   | CertificateRequestType
+  | ServerHelloDoneType
   | CertificateVerifyType
+  | ClientKeyExchangeType
   | FinishedType
   | KeyUpdateType
   | MessageHashType
   deriving (Eq, Ord, Debug)
 
--- | The type's name in RFC 8446 Appendix B.3.
+-- | The type's name in RFC 8446 Appendix B.3 and RFC 5246 § 7.4.
 export impl Display HandshakeType where
+  display HelloRequestType = "hello_request"
+  display ServerKeyExchangeType = "server_key_exchange"
+  display ServerHelloDoneType = "server_hello_done"
+  display ClientKeyExchangeType = "client_key_exchange"
   display ClientHelloType = "client_hello"
   display ServerHelloType = "server_hello"
   display NewSessionTicketType = "new_session_ticket"
@@ -82,14 +97,18 @@ export impl Display HandshakeType where
 -- | The type's code.
 export
 handshakeTypeCode : HandshakeType -> Int
+handshakeTypeCode HelloRequestType = 0
 handshakeTypeCode ClientHelloType = 1
 handshakeTypeCode ServerHelloType = 2
 handshakeTypeCode NewSessionTicketType = 4
 handshakeTypeCode EndOfEarlyDataType = 5
 handshakeTypeCode EncryptedExtensionsType = 8
 handshakeTypeCode CertificateType = 11
+handshakeTypeCode ServerKeyExchangeType = 12
 handshakeTypeCode CertificateRequestType = 13
+handshakeTypeCode ServerHelloDoneType = 14
 handshakeTypeCode CertificateVerifyType = 15
+handshakeTypeCode ClientKeyExchangeType = 16
 handshakeTypeCode FinishedType = 20
 handshakeTypeCode KeyUpdateType = 24
 handshakeTypeCode MessageHashType = 254
@@ -97,14 +116,18 @@ handshakeTypeCode MessageHashType = 254
 -- | The type a code names on the wire; `None` for `message_hash` and for
 -- every reserved or unassigned code.
 wireTypeOf : Int -> Option HandshakeType
+wireTypeOf 0 = Some HelloRequestType
 wireTypeOf 1 = Some ClientHelloType
 wireTypeOf 2 = Some ServerHelloType
 wireTypeOf 4 = Some NewSessionTicketType
 wireTypeOf 5 = Some EndOfEarlyDataType
 wireTypeOf 8 = Some EncryptedExtensionsType
 wireTypeOf 11 = Some CertificateType
+wireTypeOf 12 = Some ServerKeyExchangeType
 wireTypeOf 13 = Some CertificateRequestType
+wireTypeOf 14 = Some ServerHelloDoneType
 wireTypeOf 15 = Some CertificateVerifyType
+wireTypeOf 16 = Some ClientKeyExchangeType
 wireTypeOf 20 = Some FinishedType
 wireTypeOf 24 = Some KeyUpdateType
 wireTypeOf _ = None
@@ -117,11 +140,39 @@ public export data Frame = Frame {
   encoding : Bytes,
 } deriving (Eq, Debug)
 
--- | The most body bytes a message of this type may have: 2^18 for a
--- Certificate, 2^16 for every other type.
+-- | The bytes of an X25519 public key (RFC 7748 § 5).
+x25519PointSize : Int
+x25519PointSize = 32
+
+-- | The bits of the largest RSA modulus x509 admits in a key
+-- (`x509.lib.signature`'s key policy: 2048 to 8192 bits).
+largestRsaBits : Int
+largestRsaBits = 8192
+
+{- | The body of the largest ServerKeyExchange of the ECDHE this client
+   accepts (RFC 8422 § 5.4): `ServerECDHParams` of an X25519 share (the
+   curve_type byte, the NamedCurve, and the point behind a one-byte
+   length), then the `SignatureAndHashAlgorithm` and the signature behind a
+   two-byte length, the signature as long as an RSA modulus of the largest
+   size. -}
+maxServerKeyExchange : Int
+maxServerKeyExchange =
+  let params = 1 + 2 + 1 + x25519PointSize
+  let signature = 2 + 2 + largestRsaBits / 8
+  params + signature
+
+{- | The most body bytes a message of this type may have: 2^18 for a
+   Certificate, 2^16 for every type of TLS 1.3 other than that, none for the
+   two TLS 1.2 messages with no body (hello_request, server_hello_done), 256
+   for a client_key_exchange (`opaque point<1..2^8-1>`, RFC 8422 § 5.7) and
+   `maxServerKeyExchange` for a server_key_exchange. -}
 export
 maxMessage : HandshakeType -> Int
 maxMessage CertificateType = 262144
+maxMessage HelloRequestType = 0
+maxMessage ServerHelloDoneType = 0
+maxMessage ClientKeyExchangeType = 256
+maxMessage ServerKeyExchangeType = maxServerKeyExchange
 maxMessage _ = 65536
 
 -- | The bytes before a message's body: type and length.

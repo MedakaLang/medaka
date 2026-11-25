@@ -49,7 +49,6 @@ import x509.lib.signature.{SignatureRefusal(..)}
 import xcrypto.lib.hkdf.{Prk, prkFromBytes}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
-import lib.client_hello.{clientHelloMessage}
 import lib.engine.{
   Config,
   Ending(..),
@@ -58,7 +57,6 @@ import lib.engine.{
   Input(..),
   Negotiated(..),
   Output(..),
-  configFor,
   defaultEngineLimits,
   step,
 }
@@ -108,6 +106,8 @@ import testkit.engine_session.{
   endingOf,
   generation,
   isNoIssuer,
+  pinnedConfig,
+  pinnedHello,
   recordEnds,
   seenOf,
   slicesOf,
@@ -163,7 +163,7 @@ replayed session config time size =
 -- | The run of the session as it was recorded.
 replay : Session -> Int -> Result String Run
 replay session size =
-  replayed session (configFor session.given.roots) session.given.clock size
+  replayed session (pinnedConfig session.given.roots) session.given.clock size
 
 -- # What a run shows
 
@@ -312,7 +312,11 @@ test "control: without the root among the anchors the path has no issuer, unknow
             "no anchor"
             isNoIssuer
             UnknownCa
-            (replayed session (configFor []) session.given.clock replayChunk)),
+            (replayed
+              session
+              (pinnedConfig [])
+              session.given.clock
+              replayChunk)),
       ]
       _ => fail "the recorded session was not established")
 
@@ -334,7 +338,7 @@ test "control: a day after the leaf's notAfter the leaf is outside its validity,
               CertificateExpired
               (replayed
                 session
-                (configFor session.given.roots)
+                (pinnedConfig session.given.roots)
                 after
                 replayChunk)),
         ]
@@ -368,10 +372,7 @@ test "certificate classes: the recorded anchor presented as the leaf is a refuse
 certificateClasses : Session -> Expectation
 certificateClasses session =
   let offered = do
-    hello <- clientHelloMessage
-      session.given.peerIdentity
-      session.given.seed
-      None
+    hello <- pinnedHello session.given.peerIdentity session.given.seed None
     offerOf hello
   let hash = asBytes (replicate 32 0xab)
   match (session.given.roots, session.recording.anchors, offered)

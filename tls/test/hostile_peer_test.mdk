@@ -63,7 +63,6 @@ import lib.engine.{
   Input(..),
   Negotiated(..),
   Output(..),
-  configFor,
   defaultEngineLimits,
 }
 import lib.handshake.{Frame(..), HandshakeType(..), headerSize, maxMessage}
@@ -103,6 +102,7 @@ import testkit.engine_session.{
   endingIn,
   frameOf,
   isNoIssuer,
+  pinnedConfig,
   recordEnds,
   seenOf,
   ticketMessage,
@@ -203,7 +203,7 @@ flightRow session name expected change =
     name
     session.peer
     expected
-    (configFor session.setup.anchors)
+    (pinnedConfig session.setup.anchors)
     session.setup
     (render peer (recordedPieces peer))
 
@@ -389,7 +389,7 @@ piecesRow session name expected pieces =
     name
     session.peer
     expected
-    (configFor session.setup.anchors)
+    (pinnedConfig session.setup.anchors)
     session.setup
     (render session.peer (openingPieces session.peer ++ pieces))
 
@@ -1153,7 +1153,7 @@ test "truncation: no prefix of the recorded server stream makes an alert, and th
 
 -- | The configuration of a recorded session with the default bounds.
 configOf : Scripted -> Config
-configOf session = configFor session.setup.anchors
+configOf session = pinnedConfig session.setup.anchors
 
 -- | A Certificate message whose body is `size` bytes: one entry that is not a
 -- certificate, so the message is read whole and then refused as unreadable.

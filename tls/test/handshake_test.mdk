@@ -16,7 +16,7 @@ import bytes.{Bytes}
 import bytes as B
 import list.{indexed, reverse}
 import test.{Expectation, expectAll, expectEqual, expectTrue}
-import testkit.build.{byteOf, handshakeOf}
+import testkit.build.{byteOf, handshakeOf, none}
 import testkit.codec.{unencodable, unencodableAt}
 import testkit.rfc8448.{
   Block(..),
@@ -161,7 +161,7 @@ test "domain: the ten types of Appendix B.3 read from their headers, with their 
       ))
       wireTypes)
 
-test "domain: a header whose type is not one of the ten, or whose length is over its bound, is refused as soon as the four bytes are there" = expectRows
+test "domain: a header whose type is not one of the fourteen, or whose length is over its bound, is refused as soon as the four bytes are there" = expectRows
   [
     (
       "01 ff ff ff (ClientHello of 2^24 - 1)",
@@ -218,12 +218,6 @@ test "domain: a header whose type is not one of the ten, or whose length is over
         (pushed [asBytes [6, 0, 0, 0]]),
     ),
     (
-      "00 00 00 00 (hello_request, reserved)",
-      expectEqual
-        (Err (UnexpectedHandshakeType 0 "msg_type" 0))
-        (pushed [asBytes [0, 0, 0, 0]]),
-    ),
-    (
       "ff 00 00 00",
       expectEqual
         (Err (UnexpectedHandshakeType 0 "msg_type" 255))
@@ -236,10 +230,120 @@ test "domain: a header whose type is not one of the ten, or whose length is over
         (pushed [asBytes [9, 0, 0, 0]]),
     ),
     (
-      "0e 00 00 00 (server_hello_done, reserved)",
+      "16 00 00 00 (certificate_status, which no handshake here reads)",
       expectEqual
-        (Err (UnexpectedHandshakeType 0 "msg_type" 14))
-        (pushed [asBytes [0x0e, 0, 0, 0]]),
+        (Err (UnexpectedHandshakeType 0 "msg_type" 22))
+        (pushed [asBytes [0x16, 0, 0, 0]]),
+    ),
+  ]
+
+-- | The four types of RFC 5246 § 7.4 that TLS 1.3 dropped.
+tls12Types : List HandshakeType
+tls12Types = [
+  HelloRequestType,
+  ServerKeyExchangeType,
+  ServerHelloDoneType,
+  ClientKeyExchangeType,
+]
+
+test "domain: the four types of RFC 5246 that TLS 1.3 dropped read from their headers, with their bodies and encodings" =
+  expectRows
+    (map
+      (t => (
+        display t,
+        expectEqual
+          (Ok ([shapeOfEncoding (tls12Message t)], True))
+          (shapesOf [tls12Message t]),
+      ))
+      tls12Types)
+
+-- | A message of one of the four types, whose body is as long as the type
+-- allows, up to 3 bytes.
+tls12Message : HandshakeType -> Bytes
+tls12Message t =
+  handshakeOf (handshakeTypeCode t) (pattern 1 (min 3 (maxMessage t)))
+
+test "domain: hello_request and server_hello_done have no body, client_key_exchange holds a point of at most 255 bytes, and a server_key_exchange the params of an X25519 share and a signature of an 8192-bit RSA key; one byte over each is refused" = expectRows
+  [
+    (
+      "the bound of hello_request and of server_hello_done",
+      expectEqual
+        [0, 0]
+        (map maxMessage [HelloRequestType, ServerHelloDoneType]),
+    ),
+    (
+      "the bound of client_key_exchange: the length byte and a point of 255",
+      expectEqual 256 (maxMessage ClientKeyExchangeType),
+    ),
+    (
+      "the bound of server_key_exchange: curve_type, the curve, the point's length and the 32-byte point, the scheme, the signature's length and 1024 bytes",
+      expectEqual
+        (1 + 2 + 1 + 32 + 2 + 2 + 1024)
+        (maxMessage ServerKeyExchangeType),
+    ),
+    (
+      "a hello_request of one byte",
+      expectEqual
+        (Err (MessageTooLarge 1 "length" 1 0))
+        (pushed [handshakeOf 0 (pattern 1 1)]),
+    ),
+    (
+      "a server_hello_done of one byte",
+      expectEqual
+        (Err (MessageTooLarge 1 "length" 1 0))
+        (pushed [handshakeOf 14 (pattern 1 1)]),
+    ),
+    (
+      "a client_key_exchange of 256 bytes",
+      expectEqual (Ok False) (pushed [handshakeOf 16 (pattern 1 256)]),
+    ),
+    (
+      "a client_key_exchange of 257 bytes",
+      expectEqual
+        (Err (MessageTooLarge 1 "length" 257 256))
+        (pushed [handshakeOf 16 (pattern 1 257)]),
+    ),
+    (
+      "a server_key_exchange of 1064 bytes",
+      expectEqual (Ok False) (pushed [handshakeOf 12 (pattern 1 1064)]),
+    ),
+    (
+      "a server_key_exchange of 1065 bytes",
+      expectEqual
+        (Err (MessageTooLarge 1 "length" 1065 1064))
+        (pushed [handshakeOf 12 (pattern 1 1065)]),
+    ),
+  ]
+
+test "domain: frameBytes writes the four types within their bounds and refuses a body over each" = expectRows
+  [
+    (
+      "a hello_request with no body",
+      expectEqual (Ok (asBytes [0, 0, 0, 0])) (frameBytes HelloRequestType none),
+    ),
+    (
+      "a server_hello_done with no body",
+      expectEqual
+        (Ok (asBytes [0x0e, 0, 0, 0]))
+        (frameBytes ServerHelloDoneType none),
+    ),
+    (
+      "a client_key_exchange of 33 bytes",
+      expectEqual
+        (Ok (B.concat [asBytes [0x10, 0, 0, 0x21], pattern 1 33]))
+        (frameBytes ClientKeyExchangeType (pattern 1 33)),
+    ),
+    (
+      "a hello_request of one byte",
+      expectEqual
+        (Err (unencodableAt 1 "length" 1))
+        (unencodable (frameBytes HelloRequestType (pattern 1 1))),
+    ),
+    (
+      "a client_key_exchange of 257 bytes",
+      expectEqual
+        (Err (unencodableAt 1 "length" 257))
+        (unencodable (frameBytes ClientKeyExchangeType (pattern 1 257))),
     ),
   ]
 

@@ -15,7 +15,7 @@
    over 2^16 bytes are `large:` and the timed ones `scaling:`, native only. -}
 import bytes.{Bytes}
 import bytes as B
-import list.{indexed, lookup, nub}
+import list.{indexed, lookup, nub, replicate}
 import test.{
   Expectation(..),
   expectAll,
@@ -39,7 +39,14 @@ import testkit.build.{
   uint8,
   vectorOf,
 }
-import testkit.codec.{ext, forbidden, forbiddenAt, unencodable, unencodableAt}
+import testkit.codec.{
+  ext,
+  forbidden,
+  forbiddenAt,
+  frameOf,
+  unencodable,
+  unencodableAt,
+}
 import testkit.rfc8448.{
   Block(..),
   isWholeMessage,
@@ -196,15 +203,6 @@ frameWith t body = Frame {
   body = body,
   encoding = handshakeOf (handshakeTypeCode t) body,
 }
-
--- | The one frame in `enc`, as a joiner gives it.
-frameOf : Bytes -> Result CodecError Frame
-frameOf enc = do
-  j <- pushFragment enc emptyJoiner
-  found <- popFrame j
-  match found
-    None => Err (Truncated 0 "the test's own bytes" 0 0)
-    Some (f, _) => Ok f
 
 -- | The message in the bytes `enc`, read with the hash length `n`.
 readWith : Int -> Bytes -> Result CodecError HandshakeMessage
@@ -1150,6 +1148,50 @@ test "domain: a message_hash frame, which a joiner never gives, is refused" =
   expectEqual
     (Err (UnexpectedHandshakeType 0 "msg_type" 254))
     (messageOf hashLength (frameWith MessageHashType (pattern 1 hashLength)))
+
+test "domain: the four types of TLS 1.2 that TLS 1.3 dropped are refused as unexpected_message, each beside a Finished of TLS 1.3 that is read" = expectRows
+  [
+    (
+      "hello_request (0), no body",
+      expectEqual
+        (Err (UnexpectedHandshakeType 0 "msg_type" 0))
+        (readMsg (handshakeOf 0 none)),
+    ),
+    (
+      "server_key_exchange (12)",
+      expectEqual
+        (Err (UnexpectedHandshakeType 0 "msg_type" 12))
+        (readMsg (handshakeOf 12 (pattern 1 40))),
+    ),
+    (
+      "server_hello_done (14), no body",
+      expectEqual
+        (Err (UnexpectedHandshakeType 0 "msg_type" 14))
+        (readMsg (handshakeOf 14 none)),
+    ),
+    (
+      "client_key_exchange (16)",
+      expectEqual
+        (Err (UnexpectedHandshakeType 0 "msg_type" 16))
+        (readMsg (handshakeOf 16 (vectorOf 1 (pattern 1 32)))),
+    ),
+    (
+      "the alert of each is unexpected_message",
+      expectEqual
+        (Ok (replicate 4 UnexpectedMessage))
+        (traverse
+          (code => match readMsg (handshakeOf code none)
+            Err e => Ok (alertOf e)
+            Ok _ => Err "a message of type \{intToString code} was read")
+          [0, 12, 14, 16]),
+    ),
+    (
+      "the Finished of TLS 1.3 beside them",
+      expectEqual
+        (Ok (FinishedMessage (pattern 1 32)))
+        (readMsg (handshakeOf 20 (pattern 1 32))),
+    ),
+  ]
 
 -- | A frame of `t` whose encoding is `enc` and whose body is empty, as a
 -- caller building a `Frame` by hand might write it.

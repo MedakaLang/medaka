@@ -1,11 +1,12 @@
 {- | `lib.extensions`: the extension block and the typed bodies of
    server_name, supported_groups, signature_algorithms, supported_versions,
-   cookie and key_share.
+   cookie, key_share, ec_point_formats, ALPN, extended_master_secret and
+   renegotiation_info.
 
    Every input is built by `testkit.build` from parts, so no hex message is
    typed here, and each expected value is worked by hand from RFC 8446
-   Appendix B.3.1 and RFC 6066 § 3: nothing is read back from the code under
-   test. Each refusal sits beside the accepted input one step away. The
+   Appendix B.3.1, RFC 6066 § 3, RFC 8422 § 5.1.2, RFC 7301 § 3.1, RFC 7627
+   § 5.1 and RFC 5746 § 3.2: nothing is read back from the code under test. Each refusal sits beside the accepted input one step away. The
    vendored ClientHellos, ServerHellos and HelloRetryRequest are read through
    these bodies by the tests of the messages. Rows titled `domain:` are pure
    and also run under the interpreter (`medaka test --engines eval,native
@@ -35,15 +36,23 @@ import testkit.codec.{
 }
 import x509.testkit.shared.{digest, expectLinear}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows, pattern}
+import lib.alert.{AlertDescription(..)}
 import lib.client_hello.{offeredSchemes}
-import lib.codec_error.{CodecError(..)}
+import lib.codec_error.{CodecError(..), alertOf}
 import lib.extensions.{
   Extension(..),
   KeyShareEntry(..),
+  alpnProtocols,
+  alpnProtocolsBytes,
+  alpnSelected,
   cookie,
   cookieBytes,
+  ecPointFormats,
+  ecPointFormatsBytes,
   ecdsaSecp256r1Sha256,
   emptyBody,
+  extendedMasterSecretBody,
+  extendedMasterSecretBytes,
   extensionBlock,
   extensionBlockBytes,
   extensionNamed,
@@ -55,6 +64,8 @@ import lib.extensions.{
   keySharesOfferedBytes,
   namedGroups,
   namedGroupsBytes,
+  renegotiatedConnection,
+  renegotiationInfoBytes,
   rsaPssRsaeSha256,
   serverNames,
   serverNamesBytes,
@@ -1257,6 +1268,344 @@ test "domain: the key_share writers give the bytes the builder builds, and refus
       expectEqual
         (Err (unencodableAt 0 "selected_group" 65536))
         (unencodable (keyShareRetryBytes 65536)),
+    ),
+  ]
+
+-- # ec_point_formats
+
+test "domain: an ec_point_formats body is read with every format kept, at its floor of one and its ceiling of 255, and refused empty, cut or followed by a byte" = expectRows
+  [
+    (
+      "01 00 (uncompressed)",
+      expectEqual (Ok [0]) (ecPointFormats (vectorOf 1 (asBytes [0]))),
+    ),
+    (
+      "03 00 01 02, in order",
+      expectEqual
+        (Ok [0, 1, 2])
+        (ecPointFormats (vectorOf 1 (asBytes [0, 1, 2]))),
+    ),
+    (
+      "255 formats (the ceiling)",
+      expectEqual
+        (Ok 255)
+        (map length (ecPointFormats (vectorOf 1 (pattern 1 255)))),
+    ),
+    (
+      "00 (the empty list)",
+      expectEqual
+        (Err (LengthOutOfRange 0 "ec_point_format_list" 0 1 255))
+        (ecPointFormats (vectorOf 1 none)),
+    ),
+    (
+      "a byte after the list",
+      expectEqual
+        (Err (TrailingBytes 2 "ec_point_format_list"))
+        (ecPointFormats (B.concat [vectorOf 1 (asBytes [0]), asBytes [0xaa]])),
+    ),
+    (
+      "declaring 2 bytes with 1 present",
+      expectEqual
+        (Err (Truncated 0 "ec_point_format_list" 3 2))
+        (ecPointFormats (prefixed 1 2 (asBytes [0]))),
+    ),
+    (
+      "no byte at all",
+      expectEqual
+        (Err (Truncated 0 "ec_point_format_list" 1 0))
+        (ecPointFormats none),
+    ),
+  ]
+
+test "domain: the ec_point_formats writer gives the bytes the builder builds, and refuses what the reader refuses" = expectRows
+  [
+    (
+      "uncompressed",
+      expectEqual (Ok (vectorOf 1 (asBytes [0]))) (ecPointFormatsBytes [0]),
+    ),
+    (
+      "three formats, read back",
+      expectEqual
+        (Ok [0, 1, 2])
+        (ecPointFormatsBytes [0, 1, 2] |> flatMap ecPointFormats),
+    ),
+    (
+      "no format",
+      expectEqual
+        (Err (unencodableAt 0 "ec_point_format_list" 0))
+        (unencodable (ecPointFormatsBytes [])),
+    ),
+    (
+      "a format of 256, the second",
+      expectEqual
+        (Err (unencodableAt 2 "ec_point_format" 256))
+        (unencodable (ecPointFormatsBytes [0, 256])),
+    ),
+  ]
+
+-- # application_layer_protocol_negotiation
+
+-- | A ProtocolName: the name behind a one-byte length.
+protocolName : String -> Bytes
+protocolName name = vectorOf 1 (B.encodeUtf8 name)
+
+-- | A ProtocolNameList of names behind a two-byte length.
+protocolList : List Bytes -> Bytes
+protocolList names = vectorOf 2 (B.concat names)
+
+test "domain: an ALPN body is read with its names in order, and refused empty, with an empty name, cut, or followed by a byte" = expectRows
+  [
+    (
+      "one name",
+      expectEqual
+        (Ok [B.encodeUtf8 "h2"])
+        (alpnProtocols (protocolList [protocolName "h2"])),
+    ),
+    (
+      "two names, in order",
+      expectEqual
+        (Ok [B.encodeUtf8 "h2", B.encodeUtf8 "http/1.1"])
+        (alpnProtocols
+          (protocolList [protocolName "h2", protocolName "http/1.1"])),
+    ),
+    (
+      "a name of 255 bytes (the ceiling)",
+      expectEqual
+        (Ok [255])
+        (map
+          (map B.length)
+          (alpnProtocols (protocolList [vectorOf 1 (pattern 1 255)]))),
+    ),
+    (
+      "00 00 (no names)",
+      expectEqual
+        (Err (LengthOutOfRange 0 "protocol_name_list" 0 2 65535))
+        (alpnProtocols (protocolList [])),
+    ),
+    (
+      "a list of one byte",
+      expectEqual
+        (Err (LengthOutOfRange 0 "protocol_name_list" 1 2 65535))
+        (alpnProtocols (vectorOf 2 (asBytes [0]))),
+    ),
+    (
+      "an empty name beside a whole one",
+      expectEqual
+        (Err (LengthOutOfRange 2 "protocol_name" 0 1 255))
+        (alpnProtocols (protocolList [vectorOf 1 none, protocolName "h2"])),
+    ),
+    (
+      "a name declaring 5 bytes with 2 left in the list",
+      expectEqual
+        (Err (Truncated 2 "protocol_name" 6 3))
+        (alpnProtocols (protocolList [asBytes [5, 0x68, 0x32]])),
+    ),
+    (
+      "a byte after the list",
+      expectEqual
+        (Err (TrailingBytes 5 "protocol_name_list"))
+        (alpnProtocols
+          (B.concat [protocolList [protocolName "h2"], asBytes [0xaa]])),
+    ),
+    (
+      "a list declaring 4 bytes with 3 present",
+      expectEqual
+        (Err (Truncated 0 "protocol_name_list" 6 5))
+        (alpnProtocols (prefixed 2 4 (protocolName "h2"))),
+    ),
+  ]
+
+test "domain: the ALPN a ServerHello holds is exactly one name, and none or two are refused" = expectRows
+  [
+    (
+      "one name",
+      expectEqual
+        (Ok (B.encodeUtf8 "http/1.1"))
+        (alpnSelected (protocolList [protocolName "http/1.1"])),
+    ),
+    (
+      "two names",
+      expectEqual
+        (Err (forbiddenAt 0 "protocol_name_list" 2))
+        (forbidden
+          (alpnSelected
+            (protocolList [protocolName "h2", protocolName "http/1.1"]))),
+    ),
+    (
+      "no name",
+      expectEqual
+        (Err (LengthOutOfRange 0 "protocol_name_list" 0 2 65535))
+        (alpnSelected (protocolList [])),
+    ),
+  ]
+
+test "domain: the ALPN writer gives the bytes the builder builds, and refuses what the reader refuses" = expectRows
+  [
+    (
+      "two names",
+      expectEqual
+        (Ok (protocolList [protocolName "h2", protocolName "http/1.1"]))
+        (alpnProtocolsBytes [B.encodeUtf8 "h2", B.encodeUtf8 "http/1.1"]),
+    ),
+    (
+      "one name, read back",
+      expectEqual
+        (Ok [B.encodeUtf8 "h2"])
+        (alpnProtocolsBytes [B.encodeUtf8 "h2"] |> flatMap alpnProtocols),
+    ),
+    (
+      "no name",
+      expectEqual
+        (Err (unencodableAt 0 "protocol_name_list" 0))
+        (unencodable (alpnProtocolsBytes [])),
+    ),
+    (
+      "an empty name",
+      expectEqual
+        (Err (unencodableAt 2 "protocol_name" 0))
+        (unencodable (alpnProtocolsBytes [empty])),
+    ),
+    (
+      "a name of 256 bytes, the second",
+      expectEqual
+        (Err (unencodableAt 5 "protocol_name" 256))
+        (unencodable (alpnProtocolsBytes [B.encodeUtf8 "h2", pattern 1 256])),
+    ),
+  ]
+
+-- # extended_master_secret and renegotiation_info
+
+test "domain: an extended_master_secret body holds no byte, and the writer gives none" = expectAll
+  [
+    expectEqual (Ok ()) (extendedMasterSecretBody none),
+    expectEqual
+      (Err (TrailingBytes 0 "extended_master_secret"))
+      (extendedMasterSecretBody (asBytes [0])),
+    expectEqual (Ok ()) (extendedMasterSecretBody extendedMasterSecretBytes),
+    expectEqual 0 (B.length extendedMasterSecretBytes),
+  ]
+
+test "domain: a renegotiation_info body is a vector of 0 to 255 bytes that fills it, empty in an initial handshake" = expectRows
+  [
+    (
+      "00 (empty, an initial handshake)",
+      expectEqual (Ok none) (renegotiatedConnection (asBytes [0])),
+    ),
+    (
+      "03 + 3 bytes",
+      expectEqual
+        (Ok (asBytes [1, 2, 3]))
+        (renegotiatedConnection (vectorOf 1 (asBytes [1, 2, 3]))),
+    ),
+    (
+      "255 bytes (the ceiling)",
+      expectEqual
+        (Ok (pattern 1 255))
+        (renegotiatedConnection (vectorOf 1 (pattern 1 255))),
+    ),
+    (
+      "no byte at all",
+      expectEqual
+        (Err (Truncated 0 "renegotiated_connection" 1 0))
+        (renegotiatedConnection none),
+    ),
+    (
+      "a byte after the empty vector",
+      expectEqual
+        (Err (TrailingBytes 1 "renegotiated_connection"))
+        (renegotiatedConnection (asBytes [0, 0])),
+    ),
+    (
+      "declaring 2 bytes with 1 present",
+      expectEqual
+        (Err (Truncated 0 "renegotiated_connection" 3 2))
+        (renegotiatedConnection (prefixed 1 2 (asBytes [7]))),
+    ),
+  ]
+
+test "domain: the renegotiation_info writer gives the bytes the builder builds, and refuses what the reader refuses" = expectRows
+  [
+    (
+      "empty, the one zero byte of an initial handshake",
+      expectEqual (Ok (asBytes [0])) (renegotiationInfoBytes none),
+    ),
+    (
+      "3 bytes, read back",
+      expectEqual
+        (Ok (asBytes [1, 2, 3]))
+        (renegotiationInfoBytes (asBytes [1, 2, 3])
+          |> flatMap renegotiatedConnection),
+    ),
+    (
+      "256 bytes",
+      expectEqual
+        (Err (unencodableAt 0 "renegotiated_connection" 256))
+        (unencodable (renegotiationInfoBytes (pattern 1 256))),
+    ),
+  ]
+
+-- # The alert of each refusal
+
+test "domain: a body cut short, empty or followed by a byte is decode_error, and a value a rule forbids is illegal_parameter" = expectRows
+  [
+    (
+      "ec_point_formats, empty",
+      expectEqual
+        (Err DecodeError)
+        (mapErr alertOf (ecPointFormats (vectorOf 1 none))),
+    ),
+    (
+      "ec_point_formats, a byte after",
+      expectEqual
+        (Err DecodeError)
+        (mapErr
+          alertOf
+          (ecPointFormats (B.concat [vectorOf 1 (asBytes [0]), asBytes [1]]))),
+    ),
+    (
+      "ALPN, no name",
+      expectEqual
+        (Err DecodeError)
+        (mapErr alertOf (alpnProtocols (protocolList []))),
+    ),
+    (
+      "ALPN, an empty name",
+      expectEqual
+        (Err DecodeError)
+        (mapErr alertOf (alpnProtocols (protocolList [vectorOf 1 none]))),
+    ),
+    (
+      "ALPN, cut",
+      expectEqual
+        (Err DecodeError)
+        (mapErr alertOf (alpnProtocols (prefixed 2 4 (protocolName "h2")))),
+    ),
+    (
+      "ALPN of a ServerHello, two names",
+      expectEqual
+        (Err IllegalParameter)
+        (mapErr
+          alertOf
+          (alpnSelected
+            (protocolList [protocolName "h2", protocolName "http/1.1"]))),
+    ),
+    (
+      "extended_master_secret, a byte",
+      expectEqual
+        (Err DecodeError)
+        (mapErr alertOf (extendedMasterSecretBody (asBytes [0]))),
+    ),
+    (
+      "renegotiation_info, cut",
+      expectEqual
+        (Err DecodeError)
+        (mapErr alertOf (renegotiatedConnection (prefixed 1 2 (asBytes [7])))),
+    ),
+    (
+      "renegotiation_info, a byte after",
+      expectEqual
+        (Err DecodeError)
+        (mapErr alertOf (renegotiatedConnection (asBytes [0, 0]))),
     ),
   ]
 

@@ -17,7 +17,7 @@ import bytes.{Bytes}
 import bytes as B
 import list.{drop, replicate}
 import time.{DateTime, parseIso}
-import test.{Expectation, expectAll, expectEqual, fail}
+import test.{Expectation, expectAll, expectEqual, expectNotEqual, fail}
 import x509.lib.algorithms.{SignatureAlgorithm(..)}
 import x509.lib.certificate.{Validity(..)}
 import x509.lib.chain.{Budget(..), PathRefusal(..), Position(..), defaultLimits}
@@ -28,12 +28,14 @@ import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
 import lib.client_hello.{
   HandshakeEntropy,
+  Version(..),
   clientHelloMessage,
   entropySessionId,
   handshakeEntropy,
   offeredSchemes,
 }
 import lib.engine.{
+  Config(..),
   Ending(..),
   Input(..),
   Output(..),
@@ -42,20 +44,28 @@ import lib.engine.{
   start,
   step,
 }
+import lib.extensions.{Extension(..)}
 import lib.handshake.{HandshakeType(..)}
 import lib.handshake_rules.{
   Arrival(..),
-  Offer,
+  Mismatch(..),
+  Offer(..),
   Reason(..),
   Validation(..),
   alertFor,
   certificateAlert,
   certificateRule,
   offerOf,
+  retryRule,
   schemeAlgorithm,
+  serverHelloRule,
   signedContent,
 }
-import lib.messages.{CertificateEntry(..), helloRetryRequestRandom}
+import lib.messages.{
+  CertificateEntry(..),
+  ServerHello(..),
+  helloRetryRequestRandom,
+}
 import testkit.build.{
   extensionOf,
   handshakeOf,
@@ -66,6 +76,7 @@ import testkit.build.{
   uint8,
   vectorOf,
 }
+import testkit.engine_session.{pinnedConfig, pinnedHello}
 
 -- # The client the rows answer
 
@@ -82,21 +93,38 @@ identity = resultOrPanic "a literal" (mapErr debug (serverIdentity "localhost"))
 instant : DateTime
 instant = optionOrPanic "a literal" (parseIso "2026-11-24T12:00:00Z")
 
--- | The offer of the client's first hello.
+-- | The offer of the client's first hello under the pin.
 offer : Offer
 offer =
   resultOrPanic
     "a literal"
     (mapErr debug (do
-      hello <- clientHelloMessage identity entropy None
+      hello <- pinnedHello identity entropy None
       offerOf hello))
 
--- | Everything the engine gives back, after its ClientHello, for `records`
--- received in one input. It trusts no anchor.
-answer : List Bytes -> List Output
-answer records =
-  let (engine, _) = start (configFor []) entropy instant identity
+-- | The offer of the client's first hello under the default floor.
+defaultOffer : Offer
+defaultOffer =
+  resultOrPanic
+    "a literal"
+    (mapErr debug (do
+      hello <- clientHelloMessage Tls12 [] identity entropy None
+      offerOf hello))
+
+-- | Everything an engine of `config` gives back, after its ClientHello, for
+-- `records` received in one input. It trusts no anchor.
+answerUnder : Config -> List Bytes -> List Output
+answerUnder config records =
+  let (engine, _) = start config entropy instant identity
   snd (step engine (Received (B.concat records)))
+
+-- | `answerUnder` the pin: the rows below hold the verdicts of TLS 1.3.
+answer : List Bytes -> List Output
+answer records = answerUnder (pinnedConfig []) records
+
+-- | `answerUnder` the default floor, which also offers TLS 1.2.
+answerDefault : List Bytes -> List Output
+answerDefault records = answerUnder (configFor []) records
 
 -- # Server messages
 
@@ -167,6 +195,8 @@ classOf (CodecRefused _) = Codec
 classOf (RecordRefused _) = Protection
 classOf (OutOfState _) = State
 classOf (VersionMissing _) = Version
+classOf (LegacyVersionObsolete _) = Version
+classOf (RetryLegacyVersion _) = Version
 classOf (OfferMismatch _) = Offered
 classOf (ExtensionMisplaced _ _) = Misplaced
 classOf (ExtensionNotOffered _ _) = NotOffered
@@ -340,6 +370,235 @@ test "domain: an alert received before the handshake is done closes with it and 
     ]
     (map seenOf (answer [recordOf 21 0x0303 (asBytes [1, 90])]))
 
+-- # What the default offer adds
+
+-- | A ServerHello of `suite` holding the extensions `exts`, echoing the
+-- session id of the offer.
+hello13 : Int -> List Extension -> ServerHello
+hello13 suite exts = ServerHello {
+  legacyVersion = 0x0303,
+  random = serverRandom,
+  legacySessionIdEcho = entropySessionId entropy,
+  cipherSuite = suite,
+  extensions = exts,
+}
+
+-- | The data of a supported_versions extension of a ServerHello.
+versionsData : Int -> Extension
+versionsData v = Extension { extensionType = 43, extensionData = uint16 v }
+
+-- | The data of a key_share extension of a ServerHello: `group` and the
+-- server's share.
+shareData : Int -> Extension
+shareData group = Extension {
+  extensionType = 51,
+  extensionData = B.concat [uint16 group, vectorOf 2 serverShare],
+}
+
+-- | What a rule's `Ok` shows: that it held.
+held : Result Reason a -> Result Reason Unit
+held r = map (_ => ()) r
+
+test "domain: under the default floor, which also offers TLS 1.2, a ServerHello that selects TLS 1.3 is accepted and one that selects a TLS 1.2 version, suite or group is refused, each as under the pin" = expectRows
+  [
+    (
+      "accepted: the ServerHello of TLS 1.3 (default floor)",
+      expectEqual [] (map seenOf (answerDefault [goodHello])),
+    ),
+    (
+      "accepted: the same ServerHello under the pin",
+      expectEqual [] (map seenOf (answer [goodHello])),
+    ),
+    row
+      "supported_versions 0x0303 in a ServerHello, which the default offer holds (default floor)"
+      IllegalParameter
+      Offered
+      (engineVerdict
+        (answerDefault [
+          helloOf
+            (helloBody 0x1303 0 [extensionOf 43 (uint16 0x0303), keyShare]),
+        ])),
+    row
+      "supported_versions 0x0303 in a ServerHello (pin)"
+      IllegalParameter
+      Offered
+      (engineVerdict
+        (answer [
+          helloOf
+            (helloBody 0x1303 0 [extensionOf 43 (uint16 0x0303), keyShare]),
+        ])),
+    row
+      "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 (0xcca9), which the default offer holds, beside supported_versions 0x0304 (default floor)"
+      IllegalParameter
+      Offered
+      (engineVerdict
+        (answerDefault [helloOf (helloBody 0xcca9 0 [versions, keyShare])])),
+    row
+      "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 (0xcca8) beside supported_versions 0x0304 (default floor)"
+      IllegalParameter
+      Offered
+      (engineVerdict
+        (answerDefault [helloOf (helloBody 0xcca8 0 [versions, keyShare])])),
+    row
+      "0xcca9 beside supported_versions 0x0304 (pin, where it was not offered)"
+      IllegalParameter
+      Offered
+      (engineVerdict
+        (answer [helloOf (helloBody 0xcca9 0 [versions, keyShare])])),
+    row
+      "a key share of secp256r1 (0x0017), which is not listed (default floor)"
+      IllegalParameter
+      Offered
+      (engineVerdict
+        (answerDefault [
+          helloOf
+            (helloBody 0x1303 0 [
+              versions,
+              extensionOf 51 (B.concat [uint16 0x0017, vectorOf 2 serverShare]),
+            ]),
+        ])),
+  ]
+
+test "domain: a HelloRetryRequest that selects supported_versions 0x0303 is illegal_parameter under the default floor, beside the retry that selects 0x0304, which is answered" =
+  let cookie = B.encodeUtf8 "a cookie"
+  let retryAt =
+    v =>
+      plain
+        (handshakeOf
+          2
+          (serverHelloBody 0x0303 helloRetryRequestRandom (entropySessionId
+            entropy) 0x1303 0 [
+            extensionOf 43 (uint16 v),
+            extensionOf 44 (vectorOf 2 cookie),
+          ]))
+  let secondHello =
+    match clientHelloMessage Tls12 [] identity entropy (Some cookie)
+      Ok hello => [recordOf 22 0x0303 hello]
+      Err _ => []
+  expectRows [
+    (
+      "selecting 0x0304: the second hello is the default hello with the cookie, in a record of version 0x0303",
+      expectEqual secondHello (transmitted (answerDefault [retryAt 0x0304])),
+    ),
+    row
+      "selecting 0x0303"
+      IllegalParameter
+      Offered
+      (engineVerdict (answerDefault [retryAt 0x0303])),
+  ]
+
+-- | The framed ClientHello of `floor` and `names`, in a plaintext record of
+-- version 0x0301, as the engine's first output; none when it is refused.
+firstRecordOf : Version -> List String -> List Bytes
+firstRecordOf floor names =
+  match clientHelloMessage floor names identity entropy None
+    Ok hello => [recordOf 22 0x0301 hello]
+    Err _ => []
+
+test "domain: the first record the engine sends holds the ClientHello of the floor and the ALPN names of its configuration" =
+  let sentBy =
+    config => transmitted (snd (start config entropy instant identity))
+  expectRows [
+    (
+      "the default configuration",
+      expectEqual (firstRecordOf Tls12 []) (sentBy (configFor [])),
+    ),
+    (
+      "the pin",
+      expectEqual (firstRecordOf Tls13 []) (sentBy (pinnedConfig [])),
+    ),
+    (
+      "the default configuration with two ALPN names",
+      expectEqual
+        (firstRecordOf Tls12 ["h2", "http/1.1"])
+        (sentBy { configFor [] | alpnProtocols = ["h2", "http/1.1"] }),
+    ),
+    (
+      "the pin differs from the default",
+      expectNotEqual (sentBy (pinnedConfig [])) (sentBy (configFor [])),
+    ),
+  ]
+
+test "domain: the rules judge a ServerHello and a HelloRetryRequest against the offer read back from the ClientHello, not against the constants of the offer" =
+  let serverHello = hello13 0x1303 [versionsData 0x0304, shareData 0x001d]
+  let retry =
+    group => ServerHello {
+      legacyVersion = 0x0303,
+      random = helloRetryRequestRandom,
+      legacySessionIdEcho = entropySessionId entropy,
+      cipherSuite = 0x1303,
+      extensions = [
+        versionsData 0x0304,
+        Extension {
+          extensionType = 44,
+          extensionData = vectorOf 2 (asBytes [1]),
+        },
+        Extension { extensionType = 51, extensionData = uint16 group },
+      ],
+    }
+  expectRows [
+    (
+      "accepted: the default offer, TLS 1.3, 0x1303, x25519",
+      expectEqual (Ok ()) (held (serverHelloRule defaultOffer None serverHello)),
+    ),
+    (
+      "no suite in the offer",
+      expectEqual
+        (Err (OfferMismatch (SuiteNotOffered 0x1303)))
+        (held
+          (serverHelloRule { defaultOffer | sentSuites = [] } None serverHello)),
+    ),
+    (
+      "TLS 1.3 not among the versions of the offer",
+      expectEqual
+        (Err (OfferMismatch (VersionNotOffered 0x0304)))
+        (held
+          (serverHelloRule
+            { defaultOffer | sentVersions = [0x0303] }
+            None
+            serverHello)),
+    ),
+    (
+      "no share sent for x25519",
+      expectEqual
+        (Err (OfferMismatch (GroupNotOffered 0x001d)))
+        (held
+          (serverHelloRule { defaultOffer | sentShares = [] } None serverHello)),
+    ),
+    (
+      "a TLS 1.2 suite among the suites of the offer is not one a TLS 1.3 hello selects",
+      expectEqual
+        (Err (OfferMismatch (SuiteNotOffered 0xcca9)))
+        (held
+          (serverHelloRule
+            defaultOffer
+            None
+            (hello13 0xcca9 [versionsData 0x0304, shareData 0x001d]))),
+    ),
+    (
+      "supported_versions 0x0303 though the offer holds it",
+      expectEqual
+        (Err (OfferMismatch (VersionNotOffered 0x0303)))
+        (held
+          (serverHelloRule
+            defaultOffer
+            None
+            (hello13 0x1303 [versionsData 0x0303, shareData 0x001d]))),
+    ),
+    (
+      "a retry naming the group a share was sent for",
+      expectEqual
+        (Err (OfferMismatch (GroupAlreadyShared 0x001d)))
+        (held (retryRule defaultOffer (retry 0x001d))),
+    ),
+    (
+      "a retry naming a group no share was sent for",
+      expectEqual
+        (Err (OfferMismatch (GroupNotOffered 0x0017)))
+        (held (retryRule defaultOffer (retry 0x0017))),
+    ),
+  ]
+
 -- | A HelloRetryRequest message that asks for nothing but `cookie` to be
 -- echoed.
 retryMessage : Bytes -> Bytes
@@ -367,7 +626,7 @@ transmitted outputs =
 
 test "domain: a HelloRetryRequest with a cookie is answered with one record of version 0x0303 holding the second hello, the same but for the cookie; a second HelloRetryRequest is unexpected_message" =
   let cookie = B.encodeUtf8 "a cookie"
-  match clientHelloMessage identity entropy (Some cookie)
+  match pinnedHello identity entropy (Some cookie)
     Err why => fail "no second hello: \{debug why}"
     Ok second => expectAll [
       expectEqual

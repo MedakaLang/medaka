@@ -51,6 +51,7 @@ import x509.lib.chain.{Limits, PathRefusal(..), defaultLimits}
 import x509.lib.names.{NameRefusal}
 import x509.lib.trust.{TrustStore, storeAnchors}
 import lib.alert.{Alert, AlertDescription}
+import lib.client_hello.{Version(..)}
 import lib.engine.{
   Config(..),
   Ending(..),
@@ -226,8 +227,9 @@ stepFault _ (_ :: rest) = stepFault AlertWithheld rest
 
 {- | What a connection allows: how long the handshake may take, how long one
    send or receive may wait, the bytes asked of one receive, the bytes one
-   handshake or one read of data may take, x509's bounds of the path, and
-   the engine's bounds. `connectWith` refuses a `readChunk` or `readBudget`
+   handshake or one read of data may take, x509's bounds of the path, the
+   engine's bounds, the lowest version the connection settles on and the ALPN
+   names it offers. `connectWith` refuses a `readChunk` or `readBudget`
    below one and an `operationTimeout` that is not positive (a zero socket
    timeout means none, so it is refused rather than read as no bound).
 
@@ -242,13 +244,16 @@ public export data ConnectOptions = ConnectOptions {
   readBudget : Int,
   pathBounds : Limits,
   engineBounds : EngineLimits,
+  minimumVersion : Version,
+  alpnProtocols : List String,
 } deriving (Eq, Debug)
 
 {- | Ten seconds for the handshake, as Go's `http.DefaultTransport` allows;
    thirty for one send or receive; one receive asks for a whole protected
    record; a handshake or a read of data may take 2^20 bytes, room for any
    certificate chain the engine's bounds admit; the default bounds of x509
-   and of the engine. -}
+   and of the engine; a floor of TLS 1.2 and no ALPN names, the defaults of
+   `configFor`. -}
 export
 defaultConnectOptions : ConnectOptions
 defaultConnectOptions = ConnectOptions {
@@ -258,6 +263,8 @@ defaultConnectOptions = ConnectOptions {
   readBudget = 1024 * 1024,
   pathBounds = defaultLimits,
   engineBounds = defaultEngineLimits,
+  minimumVersion = Tls12,
+  alpnProtocols = [],
 }
 
 -- | `options`, or `BadOptions` naming the first field no connection can use.
@@ -279,6 +286,8 @@ configOf : ConnectOptions -> TrustStore -> Config
 configOf options store = { configFor (storeAnchors store) |
   pathLimits = options.pathBounds,
   limits = options.engineBounds,
+  minimumVersion = options.minimumVersion,
+  alpnProtocols = options.alpnProtocols,
 }
 
 {- | The wait of one handshake receive: the lesser of `timeout` and the

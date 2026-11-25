@@ -24,7 +24,6 @@ import lib.engine.{
   Input(..),
   Negotiated(..),
   Output(..),
-  configFor,
 }
 import lib.handshake.{Frame(..), HandshakeType(..)}
 import lib.handshake_rules.{
@@ -52,6 +51,7 @@ import testkit.build.{
 }
 import testkit.engine_session.{
   Seen(..),
+  pinnedConfig,
 }
 import testkit.refusal.*
 import testkit.scripted_peer.{
@@ -73,7 +73,7 @@ domainRows setup peer =
       name
       peer
       expected
-      (configFor setup.anchors)
+      (pinnedConfig setup.anchors)
       setup
       (renderClear pieces)
   [
@@ -197,7 +197,7 @@ versionRows setup peer =
       name
       peer
       expected
-      (configFor setup.anchors)
+      (pinnedConfig setup.anchors)
       setup
       (renderClear [inClear hello])
   let versionMissing = expectingClear ProtocolVersion (== VersionMissing 0x0303)
@@ -246,7 +246,7 @@ legacyVersionRows setup peer =
       name
       peer
       expected
-      (configFor setup.anchors)
+      (pinnedConfig setup.anchors)
       setup
       (renderClear [piece])
   let taken name piece = (

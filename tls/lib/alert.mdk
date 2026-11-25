@@ -4,9 +4,10 @@
    `AlertLevel` and `AlertDescription` hold the RFC's names, and one more
    constructor each for any other byte: RFC 8446 § 6 says unknown alert
    types MUST be treated as error alerts, so an alert of an unassigned or
-   reserved code must be readable to be acted on. The seven `_RESERVED`
-   descriptions of B.2 (21, 30, 41, 60, 100, 111, 114) have no name here and
-   read as `OtherDescription`.
+   reserved code must be readable to be acted on. The `_RESERVED`
+   descriptions of B.2 have no name here and read as `OtherDescription`,
+   except `no_renegotiation(100)`, which RFC 5246 § 7.2.2 defines and which a
+   TLS 1.2 connection sends and reads.
 
    `levelOf` and `descriptionOf` are total over every `Int`; `levelCode` and
    `descriptionCode` return the code of a named value, and the `Int` of an
@@ -51,6 +52,7 @@ public export data AlertDescription =
   | UnknownPskIdentity
   | CertificateRequired
   | NoApplicationProtocol
+  | NoRenegotiation
   | OtherDescription Int
   deriving (Eq, Debug)
 
@@ -97,6 +99,7 @@ descriptionCode InsufficientSecurity = 71
 descriptionCode InternalError = 80
 descriptionCode InappropriateFallback = 86
 descriptionCode UserCanceled = 90
+descriptionCode NoRenegotiation = 100
 descriptionCode MissingExtension = 109
 descriptionCode UnsupportedExtension = 110
 descriptionCode UnrecognizedName = 112
@@ -130,6 +133,7 @@ descriptionOf 71 = InsufficientSecurity
 descriptionOf 80 = InternalError
 descriptionOf 86 = InappropriateFallback
 descriptionOf 90 = UserCanceled
+descriptionOf 100 = NoRenegotiation
 descriptionOf 109 = MissingExtension
 descriptionOf 110 = UnsupportedExtension
 descriptionOf 112 = UnrecognizedName
@@ -167,6 +171,7 @@ export impl Display AlertDescription where
   display InternalError = "internal_error"
   display InappropriateFallback = "inappropriate_fallback"
   display UserCanceled = "user_canceled"
+  display NoRenegotiation = "no_renegotiation"
   display MissingExtension = "missing_extension"
   display UnsupportedExtension = "unsupported_extension"
   display UnrecognizedName = "unrecognized_name"

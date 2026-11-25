@@ -38,9 +38,16 @@
    a length past its end: decode_error; a repeated extension:
    illegal_parameter). A HelloRetryRequest must hold supported_versions
    (§ 4.1.4): one without is missing_extension. A TLS 1.3 ServerHello whose
-   random ends in a downgrade sentinel is accepted, since this client offers
-   TLS 1.3 alone. The extension rules come next, then the suite, the echo
+   random ends in a downgrade sentinel is accepted: the sentinel marks a
+   hello that settles on TLS 1.2 or below (§ 4.1.3), which none of these
+   rules reads. The extension rules come next, then the suite, the echo
    and the share. A missing key_share is missing_extension (§ 6.2, § 9.2).
+
+   The versions, suites and shares a hello may select are read from the
+   `Offer`, the ClientHello that was sent, and not from the constants of the
+   offer: supported_versions selects 0x0304 and no other version, the suite
+   is one of the offer that TLS 1.3 names, and the key share is of a group
+   a share was sent for.
 
    # Alerts
 
@@ -66,16 +73,13 @@ import x509.lib.signature.{
 import xcrypto.lib.refusal.{Refusal}
 import xcrypto.lib.x25519.{PublicKey, publicKeyFromBytes}
 import lib.alert.{AlertDescription(..)}
-import lib.client_hello.{
-  offeredGroups,
-  offeredSchemes,
-  offeredSuites,
-  offeredVersions,
-}
+import lib.client_hello.{offeredSchemes, tls13Suites}
 import lib.codec_error.{CodecError(..), alertOf}
 import lib.extensions.{
   Extension(..),
   KeyShareEntry(..),
+  alpnExtension,
+  alpnProtocols,
   cookie,
   cookieExtension,
   ecdsaSecp256r1Sha256,
@@ -85,6 +89,7 @@ import lib.extensions.{
   keyShareExtension,
   keyShareRetry,
   keyShareSelected,
+  keySharesOffered,
   namedGroups,
   rsaPssRsaeSha256,
   rsaPssRsaeSha384,
@@ -94,7 +99,10 @@ import lib.extensions.{
   signatureSchemes,
   supportedGroupsExtension,
   supportedVersionsExtension,
+  tls12,
+  tls13,
   versionSelected,
+  versionsOffered,
 }
 import lib.handshake.{Frame(..), HandshakeType(..), headerSize}
 import lib.messages.{
@@ -111,11 +119,19 @@ import lib.record_protection.{ProtectionError(..), protectionAlert}
 
 -- # What was offered
 
--- | What a ClientHello offered that a server's answer is compared with: the
--- legacy session id and the extension types, in the order sent.
+{- | What a ClientHello offered that a server's answer is compared with: the
+   legacy session id and the extension types in the order sent, the protocol
+   versions, the cipher suites, the groups listed, the groups a key share was
+   sent for, and the ALPN names. A list is empty when the ClientHello holds
+   no extension of its kind. -}
 public export data Offer = Offer {
   sessionId : Bytes,
   extensionTypes : List Int,
+  sentVersions : List Int,
+  sentSuites : List Int,
+  sentGroups : List Int,
+  sentShares : List Int,
+  sentProtocols : List Bytes,
 } deriving (Eq, Debug)
 
 -- | The length of the hash of the one cipher suite offered.
@@ -134,13 +150,36 @@ offerOf hello = do
     encoding = hello,
   }
   match message
-    ClientHelloMessage sent => Ok Offer {
-      sessionId = sent.legacySessionId,
-      extensionTypes = map (e => e.extensionType) sent.extensions,
-    }
+    ClientHelloMessage sent => do
+      let exts = sent.extensions
+      versions <- listIn supportedVersionsExtension versionsOffered exts
+      groups <- listIn supportedGroupsExtension namedGroups exts
+      shares <- listIn keyShareExtension keySharesOffered exts
+      protocols <- listIn alpnExtension alpnProtocols exts
+      Ok
+        Offer {
+          sessionId = sent.legacySessionId,
+          extensionTypes = map (e => e.extensionType) exts,
+          sentVersions = versions,
+          sentSuites = sent.cipherSuites,
+          sentGroups = groups,
+          -- `Selected` declares `group` too, so the lambda's record is named.
+          sentShares = map (share => (share : KeyShareEntry).group) shares,
+          sentProtocols = protocols,
+        }
     _ =>
       Err
         (UnusableField 0 "msg_type" "the message offered is not a ClientHello")
+
+-- | What `read` makes of the data of the extension of type `t`: nothing when
+-- the extensions hold none.
+listIn : Int ->
+  (Bytes -> Result CodecError (List a)) ->
+  List Extension ->
+  Result CodecError (List a)
+listIn t read exts = match extensionNamed t exts
+  None => Ok []
+  Some e => read e.extensionData
 
 -- # Reasons
 
@@ -237,9 +276,9 @@ arrivalText (HandshakeInterleaved ct) =
 -- | The value the offer rules out, and the clause that rules it out.
 mismatchText : Mismatch -> String
 mismatchText (VersionNotOffered v) =
-  "the server selected version \{codeHex v}, which was not offered: this client speaks TLS 1.3 (0x0304) only (RFC 8446 § 4.2.1)"
+  "the server selected version \{codeHex v} in supported_versions, which is not 0x0304, the one version a TLS 1.3 ServerHello selects there and this client offered (RFC 8446 § 4.2.1)"
 mismatchText (SuiteNotOffered s) =
-  "the server selected cipher suite \{codeHex s}, which was not offered (RFC 8446 § 4.1.3)"
+  "the server selected cipher suite \{codeHex s}, which was not offered, or is not one a TLS 1.3 ServerHello selects (RFC 8446 § 4.1.3)"
 mismatchText SessionIdNotEchoed =
   "the server's legacy_session_id_echo is not the session id offered (RFC 8446 § 4.1.3)"
 mismatchText (GroupNotOffered g) =
@@ -328,7 +367,7 @@ export impl Display Reason where
   display (OutOfState a) = peerFault (arrivalText a)
   display (VersionMissing v) =
     peerFault
-      "the server hello, of legacy_version \{codeHex v}, holds no supported_versions: the server does not speak TLS 1.3, the one version this client offers (RFC 8446 § 4.2.1)"
+      "the server hello, of legacy_version \{codeHex v}, holds no supported_versions: the server does not speak TLS 1.3, the one version this handshake reads (RFC 8446 § 4.2.1)"
   display (LegacyVersionObsolete v) =
     peerFault
       "the server's legacy_version is \{codeHex v}, SSL 3.0 (RFC 8446 Appendix D.5)"
@@ -525,22 +564,19 @@ public export data Selected = Selected {
   share : PublicKey,
 }
 
--- | The version supported_versions selects, which must be one offered; a
--- server hello without the extension is not TLS 1.3 (RFC 8446 § 4.2.1).
-selectedVersion : ServerHello -> Result Reason Int
-selectedVersion hello =
+{- | The version supported_versions selects: 0x0304, which must be one the
+   offer holds, and no other, one the offer holds included (RFC 8446
+   § 4.2.1); a server hello without the extension is not TLS 1.3. -}
+selectedVersion : Offer -> ServerHello -> Result Reason Int
+selectedVersion offer hello =
   match extensionNamed supportedVersionsExtension hello.extensions
     None => Err (VersionMissing hello.legacyVersion)
     Some e => do
       v <- codec (versionSelected e.extensionData)
-      if elem v offeredVersions then
+      if v == tls13 && elem v offer.sentVersions then
         Ok v
       else
         Err (OfferMismatch (VersionNotOffered v))
-
--- | The legacy_version of TLS 1.2 (RFC 8446 § 4.1.3).
-tls12Version : Int
-tls12Version = 0x0303
 
 -- | The legacy_version of SSL 3.0.
 ssl3Version : Int
@@ -561,15 +597,17 @@ legacyVersionRule hello =
 retryLegacyVersionRule : ServerHello -> Result Reason Unit
 retryLegacyVersionRule hello = do
   () <- legacyVersionRule hello
-  if hello.legacyVersion == tls12Version then
+  if hello.legacyVersion == tls12 then
     Ok ()
   else
     Err (RetryLegacyVersion hello.legacyVersion)
 
--- | `Ok` when the suite is one offered.
-offeredSuite : Int -> Result Reason Int
-offeredSuite suite =
-  if elem suite offeredSuites then
+{- | `Ok` when the suite is one the offer holds that TLS 1.3 names: a
+   ServerHello that selects supported_versions 0x0304 may not select a TLS
+   1.2 suite (RFC 8446 § 4.1.3). -}
+offeredSuite : Offer -> Int -> Result Reason Int
+offeredSuite offer suite =
+  if elem suite offer.sentSuites && elem suite tls13Suites then
     Ok suite
   else
     Err (OfferMismatch (SuiteNotOffered suite))
@@ -584,27 +622,27 @@ echoed offer hello =
 
 -- | The suite of a ServerHello: after a HelloRetryRequest, the one it
 -- selected (§ 4.1.4); else one offered.
-helloSuite : Option Retry -> Int -> Result Reason Int
-helloSuite (Some retry) suite =
+helloSuite : Offer -> Option Retry -> Int -> Result Reason Int
+helloSuite _ (Some retry) suite =
   if suite == retry.retrySuite then
     Ok suite
   else
     Err (OfferMismatch (SuiteChangedAfterRetry retry.retrySuite suite))
-helloSuite None suite = offeredSuite suite
+helloSuite offer None suite = offeredSuite offer suite
 
 {- | The ServerHello's selection, judged against the offer and, after a
    HelloRetryRequest, against what it selected. -}
 export
 serverHelloRule : Offer -> Option Retry -> ServerHello -> Result Reason Selected
 serverHelloRule offer retry hello = do
-  v <- selectedVersion hello
+  v <- selectedVersion offer hello
   () <- legacyVersionRule hello
   firstFault (answerFault InServerHello offer) hello.extensions
-  suite <- helloSuite retry hello.cipherSuite
+  suite <- helloSuite offer retry hello.cipherSuite
   echoed offer hello
   shareData <- required InServerHello keyShareExtension hello.extensions
   entry <- codec (keyShareSelected shareData)
-  if not (elem entry.group offeredGroups) then
+  if not (elem entry.group offer.sentShares) then
     Err (OfferMismatch (GroupNotOffered entry.group))
   else do
     share <- mapErr
@@ -625,15 +663,15 @@ export
 retryRule : Offer -> ServerHello -> Result Reason Retry
 retryRule offer hello = do
   _ <- required InRetry supportedVersionsExtension hello.extensions
-  _ <- selectedVersion hello
+  _ <- selectedVersion offer hello
   () <- retryLegacyVersionRule hello
   firstFault (answerFault InRetry offer) hello.extensions
-  suite <- offeredSuite hello.cipherSuite
+  suite <- offeredSuite offer hello.cipherSuite
   echoed offer hello
   match extensionNamed keyShareExtension hello.extensions
     Some e => do
       g <- codec (keyShareRetry e.extensionData)
-      if elem g offeredGroups then
+      if elem g offer.sentShares then
         Err (OfferMismatch (GroupAlreadyShared g))
       else
         Err (OfferMismatch (GroupNotOffered g))

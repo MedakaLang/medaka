@@ -14,10 +14,12 @@
 
    `Seen` is what a read shows beside its value: where the rest of the
    window starts and how many bytes it holds. -}
+import bytes.{Bytes}
 import xcrypto.testkit.wycheproof.{asBytes}
 import lib.alert.{AlertDescription(..)}
 import lib.codec_error.{CodecError(..)}
 import lib.extensions.{Extension(..)}
+import lib.handshake.{Frame, emptyJoiner, popFrame, pushFragment}
 import lib.wire.{Reader, offsetOf, remaining}
 
 -- | The value a read gave, the offset of the rest of the window and its size.
@@ -32,6 +34,17 @@ seen (value, rest) = Seen value (offsetOf rest) (remaining rest)
 export
 seenOf : Result CodecError (a, Reader) -> Result CodecError (Seen a)
 seenOf result = map seen result
+
+{- | The one frame in `enc`, as a joiner gives it: a header the joiner refuses
+   is its refusal, and bytes that hold no whole message are `Truncated`. -}
+export
+frameOf : Bytes -> Result CodecError Frame
+frameOf enc = do
+  j <- pushFragment enc emptyJoiner
+  found <- popFrame j
+  match found
+    None => Err (Truncated 0 "the test's own bytes" 0 0)
+    Some (f, _) => Ok f
 
 -- | An extension of the type and data given.
 export
@@ -86,6 +99,7 @@ namedDescriptions = [
   InternalError,
   InappropriateFallback,
   UserCanceled,
+  NoRenegotiation,
   MissingExtension,
   UnsupportedExtension,
   UnrecognizedName,

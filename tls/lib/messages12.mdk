@@ -1,0 +1,278 @@
+{- | The handshake messages a TLS 1.2 server sends after its ServerHello
+   (RFC 5246 § 7.4, RFC 8422 § 5.4) as one sum type, read from a `Frame`, and
+   the three messages a TLS 1.2 client writes.
+
+   # What is read
+
+   | type | message | where |
+   |---|---|---|
+   | 0 | HelloRequest | RFC 5246 § 7.4.1.1: no body |
+   | 11 | Certificate | § 7.4.2: `certificate_list<0..2^24-1>` of `ASN.1Cert<1..2^24-1>` |
+   | 12 | ServerKeyExchange | RFC 8422 § 5.4: one named curve, its point, a scheme and a signature |
+   | 13 | CertificateRequest | § 7.4.4: client certificate types, signature schemes, authorities |
+   | 14 | ServerHelloDone | § 7.4.5: no body |
+   | 20 | Finished | § 7.4.9: 12 bytes of `verify_data` |
+
+   Every other type is refused as `UnexpectedHandshakeType`, whose alert is
+   unexpected_message: a ClientHello and a ClientKeyExchange a server never
+   sends, a ServerHello (the engine reads it before the version is known, with
+   `lib.messages`), and the types only TLS 1.3 uses (new_session_ticket,
+   end_of_early_data, encrypted_extensions, certificate_verify, key_update,
+   message_hash). The sum is not `lib.messages`' `HandshakeMessage`: a
+   Certificate here has no request context and no entry extensions, a
+   Finished has another length, and a message of one version never reads as a
+   message of the other.
+
+   # The ServerKeyExchange
+
+   A ServerKeyExchange names a curve by `named_curve(3)`. The reader refuses
+   the other curve_types (explicit_prime, explicit_char2 and the
+   reserved range) as `ForbiddenValue`, because their parameters have no
+   length that the type byte alone gives. It keeps the bytes the signature
+   covers after the two randoms, `ServerECDHParams` as sent, so a signature
+   is checked over what arrived and not over a rewriting of it.
+
+   # Costs and bounds
+
+   A reader copies the fields it returns and nothing else, so a message is
+   read in time linear in its bytes. The bounds are RFC 5246's and RFC 8422's;
+   the count of certificates and the size of a message are the engine's and
+   `lib.handshake`'s. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.codec_error.{CodecError(..), shiftOffset}
+import lib.handshake.{
+  Frame(..),
+  HandshakeType(..),
+  frameBytes,
+  headerSize,
+}
+import lib.messages.{bodyReader, unexpectedType}
+import lib.wire.{
+  Bounds,
+  Reader,
+  bounded,
+  encodeEach,
+  finish,
+  fixed,
+  offsetOf,
+  opaqueVector,
+  prefixWidth,
+  readEach,
+  uint16,
+  uint16Vector,
+  uint8,
+  vector,
+  vectorBytes,
+}
+
+-- # Messages
+
+-- | The ServerKeyExchange of an ECDHE suite (RFC 8422 § 5.4): the group the
+-- curve names, the server's point, the signature scheme and the signature,
+-- and the `ServerECDHParams` the signature covers after the two randoms.
+public export data KeyExchange12 = KeyExchange12 {
+  ecdheGroup : Int,
+  ecdhePoint : Bytes,
+  ecdheScheme : Int,
+  ecdheSignature : Bytes,
+  ecdheParams : Bytes,
+} deriving (Eq, Debug)
+
+-- | What a CertificateRequest asks for (RFC 5246 § 7.4.4): the client
+-- certificate types, the signature schemes, and the distinguished names of
+-- the authorities.
+public export data CertificateAsk12 = CertificateAsk12 {
+  askTypes : List Int,
+  askSchemes : List Int,
+  askAuthorities : List Bytes,
+} deriving (Eq, Debug)
+
+-- | A handshake message of a TLS 1.2 server, one arm per message read.
+public export data Message12 =
+  | HelloRequest12
+  | Certificate12 (List Bytes)
+  | ServerKeyExchange12 KeyExchange12
+  | CertificateRequest12 CertificateAsk12
+  | ServerHelloDone12
+  | Finished12 Bytes
+  deriving (Eq, Debug)
+
+-- # Constants
+
+-- | The bytes of a Finished's `verify_data` (RFC 5246 § 7.4.9: the length is
+-- 12 for every suite that does not set another).
+export
+verifyDataLength : Int
+verifyDataLength = 12
+
+-- | `named_curve(3)` (RFC 8422 § 5.4: `ECCurveType`).
+namedCurve : Int
+namedCurve = 3
+
+-- # Bounds
+
+-- | `certificate_list<0..2^24-1>` (RFC 5246 § 7.4.2).
+listBounds : Bounds
+listBounds = bounded 0 16777215
+
+-- | `ASN.1Cert<1..2^24-1>` (RFC 5246 § 7.4.2).
+certBounds : Bounds
+certBounds = bounded 1 16777215
+
+-- | `opaque point<1..2^8-1>` (RFC 8422 § 5.4).
+pointBounds : Bounds
+pointBounds = bounded 1 255
+
+-- | `opaque signature<0..2^16-1>` (RFC 5246 § 4.7).
+signatureBounds : Bounds
+signatureBounds = bounded 0 65535
+
+-- | `ClientCertificateType certificate_types<1..2^8-1>` (RFC 5246 § 7.4.4).
+typeBounds : Bounds
+typeBounds = bounded 1 255
+
+-- | `SignatureAndHashAlgorithm supported_signature_algorithms<2..2^16-2>`
+-- (RFC 5246 § 7.4.1.4.1).
+schemeBounds : Bounds
+schemeBounds = bounded 2 65534
+
+-- | `DistinguishedName certificate_authorities<0..2^16-1>` (RFC 5246 § 7.4.4).
+authoritiesBounds : Bounds
+authoritiesBounds = bounded 0 65535
+
+-- | `opaque DistinguishedName<1..2^16-1>` (RFC 5246 § 7.4.4).
+nameBounds : Bounds
+nameBounds = bounded 1 65535
+
+-- # Reading
+
+-- | A Certificate body: the certificates, each as sent.
+certificate : Reader -> Result CodecError Message12
+certificate r = do
+  (list, rest) <- vector "certificate_list" listBounds r
+  certs <- readEach (opaqueVector "asn1_cert" certBounds) list
+  finish "Certificate" rest
+  Ok (Certificate12 certs)
+
+{- | A ServerKeyExchange body: `named_curve`, the group, the point, then the
+   scheme and the signature. `whole` is the encoding the offsets index, from
+   which the bytes of `ServerECDHParams` are cut. -}
+serverKeyExchange : Bytes -> Reader -> Result CodecError Message12
+serverKeyExchange whole r = do
+  (curveType, afterType) <- uint8 "curve_type" r
+  if curveType /= namedCurve then
+    Err
+      (ForbiddenValue
+        (offsetOf r)
+        "curve_type"
+        curveType
+        "only named_curve(3) is read (RFC 8422 section 5.4)")
+  else do
+    (group, afterGroup) <- uint16 "namedcurve" afterType
+    (point, afterPoint) <- opaqueVector "point" pointBounds afterGroup
+    (scheme, afterScheme) <- uint16 "algorithm" afterPoint
+    (sig, rest) <- opaqueVector "signature" signatureBounds afterScheme
+    finish "ServerKeyExchange" rest
+    Ok
+      (ServerKeyExchange12 KeyExchange12 {
+        ecdheGroup = group,
+        ecdhePoint = point,
+        ecdheScheme = scheme,
+        ecdheSignature = sig,
+        ecdheParams = B.sliceClamped (offsetOf r) (offsetOf afterPoint) whole,
+      })
+
+-- | A CertificateRequest body.
+certificateRequest : Reader -> Result CodecError Message12
+certificateRequest r = do
+  (types, r1) <- opaqueVector "certificate_types" typeBounds r
+  (schemes, r2) <- uint16Vector "supported_signature_algorithms" schemeBounds r1
+  (names, r3) <- vector "certificate_authorities" authoritiesBounds r2
+  authorities <- readEach (opaqueVector "distinguished_name" nameBounds) names
+  finish "CertificateRequest" r3
+  Ok
+    (CertificateRequest12 CertificateAsk12 {
+      askTypes = toList (B.toArray types),
+      askSchemes = schemes,
+      askAuthorities = authorities,
+    })
+
+-- | A Finished body: exactly `verifyDataLength` bytes.
+finished : Reader -> Result CodecError Message12
+finished r = do
+  (verify, rest) <- fixed "verify_data" verifyDataLength r
+  finish "Finished" rest
+  Ok (Finished12 verify)
+
+-- | A message that has no body.
+bodiless : String -> Message12 -> Reader -> Result CodecError Message12
+bodiless name message r = do
+  finish name r
+  Ok message
+
+{- | The message of `frame`, a TLS 1.2 server's. The header is checked against
+   the frame as `lib.messages.messageOf` checks it. -}
+export
+messageOf12 : Frame -> Result CodecError Message12
+messageOf12 frame = do
+  r <- bodyReader frame
+  match frame.msgType
+    HelloRequestType => bodiless "HelloRequest" HelloRequest12 r
+    CertificateType => certificate r
+    ServerKeyExchangeType => serverKeyExchange frame.encoding r
+    CertificateRequestType => certificateRequest r
+    ServerHelloDoneType => bodiless "ServerHelloDone" ServerHelloDone12 r
+    FinishedType => finished r
+    ClientHelloType => unexpectedType frame
+    ServerHelloType => unexpectedType frame
+    NewSessionTicketType => unexpectedType frame
+    EndOfEarlyDataType => unexpectedType frame
+    EncryptedExtensionsType => unexpectedType frame
+    CertificateVerifyType => unexpectedType frame
+    ClientKeyExchangeType => unexpectedType frame
+    KeyUpdateType => unexpectedType frame
+    MessageHashType => unexpectedType frame
+
+-- # Writing
+
+-- | A message of type `t` whose body is `body`, a refusal of which is placed
+-- from the start of the body.
+framedAt : HandshakeType -> Result CodecError Bytes -> Result CodecError Bytes
+framedAt t body = do
+  bytes <- mapErr (shiftOffset headerSize) body
+  frameBytes t bytes
+
+{- | A ClientKeyExchange of an ECDHE suite (RFC 8422 § 5.7): the client's
+   point, one to 255 bytes, behind a one-byte length. -}
+export
+clientKeyExchangeBytes : Bytes -> Result CodecError Bytes
+clientKeyExchangeBytes point =
+  framedAt ClientKeyExchangeType (vectorBytes "point" pointBounds point)
+
+{- | A Certificate of the certificates given, each one to 2^24 - 1 bytes
+   (RFC 5246 § 7.4.2). The empty list is the message of a client that has no
+   certificate to send (§ 7.4.6). -}
+export
+certificateBytes12 : List Bytes -> Result CodecError Bytes
+certificateBytes12 certs = framedAt CertificateType (do
+  pieces <- encodeEach
+    (vectorBytes "asn1_cert" certBounds)
+    (prefixWidth listBounds)
+    certs
+  vectorBytes "certificate_list" listBounds (B.concat pieces))
+
+{- | A Finished of the verify data given, which is exactly
+   `verifyDataLength` bytes (RFC 5246 § 7.4.9). -}
+export
+finishedBytes12 : Bytes -> Result CodecError Bytes
+finishedBytes12 verify =
+  if B.length verify == verifyDataLength then
+    frameBytes FinishedType verify
+  else
+    Err
+      (Unencodable
+        headerSize
+        "verify_data"
+        (B.length verify)
+        "exactly \{verifyDataLength} bytes")

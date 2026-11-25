@@ -18,6 +18,11 @@
 
    # Rules
 
+   - The ClientHello is the offer of the configuration's floor and ALPN
+     names (`lib.client_hello`), and the rules of `lib.handshake_rules` judge
+     the server's messages against that offer as read back from the bytes
+     sent. Only a ServerHello that selects TLS 1.3 is read: one that selects
+     an earlier version is refused.
    - A refusal transmits one fatal alert, protected under the client's
      write keys of the moment (a plaintext record while the ServerHello has
      not been accepted), and then `Closed (AlertSent d reason)`; after our
@@ -97,7 +102,12 @@ import x509.lib.certificate as X509
 import x509.lib.chain.{Limits, ValidPath, defaultLimits}
 import x509.lib.names.{ServerIdentity}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
-import lib.client_hello.{HandshakeEntropy, clientHelloMessage, entropyKey}
+import lib.client_hello.{
+  HandshakeEntropy,
+  Version(..),
+  clientHelloMessage,
+  entropyKey,
+}
 import lib.codec_error.{CodecError}
 import lib.handshake.{
   Frame(..),
@@ -210,20 +220,27 @@ nonNegative limits = EngineLimits {
   maxPostHandshakeRun = max 0 limits.maxPostHandshakeRun,
 }
 
--- | What a connection trusts and how much work it allows.
+{- | What a connection trusts, how much work it allows, the lowest version it
+   settles on and the ALPN names it offers (none, or one or more). -}
 public export data Config = Config {
   anchors : List X509.Certificate,
   pathLimits : Limits,
   limits : EngineLimits,
+  minimumVersion : Version,
+  alpnProtocols : List String,
 }
 
--- | The configuration of `anchors` with x509's and the engine's default bounds.
+{- | The configuration of `anchors` with x509's and the engine's default
+   bounds, a floor of TLS 1.2 (the offer names both versions) and no ALPN
+   names. -}
 export
 configFor : List X509.Certificate -> Config
 configFor anchors = Config {
   anchors = anchors,
   pathLimits = defaultLimits,
   limits = defaultEngineLimits,
+  minimumVersion = Tls12,
+  alpnProtocols = [],
 }
 
 -- # Inputs and outputs
@@ -438,7 +455,13 @@ start config entropy time identity =
     state = Ended Canceled,
   }
   resultOrElse (refuse blank) (do
-    hello <- codec (clientHelloMessage identity entropy None)
+    hello <- codec
+      (clientHelloMessage
+        config.minimumVersion
+        config.alpnProtocols
+        identity
+        entropy
+        None)
     offer <- codec (offerOf hello)
     record <- codec (recordBytes Handshake initialRecordVersion hello)
     Ok (
@@ -862,7 +885,12 @@ helloRetry engine hello frame hrr = do
   endsRecord engine ServerHelloType
   replaced <- codec (retryTranscript hello.helloTranscript)
   second <- codec
-    (clientHelloMessage engine.identity engine.entropy (Some retry.retryCookie))
+    (clientHelloMessage
+      engine.config.minimumVersion
+      engine.config.alpnProtocols
+      engine.identity
+      engine.entropy
+      (Some retry.retryCookie))
   offer <- codec (offerOf second)
   record <- codec (recordBytes Handshake legacyRecordVersion second)
   Ok (

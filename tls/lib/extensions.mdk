@@ -41,6 +41,16 @@
      `versions<2..254>`; a ServerHello or HelloRetryRequest selects exactly
      one `uint16`. Each reader refuses the other's form.
    - cookie (§ 4.2.2): `cookie<1..2^16-1>`.
+   - ec_point_formats (RFC 8422 § 5.1.2): `ec_point_format_list<1..2^8-1>` of
+     `uint8`. The reader keeps every code; whether it holds `uncompressed(0)`
+     is the engine's.
+   - application_layer_protocol_negotiation (RFC 7301 § 3.1):
+     `protocol_name_list<2..2^16-1>` of `ProtocolName<1..2^8-1>`. A
+     ClientHello offers any number of names; a ServerHello holds exactly one
+     ("the ProtocolNameList MUST contain exactly one ProtocolName").
+   - extended_master_secret (RFC 7627 § 5.1): empty data in both directions.
+   - renegotiation_info (RFC 5746 § 3.2): `renegotiated_connection<0..255>`;
+     empty in an initial handshake, which is one zero byte on the wire.
    - key_share (§ 4.2.8): three forms. A ClientHello offers
      `client_shares<0..2^16-1>` of `KeyShareEntry`, whose groups are
      distinct (the codec applies the server's MAY of § 4.2.8 to every
@@ -55,7 +65,9 @@
 
    The extension types, groups and signature schemes this codec names are
    constants with their Appendix B citation; `codepoints_test` holds each
-   against the vendored text. -}
+   against the vendored text. The TLS 1.2 code points (the two cipher
+   suites of RFC 7905, the extensions of RFC 7301, 7627, 5746 and 8422) are
+   not in that text; their citation is the RFC section named beside each. -}
 import bytes.{Bytes}
 import bytes as B
 import set.{Set, has, insert}
@@ -65,10 +77,12 @@ import lib.wire.{
   Reader,
   bounded,
   encodeAll,
+  encodeEach,
   finish,
   offsetOf,
   opaqueVector,
   prefixWidth,
+  readEach,
   readItems,
   readerOf,
   uint16,
@@ -117,6 +131,26 @@ signatureAlgorithmsCertExtension = 50
 export
 keyShareExtension : Int
 keyShareExtension = 51
+
+-- | ec_point_formats (RFC 8422 § 5.1.2: `ec_point_formats(11)`).
+export
+ecPointFormatsExtension : Int
+ecPointFormatsExtension = 11
+
+-- | application_layer_protocol_negotiation (RFC 7301 § 3.1: `16`).
+export
+alpnExtension : Int
+alpnExtension = 16
+
+-- | extended_master_secret (RFC 7627 § 5.1: `23`).
+export
+extendedMasterSecretExtension : Int
+extendedMasterSecretExtension = 23
+
+-- | renegotiation_info (RFC 5746 § 3.2: `0xff01`).
+export
+renegotiationInfoExtension : Int
+renegotiationInfoExtension = 0xff01
 
 -- | The group x25519 (RFC 8446 B.3.1.4: `x25519(0x001D)`).
 export
@@ -178,6 +212,27 @@ export
 tls13 : Int
 tls13 = 0x0304
 
+-- | TLS 1.2 as a protocol version and as a legacy_version (RFC 8446
+-- § 4.1.2, § 4.2.1: 0x0303).
+export
+tls12 : Int
+tls12 = 0x0303
+
+-- | `TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` (RFC 7905 § 2: `{0xCC,0xA9}`).
+export
+tlsEcdheEcdsaChacha20Poly1305Sha256 : Int
+tlsEcdheEcdsaChacha20Poly1305Sha256 = 0xcca9
+
+-- | `TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256` (RFC 7905 § 2: `{0xCC,0xA8}`).
+export
+tlsEcdheRsaChacha20Poly1305Sha256 : Int
+tlsEcdheRsaChacha20Poly1305Sha256 = 0xcca8
+
+-- | The point format `uncompressed(0)` (RFC 8422 § 5.1.2).
+export
+uncompressedPoint : Int
+uncompressedPoint = 0
+
 -- | The only defined name type (RFC 6066 § 3: `host_name(0)`).
 hostName : Int
 hostName = 0
@@ -219,6 +274,22 @@ sharesBounds = bounded 0 65535
 -- | `key_exchange<1..2^16-1>` (RFC 8446 B.3.1.8).
 exchangeBounds : Bounds
 exchangeBounds = bounded 1 65535
+
+-- | `ec_point_format_list<1..2^8-1>` (RFC 8422 § 5.1.2).
+pointFormatBounds : Bounds
+pointFormatBounds = bounded 1 255
+
+-- | `protocol_name_list<2..2^16-1>` (RFC 7301 § 3.1).
+protocolListBounds : Bounds
+protocolListBounds = bounded 2 65535
+
+-- | `ProtocolName<1..2^8-1>` (RFC 7301 § 3.1).
+protocolBounds : Bounds
+protocolBounds = bounded 1 255
+
+-- | `renegotiated_connection<0..255>` (RFC 5746 § 3.2).
+renegotiatedBounds : Bounds
+renegotiatedBounds = bounded 0 255
 
 -- # The extension block
 
@@ -378,6 +449,102 @@ serverNamesBytes (host :: _) = do
       "name_type"
       hostName
       "a list holds one host_name entry")
+
+-- ## ec_point_formats
+
+-- | The point formats of an ec_point_formats body (RFC 8422 § 5.1.2), all kept.
+export
+ecPointFormats : Bytes -> Result CodecError (List Int)
+ecPointFormats body = do
+  (formats, rest) <- opaqueVector
+    "ec_point_format_list"
+    pointFormatBounds
+    (readerOf body)
+  finish "ec_point_format_list" rest
+  Ok (toList (B.toArray formats))
+
+-- | An ec_point_formats body.
+export
+ecPointFormatsBytes : List Int -> Result CodecError Bytes
+ecPointFormatsBytes formats = do
+  pieces <- encodeEach
+    (uint8Bytes "ec_point_format")
+    (prefixWidth pointFormatBounds)
+    formats
+  vectorBytes "ec_point_format_list" pointFormatBounds (B.concat pieces)
+
+-- ## application_layer_protocol_negotiation
+
+-- | The names of an ALPN body (RFC 7301 § 3.1), as a ClientHello offers them.
+export
+alpnProtocols : Bytes -> Result CodecError (List Bytes)
+alpnProtocols body = do
+  (names, rest) <- vector
+    "protocol_name_list"
+    protocolListBounds
+    (readerOf body)
+  protocols <- readEach (opaqueVector "protocol_name" protocolBounds) names
+  finish "protocol_name_list" rest
+  Ok protocols
+
+{- | The one name a ServerHello's ALPN body holds (RFC 7301 § 3.1): a list of
+   another size is refused. -}
+export
+alpnSelected : Bytes -> Result CodecError Bytes
+alpnSelected body = do
+  names <- alpnProtocols body
+  match names
+    [name] => Ok name
+    _ =>
+      Err
+        (ForbiddenValue
+          0
+          "protocol_name_list"
+          (length names)
+          "a ServerHello names exactly one protocol (RFC 7301 section 3.1)")
+
+-- | An ALPN body of the names given, each one to 255 bytes.
+export
+alpnProtocolsBytes : List Bytes -> Result CodecError Bytes
+alpnProtocolsBytes names = do
+  pieces <- encodeEach
+    (vectorBytes "protocol_name" protocolBounds)
+    (prefixWidth protocolListBounds)
+    names
+  vectorBytes "protocol_name_list" protocolListBounds (B.concat pieces)
+
+-- ## extended_master_secret
+
+-- | `Ok` when the data of an extended_master_secret extension is empty
+-- (RFC 7627 § 5.1).
+export
+extendedMasterSecretBody : Bytes -> Result CodecError Unit
+extendedMasterSecretBody body = emptyBody "extended_master_secret" body
+
+-- | The data of an extended_master_secret extension: none.
+export
+extendedMasterSecretBytes : Bytes
+extendedMasterSecretBytes = empty
+
+-- ## renegotiation_info
+
+-- | The `renegotiated_connection` of a renegotiation_info body (RFC 5746
+-- § 3.2): empty in an initial handshake.
+export
+renegotiatedConnection : Bytes -> Result CodecError Bytes
+renegotiatedConnection body = do
+  (connection, rest) <- opaqueVector
+    "renegotiated_connection"
+    renegotiatedBounds
+    (readerOf body)
+  finish "renegotiated_connection" rest
+  Ok connection
+
+-- | A renegotiation_info body holding `connection`.
+export
+renegotiationInfoBytes : Bytes -> Result CodecError Bytes
+renegotiationInfoBytes connection =
+  vectorBytes "renegotiated_connection" renegotiatedBounds connection
 
 -- ## supported_groups, signature_algorithms, supported_versions
 

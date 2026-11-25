@@ -51,7 +51,8 @@ import lib.drive.{
   phaseAfter,
   stepCell,
 }
-import lib.engine.{Ending(..), Engine, Output(..)}
+import lib.client_hello.{Version(..)}
+import lib.engine.{Config(..), Ending(..), Engine, Output(..), configFor}
 import lib.handshake.{HandshakeType(..)}
 import lib.handshake_rules.{
   Arrival(..),
@@ -620,6 +621,29 @@ test "domain: checkedOptions refuses each field no connection can use, and passe
         (checkedWith (o => { o | operationTimeout = millis -5 })),
     ),
   ]
+
+test "domain: the options default to the floor and the ALPN names of the engine's configuration, and checkedOptions passes a pinned floor and ALPN names" =
+  let defaults : Config = configFor []
+  expectAll [
+    expectEqual defaults.minimumVersion defaultConnectOptions.minimumVersion,
+    expectEqual defaults.alpnProtocols defaultConnectOptions.alpnProtocols,
+    expectEqual Tls12 defaultConnectOptions.minimumVersion,
+    expectEqual [] defaultConnectOptions.alpnProtocols,
+    expectEqual
+      (Ok (Tls13, ["h2", "http/1.1"]))
+      (map floorAndNames (checkedWith pinnedWithNames)),
+  ]
+
+-- | The options with a floor of TLS 1.3 and two ALPN names.
+pinnedWithNames : ConnectOptions -> ConnectOptions
+pinnedWithNames o = { o |
+  minimumVersion = Tls13,
+  alpnProtocols = ["h2", "http/1.1"],
+}
+
+-- | The floor and the ALPN names of the options.
+floorAndNames : ConnectOptions -> (Version, List String)
+floorAndNames o = (o.minimumVersion, o.alpnProtocols)
 
 -- # What a session hands out
 

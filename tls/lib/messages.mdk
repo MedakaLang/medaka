@@ -38,6 +38,11 @@
 
    # Reading and writing
 
+   The four types of RFC 5246 that TLS 1.3 dropped (hello_request,
+   server_key_exchange, server_hello_done, client_key_exchange) are read by
+   `lib.messages12`; here a frame of one of them is refused as
+   unexpected_message, as is the synthetic message_hash.
+
    `messageOf` reads from a frame's `encoding` alone, never from its `body`,
    so an offset of an error is an offset into the encoding and the header is
    bytes 0 to 3. A frame is what `lib.handshake` gives, but `Frame` is
@@ -260,6 +265,7 @@ ticketExtensionBounds = bounded 0 65534
 
 {- | The window of a frame's body, after the four header bytes of its
    encoding, when the header is the one the frame's type and length give. -}
+export
 bodyReader : Frame -> Result CodecError Reader
 bodyReader frame = do
   (_, afterHeader) <- fixed
@@ -482,7 +488,18 @@ messageOf hashLength frame = do
     CertificateVerifyType => map CertificateVerifyMessage (certificateVerify r)
     FinishedType => map FinishedMessage (finished hashLength r)
     KeyUpdateType => map KeyUpdateMessage (keyUpdate r)
-    MessageHashType => Err (UnexpectedHandshakeType 0 "msg_type" 254)
+    HelloRequestType => unexpectedType frame
+    ServerKeyExchangeType => unexpectedType frame
+    ServerHelloDoneType => unexpectedType frame
+    ClientKeyExchangeType => unexpectedType frame
+    MessageHashType => unexpectedType frame
+
+-- | The refusal of a frame whose type the reader does not read: it names the
+-- type's code, and its alert is unexpected_message.
+export
+unexpectedType : Frame -> Result CodecError a
+unexpectedType frame =
+  Err (UnexpectedHandshakeType 0 "msg_type" (handshakeTypeCode frame.msgType))
 
 -- # Writing
 

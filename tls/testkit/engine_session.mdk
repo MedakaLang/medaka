@@ -5,7 +5,8 @@
    out of the text and bytes a recording holds (the anchors, the time, the
    host, the entropy), whether the recording is the loopback fixture
    (`testkit.engine_fixture`), a session of `testkit.record_engine` or a
-   constructed one.
+   constructed one. `pinnedConfig`, `pinnedHello` and `startedOf` are the one
+   place the version floor of a test that recorded TLS 1.3 alone is set.
 
    `seenOf` turns an `Output` into a value a test compares, `recordsIn` cuts
    a stream into its whole records with their offsets, and `closedInputs` is
@@ -25,9 +26,15 @@ import x509.lib.chain.{PathRefusal(..), pathCertificates}
 import x509.lib.names.{ServerIdentity, serverIdentity}
 import xcrypto.lib.hkdf.{Prk}
 import xcrypto.testkit.wycheproof.{asBytes}
-import lib.client_hello.{HandshakeEntropy, handshakeEntropy}
+import lib.client_hello.{
+  HandshakeEntropy,
+  Version(..),
+  clientHelloMessage,
+  handshakeEntropy,
+}
+import lib.codec_error.{CodecError}
 import lib.engine.{
-  Config,
+  Config(..),
   Ending(..),
   Engine,
   Input(..),
@@ -75,10 +82,38 @@ export
 startedUnder : Config -> Start -> (Engine, List Output)
 startedUnder config s = start config s.seed s.clock s.peerIdentity
 
--- | The engine of `start` that trusts its anchors, and its first outputs.
+-- # The pin
+
+{- | The floor of a test whose recording or oracle offered TLS 1.3 alone (an
+   `s_client -tls1_3`, a recorded session, RFC 8448) or whose title claims a
+   verdict only TLS 1.3 gives. A recorded server flight is sealed under keys
+   derived from the ClientHello it answered, so the hello a test starts an
+   engine with is the pinned one. Every other test keeps the default floor of
+   `configFor`. -}
+export
+pinnedFloor : Version
+pinnedFloor = Tls13
+
+-- | The configuration of `anchors` under the pin: TLS 1.3 alone, no ALPN.
+export
+pinnedConfig : List Certificate -> Config
+pinnedConfig anchors = { configFor anchors | minimumVersion = pinnedFloor }
+
+-- | The framed ClientHello of the pin for `identity` and `entropy` with
+-- `cookie`, as the engine of `pinnedConfig` sends it.
+export
+pinnedHello : ServerIdentity ->
+  HandshakeEntropy ->
+  Option Bytes ->
+  Result CodecError Bytes
+pinnedHello identity entropy cookie =
+  clientHelloMessage pinnedFloor [] identity entropy cookie
+
+-- | The engine of `start` under the pin that trusts its anchors, and its
+-- first outputs.
 export
 startedOf : Start -> (Engine, List Output)
-startedOf s = startedUnder (configFor s.roots) s
+startedOf s = startedUnder (pinnedConfig s.roots) s
 
 -- | `check` of what was read, or the failure to read it.
 export

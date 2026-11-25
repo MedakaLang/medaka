@@ -25,7 +25,7 @@ import x509.lib.names.{ServerIdentity}
 import x509.lib.signature.{SignatureRefusal(..)}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..), fatal}
-import lib.client_hello.{HandshakeEntropy, clientHelloMessage}
+import lib.client_hello.{HandshakeEntropy}
 import lib.codec_error.{CodecError(..)}
 import lib.engine.{
   Config(..),
@@ -35,7 +35,6 @@ import lib.engine.{
   Input(..),
   Negotiated(..),
   Output(..),
-  configFor,
   defaultEngineLimits,
   start,
   step,
@@ -75,6 +74,8 @@ import testkit.engine_session.{
   Start,
   closedInputs,
   endingIn,
+  pinnedConfig,
+  pinnedHello,
   startFrom,
   withLoaded,
 }
@@ -105,7 +106,7 @@ setupFor : Start -> Result String Setup
 setupFor at = do
   hello <- mapErr
     (why => "the ClientHello is refused: \{debug why}")
-    (clientHelloMessage at.peerIdentity at.seed None)
+    (pinnedHello at.peerIdentity at.seed None)
   offer <- mapErr (why => "the offer is refused: \{debug why}") (offerOf hello)
   Ok Setup {
     entropy = at.seed,
@@ -158,10 +159,10 @@ begin config setup =
   let (engine, first) = start config setup.entropy setup.time setup.identity
   Played { engine = engine, last = first, steps = [first] }
 
--- | The engine of `setup` under the default bounds and its anchors.
+-- | The engine of `setup` under the pin, the default bounds and its anchors.
 export
 fresh : Setup -> Played
-fresh setup = begin (configFor setup.anchors) setup
+fresh setup = begin (pinnedConfig setup.anchors) setup
 
 -- | `played` after one input.
 export

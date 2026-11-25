@@ -1,0 +1,680 @@
+{- | `lib.messages12`: the handshake messages of a TLS 1.2 server (RFC 5246
+   § 7.4, RFC 8422 § 5.4) read from a frame, and the three a TLS 1.2 client
+   writes.
+
+   Every input is built by `testkit.build` from parts, so no message is typed
+   as hex and the bytes graded are not produced by the code under test; each
+   expected value is worked by hand from the structures below. RFC 8446 is
+   the only RFC text vendored on this box (`test/vectors/rfc8446.txt`), so
+   the clauses of RFC 5246 and RFC 8422 are quoted from memory:
+
+   - § 7.4.1.1 and § 7.4.5: `struct { } HelloRequest;` and
+     `struct { } ServerHelloDone;`, no body.
+   - § 7.4.2: `opaque ASN.1Cert<1..2^24-1>;` and
+     `ASN.1Cert certificate_list<0..2^24-1>;`.
+   - RFC 8422 § 5.4: a ServerKeyExchange is `ServerECDHParams params` then
+     the digitally-signed part: `curve_type` (`named_curve(3)`), the
+     `NamedCurve`, `opaque point <1..2^8-1>`, then the signature algorithm
+     (two bytes) and `opaque signature<0..2^16-1>`.
+   - § 7.4.4: `ClientCertificateType certificate_types<1..2^8-1>;`
+     `SignatureAndHashAlgorithm supported_signature_algorithms<2..2^16-2>;`
+     `DistinguishedName certificate_authorities<0..2^16-1>;` with
+     `opaque DistinguishedName<1..2^16-1>;`.
+   - § 7.4.9: `verify_data` is 12 bytes.
+   - RFC 8422 § 5.7: a ClientKeyExchange holds `opaque point <1..2^8-1>`.
+
+   Each refusal sits beside the accepted input one step away, and holds the
+   alert of its class. The rows titled `domain:` are pure and run under both
+   engines; the timed row is `scaling:`, native only. -}
+import bytes.{Bytes}
+import bytes as B
+import test.{expectAll, expectEqual}
+import testkit.build.{
+  handshakeOf,
+  none,
+  prefixed,
+  u16s,
+  uint16,
+  uint8,
+  vectorOf,
+}
+import testkit.codec.{
+  forbidden,
+  forbiddenAt,
+  frameOf,
+  unencodable,
+  unencodableAt,
+}
+import x509.testkit.shared.{expectLinear}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows, pattern}
+import lib.alert.{AlertDescription(..)}
+import lib.codec_error.{CodecError(..), alertOf}
+import lib.handshake.{Frame(..), HandshakeType(..)}
+import lib.messages12.{
+  CertificateAsk12(..),
+  KeyExchange12(..),
+  Message12(..),
+  certificateBytes12,
+  clientKeyExchangeBytes,
+  finishedBytes12,
+  messageOf12,
+  verifyDataLength,
+}
+
+-- # Reading a frame
+
+-- | The message in the bytes `enc`.
+readMsg : Bytes -> Result CodecError Message12
+readMsg enc = flatMap messageOf12 (frameOf enc)
+
+-- | The alert the refusal of the bytes `enc` sends; a message that was read
+-- is a failure.
+alertOfRead : Bytes -> Result String AlertDescription
+alertOfRead enc = match readMsg enc
+  Err e => Ok (alertOf e)
+  Ok m => Err "a message was read: \{debug m}"
+
+-- # HelloRequest and ServerHelloDone
+
+test "domain: a HelloRequest and a ServerHelloDone have no body, and a body of one byte is over the bound of their types" = expectRows
+  [
+    (
+      "00 00 00 00",
+      expectEqual (Ok HelloRequest12) (readMsg (handshakeOf 0 none)),
+    ),
+    (
+      "0e 00 00 00",
+      expectEqual (Ok ServerHelloDone12) (readMsg (handshakeOf 14 none)),
+    ),
+    (
+      "a HelloRequest of one byte",
+      expectEqual
+        (Err (MessageTooLarge 1 "length" 1 0))
+        (readMsg (handshakeOf 0 (asBytes [0]))),
+    ),
+    (
+      "a ServerHelloDone of one byte",
+      expectEqual
+        (Err (MessageTooLarge 1 "length" 1 0))
+        (readMsg (handshakeOf 14 (asBytes [0]))),
+    ),
+  ]
+
+-- # Certificate
+
+-- | A Certificate body of the certificates `certs`.
+certificateBody12 : List Bytes -> Bytes
+certificateBody12 certs = vectorOf 3 (B.concat (map (vectorOf 3) certs))
+
+test "domain: a Certificate is a list of 0 to 2^24 - 1 bytes of certificates of one to 2^24 - 1 bytes, read in order" = expectRows
+  [
+    (
+      "two certificates",
+      expectEqual
+        (Ok (Certificate12 [pattern 1 5, pattern 2 7]))
+        (readMsg
+          (handshakeOf 11 (certificateBody12 [pattern 1 5, pattern 2 7]))),
+    ),
+    (
+      "one certificate of one byte (the floor)",
+      expectEqual
+        (Ok (Certificate12 [asBytes [9]]))
+        (readMsg (handshakeOf 11 (certificateBody12 [asBytes [9]]))),
+    ),
+    (
+      "an empty list, as a client with no certificate sends",
+      expectEqual
+        (Ok (Certificate12 []))
+        (readMsg (handshakeOf 11 (certificateBody12 []))),
+    ),
+    (
+      "an empty certificate",
+      expectEqual
+        (Err (LengthOutOfRange 7 "asn1_cert" 0 1 16777215))
+        (readMsg (handshakeOf 11 (certificateBody12 [none]))),
+    ),
+    (
+      "a certificate declaring 5 bytes with 2 left in the list",
+      expectEqual
+        (Err (Truncated 7 "asn1_cert" 8 5))
+        (readMsg (handshakeOf 11 (vectorOf 3 (prefixed 3 5 (pattern 1 2))))),
+    ),
+    (
+      "a byte after the list",
+      expectEqual
+        (Err (TrailingBytes 15 "Certificate"))
+        (readMsg
+          (handshakeOf
+            11
+            (B.concat [certificateBody12 [pattern 1 5], asBytes [0xaa]]))),
+    ),
+    (
+      "a list declaring 100 bytes with 4 present",
+      expectEqual
+        (Err (Truncated 4 "certificate_list" 103 7))
+        (readMsg (handshakeOf 11 (prefixed 3 100 (pattern 1 4)))),
+    ),
+    (
+      "no byte at all",
+      expectEqual
+        (Err (Truncated 4 "certificate_list" 3 0))
+        (readMsg (handshakeOf 11 none)),
+    ),
+    (
+      "the Certificate of TLS 1.3, a request context of no bytes and an empty list",
+      expectEqual
+        (Err (TrailingBytes 7 "Certificate"))
+        (readMsg (handshakeOf 11 (B.concat [vectorOf 1 none, vectorOf 3 none]))),
+    ),
+  ]
+
+-- # ServerKeyExchange
+
+-- | A point of an X25519 share.
+point32 : Bytes
+point32 = pattern 3 32
+
+-- | The `ServerECDHParams` of a named curve: the curve type, the group and the
+-- point behind a one-byte length.
+paramsOf : Int -> Bytes -> Bytes
+paramsOf group point = B.concat [uint8 3, uint16 group, vectorOf 1 point]
+
+-- | A ServerKeyExchange body: the params, then the scheme and the signature.
+skeBody : Int -> Bytes -> Int -> Bytes -> Bytes
+skeBody group point scheme sig =
+  B.concat [paramsOf group point, uint16 scheme, vectorOf 2 sig]
+
+test "domain: a ServerKeyExchange reads one named curve, its point, a scheme and a signature, and keeps the bytes the signature covers after the randoms" = expectRows
+  [
+    (
+      "x25519, a 32-byte point, scheme 0x0804, a 256-byte signature",
+      expectEqual
+        (Ok
+          (ServerKeyExchange12 KeyExchange12 {
+            ecdheGroup = 0x001d,
+            ecdhePoint = point32,
+            ecdheScheme = 0x0804,
+            ecdheSignature = pattern 4 256,
+            ecdheParams = paramsOf 0x001d point32,
+          }))
+        (readMsg
+          (handshakeOf 12 (skeBody 0x001d point32 0x0804 (pattern 4 256)))),
+    ),
+    (
+      "secp256r1 with a 65-byte point: the group is kept for the engine to judge",
+      expectEqual
+        (Ok
+          (ServerKeyExchange12 KeyExchange12 {
+            ecdheGroup = 0x0017,
+            ecdhePoint = pattern 5 65,
+            ecdheScheme = 0x0403,
+            ecdheSignature = pattern 6 70,
+            ecdheParams = paramsOf 0x0017 (pattern 5 65),
+          }))
+        (readMsg
+          (handshakeOf
+            12
+            (skeBody 0x0017 (pattern 5 65) 0x0403 (pattern 6 70)))),
+    ),
+    (
+      "an empty signature",
+      expectEqual
+        (Ok
+          (ServerKeyExchange12 KeyExchange12 {
+            ecdheGroup = 0x001d,
+            ecdhePoint = point32,
+            ecdheScheme = 0x0804,
+            ecdheSignature = none,
+            ecdheParams = paramsOf 0x001d point32,
+          }))
+        (readMsg (handshakeOf 12 (skeBody 0x001d point32 0x0804 none))),
+    ),
+    (
+      "curve_type explicit_prime (1)",
+      expectEqual
+        (Err (forbiddenAt 4 "curve_type" 1))
+        (forbidden
+          (readMsg
+            (handshakeOf
+              12
+              (B.concat [uint8 1, uint16 0x001d, vectorOf 1 point32])))),
+    ),
+    (
+      "curve_type 255",
+      expectEqual
+        (Err (forbiddenAt 4 "curve_type" 255))
+        (forbidden
+          (readMsg
+            (handshakeOf
+              12
+              (B.concat [uint8 255, uint16 0x001d, vectorOf 1 point32])))),
+    ),
+    (
+      "an empty point",
+      expectEqual
+        (Err (LengthOutOfRange 7 "point" 0 1 255))
+        (readMsg (handshakeOf 12 (skeBody 0x001d none 0x0804 (pattern 4 8)))),
+    ),
+    (
+      "no scheme after the point",
+      expectEqual
+        (Err (Truncated 40 "algorithm" 2 0))
+        (readMsg (handshakeOf 12 (paramsOf 0x001d point32))),
+    ),
+    (
+      "a signature declaring 5 bytes with 2 present",
+      expectEqual
+        (Err (Truncated 42 "signature" 7 4))
+        (readMsg
+          (handshakeOf
+            12
+            (B.concat [
+              paramsOf 0x001d point32,
+              uint16 0x0804,
+              prefixed 2 5 (pattern 1 2),
+            ]))),
+    ),
+    (
+      "a byte after the signature",
+      expectEqual
+        (Err (TrailingBytes 44 "ServerKeyExchange"))
+        (readMsg
+          (handshakeOf
+            12
+            (B.concat [skeBody 0x001d point32 0x0804 none, asBytes [0xaa]]))),
+    ),
+    (
+      "no byte at all",
+      expectEqual
+        (Err (Truncated 4 "curve_type" 1 0))
+        (readMsg (handshakeOf 12 none)),
+    ),
+  ]
+
+-- | The body bound of a ServerKeyExchange of X25519 and a signature as long
+-- as an RSA modulus of 8192 bits: the params (1 + 2 + 1 + 32), the scheme (2),
+-- the signature's length (2) and the signature (8192 / 8).
+skeBound : Int
+skeBound = 36 + 2 + 2 + 1024
+
+test "domain: a ServerKeyExchange of X25519 and an 8192-bit RSA signature is read, and one byte more is over the bound of its type" = expectRows
+  [
+    (
+      "the body at the bound",
+      expectEqual
+        (Ok skeBound)
+        (map
+          (_ => B.length (skeBody 0x001d point32 0x0804 (pattern 7 1024)))
+          (readMsg
+            (handshakeOf 12 (skeBody 0x001d point32 0x0804 (pattern 7 1024))))),
+    ),
+    (
+      "one byte over the bound",
+      expectEqual
+        (Err (MessageTooLarge 1 "length" (skeBound + 1) skeBound))
+        (readMsg
+          (handshakeOf 12 (skeBody 0x001d point32 0x0804 (pattern 7 1025)))),
+    ),
+  ]
+
+-- # CertificateRequest
+
+-- | A CertificateRequest body of the types, schemes and authorities given.
+requestBody : List Int -> List Int -> List Bytes -> Bytes
+requestBody types schemes authorities = B.concat [
+  vectorOf 1 (asBytes types),
+  vectorOf 2 (u16s schemes),
+  vectorOf 2 (B.concat (map (vectorOf 2) authorities)),
+]
+
+test "domain: a CertificateRequest reads its types, its schemes and its authorities, and refuses each vector outside its bounds, cut, or followed by a byte" = expectRows
+  [
+    (
+      "two types, two schemes and two authorities",
+      expectEqual
+        (Ok
+          (CertificateRequest12 CertificateAsk12 {
+            askTypes = [1, 64],
+            askSchemes = [0x0403, 0x0804],
+            askAuthorities = [pattern 4 5, pattern 5 9],
+          }))
+        (readMsg
+          (handshakeOf
+            13
+            (requestBody [1, 64] [0x0403, 0x0804] [pattern 4 5, pattern 5 9]))),
+    ),
+    (
+      "one type, one scheme and no authority (the floors)",
+      expectEqual
+        (Ok
+          (CertificateRequest12 CertificateAsk12 {
+            askTypes = [1],
+            askSchemes = [0x0403],
+            askAuthorities = [],
+          }))
+        (readMsg (handshakeOf 13 (requestBody [1] [0x0403] []))),
+    ),
+    (
+      "no certificate type",
+      expectEqual
+        (Err (LengthOutOfRange 4 "certificate_types" 0 1 255))
+        (readMsg (handshakeOf 13 (requestBody [] [0x0403] []))),
+    ),
+    (
+      "no scheme",
+      expectEqual
+        (Err (LengthOutOfRange 6 "supported_signature_algorithms" 0 2 65534))
+        (readMsg (handshakeOf 13 (requestBody [1] [] []))),
+    ),
+    (
+      "a scheme list of three bytes",
+      expectEqual
+        (Err (PartialElement 6 "supported_signature_algorithms" 3 2))
+        (readMsg
+          (handshakeOf
+            13
+            (B.concat [
+              vectorOf 1 (asBytes [1]),
+              vectorOf 2 (asBytes [4, 3, 8]),
+              vectorOf 2 none,
+            ]))),
+    ),
+    (
+      "an authority of no bytes",
+      expectEqual
+        (Err (LengthOutOfRange 12 "distinguished_name" 0 1 65535))
+        (readMsg (handshakeOf 13 (requestBody [1] [0x0403] [none]))),
+    ),
+    (
+      "an authority declaring 9 bytes with 3 present",
+      expectEqual
+        (Err (Truncated 12 "distinguished_name" 11 5))
+        (readMsg
+          (handshakeOf
+            13
+            (B.concat [
+              vectorOf 1 (asBytes [1]),
+              vectorOf 2 (u16s [0x0403]),
+              vectorOf 2 (prefixed 2 9 (pattern 1 3)),
+            ]))),
+    ),
+    (
+      "a byte after the authorities",
+      expectEqual
+        (Err (TrailingBytes 12 "CertificateRequest"))
+        (readMsg
+          (handshakeOf
+            13
+            (B.concat [requestBody [1] [0x0403] [], asBytes [0xaa]]))),
+    ),
+    (
+      "the CertificateRequest of TLS 1.3, an empty context and an extension block",
+      expectEqual
+        (Err (LengthOutOfRange 4 "certificate_types" 0 1 255))
+        (readMsg
+          (handshakeOf
+            13
+            (B.concat [
+              vectorOf 1 none,
+              vectorOf
+                2
+                (B.concat [uint16 13, vectorOf 2 (vectorOf 2 (u16s [0x0403]))]),
+            ]))),
+    ),
+  ]
+
+-- # Finished
+
+test "domain: a Finished is exactly 12 bytes of verify data, and 11, 13 and the 32 of TLS 1.3 are refused" = expectRows
+  [
+    (
+      "12 bytes",
+      expectEqual
+        (Ok (Finished12 (pattern 1 12)))
+        (readMsg (handshakeOf 20 (pattern 1 12))),
+    ),
+    (
+      "11 bytes",
+      expectEqual
+        (Err (Truncated 4 "verify_data" 12 11))
+        (readMsg (handshakeOf 20 (pattern 1 11))),
+    ),
+    (
+      "13 bytes",
+      expectEqual
+        (Err (TrailingBytes 16 "Finished"))
+        (readMsg (handshakeOf 20 (pattern 1 13))),
+    ),
+    (
+      "32 bytes, the verify data of TLS 1.3",
+      expectEqual
+        (Err (TrailingBytes 16 "Finished"))
+        (readMsg (handshakeOf 20 (pattern 1 32))),
+    ),
+    (
+      "no byte",
+      expectEqual
+        (Err (Truncated 4 "verify_data" 12 0))
+        (readMsg (handshakeOf 20 none)),
+    ),
+  ]
+
+-- # The types a TLS 1.2 server does not send
+
+-- | A frame of the synthetic message_hash type, which no joiner gives.
+hashFrame : Frame
+hashFrame = Frame {
+  msgType = MessageHashType,
+  body = pattern 1 32,
+  encoding = handshakeOf 254 (pattern 1 32),
+}
+
+-- | The types of the rows below, which a TLS 1.2 server's reader refuses.
+refusedTypes : List Int
+refusedTypes = [1, 2, 4, 5, 8, 15, 16, 24]
+
+test "domain: a message of a type only TLS 1.3 uses, a ClientHello, a ServerHello and a ClientKeyExchange are unexpected_message in a TLS 1.2 handshake, beside the messages that are read" =
+  let byType =
+    map
+      (code => (
+        "type \{intToString code}",
+        expectEqual
+          (Err (UnexpectedHandshakeType 0 "msg_type" code))
+          (readMsg (handshakeOf code none)),
+      ))
+      refusedTypes
+  expectRows
+    (byType
+      ++ [
+        (
+          "message_hash (254), as a frame by hand",
+          expectEqual
+            (Err (UnexpectedHandshakeType 0 "msg_type" 254))
+            (messageOf12 hashFrame),
+        ),
+        (
+          "certificate_status (22), which no joiner gives",
+          expectEqual
+            (Err (UnexpectedHandshakeType 0 "msg_type" 22))
+            (readMsg (handshakeOf 22 none)),
+        ),
+        (
+          "beside them: the empty ServerHelloDone is read",
+          expectEqual (Ok ServerHelloDone12) (readMsg (handshakeOf 14 none)),
+        ),
+      ])
+
+-- # The alert of each refusal
+
+test "domain: a message cut short, empty where it may not be, partial or followed by a byte is decode_error; a curve a rule forbids is illegal_parameter; a message of another type is unexpected_message" = expectRows
+  [
+    (
+      "Certificate, cut",
+      expectEqual
+        (Ok DecodeError)
+        (alertOfRead (handshakeOf 11 (prefixed 3 100 (pattern 1 4)))),
+    ),
+    (
+      "Certificate, an empty certificate",
+      expectEqual
+        (Ok DecodeError)
+        (alertOfRead (handshakeOf 11 (certificateBody12 [none]))),
+    ),
+    (
+      "ServerKeyExchange, an explicit curve",
+      expectEqual
+        (Ok IllegalParameter)
+        (alertOfRead
+          (handshakeOf
+            12
+            (B.concat [uint8 1, uint16 0x001d, vectorOf 1 point32]))),
+    ),
+    (
+      "ServerKeyExchange, no scheme",
+      expectEqual
+        (Ok DecodeError)
+        (alertOfRead (handshakeOf 12 (paramsOf 0x001d point32))),
+    ),
+    (
+      "ServerKeyExchange, over the bound",
+      expectEqual
+        (Ok DecodeError)
+        (alertOfRead
+          (handshakeOf 12 (skeBody 0x001d point32 0x0804 (pattern 7 1025)))),
+    ),
+    (
+      "CertificateRequest, a scheme list of three bytes",
+      expectEqual
+        (Ok DecodeError)
+        (alertOfRead
+          (handshakeOf
+            13
+            (B.concat [
+              vectorOf 1 (asBytes [1]),
+              vectorOf 2 (asBytes [4, 3, 8]),
+              vectorOf 2 none,
+            ]))),
+    ),
+    (
+      "Finished, 13 bytes",
+      expectEqual (Ok DecodeError) (alertOfRead (handshakeOf 20 (pattern 1 13))),
+    ),
+    (
+      "ServerHelloDone with a body",
+      expectEqual (Ok DecodeError) (alertOfRead (handshakeOf 14 (asBytes [0]))),
+    ),
+    (
+      "a NewSessionTicket",
+      expectEqual (Ok UnexpectedMessage) (alertOfRead (handshakeOf 4 none)),
+    ),
+    (
+      "a ClientKeyExchange",
+      expectEqual (Ok UnexpectedMessage) (alertOfRead (handshakeOf 16 none)),
+    ),
+  ]
+
+-- # Writing
+
+test "domain: a ClientKeyExchange is the point behind a one-byte length, of one to 255 bytes" = expectRows
+  [
+    (
+      "a 32-byte point",
+      expectEqual
+        (Ok (handshakeOf 16 (vectorOf 1 point32)))
+        (clientKeyExchangeBytes point32),
+    ),
+    (
+      "a point of one byte (the floor)",
+      expectEqual
+        (Ok (handshakeOf 16 (vectorOf 1 (asBytes [7]))))
+        (clientKeyExchangeBytes (asBytes [7])),
+    ),
+    (
+      "a point of 255 bytes (the ceiling)",
+      expectEqual
+        (Ok (handshakeOf 16 (vectorOf 1 (pattern 1 255))))
+        (clientKeyExchangeBytes (pattern 1 255)),
+    ),
+    (
+      "an empty point",
+      expectEqual
+        (Err (unencodableAt 4 "point" 0))
+        (unencodable (clientKeyExchangeBytes none)),
+    ),
+    (
+      "a point of 256 bytes",
+      expectEqual
+        (Err (unencodableAt 4 "point" 256))
+        (unencodable (clientKeyExchangeBytes (pattern 1 256))),
+    ),
+  ]
+
+test "domain: a Certificate is written as the reader reads it, and an empty one is the message of a client with no certificate" = expectRows
+  [
+    (
+      "no certificate",
+      expectEqual
+        (Ok (handshakeOf 11 (vectorOf 3 none)))
+        (certificateBytes12 []),
+    ),
+    (
+      "two certificates",
+      expectEqual
+        (Ok (handshakeOf 11 (certificateBody12 [pattern 1 5, pattern 2 7])))
+        (certificateBytes12 [pattern 1 5, pattern 2 7]),
+    ),
+    (
+      "two certificates, read back",
+      expectEqual
+        (Ok (Certificate12 [pattern 1 5, pattern 2 7]))
+        (certificateBytes12 [pattern 1 5, pattern 2 7] |> flatMap readMsg),
+    ),
+    (
+      "an empty certificate",
+      expectEqual
+        (Err (unencodableAt 7 "asn1_cert" 0))
+        (unencodable (certificateBytes12 [none])),
+    ),
+    (
+      "an empty certificate after a whole one",
+      expectEqual
+        (Err (unencodableAt 15 "asn1_cert" 0))
+        (unencodable (certificateBytes12 [pattern 1 5, none])),
+    ),
+  ]
+
+test "domain: a Finished is written as the reader reads it, of exactly 12 bytes" = expectAll
+  [
+    expectEqual 12 verifyDataLength,
+    expectEqual
+      (Ok (handshakeOf 20 (pattern 1 12)))
+      (finishedBytes12 (pattern 1 12)),
+    expectEqual
+      (Ok (Finished12 (pattern 1 12)))
+      (finishedBytes12 (pattern 1 12) |> flatMap readMsg),
+    expectEqual
+      (Err (unencodableAt 4 "verify_data" 11))
+      (unencodable (finishedBytes12 (pattern 1 11))),
+    expectEqual
+      (Err (unencodableAt 4 "verify_data" 13))
+      (unencodable (finishedBytes12 (pattern 1 13))),
+  ]
+
+-- # Scaling
+
+-- | A Certificate message of `n` certificates of one byte each.
+manyCertificates : Int -> Bytes
+manyCertificates n =
+  handshakeOf 11 (certificateBody12 (map (_ => asBytes [7]) [0..n]))
+
+-- | How many certificates the message read holds.
+countOf : Bytes -> Result CodecError Int
+countOf enc =
+  map
+    (m => match m
+      Certificate12 certs => length certs
+      _ => 0)
+    (readMsg enc)
+
+test "scaling: a Certificate of 2^12 certificates is read in linear time: 4 times the certificates cost under 10 times" =
+  expectLinear manyCertificates countOf (n => Ok n) 4096

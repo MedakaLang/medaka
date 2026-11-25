@@ -50,11 +50,13 @@ test "domain: the named descriptions and their codes are distinct, and only thei
     expectEqual codes (filter (n => isNamed (descriptionOf n)) bytes),
   ]
 
-test "domain: the seven reserved codes and the bytes past the last name read as OtherDescription" =
-  let other = [21, 30, 41, 60, 100, 111, 114, 121, 255]
+test "domain: the six reserved codes without a name and the bytes past the last name read as OtherDescription, and 100 is no_renegotiation" =
+  let other = [21, 30, 41, 60, 111, 114, 121, 255]
   expectAll [
     expectNotEqual [] other,
     expectEqual (map OtherDescription other) (map descriptionOf other),
+    expectEqual NoRenegotiation (descriptionOf 100),
+    expectEqual 100 (descriptionCode NoRenegotiation),
   ]
 
 test "domain: display gives the RFC's name, and an OtherDescription's number" = expectAll
@@ -65,6 +67,7 @@ test "domain: display gives the RFC's name, and an OtherDescription's number" = 
       "bad_certificate_status_response"
       (display BadCertificateStatusResponse),
     expectEqual "no_application_protocol" (display NoApplicationProtocol),
+    expectEqual "no_renegotiation" (display NoRenegotiation),
     expectEqual "21" (display (OtherDescription 21)),
   ]
 

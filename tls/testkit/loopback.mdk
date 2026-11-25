@@ -73,7 +73,6 @@ import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
 import lib.client_hello.{
   EntropyRefusal,
   HandshakeEntropy,
-  clientHelloMessage,
   entropyKey,
   entropySessionId,
   handshakeEntropy,
@@ -139,6 +138,7 @@ import lib.record_protection.{
 import lib.transcript.{Transcript, addMessage, emptyTranscript, transcriptHash}
 import lib.wire.{readerOf, windowBytes}
 import testkit.engine_run.{Transport(..)}
+import testkit.engine_session.{pinnedHello}
 
 -- # Types
 
@@ -476,7 +476,7 @@ handshake : Session e ->
 handshake s identity entropy = do
   let sessionId = entropySessionId entropy
   let priv = entropyKey entropy
-  hello <- mapErr CodecRefused (clientHelloMessage identity entropy None)
+  hello <- mapErr CodecRefused (pinnedHello identity entropy None)
   wire <- plainHandshake hello
   () <- transmit s wire
   serverHelloFrame <- nextFrame s

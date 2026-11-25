@@ -3,14 +3,28 @@
 
    # The offer
 
-   One cipher suite (`TLS_CHACHA20_POLY1305_SHA256`), one group (X25519),
-   TLS 1.3 only, and the signature schemes of `offeredSchemes`. The schemes
-   are the ones `x509.lib.signature` verifies: ECDSA over P-256 and P-384,
-   RSASSA-PSS with SHA-256, SHA-384 and SHA-512, and RSASSA-PKCS1-v1_5 with
-   the same three hashes. The PKCS #1 schemes are offered for the signatures
-   of certificates; a CertificateVerify under one is refused (§ 4.2.3,
-   § 4.4.3). The engine compares what a server selects with these lists, so
-   the offer lives here once.
+   The offer is a function of a version floor (`Version`) and a list of ALPN
+   names (RFC 7301). One group (X25519) is listed and shared in every offer,
+   whatever the floor, and the signature schemes are those of
+   `offeredSchemes`. The schemes are the ones `x509.lib.signature` verifies:
+   ECDSA over P-256 and P-384, RSASSA-PSS with SHA-256, SHA-384 and SHA-512,
+   and RSASSA-PKCS1-v1_5 with the same three hashes. The PKCS #1 schemes are
+   offered for the signatures of certificates; a CertificateVerify under one
+   is refused (§ 4.2.3, § 4.4.3).
+
+   | floor | versions | suites |
+   |---|---|---|
+   | `Tls13` | 0x0304 | `TLS_CHACHA20_POLY1305_SHA256` |
+   | `Tls12` | 0x0304, 0x0303 | that suite, then the two ChaCha20-Poly1305 suites of RFC 7905 |
+
+   The floor `Tls13` with no ALPN names is the ClientHello of a client that
+   speaks TLS 1.3 alone, byte for byte. A floor of `Tls12` adds
+   ec_point_formats (the one format, uncompressed), extended_master_secret
+   (RFC 7627) and renegotiation_info (RFC 5746, empty), the three extensions
+   a TLS 1.2 server of this client's subset must answer. ALPN is offered when
+   the list is not empty, under either floor. The engine compares what a
+   server selects with what the ClientHello it sent holds
+   (`lib.handshake_rules.offerOf`), so the offer lives here once.
 
    # The entropy
 
@@ -24,19 +38,23 @@
 
    # The message
 
-   `clientHelloMessage identity entropy cookie` is the framed handshake
-   message, not a record. Its legacy_version is 0x0303, its one suite and
-   its one compression method (null) are the offer's, and its extensions come
-   in ascending type order:
+   `clientHelloMessage floor protocols identity entropy cookie` is the framed
+   handshake message, not a record. Its legacy_version is 0x0303, its suites
+   and its one compression method (null) are the offer's, and its extensions
+   come in ascending type order:
 
    | type | extension | when |
    |---|---|---|
    | 0 | server_name | a DNS identity, as its text; an IP identity sends none (RFC 6066 § 3) |
    | 10 | supported_groups | always |
+   | 11 | ec_point_formats | the floor is `Tls12` |
    | 13 | signature_algorithms | always |
+   | 16 | application_layer_protocol_negotiation | the ALPN list is not empty |
+   | 23 | extended_master_secret | the floor is `Tls12` |
    | 43 | supported_versions | always |
    | 44 | cookie | the second hello, after a HelloRetryRequest that sent one |
    | 51 | key_share | always: one X25519 entry |
+   | 65281 | renegotiation_info | the floor is `Tls12` |
 
    The second hello of a HelloRetryRequest differs from the first by the
    cookie extension alone, because the retry names no group the offer does
@@ -55,13 +73,21 @@ import lib.codec_error.{CodecError}
 import lib.extensions.{
   Extension(..),
   KeyShareEntry(..),
+  alpnExtension,
+  alpnProtocolsBytes,
   cookieBytes,
   cookieExtension,
+  ecPointFormatsBytes,
+  ecPointFormatsExtension,
   ecdsaSecp256r1Sha256,
   ecdsaSecp384r1Sha384,
+  extendedMasterSecretBytes,
+  extendedMasterSecretExtension,
   keyShareExtension,
   keySharesOfferedBytes,
   namedGroupsBytes,
+  renegotiationInfoBytes,
+  renegotiationInfoExtension,
   rsaPkcs1Sha256,
   rsaPkcs1Sha384,
   rsaPkcs1Sha512,
@@ -74,7 +100,11 @@ import lib.extensions.{
   signatureSchemesBytes,
   supportedGroupsExtension,
   supportedVersionsExtension,
+  tls12,
   tls13,
+  tlsEcdheEcdsaChacha20Poly1305Sha256,
+  tlsEcdheRsaChacha20Poly1305Sha256,
+  uncompressedPoint,
   versionsOfferedBytes,
   x25519,
 }
@@ -87,10 +117,39 @@ import lib.messages.{
 
 -- # The offer
 
--- | The cipher suites the client offers.
+-- | The lowest protocol version a connection may settle on: TLS 1.2 offers
+-- both versions, TLS 1.3 offers its own alone.
+public export data Version = Tls12 | Tls13 deriving (Eq, Debug)
+
+-- | The version as a `uint16` of supported_versions and legacy_version.
 export
-offeredSuites : List Int
-offeredSuites = [tlsChacha20Poly1305Sha256]
+versionCode : Version -> Int
+versionCode Tls12 = tls12
+versionCode Tls13 = tls13
+
+-- | The version as RFC 8446 and RFC 5246 name it.
+export impl Display Version where
+  display Tls12 = "TLS 1.2"
+  display Tls13 = "TLS 1.3"
+
+-- | The cipher suites TLS 1.3 names that the client offers.
+export
+tls13Suites : List Int
+tls13Suites = [tlsChacha20Poly1305Sha256]
+
+-- | The cipher suites of TLS 1.2 that the client offers, ECDSA first.
+export
+tls12Suites : List Int
+tls12Suites = [
+  tlsEcdheEcdsaChacha20Poly1305Sha256,
+  tlsEcdheRsaChacha20Poly1305Sha256,
+]
+
+-- | The cipher suites the client offers under a floor, the TLS 1.3 suite first.
+export
+offeredSuites : Version -> List Int
+offeredSuites Tls13 = tls13Suites
+offeredSuites Tls12 = tls13Suites ++ tls12Suites
 
 -- | The groups the client offers, and the one it sends a key share for.
 export
@@ -111,10 +170,11 @@ offeredSchemes = [
   rsaPkcs1Sha512,
 ]
 
--- | The protocol versions the client offers.
+-- | The protocol versions the client offers under a floor, the highest first.
 export
-offeredVersions : List Int
-offeredVersions = [tls13]
+offeredVersions : Version -> List Int
+offeredVersions Tls13 = [tls13]
+offeredVersions Tls12 = [tls13, tls12]
 
 -- # The entropy
 
@@ -203,18 +263,51 @@ cookieExtensions (Some value) = do
   body <- cookieBytes value
   Ok [extensionOf cookieExtension body]
 
-{- | The framed ClientHello for `identity` with `entropy`; `cookie` is the
-   one a HelloRetryRequest sent, `None` for the first hello. -}
+-- | The ec_point_formats extension of a TLS 1.2 floor: uncompressed only.
+pointFormatExtensions : Version -> Result CodecError (List Extension)
+pointFormatExtensions Tls13 = Ok []
+pointFormatExtensions Tls12 = do
+  body <- ecPointFormatsBytes [uncompressedPoint]
+  Ok [extensionOf ecPointFormatsExtension body]
+
+-- | The extended_master_secret extension of a TLS 1.2 floor.
+masterSecretExtensions : Version -> List Extension
+masterSecretExtensions Tls13 = []
+masterSecretExtensions Tls12 =
+  [extensionOf extendedMasterSecretExtension extendedMasterSecretBytes]
+
+-- | The renegotiation_info extension of a TLS 1.2 floor: an initial
+-- handshake, so an empty renegotiated_connection.
+renegotiationExtensions : Version -> Result CodecError (List Extension)
+renegotiationExtensions Tls13 = Ok []
+renegotiationExtensions Tls12 = do
+  body <- renegotiationInfoBytes empty
+  Ok [extensionOf renegotiationInfoExtension body]
+
+-- | The ALPN extension of the names given; none for no names.
+alpnExtensions : List String -> Result CodecError (List Extension)
+alpnExtensions [] = Ok []
+alpnExtensions protocols = do
+  body <- alpnProtocolsBytes (map B.encodeUtf8 protocols)
+  Ok [extensionOf alpnExtension body]
+
+{- | The framed ClientHello of the offer under `floor` and the ALPN names
+   `protocols`, for `identity` with `entropy`; `cookie` is the one a
+   HelloRetryRequest sent, `None` for the first hello. -}
 export
-clientHelloMessage : ServerIdentity ->
+clientHelloMessage : Version ->
+  List String ->
+  ServerIdentity ->
   HandshakeEntropy ->
   Option Bytes ->
   Result CodecError Bytes
-clientHelloMessage identity entropy cookie = do
+clientHelloMessage floor protocols identity entropy cookie = do
   names <- serverNameExtensions identity
   groups <- namedGroupsBytes offeredGroups
+  formats <- pointFormatExtensions floor
   schemes <- signatureSchemesBytes offeredSchemes
-  versions <- versionsOfferedBytes offeredVersions
+  alpn <- alpnExtensions protocols
+  versions <- versionsOfferedBytes (offeredVersions floor)
   cookies <- cookieExtensions cookie
   shares <- keySharesOfferedBytes [
     KeyShareEntry {
@@ -222,20 +315,23 @@ clientHelloMessage identity entropy cookie = do
       keyExchange = publicKeyBytes (publicKey (entropyKey entropy)),
     },
   ]
+  renegotiation <- renegotiationExtensions floor
   messageBytes
     (ClientHelloMessage ClientHello {
-      legacyVersion = 0x0303,
+      legacyVersion = tls12,
       random = entropyRandom entropy,
       legacySessionId = entropySessionId entropy,
-      cipherSuites = offeredSuites,
+      cipherSuites = offeredSuites floor,
       legacyCompressionMethods = nullCompression,
       extensions =
         names
-          ++ [
-            extensionOf supportedGroupsExtension groups,
-            extensionOf signatureAlgorithmsExtension schemes,
-            extensionOf supportedVersionsExtension versions,
-          ]
+          ++ [extensionOf supportedGroupsExtension groups]
+          ++ formats
+          ++ [extensionOf signatureAlgorithmsExtension schemes]
+          ++ alpn
+          ++ masterSecretExtensions floor
+          ++ [extensionOf supportedVersionsExtension versions]
           ++ cookies
-          ++ [extensionOf keyShareExtension shares],
+          ++ [extensionOf keyShareExtension shares]
+          ++ renegotiation,
     })

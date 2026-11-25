@@ -74,6 +74,23 @@ import lib.alert.{
 decimalToken : String -> Int -> String
 decimalToken name code = "\{name}(\{intToString code})"
 
+{- | The name Appendix B gives a description. no_renegotiation is defined
+   by RFC 5246 § 7.2.2 and RFC 8446 lists its code as `_RESERVED`, so the
+   token held is that of the reserved name: it fixes the code, not the
+   spelling. -}
+descriptionName : AlertDescription -> String
+descriptionName NoRenegotiation = "no_renegotiation_RESERVED"
+descriptionName d = display d
+
+{- | The name Appendix B gives a handshake type: the four types of RFC 5246
+   § 7.4 that TLS 1.3 dropped are listed there with the suffix `_RESERVED`. -}
+handshakeName : HandshakeType -> String
+handshakeName HelloRequestType = "hello_request_RESERVED"
+handshakeName ServerKeyExchangeType = "server_key_exchange_RESERVED"
+handshakeName ServerHelloDoneType = "server_hello_done_RESERVED"
+handshakeName ClientKeyExchangeType = "client_key_exchange_RESERVED"
+handshakeName t = display t
+
 -- | `name(0xHHHH)` with upper-case digits, as Appendix B spells a group or a
 -- signature scheme whose code has no lower-case letter.
 hexToken : String -> Int -> String
@@ -95,8 +112,8 @@ test "alert: each description is a whole token of Appendix B, by its name and it
         (d => (
           display d,
           expectEqual
-            (Some (decimalToken (display d) (descriptionCode d)))
-            (findToken (display d) (descriptionCode d) b),
+            (Some (decimalToken (descriptionName d) (descriptionCode d)))
+            (findToken (descriptionName d) (descriptionCode d) b),
         ))
         namedDescriptions),
   ])
@@ -115,7 +132,7 @@ test "alert: a description with another code than its own is not in Appendix B" 
       (map
         (d => (
           display d,
-          expectNone (findToken (display d) (descriptionCode d + 1) b),
+          expectNone (findToken (descriptionName d) (descriptionCode d + 1) b),
         ))
         namedDescriptions))
 
@@ -139,17 +156,22 @@ test "alert: the two levels are whole tokens of Appendix B and read back" = with
 contentTypes : List ContentType
 contentTypes = [ChangeCipherSpec, AlertContent, Handshake, ApplicationData]
 
--- | Every handshake type, each once, with message_hash.
+-- | Every handshake type, each once, with message_hash and the four types
+-- of TLS 1.2 that TLS 1.3 dropped.
 handshakeTypes : List HandshakeType
 handshakeTypes = [
+  HelloRequestType,
   ClientHelloType,
   ServerHelloType,
   NewSessionTicketType,
   EndOfEarlyDataType,
   EncryptedExtensionsType,
   CertificateType,
+  ServerKeyExchangeType,
   CertificateRequestType,
+  ServerHelloDoneType,
   CertificateVerifyType,
+  ClientKeyExchangeType,
   FinishedType,
   KeyUpdateType,
   MessageHashType,
@@ -184,14 +206,14 @@ test "record: a content type with another code than its own is not in Appendix B
 
 test "handshake: each handshake type is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
   (b => expectAll [
-    expectAtLeast 11 (length handshakeTypes),
+    expectAtLeast 15 (length handshakeTypes),
     expectRows
       (map
         (t => (
           display t,
           expectEqual
-            (Some (decimalToken (display t) (handshakeTypeCode t)))
-            (findToken (display t) (handshakeTypeCode t) b),
+            (Some (decimalToken (handshakeName t) (handshakeTypeCode t)))
+            (findToken (handshakeName t) (handshakeTypeCode t) b),
         ))
         handshakeTypes),
   ])
@@ -202,7 +224,7 @@ test "handshake: a handshake type with another code than its own is not in Appen
       (map
         (t => (
           display t,
-          expectNone (findToken (display t) (handshakeTypeCode t + 1) b),
+          expectNone (findToken (handshakeName t) (handshakeTypeCode t + 1) b),
         ))
         handshakeTypes))
 
