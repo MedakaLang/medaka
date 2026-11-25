@@ -23,7 +23,10 @@
    match on an arriving message ends in the arm that refuses it as
    unexpected_message. Before a ServerHello settles on TLS 1.2 the joiner
    reads TLS 1.3's types alone (`lib.handshake.WireTypes`), so a TLS 1.2
-   type is unexpected_message at its header, whatever its length.
+   type is unexpected_message at its header, whatever its length. While
+   the ServerHello may be TLS 1.2 (`mayBeTls12`), one with no extension
+   block is read as holding none, as TLS 1.2 allows
+   (`lib.messages.messageOrBareHello`).
 
    # Rules
 
@@ -35,8 +38,13 @@
    - A refusal transmits one fatal alert, protected under the client's
      write keys of the moment (a plaintext record while there are none), and
      then `Closed (AlertSent d reason)`; after our close_notify it transmits
-     nothing and ends the same way. A closed engine answers every input with
-     `[Closed e]` and transmits nothing.
+     nothing and ends the same way. The reason takes the form of the version
+     of the state it is made in (`reasonUnder`), so its text cites that
+     version's RFC. A closed engine answers every input with `[Closed e]`
+     and transmits nothing.
+   - A configuration no ClientHello can be written from ends the engine at
+     `start` with `Closed (HelloUnwritable e)` and nothing transmitted: the
+     fault is local, so no alert goes to a peer that has seen nothing.
    - Any alert received before the handshake is done ends the connection:
      `Closed (AlertReceived a)`, nothing transmitted. After it, a
      close_notify is `PeerClosed` and the read side is closed: every later
@@ -186,7 +194,9 @@ import lib.handshake_rules.{
   encryptedExtensionsRule,
   hashLength,
   helloVersion,
+  mayBeTls12,
   offerOf,
+  reasonUnder,
   retryRule,
   serverHelloRule,
 }
@@ -216,6 +226,7 @@ import lib.messages.{
   ServerHello,
   messageBytes,
   messageOf,
+  messageOrBareHello,
 }
 import lib.messages12.{
   KeyExchange12,
@@ -325,12 +336,14 @@ public export data Input =
 
 {- | How a connection ended. `AlertSent` names the alert the engine chose:
    after our own close_notify (the write side closed) it is reported but
-   nothing is transmitted. -}
+   nothing is transmitted. `HelloUnwritable` is a configuration the codec
+   cannot write a ClientHello from, found before anything is sent. -}
 public export data Ending =
   | Shutdown
   | Canceled
   | AlertSent AlertDescription Reason
   | AlertReceived Alert
+  | HelloUnwritable CodecError
   deriving (Eq, Debug)
 
 -- | An alert's level as RFC 8446 § 6 names it, and the number of another.
@@ -340,8 +353,8 @@ levelText Fatal = "fatal"
 levelText (OtherLevel n) = "level \{n}"
 
 {- | How the connection ended and the clause of RFC 8446 behind it. The
-   payloads are an alert and a `Reason`, neither of which holds a key or a
-   secret. -}
+   payloads are an alert, a `Reason` and a refusal of the codec, none of
+   which holds a key or a secret. -}
 export impl Display Ending where
   display Shutdown =
     "both sides closed the connection with close_notify (RFC 8446 § 6.1)"
@@ -350,6 +363,8 @@ export impl Display Ending where
   display (AlertSent d reason) = "this client refused with \{d}: \{reason}"
   display (AlertReceived alert) =
     "the peer ended the connection with the \{levelText alert.level} alert \{alert.description} (RFC 8446 § 6.2): the peer's own log says why"
+  display (HelloUnwritable e) =
+    "this client cannot write a ClientHello from its configuration, so nothing was sent: \{e}; check the ALPN names and the server name it offers"
 
 {- | What a completed handshake agreed: the version, the suite, the group,
    the scheme the server signed with (its CertificateVerify, or its
@@ -516,12 +531,18 @@ sealedFrom engine ct (c :: cs) acc = do
 alertPayload : AlertLevel -> AlertDescription -> Result Reason Bytes
 alertPayload lvl d = codec (alertBytes Alert { level = lvl, description = d })
 
-{- | The engine closed for `reason`: the fatal alert of the reason under the
-   write keys of the moment, then `Closed`. After our close_notify nothing
-   more may be sent (RFC 8446 § 6.1), so the alert is not; nor is one that
-   cannot be sealed. -}
+-- | The engine closed for `reason`, made under the version its state reads.
 refuse : Engine -> Reason -> (Engine, List Output)
-refuse engine reason =
+refuse engine reason = refuseUnder (readsVersion engine) engine reason
+
+{- | The engine closed for `raised`, made under `version`: the fatal alert of
+   the reason under the write keys of the moment, then `Closed` with the
+   reason in that version's form. After our close_notify nothing more may
+   be sent (RFC 8446 § 6.1), so the alert is not; nor is one that cannot be
+   sealed. -}
+refuseUnder : Version -> Engine -> Reason -> (Engine, List Output)
+refuseUnder version engine raised =
+  let reason = reasonUnder version raised
   let d = alertFor reason
   let ending = AlertSent d reason
   let closed = { engine | state = Ended ending, held = [] }
@@ -540,7 +561,8 @@ refuse engine reason =
 {- | The engine of one connection and its first output: the ClientHello for
    `identity`, from `entropy`, in a plaintext record. `time` is the instant
    every certificate is judged at. A negative bound of the configuration
-   reads as zero. -}
+   reads as zero. A ClientHello the codec cannot write ends the engine with
+   `HelloUnwritable` and nothing transmitted. -}
 export
 start : Config ->
   HandshakeEntropy ->
@@ -563,17 +585,21 @@ start config entropy time identity =
     updateOwed = False,
     state = Ended Canceled,
   }
-  resultOrElse (refuse blank) (do
-    hello <- codec
-      (clientHelloMessage
-        config.minimumVersion
-        config.alpnProtocols
-        identity
-        entropy
-        None)
-    offer <- codec (offerOf hello)
-    record <- codec (recordBytes Handshake initialRecordVersion hello)
-    Ok (
+  let written = do
+    hello <- clientHelloMessage
+      config.minimumVersion
+      config.alpnProtocols
+      identity
+      entropy
+      None
+    offer <- offerOf hello
+    record <- recordBytes Handshake initialRecordVersion hello
+    Ok (hello, offer, record)
+  match written
+    Err e =>
+      let ending = HelloUnwritable e
+      ({ blank | state = Ended ending }, [Closed ending])
+    Ok (hello, offer, record) => (
       { blank |
         state = WaitServerHello Hello {
           helloTranscript = addMessage emptyTranscript hello,
@@ -582,7 +608,7 @@ start config entropy time identity =
         },
       },
       [Transmit record],
-    ))
+    )
 
 -- # Stepping
 
@@ -937,12 +963,23 @@ keysVersion None = Tls13
 -- judged in the state it arrives in.
 onFrame : Engine -> Frame -> (Engine, List Output)
 onFrame engine frame = match readsVersion engine
-  Tls13 => match messageOf hashLength frame
+  Tls13 => match message13 engine frame
     Err e => refuse engine (CodecRefused e)
     Ok message => onMessage engine frame message
   Tls12 => match messageOf12 frame
     Err e => refuse engine (CodecRefused e)
     Ok message => onMessage12 engine frame message
+
+{- | The message of `frame` read by `lib.messages`. While the ServerHello may
+   be TLS 1.2 (`mayBeTls12`), one with no extension block is read as holding
+   none, as TLS 1.2 allows and TLS 1.3 does not. -}
+message13 : Engine -> Frame -> Result CodecError HandshakeMessage
+message13 engine frame =
+  let floor = engine.config.minimumVersion
+  match engine.state
+    WaitServerHello hello if mayBeTls12 floor hello.retry =>
+      messageOrBareHello hashLength frame
+    _ => messageOf hashLength frame
 
 -- | The refusal of a message the state does not allow.
 unexpected : Engine -> Frame -> (Engine, List Output)
@@ -1178,7 +1215,9 @@ serverHello engine hello frame sh =
     Err reason => refuse engine reason
     Ok Tls13 => serverHello13 engine hello frame sh
     Ok Tls12 =>
-      resultOrElse (refuse engine) (serverHello12 engine hello frame sh)
+      resultOrElse
+        (refuseUnder Tls12 engine)
+        (serverHello12 engine hello frame sh)
 
 {- | A TLS 1.3 ServerHello the rules accept: the handshake secret of the
    client's key and the server's share, the handshake traffic secrets over

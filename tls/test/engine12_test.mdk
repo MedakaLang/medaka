@@ -225,8 +225,8 @@ liveSession leaf script =
 -- | Whether a refusal is of a message the state does not take: by the
 -- state's rule, or by the codec of the state's version.
 outOfOrder : Reason -> Bool
-outOfOrder (OutOfState (MessageArrived _)) = True
-outOfOrder (CodecRefused (UnexpectedHandshakeType _ _ _)) = True
+outOfOrder (OutOfState (MessageArrived12 _)) = True
+outOfOrder (CodecRefused12 (UnexpectedHandshakeType _ _ _)) = True
 outOfOrder _ = False
 
 -- | A plaintext handshake record of `messages`, joined.
@@ -566,7 +566,7 @@ test "live flight: after the client's flight a change_cipher_spec other than 01,
               (Some 1)
               UnexpectedMessage
               (reason => match reason
-                CodecRefused (BadChangeCipherSpec _ _ _ _) => True
+                CodecRefused12 (BadChangeCipherSpec _ _ _ _) => True
                 _ => False)
               (fedAll setup [flight, changeSpecOf 2]),
           ),
@@ -576,7 +576,7 @@ test "live flight: after the client's flight a change_cipher_spec other than 01,
               block
               (Some 1)
               UnexpectedMessage
-              (== OutOfState (RecordArrived ApplicationData))
+              (== OutOfState (RecordArrived12 ApplicationData))
               (fedAll setup [
                 flight,
                 recordOf 23 0x0303 (B.take 17 (sha256 none)),
@@ -588,13 +588,13 @@ test "live flight: after the client's flight a change_cipher_spec other than 01,
               block
               (Some 1)
               UnexpectedMessage
-              (== OutOfState (RecordArrived ChangeCipherSpec))
+              (== OutOfState (RecordArrived12 ChangeCipherSpec))
               (fedAll setup [toFinished d, changeSpecOf 1]),
           ),
           sealedRow
             "a Finished that does not verify"
             DecryptError
-            (== FinishedRefused)
+            (== FinishedRefused12)
             [(Handshake, handshakeOf 20 (B.take 12 (sha256 none)))],
         ]
         ++ map
@@ -732,7 +732,7 @@ test "live flight: after the handshake UpdateKeys gives UnsupportedInput and sen
           block
           (Some 1)
           UnexpectedMessage
-          (== OutOfState (RecordArrived ChangeCipherSpec))
+          (== OutOfState (RecordArrived12 ChangeCipherSpec))
           (fed start (Received (changeSpecOf 1))),
       ),
     ])
@@ -760,7 +760,7 @@ test "live flight: a TLS 1.2 record is held to lib.record's limits: 2^14 bytes o
               (Some 1)
               RecordOverflow
               (reason => match reason
-                CodecRefused (RecordTooLong _ _ _ _) => True
+                CodecRefused12 (RecordTooLong _ _ _ _) => True
                 _ => False)
               refusedRun,
       ),

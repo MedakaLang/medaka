@@ -52,6 +52,7 @@ import x509.lib.names.{NameRefusal}
 import x509.lib.trust.{TrustStore, storeAnchors}
 import lib.alert.{Alert, AlertDescription}
 import lib.client_hello.{Version(..)}
+import lib.codec_error.{CodecError}
 import lib.engine.{
   Config(..),
   Ending(..),
@@ -65,6 +66,7 @@ import lib.engine.{
   recordHeader,
   step,
 }
+import lib.extensions.{alpnOfferData}
 import lib.handshake_rules.{Reason(..)}
 import lib.record.{maxCiphertext}
 
@@ -76,11 +78,13 @@ public export data AlertFate =
   | AlertWithheld
   deriving (Eq, Debug)
 
--- | A field of `ConnectOptions` that no connection can use, with its value.
+{- | A field of `ConnectOptions` that no connection can use, with its value,
+   or for the ALPN names the codec's refusal of them. -}
 public export data OptionRefusal =
   | ReadChunkBelowOne Int
   | ReadBudgetBelowOne Int
   | OperationTimeoutNotPositive Duration
+  | AlpnProtocolsUnusable CodecError
   deriving (Eq, Debug)
 
 {- | How a connection failed: the host's transport refused (its message); the
@@ -93,9 +97,11 @@ public export data OptionRefusal =
    (its alert, why, and whether the alert went out); this client refused the
    server's certificate path (its alert and x509's refusal); the session is
    closed; the host is not a name a certificate can be checked against; the
-   options are refused. Only the non-blocking driver gives
-   `OperationTimedOut` and `WriteTimedOut`: the blocking one reads no clock
-   after the handshake, so an expired wait is its `TransportFailed`. -}
+   options are refused; no ClientHello can be written from the
+   configuration, so nothing was sent (the codec's refusal). Only the
+   non-blocking driver gives `OperationTimedOut` and `WriteTimedOut`: the
+   blocking one reads no clock after the handshake, so an expired wait is
+   its `TransportFailed`. -}
 public export data TlsError =
   | TransportFailed String
   | DeadlinePassed Duration
@@ -109,6 +115,7 @@ public export data TlsError =
   | SessionClosed
   | NotAnIdentity NameRefusal
   | BadOptions OptionRefusal
+  | NotStarted CodecError
   deriving (Eq, Debug)
 
 -- | What a refusal of the server's certificate path asks someone to check.
@@ -166,6 +173,8 @@ optionText (ReadBudgetBelowOne n) =
   "readBudget is \{n}, and a read must be allowed at least one byte: set it to 1 or more (the default is \{defaultConnectOptions.readBudget})"
 optionText (OperationTimeoutNotPositive d) =
   "operationTimeout is \{d}, and a send or receive must wait a positive time (a zero socket timeout would mean no bound): set it to a millisecond or more (the default is \{defaultConnectOptions.operationTimeout})"
+optionText (AlpnProtocolsUnusable e) =
+  "alpnProtocols cannot be offered in a ClientHello: \{e}; change or drop the names at fault (the default offers none)"
 
 {- | The value at fault and what to do about it. The payloads are a host
    message, a duration, a count, an alert, a `Reason`, x509's refusals,
@@ -194,6 +203,7 @@ export impl Display TlsError where
   display (NotAnIdentity why) =
     "the host is not a name a certificate can be checked against: \{why}"
   display (BadOptions why) = "the ConnectOptions are refused: \{optionText why}"
+  display (NotStarted e) = display (HelloUnwritable e)
 
 {- | The error of an ending, an `AlertSent` read as transmitted. Both sides
    closing, or a handshake canceled, leaves the session closed. -}
@@ -204,6 +214,7 @@ endingError Canceled = SessionClosed
 endingError (AlertSent d (PathRefused why)) = CertificateRefused d why
 endingError (AlertSent d reason) = LocalRefusal d reason AlertTransmitted
 endingError (AlertReceived alert) = PeerAlert alert
+endingError (HelloUnwritable e) = NotStarted e
 
 -- | `e`, a refusal of this client's given the alert's `fate`.
 export
@@ -230,8 +241,9 @@ stepFault _ (_ :: rest) = stepFault AlertWithheld rest
    handshake or one read of data may take, x509's bounds of the path, the
    engine's bounds, the lowest version the connection settles on and the ALPN
    names it offers. `connectWith` refuses a `readChunk` or `readBudget`
-   below one and an `operationTimeout` that is not positive (a zero socket
-   timeout means none, so it is refused rather than read as no bound).
+   below one, an `operationTimeout` that is not positive (a zero socket
+   timeout means none, so it is refused rather than read as no bound) and
+   ALPN names the codec cannot offer, before any socket opens.
 
    `operationTimeout` bounds each socket wait, not a whole call: an async
    `send` waits for the records ahead of its own, each under its own
@@ -277,8 +289,15 @@ checkedOptions options =
     Err (BadOptions (ReadBudgetBelowOne options.readBudget))
   else if toMillis options.operationTimeout < 1 then
     Err (BadOptions (OperationTimeoutNotPositive options.operationTimeout))
-  else
-    Ok options
+  else match alpnOfferable options.alpnProtocols
+    Err e => Err (BadOptions (AlpnProtocolsUnusable e))
+    Ok () => Ok options
+
+{- | `Ok` when the ALPN names can be offered: none, which sends no ALPN
+   extension, or names whose extension the codec writes. -}
+alpnOfferable : List String -> Result CodecError Unit
+alpnOfferable [] = Ok ()
+alpnOfferable names = map (_ => ()) (alpnOfferData (map B.encodeUtf8 names))
 
 -- | The engine's configuration under `options`, anchored in `store`.
 export

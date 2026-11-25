@@ -1489,7 +1489,7 @@ test "bounds of TLS 1.2: change_cipher_spec records before the ServerHello are d
           session.secrets12.derivedBlock
           (Some 1)
           UnexpectedMessage
-          (== OutOfState (RecordArrived ChangeCipherSpec))
+          (== OutOfState (RecordArrived12 ChangeCipherSpec))
           (reacting12 session [
             plainOf12 session.secrets12.serverFlight,
             spec,

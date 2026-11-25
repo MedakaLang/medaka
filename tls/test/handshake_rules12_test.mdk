@@ -31,7 +31,7 @@ import x509.testkit.build.{plainCertificateOf}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 import lib.alert.{AlertDescription(..)}
 import lib.client_hello.{Version(..), clientHelloMessage}
-import lib.codec_error.{CodecError(..)}
+import lib.codec_error.{CodecError(..), alertOf}
 import lib.engine.{Config(..), Ending(..), Output(..), configFor}
 import lib.handshake.{HandshakeType(..)}
 import lib.handshake_rules.{
@@ -124,6 +124,21 @@ good12 = good12Of 0xcca8
 with12 : List Bytes -> Bytes
 with12 exts = helloWith newSession 0xcca8 0 random12 exts
 
+{- | A TLS 1.2 ServerHello whose body ends after its compression method with
+   `tail`: no extension block when `tail` is empty. -}
+bareHello12 : Bytes -> Bytes
+bareHello12 tail =
+  handshakeOf
+    2
+    (B.concat [
+      uint16 0x0303,
+      random12,
+      vectorOf 1 newSession,
+      uint16 0xcca8,
+      uint8 0,
+      tail,
+    ])
+
 -- | An ALPN extension naming `names`.
 alpnOf : List String -> Bytes
 alpnOf names =
@@ -166,25 +181,37 @@ waitsRow name config setup pieces =
 
 -- # Reasons
 
--- | Whether the refusal is the codec's of a handshake type it does not read
--- there, of `code`, wherever it sits.
-unexpectedType : Int -> Reason -> Bool
-unexpectedType code (CodecRefused (UnexpectedHandshakeType _ _ c)) = c == code
+-- | Whether the refusal is the codec's under TLS 1.3 or before a version is
+-- settled, and `holds` of its error.
+codec13 : (CodecError -> Bool) -> Reason -> Bool
+codec13 holds (CodecRefused e) = holds e
+codec13 _ _ = False
+
+-- | Whether the refusal is the codec's under TLS 1.2, and `holds` of its
+-- error.
+codec12 : (CodecError -> Bool) -> Reason -> Bool
+codec12 holds (CodecRefused12 e) = holds e
+codec12 _ _ = False
+
+-- | Whether the codec refused a handshake type it does not read there, of
+-- `code`, wherever it sits.
+unexpectedType : Int -> CodecError -> Bool
+unexpectedType code (UnexpectedHandshakeType _ _ c) = c == code
 unexpectedType _ _ = False
 
--- | Whether the refusal is a message over the bound of its type, `bound`.
-tooLarge : Int -> Reason -> Bool
-tooLarge bound (CodecRefused (MessageTooLarge _ _ _ b)) = b == bound
+-- | Whether the codec refused a message over the bound of its type, `bound`.
+tooLarge : Int -> CodecError -> Bool
+tooLarge bound (MessageTooLarge _ _ _ b) = b == bound
 tooLarge _ _ = False
 
--- | Whether the refusal is a message of type `t` where the state takes none.
+-- | Whether the refusal is a message of type `t` where a TLS 1.2 state takes
+-- none.
 outOfState : HandshakeType -> Reason -> Bool
-outOfState t reason = reason == OutOfState (MessageArrived t)
+outOfState t reason = reason == OutOfState (MessageArrived12 t)
 
--- | Whether the refusal is the codec's, of the class `alert` names.
-codecOf : AlertDescription -> Reason -> Bool
-codecOf d (CodecRefused e) = alertFor (CodecRefused e) == d
-codecOf _ _ = False
+-- | Whether the codec's refusal is of the class `alert` names.
+classed : AlertDescription -> CodecError -> Bool
+classed d e = alertOf e == d
 
 -- # The seam
 
@@ -299,7 +326,7 @@ test "domain: a TLS 1.2 ServerHello is refused for each departure from the offer
       ],
       clearRow "compression method 1" peer (expectingClear
         IllegalParameter
-        (codecOf IllegalParameter)) floor12 setup [
+        (codec12 (classed IllegalParameter))) floor12 setup [
         inClear (helloWith newSession 0xcca8 1 random12 required12),
       ],
       clearRow "the session id offered echoed" peer (expectingClear
@@ -330,7 +357,7 @@ test "domain: a TLS 1.2 ServerHello is refused for each departure from the offer
       ],
       row "extended_master_secret with one byte of data" (expectingClear
         DecodeError
-        (codecOf DecodeError)) [
+        (codec12 (classed DecodeError))) [
         extensionOf 23 (uint8 0),
         renegotiationInfo,
       ],
@@ -354,7 +381,7 @@ test "domain: a TLS 1.2 ServerHello is refused for each departure from the offer
       ],
       row
         "a server_name with data"
-        (expectingClear DecodeError (codecOf DecodeError))
+        (expectingClear DecodeError (codec12 (classed DecodeError)))
         (extensionOf 0 (uint8 0) :: required12),
       row
         "ALPN, which was not offered"
@@ -373,8 +400,38 @@ test "domain: a TLS 1.2 ServerHello is refused for each departure from the offer
       ],
       clearRow "ALPN answering two names" peer (expectingClear
         IllegalParameter
-        (codecOf IllegalParameter)) alpn setup [
+        (codec12 (classed IllegalParameter))) alpn setup [
         inClear (with12 (alpnOf ["http/1.1", "h2"] :: required12)),
+      ],
+    ])
+
+test "domain: a TLS 1.2 ServerHello may have no extension block, which reads as an empty one; the pin and a block cut short keep decode_error" = withBare
+  (setup peer =>
+    let floor12 = defaultOf setup
+    let noExtensions =
+      expectingClear
+        HandshakeFailure
+        (== RequirementUnmet NoExtendedMasterSecret)
+    let unread = expectingClear DecodeError (codec13 (classed DecodeError))
+    expectRows [
+      clearRow "an empty extension block" peer noExtensions floor12 setup [
+        inClear (bareHello12 (vectorOf 2 none)),
+      ],
+      clearRow "no extension block" peer noExtensions floor12 setup [
+        inClear (bareHello12 none),
+      ],
+      waitsRow "accepted: the required extensions in a block" floor12 setup [
+        inClear (bareHello12 (vectorOf 2 (B.concat required12))),
+      ],
+      clearRow
+        "no extension block under the pin, where TLS 1.3's block is required"
+        peer
+        unread
+        (pinOf setup)
+        setup
+        [inClear (bareHello12 none)],
+      clearRow "an extension block cut to one byte" peer unread floor12 setup [
+        inClear (bareHello12 (uint8 0)),
       ],
     ])
 
@@ -409,27 +466,27 @@ outOfOrder = [
     handshakeOf 0 none,
     outOfState HelloRequestType,
   ),
-  ("a second ServerHello", good12, unexpectedType 2),
+  ("a second ServerHello", good12, codec12 (unexpectedType 2)),
   (
     "an EncryptedExtensions, a type of TLS 1.3 alone",
     handshakeOf 8 (vectorOf 2 none),
-    unexpectedType 8,
+    codec12 (unexpectedType 8),
   ),
   (
     "a CertificateVerify",
     handshakeOf 15 (B.concat [uint16 0x0804, vectorOf 2 (uint8 0)]),
-    unexpectedType 15,
+    codec12 (unexpectedType 15),
   ),
   (
     "a NewSessionTicket",
     handshakeOf 4 (garbage 12),
-    unexpectedType 4,
+    codec12 (unexpectedType 4),
   ),
-  ("a KeyUpdate", handshakeOf 24 (uint8 0), unexpectedType 24),
+  ("a KeyUpdate", handshakeOf 24 (uint8 0), codec12 (unexpectedType 24)),
   (
     "a ClientKeyExchange",
     handshakeOf 16 (vectorOf 1 goodShare),
-    unexpectedType 16,
+    codec12 (unexpectedType 16),
   ),
 ]
 
@@ -464,13 +521,13 @@ test "domain: after a TLS 1.2 ServerHello only a Certificate is taken: each othe
             peer
             (expectingClear
               UnexpectedMessage
-              (== OutOfState (RecordArrived ChangeCipherSpec)))
+              (== OutOfState (RecordArrived12 ChangeCipherSpec)))
             floor12
             setup
             [inClear good12, changeCipherSpec],
           clearRow "an application_data record" peer (expectingClear
             UnexpectedMessage
-            (== OutOfState (RecordArrived ApplicationData))) floor12 setup [
+            (== OutOfState (RecordArrived12 ApplicationData))) floor12 setup [
             inClear good12,
             junkRecord,
           ],
@@ -507,7 +564,7 @@ test "domain: a TLS 1.2 Certificate is held to the bound and read before its pat
     expectRows [
       row
         "an empty certificate_list"
-        (expectingClear DecodeError (== CertificateListEmpty))
+        (expectingClear DecodeError (== CertificateListEmpty12))
         [],
       row
         "one more than the bound, each unreadable: refused before any is read"
@@ -680,7 +737,7 @@ test "domain: a message of a TLS 1.2 type is unexpected_message at its header be
           refusedRow
             "an empty server_hello_done after a TLS 1.3 ServerHello (pin)"
             peer
-            (expecting UnexpectedMessage (unexpectedType 14))
+            (expecting UnexpectedMessage (codec13 (unexpectedType 14)))
             pin
             setup
             (render peer [
@@ -701,20 +758,20 @@ overBoundRows setup peer (name, code, message, bound) =
   [
     clearRow "\{name}, before the ServerHello (pin)" peer (expectingClear
       UnexpectedMessage
-      (unexpectedType code)) pin setup [
+      (codec13 (unexpectedType code))) pin setup [
       inClear message,
     ],
     clearRow
       "\{name}, before the ServerHello (default floor)"
       peer
-      (expectingClear UnexpectedMessage (unexpectedType code))
+      (expectingClear UnexpectedMessage (codec13 (unexpectedType code)))
       floor12
       setup
       [inClear message],
     refusedRow
       "\{name}, after a TLS 1.3 ServerHello, under the handshake keys (pin)"
       peer
-      (expecting UnexpectedMessage (unexpectedType code))
+      (expecting UnexpectedMessage (codec13 (unexpectedType code)))
       pin
       setup
       (render peer [
@@ -724,7 +781,7 @@ overBoundRows setup peer (name, code, message, bound) =
     clearRow
       "\{name}, after a TLS 1.2 ServerHello: over the TLS 1.2 bound"
       peer
-      (expectingClear DecodeError (tooLarge bound))
+      (expectingClear DecodeError (codec12 (tooLarge bound)))
       floor12
       setup
       [inClear good12, inClear message],

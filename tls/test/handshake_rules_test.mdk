@@ -17,7 +17,14 @@ import bytes.{Bytes}
 import bytes as B
 import list.{drop, replicate}
 import time.{DateTime, parseIso}
-import test.{Expectation, expectAll, expectEqual, expectNotEqual, fail}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectNotEqual,
+  fail,
+  pass,
+}
 import x509.lib.algorithms.{SignatureAlgorithm(..)}
 import x509.lib.certificate.{Validity(..)}
 import x509.lib.chain.{Budget(..), PathRefusal(..), Position(..), defaultLimits}
@@ -217,6 +224,9 @@ classOf DowngradeMarked = Downgrade
 classOf (RequirementUnmet _) = Required
 classOf (KeyExchangeGroupRefused _) = GroupRefused
 classOf (KeyExchangeRefused _) = Signature
+classOf (CodecRefused12 _) = Codec
+classOf CertificateListEmpty12 = EmptyList
+classOf FinishedRefused12 = Finished
 
 -- | An output in a form a test can compare.
 data Seen = SeenTransmit | SeenOther | SeenClosed Ending deriving (Eq, Debug)
@@ -524,6 +534,39 @@ test "domain: the first record the engine sends holds the ClientHello of the flo
     (
       "the pin differs from the default",
       expectNotEqual (sentBy (pinnedConfig [])) (sentBy (configFor [])),
+    ),
+  ]
+
+-- | The outputs of a ClientHello the codec cannot write: that ending alone,
+-- nothing transmitted.
+expectUnwritable : List Output -> Expectation
+expectUnwritable [Closed (HelloUnwritable _)] = pass
+expectUnwritable other =
+  fail
+    "expected the HelloUnwritable ending alone, got \{debug (map seenOf other)}"
+
+test "domain: an ALPN name list no ClientHello can carry ends the engine at start with nothing transmitted, beside names it offers" =
+  let startedWith =
+    names =>
+      snd
+        (start
+          { configFor [] | alpnProtocols = names }
+          entropy
+          instant
+          identity)
+  let name = n => B.decodeUtf8Lossy (asBytes (replicate n 0x61))
+  expectRows [
+    (
+      "accepted: two names, one ClientHello record",
+      expectEqual
+        (firstRecordOf Tls12 ["h2", "http/1.1"])
+        (transmitted (startedWith ["h2", "http/1.1"])),
+    ),
+    ("an empty name", expectUnwritable (startedWith [""])),
+    ("a name of 300 bytes", expectUnwritable (startedWith [name 300])),
+    (
+      "names of 255 bytes past one record's 2^14 bytes",
+      expectUnwritable (startedWith (replicate 70 (name 255))),
     ),
   ]
 

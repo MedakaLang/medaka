@@ -23,6 +23,8 @@ import test.{
   expectFalse,
   expectNotEqual,
   expectTrue,
+  fail,
+  pass,
 }
 import time.{fromEpochSeconds, millis, seconds}
 import x509.lib.certificate.{Validity(..)}
@@ -62,6 +64,7 @@ import lib.handshake_rules.{
   Mismatch(..),
   Reason(..),
   Requirement(..),
+  reasonUnder,
 }
 import lib.record.{ContentType(..)}
 import lib.record_protection.{ProtectionError(..)}
@@ -91,7 +94,18 @@ test "domain: endingError maps every ending, a path refusal to CertificateRefuse
         (PeerAlert (fatal CertificateRequired))
         (endingError (AlertReceived (fatal CertificateRequired))),
     ),
+    (
+      "HelloUnwritable",
+      expectEqual
+        (NotStarted unwritableName)
+        (endingError (HelloUnwritable unwritableName)),
+    ),
   ]
+
+-- | The codec's refusal of an empty ALPN name.
+unwritableName : CodecError
+unwritableName =
+  Unencodable 2 "protocol_name" 0 "a vector length within <1..255>"
 
 -- | The ending of a refusal of this client's.
 refusalEnding : Ending
@@ -126,6 +140,12 @@ test "domain: a refusal's alert is transmitted when its record is the output bef
     (
       "no Closed",
       expectEqual None (absorbed emptyShown [Transmit (asBytes [21])]).fault,
+    ),
+    (
+      "a ClientHello not written: no alert to transmit or withhold",
+      expectEqual
+        (Some (NotStarted unwritableName))
+        (absorbed emptyShown [Closed (HelloUnwritable unwritableName)]).fault,
     ),
   ]
 
@@ -469,10 +489,116 @@ reasonRows = [
     "KeyExchangeRefused"
     "RFC 5246 § 7.4.3"
     (KeyExchangeRefused SignatureInvalid),
+  reasonRow
+    "CodecRefused12"
+    "length 20000"
+    (CodecRefused12 (RecordTooLong 3 "length" 20000 16640)),
+  reasonRow
+    "OutOfState MessageArrived12"
+    "finished"
+    (OutOfState (MessageArrived12 FinishedType)),
+  reasonRow
+    "OutOfState RecordArrived12"
+    "application_data"
+    (OutOfState (RecordArrived12 ApplicationData)),
+  reasonRow
+    "OutOfState HandshakeInterleaved12"
+    "alert"
+    (OutOfState (HandshakeInterleaved12 AlertContent)),
+  reasonRow
+    "OfferMismatch ShareRefused12"
+    "x25519 public key"
+    (OfferMismatch (ShareRefused12 lengthRefusal)),
+  reasonRow
+    "ExtensionMisplaced in a TLS 1.2 ServerHello"
+    "TLS 1.2 ServerHello holds extension 51"
+    (ExtensionMisplaced InServerHello12 51),
+  reasonRow "CertificateListEmpty12" "§ 7.4.2" CertificateListEmpty12,
+  reasonRow "FinishedRefused12" "§ 7.4.9" FinishedRefused12,
 ]
 
 test "domain: the text of every Reason names its value or its clause, and holds no bytes" =
   expectRows reasonRows
+
+{- | A row of one refusal raised under both versions: under TLS 1.3 its text
+   is `text13`, and under TLS 1.2 its text cites `clause12` and neither RFC
+   8446 nor the TLS 1.3 codec. -}
+versionRow : String ->
+  Reason ->
+  Reason ->
+  String ->
+  String ->
+  (String, Expectation)
+versionRow label raised13 raised12 text13 clause12 =
+  let under12 = display (reasonUnder Tls12 raised12)
+  (
+    label,
+    expectAll [
+      expectEqual text13 (display (reasonUnder Tls13 raised13)),
+      expectTrue (contains clause12 under12),
+      expectFalse (contains "RFC 8446" under12),
+      expectFalse (contains "TLS 1.3 codec" under12),
+    ],
+  )
+
+test "domain: a refusal made under TLS 1.2 cites the TLS 1.2 clause, and the same refusal under TLS 1.3 keeps its text" =
+  let codecError = RecordTooLong 3 "length" 20000 16640
+  expectRows [
+    versionRow
+      "CodecRefused"
+      (CodecRefused codecError)
+      (CodecRefused codecError)
+      "the peer sent bytes the TLS 1.3 codec cannot read: \{codecError} (RFC 8446 § 4, § 5); \{peerAction}"
+      "RFC 5246 § 6, § 7",
+    versionRow
+      "OutOfState MessageArrived"
+      (OutOfState (MessageArrived FinishedType))
+      (OutOfState (MessageArrived FinishedType))
+      "a finished message arrived where the handshake allows none (RFC 8446 Appendix A.1); \{peerAction}"
+      "RFC 5246 § 7.3, § 7.4",
+    versionRow
+      "OutOfState RecordArrived"
+      (OutOfState (RecordArrived ChangeCipherSpec))
+      (OutOfState (RecordArrived ChangeCipherSpec))
+      "a change_cipher_spec record arrived where the connection allows none (RFC 8446 § 5); \{peerAction}"
+      "RFC 5246 § 6",
+    versionRow
+      "OutOfState HandshakeInterleaved"
+      (OutOfState (HandshakeInterleaved AlertContent))
+      (OutOfState (HandshakeInterleaved AlertContent))
+      "a alert record arrived between the fragments of a handshake message (RFC 8446 § 5.1); \{peerAction}"
+      "RFC 5246 § 6.2.1",
+    versionRow
+      "FinishedRefused"
+      FinishedRefused
+      FinishedRefused
+      "the server's Finished does not match the transcript: the handshake was altered, or the two sides derived different keys (RFC 8446 § 4.4.4); \{peerAction}"
+      "RFC 5246 § 7.4.9",
+    versionRow
+      "CertificateListEmpty"
+      CertificateListEmpty
+      CertificateListEmpty
+      "the server's Certificate holds no certificate (RFC 8446 § 4.4.2.4); \{peerAction}"
+      "RFC 5246 § 7.4.2",
+    versionRow
+      "OfferMismatch ShareRefused"
+      (OfferMismatch (ShareRefused lengthRefusal))
+      (OfferMismatch (ShareRefused lengthRefusal))
+      "the server's key share is refused: \{lengthRefusal} (RFC 8446 § 4.2.8.2); \{peerAction}"
+      "RFC 8422 § 5.4",
+    versionRow
+      "ExtensionMisplaced"
+      (ExtensionMisplaced InServerHello 51)
+      (ExtensionMisplaced InServerHello12 51)
+      "the ServerHello holds extension 51, which RFC 8446 § 4.2 does not allow there; \{peerAction}"
+      "TLS 1.2 ServerHello of this client's subset",
+    versionRow
+      "ExtensionNotOffered"
+      (ExtensionNotOffered InServerHello 35)
+      (ExtensionNotOffered InServerHello12 35)
+      "the ServerHello holds extension 35, which the ClientHello did not offer (RFC 8446 § 4.2); \{peerAction}"
+      "RFC 5246 § 7.4.1.4",
+  ]
 
 -- | One value of every constructor of `Ending`, with what its text must name.
 endingRows : List (String, Expectation)
@@ -491,7 +617,14 @@ endingRows = [
     "AlertReceived of another level"
     "level 7"
     (display
-      (AlertReceived Alert { level = OtherLevel 7, description = CloseNotify })),
+      (AlertReceived Alert {
+        level = OtherLevel 7,
+        description = CloseNotify,
+      })),
+  textRow
+    "HelloUnwritable"
+    "nothing was sent"
+    (display (HelloUnwritable unwritableName)),
 ]
 
 test "domain: the text of every Ending names its alert or its clause, and holds no bytes" =
@@ -554,6 +687,11 @@ errorRows = [
     "BadOptions of operationTimeout"
     "operationTimeout is 0ms"
     (display (BadOptions (OperationTimeoutNotPositive (millis 0)))),
+  textRow
+    "BadOptions of alpnProtocols"
+    "protocol_name cannot hold 0"
+    (display (BadOptions (AlpnProtocolsUnusable unwritableName))),
+  textRow "NotStarted" "ALPN names" (display (NotStarted unwritableName)),
 ]
 
 test "domain: the text of every TlsError names its value and what to do, and holds no bytes" =
@@ -686,6 +824,77 @@ test "domain: checkedOptions refuses each field no connection can use, and passe
       expectEqual
         (Err (BadOptions (OperationTimeoutNotPositive (millis -5))))
         (checkedWith (o => { o | operationTimeout = millis -5 })),
+    ),
+  ]
+
+-- | A name of `n` bytes.
+nameOf : Int -> String
+nameOf n = B.decodeUtf8Lossy (asBytes (replicate n 0x61))
+
+-- | The check of the default options offering the ALPN names `names`.
+checkedNames : List String -> Result TlsError ConnectOptions
+checkedNames names = checkedWith (withNames names)
+
+-- | The options offering the ALPN names `names`.
+withNames : List String -> ConnectOptions -> ConnectOptions
+withNames names o = { o | alpnProtocols = names }
+
+-- | The check refused the options for their ALPN names.
+expectAlpnRefused : Result TlsError ConnectOptions -> Expectation
+expectAlpnRefused (Err (BadOptions (AlpnProtocolsUnusable _))) = pass
+expectAlpnRefused (Err other) =
+  fail "expected the ALPN names refused, got \{other}"
+expectAlpnRefused (Ok _) =
+  fail "expected the ALPN names refused, got the options accepted"
+
+{- | 255 names of 255 bytes and one of `last` bytes: a protocol_name_list of
+   65280 + 1 + `last` bytes, which an extension's 2^16 - 1 bytes of data
+   hold, with the list's own two-byte length, up to a `last` of 252. -}
+fullList : Int -> List String
+fullList last = replicate 255 (nameOf 255) ++ [nameOf last]
+
+test "domain: checkedOptions refuses ALPN names no ClientHello can offer before a socket opens, and passes names the extension holds" = expectRows
+  [
+    ("an empty name", expectAlpnRefused (checkedNames [""])),
+    (
+      "an empty name among others",
+      expectAlpnRefused (checkedNames ["h2", ""]),
+    ),
+    (
+      "a name of 300 bytes",
+      expectAlpnRefused (checkedNames [nameOf 300]),
+    ),
+    (
+      "a name of 256 bytes",
+      expectAlpnRefused (checkedNames [nameOf 256]),
+    ),
+    (
+      "accepted: a name of 255 bytes",
+      expectEqual
+        (Ok [nameOf 255])
+        (map
+          (o => (o : ConnectOptions).alpnProtocols)
+          (checkedNames [nameOf 255])),
+    ),
+    (
+      "a list over protocol_name_list's bound",
+      expectAlpnRefused (checkedNames (replicate 257 (nameOf 255))),
+    ),
+    (
+      "a list within protocol_name_list's bound that the extension's data does not hold",
+      expectAlpnRefused (checkedNames (fullList 253)),
+    ),
+    (
+      "accepted: the longest list the extension's data holds",
+      expectEqual
+        (Ok (fullList 252))
+        (map
+          (o => (o : ConnectOptions).alpnProtocols)
+          (checkedNames (fullList 252))),
+    ),
+    (
+      "accepted: no names",
+      expectEqual (Ok defaultConnectOptions) (checkedNames []),
     ),
   ]
 

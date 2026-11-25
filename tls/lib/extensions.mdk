@@ -513,6 +513,19 @@ alpnProtocolsBytes names = do
     names
   vectorBytes "protocol_name_list" protocolListBounds (B.concat pieces)
 
+{- | The data of the ALPN extension of a ClientHello that offers `names`:
+   their body (`alpnProtocolsBytes`), refused when it does not fit an
+   extension's `extension_data`. -}
+export
+alpnOfferData : List Bytes -> Result CodecError Bytes
+alpnOfferData names = do
+  body <- alpnProtocolsBytes names
+  _ <- extensionBytes Extension {
+    extensionType = alpnExtension,
+    extensionData = body,
+  }
+  Ok body
+
 -- ## extended_master_secret
 
 -- | `Ok` when the data of an extended_master_secret extension is empty
