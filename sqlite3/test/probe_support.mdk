@@ -195,9 +195,10 @@ inDir dir script =
 {- | Creates `dir` and its parents if they are missing; Ok `dir`. -}
 export
 ensureDir : String -> <Exec> Result String String
-ensureDir dir = match boundedVerbSeconds 30 "mkdir" ["-p", dir]
-  Err e => Err "mkdir \{dir}: \{e}"
-  Ok _ => Ok dir
+ensureDir dir =
+  map
+    (_ => dir)
+    (okStdout "mkdir -p \{dir}" (boundedVerbSeconds 30 "mkdir" ["-p", dir]))
 
 {- | Runs the probe on its case in its directory under `strace -f` for opens,
    unlinks and renames, the trace written to `traceFile`; Ok the trace text. -}
