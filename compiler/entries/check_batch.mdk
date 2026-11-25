@@ -69,7 +69,7 @@ cleanReport runtimeP coreP raw desugared =
     fst
       (checkOneToLinesWithRuntime
         defaultDriveInputs
-        (desugar runtimeP)
+        runtimeP
         (desugar coreP)
         desugared)
   joinNonEmpty exWarns schemes

@@ -63,7 +63,7 @@ export
 runCheckFromDecls : String -> String -> List Decl -> String
 runCheckFromDecls rsrc csrc raw =
   let desugared = desugar raw
-  let runtimeP = parsePrelude rsrc
+  let runtimeP = desugaredPrelude rsrc
   let coreP = parsePrelude csrc
   let importErrs = singleFileImportErrors desugared
   let importDiags = joinNl (map ppResError importErrs)
@@ -148,7 +148,7 @@ checkHasErrors : String -> String -> String -> Bool
 checkHasErrors rsrc csrc tsrc =
   let raw = parse tsrc
   let desugared = desugar raw
-  let runtimeP = parsePrelude rsrc
+  let runtimeP = desugaredPrelude rsrc
   let coreP = parsePrelude csrc
   let importErrs = singleFileImportErrors desugared
   match importErrs
@@ -159,7 +159,7 @@ checkHasErrors rsrc csrc tsrc =
         "" =>
           checkOneErrorsWithRuntime
             defaultDriveInputs
-            (desugar runtimeP)
+            runtimeP
             (desugar coreP)
             desugared
         _ => True

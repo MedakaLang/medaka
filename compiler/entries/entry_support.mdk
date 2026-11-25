@@ -921,9 +921,10 @@ driveRuntimeBatch sentinel render = match args ()
         batchLoop sentinel (render runtimeDecls coreDecls) targets
   _ => failWith usageRuntime
 
--- lazy batch CLI shape: <runtime.mdk> <core.mdk> <target.mdk>...  runtime + core
--- PARSED (raw, not desugared — resolve/check take the raw AST), all target sources
--- read, then `render runtimeParsed coreParsed [(path,src)]` builds one output blob.
+-- lazy batch CLI shape: <runtime.mdk> <core.mdk> <target.mdk>...  runtime parsed
+-- and desugared (desugar names its sentinel extern as the targets reference it),
+-- core PARSED raw (resolve/check take the raw core AST), all target sources read,
+-- then `render runtimeDecls coreParsed [(path,src)]` builds one output blob.
 export
 driveParseSources : (List Decl -> List Decl -> List (String, String) -> String) ->
   <IO> Unit
@@ -933,7 +934,7 @@ driveParseSources render = match args ()
       rsrc <- readFile runtimePath
       csrc <- readFile corePath
       srcs <- readAllSources targets
-      Ok (putStr (render (parse rsrc) (parse csrc) srcs))
+      Ok (putStr (render (desugar (parse rsrc)) (parse csrc) srcs))
     match r
       Err msg => failWith msg
       Ok v => v
