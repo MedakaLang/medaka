@@ -18,11 +18,13 @@ import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 import types.annotate.{annotateProgram}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
 import frontend.parser.{parse}
-import frontend.desugar.{desugar}
-import frontend.ast.{Lit(..), Loc(..), Route(..), Addr(..)}
+import frontend.desugar.{desugar, mapProg}
+import support.util.{fallthroughName}
+import frontend.ast.{Decl, Expr(..), Lit(..), Loc(..), Route(..), Addr(..)}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import ir.core_ir.{
-  CProgram(..), CExpr(..), MethodEvidence, CallSite(..), CallMode(..)
+  CProgram(..), CExpr(..), MethodEvidence, CallSite(..), CallMode(..),
+  siteSentinelName
 }
 import ir.core_walk.{rewriteProgram}
 import string.{join, contains}
@@ -38,12 +40,13 @@ compile = compileWith (cp => cp)
 compileWith : (CProgram -> CProgram) ->
   String ->
   Result EmitFault BytecodeObject
-compileWith transform source =
-  let cp =
-    transform
-      (lowerProgramEmitWith
-        emptyFacts
-        (annotateProgram (desugar (parse source))))
+compileWith transform source = compileDecls transform (desugar (parse source))
+
+compileDecls : (CProgram -> CProgram) ->
+  List Decl ->
+  Result EmitFault BytecodeObject
+compileDecls transform decls =
+  let cp = transform (lowerProgramEmitWith emptyFacts (annotateProgram decls))
   emitObject
     RawUnchecked
     "sample"
@@ -66,6 +69,20 @@ withObject : String -> (BytecodeObject -> Expectation) -> Expectation
 withObject source check = match compile source
   Ok object => check object
   Err fault => fail (display fault)
+
+-- Source text cannot spell the unspellable sentinel, so a program writes
+-- `__fallthrough__ ()` and the parsed AST is renamed before lowering.
+withSentinelObject : String -> (BytecodeObject -> Expectation) -> Expectation
+withSentinelObject source check =
+  match (compileDecls
+    (cp => cp)
+    (mapProg renameSentinel (desugar (parse source))))
+    Ok object => check object
+    Err fault => fail (display fault)
+
+renameSentinel : Expr -> Expr
+renameSentinel (EVar "__fallthrough__") = EVar fallthroughName
+renameSentinel e = e
 
 test "bytecode emission copies argument slots and emits exact tail calls" = withObject
   "id x = x\nforward y = id y\nmain = forward 42\n"
@@ -969,21 +986,21 @@ test "ordinary match failures remain traps inside guarded clauses" = withObject
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "local lambdas own their nonexhaustive continuation" = withObject
+test "local lambdas own their nonexhaustive continuation" = withSentinelObject
   "choose x\n  | x = y => if y then 1 else __fallthrough__ ()\nchoose _ = y => 2\nmain = choose True False\n"
   (object => expectAll [
     expectTrue (elem (Instruction 27 [0]) (instructions object 1)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "clause fallthrough discards pending direct-call arguments" = withObject
+test "clause fallthrough discards pending direct-call arguments" = withSentinelObject
   "pair a b = (a, b)\nchoose x\n  | x = pair 1 (__fallthrough__ ())\nchoose x = (2, 3)\nmain = choose True\n"
   (object => expectAll [
     expectTrue (elem (Instruction 3 []) (instructions object 1)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "clause fallthrough discards the dynamic head and preceding arguments" = withObject
+test "clause fallthrough discards the dynamic head and preceding arguments" = withSentinelObject
   "choose k x\n  | x = k 1 (__fallthrough__ ())\nchoose k x = 42\nmain = choose (a b => a) True\n"
   (object => expectAll [
     expectEqual
@@ -992,7 +1009,7 @@ test "clause fallthrough discards the dynamic head and preceding arguments" = wi
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "clause fallthrough discards the pending recursive cell" = withObject
+test "clause fallthrough discards the pending recursive cell" = withSentinelObject
   "choose x\n  | x =\n    let rec value = __fallthrough__ ()\n    value\nchoose x = 42\nmain = choose True\n"
   (object => expectAll [
     expectTrue (elem (Instruction 8 []) (instructions object 0)),
@@ -1012,7 +1029,7 @@ test "a user function named like the guard marker remains an ordinary call" = wi
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "a group value initializer cannot fall through its enclosing clause" = withObject
+test "a group value initializer cannot fall through its enclosing clause" = withSentinelObject
   "choose x\n  | x = value\n    where\n      value = __fallthrough__ ()\nchoose x = 42\nmain = choose True\n"
   (object => expectAll [
     expectTrue (elem (Instruction 27 [0]) (instructions object 0)),
@@ -1372,7 +1389,7 @@ test "site literals become object-local IDs without runtime calls" =
   let replace expr = match expr
     CLit (LInt 42) =>
       CApp
-        (CVar "__site__" AGlobal)
+        (CVar siteSentinelName AGlobal)
         [
           CLit (LString "fish.mdk"),
           CLit (LInt 12),

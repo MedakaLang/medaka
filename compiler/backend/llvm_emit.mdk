@@ -184,7 +184,6 @@ import support.util.{
   filterList,
   anyList,
   startsWith,
-  fallthroughName,
   dedup,
   dedupBy,
   lenKey,
@@ -272,8 +271,8 @@ import types.private_mangle.{hashName}
 import backend.impl_groups.{ImplClauseGroup(..)}
 import backend.global_plan.{ModuleInit(..), initialisedModules}
 import backend.package_plan.{
-  PackageBinding, PackageBindingKind(..), PackageInstance, planPackage,
-  exportRowsFor, instanceRowsFor
+  PackageBinding, PackageBindingKind(..), PackageInstance, PackagePlan(..),
+  planPackage, exportRowsFor, instanceRowsFor
 }
 import backend.emit_plan.{
   EmitPlan(..),
@@ -290,8 +289,8 @@ import list.{zip}
 import backend.emit_support.{
   bindNameMap,
   moduleInitBinds,
-  ftPrefix,
   ftLabelOf,
+  isFallthroughSentinel,
   labelFallthrough,
   rngBound,
   appParts,
@@ -357,15 +356,9 @@ data GapMode = Strict | Record
 -- still built exactly as before, so any occurrence that does NOT take this path —
 -- an escaping occurrence, a partial or over-application — reads an unchanged
 -- closure value.
---
--- is this CVar name the fall-through sentinel — either BARE (`__fallthrough__`, no
--- enclosing clause chain) or LABELLED by emit_support's `labelFallthrough`
--- (`__ft__<block>`, "resume at that clause's block")?
-isFallthroughVar : String -> Bool
-isFallthroughVar x = x == fallthroughName || startsWith ftPrefix x
 
 -- lower the fall-through sentinel: a LABELLED one branches to the next clause's
--- block; a BARE one (single-clause fn, or a `__fallthrough__` under a CLam, which
+-- block; a BARE one (single-clause fn, or a sentinel under a CLam, which
 -- labelFallthrough deliberately does not enter) has no next clause, so the guard
 -- chain is non-exhaustive → @mdk_nonexhaustive_match, the same abort the interpreter
 -- and the EMatch decision tree raise for an unmatched scrutinee.  `@mdk_nonexhaustive_match`
@@ -708,6 +701,9 @@ data EmitInputData = EmitInputData {
   runtimeExterns : RuntimeExternDomain,
   -- the top-level functions `@noinline` marks (`withNoInlineFns`)
   noInlineFns : OrdMap Unit,
+  -- a library package has no program `main`: `emitPackage` sets this, so no
+  -- `main` body is resolved and no `@mdk_program_main` is defined
+  noMain : Bool,
 }
 
 -- The constructor is intentionally private: callers supply raw declaration facts
@@ -732,6 +728,7 @@ makeEmitInput requirement domain ctorFieldTypes emitHalf preludeBinds preludeImp
   srcName = srcName,
   runtimeExterns = domain,
   noInlineFns = omEmpty,
+  noMain = False,
 }
 
 -- The input with the top-level functions a `@noinline` attribute marks, by bind
@@ -1236,10 +1233,9 @@ isKnownFn e name = match !e.knownFnMap
 -- Canonicalize a referenced function name to the actual emitted symbol.  An emit
 -- driver that runs `mangleUnits` BEFORE `elaborateModules` renames every prelude
 -- definition `core__<name>` while `elaborateModules` SYNTHESIZES bare references
--- afterwards — notably the `/=` rewrite (`typecheck.mdk` binopMethodApp)
--- which builds `EApp (EVar "not") …`.  Such a bare prelude name is absent from the
+-- afterwards.  Such a bare prelude name is absent from the
 -- `core__`-keyed known-fn table → it falls through to a closure-load and the emitter
--- aborts `unbound variable 'not'`.  The repair: a bare name that is not a known fn
+-- aborts `unbound variable '<name>'`.  The repair: a bare name that is not a known fn
 -- but whose `core__`-mangled form IS resolves to the mangled symbol.  A name already
 -- known (incl. a user `core__`-collision) is returned unchanged, and a genuinely
 -- unbound name still falls through to the original gap.
@@ -1763,8 +1759,9 @@ staticWords e env xs = map (x => fst (emitStaticData e env x)) xs
 --
 -- The math/bound constants (`pi`/`e`/`intMaxBound`/…) are ordinary PRELUDE
 -- bindings, so a LOCAL of the same name must shadow them — check the local env
--- FIRST for those.  (`True`/`False`/`otherwise` and constructors are reserved
--- value keywords a local can never rebind, so they stay ahead of the env check.)
+-- FIRST for those; `otherwise` is one of them (a local `otherwise` is that local,
+-- and the prelude's reaches the emitter under its core-encoded name).  `True`/`False`
+-- and constructors are reserved, so they stay ahead of the env check.
 -- This matters for real code: the self-hosted lexer uses `e` as a parameter name
 -- pervasively (`let e = identEnd …`); intercepting it as Euler's number wrecked
 -- every `substr … e` call (B1 bootstrap bug).
@@ -1774,8 +1771,6 @@ emitVar e env x =
     ("3", LTBool)
   else if x == "False" then
     ("1", LTBool)
-  else if x == "otherwise" then
-    ("3", LTBool)
   else if isLocal env x then
     lookupVarG e env x
   else if isConstantName e x then
@@ -4079,7 +4074,7 @@ type ExternEmitter = Emit -> OrdMap (String, LTy) -> String -> List CExpr -> (St
 
 -- The emitter for a family a saturated call dispatches through.  `LlvmRefCell`,
 -- `LlvmConstant` and `LlvmFallthrough` have none: `emitApp`, `emitVar` and
--- `isFallthroughVar` match those names at their own sites.
+-- `isFallthroughSentinel` match those names at their own sites.
 externEmitter : LlvmFamily -> Option ExternEmitter
 externEmitter LlvmStr = Some emitStrExtern
 externEmitter LlvmNum = Some emitNumExtern
@@ -6539,7 +6534,7 @@ emitAppBody e env app =
             ""
             (bareMethodDeclaredArity e fname)
             argOps
-        else if isFallthroughVar fname then
+        else if isFallthroughSentinel fname then
           emitFallthrough e fname
         else
           emitIndirect e env hd args mode
@@ -8874,7 +8869,7 @@ emitClauseTree e env arity clauses outer site =
 -- Emit the clauses as a CHAIN of single-clause decision trees sharing one result
 -- slot + end label.  Each clause passes the NEXT clause's
 -- entry block to emitTree, so a pattern miss (CTFail) or a guard fallthrough
--- (`__fallthrough__`) resumes the next clause — the interpreter's "try next
+-- (the fall-through sentinel) resumes the next clause — the interpreter's "try next
 -- clause" semantics.  The scrutinee is emitted ONCE, before the chain.  (A lone
 -- clause degenerates to the historical single-tree path: no next label → CTFail
 -- stays `unreachable`, fallthrough stays oob.)
@@ -8901,7 +8896,7 @@ emitClauseChain e env arity xs0 roots slot endL rty outer site = go xs0
     go [] = ()
     go (c :: rest) =
       let nextL = chainNextLabel e rest outer
-      -- Stamp this clause's next-clause label INTO its `__fallthrough__` sentinels
+      -- Stamp this clause's next-clause label INTO its fall-through sentinels
       -- (emit_support's labelFallthrough) before building the arms, so the sentinel
       -- lowers to `br %nextL` from the var name alone.  Leaving the sentinel
       -- bare and having emitFallthrough read a module-level fallthrough Ref — which
@@ -10029,13 +10024,13 @@ emitTree : Emit ->
 -- (`emitFailTrap`: E-NONEXHAUSTIVE-MATCH or E-LET-REFUTE, located as the
 -- interpreter's message is) before the `unreachable`, mirroring the div-by-zero
 -- trap.  (The GUARD-chain half of "try the
--- next clause" is NOT this arm — that is the `__fallthrough__` sentinel, lowered by
+-- next clause" is NOT this arm — that is the fall-through sentinel, lowered by
 -- emitFallthrough from the label stamped into the node.)
 --
 -- `ftL` is a PLAIN PARAMETER, not ambient state (issue #354).  A
 -- module-level Ref that four entry points save+NULL+restore makes "is the
 -- fallthrough live here?" a whole-call-graph question — the exact shape that made the
--- `__fallthrough__` sentinel branch to @mdk_oob instead of the next clause (a run≠build
+-- fall-through sentinel branch to @mdk_oob instead of the next clause (a run≠build
 -- miscompile, fixed 2026-07-13 by moving THAT label into the node).  Threading it makes
 -- the answer local and the hazard structurally impossible: an entry point that means
 -- "a miss here is a genuine abort" passes "" and cannot forget to restore.
@@ -11803,11 +11798,13 @@ gDispLabel m = "gdisp_" ++ m
 -- nothing for any other member.
 emitGDispFor : Emit -> DispGroup -> String -> Unit
 emitGDispFor e grp name =
-  if dispRootOf grp == name then
-    tmcGroupMarkers e name (dispMembersOf grp)
+  if hasGroupDefine grp name then
+    if dispRootOf grp == name then tmcGroupMarkers e name (dispMembersOf grp)
     emitGDispGroup e grp name
-  else if contains name (dispEntriesOf grp) then
-    emitGDispGroup e grp name
+
+hasGroupDefine : DispGroup -> String -> Bool
+hasGroupDefine grp name =
+  dispRootOf grp == name || contains name (dispEntriesOf grp)
 
 -- emit the whole group define as `@mdk_<entry>` with the entry member's real
 -- params, starting at that member's block.  U = max member arity shared slots;
@@ -14146,7 +14143,10 @@ runStrictEmissionBridges bridges extra e input plan groups implEntries =
   -- half is a library with no entry point (issue #118).  `main`'s body is
   -- resolved first, so a program with no `main` reports that (#1334).
   let mainRhs =
-    if input.emitHalf == emitHalfPrelude then None else Some (mainBody e groups)
+    if input.emitHalf == emitHalfPrelude || input.noMain then
+      None
+    else
+      Some (mainBody e groups)
   emitModuleInits e (initialisedModules plan.globalInit) groups
   let _ = match mainRhs
     Some rhs => emitProgramMain e plan groups rhs
@@ -14252,6 +14252,106 @@ emitProgramForVmExports libs input plan cp = do
     input
     plan
     cp
+
+-- What `emitPackage` wrote: the module text, the package plan restricted to the
+-- rows of its export table, and for each library module the symbol of its
+-- C-callable initialiser (`None`: the module has no values).
+public export data PackageEmission = PackageEmission {
+  text : String,
+  plan : PackagePlan,
+  initialisers : List (String, Option String),
+}
+
+-- The library package of the modules `libs`, in initialisation order: no program
+-- `main` and no `@mdk_program_main`, the export table of every binding and
+-- instance the module defines a symbol for, and one initialiser per module with
+-- values (`packageInitSymbol` names the one at position k of `libs`).
+export
+emitPackage : List String ->
+  EmitInput ->
+  EmitPlan ->
+  CProgram ->
+  Result String PackageEmission
+emitPackage libs input plan cp = do
+  package <- if isEmpty libs then
+    Ok (PackagePlan [] [] [] [])
+  else
+    mapErr (joinWith "; ") (planPackage plan cp)
+  let rows =
+    filter
+      (row =>
+        optionOr
+          True
+          (map
+            (grp => hasGroupDefine grp row.coreName)
+            (dispGroupOf plan.dispGroups row.coreName)))
+      (exportRowsFor libs package)
+  let instances = instanceRowsFor libs package
+  let inits = packageInitialisers libs plan
+  text <- emitVmProgram
+    True
+    []
+    (e =>
+      emitExportTable e libs rows instances plan
+      emitPackageInits e inits)
+    { input | noMain = True }
+    plan
+    cp
+  Ok
+    (PackageEmission
+      text
+      PackagePlan {
+        bindings = rows,
+        methods = package.methods,
+        initializers = package.initializers,
+        instances = instances,
+      }
+      inits)
+
+packageInitSymbol : Int -> String
+packageInitSymbol k = "mdk_pkg_init_\{intToString k}"
+
+packageInitialisers : List String -> EmitPlan -> List (String, Option String)
+packageInitialisers libs plan =
+  packageInitialisersFrom
+    0
+    (map (row => row.module) (initialisedModules plan.globalInit))
+    libs
+
+packageInitialisersFrom : Int ->
+  List String ->
+  List String ->
+  List (String, Option String)
+packageInitialisersFrom _ _ [] = []
+packageInitialisersFrom k initialised (m :: rest) =
+  (m, if elem m initialised then Some (packageInitSymbol k) else None)
+    :: packageInitialisersFrom (k + 1) initialised rest
+
+emitPackageInits : Emit -> List (String, Option String) -> Unit
+emitPackageInits e inits =
+  each
+    (pair => match pair
+      (m, Some sym) =>
+        let _ = beginDefine e
+        defineHeaderAs
+          e
+          "define"
+          TopLevelDefine
+          sym
+          (FuncProto CCall "void" [] "")
+        emit e "entry:"
+        emit
+          e
+          ("  "
+            ++ directCall
+              e
+              (Generated (LN.llvmName (LN.LModuleInit m)))
+              "void"
+              [])
+        emit e "  ret void"
+        closeDefine e
+      (_, None) => ())
+    inits
 
 emitExportTable : Emit ->
   List String ->

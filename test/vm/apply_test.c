@@ -31,7 +31,7 @@ static void function(object *o, char name, unsigned arity, const unsigned char *
 static object make_object(void) {
   object o = {{'M', 'D', 'K', 'B'}, 4};
   word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
-  word(&o, 1); o.data[o.n++] = 'm';
+  word(&o, 1); o.data[o.n++] = 'm'; o.data[o.n++] = 0; word(&o, 0);
   word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0; word(&o, 42); word(&o, 0);
   word(&o, 2); o.data[o.n++] = 0; word(&o, 1); o.data[o.n++] = 0; word(&o, 2);
   word(&o, 8);

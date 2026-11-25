@@ -1,0 +1,30 @@
+{- | The two pure unit tests of the library, `lib/error_test.mdk` and
+   `lib/value_test.mdk`, run as `medaka test` and graded by their pass counts.
+
+   They call no extern and need no tool, but a native gate row must run from
+   `sqlite3/test/` to be derived by the project's preflight arm, so this
+   runner spawns `medaka test` on each file. The count is the claim: a file
+   that stopped running its tests, or lost some, would still exit 0 with a
+   smaller count. -}
+
+import string.{contains}
+import test.{Expectation, fail, pass}
+import test_process.{boundedVerbSeconds, medakaBin, medakaRoot}
+
+libTest : String -> Int -> <Exec, IO> Expectation
+libTest file count =
+  let path = "\{medakaRoot ()}/sqlite3/lib/\{file}"
+  let want = ": \{intToString count}/\{intToString count} passed"
+  match boundedVerbSeconds 300 (medakaBin ()) ["test", path]
+    Err e => fail "medaka test \{file}: could not spawn: \{e}"
+    Ok (code, out, err) =>
+      if code /= 0 then
+        fail "medaka test \{file}: exit \{intToString code}\n\{out}\{err}"
+      else if contains want out then
+        pass
+      else
+        fail "medaka test \{file}: no \"\{want}\" in:\n\{out}\{err}"
+
+test "lib/error_test.mdk passes 5 of 5" = libTest "error_test.mdk" 5
+
+test "lib/value_test.mdk passes 10 of 10" = libTest "value_test.mdk" 10

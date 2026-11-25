@@ -16,7 +16,7 @@ compd = (double >> inc)
 main = (applyTwice double 3, mapL inc [1, 2, 3], sumL [1, 2, 3, 4], compd 5, 10 |> inc |> double)
 # CORE_IR
 (CProgram ((CBind "add" (CClause ((PVar "x") (PVar "y")) (CBinPrim "+" (CVar "x" (ALocal 1 0)) (CVar "y" (ALocal 0 0)))))
-(CBind "double" (CClause () (CLam ((PVar "_s")) (CBinPrim "*" (CLit (LInt 2)) (CVar "_s" (ALocal 0 0))))))
+(CBind "double" (CClause () (CLam ((PVar "$sec$s")) (CBinPrim "*" (CLit (LInt 2)) (CVar "$sec$s" (ALocal 0 0))))))
 (CBind "inc" (CClause () (CApp (CVar "add" AGlobal) ((CLit (LInt 1))) (CallPartial 1) false)))
 (CBind "applyTwice" (CClause ((PVar "f") (PVar "x")) (CApp (CVar "f" (ALocal 1 0)) ((CApp (CVar "f" (ALocal 1 0)) ((CVar "x" (ALocal 0 0))) CallDynamic false)) CallDynamic true)))
 (CBind "mapL" (CClause ((PVar "f") (PList)) (CList)) (CClause ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (CBinPrim "::" (CApp (CVar "f" (ALocal 1 0)) ((CVar "x" (ALocal 0 0))) CallDynamic false) (CApp (CVar "mapL" AGlobal) ((CVar "f" (ALocal 1 0)) (CVar "xs" (ALocal 0 1))) CallExact false))))
@@ -26,7 +26,7 @@ main = (applyTwice double 3, mapL inc [1, 2, 3], sumL [1, 2, 3, 4], compd 5, 10 
 (CBind "main" (CClause () (CTuple (CApp (CVar "applyTwice" AGlobal) ((CVar "double" AGlobal) (CLit (LInt 3))) CallExact false) (CApp (CVar "mapL" AGlobal) ((CVar "inc" AGlobal) (CList (CLit (LInt 1)) (CLit (LInt 2)) (CLit (LInt 3)))) CallExact false) (CApp (CVar "sumL" AGlobal) ((CList (CLit (LInt 1)) (CLit (LInt 2)) (CLit (LInt 3)) (CLit (LInt 4)))) (CallOver 1) false) (CApp (CVar "compd" AGlobal) ((CLit (LInt 5))) (CallOver 1) false) (CApp (CVar "double" AGlobal) ((CApp (CVar "inc" AGlobal) ((CLit (LInt 10))) (CallOver 1) false)) (CallOver 1) false))))) () () () () (facts () () () none (externs) (manifests) (origins ((function "add" (single "add")) (function "applyTwice" (single "applyTwice")) (function "compd" (single "compd")) (function "double" (single "double")) (function "foldlL" (single "foldlL")) (function "inc" (single "inc")) (function "main" (single "main")) (function "mapL" (single "mapL")) (function "sumL" (single "sumL"))) ())) (binder-types
 (b 0 "" "x" RTValue)
 (b 1 "" "y" RTValue)
-(b 2 "" "_s" RTValue)
+(b 2 "" "$sec$s" RTValue)
 (b 3 "" "f" RTValue)
 (b 4 "" "x" RTValue)
 (b 5 "" "f" RTValue)

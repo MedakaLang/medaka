@@ -1,0 +1,5 @@
+-- L6: the parameter `panicAt` is a value, never the located-panic extern, so `panic "big"` still panics "big"
+h : Int -> Int
+h panicAt = if panicAt > 100 then panic "big" else panicAt + 1
+
+main = println (h 141)

@@ -17,7 +17,7 @@ static void word(object *o, uint32_t value) {
 static object fixture(void) {
   object o = {{'M','D','K','B'}, 4};
   word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
-  word(&o, 1); o.bytes[o.size++] = 'm';
+  word(&o, 1); o.bytes[o.size++] = 'm'; o.bytes[o.size++] = 0; word(&o, 0);
   word(&o, 0); /* constants */
   word(&o, 0); /* references */
   word(&o, 1); /* functions */

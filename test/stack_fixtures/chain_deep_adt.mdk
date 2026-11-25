@@ -9,7 +9,7 @@ data Chain = Link Int Chain | End
 
 build n
   | n <= 0 = End
-  | otherwise = Link n (build (n - 1))
+  | True = Link n (build (n - 1))
 
 depth acc c = match c
   Link _ rest => depth (acc + 1) rest

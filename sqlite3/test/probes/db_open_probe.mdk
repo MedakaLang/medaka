@@ -1,0 +1,292 @@
+{- | Probe for the connection layer: `lib.db` against the system SQLite.
+
+   The environment variable PROBE_CASE picks one case (`basic`, `refused`,
+   `errors`, `symlink`, `reach`, `closed`, `busy`, `script`, `strace`, `trailing`,
+   `trailingok`); each
+   prints its rows to stdout and the runner `db_open_test` grades them, the
+   files the case leaves in its working directory, and what the `sqlite3`
+   shell reads from them. A probe is a program because a test under
+   `medaka test` cannot link a call to an extern. -}
+
+import io.{getEnvOr}
+import lib.db.{
+  Db, close, execScript, libVersion, open, openReadOnly, setBusyTimeout, vacuum,
+  withDb
+}
+import test.probe_common.{refusal, report, unknownCase, withOpen, withReadOnly}
+
+-- `withOpen`, printing `label ok` once the open succeeded.
+using : (path : String @FileWrite*) ->
+  String ->
+  (Db path -> <e> Unit) ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead path, FileWrite path, Stdout | e> Unit
+using path label k = withOpen path label (db =>
+  println "\{label} ok"
+  k db)
+
+-- `using` for a read-only open; the path is a write binder because `finish`
+-- closes the handle, and `close` charges the write.
+usingReadOnly : (path : String @FileWrite*) ->
+  String ->
+  (Db path -> <e> Unit) ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead path, FileWrite path, Stdout | e> Unit
+usingReadOnly path label k = withReadOnly path label (db =>
+  println "\{label} ok"
+  k db)
+
+-- # basic
+
+caseBasic : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseBasic () =
+  println "basic version=\{libVersion ()}"
+  match open "a.db"
+    Err e => report "basic open" (Err e)
+    Ok db =>
+      println "basic open ok"
+      report
+        "basic script"
+        (execScript
+          db
+          "CREATE TABLE t(a INTEGER); INSERT INTO t VALUES (1),(2),(3);")
+      report "basic close" (close db)
+      refusal "basic close again" (close db)
+  usingReadOnly "a.db" "basic openReadOnly" (db =>
+    report "basic read" (execScript db "SELECT a FROM t")
+    report "basic close readonly" (close db))
+  match withDb "a.db" (_ => Ok 7)
+    Ok n => println "basic withDb value=\{n}"
+    Err e => report "basic withDb value" (Err e)
+  let seen = Ref []
+  report
+    "basic withDb insert"
+    (withDb "a.db" (db =>
+      seen := [db]
+      execScript db "INSERT INTO t VALUES (4)"))
+  report
+    "basic withDb error"
+    (withDb "a.db" (db =>
+      seen := db :: !seen
+      execScript db "SELEKT 1"))
+  match !seen
+    [second, first] =>
+      refusal "basic withDb closed after ok" (close first)
+      refusal "basic withDb closed after error" (close second)
+    _ => println "basic withDb handles lost"
+  withOpen "a.db" "basic busyTimeout open" (db =>
+    report "basic busyTimeout" (setBusyTimeout db 250)
+    refusal "basic busyTimeout negative" (setBusyTimeout db (-1)))
+
+-- # refused
+
+caseRefused : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseRefused () =
+  refusal "refused empty" (open "")
+  refusal "refused uri" (open "file:x.db")
+  refusal "refused uri readonly" (openReadOnly "file:x.db?mode=ro")
+  refusal "refused nul" (open "x.db\0y")
+  refusal "refused withDb" (withDb "" (_ => Ok ()))
+
+-- # errors
+
+caseErrors : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseErrors () =
+  report "errors missing readonly" (openReadOnly "missing.db")
+  usingReadOnly "ro.db" "errors openReadOnly" (db =>
+    report "errors read" (execScript db "SELECT a FROM t")
+    report "errors write" (execScript db "INSERT INTO t VALUES (9)"))
+  report "errors text file" (open "text.db")
+  report "errors missing directory" (open "nodir/x.db")
+
+-- # symlink
+
+caseSymlink : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseSymlink () =
+  report "symlink open" (open "link.db")
+  report "symlink openReadOnly" (openReadOnly "link.db")
+  using "real.db" "symlink target" (_ => ())
+
+-- # reach
+
+caseReach : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseReach () = using "r.db" "reach open" (db =>
+  report
+    "reach create"
+    (execScript db "CREATE TABLE t(a INTEGER); INSERT INTO t VALUES (1)")
+  report "reach attach" (execScript db "ATTACH 'other.db' AS o")
+  report "reach vacuum into" (execScript db "VACUUM INTO 'into.db'")
+  report "reach plain vacuum" (execScript db "VACUUM")
+  report "reach vacuum" (vacuum db)
+  report "reach attach after vacuum" (execScript db "ATTACH 'other.db' AS o")
+  report "reach begin" (execScript db "BEGIN")
+  report "reach vacuum in transaction" (vacuum db)
+  report
+    "reach attach after failed vacuum"
+    (execScript db "ATTACH 'other.db' AS o")
+  report "reach rollback" (execScript db "ROLLBACK")
+  report "reach load_extension" (execScript db "SELECT load_extension('x')"))
+
+-- # closed
+
+caseClosed : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseClosed () = match open "c.db"
+  Err e => report "closed open" (Err e)
+  Ok db =>
+    println "closed open ok"
+    report "closed close" (close db)
+    report "closed close again" (close db)
+    report "closed execScript" (execScript db "SELECT 1")
+    report "closed vacuum" (vacuum db)
+    report "closed setBusyTimeout" (setBusyTimeout db 100)
+
+-- # busy
+
+caseBusy : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseBusy () = using
+  "b.db"
+  "busy open first"
+  (first => using "b.db" "busy open second" (second =>
+    report "busy create" (execScript first "CREATE TABLE t(a)")
+    report "busy begin" (execScript first "BEGIN IMMEDIATE")
+    report "busy timeout" (setBusyTimeout second 100)
+    report "busy second write" (execScript second "CREATE TABLE t2(a)")
+    report "busy commit" (execScript first "COMMIT")
+    report "busy second write retry" (execScript second "CREATE TABLE t2(a)")
+    report "busy close first" (close first)
+    report "busy close second" (close second)))
+
+-- # script
+
+caseScript : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseScript () = withOpen "s.db" "script open" (db =>
+  report "script empty" (execScript db "")
+  report "script blank" (execScript db "  -- a comment\n  ")
+  report
+    "script many"
+    (execScript
+      db
+      "CREATE TABLE s(a); INSERT INTO s VALUES (1); SELECT a FROM s; INSERT INTO s VALUES (2);\n")
+  report
+    "script error"
+    (execScript
+      db
+      "INSERT INTO s VALUES (3); INSERT INTO nosuch VALUES (9); INSERT INTO s VALUES (4)")
+  report "script syntax" (execScript db "SELEKT 1")
+  report
+    "script multibyte"
+    (execScript
+      db
+      "CREATE TABLE u(a); INSERT INTO u VALUES ('héllo'); INSERT INTO u VALUES ('wörld ✓')")
+  refusal "script nul" (execScript db "SELECT 1;\0SELECT 2"))
+
+-- # strace
+
+caseStrace : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseStrace () = using "a.db" "strace open" (db =>
+  report
+    "strace write"
+    (execScript db "CREATE TABLE t(a INTEGER); INSERT INTO t VALUES (1)")
+  report "strace attach" (execScript db "ATTACH 'other.db' AS o")
+  report "strace vacuum into" (execScript db "VACUUM INTO 'into.db'")
+  report "strace close" (close db))
+
+-- # trailing
+
+-- The effect checker refuses a literal path with a `.` or `..` component (it
+-- cannot bound it by prefix), so these rows build each path as a named root
+-- and a suffix, which the checker admits and the binding must still judge.
+
+-- `open` of the path `root ++ rest`, which the binding must refuse.
+refuseUnder : (root : String @FileWrite*) ->
+  String ->
+  String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead root, FileWrite root, Stdout> Unit
+refuseUnder root rest label = refusal label (open (root ++ rest))
+
+refuseReadOnlyUnder : (root : String @FileRead*) ->
+  String ->
+  String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead root, Stdout> Unit
+refuseReadOnlyUnder root rest label =
+  refusal label (openReadOnly (root ++ rest))
+
+refuseWithDbUnder : (root : String @FileWrite*) ->
+  String ->
+  String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead root, FileWrite root, Stdout> Unit
+refuseWithDbUnder root rest label =
+  refusal label (withDb (root ++ rest) (_ => Ok ()))
+
+-- A path whose last component is empty, `.` or `..` names a directory or, to
+-- SQLite, the file before the slash; the binding refuses all of them.
+caseTrailing : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseTrailing () =
+  refuseUnder "x.db" "/" "trailing x.db/"
+  refuseUnder "x.db" "//" "trailing x.db//"
+  refuseUnder "x.db" "/." "trailing x.db/."
+  refuseUnder "x.db" "/.." "trailing x.db/.."
+  refuseUnder "x.db/" "./" "trailing x.db/./"
+  refuseUnder "" "." "trailing ."
+  refuseUnder "" ".." "trailing .."
+  refuseUnder "" "/" "trailing /"
+  refuseUnder "d" "/" "trailing d/"
+  refuseUnder "d" "/." "trailing d/."
+  refuseUnder "d" "/.." "trailing d/.."
+  refuseUnder "d" "/./" "trailing d/./"
+  refuseReadOnlyUnder "x.db" "/" "trailing readonly x.db/"
+  refuseReadOnlyUnder "" ".." "trailing readonly .."
+  refuseWithDbUnder "x.db" "/" "trailing withDb x.db/"
+
+-- `using` of the path `root ++ rest`.
+usingUnder : (root : String @FileWrite*) ->
+  String ->
+  String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead root, FileWrite root, Stdout> Unit
+usingUnder root rest label = using (root ++ rest) label (_ => ())
+
+usingReadOnlyUnder : (root : String @FileWrite*) ->
+  String ->
+  String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead root, FileWrite root, Stdout> Unit
+usingReadOnlyUnder root rest label =
+  usingReadOnly (root ++ rest) label (_ => ())
+
+-- The paths that still open: a last component that is a name, including names
+-- made of dots, with `.` and `..` earlier in the path.
+caseTrailingOk : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseTrailingOk () =
+  usingUnder "d" "/x.db" "trailingok d/x.db"
+  usingUnder "" "./x.db" "trailingok ./x.db"
+  usingUnder "d" "/../x.db" "trailingok d/../x.db"
+  usingUnder "d" "/./y.db" "trailingok d/./y.db"
+  usingUnder "d" "/..x.db" "trailingok d/..x.db"
+  usingUnder "d" "/..." "trailingok d/..."
+  usingReadOnlyUnder "" "./x.db" "trailingok readonly ./x.db"
+
+runCase : String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+runCase "basic" = caseBasic ()
+runCase "refused" = caseRefused ()
+runCase "errors" = caseErrors ()
+runCase "symlink" = caseSymlink ()
+runCase "reach" = caseReach ()
+runCase "closed" = caseClosed ()
+runCase "busy" = caseBusy ()
+runCase "script" = caseScript ()
+runCase "strace" = caseStrace ()
+runCase "trailing" = caseTrailing ()
+runCase "trailingok" = caseTrailingOk ()
+runCase other = unknownCase other
+
+main : <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout, Env "PROBE_CASE"> Unit
+main = runCase (getEnvOr "PROBE_CASE" "")

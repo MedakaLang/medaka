@@ -1,13 +1,25 @@
-import driver.vm_probe.{SplitRun(..), SplitMode(..), runVmSplit}
+import driver.vm_probe.{
+  SplitRun(..), SplitMode(..), runVmSplit, PackageRun(..), buildPackageHost,
+  runVmPackage
+}
+import tools.vm_run.{LinkCounts(..)}
 import list.{break, drop}
 
 -- Prints the program's stdout; stderr carries the program's own stderr, then
 -- `linked=<rows> crossable=<items> libframes=<frames> exit=<code>` (see
 -- `SplitRun`) as the last line on success, and the reason on failure. The program's arguments follow a
 -- `--` after the library modules.
+--
+-- `package <interface.mdkp> <package.ll> <program.mdk> [-- argument ...]` runs
+-- the program against a package built by `package_main`, on one host binary
+-- built beside the package: the last stderr line is `package linked=<rows>
+-- instances=<keys> libframes=<frames> G1=<n> G2=<n> G3=<n> G4=<n> kept=<n>
+-- exit=<code>` (`LinkCounts`).
 export
 oracleMain : Unit -> <Exec, IO, FileRead, FileWrite> Unit
 oracleMain () = match args ()
+  "package" :: interfacePath :: packageLl :: entry :: rest =>
+    runPackage interfacePath packageLl entry (drop 1 rest)
   modeName :: entry :: rest => match parseMode modeName
     Some mode =>
       let (libs, separated) = break (== "--") rest
@@ -23,6 +35,28 @@ oracleMain () = match args ()
     None => usage ()
   _ => usage ()
 
+runPackage : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Unit
+runPackage interfacePath packageLl entry arguments =
+  match buildPackageHost packageLl
+    Err reason => refuse reason
+    Ok host => match runVmPackage entry host interfacePath arguments
+      Err reason => refuse reason
+      Ok run =>
+        putStr run.programOutput
+        ePutStr run.programErrors
+        let c = run.links
+        ePutStrLn
+          "package linked=\{c.linked} instances=\{c.instances} libframes=\{c.libraryFrames} G1=\{c.held.synthesized} G2=\{c.held.specialised} G3=\{c.held.lifted} G4=\{c.held.dead} kept=\{c.held.kept} exit=\{run.programStatus}"
+
+refuse : String -> <IO> Unit
+refuse reason =
+  ePutStrLn reason
+  exit 1
+
 parseMode : String -> Option SplitMode
 parseMode "prelude-free" = Some PreludeFree
 parseMode "with-prelude" = Some WithPrelude
@@ -31,7 +65,7 @@ parseMode _ = None
 usage : Unit -> <IO> Unit
 usage () =
   ePutStrLn
-    "usage: vm_split_main <prelude-free|with-prelude> <entry.mdk> [library-module ...] [-- program-argument ...]"
+    "usage: vm_split_main <prelude-free|with-prelude> <entry.mdk> [library-module ...] [-- program-argument ...]\n       vm_split_main package <interface.mdkp> <package.ll> <program.mdk> [-- program-argument ...]"
   exit 1
 
 main = oracleMain ()

@@ -49,7 +49,7 @@ import frontend.ast.{
   Decl(..),
 }
 import frontend.desugar.{mapExpr, mapDecl}
-import support.util.{contains}
+import support.util.{anyList, contains}
 import support.ordmap.{OrdMap, omHasKey, omFromNames, omEmpty}
 
 -- ── Name-set collection ───────────────────────────────────────────────────
@@ -501,6 +501,120 @@ declLocalBound d = flatMap localBoundExpr (declBodies d)
 export
 localBoundNames : List Decl -> List String
 localBoundNames prog = flatMap declLocalBound prog
+
+-- Whether `name` is bound anywhere in `prog` by a local pattern or a local
+-- function: the question `localBoundNames` answers as a list, asked without
+-- building one.  Walks the same positions as `localBoundExpr`, plus the names of
+-- let-bound functions, which `localBoundNames` leaves out.  The raw guard pass
+-- asks it once per module that spells a guard `otherwise`, on the compiler's own
+-- sources, so a short-circuiting walk with no intermediate lists is the cost.
+export
+bindsLocalName : String -> List Decl -> Bool
+bindsLocalName name prog = anyList (declBindsLocal name) prog
+
+declBindsLocal : String -> Decl -> Bool
+declBindsLocal name (DFunDef _ _ ps body _ _) =
+  patsBindName name ps || exprBindsLocal name body
+declBindsLocal name (DAttrib _ d) = declBindsLocal name d
+declBindsLocal name (DLetGroup _ binds) = anyList (letBindBinds name) binds
+declBindsLocal name d = anyList (exprBindsLocal name) (declBodies d)
+
+patsBindName : String -> List Pat -> Bool
+patsBindName name ps = anyList (p => contains name (patBindings p)) ps
+
+exprBindsLocal : String -> Expr -> Bool
+exprBindsLocal name (ELam ps b) = patsBindName name ps || exprBindsLocal name b
+exprBindsLocal name (ELet _ _ p e1 e2) =
+  contains name (patBindings p)
+    || exprBindsLocal name e1
+    || exprBindsLocal name e2
+exprBindsLocal name (ELetGroup bs e2) =
+  anyList (letBindBinds name) bs || exprBindsLocal name e2
+exprBindsLocal name (EMatch e0 arms) =
+  exprBindsLocal name e0 || anyList (armBinds name) arms
+exprBindsLocal name (EApp a b) = exprBindsLocal name a || exprBindsLocal name b
+exprBindsLocal name (EIf c t el) =
+  exprBindsLocal name c || exprBindsLocal name t || exprBindsLocal name el
+exprBindsLocal name (EBinOp _ a b _) =
+  exprBindsLocal name a || exprBindsLocal name b
+exprBindsLocal name (EUnOp _ a _) = exprBindsLocal name a
+exprBindsLocal name (EInfix _ a b) =
+  exprBindsLocal name a || exprBindsLocal name b
+exprBindsLocal name (EFieldAccess e0 _ _) = exprBindsLocal name e0
+exprBindsLocal name (ERecordCreate _ fs) = anyList (fieldAssignBinds name) fs
+exprBindsLocal name (ERecordUpdate e0 fs _) =
+  exprBindsLocal name e0 || anyList (fieldAssignBinds name) fs
+exprBindsLocal name (EVariantUpdate _ e0 fs) =
+  exprBindsLocal name e0 || anyList (fieldAssignBinds name) fs
+exprBindsLocal name (EArrayLit es) = anyList (exprBindsLocal name) es
+exprBindsLocal name (EListLit es) = anyList (exprBindsLocal name) es
+exprBindsLocal name (ETuple es) = anyList (exprBindsLocal name) es
+exprBindsLocal name (EIndex e0 i) =
+  exprBindsLocal name e0 || exprBindsLocal name i
+exprBindsLocal name (ERangeList lo hi _) =
+  exprBindsLocal name lo || exprBindsLocal name hi
+exprBindsLocal name (ERangeArray lo hi _) =
+  exprBindsLocal name lo || exprBindsLocal name hi
+exprBindsLocal name (ESlice e0 lo hi _) =
+  exprBindsLocal name e0 || exprBindsLocal name lo || exprBindsLocal name hi
+exprBindsLocal name (EBlock stmts) = anyList (stmtBinds name) stmts
+exprBindsLocal name (EDo _ stmts) = anyList (stmtBinds name) stmts
+exprBindsLocal name (EAnnot e0 _) = exprBindsLocal name e0
+exprBindsLocal name (EStringInterp parts) = anyList (interpBinds name) parts
+exprBindsLocal name (EGuards arms) = anyList (guardArmBinds name) arms
+exprBindsLocal name (ESection (SecRight _ e0)) = exprBindsLocal name e0
+exprBindsLocal name (ESection (SecLeft e0 _)) = exprBindsLocal name e0
+exprBindsLocal name (EHeadAnnot e0 _) = exprBindsLocal name e0
+exprBindsLocal name (EAsPat _ e0) = exprBindsLocal name e0
+exprBindsLocal name (EOrPat es) = anyList (exprBindsLocal name) es
+exprBindsLocal name (EMapLit _ kvs) = anyList (mapLitPairBinds name) kvs
+exprBindsLocal name (ESetLit _ es) = anyList (exprBindsLocal name) es
+exprBindsLocal name (ELoc _ e) = exprBindsLocal name e
+exprBindsLocal name (EDoOrigin _ e) = exprBindsLocal name e
+exprBindsLocal _ (ELit _ | EVar _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+  False
+
+letBindBinds : String -> LetBind -> Bool
+letBindBinds name (LetBind bound clauses _ _) =
+  bound == name || anyList (funClauseBinds name) clauses
+
+funClauseBinds : String -> FunClause -> Bool
+funClauseBinds name (FunClause ps body) =
+  patsBindName name ps || exprBindsLocal name body
+
+armBinds : String -> Arm -> Bool
+armBinds name (Arm p gs body) =
+  contains name (patBindings p)
+    || anyList (guardBinds name) gs
+    || exprBindsLocal name body
+
+guardBinds : String -> Guard -> Bool
+guardBinds name (GBool e) = exprBindsLocal name e
+guardBinds name (GBind p e) =
+  contains name (patBindings p) || exprBindsLocal name e
+
+guardArmBinds : String -> GuardArm -> Bool
+guardArmBinds name (GuardArm gs body) =
+  anyList (guardBinds name) gs || exprBindsLocal name body
+
+fieldAssignBinds : String -> FieldAssign -> Bool
+fieldAssignBinds name (FieldAssign _ e) = exprBindsLocal name e
+
+stmtBinds : String -> DoStmt -> Bool
+stmtBinds name (DoExpr e) = exprBindsLocal name e
+stmtBinds name (DoBind p e) =
+  contains name (patBindings p) || exprBindsLocal name e
+stmtBinds name (DoLet _ _ p e _) =
+  contains name (patBindings p) || exprBindsLocal name e
+stmtBinds name (DoAssign _ e) = exprBindsLocal name e
+stmtBinds name (DoFieldAssign _ _ e) = exprBindsLocal name e
+
+interpBinds : String -> InterpPart -> Bool
+interpBinds _ (InterpStr _) = False
+interpBinds name (InterpExpr e) = exprBindsLocal name e
+
+mapLitPairBinds : String -> (Expr, Expr) -> Bool
+mapLitPairBinds name (k, v) = exprBindsLocal name k || exprBindsLocal name v
 
 -- ── Top-level entry ───────────────────────────────────────────────────────
 -- `preludeProg` is the desugared prelude (core.mdk); `prog` the desugared

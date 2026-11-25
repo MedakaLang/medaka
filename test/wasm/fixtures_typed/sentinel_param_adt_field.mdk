@@ -1,0 +1,8 @@
+-- a parameter spelled `__fallthrough__` stored in an ADT field is an ordinary value
+data P a = P a Int
+
+apply __fallthrough__ = P __fallthrough__ 1
+
+fstP (P a _) = a
+
+main = fstP (apply 42) + 1

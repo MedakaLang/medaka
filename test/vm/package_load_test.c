@@ -1,0 +1,147 @@
+#include "vm/package.h"
+#include "vm/object.h"
+#include "vm/opcodes.h"
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef struct { unsigned char data[512]; size_t n; } object;
+static void word(object *o, uint32_t value) {
+  for (unsigned i = 0; i < 4; ++i) o->data[o->n++] = (unsigned char)(value >> (8 * i));
+}
+static void text(object *o, const char *s) {
+  word(o, (uint32_t)strlen(s));
+  memcpy(o->data + o->n, s, strlen(s));
+  o->n += strlen(s);
+}
+
+/* An object whose initializer returns Unit, calling the native `app.mark` first
+   when `marks`, so the log shows where the program's own initializer ran. */
+static object build(const char *digest, const char *const *needs, uint32_t count, int marks) {
+  object o = {{'M', 'D', 'K', 'B'}, 4};
+  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
+  text(&o, "m");
+  if (digest) { o.data[o.n++] = 1; text(&o, digest); } else o.data[o.n++] = 0;
+  word(&o, count);
+  for (uint32_t i = 0; i < count; ++i) text(&o, needs[i]);
+  word(&o, 1); o.data[o.n++] = 4; /* Unit constant */
+  if (marks) { word(&o, 1); o.data[o.n++] = 1; text(&o, "app"); text(&o, "mark"); word(&o, 1); }
+  else word(&o, 0);
+  word(&o, 1); text(&o, "i"); word(&o, 0); word(&o, 0); word(&o, 0);
+  unsigned char code[16]; size_t c = 0;
+  code[c++] = MDK_BC_CONST;
+  code[c++] = 0; code[c++] = 0; code[c++] = 0; code[c++] = 0;
+  if (marks) {
+    code[c++] = MDK_BC_CALL_EXACT;
+    code[c++] = 0; code[c++] = 0; code[c++] = 0; code[c++] = 0;
+    code[c++] = 1; code[c++] = 0; code[c++] = 0; code[c++] = 0;
+  }
+  code[c++] = MDK_BC_RETURN;
+  word(&o, (uint32_t)c);
+  memcpy(o.data + o.n, code, c); o.n += c;
+  word(&o, 1); o.data[o.n++] = 0; /* no source site */
+  o.data[o.n++] = 1; word(&o, 0); /* initializer: function 0 */
+  return o;
+}
+
+static char log_text[64];
+static size_t log_size;
+static void note(char c) { if (log_size + 1 < sizeof(log_text)) log_text[log_size++] = c, log_text[log_size] = 0; }
+static void init_core(void) { note('k'); }
+static void init_map(void) { note('m'); }
+static void init_set(void) { note('s'); }
+static void mark(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_result *out) {
+  (void)self;
+  note('P');
+  *out = (mdk_vm_native_result){.kind = MDK_VM_NATIVE_VALUE, .value = args[0]};
+}
+
+static const mdk_vm_native_export rows[] = {{.module = "app", .name = "mark", .arity = 1, .entry = mark}};
+static const mdk_vm_package_module modules[] = {
+  {"core", init_core}, {"map", init_map}, {"list", NULL}, {"set", init_set},
+};
+static const mdk_vm_package package = {"pkg-1", rows, 1, modules, 4};
+
+static mdk_vm_limits limits = {4096, 64, 100000};
+
+static int load_fails(const object *o, const mdk_vm_package *p, const char *const *parts) {
+  mdk_vm_fault fault = {0};
+  mdk_vm_program *program = p ? mdk_vm_load_with_package(o->data, o->n, p, &fault)
+                              : mdk_vm_load(o->data, o->n, &fault);
+  if (program) { mdk_vm_program_destroy(program); return 0; }
+  for (; *parts; ++parts)
+    if (!fault.reason || !strstr(fault.reason, *parts)) {
+      fprintf(stderr, "refusal lacks '%s': %s\n", *parts, fault.reason ? fault.reason : "(none)");
+      return 0;
+    }
+  return 1;
+}
+
+static int initialize(const object *o, const char *expected_log) {
+  mdk_vm_fault fault = {0};
+  mdk_vm_program *program = mdk_vm_load_with_package(o->data, o->n, &package, &fault);
+  if (!program) { fprintf(stderr, "load: %s\n", fault.reason); return 0; }
+  if (log_size) { fprintf(stderr, "load ran code: %s\n", log_text); return 0; }
+  if (!mdk_vm_initialize(program, limits, &fault)) {
+    fprintf(stderr, "initialize: %s\n", fault.reason); return 0;
+  }
+  mdk_vm_program_destroy(program);
+  if (strcmp(log_text, expected_log)) {
+    fprintf(stderr, "initialiser log '%s', expected '%s'\n", log_text, expected_log); return 0;
+  }
+  log_size = 0; log_text[0] = 0;
+  return 1;
+}
+
+int vm_package_load_tests(void) {
+  const char *all[] = {"set", "core", "list"};
+  const char *absent[] = {"core", "zip"};
+  const char *twice[] = {"core", "core"};
+  const char *mapped[] = {"map", "core"};
+  object right = build("pkg-1", all, 3, 1);
+  object other = build("pkg-2", all, 3, 1);
+  object none = build(NULL, NULL, 0, 0);
+  object missing = build("pkg-1", absent, 2, 1);
+  object repeated = build("pkg-1", twice, 2, 1);
+  object orphan = build(NULL, all, 3, 0);
+  object later = build("pkg-1", mapped, 2, 1);
+  object bare = build("pkg-1", NULL, 0, 1);
+
+  if (!load_fails(&other, &package, (const char *[]){"pkg-2", "pkg-1", NULL}) ||
+      !load_fails(&none, &package, (const char *[]){"no package", "pkg-1", NULL})) {
+    fputs("package digest refusal failed\n", stderr); return 1;
+  }
+  if (!load_fails(&missing, &package, (const char *[]){"package has no module zip", NULL}) ||
+      !load_fails(&repeated, &package, (const char *[]){"duplicate required module", NULL}) ||
+      !load_fails(&orphan, &package, (const char *[]){"without a package", NULL}) ||
+      !load_fails(&orphan, NULL, (const char *[]){"without a package", NULL})) {
+    fputs("package module refusal failed\n", stderr); return 1;
+  }
+  if (!load_fails(&right, NULL, (const char *[]){"pkg-1", "mdk_vm_load_with_package", NULL})) {
+    fputs("package-naming object loaded without a package\n", stderr); return 1;
+  }
+  {
+    mdk_vm_fault fault = {0};
+    mdk_vm_program *program = mdk_vm_load_with_exports(right.data, right.n, rows, 1, &fault);
+    if (program || !fault.reason || !strstr(fault.reason, "mdk_vm_load_with_package")) {
+      fputs("package-naming object loaded with exports\n", stderr); return 1;
+    }
+  }
+  if (log_size) { fputs("a refusal ran an initialiser\n", stderr); return 1; }
+
+  /* Needed: core and set (list has no init); map is not needed; package order, then the program. */
+  if (!initialize(&right, "ksP")) { fputs("needed initialisers failed\n", stderr); return 1; }
+  /* A second object against the same package runs only what has not run. */
+  if (!initialize(&later, "mP") || !initialize(&bare, "P") || !initialize(&right, "P")) {
+    fputs("per-process initialisation failed\n", stderr); return 1;
+  }
+  {
+    mdk_vm_fault fault = {0};
+    mdk_vm_program *program = mdk_vm_load(none.data, none.n, &fault);
+    if (!program || !mdk_vm_initialize(program, limits, &fault) || log_size) {
+      fputs("package-less object changed\n", stderr); return 1;
+    }
+    mdk_vm_program_destroy(program);
+  }
+  return 0;
+}

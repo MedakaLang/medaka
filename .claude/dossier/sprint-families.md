@@ -168,3 +168,20 @@ Family: a sprint that removes work repeated per module (rebuilt tables, whole-po
 - **Judge the ship floor on whole-process totals from one in-tree binary**, never a row delta whose base came from a copied binary. S-once-per-prelude's row delta (214M) read "cleared by a hair" while the sprint's own whole-process totals said -1,175M; the review caught it by arithmetic (REVIEW F2).
 - **Run `test/typecheck_compiler_source.sh` last**, after the final import edit. A slice that is clean when it runs it can still add the line that grows `typecheck.mdk` (S-acc-rule F1, red at the unnarrowed run).
 - **The report agent returns the REPORT text and the orchestrator writes `archive/perf/.../REPORT.md`**: the subagent Write tool refuses report files ("subagents should return findings as text").
+
+## A binding over a C library (a stateful foreign handle)
+
+Family: a sprint that wraps a C library through the FFI and keeps a handle or pointer across calls. First sighting: `sqlite-ffi-core` (sprint branch `sprint/sqlite-ffi-core`, 2026-11-24); a family note needs one.
+
+- **A re-read of code that reads handle state before the first step** (column count and names, a cached schema, an errno-like value) **includes a row where ANOTHER connection or process changes that state between prepare and step.** REREAD-DB read the site and rated it S3; the end review ran an `ALTER TABLE` from a second connection and found wrong values at exit 0.
+- **A by-name read that returns another column's value at exit 0 is S0 whatever the size of the window.** The same site was rated S3 ("microseconds") by one reader and S0 by the next; the rating follows the answer, not the odds.
+- **A probe for a path-taking open lists the trailing-component cases (`x/`, `x/.`, `x/..`, `.`, `..`) beside the literal ones**, graded on "no file or directory created". Dotted literals do not type-check against an effect row (#5333); build them as `root ++ suffix`, which the effect checker admits.
+- **The binding cannot be tested by `medaka test` alone** (#5330): each runner builds a probe in the project and runs it natively and under valgrind. Factor the probe helpers into one shared module before the second probe is written; the duplicate-body hook only sees copies staged together (#5335).
+
+## Name-identity / generated-names sprints (the NM series)
+
+Family: a sprint that changes how a name is spelled, minted or resolved (`$`-spelled generated names, sentinels, module ids). First sighting: `names-nm1-generated-names` (sprint branch `sprint/names-nm1-generated-names`, 2026-11-24); a family note needs one.
+
+- **A contract claim that a name's behaviour is fixed or unaffected cites a probe per route the name reaches**: a scalar and a non-scalar operand (`/=` at Int and at a list), a parameter spelled like the name, the prelude-free emitter drivers (`wasm_emit_main`, `llvm_emit_main` bind no `otherwise`), and every engine (check, run, vm, build, wasm). Three of five refusals in names-nm1 came from one narrow probe.
+- **The contract pre-licenses the snapshot corpus under a class rule** ("every moved line is a pure rename of a generated spelling, verified by multiset match") **and lists the consumers of the printed spelling in §5**, native_props re-lexing printer text among them. 187 and 231 goldens each needed an orchestrator ruling in names-nm1, and the printer's lexability fix was a missed consumer.
+- **A slice that touches a file consumed raw runs the gates `medaka gate explain` names for it**, not a search by reading. Four readers of `stdlib/runtime.mdk` without `desugar` were missed by a read-through and found by the merge train (names-nm1 FIX-5).

@@ -159,18 +159,17 @@ filterReachable reach (d :: rest) = d :: filterReachable reach rest
 -- ── prelude-reference canonicalization (a mangle-first accommodation) ────────
 -- An emit driver that runs `mangleUnits` BEFORE `elaborateModules` renames
 -- every prelude definition to `core__<name>`, while `elaborateModules` SYNTHESIZES
--- bare references AFTERWARDS — notably the `/=` rewrite (typecheck.mdk
--- binopMethodApp builds `EApp (EVar "not") …`).  Such a bare name (`not`) does not
--- match its mangled definition (`core__not`) by string equality, so a naive
+-- bare references AFTERWARDS.  Such a bare prelude name does not
+-- match its mangled definition (`core__<name>`) by string equality, so a naive
 -- reachability walk treats the def as unreached and DCE DROPS it → the emitter
--- aborts `unbound variable 'not'` (and `canonFnName` in the emitter cannot recover
+-- aborts `unbound variable '<name>'` (and `canonFnName` in the emitter cannot recover
 -- a def that was never emitted).  The bridge below is that repair: a referenced
 -- bare name that is not itself a defined fn but whose `core__`-mangled form IS
 -- resolves to the mangled def, mirroring the emitter's `canonFnName` so
 -- reachability and emission agree.
 -- Since #2809 the emit drivers elaborate FIRST and mangle the elaborated trees, so
 -- a synthesized bare reference is renamed with everything else and arrives here
--- already spelled `core__not`: the defect this bridges cannot arise on the emit
+-- already spelled `core__<name>`: the defect this bridges cannot arise on the emit
 -- path any more.  It is accommodation 12 of the census in
 -- `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` SA-10a item 20 — four mirrored copies
 -- of one canonicalization (here, `llvm_emit.canonFnName`, `wasm_emit.canonFn`,
@@ -308,7 +307,7 @@ appSpine f args = (f, args)
 -- setInPlace/get, where an assoc list would be O(N²). Ref-list order
 -- decides only which first reach a name records, never whether it is reached.
 -- Each ref is canonicalized against the defined set so a post-mangle bare
--- prelude reference (`not`) resolves to `core__not`.
+-- prelude reference resolves to `core__<name>`.
 funGraph : HashMap String Unit -> List Decl -> HashMap String (List String)
 funGraph defined decls =
   let g = new ()

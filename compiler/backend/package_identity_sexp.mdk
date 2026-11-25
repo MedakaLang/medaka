@@ -48,6 +48,7 @@ renderPackageIdentityError DuplicateName = "identity: duplicate name"
 renderPackageIdentityError (InvalidPackage defects) =
   stringJoin "; " (map renderIdentityDefect defects)
 
+export
 hash : String -> String
 hash text = Hex.encode (sha256Fast (encodeUtf8 text))
 

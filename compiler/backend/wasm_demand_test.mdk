@@ -30,7 +30,7 @@ import ir.extern_lower.{walkExternVars, externVar, implicitRuntimeFacts}
 import ir.extern_types.{ExternDeclFact(..)}
 import types.extern_source.{ExternBindingKind(..)}
 import support.ordmap.{omEmpty, omFromNames, omKeys, omFromPairs, omInsert}
-import support.util.{joinNl, contains}
+import support.util.{joinNl, contains, fallthroughName}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
   expectFalse, expectTrue, expectTextContainsAll, fail
@@ -51,7 +51,7 @@ test "selected family projection" =
   let sentinel =
     optionOrPanic
       "missing fallthrough declaration"
-      (find (f => f.declaredName == "__fallthrough__") implicitRuntimeFacts)
+      (find (f => f.declaredName == fallthroughName) implicitRuntimeFacts)
   let ordinary =
     optionOrPanic
       "missing ordinary declaration"
@@ -96,7 +96,7 @@ test "selected family projection" =
       (map (row => row.declaration.symbol) plan.externRequirements.rows),
     expectEqual ["aliasA", "aliasB"] (omKeys selected),
     expectEqual
-      ["__fallthrough__", "__fallthrough__", "intToString"]
+      [fallthroughName, fallthroughName, "intToString"]
       (map fst (physical plan).catalogFamilies),
     expectEqual
       []
@@ -388,7 +388,7 @@ main =
       |> annotateProgram
       |> lowerProgramEmitWith emptyFacts
   let fallthrough =
-    match filter (f => f.declaredName == "__fallthrough__") implicitRuntimeFacts
+    match filter (f => f.declaredName == fallthroughName) implicitRuntimeFacts
       fact :: _ =>
         let canonical =
           walkExternVars
@@ -403,7 +403,7 @@ main =
   expectAll [
     expectEqual ["Ref"] (map fst ref.catalogFamilies),
     expectEqual ["intMaxBound"] (map fst bound.catalogFamilies),
-    expectEqual ["__fallthrough__"] (map fst fallthrough.catalogFamilies),
+    expectEqual [fallthroughName] (map fst fallthrough.catalogFamilies),
     expectPrerequisites "main = (Ref 42).value" [] ["refbox"],
     expectEqual ["env:mdk_write_byte"] (importFields ref),
   ]

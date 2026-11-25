@@ -28,7 +28,7 @@ static object make_object(const unsigned char *code, unsigned length, unsigned s
   object b = {0};
   memcpy(b.bytes, "MDKB", 4); b.size = 4;
   word(&b, MDK_BCO_FORMAT_VERSION); word(&b, MDK_BC_ISA_VERSION); word(&b, MDK_ABI_VERSION);
-  word(&b, 1); byte(&b, 'm');
+  word(&b, 1); byte(&b, 'm'); byte(&b, 0); word(&b, 0);
   word(&b, 1);
   b.constant = b.size;
   byte(&b, 0); byte(&b, 0); word(&b, 42); word(&b, 0);

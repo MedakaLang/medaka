@@ -1,0 +1,105 @@
+#include "package.h"
+#include <gc.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Process-wide record of the modules already initialised, one entry per package
+   record. Entries are never freed: a package outlives every program loaded
+   against it, and initialisation runs under exclusive ownership. */
+typedef struct package_state {
+  const mdk_vm_package *package;
+  unsigned char *done;
+  struct package_state *next;
+} package_state;
+
+static package_state *states;
+
+static char *join(const char *a, const unsigned char *b, size_t b_size, const char *c,
+                  const unsigned char *d, size_t d_size) {
+  size_t la = strlen(a), lc = c ? strlen(c) : 0;
+  char *text = GC_malloc_atomic(la + b_size + lc + d_size + 1);
+  if (!text) return NULL;
+  char *at = text;
+  memcpy(at, a, la);
+  at += la;
+  if (b_size) memcpy(at, b, b_size);
+  at += b_size;
+  if (lc) memcpy(at, c, lc);
+  at += lc;
+  if (d_size) memcpy(at, d, d_size);
+  at += d_size;
+  *at = 0;
+  return text;
+}
+
+const char *mdk_vm_package_check_digest(const mdk_vm_package *package,
+                                        const unsigned char *digest, uint32_t size) {
+  size_t length = strlen(package->digest);
+  if (digest && size == length && !memcmp(digest, package->digest, length)) return NULL;
+  const char *text = digest
+    ? join("object compiled against package ", digest, size, ", loaded with package ",
+           (const unsigned char *)package->digest, length)
+    : join("object names no package, loaded with package ",
+           (const unsigned char *)package->digest, length, NULL, NULL, 0);
+  return text ? text : "package digest mismatch";
+}
+
+const char *mdk_vm_package_unsupplied(const unsigned char *digest, uint32_t size) {
+  const char *text = join("object names package ", digest, size,
+                          "; load it with mdk_vm_load_with_package", NULL, 0);
+  return text ? text : "object names a package; load it with mdk_vm_load_with_package";
+}
+
+const char *mdk_vm_package_find_module(const mdk_vm_package *package, const unsigned char *name,
+                                       uint32_t size, uint32_t *index) {
+  for (size_t i = 0; i < package->module_count; ++i) {
+    const char *candidate = package->modules[i].name;
+    if (strlen(candidate) == size && !memcmp(candidate, name, size)) {
+      *index = (uint32_t)i;
+      return NULL;
+    }
+  }
+  const char *text = join("package has no module ", name, size, NULL, NULL, 0);
+  return text ? text : "package lacks a needed module";
+}
+
+static int compare_index(const void *left, const void *right) {
+  uint32_t a = *(const uint32_t *)left, b = *(const uint32_t *)right;
+  return a < b ? -1 : a > b;
+}
+
+int mdk_vm_package_order(uint32_t *indices, uint32_t count) {
+  if (count > 1) qsort(indices, count, sizeof(*indices), compare_index);
+  for (uint32_t i = 1; i < count; ++i)
+    if (indices[i - 1] == indices[i]) return 1;
+  return 0;
+}
+
+static package_state *state_of(const mdk_vm_package *package) {
+  for (package_state *s = states; s; s = s->next)
+    if (s->package == package) return s;
+  package_state *s = malloc(sizeof(*s));
+  if (!s) return NULL;
+  s->done = calloc(package->module_count ? package->module_count : 1, 1);
+  if (!s->done) {
+    free(s);
+    return NULL;
+  }
+  s->package = package;
+  s->next = states;
+  states = s;
+  return s;
+}
+
+void mdk_vm_package_initialize(const mdk_vm_package *package, const uint32_t *needed,
+                               uint32_t count) {
+  if (!package || !count) return;
+  package_state *s = state_of(package);
+  if (!s) abort();
+  for (uint32_t i = 0; i < count; ++i) {
+    uint32_t module = needed[i];
+    if (s->done[module]) continue;
+    s->done[module] = 1;
+    if (package->modules[module].init) package->modules[module].init();
+  }
+}
