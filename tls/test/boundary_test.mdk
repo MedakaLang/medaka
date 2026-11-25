@@ -457,6 +457,37 @@ test "fence: the tag of mac, which returns Bytes, is refused; macVerify, the aud
     ],
   ]
 
+{- | `key_share`'s `shared` returns the secret unchecked, `sharedCheck` is
+   the audited bit and `sharedSecretBytes` returns the secret as `Bytes`, and
+   `lib.x25519`, `lib.p256` and `lib.field_p256` return unchecked values and
+   keys of their own: none is on the list, so the fence refuses each beside
+   the names of `key_share` that are. -}
+test "fence: key_share's shared, sharedCheck and sharedSecretBytes and the curve modules are refused; agree and its companions are accepted" = expectAll
+  [
+    fenceRow
+      "import xcrypto.lib.key_share.{Group, KeyShare, PeerShare, SharedSecret, keyShareOf, shareGroup, publicShare, peerShareOf, agree}\n"
+      1
+      [],
+    fenceRow "import xcrypto.lib.key_share.{agree, shared}\n" 1 [
+      "\{scratchModule}: imports shared from xcrypto.lib.key_share, which the fence does not list",
+    ],
+    fenceRow "import xcrypto.lib.key_share.{agree, sharedCheck}\n" 1 [
+      "\{scratchModule}: imports sharedCheck from xcrypto.lib.key_share, which the fence does not list",
+    ],
+    fenceRow "import xcrypto.lib.key_share.{agree, sharedSecretBytes}\n" 1 [
+      "\{scratchModule}: imports sharedSecretBytes from xcrypto.lib.key_share, which the fence does not list",
+    ],
+    fenceRow "import xcrypto.lib.x25519.{PrivateKey}\n" 1 [
+      "\{scratchModule}: imports xcrypto.lib.x25519, which the fence does not list",
+    ],
+    fenceRow "import xcrypto.lib.p256.{scalarMult}\n" 1 [
+      "\{scratchModule}: imports xcrypto.lib.p256, which the fence does not list",
+    ],
+    fenceRow "import xcrypto.lib.field_p256.{Fe256}\n" 1 [
+      "\{scratchModule}: imports xcrypto.lib.field_p256, which the fence does not list",
+    ],
+  ]
+
 -- | The importer the per-importer row lists for `mac`.
 macImporter : String
 macImporter = "lib/key_schedule.mdk"
