@@ -156,7 +156,7 @@ runVmModules runtimePath corePath entry roots = do
     (loadProgramFilesLocatedE (_ => None) entry roots)
   let modules = map dropPathTriple loaded
   object <- compileVmScalar
-    (parseLocated runtime)
+    (desugar (parseLocated runtime))
     (desugar (parseLocated core))
     (map ((owner, decls) => (owner, desugarIn owner decls)) modules)
   runScalarObject object
@@ -176,7 +176,8 @@ prepareVmSource expected runtimePath corePath sourcePath = do
   runtime <- readFile runtimePath
   core <- readFile corePath
   source <- readFile sourcePath
-  compileVm expected (parseLocated runtime) (desugar (parseLocated core)) [
+  compileVm expected (desugar (parseLocated runtime)) (desugar
+    (parseLocated core)) [
     ("sample", desugarIn "sample" (parseLocated source)),
   ]
 
@@ -250,7 +251,7 @@ runVmSplit mode libs entryPath arguments = do
   _ <- match unknown
     [] => Ok ()
     lib :: _ => Err "library \{lib} is not a module of the program"
-  let runtime = parseLocated runtimeSource
+  let runtime = desugar (parseLocated runtimeSource)
   let core = match mode
     PreludeFree => desugar (parseLocated catalog)
     WithPrelude => desugar (parseLocated coreSource)
