@@ -104,12 +104,9 @@ running doctests in total.mdk
   ok   total.mdk:7: total []
 
 total.mdk: 2/2 passed
-Testing "total splits over ++" ... OK (100 tests)
-
-1 passed, 0 failed
-running tests in total.mdk
-  running total.mdk:12: total of an empty list is 0
-  ok   total.mdk:12: total of an empty list is 0
+Testing "total splits over ++" [native] ... OK (100 tests passed)
+  running total.mdk:12: total of an empty list is 0 [native]
+  ok   total.mdk:12: total of an empty list is 0 [native]
 
 total.mdk: 1/1 passed
 ```
@@ -119,9 +116,9 @@ test passed. The `main` at the bottom is there only so the file also runs with
 `medaka run`.
 
 `test` compiles the file with the native backend, the same one `medaka build`
-uses, and runs the doctests and named tests through that binary. Properties
-always run in the interpreter. `--engines eval` runs the doctests and named tests
-in the interpreter instead, and `--engines eval,native` runs them under both and
+uses, and runs the doctests, properties and named tests through that binary,
+which is what the `[native]` on each line records. `--engines eval` runs them in
+the interpreter instead, and `--engines eval,native` runs them under both and
 fails if either engine fails. The interpreter starts faster, but it does not bind
 file, environment or process primitives and has no tail-call elimination, so a
 test that passes natively can fail there.
@@ -166,7 +163,10 @@ code.
 
 `medaka build file.mdk -o prog` compiles a program to a native executable through
 LLVM. A second backend produces WebAssembly, and is what the playground runs on.
-How either backend works is outside this guide.
+[Engines and Targets](../advanced/engines-and-targets.md) in Advanced Topics covers
+how the ways of running a program differ, and
+[Testing in Depth](../advanced/testing.md) picks up where the `test` section above
+leaves off.
 
 ---
 

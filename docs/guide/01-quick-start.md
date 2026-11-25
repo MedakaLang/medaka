@@ -63,10 +63,11 @@ compiler still keeps track of which functions do IO.
 > ⚠️ **Indentation is the syntax.** Medaka has no braces and no semicolons. The two
 > `println` lines above form a block because they are indented under `main` by the
 > same amount. When the indentation is wrong, the error is often not about
-> indentation: a statement indented one space too far or too little is frequently
-> reported as `Unbound variable`, because the compiler closed the block before it
-> reached your line. If a name you can plainly see is reported as unbound, check the
-> columns first.
+> indentation. A statement indented one space too far is read as an argument to the
+> line above it, and one indented too little has left its block, so a name defined
+> there is reported as an `unbound variable`. If an error makes no sense for the line
+> it points at, check the columns first. [Layout](../advanced/layout.md) in Advanced
+> Topics has the full rule.
 
 ## Comments
 
