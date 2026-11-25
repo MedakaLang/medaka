@@ -358,6 +358,7 @@ import backend.emit_support.{
   bindNameMap,
   moduleInitBinds,
   ftPrefix,
+  isFallthroughSentinel,
   labelFallthrough,
   rngBound,
   appParts,
@@ -3088,7 +3089,7 @@ emitClausesRefEnv : Prog ->
   List CClause ->
   List String
 -- the single-clause fast path skips the clause BLOCK (plain params need no test).
--- But a guard chain in the body desugars to `__fallthrough__`, which needs a block
+-- But a guard chain in the body desugars to the fall-through sentinel, which needs a block
 -- to `br` to — so when the body contains one, fall back to the chain path (its
 -- block wrapper + trailing `unreachable` give the fall-through a target).
 emitClausesRefEnv prog baseEnv name params arity (clauses@[CClause pats body]) =
@@ -3165,9 +3166,9 @@ emitClauseChainGo prog baseEnv _name params arity cls0 i0 site = go cls0 i0
       let clLabel = labelName WN.WClause i
       let (tests, binds, env) =
         clausePatCodeEnv prog baseEnv pats params clLabel
-      -- A guard chain inside this clause's body desugars to `__fallthrough__` (the
+      -- A guard chain inside this clause's body desugars to the fall-through sentinel (the
       -- "no arm matched, try the next clause" sentinel).  We REWRITE each such occurrence
-      -- in the body to a label-carrying sentinel `__ft__<clLabel>` BEFORE emitting, so the
+      -- in the body to the labelled sentinel (`ftPrefix` + clLabel) BEFORE emitting, so the
       -- emitter lowers it to `br <clLabel>` as a PURE function of the var name.  (A mutable
       -- "current label" ref does NOT work here: this emitter builds the instruction list
       -- lazily and forces the strings at final assembly, long after any setRef/restore —
@@ -4694,9 +4695,9 @@ hexDigitW d =
 -- a top-level fn used as a VALUE → build its closure wrapper struct (code =
 -- $mdk_w_<f>, arity = its param count, env = []) so it can flow through a (ref eq)
 -- slot / be applied indirectly.
--- a fall-through sentinel var → its lowering.  `__ft__<label>` (produced by
+-- a fall-through sentinel var → its lowering.  The labelled sentinel (`ftPrefix` + label, produced by
 -- labelFallthrough in a clause body) → `br <label>`, exiting the clause block to fall
--- through to the next clause.  The bare `__fallthrough__` (NOT rewritten — appears only
+-- through to the next clause.  The bare sentinel (`fallthroughName`, NOT rewritten — appears only
 -- outside a clause block, e.g. a value-binding body or a context the typechecker proved
 -- exhaustive) → a trap stub `unreachable` (the WasmGC peer of llvm_emit's `call void
 -- @mdk_nonexhaustive_match()`, EMITTER-GAPS.md E3; unlike that call the bare wasm trap
@@ -4704,9 +4705,6 @@ hexDigitW d =
 -- emitClauseChainGo's empty-list arm).  PURE functions of the name — no mutable "current
 -- label" ref, which this lazily-assembled emitter cannot thread reliably (the strings
 -- are forced at final assembly, long after any setRef).
-isFtSentinel : String -> Bool
-isFtSentinel x = x == "__fallthrough__" || startsWith ftPrefix x
-
 ftSentinelInstrs : String -> List String
 ftSentinelInstrs x =
   if startsWith ftPrefix x then
@@ -4715,7 +4713,8 @@ ftSentinelInstrs x =
     ["unreachable"]
 
 emitFtSentinel : String -> Option (List String)
-emitFtSentinel x = if isFtSentinel x then Some (ftSentinelInstrs x) else None
+emitFtSentinel x =
+  if isFallthroughSentinel x then Some (ftSentinelInstrs x) else None
 
 dropPrefix : String -> String -> String
 dropPrefix s p = stringSlice (stringLength p) (stringLength s) s
@@ -4765,8 +4764,6 @@ emitVarRefPlain prog env d x =
     ["i32.const 1", "ref.i31"]
   else if x == "False" then
     ["i32.const 0", "ref.i31"]
-  else if x == "otherwise" then
-    ["i32.const 1", "ref.i31"]
   else if hasFamilyW prog x "constant"
     && runtimeNameW prog x == "charMinBound" then
     -- W9: builtin Char bounds fit in an i31 → emit directly.  These are the RAW
@@ -5624,8 +5621,8 @@ emitAppRef prog env d app =
             ++ emitRefExpr prog env d body
             ++ [rtCallW prog "mdk_file_bound_exit" 0]
         None => gapLP prog "wasm: a file bound requires a grant and a thunk"
-      else if isFtSentinel f0 || hasFamilyW prog f0 "fallthrough" then
-        -- the desugared `__fallthrough__ ()` / `__ft__<label> ()` form: ignore the (unit)
+      else if isFallthroughSentinel f0 || hasFamilyW prog f0 "fallthrough" then
+        -- the desugared sentinel call, bare or labelled (`ftPrefix` + label): ignore the (unit)
         -- arg, lower the sentinel (br to the clause label, or trap stub).  The bare-CVar
         -- form is handled by emitVarRef; this catches the applied form guard chains make.
         ftSentinelInstrs f0
@@ -6497,14 +6494,16 @@ emitLeafExternRef prog env d name0 args0 = go name0 args0
       gapLP prog "wasm: indexErrorAtSite takes exactly two arguments"
     go "panicAt" [site, msg] =
       siteExprInstrs prog env d site ++ go "panic" [msg]
-    go "__site__" [CLit (LString f), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)] =
-      emitLitRef
-        prog
-        (LInt (sitePackedW (progEmit prog) (Loc f line col endLine endCol)))
-    go "__site__" _ =
-      gapLP
-        prog
-        "wasm: a trap-site literal takes a file and four range coordinates"
+    go name [CLit (LString f), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)]
+      | name == siteSentinelName =
+        emitLitRef
+          prog
+          (LInt (sitePackedW (progEmit prog) (Loc f line col endLine endCol)))
+    go name _
+      | name == siteSentinelName =
+        gapLP
+          prog
+          "wasm: a trap-site literal takes a file and four range coordinates"
     go "panicAt" _ = gapLP prog "wasm: panicAt takes exactly two arguments"
     -- #670: `sliceError lo hiIncl` reuses the existing coded E-SLICE-OOB trap (the
     -- same fixed text the built-in slice path emits) -- both bound arguments are
@@ -7283,7 +7282,7 @@ emitWDispLeaf prog env root loopLbl rootArity members entries other =
   else match flattenApp other []
     (CVar f0 _, args) =>
       let f = canonFn prog f0
-      if isFtSentinel f0 then
+      if isFallthroughSentinel f0 then
         ftSentinelInstrs f0
       else
         emitWDispTailOrBase prog env root members entries f args other
@@ -7358,7 +7357,7 @@ emitRefTailWrap prog env arity (app@(CApp _ _ _)) =
 -- to the clause label, or a trap) — NOT value+return (the generic CVar arm would
 -- append a dead `return` after an unconditional branch, leaving the stack ill-typed).
 emitRefTailWrap prog env _arity (e@(CVar x _)) =
-  if not (rawProgramW prog) && isFtSentinel x then
+  if not (rawProgramW prog) && isFallthroughSentinel x then
     ftSentinelInstrs x
   else
     emitRefExpr prog env 0 e ++ ["return"]
@@ -8289,8 +8288,8 @@ emitAppTail prog env arity app =
             ++ indent (emitRefTail prog env arity body)
             ++ ["end", "unreachable"]
         None => gapLP prog "wasm: a file bound requires a grant and a thunk"
-      else if isFtSentinel f0 || hasFamilyW prog f0 "fallthrough" then
-        -- tail-position `__fallthrough__ ()` / `__ft__<label> ()`: lower the sentinel
+      else if isFallthroughSentinel f0 || hasFamilyW prog f0 "fallthrough" then
+        -- tail-position sentinel call, bare or labelled (`ftPrefix` + label): lower the sentinel
         -- (a `br`, NOT a `return` — control leaves the clause, not the function).
         ftSentinelInstrs f0
       else

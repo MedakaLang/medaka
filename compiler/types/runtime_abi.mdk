@@ -4,7 +4,7 @@ import types.runtime_abi_data.{runtimeAbiRows}
 import types.runtime_grants.{runtimePathCount}
 import types.repr.{ppTy}
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
-import support.util.{listLen, escStr, joinWith}
+import support.util.{listLen, escStr, joinWith, sentinelExternName}
 
 export
 runtimeAbiIndex : OrdMap CallableShape
@@ -53,10 +53,11 @@ runtimeRowsFromSource : List Decl -> List (String, CallableShape)
 runtimeRowsFromSource [] = []
 runtimeRowsFromSource ((DExtern ed) :: rest) =
   let shape = sourceShape ed.edTy
+  let name = sentinelExternName ed.edName
   (
-      ed.edName,
+      name,
       { shape |
-        loweredCoreArity = shape.writtenValueArity + runtimePathCount ed.edName,
+        loweredCoreArity = shape.writtenValueArity + runtimePathCount name,
       },
     )
     :: runtimeRowsFromSource rest

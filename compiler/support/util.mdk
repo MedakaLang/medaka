@@ -553,10 +553,22 @@ parseDecChecked s =
 
 -- The guard-desugar fallthrough sentinel: desugar emits `EVar fallthroughName`
 -- as a non-exhaustive-match trap, eval binds it to a VFallthrough prim, and the
--- emitter intercepts it in emitApp.  All three MUST use the same string.
+-- emitter intercepts it in emitApp.  All three MUST use the same string.  The
+-- `$` makes it unspellable, so no user binder can hold or capture it.
 export
 fallthroughName : String
-fallthroughName = "__fallthrough__"
+fallthroughName = "$fallthrough"
+
+-- How stdlib/runtime.mdk spells the sentinel's extern declaration.  Desugar
+-- renames that declaration to `fallthroughName`; a reader of the raw
+-- runtime.mdk text applies `sentinelExternName` to match.
+export
+fallthroughExternDecl : String
+fallthroughExternDecl = "__fallthrough__"
+
+export
+sentinelExternName : String -> String
+sentinelExternName n = if n == fallthroughExternDecl then fallthroughName else n
 
 -- Default head-tag for a None with no resolved type-constructor head; both the
 -- interpreter (eval) and the IR lowering compute dispatch off it, so they must

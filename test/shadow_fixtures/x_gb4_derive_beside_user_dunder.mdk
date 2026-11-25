@@ -1,0 +1,11 @@
+-- L1: user top-level `__x` and `__a0` are untouched by the derived Eq and Debug bodies
+data T = A Int | B deriving (Eq, Debug)
+
+__x = 7
+
+__a0 = 9
+
+main =
+  println (debug (A 1))
+  println (A 1 == A 1)
+  println __x

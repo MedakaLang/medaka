@@ -76,7 +76,7 @@ deepUpdate p = { p | a = { p.a | b = { p.a.b | c = 9 } } }
 (DFunDef false "consAsParam" () (ELam ((PAs "ps" (PCons (PVar "x") PWild))) (EVar "x")))
 (DFunDef false "whereEol" ((PVar "x")) (ELetGroup ((lgb "g" (clause ((PVar "y")) (EBinOp "*" (EVar "y") (ELit (LInt 2)))))) (EApp (EVar "g") (EVar "x"))))
 (DFunDef false "whereOwnLine" ((PVar "x")) (ELetGroup ((lgb "g" (clause ((PVar "y")) (EBinOp "+" (EVar "y") (ELit (LInt 1)))))) (EApp (EVar "g") (EVar "x"))))
-(DFunDef false "guardWhere" ((PVar "x")) (ELetGroup ((lgb "limit" (clause () (ELit (LInt 100))))) (EIf (EBinOp ">" (EVar "x") (EVar "limit")) (ELit (LString "big")) (EIf (EVar "otherwise") (ELit (LString "small")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "guardWhere" ((PVar "x")) (ELetGroup ((lgb "limit" (clause () (ELit (LInt 100))))) (EIf (EBinOp ">" (EVar "x") (EVar "limit")) (ELit (LString "big")) (EIf (EVar "otherwise") (ELit (LString "small")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DFunDef false "nestedUpdate" ((PVar "p")) (ERecordUpdate (EVar "p") ((fa "address" (ERecordUpdate (EFieldAccess (EVar "p") "address") ((fa "city" (ELit (LString "Boston")))))))))
 (DFunDef false "deepUpdate" ((PVar "p")) (ERecordUpdate (EVar "p") ((fa "a" (ERecordUpdate (EFieldAccess (EVar "p") "a") ((fa "b" (ERecordUpdate (EFieldAccess (EFieldAccess (EVar "p") "a") "b") ((fa "c" (ELit (LInt 9))))))))))))
 # MARK
@@ -87,6 +87,6 @@ deepUpdate p = { p | a = { p.a | b = { p.a.b | c = 9 } } }
 (DFunDef false "consAsParam" () (ELam ((PAs "ps" (PCons (PVar "x") PWild))) (EVar "x")))
 (DFunDef false "whereEol" ((PVar "x")) (ELetGroup ((lgb "g" (clause ((PVar "y")) (EBinOp "*" (EVar "y") (ELit (LInt 2)))))) (EApp (EVar "g") (EVar "x"))))
 (DFunDef false "whereOwnLine" ((PVar "x")) (ELetGroup ((lgb "g" (clause ((PVar "y")) (EBinOp "+" (EVar "y") (ELit (LInt 1)))))) (EApp (EVar "g") (EVar "x"))))
-(DFunDef false "guardWhere" ((PVar "x")) (ELetGroup ((lgb "limit" (clause () (ELit (LInt 100))))) (EIf (EBinOp ">" (EVar "x") (EVar "limit")) (ELit (LString "big")) (EIf (EVar "otherwise") (ELit (LString "small")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))
+(DFunDef false "guardWhere" ((PVar "x")) (ELetGroup ((lgb "limit" (clause () (ELit (LInt 100))))) (EIf (EBinOp ">" (EVar "x") (EVar "limit")) (ELit (LString "big")) (EIf (EVar "otherwise") (ELit (LString "small")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DFunDef false "nestedUpdate" ((PVar "p")) (ERecordUpdate (EVar "p") ((fa "address" (ERecordUpdate (EFieldAccess (EVar "p") "address") ((fa "city" (ELit (LString "Boston")))))))))
 (DFunDef false "deepUpdate" ((PVar "p")) (ERecordUpdate (EVar "p") ((fa "a" (ERecordUpdate (EFieldAccess (EVar "p") "a") ((fa "b" (ERecordUpdate (EFieldAccess (EFieldAccess (EVar "p") "a") "b") ((fa "c" (ELit (LInt 9))))))))))))

@@ -420,6 +420,72 @@ test "native source passes depth at runtime instead of unrolling levels" =
     Err message => fail message
     Ok probe => expectEqual 0 (countOccurrences "depth <=" probe)
 
+-- The probe rendered for [text] parses; [check] reads its text.
+expectProbeRelexes : String -> String -> (String -> Expectation) -> Expectation
+expectProbeRelexes label text check = match rendered text
+  Err message => fail message
+  Ok probe => match parse probe
+    [] => fail "rendered probe with \{label} did not parse"
+    _ => check probe
+
+test "native source spells a section's generated binder so the probe re-lexes" = expectProbeRelexes
+  "a section"
+  "prop \"shape\" (xs : List Int) = map (+ 1) xs == map (x => x + 1) xs\n"
+  (probe => expectEqual 0 (countOccurrences "$" probe))
+
+test "native source spells an annotated pattern's generated binder" = expectProbeRelexes
+  "an annotated parameter"
+  "prop \"shape\" (n : Int) = ((x : Int) => x + 1) n == n + 1\n"
+  (probe => expectEqual 0 (countOccurrences "$" probe))
+
+test "native source keeps a dollar inside a string literal and avoids a user's spelling" = expectProbeRelexes
+  "a user-spelled name"
+  "prop \"shape\" (__pt0 : List Int) = map (+ 1) __pt0 == map (+ 1) __pt0 && \"\\{map (+ 1) __pt0} $sec$s\" == \"\\{map (+ 1) __pt0} $sec$s\"\n"
+  (probe =>
+    expectTrue
+      (contains "++ \" $sec$s\"" probe
+        && contains "(__ptx0 => __ptx0 + 1)" probe))
+
+test "native source keeps a dollar char literal and a byte literal beside a section" = expectProbeRelexes
+  "char and byte literals"
+  "prop \"shape\" (n : Int) = ('$', b'x', (+ 1) n) == ('$', b'x', n + 1)\n"
+  (probe =>
+    expectTrue
+      (contains
+        "prop_0 n = ('$', b'x', (__pt0 => __pt0 + 1) n) == ('$', b'x', n + 1)"
+        probe))
+
+test "native source reads a b-prime binder as a name, not a byte literal" = expectProbeRelexes
+  "a b-prime lambda"
+  "prop \"shape\" (n : Int) = (b' => \"x'\" ++ \"$q\") n == \"x'\" ++ \"$\" ++ \"q\"\n"
+  (probe =>
+    expectTrue
+      (contains
+        "prop_0 n = (b' => \"x'\" ++ \"$q\") n == \"x'\" ++ \"$\" ++ \"q\""
+        probe))
+
+test "native source does not mistake a spelled-out fresh name for a renamed dollar" = expectProbeRelexes
+  "a spelled-out fresh name"
+  "prop \"shape\" (n : Int) = (b' => \"x'\" ++ \"$q\") n == \"x'\" ++ \"__p\" ++ \"t0\"\n"
+  (probe =>
+    expectTrue
+      (contains
+        "prop_0 n = (b' => \"x'\" ++ \"$q\") n == \"x'\" ++ \"__p\" ++ \"t0\""
+        probe))
+
+test "native source spells a section after a b-prime binder" = expectProbeRelexes
+  "a b-prime binder beside a section"
+  "prop \"shape\" (n : Int) =\n  let b' = n\n  (+ 1) b' == b' + 1\n"
+  (probe => expectAll [
+    expectEqual 0 (countOccurrences "$" probe),
+    expectTrue (contains "(__pt0 => __pt0 + 1) b'" probe),
+  ])
+
+test "native source prints a do block's origin marker" = expectProbeRelexes
+  "a do block with a refutable pattern"
+  "prop \"shape\" (n : Int) =\n  let r = do\n    Some x <- Some (Some n)\n    Some (x + 1)\n  r == Some (n + 1)\n"
+  (probe => expectEqual 0 (countOccurrences "$" probe))
+
 -- Draw-order pin: the generator section of a rendered probe fixes which RNG
 -- calls happen and in what sequence. Carriers that already terminate must keep
 -- exactly this text when the recursion bound changes.

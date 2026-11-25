@@ -6,6 +6,7 @@
 -- Regenerate the page with `make engines-doc`, which runs this file with
 -- `ENGINES_BLESS=1` so the page test writes the render before comparing.
 
+import support.util.{fallthroughName}
 import string.{contains}
 import test.{expectAll, expectEqual, expectTrue, labelFail}
 import tools.engine_table.{
@@ -75,7 +76,7 @@ test "VM capability cells follow executable adapters and inline opcodes" =
       expectEqual (Some "real") (vmText "readFile" rows),
       expectEqual (Some "real") (vmText "panicAt" rows),
       expectEqual (Some "real") (vmText "randomFloat" rows),
-      expectEqual (Some "refused") (vmText "__fallthrough__" rows),
+      expectEqual (Some "refused") (vmText fallthroughName rows),
       expectEqual (Some "refused") (vmText "socketFd" rows),
       expectEqual (Some "refused") (vmText "listenSocketFd" rows),
       expectEqual (Some "refused") (vmText "runCommand" rows),

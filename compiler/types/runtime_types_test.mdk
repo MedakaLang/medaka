@@ -196,7 +196,7 @@ test "the two section binders of one function are typed apart" =
       "sec xs ys = (map (+ 1) xs, map (+ 1.5) ys)",
       "main = println (sec [1] [2.0])",
     ]
-    (rows => expectEqual [RTFloat, RTInt] (typesOf "_s" rows))
+    (rows => expectEqual [RTFloat, RTInt] (typesOf "$sec$s" rows))
 
 test "two lambdas binding the same name are typed apart" =
   withMain
@@ -226,7 +226,7 @@ test "a derived Eq binds each constructor's field at its own type" =
       "data Shape = Circle Float | Square Int deriving (Eq)",
       "main = println (Circle 1.0 == Square 2)",
     ]
-    (rows => expectEqual [RTFloat, RTInt] (typesOf "__a0" rows))
+    (rows => expectEqual [RTFloat, RTInt] (typesOf "$der$a0" rows))
 
 test "constructor cells, the other scalars and opaque values" =
   withMain

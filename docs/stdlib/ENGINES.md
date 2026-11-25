@@ -81,7 +81,7 @@ not bound, so the call is rejected or aborts.
 | `vmRunScalar` | refused | refused | refused | real | refused | refused |
 | `vmExecuteReported` | refused | refused | refused | real | refused | refused |
 | `setAbortReport` | real | real | real | real | refused | refused |
-| `__fallthrough__` | real | real | real | real | real | refused |
+| `$fallthrough` | real | real | real | real | real | refused |
 | `assertSnapshot` | refused | refused | refused | refused | refused | refused |
 | `netResolve` | refused | refused | refused | real | refused | refused |
 | `netTcpConnect` | refused | refused | refused | real | refused | refused |

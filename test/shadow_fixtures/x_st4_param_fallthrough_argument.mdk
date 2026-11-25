@@ -1,0 +1,8 @@
+-- L1/L2: the parameter spelled `__fallthrough__` passed as an argument is a value
+ident : Int -> Int
+ident x = x
+
+apply : Int -> Int
+apply __fallthrough__ = ident __fallthrough__
+
+main = println (apply 42)

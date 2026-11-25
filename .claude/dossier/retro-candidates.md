@@ -69,3 +69,6 @@ created; each had one recorded incident behind it.
   S0s at review). Held: relevance. It overlaps "a packet's refusal list is that run's output" and the spike-unproven-list
   candidate, so the next retro decides whether they merge. Would land in: `sprint-plan` step 4, next to the census rule.
   Expires: 2026-12-24.
+
+- **A fix slice that adds a text scanner or renamer carries, in its packet, a hostile-input probe list (the token's neighbours: primed binders, the rewritten token inside strings) with a mutant that goes red without the guard.** First sighting: names-nm1-generated-names, 2026-11-25: FIX-1's first byte-literal scanner read the binder `b'` as a byte literal and the end review found it (S0). Held: relevance. One sighting, and it overlaps "A spike's unproven list becomes a numbered acceptance line", so the next retro decides whether they merge. Would land in: `sprint-packet` §4. Expires: 2026-12-22.
+- **A packet's acceptance names `medaka gate explain <file>` for each touched file and runs every gate it names whose oracles are buildable.** First sighting: names-nm1 FIX-5, 2026-11-25 (four raw readers of one file found by CI, not by the slice). Held: cost (a per-slice gate run), and one sighting. Would land in: `sprint-packet` §4. Expires: 2026-12-22.
