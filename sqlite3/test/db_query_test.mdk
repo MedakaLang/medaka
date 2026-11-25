@@ -14,12 +14,11 @@
 
 import list.{filter}
 import probe_support.{
-  Case(..), buildProbe, expectSignatures, gradeAll, inScratch, makeVendor,
-  requireTool, runMemcheckIn, runProbeIn, runStraceIn
+  Case(..), Mode(..), Probe(..), ensureDir, expectSignatures, gradeAll,
+  requireTools, runStraceIn, withBuiltProbe
 }
 import string.{contains, lines}
 import test.{Expectation, expectAll, expectEach, expectNoFindings, fail, pass}
-import test_process.{boundedVerbSeconds}
 
 -- # Expected output, one block per probe case
 
@@ -669,25 +668,18 @@ cases = [
   withDbTxCase,
 ]
 
-type Runner = String -> String -> String -> <Exec, IO> Result String String
+-- Builds the probe in a scratch directory and grades every case in `mode` in
+-- a directory of its own.
+withProbe : Mode -> <Exec, IO, FileRead, FileWrite> Expectation
+withProbe mode = withBuiltProbe "db_query_probe" (scratch bin =>
+  expectEach (gradeAll mode bin scratch cases))
 
--- Builds the probe in a scratch directory and grades every case in a
--- directory of its own, with the runner `run`.
-withProbe : String -> Runner -> <Exec, IO, FileRead, FileWrite> Expectation
-withProbe mode run = inScratch (scratch => match makeVendor ()
-  Err e => fail e
-  Ok _ => match buildProbe scratch "db_query_probe"
-    Err e => fail e
-    Ok bin => expectEach (gradeAll run bin "\{scratch}/\{mode}" cases))
+test "the tools the rows need are present" =
+  requireTools ["valgrind", "sqlite3"]
 
-test "the tools the rows need are present" = expectEach [
-  ("valgrind", requireTool "valgrind"),
-  ("sqlite3", requireTool "sqlite3"),
-]
+test "statement rows, native" = withProbe Native
 
-test "statement rows, native" = withProbe "native" runProbeIn
-
-test "statement rows, memcheck" = withProbe "memcheck" runMemcheckIn
+test "statement rows, memcheck" = withProbe Memcheck
 
 -- # The temp directory
 
@@ -699,23 +691,22 @@ inTsd trace = filter (contains "tsd/") (lines trace)
 tempFiles : String -> List String
 tempFiles trace = filter (contains "etilqs_") (lines trace)
 
-test "a refused temp_store_directory creates no file in the named directory" = inScratch
-  (scratch => match (makeVendor (), buildProbe scratch "db_query_probe")
-    (Err e, _) => fail e
-    (_, Err e) => fail e
-    (Ok _, Ok bin) =>
-      let dir = "\{scratch}/strace-run"
-      match boundedVerbSeconds 30 "sh" ["-c", "mkdir -p \"$1/tsd\"", "sh", dir]
+test "a refused temp_store_directory creates no file in the named directory" = withBuiltProbe
+  "db_query_probe"
+  (scratch bin =>
+    let dir = "\{scratch}/strace-run"
+    let probe = Probe { dir = dir, bin = bin, which = "tempdir" }
+    match ensureDir "\{dir}/tsd"
+      Err e => fail e
+      Ok _ => match runStraceIn probe "\{scratch}/strace.out"
         Err e => fail e
-        Ok _ => match runStraceIn dir bin "tempdir" "\{scratch}/strace.out"
-          Err e => fail e
-          Ok trace => expectAll [
-            expectNoFindings "files opened in tsd" (Ok (inTsd trace)),
-            if isEmpty (tempFiles trace) then
-              fail "the trace never opens a temporary file:\n\{trace}"
-            else
-              pass,
-          ])
+        Ok trace => expectAll [
+          expectNoFindings "files opened in tsd" (Ok (inTsd trace)),
+          if isEmpty (tempFiles trace) then
+            fail "the trace never opens a temporary file:\n\{trace}"
+          else
+            pass,
+        ])
 
 -- # The signatures `medaka check` prints
 

@@ -13,8 +13,8 @@
    call no foreign code. -}
 
 import probe_support.{
-  Case(..), buildProgram, gradeAll, gradeLines, inScratch, makeVendor, okStdout,
-  projectDir, requireTool, runMemcheckIn, runProbeIn
+  Case(..), Mode(..), buildProgram, gradeAll, gradeLines, okStdout, projectDir,
+  requireTools, withBuilt
 }
 import string.{contains}
 import test.{Expectation, expectEach, fail, pass}
@@ -68,28 +68,22 @@ rerunCase bin = Case {
   oracles = demoOracles,
 }
 
-type Runner = String -> String -> String -> <Exec, IO> Result String String
-
 demoSource : Unit -> <IO> String
 demoSource () = "\{projectDir ()}/notes_demo.mdk"
 
-withDemo : String -> Runner -> <Exec, IO, FileRead, FileWrite> Expectation
-withDemo mode run = inScratch (scratch => match makeVendor ()
-  Err e => fail e
-  Ok _ => match buildProgram scratch (demoSource ()) "notes_demo"
-    Err e => fail e
-    Ok bin =>
-      expectEach
-        (gradeAll run bin "\{scratch}/\{mode}" [freshCase, rerunCase bin]))
+withDemo : Mode -> <Exec, IO, FileRead, FileWrite> Expectation
+withDemo mode =
+  withBuilt
+    (scratch => buildProgram scratch (demoSource ()) "notes_demo")
+    (scratch bin =>
+      expectEach (gradeAll mode bin scratch [freshCase, rerunCase bin]))
 
-test "the tools the rows need are present" = expectEach [
-  ("valgrind", requireTool "valgrind"),
-  ("sqlite3", requireTool "sqlite3"),
-]
+test "the tools the rows need are present" =
+  requireTools ["valgrind", "sqlite3"]
 
-test "the demo prints the notes, native" = withDemo "native" runProbeIn
+test "the demo prints the notes, native" = withDemo Native
 
-test "the demo prints the notes, memcheck" = withDemo "memcheck" runMemcheckIn
+test "the demo prints the notes, memcheck" = withDemo Memcheck
 
 -- # The manifest
 
@@ -107,23 +101,20 @@ manifestText =
   Stdout = true
   """
 
+-- What `medaka manifest` prints for the demo.
+printedManifest : Unit -> <Exec, IO> Result String String
+printedManifest () =
+  okStdout
+    "medaka manifest"
+    (boundedVerbSeconds 120 (medakaBin ()) ["manifest", demoSource ()])
+
 test "medaka manifest of the demo is the predicted manifest" =
-  gradeLines
-    manifestText
-    (okStdout
-      "medaka manifest"
-      (boundedVerbSeconds 120 (medakaBin ()) ["manifest", demoSource ()]))
+  gradeLines manifestText (printedManifest ())
 
 test "the checked-in manifest equals medaka manifest of the demo" =
-  let file = "\{projectDir ()}/capabilities/notes_demo.toml"
-  let checkedIn = okStdout "cat" (boundedVerbSeconds 30 "cat" [file])
-  let printed =
-    okStdout
-      "medaka manifest"
-      (boundedVerbSeconds 120 (medakaBin ()) ["manifest", demoSource ()])
-  match checkedIn
+  match readFile "\{projectDir ()}/capabilities/notes_demo.toml"
     Err e => fail e
-    Ok text => gradeLines text printed
+    Ok text => gradeLines text (printedManifest ())
 
 -- # The targets
 

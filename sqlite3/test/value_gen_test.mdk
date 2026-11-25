@@ -17,7 +17,8 @@ import list.{drop, filter, take}
 import math.{isNaN}
 import string.{endsWith}
 import test.{
-  expectAll, expectAtLeast, expectEqual, expectNone, expectNotEqual, expectTrue
+  Expectation, expectAll, expectAtLeast, expectEqual, expectNone,
+  expectNotEqual, expectSatisfies
 }
 import value_gen.{
   badTexts, corpus, edgeValues, literal, parseI64, parseRendered,
@@ -53,10 +54,6 @@ test "the corpus is the edges followed by n values" = expectAll [
 blobOf : List Int -> Bytes
 blobOf xs = fromArrayAssumeByteDomain (A.fromList xs)
 
--- Counts of each storage class in a list.
-countOf : (Value -> Bool) -> List Value -> Int
-countOf p vs = count p vs
-
 isInteger : Value -> Bool
 isInteger (Integer _) = True
 isInteger _ = False
@@ -76,31 +73,34 @@ isBlob _ = False
 test "2000 random values hold every storage class, and no NaN" =
   let randoms = drop (length edgeValues) (corpus 3 2000)
   expectAll [
-    expectAtLeast 300 (countOf isInteger randoms),
-    expectAtLeast 300 (countOf isReal randoms),
-    expectAtLeast 300 (countOf isText randoms),
-    expectAtLeast 300 (countOf isBlob randoms),
-    expectAtLeast 30 (countOf (== Null) randoms),
+    expectAtLeast 300 (count isInteger randoms),
+    expectAtLeast 300 (count isReal randoms),
+    expectAtLeast 300 (count isText randoms),
+    expectAtLeast 300 (count isBlob randoms),
+    expectAtLeast 30 (count (== Null) randoms),
     expectEqual
       0
-      (countOf
+      (count
         (v => match v
           Real x => isNaN x
           _ => False)
         randoms),
   ]
 
-test "the edges include both ends of INTEGER, -0.0, NUL text and an empty BLOB" =
-  let has v = any (sameValue v) edgeValues
-  expectAll [
-    expectTrue (has (Integer 9223372036854775807)),
-    expectTrue (has (Integer (-9223372036854775808))),
-    expectTrue (has (Integer 4611686018427387904)),
-    expectTrue (has (Real (-0.0))),
-    expectTrue (has (Real 5e-324)),
-    expectTrue (has (Text "a\0b")),
-    expectTrue (has (Text "")),
-    expectTrue (has Null),
+-- Passes when the value, by `sameValue` (so -0.0 is not 0.0), is an edge.
+isEdge : Value -> Expectation
+isEdge v = expectSatisfies "an edge value" (e => any (sameValue e) edgeValues) v
+
+test "the edges include both ends of INTEGER, -0.0, NUL text and an empty BLOB" = expectAll
+  [
+    isEdge (Integer 9223372036854775807),
+    isEdge (Integer (-9223372036854775808)),
+    isEdge (Integer 4611686018427387904),
+    isEdge (Real (-0.0)),
+    isEdge (Real 5e-324),
+    isEdge (Text "a\0b"),
+    isEdge (Text ""),
+    isEdge Null,
   ]
 
 test "parseI64 reads decimals, the ends included" = expectAll [
@@ -143,9 +143,12 @@ test "the shell's lines read as values" = expectAll [
     (parseShellLine "7|blob|00FF"),
   expectEqual (Some (8, Ok (Real 1.5))) (parseShellLine "8|real|1.5"),
   expectEqual (Some (9, Ok (Real (1.0 / 0.0)))) (parseShellLine "9|real|Inf"),
-  expectTrue (match parseShellLine "10|real|0.0S-"
-    Some (_, Ok v) => sameValue v (Real (-0.0))
-    _ => False),
+  expectSatisfies
+    "a REAL -0.0 with its sign"
+    (line => match line
+      Some (_, Ok v) => sameValue v (Real (-0.0))
+      _ => False)
+    (parseShellLine "10|real|0.0S-"),
   expectNone (parseShellLine "oops"),
 ]
 
@@ -159,8 +162,19 @@ test "the literals are the SQL text the shell is given" = expectAll [
   expectEqual "2.5" (literal (Real 2.5)),
   expectEqual "CAST(x'610062' AS TEXT)" (literal (Text "a\0b")),
   expectEqual "x'00ff'" (literal (Blob (blobOf [0, 255]))),
-  expectEqual 5 (length badTexts),
+  expectEqual
+    [
+      blobOf [0xFF, 0x41],
+      blobOf [0xC0, 0x80],
+      blobOf [0xED, 0xA0, 0x80],
+      blobOf [0xF4, 0x90, 0x80, 0x80],
+      blobOf [0xE2, 0x82],
+    ]
+    badTexts,
 ]
 
 test "the shell query names the table" =
-  expectTrue (endsWith "FROM s ORDER BY id" (shellQuery "s"))
+  expectSatisfies
+    "a query on s"
+    (endsWith "FROM s ORDER BY id")
+    (shellQuery "s")

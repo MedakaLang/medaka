@@ -12,12 +12,11 @@
 import list.{filter}
 import path.{basename}
 import probe_support.{
-  Case(..), buildProbe, expectSignatures, gradeAll, inScratch, makeVendor,
-  oracleLine, requireTool, runMemcheckIn, runProbeIn, runStraceIn
+  Case(..), Mode(..), Probe(..), ensureDir, expectSignatures, gradeAll,
+  oracleLine, requireTools, runStraceIn, withBuiltProbe
 }
 import string.{contains, cutBetween, endsWith, lines, startsWith, stripPrefix}
 import test.{Expectation, expectAll, expectEach, expectNoFindings, fail, pass}
-import test_process.{boundedVerbSeconds}
 
 -- # Expected output, one block per probe case
 
@@ -303,8 +302,6 @@ straceCase = Case {
 shellVersion : Unit -> <Exec> Result String String
 shellVersion () = oracleLine "sqlite3" [":memory:", "SELECT sqlite_version()"]
 
-type Runner = String -> String -> String -> <Exec, IO> Result String String
-
 cases : String -> List Case
 cases version = [
   basicCase version,
@@ -320,29 +317,21 @@ cases version = [
   trailingOkCase,
 ]
 
--- Builds the probe in a scratch directory and grades every case in a
--- directory of its own, with the runner `run`.
-withProbe : String -> Runner -> <Exec, IO, FileRead, FileWrite> Expectation
-withProbe mode run = inScratch (scratch => match (
-  makeVendor (),
-  shellVersion (),
-)
-  (Err e, _) => fail e
-  (_, Err e) => fail e
-  (Ok _, Ok version) => match buildProbe scratch "db_open_probe"
+-- Builds the probe in a scratch directory and grades every case in `mode` in
+-- a directory of its own.
+withProbe : Mode -> <Exec, IO, FileRead, FileWrite> Expectation
+withProbe mode = withBuiltProbe
+  "db_open_probe"
+  (scratch bin => match shellVersion ()
     Err e => fail e
-    Ok bin =>
-      expectEach (gradeAll run bin "\{scratch}/\{mode}" (cases version)))
+    Ok version => expectEach (gradeAll mode bin scratch (cases version)))
 
-test "the tools the rows need are present" = expectEach [
-  ("valgrind", requireTool "valgrind"),
-  ("sqlite3", requireTool "sqlite3"),
-  ("strace", requireTool "strace"),
-]
+test "the tools the rows need are present" =
+  requireTools ["valgrind", "sqlite3", "strace"]
 
-test "connection rows, native" = withProbe "native" runProbeIn
+test "connection rows, native" = withProbe Native
 
-test "connection rows, memcheck" = withProbe "memcheck" runMemcheckIn
+test "connection rows, memcheck" = withProbe Memcheck
 
 -- # The files a program opens
 
@@ -392,25 +381,24 @@ opensDatabase : String -> String -> List String
 opensDatabase dir trace =
   filter (l => contains "\{dir}/a.db\"" l && contains "openat(" l) (lines trace)
 
-test "a program that opens, writes, attaches and vacuums into opens only the allowed files" = inScratch
-  (scratch => match (makeVendor (), buildProbe scratch "db_open_probe")
-    (Err e, _) => fail e
-    (_, Err e) => fail e
-    (Ok _, Ok bin) =>
-      let dir = "\{scratch}/strace-run"
-      match boundedVerbSeconds 30 "mkdir" ["-p", dir]
+test "a program that opens, writes, attaches and vacuums into opens only the allowed files" = withBuiltProbe
+  "db_open_probe"
+  (scratch bin =>
+    let dir = "\{scratch}/strace-run"
+    let probe = Probe { dir = dir, bin = bin, which = "strace" }
+    match ensureDir dir
+      Err e => fail e
+      Ok _ => match runStraceIn probe "\{scratch}/strace.out"
         Err e => fail e
-        Ok _ => match runStraceIn dir bin "strace" "\{scratch}/strace.out"
-          Err e => fail e
-          Ok trace => expectAll [
-            expectNoFindings
-              "files outside the allowed set"
-              (Ok (disallowedLines dir trace)),
-            if isEmpty (opensDatabase dir trace) then
-              fail "the trace never opens a.db:\n\{trace}"
-            else
-              pass,
-          ])
+        Ok trace => expectAll [
+          expectNoFindings
+            "files outside the allowed set"
+            (Ok (disallowedLines dir trace)),
+          if isEmpty (opensDatabase dir trace) then
+            fail "the trace never opens a.db:\n\{trace}"
+          else
+            pass,
+        ])
 
 -- # The signatures `medaka check` prints
 
