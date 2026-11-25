@@ -18,7 +18,8 @@
    (MedakaLang/medaka#1955). A user `core.mdk` entry is not the prelude, so
    `run` checks it like any other file (MedakaLang/medaka#2811). A test
    sibling of a user `list.mdk` sees its subject's private names, and a native
-   property over a type of that module fails naming its file. An `import a.b`
+   property over a type of that module passes; one whose module no import can
+   reach fails saying which file the import reads instead. An `import a.b`
    beside only a flat `a.b.mdk` says the file is not importable.
 
    The verbs are spawned through `sh -c 'cd … && exec …'` because
@@ -55,6 +56,10 @@ fixtureDirs t = [
   "\{t}/lone",
   "\{t}/sib",
   "\{t}/npl",
+  "\{t}/npsym/ext/vendor",
+  "\{t}/npsym/proj",
+  "\{t}/npctl",
+  "\{t}/npshadow/src",
   "\{t}/transdep/P/foo",
   "\{t}/transdep/A",
   "\{t}/transdep/F",
@@ -224,25 +229,56 @@ fixtureFiles t = [
       ],
   ),
   -- A property over a type of a module keyed by its path: the native probe
-  -- cannot import that module, and says so.
+  -- imports that module by the spelling that reaches its file.
   ("\{t}/npl/medaka.toml", unlines ["[project]", "name = \"npl\""]),
+  ("\{t}/npl/list.mdk", unlines colorLines),
+  ("\{t}/npl/main.mdk", unlines (flipPropLines "list")),
+  -- The same over a module behind a symlinked directory, `proj/vendor` linking
+  -- to `../ext/vendor` (the test makes the link), and over a plain module.
+  ("\{t}/npsym/proj/medaka.toml", manifest "p" []),
+  ("\{t}/npsym/ext/vendor/colors.mdk", unlines colorLines),
+  ("\{t}/npsym/proj/main.mdk", unlines (flipPropLines "vendor.colors")),
+  ("\{t}/npctl/medaka.toml", manifest "p" []),
+  ("\{t}/npctl/colors.mdk", unlines colorLines),
+  ("\{t}/npctl/main.mdk", unlines (flipPropLines "colors")),
+  -- The root `list.mdk` is keyed by its path, and the entry directory's own
+  -- `list.mdk` is what `import list` reads, so no import reaches the first.
+  ("\{t}/npshadow/medaka.toml", unlines ["[project]", "name = \"npshadow\""]),
+  ("\{t}/npshadow/list.mdk", unlines colorLines),
   (
-    "\{t}/npl/list.mdk",
+    "\{t}/npshadow/src/list.mdk",
+    unlines ["export", "other : Int", "other = 1"],
+  ),
+  (
+    "\{t}/npshadow/lib.mdk",
     unlines [
-      "public export data Color = Red | Green deriving (Eq, Debug)",
-      "export",
-      "flip : Color -> Color",
-      "flip Red = Green",
-      "flip Green = Red",
+      "import list.{Color(..)}",
+      "public export data Box = Box Color deriving (Eq, Debug)",
     ],
   ),
   (
-    "\{t}/npl/main.mdk",
-    unlines [
-      "import list.{Color(..), flip}",
-      "prop \"flip twice is identity\" (c : Color) = flip (flip c) == c",
-    ],
+    "\{t}/npshadow/src/main.mdk",
+    unlines ["import lib.{Box(..)}", "prop \"box\" (b : Box) = b == b"],
   ),
+]
+
+colorLines : List String
+colorLines = [
+  "public export data Color = Red | Green deriving (Eq, Debug)",
+  "export",
+  "flip : Color -> Color",
+  "flip Red = Green",
+  "flip Green = Red",
+]
+
+-- An entry importing `Color` and `flip` from the module spelled `m`, with a
+-- property over `Color`.
+flipPropLines : String -> List String
+-- Shares only its declared signature with `string.lines`.
+-- lint-disable-next-line rule-stdlib-reimpl
+flipPropLines m = [
+  "import \{m}.{Color(..), flip}",
+  "prop \"flip twice is identity\" (c : Color) = flip (flip c) == c",
 ]
 
 -- A manifest for the package `name` declaring `deps`, each `name = "path"`.
@@ -516,15 +552,15 @@ expectRejectedAll cmd args needles = match boundedVerb cmd args
       expectTextContainsAll needles err
 
 -- `cmd args` exits nonzero, and its output (stdout and stderr together)
--- contains `needle`.
-expectFailsWith : String -> List String -> String -> <Exec, IO> Expectation
-expectFailsWith cmd args needle = match boundedVerb cmd args
+-- contains every one of `needles`.
+expectFailsWith : String -> List String -> List String -> <Exec, IO> Expectation
+expectFailsWith cmd args needles = match boundedVerb cmd args
   Err e => fail "could not run `\{cmd}`: \{e}"
   Ok (code, out, err) =>
     if code == 0 then
       fail "`\{cmd}` exited 0: \{out}\{err}"
     else
-      expectTextContainsAll [needle] (out ++ err)
+      expectTextContainsAll needles (out ++ err)
 
 -- `medaka <verb args…> <entry>` from `dir`; for `build`, the built binary's
 -- output.  Each prints exactly `expected`.
@@ -653,12 +689,39 @@ test "a test sibling of a user list.mdk sees its private names" = onFixtures
       "2/2 passed",
   ])
 
-test "a native property over a type of a path-keyed module names that module" = onFixtures
+test "a native property over a type of a module keyed by its path passes (MedakaLang/medaka#5259)" = onFixtures
   (t =>
-    expectFailsWith
+    expectOkContains
       "sh"
       (inDirArgs "\{t}/npl" ["test", "main.mdk"])
-      "the native probe cannot import `")
+      "OK (100 tests passed)")
+
+test "a native property over a type of a module behind a symlinked directory passes" = onFixtures
+  (t =>
+    let dir = "\{t}/npsym/proj"
+    match boundedVerb "ln" ["-s", "../ext/vendor", "\{dir}/vendor"]
+      Ok (0, _, _) =>
+        expectOkContains
+          "sh"
+          (inDirArgs dir ["test", "main.mdk"])
+          "OK (100 tests passed)"
+      _ => fail "could not link \{dir}/vendor")
+
+test "a native property over a type of a plain module passes (control)" = onFixtures
+  (t =>
+    expectOkContains
+      "sh"
+      (inDirArgs "\{t}/npctl" ["test", "main.mdk"])
+      "OK (100 tests passed)")
+
+test "a native property over a type of a module no import reaches says which file the import reads" = onFixtures
+  (t => expectFailsWith "sh" (inDirArgs "\{t}/npshadow" [
+    "test", "src/main.mdk"
+  ]) [
+    "the native probe cannot import `",
+    "/npshadow/list.mdk`, which declares a type this property generates: the import `list` reads `",
+    "/npshadow/src/list.mdk` instead",
+  ])
 
 test "a dependency's own dependency named like a project directory is another module (MedakaLang/medaka#5259)" =
   onFixtures (t => expectOnEngines "\{t}/transdep/P" "main.mdk" ["v=2 av=1"])

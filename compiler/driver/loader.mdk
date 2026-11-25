@@ -1026,6 +1026,66 @@ moduleFileOf : List (String, String) ->
   <IO> Option String
 moduleFileOf deps roots spelling = map fst (findModuleFile deps roots spelling)
 
+-- The spelling an `import` in a load with `deps` and the search `roots` reaches
+-- the file at `path` by: the first of its paths below a dependency's root
+-- (prefixed by the dependency's name), then below a search root, written with
+-- dots, whose segments are each one import identifier and which
+-- `findModuleFile` resolves back to that file, compared by realpath.  `Err`
+-- says why there is none.  This is how a module outside the loader turns a
+-- file into an import it can write.
+export
+importSpellingOf : List (String, String) ->
+  List String ->
+  String ->
+  <IO> Result String String
+importSpellingOf deps roots path =
+  let cPath = canonicalizePath path
+  let paths =
+    flatMap (depSpelling cPath) deps ++ flatMap (rootSpelling cPath) roots
+  match paths
+    [] => Err "no search root holds it"
+    first :: _ => match filter (all isImportSegment) paths
+      [] =>
+        let bad = optionOr "" (find (seg => not (isImportSegment seg)) first)
+        Err
+          "no import can write its path below a search root, because `\{bad}` is not one identifier"
+      written@(shown :: _) =>
+        match find (readsFile deps roots cPath) (map joinDot written)
+          Some spelling => Ok spelling
+          None => Err (readsOther deps roots (joinDot shown))
+
+-- Why the import spelled `spelling` does not reach the file it spells.
+readsOther : List (String, String) -> List String -> String -> <IO> String
+readsOther deps roots spelling = match moduleFileOf deps roots spelling
+  Some file =>
+    "the import `\{spelling}` reads `\{canonicalizePath file}` instead"
+  None => "the import `\{spelling}` reads no module"
+
+depSpelling : String -> (String, String) -> <IO> List (List String)
+depSpelling cPath (name, root) =
+  let cRoot = canonicalizePath root
+  if underDir cRoot cPath then [name :: segmentsUnder cRoot cPath] else []
+
+rootSpelling : String -> String -> <IO> List (List String)
+rootSpelling cPath root =
+  let cRoot = canonicalizePath root
+  if underDir cRoot cPath then [segmentsUnder cRoot cPath] else []
+
+-- `seg` written alone as an import's module path parses back as that one
+-- segment.
+isImportSegment : String -> Bool
+isImportSegment seg = match parseResult "import \{seg} as M"
+  Ok [DUse _ (UseAlias [written] _) _] => written == seg
+  _ => False
+
+readsFile : List (String, String) ->
+  List String ->
+  String ->
+  String ->
+  <IO> Bool
+readsFile deps roots cPath spelling =
+  map canonicalizePath (moduleFileOf deps roots spelling) == Some cPath
+
 -- The test-sibling relation: `path` is the sibling of the file `<dir>/<m>.mdk` exactly
 -- when it is `<dir>/<m>_test.mdk`, `m` does not itself end in `_test` (one level only),
 -- the subject exists, and both lie in one directory after `canonicalizePath` (so in

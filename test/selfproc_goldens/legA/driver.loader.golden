@@ -11,6 +11,7 @@ collectLibs : String -> List String -> List (String, String)
 collectLibsIn : String -> List String -> List (String, String)
 cycleChain : String -> List String -> List String
 cycleSite : MintScope -> List (String, String) -> List String -> String -> String -> <IO> Option (String, Loc)
+depSpelling : String -> (String, String) -> <IO> List (List String)
 dependencyDecls : List (String, String) -> <IO> List (String, String)
 dropPathTriple : (String, String, List Decl) -> (String, List Decl)
 dropPrefix : Int -> String -> String
@@ -33,7 +34,9 @@ firstNamePerRoot : List (String, String) -> List (String, String)
 homeSpellingTaken : List String -> List (String, String) -> List String -> String -> ModuleHome -> List String -> <IO> Bool
 importOf : MintScope -> List (String, String) -> List String -> Decl -> <IO> (Decl, Option ImportEdge)
 importSite : MintScope -> List (String, String) -> List String -> String -> String -> <IO> (String, Option (String, Loc))
+importSpellingOf : List (String, String) -> List String -> String -> <IO> Result String String
 innerPackageOf : String -> Option (String, String) -> (String, String) -> Option (String, String)
+isImportSegment : String -> Bool
 isTestFile : String -> <IO> Bool
 joinArrow : List String -> String
 joinPathL : String -> String -> String
@@ -91,6 +94,8 @@ readSource : String -> <FileRead> Result String String
 readSourceE : String -> <FileRead> Result (Option String) String
 readStdinProgram : Unit -> <Stdin> Result String String
 readVerbTarget : String -> String -> <FileRead> Result String String
+readsFile : List (String, String) -> List String -> String -> String -> <IO> Bool
+readsOther : List (String, String) -> List String -> String -> <IO> String
 relUnderRoots : List String -> String -> String
 resolveDepFile : List (String, String) -> String -> <IO> Option (String, String)
 resolveImports : MintScope -> List (String, String) -> List String -> List Decl -> <IO> (List Decl, List ImportEdge)
@@ -99,6 +104,7 @@ retainedEntries : Map String (List Decl) -> List String -> List (String, List De
 rewriteDecls : MintScope -> List (String, String) -> List String -> List Decl -> <IO> List Decl
 rewriteUsePath : String -> UsePath -> UsePath
 rootHome : String -> (ModuleHome, String)
+rootSpelling : String -> String -> <IO> List (List String)
 scanAllowInternal : Bool -> List String -> Bool
 scanLintInternal : Bool -> List String -> Bool
 scanSiteRoot : Bool -> List String -> Option String
