@@ -5405,7 +5405,8 @@ siteTrapDeclares e =
 -- The site file table, a NULL-terminated array of the files' paths behind the
 -- `mdk_site_files` pointer the runtime reads (a weak null there when a program
 -- defines none). The prelude half never defines a table. A library package's
--- pointer is a writable cell its record names, so a loader can replace the table.
+-- pointer is an internal writable cell, `mdk_pkg_site_files`, that its record
+-- names: a binary that links the package keeps its own `mdk_site_files`.
 siteFileTable : Emit -> List String
 siteFileTable e =
   match (if e.input.emitHalf == emitHalfPrelude then
@@ -5415,14 +5416,16 @@ siteFileTable e =
     [] => []
     files =>
       let n = listLen files
+      let cell =
+        if e.input.noMain then "mdk_pkg_site_files" else "mdk_site_files"
       registerGlobal e False ".sitefiles" "[\{intToString (n + 1)} x ptr]"
-      registerGlobal e False "mdk_site_files" "ptr"
+      registerGlobal e False cell "ptr"
       ["; mdk-module \{scopeProgram}"]
         ++ siteFileStrings e 0 files
         ++ [
           "@.sitefiles = private unnamed_addr constant [\{intToString (n + 1)} x ptr] [\{siteFileElems 0 n}ptr null]",
           if e.input.noMain then
-            "@mdk_site_files = global ptr @.sitefiles"
+            "@mdk_pkg_site_files = internal global ptr @.sitefiles"
           else
             "@mdk_site_files = constant ptr @.sitefiles",
         ]

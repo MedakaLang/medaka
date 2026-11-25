@@ -942,10 +942,16 @@ pcg_digest() {
 # Each partition's bitcode carries its input name, so both the name and the
 # complete IR belong in the key. Validate the copied object, not the shared
 # cache file: another build may replace or evict a cache entry concurrently.
+#
+# A fourth argument replaces the `-flto=thin` the partitions are compiled with, so
+# the stdlib package, which links as a native object beside the ThinLTO modules,
+# shares the cache and its validation. It is an empty word for a plain object.
+# PCG_LAST says whether the last call was served from the cache or compiled.
 pcg_cached_compile() {
-  _pcg_input="$1"; _pcg_opt="$2"; _pcg_err="$3"
+  _pcg_input="$1"; _pcg_opt="$2"; _pcg_err="$3"; _pcg_lto="${4--flto=thin}"
   _pcg_obj="$_pcg_input.o"
-  set -- -x ir "$_pcg_opt" -flto=thin -c $GC_SECTION_CFLAGS "$_pcg_input" -o "$_pcg_obj"
+  PCG_LAST=compiled
+  set -- -x ir "$_pcg_opt" $_pcg_lto -c $GC_SECTION_CFLAGS "$_pcg_input" -o "$_pcg_obj"
   _pcg_key=
   if [ -n "$PCG_OBJECT_CACHE_DIR" ] \
      && _pcg_input_digest="$(pcg_digest < "$_pcg_input")" \
@@ -960,6 +966,7 @@ pcg_cached_compile() {
        && [ "$_pcg_actual" = "$_pcg_expected" ]; then
       touch "$_pcg_cached" 2>/dev/null || true
       : > "$_pcg_err"
+      PCG_LAST=hit
       return 0
     fi
     rm -f "$_pcg_obj"
@@ -1069,6 +1076,54 @@ pcg_link() {
     "$CC" -pthread "$_popt" -flto=thin $PCG_LTO_LDFLAGS "$@" $GC_SECTION_CFLAGS $GC_CFLAGS \
           $_objs "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$_pout" 2>>"$_perr"
   )
+}
+
+# ---- THE STDLIB PACKAGE: emitted once per build, compiled once per distinct text ----
+#
+# `medaka` links the package beside its own whole-program copy of the stdlib: the
+# package object defines `mdk_pkg` (the record a loader reads) and nothing else
+# global (its site table is an internal cell the record names; `medaka` keeps its own
+# `mdk_site_files`), so the two copies never collide (nothing reads the record yet). The emitter's package mode (MEDAKA_EMIT_HALF=package, llvm_emit_modules_main.mdk)
+# emits it from THIS tree's stdlib, so the fingerprint it carries names the sources
+# `medaka` was built from.
+#
+# It is compiled as ONE native module (`clang -O2 -c`, no LTO), not partitioned: every
+# package symbol is `internal`, and pcg_partition promotes a symbol that crosses a
+# partition boundary to `hidden`, which a static link still counts as a definition of
+# the name the CLI's own copy defines. Measured: see compiler/PERF-BASELINE.md. The
+# cost is paid once per distinct IR, because the object is served from the partition
+# cache by the IR's digest, the toolchain and the -O level, and the whole job runs
+# beside the CLI's own emit, which takes longer.
+#
+# `-u mdk_pkg` keeps the record when nothing in `medaka` names it yet: the linker
+# would otherwise drop its section, and with it the strong definition that must
+# replace runtime/vm/package.c's weak default.
+case "$(uname -s)" in
+  Darwin) PKG_LDFLAG="-Wl,-u,_mdk_pkg" ;;
+  *) PKG_LDFLAG="-Wl,-u,mdk_pkg" ;;
+esac
+
+# pkg_build <dir> <-O level>: leaves <dir>/package.o, or the reason in <dir>/error.
+pkg_build() {
+  _pk_dir="$1"; _pk_opt="$2"
+  _pk_t0="$(date +%s)"
+  if ! MEDAKA_EMIT_HALF=package "$EMITTER" "$RUNTIME" "$CORE" "$STDLIB" > "$_pk_dir/package" 2>"$_pk_dir/error"; then
+    return 1
+  fi
+  if ! abi_matches "$_pk_dir/package"; then
+    echo "package IR does not match runtime ABI $ABI_VERSION" > "$_pk_dir/error"
+    return 1
+  fi
+  _pk_t1="$(date +%s)"
+  ( cd "$_pk_dir" || exit 1
+    pcg_cached_compile package "$_pk_opt" error ""
+    _pk_rc=$?
+    printf '%s' "$PCG_LAST" > status
+    exit "$_pk_rc" ) || return 1
+  [ -s "$_pk_dir/package.o" ] || { echo "package: no object produced" > "$_pk_dir/error"; return 1; }
+  printf '%s (%s bytes of IR; emit %ss, %s %ss)\n' \
+    "$(cat "$_pk_dir/status")" "$(wc -c < "$_pk_dir/package" | tr -d ' ')" \
+    "$(( _pk_t1 - _pk_t0 ))" "$(cat "$_pk_dir/status")" "$(( $(date +%s) - _pk_t1 ))" > "$_pk_dir/summary"
 }
 
 trim_unit() {
@@ -1261,6 +1316,12 @@ elif [ "$FORCE_EMITTER_REBUILD" != "1" ] && cache_get "$CLI_KEY" "$OUT" "$CLI_TO
 else
   STAGE_B_T0="$(date +%s)"
   CLI_LL="$WORK/medaka_cli.ll"
+  CLI_OPT="${CLI_OPT:--O2}"
+  PKG_DIR="$WORK/package"
+  mkdir -p "$PKG_DIR"
+  echo "stage B: package: emitting the stdlib package beside the CLI emit ..."
+  pkg_build "$PKG_DIR" "$CLI_OPT" &
+  PKG_PID=$!
   echo "stage B: medaka_emitter -> medaka_cli.ll ..."
   if ! emit_graph "$CLI_LL" "$WORK/emit.err" "$CLI"; then
     echo "FAIL (emitter crashed compiling medaka_cli.mdk):"; cat "$WORK/emit.err"; exit 1
@@ -1329,16 +1390,22 @@ else
   fi
   # $PROV_O is pcg_link's trailing arg, which it threads to the final clang, so it
   # reaches the link identically on both paths.
+  if ! wait "$PKG_PID"; then
+    rm -f "$OUT_NEW"
+    echo "FAIL (stdlib package): $(cat "$PKG_DIR/error" 2>/dev/null)"; exit 1
+  fi
+  PKG_O="$PKG_DIR/package.o"
+  echo "stage B: package: $(cat "$PKG_DIR/summary")."
   LINK_B_T0="$(date +%s)"
   if [ -n "$PCG_BIN" ]; then
     echo "stage B: $PCG_MODE codegen ($MEDAKA_CODEGEN_JOBS jobs, $PCG_BIN) -> $OUT ..."
-    if ! pcg_link "$CLI_LL" "$OUT_NEW" "$CLI_OPT" "$WORK/cc.err" "$PROV_O"; then
+    if ! pcg_link "$CLI_LL" "$OUT_NEW" "$CLI_OPT" "$WORK/cc.err" "$PROV_O" "$PKG_O" "$PKG_LDFLAG"; then
       rm -f "$OUT_NEW"
       echo "FAIL ($PCG_MODE codegen, medaka): $(cat "$WORK/cc.err")"; exit 1
     fi
   else
     echo "stage B: plain clang(medaka_cli.ll, $CLI_OPT) link (parallel codegen disabled or its LLVM tools not found) -> $OUT ..."
-    if ! "$CC" -pthread "$CLI_OPT" "$PROV_O" $GC_SECTION_CFLAGS $GC_CFLAGS "$CLI_LL" "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$OUT_NEW" 2>"$WORK/cc.err"; then
+    if ! "$CC" -pthread "$CLI_OPT" "$PROV_O" "$PKG_O" "$PKG_LDFLAG" $GC_SECTION_CFLAGS $GC_CFLAGS "$CLI_LL" "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$OUT_NEW" 2>"$WORK/cc.err"; then
       rm -f "$OUT_NEW"
       echo "FAIL (clang medaka): $(cat "$WORK/cc.err")"; exit 1
     fi

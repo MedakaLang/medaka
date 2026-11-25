@@ -14,6 +14,13 @@ typedef struct package_state {
 
 static package_state *states;
 
+/* The package a binary was built with. The object `make medaka` links defines it
+   strongly; every other link of this file (a stage-A emitter, a seed bootstrap,
+   a package-free host) has none, and gets this record: no digest and no
+   modules, which a loader reads as "this binary carries no package". Retained
+   so a link that drops unreferenced sections still shows the default. */
+__attribute__((weak, used, retain)) const mdk_vm_package mdk_pkg = {0};
+
 static char *join(const char *a, const unsigned char *b, size_t b_size, const char *c,
                   const unsigned char *d, size_t d_size) {
   size_t la = strlen(a), lc = c ? strlen(c) : 0;

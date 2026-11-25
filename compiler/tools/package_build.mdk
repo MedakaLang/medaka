@@ -3,7 +3,23 @@
 -- `vm_run.mdk` owns the same lowering for one program.
 
 import frontend.ast.{Decl, externDecls}
-import types.program_facts.{ProgramFacts(..), withSymbolOrigins}
+import frontend.desugar.{desugarIn}
+import frontend.desugar_cache.{desugaredPrelude}
+import frontend.source_sites.{stampModulePaths}
+import types.program_facts.{
+  ProgramFacts(..), withSymbolOrigins, factsOfElab, withCheckedExternSources
+}
+import types.target_profile.{selectedProfile}
+import types.typecheck.{
+  elaborateModulesWithReport, checkedFfiExternTypeNamesModules
+}
+import driver.loader.{
+  loadProgramFilesLocatedE, loadErrorMessage, stdinEntry, stdinReadOverride,
+  stdlibOwnership, modIdToPath, dropPathTriple
+}
+import driver.diagnostics.{
+  siblingPairsOf, preludeDriveInputs, reportErrorMessages
+}
 import types.private_mangle.{mangleUnitsEvFor}
 import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{buildEmitPlan}
@@ -23,7 +39,7 @@ import ir.core_ir_lower.{
 }
 import ir.core_pass.{PassConfig(..), defaultPassConfig}
 import fs.{walkFiles}
-import list.{sort, indexed}
+import list.{sort, indexed, last}
 import string.{
   join, endsWith, stripPrefix, stripSuffix, replaceAll, toChars, isAlphaNum,
   contains
@@ -100,6 +116,63 @@ packageDecls facts core modules =
   let (coreD, modulesD, origins) = mangleUnitsEvFor facts.pfSibling core modules
   (coreD ++ flatMap snd modulesD, withSymbolOrigins origins facts)
 
+-- The package of the stdlib under [stdlibRoot], built from the runtime catalog
+-- at [runtimeP] and the prelude at [coreP]: the graph is the root's modules and
+-- nothing else; the one-line entry the loader needs to reach them is read from
+-- memory and dropped once the graph is elaborated. Errors are the messages an
+-- elaboration of that graph reports, joined.
+export
+buildPackageAt : String ->
+  String ->
+  String ->
+  <IO, FileRead> Result String PackageArtifact
+buildPackageAt runtimeP coreP stdlibRoot = do
+  rsrc <- readFile runtimeP
+  csrc <- readFile coreP
+  let root = canonicalizePath stdlibRoot
+  ids <- packageModules root
+  let roots = [".", root]
+  loaded <- mapErr
+    loadErrorMessage
+    (loadProgramFilesLocatedE
+      (stdinReadOverride (packageEntrySource ids))
+      stdinEntry
+      roots)
+  let mods = map dropPathTriple loaded
+  entryId <- match last mods
+    Some (mid, _) => Ok mid
+    None => Err "package: the stdlib graph is empty"
+  let (flat, owned) = stdlibOwnership stdinEntry roots root mods
+  let inputs =
+    preludeDriveInputs
+      !selectedProfile
+      rsrc
+      csrc
+      flat
+      owned
+      (siblingPairsOf roots loaded)
+  let (elab, report, outputs) =
+    elaborateModulesWithReport
+      inputs
+      False
+      None
+      (desugaredPrelude rsrc)
+      (desugaredPrelude csrc)
+      (map (pair => (fst pair, desugarIn (fst pair) (snd pair))) mods)
+  let errors = reportErrorMessages report
+  _ <- if isEmpty errors then Ok () else Err (join "\n" errors)
+  let libraries = filter ((mid, _) => mid /= entryId) elab.erModules
+  let stamped = stampModulePaths (map modIdToPath loaded) libraries
+  let facts =
+    withCheckedExternSources
+      checkedFfiExternTypeNamesModules
+      outputs
+      elab.erCore
+      stamped
+      (factsOfElab elab)
+  fingerprint <- stdlibFingerprint root rsrc csrc
+  buildPackage fingerprint (desugaredPrelude rsrc) facts elab.erCore stamped
+
 export
 buildPackage : String ->
   List Decl ->
@@ -163,7 +236,7 @@ buildPackageWith config fingerprint runtime facts core modules =
 -- The `mdk_pkg` global (`runtime/vm/package.h`): the interface digest, the export
 -- table, the modules in initialisation order with each initialiser, the interface
 -- text [text] as the `.mdkp` file holds it, and the cell of the site-file
--- table (`mdk_site_files`, null when the emission defines none).
+-- table (`mdk_pkg_site_files`, null when the emission defines none).
 packageRecord : String -> String -> PackageEmission -> Result String String
 packageRecord digest text emission = do
   digestConstant <- cString "mdk_pkg_digest" digest
@@ -180,8 +253,8 @@ packageRecord digest text emission = do
   let exportCount =
     length emission.plan.bindings + length emission.plan.instances
   let siteCell =
-    if contains "\n@mdk_site_files = " emission.text then
-      "@mdk_site_files"
+    if contains "\n@mdk_pkg_site_files = " emission.text then
+      "@mdk_pkg_site_files"
     else
       "null"
   Ok

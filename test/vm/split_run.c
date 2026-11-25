@@ -16,6 +16,9 @@
 extern const mdk_vm_package mdk_pkg;
 /* A package defines no program ABI symbol: the host is the program. */
 const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
+/* The package keeps its site table in an internal cell its record names, so
+   the host owns the runtime's hook and installs the table at startup. */
+const char *const *mdk_site_files;
 #else
 /* The table and initialiser come from the compiled native half. */
 extern const mdk_vm_native_export mdk_vm_export_table[];
@@ -34,6 +37,7 @@ extern long long mdk_float_to_string(double);
    the program's code; a normal return is 0. */
 int mdk_program_main(int argc, char **argv) {
 #ifdef MDK_SPLIT_PACKAGE
+  if (mdk_pkg.site_files) mdk_site_files = *mdk_pkg.site_files;
   /* `--record <file>` writes the record's interface text to <file> and exits 0
      when the record names a site-file cell, else 70. */
   if (argc == 3 && !strcmp(argv[1], "--record")) {
