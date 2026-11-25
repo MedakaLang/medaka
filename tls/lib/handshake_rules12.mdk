@@ -1,6 +1,7 @@
 {- | The rules a TLS 1.2 server's messages are judged by, for this client's
    subset of TLS 1.2: ECDHE over X25519, the ChaCha20-Poly1305 suites of
-   RFC 7905 and the AES-128-GCM suites of RFC 5289 (from memory) that
+   RFC 7905 and the AES-128-GCM suites of RFC 5289 (RFC 5289, RFC 5246
+   § 7.4.3 and RFC 8422 § 5.4 are from memory) that
    `lib.client_hello.suiteTable` names, extended_master_secret and
    renegotiation_info required, no session resumption.
 

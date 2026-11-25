@@ -112,9 +112,9 @@
    of the key share's private key and the ServerKeyExchange's point, over the
    hash through the ClientKeyExchange (RFC 7627 § 3), and the key block from
    it and the two randoms (RFC 5246 § 6.3), cut for the suite's AEAD by
-   `xcrypto.lib.prf.keyBlock`. The client
-   Finished is over the hash through the ClientKeyExchange, the server
-   Finished over the hash through the client Finished (RFC 5246 § 7.4.9).
+   `xcrypto.lib.prf.keyBlock`. The client Finished is over the hash through
+   the ClientKeyExchange, the server Finished over the hash through the client
+   Finished (RFC 5246 § 7.4.9).
    The write keys turn on at our change_cipher_spec and the read keys at the
    server's; neither turns again. Each sequence number starts at 0.
 

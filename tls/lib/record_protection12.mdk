@@ -68,8 +68,8 @@
    is `sequenceLimit`, the largest `Int`, 2^62 - 1, so the sequence number
    stops 3 * 2^62 + 1 records short of the wrap at 2^64 that RFC 5246 § 6.1
    forbids. For AES-128-GCM it is `gcmRecordLimit`, 2^24, the limit RFC 8446
-   § 5.5 states for AES-GCM in general, which holds under TLS 1.2 too. On
-   sending,
+   § 5.5 states for TLS 1.3, which this client keeps under TLS 1.2 as its own
+   policy. On sending,
    a plaintext over 2^14 bytes, an empty handshake or alert plaintext and a
    content of type change_cipher_spec are refused. None of these is for the
    peer: `protectionAlert` names internal_error for the first and last.
