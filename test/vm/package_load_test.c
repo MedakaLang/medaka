@@ -60,7 +60,7 @@ static const mdk_vm_native_export rows[] = {{.module = "app", .name = "mark", .a
 static const mdk_vm_package_module modules[] = {
   {"core", init_core}, {"map", init_map}, {"list", NULL}, {"set", init_set},
 };
-static const mdk_vm_package package = {"pkg-1", rows, 1, modules, 4};
+static const mdk_vm_package package = {"pkg-1", rows, 1, modules, 4, "(interface)", 11, NULL};
 
 static mdk_vm_limits limits = {4096, 64, 100000};
 

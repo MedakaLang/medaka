@@ -25,7 +25,7 @@ import test.{
 }
 import string.{
   lines, words, trim, stripSuffix, stripPrefix, startsWith, toInt, join, split,
-  contains, drop, replaceOnce, indexOf
+  contains, drop, replaceOnce, indexOf, toUpper, toLower, toChars
 }
 import list.{sort, lookup, last, init}
 import crypto.sha256_fast.{sha256Fast}
@@ -42,7 +42,7 @@ splitFixturePrefix : String
 splitFixturePrefix = "vm_split_fixtures/"
 
 ledgerClasses : List String
-ledgerClasses = ["C1", "C2", "C3", "C4", "C5", "C6", "P1"]
+ledgerClasses = ["C1", "C2", "C3", "C4", "C5", "C6"]
 
 parseLedger : String -> List (String, String)
 parseLedger text =
@@ -770,6 +770,121 @@ rewrittenInterface text old new =
         let digest = Hex.encode (sha256Fast (encodeUtf8 body))
         Ok "\{header}\{digest} \{body})"
 
+-- The global symbols of the package module [packageLl] compiled at -O0 into
+-- [object]: what it defines, and what it leaves undefined.
+packageSymbols : String ->
+  String ->
+  <Exec, IO> Result String (List String, List String)
+packageSymbols packageLl object = do
+  (code, _, err) <- boundedVerbSeconds 300 "clang" [
+    "-c",
+    "-O0",
+    "-Wno-override-module",
+    packageLl,
+    "-o",
+    object,
+  ]
+  _ <- if code == 0 then Ok () else Err "clang -c exited \{code}: \{trim err}"
+  (listed, symbols, listing) <- boundedVerb "nm" [object]
+  _ <- if listed == 0 then Ok () else Err "nm exited \{listed}: \{trim listing}"
+  let rows = map words (lines symbols)
+  Ok (
+    sort
+      (flatMap
+        (row => match row
+          [_, kind, name] => if isUpperKind kind then [name] else []
+          _ => [])
+        rows),
+    sort
+      (flatMap
+        (row => match row
+          ["U", name] => [name]
+          _ => [])
+        rows),
+  )
+
+-- An uppercase `nm` kind other than `U`: a global definition.
+isUpperKind : String -> Bool
+isUpperKind kind = kind /= "U" && kind == toUpper kind && kind /= toLower kind
+
+-- A package links beside a second copy of the stdlib: it defines the record
+-- and the runtime's site-table hook and no other global, and it reads the
+-- runtime ABI the way the prelude half does.
+linkageProblem : String -> String -> <Exec, IO> Result String Unit
+linkageProblem packageLl object = do
+  (defined, undefined) <- packageSymbols packageLl object
+  _ <- if defined == ["mdk_pkg", "mdk_site_files"] then
+    Ok ()
+  else
+    Err
+      "package global defines are \{debug defined}, wanted [\"mdk_pkg\", \"mdk_site_files\"]"
+  if any (startsWith "mdk_runtime_abi_") undefined then
+    Ok ()
+  else
+    Err "package does not reference mdk_runtime_abi_N"
+
+-- [text] with the first global cell of the package given its default linkage.
+firstCellDefault : String -> Result String String
+firstCellDefault text = match split " = internal global i64 0" text
+  before :: after :: rest =>
+    Ok
+      (before
+        ++ " = global i64 0"
+        ++ join " = internal global i64 0" (after :: rest))
+  _ => Err "the package has no cell with internal linkage"
+
+-- The linkage check on [built]'s package, and the same check on a copy of it
+-- whose first global cell has its default linkage back, which must refuse.
+linkageArm : String ->
+  BuiltPackage ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+linkageArm dir built = expectEach [
+  (
+    "linkage",
+    expectOkThen
+      (_ => pass)
+      (linkageProblem built.nativePath "\{dir}/linkage.o"),
+  ),
+  (
+    "a global cell with default linkage",
+    expectErrContains "package global defines are" (do
+      text <- readFile built.nativePath
+      mutated <- firstCellDefault text
+      _ <- writeFile "\{dir}/mutated-linkage.ll" mutated
+      linkageProblem "\{dir}/mutated-linkage.ll" "\{dir}/mutated-linkage.o"),
+  ),
+]
+
+-- The record `mdk_pkg` of [built]'s package, read by its host
+-- (`test/vm/package_run.c --record`): its interface is byte for byte the
+-- `.mdkp` file, and it names the cell of the site-file table. The host is the
+-- one the corpus run built beside the package.
+recordArm : String ->
+  BuiltPackage ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+recordArm dir built =
+  let host = "\{built.nativePath}.host-O0"
+  let path = "\{dir}/record.interface"
+  expectOkThen
+    (_ => pass)
+    (do
+      _ <- if fileExists host then
+        Ok ()
+      else
+        Err "package host \{host} is not built"
+      (code, _, err) <- boundedVerbSeconds 60 host ["--record", path]
+      _ <- match code
+        0 => Ok ()
+        70 => Err "the record names no site-file cell"
+        _ => Err "host --record exited \{code}: \{trim err}"
+      recorded <- readFile path
+      wanted <- readFile built.interfacePath
+      if recorded == wanted then
+        Ok ()
+      else
+        Err
+          "the record's interface (\{length (toChars recorded)} characters) is not the .mdkp file (\{length (toChars wanted)})")
+
 -- port_02 calls string.lines: an interface that lacks the row or holds it with
 -- another arity is refused at compile time, naming the row and its referrer.
 rowMutation : String ->
@@ -808,6 +923,8 @@ packageArmVerdict dir = match (
       "corpus",
       packageCorpusVerdict dir built ledgerText (sort splitNames) typedNames,
     ),
+    ("linkage", linkageArm dir built),
+    ("record", recordArm dir built),
     ("another digest", digestMismatch dir built),
     ("other stdlib sources", otherSources dir built),
     (
