@@ -48,6 +48,8 @@ oracleMain () = match args ()
     ePutStrLn "usage: medaka run compiler/entries/wasm_emit_main.mdk <file.mdk>"
 
 -- Unelaborated, so file externs take the whole domain (see llvm_emit_main).
+-- No prelude is loaded either, so a fixture's guard chain ends in `True`: the
+-- prelude's `otherwise` binds nowhere here.
 withTarget : String -> <IO> Unit
 withTarget targetPath = match readFile targetPath
   Ok targetSrc =>

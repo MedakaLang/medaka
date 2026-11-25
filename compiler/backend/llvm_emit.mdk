@@ -1763,8 +1763,9 @@ staticWords e env xs = map (x => fst (emitStaticData e env x)) xs
 --
 -- The math/bound constants (`pi`/`e`/`intMaxBound`/…) are ordinary PRELUDE
 -- bindings, so a LOCAL of the same name must shadow them — check the local env
--- FIRST for those.  (`True`/`False`/`otherwise` and constructors are reserved
--- value keywords a local can never rebind, so they stay ahead of the env check.)
+-- FIRST for those; `otherwise` is one of them (a local `otherwise` is that local,
+-- and the prelude's reaches the emitter under its core-encoded name).  `True`/`False`
+-- and constructors are reserved, so they stay ahead of the env check.
 -- This matters for real code: the self-hosted lexer uses `e` as a parameter name
 -- pervasively (`let e = identEnd …`); intercepting it as Euler's number wrecked
 -- every `substr … e` call (B1 bootstrap bug).
@@ -1774,8 +1775,6 @@ emitVar e env x =
     ("3", LTBool)
   else if x == "False" then
     ("1", LTBool)
-  else if x == "otherwise" then
-    ("3", LTBool)
   else if isLocal env x then
     lookupVarG e env x
   else if isConstantName e x then

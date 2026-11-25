@@ -170,6 +170,11 @@ public export data Oracle = Oracle {
   -- oracle from `buildOracle` says so; `oracleForPats` clears it for a match
   -- whose patterns hold none, so the head scan in `expandOrHeads` is skipped.
   scanOr : Bool,
+  -- Whether the module under check binds the name `otherwise`, so a guard
+  -- spelled `otherwise` is not the prelude's `True`.  The caller computes it
+  -- (`moduleBindsOtherwise` in driver/diagnostics.mdk) and the guard pass
+  -- stores it; every other oracle says False.
+  otherwiseShadowed : Bool,
 }
 
 -- The declaration-free oracle is immutable and shared across graph drives.
@@ -219,6 +224,7 @@ buildOracle prog =
         (flatMap (d => dataSiblings d ++ newtypeSiblings d) prog
           ++ flatMap rowSiblings builtinTypeCtors),
     scanOr = True,
+    otherwiseShadowed = False,
   }
 
 -- The oracle tables of a run of decls, kept apart from `buildOracle` so a caller that
@@ -298,6 +304,7 @@ buildOracleOver acc front =
         (reverseL (flatMap (d => dataSiblings d ++ newtypeSiblings d) front))
         (addAbsent acc.oaSiblings (flatMap rowSiblings builtinTypeCtors)),
     scanOr = True,
+    otherwiseShadowed = False,
   }
 
 -- [oracle] for a match whose patterns are [pats]: when none holds an or-pattern,
@@ -947,37 +954,41 @@ recFieldIrrefutable : RecPatField -> Bool
 recFieldIrrefutable (RecPatField _ _ _ None) = True
 recFieldIrrefutable (RecPatField _ _ _ (Some p)) = isIrrefutablePat p
 
-boolAlwaysTrue : Expr -> Bool
+-- `shadowed` is `oracle.otherwiseShadowed`: when the module binds `otherwise`,
+-- the spelling no longer means the prelude's `True` (this pass has no scope to
+-- tell which occurrence the binder reaches).
+boolAlwaysTrue : Bool -> Expr -> Bool
 -- strip ELoc: guard conditions arrive
 -- wrapped from the parser, so `otherwise`/`True` must be matched through it.
-boolAlwaysTrue (ELoc _ e) = boolAlwaysTrue e
-boolAlwaysTrue (EDoOrigin _ e) = boolAlwaysTrue e
-boolAlwaysTrue (EVar "otherwise") = True
-boolAlwaysTrue (EVar "True") = True
-boolAlwaysTrue (ELit (LBool True)) = True
-boolAlwaysTrue _ = False
+boolAlwaysTrue shadowed (ELoc _ e) = boolAlwaysTrue shadowed e
+boolAlwaysTrue shadowed (EDoOrigin _ e) = boolAlwaysTrue shadowed e
+boolAlwaysTrue shadowed (EVar "otherwise") = not shadowed
+boolAlwaysTrue _ (EVar "True") = True
+boolAlwaysTrue _ (ELit (LBool True)) = True
+boolAlwaysTrue _ _ = False
 
-guardAlwaysFires : Guard -> Bool
-guardAlwaysFires (GBool e) = boolAlwaysTrue e
-guardAlwaysFires (GBind p _) = isIrrefutablePat p
+guardAlwaysFires : Bool -> Guard -> Bool
+guardAlwaysFires shadowed (GBool e) = boolAlwaysTrue shadowed e
+guardAlwaysFires _ (GBind p _) = isIrrefutablePat p
 
-guardsDecidablyExhaustive : List Guard -> Bool
-guardsDecidablyExhaustive gs = allList guardAlwaysFires gs
+guardsDecidablyExhaustive : Bool -> List Guard -> Bool
+guardsDecidablyExhaustive shadowed gs = allList (guardAlwaysFires shadowed) gs
 
-guardArmsTotal : List GuardArm -> Bool
-guardArmsTotal arms = anyList guardArmTotal arms
+guardArmsTotal : Bool -> List GuardArm -> Bool
+guardArmsTotal shadowed arms = anyList (guardArmTotal shadowed) arms
 
-guardArmTotal : GuardArm -> Bool
-guardArmTotal (GuardArm gs _) = guardsDecidablyExhaustive gs
+guardArmTotal : Bool -> GuardArm -> Bool
+guardArmTotal shadowed (GuardArm gs _) = guardsDecidablyExhaustive shadowed gs
 
 -- a clause is (params, body); decide guard totality / guarded-partiality
-clauseGuardsTotal : (List Pat, Expr) -> Bool
-clauseGuardsTotal (_, EGuards arms) = guardArmsTotal arms
-clauseGuardsTotal _ = True
+clauseGuardsTotal : Bool -> (List Pat, Expr) -> Bool
+clauseGuardsTotal shadowed (_, EGuards arms) = guardArmsTotal shadowed arms
+clauseGuardsTotal _ _ = True
 
-clauseIsGuardedPartial : (List Pat, Expr) -> Bool
-clauseIsGuardedPartial (_, EGuards arms) = not (guardArmsTotal arms)
-clauseIsGuardedPartial _ = False
+clauseIsGuardedPartial : Bool -> (List Pat, Expr) -> Bool
+clauseIsGuardedPartial shadowed (_, EGuards arms) =
+  not (guardArmsTotal shadowed arms)
+clauseIsGuardedPartial _ _ = False
 
 clausePats : (List Pat, Expr) -> List Pat
 clausePats (pats, _) = pats
@@ -1000,7 +1011,8 @@ checkGroup oracle name clauses
   -- A group with a *guarded partial* clause → the guard may fall through; keep
   -- the flat "guards may not be exhaustive" wording (guard gaps aren't named by a
   -- constructor witness).
-  | anyList clauseIsGuardedPartial clauses = checkGroupCovered oracle clauses
+  | anyList (clauseIsGuardedPartial oracle.otherwiseShadowed) clauses =
+    checkGroupCovered oracle clauses
   -- Otherwise a plain constructor-matching group: warn when its patterns don't
   -- cover every constructor, naming the missing case like the `match` path.
   | otherwise = checkGroupClauses oracle name clauses
@@ -1116,7 +1128,7 @@ groupArity (c :: _) = listLen (clausePats c)
 totalClauseRows : Oracle -> List (List Pat, Expr) -> List (List Pat)
 totalClauseRows _ [] = []
 totalClauseRows oracle (c :: rest)
-  | clauseGuardsTotal c =
+  | clauseGuardsTotal oracle.otherwiseShadowed c =
     [desugarPat oracle (PTuple (clausePats c))] :: totalClauseRows oracle rest
   | otherwise = totalClauseRows oracle rest
 
@@ -1175,6 +1187,7 @@ funClauseToClause (FunClause pats body) = (pats, body)
 
 -- every LetBind from every ELetGroup anywhere in the tree (recurses into
 -- clause bodies and the result expr)
+export
 collectLetBinds : Expr -> List LetBind
 collectLetBinds (ELetGroup binds body) =
   binds ++ flatMap collectLetBindInner binds ++ collectLetBinds body
@@ -1250,9 +1263,13 @@ interpBinds (InterpStr _) = []
 interpBinds (InterpExpr e) = collectLetBinds e
 
 -- ── top-level entry ───────────────────────────────────────────────────────
--- `checkGuardExhaustivenessWith oracleDecls checkDecls` builds the constructor
+-- `checkGuardExhaustivenessWith shadowed oracleDecls checkDecls` builds the constructor
 -- oracle from `oracleDecls` (a SUPERSET — runtime + core + every loaded module)
 -- while only CHECKING the function groups in `checkDecls` (the target module).
+-- `shadowed` says the checked module binds `otherwise`, so a guard spelled
+-- `otherwise` is not the prelude's `True`; the pass has no scope to decide it
+-- itself, and importing the scope walkers here would widen every typechecker
+-- module's import closure.
 -- The superset lets the multi-clause path see IMPORTED ADTs
 -- (`Expr`/`Decl`/`Result`/…) and stop false-flagging exhaustive functions over
 -- them.  Each warning carries an optional per-group loc.
@@ -1269,12 +1286,15 @@ interpBinds (InterpExpr e) = collectLetBinds e
 -- against a genuinely exhaustive group.  (`buildOracle` is duplicate-tolerant, so
 -- the checkDecls⊆oracleDecls overlap is harmless.)
 export
-checkGuardExhaustivenessWith : List Decl ->
+checkGuardExhaustivenessWith : Bool ->
+  List Decl ->
   List Decl ->
   List (DiagCode, String, Option Loc)
-checkGuardExhaustivenessWith oracleDecls checkDecls =
+checkGuardExhaustivenessWith otherwiseShadowed oracleDecls checkDecls =
   stageBump "exhaust.guards"
-  let oracle = buildOracle (checkDecls ++ oracleDecls)
+  let oracle = { buildOracle (checkDecls ++ oracleDecls) |
+    otherwiseShadowed = otherwiseShadowed,
+  }
   flatMap (checkNamedGroup oracle) (groupByName (topFunDefClauses checkDecls))
     ++ flatMap (declBodyWarnings oracle) checkDecls
 
@@ -1288,11 +1308,12 @@ checkNamedGroup oracle (name, clauses) = checkGroup oracle name clauses
 export
 checkGuardExhaustiveness : List Decl -> List String
 checkGuardExhaustiveness prog =
-  map warningMessage (checkGuardExhaustivenessWith prog prog)
+  map warningMessage (checkGuardExhaustivenessWith False prog prog)
 
 warningMessage : (DiagCode, String, Option Loc) -> String
 warningMessage (_, msg, _) = msg
 
+export
 topFunDefClauses : List Decl -> List (String, (List Pat, Expr))
 topFunDefClauses [] = []
 topFunDefClauses ((DFunDef _ n pats body _ _) :: rest) =
@@ -1338,12 +1359,14 @@ ifaceMethodWarnings oracle (IfaceMethod _ _ (Some (MethodDefault clauses)) _) =
 
 -- one warning per line (the harness sorts); oracle built from a superset of decls
 export
-exhaustToLinesWith : List Decl -> List Decl -> String
-exhaustToLinesWith oracleDecls checkDecls =
+exhaustToLinesWith : Bool -> List Decl -> List Decl -> String
+exhaustToLinesWith shadowed oracleDecls checkDecls =
   joinNl
-    (map warningMessage (checkGuardExhaustivenessWith oracleDecls checkDecls))
+    (map
+      warningMessage
+      (checkGuardExhaustivenessWith shadowed oracleDecls checkDecls))
 
 -- entry-only oracle (self-contained single file: no imports available)
 export
 exhaustToLines : List Decl -> String
-exhaustToLines prog = exhaustToLinesWith prog prog
+exhaustToLines prog = exhaustToLinesWith False prog prog
