@@ -1,0 +1,205 @@
+{- | `lib.aes_gcm` against the vendored Wycheproof `aes_gcm_test.json`.
+
+   Every case of the suite is read and classed by the length of its key first
+   and of its nonce second, and each class has one expectation:
+
+   - a 16-byte key with a 12-byte nonce is sealed and opened: a `valid` case
+     must `seal` to exactly `ct` followed by `tag`, and `open` of that must
+     give `msg`; an `invalid` case must not `open`;
+   - a 16-byte key with a nonce of another length is refused by
+     `gcmNonceFromBytes` as a wrong length, whatever the case's result;
+   - a key of 24 or 32 bytes is refused by `gcmKeyFromBytes`, whatever the
+     case's result.
+
+   The suite's results are `valid` and `invalid` only, with no `acceptable`
+   case. It defines the flags Ktv, Pseudorandom, SpecialCase, ModifiedTag,
+   SmallIv, CounterWrap, LongIv and ZeroLengthIv, each with a bugType under
+   its notes. Every group's tag is 128 bits. The file is Apache-2.0, from
+   C2SP/wycheproof at the commit `xcrypto/test/VECTORS.toml` pins.
+
+   The counts by class and result are derived from the suite, never typed. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.aes_gcm.{gcmKeyFromBytes, gcmNonceFromBytes, open, seal}
+import lib.refusal.{Refusal(..)}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectNoFindings,
+}
+import testkit.wycheproof.{
+  Case(..),
+  Group(..),
+  Verdict(..),
+  caseAt,
+  expectRows,
+  hexField,
+  loadCases,
+}
+
+-- | The vendored suite this test grades.
+aesGcmSuite : String
+aesGcmSuite = "aes_gcm_test.json"
+
+-- | What a case's key and nonce lengths make it.
+data KeyClass =
+  | SealOpen
+  | NonceRefused
+  | KeyRefused
+  | Unclassed
+  deriving (Eq, Debug)
+
+-- | A case's class, its verdict, and the findings its grading raised.
+data Graded = Graded {
+  outcomeClass : KeyClass,
+  outcomeVerdict : Verdict,
+  outcomeFindings : List String,
+} deriving (Eq, Debug)
+
+-- | The class of a key of `keyLen` bytes with a nonce of `ivLen` bytes.
+classify : Int -> Int -> KeyClass
+classify keyLen ivLen =
+  if keyLen == 16 && ivLen == 12 then
+    SealOpen
+  else if keyLen == 16 then
+    NonceRefused
+  else if keyLen == 24 || keyLen == 32 then
+    KeyRefused
+  else
+    Unclassed
+
+-- | The class of a case, read from its key and nonce.
+classOf : Case -> Result String KeyClass
+classOf c = do
+  key <- hexField "key" c.fields
+  iv <- hexField "iv" c.fields
+  Ok (classify (B.length key) (B.length iv))
+
+-- | A case's class with its verdict, for counting.
+classedOf : (Group, Case) -> Result String (KeyClass, Verdict)
+classedOf (_, c) = map (cls => (cls, c.verdict)) (classOf c)
+
+-- | A refusal of a nonce is the wrong length the nonce has; anything else is a finding.
+nonceFindings : Case -> Int -> Result Refusal a -> List String
+nonceFindings c n (Ok _) =
+  ["\{caseAt c}: a \{intToString n}-byte nonce was accepted"]
+nonceFindings c n (Err (WrongLength _ wanted got)) =
+  if wanted == 12 && got == n then
+    []
+  else
+    [
+      "\{caseAt c}: the refusal names a \{intToString wanted}-byte nonce and \{intToString got} bytes, not 12 and \{intToString n}",
+    ]
+nonceFindings c _ (Err e) =
+  ["\{caseAt c}: refused, but not as a wrong length: \{display e}"]
+
+-- | A key of any length that is not 16 bytes is refused; a key that is accepted is a finding.
+keyFindings : Case -> Int -> Result Refusal a -> List String
+keyFindings c n (Ok _) =
+  ["\{caseAt c}: a \{intToString n}-byte key was accepted"]
+keyFindings _ _ (Err _) = []
+
+-- | The findings for an invalid case whose sealed input must not open.
+openFindings : Case -> Option Bytes -> List String
+openFindings _ None = []
+openFindings c (Some _) = ["\{caseAt c}: an invalid case opened to plaintext"]
+
+-- | A 16-byte key with a 12-byte nonce: `seal` gives `ct ++ tag`, and `open` gives `msg` back.
+sealOpenFindings : Case -> Result String (List String)
+sealOpenFindings c = do
+  keyBytes <- hexField "key" c.fields
+  iv <- hexField "iv" c.fields
+  aad <- hexField "aad" c.fields
+  msg <- hexField "msg" c.fields
+  ct <- hexField "ct" c.fields
+  tag <- hexField "tag" c.fields
+  key <- mapErr display (gcmKeyFromBytes keyBytes)
+  nonce <- mapErr display (gcmNonceFromBytes iv)
+  let sealedInput = B.concat [ct, tag]
+  match c.verdict
+    Valid => do
+      made <- mapErr display (seal key nonce aad msg)
+      let sealFinding =
+        if made == sealedInput then
+          []
+        else
+          ["\{caseAt c}: seal differs from ct ++ tag"]
+      let openFinding =
+        if open key nonce aad sealedInput == Some msg then
+          []
+        else
+          ["\{caseAt c}: open of ct ++ tag is not msg"]
+      Ok (sealFinding ++ openFinding)
+    Invalid => Ok (openFindings c (open key nonce aad sealedInput))
+    Acceptable => Ok []
+
+-- | The findings of a case of `cls`.
+problemsOf : KeyClass -> Case -> Result String (List String)
+problemsOf SealOpen c = sealOpenFindings c
+problemsOf NonceRefused c = do
+  iv <- hexField "iv" c.fields
+  Ok (nonceFindings c (B.length iv) (gcmNonceFromBytes iv))
+problemsOf KeyRefused c = do
+  keyBytes <- hexField "key" c.fields
+  Ok (keyFindings c (B.length keyBytes) (gcmKeyFromBytes keyBytes))
+problemsOf Unclassed c =
+  Ok ["\{caseAt c}: its key is neither 16, 24 nor 32 bytes"]
+
+-- | The class, verdict and findings of one case.
+gradeCase : (Group, Case) -> Result String Graded
+gradeCase (_, c) = do
+  cls <- classOf c
+  found <- problemsOf cls c
+  let acceptable =
+    if c.verdict == Acceptable then
+      ["\{caseAt c}: an acceptable case, which this suite has none of"]
+    else
+      []
+  Ok Graded {
+    outcomeClass = cls,
+    outcomeVerdict = c.verdict,
+    outcomeFindings = acceptable ++ found,
+  }
+
+-- | The class and verdict pairs graded, one for each cell the suite is counted in.
+cells : List (KeyClass, Verdict)
+cells = [
+  (SealOpen, Valid),
+  (SealOpen, Invalid),
+  (NonceRefused, Valid),
+  (NonceRefused, Invalid),
+  (KeyRefused, Valid),
+  (KeyRefused, Invalid),
+]
+
+classLabel : KeyClass -> String
+classLabel SealOpen = "key 16 bytes, nonce 12 bytes"
+classLabel NonceRefused = "key 16 bytes, nonce not 12 bytes"
+classLabel KeyRefused = "key 24 or 32 bytes"
+classLabel Unclassed = "unclassed"
+
+-- | One cell: how many cases the suite has in `cls` with `v`, against how many the grading puts there.
+cellRow : Result String (List (KeyClass, Verdict)) ->
+  Result String (List Graded) ->
+  (KeyClass, Verdict) ->
+  (String, Expectation)
+cellRow classed graded (cls, v) = (
+  "\{classLabel cls}, \{debug v}",
+  expectEqual
+    (map (ps => count (p => fst p == cls && snd p == v) ps) classed)
+    (map
+      (gs => count (g => g.outcomeClass == cls && g.outcomeVerdict == v) gs)
+      graded),
+)
+
+test "every case of aes_gcm_test.json is classed once, and each class has the count of its cases by result" =
+  let rows = loadCases aesGcmSuite
+  let classed = andThen rows (traverse classedOf)
+  let graded = andThen rows (traverse gradeCase)
+  expectAll [
+    expectRows (map (cell => cellRow classed graded cell) cells),
+    expectNoFindings
+      "aes-gcm vectors"
+      (map (flatMap (g => g.outcomeFindings)) graded),
+  ]

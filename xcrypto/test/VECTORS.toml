@@ -140,3 +140,21 @@ path = "wycheproof/hmac_sha512_test.json"
 upstream = "testvectors_v1/hmac_sha512_test.json"
 sha256 = "b6c90477bdb4a6fc8ee3d1f7b2c0b69a8dfffab34718abaa6cabd71cc2ba1207"
 bytes = 88023
+
+[[file]]
+path = "wycheproof/aes_gcm_test.json"
+upstream = "testvectors_v1/aes_gcm_test.json"
+sha256 = "985e5ecc172e181eaf49e89508b9470dcf478002eb7e8559c707eb42dc97dfe7"
+bytes = 213177
+
+[[file]]
+path = "wycheproof/ecdh_secp256r1_ecpoint_test.json"
+upstream = "testvectors_v1/ecdh_secp256r1_ecpoint_test.json"
+sha256 = "648f16d077caf2400d02331ca51f44744c72c799830c8d0595d0b18b6dd9f886"
+bytes = 200088
+
+[[file]]
+path = "wycheproof/ecdh_secp256r1_test.json"
+upstream = "testvectors_v1/ecdh_secp256r1_test.json"
+sha256 = "cdb8bd5d1206fddb6618c69ffa18f303b4752caba321d348d4aacae3f20cbec4"
+bytes = 418368
