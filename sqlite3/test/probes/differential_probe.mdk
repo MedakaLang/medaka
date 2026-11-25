@@ -19,39 +19,10 @@ import lib.error.{DbError}
 import lib.value.{Row, Value(..), getFloat, getInt, getString, int, valueAt}
 import list.{zip}
 import string.{toChars, toInt}
-import test.value_gen.{badTexts, corpus, render}
-
--- One row: `ok`, or the error's kind, code and message.
-report : String -> Result DbError a -> <Stdout> Unit
-report label (Ok _) = println "\{label} ok"
-report label (Err e) =
-  println "\{label} kind=\{debug e.kind} code=\{e.code} msg=\{e.message}"
-
--- One row of a refusal the binding makes itself: its kind and code, which
--- are what a caller decides by.
-refusal : String -> Result DbError a -> <Stdout> Unit
-refusal label (Ok _) = println "\{label} unexpectedly ok"
-refusal label (Err e) = println "\{label} kind=\{debug e.kind} code=\{e.code}"
-
--- A step that prints only when it fails.
-quietly : String -> Result DbError a -> <Stdout> Unit
-quietly _ (Ok _) = ()
-quietly label (Err e) = report label (Err e)
-
--- Opens `path` for writing and runs `k` on the handle, then closes it.
-withOpen : (path : String @FileWrite*) ->
-  String ->
-  (Db path -> <e> Unit) ->
-  <FFI "c/sqlite3", FFI "c/libc", FileRead path, FileWrite path, Stdout | e> Unit
-withOpen path label k = match open path
-  Err e => report label (Err e)
-  Ok db =>
-    k db
-    finish db
-
-finish : Db p -> <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Unit
-finish db = match close db
-  _ => ()
+import test.probe_common.{
+  finish, quietly, refusal, report, unknownCase, withOpen, withReadOnly
+}
+import test.value_gen.{badBase, badTexts, corpus, render}
 
 -- The integer in an environment variable's text, or the fallback.
 intFrom : String -> Int -> Int
@@ -90,10 +61,6 @@ printRead row = match (getInt 0 row, valueAt 1 row)
   (Ok id, Ok v) => println "\{id}|\{render v}"
   (Ok id, Err e) => println "\{id}|error|\{debug e.kind}"
   (Err e, _) => println "unreadable id: \{e.message}"
-
--- The first id of the TEXT the shell stored that is not UTF-8.
-badBase : Int
-badBase = 100001
 
 -- One of those rows by itself: the read of the whole row is the refusal.
 readBad : Db p ->
@@ -143,11 +110,8 @@ busyError () = withOpen "b.db" "errors busy first" (first =>
 
 readOnlyError : Unit ->
   <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
-readOnlyError () = match openReadOnly "ro.db"
-  Err e => report "errors readonly open" (Err e)
-  Ok db =>
-    report "errors readonly" (exec db "INSERT INTO t VALUES (2)" [])
-    finish db
+readOnlyError () = withReadOnly "ro.db" "errors readonly open" (db =>
+  report "errors readonly" (exec db "INSERT INTO t VALUES (2)" []))
 
 caseErrors : Unit ->
   <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
@@ -192,23 +156,35 @@ bulkWritten : Result DbError Int -> <Stdout> Unit
 bulkWritten (Ok changes) = println "bulk write changes=\{changes}"
 bulkWritten (Err e) = report "bulk write" (Err e)
 
--- One step of the sums: the row count, the ids, the reals, the text lengths.
-sumStep : (Int, Int, Float, Int) -> Row -> (Int, Int, Float, Int)
-sumStep (n, a, c, len) row = (
-  n + 1,
-  a + resultOr 0 (getInt 0 row),
-  c + resultOr 0.0 (getFloat 2 row),
-  len + length (toChars (resultOr "" (getString 1 row))),
-)
+-- The sums of a bulk read: the row count, the ids, the reals, the text lengths.
+data Sums = Sums { count : Int, ids : Int, reals : Float, lengths : Int }
+
+-- One step of the sums; a row that does not read ends them with its error.
+sumStep : Result DbError Sums -> Row -> Result DbError Sums
+sumStep (Err e) _ = Err e
+sumStep (Ok sums) row = do
+  id <- getInt 0 row
+  text <- getString 1 row
+  real <- getFloat 2 row
+  Ok Sums {
+    count = sums.count + 1,
+    ids = sums.ids + id,
+    reals = sums.reals + real,
+    lengths = sums.lengths + length (toChars text),
+  }
 
 caseBulkRead : String ->
   <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
 caseBulkRead file = match open file
   Err e => report "bulk open" (Err e)
   Ok db =>
-    match fold db "SELECT a, b, c FROM t" [] (0, 0, 0.0, 0) sumStep
-      Ok (n, a, c, len) =>
-        println "bulk read count=\{n} sumA=\{a} sumC=\{c} sumLen=\{len}"
+    let empty = Ok Sums { count = 0, ids = 0, reals = 0.0, lengths = 0 }
+    let total = fold db "SELECT a, b, c FROM t" [] empty sumStep
+    match total
+      Ok (Ok sums) =>
+        println
+          "bulk read count=\{sums.count} sumA=\{sums.ids} sumC=\{sums.reals} sumLen=\{sums.lengths}"
+      Ok (Err e) => report "bulk read" (Err e)
       Err e => report "bulk read" (Err e)
     finish db
 
@@ -225,7 +201,7 @@ runCase "bulkwrite" =
     (intFrom (getEnvOr "PROBE_ROWS" "") 1000)
     (getEnvOr "PROBE_DB" "bind.db")
 runCase "bulkread" = caseBulkRead (getEnvOr "PROBE_DB" "bind.db")
-runCase other = println "unknown case \{other}"
+runCase other = unknownCase other
 
 main : <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout, Env "PROBE_CASE", Env "PROBE_SEED", Env "PROBE_COUNT", Env "PROBE_ROWS", Env "PROBE_DB"> Unit
 main = runCase (getEnvOr "PROBE_CASE" "")

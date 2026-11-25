@@ -8,8 +8,8 @@
 
 import list.{filter, findMap, lookup, reverse, sort}
 import probe_support.{
-  buildProbe, gradeLines, inScratch, makeVendor, okStdout, oracleLine,
-  projectDir, requireTool, runMemcheck, runProbe
+  Mode(..), Probe(..), gradeLines, okStdout, oracleLine, projectDir,
+  requireTools, runProbeAs, withBuiltProbe
 }
 import string as S
 import string.{
@@ -22,7 +22,8 @@ import test_process.{boundedVerbSeconds, medakaBin}
 -- # Expected output, one block per probe case
 
 -- 2^63 - 1, -2^63, 2^62 (the `Int` boundary is at 2^62) and one value past
--- -2^62; the shell's typeof is integer for each, so the column type is 1 (SQLITE_INTEGER).
+-- -2^62; the shell's typeof is integer for each, so the column type is 1
+-- (SQLITE_INTEGER).
 expectedI64 : String
 expectedI64 =
   """
@@ -121,16 +122,19 @@ versionNumber version = match split "." version
 
 -- # Rows
 
-cases : List String
-cases = ["i64", "text", "blob", "real", "ctl"]
+-- The probe's cases and the stdout each must print; `ctl` needs the shell's
+-- version and source id.
+cases : List (String, Unit -> <Exec> Result String String)
+cases = [
+  ("i64", _ => Ok expectedI64),
+  ("text", _ => Ok expectedText),
+  ("blob", _ => Ok expectedBlob),
+  ("real", _ => Ok expectedReal),
+  ("ctl", _ => ctlExpected ()),
+]
 
--- The expected text of a case; `ctl` needs the shell's version and source id.
-expectedFor : String -> <Exec> Result String String
-expectedFor "i64" = Ok expectedI64
-expectedFor "text" = Ok expectedText
-expectedFor "blob" = Ok expectedBlob
-expectedFor "real" = Ok expectedReal
-expectedFor _ = do
+ctlExpected : Unit -> <Exec> Result String String
+ctlExpected () = do
   out <- oracleLine "sqlite3" [
     ":memory:",
     "SELECT sqlite_version() || char(10) || sqlite_source_id()",
@@ -141,38 +145,36 @@ expectedFor _ = do
     _ => Err "unexpected shell output: \{out}"
 
 gradeCase : (String -> <Exec, IO> Result String String) ->
-  String ->
-  <Exec, IO> Expectation
-gradeCase runner which = match expectedFor which
-  Err e => fail e
-  Ok expected => gradeLines expected (runner which)
-
-gradeAll : (String -> <Exec, IO> Result String String) ->
-  List String ->
-  <Exec, IO> List (String, Expectation)
-gradeAll _ [] = []
-gradeAll runner (c :: cs) = (c, gradeCase runner c) :: gradeAll runner cs
-
-test "the tools the rows need are present" = expectEach [
-  ("valgrind", requireTool "valgrind"),
-  ("sqlite3", requireTool "sqlite3"),
-]
-
--- Every value row, native: the I64 edges, TEXT with NUL, invalid UTF-8 and
--- multibyte by the pointer path, BLOB of 0, 1, 7, 8 and 1048576 bytes, REAL
--- edges, NaN binding NULL, and the control calls.
-test "raw and cmem rows, native" = inScratch (scratch => match makeVendor ()
-  Err e => fail e
-  Ok _ => match buildProbe scratch "raw_probe"
+  (String, Unit -> <Exec> Result String String) ->
+  <Exec, IO> (String, Expectation)
+gradeCase runner (which, expectedOf) = (
+  which,
+  match expectedOf ()
     Err e => fail e
-    Ok bin => expectEach (gradeAll (runProbe bin) cases))
+    Ok expected => gradeLines expected (runner which),
+)
 
--- The same binary under memcheck: no invalid read or write on any case.
-test "raw and cmem rows, memcheck" = inScratch (scratch => match makeVendor ()
-  Err e => fail e
-  Ok _ => match buildProbe scratch "raw_probe"
-    Err e => fail e
-    Ok bin => expectEach (gradeAll (runMemcheck bin) cases))
+test "the tools the rows need are present" =
+  requireTools ["valgrind", "sqlite3"]
+
+-- Every case of the probe in `mode`: the I64 edges, TEXT with NUL, invalid
+-- UTF-8 and multibyte by the pointer path, BLOB of 0, 1, 7, 8 and 1048576
+-- bytes, REAL edges, NaN binding NULL, and the control calls. Under memcheck
+-- the same binary must show no invalid read or write on any case.
+rawRows : Mode -> <Exec, IO, FileRead, FileWrite> Expectation
+rawRows mode = withBuiltProbe "raw_probe" (scratch bin =>
+  expectEach
+    (map
+      (gradeCase (which => runProbeAs mode [] Probe {
+        dir = scratch,
+        bin = bin,
+        which = which,
+      }))
+      cases))
+
+test "raw and cmem rows, native" = rawRows Native
+
+test "raw and cmem rows, memcheck" = rawRows Memcheck
 
 -- # Prototype rows: every extern against the C prototype
 
@@ -224,7 +226,7 @@ entriesGo (l :: rest) cur acc
 
 flattenEntry : String -> String
 flattenEntry s =
-  replaceAll "SQLITE_API " "" (join " " (words (stripComments s)))
+  stripComments s |> words |> join " " |> replaceAll "SQLITE_API " ""
 
 isIdentChar : Char -> Bool
 isIdentChar c = isAlphaNum c || c == '_'
@@ -374,17 +376,28 @@ rawPath () = "\{projectDir ()}/lib/raw.mdk"
 test "every extern in lib.raw matches its C prototype" =
   match prototypeInputs ()
     Err e => fail e
-    Ok (rawSrc, checkOut, tableText) =>
-      match parseTable (prototypeEntries (lines tableText))
-        Err e => fail e
-        Ok table => expectEach (prototypeRows rawSrc checkOut table)
+    Ok inputs => match parseTable (prototypeEntries (lines inputs.tableText))
+      Err e => fail e
+      Ok table => expectEach (prototypeRows inputs.rawSrc inputs.checkOut table)
 
-prototypeInputs : Unit -> <Exec, IO> Result String (String, String, String)
+-- What the prototype row compares: the source of `lib/raw.mdk`, the
+-- signatures `medaka check` prints for it and the table of C prototypes.
+data PrototypeInputs = PrototypeInputs {
+  rawSrc : String,
+  checkOut : String,
+  tableText : String,
+}
+
+prototypeInputs : Unit -> <Exec, IO> Result String PrototypeInputs
 prototypeInputs () = do
   rawSrc <- readFile (rawPath ())
   tableText <- readFile "\{projectDir ()}/test/prototypes.txt"
   checkOut <- checkOutput (rawPath ())
-  Ok (rawSrc, checkOut, tableText)
+  Ok PrototypeInputs {
+    rawSrc = rawSrc,
+    checkOut = checkOut,
+    tableText = tableText,
+  }
 
 checkOutput : String -> <Exec, IO> Result String String
 checkOutput file =
@@ -412,38 +425,48 @@ libSources () =
 librarySource : String -> Bool
 librarySource n = endsWith ".mdk" n && not (endsWith "_test.mdk" n)
 
-ioRows : List String -> <Exec, IO> List (String, Expectation)
-ioRows [] = []
-ioRows (f :: fs) =
-  let found =
-    map
-      (out => filter namesIO (lines out))
-      (checkOutput "\{projectDir ()}/lib/\{f}")
-  (f, expectNoFindings "signatures naming IO" found) :: ioRows fs
+-- One row per file: the lines of `read file` that `flagged` picks are the
+-- findings, and there must be none.
+findingRows : String ->
+  (String -> <Exec, IO> Result String String) ->
+  (String -> Bool) ->
+  List String ->
+  <Exec, IO> List (String, Expectation)
+findingRows what read flagged =
+  map (f => (f, expectNoFindings what (map (filterLines flagged) (read f))))
+
+filterLines : (String -> Bool) -> String -> List String
+filterLines flagged text = filter flagged (lines text)
+
+libFile : String -> <IO> String
+libFile f = "\{projectDir ()}/lib/\{f}"
 
 test "no signature medaka check prints for lib/*.mdk names IO" =
   match libSources ()
     Err e => fail e
-    Ok files => expectEach (ioRows files)
+    Ok files =>
+      expectEach
+        (findingRows
+          "signatures naming IO"
+          (f => checkOutput (libFile f))
+          namesIO
+          files)
 
 -- # No module of the library imports the pure project
 
--- The pure sqlite project is a design reference on another branch. A binding
--- module that imports it would take that project's types and its build with it.
+-- The library keeps no import of the pure `sqlite/` project: a module that
+-- imported it would take that project's types and its build with it.
 importsPure : String -> Bool
 importsPure line =
   let t = trim line
   startsWith "import sqlite." t || t == "import sqlite"
 
-pureImportRows : List String -> <IO> List (String, Expectation)
-pureImportRows [] = []
-pureImportRows (f :: fs) =
-  let found =
-    map
-      (src => filter importsPure (lines src))
-      (readFile "\{projectDir ()}/lib/\{f}")
-  (f, expectNoFindings "imports of sqlite/" found) :: pureImportRows fs
-
 test "no module under lib/ imports sqlite/" = match libSources ()
   Err e => fail e
-  Ok files => expectEach (pureImportRows files)
+  Ok files =>
+    expectEach
+      (findingRows
+        "imports of sqlite/"
+        (f => readFile (libFile f))
+        importsPure
+        files)

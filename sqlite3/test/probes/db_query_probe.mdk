@@ -13,7 +13,7 @@ import bytes.{Bytes, encodeUtf8, fromArrayAssumeByteDomain, toArray}
 import io.{getEnvOr}
 import lib.db.{
   Db, changes, close, exec, execRows, execScript, executeMany, fold,
-  lastInsertRowid, open, openReadOnly, query, transaction, withDb
+  lastInsertRowid, open, query, transaction, withDb
 }
 import lib.error.{DbError, ErrorKind(..), bindingError}
 import lib.value.{
@@ -23,54 +23,30 @@ import lib.value.{
 import math.{isInfinite, isNaN}
 import list.{drop, reverse, take}
 import string.{join}
-
--- One row: `ok`, or the error's kind, code and message.
-report : String -> Result DbError a -> <Stdout> Unit
-report label (Ok _) = println "\{label} ok"
-report label (Err e) =
-  println "\{label} kind=\{debug e.kind} code=\{e.code} msg=\{e.message}"
-
--- One row of a refusal the binding makes itself: its kind and code, which
--- are what a caller decides by.
-refusal : String -> Result DbError a -> <Stdout> Unit
-refusal label (Ok _) = println "\{label} unexpectedly ok"
-refusal label (Err e) = println "\{label} kind=\{debug e.kind} code=\{e.code}"
+import test.probe_common.{
+  errorLine, kindLine, quietly, refusal, report, unknownCase, withOpen,
+  withReadOnly
+}
+import test.value_gen.{inf, nan, patternByte}
 
 -- A success that answers a number: `label key=n`, or the error.
 number : String -> String -> Result DbError Int -> <Stdout> Unit
 number label key (Ok n) = println "\{label} \{key}=\{n}"
-number label _ (Err e) =
-  println "\{label} kind=\{debug e.kind} code=\{e.code} msg=\{e.message}"
+number label _ (Err e) = errorLine label e
 
 -- A success that answers rows: `label ok rows=n`, or the refusal.
 rowsOf : String -> Result DbError (List Row) -> <Stdout> Unit
 rowsOf label (Ok rows) = println "\{label} ok rows=\{length rows}"
-rowsOf label (Err e) = println "\{label} kind=\{debug e.kind} code=\{e.code}"
+rowsOf label (Err e) = kindLine label e
 
 -- A success that answers rows: `label rows=n`.
 rowsCount : String -> Result DbError (List Row) -> <Stdout> Unit
 rowsCount label (Ok rows) = println "\{label} rows=\{length rows}"
-rowsCount label (Err e) = println "\{label} kind=\{debug e.kind} code=\{e.code}"
+rowsCount label (Err e) = kindLine label e
 
--- A step that prints only when it fails.
-quietly : String -> Result DbError a -> <Stdout> Unit
-quietly _ (Ok _) = ()
-quietly label (Err e) = report label (Err e)
-
--- Opens `path` for writing, runs `k` on the handle, then closes it.
-withOpen : (path : String @FileWrite*) ->
-  String ->
-  (Db path -> <e> Unit) ->
-  <FFI "c/sqlite3", FFI "c/libc", FileRead path, FileWrite path, Stdout | e> Unit
-withOpen path label k = match open path
-  Err e => report label (Err e)
-  Ok db =>
-    k db
-    finish db
-
-finish : Db p -> <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Unit
-finish db = match close db
-  _ => ()
+-- The bytes of an array of byte values, as `showBytes` prints them.
+showArray : Array Int -> String
+showArray arr = arr |> fromArrayAssumeByteDomain |> showBytes
 
 showBytes : Bytes -> String
 showBytes b = "[\{join "," (map intToString (toList (toArray b)))}]"
@@ -101,22 +77,15 @@ cell i row = match valueAt i row
   Ok v => showValue v
   Err e => "error \{debug e.kind}"
 
--- A cell read as a number, or a marker no table holds.
+-- A cell read as a number, or the end of the probe: a row that does not hold
+-- one is a failure no case expects.
 numAt : Int -> Row -> Int
-numAt i row = match getInt i row
-  Ok n => n
-  Err _ => -1000000
+numAt i row = resultOrPanic "numAt \{i}" (getInt i row)
 
 strAt : Int -> Row -> String
-strAt i row = resultOr "?" (getString i row)
+strAt i row = resultOrPanic "strAt \{i}" (getString i row)
 
 -- # values
-
-nan : Float
-nan = 0.0 / 0.0
-
-inf : Float
-inf = 1.0 / 0.0
 
 -- The rows of the `values` case: key and value, in key order.
 valueRows : List (Int, Value)
@@ -187,10 +156,6 @@ caseValues () = withOpen "v.db" "values open" (db =>
 
 -- # blob
 
--- Byte i of the big blob: (7 i + 3) mod 256.
-patternByte : Int -> Int
-patternByte i = (i * 7 + 3) % 256
-
 bigBlob : Int -> Bytes
 bigBlob n = fromArrayAssumeByteDomain (A.makeWith n patternByte)
 
@@ -212,7 +177,7 @@ caseBlob () = withOpen "blob.db" "blob open" (db =>
         println
           "blob read big len=\{length arr} equal=\{if got == big then "true" else "false"}"
         println
-          "blob read first=\{showBytes (fromArrayAssumeByteDomain (A.take 8 arr))} last=\{showBytes (fromArrayAssumeByteDomain (A.drop (length arr - 8) arr))}"
+          "blob read first=\{showArray (A.take 8 arr)} last=\{showArray (A.drop (length arr - 8) arr)}"
       _ => println "blob read big not a blob"
     _ => println "blob read big lost")
 
@@ -271,12 +236,9 @@ caseGuards () = withOpen "g.db" "guards open" (db =>
 
 guardsReadOnly : Unit ->
   <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
-guardsReadOnly () = match openReadOnly "ro.db"
-  Err e => report "guards readonly open" (Err e)
-  Ok db =>
-    rowsOf "guards readonly query" (query db "SELECT a FROM t" [])
-    report "guards readonly exec" (exec db "INSERT INTO t VALUES (2)" [])
-    finish db
+guardsReadOnly () = withReadOnly "ro.db" "guards readonly open" (db =>
+  rowsOf "guards readonly query" (query db "SELECT a FROM t" [])
+  report "guards readonly exec" (exec db "INSERT INTO t VALUES (2)" []))
 
 -- # rows
 
@@ -964,7 +926,7 @@ runCase "dupcols" = caseDupcols ()
 runCase "plural" = caseCountMessages ()
 runCase "closetx" = caseClosetx ()
 runCase "withdbtx" = caseWithdbtx ()
-runCase other = println "unknown case \{other}"
+runCase other = unknownCase other
 
 main : <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Exec "sqlite3", Stdout, Env "PROBE_CASE"> Unit
 main = runCase (getEnvOr "PROBE_CASE" "")

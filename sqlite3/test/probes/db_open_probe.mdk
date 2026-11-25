@@ -13,31 +13,7 @@ import lib.db.{
   Db, close, execScript, libVersion, open, openReadOnly, setBusyTimeout, vacuum,
   withDb
 }
-import lib.error.{DbError}
-
--- One row: `ok`, or the error's kind, code and message.
-report : String -> Result DbError a -> <Stdout> Unit
-report label (Ok _) = println "\{label} ok"
-report label (Err e) =
-  println "\{label} kind=\{debug e.kind} code=\{e.code} msg=\{e.message}"
-
--- One row of a refusal the binding makes itself: its kind and code, which
--- are what a caller decides by.
-refusal : String -> Result DbError a -> <Stdout> Unit
-refusal label (Ok _) = println "\{label} unexpectedly ok"
-refusal label (Err e) = println "\{label} kind=\{debug e.kind} code=\{e.code}"
-
--- Opens `path` for writing, runs `k` on the handle, then closes it; an open
--- that fails prints its error under `label`.
-withOpen : (path : String @FileWrite*) ->
-  String ->
-  (Db path -> <e> Unit) ->
-  <FFI "c/sqlite3", FFI "c/libc", FileRead path, FileWrite path, Stdout | e> Unit
-withOpen path label k = match open path
-  Err e => report label (Err e)
-  Ok db =>
-    k db
-    finish db
+import test.probe_common.{refusal, report, unknownCase, withOpen, withReadOnly}
 
 -- `withOpen`, printing `label ok` once the open succeeded.
 using : (path : String @FileWrite*) ->
@@ -54,16 +30,9 @@ usingReadOnly : (path : String @FileWrite*) ->
   String ->
   (Db path -> <e> Unit) ->
   <FFI "c/sqlite3", FFI "c/libc", FileRead path, FileWrite path, Stdout | e> Unit
-usingReadOnly path label k = match openReadOnly path
-  Err e => report label (Err e)
-  Ok db =>
-    println "\{label} ok"
-    k db
-    finish db
-
-finish : Db p -> <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Unit
-finish db = match close db
-  _ => ()
+usingReadOnly path label k = withReadOnly path label (db =>
+  println "\{label} ok"
+  k db)
 
 -- # basic
 
@@ -317,7 +286,7 @@ runCase "script" = caseScript ()
 runCase "strace" = caseStrace ()
 runCase "trailing" = caseTrailing ()
 runCase "trailingok" = caseTrailingOk ()
-runCase other = println "unknown case \{other}"
+runCase other = unknownCase other
 
 main : <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout, Env "PROBE_CASE"> Unit
 main = runCase (getEnvOr "PROBE_CASE" "")

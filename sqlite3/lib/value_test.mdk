@@ -10,8 +10,9 @@ import lib.error.{DbError, ErrorKind(..)}
 import lib.value.{
   Row, Value(..), checkBindable, columnNames, decodeText, getBytes,
   getBytesNamed, getBytesOpt, getFloat, getFloatNamed, getFloatOpt, getI64,
-  getI64Named, getI64Opt, getInt, getIntNamed, getIntOpt, getIntOptNamed,
-  getString, getStringNamed, getStringOpt, int, makeRow, valueAt, valueOf
+  getI64Named, getI64Opt, getI64OptNamed, getInt, getIntNamed, getIntOpt,
+  getIntOptNamed, getFloatOptNamed, getString, getStringNamed, getStringOpt,
+  getStringOptNamed, getBytesOptNamed, int, makeRow, valueAt, valueOf
 }
 import test.{Expectation, expectAll, expectEqual, expectLessThan, fail}
 
@@ -214,6 +215,29 @@ test "the name getters read the same cells as the index getters" = expectAll [
     (getI64Named "v" (single (Integer 9223372036854775807))),
   refusedWith Range "no column named nope" (getIntNamed "nope" fixture),
 ]
+
+-- The Option name getters answer None for NULL and Some for a value, convert
+-- exactly as the plain name getters do, and refuse a mismatch or a missing name.
+test "the Option name getters answer None for NULL and Some otherwise" = expectAll
+  [
+    expectEqual (Ok None) (getIntOptNamed "n" fixture),
+    expectEqual (Ok None) (getI64OptNamed "n" fixture),
+    expectEqual (Ok None) (getFloatOptNamed "n" fixture),
+    expectEqual (Ok None) (getStringOptNamed "n" fixture),
+    expectEqual (Ok None) (getBytesOptNamed "n" fixture),
+    expectEqual (Ok (Some 5)) (getIntOptNamed "i" fixture),
+    expectEqual (Ok (Some 4611686018427387904)) (getI64OptNamed "big" fixture),
+    expectEqual (Ok (Some 0.5)) (getFloatOptNamed "f" fixture),
+    expectEqual (Ok (Some "a\0b")) (getStringOptNamed "t" fixture),
+    expectEqual
+      (Ok (Some (fromArrayAssumeByteDomain [|0, 1|])))
+      (getBytesOptNamed "b" fixture),
+    refusedWith
+      Mismatch
+      "column t holds TEXT, not INTEGER"
+      (getIntOptNamed "t" fixture),
+    refusedWith Range "no column named nope" (getStringOptNamed "nope" fixture),
+  ]
 
 -- A name that two columns carry is ambiguous by name, in the plain getter and
 -- its Option twin; the cells stay readable by index, and a name the row has

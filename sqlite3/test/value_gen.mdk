@@ -67,75 +67,83 @@ charClasses = [
   (0x61, 26),
 ]
 
-classAt : Int -> (Int, Int)
-classAt k = optionOr (0x20, 95) (A.get k (A.fromList charClasses))
+charClassArray : Array (Int, Int)
+charClassArray = A.fromList charClasses
 
+-- The class `k` of `charClasses`, for a draw below its length.
+classAt : Int -> (Int, Int)
+classAt k = optionOrPanic "no character class \{k}" (A.get k charClassArray)
+
+-- The character of a code point drawn from `charClasses`, which never names a
+-- surrogate or a value past U+10FFFF.
 charFor : Int -> Char
-charFor code = optionOr 'x' (charFromCode code)
+charFor code = optionOrPanic "no character for code \{code}" (charFromCode code)
 
 randomChar : U64 -> (Char, U64)
-randomChar s0 = match below (length charClasses) s0
-  (k, s1) => match classAt k
-    (base, size) => match below size s1
-      (offset, s2) => (charFor (base + offset), s2)
+randomChar s0 =
+  let (k, s1) = below (length charClasses) s0
+  let (base, size) = classAt k
+  let (offset, s2) = below size s1
+  (charFor (base + offset), s2)
 
 randomText : U64 -> (Value, U64)
-randomText s0 = match below 20 s0
-  (n, s1) => match repeatDraw n randomChar s1
-    (chars, s2) => (Text (join "" (map charToStr chars)), s2)
+randomText s0 =
+  let (n, s1) = below 20 s0
+  let (chars, s2) = repeatDraw n randomChar s1
+  (Text (join "" (map charToStr chars)), s2)
 
 randomByte : U64 -> (Int, U64)
 randomByte s = below 256 s
 
 randomBlob : U64 -> (Value, U64)
-randomBlob s0 = match below 40 s0
-  (n, s1) => match repeatDraw n randomByte s1
-    (bytes, s2) => (Blob (fromArrayAssumeByteDomain (A.fromList bytes)), s2)
+randomBlob s0 =
+  let (n, s1) = below 40 s0
+  let (bytes, s2) = repeatDraw n randomByte s1
+  (Blob (fromArrayAssumeByteDomain (A.fromList bytes)), s2)
 
 -- A 64-bit INTEGER of a random width: the word shifted right by 0 to 63
 -- bits, then negated half of the time.
 randomInteger : U64 -> (Value, U64)
-randomInteger s0 = match step s0
-  (s1, word) => match below 64 s1
-    (k, s2) => match below 2 s2
-      (flip, s3) =>
-        let magnitude = I64.fromBits (U64.shiftRight word k)
-        (Integer (if flip == 1 then negate magnitude else magnitude), s3)
+randomInteger s0 =
+  let (s1, word) = step s0
+  let (k, s2) = below 64 s1
+  let (flip, s3) = below 2 s2
+  let magnitude = I64.fromBits (U64.shiftRight word k)
+  (Integer (if flip == 1 then negate magnitude else magnitude), s3)
 
 -- 2^e exactly, for an exponent whose power is a normal double.
 pow2 : Int -> Float
-pow2 e = scaled (if e < 0 then 0.5 else 2.0) (if e < 0 then 0 - e else e) 1.0
+pow2 e = scaled (if e < 0 then 0.5 else 2.0) (if e < 0 then negate e else e) 1.0
 
 scaled : Float -> Int -> Float -> Float
 scaled f n acc = if n <= 0 then acc else scaled f (n - 1) (acc * f)
+
+-- The implicit leading bit of a 53-bit mantissa, 2^52.
+leadingBit : Int
+leadingBit = 4503599627370496
 
 -- A REAL, in one of three shapes: a 53-bit mantissa times 2^e (exact, with
 -- a wide exponent), a quotient of small integers (the nearest double to a
 -- decimal fraction) or a whole number up to 2^53.
 randomReal : U64 -> (Value, U64)
-randomReal s0 = match below 3 s0
-  (shape, s1) => match step s1
-    (s2, word) => match below 2 s2
-      (flip, s3) =>
-        let sign = if flip == 1 then -1.0 else 1.0
-        match shape
-          0 => match below 1801 s3
-            (e, s4) =>
-              let mantissa =
-                U64.toIntTruncating (U64.shiftRight word 12) + 4503599627370496
-              (Real (sign * intToFloat mantissa * pow2 (e - 900)), s4)
-          1 => match below 2000001 s3
-            (num, s4) => match below 1000 s4
-              (den, s5) => (
-                Real (sign * intToFloat (num - 1000000) / intToFloat (den + 1)),
-                s5,
-              )
-          _ => (
-            Real
-              (sign
-                * intToFloat (U64.toIntTruncating (U64.shiftRight word 11))),
-            s3,
-          )
+randomReal s0 =
+  let (shape, s1) = below 3 s0
+  let (s2, word) = step s1
+  let (flip, s3) = below 2 s2
+  let sign = if flip == 1 then -1.0 else 1.0
+  match shape
+    0 =>
+      let (e, s4) = below 1801 s3
+      let mantissa = U64.toIntTruncating (U64.shiftRight word 12) + leadingBit
+      (Real (sign * intToFloat mantissa * pow2 (e - 900)), s4)
+    1 =>
+      let (num, s4) = below 2000001 s3
+      let (den, s5) = below 1000 s4
+      (Real (sign * intToFloat (num - 1000000) / intToFloat (den + 1)), s5)
+    _ => (
+      Real (sign * intToFloat (U64.toIntTruncating (U64.shiftRight word 11))),
+      s3,
+    )
 
 -- One random value: integers, reals, text and blobs about equally, a NULL now
 -- and then.
@@ -159,8 +167,19 @@ randomValues n state = match repeatDraw n randomValue state
 
 -- # The edges
 
+{- | Positive infinity. -}
+export
 inf : Float
 inf = 1.0 / 0.0
+
+{- | A NaN. -}
+export
+nan : Float
+nan = 0.0 / 0.0
+
+-- The largest finite double.
+maxFloat : Float
+maxFloat = 1.7976931348623157e+308
 
 -- A string from code points, so a test needs no escape the language lacks.
 cps : List Int -> String
@@ -169,9 +188,13 @@ cps codes = join "" (map (c => charToStr (charFor c)) codes)
 bytesOf : List Int -> Value
 bytesOf xs = Blob (fromArrayAssumeByteDomain (A.fromList xs))
 
--- Byte i of a pattern blob of n bytes: (7 i + 3) mod 256.
+{- | Byte `i` of a pattern blob: (7 i + 3) mod 256. -}
+export
+patternByte : Int -> Int
+patternByte i = (i * 7 + 3) % 256
+
 patternBlob : Int -> Value
-patternBlob n = bytesOf (map (i => (i * 7 + 3) % 256) [0..=n - 1])
+patternBlob n = bytesOf (map patternByte [0..=n - 1])
 
 integerEdges : List Value
 integerEdges = [
@@ -218,14 +241,13 @@ realEdges = [
   Real (-5e-324),
   Real 2.2250738585072014e-308,
   Real 2.225073858507201e-308,
-  Real 1.7976931348623157e+308,
-  Real (-1.7976931348623157e+308),
+  Real maxFloat,
+  Real (-maxFloat),
   Real 9.007199254740991e+15,
   Real 9.007199254740992e+15,
   Real 1e+22,
   Real 1e+23,
   Real 123456789.12345679,
-  Real 5e-324,
 ]
 
 textEdges : List Value
@@ -273,6 +295,11 @@ export
 corpus : Int -> Int -> List Value
 corpus seed n = edgeValues ++ randomValues n (U64.truncate seed)
 
+{- | The first row id of the TEXT that is not UTF-8, above every corpus id. -}
+export
+badBase : Int
+badBase = 100001
+
 {- | Byte strings that are not UTF-8: a lone continuation of a lead byte, an
    overlong NUL, a surrogate, a code point past U+10FFFF and a truncated
    sequence. -}
@@ -291,20 +318,16 @@ badTexts =
 
 -- # SQL text for the shell
 
--- The sign of a double, zeros included.
-isNegative : Float -> Bool
-isNegative x = x < 0.0 || x == 0.0 && 1.0 / x < 0.0
-
 -- The text of a REAL for an SQL literal: it holds a `.` or an exponent, so
 -- SQLite reads it as REAL, and the infinities and -0.0 are expressions the
 -- parser keeps exact (a `-0.0` literal would fold to +0.0).
 realLiteral : Float -> String
 realLiteral x =
   if x == 0.0 then
-    if isNegative x then "(-1.0 * 0.0)" else "0.0"
-  else if x > 1.7976931348623157e+308 then
+    if floatSignBit x then "(-1.0 * 0.0)" else "0.0"
+  else if x > maxFloat then
     "9e999"
-  else if x < -1.7976931348623157e+308 then
+  else if x < negate maxFloat then
     "-9e999"
   else
     "\{x}"
@@ -316,7 +339,7 @@ literal : Value -> String
 literal Null = "NULL"
 literal (Integer n) = "\{n}"
 literal (Real x) = realLiteral x
-literal (Text s) = "CAST(x'\{H.encode (encodeUtf8 s)}' AS TEXT)"
+literal (Text s) = badLiteral (encodeUtf8 s)
 literal (Blob b) = "x'\{H.encode b}'"
 
 {- | The TEXT expression of bytes, which need not be UTF-8. -}
@@ -330,7 +353,21 @@ badLiteral b = "CAST(x'\{H.encode b}' AS TEXT)"
 export
 shellQuery : String -> String
 shellQuery table =
-  "SELECT id, typeof(v), CASE typeof(v) WHEN 'integer' THEN CAST(v AS TEXT) WHEN 'real' THEN printf('%!.17g', v) || CASE WHEN v = 0.0 THEN CASE WHEN atan2(v, -1.0) < 0 THEN 'S-' ELSE 'S+' END ELSE '' END WHEN 'null' THEN '' ELSE hex(v) END FROM \{table} ORDER BY id"
+  "SELECT id, typeof(v), \{payloadSql} FROM \{table} ORDER BY id"
+
+-- The payload column of `shellQuery`, by the storage class of `v`.
+payloadSql : String
+payloadSql =
+  "CASE typeof(v) WHEN 'integer' THEN CAST(v AS TEXT) WHEN 'real' THEN \{realSql} WHEN 'null' THEN '' ELSE hex(v) END"
+
+-- A REAL as `%!.17g`, followed by `S-` or `S+` for a zero (the sign comes from
+-- `atan2`, since the text of -0.0 is `0.0`).
+realSql : String
+realSql =
+  "printf('%!.17g', v) || CASE WHEN v = 0.0 THEN \{zeroSignSql} ELSE '' END"
+
+zeroSignSql : String
+zeroSignSql = "CASE WHEN atan2(v, -1.0) < 0 THEN 'S-' ELSE 'S+' END"
 
 -- # Codecs
 
@@ -355,7 +392,7 @@ foldDigits : List Char -> Option I64 -> Option I64
 foldDigits _ None = None
 foldDigits [] acc = acc
 foldDigits (c :: rest) (Some acc) =
-  let d = charCode c - 48
+  let d = charCode c - charCode '0'
   if d < 0 || d > 9 then None else foldDigits rest (Some (acc * 10 - fromInt d))
 
 hexBytes : String -> Option Bytes
@@ -424,5 +461,5 @@ parseRendered line = match split "|" line
    and the sign of a zero, TEXT and BLOB by bytes. -}
 export
 sameValue : Value -> Value -> Bool
-sameValue (Real a) (Real b) = a == b && isNegative a == isNegative b
+sameValue (Real a) (Real b) = a == b && floatSignBit a == floatSignBit b
 sameValue a b = a == b

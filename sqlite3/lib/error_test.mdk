@@ -1,8 +1,8 @@
 {- | The error kinds of `lib.error`: every code of the table, the extended and
    unknown codes, and the message of a binding error.
 
-   Codes come from SQLite's result-code table (`sqlite3.h` 3.46.1, lines
-   448-473) and the extended code 2067 from `SQLITE_CONSTRAINT_UNIQUE`. The
+   Codes come from the primary result-code table of `sqlite3.h` 3.46.1 and the
+   extended code 2067 from `SQLITE_CONSTRAINT_UNIQUE`. The
    resultCode of the eight shared classes is copied by value from the pure
    sqlite project's error classes; nothing here imports that project. -}
 
