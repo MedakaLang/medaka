@@ -1,0 +1,71 @@
+{- | The constant-time probe for `lib.aes`, run by
+   `xcrypto/test/constant_time_aes_test.mdk` under `testkit.ct_audit`.
+
+   The key, the block and every message are public patterns computed here
+   and tainted byte by byte with `ctTaint`; the counter block is public. It
+   expands the tainted key, runs `encryptBlock` over a tainted block, and
+   `ctr32` from one counter block over tainted messages of 0, 1, 16, 63, 64,
+   65 and 130 bytes (the public length classes the module branches on:
+   empty, inside a block, exactly one block, one byte short of a batch of
+   four blocks, exactly one batch, one byte past it, and two batches and a
+   part). For each non-empty output it prints `taint <label>.first <vbits>`
+   and `taint <label>.last <vbits>` of its first and last byte, then
+   `out <label> <hex>` of a declassified copy; the empty output has no byte
+   to carry taint, so it prints its `out` line alone. At the end it prints
+   `gc <n>`. The test computes the same outputs in its own process and
+   compares. -}
+import bytes.{Bytes}
+import bytes as B
+import hex.{encode}
+import lib.aes.{aesKeyFromBytes, ctr32, encryptBlock}
+import lib.refusal.{Refusal}
+import u8 as U8
+
+extern ctTaint : Int -> <FFI "c"> Int
+extern ctDeclassify : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+
+-- | Byte `i` of the public pattern for `seed`.
+pattern : Int -> Int -> Int
+pattern seed i = (5 + 43 * seed + 19 * i) % 256
+
+publicBytes : Int -> Int -> Bytes
+publicBytes seed n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (pattern seed))
+
+-- | `publicBytes seed n` with the low byte of every element marked undefined.
+secretBytes : Int -> Int -> <FFI "c"> Bytes
+secretBytes seed n =
+  B.map (b => U8.truncate (ctTaint (U8.toInt b))) (publicBytes seed n)
+
+-- | The value of an `Ok`; an `Err` here would be the probe's own bug, and
+-- its tag is public.
+unwrap : Result Refusal a -> a
+unwrap (Ok v) = v
+unwrap (Err e) = panic "aes_probe: \{e}"
+
+-- | The taint of the first and last byte of a non-empty `out`, then its hex
+-- declassified.
+report : String -> Bytes -> <IO, FFI "c"> Unit
+report label out =
+  if B.length out > 0 then
+    println "taint \{label}.first \{ctVbits (U8.toInt out[0])}"
+    println "taint \{label}.last \{ctVbits (U8.toInt out[B.length out - 1])}"
+  println
+    "out \{label} \{encode (B.map (b => U8.truncate (ctDeclassify (U8.toInt b))) out)}"
+
+-- | The message lengths `ctr32` runs over.
+messageLengths : List Int
+messageLengths = [0, 1, 16, 63, 64, 65, 130]
+
+main : <IO, FFI "c*"> Unit
+main =
+  let gc0 = ctGcCount 0
+  let key = unwrap (aesKeyFromBytes (secretBytes 1 16))
+  report "block" (unwrap (encryptBlock key (secretBytes 2 16)))
+  let cb = publicBytes 3 16
+  each
+    (n => report "ctr\{n}" (unwrap (ctr32 key cb (secretBytes (n + 4) n))))
+    messageLengths
+  println "gc \{ctGcCount 0 - gc0}"

@@ -1,0 +1,568 @@
+{- | AES-128 encryption (FIPS 197 § 5.1, § 5.2) in constant time, and the
+   counter-mode keystream GCM uses (SP 800-38D § 6.2, § 6.5).
+
+   `aesKeyFromBytes key` is the expanded key of exactly 16 bytes, an `Err` for
+   any other length. `encryptBlock key block` is the cipher of one 16-byte
+   block, an `Err` for any other length. `ctr32 key cb message` is `message`
+   xored with E(K, cb), E(K, inc32(cb)), E(K, inc32(inc32(cb))), ..., cut to
+   the length of `message`, where inc32 adds 1 to the last 4 bytes of the
+   block read big-endian and leaves the first 12 alone; it is its own
+   inverse. It is an `Err (CounterExhausted first blocks)` when the message
+   needs more blocks than remain before the last 4 bytes of `cb` pass 2^32 -
+   1, so no counter block repeats, and an `Err` for a counter block that is
+   not 16 bytes. Decryption of a block is not here: GCM uses the forward
+   cipher only. The clauses of FIPS 197 and SP 800-38D cited here are cited
+   from memory: neither document is in the repository.
+
+   `AesKey` has no constructor outside this module, and neither it nor the
+   state, `Slices`, has an `impl` or a `deriving`, so `==`, `debug`, string
+   interpolation and `hash` of one do not type check. The keystream, the
+   ciphertext and the output of `encryptBlock` are plain `Bytes`: this module
+   does not keep them from being compared, shown or hashed by the caller.
+
+   # Bitslicing
+
+   This is BearSSL's aes_ct64 construction: four blocks are encrypted at
+   once, held as eight `U64` words, `q0` to `q7`. `load4` reads the 64 bytes
+   of four blocks as 16 little-endian words and spreads them over the eight
+   words; after `ortho`, word `k` holds bit `k` of each of the 64 bytes, so
+   one bitwise operation on a word acts on that bit of every byte. The S-box
+   is the circuit of Boyar and Peralta, 32 AND gates and 83 XOR or XNOR
+   gates over the eight words, with no table. ShiftRows permutes the bits of
+   each word with masks and shifts, MixColumns rotates within the words and
+   xors them, and AddRoundKey xors a round key spread over the same layout.
+   `stateWords` undoes `load4`. The key schedule runs SubWord through the
+   same S-box, on a state that holds the word in `q0` and zeros elsewhere.
+
+   # Constant time
+
+   The key, the round keys, the block, the message and every state word are
+   secret. The counter block, the round constants and every length are
+   public. Every operation on a secret is `U64` `bitXor`, `bitAnd`, `bitOr`,
+   `bitNot`, or a shift by a literal amount; words enter and leave through
+   `lib.words`, which masks every byte. Nothing here indexes a container:
+   the round keys are a list walked from its head, and bytes are read by
+   `lib.words.loadLE` at public offsets. The only branches are on public
+   values: the lengths of the key, the block and the counter block, the
+   shape of the round-key list, the count of blocks the message needs
+   against the counter's room, and the loop over the message's batches of
+   four blocks, whose count is a division by a literal of a public length.
+   Each secret-bearing entry carries `@noinline`, so an audit finds its
+   frame. `xcrypto/test/constant_time_aes_test.mdk` runs the audit over
+   `xcrypto/test/ct/aes_probe.mdk`, which taints the key and the plaintext of
+   `encryptBlock` and `ctr32`, and `xcrypto/test/aes_test.mdk` holds a
+   parse-level check that the module declares no table. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.refusal.{Refusal(..), exactLength}
+import lib.words.{loadLE, storeLE}
+import list.{iterate, zipWith}
+import u32 as U32
+import u64 as U64
+import u8 as U8
+
+-- The bit planes of four blocks: word `k` holds bit `k` of each of their 64
+-- bytes once `ortho` has run.
+data Slices = Slices {
+  q0 : U64,
+  q1 : U64,
+  q2 : U64,
+  q3 : U64,
+  q4 : U64,
+  q5 : U64,
+  q6 : U64,
+  q7 : U64,
+}
+
+{- | The expanded key: the round key of the first AddRoundKey, then the round
+   keys of rounds 1 to 10, each spread over four blocks. -}
+export data AesKey = AesKey Slices (List Slices)
+
+-- Four consecutive words of the key schedule, each the little-endian load of
+-- four bytes in the low 32 bits of a `U64`.
+data RoundWords = RoundWords { k0 : U64, k1 : U64, k2 : U64, k3 : U64 }
+
+keyLength : Int
+keyLength = 16
+
+blockLength : Int
+blockLength = 16
+
+-- The bytes of the four blocks the cipher encrypts at once.
+batchLength : Int
+batchLength = 64
+
+-- The bytes of a counter block before its 32-bit counter.
+counterOffset : Int
+counterOffset = 12
+
+-- How many 32-bit counter values there are.
+counterRoom : Int
+counterRoom = 4294967296
+
+-- The rounds of AES-128 (FIPS 197 § 5.1).
+roundCount : Int
+roundCount = 10
+
+xr : U64 -> U64 -> U64
+xr a b = U64.bitXor a b
+
+nd : U64 -> U64 -> U64
+nd a b = U64.bitAnd a b
+
+nt : U64 -> U64
+nt a = U64.bitNot a
+
+-- The S-box on all 64 bytes at once: Boyar and Peralta's circuit, with the
+-- gate names BearSSL gives it (`x` inputs, `y`, `t` and `z` gates, `s`
+-- outputs; `x0` is the most significant bit).
+sbox : Slices -> Slices
+sbox q =
+  let x0 = q.q7
+  let x1 = q.q6
+  let x2 = q.q5
+  let x3 = q.q4
+  let x4 = q.q3
+  let x5 = q.q2
+  let x6 = q.q1
+  let x7 = q.q0
+  let y14 = xr x3 x5
+  let y13 = xr x0 x6
+  let y9 = xr x0 x3
+  let y8 = xr x0 x5
+  let t0 = xr x1 x2
+  let y1 = xr t0 x7
+  let y4 = xr y1 x3
+  let y12 = xr y13 y14
+  let y2 = xr y1 x0
+  let y5 = xr y1 x6
+  let y3 = xr y5 y8
+  let t1 = xr x4 y12
+  let y15 = xr t1 x5
+  let y20 = xr t1 x1
+  let y6 = xr y15 x7
+  let y10 = xr y15 t0
+  let y11 = xr y20 y9
+  let y7 = xr x7 y11
+  let y17 = xr y10 y11
+  let y19 = xr y10 y8
+  let y16 = xr t0 y11
+  let y21 = xr y13 y16
+  let y18 = xr x0 y16
+  let t2 = nd y12 y15
+  let t3 = nd y3 y6
+  let t4 = xr t3 t2
+  let t5 = nd y4 x7
+  let t6 = xr t5 t2
+  let t7 = nd y13 y16
+  let t8 = nd y5 y1
+  let t9 = xr t8 t7
+  let t10 = nd y2 y7
+  let t11 = xr t10 t7
+  let t12 = nd y9 y11
+  let t13 = nd y14 y17
+  let t14 = xr t13 t12
+  let t15 = nd y8 y10
+  let t16 = xr t15 t12
+  let t17 = xr t4 t14
+  let t18 = xr t6 t16
+  let t19 = xr t9 t14
+  let t20 = xr t11 t16
+  let t21 = xr t17 y20
+  let t22 = xr t18 y19
+  let t23 = xr t19 y21
+  let t24 = xr t20 y18
+  let t25 = xr t21 t22
+  let t26 = nd t21 t23
+  let t27 = xr t24 t26
+  let t28 = nd t25 t27
+  let t29 = xr t28 t22
+  let t30 = xr t23 t24
+  let t31 = xr t22 t26
+  let t32 = nd t31 t30
+  let t33 = xr t32 t24
+  let t34 = xr t23 t33
+  let t35 = xr t27 t33
+  let t36 = nd t24 t35
+  let t37 = xr t36 t34
+  let t38 = xr t27 t36
+  let t39 = nd t29 t38
+  let t40 = xr t25 t39
+  let t41 = xr t40 t37
+  let t42 = xr t29 t33
+  let t43 = xr t29 t40
+  let t44 = xr t33 t37
+  let t45 = xr t42 t41
+  let z0 = nd t44 y15
+  let z1 = nd t37 y6
+  let z2 = nd t33 x7
+  let z3 = nd t43 y16
+  let z4 = nd t40 y1
+  let z5 = nd t29 y7
+  let z6 = nd t42 y11
+  let z7 = nd t45 y17
+  let z8 = nd t41 y10
+  let z9 = nd t44 y12
+  let z10 = nd t37 y3
+  let z11 = nd t33 y4
+  let z12 = nd t43 y13
+  let z13 = nd t40 y5
+  let z14 = nd t29 y2
+  let z15 = nd t42 y9
+  let z16 = nd t45 y14
+  let z17 = nd t41 y8
+  let t46 = xr z15 z16
+  let t47 = xr z10 z11
+  let t48 = xr z5 z13
+  let t49 = xr z9 z10
+  let t50 = xr z2 z12
+  let t51 = xr z2 z5
+  let t52 = xr z7 z8
+  let t53 = xr z0 z3
+  let t54 = xr z6 z7
+  let t55 = xr z16 z17
+  let t56 = xr z12 t48
+  let t57 = xr t50 t53
+  let t58 = xr z4 t46
+  let t59 = xr z3 t54
+  let t60 = xr t46 t57
+  let t61 = xr z14 t57
+  let t62 = xr t52 t58
+  let t63 = xr t49 t58
+  let t64 = xr z4 t59
+  let t65 = xr t61 t62
+  let t66 = xr z1 t63
+  let s0 = xr t59 t63
+  let s6 = xr t56 (nt t62)
+  let s7 = xr t48 (nt t60)
+  let t67 = xr t64 t65
+  let s3 = xr t53 t66
+  let s4 = xr t51 t66
+  let s5 = xr t47 t65
+  let s1 = xr t64 (nt s3)
+  let s2 = xr t55 (nt t67)
+  Slices {
+    q0 = s7,
+    q1 = s6,
+    q2 = s5,
+    q3 = s4,
+    q4 = s3,
+    q5 = s2,
+    q6 = s1,
+    q7 = s0,
+  }
+
+-- The low half of a bit swap: the bits `mask` of `a`, and those of `b` moved
+-- up `s`.
+swapLow : U64 -> Int -> U64 -> U64 -> U64
+swapLow mask s a b = U64.bitOr (nd a mask) (U64.shiftLeft (nd b mask) s)
+
+-- The high half: the bits above `mask` of `a` moved down `s`, and those of
+-- `b`.
+swapHigh : U64 -> Int -> U64 -> U64 -> U64
+swapHigh mask s a b = U64.bitOr (U64.shiftRight (nd a mask) s) (nd b mask)
+
+-- The transposition between eight words of bytes and eight bit planes; it is
+-- its own inverse.
+ortho : Slices -> Slices
+ortho q =
+  let a0 = swapLow 0x5555555555555555 1 q.q0 q.q1
+  let a1 = swapHigh 0xAAAAAAAAAAAAAAAA 1 q.q0 q.q1
+  let a2 = swapLow 0x5555555555555555 1 q.q2 q.q3
+  let a3 = swapHigh 0xAAAAAAAAAAAAAAAA 1 q.q2 q.q3
+  let a4 = swapLow 0x5555555555555555 1 q.q4 q.q5
+  let a5 = swapHigh 0xAAAAAAAAAAAAAAAA 1 q.q4 q.q5
+  let a6 = swapLow 0x5555555555555555 1 q.q6 q.q7
+  let a7 = swapHigh 0xAAAAAAAAAAAAAAAA 1 q.q6 q.q7
+  let b0 = swapLow 0x3333333333333333 2 a0 a2
+  let b2 = swapHigh 0xCCCCCCCCCCCCCCCC 2 a0 a2
+  let b1 = swapLow 0x3333333333333333 2 a1 a3
+  let b3 = swapHigh 0xCCCCCCCCCCCCCCCC 2 a1 a3
+  let b4 = swapLow 0x3333333333333333 2 a4 a6
+  let b6 = swapHigh 0xCCCCCCCCCCCCCCCC 2 a4 a6
+  let b5 = swapLow 0x3333333333333333 2 a5 a7
+  let b7 = swapHigh 0xCCCCCCCCCCCCCCCC 2 a5 a7
+  Slices {
+    q0 = swapLow 0x0F0F0F0F0F0F0F0F 4 b0 b4,
+    q4 = swapHigh 0xF0F0F0F0F0F0F0F0 4 b0 b4,
+    q1 = swapLow 0x0F0F0F0F0F0F0F0F 4 b1 b5,
+    q5 = swapHigh 0xF0F0F0F0F0F0F0F0 4 b1 b5,
+    q2 = swapLow 0x0F0F0F0F0F0F0F0F 4 b2 b6,
+    q6 = swapHigh 0xF0F0F0F0F0F0F0F0 4 b2 b6,
+    q3 = swapLow 0x0F0F0F0F0F0F0F0F 4 b3 b7,
+    q7 = swapHigh 0xF0F0F0F0F0F0F0F0 4 b3 b7,
+  }
+
+-- ShiftRows on one bit plane: row `r` of each block, 16 bits of the word,
+-- rotated by `r` columns of 4 bits.
+shiftRow : U64 -> U64
+shiftRow x =
+  U64.bitOr
+    (U64.bitOr
+      (U64.bitOr
+        (nd x 0x000000000000FFFF)
+        (U64.shiftRight (nd x 0x00000000FFF00000) 4))
+      (U64.bitOr
+        (U64.shiftLeft (nd x 0x00000000000F0000) 12)
+        (U64.shiftRight (nd x 0x0000FF0000000000) 8)))
+    (U64.bitOr
+      (U64.bitOr
+        (U64.shiftLeft (nd x 0x000000FF00000000) 8)
+        (U64.shiftRight (nd x 0xF000000000000000) 12))
+      (U64.shiftLeft (nd x 0x0FFF000000000000) 4))
+
+shiftRows : Slices -> Slices
+shiftRows q = Slices {
+  q0 = shiftRow q.q0,
+  q1 = shiftRow q.q1,
+  q2 = shiftRow q.q2,
+  q3 = shiftRow q.q3,
+  q4 = shiftRow q.q4,
+  q5 = shiftRow q.q5,
+  q6 = shiftRow q.q6,
+  q7 = shiftRow q.q7,
+}
+
+-- The halves of a word swapped: each row moved two rows on.
+rotate32 : U64 -> U64
+rotate32 x = U64.bitOr (U64.shiftLeft x 32) (U64.shiftRight x 32)
+
+-- Each row moved one row on.
+rotate16 : U64 -> U64
+rotate16 x = U64.bitOr (U64.shiftRight x 16) (U64.shiftLeft x 48)
+
+-- MixColumns on all four blocks: multiplication by x is a move of each bit
+-- plane up one, with the plane of bit 7 folded into planes 0, 1, 3 and 4.
+mixColumns : Slices -> Slices
+mixColumns q =
+  let r0 = rotate16 q.q0
+  let r1 = rotate16 q.q1
+  let r2 = rotate16 q.q2
+  let r3 = rotate16 q.q3
+  let r4 = rotate16 q.q4
+  let r5 = rotate16 q.q5
+  let r6 = rotate16 q.q6
+  let r7 = rotate16 q.q7
+  let top = xr q.q7 r7
+  Slices {
+    q0 = xr (xr top r0) (rotate32 (xr q.q0 r0)),
+    q1 = xr (xr (xr (xr q.q0 r0) top) r1) (rotate32 (xr q.q1 r1)),
+    q2 = xr (xr (xr q.q1 r1) r2) (rotate32 (xr q.q2 r2)),
+    q3 = xr (xr (xr (xr q.q2 r2) top) r3) (rotate32 (xr q.q3 r3)),
+    q4 = xr (xr (xr (xr q.q3 r3) top) r4) (rotate32 (xr q.q4 r4)),
+    q5 = xr (xr (xr q.q4 r4) r5) (rotate32 (xr q.q5 r5)),
+    q6 = xr (xr (xr q.q5 r5) r6) (rotate32 (xr q.q6 r6)),
+    q7 = xr (xr (xr q.q6 r6) r7) (rotate32 (xr q.q7 r7)),
+  }
+
+addRoundKey : Slices -> Slices -> Slices
+addRoundKey q k = Slices {
+  q0 = xr q.q0 k.q0,
+  q1 = xr q.q1 k.q1,
+  q2 = xr q.q2 k.q2,
+  q3 = xr q.q3 k.q3,
+  q4 = xr q.q4 k.q4,
+  q5 = xr q.q5 k.q5,
+  q6 = xr q.q6 k.q6,
+  q7 = xr q.q7 k.q7,
+}
+
+-- The rounds after the first AddRoundKey: a full round under every key but
+-- the last, and the last round, without MixColumns, under the last key.
+rounds : List Slices -> Slices -> Slices
+rounds [] s = s
+rounds [k] s = addRoundKey (shiftRows (sbox s)) k
+rounds (k :: rest) s =
+  rounds rest (addRoundKey (mixColumns (shiftRows (sbox s))) k)
+
+-- The cipher of FIPS 197 § 5.1 on the four blocks of `q`.
+encryptSlices : AesKey -> Slices -> Slices
+encryptSlices (AesKey first rest) q = rounds rest (addRoundKey q first)
+
+-- The low 32 bits of `x` spread over its even bytes.
+spread : U64 -> U64
+spread x =
+  let a = nd (U64.bitOr x (U64.shiftLeft x 16)) 0x0000FFFF0000FFFF
+  nd (U64.bitOr a (U64.shiftLeft a 8)) 0x00FF00FF00FF00FF
+
+-- The inverse of `spread`: the even bytes of `x` gathered into its low 32
+-- bits.
+gather : U64 -> U64
+gather x =
+  let a = nd (U64.bitOr x (U64.shiftRight x 8)) 0x0000FFFF0000FFFF
+  nd (U64.bitOr a (U64.shiftRight a 16)) 0xFFFFFFFF
+
+-- Two words of a block in one: `w0` in the even bytes, `w2` in the odd.
+interleave : U64 -> U64 -> U64
+interleave w0 w2 = U64.bitOr (spread w0) (U64.shiftLeft (spread w2) 8)
+
+-- The 64 bytes of four blocks as bit planes.
+load4 : Bytes -> Slices
+load4 bytes =
+  let w i = U64.fromU32 (loadLE bytes (4 * i))
+  ortho Slices {
+    q0 = interleave (w 0) (w 2),
+    q4 = interleave (w 1) (w 3),
+    q1 = interleave (w 4) (w 6),
+    q5 = interleave (w 5) (w 7),
+    q2 = interleave (w 8) (w 10),
+    q6 = interleave (w 9) (w 11),
+    q3 = interleave (w 12) (w 14),
+    q7 = interleave (w 13) (w 15),
+  }
+
+-- The four words of one block from the pair of words `interleave` made.
+blockWords : (U64, U64) -> List U32
+blockWords (a, b) =
+  map
+    (x => U32.truncateU64 (gather (nd x 0x00FF00FF00FF00FF)))
+    [a, b, U64.shiftRight a 8, U64.shiftRight b 8]
+
+-- The 16 words of the four blocks of `s`, block by block: the inverse of
+-- `load4` before its bytes are written.
+stateWords : Slices -> List U32
+stateWords s =
+  let q = ortho s
+  flatMap blockWords [(q.q0, q.q4), (q.q1, q.q5), (q.q2, q.q6), (q.q3, q.q7)]
+
+-- SubWord (FIPS 197 § 5.2) on the low 32 bits of `x`, through `sbox`.
+subWord : U64 -> U64
+subWord x =
+  let alone = Slices {
+    q0 = x,
+    q1 = 0,
+    q2 = 0,
+    q3 = 0,
+    q4 = 0,
+    q5 = 0,
+    q6 = 0,
+    q7 = 0,
+  }
+  nd (ortho (sbox (ortho alone))).q0 0xFFFFFFFF
+
+-- RotWord (FIPS 197 § 5.2) on a little-endian word: its first byte moved
+-- last.
+rotWord : U64 -> U64
+rotWord x = nd (U64.bitOr (U64.shiftLeft x 24) (U64.shiftRight x 8)) 0xFFFFFFFF
+
+-- `c` times x in GF(2^8), modulo x^8 + x^4 + x^3 + x + 1. `c` is a public
+-- round constant.
+timesX : Int -> Int
+timesX c = if c >= 0x80 then bitXor (2 * c) 0x11b else 2 * c
+
+-- The round constants of FIPS 197 § 5.2: x^(i - 1) for rounds `i` = 1 to 10.
+roundConstants : List U64
+roundConstants = map U64.truncate (iterate roundCount timesX 1)
+
+-- The words of the next round key from those of the last one.
+nextWords : RoundWords -> U64 -> RoundWords
+nextWords w constant =
+  let t = xr (subWord (rotWord w.k3)) constant
+  let n0 = xr w.k0 t
+  let n1 = xr w.k1 n0
+  let n2 = xr w.k2 n1
+  RoundWords { k0 = n0, k1 = n1, k2 = n2, k3 = xr w.k3 n2 }
+
+-- The words of the round keys after `w`, one for each constant.
+scheduleAfter : RoundWords -> List U64 -> List RoundWords
+scheduleAfter _ [] = []
+scheduleAfter w (constant :: rest) =
+  let next = nextWords w constant
+  next :: scheduleAfter next rest
+
+-- A round key spread over the four blocks of a state.
+roundKey : RoundWords -> Slices
+roundKey w =
+  let a = interleave w.k0 w.k2
+  let b = interleave w.k1 w.k3
+  ortho Slices {
+    q0 = a,
+    q1 = a,
+    q2 = a,
+    q3 = a,
+    q4 = b,
+    q5 = b,
+    q6 = b,
+    q7 = b,
+  }
+
+-- The key schedule of FIPS 197 § 5.2 over the 16 bytes of `key`.
+expand : Bytes -> AesKey
+expand key =
+  let w i = U64.fromU32 (loadLE key (4 * i))
+  let first = RoundWords { k0 = w 0, k1 = w 1, k2 = w 2, k3 = w 3 }
+  AesKey (roundKey first) (map roundKey (scheduleAfter first roundConstants))
+
+-- `n` zero bytes.
+zeroBytes : Int -> Bytes
+zeroBytes n = B.fromArrayAssumeByteDomain (arrayMake n 0)
+
+{- | The expanded key of exactly 16 bytes, an `Err` for any other length. -}
+@noinline
+export
+aesKeyFromBytes : Bytes -> Result Refusal AesKey
+aesKeyFromBytes secret = map expand (exactLength "aes-128 key" keyLength secret)
+
+{- | The cipher of one 16-byte block under `key`, an `Err` for any other
+   length. -}
+@noinline
+export
+encryptBlock : AesKey -> Bytes -> Result Refusal Bytes
+encryptBlock key block = do
+  plain <- exactLength "aes block" blockLength block
+  let four = B.concat [plain, zeroBytes (batchLength - blockLength)]
+  Ok
+    (B.take blockLength (storeLE (stateWords (encryptSlices key (load4 four)))))
+
+-- The 32-bit counter of a 16-byte counter block, read big-endian from its
+-- last four bytes. The counter block is public.
+counterOf : Bytes -> Int
+counterOf cb =
+  B.fold (acc b => acc * 256 + U8.toInt b) 0 (B.drop counterOffset cb)
+
+-- `v` modulo 2^32 as four big-endian bytes; `v` is a public counter.
+bigEndian32 : Int -> Bytes
+bigEndian32 v =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith 4 (k => bitAnd (shiftRight v (24 - 8 * k)) 255))
+
+-- The four counter blocks of a batch: the first 12 bytes of `cb`, then
+-- `n` to `n + 3` modulo 2^32, big-endian.
+counterBatch : Bytes -> Int -> Bytes
+counterBatch cb n =
+  let prefix = B.take counterOffset cb
+  B.concat (flatMap (i => [prefix, bigEndian32 (n + i)]) [0, 1, 2, 3])
+
+-- The little-endian words of a 64-byte batch.
+batchWords : Bytes -> List U32
+batchWords bytes = map (i => loadLE bytes (4 * i)) [0..=batchLength / 4 - 1]
+
+-- Batch `j` of `message` xored with the keystream of the counter blocks
+-- `first + 4 * j` to `first + 4 * j + 3`.
+batchXor : AesKey -> Bytes -> Int -> Bytes -> Int -> Bytes
+batchXor key cb first message j =
+  let start = batchLength * j
+  let chunk = B.sliceClamped start (start + batchLength) message
+  let size = B.length chunk
+  let padded = B.concat [chunk, zeroBytes (batchLength - size)]
+  let stream =
+    stateWords (encryptSlices key (load4 (counterBatch cb (first + 4 * j))))
+  B.take size (storeLE (zipWith U32.bitXor (batchWords padded) stream))
+
+{- | `message` xored with the keystream from the counter block `cb` on (SP
+   800-38D § 6.5): an `Err` for a `cb` that is not 16 bytes, and when the
+   message needs a block past the one whose last four bytes are 2^32 - 1. -}
+@noinline
+export
+ctr32 : AesKey -> Bytes -> Bytes -> Result Refusal Bytes
+ctr32 key cb message = do
+  counterBlock <- exactLength "aes counter block" blockLength cb
+  let first = counterOf counterBlock
+  let blocks = (B.length message + blockLength - 1) / blockLength
+  if first + blocks > counterRoom then
+    Err (CounterExhausted first blocks)
+  else
+    let batches = (B.length message + batchLength - 1) / batchLength
+    Ok
+      (B.concat
+        (map (batchXor key counterBlock first message) [0..=batches - 1]))

@@ -1,0 +1,78 @@
+{- | The table-driven reference AES-128 against FIPS 197, before it is used
+   to hold `lib.aes`.
+
+   The cipher rows are the example vectors of FIPS 197 Appendix B and
+   Appendix C.1, cited from memory; Python's cryptography 43.0.0, whose
+   AES is OpenSSL 3.5.7's, gives the same two ciphertexts. The S-box rows
+   hold what the computation of `sbox` must give whatever the vectors say:
+   a permutation of the 256 bytes, {63} at 0 and {ED} at {53} (the example
+   of FIPS 197 § 5.1.1). The counter-mode rows hold `tableCtr` to its
+   definition through `tableEncrypt`, including the wrap of the last four
+   bytes of the counter block. -}
+import bytes as B
+import hex.{decode, encode}
+import list.{sort}
+import test.{expectAll, expectEqual}
+import testkit.aes_reference.{sbox, tableCtr, tableEncrypt}
+import testkit.wycheproof.{pattern, zeros}
+
+-- | The bytes a hex string writes; a bad string is the test's own bug.
+unhex : String -> B.Bytes
+unhex text = match decode text
+  Ok bytes => bytes
+  Err e => panic "aes_reference_test: \{e}"
+
+test "tableEncrypt gives the ciphertexts of FIPS 197 Appendix C.1 and Appendix B" = expectAll
+  [
+    expectEqual
+      "69c4e0d86a7b0430d8cdb78070b4c55a"
+      (encode
+        (tableEncrypt
+          (unhex "000102030405060708090a0b0c0d0e0f")
+          (unhex "00112233445566778899aabbccddeeff"))),
+    expectEqual
+      "3925841d02dc09fbdc118597196a0b32"
+      (encode
+        (tableEncrypt
+          (unhex "2b7e151628aed2a6abf7158809cf4f3c")
+          (unhex "3243f6a8885a308d313198a2e0370734"))),
+  ]
+
+test "sbox is a permutation of the bytes, with {63} at 0 and {ED} at {53}" = expectAll
+  [
+    expectEqual [0..=255] (sort (toList sbox)),
+    expectEqual (0x63, 0xED) (sbox[0], sbox[0x53]),
+  ]
+
+-- | The counter block of a pattern and the four counter bytes `low`, written
+-- out in hex.
+withCounter : String -> B.Bytes
+withCounter low = B.concat [pattern 9 12, unhex low]
+
+test "tableCtr of zeros is the encryption of each counter block, cut to the message" =
+  let key = pattern 1 16
+  let blocks =
+    map
+      (low => tableEncrypt key (withCounter low))
+      ["00000007", "00000008", "00000009"]
+  expectEqual
+    (B.take 40 (B.concat blocks))
+    (tableCtr key (withCounter "00000007") (zeros 40))
+
+test "tableCtr wraps the last four bytes of the counter block modulo 2^32" =
+  let key = pattern 2 16
+  expectEqual
+    (B.concat [
+      tableEncrypt key (withCounter "ffffffff"),
+      tableEncrypt key (withCounter "00000000"),
+    ])
+    (tableCtr key (withCounter "ffffffff") (zeros 32))
+
+test "tableCtr is its own inverse and keeps the message length" =
+  let key = pattern 3 16
+  let cb = withCounter "00000001"
+  let message = pattern 4 37
+  expectAll [
+    expectEqual 37 (B.length (tableCtr key cb message)),
+    expectEqual message (tableCtr key cb (tableCtr key cb message)),
+  ]

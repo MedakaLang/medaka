@@ -1,0 +1,520 @@
+{- | `lib.aes` against FIPS 197, the table-driven reference, Python's
+   cryptography package, its own length and counter limits, and a parse-level
+   check that it declares no table.
+
+   The block rows are the example vectors of FIPS 197 Appendix C.1 and
+   Appendix B (cited from memory). The reference rows compare `encryptBlock`
+   and `ctr32` with `testkit.aes_reference`, which shares no code with the
+   module, over a grid of keys and blocks, over messages of 0, 1, 15, 16,
+   17, 63, 64, 65 and 1000 bytes, and at the three counters whose last four
+   bytes leave 1, 2 and 4 blocks before 2^32 - 1, where one byte more is
+   `CounterExhausted`. The Python rows were made with cryptography
+   43.0.0, whose AES is OpenSSL 3.5.7's (the same library as the interop
+   peer, so not an independent oracle), over the patterns
+   `p(s, n) = bytes((s + 7 * i) % 256 for i in range(n))` of
+   `testkit.wycheproof.pattern`:
+
+   ```
+   python3 -c 'from cryptography.hazmat.primitives.ciphers import Cipher, algorithms as A, modes as M; p = lambda s, n: bytes((s + 7 * i) % 256 for i in range(n)); e = Cipher(A.AES(p(1, 16)), M.ECB()).encryptor(); print((e.update(p(2, 16)) + e.finalize()).hex())'
+   python3 -c 'from cryptography.hazmat.primitives.ciphers import Cipher, algorithms as A, modes as M; p = lambda s, n: bytes((s + 7 * i) % 256 for i in range(n)); e = Cipher(A.AES(p(3, 16)), M.CTR(p(4, 12) + bytes.fromhex("00000001"))).encryptor(); print((e.update(p(7, 40)) + e.finalize()).hex())'
+   ```
+
+   with the seeds 5 and 6 for the second ECB row, and the counter
+   `fffffffd` and the message `p(8, 48)` for the second CTR row, whose three
+   blocks stop at ffffffff: OpenSSL's counter carries into the 12th byte
+   past it, where inc32 wraps, so no row crosses it.
+
+   The scaling row holds `ctr32` linear in the message length. The
+   must-refuse row holds that an `AesKey` cannot be compared, shown,
+   interpolated or hashed, and that no pure directory has an `impl` or a
+   `deriving` for it; the parse row holds the same for the two types the
+   module does not export, which no other module can name.
+
+   # The table-free rule
+
+   `tableFree path` is what the compiler's parse of the module at `path`
+   shows a lookup table needs. A table in this language is a sequence of
+   entries read at a position the data decides, so the rule refuses each of
+   the ways to write one: an index `e[i]` whose position is not an integer
+   literal, a call of a stdlib function that reads or writes a container at
+   a position (`positionAccessors`), and a list or array literal of more than
+   `literalBound` elements. A table built by `arrayMakeWith` from a function
+   passes the third clause and is caught at its read. The rule is necessary
+   and not sufficient: it does not see a read through `B.drop`, a slice or a
+   fold at a secret offset, a `match` with one arm per byte value (a branch,
+   which the audit finds), or code in another module, such as `lib.words`,
+   which reads bytes at public offsets. The audit of
+   `constant_time_aes_test.mdk` is the sufficient check, for the inputs its
+   probe runs. Three mutants of the real module are refused beside the
+   module itself: SubWord by a 256-entry literal table, by a computed table
+   read with `e[i]`, and by a computed table read with `index`.
+
+   The file reads files and spawns `medaka`, so it runs natively. -}
+import bytes as B
+import hex.{decode, encode}
+import lib.aes.{aesKeyFromBytes, ctr32, encryptBlock}
+import lib.refusal.{Refusal(..)}
+import string.{join, replaceOnce}
+import test.{Expectation(..), expectAll, expectEqual, expectLessThan}
+import test_process.{underRoot}
+import testkit.aes_reference.{counterBlock, sbox, tableCtr, tableEncrypt}
+import testkit.boundary.{nodesTagged}
+import testkit.compiler_view.{Sexp(..), moduleDecls}
+import testkit.scratch.{
+  MustRefuse(..), forbiddenInterfaces, mustRefuse, withTree
+}
+import testkit.timing.{bestOf}
+import testkit.wycheproof.{expectRows, pattern, zeros}
+
+-- | The bytes a hex string writes; a bad string is the test's own bug.
+unhex : String -> B.Bytes
+unhex text = match decode text
+  Ok bytes => bytes
+  Err e => panic "aes_test: \{e}"
+
+-- | The cipher of `block` under `key` through the module, as hex.
+encryptedHex : B.Bytes -> B.Bytes -> Result Refusal String
+encryptedHex key block = do
+  expanded <- aesKeyFromBytes key
+  out <- encryptBlock expanded block
+  Ok (encode out)
+
+-- | `ctr32` under `key` through the module.
+ctrOf : B.Bytes -> B.Bytes -> B.Bytes -> Result Refusal B.Bytes
+ctrOf key cb message = do
+  expanded <- aesKeyFromBytes key
+  ctr32 expanded cb message
+
+-- # FIPS 197
+
+test "encryptBlock gives the ciphertexts of FIPS 197 Appendix C.1 and Appendix B" = expectAll
+  [
+    expectEqual
+      (Ok "69c4e0d86a7b0430d8cdb78070b4c55a")
+      (encryptedHex
+        (unhex "000102030405060708090a0b0c0d0e0f")
+        (unhex "00112233445566778899aabbccddeeff")),
+    expectEqual
+      (Ok "3925841d02dc09fbdc118597196a0b32")
+      (encryptedHex
+        (unhex "2b7e151628aed2a6abf7158809cf4f3c")
+        (unhex "3243f6a8885a308d313198a2e0370734")),
+  ]
+
+-- # The reference
+
+-- | The keys of the grid: patterns, all zeros and all ones.
+gridKeys : List B.Bytes
+gridKeys =
+  zeros 16
+    :: B.map (_ => 255) (zeros 16)
+    :: map (s => pattern s 16) [1, 2, 3, 4]
+
+-- | The blocks of the grid.
+gridBlocks : List B.Bytes
+gridBlocks =
+  zeros 16
+    :: B.map (_ => 255) (zeros 16)
+    :: map (s => pattern s 16) [5, 6, 7, 8]
+
+-- | One grid row: the module's cipher of `block` under `key` against the
+-- reference's.
+gridRow : B.Bytes -> B.Bytes -> (String, Expectation)
+gridRow key block = (
+  "key \{encode key} block \{encode block}",
+  expectEqual (Ok (encode (tableEncrypt key block))) (encryptedHex key block),
+)
+
+test "encryptBlock agrees with the table-driven reference over a grid of keys and blocks" =
+  expectRows (flatMap (k => map (gridRow k) gridBlocks) gridKeys)
+
+-- | The counter block of a pattern and the counter `n`.
+counterAt : Int -> B.Bytes
+counterAt n = counterBlock (pattern 9 12) n
+
+-- | `ctr32` against the reference over a message of `n` bytes from the
+-- counter `low`.
+ctrRow : Int -> Int -> (String, Expectation)
+ctrRow low n =
+  let key = pattern 11 16
+  let cb = counterAt low
+  let message = pattern 12 n
+  (
+    "counter \{intToString low}, \{intToString n} bytes",
+    expectEqual (Ok (tableCtr key cb message)) (ctrOf key cb message),
+  )
+
+-- | The message lengths: none, inside a block, a block's edges, a batch of
+-- four blocks' edges, and many batches and a part.
+ctrLengths : List Int
+ctrLengths = [0, 1, 15, 16, 17, 63, 64, 65, 1000]
+
+test "ctr32 agrees with the reference at 0, 1, 15, 16, 17, 63, 64, 65 and 1000 bytes" =
+  expectRows (map (ctrRow 1) ctrLengths)
+
+-- | The 32-bit counter that leaves `room` blocks before it passes 2^32 - 1.
+counterWithRoom : Int -> Int
+counterWithRoom room = 4294967296 - room
+
+{- | From the counter that leaves `room` blocks, `16 * room` bytes are the
+   reference's keystream, and one byte more needs a block past 2^32 - 1. -}
+roomRows : Int -> List (String, Expectation)
+roomRows room =
+  let low = counterWithRoom room
+  let key = pattern 11 16
+  [
+    ctrRow low (16 * room),
+    (
+      "counter \{intToString low}, one byte past the room",
+      expectEqual
+        (Err (CounterExhausted low (room + 1)))
+        (ctrOf key (counterAt low) (pattern 12 (16 * room + 1))),
+    ),
+  ]
+
+test "ctr32 runs to the last 32-bit counter and refuses one byte past it" =
+  expectRows (flatMap roomRows [1, 2, 4])
+
+-- # Lengths
+
+-- | Every length from 0 to 64 but 16.
+otherLengths : List Int
+otherLengths = filter (/= 16) [0..=64]
+
+-- | What the module gives for a key of `n` bytes, reduced to its verdict.
+keyVerdict : Int -> Result Refusal Int
+keyVerdict n = map (_ => n) (aesKeyFromBytes (pattern 1 n))
+
+-- | What `encryptBlock` gives for a block of `n` bytes.
+blockVerdict : Int -> Result Refusal Int
+blockVerdict n = do
+  key <- aesKeyFromBytes (pattern 1 16)
+  out <- encryptBlock key (pattern 2 n)
+  Ok (B.length out)
+
+-- | What `ctr32` gives for a counter block of `n` bytes.
+counterVerdict : Int -> Result Refusal Int
+counterVerdict n =
+  map B.length (ctrOf (pattern 1 16) (pattern 2 n) (pattern 3 5))
+
+test "a key, a block and a counter block of 16 bytes are the only ones accepted" = expectAll
+  [
+    expectEqual (Ok 16) (keyVerdict 16),
+    expectEqual (Ok 16) (blockVerdict 16),
+    expectEqual (Ok 5) (counterVerdict 16),
+    expectEqual
+      (map (n => Err (WrongLength "aes-128 key" 16 n)) otherLengths)
+      (map keyVerdict otherLengths),
+    expectEqual
+      (map (n => Err (WrongLength "aes block" 16 n)) otherLengths)
+      (map blockVerdict otherLengths),
+    expectEqual
+      (map (n => Err (WrongLength "aes counter block" 16 n)) otherLengths)
+      (map counterVerdict otherLengths),
+  ]
+
+-- # Python
+
+test "encryptBlock and ctr32 give the values of Python's cryptography" = expectAll
+  [
+    expectEqual
+      (Ok "bac5fc4eb47f134264223e7895892c78")
+      (encryptedHex (pattern 1 16) (pattern 2 16)),
+    expectEqual
+      (Ok "37a33e7f1c2611d2171ed10c33621883")
+      (encryptedHex (pattern 5 16) (pattern 6 16)),
+    expectEqual
+      (Ok
+        "5c21b6b587e52eb2b238c9d361e6bbc14f129be198af945c9674eeea75e79baf2b8205ebe88e6b2b")
+      (map
+        encode
+        (ctrOf
+          (pattern 3 16)
+          (B.concat [pattern 4 12, unhex "00000001"])
+          (pattern 7 40))),
+    expectEqual
+      (Ok
+        "6f5034734b1627f2fcfb7ae946c8ed9e6bb418e3b214fde2c245d801352c1fda183959d4e21478317c1977c41d4b7700")
+      (map
+        encode
+        (ctrOf
+          (pattern 3 16)
+          (B.concat [pattern 4 12, unhex "fffffffd"])
+          (pattern 8 48))),
+  ]
+
+-- # Scaling
+
+-- | The fastest of five `ctr32` of `n` pattern bytes, with the output's length.
+ctrTime : Int -> <Clock> (Float, Result Refusal Int)
+ctrTime n =
+  let message = pattern 3 n
+  bestOf 5 (_ => map B.length (ctrOf (pattern 1 16) (counterAt 1) message))
+
+-- | A linear keystream costs 4 times as much on 1 MiB as on 256 KiB; one that
+-- copies the rest of the message per batch grows with the square of the
+-- length and costs 16 times. The bound of 10 sits between and compares two
+-- runs on one machine.
+test "ctr32 takes linear time: 1 MiB costs under 10 times 256 KiB" =
+  let (small, lenSmall) = ctrTime 262144
+  let (large, lenLarge) = ctrTime 1048576
+  expectAll [
+    expectEqual (Ok 262144, Ok 1048576) (lenSmall, lenLarge),
+    expectLessThan (10.0 * small) large,
+  ]
+
+-- # Secret types
+
+-- | Uses of an `AesKey` that must be refused: `==`, `debug`, interpolation and `hash`.
+misuseSource : String
+misuseSource =
+  r"""import lib.aes.{AesKey}
+
+sameKey : AesKey -> AesKey -> Bool
+sameKey k l = k == l
+
+shownKey : AesKey -> String
+shownKey k = debug k
+
+interpolatedKey : AesKey -> String
+interpolatedKey k = "\{k}"
+
+hashedKey : AesKey -> Int
+hashedKey k = hash k
+"""
+
+-- | The one use `lib.aes` is for, which must check clean in the same tree.
+honestSource : String
+honestSource =
+  r"""import bytes.{Bytes}
+import lib.aes.{aesKeyFromBytes, ctr32, encryptBlock}
+import lib.refusal.{Refusal}
+
+stream : Bytes -> Bytes -> Bytes -> Result Refusal Bytes
+stream k cb m = do
+  key <- aesKeyFromBytes k
+  block <- encryptBlock key cb
+  ctr32 key block m
+"""
+
+test "must-refuse: ==, debug, interpolation and hash of an AesKey fail medaka check" = mustRefuse
+  forbiddenInterfaces
+  MustRefuse {
+    target = "aes",
+    deps = ["words", "refusal"],
+    types = ["AesKey"],
+    misuse = misuseSource,
+    honest = honestSource,
+  }
+
+-- | The compiler's parse of the module at `path`.
+parseOf : String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List Sexp)
+parseOf path = match moduleDecls path
+  Err e => Err "could not run the compiler's parse of \{path}: \{e}"
+  Ok parsed => mapErr (e => "could not parse \{path}: \{e}") parsed
+
+-- | The name of each `data` in `decls` that derives an interface.
+derivingData : List Sexp -> List String
+derivingData decls =
+  filterMap
+    (items => match items
+      [_, Str _, _, _, Node []] => None
+      [_, Str name, _, _, _] => Some name
+      _ => Some "a `data` the reader cannot read")
+    (nodesTagged "DData" decls)
+
+{- | The module declares `AesKey`, `Slices` and `RoundWords` and no `impl` at
+   all, and none of the three derives. `Slices` and `RoundWords` are not
+   exported, so no other module can write an `impl` of either. -}
+test "lib/aes.mdk has no impl and no deriving, for the key, the state or the round words" =
+  let decls = parseOf (underRoot "xcrypto/lib/aes.mdk")
+  expectAll [
+    expectEqual
+      (Ok ["Slices", "AesKey", "RoundWords"])
+      (map (ds => filterMap dataName (nodesTagged "DData" ds)) decls),
+    expectEqual (Ok 0) (map (ds => length (nodesTagged "DImpl" ds)) decls),
+    expectEqual (Ok []) (map derivingData decls),
+  ]
+
+dataName : List Sexp -> Option String
+dataName (_ :: (Str name) :: _) = Some name
+dataName _ = None
+
+-- # The table-free rule
+
+{- | The most elements a list or array literal may hold: the largest
+   `lib/aes.mdk` writes holds 4, and the smallest table AES or GHASH reads,
+   one entry per value of a nibble, holds 16. -}
+literalBound : Int
+literalBound = 8
+
+-- | The stdlib functions that read or write a container at a position.
+positionAccessors : List String
+positionAccessors = [
+  "index",
+  "setIndex",
+  "get",
+  "lookup",
+  "arrayIndexAt",
+  "arrayGetUnsafe",
+  "arraySetUnsafe",
+]
+
+-- | The name a declaration binds, or its tag when the reader finds none.
+declLabel : Sexp -> String
+declLabel (Node [Atom "DAttrib", _, inner]) = declLabel inner
+declLabel (Node ((Atom tag) :: items)) = match filterMap strOf items
+  name :: _ => name
+  [] => tag
+declLabel _ = "a declaration the reader cannot name"
+
+strOf : Sexp -> Option String
+strOf (Str s) = Some s
+strOf _ = None
+
+-- | Whether the position of an `EIndex` node is an integer literal.
+literalPosition : List Sexp -> Bool
+literalPosition [_, Node [Atom "ELit", Node [Atom "LInt", _]]] = True
+literalPosition _ = False
+
+-- | The finding for a literal of the items `items`, when it is too long.
+longLiteral : List Sexp -> Option String
+longLiteral items =
+  if length items > literalBound then
+    Some "a list or array literal of \{intToString (length items)} elements"
+  else
+    None
+
+-- | The finding for a name that reads or writes at a position.
+accessorName : String -> Option String
+accessorName name =
+  if elem name positionAccessors then
+    Some "a read or write at a position through `\{name}`"
+  else
+    None
+
+-- | The name an `EVar` or `EFieldAccess` node refers to.
+referredName : List Sexp -> Option String
+referredName [Str name] = Some name
+referredName [_, Str name] = Some name
+referredName _ = None
+
+-- | What a lookup table needs, in one top-level declaration.
+declTableFindings : Sexp -> List String
+declTableFindings decl =
+  let at = [decl]
+  let names =
+    filterMap
+      referredName
+      (nodesTagged "EVar" at ++ nodesTagged "EFieldAccess" at)
+  map
+    (finding => "\{declLabel decl}: \{finding}")
+    (map
+        (_ => "an index at a computed position")
+        (filter
+          (items => not (literalPosition items))
+          (nodesTagged "EIndex" at))
+      ++ filterMap
+        longLiteral
+        (nodesTagged "EListLit" at ++ nodesTagged "EArrayLit" at)
+      ++ filterMap accessorName names)
+
+{- | The findings of the table-free rule over the module at `path`, one per
+   index at a computed position, per read or write through a position
+   accessor and per literal of more than `literalBound` elements, each
+   prefixed with its declaration. -}
+tableFree : String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List String)
+tableFree path = map (decls => flatMap declTableFindings decls) (parseOf path)
+
+{- | The rule reads the real module: its parse declares `sbox`, `subWord` and
+   `ctr32`, and nothing in it is a table. -}
+test "the table-free rule finds nothing in lib/aes.mdk" =
+  let path = underRoot "xcrypto/lib/aes.mdk"
+  expectAll [
+    expectEqual
+      (Ok [True, True, True])
+      (map
+        (decls =>
+          map
+            (name => any (d => declLabel d == name) decls)
+            ["sbox", "subWord", "ctr32"])
+        (parseOf path)),
+    expectEqual (Ok []) (tableFree path),
+  ]
+
+-- | The call of SubWord in the key schedule, as the real module writes it.
+subWordCall : String
+subWordCall = "xr (subWord (rotWord w.k3)) constant"
+
+-- | The S-box as an array literal, from the reference's computed one.
+tableLiteral : String
+tableLiteral = "[|" ++ join ", " (map intToString (toList sbox)) ++ "|]"
+
+-- | SubWord through `sboxTable`, each byte read by `read`.
+subWordByTable : (String -> String) -> String
+subWordByTable read =
+  """
+
+subWordByTable : U64 -> U64
+subWordByTable x =
+  let one k =
+    let b = U64.toIntTruncating (U64.bitAnd (U64.shiftRight x (8 * k)) 255)
+    U64.shiftLeft (U64.truncate \{read "b"}) (8 * k)
+  U64.bitOr (U64.bitOr (one 0) (one 1)) (U64.bitOr (one 2) (one 3))
+"""
+
+-- | `sboxTable` defined as `definition`.
+tableDecl : String -> String
+tableDecl definition = "\n\nsboxTable : Array Int\nsboxTable = \{definition}\n"
+
+{- | The real module with SubWord replaced by a read of `sboxTable` defined as
+   `definition`, each byte read by `read`; an `Err` when the call to replace
+   does not occur exactly once. -}
+tableMutant : String ->
+  (String -> String) ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String String
+tableMutant definition read = do
+  text <- readFile (underRoot "xcrypto/lib/aes.mdk")
+  edited <- replaceOnce
+    subWordCall
+    "xr (subWordByTable (rotWord w.k3)) constant"
+    text
+  Ok (edited ++ tableDecl definition ++ subWordByTable read)
+
+-- | The rule's findings over `mutant`, written to a scratch module.
+mutantFindings : Result String String ->
+  (Result String (List String) -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+mutantFindings (Err e) _ =
+  Fail "the mutant could not be made: \{e}" "a mutant" "an Err"
+mutantFindings (Ok text) grade =
+  withTree [("aes.mdk", text)] (dir => grade (tableFree "\{dir}/aes.mdk"))
+
+-- | A table computed by the circuit itself, so no literal holds it.
+computedTable : String
+computedTable =
+  "arrayMakeWith 256 (v => U64.toIntTruncating (subWord (U64.truncate v)))"
+
+test "the table-free rule refuses SubWord by a 256-entry literal table read at a key byte" = mutantFindings
+  (tableMutant tableLiteral (b => "sboxTable[\{b}]"))
+  (found =>
+    expectEqual
+      (Ok [
+        "sboxTable: a list or array literal of 256 elements",
+        "subWordByTable: an index at a computed position",
+      ])
+      found)
+
+test "the table-free rule refuses SubWord by a computed table read with e[i]" = mutantFindings
+  (tableMutant computedTable (b => "sboxTable[\{b}]"))
+  (found =>
+    expectEqual (Ok ["subWordByTable: an index at a computed position"]) found)
+
+test "the table-free rule refuses SubWord by a computed table read with index" = mutantFindings
+  (tableMutant computedTable (b => "(index sboxTable \{b})"))
+  (found =>
+    expectEqual
+      (Ok ["subWordByTable: a read or write at a position through `index`"])
+      found)

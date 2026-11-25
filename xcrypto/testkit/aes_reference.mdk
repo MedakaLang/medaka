@@ -1,0 +1,171 @@
+{- | A table-driven AES-128 (FIPS 197 § 5.1, § 5.2) and its counter mode, the
+   reference that `xcrypto/test/aes_test.mdk` holds `lib.aes` against.
+
+   Test-support code over public data only: it reads its S-box at the bytes
+   it is given and branches on them, so it must never see a secret. It
+   shares no code with `lib.aes`: no bit planes, no circuit.
+
+   `sbox` is computed, never typed in: entry `b` is the affine map of FIPS
+   197 § 5.1.1 applied to the inverse of `b` in GF(2^8) modulo x^8 + x^4 +
+   x^3 + x + 1, with 0 taken to 0. `tableEncrypt key block` is the cipher of
+   one 16-byte block under a 16-byte key over a state of 16 bytes, column by
+   column: SubBytes reads `sbox`, ShiftRows moves byte `r` of column `c` to
+   column `c - r`, MixColumns multiplies each column by {03}x^3 + {01}x^2 +
+   {01}x + {02} modulo x^4 + 1, and the key schedule is § 5.2's, four bytes
+   at a time. `tableCtr key cb message` is `message` xored with the
+   encryptions of `cb`, inc32(`cb`), ... (SP 800-38D § 6.2, § 6.5), where
+   inc32 adds 1 to the last four bytes of the block, big-endian, modulo
+   2^32. `counterBlock prefix n` is the counter block of the first 12 bytes
+   of `prefix` and the counter `n`. None of them checks a length: a key or
+   block that is not 16 bytes is a test's own bug. The clauses of FIPS 197
+   and SP 800-38D are cited from memory: neither document is in the
+   repository. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{drop, iterate, take, zipWith}
+import u8 as U8
+
+-- `a` times x modulo x^8 + x^4 + x^3 + x + 1.
+timesX : Int -> Int
+timesX a = if a >= 0x80 then bitXor (2 * a) 0x11b else 2 * a
+
+-- `acc` plus the product of `a` and `b`, one bit of `b` at a time.
+productFrom : Int -> Int -> Int -> Int
+productFrom a b acc =
+  if b == 0 then
+    acc
+  else
+    let added = if bitAnd b 1 == 1 then bitXor acc a else acc
+    productFrom (timesX a) (shiftRight b 1) added
+
+-- The product of two bytes in GF(2^8).
+multiply : Int -> Int -> Int
+multiply a b = productFrom a b 0
+
+-- `a` to the power 254: the inverse of every byte but 0, and 0 for 0.
+inverse : Int -> Int
+inverse a = fold (acc _ => multiply acc a) 1 [1..=254]
+
+-- The byte rotated left by `n` bits.
+rotateByte : Int -> Int -> Int
+rotateByte b n = bitAnd (bitOr (shiftLeft b n) (shiftRight b (8 - n))) 255
+
+-- The affine map of FIPS 197 § 5.1.1.
+affine : Int -> Int
+affine b =
+  fold (acc n => bitXor acc (rotateByte b n)) (bitXor b 0x63) [1, 2, 3, 4]
+
+{- | The AES S-box: entry `b` is the affine map of the inverse of `b`. -}
+export
+sbox : Array Int
+sbox = arrayMakeWith 256 (b => affine (inverse b))
+
+-- The bytes as `Int`s.
+intsOf : Bytes -> List Int
+intsOf bytes = map U8.toInt (toList (B.toU8Array bytes))
+
+-- SubWord, then the round constant into the first byte.
+subWordWith : Int -> List Int -> List Int
+subWordWith constant word = match map (b => sbox[b]) word
+  first :: rest => bitXor first constant :: rest
+  [] => []
+
+-- RotWord: the first byte moved last.
+rotWord : List Int -> List Int
+rotWord word = drop 1 word ++ take 1 word
+
+-- The round key after `previous`, both 16 bytes (FIPS 197 § 5.2).
+nextKey : List Int -> Int -> List Int
+nextKey previous constant =
+  let word i = take 4 (drop (4 * i) previous)
+  let t = subWordWith constant (rotWord (word 3))
+  let n0 = zipWith bitXor (word 0) t
+  let n1 = zipWith bitXor (word 1) n0
+  let n2 = zipWith bitXor (word 2) n1
+  let n3 = zipWith bitXor (word 3) n2
+  n0 ++ n1 ++ n2 ++ n3
+
+-- `key`, then one round key after it for each round constant.
+keysFrom : List Int -> List Int -> List (List Int)
+keysFrom key [] = [key]
+keysFrom key (constant :: rest) = key :: keysFrom (nextKey key constant) rest
+
+-- The rounds of AES-128 (FIPS 197 § 5.1).
+roundCount : Int
+roundCount = 10
+
+-- The eleven round keys of `key`: the round constants are x^0 to x^9.
+roundKeys : Bytes -> List (Array Int)
+roundKeys key =
+  map arrayFromList (keysFrom (intsOf key) (iterate roundCount timesX 1))
+
+addRoundKey : Array Int -> Array Int -> Array Int
+addRoundKey s k = arrayMakeWith 16 (i => bitXor s[i] k[i])
+
+subBytes : Array Int -> Array Int
+subBytes s = arrayMakeWith 16 (i => sbox[s[i]])
+
+-- Byte `r` of column `c` taken from column `c + r`.
+shiftRows : Array Int -> Array Int
+shiftRows s = arrayMakeWith 16 (i =>
+  let r = i % 4
+  let c = i / 4
+  s[r + 4 * ((c + r) % 4)])
+
+-- Row `r` of a column: {02} a_r + {03} a_(r+1) + a_(r+2) + a_(r+3).
+mixColumns : Array Int -> Array Int
+mixColumns s = arrayMakeWith 16 (i =>
+  let r = i % 4
+  let c = 4 * (i / 4)
+  let a k = s[c + (r + k) % 4]
+  bitXor (bitXor (multiply 2 (a 0)) (multiply 3 (a 1))) (bitXor (a 2) (a 3)))
+
+-- The rounds after the first AddRoundKey.
+roundsFrom : List (Array Int) -> Array Int -> Array Int
+roundsFrom [] s = s
+roundsFrom [k] s = addRoundKey (shiftRows (subBytes s)) k
+roundsFrom (k :: rest) s =
+  roundsFrom rest (addRoundKey (mixColumns (shiftRows (subBytes s))) k)
+
+-- The cipher of `block` under the round keys `keys`.
+encryptWith : List (Array Int) -> Bytes -> Bytes
+encryptWith keys block =
+  let state = arrayFromList (intsOf block)
+  let out = match keys
+    first :: rest => roundsFrom rest (addRoundKey state first)
+    [] => state
+  B.fromArrayAssumeByteDomain out
+
+{- | The cipher of the 16-byte `block` under the 16-byte `key`. -}
+export
+tableEncrypt : Bytes -> Bytes -> Bytes
+tableEncrypt key block = encryptWith (roundKeys key) block
+
+{- | The first 12 bytes of `prefix`, then `n` modulo 2^32 as four big-endian
+   bytes. -}
+export
+counterBlock : Bytes -> Int -> Bytes
+counterBlock prefix n =
+  let low = bitAnd n 0xFFFFFFFF
+  B.concat [
+    B.take 12 prefix,
+    B.fromArrayAssumeByteDomain
+      (arrayMakeWith 4 (k => bitAnd (shiftRight low (24 - 8 * k)) 255)),
+  ]
+
+{- | `message` xored with the encryptions under `key` of `cb`, inc32(`cb`),
+   ..., one block per 16 bytes of `message` and a part. -}
+export
+tableCtr : Bytes -> Bytes -> Bytes -> Bytes
+tableCtr key cb message =
+  let keys = roundKeys key
+  let first = fold (acc b => acc * 256 + b) 0 (drop 12 (intsOf cb))
+  let blocks = (B.length message + 15) / 16
+  let stream =
+    B.concat
+      (map
+        (j => encryptWith keys (counterBlock cb (first + j)))
+        [0..=blocks - 1])
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith (B.length message) (i =>
+      bitXor (U8.toInt message[i]) (U8.toInt stream[i])))
