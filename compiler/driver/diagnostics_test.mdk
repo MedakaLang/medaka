@@ -21,10 +21,11 @@ import driver.diagnostics.{
   CheckDump(..), analyzeFrom, frontEnd, checkFrontDrive, FrontInput(..),
   FrontPolicy(..), FrontProgram(..), FrontOutput(..), Diag(..), diagIdText,
   passCacheRef, PassCaches(..), PassEntry(..), checkJsonFileParts, ppCheckJson,
-  stdlibExportsReader, desugaredModPairs, ChainSteps(..), ppDiagCliSrc,
-  DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic
+  stdlibExportsReader, desugaredModPairs, moduleBindsOtherwise, ChainSteps(..),
+  ppDiagCliSrc, DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic
 }
 import frontend.ast.{Loc(..)}
+import frontend.exhaust.{exhaustToLinesWith}
 import driver.loader.{loadProgramFilesLocatedCachedSourcesE}
 import support.source_index.{indexSource, offsetToUtf16Position}
 import types.typecheck.{defaultDriveInputs}
@@ -34,15 +35,16 @@ import types.module_interface.{
 import frontend.ast.{Decl}
 import frontend.ast.{SiblingPair(..)}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..), emptyDriveOutputs}
-import frontend.parser.{parseLocated}
+import frontend.parser.{parse, parseLocated}
 import fs.{fixtureFiles}
 import list.{drop, head, sort}
 import path.{dirname, stem}
 import json.{Json(..), stringify, get as jsonGet}
-import string.{contains, endsWith, lines, split, trim, unlines}
+import string.{contains, endsWith, indexOf, lines, split, trim, unlines}
 import test.{
   Expectation, expectOk, expectAll, expectEach, expectEqual, expectFalse,
-  expectNotEqual, expectNoFindings, expectTrue, expectAtLeast, fail
+  expectNotEqual, expectNoFindings, expectNone, expectSome, expectTrue,
+  expectAtLeast, fail
 }
 import types.publish.{
   PubScheme(..), LiveCell(..), TcReport(..), graphCells, pubSchemes
@@ -1481,3 +1483,31 @@ test "a file's JSON diagnostics render as each diagnostic rendered alone" =
         stringify
         (jsonGet "diagnostics" (cjFileEntry "m" src (drop 3 diags)))),
   ]
+
+-- ── a guard `otherwise` is the prelude's unless the module binds the name ──
+
+guardsWarning : String -> Option Int
+guardsWarning src =
+  let raw = parse src
+  indexOf
+    "guards may not be exhaustive"
+    (exhaustToLinesWith (moduleBindsOtherwise raw) raw raw)
+
+test "a guard chain ending in the prelude otherwise is exhaustive" =
+  expectNone
+    (guardsWarning "g : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n")
+
+test "a parameter named otherwise is not the prelude's True in a guard" =
+  expectSome
+    (guardsWarning
+      "g : Bool -> Int -> Int\ng otherwise x\n  | x > 100 = 1\n  | otherwise = 2\n")
+
+test "a top-level otherwise is not the prelude's True in a guard" =
+  expectSome
+    (guardsWarning
+      "otherwise : Bool\notherwise = False\n\ng : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n")
+
+test "a let-bound otherwise anywhere in the module turns off the guard reading" =
+  expectSome
+    (guardsWarning
+      "h : Int -> Int\nh n =\n  let otherwise = n * 2\n  otherwise + 1\n\ng : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n")

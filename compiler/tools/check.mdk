@@ -37,6 +37,7 @@ import frontend.resolve.{
   importedCtorDeclsLast,
 }
 import frontend.exhaust.{exhaustToLinesWith}
+import driver.diagnostics.{moduleBindsOtherwise}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import types.typecheck.{
   defaultDriveInputs,
@@ -113,7 +114,8 @@ cleanReport : String ->
 -- Intentional cross-file duplicate of the same helper in check_batch.mdk; not consolidating (tiny helper / divergent-by-design backend pair).
 -- lint-disable-next-line rule-duplicate-body
 cleanReport rsrc csrc runtimeP coreP raw desugared =
-  let exWarns = exhaustToLinesWith (raw ++ runtimeP ++ coreP) raw
+  let exWarns =
+    exhaustToLinesWith (moduleBindsOtherwise raw) (raw ++ runtimeP ++ coreP) raw
   -- The typecheck runs over the desugar cache's trees, keyed by the prelude
   -- sources, so the core check is memoized: `analyzeFrom` already checked this
   -- prelude in this process, and a keyless check would redo it from scratch.
@@ -201,5 +203,6 @@ entryExhaust rtD coreD sibling mods = match last mods
   None => ""
   Some (_, prog) =>
     exhaustToLinesWith
+      (moduleBindsOtherwise prog)
       (importedCtorDeclsLast coreD sibling mods mods ++ (rtD ++ coreD))
       prog

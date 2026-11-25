@@ -1,7 +1,6 @@
 addAbsent : Map String a -> List (String, a) -> Map String a
 allCovered : List String -> Map String (List (List Pat)) -> Bool
 anyWildHead : List (List Pat) -> Bool
-bodyLetBindsOtherwise : DeclBody -> Bool
 boolAlwaysTrue : Bool -> Expr -> Bool
 bucketClauses : List (String, (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr))
 bucketFor : String -> Map String (List (List Pat, Expr)) -> List (List Pat, Expr)
@@ -18,7 +17,7 @@ checkGroup : Oracle -> String -> List (List Pat, Expr) -> List (DiagCode, String
 checkGroupClauses : Oracle -> String -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
 checkGroupCovered : Oracle -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
 checkGuardExhaustiveness : List Decl -> List String
-checkGuardExhaustivenessWith : List Decl -> List Decl -> List (DiagCode, String, Option Loc)
+checkGuardExhaustivenessWith : Bool -> List Decl -> List Decl -> List (DiagCode, String, Option Loc)
 checkLetBind : Oracle -> LetBind -> List (DiagCode, String, Option Loc)
 checkNamedGroup : Oracle -> (String, List (List Pat, Expr)) -> List (DiagCode, String, Option Loc)
 clauseBodyLoc : Expr -> Option Loc
@@ -35,7 +34,6 @@ dataCtorType : Decl -> List (String, TabKey)
 dataSiblings : Decl -> List (String, List String)
 dataTypeCtors : Decl -> List (TabKey, List String)
 declBodyWarnings : Oracle -> Decl -> List (DiagCode, String, Option Loc)
-declLetBindsOtherwise : Decl -> Bool
 defRow : List Pat -> Option (List Pat)
 defaultMatrix : List (List Pat) -> List (List Pat)
 desugarPat : Oracle -> Pat -> Pat
@@ -43,7 +41,7 @@ desugarRecPat : Oracle -> String -> List RecPatField -> Pat
 digitVal : Char -> Int
 doStmtBinds : DoStmt -> List LetBind
 exhaustToLines : List Decl -> String
-exhaustToLinesWith : List Decl -> List Decl -> String
+exhaustToLinesWith : Bool -> List Decl -> List Decl -> String
 expandOrHeads : Oracle -> List (List Pat) -> List (List Pat)
 expandOrRows : List (List Pat) -> List (List Pat)
 fieldAssignBinds : FieldAssign -> List LetBind
@@ -77,14 +75,12 @@ isDigitC : Char -> Bool
 isEmptyArgs : List Pat -> Bool
 isIrrefutablePat : Pat -> Bool
 isOrHead : List Pat -> Bool
-isOtherwise : String -> Bool
 letGroupWarnings : Oracle -> Expr -> List (DiagCode, String, Option Loc)
 listConsCtor : String
 listNilCtor : String
 litEq : Lit -> Lit -> Bool
 lookupRecField : Oracle -> List RecPatField -> String -> Pat
 missingCtorPat : Oracle -> List String -> Map String (List (List Pat)) -> Pat
-moduleBindsOtherwise : List Decl -> Bool
 newtypeArity : Decl -> List (String, Int)
 newtypeCtorType : Decl -> List (String, TabKey)
 newtypeSiblings : Decl -> List (String, List String)

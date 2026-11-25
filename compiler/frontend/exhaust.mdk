@@ -47,7 +47,6 @@ import frontend.ast.{
   ConPayload(..),
   Variant(..),
   Decl(..),
-  letBindName,
   Ns(..),
   TyConOrigin(..),
   TabKey(..),
@@ -55,8 +54,6 @@ import frontend.ast.{
   tabKeyName,
   lookupTab,
 }
-import frontend.ast_walk.{DeclBody(..), declBodies}
-import frontend.marker.{localBoundNames}
 import list.{replicate, take, drop}
 import support.ordmap.{
   OrdMap,
@@ -173,10 +170,10 @@ public export data Oracle = Oracle {
   -- oracle from `buildOracle` says so; `oracleForPats` clears it for a match
   -- whose patterns hold none, so the head scan in `expandOrHeads` is skipped.
   scanOr : Bool,
-  -- Whether the module under check binds the name `otherwise` anywhere, so a
-  -- guard spelled `otherwise` is not the prelude's `True` (see
-  -- `moduleBindsOtherwise`).  Only the guard pass sets it; every other oracle
-  -- says False.
+  -- Whether the module under check binds the name `otherwise`, so a guard
+  -- spelled `otherwise` is not the prelude's `True`.  The caller computes it
+  -- (`moduleBindsOtherwise` in driver/diagnostics.mdk) and the guard pass
+  -- stores it; every other oracle says False.
   otherwiseShadowed : Bool,
 }
 
@@ -1190,6 +1187,7 @@ funClauseToClause (FunClause pats body) = (pats, body)
 
 -- every LetBind from every ELetGroup anywhere in the tree (recurses into
 -- clause bodies and the result expr)
+export
 collectLetBinds : Expr -> List LetBind
 collectLetBinds (ELetGroup binds body) =
   binds ++ flatMap collectLetBindInner binds ++ collectLetBinds body
@@ -1265,9 +1263,13 @@ interpBinds (InterpStr _) = []
 interpBinds (InterpExpr e) = collectLetBinds e
 
 -- ── top-level entry ───────────────────────────────────────────────────────
--- `checkGuardExhaustivenessWith oracleDecls checkDecls` builds the constructor
+-- `checkGuardExhaustivenessWith shadowed oracleDecls checkDecls` builds the constructor
 -- oracle from `oracleDecls` (a SUPERSET — runtime + core + every loaded module)
 -- while only CHECKING the function groups in `checkDecls` (the target module).
+-- `shadowed` says the checked module binds `otherwise`, so a guard spelled
+-- `otherwise` is not the prelude's `True`; the pass has no scope to decide it
+-- itself, and importing the scope walkers here would widen every typechecker
+-- module's import closure.
 -- The superset lets the multi-clause path see IMPORTED ADTs
 -- (`Expr`/`Decl`/`Result`/…) and stop false-flagging exhaustive functions over
 -- them.  Each warning carries an optional per-group loc.
@@ -1284,39 +1286,17 @@ interpBinds (InterpExpr e) = collectLetBinds e
 -- against a genuinely exhaustive group.  (`buildOracle` is duplicate-tolerant, so
 -- the checkDecls⊆oracleDecls overlap is harmless.)
 export
-checkGuardExhaustivenessWith : List Decl ->
+checkGuardExhaustivenessWith : Bool ->
+  List Decl ->
   List Decl ->
   List (DiagCode, String, Option Loc)
-checkGuardExhaustivenessWith oracleDecls checkDecls =
+checkGuardExhaustivenessWith otherwiseShadowed oracleDecls checkDecls =
   stageBump "exhaust.guards"
   let oracle = { buildOracle (checkDecls ++ oracleDecls) |
-    otherwiseShadowed = moduleBindsOtherwise checkDecls,
+    otherwiseShadowed = otherwiseShadowed,
   }
   flatMap (checkNamedGroup oracle) (groupByName (topFunDefClauses checkDecls))
     ++ flatMap (declBodyWarnings oracle) checkDecls
-
--- The guard pass runs on the raw AST with no scope, so it cannot tell which
--- `otherwise` a guard names.  It reads the name as the prelude's only when the
--- checked decls bind it nowhere: as a top-level function, a parameter, a
--- let/where binder (value or function), a lambda or pattern variable.  A module
--- that binds `otherwise` anywhere loses the recognition for every guard in it
--- (over-conservative: a guard that still reaches the prelude's gets a spurious
--- warning).  An import of the name (L2 rung 3/4) is not seen.
-moduleBindsOtherwise : List Decl -> Bool
-moduleBindsOtherwise decls =
-  anyList isOtherwise (map fst (topFunDefClauses decls))
-    || anyList isOtherwise (localBoundNames decls)
-    || anyList declLetBindsOtherwise decls
-
-isOtherwise : String -> Bool
-isOtherwise n = n == "otherwise"
-
-declLetBindsOtherwise : Decl -> Bool
-declLetBindsOtherwise d = anyList bodyLetBindsOtherwise (declBodies d)
-
-bodyLetBindsOtherwise : DeclBody -> Bool
-bodyLetBindsOtherwise (DeclBody _ body) =
-  anyList (b => isOtherwise (letBindName b)) (collectLetBinds body)
 
 checkNamedGroup : Oracle ->
   (String, List (List Pat, Expr)) ->
@@ -1328,11 +1308,12 @@ checkNamedGroup oracle (name, clauses) = checkGroup oracle name clauses
 export
 checkGuardExhaustiveness : List Decl -> List String
 checkGuardExhaustiveness prog =
-  map warningMessage (checkGuardExhaustivenessWith prog prog)
+  map warningMessage (checkGuardExhaustivenessWith False prog prog)
 
 warningMessage : (DiagCode, String, Option Loc) -> String
 warningMessage (_, msg, _) = msg
 
+export
 topFunDefClauses : List Decl -> List (String, (List Pat, Expr))
 topFunDefClauses [] = []
 topFunDefClauses ((DFunDef _ n pats body _ _) :: rest) =
@@ -1378,12 +1359,14 @@ ifaceMethodWarnings oracle (IfaceMethod _ _ (Some (MethodDefault clauses)) _) =
 
 -- one warning per line (the harness sorts); oracle built from a superset of decls
 export
-exhaustToLinesWith : List Decl -> List Decl -> String
-exhaustToLinesWith oracleDecls checkDecls =
+exhaustToLinesWith : Bool -> List Decl -> List Decl -> String
+exhaustToLinesWith shadowed oracleDecls checkDecls =
   joinNl
-    (map warningMessage (checkGuardExhaustivenessWith oracleDecls checkDecls))
+    (map
+      warningMessage
+      (checkGuardExhaustivenessWith shadowed oracleDecls checkDecls))
 
 -- entry-only oracle (self-contained single file: no imports available)
 export
 exhaustToLines : List Decl -> String
-exhaustToLines prog = exhaustToLinesWith prog prog
+exhaustToLines prog = exhaustToLinesWith False prog prog
