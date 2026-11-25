@@ -13,6 +13,7 @@ import backend.llvm_emit.{
   emitPackage, makeEmitInput, withNoInlineFns, PackageEmission(..)
 }
 import backend.package_identity.{planPackageIdentity, renderIdentityDefect}
+import backend.package_identity_sexp.{hash}
 import backend.package_interface.{PackageInterface(..), interfaceDigest}
 import backend.package_plan.{PackagePlan(..)}
 import ir.core_ir.{CProgram}
@@ -46,6 +47,23 @@ packageModules root = do
           Some mid => [mid]
           None => [])
         paths))
+
+-- The fingerprint of the stdlib under [root]: the hash of `runtime.mdk` and
+-- `core.mdk` (their texts [rsrc] and [csrc]) and of every other package
+-- module's source in module-id order. A package carries it in its identity, and
+-- a program is lowered against a package only when the sources it is lowered
+-- from hash to the same value, so both sides derive it here.
+export
+stdlibFingerprint : String ->
+  String ->
+  String ->
+  <FileRead> Result String String
+stdlibFingerprint root rsrc csrc = do
+  ids <- packageModules root
+  sources <- traverse
+    (mid => readFile "\{root}/\{replaceAll "." "/" mid}.mdk")
+    (filter (/= "core") ids)
+  Ok (hash (join "\n" (rsrc :: csrc :: sources)))
 
 -- The source of the one-line-per-module entry a loader needs to reach [ids]; `core`
 -- is the auto-prelude and is not imported. Aliased, because a bare dotted import

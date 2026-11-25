@@ -1133,7 +1133,17 @@ linkedAgainst : (PackageInterface -> PackageInterface) ->
   String ->
   List (String, String) ->
   <IO, FileRead> Result String (PreparedVm, LinkCounts)
-linkedAgainst tweak loads source paths = do
+linkedAgainst = linkedFrom "test"
+
+-- As `linkedAgainst`, with [fingerprint] as the fingerprint of the sources the
+-- program is lowered from; the package is built with "test".
+linkedFrom : String ->
+  (PackageInterface -> PackageInterface) ->
+  List String ->
+  String ->
+  List (String, String) ->
+  <IO, FileRead> Result String (PreparedVm, LinkCounts)
+linkedFrom fingerprint tweak loads source paths = do
   (runtime, libraryFacts, libraryTrees) <- elaborateLibraries libraryModules
   artifact <- buildPackage "test" runtime libraryFacts [] libraryTrees
   let sources =
@@ -1155,6 +1165,7 @@ linkedAgainst tweak loads source paths = do
     (elab.erCore, elab.erModules)
   prepareLinkedVm
     (tweak artifact.packageInterface)
+    fingerprint
     "/lib"
     paths
     outputs
@@ -1273,3 +1284,10 @@ test "a program module taking a package module's name is refused" =
       ("b", "/lib/b.mdk"),
       ("app", "/work/app.mdk"),
     ])
+
+test "a package built from other stdlib sources than the program is lowered against is refused" =
+  expectErrContains
+    "package fingerprint test, sources fingerprint other"
+    (map
+      (_ => ())
+      (linkedFrom "other" untouched ["a", "b"] programBoth libraryPaths))

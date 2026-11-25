@@ -148,6 +148,9 @@ bindingIdentity coreName _ (Some (ModuleOrigin owner name)) =
 bindingIdentity coreName _ _ =
   Err ["package: binding `\{coreName}` has no declaring module"]
 
+-- What a binding's clauses make of it as an export: a value, or a function of
+-- the one arity all its clauses take.
+export
 bindingKind : String -> List CClause -> Result (List String) PackageBindingKind
 bindingKind name [] = Err ["package: binding `\{name}` has no clauses"]
 bindingKind _ [CClause [] _] = Ok PackageGlobal
