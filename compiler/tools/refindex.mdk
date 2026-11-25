@@ -98,7 +98,7 @@ import frontend.parser.{
 }
 import driver.loader.{
   loadProgramFilesLocatedCached,
-  moduleIdOfPath,
+  canonicalPathId,
 }
 import frontend.visibility.{
   explicitOverWild,
@@ -1778,15 +1778,13 @@ noOverride _ = None
 -- O(total project tokens); see test/diff_compiler_references_scaling.sh's
 -- `--project` measurement.
 --
--- Module id per file: `moduleIdOfPath [projectRoot] path` — the SAME
--- path-to-id function the entry-rooted loader itself uses (now exported from
--- `driver.loader`), so a file discovered by directory walk gets the IDENTICAL
--- BinderKey module prefix a sibling's `import <id>` would resolve to. This
--- does NOT replicate the loader's `[dependencies]` multi-root canonicalization
--- (`mintImported`) — a no-op for the common single-root
--- project (no declared deps), and out of scope for this fast-follow; a
--- declared-dependency project's cross-package aliasing is a documented
--- residual, not attempted here.
+-- Module key per file: the loader's own (`canonicalPathId`), with the project
+-- root as the one root, so a file discovered by directory walk gets the
+-- BinderKey module prefix a sibling's `import <id>` resolves to.  The index
+-- has no stdlib root and no declared dependencies: a file named like a stdlib
+-- module keeps its spelling here, since the index reads no stdlib module but
+-- the prelude, and a declared dependency's modules are not keyed under its
+-- name.
 
 -- Recursively enumerate every `.mdk` file under `root`, depth-first, skipping
 -- dot-entries (dotfiles/dot-dirs, e.g. `.git`) — mirrors
@@ -1839,7 +1837,7 @@ dropDotEntries (n :: rest)
 -- Every enumerated file paired with its loader-consistent module id.
 midPathsOf : String -> <IO> List (String, String)
 midPathsOf root =
-  map (path => (moduleIdOfPath [root] path, path)) (enumerateMdkFiles root)
+  map (path => (canonicalPathId [] [root] path, path)) (enumerateMdkFiles root)
 
 -- ── dependency-first ORDERING (the part `listDir` doesn't give you) ─────────
 --

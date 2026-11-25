@@ -78,7 +78,7 @@ dropPrefix k s = stringSlice k (stringLength s) s
 -- A dotted module ID maps to a nested path: split on `.`, join with `/`, append
 -- `.mdk` (mirrors loader.ml file_of_module_id).  A flat bare name (no `.`) →
 -- `[name]` → `name`, so `<root>/name.mdk` — unchanged from the flat behaviour.
-export
+-- Another module asks `moduleFileOf` instead.
 fileOfModuleId : String -> String -> String
 fileOfModuleId root modId =
   stringConcat [root, "/", joinSlash (splitOnChar "." modId), ".mdk"]
@@ -96,12 +96,9 @@ relUnderRoots (r :: rs) path =
   else
     relUnderRoots rs path
 
--- Exported for `refindex.mdk`'s whole-project index build (#254 Stage 1.1):
--- given the project root as the sole "root", it derives the SAME module id a
--- sibling file's `import <id>` would use to reach an enumerated file — so a
--- file discovered by directory walk (not by following an import edge) still
--- lands under the identical BinderKey namespace as the entry-rooted loader.
-export
+-- The dotted spelling of `path` below the first root containing it: the
+-- entry's spelling when it must be resolved like an import (`walkFromEntry`).
+-- Lossy, so it is never a module's key; another module asks `canonicalPathId`.
 moduleIdOfPath : List String -> String -> String
 moduleIdOfPath roots path =
   let rel = relUnderRoots roots path
@@ -765,20 +762,6 @@ revLookupRoot _ [] = None
 revLookupRoot cr ((n, dr) :: rest) =
   if canonicalizePath dr == cr then Some n else revLookupRoot cr rest
 
--- Does the candidate id `c` read back, under `deps`/`roots`, as the file at the
--- canonical path `cPath`?  `moduleIdOfPath` is lossy (`slashToDot` cannot tell
--- a dot in a directory name from a separator) and `findModuleFile` tries
--- dependency names first, so a candidate that does not read back names some
--- other file.
-canonRoundTrips : List (String, String) ->
-  List String ->
-  String ->
-  String ->
-  <IO> Bool
-canonRoundTrips deps roots c cPath = match findModuleFile deps roots c
-  None => False
-  Some (p2, _) => canonicalizePath p2 == cPath
-
 -- What a load mints ids against, fixed for the whole load so a file's id
 -- does not depend on which module imported it or in what order the roots are
 -- listed: the canonical stdlib root (the last root the load was given), the
@@ -919,40 +902,39 @@ otherRootHas own cPath s r =
     && fileExists p
     && canonicalizePath p /= cPath
 
--- Exported for the test driver (ARCH E-5, #1521/#1223) and its origin-agreement
--- probe: the id THIS FILE would receive if some OTHER module in the project
--- reached it through an unqualified import — `mintImported`'s search-root arm
--- (`searchHome`: the stdlib root, else the outermost containing root; round-trip guarded),
--- generalized from an import STRING to a raw file PATH, since a single-file test
--- target has no import spelling to canonicalize.
---
--- Plain `moduleIdOfPath roots path` (first-root) is NOT equivalent to this, and
--- that gap is exactly what #1223 still showed after a first pass at its fix used
--- `moduleIdOfPath` directly: the two conventions agree only when a project has
--- ONE root, and diverge the moment a target sits below its own `medaka.toml` —
--- `moduleIdOfPath` keeps the file's own directory (`paa`), while a sibling's
--- `import paa` is minted from the project root (`src.paa`).
---
--- Falls back to `moduleIdOfPath roots path` (the first-root convention the
--- entry's id keeps, `mintEntry`) when no root canonically contains the path, or
--- the canonical candidate does not round-trip back to this file.  It never
--- answers a `ModuleFile` key, so a target keyed by its path in the loaded
--- graph is not matched by this id (MedakaLang/medaka#5259).
+-- The key a load with `deps` and the search `roots` (the stdlib root last)
+-- gives the module in the file at `path` when an import reaches it: the
+-- mint's own answer, so a file whose dotted spelling names another module is
+-- keyed by its path here as the walk keys it.  This is how a module outside
+-- the loader turns a file into a key: a tool that enumerates files, and the
+-- test driver for a single-file target (MedakaLang/medaka#1223 keeps the
+-- entry's own first-root key, `mintEntry`).  A caller with one root and no
+-- stdlib passes that root alone; its files then keep their dotted spellings,
+-- except one with a dot in a segment.
 export
 canonicalPathId : List (String, String) -> List String -> String -> <IO> String
 canonicalPathId deps roots path =
+  let scope = mintScopeOf deps roots
   let cPath = canonicalizePath path
-  let fallback = moduleIdOfPath roots path
-  match searchHome (mintScopeOf deps roots) cPath
-    None => fallback
-    Some (_, cRoot) =>
-      let c = moduleIdOfPath [cRoot] cPath
-      if canonRoundTrips deps roots c cPath then c else fallback
+  match searchHome scope cPath
+    Some (_, cRoot) => moduleKey (mintImported scope deps cPath cRoot)
+    None => moduleKey (ModuleFile cPath)
+
+-- The file an `import` spelled `spelling` reads in a load with `deps` and the
+-- search `roots`: a declared dependency's module first, then the first root
+-- holding it.  This is how a module outside the loader turns a module name
+-- into a file.
+export
+moduleFileOf : List (String, String) ->
+  List String ->
+  String ->
+  <IO> Option String
+moduleFileOf deps roots spelling = map fst (findModuleFile deps roots spelling)
 
 -- The test-sibling relation: `path` is the sibling of the file `<dir>/<m>.mdk` exactly
 -- when it is `<dir>/<m>_test.mdk`, `m` does not itself end in `_test` (one level only),
 -- the subject exists, and both lie in one directory after `canonicalizePath` (so in
--- one project).  Answers the subject's canonical module id.  The relation is
+-- one project).  Answers the subject's key (`canonicalPathId`).  The relation is
 -- physical, never a module-id comparison: stdlib ids are bare names, so a user root's
 -- `net_test.mdk` is not the sibling of stdlib `net`.
 export

@@ -16,7 +16,9 @@
    not replace the `string` the stdlib's `json` imports, and an entry `a.b.mdk`
    importing `a.b` reads the nested `a/b.mdk` rather than itself
    (MedakaLang/medaka#1955). A user `core.mdk` entry is not the prelude, so
-   `run` checks it like any other file (MedakaLang/medaka#2811).
+   `run` checks it like any other file (MedakaLang/medaka#2811). A test
+   sibling of a user `list.mdk` sees its subject's private names, and a native
+   property over a type of that module fails naming its file.
 
    The verbs are spawned through `sh -c 'cd … && exec …'` because
    `test_process`'s spawn helpers take no working directory and the subject is
@@ -49,6 +51,8 @@ fixtureDirs t = [
   "\{t}/strmod",
   "\{t}/both/a",
   "\{t}/coremod",
+  "\{t}/sib",
+  "\{t}/npl",
 ]
 
 fixtureFiles : String -> List (String, String)
@@ -162,9 +166,54 @@ fixtureFiles t = [
   ),
   (
     "\{t}/both/a/b.mdk",
+    unlines
+      [
+        "export v : String",
+        "v = \"nested a/b.mdk\"",
+      ],
+  ),
+  -- A test sibling of a user module named like a stdlib module sees its
+  -- subject's private names.
+  ("\{t}/sib/medaka.toml", unlines ["[project]", "name = \"sib\""]),
+  (
+    "\{t}/sib/list.mdk",
     unlines [
-      "export v : String",
-      "v = \"nested a/b.mdk\"",
+      "export",
+      "double : Int -> Int",
+      "double x = helper x + helper x",
+      "helper : Int -> Int",
+      "helper x = x",
+    ],
+  ),
+  (
+    "\{t}/sib/list_test.mdk",
+    unlines
+      [
+        "import test.{expectEqual}",
+        "import list.{double, helper}",
+        "test \"helper is private\" = expectEqual 3 (helper 3)",
+        "test \"double\" = expectEqual 4 (double 2)",
+        "main = println (helper 5 + double 1)",
+      ],
+  ),
+  -- A property over a type of a module keyed by its path: the native probe
+  -- cannot import that module, and says so.
+  ("\{t}/npl/medaka.toml", unlines ["[project]", "name = \"npl\""]),
+  (
+    "\{t}/npl/list.mdk",
+    unlines [
+      "public export data Color = Red | Green deriving (Eq, Debug)",
+      "export",
+      "flip : Color -> Color",
+      "flip Red = Green",
+      "flip Green = Red",
+    ],
+  ),
+  (
+    "\{t}/npl/main.mdk",
+    unlines [
+      "import list.{Color(..), flip}",
+      "prop \"flip twice is identity\" (c : Color) = flip (flip c) == c",
     ],
   ),
 ]
@@ -265,6 +314,17 @@ expectRejected cmd args needle = match boundedVerb cmd args
       fail "`\{cmd}` exited \{intToString code} with stdout \{debug out}"
     else
       expectTextContainsAll [needle] err
+
+-- `cmd args` exits nonzero, and its output (stdout and stderr together)
+-- contains `needle`.
+expectFailsWith : String -> List String -> String -> <Exec, IO> Expectation
+expectFailsWith cmd args needle = match boundedVerb cmd args
+  Err e => fail "could not run `\{cmd}`: \{e}"
+  Ok (code, out, err) =>
+    if code == 0 then
+      fail "`\{cmd}` exited 0: \{out}\{err}"
+    else
+      expectTextContainsAll [needle] (out ++ err)
 
 -- `medaka <verb args…> <entry>` from `dir`; for `build`, the built binary's
 -- output.  Each prints exactly `expected`.
@@ -367,3 +427,19 @@ test "a user core.mdk entry is checked before run evaluates it (MedakaLang/medak
       (inDirArgs "\{t}/coremod" ["run", "--engine", "vm", "core.mdk"])
       "branches have different types",
   ])
+
+test "a test sibling of a user list.mdk sees its private names" = onFixtures
+  (t => expectAll [
+    expectOnEngines "\{t}/sib" "list_test.mdk" ["7"],
+    expectOkContains
+      "sh"
+      (inDirArgs "\{t}/sib" ["test", "list_test.mdk"])
+      "2/2 passed",
+  ])
+
+test "a native property over a type of a path-keyed module names that module" = onFixtures
+  (t =>
+    expectFailsWith
+      "sh"
+      (inDirArgs "\{t}/npl" ["test", "main.mdk"])
+      "the native probe cannot import `")

@@ -67,7 +67,7 @@ import support.util.{
 import support.path.{baseOf, chopExt}
 import support.stage_count.{stageExit}
 import driver.diagnostics.{projectEntrySchemes, freshLoad}
-import driver.loader.{moduleIdOfPath}
+import driver.loader.{canonicalPathId}
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import json.{Json(..), jObject, jArray}
 import set as S
@@ -1364,16 +1364,16 @@ isInternalExtern : DocEntry -> Bool
 isInternalExtern (DocEntry name _ _ _ _ _) =
   elem name internalExterns || elem name docOnlyExcluded
 
--- A page's name. A stdlib module is named by its import id, so
+-- A page's name. A stdlib module is named by its key, so
 -- `stdlib/crypto/hmac.mdk` is `crypto.hmac`; any other file keeps its
 -- basename. Both callers append the stdlib directory as the last root.
-docModuleName : List String -> String -> <FileRead> String
+docModuleName : List String -> String -> <IO> String
 docModuleName roots filename = match reverseL roots
   stdlibDir :: _ =>
     let dir = canonicalizePath stdlibDir
     let path = canonicalizePath filename
     if startsWith (dir ++ "/") path then
-      moduleIdOfPath [dir] path
+      canonicalPathId [] [dir] path
     else
       chopExt (baseOf filename)
   [] => chopExt (baseOf filename)

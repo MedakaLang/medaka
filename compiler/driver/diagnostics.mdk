@@ -117,7 +117,7 @@ import driver.loader.{
   availableModulesText,
   availableModulesHint,
   availableModuleIds,
-  fileOfModuleId,
+  moduleFileOf,
   modIdToPath,
   siblingSubjectId,
   readDeps,
@@ -237,10 +237,12 @@ sourcesMentioning _ _ [] = []
 sourcesMentioning root ids names = flatMap (sourceMentioning root names) ids
 
 sourceMentioning : String -> List String -> String -> <IO> List (String, String)
-sourceMentioning root names mid = match readFile (fileOfModuleId root mid)
-  Ok src =>
-    if any (n => isSome (stringIndexOf n src)) names then [(mid, src)] else []
-  Err _ => []
+sourceMentioning root names mid = match moduleFileOf [] [root] mid
+  None => []
+  Some file => match readFile file
+    Ok src =>
+      if any (n => isSome (stringIndexOf n src)) names then [(mid, src)] else []
+    Err _ => []
 
 -- (module id, which of `names` it exports) for each module source given, with
 -- modules that export none of them, or fail to parse, left out.
