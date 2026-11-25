@@ -210,10 +210,6 @@ in doubt, serial.
    loop's step 2 freshness CHECK before each. A fix that moves a golden gets
    the same by-name bless discipline.
 
-   In Codex, apply the adapter's implementation-tier rubric to each fix packet;
-   do not inherit the reviewer's Sol tier or upgrade solely because a finding
-   is S0. Name the unresolved decision if Sol is needed.
-
    ⚠️ **A one-line fix a previous fixer already located does NOT get its own
    dispatch.** Fold it into the packet still in flight, or make it yourself.
    Dispatch a fix when it needs a build and a judgment call; do it yourself
