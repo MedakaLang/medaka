@@ -111,6 +111,10 @@ twin of each for NULL.
   `sqlite3_bind_zeroblob`, since a NULL pointer would bind NULL.
 - NULL is decided by the column type before any read; a plain getter on NULL
   is `Mismatch`, its `Option` twin answers `None`.
+- A by-name getter on a name that two columns of the row carry (`SELECT 1 AS
+  a, 2 AS a`, a join of two tables on `id`) is `Range`, "column name a is
+  ambiguous"; read those cells by index. Names are compared exactly, so `a` and
+  `A` are two names.
 - A statement takes exactly one statement and exactly as many values as it has
   parameters (SQLite binds a missing one as NULL; this refuses it).
 
