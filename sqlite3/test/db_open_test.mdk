@@ -346,14 +346,14 @@ test "connection rows, memcheck" = withProbe "memcheck" runMemcheckIn
 
 -- # The files a program opens
 
--- The paths the strace row allows: the database and its journal, wal and shm
--- siblings, the directory it lives in, the entropy device, the loader's files
--- and shared libraries, /proc and /sys, and an anonymous temporary file.
+-- The names the strace row allows inside the case directory: the database and
+-- its journal, wal and shm siblings, and the directory itself.
 allowedNames : List String
 allowedNames = ["a.db", "a.db-journal", "a.db-wal", "a.db-shm", ".", ""]
 
 -- Whether `path` (as strace shows it) is in the allowed set for the case
--- directory `dir`.
+-- directory `dir`: `allowedNames`, the entropy device, the loader's files and
+-- shared libraries, /proc and /sys, and an anonymous temporary file.
 allowedPath : String -> String -> Bool
 allowedPath dir path =
   let rel = optionOr path (stripPrefix "\{dir}/" path)

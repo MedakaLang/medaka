@@ -5,8 +5,10 @@
    a command line built on this library uses. `Unsupported` (69) is the
    binding's own refusal; no SQLite call returns it. -}
 
--- One constructor per SQLite primary result code (sqlite3.h 3.46.1, lines
--- 448-473), plus `Unsupported` and `Other` for any other primary code.
+{- | The kind of a failure: one constructor per SQLite primary result code
+   (the table of primary result codes in `sqlite3.h`, version 3.46.1), plus
+   `Unsupported` for the binding's own refusals and `Other` for any other
+   code. -}
 public export data ErrorKind =
   | SqlError
   | Internal
@@ -70,8 +72,10 @@ primaryKind 26 = NotADatabase
 primaryKind 69 = Unsupported
 primaryKind p = Other p
 
--- The kind of a result code. An extended code reads as its primary code, the
--- low byte; a negative number is not a code and is kept as `Other`.
+{- | The kind of a result code.
+
+   An extended code reads as its primary code, the low byte; a negative number
+   is not a code and is kept as `Other`. -}
 export
 kindOf : Int -> ErrorKind
 kindOf n = if n < 0 then Other n else primaryKind (n % 256)
@@ -107,31 +111,33 @@ kindCode NotADatabase = 26
 kindCode Unsupported = 69
 kindCode (Other p) = p
 
--- A failure: its kind, the result code it came with (extended, for a SQLite
--- failure; the primary code, for a binding refusal) and its message.
+{- | A failure: its kind, the result code it came with (extended, for a SQLite
+   failure; the primary code, for a binding refusal) and its message. -}
 public export data DbError = DbError {
   kind : ErrorKind,
   code : Int,
   message : String,
 } deriving (Eq, Debug)
 
--- The primary result code of the error's kind.
+{- | The primary result code of the error's kind, the exit status a command
+   line built on this library uses. -}
 export
 resultCode : DbError -> Int
 resultCode e = kindCode e.kind
 
--- A failure SQLite reported with result code `code`.
+{- | The failure SQLite reported with result code `code` and this message. -}
 export
 fromCode : Int -> String -> DbError
 fromCode code message =
   DbError { kind = kindOf code, code = code, message = message }
 
--- A refusal the binding makes itself: its code is the kind's primary code.
+{- | A refusal the binding makes itself, with this kind and message; its code
+   is the kind's primary code. -}
 export
 bindingError : ErrorKind -> String -> DbError
 bindingError kind message =
   DbError { kind = kind, code = kindCode kind, message = message }
 
--- The message alone.
+-- Displays the message alone.
 export impl Display DbError where
   display e = e.message

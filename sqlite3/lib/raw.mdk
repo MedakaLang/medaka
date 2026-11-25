@@ -218,78 +218,89 @@ extern libcStrlen : Int -> <FFI "c/libc"> Int
 
 -- # Constants
 
--- | `SQLITE_OK`, `SQLITE_ROW` and `SQLITE_DONE`.
+{- | `SQLITE_OK`, the result code of success. -}
 export
 sqliteOk : I32
 sqliteOk = 0
 
+{- | `SQLITE_ROW`, the result of a step that has a row. -}
 export
 sqliteRow : I32
 sqliteRow = 100
 
+{- | `SQLITE_DONE`, the result of a step with no more rows. -}
 export
 sqliteDone : I32
 sqliteDone = 101
 
--- | `sqlite3_open_v2` flags.
+{- | `SQLITE_OPEN_READONLY`, a `sqlite3_open_v2` flag. -}
 export
 sqliteOpenReadOnly : I32
 sqliteOpenReadOnly = 1
 
+{- | `SQLITE_OPEN_READWRITE`, a `sqlite3_open_v2` flag. -}
 export
 sqliteOpenReadWrite : I32
 sqliteOpenReadWrite = 2
 
+{- | `SQLITE_OPEN_CREATE`, a `sqlite3_open_v2` flag. -}
 export
 sqliteOpenCreate : I32
 sqliteOpenCreate = 4
 
+{- | `SQLITE_OPEN_FULLMUTEX`, a `sqlite3_open_v2` flag. -}
 export
 sqliteOpenFullMutex : I32
 sqliteOpenFullMutex = 65536
 
+{- | `SQLITE_OPEN_NOFOLLOW`, a `sqlite3_open_v2` flag. -}
 export
 sqliteOpenNoFollow : I32
 sqliteOpenNoFollow = 16777216
 
+{- | `SQLITE_OPEN_EXRESCODE`, a `sqlite3_open_v2` flag. -}
 export
 sqliteOpenExResCode : I32
 sqliteOpenExResCode = 33554432
 
--- | Fundamental datatypes, as `sqlite3ColumnType` answers.
+{- | `SQLITE_INTEGER`, a fundamental datatype as `sqlite3ColumnType` answers. -}
 export
 sqliteInteger : I32
 sqliteInteger = 1
 
+{- | `SQLITE_FLOAT`, a fundamental datatype as `sqlite3ColumnType` answers. -}
 export
 sqliteFloat : I32
 sqliteFloat = 2
 
+{- | `SQLITE_TEXT`, a fundamental datatype as `sqlite3ColumnType` answers. -}
 export
 sqliteText : I32
 sqliteText = 3
 
+{- | `SQLITE_BLOB`, a fundamental datatype as `sqlite3ColumnType` answers. -}
 export
 sqliteBlob : I32
 sqliteBlob = 4
 
+{- | `SQLITE_NULL`, a fundamental datatype as `sqlite3ColumnType` answers. -}
 export
 sqliteNull : I32
 sqliteNull = 5
 
--- | `SQLITE_LIMIT_ATTACHED`, the cap on attached databases.
+{- | `SQLITE_LIMIT_ATTACHED`, the cap on attached databases. -}
 export
 sqliteLimitAttached : I32
 sqliteLimitAttached = 7
 
--- | The encoding argument of `sqlite3BindText64` for UTF-8 text.
+{- | The encoding argument of `sqlite3BindText64` for UTF-8 text. -}
 export
 sqliteUtf8 : U8
 sqliteUtf8 = 1
 
--- | The destructor argument that makes SQLite copy the bound bytes at once:
--- `SQLITE_TRANSIENT`. A borrowed `String` lives only for one call, so no other
--- destructor is meaningful from Medaka.
+{- | The destructor argument that makes SQLite copy the bound bytes at once:
+   `SQLITE_TRANSIENT`. A borrowed `String` lives only for one call, so no other
+   destructor is meaningful from Medaka. -}
 export
 sqliteTransient : Int
 sqliteTransient = -1
