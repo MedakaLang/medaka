@@ -20,10 +20,23 @@
    early when its operand is zero, red at `O0`. The real module, the
    accepted counterpart of each, is the clean row.
 
+   The `P256` row audits `lib.p256` (with `lib.field_p256`, `lib.words` and
+   `u32`) over `xcrypto/test/ct/p256_probe.mdk`, whose private keys are
+   tainted and whose peer points are public: `publicKey`, then `scalarMult`
+   and `infinityCheck` over `G`, `2G`, `-G` and `(0, sqrt b)`, `scalarMult`
+   of `n` with `G`, whose verdict is 1, and `scalarCheck` of 0, 1, `n - 1`
+   and `n`; never `sharedSecret`. The same four checks as the field's row
+   hold, and the verdicts are the ones the curve gives, whatever the library
+   says. Three mutants of the real ladder follow, each over a probe reduced
+   to the peer `G`, each red at `O0` and `O2`: the step choosing the sum or
+   the double by an `if` on the scalar bit, the step reading the sum or the
+   double from a two-element array at the bit, and the complete addition
+   returning its second operand when the first one's `Z` is zero.
+
    Runs natively: the audit spawns the compiler, clang and valgrind, and the
    interpreter binds no subprocess extern. -}
 import bytes as B
-import hex.{encode}
+import hex.{decode, encode}
 import lib.field_p256.{
   Fe256,
   add,
@@ -36,6 +49,18 @@ import lib.field_p256.{
   sub,
   toBytes,
 }
+import lib.p256.{
+  PrivateKey,
+  infinityCheck,
+  privateKeyFromBytes,
+  publicKey,
+  publicKeyBytes,
+  publicKeyFromBytes,
+  scalarCheck,
+  scalarMult,
+}
+import lib.refusal.{Refusal}
+import string.{replaceOnce, startsWith}
 import test.{Expectation, expectAll, expectEqual}
 import test_process.{underRoot}
 import testkit.ct_audit.{Level(..), Probe(..)}
@@ -43,6 +68,9 @@ import testkit.ct_rows.{
   Auditor, mutantAudit, primitiveRowWith, redAudit, stdoutLines
 }
 import u64 as U64
+import vartime.ec as E
+import vartime.ec.{Curve(..)}
+import vartime.nat as N
 
 -- # FieldP256
 
@@ -215,3 +243,193 @@ test "FieldP256 mutant: invert returning early on zero is red at O0" =
         "the early-return mutant at O0"
         ["O0:", "lib.field_p256.invert"]
         (audit O0))
+
+-- # P256
+
+p256Probe : Unit -> <Env "MEDAKA_ROOT"> Probe
+p256Probe () = Probe {
+  root = underRoot "xcrypto",
+  main = "test/ct/p256_probe.mdk",
+  audited = ["lib.p256", "lib.field_p256", "lib.words", "u32"],
+}
+
+{- | Byte `i` of the public pattern for `seed` that the P-256 probe computes,
+   written again here with the terms in another order, so a pattern that
+   drifted in one of them shows as an output mismatch. -}
+keyPattern : Int -> Int -> Int
+keyPattern seed i = (i * 37 + seed * 53 + 11) % 256
+
+-- | The probe's peer points, by label: `G`, `2G`, `-G` and `(0, sqrt b)`,
+-- whose y is the pure-Python value of `xcrypto/test/p256_test.mdk`.
+probePeers : List (String, B.Bytes)
+probePeers =
+  let g = E.generator P256
+  let root =
+    "04"
+      ++ "0000000000000000000000000000000000000000000000000000000000000000"
+      ++ "66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4"
+  [
+    ("G", E.pointToSec1 g),
+    ("2G", E.pointToSec1 (optionOrPanic "p256 peers" (E.add g g))),
+    ("-G", E.pointToSec1 (E.negate g)),
+    ("root", resultOrPanic "p256 peers" (decode root)),
+  ]
+
+-- | The order `n` of `G` and `n - 1`, as 32 bytes each.
+orderBytes : Int -> B.Bytes
+orderBytes less =
+  optionOrPanic
+    "p256 order"
+    (andThen (andThen (N.ofInt less) (N.sub (E.order P256))) (N.toBytesBE 32))
+
+-- | The keys `scalarCheck` runs on, with the verdict the range gives each.
+rangeRows : List (String, B.Bytes, Int)
+rangeRows = [
+  ("range.0", B.fromArrayAssumeByteDomain (arrayMake 32 0), 0),
+  (
+    "range.1",
+    B.fromArrayAssumeByteDomain
+      (arrayMakeWith 32 (i => if i == 31 then 1 else 0)),
+    1,
+  ),
+  ("range.n-1", orderBytes 1, 1),
+  ("range.n", orderBytes 0, 0),
+]
+
+-- | The probe's `out` line for the verdict `bit` of `label`.
+verdictOut : String -> Int -> String
+verdictOut label bit = "out \{label} \{intToString bit}"
+
+-- | The `out` line of `infinityCheck` of `scalarMult` of `key` and a peer.
+peerOut : PrivateKey -> (String, B.Bytes) -> Result Refusal String
+peerOut key (label, encoded) =
+  map
+    (peer => verdictOut "inf.\{label}" (infinityCheck (scalarMult key peer)))
+    (publicKeyFromBytes encoded)
+
+{- | The probe's `out` lines computed in this process, over the same public
+   inputs: what the declassified outputs of the tainted run must equal. -}
+p256Lines : Result Refusal (List String)
+p256Lines = do
+  key <- privateKeyFromBytes
+    (B.fromArrayAssumeByteDomain (arrayMakeWith 32 (keyPattern 1)))
+  peers <- traverse (peerOut key) probePeers
+  orderKey <- privateKeyFromBytes (orderBytes 0)
+  generator <- publicKeyFromBytes (E.pointToSec1 (E.generator P256))
+  ranges <- traverse
+    ((label, k, _) =>
+      map (rk => verdictOut label (scalarCheck rk)) (privateKeyFromBytes k))
+    rangeRows
+  let pub = publicKey key |> publicKeyBytes |> encode
+  Ok
+    (["out pub \{pub}"]
+      ++ peers
+      ++ [verdictOut "inf.n" (infinityCheck (scalarMult orderKey generator))]
+      ++ ranges)
+
+-- | The verdicts the curve gives: no peer product is infinity under the
+-- pattern key, `n G` is, and the range is 1 exactly on 1 and `n - 1`.
+curveVerdicts : List String
+curveVerdicts =
+  map (peer => verdictOut "inf.\{fst peer}" 0) probePeers
+    ++ [verdictOut "inf.n" 1]
+    ++ map ((label, _, bit) => verdictOut label bit) rangeRows
+
+-- | The taint lines the probe prints: two for `pub`, one for each verdict.
+p256TaintLines : Int
+p256TaintLines = 2 + length curveVerdicts
+
+{- | The probe ran `publicKey`, `scalarMult` and `infinityCheck` over each
+   peer under a tainted key, `scalarMult` of a tainted `n`, and
+   `scalarCheck` of four tainted keys. Both levels are clean, every output
+   has its taint lines, the collector did not run, the declassified outputs
+   equal the library's, and the verdicts are the curve's. -}
+test "P256: publicKey, scalarMult, infinityCheck and scalarCheck over tainted keys are clean at O0 and O2" = primitiveRowWith
+  "P256"
+  (p256Probe ())
+  p256Lines
+  (Ok p256TaintLines)
+  (o0 o2 => expectAll [
+    expectEqual
+      (Ok curveVerdicts)
+      (map
+        (filter (l => not (startsWith "out pub" l)))
+        (stdoutLines "out " o0)),
+    expectEqual
+      (Ok curveVerdicts)
+      (map (filter (l => not (startsWith "out pub" l))) (stdoutLines "out " o2)),
+  ])
+
+-- # Mutants of the real ladder
+
+{- | `mutantAudit` over the P-256 probe reduced to the peer `G`, with `edits`
+   made in `lib/p256.mdk`. -}
+ladderMutant : List (String, String) ->
+  (Auditor -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+ladderMutant edits grade =
+  mutantAudit
+    (p256Probe ())
+    [
+      "lib/words.mdk",
+      "lib/field_p256.mdk",
+      "lib/refusal.mdk",
+      "vartime/ec.mdk",
+      "vartime/nat.mdk",
+    ]
+    (replaceOnce
+      "peerLabels = [\"G\", \"2G\", \"-G\", \"root\"]"
+      "peerLabels = [\"G\"]")
+    "lib/p256.mdk"
+    edits
+    grade
+
+-- | The choice of one ladder step, as the real module writes it.
+stepChoice : String
+stepChoice = "  selectPoint (scalarBit k t) (pointAdd b doubled p) doubled\n"
+
+-- | A mutant's finding at `O0` and at `O2`, each in `lib.p256`.
+redAtBoth : String ->
+  Auditor ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+redAtBoth what audit = expectAll [
+  redAudit "\{what} at O0" ["O0:", "lib.p256"] (audit O0),
+  redAudit "\{what} at O2" ["O2:", "lib.p256"] (audit O2),
+]
+
+{- | The step adds `P` only when the bit is 1, by an `if` on it. Every step
+   of the probe's ladders runs it over a tainted bit. -}
+test "P256 mutant: the step choosing by an if on the scalar bit is red at O0 and O2" =
+  ladderMutant
+    [
+      (
+        stepChoice,
+        "  if scalarBit k t == 1 then pointAdd b doubled p else doubled\n",
+      ),
+    ]
+    (redAtBoth "the bit-if mutant")
+
+{- | The step reads the double or the sum from a two-element array at the
+   bit, the position a table lookup would read. -}
+test "P256 mutant: the step reading a two-element array at the scalar bit is red at O0 and O2" =
+  ladderMutant
+    [
+      (
+        stepChoice,
+        "  (arrayFromList [doubled, pointAdd b doubled p])[U64.toIntTruncating (scalarBit k t)]\n",
+      ),
+    ]
+    (redAtBoth "the array-read mutant")
+
+{- | The addition returns its second operand when the first is infinity. The
+   accumulator's `Z` is tainted from the first step whose bit is chosen, and
+   is zero until the first set bit. -}
+test "P256 mutant: the addition returning early when Z is zero is red at O0 and O2" =
+  ladderMutant
+    [
+      (
+        "pointAdd b p q =\n",
+        "pointAdd b p q = if F.isZero p.ptZ == 1 then q else pointAddFull b p q\n\npointAddFull : Fe256 -> Point -> Point -> Point\npointAddFull b p q =\n",
+      ),
+    ]
+    (redAtBoth "the early-exit mutant")

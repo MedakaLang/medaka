@@ -1,0 +1,364 @@
+{- | ECDH over P-256 (RFC 8446 § 4.2.8.2, § 7.4.2), and the key-agreement step
+   of TLS.
+
+   P-256 is `y^2 = x^3 - 3x + b` over the field of `lib.field_p256`, with a
+   generator `G` of prime order `n` and cofactor 1 (SP 800-186 § 3.2.1.3,
+   cited from memory: RFC 8446 is the only standard in the repository).
+   `publicKey k` is `k G`, `scalarMult k q` is `k Q` for the peer's point,
+   and `sharedSecret k q` is the x-coordinate of `k Q`, 32 big-endian bytes
+   with their leading zeros (§ 7.4.2), or `Err SharedPointAtInfinity` when
+   `k Q` is the point at infinity. A key schedule calls `sharedSecret`, never
+   `scalarMult`, which is exported for the vector test and the audit and
+   returns the unchecked value, as `lib.x25519.scalarMult` does.
+
+   A `PrivateKey` is 32 bytes, the big-endian scalar `k`, and
+   `privateKeyFromBytes` checks the length only, so a probe can build one
+   from tainted bytes. `scalarCheck` is 1 when `k` is in `[1, n - 1]` and 0
+   otherwise; a caller that makes keys keeps only those it gives 1. For a key
+   outside that range the module computes `(k mod n) G` and `(k mod n) Q`,
+   since `n Q` is infinity: the ladder reads all 256 bits of `k` whatever it
+   holds. The two 32-byte keys that are 0 modulo `n`, zero and `n` itself,
+   give infinity: `publicKey` then returns `04` and 64 zero bytes, which
+   `publicKeyFromBytes` refuses, and `sharedSecret` refuses every peer.
+
+   A `PublicKey` is a point on the curve with both coordinates below `p`,
+   held as its 65 bytes `04 || X || Y` (SEC 1 § 2.3.3, cited from memory),
+   which `publicKeyBytes` gives back. `publicKeyFromBytes` is the one way in
+   from a peer's bytes, the uncompressed form of § 4.2.8.2 only, and it
+   refuses, in this order: a length other than 65 (`WrongLength`); a first
+   byte other than `04` (`WrongByte`: `00`, the encoding of infinity, `02`
+   and `03`, compressed, `06` and `07`, hybrid, and any other); an `X` or a
+   `Y` not below `p` (`NotBelow`); a point off the curve (`NotOnCurve`). The
+   range check comes before the equation, which is read modulo `p`: `(p, y)`
+   satisfies it whenever `(0, y)` does. The 65-byte form cannot encode
+   infinity, and with cofactor 1 every point on the curve other than
+   infinity has order `n`, so these checks are the whole validation (SP
+   800-56A § 5.6.2.3, cited from memory). Every input of the validation is
+   public, so it computes in `lib.field_p256` and branches on the results.
+   A public key made by `publicKey` is not validated again.
+
+   `PrivateKey`, `PublicKey` and `SharedPoint` have no `impl` and no
+   `deriving`: `==`, `debug`, string interpolation and `hash` of one do not
+   type check.
+
+   # The group law
+
+   Inside, a point is projective `(X : Y : Z)` for the affine `(X / Z, Y /
+   Z)`, and infinity is `(0 : 1 : 0)`. `pointAdd` is the complete addition
+   of Renes, Costello and Batina (2016), Algorithm 4 for `a = -3`, cited from
+   memory and checked against affine addition by the tests: one formula,
+   with no case, for every pair of points on the curve, a point added to
+   itself and infinity on either side included. It costs 12
+   multiplications, 2 multiplications by `b` and 29 additions and
+   subtractions, with the steps of the paper regrouped into named products.
+
+   # The ladder
+
+   `k P` is 256 steps of double-and-add-always from bit 255 of `k` down to
+   bit 0, starting at infinity: each step doubles the accumulator by
+   `pointAdd`, adds `P` to the double, and keeps the sum when the bit is 1
+   and the double when it is 0, by `lib.field_p256.select` on each
+   coordinate. There is no window, no table of multiples, and no exit when
+   the accumulator is infinity or a `Z` is zero. The result returns to affine
+   coordinates by one inversion, `Z^(p - 2)`, which is zero for infinity, so
+   infinity's coordinates come out as zero; the infinity bit is
+   `lib.field_p256.isZero` of `Z`.
+
+   # Constant time
+
+   The private key is secret; the peer's point, every length and the bit
+   positions are public. Each step of the ladder runs the same two additions
+   whatever the bit, and the bit chooses only through `select`'s mask. The
+   bit is read through `lib.words.loadLE` at a public offset and a public
+   shift, so nothing indexes by a secret, and every field operation is
+   `lib.field_p256`'s, whose paragraph says the same of the limbs.
+   `scalarCheck` subtracts `n` from `k` byte by byte with a borrow chain in
+   `U32` and ors the bytes together; the verdict is the final borrow and the
+   negation of `lib.words.isZero` of the or, combined by `bitAnd`, with no
+   branch. The only branches on a value are in the validation, on public
+   points, and in `sharedSecret`.
+
+   `infinityCheck` is the audited verdict entry: it reads the bit
+   `scalarMult` computed. `sharedSecret` is the one place it is branched on,
+   the declassification point, in the exported wrapper that the audit does
+   not enter. An attacker learns from its result whether `k Q` was infinity,
+   which for a validated `Q` happens only for a key that is 0 modulo `n`.
+   Each secret-bearing entry carries `@noinline`, so an audit finds its
+   frame; so do the public-key constructor and accessor, which hold no
+   secret but which the probe calls. `xcrypto/test/constant_time_p256_test.mdk`
+   runs the audit over `xcrypto/test/ct/p256_probe.mdk`, which taints the
+   private key and calls `publicKey`, `scalarMult`, `scalarCheck` and
+   `infinityCheck`, never `sharedSecret`. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.field_p256 as F
+import lib.field_p256.{Fe256}
+import lib.refusal.{Refusal(..), exactLength}
+import lib.words.{isZero, loadLE}
+import u32 as U32
+import u64 as U64
+
+{- | A private key: the 32 bytes of the scalar `k`, big-endian. -}
+export data PrivateKey = PrivateKey Bytes
+
+{- | A public key: a point on the curve, not infinity, held as its 65 bytes
+   `04 || X || Y`. -}
+export data PublicKey = PublicKey Bytes
+
+{- | The product `k Q` of `scalarMult`: the 32 bytes of its affine
+   x-coordinate, zero for infinity, and its infinity bit. -}
+export data SharedPoint = SharedPoint { sharedX : Bytes, infinityBit : U64 }
+
+-- A projective point `(X : Y : Z)`, in Montgomery form.
+data Point = Point { ptX : Fe256, ptY : Fe256, ptZ : Fe256 }
+
+-- The length of a private key and of a coordinate.
+keyLength : Int
+keyLength = 32
+
+-- The length of an uncompressed point, `04 || X || Y`.
+pointLength : Int
+pointLength = 65
+
+-- The first byte of an uncompressed point (SEC 1 § 2.3.3).
+uncompressedByte : Int
+uncompressedByte = 4
+
+-- The highest bit of the scalar the ladder reads.
+topBit : Int
+topBit = 255
+
+-- 32 bytes from four rows of eight, the first row most significant.
+fromRows : Array Int -> Array Int -> Array Int -> Array Int -> Bytes
+fromRows a b c d = B.concat (map B.fromArrayAssumeByteDomain [a, b, c, d])
+
+-- The curve's `b`.
+curveB : Bytes
+curveB =
+  fromRows
+    [|0x5a, 0xc6, 0x35, 0xd8, 0xaa, 0x3a, 0x93, 0xe7|]
+    [|0xb3, 0xeb, 0xbd, 0x55, 0x76, 0x98, 0x86, 0xbc|]
+    [|0x65, 0x1d, 0x06, 0xb0, 0xcc, 0x53, 0xb0, 0xf6|]
+    [|0x3b, 0xce, 0x3c, 0x3e, 0x27, 0xd2, 0x60, 0x4b|]
+
+-- The x-coordinate of the generator.
+generatorX : Bytes
+generatorX =
+  fromRows
+    [|0x6b, 0x17, 0xd1, 0xf2, 0xe1, 0x2c, 0x42, 0x47|]
+    [|0xf8, 0xbc, 0xe6, 0xe5, 0x63, 0xa4, 0x40, 0xf2|]
+    [|0x77, 0x03, 0x7d, 0x81, 0x2d, 0xeb, 0x33, 0xa0|]
+    [|0xf4, 0xa1, 0x39, 0x45, 0xd8, 0x98, 0xc2, 0x96|]
+
+-- The y-coordinate of the generator.
+generatorY : Bytes
+generatorY =
+  fromRows
+    [|0x4f, 0xe3, 0x42, 0xe2, 0xfe, 0x1a, 0x7f, 0x9b|]
+    [|0x8e, 0xe7, 0xeb, 0x4a, 0x7c, 0x0f, 0x9e, 0x16|]
+    [|0x2b, 0xce, 0x33, 0x57, 0x6b, 0x31, 0x5e, 0xce|]
+    [|0xcb, 0xb6, 0x40, 0x68, 0x37, 0xbf, 0x51, 0xf5|]
+
+-- The order `n` of the generator.
+order : Bytes
+order =
+  fromRows
+    [|0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00|]
+    [|0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff|]
+    [|0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84|]
+    [|0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51|]
+
+-- Byte `j` of `bytes`, 0 the first, read through the word that holds it at
+-- a public offset and shift.
+byteAt : Bytes -> Int -> U32
+byteAt bytes j =
+  U32.bitAnd (U32.shiftRight (loadLE bytes (4 * (j / 4))) (8 * (j % 4))) 255
+
+{- | A `PrivateKey` from exactly 32 bytes, an `Err` for any other length. Its
+   value is not checked: `scalarCheck` says whether it is in `[1, n - 1]`. -}
+@noinline
+export
+privateKeyFromBytes : Bytes -> Result Refusal PrivateKey
+privateKeyFromBytes secret =
+  map PrivateKey (exactLength "P-256 private key" keyLength secret)
+
+{- | 1 when the key is in `[1, n - 1]` and 0 otherwise: `k - n` by a borrow
+   chain over the bytes, least significant first, borrows out exactly when
+   `k < n`, and the or of the bytes is zero exactly when `k` is. It reads
+   all 32 bytes and branches on none. -}
+@noinline
+export
+scalarCheck : PrivateKey -> Int
+scalarCheck (PrivateKey k) =
+  let (borrow, seen) =
+    fold
+      (acc j =>
+        let (b, s) = acc
+        let kj = byteAt k j
+        let step = kj + 256 - byteAt order j - b
+        (1 - U32.shiftRight step 8, U32.bitOr s kj))
+      (0, 0)
+      (map (keyLength - 1 - _) [0..=keyLength - 1])
+  U32.toInt (U32.bitAnd borrow (1 - isZero seen))
+
+-- The point at infinity.
+infinity : Point
+infinity = Point { ptX = F.zero, ptY = F.one, ptZ = F.zero }
+
+-- The point of the affine coordinates in the 32 bytes `x` and `y`.
+affinePoint : Bytes -> Bytes -> Point
+affinePoint x y =
+  Point { ptX = F.fromBytes x, ptY = F.fromBytes y, ptZ = F.one }
+
+{- | `p + q` by the complete addition of Renes, Costello and Batina (2016),
+   Algorithm 4 (`a = -3`), with `b` the curve's coefficient. -}
+pointAdd : Fe256 -> Point -> Point -> Point
+pointAdd b p q =
+  let xx = F.mul p.ptX q.ptX
+  let yy = F.mul p.ptY q.ptY
+  let zz = F.mul p.ptZ q.ptZ
+  let xy = F.sub (F.mul (F.add p.ptX p.ptY) (F.add q.ptX q.ptY)) (F.add xx yy)
+  let yz = F.sub (F.mul (F.add p.ptY p.ptZ) (F.add q.ptY q.ptZ)) (F.add yy zz)
+  let xz = F.sub (F.mul (F.add p.ptX p.ptZ) (F.add q.ptX q.ptZ)) (F.add xx zz)
+  let u = F.sub xz (F.mul b zz)
+  let u3 = F.add u (F.add u u)
+  let zSum = F.sub yy u3
+  let xSum = F.add yy u3
+  let zz3 = F.add zz (F.add zz zz)
+  let v = F.sub (F.sub (F.mul b xz) zz3) xx
+  let v3 = F.add v (F.add v v)
+  let w = F.sub (F.add xx (F.add xx xx)) zz3
+  Point {
+    ptX = F.sub (F.mul xSum xy) (F.mul yz v3),
+    ptY = F.add (F.mul xSum zSum) (F.mul w v3),
+    ptZ = F.add (F.mul yz zSum) (F.mul xy w),
+  }
+
+-- `p` when the low bit of `mask` is 1 and `q` when it is 0, coordinate by
+-- coordinate.
+selectPoint : U64 -> Point -> Point -> Point
+selectPoint mask p q = Point {
+  ptX = F.select mask p.ptX q.ptX,
+  ptY = F.select mask p.ptY q.ptY,
+  ptZ = F.select mask p.ptZ q.ptZ,
+}
+
+-- Bit `t` of the big-endian scalar `k`, 0 the least significant.
+scalarBit : Bytes -> Int -> U64
+scalarBit k t =
+  U64.fromU32
+    (U32.bitAnd (U32.shiftRight (byteAt k (keyLength - 1 - t / 8)) (t % 8)) 1)
+
+-- One step at bit `t`: double `r`, add `p` to the double, and keep the sum
+-- when the bit is 1.
+ladderStep : Fe256 -> Bytes -> Point -> Point -> Int -> Point
+ladderStep b k p r t =
+  let doubled = pointAdd b r r
+  selectPoint (scalarBit k t) (pointAdd b doubled p) doubled
+
+-- `k p` for the 32-byte big-endian `k`, by 256 steps whatever `k` holds.
+ladder : Bytes -> Point -> Point
+ladder k p =
+  let b = F.fromBytes curveB
+  fold (ladderStep b k p) infinity (map (topBit - _) [0..=topBit])
+
+-- The affine coordinates of `p`, zero for infinity.
+affineOf : Point -> (Fe256, Fe256)
+affineOf p =
+  let zInverse = F.invert p.ptZ
+  (F.mul p.ptX zInverse, F.mul p.ptY zInverse)
+
+{- | The public key of `k`: `k G`, as `04 || X || Y`. For a key that is 0
+   modulo `n` it is `04` and 64 zero bytes, which is not on the curve. -}
+@noinline
+export
+publicKey : PrivateKey -> PublicKey
+publicKey (PrivateKey k) =
+  let (x, y) = affineOf (ladder k (affinePoint generatorX generatorY))
+  PublicKey
+    (B.concat [
+      B.fromArrayAssumeByteDomain [|uncompressedByte|],
+      F.toBytes x,
+      F.toBytes y,
+    ])
+
+{- | The 65 bytes `04 || X || Y` of a public key. -}
+@noinline
+export
+publicKeyBytes : PublicKey -> Bytes
+publicKeyBytes (PublicKey bytes) = bytes
+
+-- Whether the 32 bytes `c` encode a value below `p`: only then is the
+-- canonical encoding of the residue `c` itself.
+belowPrime : Bytes -> Bool
+belowPrime c = F.toBytes (F.fromBytes c) == c
+
+-- Whether `(x, y)` satisfies `y^2 = x^3 - 3x + b`.
+onCurve : Bytes -> Bytes -> Bool
+onCurve xBytes yBytes =
+  let x = F.fromBytes xBytes
+  let y = F.fromBytes yBytes
+  let threeX = F.add x (F.add x x)
+  let rhs = F.add (F.sub (F.mul (F.square x) x) threeX) (F.fromBytes curveB)
+  F.isZero (F.sub (F.square y) rhs) == 1
+
+{- | The public key a peer's 65 bytes `04 || X || Y` encode, or the refusal
+   of the first check they fail: the length, the first byte, `X` and `Y`
+   below `p`, the curve's equation. -}
+@noinline
+export
+publicKeyFromBytes : Bytes -> Result Refusal PublicKey
+publicKeyFromBytes bytes =
+  if B.length bytes /= pointLength then
+    Err (WrongLength "a P-256 point" pointLength (B.length bytes))
+  else
+    let first = U32.toInt (byteAt bytes 0)
+    let x = B.sliceClamped 1 (1 + keyLength) bytes
+    let y = B.sliceClamped (1 + keyLength) pointLength bytes
+    if first /= uncompressedByte then
+      Err (WrongByte "the first byte of a P-256 point" uncompressedByte first)
+    else if not (belowPrime x) then
+      Err (NotBelow "the x coordinate of a P-256 point" "p")
+    else if not (belowPrime y) then
+      Err (NotBelow "the y coordinate of a P-256 point" "p")
+    else if not (onCurve x y) then
+      Err (NotOnCurve "P-256")
+    else
+      Ok (PublicKey bytes)
+
+{- | `k Q` for the peer's point `Q`, with no check of the result: its
+   x-coordinate and its infinity bit. A key schedule calls `sharedSecret`. -}
+@noinline
+export
+scalarMult : PrivateKey -> PublicKey -> SharedPoint
+scalarMult (PrivateKey k) (PublicKey q) =
+  let product =
+    ladder
+      k
+      (affinePoint
+        (B.sliceClamped 1 (1 + keyLength) q)
+        (B.sliceClamped (1 + keyLength) pointLength q))
+  SharedPoint {
+    sharedX = F.toBytes (F.mul product.ptX (F.invert product.ptZ)),
+    infinityBit = F.isZero product.ptZ,
+  }
+
+{- | The audited verdict of `sharedSecret`: 1 when the product is the point
+   at infinity, 0 otherwise. -}
+@noinline
+export
+infinityCheck : SharedPoint -> Int
+infinityCheck shared = U64.toIntTruncating shared.infinityBit
+
+{- | The shared secret of `k` and the peer's `Q`: the 32 bytes of the
+   x-coordinate of `k Q` (RFC 8446 § 7.4.2), or `Err SharedPointAtInfinity`
+   when `k Q` is infinity. The branch on the bit `infinityCheck` returns is
+   the declassification point of this module. -}
+export
+sharedSecret : PrivateKey -> PublicKey -> Result Refusal Bytes
+sharedSecret k q =
+  let shared = scalarMult k q
+  if infinityCheck shared == 1 then
+    Err SharedPointAtInfinity
+  else
+    Ok shared.sharedX

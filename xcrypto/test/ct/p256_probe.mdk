@@ -1,0 +1,133 @@
+{- | The constant-time probe for `lib.p256`, run by
+   `xcrypto/test/constant_time_p256_test.mdk` under `testkit.ct_audit`.
+
+   The private key is a public pattern computed here and tainted byte by byte
+   with `ctTaint`; every peer point stays public. It calls `publicKey` on the
+   key, then `scalarMult` and `infinityCheck` over the points `G`, `2G`, `-G`
+   (from `vartime.ec`) and `(0, sqrt b)`, the on-curve point with x zero. It
+   then runs `scalarMult` of a tainted `n` with `G`, whose product is
+   infinity, so the verdict bit takes both values over the run, and
+   `scalarCheck` of tainted keys 0, 1, `n - 1` and `n`. It never calls
+   `sharedSecret`, whose branch on the bit is the declassification point
+   (the module doc).
+
+   For `publicKey` it prints `taint pub.first <vbits>` and
+   `taint pub.last <vbits>` of the first byte of `X` and the last of `Y`
+   (the leading `04` is a constant), then `out pub <hex>` of a declassified
+   copy; for each verdict it prints `taint <label> <vbits>` and
+   `out <label> <bit>`. At the end it prints `gc <n>`. The test computes the
+   same outputs in its own process and compares. -}
+import bytes.{Bytes}
+import bytes as B
+import hex.{decode, encode}
+import lib.p256.{
+  PrivateKey,
+  infinityCheck,
+  privateKeyFromBytes,
+  publicKey,
+  publicKeyBytes,
+  publicKeyFromBytes,
+  scalarCheck,
+  scalarMult,
+}
+import u8 as U8
+import vartime.ec as E
+import vartime.ec.{Curve(..)}
+import vartime.nat as N
+
+extern ctTaint : Int -> <FFI "c"> Int
+extern ctDeclassify : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+
+-- | Byte `i` of the public pattern for `seed`.
+pattern : Int -> Int -> Int
+pattern seed i = (11 + 53 * seed + 37 * i) % 256
+
+-- | The peer points the probe runs, by label.
+peerLabels : List String
+peerLabels = ["G", "2G", "-G", "root"]
+
+-- | The 32 bytes of `sqrt b`, the y of the point `(0, sqrt b)`.
+rootOfB : Bytes
+rootOfB =
+  resultOrPanic
+    "p256_probe"
+    (decode "66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4")
+
+-- | The 65-byte encoding of the peer labelled `label`.
+peerBytes : String -> Bytes
+peerBytes label =
+  let g = E.generator P256
+  match label
+    "2G" => E.pointToSec1 (optionOrPanic "p256_probe" (E.add g g))
+    "-G" => E.pointToSec1 (E.negate g)
+    "root" => B.concat [
+      B.fromArrayAssumeByteDomain [|4|],
+      B.fromArrayAssumeByteDomain (arrayMake 32 0),
+      rootOfB,
+    ]
+    _ => E.pointToSec1 g
+
+-- | `bytes` with the low byte of every element marked undefined.
+taintedBytes : Bytes -> <FFI "c"> Bytes
+taintedBytes bytes = B.map (b => U8.truncate (ctTaint (U8.toInt b))) bytes
+
+-- | A private key from `bytes`, tainted.
+taintedKey : Bytes -> <FFI "c"> PrivateKey
+taintedKey bytes =
+  resultOrPanic "p256_probe" (privateKeyFromBytes (taintedBytes bytes))
+
+-- | The 32 big-endian bytes of `v`, below 2^256.
+scalarOf : N.Nat -> Bytes
+scalarOf v = optionOrPanic "p256_probe" (N.toBytesBE 32 v)
+
+-- | The keys `scalarCheck` runs on, by label: 0, 1, `n - 1` and `n`.
+rangeKeys : List (String, Bytes)
+rangeKeys =
+  let n = E.order P256
+  [
+    ("range.0", scalarOf N.zero),
+    ("range.1", scalarOf N.one),
+    ("range.n-1", scalarOf (optionOrPanic "p256_probe" (N.sub n N.one))),
+    ("range.n", scalarOf n),
+  ]
+
+declassifyByte : U8 -> <FFI "c"> U8
+declassifyByte b = U8.truncate (ctDeclassify (U8.toInt b))
+
+-- | The taint of the first byte of `X` and the last of `Y` of an encoded
+-- point, then its hex.
+report : String -> Bytes -> <IO, FFI "c"> Unit
+report label encoded =
+  println "taint \{label}.first \{ctVbits (U8.toInt encoded[1])}"
+  println "taint \{label}.last \{ctVbits (U8.toInt encoded[64])}"
+  println "out \{label} \{encode (B.map declassifyByte encoded)}"
+
+-- | The taint of a verdict bit, then the bit declassified.
+reportBit : String -> Int -> <IO, FFI "c"> Unit
+reportBit label bit =
+  println "taint \{label} \{ctVbits bit}"
+  println "out \{label} \{ctDeclassify bit}"
+
+-- | `scalarMult` of the key and the peer `label`, then `infinityCheck`.
+runPeer : PrivateKey -> String -> <IO, FFI "c"> Unit
+runPeer key label =
+  let peer = resultOrPanic "p256_probe" (publicKeyFromBytes (peerBytes label))
+  reportBit "inf.\{label}" (infinityCheck (scalarMult key peer))
+
+main : <IO, FFI "c*"> Unit
+main =
+  let gc0 = ctGcCount 0
+  let secret = B.fromArrayAssumeByteDomain (arrayMakeWith 32 (pattern 1))
+  let key = taintedKey secret
+  report "pub" (publicKeyBytes (publicKey key))
+  each (runPeer key) peerLabels
+  let generator =
+    resultOrPanic "p256_probe" (publicKeyFromBytes (peerBytes "G"))
+  reportBit
+    "inf.n"
+    (infinityCheck
+      (scalarMult (taintedKey (scalarOf (E.order P256))) generator))
+  each ((label, k) => reportBit label (scalarCheck (taintedKey k))) rangeKeys
+  println "gc \{ctGcCount 0 - gc0}"

@@ -1,0 +1,696 @@
+{- | `lib.p256` against `vartime.ec`, against the vendored Wycheproof ECDH
+   suites, against pure-Python affine arithmetic, and against hostile input.
+
+   `vartime.ec` is the independent oracle: Jacobian coordinates, other
+   formulas and `vartime.nat` numbers, sharing nothing with the library but
+   the curve. `publicKey` and `scalarMult` are graded against its `mulAdd`
+   over a grid of scalars (1, 2, 3, `n - 1`, `n - 2`, 2^255, zero, `n`,
+   `n + 1`, `2^256 - 1`, low and high Hamming weight, byte patterns) and of
+   points (`G`, `2G`, `-G`, `(0, sqrt b)`, two multiples of `G` by pattern
+   scalars). A product the oracle calls infinity must give the infinity bit
+   and `Err SharedPointAtInfinity`, any other its x-coordinate. Every refusal
+   class of `publicKeyFromBytes` is graded beside an accepted point, and
+   each answer is also held to `vartime.ec.pointFromSec1`'s, whose checks
+   come in the same order.
+
+   `ecdh_secp256r1_ecpoint_test.json` is graded whole: a `valid` case must
+   give `Ok shared` from `sharedSecret`, and an `acceptable` (the compressed
+   public key) or `invalid` case must be refused by `publicKeyFromBytes`
+   with `vartime.ec`'s refusal. A private key is normalised to 32 bytes: one
+   leading `00` sign byte dropped, a shorter one padded on the left.
+   `ecdh_secp256r1_test.json` gives its public keys as SubjectPublicKeyInfo:
+   a case whose key is the plain named-curve prefix and 65 bytes is graded
+   the same on those 65 bytes, and every other case is counted as not
+   graded, since a TLS key share is a bare point. Every count is the suite's
+   own, by filter.
+
+   The Python row holds four values computed by plain Python integers with
+   affine double-and-add, independent of any cryptographic library: the
+   public key of `k1`, the shared x of `k1` and `k2 G`, and `sqrt b`:
+
+   ```
+   python3 -I -c '
+   p=2**256-2**224+2**192+2**96-1
+   b=0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b
+   G=(0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296,0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5)
+   def add(P,Q):
+       if P is None: return Q
+       if Q is None: return P
+       if P[0]==Q[0] and (P[1]+Q[1])%p==0: return None
+       l=((3*P[0]*P[0]-3)*pow(2*P[1],-1,p) if P==Q else (Q[1]-P[1])*pow(Q[0]-P[0],-1,p))%p
+       x=(l*l-P[0]-Q[0])%p
+       return (x,(l*(P[0]-x)-P[1])%p)
+   def mul(k,P):
+       R=None
+       for i in reversed(range(256)):
+           R=add(R,R)
+           if k>>i&1: R=add(R,P)
+       return R
+   k1=int("0123456789abcdef"*4,16); k2=int("fedcba9876543210"*4,16)
+   A=mul(k1,G); S=mul(k1,mul(k2,G))
+   [print(format(v,"064x")) for v in (A[0],A[1],S[0],pow(b,(p+1)//4,p))]'
+   ```
+
+   The rest: `privateKeyFromBytes` refuses every length but 32,
+   `scalarCheck` is 1 exactly on `[1, n - 1]`, the table-free rule finds
+   nothing in the module, one row times `publicKey` against `x25519`'s in
+   the same process, and the must-refuse fixture for `PrivateKey`,
+   `PublicKey` and `SharedPoint`. A failure names the rows that disagree,
+   never a 32-byte value. The file reads the vendored suites and spawns
+   `medaka`, so it runs natively. -}
+import bytes.{Bytes}
+import bytes as B
+import hex.{decode}
+import lib.p256.{
+  infinityCheck,
+  privateKeyFromBytes,
+  publicKey,
+  publicKeyBytes,
+  publicKeyFromBytes,
+  scalarCheck,
+  scalarMult,
+  sharedSecret,
+}
+import lib.refusal.{Refusal(..)}
+import lib.x25519 as X
+import test.{expectAll, expectEqual, expectLessThan, expectNoFindings}
+import test_process.{underRoot}
+import testkit.aes_reference.{declLabel, parseOf, tableFree}
+import testkit.scratch.{
+  MustRefuse(..), arithmeticInterfaces, forbiddenInterfaces, mustRefuse
+}
+import testkit.timing.{bestOf}
+import testkit.wycheproof.{
+  Case(..),
+  Suite(..),
+  Verdict(..),
+  caseAt,
+  hexField,
+  loadCases,
+  loadSuite,
+  strided,
+  suitePath,
+  zeros,
+}
+import vartime.ec as E
+import vartime.ec.{Curve(..), Point}
+import vartime.nat as N
+
+-- # Values
+
+-- | The bytes a hex string writes; a bad string is the test's own bug.
+unhex : String -> Bytes
+unhex text = resultOrPanic "p256_test" (decode text)
+
+-- | The bytes of the public byte values `vs`.
+bytesOf : List Int -> Bytes
+bytesOf vs = B.fromArrayAssumeByteDomain (arrayFromList vs)
+
+-- | `v` as 32 big-endian bytes; a value from 2^256 up is the test's own bug.
+scalarOf : N.Nat -> Bytes
+scalarOf v =
+  optionOrPanic "p256_test: a scalar is not below 2^256" (N.toBytesBE 32 v)
+
+-- | `v - d` for a `v` at least `d`.
+less : N.Nat -> Int -> N.Nat
+less v d =
+  optionOrPanic
+    "p256_test: a difference is negative"
+    (andThen (N.ofInt d) (N.sub v))
+
+-- | The small number `v` as a scalar.
+small : Int -> Bytes
+small v = scalarOf (optionOrPanic "p256_test: a negative scalar" (N.ofInt v))
+
+-- | The order `n` of `G`, as `vartime.ec` gives it.
+order : N.Nat
+order = E.order P256
+
+generator : Point
+generator = E.generator P256
+
+-- | The 65 bytes `04 || X || Y` of a point.
+encoded : Point -> Bytes
+encoded = E.pointToSec1
+
+-- | The 32 bytes of a point's x-coordinate.
+xOf : Point -> Bytes
+xOf pt = B.sliceClamped 1 33 (encoded pt)
+
+-- | The 32 bytes of a point's y-coordinate.
+yOf : Point -> Bytes
+yOf pt = B.sliceClamped 33 65 (encoded pt)
+
+-- | `p`: the y-coordinates of `G` and `-G` sum to it.
+prime : Bytes
+prime =
+  scalarOf
+    (N.add
+      (N.fromBytesBE (yOf generator))
+      (N.fromBytesBE (yOf (E.negate generator))))
+
+-- | `sqrt b`, the y of the point with x zero: the Python row's last value.
+rootOfB : Bytes
+rootOfB =
+  unhex "66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4"
+
+-- | `04 || x || y`.
+uncompressed : Bytes -> Bytes -> Bytes
+uncompressed x y = B.concat [bytesOf [4], x, y]
+
+-- | The point a SEC 1 encoding gives `vartime.ec`; a refused one is the
+-- test's own bug.
+pointOf : Bytes -> Point
+pointOf b = resultOrPanic "p256_test" (mapErr display (E.pointFromSec1 P256 b))
+
+-- | `k P` by the oracle, or `None` for infinity.
+oracleMult : Bytes -> Point -> Option Point
+oracleMult k pt = E.mulAdd (N.fromBytesBE k) pt N.zero pt
+
+-- | The finding `what` when `ok` is `False`.
+mismatch : String -> Bool -> List String
+mismatch what ok = if ok then [] else [what]
+
+-- # The grid
+
+-- | The scalars of the grid, with their names.
+scalars : List (String, Bytes)
+scalars = [
+  ("1", small 1),
+  ("2", small 2),
+  ("3", small 3),
+  ("n-1", scalarOf (less order 1)),
+  ("n-2", scalarOf (less order 2)),
+  ("2^255", B.concat [bytesOf [0x80], zeros 31]),
+  ("0", zeros 32),
+  ("n", scalarOf order),
+  ("n+1", scalarOf (N.add order N.one)),
+  ("2^256-1", strided 0xff 0 32),
+  (
+    "2^256-1-2^200",
+    B.concat [strided 0xff 0 6, bytesOf [0xfe], strided 0xff 0 25],
+  ),
+  ("2^255-1", B.concat [bytesOf [0x7f], strided 0xff 0 31]),
+  ("2^128+1", B.concat [zeros 15, bytesOf [1], zeros 15, bytesOf [1]]),
+  ("5a..", strided 0x5a 0 32),
+  ("pattern 01/37", strided 0x01 37 32),
+  ("pattern c3/211", strided 0xc3 211 32),
+]
+
+-- | The points of the grid, with their names.
+points : List (String, Point)
+points = [
+  ("G", generator),
+  (
+    "2G",
+    optionOrPanic "p256_test: 2G is infinity" (E.add generator generator),
+  ),
+  ("-G", E.negate generator),
+  ("(0, sqrt b)", pointOf (uncompressed (zeros 32) rootOfB)),
+  (
+    "(37/101) G",
+    optionOrPanic
+      "p256_test: a multiple is infinity"
+      (oracleMult (strided 0x37 101 32) generator),
+  ),
+  (
+    "(e1/13) G",
+    optionOrPanic
+      "p256_test: a multiple is infinity"
+      (oracleMult (strided 0xe1 13 32) generator),
+  ),
+]
+
+-- | The findings of `publicKey` of `k` against the oracle's `k G`, which is
+-- `04` and 64 zero bytes for infinity.
+publicFindings : (String, Bytes) -> List String
+publicFindings (name, k) = match privateKeyFromBytes k
+  Err _ => ["\{name}: the private key was refused"]
+  Ok key =>
+    let want = match oracleMult k generator
+      Some pt => encoded pt
+      None => uncompressed (zeros 32) (zeros 32)
+    mismatch "\{name} G" (publicKeyBytes (publicKey key) == want)
+
+-- | The findings of `scalarMult` and `sharedSecret` of `k` and `Q` against
+-- the oracle's `k Q`.
+multFindings : (String, Bytes) -> (String, Point) -> List String
+multFindings (kName, k) (qName, q) =
+  let name = "\{kName} * \{qName}"
+  match (privateKeyFromBytes k, publicKeyFromBytes (encoded q))
+    (Ok key, Ok peer) =>
+      let bit = infinityCheck (scalarMult key peer)
+      let answer = sharedSecret key peer
+      match oracleMult k q
+        Some pt =>
+          mismatch "\{name}: the infinity bit is set" (bit == 0)
+            ++ mismatch "\{name}: the shared x differs" (answer == Ok (xOf pt))
+        None =>
+          mismatch "\{name}: the infinity bit is clear" (bit == 1)
+            ++ mismatch
+              "\{name}: infinity was not refused"
+              (answer == Err SharedPointAtInfinity)
+    _ => ["\{name}: a key or the point was refused"]
+
+test "the grid holds scalars from n up, a zero and points" = expectAll [
+  expectEqual
+    [True, True, True]
+    [
+      any (s => N.fromBytesBE (snd s) >= order) scalars,
+      any (s => snd s == zeros 32) scalars,
+      length points > 3,
+    ],
+]
+
+test "publicKey equals vartime.ec's k G over the grid's scalars" =
+  expectNoFindings "publicKey" (Ok (flatMap publicFindings scalars))
+
+test "scalarMult and sharedSecret equal vartime.ec's k Q over every scalar and point of the grid" =
+  expectNoFindings
+    "scalarMult"
+    (Ok (flatMap (k => flatMap (multFindings k) points) scalars))
+
+-- | The shared secret each side computes from its own key and the other's
+-- public key.
+exchanged : Bytes ->
+  Bytes ->
+  Result Refusal (Result Refusal Bytes, Result Refusal Bytes)
+exchanged a b = do
+  ka <- privateKeyFromBytes a
+  kb <- privateKeyFromBytes b
+  Ok (sharedSecret ka (publicKey kb), sharedSecret kb (publicKey ka))
+
+test "two sides of an exchange compute the same shared secret" =
+  let agreed =
+    map
+      (pair =>
+        match exchanged (strided (fst pair) 29 32) (strided (snd pair) 31 32)
+          Ok (Ok x, Ok y) => x == y
+          _ => False)
+      [(1, 2), (0x80, 0xfe)]
+  expectEqual [True, True] agreed
+
+-- # The Python row
+
+pythonRows : List (String, Bool)
+pythonRows =
+  let k1 =
+    privateKeyFromBytes
+      (unhex "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+  let k2 =
+    privateKeyFromBytes
+      (unhex "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210")
+  let x1 =
+    unhex "d8cd12ea5c67f2f8a00c1124893edcfa6754c4d6cede6be13bdf2295c810a97f"
+  let y1 =
+    unhex "a5a89d2d2a360c0ca9a4d6c7c9ed4b28d3e199d6627f2e696d689c310a5b0f48"
+  let shared =
+    unhex "ea02474f30463aec881615af76abb4d32f982066fc37576a15e7bfc395921ff2"
+  [
+    (
+      "k1 G",
+      map (k => publicKeyBytes (publicKey k)) k1 == Ok (uncompressed x1 y1),
+    ),
+    (
+      "x of k1 k2 G",
+      andThen
+          (do
+            a <- k1
+            b <- k2
+            Ok (sharedSecret a (publicKey b)))
+          identity
+        == Ok shared,
+    ),
+    (
+      "(0, sqrt b) is on the curve",
+      isOk (publicKeyFromBytes (uncompressed (zeros 32) rootOfB)),
+    ),
+  ]
+
+test "a public key, a shared secret and sqrt b equal pure-Python values" =
+  expectNoFindings
+    "Python"
+    (Ok (flatMap (row => mismatch (fst row) (snd row)) pythonRows))
+
+-- # Point validation
+
+-- | A point refusal or acceptance, as `Unit` on acceptance.
+verdictOf : Result Refusal a -> Result Refusal Unit
+verdictOf r = map (_ => ()) r
+
+wrongLength : Int -> Result Refusal Unit
+wrongLength n = Err (WrongLength "a P-256 point" 65 n)
+
+wrongByte : Int -> Result Refusal Unit
+wrongByte b = Err (WrongByte "the first byte of a P-256 point" 4 b)
+
+-- | `G`'s coordinates with the first byte `b`.
+prefixed : Int -> Bytes
+prefixed b = B.concat [bytesOf [b], xOf generator, yOf generator]
+
+{- | The rows of C03's classes and their accepted counterparts: each input
+   with the answer `publicKeyFromBytes` must give. -}
+validationRows : List (String, Bytes, Result Refusal Unit)
+validationRows =
+  let gx = xOf generator
+  let gy = yOf generator
+  let flipped = B.concat [B.take 31 gy, bytesOf [bitXor 1 (B.toArray gy)[31]]]
+  [
+    ("G uncompressed", encoded generator, Ok ()),
+    ("(0, sqrt b)", uncompressed (zeros 32) rootOfB, Ok ()),
+    ("compressed 02", B.concat [bytesOf [2], gx], wrongLength 33),
+    ("compressed 03", B.concat [bytesOf [3], gx], wrongLength 33),
+    ("infinity 00", bytesOf [0], wrongLength 1),
+    ("64 bytes X || Y", B.concat [gx, gy], wrongLength 64),
+    ("66 bytes", B.concat [encoded generator, bytesOf [0]], wrongLength 66),
+    ("first byte 00", prefixed 0, wrongByte 0),
+    ("first byte 02", prefixed 2, wrongByte 2),
+    ("first byte 03", prefixed 3, wrongByte 3),
+    ("hybrid 06", prefixed 6, wrongByte 6),
+    ("hybrid 07", prefixed 7, wrongByte 7),
+    ("first byte ff", prefixed 0xff, wrongByte 0xff),
+    (
+      "X = p",
+      uncompressed prime gy,
+      Err (NotBelow "the x coordinate of a P-256 point" "p"),
+    ),
+    (
+      "Y = p",
+      uncompressed gx prime,
+      Err (NotBelow "the y coordinate of a P-256 point" "p"),
+    ),
+    (
+      "X = p, Y = sqrt b",
+      uncompressed prime rootOfB,
+      Err (NotBelow "the x coordinate of a P-256 point" "p"),
+    ),
+    ("(0, 0)", uncompressed (zeros 32) (zeros 32), Err (NotOnCurve "P-256")),
+    (
+      "Y with its low bit flipped",
+      uncompressed gx flipped,
+      Err (NotOnCurve "P-256"),
+    ),
+  ]
+
+test "publicKeyFromBytes refuses each class of C03 in order and accepts its counterparts" =
+  expectEqual
+    (map ((name, _, want) => (name, want)) validationRows)
+    (map
+      ((name, input, _) => (name, verdictOf (publicKeyFromBytes input)))
+      validationRows)
+
+test "publicKeyFromBytes answers every validation row as vartime.ec's pointFromSec1 does" =
+  expectNoFindings
+    "vartime.ec"
+    (Ok
+      (flatMap
+        ((name, input, _) =>
+          mismatch
+            name
+            (verdictOf (publicKeyFromBytes input)
+              == verdictOf (E.pointFromSec1 P256 input)))
+        validationRows))
+
+test "publicKeyBytes gives back the 65 bytes of an accepted point" =
+  expectEqual
+    (Ok (encoded generator))
+    (map publicKeyBytes (publicKeyFromBytes (encoded generator)))
+
+-- # Private keys
+
+-- | Whether `privateKeyFromBytes` accepts `n` public bytes.
+acceptsLength : Int -> Bool
+acceptsLength n = isOk (privateKeyFromBytes (strided 1 7 n))
+
+test "a private key of 32 bytes is the only one accepted" = expectAll [
+  expectEqual [32] (filter acceptsLength [0..=100]),
+  expectEqual
+    [
+      Err (WrongLength "P-256 private key" 32 0),
+      Err (WrongLength "P-256 private key" 32 31),
+      Err (WrongLength "P-256 private key" 32 33),
+    ]
+    (map (n => verdictOf (privateKeyFromBytes (zeros n))) [0, 31, 33]),
+]
+
+test "scalarCheck is 1 for 1 and n - 1 and 0 for 0, n, n + 1 and 2^256 - 1" =
+  let keys = [
+    small 1,
+    scalarOf (less order 1),
+    scalarOf (less order 2),
+    zeros 32,
+    scalarOf order,
+    scalarOf (N.add order N.one),
+    strided 0xff 0 32,
+  ]
+  expectEqual
+    [Ok 1, Ok 1, Ok 1, Ok 0, Ok 0, Ok 0, Ok 0]
+    (map (k => map scalarCheck (privateKeyFromBytes k)) keys)
+
+test "the shared point at infinity displays as such" =
+  expectEqual
+    "the shared point is the point at infinity"
+    (display SharedPointAtInfinity)
+
+-- # The Wycheproof suites
+
+ecpointSuite : String
+ecpointSuite = "ecdh_secp256r1_ecpoint_test.json"
+
+spkiSuite : String
+spkiSuite = "ecdh_secp256r1_test.json"
+
+-- | The DER SubjectPublicKeyInfo header of a P-256 key: the algorithm
+-- id-ecPublicKey with the named curve prime256v1, then the BIT STRING
+-- of the 65-byte point.
+spkiPrefix : Bytes
+spkiPrefix = unhex "3059301306072a8648ce3d020106082a8648ce3d030107034200"
+
+-- | How `publicKeyFromBytes` and `sharedSecret` answered a case.
+data Outcome = Agreed | Refused deriving (Eq, Debug)
+
+-- | A case's verdict, how it was answered, and its findings.
+data Graded = Graded {
+  suiteVerdict : Verdict,
+  outcome : Outcome,
+  problems : List String,
+}
+
+-- | The 32 bytes of a suite's private key: one leading `00` sign byte
+-- dropped, a shorter key padded with zeros on the left.
+privateOf : Bytes -> Result String Bytes
+privateOf raw =
+  let n = B.length raw
+  if n == 33 && B.take 1 raw == zeros 1 then
+    Ok (B.drop 1 raw)
+  else if n <= 32 then
+    Ok (B.concat [zeros (32 - n), raw])
+  else
+    Err "a private key of \{intToString n} bytes"
+
+-- | The answer to case `c` whose peer point is `point`.
+gradeOn : Case -> Bytes -> Result String Graded
+gradeOn c point = do
+  secret <- andThen (hexField "private" c.fields) privateOf
+  shared <- hexField "shared" c.fields
+  key <- mapErr display (privateKeyFromBytes secret)
+  let peer = publicKeyFromBytes point
+  let at = caseAt c
+  let graded outcome problems = Ok Graded {
+    suiteVerdict = c.verdict,
+    outcome = outcome,
+    problems = problems,
+  }
+  match (c.verdict, peer)
+    (Valid, Ok q) =>
+      graded
+        Agreed
+        (mismatch
+          "\{at}: sharedSecret differs from shared"
+          (sharedSecret key q == Ok shared))
+    (Valid, Err _) => graded Refused ["\{at}: a valid point was refused"]
+    (_, Err _) =>
+      graded
+        Refused
+        (mismatch
+          "\{at}: the refusal differs from vartime.ec's"
+          (verdictOf peer == verdictOf (E.pointFromSec1 P256 point)))
+    (_, Ok _) =>
+      graded Agreed ["\{at}: a point that must be refused was accepted"]
+
+-- | The outcome a case of verdict `v` must have.
+wanted : Verdict -> Outcome
+wanted Valid = Agreed
+wanted _ = Refused
+
+-- | For each verdict, how many cases of it have its wanted outcome.
+classCounts : List Graded -> List Int
+classCounts gs =
+  map
+    (v => count (g => g.suiteVerdict == v && g.outcome == wanted v) gs)
+    [Valid, Acceptable, Invalid]
+
+-- | For each verdict, how many of `cases` have it.
+verdictCounts : List Case -> List Int
+verdictCounts cases =
+  map (v => count (c => c.verdict == v) cases) [Valid, Acceptable, Invalid]
+
+test "every case of ecdh_secp256r1_ecpoint_test.json is graded: valid agreed, acceptable and invalid refused" =
+  let cases = map (rows => map snd rows) (loadCases ecpointSuite)
+  let graded = andThen cases (cs =>
+    traverse (c => andThen (hexField "public" c.fields) (gradeOn c)) cs)
+  expectAll [
+    expectEqual (map verdictCounts cases) (map classCounts graded),
+    expectEqual
+      (map (s => s.declaredCount) (loadSuite (suitePath ecpointSuite)))
+      (map length graded),
+    expectNoFindings "ecpoint vectors" (map (flatMap (g => g.problems)) graded),
+  ]
+
+-- | The 65-byte point of a case's SubjectPublicKeyInfo when it is the plain
+-- named-curve prefix and a point of that length, else `None`.
+plainPoint : Case -> Result String (Option Bytes)
+plainPoint c = map pointAfterPrefix (hexField "public" c.fields)
+
+-- | The bytes after `spkiPrefix` when `spki` is it and 65 more bytes.
+pointAfterPrefix : Bytes -> Option Bytes
+pointAfterPrefix spki =
+  let width = B.length spkiPrefix
+  let plain = B.length spki == width + 65 && B.take width spki == spkiPrefix
+  if plain then Some (B.drop width spki) else None
+
+test "the plain-prefix cases of ecdh_secp256r1_test.json are graded on their point, the rest counted as not graded" =
+  let split = andThen (loadCases spkiSuite) (rows =>
+    traverse (r => map (pt => (snd r, pt)) (plainPoint (snd r))) rows)
+  let plain = map (filterMap (cp => map (pt => (fst cp, pt)) (snd cp))) split
+  let graded =
+    andThen plain (cps => traverse (cp => gradeOn (fst cp) (snd cp)) cps)
+  let notGraded = map (count (cp => isNone (snd cp))) split
+  expectAll [
+    expectEqual
+      (map (cps => verdictCounts (map fst cps)) plain)
+      (map classCounts graded),
+    expectEqual
+      (map (s => s.declaredCount) (loadSuite (suitePath spkiSuite)))
+      (andThen graded (gs => map (length gs + _) notGraded)),
+    expectNoFindings "spki vectors" (map (flatMap (g => g.problems)) graded),
+  ]
+
+-- # The module's shape, the table-free rule and the cost
+
+test "the table-free rule finds nothing in lib/p256.mdk" =
+  let path = underRoot "xcrypto/lib/p256.mdk"
+  expectAll [
+    expectEqual
+      (Ok [True, True, True, True])
+      (map
+        (decls =>
+          map
+            (name => any (d => declLabel d == name) decls)
+            ["scalarMult", "scalarCheck", "publicKeyFromBytes", "pointAdd"])
+        (parseOf path)),
+    expectEqual (Ok []) (tableFree path),
+  ]
+
+{- | A scalar multiplication costs about three times X25519's (the ladder is
+   256 steps of two complete additions); the bound is ten, so a stall on the
+   shared box does not fail it. Both are the fastest of three runs. -}
+test "publicKey costs under ten times x25519's publicKey in the same process" =
+  let secret = strided 0x41 29 32
+  let (p256Time, p256Key) = bestOf 3 (_ =>
+    map
+      (k => B.length (publicKeyBytes (publicKey k)))
+      (privateKeyFromBytes secret))
+  let (x25519Time, x25519Key) = bestOf 3 (_ =>
+    map
+      (k => B.length (X.publicKeyBytes (X.publicKey k)))
+      (X.privateKeyFromBytes secret))
+  expectAll [
+    expectEqual (Ok 65, Ok 32) (p256Key, x25519Key),
+    expectLessThan 10.0 (p256Time / x25519Time),
+  ]
+
+-- # A `PrivateKey`, a `PublicKey` and a `SharedPoint` cannot be compared, shown, interpolated, hashed, added or ordered
+
+misuseSource : String
+misuseSource =
+  r"""import lib.p256.{PrivateKey, PublicKey, SharedPoint}
+
+sameKey : PrivateKey -> PrivateKey -> Bool
+sameKey k l = k == l
+
+shownKey : PrivateKey -> String
+shownKey k = debug k
+
+interpolatedKey : PrivateKey -> String
+interpolatedKey k = "\{k}"
+
+hashedKey : PrivateKey -> Int
+hashedKey k = hash k
+
+summedKey : PrivateKey -> PrivateKey -> PrivateKey
+summedKey k l = k + l
+
+orderedKey : PrivateKey -> PrivateKey -> Bool
+orderedKey k l = k < l
+
+samePublic : PublicKey -> PublicKey -> Bool
+samePublic k l = k == l
+
+shownPublic : PublicKey -> String
+shownPublic k = debug k
+
+interpolatedPublic : PublicKey -> String
+interpolatedPublic k = "\{k}"
+
+hashedPublic : PublicKey -> Int
+hashedPublic k = hash k
+
+summedPublic : PublicKey -> PublicKey -> PublicKey
+summedPublic k l = k + l
+
+orderedPublic : PublicKey -> PublicKey -> Bool
+orderedPublic k l = k < l
+
+sameShared : SharedPoint -> SharedPoint -> Bool
+sameShared s t = s == t
+
+shownShared : SharedPoint -> String
+shownShared s = debug s
+
+interpolatedShared : SharedPoint -> String
+interpolatedShared s = "\{s}"
+
+hashedShared : SharedPoint -> Int
+hashedShared s = hash s
+
+summedShared : SharedPoint -> SharedPoint -> SharedPoint
+summedShared s t = s + t
+
+orderedShared : SharedPoint -> SharedPoint -> Bool
+orderedShared s t = s < t
+"""
+
+-- | The use the module is for, which must check clean in the same tree.
+honestSource : String
+honestSource =
+  r"""import bytes.{Bytes}
+import lib.p256.{privateKeyFromBytes, publicKeyFromBytes, sharedSecret}
+import lib.refusal.{Refusal}
+
+agree : Bytes -> Bytes -> Result Refusal Bytes
+agree k q = do
+  priv <- privateKeyFromBytes k
+  pub <- publicKeyFromBytes q
+  sharedSecret priv pub
+"""
+
+test "must-refuse: ==, debug, interpolation, hash, + and < of a PrivateKey, a PublicKey and a SharedPoint fail medaka check" = mustRefuse
+  (forbiddenInterfaces ++ arithmeticInterfaces)
+  MustRefuse {
+    target = "p256",
+    deps = ["refusal", "words", "field_p256"],
+    types = ["PrivateKey", "PublicKey", "SharedPoint"],
+    misuse = misuseSource,
+    honest = honestSource,
+  }

@@ -3,8 +3,9 @@
    counter outside its range, a number that must be odd and is not, a byte
    that is not the one a format requires, a number too large to hold in an
    `Int` that is not below its bound, a point that is not on its curve, an
-   encoding that is not DER. `NotOdd`, `WrongByte`, `NotBelow`, `NotOnCurve`
-   and `NotDer` are raised only in `vartime/`.
+   encoding that is not DER, a shared point at infinity. `NotOdd` and
+   `NotDer` are raised only in `vartime/`; `WrongByte`, `NotBelow` and
+   `NotOnCurve` in `vartime/` and in `lib/p256.mdk`.
 
    `exactLength what wanted bytes` is `Ok bytes` when `bytes` holds exactly
    `wanted` bytes and `Err (WrongLength what wanted got)` otherwise; it is the
@@ -31,6 +32,7 @@ public export data Refusal =
   | NotBelow String String
   | NotOnCurve String
   | NotDer String
+  | SharedPointAtInfinity
   deriving (Eq, Debug)
 
 -- | `n` with its noun: `1 byte`, `32 bytes`.
@@ -52,6 +54,7 @@ impl Display Refusal where
   display (NotBelow what bound) = "\{what} is not below \{bound}"
   display (NotOnCurve curve) = "the point is not on \{curve}"
   display (NotDer reason) = "not DER: \{reason}"
+  display SharedPointAtInfinity = "the shared point is the point at infinity"
 
 {- | `bytes` itself when it holds exactly `wanted` bytes, else a
    `WrongLength` that names `what`, `wanted` and the length it saw. -}
