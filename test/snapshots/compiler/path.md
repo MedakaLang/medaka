@@ -1,5 +1,5 @@
 # META
-source_lines=54
+source_lines=88
 stages=DESUGAR,MARK
 # SOURCE
 -- Compiler-private POSIX-"/" path string operations: dirOf / baseOf, chopExt,
@@ -56,6 +56,40 @@ stripMdk s =
 export
 modIdOf : String -> String
 modIdOf path = stripMdk (baseName path)
+
+-- The path that leads from the directory [from] to [to], both canonical
+-- absolute paths: one `..` for each directory of [from] below their common
+-- prefix, then the rest of [to]; `./` leads a path that goes only downward.
+export
+relativeBetween : String -> String -> String
+relativeBetween from to = relativeFrom (pathSegments from) (pathSegments to)
+
+relativeFrom : List String -> List String -> String
+relativeFrom (f :: fs) (t :: ts)
+  | f == t = relativeFrom fs ts
+relativeFrom [] [] = "."
+relativeFrom [] ts = "./" ++ joinSegments ts
+relativeFrom fs ts = joinSegments (map (_ => "..") fs ++ ts)
+
+joinSegments : List String -> String
+joinSegments [] = ""
+joinSegments [s] = s
+joinSegments (s :: rest) = "\{s}/\{joinSegments rest}"
+
+-- The non-empty segments of a `/`-separated path.  This module imports nothing,
+-- and `path.segments` of the stdlib would put that module into the closure of
+-- every importer of this one.
+pathSegments : String -> List String
+-- lint-disable-next-line rule-stdlib-reimpl
+pathSegments path = match stringIndexOf "/" path
+  Some i =>
+    keepSegment (stringSlice 0 i path)
+      ++ pathSegments (stringSlice (i + 1) (stringLength path) path)
+  None => keepSegment path
+
+keepSegment : String -> List String
+keepSegment "" = []
+keepSegment s = [s]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DTypeSig true "dirOf" (TyFun (TyCon "String") (TyCon "String")))
@@ -72,6 +106,22 @@ modIdOf path = stripMdk (baseName path)
 (DFunDef false "stripMdk" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 4))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 4)))) (EVar "n")) (EVar "s")) (ELit (LString ".mdk")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 4)))) (EVar "s")) (EVar "s")))))
 (DTypeSig true "modIdOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "modIdOf" ((PVar "path")) (EApp (EVar "stripMdk") (EApp (EVar "baseName") (EVar "path"))))
+(DTypeSig true "relativeBetween" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "relativeBetween" ((PVar "from") (PVar "to")) (EApp (EApp (EVar "relativeFrom") (EApp (EVar "pathSegments") (EVar "from"))) (EApp (EVar "pathSegments") (EVar "to"))))
+(DTypeSig false "relativeFrom" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "relativeFrom" ((PCons (PVar "f") (PVar "fs")) (PCons (PVar "t") (PVar "ts"))) (EIf (EBinOp "==" (EVar "f") (EVar "t")) (EApp (EApp (EVar "relativeFrom") (EVar "fs")) (EVar "ts")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "relativeFrom" ((PList) (PList)) (ELit (LString ".")))
+(DFunDef false "relativeFrom" ((PList) (PVar "ts")) (EBinOp "++" (ELit (LString "./")) (EApp (EVar "joinSegments") (EVar "ts"))))
+(DFunDef false "relativeFrom" ((PVar "fs") (PVar "ts")) (EApp (EVar "joinSegments") (EBinOp "++" (EApp (EApp (EVar "map") (ELam (PWild) (ELit (LString "..")))) (EVar "fs")) (EVar "ts"))))
+(DTypeSig false "joinSegments" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
+(DFunDef false "joinSegments" ((PList)) (ELit (LString "")))
+(DFunDef false "joinSegments" ((PList (PVar "s"))) (EVar "s"))
+(DFunDef false "joinSegments" ((PCons (PVar "s") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "joinSegments") (EVar "rest")))) (ELit (LString ""))))
+(DTypeSig false "pathSegments" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "pathSegments" ((PVar "path")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "i")) () (EBinOp "++" (EApp (EVar "keepSegment") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "path"))) (EApp (EVar "pathSegments") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "path"))) (EVar "path"))))) (arm (PCon "None") () (EApp (EVar "keepSegment") (EVar "path")))))
+(DTypeSig false "keepSegment" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "keepSegment" ((PLit (LString ""))) (EListLit))
+(DFunDef false "keepSegment" ((PVar "s")) (EListLit (EVar "s")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DTypeSig true "dirOf" (TyFun (TyCon "String") (TyCon "String")))
@@ -88,3 +138,19 @@ modIdOf path = stripMdk (baseName path)
 (DFunDef false "stripMdk" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 4))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 4)))) (EVar "n")) (EVar "s")) (ELit (LString ".mdk")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 4)))) (EVar "s")) (EVar "s")))))
 (DTypeSig true "modIdOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "modIdOf" ((PVar "path")) (EApp (EVar "stripMdk") (EApp (EVar "baseName") (EVar "path"))))
+(DTypeSig true "relativeBetween" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "relativeBetween" ((PVar "from") (PVar "to")) (EApp (EApp (EVar "relativeFrom") (EApp (EVar "pathSegments") (EVar "from"))) (EApp (EVar "pathSegments") (EVar "to"))))
+(DTypeSig false "relativeFrom" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "relativeFrom" ((PCons (PVar "f") (PVar "fs")) (PCons (PVar "t") (PVar "ts"))) (EIf (EBinOp "==" (EVar "f") (EVar "t")) (EApp (EApp (EVar "relativeFrom") (EVar "fs")) (EVar "ts")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "relativeFrom" ((PList) (PList)) (ELit (LString ".")))
+(DFunDef false "relativeFrom" ((PList) (PVar "ts")) (EBinOp "++" (ELit (LString "./")) (EApp (EVar "joinSegments") (EVar "ts"))))
+(DFunDef false "relativeFrom" ((PVar "fs") (PVar "ts")) (EApp (EVar "joinSegments") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam (PWild) (ELit (LString "..")))) (EVar "fs")) (EVar "ts"))))
+(DTypeSig false "joinSegments" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
+(DFunDef false "joinSegments" ((PList)) (ELit (LString "")))
+(DFunDef false "joinSegments" ((PList (PVar "s"))) (EVar "s"))
+(DFunDef false "joinSegments" ((PCons (PVar "s") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "joinSegments") (EVar "rest")))) (ELit (LString ""))))
+(DTypeSig false "pathSegments" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "pathSegments" ((PVar "path")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "i")) () (EBinOp "++" (EApp (EVar "keepSegment") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "path"))) (EApp (EVar "pathSegments") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "path"))) (EVar "path"))))) (arm (PCon "None") () (EApp (EVar "keepSegment") (EVar "path")))))
+(DTypeSig false "keepSegment" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "keepSegment" ((PLit (LString ""))) (EListLit))
+(DFunDef false "keepSegment" ((PVar "s")) (EListLit (EVar "s")))

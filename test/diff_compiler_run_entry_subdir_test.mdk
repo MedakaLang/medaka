@@ -72,7 +72,7 @@ fixtureDirs t = [
   "\{t}/twofoo/F2",
   "\{t}/depintree/vendor/d",
   "\{t}/depimpl/vendor/d",
-  "\{t}/trust/P/foo",
+  "\{t}/trust/P",
   "\{t}/trust/A",
   "\{t}/trust/F",
   "\{t}/symdir/ext/vendor",
@@ -437,8 +437,9 @@ dependencyFixtureFiles t = [
         "main = println (show2 (mk 3))",
       ],
   ),
-  -- The transdep layout in a project that allows internal externs: the
-  -- dependency's `foo.x` uses one, and stays untrusted.
+  -- A project that allows internal externs, and its dependency `a`, both
+  -- declare `foo` for one directory: `foo.x` uses an internal extern and
+  -- stays untrusted whichever of the two imports of it is read first.
   (
     "\{t}/trust/P/medaka.toml",
     unlines [
@@ -448,6 +449,7 @@ dependencyFixtureFiles t = [
       "allow-internal = true",
       "[dependencies]",
       "a = \"../A\"",
+      "foo = \"../F\"",
     ],
   ),
   ("\{t}/trust/A/medaka.toml", manifest "a" [("foo", "../F")]),
@@ -456,7 +458,6 @@ dependencyFixtureFiles t = [
     "\{t}/trust/F/x.mdk",
     unlines ["export v : Int", "v = arrayGetUnsafe 0 (arrayFromList [1, 2])"],
   ),
-  ("\{t}/trust/P/foo/x.mdk", unlines ["export v : Int", "v = 2"]),
   (
     "\{t}/trust/A/lib.mdk",
     unlines ["import foo.x.{v}", "export av : Int", "av = v"],
@@ -617,6 +618,24 @@ expectOnEngines dir entry expected = expectAll [
   expectStdout "\{dir}/engine_out" [] expected,
 ]
 
+-- `medaka run`, `medaka run --engine vm` and `medaka build` of `entry` from
+-- `dir` are each rejected with every one of `needles` in standard error.
+expectRejectedOnEngines : String ->
+  String ->
+  List String ->
+  <Exec, IO> Expectation
+expectRejectedOnEngines dir entry needles = expectAll [
+  expectRejectedAll "sh" (inDirArgs dir ["run", entry]) needles,
+  expectRejectedAll
+    "sh"
+    (inDirArgs dir ["run", "--engine", "vm", entry])
+    needles,
+  expectRejectedAll
+    "sh"
+    (inDirArgs dir ["build", entry, "-o", "\{dir}/engine_out"])
+    needles,
+]
+
 -- `medaka run <entry>` from `dir`, expecting `line` as a whole output line.
 runFrom : String -> String -> String -> <Exec, IO> Expectation
 runFrom dir entry line =
@@ -769,11 +788,19 @@ test "a native property over a type of a module no import reaches says which fil
     "/npshadow/src/list.mdk` instead",
   ])
 
-test "a dependency's own dependency named like a project directory is another module (MedakaLang/medaka#5259)" =
-  onFixtures (t => expectOnEngines "\{t}/transdep/P" "main.mdk" ["v=2 av=1"])
+-- The two layouts below would give two files one dotted key.  The package
+-- graph refuses both before any import resolves (`driver/package_graph.mdk`:
+-- a declared name may not be a top-level directory of the root package, and
+-- one name means one directory per load), so neither loads.
+test "a dependency's own dependency named like a project directory is refused (MedakaLang/medaka#5259)" = onFixtures
+  (t => expectRejectedOnEngines "\{t}/transdep/P" "main.mdk" [
+    "dependency `foo` has the name of the directory", "root package `p`"
+  ])
 
-test "two dependencies each declaring foo for different roots are two modules (MedakaLang/medaka#5259)" =
-  onFixtures (t => expectOnEngines "\{t}/twofoo/P" "main.mdk" ["a=1 b=2"])
+test "two dependencies each declaring foo for different roots are refused (MedakaLang/medaka#5259)" = onFixtures
+  (t => expectRejectedOnEngines "\{t}/twofoo/P" "main.mdk" [
+    "dependency `foo` names two directories", "in the root manifest"
+  ])
 
 test "a dependency inside the project tree is one module under both spellings (MedakaLang/medaka#5259)" =
   onFixtures (t => expectOnEngines "\{t}/depintree" "main.mdk" ["count=2"])

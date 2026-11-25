@@ -1,0 +1,335 @@
+-- Sibling test module for `compiler/driver/package_graph.mdk` ([P-TEST-SIBLING]).
+--
+-- The manifest scanner, resolution from a declared list over the fixture tree
+-- `test/cross_project_fixtures/minilib`, and the decision over generated
+-- package trees: a tree is a list of requirements (requiring package, name,
+-- directory) over four packages, `/r` the entry's, three names and four
+-- directories, `/p4` of which does not exist.  Paths are relative to the
+-- repository root, where `medaka test` runs.
+
+import test.{expectEach, expectEqual}
+import driver.package_graph.{
+  DepLine(..),
+  Facts(..),
+  ImportTarget(..),
+  LineFact(..),
+  PackageCtx(..),
+  PackageError(..),
+  PackageGraph,
+  ShadowKind(..),
+  ShadowOwner(..),
+  Shadowed(..),
+  contextOf,
+  decide,
+  declaredContext,
+  depLinesOf,
+  packageNameOf,
+  resolveImport,
+  rootName,
+  rootOverrides,
+  shadowedBy,
+}
+import list.{get, take}
+import string.{lines}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
+import support.util.{reverseL, sortUniqS}
+
+-- ── the scanner ──────────────────────────────────────────────────────────────
+
+-- (name, path, line) of each dependency line of [src].
+scanned : String -> List (String, String, Int)
+scanned src = map (l => (l.dlName, l.dlPath, l.dlLine)) (depLinesOf "r" src)
+
+test "a comment after a dependency value is not part of its path" =
+  expectEqual
+    [("gamma", "../gamma", 5)]
+    (scanned
+      "[package]\nname = \"app\"\n\n[dependencies]\ngamma = \"../gamma\" # the gamma package\n")
+
+test "a commented-out dependency line declares nothing" =
+  expectEqual
+    [("beta", "../beta", 4)]
+    (scanned "[dependencies]\n# gamma = \"../gamma\"\n\nbeta = \"../beta\"\n")
+
+test "a comment after the section header keeps the section" =
+  expectEqual
+    [("beta", "../beta", 2)]
+    (scanned
+      "[dependencies] # paths are relative\nbeta = \"../beta\"\n[lint]\nx = \"y\"\n")
+
+test "a form feed on the key side is trimmed like any ASCII whitespace" =
+  expectEqual
+    [
+      DepLine {
+        dlManifest = "r/medaka.toml",
+        dlLine = 2,
+        dlName = "dep",
+        dlPath = "../dep",
+        dlRoot = "r/../dep",
+      },
+    ]
+    (depLinesOf "r" "[dependencies]\ndep\u{0c}= \"../dep\"\n")
+
+-- The package name of a manifest's text.
+named : String -> Option String
+named src = packageNameOf (lines src)
+
+test "the package name is the name key of the package section only" = expectEach
+  [
+    (
+      "section",
+      expectEqual
+        (Some "app")
+        (named "[package]\nversion = \"1\"\nname = \"app\" # the app\n"),
+    ),
+    (
+      "other section",
+      expectEqual None (named "[dependencies]\nname = \"x\"\n[package]\n"),
+    ),
+  ]
+
+-- ── resolution from a declared list ──────────────────────────────────────────
+
+minilib : String
+minilib = "test/cross_project_fixtures/minilib"
+
+resolved : String -> <IO> ImportTarget
+resolved m = resolveImport (declaredContext [("minilib", minilib)] ["stdlib"]) m
+
+test "an import under a declared name resolves inside that package or not at all" = expectEach
+  [
+    (
+      "present",
+      expectEqual
+        (Found "\{minilib}/lib/minilib.mdk" minilib)
+        (resolved "minilib.lib.minilib"),
+    ),
+    (
+      "absent",
+      expectEqual (NotInPackage "minilib" minilib) (resolved "minilib.list"),
+    ),
+    ("bare", expectEqual (NotInPackage "minilib" minilib) (resolved "minilib")),
+    (
+      "stdlib",
+      expectEqual (Found "stdlib/list.mdk" "stdlib") (resolved "list"),
+    ),
+    ("nowhere", expectEqual NotFound (resolved "no_such_module")),
+  ]
+
+-- ── names that shadow a top-level entry ──────────────────────────────────────
+
+-- `alpha` declares `util`, a directory of the root package `app`.
+rootname : String
+rootname = "test/cross_project_fixtures/graph/prootname"
+
+test "a declared name is checked against the root package's top-level entries" = expectEach
+  [
+    (
+      "root package",
+      expectEqual
+        (Some Shadowed {
+          shOwner = RootPackage,
+          shKind = ShadowDirectory,
+          shPath = "\{rootname}/app/util",
+        })
+        (shadowedBy
+          "\{rootname}/alpha"
+          "\{rootname}/app"
+          (Some "stdlib")
+          "util"),
+    ),
+    (
+      "declaring package first",
+      expectEqual
+        (Some Shadowed {
+          shOwner = DeclaringPackage,
+          shKind = ShadowDirectory,
+          shPath = "\{rootname}/app/util",
+        })
+        (shadowedBy "\{rootname}/app" "\{rootname}/app" (Some "stdlib") "util"),
+    ),
+    (
+      "elsewhere",
+      expectEqual
+        None
+        (shadowedBy
+          "\{rootname}/alpha"
+          "\{rootname}/utilpkg"
+          (Some "stdlib")
+          "util"),
+    ),
+  ]
+
+-- ── the decision, on generated trees ─────────────────────────────────────────
+
+packages : List String
+packages = ["/r", "/p1", "/p2", "/p3"]
+
+names : List String
+names = ["a", "b", "c"]
+
+targets : List String
+targets = ["/p1", "/p2", "/p3", "/p4"]
+
+pick : List String -> Int -> String
+pick xs n =
+  let k = length xs
+  optionOr "" (get ((n % k + k) % k) xs)
+
+-- One dependency line: the requiring package, the name, the directory.
+data Requirement = Requirement {
+  rqFrom : String,
+  rqName : String,
+  rqDir : String,
+}
+
+req : String -> String -> String -> Requirement
+req from name dir = Requirement { rqFrom = from, rqName = name, rqDir = dir }
+
+-- Where a generated requirement's parts sit in `packages`, `names` and
+-- `targets`.
+data Indices = Indices { ixFrom : Int, ixName : Int, ixDir : Int }
+
+requirement : Indices -> Requirement
+requirement i =
+  req (pick packages i.ixFrom) (pick names i.ixName) (pick targets i.ixDir)
+
+factsOf : List Requirement -> Facts
+factsOf reqs = Facts {
+  fRoots = ["/r", "/stdlib"],
+  fStdlib = Some "/stdlib",
+  fCanon = omInsert "/stdlib" "/stdlib" (omInsert "/r" "/r" omEmpty),
+  fRootCanon = "/r",
+  fPackages = packageFacts reqs packages omEmpty,
+}
+
+packageFacts : List Requirement ->
+  List String ->
+  OrdMap (List LineFact) ->
+  OrdMap (List LineFact)
+packageFacts _ [] m = m
+packageFacts reqs (p :: ps) m =
+  let lines = numbered p 1 (filter (rq => rq.rqFrom == p) reqs)
+  packageFacts reqs ps (omInsert p lines m)
+
+numbered : String -> Int -> List Requirement -> List LineFact
+numbered _ _ [] = []
+numbered p i (rq :: rest) =
+  LineFact {
+      lfLine = DepLine {
+        dlManifest = "\{p}/medaka.toml",
+        dlLine = i,
+        dlName = rq.rqName,
+        dlPath = rq.rqDir,
+        dlRoot = rq.rqDir,
+      },
+      lfCanon = rq.rqDir,
+      lfExists = rq.rqDir /= "/p4",
+      lfShadows = None,
+    }
+    :: numbered p (i + 1) rest
+
+-- The verdict as a set of faults, line numbers left out: "ok", or one entry per
+-- fault naming the name and the directories it concerns.
+verdict : Facts -> List String
+verdict facts = match decide facts
+  Ok _ => ["ok"]
+  Err errs => sortUniqS (map faultKey errs)
+
+faultKey : PackageError -> String
+faultKey (TwoRoots a b) = "two \{a.dlName} \{a.dlRoot} \{b.dlRoot}"
+faultKey (ShadowingName l what) =
+  "shadow \{l.dlManifest} \{l.dlName} \{what.shPath}"
+faultKey (MissingDirectory l) = "missing \{l.dlManifest} \{l.dlName}"
+
+-- Every package's declared names, each with the directory it means.
+meanings : PackageGraph -> List String
+meanings g =
+  sortUniqS (flatMap (p => meaningsIn p (contextOf g p).pcNames) packages)
+
+meaningsIn : String -> OrdMap String -> List String
+meaningsIn p m = map (n => "\{p} \{n} \{optionOr "" (omLookup n m)}") (omKeys m)
+
+-- The name each existing directory is known by.
+rootNames : PackageGraph -> List String
+rootNames g = map (t => "\{t} \{optionOr "-" (rootName g t)}") targets
+
+-- Whether one manifest names one directory under two names, the one case in
+-- which `rootName` follows manifest order.
+twoNamesInOneManifest : List Requirement -> Bool
+twoNamesInOneManifest reqs = any (a => any (sameDirOtherName a) reqs) reqs
+
+sameDirOtherName : Requirement -> Requirement -> Bool
+sameDirOtherName a b =
+  b.rqFrom == a.rqFrom && b.rqDir == a.rqDir && b.rqName /= a.rqName
+
+prop "the verdict and each package's names do not depend on the order of dependency lines" (raw : List Indices) =
+  let reqs = map requirement raw
+  let there = factsOf reqs
+  let back = factsOf (reverseL reqs)
+  verdict there == verdict back
+    && (match (decide there, decide back)
+      (Ok g1, Ok g2) =>
+        meanings g1 == meanings g2
+          && (twoNamesInOneManifest reqs || rootNames g1 == rootNames g2)
+      _ => True)
+
+prop "an accepted load gives each name one directory in every package" (raw : List Indices) =
+  match raw |> map requirement |> factsOf |> decide
+    Ok g => all (n => length (directoriesOf g n) <= 1) names
+    Err _ => True
+
+directoriesOf : PackageGraph -> String -> List String
+directoriesOf g n =
+  sortUniqS
+    (flatMap (p => toList (omLookup n (contextOf g p).pcNames)) packages)
+
+-- Which of the first three directories the entry manifest gives each name.
+data Choice = Choice { forA : Int, forB : Int, forC : Int }
+
+prop "a name the entry's manifest declares means its directory in every package" (raw : List Indices) (choice : Choice) =
+  let chosenDir i = pick (take 3 targets) i
+  let chosen = [
+    req "/r" "a" (chosenDir choice.forA),
+    req "/r" "b" (chosenDir choice.forB),
+    req "/r" "c" (chosenDir choice.forC),
+  ]
+  match decide (factsOf (chosen ++ map requirement raw))
+    Ok g => all (rq => directoriesOf g rq.rqName == [rq.rqDir]) chosen
+    Err errs => any rootFault errs
+
+-- The faults a chosen entry manifest can still carry: its own extra lines.
+rootFault : PackageError -> Bool
+rootFault (TwoRoots a b) =
+  a.dlManifest == "/r/medaka.toml" && b.dlManifest == "/r/medaka.toml"
+rootFault (MissingDirectory l) = l.dlManifest == "/r/medaka.toml"
+rootFault (ShadowingName _ _) = False
+
+test "the entry manifest's choice replaces a dependency's requirement" =
+  let reqs = [req "/r" "a" "/p1", req "/r" "g" "/p3", req "/p1" "g" "/p2"]
+  match decide (factsOf reqs)
+    Ok g => expectEach [
+      ("one directory", expectEqual ["/p3"] (directoriesOf g "g")),
+      (
+        "replaced",
+        expectEqual
+          [("/p1/medaka.toml", "/r/medaka.toml")]
+          (map ((a, b) => (a.dlManifest, b.dlManifest)) (rootOverrides g)),
+      ),
+    ]
+    Err errs => expectEqual [] errs
+
+test "two dependencies requiring one name at two directories are rejected" =
+  let reqs = [
+    req "/r" "a" "/p1",
+    req "/r" "b" "/p2",
+    req "/p1" "g" "/p3",
+    req "/p2" "g" "/p1",
+  ]
+  expectEqual ["two g /p1 /p3"] (verdict (factsOf reqs))
+
+test "a name is known by the nearest manifest's name for its directory" =
+  let reqs = [req "/r" "a" "/p1", req "/p1" "far" "/p2", req "/r" "near" "/p2"]
+  match decide (factsOf reqs)
+    Ok g => expectEqual (Some "near") (rootName g "/p2")
+    Err errs => expectEqual [] errs

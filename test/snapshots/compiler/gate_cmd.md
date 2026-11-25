@@ -1,5 +1,5 @@
 # META
-source_lines=3828
+source_lines=3827
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_cmd.mdk — `medaka gate`, the gate-registry driver (#2176, epic #2182).
@@ -3022,14 +3022,13 @@ explainCmdBody argv = match parseExplainArgs argv
 --      DECLARES it, transitively.  The edges come from the manifests'
 --      `[dependencies]` sections, read with the LOADER's own `readDeps`, which
 --      is the only path a cross-project import resolves through
---      (`driver/loader.mdk`: `resolveDepFile` consults declared dep names and
---      nothing else; its `findInRoots` fallback ranges only over the entry's own
---      dir, its project root, and the stdlib root).  NEVER from import names:
+--      (`driver/package_graph.mdk`: `resolveImport` reaches another package
+--      only through a declared dependency name).  NEVER from import names:
 --      an import name can coincide with a stdlib module's name, so an
 --      import-grep graph invents edges no manifest declares.  Dep VALUES are
 --      compared realpath-canonicalized rather than matched by the manifest KEY,
 --      so `parsec = "../parsec"` and `pc = "../parsec"` are ONE edge —
---      `loader.dependencyDecls` draws exactly the same line for the same reason.
+--      `package_graph.rootName` draws exactly the same line for the same reason.
 --   3. CORPUS — a gate whose `corpus` names a PROJECT reads that project's tree
 --      as its fixture corpus (`wasm/diff_gzip` -> gzip, `wasm/diff_sqlite` ->
 --      `sqlite`, both owned by `compiler`).  Those are reverse edges no manifest

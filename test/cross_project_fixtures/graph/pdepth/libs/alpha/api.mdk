@@ -1,0 +1,5 @@
+import gamma.core as G
+
+export
+d : String
+d = G.v

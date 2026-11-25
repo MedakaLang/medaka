@@ -1,5 +1,5 @@
 # META
-source_lines=2783
+source_lines=2791
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -59,7 +59,13 @@ import io.{runCommandOk}
 import driver.build_vm_runtime.{linkVmRuntime}
 import support.timer.{perfEnabled, now, emitPhase}
 import driver.loader.{
-  entrySearchRoots, findProjectRootOrSelf, readDeps, readForeignLibs
+  entrySearchRoots,
+  findProjectRootOrSelf,
+  loadErrorMessage,
+  packageFaultsOf,
+  readDeps,
+  readForeignLibs,
+  targetSearchRoots,
 }
 import support.path.{dirOf, baseOf, chopExt, joinPath}
 import frontend.parser.{parseResult}
@@ -818,23 +824,25 @@ scratchProjectManifest projectName target =
 -- nonce-qualified by its caller, so it cannot redirect an ordinary target
 -- import.  A target that already claims that exact name is an error: replacing
 -- it would make a valid project silently compile against another package.
+-- The probe's load has the scratch directory as its root package, so the
+-- target's own packages are judged here first, from the target: a manifest
+-- fault then reads as `check` reports it, naming the project's manifest.
 export
 scratchProbeManifest : String -> String -> String -> <IO> Result String String
 scratchProbeManifest projectName target runtimeDepName =
   let targetRoot = canonicalizePath (findProjectRootOrSelf (dirOf target))
   let deps = readDeps targetRoot
+  let medakaRoot = canonicalizePath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ()))
+  let stdlib = joinPath medakaRoot "stdlib"
   if scratchDepExists runtimeDepName deps then
     Err
       ("native probe scratch manifest: target dependency name "
         ++ runtimeDepName
         ++ " is already declared")
-  else
-    let medakaRoot =
-      canonicalizePath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ()))
-    Ok
-      (scratchManifestText
-        projectName
-        (deps ++ [(runtimeDepName, joinPath medakaRoot "stdlib")]))
+  else match packageFaultsOf target (targetSearchRoots stdlib target)
+    Some fault => Err (loadErrorMessage fault)
+    None =>
+      Ok (scratchManifestText projectName (deps ++ [(runtimeDepName, stdlib)]))
 
 scratchDepExists : String -> List (String, String) -> Bool
 scratchDepExists _ [] = False
@@ -2804,7 +2812,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
 (DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "linkVmRuntime" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "readDeps" false) (mem "readForeignLibs" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "readDeps" false) (mem "readForeignLibs" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "chopExt" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "notePreludeParse" false))))
@@ -2945,7 +2953,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig true "scratchProjectManifest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "scratchProjectManifest" ((PVar "projectName") (PVar "target")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "canonicalizePath") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EVar "target"))))) (DoExpr (EApp (EApp (EVar "scratchManifestText") (EVar "projectName")) (EApp (EVar "readDeps") (EVar "root"))))))
 (DTypeSig true "scratchProbeManifest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "scratchProbeManifest" ((PVar "projectName") (PVar "target") (PVar "runtimeDepName")) (EBlock (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalizePath") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EVar "target"))))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EVar "runtimeDepName")) (EVar "deps")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EVar "runtimeDepName")) (ELit (LString " is already declared")))) (EBlock (DoLet false false (PVar "medakaRoot") (EApp (EVar "canonicalizePath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))))) (DoExpr (EApp (EVar "Ok") (EApp (EApp (EVar "scratchManifestText") (EVar "projectName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EVar "runtimeDepName") (EApp (EApp (EVar "joinPath") (EVar "medakaRoot")) (ELit (LString "stdlib"))))))))))))))
+(DFunDef false "scratchProbeManifest" ((PVar "projectName") (PVar "target") (PVar "runtimeDepName")) (EBlock (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalizePath") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EVar "target"))))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoLet false false (PVar "medakaRoot") (EApp (EVar "canonicalizePath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))))) (DoLet false false (PVar "stdlib") (EApp (EApp (EVar "joinPath") (EVar "medakaRoot")) (ELit (LString "stdlib")))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EVar "runtimeDepName")) (EVar "deps")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EVar "runtimeDepName")) (ELit (LString " is already declared")))) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "target")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlib")) (EVar "target"))) (arm (PCon "Some" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EApp (EVar "scratchManifestText") (EVar "projectName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EVar "runtimeDepName") (EVar "stdlib"))))))))))))
 (DTypeSig false "scratchDepExists" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Bool"))))
 (DFunDef false "scratchDepExists" (PWild (PList)) (EVar "False"))
 (DFunDef false "scratchDepExists" ((PVar "wanted") (PCons (PTuple (PVar "name") PWild) (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "name") (EVar "wanted")) (EApp (EApp (EVar "scratchDepExists") (EVar "wanted")) (EVar "rest"))))
@@ -3172,7 +3180,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
 (DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "linkVmRuntime" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "readDeps" false) (mem "readForeignLibs" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "readDeps" false) (mem "readForeignLibs" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "chopExt" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "notePreludeParse" false))))
@@ -3313,7 +3321,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig true "scratchProjectManifest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "scratchProjectManifest" ((PVar "projectName") (PVar "target")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "canonicalizePath") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EVar "target"))))) (DoExpr (EApp (EApp (EVar "scratchManifestText") (EVar "projectName")) (EApp (EVar "readDeps") (EVar "root"))))))
 (DTypeSig true "scratchProbeManifest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "scratchProbeManifest" ((PVar "projectName") (PVar "target") (PVar "runtimeDepName")) (EBlock (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalizePath") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EVar "target"))))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EVar "runtimeDepName")) (EVar "deps")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EVar "runtimeDepName")) (ELit (LString " is already declared")))) (EBlock (DoLet false false (PVar "medakaRoot") (EApp (EVar "canonicalizePath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))))) (DoExpr (EApp (EVar "Ok") (EApp (EApp (EVar "scratchManifestText") (EVar "projectName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EVar "runtimeDepName") (EApp (EApp (EVar "joinPath") (EVar "medakaRoot")) (ELit (LString "stdlib"))))))))))))))
+(DFunDef false "scratchProbeManifest" ((PVar "projectName") (PVar "target") (PVar "runtimeDepName")) (EBlock (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalizePath") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EVar "target"))))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoLet false false (PVar "medakaRoot") (EApp (EVar "canonicalizePath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))))) (DoLet false false (PVar "stdlib") (EApp (EApp (EVar "joinPath") (EVar "medakaRoot")) (ELit (LString "stdlib")))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EVar "runtimeDepName")) (EVar "deps")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EVar "runtimeDepName")) (ELit (LString " is already declared")))) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "target")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlib")) (EVar "target"))) (arm (PCon "Some" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EApp (EVar "scratchManifestText") (EVar "projectName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EVar "runtimeDepName") (EVar "stdlib"))))))))))))
 (DTypeSig false "scratchDepExists" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Bool"))))
 (DFunDef false "scratchDepExists" (PWild (PList)) (EVar "False"))
 (DFunDef false "scratchDepExists" ((PVar "wanted") (PCons (PTuple (PVar "name") PWild) (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "name") (EVar "wanted")) (EApp (EApp (EVar "scratchDepExists") (EVar "wanted")) (EVar "rest"))))

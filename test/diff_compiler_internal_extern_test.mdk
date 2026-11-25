@@ -242,9 +242,13 @@ test "internal-extern 1-10: the wall, the opt-in, stdlib trust, self-check" = wi
 -- without it, check 11 could pass for any reason at all.
 
 -- Scratch project: a helper that calls the kernel, and a main that imports it.
+-- `proj/true` is the directory the dependency line `allow-internal = true` of
+-- the manifest matrix names; a dependency whose directory is missing fails the
+-- load before the opt-in is read.
 setupProject : String -> <FileWrite> Result String Unit
 setupProject tmp = do
   mkdirAll "\{tmp}/proj"
+  mkdirAll "\{tmp}/proj/true"
   writeFile
     "\{tmp}/proj/helper.mdk"
     "import array.*\n\nexport\npeek : String -> String\npeek s = charToStr (arrayGetUnsafe 0 (stringToChars s))\n"

@@ -1,0 +1,7 @@
+[package]
+name = "alpha"
+version = "0.1.0"
+
+[dependencies]
+gamma = "../gamma"
+delta = "../delta"

@@ -52,3 +52,37 @@ stripMdk s =
 export
 modIdOf : String -> String
 modIdOf path = stripMdk (baseName path)
+
+-- The path that leads from the directory [from] to [to], both canonical
+-- absolute paths: one `..` for each directory of [from] below their common
+-- prefix, then the rest of [to]; `./` leads a path that goes only downward.
+export
+relativeBetween : String -> String -> String
+relativeBetween from to = relativeFrom (pathSegments from) (pathSegments to)
+
+relativeFrom : List String -> List String -> String
+relativeFrom (f :: fs) (t :: ts)
+  | f == t = relativeFrom fs ts
+relativeFrom [] [] = "."
+relativeFrom [] ts = "./" ++ joinSegments ts
+relativeFrom fs ts = joinSegments (map (_ => "..") fs ++ ts)
+
+joinSegments : List String -> String
+joinSegments [] = ""
+joinSegments [s] = s
+joinSegments (s :: rest) = "\{s}/\{joinSegments rest}"
+
+-- The non-empty segments of a `/`-separated path.  This module imports nothing,
+-- and `path.segments` of the stdlib would put that module into the closure of
+-- every importer of this one.
+pathSegments : String -> List String
+-- lint-disable-next-line rule-stdlib-reimpl
+pathSegments path = match stringIndexOf "/" path
+  Some i =>
+    keepSegment (stringSlice 0 i path)
+      ++ pathSegments (stringSlice (i + 1) (stringLength path) path)
+  None => keepSegment path
+
+keepSegment : String -> List String
+keepSegment "" = []
+keepSegment s = [s]

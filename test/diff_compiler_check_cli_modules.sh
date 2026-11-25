@@ -1407,13 +1407,16 @@ esac
 # cannot fail on a loader that keys by spelling.
 #
 # The three legs keep the `canon-roundtrip` label they were first written under.
-# Each pins that the import reads the file the programmer wrote.
+# Each pins that the import reads the file the programmer wrote.  (a)'s manifest
+# is rejected before any import resolves (`driver/package_graph.mdk`).
 
-# (a) DEP-NAME CAPTURE — the nastiest, because it is a silent wrong FILE at exit 0.
-#     `src` is both the entry's own directory AND a declared dependency name.  The
-#     import `util` resolves next to the entry, canonicalizes to `src.util`, and
-#     re-resolution hits `resolveDepFile` first — so the DEP's `other/util.mdk` is
-#     loaded in place of the sibling the programmer wrote.  42 -> 99, exit 0.
+# (a) DEP-NAME CAPTURE.  `src` is both a directory of the project root and a
+#     declared dependency name.  Before the round-trip guard, the import `util`
+#     resolved next to the entry, canonicalized to `src.util`, and re-resolution
+#     read the dependency's `other/util.mdk` in place of the sibling (42 -> 99,
+#     exit 0).  A dependency name that is also a top-level directory of its
+#     declaring package is now a manifest error (`driver/package_graph.mdk`), so
+#     the load is rejected and the message names `src`.
 mkdir -p "$TMP/rtdep/src" "$TMP/rtdep/other"
 cat > "$TMP/rtdep/medaka.toml" <<'EOF'
 name = "rtdep"
@@ -1436,10 +1439,11 @@ main = println answer
 EOF
 rt_a="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" run "$TMP/rtdep/src/main.mdk" 2>&1)"
 rt_a_code=$?
-if [ "$rt_a_code" -eq 0 ] && [ "$rt_a" = "42" ]; then
-  pass=$((pass+1)); printf 'ok   A-2.10/canon-roundtrip-depname (the sibling util.mdk is loaded, not the same-named dep)\n'
+case "$rt_a" in *'`src`'*) rt_a_names=yes ;; *) rt_a_names=no ;; esac
+if [ "$rt_a_code" -eq 1 ] && [ "$rt_a_names" = yes ]; then
+  pass=$((pass+1)); printf 'ok   A-2.10/canon-roundtrip-depname (a dependency named after a directory of its package is rejected)\n'
 else
-  fail=$((fail+1)); printf 'FAIL A-2.10/canon-roundtrip-depname (SILENT WRONG FILE: exit %d, got [%s], want 42)\n' "$rt_a_code" "$rt_a"
+  fail=$((fail+1)); printf 'FAIL A-2.10/canon-roundtrip-depname (want exit 1 naming `src`: exit %d, got [%s])\n' "$rt_a_code" "$rt_a"
 fi
 
 # (b) DOTTED DIRECTORY, SHADOWED — silent wrong file at exit 0.  The entry lives in
