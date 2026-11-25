@@ -205,10 +205,13 @@ These are stated limits, each measured where a number is given.
   once the first row is back, when the statement holds its read transaction
   and cannot be re-prepared again. A call that returns no rows has no names
   to read, and none is shown.
-- **A `transaction` body that runs `COMMIT` itself** has its writes committed,
-  and `transaction` then answers the commit's own `SqlError` 1, `cannot commit
-  - no transaction is active`. The behaviour is kept; a row pins it. Leave
-  the commit to `transaction`.
+- **A `transaction` body that ends the transaction itself** (`COMMIT`, `END`
+  or `ROLLBACK`) is answered `Misuse` after an `Ok`, with a message saying so,
+  and no COMMIT is run: the writes are committed (`COMMIT`, `END`) or
+  discarded (`ROLLBACK`) as the statement the body ran said. After an `Err`
+  the body's error is answered and no ROLLBACK is run. A body that ends the
+  transaction and begins another cannot be told from an ordinary one; its
+  second transaction is committed. Leave the commit to `transaction`.
 - **-0.0 in a REAL column reads back as `0.0`.** That is SQLite's REAL
   affinity (the shell does the same); in an untyped column, or through
   `SELECT ?1`, the sign is kept.

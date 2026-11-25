@@ -75,6 +75,12 @@ transactionOpenError : DbError
 transactionOpenError =
   bindingError Misuse "a transaction is open; commit or roll back first"
 
+transactionEndedError : DbError
+transactionEndedError =
+  bindingError
+    Misuse
+    "the transaction body ended the transaction itself, so COMMIT was not run; its writes are committed or discarded as the statement it ran said"
+
 transactionDiscardedError : DbError
 transactionDiscardedError =
   bindingError
@@ -930,9 +936,12 @@ finishTransaction : Db p ->
   Result DbError a ->
   <FFI "c/sqlite3", FFI "c/libc"> Result DbError a
 finishTransaction db (Err e) = Err (withRollbackNote e (rollbackOpen db))
-finishTransaction db (Ok a) = match commit db
-  Ok _ => Ok a
-  Err e => Err (withRollbackNote e (rollbackOpen db))
+finishTransaction db (Ok a) =
+  if isOpen db && not (inTransaction db) then
+    Err transactionEndedError
+  else match commit db
+    Ok _ => Ok a
+    Err e => Err (withRollbackNote e (rollbackOpen db))
 
 -- # Statements with values
 
@@ -1017,7 +1026,14 @@ fold db sql params init f = do
 {- | Runs `body` inside `BEGIN IMMEDIATE`: its `Ok` commits and its `Err` rolls
    back and is answered. A COMMIT that fails is rolled back and its error is the
    answer; a rollback that also fails adds its message. Beginning while a
-   transaction is open, nested or by hand, is `Misuse`. -}
+   transaction is open, nested or by hand, is `Misuse`.
+
+   A body that ends the transaction itself (`COMMIT`, `END` or `ROLLBACK`)
+   gets `Misuse` after an `Ok`, and no COMMIT is run: its writes are committed
+   or discarded as the statement it ran said, and the message says that. After
+   an `Err` the body's error is answered and no ROLLBACK is run. A body that
+   ends the transaction and begins another leaves the handle in one, which is
+   committed: the call cannot tell it from an ordinary body. -}
 export
 transaction : Db p ->
   (Db p -> <e> Result DbError a) ->
