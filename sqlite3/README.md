@@ -151,8 +151,15 @@ Other files are reachable only by the named path:
   limit is 0; `vacuum` raises it for its own statement and restores it on both
   outcomes). Extension loading is never enabled.
 - The empty path (a private temporary database), a `file:` path (the system
-  library accepts URIs) and a path with a NUL byte are `Unsupported`; a path
-  through a symbolic link is `CantOpen` (`SQLITE_OPEN_NOFOLLOW`).
+  library accepts URIs), a path with a NUL byte and a path whose last
+  component is empty, `.` or `..` (`x.db/`, `x.db/.`, `.`: SQLite drops the
+  empty and `.` component and opens `x.db` with its journal, which the row
+  `x.db/*` does not name) are `Unsupported`; a path through a symbolic link is
+  `CantOpen` (`SQLITE_OPEN_NOFOLLOW`). The refusal is at run time: the
+  manifest of a program that opens the literal `data/notes.db/` still prints
+  `FileWrite = "data/notes.db/*"`, a pattern that names no file the program
+  could open. The effect checker itself rejects literals such as `x.db/.`,
+  `..` and `d/../x.db`.
 - SQL text that names `temp_store_directory` or `data_store_directory`
   (the pragma, in any case or spacing, or its `pragma_` function) is
   `Unsupported` before the statement is prepared, because the setting is

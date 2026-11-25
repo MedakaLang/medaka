@@ -18,9 +18,10 @@
    limit is 0, which refuses `ATTACH`, `VACUUM INTO` and plain `VACUUM` (all
    three attach a database); `vacuum` raises it for its own statement and
    restores it on both outcomes. The empty path (a private temporary database),
-   a `file:` path (the system library accepts URIs) and a path with a NUL byte
-   (C would stop at it) are refused, and a path through a symbolic link is
-   refused by the open flags. SQL text is program code: this bounds the files a
+   a `file:` path (the system library accepts URIs), a path with a NUL byte
+   (C would stop at it) and a path ending in a slash, `.` or `..` (SQLite
+   opens the file before it, which the effect row does not name) are refused,
+   and a path through a symbolic link is refused by the open flags. SQL text is program code: this bounds the files a
    statement can name, it does not make untrusted SQL safe.
 
    A statement call takes one statement, binds its parameters, and decodes
@@ -55,7 +56,7 @@ import lib.raw.{
 }
 import lib.value.{Row, Value(..), checkBindable, decodeText, makeRow, valueAt}
 import list.{reverse}
-import string.{contains, startsWith, toLower}
+import string.{contains, split, startsWith, toLower}
 import u64 as U64
 
 {- | An open connection to the database file `p`.
@@ -272,6 +273,18 @@ readOnlyFlags =
 minLibraryNumber : Int
 minLibraryNumber = 3037000
 
+-- What follows the last `/` of a path: its final component.
+lastComponent : String -> String
+lastComponent path = match reverse (split "/" path)
+  component :: _ => component
+  [] => path
+
+-- Whether the path ends in a directory rather than a file name. SQLite drops
+-- an empty or `.` component, so `x.db/` and `x.db/.` open `x.db` and its
+-- journal, which the effect row (`x.db/*`) does not name.
+endsInDirectory : String -> Bool
+endsInDirectory path = elem (lastComponent path) ["", ".", ".."]
+
 -- The reason a path is refused before any C call, if it is.
 pathRefusal : String -> Option String
 pathRefusal path
@@ -280,6 +293,8 @@ pathRefusal path
   | startsWith "file:" path =
     Some "a path starting with file: is a URI; name a file"
   | hasNul (encodeUtf8 path) = Some "a path may not contain a NUL byte"
+  | endsInDirectory path =
+    Some "a path ending in a slash, `.` or `..` is not a file name; name a file"
   | otherwise = None
 
 -- The connection sqlite3_open_v2 made for `path`, configured: attached
@@ -340,8 +355,8 @@ releaseOnFailure _ (Ok a) = Ok a
 {- | Opens or creates the database file `path` for reading and writing.
 
    The path is refused, with `Unsupported`, when it is empty, starts with
-   `file:` or holds a NUL byte, and `CantOpen` when it is a symbolic link or
-   has one in it. A file that is not a database is `NotADatabase` here, not at
+   `file:`, holds a NUL byte or ends in a slash, `.` or `..`, and `CantOpen`
+   when it is a symbolic link or has one in it. A file that is not a database is `NotADatabase` here, not at
    the first statement. The busy timeout is 5000 ms; foreign keys keep
    SQLite's default (off). -}
 export
