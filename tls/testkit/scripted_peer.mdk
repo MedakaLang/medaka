@@ -97,6 +97,7 @@ import lib.client_hello.{
   HandshakeEntropy,
   Suite(..),
   entropyShare,
+  groupOf,
   handshakeEntropy,
   tls12SuiteOf,
 }
@@ -588,8 +589,9 @@ renderClear pieces =
 -- # A TLS 1.2 session
 
 {- | What the bytes of a TLS 1.2 session derive, from the client's entropy:
-   the master secret of the key share's private key and the
-   ServerKeyExchange's point over the hash of the ClientHello, the server's
+   the master secret of the private key of the group the ServerKeyExchange
+   names (X25519 or P-256) and the ServerKeyExchange's point over the hash of
+   the ClientHello, the server's
    flight and the client's messages after the ClientHello (RFC 7627 § 3), the
    key block of it and the two randoms, and the server's messages before its
    change_cipher_spec, framed. The server's flight is a ServerHello, a
@@ -667,14 +669,17 @@ derivedOf entropy client server = do
   kx <- keyExchangeIn serverFrames
   serverHello <- serverHelloIn serverFrames
   aead <- helloAead12 serverHello
-  share <- mapErr debug (peerShareOf X25519 kx.ecdhePoint)
+  group <- toResult
+    "the ServerKeyExchange names a group the table lacks"
+    (groupOf kx.ecdheGroup)
+  share <- mapErr debug (peerShareOf group kx.ecdhePoint)
   let hash =
     sha256
       (B.concat
         (encodings (take 1 clientFrames)
           ++ encodings serverFrames
           ++ encodings (drop 1 clientFrames)))
-  agreed <- mapErr debug (agree (entropyShare seed X25519) share)
+  agreed <- mapErr debug (agree (entropyShare seed group) share)
   let master = Prf.masterSecret agreed hash
   Ok Derived {
     derivedMaster = master,
@@ -961,3 +966,21 @@ p256Deviations =
     ("of 66 bytes: a zero byte after Y", B.concat [p256Share, uint8 0]),
     ("with X = p", B.concat [uint8 4, p256Prime, y]),
   ]
+
+{- | The P-256 points a TLS 1.2 ServerKeyExchange may name that this client
+   refuses, each with its name: those of `p256Deviations`, a hybrid point
+   (06 or 07, X and Y; SEC 1 § 2.3.3, cited from memory) and the single byte
+   00. RFC 8422 § 5.4 lets a TLS 1.2 server send the compressed and the hybrid
+   form, and OpenSSL's client takes both. -}
+export
+p256PointDeviations : List (String, Bytes)
+p256PointDeviations =
+  let y = B.drop 33 p256Share
+  p256Deviations
+    ++ [
+      (
+        "hybrid: 06 or 07, X and Y, 65 bytes",
+        B.concat [uint8 (compressedPrefix y + 4), B.drop 1 p256Share],
+      ),
+      ("the single byte 00", uint8 0),
+    ]

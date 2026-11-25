@@ -36,7 +36,12 @@
    of the default groups completes after the server's HelloRetryRequest, and
    writes `tls/test/recorded/engine_sessions_p256.json`; their key log is
    graded secret by secret against the secrets the session's bytes derive
-   (`testkit.scripted_peer.sessionSecretsOf`).
+   (`testkit.scripted_peer.sessionSecretsOf`). With `MEDAKA_RECORD=p256_12` it
+   runs `rowsP256Tls12`, the sessions of `openssl s_server -tls1_2 -groups
+   P-256`, whose ServerKeyExchange names P-256 and which the engine of the
+   default groups completes, and writes
+   `tls/test/recorded/engine_sessions12_p256.json`; their master secret is
+   graded as that of any session of TLS 1.2.
 
    A row lists the groups of the pin (`testkit.engine_session.pinnedGroups`,
    X25519 alone) when its recording or its oracle offered X25519 alone or its
@@ -69,6 +74,7 @@ import lib.extensions.{
   rsaPssRsaeSha256,
   secp256r1,
   tlsEcdheEcdsaAes128GcmSha256,
+  tlsEcdheEcdsaChacha20Poly1305Sha256,
   tlsEcdheRsaAes128GcmSha256,
   tlsEcdheRsaChacha20Poly1305Sha256,
   x25519,
@@ -470,7 +476,10 @@ openSslDefaultSuites =
    ECDHE-ECDSA-AES128-GCM-SHA256 refuses an offer of X25519 alone, which
    cannot complete an ECDSA P-256 key exchange (the completing counterpart
    is the RSA session of `rowsAes`); a server of OpenSSL's own groups takes
-   the X25519 share of the default groups with no HelloRetryRequest. -}
+   the X25519 share of the default groups with no HelloRetryRequest; a TLS 1.2
+   server of OpenSSL's own groups with a P-256 leaf follows the client's
+   order, so the default groups agree X25519 for ChaCha20-Poly1305 and for
+   AES-128-GCM, beside the sessions of `rowsP256Tls12`. -}
 export
 rowsOffer : List Row
 rowsOffer = [
@@ -543,6 +552,93 @@ rowsOffer = [
     scheme = Some ecdsaSecp256r1Sha256,
     delivers = replyOne ++ replyTwo,
     serverLines = keyUpdateLines,
+  },
+  { chachaRow |
+    slug = "p256_leaf_12_default_groups",
+    setup = { setup12 | leaf = EcLeaf, groups = [] },
+    offers = DefaultOffer,
+    groupOffer = DefaultGroups,
+    agreedSuite = tlsEcdheEcdsaChacha20Poly1305Sha256,
+    script = dataScript12,
+    refusedBy = None,
+    shape = MasterSecret12,
+    scheme = Some ecdsaSecp256r1Sha256,
+    delivers = replyOne ++ replyTwo,
+    serverLines = flight12Lines,
+  },
+  { chachaRow |
+    slug = "p256_leaf_12_aes_default_groups",
+    setup = { setup12 |
+      leaf = EcLeaf,
+      groups = [],
+      suites = Some "ECDHE-ECDSA-AES128-GCM-SHA256",
+    },
+    offers = DefaultOffer,
+    groupOffer = DefaultGroups,
+    agreedSuite = tlsEcdheEcdsaAes128GcmSha256,
+    script = dataScript12,
+    refusedBy = None,
+    shape = MasterSecret12,
+    scheme = Some ecdsaSecp256r1Sha256,
+    delivers = replyOne ++ replyTwo,
+    serverLines = flight12Lines,
+  },
+]
+
+-- | The server of a session of TLS 1.2 of P-256 alone (`-groups P-256`) with a
+-- P-256 leaf, replies reversed.
+p256Server12 : ServerSetup
+p256Server12 = { defaultSetup | speaks = SpeaksTls12, groups = ["P-256"] }
+
+{- | The sessions of `openssl s_server -tls1_2 -groups P-256`, whose
+   ServerKeyExchange names P-256 and which the engine of the default groups
+   completes: a P-256 leaf with ChaCha20-Poly1305 and with AES-128-GCM, and an
+   RSA-2048 leaf with ChaCha20-Poly1305. The first and the third offer
+   ChaCha20-Poly1305 alone, the second the default AEADs. A session of TLS 1.2
+   has no retry: the client lists X25519 and then P-256, shares X25519 alone
+   and makes its P-256 key at the ClientKeyExchange. -}
+export
+rowsP256Tls12 : List Row
+rowsP256Tls12 = [
+  { chachaRow |
+    slug = "p256_12_ecdsa_chacha",
+    setup = p256Server12,
+    groupOffer = DefaultGroups,
+    agreedSuite = tlsEcdheEcdsaChacha20Poly1305Sha256,
+    agreedGroup = secp256r1,
+    script = dataScript12,
+    refusedBy = None,
+    shape = MasterSecret12,
+    scheme = Some ecdsaSecp256r1Sha256,
+    delivers = replyOne ++ replyTwo,
+    serverLines = flight12Lines,
+  },
+  { chachaRow |
+    slug = "p256_12_rsa_chacha",
+    setup = { p256Server12 | leaf = RsaLeaf },
+    groupOffer = DefaultGroups,
+    agreedSuite = tlsEcdheRsaChacha20Poly1305Sha256,
+    agreedGroup = secp256r1,
+    script = dataScript12,
+    refusedBy = None,
+    shape = MasterSecret12,
+    scheme = Some rsaPssRsaeSha256,
+    delivers = replyOne ++ replyTwo,
+    serverLines = flight12Lines,
+  },
+  Row {
+    slug = "p256_12_ecdsa_aes",
+    setup = { p256Server12 | suites = Some "ECDHE-ECDSA-AES128-GCM-SHA256" },
+    offers = DefaultOffer,
+    groupOffer = DefaultGroups,
+    agreedSuite = tlsEcdheEcdsaAes128GcmSha256,
+    agreedGroup = secp256r1,
+    script = dataScript12,
+    refusedBy = None,
+    shape = MasterSecret12,
+    scheme = Some ecdsaSecp256r1Sha256,
+    delivers = replyOne ++ replyTwo,
+    serverLines = flight12Lines,
   },
 ]
 
@@ -668,11 +764,15 @@ export
 failuresOf : List Check -> List String
 failuresOf checks = map (c => c.failure) (filter (c => not c.holds) checks)
 
-{- | Whether the server retries: its setup is the cookie retry, or it agrees a
-   group other than X25519, the one group every row's engine shares first,
-   which only a HelloRetryRequest that asks for it gives. -}
+{- | Whether the server retries: a server of TLS 1.3 whose setup is the cookie
+   retry, or that agrees a group other than X25519, the one group every row's
+   engine shares first, which only a HelloRetryRequest that asks for it gives.
+   A server of TLS 1.2 names its group in the ServerKeyExchange and never
+   retries. -}
 retries : Row -> Bool
-retries row = row.setup.mode == Stateless || row.agreedGroup /= x25519
+retries row =
+  row.setup.speaks == SpeaksTls13
+    && (row.setup.mode == Stateless || row.agreedGroup /= x25519)
 
 -- | Whether the server's setup asks for a client certificate.
 asks : Row -> Bool
@@ -1048,6 +1148,13 @@ export
 sessionsPathP256 : Unit -> <Env "MEDAKA_ROOT"> String
 sessionsPathP256 () = underRoot "tls/test/recorded/engine_sessions_p256.json"
 
+-- | Where the sessions of TLS 1.2 of servers of P-256 alone go, under the root
+-- of the tree.
+export
+sessionsPathP256Tls12 : Unit -> <Env "MEDAKA_ROOT"> String
+sessionsPathP256Tls12 () =
+  underRoot "tls/test/recorded/engine_sessions12_p256.json"
+
 -- # The recorder
 
 -- | The session of `row` against a fresh server in a scratch directory: its
@@ -1064,13 +1171,14 @@ recordRow row = do
 
 -- | The rows to record and the file they go to: those of TLS 1.2 when
 -- `MEDAKA_RECORD` is `tls12`, those of the AES-128-GCM servers when it is
--- `aes`, those of the servers of P-256 alone when it is `p256`, those of
--- TLS 1.3 otherwise.
+-- `aes`, those of the servers of P-256 alone when it is `p256` (TLS 1.3) or
+-- `p256_12` (TLS 1.2), those of TLS 1.3 otherwise.
 chosen : Unit -> <Env "MEDAKA_ROOT", Env "MEDAKA_RECORD"> (List Row, String)
 chosen () = match getEnvOr "MEDAKA_RECORD" "tls13"
   "tls12" => (rows12, sessionsPath12 ())
   "aes" => (rowsAes, sessionsPathAes ())
   "p256" => (rowsP256, sessionsPathP256 ())
+  "p256_12" => (rowsP256Tls12, sessionsPathP256Tls12 ())
   _ => (rows, sessionsPath ())
 
 -- | Records the rows that complete and writes the fixture.
