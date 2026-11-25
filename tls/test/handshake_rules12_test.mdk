@@ -655,6 +655,7 @@ offerOfSetup setup = mapErr debug (do
   hello <- clientHelloMessage
     Tls12
     (configFor []).ciphers
+    (configFor []).groups
     []
     setup.identity
     setup.entropy
