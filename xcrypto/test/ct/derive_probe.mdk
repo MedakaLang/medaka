@@ -4,7 +4,7 @@
 
    Every secret is a public pattern computed here and tainted byte by byte
    with `ctTaint`: a PRK made by `prkFromBytes`, a salt made the same way, and
-   an X25519 private key. The `Iv`, the `TrafficKey` of each `Aead` and the
+   an X25519 private key made into a `KeyShare`. The `Iv`, the `TrafficKey` of each `Aead` and the
    `MacKey` are derived from the tainted PRK, so they are tainted too. `info`, the
    sequence numbers, the messages, the peer `u`, the received tags and the
    expected bytes of each verdict are public.
@@ -21,11 +21,18 @@
    key and that nonce. For each message of 0, 32 and 64 bytes it runs `mac` under the
    `MacKey` of the 13-byte `info`, then `macCheck` with the tag the public
    `MacKey` of the same pattern gives (1) and with its last byte changed (0).
-   It runs `scalarMult` of the private key and the peer of each seed in
-   `sharedSeeds` into `extractWith` under the tainted salt, and `extractWith`
-   of a tainted 40-byte input, each read back through `expand`. It never
-   calls `extractShared`, `prkMatches`, `ivMatches` or `macVerify`, whose
-   branches on a bit are the declassification points (the module docs).
+   For each seed in `sharedSeeds` it runs `shared` of the tainted X25519 key
+   share and the peer of the seed into `sharedCheck` (1), `publicShare` and
+   `extractShared` under the tainted salt, and `shared` of a P-256 key share
+   and a peer made from public bytes into `sharedCheck` and `extractShared`
+   under the same salt, each read back through `expand`. A P-256 key share
+   cannot be made from tainted bytes: `keyShareOf Secp256r1` branches on the
+   range verdict of each candidate, the declassification point of the key's
+   range, so the P-256 arm has the tainted salt for its taint and the row of
+   `lib.p256` for the tainted key. It also runs `extractWith` of a tainted
+   40-byte input. It never calls `agree`, `keyShareOf Secp256r1` with a
+   tainted input, `prkMatches`, `ivMatches` or `macVerify`, whose branches on
+   a bit are the declassification points (the module docs).
 
    For each byte output it prints `taint <label>.first <vbits>` and
    `taint <label>.last <vbits>` of its first and last byte, then
@@ -44,14 +51,22 @@ import lib.derive.{
   expandPrk,
   expandTrafficKey,
   explicitNonce,
+  extractShared,
   ivCheck,
   mac,
   macCheck,
   recordNonce,
 }
 import lib.hkdf.{Prk, expand, extractWith, prkCheck, prkFromBytes}
+import lib.key_share.{
+  Group(..),
+  keyShareOf,
+  peerShareOf,
+  publicShare,
+  shared,
+  sharedCheck,
+}
 import lib.refusal.{Refusal}
-import lib.x25519.{privateKeyFromBytes, publicKeyFromBytes, scalarMult}
 import u8 as U8
 
 extern ctTaint : Int -> <FFI "c"> Int
@@ -195,15 +210,26 @@ peerOf seed =
   B.fromArrayAssumeByteDomain
     (arrayMakeWith 32 (i => if i == 31 then 0x35 else pattern seed i))
 
--- | `extractWith salt` of the shared secret of `key` and the peer of `seed`,
--- read back through `expand`.
+-- | The verdict, the public share and `extractShared` of the shared secret of
+-- the tainted X25519 key share `secret` and the peer of `seed`, then the same
+-- for P-256 shares made from public bytes, whose only taint is the salt's.
 runShared : Prk -> Bytes -> Int -> <IO, FFI "c"> Unit
 runShared salt secret seed =
-  let key = unwrap (privateKeyFromBytes secret)
-  let shared = scalarMult key (unwrap (publicKeyFromBytes (peerOf seed)))
+  let key = unwrap (keyShareOf X25519 secret)
+  let secretValue = shared key (unwrap (peerShareOf X25519 (peerOf seed)))
+  reportBit "check.\{seed}" (sharedCheck secretValue)
+  report "pub.\{seed}" (publicShare key)
   report
     "shared.\{seed}"
-    (unwrap (expand (extractWith salt shared) (infoOf 13) 32))
+    (unwrap (expand (extractShared salt secretValue) (infoOf 13) 32))
+  let ours = unwrap (keyShareOf Secp256r1 (publicBytes (seed - 1) 64))
+  let theirs = unwrap (keyShareOf Secp256r1 (publicBytes seed 64))
+  let peer = unwrap (peerShareOf Secp256r1 (publicShare theirs))
+  let curveValue = shared ours peer
+  println "out check.p256.\{seed} \{sharedCheck curveValue}"
+  report
+    "p256shared.\{seed}"
+    (unwrap (expand (extractShared salt curveValue) (infoOf 13) 32))
 
 main : <IO, FFI "c*"> Unit
 main =
