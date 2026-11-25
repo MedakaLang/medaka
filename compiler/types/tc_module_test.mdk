@@ -386,6 +386,45 @@ x = 1
   let (b, _, ctx) = checkModuleFull m [] (flatMap snd decls)
   expectEqual ([("x", "Int")], []) (rendered b.mbSchemes, codesOf ctx)
 
+-- ── a module id the declaration envelope never indexed ─────────────────────
+
+-- The module [mid] over the envelope `prepared` built for the one module "m", checked by
+-- `checkBodyImpl` alone.
+bodyCheckedAs : String -> List String
+bodyCheckedAs mid =
+  let (m, decls) = prepared [("m", "x : Int\nx = 1\n")]
+  let (_, _, ctx) =
+    checkBodyImpl
+      m.mcGraph
+      (checkRunResidue m)
+      (plainModuleSeed [])
+      mid
+      []
+      (flatMap snd decls)
+  codesOf ctx
+
+-- The same over `checkModuleFullDiags`, whose tail runs the whole-program final checks.
+fullCheckedAs : String -> List String
+fullCheckedAs mid =
+  let (m, decls) = prepared [("m", "x : Int\nx = 1\n")]
+  match checkEach m.mcGraph [] [(mid, flatMap snd decls)]
+    [c] => c.chErrors
+    _ => ["not a single module"]
+
+test "a body check under a module id the envelope indexed raises no ordinal error" = expectAll
+  [
+    expectEqual [] (bodyCheckedAs "m"),
+    expectEqual [] (fullCheckedAs "m"),
+    expectEqual [] (bodyCheckedAs ""),
+    expectEqual [] (fullCheckedAs ""),
+  ]
+
+test "a body check under a module id the envelope never indexed says so, once" = expectAll
+  [
+    expectEqual ["T-INTERNAL-ORDINAL"] (bodyCheckedAs "ghost"),
+    expectEqual ["T-INTERNAL-ORDINAL"] (fullCheckedAs "ghost"),
+  ]
+
 -- ── what a graph is stamped with ──────────────────────────────────────────
 
 test "the schemes of the externs among a module's declarations are those and no others" =
