@@ -229,7 +229,12 @@ stepFault _ (_ :: rest) = stepFault AlertWithheld rest
    handshake or one read of data may take, x509's bounds of the path, and
    the engine's bounds. `connectWith` refuses a `readChunk` or `readBudget`
    below one and an `operationTimeout` that is not positive (a zero socket
-   timeout means none, so it is refused rather than read as no bound). -}
+   timeout means none, so it is refused rather than read as no bound).
+
+   `operationTimeout` bounds each socket wait, not a whole call: an async
+   `send` waits for the records ahead of its own, each under its own
+   `operationTimeout`, and then writes its own, so one `send` may take longer
+   than one `operationTimeout` in total. -}
 public export data ConnectOptions = ConnectOptions {
   handshakeDeadline : Duration,
   operationTimeout : Duration,

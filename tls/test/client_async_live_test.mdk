@@ -22,23 +22,29 @@
    receiving from one session, every byte delivered once; one task sending
    while another receives what the peer streams back, every byte both ways,
    in mebibyte sends and in sends of 16 KiB; a `recv` that returns the
-   peer's data while another task's write is parked; a `recv` that times
+   peer's data while another task's write is parked; two tasks receiving to
+   the peer's close_notify, which stays a clean end for the second receiver,
+   a third `recv` and `close`; a `recv` that times
    out, before data and in the middle of a record, which loses nothing; a
    `send` that times out, which is `WriteTimedOut` and sticks, a later
    `recv` returning it at once; a task waiting for its records, released
-   when the write ahead of it fails; and data with a bad record in one
-   read, which gives the data first, through each driver.
+   when the write ahead of it fails, a task calling `close` included; a task
+   calling `close` while three tasks send, the peer reading exactly the
+   sends that returned `Ok`; a bad record met while another task sends, and
+   while another task's write is parked, whose alert reaches the peer before
+   the socket closes; and data with a bad record in one read, which gives
+   the data first, through each driver.
 
    Each connection reads the clock after the server has made its
    certificates, inside `connect`. Runs natively only: it spawns a process
    and opens a socket. -}
-import async.{Async, concurrent, liftIO, runAsync}
+import async.{Async, concurrent, liftIO, runAsync, sleep}
 import bytes as B
 import bytes.{Bytes}
 import shell.client as C
 import shell.client_async as A
 import shell.client_async.{AsyncSession}
-import list.{drop, replicate, reverse, sort, take}
+import list.{drop, replicate, reverse, sort, take, zip}
 import string.{contains, join, lines, split}
 import test.{
   Expectation,
@@ -380,16 +386,27 @@ taggedLines tag sends =
 bytesOf : List String -> Bytes
 bytesOf lines = B.encodeUtf8 (join "" lines)
 
+{- | Sends `lines`, `linesPerSend` to a send, until one fails or none is left:
+   the sends that returned `Ok` and how the last ended. `ok` counts from
+   where the caller starts. -}
+sendCounting : AsyncSession h ->
+  List String ->
+  Int ->
+  Async <Clock, Net h | e> (Int, Result TlsError Unit)
+sendCounting _ [] ok = deferPure (ok, Ok ())
+sendCounting session pending ok = defer
+  sent <- A.send session (bytesOf (take linesPerSend pending))
+  match sent
+    Err e => deferPure (ok, Err e)
+    Ok () => sendCounting session (drop linesPerSend pending) (ok + 1)
+
 -- | Sends `lines`, `linesPerSend` to a send, and gives no bytes.
 sendInGroups : AsyncSession h ->
   List String ->
   Async <Clock, Net h | e> (Result TlsError Bytes)
-sendInGroups _ [] = deferPure (Ok empty)
 sendInGroups session pending = defer
-  sent <- A.send session (bytesOf (take linesPerSend pending))
-  match sent
-    Err e => deferPure (Err e)
-    Ok () => sendInGroups session (drop linesPerSend pending)
+  counted <- sendCounting session pending 0
+  deferPure (map (_ => empty) (snd counted))
 
 test "live: two tasks send at once to a peer that reads nothing for a while, and every record reaches it in order" =
   let total =
@@ -484,6 +501,35 @@ test "live: two tasks receive from one session, each about half the echoes, and 
         expectEqual
           (sort (lines (join "" echoLines)))
           (sort (lines (B.decodeUtf8Lossy (B.concat [first, second])))),
+      ]
+      other => fail "the two receivers ended as \{debug other}")
+
+-- | The most receives a task makes in the rows that read to the end.
+maxEndReads : Int
+maxEndReads = 2000
+
+test "live: two tasks receive to the peer's close_notify, and the end stays clean for both, a third recv and close" =
+  let sent = bytesOf echoLines
+  peerRow
+    ["echo", intToString (B.length sent)]
+    smallReads
+    (session => defer
+      written <- A.send session sent
+      both <- concurrent [
+        untilNone session maxEndReads empty,
+        untilNone session maxEndReads empty,
+      ]
+      third <- A.recv session
+      closed <- A.close session
+      deferPure (written, both, third, closed))
+    ((written, both, third, closed) _ => match both
+      [Ok (first, firstEnded), Ok (second, secondEnded)] => expectAll [
+        expectEqual (Ok ()) written,
+        expectTrue firstEnded,
+        expectTrue secondEnded,
+        expectEqual (B.length sent) (B.length first + B.length second),
+        expectEqual (Ok None) third,
+        expectEqual (Ok ()) closed,
       ]
       other => fail "the two receivers ended as \{debug other}")
 
@@ -744,6 +790,108 @@ test "live: a task waiting for its records is released with the failure when the
       expectLessThan releaseSeconds (fold max 0.0 (map snd both)),
     ])
 
+-- | The seconds a task waits before it calls `close` in the closer rows.
+closerAfterSeconds : Float
+closerAfterSeconds = 0.5
+
+-- | `close` of `session`, called `closerAfterSeconds` after the task starts.
+closeLater : AsyncSession h -> Async <Clock, Net h | e> (Result TlsError Unit)
+closeLater session = defer
+  _ <- sleep (millis (floatToInt (closerAfterSeconds * 1000.0)))
+  A.close session
+
+-- | The mebibytes one flooding send holds: with two of them, more than the
+-- socket buffers of a peer that reads nothing hold.
+floodMebibytes : Int
+floodMebibytes = 4
+
+-- | The seconds the silent peer of the flood row reads nothing: past the
+-- sealing of both floods and one write's timeout.
+floodSilentSeconds : Float
+floodSilentSeconds = 15.0
+
+{- | The seconds the tasks of the flood row may take to end: sealing both
+   floods, then one write waits `streamTimeout`. -}
+floodSeconds : Float
+floodSeconds = 14.0
+
+{- | Each flooding send is sealed whole by the step that takes it, before
+   the closer's wait ends, so the drain is stalled on the full socket when
+   `close` queues its record behind both. -}
+test "live: a task calling close while the write ahead is stalled is released with that write's failure, as the senders are" =
+  peerRow
+    ["silent", floatToString floodSilentSeconds]
+    streamOptions
+    (session => defer
+      began <- clockNow ()
+      concurrent [
+        endedAt
+          began
+          (A.send session (B.concat (replicate floodMebibytes mebibyte))),
+        endedAt
+          began
+          (A.send session (B.concat (replicate floodMebibytes mebibyte))),
+        endedAt began (closeLater session),
+      ])
+    (all _ => expectAll [
+      expectEqual
+        [
+          Err (WriteTimedOut streamTimeout),
+          Err (WriteTimedOut streamTimeout),
+          Err (WriteTimedOut streamTimeout),
+        ]
+        (map fst all),
+      expectLessThan floodSeconds (fold max 0.0 (map snd all)),
+    ])
+
+-- | The tag of each sender's lines in the closer row.
+closerTags : List String
+closerTags = ["A", "B", "C"]
+
+-- | The sends each sender of the closer row has to make: more than it makes
+-- before the closer's wait ends.
+closerSends : Int
+closerSends = 60
+
+-- | The bytes of the first `ok` sends of the lines tagged `tag`.
+sentUnder : String -> Int -> Int
+sentUnder tag ok =
+  B.length (bytesOf (take (ok * linesPerSend) (taggedLines tag closerSends)))
+
+-- | The bytes of the sends that returned `Ok`, given for each tag how many.
+sentTotal : List (String, Int) -> Int
+sentTotal counts = fold (total (tag, ok) => total + sentUnder tag ok) 0 counts
+
+-- | `closeLater`, as a task of the row's list: no sends counted.
+closeCounted : AsyncSession h ->
+  Async <Clock, Net h | e> (Int, Result TlsError Unit)
+closeCounted session = defer
+  closed <- closeLater session
+  deferPure (0, closed)
+
+test "live: a task calling close while three tasks send ends them with SessionClosed, and the peer reads exactly the sends that returned Ok, in order" =
+  peerRow
+    ["noread", floatToString stallSeconds, "1000000000"]
+    defaultConnectOptions
+    (session =>
+      concurrent
+        (map
+            (tag => sendCounting session (taggedLines tag closerSends) 0)
+            closerTags
+          ++ [closeCounted session]))
+    (all stdout =>
+      let senders = take (length closerTags) all
+      expectAll [
+        expectEqual (map (_ => Err SessionClosed) closerTags) (map snd senders),
+        expectEqual [Ok ()] (map snd (drop (length closerTags) all)),
+        expectTextContainsAll
+          [
+            "peer: read \{sentTotal (zip closerTags (map fst senders))} bytes\n",
+            "peer: lines out of order 0\n",
+          ]
+          stdout,
+      ])
+
 -- # Data before an error
 
 -- | The refusal of the record that fails its tag.
@@ -784,3 +932,58 @@ test "live: data and a bad record in one read give the data first and then the r
   match withPeer ["junk"] run
     Err why => fail why
     Ok ran => dataThenRefusal ran.launchedValue ran.leftBehind.stdout
+
+-- # A refusal while another task writes
+
+-- | A line of one hundred bytes.
+smallLine : Bytes
+smallLine = B.encodeUtf8 (join "" (replicate 9 "0123456789") ++ "012345678\n")
+
+-- | The sends of the task that keeps writing while the refusal comes: more
+-- than it makes before the refusal does.
+smallSends : Int
+smallSends = 100000
+
+-- | The seconds `streamTimeout` allows one write.
+streamTimeoutSeconds : Float
+streamTimeoutSeconds = intToFloat (toMillis streamTimeout) / 1000.0
+
+{- | The row of a peer that sends a record failing its tag `seconds` after the
+   handshake, `junkMode` saying whether it reads until then: one task sends
+   `piece` `sends` times and another receives. The receiver gives the refusal
+   with its alert transmitted, the peer reads that alert before the socket
+   closes, and both tasks end before one more write could time out. -}
+refusalRow : String ->
+  Float ->
+  Bytes ->
+  Int ->
+  <Clock, Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Net "localhost", Rand, Trust "custom"> Expectation
+refusalRow junkMode seconds piece sends =
+  peerRow
+    [junkMode, floatToString seconds]
+    streamOptions
+    (session => defer
+      began <- clockNow ()
+      both <- concurrent [
+        endedAt began (sendTimes session piece sends),
+        endedAt began (recvOnce session),
+      ]
+      closed <- A.close session
+      deferPure (both, closed))
+    ((both, closed) stdout => match both
+      [(sent, sentAt), (received, receivedAt)] => expectAll [
+        expectEqual (Err junkRefusal) received,
+        expectEqual (Err junkRefusal) closed,
+        expectTrue (isErr sent),
+        expectLessThan (seconds + streamTimeoutSeconds) receivedAt,
+        expectLessThan (seconds + streamTimeoutSeconds) sentAt,
+        expectTextContainsAll ["peer: junk sent\n", "peer: ssl error "] stdout,
+        expectFalse (contains "client ended" stdout),
+      ]
+      other => fail "the two tasks ended as \{debug other}")
+
+test "live: a record that fails its tag, met while another task is sending, is answered with its alert before the socket closes" =
+  refusalRow "junkread" 1.0 smallLine smallSends
+
+test "live: a record that fails its tag, met while another task's write is parked on a full socket, is answered with its alert once the write ends" =
+  refusalRow "junkafter" 1.5 mebibyte lateMebibytes

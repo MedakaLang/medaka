@@ -35,6 +35,10 @@ decides which bytes it writes and when) and then, by MODE:
                            bytes of data, and prints how many it read; it
                            stops reading while its own send waits, so a
                            client that does not read stalls it.
+  junkafter SECONDS        reads nothing for SECONDS, then sends a record that
+                           fails its tag.
+  junkread SECONDS         reads for SECONDS, then sends a record that fails its
+                           tag.
 
 Then it reads until the client's close_notify or end (at most ten seconds) and
 exits. It ends itself after sixty seconds in any case, so a test that dies
@@ -234,5 +238,13 @@ elif mode == 'stream':
         except (socket.timeout, OSError):
             break
     say('streamed %d bytes' % n)
+elif mode == 'junkafter':
+    time.sleep(float(args[0]))
+    conn.sendall(bytes([23, 3, 3, 0, 32]) + bytes(32))
+    say('junk sent')
+elif mode == 'junkread':
+    take(1 << 30, float(args[0]))
+    conn.sendall(bytes([23, 3, 3, 0, 32]) + bytes(32))
+    say('junk sent')
 take(1 << 30, CLOSE_SECONDS)
 say('done')

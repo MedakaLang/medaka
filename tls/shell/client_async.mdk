@@ -40,8 +40,9 @@
    outbox holds records in the order they were sealed, and one task at a
    time drains it, writing from the front and taking a record out once it is
    written. Records reach the wire in the order they were sealed, whichever
-   task writes them. No task waits to take its step. `send` and `close` wait
-   until their own records are written, draining when no task is. A receive
+   task writes them. A step is taken when its task runs it, but a `recv`
+   waits for the read turn before its receive (below). `send` and `close`
+   wait until their own records are written, draining when no task is. A receive
    step that seals records (a KeyUpdate answer, an alert) drains only when
    no task is draining, and never waits for another task's write: it raises
    the drain floor, the count of records every drain writes before it ends,
@@ -54,15 +55,19 @@
    to the step of what it gave, never across a write, and handed to the task
    that has waited longest: two tasks receiving feed the engine the bytes in
    the order the socket gave them, and one queued behind another waits for
-   that receive besides its own.
+   that receive besides its own. That wait lies outside every
+   `operationTimeout`: it is bounded by the receives queued ahead, each under
+   its own timeout, so a `recv` k places back may take about k receives and
+   its own.
 
    A `recv` that another task's failure overtakes while it waits returns
    that failure, and data the engine delivered from the same chunk is
-   dropped with the session. An alert a receive step seals while another
-   task drains is not written, since the socket is closed when the refusal
-   is met, and the error says it was not sent. A write that fails ends the
-   session: the failure sticks, the outbox is emptied and the drain given
-   up, so a task waiting for its records wakes to the failure.
+   dropped with the session. A receive step that refuses seals an alert; the
+   receiver then waits, outside the read turn, until the drain has written
+   it, and only then closes the socket, so the alert goes out even when
+   another task is draining. A write that fails ends the session: the
+   failure sticks, the outbox is emptied and the drain given up, so a task
+   waiting for its records, that receiver included, wakes to the failure.
 
    # Bounds
 
@@ -714,8 +719,7 @@ readRound session shown = defer
       deferPure (map (_ => after) drained)
 
 {- | `seen`, its refusal's alert read as withheld when a record sealed is
-   not written: the alert is the last record of the step that refused, and
-   the socket closes with it unwritten. -}
+   not written: the alert is the last record of the step that refused. -}
 fatedRead : AsyncSession h -> Shown -> Shown
 fatedRead session seen =
   if !session.writtenCount < !session.sealedCount then
@@ -723,15 +727,30 @@ fatedRead session seen =
   else
     seen
 
+{- | Waits until the alert is written when `seen` ended in a refusal of this
+   client's: the step sealed the alert last, so every record is written once
+   the alert is. The drain is taken only if no task has it, as `flushed`
+   does. A write that fails ends the session, and `afterRead` returns that
+   ending. -}
+alertWritten : AsyncSession h -> Shown -> Async <Clock, Net h | e> Unit
+alertWritten session seen = match seen.fault
+  Some (LocalRefusal _ _ _) => defer
+    target <- liftIO (u => !session.sealedCount)
+    _ <- flushed session target
+    deferPure ()
+  _ => deferPure ()
+
 {- | The session once a read showed `seen`, the socket closed and the outbox
    emptied if it failed, unless another task ended it while this one waited:
-   that ending stands. Taken inside one `liftIO`. -}
+   that ending stands, and so does the peer's close_notify. Taken inside one
+   `liftIO`. -}
 afterRead : AsyncSession h -> Shown -> <Net h> Result TlsError (Option Bytes)
 afterRead session seen = match !session.standing
   Failed e => Err e
   FailedAfter _ e => Err e
   Shut => Err SessionClosed
-  _ =>
+  PeerDone _ => handOut session
+  Reading _ =>
     let next = phaseAfter (fatedRead session seen)
     session.standing := next
     if isSome (phaseFault next) then
@@ -767,7 +786,9 @@ recv session = defer
       match read
         Err (OperationTimedOut wait) => deferPure (expiredRead session wait)
         Err e => failWith session e
-        Ok seen => liftIO (u => afterRead session seen)
+        Ok seen => defer
+          _ <- alertWritten session seen
+          liftIO (u => afterRead session seen)
     _ => deferPure (handOut session)
 
 {- | How `close` begins: the session closed already, its ending, or the
