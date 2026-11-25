@@ -1,0 +1,967 @@
+{- | Probe for statements with values: `lib.db` against the system SQLite.
+
+   The environment variable PROBE_CASE picks one case (`values`, `blob`,
+   `guards`, `rows`, `tx`, `bulk`, `closed`, `optimize`, `restore`, `tempdir`,
+   `commit`, `schema`, `xschema`, `dupcols`, `plural`, `closetx`, `withdbtx`);
+   each prints its rows to stdout and the runner `db_query_test` grades them, the files the case leaves in its
+   working directory, and what the `sqlite3` shell reads from them. A probe is
+   a program because a test under `medaka test` cannot link a call to an
+   extern. -}
+
+import array as A
+import bytes.{Bytes, encodeUtf8, fromArrayAssumeByteDomain, toArray}
+import io.{getEnvOr}
+import lib.db.{
+  Db, changes, close, exec, execRows, execScript, executeMany, fold,
+  lastInsertRowid, open, query, transaction, withDb
+}
+import lib.error.{DbError, ErrorKind(..), bindingError}
+import lib.value.{
+  Row, Value(..), columnNames, getI64, getInt, getIntNamed, getIntOptNamed,
+  getString, int, valueAt
+}
+import math.{isInfinite, isNaN}
+import list.{drop, reverse, take}
+import string.{join}
+import test.probe_common.{
+  errorLine, kindLine, quietly, refusal, report, unknownCase, withOpen,
+  withReadOnly
+}
+import test.value_gen.{inf, nan, patternByte}
+
+-- A success that answers a number: `label key=n`, or the error.
+number : String -> String -> Result DbError Int -> <Stdout> Unit
+number label key (Ok n) = println "\{label} \{key}=\{n}"
+number label _ (Err e) = errorLine label e
+
+-- A success that answers rows: `label ok rows=n`, or the refusal.
+rowsOf : String -> Result DbError (List Row) -> <Stdout> Unit
+rowsOf label (Ok rows) = println "\{label} ok rows=\{length rows}"
+rowsOf label (Err e) = kindLine label e
+
+-- A success that answers rows: `label rows=n`.
+rowsCount : String -> Result DbError (List Row) -> <Stdout> Unit
+rowsCount label (Ok rows) = println "\{label} rows=\{length rows}"
+rowsCount label (Err e) = kindLine label e
+
+-- The bytes of an array of byte values, as `showBytes` prints them.
+showArray : Array Int -> String
+showArray arr = arr |> fromArrayAssumeByteDomain |> showBytes
+
+showBytes : Bytes -> String
+showBytes b = "[\{join "," (map intToString (toList (toArray b)))}]"
+
+-- The sign of a REAL, so -0.0 and the infinities print without depending on
+-- how a float renders.
+showReal : Float -> String
+showReal x =
+  if isNaN x then
+    "nan"
+  else if isInfinite x then
+    if x > 0.0 then "inf+" else "inf-"
+  else if x == 0.0 then
+    if 1.0 / x < 0.0 then "zero-" else "zero+"
+  else
+    "\{x}"
+
+showValue : Value -> String
+showValue Null = "NULL"
+showValue (Integer n) = "INTEGER \{n}"
+showValue (Real x) = "REAL \{showReal x}"
+showValue (Text s) = "TEXT \{showBytes (encodeUtf8 s)}"
+showValue (Blob b) = "BLOB \{showBytes b}"
+
+-- A column of a row as text for a row print; an error shows its kind.
+cell : Int -> Row -> String
+cell i row = match valueAt i row
+  Ok v => showValue v
+  Err e => "error \{debug e.kind}"
+
+-- A cell read as a number, or the end of the probe: a row that does not hold
+-- one is a failure no case expects.
+numAt : Int -> Row -> Int
+numAt i row = resultOrPanic "numAt \{i}" (getInt i row)
+
+strAt : Int -> Row -> String
+strAt i row = resultOrPanic "strAt \{i}" (getString i row)
+
+-- # values
+
+-- The rows of the `values` case: key and value, in key order.
+valueRows : List (Int, Value)
+valueRows = [
+  (1, Integer 9223372036854775807),
+  (2, Integer (-9223372036854775808)),
+  (3, Integer 4611686018427387904),
+  (4, Integer (-4611686018427387905)),
+  (5, Real 0.30000000000000004),
+  (6, Real (-0.0)),
+  (7, Real inf),
+  (8, Real (-inf)),
+  (9, Real 2.5),
+  (10, Text "héllo ✓"),
+  (11, Text "a\0b"),
+  (12, Text ""),
+  (13, Null),
+  (14, Blob (fromArrayAssumeByteDomain [||])),
+  (15, Blob (fromArrayAssumeByteDomain [|0|])),
+  (16, Blob (fromArrayAssumeByteDomain [|1, 2, 3, 4, 5, 6, 7|])),
+  (17, Blob (fromArrayAssumeByteDomain [|255, 0, 1, 2, 3, 4, 5, 128|])),
+]
+
+putRow : Db p ->
+  (Int, Value) ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+putRow db (k, v) = exec db "INSERT INTO v VALUES (?1, ?2)" [int k, v]
+
+-- The rows changed by every insert, or the first failure.
+putAll : Db p ->
+  List (Int, Value) ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+putAll db rows = go rows 0
+  where
+    go [] total = Ok total
+    go (r :: rest) total = do
+      n <- putRow db r
+      go rest (total + n)
+
+printRow : Row -> <Stdout> Unit
+printRow row = println "values row \{numAt 0 row} \{cell 1 row}"
+
+caseValues : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseValues () = withOpen "v.db" "values open" (db =>
+  report
+    "values create"
+    (execScript db "CREATE TABLE v(k INTEGER PRIMARY KEY, a)")
+  number "values puts" "changes" (putAll db valueRows)
+  refusal "values nan" (exec db "INSERT INTO v VALUES (18, ?1)" [Real nan])
+  match query db "SELECT k, a FROM v ORDER BY k" []
+    Ok rows => each printRow rows
+    Err e => report "values select" (Err e)
+  match query db "SELECT a FROM v WHERE k = 3" []
+    Ok [row] =>
+      report "values getInt 2^62" (getInt 0 row)
+      report "values getI64 2^62" (getI64 0 row)
+    _ => println "values 2^62 row lost"
+  report "values bad text" (query db "SELECT a FROM bad ORDER BY rowid" [])
+  match query db "SELECT a FROM bad WHERE rowid = 2" []
+    Ok rows => each (r => println "values bad good row \{cell 0 r}") rows
+    Err e => report "values bad good row" (Err e)
+  match query db "SELECT CAST(a AS BLOB) AS a FROM bad ORDER BY rowid" []
+    Ok rows =>
+      each (r => println "values bad cast 0 \{cell 0 r}") (take 1 rows)
+      each (r => println "values bad cast 1 \{cell 0 r}") (drop 1 rows)
+    Err e => report "values bad cast" (Err e))
+
+-- # blob
+
+bigBlob : Int -> Bytes
+bigBlob n = fromArrayAssumeByteDomain (A.makeWith n patternByte)
+
+caseBlob : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseBlob () = withOpen "blob.db" "blob open" (db =>
+  report
+    "blob create"
+    (execScript db "CREATE TABLE b(k INTEGER PRIMARY KEY, a BLOB)")
+  let big = bigBlob 100000
+  number
+    "blob put big"
+    "changes"
+    (exec db "INSERT INTO b VALUES (1, ?1)" [Blob big])
+  match query db "SELECT a FROM b WHERE k = 1" []
+    Ok [row] => match valueAt 0 row
+      Ok (Blob got) =>
+        let arr = toArray got
+        println
+          "blob read big len=\{length arr} equal=\{if got == big then "true" else "false"}"
+        println
+          "blob read first=\{showArray (A.take 8 arr)} last=\{showArray (A.drop (length arr - 8) arr)}"
+      _ => println "blob read big not a blob"
+    _ => println "blob read big lost")
+
+-- # guards
+
+caseGuards : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseGuards () = withOpen "g.db" "guards open" (db =>
+  rowsOf "guards query select" (query db "SELECT k FROM t ORDER BY k" [])
+  refusal "guards query delete" (query db "DELETE FROM t WHERE k = 1" [])
+  refusal "guards query insert" (query db "INSERT INTO t VALUES (9, 'z', 9)" [])
+  refusal "guards query create" (query db "CREATE TABLE z(a)" [])
+  refusal "guards query begin" (query db "BEGIN" [])
+  refusal "guards query commit" (query db "COMMIT" [])
+  refusal "guards query two statements" (query db "SELECT 1; SELECT 2" [])
+  rowsOf "guards query trailing semicolon" (query db "SELECT 1;" [])
+  rowsOf "guards query trailing comment" (query db "SELECT 1; -- done" [])
+  refusal "guards query empty" (query db "" [])
+  refusal "guards query comment only" (query db "-- nothing" [])
+  refusal
+    "guards fold delete"
+    (fold db "DELETE FROM t WHERE k = 1" [] 0 (n _ => n + 1))
+  refusal
+    "guards fold two statements"
+    (fold db "SELECT 1; SELECT 2" [] 0 (n _ => n + 1))
+  refusal "guards exec two statements" (exec db "SELECT 1; SELECT 2" [])
+  refusal "guards exec empty" (exec db "" [])
+  refusal "guards execRows two statements" (execRows db "SELECT 1; SELECT 2" [])
+  refusal
+    "guards executeMany two statements"
+    (executeMany db "INSERT INTO t VALUES (?1, 'm', 1); SELECT 1" [])
+  refusal "guards params missing" (query db "SELECT ?1, ?2" [int 1])
+  refusal "guards params extra" (query db "SELECT ?1" [int 1, int 2])
+  refusal "guards params for none" (query db "SELECT 1" [int 1])
+  rowsCount "guards params ok" (query db "SELECT ?1, ?2" [int 1, Null])
+  refusal
+    "guards executeMany short row"
+    (executeMany db "INSERT INTO t VALUES (?1, ?2, ?3)" [
+      [int 10, Text "x", int 1],
+      [int 11, Text "y"],
+    ])
+  refusal
+    "guards nan exec"
+    (exec db "INSERT INTO t VALUES (?1, ?2, ?3)" [int 12, Text "n", Real nan])
+  refusal
+    "guards nan executeMany"
+    (executeMany db "INSERT INTO t VALUES (?1, ?2, ?3)" [
+      [int 20, Text "n1", int 1],
+      [int 21, Text "n2", Real nan],
+    ])
+  report "guards syntax" (exec db "SELEKT 1" [])
+  report "guards no such table" (exec db "INSERT INTO nosuch VALUES (1)" [])
+  report "guards unique" (exec db "INSERT INTO t VALUES (3, 'a', 0)" [])
+  report "guards primary" (exec db "INSERT INTO t VALUES (1, 'z', 0)" [])
+  guardsReadOnly ())
+
+guardsReadOnly : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+guardsReadOnly () = withReadOnly "ro.db" "guards readonly open" (db =>
+  rowsOf "guards readonly query" (query db "SELECT a FROM t" [])
+  report "guards readonly exec" (exec db "INSERT INTO t VALUES (2)" []))
+
+-- # rows
+
+caseRows : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseRows () = withOpen "r.db" "rows open" (db =>
+  report
+    "rows create"
+    (execScript db "CREATE TABLE r(k INTEGER PRIMARY KEY, x TEXT, y INTEGER)")
+  number
+    "rows insert"
+    "changes"
+    (exec db "INSERT INTO r(x, y) VALUES (?1, ?2), (?3, ?4), (?5, ?6)" [
+      Text "a",
+      int 10,
+      Text "b",
+      int 20,
+      Text "c",
+      int 30,
+    ])
+  printCounters "rows" db
+  number
+    "rows update"
+    "changes"
+    (exec db "UPDATE r SET y = y + 1 WHERE x >= ?1" [Text "b"])
+  match changes db
+    Ok n => println "rows changes after update=\{n}"
+    Err e => report "rows changes after update" (Err e)
+  number "rows create after update" "changes" (exec db "CREATE TABLE r2(z)" [])
+  number
+    "rows delete none"
+    "changes"
+    (exec db "DELETE FROM r WHERE x = ?1" [Text "zzz"])
+  rowsPrint db
+  foldRows db
+  returningRows db)
+
+printCounters : String -> Db p -> <FFI "c/sqlite3", Stdout> Unit
+printCounters label db =
+  match lastInsertRowid db
+    Ok n => println "\{label} lastInsertRowid=\{n}"
+    Err e => report "\{label} lastInsertRowid" (Err e)
+  match changes db
+    Ok n => println "\{label} changes=\{n}"
+    Err e => report "\{label} changes" (Err e)
+
+rowLine : String -> Row -> String
+rowLine label row =
+  "\{label} k=\{numAt 0 row} x=\{strAt 1 row} y=\{numAt 2 row}"
+
+rowsPrint : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p, Stdout> Unit
+rowsPrint db =
+  match query db "SELECT k, x AS name, y*2 FROM r WHERE k = ?1" [int 1]
+    Ok (row :: _) => println "rows names=[\{join "," (columnNames row)}]"
+    _ => println "rows names lost"
+  match query db "SELECT k, x, y FROM r WHERE k >= ?1 ORDER BY k" [int 2]
+    Ok rows => each (r => println (rowLine "rows query row" r)) rows
+    Err e => report "rows query" (Err e)
+  rowsCount "rows query none" (query db "SELECT k FROM r WHERE k > 99" [])
+
+-- A fold step that keeps the first column of each row, last first.
+nameAcc : List String -> Row -> List String
+nameAcc acc row = strAt 0 row :: acc
+
+-- A fold step that counts rows and sums the first column.
+countAndSum : (Int, Int) -> Row -> (Int, Int)
+countAndSum (n, total) row = (n + 1, total + numAt 0 row)
+
+foldRows : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p, Stdout> Unit
+foldRows db =
+  number
+    "rows fold"
+    "sum"
+    (fold db "SELECT y FROM r" [] 0 (acc row => acc + numAt 0 row))
+  number
+    "rows fold with parameter"
+    "sum"
+    (fold
+      db
+      "SELECT y FROM r WHERE k >= ?1"
+      [int 2]
+      0
+      (acc row => acc + numAt 0 row))
+  match fold db "SELECT x FROM r ORDER BY k" [] [] nameAcc
+    Ok names => println "rows fold names=\{join "," (reverse names)}"
+    Err e => report "rows fold names" (Err e)
+  number
+    "rows fold none"
+    "acc"
+    (fold db "SELECT y FROM r WHERE k > 99" [] 0 (acc row => acc + numAt 0 row))
+
+returningRows : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p, Stdout> Unit
+returningRows db =
+  let returned = execRows
+    db
+    "INSERT INTO r(x, y) VALUES (?1, ?2), (?3, ?4) RETURNING k, x, y*2 AS y2"
+    [Text "d", int 40, Text "e", int 50]
+  match returned
+    Ok rows => each (r => println (returningLine r)) rows
+    Err e => report "rows returning" (Err e)
+  match lastInsertRowid db
+    Ok n => println "rows lastInsertRowid after returning=\{n}"
+    Err e => report "rows lastInsertRowid after returning" (Err e)
+  match changes db
+    Ok n => println "rows changes after returning=\{n}"
+    Err e => report "rows changes after returning" (Err e)
+  rowsCount "rows execRows plain" (execRows db "SELECT 1 WHERE 0" [])
+
+returningLine : Row -> String
+returningLine row =
+  "rows returning row k=\{numAt 0 row} x=\{strAt 1 row} y2=\{numAt 2 row}"
+
+-- # tx
+
+countT : Db p ->
+  String ->
+  String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, Stdout> Unit
+countT db label table = match query db "SELECT count(*) FROM \{table}" []
+  Ok [row] => println "\{label}=\{numAt 0 row}"
+  _ => println "\{label} lost"
+
+insertT : Db p ->
+  Int ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+insertT db a = exec db "INSERT INTO t VALUES (?1)" [int a]
+
+-- The transaction bodies of the case, each a function of the handle.
+bodyCommit : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyCommit d = do
+  _ <- insertT d 1
+  Ok 7
+
+bodyStop : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyStop d = do
+  _ <- insertT d 2
+  Err (bindingError Unsupported "stop")
+
+bodySqlError : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodySqlError d = do
+  _ <- insertT d 3
+  exec d "INSERT INTO nosuch VALUES (1)" []
+
+bodyNested : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyNested d = do
+  _ <- insertT d 4
+  transaction d (_ => Ok 1)
+
+bodyChild : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyChild d = exec d "INSERT INTO c VALUES (9)" []
+
+bodyLater : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyLater d = do
+  _ <- insertT d 5
+  Ok 8
+
+valueLine : String -> Result DbError Int -> <Stdout> Unit
+valueLine label (Ok n) = println "\{label} value=\{n}"
+valueLine label (Err e) = report label (Err e)
+
+caseTx : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseTx () = withOpen "t.db" "tx open" (db =>
+  report
+    "tx create"
+    (execScript
+      db
+      "CREATE TABLE t(a INTEGER); CREATE TABLE p(id INTEGER PRIMARY KEY); CREATE TABLE c(pid INTEGER REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED)")
+  report "tx foreign keys" (execScript db "PRAGMA foreign_keys = ON")
+  valueLine "tx commit" (transaction db bodyCommit)
+  countT db "tx count after commit" "t"
+  report "tx body error" (transaction db bodyStop)
+  countT db "tx count after body error" "t"
+  report "tx sql error" (transaction db bodySqlError)
+  countT db "tx count after sql error" "t"
+  refusal "tx nested" (transaction db bodyNested)
+  countT db "tx count after nested" "t"
+  quietly "tx manual begin setup" (execScript db "BEGIN")
+  refusal "tx manual begin" (transaction db (_ => Ok 1))
+  report "tx manual rollback" (execScript db "ROLLBACK")
+  report "tx commit failure" (transaction db bodyChild)
+  countT db "tx child rows" "c"
+  valueLine "tx after failed commit" (transaction db bodyLater)
+  countT db "tx count final" "t"
+  report "tx close" (close db))
+
+-- # bulk
+
+bulkRows : List (List Value)
+bulkRows = map (i => [int i, Text "row \{i}"]) [0..=999]
+
+caseBulk : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseBulk () = withOpen "big.db" "bulk open" (db =>
+  report "bulk create" (execScript db "CREATE TABLE big(a INTEGER, s TEXT)")
+  number
+    "bulk executeMany"
+    "changes"
+    (transaction db (d =>
+      executeMany d "INSERT INTO big VALUES (?1, ?2)" bulkRows))
+  match fold db "SELECT a FROM big" [] (0, 0) countAndSum
+    Ok (n, total) => println "bulk fold count=\{n} sum=\{total}"
+    Err e => report "bulk fold" (Err e)
+  rowsCount "bulk query" (query db "SELECT a, s FROM big" []))
+
+-- # closed
+
+caseClosed : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseClosed () = match open "c.db"
+  Err e => report "closed open" (Err e)
+  Ok db =>
+    println "closed open ok"
+    report "closed close" (close db)
+    report "closed exec" (exec db "SELECT 1" [])
+    report "closed executeMany" (executeMany db "SELECT 1" [])
+    report "closed execRows" (execRows db "SELECT 1" [])
+    report "closed query" (query db "SELECT 1" [])
+    report "closed fold" (fold db "SELECT 1" [] 0 (n _ => n + 1))
+    report
+      "closed transaction"
+      (transaction db (_ =>
+        Err (bindingError Internal "the body ran on a closed handle")))
+    report "closed lastInsertRowid" (lastInsertRowid db)
+    report "closed changes" (changes db)
+
+-- # optimize
+
+caseOptimize : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseOptimize () = match open "t.db"
+  Err e => report "optimize open" (Err e)
+  Ok db =>
+    println "optimize open ok"
+    report "optimize query call" (query db "PRAGMA optimize(0x10002)" [])
+    refusal "optimize query assign" (query db "PRAGMA optimize=0x10002" [])
+    report
+      "optimize query function"
+      (query db "SELECT * FROM pragma_optimize(0x10002)" [])
+    report
+      "optimize fold call"
+      (fold db "PRAGMA optimize(0x10002)" [] 0 (n _ => n + 1))
+    report
+      "optimize fold function"
+      (fold db "SELECT * FROM pragma_optimize(0x10002)" [] 0 (n _ => n + 1))
+    refusal "optimize query plain" (query db "PRAGMA optimize" [])
+    rowsCount "optimize select" (query db "SELECT count(*) FROM t" [])
+    report "optimize close" (close db)
+
+-- # restore
+
+-- `ok`, or the kind and code of the error.
+outcome : Result DbError a -> String
+outcome (Ok _) = "ok"
+outcome (Err e) = "kind=\{debug e.kind} code=\{e.code}"
+
+-- A transaction body that reads through the handle between two writes.
+bodyRestore : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyRestore d = do
+  _ <- insertT d 7
+  rows <- query d "SELECT a FROM t" []
+  _ <- insertT d 8
+  Ok (length rows)
+
+caseRestore : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseRestore () = match open "r.db"
+  Err e => report "restore open" (Err e)
+  Ok db =>
+    println "restore open ok"
+    number "restore exec first" "changes" (insertT db 1)
+    rowsCount "restore query" (query db "SELECT a FROM t" [])
+    number "restore exec after query" "changes" (insertT db 2)
+    report "restore query error" (query db "SELECT a FROM nosuch" [])
+    number "restore exec after query error" "changes" (insertT db 3)
+    refusal "restore query refused" (query db "DELETE FROM t WHERE a = 99" [])
+    number "restore exec after refusal" "changes" (insertT db 4)
+    match fold db "SELECT a FROM t" [] 0 (n _ => n + 1)
+      Ok n => println "restore fold n=\{n}"
+      Err e => report "restore fold" (Err e)
+    number "restore exec after fold" "changes" (insertT db 5)
+    restoreCallback db
+    number "restore exec after callback close" "changes" (insertT db 6)
+    number "restore transaction" "count" (transaction db bodyRestore)
+    report "restore user query_only" (execScript db "PRAGMA query_only = 1")
+    rowsCount
+      "restore query under user query_only"
+      (query db "SELECT a FROM t" [])
+    report "restore exec under user query_only" (insertT db 9)
+    report
+      "restore user query_only cleared"
+      (execScript db "PRAGMA query_only = 0")
+    number "restore exec after user reset" "changes" (insertT db 9)
+    report "restore close" (close db)
+
+-- A fold whose callback closes the handle and writes through it on every row:
+-- SQLite answers the close Busy (the statement is open) and refuses the write.
+restoreCallback : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p, Stdout> Unit
+restoreCallback db =
+  let closed = Ref ""
+  let wrote = Ref ""
+  let folded = fold db "SELECT a FROM t" [] 0 (n _ =>
+    closed := outcome (close db)
+    wrote := outcome (insertT db 100)
+    n + 1)
+  match folded
+    Ok n =>
+      println "restore fold callback close \{!closed}"
+      println "restore fold with close n=\{n}"
+      println "restore fold callback write \{!wrote}"
+    Err e => report "restore fold with close" (Err e)
+
+-- # tempdir
+
+bodyTemp : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyTemp d = do
+  _ <- insertT d 1
+  exec d "PRAGMA temp_store_directory='tsd'" []
+
+-- A script that makes SQLite spill a temporary table to an anonymous file.
+spillScript : String
+spillScript =
+  "PRAGMA temp_store=FILE; PRAGMA temp.cache_size=10; CREATE TEMP TABLE x(a); WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<3000) INSERT INTO x SELECT hex(randomblob(100)) FROM c"
+
+caseTempdir : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseTempdir () = match open "d.db"
+  Err e => report "tempdir open" (Err e)
+  Ok db =>
+    println "tempdir open ok"
+    quietly "tempdir create" (execScript db "CREATE TABLE IF NOT EXISTS t(a)")
+    refusal
+      "tempdir exec assign"
+      (exec db "PRAGMA temp_store_directory='tsd'" [])
+    refusal
+      "tempdir exec spaced"
+      (exec db "  pragma\n\tTEMP_Store_Directory\t=\n'tsd'" [])
+    refusal
+      "tempdir exec main"
+      (exec db "PRAGMA main.temp_store_directory = 'tsd'" [])
+    refusal "tempdir exec read" (exec db "PRAGMA temp_store_directory" [])
+    refusal
+      "tempdir exec data"
+      (exec db "PRAGMA data_store_directory = 'tsd'" [])
+    refusal
+      "tempdir query function"
+      (query db "SELECT * FROM pragma_temp_store_directory" [])
+    refusal
+      "tempdir execScript tail"
+      (execScript db "SELECT 1; PRAGMA temp_store_directory='tsd'")
+    refusal
+      "tempdir executeMany"
+      (executeMany db "PRAGMA temp_store_directory='tsd'" [[]])
+    refusal
+      "tempdir execRows"
+      (execRows db "PRAGMA temp_store_directory='tsd'" [])
+    refusal
+      "tempdir fold"
+      (fold db "PRAGMA temp_store_directory='tsd'" [] 0 (n _ => n + 1))
+    refusal "tempdir transaction" (transaction db bodyTemp)
+    countT db "tempdir count after transaction" "t"
+    report "tempdir temp file forced" (execScript db spillScript)
+    report "tempdir close" (close db)
+
+-- # commit
+
+-- A body that writes two rows and then runs `stmt` itself.
+bodyEndsWith : String ->
+  Int ->
+  Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyEndsWith stmt a d = do
+  _ <- insertT d a
+  _ <- insertT d (a + 1)
+  exec d stmt []
+
+-- A body that writes a row, ends the transaction with `stmt`, and then fails.
+bodyEndsThenFails : String ->
+  Int ->
+  Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyEndsThenFails stmt a d = do
+  _ <- insertT d a
+  _ <- exec d stmt []
+  Err (bindingError Unsupported "stop")
+
+bodyPlain : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyPlain d = do
+  _ <- insertT d 9
+  Ok 7
+
+-- Commits its own row and begins another transaction: from outside, the
+-- handle is in a transaction again, which `transaction` commits.
+bodyRestart : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyRestart d = do
+  _ <- insertT d 10
+  _ <- exec d "COMMIT" []
+  _ <- exec d "BEGIN" []
+  _ <- insertT d 11
+  Ok 5
+
+-- A body that writes a row, ends the transaction itself, closes the handle and
+-- returns Ok.
+bodyEndsThenCloses : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyEndsThenCloses d = do
+  _ <- insertT d 20
+  _ <- exec d "COMMIT" []
+  _ <- close d
+  Ok 21
+
+-- A body that writes a row and asks to close the handle without ending the
+-- transaction: `close` refuses, and its error is the body's answer.
+bodyClosesOpen : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyClosesOpen d = do
+  _ <- insertT d 22
+  _ <- close d
+  Ok 23
+
+caseCommit : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseCommit () = match open "c.db"
+  Err e => report "commit open" (Err e)
+  Ok db =>
+    println "commit open ok"
+    report "commit create" (execScript db "CREATE TABLE t(a INTEGER)")
+    report "commit COMMIT" (transaction db (bodyEndsWith "COMMIT" 1))
+    report "commit END" (transaction db (bodyEndsWith "END" 3))
+    report "commit ROLLBACK" (transaction db (bodyEndsWith "ROLLBACK" 5))
+    report
+      "commit COMMIT then error"
+      (transaction db (bodyEndsThenFails "COMMIT" 7))
+    report
+      "commit ROLLBACK then error"
+      (transaction db (bodyEndsThenFails "ROLLBACK" 8))
+    valueLine "commit plain" (transaction db bodyPlain)
+    valueLine "commit end and restart" (transaction db bodyRestart)
+    report "commit close" (close db)
+    reopenCommit ()
+
+reopenCommit : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+reopenCommit () = match open "c.db"
+  Err e => report "commit reopen" (Err e)
+  Ok db =>
+    println "commit reopen ok"
+    report "commit ends and closes" (transaction db bodyEndsThenCloses)
+    report "commit after close" (exec db "SELECT 1" [])
+    match open "c.db"
+      Err e => report "commit reopen again" (Err e)
+      Ok db2 =>
+        report "commit closes open transaction" (transaction db2 bodyClosesOpen)
+        countT db2 "commit closes open transaction count" "t"
+        report "commit close again" (close db2)
+
+-- # schema
+
+-- A row as text: its column names joined with `,`, then one cell per column.
+rowText : Row -> String
+rowText row =
+  let names = columnNames row
+  let cells = toList (A.makeWith (length names) (i => cell i row))
+  "names=\{join "," names} row=\{join "," cells}"
+
+-- Every row of an answer on its own line, or `rows=0`, or the error.
+rowsShow : String -> Result DbError (List Row) -> <Stdout> Unit
+rowsShow label (Err e) = report label (Err e)
+rowsShow label (Ok []) = println "\{label} rows=0"
+rowsShow label (Ok rows) = each (r => println "\{label} \{rowText r}") rows
+
+showErr : DbError -> String
+showErr e = "\{debug e.kind}(\{e.code}) \{e.message}"
+
+showInt : Result DbError Int -> String
+showInt (Ok n) = "\{n}"
+showInt (Err e) = showErr e
+
+showOpt : Result DbError (Option Int) -> String
+showOpt (Ok (Some n)) = "\{n}"
+showOpt (Ok None) = "none"
+showOpt (Err e) = showErr e
+
+nameAndValue : String -> Row -> String
+nameAndValue n row = "\{n}=\{showInt (getIntNamed n row)}"
+
+-- The by-name getters of the first row of an answer, for each name.
+namedFirst : String -> List String -> Result DbError (List Row) -> <Stdout> Unit
+namedFirst label _ (Err e) = report label (Err e)
+namedFirst label _ (Ok []) = println "\{label} no row"
+namedFirst label names (Ok (row :: _)) =
+  let shown = map (n => nameAndValue n row) names
+  println "\{label} \{join " " shown}"
+
+-- Another connection changes the table between two calls on `b`: the names of
+-- the next answer are the new columns and each value sits under its own name.
+-- The shell reads the same columns with `SELECT *`.
+caseSchema : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseSchema () = match (open "s.db", open "s.db")
+  (Ok a, Ok b) =>
+    report
+      "schema create"
+      (execScript
+        a
+        "CREATE TABLE t(x, y, z); INSERT INTO t VALUES (1, 2, 3); CREATE TABLE e(p, q, r)")
+    rowsShow "schema before" (query b "SELECT * FROM t" [])
+    rowsShow "schema empty before" (query b "SELECT * FROM e" [])
+    quietly "schema drop" (execScript a "ALTER TABLE t DROP COLUMN y")
+    quietly "schema drop empty" (execScript a "ALTER TABLE e DROP COLUMN q")
+    let afterDrop = query b "SELECT * FROM t" []
+    rowsShow "schema drop" afterDrop
+    namedFirst "schema drop by name" ["z", "x", "y"] afterDrop
+    rowsShow "schema drop empty" (query b "SELECT * FROM e" [])
+    number
+      "schema drop empty fold"
+      "n"
+      (fold b "SELECT * FROM e" [] 0 (n _ => n + 1))
+    rowsShow "schema again" (query b "SELECT * FROM t" [])
+    quietly "schema add" (execScript a "ALTER TABLE t ADD COLUMN w DEFAULT 9")
+    match fold b "SELECT * FROM t" [] [] (acc r => rowText r :: acc)
+      Ok texts => each (t => println "schema add fold \{t}") texts
+      Err e => report "schema add fold" (Err e)
+    quietly "schema rename" (execScript a "ALTER TABLE t RENAME COLUMN z TO y")
+    let afterRename = execRows b "SELECT * FROM t" []
+    rowsShow "schema rename execRows" afterRename
+    namedFirst "schema rename by name" ["y", "w", "z"] afterRename
+    quietly "schema drop first" (execScript a "ALTER TABLE t DROP COLUMN x")
+    let afterSecond = query b "SELECT * FROM t" []
+    rowsShow "schema drop first" afterSecond
+    namedFirst "schema drop first by name" ["y", "w", "x"] afterSecond
+    quietly
+      "schema add empty"
+      (execScript
+        a
+        "ALTER TABLE e ADD COLUMN s DEFAULT 5; INSERT INTO e(p, r) VALUES (10, 20)")
+    rowsShow "schema add empty" (query b "SELECT * FROM e" [])
+    quietly "schema drop w" (execScript a "ALTER TABLE t DROP COLUMN w")
+    rowsShow "schema explicit" (query b "SELECT y AS yy, 1 + 1 FROM t" [])
+    report "schema close a" (close a)
+    report "schema close b" (close b)
+  _ => println "schema open failed"
+
+-- Runs the `sqlite3` shell on `s.db` in this directory: another process.
+shellRun : String -> String -> <Exec "sqlite3", Stdout> Unit
+shellRun label sql = match runCommand "sqlite3" ["s.db", sql]
+  Ok (0, _, _) => println "\{label} ok"
+  Ok (code, _, err) => println "\{label} exit=\{code} \{err}"
+  Err e => println "\{label} could not run: \{e}"
+
+-- The same, with each change made by the shell process while `b` is open.
+caseXschema : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Exec "sqlite3", Stdout> Unit
+caseXschema () = withOpen "s.db" "xschema open" (b =>
+  rowsShow "xschema before" (query b "SELECT * FROM t" [])
+  shellRun "xschema shell drop" "ALTER TABLE t DROP COLUMN y"
+  let afterDrop = query b "SELECT * FROM t" []
+  rowsShow "xschema drop" afterDrop
+  namedFirst "xschema drop by name" ["z", "x", "y"] afterDrop
+  shellRun "xschema shell add" "ALTER TABLE t ADD COLUMN w DEFAULT 9"
+  rowsShow "xschema add" (query b "SELECT * FROM t" [])
+  shellRun "xschema shell rename" "ALTER TABLE t RENAME COLUMN z TO y"
+  let afterRename = execRows b "SELECT * FROM t" []
+  rowsShow "xschema rename" afterRename
+  namedFirst "xschema rename by name" ["y", "w", "z"] afterRename)
+
+-- # dupcols
+
+-- The by-name getters of one name: the plain one and its Option twin.
+namedLine : String -> String -> Row -> <Stdout> Unit
+namedLine label name row =
+  println
+    "\{label} \{name}: \{showInt (getIntNamed name row)} | \{showOpt (getIntOptNamed name row)}"
+
+-- One query, its first row, and the getters of each name asked.
+namesOf : Db p ->
+  String ->
+  String ->
+  List String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, Stdout> Unit
+namesOf db label sql names = match query db sql []
+  Ok (row :: _) =>
+    println "\{label} \{rowText row}"
+    each (n => namedLine label n row) names
+  Ok [] => println "\{label} no row"
+  Err e => report label (Err e)
+
+caseDupcols : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseDupcols () = withOpen "d.db" "dupcols open" (db =>
+  namesOf db "dupcols alias" "SELECT 1 AS a, 2 AS a" ["a"]
+  namesOf
+    db
+    "dupcols join"
+    "SELECT t.id, u.id, u.b FROM t JOIN u ON u.t_id = t.id"
+    ["id", "b"]
+  namesOf db "dupcols distinct" "SELECT 1 AS a, 2 AS b" ["a", "b"]
+  namesOf db "dupcols third" "SELECT 1 AS a, 2 AS b, 3 AS a" ["b", "a"]
+  namesOf db "dupcols case" "SELECT 1 AS a, 2 AS A" ["a", "A"]
+  namesOf db "dupcols unknown" "SELECT 1 AS a" ["z"])
+
+-- # plural
+
+caseCountMessages : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseCountMessages () = withOpen "p.db" "plural open" (db =>
+  report "plural 1 given 0" (query db "SELECT ?1" [])
+  report "plural 2 given 1" (query db "SELECT ?1, ?2" [int 1])
+  report "plural 0 given 1" (query db "SELECT 1" [int 1])
+  report "plural 1 given 2" (query db "SELECT ?1" [int 1, int 2])
+  report "plural 3 given 0" (query db "SELECT ?1, ?2, ?3" [])
+  report
+    "plural executeMany"
+    (executeMany db "SELECT ?1, ?2" [[int 1, int 2], [int 1]]))
+
+-- # closetx
+
+caseClosetx : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseClosetx () = match open "c.db"
+  Err e => report "closetx open" (Err e)
+  Ok db =>
+    report "closetx begin" (execScript db "BEGIN")
+    number "closetx insert" "changes" (insertT db 2)
+    report "closetx close" (close db)
+    countT db "closetx count in transaction" "t"
+    report "closetx rollback" (execScript db "ROLLBACK")
+    countT db "closetx count after rollback" "t"
+    report
+      "closetx commit"
+      (execScript db "BEGIN; INSERT INTO t VALUES (3); COMMIT")
+    report "closetx savepoint" (execScript db "SAVEPOINT s1")
+    number "closetx insert in savepoint" "changes" (insertT db 4)
+    report "closetx close in savepoint" (close db)
+    report "closetx release" (execScript db "RELEASE s1")
+    countT db "closetx count after release" "t"
+    report "closetx close" (close db)
+
+-- # withdbtx
+
+-- Bodies that begin a transaction by hand.
+bodyHandTx : Int ->
+  Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyHandTx a d = do
+  _ <- execScript d "BEGIN"
+  _ <- insertT d a
+  Ok 1
+
+bodyHandTxStop : Int ->
+  Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyHandTxStop a d = do
+  _ <- execScript d "BEGIN"
+  _ <- insertT d a
+  Err (bindingError Unsupported "stop")
+
+bodyHandTxCommit : Int ->
+  Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyHandTxCommit a d = do
+  _ <- execScript d "BEGIN"
+  _ <- insertT d a
+  _ <- execScript d "COMMIT"
+  Ok 5
+
+caseWithdbtx : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseWithdbtx () =
+  let seen = Ref []
+  report
+    "withdbtx ok body"
+    (withDb "w.db" (db =>
+      seen := [db]
+      bodyHandTx 1 db))
+  report
+    "withdbtx err body"
+    (withDb "w.db" (db =>
+      seen := db :: !seen
+      bodyHandTxStop 2 db))
+  valueLine "withdbtx committed body" (withDb "w.db" (bodyHandTxCommit 3))
+  report "withdbtx body closes" (withDb "w.db" (db => close db))
+  match !seen
+    [second, first] =>
+      refusal "withdbtx closed after ok body" (close first)
+      refusal "withdbtx closed after err body" (close second)
+    _ => println "withdbtx handles lost"
+  withOpen "w.db" "withdbtx count open" (db => countT db "withdbtx count" "t")
+
+runCase : String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Exec "sqlite3", Stdout> Unit
+runCase "values" = caseValues ()
+runCase "blob" = caseBlob ()
+runCase "guards" = caseGuards ()
+runCase "rows" = caseRows ()
+runCase "tx" = caseTx ()
+runCase "bulk" = caseBulk ()
+runCase "closed" = caseClosed ()
+runCase "optimize" = caseOptimize ()
+runCase "restore" = caseRestore ()
+runCase "tempdir" = caseTempdir ()
+runCase "commit" = caseCommit ()
+runCase "schema" = caseSchema ()
+runCase "xschema" = caseXschema ()
+runCase "dupcols" = caseDupcols ()
+runCase "plural" = caseCountMessages ()
+runCase "closetx" = caseClosetx ()
+runCase "withdbtx" = caseWithdbtx ()
+runCase other = unknownCase other
+
+main : <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Exec "sqlite3", Stdout, Env "PROBE_CASE"> Unit
+main = runCase (getEnvOr "PROBE_CASE" "")

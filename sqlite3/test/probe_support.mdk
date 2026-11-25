@@ -1,0 +1,308 @@
+{- | Runner support for the sqlite3 tests: build a probe program inside the
+   project, run it, and run it again under valgrind memcheck.
+
+   A test under `medaka test` cannot link a call to an extern, so every check
+   that reaches C is a program under `test/probes/`, built here with the
+   project's own manifest (the `[foreign-libraries]` line applies only to the
+   project of the program being built). A missing tool is a failed row naming
+   the tool, never a skipped one. -}
+
+import list.{head, sort}
+import string.{join, lines, split, trim}
+import test.{Expectation, expectAll, expectEach, expectEqualLines, fail, pass}
+import test_process.{
+  boundedVerb, boundedVerbSeconds, medakaBin, medakaRoot, withScratchDir
+}
+
+{- | The project directory: `sqlite3/` under the tree root. -}
+export
+projectDir : Unit -> <IO> String
+projectDir () = "\{medakaRoot ()}/sqlite3"
+
+{- | The probe source `test/probes/<name>.mdk`. -}
+export
+probeSource : String -> <IO> String
+probeSource name = "\{projectDir ()}/test/probes/\{name}.mdk"
+
+{- | A spawn that must exit 0 (and be found: env answers 127 for a missing
+   tool); Ok its stdout, or Err naming `what`. -}
+export
+okStdout : String -> Result String (Int, String, String) -> Result String String
+okStdout what (Err e) = Err "\{what}: could not spawn: \{e}"
+okStdout what (Ok (code, out, err)) =
+  if code == 127 then
+    Err "\{what}: not found or not runnable (exit 127): \{err}"
+  else if code /= 0 then
+    Err "\{what}: exit \{intToString code}\n\{out}\{err}"
+  else
+    Ok out
+
+{- | Passes when the tool answers `--version`, and otherwise fails naming it.
+
+   The tools the runners depend on (valgrind, sqlite3, strace) are
+   checked first by name, so a machine without one reports the tool and not an
+   unrelated mismatch. -}
+export
+requireTool : String -> <Exec> Expectation
+requireTool tool =
+  match okStdout tool (boundedVerbSeconds 30 tool ["--version"])
+    Err e => fail "required tool missing: \{e}"
+    Ok _ => pass
+
+{- | Passes when every tool in the list answers `--version`; a failure names
+   the tool. -}
+export
+requireTools : List String -> <Exec> Expectation
+requireTools tools = expectEach (map (tool => (tool, requireTool tool)) tools)
+
+{- | Makes `vendor/libsqlite3.so` in the project with `make vendor`; the
+   build of any probe needs it. Ok the make output. -}
+export
+makeVendor : Unit -> <Exec, IO> Result String String
+makeVendor () =
+  okStdout
+    "make -C sqlite3 vendor"
+    (boundedVerbSeconds 120 "make" ["-C", projectDir (), "vendor"])
+
+{- | Builds the program `source` into `scratch/<name>` with `medaka build`,
+   with TMPDIR set to `scratch` so the build writes nothing elsewhere. Ok the
+   path of the binary. -}
+export
+buildProgram : String -> String -> String -> <Exec, IO> Result String String
+buildProgram scratch source name =
+  let out = "\{scratch}/\{name}"
+  let spawn = boundedVerbSeconds 600 "env" [
+    "TMPDIR=\{scratch}",
+    "MEDAKA_ROOT=\{medakaRoot ()}",
+    medakaBin (),
+    "build",
+    source,
+    "-o",
+    out,
+  ]
+  map (_ => out) (okStdout "medaka build \{name}" spawn)
+
+{- | `buildProgram` of the probe `test/probes/<name>.mdk`. -}
+export
+buildProbe : String -> String -> <Exec, IO> Result String String
+buildProbe scratch name = buildProgram scratch (probeSource name) name
+
+{- | Runs `body scratch bin` with a fresh scratch directory removed afterwards,
+   after `make vendor` and `build scratch` (which answers the binary's path).
+   A failure of either is the row's failure. -}
+export
+withBuilt : (String -> <Exec, IO> Result String String) ->
+  (String -> String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withBuilt build body = withScratchDir (scratch => match makeVendor ()
+  Err e => fail e
+  Ok _ => match build scratch
+    Err e => fail e
+    Ok bin => body scratch bin)
+
+{- | `withBuilt` of the probe `test/probes/<name>.mdk`. -}
+export
+withBuiltProbe : String ->
+  (String -> String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withBuiltProbe name = withBuilt (scratch => buildProbe scratch name)
+
+{- | Whether a probe runs as it is or under valgrind memcheck. -}
+public export data Mode = Native | Memcheck
+
+{- | The mode's name, which is also its directory under the scratch directory. -}
+export
+modeName : Mode -> String
+modeName Native = "native"
+modeName Memcheck = "memcheck"
+
+{- | One run of a built probe: the directory it runs in, its binary and the
+   case it runs (the value of PROBE_CASE). -}
+public export data Probe = Probe { dir : String, bin : String, which : String }
+
+{- | How a run of a probe answers: its stdout, or what went wrong. -}
+export type Runner = Probe -> <Exec, IO> Result String String
+
+{- | Runs `argv` with `dir` as the working directory, killing it after `secs`
+   seconds; the spawn as `boundedVerbSeconds` answers it. -}
+export
+spawnIn : Int ->
+  String ->
+  List String ->
+  <Exec> Result String (Int, String, String)
+spawnIn secs dir argv =
+  boundedVerbSeconds
+    secs
+    "sh"
+    (["-c", "cd \"$1\" && shift && exec \"$@\"", "sh", dir] ++ argv)
+
+-- The environment a probe is run with: PROBE_CASE and the extra assignments.
+probeEnv : String -> List String -> List String
+probeEnv which extra = ["env", "PROBE_CASE=\{which}"] ++ extra
+
+{- | The absolute path of the collector suppression file, which a probe run in
+   another directory needs. -}
+export
+suppressionFile : Unit -> <Exec, IO> Result String String
+suppressionFile () = do
+  root <- okStdout "realpath" (boundedVerbSeconds 30 "realpath" [projectDir ()])
+  Ok "\{trim root}/test/gc.supp"
+
+-- Ok the stdout of a memcheck spawn that exited 0 with an empty stderr.
+memcheckResult : String ->
+  Result String (Int, String, String) ->
+  Result String String
+memcheckResult which (Ok (0, out, err)) =
+  if trim err /= "" then
+    Err "memcheck \{which}: stderr not empty\n\{err}"
+  else
+    Ok out
+memcheckResult which spawned = okStdout "memcheck \{which}" spawned
+
+{- | Runs a built probe in its directory with the extra environment
+   assignments (`NAME=value`), as it is or under valgrind memcheck with the
+   project's collector suppressions; Ok its stdout when it exits 0 (and, under
+   memcheck, valgrind reports nothing: exit 0 under `--error-exitcode=99`,
+   empty stderr). -}
+export
+runProbeAs : Mode -> List String -> Runner
+runProbeAs Native extra p =
+  okStdout
+    "probe \{p.which}"
+    (spawnIn 600 p.dir (probeEnv p.which extra ++ [p.bin]))
+runProbeAs Memcheck extra p = do
+  supp <- suppressionFile ()
+  memcheckResult
+    p.which
+    (spawnIn
+      1800
+      p.dir
+      (probeEnv p.which extra
+        ++ [
+          "valgrind",
+          "--error-exitcode=99",
+          "--suppressions=\{supp}",
+          "-q",
+          p.bin,
+        ]))
+
+{- | Runs a shell script in `dir`; Ok its stdout, or Err naming the script. -}
+export
+inDir : String -> String -> <Exec> Result String String
+inDir dir script =
+  okStdout "sh -c \{script}" (spawnIn 120 dir ["sh", "-c", script])
+
+{- | Creates `dir` and its parents if they are missing; Ok `dir`. -}
+export
+ensureDir : String -> <Exec> Result String String
+ensureDir dir =
+  map
+    (_ => dir)
+    (okStdout "mkdir -p \{dir}" (boundedVerbSeconds 30 "mkdir" ["-p", dir]))
+
+{- | Runs the probe on its case in its directory under `strace -f` for opens,
+   unlinks and renames, the trace written to `traceFile`; Ok the trace text. -}
+export
+runStraceIn : Probe -> String -> <Exec> Result String String
+runStraceIn p traceFile = do
+  let argv =
+    probeEnv p.which []
+      ++ [
+        "strace",
+        "-f",
+        "-e",
+        "trace=openat,open,unlink,rename",
+        "-o",
+        traceFile,
+        p.bin,
+      ]
+  _ <- okStdout "strace \{p.which}" (spawnIn 600 p.dir argv)
+  okStdout "cat" (boundedVerbSeconds 30 "cat" [traceFile])
+
+{- | Grades a probe's stdout against the expected text, line by line. -}
+export
+gradeLines : String -> Result String String -> Expectation
+gradeLines _ (Err e) = fail e
+gradeLines expected (Ok out) = expectEqualLines (trim expected) (trim out)
+
+{- | One probe case: the shell commands that prepare its directory, the stdout
+   it must print, the files it must leave, and the shell reads of those files
+   (a command and the text it must print). -}
+public export data Case = Case {
+  name : String,
+  setup : List String,
+  expected : String,
+  files : List String,
+  oracles : List (String, String),
+}
+
+-- A case's setup commands, run in its directory (created first).
+prepareDir : String -> Case -> <Exec> Result String Unit
+prepareDir dir c = do
+  _ <- ensureDir dir
+  forEach (cmd => map (_ => ()) (inDir dir cmd)) c.setup
+
+oracleRow : String -> (String, String) -> <Exec> Expectation
+oracleRow dir (cmd, want) = gradeLines want (inDir dir cmd)
+
+-- The probe's stdout, the files left and the shell reads of one case, run in
+-- the directory `root/<case name>`.
+gradeCase : Mode -> String -> String -> Case -> <Exec, IO> Expectation
+gradeCase mode bin root c =
+  let dir = "\{root}/\{c.name}"
+  match prepareDir dir c
+    Err e => fail e
+    Ok _ =>
+      let got =
+        runProbeAs mode [] Probe { dir = dir, bin = bin, which = c.name }
+      let left = inDir dir "ls -A | sort"
+      expectAll [
+        gradeLines c.expected got,
+        gradeLines (join "\n" (sort c.files)) left,
+        expectAll (map (oracleRow dir) c.oracles),
+      ]
+
+{- | Grades every case of the built probe `bin` in `mode`, each in a directory of
+   its own under `scratch/<mode>`, naming each row by its case name. -}
+export
+gradeAll : Mode ->
+  String ->
+  String ->
+  List Case ->
+  <Exec, IO> List (String, Expectation)
+gradeAll mode bin scratch =
+  map (c => (c.name, gradeCase mode bin "\{scratch}/\{modeName mode}" c))
+
+{- | The first line of the stdout of the command, the oracle's answer.
+
+   Ok the trimmed stdout, or Err naming the command. -}
+export
+oracleLine : String -> List String -> <Exec> Result String String
+oracleLine cmd args = map trim (okStdout cmd (boundedVerb cmd args))
+
+-- The name of a printed signature: the text before its first ` : `.
+nameOf : String -> String
+nameOf signature = optionOr "" (head (split " : " signature))
+
+signatureRow : List String -> String -> (String, Expectation)
+signatureRow printed want = (
+  nameOf want,
+  if elem want printed then
+    pass
+  else
+    fail "no printed signature equals: \{want}",
+)
+
+{- | Passes when `medaka check` of `lib/db.mdk` prints each of the signature
+   lines in `wanted`. -}
+export
+expectSignatures : List String -> <Exec, IO> Expectation
+expectSignatures wanted =
+  let file = "\{projectDir ()}/lib/db.mdk"
+  match boundedVerbSeconds 120 (medakaBin ()) ["check", file]
+    Err e => fail e
+    Ok (code, out, err) =>
+      if code /= 0 then
+        fail "medaka check: exit \{intToString code}\n\{out}\{err}"
+      else
+        expectEach (map (signatureRow (lines out)) wanted)

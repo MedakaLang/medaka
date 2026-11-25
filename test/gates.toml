@@ -1133,7 +1133,7 @@ link = "production"
 [[gate]]
 name = "sqlite/test/oracle"
 area = "engines"
-shard = "gates_5"
+shard = "gates_4"
 project = "sqlite"
 tiers = ["merge"]
 cost = "medium"
@@ -1185,7 +1185,7 @@ link = "production"
 [[gate]]
 name = "sqlite/test/writer_oracle"
 area = "engines"
-shard = "gates_7"
+shard = "gates_8"
 project = "sqlite"
 tiers = ["merge"]
 cost = "medium"
@@ -1196,6 +1196,126 @@ oracles = []
 sources = ["sqlite/*"]
 corpus = []
 toolchain = ["sqlite3"]
+link = "production"
+
+# sqlite3/ (FFI binding to libsqlite3, docs/design/SQLITE3-BINDING.md): one native
+# runner per test file. Each `test/*_test.mdk` runner builds probe programs under
+# sqlite3/test/probes/ with `medaka build` (clang), runs them natively and under
+# valgrind memcheck, and compares against the `sqlite3` shell; `db_open` also runs
+# one probe under strace. A missing tool is a failed row, never a skip. `lib` runs the
+# two pure unit tests under sqlite3/lib/ through `medaka test`: a native row whose `run`
+# is outside sqlite3/test/ fails the PREFLIGHT leg of test/diff_compiler_project_enrolment.sh.
+
+[[gate]]
+name = "sqlite3/test/db_open"
+area = "engines"
+shard = "gates_7"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/db_open_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/db_query"
+area = "engines"
+shard = "gates_2"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "medium"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/db_query_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/demo"
+area = "engines"
+shard = "gates_6"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/demo_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/differential"
+area = "engines"
+shard = "gates_2"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "medium"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/differential_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/raw"
+area = "engines"
+shard = "gates_8"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/raw_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/lib"
+area = "engines"
+shard = "gates_2"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/lib_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = []
+link = "production"
+
+[[gate]]
+name = "sqlite3/test/value_gen"
+area = "engines"
+shard = "gates_2"
+project = "sqlite3"
+tiers = ["merge"]
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "sqlite3/test/value_gen_test.mdk"
+oracles = []
+sources = ["sqlite3/*"]
+corpus = []
+toolchain = ["clang", "sqlite3", "strace", "valgrind"]
 link = "production"
 
 [[gate]]
@@ -1537,7 +1657,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_capability_matrix"
 area = "infra"
-shard = "gates_7"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1570,7 +1690,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_check_json"
 area = "types"
-shard = "gates_4"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1634,7 +1754,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_check"
 area = "types"
-shard = "gates_7"
+shard = "gates_8"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1989,7 +2109,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_fixture_corpus_coverage"
 area = "infra"
-shard = "gates_2"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2229,7 +2349,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_lint_cache_soundness"
 area = "tools"
-shard = "gates_4"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2489,7 +2609,7 @@ link = "production"
 [[gate]]
 name = "wasm_edge_loader"
 area = "wasm"
-shard = "gates_8"
+shard = "gates_1"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2593,7 +2713,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_preflight_base"
 area = "infra"
-shard = "gates_3"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2898,7 +3018,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_snapshot_bless"
 area = "frontend"
-shard = "gates_7"
+shard = "gates_1"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3013,7 +3133,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_test_native"
 area = "infra"
-shard = "gates_5"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3109,7 +3229,7 @@ link = "production"
 [[gate]]
 name = "diff_native_cli"
 area = "infra"
-shard = "gates_2"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
