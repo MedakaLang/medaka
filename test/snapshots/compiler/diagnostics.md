@@ -1,5 +1,5 @@
 # META
-source_lines=3392
+source_lines=3415
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -112,7 +112,7 @@ import types.typecheck.{
   tcMsg,
 }
 import types.tc_types.{DriveInputs(..), DriveOutputs(..), emptyDriveOutputs}
-import types.target_profile.{selectedProfile}
+import types.target_profile.{TargetProfile, selectedProfile}
 import types.module_interface.{retainModuleInterfaces}
 import driver.loader.{
   LoadError(..),
@@ -3269,6 +3269,29 @@ siblingPairsOf : List String ->
 siblingPairsOf roots mods =
   flatMap ((mid, path, _) => siblingPairFor roots mods mid path) mods
 
+-- The inputs of a drive under [profile] when the graph's stdlib ownership is
+-- known ([flatEntry], [owned]) and its prelude decls were desugared from the
+-- sources [rsrc] and [csrc]; [sibling] is the graph's test sibling pairs.
+export
+preludeDriveInputs : Option TargetProfile ->
+  String ->
+  String ->
+  Bool ->
+  List String ->
+  List SiblingPair ->
+  DriveInputs
+preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor profile flatEntry owned |
+  diOwnershipKnown = True,
+  diPreludeKey = Some (preludeGeneration rsrc csrc),
+  diSibling = sibling,
+}
+
+-- The message of every type error in [report], module by module.
+export
+reportErrorMessages : TcReport -> List String
+reportErrorMessages report =
+  flatMap ((_, (_, errors, _)) => map tcMsg errors) report.trDiagnostics
+
 -- `siblingPairsOf` with the entry's sibling relation read off `path` rather than
 -- off the entry's own file: a scratch build (`medaka test`'s native runners) names
 -- the real target there, and the entry's pair keeps the scratch entry's module id.
@@ -3416,7 +3439,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "pubSchemes" false) (mem "TcReport" true) (mem "PartialAnalysis" true) (mem "partialAnalysis" false) (mem "noEntryTables" false) (mem "publishedEntrySchemes" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true) (mem "chainFullKey" false) (mem "checkModulesChainReportFor" false) (mem "checkModulesEntryFullReportK" false) (mem "checkModulesPartialK" false) (mem "driveInputsFor" false) (mem "dropModSchemes" false) (mem "entrySplit" false) (mem "ModDiags" false) (mem "schemeLines" false) (mem "tcMsg" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" true) (mem "emptyDriveOutputs" false))))
-(DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
+(DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorSite" false) (mem "loadProgramFilesLocatedCached" false) (mem "loadProgramFilesLocatedCachedE" false) (mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "loadedSourceOf" false) (mem "stdinEntry" false) (mem "parseCachedLocated" false) (mem "loadProgramFilesLocatedE" false) (mem "dropPathTriple" false) (mem "projectTrustedMods" false) (mem "stdlibOwnership" false) (mem "entrySearchRoots" false) (mem "findImportLoc" false) (mem "unknownModuleIdOf" false) (mem "availableModulesText" false) (mem "availableModulesHint" false) (mem "availableModuleIds" false) (mem "moduleFileOf" false) (mem "modIdToPath" false) (mem "siblingSubjectId" false) (mem "readDeps" false) (mem "findProjectRootOrSelf" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
@@ -3939,6 +3962,10 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DFunDef false "checkJsonFileParts" ((PVar "allowInternal") (PVar "rsrc") (PVar "csrc") (PVar "target") (PVar "stdlibDir")) (EBlock (DoLet false false (PVar "src") (EApp (EVar "readFileSafe") (EVar "target"))) (DoLet false false (PVar "roots") (EBinOp "++" (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EVar "target"))) (EListLit (EVar "stdlibDir")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "target")) (EVar "roots")) (arm (PCon "Err" (PVar "le")) () (ETuple (EApp (EApp (EApp (EApp (EVar "cjLoadFailure") (EVar "target")) (EVar "src")) (EVar "stdlibDir")) (EVar "le")) (EVar "True") (EVar "None"))) (arm (PCon "Ok" (PVar "modsWithPath")) () (EBlock (DoLet false false (PVar "mods") (EApp (EApp (EVar "map") (EVar "dropPathTriple")) (EVar "modsWithPath"))) (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EApp (EVar "projectTrustedMods") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PTuple (PVar "flatStdlib") (PVar "ownedStdlib")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PVar "program") (EMatch (EVar "modsWithPath") (arm (PList (PVar "m")) () (EApp (EVar "FrontFile") (EVar "m"))) (arm PWild () (EApp (EApp (EVar "FrontGraph") (EVar "modsWithPath")) (EApp (EVar "desugaredModPairs") (EVar "modsWithPath")))))) (DoLet false false (PVar "chainKey") (EApp (EApp (EVar "chainKeyOf") (EVar "target")) (EVar "roots"))) (DoLet false false (PVar "inputs") (ERecordUpdate (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "flatStdlib")) (EVar "ownedStdlib")) ((fa "diOwnershipKnown" (EVar "True")) (fa "diSibling" (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "modsWithPath")))))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "frontEnd") (EApp (EVar "stdlibExportsReader") (EVar "stdlibDir"))) (EApp (EVar "checkDriveReport") (EVar "chainKey"))) (ERecordCreate "FrontInput" ((fa "fiInputs" (EVar "inputs")) (fa "fiAllowInternal" (EVar "allowInternal")) (fa "fiTrusted" (EVar "trusted")) (fa "fiRuntimeSrc" (EVar "rsrc")) (fa "fiCoreSrc" (EVar "csrc")) (fa "fiPolicy" (EApp (EApp (EVar "DriveUnblocked") (EVar "chainKey")) (EVar "NoSteps"))) (fa "fiProgram" (EVar "program")))))) (DoLet false false (PTuple (PVar "cj") (PVar "hasErr")) (EMatch (EVar "modsWithPath") (arm (PList (PTuple PWild PWild (PVar "decls"))) () (EApp (EApp (EApp (EApp (EVar "cjSingleParts") (EVar "target")) (EVar "src")) (EVar "decls")) (EApp (EApp (EVar "flatMap") (EVar "snd")) (EFieldAccess (EVar "front") "foDiags")))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "cjGraphParts") (EVar "target")) (EVar "stdlibDir")) (EVar "mods")) (EFieldAccess (EVar "front") "foDiags"))))) (DoExpr (ETuple (EVar "cj") (EVar "hasErr") (EFieldAccess (EVar "front") "foDriven")))))))))
 (DTypeSig true "siblingPairsOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair"))))))
 (DFunDef false "siblingPairsOf" ((PVar "roots") (PVar "mods")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "path") PWild)) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "mods")) (EVar "mid")) (EVar "path")))) (EVar "mods")))
+(DTypeSig true "preludeDriveInputs" (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyCon "DriveInputs"))))))))
+(DFunDef false "preludeDriveInputs" ((PVar "profile") (PVar "rsrc") (PVar "csrc") (PVar "flatEntry") (PVar "owned") (PVar "sibling")) (ERecordUpdate (EApp (EApp (EApp (EVar "driveInputsFor") (EVar "profile")) (EVar "flatEntry")) (EVar "owned")) ((fa "diOwnershipKnown" (EVar "True")) (fa "diPreludeKey" (EApp (EVar "Some") (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc")))) (fa "diSibling" (EVar "sibling")))))
+(DTypeSig true "reportErrorMessages" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "reportErrorMessages" ((PVar "report")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")))
 (DTypeSig true "siblingPairsAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair")))))))
 (DFunDef false "siblingPairsAt" ((PVar "path") (PVar "roots") (PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "entry") PWild PWild)) () (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "own") PWild)) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "mods")) (EVar "mid")) (EIf (EBinOp "==" (EVar "mid") (EVar "entry")) (EVar "path") (EVar "own"))))) (EVar "mods")))))
 (DTypeSig false "siblingPairFor" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair"))))))))
@@ -3979,7 +4006,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "pubSchemes" false) (mem "TcReport" true) (mem "PartialAnalysis" true) (mem "partialAnalysis" false) (mem "noEntryTables" false) (mem "publishedEntrySchemes" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true) (mem "chainFullKey" false) (mem "checkModulesChainReportFor" false) (mem "checkModulesEntryFullReportK" false) (mem "checkModulesPartialK" false) (mem "driveInputsFor" false) (mem "dropModSchemes" false) (mem "entrySplit" false) (mem "ModDiags" false) (mem "schemeLines" false) (mem "tcMsg" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" true) (mem "emptyDriveOutputs" false))))
-(DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
+(DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorSite" false) (mem "loadProgramFilesLocatedCached" false) (mem "loadProgramFilesLocatedCachedE" false) (mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "loadedSourceOf" false) (mem "stdinEntry" false) (mem "parseCachedLocated" false) (mem "loadProgramFilesLocatedE" false) (mem "dropPathTriple" false) (mem "projectTrustedMods" false) (mem "stdlibOwnership" false) (mem "entrySearchRoots" false) (mem "findImportLoc" false) (mem "unknownModuleIdOf" false) (mem "availableModulesText" false) (mem "availableModulesHint" false) (mem "availableModuleIds" false) (mem "moduleFileOf" false) (mem "modIdToPath" false) (mem "siblingSubjectId" false) (mem "readDeps" false) (mem "findProjectRootOrSelf" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
@@ -4502,6 +4529,10 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DFunDef false "checkJsonFileParts" ((PVar "allowInternal") (PVar "rsrc") (PVar "csrc") (PVar "target") (PVar "stdlibDir")) (EBlock (DoLet false false (PVar "src") (EApp (EVar "readFileSafe") (EVar "target"))) (DoLet false false (PVar "roots") (EBinOp "++" (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EVar "target"))) (EListLit (EVar "stdlibDir")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "target")) (EVar "roots")) (arm (PCon "Err" (PVar "le")) () (ETuple (EApp (EApp (EApp (EApp (EVar "cjLoadFailure") (EVar "target")) (EVar "src")) (EVar "stdlibDir")) (EVar "le")) (EVar "True") (EVar "None"))) (arm (PCon "Ok" (PVar "modsWithPath")) () (EBlock (DoLet false false (PVar "mods") (EApp (EApp (EMethodRef "map") (EVar "dropPathTriple")) (EVar "modsWithPath"))) (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EApp (EVar "projectTrustedMods") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PTuple (PVar "flatStdlib") (PVar "ownedStdlib")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PVar "program") (EMatch (EVar "modsWithPath") (arm (PList (PVar "m")) () (EApp (EVar "FrontFile") (EVar "m"))) (arm PWild () (EApp (EApp (EVar "FrontGraph") (EVar "modsWithPath")) (EApp (EVar "desugaredModPairs") (EVar "modsWithPath")))))) (DoLet false false (PVar "chainKey") (EApp (EApp (EVar "chainKeyOf") (EVar "target")) (EVar "roots"))) (DoLet false false (PVar "inputs") (ERecordUpdate (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "flatStdlib")) (EVar "ownedStdlib")) ((fa "diOwnershipKnown" (EVar "True")) (fa "diSibling" (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "modsWithPath")))))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "frontEnd") (EApp (EVar "stdlibExportsReader") (EVar "stdlibDir"))) (EApp (EVar "checkDriveReport") (EVar "chainKey"))) (ERecordCreate "FrontInput" ((fa "fiInputs" (EVar "inputs")) (fa "fiAllowInternal" (EVar "allowInternal")) (fa "fiTrusted" (EVar "trusted")) (fa "fiRuntimeSrc" (EVar "rsrc")) (fa "fiCoreSrc" (EVar "csrc")) (fa "fiPolicy" (EApp (EApp (EVar "DriveUnblocked") (EVar "chainKey")) (EVar "NoSteps"))) (fa "fiProgram" (EVar "program")))))) (DoLet false false (PTuple (PVar "cj") (PVar "hasErr")) (EMatch (EVar "modsWithPath") (arm (PList (PTuple PWild PWild (PVar "decls"))) () (EApp (EApp (EApp (EApp (EVar "cjSingleParts") (EVar "target")) (EVar "src")) (EVar "decls")) (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EFieldAccess (EVar "front") "foDiags")))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "cjGraphParts") (EVar "target")) (EVar "stdlibDir")) (EVar "mods")) (EFieldAccess (EVar "front") "foDiags"))))) (DoExpr (ETuple (EVar "cj") (EVar "hasErr") (EFieldAccess (EVar "front") "foDriven")))))))))
 (DTypeSig true "siblingPairsOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair"))))))
 (DFunDef false "siblingPairsOf" ((PVar "roots") (PVar "mods")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "path") PWild)) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "mods")) (EVar "mid")) (EVar "path")))) (EVar "mods")))
+(DTypeSig true "preludeDriveInputs" (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyCon "DriveInputs"))))))))
+(DFunDef false "preludeDriveInputs" ((PVar "profile") (PVar "rsrc") (PVar "csrc") (PVar "flatEntry") (PVar "owned") (PVar "sibling")) (ERecordUpdate (EApp (EApp (EApp (EVar "driveInputsFor") (EVar "profile")) (EVar "flatEntry")) (EVar "owned")) ((fa "diOwnershipKnown" (EVar "True")) (fa "diPreludeKey" (EApp (EVar "Some") (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc")))) (fa "diSibling" (EVar "sibling")))))
+(DTypeSig true "reportErrorMessages" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "reportErrorMessages" ((PVar "report")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")))
 (DTypeSig true "siblingPairsAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair")))))))
 (DFunDef false "siblingPairsAt" ((PVar "path") (PVar "roots") (PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "entry") PWild PWild)) () (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "own") PWild)) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "mods")) (EVar "mid")) (EIf (EBinOp "==" (EVar "mid") (EVar "entry")) (EVar "path") (EVar "own"))))) (EVar "mods")))))
 (DTypeSig false "siblingPairFor" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair"))))))))
