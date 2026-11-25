@@ -57,6 +57,7 @@ import ir.dce.{dceFilter}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import entries.entry_support.{
   driveEmitLocated,
+  failWith,
   passConfigOfEnv,
   lowerForEmit,
   stampSiteFiles,
@@ -64,6 +65,7 @@ import entries.entry_support.{
 import support.timer.{statsEnabled, emitStats}
 import support.util.{filterList}
 import driver.main_autoprint.{autoPrintPinName}
+import tools.package_build.{PackageArtifact(..), buildPackageAt}
 import support.stage_count.{stageCountInit, stageDump}
 import types.program_facts.{ProgramFacts}
 
@@ -200,10 +202,28 @@ emitTail mods requirement _outputs facts runtimeDecls coreD modules1 =
 -- diffs OUTPUT, not symbols, so renaming uncollided privates is a no-op and the
 -- gate stays byte-identical; it only matters when two units share a private name.
 
+-- MEDAKA_EMIT_HALF=package (set by test/build_native_medaka.sh, never by a user)
+-- emits the stdlib package instead of a program:
+--
+--   MEDAKA_EMIT_HALF=package <emitter> <runtime.mdk> <core.mdk> <stdlib-root>
+--
+-- writes the package's native module to stdout, the form the stage-B link
+-- compiles once per distinct text and links beside the CLI's own stdlib copy.
+-- The interface it names travels inside the module, as the record's field.
+packageMain : Unit -> <IO, FileRead> Unit
+packageMain () = match args ()
+  [runtimeP, coreP, stdlibRoot] =>
+    match buildPackageAt runtimeP coreP stdlibRoot
+      Ok artifact => putStr artifact.nativeText
+      Err reason => failWith reason
+  _ => failWith "usage: <runtime.mdk> <core.mdk> <stdlib-root>"
+
 -- The emitter is the process `medaka build` typechecks in, so it counts its own
 -- stages; its stderr rides back through the parent's `forwardEmitterStderr`.
-main : <IO> Unit
+main : <IO, FileRead> Unit
 main =
   stageCountInit ()
-  oracleMain ()
+  match getEnv "MEDAKA_EMIT_HALF"
+    Some "package" => packageMain ()
+    _ => oracleMain ()
   stageDump ()

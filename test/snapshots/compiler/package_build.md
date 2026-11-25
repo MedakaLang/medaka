@@ -1,5 +1,5 @@
 # META
-source_lines=216
+source_lines=289
 stages=DESUGAR,MARK
 # SOURCE
 -- A library package, lowered and emitted from its modules alone: no entry, no
@@ -7,7 +7,23 @@ stages=DESUGAR,MARK
 -- `vm_run.mdk` owns the same lowering for one program.
 
 import frontend.ast.{Decl, externDecls}
-import types.program_facts.{ProgramFacts(..), withSymbolOrigins}
+import frontend.desugar.{desugarIn}
+import frontend.desugar_cache.{desugaredPrelude}
+import frontend.source_sites.{stampModulePaths}
+import types.program_facts.{
+  ProgramFacts(..), withSymbolOrigins, factsOfElab, withCheckedExternSources
+}
+import types.target_profile.{selectedProfile}
+import types.typecheck.{
+  elaborateModulesWithReport, checkedFfiExternTypeNamesModules
+}
+import driver.loader.{
+  loadProgramFilesLocatedE, loadErrorMessage, stdinEntry, stdinReadOverride,
+  stdlibOwnership, modIdToPath, dropPathTriple
+}
+import driver.diagnostics.{
+  siblingPairsOf, preludeDriveInputs, reportErrorMessages
+}
 import types.private_mangle.{mangleUnitsEvFor}
 import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{buildEmitPlan}
@@ -27,7 +43,7 @@ import ir.core_ir_lower.{
 }
 import ir.core_pass.{PassConfig(..), defaultPassConfig}
 import fs.{walkFiles}
-import list.{sort, indexed}
+import list.{sort, indexed, last}
 import string.{
   join, endsWith, stripPrefix, stripSuffix, replaceAll, toChars, isAlphaNum,
   contains
@@ -104,6 +120,63 @@ packageDecls facts core modules =
   let (coreD, modulesD, origins) = mangleUnitsEvFor facts.pfSibling core modules
   (coreD ++ flatMap snd modulesD, withSymbolOrigins origins facts)
 
+-- The package of the stdlib under [stdlibRoot], built from the runtime catalog
+-- at [runtimeP] and the prelude at [coreP]: the graph is the root's modules and
+-- nothing else; the one-line entry the loader needs to reach them is read from
+-- memory and dropped once the graph is elaborated. Errors are the messages an
+-- elaboration of that graph reports, joined.
+export
+buildPackageAt : String ->
+  String ->
+  String ->
+  <IO, FileRead> Result String PackageArtifact
+buildPackageAt runtimeP coreP stdlibRoot = do
+  rsrc <- readFile runtimeP
+  csrc <- readFile coreP
+  let root = canonicalizePath stdlibRoot
+  ids <- packageModules root
+  let roots = [".", root]
+  loaded <- mapErr
+    loadErrorMessage
+    (loadProgramFilesLocatedE
+      (stdinReadOverride (packageEntrySource ids))
+      stdinEntry
+      roots)
+  let mods = map dropPathTriple loaded
+  entryId <- match last mods
+    Some (mid, _) => Ok mid
+    None => Err "package: the stdlib graph is empty"
+  let (flat, owned) = stdlibOwnership stdinEntry roots root mods
+  let inputs =
+    preludeDriveInputs
+      !selectedProfile
+      rsrc
+      csrc
+      flat
+      owned
+      (siblingPairsOf roots loaded)
+  let (elab, report, outputs) =
+    elaborateModulesWithReport
+      inputs
+      False
+      None
+      (desugaredPrelude rsrc)
+      (desugaredPrelude csrc)
+      (map (pair => (fst pair, desugarIn (fst pair) (snd pair))) mods)
+  let errors = reportErrorMessages report
+  _ <- if isEmpty errors then Ok () else Err (join "\n" errors)
+  let libraries = filter ((mid, _) => mid /= entryId) elab.erModules
+  let stamped = stampModulePaths (map modIdToPath loaded) libraries
+  let facts =
+    withCheckedExternSources
+      checkedFfiExternTypeNamesModules
+      outputs
+      elab.erCore
+      stamped
+      (factsOfElab elab)
+  fingerprint <- stdlibFingerprint root rsrc csrc
+  buildPackage fingerprint (desugaredPrelude rsrc) facts elab.erCore stamped
+
 export
 buildPackage : String ->
   List Decl ->
@@ -167,7 +240,7 @@ buildPackageWith config fingerprint runtime facts core modules =
 -- The `mdk_pkg` global (`runtime/vm/package.h`): the interface digest, the export
 -- table, the modules in initialisation order with each initialiser, the interface
 -- text [text] as the `.mdkp` file holds it, and the cell of the site-file
--- table (`mdk_site_files`, null when the emission defines none).
+-- table (`mdk_pkg_site_files`, null when the emission defines none).
 packageRecord : String -> String -> PackageEmission -> Result String String
 packageRecord digest text emission = do
   digestConstant <- cString "mdk_pkg_digest" digest
@@ -184,8 +257,8 @@ packageRecord digest text emission = do
   let exportCount =
     length emission.plan.bindings + length emission.plan.instances
   let siteCell =
-    if contains "\n@mdk_site_files = " emission.text then
-      "@mdk_site_files"
+    if contains "\n@mdk_pkg_site_files = " emission.text then
+      "@mdk_pkg_site_files"
     else
       "null"
   Ok
@@ -221,7 +294,14 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "externDecls" false))))
-(DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "withSymbolOrigins" false))))
+(DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
+(DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
+(DUse false (UseGroup ("frontend" "source_sites") ((mem "stampModulePaths" false))))
+(DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "withSymbolOrigins" false) (mem "factsOfElab" false) (mem "withCheckedExternSources" false))))
+(DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
+(DUse false (UseGroup ("types" "typecheck") ((mem "elaborateModulesWithReport" false) (mem "checkedFfiExternTypeNamesModules" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadErrorMessage" false) (mem "stdinEntry" false) (mem "stdinReadOverride" false) (mem "stdlibOwnership" false) (mem "modIdToPath" false) (mem "dropPathTriple" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false) (mem "preludeDriveInputs" false) (mem "reportErrorMessages" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleUnitsEvFor" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "buildEmitPlan" false))))
@@ -235,7 +315,7 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerProgramEmitChecked" false) (mem "ctorFieldTypeNames" false) (mem "noInlineFnNames" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "PassConfig" true) (mem "defaultPassConfig" false))))
 (DUse false (UseGroup ("fs") ((mem "walkFiles" false))))
-(DUse false (UseGroup ("list") ((mem "sort" false) (mem "indexed" false))))
+(DUse false (UseGroup ("list") ((mem "sort" false) (mem "indexed" false) (mem "last" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "endsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "replaceAll" false) (mem "toChars" false) (mem "isAlphaNum" false) (mem "contains" false))))
 (DData Public "PackageArtifact" () ((variant "PackageArtifact" (ConNamed (field "nativeText" (TyCon "String")) (field "packageInterface" (TyCon "PackageInterface"))))) ())
 (DTypeSig true "packageModules" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -248,12 +328,14 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DFunDef false "moduleIdOf" ((PVar "root") (PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (EVar "path"))) (ELam ((PVar "below")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripSuffix") (ELit (LString ".mdk"))) (EVar "below"))) (ELam ((PVar "stem")) (EIf (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString "_test"))) (EVar "stem")) (EBinOp "==" (EVar "stem") (ELit (LString "runtime")))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "/"))) (ELit (LString "."))) (EVar "stem")))))))))
 (DTypeSig false "packageDecls" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ProgramFacts"))))))
 (DFunDef false "packageDecls" ((PVar "facts") (PVar "core") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "coreD") (PVar "modulesD") (PVar "origins")) (EApp (EApp (EApp (EVar "mangleUnitsEvFor") (EFieldAccess (EVar "facts") "pfSibling")) (EVar "core")) (EVar "modules"))) (DoExpr (ETuple (EBinOp "++" (EVar "coreD") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modulesD"))) (EApp (EApp (EVar "withSymbolOrigins") (EVar "origins")) (EVar "facts"))))))
+(DTypeSig true "buildPackageAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageArtifact")))))))
+(DFunDef false "buildPackageAt" ((PVar "runtimeP") (PVar "coreP") (PVar "stdlibRoot")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "runtimeP"))) (ELam ((PVar "rsrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "coreP"))) (ELam ((PVar "csrc")) (ELet false (PVar "root") (EApp (EVar "canonicalizePath") (EVar "stdlibRoot")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "packageModules") (EVar "root"))) (ELam ((PVar "ids")) (ELet false (PVar "roots") (EListLit (ELit (LString ".")) (EVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "loadErrorMessage")) (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (EApp (EVar "stdinReadOverride") (EApp (EVar "packageEntrySource") (EVar "ids")))) (EVar "stdinEntry")) (EVar "roots")))) (ELam ((PVar "loaded")) (ELet false (PVar "mods") (EApp (EApp (EVar "map") (EVar "dropPathTriple")) (EVar "loaded")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "Some" (PTuple (PVar "mid") PWild)) () (EApp (EVar "Ok") (EVar "mid"))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "package: the stdlib graph is empty")))))) (ELam ((PVar "entryId")) (ELet false (PTuple (PVar "flat") (PVar "owned")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "stdinEntry")) (EVar "roots")) (EVar "root")) (EVar "mods")) (ELet false (PVar "inputs") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "preludeDriveInputs") (EUnOp "!" (EVar "selectedProfile"))) (EVar "rsrc")) (EVar "csrc")) (EVar "flat")) (EVar "owned")) (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "loaded"))) (ELet false (PTuple (PVar "elab") (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "False")) (EVar "None")) (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (EApp (EApp (EVar "map") (ELam ((PVar "pair")) (ETuple (EApp (EVar "fst") (EVar "pair")) (EApp (EApp (EVar "desugarIn") (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair")))))) (EVar "mods"))) (ELet false (PVar "errors") (EApp (EVar "reportErrorMessages") (EVar "report")) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EVar "isEmpty") (EVar "errors")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "errors"))))) (ELam (PWild) (ELet false (PVar "libraries") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "mid") PWild)) (EBinOp "/=" (EVar "mid") (EVar "entryId")))) (EFieldAccess (EVar "elab") "erModules")) (ELet false (PVar "stamped") (EApp (EApp (EVar "stampModulePaths") (EApp (EApp (EVar "map") (EVar "modIdToPath")) (EVar "loaded"))) (EVar "libraries")) (ELet false (PVar "facts") (EApp (EApp (EApp (EApp (EApp (EVar "withCheckedExternSources") (EVar "checkedFfiExternTypeNamesModules")) (EVar "outputs")) (EFieldAccess (EVar "elab") "erCore")) (EVar "stamped")) (EApp (EVar "factsOfElab") (EVar "elab"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "stdlibFingerprint") (EVar "root")) (EVar "rsrc")) (EVar "csrc"))) (ELam ((PVar "fingerprint")) (EApp (EApp (EApp (EApp (EApp (EVar "buildPackage") (EVar "fingerprint")) (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EVar "facts")) (EFieldAccess (EVar "elab") "erCore")) (EVar "stamped")))))))))))))))))))))))))))
 (DTypeSig true "buildPackage" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageArtifact"))))))))
 (DFunDef false "buildPackage" () (EApp (EVar "buildPackageWith") (EVar "defaultPassConfig")))
 (DTypeSig true "buildPackageWith" (TyFun (TyCon "PassConfig") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageArtifact")))))))))
 (DFunDef false "buildPackageWith" ((PVar "config") (PVar "fingerprint") (PVar "runtime") (PVar "facts") (PVar "core") (PVar "modules")) (EIf (EFieldAccess (EVar "config") "wholeProgram") (EApp (EVar "Err") (ELit (LString "package: a package is not lowered with the whole-program passes"))) (ELet false (PTuple (PVar "declarations") (PVar "loweredFacts")) (EApp (EApp (EApp (EVar "packageDecls") (EVar "facts")) (EVar "core")) (EVar "modules")) (ELet false (PVar "program") (EApp (EApp (EApp (EApp (EVar "lowerProgramEmitChecked") (EVar "config")) (EVar "loweredFacts")) (EListLit)) (EVar "declarations")) (ELet false (PVar "domain") (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtime"))) (ELet false (PVar "input") (EApp (EApp (EVar "withNoInlineFns") (EApp (EVar "noInlineFnNames") (EVar "declarations"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeEmitInput") (EVar "RawUnchecked")) (EVar "domain")) (EApp (EVar "ctorFieldTypeNames") (EVar "declarations"))) (ELit (LInt 0))) (EListLit)) (EListLit)) (ELit (LString "package")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "defects")) (EApp (EApp (EVar "join") (ELit (LString "; "))) (EApp (EApp (EVar "map") (EVar "renderIdentityDefect")) (EVar "defects"))))) (EApp (EApp (EVar "planPackageIdentity") (EVar "fingerprint")) (EVar "program")))) (ELam ((PVar "identity")) (ELet false (PVar "libs") (EBinOp "::" (ELit (LString "core")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "modules"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "emitPackage") (EVar "libs")) (EVar "input")) (EApp (EApp (EApp (EVar "buildEmitPlan") (EVar "LlvmBackend")) (EVar "domain")) (EVar "program"))) (EVar "program"))) (ELam ((PVar "emission")) (ELet false (PVar "described") (ERecordCreate "PackageInterface" ((fa "identity" (EVar "identity")) (fa "modules" (EVar "libs")) (fa "plan" (EFieldAccess (EVar "emission") "plan")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "packageRecord") (EApp (EVar "interfaceDigest") (EVar "described"))) (EApp (EVar "encodeInterface") (EVar "described"))) (EVar "emission"))) (ELam ((PVar "record")) (EApp (EVar "Ok") (ERecordCreate "PackageArtifact" ((fa "nativeText" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "emission") "text"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "record"))) (ELit (LString "")))) (fa "packageInterface" (EVar "described")))))))))))))))))))
 (DTypeSig false "packageRecord" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "PackageEmission") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
-(DFunDef false "packageRecord" ((PVar "digest") (PVar "text") (PVar "emission")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "cString") (ELit (LString "mdk_pkg_digest"))) (EVar "digest"))) (ELam ((PVar "digestConstant")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (ELam ((PVar "pair")) (EApp (EApp (EVar "cString") (EApp (EVar "nameSymbol") (EApp (EVar "fst") (EVar "pair")))) (EApp (EVar "snd") (EVar "pair"))))) (EApp (EVar "indexed") (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "emission") "initialisers"))))) (ELam ((PVar "names")) (ELet false (PVar "rows") (EApp (EApp (EVar "map") (ELam ((PVar "pair")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "{ ptr, ptr } { ptr @")) (EApp (EVar "$core.display") (EApp (EVar "nameSymbol") (EApp (EVar "fst") (EVar "pair"))))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EApp (EVar "initRef") (EApp (EVar "snd") (EApp (EVar "snd") (EVar "pair")))))) (ELit (LString " }"))))) (EApp (EVar "indexed") (EFieldAccess (EVar "emission") "initialisers"))) (ELet false (PVar "moduleCount") (EApp (EVar "length") (EFieldAccess (EVar "emission") "initialisers")) (ELet false (PTuple (PVar "interfaceLength") PWild (PVar "interfaceConstant")) (EApp (EVar "cStringParts") (EVar "text")) (ELet false (PVar "exportCount") (EBinOp "+" (EApp (EVar "length") (EFieldAccess (EFieldAccess (EVar "emission") "plan") "bindings")) (EApp (EVar "length") (EFieldAccess (EFieldAccess (EVar "emission") "plan") "instances"))) (ELet false (PVar "siteCell") (EIf (EApp (EApp (EVar "contains") (ELit (LString "\n@mdk_site_files = "))) (EFieldAccess (EVar "emission") "text")) (ELit (LString "@mdk_site_files")) (ELit (LString "null"))) (EApp (EVar "Ok") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (EListLit (EVar "digestConstant") (EBinOp "++" (EBinOp "++" (ELit (LString "@mdk_pkg_interface = ")) (EApp (EVar "$core.display") (EVar "interfaceConstant"))) (ELit (LString "")))) (EVar "names")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@mdk_pkg_modules = private constant [")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "moduleCount")))) (ELit (LString " x { ptr, ptr }] ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "rows")))) (ELit (LString "]"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@mdk_pkg = constant { ptr, ptr, i64, ptr, i64, ptr, i64, ptr } { ptr @mdk_pkg_digest, ptr @mdk_vm_export_table, i64 ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "exportCount")))) (ELit (LString ", ptr @mdk_pkg_modules, i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "moduleCount")))) (ELit (LString ", ptr @mdk_pkg_interface, i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "interfaceLength")))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "siteCell"))) (ELit (LString " }")))))))))))))))))
+(DFunDef false "packageRecord" ((PVar "digest") (PVar "text") (PVar "emission")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "cString") (ELit (LString "mdk_pkg_digest"))) (EVar "digest"))) (ELam ((PVar "digestConstant")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (ELam ((PVar "pair")) (EApp (EApp (EVar "cString") (EApp (EVar "nameSymbol") (EApp (EVar "fst") (EVar "pair")))) (EApp (EVar "snd") (EVar "pair"))))) (EApp (EVar "indexed") (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "emission") "initialisers"))))) (ELam ((PVar "names")) (ELet false (PVar "rows") (EApp (EApp (EVar "map") (ELam ((PVar "pair")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "{ ptr, ptr } { ptr @")) (EApp (EVar "$core.display") (EApp (EVar "nameSymbol") (EApp (EVar "fst") (EVar "pair"))))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EApp (EVar "initRef") (EApp (EVar "snd") (EApp (EVar "snd") (EVar "pair")))))) (ELit (LString " }"))))) (EApp (EVar "indexed") (EFieldAccess (EVar "emission") "initialisers"))) (ELet false (PVar "moduleCount") (EApp (EVar "length") (EFieldAccess (EVar "emission") "initialisers")) (ELet false (PTuple (PVar "interfaceLength") PWild (PVar "interfaceConstant")) (EApp (EVar "cStringParts") (EVar "text")) (ELet false (PVar "exportCount") (EBinOp "+" (EApp (EVar "length") (EFieldAccess (EFieldAccess (EVar "emission") "plan") "bindings")) (EApp (EVar "length") (EFieldAccess (EFieldAccess (EVar "emission") "plan") "instances"))) (ELet false (PVar "siteCell") (EIf (EApp (EApp (EVar "contains") (ELit (LString "\n@mdk_pkg_site_files = "))) (EFieldAccess (EVar "emission") "text")) (ELit (LString "@mdk_pkg_site_files")) (ELit (LString "null"))) (EApp (EVar "Ok") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (EListLit (EVar "digestConstant") (EBinOp "++" (EBinOp "++" (ELit (LString "@mdk_pkg_interface = ")) (EApp (EVar "$core.display") (EVar "interfaceConstant"))) (ELit (LString "")))) (EVar "names")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@mdk_pkg_modules = private constant [")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "moduleCount")))) (ELit (LString " x { ptr, ptr }] ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "rows")))) (ELit (LString "]"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@mdk_pkg = constant { ptr, ptr, i64, ptr, i64, ptr, i64, ptr } { ptr @mdk_pkg_digest, ptr @mdk_vm_export_table, i64 ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "exportCount")))) (ELit (LString ", ptr @mdk_pkg_modules, i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "moduleCount")))) (ELit (LString ", ptr @mdk_pkg_interface, i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "interfaceLength")))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "siteCell"))) (ELit (LString " }")))))))))))))))))
 (DTypeSig false "nameSymbol" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "nameSymbol" ((PVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "mdk_pkg_module_")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString ""))))
 (DTypeSig false "initRef" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
@@ -266,7 +348,14 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "externDecls" false))))
-(DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "withSymbolOrigins" false))))
+(DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
+(DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
+(DUse false (UseGroup ("frontend" "source_sites") ((mem "stampModulePaths" false))))
+(DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "withSymbolOrigins" false) (mem "factsOfElab" false) (mem "withCheckedExternSources" false))))
+(DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
+(DUse false (UseGroup ("types" "typecheck") ((mem "elaborateModulesWithReport" false) (mem "checkedFfiExternTypeNamesModules" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadErrorMessage" false) (mem "stdinEntry" false) (mem "stdinReadOverride" false) (mem "stdlibOwnership" false) (mem "modIdToPath" false) (mem "dropPathTriple" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false) (mem "preludeDriveInputs" false) (mem "reportErrorMessages" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleUnitsEvFor" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "buildEmitPlan" false))))
@@ -280,7 +369,7 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerProgramEmitChecked" false) (mem "ctorFieldTypeNames" false) (mem "noInlineFnNames" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "PassConfig" true) (mem "defaultPassConfig" false))))
 (DUse false (UseGroup ("fs") ((mem "walkFiles" false))))
-(DUse false (UseGroup ("list") ((mem "sort" false) (mem "indexed" false))))
+(DUse false (UseGroup ("list") ((mem "sort" false) (mem "indexed" false) (mem "last" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "endsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "replaceAll" false) (mem "toChars" false) (mem "isAlphaNum" false) (mem "contains" false))))
 (DData Public "PackageArtifact" () ((variant "PackageArtifact" (ConNamed (field "nativeText" (TyCon "String")) (field "packageInterface" (TyCon "PackageInterface"))))) ())
 (DTypeSig true "packageModules" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -293,12 +382,14 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DFunDef false "moduleIdOf" ((PVar "root") (PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (EVar "path"))) (ELam ((PVar "below")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripSuffix") (ELit (LString ".mdk"))) (EVar "below"))) (ELam ((PVar "stem")) (EIf (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString "_test"))) (EVar "stem")) (EBinOp "==" (EVar "stem") (ELit (LString "runtime")))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "/"))) (ELit (LString "."))) (EVar "stem")))))))))
 (DTypeSig false "packageDecls" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ProgramFacts"))))))
 (DFunDef false "packageDecls" ((PVar "facts") (PVar "core") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "coreD") (PVar "modulesD") (PVar "origins")) (EApp (EApp (EApp (EVar "mangleUnitsEvFor") (EFieldAccess (EVar "facts") "pfSibling")) (EVar "core")) (EVar "modules"))) (DoExpr (ETuple (EBinOp "++" (EVar "coreD") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modulesD"))) (EApp (EApp (EVar "withSymbolOrigins") (EVar "origins")) (EVar "facts"))))))
+(DTypeSig true "buildPackageAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageArtifact")))))))
+(DFunDef false "buildPackageAt" ((PVar "runtimeP") (PVar "coreP") (PVar "stdlibRoot")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "runtimeP"))) (ELam ((PVar "rsrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "coreP"))) (ELam ((PVar "csrc")) (ELet false (PVar "root") (EApp (EVar "canonicalizePath") (EVar "stdlibRoot")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "packageModules") (EVar "root"))) (ELam ((PVar "ids")) (ELet false (PVar "roots") (EListLit (ELit (LString ".")) (EVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "loadErrorMessage")) (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (EApp (EVar "stdinReadOverride") (EApp (EVar "packageEntrySource") (EVar "ids")))) (EVar "stdinEntry")) (EVar "roots")))) (ELam ((PVar "loaded")) (ELet false (PVar "mods") (EApp (EApp (EMethodRef "map") (EVar "dropPathTriple")) (EVar "loaded")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "Some" (PTuple (PVar "mid") PWild)) () (EApp (EVar "Ok") (EVar "mid"))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "package: the stdlib graph is empty")))))) (ELam ((PVar "entryId")) (ELet false (PTuple (PVar "flat") (PVar "owned")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "stdinEntry")) (EVar "roots")) (EVar "root")) (EVar "mods")) (ELet false (PVar "inputs") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "preludeDriveInputs") (EUnOp "!" (EVar "selectedProfile"))) (EVar "rsrc")) (EVar "csrc")) (EDictApp "flat")) (EVar "owned")) (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "loaded"))) (ELet false (PTuple (PVar "elab") (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "False")) (EVar "None")) (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "pair")) (ETuple (EApp (EVar "fst") (EVar "pair")) (EApp (EApp (EVar "desugarIn") (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair")))))) (EVar "mods"))) (ELet false (PVar "errors") (EApp (EVar "reportErrorMessages") (EVar "report")) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EMethodRef "isEmpty") (EVar "errors")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "errors"))))) (ELam (PWild) (ELet false (PVar "libraries") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "mid") PWild)) (EBinOp "/=" (EVar "mid") (EVar "entryId")))) (EFieldAccess (EVar "elab") "erModules")) (ELet false (PVar "stamped") (EApp (EApp (EVar "stampModulePaths") (EApp (EApp (EMethodRef "map") (EVar "modIdToPath")) (EVar "loaded"))) (EVar "libraries")) (ELet false (PVar "facts") (EApp (EApp (EApp (EApp (EApp (EVar "withCheckedExternSources") (EVar "checkedFfiExternTypeNamesModules")) (EVar "outputs")) (EFieldAccess (EVar "elab") "erCore")) (EVar "stamped")) (EApp (EVar "factsOfElab") (EVar "elab"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "stdlibFingerprint") (EVar "root")) (EVar "rsrc")) (EVar "csrc"))) (ELam ((PVar "fingerprint")) (EApp (EApp (EApp (EApp (EApp (EVar "buildPackage") (EVar "fingerprint")) (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EVar "facts")) (EFieldAccess (EVar "elab") "erCore")) (EVar "stamped")))))))))))))))))))))))))))
 (DTypeSig true "buildPackage" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageArtifact"))))))))
 (DFunDef false "buildPackage" () (EApp (EVar "buildPackageWith") (EVar "defaultPassConfig")))
 (DTypeSig true "buildPackageWith" (TyFun (TyCon "PassConfig") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageArtifact")))))))))
 (DFunDef false "buildPackageWith" ((PVar "config") (PVar "fingerprint") (PVar "runtime") (PVar "facts") (PVar "core") (PVar "modules")) (EIf (EFieldAccess (EVar "config") "wholeProgram") (EApp (EVar "Err") (ELit (LString "package: a package is not lowered with the whole-program passes"))) (ELet false (PTuple (PVar "declarations") (PVar "loweredFacts")) (EApp (EApp (EApp (EVar "packageDecls") (EVar "facts")) (EVar "core")) (EVar "modules")) (ELet false (PVar "program") (EApp (EApp (EApp (EApp (EVar "lowerProgramEmitChecked") (EVar "config")) (EVar "loweredFacts")) (EListLit)) (EVar "declarations")) (ELet false (PVar "domain") (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtime"))) (ELet false (PVar "input") (EApp (EApp (EVar "withNoInlineFns") (EApp (EVar "noInlineFnNames") (EVar "declarations"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeEmitInput") (EVar "RawUnchecked")) (EVar "domain")) (EApp (EVar "ctorFieldTypeNames") (EVar "declarations"))) (ELit (LInt 0))) (EListLit)) (EListLit)) (ELit (LString "package")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "defects")) (EApp (EApp (EVar "join") (ELit (LString "; "))) (EApp (EApp (EMethodRef "map") (EVar "renderIdentityDefect")) (EVar "defects"))))) (EApp (EApp (EVar "planPackageIdentity") (EVar "fingerprint")) (EVar "program")))) (ELam ((PVar "identity")) (ELet false (PVar "libs") (EBinOp "::" (ELit (LString "core")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "modules"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "emitPackage") (EVar "libs")) (EVar "input")) (EApp (EApp (EApp (EVar "buildEmitPlan") (EVar "LlvmBackend")) (EVar "domain")) (EVar "program"))) (EVar "program"))) (ELam ((PVar "emission")) (ELet false (PVar "described") (ERecordCreate "PackageInterface" ((fa "identity" (EVar "identity")) (fa "modules" (EVar "libs")) (fa "plan" (EFieldAccess (EVar "emission") "plan")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "packageRecord") (EApp (EVar "interfaceDigest") (EVar "described"))) (EApp (EVar "encodeInterface") (EVar "described"))) (EVar "emission"))) (ELam ((PVar "record")) (EApp (EVar "Ok") (ERecordCreate "PackageArtifact" ((fa "nativeText" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "emission") "text"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "record"))) (ELit (LString "")))) (fa "packageInterface" (EVar "described")))))))))))))))))))
 (DTypeSig false "packageRecord" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "PackageEmission") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
-(DFunDef false "packageRecord" ((PVar "digest") (PVar "text") (PVar "emission")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "cString") (ELit (LString "mdk_pkg_digest"))) (EVar "digest"))) (ELam ((PVar "digestConstant")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (ELam ((PVar "pair")) (EApp (EApp (EVar "cString") (EApp (EVar "nameSymbol") (EApp (EVar "fst") (EVar "pair")))) (EApp (EVar "snd") (EVar "pair"))))) (EApp (EVar "indexed") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "emission") "initialisers"))))) (ELam ((PVar "names")) (ELet false (PVar "rows") (EApp (EApp (EMethodRef "map") (ELam ((PVar "pair")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "{ ptr, ptr } { ptr @")) (EApp (EVar "$core.display") (EApp (EVar "nameSymbol") (EApp (EVar "fst") (EVar "pair"))))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EApp (EVar "initRef") (EApp (EVar "snd") (EApp (EVar "snd") (EVar "pair")))))) (ELit (LString " }"))))) (EApp (EVar "indexed") (EFieldAccess (EVar "emission") "initialisers"))) (ELet false (PVar "moduleCount") (EApp (EMethodRef "length") (EFieldAccess (EVar "emission") "initialisers")) (ELet false (PTuple (PVar "interfaceLength") PWild (PVar "interfaceConstant")) (EApp (EVar "cStringParts") (EVar "text")) (ELet false (PVar "exportCount") (EBinOp "+" (EApp (EMethodRef "length") (EFieldAccess (EFieldAccess (EVar "emission") "plan") "bindings")) (EApp (EMethodRef "length") (EFieldAccess (EFieldAccess (EVar "emission") "plan") "instances"))) (ELet false (PVar "siteCell") (EIf (EApp (EApp (EVar "contains") (ELit (LString "\n@mdk_site_files = "))) (EFieldAccess (EVar "emission") "text")) (ELit (LString "@mdk_site_files")) (ELit (LString "null"))) (EApp (EVar "Ok") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (EListLit (EVar "digestConstant") (EBinOp "++" (EBinOp "++" (ELit (LString "@mdk_pkg_interface = ")) (EApp (EVar "$core.display") (EVar "interfaceConstant"))) (ELit (LString "")))) (EVar "names")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@mdk_pkg_modules = private constant [")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "moduleCount")))) (ELit (LString " x { ptr, ptr }] ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "rows")))) (ELit (LString "]"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@mdk_pkg = constant { ptr, ptr, i64, ptr, i64, ptr, i64, ptr } { ptr @mdk_pkg_digest, ptr @mdk_vm_export_table, i64 ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "exportCount")))) (ELit (LString ", ptr @mdk_pkg_modules, i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "moduleCount")))) (ELit (LString ", ptr @mdk_pkg_interface, i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "interfaceLength")))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "siteCell"))) (ELit (LString " }")))))))))))))))))
+(DFunDef false "packageRecord" ((PVar "digest") (PVar "text") (PVar "emission")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "cString") (ELit (LString "mdk_pkg_digest"))) (EVar "digest"))) (ELam ((PVar "digestConstant")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (ELam ((PVar "pair")) (EApp (EApp (EVar "cString") (EApp (EVar "nameSymbol") (EApp (EVar "fst") (EVar "pair")))) (EApp (EVar "snd") (EVar "pair"))))) (EApp (EVar "indexed") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "emission") "initialisers"))))) (ELam ((PVar "names")) (ELet false (PVar "rows") (EApp (EApp (EMethodRef "map") (ELam ((PVar "pair")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "{ ptr, ptr } { ptr @")) (EApp (EVar "$core.display") (EApp (EVar "nameSymbol") (EApp (EVar "fst") (EVar "pair"))))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EApp (EVar "initRef") (EApp (EVar "snd") (EApp (EVar "snd") (EVar "pair")))))) (ELit (LString " }"))))) (EApp (EVar "indexed") (EFieldAccess (EVar "emission") "initialisers"))) (ELet false (PVar "moduleCount") (EApp (EMethodRef "length") (EFieldAccess (EVar "emission") "initialisers")) (ELet false (PTuple (PVar "interfaceLength") PWild (PVar "interfaceConstant")) (EApp (EVar "cStringParts") (EVar "text")) (ELet false (PVar "exportCount") (EBinOp "+" (EApp (EMethodRef "length") (EFieldAccess (EFieldAccess (EVar "emission") "plan") "bindings")) (EApp (EMethodRef "length") (EFieldAccess (EFieldAccess (EVar "emission") "plan") "instances"))) (ELet false (PVar "siteCell") (EIf (EApp (EApp (EVar "contains") (ELit (LString "\n@mdk_pkg_site_files = "))) (EFieldAccess (EVar "emission") "text")) (ELit (LString "@mdk_pkg_site_files")) (ELit (LString "null"))) (EApp (EVar "Ok") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (EListLit (EVar "digestConstant") (EBinOp "++" (EBinOp "++" (ELit (LString "@mdk_pkg_interface = ")) (EApp (EVar "$core.display") (EVar "interfaceConstant"))) (ELit (LString "")))) (EVar "names")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@mdk_pkg_modules = private constant [")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "moduleCount")))) (ELit (LString " x { ptr, ptr }] ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "rows")))) (ELit (LString "]"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@mdk_pkg = constant { ptr, ptr, i64, ptr, i64, ptr, i64, ptr } { ptr @mdk_pkg_digest, ptr @mdk_vm_export_table, i64 ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "exportCount")))) (ELit (LString ", ptr @mdk_pkg_modules, i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "moduleCount")))) (ELit (LString ", ptr @mdk_pkg_interface, i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "interfaceLength")))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "siteCell"))) (ELit (LString " }")))))))))))))))))
 (DTypeSig false "nameSymbol" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "nameSymbol" ((PVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "mdk_pkg_module_")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString ""))))
 (DTypeSig false "initRef" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))

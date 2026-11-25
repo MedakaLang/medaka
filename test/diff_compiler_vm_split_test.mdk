@@ -808,16 +808,15 @@ isUpperKind : String -> Bool
 isUpperKind kind = kind /= "U" && kind == toUpper kind && kind /= toLower kind
 
 -- A package links beside a second copy of the stdlib: it defines the record
--- and the runtime's site-table hook and no other global, and it reads the
--- runtime ABI the way the prelude half does.
+-- and no other global, and it reads the runtime ABI the way the prelude half
+-- does.
 linkageProblem : String -> String -> <Exec, IO> Result String Unit
 linkageProblem packageLl object = do
   (defined, undefined) <- packageSymbols packageLl object
-  _ <- if defined == ["mdk_pkg", "mdk_site_files"] then
+  _ <- if defined == ["mdk_pkg"] then
     Ok ()
   else
-    Err
-      "package global defines are \{debug defined}, wanted [\"mdk_pkg\", \"mdk_site_files\"]"
+    Err "package global defines are \{debug defined}, wanted [\"mdk_pkg\"]"
   if any (startsWith "mdk_runtime_abi_") undefined then
     Ok ()
   else

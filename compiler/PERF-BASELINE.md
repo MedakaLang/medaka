@@ -557,3 +557,25 @@ Wall-clock (`warm`) moves in the same direction on all four rows but is noise-le
 the metric that actually shows the effect cleanly here, which is the whole reason C1 asks
 for it specifically rather than accepting the wall-clock evidence already on file from this
 sprint's synthetic-fixture measurements.
+
+## `make medaka` with the stdlib package linked into `./medaka` (interp-v3-4, S-medaka-links-package)
+
+Stage B now emits the stdlib package (`MEDAKA_EMIT_HALF=package`, `llvm_emit_modules_main.mdk`)
+beside the CLI emit, compiles it once as ONE `-O2` module, and adds the object to both link
+lines, so `nm ./medaka` shows a strong `mdk_pkg`. It is one module, not partitions: the
+partitioner promotes cross-partition internal symbols to `hidden`, and a hidden definition is
+still a definition at a static link, so partitions would clash with the CLI's own copy of
+the same names. The object is cached by the IR's digest, the toolchain and the `-O` level, so a
+build whose stdlib did not change compiles no package. Box: shared 12-core,
+`MEDAKA_CODEGEN_JOBS=4`, `nice`.
+
+| `make medaka` | before (base `5b5b3cec24`) | after |
+|---|---:|---:|
+| `./medaka` size | 17,503,648 bytes | 20,273,320 bytes (+2,769,672) |
+| warm, no change | 1.5 s | 1 s (CLI cache hit; no package step) |
+| warm, one edit outside `stdlib/` (comment in `compiler/tools/lint.mdk`) | 52 s | 54 s (package emitted, cache `hit`) |
+| cold (`FORCE_EMITTER_REBUILD=1`, empty build cache) | 171 s | 173 s (package compiled, 11 s) |
+
+The package emit (8-10 s) and compile (about 11 s) run beside the CLI's own emit, which takes
+longer, so they add little wall time. Before: measured on the base tree by the first attempt of
+this slice; after: this slice's final tree, same recipes.

@@ -1,7 +1,9 @@
 import tools.package_build.{
-  PackageArtifact(..), buildPackage, buildPackageWith, packageModules,
-  packageEntrySource
+  PackageArtifact(..), buildPackage, buildPackageAt, buildPackageWith,
+  packageModules, packageEntrySource, stdlibFingerprint
 }
+import driver.build_cmd.{cleanupTempDir, makeTempDir}
+import backend.package_identity.{PackageIdentity(..)}
 import backend.package_interface.{
   PackageInterface(..), interfaceDigest, decodeInterface, encodeInterface
 }
@@ -19,7 +21,7 @@ import bytes as B
 import list.{sort}
 import test.{
   expectAll, expectEqual, expectFalse, expectTrue, expectOkThen,
-  expectTextContainsAll, expectErrContains, fail
+  expectTextContainsAll, expectErrContains, fail, Expectation
 }
 
 -- The library, elaborated prelude-free, as `package_main` hands a package its
@@ -118,7 +120,7 @@ test "the record carries the interface text; with no site-file table it names no
     (built ())
 
 -- A package links into a binary that holds its own copy of the stdlib, so its
--- definitions are all local but the record and the runtime's site-table hook.
+-- definitions are all local but the record.
 isGlobalDefinition : String -> Bool
 isGlobalDefinition line =
   startsWith "define " line && not (startsWith "define internal " line)
@@ -129,15 +131,13 @@ isGlobalDefinition line =
       && not (contains " = private " line)
       && not (startsWith "@llvm." line)
 
-test "a package defines no global but its record and its site-file table" =
+test "a package defines no global but its record" =
   expectOkThen
     (artifact =>
       expectEqual
         []
         (filter
-          (line =>
-            not (startsWith "@mdk_pkg = " line)
-              && not (startsWith "@mdk_site_files = " line))
+          (line => not (startsWith "@mdk_pkg = " line))
           (filter isGlobalDefinition (lines artifact.nativeText))))
     (built ())
 
@@ -204,3 +204,36 @@ test "the stdlib's package modules are its non-test modules but runtime" =
             expectEqual (sort ids) ids,
           ]))
     (packageModules (underRoot "stdlib"))
+
+-- The stdlib root [dir] holds the fixture library's modules, so the package is
+-- built from files the way `package_main` builds the real one.
+withLibraryRoot : (String -> <IO, FileRead> Expectation) ->
+  <IO, FileRead> Expectation
+withLibraryRoot inspect = match makeTempDir ()
+  Err message => fail message
+  Ok dir =>
+    let written =
+      traverse
+        (pair => writeFile "\{dir}/\{fst pair}.mdk" (snd pair))
+        libraryModules
+    let result = match written
+      Err message => fail message
+      Ok _ => inspect dir
+    cleanupTempDir dir
+    result
+
+test "a package built from a stdlib root carries that root's fingerprint" = withLibraryRoot
+  (dir =>
+    let runtimeP = underRoot "stdlib/runtime.mdk"
+    let coreP = underRoot "stdlib/core.mdk"
+    expectOkThen
+      ((artifact, fingerprint) => expectAll [
+        expectEqual fingerprint artifact.packageInterface.identity.fingerprint,
+        expectEqual ["core", "a", "b"] artifact.packageInterface.modules,
+      ])
+      (do
+        artifact <- buildPackageAt runtimeP coreP dir
+        rsrc <- readFile runtimeP
+        csrc <- readFile coreP
+        fingerprint <- stdlibFingerprint dir rsrc csrc
+        Ok (artifact, fingerprint)))
