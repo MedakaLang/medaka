@@ -1,7 +1,7 @@
 {- | The TLS 1.2 pseudorandom function (RFC 5246 § 5) over SHA-256, and the
-   secrets it makes for the two ChaCha20-Poly1305 suites of RFC 7905: the
-   master secret, the key block and the two Finished values, so that no
-   caller holds a secret as `Bytes`.
+   secrets it makes for the ChaCha20-Poly1305 suites of RFC 7905 and the
+   AES-128-GCM suites of RFC 5289: the master secret, the key block and the
+   two Finished values, so that no caller holds a secret as `Bytes`.
 
    `PRF(secret, label, seed)` is `P_SHA256(secret, label ++ seed)`, where
    `A(0)` is that seed, `A(i)` is `HMAC(secret, A(i - 1))` and block `i` is
@@ -15,12 +15,18 @@
    the handshake through the ClientKeyExchange (RFC 7627 § 4), or
    `Err ZeroSharedSecret` when that secret is all zero. `masterOfShared` is
    the same derivation from shared-secret bytes already in hand, the entry
-   the audit runs. `keyBlock master serverRandom clientRandom` is 88 bytes of
-   `PRF(master, "key expansion", serverRandom ++ clientRandom)` cut as
-   RFC 7905 § 2 sets out for ChaCha20-Poly1305: no MAC keys, then the client
-   write key, the server write key, the client write fixed IV and the server
-   write fixed IV, in the opaque types of `lib.chacha20_poly1305` and
-   `lib.derive`. `clientVerifyData master hash` and the value
+   the audit runs. `keyBlock aead master serverRandom clientRandom`
+   is `PRF(master, "key expansion", serverRandom ++ clientRandom)` (RFC 5246
+   § 6.3) cut as the suite's record protection sets out: no MAC keys, then
+   the client write key, the server write key, the client write fixed IV and
+   the server write fixed IV, in the opaque types of `lib.aead` and
+   `lib.derive`. For ChaCha20-Poly1305 it is 88 bytes: two keys of 32 and
+   two fixed IVs of 12 (RFC 7905 § 2). For AES-128-GCM it is 40 bytes: two
+   keys of 16 and two salts of 4 (RFC 5288 § 3, from memory), each salt held
+   as an `Iv` of the 4 salt bytes and 8 zero bytes, so that `recordNonce` of
+   it is the salt followed by the sequence number and
+   `lib.derive.explicitNonce` of it the salt followed by the explicit bytes a
+   record carries. `clientVerifyData master hash` and the value
    `serverFinishedCheck` compares are the 12 bytes of
    `PRF(master, label, hash)` over the `hash` of the handshake messages
    (RFC 5246 § 7.4.9); `clientVerifyData` is the tag to SEND, which is
@@ -35,7 +41,8 @@
    type check against this library. `KeyBlock` is `public export` so that its
    four fields can be read, and each field is one of the opaque types; it
    has no `impl` or `deriving` either. Nothing exported gives the bytes of a
-   `MasterSecret` back.
+   `MasterSecret` back. The layouts of RFC 5246 § 6.3 and RFC 5288 § 3 are
+   cited from memory: neither document is in the repository.
 
    # Constant time
 
@@ -72,7 +79,7 @@
 import bytes.{Bytes, encodeUtf8}
 import bytes as B
 import crypto.hmac.{HmacSha256Key, hmacSha256Key, hmacSha256WithKey}
-import lib.chacha20_poly1305.{AeadKey, aeadKeyFromBytes}
+import lib.aead.{Aead(..), TrafficKey, keyLength, trafficKeyFromBytes}
 import lib.derive.{Iv, ivFromBytes}
 import lib.refusal.{Refusal(..)}
 import lib.words.{equalBit}
@@ -81,11 +88,11 @@ import lib.x25519.{PrivateKey, PublicKey, scalarMult, zeroCheck}
 {- | The master secret: 48 bytes, with their HMAC key. -}
 export data MasterSecret = MasterSecret HmacSha256Key Bytes
 
-{- | What the key block holds for the two ChaCha20-Poly1305 suites: one write
-   key and one fixed IV per direction (RFC 7905 § 2). -}
+{- | What the key block holds for the suites of an `Aead`: one write key and
+   one fixed IV per direction (RFC 7905 § 2, RFC 5288 § 3). -}
 public export data KeyBlock = KeyBlock {
-  clientWriteKey : AeadKey,
-  serverWriteKey : AeadKey,
+  clientWriteKey : TrafficKey,
+  serverWriteKey : TrafficKey,
   clientWriteIv : Iv,
   serverWriteIv : Iv,
 }
@@ -102,17 +109,23 @@ masterSecretLength = 48
 verifyDataLength : Int
 verifyDataLength = 12
 
--- The length of a ChaCha20-Poly1305 write key (RFC 7905 § 2).
-writeKeyLength : Int
-writeKeyLength = 32
+-- The length of an `Iv`: 12 bytes, the length of a nonce.
+ivLength : Int
+ivLength = 12
 
--- The length of a ChaCha20-Poly1305 fixed IV (RFC 7905 § 2).
-fixedIvLength : Int
-fixedIvLength = 12
+-- The bytes of the fixed IV the key block holds for `aead`: all 12 of a
+-- ChaCha20-Poly1305 IV (RFC 7905 § 2), the 4 of a GCM salt (RFC 5288 § 3).
+fixedIvLength : Aead -> Int
+fixedIvLength ChaCha20Poly1305 = 12
+fixedIvLength Aes128Gcm = 4
 
--- The bytes of the key block: two write keys and two fixed IVs.
-keyBlockLength : Int
-keyBlockLength = 2 * writeKeyLength + 2 * fixedIvLength
+-- The bytes of the key block of `aead`: two write keys and two fixed IVs.
+keyBlockLength : Aead -> Int
+keyBlockLength aead = 2 * keyLength aead + 2 * fixedIvLength aead
+
+-- `n` zero bytes.
+zeroBytes : Int -> Bytes
+zeroBytes n = B.fromArrayAssumeByteDomain (arrayMake n 0)
 
 -- The first `count` blocks of P_SHA256 over `seed`: block `i` is
 -- `HMAC(key, A(i) ++ seed)`, where `A(0)` is `seed` and `A(i)` is
@@ -171,29 +184,32 @@ masterSecret k u sessionHash =
   else
     Ok (masterOfShared shared sessionHash)
 
-{- | The key block of `master` (RFC 5246 § 6.3, RFC 7905 § 2): 88 bytes of the
-   PRF under the label `key expansion` over `serverRandom` then
-   `clientRandom`. -}
+{- | The key block of `master` for the suites of `aead` (RFC 5246 § 6.3, RFC
+   7905 § 2, RFC 5288 § 3): `keyBlockLength aead` bytes, 88 or 40, of the PRF
+   under the label `key expansion` over `serverRandom` then `clientRandom`. -}
 @noinline
 export
-keyBlock : MasterSecret -> Bytes -> Bytes -> KeyBlock
-keyBlock (MasterSecret key _) serverRandom clientRandom =
+keyBlock : Aead -> MasterSecret -> Bytes -> Bytes -> KeyBlock
+keyBlock aead (MasterSecret key _) serverRandom clientRandom =
   let block =
     prf
       key
       "key expansion"
       (B.concat [serverRandom, clientRandom])
-      keyBlockLength
+      (keyBlockLength aead)
+  let keySize = keyLength aead
+  let saltSize = fixedIvLength aead
   let field offset size = B.take size (B.drop offset block)
+  let writeKey offset = exact (trafficKeyFromBytes aead (field offset keySize))
+  let fixedIv offset =
+    exact
+      (ivFromBytes
+        (B.concat [field offset saltSize, zeroBytes (ivLength - saltSize)]))
   KeyBlock {
-    clientWriteKey = exact (aeadKeyFromBytes (field 0 writeKeyLength)),
-    serverWriteKey =
-      exact (aeadKeyFromBytes (field writeKeyLength writeKeyLength)),
-    clientWriteIv =
-      exact (ivFromBytes (field (2 * writeKeyLength) fixedIvLength)),
-    serverWriteIv =
-      exact
-        (ivFromBytes (field (2 * writeKeyLength + fixedIvLength) fixedIvLength)),
+    clientWriteKey = writeKey 0,
+    serverWriteKey = writeKey keySize,
+    clientWriteIv = fixedIv (2 * keySize),
+    serverWriteIv = fixedIv (2 * keySize + saltSize),
   }
 
 -- The 12 bytes of `PRF(master, label, hash)`.

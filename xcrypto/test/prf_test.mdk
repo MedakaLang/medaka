@@ -31,7 +31,11 @@
      secret`, seed `pattern 2 32`, 48 bytes;
    - the key block: secret that master secret, label `key expansion`, seed
      `pattern 3 32` then `pattern 4 32` (server random, client random), 88
-     bytes: two 32-byte write keys and two 12-byte fixed IVs;
+     bytes for ChaCha20-Poly1305: two 32-byte write keys and two 12-byte
+     fixed IVs; and the first 40 bytes of the same stream for AES-128-GCM:
+     two 16-byte write keys and two 4-byte salts (client key, server key,
+     client salt, server salt: the cut under which the records OpenSSL
+     writes open, RFC 5288 § 3, cited from memory);
    - the client verify data: that secret, label `client finished`, seed
      `pattern 5 32`, 12 bytes;
    - the server verify data: that secret, label `server finished`, seed
@@ -57,9 +61,8 @@ import bytes.{Bytes, encodeUtf8}
 import bytes as B
 import crypto.hmac.{hmacSha256}
 import hex.{decode, encode}
-import lib.chacha20_poly1305.{
-  AeadKey, aeadKeyFromBytes, aeadNonceFromBytes, seal
-}
+import lib.aead.{Aead(..), TrafficKey, seal, trafficKeyFromBytes}
+import lib.chacha20_poly1305.{aeadNonceFromBytes}
 import lib.derive.{ivMatches}
 import lib.prf.{
   KeyBlock(..),
@@ -173,6 +176,13 @@ keyBlockHex : String
 keyBlockHex =
   "74310e0a16c8ed06d645325973752338582c62c72e23ff4f98c79c0113c46d96dc17599948e07e9853264f986121f6b97a4776ec7a0fdf47db5c74333f34e28cc4f6aa947662ef9cf7c705d1f3034dd2039c866a3d08df31"
 
+-- | The 40 bytes P_SHA256 gives for AES-128-GCM over the same inputs:
+-- `python3 -I p_sha256.py <master hex> "key expansion" <server random hex
+-- then client random hex> 40`, a prefix of the 88 bytes above.
+keyBlockGcmHex : String
+keyBlockGcmHex =
+  "74310e0a16c8ed06d645325973752338582c62c72e23ff4f98c79c0113c46d96dc17599948e07e98"
+
 clientVerifyHex : String
 clientVerifyHex = "e07000f929a7ffedea06b844"
 
@@ -182,17 +192,29 @@ serverVerifyHex = "54ac5a227e8b5ce1a29b124a"
 master : MasterSecret
 master = masterOfShared shared sessionHash
 
--- | `bytes` of the key block, `size` bytes from `offset`.
+-- | `size` bytes of the key block `hex` from `offset`.
+fieldOf : String -> Int -> Int -> Bytes
+fieldOf hex offset size = B.take size (B.drop offset (unhex hex))
+
+-- | `bytes` of the 88-byte key block, `size` bytes from `offset`.
 blockField : Int -> Int -> Bytes
-blockField offset size = B.take size (B.drop offset (unhex keyBlockHex))
+blockField = fieldOf keyBlockHex
 
 -- | `seal` of a fixed plaintext under `key` and a fixed nonce, which shows
 -- the key without a way to read it.
-sealedUnder : Result Refusal AeadKey -> Result Refusal Bytes
+sealedUnder : Result Refusal TrafficKey -> Result Refusal Bytes
 sealedUnder keyResult = do
   key <- keyResult
   nonce <- aeadNonceFromBytes (pattern 7 12)
   seal key nonce (pattern 8 5) (pattern 9 40)
+
+-- | A salt of the 40-byte block as the 12 bytes of an `Iv`: the 4 bytes of
+-- the salt and 8 zero bytes.
+saltBytes : Int -> Bytes
+saltBytes offset = B.concat [
+  fieldOf keyBlockGcmHex offset 4,
+  B.fromArrayAssumeByteDomain (arrayMake 8 0),
+]
 
 test "the master secret of the fixed inputs is the bytes both oracles give, and the key log's grading says so" = expectAll
   [
@@ -200,19 +222,19 @@ test "the master secret of the fixed inputs is the bytes both oracles give, and 
     expectEqual 1 (masterCheck master (unhex masterHex)),
   ]
 
-test "the key block of the fixed inputs is the 88 bytes both oracles give: two write keys, then two fixed IVs" =
-  let block = keyBlock master serverRandom clientRandom
+test "the key block of the fixed inputs is the 88 bytes both oracles give for ChaCha20-Poly1305: two write keys, then two fixed IVs" =
+  let block = keyBlock ChaCha20Poly1305 master serverRandom clientRandom
   expectRows [
     (
       "client write key",
       expectEqual
-        (sealedUnder (aeadKeyFromBytes (blockField 0 32)))
+        (sealedUnder (trafficKeyFromBytes ChaCha20Poly1305 (blockField 0 32)))
         (sealedUnder (Ok block.clientWriteKey)),
     ),
     (
       "server write key",
       expectEqual
-        (sealedUnder (aeadKeyFromBytes (blockField 32 32)))
+        (sealedUnder (trafficKeyFromBytes ChaCha20Poly1305 (blockField 32 32)))
         (sealedUnder (Ok block.serverWriteKey)),
     ),
     (
@@ -226,6 +248,46 @@ test "the key block of the fixed inputs is the 88 bytes both oracles give: two w
     (
       "the two keys differ",
       expectNotEqual (blockField 0 32) (blockField 32 32),
+    ),
+  ]
+
+test "the key block of the fixed inputs is the 40 bytes P_SHA256 gives for AES-128-GCM: two write keys of 16, then two salts of 4 held as an Iv with 8 zero bytes" =
+  let block = keyBlock Aes128Gcm master serverRandom clientRandom
+  let gcmField = fieldOf keyBlockGcmHex
+  expectRows [
+    (
+      "the 40 bytes are the prefix of the 88",
+      expectEqual (B.take 40 (unhex keyBlockHex)) (unhex keyBlockGcmHex),
+    ),
+    (
+      "client write key",
+      expectEqual
+        (sealedUnder (trafficKeyFromBytes Aes128Gcm (gcmField 0 16)))
+        (sealedUnder (Ok block.clientWriteKey)),
+    ),
+    (
+      "server write key",
+      expectEqual
+        (sealedUnder (trafficKeyFromBytes Aes128Gcm (gcmField 16 16)))
+        (sealedUnder (Ok block.serverWriteKey)),
+    ),
+    (
+      "client write salt",
+      expectTrue (ivMatches block.clientWriteIv (saltBytes 32)),
+    ),
+    (
+      "server write salt",
+      expectTrue (ivMatches block.serverWriteIv (saltBytes 36)),
+    ),
+    (
+      "the two keys differ",
+      expectNotEqual (gcmField 0 16) (gcmField 16 16),
+    ),
+    (
+      "the server write key is not the 16 bytes at offset 32, where the 88-byte layout keeps it",
+      expectNotEqual
+        (sealedUnder (Ok block.serverWriteKey))
+        (sealedUnder (trafficKeyFromBytes Aes128Gcm (blockField 32 16))),
     ),
   ]
 
@@ -382,6 +444,7 @@ test "masterMatches and serverFinishedMatches take their bytes and refuse each b
 misuseSource : String
 misuseSource =
   r"""import bytes.{Bytes}
+import lib.aead.{Aead(..)}
 import lib.prf.{keyBlock, masterOfShared}
 
 sameMaster : Bytes -> Bool
@@ -397,22 +460,23 @@ hashedMaster : Bytes -> Int
 hashedMaster b = hash (masterOfShared b b)
 
 sameBlock : Bytes -> Bool
-sameBlock b = keyBlock (masterOfShared b b) b b == keyBlock (masterOfShared b b) b b
+sameBlock b = keyBlock ChaCha20Poly1305 (masterOfShared b b) b b == keyBlock ChaCha20Poly1305 (masterOfShared b b) b b
 
 shownBlock : Bytes -> String
-shownBlock b = debug (keyBlock (masterOfShared b b) b b)
+shownBlock b = debug (keyBlock ChaCha20Poly1305 (masterOfShared b b) b b)
 
 interpolatedBlock : Bytes -> String
-interpolatedBlock b = "\{keyBlock (masterOfShared b b) b b}"
+interpolatedBlock b = "\{keyBlock ChaCha20Poly1305 (masterOfShared b b) b b}"
 
 hashedBlock : Bytes -> Int
-hashedBlock b = hash (keyBlock (masterOfShared b b) b b)
+hashedBlock b = hash (keyBlock ChaCha20Poly1305 (masterOfShared b b) b b)
 """
 
 -- | The uses `lib.prf` is for, which must check clean in the same tree.
 honestSource : String
 honestSource =
   r"""import bytes.{Bytes}
+import lib.aead.{Aead(..)}
 import lib.derive.{Iv}
 import lib.prf.{
   KeyBlock(..),
@@ -430,7 +494,7 @@ finished : Bytes -> Bool
 finished b = serverFinishedMatches (masterOfShared b b) b (clientVerifyData (masterOfShared b b) b)
 
 ivOf : Bytes -> Iv
-ivOf b = (keyBlock (masterOfShared b b) b b).clientWriteIv
+ivOf b = (keyBlock Aes128Gcm (masterOfShared b b) b b).clientWriteIv
 """
 
 test "must-refuse: ==, debug, interpolation and hash of a MasterSecret and a KeyBlock fail medaka check" = mustRefuse
@@ -440,6 +504,10 @@ test "must-refuse: ==, debug, interpolation and hash of a MasterSecret and a Key
     deps = [
       "derive",
       "hkdf",
+      "aead",
+      "aes_gcm",
+      "aes",
+      "ghash",
       "chacha20_poly1305",
       "chacha20",
       "poly1305",

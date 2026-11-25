@@ -1,0 +1,94 @@
+{- | One record key over the two AEADs of TLS, ChaCha20-Poly1305 (RFC 8439
+   § 2.8) and AES-128-GCM (RFC 5116 § 5.1), so that a caller holds a
+   `TrafficKey` and the `Aead` it was made for, never a cipher's own key. The
+   clauses of RFC 5116 cited here are cited from memory: the document is not
+   in the repository.
+
+   `keyLength aead` is the bytes of a key: 32 for ChaCha20-Poly1305, 16 for
+   AES-128-GCM. `trafficKeyFromBytes aead bytes` is the key of `aead` made
+   from exactly `keyLength aead` bytes, an `Err` for any other length; it and
+   `lib.derive.expandTrafficKey` are the only ways to make a `TrafficKey`.
+   `aeadOf` names the AEAD a key was made for. `TrafficKey` has no `impl` or
+   `deriving` and no exported constructor, so `==`, `debug` and string
+   interpolation of one do not type check, and the key of one AEAD is never
+   handed to the other's cipher: `seal` and `open` read the AEAD from the key.
+
+   Both AEADs take the 12-byte `AeadNonce` of `lib.chacha20_poly1305`, which
+   is public in TLS; the AES-128-GCM arm makes its own nonce type from the
+   same 12 bytes. Each seals `plaintext` to the ciphertext followed by a
+   16-byte tag, and each `open` is the one declassification wrapper of its
+   module: `None` for every input whose tag does not verify, and no plaintext
+   before it does.
+
+   # What this module does not protect
+
+   Nonce uniqueness is the caller's, as in each cipher's own module: two
+   `seal`s under one key and nonce break both AEADs.
+
+   # Constant time
+
+   The key and the plaintext are secret. The nonce, `aad`, the ciphertext, the
+   tag and every length are public. The only branch added here is on which
+   AEAD a key is for, which is public. `seal` and `open` call the audited
+   entries of the two ciphers and are not entered by an audit themselves;
+   `xcrypto/test/ct/derive_probe.mdk` and `xcrypto/test/ct/prf_probe.mdk` call
+   `seal` for a key of each AEAD. -}
+import bytes.{Bytes}
+import lib.aes_gcm as G
+import lib.chacha20_poly1305 as C
+import lib.refusal.{Refusal}
+
+{- | The two AEADs of TLS this library seals with. -}
+public export data Aead = ChaCha20Poly1305 | Aes128Gcm deriving (Eq, Debug)
+
+{- | A record key of either AEAD, at the length of its AEAD. -}
+-- lint-disable-next-line rule-clone-type
+export data TrafficKey = ChaChaKey C.AeadKey | GcmKey128 G.GcmKey
+
+{- | The bytes of a key of `aead`: 32 for ChaCha20-Poly1305, 16 for
+   AES-128-GCM. -}
+@noinline
+export
+keyLength : Aead -> Int
+keyLength ChaCha20Poly1305 = 32
+keyLength Aes128Gcm = 16
+
+{- | The key of `aead` from exactly `keyLength aead` bytes, an `Err` for any
+   other length. -}
+@noinline
+export
+trafficKeyFromBytes : Aead -> Bytes -> Result Refusal TrafficKey
+trafficKeyFromBytes ChaCha20Poly1305 secret =
+  map ChaChaKey (C.aeadKeyFromBytes secret)
+trafficKeyFromBytes Aes128Gcm secret = map GcmKey128 (G.gcmKeyFromBytes secret)
+
+{- | The AEAD `key` was made for. -}
+@noinline
+export
+aeadOf : TrafficKey -> Aead
+aeadOf (ChaChaKey _) = ChaCha20Poly1305
+aeadOf (GcmKey128 _) = Aes128Gcm
+
+-- The nonce of AES-128-GCM from the 12 public bytes of the shared one.
+gcmNonceOf : C.AeadNonce -> Result Refusal G.GcmNonce
+gcmNonceOf nonce = G.gcmNonceFromBytes (C.aeadNonceBytes nonce)
+
+{- | `plaintext` sealed under `key` and `nonce`: the ciphertext followed by the
+   16-byte tag over `aad` and the ciphertext. An `Err` only for a plaintext
+   over its AEAD's limit. -}
+@noinline
+export
+seal : TrafficKey -> C.AeadNonce -> Bytes -> Bytes -> Result Refusal Bytes
+seal (ChaChaKey key) nonce aad plaintext = C.seal key nonce aad plaintext
+seal (GcmKey128 key) nonce aad plaintext = do
+  gcmNonce <- gcmNonceOf nonce
+  G.seal key gcmNonce aad plaintext
+
+{- | The plaintext of `sealed`, or `None` when its tag does not verify under
+   `key`, `nonce` and `aad` for any reason. -}
+export
+open : TrafficKey -> C.AeadNonce -> Bytes -> Bytes -> Option Bytes
+open (ChaChaKey key) nonce aad sealed = C.open key nonce aad sealed
+open (GcmKey128 key) nonce aad sealed = match gcmNonceOf nonce
+  Ok gcmNonce => G.open key gcmNonce aad sealed
+  Err _ => None

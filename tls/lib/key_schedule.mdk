@@ -4,7 +4,7 @@
    # What this module holds
 
    Labels, contexts, transcript hashes and public values: the only `Bytes`
-   here. Every secret is a `Prk`, an `AeadKey`, an `Iv` or a `MacKey`, made
+   here. Every secret is a `Prk`, a `TrafficKey`, an `Iv` or a `MacKey`, made
    and used by `xcrypto.lib.hkdf` and `xcrypto.lib.derive`, and this module
    imports from `xcrypto` the names of `tls/test/boundary_test.mdk`'s
    allow-list and no others (design § 3). Nothing here reads, compares or
@@ -38,7 +38,9 @@
 
    `finishedKey`, `writeKey` and `writeIv` expand a traffic secret into the
    Finished key (§ 4.4.4), the AEAD key and the IV (§ 7.3), each with an
-   empty context and the size of its type. `nextTrafficSecret` is the update
+   empty context and the size of its type: the key is the `keyLength` of the
+   `Aead` it is for, 32 bytes for ChaCha20-Poly1305 and 16 for AES-128-GCM,
+   and the `length` field of its `HkdfLabel` says so. `nextTrafficSecret` is the update
    of § 7.2.
 
    # The Finished
@@ -53,15 +55,15 @@
 import bytes.{Bytes}
 import bytes as B
 import crypto.sha256.{sha256}
-import xcrypto.lib.chacha20_poly1305.{AeadKey}
+import xcrypto.lib.aead.{Aead, TrafficKey, keyLength}
 import lib.codec_error.{CodecError(..)}
 import xcrypto.lib.derive.{
   Iv,
   MacKey,
-  expandAeadKey,
   expandIv,
   expandMacKey,
   expandPrk,
+  expandTrafficKey,
   extractShared,
   mac,
   macVerify,
@@ -134,7 +136,7 @@ trafficUpdateLabel = "traffic upd"
 labelPrefix : String
 labelPrefix = "tls13 "
 
--- | The size of a `Prk`, an `AeadKey` and a `MacKey`, and of a hash.
+-- | The size of a `Prk` and a `MacKey`, and of a hash.
 secretSize : Int
 secretSize = 32
 
@@ -209,10 +211,12 @@ export
 finishedKey : Prk -> MacKey
 finishedKey base = expandMacKey base (infoOf finishedLabel empty secretSize)
 
-{- | The AEAD write key of a traffic secret (RFC 8446 § 7.3). -}
+{- | The write key of `aead` of a traffic secret (RFC 8446 § 7.3): the
+   `keyLength aead` bytes of `HKDF-Expand-Label(secret, "key", "", length)`. -}
 export
-writeKey : Prk -> AeadKey
-writeKey secret = expandAeadKey secret (infoOf keyLabel empty secretSize)
+writeKey : Aead -> Prk -> TrafficKey
+writeKey aead secret =
+  expandTrafficKey aead secret (infoOf keyLabel empty (keyLength aead))
 
 {- | The write IV of a traffic secret (RFC 8446 § 7.3). -}
 export

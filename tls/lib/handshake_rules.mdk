@@ -82,10 +82,11 @@ import x509.lib.signature.{
   verifySignature,
   verifyingKeyOf,
 }
+import xcrypto.lib.aead.{Aead}
 import xcrypto.lib.refusal.{Refusal}
 import xcrypto.lib.x25519.{PublicKey, publicKeyFromBytes}
 import lib.alert.{AlertDescription(..)}
-import lib.client_hello.{Version(..), offeredSchemes, tls13Suites}
+import lib.client_hello.{Suite(..), Version(..), offeredSchemes, tls13SuiteOf}
 import lib.codec_error.{CodecError(..), alertOf}
 import lib.extensions.{
   Extension(..),
@@ -419,7 +420,9 @@ protectionText (ContentTooLong size padding) =
 protectionText (NegativePadding n) = "a padding of \{n} bytes is negative"
 protectionText ProtectedChangeCipherSpec =
   "a change_cipher_spec is never protected (RFC 8446 § 5)"
-protectionText (AeadRefused why) = "ChaCha20-Poly1305 refused its input: \{why}"
+protectionText (AeadRefused why) = "the AEAD refused its input: \{why}"
+protectionText (AeadLimitReached n) =
+  "the sequence number reached \{n}, the most records this client seals or opens under one AES-128-GCM key: 2^24, below the 2^24.5 full-size records of AES-GCM that RFC 8446 § 5.5 allows, a limit it states for every version of the protocol this client speaks: open a new connection"
 protectionText (BadTag12 n) =
   peerFault
     "a record of \{n} bytes of ciphertext fails its authentication tag: it was altered, or sealed under other keys (RFC 5246 § 6.2.3.3, RFC 7905 § 2)"
@@ -755,15 +758,16 @@ codec r = mapErr CodecRefused r
 
 -- | What a HelloRetryRequest asked for: the suite it selected and its cookie.
 public export data Retry = Retry {
-  retrySuite : Int,
+  retrySuite : Suite,
   retryCookie : Bytes,
 } deriving (Eq, Debug)
 
--- | What a ServerHello selected: the version, the suite, the group and the
--- server's share.
+-- | What a ServerHello selected: the version, the suite with the `Aead` the
+-- table names for it, the group and the server's share.
 public export data Selected = Selected {
   version : Int,
   suite : Int,
+  aead : Aead,
   group : Int,
   share : PublicKey,
 }
@@ -806,15 +810,15 @@ retryLegacyVersionRule hello = do
   else
     Err (RetryLegacyVersion hello.legacyVersion)
 
-{- | `Ok` when the suite is one the offer holds that TLS 1.3 names: a
-   ServerHello that selects supported_versions 0x0304 may not select a TLS
-   1.2 suite (RFC 8446 § 4.1.3). -}
-offeredSuite : Offer -> Int -> Result Reason Int
-offeredSuite offer suite =
-  if elem suite offer.sentSuites && elem suite tls13Suites then
-    Ok suite
+{- | The table's suite for `code` when it is one the offer holds that TLS
+   1.3 names: a ServerHello that selects supported_versions 0x0304 may not
+   select a TLS 1.2 suite (RFC 8446 § 4.1.3). -}
+offeredSuite : Offer -> Int -> Result Reason Suite
+offeredSuite offer code =
+  if elem code offer.sentSuites then
+    toResult (OfferMismatch (SuiteNotOffered code)) (tls13SuiteOf code)
   else
-    Err (OfferMismatch (SuiteNotOffered suite))
+    Err (OfferMismatch (SuiteNotOffered code))
 
 -- | `Ok` when the server echoed the session id of the offer (§ 4.1.3).
 echoed : Offer -> ServerHello -> Result Reason Unit
@@ -826,13 +830,13 @@ echoed offer hello =
 
 -- | The suite of a ServerHello: after a HelloRetryRequest, the one it
 -- selected (§ 4.1.4); else one offered.
-helloSuite : Offer -> Option Retry -> Int -> Result Reason Int
-helloSuite _ (Some retry) suite =
-  if suite == retry.retrySuite then
-    Ok suite
+helloSuite : Offer -> Option Retry -> Int -> Result Reason Suite
+helloSuite _ (Some retry) code =
+  if code == retry.retrySuite.suiteCode then
+    Ok retry.retrySuite
   else
-    Err (OfferMismatch (SuiteChangedAfterRetry retry.retrySuite suite))
-helloSuite offer None suite = offeredSuite offer suite
+    Err (OfferMismatch (SuiteChangedAfterRetry retry.retrySuite.suiteCode code))
+helloSuite offer None code = offeredSuite offer code
 
 {- | The ServerHello's selection, judged against the offer and, after a
    HelloRetryRequest, against what it selected. -}
@@ -854,7 +858,8 @@ serverHelloRule offer retry hello = do
       (publicKeyFromBytes entry.keyExchange)
     Ok Selected {
       version = v,
-      suite = suite,
+      suite = suite.suiteCode,
+      aead = suite.suiteAead,
       group = entry.group,
       share = share,
     }

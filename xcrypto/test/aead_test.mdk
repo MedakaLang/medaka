@@ -1,0 +1,246 @@
+{- | `lib.aead`: one key type over `lib.chacha20_poly1305` and `lib.aes_gcm`.
+
+   Each arm of `seal` and `open` is held to its own module over a grid of
+   plaintext and data lengths, the key lengths to `keyLength`, and the
+   constructor to exactly that length for each `Aead`: a key of the other
+   AEAD's length is refused with the refusal the cipher's own constructor
+   gives. A key of one AEAD cannot reach the other's cipher: `TrafficKey` is
+   a type of its own with no conversion, so `lib.chacha20_poly1305.seal` and
+   `lib.aes_gcm.seal` do not take one, and `seal` here reads the cipher from
+   the key; a sealed input of one AEAD opens under no key of the other. The
+   must-refuse row holds that a `TrafficKey` cannot be compared, shown,
+   interpolated or hashed, and that no pure directory has an `impl` or a
+   `deriving` for it. The file spawns `medaka`, so it runs natively. -}
+import bytes as B
+import lib.aead.{Aead(..), TrafficKey, aeadOf, keyLength, trafficKeyFromBytes}
+import lib.aead as A
+import lib.aes_gcm as G
+import lib.chacha20_poly1305 as C
+import lib.refusal.{Refusal}
+import test.{Expectation, expectAll, expectEqual}
+import testkit.scratch.{MustRefuse(..), forbiddenInterfaces, mustRefuse}
+import testkit.wycheproof.{expectRows, pattern}
+
+-- | The two AEADs, ChaCha20-Poly1305 first.
+aeads : List Aead
+aeads = [ChaCha20Poly1305, Aes128Gcm]
+
+-- | A name for a row.
+nameOf : Aead -> String
+nameOf ChaCha20Poly1305 = "ChaCha20-Poly1305"
+nameOf Aes128Gcm = "AES-128-GCM"
+
+-- | The key of `aead` made from the pattern of its length.
+keyOf : Aead -> Result Refusal TrafficKey
+keyOf aead = trafficKeyFromBytes aead (pattern 1 (keyLength aead))
+
+-- | The nonce both AEADs take: 12 bytes.
+nonceOf : Result Refusal C.AeadNonce
+nonceOf = C.aeadNonceFromBytes (pattern 2 12)
+
+-- | A value that must be an `Ok`; an `Err` is the test's own bug.
+mustBe : Result Refusal a -> a
+mustBe (Ok v) = v
+mustBe (Err e) = panic "aead_test: \{e}"
+
+-- | `bytes` with the low bit of byte `i` changed.
+toggledAt : B.Bytes -> Int -> B.Bytes
+toggledAt bytes i =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith (B.length bytes) (k => bitXor (B.toArray bytes)[k] (if k
+      == i then
+      1
+    else
+      0)))
+
+-- | `seal` by the module of `aead` itself, over the pattern key.
+sealedByModule : Aead -> B.Bytes -> B.Bytes -> Result Refusal B.Bytes
+sealedByModule ChaCha20Poly1305 aad plain = do
+  key <- C.aeadKeyFromBytes (pattern 1 32)
+  nonce <- nonceOf
+  C.seal key nonce aad plain
+sealedByModule Aes128Gcm aad plain = do
+  key <- G.gcmKeyFromBytes (pattern 1 16)
+  nonce <- G.gcmNonceFromBytes (pattern 2 12)
+  G.seal key nonce aad plain
+
+-- | `open` by the module of `aead` itself, over the pattern key.
+openedByModule : Aead -> B.Bytes -> B.Bytes -> Result Refusal (Option B.Bytes)
+openedByModule ChaCha20Poly1305 aad sealed = do
+  key <- C.aeadKeyFromBytes (pattern 1 32)
+  nonce <- nonceOf
+  Ok (C.open key nonce aad sealed)
+openedByModule Aes128Gcm aad sealed = do
+  key <- G.gcmKeyFromBytes (pattern 1 16)
+  nonce <- G.gcmNonceFromBytes (pattern 2 12)
+  Ok (G.open key nonce aad sealed)
+
+-- | `seal` of `lib.aead` over the pattern key and nonce.
+sealedByAead : Aead -> B.Bytes -> B.Bytes -> Result Refusal B.Bytes
+sealedByAead aead aad plain = do
+  key <- keyOf aead
+  nonce <- nonceOf
+  A.seal key nonce aad plain
+
+-- | `open` of `lib.aead` over the pattern key and nonce.
+openedByAead : Aead -> B.Bytes -> B.Bytes -> Result Refusal (Option B.Bytes)
+openedByAead aead aad sealed = do
+  key <- keyOf aead
+  nonce <- nonceOf
+  Ok (A.open key nonce aad sealed)
+
+-- # Lengths
+
+test "keyLength is 32 for ChaCha20-Poly1305 and 16 for AES-128-GCM" =
+  expectEqual [32, 16] (map keyLength aeads)
+
+-- | The lengths in 0 to 64 at which `trafficKeyFromBytes` makes a key.
+acceptedLengths : Aead -> List Int
+acceptedLengths aead =
+  filter
+    (n => map (_ => ()) (trafficKeyFromBytes aead (pattern 1 n)) == Ok ())
+    [0..=64]
+
+test "trafficKeyFromBytes makes a key of exactly keyLength bytes for each AEAD and no other length" =
+  expectRows
+    (map
+      (aead =>
+        (nameOf aead, expectEqual [keyLength aead] (acceptedLengths aead)))
+      aeads)
+
+test "the refusal of a wrong length is the one of the cipher's own constructor" = expectAll
+  [
+    expectEqual
+      (map (_ => ()) (C.aeadKeyFromBytes (pattern 1 16)))
+      (map (_ => ()) (trafficKeyFromBytes ChaCha20Poly1305 (pattern 1 16))),
+    expectEqual
+      (map (_ => ()) (G.gcmKeyFromBytes (pattern 1 32)))
+      (map (_ => ()) (trafficKeyFromBytes Aes128Gcm (pattern 1 32))),
+  ]
+
+test "aeadOf names the AEAD a key was made for" =
+  expectRows
+    (map
+      (aead => (nameOf aead, expectEqual (Ok aead) (map aeadOf (keyOf aead))))
+      aeads)
+
+test "aeadNonceBytes gives back the 12 bytes of the nonce" =
+  expectEqual
+    (Ok (pattern 2 12))
+    (map C.aeadNonceBytes (C.aeadNonceFromBytes (pattern 2 12)))
+
+-- # Each arm is its module's
+
+-- | The plaintext and data lengths of the grid.
+shapes : List (Int, Int)
+shapes = [(0, 0), (1, 13), (40, 13), (65, 17), (1000, 5)]
+
+-- | One row of `seal` and `open` agreeing with the module of `aead`.
+agreeRow : Aead -> (Int, Int) -> (String, Expectation)
+agreeRow aead (m, a) =
+  let aad = pattern 3 a
+  let plain = pattern 4 m
+  let sealed = sealedByModule aead aad plain
+  (
+    "\{nameOf aead}: \{intToString m} bytes of plaintext, \{intToString a} of data",
+    expectAll [
+      expectEqual sealed (sealedByAead aead aad plain),
+      expectEqual (Ok (Some plain)) (andThen sealed (openedByAead aead aad)),
+      expectEqual
+        (andThen sealed (openedByModule aead aad))
+        (andThen sealed (openedByAead aead aad)),
+    ],
+  )
+
+test "seal and open give each module's own sealed bytes and plaintext over plaintexts of 0 to 1000 bytes" =
+  expectRows (flatMap (aead => map (agreeRow aead) shapes) aeads)
+
+-- | The rows of `open` refusing each one-byte change of what `seal` made.
+tamperRows : Aead -> List (String, Expectation)
+tamperRows aead =
+  let aad = pattern 3 13
+  let sealed = mustBe (sealedByAead aead aad (pattern 4 40))
+  map
+      (i => (
+        "\{nameOf aead}: sealed byte \{intToString i}",
+        expectEqual (Ok None) (openedByAead aead aad (toggledAt sealed i)),
+      ))
+      [0..=B.length sealed - 1]
+    ++ [
+      (
+        "\{nameOf aead}: other data",
+        expectEqual (Ok None) (openedByAead aead (pattern 5 13) sealed),
+      ),
+      (
+        "\{nameOf aead}: under 16 bytes",
+        expectEqual (Ok None) (openedByAead aead aad (B.take 15 sealed)),
+      ),
+    ]
+
+test "open gives None for each one-byte change of a sealed input, other data and under 16 bytes" =
+  expectRows (flatMap tamperRows aeads)
+
+-- | `open` of what one AEAD sealed, under the pattern key of the other.
+crossRow : Aead -> Aead -> (String, Expectation)
+crossRow from to =
+  let aad = pattern 3 13
+  (
+    "sealed by \{nameOf from}, opened as \{nameOf to}",
+    expectEqual
+      (Ok None)
+      (andThen (sealedByAead from aad (pattern 4 40)) (openedByAead to aad)),
+  )
+
+test "a sealed input of one AEAD opens under no key of the other" = expectRows [
+  crossRow ChaCha20Poly1305 Aes128Gcm,
+  crossRow Aes128Gcm ChaCha20Poly1305,
+]
+
+-- # A `TrafficKey` cannot be compared, shown, interpolated or hashed
+
+-- | Uses of a `TrafficKey` that the type must refuse.
+keyMisuse : String
+keyMisuse =
+  r"""import lib.aead.{TrafficKey}
+
+sameKey : TrafficKey -> TrafficKey -> Bool
+sameKey k l = k == l
+
+shownKey : TrafficKey -> String
+shownKey k = debug k
+
+interpolatedKey : TrafficKey -> String
+interpolatedKey k = "\{k}"
+
+hashedKey : TrafficKey -> Int
+hashedKey k = hash k
+"""
+
+-- | The uses `lib.aead` is for, which must check clean in the same tree.
+keyHonest : String
+keyHonest =
+  r"""import bytes.{Bytes}
+import lib.aead.{Aead(..), aeadOf, keyLength, open, seal, trafficKeyFromBytes}
+import lib.chacha20_poly1305.{aeadNonceFromBytes}
+import lib.refusal.{Refusal}
+
+roundTrip : Aead -> Bytes -> Bytes -> Bytes -> Bytes -> Result Refusal (Option Bytes)
+roundTrip aead k n aad m = do
+  key <- trafficKeyFromBytes aead k
+  nonce <- aeadNonceFromBytes n
+  sealed <- seal key nonce aad m
+  Ok (if aeadOf key == aead && keyLength aead > 0 then open key nonce aad sealed else None)
+"""
+
+test "must-refuse: ==, debug, interpolation and hash of a TrafficKey fail medaka check" = mustRefuse
+  forbiddenInterfaces
+  MustRefuse {
+    target = "aead",
+    deps = [
+      "aes_gcm", "aes", "ghash", "chacha20_poly1305", "chacha20", "poly1305",
+      "words", "refusal"
+    ],
+    types = ["TrafficKey"],
+    misuse = keyMisuse,
+    honest = keyHonest,
+  }

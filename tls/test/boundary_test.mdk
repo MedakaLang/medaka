@@ -238,18 +238,20 @@ fenceAllow = [
       "Iv",
       "MacKey",
       "expandPrk",
-      "expandAeadKey",
+      "expandTrafficKey",
       "expandIv",
       "expandMacKey",
+      "explicitNonce",
       "recordNonce",
       "extractShared",
       "macVerify",
     ],
   ),
   (
-    "xcrypto.lib.chacha20_poly1305",
-    ["AeadKey", "AeadNonce", "seal", "open"],
+    "xcrypto.lib.aead",
+    ["Aead", "TrafficKey", "aeadOf", "keyLength", "seal", "open"],
   ),
+  ("xcrypto.lib.chacha20_poly1305", ["AeadNonce"]),
   (
     "xcrypto.lib.x25519",
     [

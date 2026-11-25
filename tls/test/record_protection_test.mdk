@@ -33,7 +33,8 @@ import array.{setInPlace}
 import bytes.{Bytes}
 import bytes as B
 import hex.{decode, encode}
-import json.{Json(..), asArray, asString}
+import crypto.sha256.{sha256}
+import json.{Json(..), asArray, asString, get}
 import list.{drop, nub, replicate}
 import list as L
 import string.{contains, join, lines, replaceAll, split, startsWith, unlines}
@@ -48,7 +49,7 @@ import test.{
   fail,
 }
 import test_process.{boundedVerbSeconds, medakaBin, medakaRoot, underRoot}
-import xcrypto.lib.chacha20_poly1305.{seal}
+import xcrypto.lib.aead.{Aead(..), seal}
 import xcrypto.lib.derive.{recordNonce}
 import xcrypto.lib.hkdf.{Prk, prkFromBytes}
 import xcrypto.testkit.scratch.{manifestWith, withTreeIn}
@@ -68,6 +69,7 @@ import lib.record.{ContentType(..), Record(..), legacyRecordVersion, nextRecord}
 import lib.record_protection.{
   Protection,
   ProtectionError(..),
+  gcmRecordLimit,
   maxInnerPlaintext,
   protect,
   protectionAlert,
@@ -151,7 +153,7 @@ generations first =
 
 -- | The state of `secret` at sequence number `n`; the number must be in range.
 stateAt : Prk -> Int -> Protection
-stateAt secret n = match protectionAt secret n
+stateAt secret n = match protectionAt ChaCha20Poly1305 secret n
   Ok state => state
   Err e => panic "stateAt: \{debug e}"
 
@@ -221,7 +223,10 @@ afterGenerations g state =
 -- | A failure line for a sequence-0 row that `updated` did not reach.
 updatedFailure : Vectors -> Prk -> Row -> Option String
 updatedFailure v first r =
-  madeFailure v (afterGenerations r.generation (protectionOf first)) r
+  madeFailure
+    v
+    (afterGenerations r.generation (protectionOf ChaCha20Poly1305 first))
+    r
 
 withVectors : (Vectors -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
@@ -398,7 +403,7 @@ sealedAt first n inner =
   let len = B.length inner + 16
   let header = asBytes [23, 3, 3, len / 256, len % 256]
   let nonce = resultOrPanic "test" (recordNonce (writeIv first) n)
-  match seal (writeKey first) nonce header inner
+  match seal (writeKey ChaCha20Poly1305 first) nonce header inner
     Ok body => body
     Err _ => panic "sealedAt"
 
@@ -601,9 +606,13 @@ test "limit: the sequence number at sequenceLimit is refused in both directions;
             (fragmentRecord (sealedAt first 5 (asBytes [23]))))),
       expectEqual
         (Err (SequenceOutOfRange (-1)))
-        (map (_ => ()) (protectionAt first (-1))),
-      expectEqual (Ok ()) (map (_ => ()) (protectionAt first sequenceLimit)),
-      expectEqual (Ok ()) (map (_ => ()) (protectionAt first 0)),
+        (map (_ => ()) (protectionAt ChaCha20Poly1305 first (-1))),
+      expectEqual
+        (Ok ())
+        (map (_ => ()) (protectionAt ChaCha20Poly1305 first sequenceLimit)),
+      expectEqual
+        (Ok ())
+        (map (_ => ()) (protectionAt ChaCha20Poly1305 first 0)),
       expectEqual InternalError (protectionAlert (SequenceExhausted 0)),
       lastRecord first content before,
     ])
@@ -763,18 +772,18 @@ swapped n = fold (acc i => acc * 256 + bitAnd (shiftRight n (8 * i)) 255) 0 [0..
       "updated does not reset the sequence number: the generation-1 row at sequence 0",
     probeLine = "reset",
     old =
-      """updated (Protection { traffic = secret }) =
-  protectionOf (nextTrafficSecret secret)""",
+      """updated (Protection { traffic = secret, key = k }) =
+  protectionOf (aeadOf k) (nextTrafficSecret secret)""",
     new =
-      """updated (Protection { traffic = secret, sequence = n }) = match protectionOf (nextTrafficSecret secret)
+      """updated (Protection { traffic = secret, key = k0, sequence = n }) = match protectionOf (aeadOf k0) (nextTrafficSecret secret)
   Protection { traffic = t, key = k, iv = v } => Protection { traffic = t, key = k, iv = v, sequence = n }""",
     extra = "",
   },
   Control {
     label = "no limit: protect at sequenceLimit",
     probeLine = "limit",
-    old = "if sequenceOf state >= sequenceLimit then",
-    new = "if sequenceOf state > sequenceLimit then",
+    old = "if n >= sequenceLimit then Err (SequenceExhausted n) else Ok ()",
+    new = "if n > sequenceLimit then Err (SequenceExhausted n) else Ok ()",
     extra = "",
   },
 ]
@@ -813,6 +822,7 @@ probeOf v first = do
     "import hex.{decode, encode}",
     "import xcrypto.lib.hkdf.{prkFromBytes}",
     "import lib.record.{ContentType(..), Record(..)}",
+    "import xcrypto.lib.aead.{Aead(..)}",
     "import lib.record_protection.{ProtectionError(..), protect, protectionAt, protectionOf, unprotect, updated, sequenceLimit}",
     "",
     "unhex : String -> Bytes",
@@ -824,7 +834,7 @@ probeOf v first = do
     "  Ok p => p",
     "  Err _ => panic \"secret\"",
     "",
-    "at n = match protectionAt secret n",
+    "at n = match protectionAt ChaCha20Poly1305 secret n",
     "  Ok s => s",
     "  Err _ => panic \"at\"",
     "",
@@ -838,7 +848,7 @@ probeOf v first = do
     "  Ok (record, _) => encode record",
     "  Err e => \"Err \" ++ debug e",
     "",
-    "afterOne = match protect (protectionOf secret) ApplicationData (unhex \"010203\") 0",
+    "afterOne = match protect (protectionOf ChaCha20Poly1305 secret) ApplicationData (unhex \"010203\") 0",
     "  Ok (_, s) => updated s",
     "  Err _ => panic \"afterOne\"",
     "",
@@ -1022,7 +1032,7 @@ bodyOf : Bytes -> Bytes
 bodyOf whole = B.take 16 (B.drop 5 whole)
 
 test "obligation: documents the hazard, which the type does not prevent: one state value used twice seals two records under one nonce; the returned state does not" =
-  let first = protectionOf groupSecret
+  let first = protectionOf ChaCha20Poly1305 groupSecret
   let a = filled 16 97
   let b = filled 16 0
   match (
@@ -1038,7 +1048,7 @@ test "obligation: documents the hazard, which the type does not prevent: one sta
     _ => fail "protect refused a state at sequence 0"
 
 test "refuse (send): a change_cipher_spec content is refused with a local error, as unprotect refuses it; application data is made" =
-  let first = protectionOf groupSecret
+  let first = protectionOf ChaCha20Poly1305 groupSecret
   let sent ct n = map fst (protect first ct (filled n 1) 0)
   expectAll [
     expectEqual (Err ProtectedChangeCipherSpec) (sent ChangeCipherSpec 1),
@@ -1068,7 +1078,8 @@ checkedUse moduleText source grade = withScratchTls
 -- | A consumer module: the imports of the misuses, then `body`.
 consumer : String -> String
 consumer body =
-  """import xcrypto.lib.hkdf.{Prk}
+  """import xcrypto.lib.aead.{Aead(..)}
+import xcrypto.lib.hkdf.{Prk}
 import lib.record_protection.{Protection, protectionOf}
 
 \{body}
@@ -1162,7 +1173,7 @@ import lib.record.{ContentType(..)}
 import lib.record_protection.{ProtectionError, protect, updated}
 
 sealOne : Prk -> Bytes -> Result ProtectionError (Bytes, Protection)
-sealOne s content = protect (protectionOf s) ApplicationData content 0
+sealOne s content = protect (protectionOf ChaCha20Poly1305 s) ApplicationData content 0
 
 nextGeneration : Protection -> Protection
 nextGeneration p = updated p"""
@@ -1236,3 +1247,232 @@ orphanImpl =
 orphanImplReading : String
 orphanImplReading =
   "impl Debug Protection where\n  debug p = intToString p.sequence\n\nshown : Protection -> String\nshown p = debug p"
+
+-- # AES-128-GCM
+
+-- | One row of the AES-128-GCM file: where it was made, what it carries, the
+-- digest of its record, and the record where it is written.
+data AesRow = AesRow {
+  aesSequence : Int,
+  aesTypeCode : Int,
+  aesSize : Int,
+  aesPadding : Int,
+  aesDigest : Bytes,
+  aesWhole : Option Bytes,
+}
+
+-- | The traffic secret the generator sealed under, its content pattern and
+-- its rows.
+data AesVectors = AesVectors {
+  aesSecret : Bytes,
+  aesMul : Int,
+  aesAdd : Int,
+  aesGrid : List AesRow,
+}
+
+aesPath : Unit -> <Env "MEDAKA_ROOT"> String
+aesPath () = underRoot "tls/test/recorded/record_vectors_gcm.json"
+
+aesRowOf : Json -> Result String AesRow
+aesRowOf doc = do
+  s <- intField "sequence" doc
+  t <- intField "content_type" doc
+  n <- intField "length" doc
+  p <- intField "padding" doc
+  d <- hexField "record_sha256" doc
+  w <- match get "record" doc
+    None => Ok None
+    Some _ => map Some (hexField "record" doc)
+  Ok AesRow {
+    aesSequence = s,
+    aesTypeCode = t,
+    aesSize = n,
+    aesPadding = p,
+    aesDigest = d,
+    aesWhole = w,
+  }
+
+aesVectorsOf : Json -> Result String AesVectors
+aesVectorsOf doc = do
+  content <- field "content" doc
+  mul <- intField "mul" content
+  add <- intField "add" content
+  section <- field "tls13" doc
+  secret <- hexField "secret" section
+  rowsJson <- field "rows" section
+  items <- toResult "rows is not an array" (asArray rowsJson)
+  rows <- traverse aesRowOf (toList items)
+  Ok AesVectors {
+    aesSecret = secret,
+    aesMul = mul,
+    aesAdd = add,
+    aesGrid = rows,
+  }
+
+withAes : (AesVectors -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+withAes body = withRows (loadRows (aesPath ()) aesVectorsOf) body
+
+aesContent : AesVectors -> Int -> Bytes
+aesContent v n = contentPattern v.aesMul v.aesAdd n
+
+-- | The state of the file's traffic secret under AES-128-GCM at sequence
+-- number `n`, which must be in range.
+aesStateAt : AesVectors -> Int -> Protection
+aesStateAt v n = stateWith Aes128Gcm (secretOf v.aesSecret) n
+
+-- | The state of `secret` under `aead` at sequence number `n`.
+stateWith : Aead -> Prk -> Int -> Protection
+stateWith aead secret n = match protectionAt aead secret n
+  Ok state => state
+  Err e => panic "stateWith: \{debug e}"
+
+aesLabel : AesRow -> String
+aesLabel r =
+  "seq \{r.aesSequence} type \{r.aesTypeCode} len \{r.aesSize} pad \{r.aesPadding}"
+
+-- | The record `protect` makes for a row, or its refusal.
+aesMadeFor : AesVectors -> AesRow -> Result ProtectionError Bytes
+aesMadeFor v r =
+  map
+    fst
+    (protect
+      (aesStateAt v r.aesSequence)
+      (typeOfCode r.aesTypeCode)
+      (aesContent v r.aesSize)
+      r.aesPadding)
+
+-- | A failure line for a row that `protect` did not make, or `None`: the
+-- digest of its record, and the bytes where the file writes them.
+aesMadeFailure : AesVectors -> AesRow -> Option String
+aesMadeFailure v r = match aesMadeFor v r
+  Err e => Some "\{aesLabel r}: protect refused with \{debug e}"
+  Ok made =>
+    if sha256 made /= r.aesDigest then
+      Some "\{aesLabel r}: the digest of the record differs"
+    else if r.aesWhole == None || r.aesWhole == Some made then
+      None
+    else
+      Some "\{aesLabel r}: the record differs from the bytes the file writes"
+
+-- | The record to read for a row: the file's bytes where it has them, else
+-- the record `protect` made, which `aesMadeFailure` holds to the digest.
+aesRecordFor : AesVectors -> AesRow -> Bytes
+aesRecordFor v r = match r.aesWhole
+  Some w => w
+  None => resultOrPanic "test" (mapErr debug (aesMadeFor v r))
+
+-- | A failure line for a row that `unprotect` did not read back, or `None`.
+aesReadFailure : AesVectors -> AesRow -> Option String
+aesReadFailure v r =
+  let attempt =
+    unprotect (aesStateAt v r.aesSequence) (recordOf (aesRecordFor v r))
+  match attempt
+    Err e => Some "\{aesLabel r}: unprotect refused with \{debug e}"
+    Ok (ct, content, _) =>
+      if ct == typeOfCode r.aesTypeCode
+        && content == aesContent v r.aesSize then
+        None
+      else
+        Some "\{aesLabel r}: read back a different type or content"
+
+test "gcm rows: the file holds the sequence numbers 0, 1, 2^16 and 2^24 - 1, every content length of the generator and a 32-byte secret" = withAes
+  (v => expectAll [
+    expectEqual
+      [0, 1, 65536, gcmRecordLimit - 1]
+      (axisOf (r => r.aesSequence) v.aesGrid),
+    expectEqual [0, 1, 16383, 16384] (axisOf (r => r.aesSize) v.aesGrid),
+    expectEqual 32 (B.length v.aesSecret),
+  ])
+
+test "gcm rows: protect makes every generated record, by digest and by the bytes the file writes" =
+  withAes (v => expectEqual [] (filterMap (aesMadeFailure v) v.aesGrid))
+
+test "gcm rows: unprotect reads every generated record back to its type and content" =
+  withAes (v => expectEqual [] (filterMap (aesReadFailure v) v.aesGrid))
+
+test "gcm update: the next generation keeps the AEAD of the first, so its records are those of the next traffic secret under AES-128-GCM and not under ChaCha20-Poly1305" = withAes
+  (v =>
+    let secret = secretOf v.aesSecret
+    let content = aesContent v 5
+    let made state = map fst (protect state ApplicationData content 0)
+    let first = stateWith Aes128Gcm secret 0
+    let next = nextTrafficSecret secret
+    expectAll [
+      expectEqual (made (protectionOf Aes128Gcm next)) (do
+        (_, after) <- protect first ApplicationData content 0
+        made (updated after)),
+      expectNotEqual
+        (made (protectionOf ChaCha20Poly1305 next))
+        (made (updated first)),
+    ])
+
+test "gcm refuse: a record of one AEAD does not open under the other's key from the same secret, and the two records are not equal" = withAes
+  (v =>
+    let secret = secretOf v.aesSecret
+    let content = aesContent v 5
+    let made aead =
+      map fst (protect (stateWith aead secret 0) ApplicationData content 0)
+    let readUnder aead whole =
+      map (_ => ()) (unprotect (stateWith aead secret 0) (recordOf whole))
+    expectAll [
+      expectNotEqual (made ChaCha20Poly1305) (made Aes128Gcm),
+      expectEqual
+        (Err (BadTag 22))
+        (andThen (made ChaCha20Poly1305) (readUnder Aes128Gcm)),
+      expectEqual
+        (Err (BadTag 22))
+        (andThen (made Aes128Gcm) (readUnder ChaCha20Poly1305)),
+      expectEqual (Ok ()) (andThen (made Aes128Gcm) (readUnder Aes128Gcm)),
+    ])
+
+test "gcm limit: the sequence number 2^24 is refused in both directions as the AEAD's limit, internal_error; 2^24 - 1 is made and read, then the limit is reached; ChaCha20-Poly1305 is not limited there" = withAes
+  (v =>
+    let secret = secretOf v.aesSecret
+    let last = gcmRecordLimit - 1
+    let content = aesContent v 5
+    let atLimit = stateWith Aes128Gcm secret gcmRecordLimit
+    let before = stateWith Aes128Gcm secret last
+    expectAll [
+      expectEqual 16777216 gcmRecordLimit,
+      expectEqual
+        (Err (AeadLimitReached gcmRecordLimit))
+        (map fst (protect atLimit ApplicationData content 0)),
+      expectEqual InternalError (protectionAlert (AeadLimitReached 0)),
+      expectEqual
+        (Ok ())
+        (map
+          (_ => ())
+          (protect
+            (stateWith ChaCha20Poly1305 secret gcmRecordLimit)
+            ApplicationData
+            content
+            0)),
+      lastAesRecord secret content before,
+    ])
+
+-- | The record at `gcmRecordLimit - 1` is made and read, the state after it
+-- is at the limit, and a record of the limit's own number is not read.
+lastAesRecord : Prk -> Bytes -> Protection -> Expectation
+lastAesRecord secret content before =
+  match protect before ApplicationData content 0
+    Err e => fail "protect refused at gcmRecordLimit - 1: \{debug e}"
+    Ok (whole, after) => expectAll [
+      expectEqual
+        (Err (AeadLimitReached gcmRecordLimit))
+        (map fst (protect after ApplicationData content 0)),
+      expectEqual
+        (Err (AeadLimitReached gcmRecordLimit))
+        (map
+          dropState
+          (unprotect
+            (stateWith Aes128Gcm secret gcmRecordLimit)
+            (recordOf whole))),
+      expectEqual
+        (Ok (ApplicationData, content))
+        (map
+          dropState
+          (unprotect
+            (stateWith Aes128Gcm secret (gcmRecordLimit - 1))
+            (recordOf whole))),
+    ]

@@ -41,7 +41,7 @@
 import bytes.{Bytes}
 import bytes as B
 import hex.{decode}
-import list.{drop, findMap, head, last, replicate, zip}
+import list.{drop, findMap, head, last, nub, replicate, zip}
 import string.{lines, split, startsWith, trim}
 import time.{DateTime, fromEpochSeconds, toEpochSeconds}
 import test.{
@@ -53,6 +53,7 @@ import x509.lib.chain.{PathRefusal(..), defaultLimits, pathCertificates}
 import x509.lib.signature.{SignatureRefusal(..)}
 import xcrypto.lib.hkdf.{Prk, prkFromBytes}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+import xcrypto.lib.aead.{Aead(..)}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
 import lib.engine.{
   Config,
@@ -65,7 +66,16 @@ import lib.engine.{
   defaultEngineLimits,
   step,
 }
-import lib.client_hello.{Version(..)}
+import lib.client_hello.{
+  SuiteUse(..),
+  Version(..),
+  offeredSuites,
+  suiteTable,
+  tls12SuiteOf,
+  tls12Suites,
+  tls13SuiteOf,
+  tls13Suites,
+}
 import lib.extensions.{
   ecdsaSecp256r1Sha256,
   tlsEcdheRsaChacha20Poly1305Sha256,
@@ -609,7 +619,9 @@ sealed keys ((ct, content) :: rest) = match protect keys ct content 0
 -- from its first.
 sealedAt : Open -> Int -> List (ContentType, Bytes) -> Result String Bytes
 sealedAt open n contents =
-  sealed (protectionOf (generation n open.serverSecret)) contents
+  sealed
+    (protectionOf ChaCha20Poly1305 (generation n open.serverSecret))
+    contents
 
 -- | The engine after `input`, and the outputs.
 fed : Engine -> Input -> (Engine, List Seen)
@@ -628,7 +640,9 @@ sentUnder open n (SeenTransmit bytes) = do
       _ => None)
   (ct, content, _) <- mapErr
     (why => "the record does not open: \{debug why}")
-    (unprotect (protectionOf (generation n open.clientSecret)) record)
+    (unprotect
+      (protectionOf ChaCha20Poly1305 (generation n open.clientSecret))
+      record)
   Ok (ct, content)
 sentUnder _ _ _ = Err "that output is not a Transmit"
 
@@ -1219,3 +1233,37 @@ test "before the handshake: UpdateKeys and Send are held and done in order after
       other =>
         fail
           "expected the Finished, Established, a KeyUpdate and a record, got \{debug other}")
+
+-- # The suite table
+
+-- | The AEAD of the table's TLS 1.3 suite of `code`.
+aeadOf13 : Int -> Option Aead
+aeadOf13 code = map (s => s.suiteAead) (tls13SuiteOf code)
+
+-- | The AEAD and the use of the table's TLS 1.2 suite of `code`.
+aeadOf12 : Int -> Option (Aead, SuiteUse)
+aeadOf12 code = map (s => (s.suiteAead, s.suiteUse)) (tls12SuiteOf code)
+
+test "domain: the suite table names each suite once with its AEAD, TLS 1.3 suites are not TLS 1.2 suites, and every suite the offer lists is in it for the version that offers it" = expectAll
+  [
+    expectEqual
+      [Some ChaCha20Poly1305, Some Aes128Gcm, None]
+      (map aeadOf13 [0x1303, 0x1301, 0x1302]),
+    expectEqual
+      [
+        Some (ChaCha20Poly1305, Tls12EcdsaSuite),
+        Some (ChaCha20Poly1305, Tls12RsaSuite),
+        Some (Aes128Gcm, Tls12EcdsaSuite),
+        Some (Aes128Gcm, Tls12RsaSuite),
+        None,
+      ]
+      (map aeadOf12 [0xcca9, 0xcca8, 0xc02b, 0xc02f, 0xc030]),
+    expectEqual None (aeadOf12 0x1303),
+    expectEqual None (aeadOf13 0xcca9),
+    expectEqual
+      (length suiteTable)
+      (length (nub (map (s => s.suiteCode) suiteTable))),
+    expectEqual [] (filter (c => isNone (tls13SuiteOf c)) tls13Suites),
+    expectEqual [] (filter (c => isNone (tls12SuiteOf c)) tls12Suites),
+    expectEqual (offeredSuites Tls12) (tls13Suites ++ tls12Suites),
+  ]

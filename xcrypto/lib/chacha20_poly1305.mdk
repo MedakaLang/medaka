@@ -15,7 +15,8 @@
    through the constructor. Neither has an `impl` or a `deriving`: `==`,
    `debug` and string interpolation of an `AeadKey` or an `AeadNonce` do not
    type check. The nonce is public in TLS; it is opaque here so that a length
-   other than 12 cannot reach the cipher, not to hide it.
+   other than 12 cannot reach the cipher, not to hide it. `aeadNonceBytes`
+   gives its 12 bytes back, for the other AEAD that takes this nonce type.
 
    The one-time key is the first 32 bytes of ChaCha20 block 0, the cipher
    starts at block 1, and the tag is Poly1305 over `aad`, zeros to a multiple
@@ -70,7 +71,7 @@ import u8 as U8
 export data AeadKey = AeadKey Key
 
 {- | The AEAD nonce: 12 bytes. -}
-export data AeadNonce = AeadNonce Nonce
+export data AeadNonce = AeadNonce Nonce Bytes
 
 -- Length of the Poly1305 tag that ends a sealed input.
 tagLength : Int
@@ -86,7 +87,15 @@ aeadKeyFromBytes secret = map AeadKey (keyFromBytes secret)
 @noinline
 export
 aeadNonceFromBytes : Bytes -> Result Refusal AeadNonce
-aeadNonceFromBytes bytes = map AeadNonce (nonceFromBytes bytes)
+aeadNonceFromBytes bytes =
+  map (nonce => AeadNonce nonce bytes) (nonceFromBytes bytes)
+
+{- | The 12 bytes of `nonce`. The nonce is public in TLS, so this reveals
+   nothing; `lib.aead` reads it to build the nonce of the other AEAD. -}
+@noinline
+export
+aeadNonceBytes : AeadNonce -> Bytes
+aeadNonceBytes (AeadNonce _ bytes) = bytes
 
 -- Zeros up to the next multiple of 16; none when the length is already one.
 padding : Bytes -> Bytes
@@ -120,7 +129,7 @@ tagOver key nonce aad ct = do
 @noinline
 export
 seal : AeadKey -> AeadNonce -> Bytes -> Bytes -> Result Refusal Bytes
-seal (AeadKey key) (AeadNonce nonce) aad plaintext = do
+seal (AeadKey key) (AeadNonce nonce _) aad plaintext = do
   ct <- encrypt key nonce 1 plaintext
   tag <- tagOver key nonce aad ct
   Ok (B.concat [ct, tag])
@@ -139,7 +148,7 @@ differences expected received =
 @noinline
 export
 tagCheck : AeadKey -> AeadNonce -> Bytes -> Bytes -> Int
-tagCheck (AeadKey key) (AeadNonce nonce) aad sealed =
+tagCheck (AeadKey key) (AeadNonce nonce _) aad sealed =
   let size = B.length sealed
   if size < tagLength then
     0
@@ -151,7 +160,7 @@ tagCheck (AeadKey key) (AeadNonce nonce) aad sealed =
 
 -- The ciphertext part of `sealed` decrypted; only called once its tag has verified.
 decrypt : AeadKey -> AeadNonce -> Bytes -> Option Bytes
-decrypt (AeadKey key) (AeadNonce nonce) sealed =
+decrypt (AeadKey key) (AeadNonce nonce _) sealed =
   match encrypt key nonce 1 (B.take (B.length sealed - tagLength) sealed)
     Ok plaintext => Some plaintext
     Err _ => None

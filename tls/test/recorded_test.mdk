@@ -49,6 +49,7 @@ import xcrypto.lib.x25519.{
   privateKeyFromBytes,
   publicKeyFromBytes,
 }
+import xcrypto.lib.aead.{Aead(..)}
 import lib.alert.{AlertDescription(..)}
 import x509.lib.certificate.{
   Certificate(..),
@@ -255,7 +256,7 @@ landmarksOf recording outcome = do
   ccs <- elemIndex ChangeCipherSpec (outerTypes recording.server)
   let flight =
     flightOf
-      (protectionOf secret)
+      (protectionOf ChaCha20Poly1305 secret)
       (L.zip
         (range 0 (length (recordsOf recording.server)))
         (recordsOf recording.server))

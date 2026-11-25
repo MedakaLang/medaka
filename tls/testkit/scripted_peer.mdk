@@ -59,7 +59,7 @@ import list.{
   updateAt,
 }
 import string.{lines, split, trim}
-import xcrypto.lib.chacha20_poly1305.{AeadKey, seal}
+import xcrypto.lib.aead.{Aead(..), TrafficKey, seal}
 import xcrypto.lib.derive.{Iv, mac, recordNonce}
 import xcrypto.lib.hkdf.{Prk}
 import xcrypto.lib.prf.{KeyBlock(..), MasterSecret, keyBlock}
@@ -226,7 +226,7 @@ peerOf entropy client server = do
   }
   secret <- serverSecretOf peer UnderHandshakeKeys
   flight <- openFlight
-    (protectionOf secret)
+    (protectionOf ChaCha20Poly1305 secret)
     emptyJoiner
     []
     (drop 1 serverRecords)
@@ -407,7 +407,7 @@ clientSecretOf peer =
 
 -- | The sequence of the next record of an epoch, and the keys it is sealed
 -- under.
-data Counter = Counter { epoch : Epoch, key : AeadKey, iv : Iv, next : Int }
+data Counter = Counter { epoch : Epoch, key : TrafficKey, iv : Iv, next : Int }
 
 -- | The counter of an epoch: the one in use, or a new one at sequence 0.
 counterFor : (Epoch -> Result String Prk) ->
@@ -420,7 +420,7 @@ counterFor secrets epoch counters = match find (c => c.epoch == epoch) counters
     secret <- secrets epoch
     Ok Counter {
       epoch = epoch,
-      key = writeKey secret,
+      key = writeKey ChaCha20Poly1305 secret,
       iv = writeIv secret,
       next = 0,
     }
@@ -588,7 +588,8 @@ derivedOf entropy client server = do
   master <- mapErr debug (Prf.masterSecret (entropyKey seed) share hash)
   Ok Derived {
     derivedMaster = master,
-    derivedBlock = keyBlock master random (B.take randomLength entropy),
+    derivedBlock =
+      keyBlock ChaCha20Poly1305 master random (B.take randomLength entropy),
     serverFlight = encodings serverFrames,
   }
 

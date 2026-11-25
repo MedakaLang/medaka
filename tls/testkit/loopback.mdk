@@ -69,6 +69,7 @@ import xcrypto.lib.x25519.{
   publicKeyFromBytes,
 }
 import x509.lib.names.{ServerIdentity}
+import xcrypto.lib.aead.{Aead(..)}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
 import lib.client_hello.{
   EntropyRefusal,
@@ -491,8 +492,8 @@ handshake s identity entropy = do
     deriveSecret hs clientHandshakeTrafficLabel (transcriptHash afterHello)
   let serverHs =
     deriveSecret hs serverHandshakeTrafficLabel (transcriptHash afterHello)
-  let _ = readKeys := Some (protectionOf serverHs)
-  let _ = writeKeys := Some (protectionOf clientHs)
+  let _ = readKeys := Some (protectionOf ChaCha20Poly1305 serverHs)
+  let _ = writeKeys := Some (protectionOf ChaCha20Poly1305 clientHs)
   afterServerFinished <- serverFlight s afterHello serverHs
   let hashed = transcriptHash afterServerFinished
   let master = masterSecret hs
@@ -502,8 +503,8 @@ handshake s identity entropy = do
   finished <- framed (FinishedMessage (mac (finishedKey clientHs) hashed))
   () <- transmitProtected s Handshake finished
   () <- alignedOr "bytes of the server follow its Finished in its record" s
-  let _ = readKeys := Some (protectionOf serverAp)
-  let _ = writeKeys := Some (protectionOf clientAp)
+  let _ = readKeys := Some (protectionOf ChaCha20Poly1305 serverAp)
+  let _ = writeKeys := Some (protectionOf ChaCha20Poly1305 clientAp)
   Ok Keys {
     clientHs = clientHs,
     serverHs = serverHs,

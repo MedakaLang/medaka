@@ -1,13 +1,14 @@
 {- | The constant-time audit of `lib.derive`, the `Derive` row.
 
    The row audits `lib.derive` over `xcrypto/test/ct/derive_probe.mdk`, as
-   `lib.derive`, `lib.hkdf`, `crypto.hmac`, `crypto.sha256`,
-   `lib.chacha20_poly1305`, `lib.chacha20`, `lib.x25519`, `lib.field25519`,
-   `lib.words` and `u32`, at `O0` and `O2`. `u64` is not audited: every
-   function of an audited module is a root of the division arm, and
-   `u64.decimal` divides by a non-literal radix. The probe taints a PRK, a
-   salt and an X25519 private key, and the `Iv`, `AeadKey` and `MacKey`
-   derived from the PRK carry the taint. Both levels must be clean, every
+   `lib.derive`, `lib.hkdf`, `crypto.hmac`, `crypto.sha256`, `lib.aead`,
+   `lib.chacha20_poly1305`, `lib.chacha20`, `lib.aes_gcm`, `lib.ghash`,
+   `lib.aes`, `lib.x25519`, `lib.field25519`, `lib.words` and `u32`, at `O0`
+   and `O2`. `u64` is not audited: every function of an audited module is a
+   root of the division arm, and `u64.decimal` divides by a non-literal
+   radix. The probe taints a PRK, a salt and an X25519 private key, and the
+   `Iv`, the `TrafficKey` of each `Aead` and the `MacKey` derived from the
+   PRK carry the taint. Both levels must be clean, every
    taint line non-zero (the harness fails the audit otherwise), the
    collector idle (`gc 0`), and the declassified outputs equal to the
    library's in this process, the verdict bits 1 for the right bytes and 0
@@ -15,8 +16,8 @@
 
    Mutants follow, each made in a scratch copy of `xcrypto/` and audited
    under the probe reduced to skip the ladder (`sharedSeeds` empty), since a
-   ladder is the slow part of an audit. In `recordNonce`: an `if` on the
-   secret nonce byte, red at `O0`; a read of a two-element array at a secret
+   ladder is the slow part of an audit. In the xor of an `Iv` with a mask that `recordNonce` and `explicitNonce`
+   share: an `if` on the secret nonce byte, red at `O0`; a read of a two-element array at a secret
    bit, red at `O0` and `O2`; and a `panic` guard that compares a secret nonce
    byte with a constant, the class of a secret compare that guards a failure,
    red at `O0` and `O2` whether or not any input meets the constant (memcheck
@@ -30,8 +31,16 @@
    subprocess extern. -}
 import bytes as B
 import hex.{encode}
-import lib.chacha20_poly1305.{AeadNonce, aeadNonceFromBytes, seal}
-import lib.derive.{expandAeadKey, expandIv, expandMacKey, mac, recordNonce}
+import lib.aead.{Aead(..), keyLength, seal, trafficKeyFromBytes}
+import lib.chacha20_poly1305.{AeadNonce, aeadNonceFromBytes}
+import lib.derive.{
+  expandIv,
+  expandMacKey,
+  expandTrafficKey,
+  explicitNonce,
+  mac,
+  recordNonce,
+}
 import lib.hkdf.{Prk, expand, extractWith, prkFromBytes}
 import lib.refusal.{Refusal}
 import lib.x25519.{privateKeyFromBytes, publicKeyFromBytes, scalarMult}
@@ -44,7 +53,6 @@ import testkit.derive_fixtures.{
   infoOf,
   peerOf,
   prk,
-  sealedUnder,
   sequences,
 }
 import testkit.ct_audit.{Level(..), Probe(..)}
@@ -59,8 +67,12 @@ deriveProbe () = Probe {
     "lib.hkdf",
     "crypto.hmac",
     "crypto.sha256",
+    "lib.aead",
     "lib.chacha20_poly1305",
     "lib.chacha20",
+    "lib.aes_gcm",
+    "lib.ghash",
+    "lib.aes",
     "lib.x25519",
     "lib.field25519",
     "lib.words",
@@ -75,29 +87,63 @@ messageLengths = [0, 32, 64]
 outLine : String -> B.Bytes -> String
 outLine label out = join " " ["out", label, encode out]
 
+-- | The label the probe prints for `stem` under `aead`.
+labelOf : Aead -> String -> String
+labelOf ChaCha20Poly1305 stem = stem
+labelOf Aes128Gcm stem = "gcm\{stem}"
+
+-- | The probe's `out` line for the key of `aead` expanded over the `info` of
+-- `n` bytes, sealed under the probe's nonce.
+keyLine : Prk -> Int -> Aead -> Result Refusal String
+keyLine p n aead = do
+  nonce <- aeadNonceFromBytes (bytes 2 12)
+  sealed <- seal
+    (expandTrafficKey aead p (infoOf n))
+    nonce
+    (bytes 3 0)
+    (bytes 3 16)
+  Ok (outLine "\{labelOf aead "key"}.\{intToString n}" sealed)
+
 -- | The probe's `out` lines for the `info` of `n` bytes.
 infoLines : Prk -> Int -> Result Refusal (List String)
 infoLines p n = do
   let info = infoOf n
-  nonce <- aeadNonceFromBytes (bytes 2 12)
-  sealed <- seal (expandAeadKey p info) nonce (bytes 3 0) (bytes 3 16)
+  chachaKey <- keyLine p n ChaCha20Poly1305
+  gcmKey <- keyLine p n Aes128Gcm
   Ok [
     "out prk.\{intToString n} 1",
-    outLine "key.\{intToString n}" sealed,
+    chachaKey,
+    gcmKey,
     "out iv.\{intToString n} 1",
     outLine "mac.\{intToString n}" (mac (expandMacKey p info) (bytes 4 32)),
   ]
 
--- | `seal` under the probe's public key and `nonce`, over its 16-byte
--- plaintext and no additional data.
-sealedProbe : AeadNonce -> Result Refusal B.Bytes
-sealedProbe nonce = sealedUnder (bytes 3 0) (bytes 8 16) nonce
+-- | `seal` under the probe's public key of `aead` and `nonce`, over its
+-- 16-byte plaintext and no additional data.
+sealedProbe : Aead -> AeadNonce -> Result Refusal B.Bytes
+sealedProbe aead nonce = do
+  key <- trafficKeyFromBytes aead (bytes 7 (keyLength aead))
+  seal key nonce (bytes 3 0) (bytes 8 16)
 
-sequenceLine : Prk -> Int -> Result Refusal String
-sequenceLine p seq = do
+sequenceLines : Prk -> Int -> Result Refusal (List String)
+sequenceLines p seq = do
   nonce <- recordNonce (expandIv p (infoOf 13)) seq
-  sealed <- sealedProbe nonce
-  Ok (outLine "nonce.\{intToString seq}" sealed)
+  chacha <- sealedProbe ChaCha20Poly1305 nonce
+  gcm <- sealedProbe Aes128Gcm nonce
+  Ok [
+    outLine "nonce.\{intToString seq}" chacha,
+    outLine "gcmnonce.\{intToString seq}" gcm,
+  ]
+
+-- | The seeds of the explicit parts of the probe.
+explicitSeeds : List Int
+explicitSeeds = [5, 6]
+
+explicitLine : Prk -> Int -> Result Refusal String
+explicitLine p seed = do
+  nonce <- explicitNonce (expandIv p (infoOf 13)) (bytes seed 8)
+  sealed <- sealedProbe Aes128Gcm nonce
+  Ok (outLine "explicit.\{intToString seed}" sealed)
 
 messageLines : Prk -> Int -> List String
 messageLines p m = [
@@ -121,21 +167,27 @@ deriveOut : Result Refusal (List String)
 deriveOut = do
   p <- prk
   infos <- traverse (infoLines p) infoLengths
-  nonces <- traverse (sequenceLine p) sequences
+  nonces <- traverse (sequenceLines p) sequences
+  explicits <- traverse (explicitLine p) explicitSeeds
   salt <- prkFromBytes (bytes 2 32)
   shared <- sharedLine salt 4
   extracted <- expand (extractWith salt (bytes 5 40)) (infoOf 13) 32
   Ok
     (flatMap identity infos
-      ++ nonces
+      ++ flatMap identity nonces
+      ++ explicits
       ++ flatMap (messageLines p) messageLengths
       ++ [shared, outLine "extract" extracted])
 
--- | The taint lines: 6 per `info`, 2 per sequence number, 4 per message, 2
--- for the shared secret and 2 for the plain extract.
+-- | The taint lines: 8 per `info`, 4 per sequence number, 2 per explicit
+-- part, 4 per message, 2 for the shared secret and 2 for the plain extract.
 taintLineCount : Int
 taintLineCount =
-  6 * length infoLengths + 2 * length sequences + 4 * length messageLengths + 4
+  8 * length infoLengths
+    + 4 * length sequences
+    + 2 * length explicitSeeds
+    + 4 * length messageLengths
+    + 4
 
 {- | The probe ran the four expanders over each `info`, `recordNonce` over
    each sequence number, `mac` and `macCheck` over each message, and
@@ -151,6 +203,10 @@ test "Derive: the expanders, recordNonce, mac, the verdicts and extractWith over
 probeModules : List String
 probeModules = [
   "lib/hkdf.mdk",
+  "lib/aead.mdk",
+  "lib/aes_gcm.mdk",
+  "lib/aes.mdk",
+  "lib/ghash.mdk",
   "lib/chacha20_poly1305.mdk",
   "lib/chacha20.mdk",
   "lib/poly1305.mdk",
@@ -183,39 +239,39 @@ deriveMutant : String ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
 deriveMutant = reducedMutant "lib/derive.mdk" ["lib/words.mdk"]
 
--- | The byte of the nonce `recordNonce` makes, as the real module writes it.
+-- | The byte of the nonce `recordNonce` and `explicitNonce` make, as the real
+-- module writes it.
 nonceByteText : String
 nonceByteText =
-  """    let nonceByte j =
-      U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (sequenceByte seq j))
+  """  let nonceByte j = U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (masked j))
 """
 
-test "Derive mutant: an if on the secret nonce byte in recordNonce is red at O0" = deriveMutant
+test "Derive mutant: an if on the secret nonce byte of the xor behind recordNonce and explicitNonce is red at O0" = deriveMutant
   nonceByteText
-  """    let nonceByte j =
-      let b = U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (sequenceByte seq j))
-      if b > 100 then b else b
+  """  let nonceByte j =
+    let b = U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (masked j))
+    if b > 100 then b else b
 """
   (audit =>
     redAudit "the nonce-if mutant at O0" ["O0:", "lib.derive"] (audit O0))
 
-test "Derive mutant: a read of a two-element array at a secret bit in recordNonce is red at O0 and O2" = deriveMutant
+test "Derive mutant: a read of a two-element array at a secret bit in the xor behind recordNonce and explicitNonce is red at O0 and O2" = deriveMutant
   nonceByteText
-  """    let nonceByte j =
-      let b = U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (sequenceByte seq j))
-      let pair = arrayFromList [b, b]
-      pair[bitAnd b 1]
+  """  let nonceByte j =
+    let b = U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (masked j))
+    let pair = arrayFromList [b, b]
+    pair[bitAnd b 1]
 """
   (audit => expectAll [
     redAudit "the array-read mutant at O0" ["O0:", "lib.derive"] (audit O0),
     redAudit "the array-read mutant at O2" ["O2:", "lib.derive"] (audit O2),
   ])
 
-test "Derive mutant: a panic guard that compares a secret nonce byte with a constant in recordNonce is red at O0 and O2" = deriveMutant
+test "Derive mutant: a panic guard that compares a secret nonce byte with a constant in the xor behind recordNonce and explicitNonce is red at O0 and O2" = deriveMutant
   nonceByteText
-  """    let nonceByte j =
-      let b = U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (sequenceByte seq j))
-      if j == 11 && b == 90 then panic "derive: guard" else b
+  """  let nonceByte j =
+    let b = U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (masked j))
+    if j == 11 && b == 90 then panic "derive: guard" else b
 """
   (audit => expectAll [
     redAudit "the guard mutant at O0" ["O0:", "lib.derive"] (audit O0),

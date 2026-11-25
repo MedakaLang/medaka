@@ -143,6 +143,7 @@ import bytes.{Bytes}
 import bytes as B
 import list.{reverse}
 import time.{DateTime}
+import xcrypto.lib.aead.{Aead}
 import xcrypto.lib.hkdf.{Prk}
 import xcrypto.lib.prf.{
   MasterSecret,
@@ -417,6 +418,7 @@ data Keyed = Keyed {
   serverHandshake : Prk,
   keyedOffer : Offer,
   suite : Int,
+  keyedAead : Aead,
   keyedGroup : Int,
   wasRetried : Bool,
   requested : Bool,
@@ -1242,14 +1244,15 @@ serverHello13 engine hello frame sh =
             serverHandshake = serverHs,
             keyedOffer = hello.offer,
             suite = selected.suite,
+            keyedAead = selected.aead,
             keyedGroup = selected.group,
             wasRetried = isSome hello.retry,
             requested = False,
             keyedProtocol = None,
           }
           let turned = { engine |
-            reading = Some (Keys13 (protectionOf serverHs)),
-            writing = Some (Keys13 (protectionOf clientHs)),
+            reading = Some (Keys13 (protectionOf selected.aead serverHs)),
+            writing = Some (Keys13 (protectionOf selected.aead clientHs)),
             state = WaitEncryptedExtensions keyed,
           }
           if isAligned engine.joiner then
@@ -1355,7 +1358,11 @@ clientFlight12 engine flight auth exchanged requested frame = do
       exchanged.exchangedShare
       sessionHash)
   let block =
-    keyBlock master flight.chosen.chosenRandom (entropyRandom engine.entropy)
+    keyBlock
+      flight.chosen.chosenAead
+      master
+      flight.chosen.chosenRandom
+      (entropyRandom engine.entropy)
   finished <- codec (finishedBytes12 (clientVerifyData master sessionHash))
   (clear, plainRecords) <- sealedAll engine Handshake sent
   changeSpec <- codec
@@ -1450,6 +1457,7 @@ serverFinished engine keyed auth scheme frame verifyData =
           Some
             (Keys13
               (protectionOf
+                keyed.keyedAead
                 (deriveSecret
                   master
                   serverApplicationTrafficLabel
@@ -1458,6 +1466,7 @@ serverFinished engine keyed auth scheme frame verifyData =
           Some
             (Keys13
               (protectionOf
+                keyed.keyedAead
                 (deriveSecret
                   master
                   clientApplicationTrafficLabel

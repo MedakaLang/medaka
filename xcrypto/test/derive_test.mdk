@@ -2,9 +2,13 @@
    the graded primitives they are built on.
 
    Each expander agrees with `lib.hkdf.expand` at the size of its type,
-   through the verdicts, `seal` and `hmacSha256`; `recordNonce` agrees,
-   through `seal`, with a nonce this file xors by hand, at the probe's
-   sequence numbers, and refuses -1; `extractShared` agrees with
+   through the verdicts, `seal` and `hmacSha256`, `expandTrafficKey` at the
+   32 bytes of ChaCha20-Poly1305 and the 16 of AES-128-GCM; `recordNonce`
+   agrees, through `seal`, with a nonce this file xors by hand, at the
+   probe's sequence numbers, and refuses -1; `explicitNonce` agrees the same
+   way with a nonce xored by hand over explicit bytes of 8, is the salt
+   followed by them for a salt held as the key block holds it, and refuses
+   any other length; `extractShared` agrees with
    `hmacSha256` of the salt and `sharedSecret`, and refuses a zero shared
    secret. Each verdict is true for the right bytes and false for every
    one-byte change, every wrong length and a changed message. These are
@@ -16,15 +20,18 @@
    shares. -}
 import bytes as B
 import crypto.hmac.{hmacSha256}
-import lib.chacha20_poly1305.{
-  AeadNonce, aeadKeyFromBytes, aeadNonceFromBytes, seal
-}
+import lib.aead.{Aead(..), keyLength, trafficKeyFromBytes}
+import lib.aead as A
+import lib.chacha20_poly1305.{AeadNonce, aeadNonceBytes, aeadNonceFromBytes}
 import lib.derive.{
-  expandAeadKey,
+  Iv,
   expandIv,
   expandMacKey,
   expandPrk,
+  expandTrafficKey,
+  explicitNonce,
   extractShared,
+  ivFromBytes,
   ivMatches,
   mac,
   macVerify,
@@ -74,16 +81,27 @@ sealedOver nonce = sealedUnder (bytes 3 5) (bytes 8 40) nonce
 
 -- # Expanders
 
-{- | The four expanders of the `info` of `n` bytes agree with `expand` at 32
+{- | The expanders of the `info` of `n` bytes agree with `expand` at 32, 16
    or 12 bytes: `expandPrk` and `expandIv` through their verdicts,
-   `expandAeadKey` through `seal`, `expandMacKey` through `hmacSha256`. -}
+   `expandTrafficKey` of each `Aead` through `seal`, `expandMacKey` through
+   `hmacSha256`. -}
 expanderRow : Int -> Expectation
 expanderRow n =
   let info = infoOf n
   let message = bytes 4 50
   let sealedBy key = do
     nonce <- aeadNonceFromBytes (bytes 2 12)
-    seal key nonce (bytes 3 5) (bytes 8 40)
+    A.seal key nonce (bytes 3 5) (bytes 8 40)
+  let trafficRow aead =
+    expectEqual
+      (do
+        p <- prk
+        out <- expand p info (keyLength aead)
+        key <- trafficKeyFromBytes aead out
+        sealedBy key)
+      (do
+        p <- prk
+        sealedBy (expandTrafficKey aead p info))
   expectAll [
     expectEqual (Ok True) (do
       p <- prk
@@ -93,15 +111,8 @@ expanderRow n =
       p <- prk
       out <- expand p info 12
       Ok (ivMatches (expandIv p info) out)),
-    expectEqual
-      (do
-        p <- prk
-        out <- expand p info 32
-        key <- aeadKeyFromBytes out
-        sealedBy key)
-      (do
-        p <- prk
-        sealedBy (expandAeadKey p info)),
+    trafficRow ChaCha20Poly1305,
+    trafficRow Aes128Gcm,
     expectEqual
       (do
         p <- prk
@@ -110,7 +121,7 @@ expanderRow n =
       (map (p => mac (expandMacKey p info) message) prk),
   ]
 
-test "each expander agrees with expand at its size for info of 0, 13, 49 and 55 bytes" =
+test "each expander agrees with expand at its size, 16 and 32 bytes for a traffic key, for info of 0, 13, 49 and 55 bytes" =
   expectAll (map expanderRow infoLengths)
 
 -- # recordNonce
@@ -153,6 +164,76 @@ test "recordNonce refuses sequence number -1 and accepts 0" = expectAll [
     (Ok ())
     (andThen prk (p => map (_ => ()) (recordNonce (expandIv p (infoOf 13)) 0))),
 ]
+
+-- # explicitNonce
+
+-- | The nonce of an explicit part `e` under `iv`, xored here: the first 4
+-- bytes are `iv`'s, each of the last 8 is `iv`'s xored with a byte of `e`.
+xoredExplicit : B.Bytes -> B.Bytes -> Result Refusal AeadNonce
+xoredExplicit iv e =
+  arrayMakeWith 12 (j =>
+      if j < 4 then
+        (B.toArray iv)[j]
+      else
+        bitXor (B.toArray iv)[j] (B.toArray e)[j - 4])
+    |> B.fromArrayAssumeByteDomain
+    |> aeadNonceFromBytes
+
+-- | The explicit parts the rows run over: patterns, zeros and ones.
+explicits : List B.Bytes
+explicits = [
+  bytes 5 8,
+  bytes 6 8,
+  B.fromArrayAssumeByteDomain (arrayMake 8 0),
+  B.fromArrayAssumeByteDomain (arrayMake 8 255),
+]
+
+-- | `seal` under `explicitNonce` and under the nonce xored here agree.
+explicitRow : B.Bytes -> Expectation
+explicitRow e =
+  expectEqual
+    (do
+      p <- prk
+      iv <- expand p (infoOf 13) 12
+      nonce <- xoredExplicit iv e
+      sealedOver nonce)
+    (do
+      p <- prk
+      nonce <- explicitNonce (expandIv p (infoOf 13)) e
+      sealedOver nonce)
+
+test "explicitNonce agrees through seal with a nonce xored by hand over explicit bytes of patterns, zeros and ones" =
+  expectAll (map explicitRow explicits)
+
+-- | The salt of a GCM key block as an `Iv`: 4 bytes and 8 zero bytes.
+saltIv : B.Bytes -> Result Refusal Iv
+saltIv salt =
+  ivFromBytes (B.concat [salt, B.fromArrayAssumeByteDomain (arrayMake 8 0)])
+
+test "for a salt held as the key block holds it, explicitNonce is the salt then the explicit bytes and recordNonce the salt then the sequence number" =
+  let salt = bytes 7 4
+  expectAll [
+    expectEqual (Ok (map (e => B.concat [salt, e]) explicits)) (do
+      iv <- saltIv salt
+      traverse (e => map aeadNonceBytes (explicitNonce iv e)) explicits),
+    expectEqual (Ok
+      (B.concat [
+        salt,
+        B.fromArrayAssumeByteDomain [|0, 0, 0, 0, 0, 0, 1, 2|],
+      ])) (do
+      iv <- saltIv salt
+      map aeadNonceBytes (recordNonce iv 258)),
+  ]
+
+test "explicitNonce refuses explicit bytes of 0 to 7 and of 9 to 12 and accepts 8" =
+  let refused n = andThen prk (p =>
+    map (_ => ()) (explicitNonce (expandIv p (infoOf 13)) (bytes 5 n)))
+  expectAll [
+    expectEqual (Ok ()) (refused 8),
+    expectEqual
+      (map (n => Err (WrongLength "explicit nonce" 8 n)) ([0..=7] ++ [9..=12]))
+      (map refused ([0..=7] ++ [9..=12])),
+  ]
 
 -- # extractShared
 
@@ -295,6 +376,10 @@ test "must-refuse: ==, debug, interpolation and hash of an Iv and a MacKey fail 
     target = "derive",
     deps = [
       "hkdf",
+      "aead",
+      "aes_gcm",
+      "aes",
+      "ghash",
       "chacha20_poly1305",
       "chacha20",
       "poly1305",

@@ -1,18 +1,20 @@
-{- | One direction's record protection with ChaCha20-Poly1305 (RFC 8446
-   § 5.2 to 5.5, § 7.2): the inner plaintext, the additional data, the
-   nonce, the sequence number and the key update.
+{- | One direction's record protection with ChaCha20-Poly1305 or AES-128-GCM
+   (RFC 8446 § 5.2 to 5.5, § 7.2): the inner plaintext, the additional data,
+   the nonce, the sequence number and the key update.
 
    # The state
 
    A `Protection` is the traffic secret of one generation, the write key and
-   IV made from it by `lib.key_schedule`, and the sequence number of the next
-   record. The key, the IV and the secret are the opaque types of `xcrypto`,
-   so nothing here holds a secret as `Bytes`. `Protection` has no `impl` and
+   IV made from it by `lib.key_schedule` for an `Aead`, and the sequence
+   number of the next record. The key, the IV and the secret are the opaque
+   types of `xcrypto`, so nothing here holds a secret as `Bytes`. `Protection` has no `impl` and
    no `deriving` in `tls/lib`, and its constructor and fields are not
    exported, so an `impl` written elsewhere cannot reach the secret, the key
    or the IV. The sequence number is public. `protect` and `unprotect` return
    the state for the next record, and `updated` makes the next generation from
-   the traffic secret and starts at 0 (RFC 8446 § 5.3, § 7.2).
+   the traffic secret and starts at 0 (RFC 8446 § 5.3, § 7.2); the new
+   generation is protected with the `Aead` of the old one, since § 7.2
+   derives the next secret and not the next suite.
 
    A sequence number is used once under one key only if the caller keeps an
    obligation that the type does not enforce, since a linear type is not
@@ -46,9 +48,14 @@
      handshake or alert content, and an outer type other than
      application_data: unexpected_message.
 
-   In both directions a sequence number at `sequenceLimit` is refused. That
-   is the largest `Int`, 2^62 - 1, so the sequence number stops 3 * 2^62 + 1
-   records short of the wrap at 2^64 that RFC 8446 § 5.3 forbids. On sending, a
+   In both directions a sequence number at the limit of the key's `Aead` is
+   refused. For ChaCha20-Poly1305 that is `sequenceLimit`, the largest `Int`,
+   2^62 - 1, so the sequence number stops 3 * 2^62 + 1 records short of the
+   wrap at 2^64 that RFC 8446 § 5.3 forbids. For AES-128-GCM it is
+   `gcmRecordLimit`, 2^24: RFC 8446 § 5.5 states that up to 2^24.5 full-size
+   records may be encrypted under one key of AES-GCM, and `AeadLimitReached`
+   stops this client below it. It does not update the key (§ 4.6.3): the
+   connection ends and a new one is opened. On sending, a
    content, its type byte and its padding over 2^14 + 1 bytes, a negative
    padding, an empty handshake or alert content and a content of type
    change_cipher_spec (a receiver aborts on a protected one, § 5, as
@@ -67,7 +74,7 @@
 import bytes.{Bytes}
 import bytes as B
 import u8 as U8
-import xcrypto.lib.chacha20_poly1305.{AeadKey, open, seal}
+import xcrypto.lib.aead.{Aead(..), TrafficKey, aeadOf, open, seal}
 import xcrypto.lib.derive.{Iv, recordNonce}
 import xcrypto.lib.hkdf.{Prk}
 import xcrypto.lib.refusal.{Refusal}
@@ -85,7 +92,7 @@ import lib.record.{
 -- | One direction's key, IV, traffic secret and sequence number.
 export data Protection = Protection {
   traffic : Prk,
-  key : AeadKey,
+  key : TrafficKey,
   iv : Iv,
   sequence : Int,
 }
@@ -106,6 +113,7 @@ public export data ProtectionError =
   | NegativePadding Int
   | ProtectedChangeCipherSpec
   | AeadRefused Refusal
+  | AeadLimitReached Int
   | BadTag12 Int
   | EmptyContent12 ContentType
   | PlaintextTooLong Int
@@ -126,43 +134,62 @@ export
 maxInnerPlaintext : Int
 maxInnerPlaintext = 16385
 
+-- | The first sequence number that is refused for AES-128-GCM: 2^24, the
+-- number of records one key seals, below the 2^24.5 of RFC 8446 § 5.5.
+export
+gcmRecordLimit : Int
+gcmRecordLimit = 16777216
+
 -- | The bytes of the tag that follows the ciphertext, under TLS 1.3 and TLS
 -- 1.2 alike (RFC 8446 § 5.2, RFC 7905 § 2).
 export
 tagSize : Int
 tagSize = 16
 
+{- | `Ok` while the sequence number `n` is below the limit of the AEAD `key`
+   is for: `sequenceLimit` for ChaCha20-Poly1305, `gcmRecordLimit` for
+   AES-128-GCM. -}
+export
+withinLimit : TrafficKey -> Int -> Result ProtectionError Unit
+withinLimit key n = match aeadOf key
+  ChaCha20Poly1305 =>
+    if n >= sequenceLimit then Err (SequenceExhausted n) else Ok ()
+  Aes128Gcm => if n >= gcmRecordLimit then Err (AeadLimitReached n) else Ok ()
+
 -- # The state
 
--- | The protection of `secret` at sequence number `n`.
-protectionFrom : Prk -> Int -> Protection
-protectionFrom secret n = Protection {
+-- | The protection of `secret` with `aead` at sequence number `n`.
+protectionFrom : Aead -> Prk -> Int -> Protection
+protectionFrom aead secret n = Protection {
   traffic = secret,
-  key = writeKey secret,
+  key = writeKey aead secret,
   iv = writeIv secret,
   sequence = n,
 }
 
--- | The protection of the generation that `secret` is the traffic secret
--- of, at sequence number 0.
+-- | The protection with `aead` of the generation that `secret` is the
+-- traffic secret of, at sequence number 0.
 export
-protectionOf : Prk -> Protection
-protectionOf secret = protectionFrom secret 0
+protectionOf : Aead -> Prk -> Protection
+protectionOf aead secret = protectionFrom aead secret 0
 
--- | The protection of `secret` at sequence number `n`, which is a public
--- start for a test to reach `sequenceLimit`; a negative `n` is refused. No
--- `n` is above `sequenceLimit`, which is the largest `Int`.
+-- | The protection of `secret` with `aead` at sequence number `n`, which is
+-- a public start for a test to reach the limit of `aead`; a negative `n` is
+-- refused. No `n` is above `sequenceLimit`, which is the largest `Int`.
 export
-protectionAt : Prk -> Int -> Result ProtectionError Protection
-protectionAt secret n =
-  if n < 0 then Err (SequenceOutOfRange n) else Ok (protectionFrom secret n)
+protectionAt : Aead -> Prk -> Int -> Result ProtectionError Protection
+protectionAt aead secret n =
+  if n < 0 then
+    Err (SequenceOutOfRange n)
+  else
+    Ok (protectionFrom aead secret n)
 
 -- | The next generation (RFC 8446 § 7.2): the traffic secret updated, its
--- key and IV, sequence number 0.
+-- key and IV for the same `Aead`, sequence number 0.
 export
 updated : Protection -> Protection
-updated (Protection { traffic = secret }) =
-  protectionOf (nextTrafficSecret secret)
+updated (Protection { traffic = secret, key = k }) =
+  protectionOf (aeadOf k) (nextTrafficSecret secret)
 
 -- | The alert that a refusal asks for. A refusal that is not the peer's
 -- (a limit, an unencodable send) is internal_error. Every constructor is
@@ -181,6 +208,7 @@ protectionAlert (ContentTooLong _ _) = InternalError
 protectionAlert (NegativePadding _) = InternalError
 protectionAlert ProtectedChangeCipherSpec = InternalError
 protectionAlert (AeadRefused _) = InternalError
+protectionAlert (AeadLimitReached _) = InternalError
 protectionAlert (BadTag12 _) = BadRecordMac
 protectionAlert (EmptyContent12 _) = UnexpectedMessage
 protectionAlert (PlaintextTooLong _) = InternalError
@@ -219,19 +247,16 @@ lastNonZero inner i =
   else
     lastNonZero inner (i - 1)
 
--- | `Ok` while the sequence number of `state` is below `sequenceLimit`.
+-- | `Ok` while the sequence number of `state` is below the limit of its key.
 underLimit : Protection -> Result ProtectionError Unit
-underLimit state =
-  if sequenceOf state >= sequenceLimit then
-    Err (SequenceExhausted (sequenceOf state))
-  else
-    Ok ()
+underLimit (Protection { key = k, sequence = n }) = withinLimit k n
 
 -- # Protect
 
 {- | The whole record that carries `content` of type `ct` with `padding` zero
    bytes after it, and the protection for the next record. Refused: a
-   sequence number at `sequenceLimit`, a content of type change_cipher_spec,
+   sequence number at the limit of the key's `Aead`, a content of type
+   change_cipher_spec,
    a negative padding, an empty handshake or alert content, and an inner
    plaintext over 2^14 + 1 bytes. -}
 export
@@ -254,10 +279,6 @@ protect state ct content padding =
       Err (ContentTooLong size padding)
     else
       sealed state ct content padding
-
--- | The sequence number of the next record.
-sequenceOf : Protection -> Int
-sequenceOf (Protection { sequence = n }) = n
 
 -- | The protection for the record after this one.
 advanced : Protection -> Protection
@@ -287,9 +308,9 @@ sealed state ct content padding =
 -- # Unprotect
 
 {- | The content type, the content and the protection for the next record of
-   a received `record`. Refused: a sequence number at `sequenceLimit`, an
-   outer type other than application_data, and every case of "What is
-   refused" in the module comment. -}
+   a received `record`. Refused: a sequence number at the limit of the key's
+   `Aead`, an outer type other than application_data, and every case of
+   "What is refused" in the module comment. -}
 export
 unprotect : Protection ->
   Record ->

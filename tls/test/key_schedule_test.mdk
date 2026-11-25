@@ -41,9 +41,11 @@
 
    `writeKey` at 32 bytes and `nextTrafficSecret` are graded against
    `hkdf.expand` of `hkdfLabel` only: RFC 8448 has AES-128 keys and no key
-   update, so no vector of it grades them. `record_protection_test.mdk`
-   reaches generations 1 to 3 through them against records of Python's
-   cryptography package.
+   update, so no vector of it grades them at 32 bytes or across a key
+   update. `writeKey` at 16 bytes is graded by the 21 `key expanded` blocks,
+   through `writeKey Aes128Gcm` and a key made from the stated bytes, which
+   seal alike. `record_protection_test.mdk` reaches generations 1 to 3
+   through them against records of Python's cryptography package.
 
    Runs natively: the vendored rows read a file. -}
 import bytes.{Bytes}
@@ -103,9 +105,8 @@ import lib.key_schedule.{
   writeIv,
   writeKey,
 }
-import xcrypto.lib.chacha20_poly1305.{
-  aeadKeyFromBytes, aeadNonceFromBytes, seal
-}
+import xcrypto.lib.aead.{Aead(..), TrafficKey, seal, trafficKeyFromBytes}
+import xcrypto.lib.chacha20_poly1305.{aeadNonceFromBytes}
 import xcrypto.lib.derive.{expandIv, expandPrk, ivMatches, mac, macVerify}
 import xcrypto.lib.hkdf.{
   Prk, expand, extract, extractWith, prkFromBytes, prkMatches
@@ -282,19 +283,33 @@ test "handshakeSecret: a shared secret that is all zero is refused, the same cal
       (map (_ => ()) (handshakeSecret aPrivate zeroPublic)),
   ]
 
+-- | `seal` of a fixed plaintext under `key` and a zero nonce, which shows a
+-- key without a way to read it.
+sealedUnder : TrafficKey -> Result Refusal Bytes
+sealedUnder key = do
+  nonce <- aeadNonceFromBytes (zeros 12)
+  seal key nonce none (asBytes [1, 2, 3])
+
 test "writeKey, writeIv, finishedKey and nextTrafficSecret: each agrees with hkdf.expand of its hkdfLabel (agreement, not an oracle)" =
   let secret = deriveSecret earlySecret "demo" none
   let expanded label size = resultOrPanic "a literal" (do
     info <- mapErr debug (hkdfLabel label none size)
     mapErr debug (expand secret info size))
-  let nonce = resultOrPanic "a literal" (aeadNonceFromBytes (zeros 12))
-  let key32 = resultOrPanic "a literal" (aeadKeyFromBytes (expanded "key" 32))
-  let sealed key = seal key nonce none (asBytes [1, 2, 3])
+  let keyOf aead size =
+    resultOrPanic "a literal" (trafficKeyFromBytes aead (expanded "key" size))
   expectAll [
-    expectEqual (sealed key32) (sealed (writeKey secret)),
+    expectEqual
+      (sealedUnder (keyOf ChaCha20Poly1305 32))
+      (sealedUnder (writeKey ChaCha20Poly1305 secret)),
     expectNotEqual
-      (sealed key32)
-      (sealed (writeKey (nextTrafficSecret secret))),
+      (sealedUnder (keyOf ChaCha20Poly1305 32))
+      (sealedUnder (writeKey ChaCha20Poly1305 (nextTrafficSecret secret))),
+    expectEqual
+      (sealedUnder (keyOf Aes128Gcm 16))
+      (sealedUnder (writeKey Aes128Gcm secret)),
+    expectNotEqual
+      (sealedUnder (keyOf Aes128Gcm 16))
+      (sealedUnder (writeKey Aes128Gcm (nextTrafficSecret secret))),
     expectTrue (ivMatches (writeIv secret) (expanded "iv" 12)),
     expectTrue
       (prkMatches (nextTrafficSecret secret) (expanded "traffic upd" 32)),
@@ -440,6 +455,12 @@ keyRow step =
     (blocks => match blocks
       [prk, info, expanded] => [
         (
+          stepLabel step ++ " writeKey",
+          expectEqual
+            (andThen (trafficKeyFromBytes Aes128Gcm expanded) sealedUnder)
+            (sealedUnder (writeKey Aes128Gcm (prkOf prk))),
+        ),
+        (
           stepLabel step ++ " stated info",
           expectEqual (Ok expanded) (mapErr debug (expand (prkOf prk) info 16)),
         ),
@@ -452,7 +473,7 @@ keyRow step =
       ]
       _ => [])
 
-test "vendored: the 21 key expanded blocks are hkdf.expand at 16 bytes under the stated info and under hkdfLabel key" = withVendoredBlocks
+test "vendored: the 21 key expanded blocks are hkdf.expand at 16 bytes under the stated info and under hkdfLabel key, and writeKey Aes128Gcm of the PRK" = withVendoredBlocks
   (blocks =>
     vendoredRows
       blocks

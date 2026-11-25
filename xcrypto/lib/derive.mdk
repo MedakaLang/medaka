@@ -2,15 +2,20 @@
    secret into extract, and the HMAC tag and its verdict, so that no caller
    holds a secret as `Bytes`.
 
-   `expandPrk`, `expandAeadKey`, `expandIv` and `expandMacKey` are
+   `expandPrk`, `expandTrafficKey`, `expandIv` and `expandMacKey` are
    `lib.hkdf.expand` of a `Prk` and `info` at the size of their type: 32
-   bytes as a `Prk`, an `AeadKey` or a `MacKey`, 12 bytes as an `Iv`. `info`
+   bytes as a `Prk` or a `MacKey`, 12 bytes as an `Iv`, and as a
+   `TrafficKey` the `keyLength` of the `Aead` it is for: 32 bytes for
+   ChaCha20-Poly1305, 16 for AES-128-GCM. `info`
    is passed to `expand` as given and never parsed; agreeing its length field
    with the output size is the caller's (RFC 8446 § 7.1's `HkdfLabel`).
    `recordNonce iv seq` is the nonce of record `seq` (RFC 8446 § 5.3): the
    12 bytes of `iv` xored with `seq` as 8 big-endian bytes left-padded with
    zeros, refused with `OutOfRange` for a `seq` outside `0` to `2^62 - 1`,
-   the largest `Int`. `extractShared salt k u` is `lib.hkdf.extractWith salt`
+   the largest `Int`. `explicitNonce iv explicit` is the nonce of a TLS 1.2
+   AES-128-GCM record: `iv` xored with 4 zero bytes and then the 8 `explicit`
+   bytes, refused with `WrongLength` for any other length of `explicit`.
+   `extractShared salt k u` is `lib.hkdf.extractWith salt`
    of X25519(`k`, `u`), or `Err ZeroSharedSecret` when that value is all
    zero. `mac key message` is the 32-byte HMAC-SHA-256 tag; a tag that is
    sent, such as the verify_data of a TLS Finished, is public.
@@ -56,13 +61,13 @@
    `xcrypto/test/ct/derive_probe.mdk`, which taints a `Prk`, a salt and a
    private key and calls every entry but the four wrappers and
    `ivFromBytes`, whose only branch is on the public length of its argument
-   and which `xcrypto/test/ct/prf_probe.mdk` calls. -}
+   and which `xcrypto/test/ct/prf_probe.mdk` calls. It expands a
+   `TrafficKey` of each `Aead` and seals under each through `lib.aead`. -}
 import bytes.{Bytes}
 import bytes as B
 import crypto.hmac.{HmacSha256Key, hmacSha256Key, hmacSha256WithKey}
-import lib.chacha20_poly1305.{
-  AeadKey, AeadNonce, aeadKeyFromBytes, aeadNonceFromBytes
-}
+import lib.aead.{Aead, TrafficKey, keyLength, trafficKeyFromBytes}
+import lib.chacha20_poly1305.{AeadNonce, aeadNonceFromBytes}
 import lib.hkdf.{Prk, expand, extractWith, prkFromBytes}
 import lib.refusal.{Refusal(..), exactLength}
 import lib.words.{equalBit}
@@ -79,9 +84,13 @@ export data MacKey = MacKey HmacSha256Key
 ivLength : Int
 ivLength = 12
 
--- The length of a key, a `Prk` and a tag.
-keyLength : Int
-keyLength = 32
+-- The length of a `Prk` and of a `MacKey`.
+secretLength : Int
+secretLength = 32
+
+-- The bytes of an explicit nonce: the last 8 of a TLS 1.2 GCM nonce.
+explicitLength : Int
+explicitLength = 8
 
 -- The largest sequence number `recordNonce` takes: 2^62 - 1, the largest
 -- `Int`.
@@ -98,14 +107,16 @@ expanded prk info size = resultOrPanic "derive" (expand prk info size)
 export
 expandPrk : Prk -> Bytes -> Prk
 expandPrk prk info =
-  resultOrPanic "derive" (prkFromBytes (expanded prk info keyLength))
+  resultOrPanic "derive" (prkFromBytes (expanded prk info secretLength))
 
-{- | 32 bytes of `expand prk info` as an `AeadKey`. -}
+{- | `keyLength aead` bytes of `expand prk info` as a `TrafficKey` of `aead`. -}
 @noinline
 export
-expandAeadKey : Prk -> Bytes -> AeadKey
-expandAeadKey prk info =
-  resultOrPanic "derive" (aeadKeyFromBytes (expanded prk info keyLength))
+expandTrafficKey : Aead -> Prk -> Bytes -> TrafficKey
+expandTrafficKey aead prk info =
+  resultOrPanic
+    "derive"
+    (trafficKeyFromBytes aead (expanded prk info (keyLength aead)))
 
 {- | 12 bytes of `expand prk info` as an `Iv`. -}
 @noinline
@@ -117,7 +128,7 @@ expandIv prk info = Iv (expanded prk info ivLength)
 @noinline
 export
 expandMacKey : Prk -> Bytes -> MacKey
-expandMacKey prk info = MacKey (hmacSha256Key (expanded prk info keyLength))
+expandMacKey prk info = MacKey (hmacSha256Key (expanded prk info secretLength))
 
 {- | An `Iv` of exactly 12 bytes, an `Err` for any other length. -}
 @noinline
@@ -133,21 +144,45 @@ sequenceByte seq j =
   else
     U32.truncate (bitAnd (shiftRight seq (8 * (ivLength - 1 - j))) 255)
 
+-- The nonce of `iv` xored with `masked j`, the byte `j` of a 12-byte mask.
+maskedNonce : Iv -> (Int -> U32) -> Result Refusal AeadNonce
+maskedNonce (Iv iv) masked =
+  let nonceByte j = U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (masked j))
+  arrayMakeWith ivLength nonceByte
+    |> B.fromArrayAssumeByteDomain
+    |> aeadNonceFromBytes
+
 {- | The nonce of record `seq` under `iv`: `iv` xored with `seq` as 8
    big-endian bytes left-padded to 12 (RFC 8446 § 5.3). `Err` when `seq` is
    below `0` or above 2^62 - 1. -}
 @noinline
 export
 recordNonce : Iv -> Int -> Result Refusal AeadNonce
-recordNonce (Iv iv) seq =
+recordNonce iv seq =
   if seq < 0 || seq > maxSequence then
     Err (OutOfRange "record sequence number" 0 maxSequence seq)
   else
-    let nonceByte j =
-      U32.toInt (U32.bitXor (U32.fromU8 iv[j]) (sequenceByte seq j))
-    arrayMakeWith ivLength nonceByte
-      |> B.fromArrayAssumeByteDomain
-      |> aeadNonceFromBytes
+    maskedNonce iv (sequenceByte seq)
+
+-- Byte `j` of the 12 bytes that hold `explicit` in their last 8.
+explicitByte : Bytes -> Int -> U32
+explicitByte explicit j =
+  if j < ivLength - explicitLength then
+    0
+  else
+    U32.fromU8 explicit[j - (ivLength - explicitLength)]
+
+{- | The nonce of a TLS 1.2 AES-128-GCM record whose 8 explicit bytes are
+   `explicit`: `iv` xored with 4 zero bytes and then those 8 bytes, which is
+   the 4-byte salt followed by `explicit` when `iv` is a salt padded with 8
+   zero bytes (RFC 5288 § 3, from memory). `Err` for any other length of
+   `explicit`. -}
+@noinline
+export
+explicitNonce : Iv -> Bytes -> Result Refusal AeadNonce
+explicitNonce iv explicit = do
+  bytes <- exactLength "explicit nonce" explicitLength explicit
+  maskedNonce iv (explicitByte bytes)
 
 {- | `extractWith salt` of the X25519 shared secret of `k` and the peer's
    `u`, or `Err ZeroSharedSecret` when that secret is all zero

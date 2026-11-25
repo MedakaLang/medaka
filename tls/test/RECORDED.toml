@@ -22,6 +22,16 @@ entropy = "none"
 varies = "nothing"
 
 [[file]]
+path = "record_vectors_gcm.json"
+sha256 = "cd284c43d33e4a71ff972261b59453352aa7525bc2d9c62646af3f074815ad1b"
+bytes = 22012
+command = "python3 -I tls/testkit/gen/record_vectors_gcm.py"
+python = "3.13.5"
+library = "cryptography 43.0.0 (AESGCM and HKDFExpand); its AES-GCM is OpenSSL 3.5.7's, the library of the interop peer, so this file is not independent of OpenSSL"
+entropy = "none"
+varies = "nothing"
+
+[[file]]
 path = "openssl_session.json"
 sha256 = "da1347a8630f0103cb64186ab2f4bd2420885f77665f4df129623bb8c5df8f17"
 bytes = 6860

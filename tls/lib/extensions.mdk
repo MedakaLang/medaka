@@ -228,6 +228,18 @@ export
 tlsEcdheRsaChacha20Poly1305Sha256 : Int
 tlsEcdheRsaChacha20Poly1305Sha256 = 0xcca8
 
+-- | `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256`: the code `openssl ciphers -V`
+-- lists, 0xC02B (RFC 5289 § 3.2, from memory).
+export
+tlsEcdheEcdsaAes128GcmSha256 : Int
+tlsEcdheEcdsaAes128GcmSha256 = 0xc02b
+
+-- | `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`: the code `openssl ciphers -V`
+-- lists, 0xC02F (RFC 5289 § 3.2, from memory).
+export
+tlsEcdheRsaAes128GcmSha256 : Int
+tlsEcdheRsaAes128GcmSha256 = 0xc02f
+
 -- | The point format `uncompressed(0)` (RFC 8422 § 5.1.2).
 export
 uncompressedPoint : Int
