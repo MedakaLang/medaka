@@ -96,38 +96,45 @@ checkOrRunGolden verb entry goldenPath = match runMedaka [verb, entry]
     else
       compareGolden goldenPath (stripRootPaths out)
 
--- | Each call makes its own root with `scratchDir ()`, and `binName` names
--- the binary inside it. Nothing in this module removes the root.
+-- | Builds [entry] to `binName` in a root of its own, made with
+-- `scratchDir ()` and never removed here, and runs the binary.  The binary's
+-- exit code, stdout and stderr, or why it could not be built or run.
+builtRun : String -> String -> <Exec, IO> Result String (Int, String, String)
+builtRun binName entry = match scratchDir ()
+  Err e => Err "could not make a scratch directory: \{e}"
+  Ok scratch =>
+    let outBin = "\{scratch}/\{binName}"
+    match runMedaka ["build", entry, "-o", outBin]
+      Err e => Err "could not run `medaka build \{entry}`: \{e}"
+      Ok (buildCode, buildLog) =>
+        if buildCode /= 0 then
+          Err
+            "medaka build \{entry} exited \{intToString buildCode}: \{debug buildLog}"
+        else
+          mapErr
+            (e => "could not run the built binary: \{e}")
+            (boundedVerb outBin [])
+
 buildAndRunGolden : String ->
   String ->
   String ->
   <Exec, FileRead, IO> Expectation
-buildAndRunGolden binName entry goldenPath = match scratchDir ()
-  Err e => fail "could not make a scratch directory: \{e}"
-  Ok scratch =>
-    let outBin = "\{scratch}/\{binName}"
-    match runMedaka ["build", entry, "-o", outBin]
-      Err e => fail "could not run `medaka build \{entry}`: \{e}"
-      Ok (buildCode, buildLog) =>
-        if buildCode /= 0 then
-          fail
-            "medaka build \{entry} exited \{intToString buildCode}: \{debug buildLog}"
-        else match boundedVerb outBin []
-          Err e => fail "could not run the built binary: \{e}"
-          Ok (binCode, binOut, binErr) =>
-            let stripped = stripRootPaths (binOut ++ binErr)
-            if contains "E-PANIC" binErr then
-              fail
-                "built binary panicked (exit \{intToString binCode}): \{debug (chompNewlines stripped)}"
-            else if binCode /= 0 then
-              -- The two conjuncts `binaryRanClean` grades, on a row that has
-              -- no `Agreement` to hand it: a binary that prints the golden
-              -- and then exits nonzero is a failure the output comparison
-              -- alone accepts.
-              fail
-                "built binary exited \{intToString binCode}: \{debug (chompNewlines stripped)}"
-            else
-              compareGolden goldenPath stripped
+buildAndRunGolden binName entry goldenPath = match builtRun binName entry
+  Err msg => fail msg
+  Ok (binCode, binOut, binErr) =>
+    let stripped = stripRootPaths (binOut ++ binErr)
+    if contains "E-PANIC" binErr then
+      fail
+        "built binary panicked (exit \{intToString binCode}): \{debug (chompNewlines stripped)}"
+    else if binCode /= 0 then
+      -- The two conjuncts `binaryRanClean` grades, on a row that has
+      -- no `Agreement` to hand it: a binary that prints the golden
+      -- and then exits nonzero is a failure the output comparison
+      -- alone accepts.
+      fail
+        "built binary exited \{intToString binCode}: \{debug (chompNewlines stripped)}"
+    else
+      compareGolden goldenPath stripped
 
 -- # samesrc: the per-path desugar-memo corner
 
@@ -151,17 +158,16 @@ test "cross_project_deps: build + exec" =
 
 test "cross_project_deps: same source under two packages pins R-PRIVATE-NAME on depdir/user.mdk" =
   let entry = fixtureIn corpus "samesrc/proj/main.mdk"
-  match runMedaka ["check", "--json", entry]
-    Err e => fail "could not run `medaka check --json \{entry}`: \{e}"
-    Ok (code, out) =>
-      if code /= 1 then
-        fail "expected exit 1, got \{intToString code}: \{debug out}"
-      else if not (contains "R-PRIVATE-NAME" out) then
+  exitsOne
+    "check --json \{entry}"
+    ["check", "--json", entry]
+    (out =>
+      if not (contains "R-PRIVATE-NAME" out) then
         fail "expected R-PRIVATE-NAME in --json output: \{debug out}"
       else if not (contains "depdir/user.mdk" out) then
         fail "expected depdir/user.mdk named in --json output: \{debug out}"
       else
-        pass
+        pass)
 
 -- # native `medaka test` probes span the dep, from a RELATIVE target
 
@@ -259,17 +265,26 @@ verbArgs "build" entry =
   map (dir => ["build", entry, "-o", "\{dir}/graph.bin"]) (scratchDir ())
 verbArgs verb entry = Ok [verb, entry]
 
+-- [grade] of the output of `medaka [args]` (shown as [shown]) when it exits 1;
+-- another exit code, or a spawn that fails, fails the row.
+exitsOne : String ->
+  List String ->
+  (String -> Expectation) ->
+  <Exec, IO> Expectation
+exitsOne shown args grade = match runMedaka args
+  Err e => fail "could not run `medaka \{shown}`: \{e}"
+  Ok (code, out) =>
+    if code /= 1 then
+      fail
+        "medaka \{shown}: expected exit 1, got \{intToString code}: \{debug out}"
+    else
+      grade out
+
 rejectsOn : List String -> String -> String -> <Exec, IO> Expectation
 rejectsOn needles entry verb = match verbArgs verb entry
   Err e => fail "could not make a scratch directory: \{e}"
-  Ok args => match runMedaka args
-    Err e => fail "could not run `medaka \{verb} \{entry}`: \{e}"
-    Ok (code, out) =>
-      if code /= 1 then
-        fail
-          "medaka \{verb} \{entry}: expected exit 1, got \{intToString code}: \{debug out}"
-      else
-        labelFail verb (expectTextContainsAll needles out)
+  Ok args => exitsOne "\{verb} \{entry}" args (out =>
+    labelFail verb (expectTextContainsAll needles out))
 
 -- `medaka check`, `run` and `build` each reject [rel] with exit 1, naming
 -- each of [needles].
@@ -296,25 +311,12 @@ runPrints entry expected = match runMedaka ["run", entry]
     expectAll [expectEqual 0 code, expectEqualText expected (chompNewlines out)]
 
 builtPrints : String -> String -> <Exec, IO> Expectation
-builtPrints entry expected = match verbArgs "build" entry
-  Err e => fail "could not make a scratch directory: \{e}"
-  Ok args => match runMedaka args
-    Err e => fail "could not run `medaka build \{entry}`: \{e}"
-    Ok (buildCode, buildLog) =>
-      if buildCode /= 0 then
-        fail
-          "medaka build \{entry} exited \{intToString buildCode}: \{debug buildLog}"
-      else match boundedVerb (optionOr "" (lastArg args)) []
-        Err e => fail "could not run the built binary: \{e}"
-        Ok (binCode, binOut, binErr) => expectAll [
-          expectEqual 0 binCode,
-          expectEqualText expected (chompNewlines (binOut ++ binErr)),
-        ]
-
-lastArg : List String -> Option String
-lastArg [] = None
-lastArg [x] = Some x
-lastArg (_ :: rest) = lastArg rest
+builtPrints entry expected = match builtRun "graph.bin" entry
+  Err msg => fail msg
+  Ok (binCode, binOut, binErr) => expectAll [
+    expectEqual 0 binCode,
+    expectEqualText expected (chompNewlines (binOut ++ binErr)),
+  ]
 
 test "graph: one name required at two directories is rejected, whichever is imported first" = expectAll
   [
@@ -406,14 +408,10 @@ test "graph: a dependency named after a directory of the root package is rejecte
 testRejects : String -> List String -> <Exec, IO> Expectation
 testRejects rel needles =
   let entry = graphEntry rel
-  match runMedaka ["test", entry]
-    Err e => fail "could not run `medaka test \{entry}`: \{e}"
-    Ok (code, out) =>
-      if code /= 1 then
-        fail
-          "medaka test \{entry}: expected exit 1, got \{intToString code}: \{debug out}"
-      else
-        labelFail "test" (expectTextContainsAll needles out)
+  exitsOne
+    "test \{entry}"
+    ["test", entry]
+    (out => labelFail "test" (expectTextContainsAll needles out))
 
 -- The native test probe loads from a scratch project; the verdict and the
 -- manifests it names are still the project's.
@@ -440,25 +438,16 @@ test "graph: medaka test judges a project's packages as check does" =
 
 -- `medaka check [entry]` rejects with exit 1 and prints [text].
 checkSays : String -> String -> <Exec, IO> Expectation
-checkSays entry text = match runMedaka ["check", entry]
-  Err e => fail "could not run `medaka check \{entry}`: \{e}"
-  Ok (code, out) =>
-    if code /= 1 then
-      fail
-        "medaka check \{entry}: expected exit 1, got \{intToString code}: \{debug out}"
-    else
-      labelFail "check" (expectTextContainsAll [text] out)
+checkSays entry text = rejectsOn [text] entry "check"
 
 -- `medaka check --json [entry]` rejects with exit 1 and reports [text] as a
 -- diagnostic of [diagCode] in [file].
 jsonSays : String -> String -> String -> String -> <Exec, IO> Expectation
-jsonSays entry diagCode file text = match runMedaka ["check", "--json", entry]
-  Err e => fail "could not run `medaka check --json \{entry}`: \{e}"
-  Ok (code, out) =>
-    if code /= 1 then
-      fail
-        "medaka check --json \{entry}: expected exit 1, got \{intToString code}: \{debug out}"
-    else
+jsonSays entry diagCode file text =
+  exitsOne
+    "check --json \{entry}"
+    ["check", "--json", entry]
+    (out =>
       labelFail
         "json"
         (expectTextContainsAll
@@ -467,7 +456,7 @@ jsonSays entry diagCode file text = match runMedaka ["check", "--json", entry]
             "\"file\":\"\{file}\"",
             "\"message\":\"\{jsonEscaped text}\"",
           ]
-          out)
+          out))
 
 jsonEscaped : String -> String
 jsonEscaped s = replaceAll "\"" "\\\"" s

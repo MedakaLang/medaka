@@ -35,6 +35,7 @@ import driver.package_graph.{
   PackageCtx,
   PackageError(..),
   PackageGraph,
+  ShadowKind(..),
   ShadowOwner(..),
   Shadowed(..),
   contextOf,
@@ -52,7 +53,7 @@ import driver.package_graph.{
   valAfterEq,
 }
 import string as Str
-import list.{take}
+import list.{head, take}
 import support.util.{
   contains,
   reverseL,
@@ -523,22 +524,22 @@ public export data PackageNotes = PackageNotes {
 -- dependency's name, its directory and the names it declares.
 public export data ImportNotes = ImportNotes {
   inModules : List String,
-  inDeclarer : String,
-  inImporter : String,
-  inManifest : String,
-  inPath : String,
-  inRoot : String,
+  inDeclarer : Option String,
+  inImporter : Option String,
+  inManifest : Option String,
+  inPath : Option String,
+  inRoot : Option String,
   inDeclares : List String,
 }
 
 noImportNotes : ImportNotes
 noImportNotes = ImportNotes {
   inModules = [],
-  inDeclarer = "",
-  inImporter = "",
-  inManifest = "",
-  inPath = "",
-  inRoot = "",
+  inDeclarer = None,
+  inImporter = None,
+  inManifest = None,
+  inPath = None,
+  inRoot = None,
   inDeclares = [],
 }
 
@@ -570,17 +571,17 @@ packageErrorText _ (MissingDirectory l) =
   "\{lineRef l}: dependency `\{l.dlName}` names a directory that does not exist: `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved)."
 
 shadowText : PackageNotes -> String -> Shadowed -> String
-shadowText _ name (Shadowed StdlibPackage True _) =
+shadowText _ name (Shadowed StdlibPackage ShadowModule _) =
   "a module `\{name}` of the stdlib"
-shadowText _ name (Shadowed StdlibPackage False _) =
+shadowText _ name (Shadowed StdlibPackage ShadowDirectory _) =
   "a directory `\{name}` of the stdlib"
-shadowText _ _ (Shadowed DeclaringPackage True path) =
+shadowText _ _ (Shadowed DeclaringPackage ShadowModule path) =
   "the module `\{path}` of this package"
-shadowText _ _ (Shadowed DeclaringPackage False path) =
+shadowText _ _ (Shadowed DeclaringPackage ShadowDirectory path) =
   "the directory `\{path}` of this package"
-shadowText notes _ (Shadowed RootPackage True path) =
+shadowText notes _ (Shadowed RootPackage ShadowModule path) =
   "the module `\{path}` of the root package `\{rootPackageOf notes path}`"
-shadowText notes _ (Shadowed RootPackage False path) =
+shadowText notes _ (Shadowed RootPackage ShadowDirectory path) =
   "the directory `\{path}` of the root package `\{rootPackageOf notes path}`"
 
 -- The name of the root package that holds the top-level entry [path].
@@ -610,9 +611,13 @@ importErrorText written importer (NotInPackage name root) notes =
   let missing = optionOr written (Str.stripPrefix "\{name}." written)
   "import `\{written}`\{inImporter importer}: package `\{name}` (\{root}) has no module `\{missing}`. \{modulesText notes.inModules}"
 importErrorText written importer (Undeclared l) notes =
-  "import `\{written}`\{inImporter importer}: `\{l.dlName}` is a dependency of `\{notes.inDeclarer}` (declared at \{lineRef l}); `\{notes.inImporter}` does not declare it. Add `\{l.dlName} = \"\{notes.inPath}\"` under `[dependencies]` in \{notes.inManifest}."
+  "import `\{written}`\{inImporter importer}: `\{l.dlName}` is a dependency of `\{noteText notes.inDeclarer}` (declared at \{lineRef l}); `\{noteText notes.inImporter}` does not declare it. Add `\{l.dlName} = \"\{noteText notes.inPath}\"` under `[dependencies]` in \{noteText notes.inManifest}."
 importErrorText written importer _ notes =
-  "import `\{written}`\{inImporter importer}: no module `\{written}` in package `\{notes.inImporter}` (\{notes.inRoot}) or the stdlib. \{declaresText notes.inImporter notes.inDeclares}"
+  "import `\{written}`\{inImporter importer}: no module `\{written}` in package `\{noteText notes.inImporter}` (\{noteText notes.inRoot}) or the stdlib. \{declaresText (noteText notes.inImporter) notes.inDeclares}"
+
+-- A note a fault's wording reads; the fault's own arm fills every note it reads.
+noteText : Option String -> String
+noteText note = optionOr "" note
 
 -- The sentence naming the dependencies a package declares.
 declaresText : String -> List String -> String
@@ -978,13 +983,12 @@ importEdges : PackageGraph ->
   PackageCtx ->
   List Decl ->
   <IO> List Edge
-importEdges graph roots ownRoot ctx prog = go (directImports prog)
+importEdges graph roots ownRoot ctx prog = map edgeOf (directImports prog)
   where
-    go [] = []
-    go (m :: ms) =
+    edgeOf m =
       let target = resolveImport ctx m
       let (c, root) = canonicalModId graph roots ctx m target
-      Edge c (if root == "" then ownRoot else root) m target :: go ms
+      Edge c (if root == "" then ownRoot else root) m target
 
 -- [prog] with each top-level `DUse` rewritten to the id of its edge.  [edges]
 -- are `importEdges` of [prog], so they pair with its `DUse`s in order.
@@ -1431,16 +1435,16 @@ importNotes importer _ (Undeclared l) =
   let dir = packageDirOf importer
   ImportNotes {
     inModules = [],
-    inDeclarer = packageNameIn (dirOf l.dlManifest),
-    inImporter = packageNameIn dir,
-    inManifest = "\{dir}/medaka.toml",
-    inPath = pathFromManifest dir l,
-    inRoot = "",
+    inDeclarer = Some (packageNameIn (dirOf l.dlManifest)),
+    inImporter = Some (packageNameIn dir),
+    inManifest = Some "\{dir}/medaka.toml",
+    inPath = Some (pathFromManifest dir l),
+    inRoot = None,
     inDeclares = [],
   }
 importNotes _ root NotFound = { noImportNotes |
-  inImporter = packageNameIn root,
-  inRoot = root,
+  inImporter = Some (packageNameIn root),
+  inRoot = Some root,
   inDeclares = uniqueNames (map (l => l.dlName) (readDepLines root)),
 }
 importNotes _ _ _ = noImportNotes
@@ -1569,7 +1573,9 @@ walkFrom parseFn read entry roots = match packageGraphOf entry roots
     let modId = moduleIdOfPath roots entry
     let target = match entryUnderRoots roots entry
       Some (path, root) => Found path root
-      None => resolveImport (contextOf graph (firstRoot roots)) modId
+      None => match head roots
+        Some first => resolveImport (contextOf graph first) modId
+        None => NotFound
     let edge = Edge modId (foundRoot target) modId target
     visitModF parseFn read graph roots [] [] [] "" edge
 
@@ -1587,10 +1593,6 @@ packageFaultsOf entry roots = match packageGraphOf entry roots
 foundRoot : ImportTarget -> String
 foundRoot (Found _ r) = r
 foundRoot _ = ""
-
-firstRoot : List String -> String
-firstRoot (r :: _) = r
-firstRoot [] = ""
 
 -- A walk's result as the loaders return it: the modules, with the source records
 -- narrowed to them.

@@ -24,7 +24,16 @@
 -- in.  Faults are returned as data; the loader words them.
 
 import support.path.{dirOf}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omHasKey, omKeys}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omFromNames,
+  omFromPairs,
+  omHasKey,
+  omInsert,
+  omKeys,
+  omLookup,
+}
 import string as Str
 import support.util.{joinWith, reverseL, splitNl, startsWith, sortUniqS}
 
@@ -39,7 +48,7 @@ public export data DepLine = DepLine {
   dlRoot : String,
 } deriving (Eq, Debug)
 
--- The nearest directory at or above [startDir] holding a `medaka.toml`.
+-- The nearest directory at or above [cur] holding a `medaka.toml`.
 export
 findManifestDir : String -> <IO> Option String
 findManifestDir cur =
@@ -49,41 +58,44 @@ findManifestDir cur =
     let p = dirOf cur
     if p == cur || stringLength p == 0 then None else findManifestDir p
 
+manifestPath : String -> String
+manifestPath dir = stringConcat [dir, "/medaka.toml"]
+
+-- [f] of the text of `<dir>/medaka.toml`, or [none] when there is no manifest or
+-- it cannot be read.
+withManifest : String -> a -> (String -> a) -> <IO> a
+withManifest dir none f =
+  let tomlPath = manifestPath dir
+  if fileExists tomlPath then match readFile tomlPath
+    Err _ => none
+    Ok src => f src
+  else
+    none
+
 -- The `[dependencies]` lines of `<dir>/medaka.toml`, or [] when there is none.
 export
 readDepLines : String -> <IO> List DepLine
-readDepLines dir =
-  let tomlPath = stringConcat [dir, "/medaka.toml"]
-  if fileExists tomlPath then match readFile tomlPath
-    Err _ => []
-    Ok src => depLinesOf dir src
-  else
-    []
+readDepLines dir = withManifest dir [] (depLinesOf dir)
 
 -- The `[dependencies]` lines of a manifest's text [src], whose directory is
 -- [dir].  A `#` comment, on its own line or after a value, is ignored; a
 -- quoted value ends at its closing quote.
 depLinesOf : String -> String -> List DepLine
-depLinesOf dir src =
-  scanDeps dir (stringConcat [dir, "/medaka.toml"]) (splitNl src)
+depLinesOf dir src = scanDeps dir (manifestPath dir) (splitNl src)
 
--- The `name` of `<dir>/medaka.toml`'s `[package]` section, if it has one.
+-- The `name` of `<dir>/medaka.toml`'s `[package]` section, if it has one.  A
+-- scanner like `readDepLines`, not `support.manifest.packageName`: this module
+-- may not import `toml`, which would join the closure of every loader import.
 export
 readPackageName : String -> <IO> Option String
-readPackageName dir =
-  let tomlPath = stringConcat [dir, "/medaka.toml"]
-  if fileExists tomlPath then match readFile tomlPath
-    Err _ => None
-    Ok src => packageNameOf (splitNl src)
-  else
-    None
+readPackageName dir = withManifest dir None (src => packageNameOf (splitNl src))
 
 packageNameOf : List String -> Option String
 packageNameOf srcLines = go False srcLines
   where
     go _ [] = None
     go inPackage (line :: rest) =
-      let code = Str.trimAscii (beforeComment (Str.trimAscii line))
+      let code = codeOf line
       if startsWith "[" code then
         go (code == "[package]") rest
       else if inPackage && keyBeforeEq code == "name" then
@@ -97,7 +109,7 @@ scanDeps dir manifest srcLines = go False 1 srcLines
     go _ _ [] = []
     go inDeps n (line :: rest) =
       let t = Str.trimAscii line
-      let code = Str.trimAscii (beforeComment t)
+      let code = codeOf line
       if startsWith "[" code then
         go (code == "[dependencies]") (n + 1) rest
       else if not inDeps || code == "" then
@@ -116,6 +128,10 @@ scanDeps dir manifest srcLines = go False 1 srcLines
               dlRoot = joinPathL dir written,
             }
             :: go inDeps (n + 1) rest
+
+-- A manifest line without its surrounding whitespace and its `#` comment.
+codeOf : String -> String
+codeOf line = line |> Str.trimAscii |> beforeComment |> Str.trimAscii
 
 -- The text before the first `#`.
 beforeComment : String -> String
@@ -191,12 +207,18 @@ public export data ShadowOwner =
   | StdlibPackage
   deriving (Eq, Debug)
 
+-- Whether what a dependency name shadows is a `.mdk` file or a directory.
+public export data ShadowKind =
+  | ShadowModule
+  | ShadowDirectory
+  deriving (Eq, Debug)
+
 -- A top-level module file or directory that a dependency name is also the name
--- of: `shOwner` says whose, `shModule` whether it is a `.mdk` file, `shPath`
--- where it is.
+-- of: `shOwner` says whose, `shKind` which of the two it is, `shPath` where it
+-- is.
 public export data Shadowed = Shadowed {
   shOwner : ShadowOwner,
-  shModule : Bool,
+  shKind : ShadowKind,
   shPath : String,
 } deriving (Eq, Debug)
 
@@ -227,7 +249,7 @@ data LineFact = LineFact {
 -- package under `fRootCanon`.
 data Facts = Facts {
   fRoots : List String,
-  fStdlib : String,
+  fStdlib : Option String,
   fCanon : OrdMap String,
   fRootCanon : String,
   fPackages : OrdMap (List LineFact),
@@ -242,27 +264,23 @@ readFacts entry roots =
   Facts {
     fRoots = roots,
     fStdlib = stdlib,
-    fCanon = canonMap roots omEmpty,
+    fCanon = omFromPairs (map (r => (r, canonicalizePath r)) roots) omEmpty,
     fRootCanon = rootCanon,
     fPackages = readPackages rootDir stdlib [(rootCanon, rootDir)] omEmpty,
   }
 
 -- The stdlib is the last root of a load; every caller orders its roots so.  A
 -- single root is both the stdlib and the entry's package.
-lastRoot : List String -> String
+lastRoot : List String -> Option String
 lastRoot roots = match reverseL roots
-  r :: _ => r
-  [] => ""
-
-canonMap : List String -> OrdMap String -> <IO> OrdMap String
-canonMap [] m = m
-canonMap (r :: rs) m = canonMap rs (omInsert r (canonicalizePath r) m)
+  r :: _ => Some r
+  [] => None
 
 -- The lines of every package reachable through any line from the given
 -- (canonical directory, directory) pairs, each package read once.  [rootDir]
 -- is the root package's directory.
 readPackages : String ->
-  String ->
+  Option String ->
   List (String, String) ->
   OrdMap (List LineFact) ->
   <IO> OrdMap (List LineFact)
@@ -276,7 +294,7 @@ readPackages rootDir stdlib pending0 seen0 = go pending0 seen0
         let lines = map (lineFact dir rootDir stdlib) (readDepLines dir)
         go (lineTargets lines ++ rest) (omInsert c lines seen)
 
-lineFact : String -> String -> String -> DepLine -> <IO> LineFact
+lineFact : String -> String -> Option String -> DepLine -> <IO> LineFact
 lineFact dir rootDir stdlib l = LineFact {
   lfLine = l,
   lfCanon = canonicalizePath l.dlRoot,
@@ -295,15 +313,17 @@ lineTargets (lf :: rest) =
 -- The top-level module or directory named [name] in the declaring package's
 -- directory [dir], else in the root package's directory [rootDir], else in the
 -- stdlib.
-shadowedBy : String -> String -> String -> String -> <IO> Option Shadowed
-shadowedBy dir rootDir stdlib name = firstEntry name [
-  (DeclaringPackage, dir),
-  (RootPackage, rootDir),
-  (StdlibPackage, stdlib),
-]
+shadowedBy : String -> String -> Option String -> String -> <IO> Option Shadowed
+shadowedBy dir rootDir stdlib name =
+  firstEntry
+    name
+    ([(DeclaringPackage, dir), (RootPackage, rootDir)]
+      ++ map (s => (StdlibPackage, s)) (toList stdlib))
 
 -- The first of the (owner, directory) pairs whose directory has a top-level
--- entry [name]; a directory of "" has none.
+-- entry [name]; a directory of "" has none.  A `match` and not `orElse`: each
+-- later directory is read from the disk only when the earlier ones have no
+-- such entry, and `orElse` would read them all.
 firstEntry : String -> List (ShadowOwner, String) -> <IO> Option Shadowed
 firstEntry _ [] = None
 firstEntry name ((owner, dir) :: rest) =
@@ -317,9 +337,10 @@ topLevelEntry owner dir name =
   let file = "\{dir}/\{name}.mdk"
   let sub = "\{dir}/\{name}"
   if fileExists file then
-    Some Shadowed { shOwner = owner, shModule = True, shPath = file }
+    Some Shadowed { shOwner = owner, shKind = ShadowModule, shPath = file }
   else match listDir sub
-    Ok _ => Some Shadowed { shOwner = owner, shModule = False, shPath = sub }
+    Ok _ =>
+      Some Shadowed { shOwner = owner, shKind = ShadowDirectory, shPath = sub }
     Err _ => None
 
 -- ── the graph ────────────────────────────────────────────────────────────────
@@ -330,8 +351,8 @@ topLevelEntry owner dir name =
 -- hands out.
 export data PackageGraph = PackageGraph {
   pgRoots : List String,
-  pgStdlib : String,
-  pgStdlibCanon : String,
+  pgStdlib : Option String,
+  pgStdlibCanon : Option String,
   pgEntryCanon : OrdMap Unit,
   pgEntryNames : OrdMap String,
   pgPackages : OrdMap (OrdMap String),
@@ -365,17 +386,13 @@ rootChoice facts =
   omFromFirst
     (map (lf => (lf.lfLine.dlName, lf)) (linesOf facts facts.fRootCanon))
 
+-- The map of [pairs] in which the first pair of a key wins.  `omFromPairs` lets
+-- the last win, so the pairs go in reversed.
 omFromFirst : List (String, a) -> OrdMap a
-omFromFirst pairs = go pairs omEmpty
-  where
-    go [] m = m
-    go ((k, v) :: rest) m =
-      if omHasKey k m then go rest m else go rest (omInsert k v m)
+omFromFirst pairs = omFromPairs (reverseL pairs) omEmpty
 
 linesOf : Facts -> String -> List LineFact
-linesOf facts c = match omLookup c facts.fPackages
-  Some lines => lines
-  None => []
+linesOf facts c = optionOr [] (omLookup c facts.fPackages)
 
 -- The line that decides where [lf] of package [c] points: the entry manifest's
 -- line for the same name, when there is one and [c] is not the entry package.
@@ -390,7 +407,7 @@ effectiveLine facts choice c lf =
 -- first, each distance in canonical order.  The order depends only on the
 -- edges, never on the order lines or packages were read in.
 reachOrder : Facts -> OrdMap LineFact -> List String
-reachOrder facts choice = go (markAll [root] omEmpty) [root]
+reachOrder facts choice = go (omFromNames [root] omEmpty) [root]
   where
     root = facts.fRootCanon
     -- [frontier] is one distance, [seen] every package of it and nearer.
@@ -398,22 +415,17 @@ reachOrder facts choice = go (markAll [root] omEmpty) [root]
     go seen frontier =
       let next =
         newTargets seen (sortUniqS (flatMap (childrenOf facts choice) frontier))
-      frontier ++ go (markAll next seen) next
+      frontier ++ go (omFromNames next seen) next
 
 childrenOf : Facts -> OrdMap LineFact -> String -> List String
 childrenOf facts choice c =
-  map
-    (lf => lf.lfCanon)
-    (filter
-      (lf => lf.lfExists)
-      (map (effectiveLine facts choice c) (linesOf facts c)))
+  linesOf facts c
+    |> map (effectiveLine facts choice c)
+    |> filter (lf => lf.lfExists)
+    |> map (lf => lf.lfCanon)
 
 newTargets : OrdMap Unit -> List String -> List String
 newTargets seen cs = filter (c => not (omHasKey c seen)) cs
-
-markAll : List String -> OrdMap Unit -> OrdMap Unit
-markAll [] m = m
-markAll (c :: cs) m = markAll cs (omInsert c () m)
 
 -- Whether [lf] of package [c] was replaced by the entry manifest's line.
 replaced : Facts -> OrdMap LineFact -> String -> LineFact -> Bool
@@ -493,23 +505,25 @@ graphOf facts choice order =
     pgRoots = facts.fRoots,
     pgStdlib = facts.fStdlib,
     pgStdlibCanon =
-      optionOr facts.fStdlib (omLookup facts.fStdlib facts.fCanon),
+      map (s => optionOr s (omLookup s facts.fCanon)) facts.fStdlib,
     pgEntryCanon =
-      markAll
+      omFromNames
         (map
           (r => optionOr r (omLookup r facts.fCanon))
           (entryRoots facts.fRoots))
         omEmpty,
     pgEntryNames = namesOf (linesOf facts facts.fRootCanon),
     pgPackages = packageNames facts choice others,
-    pgCanon = lineCanon effective facts.fCanon,
+    pgCanon =
+      omFromPairs
+        (map (lf => (lf.lfLine.dlRoot, lf.lfCanon)) effective)
+        facts.fCanon,
     pgRootNames =
       omFromFirst (map (lf => (lf.lfCanon, lf.lfLine.dlName)) effective),
     pgDeclarers =
-      omFromFirst
-        (map
-          (lf => (lf.lfLine.dlName, lf.lfLine))
-          (flatMap (linesOf facts) order)),
+      flatMap (linesOf facts) order
+        |> map (lf => (lf.lfLine.dlName, lf.lfLine))
+        |> omFromFirst,
     pgOverrides = overrides facts choice others,
   }
 
@@ -534,11 +548,6 @@ packageNames facts choice cs =
         acc)
     omEmpty
     cs
-
-lineCanon : List LineFact -> OrdMap String -> OrdMap String
-lineCanon [] m = m
-lineCanon (lf :: rest) m =
-  lineCanon rest (omInsert lf.lfLine.dlRoot lf.lfCanon m)
 
 overrides : Facts -> OrdMap LineFact -> List String -> List (DepLine, DepLine)
 overrides facts choice others =
@@ -602,11 +611,16 @@ contextOf g root =
   }
   if omHasKey c g.pgEntryCanon then
     { entryCtx | pcRoots = ownRootFirst root g.pgRoots }
-  else if c == g.pgStdlibCanon then
-    { entryCtx | pcRoots = ownRootFirst root [g.pgStdlib], pcNames = omEmpty }
+  else if Some c == g.pgStdlibCanon then
+    { entryCtx |
+      pcRoots = ownRootFirst root (toList g.pgStdlib),
+      pcNames = omEmpty,
+    }
   else match omLookup c g.pgPackages
-    Some names =>
-      { entryCtx | pcRoots = ownRootFirst root [g.pgStdlib], pcNames = names }
+    Some names => { entryCtx |
+      pcRoots = ownRootFirst root (toList g.pgStdlib),
+      pcNames = names,
+    }
     None => entryCtx
 
 -- [root] ahead of [roots], unless it already leads them.  Its later place in

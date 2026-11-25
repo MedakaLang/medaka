@@ -26,7 +26,6 @@ findProjectRoot : String -> <IO> Option String
 findProjectRootOrSelf : String -> <IO> String
 finishCachedLoad : Ref (Map String (List Decl)) -> Result LoadError (List String, List (String, String, List Decl)) -> Result LoadError (List (String, String, List Decl))
 finishLoad : Result LoadError (List String, List (String, String, List Decl)) -> Result LoadError (List (String, String, List Decl))
-firstRoot : List String -> String
 foundRoot : ImportTarget -> String
 importEdges : PackageGraph -> List String -> String -> PackageCtx -> List Decl -> <IO> List Edge
 importErrorText : String -> String -> ImportTarget -> ImportNotes -> String
@@ -61,6 +60,7 @@ modulesShown : Int
 modulesText : List String -> String
 noImportNotes : ImportNotes
 noteLoadedSource : String -> String -> Unit
+noteText : Option String -> String
 packageDirOf : String -> <IO> String
 packageErrorText : PackageNotes -> PackageError -> String
 packageFaultsOf : String -> List String -> <IO> Option LoadError
