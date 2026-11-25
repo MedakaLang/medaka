@@ -205,6 +205,8 @@ readFacts entry roots =
     fPackages = readPackages stdlib [(rootCanon, rootDir)] omEmpty,
   }
 
+-- The stdlib is the last root of a load; every caller orders its roots so.  A
+-- single root is both the stdlib and the entry's package.
 lastRoot : List String -> String
 lastRoot roots = match reverseL roots
   r :: _ => r

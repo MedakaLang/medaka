@@ -1,5 +1,5 @@
 # META
-source_lines=605
+source_lines=607
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -209,6 +209,8 @@ readFacts entry roots =
     fPackages = readPackages stdlib [(rootCanon, rootDir)] omEmpty,
   }
 
+-- The stdlib is the last root of a load; every caller orders its roots so.  A
+-- single root is both the stdlib and the entry's package.
 lastRoot : List String -> String
 lastRoot roots = match reverseL roots
   r :: _ => r
