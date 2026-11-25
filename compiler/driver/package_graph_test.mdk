@@ -20,10 +20,12 @@ import driver.package_graph.{
   decide,
   declaredContext,
   depLinesOf,
+  packageNameOf,
   resolveImport,
   rootName,
   rootOverrides,
 }
+import string.{lines}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
 import support.util.{reverseL, sortUniqS}
 
@@ -62,6 +64,24 @@ test "a form feed on the key side is trimmed like any ASCII whitespace" =
       },
     ]
     (depLinesOf "r" "[dependencies]\ndep\u{0c}= \"../dep\"\n")
+
+-- The package name of a manifest's text.
+named : String -> Option String
+named src = packageNameOf (lines src)
+
+test "the package name is the name key of the package section only" = expectEach
+  [
+    (
+      "section",
+      expectEqual
+        (Some "app")
+        (named "[package]\nversion = \"1\"\nname = \"app\" # the app\n"),
+    ),
+    (
+      "other section",
+      expectEqual None (named "[dependencies]\nname = \"x\"\n[package]\n"),
+    ),
+  ]
 
 -- ── resolution from a declared list ──────────────────────────────────────────
 
@@ -160,7 +180,8 @@ verdict facts = match decide facts
 
 faultKey : PackageError -> String
 faultKey (TwoRoots a b) = "two \{a.dlName} \{a.dlRoot} \{b.dlRoot}"
-faultKey (ShadowingName l what) = "shadow \{l.dlManifest} \{l.dlName} \{what}"
+faultKey (ShadowingName l what) =
+  "shadow \{l.dlManifest} \{l.dlName} \{what.shPath}"
 faultKey (MissingDirectory l) = "missing \{l.dlManifest} \{l.dlName}"
 
 -- Every package's declared names, each with the directory it means.

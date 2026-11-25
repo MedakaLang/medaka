@@ -365,3 +365,147 @@ test "graph: a comment after a dependency line is not part of its path" =
 
 test "graph: a dependency's own imports resolve in its own package" =
   acceptedEverywhere "pctl/app/main.mdk" "alpha util over gamma-1\napp util"
+
+-- # graph: what each rejection says
+--
+-- One row per message.  `medaka check` prints the message, and
+-- `medaka check --json` reports it under the code and the file the fault
+-- belongs to: the manifest for a fault of a `[dependencies]` line
+-- (`R-PACKAGE-MANIFEST`), the importing module for an import
+-- (`R-MODULE-LOAD`).  Each row gives the text in full, with the fixture tree
+-- spelled `fix`.
+
+-- `medaka check [entry]` rejects with exit 1 and prints [text].
+checkSays : String -> String -> <Exec, IO> Expectation
+checkSays entry text = match runMedaka ["check", entry]
+  Err e => fail "could not run `medaka check \{entry}`: \{e}"
+  Ok (code, out) =>
+    if code /= 1 then
+      fail
+        "medaka check \{entry}: expected exit 1, got \{intToString code}: \{debug out}"
+    else
+      labelFail "check" (expectTextContainsAll [text] out)
+
+-- `medaka check --json [entry]` rejects with exit 1 and reports [text] as a
+-- diagnostic of [diagCode] in [file].
+jsonSays : String -> String -> String -> String -> <Exec, IO> Expectation
+jsonSays entry diagCode file text = match runMedaka ["check", "--json", entry]
+  Err e => fail "could not run `medaka check --json \{entry}`: \{e}"
+  Ok (code, out) =>
+    if code /= 1 then
+      fail
+        "medaka check --json \{entry}: expected exit 1, got \{intToString code}: \{debug out}"
+    else
+      labelFail
+        "json"
+        (expectTextContainsAll
+          [
+            "\"code\":\"\{diagCode}\"",
+            "\"file\":\"\{file}\"",
+            "\"message\":\"\{jsonEscaped text}\"",
+          ]
+          out)
+
+jsonEscaped : String -> String
+jsonEscaped s = replaceAll "\"" "\\\"" s
+
+-- [rel] is rejected on `check` and `check --json` with [text]; [file] is where
+-- `--json` places it.
+saysSo : String -> String -> String -> String -> <Exec, IO> Expectation
+saysSo rel diagCode file text =
+  let entry = graphEntry rel
+  expectAll [checkSays entry text, jsonSays entry diagCode file text]
+
+test "graph message: two directories for one name name both requirers and the remedy" =
+  let fix = graphEntry "p5351"
+  let text =
+    "dependency `gamma` names two directories: `\{fix}/app/../alpha/../gamma1` (required by `alpha` at \{fix}/app/../alpha/medaka.toml:6) and `\{fix}/app/../beta/../gamma2` (required by `beta` at \{fix}/app/../beta/medaka.toml:6). One name means one directory per build: declare `gamma` in the root manifest \{fix}/app/medaka.toml to choose."
+  expectAll [
+    saysSo
+      "p5351/app/main_ab.mdk"
+      "R-PACKAGE-MANIFEST"
+      "\{fix}/app/../alpha/medaka.toml"
+      text,
+    saysSo
+      "p5351/app/main_ba.mdk"
+      "R-PACKAGE-MANIFEST"
+      "\{fix}/app/../alpha/medaka.toml"
+      text,
+  ]
+
+test "graph message: a name that shadows a module or directory says which and how to rename" =
+  let crypto = graphEntry "p5341a"
+  let lib = graphEntry "p5341b"
+  let bare = graphEntry "pbare"
+  expectAll [
+    saysSo
+      "p5341a/app/main.mdk"
+      "R-PACKAGE-MANIFEST"
+      "\{crypto}/app/medaka.toml"
+      "\{crypto}/app/medaka.toml:6: dependency `crypto` has the name of a directory `crypto` of the stdlib, so `import crypto.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"../fakecrypto\"`).",
+    saysSo
+      "pbare/app/main.mdk"
+      "R-PACKAGE-MANIFEST"
+      "\{bare}/app/medaka.toml"
+      "\{bare}/app/medaka.toml:6: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"../mylist\"`).",
+    saysSo
+      "p5341b/app/main.mdk"
+      "R-PACKAGE-MANIFEST"
+      "\{lib}/app/medaka.toml"
+      "\{lib}/app/medaka.toml:6: dependency `lib` has the name of the directory `\{lib}/app/lib` of this package, so `import lib.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"../libdep\"`).",
+  ]
+
+test "graph message: a directory that does not exist is given as written and as resolved" =
+  let c = graphEntry "p5342c"
+  let a = graphEntry "p5342a"
+  expectAll [
+    saysSo
+      "p5342c/app/main.mdk"
+      "R-PACKAGE-MANIFEST"
+      "\{c}/app/medaka.toml"
+      "\{c}/app/medaka.toml:6: dependency `beta` names a directory that does not exist: `../nowhere` (as written), `\{c}/app/../nowhere` (resolved).",
+    saysSo
+      "p5342a/app/main.mdk"
+      "R-PACKAGE-MANIFEST"
+      "\{a}/app/medaka.toml"
+      "\{a}/app/medaka.toml:6: dependency `beta` names a directory that does not exist: `../nowhere` (as written), `\{a}/app/../nowhere` (resolved).",
+  ]
+
+test "graph message: a module the package lacks lists the package's own modules" =
+  let fall = graphEntry "pfallthrough"
+  let beta = graphEntry "p5342b"
+  expectAll [
+    saysSo
+      "pfallthrough/app/src/main.mdk"
+      "R-MODULE-LOAD"
+      "\{fall}/app/src/main.mdk"
+      "import `gamma.extra` in \{fall}/app/src/main.mdk: package `gamma` (\{fall}/app/../gamma) has no module `extra`. Its modules: `core`.",
+    saysSo
+      "p5342b/app/main.mdk"
+      "R-MODULE-LOAD"
+      "\{beta}/app/main.mdk"
+      "import `beta.nope` in \{beta}/app/main.mdk: package `beta` (\{beta}/app/../beta) has no module `nope`. Its modules: `api`.",
+  ]
+
+test "graph message: an undeclared package names its declarer, the importer and the line to add" =
+  let second = graphEntry "p5352"
+  let inherit = graphEntry "pinherit"
+  expectAll [
+    saysSo
+      "p5352/app/second.mdk"
+      "R-MODULE-LOAD"
+      "\{second}/app/second.mdk"
+      "import `gamma.core` in \{second}/app/second.mdk: `gamma` is a dependency of `alpha` (declared at \{second}/app/../alpha/medaka.toml:6); `app` does not declare it. Add `gamma = \"../gamma\"` under `[dependencies]` in \{second}/app/medaka.toml.",
+    saysSo
+      "pinherit/app/main.mdk"
+      "R-MODULE-LOAD"
+      "\{inherit}/app/../alpha/api.mdk"
+      "import `gamma.core` in \{inherit}/app/../alpha/api.mdk: `gamma` is a dependency of `app` (declared at \{inherit}/app/medaka.toml:7); `alpha` does not declare it. Add `gamma = \"../gamma\"` under `[dependencies]` in \{inherit}/app/../alpha/medaka.toml.",
+  ]
+
+test "graph message: a bare import of a package says it is a package and suggests one of its modules" =
+  saysSo
+    "pbareimport/app/main.mdk"
+    "R-MODULE-LOAD"
+    (graphEntry "pbareimport/app/main.mdk")
+    "import `gamma`: `gamma` is a package, not a module. Import one of its modules, for example `import gamma.core`."

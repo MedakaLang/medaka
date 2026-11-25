@@ -11,12 +11,15 @@ import test.{expectEach, expectEqual, expectTrue}
 import driver.loader.{
   siblingSubjectId,
   loadProgramFilesE,
+  modulesText,
   LoadError(..),
   lineValueIsTrue,
   scanLintInternal,
   scanSiteRoot,
 }
 import frontend.ast.{Loc(..)}
+import list.{take}
+import support.util.{joinWith}
 
 proj : String
 proj = "test/loader_sibling_fixtures/proj"
@@ -128,3 +131,16 @@ test "a trailing form feed or vertical tab on a manifest value is trimmed like a
         (scanLintInternal inLintSection ["[lint]", "internal\u{0c}= true"]),
     ),
   ]
+
+-- ── the modules of a package, as an error lists them ─────────────────────────
+
+test "a package's modules are listed in full up to twenty" =
+  expectEqual "Its modules: `a`, `b`." (modulesText ["a", "b"])
+
+test "a package without modules says so" =
+  expectEqual "It has no modules." (modulesText [])
+
+test "more than twenty modules are cut and counted" =
+  let names = map (n => "m\{intToString n}") [1..=23]
+  let shown = joinWith ", " (map (n => "`\{n}`") (take 20 names))
+  expectEqual "Its modules: \{shown} and 3 more." (modulesText names)
