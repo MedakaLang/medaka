@@ -15,7 +15,8 @@
 --     manifest declares that name too: its choice then holds for every package.
 --   * An import whose first segment is a declared name resolves in that
 --     package or fails.  A declared name that is also a top-level module or
---     directory of the declaring package or of the stdlib is rejected.
+--     directory of the declaring package, of the root package (the directory
+--     of the entry's manifest) or of the stdlib is rejected.
 --   * Every declared directory exists.
 --
 -- Reading the disk (`readFacts`) is kept apart from deciding (`decide`), so
@@ -182,11 +183,20 @@ joinPathL root p =
 
 -- ── faults ───────────────────────────────────────────────────────────────────
 
+-- Whose top-level module or directory a dependency name is also the name of.
+-- The root package's modules are, like the stdlib's, known by unprefixed ids,
+-- so a name any package declares must not be one of theirs.
+public export data ShadowOwner =
+  | DeclaringPackage
+  | RootPackage
+  | StdlibPackage
+  deriving (Eq, Debug)
+
 -- A top-level module file or directory that a dependency name is also the name
--- of: `shStdlib` says whether it is the stdlib's or the declaring package's,
--- `shModule` whether it is a `.mdk` file, `shPath` where it is.
+-- of: `shOwner` says whose, `shModule` whether it is a `.mdk` file, `shPath`
+-- where it is.
 public export data Shadowed = Shadowed {
-  shStdlib : Bool,
+  shOwner : ShadowOwner,
   shModule : Bool,
   shPath : String,
 } deriving (Eq, Debug)
@@ -235,7 +245,7 @@ readFacts entry roots =
     fStdlib = stdlib,
     fCanon = canonMap roots omEmpty,
     fRootCanon = rootCanon,
-    fPackages = readPackages stdlib [(rootCanon, rootDir)] omEmpty,
+    fPackages = readPackages rootDir stdlib [(rootCanon, rootDir)] omEmpty,
   }
 
 -- The stdlib is the last root of a load; every caller orders its roots so.  A
@@ -250,25 +260,29 @@ canonMap [] m = m
 canonMap (r :: rs) m = canonMap rs (omInsert r (canonicalizePath r) m)
 
 -- The lines of every package reachable through any line from the given
--- (canonical directory, directory) pairs, each package read once.
+-- (canonical directory, directory) pairs, each package read once.  [rootDir]
+-- is the root package's directory.
 readPackages : String ->
+  String ->
   List (String, String) ->
   OrdMap (List LineFact) ->
   <IO> OrdMap (List LineFact)
-readPackages _ [] seen = seen
-readPackages stdlib ((c, dir) :: rest) seen =
-  if omHasKey c seen then
-    readPackages stdlib rest seen
-  else
-    let lines = map (lineFact dir stdlib) (readDepLines dir)
-    readPackages stdlib (lineTargets lines ++ rest) (omInsert c lines seen)
+readPackages rootDir stdlib pending0 seen0 = go pending0 seen0
+  where
+    go [] seen = seen
+    go ((c, dir) :: rest) seen =
+      if omHasKey c seen then
+        go rest seen
+      else
+        let lines = map (lineFact dir rootDir stdlib) (readDepLines dir)
+        go (lineTargets lines ++ rest) (omInsert c lines seen)
 
-lineFact : String -> String -> DepLine -> <IO> LineFact
-lineFact dir stdlib l = LineFact {
+lineFact : String -> String -> String -> DepLine -> <IO> LineFact
+lineFact dir rootDir stdlib l = LineFact {
   lfLine = l,
   lfCanon = canonicalizePath l.dlRoot,
   lfExists = fileExists l.dlRoot,
-  lfShadows = shadowedBy dir stdlib l.dlName,
+  lfShadows = shadowedBy dir rootDir stdlib l.dlName,
 }
 
 lineTargets : List LineFact -> List (String, String)
@@ -279,22 +293,34 @@ lineTargets (lf :: rest) =
   else
     lineTargets rest
 
--- The top-level module or directory named [name] in the package directory
--- [dir], else in the stdlib.
-shadowedBy : String -> String -> String -> <IO> Option Shadowed
-shadowedBy dir stdlib name = match topLevelEntry False dir name
-  Some p => Some p
-  None => if stdlib == "" then None else topLevelEntry True stdlib name
+-- The top-level module or directory named [name] in the declaring package's
+-- directory [dir], else in the root package's directory [rootDir], else in the
+-- stdlib.
+shadowedBy : String -> String -> String -> String -> <IO> Option Shadowed
+shadowedBy dir rootDir stdlib name = firstEntry name [
+  (DeclaringPackage, dir),
+  (RootPackage, rootDir),
+  (StdlibPackage, stdlib),
+]
 
-topLevelEntry : Bool -> String -> String -> <IO> Option Shadowed
-topLevelEntry inStdlib dir name =
+-- The first of the (owner, directory) pairs whose directory has a top-level
+-- entry [name]; a directory of "" has none.
+firstEntry : String -> List (ShadowOwner, String) -> <IO> Option Shadowed
+firstEntry _ [] = None
+firstEntry name ((owner, dir) :: rest) =
+  let found = if dir == "" then None else topLevelEntry owner dir name
+  match found
+    Some p => Some p
+    None => firstEntry name rest
+
+topLevelEntry : ShadowOwner -> String -> String -> <IO> Option Shadowed
+topLevelEntry owner dir name =
   let file = "\{dir}/\{name}.mdk"
   let sub = "\{dir}/\{name}"
   if fileExists file then
-    Some Shadowed { shStdlib = inStdlib, shModule = True, shPath = file }
+    Some Shadowed { shOwner = owner, shModule = True, shPath = file }
   else match listDir sub
-    Ok _ =>
-      Some Shadowed { shStdlib = inStdlib, shModule = False, shPath = sub }
+    Ok _ => Some Shadowed { shOwner = owner, shModule = False, shPath = sub }
     Err _ => None
 
 -- ── the graph ────────────────────────────────────────────────────────────────

@@ -1,0 +1,7 @@
+import util.helper as U
+import alpha.api as A
+
+main : <IO> Unit
+main =
+  println U.who
+  println A.describe
