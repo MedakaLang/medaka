@@ -10,6 +10,14 @@
    cwd/path shapes. The dotted-entry cases (#1159) pin that an interior dot in
    an entry file name is not read as a module path.
 
+   The module-identity cases pin that two files are two modules whatever their
+   dotted spellings, on `run`, the VM and a built binary: a user `list.mdk` is
+   not the stdlib's `list` (MedakaLang/medaka#2435), a user `string.mdk` does
+   not replace the `string` the stdlib's `json` imports, and an entry `a.b.mdk`
+   importing `a.b` reads the nested `a/b.mdk` rather than itself
+   (MedakaLang/medaka#1955). A user `core.mdk` entry is not the prelude, so
+   `run` checks it like any other file (MedakaLang/medaka#2811).
+
    The verbs are spawned through `sh -c 'cd … && exec …'` because
    `test_process`'s spawn helpers take no working directory and the subject is
    cwd-relative by design. The `sh` wrapper only changes directory; the grading
@@ -20,7 +28,9 @@
 
 import fs.{mkdirAll}
 import string.{unlines}
-import test.{Expectation, expectAll, expectTextContainsAll, fail}
+import test.{
+  Expectation, expectAll, expectEqualLines, expectTextContainsAll, fail
+}
 import test_process.{
   boundedVerb, expectSpawnOk, expectSpawnOkLine, medakaBin, withScratchDir
 }
@@ -35,6 +45,10 @@ fixtureDirs t = [
   "\{t}/dotted",
   "\{t}/coll/probe",
   "\{t}/imp/probe",
+  "\{t}/shadow",
+  "\{t}/strmod",
+  "\{t}/both/a",
+  "\{t}/coremod",
 ]
 
 fixtureFiles : String -> List (String, String)
@@ -80,11 +94,113 @@ fixtureFiles t = [
   ),
   (
     "\{t}/imp/main.mdk",
+    unlines
+      [
+        "import probe.perm.{x}",
+        "main = println x",
+      ],
+  ),
+  -- MedakaLang/medaka#2435: the stdlib's `hash_map` renders through
+  -- `L.sortOn` of its own `import list as L`; this `list.mdk` has the same
+  -- names and types but sorts descending.
+  ("\{t}/shadow/list.mdk", unlines (shadowListLines ())),
+  (
+    "\{t}/shadow/main.mdk",
     unlines [
-      "import probe.perm.{x}",
-      "main = println x",
+      "import list.{mine}",
+      "import hash_map.{fromList}",
+      "main =",
+      "  println mine",
+      "  println (display (fromList [(2, 20), (1, 10), (3, 30)]))",
     ],
   ),
+  (
+    "\{t}/shadow/control.mdk",
+    unlines [
+      "import hash_map.{fromList}",
+      "main = println (display (fromList [(2, 20), (1, 10), (3, 30)]))",
+    ],
+  ),
+  (
+    "\{t}/strmod/string.mdk",
+    unlines [
+      "export mine : Int",
+      "mine = 7",
+      "export toUpper : String -> String",
+      "toUpper s = \"user toUpper\"",
+    ],
+  ),
+  (
+    "\{t}/strmod/main.mdk",
+    unlines [
+      "import string.{mine}",
+      "import json.{parse}",
+      "main =",
+      "  println mine",
+      "  println (debug (parse \"[1, 2]\"))",
+    ],
+  ),
+  (
+    "\{t}/both/a.b.mdk",
+    unlines
+      [
+        "import a.b.{v}",
+        "main =",
+        "  println \"flat a.b.mdk entry\"",
+        "  println v",
+      ],
+  ),
+  -- MedakaLang/medaka#2811: a user `core.mdk` is an ordinary module, so `run`
+  -- checks it before evaluating anything.
+  (
+    "\{t}/coremod/core.mdk",
+    unlines [
+      "main =",
+      "  println \"before\"",
+      "  println (if True then 1 else \"x\")",
+    ],
+  ),
+  (
+    "\{t}/both/a/b.mdk",
+    unlines [
+      "export v : String",
+      "v = \"nested a/b.mdk\"",
+    ],
+  ),
+]
+
+shadowListLines : Unit -> List String
+shadowListLines () = [
+  "export",
+  "reverse : List a -> List a",
+  "reverse xs = revGo xs []",
+  "export",
+  "intersperse : a -> List a -> List a",
+  "intersperse sep xs = match xs",
+  "  [] => []",
+  "  (y :: []) => [y]",
+  "  (y :: ys) => y :: sep :: intersperse sep ys",
+  "revGo : List a -> List a -> List a",
+  "revGo xs acc = match xs",
+  "  [] => acc",
+  "  (y :: ys) => revGo ys (y :: acc)",
+  "export",
+  "lookup : Eq k => k -> List (k, v) -> Option v",
+  "lookup k xs = match xs",
+  "  [] => None",
+  "  ((k2, v) :: rest) => if k == k2 then Some v else lookup k rest",
+  "export",
+  "sortOn : Ord b => (a -> <e> b) -> List a -> <e> List a",
+  "sortOn f xs = match xs",
+  "  [] => []",
+  "  (y :: ys) => insertDesc f y (sortOn f ys)",
+  "insertDesc : Ord b => (a -> <e> b) -> a -> List a -> <e> List a",
+  "insertDesc f x ys = match ys",
+  "  [] => [x]",
+  "  (z :: zs) => if f x >= f z then x :: ys else z :: insertDesc f x zs",
+  "export",
+  "mine : Int",
+  "mine = 7",
 ]
 
 makeAll : List String -> <FileWrite, IO> Result String Unit
@@ -127,6 +243,40 @@ expectOkContains cmd args needle = match boundedVerb cmd args
       fail "`\{cmd}` exited \{intToString code}: \{out}\{err}"
     else
       expectTextContainsAll [needle] (out ++ err)
+
+-- `cmd args` exits 0 and its standard output is exactly `expected`, one
+-- entry per line.
+expectStdout : String -> List String -> List String -> <Exec, IO> Expectation
+expectStdout cmd args expected = match boundedVerb cmd args
+  Err e => fail "could not run `\{cmd}`: \{e}"
+  Ok (code, out, err) =>
+    if code /= 0 then
+      fail "`\{cmd}` exited \{intToString code}: \{out}\{err}"
+    else
+      expectEqualLines (unlines expected) out
+
+-- `cmd args` exits nonzero having printed nothing to standard output, and its
+-- standard error contains `needle`.
+expectRejected : String -> List String -> String -> <Exec, IO> Expectation
+expectRejected cmd args needle = match boundedVerb cmd args
+  Err e => fail "could not run `\{cmd}`: \{e}"
+  Ok (code, out, err) =>
+    if code == 0 || out /= "" then
+      fail "`\{cmd}` exited \{intToString code} with stdout \{debug out}"
+    else
+      expectTextContainsAll [needle] err
+
+-- `medaka <verb args…> <entry>` from `dir`; for `build`, the built binary's
+-- output.  Each prints exactly `expected`.
+expectOnEngines : String -> String -> List String -> <Exec, IO> Expectation
+expectOnEngines dir entry expected = expectAll [
+  expectStdout "sh" (inDirArgs dir ["run", entry]) expected,
+  expectStdout "sh" (inDirArgs dir ["run", "--engine", "vm", entry]) expected,
+  expectSpawnOk
+    "sh"
+    (inDirArgs dir ["build", entry, "-o", "\{dir}/engine_out"]),
+  expectStdout "\{dir}/engine_out" [] expected,
+]
 
 -- `medaka run <entry>` from `dir`, expecting `line` as a whole output line.
 runFrom : String -> String -> String -> <Exec, IO> Expectation
@@ -187,3 +337,33 @@ test "a dotted entry wins over a same-named nested module on check (check/dotted
 
 test "import probe.perm.{x} still means the nested probe/perm.mdk (run/import-dotted-is-dir)" =
   onFixtures (t => runFrom "\{t}/imp" "main.mdk" "42")
+
+test "a user list.mdk is not the stdlib list hash_map imports (MedakaLang/medaka#2435)" = onFixtures
+  (t => expectOnEngines "\{t}/shadow" "main.mdk" [
+    "7", "HashMap { 1 => 10, 2 => 20, 3 => 30 }"
+  ])
+
+test "hash_map beside a user list.mdk renders ascending (control for MedakaLang/medaka#2435)" = onFixtures
+  (t => expectOnEngines "\{t}/shadow" "control.mdk" [
+    "HashMap { 1 => 10, 2 => 20, 3 => 30 }",
+  ])
+
+test "a user string.mdk does not replace the string json imports" =
+  onFixtures (t => expectOnEngines "\{t}/strmod" "main.mdk" ["7", "Ok [1,2]"])
+
+test "an entry a.b.mdk importing a.b reads the nested a/b.mdk (MedakaLang/medaka#1955)" = onFixtures
+  (t => expectOnEngines "\{t}/both" "a.b.mdk" [
+    "flat a.b.mdk entry", "nested a/b.mdk"
+  ])
+
+test "a user core.mdk entry is checked before run evaluates it (MedakaLang/medaka#2811)" = onFixtures
+  (t => expectAll [
+    expectRejected
+      "sh"
+      (inDirArgs "\{t}/coremod" ["run", "core.mdk"])
+      "branches have different types",
+    expectRejected
+      "sh"
+      (inDirArgs "\{t}/coremod" ["run", "--engine", "vm", "core.mdk"])
+      "branches have different types",
+  ])

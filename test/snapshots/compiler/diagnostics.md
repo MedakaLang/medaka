@@ -554,7 +554,7 @@ ppDiagBucketLines ((file, diags) :: rest) =
 --
 -- 🚨 NORMALIZED HERE, AT THE RENDER BOUNDARY — NOT IN `fileOfModuleId`.  That
 -- string is also a real path handed to `fileExists`/`readFile`, AND the prefix
--- `loader.relUnderRoots`/`canonicalModId` match module ids against; rewriting it
+-- `loader.relUnderRoots`/`mintImported` match module ids against; rewriting it
 -- there would change module IDENTITY, not presentation.  `locatedProjectDiags`
 -- likewise relies on the loader-normalised form to identify the entry triple
 -- POSITIONALLY, which this leaves untouched.

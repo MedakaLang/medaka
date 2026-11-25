@@ -1,5 +1,5 @@
 # META
-source_lines=3068
+source_lines=3100
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -350,6 +350,38 @@ identOriginBuiltin = IdentBuiltin
 -- every later A-2 conversion destructure an identity without a per-field
 -- accessor tax, at zero cost to the invariant.
 public export data Ident = Ident Ns IdentOrigin String deriving (Eq, Ord, Debug)
+
+-- The package root a module's file was found under: the stdlib's, a search
+-- root's (its canonical path), or a declared dependency's (its name and
+-- canonical root).
+public export data ModuleHome =
+  | StdlibHome
+  | RootHome String
+  | DependencyHome String String
+  deriving (Eq, Ord, Debug)
+
+-- A module: one file.  `ModuleAt home segments` names it by its home and its
+-- path below that root, one segment per directory and the file's stem last;
+-- `ModuleFile path` names it by its canonical path, for a file whose dotted
+-- spelling is another file's or no file's in its load.  Only the loader
+-- (`driver/loader.mdk`) mints one, and it gives one file one id per load
+-- (the entry excepted, MedakaLang/medaka#1223).
+public export data ModuleId =
+  | ModuleAt ModuleHome (List String)
+  | ModuleFile String
+  deriving (Eq, Ord, Debug)
+
+-- The string every stage after the loader keys a module on.  A `ModuleAt` is
+-- its dotted spelling, a dependency's prefixed with the dependency's name, so
+-- a module that does not collide keeps the key it has always had.  A
+-- `ModuleFile` is its path: it starts with `/`, so no `import` can write it
+-- and it never equals a dotted spelling.
+export
+moduleKey : ModuleId -> String
+moduleKey (ModuleAt (DependencyHome name _) segments) =
+  join "." (name :: segments)
+moduleKey (ModuleAt _ segments) = join "." segments
+moduleKey (ModuleFile path) = path
 
 -- The ONE total conversion from the pipeline-stage-marked `TyConOrigin` to an
 -- identity origin.  `None` means "this thing has no identity yet" and the
@@ -3108,6 +3140,18 @@ public export data SiblingPair = SiblingPair {
 (DImpl true "Eq" ((TyCon "Ident")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "Ident" (PVar "__a0") (PVar "__a1") (PVar "__a2")) (PCon "Ident" (PVar "__b0") (PVar "__b1") (PVar "__b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))))))))
 (DImpl true "Ord" ((TyCon "Ident")) () ((im "compare" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "Ident" (PVar "__a0") (PVar "__a1") (PVar "__a2")) (PCon "Ident" (PVar "__b0") (PVar "__b1") (PVar "__b2"))) () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "__a0")) (EVar "__b0")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "__a1")) (EVar "__b1")) (arm (PCon "Eq") () (EApp (EApp (EVar "$core.compare") (EVar "__a2")) (EVar "__b2"))) (arm (PVar "__c") () (EVar "__c")))) (arm (PVar "__c") () (EVar "__c"))))))))
 (DImpl true "Debug" ((TyCon "Ident")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "Ident" (PVar "__a0") (PVar "__a1") (PVar "__a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Ident ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a2")))))))))
+(DData Public "ModuleHome" () ((variant "StdlibHome" (ConPos)) (variant "RootHome" (ConPos (TyCon "String"))) (variant "DependencyHome" (ConPos (TyCon "String") (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "ModuleHome")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "StdlibHome") (PCon "StdlibHome")) () (EVar "True")) (arm (PTuple (PCon "RootHome" (PVar "__a0")) (PCon "RootHome" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple (PCon "DependencyHome" (PVar "__a0") (PVar "__a1")) (PCon "DependencyHome" (PVar "__b0") (PVar "__b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1")))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Ord" ((TyCon "ModuleHome")) () ((im "compare" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "StdlibHome") (PCon "StdlibHome")) () (EVar "Eq")) (arm (PTuple (PCon "StdlibHome") (PCon "RootHome" (PVar "__b0"))) () (EVar "Lt")) (arm (PTuple (PCon "StdlibHome") (PCon "DependencyHome" (PVar "__b0") (PVar "__b1"))) () (EVar "Lt")) (arm (PTuple (PCon "RootHome" (PVar "__a0")) (PCon "StdlibHome")) () (EVar "Gt")) (arm (PTuple (PCon "RootHome" (PVar "__a0")) (PCon "RootHome" (PVar "__b0"))) () (EApp (EApp (EVar "$core.compare") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple (PCon "RootHome" (PVar "__a0")) (PCon "DependencyHome" (PVar "__b0") (PVar "__b1"))) () (EVar "Lt")) (arm (PTuple (PCon "DependencyHome" (PVar "__a0") (PVar "__a1")) (PCon "StdlibHome")) () (EVar "Gt")) (arm (PTuple (PCon "DependencyHome" (PVar "__a0") (PVar "__a1")) (PCon "RootHome" (PVar "__b0"))) () (EVar "Gt")) (arm (PTuple (PCon "DependencyHome" (PVar "__a0") (PVar "__a1")) (PCon "DependencyHome" (PVar "__b0") (PVar "__b1"))) () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "__a0")) (EVar "__b0")) (arm (PCon "Eq") () (EApp (EApp (EVar "$core.compare") (EVar "__a1")) (EVar "__b1"))) (arm (PVar "__c") () (EVar "__c"))))))))
+(DImpl true "Debug" ((TyCon "ModuleHome")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "StdlibHome") () (ELit (LString "StdlibHome"))) (arm (PCon "RootHome" (PVar "__a0")) () (EBinOp "++" (ELit (LString "RootHome ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0"))))) (arm (PCon "DependencyHome" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "DependencyHome ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))))))))
+(DData Public "ModuleId" () ((variant "ModuleAt" (ConPos (TyCon "ModuleHome") (TyApp (TyCon "List") (TyCon "String")))) (variant "ModuleFile" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "ModuleId")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "ModuleAt" (PVar "__a0") (PVar "__a1")) (PCon "ModuleAt" (PVar "__b0") (PVar "__b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1")))) (arm (PTuple (PCon "ModuleFile" (PVar "__a0")) (PCon "ModuleFile" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Ord" ((TyCon "ModuleId")) () ((im "compare" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "ModuleAt" (PVar "__a0") (PVar "__a1")) (PCon "ModuleAt" (PVar "__b0") (PVar "__b1"))) () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "__a0")) (EVar "__b0")) (arm (PCon "Eq") () (EApp (EApp (EVar "$core.compare") (EVar "__a1")) (EVar "__b1"))) (arm (PVar "__c") () (EVar "__c")))) (arm (PTuple (PCon "ModuleAt" (PVar "__a0") (PVar "__a1")) (PCon "ModuleFile" (PVar "__b0"))) () (EVar "Lt")) (arm (PTuple (PCon "ModuleFile" (PVar "__a0")) (PCon "ModuleAt" (PVar "__b0") (PVar "__b1"))) () (EVar "Gt")) (arm (PTuple (PCon "ModuleFile" (PVar "__a0")) (PCon "ModuleFile" (PVar "__b0"))) () (EApp (EApp (EVar "$core.compare") (EVar "__a0")) (EVar "__b0")))))))
+(DImpl true "Debug" ((TyCon "ModuleId")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "ModuleAt" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ModuleAt ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1"))))) (arm (PCon "ModuleFile" (PVar "__a0")) () (EBinOp "++" (ELit (LString "ModuleFile ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))))))))
+(DTypeSig true "moduleKey" (TyFun (TyCon "ModuleId") (TyCon "String")))
+(DFunDef false "moduleKey" ((PCon "ModuleAt" (PCon "DependencyHome" (PVar "name") PWild) (PVar "segments"))) (EApp (EApp (EVar "join") (ELit (LString "."))) (EBinOp "::" (EVar "name") (EVar "segments"))))
+(DFunDef false "moduleKey" ((PCon "ModuleAt" PWild (PVar "segments"))) (EApp (EApp (EVar "join") (ELit (LString "."))) (EVar "segments")))
+(DFunDef false "moduleKey" ((PCon "ModuleFile" (PVar "path"))) (EVar "path"))
 (DTypeSig true "identOriginOf" (TyFun (TyCon "TyConOrigin") (TyApp (TyCon "Option") (TyCon "IdentOrigin"))))
 (DFunDef false "identOriginOf" ((PCon "OriginUnresolved")) (EVar "None"))
 (DFunDef false "identOriginOf" ((PCon "OriginBuiltin")) (EApp (EVar "Some") (EVar "IdentBuiltin")))
@@ -3753,6 +3797,18 @@ public export data SiblingPair = SiblingPair {
 (DImpl true "Eq" ((TyCon "Ident")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "Ident" (PVar "__a0") (PVar "__a1") (PVar "__a2")) (PCon "Ident" (PVar "__b0") (PVar "__b1") (PVar "__b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))) (EApp (EApp (EVar "$core.eq") (EVar "__a2")) (EVar "__b2"))))))))
 (DImpl true "Ord" ((TyCon "Ident")) () ((im "compare" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "Ident" (PVar "__a0") (PVar "__a1") (PVar "__a2")) (PCon "Ident" (PVar "__b0") (PVar "__b1") (PVar "__b2"))) () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "__a0")) (EVar "__b0")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "__a1")) (EVar "__b1")) (arm (PCon "Eq") () (EApp (EApp (EVar "$core.compare") (EVar "__a2")) (EVar "__b2"))) (arm (PVar "__c") () (EVar "__c")))) (arm (PVar "__c") () (EVar "__c"))))))))
 (DImpl true "Debug" ((TyCon "Ident")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "Ident" (PVar "__a0") (PVar "__a1") (PVar "__a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Ident ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a2")))))))))
+(DData Public "ModuleHome" () ((variant "StdlibHome" (ConPos)) (variant "RootHome" (ConPos (TyCon "String"))) (variant "DependencyHome" (ConPos (TyCon "String") (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "ModuleHome")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "StdlibHome") (PCon "StdlibHome")) () (EVar "True")) (arm (PTuple (PCon "RootHome" (PVar "__a0")) (PCon "RootHome" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple (PCon "DependencyHome" (PVar "__a0") (PVar "__a1")) (PCon "DependencyHome" (PVar "__b0") (PVar "__b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1")))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Ord" ((TyCon "ModuleHome")) () ((im "compare" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "StdlibHome") (PCon "StdlibHome")) () (EVar "Eq")) (arm (PTuple (PCon "StdlibHome") (PCon "RootHome" (PVar "__b0"))) () (EVar "Lt")) (arm (PTuple (PCon "StdlibHome") (PCon "DependencyHome" (PVar "__b0") (PVar "__b1"))) () (EVar "Lt")) (arm (PTuple (PCon "RootHome" (PVar "__a0")) (PCon "StdlibHome")) () (EVar "Gt")) (arm (PTuple (PCon "RootHome" (PVar "__a0")) (PCon "RootHome" (PVar "__b0"))) () (EApp (EApp (EVar "$core.compare") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple (PCon "RootHome" (PVar "__a0")) (PCon "DependencyHome" (PVar "__b0") (PVar "__b1"))) () (EVar "Lt")) (arm (PTuple (PCon "DependencyHome" (PVar "__a0") (PVar "__a1")) (PCon "StdlibHome")) () (EVar "Gt")) (arm (PTuple (PCon "DependencyHome" (PVar "__a0") (PVar "__a1")) (PCon "RootHome" (PVar "__b0"))) () (EVar "Gt")) (arm (PTuple (PCon "DependencyHome" (PVar "__a0") (PVar "__a1")) (PCon "DependencyHome" (PVar "__b0") (PVar "__b1"))) () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "__a0")) (EVar "__b0")) (arm (PCon "Eq") () (EApp (EApp (EVar "$core.compare") (EVar "__a1")) (EVar "__b1"))) (arm (PVar "__c") () (EVar "__c"))))))))
+(DImpl true "Debug" ((TyCon "ModuleHome")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "StdlibHome") () (ELit (LString "StdlibHome"))) (arm (PCon "RootHome" (PVar "__a0")) () (EBinOp "++" (ELit (LString "RootHome ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0"))))) (arm (PCon "DependencyHome" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "DependencyHome ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1")))))))))
+(DData Public "ModuleId" () ((variant "ModuleAt" (ConPos (TyCon "ModuleHome") (TyApp (TyCon "List") (TyCon "String")))) (variant "ModuleFile" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "ModuleId")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "ModuleAt" (PVar "__a0") (PVar "__a1")) (PCon "ModuleAt" (PVar "__b0") (PVar "__b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1")))) (arm (PTuple (PCon "ModuleFile" (PVar "__a0")) (PCon "ModuleFile" (PVar "__b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Ord" ((TyCon "ModuleId")) () ((im "compare" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PCon "ModuleAt" (PVar "__a0") (PVar "__a1")) (PCon "ModuleAt" (PVar "__b0") (PVar "__b1"))) () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "__a0")) (EVar "__b0")) (arm (PCon "Eq") () (EApp (EApp (EVar "$core.compare") (EVar "__a1")) (EVar "__b1"))) (arm (PVar "__c") () (EVar "__c")))) (arm (PTuple (PCon "ModuleAt" (PVar "__a0") (PVar "__a1")) (PCon "ModuleFile" (PVar "__b0"))) () (EVar "Lt")) (arm (PTuple (PCon "ModuleFile" (PVar "__a0")) (PCon "ModuleAt" (PVar "__b0") (PVar "__b1"))) () (EVar "Gt")) (arm (PTuple (PCon "ModuleFile" (PVar "__a0")) (PCon "ModuleFile" (PVar "__b0"))) () (EApp (EApp (EVar "$core.compare") (EVar "__a0")) (EVar "__b0")))))))
+(DImpl true "Debug" ((TyCon "ModuleId")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "ModuleAt" (PVar "__a0") (PVar "__a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ModuleAt ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a1"))))) (arm (PCon "ModuleFile" (PVar "__a0")) () (EBinOp "++" (ELit (LString "ModuleFile ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "__a0")))))))))
+(DTypeSig true "moduleKey" (TyFun (TyCon "ModuleId") (TyCon "String")))
+(DFunDef false "moduleKey" ((PCon "ModuleAt" (PCon "DependencyHome" (PVar "name") PWild) (PVar "segments"))) (EApp (EApp (EVar "join") (ELit (LString "."))) (EBinOp "::" (EVar "name") (EVar "segments"))))
+(DFunDef false "moduleKey" ((PCon "ModuleAt" PWild (PVar "segments"))) (EApp (EApp (EVar "join") (ELit (LString "."))) (EVar "segments")))
+(DFunDef false "moduleKey" ((PCon "ModuleFile" (PVar "path"))) (EVar "path"))
 (DTypeSig true "identOriginOf" (TyFun (TyCon "TyConOrigin") (TyApp (TyCon "Option") (TyCon "IdentOrigin"))))
 (DFunDef false "identOriginOf" ((PCon "OriginUnresolved")) (EVar "None"))
 (DFunDef false "identOriginOf" ((PCon "OriginBuiltin")) (EApp (EVar "Some") (EVar "IdentBuiltin")))

@@ -7,7 +7,10 @@
 -- real stdlib pair.  Paths are relative to the repository root, where `medaka test`
 -- runs.
 
-import test.{expectEach, expectEqual, expectTrue}
+import test.{Expectation(..), expectEach, expectEqual, expectTrue}
+import test_process.{withScratchDir}
+import fs.{mkdirAll}
+import list.{drop}
 import driver.loader.{
   siblingSubjectId,
   loadProgramFilesE,
@@ -16,8 +19,12 @@ import driver.loader.{
   collectDeps,
   scanLintInternal,
   scanSiteRoot,
+  mintScopeOf,
+  mintImported,
 }
-import frontend.ast.{Loc(..)}
+import frontend.ast.{Loc(..), ModuleId(..), moduleKey}
+import support.path.{dirOf}
+import support.util.{sortUniqS, startsWith}
 
 proj : String
 proj = "test/loader_sibling_fixtures/proj"
@@ -135,3 +142,82 @@ test "a trailing form feed or vertical tab on a manifest value is trimmed like a
         (collectDeps "r" ["[dependencies]", "dep\u{0c}= \"../dep\""]),
     ),
   ]
+
+-- The module-id mint over generated file trees.  Each generated file sits
+-- under one of three roots (`proj`, whose `src` directory is also the entry's
+-- root; an unrelated `lib`; and `std`, the stdlib, last), in one of a few
+-- directories, with one of a few stems.  The alphabets collide on purpose:
+-- `list` is a module of `std`, `a.b` is both a stem and a directory, `src` is
+-- both a stem and the entry directory.
+
+mintRoots : String -> List String
+mintRoots dir = ["\{dir}/proj/src", "\{dir}/proj", "\{dir}/lib", "\{dir}/std"]
+
+-- The same roots in another order, the stdlib still last.
+mintRootsReordered : String -> List String
+mintRootsReordered dir =
+  ["\{dir}/lib", "\{dir}/proj", "\{dir}/proj/src", "\{dir}/std"]
+
+pickOf : List String -> Int -> String
+pickOf xs n = match drop ((n % length xs + length xs) % length xs) xs
+  x :: _ => x
+  [] => ""
+
+-- The file a generated triple names, relative to the scratch directory.
+mintFile : (Int, Int, Int) -> String
+mintFile (root, sub, stem) =
+  let dirPart = pickOf ["", "src/", "a/", "a.b/"] sub
+  let stemPart = pickOf ["list", "util", "b", "a.b", "src"] stem
+  "\{pickOf ["proj", "lib", "std"] root}/\{dirPart}\{stemPart}.mdk"
+
+-- Write the files, then answer `check dir paths`; the directory is removed
+-- afterwards.
+onMintTree : List String ->
+  (String -> List String -> <IO> Bool) ->
+  <Exec, IO, FileRead, FileWrite> Bool
+onMintTree files check =
+  let result = withScratchDir (dir =>
+    let made =
+      map (r => mkdirAll r) (mintRoots dir)
+        ++ map (f => mkdirAll (dirOf "\{dir}/\{f}")) files
+    let written = map (f => writeFile "\{dir}/\{f}" "") files
+    if all isOk (made ++ written) then
+      expectTrue (check dir (map (f => "\{dir}/\{f}") files))
+    else
+      expectTrue False)
+  match result
+    Pass _ _ => True
+    _ => False
+
+-- The id each root that holds `path` mints for it, as if an import had
+-- resolved there: one root per import spelling that reaches the file.
+idsVia : List String -> String -> <IO> List ModuleId
+idsVia roots path =
+  let scope = mintScopeOf [] roots
+  map
+    (r => mintImported scope [] path r)
+    (filter (r => startsWith "\{r}/" path) roots)
+
+allSame : List ModuleId -> Bool
+allSame (x :: rest) = all (== x) rest
+allSame [] = False
+
+allDistinct : Eq a => List a -> Bool
+allDistinct [] = True
+allDistinct (x :: rest) = not (elem x rest) && allDistinct rest
+
+prop "a module id names one file, whatever spelling or root order reached it" (tree : List (Int, Int, Int)) =
+  let files = sortUniqS (map mintFile tree)
+  onMintTree files (dir paths =>
+    let viaRoots = map (idsVia (mintRoots dir)) paths
+    let viaReordered = map (idsVia (mintRootsReordered dir)) paths
+    let ids =
+      map
+        (vs => match vs
+          v :: _ => v
+          [] => ModuleFile "")
+        viaRoots
+    all allSame viaRoots
+      && viaRoots == viaReordered
+      && allDistinct ids
+      && allDistinct (map moduleKey ids))

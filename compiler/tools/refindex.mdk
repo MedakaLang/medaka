@@ -1783,7 +1783,7 @@ noOverride _ = None
 -- `driver.loader`), so a file discovered by directory walk gets the IDENTICAL
 -- BinderKey module prefix a sibling's `import <id>` would resolve to. This
 -- does NOT replicate the loader's `[dependencies]` multi-root canonicalization
--- (`rewriteDecls`/`canonicalModId`) — a no-op for the common single-root
+-- (`mintImported`) — a no-op for the common single-root
 -- project (no declared deps), and out of scope for this fast-follow; a
 -- declared-dependency project's cross-package aliasing is a documented
 -- residual, not attempted here.

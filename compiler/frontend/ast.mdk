@@ -347,6 +347,38 @@ identOriginBuiltin = IdentBuiltin
 -- accessor tax, at zero cost to the invariant.
 public export data Ident = Ident Ns IdentOrigin String deriving (Eq, Ord, Debug)
 
+-- The package root a module's file was found under: the stdlib's, a search
+-- root's (its canonical path), or a declared dependency's (its name and
+-- canonical root).
+public export data ModuleHome =
+  | StdlibHome
+  | RootHome String
+  | DependencyHome String String
+  deriving (Eq, Ord, Debug)
+
+-- A module: one file.  `ModuleAt home segments` names it by its home and its
+-- path below that root, one segment per directory and the file's stem last;
+-- `ModuleFile path` names it by its canonical path, for a file whose dotted
+-- spelling is another file's or no file's in its load.  Only the loader
+-- (`driver/loader.mdk`) mints one, and it gives one file one id per load
+-- (the entry excepted, MedakaLang/medaka#1223).
+public export data ModuleId =
+  | ModuleAt ModuleHome (List String)
+  | ModuleFile String
+  deriving (Eq, Ord, Debug)
+
+-- The string every stage after the loader keys a module on.  A `ModuleAt` is
+-- its dotted spelling, a dependency's prefixed with the dependency's name, so
+-- a module that does not collide keeps the key it has always had.  A
+-- `ModuleFile` is its path: it starts with `/`, so no `import` can write it
+-- and it never equals a dotted spelling.
+export
+moduleKey : ModuleId -> String
+moduleKey (ModuleAt (DependencyHome name _) segments) =
+  join "." (name :: segments)
+moduleKey (ModuleAt _ segments) = join "." segments
+moduleKey (ModuleFile path) = path
+
 -- The ONE total conversion from the pipeline-stage-marked `TyConOrigin` to an
 -- identity origin.  `None` means "this thing has no identity yet" and the
 -- caller MUST handle it — that is the visibility §8 I6.3 asks for, in place
