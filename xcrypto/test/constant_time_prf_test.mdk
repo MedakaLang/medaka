@@ -3,9 +3,13 @@
    The row audits `lib.prf` over `xcrypto/test/ct/prf_probe.mdk`, as
    `lib.prf`, `lib.derive`, `crypto.hmac`, `crypto.sha256`, `lib.aead`,
    `lib.chacha20_poly1305`, `lib.chacha20`, `lib.aes_gcm`, `lib.ghash`,
-   `lib.aes`, `lib.words` and `u32`, at `O0` and `O2`. The probe taints the
-   shared secret, so the master secret, the key block's keys and fixed IVs
-   (for each `Aead`) and every verify data derive from taint.
+   `lib.aes`, `lib.key_share`, `lib.x25519`, `lib.field25519`, `lib.p256`,
+   `lib.field_p256`, `lib.words` and `u32`, at `O0` and `O2`. The probe taints
+   an X25519 private key, so the shared secret `lib.key_share.shared` makes
+   of it, the master secret, the key block's keys and fixed IVs (for each
+   `Aead`) and every verify data derive from taint. The P-256 arm of `shared`
+   and `masterSecret` runs over public bytes, graded by a verdict with no
+   taint line (the probe's header says why).
    Both levels must be clean, every taint line non-zero (the harness fails
    the audit otherwise), the collector idle (`gc 0`), and the declassified
    outputs equal to the library's in this process, the verdict bits 1 for the
@@ -29,17 +33,18 @@ import bytes as B
 import hex.{encode}
 import lib.aead.{Aead(..), seal}
 import lib.chacha20_poly1305.{aeadNonceFromBytes}
+import lib.key_share.{Group(..), agree, keyShareOf, peerShareOf}
 import lib.prf.{
   KeyBlock(..),
   MasterSecret,
   clientVerifyData,
   keyBlock,
-  masterOfShared,
+  masterSecret,
 }
 import lib.refusal.{Refusal}
 import test.{Expectation, expectAll}
 import test_process.{underRoot}
-import testkit.derive_fixtures.{bytes}
+import testkit.derive_fixtures.{bytes, peerOf}
 import testkit.ct_audit.{Level(..), Probe(..)}
 import testkit.ct_rows.{Auditor, mutantAudit, primitiveRow, redAudit}
 
@@ -58,6 +63,11 @@ prfProbe () = Probe {
     "lib.aes_gcm",
     "lib.ghash",
     "lib.aes",
+    "lib.key_share",
+    "lib.x25519",
+    "lib.field25519",
+    "lib.p256",
+    "lib.field_p256",
     "lib.words",
     "u32",
   ],
@@ -77,23 +87,25 @@ outLine label out = "out \{label} \{encode out}"
 {- | The probe's `out` lines computed in this process, over the same public
    inputs: what the declassified outputs of the tainted run must equal. -}
 prfOut : Result Refusal (List String)
-prfOut =
-  let master = masterOfShared (bytes 1 32) (bytes 2 32)
-  do
-    chacha <- keyBlockLines master ChaCha20Poly1305
-    gcm <- keyBlockLines master Aes128Gcm
-    Ok
-      (map (n => "out master.\{intToString n} \{matchBit n}") masterHashLengths
-        ++ ["out master.ok 1", "out master.bad 0"]
-        ++ chacha
-        ++ gcm
-        ++ map
-          (n =>
-            outLine
-              "client.\{intToString n}"
-              (clientVerifyData master (bytes 5 n)))
-          verifyLengths
-        ++ ["out finished.ok 1", "out finished.bad 0"])
+prfOut = do
+  ours <- keyShareOf X25519 (bytes 3 32)
+  theirs <- peerShareOf X25519 (peerOf 4)
+  secret <- agree ours theirs
+  let master = masterSecret secret (bytes 2 32)
+  chacha <- keyBlockLines master ChaCha20Poly1305
+  gcm <- keyBlockLines master Aes128Gcm
+  Ok
+    (map (n => "out master.\{intToString n} \{matchBit n}") masterHashLengths
+      ++ ["out master.ok 1", "out master.bad 0"]
+      ++ chacha
+      ++ gcm
+      ++ map
+        (n =>
+          outLine
+            "client.\{intToString n}"
+            (clientVerifyData master (bytes 5 n)))
+        verifyLengths
+      ++ ["out finished.ok 1", "out finished.bad 0", "out master.p256 1"])
 
 -- | What the probe prints before a label under `aead`.
 stemOf : Aead -> String
@@ -130,7 +142,8 @@ taintLineCount =
 
 {- | The probe ran `masterOfShared` over each hash length, `keyBlock`, `seal`
    under each write key, the fixed IVs' verdicts, `clientVerifyData` over each
-   hash length and `serverFinishedCheck` over a right tag and a changed one, under a tainted shared secret. Both levels are clean, every
+   hash length and `serverFinishedCheck` over a right tag and a changed one, under a tainted shared secret, and
+   `shared` and `masterSecret` of two P-256 shares over public bytes. Both levels are clean, every
    taint line is non-zero, the collector did not run, and the declassified
    outputs equal the library's. -}
 test "Prf: the master secret, the key block, the verify data and the verdicts over a tainted shared secret are clean at O0 and O2" =
@@ -153,6 +166,9 @@ probeModules = [
   "lib/poly1305.mdk",
   "lib/x25519.mdk",
   "lib/field25519.mdk",
+  "lib/key_share.mdk",
+  "lib/p256.mdk",
+  "lib/field_p256.mdk",
   "lib/refusal.mdk",
 ]
 
@@ -163,14 +179,13 @@ prfMutant : List (String, String) ->
 prfMutant edits grade =
   mutantAudit (prfProbe ()) probeModules Ok "lib/prf.mdk" edits grade
 
--- | The import `import lib.x25519...` line of `lib/prf.mdk`, before which a
+-- | The import `import lib.key_share...` line of `lib/prf.mdk`, before which a
 -- mutant adds the `u8` import it needs.
-x25519Import : String
-x25519Import =
-  "import lib.x25519.{PrivateKey, PublicKey, scalarMult, zeroCheck}\n"
+keyShareImport : String
+keyShareImport = "import lib.key_share.{SharedSecret, sharedSecretBytes}\n"
 
 withU8 : (String, String)
-withU8 = (x25519Import, "import u8 as U8\n" ++ x25519Import)
+withU8 = (keyShareImport, "import u8 as U8\n" ++ keyShareImport)
 
 -- | The body of `verifyData`, as the real module writes it.
 verifyDataText : String

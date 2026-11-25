@@ -67,7 +67,7 @@ import xcrypto.lib.derive.{Iv, mac, recordNonce}
 import xcrypto.lib.hkdf.{Prk}
 import xcrypto.lib.prf.{KeyBlock(..), MasterSecret, keyBlock}
 import xcrypto.lib.prf as Prf
-import xcrypto.lib.x25519.{publicKeyFromBytes}
+import xcrypto.lib.key_share.{Group(..), agree, peerShareOf}
 import lib.alert.{Alert}
 import lib.client_hello.{
   HandshakeEntropy,
@@ -217,10 +217,10 @@ handshakeOfHello entropy clientHello hello = do
   selected <- mapErr
     (why => "the ServerHello is refused: \{debug why}")
     (serverHelloRule offer None sh)
-  secret <- mapErr
+  agreed <- mapErr
     (why => "the shared secret is refused: \{debug why}")
-    (handshakeSecret (entropyKey entropy) selected.share)
-  Ok (secret, selected.aead)
+    (agree (entropyKey entropy) selected.share)
+  Ok (handshakeSecret agreed, selected.aead)
 
 {- | The peer of a recording: the entropy of the client, the stream the client
    sent and the stream the server sent. -}
@@ -622,14 +622,15 @@ derivedOf entropy client server = do
   kx <- keyExchangeIn serverFrames
   serverHello <- serverHelloIn serverFrames
   aead <- helloAead12 serverHello
-  share <- mapErr debug (publicKeyFromBytes kx.ecdhePoint)
+  share <- mapErr debug (peerShareOf X25519 kx.ecdhePoint)
   let hash =
     sha256
       (B.concat
         (encodings (take 1 clientFrames)
           ++ encodings serverFrames
           ++ encodings (drop 1 clientFrames)))
-  master <- mapErr debug (Prf.masterSecret (entropyKey seed) share hash)
+  agreed <- mapErr debug (agree (entropyKey seed) share)
+  let master = Prf.masterSecret agreed hash
   Ok Derived {
     derivedMaster = master,
     derivedBlock =

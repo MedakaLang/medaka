@@ -45,7 +45,7 @@ import x509.lib.algorithms.{SignatureAlgorithm(..)}
 import x509.lib.certificate.{Certificate}
 import x509.lib.signature.{verifySignature}
 import xcrypto.lib.aead.{Aead}
-import xcrypto.lib.x25519.{PublicKey, publicKeyFromBytes}
+import xcrypto.lib.key_share.{Group(..), PeerShare, peerShareOf}
 import lib.client_hello.{
   Suite(..),
   SuiteUse(..),
@@ -200,7 +200,7 @@ certificateRule12 v certs = do
 -- | What a ServerKeyExchange settled: the server's X25519 share, its group and
 -- the scheme of its signature.
 public export data Exchanged12 = Exchanged12 {
-  exchangedShare : PublicKey,
+  exchangedShare : PeerShare,
   exchangedGroup : Int,
   exchangeScheme : Int,
 }
@@ -266,7 +266,7 @@ keyExchangeRule offer suite leaf clientRandom serverRandom kx =
   else do
     share <- mapErr
       (why => OfferMismatch (ShareRefused why))
-      (publicKeyFromBytes kx.ecdhePoint)
+      (peerShareOf X25519 kx.ecdhePoint)
     algorithm <- toResult
       (OfferMismatch (KeyExchangeScheme kx.ecdheScheme suite))
       (keyExchangeAlgorithm suite kx.ecdheScheme)

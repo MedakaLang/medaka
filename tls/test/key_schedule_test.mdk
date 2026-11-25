@@ -111,10 +111,10 @@ import xcrypto.lib.derive.{expandIv, expandPrk, ivMatches, mac, macVerify}
 import xcrypto.lib.hkdf.{
   Prk, expand, extract, extractWith, prkFromBytes, prkMatches
 }
-import xcrypto.lib.refusal.{Refusal(..)}
-import xcrypto.lib.x25519.{
-  PrivateKey, PublicKey, privateKeyFromBytes, publicKeyFromBytes
+import xcrypto.lib.key_share.{
+  Group(..), KeyShare, PeerShare, agree, keyShareOf, peerShareOf
 }
+import xcrypto.lib.refusal.{Refusal(..)}
 
 -- # The census of the vendored text
 
@@ -258,29 +258,34 @@ aLabel : Int -> String
 aLabel n = join "" (replicate n "a")
 
 -- | A fixed private key for rows that need one.
-aPrivate : PrivateKey
+aPrivate : KeyShare
 aPrivate =
   resultOrPanic
     "a literal"
-    (privateKeyFromBytes (asBytes (map (i => (i * 7 + 3) % 256) [0..32])))
+    (keyShareOf X25519 (asBytes (map (i => (i * 7 + 3) % 256) [0..32])))
 
 -- | A public key that is not a low-order point.
-aPublic : PublicKey
+aPublic : PeerShare
 aPublic =
   resultOrPanic
     "a literal"
-    (publicKeyFromBytes (asBytes (map (i => (i * 11 + 9) % 256) [0..32])))
+    (peerShareOf X25519 (asBytes (map (i => (i * 11 + 9) % 256) [0..32])))
 
 -- | The all-zero public key, a low-order point.
-zeroPublic : PublicKey
-zeroPublic = resultOrPanic "a literal" (publicKeyFromBytes (zeros 32))
+zeroPublic : PeerShare
+zeroPublic = resultOrPanic "a literal" (peerShareOf X25519 (zeros 32))
 
-test "handshakeSecret: a shared secret that is all zero is refused, the same call with another peer key is not" = expectAll
+test "handshakeSecret: a shared secret that is all zero is refused by agree, the same call with another peer key is not" = expectAll
   [
-    expectOk (map (_ => ()) (handshakeSecret aPrivate aPublic)),
+    expectOk
+      (map
+        (agreed => handshakeSecret agreed |> (_ => ()))
+        (agree aPrivate aPublic)),
     expectEqual
       (Err ZeroSharedSecret)
-      (map (_ => ()) (handshakeSecret aPrivate zeroPublic)),
+      (map
+        (agreed => handshakeSecret agreed |> (_ => ()))
+        (agree aPrivate zeroPublic)),
   ]
 
 -- | `seal` of a fixed plaintext under `key` and a zero nonce, which shows a
@@ -601,13 +606,13 @@ ivMatchRow what secret (Some block) =
   (what, expectTrue (ivMatches (writeIv secret) block))
 ivMatchRow what _ None = (what, fail "no vendored block for \{what}")
 
-privateOf : Option Bytes -> Result String PrivateKey
+privateOf : Option Bytes -> Result String KeyShare
 privateOf None = Err "no private key block"
-privateOf (Some bytes) = mapErr debug (privateKeyFromBytes bytes)
+privateOf (Some bytes) = mapErr debug (keyShareOf X25519 bytes)
 
-publicOf : Option Bytes -> Result String PublicKey
+publicOf : Option Bytes -> Result String PeerShare
 publicOf None = Err "no public key block"
-publicOf (Some bytes) = mapErr debug (publicKeyFromBytes bytes)
+publicOf (Some bytes) = mapErr debug (peerShareOf X25519 bytes)
 
 -- | The step line of the key pair a side creates.
 pairLine : String
@@ -641,8 +646,12 @@ inputsOf section steps messages = do
   serverPublic <- publicOf (at "server" "public key")
   serverPrivate <- privateOf (at "server" "private key")
   clientPublic <- publicOf (at "client" "public key")
-  fromClient <- mapErr debug (handshakeSecret clientPrivate serverPublic)
-  fromServer <- mapErr debug (handshakeSecret serverPrivate clientPublic)
+  fromClient <- mapErr
+    debug
+    (map handshakeSecret (agree clientPrivate serverPublic))
+  fromServer <- mapErr
+    debug
+    (map handshakeSecret (agree serverPrivate clientPublic))
   start <- hashAt section messages AtStart
   throughHello <- hashAt section messages ThroughServerHello
   throughFinished <- hashAt section messages ThroughServerFinished

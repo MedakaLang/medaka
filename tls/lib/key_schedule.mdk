@@ -24,7 +24,7 @@
    # The chain
 
    `earlySecret` is the extract of an all-zero input under no salt (no PSK).
-   `handshakeSecret` extracts the X25519 shared secret under
+   `handshakeSecret` extracts the agreed shared secret under
    `Derive-Secret(earlySecret, "derived", "")`, and `masterSecret` an
    all-zero input under `Derive-Secret(handshake, "derived", "")`.
    `deriveSecret secret label context` is `HKDF-Expand-Label(secret, label,
@@ -69,9 +69,8 @@ import xcrypto.lib.derive.{
   macVerify,
 }
 import xcrypto.lib.hkdf.{Prk, extract, extractWith}
-import xcrypto.lib.refusal.{Refusal}
+import xcrypto.lib.key_share.{SharedSecret}
 import lib.wire.{bounded, uint16Bytes, vectorBytes}
-import xcrypto.lib.x25519.{PrivateKey, PublicKey}
 
 -- # Labels
 
@@ -189,13 +188,13 @@ export
 earlySecret : Prk
 earlySecret = extract empty (zeros secretSize)
 
-{- | The handshake secret: the extract of the X25519 shared secret of `k`
-   and `u` under `Derive-Secret(earlySecret, "derived", "")`, or the
-   refusal of a shared secret that is all zero (RFC 8446 § 7.4.2). -}
+{- | The handshake secret: the extract of the shared secret `secret` under
+   `Derive-Secret(earlySecret, "derived", "")`. The refusal of an all-zero
+   secret (RFC 8446 § 7.4.2) is `lib.key_share.agree`'s. -}
 export
-handshakeSecret : PrivateKey -> PublicKey -> Result Refusal Prk
-handshakeSecret k u =
-  extractShared (deriveSecret earlySecret derivedLabel emptyHash) k u
+handshakeSecret : SharedSecret -> Prk
+handshakeSecret secret =
+  extractShared (deriveSecret earlySecret derivedLabel emptyHash) secret
 
 {- | The master secret: the extract of 32 zero bytes under
    `Derive-Secret(handshake, "derived", "")`. -}

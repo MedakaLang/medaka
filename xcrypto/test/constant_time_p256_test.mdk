@@ -22,8 +22,8 @@
 
    The `P256` row audits `lib.p256` (with `lib.field_p256`, `lib.words` and
    `u32`) over `xcrypto/test/ct/p256_probe.mdk`, whose private keys are
-   tainted and whose peer points are public: `publicKey`, then `scalarMult`
-   and `infinityCheck` over `G`, `2G`, `-G` and `(0, sqrt b)`, `scalarMult`
+   tainted and whose peer points are public: `publicKey`, then `scalarMult`,
+   `sharedPointX` and `infinityCheck` over `G`, `2G`, `-G` and `(0, sqrt b)`, `scalarMult`
    of `n` with `G`, whose verdict is 1, and `scalarCheck` of 0, 1, `n - 1`
    and `n`; never `sharedSecret`. The same four checks as the field's row
    hold, and the verdicts are the ones the curve gives, whatever the library
@@ -58,6 +58,7 @@ import lib.p256.{
   publicKeyFromBytes,
   scalarCheck,
   scalarMult,
+  sharedSecret,
 }
 import lib.refusal.{Refusal}
 import string.{replaceOnce, startsWith}
@@ -300,12 +301,17 @@ rangeRows = [
 verdictOut : String -> Int -> String
 verdictOut label bit = "out \{label} \{intToString bit}"
 
--- | The `out` line of `infinityCheck` of `scalarMult` of `key` and a peer.
-peerOut : PrivateKey -> (String, B.Bytes) -> Result Refusal String
-peerOut key (label, encoded) =
-  map
-    (peer => verdictOut "inf.\{label}" (infinityCheck (scalarMult key peer)))
-    (publicKeyFromBytes encoded)
+-- | The `out` lines of `infinityCheck` of `scalarMult` of `key` and a peer,
+-- and of the x-coordinate `sharedPointX` reads, which is `sharedSecret`'s
+-- bytes whenever the product is not infinity.
+peerOut : PrivateKey -> (String, B.Bytes) -> Result Refusal (List String)
+peerOut key (label, encoded) = do
+  peer <- publicKeyFromBytes encoded
+  x <- sharedSecret key peer
+  Ok [
+    verdictOut "inf.\{label}" (infinityCheck (scalarMult key peer)),
+    "out x.\{label} \{encode x}",
+  ]
 
 {- | The probe's `out` lines computed in this process, over the same public
    inputs: what the declassified outputs of the tainted run must equal. -}
@@ -313,7 +319,7 @@ p256Lines : Result Refusal (List String)
 p256Lines = do
   key <- privateKeyFromBytes
     (B.fromArrayAssumeByteDomain (arrayMakeWith 32 (keyPattern 1)))
-  peers <- traverse (peerOut key) probePeers
+  peers <- map (flatMap identity) (traverse (peerOut key) probePeers)
   orderKey <- privateKeyFromBytes (orderBytes 0)
   generator <- publicKeyFromBytes (E.pointToSec1 (E.generator P256))
   ranges <- traverse
@@ -335,16 +341,22 @@ curveVerdicts =
     ++ [verdictOut "inf.n" 1]
     ++ map ((label, _, bit) => verdictOut label bit) rangeRows
 
--- | The taint lines the probe prints: two for `pub`, one for each verdict.
+-- | The taint lines the probe prints: two for `pub`, two for the x-coordinate
+-- of each peer product, one for each verdict.
 p256TaintLines : Int
-p256TaintLines = 2 + length curveVerdicts
+p256TaintLines = 2 + 2 * length probePeers + length curveVerdicts
 
-{- | The probe ran `publicKey`, `scalarMult` and `infinityCheck` over each
-   peer under a tainted key, `scalarMult` of a tainted `n`, and
-   `scalarCheck` of four tainted keys. Both levels are clean, every output
+-- | Whether a probe `out` line is a verdict, not a public key or an
+-- x-coordinate.
+isVerdictLine : String -> Bool
+isVerdictLine l = not (startsWith "out pub" l || startsWith "out x." l)
+
+{- | The probe ran `publicKey`, `scalarMult`, `sharedPointX` and
+   `infinityCheck` over each peer under a tainted key, `scalarMult` of a
+   tainted `n`, and `scalarCheck` of four tainted keys. Both levels are clean, every output
    has its taint lines, the collector did not run, the declassified outputs
    equal the library's, and the verdicts are the curve's. -}
-test "P256: publicKey, scalarMult, infinityCheck and scalarCheck over tainted keys are clean at O0 and O2" = primitiveRowWith
+test "P256: publicKey, scalarMult, sharedPointX, infinityCheck and scalarCheck over tainted keys are clean at O0 and O2" = primitiveRowWith
   "P256"
   (p256Probe ())
   p256Lines
@@ -352,12 +364,10 @@ test "P256: publicKey, scalarMult, infinityCheck and scalarCheck over tainted ke
   (o0 o2 => expectAll [
     expectEqual
       (Ok curveVerdicts)
-      (map
-        (filter (l => not (startsWith "out pub" l)))
-        (stdoutLines "out " o0)),
+      (map (filter isVerdictLine) (stdoutLines "out " o0)),
     expectEqual
       (Ok curveVerdicts)
-      (map (filter (l => not (startsWith "out pub" l))) (stdoutLines "out " o2)),
+      (map (filter isVerdictLine) (stdoutLines "out " o2)),
   ])
 
 -- # Mutants of the real ladder

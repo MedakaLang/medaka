@@ -62,6 +62,12 @@ test "each refusal displays its values" = expectAll [
   expectEqual
     "not DER: a negative INTEGER"
     (display (NotDer "a negative INTEGER")),
+  expectEqual
+    "the shared point is the point at infinity"
+    (display SharedPointAtInfinity),
+  expectEqual
+    "the key share is for X25519, the peer's share for P-256"
+    (display (GroupMismatch "X25519" "P-256")),
 ]
 
 test "refusals with different values are different" = expectAll [
@@ -70,4 +76,7 @@ test "refusals with different values are different" = expectAll [
   expectNotEqual (TooShort "a key" 32 31) (WrongLength "a key" 32 31),
   expectNotEqual ZeroSharedSecret (CounterExhausted 0 0),
   expectNotEqual (NotOdd "a modulus") (NotOdd "an exponent"),
+  expectNotEqual
+    (GroupMismatch "X25519" "P-256")
+    (GroupMismatch "P-256" "X25519"),
 ]

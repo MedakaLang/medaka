@@ -31,7 +31,7 @@ import test.{
 }
 import test_process.{underRoot}
 import xcrypto.lib.aead.{Aead(..)}
-import xcrypto.lib.x25519.{publicKey, publicKeyBytes}
+import xcrypto.lib.key_share.{publicShare}
 import x509.lib.names.{ServerIdentity, serverIdentity}
 import lib.codec_error.{CodecError(..)}
 import lib.engine.{Config(..), configFor}
@@ -202,9 +202,7 @@ test "domain: 96 bytes are the random, the session id and the private key, in th
     Ok entropy => expectAll [
       expectEqual (B.take 32 seed) (entropyRandom entropy),
       expectEqual (B.take 32 (B.drop 32 seed)) (entropySessionId entropy),
-      expectEqual
-        (entropyPublic seed)
-        (Some (publicKeyBytes (publicKey (entropyKey entropy)))),
+      expectEqual (entropyPublic seed) (Some (publicShare (entropyKey entropy))),
     ]
 
 -- | The refusal `want` of `bytes`, or a failure naming what came.

@@ -48,7 +48,7 @@
    private key (32), in that order. Its constructor is `handshakeEntropy`, and
    the boundary test lets no module of `tls/lib` but this one import it. The
    type has no instance, so a value cannot be shown, compared or copied
-   into a log by accident, and the private key is a `PrivateKey`, never
+   into a log by accident, and the private key is a `KeyShare`, never
    `Bytes`.
 
    # The message
@@ -78,13 +78,8 @@ import bytes.{Bytes}
 import bytes as B
 import list.{nub}
 import xcrypto.lib.aead.{Aead(..)}
+import xcrypto.lib.key_share.{Group(..), KeyShare, keyShareOf, publicShare}
 import xcrypto.lib.refusal.{Refusal}
-import xcrypto.lib.x25519.{
-  PrivateKey,
-  privateKeyFromBytes,
-  publicKey,
-  publicKeyBytes,
-}
 import x509.lib.names.{ServerIdentity(..)}
 import lib.codec_error.{CodecError}
 import lib.extensions.{
@@ -280,7 +275,7 @@ offeredVersions Tls12 = [tls13, tls12]
 export data HandshakeEntropy = HandshakeEntropy {
   helloRandom : Bytes,
   helloSessionId : Bytes,
-  helloKey : PrivateKey,
+  helloKey : KeyShare,
 }
 
 -- | Why 96 bytes are not a `HandshakeEntropy`.
@@ -318,7 +313,7 @@ handshakeEntropy bytes =
         helloSessionId = B.take partLength rest,
         helloKey = key,
       })
-      (mapErr KeyRefused (privateKeyFromBytes (B.drop partLength rest)))
+      (mapErr KeyRefused (keyShareOf X25519 (B.drop partLength rest)))
 
 -- | The ClientHello `random`.
 export
@@ -330,9 +325,9 @@ export
 entropySessionId : HandshakeEntropy -> Bytes
 entropySessionId e = e.helloSessionId
 
--- | The X25519 private key of the key share.
+-- | The X25519 key share of the entropy.
 export
-entropyKey : HandshakeEntropy -> PrivateKey
+entropyKey : HandshakeEntropy -> KeyShare
 entropyKey e = e.helloKey
 
 -- # The message
@@ -413,7 +408,7 @@ clientHelloMessage floor aeads protocols identity entropy cookie = do
   shares <- keySharesOfferedBytes [
     KeyShareEntry {
       group = x25519,
-      keyExchange = publicKeyBytes (publicKey (entropyKey entropy)),
+      keyExchange = publicShare (entropyKey entropy),
     },
   ]
   renegotiation <- renegotiationExtensions floor

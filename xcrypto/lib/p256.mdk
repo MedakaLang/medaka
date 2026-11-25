@@ -79,16 +79,18 @@
    points, and in `sharedSecret`.
 
    `infinityCheck` is the audited verdict entry: it reads the bit
-   `scalarMult` computed. `sharedSecret` is the one place it is branched on,
-   the declassification point, in the exported wrapper that the audit does
-   not enter. An attacker learns from its result whether `k Q` was infinity,
+   `scalarMult` computed, and `sharedPointX` its 32 bytes, which are zero
+   for infinity, so a caller that wants the secret without deciding what to
+   do with the verdict (`lib.key_share`) can read both. `sharedSecret` is the
+   one place the bit is branched on in this module, the declassification
+   point, in the exported wrapper that the audit does not enter. An attacker learns from its result whether `k Q` was infinity,
    which for a validated `Q` happens only for a key that is 0 modulo `n`.
    Each secret-bearing entry carries `@noinline`, so an audit finds its
    frame; so do the public-key constructor and accessor, which hold no
    secret but which the probe calls. `xcrypto/test/constant_time_p256_test.mdk`
    runs the audit over `xcrypto/test/ct/p256_probe.mdk`, which taints the
-   private key and calls `publicKey`, `scalarMult`, `scalarCheck` and
-   `infinityCheck`, never `sharedSecret`. -}
+   private key and calls `publicKey`, `scalarMult`, `sharedPointX`,
+   `scalarCheck` and `infinityCheck`, never `sharedSecret`. -}
 import bytes.{Bytes}
 import bytes as B
 import lib.field_p256 as F
@@ -342,6 +344,13 @@ scalarMult (PrivateKey k) (PublicKey q) =
     sharedX = F.toBytes (F.mul product.ptX (F.invert product.ptZ)),
     infinityBit = F.isZero product.ptZ,
   }
+
+{- | The 32 bytes of the x-coordinate of the product: zero for infinity.
+   There is no branch: it reads a field of the value `scalarMult` built. -}
+@noinline
+export
+sharedPointX : SharedPoint -> Bytes
+sharedPointX shared = shared.sharedX
 
 {- | The audited verdict of `sharedSecret`: 1 when the product is the point
    at infinity, 0 otherwise. -}

@@ -8,9 +8,9 @@
    probe's sequence numbers, and refuses -1; `explicitNonce` agrees the same
    way with a nonce xored by hand over explicit bytes of 8, is the salt
    followed by them for a salt held as the key block holds it, and refuses
-   any other length; `extractShared` agrees with
-   `hmacSha256` of the salt and `sharedSecret`, and refuses a zero shared
-   secret. Each verdict is true for the right bytes and false for every
+   any other length; `extractShared` of a secret `agree` accepted agrees with
+   `hmacSha256` of the salt and `sharedSecret`, and `agree` refuses a zero
+   shared secret. Each verdict is true for the right bytes and false for every
    one-byte change, every wrong length and a changed message. These are
    agreement with primitives graded elsewhere; RFC 8448 is the independent
    oracle (the key schedule's tests). The last test is the must-refuse
@@ -38,6 +38,7 @@ import lib.derive.{
   recordNonce,
 }
 import lib.hkdf.{Prk, expand, prkFromBytes, prkMatches}
+import lib.key_share.{Group(..), agree, keyShareOf, peerShareOf}
 import lib.refusal.{Refusal(..)}
 import lib.words.{equalBit}
 import lib.x25519.{privateKeyFromBytes, publicKeyFromBytes, sharedSecret}
@@ -237,7 +238,7 @@ test "explicitNonce refuses explicit bytes of 0 to 7 and of 9 to 12 and accepts 
 
 -- # extractShared
 
-test "extractShared is hmacSha256 of the salt and sharedSecret, and refuses a zero shared secret" =
+test "extractShared is hmacSha256 of the salt and sharedSecret, and agree refuses a zero shared secret" =
   let saltBytes = bytes 2 32
   expectAll [
     expectEqual (Ok True) (do
@@ -245,13 +246,15 @@ test "extractShared is hmacSha256 of the salt and sharedSecret, and refuses a ze
       k <- privateKeyFromBytes (bytes 3 32)
       u <- publicKeyFromBytes (peerOf 4)
       shared <- sharedSecret k u
-      derived <- extractShared salt k u
-      Ok (prkMatches derived (hmacSha256 saltBytes shared))),
+      share <- keyShareOf X25519 (bytes 3 32)
+      peer <- peerShareOf X25519 (peerOf 4)
+      secret <- agree share peer
+      Ok
+        (prkMatches (extractShared salt secret) (hmacSha256 saltBytes shared))),
     expectEqual (Err ZeroSharedSecret) (do
-      salt <- prkFromBytes saltBytes
-      k <- privateKeyFromBytes (bytes 3 32)
-      u <- publicKeyFromBytes (B.fromArrayAssumeByteDomain (arrayMake 32 0))
-      map (_ => ()) (extractShared salt k u)),
+      share <- keyShareOf X25519 (bytes 3 32)
+      peer <- peerShareOf X25519 (B.fromArrayAssumeByteDomain (arrayMake 32 0))
+      map (_ => ()) (agree share peer)),
   ]
 
 -- # Verdicts
@@ -385,6 +388,9 @@ test "must-refuse: ==, debug, interpolation and hash of an Iv and a MacKey fail 
       "poly1305",
       "x25519",
       "field25519",
+      "key_share",
+      "p256",
+      "field_p256",
       "words",
       "refusal",
     ],

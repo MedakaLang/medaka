@@ -154,7 +154,7 @@ import xcrypto.lib.prf.{
   masterSecret,
   serverFinishedMatches,
 }
-import xcrypto.lib.x25519.{publicKey, publicKeyBytes}
+import xcrypto.lib.key_share.{agree, publicShare}
 import x509.lib.certificate as X509
 import x509.lib.chain.{Limits, ValidPath, defaultLimits}
 import x509.lib.names.{ServerIdentity}
@@ -1237,36 +1237,36 @@ serverHello13 : Engine -> Hello -> Frame -> ServerHello -> (Engine, List Output)
 serverHello13 engine hello frame sh =
   match serverHelloRule hello.offer hello.retry sh
     Err reason => refuse engine reason
-    Ok selected =>
-      match handshakeSecret (entropyKey engine.entropy) selected.share
-        Err why => refuse engine (OfferMismatch (ShareRefused why))
-        Ok secret =>
-          let transcript = addMessage hello.helloTranscript frame.encoding
-          let hash = transcriptHash transcript
-          let clientHs = deriveSecret secret clientHandshakeTrafficLabel hash
-          let serverHs = deriveSecret secret serverHandshakeTrafficLabel hash
-          let keyed = Keyed {
-            transcript = transcript,
-            handshake = secret,
-            clientHandshake = clientHs,
-            serverHandshake = serverHs,
-            keyedOffer = hello.offer,
-            suite = selected.suite,
-            keyedAead = selected.aead,
-            keyedGroup = selected.group,
-            wasRetried = isSome hello.retry,
-            requested = False,
-            keyedProtocol = None,
-          }
-          let turned = { engine |
-            reading = Some (Keys13 (protectionOf selected.aead serverHs)),
-            writing = Some (Keys13 (protectionOf selected.aead clientHs)),
-            state = WaitEncryptedExtensions keyed,
-          }
-          if isAligned engine.joiner then
-            (turned, [])
-          else
-            refuse turned (OutOfState (KeyChangeUnaligned ServerHelloType))
+    Ok selected => match agree (entropyKey engine.entropy) selected.share
+      Err why => refuse engine (OfferMismatch (ShareRefused why))
+      Ok agreed =>
+        let secret = handshakeSecret agreed
+        let transcript = addMessage hello.helloTranscript frame.encoding
+        let hash = transcriptHash transcript
+        let clientHs = deriveSecret secret clientHandshakeTrafficLabel hash
+        let serverHs = deriveSecret secret serverHandshakeTrafficLabel hash
+        let keyed = Keyed {
+          transcript = transcript,
+          handshake = secret,
+          clientHandshake = clientHs,
+          serverHandshake = serverHs,
+          keyedOffer = hello.offer,
+          suite = selected.suite,
+          keyedAead = selected.aead,
+          keyedGroup = selected.group,
+          wasRetried = isSome hello.retry,
+          requested = False,
+          keyedProtocol = None,
+        }
+        let turned = { engine |
+          reading = Some (Keys13 (protectionOf selected.aead serverHs)),
+          writing = Some (Keys13 (protectionOf selected.aead clientHs)),
+          state = WaitEncryptedExtensions keyed,
+        }
+        if isAligned engine.joiner then
+          (turned, [])
+        else
+          refuse turned (OutOfState (KeyChangeUnaligned ServerHelloType))
 
 {- | A TLS 1.2 ServerHello the rules accept: the joiner reads TLS 1.2's types
    from here on, and the server's Certificate is due. No key changes, so the
@@ -1353,18 +1353,15 @@ clientFlight12 : Engine ->
 clientFlight12 engine flight auth exchanged requested frame = do
   certificate <- askedCertificate requested
   exchange <- codec
-    (clientKeyExchangeBytes
-      (publicKeyBytes (publicKey (entropyKey engine.entropy))))
+    (clientKeyExchangeBytes (publicShare (entropyKey engine.entropy)))
   let sent = certificate ++ [exchange]
   let throughExchange =
     fold addMessage (addMessage flight.flightTranscript frame.encoding) sent
   let sessionHash = transcriptHash throughExchange
-  master <- mapErr
+  agreed <- mapErr
     (why => OfferMismatch (ShareRefused why))
-    (masterSecret
-      (entropyKey engine.entropy)
-      exchanged.exchangedShare
-      sessionHash)
+    (agree (entropyKey engine.entropy) exchanged.exchangedShare)
+  let master = masterSecret agreed sessionHash
   let block =
     keyBlock
       flight.chosen.chosenAead

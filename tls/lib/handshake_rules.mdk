@@ -84,7 +84,7 @@ import x509.lib.signature.{
 }
 import xcrypto.lib.aead.{Aead}
 import xcrypto.lib.refusal.{Refusal}
-import xcrypto.lib.x25519.{PublicKey, publicKeyFromBytes}
+import xcrypto.lib.key_share.{Group(..), PeerShare, peerShareOf}
 import lib.alert.{AlertDescription(..)}
 import lib.client_hello.{
   Suite(..),
@@ -786,7 +786,7 @@ public export data Selected = Selected {
   suite : Int,
   aead : Aead,
   group : Int,
-  share : PublicKey,
+  share : PeerShare,
 }
 
 {- | The version supported_versions selects: 0x0304, which must be one the
@@ -872,7 +872,7 @@ serverHelloRule offer retry hello = do
   else do
     share <- mapErr
       (why => OfferMismatch (ShareRefused why))
-      (publicKeyFromBytes entry.keyExchange)
+      (peerShareOf X25519 entry.keyExchange)
     Ok Selected {
       version = v,
       suite = suite.suiteCode,

@@ -1,0 +1,472 @@
+{- | `lib.key_share` against the modules it wraps, `lib.x25519` and `lib.p256`.
+
+   For each group `agree` of two shares gives, both ways, the bytes the
+   module's own `sharedSecret` gives for the same two private keys, and the
+   same bytes on both sides; `publicShare` is that module's public key. The
+   P-256 scalar of a share is the first 32-byte candidate whose
+   `lib.p256.scalarCheck` is 1: the rows put an out-of-range candidate (zero,
+   `n`) before an in-range one, two in-range ones (so the first, not the
+   second, is kept), and two out-of-range ones, which is a refusal.
+
+   Every refusal is graded beside its accepted counterpart: a key share of
+   the wrong length, a peer share of the wrong length for X25519, each class
+   of an invalid P-256 point (compressed, hybrid, infinity's single byte, 64
+   and 66 bytes, a coordinate equal to `p`, a point off the curve), an
+   X25519 peer that makes the shared secret all zero (`agree` refuses it with
+   `ZeroSharedSecret`, `sharedCheck` is 0), and a key share and a peer share
+   of two groups (`GroupMismatch`; `shared` does not panic and its
+   `sharedCheck` is 0). A P-256 product at infinity is not reachable here: a
+   `KeyShare` holds a scalar in `[1, n - 1]` and a `PeerShare` a point of
+   order `n`, so `lib.p256`'s own tests grade that verdict.
+
+   The last tests are the table-free rule over `lib/key_share.mdk` and the
+   must-refuse fixture of `KeyShare`, `PeerShare` and `SharedSecret`: `==`,
+   `debug`, interpolation, `hash`, `+` and `<` of either fail `medaka check`.
+   The fixture spawns `medaka`, so the file runs natively. -}
+import bytes.{Bytes}
+import bytes as B
+import hex.{decode}
+import lib.key_share.{
+  Group(..),
+  agree,
+  keyShareOf,
+  peerShareOf,
+  publicShare,
+  shareGroup,
+  shared,
+  sharedCheck,
+  sharedSecretBytes,
+}
+import lib.p256 as P
+import lib.refusal.{Refusal(..)}
+import lib.x25519 as X
+import test.{expectAll, expectEqual}
+import test_process.{underRoot}
+import testkit.aes_reference.{declLabel, parseOf, tableFree}
+import testkit.derive_fixtures.{bytes}
+import testkit.scratch.{
+  MustRefuse(..), arithmeticInterfaces, forbiddenInterfaces, mustRefuse
+}
+import testkit.wycheproof.{zeros}
+import vartime.ec as E
+import vartime.ec.{Curve(..)}
+import vartime.nat as N
+
+-- | The bytes a hex string writes; a bad string is this file's own bug.
+unhex : String -> Bytes
+unhex text = resultOrPanic "key_share_test" (decode text)
+
+-- | The 32 big-endian bytes of the order `n` of P-256.
+orderBytes : Bytes
+orderBytes = optionOrPanic "key_share_test" (N.toBytesBE 32 (E.order P256))
+
+-- | `verdict` as `Unit` on acceptance, to grade a refusal alone.
+verdictOf : Result Refusal a -> Result Refusal Unit
+verdictOf r = map (_ => ()) r
+
+-- # Agreement
+
+-- | The secret each side of an exchange in `group` agrees, from its own
+-- private bytes and the other's public share.
+agreedBoth : Group -> Bytes -> Bytes -> Result Refusal (Bytes, Bytes)
+agreedBoth group ka kb = do
+  a <- keyShareOf group ka
+  b <- keyShareOf group kb
+  peerOfA <- peerShareOf group (publicShare a)
+  peerOfB <- peerShareOf group (publicShare b)
+  fromA <- agree a peerOfB
+  fromB <- agree b peerOfA
+  Ok (sharedSecretBytes fromA, sharedSecretBytes fromB)
+
+-- | `lib.x25519`'s own shared secret of two private keys.
+x25519Oracle : Bytes -> Bytes -> Result Refusal Bytes
+x25519Oracle ka kb = do
+  a <- X.privateKeyFromBytes ka
+  b <- X.privateKeyFromBytes kb
+  X.sharedSecret a (X.publicKey b)
+
+-- | `lib.p256`'s own shared secret of two private keys.
+p256Oracle : Bytes -> Bytes -> Result Refusal Bytes
+p256Oracle ka kb = do
+  a <- P.privateKeyFromBytes ka
+  b <- P.privateKeyFromBytes kb
+  P.sharedSecret a (P.publicKey b)
+
+test "agree over X25519 equals lib.x25519's sharedSecret, both ways" =
+  let want = x25519Oracle (bytes 1 32) (bytes 2 32)
+  expectAll [
+    expectEqual
+      (map (s => (s, s)) want)
+      (agreedBoth X25519 (bytes 1 32) (bytes 2 32)),
+    expectEqual
+      (Ok 32)
+      (map
+        (s => B.length (fst s))
+        (agreedBoth X25519 (bytes 1 32) (bytes 2 32))),
+  ]
+
+test "agree over P-256 equals lib.p256's sharedSecret of the first candidate, both ways" =
+  let want = p256Oracle (bytes 1 32) (bytes 2 32)
+  expectAll [
+    expectEqual
+      (map (s => (s, s)) want)
+      (agreedBoth Secp256r1 (bytes 1 64) (bytes 2 64)),
+    expectEqual
+      (Ok 32)
+      (map
+        (s => B.length (fst s))
+        (agreedBoth Secp256r1 (bytes 1 64) (bytes 2 64))),
+  ]
+
+test "publicShare is the module's own public key: 32 bytes for X25519, 04 and 64 for P-256" = expectAll
+  [
+    expectEqual
+      (map
+        (k => X.publicKeyBytes (X.publicKey k))
+        (X.privateKeyFromBytes (bytes 1 32)))
+      (map publicShare (keyShareOf X25519 (bytes 1 32))),
+    expectEqual
+      (map
+        (k => P.publicKeyBytes (P.publicKey k))
+        (P.privateKeyFromBytes (bytes 1 32)))
+      (map publicShare (keyShareOf Secp256r1 (bytes 1 64))),
+    expectEqual (Ok (32, 65, 4)) (do
+      x <- keyShareOf X25519 (bytes 1 32)
+      c <- keyShareOf Secp256r1 (bytes 1 64)
+      Ok (
+        B.length (publicShare x),
+        B.length (publicShare c),
+        (B.toArray (publicShare c))[0],
+      )),
+  ]
+
+test "shareGroup names the group a share was made for" = expectEqual (Ok [
+  X25519, Secp256r1
+]) (do
+  x <- keyShareOf X25519 (bytes 1 32)
+  c <- keyShareOf Secp256r1 (bytes 1 64)
+  Ok [shareGroup x, shareGroup c])
+
+test "shared is the secret agree accepts, and sharedCheck is 1 for it" = expectEqual
+  (Ok (True, 1))
+  (do
+    a <- keyShareOf X25519 (bytes 1 32)
+    b <- keyShareOf X25519 (bytes 2 32)
+    peer <- peerShareOf X25519 (publicShare b)
+    agreed <- agree a peer
+    Ok (
+      sharedSecretBytes agreed == sharedSecretBytes (shared a peer),
+      sharedCheck (shared a peer),
+    ))
+
+-- # The scalar of a P-256 share
+
+-- | The public share of the P-256 key `candidates` makes, or its refusal.
+publicOfCandidates : Bytes -> Result Refusal Bytes
+publicOfCandidates candidates =
+  map publicShare (keyShareOf Secp256r1 candidates)
+
+-- | `lib.p256`'s public key of the 32-byte scalar `k`.
+publicOfScalar : Bytes -> Result Refusal Bytes
+publicOfScalar k =
+  map (key => P.publicKeyBytes (P.publicKey key)) (P.privateKeyFromBytes k)
+
+-- | The two candidates `first` and `second`.
+pair : Bytes -> Bytes -> Bytes
+pair first second = B.concat [first, second]
+
+test "keyShareOf P-256 keeps the first candidate in range, skipping zero and n, and never the second when the first is in range" = expectAll
+  [
+    expectEqual
+      (publicOfScalar (bytes 1 32))
+      (publicOfCandidates (pair (bytes 1 32) (bytes 2 32))),
+    expectEqual
+      (publicOfScalar (bytes 2 32))
+      (publicOfCandidates (pair (zeros 32) (bytes 2 32))),
+    expectEqual
+      (publicOfScalar (bytes 2 32))
+      (publicOfCandidates (pair orderBytes (bytes 2 32))),
+    expectEqual
+      (publicOfScalar (bytes 2 32))
+      (publicOfCandidates
+        (pair (B.fromArrayAssumeByteDomain (arrayMake 32 255)) (bytes 2 32))),
+    expectEqual (Ok False) (do
+      kept <- publicOfCandidates (pair (bytes 1 32) (bytes 2 32))
+      other <- publicOfScalar (bytes 2 32)
+      Ok (kept == other)),
+  ]
+
+test "keyShareOf P-256 refuses two candidates out of range, and a length other than 64" =
+  let refused =
+    Err (OutOfRange "the number of P-256 private key candidates in range" 1 2 0)
+  expectAll [
+    expectEqual
+      refused
+      (verdictOf (keyShareOf Secp256r1 (pair (zeros 32) orderBytes))),
+    expectEqual refused (verdictOf (keyShareOf Secp256r1 (zeros 64))),
+    expectEqual
+      (map
+        (n => Err (WrongLength "P-256 private key candidates" 64 n))
+        [0, 32, 63, 65, 96])
+      (map
+        (n => verdictOf (keyShareOf Secp256r1 (bytes 1 n)))
+        [0, 32, 63, 65, 96]),
+    expectEqual (Ok ()) (verdictOf (keyShareOf Secp256r1 (bytes 1 64))),
+  ]
+
+-- # Refusals beside their counterparts
+
+test "keyShareOf X25519 takes 32 bytes and refuses every other length, as lib.x25519 does" = expectAll
+  [
+    expectEqual (Ok ()) (verdictOf (keyShareOf X25519 (bytes 1 32))),
+    expectEqual
+      (map (n => Err (WrongLength "x25519 private key" 32 n)) [0, 31, 33, 64])
+      (map (n => verdictOf (keyShareOf X25519 (bytes 1 n))) [0, 31, 33, 64]),
+  ]
+
+test "peerShareOf X25519 takes 32 bytes and refuses every other length" = expectAll
+  [
+    expectEqual (Ok ()) (verdictOf (peerShareOf X25519 (bytes 1 32))),
+    expectEqual
+      (map (n => Err (WrongLength "x25519 public key" 32 n)) [0, 31, 33, 65])
+      (map (n => verdictOf (peerShareOf X25519 (bytes 1 n))) [0, 31, 33, 65]),
+  ]
+
+-- | The uncompressed encoding of `G`.
+generatorBytes : Bytes
+generatorBytes = E.pointToSec1 (E.generator P256)
+
+-- | The prime of the field, 32 bytes.
+primeBytes : Bytes
+primeBytes =
+  unhex "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff"
+
+-- | `G` with its x or y replaced.
+withX : Bytes -> Bytes
+withX x = B.concat [B.take 1 generatorBytes, x, B.drop 33 generatorBytes]
+
+withY : Bytes -> Bytes
+withY y = B.concat [B.take 33 generatorBytes, y]
+
+-- | `G` with its first byte `b`.
+prefixed : Int -> Bytes
+prefixed b =
+  B.concat [B.fromArrayAssumeByteDomain [|b|], B.drop 1 generatorBytes]
+
+-- | The invalid P-256 peers: each with the refusal `lib.p256` gives it.
+invalidPeers : List (String, Bytes, Refusal)
+invalidPeers = [
+  (
+    "compressed 02",
+    B.take 33 (prefixed 2),
+    WrongLength "a P-256 point" 65 33,
+  ),
+  (
+    "64 bytes X || Y",
+    B.drop 1 generatorBytes,
+    WrongLength "a P-256 point" 65 64,
+  ),
+  (
+    "66 bytes",
+    B.concat [generatorBytes, zeros 1],
+    WrongLength "a P-256 point" 65 66,
+  ),
+  (
+    "first byte 00",
+    prefixed 0,
+    WrongByte "the first byte of a P-256 point" 4 0,
+  ),
+  (
+    "hybrid 06",
+    prefixed 6,
+    WrongByte "the first byte of a P-256 point" 4 6,
+  ),
+  (
+    "X = p",
+    withX primeBytes,
+    NotBelow "the x coordinate of a P-256 point" "p",
+  ),
+  (
+    "Y = p",
+    withY primeBytes,
+    NotBelow "the y coordinate of a P-256 point" "p",
+  ),
+  (
+    "(0, 0)",
+    B.concat [B.take 1 generatorBytes, zeros 64],
+    NotOnCurve "P-256",
+  ),
+  (
+    "Y changed",
+    withY (bytes 7 32),
+    NotOnCurve "P-256",
+  ),
+]
+
+test "peerShareOf P-256 refuses each class of invalid point and accepts G" = expectAll
+  [
+    expectEqual (Ok ()) (verdictOf (peerShareOf Secp256r1 generatorBytes)),
+    expectEqual
+      (map ((name, _, why) => (name, Err why)) invalidPeers)
+      (map
+        ((name, input, _) => (name, verdictOf (peerShareOf Secp256r1 input)))
+        invalidPeers),
+  ]
+
+-- | An X25519 peer whose shared secret with any key is all zero: the zero
+-- point, and the point of order 8 that RFC 7748 § 6 lists.
+lowOrderPeers : List (String, Bytes)
+lowOrderPeers = [
+  ("zero", zeros 32),
+  (
+    "order 8",
+    unhex "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+  ),
+]
+
+test "agree refuses an X25519 peer that makes the secret all zero, its sharedCheck is 0, and a usable peer is accepted" = expectAll
+  [
+    expectEqual (Ok (Err ZeroSharedSecret, 0)) (do
+      key <- keyShareOf X25519 (bytes 1 32)
+      peer <- peerShareOf X25519 (zeros 32)
+      Ok (verdictOf (agree key peer), sharedCheck (shared key peer))),
+    expectEqual
+      (map (_ => Ok (Err ZeroSharedSecret, 0)) lowOrderPeers)
+      (map
+        ((_, peerBytes) => do
+          key <- keyShareOf X25519 (bytes 1 32)
+          peer <- peerShareOf X25519 peerBytes
+          Ok (verdictOf (agree key peer), sharedCheck (shared key peer)))
+        lowOrderPeers),
+    expectEqual (Ok (Ok (), 1)) (do
+      key <- keyShareOf X25519 (bytes 1 32)
+      peer <- peerShareOf X25519 (bytes 2 32)
+      Ok (verdictOf (agree key peer), sharedCheck (shared key peer))),
+  ]
+
+test "a key share and a peer share of two groups give no secret: agree refuses, shared does not panic and sharedCheck is 0" = expectEqual
+  (Ok (
+    Err (GroupMismatch "X25519" "P-256"),
+    Err (GroupMismatch "P-256" "X25519"),
+    0,
+    0,
+    (Ok (), Ok (), 1, 1),
+  ))
+  (do
+    x <- keyShareOf X25519 (bytes 1 32)
+    c <- keyShareOf Secp256r1 (bytes 1 64)
+    px <- peerShareOf X25519 (publicShare x)
+    pc <- peerShareOf Secp256r1 (publicShare c)
+    Ok (
+      verdictOf (agree x pc),
+      verdictOf (agree c px),
+      sharedCheck (shared x pc),
+      sharedCheck (shared c px),
+      (
+        verdictOf (agree x px),
+        verdictOf (agree c pc),
+        sharedCheck (shared x px),
+        sharedCheck (shared c pc),
+      ),
+    ))
+
+-- # The module's shape
+
+test "the table-free rule finds nothing in lib/key_share.mdk" =
+  let path = underRoot "xcrypto/lib/key_share.mdk"
+  expectAll [
+    expectEqual
+      (Ok [True, True, True, True])
+      (map
+        (decls =>
+          map
+            (name => any (d => declLabel d == name) decls)
+            ["agree", "shared", "sharedCheck", "keyShareOf"])
+        (parseOf path)),
+    expectEqual (Ok []) (tableFree path),
+  ]
+
+-- # A `KeyShare`, a `PeerShare` and a `SharedSecret` cannot be compared, shown, interpolated, hashed, added or ordered
+
+misuseSource : String
+misuseSource =
+  r"""import lib.key_share.{KeyShare, PeerShare, SharedSecret}
+
+sameKey : KeyShare -> KeyShare -> Bool
+sameKey k l = k == l
+
+shownKey : KeyShare -> String
+shownKey k = debug k
+
+interpolatedKey : KeyShare -> String
+interpolatedKey k = "\{k}"
+
+hashedKey : KeyShare -> Int
+hashedKey k = hash k
+
+summedKey : KeyShare -> KeyShare -> KeyShare
+summedKey k l = k + l
+
+orderedKey : KeyShare -> KeyShare -> Bool
+orderedKey k l = k < l
+
+samePeer : PeerShare -> PeerShare -> Bool
+samePeer p q = p == q
+
+shownPeer : PeerShare -> String
+shownPeer p = debug p
+
+interpolatedPeer : PeerShare -> String
+interpolatedPeer p = "\{p}"
+
+hashedPeer : PeerShare -> Int
+hashedPeer p = hash p
+
+summedPeer : PeerShare -> PeerShare -> PeerShare
+summedPeer p q = p + q
+
+orderedPeer : PeerShare -> PeerShare -> Bool
+orderedPeer p q = p < q
+
+sameSecret : SharedSecret -> SharedSecret -> Bool
+sameSecret s t = s == t
+
+shownSecret : SharedSecret -> String
+shownSecret s = debug s
+
+interpolatedSecret : SharedSecret -> String
+interpolatedSecret s = "\{s}"
+
+hashedSecret : SharedSecret -> Int
+hashedSecret s = hash s
+
+summedSecret : SharedSecret -> SharedSecret -> SharedSecret
+summedSecret s t = s + t
+
+orderedSecret : SharedSecret -> SharedSecret -> Bool
+orderedSecret s t = s < t
+"""
+
+-- | The use the module is for, which must check clean in the same tree.
+honestSource : String
+honestSource =
+  r"""import bytes.{Bytes}
+import lib.key_share.{Group, SharedSecret, agree, keyShareOf, peerShareOf}
+import lib.refusal.{Refusal}
+
+exchange : Group -> Bytes -> Bytes -> Result Refusal SharedSecret
+exchange group k q = do
+  key <- keyShareOf group k
+  peer <- peerShareOf group q
+  agree key peer
+"""
+
+test "must-refuse: ==, debug, interpolation, hash, + and < of a KeyShare, a PeerShare and a SharedSecret fail medaka check" = mustRefuse
+  (forbiddenInterfaces ++ arithmeticInterfaces)
+  MustRefuse {
+    target = "key_share",
+    deps = ["refusal", "words", "x25519", "field25519", "p256", "field_p256"],
+    types = ["KeyShare", "PeerShare", "SharedSecret"],
+    misuse = misuseSource,
+    honest = honestSource,
+  }

@@ -15,9 +15,8 @@
    the largest `Int`. `explicitNonce iv explicit` is the nonce of a TLS 1.2
    AES-128-GCM record: `iv` xored with 4 zero bytes and then the 8 `explicit`
    bytes, refused with `WrongLength` for any other length of `explicit`.
-   `extractShared salt k u` is `lib.hkdf.extractWith salt`
-   of X25519(`k`, `u`), or `Err ZeroSharedSecret` when that value is all
-   zero. `mac key message` is the 32-byte HMAC-SHA-256 tag; a tag that is
+   `extractShared salt secret` is `lib.hkdf.extractWith salt` of the 32 bytes
+   of an agreed `SharedSecret` of `lib.key_share`. `mac key message` is the 32-byte HMAC-SHA-256 tag; a tag that is
    sent, such as the verify_data of a TLS Finished, is public.
    `macVerify key message tag` and `ivMatches iv bytes` are equality with
    given bytes as a `Bool`. `ivFromBytes bytes` is an `Iv` of exactly 12
@@ -49,17 +48,15 @@
    are the one place each bit is branched on, the declassification points, in
    wrappers the audit does not enter.
 
-   `extractShared` branches on the bit `lib.x25519.zeroCheck` gives for the
-   shared secret: a second declassification point of the bit that
-   `lib.x25519.sharedSecret` branches on, for the same reason. The bit says
-   only that the peer sent a low-order point, which the abort RFC 8446
-   § 7.4.2 requires tells the peer anyway. It is the one export outside the
-   audited path: the probe runs `scalarMult` into `extractWith` instead.
+   `extractShared` branches on nothing: the verdict on the shared secret is
+   `lib.key_share.agree`'s, the one place it is declassified, so that a
+   `SharedSecret` that reaches here is one `agree` accepted, or one a probe
+   made with `lib.key_share.shared`.
 
    Each secret-bearing entry carries `@noinline`, so an audit finds its
    frame. `xcrypto/test/constant_time_derive_test.mdk` runs the audit over
    `xcrypto/test/ct/derive_probe.mdk`, which taints a `Prk`, a salt and a
-   private key and calls every entry but the four wrappers and
+   private key of each group and calls every entry but the four wrappers and
    `ivFromBytes`, whose only branch is on the public length of its argument
    and which `xcrypto/test/ct/prf_probe.mdk` calls. It expands a
    `TrafficKey` of each `Aead` and seals under each through `lib.aead`. -}
@@ -69,9 +66,9 @@ import crypto.hmac.{HmacSha256Key, hmacSha256Key, hmacSha256WithKey}
 import lib.aead.{Aead, TrafficKey, keyLength, trafficKeyFromBytes}
 import lib.chacha20_poly1305.{AeadNonce, aeadNonceFromBytes}
 import lib.hkdf.{Prk, expand, extractWith, prkFromBytes}
+import lib.key_share.{SharedSecret, sharedSecretBytes}
 import lib.refusal.{Refusal(..), exactLength}
 import lib.words.{equalBit}
-import lib.x25519.{PrivateKey, PublicKey, scalarMult, zeroCheck}
 import u32 as U32
 
 {- | A record protection IV: 12 bytes. -}
@@ -185,19 +182,11 @@ explicitNonce iv explicit = do
   bytes <- exactLength "explicit nonce" explicitLength explicit
   maskedNonce iv (explicitByte bytes)
 
-{- | `extractWith salt` of the X25519 shared secret of `k` and the peer's
-   `u`, or `Err ZeroSharedSecret` when that secret is all zero
-   (RFC 8446 § 7.4.2). The branch on the bit `zeroCheck` returns is a
-   declassification point, the same bit `lib.x25519.sharedSecret` branches
-   on. -}
+{- | `extractWith salt` of the bytes of the shared secret. -}
+@noinline
 export
-extractShared : Prk -> PrivateKey -> PublicKey -> Result Refusal Prk
-extractShared salt k u =
-  let shared = scalarMult k u
-  if zeroCheck shared == 1 then
-    Err ZeroSharedSecret
-  else
-    Ok (extractWith salt shared)
+extractShared : Prk -> SharedSecret -> Prk
+extractShared salt secret = extractWith salt (sharedSecretBytes secret)
 
 {- | The 32-byte HMAC-SHA-256 tag of `message` under `key`: the
    verify_data of a Finished to SEND, which is public once sent. A

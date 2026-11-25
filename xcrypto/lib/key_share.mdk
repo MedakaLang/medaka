@@ -1,0 +1,212 @@
+{- | The ECDHE of one TLS handshake over X25519 or P-256: a `Group`, our
+   private share of it, the peer's checked share, and the shared secret, made
+   in one wrapper, so that no caller holds a private key, a peer's value or a
+   secret as `Bytes` and the key schedule never decides what a refused
+   exchange is.
+
+   `keyShareOf group bytes` is our private share of `group`. For X25519 it
+   is exactly 32 bytes, `lib.x25519.privateKeyFromBytes`'s own rule. For
+   P-256 it is exactly 64 bytes, two 32-byte candidates for the scalar: the
+   share keeps the first whose `lib.p256.scalarCheck` is 1, so that the
+   scalar is uniform on `[1, n - 1]` with no reduction modulo `n` (FIPS 186-5
+   describes generation by testing candidates, cited from memory), and it is
+   an `Err` when neither is, which happens with probability below 2^-64 for
+   uniform bytes. The verdict of a candidate that was refused says nothing of
+   the one kept. `shareGroup` names the group, and `publicShare` gives the
+   bytes the peer receives: 32 for X25519, the 65 bytes `04 || X || Y` for
+   P-256.
+
+   `peerShareOf group bytes` is the peer's share of `group` made from the
+   bytes a ClientHello or ServerHello carried: for X25519 exactly 32 bytes,
+   as `lib.x25519.publicKeyFromBytes` takes them, and for P-256 the 65-byte
+   uncompressed point `lib.p256.publicKeyFromBytes` validates. Every other
+   length, byte, coordinate and point is its `Err`.
+
+   `shared k p` is the product of the two with no check of the result, as
+   `lib.x25519.scalarMult` and `lib.p256.scalarMult` are; `sharedCheck` is 1
+   when it is usable and 0 for an X25519 secret that is all zero (RFC 8446
+   § 7.4.2), a P-256 product at infinity, and a key share and a peer's share
+   of two groups, which gives no product at all. `agree k p` is `shared k p`
+   when `sharedCheck` says 1, and the refusal of the first failing check
+   (`ZeroSharedSecret`, `SharedPointAtInfinity`, `GroupMismatch`) when not:
+   the one place the verdict of the exchange is branched on. A caller that
+   keeps the secret from a refused exchange cannot, since `SharedSecret`
+   comes only from `shared` and `agree`. `sharedSecretBytes` gives the 32
+   bytes of the secret, for `lib.derive` and `lib.prf` alone: the X25519
+   output, or the x-coordinate with its leading zeros (RFC 8446 § 7.4.2).
+
+   `KeyShare`, `PeerShare` and `SharedSecret` have no `impl`, no `deriving`
+   and no exported constructor: `==`, `debug`, string interpolation and
+   `hash` of one do not type check, and nothing makes one from bytes but
+   `keyShareOf`, `peerShareOf` and `shared`.
+
+   # Constant time
+
+   The private share and the shared secret are secret. The group, the
+   peer's share, every length and the shape of each type are public, so the
+   only branches in `shared`, `sharedCheck`, `sharedSecretBytes` and
+   `publicShare` are on which group a value is of, and each arm calls the
+   audited entry of its own module. `sharedCheck` is the audited verdict
+   entry: `lib.x25519.zeroCheck` or `lib.p256.infinityCheck` negated by an
+   `Int` xor with 1, with no branch on the bit (an `Int` subtraction checks
+   for overflow, which is a branch on the secret). `agree` is the one
+   declassification point of the exchange: it branches on the bit
+   `sharedCheck` returns, which says only that the secret is unusable (a
+   low-order point from an X25519 peer, a P-256 product at infinity), and
+   the abort RFC 8446 § 7.4.2 requires tells the peer that anyway. `keyShareOf` for P-256 branches on
+   `scalarCheck` of each candidate, a declassification of the range verdict
+   of a candidate. An attacker learns from it that a candidate was refused
+   and nothing of the one kept; for X25519 it branches on the public length
+   only. The audit never calls `agree`, nor `keyShareOf Secp256r1` with a
+   tainted input: `xcrypto/test/ct/derive_probe.mdk` and
+   `xcrypto/test/ct/prf_probe.mdk` make an X25519 share from tainted bytes
+   and a P-256 share from public bytes, and run `shared` into
+   `lib.derive.extractShared` and `lib.prf.masterSecret`. A tainted P-256
+   private key reaches `lib.p256.scalarMult` through
+   `xcrypto/test/ct/p256_probe.mdk`, so the P-256 arm of `shared` is held by
+   that row and by the one call of the arm with public values. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.p256 as P
+import lib.refusal.{Refusal(..), exactLength}
+import lib.x25519 as X
+
+{- | The groups of the key exchange: X25519 (RFC 7748) and secp256r1, P-256
+   (RFC 8446 § 4.2.7). -}
+public export data Group = X25519 | Secp256r1 deriving (Eq, Debug)
+
+{- | Our private share of one group. -}
+-- Two groups' private keys, not a success and a failure.
+-- lint-disable-next-line rule-clone-type
+export data KeyShare = X25519Key X.PrivateKey | P256Key P.PrivateKey
+
+{- | The peer's public share of one group, checked for it. -}
+-- lint-disable-next-line rule-clone-type
+export data PeerShare = X25519Peer X.PublicKey | P256Peer P.PublicKey
+
+{- | The shared secret of an exchange, or what stands for none when the two
+   shares are of different groups. -}
+export data SharedSecret =
+  | X25519Secret Bytes
+  | P256Secret P.SharedPoint
+  | NoSecret
+
+-- The bytes of an X25519 private key, of an X25519 public key and of a
+-- shared secret, and of a P-256 private key and its candidates.
+x25519Length : Int
+x25519Length = 32
+
+p256CandidatesLength : Int
+p256CandidatesLength = 64
+
+-- The name a refusal gives a group.
+groupName : Group -> String
+groupName X25519 = "X25519"
+groupName Secp256r1 = "P-256"
+
+-- The group of a peer's share.
+peerGroup : PeerShare -> Group
+peerGroup (X25519Peer _) = X25519
+peerGroup (P256Peer _) = Secp256r1
+
+-- The candidate scalar in the first 32 bytes of `bytes`, or in the last 32.
+firstCandidate : Bytes -> Result Refusal P.PrivateKey
+firstCandidate bytes = P.privateKeyFromBytes (B.take x25519Length bytes)
+
+secondCandidate : Bytes -> Result Refusal P.PrivateKey
+secondCandidate bytes = P.privateKeyFromBytes (B.drop x25519Length bytes)
+
+{- | Our private share of `group` from `bytes`: 32 bytes for X25519, 64 for
+   P-256 (two candidates, the first in `[1, n - 1]` kept), an `Err` for any
+   other length, and for P-256 when neither candidate is in range. -}
+@noinline
+export
+keyShareOf : Group -> Bytes -> Result Refusal KeyShare
+keyShareOf X25519 bytes = map X25519Key (X.privateKeyFromBytes bytes)
+keyShareOf Secp256r1 bytes = do
+  candidates <- exactLength
+    "P-256 private key candidates"
+    p256CandidatesLength
+    bytes
+  first <- firstCandidate candidates
+  second <- secondCandidate candidates
+  if P.scalarCheck first == 1 then
+    Ok (P256Key first)
+  else if P.scalarCheck second == 1 then
+    Ok (P256Key second)
+  else
+    Err (OutOfRange "the number of P-256 private key candidates in range" 1 2 0)
+
+{- | The group `k` is a share of. -}
+export
+shareGroup : KeyShare -> Group
+shareGroup (X25519Key _) = X25519
+shareGroup (P256Key _) = Secp256r1
+
+{- | The bytes of the public share of `k`: 32 for X25519, `04 || X || Y` of 65
+   for P-256. -}
+@noinline
+export
+publicShare : KeyShare -> Bytes
+publicShare (X25519Key k) = X.publicKeyBytes (X.publicKey k)
+publicShare (P256Key k) = P.publicKeyBytes (P.publicKey k)
+
+{- | The peer's share of `group` from `bytes`: 32 bytes for X25519, a 65-byte
+   point on the curve for P-256, the `Err` of the first check `bytes` fails
+   for any other. -}
+@noinline
+export
+peerShareOf : Group -> Bytes -> Result Refusal PeerShare
+peerShareOf X25519 bytes = map X25519Peer (X.publicKeyFromBytes bytes)
+peerShareOf Secp256r1 bytes = map P256Peer (P.publicKeyFromBytes bytes)
+
+-- The 32 bytes of a secret that stands for none.
+noSecretBytes : Bytes
+noSecretBytes = B.fromArrayAssumeByteDomain (arrayMake x25519Length 0)
+
+{- | The product of `k` and `p`, with no check of it: see `sharedCheck`.
+   `agree` is the call a key schedule makes. -}
+@noinline
+export
+shared : KeyShare -> PeerShare -> SharedSecret
+shared (X25519Key k) (X25519Peer u) = X25519Secret (X.scalarMult k u)
+shared (P256Key k) (P256Peer q) = P256Secret (P.scalarMult k q)
+shared (X25519Key _) (P256Peer _) = NoSecret
+shared (P256Key _) (X25519Peer _) = NoSecret
+
+{- | The audited verdict of `agree`: 1 when `secret` is usable, 0 when it is
+   an X25519 secret that is all zero, a P-256 product at infinity, or the
+   product of two shares of different groups. -}
+@noinline
+export
+sharedCheck : SharedSecret -> Int
+sharedCheck (X25519Secret bytes) = bitXor 1 (X.zeroCheck bytes)
+sharedCheck (P256Secret point) = bitXor 1 (P.infinityCheck point)
+sharedCheck NoSecret = 0
+
+-- The refusal for the exchange of `k` and `p` when `sharedCheck` says 0.
+refusalOf : KeyShare -> PeerShare -> Refusal
+refusalOf (X25519Key _) (X25519Peer _) = ZeroSharedSecret
+refusalOf (P256Key _) (P256Peer _) = SharedPointAtInfinity
+refusalOf k p =
+  GroupMismatch (groupName (shareGroup k)) (groupName (peerGroup p))
+
+{- | The shared secret of `k` and `p`, or the refusal of an exchange that
+   gives none (RFC 8446 § 7.4.2): `ZeroSharedSecret` for an X25519 secret
+   that is all zero, `SharedPointAtInfinity` for a P-256 product at
+   infinity, `GroupMismatch` for shares of two groups. The branch on the bit
+   `sharedCheck` returns is the declassification point of the exchange. -}
+export
+agree : KeyShare -> PeerShare -> Result Refusal SharedSecret
+agree k p =
+  let secret = shared k p
+  if sharedCheck secret == 1 then Ok secret else Err (refusalOf k p)
+
+{- | The 32 bytes of `secret`, for `lib.derive` and `lib.prf`: the X25519
+   output, or the P-256 x-coordinate with its leading zeros. -}
+@noinline
+export
+sharedSecretBytes : SharedSecret -> Bytes
+sharedSecretBytes (X25519Secret bytes) = bytes
+sharedSecretBytes (P256Secret point) = P.sharedPointX point
+sharedSecretBytes NoSecret = noSecretBytes

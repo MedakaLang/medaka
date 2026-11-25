@@ -33,8 +33,9 @@
    a secret as `Bytes`, no audited bit, no verdict `...Matches` but
    `serverFinishedMatches`, no constructor of a key, a nonce or an IV from
    bytes, nor `prf`'s `masterOfShared`, `masterCheck`, `masterMatches` and
-   `serverFinishedCheck`, and not `lib.{chacha20, poly1305, words,
-   field25519}`. `importerAllow` adds names for one module alone: `mac`,
+   `serverFinishedCheck`, nor `key_share`'s `shared`, `sharedCheck` and
+   `sharedSecretBytes`, and not `lib.{chacha20, poly1305, words, field25519,
+   x25519, p256, field_p256}`. `importerAllow` adds names for one module alone: `mac`,
    whose tag is the expected value of a Finished, for
    `lib/key_schedule.mdk`, which returns it as an opaque `VerifyData`, and
    `clientVerifyData`, the tag a Finished sends, for `lib/engine.mdk`. The
@@ -253,14 +254,17 @@ fenceAllow = [
   ),
   ("xcrypto.lib.chacha20_poly1305", ["AeadNonce"]),
   (
-    "xcrypto.lib.x25519",
+    "xcrypto.lib.key_share",
     [
-      "PrivateKey",
-      "PublicKey",
-      "privateKeyFromBytes",
-      "publicKeyFromBytes",
-      "publicKeyBytes",
-      "publicKey",
+      "Group",
+      "KeyShare",
+      "PeerShare",
+      "SharedSecret",
+      "keyShareOf",
+      "shareGroup",
+      "publicShare",
+      "peerShareOf",
+      "agree",
     ],
   ),
   (

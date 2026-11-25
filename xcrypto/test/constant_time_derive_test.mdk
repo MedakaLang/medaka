@@ -3,10 +3,10 @@
    The row audits `lib.derive` over `xcrypto/test/ct/derive_probe.mdk`, as
    `lib.derive`, `lib.hkdf`, `crypto.hmac`, `crypto.sha256`, `lib.aead`,
    `lib.chacha20_poly1305`, `lib.chacha20`, `lib.aes_gcm`, `lib.ghash`,
-   `lib.aes`, `lib.x25519`, `lib.field25519`, `lib.words` and `u32`, at `O0`
-   and `O2`. `u64` is not audited: every function of an audited module is a
+   `lib.aes`, `lib.key_share`, `lib.x25519`, `lib.field25519`, `lib.p256`,
+   `lib.field_p256`, `lib.words` and `u32`, at `O0` and `O2`. `u64` is not audited: every function of an audited module is a
    root of the division arm, and `u64.decimal` divides by a non-literal
-   radix. The probe taints a PRK, a salt and an X25519 private key, and the
+   radix. The probe taints a PRK, a salt and an X25519 private key share, and the
    `Iv`, the `TrafficKey` of each `Aead` and the `MacKey` derived from the
    PRK carry the taint. Both levels must be clean, every
    taint line non-zero (the harness fails the audit otherwise), the
@@ -38,12 +38,20 @@ import lib.derive.{
   expandMacKey,
   expandTrafficKey,
   explicitNonce,
+  extractShared,
   mac,
   recordNonce,
 }
 import lib.hkdf.{Prk, expand, extractWith, prkFromBytes}
+import lib.key_share.{
+  Group(..),
+  keyShareOf,
+  peerShareOf,
+  publicShare,
+  shared,
+  sharedCheck,
+}
 import lib.refusal.{Refusal}
-import lib.x25519.{privateKeyFromBytes, publicKeyFromBytes, scalarMult}
 import string.{join, replaceOnce}
 import test.{Expectation, expectAll}
 import test_process.{underRoot}
@@ -73,8 +81,11 @@ deriveProbe () = Probe {
     "lib.aes_gcm",
     "lib.ghash",
     "lib.aes",
+    "lib.key_share",
     "lib.x25519",
     "lib.field25519",
+    "lib.p256",
+    "lib.field_p256",
     "lib.words",
     "u32",
   ],
@@ -154,12 +165,27 @@ messageLines p m = [
   "out bad.\{intToString m} 0",
 ]
 
-sharedLine : Prk -> Int -> Result Refusal String
-sharedLine salt seed = do
-  key <- privateKeyFromBytes (bytes 3 32)
-  peer <- publicKeyFromBytes (peerOf seed)
-  out <- expand (extractWith salt (scalarMult key peer)) (infoOf 13) 32
-  Ok (outLine "shared.\{intToString seed}" out)
+-- | The probe's `out` lines for the shared secrets of the seed `seed`: the
+-- X25519 verdict, public share and extracted secret, then the verdict and
+-- extracted secret of the P-256 shares of seeds `seed - 1` and `seed`.
+sharedLines : Prk -> Int -> Result Refusal (List String)
+sharedLines salt seed = do
+  key <- keyShareOf X25519 (bytes 3 32)
+  peer <- peerShareOf X25519 (peerOf seed)
+  let secret = shared key peer
+  out <- expand (extractShared salt secret) (infoOf 13) 32
+  ours <- keyShareOf Secp256r1 (bytes (seed - 1) 64)
+  theirs <- keyShareOf Secp256r1 (bytes seed 64)
+  curvePeer <- peerShareOf Secp256r1 (publicShare theirs)
+  let curveSecret = shared ours curvePeer
+  curveOut <- expand (extractShared salt curveSecret) (infoOf 13) 32
+  Ok [
+    "out check.\{intToString seed} \{intToString (sharedCheck secret)}",
+    outLine "pub.\{intToString seed}" (publicShare key),
+    outLine "shared.\{intToString seed}" out,
+    "out check.p256.\{intToString seed} \{intToString (sharedCheck curveSecret)}",
+    outLine "p256shared.\{intToString seed}" curveOut,
+  ]
 
 {- | The probe's `out` lines computed in this process, over the same public
    inputs: what the declassified outputs of the tainted run must equal. -}
@@ -170,29 +196,32 @@ deriveOut = do
   nonces <- traverse (sequenceLines p) sequences
   explicits <- traverse (explicitLine p) explicitSeeds
   salt <- prkFromBytes (bytes 2 32)
-  shared <- sharedLine salt 4
+  sharedOut <- sharedLines salt 4
   extracted <- expand (extractWith salt (bytes 5 40)) (infoOf 13) 32
   Ok
     (flatMap identity infos
       ++ flatMap identity nonces
       ++ explicits
       ++ flatMap (messageLines p) messageLengths
-      ++ [shared, outLine "extract" extracted])
+      ++ sharedOut
+      ++ [outLine "extract" extracted])
 
 -- | The taint lines: 8 per `info`, 4 per sequence number, 2 per explicit
--- part, 4 per message, 2 for the shared secret and 2 for the plain extract.
+-- part, 4 per message; for the shared secrets 1 for the X25519 verdict, 2 for
+-- its public share, 2 for the X25519 extract and 2 for the P-256 extract
+-- (the P-256 verdict has none: its key is public); and 2 for the plain extract.
 taintLineCount : Int
 taintLineCount =
   8 * length infoLengths
     + 4 * length sequences
     + 2 * length explicitSeeds
     + 4 * length messageLengths
-    + 4
+    + 9
 
 {- | The probe ran the four expanders over each `info`, `recordNonce` over
    each sequence number, `mac` and `macCheck` over each message, and
-   `scalarMult` into `extractWith`, under a tainted PRK, salt and private
-   key. Both levels are clean, every taint line is non-zero, the collector
+   `shared` of each group into `extractShared`, under a tainted PRK, salt and
+   X25519 private key share. Both levels are clean, every taint line is non-zero, the collector
    did not run, and the declassified outputs equal the library's. -}
 test "Derive: the expanders, recordNonce, mac, the verdicts and extractWith over tainted secrets are clean at O0 and O2" =
   primitiveRow "Derive" (deriveProbe ()) deriveOut (Ok taintLineCount)
@@ -212,6 +241,9 @@ probeModules = [
   "lib/poly1305.mdk",
   "lib/x25519.mdk",
   "lib/field25519.mdk",
+  "lib/key_share.mdk",
+  "lib/p256.mdk",
+  "lib/field_p256.mdk",
   "lib/refusal.mdk",
 ]
 

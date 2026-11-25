@@ -62,14 +62,15 @@ import list.{lookup, reverse, sortBy}
 import string.{lines, split, startsWith, trim}
 import xcrypto.lib.derive.{mac, macVerify}
 import xcrypto.lib.hkdf.{Prk, prkMatches}
-import xcrypto.lib.refusal.{Refusal}
-import xcrypto.lib.x25519.{
-  PublicKey,
-  privateKeyFromBytes,
-  publicKey,
-  publicKeyBytes,
-  publicKeyFromBytes,
+import xcrypto.lib.key_share.{
+  Group(..),
+  PeerShare,
+  agree,
+  keyShareOf,
+  peerShareOf,
+  publicShare,
 }
+import xcrypto.lib.refusal.{Refusal}
 import x509.lib.names.{ServerIdentity}
 import xcrypto.lib.aead.{Aead}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
@@ -217,8 +218,8 @@ entropyFor label = B.concat (map block ["0", "1", "2"])
    bytes of `entropy`, or `None` when those bytes are no private key. -}
 export
 entropyPublic : Bytes -> Option Bytes
-entropyPublic entropy = match privateKeyFromBytes (B.drop 64 entropy)
-  Ok priv => Some (publicKeyBytes (publicKey priv))
+entropyPublic entropy = match keyShareOf X25519 (B.drop 64 entropy)
+  Ok priv => Some (publicShare priv)
   Err _ => None
 
 -- # The session
@@ -403,7 +404,7 @@ readMessage frame = mapErr CodecRefused (messageOf 32 frame)
 serverShare : List Int ->
   Bytes ->
   HandshakeMessage ->
-  Result ClientError (Aead, PublicKey)
+  Result ClientError (Aead, PeerShare)
 serverShare sent sessionId (ServerHelloMessage (ServerHello { legacySessionIdEcho = echo, cipherSuite = suite, extensions = exts })) =
   match find (s => s.suiteCode == suite) (filterMap tls13SuiteOf sent)
     None =>
@@ -425,7 +426,7 @@ serverShare sent sessionId (ServerHelloMessage (ServerHello { legacySessionIdEch
           else
             map
               (k => (agreed.suiteAead, k))
-              (mapErr KeyRefused (publicKeyFromBytes key))
+              (mapErr KeyRefused (peerShareOf X25519 key))
 serverShare _ _ (HelloRetryRequestMessage _) =
   Err (Unexpected "a HelloRetryRequest")
 serverShare _ _ _ = Err (Unexpected "not a ServerHello")
@@ -507,7 +508,8 @@ handshake s floor aeads identity entropy = do
   () <- alignedOr "bytes of the server follow the ServerHello in its record" s
   let afterHello =
     addMessage (addMessage emptyTranscript hello) serverHelloFrame.encoding
-  hs <- mapErr KeyRefused (handshakeSecret priv serverKey)
+  agreed <- mapErr KeyRefused (agree priv serverKey)
+  let hs = handshakeSecret agreed
   let clientHs =
     deriveSecret hs clientHandshakeTrafficLabel (transcriptHash afterHello)
   let serverHs =

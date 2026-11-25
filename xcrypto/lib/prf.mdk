@@ -9,13 +9,13 @@
    owned here: `extended master secret` (RFC 7627 § 4), `key expansion`
    (RFC 5246 § 6.3), `client finished` and `server finished` (§ 7.4.9).
 
-   `masterSecret k u sessionHash` is the 48-byte master secret of the X25519
-   shared secret of `k` and `u`, taken whole as the pre-master secret
-   (RFC 8422 § 5.10 keeps its leading zero bytes), over the `sessionHash` of
-   the handshake through the ClientKeyExchange (RFC 7627 § 4), or
-   `Err ZeroSharedSecret` when that secret is all zero. `masterOfShared` is
-   the same derivation from shared-secret bytes already in hand, the entry
-   the audit runs. `keyBlock aead master serverRandom clientRandom`
+   `masterSecret secret sessionHash` is the 48-byte master secret of the
+   agreed `SharedSecret` of `lib.key_share`, its 32 bytes taken whole as the
+   pre-master secret (RFC 8422 § 5.10 keeps its leading zero bytes), over the
+   `sessionHash` of the handshake through the ClientKeyExchange (RFC 7627
+   § 4). `masterOfShared` is the same derivation from shared-secret bytes in
+   hand, for the known-answer tests; `tls/lib` does not import it.
+   `keyBlock aead master serverRandom clientRandom`
    is `PRF(master, "key expansion", serverRandom ++ clientRandom)` (RFC 5246
    § 6.3) cut as the suite's record protection sets out: no MAC keys, then
    the client write key, the server write key, the client write fixed IV and
@@ -63,17 +63,15 @@
    `lib.words.isZero`, and branches on the two public lengths only.
    `masterMatches` and `serverFinishedMatches` are the one place each bit is
    branched on, the declassification points, in wrappers the audit does not
-   enter. `masterSecret` branches on the bit `lib.x25519.zeroCheck` gives for
-   the shared secret, a declassification point of the same bit that
-   `lib.derive.extractShared` and `lib.x25519.sharedSecret` branch on: it
-   says only that the peer sent a low-order point, which the abort on an
-   all-zero shared secret (RFC 7748 § 6 describes the check) tells the peer
-   anyway. The probe runs
-   `masterOfShared` on tainted bytes instead.
+   enter. `masterSecret` branches on nothing: the verdict on the shared
+   secret is `lib.key_share.agree`'s, the one place it is declassified, so
+   that a `SharedSecret` that reaches here is one `agree` accepted, or one a
+   probe made with `lib.key_share.shared`.
 
    Each secret-bearing entry carries `@noinline`, so an audit finds its
    frame. `xcrypto/test/constant_time_prf_test.mdk` runs the audit over
-   `xcrypto/test/ct/prf_probe.mdk`, which taints a shared secret and calls
+   `xcrypto/test/ct/prf_probe.mdk`, which makes an X25519 key share from
+   tainted bytes, takes its `shared` secret with a public peer, and calls
    every entry but the three wrappers, then reads each field of the
    `KeyBlock` it derives. -}
 import bytes.{Bytes, encodeUtf8}
@@ -82,9 +80,9 @@ import crypto.hmac.{HmacSha256Key, hmacSha256Key, hmacSha256WithKey}
 import lib.aead.{Aead(..), TrafficKey, keyLength, trafficKeyFromBytes}
 import lib.aes.{zeroBytes}
 import lib.derive.{Iv, ivFromBytes, ivLength}
-import lib.refusal.{Refusal(..)}
+import lib.key_share.{SharedSecret, sharedSecretBytes}
+import lib.refusal.{Refusal}
 import lib.words.{equalBit}
-import lib.x25519.{PrivateKey, PublicKey, scalarMult, zeroCheck}
 
 {- | The master secret: 48 bytes, with their HMAC key. -}
 export data MasterSecret = MasterSecret HmacSha256Key Bytes
@@ -150,8 +148,10 @@ exact result = resultOrPanic "prf" result
 masterOf : Bytes -> MasterSecret
 masterOf master = MasterSecret (hmacSha256Key master) master
 
-{- | The master secret of the shared secret `shared`, taken whole as the
-   pre-master secret, over `sessionHash` (RFC 7627 § 4). -}
+{- | The master secret of the shared-secret bytes `shared`, taken whole as the
+   pre-master secret, over `sessionHash` (RFC 7627 § 4). It is not on the fence
+   of `tls/lib`: it takes any bytes, which the known-answer tests of a fixed
+   pre-master secret need and `SharedSecret` cannot give. -}
 @noinline
 export
 masterOfShared : Bytes -> Bytes -> MasterSecret
@@ -163,19 +163,13 @@ masterOfShared shared sessionHash =
       sessionHash
       masterSecretLength)
 
-{- | The master secret of the X25519 shared secret of `k` and `u`, or
-   `Err ZeroSharedSecret` when that secret is all zero (the check of RFC 7748
-   § 6).
-   The branch on the bit `zeroCheck` returns is a declassification point, the
-   same bit `lib.x25519.sharedSecret` branches on. -}
+{- | The master secret of the agreed shared secret, over `sessionHash`: the
+   derivation of `masterOfShared` from its bytes. -}
+@noinline
 export
-masterSecret : PrivateKey -> PublicKey -> Bytes -> Result Refusal MasterSecret
-masterSecret k u sessionHash =
-  let shared = scalarMult k u
-  if zeroCheck shared == 1 then
-    Err ZeroSharedSecret
-  else
-    Ok (masterOfShared shared sessionHash)
+masterSecret : SharedSecret -> Bytes -> MasterSecret
+masterSecret secret sessionHash =
+  masterOfShared (sharedSecretBytes secret) sessionHash
 
 {- | The key block of `master` for the suites of `aead` (RFC 5246 § 6.3, RFC
    7905 § 2, RFC 5288 § 3): `keyBlockLength aead` bytes, 88 or 40, of the PRF

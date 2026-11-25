@@ -8,7 +8,9 @@
    `n + 1`, `2^256 - 1`, low and high Hamming weight, byte patterns) and of
    points (`G`, `2G`, `-G`, `(0, sqrt b)`, two multiples of `G` by pattern
    scalars). A product the oracle calls infinity must give the infinity bit
-   and `Err SharedPointAtInfinity`, any other its x-coordinate. Every refusal
+   and `Err SharedPointAtInfinity`, any other its x-coordinate; `sharedPointX`
+   of the product is that same x for every other and 32 zero bytes for
+   infinity. Every refusal
    class of `publicKeyFromBytes` is graded beside an accepted point, and
    each answer is also held to `vartime.ec.pointFromSec1`'s, whose checks
    come in the same order.
@@ -69,6 +71,7 @@ import lib.p256.{
   publicKeyFromBytes,
   scalarCheck,
   scalarMult,
+  sharedPointX,
   sharedSecret,
 }
 import lib.refusal.{Refusal(..)}
@@ -232,24 +235,31 @@ publicFindings (name, k) = match privateKeyFromBytes k
       None => uncompressed (zeros 32) (zeros 32)
     mismatch "\{name} G" (publicKeyBytes (publicKey key) == want)
 
--- | The findings of `scalarMult` and `sharedSecret` of `k` and `Q` against
--- the oracle's `k Q`.
+-- | The findings of `scalarMult`, `sharedPointX` and `sharedSecret` of `k` and
+-- `Q` against the oracle's `k Q`.
 multFindings : (String, Bytes) -> (String, Point) -> List String
 multFindings (kName, k) (qName, q) =
   let name = "\{kName} * \{qName}"
   match (privateKeyFromBytes k, publicKeyFromBytes (encoded q))
     (Ok key, Ok peer) =>
-      let bit = infinityCheck (scalarMult key peer)
+      let product = scalarMult key peer
+      let bit = infinityCheck product
       let answer = sharedSecret key peer
       match oracleMult k q
         Some pt =>
           mismatch "\{name}: the infinity bit is set" (bit == 0)
             ++ mismatch "\{name}: the shared x differs" (answer == Ok (xOf pt))
+            ++ mismatch
+              "\{name}: sharedPointX differs from sharedSecret's bytes"
+              (Ok (sharedPointX product) == answer)
         None =>
           mismatch "\{name}: the infinity bit is clear" (bit == 1)
             ++ mismatch
               "\{name}: infinity was not refused"
               (answer == Err SharedPointAtInfinity)
+            ++ mismatch
+              "\{name}: sharedPointX is not zero for infinity"
+              (sharedPointX product == zeros 32)
     _ => ["\{name}: a key or the point was refused"]
 
 test "the grid holds scalars from n up, a zero and points" = expectAll [

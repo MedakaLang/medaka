@@ -3,7 +3,8 @@
    counter outside its range, a number that must be odd and is not, a byte
    that is not the one a format requires, a number too large to hold in an
    `Int` that is not below its bound, a point that is not on its curve, an
-   encoding that is not DER, a shared point at infinity. `NotOdd` and
+   encoding that is not DER, a shared point at infinity, a key share and a
+   peer's share of two different groups. `NotOdd` and
    `NotDer` are raised only in `vartime/`; `WrongByte`, `NotBelow` and
    `NotOnCurve` in `vartime/` and in `lib/p256.mdk`.
 
@@ -33,6 +34,7 @@ public export data Refusal =
   | NotOnCurve String
   | NotDer String
   | SharedPointAtInfinity
+  | GroupMismatch String String
   deriving (Eq, Debug)
 
 -- | `n` with its noun: `1 byte`, `32 bytes`.
@@ -55,6 +57,8 @@ impl Display Refusal where
   display (NotOnCurve curve) = "the point is not on \{curve}"
   display (NotDer reason) = "not DER: \{reason}"
   display SharedPointAtInfinity = "the shared point is the point at infinity"
+  display (GroupMismatch ours theirs) =
+    "the key share is for \{ours}, the peer's share for \{theirs}"
 
 {- | `bytes` itself when it holds exactly `wanted` bytes, else a
    `WrongLength` that names `what`, `wanted` and the length it saw. -}

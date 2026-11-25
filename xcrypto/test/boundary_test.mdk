@@ -1847,9 +1847,9 @@ expectedLib : List String
 expectedLib = [
   "lib/aead.mdk", "lib/aes.mdk", "lib/aes_gcm.mdk", "lib/chacha20.mdk",
   "lib/chacha20_poly1305.mdk", "lib/derive.mdk", "lib/field25519.mdk",
-  "lib/field_p256.mdk", "lib/ghash.mdk", "lib/hkdf.mdk", "lib/p256.mdk",
-  "lib/poly1305.mdk", "lib/prf.mdk", "lib/refusal.mdk", "lib/words.mdk",
-  "lib/x25519.mdk"
+  "lib/field_p256.mdk", "lib/ghash.mdk", "lib/hkdf.mdk", "lib/key_share.mdk",
+  "lib/p256.mdk", "lib/poly1305.mdk", "lib/prf.mdk", "lib/refusal.mdk",
+  "lib/words.mdk", "lib/x25519.mdk"
 ]
 
 -- | The modules `xcrypto/vartime` holds, relative to `xcrypto/`; a module

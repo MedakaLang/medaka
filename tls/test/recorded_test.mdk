@@ -45,10 +45,7 @@ import test.{
   fail,
 }
 import u8 as U8
-import xcrypto.lib.x25519.{
-  privateKeyFromBytes,
-  publicKeyFromBytes,
-}
+import xcrypto.lib.key_share.{Group(..), agree, keyShareOf, peerShareOf}
 import xcrypto.lib.aead.{Aead(..)}
 import lib.alert.{AlertDescription(..)}
 import x509.lib.certificate.{
@@ -437,9 +434,10 @@ clientHandshakeGrade recording seed = do
   (_, serverHello) <- recordAt 0 recording.server
   let helloMessage = hello.fragment
   let share = B.drop (B.length serverHello.fragment - 32) serverHello.fragment
-  priv <- fromResult (privateKeyFromBytes (B.drop 64 seed))
-  server <- fromResult (publicKeyFromBytes share)
-  hs <- fromResult (handshakeSecret priv server)
+  priv <- fromResult (keyShareOf X25519 (B.drop 64 seed))
+  server <- fromResult (peerShareOf X25519 share)
+  agreed <- fromResult (agree priv server)
+  let hs = handshakeSecret agreed
   let secret =
     deriveSecret
       hs

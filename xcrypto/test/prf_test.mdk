@@ -76,8 +76,8 @@ import lib.prf.{
   serverFinishedCheck,
   serverFinishedMatches,
 }
+import lib.key_share.{Group(..), agree, keyShareOf, peerShareOf}
 import lib.refusal.{Refusal(..)}
-import lib.x25519.{privateKeyFromBytes, publicKeyFromBytes}
 import test.{
   Expectation, expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue
 }
@@ -369,15 +369,17 @@ exchangeMasterHex : String
 exchangeMasterHex =
   "9b7d71ebd1cb49bbb45c0619c66e4214a3fd9e5c237e8ef6aac93d80469a2e11e3662a3b7bc1cd159aebf23fd5ecd398"
 
-test "masterSecret is the master secret of the X25519 shared secret, and refuses an all-zero one" =
+test "masterSecret is the master secret of the X25519 shared secret, and agree refuses an all-zero one" =
   let derived = do
-    k <- privateKeyFromBytes (pattern 3 32)
-    u <- publicKeyFromBytes peer
-    masterSecret k u sessionHash
+    k <- keyShareOf X25519 (pattern 3 32)
+    u <- peerShareOf X25519 peer
+    secret <- agree k u
+    Ok (masterSecret secret sessionHash)
   let zero = do
-    k <- privateKeyFromBytes (pattern 3 32)
-    u <- publicKeyFromBytes (B.fromArrayAssumeByteDomain (arrayMake 32 0))
-    masterSecret k u sessionHash
+    k <- keyShareOf X25519 (pattern 3 32)
+    u <- peerShareOf X25519 (B.fromArrayAssumeByteDomain (arrayMake 32 0))
+    secret <- agree k u
+    Ok (masterSecret secret sessionHash)
   expectAll [
     expectEqual
       (Ok True)
@@ -513,6 +515,9 @@ test "must-refuse: ==, debug, interpolation and hash of a MasterSecret and a Key
       "poly1305",
       "x25519",
       "field25519",
+      "key_share",
+      "p256",
+      "field_p256",
       "words",
       "refusal",
     ],
