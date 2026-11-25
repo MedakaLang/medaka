@@ -187,9 +187,12 @@ public export data LinkCounts = LinkCounts {
 -- instances, and names the package's digest and the library modules the
 -- program loads. Every reference is checked against the package interface before
 -- any bytecode is emitted. [stdlibRoot] is the directory the loader read the
--- library modules from.
+-- library modules from and [fingerprint] the fingerprint of its sources
+-- (`stdlibFingerprint`): the program's library bodies are lowered from them, so
+-- a package built from other sources is refused before anything is lowered.
 export
 prepareLinkedVm : PackageInterface ->
+  String ->
   String ->
   List (String, String) ->
   DriveOutputs ->
@@ -197,8 +200,9 @@ prepareLinkedVm : PackageInterface ->
   ProgramFacts ->
   (List Decl, List (String, List Decl)) ->
   Result String (PreparedVm, LinkCounts)
-prepareLinkedVm pkg stdlibRoot paths outputs runtime facts (core, unstamped) =
+prepareLinkedVm pkg fingerprint stdlibRoot paths outputs runtime facts (core, unstamped) =
   do
+    _ <- refuseOtherSources pkg fingerprint
     let modules = stampModulePaths paths unstamped
     _ <- refuseShadowingModules pkg stdlibRoot paths modules
     let externFacts =
@@ -280,6 +284,18 @@ prepareLinkedVm pkg stdlibRoot paths outputs runtime facts (core, unstamped) =
         kept = links.kept,
       },
     )
+
+-- The program's library bodies are lowered from the stdlib sources that hash to
+-- [fingerprint]; constructor ordinals and layouts are derived from them again
+-- here, so a package built from other sources would disagree with the program
+-- with no row to show it.
+refuseOtherSources : PackageInterface -> String -> Result String Unit
+refuseOtherSources pkg fingerprint =
+  if pkg.identity.fingerprint == fingerprint then
+    Ok ()
+  else
+    Err
+      "the package was built from other stdlib sources than the program is lowered against: package fingerprint \{pkg.identity.fingerprint}, sources fingerprint \{fingerprint}"
 
 -- A program module with the id of a package module would bind to the
 -- package's code of that name, so it is refused unless it was read from the

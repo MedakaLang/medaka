@@ -112,6 +112,7 @@ support.symbol_encoding
 support.symbol_origin
 support.timer
 support.util
+tools.package_build
 tools.vm_report
 tools.vm_run
 types.capability_manifest

@@ -14,9 +14,10 @@ import driver.loader.{
 }
 import driver.diagnostics.{siblingPairsOf}
 import entries.entry_support.{failWith, desugarPair}
-import tools.package_build.{packageModules, packageEntrySource, buildPackage}
+import tools.package_build.{
+  packageModules, packageEntrySource, buildPackage, stdlibFingerprint
+}
 import backend.package_interface.{encodeInterface}
-import backend.package_identity_sexp.{hash}
 import list.{last}
 import string.{join}
 
@@ -84,10 +85,7 @@ build runtimeP coreP stdlibRoot out = do
       elab.erCore
       stamped
       (factsOfElab elab)
-  sources <- traverse
-    ((_, path, _) => readFile path)
-    (filter ((_, path, _) => path /= stdinEntry) loaded)
-  let fingerprint = hash (join "\n" (rsrc :: csrc :: sources))
+  fingerprint <- stdlibFingerprint root rsrc csrc
   artifact <- buildPackage
     fingerprint
     (desugaredPrelude rsrc)

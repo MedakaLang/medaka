@@ -42,7 +42,7 @@ splitFixturePrefix : String
 splitFixturePrefix = "vm_split_fixtures/"
 
 ledgerClasses : List String
-ledgerClasses = ["C1", "C2", "C3", "C4", "C5", "C6"]
+ledgerClasses = ["C1", "C2", "C3", "C4", "C5", "C6", "P1"]
 
 parseLedger : String -> List (String, String)
 parseLedger text =
@@ -386,12 +386,30 @@ packageOutput : String ->
   String ->
   List String ->
   <Exec, Env "MEDAKA_ROOT"> Result String PackageResult
-packageOutput interfacePath nativePath entry arguments =
-  let spawned =
-    boundedVerbSeconds
-      300
-      (underRoot "test/bin/vm_split_main")
-      (["package", interfacePath, nativePath, entry, "--"] ++ arguments)
+packageOutput = packageOutputVia []
+
+-- As `packageOutput`, with [launcher] in front of the oracle's command line.
+packageOutputVia : List String ->
+  String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, Env "MEDAKA_ROOT"> Result String PackageResult
+packageOutputVia launcher interfacePath nativePath entry arguments =
+  let spawned = match launcher
+    [] =>
+      boundedVerbSeconds
+        300
+        (underRoot "test/bin/vm_split_main")
+        (["package", interfacePath, nativePath, entry, "--"] ++ arguments)
+    command :: leading =>
+      boundedVerbSeconds
+        300
+        command
+        (leading
+          ++ [underRoot "test/bin/vm_split_main"]
+          ++ ["package", interfacePath, nativePath, entry, "--"]
+          ++ arguments)
   match spawned
     Err reason => Err reason
     Ok (0, out, err) =>
@@ -680,16 +698,60 @@ packageCorpusVerdict dir built ledgerText splitNames typedNames =
         typedInstanceFloor
         (count (r => r.instanceKeys > 0) typedRuns))
 
+-- A tree root whose stdlib has one line more in list.mdk, with the runtime
+-- and the host's C main of this tree (timestamps kept, so a host built from
+-- this tree's runtime is not stale for it).
+changedRoot : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String String
+changedRoot dir name = do
+  let root = "\{dir}/\{name}"
+  _ <- spawnOk "mkdir" ["-p", "\{root}/test/vm"]
+  _ <- spawnOk "cp" ["-rp", underRoot "stdlib", "\{root}/stdlib"]
+  _ <- spawnOk "cp" ["-rp", underRoot "runtime", "\{root}/runtime"]
+  _ <- spawnOk "cp" [
+    "-p",
+    underRoot "test/vm/package_run.c",
+    underRoot "test/vm/split_run.c",
+    "\{root}/test/vm",
+  ]
+  text <- readFile "\{root}/stdlib/list.mdk"
+  _ <- writeFile "\{root}/stdlib/list.mdk" (text ++ "\n-- one line more\n")
+  Ok root
+
+spawnOk : String -> List String -> <Exec> Result String Unit
+spawnOk command arguments = match boundedVerb command arguments
+  Ok (0, _, _) => Ok ()
+  Ok (code, _, err) => Err "\{command} exit \{code}: \{trim err}"
+  Err reason => Err reason
+
 -- A package of the stdlib with one line more in list.mdk: another digest.
 changedPackage : String ->
   <Exec, IO, FileRead, FileWrite> Result String BuiltPackage
 changedPackage dir = do
-  let copy = "\{dir}/stdlib-changed"
-  (status, _, err) <- boundedVerb "cp" ["-r", underRoot "stdlib", copy]
-  _ <- if status == 0 then Ok () else Err "cp exit \{status}: \{trim err}"
-  text <- readFile "\{copy}/list.mdk"
-  _ <- writeFile "\{copy}/list.mdk" (text ++ "\n-- one line more\n")
-  makePackage copy "\{dir}/package-changed"
+  root <- changedRoot dir "changed-root"
+  makePackage "\{root}/stdlib" "\{dir}/package-changed"
+
+-- A program lowered against a stdlib whose sources are not the ones the
+-- package was built from is refused before anything is lowered, naming both
+-- fingerprints. The package is [built]'s, the program's tree is the changed one.
+otherSources : String ->
+  BuiltPackage ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+otherSources dir built =
+  let fixture = "\{splitFixtureRoot ()}/port_02"
+  let outcome = do
+    root <- changedRoot dir "other-sources-root"
+    arguments <- fixtureArguments fixture
+    packageOutputVia
+      ["env", "MEDAKA_ROOT=\{root}"]
+      built.interfacePath
+      built.nativePath
+      "\{fixture}/entry.mdk"
+      arguments
+  expectErrContains
+    "built from other stdlib sources than the program is lowered against: package fingerprint "
+    outcome
 
 -- A program compiled against [built]'s interface and loaded on the host of a
 -- package with another digest is refused by the loader, naming both.
@@ -767,6 +829,7 @@ packageArmVerdict dir = match (
       packageCorpusVerdict dir built ledgerText (sort splitNames) typedNames,
     ),
     ("another digest", digestMismatch dir built),
+    ("other stdlib sources", otherSources dir built),
     (
       "row of another arity",
       rowMutation

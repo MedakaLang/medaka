@@ -354,3 +354,50 @@ test "a package row of another arity is not linked and is refused when called" =
 
 test "the library types a program's constructors belong to" =
   expectEqual ["lib.Box"] (libraryTypeNames libs program)
+
+-- A specialised copy or a lifted local of a library function stays in bytecode
+-- when code that stays reaches it, so what it names counts as named by
+-- bytecode; one that nothing retained reaches is dead, and so is what it names.
+copyNaming : String -> String -> CBind
+copyNaming copy name =
+  fn copy [p "x"] (CApp (local "f") [CVar name AGlobal] undecided)
+
+linkingCopies : List CBind -> List String -> LibraryLinks
+linkingCopies copies calls =
+  classifyLibraryBindings
+    libs
+    packageHas
+    (CProgram
+      ([idFn, answer, reader, spare, wrapper] ++ copies ++ [callerOf calls])
+      []
+      []
+      []
+      []
+      linkFacts)
+
+test "an absent row a retained specialised copy or lifted local names is refused" = expectAll
+  [
+    expectEqual
+      ["lib.reader: not exported, referenced by $specialize$2:id"]
+      (linkingCopies
+        [copyNaming "$specialize$2:id" "reader"]
+        ["$specialize$2:id"]).refused,
+    expectEqual
+      ["lib.reader: not exported, referenced by go$lib$0$lb"]
+      (linkingCopies
+        [
+          copyNaming "$specialize$2:id" "go$lib$0$lb",
+          copyNaming "go$lib$0$lb" "reader",
+        ]
+        ["$specialize$2:id"]).refused,
+  ]
+
+test "an absent row only a copy nothing retained reaches names is dead" = expectAll
+  [
+    expectEqual
+      []
+      (linkingCopies [copyNaming "$specialize$2:id" "reader"] []).refused,
+    expectEqual
+      (1, 1, 0, 2, 0)
+      (counts (linkingCopies [copyNaming "$specialize$2:id" "reader"] [])),
+  ]

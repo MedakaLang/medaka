@@ -1,5 +1,5 @@
 # META
-source_lines=194
+source_lines=212
 stages=DESUGAR,MARK
 # SOURCE
 -- A library package, lowered and emitted from its modules alone: no entry, no
@@ -17,6 +17,7 @@ import backend.llvm_emit.{
   emitPackage, makeEmitInput, withNoInlineFns, PackageEmission(..)
 }
 import backend.package_identity.{planPackageIdentity, renderIdentityDefect}
+import backend.package_identity_sexp.{hash}
 import backend.package_interface.{PackageInterface(..), interfaceDigest}
 import backend.package_plan.{PackagePlan(..)}
 import ir.core_ir.{CProgram}
@@ -50,6 +51,23 @@ packageModules root = do
           Some mid => [mid]
           None => [])
         paths))
+
+-- The fingerprint of the stdlib under [root]: the hash of `runtime.mdk` and
+-- `core.mdk` (their texts [rsrc] and [csrc]) and of every other package
+-- module's source in module-id order. A package carries it in its identity, and
+-- a program is lowered against a package only when the sources it is lowered
+-- from hash to the same value, so both sides derive it here.
+export
+stdlibFingerprint : String ->
+  String ->
+  String ->
+  <FileRead> Result String String
+stdlibFingerprint root rsrc csrc = do
+  ids <- packageModules root
+  sources <- traverse
+    (mid => readFile "\{root}/\{replaceAll "." "/" mid}.mdk")
+    (filter (/= "core") ids)
+  Ok (hash (join "\n" (rsrc :: csrc :: sources)))
 
 -- The source of the one-line-per-module entry a loader needs to reach [ids]; `core`
 -- is the auto-prelude and is not imported. Aliased, because a bare dotted import
@@ -207,6 +225,7 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "runtimeDomain" false))))
 (DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitPackage" false) (mem "makeEmitInput" false) (mem "withNoInlineFns" false) (mem "PackageEmission" true))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "planPackageIdentity" false) (mem "renderIdentityDefect" false))))
+(DUse false (UseGroup ("backend" "package_identity_sexp") ((mem "hash" false))))
 (DUse false (UseGroup ("backend" "package_interface") ((mem "PackageInterface" true) (mem "interfaceDigest" false))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "PackagePlan" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" false))))
@@ -218,6 +237,8 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DData Public "PackageArtifact" () ((variant "PackageArtifact" (ConNamed (field "nativeText" (TyCon "String")) (field "packageInterface" (TyCon "PackageInterface"))))) ())
 (DTypeSig true "packageModules" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "packageModules" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkFiles") (EVar "root"))) (ELam ((PVar "paths")) (EApp (EVar "Ok") (EApp (EVar "sort") (EApp (EApp (EVar "flatMap") (ELam ((PVar "path")) (EMatch (EApp (EApp (EVar "moduleIdOf") (EVar "root")) (EVar "path")) (arm (PCon "Some" (PVar "mid")) () (EListLit (EVar "mid"))) (arm (PCon "None") () (EListLit))))) (EVar "paths")))))))
+(DTypeSig true "stdlibFingerprint" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DFunDef false "stdlibFingerprint" ((PVar "root") (PVar "rsrc") (PVar "csrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "packageModules") (EVar "root"))) (ELam ((PVar "ids")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (ELam ((PVar "mid")) (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk")))))) (EApp (EApp (EVar "filter") (ELam ((PVar "_s")) (EBinOp "/=" (EVar "_s") (ELit (LString "core"))))) (EVar "ids")))) (ELam ((PVar "sources")) (EApp (EVar "Ok") (EApp (EVar "hash") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EVar "rsrc") (EBinOp "::" (EVar "csrc") (EVar "sources")))))))))))
 (DTypeSig true "packageEntrySource" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "packageEntrySource" ((PVar "ids")) (EBinOp "++" (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "map") (ELam ((PVar "pair")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "pair")))) (ELit (LString " as P"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "pair"))))) (ELit (LString ""))))) (EApp (EVar "indexed") (EApp (EApp (EVar "filter") (ELam ((PVar "_s")) (EBinOp "/=" (EVar "_s") (ELit (LString "core"))))) (EVar "ids"))))) (ELit (LString "\n"))))
 (DTypeSig false "moduleIdOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -252,6 +273,7 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "runtimeDomain" false))))
 (DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitPackage" false) (mem "makeEmitInput" false) (mem "withNoInlineFns" false) (mem "PackageEmission" true))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "planPackageIdentity" false) (mem "renderIdentityDefect" false))))
+(DUse false (UseGroup ("backend" "package_identity_sexp") ((mem "hash" false))))
 (DUse false (UseGroup ("backend" "package_interface") ((mem "PackageInterface" true) (mem "interfaceDigest" false))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "PackagePlan" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" false))))
@@ -263,6 +285,8 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DData Public "PackageArtifact" () ((variant "PackageArtifact" (ConNamed (field "nativeText" (TyCon "String")) (field "packageInterface" (TyCon "PackageInterface"))))) ())
 (DTypeSig true "packageModules" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "packageModules" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkFiles") (EVar "root"))) (ELam ((PVar "paths")) (EApp (EVar "Ok") (EApp (EVar "sort") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "path")) (EMatch (EApp (EApp (EVar "moduleIdOf") (EVar "root")) (EVar "path")) (arm (PCon "Some" (PVar "mid")) () (EListLit (EVar "mid"))) (arm (PCon "None") () (EListLit))))) (EVar "paths")))))))
+(DTypeSig true "stdlibFingerprint" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DFunDef false "stdlibFingerprint" ((PVar "root") (PVar "rsrc") (PVar "csrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "packageModules") (EVar "root"))) (ELam ((PVar "ids")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (ELam ((PVar "mid")) (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk")))))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "_s")) (EBinOp "/=" (EVar "_s") (ELit (LString "core"))))) (EVar "ids")))) (ELam ((PVar "sources")) (EApp (EVar "Ok") (EApp (EMethodRef "hash") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EVar "rsrc") (EBinOp "::" (EVar "csrc") (EVar "sources")))))))))))
 (DTypeSig true "packageEntrySource" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "packageEntrySource" ((PVar "ids")) (EBinOp "++" (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "pair")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "pair")))) (ELit (LString " as P"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "pair"))))) (ELit (LString ""))))) (EApp (EVar "indexed") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "_s")) (EBinOp "/=" (EVar "_s") (ELit (LString "core"))))) (EVar "ids"))))) (ELit (LString "\n"))))
 (DTypeSig false "moduleIdOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))

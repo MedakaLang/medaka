@@ -11807,11 +11807,13 @@ gDispLabel m = "gdisp_" ++ m
 -- nothing for any other member.
 emitGDispFor : Emit -> DispGroup -> String -> Unit
 emitGDispFor e grp name =
-  if dispRootOf grp == name then
-    tmcGroupMarkers e name (dispMembersOf grp)
+  if hasGroupDefine grp name then
+    if dispRootOf grp == name then tmcGroupMarkers e name (dispMembersOf grp)
     emitGDispGroup e grp name
-  else if contains name (dispEntriesOf grp) then
-    emitGDispGroup e grp name
+
+hasGroupDefine : DispGroup -> String -> Bool
+hasGroupDefine grp name =
+  dispRootOf grp == name || contains name (dispEntriesOf grp)
 
 -- emit the whole group define as `@mdk_<entry>` with the entry member's real
 -- params, starting at that member's block.  U = max member arity shared slots;
@@ -14286,7 +14288,12 @@ emitPackage libs input plan cp = do
     mapErr (joinWith "; ") (planPackage plan cp)
   let rows =
     filter
-      (row => hasStandaloneDefine plan.dispGroups row.coreName)
+      (row =>
+        optionOr
+          True
+          (map
+            (grp => hasGroupDefine grp row.coreName)
+            (dispGroupOf plan.dispGroups row.coreName)))
       (exportRowsFor libs package)
   let instances = instanceRowsFor libs package
   let inits = packageInitialisers libs plan
@@ -14312,13 +14319,6 @@ emitPackage libs input plan cp = do
 
 packageInitSymbol : Int -> String
 packageInitSymbol k = "mdk_pkg_init_\{intToString k}"
-
--- A non-entry member of a dispatch group is emitted inside its root's define
--- and has no symbol of its own (`emitGDispFor`).
-hasStandaloneDefine : List DispGroup -> String -> Bool
-hasStandaloneDefine groups name = match dispGroupOf groups name
-  None => True
-  Some grp => dispRootOf grp == name || contains name (dispEntriesOf grp)
 
 packageInitialisers : List String -> EmitPlan -> List (String, Option String)
 packageInitialisers libs plan =

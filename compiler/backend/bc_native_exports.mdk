@@ -1,6 +1,7 @@
 import backend.bc_emit_state.{EmitFault(..), EmitState, reference}
 import backend.bc_frames.{layoutFunction}
 import backend.bc_object.{Reference(..)}
+import backend.package_plan.{bindingKind, PackageBindingKind(..)}
 import frontend.ast.{Pat(..), RecPatField(..), Route(..)}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CGuard(..), CImplBody(..),
@@ -11,7 +12,7 @@ import ir.core_ir.{
 import ir.core_walk.{foldExpr}
 import map as M
 import set as Elems
-import list.{reverse}
+import list.{reverse, partition}
 import string as S
 import support.ordmap.{omLookup}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
@@ -134,7 +135,7 @@ classifyLibraryBindings libs missing (program@(CProgram binds _ _ _ _ facts)) =
       (acc (referrer, ref) =>
         if M.has ref acc then acc else M.set ref referrer acc)
       empty
-      (outsideRefPairs libs program)
+      (retainedRefPairs libs program)
   let verdicts =
     flatMap (bind => libraryVerdict libs missing facts referrers bind) binds
   LibraryLinks {
@@ -188,33 +189,45 @@ libraryVerdict libs missing facts referrers (CBind name clauses _ _) =
     Some (ModuleOrigin mid source) =>
       if not (isLibrary libs mid) then
         []
-      else
-        let defects = missing (mid, source, physicalArity clauses)
-        if isEmpty defects then
-          [if acceptedShape facts name clauses then Linked name else Kept]
-        else if startsWithDigit source then
-          [Synthesized]
-        else match M.get name referrers
-          Some referrer =>
-            [Refused "\{S.join "; " defects}, referenced by \{referrer}"]
-          None => [Dead]
-    Some (GeneratedOrigin family _) => match (
-      generatedSource facts family name,
-      family,
-    )
-      (Some mid, "dictionary-worker") =>
-        if isLibrary libs mid then [Specialised] else []
-      (Some mid, "lifted-local") => if isLibrary libs mid then [Lifted] else []
-      _ => []
+      else match bindingKind name clauses
+        Err faults =>
+          if startsWithDigit source then
+            [Synthesized]
+          else
+            [Refused (S.join "; " faults)]
+        Ok kind =>
+          let defects = missing (mid, source, rowArity kind)
+          if isEmpty defects then
+            [if acceptedShape facts name clauses then Linked name else Kept]
+          else if startsWithDigit source then
+            [Synthesized]
+          else match M.get name referrers
+            Some referrer =>
+              [Refused "\{S.join "; " defects}, referenced by \{referrer}"]
+            None => [Dead]
+    Some (GeneratedOrigin _ _) => match libraryCopy libs facts name
+      Some "dictionary-worker" => [Specialised]
+      Some _ => [Lifted]
+      None => []
     _ => []
 
--- The arity a package row records for a binding: what it is selected at.
-physicalArity : List CClause -> Int
-physicalArity clauses = match layoutFunction clauses
-  Ok frame => frame.argumentCount
-  Err _ => match clauses
-    (CClause pats _) :: _ => length pats
-    [] => 0
+-- The arity a package row records for a binding of this kind.
+rowArity : PackageBindingKind -> Int
+rowArity (PackageFunction arity) = arity
+rowArity PackageGlobal = 0
+
+-- The family of a copy of a library binding that stays in bytecode, a
+-- `dictionary-worker` or a `lifted-local`.
+libraryCopy : List String -> DeclFacts -> String -> Option String
+libraryCopy libs facts name = match originOf facts name
+  Some (GeneratedOrigin family _) => do
+    mid <- generatedSource facts family name
+    if isLibrary libs mid
+      && elem family ["dictionary-worker", "lifted-local"] then
+      Some family
+    else
+      None
+  _ => None
 
 startsWithDigit : String -> Bool
 startsWithDigit name =
@@ -285,6 +298,37 @@ censusBlockers libs program =
   filter
     (item => item.rule == "C5" || elem item.key refs)
     (censusItems libs program)
+
+-- Each name code that stays in bytecode mentions, with the binding or instance
+-- key that mentions it: code outside L, and the copies of library bindings that
+-- such code reaches, transitively. A copy nothing retained reaches is dead.
+retainedRefPairs : List String -> CProgram -> List (String, String)
+retainedRefPairs libs (program@(CProgram binds _ _ _ _ facts)) =
+  let copies =
+    flatMap
+      ((CBind name clauses _ _) =>
+        if isSome (libraryCopy libs facts name) then
+          [(name, clausesRefs clauses)]
+        else
+          [])
+      binds
+  reachCopies (outsideRefPairs libs program) copies
+
+-- [pairs] and, below them, the references of each pending copy a name in
+-- [pairs] mentions, and so on until no further copy is mentioned.
+reachCopies : List (String, String) ->
+  List (String, List String) ->
+  List (String, String)
+reachCopies pairs pending =
+  let reached = Elems.fromList (map snd pairs)
+  let (hit, rest) = partition ((name, _) => Elems.has name reached) pending
+  pairs
+    ++ (if isEmpty hit then
+      []
+    else
+      reachCopies
+        (flatMap ((name, refs) => map (ref => (name, ref)) refs) hit)
+        rest)
 
 -- Every name code outside L mentions: bindings, instance keys and constructors.
 outsideRefs : List String -> CProgram -> List String

@@ -1,10 +1,11 @@
 # META
-source_lines=477
+source_lines=521
 stages=DESUGAR,MARK
 # SOURCE
 import backend.bc_emit_state.{EmitFault(..), EmitState, reference}
 import backend.bc_frames.{layoutFunction}
 import backend.bc_object.{Reference(..)}
+import backend.package_plan.{bindingKind, PackageBindingKind(..)}
 import frontend.ast.{Pat(..), RecPatField(..), Route(..)}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CGuard(..), CImplBody(..),
@@ -15,7 +16,7 @@ import ir.core_ir.{
 import ir.core_walk.{foldExpr}
 import map as M
 import set as Elems
-import list.{reverse}
+import list.{reverse, partition}
 import string as S
 import support.ordmap.{omLookup}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
@@ -138,7 +139,7 @@ classifyLibraryBindings libs missing (program@(CProgram binds _ _ _ _ facts)) =
       (acc (referrer, ref) =>
         if M.has ref acc then acc else M.set ref referrer acc)
       empty
-      (outsideRefPairs libs program)
+      (retainedRefPairs libs program)
   let verdicts =
     flatMap (bind => libraryVerdict libs missing facts referrers bind) binds
   LibraryLinks {
@@ -192,33 +193,45 @@ libraryVerdict libs missing facts referrers (CBind name clauses _ _) =
     Some (ModuleOrigin mid source) =>
       if not (isLibrary libs mid) then
         []
-      else
-        let defects = missing (mid, source, physicalArity clauses)
-        if isEmpty defects then
-          [if acceptedShape facts name clauses then Linked name else Kept]
-        else if startsWithDigit source then
-          [Synthesized]
-        else match M.get name referrers
-          Some referrer =>
-            [Refused "\{S.join "; " defects}, referenced by \{referrer}"]
-          None => [Dead]
-    Some (GeneratedOrigin family _) => match (
-      generatedSource facts family name,
-      family,
-    )
-      (Some mid, "dictionary-worker") =>
-        if isLibrary libs mid then [Specialised] else []
-      (Some mid, "lifted-local") => if isLibrary libs mid then [Lifted] else []
-      _ => []
+      else match bindingKind name clauses
+        Err faults =>
+          if startsWithDigit source then
+            [Synthesized]
+          else
+            [Refused (S.join "; " faults)]
+        Ok kind =>
+          let defects = missing (mid, source, rowArity kind)
+          if isEmpty defects then
+            [if acceptedShape facts name clauses then Linked name else Kept]
+          else if startsWithDigit source then
+            [Synthesized]
+          else match M.get name referrers
+            Some referrer =>
+              [Refused "\{S.join "; " defects}, referenced by \{referrer}"]
+            None => [Dead]
+    Some (GeneratedOrigin _ _) => match libraryCopy libs facts name
+      Some "dictionary-worker" => [Specialised]
+      Some _ => [Lifted]
+      None => []
     _ => []
 
--- The arity a package row records for a binding: what it is selected at.
-physicalArity : List CClause -> Int
-physicalArity clauses = match layoutFunction clauses
-  Ok frame => frame.argumentCount
-  Err _ => match clauses
-    (CClause pats _) :: _ => length pats
-    [] => 0
+-- The arity a package row records for a binding of this kind.
+rowArity : PackageBindingKind -> Int
+rowArity (PackageFunction arity) = arity
+rowArity PackageGlobal = 0
+
+-- The family of a copy of a library binding that stays in bytecode, a
+-- `dictionary-worker` or a `lifted-local`.
+libraryCopy : List String -> DeclFacts -> String -> Option String
+libraryCopy libs facts name = match originOf facts name
+  Some (GeneratedOrigin family _) => do
+    mid <- generatedSource facts family name
+    if isLibrary libs mid
+      && elem family ["dictionary-worker", "lifted-local"] then
+      Some family
+    else
+      None
+  _ => None
 
 startsWithDigit : String -> Bool
 startsWithDigit name =
@@ -289,6 +302,37 @@ censusBlockers libs program =
   filter
     (item => item.rule == "C5" || elem item.key refs)
     (censusItems libs program)
+
+-- Each name code that stays in bytecode mentions, with the binding or instance
+-- key that mentions it: code outside L, and the copies of library bindings that
+-- such code reaches, transitively. A copy nothing retained reaches is dead.
+retainedRefPairs : List String -> CProgram -> List (String, String)
+retainedRefPairs libs (program@(CProgram binds _ _ _ _ facts)) =
+  let copies =
+    flatMap
+      ((CBind name clauses _ _) =>
+        if isSome (libraryCopy libs facts name) then
+          [(name, clausesRefs clauses)]
+        else
+          [])
+      binds
+  reachCopies (outsideRefPairs libs program) copies
+
+-- [pairs] and, below them, the references of each pending copy a name in
+-- [pairs] mentions, and so on until no further copy is mentioned.
+reachCopies : List (String, String) ->
+  List (String, List String) ->
+  List (String, String)
+reachCopies pairs pending =
+  let reached = Elems.fromList (map snd pairs)
+  let (hit, rest) = partition ((name, _) => Elems.has name reached) pending
+  pairs
+    ++ (if isEmpty hit then
+      []
+    else
+      reachCopies
+        (flatMap ((name, refs) => map (ref => (name, ref)) refs) hit)
+        rest)
 
 -- Every name code outside L mentions: bindings, instance keys and constructors.
 outsideRefs : List String -> CProgram -> List String
@@ -484,12 +528,13 @@ stmtRefs _ = []
 (DUse false (UseGroup ("backend" "bc_emit_state") ((mem "EmitFault" true) (mem "EmitState" false) (mem "reference" false))))
 (DUse false (UseGroup ("backend" "bc_frames") ((mem "layoutFunction" false))))
 (DUse false (UseGroup ("backend" "bc_object") ((mem "Reference" true))))
+(DUse false (UseGroup ("backend" "package_plan") ((mem "bindingKind" false) (mem "PackageBindingKind" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "Route" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true) (mem "DeclFacts" false) (mem "MethodEvidence" true) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "implOwner" false) (mem "isModuleMain" false) (mem "originModule" false) (mem "originOf" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("set") "Elems"))
-(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "partition" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "CoreSymbolOrigins" true) (mem "SymbolOrigin" true))))
@@ -504,7 +549,7 @@ stmtRefs _ = []
 (DData Public "LibraryLinks" () ((variant "LibraryLinks" (ConNamed (field "natives" (TyApp (TyCon "List") (TyCon "String"))) (field "refused" (TyApp (TyCon "List") (TyCon "String"))) (field "synthesized" (TyCon "Int")) (field "specialised" (TyCon "Int")) (field "lifted" (TyCon "Int")) (field "dead" (TyCon "Int")) (field "kept" (TyCon "Int"))))) ())
 (DData Private "LinkVerdict" () ((variant "Linked" (ConPos (TyCon "String"))) (variant "Refused" (ConPos (TyCon "String"))) (variant "Synthesized" (ConPos)) (variant "Specialised" (ConPos)) (variant "Lifted" (ConPos)) (variant "Dead" (ConPos)) (variant "Kept" (ConPos))) ())
 (DTypeSig true "classifyLibraryBindings" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "CProgram") (TyCon "LibraryLinks")))))
-(DFunDef false "classifyLibraryBindings" ((PVar "libs") (PVar "missing") (PAs "program" (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild (PVar "facts")))) (EBlock (DoLet false false (PVar "referrers") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "referrer") (PVar "ref"))) (EIf (EApp (EApp (EVar "M.has") (EVar "ref")) (EVar "acc")) (EVar "acc") (EApp (EApp (EApp (EVar "M.set") (EVar "ref")) (EVar "referrer")) (EVar "acc"))))) (EVar "empty")) (EApp (EApp (EVar "outsideRefPairs") (EVar "libs")) (EVar "program")))) (DoLet false false (PVar "verdicts") (EApp (EApp (EVar "flatMap") (ELam ((PVar "bind")) (EApp (EApp (EApp (EApp (EApp (EVar "libraryVerdict") (EVar "libs")) (EVar "missing")) (EVar "facts")) (EVar "referrers")) (EVar "bind")))) (EVar "binds"))) (DoExpr (ERecordCreate "LibraryLinks" ((fa "natives" (EApp (EApp (EVar "flatMap") (ELam ((PVar "v")) (EMatch (EVar "v") (arm (PCon "Linked" (PVar "name")) () (EListLit (EVar "name"))) (arm PWild () (EListLit))))) (EVar "verdicts"))) (fa "refused" (EApp (EApp (EVar "flatMap") (ELam ((PVar "v")) (EMatch (EVar "v") (arm (PCon "Refused" (PVar "message")) () (EListLit (EVar "message"))) (arm PWild () (EListLit))))) (EVar "verdicts"))) (fa "synthesized" (EApp (EApp (EVar "count") (EVar "isSynthesized")) (EVar "verdicts"))) (fa "specialised" (EApp (EApp (EVar "count") (EVar "isSpecialised")) (EVar "verdicts"))) (fa "lifted" (EApp (EApp (EVar "count") (EVar "isLifted")) (EVar "verdicts"))) (fa "dead" (EApp (EApp (EVar "count") (EVar "isDead")) (EVar "verdicts"))) (fa "kept" (EApp (EApp (EVar "count") (EVar "isKept")) (EVar "verdicts"))))))))
+(DFunDef false "classifyLibraryBindings" ((PVar "libs") (PVar "missing") (PAs "program" (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild (PVar "facts")))) (EBlock (DoLet false false (PVar "referrers") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "referrer") (PVar "ref"))) (EIf (EApp (EApp (EVar "M.has") (EVar "ref")) (EVar "acc")) (EVar "acc") (EApp (EApp (EApp (EVar "M.set") (EVar "ref")) (EVar "referrer")) (EVar "acc"))))) (EVar "empty")) (EApp (EApp (EVar "retainedRefPairs") (EVar "libs")) (EVar "program")))) (DoLet false false (PVar "verdicts") (EApp (EApp (EVar "flatMap") (ELam ((PVar "bind")) (EApp (EApp (EApp (EApp (EApp (EVar "libraryVerdict") (EVar "libs")) (EVar "missing")) (EVar "facts")) (EVar "referrers")) (EVar "bind")))) (EVar "binds"))) (DoExpr (ERecordCreate "LibraryLinks" ((fa "natives" (EApp (EApp (EVar "flatMap") (ELam ((PVar "v")) (EMatch (EVar "v") (arm (PCon "Linked" (PVar "name")) () (EListLit (EVar "name"))) (arm PWild () (EListLit))))) (EVar "verdicts"))) (fa "refused" (EApp (EApp (EVar "flatMap") (ELam ((PVar "v")) (EMatch (EVar "v") (arm (PCon "Refused" (PVar "message")) () (EListLit (EVar "message"))) (arm PWild () (EListLit))))) (EVar "verdicts"))) (fa "synthesized" (EApp (EApp (EVar "count") (EVar "isSynthesized")) (EVar "verdicts"))) (fa "specialised" (EApp (EApp (EVar "count") (EVar "isSpecialised")) (EVar "verdicts"))) (fa "lifted" (EApp (EApp (EVar "count") (EVar "isLifted")) (EVar "verdicts"))) (fa "dead" (EApp (EApp (EVar "count") (EVar "isDead")) (EVar "verdicts"))) (fa "kept" (EApp (EApp (EVar "count") (EVar "isKept")) (EVar "verdicts"))))))))
 (DTypeSig false "isSynthesized" (TyFun (TyCon "LinkVerdict") (TyCon "Bool")))
 (DFunDef false "isSynthesized" ((PCon "Synthesized")) (EVar "True"))
 (DFunDef false "isSynthesized" (PWild) (EVar "False"))
@@ -521,9 +566,12 @@ stmtRefs _ = []
 (DFunDef false "isKept" ((PCon "Kept")) (EVar "True"))
 (DFunDef false "isKept" (PWild) (EVar "False"))
 (DTypeSig false "libraryVerdict" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "LinkVerdict"))))))))
-(DFunDef false "libraryVerdict" ((PVar "libs") (PVar "missing") (PVar "facts") (PVar "referrers") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "ModuleOrigin" (PVar "mid") (PVar "source"))) () (EIf (EApp (EVar "not") (EApp (EApp (EVar "isLibrary") (EVar "libs")) (EVar "mid"))) (EListLit) (EBlock (DoLet false false (PVar "defects") (EApp (EVar "missing") (ETuple (EVar "mid") (EVar "source") (EApp (EVar "physicalArity") (EVar "clauses"))))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "defects")) (EListLit (EIf (EApp (EApp (EApp (EVar "acceptedShape") (EVar "facts")) (EVar "name")) (EVar "clauses")) (EApp (EVar "Linked") (EVar "name")) (EVar "Kept"))) (EIf (EApp (EVar "startsWithDigit") (EVar "source")) (EListLit (EVar "Synthesized")) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "referrers")) (arm (PCon "Some" (PVar "referrer")) () (EListLit (EApp (EVar "Refused") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.join") (ELit (LString "; "))) (EVar "defects")))) (ELit (LString ", referenced by "))) (EApp (EVar "$core.display") (EVar "referrer"))) (ELit (LString "")))))) (arm (PCon "None") () (EListLit (EVar "Dead")))))))))) (arm (PCon "Some" (PCon "GeneratedOrigin" (PVar "family") PWild)) () (EMatch (ETuple (EApp (EApp (EApp (EVar "generatedSource") (EVar "facts")) (EVar "family")) (EVar "name")) (EVar "family")) (arm (PTuple (PCon "Some" (PVar "mid")) (PLit (LString "dictionary-worker"))) () (EIf (EApp (EApp (EVar "isLibrary") (EVar "libs")) (EVar "mid")) (EListLit (EVar "Specialised")) (EListLit))) (arm (PTuple (PCon "Some" (PVar "mid")) (PLit (LString "lifted-local"))) () (EIf (EApp (EApp (EVar "isLibrary") (EVar "libs")) (EVar "mid")) (EListLit (EVar "Lifted")) (EListLit))) (arm PWild () (EListLit)))) (arm PWild () (EListLit))))
-(DTypeSig false "physicalArity" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Int")))
-(DFunDef false "physicalArity" ((PVar "clauses")) (EMatch (EApp (EVar "layoutFunction") (EVar "clauses")) (arm (PCon "Ok" (PVar "frame")) () (EFieldAccess (EVar "frame") "argumentCount")) (arm (PCon "Err" PWild) () (EMatch (EVar "clauses") (arm (PCons (PCon "CClause" (PVar "pats") PWild) PWild) () (EApp (EVar "length") (EVar "pats"))) (arm (PList) () (ELit (LInt 0)))))))
+(DFunDef false "libraryVerdict" ((PVar "libs") (PVar "missing") (PVar "facts") (PVar "referrers") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "ModuleOrigin" (PVar "mid") (PVar "source"))) () (EIf (EApp (EVar "not") (EApp (EApp (EVar "isLibrary") (EVar "libs")) (EVar "mid"))) (EListLit) (EMatch (EApp (EApp (EVar "bindingKind") (EVar "name")) (EVar "clauses")) (arm (PCon "Err" (PVar "faults")) () (EIf (EApp (EVar "startsWithDigit") (EVar "source")) (EListLit (EVar "Synthesized")) (EListLit (EApp (EVar "Refused") (EApp (EApp (EVar "S.join") (ELit (LString "; "))) (EVar "faults")))))) (arm (PCon "Ok" (PVar "kind")) () (EBlock (DoLet false false (PVar "defects") (EApp (EVar "missing") (ETuple (EVar "mid") (EVar "source") (EApp (EVar "rowArity") (EVar "kind"))))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "defects")) (EListLit (EIf (EApp (EApp (EApp (EVar "acceptedShape") (EVar "facts")) (EVar "name")) (EVar "clauses")) (EApp (EVar "Linked") (EVar "name")) (EVar "Kept"))) (EIf (EApp (EVar "startsWithDigit") (EVar "source")) (EListLit (EVar "Synthesized")) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "referrers")) (arm (PCon "Some" (PVar "referrer")) () (EListLit (EApp (EVar "Refused") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.join") (ELit (LString "; "))) (EVar "defects")))) (ELit (LString ", referenced by "))) (EApp (EVar "$core.display") (EVar "referrer"))) (ELit (LString "")))))) (arm (PCon "None") () (EListLit (EVar "Dead")))))))))))) (arm (PCon "Some" (PCon "GeneratedOrigin" PWild PWild)) () (EMatch (EApp (EApp (EApp (EVar "libraryCopy") (EVar "libs")) (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PLit (LString "dictionary-worker"))) () (EListLit (EVar "Specialised"))) (arm (PCon "Some" PWild) () (EListLit (EVar "Lifted"))) (arm (PCon "None") () (EListLit)))) (arm PWild () (EListLit))))
+(DTypeSig false "rowArity" (TyFun (TyCon "PackageBindingKind") (TyCon "Int")))
+(DFunDef false "rowArity" ((PCon "PackageFunction" (PVar "arity"))) (EVar "arity"))
+(DFunDef false "rowArity" ((PCon "PackageGlobal")) (ELit (LInt 0)))
+(DTypeSig false "libraryCopy" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "libraryCopy" ((PVar "libs") (PVar "facts") (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "GeneratedOrigin" (PVar "family") PWild)) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "generatedSource") (EVar "facts")) (EVar "family")) (EVar "name"))) (ELam ((PVar "mid")) (EIf (EBinOp "&&" (EApp (EApp (EVar "isLibrary") (EVar "libs")) (EVar "mid")) (EApp (EApp (EVar "elem") (EVar "family")) (EListLit (ELit (LString "dictionary-worker")) (ELit (LString "lifted-local"))))) (EApp (EVar "Some") (EVar "family")) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "startsWithDigit" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "startsWithDigit" ((PVar "name")) (EApp (EApp (EVar "elem") (EApp (EApp (EVar "S.take") (ELit (LInt 1))) (EVar "name"))) (EListLit (ELit (LString "0")) (ELit (LString "1")) (ELit (LString "2")) (ELit (LString "3")) (ELit (LString "4")) (ELit (LString "5")) (ELit (LString "6")) (ELit (LString "7")) (ELit (LString "8")) (ELit (LString "9")))))
 (DTypeSig true "libraryTypeNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String")))))
@@ -541,6 +589,10 @@ stmtRefs _ = []
 (DFunDef false "censusItems" ((PVar "libs") (PAs "program" (PCon "CProgram" (PVar "binds") PWild (PVar "ctorTypes") (PVar "impls") PWild (PVar "facts")))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "classifyBind") (EVar "libs")) (EVar "facts"))) (EVar "binds")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "classifyImpl") (EVar "libs")) (EVar "facts"))) (EVar "impls"))) (EApp (EApp (EApp (EApp (EVar "typeItems") (EVar "libs")) (EVar "facts")) (EVar "ctorTypes")) (EApp (EApp (EVar "outsideRefs") (EVar "libs")) (EVar "program")))))
 (DTypeSig true "censusBlockers" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "CensusItem")))))
 (DFunDef false "censusBlockers" ((PVar "libs") (PVar "program")) (EBlock (DoLet false false (PVar "refs") (EApp (EApp (EVar "outsideRefs") (EVar "libs")) (EVar "program"))) (DoExpr (EApp (EApp (EVar "filter") (ELam ((PVar "item")) (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "item") "rule") (ELit (LString "C5"))) (EApp (EApp (EVar "elem") (EFieldAccess (EVar "item") "key")) (EVar "refs"))))) (EApp (EApp (EVar "censusItems") (EVar "libs")) (EVar "program"))))))
+(DTypeSig false "retainedRefPairs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "retainedRefPairs" ((PVar "libs") (PAs "program" (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild (PVar "facts")))) (EBlock (DoLet false false (PVar "copies") (EApp (EApp (EVar "flatMap") (ELam ((PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EIf (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "libraryCopy") (EVar "libs")) (EVar "facts")) (EVar "name"))) (EListLit (ETuple (EVar "name") (EApp (EVar "clausesRefs") (EVar "clauses")))) (EListLit)))) (EVar "binds"))) (DoExpr (EApp (EApp (EVar "reachCopies") (EApp (EApp (EVar "outsideRefPairs") (EVar "libs")) (EVar "program"))) (EVar "copies")))))
+(DTypeSig false "reachCopies" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "reachCopies" ((PVar "pairs") (PVar "pending")) (EBlock (DoLet false false (PVar "reached") (EApp (EVar "Elems.fromList") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "pairs")))) (DoLet false false (PTuple (PVar "hit") (PVar "rest")) (EApp (EApp (EVar "partition") (ELam ((PTuple (PVar "name") PWild)) (EApp (EApp (EVar "Elems.has") (EVar "name")) (EVar "reached")))) (EVar "pending"))) (DoExpr (EBinOp "++" (EVar "pairs") (EIf (EApp (EVar "isEmpty") (EVar "hit")) (EListLit) (EApp (EApp (EVar "reachCopies") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "name") (PVar "refs"))) (EApp (EApp (EVar "map") (ELam ((PVar "ref")) (ETuple (EVar "name") (EVar "ref")))) (EVar "refs")))) (EVar "hit"))) (EVar "rest")))))))
 (DTypeSig false "outsideRefs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "outsideRefs" ((PVar "libs") (PVar "program")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "outsideRefPairs") (EVar "libs")) (EVar "program"))))
 (DTypeSig false "outsideRefPairs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -614,12 +666,13 @@ stmtRefs _ = []
 (DUse false (UseGroup ("backend" "bc_emit_state") ((mem "EmitFault" true) (mem "EmitState" false) (mem "reference" false))))
 (DUse false (UseGroup ("backend" "bc_frames") ((mem "layoutFunction" false))))
 (DUse false (UseGroup ("backend" "bc_object") ((mem "Reference" true))))
+(DUse false (UseGroup ("backend" "package_plan") ((mem "bindingKind" false) (mem "PackageBindingKind" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "Route" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true) (mem "DeclFacts" false) (mem "MethodEvidence" true) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "implOwner" false) (mem "isModuleMain" false) (mem "originModule" false) (mem "originOf" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("set") "Elems"))
-(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "partition" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "CoreSymbolOrigins" true) (mem "SymbolOrigin" true))))
@@ -634,7 +687,7 @@ stmtRefs _ = []
 (DData Public "LibraryLinks" () ((variant "LibraryLinks" (ConNamed (field "natives" (TyApp (TyCon "List") (TyCon "String"))) (field "refused" (TyApp (TyCon "List") (TyCon "String"))) (field "synthesized" (TyCon "Int")) (field "specialised" (TyCon "Int")) (field "lifted" (TyCon "Int")) (field "dead" (TyCon "Int")) (field "kept" (TyCon "Int"))))) ())
 (DData Private "LinkVerdict" () ((variant "Linked" (ConPos (TyCon "String"))) (variant "Refused" (ConPos (TyCon "String"))) (variant "Synthesized" (ConPos)) (variant "Specialised" (ConPos)) (variant "Lifted" (ConPos)) (variant "Dead" (ConPos)) (variant "Kept" (ConPos))) ())
 (DTypeSig true "classifyLibraryBindings" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "CProgram") (TyCon "LibraryLinks")))))
-(DFunDef false "classifyLibraryBindings" ((PVar "libs") (PVar "missing") (PAs "program" (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild (PVar "facts")))) (EBlock (DoLet false false (PVar "referrers") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "referrer") (PVar "ref"))) (EIf (EApp (EApp (EVar "M.has") (EVar "ref")) (EVar "acc")) (EVar "acc") (EApp (EApp (EApp (EVar "M.set") (EVar "ref")) (EVar "referrer")) (EVar "acc"))))) (EMethodRef "empty")) (EApp (EApp (EVar "outsideRefPairs") (EVar "libs")) (EVar "program")))) (DoLet false false (PVar "verdicts") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "bind")) (EApp (EApp (EApp (EApp (EApp (EVar "libraryVerdict") (EVar "libs")) (EVar "missing")) (EVar "facts")) (EVar "referrers")) (EVar "bind")))) (EVar "binds"))) (DoExpr (ERecordCreate "LibraryLinks" ((fa "natives" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "v")) (EMatch (EVar "v") (arm (PCon "Linked" (PVar "name")) () (EListLit (EVar "name"))) (arm PWild () (EListLit))))) (EVar "verdicts"))) (fa "refused" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "v")) (EMatch (EVar "v") (arm (PCon "Refused" (PVar "message")) () (EListLit (EVar "message"))) (arm PWild () (EListLit))))) (EVar "verdicts"))) (fa "synthesized" (EApp (EApp (EDictApp "count") (EVar "isSynthesized")) (EVar "verdicts"))) (fa "specialised" (EApp (EApp (EDictApp "count") (EVar "isSpecialised")) (EVar "verdicts"))) (fa "lifted" (EApp (EApp (EDictApp "count") (EVar "isLifted")) (EVar "verdicts"))) (fa "dead" (EApp (EApp (EDictApp "count") (EVar "isDead")) (EVar "verdicts"))) (fa "kept" (EApp (EApp (EDictApp "count") (EVar "isKept")) (EVar "verdicts"))))))))
+(DFunDef false "classifyLibraryBindings" ((PVar "libs") (PVar "missing") (PAs "program" (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild (PVar "facts")))) (EBlock (DoLet false false (PVar "referrers") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "referrer") (PVar "ref"))) (EIf (EApp (EApp (EVar "M.has") (EVar "ref")) (EVar "acc")) (EVar "acc") (EApp (EApp (EApp (EVar "M.set") (EVar "ref")) (EVar "referrer")) (EVar "acc"))))) (EMethodRef "empty")) (EApp (EApp (EVar "retainedRefPairs") (EVar "libs")) (EVar "program")))) (DoLet false false (PVar "verdicts") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "bind")) (EApp (EApp (EApp (EApp (EApp (EVar "libraryVerdict") (EVar "libs")) (EVar "missing")) (EVar "facts")) (EVar "referrers")) (EVar "bind")))) (EVar "binds"))) (DoExpr (ERecordCreate "LibraryLinks" ((fa "natives" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "v")) (EMatch (EVar "v") (arm (PCon "Linked" (PVar "name")) () (EListLit (EVar "name"))) (arm PWild () (EListLit))))) (EVar "verdicts"))) (fa "refused" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "v")) (EMatch (EVar "v") (arm (PCon "Refused" (PVar "message")) () (EListLit (EVar "message"))) (arm PWild () (EListLit))))) (EVar "verdicts"))) (fa "synthesized" (EApp (EApp (EDictApp "count") (EVar "isSynthesized")) (EVar "verdicts"))) (fa "specialised" (EApp (EApp (EDictApp "count") (EVar "isSpecialised")) (EVar "verdicts"))) (fa "lifted" (EApp (EApp (EDictApp "count") (EVar "isLifted")) (EVar "verdicts"))) (fa "dead" (EApp (EApp (EDictApp "count") (EVar "isDead")) (EVar "verdicts"))) (fa "kept" (EApp (EApp (EDictApp "count") (EVar "isKept")) (EVar "verdicts"))))))))
 (DTypeSig false "isSynthesized" (TyFun (TyCon "LinkVerdict") (TyCon "Bool")))
 (DFunDef false "isSynthesized" ((PCon "Synthesized")) (EVar "True"))
 (DFunDef false "isSynthesized" (PWild) (EVar "False"))
@@ -651,9 +704,12 @@ stmtRefs _ = []
 (DFunDef false "isKept" ((PCon "Kept")) (EVar "True"))
 (DFunDef false "isKept" (PWild) (EVar "False"))
 (DTypeSig false "libraryVerdict" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "LinkVerdict"))))))))
-(DFunDef false "libraryVerdict" ((PVar "libs") (PVar "missing") (PVar "facts") (PVar "referrers") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "ModuleOrigin" (PVar "mid") (PVar "source"))) () (EIf (EApp (EVar "not") (EApp (EApp (EVar "isLibrary") (EVar "libs")) (EVar "mid"))) (EListLit) (EBlock (DoLet false false (PVar "defects") (EApp (EVar "missing") (ETuple (EVar "mid") (EVar "source") (EApp (EVar "physicalArity") (EVar "clauses"))))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "defects")) (EListLit (EIf (EApp (EApp (EApp (EVar "acceptedShape") (EVar "facts")) (EVar "name")) (EVar "clauses")) (EApp (EVar "Linked") (EVar "name")) (EVar "Kept"))) (EIf (EApp (EVar "startsWithDigit") (EVar "source")) (EListLit (EVar "Synthesized")) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "referrers")) (arm (PCon "Some" (PVar "referrer")) () (EListLit (EApp (EVar "Refused") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.join") (ELit (LString "; "))) (EVar "defects")))) (ELit (LString ", referenced by "))) (EApp (EVar "$core.display") (EVar "referrer"))) (ELit (LString "")))))) (arm (PCon "None") () (EListLit (EVar "Dead")))))))))) (arm (PCon "Some" (PCon "GeneratedOrigin" (PVar "family") PWild)) () (EMatch (ETuple (EApp (EApp (EApp (EVar "generatedSource") (EVar "facts")) (EVar "family")) (EVar "name")) (EVar "family")) (arm (PTuple (PCon "Some" (PVar "mid")) (PLit (LString "dictionary-worker"))) () (EIf (EApp (EApp (EVar "isLibrary") (EVar "libs")) (EVar "mid")) (EListLit (EVar "Specialised")) (EListLit))) (arm (PTuple (PCon "Some" (PVar "mid")) (PLit (LString "lifted-local"))) () (EIf (EApp (EApp (EVar "isLibrary") (EVar "libs")) (EVar "mid")) (EListLit (EVar "Lifted")) (EListLit))) (arm PWild () (EListLit)))) (arm PWild () (EListLit))))
-(DTypeSig false "physicalArity" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Int")))
-(DFunDef false "physicalArity" ((PVar "clauses")) (EMatch (EApp (EVar "layoutFunction") (EVar "clauses")) (arm (PCon "Ok" (PVar "frame")) () (EFieldAccess (EVar "frame") "argumentCount")) (arm (PCon "Err" PWild) () (EMatch (EVar "clauses") (arm (PCons (PCon "CClause" (PVar "pats") PWild) PWild) () (EApp (EMethodRef "length") (EVar "pats"))) (arm (PList) () (ELit (LInt 0)))))))
+(DFunDef false "libraryVerdict" ((PVar "libs") (PVar "missing") (PVar "facts") (PVar "referrers") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "ModuleOrigin" (PVar "mid") (PVar "source"))) () (EIf (EApp (EVar "not") (EApp (EApp (EVar "isLibrary") (EVar "libs")) (EVar "mid"))) (EListLit) (EMatch (EApp (EApp (EVar "bindingKind") (EVar "name")) (EVar "clauses")) (arm (PCon "Err" (PVar "faults")) () (EIf (EApp (EVar "startsWithDigit") (EVar "source")) (EListLit (EVar "Synthesized")) (EListLit (EApp (EVar "Refused") (EApp (EApp (EVar "S.join") (ELit (LString "; "))) (EVar "faults")))))) (arm (PCon "Ok" (PVar "kind")) () (EBlock (DoLet false false (PVar "defects") (EApp (EVar "missing") (ETuple (EVar "mid") (EVar "source") (EApp (EVar "rowArity") (EVar "kind"))))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "defects")) (EListLit (EIf (EApp (EApp (EApp (EVar "acceptedShape") (EVar "facts")) (EVar "name")) (EVar "clauses")) (EApp (EVar "Linked") (EVar "name")) (EVar "Kept"))) (EIf (EApp (EVar "startsWithDigit") (EVar "source")) (EListLit (EVar "Synthesized")) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "referrers")) (arm (PCon "Some" (PVar "referrer")) () (EListLit (EApp (EVar "Refused") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.join") (ELit (LString "; "))) (EVar "defects")))) (ELit (LString ", referenced by "))) (EApp (EVar "$core.display") (EVar "referrer"))) (ELit (LString "")))))) (arm (PCon "None") () (EListLit (EVar "Dead")))))))))))) (arm (PCon "Some" (PCon "GeneratedOrigin" PWild PWild)) () (EMatch (EApp (EApp (EApp (EVar "libraryCopy") (EVar "libs")) (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PLit (LString "dictionary-worker"))) () (EListLit (EVar "Specialised"))) (arm (PCon "Some" PWild) () (EListLit (EVar "Lifted"))) (arm (PCon "None") () (EListLit)))) (arm PWild () (EListLit))))
+(DTypeSig false "rowArity" (TyFun (TyCon "PackageBindingKind") (TyCon "Int")))
+(DFunDef false "rowArity" ((PCon "PackageFunction" (PVar "arity"))) (EVar "arity"))
+(DFunDef false "rowArity" ((PCon "PackageGlobal")) (ELit (LInt 0)))
+(DTypeSig false "libraryCopy" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "libraryCopy" ((PVar "libs") (PVar "facts") (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "GeneratedOrigin" (PVar "family") PWild)) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "generatedSource") (EVar "facts")) (EVar "family")) (EVar "name"))) (ELam ((PVar "mid")) (EIf (EBinOp "&&" (EApp (EApp (EVar "isLibrary") (EVar "libs")) (EVar "mid")) (EApp (EApp (EDictApp "elem") (EVar "family")) (EListLit (ELit (LString "dictionary-worker")) (ELit (LString "lifted-local"))))) (EApp (EVar "Some") (EVar "family")) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "startsWithDigit" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "startsWithDigit" ((PVar "name")) (EApp (EApp (EDictApp "elem") (EApp (EApp (EVar "S.take") (ELit (LInt 1))) (EVar "name"))) (EListLit (ELit (LString "0")) (ELit (LString "1")) (ELit (LString "2")) (ELit (LString "3")) (ELit (LString "4")) (ELit (LString "5")) (ELit (LString "6")) (ELit (LString "7")) (ELit (LString "8")) (ELit (LString "9")))))
 (DTypeSig true "libraryTypeNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String")))))
@@ -671,6 +727,10 @@ stmtRefs _ = []
 (DFunDef false "censusItems" ((PVar "libs") (PAs "program" (PCon "CProgram" (PVar "binds") PWild (PVar "ctorTypes") (PVar "impls") PWild (PVar "facts")))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "classifyBind") (EVar "libs")) (EVar "facts"))) (EVar "binds")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "classifyImpl") (EVar "libs")) (EVar "facts"))) (EVar "impls"))) (EApp (EApp (EApp (EApp (EVar "typeItems") (EVar "libs")) (EVar "facts")) (EVar "ctorTypes")) (EApp (EApp (EVar "outsideRefs") (EVar "libs")) (EVar "program")))))
 (DTypeSig true "censusBlockers" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "CensusItem")))))
 (DFunDef false "censusBlockers" ((PVar "libs") (PVar "program")) (EBlock (DoLet false false (PVar "refs") (EApp (EApp (EVar "outsideRefs") (EVar "libs")) (EVar "program"))) (DoExpr (EApp (EApp (EMethodRef "filter") (ELam ((PVar "item")) (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "item") "rule") (ELit (LString "C5"))) (EApp (EApp (EDictApp "elem") (EFieldAccess (EVar "item") "key")) (EVar "refs"))))) (EApp (EApp (EVar "censusItems") (EVar "libs")) (EVar "program"))))))
+(DTypeSig false "retainedRefPairs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "retainedRefPairs" ((PVar "libs") (PAs "program" (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild (PVar "facts")))) (EBlock (DoLet false false (PVar "copies") (EApp (EApp (EDictApp "flatMap") (ELam ((PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EIf (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "libraryCopy") (EVar "libs")) (EVar "facts")) (EVar "name"))) (EListLit (ETuple (EVar "name") (EApp (EVar "clausesRefs") (EVar "clauses")))) (EListLit)))) (EVar "binds"))) (DoExpr (EApp (EApp (EVar "reachCopies") (EApp (EApp (EVar "outsideRefPairs") (EVar "libs")) (EVar "program"))) (EVar "copies")))))
+(DTypeSig false "reachCopies" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "reachCopies" ((PVar "pairs") (PVar "pending")) (EBlock (DoLet false false (PVar "reached") (EApp (EVar "Elems.fromList") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "pairs")))) (DoLet false false (PTuple (PVar "hit") (PVar "rest")) (EApp (EApp (EVar "partition") (ELam ((PTuple (PVar "name") PWild)) (EApp (EApp (EVar "Elems.has") (EVar "name")) (EVar "reached")))) (EVar "pending"))) (DoExpr (EBinOp "++" (EVar "pairs") (EIf (EApp (EMethodRef "isEmpty") (EVar "hit")) (EListLit) (EApp (EApp (EVar "reachCopies") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "name") (PVar "refs"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "ref")) (ETuple (EVar "name") (EVar "ref")))) (EVar "refs")))) (EVar "hit"))) (EVar "rest")))))))
 (DTypeSig false "outsideRefs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "outsideRefs" ((PVar "libs") (PVar "program")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "outsideRefPairs") (EVar "libs")) (EVar "program"))))
 (DTypeSig false "outsideRefPairs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))

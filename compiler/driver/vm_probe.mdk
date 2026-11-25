@@ -3,6 +3,7 @@ import tools.vm_run.{
   prepareLinkedVm, PreparedVm(..), LinkCounts(..)
 }
 import backend.package_interface.{decodeInterface}
+import tools.package_build.{stdlibFingerprint}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import types.typecheck.{driveInputsFor}
 import types.target_profile.{selectedProfile}
@@ -509,9 +510,10 @@ hostIsStale root packageLl host =
 
 -- Runs the program at [entryPath] against the package whose interface is the
 -- file [interfacePath], on [host] (`buildPackageHost`'s binary), with
--- [arguments] as its program arguments. The program is checked and prepared
--- as `run --engine vm` does, so a `main` of any type prints as it prints, and
--- is refused before any code is emitted when it does not link against the
+-- [arguments] as its program arguments. The program is loaded, desugared and
+-- type-checked, and its `main` of any type prints as under `run --engine vm`,
+-- but it is not resolved, so a name `medaka build` rejects can still run. It is
+-- refused before any code is emitted when it does not link against the
 -- interface. A non-zero exit code is a result, not an error.
 export
 runVmPackage : String ->
@@ -525,6 +527,7 @@ runVmPackage entryPath host interfacePath arguments = do
   let stdlibRoot = medakaRoot () ++ "/stdlib"
   rsrc <- readFile (stdlibRoot ++ "/runtime.mdk")
   csrc <- readFile (stdlibRoot ++ "/core.mdk")
+  fingerprint <- stdlibFingerprint stdlibRoot rsrc csrc
   let roots = [dirOf entryPath, stdlibRoot]
   loaded <- mapErr
     loadErrorMessage
@@ -560,6 +563,7 @@ runVmPackage entryPath host interfacePath arguments = do
     (elab.erCore, elab.erModules)
   (prepared, counts) <- prepareLinkedVm
     package
+    fingerprint
     stdlibRoot
     (map modIdToPath loaded)
     outputs
