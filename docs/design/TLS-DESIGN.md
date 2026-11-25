@@ -372,8 +372,9 @@ The states are one sum type, one constructor per point in the RFC 8446 or the
 TLS 1.2 handshake where the client waits. A message that arrives in the wrong state
 has no arm to land in except the one that sends `unexpected_message`. Keys and
 secrets are opaque types with no `Debug` or `Display` impl, so they cannot be
-interpolated into a diagnostic. `Prk`, `AeadKey`, `Iv`, `MacKey` and
-`PrivateKey` are such types in `xcrypto/lib`, and `Protection` and `Protection12`
+interpolated into a diagnostic. `Prk`, `AeadKey`, `TrafficKey`, `AesKey`,
+`HashKey`, `GcmKey`, `Iv`, `MacKey` and `PrivateKey` are such types in
+`xcrypto/lib` (a record key is a `TrafficKey` of either AEAD), and `Protection` and `Protection12`
 are such types in `tls/lib`: no module of the tree gives them an impl (held for `Protection` only over a scratch copy of its module), and an `impl` written
 elsewhere type-checks but cannot reach the bytes. The key schedule compares a
 secret with known bytes only through an equality verdict, never by reading it
@@ -408,8 +409,12 @@ gives the host's message alone, what to do.
 
 ### 5.1 Handshake coverage
 
-- One cipher suite at first under TLS 1.3, `TLS_CHACHA20_POLY1305_SHA256`. One
-  group, X25519, in every offer.
+- Two cipher suites under TLS 1.3, `TLS_CHACHA20_POLY1305_SHA256` first and
+  `TLS_AES_128_GCM_SHA256` second, as the AEAD list of the engine's `Config`
+  names them (`[ChaCha20Poly1305, Aes128Gcm]` by default; `[ChaCha20Poly1305]`
+  alone is the offer of a client that speaks that AEAD alone, byte for byte).
+  `ConnectOptions` has no such field, so a program that uses the drivers offers
+  the default list. One group, X25519, in every offer.
 - `supported_versions` offers 1.3 and 1.2 by default (the floor `Tls12`). The
   floor `Tls13` offers 1.3 alone, and its ClientHello is byte for byte that of a
   client that speaks 1.3 alone; a server that answers it with 1.2 gets
@@ -419,11 +424,18 @@ gives the host's message alone, what to do.
   downgrade sentinel of RFC 8446 § 4.1.3, and is refused otherwise.
 - The subset of TLS 1.2 is ECDHE over X25519 with
   `TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` and
-  `TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256` (RFC 7905), with
-  extended_master_secret (RFC 7627) and renegotiation_info (RFC 5746) offered
-  and required. The master secret, the key block and the verify data come from
+  `TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256` (RFC 7905), then
+  `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` and
+  `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` (RFC 5289, cited from memory; the
+  codes are `openssl ciphers -V`'s), with extended_master_secret (RFC 7627) and
+  renegotiation_info (RFC 5746) offered and required. The offer is ordered
+  ChaCha20-Poly1305 first in both versions, and the ECDSA suite before the RSA
+  one of an AEAD. The master secret, the key block and the verify data come from
   the PRF of RFC 5246 § 5 in `xcrypto/lib/prf.mdk`, as opaque values like
-  the key schedule's. No resumption, renegotiation, RSA key exchange, DHE, CBC,
+  the key schedule's; the key block is cut for the AEAD of the suite agreed
+  (88 bytes for ChaCha20-Poly1305, 40 for AES-128-GCM, whose record carries an
+  8-byte explicit nonce: RFC 5288 § 3, from memory, and the form OpenSSL
+  writes). No resumption, renegotiation, RSA key exchange, DHE, CBC,
   compression, session ticket or False Start; a HelloRequest after the handshake
   gets one no_renegotiation warning, and one during it is refused.
 - The one group is X25519 in every offer because one ClientHello serves both
@@ -432,8 +444,9 @@ gives the host's message alone, what to do.
   that works under TLS 1.3 alone would fail. The cost is that an OpenSSL server
   (3.5.7 measured on loopback, and `nginx.org`) whose certificate is ECDSA P-256
   and that speaks no TLS 1.3 refuses a TLS 1.2 client whose groups exclude P-256,
-  so it stays unreached, and the suite
-  `TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` is not agreed against a live
+  so it stays unreached, and the suites
+  `TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` and
+  `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` are not agreed against a live
   server, until a P-256 key share is built.
 - HelloRetryRequest is handled for a cookie. A request for another group
   fails, since none is offered.
@@ -450,10 +463,19 @@ gives the host's message alone, what to do.
   KeyUpdates and user_canceled alerts a peer may send between two application
   records that hold data (`maxPostHandshakeRun`); x509's `Limits` bound the path search.
 
-ChaCha20-Poly1305 comes first because it is constant-time by construction:
-additions, rotations and exclusive-ors, with no table. AES-128-GCM is the suite
-the RFC makes mandatory, and a table-driven AES leaks through the cache. It
-follows as a bitsliced implementation (§ 8).
+ChaCha20-Poly1305 comes first in every offer because it is constant-time by
+construction: additions, rotations and exclusive-ors, with no table.
+AES-128-GCM is the suite RFC 8446 § 9.1 says a TLS-compliant application MUST
+implement, and a table-driven AES leaks through the cache, so it is a bitsliced
+implementation (`xcrypto/lib/aes.mdk`, four blocks at a time over eight `U64`
+words, in the construction of BearSSL's `aes_ct64`, with the Boyar-Peralta
+S-box circuit) and GHASH is a multiplication with holes (`xcrypto/lib/ghash.mdk`,
+BearSSL's `ghash_ctmul64`). Neither indexes a table by a secret or branches on
+one: a parse rule over their declarations refuses what a table needs (necessary
+and not sufficient: it does not see a read at a secret offset through a slice),
+and the audit finds no secret branch or address for the inputs its probes run. That the
+`U64` multiplications of GHASH take a time independent of their operands is
+assumed and not proved (`xcrypto/README.md`).
 
 ### 5.2 Primitives
 
@@ -463,6 +485,8 @@ follows as a bitsliced implementation (§ 8).
 | HKDF | RFC 5869 | yes | `xcrypto`, constant-time |
 | X25519 | RFC 7748 | yes | `xcrypto`, constant-time |
 | ChaCha20, Poly1305, the AEAD | RFC 8439 | yes | `xcrypto`, constant-time |
+| AES-128, bitsliced | FIPS 197 | yes | `xcrypto`, constant-time |
+| GHASH and AES-128-GCM | SP 800-38D, RFC 5116 | yes | `xcrypto`, constant-time but for the timing of `U64 *`, which is assumed |
 | SHA-384, SHA-512 | FIPS 180-4 | no | `xcrypto` |
 | natural-number arithmetic | | no | `xcrypto`, variable-time |
 | RSA verify, PKCS #1 v1.5 and PSS | RFC 8017 | no | `xcrypto`, variable-time |
@@ -598,13 +622,13 @@ hold (`x509/README.md`, "Not claimed").
 
 | What | Oracle |
 |---|---|
-| each primitive | the RFC's own vectors, then Wycheproof (`C2SP/wycheproof`, `testvectors_v1`), which is mostly negative cases |
+| each primitive | the RFC's own vectors, then Wycheproof (`C2SP/wycheproof`, `testvectors_v1`), which is mostly negative cases. AES-128 and AES-128-GCM have no Wycheproof file here, because vendoring one is a download: they are held by FIPS 197 Appendices B and C.1, the GCM test cases 1 to 4 of McGrew and Viega (from memory), a test-local table-driven AES and a bit-serial GHASH, and Python `cryptography`, whose AES-GCM is OpenSSL's and so not independent of the interop peer (`xcrypto/README.md`) |
 | path validation | `C2SP/x509-limbo`, a corpus of chains with expected verdicts, vendored whole and gzipped: a committed test puts every case in scope or in a skipped class with its reason, and holds the validator to limbo's verdict on every in-scope case (`x509/README.md`) |
 | signature verification and the key policy | the vendored Wycheproof RSA PKCS #1 v1.5, RSASSA-PSS and ECDSA suites, graded case by case through `x509/lib/signature.mdk`; the certificates of limbo's online cases; and chains a committed script generates, with the verdicts of Python `cryptography`'s server verifier and OpenSSL, each row where our verdict parts from either settled by a cited rule |
 | host names and name constraints | Python `cryptography`'s server verifier and OpenSSL over signed certificates that committed scripts generate, each row where our verdict parts from either settled by a cited rule (an RFC clause, or the CA/Browser Forum, webpki or limbo case it follows); basicConstraints, keyUsage and subjectAltName are also checked against what Python decodes from the roots of a system bundle, vendored whole (`x509/README.md`); no root holds an extendedKeyUsage or a nameConstraints |
 | key schedule | the secrets, IVs, Finished messages and transcript hashes in the RFC 8448 traces: sections 3, 6 and 7 from the private keys (secrets, three of the four write IVs, Finished messages), every labelled block, including the rest, one by one |
 | engine, hostile peer | a scripted peer (`tls/testkit/scripted_peer.mdk`) over recorded sessions, feeding records straight to `step`: truncated and oversized records, messages out of order, a bad Finished, a downgrade sentinel and a version below the floor, KeyUpdate and ticket floods; and each ServerHello and HelloRetryRequest deviation held to the verdict of `openssl s_client`, or to the RFC 8446 clause the engine follows where that verdict differs (`tls/README.md`) |
-| interoperation | `openssl s_server` on loopback, serving a test authority (a root, an intermediate and a leaf, P-256 or RSA-2048): live handshakes of the test client and of the engine, driven through `stdlib/process.mdk`'s synchronous handle and graded by the server's key log, its replies and its `-msg` lines, the recorded sessions replayed offline, and ChaCha20-Poly1305 records graded against Python `cryptography`'s (`tls/README.md`). Each class of bad certificate a test authority can make is served by `s_server` and refused through `connect`, beside the verdict of `openssl s_client` on the same server, each difference a named row (`tls/README.md`); the name-constraint fixtures of `x509` judge such certificates in-process |
+| interoperation | `openssl s_server` on loopback, serving a test authority (a root, an intermediate and a leaf, P-256 or RSA-2048): live handshakes of the test client and of the engine, driven through `stdlib/process.mdk`'s synchronous handle and graded by the server's key log, its replies and its `-msg` lines, the recorded sessions replayed offline, and ChaCha20-Poly1305 and AES-128-GCM records graded against Python `cryptography`'s, which for AES-GCM is OpenSSL's own (`tls/README.md`). The live rows include servers restricted to AES-128-GCM and a server of OpenSSL's own list, and the engine's offer is pinned to ChaCha20-Poly1305 alone in the tests whose recording or oracle offered that alone. Each class of bad certificate a test authority can make is served by `s_server` and refused through `connect`, beside the verdict of `openssl s_client` on the same server, each difference a named row (`tls/README.md`); the name-constraint fixtures of `x509` judge such certificates in-process |
 | TLS 1.2 | the PRF against Python `hmac` and `openssl kdf` (`xcrypto/README.md`); records against Python `cryptography`; live handshakes with `openssl s_server -tls1_2`, graded by its `-msg` lines and by the master secret of its key log; and each deviation of a TLS 1.2 server's flight held to the verdict of `openssl s_client` on the same recipe, or to a named clause (`tls/README.md`) |
 | effect guarantees | the boundary test, a checked-in manifest for a pinned example, and fixtures that must be refused with the diagnostics in § 2.2 |
 
@@ -623,13 +647,14 @@ the validator does not. The DER half of phase 3 is graded against the 238
 `publicKeyDer` keys of the vendored Wycheproof suites, against certificates
 the tests build from parts, against the 145 roots of a system bundle, and
 against generated certificates for names and constraints (`x509/README.md`). The RFC 8448
-traces use AES-128-GCM, so a full byte-for-byte replay waits for that suite;
-until then they check the secrets, which depend only on the hash. The phase-4
+traces use AES-128-GCM. The record layer opens each of their protected records
+under AES-128-GCM with the keys of its trace and seals it again to its bytes
+(`tls/README.md`); the engine itself is not replayed over them, because the
+ClientHello of a trace is NSS's and not the one this client writes. The phase-4
 codec vendors RFC 8446 and RFC 8448 whole under `tls/test/vectors/`, and reads
 and rewrites every vendored plaintext record and every vendored handshake
 message byte for byte (`tls/README.md`); the key schedule and the transcript
-reproduce the traces' secrets, IVs, Finished messages and hashes, and the
-traces' protected records, which are AES-128-GCM, are not replayed.
+reproduce the traces' secrets, IVs, Finished messages and hashes.
 
 SHA-384 and SHA-512 are graded by Wycheproof's `hmac_sha384_test.json` and
 `hmac_sha512_test.json`, vendored from the same commit with a ledger row each
@@ -669,10 +694,10 @@ sites is a manual probe and never a gate.
 | 1 | constant-time set: HKDF, ChaCha20, Poly1305, the AEAD, X25519, and the TLS 1.2 PRF, with the audit harness | 0 |
 | 2 | variable-time set: natural numbers, SHA-384 and SHA-512, RSA verify (PKCS #1 v1.5 and PSS), and ECDSA verify over P-256 with SHA-256 and P-384 with SHA-384 are built | 0 |
 | 3 | the `x509` project. Built: strict DER, algorithm identifiers and public keys, the certificate envelope, the extension decoders, GeneralName, PEM, host-name matching and name constraints, signature verification through one entry over `xcrypto/vartime`, and path validation (`x509/README.md`). The trust stores moved to phase 5 and are built there | 2 |
-| 4 | the `tls` project and its engine. Built: the codec, which is record framing, handshake framing and reassembly, and the extension and message readers and writers, against vendored RFC 8446 and RFC 8448; the transcript hash; the key schedule; ChaCha20-Poly1305 record protection; the ClientHello, the rules a server's messages are judged by, and the client engine, which handles a HelloRetryRequest for a cookie and gives alerts as outputs; and, in `tls/testkit`, a test client, a scripted peer, and live and recorded sessions against `openssl s_server` (`tls/README.md`); and the subset of TLS 1.2 of § 5.1 in the same engine: its messages, record protection, rules and states. Not built: AES-128-GCM records | 1, 3 |
+| 4 | the `tls` project and its engine. Built: the codec, which is record framing, handshake framing and reassembly, and the extension and message readers and writers, against vendored RFC 8446 and RFC 8448; the transcript hash; the key schedule; ChaCha20-Poly1305 and AES-128-GCM record protection (phase 7); the ClientHello, the rules a server's messages are judged by, and the client engine, which handles a HelloRetryRequest for a cookie and gives alerts as outputs; and, in `tls/testkit`, a test client, a scripted peer, and live and recorded sessions against `openssl s_server` (`tls/README.md`); and the subset of TLS 1.2 of § 5.1 in the same engine: its messages, record protection, rules and states | 1, 3 |
 | 5 | drivers, `connect`, the trust store, OpenSSL interoperation of the drivers (the engine's own, over a socket pair `s_server` serves, is built in phase 4), manifests. Built: the blocking and the non-blocking driver (`tls/shell`), the trust store (`x509/lib/trust.mdk`, `x509/shell/roots.mdk`), the interoperation rows and the pinned example with its manifest (`tls/README.md`, `x509/README.md`) | 3, 4 |
 | 6 | an HTTPS GET and an interoperation survey. Built: the manual survey `tls/survey/` and its two dated records (the first, offering TLS 1.3 alone: 28 of 30 hosts established, and the two refused have no TLS 1.3; the second, offering TLS 1.2 too: 27 of 28, and the one refused has an ECDSA P-256 certificate and no TLS 1.3); no test sends the GET program `tls/examples/get.mdk` to a real host | 5 |
-| 7 | AES-128-GCM in constant time, then the full RFC 8448 replay | 6 |
+| 7 | AES-128-GCM in constant time, then RFC 8448's protected records. Built: `xcrypto/lib/{aes, ghash, aes_gcm, aead}.mdk` with their audit rows; the AEAD as a parameter of `derive` and `prf` and of the two record layers; the suite table, the offer by AEAD and `Config.ciphers`; the TLS 1.2 record with an explicit nonce; RFC 8448's protected records opened and sealed again; live rows against OpenSSL 3.5.7. Not built: AES-256 and the `*_SHA384` suites, CCM, an automatic KeyUpdate at the usage limit, and a survey of real hosts with the default offer | 6 |
 
 A project is created with its first module, and its boundary test with it, so
 no project ever holds a gate that scans nothing.
@@ -702,7 +727,9 @@ Four things are measurements, to be taken when their phase is reached:
   has a 32-byte tail, so the probe does not reach the class there. So `lib/`
   needs no fixed-shape copy of either, for those inputs.
 - How many real servers refuse a client that offers only ChaCha20-Poly1305.
-  This sets the urgency of phase 7.
+  The survey records measured it for one list of hosts, on one day (`tls/survey/`),
+  and phase 7 is built; how many of those hosts the AES-128-GCM suites reach is
+  not measured, because the survey was not run with the default offer.
 - How long a handshake takes under the interpreter.
 - Whether `/etc/ssl/cert.pem` on macOS is a faithful enough view of the
   system's trust settings.
@@ -735,5 +762,5 @@ overturned in one line.
 | D10 | `systemRoots` ignores `SSL_CERT_FILE` | an environment-chosen path is `FileRead` at top |
 | D11 | the `Trust` label | the `Sign` precedent and D4; the cost is one label in a caller's written bound |
 | D12 | variable-time code fenced by import scan, not a label | a label would reach every caller's signature |
-| D13 | ChaCha20-Poly1305 first, AES-GCM in phase 7 | constant time by construction; the reach is measured |
+| D13 | ChaCha20-Poly1305 first in every offer; AES-128-GCM second and on by default (the engine's `Config.ciphers`, `[ChaCha20Poly1305, Aes128Gcm]`) | Val; amended from AES-GCM in phase 7, off until then. Why: RFC 8446 § 9.1 names `TLS_AES_128_GCM_SHA256` as the suite a TLS-compliant application MUST implement, and a server that offers AES-128-GCM and not ChaCha20-Poly1305 cannot be reached without it. ChaCha20-Poly1305 stays first, constant time by construction, and a server that takes the client's order keeps it. Cost: a bitsliced AES and a GHASH by multiplication to maintain, whose `U64 *` timing is assumed and not proved; a measured sealing cost of the same order as ChaCha20-Poly1305's, on one loaded box (`xcrypto/README.md`); a longer ClientHello; a usage limit of 2^24 records per key, this client's own policy, which ends a long connection with internal_error and sends no KeyUpdate; and every test whose recording or oracle offered ChaCha20-Poly1305 alone now runs under a pin (`tls/README.md`) |
 | D14 | entropy drawn once, opaque, raw constructor fenced by scan | `Rand` cannot distinguish the sources |

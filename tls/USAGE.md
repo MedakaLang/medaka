@@ -3,13 +3,18 @@
 How to open a TLS session from a Medaka program, what its errors mean and what
 to do about each. It says nothing beyond [tls/README.md](README.md), which holds
 each claim with the test that checks it, and what is not claimed. By default the
-client offers TLS 1.3 and TLS 1.2 and one group (X25519). Under TLS 1.3 it offers
-one cipher suite (ChaCha20-Poly1305); under TLS 1.2 a subset, ECDHE over X25519
-with the two ChaCha20-Poly1305 suites, which requires extended_master_secret. It
-has been tried against real hosts only by a manual survey
-([tls/survey/](survey/README.md)), and a real server may refuse that offer: an
-OpenSSL server whose certificate is ECDSA P-256 and that speaks no TLS 1.3 does
-(OpenSSL 3.5.7 on loopback, and `nginx.org` in the survey).
+client offers TLS 1.3 and TLS 1.2 and one group (X25519). It offers two AEADs,
+ChaCha20-Poly1305 first and AES-128-GCM second: under TLS 1.3 the suites
+`TLS_CHACHA20_POLY1305_SHA256` and `TLS_AES_128_GCM_SHA256`; under TLS 1.2 a
+subset, ECDHE over X25519 with the two ChaCha20-Poly1305 suites and then the two
+AES-128-GCM suites, which requires extended_master_secret. A server that takes the
+client's order is meant to choose ChaCha20-Poly1305, and one that takes its own may
+choose AES-128-GCM. It has been tried against real hosts only by a manual survey
+([tls/survey/](survey/README.md)), made with an offer of ChaCha20-Poly1305 alone,
+and a real server may refuse that offer: an OpenSSL server whose certificate is
+ECDSA P-256 and that speaks no TLS 1.3 does, and still does under the AES-128-GCM
+offer, because the offer lists X25519 alone (OpenSSL 3.5.7 on loopback, and
+`nginx.org` in the survey).
 
 The whole of a small program is `tls/examples/get.mdk`, which GETs
 `https://example.com/` and prints the status line. Its parts are quoted below.
@@ -75,6 +80,21 @@ server chose, and a server that insists on ALPN and speaks none of them (OpenSSL
 `s_server -alpn` does) ends the connection with its no_application_protocol
 alert; a server that ignores ALPN chooses none, and `negotiated` gives `None`. `negotiated session` also names the version,
 the suite and the group.
+
+## The AEADs
+
+The AEADs the client offers are the `ciphers` field of the engine's `Config`
+(`tls/lib/engine.mdk`), in order of preference, `[ChaCha20Poly1305, Aes128Gcm]`
+by default. They are not a field of `ConnectOptions`: `connect` and
+`connectWith` build their `Config` on the engine's default, so a program that
+uses the shell offers both AEADs, ChaCha20-Poly1305 first, and cannot change
+that list through `ConnectOptions`. `negotiated session` names the suite the
+server chose. A connection under AES-128-GCM ends after 2^24 records in either
+direction, sealed or opened, with a `LocalRefusal` whose reason is
+`RecordRefused (AeadLimitReached n)` and whose text says to open a new
+connection: it is this client's own limit, under TLS 1.2 as under TLS 1.3, and
+the client does not send a KeyUpdate to avoid it (`tls/README.md`, "Not
+claimed").
 
 ## A session shared by tasks
 

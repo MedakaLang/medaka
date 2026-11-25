@@ -1,8 +1,8 @@
 # tls/
 
 The wire codec, the transcript hash, the key schedule and the
-ChaCha20-Poly1305 record protection of a TLS 1.3 client written in Medaka, which
-also speaks a narrow subset of TLS 1.2; the ClientHello it sends, the rules a server's handshake messages are judged by,
+ChaCha20-Poly1305 and AES-128-GCM record protection of a TLS 1.3 client written
+in Medaka, which also speaks a narrow subset of TLS 1.2; the ClientHello it sends, the rules a server's handshake messages are judged by,
 the engine, the client itself, a pure state machine, and two drivers that run
 the engine over a socket, one blocking and one non-blocking. A test kit drives
 the engine against a scripted peer, recorded sessions and `openssl s_server`,
@@ -18,19 +18,28 @@ and application data and close, with KeyUpdate in both directions under TLS 1.3;
 the two drivers over `net` and `net_async`, which give every ending as a
 `TlsError`; the use of x509's `TrustStore`; and an example, `examples/get.mdk`,
 with its pinned manifest. By default the client offers TLS 1.3 and TLS 1.2, and
-the engine settles on the version at the ServerHello (design § 5.1). Under TLS
-1.3 it offers one cipher suite, `TLS_CHACHA20_POLY1305_SHA256`. Under TLS 1.2 it
-speaks one subset: ECDHE over X25519, the suites
-`TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` and
-`TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256` (RFC 7905), with
-extended_master_secret and renegotiation_info required. The one group it lists
-is X25519, in every offer. `ConnectOptions.minimumVersion = Tls13` pins TLS 1.3
-alone, and `alpnProtocols` offers ALPN names under either version. A manual
-survey of real hosts is in `survey/`; no test dials one. Not built: AES-GCM
-suites, a P-256 or P-384 key share, session resumption and 0-RTT, TLS 1.2
-resumption, renegotiation, RSA key exchange, DHE, CBC, compression and session
-tickets, client certificates beyond the empty one, revocation, a TLS server and
-TLS 1.1 and below.
+the engine settles on the version at the ServerHello (design § 5.1). The
+default offer is six cipher suites, in this order: under TLS 1.3
+`TLS_CHACHA20_POLY1305_SHA256` and `TLS_AES_128_GCM_SHA256`; and for TLS 1.2,
+ECDHE over X25519 with `TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` and
+`TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256` (RFC 7905), then
+`TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` and
+`TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` (RFC 5289, cited from memory; the codes
+are the ones `openssl ciphers -V` lists). Under TLS 1.2 it requires
+extended_master_secret and renegotiation_info. The offer is a function of the
+`Config` field `ciphers`, a list of AEADs in order of preference whose default
+is `[ChaCha20Poly1305, Aes128Gcm]`; `[ChaCha20Poly1305]` alone is the offer of
+a client that speaks ChaCha20-Poly1305 alone, byte for byte, and the pins of
+the recorded tests are that list (below, "How the engine is tested").
+`ConnectOptions` has no `ciphers` field: `connect` and `connectWith` offer the
+default list. The one group it lists is X25519, in every offer.
+`ConnectOptions.minimumVersion = Tls13` pins TLS 1.3 alone, and
+`alpnProtocols` offers ALPN names under either version. A manual survey of real
+hosts is in `survey/`; no test dials one. Not built: AES-256 and the
+`*_SHA384` suites, CCM, a P-256 or P-384 key share, session resumption and
+0-RTT, TLS 1.2 resumption, renegotiation, RSA key exchange, DHE, CBC,
+compression and session tickets, client certificates beyond the empty one,
+revocation, a TLS server and TLS 1.1 and below.
 
 `tls/` has no CI gate: nothing runs these tests unless you do. Run one natively
 from the repository root:
@@ -74,13 +83,13 @@ a file.
 | `tls/lib/messages.mdk` | the handshake messages as one sum type, read from a frame and written framed |
 | `tls/lib/messages12.mdk` | the TLS 1.2 handshake messages as their own sum, `Message12`: HelloRequest, Certificate, ServerKeyExchange, CertificateRequest, ServerHelloDone and Finished, read from a frame, and the writers of the ClientKeyExchange, the Certificate and the Finished (RFC 5246 § 7.4, RFC 8422 § 5). The ServerHello is read by `lib/messages.mdk` |
 | `tls/lib/transcript.mdk` | the running transcript and its SHA-256, with HelloRetryRequest's synthetic `message_hash` (§ 4.4.1) |
-| `tls/lib/key_schedule.mdk` | the labels, `HkdfLabel` and the derivation chain of § 7.1, as calls on `xcrypto`'s opaque exports, and the Finished: `VerifyData`, `clientFinished`, `verifyDataBytes`, `finishedMatches` |
-| `tls/lib/record_protection.mdk` | one direction's `Protection` state: `protect`, `unprotect` and `updated` with ChaCha20-Poly1305 (§ 5.2 to 5.5, § 7.2) |
-| `tls/lib/record_protection12.mdk` | one direction's `Protection12` under TLS 1.2: `protect12` and `unprotect12` with ChaCha20-Poly1305 (RFC 5246 § 6.2.3.3, RFC 7905 § 2), with no inner content type, no padding and no key update |
-| `tls/lib/client_hello.mdk` | `Version` (`Tls12`, `Tls13`), what the client offers for a version floor (`offeredSuites`, `offeredGroups`, `offeredSchemes`, `offeredVersions`), `HandshakeEntropy`, and the framed ClientHello of a floor and a list of ALPN names (§ 4.1.2) |
+| `tls/lib/key_schedule.mdk` | the labels, `HkdfLabel` and the derivation chain of § 7.1, as calls on `xcrypto`'s opaque exports, and the Finished: `VerifyData`, `clientFinished`, `verifyDataBytes`, `finishedMatches`; `writeKey aead secret`, the record key of the suite's AEAD at its length |
+| `tls/lib/record_protection.mdk` | one direction's `Protection` state: `protect`, `unprotect` and `updated` with ChaCha20-Poly1305 or AES-128-GCM, the AEAD the state's key was made for and `updated` keeps (§ 5.2 to 5.5, § 7.2), and the usage limit of AES-128-GCM (`AeadLimitReached`, `gcmRecordLimit`, `withinLimit`) |
+| `tls/lib/record_protection12.mdk` | one direction's `Protection12` under TLS 1.2: `protect12` and `unprotect12` with ChaCha20-Poly1305 (RFC 5246 § 6.2.3.3, RFC 7905 § 2) or AES-128-GCM (the record that carries an 8-byte explicit nonce: RFC 5288 § 3, from memory, and the form measured against OpenSSL), with no inner content type, no padding and no key update |
+| `tls/lib/client_hello.mdk` | `Version` (`Tls12`, `Tls13`), the suite table (`Suite`, `SuiteUse`, `suiteTable`, `tls13SuiteOf`, `tls12SuiteOf`: each of the six suites with its code, its version and, under TLS 1.2, the key type of its certificate, and the `Aead` it protects records with), what the client offers for a version floor and a list of AEADs (`offeredSuites`, `offeredGroups`, `offeredSchemes`, `offeredVersions`), `HandshakeEntropy`, and the framed ClientHello of a floor, a list of AEADs and a list of ALPN names (§ 4.1.2) |
 | `tls/lib/handshake_rules.mdk` | the rules RFC 8446 sets on each server message given what was offered, `Offer`, the offer read back from the ClientHello that was sent, `helloVersion`, the seam that settles a ServerHello's version, `Reason` (one constructor per class of refusal, and a `12` form where a TLS 1.2 text differs) with its `Display`, and `alertFor` and `certificateAlert`, the alert of each |
-| `tls/lib/handshake_rules12.mdk` | the rules the TLS 1.2 subset sets on a ServerHello, a Certificate and a ServerKeyExchange, against the `Offer` |
-| `tls/lib/engine.mdk` | the client as a pure state machine, with the states of both versions: `start`, `step`, `Config` (with `minimumVersion` and `alpnProtocols`), `EngineLimits`, `Input`, `Output` (design § 4.1), `Negotiated`, and the `Display` of `Ending` |
+| `tls/lib/handshake_rules12.mdk` | the rules the TLS 1.2 subset sets on a ServerHello, a Certificate and a ServerKeyExchange, against the `Offer`; `keyExchangeAlgorithm` reads the key type of a suite from the suite table |
+| `tls/lib/engine.mdk` | the client as a pure state machine, with the states of both versions: `start`, `step`, `Config` (with `minimumVersion`, `ciphers` and `alpnProtocols`), `EngineLimits`, `Input`, `Output` (design § 4.1), `Negotiated`, and the `Display` of `Ending` |
 | `tls/lib/drive.mdk` | what a driver does with the engine's outputs, shared by both drivers and the test kit: `TlsError` with its `Display`, `ConnectOptions` (with `minimumVersion` and `alpnProtocols`) and `defaultConnectOptions`, `endingError`, the loop `driveUntil`, and the session's standing (`Phase`, `held`) |
 | `tls/shell/client.mdk` | the blocking driver over `net`: `Session`, `connect`, `connectWith`, `send`, `recv`, `close`, `negotiated`, `withSession` |
 | `tls/shell/client_async.mdk` | the non-blocking driver over `net_async`: `AsyncSession` and the same operations but `withSession`, as `Async` values |
@@ -96,15 +105,16 @@ a file.
 | `tls/testkit/slow_peer.py` | a Python peer that speaks no TLS: `silent`, `drip`, `vanish` and `fragments`, for the bounds of both drivers |
 | `x509/testkit/fixtures.mdk` | the vendored bundle's path and DER certificates, which the tests of the trust store and `hostile_socket_test.mdk` read |
 | `tls/testkit/engine_run.mdk` | drives an engine over a transport, live or replayed: `runEngine`, `runOver`, `replayTransport` |
-| `tls/testkit/engine_session.mdk`, `tls/testkit/engine_fixture.mdk` | the values an engine starts from, read out of a recording with no file or process behind them; the session of the loopback fixture, which reads its file |
-| `tls/testkit/scripted_peer.mdk` | a recorded session's server stream as messages per key epoch, mutated at the message level and sealed again; and the TLS 1.2 opening of a server's flight, the secrets the engine derives from its entropy and the two hellos, the master secret of a key log line, and records sealed or opened under those secrets |
+| `tls/testkit/engine_session.mdk`, `tls/testkit/engine_fixture.mdk` | the values an engine starts from, read out of a recording with no file or process behind them; the session of the loopback fixture, which reads its file; and the pins, the one home of the offers a recording was made under: `pinnedConfig` and `pinnedHello` (the floor `Tls13` and `[ChaCha20Poly1305]`), `recorded12Config` and `startedRecorded12` (the default floor and `[ChaCha20Poly1305]`), and `startedDefaultOffer` and `startedAesOnly` for the AES sessions |
+| `tls/testkit/scripted_peer.mdk` | a recorded session's server stream as messages per key epoch, mutated at the message level and sealed again; and the TLS 1.2 opening of a server's flight, the secrets the engine derives from its entropy and the two hellos, the master secret of a key log line, and records sealed or opened under those secrets, with the AEAD the suite of the peer's ServerHello names in the suite table (`peerAead`) |
 | `tls/testkit/refusal.mdk` | the engine driven over the inputs a test gives it, the plaintext hellos of a hostile server, and `refusal`, the combinator the refusal rows of `alert_classes_test.mdk` and `hostile_peer_test.mdk` run |
 | `tls/testkit/record_loopback.mdk` | the recorder of the straight-line client: runs one live session and writes `tls/test/recorded/openssl_session.json` |
-| `tls/testkit/record_engine.mdk` | the live sessions of the engine against `openssl s_server`, their grading, and the recorder that writes `tls/test/recorded/engine_sessions.json`, or `engine_sessions12.json` for the TLS 1.2 rows when `MEDAKA_RECORD=tls12` |
+| `tls/testkit/record_engine.mdk` | the live sessions of the engine against `openssl s_server`, their grading, and the recorder that writes `tls/test/recorded/engine_sessions.json`, `engine_sessions12.json` for the TLS 1.2 rows when `MEDAKA_RECORD=tls12`, or `engine_sessions_aes.json` for the AES-128-GCM rows when `MEDAKA_RECORD=aes`; the rows of each carry the offer they were made under (ChaCha20-Poly1305 alone, the default, or AES-128-GCM alone) |
 | `tls/testkit/vector_rows.mdk` | what the two record-protection tests share: the JSON row accessors, `loadRows`, the content pattern of a row and its type codes |
 | `tls/testkit/gen/record_vectors.py` | the generator of `tls/test/recorded/record_vectors.json` |
 | `tls/testkit/gen/openssl_client_alerts.py` | the generator of `tls/test/recorded/openssl_client_alerts.json` |
 | `tls/testkit/gen/record_vectors12.py` | the generator of `tls/test/recorded/record_vectors12.json` |
+| `tls/testkit/gen/record_vectors_gcm.py` | the generator of `tls/test/recorded/record_vectors_gcm.json`: AES-128-GCM records of both versions, with Python `cryptography`'s AESGCM, which is OpenSSL's AES-GCM and so not independent of the interop peer |
 | `tls/testkit/gen/openssl_client_alerts12.py` | the generator of `tls/test/recorded/openssl_client_alerts12.json` |
 | `tls/testkit/*_test.mdk`, `tls/test/*_test.mdk` | each module's tests; `codepoints_test.mdk` checks the code points of `lib/` against RFC 8446 Appendix B |
 | `tls/test/VECTORS.toml`, `tls/test/vectors/` | the vendored RFC 8446 and RFC 8448, whole, and their ledger |
@@ -125,7 +135,15 @@ exchange signed with RSASSA-PSS and with PKCS #1 v1.5), recorded by the same
 recorder under `MEDAKA_RECORD=tls12`: the client's bytes are the engine's own,
 so no Python script could write them. `record_vectors12.json` is made by
 `tls/testkit/gen/record_vectors12.py` with Python `cryptography`'s
-ChaCha20-Poly1305, reading no entropy. A
+ChaCha20-Poly1305, reading no entropy. `record_vectors_gcm.json` is made by
+`tls/testkit/gen/record_vectors_gcm.py` with Python `cryptography`'s AESGCM and
+its HKDF-Expand, reading no entropy; that AES-GCM is OpenSSL's, the interop
+peer's library, so the file holds the records to a second implementation and
+not to an independent one, and its `RECORDED.toml` row says so.
+`engine_sessions_aes.json` holds sessions of the engine against `openssl
+s_server` under the default offer, where the server takes AES-128-GCM (a TLS 1.3
+session with a P-256 leaf, one with an RSA-2048 leaf and a TLS 1.2 session with
+an RSA-2048 leaf), recorded by `record_engine.mdk` under `MEDAKA_RECORD=aes`. A
 recorded session holds the host, the time, the DER of the anchor (the root of
 the test authority, made anew for each recording; no key of it is committed), the
 entropy, every byte each side sent, the server's key log and the plaintext
@@ -150,11 +168,15 @@ bare import are refused, and so is a module or a name not on the list, so a new
 `xcrypto` export is out of reach until it is listed. The list holds no export
 that returns a secret as `Bytes` (`expand`, `scalarMult`, `sharedSecret`,
 `encrypt`, `block`), no audited bit, no constructor of a
-`Prk`, an `AeadKey` or a nonce from bytes (the X25519 key constructors are
-listed), no `...Matches` verdict of a secret but `serverFinishedMatches`, none of
-`lib.prf`'s `masterOfShared`, `masterCheck`, `masterMatches` and
-`serverFinishedCheck`, and none of `lib.{chacha20, poly1305, words,
-field25519}`. The real-tree test reads the compiler's parse of every `tls/lib`
+`Prk`, an `AeadKey`, a `TrafficKey` or a nonce from bytes (the X25519 key
+constructors are listed; `trafficKeyFromBytes`, `aesKeyFromBytes`,
+`gcmKeyFromBytes` and `hashKeyFromBytes` are not), no `...Matches` verdict of a
+secret but `serverFinishedMatches`, none of `lib.prf`'s `masterOfShared`,
+`masterCheck`, `masterMatches` and `serverFinishedCheck`, and none of
+`lib.{chacha20, poly1305, words, field25519, aes, ghash, aes_gcm}`. The record
+key and the cipher choice come through `xcrypto.lib.aead`, whose listed names
+are `Aead`, `TrafficKey`, `aeadOf`, `keyLength`, `seal` and `open`, and through
+`expandTrafficKey` and `explicitNonce` of `xcrypto.lib.derive`. The real-tree test reads the compiler's parse of every `tls/lib`
 module and counts the imports it judged, so a fence over nothing is red.
 
 `mac` is on the list for one module, `lib/key_schedule.mdk` (`importerAllow`, in
@@ -205,12 +227,21 @@ is the instant every certificate is judged at. The `ServerIdentity` of
 `x509.lib.names` is the one name the engine has: it is the ClientHello's
 server_name (an IP identity sends none, RFC 6066 § 3) and the name the server's
 certificate is judged for. A `Config` holds the anchors, x509's `Limits` for
-the path search, an `EngineLimits`, the `minimumVersion` (`Tls12` or `Tls13`)
-and the `alpnProtocols`; `configFor anchors` takes x509's `defaultLimits` and
-`defaultEngineLimits`, the floor `Tls12` and no ALPN names. The ClientHello is
-a function of the floor and the names: the floor `Tls13` with none is the
-ClientHello of a client that speaks TLS 1.3 alone, byte for byte (the pin), and
-the floor `Tls12` offers both versions.
+the path search, an `EngineLimits`, the `minimumVersion` (`Tls12` or `Tls13`),
+the `ciphers` (a list of AEADs in order of preference) and the `alpnProtocols`;
+`configFor anchors` takes x509's `defaultLimits` and `defaultEngineLimits`, the
+floor `Tls12`, `[ChaCha20Poly1305, Aes128Gcm]` and no ALPN names. The
+ClientHello is a function of the floor, the AEADs and the names: the floor
+`Tls13` with `[ChaCha20Poly1305]` and no names is the ClientHello of a client
+that speaks TLS 1.3 and ChaCha20-Poly1305 alone, byte for byte (the pin), and
+the floor `Tls12` offers both versions. A list names each AEAD's suites in the
+order given and offers a repeated AEAD once; an empty list leaves no suite to
+offer, and `start` ends `Closed (HelloUnwritable _)` with nothing transmitted.
+The default offer is ChaCha20-Poly1305 first in each version, so a server that
+takes the client's order is meant to choose it, and one that takes its own may
+choose AES-128-GCM. Only OpenSSL 3.5.7 under TLS 1.3 is held to this by a row
+(the live row of the claims table); the other servers, and TLS 1.2, are not
+("Not claimed").
 
 `step` takes one `Input` and returns the next engine with its `Output`s in
 order:
@@ -297,8 +328,9 @@ that was sent.
   its extension block cannot be read; under the floor `Tls12` a hello with none
   goes to the seam below. A legacy_version of 0x0300 is protocol_version; with
   supported_versions another value is ignored. The selected version, which must
-  be 0x0304 and nothing else, the suite, which must be a TLS 1.3 suite of the
-  offer, the session id echo and the group must be what was offered, and the key
+  be 0x0304 and nothing else, the suite, which must be one the offer carried
+  and the suite table names for TLS 1.3 (0x1301 only when AES-128-GCM was
+  offered), and whose AEAD the engine takes its record keys for, the session id echo and the group must be what was offered, and the key
   share must be one X25519 accepts. An extension must be one that was offered
   and that § 4.2 lets the message hold; a key_share is required. A hello that
   holds supported_versions and whose random ends in a downgrade sentinel is
@@ -356,8 +388,10 @@ hello.
 **TLS 1.2.** The rules of `lib/handshake_rules12.mdk` judge what a TLS 1.2
 server sends against the offer read back from the ClientHello.
 
-- *ServerHello* (`serverHelloRule12`). One of the two TLS 1.2 suites offered;
-  the null compression method; a session id that is not the one offered, since
+- *ServerHello* (`serverHelloRule12`). One of the TLS 1.2 suites the hello
+  carried and the suite table names for TLS 1.2, whose AEAD the engine takes
+  its key block for (those of both AEADs under the default offer, those of
+  ChaCha20-Poly1305 alone under the pin); the null compression method; a session id that is not the one offered, since
   an echo would resume a session this client never holds; only extensions that
   were offered and that this subset takes (server_name, which must be empty,
   ec_point_formats, which must hold uncompressed, ALPN, which must be exactly one
@@ -372,7 +406,8 @@ server sends against the offer read back from the ClientHello.
   illegal_parameter); X25519, the one group a key share was sent for (any other
   is handshake_failure, since the client holds no key for it); a 32-byte point
   X25519 accepts; a scheme that was offered and is of the suite's key type,
-  ECDSA for 0xCCA9, RSASSA-PSS or RSASSA-PKCS1-v1_5 for 0xCCA8 (RSASSA-PKCS1-v1_5
+  ECDSA for 0xCCA9 and 0xC02B, RSASSA-PSS or RSASSA-PKCS1-v1_5 for 0xCCA8 and
+  0xC02F, as the suite table says (RSASSA-PKCS1-v1_5
   signs a TLS 1.2 ServerKeyExchange and never a TLS 1.3 CertificateVerify); and a
   signature that x509 verifies over the client random, the server random and
   `ServerECDHParams` as sent. An ECDSA signature keeps x509's rule that the hash
@@ -434,7 +469,7 @@ from sends no alert and is the ending `HelloUnwritable`.
 | a record or an inner plaintext over its limit | record_overflow | `CodecRefused`, `RecordRefused` |
 | a tag that does not verify, a ciphertext too short to hold one | bad_record_mac | `RecordRefused` |
 | an all-zero inner plaintext, an inner type that is change_cipher_spec or unassigned, an empty handshake or alert content, an outer type other than application_data | unexpected_message | `RecordRefused` |
-| a failure that is the engine's own (an unencodable value, a sequence number at its limit) | internal_error | `CodecRefused`, `RecordRefused` |
+| a failure that is the engine's own (an unencodable value, a sequence number at its limit, the usage limit of AES-128-GCM, `AeadLimitReached`, and an input the AEAD refused, `AeadRefused`) | internal_error | `CodecRefused`, `RecordRefused` |
 | a message, a record type or a change_cipher_spec the state does not allow; a key change not aligned with a record end; a handshake message interleaved with another record type; a second HelloRetryRequest; any post-handshake message but a ticket and a KeyUpdate; under TLS 1.2, any message or record RFC 5246 § 7.3 does not allow next, a HelloRequest before the handshake is done included | unexpected_message | `OutOfState` |
 | more change_cipher_spec records than `maxDroppedCcs`, or more post-handshake records than `maxPostHandshakeRun` | unexpected_message | `OverBound` |
 | a ServerHello without supported_versions under the floor `Tls13` or after a HelloRetryRequest; a legacy_version of 0x0300 in a ServerHello or a HelloRetryRequest | protocol_version | `VersionMissing`, `LegacyVersionObsolete` |
@@ -457,6 +492,20 @@ from sends no alert and is the ending `HelloUnwritable`.
 | a Finished that does not match | decrypt_error | `FinishedRefused` |
 | an alert received | none sent: `Closed (AlertReceived a)` | |
 
+**The usage limit of AES-128-GCM.** A `Protection` or a `Protection12` whose key
+is AES-128-GCM refuses the record at sequence number 2^24 (`gcmRecordLimit`),
+whether it is to be sealed or opened, under TLS 1.3 and under TLS 1.2: the
+refusal is `RecordRefused (AeadLimitReached n)` and its alert internal_error;
+the record at 2^24 - 1 is made and read. RFC 8446 § 5.5 says up to 2^24.5
+full-size records of AES-GCM may be encrypted on a given connection, a limit it
+states for TLS 1.3; this client stops below that number under TLS 1.3, and keeps
+the same number under TLS 1.2 as its own policy, which the text of
+`AeadLimitReached` says in so many words and which cites no TLS 1.2 clause. A
+`KeyUpdate` keeps the AEAD and resets the count under TLS 1.3 (RFC 8446 § 7.2);
+the engine sends none by itself at the limit, so the connection ends. The text
+of `AeadRefused` names no cipher. ChaCha20-Poly1305 is not held to this number
+and keeps `sequenceLimit` ("Not claimed").
+
 **Limits.** The fields of `EngineLimits` are bounds, and `defaultEngineLimits` holds
 their values. `maxCertificates` bounds the certificates of the server's list.
 `maxDroppedCcs` bounds the change_cipher_spec records dropped in all.
@@ -471,7 +520,8 @@ an 8192-bit RSA key, and a ClientKeyExchange by a point of 255 bytes). The
 record limits are `lib/record.mdk`'s under both versions: a TLS 1.2 handshake
 or alert record whose plaintext is over 2^14 - 16 bytes is record_overflow
 before it is opened, where RFC 5246 § 6.2.3 would allow more. A
-ChaCha20-Poly1305 record of TLS 1.2 is its plaintext and 16 bytes, and a
+ChaCha20-Poly1305 record of TLS 1.2 is its plaintext and 16 bytes, an
+AES-128-GCM record its plaintext and 24 (8 explicit nonce bytes and the tag), and a
 handshake or alert record that large is one this subset never needs.
 
 **Cost.** The engine keeps the bytes it receives as chunks and joins them when
@@ -781,18 +831,38 @@ exist only for native tests.
 - **The recorded TLS 1.2 sessions** (`engine_sessions12.json`, two) replay in
   chunks of 97, of 1 and whole to the client bytes, the plaintext and the
   handshake they hold, the key log's master secret included.
+- **The pins.** A recording whose oracle offered ChaCha20-Poly1305 alone is
+  replayed under an engine that offers exactly that, so its bytes stay what they
+  were: `pinnedConfig` and `pinnedHello` of `testkit/engine_session.mdk` (floor
+  `Tls13`, `[ChaCha20Poly1305]`) for the TLS 1.3 files, and `recorded12Config`
+  and `startedRecorded12` (the default floor, `[ChaCha20Poly1305]`) for
+  `engine_sessions12.json`. A test whose title claims a verdict only that offer
+  gives takes the same pin. The default offer is the engine's own and carries
+  AES-128-GCM too.
+- **The recorded AES-128-GCM sessions** (`engine_sessions_aes.json`) replay under
+  the default offer in chunks of 97 and of 1 to the client bytes, the plaintext
+  and the handshake they hold, naming AES-128-GCM and the suite of their row;
+  their key logs are graded (the TLS 1.3 traffic secrets by the straight-line
+  client over the same server stream, the TLS 1.2 master secret by
+  `masterMatches`). Python `cryptography` is OpenSSL's AES-GCM, so its AES
+  records are not an independent oracle; the independent ones are in the table
+  of "The AES-128-GCM groups".
 
 ## Claims
 
 One row per export group. The test is where it is checked: a file and words
 from a test's title, which `--filter` takes. A row says its test passes over the
 claim. A claim with no row is not made. The rows below were written for a client
-of TLS 1.3 alone, and the replays, the hostile rows and the alert-class rows
-among them run under the pin: a test whose oracle or recording offered TLS 1.3
-alone, or whose title claims a TLS 1.3 verdict, takes `pinnedConfig`,
-`pinnedHello` or `startedOf` of `testkit/engine_session.mdk`, which sets the
-floor `Tls13`. The groups of TLS 1.2 and of the new offer follow in a second
-table.
+of TLS 1.3 alone that offers ChaCha20-Poly1305 alone, and the replays, the
+hostile rows and the alert-class rows among them run under the pin: a test whose
+oracle or recording offered TLS 1.3 and ChaCha20-Poly1305 alone, or whose title
+claims a verdict only that offer gives, takes `pinnedConfig`, `pinnedHello` or
+`startedOf` of `testkit/engine_session.mdk`, which sets the floor `Tls13` and
+`ciphers = [ChaCha20Poly1305]`. Where a row below says "the one suite", "the
+suite" or "ChaCha20-Poly1305" of the engine or the client, it holds under that
+pin; the default offer is six suites (the AES-128-GCM groups, below). The groups
+of TLS 1.2 and of the new offer follow in a second table, and the groups of
+AES-128-GCM in a third.
 
 | Group | Claim | Test |
 |---|---|---|
@@ -810,7 +880,7 @@ table.
 | `lib/transcript.mdk` | The hash is SHA-256 of the messages joined in the order added, and adding a message leaves the earlier transcript as it was. `retryTranscript` turns a transcript of exactly one framed ClientHello into `fe 00 00 20` and its hash, and refuses none, several, a non-ClientHello, and a message that is not a framed ClientHello. The 47 `hash` blocks of RFC 8448 are the transcript hash at the point their step names, section 5's through `retryTranscript`. | `transcript_test.mdk`: "the hash is SHA-256 of the messages joined", "adding a message leaves the earlier transcript", "retryTranscript: a transcript of exactly one ClientHello becomes fe 00 00 20", "a transcript of no message, of several", "a message that is no framed ClientHello is refused", "vendored: all 47 hash blocks" |
 | `lib/key_schedule.mdk`: `hkdfLabel` | `hkdfLabel` is the `HkdfLabel` of RFC 8446 § 7.1: a two-byte length, the `tls13 ` prefix, a label up to 249 bytes, a context up to 255 and a length of 0 to 65535, each accepted at its edge and refused one past it. The 101 `info` blocks of RFC 8448 equal it. | `key_schedule_test.mdk`: "hkdfLabel: the encoding of RFC 8446 § 7.1 for the iv label", "hkdfLabel: the bounds of the label, the context and the length", "vendored: all 101 info blocks" |
 | `lib/key_schedule.mdk`: the chain | Every `expanded` (59), `iv expanded` (21), `key expanded` at 16 bytes (21), `secret` (15) and `finished` (11) block of RFC 8448 is reproduced, and the chain from the private keys of sections 3, 6 and 7 (X25519, no PSK) reproduces every `secret` block, the server handshake write IV, both application write IVs and both Finished messages. The client handshake write IV and the resumption secret are graded block by block only. Section 4 (it starts from a PSK, which `key_schedule` does not take) and section 5 (it turns to P-256) are graded block by block, not as a chain. Secrets are compared by `prkMatches`, `ivMatches` and `macVerify`, never read out; only the Finished tag, which is public once sent, is read out and compared with `==` in the test. `handshakeSecret` refuses an all-zero shared secret. | `key_schedule_test.mdk`: "vendored: all 59 expanded blocks", "the 21 iv expanded blocks", "the 21 key expanded blocks", "the 15 secret blocks", "the 11 finished blocks", "the chain from the private keys of sections 3, 6 and 7", "handshakeSecret: a shared secret that is all zero is refused" |
-| `lib/key_schedule.mdk`: traffic keys | `writeKey`, `writeIv`, `finishedKey` and `nextTrafficSecret` agree with `hkdf.expand` of their `hkdfLabel`; that is agreement with the library, not an oracle. RFC 8448 has no 32-byte key and no key update; those two are graded against Python through the record rows below. | `key_schedule_test.mdk`: "writeKey, writeIv, finishedKey and nextTrafficSecret: each agrees with hkdf.expand of its hkdfLabel (agreement, not an oracle)" |
+| `lib/key_schedule.mdk`: traffic keys | `writeKey` (of either AEAD), `writeIv`, `finishedKey` and `nextTrafficSecret` agree with `hkdf.expand` of their `hkdfLabel`; that is agreement with the library, not an oracle. RFC 8448 has no 32-byte key and no key update; those two are graded against Python through the record rows below. | `key_schedule_test.mdk`: "writeKey, writeIv, finishedKey and nextTrafficSecret: each agrees with hkdf.expand of its hkdfLabel (agreement, not an oracle)" |
 | `lib/key_schedule.mdk`: the Finished | `clientFinished` over the hash through the server Finished is the client Finished of RFC 8448 section 3, and `finishedMatches` holds both Finisheds of that section and not the client's over the hash through the ServerHello. | `key_schedule_test.mdk`: "vendored: the client Finished of section 3 is clientFinished over the hash through the server Finished" |
 | `lib/record_protection.mdk`: records | `protect` and `unprotect` agree byte for byte with Python `cryptography`'s ChaCha20-Poly1305 records at generations 0 to 3 (by `traffic upd`), sequence numbers 0, 1, 255, 256, 2^32 - 1, 2^32, 2^48 + 5 and 2^62 - 2, contents of 0, 1, 255 and 2^14 bytes, and paddings of 0, 1, 15 and the largest that fits. `updated` resets the sequence number. Each record takes the next sequence number, and `protect` then `unprotect` is the identity over lengths, paddings and types. | `record_protection_test.mdk`: "rows: the file holds generations 0 to 3", "rows: protect makes every generated record byte for byte", "rows: unprotect reads every generated record back", "rows: updated, after one record per generation, resets the sequence number", "sequence: each record takes the next number", "identity: protect then unprotect returns the type and content" |
 | `lib/record_protection.mdk`: refusals | On receipt a tag that does not verify or a ciphertext under 17 bytes is bad_record_mac; an inner plaintext over 2^14 + 1 bytes is record_overflow; an all-zero inner plaintext, an inner type of change_cipher_spec or an unassigned one, a zero-length handshake or alert content, and an outer type other than application_data are unexpected_message. On sending, a content, type byte and padding over 2^14 + 1 bytes, a negative padding, an empty handshake or alert content, and a change_cipher_spec content are refused. A sequence number at `sequenceLimit` (2^62 - 1) is refused in both directions and the one below is made and read. | `record_protection_test.mdk`: "refuse (receive): a tag that does not verify", "a ciphertext under 17 bytes", "an inner plaintext over 2^14 + 1", "an inner plaintext of zeros only", "an inner type of change_cipher_spec or an unassigned one", "a zero-length handshake or alert content", "an outer type other than application_data", "refuse (send): content, type byte and padding over 2^14 + 1", "refuse (send): a negative padding", "refuse (send): a change_cipher_spec content", "limit: the sequence number at sequenceLimit is refused in both directions", "alerts: each refusal asks for the alert of RFC 8446 section 5" |
@@ -820,9 +890,9 @@ table.
 | generated fixtures | Each file of `tls/test/recorded/` is its `RECORDED.toml` row (sha256, bytes); each row names its command, versions, entropy source and what varies; a changed byte, a file with no row, a row with no file, a wrong size and a row without its entropy field are each found. | `testkit/recorded_test.mdk`: "real tree: every recorded file is its ledger row", "real tree: the row of record_vectors.json names its command", "real tree: the row of openssl_session.json names its recorder", "real tree: the row of engine_sessions.json names its recorder", "real tree: the row of record_vectors12.json names its command", "real tree: the row of engine_sessions12.json names its recorder", "real tree: the row of openssl_client_alerts.json names its generator", "control (a)" to "control (e)" |
 | live loopback | A client that offers `TLS_CHACHA20_POLY1305_SHA256`, X25519 and TLS 1.3 completes a handshake with `openssl s_server` over loopback, serving the chain of `testkit/authority.mdk`, verifies the server Finished, sends data and gets OpenSSL's `-rev` replies, sends a KeyUpdate that asks for one and exchanges data under the new keys, and sends close_notify; the server reports the KeyUpdate and the close_notify. Every key-log secret OpenSSL wrote for the session, the `CLIENT_TRAFFIC_SECRET_N` and `SERVER_TRAFFIC_SECRET_N` lines included, equals the client's by `prkMatches`. | `loopback_test.mdk`: "live: handshake, data both ways, KeyUpdate, close_notify, and the key log" |
 | replay | From the recorded session the client re-derives the bytes it sent, opens every server record, verifies the server Finished, delivers the recorded plaintext and matches the recorded key log, also when the server stream arrives in other chunk sizes. The recording's time is inside the validity of every certificate the server sent, and its anchor is the issuer of the last of them. One flipped byte inside an encrypted server record is bad_record_mac; the server Finished with its last byte changed is refused; the client's X25519 key one bit off stops at the first encrypted record. A `01` change_cipher_spec before the server Finished is dropped; a value other than `01`, a payload of two bytes, and any change_cipher_spec after the Finished are unexpected_message. | `recorded_test.mdk`: "replay: client bytes, delivered plaintext, whole server stream and key log are the recorded ones", "replay: a second run, in other chunk sizes", "recording: the host is an identity, the time is inside the validity of every certificate sent", "control: one byte inside an encrypted server record is bad_record_mac", "control: the server Finished with its last byte changed", "control: the client's X25519 key one bit off", "ccs: before the Finished, a value other than 01", "ccs: after the server Finished, any change_cipher_spec" |
-| `lib/client_hello.mdk` | Under the floor `Tls13` with no ALPN names the ClientHello is legacy_version 0x0303, the entropy's random and session id, the one suite, the null compression method and the extensions in ascending type order: server_name for a DNS identity (in the lower case the identity folds it to), none for an IPv4 or an IPv6 identity, then supported_groups, signature_algorithms, supported_versions, the cookie (the second hello only) and one X25519 key_share. The hello after a HelloRetryRequest is the first with the cookie extension and nothing else. `handshakeEntropy` takes exactly 96 bytes, the random, the session id and the private key in that order, and refuses 95 and 97. The offer of that floor is one suite, one group, TLS 1.3 and the schemes of `offeredSchemes` in order; the offer of the floor `Tls12` is a row of the table of TLS 1.2 below. The ClientHello of the recorded session is the message for its host and entropy, in a plaintext record of version 0x0301. | `client_hello_test.mdk`: "domain: a DNS identity sends server_name first, then groups, schemes, versions and the key share", "domain: a DNS name is sent in the lower case", "domain: an IPv4 identity sends no server_name", "domain: an IPv6 identity sends no server_name", "domain: the hello after a HelloRetryRequest is the first with the cookie extension", "domain: 96 bytes are the random, the session id and the private key, in that order", "domain: 95 bytes are EntropyShort, 97 bytes are EntropyLong", "domain: the offer of the floor TLS 1.3 is one suite, one group, TLS 1.3", "the ClientHello of the recorded session is the message for its host and entropy" |
+| `lib/client_hello.mdk` | Under the floor `Tls13`, the AEAD list `[ChaCha20Poly1305]` and no ALPN names the ClientHello is legacy_version 0x0303, the entropy's random and session id, the one suite, the null compression method and the extensions in ascending type order: server_name for a DNS identity (in the lower case the identity folds it to), none for an IPv4 or an IPv6 identity, then supported_groups, signature_algorithms, supported_versions, the cookie (the second hello only) and one X25519 key_share. The hello after a HelloRetryRequest is the first with the cookie extension and nothing else. `handshakeEntropy` takes exactly 96 bytes, the random, the session id and the private key in that order, and refuses 95 and 97. The offer of that floor with `[ChaCha20Poly1305]` alone is one suite, one group, TLS 1.3 and the schemes of `offeredSchemes` in order; the offer of the floor `Tls12` and the default offer are rows of the tables below. The ClientHello of the recorded session is the message for its host and entropy, in a plaintext record of version 0x0301. | `client_hello_test.mdk`: "domain: a DNS identity sends server_name first, then groups, schemes, versions and the key share", "domain: a DNS name is sent in the lower case", "domain: an IPv4 identity sends no server_name", "domain: an IPv6 identity sends no server_name", "domain: the hello after a HelloRetryRequest is the first with the cookie extension", "domain: 96 bytes are the random, the session id and the private key, in that order", "domain: 95 bytes are EntropyShort, 97 bytes are EntropyLong", "domain: the offer of the floor TLS 1.3 with ChaCha20-Poly1305 alone is one suite, one group, TLS 1.3", "the ClientHello of the recorded session is the message for its host and entropy" |
 | `lib/handshake_rules.mdk` | Each class of the alert table that stops before a signature is refused on a named input with its alert, the class of its `Reason` and silence after it, over constructed bytes and under both engines. Under the floor `Tls13` a hello without supported_versions is protocol_version whatever else it holds unless its extension block cannot be read (under `Tls12` it goes to the seam, a row of the table of TLS 1.2 below), and a HelloRetryRequest without it is missing_extension; a legacy_version of 0x0300 is protocol_version in either hello, a HelloRetryRequest's other than 0x0303 is illegal_parameter, and a ServerHello's other values are ignored. A HelloRetryRequest with a cookie is answered by one second hello in a record of version 0x0303; a second HelloRetryRequest, and one that does not end its record, are unexpected_message. Change_cipher_spec records up to `maxDroppedCcs` are dropped before the ServerHello and one more is refused. An alert received before the handshake is done closes the connection with it and sends nothing. `certificateAlert` names certificate_expired for a validity, unknown_ca for no issuer, unsupported_certificate for an algorithm, a key or a usage the policy refuses, bad_certificate for the rest; its rows name some constructors, and the other arms are the match's own. A CertificateVerify may use the offered schemes but RSASSA-PKCS1-v1_5 and signs the content of § 4.4.3. The classes that need a signature or a sealed record are rows of the engine, below. | `handshake_rules_test.mdk`: "domain: one row per refusal class that stops before a signature", "domain: two change_cipher_spec records before the ServerHello are dropped", "domain: an alert received before the handshake is done closes with it and sends nothing", "domain: a HelloRetryRequest with a cookie is answered with one record of version 0x0303", "domain: a HelloRetryRequest must end its record", "domain: certificateAlert names certificate_expired", "domain: a CertificateVerify may use the offered schemes but RSASSA-PKCS1-v1_5"; `alert_classes_test.mdk`: "domain: one control per class of", "domain: change_cipher_spec records up to the bound are dropped", "domain: a hello that holds supported_versions is protocol_version for a legacy_version of 0x0300", "domain: a ServerHello without supported_versions is protocol_version whatever else it holds" |
-| `lib/engine.mdk`: the handshake | A recorded session replays through `start` and `step` in chunks of `replayChunk` bytes, of 1 byte and whole: the bytes sent equal the recorded client bytes, the recorded plaintext is delivered, `Established` comes once with ChaCha20-Poly1305, X25519 and an ECDSA P-256 CertificateVerify over the path of the recorded chain, with no retry and no certificate asked for, both directions close, and a second run gives the same outputs. Each session of `engine_sessions.json` (an RSA-2048 leaf, a cookie HelloRetryRequest, an empty client Certificate) replays in chunks of `replayChunk` bytes and of 1 to its client bytes, plaintext and handshake, and the straight-line client sends the same bytes over the same server stream, with every key-log secret its own, for the sessions it can play. Without the root among the anchors the path has no issuer and unknown_ca is sent; a day after the leaf's notAfter certificate_expired is sent; each with nothing after. A path that is refused, a signature that does not verify and a scheme that does not fit the key are each refused with their alert. No prefix of the recorded server stream makes an alert, and the handshake is established exactly when the last byte of the Finished arrives. | `engine_test.mdk`: "replay: in chunks of 97, of 1 and whole", "replay: the handshake agreed", "replay: a second run gives the same outputs", "recorded sessions: each completed live row is a session", "recorded sessions: the straight-line client plays the sessions it can", "control: without the root among the anchors", "control: a day after the leaf's notAfter", "certificate classes: the recorded anchor presented as the leaf"; `hostile_peer_test.mdk`: "truncation: no prefix of the recorded server stream makes an alert" |
+| `lib/engine.mdk`: the handshake | A recorded session replays through `start` and `step` of the pinned engine in chunks of `replayChunk` bytes, of 1 byte and whole: the bytes sent equal the recorded client bytes, the recorded plaintext is delivered, `Established` comes once with ChaCha20-Poly1305, X25519 and an ECDSA P-256 CertificateVerify over the path of the recorded chain, with no retry and no certificate asked for, both directions close, and a second run gives the same outputs. Each session of `engine_sessions.json` (an RSA-2048 leaf, a cookie HelloRetryRequest, an empty client Certificate) replays in chunks of `replayChunk` bytes and of 1 to its client bytes, plaintext and handshake, and the straight-line client sends the same bytes over the same server stream, with every key-log secret its own, for the sessions it can play. Without the root among the anchors the path has no issuer and unknown_ca is sent; a day after the leaf's notAfter certificate_expired is sent; each with nothing after. A path that is refused, a signature that does not verify and a scheme that does not fit the key are each refused with their alert. No prefix of the recorded server stream makes an alert, and the handshake is established exactly when the last byte of the Finished arrives. | `engine_test.mdk`: "replay: in chunks of 97, of 1 and whole", "replay: the handshake agreed", "replay: a second run gives the same outputs", "recorded sessions: each completed live row is a session", "recorded sessions: the straight-line client plays the sessions it can", "control: without the root among the anchors", "control: a day after the leaf's notAfter", "certificate classes: the recorded anchor presented as the leaf"; `hostile_peer_test.mdk`: "truncation: no prefix of the recorded server stream makes an alert" |
 | `lib/engine.mdk`: refusals | A refusal sends the alert the table names, once, under the keys of the moment, and the engine is silent afterwards: on a named input for each class of the table but those "Not claimed" lists, over the recorded flight, over its records and after the handshake. An alert of the peer's ends the connection and transmits nothing. The ServerHello and HelloRetryRequest deviations of `openssl_client_alerts.json` are each held to the verdict of `openssl s_client`, or to the clause of RFC 8446 a named row follows in its place, and each the engine refuses is refused with silence after it. | `hostile_peer_test.mdk`: "recorded session: each class that needs a sealed record or a certificate is refused", "records: the classes a record makes are refused", "after the handshake: a flood of tickets and of KeyUpdates", "deviations: each ServerHello and HelloRetryRequest deviation", "unheld rows: an alert of the peer's ends the connection and sends nothing" |
 | `lib/engine.mdk`: after the handshake | A KeyUpdate that asks for none turns the read keys, and data under the old generation is bad_record_mac. One that asks is answered by one KeyUpdate under the old write keys, and a run of them in one input by one; a request_update of 2 is illegal_parameter and a KeyUpdate that does not end its record is unexpected_message. A NewSessionTicket is read and dropped. Tickets, KeyUpdates and user_canceled alerts are counted until an application record that holds data: one at the bound is accepted and one past it is unexpected_message, and an empty application record neither counts nor ends the run. A CertificateRequest, and every handshake message but a ticket and a KeyUpdate, is unexpected_message. user_canceled is dropped, close_notify closes the read side and what follows it is ignored, and any other alert ends the connection. `Close` sends close_notify and nothing after it, `Send` and `UpdateKeys` then give `Unsent`, the peer's data is still read and its close_notify closes both directions; a refusal after our close_notify ends the connection and transmits nothing. Before the handshake is done `Close` sends user_canceled and then close_notify and ends `Canceled`, and `UpdateKeys` and `Send` are held and done in order after the client Finished. A record under a key already discarded is refused. | `engine_test.mdk`: "after the handshake: a KeyUpdate not_requested turns the read keys", "after the handshake: a KeyUpdate requested is answered with one KeyUpdate", "after the handshake: five KeyUpdates that ask for an update", "after the handshake: a KeyUpdate with request_update 2 is illegal_parameter", "after the handshake: a NewSessionTicket is read and dropped", "after the handshake: a user_canceled alert counts in the run", "after the handshake: a CertificateRequest, which post_handshake_auth was never offered for", "after the handshake: user_canceled is dropped and the data after it is read", "after the handshake: Close sends close_notify and closes the write side", "after the handshake: the peer's close_notify gives PeerClosed", "after the handshake: a refusal after our close_notify ends the connection", "before the handshake: Close sends user_canceled and then close_notify", "before the handshake: UpdateKeys and Send are held"; `hostile_peer_test.mdk`: "a record under a key already discarded is refused" |
 | `lib/engine.mdk`: limits and cost | A list of certificates at `maxCertificates` reaches its first certificate and one past it is refused before any is read. Change_cipher_spec records up to `maxDroppedCcs` are dropped and one more is refused. A bound below zero reads as zero. A record that arrives one byte per `Received`, a Certificate of the largest size in records of one byte and an extension list near the largest are each read in time that grows with the size by less than the bound of `expectLinear`; empty inputs behind a waiting record allocate about what they allocate behind a small one. | `hostile_peer_test.mdk`: "cost: a Certificate of the bound's size reaches its first certificate", "a bound below zero reads as zero", "cost: a Certificate message of the largest size", "cost: an extension list near the largest", "cost: a record that arrives one byte per Received", "cost: empty inputs after all but the last byte"; `alert_classes_test.mdk`: "domain: change_cipher_spec records up to the bound are dropped" |
@@ -850,7 +920,9 @@ the code (or the data) that was made in place, seen red under the named test,
 and restored; the column quotes the failing line. A
 row marked `none` or `not mutated` has not been seen red under a change. The
 controls were run by hand and are not repeated by any committed check ("Not
-claimed").
+claimed"). The rows of the offer of TLS 1.2 keep the control line they were
+seen with. Their tests read their lists through `offeredSuites` and the pin, and
+the line was not seen again on that form: "Not claimed" says which rows.
 
 | Group | Claim | Test | Control |
 |---|---|---|---|
@@ -863,10 +935,10 @@ claimed").
 | `lib/extensions.mdk`: TLS 1.2 bodies | The bodies of ec_point_formats (1 to 255 formats), ALPN (a list of names of 1 to 255 bytes, and a ServerHello's answer of exactly one name), extended_master_secret (no byte) and renegotiation_info (a vector of 0 to 255 bytes that fills the body) read, write and refuse as the titles say: a body cut short, empty where it may not be, or followed by a byte is decode_error, and a value a rule forbids is illegal_parameter. | `extensions_test.mdk`: "an ec_point_formats body is read with every format kept", "the ec_point_formats writer gives the bytes the builder builds", "an ALPN body is read with its names in order", "the ALPN a ServerHello holds is exactly one name", "the ALPN writer gives the bytes the builder builds", "an extended_master_secret body holds no byte", "a renegotiation_info body is a vector of 0 to 255 bytes", "the renegotiation_info writer gives the bytes the builder builds", "a body cut short, empty or followed by a byte is decode_error" | ec_point_formats accepting an empty list: `expected Err (LengthOutOfRange 0 "ec_point_format_list" 0 1 255) but got Ok []`. ALPN accepting an empty name: `expected Err (LengthOutOfRange 2 "protocol_name" 0 1 255) but got Ok [Bytes "", Bytes "6832"]`. renegotiation_info accepting a trailing byte: `expected Err (TrailingBytes 1 "renegotiated_connection") but got Ok (Bytes "")`. The ServerHello's "exactly one name" and the trailing byte of extended_master_secret are held by rows and not mutated. |
 | `lib/handshake.mdk`: the four types of RFC 5246 | hello_request, server_key_exchange, server_hello_done and client_key_exchange read from their headers. hello_request and server_hello_done have no body, a client_key_exchange holds a point of at most 255 bytes, and a server_key_exchange the params of an X25519 share and a signature of an 8192-bit RSA key; one byte over each is refused. A joiner of TLS 1.3's types refuses each of the four at its header as unexpected_message, whatever its length, where a joiner of every type reads them, and a message is judged under the types its joiner reads when it is popped. The reader of TLS 1.3 refuses the four as unexpected_message, each beside a Finished it reads. | `handshake_test.mdk`: "the four types of RFC 5246 that TLS 1.3 dropped read from their headers", "a joiner of the TLS 1.3 types refuses each of the four types of RFC 5246 at its header", "a message is judged at its header under the types its joiner reads when it is popped", "hello_request and server_hello_done have no body, client_key_exchange holds a point of at most 255 bytes", "frameBytes writes the four types within their bounds"; `messages_test.mdk`: "the four types of TLS 1.2 that TLS 1.3 dropped are refused as unexpected_message" | the bound of server_key_exchange at a 4096-bit key: `3 of 9 rows failed: the bound of server_key_exchange ...: expected 1064 but got 552`. A joiner of TLS 1.3's types that reads the four: `4 of 8 rows failed` (`00 00 00 00 (hello_request, reserved): expected Err (UnexpectedHandshakeType 0 "msg_type" 0) but got Ok False`), and the pop under another set `2 of 4 rows failed`. The reader of TLS 1.3 reading hello_request: `2 of 6 rows failed: hello_request (0), no body: expected Err (UnexpectedHandshakeType 0 "msg_type" 0) but got Ok EndOfEarlyDataMessage`. The bounds of 0 and 256 are held by rows and not mutated. |
 | `lib/messages12.mdk` | A Certificate (a list of 0 to 2^24 - 1 bytes of certificates of 1 to 2^24 - 1), a ServerKeyExchange (one named curve, its point, a scheme and a signature, keeping the bytes the signature covers after the randoms; an explicit curve is refused; the largest the codec reads is X25519 with an 8192-bit RSA signature, and one byte more is over the bound), a CertificateRequest, a ServerHelloDone, a HelloRequest and a Finished (exactly 12 bytes) are read, each refusing what its bounds forbid with its alert. A ClientHello, a ServerHello, a ClientKeyExchange and the types only TLS 1.3 uses are unexpected_message in a TLS 1.2 handshake. A ClientKeyExchange (a point of 1 to 255 bytes), a Certificate (an empty one for a client with none) and a Finished are written as they are read, and a Certificate of 2^12 certificates is read in linear time. | `messages12_test.mdk`: "a HelloRequest and a ServerHelloDone have no body", "a Certificate is a list of 0 to 2^24 - 1 bytes of certificates", "a ServerKeyExchange reads one named curve", "a ServerKeyExchange of X25519 and an 8192-bit RSA signature is read", "a CertificateRequest reads its types", "a Finished is exactly 12 bytes of verify data", "a message of a type only TLS 1.3 uses", "a message cut short, empty where it may not be, partial or followed by a byte is decode_error", "a ClientKeyExchange is the point behind a one-byte length", "a Certificate is written as the reader reads it", "a Finished is written as the reader reads it", "scaling: a Certificate of 2^12 certificates is read in linear time" | a Finished of 13 bytes read: `5 of 5 rows failed: 12 bytes: expected Ok (Finished12 ...) but got Err (Truncated 4 "verify_data" 13 12)`. A ServerKeyExchange reading an explicit curve: `2 of 10 rows failed: expected Err (ForbiddenValue 4 "curve_type" 1 "") but got Err (Truncated 40 "algorithm" 2 0)`. The bound of a ServerKeyExchange at a 4096-bit key: `2 of 2 rows failed: the body at the bound: expected Ok 1064 but got Err (MessageTooLarge 1 "length" 1064 552)`. A ClientKeyExchange point that may be empty: `1 of 10 rows failed`. The bounds of a CertificateRequest and of a Certificate's list, and the linear-time row, are not mutated. |
-| `lib/client_hello.mdk`: the offer by floor | The offer of the floor `Tls12` names TLS 1.3 and TLS 1.2, the TLS 1.3 suite first and then the two ChaCha20-Poly1305 suites of RFC 7905 (0xCCA9, 0xCCA8), and the one group X25519; the default hello holds ec_point_formats, extended_master_secret and renegotiation_info in ascending type order, and the floor `Tls13` holds none of the three. ALPN is in the hello, between the signature schemes and extended_master_secret, under either floor when names were asked for and never otherwise. The offer read back from the hello's bytes (`offerOf`) is those lists, and `supported_groups` lists X25519 alone, shared, in every offer. | `client_hello_test.mdk`: "the offer of the floor TLS 1.2 names both versions", "the default hello offers both versions and the three suites", "the default hello with ALPN names holds the extension between the schemes and extended_master_secret", "the default hello read back offers TLS 1.3 and 1.2", "the hello of the floor TLS 1.3 read back offers TLS 1.3", "ALPN is in the hello iff names were asked for", "the hello of the floor TLS 1.2 holds the three TLS 1.2 extensions" | the TLS 1.3 suite not first: `member 1 of 4: expected [4867, 52393, 52392] but got [52393, 52392, 4867]`. extended_master_secret not offered: `expected Ok [0, 10, 11, 13, 23, 43, 51, 65281] but got Ok [0, 10, 11, 13, 43, 51, 65281]`. renegotiation_info not offered and ALPN never offered: each turns the default-hello rows red (`expected Ok (Bytes "010000c10303...") but got ...`). A second group listed turns the layout rows of the floor `Tls13` red (`client_hello_test.mdk`: "a DNS identity sends server_name first"). The offer read back from a constant: `expected Ok ([772, 771], [4867, 52393, 52392], [29], [29], []) but got Ok ([772, 771], [4867], [29], [29], [])`. |
-| the pin: `minimumVersion = Tls13` | Under the floor `Tls13` with no ALPN names the ClientHello is, byte for byte, the one the recorded TLS 1.3 session sent, and each recorded TLS 1.3 session replays through the engine under that pin in chunks of 97, of 1 and whole to its client bytes, plaintext and handshake. The tests whose oracle or recording offered TLS 1.3 alone (`s_client -tls1_3`, a recorded session), or whose title claims a TLS 1.3 verdict, run under the pin (`pinnedConfig`, `pinnedHello` and `startedOf` of `testkit/engine_session.mdk`); the others keep the default. | `client_hello_test.mdk`: "the ClientHello of the recorded session is the message for its host and entropy"; `engine_test.mdk`: "replay: in chunks of 97, of 1 and whole", "recorded sessions: each completed live row is a session"; `recorded_test.mdk`: "replay: client bytes, delivered plaintext, whole server stream and key log are the recorded ones" | the pin's floor made `Tls12`: the hello rows go red (`expected Ok (Bytes "010000ac0303...00021303...") but got Ok (Bytes "01...`) and the replay `3 of 3 rows failed: chunks of 97: member 1 of 5: expected Bytes "16030100b0010000ac0303...`. |
+| `lib/client_hello.mdk`: the offer by floor | The offer of the floor `Tls12` with `[ChaCha20Poly1305]` names TLS 1.3 and TLS 1.2, the TLS 1.3 suite first and then the two ChaCha20-Poly1305 suites of RFC 7905 (0xCCA9, 0xCCA8), and the one group X25519; the default hello (six suites: the next table) holds ec_point_formats, extended_master_secret and renegotiation_info in ascending type order, and the floor `Tls13` holds none of the three. ALPN is in the hello, between the signature schemes and extended_master_secret, under either floor when names were asked for and never otherwise. The offer read back from the hello's bytes (`offerOf`) is those lists, and `supported_groups` lists X25519 alone, shared, in every offer. | `client_hello_test.mdk`: "the offer of the floor TLS 1.2 with ChaCha20-Poly1305 alone names both versions", "the default hello offers both versions and the six suites", "the default hello with ALPN names holds the extension between the schemes and extended_master_secret", "the default hello read back offers TLS 1.3 and 1.2", "the hello of the floor TLS 1.3 read back offers TLS 1.3", "ALPN is in the hello iff names were asked for", "the hello of the floor TLS 1.2 holds the three TLS 1.2 extensions" | the TLS 1.3 suite not first: `member 1 of 4: expected [4867, 52393, 52392] but got [52393, 52392, 4867]`. extended_master_secret not offered: `expected Ok [0, 10, 11, 13, 23, 43, 51, 65281] but got Ok [0, 10, 11, 13, 43, 51, 65281]`. renegotiation_info not offered and ALPN never offered: each turns the default-hello rows red (`expected Ok (Bytes "010000c10303...") but got ...`). A second group listed turns the layout rows of the floor `Tls13` red (`client_hello_test.mdk`: "a DNS identity sends server_name first"). The offer read back from a constant: `expected Ok ([772, 771], [4867, 52393, 52392], [29], [29], []) but got Ok ([772, 771], [4867], [29], [29], [])`. |
+| the pin: `minimumVersion = Tls13` and `ciphers = [ChaCha20Poly1305]` | Under the floor `Tls13`, `[ChaCha20Poly1305]` and no ALPN names the ClientHello is, byte for byte, the one the recorded TLS 1.3 session sent, and each recorded TLS 1.3 session replays through the engine under that pin in chunks of 97, of 1 and whole to its client bytes, plaintext and handshake. The tests whose oracle or recording offered TLS 1.3 alone (`s_client -tls1_3`, a recorded session), or whose title claims a verdict only that offer gives, run under the pin (`pinnedConfig`, `pinnedHello` and `startedOf` of `testkit/engine_session.mdk`; the recorded TLS 1.2 sessions run under `recorded12Config`, the default floor with `[ChaCha20Poly1305]`); the others keep the default. | `client_hello_test.mdk`: "the ClientHello of the recorded session is the message for its host and entropy"; `engine_test.mdk`: "replay: in chunks of 97, of 1 and whole", "recorded sessions: each completed live row is a session"; `recorded_test.mdk`: "replay: client bytes, delivered plaintext, whole server stream and key log are the recorded ones" | the pin's floor made `Tls12`: the hello rows go red (`expected Ok (Bytes "010000ac0303...00021303...") but got Ok (Bytes "01...`) and the replay `3 of 3 rows failed: chunks of 97: member 1 of 5: expected Bytes "16030100b0010000ac0303...`. The pin's `ciphers = pinnedCiphers` dropped from `pinnedConfig` (the default list under the floor `Tls13`): the three rows of `engine_test.mdk` under `--filter "replay:"` that complete a handshake go red (the failing lines were not kept). The recorded TLS 1.2 start given `configFor`'s default list: "recorded sessions of TLS 1.2" goes red. |
 | `lib/handshake_rules.mdk`: the offer read back | Under the default floor a ServerHello that selects TLS 1.3 is accepted, and one that holds supported_versions 0x0303, a TLS 1.2 suite beside supported_versions 0x0304, or a group no share was sent for is refused, as under the pin; a HelloRetryRequest that selects 0x0303 is illegal_parameter beside the retry that selects 0x0304, which is answered; and the rules judge against the offer read back from the ClientHello, not the constants of the offer. | `handshake_rules_test.mdk`: "under the default floor, which also offers TLS 1.2", "a HelloRetryRequest that selects supported_versions 0x0303 is illegal_parameter", "the rules judge a ServerHello and a HelloRetryRequest against the offer read back from the ClientHello" | 0x0303 taken as a selected version: `1 of 8 rows failed: ... expected Some (IllegalParameter, Offered) but got None`. Any offered suite taken in a TLS 1.3 ServerHello: `2 of 8 rows failed`. The key shares read from a constant: `expected Err (OfferMismatch (GroupNotOffered 29)) but got Ok ()`. The HelloRetryRequest that selects 0x0303 is held by its row and not mutated. |
-| `lib/engine.mdk`: the offer, the defaults | The first record the engine sends holds the ClientHello of its configuration's floor and ALPN names; `configFor` and `defaultConnectOptions` default to the floor `Tls12` and no ALPN names, and `checkedOptions` passes a pinned floor and ALPN names. | `handshake_rules_test.mdk`: "the first record the engine sends holds the ClientHello of the floor and the ALPN names of its configuration"; `drive_test.mdk`: "the options default to the floor and the ALPN names of the engine's configuration" | `start` given a constant floor and no names: `3 of 4 rows failed: the default configuration: expected [Bytes "16030100c5010000c1...`. The default floor `Tls13` in `configFor`: `member 1 of 5: expected Tls13 but got Tls12`. The second hello's use of the configuration is held by the HelloRetryRequest row and not mutated. |
+| `lib/engine.mdk`: the offer, the defaults | The first record the engine sends holds the ClientHello of its configuration's floor and ALPN names; `configFor` and `defaultConnectOptions` default to the floor `Tls12` and no ALPN names, and `checkedOptions` passes a pinned floor and ALPN names. | `handshake_rules_test.mdk`: "the first record the engine sends holds the ClientHello of the floor and the ALPN names of its configuration"; `drive_test.mdk`: "the options default to the floor and the ALPN names of the engine's configuration" | `start` given a constant floor and no names: `3 of 4 rows failed: the default configuration: expected [Bytes "16030100c5010000c1...` (seen before the AES-128-GCM suites; the default hello is longer now and the line was not seen again). The default floor `Tls13` in `configFor`: `member 1 of 5: expected Tls13 but got Tls12`. The second hello's use of the configuration is held by the HelloRetryRequest row and not mutated. |
 | the seam, `helloVersion` | A ServerHello that holds supported_versions goes to the TLS 1.3 rules. One that holds none, under the floor `Tls12`, is a TLS 1.2 ServerHello when its legacy_version is 0x0303 and its random ends in neither downgrade sentinel; any other legacy_version is protocol_version, and a sentinel is illegal_parameter. A TLS 1.2 ServerHello with no extension block is handshake_failure for the extension it lacks; the verdict stays decode_error under the floor `Tls13`, for a block cut short, and for a bare hello after a HelloRetryRequest; and a body that ends at its compression byte with the HelloRetryRequest's random is missing_extension. | `handshake_rules12_test.mdk`: "a ServerHello without supported_versions under the floor TLS 1.2 is read as TLS 1.2", "a TLS 1.2 ServerHello may have no extension block"; `alert_classes_test.mdk`: "the classes a TLS 1.2 ServerHello adds" | `helloVersion` answering `Tls13` where it answered `Tls12`: `2 of 10 rows failed: accepted: legacy_version 0x0303, no sentinel: expected Ok Waits but got Ok (Alerted ProtocolVersion)`. The sentinel check removed: `2 of 10 rows failed: the TLS 1.2 sentinel DOWNGRD 01: ... got []`. A ServerHello's block read as required: `1 of 5 rows failed: no extension block: member 1 of 4: expected HandshakeFailure but got DecodeError`. The branches of legacy_version are held by rows and not mutated. |
 | `lib/handshake_rules12.mdk`: the ServerHello | A TLS 1.2 ServerHello is refused for each departure from the offer with its alert, its class and silence after it, beside the hello that is taken: a suite not offered, a compression method, an echoed session id, an extension not offered or outside the subset, no extended_master_secret, no renegotiation_info or a non-empty one, an ec_point_formats without uncompressed, a server_name with data, and an ALPN answer that is not one name offered. | `handshake_rules12_test.mdk`: "a TLS 1.2 ServerHello is refused for each departure from the offer" | extended_master_secret not required: `1 of 21 rows failed: no extended_master_secret: expected one alert and the ending, got []`. renegotiation_info not required: the same for `no renegotiation_info`. The session id echo accepted: the same for `the session id offered echoed`. Any ALPN name taken: the same for `ALPN answering a name not offered`. The rows of the suite, the compression, the point formats and the server_name are held and not mutated. |
 | `lib/handshake_rules12.mdk`: the Certificate and the ServerKeyExchange | A TLS 1.2 Certificate is held to the bound and read before its path (no certificate, one over the bound and one x509 cannot read are refused). A ServerKeyExchange is refused for a group no share was sent for, a point `publicKeyFromBytes` refuses, and a scheme that was not offered or is not of the suite's key type, each before its signature is checked (a low-order point reaches the zero check of the shared secret after it: "Not claimed"); RSASSA-PKCS1-v1_5 signs a TLS 1.2 ServerKeyExchange of an RSA suite and never a TLS 1.3 CertificateVerify. The engine verifies, over the client random, the server random and the params as sent, the signature OpenSSL makes (a live row for both RSA schemes). | `handshake_rules12_test.mdk`: "a TLS 1.2 Certificate is held to the bound and read before its path", "a ServerKeyExchange is refused for a group no share was sent for", "RSASSA-PKCS1-v1_5 signs a TLS 1.2 ServerKeyExchange of an RSA suite"; `engine_live_test.mdk`: "a TLS 1.2 server with an RSA-2048 leaf signing the key exchange with RSASSA-PSS", "a TLS 1.2 server with an RSA-2048 leaf signing the key exchange with PKCS #1 v1.5" | an ECDSA suite reading the RSA scheme table: `2 of 7 rows failed: rsa_pss_rsae_sha256 under ECDHE-ECDSA: expected Some (IllegalParameter, OfferMismatch (KeyExchangeScheme 2052 52393)) but got Some (UnsupportedCertificate, ...)`. The server random left out of the signed bytes: `expected one Established, got ["Transmit 202", "Transmit 7", "Closed AlertSent DecryptError (KeyExchangeRefused SignatureInvalid)"]`. The PKCS #1 row with no `-sigalgs`: `Established was not once with Tls12, ChaCha20-Poly1305, X25519, scheme Some 1025, ...`. The Certificate rule shares the path core of TLS 1.3 and is not mutated; an ECDSA signature over a real server's ServerKeyExchange is not held ("Not claimed"). |
@@ -885,14 +957,52 @@ claimed").
 | TLS 1.2 bounds and cost | A ServerKeyExchange of the largest size the codec reads is read whole and refused with one alert, and one byte more is decode_error at its header; a Certificate over `maxCertificates` entries is refused before any is read; change_cipher_spec records before the ServerHello are dropped up to the bound and the flight then completes, and one more is unexpected_message; HelloRequests are answered up to `maxPostHandshakeRun` and one more is refused; a Certificate and a ServerKeyExchange of the largest sizes, one byte per `Received`, are read in time that grows by less than the bound of `expectLinear`. | `hostile_peer_test.mdk`: "bounds of TLS 1.2: a ServerKeyExchange of the largest size the codec reads", "bounds of TLS 1.2: change_cipher_spec records before the ServerHello", "bounds of TLS 1.2: HelloRequests after the handshake", "cost of TLS 1.2: a Certificate and a ServerKeyExchange of the largest sizes" | the certificate count bound one too wide: `1 of 4 rows failed: a Certificate of one entry over: refused for its count, no entry read: member 1 of 4: expected BadCertificate but got DecodeError`. The HelloRequest run bound one too wide: the line of the HelloRequest row above. The rows of the size of a ServerKeyExchange, of the change_cipher_spec repeats and of the cost are not mutated. |
 | `lib/alert.mdk`: no_renegotiation | `no_renegotiation` is 100 and reads back from its code and writes as itself. | `alert_test.mdk`: "every named description reads back from its code" | the code written 101: `1 of 28 rows failed: no_renegotiation: expected NoRenegotiation but got OtherDescription 101`. |
 
-The constant-time audit and the type-level claims about `Prk`, `AeadKey`, `Iv` and
-`MacKey` are in `xcrypto/README.md`, "Derivations", and those of `MasterSecret`
-and the TLS 1.2 PRF in "The TLS 1.2 PRF".
+### The AES-128-GCM groups
+
+The same four columns and the same rule about controls. The primitives
+(`xcrypto/lib/{aes, ghash, aes_gcm, aead}.mdk`), the AEAD as a parameter of
+`derive` and `prf`, and their audit rows are in `xcrypto/README.md`
+("AES-128-GCM", "Derivations", "The TLS 1.2 PRF"). Python `cryptography`'s
+AES-GCM is OpenSSL's, and OpenSSL is also the peer of the live rows, so a row
+that holds records to Python's bytes holds them to a second use of OpenSSL's
+AES-GCM and not to an independent one. The independent oracles of this section
+are FIPS 197, the GCM test cases 1 to 4 of McGrew and Viega (written from
+memory), the test-local table-driven AES and bit-serial GHASH (all in
+`xcrypto/`), and RFC 8448's records, which are NSS's. A clause of RFC 5288, RFC
+5289, RFC 5116, RFC 5246, RFC 8422 or SP 800-38D cited in a comment, a text or
+this file is from memory; the suite codes are the ones `openssl ciphers -V`
+lists, and the TLS 1.2 record form is the one OpenSSL writes, both measured.
+RFC 8446 is vendored.
+
+| Group | Claim | Test | Control |
+|---|---|---|---|
+| `lib/key_schedule.mdk`: `writeKey` of each AEAD | `writeKey aead secret` is HKDF-Expand-Label "key" of the secret at the AEAD's length, 32 bytes for ChaCha20-Poly1305 and 16 for AES-128-GCM, and the `key expanded` blocks of RFC 8448, which are 16 bytes, are graded through `writeKey Aes128Gcm` as well as through `hkdf.expand`. The 32-byte length is graded by Python through the ChaCha20 record rows, as before. | `key_schedule_test.mdk`: "vendored: the 21 key expanded blocks are hkdf.expand at 16 bytes under the stated info and under hkdfLabel key, and writeKey Aes128Gcm of the PRK", "writeKey, writeIv, finishedKey and nextTrafficSecret: each agrees with hkdf.expand of its hkdfLabel (agreement, not an oracle)" | `keyLength Aes128Gcm = 16` made `32` in `xcrypto/lib/aead.mdk`: the test panics at the first `expandTrafficKey Aes128Gcm` (`derive: aes-128 key holds 16 bytes, not 32`), and the rows of the secrets, the Finished messages and the chain go red with it. |
+| `lib/record_protection.mdk` with AES-128-GCM: records | `protect` and `unprotect` agree byte for byte, or by SHA-256 of the record for a long one, with Python `cryptography`'s AESGCM (OpenSSL's, so not independent) at sequence numbers 0, 1, 2^16 and 2^24 - 1, over every content length of the generator, and `unprotect` reads each back to its type and content. `updated` keeps the AEAD, so the record of the next generation is the next traffic secret's under AES-128-GCM and not under ChaCha20-Poly1305 (RFC 8446 § 7.2). A record of one AEAD does not open under the other's key from the same secret. The 2^32 sequence number of the ChaCha20 rows is out of reach of AES-128-GCM here, because the limit below is lower. | `record_protection_test.mdk`: "gcm rows: the file holds the sequence numbers 0, 1, 2^16 and 2^24 - 1, every content length of the generator and a 32-byte secret", "gcm rows: protect makes every generated record, by digest and by the bytes the file writes", "gcm rows: unprotect reads every generated record back to its type and content", "gcm update: the next generation keeps the AEAD of the first", "gcm refuse: a record of one AEAD does not open under the other's key from the same secret" | the digest read from the file with its first nibble flipped: "gcm rows: protect makes every generated record" goes red (`gen 0 seq 0 type 23 len 0 pad 0: the digest of the record differs`). The read-back compared with the content one byte longer: "gcm rows: unprotect reads every generated record back" goes red (`gen 0 seq 0 type 23 len 0 pad 0: read back a different type or content`). `updated` forcing ChaCha20-Poly1305: `--filter gcm` goes red. Not mutated: the half of the first row that compares the bytes the file writes when a row carries them: with `optionalHex` returning `None` the AES rows of this file stay green on the digest alone. Not mutated either: the "gcm refuse" row and the row that the file holds the sequence numbers and lengths it names. |
+| `lib/record_protection12.mdk` with AES-128-GCM: records | `protect12` and `unprotect12` agree with Python `cryptography`'s AESGCM (OpenSSL's) at the same sequence numbers and contents, and read each back. The record we send is the 8-byte explicit nonce, which is our sequence number, then the ciphertext and the tag, so the fragment is 8 + plaintext + 16 bytes and the next record takes the next number; the nonce is the 4-byte salt of the key block then the explicit bytes; the additional data is the sequence number, the type, 0x0303 and the plaintext length (RFC 5288 § 3, from memory; the form is the one OpenSSL writes, held by the live row of TLS 1.2 below). A record whose explicit nonce is not its sequence number, as OpenSSL writes them (a counter from a random start), opens, and the same record with one explicit byte changed does not. | `record_protection12_test.mdk`: "gcm rows: the file holds the sequence numbers 0, 1, 2^16 and 2^24 - 1", "gcm rows: protect12 makes every generated record, by digest and by the bytes the file writes", "gcm rows: unprotect12 reads every generated record back to its type and content", "gcm send: the 8 explicit bytes of a record are its sequence number", "gcm foreign: a record sealed under an explicit nonce that is not its sequence number opens at its sequence number", "gcm foreign: the same record with one explicit byte changed does not open" | the plaintext length in the additional data written without the 8 explicit bytes: rows go red, among them the four "gcm refuse (receive)" rows and "gcm limit". The nonce built from our sequence number and not from the explicit bytes of the record: "gcm foreign: a record sealed under an explicit nonce that is not its sequence number opens at its sequence number" goes red, with "gcm foreign: the same record with one explicit byte changed" and "gcm refuse (receive): a tag that does not verify". The explicit bytes sent as the sequence number plus one: `--filter gcm` goes red (`expected Ok (Bytes "0000000000000000", ...) but got Ok (Bytes "0000000000000001", ...)`). The foreign rows selected by a size no row has: "gcm foreign: the same record with one explicit byte changed" goes red (`member 1 of 3: expected values to differ but both were []`). The digest read with its first nibble flipped: the digest rows go red (`seq 0 type 23 len 0: the digest of the record differs`). |
+| `lib/record_protection12.mdk` with AES-128-GCM: refusals | On receipt a tag that does not verify, in the explicit bytes, the ciphertext or the tag, is bad_record_mac, and the record unchanged is read; a fragment under 24 bytes is bad_record_mac and one of 24, the empty application_data record, is read; a fragment over 2^14 + 2048 bytes is record_overflow before any decryption and one of exactly that size is judged by its tag; a plaintext over 2^14 bytes, once opened, is record_overflow; a zero-length handshake or alert plaintext and a change_cipher_spec record are unexpected_message. The verdict at each size is held; that the fragment is refused before the AEAD sees it is not, because the AEAD's own refusal of a short input gives the same verdict and size. | `record_protection12_test.mdk`: "gcm refuse (receive): a tag that does not verify is bad_record_mac", "gcm refuse (receive): a fragment under 24 bytes is bad_record_mac", "gcm refuse (receive): a fragment over 2^14 + 2048 bytes is record_overflow", "gcm refuse (receive): a plaintext over 2^14 bytes, opened, is record_overflow", "gcm refuse (receive): a zero-length handshake or alert plaintext and a change_cipher_spec record are unexpected_message" | the additional data's length (above): the four "gcm refuse (receive)" rows go red. The early refusal of a fragment under 24 bytes (`leastFragment aead = explicitLength aead + tagSize` made `leastFragment _ = tagSize`): every row stays green; the early check is a shortcut with the verdict of the AEAD's own refusal, and no row can tell them apart. The other refusal rows are not mutated. |
+| the usage limit of AES-128-GCM | A record at sequence number 2^24 is refused in both directions, under TLS 1.3 and under TLS 1.2, as `AeadLimitReached`, whose alert is internal_error; the record at 2^24 - 1 is made and read, and then the limit is reached; ChaCha20-Poly1305 is not limited there. The text under TLS 1.2 is the one under TLS 1.3: it names AES-128-GCM, cites RFC 8446 § 5.5 for TLS 1.3, and says that this client keeps the same limit under TLS 1.2 as its own policy and cites no TLS 1.2 clause for it. | `record_protection_test.mdk` and `record_protection12_test.mdk`: "gcm limit: the sequence number 2^24 is refused in both directions as the AEAD's limit, internal_error"; `drive_test.mdk`: "domain: the AES-GCM usage limit is the AEAD's" | the limit one record too late (`n >= gcmRecordLimit` made `n > gcmRecordLimit`): "gcm limit: the sequence number 2^24 is refused in both directions" goes red in `record_protection12_test.mdk`, with 2^24 - 1 accepted both ways in the same row. The text put back to "a limit it states for every version of the protocol this client speaks": `drive_test.mdk` goes red (`expected text containing "RFC 8446 § 5.5 allows under TLS 1.3"`). The text with "and for every version" added: "domain: the AES-GCM usage limit is the AEAD's" goes red (`member 4 of 4: expected False but got True`). Not mutated: the limit's path through the offer, and a limit reached through the engine, which would take about 16 million records ("Not claimed"). |
+| RFC 8448's protected records under AES-128-GCM | Each protected record of RFC 8448's traces, which are NSS's, opens under AES-128-GCM with one traffic secret of its trace, in order for each key, to the trace's payload, and seals again to its bytes. The test asserts that the protected records it found number `protectedRecordCount`, a constant of `testkit/rfc8448.mdk`, so a trace that loads fewer fails. | `rfc8448_records_test.mdk`: "vendored: each of the protected records of RFC 8448 opens under AES-128-GCM with one traffic secret of its trace" | the version of the record header written 0x0301 when sealing (`headerOf legacyRecordVersion` made `headerOf 0x0301`): the test goes red at the re-seal (`expectEqual (Ok pair.record) (resealed ...)`), and every record still opens, so the opening half is not mutated. |
+| `lib/client_hello.mdk`: the suite table and the offer by AEAD | The default offer is ChaCha20-Poly1305 then AES-128-GCM in each version: 0x1303, 0x1301, and under TLS 1.2 0xCCA9, 0xCCA8, 0xC02B, 0xC02F (ECDSA before RSA); the default hello offers both versions and those suites, and its read-back offers them with X25519 listed and shared. `[Aes128Gcm]` alone offers 0x1301, 0xC02B and 0xC02F; the AEADs are offered in the order given, a repeated one once; `[ChaCha20Poly1305]` is the offer of a client that speaks that AEAD alone; a list of no AEAD is refused by the codec as a `cipher_suites` vector of no element, under both floors. Every suite the offer lists is in `suiteTable` for the version that offers it, and each suite is in it once with its AEAD. | `client_hello_test.mdk`: "domain: the default offer is ChaCha20-Poly1305 then AES-128-GCM in each version", "domain: AES-128-GCM alone offers its TLS 1.3 suite", "domain: the AEADs are offered in the order given, TLS 1.3 suites before TLS 1.2 suites, and an AEAD named twice is offered once", "domain: the default hello offers both versions and the six suites", "domain: the default hello read back offers TLS 1.3 and 1.2, the six suites", "domain: a hello of no AEAD is refused by the codec under both floors"; `engine_test.mdk`: "domain: the suite table names each suite once with its AEAD" | the engine's default list made `[Aes128Gcm, ChaCha20Poly1305]`: the default offer, the default hello, the hello with ALPN names and the read-back rows of `client_hello_test.mdk` go red, and so does "recorded sessions of AES-128-GCM servers" of `engine_test.mdk`. `nub aeads` made `aeads`: the order and repeat row goes red. The empty list made to carry ChaCha20-Poly1305: the codec-refusal row and the engine's row of "an AEAD list that offers no cipher suite" go red. The row of `engine_test.mdk` that reads `suiteTable` was not run against a mutant. |
+| `lib/engine.mdk`: `ciphers` and the default | `Config.ciphers` is the list of AEADs the ClientHello offers, and `configFor` defaults it to `[ChaCha20Poly1305, Aes128Gcm]`. A list that offers no cipher suite ends `start` with `Closed (HelloUnwritable _)`, nothing transmitted and no alert sent, under either floor, beside the default list. `ConnectOptions` has no such field, and `drive.mdk` builds its `Config` on `configFor`, so `connect` and `connectWith` offer the default list: a TLS 1.3 server of AES-128-GCM alone and a TLS 1.2 one are completed through `connect` (the live rows below). | `handshake_rules_test.mdk`: "domain: an AEAD list that offers no cipher suite ends the engine at start with nothing transmitted, under either floor, beside the default list"; `client_live_test.mdk`: "live: a TLS 1.3 server of AES-128-GCM alone is completed by the default offer", "live: a TLS 1.2 server of AES-128-GCM with an RSA-2048 leaf" | the empty list made to carry ChaCha20-Poly1305: the engine's row goes red (above). Not mutated: `configFor`'s default reaching the shell, which the two live rows hold by completing and no row holds by going red. |
+| `lib/handshake_rules.mdk`: the TLS 1.3 suite | A TLS 1.3 suite is accepted in a ServerHello iff the offer carried it and the suite table names it for TLS 1.3, and the AEAD comes with it: 0x1301 under the default offer, `SuiteNotOffered` under the pin, each beside 0x1303; a TLS 1.2 suite in a TLS 1.3 ServerHello is refused, and a suite the hello did not carry is refused whatever the table says. | `handshake_rules_test.mdk`: "domain: a TLS 1.3 suite is selected iff the offer carried it and the table names it for TLS 1.3, and the AEAD comes with it" | the offer check made `if True`: "domain: one row per refusal class that stops before a signature", the row of the offer read back and this row go red. The AEAD of the admitted suite made `Aes128Gcm` whatever the suite: the three rows of "replay:" in `engine_test.mdk` that complete a handshake go red. The table's version tag ignored (`tls13SuiteOf` taking a TLS 1.2 code): `handshake_rules_test.mdk` goes red. |
+| `lib/handshake_rules12.mdk`: the TLS 1.2 suite and its key type | A TLS 1.2 suite is accepted in a ServerHello iff the hello carried it and the table names it for TLS 1.2; 0xC02B is accepted with ECDSA schemes and refused with RSA ones, 0xC02F the reverse, each beside the other; a suite the hello did not carry (0xC02F or 0xC02B under ChaCha20-Poly1305 alone) is refused, and so is a scheme not of the suite's key type; `keyExchangeAlgorithm` reads the key type from the table and is `None` for a code the table lacks. The engine takes the key block of the admitted suite's AEAD. | `handshake_rules12_test.mdk`: "domain: a TLS 1.2 ServerHello is refused for each departure from the offer, each with its alert and class, beside the hello that is taken", "domain: a ServerKeyExchange is refused for a group no share was sent for", "domain: RSASSA-PKCS1-v1_5 signs a TLS 1.2 ServerKeyExchange of an RSA suite and never a TLS 1.3 CertificateVerify; each scheme is of one suite's key type" | the ServerHello rule's offer check made `if True`: "departure from the offer" goes red (`2 of 26 rows failed: ... a TLS 1.2 suite the table names and the hello did not carry (0xc02f under ChaCha20-Poly1305 alone): expected one alert and the ending, got []`, and the same for 0xc02b). 0xC02B's key type made RSA: the key exchange rows and the table row go red. The admitted suite's AEAD made `Aes128Gcm`: "recorded sessions of TLS 1.2" of `engine_test.mdk` goes red. The 1.2 table version tag is held by `tls12SuiteOf` mutated to ignore the version, which turned `handshake_rules12_test.mdk` red. |
+| the engine's keys and records under AES-128-GCM | Under the default offer the engine completes the recorded AES-128-GCM sessions of `engine_sessions_aes.json` (a TLS 1.3 session with a P-256 leaf, one with an RSA-2048 leaf, a TLS 1.2 session with an RSA-2048 leaf), replayed in chunks of 97 and of 1 to the client bytes, the plaintext and the handshake, naming the suite of the row and AES-128-GCM; the TLS 1.3 key log's traffic secrets are the client's by `prkMatches`, and the TLS 1.2 key log's master secret is the one the bytes derive. The scripted peer's AEAD is the one its ServerHello's suite names in the table, so the scripted AES peer rebuilds the recorded handshake, an unchanged peer is established, and a record it seals is delivered. | `engine_test.mdk`: "recorded sessions of AES-128-GCM servers: each completed row is a session"; `hostile_peer_test.mdk`: "AES-128-GCM peer of TLS 1.3: an unchanged peer rebuilds the recorded handshake byte for byte" | the suite compared with ChaCha20-Poly1305's code in the claimed tuple: "recorded sessions of AES-128-GCM servers" goes red for each of the three sessions (`expected 4867, got 4865` for the TLS 1.3 sessions and `got 49199` for the TLS 1.2 one). The scripted peer's key made with `writeKey ChaCha20Poly1305`: `hostile_peer_test.mdk` `--filter "AES-128-GCM"` goes red (the peer rebuild row, the bad-tag row and the cost row). Its key block made with `keyBlock ChaCha20Poly1305`: "AES-128-GCM records of TLS 1.2" goes red. Not mutated: the TLS 1.2 key log as a grader of the key block (the master secret does not depend on the AEAD; the key block is held by the scripted peer's row above and by the live row). |
+| hostile AES-128-GCM records | A record that fails its tag, in the handshake and after it under TLS 1.3, and under TLS 1.2 under the client's keys, ends the connection with exactly one bad_record_mac, beside the record that is read; AES-128-GCM records of one byte, after the handshake, are read in time linear in their count, and one record of the largest size, one byte per `Received`, in time linear in its size, under both versions (`expectLinear` of `x509/testkit/shared.mdk`). | `hostile_peer_test.mdk`: "AES-128-GCM records of TLS 1.3: a tag that does not verify ends the connection with exactly one bad_record_mac", "AES-128-GCM records of TLS 1.2: a tag that does not verify ends the connection with exactly one bad_record_mac", "cost of AES-128-GCM records" | the scripted peer's key (above) turns the bad-tag row and the cost row red. The cost row was not run against a quadratic reader, so that it goes red for a slow reader is not seen; that it goes red for wrong keys is. |
+| live: OpenSSL 3.5.7 and AES-128-GCM | On loopback, an AES-128-GCM-only TLS 1.3 server with a P-256 chain completes `TLS_AES_128_GCM_SHA256` with data both ways, a KeyUpdate each way, close_notify and the key log; one with an RSA-2048 leaf completes with CertificateVerify rsa_pss_rsae_sha256; an AES-128-GCM-only TLS 1.2 server with an RSA-2048 leaf completes `ECDHE-RSA-AES128-GCM-SHA256` with data both ways over `-rev`, close_notify and the key log's master secret, so OpenSSL opens our records under the 40-byte key block and we open its explicit nonces. An AES-128-GCM-only TLS 1.2 server with a P-256 leaf ends with the server's handshake_failure, because this client lists X25519 alone: that is the server's verdict, and the ECDSA suite stays unreached live. A server with OpenSSL's own TLS 1.3 list takes the client's order, so the default offer keeps `TLS_CHACHA20_POLY1305_SHA256`; the same server under `[Aes128Gcm]` agrees `TLS_AES_128_GCM_SHA256`; `[Aes128Gcm]` against a ChaCha20-Poly1305-only server ends with the server's handshake_failure. The default `connect` completes an AES-128-GCM-only server under both versions and keeps 0x1303 against a server with OpenSSL's own list. | `engine_live_test.mdk`: "live: an AES-128-GCM-only TLS 1.3 server with a P-256 chain", "live: an AES-128-GCM-only TLS 1.3 server with an RSA-2048 leaf", "live: an AES-128-GCM-only TLS 1.2 server with an RSA-2048 leaf", "live: an AES-128-GCM-only TLS 1.2 server with a P-256 leaf ends with the server's handshake_failure", "live: a server with OpenSSL's own TLS 1.3 list takes the client's order", "live: the same server under an offer of AES-128-GCM alone agrees TLS_AES_128_GCM_SHA256", "live: an offer of AES-128-GCM alone against a server of ChaCha20-Poly1305 alone ends with the server's handshake_failure"; `client_live_test.mdk`: "live: a TLS 1.3 server of AES-128-GCM alone is completed by the default offer", "live: a TLS 1.2 server of AES-128-GCM with an RSA-2048 leaf", "live: a TLS 1.2 server of AES-128-GCM with a P-256 leaf is its fatal handshake_failure" | the row of `[Aes128Gcm]` against the ChaCha20-Poly1305-only server given the default offer (`offers = AesOnly` made `DefaultOffer`): that row goes red, because the server then completes. The ECDSA row's expectation made "no refusal" (`refusedBy = Some HandshakeFailure` made `None`): that row goes red, beside the RSA-2048 row, which completes. Not mutated: the completing rows, and the live row that the default offer keeps 0x1303 (the order of the list is graded by the offer rows above). |
+| `lib/handshake_rules.mdk` and `lib/engine.mdk`: the texts of the new offer | The text of `KeyExchangeScheme` names the key type of the suite (an ECDSA key for 0xC02B, an RSA key for 0xC02F, no key type for a code the table lacks) and the text of `HelloUnwritable` names the AEADs among what to check. | `drive_test.mdk`: "domain: the text of every Reason names its value or its clause, and holds no bytes", "domain: the text of every Ending names its alert or its clause, and holds no bytes" | none: not mutated. |
+| the fence of the AEAD | `tls/lib` takes `Aead`, `TrafficKey`, `aeadOf`, `keyLength`, `seal` and `open` from `xcrypto.lib.aead`, `expandTrafficKey` and `explicitNonce` from `xcrypto.lib.derive` and `AeadNonce` from `xcrypto.lib.chacha20_poly1305`, as groups; no `tls/lib` module imports `lib.aes`, `lib.ghash` or `lib.aes_gcm`, or names `trafficKeyFromBytes`, `aesKeyFromBytes`, `gcmKeyFromBytes`, `hashKeyFromBytes`, `tagCheck`, `ghash` or `aeadNonceBytes`. | `boundary_test.mdk`: "real tree: every xcrypto import of tls/lib is a group of listed names, and the fence judged at least one" | none: no name was removed from the `xcrypto.lib.aead` row, and none of the unlisted names was added, to see the arm red. |
+| `record_vectors_gcm.json` and `engine_sessions_aes.json` | The generator, run twice into a scratch directory, writes the committed file both times; each file is its `RECORDED.toml` row, and each row names its command, its versions, its entropy source and what varies, and says that its AES-GCM oracle is OpenSSL's. | `record_protection12_test.mdk`: "gcm generator: run twice into a scratch directory, it writes the committed file both times"; `testkit/recorded_test.mdk`: "real tree: the row of record_vectors_gcm.json names its command", "real tree: the row of engine_sessions_aes.json names its recorder and its environment" | the ledger's own controls, "control (a)" to "control (e)" of `testkit/recorded_test.mdk`, hold the checker red for a changed byte, a file with no row, a row with no file, a wrong size and a row without its entropy field. No change to the generator was made to see its test red. |
+| code points of the AES-128-GCM suites | The four TLS 1.2 suite codes of `lib/extensions.mdk` are the codes `openssl ciphers -V` lists for their names, and no other code is on the same line; the TLS 1.3 code 0x1301 is a row of RFC 8446 Appendix B.4. | `codepoints_test.mdk`: "extensions: each cipher suite of TLS 1.2 is the code openssl ciphers -V lists for its name", "messages: each cipher suite is a row of the B.4 table, by its name and its code" | none: not mutated. |
+
+The constant-time audit and the type-level claims about `Prk`, `AeadKey`,
+`TrafficKey`, `Iv` and `MacKey` are in `xcrypto/README.md`, "Derivations", and
+those of `MasterSecret` and the TLS 1.2 PRF in "The TLS 1.2 PRF"; those of the
+AES-128-GCM modules are in "AES-128-GCM".
 
 ## Not claimed
 
 - **Constant time, for anything in `tls/`.** `tls/lib` holds no secret byte once
-  a key is made: every key, IV and traffic secret in it is an opaque `xcrypto` type, and what it
+  a key is made: every key, IV and traffic secret in it is an opaque `xcrypto` type (a record key is a `TrafficKey` of either AEAD; the explicit nonce of a TLS 1.2 record is public), and what it
   branches on is plaintext and public lengths, the padding scan of
   `record_protection.mdk` included (it reads the inner plaintext after the tag
   verified, and the peer sees the padding length by the protocol's design). The
@@ -909,7 +1019,9 @@ and the TLS 1.2 PRF in "The TLS 1.2 PRF".
   records under one nonce, and nothing in the type stops it; only the state that
   `protect` or `unprotect` returns may be used again. The obligation is the
   caller's: each direction's `Protection` must live in exactly one mutable cell. The
-  same holds for a `Protection12`.
+  same holds for a `Protection12`, and under AES-128-GCM a repeated nonce also
+  gives up the hash key, which lets a forger make a tag
+  (`xcrypto/lib/aes_gcm.mdk`, "What this module does not protect").
 - **That an `Engine` is stepped once.** An `Engine` holds the two directions'
   `Protection`s, so a value stepped twice protects two records under one nonce,
   and nothing in the type stops it. A caller of `start` and `step` keeps exactly
@@ -927,7 +1039,9 @@ and the TLS 1.2 PRF in "The TLS 1.2 PRF".
   and reads one in the clear only.
 - **`protectionAt` refuses only a negative number.** `sequenceLimit` is
   2^62 - 1, the largest `Int`, so no larger start can be written; a state at the
-  limit is refused by `protect` and `unprotect`.
+  limit is refused by `protect` and `unprotect`. That is ChaCha20-Poly1305's
+  limit; a key of AES-128-GCM is refused at 2^24 ("The usage limit of
+  AES-128-GCM").
 - **Certificate validation in the loopback.** The straight-line test client
   parses the server's Certificate and CertificateVerify and checks nothing else
   about them, so it never establishes the server's identity. That is allowed in
@@ -959,8 +1073,10 @@ and the TLS 1.2 PRF in "The TLS 1.2 PRF".
   on the path and pin no version. The named rows of `departures` in
   `hostile_peer_test.mdk` follow the clause of RFC 8446 they cite where that
   verdict differs. The ChaCha20 records are also checked against Python
-  `cryptography` 43.0.0. `engine_sessions12.json` and `openssl_client_alerts12.json`
-  are that version's too.
+  `cryptography` 43.0.0. `engine_sessions12.json`, `engine_sessions_aes.json`
+  and `openssl_client_alerts12.json` are that version's too. The live rows of
+  AES-128-GCM are against that one OpenSSL, on loopback, with servers it
+  restricts to one suite (`-ciphersuites`, `-cipher`) or leaves with its own list.
 - **The key log of the sessions the straight-line client cannot play.** Every
   key-log secret is compared with the client's by `prkMatches` for the P-256
   and the RSA-2048 sessions only. For the cookie HelloRetryRequest and the
@@ -1114,18 +1230,24 @@ and the TLS 1.2 PRF in "The TLS 1.2 PRF".
   person runs and two dated records of one run each, from one network on one day:
   `survey/RESULTS-2026-11-25.md`, whose client offered TLS 1.3 alone, and
   `survey/RESULTS-2026-11-25-tls12.md`, whose client offers both versions and has
-  no `s_client` run beside it. A client that offers ChaCha20-Poly1305 alone may be
-  refused by a real server: one with no TLS 1.3 and an RSA certificate is reached
-  under TLS 1.2 (`www.eff.org`), and one with an ECDSA P-256 certificate and no
-  TLS 1.3 is refused with handshake_failure (`nginx.org`).
+  no `s_client` run beside it. Both clients offered ChaCha20-Poly1305 alone: the
+  records say so, and no survey was run with the default offer of six suites. A client that
+  offers ChaCha20-Poly1305 alone may be refused by a real server: one with no TLS
+  1.3 and an RSA certificate is reached under TLS 1.2 (`www.eff.org`), and one
+  with an ECDSA P-256 certificate and no TLS 1.3 is refused with
+  handshake_failure (`nginx.org`). Which suite a real server takes from the
+  default offer is not measured, and neither is how many hosts that refused the
+  ChaCha20-Poly1305 offer the AES-128-GCM suites reach.
 - **A server with an ECDSA P-256 certificate that speaks no TLS 1.3.** The offer
   lists X25519 alone in `supported_groups`, whichever the floor, and an OpenSSL
   3.5.7 `s_server` that holds an ECDSA P-256 certificate answers handshake_failure
   to a TLS 1.2 client whose groups exclude P-256 (the live row of
-  `engine12_test.mdk`; `nginx.org` in the TLS 1.2 survey record). So `0xCCA9`,
-  the ECDSA suite, is never agreed live: only the rule rows of
-  `handshake_rules12_test.mdk` and x509's ECDSA verification reach an ECDSA
-  ServerKeyExchange, and nothing here signs one. A list that held P-256 would
+  `engine12_test.mdk`, and the live row of an AES-128-GCM-only server of
+  `engine_live_test.mdk`; `nginx.org` in the TLS 1.2 survey record). So `0xCCA9`
+  and `0xC02B`, the ECDSA suites, are never agreed live: the server's
+  handshake_failure is its verdict and not a defect of this client, and only the
+  rule rows of `handshake_rules12_test.mdk` and x509's ECDSA verification reach
+  an ECDSA ServerKeyExchange, and nothing here signs one. A list that held P-256 would
   need a P-256 key share to be honest: one ClientHello serves both versions, and
   a TLS 1.3 server that prefers P-256 would answer it with a HelloRetryRequest
   this client must refuse.
@@ -1156,7 +1278,12 @@ and the TLS 1.2 PRF in "The TLS 1.2 PRF".
   ServerHello settles the version says "the TLS 1.3 codec" and cites RFC 8446
   § 4, § 5, under every floor (a malformed hello, a block cut to one byte).
   `SequenceExhausted` and the `Ending` texts (`Shutdown`, `Canceled`,
-  `AlertReceived`) cite RFC 8446 on a TLS 1.2 connection too.
+  `AlertReceived`) cite RFC 8446 on a TLS 1.2 connection too. The text of
+  `AeadLimitReached` cites RFC 8446 § 5.5 under TLS 1.2 as well and says why: it
+  is the limit RFC 8446 states for TLS 1.3, which this client keeps under TLS
+  1.2 as its own policy. The text of `BadTag12` cites RFC 5246 § 6.2.3.3 and
+  RFC 7905 § 2 for a record of either AEAD, and RFC 7905 is ChaCha20-Poly1305's:
+  under AES-128-GCM it names a clause that is not the record's.
 - **An ALPN list that fits the extension but not one ClientHello record.** It
   passes `checkedOptions`, opens the socket and ends `NotStarted` with nothing
   sent; refusing it before the dial would need a trial ClientHello.
@@ -1170,6 +1297,100 @@ and the TLS 1.2 PRF in "The TLS 1.2 PRF".
   in a comment, a text or this file is from memory, except where a control holds
   the behaviour against OpenSSL 3.5.7 (the key log's master secret, the `-msg`
   lines, the verdicts of `s_client`). Only RFC 8446 is vendored.
+- **The clauses of the AES-128-GCM documents.** RFC 5288 § 3 (the explicit
+  nonce and the key block's cut), RFC 5289 § 3.2, RFC 5116 § 5.1, SP 800-38D
+  § 5.2.1.1, § 6.2, § 6.4, § 6.5 and § 7, and FIPS 197 § 5.1 and § 5.2 are from
+  memory, wherever a comment, a text or this file cites them; so are the GCM test
+  cases 1 to 4 of McGrew and Viega, which were written from memory and equal
+  Python `cryptography`'s output. What was measured and not remembered: the suite
+  codes (`openssl ciphers -V`), the form of the TLS 1.2 record and its 40-byte
+  key block (a run against OpenSSL, and the P_SHA256 of a Python script and
+  `openssl kdf`), and the values of the vectors (FIPS 197 and the test cases
+  against `cryptography`).
+- **Independence of the AES-128-GCM oracles.** Python `cryptography` 43.0.0 runs
+  AES-GCM in OpenSSL 3.5.7, which is also the peer of every live row, so its rows
+  (`record_vectors_gcm.json`, the Python rows of `xcrypto/test/aes_gcm_test.mdk`)
+  are not an independent check of OpenSSL's AES-GCM; the ledger says so. The
+  independent ones are FIPS 197, the GCM test cases 1 to 4, the test-local
+  table-driven AES and bit-serial GHASH, and RFC 8448's records, which are NSS's.
+  No Wycheproof or CAVP AES-GCM file is vendored: that would be a download, and
+  nothing here made one.
+- **The timing of the multiplier.** GHASH multiplies `U64` words, and every `U64
+  *` of `xcrypto` (X25519, Poly1305 and GHASH) is a machine multiplication whose
+  latency this project assumes independent of its operands. That is said, not
+  proved: the audit finds no branch or address that depends on a secret, and
+  does not see `u64`'s boxed cell (`xcrypto/README.md`, "What is not claimed").
+- **AES-256, the `*_SHA384` suites, CCM.** None is built, and no row refuses
+  them beyond the offer not naming them: a server that insists on one ends the
+  handshake with its own handshake_failure.
+- **The throughput of AES-128-GCM.** One run on a loaded box measured sealing
+  at 0.188 to 0.214 seconds per MiB for AES-128-GCM against 0.132 to 0.197 for
+  ChaCha20-Poly1305 in the same binary (`xcrypto/README.md`, "AES-128-GCM"). It
+  is a measurement from one box under load and not a promise; no test holds it.
+- **A received explicit nonce is read, not checked.** The 8 explicit bytes of a
+  TLS 1.2 AES-128-GCM record are taken as the nonce whatever they hold: the tag
+  and the additional data, which carries this side's sequence number, judge the
+  record. So a record that repeats the previous explicit nonce, all zeros
+  included, opens, and a server that reuses an explicit nonce under one key gives
+  up its direction to forgery, which this client cannot see. It is bounded, not
+  open: the same bytes at the next sequence number do not open. The module doc
+  of `record_protection12.mdk` states the rule (the explicit bytes are read, not
+  compared, because OpenSSL sends a counter from a random start). OpenSSL's
+  counter never repeats, so no live row meets the case.
+- **The usage limit is this client's own policy, in both directions.** AES-128-GCM
+  is refused at sequence number 2^24 under TLS 1.3 and under TLS 1.2, on sending
+  and on receipt (RFC 8446 § 5.5 says up to 2^24.5 full-size records of AES-GCM
+  may be encrypted on a connection, and that implementations SHOULD do a key
+  update before the limit: it speaks to the sender). So a conforming TLS 1.2 server, which
+  has no key update, or a TLS 1.3 server that never sends one, can have its
+  connection ended with internal_error after 2^24 records, about 256 GiB of full
+  records. No row reaches the limit through the engine, which would take about
+  16 million records; the record layer is held at the limit by its rows.
+- **No automatic KeyUpdate at the limit.** The limit ends the connection loudly;
+  TLS 1.2 has no key update to send. The sender's side of a KeyUpdate that
+  would avoid the limit is not built.
+- **The seal limit of 2^36 - 32 bytes.** `xcrypto/lib/aes_gcm.mdk` refuses a
+  plaintext over it (SP 800-38D § 5.2.1.1, from memory). It is held by reading
+  only: no row seals that much, and no constant is exported to name it.
+- **The fragment under 24 bytes of a TLS 1.2 AES-128-GCM record.** The engine
+  refuses it as bad_record_mac before the AEAD sees it. The AEAD refuses the
+  same bytes with the same verdict and size, so no row can tell the shortcut from
+  its absence, and the rows hold the verdict at 0, 8, 16 and 23 bytes beside 24.
+- **The type axis of the foreign-nonce row.** The foreign rows of
+  `record_vectors_gcm.json` are all application_data, so the assertion in
+  "gcm foreign: the same record with one explicit byte changed does not open"
+  that the selection keeps every content type cannot fail on today's file. It is
+  a guard for a file that gains a second type.
+- **The bytes the TLS 1.3 file's AES rows carry.** The AES rows of
+  `record_protection_test.mdk` keep their digest check when a row's `record`
+  field is absent, so the half of "gcm rows: protect makes every generated
+  record" that compares the bytes the file writes is not mutated: a file without
+  those bytes stays green.
+- **The key block of the scripted peer as a grader of the TLS 1.2 key log.** The
+  key log of a TLS 1.2 session holds the master secret, which does not depend on
+  the AEAD, so `masterMatches` cannot tell a key block cut for the wrong AEAD.
+  The cut is held by the scripted peer's row and by the live row of TLS 1.2.
+- **The path of the limit through the offer.** The offer decides only which AEAD
+  a key is made for; the limit is read from the key. No row mutates a path from
+  the offer to the limit, and the recorded AES sessions are too short to reach it.
+- **The wall-clock rows.** The scaling row of `handshake_test.mdk` and of
+  `messages_test.mdk`, and the alert-timing row of `client_async_live_test.mdk`,
+  each failed once under load and passed alone: they read the clock.
+- **That anything here is run.** None of the tests above is an enrolled gate:
+  `medaka gate explain` of `xcrypto/lib/aes.mdk` or `tls/lib/client_hello.mdk`
+  says UNMAPPED, which fails open to the whole suite, and nothing in CI runs
+  them. They were run natively by hand, alone, on one box.
+- **The controls of the offer rows of TLS 1.2.** The rows "the offer by floor",
+  "the offer read back" and "the offer, the defaults" of the second table keep
+  the controls they were written with. Their tests were rewritten to read their
+  lists through `offeredSuites` and the pin, and the control lines were not seen
+  again, so a quoted line of those rows may differ from today's failing line.
+- **Which suite a server other than OpenSSL 3.5.7 takes from the default
+  offer.** The live row holds that a server with OpenSSL's own TLS 1.3 list takes
+  the client's order; a TLS 1.2 server that prefers its own order, and every
+  server of another implementation, are not measured. The default offer lists
+  ChaCha20-Poly1305 first so that a server that follows the client's order picks
+  it; a server that does not may pick AES-128-GCM.
 - **The wording of OpenSSL's `-msg` lines.** The live rows match OpenSSL 3.5.7's
   text; another minor may spell it differently.
 - **Rows of TLS 1.2 with no control.** Held by a row and not seen red under a
@@ -1194,7 +1415,11 @@ and the TLS 1.2 PRF in "The TLS 1.2 PRF".
   alert-class, engine and handshake-rule tests of TLS 1.3, copied and changed
   only to take the pin, passed against the library at one earlier commit. Both
   were done by hand, once, with a diff and a copy: no test holds either. The
-  tests above hold the pin's ClientHello and the replays.
+  tests above hold the pin's ClientHello and the replays. The same holds for the
+  AES-128-GCM suites: the recorded files of ChaCha20-Poly1305 (and the TLS 1.2
+  sessions) are byte for byte what they were before the AES suites, which a
+  `git diff` over `tls/test/recorded/` shows as added files only, and no test
+  holds that beyond the replays under the pins.
 - **Other machines and the bundle's licence.** `systemRoots` reads the paths of
   a Linux system; macOS and a bundle other than the Debian one the tests vendor
   are not tried. Whether the vendored bundle may be vendored whole under its

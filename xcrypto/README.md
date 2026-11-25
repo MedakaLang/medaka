@@ -8,9 +8,10 @@ reasons for each decision, are in [docs/design/TLS-DESIGN.md](../docs/design/TLS
 ## Status: the constant-time set, and RSA and ECDSA signature verification on variable-time arithmetic
 
 Two directories hold code. `xcrypto/lib/` holds the constant-time set: HKDF-SHA-256,
-ChaCha20, Poly1305, the ChaCha20-Poly1305 AEAD and X25519, and the typed
-derivations over them, those of the TLS 1.2 PRF among them (see "Derivations"
-and "The TLS 1.2 PRF"). `xcrypto/vartime/`
+ChaCha20, Poly1305, the ChaCha20-Poly1305 AEAD, bitsliced AES-128, GHASH and the
+AES-128-GCM AEAD, one record key type over the two AEADs, and X25519, and the typed
+derivations over them, those of the TLS 1.2 PRF among them (see "AES-128-GCM",
+"Derivations" and "The TLS 1.2 PRF"). `xcrypto/vartime/`
 holds the modules that may only ever be given public data: natural numbers,
 SHA-384 and SHA-512, RSA signature verification, and ECDSA signature
 verification over P-256 with SHA-256 and over P-384 with SHA-384 (see
@@ -20,17 +21,24 @@ verification over P-256 with SHA-256 and over P-384 with SHA-384 (see
 stdlib's HMAC; `derive.mdk`, the typed outputs of HKDF-Expand, the per-record
 nonce, the X25519 shared secret into extract, and the HMAC tag and its verdict;
 `prf.mdk`, the TLS 1.2 PRF (RFC 5246 § 5) over the stdlib's HMAC and the master
-secret, key block and verify data it makes for the two ChaCha20-Poly1305 suites
-of RFC 7905, as opaque values;
+secret, key block and verify data it makes, the key block cut for the AEAD of
+the suite (the two ChaCha20-Poly1305 suites of RFC 7905, the two AES-128-GCM
+suites of RFC 5289, whose clauses are cited from memory), as opaque values;
 `chacha20.mdk`, ChaCha20 (RFC 8439 § 2.3 and § 2.4);
 `poly1305.mdk`, Poly1305 (RFC 8439 § 2.5); `words.mdk`, the word-to-bytes
-serialization `chacha20.mdk`, `poly1305.mdk` and `field25519.mdk` use, and the
-byte-equality bit the verdicts of `hkdf.mdk` and `derive.mdk` end in;
+serialization `chacha20.mdk`, `poly1305.mdk`, `aes.mdk`, `ghash.mdk` and
+`field25519.mdk` use, and the byte-equality bit the verdicts of `hkdf.mdk` and
+`derive.mdk` end in;
 `chacha20_poly1305.mdk`, the AEAD of RFC 8439 § 2.8 that composes the two
-ciphers; `field25519.mdk`, arithmetic modulo 2^255 - 19; `x25519.mdk`, X25519
+ciphers; `aes.mdk`, AES-128 encryption (FIPS 197) bitsliced, with the counter-mode
+keystream GCM uses; `ghash.mdk`, GHASH (SP 800-38D § 6.4) by multiplication
+with holes; `aes_gcm.mdk`, the AES-128-GCM AEAD (RFC 5116 § 5.1) over the two;
+`aead.mdk`, one record key, `TrafficKey`, over ChaCha20-Poly1305 and
+AES-128-GCM, with the `Aead` it was made for; `field25519.mdk`, arithmetic modulo 2^255 - 19; `x25519.mdk`, X25519
 (RFC 7748 § 5) over that field and the key-agreement step TLS 1.3 calls; and
 `refusal.mdk`, the `Refusal` type that the entry points of `hkdf`, `chacha20`,
-`poly1305`, `chacha20_poly1305` and `x25519` return, that `vartime/rsa.mdk`,
+`poly1305`, `chacha20_poly1305`, `aes`, `ghash`, `aes_gcm`, `aead` and `x25519`
+return, that `vartime/rsa.mdk`,
 `vartime/ec.mdk` and `vartime/ecdsa_der.mdk` return, and the length check the
 `lib/` entry points share. `xcrypto/vartime/` holds `nat.mdk`, natural numbers of
 any size; `sha512.mdk`, SHA-512 and SHA-384; `digest.mdk`, the selector of the
@@ -45,9 +53,15 @@ vectors with their loader, and the constant-time audit harness (design § 6) wit
 controls, among them a generated matrix that checks the harness's `-O0`
 attribution rule. The audit has been run over `lib/hkdf.mdk`, `lib/chacha20.mdk`,
 `lib/poly1305.mdk`, `lib/words.mdk`, `lib/chacha20_poly1305.mdk`,
-`lib/field25519.mdk`, `lib/x25519.mdk`, `lib/derive.mdk` and `lib/prf.mdk`
-(their audited entries; see "Derivations" and "The TLS 1.2 PRF"), and over no
-other primitive.
+`lib/field25519.mdk`, `lib/x25519.mdk`, `lib/aes.mdk`, `lib/ghash.mdk`,
+`lib/aes_gcm.mdk`, `lib/aead.mdk`, `lib/derive.mdk` and `lib/prf.mdk`
+(their audited entries; see "AES-128-GCM", "Derivations" and "The TLS 1.2 PRF"),
+and over no other primitive. `lib/aead.mdk` is audited as a member of the
+`Derive` and `Prf` rows and has no row of its own, and the audit does not
+enter `u64`, whose operations it judges as callees; so that a `U64 *` takes a
+time independent of its operands, which every module that multiplies secret words
+(`lib/ghash.mdk`, `lib/poly1305.mdk`, `lib/field25519.mdk`) relies on, is said and
+not proved (see "What is not claimed").
 `lib/refusal.mdk` is not an audited module: it is in the closure of the five
 that import it, so each of their probes runs it, and every value it handles is
 a public length, size or counter. No module of `vartime/` is audited, and the
@@ -60,11 +74,15 @@ the boundary tests", measured once and held by no test.
 | Path | Holds |
 |---|---|
 | `xcrypto/lib/hkdf.mdk` | HKDF-SHA-256: `extract`, `expand`, `prkFromBytes`, the opaque `Prk`, and `extractWith`, `prkCheck` and `prkMatches` (see "HKDF-SHA-256", "Derivations") |
-| `xcrypto/lib/derive.mdk` | the opaque `Iv` and `MacKey`; `expandPrk`, `expandAeadKey`, `expandIv`, `expandMacKey`, `recordNonce`, `extractShared`, `mac`, `macCheck`, `macVerify`, `ivCheck`, `ivMatches` and `ivFromBytes`, the one constructor of an `Iv` from bytes (see "Derivations") |
-| `xcrypto/lib/prf.mdk` | the TLS 1.2 PRF and what it derives: the opaque `MasterSecret`, `masterSecret`, `masterOfShared`, `KeyBlock` and `keyBlock`, `clientVerifyData`, `serverFinishedCheck`, `serverFinishedMatches`, `masterCheck` and `masterMatches` (see "The TLS 1.2 PRF") |
+| `xcrypto/lib/derive.mdk` | the opaque `Iv` and `MacKey`; `expandPrk`, `expandTrafficKey` (a `TrafficKey` of an `Aead`, at its key length), `expandIv`, `expandMacKey`, `recordNonce`, `explicitNonce` (the nonce of a TLS 1.2 AES-128-GCM record from a salt held as an `Iv` and 8 explicit bytes), `extractShared`, `mac`, `macCheck`, `macVerify`, `ivCheck`, `ivMatches` and `ivFromBytes`, the one constructor of an `Iv` from bytes (see "Derivations") |
+| `xcrypto/lib/prf.mdk` | the TLS 1.2 PRF and what it derives: the opaque `MasterSecret`, `masterSecret`, `masterOfShared`, `KeyBlock` and `keyBlock` (cut for an `Aead`: 88 bytes for ChaCha20-Poly1305, 40 for AES-128-GCM), `clientVerifyData`, `serverFinishedCheck`, `serverFinishedMatches`, `masterCheck` and `masterMatches` (see "The TLS 1.2 PRF") |
 | `xcrypto/lib/chacha20.mdk` | ChaCha20: `keyFromBytes`, `nonceFromBytes`, `block`, `encrypt` and the opaque `Key` and `Nonce` (see "ChaCha20") |
 | `xcrypto/lib/poly1305.mdk` | Poly1305: `oneTimeKeyFromBytes`, `mac` and the opaque `OneTimeKey`; the bounds table is in its module doc, section "Bounds" (see "Poly1305") |
-| `xcrypto/lib/chacha20_poly1305.mdk` | the AEAD: `aeadKeyFromBytes`, `aeadNonceFromBytes`, `seal`, `open`, `tagCheck` and the opaque `AeadKey` and `AeadNonce` (see "ChaCha20-Poly1305") |
+| `xcrypto/lib/chacha20_poly1305.mdk` | the AEAD: `aeadKeyFromBytes`, `aeadNonceFromBytes`, `aeadNonceBytes` (the 12 public bytes of a nonce), `seal`, `open`, `tagCheck` and the opaque `AeadKey` and `AeadNonce` (see "ChaCha20-Poly1305") |
+| `xcrypto/lib/aes.mdk` | AES-128 encryption, bitsliced: `aesKeyFromBytes`, `encryptBlock`, `ctr32`, `zeroBytes` and the opaque `AesKey` (see "AES-128-GCM") |
+| `xcrypto/lib/ghash.mdk` | GHASH: `hashKeyFromBytes`, `ghash` and the opaque `HashKey` (see "AES-128-GCM") |
+| `xcrypto/lib/aes_gcm.mdk` | the AEAD: `gcmKeyFromBytes`, `gcmNonceFromBytes`, `seal`, `open`, `tagCheck` and the opaque `GcmKey` and `GcmNonce` (see "AES-128-GCM") |
+| `xcrypto/lib/aead.mdk` | one record key over the two AEADs: the public `Aead` (`ChaCha20Poly1305`, `Aes128Gcm`), the opaque `TrafficKey`, `keyLength`, `trafficKeyFromBytes`, `aeadOf`, `seal` and `open` (see "AES-128-GCM") |
 | `xcrypto/lib/x25519.mdk` | X25519: `privateKeyFromBytes`, `publicKeyFromBytes`, `publicKeyBytes`, `publicKey`, `scalarMult`, `zeroCheck`, `sharedSecret` and the opaque `PrivateKey` and `PublicKey` (see "X25519") |
 | `xcrypto/lib/field25519.mdk` | arithmetic modulo 2^255 - 19 on ten limbs: `fromBytes`, `toBytes`, `add`, `sub`, `mul`, `square`, `mulSmall`, `invert`, `cswap` and the opaque `Fe`; the bounds table is in its module doc, section "Bounds" (see "Field arithmetic modulo 2^255 - 19") |
 | `xcrypto/lib/words.mdk` | little-endian `U32` words to and from bytes with every byte masked: `loadLE`, `storeLE` (see "ChaCha20"); and `isZero`, the bit that is 1 exactly when a `U32` accumulator is 0, which `tagCheck` and `zeroCheck` end in (see "ChaCha20-Poly1305", "X25519"); and `equalBit`, the bit that is 1 when two byte strings of equal length are equal, which `prkCheck`, `macCheck` and `ivCheck` end in (see "Derivations") |
@@ -85,6 +103,7 @@ the boundary tests", measured once and held by no test.
 | `xcrypto/testkit/timing.mdk` | the seconds a computation takes, for the tests that compare two runs: `timed` (a thunk's result with the time it took), `faster` (the run with fewer seconds, the first on a tie) and `bestOf n run` (the fastest of `n` runs, with that run's result). It imports only the stdlib's `time`. The scaling rows of `sha512_vectors_test.mdk`, `ec_test.mdk`, `ecdsa_der_test.mdk` and `ecdsa_vectors_test.mdk` and the order row of the last call it (see "Variable time") |
 | `xcrypto/testkit/scratch.mdk` | test support: builds scratch trees, grades a `Report`, writes a project manifest, and holds `mustRefuse`, the fixture of a secret type. It shows the type has none of the interfaces a list names (`forbiddenInterfaces`: `Eq`, `Debug`, `Display`, `Hashable`; `arithmeticInterfaces`: `Num`, `Ord`), the list being a parameter, and that no module under any pure directory (`lib/` and `vartime/`) has an `impl` of any interface or a `deriving` for the type or for an alias of it (`implFreeIn`, which takes the list of directories and reads the compiler's parse of every `.mdk` there); imported by the tests only |
 | `xcrypto/testkit/derive_fixtures.mdk` | the public inputs `derive_test.mdk` and `constant_time_derive_test.mdk` share: the byte pattern, the PRK, the `info` of each length, the sequence numbers, the peer's public value and a `seal` that turns a nonce into bytes a row can compare (see "Derivations") |
+| `xcrypto/testkit/aes_reference.mdk` | the test-local oracles of AES-128 and GCM, over public data only and sharing no code with `lib/aes.mdk` or `lib/ghash.mdk`: `sbox` (computed from the GF(2^8) inverse and the affine map, never typed in), `tableEncrypt`, `tableCtr`, `counterBlock`, `bitGhash` (one bit at a time), `tableGcmSeal`, the four GCM test cases `gcmTestCases`, and `tableFree`, the parse-level rule that a module declares no table, with the helpers its tests share (see "AES-128-GCM") |
 | `xcrypto/testkit/ct_rows.mdk` | test support for the audit rows: reads an `Audit` (`findingsOf`, `clean`, `redAudit`, `stdoutLines`), grades the row of one audited primitive (`primitiveRow`, `primitiveRowWith`) and a mutant of a real module in a scratch copy (`mutantAudit`); imported by `constant_time_test.mdk` and `constant_time_x25519_test.mdk` |
 | `xcrypto/testkit/ct_audit.mdk` | the constant-time audit: builds a probe program against the taint shim, runs it under memcheck, reads its kept IR, and reports which findings the probe's secrets raise |
 | `xcrypto/testkit/ct_shim.c` | the taint shim the audit links into the probe's runtime object: five C functions a probe declares as externs (see "Constant time") |
@@ -95,12 +114,19 @@ the boundary tests", measured once and held by no test.
 | `xcrypto/test/constant_time_test.mdk` | the audit's controls: scratch subjects C1 to C19, each built and run under memcheck, each seen to raise (or not raise) the finding it exists for; the `HKDF`, `Words`, `ChaCha20`, `Poly1305` and `AEAD` rows, the audit over the five audited `lib/` modules; and two mutants of the real modules, `ChaCha20 mutant` and `HKDF mutant` |
 | `xcrypto/test/constant_time_x25519_test.mdk` | the audit over the two modules of the X25519 family, in a file of its own so the ladder's cost stays out of the one above: the `Field25519` and `X25519` rows, and two mutants of each real module (see "Field arithmetic modulo 2^255 - 19" and "X25519") |
 | `xcrypto/test/ct_matrix_test.mdk` | the attribution matrix: a generated scratch project with one audited module per cell of function kind, call position and inline depth, built once per level and graded cell by cell against the expected outcome of its kind and position, and the same matrix with a mask blend in place of the secret `if` (see "The attribution matrix") |
+| `xcrypto/test/aes_test.mdk` | `lib/aes.mdk` against FIPS 197 Appendices B and C.1, the table-driven reference, Python's `cryptography`, its counter and length limits, linear time, and the table-free rule green on the module and red on three mutants (see "AES-128-GCM") |
+| `xcrypto/test/aes_gcm_test.mdk` | `lib/ghash.mdk`, `lib/aes_gcm.mdk` against the GCM test cases 1 to 4, the bit-serial and table-driven references, Python's `cryptography`, tamper rows for `open` and `tagCheck`, linear time, the must-refuse fixtures for `HashKey`, `GcmKey` and `GcmNonce`, and the table-free rule over both modules with two GHASH mutants (see "AES-128-GCM") |
+| `xcrypto/test/aead_test.mdk` | `lib/aead.mdk`: each arm agrees with its module, `keyLength`, `aeadOf`, lengths refused, a sealed input of one AEAD opens under no key of the other, and the must-refuse fixture for `TrafficKey` (see "AES-128-GCM") |
+| `xcrypto/test/constant_time_aes_test.mdk` | the `AES` row, the audit over `lib/aes.mdk`, and two mutants of the real module; a file of its own (see "AES-128-GCM") |
+| `xcrypto/test/constant_time_gcm_test.mdk` | the `AES-GCM` row, the audit over `lib/aes_gcm.mdk` and `lib/ghash.mdk`, and three mutants of the real modules; a file of its own (see "AES-128-GCM") |
 | `xcrypto/test/derive_test.mdk` | the agreement of each `lib/derive.mdk` export with the primitives it is made of, the verdicts, `equalBit`, and the must-refuse fixture for `Iv` and `MacKey` (see "Derivations") |
 | `xcrypto/test/constant_time_derive_test.mdk` | the `Derive` row, the audit over `lib/derive.mdk` and its dependencies, and four mutants of the real modules; a file of its own, like X25519's (see "Derivations") |
 | `xcrypto/test/prf_test.mdk` | `lib/prf.mdk` against two independent PRFs, a test-local reference PRF over the stdlib's HMAC, the verdicts, and the must-refuse fixture for `MasterSecret` and `KeyBlock` (see "The TLS 1.2 PRF") |
 | `xcrypto/test/constant_time_prf_test.mdk` | the `Prf` row, the audit over `lib/prf.mdk` and its dependencies, and two mutants of the real module; a file of its own, like the `Derive` row's |
-| `xcrypto/test/ct/derive_probe.mdk` | the probe of the `Derive` row: a tainted PRK, salt and private key, and every audited entry of `lib/derive.mdk` |
-| `xcrypto/test/ct/prf_probe.mdk` | the probe of the `Prf` row: a tainted shared secret into `masterOfShared`, and every audited entry of `lib/prf.mdk` over the master secret it makes |
+| `xcrypto/test/ct/derive_probe.mdk` | the probe of the `Derive` row: a tainted PRK, salt and private key, and every audited entry of `lib/derive.mdk`, with `lib.aead.seal` under the `TrafficKey` of each `Aead` |
+| `xcrypto/test/ct/prf_probe.mdk` | the probe of the `Prf` row: a tainted shared secret into `masterOfShared`, and every audited entry of `lib/prf.mdk` over the master secret it makes, the key block of each `Aead` with `lib.aead.seal` under its write keys |
+| `xcrypto/test/ct/aes_probe.mdk` | the probe of the `AES` row: a tainted key and tainted plaintext through `encryptBlock` and `ctr32` |
+| `xcrypto/test/ct/aes_gcm_probe.mdk` | the probe of the `AES-GCM` row: a tainted key, plaintext and GHASH input through `seal`, `ghash` and `tagCheck` |
 | `xcrypto/test/ct/hkdf_probe.mdk` | the probe of the `HKDF` row: tainted salts, input keying material and PRK, the length classes of "HKDF-SHA-256", and the rows that reach SHA-256's two-block padding |
 | `xcrypto/test/ct/words_probe.mdk` | the probe of the `Words` row: 16 tainted bytes loaded as four words and stored back in three shapes |
 | `xcrypto/test/ct/chacha20_probe.mdk` | the probe of the `ChaCha20` row: a tainted key and tainted messages of 0, 1, 63, 64, 65 and 130 bytes |
@@ -187,7 +213,9 @@ every file here does, is refused as a whole by the eval engine, which binds
 neither (`compiler/tools/test_cmd.mdk`, the capability gate). Run them natively,
 which is what plain `medaka test` does for them.
 
-`xcrypto/test/constant_time_test.mdk`, `xcrypto/test/constant_time_x25519_test.mdk`
+`xcrypto/test/constant_time_test.mdk`, `xcrypto/test/constant_time_x25519_test.mdk`,
+`xcrypto/test/constant_time_derive_test.mdk`, `xcrypto/test/constant_time_prf_test.mdk`,
+`xcrypto/test/constant_time_aes_test.mdk`, `xcrypto/test/constant_time_gcm_test.mdk`
 and `xcrypto/test/ct_matrix_test.mdk` also spawn `medaka build`, clang, `ld`
 and valgrind, and run on Linux only. They need `valgrind`, the header
 `valgrind/memcheck.h`, `clang` and `ld` on the path. Without any of them their
@@ -203,7 +231,10 @@ example `MEDAKA_ROOT="$PWD" ./medaka test --filter C8 xcrypto/test/constant_time
 or `--filter HKDF:`, `--filter Words`, `--filter ChaCha20:`, `--filter Poly1305`,
 `--filter AEAD`. `xcrypto/test/constant_time_x25519_test.mdk` runs with
 `--filter "Field25519:"`, `--filter "Field25519 mutant"`, `--filter "X25519:"`
-and `--filter "X25519 mutant"`; `xcrypto/test/ct_matrix_test.mdk` with
+and `--filter "X25519 mutant"`; `xcrypto/test/constant_time_aes_test.mdk` and
+`xcrypto/test/constant_time_gcm_test.mdk` with `--filter "AES:"`,
+`--filter "AES mutant"`, `--filter "AES-GCM:"` and `--filter "AES-GCM mutant"`;
+`xcrypto/test/ct_matrix_test.mdk` with
 `--filter "the matrix:"` and `--filter "the noise matrix"`;
 `xcrypto/test/x25519_vectors_test.mdk` is slow because of its reference, and
 `--filter "every case of x25519_test.json"` runs the 518 cases of the library
@@ -473,11 +504,13 @@ refusal classes above.
 
 ## Constant time
 
-Three primitives, the AEAD built on two of them, the field arithmetic and
-X25519 built on `U64`, and the typed derivations over HKDF, the AEAD and X25519,
-exist, and the only constant-time claims made about them are the `HKDF`,
-`Words`, `ChaCha20`, `Poly1305`, `AEAD`, `Field25519`, `X25519` and `Derive`
-rows of the ledger below, each for the inputs its probe runs. This section
+Three primitives, the AEAD built on two of them, bitsliced AES-128 and GHASH
+and the AES-128-GCM AEAD built on them, the field arithmetic and X25519 built
+on `U64`, and the typed derivations over HKDF, the AEADs and X25519, exist, and
+the only constant-time claims made about them are the `HKDF`, `Words`,
+`ChaCha20`, `Poly1305`, `AEAD`, `AES`, `AES-GCM`, `Field25519`, `X25519`,
+`Derive` and `Prf` rows of the ledger below, each for the inputs its probe
+runs. This section
 states the contract `lib/` modules are written to, what the audit harness
 decides about a program, and what it does not decide. Each claim about the
 harness is a row of the ledger below, with its test and a control that was seen
@@ -512,10 +545,12 @@ address chosen by a secret. The rules are those of
   declassified.
 - A secret type is opaque and carries no `impl` and no `deriving`, so `==`,
   `debug`, string interpolation and `hash` do not reach it. `Prk` and `Key` are
-  such types today, as are `OneTimeKey`, `AeadKey`, `Iv`, `MacKey`, `Fe` and
-  `PrivateKey`, and the must-refuse fixtures of `hkdf_vectors_test.mdk`,
+  such types today, as are `OneTimeKey`, `AeadKey`, `AesKey`, `HashKey`,
+  `GcmKey`, `TrafficKey`, `Iv`, `MacKey`, `Fe` and `PrivateKey`, and the
+  must-refuse fixtures of `hkdf_vectors_test.mdk`,
   `chacha20_vectors_test.mdk`, `poly1305_vectors_test.mdk`,
-  `aead_vectors_test.mdk`, `derive_test.mdk`, `field25519_test.mdk` and
+  `aead_vectors_test.mdk`, `aes_test.mdk`, `aes_gcm_test.mdk`, `aead_test.mdk`,
+  `derive_test.mdk`, `field25519_test.mdk` and
   `x25519_vectors_test.mdk` hold the rule for them in two ways. Over the four interfaces `Eq`, `Debug`,
   `Display` and `Hashable` (and, for `Fe`, `PrivateKey` and `PublicKey`, `Num`
   and `Ord`, so `+` and `<` on them fail too), a scratch project holding the
@@ -529,7 +564,12 @@ address chosen by a secret. The rules are those of
   `Nonce` is public and is opaque only so that its length is checked; its
   fixture is held with `Key`'s, and `AeadNonce`'s with `AeadKey`'s. `PublicKey`
   is public and opaque only so that a length other than 32 cannot reach the
-  ladder; its fixture is held with `PrivateKey`'s. An `impl` method that a
+  ladder; its fixture is held with `PrivateKey`'s. `GcmNonce` is public and
+  opaque only so that a length other than 12 cannot reach the cipher; its
+  fixture is held with `GcmKey`'s. The state of `lib/aes.mdk` and the parts of
+  `lib/ghash.mdk` are types those modules do not export, so no other module can
+  name them, and the parse of each module is held to declare no `impl` and no
+  `deriving`. An `impl` method that a
   probe applies itself is the one shape the audit cannot judge (see "What the
   harness does not prove"), and that is why `lib.field25519` and `lib.x25519`
   have none; the check above holds it per type, not for every type a `lib/`
@@ -538,8 +578,8 @@ address chosen by a secret. The rules are those of
   `sharedSecret` the shared secret, as `Bytes`. `Bytes` carries `Eq`, so a
   caller can compare it with `==`, which branches on its content, and nothing
   here stops that. The typed forms are in `lib/derive.mdk` and `lib/hkdf.mdk`:
-  `expandPrk`, `expandAeadKey`, `expandIv` and `expandMacKey` return the opaque
-  `Prk`, `AeadKey`, `Iv` and `MacKey`, `extractWith` and `extractShared` take
+  `expandPrk`, `expandTrafficKey`, `expandIv` and `expandMacKey` return the opaque
+  `Prk`, `TrafficKey`, `Iv` and `MacKey`, `extractWith` and `extractShared` take
   and return a `Prk`, and equality with known bytes is a verdict (`prkMatches`,
   `ivMatches`, `macVerify`). `mac` returns the tag as `Bytes`, to be sent; a
   tag received is checked with `macVerify`, not `==` (see "Derivations").
@@ -558,12 +598,24 @@ grep -nE ' (/|%) ' xcrypto/lib/*.mdk
 finds the one in `hkdf.mdk` (`expand`: the block count, `(size + hashWidth - 1) / hashWidth`),
 the one in `chacha20.mdk` (`encrypt`: `(length + blockLength - 1) / blockLength`),
 the two lines in `poly1305.mdk` (`mac`: `size / blockLength` and
-`size % blockLength`), the one line in `chacha20_poly1305.mdk` (`padding`:
-the zeros to a multiple of 16, two remainders by 16) and the two lines in
-`x25519.mdk` (`scalarBit`: the byte `t / 8` and the shift `t % 8` of the bit
+`size % blockLength`), the one line in `prf.mdk` (`prf`: the block count,
+`(size + hashWidth - 1) / hashWidth`), the one line in `chacha20_poly1305.mdk`
+(`padding`: the zeros to a multiple of 16, two remainders by 16), the three
+lines in `aes.mdk` (`batchWords`: `batchLength / 4`, the words of a batch of
+four blocks, a named constant by a literal; `ctr32`: the number of blocks and
+the number of batches of the message, `(length + blockLength - 1) / blockLength`
+and `(length + batchLength - 1) / batchLength`, named constants over the
+public message length), the two lines in `ghash.mdk` (`absorb`: the number of
+blocks, `length / blockLength`, over the public input length; `padding`: the
+zeros to a multiple of 16, two remainders by `blockLength`) and the two lines
+in `x25519.mdk` (`scalarBit`: the byte `t / 8` and the shift `t % 8` of the bit
 `t` of the clamped scalar, divisors that are literals over the ladder's public
-step counter), and the rest are lines of module doc or comment.
-`lib/field25519.mdk` has no division in code. The same files hold no `div`,
+step counter), and the rest are lines of module doc or comment. Each divisor of
+`aes.mdk` and `ghash.mdk` is a literal or a named constant, over a length that
+is public, as the rule asks; that is a reading of the grep and of the two
+modules, held by no test (see "What is not claimed"). `lib/aes_gcm.mdk`,
+`lib/aead.mdk`, `lib/derive.mdk` and `lib/field25519.mdk` have no division in
+code. The same files hold no `div`,
 `mod`, `quot`, `rem` or `divMod` in code (the only matches are the word `mod`
 in module doc).
 
@@ -840,6 +892,114 @@ changed `aad`, key or nonce, and the input with its last byte removed each give
 classes. No test types a vector byte. Like the other vector suites, it is not
 graded under the interpreter.
 
+### AES-128-GCM
+
+`lib/aes.mdk`, `lib/ghash.mdk`, `lib/aes_gcm.mdk` and `lib/aead.mdk` are the
+second AEAD of the TLS client and the one record key over both. FIPS 197,
+SP 800-38D and RFC 5116 are not on the machine that wrote this, so every clause
+of them cited in these modules, their tests or this file is from memory; so are
+the GCM test cases 1 to 4 of McGrew and Viega, which were written from memory
+and equal Python `cryptography`'s output. RFC 8446 is the only RFC text on the
+machine.
+
+- **AES-128, bitsliced** (`lib/aes.mdk`). `aesKeyFromBytes` takes exactly 16
+  bytes, `encryptBlock` one 16-byte block, and `ctr32 key counterBlock message`
+  is the message xored with E(K, cb), E(K, inc32(cb)), ..., where inc32 adds 1
+  to the last four bytes of the 16-byte counter block read big-endian (SP
+  800-38D § 6.2, § 6.5); it is `Err (CounterExhausted first blocks)` for a
+  message that needs a block past the one whose last four bytes are 2^32 - 1.
+  It is the construction of BearSSL's `aes_ct64`: four blocks at once, held as
+  eight `U64` words of bit planes, with the S-box as the Boyar-Peralta circuit
+  (the key schedule's SubWord goes through the same circuit), ShiftRows by
+  masks and shifts and MixColumns by rotations and xors. It has no table and no
+  index: the round keys are a list walked from its head, and bytes are read by
+  `lib.words.loadLE` at public offsets. The state is a record of eight `U64`
+  fields with no `impl`, because an `impl Num` over words is the shape the audit
+  cannot judge ("What the harness does not prove"), and no secret is an `Int`.
+- **GHASH** (`lib/ghash.mdk`) is BearSSL's `ghash_ctmul64`: a 64-bit
+  carry-less product is made from integer products of operands whose bits sit
+  four apart, so that no carry reaches a bit that is kept; a 128-bit product is
+  three of them by Karatsuba, the high half comes from the same products over
+  bit-reversed words, and the reduction modulo x^128 + x^7 + x^2 + x + 1 is
+  shifts and xors. `ghash key aad ct` is GHASH of `aad`, zeros to 16, `ct`,
+  zeros to 16, then the two bit lengths as 64-bit big-endian numbers (SP
+  800-38D § 6.3, § 6.4). The product is `U64 *`, so the module relies on the
+  multiplier taking a time independent of its operands: that is said and not
+  proved (see "What is not claimed").
+- **AES-128-GCM** (`lib/aes_gcm.mdk`) has `chacha20_poly1305`'s shape. `GcmKey`
+  holds the `AesKey` and the `HashKey` of E(K, 0), and `GcmNonce` is 12 public
+  bytes. J0 is the nonce followed by 00000001; the keystream starts at
+  inc32(J0), and the tag is GHASH of `aad` and the ciphertext xored with E(K,
+  J0) (SP 800-38D § 7.1, RFC 5116 § 5.1). `seal` refuses a plaintext over 2^36
+  - 32 bytes as `OutOfRange "gcm plaintext" 0 68719476704 n` (§ 5.2.1.1), which
+  is the most that fits before the counter wraps. `tagCheck` is the audited
+  verdict: `lib.words.equalBit` of the recomputed tag and the received one, 1
+  for a match and 0 otherwise. `open` is the one declassification wrapper, not
+  audited, and decrypts only after the bit is 1. As with ChaCha20-Poly1305,
+  nonce uniqueness is the caller's.
+- **One record key** (`lib/aead.mdk`). `TrafficKey` is a key of either
+  AEAD, made at its length by `trafficKeyFromBytes aead bytes` (32 bytes for
+  ChaCha20-Poly1305, 16 for AES-128-GCM, any other length refused with the
+  cipher's own refusal) or by `lib.derive.expandTrafficKey`; `aeadOf` names the
+  AEAD it was made for, and `seal` and `open` read the AEAD from the key, so a
+  key of one AEAD is never handed to the other's cipher. It has no constructor
+  outside the module, no `impl` and no `deriving`. The nonce of both is the
+  12-byte `AeadNonce` of `lib/chacha20_poly1305.mdk`; the AES-128-GCM arm makes a
+  `GcmNonce` of its bytes (`aeadNonceBytes`).
+- **The table-free rule.** `tableFree` of `testkit/aes_reference.mdk` reads the
+  compiler's parse of a module and reports each declaration holding an index
+  `e[i]` whose position is not an integer literal, a reference to a stdlib
+  function that reads or writes a container at a position (`index`,
+  `setIndex`, `get`, `lookup`, `arrayIndexAt`, `arrayGetUnsafe`,
+  `arraySetUnsafe`), or a list or array literal of more than 8 elements. It is
+  green on `lib/aes.mdk`, `lib/ghash.mdk` and `lib/aes_gcm.mdk`, and red on
+  mutants of them with a table. It is necessary and not sufficient: it does not
+  see a read at a secret offset through `B.drop` or a slice, a `match` with an
+  arm per byte (a branch, which the audit finds), or code of another module such
+  as `lib.words`. The audit is the sufficient check, for the inputs its probes
+  run.
+- **The audit rows.** The `AES` row (`constant_time_aes_test.mdk`, probe
+  `ct/aes_probe.mdk`) taints a key, a block and messages: `encryptBlock`, and
+  `ctr32` over messages of 0, 1, 16, 63, 64, 65 and 130 bytes, the public lengths
+  the module branches on. The audited modules are `lib.aes`, `lib.words` and
+  `u32`. The `AES-GCM` row (`constant_time_gcm_test.mdk`, probe
+  `ct/aes_gcm_probe.mdk`) taints a key and plaintexts of 0, 1, 16, 65 and 130
+  bytes with additional data of 0, 1 and 17 bytes through `seal`, a key through
+  `tagCheck` over a sealed input as `seal` made it and with its last byte
+  changed, and a hash key and data through `ghash`; it never calls `open`. The
+  audited modules are `lib.aes_gcm`, `lib.ghash`, `lib.aes`, `lib.words` and
+  `u32`. On the receipt's toolchain each row has no finding at `-O0` or `-O2`,
+  every `taint` line is non-zero, `gc 0` holds, and the declassified outputs equal
+  the library's. `lib.aead` is audited as a member of the `Derive` and `Prf`
+  rows ("Derivations", "The TLS 1.2 PRF"), whose probes call `seal` under the key
+  of each AEAD.
+- **The oracles.** FIPS 197 Appendix B and C.1 (from memory, also equal to
+  `cryptography`'s); the GCM test cases 1 to 4; `testkit/aes_reference.mdk`,
+  a table-driven AES whose S-box is computed from the GF(2^8) inverse and the
+  affine map, never typed in, a bit-serial GHASH and the GCM composition over
+  them, which share no code with the modules (the reference reads its S-box at
+  the bytes it is given and must never see a secret); and Python
+  `cryptography` 43.0.0, whose AES-GCM is OpenSSL 3.5.7's, the library of the
+  interop peer of `tls/`. Python's rows are therefore a second use of OpenSSL's
+  implementation and not an independent oracle, and the headers of the tests say
+  so. The independent oracles of GCM are the test cases, the bit-serial GHASH, the
+  table-driven AES and, in `tls/`, RFC 8448's records (NSS's).
+- **Cost.** One measurement, native, 64 records of 16 KiB folded to a checksum,
+  three runs on a box at a load of 5 to 9: AES-128-GCM `seal` took 0.188, 0.189
+  and 0.214 seconds per MiB, `ghash` alone 0.0059 to 0.0083, and
+  ChaCha20-Poly1305 `seal` in the same binary 0.132, 0.142 and 0.197. It is a
+  measurement of one box under load, not a promise, and no test holds it.
+  `ctr32` and `ghash` are held linear in the message length by rows (a fastest-of
+  comparison of 1 MiB with 256 KiB).
+
+What the AES-128-GCM modules do not protect: **nonce reuse** (two `seal`s under
+one key and nonce leak the xor of their plaintexts and the hash key, which lets
+a forger make a tag, and nothing here tells the caller); **the key before
+`gcmKeyFromBytes`**, plain `Bytes` until the constructor has it; and **the
+plaintext and ciphertext**, plain `Bytes` throughout, which a caller can compare
+or show. `tagCheck` is exported so the audit can reach it, and a caller that
+branches on it is another declassification point.
+
 ### Field arithmetic modulo 2^255 - 19
 
 `lib/field25519.mdk` is the arithmetic X25519 runs on: `fromBytes` reads 32
@@ -1075,11 +1235,12 @@ protection an export with opaque secret inputs and outputs, so that a caller
 parsed, and agreeing its length field with the output size is the caller's.
 Each export group, with the test that holds it, is a row of the ledger below.
 
-- **Expanders.** `expandPrk`, `expandAeadKey`, `expandIv` and `expandMacKey` are
-  `expand` of a `Prk` and an `info` at the size of their type: 32 bytes as a
-  `Prk`, an `AeadKey` or a `MacKey`, 12 as an `Iv`. `Iv` and `MacKey` are
-  `export data` with no constructor outside `derive.mdk`, no `impl` and no
-  `deriving`.
+- **Expanders.** `expandPrk`, `expandTrafficKey`, `expandIv` and `expandMacKey`
+  are `expand` of a `Prk` and an `info` at the size of their type: 32 bytes as a
+  `Prk` or a `MacKey`, 12 as an `Iv`, and as a `TrafficKey` the `keyLength` of
+  the `Aead` it is for, 32 bytes for ChaCha20-Poly1305 and 16 for AES-128-GCM
+  (`expandTrafficKey aead prk info`). `Iv` and `MacKey` are `export data` with no
+  constructor outside `derive.mdk`, no `impl` and no `deriving`.
 - **Extract under a `Prk`.** `extractWith salt ikm` (`hkdf.mdk`) is the extract
   step with the salt held as a `Prk`, so the salt never leaves its type; a
   `Prk` keeps its bytes beside its HMAC key, in no form a caller can read.
@@ -1088,6 +1249,13 @@ Each export group, with the test that holds it, is a row of the ledger below.
 - **The record nonce.** `recordNonce iv seq` is `iv` xored with `seq` as 8
   big-endian bytes left-padded to 12 (RFC 8446 § 5.3); a `seq` outside 0 to
   2^62 - 1, the largest `Int`, is `OutOfRange`.
+- **The TLS 1.2 explicit nonce.** `explicitNonce iv explicit` is the nonce of a
+  TLS 1.2 AES-128-GCM record whose 8 explicit bytes are `explicit`: `iv` xored
+  with 4 zero bytes and then those 8 bytes. With `iv` the 4-byte salt of the key
+  block padded with 8 zero bytes, that is the salt followed by `explicit` (RFC
+  5288 § 3, from memory), and `recordNonce` of the same `iv` is the salt followed
+  by the sequence number, the nonce of a record this client sends. Any length of
+  `explicit` but 8 is `WrongLength "explicit nonce" 8 n`.
 - **The tag and the verdicts.** `mac key message` is the 32-byte HMAC-SHA-256
   tag, to be sent. `prkCheck`, `ivCheck` and `macCheck` are audited entries: each
   is `lib.words.equalBit` of the expected bytes and the given ones, 1 when they
@@ -1098,20 +1266,24 @@ Each export group, with the test that holds it, is a row of the ledger below.
 
 The `Derive` row (`xcrypto/test/constant_time_derive_test.mdk`, probe
 `xcrypto/test/ct/derive_probe.mdk`) taints a `Prk` made by `prkFromBytes`, a
-salt and an X25519 private key; the `Iv`, `AeadKey` and `MacKey` it derives are
-tainted with them. It calls every audited entry and `extractWith`, and never a
-wrapper nor `extractShared`. The inputs are `info` of 0, 13, 49 and 55 bytes
-(55 puts the first block's inner hash in SHA-256's two-block padding class),
-sequence numbers 0, 1, 255, 2^32 and 2^62 - 1, messages of 0, 32 and 64 bytes
-each with the right tag and with its last byte changed, and one X25519 ladder
-(`scalarMult` into `extractWith`). The audited modules are `lib.derive`,
-`lib.hkdf`, `crypto.hmac`, `crypto.sha256`, `lib.chacha20_poly1305`,
-`lib.chacha20`, `lib.x25519`, `lib.field25519`, `lib.words` and `u32`, never
-`u64`. On the receipt's toolchain the row has no finding at `-O0` or `-O2`,
+salt and an X25519 private key; the `Iv`, the `TrafficKey` of each `Aead` and
+the `MacKey` it derives are tainted with them. It calls every audited entry and
+`extractWith`, and never a wrapper nor `extractShared`. The inputs are `info` of
+0, 13, 49 and 55 bytes (55 puts the first block's inner hash in SHA-256's
+two-block padding class), with `expandTrafficKey` of each `Aead` into
+`lib.aead.seal`, sequence numbers 0, 1, 255, 2^32 and 2^62 - 1 into
+`recordNonce` and `seal` under a public key of each `Aead`, the explicit parts of
+`explicitSeeds` into `explicitNonce` and `seal` under a public AES-128-GCM key,
+messages of 0, 32 and 64 bytes each with the right tag and with its last byte
+changed, and one X25519 ladder (`scalarMult` into `extractWith`). The audited
+modules are `lib.derive`, `lib.hkdf`, `crypto.hmac`, `crypto.sha256`,
+`lib.aead`, `lib.chacha20_poly1305`, `lib.chacha20`, `lib.aes_gcm`,
+`lib.ghash`, `lib.aes`, `lib.x25519`, `lib.field25519`, `lib.words` and `u32`,
+never `u64`. On the receipt's toolchain the row has no finding at `-O0` or `-O2`,
 every `taint` line is non-zero, `gc 0` holds, and the declassified outputs equal
 the library's in the test's own process. Four mutants of the real modules, made
 in a scratch copy and run under the probe reduced to skip the ladder, are each
-seen red: a secret `if` on the nonce byte in `recordNonce` (at `-O0`; whether
+seen red: a secret `if` on the nonce byte in the xor behind `recordNonce` and `explicitNonce` (at `-O0`; whether
 it is red at `-O2` is not asserted by a test), a read of a two-element array at a secret bit (both
 levels), a `panic` guard comparing a secret nonce byte with a constant (both
 levels, whether or not any input meets the constant: a secret compare is a
@@ -1139,13 +1311,19 @@ finished`) and the RFC 7905 layout of the key block; `xcrypto` knows no other.
   `Err ZeroSharedSecret` for an all-zero shared secret. `masterOfShared` is the
   same derivation from shared-secret bytes already in hand: the audited
   entry, as `lib.derive.extractShared`'s ladder is the unaudited one.
-- **The key block.** `keyBlock master serverRandom clientRandom` is 88 bytes of
-  `PRF(master, "key expansion", serverRandom ++ clientRandom)` cut as RFC 7905
-  § 2 sets out for ChaCha20-Poly1305: no MAC keys, the client write key, the
-  server write key, the client write fixed IV and the server write fixed IV.
-  `KeyBlock` is `public export` with four opaque fields (two `AeadKey`s, two
-  `Iv`s) and no `impl`. The fixed IV is made by `lib/derive.mdk`'s `ivFromBytes`,
-  the one export `derive.mdk` gained for it.
+- **The key block.** `keyBlock aead master serverRandom clientRandom` is the
+  bytes of `PRF(master, "key expansion", serverRandom ++ clientRandom)` that the
+  `Aead` needs, cut as RFC 7905 § 2 sets out for ChaCha20-Poly1305 (88 bytes: no
+  MAC keys, the client write key of 32 bytes, the server write key of 32, the
+  client write fixed IV of 12 and the server write fixed IV of 12) and as
+  RFC 5288 § 3 does for AES-128-GCM (from memory; 40 bytes: the two write keys of
+  16 bytes, then a 4-byte salt for each side). A GCM salt is held as an `Iv`
+  of the salt and 8 zero bytes, so `recordNonce` of it is the salt and the
+  sequence number and `explicitNonce` the salt and the explicit bytes of a
+  record ("Derivations"). `KeyBlock` is `public export` with four opaque fields
+  (two `TrafficKey`s, two `Iv`s) and no `impl`. The fixed IV is made by
+  `lib/derive.mdk`'s `ivFromBytes`, the one export `derive.mdk` gained for it.
+  `prf.mdk` owns both layouts.
 - **The verify data.** `clientVerifyData master hash` is the 12 bytes the
   client sends, public once sent. `serverFinishedCheck master hash tag` is the
   audited verdict, `lib.words.equalBit` of the expected 12 bytes and `tag`, and
@@ -1160,10 +1338,11 @@ The `Prf` row (`xcrypto/test/constant_time_prf_test.mdk`, probe
 the master secret, the key block's fields and the verdicts it derives are
 tainted with it. It calls every audited entry over hashes of 0, 2, 32 and 34
 bytes (the master secret) and of 0, 32, 34 and 100 bytes (the client's verify
-data), a right server tag and a changed one, never a wrapper and not
+data), a right server tag and a changed one, and the key block of each `Aead`
+with `lib.aead.seal` under its write keys, never a wrapper and not
 `masterSecret`. The audited modules are `lib.prf`, `lib.derive`, `crypto.hmac`,
-`crypto.sha256`, `lib.chacha20_poly1305`, `lib.chacha20`, `lib.words` and
-`u32`. On the receipt's toolchain the row has no finding at `-O0` or `-O2`,
+`crypto.sha256`, `lib.aead`, `lib.chacha20_poly1305`, `lib.chacha20`,
+`lib.aes_gcm`, `lib.ghash`, `lib.aes`, `lib.words` and `u32`. On the receipt's toolchain the row has no finding at `-O0` or `-O2`,
 every `taint` line is non-zero, `gc 0` holds, and the declassified outputs
 equal the library's. Two mutants of the real module, made in a scratch copy,
 are each seen red: an `if` on a secret PRF byte in the verify data (at `-O0`:
@@ -1179,8 +1358,12 @@ list and each value of the fixed inputs. The vector itself is run through a
 reference PRF written in the test, because the module exports none; that
 reference is then held to `lib/prf.mdk` over secrets of 0, 16, 32, 64, 65 and
 100 bytes (the HMAC key is hashed down above 64) and session hashes of 0, 1, 32,
-64 and 65 bytes. RFC 8446 is the only RFC text on the machine that wrote
-this, so the clauses of RFC 5246, RFC 7627, RFC 7905 and RFC 8422 that the
+64 and 65 bytes. The 40-byte key block of AES-128-GCM for the same inputs is the
+first 40 bytes of what the Python script gives for 88 (it also gives the 88
+bytes the test already held) and what `openssl kdf -keylen 40 ... TLS1-PRF`
+gives; the test cuts it as two keys of 16 bytes and two salts of 4. RFC 8446 is
+the only RFC text on the machine that wrote
+this, so the clauses of RFC 5246, RFC 5288, RFC 7627, RFC 7905 and RFC 8422 that the
 module and its tests cite are from memory; the live `s_server -tls1_2` rows of
 `tls/` hold the pre-master secret, the master secret and the key layout against
 OpenSSL's own key log (`tls/README.md`, "Claims").
@@ -2105,11 +2288,11 @@ only a name in this ledger.
 | C7, the interfaces: an impl of an interface a deps-row dependency's pure directory declares is vetted, and one of an interface in its test kit is a finding. | `xcrypto/testkit/boundary_test.mdk`, "implFindings: an impl of an interface that is not vetted", "implFindings: a vetted impl, with a context" and "implFindings: an impl whose interface is not a string is a finding"; `xcrypto/test/boundary_deps_test.mdk`, "matrix: impls of a dependency's interface and of its test kit's" | `implFindings` returning `[]`: a matrix test went red. Seen red when added; not re-run on the final tree. |
 | C8, a `medaka.toml` below the project root, by name: any path under the project but `medaka.toml` at its root whose last segment is `medaka.toml` in any ASCII letter case, or with U+212A for the `k`, is a finding, in a pure directory, beside `test/` or `testkit/`, in a dot-directory, as a link to a file or to a directory, and as a directory. `medaka.toml.bak`, `medaka.toml~` and `notmedaka.toml` are accepted. A dangling link named `medaka.toml` ends the check in an `Err`. By resolution: a directory under the project in which `fileExists` finds `medaka.toml` is a finding, once, whatever the file is called on disk (on an ordinary filesystem the name form has already refused it). | `xcrypto/testkit/boundary_test.mdk`, "nestedManifestFindings: the root manifest and a near-miss name are clean, a medaka.toml at any depth below the root is a finding", "nestedManifestFindings: a manifest name in any letter case below the root is a finding, the root manifest and a lookalike name are not", and the two titles that begin "resolvedManifestFindings:"; `xcrypto/test/boundary_deps_test.mdk`, "matrix: a medaka.toml below a project's root", "matrix: a nested manifest in another letter case, in a hidden directory, or as a link or directory", "matrix: a dangling link named medaka.toml leaves the check unable to run" and "manifestProbes: a directory holding a medaka.toml, a link to one and a directory named medaka.toml are found, a directory without one, a file and an absent path are not" | Name form: `nestedManifestFindings` returning `[]`, a compare on the exact name, the fold without U+212A and both directory walks made to ignore an `Err` each went red a test of the sibling or of the matrix when the rows were written; not re-run on this tree. Resolution form, run on this tree on an ext4 casefold mount (see "The nested manifest rule"): the call of `resolvedManifestFindings` removed from `scanProject` leaves all five ignorable-code-point trees accepted with a different loaded set, and no test on an ordinary filesystem goes red, because the name form refuses every path the probe could find there; `manifestProbes` made to return `False` leaves the same five trees accepted and turns the `manifestProbes` test red. The exact-case root-only control is accepted with equal loaded sets. |
 | The registered instances hold the rows above: `xcryptoBoundary` has no dependency, `x509Boundary` loads `xcrypto/lib` and `xcrypto/vartime`, `tlsBoundary` loads `xcrypto/lib` and `x509/lib` and spells no `xcrypto.vartime`. | `xcrypto/testkit/boundary_test.mdk`, "registered: one instance per project, with the fences and deps rows the rule names"; `x509/test/boundary_test.mdk`, "scratch: lib modules importing xcrypto.vartime.nat and xcrypto.lib.hkdf are clean" and "scratch: a lib module importing xcrypto's test kit, and one that prints, are each found, and nothing else"; `tls/test/boundary_test.mdk`, the four titles that begin "scratch:" | `("xcrypto", "vartime")` dropped from `x509Boundary`'s deps row: the registered test and both `x509` scratch tests go red. `("xcrypto", "vartime")` added to `tlsBoundary`'s row: the registered test goes red. Re-run on the final tree. The `tls` scratch tests were seen red when added, against a changed copy of the instance (`("x509", "lib")` or `("xcrypto", "lib")` removed from the copy's row, or `("xcrypto", "vartime")` added: tests of the file went red; the counts were not kept). |
-| `x509/lib` and `tls/lib` hold exactly the modules their tests list, the checker scans that many and finds nothing, the dependencies' own checks included. A module added to the list's directory, and a listed one removed, each turn the assertion red. | `x509/test/boundary_test.mdk`, "real tree: x509/lib holds exactly the named modules, all scanned, no findings" and "module list: an unlisted module added to lib, and a listed one removed, each red the assertion"; `tls/test/boundary_test.mdk`, the same two titles with `tls/lib` | the module-list control grades an added module and a removed one red, in both files. Seen red when added; not re-run on the final tree. `x509/lib/signature.mdk` imports only `xcrypto/lib` and `xcrypto/vartime`, which its row allows, and `tls/lib` imports only `xcrypto/lib`, which its row allows, so these real-tree tests do not exercise a refusal of a deps row; the matrix and the scratch tests do. |
+| `x509/lib` and `tls/lib` hold exactly the modules their tests list, the checker scans that many and finds nothing, the dependencies' own checks included. A module added to the list's directory, and a listed one removed, each turn the assertion red. | `x509/test/boundary_test.mdk`, "real tree: x509/lib and x509/shell hold exactly the named modules, all scanned, no findings" and "module list: an unlisted module added to lib, and a listed one removed, each red the assertion"; `tls/test/boundary_test.mdk`, "real tree: tls/lib and tls/shell hold exactly the named modules, all scanned, no findings" and the same module-list title | the module-list control grades an added module and a removed one red, in both files. Seen red when added; not re-run on the final tree. `x509/lib/signature.mdk` imports only `xcrypto/lib` and `xcrypto/vartime`, which its row allows, and `tls/lib` imports only `xcrypto/lib`, which its row allows, so these real-tree tests do not exercise a refusal of a deps row; the matrix and the scratch tests do. |
 | `checkTree`, `checkTreeIn` and `checkBoundary` return the project's own findings and its dependencies' as one report. The matrix grades every verdict through `checkTreeIn`, so a check that ignores a finding or invents one is seen. | `xcrypto/test/boundary_deps_test.mdk`, every title that begins "matrix:" | `checkTreeIn` returning the report with its findings emptied: only the test that holds only accepted cells and the dangling-link test pass. A finding added to every report: only the dangling-link test passes ( whose `Err` does not reach the report). Re-run on the final tree. |
 | The shared scratch helpers (`manifestWith`, the module-list helpers `modulesUnder`, `holdsModules` and `scratchFiles`, `scratchInstance`, `scratchManifest`, `scratchClean`, `scratchFinds`, `moduleListControl`) do what the tests of `x509/` and `tls/` assume. | `xcrypto/testkit/scratch_test.mdk`, the tests whose titles begin "modulesUnder:", "holdsModules:", "scratchFiles:", "manifestWith:", "scratchInstance and scratchManifest:", "moduleListControl:", "scratchClean:" and "scratchFinds:" | the module-list helpers changed together (`.mdk` filter dropped, the expected list compared with itself, the project prefix dropped): the tests of the three helpers went red. Seen red when added; not re-run on the final tree. |
 | `expectRows` fails on an empty table, passes passing rows, and names every failing row with its own message. | `xcrypto/testkit/wycheproof_test.mdk`, "expectRows passes rows that pass, and fails on a failing row or on none", "expectRows: three bad rows of five report all three labels and their messages, and no passing row's" and "expectRows: an empty table fails and says why" | `expectRows` reporting only the first failing row: the test of three bad rows goes red. Seen red when added; not re-run on the final tree. |
-| `xcrypto/lib` and `xcrypto/vartime` hold exactly the `.mdk` modules the real-tree arm names (in `lib/`: `chacha20.mdk`, `chacha20_poly1305.mdk`, `derive.mdk`, `field25519.mdk`, `hkdf.mdk`, `poly1305.mdk`, `prf.mdk`, `refusal.mdk`, `words.mdk` and `x25519.mdk`; in `vartime/`: `digest.mdk`, `ec.mdk`, `ecdsa.mdk`, `ecdsa_der.mdk`, `nat.mdk`, `rsa.mdk` and `sha512.mdk`), the checker scans that many and finds nothing in them. An impl of an interface the checker vets (`impl Display Fe`) is not a finding of this arm, since rule R2 vets `Display`; the must-refuse fixtures below hold that. | `xcrypto/test/boundary_test.mdk`, the arm named "real tree: xcrypto/lib and xcrypto/vartime hold exactly the named modules, all scanned, no findings" | `lib/x25519.mdk` dropped from the arm's list: the arm goes red (it prints the two lists). `lib/prf.mdk` dropped from it: the arm goes red (79 of 80 pass). A host row (`hostCall : Unit -> <IO> Unit`) added to `lib/hkdf.mdk`, to `lib/chacha20.mdk`, to `lib/poly1305.mdk`, to `lib/chacha20_poly1305.mdk` or to `lib/field25519.mdk`, or `shout : String -> <IO> Unit` added to `lib/x25519.mdk`: the arm goes red with findings that name the module and `IO`. A `vartime/` module the list does not name (B-M3, `vartime/ecdsa.mdk` dropped from the list): the arm goes red, `expected Ok ["vartime/digest.mdk", "vartime/ec.mdk", "vartime/ecdsa_der.mdk", "vartime/nat.mdk", "vartime/rsa.mdk", "vartime/sha512.mdk"] but got Ok [..., "vartime/ecdsa.mdk", ...]`, and the closure test below goes red too (`expected Ok 6 but got Ok 7`). A host row `stamp : Unit -> <Clock> Float` added to `vartime/digest.mdk`, `vartime/nat.mdk`, `vartime/rsa.mdk`, `vartime/ec.mdk`, `vartime/ecdsa_der.mdk` or `vartime/ecdsa.mdk` (B-M4): the arm goes red naming `Clock` and the binding (`vartime/ec.mdk: names Clock in stamp : Unit -> <Clock> Float`). |
+| `xcrypto/lib` and `xcrypto/vartime` hold exactly the `.mdk` modules the real-tree arm names (in `lib/`: `aead.mdk`, `aes.mdk`, `aes_gcm.mdk`, `chacha20.mdk`, `chacha20_poly1305.mdk`, `derive.mdk`, `field25519.mdk`, `ghash.mdk`, `hkdf.mdk`, `poly1305.mdk`, `prf.mdk`, `refusal.mdk`, `words.mdk` and `x25519.mdk`; in `vartime/`: `digest.mdk`, `ec.mdk`, `ecdsa.mdk`, `ecdsa_der.mdk`, `nat.mdk`, `rsa.mdk` and `sha512.mdk`), the checker scans that many and finds nothing in them. An impl of an interface the checker vets (`impl Display Fe`) is not a finding of this arm, since rule R2 vets `Display`; the must-refuse fixtures below hold that. | `xcrypto/test/boundary_test.mdk`, the arm named "real tree: xcrypto/lib and xcrypto/vartime hold exactly the named modules, all scanned, no findings" | `lib/x25519.mdk` dropped from the arm's list: the arm goes red (it prints the two lists). `lib/prf.mdk` dropped from it: the arm goes red (79 of 80 pass). The lines of `lib/aead.mdk`, `lib/aes.mdk`, `lib/aes_gcm.mdk` and `lib/ghash.mdk` were not dropped to see the arm red. A host row (`hostCall : Unit -> <IO> Unit`) added to `lib/hkdf.mdk`, to `lib/chacha20.mdk`, to `lib/poly1305.mdk`, to `lib/chacha20_poly1305.mdk` or to `lib/field25519.mdk`, or `shout : String -> <IO> Unit` added to `lib/x25519.mdk`: the arm goes red with findings that name the module and `IO`. A `vartime/` module the list does not name (B-M3, `vartime/ecdsa.mdk` dropped from the list): the arm goes red, `expected Ok ["vartime/digest.mdk", "vartime/ec.mdk", "vartime/ecdsa_der.mdk", "vartime/nat.mdk", "vartime/rsa.mdk", "vartime/sha512.mdk"] but got Ok [..., "vartime/ecdsa.mdk", ...]`, and the closure test below goes red too (`expected Ok 6 but got Ok 7`). A host row `stamp : Unit -> <Clock> Float` added to `vartime/digest.mdk`, `vartime/nat.mdk`, `vartime/rsa.mdk`, `vartime/ec.mdk`, `vartime/ecdsa_der.mdk` or `vartime/ecdsa.mdk` (B-M4): the arm goes red naming `Clock` and the binding (`vartime/ec.mdk: names Clock in stamp : Unit -> <Clock> Float`). |
 | Every `vartime/` module loads no file under `lib/` but `lib/refusal.mdk`, read from the files `medaka check --json` lists for the module, and the test read one view per listed module. The test's control is a scratch project in which `vartime/ok` loads `lib/refusal.mdk` alone, `vartime/leak` imports `lib.other` and `vartime/via` reaches `lib/other.mdk` only through `vartime.leak`: exactly the last two are named. | `xcrypto/test/boundary_test.mdk`, the tests "real tree: every vartime module loads no lib file but lib/refusal.mdk" and "closure control: a lib file other than refusal is named, directly and through another vartime module" | `import lib.x25519.{publicKey}` added to `vartime/digest.mdk` (B-M1): the real-tree test goes red (`vartime/digest.mdk` loads `lib/words.mdk`, `lib/field25519.mdk` and `lib/x25519.mdk`), and the arm above stays green, since the checker allows `vartime/` to load `lib/`. The same import in `vartime/nat.mdk`, `vartime/rsa.mdk`, `vartime/ec.mdk`, `vartime/ecdsa_der.mdk` and `vartime/ecdsa.mdk`: the same test goes red (with the import in `vartime/ecdsa_der.mdk`, it names `vartime/ecdsa_der.mdk` and `vartime/ecdsa.mdk`, which imports it, each loading `lib/words.mdk`, `lib/field25519.mdk` and `lib/x25519.mdk`). |
 | The no-impl check reads every pure directory: an `impl` of any interface for a secret type of `lib/`, or for an alias of one, written in a `vartime/` module is a finding, though the compiler accepts it (`medaka check` of such a module exits 0). `implFreeIn` takes the list of directories, `mustRefuse` passes `lib/` and `vartime/` derived from `xcryptoBoundary`'s `pureDirs`, and a directory that does not exist is a finding. | `xcrypto/testkit/scratch_test.mdk`, the tests "implFreeIn: an impl of the type in a second pure directory", "implFreeIn: an impl for an alias of the type in a second pure directory", "implFreeIn: a second pure directory without an impl of the type is clean", "implFreeIn: a second pure directory that does not exist" and "mustRefuseIn: an impl in a second pure directory refuses a lib that is otherwise sound"; and `xcrypto/test/x25519_vectors_test.mdk`, "must-refuse" | `libParses` reading only the directory that ends `/lib`: four tests of `scratch_test.mdk` go red (16 of 20 pass): the impl and the alias impl in a second directory, the directory that does not exist, and "mustRefuseIn: an impl in a second pure directory ...". A new `vartime/` module holding `impl Debug PrivateKey` (B-M2): "must-refuse" of `x25519_vectors_test.mdk` goes red, `member 1 of 4: expected [] but got ["vartime/impl_probe: \`impl Debug\` of \`PrivateKey\`"]`. |
 | `lib/hkdf.mdk` agrees with the Wycheproof HKDF suite: all 86 cases are graded, 83 `valid` ones equal their `okm` and the 3 `invalid` ones, each flagged `SizeTooLarge` with `size` 8161, are refused with `OutOfRange "hkdf output length" 0 8160 8161`, so a refusal for another reason is a finding. The counts 86, 83, 3 and 3 are asserted, so a suite that loads empty cannot pass. Native only (see "Running the tests"). | `xcrypto/test/hkdf_vectors_test.mdk`, the test "every case of hkdf_sha256_test.json" | Expand's block counter starting at 0 (M-H1): that test goes red. `maxLength` raised to 8161 (M-H2): that test and "expand refuses" go red. The size refusal built as `TooShort "hkdf output length" 0 size`: that test and "expand refuses" go red. |
@@ -2119,15 +2302,15 @@ only a name in this ledger.
 | The 256 valid cases cross the test by `msg` length (0: 2, 1 to 63: 111, exactly 64: 29, over 64: 114) and by flag (`Pseudorandom` 120, `Ktv` 1, `EdgeCaseCiphertext` 24), so no class is graded over zero cases. | `xcrypto/test/chacha20_vectors_test.mdk`, the test "the valid cases cross by message length class and by flag" | the cases counted over every case, not the valid ones: that test goes red (31, 151, 29, 114 for 2, 111, 29, 114). |
 | `keyFromBytes` accepts exactly 32 bytes and `nonceFromBytes` exactly 12 (31, 33, 0 and 11, 13, 8 are `WrongLength "chacha20 key" 32 n` and `WrongLength "chacha20 nonce" 12 n`). `encrypt` accepts a message that ends at block 4294967295 and gives `CounterExhausted` for one that needs a block past it. `encrypt` of zeros is the keystream of consecutive blocks, cut to the message length. | `xcrypto/test/chacha20_vectors_test.mdk`, the tests "a key of 32 bytes and a nonce of 12 are the only ones accepted", "encrypt refuses a message that runs past block 4294967295" and "encrypt of zeros is the keystream of consecutive blocks, cut to the message" | `keyLength` 31: the key test goes red (and the rest of the file with it). `exactLength` comparing with `wanted + 1`: the key test, the vectors test and "encrypt refuses" go red. The counter bound raised by one: "encrypt refuses" goes red. The block counter's step dropped (`block key nonce counter` for every block): "encrypt of zeros" and the vectors test go red. |
 | `Key` and `Nonce` have no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of either fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/chacha20.mdk`, `lib/words.mdk` and `lib/refusal.mdk` and that checks clean for an honest use. The same uses check clean once the copy is given the impls. No module under `lib/` or `vartime/` has an `impl` of any interface, or a `deriving`, for `Key` or `Nonce` or an alias of either. | `xcrypto/test/chacha20_vectors_test.mdk`, the test "must-refuse" | `impl Semigroup Key` added to the real `lib/chacha20.mdk`: that test goes red, `member 1 of 4: expected [] but got ["chacha20: `impl Semigroup` of `Key`"]`. |
-| `lib/derive.mdk` agrees with the primitives it is made of: `expandPrk`, `expandAeadKey`, `expandIv` and `expandMacKey` equal `expand` at their size over an `info` of 0, 13, 49 and 55 bytes (by `prkMatches`, `ivMatches`, `seal` under the derived key, and `mac` under the derived key); `recordNonce` equals, through `seal`, a nonce xored by hand at sequence numbers 0, 1, 255, 2^32 and 2^62 - 1 and refuses -1; `extractShared` equals `hmacSha256 salt (sharedSecret k u)` and refuses a zero shared secret. This is agreement with graded primitives, not an independent oracle; RFC 8448 is the oracle, in `tls/README.md`. | `xcrypto/test/derive_test.mdk`, the tests "each expander agrees with expand at its size for info of 0, 13, 49 and 55 bytes", "recordNonce agrees through seal with a nonce xored by hand", "recordNonce refuses sequence number -1 and accepts 0" and "extractShared is hmacSha256 of the salt and sharedSecret, and refuses a zero shared secret" | none beyond the agreement. |
+| `lib/derive.mdk` agrees with the primitives it is made of: `expandPrk`, `expandTrafficKey` (of each `Aead`, at 32 and at 16 bytes), `expandIv` and `expandMacKey` equal `expand` at their size over an `info` of 0, 13, 49 and 55 bytes (by `prkMatches`, `ivMatches`, `seal` under the derived key, and `mac` under the derived key); `recordNonce` equals, through `seal`, a nonce xored by hand at sequence numbers 0, 1, 255, 2^32 and 2^62 - 1 and refuses -1; `explicitNonce` equals, through `seal`, a nonce xored by hand over explicit bytes of patterns, zeros and ones, is the salt then the explicit bytes for a salt held as the key block holds it, and refuses explicit bytes of 0 to 7 and of 9 to 12 and accepts 8; `extractShared` equals `hmacSha256 salt (sharedSecret k u)` and refuses a zero shared secret. This is agreement with graded primitives, not an independent oracle; RFC 8448 is the oracle, in `tls/README.md`. | `xcrypto/test/derive_test.mdk`, the tests "each expander agrees with expand at its size", "recordNonce agrees through seal with a nonce xored by hand", "recordNonce refuses sequence number -1 and accepts 0", "explicitNonce agrees through seal with a nonce xored by hand", "for a salt held as the key block holds it, explicitNonce is the salt then the explicit bytes", "explicitNonce refuses explicit bytes of 0 to 7 and of 9 to 12 and accepts 8" and "extractShared is hmacSha256 of the salt and sharedSecret, and refuses a zero shared secret" | `explicitByte` applied to the first 8 bytes of the nonce instead of the last 8 (the salt and the explicit bytes swapped): "explicitNonce agrees through seal with a nonce xored by hand" and "for a salt held as the key block holds it, explicitNonce is the salt then the explicit bytes" go red. The expanders and `recordNonce` have none beyond the agreement. |
 | The verdicts: `macVerify` accepts the right tag and refuses each tag byte changed, every tag length but 32 and a changed message; `prkMatches` and `ivMatches` accept their bytes and refuse a byte changed and a length off by one; `equalBit` is 1 for equal bytes and for two empty ones and 0 for a byte changed and for each length off by one. | `xcrypto/test/derive_test.mdk`, the tests "macVerify takes the right tag and refuses each byte changed", "prkMatches and ivMatches take their bytes and refuse each byte changed and a length off by one" and "equalBit is 1 for equal bytes and both empty" | an `equalBit` that stops at the first differing byte: red in the `Derive` row's mutant below, not in these tests. |
 | `Iv` and `MacKey` have no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of either fail `medaka check` with the missing impl named, in a scratch project that holds copies of the real modules and that checks clean for an honest use; the same uses check clean once the copy is given the impls. No module under `lib/` or `vartime/` has an `impl` or a `deriving` for either type or an alias of either. | `xcrypto/test/derive_test.mdk`, the test "must-refuse: ==, debug, interpolation and hash of an Iv and a MacKey fail medaka check" | the fixture's own honest-use and given-the-impls arms. |
-| Constant time, `Derive`: the four expanders, `recordNonce`, `mac`, `macCheck`, `prkCheck`, `ivCheck` and `extractWith` (and `scalarMult` into it) over a tainted `Prk`, salt and private key and the `Iv`, `AeadKey` and `MacKey` derived from them, for the `info` lengths, sequence numbers and message lengths of "Derivations", have no finding at `-O0` or `-O2`; every `taint` line is non-zero; `gc 0`; the declassified outputs equal the library's. The probe calls no wrapper and not `extractShared`. The `Derive` test. | `xcrypto/test/constant_time_derive_test.mdk`, the test "Derive: the expanders, recordNonce, mac, the verdicts and extractWith over tainted secrets are clean at O0 and O2" | secret branch (`if` on the nonce byte in `recordNonce`): red at `-O0` (its `-O2` outcome is not asserted by a test). Secret-indexed read (two-element array at a secret bit): red at both levels. Secret-compare guard (`panic` on a secret nonce byte equal to a constant): red at both levels, whether or not an input meets it. Early exit (`equalBit` stopping at the first differing byte): red at both levels. Each is a "Derive mutant" test and passes only when its audit is red. |
-| `lib/prf.mdk` derives what two independent PRFs derive: the master secret of the fixed inputs (label `extended master secret`), the 88 bytes of key block (two write keys, then two fixed IVs), and the client's and the server's verify data are the bytes Python `hmac` P_SHA256 and `openssl kdf ... TLS1-PRF` give, the client's is not the server's, and the 100-byte IETF vector is the output of a reference PRF written in the test, which `lib/prf.mdk` equals for secrets of 0, 16, 32, 64, 65 and 100 bytes and session hashes of 0, 1, 32, 64 and 65 bytes, and for verify data over hashes of 0, 1, 32, 48 and 100 bytes. This is agreement with those two oracles; RFC 5246 and RFC 7905 are not on the machine. | `xcrypto/test/prf_test.mdk`, the tests "the reference PRF of this file gives the IETF list's 100-byte vector", "the master secret of the fixed inputs is the bytes both oracles give", "the key block of the fixed inputs is the 88 bytes both oracles give", "the verify data of the fixed inputs is the 12 bytes both oracles give", "the client's verify data is not the server's: each label is its own", "the master secret is the reference PRF's for secrets of 0 to 100 bytes and hashes of 0 to 65" and "the verify data is the reference PRF's for hashes of 0, 1, 32, 48 and 100 bytes" | the label `"key expansion"` written `"key expansions"`: the key-block test goes red (`4 of 5 rows failed: client write key: expected Ok (Bytes "09d32f97...") but got Ok (Bytes "4bb2b212...")`, 9 of 10 pass). The seed given as client random then server random: the same test, the same line. |
+| Constant time, `Derive`: the four expanders (`expandTrafficKey` of each `Aead`, into `lib.aead.seal`), `recordNonce`, `explicitNonce`, `mac`, `macCheck`, `prkCheck`, `ivCheck` and `extractWith` (and `scalarMult` into it) over a tainted `Prk`, salt and private key and the `Iv`, the `TrafficKey` of each `Aead` and the `MacKey` derived from them, for the `info` lengths, sequence numbers, explicit parts and message lengths of "Derivations", have no finding at `-O0` or `-O2`; every `taint` line is non-zero; `gc 0`; the declassified outputs equal the library's. The probe calls no wrapper and not `extractShared`. The `Derive` test. | `xcrypto/test/constant_time_derive_test.mdk`, the test "Derive: the expanders, recordNonce, mac, the verdicts and extractWith over tainted secrets are clean at O0 and O2" | secret branch (`if` on the nonce byte in the xor behind `recordNonce` and `explicitNonce`): red at `-O0` (its `-O2` outcome is not asserted by a test). Secret-indexed read (two-element array at a secret bit): red at both levels. Secret-compare guard (`panic` on a secret nonce byte equal to a constant): red at both levels, whether or not an input meets it. Early exit (`equalBit` stopping at the first differing byte): red at both levels. Each is a "Derive mutant" test and passes only when its audit is red. |
+| `lib/prf.mdk` derives what two independent PRFs derive: the master secret of the fixed inputs (label `extended master secret`), the 88 bytes of key block of ChaCha20-Poly1305 (two write keys, then two fixed IVs) and the 40 bytes of AES-128-GCM (two write keys of 16 bytes, then two salts of 4, each held as an `Iv` of the salt and 8 zero bytes), and the client's and the server's verify data are the bytes Python `hmac` P_SHA256 and `openssl kdf ... TLS1-PRF` give, the client's is not the server's, and the 100-byte IETF vector is the output of a reference PRF written in the test, which `lib/prf.mdk` equals for secrets of 0, 16, 32, 64, 65 and 100 bytes and session hashes of 0, 1, 32, 64 and 65 bytes, and for verify data over hashes of 0, 1, 32, 48 and 100 bytes. This is agreement with those two oracles; RFC 5246 and RFC 7905 are not on the machine. | `xcrypto/test/prf_test.mdk`, the tests "the reference PRF of this file gives the IETF list's 100-byte vector", "the master secret of the fixed inputs is the bytes both oracles give", "the key block of the fixed inputs is the 88 bytes both oracles give", "the key block of the fixed inputs is the 40 bytes P_SHA256 gives for AES-128-GCM", "the verify data of the fixed inputs is the 12 bytes both oracles give", "the client's verify data is not the server's: each label is its own", "the master secret is the reference PRF's for secrets of 0 to 100 bytes and hashes of 0 to 65" and "the verify data is the reference PRF's for hashes of 0, 1, 32, 48 and 100 bytes" | the label `"key expansion"` written `"key expansions"`: the key-block test goes red (`4 of 5 rows failed: client write key: expected Ok (Bytes "09d32f97...") but got Ok (Bytes "4bb2b212...")`, 9 of 10 pass). The seed given as client random then server random: the same test, the same line. The server salt cut at the client salt's offset (`serverWriteIv = fixedIv (2 * keySize + saltSize)` made `fixedIv (2 * keySize)`): "the key block of the fixed inputs is the 88 bytes both oracles give" and "the key block of the fixed inputs is the 40 bytes P_SHA256 gives for AES-128-GCM" go red. |
 | `masterSecret` is the master secret of the X25519 shared secret of its two keys, and refuses an all-zero shared secret with `ZeroSharedSecret`. | `xcrypto/test/prf_test.mdk`, the test "masterSecret is the master secret of the X25519 shared secret, and refuses an all-zero one" | the zero refusal removed (`zeroCheck shared == 2`): that test goes red (`member 2 of 2: expected Err ZeroSharedSecret but got Ok ()`, 9 of 10 pass). |
 | `serverFinishedMatches` and `masterMatches` accept their bytes and refuse each byte changed, a tag of 11 and one of 13 bytes, and every other length. | `xcrypto/test/prf_test.mdk`, the test "masterMatches and serverFinishedMatches take their bytes and refuse each byte changed and every other length" | the finished verdict made constant 1: that test goes red (`tag: each byte changed: expected [] but got [0..11]`, and the label test, `expected False but got True`; 8 of 10 pass). The mutation is in `serverFinishedMatches`; `masterMatches` is held by the same rows and not mutated. |
 | `MasterSecret` and `KeyBlock` have no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of either fail `medaka check`, in a scratch project that holds the real modules and checks clean for an honest use. | `xcrypto/test/prf_test.mdk`, the test "must-refuse: ==, debug, interpolation and hash of a MasterSecret and a KeyBlock fail medaka check" | none: no `impl` was added to the real `lib/prf.mdk` to see that test red. |
-| Constant time, `Prf`: `masterOfShared`, `keyBlock`, `clientVerifyData`, `serverFinishedCheck` and `masterCheck` over a tainted shared secret and the master secret and key block it makes, for the hash lengths of "The TLS 1.2 PRF", have no finding at `-O0` or `-O2`; every `taint` line is non-zero; `gc 0`; the declassified outputs equal the library's. The probe calls no wrapper and not `masterSecret`. | `xcrypto/test/constant_time_prf_test.mdk`, the test "Prf: the master secret, the key block, the verify data and the verdicts over a tainted shared secret are clean at O0 and O2" | an `if` on a secret PRF byte in the verify data: red at `-O0` (`Conditional jump or move depends on uninitialised value(s) in audited lib.prf.verifyData`), clean at `-O2`. A Finished comparison that stops at the first differing byte: red at `-O0` (`... in audited lib.prf.sameFrom`) and at `-O2` (`... lib.prf.serverFinishedCheck`). Each is a "Prf mutant" test, "Prf mutant: an if on a secret byte of a PRF output in verifyData is red at O0" and "Prf mutant: a Finished comparison that stops at the first differing byte is red at O0 and O2". |
+| Constant time, `Prf`: `masterOfShared`, `keyBlock` (of each `Aead`, with `lib.aead.seal` under its write keys), `clientVerifyData`, `serverFinishedCheck` and `masterCheck` over a tainted shared secret and the master secret and key block it makes, for the hash lengths of "The TLS 1.2 PRF", have no finding at `-O0` or `-O2`; every `taint` line is non-zero; `gc 0`; the declassified outputs equal the library's. The probe calls no wrapper and not `masterSecret`. | `xcrypto/test/constant_time_prf_test.mdk`, the test "Prf: the master secret, the key block, the verify data and the verdicts over a tainted shared secret are clean at O0 and O2" | an `if` on a secret PRF byte in the verify data: red at `-O0` (`Conditional jump or move depends on uninitialised value(s) in audited lib.prf.verifyData`), clean at `-O2`. A Finished comparison that stops at the first differing byte: red at `-O0` (`... in audited lib.prf.sameFrom`) and at `-O2` (`... lib.prf.serverFinishedCheck`). Each is a "Prf mutant" test, "Prf mutant: an if on a secret byte of a PRF output in verifyData is red at O0" and "Prf mutant: a Finished comparison that stops at the first differing byte is red at O0 and O2". A label of the probe's lines written `gcn` for `gcm`: the `Prf` test goes red (`member 4 of 10: expected Ok ["out master.0 0", ...`), so the probe's lines and the test's are held to each other. |
 | Constant time, HKDF: `extract` and `expand` over a tainted salt (16, 64 and 65 bytes), tainted input keying material and a tainted PRK, for outputs of 20, 32, 42 and 96 bytes, and over the rows that hash a message tail of 56 to 63 bytes (an `ikm` of 56 and 63, an `info` of 55 and 62 for block 1 and of 23 and 30 for blocks 2 and after, a salt and a PRK of 120 and 127), have no finding at `-O0` or `-O2`, every `taint` line is non-zero, and the declassified outputs equal the library's. This answers design § 8 measurement 1 for `crypto.hmac` and `crypto.sha256`, for those inputs. The outer hash is not in the class (a tail of 32). The `HKDF` test. | `xcrypto/test/constant_time_test.mdk`, the test "HKDF: extract and expand ..." | a secret `if` on the first IKM byte in `extract`: red at `-O0` (three findings in `lib.hkdf.extract`), green at `-O2` (clang makes the branch a `cmov`). A `panic` guard on a secret bit of that byte: red at `-O0` and at `-O2` (three findings each). The probe's `info` of 55 bytes written as 54: that test goes red (the `info55` `out` line differs from the library's, so a drifted probe does not match). |
 | The HKDF probe's rows reach SHA-256's two-block padding class by the lengths above: the tail, mod 64, of each message the rows hash under a key's pad block (the `ikm`; `info` and the counter byte; `T(i-1)`, `info` and the counter byte; the long salt or PRK itself) is 56 to 63. This is arithmetic on the lengths, not an observation of SHA-256's `padLength`. | `xcrypto/test/constant_time_test.mdk`, the test "HKDF: the ten added rows hash a tail of 56 to 63 bytes" | `infoLow` of 55 written as 54: that test goes red (`[55]` for `[]`). |
 | Constant time, words: `loadLE` and `storeLE` over 16 tainted bytes, loaded as four words, increased and stored in three shapes, have no finding at `-O0` or `-O2`, every one of the six `taint` lines is non-zero, and the declassified outputs equal the library's. The `Words` test. | `xcrypto/test/constant_time_test.mdk`, the test "Words: loadLE and storeLE ..." | a secret `if` on the fourth byte of a word in `loadLE`: red at `-O0` (four findings in `lib.words.loadLE`) and at `-O2` (four findings), so clang did not turn that branch into a `cmov`. A `panic` guard on that byte (`== 1`, a value the probe's bytes do not hold): red at `-O0` and at `-O2`, four findings each. The probe's input pattern changed (19 to 20): that test goes red. |
@@ -2145,6 +2328,13 @@ only a name in this ledger.
 | `aeadKeyFromBytes` accepts exactly 32 bytes and `aeadNonceFromBytes` exactly 12 (every other length from 0 to 200 is refused with the inner constructor's `WrongLength`: `"chacha20 key"` and `"chacha20 nonce"`). A sealed input of 0 to 16 bytes under a wrong tag gives `None` from `open` and 0 from `tagCheck`. Opening is `None` after any one byte of the 87-byte sealed input, the `aad`, the key or the nonce is changed, or the last byte is removed, and `seal` then `open` is the identity over twelve length classes. | `xcrypto/test/aead_vectors_test.mdk`, the tests "a key of 32 bytes and a nonce of 12 are the only ones accepted", "a sealed input of 0 to 16 bytes under a wrong tag is refused, and tagCheck gives 0", "open returns None when any byte of the sealed input, the aad, the key or the nonce changes" and "seal then open gives the plaintext back for every length class" | M-A3 (`tagCheck` over the first 15 tag bytes only) reds the byte-change test (byte 86, the last tag byte, opens). M-A4 reds the short-input test (`Some (Bytes "")` for `None`). |
 | `AeadKey` and `AeadNonce` have no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of either fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/chacha20_poly1305.mdk`, `lib/chacha20.mdk`, `lib/poly1305.mdk`, `lib/words.mdk` and `lib/refusal.mdk` and that checks clean for an honest use. The same uses check clean once the copy is given the impls. No module under `lib/` or `vartime/` has an `impl` of any interface, or a `deriving`, for `AeadKey` or `AeadNonce` or an alias of either. | `xcrypto/test/aead_vectors_test.mdk`, the test "must-refuse" | `impl Semigroup AeadKey` added to the real `lib/chacha20_poly1305.mdk`: that test goes red, `member 1 of 4: expected [] but got ["chacha20_poly1305: `impl Semigroup` of `AeadKey`"]`. |
 | Constant time, AEAD: `seal` over a tainted key and a tainted plaintext, and `tagCheck` over a tainted key, for plaintexts of 0, 1, 63, 64, 65 and 130 bytes and `aad` of 0, 1, 16 and 17 bytes, have no finding at `-O0` or `-O2`; the 96 `taint` lines are non-zero; and the 72 declassified `out` lines equal the library's, the verdict bits being 1 for the sealed input and 0 for the one with its last byte changed. The `AEAD` test. | `xcrypto/test/constant_time_test.mdk`, the test "AEAD: seal over a tainted key and plaintext and tagCheck over a tainted key ..." | a secret `if` in the tag check (`if U32.toInt acc > 255 then 0 else ...` in the reduction of the tag difference to a bit): red at `-O0` (2 findings in `lib.chacha20_poly1305.tagCheck`), none at `-O2`. A `panic` guard on that value (`== 77`): red at `-O0` (2 findings) and at `-O2` (2 findings). An early-exit compare (a top-level recursive function that returns at the first differing byte): red at `-O0` (2 `Conditional jump` findings in `lib.chacha20_poly1305.compareFrom`, and 48 liveness findings, the verdict bits having lost their taint) and at `-O2` (50 findings). The same early-exit compare in a `let`-bound local function `go` that returns the differing byte, so that the verdict keeps its taint: red at `-O0` by the walk alone, 2 `O0:` findings in `lib.chacha20_poly1305.differences` and no liveness finding (the first frame is a lambda of the audited module). The `-O0` case of a lifted `$lb` loop is held by C12 and the two mutants of the real modules, not by this row. |
+| `lib/aes.mdk` encrypts as FIPS 197 says: `encryptBlock` gives the ciphertexts of Appendix C.1 and Appendix B (from memory; equal to `cryptography`'s), agrees with the table-driven reference of `testkit/aes_reference.mdk` over a grid of keys and blocks, and `ctr32` agrees with it at 0, 1, 15, 16, 17, 63, 64, 65 and 1000 bytes and runs to the last 32-bit counter and refuses one byte past it (`CounterExhausted`); a key, a block and a counter block of 16 bytes are the only ones accepted; and a few Python ECB and CTR values agree, which is OpenSSL's AES and so not an independent oracle. The reference itself gives the FIPS 197 ciphertexts and a computed S-box that is a permutation with {63} at 0 and {ED} at {53}. | `xcrypto/test/aes_test.mdk`, the tests "encryptBlock gives the ciphertexts of FIPS 197 Appendix C.1 and Appendix B", "encryptBlock agrees with the table-driven reference over a grid of keys and blocks", "ctr32 agrees with the reference at 0, 1, 15, 16, 17, 63, 64, 65 and 1000 bytes", "ctr32 runs to the last 32-bit counter and refuses one byte past it", "a key, a block and a counter block of 16 bytes are the only ones accepted" and "encryptBlock and ctr32 give the values of Python's cryptography"; `xcrypto/testkit/aes_reference_test.mdk`, "tableEncrypt gives the ciphertexts of FIPS 197 Appendix C.1 and Appendix B" and "sbox is a permutation of the bytes" | the counter-room check one block too wide (`first + blocks > counterRoom` made `> counterRoom + 1`): "ctr32 runs to the last 32-bit counter and refuses one byte past it" goes red (`3 of 6 rows failed: counter 4294967295, one byte past the room: expected Err (CounterExhausted 4294967295 2) but got Ok (Bytes "767d...")`), the three in-room rows passing. The key constructor taking the first 16 bytes of any input (`exactLength` of `B.take keyLength secret`): "a key, a block and a counter block of 16 bytes are the only ones accepted" goes red (`member 4 of 6: expected [Err (WrongLength "aes-128 key" 16 0), ...`). A change to the cipher's arithmetic was not made to see the vectors rows red: a mutant that keeps every value (a table in place of the circuit) leaves them green, which is why the audit and the rule exist. |
+| `lib/aes.mdk` and `lib/ghash.mdk` hold no table, by a parse-level rule: `tableFree` finds nothing in `lib/aes.mdk`, `lib/ghash.mdk` or `lib/aes_gcm.mdk`, whose parses are shown to declare the functions the rule is about, and finds exactly the table in each of the mutants of the tests named below: SubWord by a 256-entry literal table read at a key byte, by a computed table read with `e[i]` and with `index`, and GHASH by a 16-entry literal table read at a nibble of the data and by a computed 16-entry table. The rule is necessary and not sufficient: it does not see a read at a secret offset through a slice, and the audit rows below are the sufficient check for the inputs they run. | `xcrypto/test/aes_test.mdk`, the tests "the table-free rule finds nothing in lib/aes.mdk", "the table-free rule refuses SubWord by a 256-entry literal table read at a key byte", "the table-free rule refuses SubWord by a computed table read with e[i]" and "the table-free rule refuses SubWord by a computed table read with index"; `xcrypto/test/aes_gcm_test.mdk`, the tests "the table-free rule finds nothing in lib/ghash.mdk or lib/aes_gcm.mdk", "the table-free rule refuses GHASH by a 16-entry literal table read at a nibble of the data" and "the table-free rule refuses GHASH by a computed 16-entry table read at a nibble of the data" | the mutant tests pass only while the rule is red, with the exact findings asserted (`Ok ["sboxTable: a list or array literal of 256 elements", "subWordByTable: an index at a computed position"]`, `Ok ["nibbleProduct: an index at a computed position"]`). A table read at a key byte put into the real file (the value unchanged): the FIPS 197 row stays green, and "the table-free rule finds nothing in lib/aes.mdk" goes red (`member 2 of 2: expected Ok [] but got Ok ["subWord: an index at a computed position"]`) with the `AES` row (`O0: Use of uninitialised value of size 8 in audited lib.aes.subWord, stack core.arrayIndexAt < lib.aes.subWord < ...`). A value-neutral read at a secret offset through `B.sliceClamped` put into `subWord`: the `AES` row goes red at `-O0` (`Conditional jump or move depends on uninitialised value(s) in audited lib.aes.subWord, stack bytes.sliceClamped < lib.aes.subWord < ...`) and the rule stays green, the blind spot it states. |
+| Constant time, `AES`: the key schedule, `encryptBlock` and `ctr32` over a tainted key and tainted block and messages of 0, 1, 16, 63, 64, 65 and 130 bytes have no finding at `-O0` or `-O2` (audited: `lib.aes`, `lib.words`, `u32`); every `taint` line is non-zero; `gc 0`; the declassified outputs equal the library's. The `AES` test. | `xcrypto/test/constant_time_aes_test.mdk`, the test "AES: the key schedule, encryptBlock and ctr32 over a tainted key and tainted data are clean at O0 and O2" | a secret `if` on a word of the S-box input (`let x0 = q.q7` made `if U64.toIntTruncating (nd q.q7 1) == 1 then q.q7 else xr q.q7 0`): red at `-O0` (`Conditional jump or move depends on uninitialised value(s) in audited lib.aes.sbox, stack lib.aes.sbox < lib.aes.subWord < lib.aes.nextWords < ...`). SubWord by a 256-entry table read at a key byte: red at `-O0` and `-O2`. The two are "AES mutant" tests, "AES mutant: SubWord by a 256-entry table read at a key byte is red at O0 and O2" and "AES mutant: an if on the first input word of the S-box is red at O0 in sbox", and pass only when their audit is red (the `if` at `-O0` alone, as `-O2` may make it a select). |
+| `lib/ghash.mdk` and `lib/aes_gcm.mdk` agree with the GCM test cases 1 to 4 (from memory; equal to `cryptography`'s), with a bit-serial GHASH over hash keys and lengths, and with the table-driven composition over plaintexts of 0 to 65 and 1000 bytes and data of 0, 1, 13, 16 and 17; `open` returns the plaintext of every sealed input of that grid, and `None` for each one-byte change of the ciphertext, the tag, the data, the nonce and the key, for a sealed input of under 16 bytes and for a tag of 15 or 17 bytes; `tagCheck` is 1 for a sealed input and 0 for a changed one, a short one and a tag of 15 or 17 bytes; a key, a hash key and a nonce of 16, 16 and 12 bytes are the only ones accepted; and Python's AESGCM values agree, which is OpenSSL's AES-GCM and so not an independent oracle. | `xcrypto/test/aes_gcm_test.mdk`, the tests "seal and open give the ciphertexts and tags of GCM test cases 1 to 4", "ghash agrees with the bit-serial reference over hash keys and lengths", "seal agrees with the table-driven reference over plaintexts of 0 to 65 and 1000 bytes", "open returns the plaintext of every sealed input of the grid", "open gives None for every one-byte change of the ciphertext, tag, data, nonce and key", "open gives None for a sealed input of under 16 bytes", "tagCheck is 1 for a sealed input and 0 for a changed one", "a key, a hash key and a nonce of 16, 16 and 12 bytes are the only ones accepted" and "seal gives the values of Python's cryptography"; `xcrypto/testkit/aes_reference_test.mdk`, "tableGcmSeal gives the ciphertext and tag of GCM test cases 1 to 4" and "bitGhash of test case 2 is its tag xor E(K, J0), and of nothing is zero" | the multiplier's third hole mask `0x8888888888888888` made `0x4444444444444444`: "seal and open give the ciphertexts and tags of GCM test cases 1 to 4" goes red (`3 of 4 rows failed: plaintext of 16 bytes, data of 0: ... expected Ok "0388dace...ab6e47d4..." but got Ok "0388dace...54e436a6..."`, case 1, which holds no data and no plaintext, still passing) and "ghash agrees with the bit-serial reference" with it (`144 of 196 rows failed`). The two bit lengths of GHASH swapped: the test cases go red (3 of 4 rows) and the bit-serial row too (`126 of 196 rows failed`); 70 of its 196 rows still pass under that mutant, and which were not analysed. The tag mask taken from the counter 2 and not 1: the test cases go red (`4 of 4 rows failed`) and "seal agrees with the table-driven reference" (`335 of 335 rows failed`). The keystream started at counter 1 and not 2: the test cases (3 of 4) and the reference row (`330 of 335 rows failed`) go red, the rows of an empty plaintext passing. The tag comparison made always accept (`equalBit ...` made `1 + 0 * equalBit ...`): "open gives None for every one-byte change" goes red (`267 of 267 rows failed: 40 + 13: sealed byte 0: expected Ok None but got Ok (Some "050b1219...")`), while the round-trip rows pass, which is why the tamper rows exist. |
+| Constant time, `AES-GCM`: `seal` over a tainted key and plaintexts of 0, 1, 16, 65 and 130 bytes with data of 0, 1 and 17 bytes, `tagCheck` over a tainted key for a sealed input and for one with its last byte changed, and `ghash` over a tainted hash key and tainted data, have no finding at `-O0` or `-O2` (audited: `lib.aes_gcm`, `lib.ghash`, `lib.aes`, `lib.words`, `u32`); every `taint` line is non-zero; `gc 0`; the declassified outputs equal the library's. The probe never calls `open`. The `AES-GCM` test. | `xcrypto/test/constant_time_gcm_test.mdk`, the test "AES-GCM: seal, tagCheck and ghash over a tainted key and tainted data are clean at O0 and O2" | a secret `if` on a word of the GHASH accumulator (`let y1 = xr y.y1 a` made an `if` on a bit of `y.y1` with the same value in both arms): red at `-O0` (`Conditional jump or move depends on uninitialised value(s) in audited lib.ghash.step, stack lib.ghash.step < impl List.fold < lib.ghash.ghash < ...`). A tag comparison that stops at the first differing byte (`if expected == B.drop ... sealed then 1 else 0` for `equalBit`): red at `-O0` (`... in audited lib.aes_gcm.tagCheck, stack bytes.eqGo < lib.aes_gcm.tagCheck < aes_gcm_probe.runCase`), and at `-O2`. GHASH by a table of 16 products read at each nibble of the data, which is a correct GHASH, so that its declassified outputs equal the library's and the vectors cannot tell it apart: red at `-O0` and `-O2` in `lib.ghash`. Each is an "AES-GCM mutant" test and passes only when its audit is red; the `if` is graded at `-O0` alone. |
+| `lib/aead.mdk` makes one record key over both AEADs: `keyLength` is 32 for ChaCha20-Poly1305 and 16 for AES-128-GCM; `trafficKeyFromBytes` makes a key of exactly that length for each and refuses every other with the cipher's own refusal; `aeadOf` names the AEAD a key was made for; `aeadNonceBytes` gives back the 12 bytes of a nonce; `seal` and `open` give each module's own sealed bytes and plaintext over plaintexts of 0 to 1000 bytes, `open` gives `None` for each one-byte change of a sealed input, for other data and for under 16 bytes, and a sealed input of one AEAD opens under no key of the other. `TrafficKey` has no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of one fail `medaka check`. The type keeps a key of one AEAD from the other's cipher: handing a `TrafficKey` to `lib.chacha20_poly1305.seal` or `lib.aes_gcm.seal` is a type error (a scratch probe, not committed), and `lib.aead.seal` accepts it. | `xcrypto/test/aead_test.mdk`, the tests "keyLength is 32 for ChaCha20-Poly1305 and 16 for AES-128-GCM", "trafficKeyFromBytes makes a key of exactly keyLength bytes for each AEAD and no other length", "the refusal of a wrong length is the one of the cipher's own constructor", "aeadOf names the AEAD a key was made for", "aeadNonceBytes gives back the 12 bytes of the nonce", "seal and open give each module's own sealed bytes and plaintext", "open gives None for each one-byte change of a sealed input", "a sealed input of one AEAD opens under no key of the other" and "must-refuse: ==, debug, interpolation and hash of a TrafficKey fail medaka check" | `keyLength Aes128Gcm = 16` made `32`: the rows of `open`, the cross rows and the must-refuse row go red (a GCM key of 32 bytes: `aes-128 key holds 16 bytes, not 32`, a panic), and "trafficKeyFromBytes makes a key of exactly keyLength bytes" is the row that grades the length. `aeadOf (GcmKey128 _)` made `ChaCha20Poly1305`: "aeadOf names the AEAD a key was made for" goes red. The scratch probe, which calls the two ciphers' `seal` with a `TrafficKey`: `type mismatch: AeadKey vs TrafficKey` and `type mismatch: GcmKey vs TrafficKey`; the same file calling `lib.aead.seal` checks clean. |
+| `zeroBytes` has one definition, `lib/aes.mdk`'s, which `lib/aes_gcm.mdk` and `lib/prf.mdk` import; `ivLength` has one, `lib/derive.mdk`'s, which `lib/prf.mdk` imports. | `xcrypto/test/aes_gcm_test.mdk` and `xcrypto/test/prf_test.mdk`, the tests above | `zeroBytes n` made `arrayMake n 1`: "seal and open give the ciphertexts and tags of GCM test cases 1 to 4" goes red (3 of 4 rows) and "the key block of the fixed inputs is the 40 bytes P_SHA256 gives for AES-128-GCM" goes red (2 of 7 rows: the client and the server write salt); test case 1 stays green, because an empty input makes GHASH 0 under any H. `ivLength` was not mutated. |
 | `testkit.refnum`, the one test-only whole-number reference, agrees with `Int` arithmetic below 2^30 (`plus`, `times`, `timesSmall`, `minus`, `pow2`, and `reduceMersenne` of a product of two numbers below 2^30), reduces `2^255 - 19` and `2^130 - 5` to zero and `2^k` to `c`, gives `x^(p - 1) = 1` for a few public `x` under both primes, agrees with repeated `Int` multiplication for `power` and `powerNum`, gives `x * inverse x = 1` and `inverse 0 = 0`, and reads and writes little-endian bytes with the zero bytes kept, and big-endian bytes as the little-endian pair over the reversed bytes (`fromBytesBE`, `toBytesBE`); `p25519`, `modP25519`, `inverseP25519` and `decodeLE255` (bit 255 masked, no reduction) are the field of `2^255 - 19`. | `xcrypto/testkit/refnum_test.mdk` | the carry of `plusDigits` dropped: 8 of 12 tests go red. The fold constant of `reduceDigits` written `c + 1`: 6 of 12 go red. `decodeLE255` masking with 255 for 127: the `p25519` test goes red. `fromBytesLE` not reversing the bytes: the byte-order test and the `p25519` test go red. `fromBytesBE` or `toBytesBE` not reversing the bytes: the big-endian test goes red (11 of 12 pass), for either. |
 | `lib/field25519.mdk` equals `testkit.refnum` modulo `p`: `toBytes` of each element is the reference's canonical encoding over every encoding class (values below `p`, the values `p + k` of `[p, 2^255)` for `k` from 0 to 18, and encodings with bit 255 set), over `add`, `sub` and `mul` of every ordered pair and `square`, `mulSmall` (by 0, 1, 121665 and 131071) and `invert` of each, for six public patterns and for ten extreme elements reached by chains of exports, `toBytes` is the identity below `p`, and `toBytes (add f f)` for `f = 2^255 - 1` is the encoding of 36. The lists are the test's own and each is asserted not empty; no count of them is asserted. | `xcrypto/test/field25519_test.mdk`, the tests "toBytes of fromBytes is the value modulo p for every encoding class", "toBytes of fromBytes is the identity below p", "zero and one encode as 0 and 1", "every operation equals the reference over public patterns", "every operation equals the reference over the extreme elements" and "toBytes reduces a value past 2^255" | F-M1 (the carry of limb 4 into limb 5 dropped in the multiply's chain): 7 of 11 tests go red (both grids, the past-2^255 test, both `invert` tests and both `cswap` tests). F-M2 (the fold constant 19 written 18 in one product row of `mul`): 4 of 11 (both grids and both `invert` tests). F-M3 (`toBytes` never subtracts `p`): 8 of 11, the encoding-class test among them. F-M4 (`sub` adds `p`'s limbs, not `2p`'s): two of 11 go red, the extremes test and the `cswap` mask test, which builds `0 - w`; the public-pattern grid stays green, since no public pattern reaches the underflow. F-M5 (the last squaring count 5 written 4): 3 of 11 (both grids and `invert x * x`). |
 | `invert x * x` is one for each of the six patterns, `2^255 - 1`, 1 and `p - 1`; `invert` of each of four encodings of zero (0, `p`, `2^255`, `2^255 + p`) is zero; and `cswap` under mask 0 keeps a pair of elements and under all ones exchanges it. | `xcrypto/test/field25519_test.mdk`, the tests "invert x * x is one for every non-zero x", "invert of zero is zero, for each encoding of zero" and "cswap keeps the pair under mask 0 and exchanges it under all ones" | F-M5: the `invert x * x` test goes red. F-M1: all three go red. |
@@ -2238,11 +2428,12 @@ only a name in this ledger.
 ## What is not claimed
 
 - **Constant time, or any timing property, of any primitive beyond the
-  audit's run.** The `HKDF`, `Words`, `ChaCha20`, `Poly1305`, `AEAD`,
-  `Field25519`, `X25519`, `Derive` and `Prf` rows hold that the harness found
+  audit's run.** The `HKDF`, `Words`, `ChaCha20`, `Poly1305`, `AEAD`, `AES`,
+  `AES-GCM`, `Field25519`, `X25519`, `Derive` and `Prf` rows hold that the harness found
   nothing for their probes' inputs and length classes (the `Derive` row's are
   `info` of 0, 13, 49 and 55 bytes, five sequence numbers, messages of 0, 32
-  and 64 bytes and one ladder; the `Prf` row's are in "The TLS 1.2 PRF"); the X25519 claim is for one private key
+  and 64 bytes and one ladder; the `Prf` row's are in "The TLS 1.2 PRF"; the
+  `AES` and `AES-GCM` rows' are in "AES-128-GCM", and no input of 2^14 bytes, the size of a record, was audited); the X25519 claim is for one private key
   and the five classes of public `u` its probe runs (below `p`, bit 255 set,
   all ones, 0 and 1), and the field's for the encodings its probe taints, not
   for every element. Nothing here measures time. The contract is design
@@ -2286,9 +2477,12 @@ only a name in this ledger.
   compare a tag, a plaintext or a shared secret with `==`. `derive.mdk`'s `mac`
   returns the tag to send; `Bytes ==` stops at the first differing byte
   (`stdlib/bytes.mdk`, `eqGo`), so a tag compared with it is not constant time,
-  and a received tag is checked with `macVerify`. Only `Prk`, `Key`,
-  `OneTimeKey`, `AeadKey`, `AeadNonce`, `Iv`, `MacKey`, `MasterSecret`, `Fe` and
-  `PrivateKey` are opaque secrets (and `Nonce` and `PublicKey`, which are public).
+  and a received tag is checked with `macVerify`. `ctr32`, GHASH and
+  AES-128-GCM's `seal` return `Bytes` too, and a tag of AES-128-GCM is checked
+  by its `open`, not by `==`. Only `Prk`, `Key`,
+  `OneTimeKey`, `AeadKey`, `AesKey`, `HashKey`, `GcmKey`, `TrafficKey`,
+  `Iv`, `MacKey`, `MasterSecret`, `Fe` and `PrivateKey` are opaque secrets (and
+  `Nonce`, `AeadNonce`, `GcmNonce` and `PublicKey`, which are public).
 - **That an `impl` for an opaque type cannot exist.** No module of `xcrypto` has
   one (`implFreeIn`; the `tls` types are held only over a scratch copy), but an `impl` written outside `xcrypto` for an opaque
   type type-checks, and `debug` of such a value then type-checks too. It cannot
@@ -2337,11 +2531,61 @@ only a name in this ledger.
   enter `open`, so it holds nothing about it beyond the bit being the only
   thing it branches on, which is read from the source, not tested.
 - **That `lib/` is held to more than the checker's rules, the refusal tests and the `HKDF`,
-  `Words`, `ChaCha20`, `Poly1305`, `AEAD`, `Field25519`, `X25519` and `Derive` rows.**
+  `Words`, `ChaCha20`, `Poly1305`, `AEAD`, `AES`, `AES-GCM`, `Field25519`, `X25519`, `Derive` and `Prf` rows.**
   The facts the tests hold about `lib/` are the real-tree row, the rows of
-  `lib/refusal.mdk`, and the rows of those eight modules above. The facts
+  `lib/refusal.mdk`, and the rows of the modules those rows name. The facts
   about `vartime/` are the real-tree row, the closure row and the rows of its
   modules in the ledger.
+- **The timing of `U64 *`.** GHASH multiplies secret `U64` words, as
+  `lib/poly1305.mdk` and `lib/field25519.mdk` do. That one machine
+  multiplication takes a time independent of its operands is assumed by each of
+  them and proved by none: the audit finds no branch, address or division that
+  depends on a secret, and `u64`'s boxed cell is not audited (below). A GHASH
+  whose timing depended on the operands would pass every row of this file.
+- **An independent oracle of AES-128-GCM beyond four test cases and two
+  references.** No Wycheproof or CAVP AES-GCM file is vendored: that would be a
+  download, and none was made. Python `cryptography` runs AES-GCM in OpenSSL
+  3.5.7, which is the interop peer of `tls/`, so its rows are not independent of
+  that peer. The independent ones are FIPS 197 Appendices B and C.1, the GCM
+  test cases 1 to 4 (written from memory, and equal to `cryptography`'s output),
+  `testkit/aes_reference.mdk` (a table-driven AES with a computed S-box and a
+  bit-serial GHASH, which share no code with the modules) and, in `tls/`, RFC
+  8448's records.
+- **The clauses of the AES-128-GCM documents.** FIPS 197 § 5.1 and § 5.2, SP
+  800-38D § 5.2.1.1, § 6.2, § 6.3, § 6.4, § 6.5 and § 7, RFC 5116 § 5.1, RFC 5288
+  § 3 and RFC 5289 are not on the machine, so every clause cited in
+  `lib/aes.mdk`, `lib/ghash.mdk`, `lib/aes_gcm.mdk`, `lib/aead.mdk`,
+  `lib/derive.mdk` (`explicitNonce`), `lib/prf.mdk` or their tests is from
+  memory. What was measured and not remembered: the suite codes, the
+  TLS 1.2 record and the 40-byte key block (against OpenSSL 3.5.7 and a Python
+  script), and the values of the vectors (against `cryptography`).
+- **The seal limit of 2^36 - 32 bytes.** `seal` refuses a plaintext over it with
+  `OutOfRange "gcm plaintext" 0 68719476704 n`, and no row builds one: the limit
+  is not exported, and a counter parameter would be an interface change. It is
+  held by reading, that `ctr32` from counter 2 has room for 2^32 - 2 blocks,
+  and the end of the counter itself is held by the rows of `ctr32`.
+- **That the table-free rule is a proof.** It is a parse-level screen, necessary
+  and not sufficient (see "AES-128-GCM"); a read at a secret offset through a
+  slice passes it and is found only by the audit, for the inputs a probe runs.
+- **That every division of `lib/aes.mdk` and `lib/ghash.mdk` is public.** It is
+  read from the `grep` under "The contract" and from the two modules; no test
+  holds it, and a division the audit's divisor check would find is held only
+  for the inputs the probes run.
+- **That `lib/aead.mdk` has a row of its own.** It is audited as a member of the
+  `Derive` and `Prf` rows, whose probes call `seal` under a key of each AEAD and
+  `trafficKeyFromBytes` and `keyLength`; `open` is not audited, and `aead_test.mdk`
+  holds it by agreement with each cipher's own `open`.
+- **That a `TrafficKey` of one AEAD cannot reach the other's cipher.** It is held
+  by the type, shown by a scratch probe that is not committed, and by the rows
+  of `aead_test.mdk` that give each cipher the other's key and length.
+- **AES-256, the `*_SHA384` suites, CCM and AES decryption.** None is built: GCM
+  needs the forward cipher only, and `lib/aes.mdk` has no decryption.
+- **The measured cost of AES-128-GCM.** One run on one box under load, quoted
+  under "AES-128-GCM"; it is not a bound and no test holds it. The audit probes
+  run messages of up to 130 bytes, not a record of 2^14 bytes.
+- **That any of the AES-128-GCM tests is an enrolled gate.** `medaka gate
+  explain xcrypto/lib/aes.mdk` says UNMAPPED, which fails open to the whole
+  suite: nothing in CI runs them. They were run natively by hand, one at a time.
 - **`u64` as an audited module.** No row audits it: the harness cannot list it,
   because `u64.decimal` is a division root with a non-literal divisor. The
   `U64` operations `lib/poly1305.mdk`, `lib/field25519.mdk` and
