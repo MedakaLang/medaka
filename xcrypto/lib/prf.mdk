@@ -46,8 +46,8 @@
    `hmacSha256Key` hashes a key of more than 64 bytes down before the HMAC
    proper, the PRF compares the number of blocks it still owes with zero,
    `B.take` and `B.drop` clamp at public offsets, `equalBit` compares two
-   lengths. The one division, `(size + 31) / 32`, is by a literal of a
-   public size. Secret words move through `U32` arithmetic in `crypto.sha256`
+   lengths. The one division, `(size + hashWidth - 1) / hashWidth`, is by
+   `hashWidth`, a public constant. Secret words move through `U32` arithmetic in `crypto.sha256`
    only, and nothing here indexes, sizes or divides by a secret.
 
    `masterCheck` and `serverFinishedCheck` are audited verdict entries:
@@ -59,8 +59,9 @@
    enter. `masterSecret` branches on the bit `lib.x25519.zeroCheck` gives for
    the shared secret, a declassification point of the same bit that
    `lib.derive.extractShared` and `lib.x25519.sharedSecret` branch on: it
-   says only that the peer sent a low-order point, which the abort
-   RFC 8446 § 7.4.2 requires tells the peer anyway. The probe runs
+   says only that the peer sent a low-order point, which the abort on an
+   all-zero shared secret (RFC 7748 § 6 describes the check) tells the peer
+   anyway. The probe runs
    `masterOfShared` on tainted bytes instead.
 
    Each secret-bearing entry carries `@noinline`, so an audit finds its
@@ -157,7 +158,8 @@ masterOfShared shared sessionHash =
       masterSecretLength)
 
 {- | The master secret of the X25519 shared secret of `k` and `u`, or
-   `Err ZeroSharedSecret` when that secret is all zero (RFC 8446 § 7.4.2).
+   `Err ZeroSharedSecret` when that secret is all zero (the check of RFC 7748
+   § 6).
    The branch on the bit `zeroCheck` returns is a declassification point, the
    same bit `lib.x25519.sharedSecret` branches on. -}
 export

@@ -74,7 +74,7 @@ import lib.extensions.{
   Extension(..),
   KeyShareEntry(..),
   alpnExtension,
-  alpnProtocolsBytes,
+  alpnOfferData,
   cookieBytes,
   cookieExtension,
   ecPointFormatsBytes,
@@ -286,10 +286,11 @@ renegotiationExtensions Tls12 = do
 
 -- | The ALPN extension of the names given; none for no names.
 alpnExtensions : List String -> Result CodecError (List Extension)
-alpnExtensions [] = Ok []
 alpnExtensions protocols = do
-  body <- alpnProtocolsBytes (map B.encodeUtf8 protocols)
-  Ok [extensionOf alpnExtension body]
+  offered <- alpnOfferData protocols
+  Ok (match offered
+    None => []
+    Some body => [extensionOf alpnExtension body])
 
 {- | The framed ClientHello of the offer under `floor` and the ALPN names
    `protocols`, for `identity` with `entropy`; `cookie` is the one a

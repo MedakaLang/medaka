@@ -515,16 +515,18 @@ alpnProtocolsBytes names = do
 
 {- | The data of the ALPN extension of a ClientHello that offers `names`:
    their body (`alpnProtocolsBytes`), refused when it does not fit an
-   extension's `extension_data`. -}
+   extension's `extension_data`; none for no names, which sends no
+   extension. The one rule of what an ALPN list can be offered. -}
 export
-alpnOfferData : List Bytes -> Result CodecError Bytes
+alpnOfferData : List String -> Result CodecError (Option Bytes)
+alpnOfferData [] = Ok None
 alpnOfferData names = do
-  body <- alpnProtocolsBytes names
+  body <- alpnProtocolsBytes (map B.encodeUtf8 names)
   _ <- extensionBytes Extension {
     extensionType = alpnExtension,
     extensionData = body,
   }
-  Ok body
+  Ok (Some body)
 
 -- ## extended_master_secret
 

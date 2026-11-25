@@ -243,7 +243,9 @@ stepFault _ (_ :: rest) = stepFault AlertWithheld rest
    names it offers. `connectWith` refuses a `readChunk` or `readBudget`
    below one, an `operationTimeout` that is not positive (a zero socket
    timeout means none, so it is refused rather than read as no bound) and
-   ALPN names the codec cannot offer, before any socket opens.
+   ALPN names the extension's bounds refuse, before any socket opens. A list
+   that fits the extension but not one ClientHello record passes, and ends
+   `NotStarted` after the dial.
 
    `operationTimeout` bounds each socket wait, not a whole call: an async
    `send` waits for the records ahead of its own, each under its own
@@ -264,20 +266,21 @@ public export data ConnectOptions = ConnectOptions {
    thirty for one send or receive; one receive asks for a whole protected
    record; a handshake or a read of data may take 2^20 bytes, room for any
    certificate chain the engine's bounds admit; the default bounds of x509
-   and of the engine; a floor of TLS 1.2 and no ALPN names, the defaults of
-   `configFor`. -}
+   and of the engine; the floor and the ALPN names of `configFor`. -}
 export
 defaultConnectOptions : ConnectOptions
-defaultConnectOptions = ConnectOptions {
-  handshakeDeadline = seconds 10,
-  operationTimeout = seconds 30,
-  readChunk = recordHeader + maxCiphertext,
-  readBudget = 1024 * 1024,
-  pathBounds = defaultLimits,
-  engineBounds = defaultEngineLimits,
-  minimumVersion = Tls12,
-  alpnProtocols = [],
-}
+defaultConnectOptions =
+  let defaults : Config = configFor []
+  ConnectOptions {
+    handshakeDeadline = seconds 10,
+    operationTimeout = seconds 30,
+    readChunk = recordHeader + maxCiphertext,
+    readBudget = 1024 * 1024,
+    pathBounds = defaultLimits,
+    engineBounds = defaultEngineLimits,
+    minimumVersion = defaults.minimumVersion,
+    alpnProtocols = defaults.alpnProtocols,
+  }
 
 -- | `options`, or `BadOptions` naming the first field no connection can use.
 export
@@ -293,11 +296,9 @@ checkedOptions options =
     Err e => Err (BadOptions (AlpnProtocolsUnusable e))
     Ok () => Ok options
 
-{- | `Ok` when the ALPN names can be offered: none, which sends no ALPN
-   extension, or names whose extension the codec writes. -}
+-- | `Ok` when the ALPN names can be offered, by the rule `start` applies.
 alpnOfferable : List String -> Result CodecError Unit
-alpnOfferable [] = Ok ()
-alpnOfferable names = map (_ => ()) (alpnOfferData (map B.encodeUtf8 names))
+alpnOfferable names = map (_ => ()) (alpnOfferData names)
 
 -- | The engine's configuration under `options`, anchored in `store`.
 export

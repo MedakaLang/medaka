@@ -520,6 +520,16 @@ reasonRows = [
 test "domain: the text of every Reason names its value or its clause, and holds no bytes" =
   expectRows reasonRows
 
+test "domain: a record of another type between the fragments of a TLS 1.2 handshake message is the limit of this client, which the text states, and not a fault to report to the server's operator" =
+  let text = display (OutOfState (HandshakeInterleaved12 AlertContent))
+  expectAll [
+    expectTrue
+      (contains
+        "this client does not read records of other types between the fragments of one handshake message"
+        text),
+    expectFalse (contains peerAction text),
+  ]
+
 {- | A row of one refusal raised under both versions: under TLS 1.3 its text
    is `text13`, and under TLS 1.2 its text cites `clause12` and neither RFC
    8446 nor the TLS 1.3 codec. -}
@@ -853,7 +863,7 @@ expectAlpnRefused (Ok _) =
 fullList : Int -> List String
 fullList last = replicate 255 (nameOf 255) ++ [nameOf last]
 
-test "domain: checkedOptions refuses ALPN names no ClientHello can offer before a socket opens, and passes names the extension holds" = expectRows
+test "domain: checkedOptions refuses ALPN names the extension's bounds refuse, and passes names the extension holds, among them a list too long for one ClientHello record" = expectRows
   [
     ("an empty name", expectAlpnRefused (checkedNames [""])),
     (
@@ -885,7 +895,7 @@ test "domain: checkedOptions refuses ALPN names no ClientHello can offer before 
       expectAlpnRefused (checkedNames (fullList 253)),
     ),
     (
-      "accepted: the longest list the extension's data holds",
+      "accepted: the longest list the extension's data holds, which no one ClientHello record carries",
       expectEqual
         (Ok (fullList 252))
         (map

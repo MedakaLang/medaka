@@ -203,13 +203,16 @@ export
 tlsChacha20Poly1305Sha256 : Int
 tlsChacha20Poly1305Sha256 = 0x1303
 
--- | The bytes of a `Random` (RFC 8446 § 4.1.2).
+-- | The bytes of a `Random` (RFC 8446 § 4.1.2, RFC 5246 § 7.4.1.2).
+export
 randomSize : Int
 randomSize = 32
 
 -- # Bounds
 
--- | `legacy_session_id<0..32>` and `legacy_session_id_echo<0..32>`.
+-- | `legacy_session_id<0..32>` and `legacy_session_id_echo<0..32>`, and
+-- TLS 1.2's `session_id<0..32>` (RFC 5246 § 7.4.1.2).
+export
 sessionBounds : Bounds
 sessionBounds = bounded 0 32
 
@@ -241,15 +244,19 @@ requestExtensionBounds = bounded 2 65535
 contextBounds : Bounds
 contextBounds = bounded 0 255
 
--- | `certificate_list<0..2^24-1>`.
+-- | `certificate_list<0..2^24-1>` (RFC 8446 § 4.4.2, RFC 5246 § 7.4.2).
+export
 listBounds : Bounds
 listBounds = bounded 0 16777215
 
--- | `cert_data<1..2^24-1>`.
+-- | `cert_data<1..2^24-1>`, and TLS 1.2's `ASN.1Cert<1..2^24-1>` (RFC 5246
+-- § 7.4.2).
+export
 certDataBounds : Bounds
 certDataBounds = bounded 1 16777215
 
--- | `signature<0..2^16-1>`.
+-- | `signature<0..2^16-1>` (RFC 5246 § 4.7 for TLS 1.2).
+export
 signatureBounds : Bounds
 signatureBounds = bounded 0 65535
 

@@ -90,9 +90,9 @@ export data Protection = Protection {
   sequence : Int,
 }
 
--- | Why a record was not protected or not opened. The last six are the
--- refusals of `lib.record_protection12` (RFC 5246 § 6.2); the others are
--- this module's.
+-- | Why a record was not protected or not opened. `BadTag12` through
+-- `ChangeCipherSpecAfterKeys` are the refusals of `lib.record_protection12`
+-- (RFC 5246 § 6.2); the others are this module's.
 public export data ProtectionError =
   | BadTag Int
   | InnerTooLong Int
@@ -126,7 +126,9 @@ export
 maxInnerPlaintext : Int
 maxInnerPlaintext = 16385
 
--- | The bytes of the tag that follows the ciphertext.
+-- | The bytes of the tag that follows the ciphertext, under TLS 1.3 and TLS
+-- 1.2 alike (RFC 8446 § 5.2, RFC 7905 § 2).
+export
 tagSize : Int
 tagSize = 16
 

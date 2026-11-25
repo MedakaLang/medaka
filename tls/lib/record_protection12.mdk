@@ -7,7 +7,7 @@
    # The state
 
    A `Protection12` is the write key and the fixed IV of one direction, as
-   `lib.prf.keyBlock` gives them, and the sequence number of the next record.
+   `xcrypto.lib.prf.keyBlock` gives them, and the sequence number of the next record.
    The key and the IV are the opaque types of `xcrypto`, so nothing here
    holds a secret as `Bytes`. `Protection12` has no `impl` and no
    `deriving` in `tls/lib`, and its constructor and fields are not exported,
@@ -72,7 +72,7 @@ import lib.record.{
   maxPlaintext,
   mustNotBeEmpty,
 }
-import lib.record_protection.{ProtectionError(..), sequenceLimit}
+import lib.record_protection.{ProtectionError(..), sequenceLimit, tagSize}
 
 -- | One direction's write key, fixed IV and sequence number.
 export data Protection12 = Protection12 {
@@ -86,10 +86,6 @@ export data Protection12 = Protection12 {
 export
 maxCiphertext12 : Int
 maxCiphertext12 = maxPlaintext + 2048
-
--- | The bytes of the tag that follows the ciphertext.
-tagSize : Int
-tagSize = 16
 
 -- # The state
 

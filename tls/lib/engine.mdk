@@ -11,8 +11,8 @@
    (or a HelloRetryRequest, once), which settles the version. Under TLS 1.3
    (RFC 8446 Appendix A.1): the EncryptedExtensions, a Certificate or
    CertificateRequest, the Certificate after a request, the
-   CertificateVerify and the Finished. Under TLS 1.2 (RFC 5246 Appendix A.1
-   and § 7.3): the Certificate, the ServerKeyExchange, a CertificateRequest
+   CertificateVerify and the Finished. Under TLS 1.2 (RFC 5246 § 7.3, § 7.4):
+   the Certificate, the ServerKeyExchange, a CertificateRequest
    or the ServerHelloDone, the ServerHelloDone after a request, then, with
    the client's flight sent, the server's change_cipher_spec and its
    Finished. Then connected, with the write side closed (our close_notify
@@ -446,8 +446,8 @@ data Finishing12 = Finishing12 {
 -- lint-disable-next-line rule-clone-type
 data Keys = Keys13 Protection | Keys12 Protection12
 
-{- | The points of RFC 8446 A.1 and RFC 5246 A.1 where the client waits, then
-   connected, then closed. -}
+{- | The points of RFC 8446 Appendix A.1 and RFC 5246 § 7.3 where the client
+   waits, then connected, then closed. -}
 data State =
   | WaitServerHello Hello
   | WaitEncryptedExtensions Keyed
