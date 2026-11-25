@@ -174,9 +174,11 @@ public export data Frame = Frame {
   encoding : Bytes,
 } deriving (Eq, Debug)
 
--- | The bytes of an X25519 public key (RFC 7748 § 5).
-x25519PointSize : Int
-x25519PointSize = 32
+{- | The bytes of the largest public value a group this client lists sends: the
+   uncompressed point of secp256r1, the byte 04 and two 32-byte coordinates
+   (RFC 8446 § 4.2.8.2); an X25519 public key is 32 bytes (RFC 7748 § 5). -}
+largestPointSize : Int
+largestPointSize = 65
 
 -- | The bits of the largest RSA modulus x509 admits in a key
 -- (`x509.lib.signature`'s key policy: 2048 to 8192 bits).
@@ -184,14 +186,14 @@ largestRsaBits : Int
 largestRsaBits = 8192
 
 {- | The body of the largest ServerKeyExchange of the ECDHE this client
-   accepts (RFC 8422 § 5.4): `ServerECDHParams` of an X25519 share (the
-   curve_type byte, the NamedCurve, and the point behind a one-byte
-   length), then the `SignatureAndHashAlgorithm` and the signature behind a
+   accepts (RFC 8422 § 5.4): `ServerECDHParams` of the largest point a
+   listed group sends (the curve_type byte, the NamedCurve, and the point
+   behind a one-byte length), then the `SignatureAndHashAlgorithm` and the signature behind a
    two-byte length, the signature as long as an RSA modulus of the largest
    size. -}
 maxServerKeyExchange : Int
 maxServerKeyExchange =
-  let params = 1 + 2 + 1 + x25519PointSize
+  let params = 1 + 2 + 1 + largestPointSize
   let signature = 2 + 2 + largestRsaBits / 8
   params + signature
 

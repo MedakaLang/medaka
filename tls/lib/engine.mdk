@@ -110,8 +110,9 @@
    Finished under the client handshake keys and then turns both directions
    to the application keys (§ 7.2).
 
-   Under TLS 1.2 the master secret is derived from the X25519 shared secret
-   of the key share's private key and the ServerKeyExchange's point, over the
+   Under TLS 1.2 the master secret is derived from the shared secret of the
+   key share of the group the ServerKeyExchange names (the one the hello
+   shared when that is X25519) and the ServerKeyExchange's point, over the
    hash through the ClientKeyExchange (RFC 7627 § 3), and the key block from
    it and the two randoms (RFC 5246 § 6.3), cut for the suite's AEAD by
    `xcrypto.lib.prf.keyBlock`. The client Finished is over the hash through
@@ -1367,15 +1368,15 @@ clientFlight12 : Engine ->
   Result Reason (Engine, List Output)
 clientFlight12 engine flight auth exchanged requested frame = do
   certificate <- askedCertificate requested
-  exchange <- codec
-    (clientKeyExchangeBytes (publicShare (shareFor engine X25519)))
+  let ours = shareFor engine exchanged.exchangedGroup
+  exchange <- codec (clientKeyExchangeBytes (publicShare ours))
   let sent = certificate ++ [exchange]
   let throughExchange =
     fold addMessage (addMessage flight.flightTranscript frame.encoding) sent
   let sessionHash = transcriptHash throughExchange
   agreed <- mapErr
     (why => OfferMismatch (ShareRefused why))
-    (agree (shareFor engine X25519) exchanged.exchangedShare)
+    (agree ours exchanged.exchangedShare)
   let master = masterSecret agreed sessionHash
   let block =
     keyBlock
@@ -1395,7 +1396,7 @@ clientFlight12 engine flight auth exchanged requested frame = do
   let agreed = Negotiated {
     protocolVersion = Tls12,
     cipherSuite = flight.chosen.chosenSuite,
-    group = exchanged.exchangedGroup,
+    group = groupCode exchanged.exchangedGroup,
     scheme = exchanged.exchangeScheme,
     path = auth.path,
     retried = False,

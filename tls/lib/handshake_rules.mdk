@@ -543,7 +543,7 @@ export impl Display Reason where
   display (RequirementUnmet r) = peerFault (requirementText r)
   display (KeyExchangeGroupRefused g) =
     peerFault
-      "the ServerKeyExchange names group \{codeHex g}, and this client shares X25519 alone (RFC 8422 § 5.4)"
+      "the ServerKeyExchange names group \{codeHex g}, which this client did not list in its ClientHello or cannot complete (RFC 8422 § 5.4)"
   display (KeyExchangeRefused why) =
     peerFault
       "the server's ServerKeyExchange is refused: \{why} (RFC 5246 § 7.4.3)"
