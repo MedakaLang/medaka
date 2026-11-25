@@ -28,6 +28,7 @@ import test.{Expectation, expectEqual, fail}
 import x509.lib.certificate.{certificateFromDer}
 import x509.lib.algorithms.{SignatureAlgorithm(..)}
 import x509.testkit.build.{plainCertificateOf}
+import xcrypto.lib.aead.{Aead(..)}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 import lib.alert.{AlertDescription(..)}
 import lib.client_hello.{Version(..), clientHelloMessage}
@@ -60,7 +61,7 @@ import testkit.build.{
   uint8,
   vectorOf,
 }
-import testkit.engine_session.{pinnedConfig}
+import testkit.engine_session.{pinnedCiphers, pinnedConfig, recorded12Config}
 import testkit.refusal.{
   Expected,
   Reaction(..),
@@ -161,6 +162,12 @@ defaultOf setup = configFor setup.anchors
 -- | The configuration of the pin that trusts the setup's anchors.
 pinOf : Setup -> Config
 pinOf setup = pinnedConfig setup.anchors
+
+-- | The configuration of the default floor that offers ChaCha20-Poly1305
+-- alone and trusts the setup's anchors: the offer whose TLS 1.2 suites are
+-- the two of RFC 7905.
+chachaOf : Setup -> Config
+chachaOf setup = recorded12Config setup.anchors
 
 -- | The reaction of a fresh engine of `config` to the plaintext `pieces`,
 -- fed whole.
@@ -314,6 +321,12 @@ test "domain: a TLS 1.2 ServerHello is refused for each departure from the offer
       waitsRow "accepted: ECDHE-ECDSA (0xcca9)" floor12 setup [
         inClear (good12Of 0xcca9),
       ],
+      waitsRow "accepted: ECDHE-ECDSA with AES-128-GCM (0xc02b)" floor12 setup [
+        inClear (good12Of 0xc02b),
+      ],
+      waitsRow "accepted: ECDHE-RSA with AES-128-GCM (0xc02f)" floor12 setup [
+        inClear (good12Of 0xc02f),
+      ],
       waitsRow "accepted: no ec_point_formats" floor12 setup [
         inClear (with12 [extendedMasterSecret, renegotiationInfo]),
       ],
@@ -325,11 +338,34 @@ test "domain: a TLS 1.2 ServerHello is refused for each departure from the offer
         (== OfferMismatch (Tls12SuiteNotOffered 0x1303))) floor12 setup [
         inClear (good12Of 0x1303),
       ],
-      clearRow "a TLS 1.2 suite not offered (0xc02f)" peer (expectingClear
+      clearRow "a TLS 1.2 suite the table lacks (0xc030)" peer (expectingClear
         IllegalParameter
-        (== OfferMismatch (Tls12SuiteNotOffered 0xc02f))) floor12 setup [
-        inClear (good12Of 0xc02f),
+        (== OfferMismatch (Tls12SuiteNotOffered 0xc030))) floor12 setup [
+        inClear (good12Of 0xc030),
       ],
+      clearRow
+        "a TLS 1.2 suite the table names and the hello did not carry (0xc02f under ChaCha20-Poly1305 alone)"
+        peer
+        (expectingClear
+          IllegalParameter
+          (== OfferMismatch (Tls12SuiteNotOffered 0xc02f)))
+        (chachaOf setup)
+        setup
+        [inClear (good12Of 0xc02f)],
+      clearRow
+        "a TLS 1.2 suite the table names and the hello did not carry (0xc02b under ChaCha20-Poly1305 alone)"
+        peer
+        (expectingClear
+          IllegalParameter
+          (== OfferMismatch (Tls12SuiteNotOffered 0xc02b)))
+        (chachaOf setup)
+        setup
+        [inClear (good12Of 0xc02b)],
+      waitsRow
+        "accepted: ECDHE-RSA (0xcca8) under ChaCha20-Poly1305 alone"
+        (chachaOf setup)
+        setup
+        [inClear (good12Of 0xcca8)],
       clearRow "compression method 1" peer (expectingClear
         IllegalParameter
         (codec12 (classed IllegalParameter))) floor12 setup [
@@ -613,11 +649,11 @@ test "domain: a TLS 1.2 Certificate is held to the bound and read before its pat
 
 -- # The ServerKeyExchange rule
 
--- | The offer of the default floor, read back from the hello of the setup's
--- entropy and identity.
-offerOfSetup : Setup -> Result String Offer
-offerOfSetup setup = mapErr debug (do
-  hello <- clientHelloMessage Tls12 [] setup.identity setup.entropy None
+-- | The offer of the default floor for `aeads`, read back from the hello of
+-- the setup's entropy and identity.
+offerOfSetup : List Aead -> Setup -> Result String Offer
+offerOfSetup aeads setup = mapErr debug (do
+  hello <- clientHelloMessage Tls12 aeads [] setup.identity setup.entropy None
   offerOf hello)
 
 -- | A ServerKeyExchange of `group`, `point` and `scheme`, signed with
@@ -643,7 +679,7 @@ judged (Ok _) = None
 
 test "domain: a ServerKeyExchange is refused for a group no share was sent for, a point X25519 refuses, and a scheme that was not offered or is not of the suite's key type, each before its signature is checked" = withBare
   (setup _ => match (
-    offerOfSetup setup,
+    offerOfSetup (configFor []).ciphers setup,
     certificateFromDer (plainCertificateOf []),
   )
     (Ok offer, Ok leaf) =>
@@ -693,6 +729,45 @@ test "domain: a ServerKeyExchange is refused for a group no share was sent for, 
             (rule 0xcca8 (exchangeOf 0x001d goodShare 0x0201)),
         ),
         (
+          "rsa_pss_rsae_sha256 under ECDHE-ECDSA with AES-128-GCM (0xc02b)",
+          expectEqual
+            (Some (
+              IllegalParameter,
+              OfferMismatch (KeyExchangeScheme 0x0804 0xc02b),
+            ))
+            (rule 0xc02b (exchangeOf 0x001d goodShare 0x0804)),
+        ),
+        (
+          "ecdsa_secp256r1_sha256 under ECDHE-RSA with AES-128-GCM (0xc02f)",
+          expectEqual
+            (Some (
+              IllegalParameter,
+              OfferMismatch (KeyExchangeScheme 0x0403 0xc02f),
+            ))
+            (rule 0xc02f (exchangeOf 0x001d goodShare 0x0403)),
+        ),
+        (
+          "a suite the table lacks (0xc030)",
+          expectEqual
+            (Some (
+              IllegalParameter,
+              OfferMismatch (Tls12SuiteNotOffered 0xc030),
+            ))
+            (rule 0xc030 (exchangeOf 0x001d goodShare 0x0403)),
+        ),
+        (
+          "ecdsa_secp256r1_sha256 under ECDHE-ECDSA with AES-128-GCM (0xc02b) passes the scheme rule and reaches the leaf's key",
+          expectEqual
+            (Some UnsupportedCertificate)
+            (map fst (rule 0xc02b (exchangeOf 0x001d goodShare 0x0403))),
+        ),
+        (
+          "rsa_pss_rsae_sha256 under ECDHE-RSA with AES-128-GCM (0xc02f) passes the scheme rule and reaches the leaf's key",
+          expectEqual
+            (Some UnsupportedCertificate)
+            (map fst (rule 0xc02f (exchangeOf 0x001d goodShare 0x0804))),
+        ),
+        (
           "ecdsa_secp256r1_sha256 under ECDHE-ECDSA passes the scheme rule and reaches the leaf's key, which x509 refuses",
           expectEqual
             (Some UnsupportedCertificate)
@@ -707,6 +782,48 @@ test "domain: a ServerKeyExchange is refused for a group no share was sent for, 
       ]
     (Err why, _) => fail why
     (_, Err why) => fail "the leaf is refused: \{debug why}")
+
+test "domain: a ServerKeyExchange of a suite the ClientHello did not carry is refused whatever the table says of it, beside the same message under an offer that carried it" = withBare
+  (setup _ => match (
+    offerOfSetup (configFor []).ciphers setup,
+    offerOfSetup pinnedCiphers setup,
+    certificateFromDer (plainCertificateOf []),
+  )
+    (Ok both, Ok chacha, Ok leaf) =>
+      let rule =
+        offer suite =>
+          judged
+            (keyExchangeRule
+              offer
+              suite
+              leaf
+              random12
+              random12
+              (exchangeOf 0x001d goodShare 0x0403))
+      expectRows [
+        (
+          "0xc02b under the offer that carried it reaches the leaf's key",
+          expectEqual (Some UnsupportedCertificate) (map fst (rule both 0xc02b)),
+        ),
+        (
+          "0xc02b under ChaCha20-Poly1305 alone",
+          expectEqual
+            (Some (
+              IllegalParameter,
+              OfferMismatch (Tls12SuiteNotOffered 0xc02b),
+            ))
+            (rule chacha 0xc02b),
+        ),
+        (
+          "0xcca9 under ChaCha20-Poly1305 alone reaches the leaf's key",
+          expectEqual
+            (Some UnsupportedCertificate)
+            (map fst (rule chacha 0xcca9)),
+        ),
+      ]
+    (Err why, _, _) => fail why
+    (_, Err why, _) => fail why
+    (_, _, Err why) => fail "the leaf is refused: \{debug why}")
 
 test "domain: RSASSA-PKCS1-v1_5 signs a TLS 1.2 ServerKeyExchange of an RSA suite and never a TLS 1.3 CertificateVerify; each scheme is of one suite's key type" = expectRows
   [
@@ -733,6 +850,34 @@ test "domain: RSASSA-PKCS1-v1_5 signs a TLS 1.2 ServerKeyExchange of an RSA suit
     (
       "ecdsa_secp256r1_sha256 under the TLS 1.3 suite",
       expectEqual None (keyExchangeAlgorithm 0x1303 0x0403),
+    ),
+    (
+      "ecdsa_secp256r1_sha256 under ECDHE-ECDSA with AES-128-GCM (0xc02b)",
+      expectEqual (Some EcdsaSha256) (keyExchangeAlgorithm 0xc02b 0x0403),
+    ),
+    (
+      "rsa_pss_rsae_sha256 under ECDHE-ECDSA with AES-128-GCM (0xc02b)",
+      expectEqual None (keyExchangeAlgorithm 0xc02b 0x0804),
+    ),
+    (
+      "rsa_pss_rsae_sha256 under ECDHE-RSA with AES-128-GCM (0xc02f)",
+      expectEqual (Some RsaPssSha256) (keyExchangeAlgorithm 0xc02f 0x0804),
+    ),
+    (
+      "rsa_pkcs1_sha256 under ECDHE-RSA with AES-128-GCM (0xc02f)",
+      expectEqual (Some RsaPkcs1Sha256) (keyExchangeAlgorithm 0xc02f 0x0401),
+    ),
+    (
+      "ecdsa_secp256r1_sha256 under ECDHE-RSA with AES-128-GCM (0xc02f)",
+      expectEqual None (keyExchangeAlgorithm 0xc02f 0x0403),
+    ),
+    (
+      "a scheme that was not offered under a suite the table names (0xc02f)",
+      expectEqual None (keyExchangeAlgorithm 0xc02f 0x0201),
+    ),
+    (
+      "a suite the table lacks (0xc030)",
+      expectEqual None (keyExchangeAlgorithm 0xc030 0x0804),
     ),
   ]
 
