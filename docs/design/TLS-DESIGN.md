@@ -3,7 +3,8 @@
 Status: DESIGN, 2026-11-16. The primitives, the `x509` reader with signature
 verification and path validation, and the `tls` codec, key schedule, record
 protection and client engine, the trust store and the two drivers are built
-(§ 8); the interoperation survey of real hosts is not. No tracking issue yet:
+(§ 8); the interoperation survey of real hosts is a manual script and one dated record
+(`tls/survey/`), not a gate. No tracking issue yet:
 the GitHub organisation is flagged, so issues are drafted as files and filed when it is
 restored.
 
@@ -641,7 +642,7 @@ sites is a manual probe and never a gate.
 | 3 | the `x509` project. Built: strict DER, algorithm identifiers and public keys, the certificate envelope, the extension decoders, GeneralName, PEM, host-name matching and name constraints, signature verification through one entry over `xcrypto/vartime`, and path validation (`x509/README.md`). The trust stores moved to phase 5 and are built there | 2 |
 | 4 | the `tls` project and its engine. Built: the codec, which is record framing, handshake framing and reassembly, and the extension and message readers and writers, against vendored RFC 8446 and RFC 8448; the transcript hash; the key schedule; ChaCha20-Poly1305 record protection; the ClientHello, the rules a server's messages are judged by, and the client engine, which handles a HelloRetryRequest for a cookie and gives alerts as outputs; and, in `tls/testkit`, a test client, a scripted peer, and live and recorded sessions against `openssl s_server` (`tls/README.md`). Not built: AES-128-GCM records | 1, 3 |
 | 5 | drivers, `connect`, the trust store, OpenSSL interoperation of the drivers (the engine's own, over a socket pair `s_server` serves, is built in phase 4), manifests. Built: the blocking and the non-blocking driver (`tls/shell`), the trust store (`x509/lib/trust.mdk`, `x509/shell/roots.mdk`), the interoperation rows and the pinned example with its manifest (`tls/README.md`, `x509/README.md`) | 3, 4 |
-| 6 | an HTTPS GET and an interoperation survey. Not built: the survey; the GET program `tls/examples/get.mdk` is built and no test sends it to a real host | 5 |
+| 6 | an HTTPS GET and an interoperation survey. Built: the manual survey `tls/survey/` and its one dated record (28 of 30 hosts established; the two refused have no TLS 1.3); no test sends the GET program `tls/examples/get.mdk` to a real host | 5 |
 | 7 | AES-128-GCM in constant time, then the full RFC 8448 replay | 6 |
 
 A project is created with its first module, and its boundary test with it, so
@@ -651,7 +652,7 @@ Phases 1, 2 and the DER half of 3 are independent and can run in parallel. Phase
 3 is built, in `x509/lib`, with the extension decoders, PEM, name matching and
 name constraints, signature verification and path validation, and so are the
 codec, the transcript, the key schedule, the record protection and the engine
-of 4, in `tls/lib`, and the trust store and the drivers of 5; the survey of 6 is not. The
+of 4, in `tls/lib`, and the trust store and the drivers of 5; the survey of 6 is a manual script, not a gate. The
 decision-bearing parts are the constant-time contract, path validation and the
 state machine. The vector-driven primitives are mechanical once their contract
 is written.

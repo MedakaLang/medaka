@@ -18,8 +18,8 @@ and application data, KeyUpdate in both directions and close; the two drivers
 over `net` and `net_async`, which give every ending as a `TlsError`; the use of
 x509's `TrustStore`; and an example, `examples/get.mdk`, with its pinned
 manifest. It offers one cipher suite, `TLS_CHACHA20_POLY1305_SHA256`, one group,
-X25519, and TLS 1.3 alone. Not built: the survey of real hosts (no test dials
-one), AES-GCM suites, a P-256 key share, session resumption and 0-RTT, ALPN,
+X25519, and TLS 1.3 alone. A manual survey of real hosts is in `survey/`; no
+test dials one. Not built: AES-GCM suites, a P-256 key share, session resumption and 0-RTT, ALPN,
 client certificates beyond the empty one, revocation, a TLS server and other
 versions.
 
@@ -834,8 +834,11 @@ The constant-time audit and the type-level claims about `Prk`, `AeadKey`, `Iv` a
 - **The departures from `s_client` are x509's profile.** The departures of the
   table, and the two with no row, follow x509's documented profile
   (`x509/README.md`) and are not defects.
-- **The survey of real hosts.** No test dials a real host. A client that offers
-  ChaCha20-Poly1305 alone may be refused by a real server.
+- **The survey of real hosts.** No test dials a real host: `survey/` is a script a
+  person runs and a dated record of one run (`survey/RESULTS-2026-11-25.md`), from
+  one network on one day. A client that offers ChaCha20-Poly1305 alone may be
+  refused by a real server, and a server with no TLS 1.3 is refused with
+  protocol_version.
 - **Other machines and the bundle's licence.** `systemRoots` reads the paths of
   a Linux system; macOS and a bundle other than the Debian one the tests vendor
   are not tried. Whether the vendored bundle may be vendored whole under its
