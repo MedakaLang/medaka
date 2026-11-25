@@ -2,7 +2,7 @@ availableModuleIds : String -> <IO> List String
 availableModulesHint : String -> <IO> String
 availableModulesText : String -> <IO> String
 canonRootFor : List String -> String -> <IO> Option String
-canonRootGo : List String -> String -> Option (String, String) -> <IO> Option (String, String)
+canonRootGo : List String -> String -> Option String -> <IO> Option String
 canonRoundTrips : PackageCtx -> String -> String -> <IO> Bool
 canonicalModId : PackageGraph -> List String -> PackageCtx -> String -> ImportTarget -> <IO> (String, String)
 canonicalPathId : List (String, String) -> List String -> String -> <IO> String
@@ -26,6 +26,7 @@ findProjectRoot : String -> <IO> Option String
 findProjectRootOrSelf : String -> <IO> String
 finishCachedLoad : Ref (Map String (List Decl)) -> Result LoadError (List String, List (String, String, List Decl)) -> Result LoadError (List (String, String, List Decl))
 finishLoad : Result LoadError (List String, List (String, String, List Decl)) -> Result LoadError (List (String, String, List Decl))
+firstNaming : String -> List String -> <IO> String
 foundRoot : ImportTarget -> String
 importEdges : PackageGraph -> List String -> String -> PackageCtx -> List Decl -> <IO> List Edge
 importErrorText : String -> String -> ImportTarget -> ImportNotes -> String
@@ -114,3 +115,4 @@ visitModChecked : (String -> String -> Result ParseError (List Decl)) -> (String
 visitModF : (String -> String -> Result ParseError (List Decl)) -> (String -> Option String) -> PackageGraph -> List String -> List String -> List String -> List (String, String, List Decl) -> String -> Edge -> <IO> Result LoadError (List String, List (String, String, List Decl))
 visitModsF : (String -> String -> Result ParseError (List Decl)) -> (String -> Option String) -> PackageGraph -> List String -> List String -> List String -> List (String, String, List Decl) -> String -> List Edge -> <IO> Result LoadError (List String, List (String, String, List Decl))
 walkFrom : (String -> String -> Result ParseError (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> Result LoadError (List String, List (String, String, List Decl))
+writtenRoot : String -> List String -> String -> <IO> String
