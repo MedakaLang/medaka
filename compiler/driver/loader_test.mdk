@@ -129,10 +129,9 @@ idsAndRoots spellings =
       let scope = mintScopeOf (readDeps porder) roots
       map
         (m => match resolveImport ctx m
-          Found file found => (
-            moduleKey (fst (mintImported scope file found)),
-            contextRootOf g roots ctx file found,
-          )
+          Found file found =>
+            let (id, homeRoot) = mintImported scope file found
+            (moduleKey id, contextRootOf g roots file found homeRoot)
           _ => (m, ""))
         spellings
 

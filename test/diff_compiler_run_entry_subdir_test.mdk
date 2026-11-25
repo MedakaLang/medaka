@@ -72,6 +72,7 @@ fixtureDirs t = [
   "\{t}/twofoo/F2",
   "\{t}/depintree/vendor/d",
   "\{t}/depimpl/vendor/d",
+  "\{t}/depsib/vendor/d",
   "\{t}/trust/P",
   "\{t}/trust/A",
   "\{t}/trust/F",
@@ -435,6 +436,41 @@ dependencyFixtureFiles t = [
         "import a.{mk}",
         "import vendor.d.x.{Tag(..), show2}",
         "main = println (show2 (mk 3))",
+      ],
+  ),
+  -- A dependency inside the project tree whose module imports a sibling
+  -- `helper`, which the project root has too, imported as `d.x` and as
+  -- `vendor.d.x` in either order: the dependency's module reads its own
+  -- package's `helper` whichever spelling reaches it first.
+  ("\{t}/depsib/medaka.toml", manifest "p" [("d", "./vendor/d")]),
+  ("\{t}/depsib/vendor/d/medaka.toml", manifest "d" []),
+  (
+    "\{t}/depsib/vendor/d/x.mdk",
+    unlines ["import helper.{which}", "export w : String", "w = which"],
+  ),
+  (
+    "\{t}/depsib/vendor/d/helper.mdk",
+    unlines ["export which : String", "which = \"dep-helper\""],
+  ),
+  (
+    "\{t}/depsib/helper.mdk",
+    unlines ["export which : String", "which = \"root-helper\""],
+  ),
+  (
+    "\{t}/depsib/main_dfirst.mdk",
+    unlines [
+      "import d.x.{w}",
+      "import vendor.d.x.{w as w2}",
+      "main = println (w ++ \", \" ++ w2)",
+    ],
+  ),
+  (
+    "\{t}/depsib/main_vfirst.mdk",
+    unlines
+      [
+        "import vendor.d.x.{w as w2}",
+        "import d.x.{w}",
+        "main = println (w ++ \", \" ++ w2)",
       ],
   ),
   -- A project that allows internal externs, and its dependency `a`, both
@@ -807,6 +843,14 @@ test "a dependency inside the project tree is one module under both spellings (M
 
 test "an instance of a dependency inside the project tree is found under both spellings" =
   onFixtures (t => expectOnEngines "\{t}/depimpl" "main.mdk" ["tag3"])
+
+test "a dependency reached first by its directory resolves its imports in its own package" = onFixtures
+  (t =>
+    expectOnEngines "\{t}/depsib" "main_vfirst.mdk" ["dep-helper, dep-helper"])
+
+test "a dependency reached first by its name resolves its imports in its own package" = onFixtures
+  (t =>
+    expectOnEngines "\{t}/depsib" "main_dfirst.mdk" ["dep-helper, dep-helper"])
 
 test "a dependency's internal-only extern is rejected whatever the import order" = onFixtures
   (t =>

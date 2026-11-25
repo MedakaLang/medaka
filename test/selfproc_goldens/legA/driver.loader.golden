@@ -9,7 +9,7 @@ citedManifests : PackageError -> List String
 clearLoadedSourceRecords : Unit -> Unit
 collectLibs : String -> List String -> List (String, String)
 collectLibsIn : String -> List String -> List (String, String)
-contextRootOf : PackageGraph -> List String -> PackageCtx -> String -> String -> <IO> String
+contextRootOf : PackageGraph -> List String -> String -> String -> String -> <IO> String
 cycleChain : String -> List String -> List String
 declaresText : String -> List String -> String
 depSpelling : String -> (String, String) -> <IO> List (List String)
