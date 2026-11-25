@@ -1,0 +1,6 @@
+import gamma.core as G
+import util as U
+
+export
+describe : String
+describe = stringConcat [U.who, " over ", G.version]
