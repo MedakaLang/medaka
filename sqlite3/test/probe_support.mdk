@@ -56,23 +56,28 @@ makeVendor () =
     "make -C sqlite3 vendor"
     (boundedVerbSeconds 120 "make" ["-C", projectDir (), "vendor"])
 
-{- | Builds the probe `test/probes/<name>.mdk` into `scratch` with
-   `medaka build`, with TMPDIR set to `scratch` so the build writes nothing
-   elsewhere. Ok the path of the binary. -}
+{- | Builds the program `source` into `scratch/<name>` with `medaka build`,
+   with TMPDIR set to `scratch` so the build writes nothing elsewhere. Ok the
+   path of the binary. -}
 export
-buildProbe : String -> String -> <Exec, IO> Result String String
-buildProbe scratch name =
+buildProgram : String -> String -> String -> <Exec, IO> Result String String
+buildProgram scratch source name =
   let out = "\{scratch}/\{name}"
   let spawn = boundedVerbSeconds 600 "env" [
     "TMPDIR=\{scratch}",
     "MEDAKA_ROOT=\{medakaRoot ()}",
     medakaBin (),
     "build",
-    probeSource name,
+    source,
     "-o",
     out,
   ]
   map (_ => out) (okStdout "medaka build \{name}" spawn)
+
+{- | `buildProgram` of the probe `test/probes/<name>.mdk`. -}
+export
+buildProbe : String -> String -> <Exec, IO> Result String String
+buildProbe scratch name = buildProgram scratch (probeSource name) name
 
 -- A probe binary with PROBE_CASE set to `which`.
 probeCommand : String -> List String -> List String
@@ -87,15 +92,19 @@ runProbe bin which =
     (boundedVerbSeconds 300 "env" (probeCommand which [bin]))
 
 -- The valgrind command line of a probe binary on case `which`, with the
--- suppression file named by `supp`.
-memcheckCommand : String -> String -> String -> List String
-memcheckCommand supp which bin = probeCommand which [
-  "valgrind",
-  "--error-exitcode=99",
-  "--suppressions=\{supp}",
-  "-q",
-  bin,
-]
+-- suppression file named by `supp` and the extra environment `extra`.
+memcheckCommand : String -> List String -> String -> String -> List String
+memcheckCommand supp extra which bin =
+  probeCommand
+    which
+    (extra
+      ++ [
+        "valgrind",
+        "--error-exitcode=99",
+        "--suppressions=\{supp}",
+        "-q",
+        bin,
+      ])
 
 -- Ok the stdout of a memcheck spawn that exited 0 with an empty stderr.
 memcheckResult : String ->
@@ -123,7 +132,7 @@ runMemcheck bin which =
     (boundedVerbSeconds
       1800
       "env"
-      (memcheckCommand "\{projectDir ()}/test/gc.supp" which bin))
+      (memcheckCommand "\{projectDir ()}/test/gc.supp" [] which bin))
 
 {- | Runs `argv` with `dir` as the working directory, killing it after `secs`
    seconds; the spawn as `boundedVerbSeconds` answers it. -}
@@ -150,12 +159,41 @@ runProbeIn dir bin which =
    suppression file is named by an absolute path, since the directory changes. -}
 export
 runMemcheckIn : String -> String -> String -> <Exec, IO> Result String String
-runMemcheckIn dir bin which = do
+runMemcheckIn dir bin which = runMemcheckEnv [] dir bin which
+
+{- | `runProbeIn` with extra environment assignments (`NAME=value`) for the
+   probe. -}
+export
+runProbeEnv : List String ->
+  String ->
+  String ->
+  String ->
+  <Exec> Result String String
+runProbeEnv extra dir bin which =
+  okStdout
+    "probe \{which}"
+    (spawnIn 600 dir (["env", "PROBE_CASE=\{which}"] ++ extra ++ [bin]))
+
+{- | The absolute path of the collector suppression file, which a probe run in
+   another directory needs. -}
+export
+suppressionFile : Unit -> <Exec, IO> Result String String
+suppressionFile () = do
   root <- okStdout "realpath" (boundedVerbSeconds 30 "realpath" [projectDir ()])
-  let supp = "\{trim root}/test/gc.supp"
+  Ok "\{trim root}/test/gc.supp"
+
+{- | `runMemcheckIn` with extra environment assignments for the probe. -}
+export
+runMemcheckEnv : List String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO> Result String String
+runMemcheckEnv extra dir bin which = do
+  supp <- suppressionFile ()
   memcheckResult
     which
-    (spawnIn 1800 dir (["env"] ++ memcheckCommand supp which bin))
+    (spawnIn 1800 dir (["env"] ++ memcheckCommand supp extra which bin))
 
 {- | Runs a shell script in `dir`; Ok its stdout, or Err naming the script. -}
 export

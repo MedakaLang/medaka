@@ -1,7 +1,8 @@
 {- | Probe for statements with values: `lib.db` against the system SQLite.
 
    The environment variable PROBE_CASE picks one case (`values`, `blob`,
-   `guards`, `rows`, `tx`, `bulk`, `closed`); each prints its rows to stdout and
+   `guards`, `rows`, `tx`, `bulk`, `closed`, `optimize`, `restore`, `tempdir`,
+   `commit`); each prints its rows to stdout and
    the runner `db_query_test` grades them, the files the case leaves in its
    working directory, and what the `sqlite3` shell reads from them. A probe is
    a program because a test under `medaka test` cannot link a call to an
@@ -66,7 +67,7 @@ withOpen path label k = match open path
     k db
     finish db
 
-finish : Db p -> <FFI "c/sqlite3", FFI "c/libc"> Unit
+finish : Db p -> <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Unit
 finish db = match close db
   _ => ()
 
@@ -510,6 +511,167 @@ caseClosed () = match open "c.db"
     report "closed lastInsertRowid" (lastInsertRowid db)
     report "closed changes" (changes db)
 
+-- # optimize
+
+caseOptimize : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseOptimize () = match open "t.db"
+  Err e => report "optimize open" (Err e)
+  Ok db =>
+    println "optimize open ok"
+    report "optimize query call" (query db "PRAGMA optimize(0x10002)" [])
+    refusal "optimize query assign" (query db "PRAGMA optimize=0x10002" [])
+    report
+      "optimize query function"
+      (query db "SELECT * FROM pragma_optimize(0x10002)" [])
+    report
+      "optimize fold call"
+      (fold db "PRAGMA optimize(0x10002)" [] 0 (n _ => n + 1))
+    report
+      "optimize fold function"
+      (fold db "SELECT * FROM pragma_optimize(0x10002)" [] 0 (n _ => n + 1))
+    refusal "optimize query plain" (query db "PRAGMA optimize" [])
+    rowsCount "optimize select" (query db "SELECT count(*) FROM t" [])
+    report "optimize close" (close db)
+
+-- # restore
+
+-- `ok`, or the kind and code of the error.
+outcome : Result DbError a -> String
+outcome (Ok _) = "ok"
+outcome (Err e) = "kind=\{debug e.kind} code=\{e.code}"
+
+-- A transaction body that reads through the handle between two writes.
+bodyRestore : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyRestore d = do
+  _ <- insertT d 7
+  rows <- query d "SELECT a FROM t" []
+  _ <- insertT d 8
+  Ok (length rows)
+
+caseRestore : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseRestore () = match open "r.db"
+  Err e => report "restore open" (Err e)
+  Ok db =>
+    println "restore open ok"
+    number "restore exec first" "changes" (insertT db 1)
+    rowsCount "restore query" (query db "SELECT a FROM t" [])
+    number "restore exec after query" "changes" (insertT db 2)
+    report "restore query error" (query db "SELECT a FROM nosuch" [])
+    number "restore exec after query error" "changes" (insertT db 3)
+    refusal "restore query refused" (query db "DELETE FROM t WHERE a = 99" [])
+    number "restore exec after refusal" "changes" (insertT db 4)
+    match fold db "SELECT a FROM t" [] 0 (n _ => n + 1)
+      Ok n => println "restore fold n=\{n}"
+      Err e => report "restore fold" (Err e)
+    number "restore exec after fold" "changes" (insertT db 5)
+    restoreCallback db
+    number "restore exec after callback close" "changes" (insertT db 6)
+    number "restore transaction" "count" (transaction db bodyRestore)
+    report "restore user query_only" (execScript db "PRAGMA query_only = 1")
+    rowsCount
+      "restore query under user query_only"
+      (query db "SELECT a FROM t" [])
+    report "restore exec under user query_only" (insertT db 9)
+    report
+      "restore user query_only cleared"
+      (execScript db "PRAGMA query_only = 0")
+    number "restore exec after user reset" "changes" (insertT db 9)
+    report "restore close" (close db)
+
+-- A fold whose callback closes the handle and writes through it on every row:
+-- SQLite answers the close Busy (the statement is open) and refuses the write.
+restoreCallback : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p, Stdout> Unit
+restoreCallback db =
+  let closed = Ref ""
+  let wrote = Ref ""
+  let folded = fold db "SELECT a FROM t" [] 0 (n _ =>
+    closed := outcome (close db)
+    wrote := outcome (insertT db 100)
+    n + 1)
+  match folded
+    Ok n =>
+      println "restore fold callback close \{!closed}"
+      println "restore fold with close n=\{n}"
+      println "restore fold callback write \{!wrote}"
+    Err e => report "restore fold with close" (Err e)
+
+-- # tempdir
+
+bodyTemp : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyTemp d = do
+  _ <- insertT d 1
+  exec d "PRAGMA temp_store_directory='tsd'" []
+
+-- A script that makes SQLite spill a temporary table to an anonymous file.
+spillScript : String
+spillScript =
+  "PRAGMA temp_store=FILE; PRAGMA temp.cache_size=10; CREATE TEMP TABLE x(a); WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<3000) INSERT INTO x SELECT hex(randomblob(100)) FROM c"
+
+caseTempdir : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseTempdir () = match open "d.db"
+  Err e => report "tempdir open" (Err e)
+  Ok db =>
+    println "tempdir open ok"
+    quietly "tempdir create" (execScript db "CREATE TABLE IF NOT EXISTS t(a)")
+    refusal
+      "tempdir exec assign"
+      (exec db "PRAGMA temp_store_directory='tsd'" [])
+    refusal
+      "tempdir exec spaced"
+      (exec db "  pragma\n\tTEMP_Store_Directory\t=\n'tsd'" [])
+    refusal
+      "tempdir exec main"
+      (exec db "PRAGMA main.temp_store_directory = 'tsd'" [])
+    refusal "tempdir exec read" (exec db "PRAGMA temp_store_directory" [])
+    refusal
+      "tempdir exec data"
+      (exec db "PRAGMA data_store_directory = 'tsd'" [])
+    refusal
+      "tempdir query function"
+      (query db "SELECT * FROM pragma_temp_store_directory" [])
+    refusal
+      "tempdir execScript tail"
+      (execScript db "SELECT 1; PRAGMA temp_store_directory='tsd'")
+    refusal
+      "tempdir executeMany"
+      (executeMany db "PRAGMA temp_store_directory='tsd'" [[]])
+    refusal
+      "tempdir execRows"
+      (execRows db "PRAGMA temp_store_directory='tsd'" [])
+    refusal
+      "tempdir fold"
+      (fold db "PRAGMA temp_store_directory='tsd'" [] 0 (n _ => n + 1))
+    refusal "tempdir transaction" (transaction db bodyTemp)
+    countT db "tempdir count after transaction" "t"
+    report "tempdir temp file forced" (execScript db spillScript)
+    report "tempdir close" (close db)
+
+-- # commit
+
+-- A body that ends the transaction itself.
+bodyCommitSelf : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyCommitSelf d = do
+  _ <- insertT d 1
+  _ <- insertT d 2
+  exec d "COMMIT" []
+
+caseCommit : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseCommit () = match open "c.db"
+  Err e => report "commit open" (Err e)
+  Ok db =>
+    println "commit open ok"
+    report "commit create" (execScript db "CREATE TABLE t(a)")
+    report "commit transaction" (transaction db bodyCommitSelf)
+    report "commit close" (close db)
+
 runCase : String ->
   <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
 runCase "values" = caseValues ()
@@ -519,6 +681,10 @@ runCase "rows" = caseRows ()
 runCase "tx" = caseTx ()
 runCase "bulk" = caseBulk ()
 runCase "closed" = caseClosed ()
+runCase "optimize" = caseOptimize ()
+runCase "restore" = caseRestore ()
+runCase "tempdir" = caseTempdir ()
+runCase "commit" = caseCommit ()
 runCase other = println "unknown case \{other}"
 
 main : <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout, Env "PROBE_CASE"> Unit

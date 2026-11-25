@@ -1,0 +1,155 @@
+{- | The demo `notes_demo.mdk` and the checked-in manifest beside it.
+
+   The demo is built inside the project with `medaka build` and run in a
+   directory of its own, natively and under valgrind memcheck, and a second
+   time over the database the first run left: it writes fixed ids, so the
+   second run prints the same text. The expected text comes from the demo's
+   own source read as a specification (the rows it saves and the arithmetic of
+   their stars), from the `sqlite3` shell (the file's contents afterwards, the
+   message and extended code of a NOT NULL violation: 19 | 5 << 8 = 1299), and
+   from the contract (the manifest). The manifest row compares the checked-in
+   file with what `medaka manifest` prints now, and with the text written
+   here. The two target rows pin refusals: `medaka run` and the wasm target
+   call no foreign code. -}
+
+import probe_support.{
+  Case(..), buildProgram, gradeAll, gradeLines, inScratch, makeVendor, okStdout,
+  projectDir, requireTool, runMemcheckIn, runProbeIn
+}
+import string.{contains}
+import test.{Expectation, expectEach, fail, pass}
+import test_process.{boundedVerbSeconds, medakaBin}
+
+-- # The run
+
+-- The demo's output: three notes saved in one transaction, read back with
+-- typed getters (the NULL body through the `Option` twin, the multibyte title
+-- whole), the stars added up by a fold, a note without a title refused with
+-- the NOT NULL violation's kind and extended code, and the table unchanged.
+demoText : String
+demoText =
+  """
+  saved 3 notes
+  1 Groceries: milk, eggs, bread (4 stars)
+  2 Café ☕: (no body) (5 stars)
+  3 Reading list: Hyperion; Dune (3 stars)
+  12 stars in total
+  a note without a title: kind=ConstraintFailed code=1299 (NOT NULL constraint failed: notes.title)
+  still 3 notes
+  """
+
+-- The shell reads the same three rows, the NULL body and the title of note 2
+-- byte for byte; the only file left is the database (a journal would mean an
+-- open transaction).
+demoOracles : List (String, String)
+demoOracles = [
+  ("sqlite3 notes.db \"SELECT count(*), sum(stars) FROM notes\"", "3|12"),
+  ("sqlite3 notes.db \"SELECT count(*) FROM notes WHERE body IS NULL\"", "1"),
+  ("sqlite3 notes.db \"SELECT title FROM notes WHERE id = 2\"", "Café ☕"),
+]
+
+freshCase : Case
+freshCase = Case {
+  name = "fresh",
+  setup = [],
+  expected = demoText,
+  files = ["notes.db"],
+  oracles = demoOracles,
+}
+
+-- The demo run once in the directory first (its output dropped): the second
+-- run prints the same text over the same three rows.
+rerunCase : String -> Case
+rerunCase bin = Case {
+  name = "rerun",
+  setup = ["\{bin} > /dev/null"],
+  expected = demoText,
+  files = ["notes.db"],
+  oracles = demoOracles,
+}
+
+type Runner = String -> String -> String -> <Exec, IO> Result String String
+
+demoSource : Unit -> <IO> String
+demoSource () = "\{projectDir ()}/notes_demo.mdk"
+
+withDemo : String -> Runner -> <Exec, IO, FileRead, FileWrite> Expectation
+withDemo mode run = inScratch (scratch => match makeVendor ()
+  Err e => fail e
+  Ok _ => match buildProgram scratch (demoSource ()) "notes_demo"
+    Err e => fail e
+    Ok bin =>
+      expectEach
+        (gradeAll run bin "\{scratch}/\{mode}" [freshCase, rerunCase bin]))
+
+test "the tools the rows need are present" = expectEach [
+  ("valgrind", requireTool "valgrind"),
+  ("sqlite3", requireTool "sqlite3"),
+]
+
+test "the demo prints the notes, native" = withDemo "native" runProbeIn
+
+test "the demo prints the notes, memcheck" = withDemo "memcheck" runMemcheckIn
+
+-- # The manifest
+
+-- What a program that opens `notes.db` is granted: both libraries, the
+-- database and its journal, wal and shm siblings for reading and writing, and
+-- the terminal. No `IO` key: a `main` row with `IO` would make the path bound
+-- vacuous.
+manifestText : String
+manifestText =
+  """
+  [package.capabilities]
+  FFI = ["c/libc", "c/sqlite3"]
+  FileRead = "notes.db*"
+  FileWrite = "notes.db*"
+  Stdout = true
+  """
+
+test "medaka manifest of the demo is the predicted manifest" =
+  gradeLines
+    manifestText
+    (okStdout
+      "medaka manifest"
+      (boundedVerbSeconds 120 (medakaBin ()) ["manifest", demoSource ()]))
+
+test "the checked-in manifest equals medaka manifest of the demo" =
+  let file = "\{projectDir ()}/capabilities/notes_demo.toml"
+  let checkedIn = okStdout "cat" (boundedVerbSeconds 30 "cat" [file])
+  let printed =
+    okStdout
+      "medaka manifest"
+      (boundedVerbSeconds 120 (medakaBin ()) ["manifest", demoSource ()])
+  match checkedIn
+    Err e => fail e
+    Ok text => gradeLines text printed
+
+-- # The targets
+
+-- A spawn that must fail, its output naming `needle`.
+refusedWith : String -> List String -> String -> <Exec, IO> Expectation
+refusedWith what args needle =
+  let spawned = boundedVerbSeconds 120 (medakaBin ()) args
+  match spawned
+    Err e => fail "\{what}: \{e}"
+    Ok (code, out, err) =>
+      if code == 0 then
+        fail "\{what} unexpectedly succeeded:\n\{out}\{err}"
+      else if contains needle "\{out}\{err}" then
+        pass
+      else
+        fail
+          "\{what}: exit \{intToString code}, no \"\{needle}\" in:\n\{out}\{err}"
+
+test "medaka run refuses the demo, which calls foreign code" =
+  refusedWith
+    "medaka run"
+    ["run", demoSource ()]
+    "calls foreign code through no host"
+
+test "the wasm target refuses the demo's externs, which have no js binding" =
+  refusedWith
+    "medaka check --target wasm"
+    ["check", "--target", "wasm", demoSource ()]
+    "has no binding for the host `js`"

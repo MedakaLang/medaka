@@ -360,13 +360,14 @@ test "a program that opens, writes, attaches and vacuums into opens only the all
 
 -- The rows of the contract's shapes: the path-indexed open charges the file it
 -- names, a read-only open charges only the read, the handle operations charge
--- the handle's own index, `withDb` carries its body's row, and no signature
--- names IO. The printer sorts atoms and renames type variables in order.
+-- the handle's own index (`close` too: it checkpoints a WAL database and
+-- removes the -wal and -shm files, and rolls an open transaction back), `withDb`
+-- carries its body's row, and no signature names IO. The printer sorts atoms and renames type variables in order.
 expectedSignatures : List String
 expectedSignatures = [
   "open : (path : String) -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead path, FileWrite path> Result DbError (Db path)",
   "openReadOnly : (path : String) -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead path> Result DbError (Db path)",
-  "close : Db p -> <FFI \"c/libc\", FFI \"c/sqlite3\"> Result DbError Unit",
+  "close : Db p -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p, FileWrite p> Result DbError Unit",
   "withDb : (path : String) -> (Db path -> <a> Result DbError b) -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead path, FileWrite path | a> Result DbError b",
   "setBusyTimeout : Db p -> Int -> <FFI \"c/libc\", FFI \"c/sqlite3\"> Result DbError Unit",
   "vacuum : Db p -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p, FileWrite p> Result DbError Unit",

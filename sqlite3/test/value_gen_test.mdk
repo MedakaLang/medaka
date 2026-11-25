@@ -1,0 +1,166 @@
+{- | The generator of the differential, `value_gen`: the stream, the corpus and
+   the codecs.
+
+   The stream is SplitMix64, whose outputs for the seeds below were computed
+   from the reference algorithm outside this language (state 0 gives
+   0xE220A8397B1DCDAF, 0x6E789E6AA1B965F4, 0x06C45D188009454F; state 1 gives
+   0x910A2DEC89025CC1, 0xBEEB8DA1658EEC67). The codec rows are the
+   precondition of the differential: a value rendered by the probe and read
+   back by the test is the same bits, which holds only if the runtime's float
+   printing and parsing round trip, so the row below checks that for every
+   REAL of three seeds. -}
+
+import array as A
+import bytes.{Bytes, fromArrayAssumeByteDomain}
+import lib.value.{Value(..)}
+import list.{drop, filter, take}
+import math.{isNaN}
+import string.{endsWith}
+import test.{
+  expectAll, expectAtLeast, expectEqual, expectNone, expectNotEqual, expectTrue
+}
+import value_gen.{
+  badTexts, corpus, edgeValues, literal, parseI64, parseRendered,
+  parseShellLine, render, sameValue, shellQuery, step
+}
+
+test "the stream is SplitMix64 from state 0" = match step 0
+  (s1, a) => match step s1
+    (s2, b) => match step s2
+      (_, c) => expectAll [
+        expectEqual 0xE220A8397B1DCDAF a,
+        expectEqual 0x6E789E6AA1B965F4 b,
+        expectEqual 0x06C45D188009454F c,
+      ]
+
+test "the stream is SplitMix64 from state 1" = match step 1
+  (s1, a) => match step s1
+    (_, b) => expectAll [
+      expectEqual 0x910A2DEC89025CC1 a,
+      expectEqual 0xBEEB8DA1658EEC67 b,
+    ]
+
+test "a seed gives the same corpus and another seed another" = expectAll [
+  expectEqual (corpus 1 300) (corpus 1 300),
+  expectNotEqual (corpus 1 300) (corpus 2 300),
+]
+
+test "the corpus is the edges followed by n values" = expectAll [
+  expectEqual (length edgeValues + 2000) (length (corpus 7 2000)),
+  expectEqual edgeValues (take (length edgeValues) (corpus 7 50)),
+]
+
+blobOf : List Int -> Bytes
+blobOf xs = fromArrayAssumeByteDomain (A.fromList xs)
+
+-- Counts of each storage class in a list.
+countOf : (Value -> Bool) -> List Value -> Int
+countOf p vs = count p vs
+
+isInteger : Value -> Bool
+isInteger (Integer _) = True
+isInteger _ = False
+
+isReal : Value -> Bool
+isReal (Real _) = True
+isReal _ = False
+
+isText : Value -> Bool
+isText (Text _) = True
+isText _ = False
+
+isBlob : Value -> Bool
+isBlob (Blob _) = True
+isBlob _ = False
+
+test "2000 random values hold every storage class, and no NaN" =
+  let randoms = drop (length edgeValues) (corpus 3 2000)
+  expectAll [
+    expectAtLeast 300 (countOf isInteger randoms),
+    expectAtLeast 300 (countOf isReal randoms),
+    expectAtLeast 300 (countOf isText randoms),
+    expectAtLeast 300 (countOf isBlob randoms),
+    expectAtLeast 30 (countOf (== Null) randoms),
+    expectEqual
+      0
+      (countOf
+        (v => match v
+          Real x => isNaN x
+          _ => False)
+        randoms),
+  ]
+
+test "the edges include both ends of INTEGER, -0.0, NUL text and an empty BLOB" =
+  let has v = any (sameValue v) edgeValues
+  expectAll [
+    expectTrue (has (Integer 9223372036854775807)),
+    expectTrue (has (Integer (-9223372036854775808))),
+    expectTrue (has (Integer 4611686018427387904)),
+    expectTrue (has (Real (-0.0))),
+    expectTrue (has (Real 5e-324)),
+    expectTrue (has (Text "a\0b")),
+    expectTrue (has (Text "")),
+    expectTrue (has Null),
+  ]
+
+test "parseI64 reads decimals, the ends included" = expectAll [
+  expectEqual (Some 0) (parseI64 "0"),
+  expectEqual (Some 42) (parseI64 "42"),
+  expectEqual (Some (-42)) (parseI64 "-42"),
+  expectEqual (Some 9223372036854775807) (parseI64 "9223372036854775807"),
+  expectEqual (Some (-9223372036854775808)) (parseI64 "-9223372036854775808"),
+  expectNone (parseI64 ""),
+  expectNone (parseI64 "-"),
+  expectNone (parseI64 "12a"),
+]
+
+-- The corpus values that a round trip through `render` and `parseRendered`
+-- changes (none expected).
+renderMisses : Int -> List String
+renderMisses seed =
+  map
+    (v => "\{debug v} -> \{render v}")
+    (filter
+      (v => match parseRendered (render v)
+        Some w => not (sameValue v w)
+        None => True)
+      (corpus seed 2000))
+
+test "render and parseRendered round trip every value of three seeds" = expectAll
+  [
+    expectEqual [] (renderMisses 1),
+    expectEqual [] (renderMisses 2),
+    expectEqual [] (renderMisses 3),
+  ]
+
+test "the shell's lines read as values" = expectAll [
+  expectEqual (Some (3, Ok (Integer (-5)))) (parseShellLine "3|integer|-5"),
+  expectEqual (Some (4, Ok Null)) (parseShellLine "4|null|"),
+  expectEqual (Some (5, Ok (Text "é"))) (parseShellLine "5|text|C3A9"),
+  expectEqual (Some (6, Err (blobOf [255, 65]))) (parseShellLine "6|text|FF41"),
+  expectEqual
+    (Some (7, Ok (Blob (blobOf [0, 255]))))
+    (parseShellLine "7|blob|00FF"),
+  expectEqual (Some (8, Ok (Real 1.5))) (parseShellLine "8|real|1.5"),
+  expectEqual (Some (9, Ok (Real (1.0 / 0.0)))) (parseShellLine "9|real|Inf"),
+  expectTrue (match parseShellLine "10|real|0.0S-"
+    Some (_, Ok v) => sameValue v (Real (-0.0))
+    _ => False),
+  expectNone (parseShellLine "oops"),
+]
+
+test "the literals are the SQL text the shell is given" = expectAll [
+  expectEqual "NULL" (literal Null),
+  expectEqual "-9223372036854775808" (literal (Integer (-9223372036854775808))),
+  expectEqual "(-1.0 * 0.0)" (literal (Real (-0.0))),
+  expectEqual "0.0" (literal (Real 0.0)),
+  expectEqual "9e999" (literal (Real (1.0 / 0.0))),
+  expectEqual "-9e999" (literal (Real (-1.0 / 0.0))),
+  expectEqual "2.5" (literal (Real 2.5)),
+  expectEqual "CAST(x'610062' AS TEXT)" (literal (Text "a\0b")),
+  expectEqual "x'00ff'" (literal (Blob (blobOf [0, 255]))),
+  expectEqual 5 (length badTexts),
+]
+
+test "the shell query names the table" =
+  expectTrue (endsWith "FROM s ORDER BY id" (shellQuery "s"))

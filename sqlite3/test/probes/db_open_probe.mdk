@@ -47,10 +47,12 @@ using path label k = withOpen path label (db =>
   println "\{label} ok"
   k db)
 
-usingReadOnly : (path : String @FileRead*) ->
+-- `using` for a read-only open; the path is a write binder because `finish`
+-- closes the handle, and `close` charges the write.
+usingReadOnly : (path : String @FileWrite*) ->
   String ->
   (Db path -> <e> Unit) ->
-  <FFI "c/sqlite3", FFI "c/libc", FileRead path, Stdout | e> Unit
+  <FFI "c/sqlite3", FFI "c/libc", FileRead path, FileWrite path, Stdout | e> Unit
 usingReadOnly path label k = match openReadOnly path
   Err e => report label (Err e)
   Ok db =>
@@ -58,7 +60,7 @@ usingReadOnly path label k = match openReadOnly path
     k db
     finish db
 
-finish : Db p -> <FFI "c/sqlite3", FFI "c/libc"> Unit
+finish : Db p -> <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Unit
 finish db = match close db
   _ => ()
 

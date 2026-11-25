@@ -1,0 +1,531 @@
+{- | The binding against the `sqlite3` shell: values both ways, the errors of
+   the failing statements, and the timing of 10^5 rows.
+
+   Values (`value_gen` makes them, the same list for the same seed).
+   Written by the binding: the probe stores the generator's values through
+   `executeMany`, and the shell reads each back as its storage class, its
+   decimal or hex text, or `printf('%!.17g')` for a REAL (the sign of a zero
+   by `atan2`, since the text of -0.0 is `0.0`); the expected value is the
+   generator's. Written by the shell: the test writes each value as an SQL
+   literal and has the shell store it, then the probe reads the file through
+   `query` and prints each value; the expected value of the binding's read is
+   what the shell itself reads from the same cell. The generator's value
+   against the shell's read is graded too, which tests the literals. TEXT
+   that is not UTF-8 is stored by the shell and must be a `Mismatch` for the
+   binding (V3), the bytes being the shell's.
+
+   Errors: one statement per kind the binding reaches (1, 5, 8, 11, 14, 19,
+   20, 21, 25, 26, 69). The messages and primary codes of the statements the
+   shell can run are the shell's (oracle commands compare its text), the
+   extended codes of the constraint failures are the header's (19 | 1 << 8
+   = 275 for CHECK, 19 | 5 << 8 = 1299 for NOT NULL, 19 | 6 << 8 = 1555 for
+   the rowid, 19 | 8 << 8 = 2067 for UNIQUE), and the binding's own
+   refusals (21, 25, 69) are graded by kind and code. The expected values are
+   never a first run of the binding. -}
+
+import io.{getEnvOr}
+import lib.value.{Value(..)}
+import list.{drop, filter, take, zip}
+import probe_support.{
+  Case(..), buildProbe, gradeAll, inDir, inScratch, makeVendor, okStdout,
+  gradeLines, requireTool, runMemcheckEnv, runMemcheckIn, runProbeEnv,
+  runProbeIn, spawnIn, suppressionFile
+}
+import string.{join, lines, split, toChars, toInt, trim}
+import test.{
+  Expectation, expectAll, expectAtLeast, expectEach, expectNoFindings, fail
+}
+import test_process.{boundedVerbSeconds}
+import value_gen.{
+  badLiteral, badTexts, corpus, literal, parseRendered, parseShellLine,
+  sameValue, shellQuery
+}
+
+-- # Plumbing
+
+type Runner = List String -> String -> String -> String -> <Exec, IO> Result String String
+
+-- The seeds the rows run on, and how many random values each adds to the
+-- generator's fixed edge values.
+seeds : List Int
+seeds = [1, 2, 3]
+
+valueCount : Int
+valueCount = 2000
+
+-- Under valgrind a smaller corpus keeps a run to a minute or two.
+memcheckCount : Int
+memcheckCount = 100
+
+-- The first row id of the TEXT that is not UTF-8, above every corpus id.
+badBase : Int
+badBase = 100001
+
+nonBlank : String -> List String
+nonBlank text = filter (l => trim l /= "") (lines text)
+
+freshDir : String -> <Exec> Result String String
+freshDir dir = match boundedVerbSeconds 30 "mkdir" ["-p", dir]
+  Err e => Err "mkdir \{dir}: \{e}"
+  Ok _ => Ok dir
+
+-- The `Some` payloads of a list, in order.
+compact : List (Option a) -> List a
+compact [] = []
+compact (None :: rest) = compact rest
+compact ((Some x) :: rest) = x :: compact rest
+
+-- Rows with their 1-based ids.
+numbered : List a -> List (Int, a)
+numbered xs = zip [1..=length xs] xs
+
+-- The shell's reading of table `table` of `db` in `dir`, as lines.
+shellLines : String -> String -> String -> <Exec> Result String (List String)
+shellLines dir db table =
+  map
+    nonBlank
+    (okStdout
+      "sqlite3 read"
+      (spawnIn 120 dir ["sqlite3", db, shellQuery table]))
+
+-- # Written by the binding, read by the shell
+
+-- The disagreement of one row, if any: what the generator wrote against what
+-- the shell read.
+writtenRow : (Int, (Value, String)) -> Option String
+writtenRow (i, (v, line)) = match parseShellLine line
+  Some (n, Ok seen) =>
+    if n == i && sameValue v seen then
+      None
+    else
+      Some "row \{i}: wrote \{debug v}, the shell reads \{line}"
+  _ => Some "row \{i}: wrote \{debug v}, the shell's line is \{line}"
+
+writtenFindings : List Value -> String -> List String -> List String
+writtenFindings wanted written shell =
+  let expected = "write ok values=\{length wanted}"
+  let head =
+    if trim written == expected then
+      []
+    else
+      ["the probe said \{trim written}, wanted \{expected}"]
+  if length shell /= length wanted then
+    head
+      ++ ["the shell read \{length shell} rows, \{length wanted} were written"]
+  else
+    head ++ compact (map writtenRow (numbered (zip wanted shell)))
+
+-- The count of values compared and the disagreements of one seed.
+writtenByBinding : Runner ->
+  String ->
+  String ->
+  Int ->
+  Int ->
+  <Exec, IO> Result String (Int, List String)
+writtenByBinding run scratch bin seed count = do
+  dir <- freshDir "\{scratch}/written-\{seed}"
+  out <- run ["PROBE_SEED=\{seed}", "PROBE_COUNT=\{count}"] dir bin "write"
+  shell <- shellLines dir "d.db" "d"
+  let wanted = corpus seed count
+  Ok (length wanted, writtenFindings wanted out shell)
+
+-- # Written by the shell, read by the binding
+
+insertLine : Int -> String -> String
+insertLine id sql = "INSERT INTO s VALUES (\{id}, \{sql});"
+
+-- The SQL the shell is given: the table, every value as a literal in one
+-- transaction, and the TEXT that is not UTF-8.
+script : List Value -> String
+script values =
+  join
+    "\n"
+    (["CREATE TABLE s(id INTEGER PRIMARY KEY, v);", "BEGIN;"]
+      ++ map (iv => insertLine (fst iv) (literal (snd iv))) (numbered values)
+      ++ map
+        (ib => insertLine (badBase + fst ib - 1) (badLiteral (snd ib)))
+        (numbered badTexts)
+      ++ ["COMMIT;"])
+
+-- A probe line `id|class|payload` or `id|error|Kind`: the id and the rest.
+splitId : String -> Option (Int, String)
+splitId line = match split "|" line
+  head :: rest => map (n => (n, join "|" rest)) (toInt head)
+  [] => None
+
+-- The binding's read of a row against the shell's, and the shell's read
+-- against the generator's: the literal of a value SQLite reads differently
+-- is a finding of its own.
+readRow : (Int, (Value, (String, String))) -> (Option String, Option String)
+readRow (i, (g, (shell, probe))) = match (parseShellLine shell, splitId probe)
+  (Some (n, Ok seen), Some (m, rest)) => (
+    if n == i && m == i then
+      bindingSays i seen rest
+    else
+      Some "row \{i}: ids \{n} and \{m}",
+    if sameValue g seen then
+      None
+    else
+      Some
+        "row \{i}: the literal of \{debug g} is read by the shell as \{debug seen}",
+  )
+  _ => (Some "row \{i}: unreadable lines \{shell} / \{probe}", None)
+
+bindingSays : Int -> Value -> String -> Option String
+bindingSays i seen rest = match parseRendered rest
+  Some v =>
+    if sameValue v seen then
+      None
+    else
+      Some "row \{i}: the shell reads \{debug seen}, the binding \{debug v}"
+  None => Some "row \{i}: the binding printed \{rest}"
+
+isShellBad : Int -> String -> Bool
+isShellBad id line = match parseShellLine line
+  Some (n, Err _) => n == id
+  _ => False
+
+-- The rows of the TEXT that is not UTF-8: the shell holds the bytes, the
+-- binding answers Mismatch.
+badRows : List String -> List String -> List String
+badRows shell probe =
+  flatMap
+    (k =>
+      let id = badBase + k
+      let want = "\{id}|error|Mismatch"
+      (if elem want probe then [] else ["no \{want} among the binding's lines"])
+        ++ (if any (isShellBad id) shell then
+          []
+        else
+          ["the shell holds no non-UTF-8 TEXT at \{id}"]))
+    [0..=length badTexts - 1]
+
+-- The findings against the shell, and those against the generator.
+readFindings : List Value ->
+  List String ->
+  List String ->
+  (List String, List String)
+readFindings wanted shell probe =
+  let n = length wanted
+  let rows = numbered (zip wanted (zip (take n shell) (take n probe)))
+  let verdicts = map readRow rows
+  (
+    compact (map fst verdicts) ++ badRows (drop n shell) (drop n probe),
+    compact (map snd verdicts),
+  )
+
+-- The count of values compared, the findings of the binding's read against
+-- the shell's, and those of the literals against the generator.
+writtenByShell : Runner ->
+  String ->
+  String ->
+  Int ->
+  Int ->
+  <Exec, IO, FileWrite> Result String (Int, List String, List String)
+writtenByShell run scratch bin seed count = do
+  dir <- freshDir "\{scratch}/read-\{seed}"
+  let wanted = corpus seed count
+  _ <- writeFile "\{dir}/script.sql" (script wanted)
+  _ <- inDir dir "sqlite3 s.db < script.sql"
+  shell <- shellLines dir "s.db" "s"
+  out <- run ["PROBE_SEED=\{seed}", "PROBE_COUNT=\{count}"] dir bin "read"
+  let (binding, literals) = readFindings wanted shell (nonBlank out)
+  Ok (length wanted, binding, literals)
+
+bulkRows : Int
+bulkRows = 100000
+
+-- # Rows: values
+
+withBuilt : (String -> String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withBuilt body = inScratch (scratch => match makeVendor ()
+  Err e => fail e
+  Ok _ => match buildProbe scratch "differential_probe"
+    Err e => fail e
+    Ok bin => body scratch bin)
+
+test "the tools the rows need are present" = expectEach [
+  ("valgrind", requireTool "valgrind"),
+  ("sqlite3", requireTool "sqlite3"),
+]
+
+-- One expectation per seed: the corpus was compared in full (`minimum` values
+-- at least), and nothing disagreed.
+verdict : String -> Int -> Result String (Int, List String) -> Expectation
+verdict _ _ (Err e) = fail e
+verdict what minimum (Ok (n, findings)) = expectAll [
+  expectAtLeast minimum n,
+  expectNoFindings what (Ok findings),
+]
+
+valuesWritten : String ->
+  Runner ->
+  Int ->
+  Int ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+valuesWritten mode run count minimum = withBuilt (scratch bin =>
+  expectEach
+    (map
+      (seed => (
+        "seed \{seed}",
+        verdict
+          "the shell's read of what the binding wrote"
+          minimum
+          (writtenByBinding run "\{scratch}/\{mode}" bin seed count),
+      ))
+      seeds))
+
+test "values written by the binding are read by the shell, native" =
+  valuesWritten "native" runProbeEnv valueCount valueCount
+
+test "values written by the binding are read by the shell, memcheck" =
+  valuesWritten "memcheck" runMemcheckEnv memcheckCount memcheckCount
+
+valuesRead : String ->
+  Runner ->
+  Int ->
+  Int ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+valuesRead mode run count minimum = withBuilt (scratch bin =>
+  expectEach
+    (map
+      (seed => (
+        "seed \{seed}",
+        readSeed run "\{scratch}/\{mode}" bin seed count minimum,
+      ))
+      seeds))
+
+readSeed : Runner ->
+  String ->
+  String ->
+  Int ->
+  Int ->
+  Int ->
+  <Exec, IO, FileWrite> Expectation
+readSeed run scratch bin seed count minimum =
+  match writtenByShell run scratch bin seed count
+    Err e => fail e
+    Ok (n, binding, literals) => expectAll [
+      verdict
+        "the binding's read against the shell's"
+        minimum
+        (Ok (n, binding)),
+      expectNoFindings "the shell's read against the generator's" (Ok literals),
+    ]
+
+test "values written by the shell are read by the binding, native" =
+  valuesRead "native" runProbeEnv valueCount valueCount
+
+test "values written by the shell are read by the binding, memcheck" =
+  valuesRead "memcheck" runMemcheckEnv memcheckCount memcheckCount
+
+-- # Rows: errors
+
+-- The shell's text for a statement on `db`: its message and primary code,
+-- without the `Error: stepping, ` prefix.
+shellSays : String -> String -> String
+shellSays db sql =
+  "sqlite3 \{db} \"\{sql}\" 2>&1 | head -1 | sed 's/^Error: [a-z ]*, //'"
+
+errorsCase : Case
+errorsCase = Case {
+  name = "errors",
+  setup = [
+    "sqlite3 u.db \"CREATE TABLE u(a INTEGER PRIMARY KEY, b TEXT UNIQUE NOT NULL, c CHECK (c > 0)); INSERT INTO u VALUES (1, 'x', 1)\"",
+    "sqlite3 ro.db 'CREATE TABLE t(a); INSERT INTO t VALUES (1)'",
+    "sqlite3 c.db \"CREATE TABLE t(a, b); INSERT INTO t VALUES (1, 'x'), (2, 'y')\"",
+    "head -c 40 /dev/zero | tr '\\0' '\\377' | dd of=c.db bs=1 seek=4096 conv=notrunc 2>/dev/null",
+    "head -c 300 /dev/zero | tr '\\0' x > text.db",
+  ],
+  expected =
+    """
+    errors syntax kind=SqlError code=1 msg=near "SELEKT": syntax error
+    errors no such table kind=SqlError code=1 msg=no such table: nosuch
+    errors overflow kind=SqlError code=1 msg=integer overflow
+    errors busy kind=Busy code=5 msg=database is locked
+    errors readonly kind=ReadOnly code=8 msg=attempt to write a readonly database
+    errors corrupt kind=Corrupt code=11 msg=database disk image is malformed
+    errors cantopen kind=CantOpen code=14 msg=unable to open database file
+    errors primary key kind=ConstraintFailed code=1555 msg=UNIQUE constraint failed: u.a
+    errors unique kind=ConstraintFailed code=2067 msg=UNIQUE constraint failed: u.b
+    errors not null kind=ConstraintFailed code=1299 msg=NOT NULL constraint failed: u.b
+    errors check kind=ConstraintFailed code=275 msg=CHECK constraint failed: c > 0
+    errors datatype kind=Mismatch code=20 msg=datatype mismatch
+    errors not a database kind=NotADatabase code=26 msg=file is not a database
+    errors misuse kind=Misuse code=21
+    errors range kind=Range code=25
+    errors unsupported kind=Unsupported code=69
+    """,
+  files = ["b.db", "c.db", "ro.db", "text.db", "u.db"],
+  oracles = [
+    (shellSays "u.db" "SELEKT 1", "near \"SELEKT\": syntax error"),
+    (shellSays "u.db" "SELECT * FROM nosuch", "no such table: nosuch"),
+    (shellSays "u.db" "SELECT abs(-9223372036854775808)", "integer overflow"),
+    (
+      shellSays "-readonly ro.db" "INSERT INTO t VALUES (2)",
+      "attempt to write a readonly database (8)",
+    ),
+    (
+      shellSays "c.db" "SELECT * FROM t",
+      "database disk image is malformed (11)",
+    ),
+    (
+      shellSays "u.db" "INSERT INTO u VALUES (1, 'z', 1)",
+      "UNIQUE constraint failed: u.a (19)",
+    ),
+    (
+      shellSays "u.db" "INSERT INTO u VALUES (2, 'x', 1)",
+      "UNIQUE constraint failed: u.b (19)",
+    ),
+    (
+      shellSays "u.db" "INSERT INTO u VALUES (2, NULL, 1)",
+      "NOT NULL constraint failed: u.b (19)",
+    ),
+    (
+      shellSays "u.db" "INSERT INTO u VALUES (2, 'q', -1)",
+      "CHECK constraint failed: c > 0 (19)",
+    ),
+    (
+      shellSays "u.db" "INSERT INTO u(rowid) VALUES ('abc')",
+      "datatype mismatch (20)",
+    ),
+    (
+      shellSays "text.db" "SELECT count(*) FROM sqlite_master",
+      "file is not a database (26)",
+    ),
+  ],
+}
+
+errorRows : String ->
+  (String -> String -> String -> <Exec, IO> Result String String) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+errorRows mode run = withBuilt (scratch bin =>
+  expectEach (gradeAll run bin "\{scratch}/\{mode}" [errorsCase]))
+
+test "the failing statements answer their kinds and codes, native" =
+  errorRows "native" runProbeIn
+
+test "the failing statements answer their kinds and codes, memcheck" =
+  errorRows "memcheck" runMemcheckIn
+
+-- # Rows: 10^5 rows, timed
+
+-- What a read of the n rows (i, 'row i', i + 0.5) adds up to: the sum of the
+-- ids, the sum of the reals and the total length of the texts.
+bulkSums : Int -> (Int, Float, Int)
+bulkSums n =
+  let sumA = n * (n + 1) / 2
+  (
+    sumA,
+    intToFloat sumA + intToFloat n * 0.5,
+    length (toChars (join "" (map (i => "row \{i}") [1..=n]))),
+  )
+
+-- The line the probe prints for them.
+probeExpected : Int -> String
+probeExpected n = match bulkSums n
+  (a, c, len) => "bulk read count=\{n} sumA=\{a} sumC=\{c} sumLen=\{len}"
+
+-- The line the shell prints for them: count, sum, sum, sum.
+shellExpected : Int -> String
+shellExpected n = match bulkSums n
+  (a, c, len) => "\{n}|\{a}|\{c}|\{len}"
+
+-- The statements a shell run needs to hold the same n rows, one statement
+-- each in a transaction.
+bulkScript : Int -> String
+bulkScript n =
+  join
+    "\n"
+    (["CREATE TABLE t(a INTEGER, b TEXT, c REAL);", "BEGIN;"]
+      ++ map (i => "INSERT INTO t VALUES (\{i}, 'row \{i}', \{i}.5);") [1..=n]
+      ++ ["COMMIT;"])
+
+-- The wall milliseconds `cmd` takes in `dir`, run by `sh`; a failing `cmd`
+-- shows in the files it was meant to write, which the rows read.
+elapsedMs : String -> String -> <Exec> Result String Int
+elapsedMs dir cmd = do
+  out <- okStdout
+    "timed run"
+    (spawnIn 3000 dir [
+      "sh",
+      "-c",
+      "s=$(date +%s%N); \{cmd}; e=$(date +%s%N); echo $(( (e - s) / 1000000 ))",
+    ])
+  match toInt (trim out)
+    Some ms => Ok ms
+    None => Err "no elapsed time in \{out}"
+
+-- The probe on case `which` over database `db`, its output in `out`; `launcher`
+-- is empty for a native run and the valgrind command line for memcheck.
+bulkCommand : String -> String -> String -> Int -> String -> String -> String
+bulkCommand launcher bin which n db out =
+  "env PROBE_CASE=\{which} PROBE_ROWS=\{n} PROBE_DB=\{db} \{launcher} \{bin} > \{out}"
+
+-- Binding writes n rows, the shell writes n rows, then each reads both files:
+-- every read is graded against the sums, and the times are printed. The
+-- times are recorded, never graded.
+bulkRow : String -> Int -> Bool -> <Exec, IO, FileRead, FileWrite> Expectation
+bulkRow mode n memcheck = withBuilt
+  (scratch bin => match freshDir "\{scratch}/\{mode}"
+    Err e => fail e
+    Ok dir => match (
+      writeFile "\{dir}/bulk.sql" (bulkScript n),
+      launcherFor memcheck,
+    )
+      (Ok _, Ok launcher) => timedBulk dir launcher bin n
+      (Err e, _) => fail e
+      (_, Err e) => fail e)
+
+-- Appends a timing line to the file named by SQLITE3_TIMING_FILE when it is
+-- set: a passing row prints nothing, and the times are for a person to read.
+recordTiming : String -> <IO> Unit
+recordTiming line =
+  let file = getEnvOr "SQLITE3_TIMING_FILE" ""
+  if file == "" then
+    ()
+  else match appendFile file "\{line}\n"
+    _ => ()
+
+timedBulk : String -> String -> String -> Int -> <Exec, IO> Expectation
+timedBulk dir launcher bin n =
+  let write = bulkCommand launcher bin "bulkwrite" n "bind.db" "w.txt"
+  let read1 = bulkCommand launcher bin "bulkread" n "bind.db" "r1.txt"
+  let read3 = bulkCommand launcher bin "bulkread" n "shell.db" "r3.txt"
+  let times = (
+    elapsedMs dir write,
+    elapsedMs dir "sqlite3 shell.db < bulk.sql > /dev/null",
+    elapsedMs dir read1,
+    elapsedMs
+      dir
+      "sqlite3 bind.db \"SELECT count(*), sum(a), sum(c), sum(length(b)) FROM t\" > r2.txt",
+    elapsedMs dir read3,
+  )
+  match times
+    (Ok bw, Ok sw, Ok br, Ok sr, Ok bx) =>
+      recordTiming
+        "\{n} rows: write binding \{bw} ms, sqlite3 \{sw} ms; read binding \{br} ms, sqlite3 \{sr} ms, binding over the shell's file \{bx} ms"
+      expectAll [
+        gradeLines "bulk write changes=\{n}" (inDir dir "cat w.txt"),
+        gradeLines (probeExpected n) (inDir dir "cat r1.txt"),
+        gradeLines (probeExpected n) (inDir dir "cat r3.txt"),
+        gradeLines (shellExpected n) (inDir dir "cat r2.txt"),
+      ]
+    (Err e, _, _, _, _) => fail e
+    (_, Err e, _, _, _) => fail e
+    (_, _, Err e, _, _) => fail e
+    (_, _, _, Err e, _) => fail e
+    (_, _, _, _, Err e) => fail e
+
+launcherFor : Bool -> <Exec, IO> Result String String
+launcherFor False = Ok ""
+launcherFor True =
+  map
+    (supp => "valgrind --error-exitcode=99 --suppressions=\{supp} -q")
+    (suppressionFile ())
+
+test "10^5 rows written and read by the binding and the shell, timed" =
+  bulkRow "native" bulkRows False
+
+test "the bulk rows under memcheck, 2000 rows" = bulkRow "memcheck" 2000 True

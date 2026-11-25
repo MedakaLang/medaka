@@ -53,9 +53,9 @@ import lib.raw.{
   sqliteOpenNoFollow, sqliteOpenReadOnly, sqliteOpenReadWrite, sqliteRow,
   sqliteText, sqliteTransient, sqliteUtf8
 }
-import lib.value.{Row, Value(..), checkBindable, decodeText, makeRow}
+import lib.value.{Row, Value(..), checkBindable, decodeText, makeRow, valueAt}
 import list.{reverse}
-import string.{startsWith}
+import string.{contains, startsWith, toLower}
 import u64 as U64
 
 {- | An open connection to the database file `p`.
@@ -120,12 +120,27 @@ nulByte = fromArrayAssumeByteDomain [|0|]
 hasNul : Bytes -> Bool
 hasNul b = isSome (A.findIndex (== 0) (B.toArray b))
 
+-- Whether the text names a pragma that moves the directory of SQLite's
+-- temporary files. The setting is process-global and takes effect when the
+-- statement is prepared, before any guard could refuse it, and it lets SQL
+-- text choose a directory outside the path the handle's row names. A
+-- spelling in a string literal is refused too, which is loud and harmless.
+namesTempDirectory : String -> Bool
+namesTempDirectory sql =
+  let low = toLower sql
+  contains "temp_store_directory" low || contains "data_store_directory" low
+
 -- The text as bytes with a terminating NUL, or the refusal that applies.
 sqlBytes : String -> Result DbError Bytes
 sqlBytes sql =
   let b = encodeUtf8 sql
   if hasNul b then
     Err (bindingError Misuse "SQL text contains a NUL byte")
+  else if namesTempDirectory sql then
+    Err
+      (bindingError
+        Unsupported
+        "SQL text names temp_store_directory or data_store_directory, which move the temporary-file directory of the whole process")
   else if B.length b > maxSqlBytes then
     Err (bindingError TooBig "SQL text is longer than 2147483646 bytes")
   else
@@ -344,9 +359,14 @@ openReadOnly path =
   map (conn => Db path (Ref conn)) (openConnection readOnlyFlags path)
 
 {- | Closes the connection. A second `close`, or any call on a closed handle,
-   is `Misuse`. A close that SQLite refuses leaves the handle open. -}
+   is `Misuse`. A close that SQLite refuses leaves the handle open.
+
+   The row charges the file for writing as well as reading: closing a WAL
+   database checkpoints it into the file and removes the `-wal` and `-shm`
+   files, and closing with a transaction open rolls it back. -}
 export
-close : Db p -> <FFI "c/sqlite3", FFI "c/libc"> Result DbError Unit
+close : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Unit
 close (Db _ ref) =
   let conn = !ref
   if conn == 0 then
@@ -359,7 +379,8 @@ close (Db _ ref) =
     else
       Err (errorFrom conn rc)
 
-closeQuietly : Db p -> <FFI "c/sqlite3", FFI "c/libc"> Unit
+closeQuietly : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Unit
 closeQuietly db = match close db
   _ => ()
 
@@ -378,7 +399,7 @@ withDb path body = do
 
 finishWith : Db p ->
   Result DbError a ->
-  <FFI "c/sqlite3", FFI "c/libc"> Result DbError a
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError a
 finishWith db (Err e) =
   closeQuietly db
   Err e
@@ -693,6 +714,53 @@ prepared conn stmt params readOnly = do
 guarded : Bool -> Int -> <FFI "c/sqlite3"> Result DbError Unit
 guarded readOnly stmt = if readOnly then queryGuard stmt else Ok ()
 
+-- # Read-only statements
+
+-- sqlite3_stmt_readonly is true for a statement that writes the file anyway
+-- (PRAGMA optimize stores sqlite_stat1), so `query` and `fold` also run with
+-- `PRAGMA query_only` on, which makes SQLite refuse every write.
+
+isOne : Row -> Bool
+isOne row = match valueAt 0 row
+  Ok (Integer n) => n /= 0
+  _ => False
+
+-- Whether the connection already refuses writes; a program may have set
+-- `query_only` itself, and that setting is not ours to clear.
+refusesWrites : Int -> <FFI "c/sqlite3", FFI "c/libc"> Result DbError Bool
+refusesWrites conn = withOne
+  conn
+  "PRAGMA query_only"
+  (stmt => foldStatement conn stmt False (_ row => isOne row))
+
+-- Runs `k` with writes refused on the connection and puts the setting back on
+-- every path: a statement error, a refusal and a callback's result all come
+-- back through `allowWrites`.
+underQueryOnly : Db p ->
+  Int ->
+  (Unit -> <e> Result DbError a) ->
+  <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError a
+underQueryOnly db conn k = match refusesWrites conn
+  Err e => Err e
+  Ok True => k ()
+  Ok False => do
+    _ <- runScript conn "PRAGMA query_only = 1"
+    allowWrites db (k ())
+
+-- The answer `r`, after the connection takes writes again. A handle closed
+-- meanwhile holds no connection to restore; a restore that fails turns an `Ok`
+-- into its error, so the setting is never left on silently.
+allowWrites : Db p ->
+  Result DbError a ->
+  <FFI "c/sqlite3", FFI "c/libc"> Result DbError a
+allowWrites db r = match connection db
+  Err _ => r
+  Ok conn => afterRestore r (runScript conn "PRAGMA query_only = 0")
+
+afterRestore : Result DbError a -> Result DbError Unit -> Result DbError a
+afterRestore (Ok _) (Err e) = Err e
+afterRestore r _ = r
+
 -- # Counts
 
 rowCount : I64 -> Result DbError Int
@@ -840,7 +908,10 @@ execRows db sql params = do
 {- | Runs one read-only statement that returns columns and answers its rows.
 
    A statement that can write, or that returns no columns (an INSERT, a CREATE,
-   `BEGIN`, `COMMIT`), is `Misuse`: use `exec` or `execRows`. -}
+   `BEGIN`, `COMMIT`), is `Misuse`: use `exec` or `execRows`. The statement
+   also runs with `PRAGMA query_only` on, which is put back afterwards on every
+   path, so a read-only statement that would still write the file
+   (`PRAGMA optimize`) is `ReadOnly`. -}
 export
 query : Db p ->
   String ->
@@ -848,11 +919,14 @@ query : Db p ->
   <FFI "c/sqlite3", FFI "c/libc", FileRead p> Result DbError (List Row)
 query db sql params = do
   conn <- connection db
-  withBound conn sql params True (stmt => collectRows conn stmt)
+  underQueryOnly db conn (_ => withBound conn sql params True (stmt =>
+    collectRows conn stmt))
 
 {- | Folds `f` over the rows of one read-only statement, in order, without
    building the list; the guards of `query` apply. `f` runs after the row is
-   copied out of the statement and may use the same connection. -}
+   copied out of the statement and may read through the same connection; a
+   write it makes there is `ReadOnly`, since the fold runs with `query_only`
+   on. -}
 export
 fold : Db p ->
   String ->
@@ -862,7 +936,8 @@ fold : Db p ->
   <FFI "c/sqlite3", FFI "c/libc", FileRead p | e> Result DbError b
 fold db sql params init f = do
   conn <- connection db
-  withBound conn sql params True (stmt => foldStatement conn stmt init f)
+  underQueryOnly db conn (_ => withBound conn sql params True (stmt =>
+    foldStatement conn stmt init f))
 
 {- | Runs `body` inside `BEGIN IMMEDIATE`: its `Ok` commits and its `Err` rolls
    back and is answered. A COMMIT that fails is rolled back and its error is the
