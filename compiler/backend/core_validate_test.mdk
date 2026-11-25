@@ -118,6 +118,7 @@ import backend.llvm_emit.{
   emitProgramWithVmBridges as llvmVmBridgesChecked,
   emitProgramForVmInterop as llvmVmInteropChecked,
   emitProgramForVmExports as llvmVmExportsChecked,
+  emitPackage as llvmPackageChecked,
   emitProgramRecord as llvmRecordChecked,
   emitProgramGaps as llvmCensusChecked,
   makeEmitInput,
@@ -178,6 +179,10 @@ llvmVmInterop li plan cp = vmText (llvmVmInteropChecked li plan cp)
 
 llvmVmExports : EmitInput -> EmitPlan -> CProgram -> String
 llvmVmExports li plan cp = vmText (llvmVmExportsChecked [] li plan cp)
+
+llvmPackage : EmitInput -> EmitPlan -> CProgram -> String
+llvmPackage li plan cp =
+  vmText (map (emitted => emitted.text) (llvmPackageChecked [] li plan cp))
 
 llvmRecord : EmitInput -> EmitPlan -> CProgram -> (String, List String)
 llvmRecord li plan cp = match llvmRecordChecked li plan cp
@@ -2470,11 +2475,19 @@ globalVictims = [
   "global-main", "global-function", "global-dependency"
 ]
 
+-- The text a route's control emission must hold: a program has an entry point, a
+-- package an initialiser for its export table.
+controlMarker : String -> String
+controlMarker route
+  | route == "llvm-package" = "define void @mdk_vm_export_init"
+  | stringStartsWith "llvm-" route = "define i32 @mdk_program_main"
+  | otherwise = "(module"
+
 emissionRoutes : List String
 emissionRoutes = [
   "llvm-stats", "llvm-strict", "llvm-vm-bridges", "llvm-vm-interop",
-  "llvm-vm-exports", "llvm-record", "llvm-census", "wasm-strict",
-  "wasm-unchecked", "wasm-record", "wasm-census"
+  "llvm-vm-exports", "llvm-package", "llvm-record", "llvm-census",
+  "wasm-strict", "wasm-unchecked", "wasm-record", "wasm-census"
 ]
 
 physicalVictims : List String
@@ -2582,6 +2595,7 @@ rendererRoute "llvm-strict" = "llvm/emitProgram"
 rendererRoute "llvm-vm-bridges" = "llvm/emitProgramWithVmBridges"
 rendererRoute "llvm-vm-interop" = "llvm/emitProgramForVmInterop"
 rendererRoute "llvm-vm-exports" = "llvm/emitProgramForVmExports"
+rendererRoute "llvm-package" = "llvm/emitPackage"
 rendererRoute "llvm-record" = "llvm/emitProgramRecord"
 rendererRoute "llvm-census" = "llvm/emitProgramGaps"
 rendererRoute "wasm-strict" = "wasm/emitProgram"
@@ -2649,6 +2663,7 @@ emissionText route victim =
     "llvm-vm-bridges" => llvmVmBridges li plan cp
     "llvm-vm-interop" => llvmVmInterop li plan cp
     "llvm-vm-exports" => llvmVmExports li plan cp
+    "llvm-package" => llvmPackage li plan cp
     "llvm-record" => fst (llvmRecord li plan cp)
     "llvm-census" => joinNl (llvmCensus li plan cp)
     "wasm-strict" => wasmStrict wi plan cp
@@ -2757,12 +2772,7 @@ test "global route controls emit nonempty modules and gaps remain empty" =
               expectEqual "" (emissionText route "global-valid")
             else
               expectTextContainsAll
-                [
-                  if contains "llvm" route then
-                    "define i32 @mdk_program_main"
-                  else
-                    "(module",
-                ]
+                [controlMarker route]
                 (emissionText route "global-valid"),
           ))
           (emissionRoutes ++ ["playground"]))
@@ -3203,12 +3213,7 @@ test "explicit raw and checked Float protocol controls emit nonempty modules in 
                   expectEqual "" (emissionText route victim)
                 else
                   expectTextContainsAll
-                    [
-                      if stringStartsWith "llvm-" route then
-                        "define i32 @mdk_program_main"
-                      else
-                        "(module",
-                    ]
+                    [controlMarker route]
                     (emissionText route victim),
               ))
               ["manifest-raw", "manifest-host", "manifest-valid"])
@@ -3320,12 +3325,7 @@ test "constructor-fact passing neighbors produce text and empty gap censuses" =
               expectEqual "" (emissionText route "ctor-valid")
             else
               expectTextContainsAll
-                [
-                  if contains "llvm" route then
-                    "define i32 @mdk_program_main"
-                  else
-                    "(module",
-                ]
+                [controlMarker route]
                 (emissionText route "ctor-valid"),
           ))
           emissionRoutes)
@@ -3449,12 +3449,7 @@ test "impl partition passing neighbor emits on both renderers" =
               expectEqual "" (emissionText route "group-valid")
             else
               expectTextContainsAll
-                [
-                  if contains "llvm" route then
-                    "define i32 @mdk_program_main"
-                  else
-                    "(module",
-                ]
+                [controlMarker route]
                 (emissionText route "group-valid"),
           ))
           emissionRoutes)

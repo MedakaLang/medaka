@@ -1,0 +1,38 @@
+import string as S
+import map as M
+
+-- Definitions spelled like library ones the program also uses: a function like
+-- string.lines, a type like map.Map, a constructor like regex's type Node, a function
+-- like core's count. Each prints beside its library namesake.
+lines : String -> List String
+lines s = ["user", s]
+
+count : Int -> Int
+count n = n + 1000
+
+data Map = Map Int String | Empty
+
+data Tree = Node Int Tree Tree | Leaf
+
+depth : Tree -> Int
+depth Leaf = 0
+depth (Node _ l r) = 1 + max (depth l) (depth r)
+
+theirs : M.Map Int String -> String
+theirs M.Tip = "library tip"
+theirs (M.Bin n _ _ _ _) = "library bin \{n}"
+
+mine : Map -> String
+mine Empty = "user empty"
+mine (Map n s) = "user map \{n} \{s}"
+
+main =
+  println (S.join "," (lines "x"))
+  println (S.join "," (S.lines "a\nb"))
+  println (theirs (M.fromList []))
+  println (theirs (M.fromList [(1, "a"), (2, "b")]))
+  println (mine Empty)
+  println (mine (Map 3 "c"))
+  println (display (depth (Node 1 (Node 2 Leaf Leaf) Leaf)))
+  println (display (count 5))
+  println (display (length (filter (> 1) [1, 2, 3])))

@@ -1,4 +1,5 @@
 #include "vm/exports.h"
+#include "vm/package.h"
 #include "vm/value.h"
 #include "vm/number.h"
 #include "vm/opcodes.h"
@@ -10,10 +11,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifdef MDK_SPLIT_PACKAGE
+/* The compiled package: its digest, export table and module initialisers. */
+extern const mdk_vm_package mdk_pkg;
+#else
 /* The table and initialiser come from the compiled native half. */
 extern const mdk_vm_native_export mdk_vm_export_table[];
 extern const size_t mdk_vm_export_count;
 extern void mdk_vm_export_init(void);
+#endif
 extern void mdk_set_args(int argc, char **argv);
 extern long long mdk_args(long long);
 extern long long mdk_float_to_string(double);
@@ -38,10 +44,15 @@ int mdk_program_main(int argc, char **argv) {
   unsigned char *bytes = malloc((size_t)length + 1);
   if (!bytes || fread(bytes, 1, (size_t)length, file) != (size_t)length) return 65;
   fclose(file);
-  mdk_vm_export_init();
   mdk_vm_fault fault;
+#ifdef MDK_SPLIT_PACKAGE
+  /* mdk_vm_initialize runs the initialisers of the modules the object needs. */
+  mdk_vm_program *program = mdk_vm_load_with_package(bytes, (size_t)length, &mdk_pkg, &fault);
+#else
+  mdk_vm_export_init();
   mdk_vm_program *program = mdk_vm_load_with_exports(
     bytes, (size_t)length, mdk_vm_export_table, mdk_vm_export_count, &fault);
+#endif
   free(bytes);
   if (!program) {
     fprintf(stderr, "load: %s at %u:%zu\n", fault.reason, fault.function, fault.offset);

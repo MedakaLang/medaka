@@ -59,6 +59,8 @@ public export data BytecodeObject = BytecodeObject {
   isaVersion : Int,
   nativeAbiVersion : Int,
   moduleName : String,
+  package : Option String,
+  needs : List String,
   constants : List Constant,
   references : List Reference,
   functions : List FunctionCode,
@@ -72,7 +74,7 @@ public export data ObjectFault =
 
 export
 formatVersion : Int
-formatVersion = 5
+formatVersion = 6
 
 numberTag : NumberKind -> Int
 numberTag IntBits = 0
@@ -271,13 +273,21 @@ readSite = defer
         deferPure (SourceSite file line column endLine endColumn)
     _ => BP.failWith "unknown source site tag"
 
-readInitializer : BP.ByteParser (Option Int)
-readInitializer = defer
+-- An optional field: tag 0 for none, tag 1 then the [payload]; [fault] is the
+-- failure for any other tag.
+readTagged : BP.ByteParser a -> String -> BP.ByteParser (Option a)
+readTagged payload fault = defer
   tag <- BP.anyByte
   match u8ToInt tag
     0 => deferPure None
-    1 => deferMap Some readWord
-    _ => BP.failWith "invalid initializer tag"
+    1 => deferMap Some payload
+    _ => BP.failWith fault
+
+readInitializer : BP.ByteParser (Option Int)
+readInitializer = readTagged readWord "invalid initializer tag"
+
+readPackage : BP.ByteParser (Option String)
+readPackage = readTagged readText "invalid package tag"
 
 readObject : BP.ByteParser BytecodeObject
 readObject = defer
@@ -292,6 +302,8 @@ readObject = defer
     isa <- readWord
     abi <- readWord
     moduleName <- readText
+    package <- readPackage
+    needs <- readList 4 readText
     constants <- readList 1 readConstant
     references <- readList 5 readReference
     functions <- readList 20 readFunction
@@ -302,6 +314,8 @@ readObject = defer
         isa
         abi
         moduleName
+        package
+        needs
         constants
         references
         functions
@@ -468,13 +482,22 @@ writeSite builder (SourceSite file line column endLine endColumn) = do
   writeWord builder endLine
   writeWord builder endColumn
 
-writeInitializer : BB.Builder -> Option Int -> Result ObjectFault Unit
-writeInitializer builder None =
+writeTagged : (BB.Builder -> a -> Result ObjectFault Unit) ->
+  BB.Builder ->
+  Option a ->
+  Result ObjectFault Unit
+writeTagged _ builder None =
   writeTag builder 0
   Ok ()
-writeInitializer builder (Some index) =
+writeTagged write builder (Some value) =
   writeTag builder 1
-  writeWord builder index
+  write builder value
+
+writeInitializer : BB.Builder -> Option Int -> Result ObjectFault Unit
+writeInitializer = writeTagged writeWord
+
+writePackage : BB.Builder -> Option String -> Result ObjectFault Unit
+writePackage = writeTagged writeText
 
 export
 encodeObject : BytecodeObject -> Result ObjectFault B.Bytes
@@ -485,6 +508,8 @@ encodeObject object = do
   writeWord builder object.isaVersion
   writeWord builder object.nativeAbiVersion
   writeText builder object.moduleName
+  writePackage builder object.package
+  writeList builder (writeText builder) object.needs
   writeList builder (writeConstant builder) object.constants
   writeList builder (writeReference builder) object.references
   writeList builder (writeFunction builder) object.functions

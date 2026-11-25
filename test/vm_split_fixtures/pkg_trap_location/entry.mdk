@@ -1,0 +1,10 @@
+import array.{fromList, blit}
+
+-- The panic is raised inside stdlib/array.mdk, which is package code in package
+-- mode: stderr names that file and position, as the whole-native build's does.
+main =
+  println "before"
+  let src = fromList [1, 2, 3]
+  let dst = fromList [0, 0]
+  let _ = blit src 0 dst 0 3
+  println "after"

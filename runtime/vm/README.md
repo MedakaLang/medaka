@@ -189,6 +189,26 @@ The embedding host still supplies the export table with matching value-layout
 and package identities; native stdlib package assembly is not implemented.
 This protocol does not change the native ABI or bytecode format.
 
+Object format 6 writes two header fields directly after the module name: an option
+tag byte with the digest text of the package the object was compiled against, then a
+word count and that many module-id texts (the library modules the program needs, in
+the order it lists them). The loader reads them before it resolves a reference.
+`mdk_vm_load_with_package(bytes, length, package, fault)` (`package.h`) links against
+`package->exports` as `mdk_vm_load_with_exports` does, after two checks: the object's
+digest is present and equals `package->digest` (the message names both digests), and
+every needed name is a `package->modules` name (the message names the missing one).
+`mdk_vm_load` and `mdk_vm_load_with_exports` refuse an object that names a package.
+An object that names no package and needs no module loads through all three entries
+as before; needs without a package are malformed. Loading executes no code.
+`mdk_vm_initialize` first runs the `init` of each needed module that has not run for
+that package record, in the package's module order (not the object's), skipping a
+NULL `init`, and then the program's own initializer. The record of what has run is
+per process and keyed by the package's address, so a second object loaded against the
+same package runs nothing already run. A module the object does not need is never
+initialised. The package record, its tables and its init functions must outlive every
+program loaded against it, and initialization needs the exclusive ownership
+`mdk_vm_initialize` already requires.
+
 PAPs copy supplied words into the native `[-1, original closure, count, args...]`
 layout. Reapplication flattens saved arguments before newly supplied arguments.
 Surplus arguments live in scanned stack segments owned by explicit apply

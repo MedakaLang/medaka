@@ -26,7 +26,7 @@ static void number(object *o, unsigned kind, uint64_t bits) {
 }
 static object fixture(const char *key, unsigned kind, uint64_t value) {
   object o = {{'M','D','K','B'}, 4, 0};
-  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION); text(&o, "sample");
+  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION); text(&o, "sample"); byte(&o, 0); word(&o, 0);
   word(&o, 1); number(&o, kind, value);
   word(&o, 1); byte(&o, 2); text(&o, key);
   word(&o, 1); text(&o, "main"); word(&o, 0); word(&o, 0); word(&o, 0); word(&o, 19);

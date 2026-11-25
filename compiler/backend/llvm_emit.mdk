@@ -271,8 +271,8 @@ import types.private_mangle.{hashName}
 import backend.impl_groups.{ImplClauseGroup(..)}
 import backend.global_plan.{ModuleInit(..), initialisedModules}
 import backend.package_plan.{
-  PackageBinding, PackageBindingKind(..), PackageInstance, planPackage,
-  exportRowsFor, instanceRowsFor
+  PackageBinding, PackageBindingKind(..), PackageInstance, PackagePlan(..),
+  planPackage, exportRowsFor, instanceRowsFor
 }
 import backend.emit_plan.{
   EmitPlan(..),
@@ -701,6 +701,9 @@ data EmitInputData = EmitInputData {
   runtimeExterns : RuntimeExternDomain,
   -- the top-level functions `@noinline` marks (`withNoInlineFns`)
   noInlineFns : OrdMap Unit,
+  -- a library package has no program `main`: `emitPackage` sets this, so no
+  -- `main` body is resolved and no `@mdk_program_main` is defined
+  noMain : Bool,
 }
 
 -- The constructor is intentionally private: callers supply raw declaration facts
@@ -725,6 +728,7 @@ makeEmitInput requirement domain ctorFieldTypes emitHalf preludeBinds preludeImp
   srcName = srcName,
   runtimeExterns = domain,
   noInlineFns = omEmpty,
+  noMain = False,
 }
 
 -- The input with the top-level functions a `@noinline` attribute marks, by bind
@@ -11794,11 +11798,13 @@ gDispLabel m = "gdisp_" ++ m
 -- nothing for any other member.
 emitGDispFor : Emit -> DispGroup -> String -> Unit
 emitGDispFor e grp name =
-  if dispRootOf grp == name then
-    tmcGroupMarkers e name (dispMembersOf grp)
+  if hasGroupDefine grp name then
+    if dispRootOf grp == name then tmcGroupMarkers e name (dispMembersOf grp)
     emitGDispGroup e grp name
-  else if contains name (dispEntriesOf grp) then
-    emitGDispGroup e grp name
+
+hasGroupDefine : DispGroup -> String -> Bool
+hasGroupDefine grp name =
+  dispRootOf grp == name || contains name (dispEntriesOf grp)
 
 -- emit the whole group define as `@mdk_<entry>` with the entry member's real
 -- params, starting at that member's block.  U = max member arity shared slots;
@@ -14137,7 +14143,10 @@ runStrictEmissionBridges bridges extra e input plan groups implEntries =
   -- half is a library with no entry point (issue #118).  `main`'s body is
   -- resolved first, so a program with no `main` reports that (#1334).
   let mainRhs =
-    if input.emitHalf == emitHalfPrelude then None else Some (mainBody e groups)
+    if input.emitHalf == emitHalfPrelude || input.noMain then
+      None
+    else
+      Some (mainBody e groups)
   emitModuleInits e (initialisedModules plan.globalInit) groups
   let _ = match mainRhs
     Some rhs => emitProgramMain e plan groups rhs
@@ -14243,6 +14252,106 @@ emitProgramForVmExports libs input plan cp = do
     input
     plan
     cp
+
+-- What `emitPackage` wrote: the module text, the package plan restricted to the
+-- rows of its export table, and for each library module the symbol of its
+-- C-callable initialiser (`None`: the module has no values).
+public export data PackageEmission = PackageEmission {
+  text : String,
+  plan : PackagePlan,
+  initialisers : List (String, Option String),
+}
+
+-- The library package of the modules `libs`, in initialisation order: no program
+-- `main` and no `@mdk_program_main`, the export table of every binding and
+-- instance the module defines a symbol for, and one initialiser per module with
+-- values (`packageInitSymbol` names the one at position k of `libs`).
+export
+emitPackage : List String ->
+  EmitInput ->
+  EmitPlan ->
+  CProgram ->
+  Result String PackageEmission
+emitPackage libs input plan cp = do
+  package <- if isEmpty libs then
+    Ok (PackagePlan [] [] [] [])
+  else
+    mapErr (joinWith "; ") (planPackage plan cp)
+  let rows =
+    filter
+      (row =>
+        optionOr
+          True
+          (map
+            (grp => hasGroupDefine grp row.coreName)
+            (dispGroupOf plan.dispGroups row.coreName)))
+      (exportRowsFor libs package)
+  let instances = instanceRowsFor libs package
+  let inits = packageInitialisers libs plan
+  text <- emitVmProgram
+    True
+    []
+    (e =>
+      emitExportTable e libs rows instances plan
+      emitPackageInits e inits)
+    { input | noMain = True }
+    plan
+    cp
+  Ok
+    (PackageEmission
+      text
+      PackagePlan {
+        bindings = rows,
+        methods = package.methods,
+        initializers = package.initializers,
+        instances = instances,
+      }
+      inits)
+
+packageInitSymbol : Int -> String
+packageInitSymbol k = "mdk_pkg_init_\{intToString k}"
+
+packageInitialisers : List String -> EmitPlan -> List (String, Option String)
+packageInitialisers libs plan =
+  packageInitialisersFrom
+    0
+    (map (row => row.module) (initialisedModules plan.globalInit))
+    libs
+
+packageInitialisersFrom : Int ->
+  List String ->
+  List String ->
+  List (String, Option String)
+packageInitialisersFrom _ _ [] = []
+packageInitialisersFrom k initialised (m :: rest) =
+  (m, if elem m initialised then Some (packageInitSymbol k) else None)
+    :: packageInitialisersFrom (k + 1) initialised rest
+
+emitPackageInits : Emit -> List (String, Option String) -> Unit
+emitPackageInits e inits =
+  each
+    (pair => match pair
+      (m, Some sym) =>
+        let _ = beginDefine e
+        defineHeaderAs
+          e
+          "define"
+          TopLevelDefine
+          sym
+          (FuncProto CCall "void" [] "")
+        emit e "entry:"
+        emit
+          e
+          ("  "
+            ++ directCall
+              e
+              (Generated (LN.llvmName (LN.LModuleInit m)))
+              "void"
+              [])
+        emit e "  ret void"
+        closeDefine e
+      (_, None) => ())
+    inits
 
 emitExportTable : Emit ->
   List String ->

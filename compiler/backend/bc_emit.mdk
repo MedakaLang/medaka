@@ -805,6 +805,8 @@ emitObjectWith whole nativeNames importedKeys requirement moduleName (cp@(CProgr
               isaVersion
               abiVersion
               moduleName
+              None
+              []
               (orderedConstants state)
               (reverse !state.references)
               (M.values !state.functions)

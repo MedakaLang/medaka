@@ -1,6 +1,7 @@
 import backend.bc_emit_state.{EmitFault(..), EmitState, reference}
 import backend.bc_frames.{layoutFunction}
 import backend.bc_object.{Reference(..)}
+import backend.package_plan.{bindingKind, PackageBindingKind(..)}
 import frontend.ast.{Pat(..), RecPatField(..), Route(..)}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CGuard(..), CImplBody(..),
@@ -11,7 +12,7 @@ import ir.core_ir.{
 import ir.core_walk.{foldExpr}
 import map as M
 import set as Elems
-import list.{reverse}
+import list.{reverse, partition}
 import string as S
 import support.ordmap.{omLookup}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
@@ -94,6 +95,148 @@ nativeNamesOwnedBy libs facts binds =
         [])
     binds
 
+-- What a program does with the library bindings its Core holds, against a
+-- package that exports some rows. [natives] are linked by reference; [refused]
+-- names each library binding the package lacks that code left in bytecode
+-- calls; [held] counts the library bindings that stay in bytecode.
+public export data LibraryLinks = LibraryLinks {
+  natives : List String,
+  refused : List String,
+  held : HeldInBytecode,
+}
+
+-- The library bindings that stay in bytecode, by class: a compiler-made
+-- wrapper whose local name no source can spell, specialised copies and lifted
+-- locals of library functions, a library function nothing retained calls, and
+-- a library function the package has but this program cannot link by
+-- reference.
+public export data HeldInBytecode = HeldInBytecode {
+  synthesized : Int,
+  specialised : Int,
+  lifted : Int,
+  dead : Int,
+  kept : Int,
+}
+
+data LinkVerdict =
+  | Linked String
+  | Refused String
+  | Synthesized
+  | Specialised
+  | Lifted
+  | Dead
+  | Kept
+  deriving (Eq)
+
+-- [missing] answers the package's side: the messages for one wanted row
+-- (owner, name, physical arity), empty when the package exports it so.
+export
+classifyLibraryBindings : List String ->
+  ((String, String, Int) -> List String) ->
+  CProgram ->
+  LibraryLinks
+classifyLibraryBindings libs missing (program@(CProgram binds _ _ _ _ facts)) =
+  let referrers =
+    fold
+      (acc (referrer, ref) =>
+        if M.has ref acc then acc else M.set ref referrer acc)
+      empty
+      (retainedRefPairs libs program)
+  let verdicts =
+    flatMap (bind => libraryVerdict libs missing facts referrers bind) binds
+  let (natives, refused) = linkedAndRefused verdicts
+  LibraryLinks {
+    natives = natives,
+    refused = refused,
+    held = HeldInBytecode {
+      synthesized = count (== Synthesized) verdicts,
+      specialised = count (== Specialised) verdicts,
+      lifted = count (== Lifted) verdicts,
+      dead = count (== Dead) verdicts,
+      kept = count (== Kept) verdicts,
+    },
+  }
+
+-- The names linked by reference and the messages of the refused bindings.
+linkedAndRefused : List LinkVerdict -> (List String, List String)
+linkedAndRefused [] = ([], [])
+linkedAndRefused (verdict :: rest) =
+  let (linked, refused) = linkedAndRefused rest
+  match verdict
+    Linked name => (name :: linked, refused)
+    Refused message => (linked, message :: refused)
+    _ => (linked, refused)
+
+libraryVerdict : List String ->
+  ((String, String, Int) -> List String) ->
+  DeclFacts ->
+  M.Map String String ->
+  CBind ->
+  List LinkVerdict
+libraryVerdict libs missing facts referrers (CBind name clauses _ _) =
+  match originOf facts name
+    Some (ModuleOrigin mid source) =>
+      if not (isLibrary libs mid) then
+        []
+      else match bindingKind name clauses
+        Err faults =>
+          if startsWithDigit source then
+            [Synthesized]
+          else
+            [Refused (S.join "; " faults)]
+        Ok kind =>
+          let defects = missing (mid, source, rowArity kind)
+          if isEmpty defects then
+            [if acceptedShape facts name clauses then Linked name else Kept]
+          else if startsWithDigit source then
+            [Synthesized]
+          else match M.get name referrers
+            Some referrer =>
+              [Refused "\{S.join "; " defects}, referenced by \{referrer}"]
+            None => [Dead]
+    Some (GeneratedOrigin _ _) => match libraryCopy libs facts name
+      Some "dictionary-worker" => [Specialised]
+      Some _ => [Lifted]
+      None => []
+    _ => []
+
+-- The arity a package row records for a binding of this kind.
+rowArity : PackageBindingKind -> Int
+rowArity (PackageFunction arity) = arity
+rowArity PackageGlobal = 0
+
+-- The family of a copy of a library binding that stays in bytecode, a
+-- `dictionary-worker` or a `lifted-local`.
+libraryCopy : List String -> DeclFacts -> String -> Option String
+libraryCopy libs facts name = match originOf facts name
+  Some (GeneratedOrigin family _) => do
+    mid <- generatedSource facts family name
+    if isLibrary libs mid
+      && elem family ["dictionary-worker", "lifted-local"] then
+      Some family
+    else
+      None
+  _ => None
+
+startsWithDigit : String -> Bool
+startsWithDigit name =
+  let chars = S.toChars name
+  arrayLength chars > 0 && S.isDigit (arrayGetUnsafe 0 chars)
+
+-- The types of [libs] that constructors in the program's Core belong to.
+export
+libraryTypeNames : List String -> CProgram -> List String
+libraryTypeNames libs (CProgram _ _ ctorTypes _ _ facts) =
+  toList
+    (Elems.fromList
+      (flatMap
+        ((ctor, ty) =>
+          if isLibrary libs (optionOr "" (constructorModule facts ty ctor)) then
+            [ty]
+          else
+            [])
+        ctorTypes))
+
 acceptedShape : DeclFacts -> String -> List CClause -> Bool
 acceptedShape facts name clauses = match layoutFunction clauses
   Ok frame =>
@@ -146,18 +289,57 @@ censusBlockers libs program =
     (item => item.rule == "C5" || elem item.key refs)
     (censusItems libs program)
 
+-- Each name code that stays in bytecode mentions, with the binding or instance
+-- key that mentions it: code outside L, and the copies of library bindings that
+-- such code reaches, transitively. A copy nothing retained reaches is dead.
+retainedRefPairs : List String -> CProgram -> List (String, String)
+retainedRefPairs libs (program@(CProgram binds _ _ _ _ facts)) =
+  let copies =
+    flatMap
+      ((CBind name clauses _ _) =>
+        if isSome (libraryCopy libs facts name) then
+          [(name, clausesRefs clauses)]
+        else
+          [])
+      binds
+  reachCopies (outsideRefPairs libs program) copies
+
+-- [pairs] and, below them, the references of each pending copy a name in
+-- [pairs] mentions, and so on until no further copy is mentioned.
+reachCopies : List (String, String) ->
+  List (String, List String) ->
+  List (String, String)
+reachCopies pairs pending =
+  let reached = Elems.fromList (map snd pairs)
+  let (hit, rest) = partition ((name, _) => Elems.has name reached) pending
+  pairs
+    ++ (if isEmpty hit then
+      []
+    else
+      reachCopies
+        (flatMap ((name, refs) => map (ref => (name, ref)) refs) hit)
+        rest)
+
 -- Every name code outside L mentions: bindings, instance keys and constructors.
 outsideRefs : List String -> CProgram -> List String
-outsideRefs libs (CProgram binds _ _ impls _ facts) =
+outsideRefs libs program = map snd (outsideRefPairs libs program)
+
+-- Each name code outside L mentions with the binding or instance key that
+-- mentions it.
+outsideRefPairs : List String -> CProgram -> List (String, String)
+outsideRefPairs libs (CProgram binds _ _ impls _ facts) =
   flatMap
-      ((bind@(CBind _ clauses _ _)) =>
-        if bindOutside libs facts bind then clausesRefs clauses else [])
+      ((bind@(CBind name clauses _ _)) =>
+        if bindOutside libs facts bind then
+          map (ref => (name, ref)) (clausesRefs clauses)
+        else
+          [])
       binds
     ++ flatMap
       (entry =>
         if implOutside libs facts entry then
           let (pats, body) = entryParts entry
-          clausesRefs [CClause pats body]
+          map (ref => (entryKey entry, ref)) (clausesRefs [CClause pats body])
         else
           [])
       impls

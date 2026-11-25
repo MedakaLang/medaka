@@ -32,7 +32,7 @@ static void function(object *o, char id, unsigned arity, const unsigned char *co
 static object fixture(void) {
   object o = {{'M', 'D', 'K', 'B'}, 4, 0, 0, 0, 0};
   word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
-  name(&o, "m", 1);
+  name(&o, "m", 1); o.data[o.n++] = 0; word(&o, 0);
   word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0; word(&o, 42); word(&o, 0);
   word(&o, 3);
   o.data[o.n++] = 0; word(&o, 1); /* method function */
@@ -189,7 +189,7 @@ fail:
 int vm_dictionary_null(void) {
   object o = {{'M', 'D', 'K', 'B'}, 4, 0, 0, 0, 0};
   word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
-  name(&o, "m", 1); word(&o, 0); word(&o, 0); word(&o, 1);
+  name(&o, "m", 1); o.data[o.n++] = 0; word(&o, 0); word(&o, 0); word(&o, 0); word(&o, 1);
   const unsigned char code[] = {MDK_BC_NULL_DICT, MDK_BC_DICT_SLOT, 0, 0, 0, 0, MDK_BC_RETURN};
   function(&o, 'e', 0, code, sizeof(code));
   word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0;

@@ -1,0 +1,186 @@
+import backend.package_interface.{
+  PackageInterface(..), encodeInterface, decodeInterface, interfaceDigest,
+  missingExports
+}
+import backend.package_identity.{PackageIdentity(..)}
+import backend.package_identity_sexp.{encodePackageIdentity}
+import backend.package_plan.{
+  PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
+  PackageInstance(..)
+}
+import backend.package_plan_test.{expected, instanceFixture}
+import backend.runtime_layout.{abiVersion}
+import support.ordmap.{omEmpty, omInsert}
+import string.{replaceOnce, take}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectErrContains,
+  expectFalse, expectNotEqual, expectOkThen, expectTextContainsAll, expectTrue
+}
+
+fixtureIdentity : PackageIdentity
+fixtureIdentity = PackageIdentity {
+  fingerprint = "fp-one",
+  abi = abiVersion,
+  types = omInsert "B" 2 (omInsert "A" 1 omEmpty),
+  files = omInsert "f.mdk" 1 omEmpty,
+  typeHigh = 2,
+  fileHigh = 1,
+}
+
+-- Every field of the plan is non-empty: function and global rows, method
+-- pairs, initializers and instances.
+fixturePlan : PackagePlan
+fixturePlan =
+  PackagePlan
+    expected.bindings
+    instanceFixture.methods
+    expected.initializers
+    instanceFixture.instances
+
+fixtureModules : List String
+fixtureModules = ["a", "b", "c"]
+
+fixture : PackageInterface
+fixture = PackageInterface fixtureIdentity fixtureModules fixturePlan
+
+withPlan : PackagePlan -> PackageInterface
+withPlan plan = PackageInterface fixtureIdentity fixtureModules plan
+
+reordered : PackageInterface
+reordered = withPlan { fixturePlan | initializers = ["b", "a"] }
+
+-- The text [bad] is refused with a message that names [reason]; [bad] itself
+-- failing to be built is not a refusal.
+refused : String -> Result String String -> Expectation
+refused reason (Ok bad) = decodedWith reason bad
+refused _ (Err e) = expectEqual "an edited text" e
+
+-- Decoding [text] is refused with a message that names [reason].
+decodedWith : String -> String -> Expectation
+decodedWith reason text =
+  expectErrContains reason (map (_ => ()) (decodeInterface text))
+
+test "an interface round trips through its text with every field intact" =
+  expectOkThen
+    (back => expectAll [
+      expectEqual fixture.modules back.modules,
+      expectEqual fixture.plan back.plan,
+      expectEqual
+        (encodePackageIdentity fixtureIdentity)
+        (encodePackageIdentity back.identity),
+      expectEqual (encodeInterface fixture) (encodeInterface back),
+      expectEqual (interfaceDigest fixture) (interfaceDigest back),
+    ])
+    (decodeInterface (encodeInterface fixture))
+
+test "the fixture exercises every row kind of the plan" = expectAll [
+  expectTrue (any (b => b.kind == PackageGlobal) fixture.plan.bindings),
+  expectTrue (any (b => b.kind == PackageFunction 2) fixture.plan.bindings),
+  expectFalse (isEmpty fixture.plan.methods),
+  expectFalse (isEmpty fixture.plan.initializers),
+  expectFalse (isEmpty fixture.plan.instances),
+  expectTrue (length fixture.modules >= 2),
+]
+
+test "a damaged text is refused" =
+  let text = encodeInterface fixture
+  expectEach [
+    (
+      "one byte of the body edited",
+      refused "integrity failure" (replaceOnce "fp-one" "fp-onf" text),
+    ),
+    (
+      "new body under the old digest",
+      refused
+        "integrity failure"
+        (replaceOnce
+          (interfaceDigest reordered)
+          (interfaceDigest fixture)
+          (encodeInterface reordered)),
+    ),
+    (
+      "truncated",
+      decodedWith "unbalanced open paren" (take (stringLength text - 1) text),
+    ),
+    ("empty", decodedWith "empty input" ""),
+  ]
+
+firstInstance : (PackageInstance -> PackageInstance) -> PackageInterface
+firstInstance f = match fixturePlan.instances
+  i :: rest => withPlan { fixturePlan | instances = f i :: rest }
+  [] => fixture
+
+widened : PackageBinding -> PackageBinding
+widened b = match b.kind
+  PackageFunction n => { b | kind = PackageFunction (n + 1) }
+  PackageGlobal => b
+
+test "the digest moves with every part of the interface" =
+  let d = interfaceDigest fixture
+  expectAll [
+    expectEqual d (interfaceDigest (withPlan fixturePlan)),
+    expectEach
+      (map
+        ((name, other) => (name, expectNotEqual d (interfaceDigest other)))
+        [
+          (
+            "binding arity",
+            withPlan { fixturePlan |
+              bindings = map widened fixturePlan.bindings,
+            },
+          ),
+          (
+            "instance supers",
+            firstInstance ((i : PackageInstance) => { i |
+              supers = i.supers + 1,
+            }),
+          ),
+          (
+            "instance requirements",
+            firstInstance ((i : PackageInstance) => { i |
+              requirements = i.requirements + 1,
+            }),
+          ),
+          (
+            "instance slots",
+            firstInstance ((i : PackageInstance) => { i | slots = i.slots + 1 }),
+          ),
+          (
+            "identity fingerprint",
+            PackageInterface
+              ({ fixtureIdentity | fingerprint = "fp-two" })
+              fixtureModules
+              fixturePlan,
+          ),
+          (
+            "module order",
+            PackageInterface fixtureIdentity ["b", "a", "c"] fixturePlan,
+          ),
+          (
+            "added module",
+            PackageInterface fixtureIdentity ("d" :: fixtureModules) fixturePlan,
+          ),
+        ]),
+  ]
+
+test "missingExports names each absent or mismatched row once" =
+  let one =
+    wanted needle => expectAll [
+      expectEqual 1 (length (missingExports fixture wanted)),
+      expectTextContainsAll
+        [needle]
+        (stringJoin "|" (missingExports fixture wanted)),
+    ]
+  expectAll [
+    expectEqual
+      []
+      (missingExports fixture [
+        ("a", "answer", 1),
+        ("a", "seed", 0),
+        ("b", "answer", 2),
+      ]),
+    one [("a", "nothing", 1)] "a.nothing",
+    one [("b", "answer", 1)] "b.answer",
+    one [("a", "answer", 0)] "a.answer",
+    one [("a", "seed", 1)] "a.seed",
+  ]

@@ -626,6 +626,23 @@ checkFunctionNames entries = go 0 entries empty
         "duplicate function identity"
       go (index + 1) rest (M.set (entry : FunctionCode).name () seen)
 
+checkNeeds : Int ->
+  List String ->
+  M.Map String Unit ->
+  Result ValidationFault Unit
+checkNeeds _ [] _ = Ok ()
+checkNeeds index (name :: rest) seen = do
+  require (-1) index (identityValid name) "invalid required module"
+  require (-1) index (not (M.has name seen)) "duplicate required module"
+  checkNeeds (index + 1) rest (M.set name () seen)
+
+checkPackage : Option String -> List String -> Result ValidationFault Unit
+checkPackage None needs =
+  require (-1) 0 (isEmpty needs) "required modules without a package"
+checkPackage (Some digest) needs = do
+  require (-1) 0 (identityValid digest) "invalid package digest"
+  checkNeeds 0 needs empty
+
 checkFunction : Tables -> Int -> FunctionCode -> Result ValidationFault Unit
 checkFunction tables owner entry = do
   require owner 0 (identityValid entry.name) "invalid function identity"
@@ -666,6 +683,7 @@ validateObject object = do
     (object.nativeAbiVersion == abiVersion)
     "incompatible native ABI"
   require (-1) 0 (identityValid object.moduleName) "invalid module identity"
+  checkPackage object.package object.needs
   let switches = A.fromList (map switchEdges object.constants)
   let inputSize =
     1

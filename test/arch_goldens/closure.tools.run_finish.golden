@@ -32,6 +32,9 @@ backend.llvm_symbol_names
 backend.llvm_symbols
 backend.native_call_plan
 backend.package_identity
+backend.package_identity_sexp
+backend.package_interface
+backend.package_plan
 backend.runtime_c_abi
 backend.runtime_layout
 backend.trmc_analysis

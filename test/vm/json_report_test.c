@@ -26,7 +26,7 @@ static void word(unsigned char *b, size_t *n, uint32_t v) { for (int i = 0; i < 
 static void blob(unsigned char *b, size_t *n, const char *s, size_t len) { word(b, n, (uint32_t)len); memcpy(b + *n, s, len); *n += len; }
 static long long fixture(int mode, int initializer) {
   unsigned char b[512] = {'M','D','K','B'}; size_t n = 4;
-  word(b, &n, MDK_BCO_FORMAT_VERSION); word(b, &n, MDK_BC_ISA_VERSION); word(b, &n, MDK_ABI_VERSION); blob(b, &n, "m", 1);
+  word(b, &n, MDK_BCO_FORMAT_VERSION); word(b, &n, MDK_BC_ISA_VERSION); word(b, &n, MDK_ABI_VERSION); blob(b, &n, "m", 1); byte(b, &n, 0); word(b, &n, 0);
   word(b, &n, 2); byte(b, &n, 0); byte(b, &n, 0); word(b, &n, mode == 3 ? 7 : mode == 2 ? 0 : 1); word(b, &n, 0);
   byte(b, &n, 1); const char msg[] = {1,'q','"','\n','\\'}; blob(b, &n, msg, sizeof(msg));
   word(b, &n, mode == 0 ? 0 : 1);

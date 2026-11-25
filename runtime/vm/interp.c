@@ -7,6 +7,7 @@
 #include "number.h"
 #include "dictionary.h"
 #include "constructor.h"
+#include "package.h"
 #include "../medaka_runtime.h"
 #include <gc.h>
 #include <limits.h>
@@ -848,9 +849,13 @@ int mdk_vm_initialize(mdk_vm_program *program, mdk_vm_limits limits, mdk_vm_faul
     return mdk_vm_error(fault, program->initializer, 0, "VM initialization is running or failed");
   program->init_state = MDK_VM_INITIALIZING;
   mdk_vm_result result = {0};
-  int ok = execute(program, program->initializer, 0, NULL, 0, limits, &result, fault);
-  if (ok && result.value != 1)
-    ok = mdk_vm_error(fault, program->initializer, 0, "initializer did not return Unit");
+  int ok = 1;
+  mdk_vm_package_initialize(program->library, program->needed, program->needed_count);
+  if (program->initializer != UINT32_MAX) {
+    ok = execute(program, program->initializer, 0, NULL, 0, limits, &result, fault);
+    if (ok && result.value != 1)
+      ok = mdk_vm_error(fault, program->initializer, 0, "initializer did not return Unit");
+  }
   for (uint32_t i = 0; ok && i < program->reference_count; ++i)
     if (program->references[i].global && !program->references[i].global->written)
       ok = mdk_vm_error(fault, program->initializer, 0, "initializer left a global unset");
