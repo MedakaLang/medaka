@@ -2,17 +2,22 @@
    entries it builds on, run by `xcrypto/test/constant_time_prf_test.mdk`
    under `testkit.ct_audit`.
 
-   The shared secret is a public pattern computed here and tainted byte by
-   byte with `ctTaint`, so the master secret, the key block and every value
+   The X25519 private key is a public pattern computed here and tainted byte
+   by byte with `ctTaint`, so the shared secret `lib.key_share.shared` makes
+   of it with a public peer, the master secret, the key block and every value
    derived from them carry the taint. The session hash, the randoms, the
    transcript hashes, the received tags and the expected bytes of each verdict
-   are public. The shared secret is the one of `prf_test.mdk`'s fixed inputs,
-   so the expected bytes written here are the ones Python's P_SHA256 and
-   OpenSSL's TLS1-PRF give for them. The X25519 ladder is not run: its own
-   probe audits it, and `masterSecret`, which calls it and branches on the
-   zero check, is not audited (the module docs).
+   are public. The key and the peer are the ones of `prf_test.mdk`'s X25519
+   row, so the expected bytes written here are the ones Python's P_SHA256 and
+   X25519 give for them. The key share is made by `keyShareOf X25519` from the
+   tainted bytes, whose only branch is on their public length; a P-256 key
+   share cannot be: `keyShareOf Secp256r1` branches on the range verdict of
+   each candidate, so the probe makes it from public bytes and runs `shared`
+   and `masterSecret` over it, a verdict against the bytes Python's affine
+   arithmetic and P_SHA256 give, with no taint line. The arm of `shared` with
+   a tainted P-256 key is held by the row of `lib.p256`.
 
-   It runs `masterOfShared` of the tainted secret over each session hash of
+   It runs `masterSecret` of the tainted secret over each session hash of
    `masterHashLengths` bytes into `masterCheck` against the master secret of
    the 32-byte hash (1 for that length, 0 for the others). Over the 32-byte
    hash it runs `masterCheck` with the right bytes and with the last byte
@@ -22,8 +27,8 @@
    `clientVerifyData` over each hash of `verifyLengths` bytes, and
    `serverFinishedCheck` with the right tag (1) and with its last byte changed
    (0). A tag of another length gives 0 from the public lengths alone, before
-   any secret byte is read, so it has no taint to show. It never calls `masterSecret`, `masterMatches`
-   or `serverFinishedMatches`, whose branches on a bit are the
+   any secret byte is read, so it has no taint to show. It never calls `agree`,
+   `masterMatches` or `serverFinishedMatches`, whose branches on a bit are the
    declassification points.
 
    For each byte output it prints `taint <label>.first <vbits>` and
@@ -38,13 +43,21 @@ import hex.{decode, encode}
 import lib.aead.{Aead(..), seal}
 import lib.chacha20_poly1305.{aeadNonceFromBytes}
 import lib.derive.{ivCheck}
+import lib.key_share.{
+  Group(..),
+  SharedSecret,
+  keyShareOf,
+  peerShareOf,
+  publicShare,
+  shared,
+}
 import lib.prf.{
   KeyBlock(..),
   MasterSecret,
   clientVerifyData,
   keyBlock,
   masterCheck,
-  masterOfShared,
+  masterSecret,
   serverFinishedCheck,
 }
 import lib.refusal.{Refusal}
@@ -85,28 +98,37 @@ unwrap result = resultOrPanic "prf_probe" result
 unhex : String -> Bytes
 unhex text = resultOrPanic "prf_probe" (decode text)
 
--- | The master secret of the shared secret `publicBytes 1 32` over
--- `publicBytes 2 32`, its key block over the server and client randoms
--- `publicBytes 3 32` and `publicBytes 4 32`, and the verify data of the
--- server's Finished over `publicBytes 6 32`, as the two oracles give them.
+-- | The master secret of the X25519 shared secret of the private key
+-- `publicBytes 3 32` and `peerOf 4` over `publicBytes 2 32`, its key block
+-- over the server and client randoms `publicBytes 3 32` and `publicBytes 4 32`,
+-- and the verify data of the server's Finished over `publicBytes 6 32`, as the
+-- two oracles give them.
 masterHex : String
 masterHex =
-  "3b55d9df40a57dad559d6183c055ac5885a23ea364a6ce2dcf1f49d5916a6813487490480e234a78e6befea443289fd9"
+  "9b7d71ebd1cb49bbb45c0619c66e4214a3fd9e5c237e8ef6aac93d80469a2e11e3662a3b7bc1cd159aebf23fd5ecd398"
 
 -- | The two fixed IVs of that key block: its bytes 64 to 75 and 76 to 87.
 clientIvHex : String
-clientIvHex = "c4f6aa947662ef9cf7c705d1"
+clientIvHex = "bb2238a554f149327c8e0118"
 
 serverIvHex : String
-serverIvHex = "f3034dd2039c866a3d08df31"
+serverIvHex = "d6e7cd8c6039cc2d393a5cd8"
 
 -- | The two salts of the 40-byte key block of AES-128-GCM, its bytes 32 to 35
 -- and 36 to 39, each with the 8 zero bytes that complete an `Iv`.
 clientSaltHex : String
-clientSaltHex = "dc1759990000000000000000"
+clientSaltHex = "fd1ae67e0000000000000000"
 
 serverSaltHex : String
-serverSaltHex = "48e07e980000000000000000"
+serverSaltHex = "d7d3c1c90000000000000000"
+
+-- | The master secret of the P-256 shared secret of the private keys
+-- `publicBytes 3 64` and `publicBytes 4 64` (each the first 32 bytes, which
+-- are in range) over `publicBytes 2 32`, as pure-Python affine arithmetic and
+-- P_SHA256 give it.
+p256MasterHex : String
+p256MasterHex =
+  "40fffaaa7562bcad11f092ad8bed29f3605b55aa1875cb8eb0996b4931ba4e7b2625b44163c40c80ca83f2e05e92e02e"
 
 -- | The label the probe prints for `stem` under `aead`: the stem itself for
 -- ChaCha20-Poly1305, with `gcm` before it for AES-128-GCM.
@@ -120,7 +142,7 @@ ivHexes ChaCha20Poly1305 = (clientIvHex, serverIvHex)
 ivHexes Aes128Gcm = (clientSaltHex, serverSaltHex)
 
 serverVerifyHex : String
-serverVerifyHex = "54ac5a227e8b5ce1a29b124a"
+serverVerifyHex = "16a04fe5460385f973f9996c"
 
 -- | The session hash lengths the master secret is derived over.
 masterHashLengths : List Int
@@ -144,13 +166,38 @@ reportBit label bit =
   println "taint \{label} \{ctVbits bit}"
   println "out \{label} \{ctDeclassify bit}"
 
+-- | The peer `u` of `seed`: the pattern with bit 255 clear.
+peerOf : Int -> Bytes
+peerOf seed =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith 32 (i => if i == 31 then 0x35 else pattern seed i))
+
+-- | The X25519 shared secret of the tainted private key `secretBytes 3 32`
+-- and the public peer `peerOf 4`.
+exchanged : Unit -> <FFI "c"> SharedSecret
+exchanged () =
+  shared
+    (unwrap (keyShareOf X25519 (secretBytes 3 32)))
+    (unwrap (peerShareOf X25519 (peerOf 4)))
+
 -- | `masterCheck` of the master secret over a hash of `n` bytes against the
 -- bytes of the master secret over the 32-byte hash.
-runMaster : Bytes -> Int -> <IO, FFI "c"> Unit
-runMaster shared n =
+runMaster : SharedSecret -> Int -> <IO, FFI "c"> Unit
+runMaster secret n =
   reportBit
     "master.\{n}"
-    (masterCheck (masterOfShared shared (publicBytes 2 n)) (unhex masterHex))
+    (masterCheck (masterSecret secret (publicBytes 2 n)) (unhex masterHex))
+
+-- | `masterCheck` of the master secret of the P-256 shared secret of two
+-- shares made from public bytes, against the bytes Python gives: no taint to
+-- show, so only the `out` line.
+runP256Master : Unit -> <IO, FFI "c"> Unit
+runP256Master () =
+  let ours = unwrap (keyShareOf Secp256r1 (publicBytes 3 64))
+  let theirs = unwrap (keyShareOf Secp256r1 (publicBytes 4 64))
+  let peer = unwrap (peerShareOf Secp256r1 (publicShare theirs))
+  let master = masterSecret (shared ours peer) (publicBytes 2 32)
+  println "out master.p256 \{masterCheck master (unhex p256MasterHex)}"
 
 -- | `masterCheck` of the right bytes and of the bytes with the last one changed.
 runMasterVerdicts : MasterSecret -> <IO, FFI "c"> Unit
@@ -197,11 +244,12 @@ runFinished master =
 main : <IO, FFI "c*"> Unit
 main =
   let gc0 = ctGcCount 0
-  let shared = secretBytes 1 32
-  each (runMaster shared) masterHashLengths
-  let master = masterOfShared shared (publicBytes 2 32)
+  let secret = exchanged ()
+  each (runMaster secret) masterHashLengths
+  let master = masterSecret secret (publicBytes 2 32)
   runMasterVerdicts master
   each (runKeyBlock master) [ChaCha20Poly1305, Aes128Gcm]
   each (runVerify master) verifyLengths
   runFinished master
+  runP256Master ()
   println "gc \{ctGcCount 0 - gc0}"
