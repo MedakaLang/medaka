@@ -826,20 +826,31 @@ splitDot s = splitOnChar "." s
 -- `medaka.toml` whose import resolves under the entry's own directory while the
 -- project root also contains the file.
 canonRootFor : List String -> String -> <IO> Option String
-canonRootFor roots cPath = map snd (canonRootGo roots cPath None)
+canonRootFor roots cPath = canonRootGo roots cPath None
 
--- The root `canonRootFor` picks, as `roots` spells it and canonicalized.
-canonRootGo : List String ->
-  String ->
-  Option (String, String) ->
-  <IO> Option (String, String)
+canonRootGo : List String -> String -> Option String -> <IO> Option String
 canonRootGo [] _ best = best
 canonRootGo (r :: rs) cPath best =
   let cr = canonicalizePath r
   if startsWith (stringConcat [cr, "/"]) cPath then
-    canonRootGo rs cPath (Some (r, cr))
+    canonRootGo rs cPath (Some cr)
   else
     canonRootGo rs cPath best
+
+-- The canonical directory [cr] as the load spells it: [found], the root a file
+-- was found under, when it names [cr], else the first of [roots] that does.  A
+-- load may name one directory twice, relatively and absolutely; the canonical
+-- form decides which package a module is in, and the written form is the one
+-- its own imports resolve under, so the paths they record keep the spelling of
+-- the roots they were found under.
+writtenRoot : String -> List String -> String -> <IO> String
+writtenRoot found roots cr =
+  if canonicalizePath found == cr then found else firstNaming cr roots
+
+firstNaming : String -> List String -> <IO> String
+firstNaming cr [] = cr
+firstNaming cr (r :: rs) =
+  if canonicalizePath r == cr then r else firstNaming cr rs
 
 -- Whether the minted id [c] resolves back, from [ctx], to the file [cPath] it
 -- was derived from.  `moduleIdOfPath` is lossy (`slashToDot` cannot tell a `.`
@@ -858,8 +869,8 @@ canonRoundTrips ctx c cPath = match resolveImport ctx c
 
 -- The canonical module id of the import [m], resolved from [ctx] to [target],
 -- and the root the id is measured from: the dependency's root, the search root
--- `canonRootFor` picks, or, for an id that keeps its spelling, the root that
--- spelling resolved under.  The module's own imports resolve in that root's
+-- `canonRootFor` picks, as the load writes it (`writtenRoot`), or, for an id
+-- that keeps its spelling, the root that spelling resolved under.  The module's own imports resolve in that root's
 -- package, so every spelling that reaches one id gives it one context, and a
 -- link to a stdlib file is read as the stdlib's.  An import that did not
 -- resolve keeps its spelling.  The dependency arm mints through the same lossy
@@ -878,11 +889,14 @@ canonicalModId graph roots ctx m (Found path owningRoot) =
     Some depName =>
       let rel = moduleIdOfPath [canonicalizePath owningRoot] cPath
       (stringConcat [depName, ".", rel], owningRoot)
-    None => match canonRootGo roots cPath None
+    None => match canonRootFor roots cPath
       None => (m, owningRoot)
-      Some (r, cr) =>
+      Some cr =>
         let c = moduleIdOfPath [cr] cPath
-        if canonRoundTrips ctx c cPath then (c, r) else (m, owningRoot)
+        if canonRoundTrips ctx c cPath then
+          (c, writtenRoot owningRoot roots cr)
+        else
+          (m, owningRoot)
 canonicalModId _ _ _ m _ = (m, "")
 
 -- Exported for the test driver (ARCH E-5, #1521/#1223) and its origin-agreement

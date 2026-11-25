@@ -11,6 +11,7 @@ import test.{expectEach, expectEqual, expectTrue}
 import driver.loader.{
   canonicalModId,
   siblingSubjectId,
+  loadErrorMessage,
   loadProgramFilesE,
   modulesText,
   LoadError(..),
@@ -20,7 +21,7 @@ import driver.loader.{
 }
 import driver.package_graph.{contextOf, packageGraphOf, resolveImport}
 import frontend.ast.{Loc(..)}
-import list.{take}
+import list.{sort, take}
 import support.path.{relativeBetween}
 import support.util.{joinWith}
 
@@ -120,6 +121,24 @@ test "two spellings of one module give one id and one context root" =
   expectEqual
     [("src.util", porder), ("src.util", porder)]
     (idsAndRoots ["util", "src.util"])
+
+-- `medaka build` appends the compiler's directory, absolute, to a target's
+-- roots, so a target inside the compiler, named relatively, reaches one
+-- directory under two spellings.  Every module keeps the spelling it was found
+-- under: an absolute path here would reach a runtime error's location.
+test "a root named twice, relatively and absolutely, keeps the written spelling of every path" =
+  let roots = ["\{porder}/src", porder, canonicalizePath porder, "stdlib"]
+  let loaded = loadProgramFilesE (_ => None) "\{porder}/src/main_ab.mdk" roots
+  expectEqual
+    (Ok [
+      "\{porder}/helper.mdk",
+      "\{porder}/src/main_ab.mdk",
+      "\{porder}/src/other.mdk",
+      "\{porder}/src/util.mdk",
+    ])
+    (map
+      (mods => sort (map ((_, path, _) => path) mods))
+      (mapErr loadErrorMessage loaded))
 
 test "a trailing form feed or vertical tab on a manifest value is trimmed like any ASCII whitespace" =
   let inLintSection = False

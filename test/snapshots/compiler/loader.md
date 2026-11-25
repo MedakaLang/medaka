@@ -1,5 +1,5 @@
 # META
-source_lines=1731
+source_lines=1745
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -830,20 +830,31 @@ splitDot s = splitOnChar "." s
 -- `medaka.toml` whose import resolves under the entry's own directory while the
 -- project root also contains the file.
 canonRootFor : List String -> String -> <IO> Option String
-canonRootFor roots cPath = map snd (canonRootGo roots cPath None)
+canonRootFor roots cPath = canonRootGo roots cPath None
 
--- The root `canonRootFor` picks, as `roots` spells it and canonicalized.
-canonRootGo : List String ->
-  String ->
-  Option (String, String) ->
-  <IO> Option (String, String)
+canonRootGo : List String -> String -> Option String -> <IO> Option String
 canonRootGo [] _ best = best
 canonRootGo (r :: rs) cPath best =
   let cr = canonicalizePath r
   if startsWith (stringConcat [cr, "/"]) cPath then
-    canonRootGo rs cPath (Some (r, cr))
+    canonRootGo rs cPath (Some cr)
   else
     canonRootGo rs cPath best
+
+-- The canonical directory [cr] as the load spells it: [found], the root a file
+-- was found under, when it names [cr], else the first of [roots] that does.  A
+-- load may name one directory twice, relatively and absolutely; the canonical
+-- form decides which package a module is in, and the written form is the one
+-- its own imports resolve under, so the paths they record keep the spelling of
+-- the roots they were found under.
+writtenRoot : String -> List String -> String -> <IO> String
+writtenRoot found roots cr =
+  if canonicalizePath found == cr then found else firstNaming cr roots
+
+firstNaming : String -> List String -> <IO> String
+firstNaming cr [] = cr
+firstNaming cr (r :: rs) =
+  if canonicalizePath r == cr then r else firstNaming cr rs
 
 -- Whether the minted id [c] resolves back, from [ctx], to the file [cPath] it
 -- was derived from.  `moduleIdOfPath` is lossy (`slashToDot` cannot tell a `.`
@@ -862,8 +873,8 @@ canonRoundTrips ctx c cPath = match resolveImport ctx c
 
 -- The canonical module id of the import [m], resolved from [ctx] to [target],
 -- and the root the id is measured from: the dependency's root, the search root
--- `canonRootFor` picks, or, for an id that keeps its spelling, the root that
--- spelling resolved under.  The module's own imports resolve in that root's
+-- `canonRootFor` picks, as the load writes it (`writtenRoot`), or, for an id
+-- that keeps its spelling, the root that spelling resolved under.  The module's own imports resolve in that root's
 -- package, so every spelling that reaches one id gives it one context, and a
 -- link to a stdlib file is read as the stdlib's.  An import that did not
 -- resolve keeps its spelling.  The dependency arm mints through the same lossy
@@ -882,11 +893,14 @@ canonicalModId graph roots ctx m (Found path owningRoot) =
     Some depName =>
       let rel = moduleIdOfPath [canonicalizePath owningRoot] cPath
       (stringConcat [depName, ".", rel], owningRoot)
-    None => match canonRootGo roots cPath None
+    None => match canonRootFor roots cPath
       None => (m, owningRoot)
-      Some (r, cr) =>
+      Some cr =>
         let c = moduleIdOfPath [cr] cPath
-        if canonRoundTrips ctx c cPath then (c, r) else (m, owningRoot)
+        if canonRoundTrips ctx c cPath then
+          (c, writtenRoot owningRoot roots cr)
+        else
+          (m, owningRoot)
 canonicalModId _ _ _ m _ = (m, "")
 
 -- Exported for the test driver (ARCH E-5, #1521/#1223) and its origin-agreement
@@ -1913,14 +1927,19 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DTypeSig false "splitDot" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "splitDot" ((PVar "s")) (EApp (EApp (EVar "splitOnChar") (ELit (LString "."))) (EVar "s")))
 (DTypeSig false "canonRootFor" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "canonRootFor" ((PVar "roots") (PVar "cPath")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EApp (EVar "canonRootGo") (EVar "roots")) (EVar "cPath")) (EVar "None"))))
-(DTypeSig false "canonRootGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))))
+(DFunDef false "canonRootFor" ((PVar "roots") (PVar "cPath")) (EApp (EApp (EApp (EVar "canonRootGo") (EVar "roots")) (EVar "cPath")) (EVar "None")))
+(DTypeSig false "canonRootGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "canonRootGo" ((PList) PWild (PVar "best")) (EVar "best"))
-(DFunDef false "canonRootGo" ((PCons (PVar "r") (PVar "rs")) (PVar "cPath") (PVar "best")) (EBlock (DoLet false false (PVar "cr") (EApp (EVar "canonicalizePath") (EVar "r"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EApp (EVar "stringConcat") (EListLit (EVar "cr") (ELit (LString "/"))))) (EVar "cPath")) (EApp (EApp (EApp (EVar "canonRootGo") (EVar "rs")) (EVar "cPath")) (EApp (EVar "Some") (ETuple (EVar "r") (EVar "cr")))) (EApp (EApp (EApp (EVar "canonRootGo") (EVar "rs")) (EVar "cPath")) (EVar "best"))))))
+(DFunDef false "canonRootGo" ((PCons (PVar "r") (PVar "rs")) (PVar "cPath") (PVar "best")) (EBlock (DoLet false false (PVar "cr") (EApp (EVar "canonicalizePath") (EVar "r"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EApp (EVar "stringConcat") (EListLit (EVar "cr") (ELit (LString "/"))))) (EVar "cPath")) (EApp (EApp (EApp (EVar "canonRootGo") (EVar "rs")) (EVar "cPath")) (EApp (EVar "Some") (EVar "cr"))) (EApp (EApp (EApp (EVar "canonRootGo") (EVar "rs")) (EVar "cPath")) (EVar "best"))))))
+(DTypeSig false "writtenRoot" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
+(DFunDef false "writtenRoot" ((PVar "found") (PVar "roots") (PVar "cr")) (EIf (EBinOp "==" (EApp (EVar "canonicalizePath") (EVar "found")) (EVar "cr")) (EVar "found") (EApp (EApp (EVar "firstNaming") (EVar "cr")) (EVar "roots"))))
+(DTypeSig false "firstNaming" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))
+(DFunDef false "firstNaming" ((PVar "cr") (PList)) (EVar "cr"))
+(DFunDef false "firstNaming" ((PVar "cr") (PCons (PVar "r") (PVar "rs"))) (EIf (EBinOp "==" (EApp (EVar "canonicalizePath") (EVar "r")) (EVar "cr")) (EVar "r") (EApp (EApp (EVar "firstNaming") (EVar "cr")) (EVar "rs"))))
 (DTypeSig false "canonRoundTrips" (TyFun (TyCon "PackageCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))))
 (DFunDef false "canonRoundTrips" ((PVar "ctx") (PVar "c") (PVar "cPath")) (EMatch (EApp (EApp (EVar "resolveImport") (EVar "ctx")) (EVar "c")) (arm (PCon "Found" (PVar "p2") PWild) () (EBinOp "==" (EApp (EVar "canonicalizePath") (EVar "p2")) (EVar "cPath"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "canonicalModId" (TyFun (TyCon "PackageGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "PackageCtx") (TyFun (TyCon "String") (TyFun (TyCon "ImportTarget") (TyEffect ("IO") None (TyTuple (TyCon "String") (TyCon "String")))))))))
-(DFunDef false "canonicalModId" ((PVar "graph") (PVar "roots") (PVar "ctx") (PVar "m") (PCon "Found" (PVar "path") (PVar "owningRoot"))) (EBlock (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "rootName") (EVar "graph")) (EVar "owningRoot")) (arm (PCon "Some" (PVar "depName")) () (EBlock (DoLet false false (PVar "rel") (EApp (EApp (EVar "moduleIdOfPath") (EListLit (EApp (EVar "canonicalizePath") (EVar "owningRoot")))) (EVar "cPath"))) (DoExpr (ETuple (EApp (EVar "stringConcat") (EListLit (EVar "depName") (ELit (LString ".")) (EVar "rel"))) (EVar "owningRoot"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "canonRootGo") (EVar "roots")) (EVar "cPath")) (EVar "None")) (arm (PCon "None") () (ETuple (EVar "m") (EVar "owningRoot"))) (arm (PCon "Some" (PTuple (PVar "r") (PVar "cr"))) () (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "moduleIdOfPath") (EListLit (EVar "cr"))) (EVar "cPath"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "canonRoundTrips") (EVar "ctx")) (EVar "c")) (EVar "cPath")) (ETuple (EVar "c") (EVar "r")) (ETuple (EVar "m") (EVar "owningRoot"))))))))))))
+(DFunDef false "canonicalModId" ((PVar "graph") (PVar "roots") (PVar "ctx") (PVar "m") (PCon "Found" (PVar "path") (PVar "owningRoot"))) (EBlock (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "rootName") (EVar "graph")) (EVar "owningRoot")) (arm (PCon "Some" (PVar "depName")) () (EBlock (DoLet false false (PVar "rel") (EApp (EApp (EVar "moduleIdOfPath") (EListLit (EApp (EVar "canonicalizePath") (EVar "owningRoot")))) (EVar "cPath"))) (DoExpr (ETuple (EApp (EVar "stringConcat") (EListLit (EVar "depName") (ELit (LString ".")) (EVar "rel"))) (EVar "owningRoot"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "canonRootFor") (EVar "roots")) (EVar "cPath")) (arm (PCon "None") () (ETuple (EVar "m") (EVar "owningRoot"))) (arm (PCon "Some" (PVar "cr")) () (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "moduleIdOfPath") (EListLit (EVar "cr"))) (EVar "cPath"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "canonRoundTrips") (EVar "ctx")) (EVar "c")) (EVar "cPath")) (ETuple (EVar "c") (EApp (EApp (EApp (EVar "writtenRoot") (EVar "owningRoot")) (EVar "roots")) (EVar "cr"))) (ETuple (EVar "m") (EVar "owningRoot"))))))))))))
 (DFunDef false "canonicalModId" (PWild PWild PWild (PVar "m") PWild) (ETuple (EVar "m") (ELit (LString ""))))
 (DTypeSig true "canonicalPathId" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
 (DFunDef false "canonicalPathId" ((PVar "deps") (PVar "roots") (PVar "path")) (EBlock (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoLet false false (PVar "fallback") (EApp (EApp (EVar "moduleIdOfPath") (EVar "roots")) (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "canonRootFor") (EVar "roots")) (EVar "cPath")) (arm (PCon "None") () (EVar "fallback")) (arm (PCon "Some" (PVar "cr")) () (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "moduleIdOfPath") (EListLit (EVar "cr"))) (EVar "cPath"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "canonRoundTrips") (EApp (EApp (EVar "declaredContext") (EVar "deps")) (EVar "roots"))) (EVar "c")) (EVar "cPath")) (EVar "c") (EVar "fallback")))))))))
@@ -2228,14 +2247,19 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 (DTypeSig false "splitDot" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "splitDot" ((PVar "s")) (EApp (EApp (EVar "splitOnChar") (ELit (LString "."))) (EVar "s")))
 (DTypeSig false "canonRootFor" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "canonRootFor" ((PVar "roots") (PVar "cPath")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EApp (EVar "canonRootGo") (EVar "roots")) (EVar "cPath")) (EVar "None"))))
-(DTypeSig false "canonRootGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))))
+(DFunDef false "canonRootFor" ((PVar "roots") (PVar "cPath")) (EApp (EApp (EApp (EVar "canonRootGo") (EVar "roots")) (EVar "cPath")) (EVar "None")))
+(DTypeSig false "canonRootGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "canonRootGo" ((PList) PWild (PVar "best")) (EVar "best"))
-(DFunDef false "canonRootGo" ((PCons (PVar "r") (PVar "rs")) (PVar "cPath") (PVar "best")) (EBlock (DoLet false false (PVar "cr") (EApp (EVar "canonicalizePath") (EVar "r"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EApp (EVar "stringConcat") (EListLit (EVar "cr") (ELit (LString "/"))))) (EVar "cPath")) (EApp (EApp (EApp (EVar "canonRootGo") (EVar "rs")) (EVar "cPath")) (EApp (EVar "Some") (ETuple (EVar "r") (EVar "cr")))) (EApp (EApp (EApp (EVar "canonRootGo") (EVar "rs")) (EVar "cPath")) (EVar "best"))))))
+(DFunDef false "canonRootGo" ((PCons (PVar "r") (PVar "rs")) (PVar "cPath") (PVar "best")) (EBlock (DoLet false false (PVar "cr") (EApp (EVar "canonicalizePath") (EVar "r"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EApp (EVar "stringConcat") (EListLit (EVar "cr") (ELit (LString "/"))))) (EVar "cPath")) (EApp (EApp (EApp (EVar "canonRootGo") (EVar "rs")) (EVar "cPath")) (EApp (EVar "Some") (EVar "cr"))) (EApp (EApp (EApp (EVar "canonRootGo") (EVar "rs")) (EVar "cPath")) (EVar "best"))))))
+(DTypeSig false "writtenRoot" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
+(DFunDef false "writtenRoot" ((PVar "found") (PVar "roots") (PVar "cr")) (EIf (EBinOp "==" (EApp (EVar "canonicalizePath") (EVar "found")) (EVar "cr")) (EVar "found") (EApp (EApp (EVar "firstNaming") (EVar "cr")) (EVar "roots"))))
+(DTypeSig false "firstNaming" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))
+(DFunDef false "firstNaming" ((PVar "cr") (PList)) (EVar "cr"))
+(DFunDef false "firstNaming" ((PVar "cr") (PCons (PVar "r") (PVar "rs"))) (EIf (EBinOp "==" (EApp (EVar "canonicalizePath") (EVar "r")) (EVar "cr")) (EVar "r") (EApp (EApp (EVar "firstNaming") (EVar "cr")) (EVar "rs"))))
 (DTypeSig false "canonRoundTrips" (TyFun (TyCon "PackageCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))))
 (DFunDef false "canonRoundTrips" ((PVar "ctx") (PVar "c") (PVar "cPath")) (EMatch (EApp (EApp (EVar "resolveImport") (EVar "ctx")) (EVar "c")) (arm (PCon "Found" (PVar "p2") PWild) () (EBinOp "==" (EApp (EVar "canonicalizePath") (EVar "p2")) (EVar "cPath"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "canonicalModId" (TyFun (TyCon "PackageGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "PackageCtx") (TyFun (TyCon "String") (TyFun (TyCon "ImportTarget") (TyEffect ("IO") None (TyTuple (TyCon "String") (TyCon "String")))))))))
-(DFunDef false "canonicalModId" ((PVar "graph") (PVar "roots") (PVar "ctx") (PVar "m") (PCon "Found" (PVar "path") (PVar "owningRoot"))) (EBlock (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "rootName") (EVar "graph")) (EVar "owningRoot")) (arm (PCon "Some" (PVar "depName")) () (EBlock (DoLet false false (PVar "rel") (EApp (EApp (EVar "moduleIdOfPath") (EListLit (EApp (EVar "canonicalizePath") (EVar "owningRoot")))) (EVar "cPath"))) (DoExpr (ETuple (EApp (EVar "stringConcat") (EListLit (EVar "depName") (ELit (LString ".")) (EVar "rel"))) (EVar "owningRoot"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "canonRootGo") (EVar "roots")) (EVar "cPath")) (EVar "None")) (arm (PCon "None") () (ETuple (EVar "m") (EVar "owningRoot"))) (arm (PCon "Some" (PTuple (PVar "r") (PVar "cr"))) () (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "moduleIdOfPath") (EListLit (EVar "cr"))) (EVar "cPath"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "canonRoundTrips") (EVar "ctx")) (EVar "c")) (EVar "cPath")) (ETuple (EVar "c") (EVar "r")) (ETuple (EVar "m") (EVar "owningRoot"))))))))))))
+(DFunDef false "canonicalModId" ((PVar "graph") (PVar "roots") (PVar "ctx") (PVar "m") (PCon "Found" (PVar "path") (PVar "owningRoot"))) (EBlock (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "rootName") (EVar "graph")) (EVar "owningRoot")) (arm (PCon "Some" (PVar "depName")) () (EBlock (DoLet false false (PVar "rel") (EApp (EApp (EVar "moduleIdOfPath") (EListLit (EApp (EVar "canonicalizePath") (EVar "owningRoot")))) (EVar "cPath"))) (DoExpr (ETuple (EApp (EVar "stringConcat") (EListLit (EVar "depName") (ELit (LString ".")) (EVar "rel"))) (EVar "owningRoot"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "canonRootFor") (EVar "roots")) (EVar "cPath")) (arm (PCon "None") () (ETuple (EVar "m") (EVar "owningRoot"))) (arm (PCon "Some" (PVar "cr")) () (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "moduleIdOfPath") (EListLit (EVar "cr"))) (EVar "cPath"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "canonRoundTrips") (EVar "ctx")) (EVar "c")) (EVar "cPath")) (ETuple (EVar "c") (EApp (EApp (EApp (EVar "writtenRoot") (EVar "owningRoot")) (EVar "roots")) (EVar "cr"))) (ETuple (EVar "m") (EVar "owningRoot"))))))))))))
 (DFunDef false "canonicalModId" (PWild PWild PWild (PVar "m") PWild) (ETuple (EVar "m") (ELit (LString ""))))
 (DTypeSig true "canonicalPathId" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
 (DFunDef false "canonicalPathId" ((PVar "deps") (PVar "roots") (PVar "path")) (EBlock (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoLet false false (PVar "fallback") (EApp (EApp (EVar "moduleIdOfPath") (EVar "roots")) (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "canonRootFor") (EVar "roots")) (EVar "cPath")) (arm (PCon "None") () (EVar "fallback")) (arm (PCon "Some" (PVar "cr")) () (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "moduleIdOfPath") (EListLit (EVar "cr"))) (EVar "cPath"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "canonRoundTrips") (EApp (EApp (EVar "declaredContext") (EVar "deps")) (EVar "roots"))) (EVar "c")) (EVar "cPath")) (EVar "c") (EVar "fallback")))))))))
