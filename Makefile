@@ -505,6 +505,7 @@ inlang-driver-build-cmd-test:
 	./medaka test compiler/driver/build_vm_runtime_test.mdk
 	./medaka test compiler/driver/vm_probe_test.mdk
 	./medaka test compiler/tools/run_args_test.mdk
+	./medaka test compiler/tools/package_build_test.mdk
 	./medaka test compiler/tools/vm_run_test.mdk
 	./medaka test compiler/tools/vm_report_test.mdk
 
