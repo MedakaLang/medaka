@@ -35,6 +35,7 @@ import driver.package_graph.{
   PackageCtx,
   PackageError(..),
   PackageGraph,
+  ShadowOwner(..),
   Shadowed(..),
   contextOf,
   declaredContext,
@@ -551,17 +552,34 @@ loadErrorMessage (LoadImport written importer target _ notes) =
 packageErrorText : PackageNotes -> PackageError -> String
 packageErrorText notes (TwoRoots a b) =
   "dependency `\{a.dlName}` names two directories: `\{a.dlRoot}` (required by `\{packageOf notes a}` at \{lineRef a}) and `\{b.dlRoot}` (required by `\{packageOf notes b}` at \{lineRef b}). One name means one directory per build: declare `\{a.dlName}` in the root manifest \{notes.pnRootManifest} to choose."
-packageErrorText _ (ShadowingName l what) =
-  "\{lineRef l}: dependency `\{l.dlName}` has the name of \{shadowText l.dlName what}, so `import \{l.dlName}.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"\{l.dlPath}\"`)."
+packageErrorText notes (ShadowingName l what) =
+  "\{lineRef l}: dependency `\{l.dlName}` has the name of \{shadowText notes l.dlName what}, so `import \{l.dlName}.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"\{l.dlPath}\"`)."
 packageErrorText _ (MissingDirectory l) =
   "\{lineRef l}: dependency `\{l.dlName}` names a directory that does not exist: `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved)."
 
-shadowText : String -> Shadowed -> String
-shadowText name (Shadowed True True _) = "a module `\{name}` of the stdlib"
-shadowText name (Shadowed True False _) = "a directory `\{name}` of the stdlib"
-shadowText _ (Shadowed False True path) = "the module `\{path}` of this package"
-shadowText _ (Shadowed False False path) =
+shadowText : PackageNotes -> String -> Shadowed -> String
+shadowText _ name (Shadowed StdlibPackage True _) =
+  "a module `\{name}` of the stdlib"
+shadowText _ name (Shadowed StdlibPackage False _) =
+  "a directory `\{name}` of the stdlib"
+shadowText _ _ (Shadowed DeclaringPackage True path) =
+  "the module `\{path}` of this package"
+shadowText _ _ (Shadowed DeclaringPackage False path) =
   "the directory `\{path}` of this package"
+shadowText notes _ (Shadowed RootPackage True path) =
+  "the module `\{path}` of the root package `\{rootPackageOf notes path}`"
+shadowText notes _ (Shadowed RootPackage False path) =
+  "the directory `\{path}` of the root package `\{rootPackageOf notes path}`"
+
+-- The name of the root package that holds the top-level entry [path].
+rootPackageOf : PackageNotes -> String -> String
+rootPackageOf notes path =
+  let manifest = shadowedManifest path
+  optionOrElse (_ => baseOf (dirOf path)) (lookupAssoc manifest notes.pnNames)
+
+-- The manifest of the package whose top-level entry is [path].
+shadowedManifest : String -> String
+shadowedManifest path = "\{dirOf path}/medaka.toml"
 
 packageOf : PackageNotes -> DepLine -> String
 packageOf notes l = optionOr l.dlName (lookupAssoc l.dlManifest notes.pnNames)
@@ -784,14 +802,18 @@ splitDot s = splitOnChar "." s
 -- `medaka.toml` whose import resolves under the entry's own directory while the
 -- project root also contains the file.
 canonRootFor : List String -> String -> <IO> Option String
-canonRootFor roots cPath = canonRootGo roots cPath None
+canonRootFor roots cPath = map snd (canonRootGo roots cPath None)
 
-canonRootGo : List String -> String -> Option String -> <IO> Option String
+-- The root `canonRootFor` picks, as `roots` spells it and canonicalized.
+canonRootGo : List String ->
+  String ->
+  Option (String, String) ->
+  <IO> Option (String, String)
 canonRootGo [] _ best = best
 canonRootGo (r :: rs) cPath best =
   let cr = canonicalizePath r
   if startsWith (stringConcat [cr, "/"]) cPath then
-    canonRootGo rs cPath (Some cr)
+    canonRootGo rs cPath (Some (r, cr))
   else
     canonRootGo rs cPath best
 
@@ -810,31 +832,34 @@ canonRoundTrips ctx c cPath = match resolveImport ctx c
   Found p2 _ => canonicalizePath p2 == cPath
   _ => False
 
--- The canonical module id of the import [m], resolved from [ctx] to [target];
--- an import that did not resolve keeps its spelling.  The dependency arm mints
--- through the same lossy `moduleIdOfPath`, so a dependency package with a dotted
--- directory (`../parsec/a.b/x.mdk` is `pc.a.b.x`) reads back as
--- `../parsec/a/b/x.mdk`; that arm is not round-trip guarded.
+-- The canonical module id of the import [m], resolved from [ctx] to [target],
+-- and the root the id is measured from: the dependency's root, the search root
+-- `canonRootFor` picks, or, for an id that keeps its spelling, the root that
+-- spelling resolved under.  The module's own imports resolve in that root's
+-- package, so every spelling that reaches one id gives it one context, and a
+-- link to a stdlib file is read as the stdlib's.  An import that did not
+-- resolve keeps its spelling.  The dependency arm mints through the same lossy
+-- `moduleIdOfPath`, so a dependency package with a dotted directory
+-- (`../parsec/a.b/x.mdk` is `pc.a.b.x`) reads back as `../parsec/a/b/x.mdk`;
+-- that arm is not round-trip guarded.
 canonicalModId : PackageGraph ->
   List String ->
   PackageCtx ->
   String ->
   ImportTarget ->
-  <IO> String
+  <IO> (String, String)
 canonicalModId graph roots ctx m (Found path owningRoot) =
   let cPath = canonicalizePath path
   match rootName graph owningRoot
-    Some depName => stringConcat [
-      depName,
-      ".",
-      moduleIdOfPath [canonicalizePath owningRoot] cPath,
-    ]
-    None => match canonRootFor roots cPath
-      None => m
-      Some cr =>
+    Some depName =>
+      let rel = moduleIdOfPath [canonicalizePath owningRoot] cPath
+      (stringConcat [depName, ".", rel], owningRoot)
+    None => match canonRootGo roots cPath None
+      None => (m, owningRoot)
+      Some (r, cr) =>
         let c = moduleIdOfPath [cr] cPath
-        if canonRoundTrips ctx c cPath then c else m
-canonicalModId _ _ _ m _ = m
+        if canonRoundTrips ctx c cPath then (c, r) else (m, owningRoot)
+canonicalModId _ _ _ m _ = (m, "")
 
 -- Exported for the test driver (ARCH E-5, #1521/#1223) and its origin-agreement
 -- probe: the id THIS FILE would receive if some OTHER module in the project
@@ -920,9 +945,10 @@ rewriteUsePath c (UseWild _) = UseWild (splitDot c)
 rewriteUsePath c (UseAlias _ a) = UseAlias (splitDot c) a
 
 -- One import of a module as the walk carries it: the id the walk visits it
--- under, the import as written, and what it resolved to from the importing
--- module's package.
-data Edge = Edge String String ImportTarget
+-- under, the root whose package's context the module's own imports resolve in,
+-- the import as written, and what it resolved to from the importing module's
+-- package.
+data Edge = Edge String String String ImportTarget
 
 -- The import edges of a module's decls, in import order, each resolved once
 -- from [ctx].  `core` is the prelude and loads nothing.
@@ -936,8 +962,8 @@ importEdges graph roots ctx prog = go (directImports prog)
     go [] = []
     go (m :: ms) =
       let target = resolveImport ctx m
-      let edge = Edge (canonicalModId graph roots ctx m target) m target
-      edge :: go ms
+      let (c, root) = canonicalModId graph roots ctx m target
+      Edge c root m target :: go ms
 
 -- [prog] with each top-level `DUse` rewritten to the id of its edge.  [edges]
 -- are `importEdges` of [prog], so they pair with its `DUse`s in order.
@@ -947,7 +973,7 @@ rewriteDecls edges ((DUse exported path loc) :: ds) =
   if useModId path == "core" then
     DUse exported path loc :: rewriteDecls edges ds
   else match edges
-    (Edge c m _) :: rest =>
+    (Edge c _ m _) :: rest =>
       let d =
         if c == m then
           DUse exported path loc
@@ -1338,9 +1364,9 @@ visitModF : (String -> String -> Result ParseError (List Decl)) ->
   String ->
   Edge ->
   <IO> Result LoadError (List String, List (String, String, List Decl))
-visitModF parseFn read graph roots stack visited acc importer (Edge modId written target) =
+visitModF parseFn read graph roots stack visited acc importer (Edge modId root written target) =
   match target
-    Found path owningRoot => match testImportViolation importer written path
+    Found path _ => match testImportViolation importer written path
       Some e => Err e
       None =>
         visitModChecked
@@ -1352,9 +1378,8 @@ visitModF parseFn read graph roots stack visited acc importer (Edge modId writte
           visited
           acc
           importer
-          (Edge modId written target)
+          (Edge modId root written target)
           path
-          owningRoot
     NotFound => Err (LoadMsg (stringConcat ["unknown module: ", written]))
     _ =>
       let notes = importNotes importer target
@@ -1408,13 +1433,15 @@ packageNotes entry errs = PackageNotes {
 
 citedManifests : PackageError -> List String
 citedManifests (TwoRoots a b) = [a.dlManifest, b.dlManifest]
-citedManifests (ShadowingName l _) = [l.dlManifest]
+citedManifests (ShadowingName l what) = match what.shOwner
+  RootPackage => [l.dlManifest, shadowedManifest what.shPath]
+  _ => [l.dlManifest]
 citedManifests (MissingDirectory l) = [l.dlManifest]
 
--- `visitModF` for an edge that resolved to the file [path] under [owningRoot],
--- after the test-import check, which runs on every import edge, including edges
--- to an already-visited module.  The module's own imports resolve from the
--- context of the package that owns [owningRoot].
+-- `visitModF` for an edge that resolved to the file [path], after the
+-- test-import check, which runs on every import edge, including edges to an
+-- already-visited module.  The module's own imports resolve from the context of
+-- the package that owns the edge's root, the root its id is measured from.
 visitModChecked : (String -> String -> Result ParseError (List Decl)) ->
   (String -> Option String) ->
   PackageGraph ->
@@ -1425,9 +1452,8 @@ visitModChecked : (String -> String -> Result ParseError (List Decl)) ->
   String ->
   Edge ->
   String ->
-  String ->
   <IO> Result LoadError (List String, List (String, String, List Decl))
-visitModChecked parseFn read graph roots stack visited acc importer (Edge modId written _) path owningRoot =
+visitModChecked parseFn read graph roots stack visited acc importer (Edge modId root written _) path =
   if contains modId visited then
     Ok (visited, acc)
   else if contains modId stack then
@@ -1441,7 +1467,7 @@ visitModChecked parseFn read graph roots stack visited acc importer (Edge modId 
         (importSiteOf importer written))
   else do
     prog <- readModuleAt parseFn read path
-    let ctx = contextOf graph owningRoot
+    let ctx = contextOf graph root
     let edges = importEdges graph roots ctx prog
     let prog2 = rewriteDecls edges prog
     map
@@ -1491,7 +1517,23 @@ walkFrom parseFn read entry roots = match packageGraphOf entry roots
     let target = match entryUnderRoots roots entry
       Some (path, root) => Found path root
       None => resolveImport (contextOf graph (firstRoot roots)) modId
-    visitModF parseFn read graph roots [] [] [] "" (Edge modId modId target)
+    let edge = Edge modId (foundRoot target) modId target
+    visitModF parseFn read graph roots [] [] [] "" edge
+
+-- The faults of the packages of the load of [entry] over [roots], as that load
+-- reports them, or `None` when they are valid.  A load whose entry is a copy
+-- outside its project asks this of the project's own entry, so the verdict and
+-- the manifests it names are the project's.
+export
+packageFaultsOf : String -> List String -> <IO> Option LoadError
+packageFaultsOf entry roots = match packageGraphOf entry roots
+  Ok _ => None
+  Err errs => Some (LoadPackages errs (packageNotes entry errs))
+
+-- The root an import resolved under; "" for one that did not resolve.
+foundRoot : ImportTarget -> String
+foundRoot (Found _ r) = r
+foundRoot _ = ""
 
 firstRoot : List String -> String
 firstRoot (r :: _) = r

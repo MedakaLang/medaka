@@ -16,6 +16,8 @@ import driver.package_graph.{
   PackageCtx(..),
   PackageError(..),
   PackageGraph,
+  ShadowOwner(..),
+  Shadowed(..),
   contextOf,
   decide,
   declaredContext,
@@ -24,6 +26,7 @@ import driver.package_graph.{
   resolveImport,
   rootName,
   rootOverrides,
+  shadowedBy,
 }
 import string.{lines}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
@@ -109,6 +112,42 @@ test "an import under a declared name resolves inside that package or not at all
       expectEqual (Found "stdlib/list.mdk" "stdlib") (resolved "list"),
     ),
     ("nowhere", expectEqual NotFound (resolved "no_such_module")),
+  ]
+
+-- ── names that shadow a top-level entry ──────────────────────────────────────
+
+-- `alpha` declares `util`, a directory of the root package `app`.
+rootname : String
+rootname = "test/cross_project_fixtures/graph/prootname"
+
+test "a declared name is checked against the root package's top-level entries" = expectEach
+  [
+    (
+      "root package",
+      expectEqual
+        (Some Shadowed {
+          shOwner = RootPackage,
+          shModule = False,
+          shPath = "\{rootname}/app/util",
+        })
+        (shadowedBy "\{rootname}/alpha" "\{rootname}/app" "stdlib" "util"),
+    ),
+    (
+      "declaring package first",
+      expectEqual
+        (Some Shadowed {
+          shOwner = DeclaringPackage,
+          shModule = False,
+          shPath = "\{rootname}/app/util",
+        })
+        (shadowedBy "\{rootname}/app" "\{rootname}/app" "stdlib" "util"),
+    ),
+    (
+      "elsewhere",
+      expectEqual
+        None
+        (shadowedBy "\{rootname}/alpha" "\{rootname}/utilpkg" "stdlib" "util"),
+    ),
   ]
 
 -- ── the decision, on generated trees ─────────────────────────────────────────

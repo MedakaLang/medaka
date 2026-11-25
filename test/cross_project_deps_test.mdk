@@ -366,6 +366,68 @@ test "graph: a comment after a dependency line is not part of its path" =
 test "graph: a dependency's own imports resolve in its own package" =
   acceptedEverywhere "pctl/app/main.mdk" "alpha util over gamma-1\napp util"
 
+-- `src/util.mdk` is reached as `util` and as `src.util`, one module; its
+-- `import helper` reads the project root's `helper.mdk` whichever is first.
+test "graph: a module's imports mean the same whichever spelling reaches it first" = expectAll
+  [
+    acceptedEverywhere "porder/proj/src/main_ab.mdk" "root-helper\nroot-helper",
+    acceptedEverywhere "porder/proj/src/main_ba.mdk" "root-helper\nroot-helper",
+  ]
+
+-- As `porder`, with a `src/helper.mdk` that lacks `h`: the order must not
+-- decide whether `util.mdk` is accepted.
+test "graph: which spelling reaches a module first does not decide its verdict" = expectAll
+  [
+    acceptedEverywhere
+      "porderverdict/proj/src/main_ab.mdk"
+      "root-helper\nroot-helper",
+    acceptedEverywhere
+      "porderverdict/proj/src/main_ba.mdk"
+      "root-helper\nroot-helper",
+  ]
+
+-- `hm.mdk` is a link to the stdlib's `hash_map.mdk`, and a `list.mdk` beside
+-- the entry answers every lookup with `None`.
+test "graph: a link to a stdlib module keeps the stdlib's own imports" =
+  acceptedEverywhere "pstdlink/app/main.mdk" "Some 20"
+
+test "graph: a dependency named after a directory of the root package is rejected, in either import order" = expectAll
+  [
+    rejectedEverywhere "prootname/app/main_ua.mdk" [
+      "`util`", "of the root package `app`"
+    ],
+    rejectedEverywhere "prootname/app/main_au.mdk" [
+      "`util`", "of the root package `app`"
+    ],
+  ]
+
+-- `medaka test [rel]` fails with exit 1 and prints each of [needles].
+testRejects : String -> List String -> <Exec, IO> Expectation
+testRejects rel needles =
+  let entry = graphEntry rel
+  match runMedaka ["test", entry]
+    Err e => fail "could not run `medaka test \{entry}`: \{e}"
+    Ok (code, out) =>
+      if code /= 1 then
+        fail
+          "medaka test \{entry}: expected exit 1, got \{intToString code}: \{debug out}"
+      else
+        labelFail "test" (expectTextContainsAll needles out)
+
+-- The native test probe loads from a scratch project; the verdict and the
+-- manifests it names are still the project's.
+test "graph: medaka test judges a project's packages as check does" =
+  let lib = graphEntry "p5341b"
+  let two = graphEntry "p5351"
+  expectAll [
+    testRejects "p5341b/app/dep_test.mdk" [
+      "\{lib}/app/medaka.toml:6: dependency `lib` has the name of the directory `\{lib}/app/lib` of this package",
+    ],
+    testRejects "p5351/app/dep_test.mdk" [
+      "declare `gamma` in the root manifest \{two}/app/medaka.toml to choose.",
+    ],
+  ]
+
 -- # graph: what each rejection says
 --
 -- One row per message.  `medaka check` prints the message, and
@@ -437,6 +499,7 @@ test "graph message: a name that shadows a module or directory says which and ho
   let crypto = graphEntry "p5341a"
   let lib = graphEntry "p5341b"
   let bare = graphEntry "pbare"
+  let rootname = graphEntry "prootname"
   expectAll [
     saysSo
       "p5341a/app/main.mdk"
@@ -453,6 +516,11 @@ test "graph message: a name that shadows a module or directory says which and ho
       "R-PACKAGE-MANIFEST"
       "\{lib}/app/medaka.toml"
       "\{lib}/app/medaka.toml:6: dependency `lib` has the name of the directory `\{lib}/app/lib` of this package, so `import lib.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"../libdep\"`).",
+    saysSo
+      "prootname/app/main_ua.mdk"
+      "R-PACKAGE-MANIFEST"
+      "\{rootname}/app/../alpha/medaka.toml"
+      "\{rootname}/app/../alpha/medaka.toml:5: dependency `util` has the name of the directory `\{rootname}/app/util` of the root package `app`, so `import util.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"../utilpkg\"`).",
   ]
 
 test "graph message: a directory that does not exist is given as written and as resolved" =

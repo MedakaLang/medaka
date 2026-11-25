@@ -55,7 +55,13 @@ import io.{runCommandOk}
 import driver.build_vm_runtime.{linkVmRuntime}
 import support.timer.{perfEnabled, now, emitPhase}
 import driver.loader.{
-  entrySearchRoots, findProjectRootOrSelf, readDeps, readForeignLibs
+  entrySearchRoots,
+  findProjectRootOrSelf,
+  loadErrorMessage,
+  packageFaultsOf,
+  readDeps,
+  readForeignLibs,
+  targetSearchRoots,
 }
 import support.path.{dirOf, baseOf, chopExt, joinPath}
 import frontend.parser.{parseResult}
@@ -814,23 +820,25 @@ scratchProjectManifest projectName target =
 -- nonce-qualified by its caller, so it cannot redirect an ordinary target
 -- import.  A target that already claims that exact name is an error: replacing
 -- it would make a valid project silently compile against another package.
+-- The probe's load has the scratch directory as its root package, so the
+-- target's own packages are judged here first, from the target: a manifest
+-- fault then reads as `check` reports it, naming the project's manifest.
 export
 scratchProbeManifest : String -> String -> String -> <IO> Result String String
 scratchProbeManifest projectName target runtimeDepName =
   let targetRoot = canonicalizePath (findProjectRootOrSelf (dirOf target))
   let deps = readDeps targetRoot
+  let medakaRoot = canonicalizePath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ()))
+  let stdlib = joinPath medakaRoot "stdlib"
   if scratchDepExists runtimeDepName deps then
     Err
       ("native probe scratch manifest: target dependency name "
         ++ runtimeDepName
         ++ " is already declared")
-  else
-    let medakaRoot =
-      canonicalizePath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ()))
-    Ok
-      (scratchManifestText
-        projectName
-        (deps ++ [(runtimeDepName, joinPath medakaRoot "stdlib")]))
+  else match packageFaultsOf target (targetSearchRoots stdlib target)
+    Some fault => Err (loadErrorMessage fault)
+    None =>
+      Ok (scratchManifestText projectName (deps ++ [(runtimeDepName, stdlib)]))
 
 scratchDepExists : String -> List (String, String) -> Bool
 scratchDepExists _ [] = False

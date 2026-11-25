@@ -9,6 +9,7 @@
 
 import test.{expectEach, expectEqual, expectTrue}
 import driver.loader.{
+  canonicalModId,
   siblingSubjectId,
   loadProgramFilesE,
   modulesText,
@@ -17,6 +18,7 @@ import driver.loader.{
   scanLintInternal,
   scanSiteRoot,
 }
+import driver.package_graph.{contextOf, packageGraphOf, resolveImport}
 import frontend.ast.{Loc(..)}
 import list.{take}
 import support.util.{joinWith}
@@ -96,6 +98,27 @@ test "a test module importing a test module loads" = expectTrue
   (match loadProgramFilesE (_ => None) "\{tifix}/foo_test.mdk" [tifix]
     Ok _ => True
     Err _ => False)
+
+-- A file below the entry's manifest reached under two spellings: `util` from
+-- the entry's directory and `src.util` from the project root.
+porder : String
+porder = "test/cross_project_fixtures/graph/porder/proj"
+
+-- The id and the context root each of [spellings] gets from the entry's
+-- package.
+idsAndRoots : List String -> <IO> List (String, String)
+idsAndRoots spellings =
+  let roots = ["\{porder}/src", porder, "stdlib"]
+  match packageGraphOf "\{porder}/src/main_ab.mdk" roots
+    Err _ => []
+    Ok g =>
+      let ctx = contextOf g "\{porder}/src"
+      map (m => canonicalModId g roots ctx m (resolveImport ctx m)) spellings
+
+test "two spellings of one module give one id and one context root" =
+  expectEqual
+    [("src.util", porder), ("src.util", porder)]
+    (idsAndRoots ["util", "src.util"])
 
 test "a trailing form feed or vertical tab on a manifest value is trimmed like any ASCII whitespace" =
   let inLintSection = False
