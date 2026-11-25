@@ -86,6 +86,7 @@ fixture =
 emission : CProgram -> EmitPlan
 emission = buildEmitPlan LlvmBackend PreludeFreeRuntime
 
+export
 expected : PackagePlan
 expected =
   PackagePlan
@@ -416,6 +417,7 @@ instanceProgram =
     []
     facts
 
+export
 instanceFixture : PackagePlan
 instanceFixture = PackagePlan [] (flatMap
   (m => map (k => (m, "I@" ++ k)) ["A", "U", "W"])
