@@ -1,11 +1,14 @@
 # Using the TLS client
 
-How to open a TLS 1.3 session from a Medaka program, what its errors mean and
-what to do about each. It says nothing beyond [tls/README.md](README.md), which
-holds each claim with the test that checks it, and what is not claimed. The
-client offers TLS 1.3 alone, one cipher suite (ChaCha20-Poly1305) and one group
-(X25519), and has not been tried against a real host: a real server may refuse
-that offer.
+How to open a TLS session from a Medaka program, what its errors mean and what
+to do about each. It says nothing beyond [tls/README.md](README.md), which holds
+each claim with the test that checks it, and what is not claimed. By default the
+client offers TLS 1.3 and TLS 1.2 and one group (X25519). Under TLS 1.3 it offers
+one cipher suite (ChaCha20-Poly1305); under TLS 1.2 a subset, ECDHE over X25519
+with the two ChaCha20-Poly1305 suites, which requires extended_master_secret. It
+has been tried against real hosts only by a manual survey
+([tls/survey/](survey/README.md)), and a real server may refuse that offer: one
+whose certificate is ECDSA P-256 and that speaks no TLS 1.3 does.
 
 The whole of a small program is `tls/examples/get.mdk`, which GETs
 `https://example.com/` and prints the status line. Its parts are quoted below.
@@ -29,8 +32,8 @@ records, and `None` once the peer sent its close_notify. `close` sends our
 close_notify and closes the socket without waiting for the peer's.
 
 `withSession` opens a session, runs a body and closes the session whatever the
-body returns; the body's error comes before the close's. This is how
-`tls/examples/get.mdk` sends a request and reads the answer:
+body returns; the body's error comes before the close's. The request and
+the answer of `tls/examples/get.mdk` are these:
 
 ```
 fetch : Session "example.com" ->
@@ -40,18 +43,36 @@ fetch session = do
   statusLine session maxReads empty
 ```
 
+The example offers `http/1.1`, so it takes the session from `connectWith` and
+closes it itself (`overSession` runs `fetch`, then `close`):
+
 ```
+options = { defaultConnectOptions | alpnProtocols = ["http/1.1"] }
+
 main = match systemRoots ()
   Err why => giveUp "no trust store: \{why}"
-  Ok store => match withSession "example.com" 443 store fetch
+  Ok store => match connectWith options "example.com" 443 store
     Err why => giveUp "the request failed: \{why}"
-    Ok None => giveUp "the answer held no status line"
-    Ok (Some line) => println line
+    Ok session => match overSession session
+      Err why => giveUp "the request failed: \{why}"
+      Ok None => giveUp "the answer held no status line"
+      Ok (Some line) => println line
 ```
 
 `connectWith` takes a `ConnectOptions` first; `connect` takes
 `defaultConnectOptions`. Change a field of the default with a record update:
 `{ defaultConnectOptions | operationTimeout = seconds 5 }`.
+
+## The version and ALPN
+
+Two fields of `ConnectOptions` shape the offer. `minimumVersion` is `Tls12` by
+default, which offers TLS 1.3 and TLS 1.2 and lets the server choose; `Tls13`
+offers TLS 1.3 alone, and a server that speaks TLS 1.2 alone then ends the
+connection with a `PeerAlert` of protocol_version. `alpnProtocols` is the list of
+ALPN names to offer, none by default: with names, `negotiated` gives the one the
+server chose, and a server that speaks none of them ends the connection with
+its no_application_protocol alert. `negotiated session` also names the version,
+the suite and the group.
 
 ## A session shared by tasks
 
@@ -102,12 +123,13 @@ what to do. What to do about each:
 | `WriteTimedOut duration` | (non-blocking) the session is closed, since part of a record may have been written: open a new one, and raise `operationTimeout` if the peer is only slow |
 | `OverBudget bytes` | the peer sent that many bytes without completing a record: raise `readBudget` if the peer is honest |
 | `PeerVanished` | the peer ended the connection without close_notify, so what it sent may be cut short |
-| `PeerAlert alert` | the server ended the connection with an alert: read it, and its level |
+| `PeerAlert alert` | the server ended the connection with an alert: read it, and its level (protocol_version when `minimumVersion` is `Tls13` and the server speaks TLS 1.2 alone, no_application_protocol when it speaks none of the ALPN names offered, handshake_failure when it has no suite, group or certificate curve in common) |
 | `LocalRefusal alert reason fate` | this client refused the server for `reason`; the text says whether the alert was sent |
 | `CertificateRefused alert refusal` | the text names what to check: the host name, the trust store, the certificate's dates or this machine's clock, or (for the rest) the chain the server presents, which is the server operator's to fix |
 | `SessionClosed` | the session is closed: open a new one with `connect` |
 | `NotAnIdentity refusal` | the host is not a name a certificate can be checked against: give a DNS name or an IP address |
-| `BadOptions refusal` | a field of `ConnectOptions` that no connection can use: the text names it |
+| `BadOptions refusal` | a field of `ConnectOptions` that no connection can use: a `readChunk`, `readBudget` or `operationTimeout` out of range, or ALPN names the extension cannot carry (an empty name, one over 255 bytes, a list too long); the text names it |
+| `NotStarted error` | the client could not write a ClientHello from the options, and sent nothing: the ALPN names fit the extension but not one ClientHello record. Drop or shorten the names |
 
 An error ends the session: a later operation returns it again, except
 `OperationTimedOut`. Data the engine delivered before an error in the same read

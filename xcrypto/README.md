@@ -1,7 +1,7 @@
 # xcrypto/
 
-The cryptographic primitives the stdlib does not carry, for a future TLS 1.3
-client written in Medaka. It is a separate project, outside the stdlib, so
+The cryptographic primitives the stdlib does not carry, for the TLS client of
+`tls/`, written in Medaka. It is a separate project, outside the stdlib, so
 nothing here reads as a recommendation to depend on it. The design, and the
 reasons for each decision, are in [docs/design/TLS-DESIGN.md](../docs/design/TLS-DESIGN.md).
 
@@ -9,15 +9,19 @@ reasons for each decision, are in [docs/design/TLS-DESIGN.md](../docs/design/TLS
 
 Two directories hold code. `xcrypto/lib/` holds the constant-time set: HKDF-SHA-256,
 ChaCha20, Poly1305, the ChaCha20-Poly1305 AEAD and X25519, and the typed
-derivations over them (see "Derivations"). `xcrypto/vartime/`
+derivations over them, those of the TLS 1.2 PRF among them (see "Derivations"
+and "The TLS 1.2 PRF"). `xcrypto/vartime/`
 holds the modules that may only ever be given public data: natural numbers,
 SHA-384 and SHA-512, RSA signature verification, and ECDSA signature
 verification over P-256 with SHA-256 and over P-384 with SHA-384 (see
 "Variable time").
 
-`xcrypto/lib/` holds nine modules: `hkdf.mdk`, HKDF-SHA-256 (RFC 5869) over the
+`xcrypto/lib/` holds these modules: `hkdf.mdk`, HKDF-SHA-256 (RFC 5869) over the
 stdlib's HMAC; `derive.mdk`, the typed outputs of HKDF-Expand, the per-record
 nonce, the X25519 shared secret into extract, and the HMAC tag and its verdict;
+`prf.mdk`, the TLS 1.2 PRF (RFC 5246 § 5) over the stdlib's HMAC and the master
+secret, key block and verify data it makes for the two ChaCha20-Poly1305 suites
+of RFC 7905, as opaque values;
 `chacha20.mdk`, ChaCha20 (RFC 8439 § 2.3 and § 2.4);
 `poly1305.mdk`, Poly1305 (RFC 8439 § 2.5); `words.mdk`, the word-to-bytes
 serialization `chacha20.mdk`, `poly1305.mdk` and `field25519.mdk` use, and the
@@ -41,8 +45,9 @@ vectors with their loader, and the constant-time audit harness (design § 6) wit
 controls, among them a generated matrix that checks the harness's `-O0`
 attribution rule. The audit has been run over `lib/hkdf.mdk`, `lib/chacha20.mdk`,
 `lib/poly1305.mdk`, `lib/words.mdk`, `lib/chacha20_poly1305.mdk`,
-`lib/field25519.mdk`, `lib/x25519.mdk` and `lib/derive.mdk` (its audited
-entries; see "Derivations"), and over no other primitive.
+`lib/field25519.mdk`, `lib/x25519.mdk`, `lib/derive.mdk` and `lib/prf.mdk`
+(their audited entries; see "Derivations" and "The TLS 1.2 PRF"), and over no
+other primitive.
 `lib/refusal.mdk` is not an audited module: it is in the closure of the five
 that import it, so each of their probes runs it, and every value it handles is
 a public length, size or counter. No module of `vartime/` is audited, and the
@@ -55,7 +60,8 @@ the boundary tests", measured once and held by no test.
 | Path | Holds |
 |---|---|
 | `xcrypto/lib/hkdf.mdk` | HKDF-SHA-256: `extract`, `expand`, `prkFromBytes`, the opaque `Prk`, and `extractWith`, `prkCheck` and `prkMatches` (see "HKDF-SHA-256", "Derivations") |
-| `xcrypto/lib/derive.mdk` | the opaque `Iv` and `MacKey`; `expandPrk`, `expandAeadKey`, `expandIv`, `expandMacKey`, `recordNonce`, `extractShared`, `mac`, `macCheck`, `macVerify`, `ivCheck` and `ivMatches` (see "Derivations") |
+| `xcrypto/lib/derive.mdk` | the opaque `Iv` and `MacKey`; `expandPrk`, `expandAeadKey`, `expandIv`, `expandMacKey`, `recordNonce`, `extractShared`, `mac`, `macCheck`, `macVerify`, `ivCheck`, `ivMatches` and `ivFromBytes`, the one constructor of an `Iv` from bytes (see "Derivations") |
+| `xcrypto/lib/prf.mdk` | the TLS 1.2 PRF and what it derives: the opaque `MasterSecret`, `masterSecret`, `masterOfShared`, `KeyBlock` and `keyBlock`, `clientVerifyData`, `serverFinishedCheck`, `serverFinishedMatches`, `masterCheck` and `masterMatches` (see "The TLS 1.2 PRF") |
 | `xcrypto/lib/chacha20.mdk` | ChaCha20: `keyFromBytes`, `nonceFromBytes`, `block`, `encrypt` and the opaque `Key` and `Nonce` (see "ChaCha20") |
 | `xcrypto/lib/poly1305.mdk` | Poly1305: `oneTimeKeyFromBytes`, `mac` and the opaque `OneTimeKey`; the bounds table is in its module doc, section "Bounds" (see "Poly1305") |
 | `xcrypto/lib/chacha20_poly1305.mdk` | the AEAD: `aeadKeyFromBytes`, `aeadNonceFromBytes`, `seal`, `open`, `tagCheck` and the opaque `AeadKey` and `AeadNonce` (see "ChaCha20-Poly1305") |
@@ -91,7 +97,10 @@ the boundary tests", measured once and held by no test.
 | `xcrypto/test/ct_matrix_test.mdk` | the attribution matrix: a generated scratch project with one audited module per cell of function kind, call position and inline depth, built once per level and graded cell by cell against the expected outcome of its kind and position, and the same matrix with a mask blend in place of the secret `if` (see "The attribution matrix") |
 | `xcrypto/test/derive_test.mdk` | the agreement of each `lib/derive.mdk` export with the primitives it is made of, the verdicts, `equalBit`, and the must-refuse fixture for `Iv` and `MacKey` (see "Derivations") |
 | `xcrypto/test/constant_time_derive_test.mdk` | the `Derive` row, the audit over `lib/derive.mdk` and its dependencies, and four mutants of the real modules; a file of its own, like X25519's (see "Derivations") |
+| `xcrypto/test/prf_test.mdk` | `lib/prf.mdk` against two independent PRFs, a test-local reference PRF over the stdlib's HMAC, the verdicts, and the must-refuse fixture for `MasterSecret` and `KeyBlock` (see "The TLS 1.2 PRF") |
+| `xcrypto/test/constant_time_prf_test.mdk` | the `Prf` row, the audit over `lib/prf.mdk` and its dependencies, and two mutants of the real module; a file of its own, like the `Derive` row's |
 | `xcrypto/test/ct/derive_probe.mdk` | the probe of the `Derive` row: a tainted PRK, salt and private key, and every audited entry of `lib/derive.mdk` |
+| `xcrypto/test/ct/prf_probe.mdk` | the probe of the `Prf` row: a tainted shared secret into `masterOfShared`, and every audited entry of `lib/prf.mdk` over the master secret it makes |
 | `xcrypto/test/ct/hkdf_probe.mdk` | the probe of the `HKDF` row: tainted salts, input keying material and PRK, the length classes of "HKDF-SHA-256", and the rows that reach SHA-256's two-block padding |
 | `xcrypto/test/ct/words_probe.mdk` | the probe of the `Words` row: 16 tainted bytes loaded as four words and stored back in three shapes |
 | `xcrypto/test/ct/chacha20_probe.mdk` | the probe of the `ChaCha20` row: a tainted key and tainted messages of 0, 1, 63, 64, 65 and 130 bytes |
@@ -1110,6 +1119,72 @@ finding), and an `equalBit` that stops at the first differing byte (both levels)
 `derive_test.mdk` holds each export against the primitives it is made of;
 RFC 8448 is the independent oracle, in `tls/README.md`.
 
+### The TLS 1.2 PRF
+
+`lib/prf.mdk` makes every secret-dependent step of the TLS 1.2 key schedule an
+export with opaque secret inputs and outputs, as `lib/derive.mdk` does for TLS
+1.3, so that `tls/lib` holds no TLS 1.2 secret as `Bytes`. It owns the labels
+(`extended master secret`, `key expansion`, `client finished`, `server
+finished`) and the RFC 7905 layout of the key block; `xcrypto` knows no other.
+
+- **The PRF.** `PRF(secret, label, seed)` is `P_SHA256(secret, label ++ seed)`
+  (RFC 5246 § 5), every HMAC being `crypto.hmac`'s. The module exports no
+  general PRF, only the derivations below, so the lengths and labels of the
+  four derivations are the module's, never a caller's.
+- **The master secret.** `MasterSecret` is `export data`, 48 bytes, with no
+  constructor outside the module, no `impl` and no `deriving`. `masterSecret k u
+  sessionHash` takes the whole 32-byte X25519 shared secret of `k` and `u` as
+  the pre-master secret and derives the master secret over the session hash
+  of the handshake through the ClientKeyExchange (RFC 7627), or is
+  `Err ZeroSharedSecret` for an all-zero shared secret. `masterOfShared` is the
+  same derivation from shared-secret bytes already in hand: the audited
+  entry, as `lib.derive.extractShared`'s ladder is the unaudited one.
+- **The key block.** `keyBlock master serverRandom clientRandom` is 88 bytes of
+  `PRF(master, "key expansion", serverRandom ++ clientRandom)` cut as RFC 7905
+  § 2 sets out for ChaCha20-Poly1305: no MAC keys, the client write key, the
+  server write key, the client write fixed IV and the server write fixed IV.
+  `KeyBlock` is `public export` with four opaque fields (two `AeadKey`s, two
+  `Iv`s) and no `impl`. The fixed IV is made by `lib/derive.mdk`'s `ivFromBytes`,
+  the one export `derive.mdk` gained for it.
+- **The verify data.** `clientVerifyData master hash` is the 12 bytes the
+  client sends, public once sent. `serverFinishedCheck master hash tag` is the
+  audited verdict, `lib.words.equalBit` of the expected 12 bytes and `tag`, and
+  `serverFinishedMatches` is the one branch on that bit, in a wrapper the
+  audit does not enter. `masterCheck` and `masterMatches` grade a master
+  secret against a key log's bytes in the same way.
+- **Lengths** are named by the quantity of the RFC they are (the master secret,
+  the verify data, the write key, the fixed IV), not by a fifth `keyLength`.
+
+The `Prf` row (`xcrypto/test/constant_time_prf_test.mdk`, probe
+`xcrypto/test/ct/prf_probe.mdk`) taints a shared secret into `masterOfShared`;
+the master secret, the key block's fields and the verdicts it derives are
+tainted with it. It calls every audited entry over hashes of 0, 2, 32 and 34
+bytes (the master secret) and of 0, 32, 34 and 100 bytes (the client's verify
+data), a right server tag and a changed one, never a wrapper and not
+`masterSecret`. The audited modules are `lib.prf`, `lib.derive`, `crypto.hmac`,
+`crypto.sha256`, `lib.chacha20_poly1305`, `lib.chacha20`, `lib.words` and
+`u32`. On the receipt's toolchain the row has no finding at `-O0` or `-O2`,
+every `taint` line is non-zero, `gc 0` holds, and the declassified outputs
+equal the library's. Two mutants of the real module, made in a scratch copy,
+are each seen red: an `if` on a secret PRF byte in the verify data (at `-O0`:
+at `-O2` clang makes that `if` a select, so the row grades it at `-O0` only, as
+the `Derive` row's mutant is), and a Finished comparison that stops at the first
+differing byte (`-O0` and `-O2`).
+
+`prf_test.mdk` holds the derivations against two oracles that run outside
+Medaka. One is a ten-line Python P_SHA256 over `hmac` and `hashlib`, which the
+test's header quotes with the commands, and the other is `openssl kdf
+... TLS1-PRF` of OpenSSL 3.5.7; both give the 100-byte test vector of the IETF
+list and each value of the fixed inputs. The vector itself is run through a
+reference PRF written in the test, because the module exports none; that
+reference is then held to `lib/prf.mdk` over secrets of 0, 16, 32, 64, 65 and
+100 bytes (the HMAC key is hashed down above 64) and session hashes of 0, 1, 32,
+64 and 65 bytes. RFC 8446 is the only RFC text on the machine that wrote
+this, so the clauses of RFC 5246, RFC 7627, RFC 7905 and RFC 8422 that the
+module and its tests cite are from memory; the live `s_server -tls1_2` rows of
+`tls/` hold the pre-master secret, the master secret and the key layout against
+OpenSSL's own key log (`tls/README.md`, "Claims").
+
 ### Refusals
 
 Every refusal of a `lib/` entry point is a `Refusal` of `lib/refusal.mdk`, not a
@@ -2034,7 +2109,7 @@ only a name in this ledger.
 | `checkTree`, `checkTreeIn` and `checkBoundary` return the project's own findings and its dependencies' as one report. The matrix grades every verdict through `checkTreeIn`, so a check that ignores a finding or invents one is seen. | `xcrypto/test/boundary_deps_test.mdk`, every title that begins "matrix:" | `checkTreeIn` returning the report with its findings emptied: only the test that holds only accepted cells and the dangling-link test pass. A finding added to every report: only the dangling-link test passes ( whose `Err` does not reach the report). Re-run on the final tree. |
 | The shared scratch helpers (`manifestWith`, the module-list helpers `modulesUnder`, `holdsModules` and `scratchFiles`, `scratchInstance`, `scratchManifest`, `scratchClean`, `scratchFinds`, `moduleListControl`) do what the tests of `x509/` and `tls/` assume. | `xcrypto/testkit/scratch_test.mdk`, the tests whose titles begin "modulesUnder:", "holdsModules:", "scratchFiles:", "manifestWith:", "scratchInstance and scratchManifest:", "moduleListControl:", "scratchClean:" and "scratchFinds:" | the module-list helpers changed together (`.mdk` filter dropped, the expected list compared with itself, the project prefix dropped): the tests of the three helpers went red. Seen red when added; not re-run on the final tree. |
 | `expectRows` fails on an empty table, passes passing rows, and names every failing row with its own message. | `xcrypto/testkit/wycheproof_test.mdk`, "expectRows passes rows that pass, and fails on a failing row or on none", "expectRows: three bad rows of five report all three labels and their messages, and no passing row's" and "expectRows: an empty table fails and says why" | `expectRows` reporting only the first failing row: the test of three bad rows goes red. Seen red when added; not re-run on the final tree. |
-| `xcrypto/lib` and `xcrypto/vartime` hold exactly the `.mdk` modules the real-tree arm names (in `lib/`: `chacha20.mdk`, `chacha20_poly1305.mdk`, `derive.mdk`, `field25519.mdk`, `hkdf.mdk`, `poly1305.mdk`, `refusal.mdk`, `words.mdk` and `x25519.mdk`; in `vartime/`: `digest.mdk`, `ec.mdk`, `ecdsa.mdk`, `ecdsa_der.mdk`, `nat.mdk`, `rsa.mdk` and `sha512.mdk`), the checker scans that many and finds nothing in them. An impl of an interface the checker vets (`impl Display Fe`) is not a finding of this arm, since rule R2 vets `Display`; the must-refuse fixtures below hold that. | `xcrypto/test/boundary_test.mdk`, the arm named "real tree: xcrypto/lib and xcrypto/vartime hold exactly the named modules, all scanned, no findings" | `lib/x25519.mdk` dropped from the arm's list: the arm goes red (it prints the two lists). A host row (`hostCall : Unit -> <IO> Unit`) added to `lib/hkdf.mdk`, to `lib/chacha20.mdk`, to `lib/poly1305.mdk`, to `lib/chacha20_poly1305.mdk` or to `lib/field25519.mdk`, or `shout : String -> <IO> Unit` added to `lib/x25519.mdk`: the arm goes red with findings that name the module and `IO`. A `vartime/` module the list does not name (B-M3, `vartime/ecdsa.mdk` dropped from the list): the arm goes red, `expected Ok ["vartime/digest.mdk", "vartime/ec.mdk", "vartime/ecdsa_der.mdk", "vartime/nat.mdk", "vartime/rsa.mdk", "vartime/sha512.mdk"] but got Ok [..., "vartime/ecdsa.mdk", ...]`, and the closure test below goes red too (`expected Ok 6 but got Ok 7`). A host row `stamp : Unit -> <Clock> Float` added to `vartime/digest.mdk`, `vartime/nat.mdk`, `vartime/rsa.mdk`, `vartime/ec.mdk`, `vartime/ecdsa_der.mdk` or `vartime/ecdsa.mdk` (B-M4): the arm goes red naming `Clock` and the binding (`vartime/ec.mdk: names Clock in stamp : Unit -> <Clock> Float`). |
+| `xcrypto/lib` and `xcrypto/vartime` hold exactly the `.mdk` modules the real-tree arm names (in `lib/`: `chacha20.mdk`, `chacha20_poly1305.mdk`, `derive.mdk`, `field25519.mdk`, `hkdf.mdk`, `poly1305.mdk`, `prf.mdk`, `refusal.mdk`, `words.mdk` and `x25519.mdk`; in `vartime/`: `digest.mdk`, `ec.mdk`, `ecdsa.mdk`, `ecdsa_der.mdk`, `nat.mdk`, `rsa.mdk` and `sha512.mdk`), the checker scans that many and finds nothing in them. An impl of an interface the checker vets (`impl Display Fe`) is not a finding of this arm, since rule R2 vets `Display`; the must-refuse fixtures below hold that. | `xcrypto/test/boundary_test.mdk`, the arm named "real tree: xcrypto/lib and xcrypto/vartime hold exactly the named modules, all scanned, no findings" | `lib/x25519.mdk` dropped from the arm's list: the arm goes red (it prints the two lists). `lib/prf.mdk` dropped from it: the arm goes red (79 of 80 pass). A host row (`hostCall : Unit -> <IO> Unit`) added to `lib/hkdf.mdk`, to `lib/chacha20.mdk`, to `lib/poly1305.mdk`, to `lib/chacha20_poly1305.mdk` or to `lib/field25519.mdk`, or `shout : String -> <IO> Unit` added to `lib/x25519.mdk`: the arm goes red with findings that name the module and `IO`. A `vartime/` module the list does not name (B-M3, `vartime/ecdsa.mdk` dropped from the list): the arm goes red, `expected Ok ["vartime/digest.mdk", "vartime/ec.mdk", "vartime/ecdsa_der.mdk", "vartime/nat.mdk", "vartime/rsa.mdk", "vartime/sha512.mdk"] but got Ok [..., "vartime/ecdsa.mdk", ...]`, and the closure test below goes red too (`expected Ok 6 but got Ok 7`). A host row `stamp : Unit -> <Clock> Float` added to `vartime/digest.mdk`, `vartime/nat.mdk`, `vartime/rsa.mdk`, `vartime/ec.mdk`, `vartime/ecdsa_der.mdk` or `vartime/ecdsa.mdk` (B-M4): the arm goes red naming `Clock` and the binding (`vartime/ec.mdk: names Clock in stamp : Unit -> <Clock> Float`). |
 | Every `vartime/` module loads no file under `lib/` but `lib/refusal.mdk`, read from the files `medaka check --json` lists for the module, and the test read one view per listed module. The test's control is a scratch project in which `vartime/ok` loads `lib/refusal.mdk` alone, `vartime/leak` imports `lib.other` and `vartime/via` reaches `lib/other.mdk` only through `vartime.leak`: exactly the last two are named. | `xcrypto/test/boundary_test.mdk`, the tests "real tree: every vartime module loads no lib file but lib/refusal.mdk" and "closure control: a lib file other than refusal is named, directly and through another vartime module" | `import lib.x25519.{publicKey}` added to `vartime/digest.mdk` (B-M1): the real-tree test goes red (`vartime/digest.mdk` loads `lib/words.mdk`, `lib/field25519.mdk` and `lib/x25519.mdk`), and the arm above stays green, since the checker allows `vartime/` to load `lib/`. The same import in `vartime/nat.mdk`, `vartime/rsa.mdk`, `vartime/ec.mdk`, `vartime/ecdsa_der.mdk` and `vartime/ecdsa.mdk`: the same test goes red (with the import in `vartime/ecdsa_der.mdk`, it names `vartime/ecdsa_der.mdk` and `vartime/ecdsa.mdk`, which imports it, each loading `lib/words.mdk`, `lib/field25519.mdk` and `lib/x25519.mdk`). |
 | The no-impl check reads every pure directory: an `impl` of any interface for a secret type of `lib/`, or for an alias of one, written in a `vartime/` module is a finding, though the compiler accepts it (`medaka check` of such a module exits 0). `implFreeIn` takes the list of directories, `mustRefuse` passes `lib/` and `vartime/` derived from `xcryptoBoundary`'s `pureDirs`, and a directory that does not exist is a finding. | `xcrypto/testkit/scratch_test.mdk`, the tests "implFreeIn: an impl of the type in a second pure directory", "implFreeIn: an impl for an alias of the type in a second pure directory", "implFreeIn: a second pure directory without an impl of the type is clean", "implFreeIn: a second pure directory that does not exist" and "mustRefuseIn: an impl in a second pure directory refuses a lib that is otherwise sound"; and `xcrypto/test/x25519_vectors_test.mdk`, "must-refuse" | `libParses` reading only the directory that ends `/lib`: four tests of `scratch_test.mdk` go red (16 of 20 pass): the impl and the alias impl in a second directory, the directory that does not exist, and "mustRefuseIn: an impl in a second pure directory ...". A new `vartime/` module holding `impl Debug PrivateKey` (B-M2): "must-refuse" of `x25519_vectors_test.mdk` goes red, `member 1 of 4: expected [] but got ["vartime/impl_probe: \`impl Debug\` of \`PrivateKey\`"]`. |
 | `lib/hkdf.mdk` agrees with the Wycheproof HKDF suite: all 86 cases are graded, 83 `valid` ones equal their `okm` and the 3 `invalid` ones, each flagged `SizeTooLarge` with `size` 8161, are refused with `OutOfRange "hkdf output length" 0 8160 8161`, so a refusal for another reason is a finding. The counts 86, 83, 3 and 3 are asserted, so a suite that loads empty cannot pass. Native only (see "Running the tests"). | `xcrypto/test/hkdf_vectors_test.mdk`, the test "every case of hkdf_sha256_test.json" | Expand's block counter starting at 0 (M-H1): that test goes red. `maxLength` raised to 8161 (M-H2): that test and "expand refuses" go red. The size refusal built as `TooShort "hkdf output length" 0 size`: that test and "expand refuses" go red. |
@@ -2048,6 +2123,11 @@ only a name in this ledger.
 | The verdicts: `macVerify` accepts the right tag and refuses each tag byte changed, every tag length but 32 and a changed message; `prkMatches` and `ivMatches` accept their bytes and refuse a byte changed and a length off by one; `equalBit` is 1 for equal bytes and for two empty ones and 0 for a byte changed and for each length off by one. | `xcrypto/test/derive_test.mdk`, the tests "macVerify takes the right tag and refuses each byte changed", "prkMatches and ivMatches take their bytes and refuse each byte changed and a length off by one" and "equalBit is 1 for equal bytes and both empty" | an `equalBit` that stops at the first differing byte: red in the `Derive` row's mutant below, not in these tests. |
 | `Iv` and `MacKey` have no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of either fail `medaka check` with the missing impl named, in a scratch project that holds copies of the real modules and that checks clean for an honest use; the same uses check clean once the copy is given the impls. No module under `lib/` or `vartime/` has an `impl` or a `deriving` for either type or an alias of either. | `xcrypto/test/derive_test.mdk`, the test "must-refuse: ==, debug, interpolation and hash of an Iv and a MacKey fail medaka check" | the fixture's own honest-use and given-the-impls arms. |
 | Constant time, `Derive`: the four expanders, `recordNonce`, `mac`, `macCheck`, `prkCheck`, `ivCheck` and `extractWith` (and `scalarMult` into it) over a tainted `Prk`, salt and private key and the `Iv`, `AeadKey` and `MacKey` derived from them, for the `info` lengths, sequence numbers and message lengths of "Derivations", have no finding at `-O0` or `-O2`; every `taint` line is non-zero; `gc 0`; the declassified outputs equal the library's. The probe calls no wrapper and not `extractShared`. The `Derive` test. | `xcrypto/test/constant_time_derive_test.mdk`, the test "Derive: the expanders, recordNonce, mac, the verdicts and extractWith over tainted secrets are clean at O0 and O2" | secret branch (`if` on the nonce byte in `recordNonce`): red at `-O0` (its `-O2` outcome is not asserted by a test). Secret-indexed read (two-element array at a secret bit): red at both levels. Secret-compare guard (`panic` on a secret nonce byte equal to a constant): red at both levels, whether or not an input meets it. Early exit (`equalBit` stopping at the first differing byte): red at both levels. Each is a "Derive mutant" test and passes only when its audit is red. |
+| `lib/prf.mdk` derives what two independent PRFs derive: the master secret of the fixed inputs (label `extended master secret`), the 88 bytes of key block (two write keys, then two fixed IVs), and the client's and the server's verify data are the bytes Python `hmac` P_SHA256 and `openssl kdf ... TLS1-PRF` give, the client's is not the server's, and the 100-byte IETF vector is the output of a reference PRF written in the test, which `lib/prf.mdk` equals for secrets of 0, 16, 32, 64, 65 and 100 bytes and session hashes of 0, 1, 32, 64 and 65 bytes, and for verify data over hashes of 0, 1, 32, 48 and 100 bytes. This is agreement with those two oracles; RFC 5246 and RFC 7905 are not on the machine. | `xcrypto/test/prf_test.mdk`, the tests "the reference PRF of this file gives the IETF list's 100-byte vector", "the master secret of the fixed inputs is the bytes both oracles give", "the key block of the fixed inputs is the 88 bytes both oracles give", "the verify data of the fixed inputs is the 12 bytes both oracles give", "the client's verify data is not the server's: each label is its own", "the master secret is the reference PRF's for secrets of 0 to 100 bytes and hashes of 0 to 65" and "the verify data is the reference PRF's for hashes of 0, 1, 32, 48 and 100 bytes" | the label `"key expansion"` written `"key expansions"`: the key-block test goes red (`4 of 5 rows failed: client write key: expected Ok (Bytes "09d32f97...") but got Ok (Bytes "4bb2b212...")`, 9 of 10 pass). The seed given as client random then server random: the same test, the same line. |
+| `masterSecret` is the master secret of the X25519 shared secret of its two keys, and refuses an all-zero shared secret with `ZeroSharedSecret`. | `xcrypto/test/prf_test.mdk`, the test "masterSecret is the master secret of the X25519 shared secret, and refuses an all-zero one" | the zero refusal removed (`zeroCheck shared == 2`): that test goes red (`member 2 of 2: expected Err ZeroSharedSecret but got Ok ()`, 9 of 10 pass). |
+| `serverFinishedMatches` and `masterMatches` accept their bytes and refuse each byte changed, a tag of 11 and one of 13 bytes, and every other length. | `xcrypto/test/prf_test.mdk`, the test "masterMatches and serverFinishedMatches take their bytes and refuse each byte changed and every other length" | the finished verdict made constant 1: that test goes red (`tag: each byte changed: expected [] but got [0..11]`, and the label test, `expected False but got True`; 8 of 10 pass). |
+| `MasterSecret` and `KeyBlock` have no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of either fail `medaka check`, in a scratch project that holds the real modules and checks clean for an honest use. | `xcrypto/test/prf_test.mdk`, the test "must-refuse: ==, debug, interpolation and hash of a MasterSecret and a KeyBlock fail medaka check" | none: no `impl` was added to the real `lib/prf.mdk` to see that test red. |
+| Constant time, `Prf`: `masterOfShared`, `keyBlock`, `clientVerifyData`, `serverFinishedCheck` and `masterCheck` over a tainted shared secret and the master secret and key block it makes, for the hash lengths of "The TLS 1.2 PRF", have no finding at `-O0` or `-O2`; every `taint` line is non-zero; `gc 0`; the declassified outputs equal the library's. The probe calls no wrapper and not `masterSecret`. | `xcrypto/test/constant_time_prf_test.mdk`, the test "Prf: the master secret, the key block, the verify data and the verdicts over a tainted shared secret are clean at O0 and O2" | an `if` on a secret PRF byte in the verify data: red at `-O0` (`Conditional jump or move depends on uninitialised value(s) in audited lib.prf.verifyData`), clean at `-O2`. A Finished comparison that stops at the first differing byte: red at `-O0` (`... in audited lib.prf.sameFrom`) and at `-O2` (`... lib.prf.serverFinishedCheck`). Each is a "Prf mutant" test, "Prf mutant: an if on a secret byte of a PRF output in verifyData is red at O0" and "Prf mutant: a Finished comparison that stops at the first differing byte is red at O0 and O2". |
 | Constant time, HKDF: `extract` and `expand` over a tainted salt (16, 64 and 65 bytes), tainted input keying material and a tainted PRK, for outputs of 20, 32, 42 and 96 bytes, and over the rows that hash a message tail of 56 to 63 bytes (an `ikm` of 56 and 63, an `info` of 55 and 62 for block 1 and of 23 and 30 for blocks 2 and after, a salt and a PRK of 120 and 127), have no finding at `-O0` or `-O2`, every `taint` line is non-zero, and the declassified outputs equal the library's. This answers design § 8 measurement 1 for `crypto.hmac` and `crypto.sha256`, for those inputs. The outer hash is not in the class (a tail of 32). The `HKDF` test. | `xcrypto/test/constant_time_test.mdk`, the test "HKDF: extract and expand ..." | a secret `if` on the first IKM byte in `extract`: red at `-O0` (three findings in `lib.hkdf.extract`), green at `-O2` (clang makes the branch a `cmov`). A `panic` guard on a secret bit of that byte: red at `-O0` and at `-O2` (three findings each). The probe's `info` of 55 bytes written as 54: that test goes red (the `info55` `out` line differs from the library's, so a drifted probe does not match). |
 | The HKDF probe's rows reach SHA-256's two-block padding class by the lengths above: the tail, mod 64, of each message the rows hash under a key's pad block (the `ikm`; `info` and the counter byte; `T(i-1)`, `info` and the counter byte; the long salt or PRK itself) is 56 to 63. This is arithmetic on the lengths, not an observation of SHA-256's `padLength`. | `xcrypto/test/constant_time_test.mdk`, the test "HKDF: the ten added rows hash a tail of 56 to 63 bytes" | `infoLow` of 55 written as 54: that test goes red (`[55]` for `[]`). |
 | Constant time, words: `loadLE` and `storeLE` over 16 tainted bytes, loaded as four words, increased and stored in three shapes, have no finding at `-O0` or `-O2`, every one of the six `taint` lines is non-zero, and the declassified outputs equal the library's. The `Words` test. | `xcrypto/test/constant_time_test.mdk`, the test "Words: loadLE and storeLE ..." | a secret `if` on the fourth byte of a word in `loadLE`: red at `-O0` (four findings in `lib.words.loadLE`) and at `-O2` (four findings), so clang did not turn that branch into a `cmov`. A `panic` guard on that byte (`== 1`, a value the probe's bytes do not hold): red at `-O0` and at `-O2`, four findings each. The probe's input pattern changed (19 to 20): that test goes red. |
@@ -2159,10 +2239,10 @@ only a name in this ledger.
 
 - **Constant time, or any timing property, of any primitive beyond the
   audit's run.** The `HKDF`, `Words`, `ChaCha20`, `Poly1305`, `AEAD`,
-  `Field25519`, `X25519` and `Derive` rows hold that the harness found nothing
-  for their probes' inputs and length classes (the `Derive` row's are `info` of
-  0, 13, 49 and 55 bytes, five sequence numbers, messages of 0, 32 and 64 bytes
-  and one ladder); the X25519 claim is for one private key
+  `Field25519`, `X25519`, `Derive` and `Prf` rows hold that the harness found
+  nothing for their probes' inputs and length classes (the `Derive` row's are
+  `info` of 0, 13, 49 and 55 bytes, five sequence numbers, messages of 0, 32
+  and 64 bytes and one ladder; the `Prf` row's are in "The TLS 1.2 PRF"); the X25519 claim is for one private key
   and the five classes of public `u` its probe runs (below `p`, bit 255 set,
   all ones, 0 and 1), and the field's for the encodings its probe taints, not
   for every element. Nothing here measures time. The contract is design
@@ -2207,8 +2287,8 @@ only a name in this ledger.
   returns the tag to send; `Bytes ==` stops at the first differing byte
   (`stdlib/bytes.mdk`, `eqGo`), so a tag compared with it is not constant time,
   and a received tag is checked with `macVerify`. Only `Prk`, `Key`,
-  `OneTimeKey`, `AeadKey`, `AeadNonce`, `Iv`, `MacKey`, `Fe` and `PrivateKey`
-  are opaque secrets (and `Nonce` and `PublicKey`, which are public).
+  `OneTimeKey`, `AeadKey`, `AeadNonce`, `Iv`, `MacKey`, `MasterSecret`, `Fe` and
+  `PrivateKey` are opaque secrets (and `Nonce` and `PublicKey`, which are public).
 - **That an `impl` for an opaque type cannot exist.** No module of `xcrypto` has
   one (`implFreeIn`; the `tls` types are held only over a scratch copy), but an `impl` written outside `xcrypto` for an opaque
   type type-checks, and `debug` of such a value then type-checks too. It cannot
@@ -2223,6 +2303,22 @@ only a name in this ledger.
   point. It is outside the audited path: the `Derive` probe audits `scalarMult`
   into `extractWith` instead, and `derive_test.mdk` holds its agreement and its
   `ZeroSharedSecret` refusal, not its timing.
+- **That `masterSecret` and the TLS 1.2 declassification wrappers are audited.**
+  `masterSecret` calls the ladder and branches on the all-zero bit of the shared
+  secret, as `extractShared` does, so it is outside the audited path: the
+  `Prf` probe enters `masterOfShared`, and the ladder has its own row.
+  `serverFinishedMatches` and `masterMatches` are the one branch on their
+  verdict bit, and no probe calls one. The `Prf` row's mutants show the harness
+  sees a secret branch at `-O0` and an early exit at both levels; the audit
+  does not prove instruction timing, and operand-dependent latency is outside
+  it.
+- **That `ivFromBytes` refuses a length of other than 12 bytes.** `lib/prf.mdk`
+  calls it on 12-byte fields it cuts itself, and `tls/test/record_protection12_test.mdk`
+  on a 12-byte IV; no test gives it another length.
+- **The clauses of the TLS 1.2 RFCs.** RFC 5246, RFC 7627, RFC 7905 and RFC 8422
+  are not on the machine, so every clause cited in `lib/prf.mdk` or its tests is
+  from memory; the agreement is with Python and with OpenSSL 3.5.7, not with the
+  text.
 - **That the declassification wrappers are audited.** `macVerify`, `prkMatches`
   and `ivMatches` are the one branch on their verdict bit, and no probe calls
   one; that each branches only there is read from the source.

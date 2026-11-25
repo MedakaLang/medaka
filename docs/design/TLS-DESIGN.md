@@ -3,7 +3,8 @@
 Status: DESIGN, 2026-11-16. The primitives, the `x509` reader with signature
 verification and path validation, and the `tls` codec, key schedule, record
 protection and client engine, the trust store and the two drivers are built
-(§ 8); the interoperation survey of real hosts is a manual script and one dated record
+(§ 8), and so is a narrow subset of TLS 1.2 on the same engine (§ 5.1); the
+interoperation survey of real hosts is a manual script and two dated records
 (`tls/survey/`), not a gate. No tracking issue yet:
 the GitHub organisation is flagged, so issues are drafted as files and filed when it is
 restored.
@@ -24,9 +25,12 @@ Four decisions were made with Val on 2026-11-16 and are not reopened here.
   stdlib. The v1 crossable set in `compiler/FFI-ABI.md` has no `Bytes`, no
   opaque handle and no callback, so a binding to OpenSSL is compiler work, and
   it would put a system dependency under every binary.
-- **TLS 1.3 only, client only.** Without client certificates, the secrets a
-  client holds are one ephemeral key share and the keys derived from it.
-  Everything about the certificate is public data.
+- **TLS 1.3, client only, and one narrow subset of TLS 1.2.** Without client
+  certificates, the secrets a client holds are one ephemeral key share and the
+  keys derived from it, under TLS 1.2 as under TLS 1.3: the one key exchange is
+  X25519 with that share. Everything about the certificate is public data.
+  TLS 1.2 is offered by default, and `minimumVersion = Tls13` pins a
+  connection to TLS 1.3 alone (D3, amended).
 - **The effect system carries every guarantee it can.** § 2 lists each
   guarantee and what holds it up. Where the effect system cannot express a
   property, the document says so and names what is used in its place.
@@ -37,7 +41,8 @@ fixes a session interface that either could satisfy.
 
 ### Out of scope
 
-A server. TLS 1.2 and below. Session resumption, pre-shared keys and 0-RTT.
+A server. TLS 1.1 and below, and all of TLS 1.2 but the subset of § 5.1.
+Session resumption of either version, pre-shared keys and 0-RTT.
 Client certificates. Revocation fetched over the network, and fetching missing
 intermediates (§ 2.4 gives the reason, which is an effects reason). Key
 logging. Post-quantum hybrid key exchange. QUIC and DTLS.
@@ -355,7 +360,7 @@ step : Engine -> Input -> (Engine, List Output)
 
 data Input = Received Bytes | Send Bytes | UpdateKeys | Close
 
-data Output = Transmit Bytes | Deliver Bytes | Established Negotiated | PeerClosed | Unsent Input | Closed Ending
+data Output = Transmit Bytes | Deliver Bytes | Established Negotiated | PeerClosed | Unsent Input | UnsupportedInput Input | Closed Ending
 ```
 
 A refusal is an output, not an error value: the engine transmits the alert RFC
@@ -403,10 +408,32 @@ gives the host's message alone, what to do.
 
 ### 5.1 Handshake coverage
 
-- One cipher suite at first, `TLS_CHACHA20_POLY1305_SHA256`. One group,
-  X25519.
-- `supported_versions` offers 1.3 alone. A server that answers with 1.2 gets
-  `protocol_version`.
+- One cipher suite at first under TLS 1.3, `TLS_CHACHA20_POLY1305_SHA256`. One
+  group, X25519, in every offer.
+- `supported_versions` offers 1.3 and 1.2 by default (the floor `Tls12`). The
+  floor `Tls13` offers 1.3 alone, and its ClientHello is byte for byte that of a
+  client that speaks 1.3 alone; a server that answers it with 1.2 gets
+  `protocol_version`. The engine settles the version at the ServerHello: a
+  hello with supported_versions must select 0x0304; one without it is a TLS 1.2
+  ServerHello when its legacy_version is 0x0303 and its random ends in neither
+  downgrade sentinel of RFC 8446 § 4.1.3, and is refused otherwise.
+- The subset of TLS 1.2 is ECDHE over X25519 with
+  `TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` and
+  `TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256` (RFC 7905), with
+  extended_master_secret (RFC 7627) and renegotiation_info (RFC 5746) offered
+  and required. The master secret, the key block and the verify data come from
+  the PRF of RFC 5246 § 5 in `xcrypto/lib/prf.mdk`, as opaque values like
+  the key schedule's. No resumption, renegotiation, RSA key exchange, DHE, CBC,
+  compression, session ticket or False Start; a HelloRequest after the handshake
+  gets one no_renegotiation warning, and one during it is refused.
+- The one group is X25519 in every offer because one ClientHello serves both
+  versions: a group the client cannot share, listed, lets a TLS 1.3 server that
+  prefers it answer with a HelloRetryRequest the client must refuse, and a host
+  that works under TLS 1.3 alone would fail. The cost is that a server whose
+  certificate is ECDSA P-256 and that speaks no TLS 1.3 refuses a TLS 1.2 client
+  whose groups exclude P-256, so it stays unreached, and the suite
+  `TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` is not agreed against a live
+  server, until a P-256 key share is built.
 - HelloRetryRequest is handled for a cookie. A request for another group
   fails, since none is offered.
 - Middlebox compatibility: a session id is sent, and an incoming
@@ -575,8 +602,9 @@ hold (`x509/README.md`, "Not claimed").
 | signature verification and the key policy | the vendored Wycheproof RSA PKCS #1 v1.5, RSASSA-PSS and ECDSA suites, graded case by case through `x509/lib/signature.mdk`; the certificates of limbo's online cases; and chains a committed script generates, with the verdicts of Python `cryptography`'s server verifier and OpenSSL, each row where our verdict parts from either settled by a cited rule |
 | host names and name constraints | Python `cryptography`'s server verifier and OpenSSL over signed certificates that committed scripts generate, each row where our verdict parts from either settled by a cited rule (an RFC clause, or the CA/Browser Forum, webpki or limbo case it follows); basicConstraints, keyUsage and subjectAltName are also checked against what Python decodes from the roots of a system bundle, vendored whole (`x509/README.md`); no root holds an extendedKeyUsage or a nameConstraints |
 | key schedule | the secrets, IVs, Finished messages and transcript hashes in the RFC 8448 traces: sections 3, 6 and 7 from the private keys (secrets, three of the four write IVs, Finished messages), every labelled block, including the rest, one by one |
-| engine, hostile peer | a scripted peer (`tls/testkit/scripted_peer.mdk`) over recorded sessions, feeding records straight to `step`: truncated and oversized records, messages out of order, a bad Finished, a 1.2 downgrade, KeyUpdate and ticket floods; and each ServerHello and HelloRetryRequest deviation held to the verdict of `openssl s_client`, or to the RFC 8446 clause the engine follows where that verdict differs (`tls/README.md`) |
+| engine, hostile peer | a scripted peer (`tls/testkit/scripted_peer.mdk`) over recorded sessions, feeding records straight to `step`: truncated and oversized records, messages out of order, a bad Finished, a downgrade sentinel and a version below the floor, KeyUpdate and ticket floods; and each ServerHello and HelloRetryRequest deviation held to the verdict of `openssl s_client`, or to the RFC 8446 clause the engine follows where that verdict differs (`tls/README.md`) |
 | interoperation | `openssl s_server` on loopback, serving a test authority (a root, an intermediate and a leaf, P-256 or RSA-2048): live handshakes of the test client and of the engine, driven through `stdlib/process.mdk`'s synchronous handle and graded by the server's key log, its replies and its `-msg` lines, the recorded sessions replayed offline, and ChaCha20-Poly1305 records graded against Python `cryptography`'s (`tls/README.md`). Each class of bad certificate a test authority can make is served by `s_server` and refused through `connect`, beside the verdict of `openssl s_client` on the same server, each difference a named row (`tls/README.md`); the name-constraint fixtures of `x509` judge such certificates in-process |
+| TLS 1.2 | the PRF against Python `hmac` and `openssl kdf` (`xcrypto/README.md`); records against Python `cryptography`; live handshakes with `openssl s_server -tls1_2`, graded by its `-msg` lines and by the master secret of its key log; and each deviation of a TLS 1.2 server's flight held to the verdict of `openssl s_client` on the same recipe, or to a named clause (`tls/README.md`) |
 | effect guarantees | the boundary test, a checked-in manifest for a pinned example, and fixtures that must be refused with the diagnostics in § 2.2 |
 
 Both Wycheproof and x509-limbo were reachable on 2026-11-16. Wycheproof is
@@ -637,12 +665,12 @@ sites is a manual probe and never a gate.
 | Phase | Work | Needs |
 |---|---|---|
 | 0 | the `xcrypto` project: the boundary checker, the pinned Wycheproof vectors and their loader, a README with the claims ledger | |
-| 1 | constant-time set: HKDF, ChaCha20, Poly1305, the AEAD, X25519, with the audit harness | 0 |
+| 1 | constant-time set: HKDF, ChaCha20, Poly1305, the AEAD, X25519, and the TLS 1.2 PRF, with the audit harness | 0 |
 | 2 | variable-time set: natural numbers, SHA-384 and SHA-512, RSA verify (PKCS #1 v1.5 and PSS), and ECDSA verify over P-256 with SHA-256 and P-384 with SHA-384 are built | 0 |
 | 3 | the `x509` project. Built: strict DER, algorithm identifiers and public keys, the certificate envelope, the extension decoders, GeneralName, PEM, host-name matching and name constraints, signature verification through one entry over `xcrypto/vartime`, and path validation (`x509/README.md`). The trust stores moved to phase 5 and are built there | 2 |
-| 4 | the `tls` project and its engine. Built: the codec, which is record framing, handshake framing and reassembly, and the extension and message readers and writers, against vendored RFC 8446 and RFC 8448; the transcript hash; the key schedule; ChaCha20-Poly1305 record protection; the ClientHello, the rules a server's messages are judged by, and the client engine, which handles a HelloRetryRequest for a cookie and gives alerts as outputs; and, in `tls/testkit`, a test client, a scripted peer, and live and recorded sessions against `openssl s_server` (`tls/README.md`). Not built: AES-128-GCM records | 1, 3 |
+| 4 | the `tls` project and its engine. Built: the codec, which is record framing, handshake framing and reassembly, and the extension and message readers and writers, against vendored RFC 8446 and RFC 8448; the transcript hash; the key schedule; ChaCha20-Poly1305 record protection; the ClientHello, the rules a server's messages are judged by, and the client engine, which handles a HelloRetryRequest for a cookie and gives alerts as outputs; and, in `tls/testkit`, a test client, a scripted peer, and live and recorded sessions against `openssl s_server` (`tls/README.md`); and the subset of TLS 1.2 of § 5.1 in the same engine: its messages, record protection, rules and states. Not built: AES-128-GCM records | 1, 3 |
 | 5 | drivers, `connect`, the trust store, OpenSSL interoperation of the drivers (the engine's own, over a socket pair `s_server` serves, is built in phase 4), manifests. Built: the blocking and the non-blocking driver (`tls/shell`), the trust store (`x509/lib/trust.mdk`, `x509/shell/roots.mdk`), the interoperation rows and the pinned example with its manifest (`tls/README.md`, `x509/README.md`) | 3, 4 |
-| 6 | an HTTPS GET and an interoperation survey. Built: the manual survey `tls/survey/` and its one dated record (28 of 30 hosts established; the two refused have no TLS 1.3); no test sends the GET program `tls/examples/get.mdk` to a real host | 5 |
+| 6 | an HTTPS GET and an interoperation survey. Built: the manual survey `tls/survey/` and its two dated records (the first, offering TLS 1.3 alone: 28 of 30 hosts established, and the two refused have no TLS 1.3; the second, offering TLS 1.2 too: 27 of 28, and the one refused has an ECDSA P-256 certificate and no TLS 1.3); no test sends the GET program `tls/examples/get.mdk` to a real host | 5 |
 | 7 | AES-128-GCM in constant time, then the full RFC 8448 replay | 6 |
 
 A project is created with its first module, and its boundary test with it, so
@@ -696,7 +724,7 @@ overturned in one line.
 |---|---|---|
 | D1 | outside the stdlib | Val |
 | D2 | pure Medaka, no FFI | Val |
-| D3 | TLS 1.3, client only | Val; Zig's standard library began with the same cut |
+| D3 | TLS 1.3, client only, with one narrow subset of TLS 1.2 (§ 5.1) on by default; `minimumVersion = Tls13` pins TLS 1.3 alone | Val; amended from TLS 1.3 alone (Zig's standard library began with that cut). Why: a host with no TLS 1.3 is otherwise unreachable, which the first survey record shows for two. Cost: the engine holds the states of two versions; TLS 1.3 alone is the property of a pinned connection and no longer of the library; and the offer lists X25519 alone, so an ECDSA-P-256-only server with no TLS 1.3 stays unreached (§ 5.1) |
 | D4 | effects carry the guarantees | Val |
 | D5 | three sibling projects | precedent: Haskell, OCaml and Rust all split this way |
 | D6 | the name `xcrypto` | `crypto` would capture stdlib imports; reversible |
