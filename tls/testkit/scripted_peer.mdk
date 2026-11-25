@@ -42,7 +42,24 @@
    `lib.client_hello.suiteTable`, so a recording of an AES-128-GCM suite is
    served as it is and a ServerHello changed to another suite changes the
    keys with it. Rendering the recorded layout of an unchanged peer gives the
-   bytes of the recording: a test holds that. -}
+   bytes of the recording: a test holds that.
+
+   # Groups and a retry
+
+   `sessionSecretsOf` derives the traffic secrets of a recorded TLS 1.3
+   session from the client's entropy and the bytes of both sides, a
+   HelloRetryRequest that asks for another group included: the second
+   ClientHello's share is the key the server agreed with, and the
+   transcript starts with the first ClientHello's message_hash (RFC 8446
+   § 4.4.1). A test grades them against the server's key log.
+
+   `p256Share` is a P-256 share a server may send, the public share of a
+   fixed key, and `p256Deviations` the shares RFC 8446 § 4.2.8.2 refuses:
+   compressed, off the curve, of 64 and 66 bytes, and with X = p. Both are
+   made with `xcrypto.lib.key_share`, the code the client agrees with, so
+   they are not an independent oracle: the recorded `openssl s_server`
+   session of P-256 and the live rows carry the claim that a P-256 exchange
+   is right, and these carry only what the engine does with a share. -}
 import bytes.{Bytes}
 import bytes as B
 import u8 as U8
@@ -59,6 +76,7 @@ import list.{
   reverse,
   take,
   takeWhile,
+  takeWhileEnd,
   updateAt,
 }
 import string.{lines, split, trim}
@@ -67,12 +85,18 @@ import xcrypto.lib.derive.{Iv, mac, recordNonce}
 import xcrypto.lib.hkdf.{Prk}
 import xcrypto.lib.prf.{KeyBlock(..), MasterSecret, keyBlock}
 import xcrypto.lib.prf as Prf
-import xcrypto.lib.key_share.{Group(..), agree, peerShareOf}
+import xcrypto.lib.key_share.{
+  Group(..),
+  agree,
+  keyShareOf,
+  peerShareOf,
+  publicShare,
+}
 import lib.alert.{Alert}
 import lib.client_hello.{
   HandshakeEntropy,
   Suite(..),
-  entropyKey,
+  entropyShare,
   handshakeEntropy,
   tls12SuiteOf,
 }
@@ -84,14 +108,23 @@ import lib.handshake.{
   popFrame,
   pushFragment,
 }
-import lib.handshake_rules.{Selected(..), hashLength, offerOf, serverHelloRule}
+import lib.handshake_rules.{
+  Retry,
+  Selected(..),
+  hashLength,
+  offerOf,
+  retryRule,
+  serverHelloRule,
+}
 import lib.key_schedule.{
   clientApplicationTrafficLabel,
   clientHandshakeTrafficLabel,
   deriveSecret,
+  exporterMasterLabel,
   finishedKey,
   handshakeSecret,
   masterSecret,
+  nextTrafficSecret,
   serverApplicationTrafficLabel,
   serverHandshakeTrafficLabel,
   writeIv,
@@ -117,11 +150,22 @@ import lib.record_protection12.{
   protection12At,
   unprotect12,
 }
-import lib.transcript.{addMessage, emptyTranscript, transcriptHash}
+import lib.transcript.{
+  Transcript,
+  addMessage,
+  emptyTranscript,
+  retryTranscript,
+  transcriptHash,
+}
 import lib.wire.{readerOf}
 import testkit.build.{handshakeOf, uint16, uint8}
 import testkit.engine_session.{
-  Slice(..), frameOf, generation, recordsIn, slicesOf
+  Slice(..),
+  frameOf,
+  generation,
+  recordsIn,
+  slicesOf,
+  withRecordedTail,
 }
 
 -- # The peer
@@ -219,7 +263,7 @@ handshakeOfHello entropy clientHello hello = do
     (serverHelloRule offer None sh)
   agreed <- mapErr
     (why => "the shared secret is refused: \{debug why}")
-    (agree (entropyKey entropy) selected.share)
+    (agree (entropyShare entropy selected.group) selected.share)
   Ok (handshakeSecret agreed, selected.aead)
 
 {- | The peer of a recording: the entropy of the client, the stream the client
@@ -611,12 +655,13 @@ helloAead12 hello =
 encodings : List Frame -> List Bytes
 encodings frames = map (f => (f : Frame).encoding) frames
 
-{- | The secrets of the session whose client, started with the 96 bytes of
-   `entropy`, sent `client` and whose server sent `server`. -}
+{- | The secrets of the session whose client, started with the entropy
+   `entropy` (a recording's 96 bytes with the recorded tail), sent `client`
+   and whose server sent `server`. -}
 export
 derivedOf : Bytes -> Bytes -> Bytes -> Result String Derived
 derivedOf entropy client server = do
-  seed <- mapErr debug (handshakeEntropy entropy)
+  seed <- mapErr debug (handshakeEntropy (withRecordedTail entropy))
   clientFrames <- framesIn (handshakeBefore (slicesOf client))
   serverFrames <- framesIn (handshakeBefore (slicesOf server))
   kx <- keyExchangeIn serverFrames
@@ -629,7 +674,7 @@ derivedOf entropy client server = do
         (encodings (take 1 clientFrames)
           ++ encodings serverFrames
           ++ encodings (drop 1 clientFrames)))
-  agreed <- mapErr debug (agree (entropyKey seed) share)
+  agreed <- mapErr debug (agree (entropyShare seed X25519) share)
   let master = Prf.masterSecret agreed hash
   Ok Derived {
     derivedMaster = master,
@@ -757,3 +802,162 @@ throughServerFinished server =
     finished <- last (take (i + 2) slices)
     Some finished.to
   B.take (optionOrElse (_ => B.length server) cut) server
+
+-- # A session of TLS 1.3, a retry included
+
+-- | The fragments of the records of `records` that carry handshake messages
+-- in the clear, in order.
+clearHandshakes : List Record -> List Bytes
+clearHandshakes records =
+  map (r => r.fragment) (filter (r => r.contentType == Handshake) records)
+
+-- | The HelloRetryRequest the framed message `message` is, or `None` for a
+-- ServerHello.
+retryIn : Bytes -> Result String (Option ServerHello)
+retryIn message = do
+  frame <- frameOf message
+  parsed <- mapErr
+    (why => "the server's first message is refused: \{debug why}")
+    (messageOf hashLength frame)
+  match parsed
+    HelloRetryRequestMessage hrr => Ok (Some hrr)
+    ServerHelloMessage _ => Ok None
+    _ => Err "the server's first message is not a ServerHello"
+
+{- | The transcript through the ClientHello a recorded ServerHello answers,
+   that ClientHello, what the HelloRetryRequest before it asked for (if
+   there was one), and the ServerHello, from the clear handshake messages of
+   the client and of the server. After a retry the first ClientHello is
+   replaced by its message_hash (RFC 8446 § 4.4.1). -}
+openingOf : List Bytes ->
+  List Bytes ->
+  Result String (Transcript, Bytes, Option Retry, Bytes)
+openingOf (firstHello :: secondHellos) (opening :: answers) = do
+  asked <- retryIn opening
+  match (asked, secondHellos, answers)
+    (None, _, _) =>
+      Ok (addMessage emptyTranscript firstHello, firstHello, None, opening)
+    (Some hrr, secondHello :: _, hello :: _) => do
+      firstOffer <- mapErr
+        (why => "the first ClientHello is refused: \{debug why}")
+        (offerOf firstHello)
+      retry <- mapErr
+        (why => "the HelloRetryRequest is refused: \{debug why}")
+        (retryRule firstOffer hrr)
+      replaced <- mapErr
+        (why => "the first ClientHello is not replaced: \{debug why}")
+        (retryTranscript (addMessage emptyTranscript firstHello))
+      Ok (
+        addMessage (addMessage replaced opening) secondHello,
+        secondHello,
+        Some retry,
+        hello,
+      )
+    _ =>
+      Err
+        "the recording holds a HelloRetryRequest and no second ClientHello or ServerHello after it"
+openingOf _ _ = Err "the recording holds no ClientHello or no ServerHello"
+
+{- | The traffic secrets of the recorded TLS 1.3 session whose client,
+   started with `entropy`, sent `client` and whose server sent `server`,
+   under the labels of the NSS key log: the handshake secrets, the exporter
+   secret, the first application secrets and the generation after each. The
+   key is the client's of the group the ServerHello selected, after a
+   HelloRetryRequest the one of the group it asked for. -}
+export
+sessionSecretsOf : Bytes -> Bytes -> Bytes -> Result String (List (String, Prk))
+sessionSecretsOf entropy client server = do
+  seed <- mapErr debug (handshakeEntropy (withRecordedTail entropy))
+  clientRecords <- recordsOf client
+  serverRecords <- recordsOf server
+  (base, answered, retry, hello) <- openingOf
+    (clearHandshakes clientRecords)
+    (clearHandshakes serverRecords)
+  offer <- mapErr
+    (why => "the ClientHello is refused: \{debug why}")
+    (offerOf answered)
+  sh <- serverHelloOf hello
+  selected <- mapErr
+    (why => "the ServerHello is refused: \{debug why}")
+    (serverHelloRule offer retry sh)
+  agreed <- mapErr
+    (why => "the shared secret is refused: \{debug why}")
+    (agree (entropyShare seed selected.group) selected.share)
+  let secret = handshakeSecret agreed
+  let throughHello = addMessage base hello
+  let helloHash = transcriptHash throughHello
+  let clientHs = deriveSecret secret clientHandshakeTrafficLabel helloHash
+  let serverHs = deriveSecret secret serverHandshakeTrafficLabel helloHash
+  flight <- openFlight
+    (protectionOf selected.aead serverHs)
+    emptyJoiner
+    []
+    (takeWhileEnd (r => r.contentType /= Handshake) serverRecords)
+  let finishedHash = transcriptHash (fold addMessage throughHello flight)
+  let master = masterSecret secret
+  let clientAp = deriveSecret master clientApplicationTrafficLabel finishedHash
+  let serverAp = deriveSecret master serverApplicationTrafficLabel finishedHash
+  Ok [
+    ("CLIENT_HANDSHAKE_TRAFFIC_SECRET", clientHs),
+    ("SERVER_HANDSHAKE_TRAFFIC_SECRET", serverHs),
+    ("EXPORTER_SECRET", deriveSecret master exporterMasterLabel finishedHash),
+    ("CLIENT_TRAFFIC_SECRET_0", clientAp),
+    ("SERVER_TRAFFIC_SECRET_0", serverAp),
+    ("CLIENT_TRAFFIC_SECRET_N", nextTrafficSecret clientAp),
+    ("SERVER_TRAFFIC_SECRET_N", nextTrafficSecret serverAp),
+  ]
+
+-- # P-256 shares
+
+-- | The two candidates of the fixed key behind `p256Share`.
+p256ServerCandidates : Bytes
+p256ServerCandidates =
+  B.concat
+    (map (n => sha256 (B.encodeUtf8 "scripted peer P-256 key \{n}")) ["1", "2"])
+
+-- | A P-256 share a server may send: `04 || X || Y`, the public share of a
+-- fixed key.
+export
+p256Share : Bytes
+p256Share = match keyShareOf Secp256r1 p256ServerCandidates
+  Ok key => publicShare key
+  Err why => panic "the scripted peer's P-256 key is refused: \{debug why}"
+
+-- | The bytes of the P-256 prime p, big-endian.
+p256Prime : Bytes
+p256Prime = B.concat [
+  filled 4 0xff,
+  B.fromArrayAssumeByteDomain [|0, 0, 0, 1|],
+  zeros 12,
+  filled 12 0xff,
+]
+
+-- | `n` bytes of `b`.
+filled : Int -> Int -> Bytes
+filled n b = B.fromArrayAssumeByteDomain (arrayMakeWith n (_ => b))
+
+-- | The prefix of the compressed form of a point whose Y is `y`: 02 for an
+-- even Y, 03 for an odd one (SEC 1 § 2.3.3, cited from memory).
+compressedPrefix : Bytes -> Int
+compressedPrefix y = match B.get (B.length y - 1) y
+  Some last => 2 + bitAnd 1 (U8.toInt last)
+  None => 2
+
+{- | The P-256 shares RFC 8446 § 4.2.8.2 refuses, each with its name, made
+   from `p256Share`: compressed, off the curve, of 64 and of 66 bytes, and
+   with X = p. -}
+export
+p256Deviations : List (String, Bytes)
+p256Deviations =
+  let x = B.sliceClamped 1 33 p256Share
+  let y = B.drop 33 p256Share
+  [
+    (
+      "compressed: 02 or 03 and X, 33 bytes",
+      B.concat [uint8 (compressedPrefix y), x],
+    ),
+    ("off the curve: the last byte of Y changed", flippedAt 64 p256Share),
+    ("of 64 bytes: X and Y without the 04", B.drop 1 p256Share),
+    ("of 66 bytes: a zero byte after Y", B.concat [p256Share, uint8 0]),
+    ("with X = p", B.concat [uint8 4, p256Prime, y]),
+  ]

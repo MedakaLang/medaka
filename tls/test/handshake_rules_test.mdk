@@ -15,6 +15,7 @@
    recorded session and are rows of `engine_test.mdk`, which runs natively. -}
 import bytes.{Bytes}
 import bytes as B
+import hex.{decode}
 import list.{drop, replicate}
 import time.{DateTime, parseIso}
 import test.{
@@ -34,10 +35,13 @@ import x509.lib.signature.{SignatureRefusal(..)}
 import xcrypto.lib.aead.{Aead(..)}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
+import xcrypto.lib.key_share.{Group(..)}
 import lib.client_hello.{
   HandshakeEntropy,
+  RetryAsk(..),
   Version(..),
   clientHelloMessage,
+  entropyLength,
   entropySessionId,
   handshakeEntropy,
   offeredSchemes,
@@ -59,6 +63,7 @@ import lib.handshake_rules.{
   Mismatch(..),
   Offer(..),
   Reason(..),
+  Retry(..),
   Selected(..),
   Validation(..),
   alertFor,
@@ -85,13 +90,19 @@ import testkit.build.{
   uint8,
   vectorOf,
 }
-import testkit.engine_session.{pinnedCiphers, pinnedConfig, pinnedHello}
+import testkit.engine_session.{
+  pinnedCiphers,
+  pinnedConfig,
+  pinnedGroups,
+  pinnedHello,
+}
 
 -- # The client the rows answer
 
--- | The 96 bytes of the client's entropy: a public pattern.
+-- | The client's entropy: a public pattern, whose first P-256 candidate is
+-- in range.
 seed : Bytes
-seed = asBytes (map (i => (i * 7 + 1) % 256) [0..96])
+seed = asBytes (map (i => (i * 7 + 1) % 256) [0..entropyLength])
 
 entropy : HandshakeEntropy
 entropy = resultOrPanic "a literal" (mapErr debug (handshakeEntropy seed))
@@ -115,13 +126,24 @@ offer =
 defaultAeads : List Aead
 defaultAeads = (configFor []).ciphers
 
--- | The offer of the client's first hello under the default floor.
+-- | The groups the default configuration lists.
+defaultGroups : List Group
+defaultGroups = (configFor []).groups
+
+-- | The offer of the client's first hello under the default floor and groups.
 defaultOffer : Offer
 defaultOffer =
   resultOrPanic
     "a literal"
     (mapErr debug (do
-      hello <- clientHelloMessage Tls12 defaultAeads [] identity entropy None
+      hello <- clientHelloMessage
+        Tls12
+        defaultAeads
+        defaultGroups
+        []
+        identity
+        entropy
+        None
       offerOf hello))
 
 -- | Everything an engine of `config` gives back, after its ClientHello, for
@@ -470,7 +492,19 @@ test "domain: under the default floor, which also offers TLS 1.2, a ServerHello 
       (engineVerdict
         (answer [helloOf (helloBody 0xcca9 0 [versions, keyShare])])),
     row
-      "a key share of secp256r1 (0x0017), which is not listed (default floor)"
+      "a key share of secp256r1 (0x0017), which is not listed (pin)"
+      IllegalParameter
+      Offered
+      (engineVerdict
+        (answer [
+          helloOf
+            (helloBody 0x1303 0 [
+              versions,
+              extensionOf 51 (B.concat [uint16 0x0017, vectorOf 2 serverShare]),
+            ]),
+        ])),
+    row
+      "a key share of secp256r1 (0x0017), which is listed and not shared (default floor)"
       IllegalParameter
       Offered
       (engineVerdict
@@ -499,10 +533,11 @@ test "domain: a HelloRetryRequest that selects supported_versions 0x0303 is ille
     match (clientHelloMessage
       Tls12
       defaultAeads
+      defaultGroups
       []
       identity
       entropy
-      (Some cookie))
+      (Some RetryAsk { askedGroup = None, askedCookie = Some cookie }))
       Ok hello => [recordOf 22 0x0303 hello]
       Err _ => []
   expectRows [
@@ -517,33 +552,37 @@ test "domain: a HelloRetryRequest that selects supported_versions 0x0303 is ille
       (engineVerdict (answerDefault [retryAt 0x0303])),
   ]
 
--- | The framed ClientHello of `floor`, `aeads` and `names`, in a plaintext
--- record of version 0x0301, as the engine's first output; none when it is
--- refused.
-firstRecordOf : Version -> List Aead -> List String -> List Bytes
-firstRecordOf floor aeads names =
-  match clientHelloMessage floor aeads names identity entropy None
+-- | The framed ClientHello of `floor`, `aeads`, `groups` and `names`, in a
+-- plaintext record of version 0x0301, as the engine's first output; none
+-- when it is refused.
+firstRecordOf : Version -> List Aead -> List Group -> List String -> List Bytes
+firstRecordOf floor aeads groups names =
+  match clientHelloMessage floor aeads groups names identity entropy None
     Ok hello => [recordOf 22 0x0301 hello]
     Err _ => []
 
-test "domain: the first record the engine sends holds the ClientHello of the floor and the ALPN names of its configuration" =
+-- | The first record of the default floor, AEADs and groups with `names`.
+defaultRecord : List String -> List Bytes
+defaultRecord names = firstRecordOf Tls12 defaultAeads defaultGroups names
+
+test "domain: the first record the engine sends holds the ClientHello of the floor, the AEADs, the groups and the ALPN names of its configuration" =
   let sentBy =
     config => transmitted (snd (start config entropy instant identity))
   expectRows [
     (
       "the default configuration",
-      expectEqual (firstRecordOf Tls12 defaultAeads []) (sentBy (configFor [])),
+      expectEqual (defaultRecord []) (sentBy (configFor [])),
     ),
     (
       "the pin",
       expectEqual
-        (firstRecordOf Tls13 pinnedCiphers [])
+        (firstRecordOf Tls13 pinnedCiphers pinnedGroups [])
         (sentBy (pinnedConfig [])),
     ),
     (
       "the default configuration with two ALPN names",
       expectEqual
-        (firstRecordOf Tls12 defaultAeads ["h2", "http/1.1"])
+        (defaultRecord ["h2", "http/1.1"])
         (sentBy { configFor [] | alpnProtocols = ["h2", "http/1.1"] }),
     ),
     (
@@ -553,8 +592,14 @@ test "domain: the first record the engine sends holds the ClientHello of the flo
     (
       "the default configuration with AES-128-GCM alone",
       expectEqual
-        (firstRecordOf Tls12 [Aes128Gcm] [])
+        (firstRecordOf Tls12 [Aes128Gcm] defaultGroups [])
         (sentBy { configFor [] | ciphers = [Aes128Gcm] }),
+    ),
+    (
+      "the default configuration with X25519 alone",
+      expectEqual
+        (firstRecordOf Tls12 defaultAeads pinnedGroups [])
+        (sentBy { configFor [] | groups = [X25519] }),
     ),
   ]
 
@@ -580,7 +625,7 @@ test "domain: an ALPN name list no ClientHello can carry ends the engine at star
     (
       "accepted: two names, one ClientHello record",
       expectEqual
-        (firstRecordOf Tls12 defaultAeads ["h2", "http/1.1"])
+        (defaultRecord ["h2", "http/1.1"])
         (transmitted (startedWith ["h2", "http/1.1"])),
     ),
     ("an empty name", expectUnwritable (startedWith [""])),
@@ -596,14 +641,12 @@ test "domain: an AEAD list that offers no cipher suite ends the engine at start 
   expectRows [
     (
       "accepted: the default AEADs, one ClientHello record",
-      expectEqual
-        (firstRecordOf Tls12 defaultAeads [])
-        (transmitted (startedWith (configFor []))),
+      expectEqual (defaultRecord []) (transmitted (startedWith (configFor []))),
     ),
     (
       "accepted: AES-128-GCM alone, one ClientHello record",
       expectEqual
-        (firstRecordOf Tls12 [Aes128Gcm] [])
+        (firstRecordOf Tls12 [Aes128Gcm] defaultGroups [])
         (transmitted (startedWith { configFor [] | ciphers = [Aes128Gcm] })),
     ),
     (
@@ -613,6 +656,25 @@ test "domain: an AEAD list that offers no cipher suite ends the engine at start 
     (
       "no AEAD under the pin's floor",
       expectUnwritable (startedWith { pinnedConfig [] | ciphers = [] }),
+    ),
+  ]
+
+test "domain: a group list that lists no group ends the engine at start with nothing transmitted, under either floor, beside a list that repeats a group, which lists it once" =
+  let startedWith = config => snd (start config entropy instant identity)
+  expectRows [
+    (
+      "accepted: X25519 twice, the hello of X25519 alone",
+      expectEqual
+        (firstRecordOf Tls12 defaultAeads pinnedGroups [])
+        (transmitted (startedWith { configFor [] | groups = [X25519, X25519] })),
+    ),
+    (
+      "no group under the default floor",
+      expectUnwritable (startedWith { configFor [] | groups = [] }),
+    ),
+    (
+      "no group under the pin's floor",
+      expectUnwritable (startedWith { pinnedConfig [] | groups = [] }),
     ),
   ]
 
@@ -689,10 +751,21 @@ test "domain: the rules judge a ServerHello and a HelloRetryRequest against the 
         (held (retryRule defaultOffer (retry 0x001d))),
     ),
     (
-      "a retry naming a group no share was sent for",
+      "a retry naming a group the offer did not list (pin)",
       expectEqual
         (Err (OfferMismatch (GroupNotOffered 0x0017)))
-        (held (retryRule defaultOffer (retry 0x0017))),
+        (held (retryRule offer (retry 0x0017))),
+    ),
+    (
+      "accepted: a retry naming a group the default offer listed and did not share",
+      expectEqual (Ok ()) (held (retryRule defaultOffer (retry 0x0017))),
+    ),
+    (
+      "a retry naming that group once the offer no longer lists it",
+      expectEqual
+        (Err (OfferMismatch (GroupNotOffered 0x0017)))
+        (held
+          (retryRule { defaultOffer | sentGroups = [0x001d] } (retry 0x0017))),
     ),
   ]
 
@@ -765,10 +838,190 @@ test "domain: a TLS 1.3 suite is selected iff the offer carried it and the table
         (held (retryRule offer (retryHello 0x1301 0x0017))),
     ),
     (
-      "a HelloRetryRequest of 0x1301 under the default offer reaches the group rule",
+      "a HelloRetryRequest of 0x1301 under the default offer reaches the group rule: secp384r1 (0x0018), which no offer lists",
+      expectEqual
+        (Err (OfferMismatch (GroupNotOffered 0x0018)))
+        (held (retryRule defaultOffer (retryHello 0x1301 0x0018))),
+    ),
+  ]
+
+-- # The retry for a group
+
+-- | A HelloRetryRequest of 0x1303 holding supported_versions 0x0304 and
+-- `exts`.
+retryWith : List Extension -> ServerHello
+retryWith exts = ServerHello {
+  legacyVersion = 0x0303,
+  random = helloRetryRequestRandom,
+  legacySessionIdEcho = entropySessionId entropy,
+  cipherSuite = 0x1303,
+  extensions = versionsData 0x0304 :: exts,
+}
+
+-- | The key_share of a HelloRetryRequest naming `group`.
+selectedGroup : Int -> Extension
+selectedGroup group =
+  Extension { extensionType = 51, extensionData = uint16 group }
+
+-- | A cookie extension of one byte.
+oneCookie : Extension
+oneCookie =
+  Extension { extensionType = 44, extensionData = vectorOf 2 (asBytes [1]) }
+
+-- | What a retry the rule accepts asked for.
+askedOf : Result Reason Retry -> Result Reason RetryAsk
+askedOf r = map (retry => retry.retryAsk) r
+
+{- | The base point of P-256 as an uncompressed share (SP 800-186 § 3.2.1.3,
+   cited from memory): a valid point, so the rule's acceptance checks it is
+   on the curve, and no row multiplies it. -}
+p256Base : Bytes
+p256Base = B.concat [
+  uint8 4,
+  hexOf "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+  hexOf "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
+]
+
+-- | The bytes of the hex `digits`; digits that are not hex fail the row.
+hexOf : String -> Bytes
+hexOf digits = match decode digits
+  Ok bytes => bytes
+  Err why => panic "not hex: \{why}"
+
+-- | A ServerHello of 0x1303 whose key_share holds `group` and `share`.
+helloShare : Int -> Bytes -> ServerHello
+helloShare group share = hello13 0x1303 [
+  versionsData 0x0304,
+  Extension {
+    extensionType = 51,
+    extensionData = B.concat [uint16 group, vectorOf 2 share],
+  },
+]
+
+-- | The offer of the second hello after a retry for secp256r1: the default
+-- offer with its one share of secp256r1.
+retriedOffer : Offer
+retriedOffer = { defaultOffer | sentShares = [0x0017] }
+
+-- | What a retry for secp256r1 with no cookie asked for.
+p256Retry : Retry
+p256Retry =
+  resultOrPanic
+    "a literal"
+    (mapErr debug (retryRule defaultOffer (retryWith [selectedGroup 0x0017])))
+
+test "domain: a HelloRetryRequest may ask for a group the default offer listed and did not share, with no cookie; one naming the shared group, one naming a group no offer lists and one asking for nothing are illegal_parameter, each beside the retry that is accepted" = expectRows
+  [
+    (
+      "accepted: secp256r1, no cookie: the second hello shares secp256r1 and sends no cookie",
+      expectEqual
+        (Ok RetryAsk { askedGroup = Some Secp256r1, askedCookie = None })
+        (askedOf (retryRule defaultOffer (retryWith [selectedGroup 0x0017]))),
+    ),
+    (
+      "accepted: secp256r1 and a cookie",
+      expectEqual
+        (Ok RetryAsk {
+          askedGroup = Some Secp256r1,
+          askedCookie = Some (asBytes [1]),
+        })
+        (askedOf
+          (retryRule
+            defaultOffer
+            (retryWith [oneCookie, selectedGroup 0x0017]))),
+    ),
+    (
+      "accepted: a cookie alone: the second hello keeps its share",
+      expectEqual
+        (Ok RetryAsk { askedGroup = None, askedCookie = Some (asBytes [1]) })
+        (askedOf (retryRule defaultOffer (retryWith [oneCookie]))),
+    ),
+    row
+      "x25519, whose share the hello holds"
+      IllegalParameter
+      Offered
+      (ruleVerdict (retryRule defaultOffer (retryWith [selectedGroup 0x001d]))),
+    (
+      "x25519: the class is GroupAlreadyShared",
+      expectEqual
+        (Err (OfferMismatch (GroupAlreadyShared 0x001d)))
+        (held (retryRule defaultOffer (retryWith [selectedGroup 0x001d]))),
+    ),
+    row
+      "secp384r1 (0x0018), which no offer lists"
+      IllegalParameter
+      Offered
+      (ruleVerdict (retryRule defaultOffer (retryWith [selectedGroup 0x0018]))),
+    (
+      "secp384r1: the class is GroupNotOffered",
+      expectEqual
+        (Err (OfferMismatch (GroupNotOffered 0x0018)))
+        (held (retryRule defaultOffer (retryWith [selectedGroup 0x0018]))),
+    ),
+    row
+      "nothing but supported_versions"
+      IllegalParameter
+      Offered
+      (ruleVerdict (retryRule defaultOffer (retryWith []))),
+    (
+      "nothing: the class is RetryChangesNothing",
+      expectEqual
+        (Err (OfferMismatch RetryChangesNothing))
+        (held (retryRule defaultOffer (retryWith []))),
+    ),
+  ]
+
+test "domain: the ServerHello after a retry for secp256r1 must select secp256r1: one selecting x25519 is GroupChangedAfterRetry (illegal_parameter), beside the ServerHello of secp256r1, which is accepted; without the retry the x25519 hello is accepted under the default offer" = expectRows
+  [
+    (
+      "accepted: secp256r1 after the retry for it, the base point as the share",
+      expectEqual
+        (Ok Secp256r1)
+        (map
+          (s => (s : Selected).group)
+          (serverHelloRule
+            retriedOffer
+            (Some p256Retry)
+            (helloShare 0x0017 p256Base))),
+    ),
+    row
+      "x25519 after the retry for secp256r1"
+      IllegalParameter
+      Offered
+      (ruleVerdict
+        (serverHelloRule
+          retriedOffer
+          (Some p256Retry)
+          (helloShare 0x001d serverShare))),
+    (
+      "x25519 after the retry: the class names the group asked for and the group chosen",
+      expectEqual
+        (Err (OfferMismatch (GroupChangedAfterRetry 0x0017 0x001d)))
+        (held
+          (serverHelloRule
+            retriedOffer
+            (Some p256Retry)
+            (helloShare 0x001d serverShare))),
+    ),
+    (
+      "accepted: x25519 with no retry, under the default offer",
+      expectEqual
+        (Ok X25519)
+        (map
+          (s => (s : Selected).group)
+          (serverHelloRule defaultOffer None (helloShare 0x001d serverShare))),
+    ),
+    (
+      "secp256r1 with no retry, under the default offer, which listed it and did not share it",
       expectEqual
         (Err (OfferMismatch (GroupNotOffered 0x0017)))
-        (held (retryRule defaultOffer (retryHello 0x1301 0x0017))),
+        (held (serverHelloRule defaultOffer None (helloShare 0x0017 p256Base))),
+    ),
+    (
+      "the text of GroupChangedAfterRetry names both groups and the clause",
+      expectEqual
+        "the ServerHello selected group 0x001d after the HelloRetryRequest asked for a share of group 0x0017 (RFC 8446 § 4.2.8); nothing to change locally: report it to the server's operator"
+        (display (OfferMismatch (GroupChangedAfterRetry 0x0017 0x001d))),
     ),
   ]
 

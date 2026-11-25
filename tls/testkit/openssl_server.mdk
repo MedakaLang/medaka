@@ -131,7 +131,8 @@ public export data ServerVersion =
   | SpeaksTls12
   deriving (Eq, Debug)
 
--- | What differs between the servers of different tests.
+-- | What differs between the servers of different tests. `groups` names the
+-- groups of `-groups`; none leaves OpenSSL's own list.
 public export data ServerSetup = ServerSetup {
   speaks : ServerVersion,
   leaf : LeafKey,
@@ -239,7 +240,9 @@ modeArgs WebPage = ["-www"]
 setupArgs : ServerSetup -> List String
 setupArgs setup =
   modeArgs setup.mode
-    ++ ["-groups", join ":" setup.groups]
+    ++ (match setup.groups
+      [] => []
+      names => ["-groups", join ":" names])
     ++ (match setup.tickets
       Some n => ["-num_tickets", intToString n]
       None => [])

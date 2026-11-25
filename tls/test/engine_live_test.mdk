@@ -19,27 +19,35 @@
      empty Certificate and the server accepts it;
    - a client certificate required (`-Verify 1`): the server's
      certificate_required alert ends the connection as `AlertReceived`;
-   - no common group (`-groups P-256`): the server's handshake_failure is
-     `AlertReceived`;
+   - a server of P-256 alone (`-groups P-256`): under the pinned groups
+     (X25519 alone) there is no common group and the server's
+     handshake_failure is `AlertReceived`; under the default groups the
+     server's HelloRetryRequest for P-256 is answered and the session
+     completes over P-256 with data both ways, the key log graded against
+     the secrets the session's bytes derive (`testkit.record_engine.rowsP256`),
+     for a P-256 and an RSA-2048 leaf;
+   - a server of OpenSSL's own groups keeps the default groups' X25519 share
+     with no HelloRetryRequest;
    - the rows of `testkit.record_engine.rows12`, servers of TLS 1.2 with an
      RSA-2048 leaf signing the key exchange with PSS and with PKCS #1 v1.5:
      the same grading, with the key log's master secret held against the one
      the session's bytes derive;
    - the rows of `testkit.record_engine.rowsAes`, servers that speak
      AES-128-GCM alone (TLS 1.3 with a P-256 and an RSA-2048 leaf, TLS 1.2 with
-     an RSA-2048 leaf), completed under the default offer and graded the same
+     an RSA-2048 leaf), completed under the default floor and AEADs, listing
+     X25519 alone as they were recorded, and graded the same
      way;
    - the rows of `testkit.record_engine.rowsOffer`: a server with OpenSSL's own
      TLS 1.3 list takes the client's order, so the default offer keeps
      TLS_CHACHA20_POLY1305_SHA256 and an offer of AES-128-GCM alone gets
      TLS_AES_128_GCM_SHA256; a server of ChaCha20-Poly1305 alone refuses that
      offer with handshake_failure; a TLS 1.2 server of
-     ECDHE-ECDSA-AES128-GCM-SHA256 with a P-256 leaf refuses this client
-     (X25519 alone), beside the RSA row that completes.
+     ECDHE-ECDSA-AES128-GCM-SHA256 with a P-256 leaf refuses an offer of
+     X25519 alone, beside the RSA row that completes.
 
    A missing openssl fails the test with a message naming it. Runs natively
    only: it spawns a process and opens a socket. -}
-import test.{Expectation(..), expectEqual, fail}
+import test.{Expectation(..), expectAll, expectEqual, fail}
 import testkit.openssl_server.{Launched(..), withScratchServer}
 import testkit.record_engine.{
   Row(..),
@@ -48,6 +56,7 @@ import testkit.record_engine.{
   rows12,
   rowsAes,
   rowsOffer,
+  rowsP256,
   runLive,
 }
 
@@ -56,7 +65,7 @@ import testkit.record_engine.{
 liveRow : String ->
   <Clock, Exec, FileRead, FileWrite, Net "127.0.0.1"> Expectation
 liveRow slug =
-  let named = rows ++ rows12 ++ rowsAes ++ rowsOffer
+  let named = rows ++ rows12 ++ rowsAes ++ rowsOffer ++ rowsP256
   match find (r => r.slug == slug) named
     None => fail "no row of the engine's live sessions is named \{slug}"
     Some row => match withScratchServer row.setup (runLive row (Ref []))
@@ -78,8 +87,14 @@ test "live: a client certificate asked for is answered with an empty Certificate
 test "live: a client certificate required ends with the server's certificate_required alert" =
   liveRow "require"
 
-test "live: no common group ends with the server's handshake_failure alert" =
-  liveRow "groups"
+test "live: a server of P-256 alone ends the pinned groups (X25519 alone) with its handshake_failure alert, and completes the default groups after its HelloRetryRequest for P-256: group 0x0017, retried, data both ways, a KeyUpdate each way, close_notify, and the key log" =
+  expectAll [liveRow "groups", liveRow "p256_group"]
+
+test "live: a server of P-256 alone with an RSA-2048 leaf completes the default groups after its HelloRetryRequest for P-256, CertificateVerify rsa_pss_rsae_sha256" =
+  liveRow "p256_group_rsa"
+
+test "live: a server of OpenSSL's own groups takes the X25519 share of the default groups with no HelloRetryRequest" =
+  liveRow "default_groups"
 
 test "live: a TLS 1.2 server with an RSA-2048 leaf signing the key exchange with RSASSA-PSS, data both ways, close_notify, and the key log's master secret" =
   liveRow "rsa_pss"
@@ -96,7 +111,7 @@ test "live: an AES-128-GCM-only TLS 1.3 server with an RSA-2048 leaf: TLS_AES_12
 test "live: an AES-128-GCM-only TLS 1.2 server with an RSA-2048 leaf: ECDHE-RSA-AES128-GCM-SHA256, data both ways over -rev, close_notify, and the key log's master secret" =
   liveRow "aes12_rsa"
 
-test "live: an AES-128-GCM-only TLS 1.2 server with a P-256 leaf ends with the server's handshake_failure, since this client lists X25519 alone; the completing counterpart is the RSA-2048 row above" =
+test "live: an AES-128-GCM-only TLS 1.2 server with a P-256 leaf ends with the server's handshake_failure under an offer of X25519 alone; the completing counterpart is the RSA-2048 row above" =
   liveRow "aes12_ecdsa"
 
 test "live: a server with OpenSSL's own TLS 1.3 list takes the client's order, so the default offer keeps TLS_CHACHA20_POLY1305_SHA256" =

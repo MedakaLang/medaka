@@ -30,10 +30,12 @@
 
    # Rules
 
-   - The ClientHello is the offer of the configuration's floor, AEADs and
-     ALPN names (`lib.client_hello`), and the rules of `lib.handshake_rules` and
-     `lib.handshake_rules12` judge the server's messages against that offer
-     as read back from the bytes sent. `helloVersion` settles a ServerHello's
+   - The ClientHello is the offer of the configuration's floor, AEADs,
+     groups and ALPN names (`lib.client_hello`); after a HelloRetryRequest
+     that asks for a listed group, the second shares that group alone. The
+     engine follows one HelloRetryRequest; a second is refused. The rules
+     of `lib.handshake_rules` and `lib.handshake_rules12` judge the server's
+     messages against that offer as read back from the bytes sent. `helloVersion` settles a ServerHello's
      version before either version's rules read it.
    - A refusal transmits one fatal alert, protected under the client's
      write keys of the moment (a plaintext record while there are none), and
@@ -154,7 +156,7 @@ import xcrypto.lib.prf.{
   masterSecret,
   serverFinishedMatches,
 }
-import xcrypto.lib.key_share.{agree, publicShare}
+import xcrypto.lib.key_share.{Group(..), KeyShare, agree, publicShare}
 import x509.lib.certificate as X509
 import x509.lib.chain.{Limits, ValidPath, defaultLimits}
 import x509.lib.names.{ServerIdentity}
@@ -163,8 +165,9 @@ import lib.client_hello.{
   HandshakeEntropy,
   Version(..),
   clientHelloMessage,
-  entropyKey,
   entropyRandom,
+  entropyShare,
+  groupCode,
 }
 import lib.codec_error.{CodecError}
 import lib.handshake.{
@@ -305,20 +308,24 @@ nonNegative limits = EngineLimits {
 
 {- | What a connection trusts, how much work it allows, the lowest version it
    settles on, the AEADs it offers (in order of preference; none leaves no
-   cipher suite to offer) and the ALPN names it offers (none, or one or
-   more). -}
+   cipher suite to offer), the groups it lists (in order of preference, the
+   first shared in the first ClientHello; none leaves no group to offer) and
+   the ALPN names it offers (none, or one or more). -}
 public export data Config = Config {
   anchors : List X509.Certificate,
   pathLimits : Limits,
   limits : EngineLimits,
   minimumVersion : Version,
   ciphers : List Aead,
+  groups : List Group,
   alpnProtocols : List String,
 }
 
 {- | The configuration of `anchors` with x509's and the engine's default
    bounds, a floor of TLS 1.2 (the offer names both versions), ChaCha20-
-   Poly1305 and then AES-128-GCM, and no ALPN names. -}
+   Poly1305 and then AES-128-GCM, X25519 and then secp256r1 (X25519 shared,
+   secp256r1 sent after a HelloRetryRequest that asks for it), and no ALPN
+   names. -}
 export
 configFor : List X509.Certificate -> Config
 configFor anchors = Config {
@@ -327,6 +334,7 @@ configFor anchors = Config {
   limits = defaultEngineLimits,
   minimumVersion = Tls12,
   ciphers = [ChaCha20Poly1305, Aes128Gcm],
+  groups = [X25519, Secp256r1],
   alpnProtocols = [],
 }
 
@@ -597,6 +605,7 @@ start config entropy time identity =
     hello <- clientHelloMessage
       config.minimumVersion
       config.ciphers
+      config.groups
       config.alpnProtocols
       identity
       entropy
@@ -1183,10 +1192,11 @@ added12 flight frame = { flight |
   flightTranscript = addMessage flight.flightTranscript frame.encoding,
 }
 
-{- | A HelloRetryRequest the rules accept: the second ClientHello, with its
-   cookie, in a record of version 0x0303 (RFC 8446 § 4.1.4, § 4.4.1). It
-   must end its record, as a ServerHello does (§ 5.1): what follows it was
-   sent before the server read the second ClientHello. -}
+{- | A HelloRetryRequest the rules accept: the second ClientHello, with the
+   share of the group it asked for and its cookie, in a record of version
+   0x0303 (RFC 8446 § 4.1.4, § 4.2.8, § 4.4.1). It must end its record, as a
+   ServerHello does (§ 5.1): what follows it was sent before the server read
+   the second ClientHello. -}
 helloRetry : Engine ->
   Hello ->
   Frame ->
@@ -1200,10 +1210,11 @@ helloRetry engine hello frame hrr = do
     (clientHelloMessage
       engine.config.minimumVersion
       engine.config.ciphers
+      engine.config.groups
       engine.config.alpnProtocols
       engine.identity
       engine.entropy
-      (Some retry.retryCookie))
+      (Some retry.retryAsk))
   offer <- codec (offerOf second)
   record <- codec (recordBytes Handshake legacyRecordVersion second)
   Ok (
@@ -1229,15 +1240,19 @@ serverHello engine hello frame sh =
         (refuseUnder Tls12 engine)
         (serverHello12 engine hello frame sh)
 
+-- | The client's key share of `group`, from the connection's entropy.
+shareFor : Engine -> Group -> KeyShare
+shareFor engine group = entropyShare engine.entropy group
+
 {- | A TLS 1.3 ServerHello the rules accept: the handshake secret of the
-   client's key and the server's share, the handshake traffic secrets over
-   the transcript through it, and both directions turned to the handshake
-   keys. -}
+   client's key of the group selected and the server's share, the handshake
+   traffic secrets over the transcript through it, and both directions
+   turned to the handshake keys. -}
 serverHello13 : Engine -> Hello -> Frame -> ServerHello -> (Engine, List Output)
 serverHello13 engine hello frame sh =
   match serverHelloRule hello.offer hello.retry sh
     Err reason => refuse engine reason
-    Ok selected => match agree (entropyKey engine.entropy) selected.share
+    Ok selected => match agree (shareFor engine selected.group) selected.share
       Err why => refuse engine (OfferMismatch (ShareRefused why))
       Ok agreed =>
         let secret = handshakeSecret agreed
@@ -1253,7 +1268,7 @@ serverHello13 engine hello frame sh =
           keyedOffer = hello.offer,
           suite = selected.suite,
           keyedAead = selected.aead,
-          keyedGroup = selected.group,
+          keyedGroup = groupCode selected.group,
           wasRetried = isSome hello.retry,
           requested = False,
           keyedProtocol = None,
@@ -1353,14 +1368,14 @@ clientFlight12 : Engine ->
 clientFlight12 engine flight auth exchanged requested frame = do
   certificate <- askedCertificate requested
   exchange <- codec
-    (clientKeyExchangeBytes (publicShare (entropyKey engine.entropy)))
+    (clientKeyExchangeBytes (publicShare (shareFor engine X25519)))
   let sent = certificate ++ [exchange]
   let throughExchange =
     fold addMessage (addMessage flight.flightTranscript frame.encoding) sent
   let sessionHash = transcriptHash throughExchange
   agreed <- mapErr
     (why => OfferMismatch (ShareRefused why))
-    (agree (entropyKey engine.entropy) exchanged.exchangedShare)
+    (agree (shareFor engine X25519) exchanged.exchangedShare)
   let master = masterSecret agreed sessionHash
   let block =
     keyBlock

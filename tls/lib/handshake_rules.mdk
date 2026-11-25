@@ -12,8 +12,8 @@
    | message | rule | refused |
    |---|---|---|
    | ServerHello | `helloVersion` | no supported_versions under the floor TLS 1.3 or after a HelloRetryRequest; under the floor TLS 1.2, a legacy_version other than 0x0303 or a random that ends in a downgrade sentinel |
-   | ServerHello of TLS 1.3 | `serverHelloRule` | a version, suite, group or session id echo that was not offered; a legacy_version of 0x0300; a share X25519 refuses; after a HelloRetryRequest, another suite |
-   | HelloRetryRequest | `retryRule` | no supported_versions (missing_extension); the same version, suite and echo rules; a legacy_version other than 0x0303; a key_share (the one group offered was shared); no cookie, so nothing would change |
+   | ServerHello of TLS 1.3 | `serverHelloRule` | a version, suite, group or session id echo that was not offered; a legacy_version of 0x0300; a share its group refuses; after a HelloRetryRequest, another suite, or another group than the one it asked for |
+   | HelloRetryRequest | `retryRule` | no supported_versions (missing_extension); the same version, suite and echo rules; a legacy_version other than 0x0303; a key_share that names a group already shared or not listed; neither a key_share nor a cookie, so nothing would change |
    | EncryptedExtensions | `encryptedExtensionsRule` | the extension rules; a server_name that is not empty; an ALPN answer that is not one name offered |
    | CertificateRequest | `certificateRequestRule` | a context that is not empty; no signature_algorithms |
    | Certificate | `certificateRule` | a context that is not empty; no certificate; more than the bound; an entry x509 cannot read; the path `verifyServerPath` refuses |
@@ -56,7 +56,19 @@
    `Offer`, the ClientHello that was sent, and not from the constants of the
    offer: supported_versions selects 0x0304 and no other version, the suite
    is one of the offer that TLS 1.3 names, and the key share is of a group
-   a share was sent for.
+   a share was sent for, read through `lib.client_hello.groupTable`.
+
+   # The HelloRetryRequest
+
+   A HelloRetryRequest may ask for a share of a group the ClientHello listed
+   and did not share, for a cookie, or for both (§ 4.1.4, § 4.2.8). A group
+   already shared is `GroupAlreadyShared` and one not listed
+   `GroupNotOffered`, each illegal_parameter; a retry that asks for neither
+   would not change the ClientHello and is `RetryChangesNothing`
+   (illegal_parameter). The ServerHello after a retry that asked for a group
+   must select that group (§ 4.2.8), or it is `GroupChangedAfterRetry`
+   (illegal_parameter). A second HelloRetryRequest is the engine's to refuse
+   (unexpected_message).
 
    # Alerts
 
@@ -87,9 +99,12 @@ import xcrypto.lib.refusal.{Refusal}
 import xcrypto.lib.key_share.{Group(..), PeerShare, peerShareOf}
 import lib.alert.{AlertDescription(..)}
 import lib.client_hello.{
+  RetryAsk(..),
   Suite(..),
   SuiteUse(..),
   Version(..),
+  groupCode,
+  groupOf,
   offeredSchemes,
   tls12SuiteOf,
   tls13SuiteOf,
@@ -240,6 +255,7 @@ public export data Mismatch =
   | ShareRefused Refusal
   | RetryChangesNothing
   | SuiteChangedAfterRetry Int Int
+  | GroupChangedAfterRetry Int Int
   | SchemeNotOffered Int
   | SchemeForCertificatesOnly Int
   | Tls12SuiteNotOffered Int
@@ -369,6 +385,8 @@ mismatchText RetryChangesNothing =
   "the HelloRetryRequest holds no cookie and no key_share, so a second ClientHello would not change (RFC 8446 § 4.1.4)"
 mismatchText (SuiteChangedAfterRetry asked chosen) =
   "the ServerHello selected cipher suite \{codeHex chosen} after the HelloRetryRequest selected \{codeHex asked} (RFC 8446 § 4.1.4)"
+mismatchText (GroupChangedAfterRetry asked chosen) =
+  "the ServerHello selected group \{codeHex chosen} after the HelloRetryRequest asked for a share of group \{codeHex asked} (RFC 8446 § 4.2.8)"
 mismatchText (SchemeNotOffered s) =
   "the CertificateVerify uses signature scheme \{codeHex s}, which was not offered (RFC 8446 § 4.4.3)"
 mismatchText (SchemeForCertificatesOnly s) =
@@ -627,6 +645,8 @@ mismatchUnder12 (ShareRefused why) = ShareRefused12 why
 mismatchUnder12 RetryChangesNothing = RetryChangesNothing
 mismatchUnder12 (SuiteChangedAfterRetry asked chosen) =
   SuiteChangedAfterRetry asked chosen
+mismatchUnder12 (GroupChangedAfterRetry asked chosen) =
+  GroupChangedAfterRetry asked chosen
 mismatchUnder12 (SchemeNotOffered s) = SchemeNotOffered s
 mismatchUnder12 (SchemeForCertificatesOnly s) = SchemeForCertificatesOnly s
 mismatchUnder12 (Tls12SuiteNotOffered s) = Tls12SuiteNotOffered s
@@ -773,19 +793,20 @@ codec r = mapErr CodecRefused r
 
 -- # The ServerHello and the HelloRetryRequest
 
--- | What a HelloRetryRequest asked for: the suite it selected and its cookie.
+-- | What a HelloRetryRequest asked for: the suite it selected, and the group
+-- and the cookie the second ClientHello carries.
 public export data Retry = Retry {
   retrySuite : Suite,
-  retryCookie : Bytes,
+  retryAsk : RetryAsk,
 } deriving (Eq, Debug)
 
 -- | What a ServerHello selected: the version, the suite with the `Aead` the
--- table names for it, the group and the server's share.
+-- table names for it, the group and the server's share of it.
 public export data Selected = Selected {
   version : Int,
   suite : Int,
   aead : Aead,
-  group : Int,
+  group : Group,
   share : PeerShare,
 }
 
@@ -855,6 +876,23 @@ helloSuite _ (Some retry) code =
     Err (OfferMismatch (SuiteChangedAfterRetry retry.retrySuite.suiteCode code))
 helloSuite offer None code = offeredSuite offer code
 
+-- | `Ok` when a ServerHello's group `code` is the one its HelloRetryRequest
+-- asked for, if it asked for one (§ 4.2.8).
+retainedGroup : Option Retry -> Int -> Result Reason Unit
+retainedGroup retry code = match flatMap (r => r.retryAsk.askedGroup) retry
+  Some asked if groupCode asked /= code =>
+    Err (OfferMismatch (GroupChangedAfterRetry (groupCode asked) code))
+  Some _ => Ok ()
+  None => Ok ()
+
+-- | The table's group for `code` when a share of it was sent.
+sharedGroupOf : Offer -> Int -> Result Reason Group
+sharedGroupOf offer code =
+  if elem code offer.sentShares then
+    toResult (OfferMismatch (GroupNotOffered code)) (groupOf code)
+  else
+    Err (OfferMismatch (GroupNotOffered code))
+
 {- | The ServerHello's selection, judged against the offer and, after a
    HelloRetryRequest, against what it selected. -}
 export
@@ -867,19 +905,18 @@ serverHelloRule offer retry hello = do
   echoed offer hello
   shareData <- required InServerHello keyShareExtension hello.extensions
   entry <- codec (keyShareSelected shareData)
-  if not (elem entry.group offer.sentShares) then
-    Err (OfferMismatch (GroupNotOffered entry.group))
-  else do
-    share <- mapErr
-      (why => OfferMismatch (ShareRefused why))
-      (peerShareOf X25519 entry.keyExchange)
-    Ok Selected {
-      version = v,
-      suite = suite.suiteCode,
-      aead = suite.suiteAead,
-      group = entry.group,
-      share = share,
-    }
+  () <- retainedGroup retry entry.group
+  group <- sharedGroupOf offer entry.group
+  share <- mapErr
+    (why => OfferMismatch (ShareRefused why))
+    (peerShareOf group entry.keyExchange)
+  Ok Selected {
+    version = v,
+    suite = suite.suiteCode,
+    aead = suite.suiteAead,
+    group = group,
+    share = share,
+  }
 
 -- | The last eight bytes of the random of a ServerHello of TLS 1.2 or below
 -- from a server that speaks TLS 1.3: "DOWNGRD" and 01 or 00 (§ 4.1.3).
@@ -925,10 +962,31 @@ helloVersion floor retry hello =
         else
           Ok Tls12
 
+{- | The group a HelloRetryRequest's selected_group `code` names: one the offer
+   listed and did not share (§ 4.2.8), read through the group table. -}
+retryGroup : Offer -> Int -> Result Reason Group
+retryGroup offer code =
+  if elem code offer.sentShares then
+    Err (OfferMismatch (GroupAlreadyShared code))
+  else if elem code offer.sentGroups then
+    toResult (OfferMismatch (GroupNotOffered code)) (groupOf code)
+  else
+    Err (OfferMismatch (GroupNotOffered code))
+
+-- | What `read` makes of the data of the extension of type `t` of a
+-- HelloRetryRequest, if it holds one.
+retryPart : Int ->
+  (Bytes -> Result Reason a) ->
+  List Extension ->
+  Result Reason (Option a)
+retryPart t read exts = match extensionNamed t exts
+  None => Ok None
+  Some e => map Some (read e.extensionData)
+
 {- | What a HelloRetryRequest asks for, judged against the offer (§ 4.1.4).
-   It must hold supported_versions. This client shares a key for every group
-   it offers, so a key_share in a retry is refused either way; only a cookie
-   changes the second hello. -}
+   It must hold supported_versions. A key_share asks for a share of a group
+   the offer listed and did not share, a cookie asks to be sent back, and a
+   retry must ask for one of them at least. -}
 export
 retryRule : Offer -> ServerHello -> Result Reason Retry
 retryRule offer hello = do
@@ -938,18 +996,23 @@ retryRule offer hello = do
   firstFault (answerFault InRetry offer) hello.extensions
   suite <- offeredSuite offer hello.cipherSuite
   echoed offer hello
-  match extensionNamed keyShareExtension hello.extensions
-    Some e => do
-      g <- codec (keyShareRetry e.extensionData)
-      if elem g offer.sentShares then
-        Err (OfferMismatch (GroupAlreadyShared g))
-      else
-        Err (OfferMismatch (GroupNotOffered g))
-    None => match extensionNamed cookieExtension hello.extensions
-      None => Err (OfferMismatch RetryChangesNothing)
-      Some e => do
-        c <- codec (cookie e.extensionData)
-        Ok Retry { retrySuite = suite, retryCookie = c }
+  group <- retryPart
+    keyShareExtension
+    (body => do
+      code <- codec (keyShareRetry body)
+      retryGroup offer code)
+    hello.extensions
+  sent <- retryPart
+    cookieExtension
+    (body => codec (cookie body))
+    hello.extensions
+  if group == None && sent == None then
+    Err (OfferMismatch RetryChangesNothing)
+  else
+    Ok Retry {
+      retrySuite = suite,
+      retryAsk = RetryAsk { askedGroup = group, askedCookie = sent },
+    }
 
 -- # EncryptedExtensions and CertificateRequest
 

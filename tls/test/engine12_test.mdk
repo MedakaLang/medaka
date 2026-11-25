@@ -90,6 +90,7 @@ import testkit.engine_session.{
   Start,
   endingOf,
   pinnedCiphers,
+  pinnedGroups,
   slicesOf,
   startFrom,
   startedUnder,
@@ -354,7 +355,8 @@ test "live: a TLS 1.2 server that asks for a client certificate (-verify 1) is a
       ]
 
 test "live: a P-256 leaf over TLS 1.2 is refused by the server with handshake_failure, since supported_groups lists X25519 alone" =
-  match liveSession EcLeaf []
+  let pinned = c => { c : Config | groups = pinnedGroups }
+  match withScratchServer (setup12 EcLeaf) (runLiveWith pinned None [] (Ref []))
     Err why => fail why
     Ok ran =>
       expectEqual

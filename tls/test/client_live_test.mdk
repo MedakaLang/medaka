@@ -16,8 +16,12 @@
    field of the server's key-log lines); a send after `close`, which is
    `SessionClosed`; `withSession` giving the body's value and closing the
    session, giving the body's error before the close's, and closing the
-   session after an error; and a handshake against a listener that never
-   answers, which ends at its lowered deadline.
+   session after an error; a handshake against a listener that never
+   answers, which ends at its lowered deadline; a server of P-256 alone,
+   whose HelloRetryRequest the default offer answers with a P-256 share,
+   beside a server of OpenSSL's own groups, which keeps the X25519 share;
+   and a TLS 1.2 server of an ECDSA P-256 leaf, which the default offer
+   completes since it lists P-256.
 
    Each connection reads the clock after the server has made its
    certificates, inside `connect`. Runs natively only: it spawns a process
@@ -30,6 +34,7 @@ import test.{
   Expectation,
   expectAll,
   expectEqual,
+  expectFalse,
   expectTrue,
   fail,
 }
@@ -44,6 +49,8 @@ import lib.client_hello.{Version(..)}
 import lib.drive.{ConnectOptions(..), TlsError(..), defaultConnectOptions}
 import lib.engine.{Negotiated(..)}
 import lib.extensions.{
+  secp256r1,
+  tlsEcdheEcdsaAes128GcmSha256,
   tlsEcdheRsaAes128GcmSha256,
   tlsEcdheRsaChacha20Poly1305Sha256,
   x25519,
@@ -526,11 +533,50 @@ test "live: a TLS 1.2 server of AES-128-GCM with an RSA-2048 leaf: the handshake
     expectTrue (contains "warning close_notify" (ended : ServerEnd).stdout),
   ])
 
-test "live: a TLS 1.2 server of AES-128-GCM with a P-256 leaf is its fatal handshake_failure, since this client lists X25519 alone, beside the RSA-2048 server above, which completes" =
-  attemptRow
+test "live: a TLS 1.2 server of AES-128-GCM with a P-256 leaf completes the default offer, which lists P-256, with the X25519 key exchange the client's order puts first: the handshake names TLS 1.2, ECDHE-ECDSA-AES128-GCM-SHA256 and X25519, and a line sent comes back reversed" =
+  echoRow
     { aesServer12 |
       leaf = EcLeaf,
       suites = Some "ECDHE-ECDSA-AES128-GCM-SHA256",
     }
     defaultConnectOptions
-    (result => expectEqual (Err (PeerAlert (fatal HandshakeFailure))) result)
+    ((named, reply) _ => expectAll [
+      expectEqual (namesOf Tls12 tlsEcdheEcdsaAes128GcmSha256 None) named,
+      expectEqual (reversal "hello, tls") reply,
+    ])
+
+-- # Groups
+
+-- | A session with the server of `setup` that sends a line and reads its
+-- reversal: what the handshake named, whether it was retried, and the
+-- reply.
+groupRow : ServerSetup ->
+  (Named -> Bool -> String -> Expectation) ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
+groupRow setup check =
+  liveRow
+    setup
+    (session => echoed session "hello, groups")
+    ((agreed, reply) _ => check (namedBy agreed) agreed.retried reply)
+
+test "live: a server of P-256 alone answers the default offer's X25519 share with a HelloRetryRequest, and the second ClientHello's P-256 share completes: TLS 1.3, TLS_CHACHA20_POLY1305_SHA256 and P-256 after a retry, a line sent and its reversal received; a server of OpenSSL's own groups keeps the X25519 share with no retry" = expectAll
+  [
+    groupRow
+      { defaultSetup | groups = ["P-256"] }
+      (named retried reply => expectAll [
+        expectEqual
+          { namesOf Tls13 tlsChacha20Poly1305Sha256 None |
+            namedGroup = secp256r1,
+          }
+          named,
+        expectTrue retried,
+        expectEqual (reversal "hello, groups") reply,
+      ]),
+    groupRow
+      { defaultSetup | groups = [] }
+      (named retried reply => expectAll [
+        expectEqual (namesOf Tls13 tlsChacha20Poly1305Sha256 None) named,
+        expectFalse retried,
+        expectEqual (reversal "hello, groups") reply,
+      ]),
+  ]

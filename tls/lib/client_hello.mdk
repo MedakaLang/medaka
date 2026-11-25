@@ -3,9 +3,11 @@
 
    # The offer
 
-   The offer is a function of a version floor (`Version`) and a list of ALPN
-   names (RFC 7301). One group (X25519) is listed and shared in every offer,
-   whatever the floor, and the signature schemes are those of
+   The offer is a function of a version floor (`Version`), a list of AEADs,
+   a list of groups and a list of ALPN names (RFC 7301). The groups are
+   listed in supported_groups in the order given, each once, and the first
+   of them alone is shared in key_share, whatever the floor (RFC 8446
+   § 4.2.7, § 4.2.8). The signature schemes are those of
    `offeredSchemes`. The schemes are the ones `x509.lib.signature` verifies:
    ECDSA over P-256 and P-384, RSASSA-PSS with SHA-256, SHA-384 and SHA-512,
    and RSASSA-PKCS1-v1_5 with the same three hashes. The PKCS #1 schemes are
@@ -32,6 +34,12 @@
    `Aead` from it, with the code, so a code the table lacks is never looked
    up for a key.
 
+   `groupTable` names every group this client can complete, with its code
+   (RFC 8446 § 4.2.7): X25519 (0x001d) and secp256r1 (0x0017). A rule that
+   admits a server's group reads the `Group` from it, so a code the table
+   lacks is never given a key. `[X25519]` is the offer of a client that
+   lists and shares X25519 alone, byte for byte.
+
    The floor `Tls13` with no ALPN names is the ClientHello of a client that
    speaks TLS 1.3 alone, byte for byte. A floor of `Tls12` adds
    ec_point_formats (the one format, uncompressed), extended_master_secret
@@ -43,20 +51,30 @@
 
    # The entropy
 
-   `HandshakeEntropy` is the 96 bytes a handshake draws once (design § 2.5):
-   the hello `random` (32), the legacy session id (32) and the X25519
-   private key (32), in that order. Its constructor is `handshakeEntropy`, and
-   the boundary test lets no module of `tls/lib` but this one import it. The
+   `HandshakeEntropy` is the `entropyLength` bytes a handshake draws once
+   (design § 2.5): the hello `random` (32), the legacy session id (32), the
+   X25519 private key (32) and two 32-byte candidates for the P-256 private
+   key (64), in that order. Its constructor is `handshakeEntropy`, and the
+   boundary test lets no module of `tls/lib` but this one import it. The
    type has no instance, so a value cannot be shown, compared or copied
-   into a log by accident, and the private key is a `KeyShare`, never
-   `Bytes`.
+   into a log by accident, and each private key is a `KeyShare`, never
+   `Bytes`. `entropyShare` gives the key share of a group.
+
+   The P-256 key is the first candidate in `[1, n - 1]`
+   (`xcrypto.lib.key_share.keyShareOf`). Both are judged when the entropy is
+   made, before either key is used, so `entropyShare` is total: bytes whose
+   two candidates are both out of range are `KeyRefused`, which uniform
+   bytes give with probability below 2^-64. A driver that draws the bytes
+   from its host refuses such a draw as it refuses any other. Neither
+   candidate is multiplied by the curve's base point until a hello shares
+   P-256.
 
    # The message
 
-   `clientHelloMessage floor aeads protocols identity entropy cookie` is the framed
-   handshake message, not a record. Its legacy_version is 0x0303, its suites
-   and its one compression method (null) are the offer's, and its extensions
-   come in ascending type order:
+   `clientHelloMessage floor aeads groups protocols identity entropy retry`
+   is the framed handshake message, not a record. Its legacy_version is
+   0x0303, its suites and its one compression method (null) are the offer's,
+   and its extensions come in ascending type order:
 
    | type | extension | when |
    |---|---|---|
@@ -68,20 +86,22 @@
    | 23 | extended_master_secret | the floor is `Tls12` |
    | 43 | supported_versions | always |
    | 44 | cookie | the second hello, after a HelloRetryRequest that sent one |
-   | 51 | key_share | always: one X25519 entry |
+   | 51 | key_share | always: one entry, of the first group listed, or of the group a HelloRetryRequest asked for |
    | 65281 | renegotiation_info | the floor is `Tls12` |
 
-   The second hello of a HelloRetryRequest differs from the first by the
-   cookie extension alone, because the retry names no group the offer does
-   not already carry. -}
+   `retry` is `None` for the first hello. The second hello of a
+   HelloRetryRequest (`RetryAsk`) differs from the first by its key_share,
+   which holds one share of the group the retry asked for in place of the
+   first one (RFC 8446 § 4.2.8), by the cookie extension when the retry sent
+   one, or by both. -}
 import bytes.{Bytes}
 import bytes as B
-import list.{nub}
+import list.{head, lookup, nub}
 import xcrypto.lib.aead.{Aead(..)}
 import xcrypto.lib.key_share.{Group(..), KeyShare, keyShareOf, publicShare}
 import xcrypto.lib.refusal.{Refusal}
 import x509.lib.names.{ServerIdentity(..)}
-import lib.codec_error.{CodecError}
+import lib.codec_error.{CodecError(..)}
 import lib.extensions.{
   Extension(..),
   KeyShareEntry(..),
@@ -106,6 +126,7 @@ import lib.extensions.{
   rsaPssRsaeSha256,
   rsaPssRsaeSha384,
   rsaPssRsaeSha512,
+  secp256r1,
   serverNameExtension,
   serverNamesBytes,
   signatureAlgorithmsExtension,
@@ -243,10 +264,32 @@ suitesUnder : Version -> List Aead -> List Suite
 suitesUnder Tls13 _ = []
 suitesUnder Tls12 aeads = suitesOfAeads isTls12 aeads
 
--- | The groups the client offers, and the one it sends a key share for.
+-- # The group table
+
+-- | The code of a group in supported_groups and key_share (RFC 8446
+-- § 4.2.7).
 export
-offeredGroups : List Int
-offeredGroups = [x25519]
+groupCode : Group -> Int
+groupCode X25519 = x25519
+groupCode Secp256r1 = secp256r1
+
+-- | Every group the client can complete, with its code, in no order of
+-- preference.
+export
+groupTable : List (Int, Group)
+groupTable = map (g => (groupCode g, g)) [X25519, Secp256r1]
+
+-- | The group the table names `code`, if it does.
+export
+groupOf : Int -> Option Group
+groupOf code = lookup code groupTable
+
+{- | The codes of the groups the client lists for `groups`, in list order and
+   a repeated one once. An empty list lists none, and the codec refuses a
+   hello of it. -}
+export
+offeredGroups : List Group -> List Int
+offeredGroups groups = map groupCode (nub groups)
 
 -- | The signature schemes the client offers, most preferred first.
 export
@@ -270,33 +313,40 @@ offeredVersions Tls12 = [tls13, tls12]
 
 -- # The entropy
 
--- | The random, the legacy session id and the X25519 private key of one
--- handshake. It has no instance.
+-- | The random, the legacy session id and the X25519 and P-256 private keys
+-- of one handshake. It has no instance.
 export data HandshakeEntropy = HandshakeEntropy {
   helloRandom : Bytes,
   helloSessionId : Bytes,
-  helloKey : KeyShare,
+  x25519Share : KeyShare,
+  p256Share : KeyShare,
 }
 
--- | Why 96 bytes are not a `HandshakeEntropy`.
+-- | Why bytes are not a `HandshakeEntropy`.
 public export data EntropyRefusal =
   | EntropyShort Int
   | EntropyLong Int
   | KeyRefused Refusal
   deriving (Eq, Debug)
 
--- | The bytes of each of the three parts.
+-- | The bytes of the random, of the session id and of the X25519 key.
 partLength : Int
 partLength = 32
+
+-- | The bytes of the two candidates for the P-256 key.
+candidatesLength : Int
+candidatesLength = 2 * partLength
 
 -- | The bytes of a `HandshakeEntropy`: what a driver draws for one handshake.
 export
 entropyLength : Int
-entropyLength = 3 * partLength
+entropyLength = 3 * partLength + candidatesLength
 
-{- | The entropy of exactly 96 bytes: the random, the legacy session id, then
-   the X25519 private key. A shorter input is `EntropyShort` and a longer one
-   `EntropyLong`, each with the length it had. -}
+{- | The entropy of exactly `entropyLength` bytes: the random, the legacy
+   session id, the X25519 private key, then the two P-256 candidates. A
+   shorter input is `EntropyShort` and a longer one `EntropyLong`, each with
+   the length it had; candidates that are both outside `[1, n - 1]` are
+   `KeyRefused`. -}
 export
 handshakeEntropy : Bytes -> Result EntropyRefusal HandshakeEntropy
 handshakeEntropy bytes =
@@ -307,13 +357,16 @@ handshakeEntropy bytes =
     Err (EntropyLong n)
   else
     let rest = B.drop partLength bytes
-    map
-      (key => HandshakeEntropy {
+    let keys = B.drop partLength rest
+    mapErr KeyRefused (do
+      x25519Key <- keyShareOf X25519 (B.take partLength keys)
+      p256Key <- keyShareOf Secp256r1 (B.drop partLength keys)
+      Ok HandshakeEntropy {
         helloRandom = B.take partLength bytes,
         helloSessionId = B.take partLength rest,
-        helloKey = key,
+        x25519Share = x25519Key,
+        p256Share = p256Key,
       })
-      (mapErr KeyRefused (keyShareOf X25519 (B.drop partLength rest)))
 
 -- | The ClientHello `random`.
 export
@@ -325,10 +378,11 @@ export
 entropySessionId : HandshakeEntropy -> Bytes
 entropySessionId e = e.helloSessionId
 
--- | The X25519 key share of the entropy.
+-- | The key share of `group` the entropy holds.
 export
-entropyKey : HandshakeEntropy -> KeyShare
-entropyKey e = e.helloKey
+entropyShare : HandshakeEntropy -> Group -> KeyShare
+entropyShare e X25519 = e.x25519Share
+entropyShare e Secp256r1 = e.p256Share
 
 -- # The message
 
@@ -348,12 +402,36 @@ serverNameExtensions (DnsIdentity name) = do
   Ok [extensionOf serverNameExtension body]
 serverNameExtensions (IpIdentity _) = Ok []
 
--- | The cookie extension of a retried hello; none for the first.
-cookieExtensions : Option Bytes -> Result CodecError (List Extension)
-cookieExtensions None = Ok []
-cookieExtensions (Some value) = do
-  body <- cookieBytes value
-  Ok [extensionOf cookieExtension body]
+{- | What a HelloRetryRequest asks the second ClientHello for: a share of a
+   group the first listed and did not share, its cookie, or both (RFC 8446
+   § 4.1.4, § 4.2.8). -}
+public export data RetryAsk = RetryAsk {
+  askedGroup : Option Group,
+  askedCookie : Option Bytes,
+} deriving (Eq, Debug)
+
+-- | The cookie extension of a retried hello whose retry sent one; none
+-- otherwise, and none for the first.
+cookieExtensions : Option RetryAsk -> Result CodecError (List Extension)
+cookieExtensions retry = match flatMap (r => r.askedCookie) retry
+  None => Ok []
+  Some value => do
+    body <- cookieBytes value
+    Ok [extensionOf cookieExtension body]
+
+{- | The group a hello shares: the one its retry asked for, else the first of
+   `groups`; none for an empty list, which supported_groups refuses first. -}
+sharedGroup : List Group -> Option RetryAsk -> Option Group
+sharedGroup groups retry = match flatMap (r => r.askedGroup) retry
+  Some group => Some group
+  None => head groups
+
+-- | The key_share entry of the hello: the one share of `group`.
+shareEntry : HandshakeEntropy -> Group -> KeyShareEntry
+shareEntry entropy group = KeyShareEntry {
+  group = groupCode group,
+  keyExchange = publicShare (entropyShare entropy group),
+}
 
 -- | The ec_point_formats extension of a TLS 1.2 floor: uncompressed only.
 pointFormatExtensions : Version -> Result CodecError (List Extension)
@@ -384,33 +462,32 @@ alpnExtensions protocols = do
     None => []
     Some body => [extensionOf alpnExtension body])
 
-{- | The framed ClientHello of the offer under `floor` for the AEADs `aeads`
-   and the ALPN names `protocols`, for `identity` with `entropy`; `cookie` is
-   the one a HelloRetryRequest sent, `None` for the first hello. An `aeads`
-   that names none leaves the hello no suite to carry, and the codec refuses
-   it. -}
+{- | The framed ClientHello of the offer under `floor` for the AEADs `aeads`,
+   the groups `groups` and the ALPN names `protocols`, for `identity` with
+   `entropy`; `retry` is what a HelloRetryRequest asked for, `None` for the
+   first hello. An `aeads` or a `groups` that names none leaves the hello no
+   suite or no group to carry, and the codec refuses it. -}
 export
 clientHelloMessage : Version ->
   List Aead ->
+  List Group ->
   List String ->
   ServerIdentity ->
   HandshakeEntropy ->
-  Option Bytes ->
+  Option RetryAsk ->
   Result CodecError Bytes
-clientHelloMessage floor aeads protocols identity entropy cookie = do
+clientHelloMessage floor aeads groups protocols identity entropy retry = do
   names <- serverNameExtensions identity
-  groups <- namedGroupsBytes offeredGroups
+  listed <- namedGroupsBytes (offeredGroups groups)
   formats <- pointFormatExtensions floor
   schemes <- signatureSchemesBytes offeredSchemes
   alpn <- alpnExtensions protocols
   versions <- versionsOfferedBytes (offeredVersions floor)
-  cookies <- cookieExtensions cookie
-  shares <- keySharesOfferedBytes [
-    KeyShareEntry {
-      group = x25519,
-      keyExchange = publicShare (entropyKey entropy),
-    },
-  ]
+  cookies <- cookieExtensions retry
+  group <- toResult
+    (Unencodable 0 "client_shares" 0 "one share of a group listed")
+    (sharedGroup groups retry)
+  shares <- keySharesOfferedBytes [shareEntry entropy group]
   renegotiation <- renegotiationExtensions floor
   messageBytes
     (ClientHelloMessage ClientHello {
@@ -421,7 +498,7 @@ clientHelloMessage floor aeads protocols identity entropy cookie = do
       legacyCompressionMethods = nullCompression,
       extensions =
         names
-          ++ [extensionOf supportedGroupsExtension groups]
+          ++ [extensionOf supportedGroupsExtension listed]
           ++ formats
           ++ [extensionOf signatureAlgorithmsExtension schemes]
           ++ alpn

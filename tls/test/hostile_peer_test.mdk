@@ -21,6 +21,16 @@
      `tls/test/recorded/openssl_client_alerts.json`, by name against the
      verdict of `openssl s_client`, except the rows that name the clause of
      RFC 8446 the engine follows where OpenSSL differs.
+   - deviations of the group retry: each row of
+     `tls/test/recorded/openssl_client_alerts_p256.json` (a HelloRetryRequest
+     for secp256r1, for the shared x25519 and for the unlisted secp384r1; a
+     second retry; a ServerHello of x25519 after a retry for secp256r1; a
+     P-256 share compressed, off the curve, of 64 and of 66 bytes, and with
+     X = p), by name against the verdict of `openssl s_client -groups
+     X25519:P-256`, to an engine of the default groups. The P-256 shares are
+     `testkit.scripted_peer`'s, made with the code under test.
+   - cost of the group retry: the shares every ClientHello of a retry script
+     carries, one P-256 share at most, and whether the engine agreed.
    - truncation: no prefix of the recorded server stream ends the handshake,
      and the handshake ends with the last byte of the Finished.
    - costs: one row for each bound the engine names, by count or by
@@ -40,6 +50,7 @@ import bytes as B
 import json.{Json(..), parse}
 import json as J
 import list.{drop, findIndex, get, head, lookup, replicate, reverse, take}
+import u8 as U8
 import test.{
   Expectation,
   expectAll,
@@ -63,7 +74,6 @@ import lib.engine.{
   Input(..),
   Negotiated(..),
   Output(..),
-  configFor,
   defaultEngineLimits,
 }
 import lib.handshake.{Frame(..), HandshakeType(..), headerSize, maxMessage}
@@ -74,6 +84,7 @@ import lib.handshake_rules.{
   Mismatch(..),
   Reason(..),
   hashLength,
+  offerOf,
 }
 import lib.messages.{
   HandshakeMessage(..),
@@ -106,6 +117,8 @@ import testkit.engine_session.{
   Seen(..),
   endingIn,
   frameOf,
+  defaultAeadsConfig,
+  defaultGroupsConfig,
   isNoIssuer,
   pinnedConfig,
   recorded12Config,
@@ -133,6 +146,8 @@ import testkit.scripted_peer.{
   flight12Of,
   flippedAt,
   inRecords,
+  p256Deviations,
+  p256Share,
   insertMessage,
   peerOf,
   recordedPieces,
@@ -1018,11 +1033,12 @@ verdictRow row = do
     other => Err "the verdict \{other} is not known"
   Ok (name, reaction)
 
--- | The engine after the stages of a deviation, each one `Received`.
-playStages : Setup -> List (List Piece) -> Result String Played
-playStages setup stages = do
+-- | The engine of `config` after the stages of a deviation, each one
+-- `Received`.
+playStages : Config -> Setup -> List (List Piece) -> Result String Played
+playStages config setup stages = do
   streams <- traverse renderClear stages
-  Ok (received (fresh setup) streams)
+  Ok (received (begin config setup) streams)
 
 -- | Whether the engine accepted the ServerHello: a record no key opens
 -- is then refused under the keys the ServerHello turned to.
@@ -1031,21 +1047,22 @@ keyedAfter played = do
   junk <- renderClear [junkRecord]
   Ok (reactionOf (fed played (Received junk)).last == Alerted BadRecordMac)
 
--- | The row of one deviation: held to the verdict of the fixture, or to the
--- reaction its departure names instead.
-deviationRow : Setup ->
+-- | The row of one deviation to an engine of `config`: held to the verdict of
+-- the fixture, or to the reaction its departure names instead.
+deviationRow : Config ->
+  Setup ->
   Peer ->
   List (String, Reaction) ->
   Deviation ->
   (String, Expectation)
-deviationRow setup peer verdicts d =
+deviationRow config setup peer verdicts d =
   let departure = find (p => p.named == d.deviationName) departures
   let label = match departure
     Some p => "\{d.deviationName} (follows \{p.clause})"
     None => d.deviationName
   (
     label,
-    match (lookup d.deviationName verdicts, playStages setup d.stages)
+    match (lookup d.deviationName verdicts, playStages config setup d.stages)
       (None, _) => fail "the fixture has no row of this name"
       (_, Err why) => fail why
       (Some openssl, Ok played) =>
@@ -1068,15 +1085,17 @@ deviationRow setup peer verdicts d =
         ],
   )
 
--- | The rows for the recipes and for the names of one side without the other.
-deviationRows : Setup ->
+-- | The rows of `recipes` to an engine of `config`, and for the names of one
+-- side without the other.
+deviationRows : Config ->
+  Setup ->
   Peer ->
+  List Deviation ->
   List (String, Reaction) ->
   List (String, Expectation)
-deviationRows setup peer verdicts =
-  let recipes = deviations setup.legacyId
+deviationRows config setup peer recipes verdicts =
   let recipeNames = map (d => d.deviationName) recipes
-  map (deviationRow setup peer verdicts) recipes
+  map (deviationRow config setup peer verdicts) recipes
     ++ map
       (name => ("the fixture row \{name} has no recipe", fail "no recipe"))
       (filter (n => not (elem n recipeNames)) (map fst verdicts))
@@ -1084,20 +1103,170 @@ deviationRows setup peer verdicts =
       (name => ("the recipe \{name} has no fixture row", fail "no fixture row"))
       (filter (n => not (elem n (map fst verdicts))) recipeNames)
 
--- | `check` of the recorded session and the verdicts of the fixture.
-withVerdicts : (Scripted -> List (String, Reaction) -> Expectation) ->
+-- | `check` of the recorded session and the verdicts of the fixture at
+-- `path`.
+withVerdictsAt : String ->
+  (Scripted -> List (String, Reaction) -> Expectation) ->
   <FileRead, Env "MEDAKA_ROOT"> Expectation
-withVerdicts check = match (
-  loaded (),
-  verdictsAt "tls/test/recorded/openssl_client_alerts.json",
-)
+withVerdictsAt path check = match (loaded (), verdictsAt path)
   (Ok session, Ok verdicts) => check session verdicts
   (Err why, _) => fail why
   (_, Err why) => fail why
 
+-- | `check` of the recorded session and the verdicts of the fixture of
+-- `s_client` offering X25519 alone.
+withVerdicts : (Scripted -> List (String, Reaction) -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withVerdicts check =
+  withVerdictsAt "tls/test/recorded/openssl_client_alerts.json" check
+
 test "deviations: each ServerHello and HelloRetryRequest deviation is held to the verdict of OpenSSL's s_client, or to the clause of RFC 8446 it follows instead, and refused with silence after it" = withVerdicts
   (session verdicts =>
-    expectRows (deviationRows session.engineSetup session.peer verdicts))
+    let setup = session.engineSetup
+    expectRows
+      (deviationRows
+        (pinnedConfig setup.anchors)
+        setup
+        session.peer
+        (deviations setup.legacyId)
+        verdicts))
+
+-- # The retry for a group
+
+-- | A HelloRetryRequest of 0x1303 answering `sid` that asks for `group`
+-- alone.
+groupRetry : Bytes -> Int -> Bytes
+groupRetry sid group =
+  retryWith sid 0x1303 [selects13, extensionOf 51 (uint16 group)]
+
+-- | A ServerHello of 0x1303 answering `sid` whose key_share holds `group` and
+-- `key`.
+groupHello : Bytes -> Int -> Bytes -> Piece
+groupHello sid group key =
+  inClear (helloWith sid 0x1303 0 serverRandom [selects13, shareOf group key])
+
+{- | The deviations of a HelloRetryRequest that names a group, and of the
+   ServerHello after one for secp256r1, each answering the ClientHello with
+   the session id `sid`. -}
+groupDeviations : Bytes -> List Deviation
+groupDeviations sid =
+  let asksFor = group => groupRetry sid group
+  let thenHello =
+    name group key =>
+      afterRetry name (asksFor 0x0017) [groupHello sid group key]
+  let taken =
+    thenHello
+      "HRR for secp256r1, then a ServerHello of secp256r1 (the client then waits for encrypted records)"
+      0x0017
+      p256Share
+  [
+      oneStage False "HRR: key_share selects secp256r1, listed and not shared" [
+        inClear (asksFor 0x0017),
+      ],
+      refused "HRR: key_share selects x25519, whose share was sent" [
+        inClear (asksFor 0x001d),
+      ],
+      refused "HRR: key_share selects secp384r1, not listed" [
+        inClear (asksFor 0x0018),
+      ],
+      { taken | accepted = True },
+      afterRetry "HRR for secp256r1, then a second HRR for secp256r1" (asksFor
+        0x0017) [
+        inClear (asksFor 0x0017),
+      ],
+      thenHello
+        "HRR for secp256r1, then a ServerHello of x25519"
+        0x001d
+        goodShare,
+    ]
+    ++ map
+      (pair =>
+        thenHello
+          "HRR for secp256r1, then a P-256 share \{fst pair}"
+          0x0017
+          (snd pair))
+      p256Deviations
+
+test "deviations of the group retry: a HelloRetryRequest for each group and each ServerHello after one for secp256r1, a P-256 share of every class RFC 8446 § 4.2.8.2 refuses included, are held to the verdict of OpenSSL's s_client offering X25519 and P-256, to an engine of the default groups, and refused with silence after it" = withVerdictsAt
+  "tls/test/recorded/openssl_client_alerts_p256.json"
+  (session verdicts =>
+    let setup = session.engineSetup
+    expectRows
+      (deviationRows
+        (defaultGroupsConfig setup.anchors)
+        setup
+        session.peer
+        (groupDeviations setup.legacyId)
+        verdicts))
+
+-- | The groups of the key shares of every ClientHello among the records
+-- `transmitted`, in order.
+sharesSent : List Bytes -> List Int
+sharesSent transmitted =
+  flatMap
+    (record => match B.get 5 record
+      Some first if U8.toInt first == 1 => match offerOf (B.drop 5 record)
+        Ok offer => offer.sentShares
+        Err _ => []
+      _ => [])
+    transmitted
+
+-- | Every `Transmit` of a played run, oldest first.
+transmittedBy : Played -> List Bytes
+transmittedBy played =
+  flatMap
+    (outputs =>
+      filterMap
+        (o => match o
+          Transmit b => Some b
+          _ => None)
+        outputs)
+    (reverse played.steps)
+
+-- | The group shares the engine of the default groups sent, and whether it
+-- turned to handshake keys, after `stages`.
+costOf : Setup -> List (List Piece) -> Result String (List Int, Bool)
+costOf setup stages = do
+  played <- playStages (defaultGroupsConfig setup.anchors) setup stages
+  keyed <- keyedAfter played
+  Ok (sharesSent (transmittedBy played), keyed)
+
+test "cost of the group retry: over a retry for secp256r1 and its ServerHello the engine sends one X25519 share and one P-256 share in two ClientHellos and agrees once; a second retry, a retry for x25519 and a ServerHello of another group after the retry make no second P-256 share and no agreement" = withSession
+  (session =>
+    let setup = session.engineSetup
+    let sid = setup.legacyId
+    let asksFor = group => inClear (groupRetry sid group)
+    let helloOf = group key => groupHello sid group key
+    expectRows [
+      (
+        "a retry for secp256r1, then its ServerHello: one P-256 key, one agreement",
+        expectEqual
+          (Ok ([0x001d, 0x0017], True))
+          (costOf setup [[asksFor 0x0017], [helloOf 0x0017 p256Share]]),
+      ),
+      (
+        "a retry for secp256r1, then a second retry: one P-256 key, no agreement",
+        expectEqual
+          (Ok ([0x001d, 0x0017], False))
+          (costOf setup [[asksFor 0x0017], [asksFor 0x0017]]),
+      ),
+      (
+        "a retry for x25519: no P-256 key",
+        expectEqual (Ok ([0x001d], False)) (costOf setup [[asksFor 0x001d]]),
+      ),
+      (
+        "a retry for secp256r1, then a ServerHello of x25519: one P-256 key, no agreement",
+        expectEqual
+          (Ok ([0x001d, 0x0017], False))
+          (costOf setup [[asksFor 0x0017], [helloOf 0x001d goodShare]]),
+      ),
+      (
+        "no retry, a ServerHello of x25519: no P-256 key, one X25519 agreement",
+        expectEqual
+          (Ok ([0x001d], True))
+          (costOf setup [[helloOf 0x001d goodShare]]),
+      ),
+    ])
 
 -- # A TLS 1.2 server
 
@@ -1944,8 +2113,9 @@ test "unheld rows: an alert of the peer's ends the connection and sends nothing;
 -- # AES-128-GCM servers
 
 {- | The sessions of servers that speak AES-128-GCM alone, as the engine of
-   the default offer replayed them (`engine_sessions_aes.json`): TLS 1.3 with
-   the peer rebuilt from it, and TLS 1.2 with the secrets its bytes derive. -}
+   the default floor and AEADs replayed them, listing X25519 alone
+   (`engine_sessions_aes.json`): TLS 1.3 with the peer rebuilt from it, and
+   TLS 1.2 with the secrets its bytes derive. -}
 data AesSessions = AesSessions {
   aesCaptured : Captured,
   aesSetup : Setup,
@@ -1964,7 +2134,10 @@ loadedAes () = do
   at <- startFrom c.anchors c.time c.host c.entropy
   setup <- setupFor at
   peer <- peerOf setup.entropy c.client c.server
-  twelve <- scripted12 "aes12_rsa" (s => configFor (s : Setup).anchors) sessions
+  twelve <- scripted12
+    "aes12_rsa"
+    (s => defaultAeadsConfig (s : Setup).anchors)
+    sessions
   Ok AesSessions {
     aesCaptured = c,
     aesSetup = setup,
@@ -1979,10 +2152,10 @@ withAes check = match loadedAes ()
   Ok sessions => check sessions
   Err why => fail why
 
--- | The engine of the default offer of the TLS 1.3 session, fresh.
+-- | The engine of the default floor and AEADs of the TLS 1.3 session, fresh.
 aesStart : AesSessions -> Played
 aesStart sessions =
-  begin (configFor sessions.aesSetup.anchors) sessions.aesSetup
+  begin (defaultAeadsConfig sessions.aesSetup.anchors) sessions.aesSetup
 
 -- | The stream of `pieces` the AES-128-GCM peer of TLS 1.3 renders; a piece it
 -- cannot render fails the row.
@@ -2028,7 +2201,7 @@ badTagAtApplication = Expected {
   under = UnderApplicationKeys 0,
 }
 
-test "AES-128-GCM peer of TLS 1.3: an unchanged peer rebuilds the recorded handshake byte for byte, the engine of the default offer establishes on it, and an application record it seals is delivered" = withAes
+test "AES-128-GCM peer of TLS 1.3: an unchanged peer rebuilds the recorded handshake byte for byte, the engine of the default floor and AEADs, listing X25519 alone, establishes on it, and an application record it seals is delivered" = withAes
   (sessions =>
     let peer = sessions.aesPeer
     let connected = aesConnected sessions
@@ -2050,7 +2223,7 @@ test "AES-128-GCM records of TLS 1.3: a tag that does not verify ends the connec
     let peer = sessions.aesPeer
     let hs = UnderHandshakeKeys
     let ee = flightAt eeAt peer
-    let config = configFor sessions.aesSetup.anchors
+    let config = defaultAeadsConfig sessions.aesSetup.anchors
     let sealedEe = [sealed hs Handshake ee]
     let tamperedApp = aesStream sessions [
       Tampered (sealed (UnderApplicationKeys 0) ApplicationData oneByte),

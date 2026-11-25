@@ -19,7 +19,13 @@
    `openssl s_server -tls1_2` (an RSA leaf signed with PSS and with PKCS #1
    v1.5), each replayed to an engine of the default floor in chunks of 97, of
    one and whole, and each key log's master secret held against the one the
-   session's bytes derive.
+   session's bytes derive. `tls/test/recorded/engine_sessions_p256.json`
+   holds the sessions of servers of P-256 alone (a P-256 and an RSA leaf),
+   each a HelloRetryRequest for P-256 answered by the engine of the default
+   groups, replayed in chunks of 97 and of one, and each key log's traffic
+   secrets held against the ones the session's bytes derive. Every recording
+   made before the P-256 candidates replays under the pinned groups, X25519
+   alone, with the recorded tail of `testkit.engine_session`.
 
    The controls change one input each and name it: the anchors without the
    root, and the time a day after the leaf's notAfter. Each ends in the
@@ -76,6 +82,7 @@ import lib.client_hello.{
 }
 import lib.extensions.{
   ecdsaSecp256r1Sha256,
+  secp256r1,
   x25519,
 }
 import lib.handshake.{HandshakeType(..)}
@@ -130,7 +137,8 @@ import testkit.engine_session.{
   seenOf,
   slicesOf,
   startFrom,
-  startedDefaultOffer,
+  startedDefaultAeads,
+  startedDefaultGroups,
   startedOf,
   startedRecorded12,
   startedUnder,
@@ -147,13 +155,16 @@ import testkit.record_engine.{
   establishedOf,
   failuresOf,
   masterLogged,
+  secretsLogged,
   rows,
   rows12,
   rowsAes,
+  rowsP256,
   sessionsAt,
   sessionsPath,
   sessionsPath12,
   sessionsPathAes,
+  sessionsPathP256,
   versionOf,
 }
 
@@ -582,8 +593,10 @@ keyLogFailuresAes c = match find (r => r.slug == c.name) rowsAes
     MasterSecret12 =>
       failuresOf (masterLogged c.entropy c.server c.client c.keyLog)
     Other => []
+    SessionSecrets =>
+      failuresOf (secretsLogged c.entropy c.server c.client c.keyLog)
 
-test "recorded sessions of AES-128-GCM servers: each completed row is a session, and each replays under the default offer in chunks of 97 and of 1 to its bytes, its plaintext and its handshake naming AES-128-GCM and the suite of its row, and its key log's secrets are the ones its bytes derive" = withLoaded
+test "recorded sessions of AES-128-GCM servers: each completed row is a session, and each replays under the default floor and AEADs, listing X25519 alone, in chunks of 97 and of 1 to its bytes, its plaintext and its handshake naming AES-128-GCM and the suite of its row, and its key log's secrets are the ones its bytes derive" = withLoaded
   (sessionsAt (sessionsPathAes ()))
   (sessions => expectAll [
     expectEqual
@@ -595,12 +608,62 @@ test "recorded sessions of AES-128-GCM servers: each completed row is a session,
           map
             (size => (
               "\{c.name}, chunks of \{size}",
-              match playedCaptured startedDefaultOffer c size
+              match playedCaptured startedDefaultAeads c size
                 Err why => fail "the replay stopped: \{why}"
                 Ok run => expectAll [
                   capturedClaims c run,
                   agreedClaimsIn rowsAes c run,
                   expectEqual [] (keyLogFailuresAes c),
+                ],
+            ))
+            [replayChunk, 1])
+        sessions),
+  ])
+
+-- | What a captured session of a server of P-256 alone claims of the handshake
+-- it replays: TLS 1.3, the suite, P-256 and the scheme of its row, after a
+-- retry.
+p256ClaimsIn : Captured -> Run -> Expectation
+p256ClaimsIn c run = match find (r => r.slug == c.name) rowsP256
+  None => fail "no row of the servers of P-256 alone is named \{c.name}"
+  Some row =>
+    expectEqual
+      [
+        (
+          Claimed {
+            claimedVersion = Tls13,
+            claimedSuite = row.agreedSuite,
+            claimedGroup = secp256r1,
+            claimedScheme = row.scheme,
+          },
+          True,
+        ),
+      ]
+      (map
+        (n => (claimedOf n, (n : Negotiated).retried))
+        (establishedOf run.outputs))
+
+test "recorded sessions of servers of P-256 alone: each completed row is a session, and each replays under the default groups in chunks of 97 and of 1 to its bytes, its plaintext and its handshake naming P-256 after a retry, and its key log's secrets are the ones its bytes derive" = withLoaded
+  (sessionsAt (sessionsPathP256 ()))
+  (sessions => expectAll [
+    expectEqual
+      (map (r => r.slug) (filter (r => r.refusedBy == None) rowsP256))
+      (map (c => c.name) sessions),
+    expectRows
+      (flatMap
+        (c =>
+          map
+            (size => (
+              "\{c.name}, chunks of \{size}",
+              match playedCaptured startedDefaultGroups c size
+                Err why => fail "the replay stopped: \{why}"
+                Ok run => expectAll [
+                  capturedClaims c run,
+                  p256ClaimsIn c run,
+                  expectEqual
+                    []
+                    (failuresOf
+                      (secretsLogged c.entropy c.server c.client c.keyLog)),
                 ],
             ))
             [replayChunk, 1])

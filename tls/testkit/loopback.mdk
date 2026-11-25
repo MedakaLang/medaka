@@ -26,9 +26,12 @@
 
    # What comes in, what goes out
 
-   `entropy` is the 96 bytes of `lib.client_hello.handshakeEntropy`, in the
-   order of design § 2.5. The client reads no other source, so one entropy
-   and one server stream give one set of client bytes. The transport is two
+   `entropy` is the bytes of `lib.client_hello.handshakeEntropy`, in the
+   order of design § 2.5, or the 96 of a recording made before the P-256
+   candidates, which `testkit.engine_session.withRecordedTail` completes.
+   The client lists and shares X25519 alone (`pinnedGroups`) and reads no
+   other source, so one entropy and one server stream give one set of
+   client bytes. The transport is two
    functions: `send` sends bytes and `receive` returns some, and an empty
    result is the end of the connection.
 
@@ -80,8 +83,8 @@ import lib.client_hello.{
   Suite(..),
   Version,
   clientHelloMessage,
-  entropyKey,
   entropySessionId,
+  entropyShare,
   handshakeEntropy,
   offeredSuites,
   tls13SuiteOf,
@@ -146,6 +149,7 @@ import lib.record_protection.{
 import lib.transcript.{Transcript, addMessage, emptyTranscript, transcriptHash}
 import lib.wire.{readerOf, windowBytes}
 import testkit.engine_run.{Transport(..)}
+import testkit.engine_session.{pinnedGroups, withRecordedTail}
 
 -- # Types
 
@@ -206,21 +210,32 @@ reversePlan a b = Plan {
   second = Exchange { request = b, replyLength = B.length b },
 }
 
-{- | The 96 bytes of entropy of a test: the SHA-256 of `label`, a space and
-   the digit `0`, `1` and `2`, one after the other. -}
+{- | The entropy of a test: the SHA-256 of `label`, a space and the digit `0`
+   to `4`, one after the other. The first 96 bytes, the random, the session
+   id and the X25519 key, are those of the digits `0` to `2`, so a label
+   gives the X25519 key it gave before the P-256 candidates were drawn. -}
 export
 entropyFor : String -> Bytes
-entropyFor label = B.concat (map block ["0", "1", "2"])
+entropyFor label = B.concat (map block ["0", "1", "2", "3", "4"])
   where
     block digit = sha256 (B.encodeUtf8 "\{label} \{digit}")
 
-{- | The X25519 public key of the private key in the last 32 bytes of the 96
-   bytes of `entropy`, or `None` when those bytes are no private key. -}
+-- | The offset of the X25519 key in the entropy, and its length.
+x25519KeyAt : Int
+x25519KeyAt = 64
+
+x25519KeyLength : Int
+x25519KeyLength = 32
+
+{- | The X25519 public key of the private key in bytes 64 to 95 of
+   `entropy`, or `None` when those bytes are no private key. -}
 export
 entropyPublic : Bytes -> Option Bytes
-entropyPublic entropy = match keyShareOf X25519 (B.drop 64 entropy)
-  Ok priv => Some (publicShare priv)
-  Err _ => None
+entropyPublic entropy =
+  let key = B.sliceClamped x25519KeyAt (x25519KeyAt + x25519KeyLength) entropy
+  match keyShareOf X25519 key
+    Ok priv => Some (publicShare priv)
+    Err _ => None
 
 -- # The session
 
@@ -492,10 +507,10 @@ handshake : Session e ->
   <e> Result ClientError Keys
 handshake s floor aeads identity entropy = do
   let sessionId = entropySessionId entropy
-  let priv = entropyKey entropy
+  let priv = entropyShare entropy X25519
   hello <- mapErr
     CodecRefused
-    (clientHelloMessage floor aeads [] identity entropy None)
+    (clientHelloMessage floor aeads pinnedGroups [] identity entropy None)
   wire <- plainHandshake hello
   () <- transmit s wire
   serverHelloFrame <- nextFrame s
@@ -669,8 +684,8 @@ secretsOf keys clientNext serverNext = [
   ("SERVER_TRAFFIC_SECRET_N", serverNext),
 ]
 
-{- | Plays the session of `plan` for `identity` with the 96 bytes of `seed`
-   over the transport `send` and `receive`, offering `aeads` under `floor`. -}
+{- | Plays the session of `plan` for `identity` with the entropy `seed` over
+   the transport `send` and `receive`, offering `aeads` under `floor`. -}
 export
 runClient : Version ->
   List Aead ->
@@ -685,7 +700,7 @@ runClient floor aeads identity seed plan send receive =
   let Session { sentLog = sentLog, deliveredLog = deliveredLog, serverSecret = serverSecret, updates = updates, ticketCount = tickets, closed = closing } =
     s
   do
-    entropy <- mapErr EntropyRefused (handshakeEntropy seed)
+    entropy <- mapErr EntropyRefused (handshakeEntropy (withRecordedTail seed))
     keys <- handshake s floor aeads identity entropy
     let _ = serverSecret := Some keys.serverAp
     () <- exchange s plan.first

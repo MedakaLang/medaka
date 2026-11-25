@@ -162,6 +162,39 @@ test "real tree: the row of openssl_client_alerts.json names its generator, Open
     expectTrue (contains "same bytes" row.varies),
   ])
 
+test "real tree: the row of engine_sessions_p256.json names its recorder and its environment, OpenSSL version, the server of P-256 alone, the retry, entropy source, variation, and that its key log is graded by the code under test" = withRow
+  "engine_sessions_p256.json"
+  (row => expectAll [
+    expectTrue (contains "tls/testkit/record_engine.mdk" row.command),
+    expectTrue (contains "MEDAKA_RECORD=p256" row.command),
+    expectTrue (contains "OpenSSL 3.5.7" row.library),
+    expectTrue (contains "-groups P-256" row.library),
+    expectTrue (contains "HelloRetryRequest for P-256" row.library),
+    expectTrue (contains "not by an independent oracle" row.library),
+    expectTrue (contains "tls/testkit/authority.mdk" row.library),
+    expectTrue (contains "160 bytes" row.entropy),
+    expectTrue (contains "medaka tls engine" row.entropy),
+    expectTrue (contains "P-256 key" row.varies),
+    expectTrue (contains "the time" row.varies),
+    expectTrue (contains "the anchor" row.varies),
+  ])
+
+test "real tree: the row of openssl_client_alerts_p256.json names its generator, the recording its offer comes from, OpenSSL version, entropy source and what does not reach the file" = withRow
+  "openssl_client_alerts_p256.json"
+  (row => expectAll [
+    expectTrue
+      (contains "tls/testkit/gen/openssl_client_alerts_p256.py" row.command),
+    expectTrue
+      (contains "tls/test/recorded/engine_sessions_p256.json" row.command),
+    expectTrue (contains "OpenSSL 3.5.7" row.library),
+    expectTrue (contains "-groups X25519:P-256" row.library),
+    expectTrue (contains "cryptography 43.0.0" row.library),
+    expectTrue (startsWith "3.13" row.python),
+    expectTrue (contains "random bytes" row.entropy),
+    expectTrue (contains "random bytes" row.varies),
+    expectTrue (contains "same bytes" row.varies),
+  ])
+
 -- # Controls over a scratch file
 
 -- | The content of the scratch file: 100 bytes.

@@ -8,41 +8,60 @@
    hello of a HelloRetryRequest is the first with a cookie extension and
    nothing else.
 
-   The offer is a function of a version floor, a list of AEADs and a list of
-   ALPN names. The pinned hello (floor TLS 1.3, ChaCha20-Poly1305 alone, no
-   ALPN, `testkit.engine_session.pinnedHello`) is the ClientHello a client
-   that speaks TLS 1.3 with that AEAD alone sends: the layout rows and the
-   recording hold it. The default hello, whose floor is TLS 1.2 and whose
-   AEADs are those of `configFor`, is held to its own layout and read back as
-   an `Offer` against lists typed here, as is the offer of each other list of
-   AEADs.
+   The offer is a function of a version floor, a list of AEADs, a list of
+   groups and a list of ALPN names. The pinned hello (floor TLS 1.3,
+   ChaCha20-Poly1305 alone, X25519 alone, no ALPN,
+   `testkit.engine_session.pinnedHello`) is the ClientHello a client that
+   speaks TLS 1.3 with that AEAD and that group alone sends: the layout rows
+   and the recording hold it. The default hello, whose floor is TLS 1.2 and
+   whose AEADs and groups are those of `configFor`, is held to its own layout
+   and read back as an `Offer` against lists typed here, as is the offer of
+   each other list of AEADs and of groups. The hello after a HelloRetryRequest
+   that asks for secp256r1 is read back for its one share.
 
-   The rows titled `domain:` are pure and run under both engines. The row
-   that reads the recording runs natively: the ClientHello the recorded
+   The entropy is the random, the session id, the X25519 key and two P-256
+   candidates; its refusals are at one byte under and over `entropyLength`,
+   and at two candidates out of range. The recorded tail of
+   `testkit.engine_session` is held to the SHA-256 of its two labels and to
+   two candidates in range.
+
+   The rows titled `domain:` are pure and run under both engines; none of
+   them multiplies a P-256 point. The rows that make a P-256 share, and the
+   row that reads the recording, run natively: the ClientHello the recorded
    session sent is the message this module makes from the recorded host and
    entropy. -}
 import bytes.{Bytes}
 import bytes as B
+import crypto.sha256.{sha256}
+import hex.{decode, encode}
+import u8 as U8
 import test.{
   Expectation(..),
   expectAll,
   expectEqual,
+  expectLessThan,
+  expectNotEqual,
   fail,
 }
 import test_process.{underRoot}
 import xcrypto.lib.aead.{Aead(..)}
-import xcrypto.lib.key_share.{publicShare}
+import xcrypto.lib.key_share.{Group(..), publicShare}
 import x509.lib.names.{ServerIdentity, serverIdentity}
 import lib.codec_error.{CodecError(..)}
 import lib.engine.{Config(..), configFor}
 import lib.client_hello.{
   EntropyRefusal(..),
   HandshakeEntropy,
+  RetryAsk(..),
   Version(..),
   clientHelloMessage,
-  entropyKey,
+  entropyLength,
   entropyRandom,
   entropySessionId,
+  entropyShare,
+  groupCode,
+  groupOf,
+  groupTable,
   handshakeEntropy,
   offeredGroups,
   offeredSchemes,
@@ -50,7 +69,14 @@ import lib.client_hello.{
   offeredVersions,
   versionCode,
 }
-import lib.handshake_rules.{Offer(..), offerOf}
+import lib.extensions.{
+  KeyShareEntry(..),
+  extensionNamed,
+  keyShareExtension,
+  keySharesOffered,
+}
+import lib.handshake_rules.{Offer(..), hashLength, offerOf}
+import lib.messages.{ClientHello(..), HandshakeMessage(..), messageOf}
 import testkit.build.{
   extensionBlockOf,
   extensionOf,
@@ -61,7 +87,15 @@ import testkit.build.{
   uint8,
   vectorOf,
 }
-import testkit.engine_session.{pinnedCiphers, pinnedHello}
+import testkit.engine_session.{
+  frameOf,
+  pinnedCiphers,
+  pinnedGroups,
+  pinnedHello,
+  recordedTail,
+  recordedTailLabels,
+  withRecordedTail,
+}
 import testkit.loopback.{Recording(..), entropyFor, entropyPublic, recordingOf}
 
 -- # The inputs
@@ -70,7 +104,11 @@ import testkit.loopback.{Recording(..), entropyFor, entropyPublic, recordingOf}
 defaultAeads : List Aead
 defaultAeads = (configFor []).ciphers
 
--- | 96 bytes of entropy for the rows that need no recording.
+-- | The groups the default configuration lists, in its order.
+defaultGroups : List Group
+defaultGroups = (configFor []).groups
+
+-- | The entropy of the rows that need no recording.
 seed : Bytes
 seed = entropyFor "client hello layout"
 
@@ -196,14 +234,42 @@ test "domain: the hello after a HelloRetryRequest is the first with the cookie e
     layoutRow "127.0.0.1" [] (Some cookie),
   ]
 
-test "domain: 96 bytes are the random, the session id and the private key, in that order" =
+test "domain: the entropy is the random, the session id and the X25519 private key, in that order, then the P-256 candidates" =
   match entropyOfSeed
     Err why => fail "the seed was refused: \{debug why}"
     Ok entropy => expectAll [
       expectEqual (B.take 32 seed) (entropyRandom entropy),
       expectEqual (B.take 32 (B.drop 32 seed)) (entropySessionId entropy),
-      expectEqual (entropyPublic seed) (Some (publicShare (entropyKey entropy))),
+      expectEqual
+        (entropyPublic seed)
+        (Some (publicShare (entropyShare entropy X25519))),
+      expectEqual entropyLength (B.length seed),
     ]
+
+-- | The P-256 key share of `candidates` after the first 96 bytes of `seed`,
+-- as the first 8 bytes of the SHA-256 of its public share, in hex.
+p256PublicOf : Bytes -> Result String String
+p256PublicOf candidates = do
+  entropy <- mapErr
+    (why => "the entropy was refused: \{debug why}")
+    (handshakeEntropy (B.concat [B.take 96 seed, candidates]))
+  Ok (encode (B.take 8 (sha256 (publicShare (entropyShare entropy Secp256r1)))))
+
+test "the P-256 key of the entropy is its first candidate in range: the last 64 bytes of the entropy, read as the two candidates, give the key of the first, and of the second when the first is zero" =
+  let first = B.take 32 (B.drop 96 seed)
+  let second = B.drop 128 seed
+  match (
+    p256PublicOf (B.concat [first, second]),
+    p256PublicOf (B.concat [first, first]),
+    p256PublicOf (B.concat [zeroCandidate, second]),
+    p256PublicOf (B.concat [second, second]),
+  )
+    (Ok both, Ok firstTwice, Ok zeroFirst, Ok secondTwice) => expectAll [
+      expectEqual both firstTwice,
+      expectEqual zeroFirst secondTwice,
+      expectNotEqual both zeroFirst,
+    ]
+    _ => fail "an entropy was refused"
 
 -- | The refusal `want` of `bytes`, or a failure naming what came.
 refusalRow : EntropyRefusal -> Bytes -> Expectation
@@ -211,27 +277,86 @@ refusalRow want bytes = match handshakeEntropy bytes
   Err got => expectEqual want got
   Ok _ => fail "\{intToString (B.length bytes)} bytes were accepted"
 
-test "domain: 95 bytes are EntropyShort, 97 bytes are EntropyLong, and an empty input is EntropyShort" = expectAll
+test "domain: one byte under entropyLength is EntropyShort, one over is EntropyLong, and an empty input is EntropyShort" = expectAll
   [
-    refusalRow (EntropyShort 95) (B.take 95 seed),
-    refusalRow (EntropyLong 97) (B.concat [seed, B.take 1 seed]),
+    refusalRow
+      (EntropyShort (entropyLength - 1))
+      (B.take (entropyLength - 1) seed),
+    refusalRow
+      (EntropyLong (entropyLength + 1))
+      (B.concat [seed, B.take 1 seed]),
     refusalRow (EntropyShort 0) empty,
   ]
 
-test "domain: the offer of the floor TLS 1.3 with ChaCha20-Poly1305 alone is one suite, one group, TLS 1.3, and the eight schemes in order" = expectAll
+-- | The big-endian bytes of the order n of P-256's base point.
+p256Order : String
+p256Order = "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"
+
+-- | 32 zero bytes: the candidate 0.
+zeroCandidate : Bytes
+zeroCandidate = B.fromArrayAssumeByteDomain (arrayMake 32 0)
+
+{- | That 32 bytes, read big-endian, are in [1, n - 1]: as lowercase hex of
+   one length, the order of the text is the order of the numbers. -}
+expectInScalarRange : Bytes -> Expectation
+expectInScalarRange candidate =
+  let digits = encode candidate
+  expectAll [
+    expectEqual 32 (B.length candidate),
+    expectNotEqual (encode zeroCandidate) digits,
+    expectLessThan p256Order digits,
+  ]
+
+test "domain: P-256 candidates that are both out of range, 0 and n in either order, are KeyRefused; a first candidate of 0 with a second in range is accepted" =
+  let front = B.take 96 seed
+  match decode p256Order
+    Err why => fail "the order is not hex: \{why}"
+    Ok order => expectAll [
+      expectEqual
+        (Some True)
+        (refusedKey (B.concat [front, zeroCandidate, order])),
+      expectEqual
+        (Some True)
+        (refusedKey (B.concat [front, order, zeroCandidate])),
+      expectEqual
+        (Some False)
+        (refusedKey (B.concat [front, zeroCandidate, B.drop 128 seed])),
+    ]
+
+-- | Whether the entropy `bytes` is refused for its key, `None` when it is
+-- refused for another reason.
+refusedKey : Bytes -> Option Bool
+refusedKey bytes = match handshakeEntropy bytes
+  Ok _ => Some False
+  Err (KeyRefused _) => Some True
+  Err _ => None
+
+test "domain: the recorded tail is the SHA-256 of each of its two labels, 64 bytes, and each of its two candidates is in [1, n - 1]" = expectAll
+  [
+    expectEqual
+      (encode
+        (B.concat (map (l => sha256 (B.encodeUtf8 l)) recordedTailLabels)))
+      (encode recordedTail),
+    expectEqual 2 (length recordedTailLabels),
+    expectEqual 64 (B.length recordedTail),
+    expectInScalarRange (B.take 32 recordedTail),
+    expectInScalarRange (B.drop 32 recordedTail),
+  ]
+
+test "domain: the offer of the floor TLS 1.3 with ChaCha20-Poly1305 alone and X25519 alone is one suite, one group, TLS 1.3, and the eight schemes in order" = expectAll
   [
     expectEqual [0x1303] (offeredSuites Tls13 pinnedCiphers),
-    expectEqual [0x001d] offeredGroups,
+    expectEqual [0x001d] (offeredGroups pinnedGroups),
     expectEqual [0x0304] (offeredVersions Tls13),
     expectEqual
       [0x0403, 0x0503, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601]
       offeredSchemes,
   ]
 
-test "domain: the offer of the floor TLS 1.2 with ChaCha20-Poly1305 alone names both versions, the TLS 1.3 suite first and then the two ChaCha20-Poly1305 suites of TLS 1.2, and the one group" = expectAll
+test "domain: the offer of the floor TLS 1.2 with ChaCha20-Poly1305 alone and X25519 alone names both versions, the TLS 1.3 suite first and then the two ChaCha20-Poly1305 suites of TLS 1.2, and the one group" = expectAll
   [
     expectEqual [0x1303, 0xcca9, 0xcca8] (offeredSuites Tls12 pinnedCiphers),
-    expectEqual [0x001d] offeredGroups,
+    expectEqual [0x001d] (offeredGroups pinnedGroups),
     expectEqual [0x0304, 0x0303] (offeredVersions Tls12),
     expectEqual [0x0303, 0x0304] (map versionCode [Tls12, Tls13]),
   ]
@@ -270,6 +395,25 @@ test "domain: no AEAD offers no suite under either floor" = expectAll [
   expectEqual [] (offeredSuites Tls12 []),
 ]
 
+test "domain: the default groups are X25519 then secp256r1, listed as 0x001d then 0x0017; a group named twice is listed once, at its first place; no group lists none" = expectAll
+  [
+    expectEqual [X25519, Secp256r1] defaultGroups,
+    expectEqual [0x001d, 0x0017] (offeredGroups defaultGroups),
+    expectEqual
+      [0x0017, 0x001d]
+      (offeredGroups [Secp256r1, X25519, Secp256r1, X25519]),
+    expectEqual [] (offeredGroups []),
+  ]
+
+test "domain: the group table names each group once by its code, and a code it lacks (secp384r1, 0x0018) names none" = expectAll
+  [
+    expectEqual
+      [Some X25519, Some Secp256r1]
+      (map (g => groupOf (groupCode g)) [X25519, Secp256r1]),
+    expectEqual [0x001d, 0x0017] (map fst groupTable),
+    expectEqual None (groupOf 0x0018),
+  ]
+
 -- # The default hello
 
 -- | ec_point_formats: uncompressed.
@@ -301,6 +445,11 @@ alpnParts : List String -> List Bytes
 alpnParts [] = []
 alpnParts names = [alpnPart names]
 
+-- | supported_groups: x25519, then secp256r1.
+defaultGroupsPart : Bytes
+defaultGroupsPart =
+  extensionOf 10 (vectorOf 2 (B.concat [uint16 0x001d, uint16 0x0017]))
+
 -- | The default hello for `host` offering `protocols`, from `seed`.
 defaultFor : List String -> String -> Result String Bytes
 defaultFor protocols host = do
@@ -308,7 +457,14 @@ defaultFor protocols host = do
   entropy <- mapErr (why => "the entropy: \{debug why}") entropyOfSeed
   mapErr
     (why => "the message: \{debug why}")
-    (clientHelloMessage Tls12 defaultAeads protocols identity entropy None)
+    (clientHelloMessage
+      Tls12
+      defaultAeads
+      defaultGroups
+      protocols
+      identity
+      entropy
+      None)
 
 -- | The default hello expected for `host` offering `protocols`.
 defaultExpected : List String -> Bytes
@@ -317,11 +473,11 @@ defaultExpected protocols = match entropyPublic seed
   Some key =>
     helloOf
       [0x1303, 0x1301, 0xcca9, 0xcca8, 0xc02b, 0xc02f]
-      ([serverNamePart "localhost", groupsPart, formatsPart, schemesPart]
+      ([serverNamePart "localhost", defaultGroupsPart, formatsPart, schemesPart]
         ++ alpnParts protocols
         ++ [masterPart, bothVersionsPart, sharePart key, renegotiationPart])
 
-test "domain: the default hello offers both versions and the six suites, with ec_point_formats, extended_master_secret and renegotiation_info, in ascending type order" =
+test "domain: the default hello offers both versions, the six suites and both groups with one x25519 share, with ec_point_formats, extended_master_secret and renegotiation_info, in ascending type order" =
   expectEqual (Ok (defaultExpected [])) (defaultFor [] "localhost")
 
 test "domain: the default hello with ALPN names holds the extension between the schemes and extended_master_secret" = expectAll
@@ -334,25 +490,37 @@ test "domain: the default hello with ALPN names holds the extension between the 
       (defaultFor ["http/1.1"] "localhost"),
   ]
 
--- | The hello of `floor` for the AEADs `aeads` and the names `protocols`.
-helloFor : Version -> List Aead -> List String -> Result String Bytes
-helloFor floor aeads protocols = do
+{- | The hello of `floor` for the AEADs `aeads`, the groups `groups` and the
+   names `protocols`, after a HelloRetryRequest that asked for `retry`, if
+   any. -}
+helloFor : Version ->
+  List Aead ->
+  List Group ->
+  List String ->
+  Option RetryAsk ->
+  Result String Bytes
+helloFor floor aeads groups protocols retry = do
   identity <- identityOf "localhost"
   entropy <- mapErr (why => "the entropy: \{debug why}") entropyOfSeed
   mapErr
     (why => "the message: \{debug why}")
-    (clientHelloMessage floor aeads protocols identity entropy None)
+    (clientHelloMessage floor aeads groups protocols identity entropy retry)
 
--- | The offer read back from the hello of `floor` for `aeads` and `protocols`.
-offerReadFor : Version -> List Aead -> List String -> Result String Offer
-offerReadFor floor aeads protocols = do
-  hello <- helloFor floor aeads protocols
+-- | The offer read back from the first hello of `floor` for `aeads`, `groups`
+-- and `protocols`.
+offerReadFor : Version ->
+  List Aead ->
+  List Group ->
+  List String ->
+  Result String Offer
+offerReadFor floor aeads groups protocols = do
+  hello <- helloFor floor aeads groups protocols None
   mapErr (why => "the offer: \{debug why}") (offerOf hello)
 
 -- | The offer read back from the hello of `floor` and `protocols` of the
--- default AEADs.
+-- default AEADs and groups.
 offerRead : Version -> List String -> Result String Offer
-offerRead floor = offerReadFor floor defaultAeads
+offerRead floor = offerReadFor floor defaultAeads defaultGroups
 
 -- | What an offer read back holds of what was offered: its versions, suites,
 -- groups listed, groups shared, and names.
@@ -374,18 +542,18 @@ offered o = Held {
   heldProtocols = o.sentProtocols,
 }
 
-test "domain: the default hello read back offers TLS 1.3 and 1.2, the six suites, x25519 listed and shared, and no ALPN name" =
+test "domain: the default hello read back offers TLS 1.3 and 1.2, the six suites, x25519 and secp256r1 listed, x25519 alone shared, and no ALPN name" =
   expectEqual
     (Ok Held {
       heldVersions = [0x0304, 0x0303],
       heldSuites = [0x1303, 0x1301, 0xcca9, 0xcca8, 0xc02b, 0xc02f],
-      heldGroups = [0x001d],
+      heldGroups = [0x001d, 0x0017],
       heldShares = [0x001d],
       heldProtocols = [],
     })
     (map offered (offerRead Tls12 []))
 
-test "domain: the hello of the floor TLS 1.3 read back offers TLS 1.3, the suite of each AEAD of the list, and x25519 listed and shared" = expectAll
+test "domain: the hello of the floor TLS 1.3 read back offers TLS 1.3, the suite of each AEAD of the list, and under the pinned groups x25519 listed and shared" = expectAll
   [
     expectEqual
       (Ok Held {
@@ -395,13 +563,121 @@ test "domain: the hello of the floor TLS 1.3 read back offers TLS 1.3, the suite
         heldShares = [0x001d],
         heldProtocols = [],
       })
-      (map offered (offerReadFor Tls13 pinnedCiphers [])),
+      (map offered (offerReadFor Tls13 pinnedCiphers pinnedGroups [])),
     expectEqual
       (Ok [0x1301])
-      (map (o => o.sentSuites) (offerReadFor Tls13 [Aes128Gcm] [])),
+      (map
+        (o => o.sentSuites)
+        (offerReadFor Tls13 [Aes128Gcm] defaultGroups [])),
     expectEqual
       (Ok [0x1301, 0xc02b, 0xc02f])
-      (map (o => o.sentSuites) (offerReadFor Tls12 [Aes128Gcm] [])),
+      (map
+        (o => o.sentSuites)
+        (offerReadFor Tls12 [Aes128Gcm] defaultGroups [])),
+  ]
+
+test "domain: a group named twice is listed once and the first is shared; no group is refused by the codec at named_group_list, and the default groups are not" = expectAll
+  [
+    expectEqual
+      (Ok ([0x001d, 0x0017], [0x001d]))
+      (map
+        (o => (o.sentGroups, o.sentShares))
+        (offerReadFor Tls13 pinnedCiphers [X25519, X25519, Secp256r1] [])),
+    expectEqual (Some "named_group_list") (refusedField (helloOfGroups [])),
+    expectEqual None (refusedField (helloOfGroups defaultGroups)),
+  ]
+
+-- | The hello of the floor TLS 1.3 for ChaCha20-Poly1305 and `groups`, or the
+-- codec's refusal.
+helloOfGroups : List Group -> Result CodecError Bytes
+helloOfGroups groups = match (identityOf "localhost", entropyOfSeed)
+  (Ok identity, Ok entropy) =>
+    clientHelloMessage Tls13 pinnedCiphers groups [] identity entropy None
+  _ => Err (UnusableField 0 "test" "the identity or the entropy was refused")
+
+-- | What a key_share entry shows: its group, the length of its key and the
+-- key's first byte.
+data ShareSeen = ShareSeen {
+  seenGroup : Int,
+  seenLength : Int,
+  seenFirst : Option Int,
+} deriving (Eq, Debug)
+
+-- | What each key_share entry of the framed ClientHello `hello` shows.
+sharesOf : Bytes -> Result String (List ShareSeen)
+sharesOf hello = do
+  frame <- frameOf hello
+  message <- mapErr
+    (why => "the hello is refused: \{debug why}")
+    (messageOf hashLength frame)
+  match message
+    ClientHelloMessage sent =>
+      match extensionNamed keyShareExtension sent.extensions
+        None => Err "the hello holds no key_share"
+        Some e => do
+          entries <- mapErr
+            (why => "the key_share is refused: \{debug why}")
+            (keySharesOffered e.extensionData)
+          Ok
+            (map
+              (entry => ShareSeen {
+                seenGroup = (entry : KeyShareEntry).group,
+                seenLength = B.length entry.keyExchange,
+                seenFirst = map U8.toInt (B.get 0 entry.keyExchange),
+              })
+              entries)
+    _ => Err "the message is not a ClientHello"
+
+-- | One P-256 share of an uncompressed point.
+p256Seen : ShareSeen
+p256Seen = ShareSeen { seenGroup = 0x0017, seenLength = 65, seenFirst = Some 4 }
+
+-- | What a HelloRetryRequest that asks for secp256r1 and sends no cookie asks
+-- for.
+p256Retry : Option RetryAsk
+p256Retry = Some RetryAsk { askedGroup = Some Secp256r1, askedCookie = None }
+
+-- | The groups listed and shared by the hello of `groups` after `retry`.
+listedAndShared : List Group ->
+  Option RetryAsk ->
+  Result String (List Int, List Int)
+listedAndShared groups retry = do
+  hello <- helloFor Tls13 pinnedCiphers groups [] retry
+  offer <- mapErr (why => "the offer: \{debug why}") (offerOf hello)
+  Ok (offer.sentGroups, offer.sentShares)
+
+test "the hello after a HelloRetryRequest that asks for secp256r1 lists both groups and holds one share, of secp256r1: 65 bytes starting 04, and no cookie; the first hello shares x25519 alone, 32 bytes" = expectAll
+  [
+    expectEqual
+      (Ok [p256Seen])
+      (flatMap
+        sharesOf
+        (helloFor Tls13 pinnedCiphers defaultGroups [] p256Retry)),
+    expectEqual
+      (Ok ([0x001d, 0x0017], [0x0017]))
+      (listedAndShared defaultGroups p256Retry),
+    expectEqual
+      (Ok False)
+      (map hasCookie (helloFor Tls13 pinnedCiphers defaultGroups [] p256Retry)),
+    expectEqual
+      (Ok [(0x001d, 32)])
+      (map
+        (seen => map (s => (s.seenGroup, s.seenLength)) seen)
+        (flatMap sharesOf (helloFor Tls13 pinnedCiphers defaultGroups [] None))),
+  ]
+
+-- | Whether the framed ClientHello `hello` holds a cookie extension.
+hasCookie : Bytes -> Bool
+hasCookie hello = match offerOf hello
+  Ok offer => elem 44 offer.extensionTypes
+  Err _ => False
+
+test "a list of secp256r1 alone lists it and shares it first: one share of 65 bytes starting 04" = expectAll
+  [
+    expectEqual
+      (Ok [p256Seen])
+      (flatMap sharesOf (helloFor Tls13 pinnedCiphers [Secp256r1] [] None)),
+    expectEqual (Ok ([0x0017], [0x0017])) (listedAndShared [Secp256r1] None),
   ]
 
 test "domain: a hello of no AEAD is refused by the codec under both floors, as a cipher_suites vector of no element, and the default AEADs are not" = expectAll
@@ -417,11 +693,12 @@ refusedField : Result CodecError Bytes -> Option String
 refusedField (Err (Unencodable _ field 0 _)) = Some field
 refusedField _ = None
 
--- | The hello of `floor` for `aeads`, or the codec's refusal.
+-- | The hello of `floor` for `aeads` and the default groups, or the codec's
+-- refusal.
 helloCodec : Version -> List Aead -> Result CodecError Bytes
 helloCodec floor aeads = match (identityOf "localhost", entropyOfSeed)
   (Ok identity, Ok entropy) =>
-    clientHelloMessage floor aeads [] identity entropy None
+    clientHelloMessage floor aeads defaultGroups [] identity entropy None
   _ => Err (UnusableField 0 "test" "the identity or the entropy was refused")
 
 test "domain: ALPN is in the hello iff names were asked for, under either floor, and the names read back in order" = expectAll
@@ -462,7 +739,7 @@ test "the ClientHello of the recorded session is the message for its host and en
       Err why => fail why
       Ok recording => match (
         identityOf recording.host,
-        handshakeEntropy recording.entropy,
+        handshakeEntropy (withRecordedTail recording.entropy),
       )
         (Ok identity, Ok entropy) => match pinnedHello identity entropy None
           Err why => fail "the message was refused: \{debug why}"
