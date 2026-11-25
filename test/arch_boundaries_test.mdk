@@ -1,7 +1,8 @@
 {- | Architecture boundary pins: layering, module-level cells, the hooks record,
    the AST's cell-free shape, the A8 oversize list, the declaration-visibility
-   counts, and the import closures of the leaf modules (laws A6 and A8, G3 and G7
-   of the architecture playbook).
+   counts, the name-identity censuses (generated binder names, import readers),
+   and the import closures of the leaf modules (laws A6 and A8, G3 and G7 of the
+   architecture playbook).
 
    Scope is every `compiler/**/*.mdk` except `*_test.mdk`; a module id is the
    path under `compiler/` without `.mdk`, `/` read as `.`. Only column-0 import
@@ -19,8 +20,8 @@ import map as M
 import set as S
 import string.{
   capitalize, countOccurrences, endsWith, fromChars, split, toChars, isAlphaNum,
-  isSpace, join, lines, replace, startsWith, stripPrefix, stripSuffix, trim,
-  trimLeft, unlines, words, indexOf
+  isLower, isSpace, join, lines, replace, startsWith, stripPrefix, stripSuffix,
+  trim, trimLeft, unlines, words, indexOf
 }
 import test.{
   Expectation, expectAll, expectAtLeast, expectEqual, expectGolden, fail, pass,
@@ -1067,6 +1068,229 @@ topCount bodies =
 
 test "arch_boundaries: llvm/wasm twins match twins.golden" =
   pin "twins.golden" (twinNames (loadModules ()))
+
+-- Census 1: every binder or callee a compiler pass WRITES as a string literal.
+-- Scope: the loaded modules minus `entries.*` (per-stage probes build Core by
+-- hand). A write is `PVar "lit"`, `EVar "lit"`, `CVar "lit"`, `callBin "lit"` or
+-- `genVars "lit"`, or a column-0 definition `<name> <args> = "lit"…` whose name
+-- ends `Name` or `Prefix`. One rule separates a read from a write: an occurrence
+-- on a line that has a clause marker (`=>` or a lone `=`, outside string and
+-- char literals) after it and none before it sits in a pattern position (left of
+-- `=>`, or in a clause head left of the first `=`) and is a read, so it is
+-- dropped. A line with no marker, or one whose marker comes first, is a write.
+-- Over-inclusion is tolerated; a missed write is not. A row is `spellable`
+-- when the literal has the shape of the lexer's `scanLower` identifier
+-- (`[a-z_][A-Za-z0-9_']*`), else `unspellable`. The `text` rows count the
+-- prefixes that doctest and probe generators write into source TEXT, which is
+-- lexed again.
+generatedForms : List String
+generatedForms = ["PVar", "EVar", "CVar", "callBin", "genVars"]
+
+textLevelPrefixes : List String
+textLevelPrefixes = ["__dt_", "__ndt_", "__nps_", "__np_"]
+
+isSpellable : String -> Bool
+isSpellable lit = match toList (toChars lit)
+  c :: rest => (isLower c || c == '_') && all identChar rest
+  [] => False
+
+spellClass : String -> String
+spellClass lit = if isSpellable lit then "spellable" else "unspellable"
+
+-- Is there a clause marker (`=>` or a lone `=`) outside string and char literals?
+hasMarker : String -> Bool
+hasMarker s = markerGo False ' ' (toList (toChars s))
+
+markerGo : Bool -> Char -> List Char -> Bool
+markerGo _ _ [] = False
+markerGo True _ ('\\' :: _ :: rest) = markerGo True 'a' rest
+markerGo True _ ('"' :: rest) = markerGo False 'a' rest
+markerGo True _ (_ :: rest) = markerGo True 'a' rest
+markerGo False _ ('"' :: rest) = markerGo True 'a' rest
+markerGo False _ ('\'' :: '\\' :: rest) =
+  markerGo False 'a' (drop 1 (dropWhile (/= '\'') (drop 1 rest)))
+markerGo False _ ('\'' :: _ :: '\'' :: rest) = markerGo False 'a' rest
+markerGo False _ ('=' :: '>' :: _) = True
+markerGo False _ ('=' :: '=' :: rest) = markerGo False '=' rest
+markerGo False prev ('=' :: rest) =
+  if elem prev ['=', '<', '>', '/', '!', ':'] then
+    markerGo False '=' rest
+  else
+    True
+markerGo False _ (c :: rest) = markerGo False c rest
+
+-- The literal body up to the closing quote, and the text after it.
+readLit : List Char -> (String, String)
+readLit cs = match litGo cs
+  (a, b) => (fromChars a, fromChars b)
+
+litGo : List Char -> (List Char, List Char)
+litGo [] = ([], [])
+litGo ('\\' :: c :: rest) = match litGo rest
+  (a, b) => ('\\' :: c :: a, b)
+litGo ('"' :: rest) = ([], rest)
+litGo (c :: rest) = match litGo rest
+  (a, b) => (c :: a, b)
+
+-- (literal, is a read) for each `form "lit` on a line that is not part of a
+-- longer identifier.
+formHits : String -> String -> List (String, Bool)
+formHits form line =
+  let needle = "\{form} \""
+  match split needle line
+    [] => []
+    p0 :: ps => hitsGo needle p0 ps
+
+hitsGo : String -> String -> List String -> List (String, Bool)
+hitsGo _ _ [] = []
+hitsGo needle before (q :: rest) =
+  let (lit, after) = readLit (toList (toChars q))
+  let rest2 = hitsGo needle "\{before}\{needle}\{q}" rest
+  let boundary = match last (toList (toChars before))
+    Some c => not (identChar c)
+    None => True
+  if boundary then
+    (lit, not (hasMarker before) && hasMarker after) :: rest2
+  else
+    rest2
+
+-- A column-0 `name args = "lit"…` whose name ends `Name` or `Prefix`.
+constHit : String -> Option (String, String)
+constHit l =
+  if not (isColZero l) then
+    None
+  else match split " = " l
+    lhs :: rhs :: more => match words lhs
+      name :: _ if endsWith "Name" name
+        || endsWith
+          "Prefix"
+          name => match toList (toChars (join " = " (rhs :: more)))
+        '"' :: rest => Some (name, fst (readLit rest))
+        _ => None
+      _ => None
+    _ => None
+
+genKey : String -> String -> String -> String
+genKey m form lit = "\{m} \{form} \"\{lit}\" \{spellClass lit}"
+
+moduleGenKeys : (String, List String) -> List String
+moduleGenKeys (m, ls) =
+  let code = filter (l => not (isCommentLine l)) ls
+  let forms =
+    flatMap
+      (form =>
+        flatMap
+          (l =>
+            filterMap
+              ((lit, isRead) =>
+                if isRead then None else Some (genKey m form lit))
+              (formHits form l))
+          code)
+      generatedForms
+  let consts =
+    filterMap (l => map ((name, lit) => genKey m name lit) (constHit l)) code
+  forms ++ consts
+
+moduleTextRows : (String, List String) -> List String
+moduleTextRows (m, ls) =
+  let code = filter (l => not (isCommentLine l)) ls
+  filterMap
+    (p =>
+      let n = sum (map (countOccurrences p) code)
+      if n > 0 then Some "\{m} text \"\{p}\" text-level\t\{n}" else None)
+    textLevelPrefixes
+
+keyCountRows : List String -> List String
+keyCountRows keys =
+  map
+    ((k, n) => "\{k}\t\{n}")
+    (M.entries
+      (fold
+        (acc k => M.set k (M.findWithDefault 0 k acc + 1) acc)
+        (M.fromList [])
+        keys))
+
+generatedNameRows : List (String, List String) -> List String
+generatedNameRows mods =
+  let scope = filter (p => not (startsWith "entries." (fst p))) mods
+  sort
+    (keyCountRows (flatMap moduleGenKeys scope) ++ flatMap moduleTextRows scope)
+
+-- Census 2: a module outside `frontend.` that mentions `DUse` or `UseMember` as a
+-- whole identifier (an import reader). Scope is every loaded module, `entries.*`
+-- included; comments and strings count, since the census is of text.
+importCtors : List String
+importCtors = ["DUse", "UseMember"]
+
+identTokens : String -> List String
+identTokens s = tokGo (toList (toChars s))
+
+tokGo : List Char -> List String
+tokGo cs = match dropWhile (c => not (identChar c)) cs
+  [] => []
+  rest =>
+    fromChars (takeWhile identChar rest) :: tokGo (dropWhile identChar rest)
+
+importReaderRows : List (String, List String) -> List String
+importReaderRows mods =
+  sort
+    (flatMap
+      ((m, ls) =>
+        filterMap
+          (c =>
+            let n = count (== c) (flatMap identTokens ls)
+            if n > 0 then Some "\{m} \{c}\t\{n}" else None)
+          importCtors)
+      (filter (p => not (startsWith "frontend." (fst p))) mods))
+
+test "arch_boundaries: generated binder names match generated_names.golden" =
+  pin "generated_names.golden" (generatedNameRows (loadModules ()))
+
+test "arch_boundaries: import readers match import_readers.golden" =
+  pin "import_readers.golden" (importReaderRows (loadModules ()))
+
+test "arch_boundaries: the generated-name census sees the settled spellable rows" =
+  let rows = generatedNameRows (loadModules ())
+  let required = [
+    "frontend.desugar PVar \"_a\" spellable",
+    "frontend.desugar EVar \"_b\" spellable",
+    "frontend.desugar PVar \"_s\" spellable",
+    "frontend.desugar EVar \"_s\" spellable",
+    "frontend.desugar PVar \"__do_x\" spellable",
+    "frontend.desugar EVar \"__do_x\" spellable",
+    "frontend.desugar EVar \"__x\" spellable",
+    "frontend.desugar EVar \"__y\" spellable",
+    "frontend.desugar genVars \"__a\" spellable",
+    "frontend.desugar genVars \"__b\" spellable",
+    "frontend.desugar PVar \"__c\" spellable",
+    "frontend.desugar callBin \"setRef\" spellable",
+    "ir.core_ir_lower EVar \"panicAt\" spellable",
+    "types.tc_elab EVar \"not\" spellable",
+    "support.util fallthroughName \"__fallthrough__\" spellable",
+    "ir.core_ir siteSentinelName \"__site__\" spellable",
+    "backend.emit_support ftPrefix \"__ft__\" spellable",
+    "frontend.desugar annotName \"$annot$\" unspellable"
+  ]
+  expectEqual [] (filter (k => not (any (startsWith "\{k}\t") rows)) required)
+
+test "arch_boundaries: the generated-name census tells a write from a pattern read" =
+  let mods = [
+    (
+      "frontend.x",
+      [
+        "x = PVar \"_zz\" loc", "f (PVar \"_rd\") = 1", "  EVar \"_rd2\" => 2",
+        "  A => EVar \"_wr\"", "fooName n = \"$foo$\" ++ n"
+      ],
+    ),
+    ("entries.y", ["y = PVar \"_skip\" loc"]),
+  ]
+  expectEqual
+    [
+      "frontend.x EVar \"_wr\" spellable\t1",
+      "frontend.x PVar \"_zz\" spellable\t1",
+      "frontend.x fooName \"$foo$\" unspellable\t1"
+    ]
+    (generatedNameRows mods)
 
 test "arch_boundaries: global order has one shared authority" =
   let forbidden = [
