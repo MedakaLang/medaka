@@ -1,0 +1,207 @@
+{- | Probe for the differential: `lib.db` against the system SQLite and the
+   `sqlite3` shell.
+
+   The environment variable PROBE_CASE picks one case. `write` stores the
+   generator's values for PROBE_SEED and PROBE_COUNT through `executeMany`
+   into `d.db`; `read` prints every value of `s.db` (written by the shell) as
+   `id|class|payload`; `errors` runs the failing statements of the error
+   corpus; `bulkwrite` and `bulkread` write and add up PROBE_ROWS rows of
+   three columns in the database PROBE_DB. The runner `differential_test`
+   grades the output. A probe is a program because a test under
+   `medaka test` cannot link a call to an extern. -}
+
+import io.{getEnvOr}
+import lib.db.{
+  Db, close, exec, execScript, executeMany, fold, open, openReadOnly, query,
+  setBusyTimeout, transaction
+}
+import lib.error.{DbError}
+import lib.value.{Row, Value(..), getFloat, getInt, getString, int, valueAt}
+import list.{zip}
+import string.{toChars, toInt}
+import test.probe_common.{
+  finish, quietly, refusal, report, unknownCase, withOpen, withReadOnly
+}
+import test.value_gen.{badBase, badTexts, corpus, render}
+
+-- The integer in an environment variable's text, or the fallback.
+intFrom : String -> Int -> Int
+intFrom text fallback = optionOr fallback (toInt text)
+
+-- # write
+
+caseWrite : Int ->
+  Int ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseWrite seed count = withOpen "d.db" "write open" (db =>
+  let values = corpus seed count
+  let rows = map (iv => [int (fst iv), snd iv]) (zip [1..=length values] values)
+  match execScript db "CREATE TABLE d(id INTEGER PRIMARY KEY, v)"
+    Err e => report "write create" (Err e)
+    Ok _ =>
+      written
+        (length values)
+        (transaction db (d =>
+          executeMany d "INSERT INTO d VALUES (?1, ?2)" rows)))
+
+written : Int -> Result DbError Int -> <Stdout> Unit
+written n (Ok changed) =
+  if changed == n then
+    println "write ok values=\{n}"
+  else
+    println "write changed \{changed} rows, wanted \{n}"
+written _ (Err e) = report "write insert" (Err e)
+
+-- # read
+
+-- The id of a row and its value as `render` prints it, or the kind of the
+-- error that reading the value gave.
+printRead : Row -> <Stdout> Unit
+printRead row = match (getInt 0 row, valueAt 1 row)
+  (Ok id, Ok v) => println "\{id}|\{render v}"
+  (Ok id, Err e) => println "\{id}|error|\{debug e.kind}"
+  (Err e, _) => println "unreadable id: \{e.message}"
+
+-- One of those rows by itself: the read of the whole row is the refusal.
+readBad : Db p ->
+  Int ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, Stdout> Unit
+readBad db id = match query db "SELECT v FROM s WHERE id = ?1" [int id]
+  Err e => println "\{id}|error|\{debug e.kind}"
+  Ok rows => println "\{id}|read \{length rows} rows"
+
+caseRead : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseRead () = withOpen "s.db" "read open" (db =>
+  match query db "SELECT id, v FROM s WHERE id < 100000 ORDER BY id" []
+    Err e => report "read query" (Err e)
+    Ok rows => each printRead rows
+  each (readBad db) [badBase..=badBase + length badTexts - 1])
+
+-- # errors
+
+-- The failing statements on `u.db`, whose table `u` holds row 1.
+userErrors : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p, Stdout> Unit
+userErrors db =
+  report "errors syntax" (exec db "SELEKT 1" [])
+  report "errors no such table" (exec db "SELECT * FROM nosuch" [])
+  report "errors overflow" (query db "SELECT abs(-9223372036854775808)" [])
+
+constraintErrors : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p, Stdout> Unit
+constraintErrors db =
+  report "errors primary key" (exec db "INSERT INTO u VALUES (1, 'z', 1)" [])
+  report "errors unique" (exec db "INSERT INTO u VALUES (2, 'x', 1)" [])
+  report "errors not null" (exec db "INSERT INTO u VALUES (2, NULL, 1)" [])
+  report "errors check" (exec db "INSERT INTO u VALUES (2, 'q', -1)" [])
+  report "errors datatype" (exec db "INSERT INTO u(rowid) VALUES ('abc')" [])
+
+-- Two connections to one file: the first holds the write lock, the second's
+-- write waits its short timeout and is Busy.
+busyError : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+busyError () = withOpen "b.db" "errors busy first" (first =>
+  quietly "errors busy create" (execScript first "CREATE TABLE t(a)")
+  quietly "errors busy begin" (execScript first "BEGIN IMMEDIATE")
+  withOpen "b.db" "errors busy second" (second =>
+    quietly "errors busy timeout" (setBusyTimeout second 50)
+    report "errors busy" (exec second "INSERT INTO t VALUES (1)" [])))
+
+readOnlyError : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+readOnlyError () = withReadOnly "ro.db" "errors readonly open" (db =>
+  report "errors readonly" (exec db "INSERT INTO t VALUES (2)" []))
+
+caseErrors : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseErrors () =
+  withOpen "u.db" "errors open u" userErrors
+  busyError ()
+  readOnlyError ()
+  withOpen "c.db" "errors open c" (db =>
+    report "errors corrupt" (query db "SELECT * FROM t" []))
+  report "errors cantopen" (openReadOnly "nodir/x.db")
+  withOpen "u.db" "errors open u again" constraintErrors
+  report "errors not a database" (open "text.db")
+  withOpen "u.db" "errors open misuse" (db =>
+    quietly "errors misuse close" (close db)
+    refusal "errors misuse" (exec db "SELECT 1" []))
+  withOpen "u.db" "errors open range" (db =>
+    refusal "errors range" (exec db "SELECT ?1" []))
+  refusal "errors unsupported" (open "file:x.db")
+
+-- # bulk
+
+caseBulkWrite : Int ->
+  String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseBulkWrite n file = match open file
+  Err e => report "bulk open" (Err e)
+  Ok db =>
+    match execScript db "CREATE TABLE t(a INTEGER, b TEXT, c REAL)"
+      Err e => report "bulk create" (Err e)
+      Ok _ =>
+        bulkWritten
+          (transaction db (d =>
+            executeMany
+              d
+              "INSERT INTO t VALUES (?1, ?2, ?3)"
+              (map
+                (i => [int i, Text "row \{i}", Real (intToFloat i + 0.5)])
+                [1..=n])))
+    finish db
+
+bulkWritten : Result DbError Int -> <Stdout> Unit
+bulkWritten (Ok changes) = println "bulk write changes=\{changes}"
+bulkWritten (Err e) = report "bulk write" (Err e)
+
+-- The sums of a bulk read: the row count, the ids, the reals, the text lengths.
+data Sums = Sums { count : Int, ids : Int, reals : Float, lengths : Int }
+
+-- One step of the sums; a row that does not read ends them with its error.
+sumStep : Result DbError Sums -> Row -> Result DbError Sums
+sumStep (Err e) _ = Err e
+sumStep (Ok sums) row = do
+  id <- getInt 0 row
+  text <- getString 1 row
+  real <- getFloat 2 row
+  Ok Sums {
+    count = sums.count + 1,
+    ids = sums.ids + id,
+    reals = sums.reals + real,
+    lengths = sums.lengths + length (toChars text),
+  }
+
+caseBulkRead : String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+caseBulkRead file = match open file
+  Err e => report "bulk open" (Err e)
+  Ok db =>
+    let empty = Ok Sums { count = 0, ids = 0, reals = 0.0, lengths = 0 }
+    let total = fold db "SELECT a, b, c FROM t" [] empty sumStep
+    match total
+      Ok (Ok sums) =>
+        println
+          "bulk read count=\{sums.count} sumA=\{sums.ids} sumC=\{sums.reals} sumLen=\{sums.lengths}"
+      Ok (Err e) => report "bulk read" (Err e)
+      Err e => report "bulk read" (Err e)
+    finish db
+
+runCase : String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout, Env "PROBE_SEED", Env "PROBE_COUNT", Env "PROBE_ROWS", Env "PROBE_DB"> Unit
+runCase "write" =
+  caseWrite
+    (intFrom (getEnvOr "PROBE_SEED" "") 1)
+    (intFrom (getEnvOr "PROBE_COUNT" "") 100)
+runCase "read" = caseRead ()
+runCase "errors" = caseErrors ()
+runCase "bulkwrite" =
+  caseBulkWrite
+    (intFrom (getEnvOr "PROBE_ROWS" "") 1000)
+    (getEnvOr "PROBE_DB" "bind.db")
+runCase "bulkread" = caseBulkRead (getEnvOr "PROBE_DB" "bind.db")
+runCase other = unknownCase other
+
+main : <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout, Env "PROBE_CASE", Env "PROBE_SEED", Env "PROBE_COUNT", Env "PROBE_ROWS", Env "PROBE_DB"> Unit
+main = runCase (getEnvOr "PROBE_CASE" "")

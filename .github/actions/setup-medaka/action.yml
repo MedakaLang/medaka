@@ -25,7 +25,9 @@ inputs:
     default: 'false'
   valgrind:
     description: >-
-      'true' to also install valgrind — the measurement tool for
+      'true' to also install valgrind, and strace beside it (sqlite3/test/db_open
+      traces a probe's file opens, and a missing tool is a failed row) — the
+      measurement tool for
       test/diff_compiler_ir_scaling.sh (Cachegrind, `medaka check`) and
       test/diff_compiler_stage_ir_scaling.sh (Callgrind, per-stage). Installed by
       the `gates` job on EVERY shard for the same reason sqlite3 is: shards are
@@ -115,7 +117,7 @@ runs:
         # false test as the last command of an `&&` list aborts the whole step.
         pkgs="clang-21 lld-21 llvm-21 libgc-dev"
         if [ "${{ inputs.sqlite }}" = "true" ]; then pkgs="$pkgs sqlite3"; fi
-        if [ "${{ inputs.valgrind }}" = "true" ]; then pkgs="$pkgs valgrind"; fi
+        if [ "${{ inputs.valgrind }}" = "true" ]; then pkgs="$pkgs valgrind strace"; fi
         sudo apt-get update -qq
         apt_cache="$RUNNER_TEMP/medaka-apt"
         mkdir -p "$apt_cache"
@@ -125,7 +127,7 @@ runs:
           # indexes apt uses during installation. Consumers retain apt's normal
           # version selection and download any archive absent from this bundle.
           # shellcheck disable=SC2086
-          sudo apt-get "${cache_args[@]}" --no-install-recommends --download-only install -y $pkgs sqlite3 valgrind
+          sudo apt-get "${cache_args[@]}" --no-install-recommends --download-only install -y $pkgs sqlite3 valgrind strace
           printf '%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" > "$apt_cache/runner-image.txt"
         fi
         # shellcheck disable=SC2086

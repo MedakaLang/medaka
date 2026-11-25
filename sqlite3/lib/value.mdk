@@ -1,0 +1,319 @@
+{- | A SQLite value and a result row, the pure half of the value layer.
+
+   The storage classes map one to one: INTEGER is `Integer I64`, REAL is
+   `Real Float`, TEXT is `Text String`, BLOB is `Blob Bytes` and NULL is `Null`.
+   A getter converts between storage classes only where the rules below allow: an
+   INTEGER reads as an `Int` that fits, as a `Float` when exact, and as `I64`;
+   a TEXT also reads as its bytes, and a BLOB as bytes only. Nothing else
+   converts. A plain getter refuses NULL with `Mismatch`; its `Opt` twin
+   answers `None` for it. A TEXT read from the file is decoded by `decodeText` before its
+   row is built, so a `Text` here is always UTF-8. -}
+
+import array as A
+import bytes.{Bytes, decodeUtf8, encodeUtf8}
+import i64 as I
+import math.{isNaN}
+import lib.error.{DbError, ErrorKind(..), bindingError}
+
+{- | One SQLite value: NULL, or a value of one of the four storage classes. -}
+public export data Value =
+  | Null
+  | Integer I64
+  | Real Float
+  | Text String
+  | Blob Bytes
+  deriving (Eq, Debug)
+
+{- | An INTEGER `Value` from an `Int`; every `Int` fits an `I64`. -}
+export
+int : Int -> Value
+int n = Integer (fromInt n)
+
+{- | A result row: the column names, shared by every row of one result, and
+   the values by index.
+
+   Built by `makeRow` and read through the getters. -}
+export data Row = Row (Array String) (Array Value)
+
+{- | A row from the names of its result and one value per column.
+
+   The lengths must agree; a mismatch is a bug in the caller, reported as
+   `Internal`. -}
+export
+makeRow : Array String -> Array Value -> Result DbError Row
+makeRow names values =
+  if length names == length values then
+    Ok (Row names values)
+  else
+    Err
+      (bindingError
+        Internal
+        "row has \{length values} values for \{length names} columns")
+
+{- | The names of the row's columns, in column order. -}
+export
+columnNames : Row -> List String
+columnNames (Row names _) = toList names
+
+{- | The value at column `i`, counted from 0, or `Range` when the row has no such column. -}
+export
+valueAt : Int -> Row -> Result DbError Value
+valueAt i (Row _ values) = match A.get i values
+  Some v => Ok v
+  None => Err (outOfRange i (length values))
+
+{- | The value of the column with this name, or `Range` when there is none.
+
+   A name that two columns carry (`SELECT 1 AS a, 2 AS a`, a join of two
+   tables on `id`) is `Range` too: the cells are still there by index, and
+   picking the first would read another column's value without a word. -}
+export
+valueOf : String -> Row -> Result DbError Value
+valueOf name (Row names values) = match A.findIndex (== name) names
+  Some i =>
+    if isSome (A.findIndex (== name) (A.drop (i + 1) names)) then
+      Err
+        (bindingError
+          Range
+          "column name \{name} is ambiguous; read it by index")
+    else
+      valueAt i (Row names values)
+  None => Err (bindingError Range "no column named \{name}")
+
+outOfRange : Int -> Int -> DbError
+outOfRange i n =
+  bindingError
+    Range
+    "column index \{i} is out of range; the row has \{n} columns"
+
+-- The column's name and value at index `i`, for the messages of a getter.
+cellAt : Int -> Row -> Result DbError (String, Value)
+cellAt i row = map (v => (nameAt i row, v)) (valueAt i row)
+
+-- The name of column `i`, which `valueAt` has found: a row holds one name per
+-- value.
+nameAt : Int -> Row -> String
+nameAt i (Row names _) = names[i]
+
+cellNamed : String -> Row -> Result DbError (String, Value)
+cellNamed name row = map (v => (name, v)) (valueOf name row)
+
+-- A getter that refuses NULL, and the conversion for the rest.
+strictly : (String -> Value -> Result DbError a) ->
+  Result DbError (String, Value) ->
+  Result DbError a
+strictly conv cell = do
+  (c, v) <- cell
+  match v
+    Null =>
+      Err
+        (bindingError
+          Mismatch
+          "column \{c} is NULL; read it with an Option getter")
+    _ => conv c v
+
+-- An Option getter: NULL is `None`, anything else is `Some` of the conversion.
+nullably : (String -> Value -> Result DbError a) ->
+  Result DbError (String, Value) ->
+  Result DbError (Option a)
+nullably conv cell = do
+  (c, v) <- cell
+  match v
+    Null => Ok None
+    _ => map Some (conv c v)
+
+storageName : Value -> String
+storageName Null = "NULL"
+storageName (Integer _) = "INTEGER"
+storageName (Real _) = "REAL"
+storageName (Text _) = "TEXT"
+storageName (Blob _) = "BLOB"
+
+mismatch : String -> String -> Value -> Result DbError a
+mismatch c want v =
+  Err (bindingError Mismatch "column \{c} holds \{storageName v}, not \{want}")
+
+intOf : String -> Value -> Result DbError Int
+intOf c (Integer n) = match I.toInt n
+  Some k => Ok k
+  None =>
+    Err
+      (bindingError
+        Mismatch
+        "INTEGER \{n} in column \{c} does not fit Int; read it with getI64")
+intOf c v = mismatch c "INTEGER" v
+
+i64Of : String -> Value -> Result DbError I64
+i64Of _ (Integer n) = Ok n
+i64Of c v = mismatch c "INTEGER" v
+
+-- The largest magnitude at which every INTEGER is exact as a Float: 2^53.
+maxExactInt : Int
+maxExactInt = 9007199254740992
+
+-- An INTEGER reads as a Float only when the conversion is exact: |n| <= 2^53.
+floatOf : String -> Value -> Result DbError Float
+floatOf _ (Real x) = Ok x
+floatOf c (Integer n) = match I.toInt n
+  Some k =>
+    if k >= negate maxExactInt && k <= maxExactInt then
+      Ok (intToFloat k)
+    else
+      inexact c n
+  None => inexact c n
+floatOf c v = mismatch c "REAL" v
+
+inexact : String -> I64 -> Result DbError Float
+inexact c n =
+  Err
+    (bindingError
+      Mismatch
+      "INTEGER \{n} in column \{c} is not exact as a Float; read it with getI64")
+
+stringOf : String -> Value -> Result DbError String
+stringOf _ (Text s) = Ok s
+stringOf c v = mismatch c "TEXT" v
+
+bytesOf : String -> Value -> Result DbError Bytes
+bytesOf _ (Blob b) = Ok b
+bytesOf _ (Text s) = Ok (encodeUtf8 s)
+bytesOf c v =
+  Err
+    (bindingError
+      Mismatch
+      "column \{c} holds \{storageName v}, not BLOB or TEXT")
+
+{- | A TEXT read from the file, decoded strictly as UTF-8.
+
+   Bytes that are not UTF-8 are `Mismatch`, with the column `c` named. -}
+export
+decodeText : String -> Bytes -> Result DbError String
+decodeText c b = match decodeUtf8 b
+  Some s => Ok s
+  None =>
+    Err
+      (bindingError
+        Mismatch
+        "column \{c} holds TEXT that is not UTF-8; select CAST(\{c} AS BLOB)")
+
+-- # Getters by index
+
+{- | The INTEGER at column `i` as an `Int`, or `Mismatch` when it does not fit
+   (read it with `getI64`), is NULL (read it with `getIntOpt`) or is another
+   class. -}
+export
+getInt : Int -> Row -> Result DbError Int
+getInt i row = strictly intOf (cellAt i row)
+
+{- | The INTEGER at column `i`, whole, or `Mismatch` when it is another class. -}
+export
+getI64 : Int -> Row -> Result DbError I64
+getI64 i row = strictly i64Of (cellAt i row)
+
+{- | The REAL at column `i`, or an INTEGER of at most 2^53 in magnitude (exact as a `Float`); anything else is `Mismatch`. -}
+export
+getFloat : Int -> Row -> Result DbError Float
+getFloat i row = strictly floatOf (cellAt i row)
+
+{- | The TEXT at column `i`, or `Mismatch` when it is another class. -}
+export
+getString : Int -> Row -> Result DbError String
+getString i row = strictly stringOf (cellAt i row)
+
+{- | The BLOB at column `i`, or a TEXT as its UTF-8 bytes; anything else is `Mismatch`. -}
+export
+getBytes : Int -> Row -> Result DbError Bytes
+getBytes i row = strictly bytesOf (cellAt i row)
+
+{- | As `getInt`, with `None` for NULL. -}
+export
+getIntOpt : Int -> Row -> Result DbError (Option Int)
+getIntOpt i row = nullably intOf (cellAt i row)
+
+{- | As `getI64`, with `None` for NULL. -}
+export
+getI64Opt : Int -> Row -> Result DbError (Option I64)
+getI64Opt i row = nullably i64Of (cellAt i row)
+
+{- | As `getFloat`, with `None` for NULL. -}
+export
+getFloatOpt : Int -> Row -> Result DbError (Option Float)
+getFloatOpt i row = nullably floatOf (cellAt i row)
+
+{- | As `getString`, with `None` for NULL. -}
+export
+getStringOpt : Int -> Row -> Result DbError (Option String)
+getStringOpt i row = nullably stringOf (cellAt i row)
+
+{- | As `getBytes`, with `None` for NULL. -}
+export
+getBytesOpt : Int -> Row -> Result DbError (Option Bytes)
+getBytesOpt i row = nullably bytesOf (cellAt i row)
+
+-- # Getters by name
+
+{- | As `getInt`, for the column with this name. -}
+export
+getIntNamed : String -> Row -> Result DbError Int
+getIntNamed name row = strictly intOf (cellNamed name row)
+
+{- | As `getI64`, for the column with this name. -}
+export
+getI64Named : String -> Row -> Result DbError I64
+getI64Named name row = strictly i64Of (cellNamed name row)
+
+{- | As `getFloat`, for the column with this name. -}
+export
+getFloatNamed : String -> Row -> Result DbError Float
+getFloatNamed name row = strictly floatOf (cellNamed name row)
+
+{- | As `getString`, for the column with this name. -}
+export
+getStringNamed : String -> Row -> Result DbError String
+getStringNamed name row = strictly stringOf (cellNamed name row)
+
+{- | As `getBytes`, for the column with this name. -}
+export
+getBytesNamed : String -> Row -> Result DbError Bytes
+getBytesNamed name row = strictly bytesOf (cellNamed name row)
+
+{- | As `getIntOpt`, for the column with this name. -}
+export
+getIntOptNamed : String -> Row -> Result DbError (Option Int)
+getIntOptNamed name row = nullably intOf (cellNamed name row)
+
+{- | As `getI64Opt`, for the column with this name. -}
+export
+getI64OptNamed : String -> Row -> Result DbError (Option I64)
+getI64OptNamed name row = nullably i64Of (cellNamed name row)
+
+{- | As `getFloatOpt`, for the column with this name. -}
+export
+getFloatOptNamed : String -> Row -> Result DbError (Option Float)
+getFloatOptNamed name row = nullably floatOf (cellNamed name row)
+
+{- | As `getStringOpt`, for the column with this name. -}
+export
+getStringOptNamed : String -> Row -> Result DbError (Option String)
+getStringOptNamed name row = nullably stringOf (cellNamed name row)
+
+{- | As `getBytesOpt`, for the column with this name. -}
+export
+getBytesOptNamed : String -> Row -> Result DbError (Option Bytes)
+getBytesOptNamed name row = nullably bytesOf (cellNamed name row)
+
+{- | Whether a value may be bound as a parameter.
+
+   A REAL NaN is `Mismatch`: SQLite stores NULL for it, so the caller would get
+   a different value back. The rest bind as they are. -}
+export
+checkBindable : Value -> Result DbError Unit
+checkBindable (Real x) =
+  if isNaN x then
+    Err
+      (bindingError
+        Mismatch
+        "NaN cannot be bound: SQLite would store NULL; bind Null for it")
+  else
+    Ok ()
+checkBindable _ = Ok ()
