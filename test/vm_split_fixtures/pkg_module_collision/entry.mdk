@@ -1,5 +1,6 @@
 import csv.{parse}
 
--- A user module named like the stdlib's csv. `medaka build` takes the user's
--- module; a program against the package refuses to take a package module's name.
+-- A user module named like the stdlib's csv is a module of its own, apart
+-- from the package's csv: the build and a program against the package both
+-- call the user's `parse`.
 main = println (display (parse "a,b"))
