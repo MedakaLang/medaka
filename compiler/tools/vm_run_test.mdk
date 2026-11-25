@@ -1,9 +1,31 @@
 import test_process.{underRoot, withScratchDir, boundedVerb}
 import test.{
   Expectation, expectEqual, expectAll, expectEach, expectTextContainsAll, fail,
-  expectOkThen, expectNotEqual, pass
+  expectOkThen, expectNotEqual, pass, expectErrContains
 }
 import json.{parse}
+import frontend.parser as P
+import frontend.desugar.{desugar, desugarIn}
+import frontend.ast.{Decl}
+import types.program_facts.{
+  ProgramFacts, factsOfElab, factsOfElabSources, factsWithEvidence
+}
+import types.typecheck.{
+  checkedFfiExternTypeNamesModules, driveInputsFor, elaborateModulesWithReport
+}
+import types.capability_manifest.{EntryKey(..)}
+import driver.main_autoprint.{
+  valueMainCandidate, executedMainInputs, executedTrees
+}
+import tools.package_build.{PackageArtifact(..), buildPackage}
+import tools.vm_run.{prepareLinkedVm, PreparedVm(..), LinkCounts(..)}
+import backend.package_interface.{PackageInterface(..), interfaceDigest}
+import backend.package_plan.{
+  PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
+  PackageInstance(..)
+}
+import backend.package_identity.{PackageIdentity(..)}
+import support.ordmap.{omEmpty}
 
 writeGradeFiles : String ->
   List (String, String) ->
@@ -1010,4 +1032,244 @@ test "VM JSON perf notices survive success and abort without prose" = withScratc
     expectAll [
       check "main = 42\n" 0 "42\n",
       check "main = panic \"bad\"\n" 1 "",
+    ])
+
+-- ── a program prepared against a package ─────────────────────────────────────
+
+-- Two library modules, prelude-free: `a` has a type with an interface and an
+-- instance of it, `b` imports `a` and holds a value, so it has an initialiser.
+libraryModules : List (String, String)
+libraryModules = [
+  (
+    "a",
+    """
+  public export data Box = Box Int
+
+  export
+  interface Sized t where
+    size : t -> Int
+
+  export
+  impl Sized Box where
+    size (Box n) = n
+
+  export
+  used : Int -> Int
+  used x = x
+
+  export
+  unbox : Box -> Int
+  unbox (Box n) = n
+
+  export
+  measure : Sized t => t -> Int
+  measure x = size x
+  """,
+  ),
+  (
+    "b",
+    """
+  import a.{used}
+
+  export
+  twice : Int -> Int
+  twice x = used x
+
+  export
+  seed : Int
+  seed = 7
+  """,
+  ),
+]
+
+-- The program imports both library modules, builds and measures a library type
+-- through the library's interface, and calls library functions.
+programBoth : String
+programBoth =
+  """
+import a.{Box(..), measure, used, unbox}
+import b.{twice, seed}
+
+main : Int
+main = twice (used (measure (Box (unbox (Box seed)))))
+"""
+
+programOnlyA : String
+programOnlyA = """
+import a.{used}
+
+main : Int
+main = used 3
+"""
+
+type Library = (List Decl, ProgramFacts, List (String, List Decl))
+
+elaborateLibraries : List (String, String) ->
+  <IO, FileRead> Result String Library
+elaborateLibraries sources = do
+  rsrc <- readFile (underRoot "stdlib/runtime.mdk")
+  let runtime = desugar (P.parse rsrc)
+  let (elab, _, outputs) =
+    elaborateModulesWithReport
+      (driveInputsFor None False [])
+      False
+      None
+      runtime
+      []
+      (map ((m, src) => (m, desugarIn m (P.parse src))) sources)
+  let facts =
+    factsOfElabSources
+      checkedFfiExternTypeNamesModules
+      outputs
+      elab
+      elab.erEvidence
+  Ok (runtime, factsWithEvidence elab.erEvidence facts, elab.erModules)
+
+-- The package of the two library modules, `tweak`ed (a defect the package is
+-- given), and the program [source] prepared against it with [paths] as the
+-- files the loader read the modules from.
+linkedAgainst : (PackageInterface -> PackageInterface) ->
+  List String ->
+  String ->
+  List (String, String) ->
+  <IO, FileRead> Result String (PreparedVm, LinkCounts)
+linkedAgainst tweak loads source paths = do
+  (runtime, libraryFacts, libraryTrees) <- elaborateLibraries libraryModules
+  artifact <- buildPackage "test" runtime libraryFacts [] libraryTrees
+  let sources =
+    filter ((m, _) => elem m loads) libraryModules ++ [("app", source)]
+  let desugared = map ((m, src) => (m, desugarIn m (P.parse src))) sources
+  let driver = EntryKey "async" "runAsyncMain"
+  let (elab, _, outputs) =
+    elaborateModulesWithReport
+      (executedMainInputs (driveInputsFor None False []) driver desugared)
+      (valueMainCandidate [] desugared)
+      (Some "runAsyncMain")
+      runtime
+      []
+      desugared
+  trees <- executedTrees
+    outputs.doEntryOutcome
+    driver
+    ([], desugared)
+    (elab.erCore, elab.erModules)
+  prepareLinkedVm
+    (tweak artifact.packageInterface)
+    "/lib"
+    paths
+    outputs
+    runtime
+    (factsOfElab elab)
+    trees
+
+-- Only whether it was prepared: a refusal is judged by its message.
+prepared : (PackageInterface -> PackageInterface) ->
+  String ->
+  List (String, String) ->
+  <IO, FileRead> Result String Unit
+prepared tweak source paths =
+  map (_ => ()) (linkedAgainst tweak ["a", "b"] source paths)
+
+libraryPaths : List (String, String)
+libraryPaths = [
+  ("a", "/lib/a.mdk"),
+  ("b", "/lib/b.mdk"),
+  ("app", "/work/app.mdk"),
+]
+
+untouched : PackageInterface -> PackageInterface
+untouched package = package
+
+withoutRow : String -> String -> PackageInterface -> PackageInterface
+withoutRow owner name package = { package |
+  plan = { package.plan |
+    bindings =
+      filter
+        ((row : PackageBinding) => not (row.owner == owner && row.name == name))
+        package.plan.bindings,
+  },
+}
+
+withArity : String -> String -> Int -> PackageInterface -> PackageInterface
+withArity owner name arity package = { package |
+  plan = { package.plan |
+    bindings =
+      map
+        ((row : PackageBinding) =>
+          if row.owner == owner && row.name == name then
+            { row | kind = PackageFunction arity }
+          else
+            row)
+        package.plan.bindings,
+  },
+}
+
+test "a program is linked by reference to the package it was prepared against" =
+  expectOkThen
+    ((prepared, counts) => expectAll [
+      expectEqual ["core", "a", "b"] prepared.object.needs,
+      expectEqual 0 counts.libraryFrames,
+      expectEqual 1 counts.instances,
+      expectEqual 0 counts.kept,
+      expectNotEqual 0 counts.linked,
+    ])
+    (linkedAgainst untouched ["a", "b"] programBoth libraryPaths)
+
+test "the object names the digest of the interface and only the modules the program loads" =
+  expectOkThen
+    ((digest, prepared) => expectAll [
+      expectEqual (Some digest) prepared.object.package,
+      expectEqual ["core", "a"] prepared.object.needs,
+    ])
+    (digestAndLinked ())
+
+digestAndLinked : Unit -> <IO, FileRead> Result String (String, PreparedVm)
+digestAndLinked () = do
+  (runtime, facts, trees) <- elaborateLibraries libraryModules
+  artifact <- buildPackage "test" runtime facts [] trees
+  (prepared, _) <- linkedAgainst untouched ["a"] programOnlyA libraryPaths
+  Ok (interfaceDigest artifact.packageInterface, prepared)
+
+test "a library row the package lacks that the program calls is refused before emission" = expectAll
+  [
+    expectErrContains
+      "a.unbox: not exported, referenced by"
+      (prepared (withoutRow "a" "unbox") programBoth libraryPaths),
+    expectErrContains
+      "a.unbox: exported as a function of arity 2, wanted a function of arity 1"
+      (prepared (withArity "a" "unbox" 2) programBoth libraryPaths),
+  ]
+
+test "a library type the package never numbered is refused" =
+  expectErrContains
+    "library type a.Box has no identity in the package"
+    (prepared
+      ((package : PackageInterface) => { package |
+        identity = { package.identity | types = omEmpty },
+      })
+      programBoth
+      libraryPaths)
+
+test "a library instance the package holds otherwise is refused" =
+  expectErrContains
+    "impl "
+    (prepared
+      ((package : PackageInterface) => { package |
+        plan = { package.plan |
+          instances =
+            map
+              ((row : PackageInstance) => { row | slots = row.slots + 1 })
+              package.plan.instances,
+        },
+      })
+      programBoth
+      libraryPaths)
+
+test "a program module taking a package module's name is refused" =
+  expectErrContains
+    "module a is also a module of the package"
+    (prepared untouched programBoth [
+      ("a", "/work/a.mdk"),
+      ("b", "/lib/b.mdk"),
+      ("app", "/work/app.mdk"),
     ])
