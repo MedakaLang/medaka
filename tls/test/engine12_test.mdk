@@ -17,6 +17,8 @@
      the ServerKeyExchange's point and the hash through the
      ClientKeyExchange, all read from the bytes the engine sent and received
      (`masterMatches`);
+   - a server that asks for a client certificate (`-verify 1`): the engine
+     answers with an empty Certificate and the session is established;
    - a P-256 leaf: the server refuses with handshake_failure, since OpenSSL
      holds an ECDSA certificate's curve to supported_groups in TLS 1.2 and
      this client lists X25519 alone;
@@ -119,6 +121,7 @@ import testkit.engine_session.{
 }
 import testkit.loopback.{entropyFor}
 import testkit.openssl_server.{
+  ClientAuth(..),
   Launched(..),
   ServerEnd(..),
   ServerInfo(..),
@@ -496,6 +499,28 @@ test "live: an RSA-2048 leaf over TLS 1.2: Established naming the version, the s
   match liveSession RsaLeaf script12
     Err why => fail why
     Ok ran => rsaChecks ran.launchedValue ran.leftBehind
+
+test "live: a TLS 1.2 server that asks for a client certificate (-verify 1) is answered with an empty Certificate, and the session is established with certificateRequested" =
+  let asking = { setup12 RsaLeaf | clientAuth = AskForCertificate }
+  let script = [Cue { at = OnEstablished, input = Close }]
+  match withScratchServer asking (runLive12 script (Ref []))
+    Err why => fail why
+    Ok ran =>
+      let outputs = ran.launchedValue.liveRun.outputs
+      expectAll [
+        expectEqual
+          [True]
+          (filterMap
+            (o => match o
+              Established n => Some n.certificateRequested
+              _ => None)
+            outputs),
+        expectEqual (Some Shutdown) (endingOf outputs),
+        expectTrue
+          (contains
+            "<<< TLS 1.2, Handshake [length 0007], Certificate"
+            ran.leftBehind.stdout),
+      ]
 
 test "live: a P-256 leaf over TLS 1.2 is refused by the server with handshake_failure, since supported_groups lists X25519 alone" =
   match liveSession EcLeaf []
