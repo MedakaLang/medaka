@@ -576,6 +576,7 @@ public export data LoadError =
   | LoadParseFailed String String ParseError
   | LoadCycle String String (Option (String, Loc))
   | LoadTestImport String String (Option (String, Loc))
+  | LoadNotImportable String String (Option (String, Loc))
 
 -- Flatten a LoadError to the free-text message the pre-#100 `Result String` API
 -- returned.  Keeps the ~15 callers that only report a string a one-line change,
@@ -586,6 +587,7 @@ loadErrorMessage : LoadError -> String
 loadErrorMessage (LoadMsg m) = m
 loadErrorMessage (LoadCycle m _ _) = m
 loadErrorMessage (LoadTestImport m _ _) = m
+loadErrorMessage (LoadNotImportable m _ _) = m
 loadErrorMessage (LoadParseFailed path _ e) =
   "\{path}:\{parseErrorLine e}:\{parseErrorCol e}: \{parseErrorMessage e}"
 
@@ -607,6 +609,13 @@ loadErrorSite target (LoadCycle m path site) = Some (
 )
 loadErrorSite target (LoadTestImport m path site) = Some (
   RTestModuleImport,
+  m,
+  siteFile target path site,
+  map fst site,
+  map snd site,
+)
+loadErrorSite target (LoadNotImportable m path site) = Some (
+  RModuleLoad,
   m,
   siteFile target path site,
   map fst site,
@@ -1550,8 +1559,15 @@ visitModChecked : (String -> String -> Result ParseError (List Decl)) ->
   String ->
   ImportEdge ->
   <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
-visitModChecked _ _ _ _ _ _ _ _ _ (EdgeMissing m) =
-  Err (LoadMsg "unknown module: \{m}")
+visitModChecked _ _ scope deps roots _ _ _ importer (EdgeMissing m) =
+  match notImportableFile importer roots m
+    None => Err (LoadMsg "unknown module: \{m}")
+    Some file =>
+      Err
+        (LoadNotImportable
+          (notImportableMessage m file)
+          importer
+          (snd (importSite scope deps roots importer m)))
 visitModChecked parseFn read scope deps roots stack visited acc importer (EdgeTo id path owningRoot) =
   let key = moduleKey id
   if elem id visited then
@@ -1581,6 +1597,32 @@ visitModChecked parseFn read scope deps roots stack visited acc importer (EdgeTo
         acc
         path
         edges)
+
+-- An import of `m` that found no module, from a module (not the entry): the
+-- first file under `roots` whose path spells `m` with a dot kept in a name,
+-- such as `a.b.mdk` or `a.b/c.mdk` for `a.b.c`.  Such a file is never a
+-- module an import can name, because a name with a dot in it is not an
+-- identifier, so the miss says so instead of only that the module is unknown.
+notImportableFile : String -> List String -> String -> <IO> Option String
+notImportableFile "" _ _ = None
+notImportableFile _ roots m =
+  let rels = filter (Str.contains ".") (spellingPaths (splitDot m))
+  find (rel => any (r => fileExists "\{r}/\{rel}.mdk") roots) rels
+    |> map (rel => "\{rel}.mdk")
+
+-- Every path `segments` can be written as, each dot between two segments
+-- either a directory separator or kept.
+spellingPaths : List String -> List String
+spellingPaths [] = []
+spellingPaths (first :: rest) = go first rest
+  where
+    go acc [] = [acc]
+    go acc (seg :: segs) = go "\{acc}/\{seg}" segs ++ go "\{acc}.\{seg}" segs
+
+notImportableMessage : String -> String -> String
+notImportableMessage m file =
+  let name = find (Str.contains ".") (splitOnChar "/" (stripMdk file))
+  "unknown module `\{m}`: `\{file}` cannot be imported because `\{optionOr m name}` is not an identifier; move it to `\{joinSlash (splitDot m)}.mdk`"
 
 visitModsF : (String -> String -> Result ParseError (List Decl)) ->
   (String -> Option String) ->

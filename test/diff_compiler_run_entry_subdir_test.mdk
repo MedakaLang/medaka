@@ -18,7 +18,8 @@
    (MedakaLang/medaka#1955). A user `core.mdk` entry is not the prelude, so
    `run` checks it like any other file (MedakaLang/medaka#2811). A test
    sibling of a user `list.mdk` sees its subject's private names, and a native
-   property over a type of that module fails naming its file.
+   property over a type of that module fails naming its file. An `import a.b`
+   beside only a flat `a.b.mdk` says the file is not importable.
 
    The verbs are spawned through `sh -c 'cd … && exec …'` because
    `test_process`'s spawn helpers take no working directory and the subject is
@@ -51,6 +52,7 @@ fixtureDirs t = [
   "\{t}/strmod",
   "\{t}/both/a",
   "\{t}/coremod",
+  "\{t}/lone",
   "\{t}/sib",
   "\{t}/npl",
 ]
@@ -172,6 +174,16 @@ fixtureFiles t = [
         "v = \"nested a/b.mdk\"",
       ],
   ),
+  -- MedakaLang/medaka#1955: `import a.b` names `a/b.mdk`; a flat `a.b.mdk` is
+  -- not importable, and the miss says why.
+  (
+    "\{t}/lone/a.b.mdk",
+    unlines [
+      "export v : String",
+      "v = \"lone flat a.b.mdk\"",
+    ],
+  ),
+  ("\{t}/lone/main.mdk", unlines ["import a.b.{v}", "main = println v"]),
   -- A test sibling of a user module named like a stdlib module sees its
   -- subject's private names.
   ("\{t}/sib/medaka.toml", unlines ["[project]", "name = \"sib\""]),
@@ -427,6 +439,22 @@ test "a user core.mdk entry is checked before run evaluates it (MedakaLang/medak
       (inDirArgs "\{t}/coremod" ["run", "--engine", "vm", "core.mdk"])
       "branches have different types",
   ])
+
+test "an import of a.b beside only a flat a.b.mdk says the file is not importable (MedakaLang/medaka#1955)" = onFixtures
+  (t =>
+    let needle =
+      "unknown module `a.b`: `a.b.mdk` cannot be imported because `a.b` is not an identifier; move it to `a/b.mdk`"
+    expectAll [
+      expectRejected "sh" (inDirArgs "\{t}/lone" ["run", "main.mdk"]) needle,
+      expectRejected
+        "sh"
+        (inDirArgs "\{t}/lone" ["run", "--engine", "vm", "main.mdk"])
+        needle,
+      expectRejected
+        "sh"
+        (inDirArgs "\{t}/lone" ["build", "main.mdk", "-o", "\{t}/lone/out"])
+        needle,
+    ])
 
 test "a test sibling of a user list.mdk sees its private names" = onFixtures
   (t => expectAll [
