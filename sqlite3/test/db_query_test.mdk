@@ -425,10 +425,18 @@ tempdirCase = Case {
   oracles = [("ls -A tsd | wc -l", "0")],
 }
 
--- A body that runs `COMMIT` itself has its writes committed (the shell reads
--- 1,2), and `transaction` then answers the commit's own error: SQLite's
--- message for a COMMIT with no transaction open is `cannot commit - no
--- transaction is active`, code 1. The behaviour is kept and documented.
+-- A body that runs `COMMIT`, `END` or `ROLLBACK` itself has ended the
+-- transaction: `transaction` does not run its own COMMIT (SQLite would say
+-- `cannot commit - no transaction is active`, code 1) and answers the binding's
+-- Misuse (21), whose message says the body ended it. The writes stand as the
+-- statement said: the shell reads 1,2 (COMMIT) and 3,4 (END), and not 5,6
+-- (ROLLBACK). A body that ends the transaction and then fails has its own error
+-- answered unchanged: a ROLLBACK run on top would add "the rollback also
+-- failed" to the message (SQLite: `cannot rollback - no transaction is
+-- active`). The row for 7 (committed) and 8 (rolled back) pins that. A plain
+-- body commits (9). A body that commits and begins a new transaction leaves
+-- the handle in one, which `transaction` commits (10, 11): the binding cannot
+-- tell that case from an ordinary one.
 commitCase : Case
 commitCase = Case {
   name = "commit",
@@ -437,11 +445,205 @@ commitCase = Case {
     """
     commit open ok
     commit create ok
-    commit transaction kind=SqlError code=1 msg=cannot commit - no transaction is active
+    commit COMMIT kind=Misuse code=21 msg=the transaction body ended the transaction itself, so COMMIT was not run; its writes are committed or discarded as the statement it ran said
+    commit END kind=Misuse code=21 msg=the transaction body ended the transaction itself, so COMMIT was not run; its writes are committed or discarded as the statement it ran said
+    commit ROLLBACK kind=Misuse code=21 msg=the transaction body ended the transaction itself, so COMMIT was not run; its writes are committed or discarded as the statement it ran said
+    commit COMMIT then error kind=Unsupported code=69 msg=stop
+    commit ROLLBACK then error kind=Unsupported code=69 msg=stop
+    commit plain value=7
+    commit end and restart value=5
     commit close ok
     """,
   files = ["c.db"],
-  oracles = [("sqlite3 c.db \"SELECT group_concat(a) FROM t\"", "1,2")],
+  oracles = [
+    (
+      "sqlite3 c.db \"SELECT group_concat(a) FROM (SELECT a FROM t ORDER BY a)\"",
+      "1,2,3,4,7,9,10,11",
+    ),
+  ],
+}
+
+-- Another connection changes a table after this one has read its schema. The
+-- shell, run on the same statements, answers `SELECT *` with the new columns
+-- in each step: x|z and 1|3 after dropping y, x|z|w and 1|3|9 after adding w,
+-- x|y|w and 1|3|9 after renaming z to y, y|w and 3|9 after dropping x; the
+-- empty table gives no row, so there are no names to read (the answer is no
+-- rows, and the fold's start value), and after an ADD COLUMN and an INSERT it
+-- gives p|r|s and 10|20|5; a statement with a column list of its own keeps its
+-- names (`yy|1 + 1`, 3|2). A by-name getter reads its own column; a dropped or
+-- renamed name is Range (25). Each count and name is read from the statement
+-- the connection has re-prepared, and the shell reads the final columns.
+schemaCase : Case
+schemaCase = Case {
+  name = "schema",
+  setup = [],
+  expected =
+    """
+    schema create ok
+    schema before names=x,y,z row=INTEGER 1,INTEGER 2,INTEGER 3
+    schema empty before rows=0
+    schema drop names=x,z row=INTEGER 1,INTEGER 3
+    schema drop by name z=3 x=1 y=Range(25) no column named y
+    schema drop empty rows=0
+    schema drop empty fold n=0
+    schema again names=x,z row=INTEGER 1,INTEGER 3
+    schema add fold names=x,z,w row=INTEGER 1,INTEGER 3,INTEGER 9
+    schema rename execRows names=x,y,w row=INTEGER 1,INTEGER 3,INTEGER 9
+    schema rename by name y=3 w=9 z=Range(25) no column named z
+    schema drop first names=y,w row=INTEGER 3,INTEGER 9
+    schema drop first by name y=3 w=9 x=Range(25) no column named x
+    schema add empty names=p,r,s row=INTEGER 10,INTEGER 20,INTEGER 5
+    schema explicit names=yy,1 + 1 row=INTEGER 3,INTEGER 2
+    schema close a ok
+    schema close b ok
+    """,
+  files = ["s.db"],
+  oracles = [
+    ("sqlite3 -header s.db \"SELECT * FROM t\"", "y\n3"),
+    ("sqlite3 -header s.db \"SELECT * FROM e\"", "p|r|s\n10|20|5"),
+  ],
+}
+
+-- The same change made by another process: the probe runs the `sqlite3` shell
+-- on the file while its own connection is open and idle, and its next call
+-- must show what `SELECT *` shows the shell afterwards (x|z, 1|3, then x|z|w,
+-- 1|3|9, then x|y|w, 1|3|9).
+xschemaCase : Case
+xschemaCase = Case {
+  name = "xschema",
+  setup = [
+    "sqlite3 s.db \"CREATE TABLE t(x, y, z); INSERT INTO t VALUES (1, 2, 3)\"",
+  ],
+  expected =
+    """
+    xschema before names=x,y,z row=INTEGER 1,INTEGER 2,INTEGER 3
+    xschema shell drop ok
+    xschema drop names=x,z row=INTEGER 1,INTEGER 3
+    xschema drop by name z=3 x=1 y=Range(25) no column named y
+    xschema shell add ok
+    xschema add names=x,z,w row=INTEGER 1,INTEGER 3,INTEGER 9
+    xschema shell rename ok
+    xschema rename names=x,y,w row=INTEGER 1,INTEGER 3,INTEGER 9
+    xschema rename by name y=3 w=9 z=Range(25) no column named z
+    """,
+  files = ["s.db"],
+  oracles = [("sqlite3 -header s.db \"SELECT * FROM t\"", "x|y|w\n1|3|9")],
+}
+
+-- A name that two columns of a row carry is ambiguous by name: the shell's
+-- header shows `a|a` for `SELECT 1 AS a, 2 AS a` and `id|id|b` for a join of
+-- two tables on their `id`. The by-name getters (plain and Option) answer
+-- Range (25) for it and still read the other names of the row; the cells are
+-- read by index (1 and 2, 1 and 7). Names that differ, and names that differ
+-- by case (`a|A`), are unique; an unknown name stays "no column named".
+dupcolsCase : Case
+dupcolsCase = Case {
+  name = "dupcols",
+  setup = [
+    "sqlite3 d.db \"CREATE TABLE t(id INTEGER PRIMARY KEY, a); CREATE TABLE u(id INTEGER PRIMARY KEY, t_id, b); INSERT INTO t VALUES (1, 'ta'); INSERT INTO u VALUES (7, 1, 70)\"",
+  ],
+  expected =
+    """
+    dupcols alias names=a,a row=INTEGER 1,INTEGER 2
+    dupcols alias a: Range(25) column name a is ambiguous; read it by index | Range(25) column name a is ambiguous; read it by index
+    dupcols join names=id,id,b row=INTEGER 1,INTEGER 7,INTEGER 70
+    dupcols join id: Range(25) column name id is ambiguous; read it by index | Range(25) column name id is ambiguous; read it by index
+    dupcols join b: 70 | 70
+    dupcols distinct names=a,b row=INTEGER 1,INTEGER 2
+    dupcols distinct a: 1 | 1
+    dupcols distinct b: 2 | 2
+    dupcols third names=a,b,a row=INTEGER 1,INTEGER 2,INTEGER 3
+    dupcols third b: 2 | 2
+    dupcols third a: Range(25) column name a is ambiguous; read it by index | Range(25) column name a is ambiguous; read it by index
+    dupcols case names=a,A row=INTEGER 1,INTEGER 2
+    dupcols case a: 1 | 1
+    dupcols case A: 2 | 2
+    dupcols unknown names=a row=INTEGER 1
+    dupcols unknown z: Range(25) no column named z | Range(25) no column named z
+    """,
+  files = ["d.db"],
+  oracles = [
+    (
+      "sqlite3 -header d.db \"SELECT t.id, u.id, u.b FROM t JOIN u ON u.t_id = t.id\"",
+      "id|id|b\n1|7|70",
+    ),
+  ],
+}
+
+-- The count of parameters and of values in the refusal read as English: one
+-- parameter, two parameters, none; one value was given, two values were. Each
+-- count is the statement's own (the number of `?n` in its text) and the
+-- length of the list.
+pluralCase : Case
+pluralCase = Case {
+  name = "plural",
+  setup = [],
+  expected =
+    """
+    plural 1 given 0 kind=Range code=25 msg=the statement takes 1 parameter and 0 values were given
+    plural 2 given 1 kind=Range code=25 msg=the statement takes 2 parameters and 1 value was given
+    plural 0 given 1 kind=Range code=25 msg=the statement takes 0 parameters and 1 value was given
+    plural 1 given 2 kind=Range code=25 msg=the statement takes 1 parameter and 2 values were given
+    plural 3 given 0 kind=Range code=25 msg=the statement takes 3 parameters and 0 values were given
+    plural executeMany kind=Range code=25 msg=the statement takes 2 parameters and 1 value was given
+    """,
+  files = ["p.db"],
+  oracles = [],
+}
+
+-- `close` with a transaction open (BEGIN by hand, or a SAVEPOINT) is Misuse
+-- and leaves the handle open and usable: a read through it sees the
+-- uncommitted row (2 rows), a rollback ends the transaction (1 row), and a
+-- close after a commit or a RELEASE is Ok. The shell reads 1,3,4: the row of
+-- the setup, the committed 3, and the row 4 released by the savepoint; the
+-- rolled-back 2 is absent.
+closeTxCase : Case
+closeTxCase = Case {
+  name = "closetx",
+  setup =
+    ["sqlite3 c.db \"CREATE TABLE t(a INTEGER); INSERT INTO t VALUES (1)\""],
+  expected =
+    """
+    closetx begin ok
+    closetx insert changes=1
+    closetx close kind=Misuse code=21 msg=a transaction is open; commit or roll back first
+    closetx count in transaction=2
+    closetx rollback ok
+    closetx count after rollback=1
+    closetx commit ok
+    closetx savepoint ok
+    closetx insert in savepoint changes=1
+    closetx close in savepoint kind=Misuse code=21 msg=a transaction is open; commit or roll back first
+    closetx release ok
+    closetx count after release=3
+    closetx close ok
+    """,
+  files = ["c.db"],
+  oracles = [("sqlite3 c.db \"SELECT group_concat(a) FROM t\"", "1,3,4")],
+}
+
+-- `withDb` after a body that returned Ok with a transaction still open rolls
+-- it back, closes the handle and answers Misuse saying the writes were not
+-- kept; after a body that failed, the body's error is answered, and the
+-- handle is closed either way (a later close is Misuse 21). A body that
+-- commits its own transaction is Ok and a body that closes the handle itself
+-- is left alone. The shell reads only the committed row 3.
+withDbTxCase : Case
+withDbTxCase = Case {
+  name = "withdbtx",
+  setup = ["sqlite3 w.db \"CREATE TABLE t(a INTEGER)\""],
+  expected =
+    """
+    withdbtx ok body kind=Misuse code=21 msg=a transaction was still open when the body returned; it was rolled back, so the body's writes were not kept
+    withdbtx err body kind=Unsupported code=69 msg=stop
+    withdbtx committed body value=5
+    withdbtx body closes ok
+    withdbtx closed after ok body kind=Misuse code=21
+    withdbtx closed after err body kind=Misuse code=21
+    withdbtx count=1
+    """,
+  files = ["w.db"],
+  oracles = [("sqlite3 w.db \"SELECT group_concat(a) FROM t\"", "3")],
 }
 
 -- # Rows
@@ -459,6 +661,12 @@ cases = [
   restoreCase,
   tempdirCase,
   commitCase,
+  schemaCase,
+  xschemaCase,
+  dupcolsCase,
+  pluralCase,
+  closeTxCase,
+  withDbTxCase,
 ]
 
 type Runner = String -> String -> String -> <Exec, IO> Result String String
