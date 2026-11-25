@@ -254,6 +254,48 @@ Saved as `money/api.mdk`, this gives applications one module to import from,
 supported. Modules not re-exported there can still be imported, but doing so is
 visibly reaching past the front door.
 
+## Names and roots
+
+Two rules keep a dependency's name meaning one thing. Both are checked before the
+program runs, on `check`, `run` and `build` alike, and the complete list of what a
+manifest may hold is in the [manifest schema](../spec/MANIFEST.md).
+
+**A dependency's name must not be the name of something an import could already
+mean.** The key under `[dependencies]` is the first segment of every import from
+that project, so it may not be a module or directory of the standard library, of
+the project that declares it, or of the project the build starts from. A project that keeps its own copy of a list
+library might write:
+
+```toml
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+list = "../mylist"
+```
+
+and is refused, at the manifest line:
+
+```
+app/medaka.toml:6: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either. Rename the key: the key is the name imports use (`mylib = "../mylist"`).
+```
+
+Under another key, `mylist = "../mylist"`, the same project runs, and
+`import mylist.extra` reads the library's `extra` module.
+
+**One name means one directory in a build.** If `alpha` and `beta` each depend on a
+`gamma`, and the two `gamma` lines point at different directories, an application
+that uses both would have two copies of every type `gamma` defines. That is refused:
+
+```
+dependency `gamma` names two directories: `app/../alpha/../gamma1` (required by `alpha` at app/../alpha/medaka.toml:6) and `app/../beta/../gamma2` (required by `beta` at app/../beta/medaka.toml:6). One name means one directory per build: declare `gamma` in the root manifest app/medaka.toml to choose.
+```
+
+The remedy the message names is for the application to declare `gamma` itself,
+under `[dependencies]` in its own `medaka.toml`. Its directory then holds for every
+project in the build, and `alpha` and `beta` both use it.
+
 ## Dependencies are paths
 
 A dependency is a directory on disk. There is no registry, no version

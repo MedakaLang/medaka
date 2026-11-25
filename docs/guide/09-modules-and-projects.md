@@ -261,7 +261,9 @@ to `medaka.toml`. A larger one can nest them, since a module's name comes from i
 path. `medaka.toml` can also list `[dependencies]` on sibling projects and
 `[foreign-libraries]` to link against. Advanced Topics covers both, in
 [Projects with Dependencies](../advanced/projects-with-dependencies.md) and
-[Calling C](../advanced/foreign-functions.md).
+[Calling C](../advanced/foreign-functions.md). Every section and key the compiler
+reads from `medaka.toml` is listed in the
+[manifest schema](../spec/MANIFEST.md).
 
 ---
 

@@ -1,0 +1,5 @@
+import crypto.sha256 as S
+
+main : <IO> Unit
+main =
+  println (S.sha256Hex "abc")

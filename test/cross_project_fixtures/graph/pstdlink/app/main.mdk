@@ -1,0 +1,6 @@
+import hm as M
+
+main : <IO> Unit
+main =
+  let m = M.fromList [(1, 10), (2, 20)]
+  println (debug (M.get 2 m))
