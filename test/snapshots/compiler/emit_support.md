@@ -1,5 +1,5 @@
 # META
-source_lines=612
+source_lines=618
 stages=DESUGAR,MARK
 # SOURCE
 -- BACKEND-NEUTRAL EMIT SUPPORT — helpers shared verbatim by BOTH the LLVM
@@ -478,7 +478,7 @@ nthArm [] _ = None
 
 -- ── clause fall-through labelling (shared by BOTH backends) ──────────────────
 -- `desugar.mdk` lowers a clause's guard chain to a nested `CIf`/`CDecision`
--- terminated by the sentinel call `__fallthrough__ ()` — "no guard arm matched,
+-- terminated by the fall-through sentinel (`fallthroughName`) call — "no guard arm matched,
 -- try the NEXT clause of this function" (the interpreter's `VFallthrough` →
 -- `fallthroughToNone` → `None`).  A backend must therefore lower that sentinel to
 -- a jump to the enclosing clause chain's next-clause block.
@@ -489,27 +489,33 @@ nthArm [] _ = None
 -- was a SILENT MISCOMPILE: `emitDecision` saves+NULLS the label so a body-level
 -- `match`'s own non-exhaustive CTFail is a genuine abort rather than a jump to the
 -- next clause — but a REFUTABLE pattern-guard (`f a | Yes x <- a = x`) desugars to
--- exactly such a body-level `CDecision`, whose wildcard arm IS the `__fallthrough__`.
+-- exactly such a body-level `CDecision`, whose wildcard arm IS the sentinel call.
 -- Nulling the label turned that arm's "try the next clause" into `@mdk_oob`, so a
 -- built binary aborted with `E-INDEX-OOB` on a program `medaka run` evaluated
 -- correctly (2026-07-13; fixtures `test/llvm_fixtures/guard_refut_clause*.mdk`).
 --
--- So the target is encoded IN THE NODE instead: rewrite every `__fallthrough__`
--- occurrence in a clause body to `__ft__<label>` BEFORE emitting it, and each
+-- So the target is encoded in the node instead: rewrite every sentinel occurrence
+-- in a clause body to the labelled sentinel (`ftPrefix` + label) BEFORE emitting it, and each
 -- backend lowers the sentinel to a branch as a PURE function of the var name.
 -- Timing-independent, and immune to any save/restore discipline elsewhere.
 --
 -- The walk descends only what a guard chain can produce (CApp / CIf / CLet /
 -- CLetGroup / CBlock / CDecision arms+guards) and deliberately does NOT enter a
--- `CLam`: a closure owns its own clause scope, so a `__fallthrough__` under a
+-- `CLam`: a closure owns its own clause scope, so a sentinel under a
 -- lambda is not this clause's — it stays BARE and each backend lowers a bare
 -- sentinel to its non-exhaustive abort.  The `$` makes the prefix unspellable.
 export
 ftPrefix : String
 ftPrefix = "$ft."
 
--- `Some lbl` when `x` is a labelled fall-through sentinel (`__ft__<lbl>`); `None`
--- for anything else — including a BARE `__fallthrough__`, which means "no enclosing
+-- Is this CVar name the fall-through sentinel: BARE (`fallthroughName`, no
+-- enclosing clause chain) or LABELLED by `labelFallthrough` (`ftPrefix` + label)?
+export
+isFallthroughSentinel : String -> Bool
+isFallthroughSentinel x = x == fallthroughName || startsWith ftPrefix x
+
+-- `Some lbl` when `x` is a labelled fall-through sentinel (`ftPrefix` + lbl); `None`
+-- for anything else — including the BARE sentinel (`fallthroughName`), which means "no enclosing
 -- clause to fall through to" → the backend's non-exhaustive abort.
 export
 ftLabelOf : String -> Option String
@@ -779,6 +785,8 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "nthArm" ((PList) PWild) (EVar "None"))
 (DTypeSig true "ftPrefix" (TyCon "String"))
 (DFunDef false "ftPrefix" () (ELit (LString "$ft.")))
+(DTypeSig true "isFallthroughSentinel" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isFallthroughSentinel" ((PVar "x")) (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "fallthroughName")) (EApp (EApp (EVar "startsWith") (EVar "ftPrefix")) (EVar "x"))))
 (DTypeSig true "ftLabelOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "ftLabelOf" ((PVar "x")) (EIf (EApp (EApp (EVar "startsWith") (EVar "ftPrefix")) (EVar "x")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "ftPrefix"))) (EApp (EVar "stringLength") (EVar "x"))) (EVar "x"))) (EVar "None")))
 (DTypeSig true "labelFallthrough" (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyCon "CExpr"))))
@@ -985,6 +993,8 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "nthArm" ((PList) PWild) (EVar "None"))
 (DTypeSig true "ftPrefix" (TyCon "String"))
 (DFunDef false "ftPrefix" () (ELit (LString "$ft.")))
+(DTypeSig true "isFallthroughSentinel" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isFallthroughSentinel" ((PVar "x")) (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "fallthroughName")) (EApp (EApp (EVar "startsWith") (EVar "ftPrefix")) (EVar "x"))))
 (DTypeSig true "ftLabelOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "ftLabelOf" ((PVar "x")) (EIf (EApp (EApp (EVar "startsWith") (EVar "ftPrefix")) (EVar "x")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "ftPrefix"))) (EApp (EVar "stringLength") (EVar "x"))) (EVar "x"))) (EVar "None")))
 (DTypeSig true "labelFallthrough" (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyCon "CExpr"))))

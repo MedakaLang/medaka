@@ -1,5 +1,5 @@
 # META
-source_lines=1780
+source_lines=1781
 stages=DESUGAR,MARK
 # SOURCE
 -- The runtime extern catalog as data: one row per `stdlib/runtime.mdk` extern,
@@ -941,6 +941,7 @@ catalogRows = [
       GapPermanent
       "internal `medaka run` CLI plumbing (arms the abort-time flush for the \"run drops stdout on panic\" fix) — the compiler is only ever built via the LLVM backend, never wasm, so no WasmGC program ever exercises this")
     Interpreted,
+  -- "$fallthrough" is `support.util.fallthroughName`
   ExternRow
     "$fallthrough"
     (Inline LlvmFallthrough)

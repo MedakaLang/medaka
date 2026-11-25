@@ -1,5 +1,5 @@
 # META
-source_lines=6491
+source_lines=6497
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -1723,15 +1723,21 @@ sameCase True True = True
 sameCase False False = True
 sameCase _ _ = False
 
+-- A `$`-led candidate is a generated name (`$fallthrough`, `$sec$..`): no
+-- source spelling reaches it, so it is never offered as a correction; every
+-- suggestion search (pool, local scope, import members) scores through here.
+--
 -- The one expensive step: the O(len²) allocating DP, run only on candidates the
 -- prefilters admitted.  `opBump` makes exactly that step visible to the perf
 -- gate's OP arm (#884/#1016) — the count is the number of Levenshtein scorings,
 -- which is what went quadratic and what a filter regression would lift again.
 scoreCand : SugQuery -> String -> Option (String, Int) -> Option (String, Int)
-scoreCand (SugQuery n lim _ _ _ _ _) c acc =
-  opBump ()
-  let d = editDistance n c
-  if d > lim then acc else keepBetter c d acc
+scoreCand (SugQuery n lim _ _ _ _ _) c acc
+  | startsWith "$" c = acc
+  | otherwise =
+    opBump ()
+    let d = editDistance n c
+    if d > lim then acc else keepBetter c d acc
 
 -- Medaka's naming convention makes leading case a structural signal
 -- (constructors start uppercase, values/types-in-scope-of-a-value-query start
@@ -6828,7 +6834,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "sameCase" ((PCon "False") (PCon "False")) (EVar "True"))
 (DFunDef false "sameCase" (PWild PWild) (EVar "False"))
 (DTypeSig false "scoreCand" (TyFun (TyCon "SugQuery") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int")))))))
-(DFunDef false "scoreCand" ((PCon "SugQuery" (PVar "n") (PVar "lim") PWild PWild PWild PWild PWild) (PVar "c") (PVar "acc")) (EBlock (DoExpr (EApp (EVar "opBump") (ELit LUnit))) (DoLet false false (PVar "d") (EApp (EApp (EVar "editDistance") (EVar "n")) (EVar "c"))) (DoExpr (EIf (EBinOp ">" (EVar "d") (EVar "lim")) (EVar "acc") (EApp (EApp (EApp (EVar "keepBetter") (EVar "c")) (EVar "d")) (EVar "acc"))))))
+(DFunDef false "scoreCand" ((PCon "SugQuery" (PVar "n") (PVar "lim") PWild PWild PWild PWild PWild) (PVar "c") (PVar "acc")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "$"))) (EVar "c")) (EVar "acc") (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EVar "opBump") (ELit LUnit))) (DoLet false false (PVar "d") (EApp (EApp (EVar "editDistance") (EVar "n")) (EVar "c"))) (DoExpr (EIf (EBinOp ">" (EVar "d") (EVar "lim")) (EVar "acc") (EApp (EApp (EApp (EVar "keepBetter") (EVar "c")) (EVar "d")) (EVar "acc"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "startsUpper" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "startsUpper" ((PVar "s")) (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 0))) (EBinOp ">=" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString "A")))) (EBinOp "<=" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString "Z")))))
 (DTypeSig false "keepBetter" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int")))))))
@@ -8351,7 +8357,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "sameCase" ((PCon "False") (PCon "False")) (EVar "True"))
 (DFunDef false "sameCase" (PWild PWild) (EVar "False"))
 (DTypeSig false "scoreCand" (TyFun (TyCon "SugQuery") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int")))))))
-(DFunDef false "scoreCand" ((PCon "SugQuery" (PVar "n") (PVar "lim") PWild PWild PWild PWild PWild) (PVar "c") (PVar "acc")) (EBlock (DoExpr (EApp (EVar "opBump") (ELit LUnit))) (DoLet false false (PVar "d") (EApp (EApp (EVar "editDistance") (EVar "n")) (EVar "c"))) (DoExpr (EIf (EBinOp ">" (EVar "d") (EVar "lim")) (EVar "acc") (EApp (EApp (EApp (EVar "keepBetter") (EVar "c")) (EVar "d")) (EVar "acc"))))))
+(DFunDef false "scoreCand" ((PCon "SugQuery" (PVar "n") (PVar "lim") PWild PWild PWild PWild PWild) (PVar "c") (PVar "acc")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "$"))) (EVar "c")) (EVar "acc") (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EVar "opBump") (ELit LUnit))) (DoLet false false (PVar "d") (EApp (EApp (EVar "editDistance") (EVar "n")) (EVar "c"))) (DoExpr (EIf (EBinOp ">" (EVar "d") (EVar "lim")) (EVar "acc") (EApp (EApp (EApp (EVar "keepBetter") (EVar "c")) (EVar "d")) (EVar "acc"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "startsUpper" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "startsUpper" ((PVar "s")) (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 0))) (EBinOp ">=" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString "A")))) (EBinOp "<=" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString "Z")))))
 (DTypeSig false "keepBetter" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int")))))))

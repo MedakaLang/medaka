@@ -8,8 +8,8 @@ import support.ordmap.{
   OrdMap, omEmpty, omInsert, omLookup, omHasKey, omFromNames
 }
 import support.symbol_encoding.{encodePair}
-import backend.emit_support.{ftPrefix}
-import support.util.{startsWith, fallthroughName}
+import backend.emit_support.{isFallthroughSentinel}
+import support.util.{startsWith}
 
 data ValueScope = ValueScope {
   functions : OrdMap String,
@@ -68,9 +68,6 @@ withBinds scope binds = { scope |
   locals = omFromNames (map bindName binds) scope.locals,
 }
 
-rawSentinel : String -> Bool
-rawSentinel name = name == fallthroughName || startsWith ftPrefix name
-
 noteName : ValueScope -> OrdMap Unit -> String -> OrdMap Unit
 noteName scope acc name =
   if omHasKey name scope.locals then
@@ -111,7 +108,7 @@ walkApp scope acc exact head0 pending0 = go head0 pending0
   where
     go (CApp head args _) pending = go head (args :: pending)
     go (CVar name _) pending =
-      if rawSentinel name || omHasKey name scope.selected then
+      if isFallthroughSentinel name || omHasKey name scope.selected then
         acc
       else
         fold
@@ -123,7 +120,7 @@ walkApp scope acc exact head0 pending0 = go head0 pending0
 walkExpr : ValueScope -> OrdMap Unit -> CExpr -> OrdMap Unit
 walkExpr _ acc (CLit _) = acc
 walkExpr scope acc (CVar name _) =
-  if rawSentinel name
+  if isFallthroughSentinel name
     || not (omHasKey name scope.locals) && omHasKey name scope.selected then
     acc
   else

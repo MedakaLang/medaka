@@ -1,5 +1,5 @@
 # META
-source_lines=2943
+source_lines=2944
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
@@ -1229,7 +1229,8 @@ checkFixedWidthLiterals mctx ((m, n, loc) :: rest) =
 -- a polymorphic var (an `Eq a =>` site) allConcreteHeads defers it to the caller
 -- — exactly the Num behaviour.  `<`/`>`/`<=`/`>=` carry the sibling `Ord`
 -- obligation via `ordCompareOp` below.  `/=` shares this seam and lowers to
--- `if eq … then False else True` at the dict layer (binopMethodApp), so it does not double-report.
+-- `if eq … then False else True` at the dict layer (binopMethodApp), so it does
+-- not double-report.
 --
 -- Gated on the PRELUDE's `Eq` being present (`builtinClassPresent BEq`, #1539): the
 -- bare-HM no-prelude oracle (tc_probe / typecheck_main)

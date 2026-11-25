@@ -1,5 +1,5 @@
 # META
-source_lines=2565
+source_lines=2566
 stages=DESUGAR,MARK
 # SOURCE
 import types.runtime_abi_types.{CallableShape(..)}
@@ -638,6 +638,7 @@ runtimeAbiRows = [
       canonicalSignature = "v1:String -> String -> Unit",
     },
   ),
+  -- "$fallthrough" is `support.util.fallthroughName`
   (
     "$fallthrough",
     CallableShape {

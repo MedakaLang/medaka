@@ -1492,22 +1492,48 @@ guardsWarning src =
 
 test "a guard chain ending in the prelude otherwise is exhaustive" =
   expectNone
-    (guardsWarning "g : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n")
+    (guardsWarning """
+      g : Int -> Int
+      g x
+        | x > 100 = 1
+        | otherwise = 2
+      """)
 
 test "a parameter named otherwise is not the prelude's True in a guard" =
   expectSome
     (guardsWarning
-      "g : Bool -> Int -> Int\ng otherwise x\n  | x > 100 = 1\n  | otherwise = 2\n")
+      """
+      g : Bool -> Int -> Int
+      g otherwise x
+        | x > 100 = 1
+        | otherwise = 2
+      """)
 
 test "a top-level otherwise is not the prelude's True in a guard" =
   expectSome
     (guardsWarning
-      "otherwise : Bool\notherwise = False\n\ng : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n")
+      """
+      otherwise : Bool
+      otherwise = False
+
+      g : Int -> Int
+      g x
+        | x > 100 = 1
+        | otherwise = 2
+      """)
 
 test "the prelude's own top-level otherwise = True is the prelude's True in a guard" =
   expectNone
     (guardsWarning
-      "otherwise : Bool\notherwise = True\n\ng : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n")
+      """
+      otherwise : Bool
+      otherwise = True
+
+      g : Int -> Int
+      g x
+        | x > 100 = 1
+        | otherwise = 2
+      """)
 
 guardTail : String
 guardTail = "\n\ng : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n"
@@ -1530,4 +1556,14 @@ test "a lambda, match or local-function binder named otherwise turns off the gua
 test "a let-bound otherwise anywhere in the module turns off the guard reading" =
   expectSome
     (guardsWarning
-      "h : Int -> Int\nh n =\n  let otherwise = n * 2\n  otherwise + 1\n\ng : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n")
+      """
+      h : Int -> Int
+      h n =
+        let otherwise = n * 2
+        otherwise + 1
+
+      g : Int -> Int
+      g x
+        | x > 100 = 1
+        | otherwise = 2
+      """)

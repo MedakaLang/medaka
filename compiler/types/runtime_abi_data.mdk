@@ -634,6 +634,7 @@ runtimeAbiRows = [
       canonicalSignature = "v1:String -> String -> Unit",
     },
   ),
+  -- "$fallthrough" is `support.util.fallthroughName`
   (
     "$fallthrough",
     CallableShape {

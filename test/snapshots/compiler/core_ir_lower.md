@@ -465,7 +465,7 @@ lowerErasedClause facts pats body
       [orTested facts pats lowered [miss]]
   | otherwise = [(pats, lower facts body)]
 
--- Whether [e] can reach the `__fallthrough__` sentinel of its own clause: a
+-- Whether [e] can reach the fall-through sentinel of its own clause: a
 -- lambda's body belongs to the lambda.
 cFallsThrough : CExpr -> Bool
 cFallsThrough (CVar x _) = x == fallthroughName
