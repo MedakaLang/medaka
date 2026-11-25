@@ -577,12 +577,16 @@ checkParams stmt values =
   let want = I32.toInt (sqlite3BindParameterCount stmt)
   let got = length values
   if want /= got then
-    Err
-      (bindingError
-        Range
-        "the statement takes \{want} parameters and \{got} values were given")
+    Err (bindingError Range (countMessage want got))
   else
     checkValues values
+
+-- "takes 1 parameter and 2 values were given", with the grammar of each count.
+countMessage : Int -> Int -> String
+countMessage want got =
+  let parameters = if want == 1 then "parameter" else "parameters"
+  let given = if got == 1 then "value was" else "values were"
+  "the statement takes \{want} \{parameters} and \{got} \{given} given"
 
 checkRows : Int -> List (List Value) -> <FFI "c/sqlite3"> Result DbError Unit
 checkRows _ [] = Ok ()
