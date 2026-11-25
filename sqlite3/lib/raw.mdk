@@ -1,4 +1,5 @@
-{- | The SQLite C API as Medaka externs, one per C function, and nothing else.
+{- | The SQLite C API as Medaka externs, one per C function, with its
+   constants and `c32`, and nothing else.
 
    Every extern is typed as its C prototype: `int` is `I32`, `unsigned char` is
    `U8`, sqlite3_int64 is `I64`, sqlite3_uint64 is `U64`, double is `Float`, a
@@ -16,7 +17,7 @@
    statement (`sqlite3Step`, `sqlite3Reset`, `sqlite3Finalize`) or connection;
    read a column pointer first and its byte count second, as the C header says. -}
 
-import i32
+import i32 as I32
 import i64
 
 -- # Library
@@ -217,6 +218,11 @@ extern libcStrlen : Int -> <FFI "c/libc"> Int
   bind c "strlen"
 
 -- # Constants
+
+{- | The C `int` of an `Int`, truncating to 32 bits. -}
+export
+c32 : Int -> I32
+c32 n = I32.truncate n
 
 {- | `SQLITE_OK`, the result code of success. -}
 export

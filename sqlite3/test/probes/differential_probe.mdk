@@ -156,23 +156,35 @@ bulkWritten : Result DbError Int -> <Stdout> Unit
 bulkWritten (Ok changes) = println "bulk write changes=\{changes}"
 bulkWritten (Err e) = report "bulk write" (Err e)
 
--- One step of the sums: the row count, the ids, the reals, the text lengths.
-sumStep : (Int, Int, Float, Int) -> Row -> (Int, Int, Float, Int)
-sumStep (n, a, c, len) row = (
-  n + 1,
-  a + resultOr 0 (getInt 0 row),
-  c + resultOr 0.0 (getFloat 2 row),
-  len + length (toChars (resultOr "" (getString 1 row))),
-)
+-- The sums of a bulk read: the row count, the ids, the reals, the text lengths.
+data Sums = Sums { count : Int, ids : Int, reals : Float, lengths : Int }
+
+-- One step of the sums; a row that does not read ends them with its error.
+sumStep : Result DbError Sums -> Row -> Result DbError Sums
+sumStep (Err e) _ = Err e
+sumStep (Ok sums) row = do
+  id <- getInt 0 row
+  text <- getString 1 row
+  real <- getFloat 2 row
+  Ok Sums {
+    count = sums.count + 1,
+    ids = sums.ids + id,
+    reals = sums.reals + real,
+    lengths = sums.lengths + length (toChars text),
+  }
 
 caseBulkRead : String ->
   <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
 caseBulkRead file = match open file
   Err e => report "bulk open" (Err e)
   Ok db =>
-    match fold db "SELECT a, b, c FROM t" [] (0, 0, 0.0, 0) sumStep
-      Ok (n, a, c, len) =>
-        println "bulk read count=\{n} sumA=\{a} sumC=\{c} sumLen=\{len}"
+    let empty = Ok Sums { count = 0, ids = 0, reals = 0.0, lengths = 0 }
+    let total = fold db "SELECT a, b, c FROM t" [] empty sumStep
+    match total
+      Ok (Ok sums) =>
+        println
+          "bulk read count=\{sums.count} sumA=\{sums.ids} sumC=\{sums.reals} sumLen=\{sums.lengths}"
+      Ok (Err e) => report "bulk read" (Err e)
       Err e => report "bulk read" (Err e)
     finish db
 

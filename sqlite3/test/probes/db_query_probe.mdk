@@ -73,14 +73,13 @@ cell i row = match valueAt i row
   Ok v => showValue v
   Err e => "error \{debug e.kind}"
 
--- A cell read as a number, or a marker no table holds.
+-- A cell read as a number, or the end of the probe: a row that does not hold
+-- one is a failure no case expects.
 numAt : Int -> Row -> Int
-numAt i row = match getInt i row
-  Ok n => n
-  Err _ => -1000000
+numAt i row = resultOrPanic "numAt \{i}" (getInt i row)
 
 strAt : Int -> Row -> String
-strAt i row = resultOr "?" (getString i row)
+strAt i row = resultOrPanic "strAt \{i}" (getString i row)
 
 -- # values
 

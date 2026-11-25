@@ -13,7 +13,7 @@
 import lib.db.{
   Db, executeMany, execScript, exec, fold, query, transaction, withDb
 }
-import lib.error.{DbError}
+import lib.error.{DbError, ErrorKind(..), bindingError}
 import lib.value.{Row, Value(..), getInt, getString, getStringOpt, int}
 
 -- The notes saved on every run: id, title, body (the second has none) and
@@ -53,16 +53,18 @@ say line =
   println line
   Ok ()
 
-printNotes : List Row -> <Stdout> Result DbError Unit
-printNotes [] = Ok ()
-printNotes (row :: rest) = do
+printNote : Row -> <Stdout> Result DbError Unit
+printNote row = do
   line <- noteLine row
-  _ <- say line
-  printNotes rest
+  say line
 
--- The stars of a row, 0 for a row that does not hold an `Int` there.
-starsOf : Row -> Int
-starsOf row = resultOr 0 (getInt 0 row)
+-- The running total of the stars: a row that holds no `Int` there ends the sum
+-- with its error.
+addStars : Result DbError Int -> Row -> Result DbError Int
+addStars total row = do
+  sum <- total
+  stars <- getInt 0 row
+  Ok (sum + stars)
 
 -- The number of rows in `notes`.
 countNotes : Db p ->
@@ -71,13 +73,25 @@ countNotes db = do
   rows <- query db "SELECT count(*) FROM notes" []
   match rows
     [row] => getInt 0 row
-    _ => Ok 0
+    _ => Err (bindingError Internal "count(*) did not answer one row")
 
 -- What came of saving a note with no title.
 untitledLine : Result DbError Int -> String
 untitledLine (Ok _) = "a note without a title was saved"
 untitledLine (Err e) =
   "a note without a title: kind=\{debug e.kind} code=\{e.code} (\{e.message})"
+
+-- Saves a note with no title, which the table refuses.
+saveUntitled : Db p ->
+  <FFI "c/libc", FFI "c/sqlite3", FileRead p, FileWrite p> Result DbError Int
+saveUntitled db = exec
+  db
+  "INSERT INTO notes(id, title, stars) VALUES (?1, ?2, ?3)"
+  [
+    int 9,
+    Null,
+    int 1,
+  ]
 
 tour : Db p ->
   <FFI "c/libc", FFI "c/sqlite3", FileRead p, FileWrite p, Stdout> Result DbError Unit
@@ -86,16 +100,11 @@ tour db = do
   saved <- save db
   _ <- say "saved \{saved} notes"
   listing <- query db "SELECT id, title, body, stars FROM notes ORDER BY id" []
-  _ <- printNotes listing
-  total <- fold db "SELECT stars FROM notes" [] 0 (acc row => acc + starsOf row)
-  _ <- say "\{total} stars in total"
-  _ <- say
-    (untitledLine
-      (exec db "INSERT INTO notes(id, title, stars) VALUES (?1, ?2, ?3)" [
-        int 9,
-        Null,
-        int 1,
-      ]))
+  _ <- forEach printNote listing
+  total <- fold db "SELECT stars FROM notes" [] (Ok 0) addStars
+  stars <- total
+  _ <- say "\{stars} stars in total"
+  _ <- saveUntitled db |> untitledLine |> say
   remaining <- countNotes db
   say "still \{remaining} notes"
 

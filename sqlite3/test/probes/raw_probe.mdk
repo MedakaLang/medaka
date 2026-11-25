@@ -15,7 +15,7 @@ import i32 as I32
 import io.{getEnvOr}
 import lib.cmem.{peekBytes, peekCString, withCopy}
 import lib.raw.{
-  sqlite3BindBlob64, sqlite3BindDouble, sqlite3BindInt64, sqlite3BindNull,
+  c32, sqlite3BindBlob64, sqlite3BindDouble, sqlite3BindInt64, sqlite3BindNull,
   sqlite3BindParameterCount, sqlite3BindText64, sqlite3BindZeroblob,
   sqlite3BusyTimeout, sqlite3Changes64, sqlite3ClearBindings, sqlite3Close,
   sqlite3ColumnBlob, sqlite3ColumnBytes, sqlite3ColumnCount,
@@ -29,10 +29,8 @@ import lib.raw.{
   sqliteTransient, sqliteUtf8
 }
 import math.{isInfinite, isNaN}
+import test.value_gen.{patternByte}
 import u64 as U64
-
-c32 : Int -> I32
-c32 n = I32.truncate n
 
 -- An allocation failure aborts the probe: a refused allocation is not a row.
 must : Option a -> a
@@ -85,9 +83,6 @@ colString st i = decodeUtf8Lossy (colBytes st i)
 colType : Int -> Int -> <FFI "c/sqlite3"> Int
 colType st i = I32.toInt (sqlite3ColumnType st (c32 i))
 
-say : String -> <Stdout> Unit
-say s = println s
-
 -- # i64
 
 i64Values : List I64
@@ -109,7 +104,7 @@ bindAndStep st v =
 readI64Rows : Int -> <FFI "c/sqlite3", Stdout> Unit
 readI64Rows q =
   if sqlite3Step q == sqliteRow then
-    say "i64 row \{sqlite3ColumnInt64 q (c32 0)} type=\{colType q 0}"
+    println "i64 row \{sqlite3ColumnInt64 q (c32 0)} type=\{colType q 0}"
     readI64Rows q
 
 caseI64 : Unit -> <FFI "c/sqlite3", FFI "c/libc", Stdout> Unit
@@ -127,17 +122,17 @@ caseI64 () =
       db
       "SELECT count(*) FROM t WHERE v IN (9223372036854775807, -9223372036854775808, 4611686018427387904, -4611686018427387905, 0)"
   let _ = sqlite3Step m
-  say "i64 sqlmatch=\{sqlite3ColumnInt64 m (c32 0)}"
+  println "i64 sqlmatch=\{sqlite3ColumnInt64 m (c32 0)}"
   let _ = sqlite3Finalize m
   let lit =
     prepare
       db
       "SELECT 9223372036854775807, -9223372036854775808, 4611686018427387904"
   let _ = sqlite3Step lit
-  say
+  println
     "i64 literal \{sqlite3ColumnInt64 lit (c32 0)} \{sqlite3ColumnInt64 lit (c32 1)} \{sqlite3ColumnInt64 lit (c32 2)}"
   let _ = sqlite3Finalize lit
-  say "i64 close=\{I32.toInt (sqlite3Close db)}"
+  println "i64 close=\{I32.toInt (sqlite3Close db)}"
 
 -- # text
 
@@ -155,14 +150,14 @@ bindText st idx s =
 
 describeText : String -> Bytes -> <Stdout> Unit
 describeText label b =
-  say "text read \{label} bytes=\{toArray b} utf8=\{isSome (decodeUtf8 b)}"
+  println "text read \{label} bytes=\{toArray b} utf8=\{isSome (decodeUtf8 b)}"
 
 bindRow : Int -> String -> <FFI "c/sqlite3", FFI "c/libc", Stdout> Unit
 bindRow db s =
   let st = prepare db "SELECT hex(?1), typeof(?1), length(CAST(?1 AS BLOB))"
   let _ = bindText st 1 s
   let _ = sqlite3Step st
-  say
+  println
     "text bind hex=\{colString st 0} typeof=\{colString st 1} bytes=\{sqlite3ColumnInt64 st (c32 2)}"
   let _ = sqlite3Finalize st
   ()
@@ -176,18 +171,15 @@ caseText () =
   describeText "bad" (colBytes q 1)
   let mb = colBytes q 2
   describeText "mb" mb
-  say "text read mb equal=\{decodeUtf8 mb == Some "héllo"}"
+  println "text read mb equal=\{decodeUtf8 mb == Some "héllo"}"
   let _ = sqlite3Finalize q
   match decodeUtf8 (fromArrayAssumeByteDomain [|97, 0, 98|])
     Some withNul => bindRow db withNul
     None => panic "a NUL byte is valid UTF-8"
   bindRow db "héllo"
-  say "text close=\{I32.toInt (sqlite3Close db)}"
+  println "text close=\{I32.toInt (sqlite3Close db)}"
 
 -- # blob
-
-patternByte : Int -> Int
-patternByte i = bitAnd (i * 7 + 3) 255
 
 patternBytes : Int -> Bytes
 patternBytes n = fromArrayAssumeByteDomain (A.makeWith n patternByte)
@@ -221,7 +213,7 @@ blobRow label src =
   let p = sqlite3ColumnBlob q (c32 0)
   let n = I32.toInt (sqlite3ColumnBytes q (c32 0))
   let got = peekBytes p n
-  say
+  println
     "blob \{label} n=\{B.length src} bind=\{I32.toInt bindRc} type=\{kind} len=\{n} sqllen=\{sqlite3ColumnInt64 q (c32 1)} ok=\{got == src} head=\{colString q 2} tail=\{colString q 3}"
   let _ = sqlite3Finalize q
   let _ = sqlite3Close db
@@ -250,7 +242,7 @@ realRow db label x =
   let st = prepare db "SELECT ?1, typeof(?1)"
   let _ = sqlite3BindDouble st (c32 1) x
   let _ = sqlite3Step st
-  say
+  println
     "real \{label} type=\{colType st 0} sqltype=\{colString st 1} value=\{classify (sqlite3ColumnDouble st (c32 0))}"
   let _ = sqlite3Finalize st
   ()
@@ -261,7 +253,7 @@ realEq db literal x =
   let st = prepare db "SELECT ?1 = \{literal}"
   let _ = sqlite3BindDouble st (c32 1) x
   let _ = sqlite3Step st
-  say "real sql \{literal} equal=\{sqlite3ColumnInt64 st (c32 0)}"
+  println "real sql \{literal} equal=\{sqlite3ColumnInt64 st (c32 0)}"
   let _ = sqlite3Finalize st
   ()
 
@@ -276,7 +268,7 @@ caseReal () =
   realRow db "nan" (0.0 / 0.0)
   realEq db "9e999" inf
   realEq db "-9e999" (0.0 - inf)
-  say "real close=\{I32.toInt (sqlite3Close db)}"
+  println "real close=\{I32.toInt (sqlite3Close db)}"
 
 -- # ctl
 
@@ -285,7 +277,7 @@ flag n = n /= c32 0
 
 ctlMeta : Unit -> <FFI "c/sqlite3", Stdout> Unit
 ctlMeta () =
-  say
+  println
     "ctl meta version=\{sqlite3Libversion ()} number=\{I32.toInt (sqlite3LibversionNumber ())} sourceid=\{sqlite3Sourceid ()} errstr0=\{sqlite3Errstr (c32 0)} errstr19=\{sqlite3Errstr (c32 19)}"
 
 ctlLimit : Int -> <FFI "c/sqlite3", Stdout> Unit
@@ -294,7 +286,7 @@ ctlLimit db =
   let old = sqlite3Limit db sqliteLimitAttached (c32 0)
   let now = sqlite3Limit db sqliteLimitAttached (c32 (-1))
   let invalid = sqlite3Limit db (c32 9999) (c32 (-1))
-  say
+  println
     "ctl limit attached=\{I32.toInt before} set0=\{I32.toInt old} now=\{I32.toInt now} invalid=\{I32.toInt invalid}"
 
 errmsgOf : Int -> <FFI "c/sqlite3", FFI "c/libc"> String
@@ -309,13 +301,13 @@ ctlErrors db =
         n) bad [|
         0,
       |]))
-  say
+  println
     "ctl err syntax rc=\{I32.toInt rc} ext=\{I32.toInt (sqlite3ExtendedErrcode db)} msg=\{errmsgOf db}"
   run db "CREATE TABLE u(a UNIQUE)"
   run db "INSERT INTO u VALUES (1)"
   let dup = prepare db "INSERT INTO u VALUES (1)"
   let step = sqlite3Step dup
-  say
+  println
     "ctl err unique rc=\{I32.toInt step} ext=\{I32.toInt (sqlite3ExtendedErrcode db)} msg=\{errmsgOf db}"
   let _ = sqlite3Finalize dup
   ()
@@ -327,25 +319,30 @@ readonlyOf db sql =
   let _ = sqlite3Finalize st
   r
 
+-- The name of column `i` of a statement.
+columnName : Int -> Int -> <FFI "c/sqlite3", FFI "c/libc"> String
+columnName st i = sqlite3ColumnName st (c32 i) |> peekCString |> decodeUtf8Lossy
+
 ctlStmt : Int -> <FFI "c/sqlite3", FFI "c/libc", Stdout> Unit
 ctlStmt db =
   run db "CREATE TABLE t(a INTEGER, b TEXT)"
   let ins = prepare db "INSERT INTO t VALUES (?1, ?2)"
-  say "ctl stmt params=\{I32.toInt (sqlite3BindParameterCount ins)}"
+  println "ctl stmt params=\{I32.toInt (sqlite3BindParameterCount ins)}"
   let _ = sqlite3Finalize ins
   run db "INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c')"
-  say "ctl changes=\{sqlite3Changes64 db} rowid=\{sqlite3LastInsertRowid db}"
+  println
+    "ctl changes=\{sqlite3Changes64 db} rowid=\{sqlite3LastInsertRowid db}"
   let q = prepare db "SELECT a AS x, b FROM t"
-  let names = decodeUtf8Lossy (peekCString (sqlite3ColumnName q (c32 0)))
-  let names2 = decodeUtf8Lossy (peekCString (sqlite3ColumnName q (c32 1)))
-  say
+  let names = columnName q 0
+  let names2 = columnName q 1
+  println
     "ctl cols=\{I32.toInt (sqlite3ColumnCount q)} name0=\{names} name1=\{names2}"
   let _ = sqlite3Step q
   let _ = sqlite3Step q
-  say
+  println
     "ctl clear=\{I32.toInt (sqlite3ClearBindings q)} reset=\{I32.toInt (sqlite3Reset q)}"
   let _ = sqlite3Finalize q
-  say
+  println
     "ctl readonly select=\{readonlyOf db "SELECT 1"} insert=\{readonlyOf db "INSERT INTO t VALUES (9, 'z')"} begin=\{readonlyOf db "BEGIN"} beginImmediate=\{readonlyOf db "BEGIN IMMEDIATE"} attach=\{readonlyOf db "ATTACH ':memory:' AS o"}"
 
 ctlTx : Int -> <FFI "c/sqlite3", FFI "c/libc", Stdout> Unit
@@ -355,8 +352,8 @@ ctlTx db =
   let inside = flag (sqlite3GetAutocommit db)
   run db "COMMIT"
   let after = flag (sqlite3GetAutocommit db)
-  say "ctl autocommit before=\{before} inside=\{inside} after=\{after}"
-  say "ctl busy=\{I32.toInt (sqlite3BusyTimeout db (c32 100))}"
+  println "ctl autocommit before=\{before} inside=\{inside} after=\{after}"
+  println "ctl busy=\{I32.toInt (sqlite3BusyTimeout db (c32 100))}"
 
 ctlTail : Int -> <FFI "c/sqlite3", FFI "c/libc", Stdout> Unit
 ctlTail db =
@@ -368,14 +365,14 @@ ctlTail db =
         let _ = sqlite3PrepareV2 db p (c32 n) out tail
         let _ = sqlite3Finalize out[0]
         tail[0] - p))
-  say "ctl tail offset=\{off}"
+  println "ctl tail offset=\{off}"
 
 ctlBindNull : Int -> <FFI "c/sqlite3", FFI "c/libc", Stdout> Unit
 ctlBindNull db =
   let st = prepare db "SELECT typeof(?1)"
   let rc = sqlite3BindNull st (c32 1)
   let _ = sqlite3Step st
-  say "ctl bindnull rc=\{I32.toInt rc} typeof=\{colString st 0}"
+  println "ctl bindnull rc=\{I32.toInt rc} typeof=\{colString st 0}"
   let _ = sqlite3Finalize st
   ()
 
@@ -389,7 +386,7 @@ caseCtl () =
   ctlTail db
   ctlBindNull db
   ctlLimit db
-  say "ctl close=\{I32.toInt (sqlite3Close db)}"
+  println "ctl close=\{I32.toInt (sqlite3Close db)}"
 
 runCase : String -> <FFI "c/sqlite3", FFI "c/libc", Stdout> Unit
 runCase "i64" = caseI64 ()
@@ -397,7 +394,7 @@ runCase "text" = caseText ()
 runCase "blob" = caseBlob ()
 runCase "real" = caseReal ()
 runCase "ctl" = caseCtl ()
-runCase other = say "unknown case \{other}"
+runCase other = println "unknown case \{other}"
 
 main : <Stdout, Env "PROBE_CASE", FFI "c/sqlite3", FFI "c/libc"> Unit
 main = runCase (getEnvOr "PROBE_CASE" "")

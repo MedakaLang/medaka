@@ -40,7 +40,7 @@ import i64 as I64
 import lib.cmem.{peekBytes, peekCString, withCopy}
 import lib.error.{DbError, ErrorKind(..), bindingError, fromCode}
 import lib.raw.{
-  sqlite3BindBlob64, sqlite3BindDouble, sqlite3BindInt64, sqlite3BindNull,
+  c32, sqlite3BindBlob64, sqlite3BindDouble, sqlite3BindInt64, sqlite3BindNull,
   sqlite3BindParameterCount, sqlite3BindText64, sqlite3BindZeroblob,
   sqlite3BusyTimeout, sqlite3Changes64, sqlite3Close, sqlite3ColumnBlob,
   sqlite3ColumnBytes, sqlite3ColumnCount, sqlite3ColumnDouble,
@@ -89,9 +89,6 @@ transactionDiscardedError =
 
 noMemError : DbError
 noMemError = bindingError NoMem "sqlite3_malloc64 could not allocate"
-
-c32 : Int -> I32
-c32 n = I32.truncate n
 
 -- The error of the failed call that answered `rc` on `conn`, read at once:
 -- the extended result code and the message (decoded lossily; the kind
