@@ -1,0 +1,5 @@
+import csv.{parse}
+
+-- A user module named like the stdlib's csv. `medaka build` takes the user's
+-- module; a program against the package refuses to take a package module's name.
+main = println (display (parse "a,b"))
