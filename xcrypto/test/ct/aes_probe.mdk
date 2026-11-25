@@ -42,8 +42,7 @@ secretBytes seed n =
 -- | The value of an `Ok`; an `Err` here would be the probe's own bug, and
 -- its tag is public.
 unwrap : Result Refusal a -> a
-unwrap (Ok v) = v
-unwrap (Err e) = panic "aes_probe: \{e}"
+unwrap result = resultOrPanic "aes_probe" result
 
 -- | The taint of the first and last byte of a non-empty `out`, then its hex
 -- declassified.
