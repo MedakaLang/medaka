@@ -122,9 +122,9 @@ deeper than this measured ~75% rework.
    `oversize.golden` and a header reason (law A8). Record
    `make arch-census` at cut; wrap-up diffs against it
    (`compiler/ARCHITECTURE-PLAYBOOK.md` §10).
-   **If the sprint belongs to a family in `.claude/dossier/sprint-families.md`**
-   (a visibility or move migration, a §7 criterion that demands dead-code
-   deletion), read that section before writing the contract.
+   **If the sprint belongs to a family in `.claude/dossier/sprint-families.md`**,
+   read the section whose heading names your kind of work, or add one at
+   retro, before writing the contract.
 4. **Acceptance shape** — how we'll know it worked ("a `test` case in
    `<module>_test.mdk`", "a `kind = "native"` gate-test row", "IR
    byte-identical"), not exact commands. Pick the vehicle with the
