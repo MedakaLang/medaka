@@ -1,5 +1,5 @@
 # META
-source_lines=1708
+source_lines=1733
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -15,6 +15,7 @@ stages=DESUGAR,MARK
 import support.stage_count.{stageBump}
 import frontend.ast.{
   patHasOr,
+  patBoundNames,
   patHasAnnot,
   firstTyLoc,
   noDeclLoc,
@@ -337,14 +338,38 @@ fallthrough : Expr
 fallthrough = EApp (EVar fallthroughName) (ELit LUnit)
 
 armChain : List Guard -> Expr -> Expr -> Expr
-armChain quals0 body els = go quals0
+armChain quals body els =
+  guardChain (mentionsAny (fallthroughScopers quals) els) quals body els
+
+-- The names bound by a non-or guard-bind that later qualifiers follow: the
+-- default chain copies `els` inside that pattern's scope.  A last qualifier's
+-- pattern has no `els` copy under it, and an or-pattern keeps its guards on
+-- its arm already.
+fallthroughScopers : List Guard -> List String
+fallthroughScopers [] = []
+fallthroughScopers [_] = []
+fallthroughScopers ((GBind p _) :: rest)
+  | patHasOr p = []
+  | otherwise = patBoundNames p ++ fallthroughScopers rest
+fallthroughScopers ((GBool _) :: rest) = fallthroughScopers rest
+
+mentionsAny : List String -> Expr -> Bool
+mentionsAny [] _ = False
+mentionsAny names (EVar n) = contains n names
+mentionsAny names e = any (mentionsAny names) (childExprs e)
+
+guardChain : Bool -> List Guard -> Expr -> Expr -> Expr
+guardChain onArm quals0 body els = go quals0
   where
     go [] = body
     go ((GBool e) :: qs) = EIf e (go qs) els
-    -- A guard-bind through an or-pattern keeps the guards after it on its match
-    -- arm, so a later guard that fails under one alternative re-tries the next.
+    -- Keeping the guards after a guard-bind on its match arm serves two ends: a
+    -- later guard that fails under an or-pattern re-tries the next alternative,
+    -- and no copy of `els` sits inside the pattern's scope, where a binder
+    -- spelling a name free in `els` would capture it (`onArm`).
     go ((GBind p e) :: qs)
-      | patHasOr p = eraseMatchAnnots e [Arm p qs body, Arm PWild [] els]
+      | onArm || patHasOr p =
+        eraseMatchAnnots e [Arm p qs body, Arm PWild [] els]
       | otherwise = eraseMatchAnnots e [Arm p [] (go qs), Arm PWild [] els]
 
 -- ── Pattern annotations ───────────────────────────────────────────────────
@@ -1713,7 +1738,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "patHasOr" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "mapFunClause" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" false) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "mapFunClause" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" false) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
@@ -1830,7 +1855,18 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "fallthrough" (TyCon "Expr"))
 (DFunDef false "fallthrough" () (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "fallthroughName"))) (EApp (EVar "ELit") (EVar "LUnit"))))
 (DTypeSig false "armChain" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
-(DFunDef false "armChain" ((PVar "quals0") (PVar "body") (PVar "els")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "body")) (clause ((PCons (PCon "GBool" (PVar "e")) (PVar "qs"))) (EApp (EApp (EApp (EVar "EIf") (EVar "e")) (EApp (EVar "go") (EVar "qs"))) (EVar "els"))) (clause ((PCons (PCon "GBind" (PVar "p") (PVar "e")) (PVar "qs"))) (EIf (EApp (EVar "patHasOr") (EVar "p")) (EApp (EApp (EVar "eraseMatchAnnots") (EVar "e")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "p")) (EVar "qs")) (EVar "body")) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EVar "els")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "eraseMatchAnnots") (EVar "e")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "p")) (EListLit)) (EApp (EVar "go") (EVar "qs"))) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EVar "els")))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EVar "go") (EVar "quals0"))))
+(DFunDef false "armChain" ((PVar "quals") (PVar "body") (PVar "els")) (EApp (EApp (EApp (EApp (EVar "guardChain") (EApp (EApp (EVar "mentionsAny") (EApp (EVar "fallthroughScopers") (EVar "quals"))) (EVar "els"))) (EVar "quals")) (EVar "body")) (EVar "els")))
+(DTypeSig false "fallthroughScopers" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "fallthroughScopers" ((PList)) (EListLit))
+(DFunDef false "fallthroughScopers" ((PList PWild)) (EListLit))
+(DFunDef false "fallthroughScopers" ((PCons (PCon "GBind" (PVar "p") PWild) (PVar "rest"))) (EIf (EApp (EVar "patHasOr") (EVar "p")) (EListLit) (EIf (EVar "otherwise") (EBinOp "++" (EApp (EVar "patBoundNames") (EVar "p")) (EApp (EVar "fallthroughScopers") (EVar "rest"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "fallthroughScopers" ((PCons (PCon "GBool" PWild) (PVar "rest"))) (EApp (EVar "fallthroughScopers") (EVar "rest")))
+(DTypeSig false "mentionsAny" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "mentionsAny" ((PList) PWild) (EVar "False"))
+(DFunDef false "mentionsAny" ((PVar "names") (PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "names")))
+(DFunDef false "mentionsAny" ((PVar "names") (PVar "e")) (EApp (EApp (EVar "any") (EApp (EVar "mentionsAny") (EVar "names"))) (EApp (EVar "childExprs") (EVar "e"))))
+(DTypeSig false "guardChain" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr"))))))
+(DFunDef false "guardChain" ((PVar "onArm") (PVar "quals0") (PVar "body") (PVar "els")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "body")) (clause ((PCons (PCon "GBool" (PVar "e")) (PVar "qs"))) (EApp (EApp (EApp (EVar "EIf") (EVar "e")) (EApp (EVar "go") (EVar "qs"))) (EVar "els"))) (clause ((PCons (PCon "GBind" (PVar "p") (PVar "e")) (PVar "qs"))) (EIf (EBinOp "||" (EVar "onArm") (EApp (EVar "patHasOr") (EVar "p"))) (EApp (EApp (EVar "eraseMatchAnnots") (EVar "e")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "p")) (EVar "qs")) (EVar "body")) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EVar "els")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "eraseMatchAnnots") (EVar "e")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "p")) (EListLit)) (EApp (EVar "go") (EVar "qs"))) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EVar "els")))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EVar "go") (EVar "quals0"))))
 (DTypeSig false "eraseLamAnnots" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "eraseLamAnnots" ((PVar "ps") (PVar "body")) (EBlock (DoLet false false (PTuple (PVar "ps2") (PVar "checks") PWild) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "ELam") (EVar "ps2")) (EApp (EApp (EVar "annotChecks") (EVar "checks")) (EVar "body"))))))
 (DTypeSig false "eraseMatchAnnots" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Expr"))))
@@ -2327,7 +2363,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "patHasOr" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "mapFunClause" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" false) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "mapFunClause" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" false) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
@@ -2444,7 +2480,18 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "fallthrough" (TyCon "Expr"))
 (DFunDef false "fallthrough" () (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "fallthroughName"))) (EApp (EVar "ELit") (EVar "LUnit"))))
 (DTypeSig false "armChain" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
-(DFunDef false "armChain" ((PVar "quals0") (PVar "body") (PVar "els")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "body")) (clause ((PCons (PCon "GBool" (PVar "e")) (PVar "qs"))) (EApp (EApp (EApp (EVar "EIf") (EVar "e")) (EApp (EVar "go") (EVar "qs"))) (EVar "els"))) (clause ((PCons (PCon "GBind" (PVar "p") (PVar "e")) (PVar "qs"))) (EIf (EApp (EVar "patHasOr") (EVar "p")) (EApp (EApp (EVar "eraseMatchAnnots") (EVar "e")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "p")) (EVar "qs")) (EVar "body")) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EVar "els")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "eraseMatchAnnots") (EVar "e")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "p")) (EListLit)) (EApp (EVar "go") (EVar "qs"))) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EVar "els")))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EVar "go") (EVar "quals0"))))
+(DFunDef false "armChain" ((PVar "quals") (PVar "body") (PVar "els")) (EApp (EApp (EApp (EApp (EVar "guardChain") (EApp (EApp (EVar "mentionsAny") (EApp (EVar "fallthroughScopers") (EVar "quals"))) (EVar "els"))) (EVar "quals")) (EVar "body")) (EVar "els")))
+(DTypeSig false "fallthroughScopers" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "fallthroughScopers" ((PList)) (EListLit))
+(DFunDef false "fallthroughScopers" ((PList PWild)) (EListLit))
+(DFunDef false "fallthroughScopers" ((PCons (PCon "GBind" (PVar "p") PWild) (PVar "rest"))) (EIf (EApp (EVar "patHasOr") (EVar "p")) (EListLit) (EIf (EVar "otherwise") (EBinOp "++" (EApp (EVar "patBoundNames") (EVar "p")) (EApp (EVar "fallthroughScopers") (EVar "rest"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "fallthroughScopers" ((PCons (PCon "GBool" PWild) (PVar "rest"))) (EApp (EVar "fallthroughScopers") (EVar "rest")))
+(DTypeSig false "mentionsAny" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "mentionsAny" ((PList) PWild) (EVar "False"))
+(DFunDef false "mentionsAny" ((PVar "names") (PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "names")))
+(DFunDef false "mentionsAny" ((PVar "names") (PVar "e")) (EApp (EApp (EDictApp "any") (EApp (EVar "mentionsAny") (EVar "names"))) (EApp (EVar "childExprs") (EVar "e"))))
+(DTypeSig false "guardChain" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr"))))))
+(DFunDef false "guardChain" ((PVar "onArm") (PVar "quals0") (PVar "body") (PVar "els")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "body")) (clause ((PCons (PCon "GBool" (PVar "e")) (PVar "qs"))) (EApp (EApp (EApp (EVar "EIf") (EVar "e")) (EApp (EVar "go") (EVar "qs"))) (EVar "els"))) (clause ((PCons (PCon "GBind" (PVar "p") (PVar "e")) (PVar "qs"))) (EIf (EBinOp "||" (EVar "onArm") (EApp (EVar "patHasOr") (EVar "p"))) (EApp (EApp (EVar "eraseMatchAnnots") (EVar "e")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "p")) (EVar "qs")) (EVar "body")) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EVar "els")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "eraseMatchAnnots") (EVar "e")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "p")) (EListLit)) (EApp (EVar "go") (EVar "qs"))) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EVar "els")))) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (EApp (EVar "go") (EVar "quals0"))))
 (DTypeSig false "eraseLamAnnots" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "eraseLamAnnots" ((PVar "ps") (PVar "body")) (EBlock (DoLet false false (PTuple (PVar "ps2") (PVar "checks") PWild) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "ELam") (EVar "ps2")) (EApp (EApp (EVar "annotChecks") (EVar "checks")) (EVar "body"))))))
 (DTypeSig false "eraseMatchAnnots" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Expr"))))

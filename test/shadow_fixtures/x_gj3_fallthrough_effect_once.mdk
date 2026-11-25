@@ -1,0 +1,12 @@
+-- L1/L2: the fall-through runs once (one "fell through"), and its `y` is the top-level 10, not the 5 bound by `Some y <-`
+y : Int
+y = 10
+
+f : Option Int -> <Stdout> Int
+f x
+  | Some y <- x, y > 100 = y
+  | otherwise =
+    println "fell through"
+    y
+
+main = println (f (Some 5))

@@ -1,0 +1,23 @@
+-- L1/L2: the fall-through `y` is the top-level Float (2.5) in `f` and the parameter Float (7.5) in `g`, never the Int bound by `Some y <-`; `h` has the Int top-level `y` and a Float pattern binder
+y : Float
+y = 2.5
+
+f : Option Int -> Float
+f x
+  | Some y <- x, y > 100 = 0.0
+  | otherwise = y
+
+g : Float -> Option Int -> Float
+g y x
+  | Some y <- x, y > 100 = 0.0
+  | otherwise = y
+
+h : Int -> Option Float -> Int
+h y x
+  | Some y <- x, y > 100.0 = 0
+  | otherwise = y
+
+main =
+  println (f (Some 5))
+  println (g 7.5 (Some 5))
+  println (h 4 (Some 5.5))

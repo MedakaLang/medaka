@@ -1,0 +1,10 @@
+-- L1/L2: the `otherwise` arm sees the top-level `y` (10); the `y` bound by `Some y <-` scopes over the later qualifiers and the body only
+y : Int
+y = 10
+
+f : Option Int -> Int
+f x
+  | Some y <- x, y > 100 = y
+  | otherwise = y
+
+main = println (f (Some 5))

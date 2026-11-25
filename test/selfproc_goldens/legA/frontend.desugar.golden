@@ -63,6 +63,7 @@ expandDecl : Decl -> List Decl
 exprLoc : Expr -> Option Loc
 exprSpanLoc : Expr -> Option Loc
 fallthrough : Expr
+fallthroughScopers : List Guard -> List String
 fieldAnnotsOut : List RecPatField -> Int -> (List RecPatField, List Expr, Int)
 firstDoStmtLoc : List DoStmt -> Option Loc
 foldlMethods : (Map String IfaceMethod, List String) -> List IfaceMethod -> (Map String IfaceMethod, List String)
@@ -73,6 +74,7 @@ genVarsGo : String -> Int -> Int -> List String
 genericArm : Variant -> Arm
 genericRFields : List Field -> List String -> List Expr
 genericRep : String -> ConPayload -> List String -> Expr
+guardChain : Bool -> List Guard -> Expr -> Expr -> Expr
 guardHasAnnot : Guard -> Bool
 guardsAnnotsOut : List Guard -> Int -> List Guard
 guardsToCore : List GuardArm -> Expr
@@ -107,6 +109,7 @@ mapKids : (Expr -> Expr) -> Expr -> Expr
 mapKv : (Expr -> Expr) -> (Expr, Expr) -> (Expr, Expr)
 mapLetBind : (Expr -> Expr) -> LetBind -> LetBind
 mapProg : (Expr -> Expr) -> List Decl -> List Decl
+mentionsAny : List String -> Expr -> Bool
 mergeIfaceDecl : Decl -> Decl
 mergeIfaceDefaults : List Decl -> List Decl
 mergeIfaceMethods : List IfaceMethod -> List IfaceMethod
