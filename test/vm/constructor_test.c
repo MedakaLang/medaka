@@ -26,7 +26,7 @@ static void function(object *o, const unsigned char *code, size_t len) {
 }
 static object fixture(const char *type, const char *ctor, unsigned ordinal, unsigned arity, unsigned mode) {
   object o = {{'M','D','K','B'}, 4, 0, 0, 0, 0, 0, 0, 0, 0};
-  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION); name(&o, "m");
+  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION); name(&o, "m"); byte(&o, 0); word(&o, 0);
   word(&o, 2); numeric(&o, 42); byte(&o, 5); o.ctor_constant = o.n; word(&o, 1);
   prefix(&o, type, ctor, ordinal, arity);
   unsigned char code[32]; size_t n = 0;
@@ -62,7 +62,7 @@ static int run(object o, mdk_vm_word expected_header, unsigned arity, unsigned m
 
 static object switch_fixture(unsigned arity, int duplicate) {
   object o = {{'M','D','K','B'}, 4, 0, 0, 0, 0, 0, 0, 0, 0};
-  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION); name(&o, "m");
+  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION); name(&o, "m"); byte(&o, 0); word(&o, 0);
   word(&o, 5); numeric(&o, 42); byte(&o, 5); word(&o, 1);
   byte(&o, 6); word(&o, duplicate ? 2 : 1); word(&o, 1); word(&o, arity ? 19 : 14);
   if (duplicate) { word(&o, 4); word(&o, arity ? 19 : 14); }
@@ -82,7 +82,7 @@ static object switch_fixture(unsigned arity, int duplicate) {
 static object definitions(unsigned mode) {
   object o = {{'M','D','K','B'}, 4, 0, 0, 0, 0, 0, 0, 0, 0};
   word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
-  name(&o, mode == 8 ? "core" : "m");
+  name(&o, mode == 8 ? "core" : "m"); byte(&o, 0); word(&o, 0);
   word(&o, 1); numeric(&o, 42);
   word(&o, 4);
   byte(&o, 10); name(&o, mode == 7 ? "other" : mode == 8 ? "core" : "m");
@@ -101,7 +101,7 @@ static object definitions(unsigned mode) {
 static int builder_projection(void) {
   object o = {{'M','D','K','B'}, 4, 0, 0, 0, 0, 0, 0, 0, 0};
   word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION);
-  word(&o, MDK_ABI_VERSION); name(&o, "m"); word(&o, 0);
+  word(&o, MDK_ABI_VERSION); name(&o, "m"); byte(&o, 0); word(&o, 0); word(&o, 0);
   prefix(&o, "Local", "Token", 0, 3);
   const unsigned char code[] = {
     MDK_BC_LIST_BUILDER_NEW, MDK_BC_FIELD_GET, 0, 0, 0, 0, MDK_BC_RETURN,

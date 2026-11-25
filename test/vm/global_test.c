@@ -29,7 +29,7 @@ static void function(object *o, char name, const unsigned char *code, size_t n) 
 static object fixture(const unsigned char *init, size_t n) {
   object o = {{'M', 'D', 'K', 'B'}, 4, 0, 0, 0, 0, 0};
   word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
-  word(&o, 1); byte(&o, 'm');
+  word(&o, 1); byte(&o, 'm'); byte(&o, 0); word(&o, 0);
   word(&o, 2); byte(&o, 0); byte(&o, 0); word(&o, 42); word(&o, 0); byte(&o, 4);
   word(&o, 3);
   byte(&o, 6); word(&o, 1); byte(&o, 'a');

@@ -38,7 +38,7 @@ static object fixture(void) {
   object o = {{'M','D','K','B'}, 4};
   function_number = 0;
   word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
-  text(&o, "m");
+  text(&o, "m"); byte(&o, 0); word(&o, 0);
   word(&o, 2); /* Int constants 0 and 1 */
   for (unsigned i = 0; i < 2; ++i) { byte(&o, 0); byte(&o, 0); word(&o, i); word(&o, 0); }
   word(&o, 2); /* validated extern and self-function references */

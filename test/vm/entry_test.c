@@ -25,7 +25,7 @@ static long long fixture(int tuple) {
   size_t at = 4;
   word(bytes, &at, MDK_BCO_FORMAT_VERSION); word(bytes, &at, MDK_BC_ISA_VERSION);
   word(bytes, &at, MDK_ABI_VERSION);
-  word(bytes, &at, 1); bytes[at++] = 'm';
+  word(bytes, &at, 1); bytes[at++] = 'm'; bytes[at++] = 0; word(bytes, &at, 0);
   word(bytes, &at, 1); bytes[at++] = 0; bytes[at++] = 0;
   word(bytes, &at, 42); word(bytes, &at, 0);
   word(bytes, &at, 0);
@@ -47,7 +47,7 @@ static long long scalar_fixture(unsigned number_kind, uint64_t bits, const char 
   size_t at = 4;
   word(bytes, &at, MDK_BCO_FORMAT_VERSION); word(bytes, &at, MDK_BC_ISA_VERSION);
   word(bytes, &at, MDK_ABI_VERSION);
-  word(bytes, &at, 1); bytes[at++] = 'm';
+  word(bytes, &at, 1); bytes[at++] = 'm'; bytes[at++] = 0; word(bytes, &at, 0);
   word(bytes, &at, 1);
   if (text) {
     bytes[at++] = 1; word(bytes, &at, (uint32_t)length);
@@ -167,7 +167,7 @@ static long long args_fixture(unsigned mode) {
   unsigned char bytes[512] = {'M', 'D', 'K', 'B'};
   size_t at = 4;
   word(bytes, &at, MDK_BCO_FORMAT_VERSION); word(bytes, &at, MDK_BC_ISA_VERSION);
-  word(bytes, &at, MDK_ABI_VERSION); word(bytes, &at, 1); bytes[at++] = 'm';
+  word(bytes, &at, MDK_ABI_VERSION); word(bytes, &at, 1); bytes[at++] = 'm'; bytes[at++] = 0; word(bytes, &at, 0);
   word(bytes, &at, 1); bytes[at++] = 4; /* Unit constant */
   word(bytes, &at, 2);
   bytes[at++] = 2; word(bytes, &at, 4); memcpy(bytes + at, "args", 4); at += 4;

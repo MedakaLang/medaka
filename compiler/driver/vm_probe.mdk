@@ -395,6 +395,7 @@ buildAndRunSplit root dir optLevel nativeText bytes entry kind arguments = do
           "closure",
           "native",
           "exports",
+          "package",
           "budget",
           "apply",
           "number",
