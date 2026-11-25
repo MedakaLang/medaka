@@ -135,7 +135,9 @@ twin of each for NULL.
 - INTEGER is 64 bits both ways (`Integer I64`); `getInt` answers an `Int` or a
   `Mismatch` naming `getI64`, never a wrapped number.
 - REAL is a `Float`; a NaN is refused before the call (`Mismatch`), since
-  SQLite would store NULL for it. The infinities and -0.0 round-trip.
+  SQLite would store NULL for it. The infinities round-trip, and so does -0.0
+  in an untyped column or through a bare `SELECT ?1`; a column declared REAL
+  reads it back as `0.0` (see the limits below).
 - TEXT is read by pointer and byte length and decoded strictly: an embedded
   NUL is kept, `""` is not NULL, and text that is not UTF-8 is `Mismatch`
   (select `CAST(x AS BLOB)` to read its bytes).
@@ -177,7 +179,8 @@ instead of a C call:
 | the empty path; a `file:` path; a path with a NUL byte; a path whose last component is empty, `.` or `..` | `Unsupported` |
 | SQL text naming `temp_store_directory` or `data_store_directory` (the temporary-file directory is process-wide) | `Unsupported` |
 | a library older than the floor (3.37.0), at `open` | `Unsupported` |
-| a path through a symbolic link, a missing directory or a directory | `CantOpen` (SQLite's, with `NOFOLLOW` set) |
+| a path through a symbolic link or a missing directory; a directory given to `open` or `withDb` | `CantOpen` (SQLite's, with `NOFOLLOW` set) |
+| a directory given to `openReadOnly` | `IoError` (266, "disk I/O error"; the shell's `-readonly` says the same) |
 | a write through a read-only handle, or by a `fold` callback | `ReadOnly` |
 
 ## Effect rows and their reach
@@ -278,7 +281,9 @@ These are stated limits, each measured where a number is given.
   discarded (`ROLLBACK`) as the statement the body ran said. After an `Err`
   the body's error is answered and no ROLLBACK is run. A body that ends the
   transaction and begins another cannot be told from an ordinary one; its
-  second transaction is committed. Leave the commit to `transaction`.
+  second transaction is committed. A body that ends the transaction and then
+  closes the handle is the same case, with the same answer. Leave the commit
+  to `transaction`.
 - **-0.0 in a REAL column reads back as `0.0`.** That is SQLite's REAL
   affinity (the shell does the same); in an untyped column, or through
   `SELECT ?1`, the sign is kept.
@@ -308,7 +313,8 @@ Both refusals are pinned by rows of the `demo_test` runner, not lifted.
 ## Version floor and platforms
 
 SQLite 3.37.0 or newer (`sqlite3_changes64`); the binding refuses an older
-library at `open` with `Unsupported`. Tested with 3.46.1, the Debian 13
+library at `open` with `Unsupported`; only installing a newer system library
+fixes that, since a built program loads the system copy at run time. Tested with 3.46.1, the Debian 13
 package (built `USE_URI`, `ENABLE_LOAD_EXTENSION` and `ENABLE_FTS3_TOKENIZER`,
 which the limits above account for). Linux x86_64 is measured; arm64 and macOS
 are untested (`make vendor` finds the library with `ldconfig -p`, which is

@@ -341,7 +341,7 @@ openConnection flags path = match pathRefusal path
       Err
         (bindingError
           Unsupported
-          "the SQLite library is older than \{minLibraryVersion}; install \{minLibraryVersion} or newer, or pass SQLITE3_LIB to `make vendor`")
+          "the SQLite library is older than \{minLibraryVersion}; install \{minLibraryVersion} or newer")
     else
       openFile flags path
 
@@ -951,7 +951,9 @@ finishTransaction : Db p ->
   <FFI "c/sqlite3", FFI "c/libc"> Result DbError a
 finishTransaction db (Err e) = Err (withRollbackNote e (rollbackOpen db))
 finishTransaction db (Ok a) =
-  if isOpen db && not (inTransaction db) then
+  -- `close` refuses while a transaction is open, so a closed handle proves
+  -- the body ended the transaction itself before closing.
+  if not (inTransaction db) then
     Err transactionEndedError
   else match commit db
     Ok _ => Ok a
@@ -1036,7 +1038,8 @@ fold db sql params init f =
 
    A body that ends the transaction itself (`COMMIT`, `END` or `ROLLBACK`)
    gets `Misuse` after an `Ok`, and no COMMIT is run: its writes are committed
-   or discarded as the statement it ran said, and the message says that. After
+   or discarded as the statement it ran said, and the message says that. A body
+   that then also closes the handle is the same case. After
    an `Err` the body's error is answered and no ROLLBACK is run. A body that
    ends the transaction and begins another leaves the handle in one, which is
    committed: the call cannot tell it from an ordinary body. -}
