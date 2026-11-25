@@ -1,0 +1,1074 @@
+{- | The safe layer over `lib.raw`: connections, statements with values and
+   transactions.
+
+   A `Db p` is a path and a `Ref` holding the connection pointer; `p` is the
+   path itself as an authority index, so every operation's effect row names the
+   file it can touch. The type is abstract and `close` zeroes the `Ref`, so a
+   forged or stale pointer never reaches C: every entry reads the `Ref` first
+   and answers `Misuse` on a closed handle without a call into C. A program
+   that never closes a handle leaks its connection (nothing finalizes it).
+
+   No statement pointer outlives the call that prepared it. SQL text is copied
+   into a `sqlite3_malloc64` buffer with a terminating NUL, so the tail offset
+   sqlite3_prepare_v2 reports is exact in bytes, and every statement is
+   finalized on every path. A failing C call's error is read at once, before
+   any other call on the connection.
+
+   Other files are reachable only by the named path: the attached-database
+   limit is 0, which refuses `ATTACH`, `VACUUM INTO` and plain `VACUUM` (all
+   three attach a database); `vacuum` raises it for its own statement and
+   restores it on both outcomes. The empty path (a private temporary
+   database), a `file:` path (the system library accepts URIs), a path with a
+   NUL byte (C would stop at it) and a path ending in a slash, `.` or `..`
+   (SQLite opens the file before it, which the effect row does not name) are
+   refused, and a path through a symbolic link is refused by the open flags.
+   SQL text is program code: this bounds the files a statement can name, it
+   does not make untrusted SQL safe.
+
+   A statement call takes one statement, binds its parameters, and decodes
+   every column of a row into a `Value` before the next step, reading a text or
+   blob pointer first and its byte count second. A `query` or `fold` runs only a
+   statement SQLite calls read-only that returns columns, so the effect row of
+   each entry is what it can do to the file.
+
+   Native builds only: `medaka run` and the wasm target call no foreign code. -}
+
+import array as A
+import bytes.{Bytes, decodeUtf8Lossy, encodeUtf8, fromArrayAssumeByteDomain}
+import bytes as B
+import i32 as I32
+import i64 as I64
+import lib.cmem.{peekBytes, peekCString, withCopy}
+import lib.error.{DbError, ErrorKind(..), bindingError, fromCode}
+import lib.raw.{
+  c32, orFlags, sqliteBlob, sqlite3BindBlob64, sqlite3BindDouble,
+  sqlite3BindInt64, sqlite3BindNull, sqlite3BindParameterCount,
+  sqlite3BindText64, sqlite3BindZeroblob, sqlite3BusyTimeout, sqlite3Changes64,
+  sqlite3Close, sqlite3ColumnBlob, sqlite3ColumnBytes, sqlite3ColumnCount,
+  sqlite3ColumnDouble, sqlite3ColumnInt64, sqlite3ColumnName, sqlite3ColumnText,
+  sqlite3ColumnType, sqlite3Errmsg, sqlite3Errstr, sqlite3ExtendedErrcode,
+  sqlite3Finalize, sqlite3GetAutocommit, sqlite3LastInsertRowid,
+  sqlite3Libversion, sqlite3LibversionNumber, sqlite3Limit, sqlite3OpenV2,
+  sqlite3PrepareV2, sqlite3Reset, sqlite3Step, sqlite3StmtReadonly,
+  sqlite3TotalChanges64, sqliteDone, sqliteFloat, sqliteInteger,
+  sqliteLimitAttached, sqliteNull, sqliteOk, sqliteOpenCreate,
+  sqliteOpenExResCode, sqliteOpenFullMutex, sqliteOpenNoFollow,
+  sqliteOpenReadOnly, sqliteOpenReadWrite, sqliteRow, sqliteText,
+  sqliteTransient, sqliteUtf8
+}
+import lib.value.{Row, Value(..), checkBindable, decodeText, makeRow, valueAt}
+import list.{reverse}
+import string.{contains, split, startsWith, toLower}
+import u64 as U64
+
+{- | An open connection to the database file `p`.
+
+   The constructor is private: a value comes from `open` or `openReadOnly`
+   only. The `Ref` holds the connection pointer, or `None` once closed. -}
+export data Db (p : Authority FileWrite*) = Db (String @p) (Ref (Option Int))
+
+-- # Errors
+
+-- The refusal every entry answers on a closed handle.
+closedError : DbError
+closedError = bindingError Misuse "the database is closed"
+
+transactionOpenError : DbError
+transactionOpenError =
+  bindingError Misuse "a transaction is open; commit or roll back first"
+
+transactionEndedError : DbError
+transactionEndedError =
+  bindingError
+    Misuse
+    "the transaction body ended the transaction itself, so COMMIT was not run; its writes are committed or discarded as the statement it ran said"
+
+transactionDiscardedError : DbError
+transactionDiscardedError =
+  bindingError
+    Misuse
+    "a transaction was still open when the body returned; it was rolled back, so the body's writes were not kept"
+
+noMemError : DbError
+noMemError = bindingError NoMem "sqlite3_malloc64 could not allocate"
+
+-- The error of the failed call that answered `rc` on `conn`, read at once:
+-- the extended result code and the message (decoded lossily; the kind
+-- decides, the message is for a person).
+errorFrom : Int -> I32 -> <FFI "c/sqlite3", FFI "c/libc"> DbError
+errorFrom conn rc =
+  let extended = I32.toInt (sqlite3ExtendedErrcode conn)
+  let code = if extended == 0 then I32.toInt rc else extended
+  fromCode code (sqlite3Errmsg conn |> peekCString |> decodeUtf8Lossy)
+
+-- # The handle
+
+-- The connection pointer, or Misuse when the handle is closed.
+connection : Db p -> Result DbError Int
+connection (Db _ ref) = toResult closedError !ref
+
+isOpen : Db p -> Bool
+isOpen (Db _ ref) = isSome !ref
+
+-- Closes a connection pointer no handle holds; the answer is not needed
+-- where the pointer is dropped on a failure path.
+dropConnection : Int -> <FFI "c/sqlite3"> Unit
+dropConnection conn = match sqlite3Close conn
+  _ => ()
+
+-- Sets the cap on attached databases; the previous cap is not needed.
+setAttachedLimit : Int -> Int -> <FFI "c/sqlite3"> Unit
+setAttachedLimit conn n = match sqlite3Limit conn sqliteLimitAttached (c32 n)
+  _ => ()
+
+-- # The statement core
+
+-- The longest SQL text a call can prepare: its length, with the NUL, is an
+-- `int` in C.
+maxSqlBytes : Int
+maxSqlBytes = 2147483646
+
+nulByte : Bytes
+nulByte = fromArrayAssumeByteDomain [|0|]
+
+-- The bytes followed by the NUL that ends a C string.
+withNul : Bytes -> Bytes
+withNul b = B.concat [b, nulByte]
+
+hasNul : Bytes -> Bool
+hasNul b = isSome (A.findIndex (== 0) (B.toArray b))
+
+-- Whether the text names a pragma that moves the directory of SQLite's
+-- temporary files. The setting is process-global and takes effect when the
+-- statement is prepared, before any guard could refuse it, and it lets SQL
+-- text choose a directory outside the path the handle's row names. A
+-- spelling in a string literal is refused too, which is loud and harmless.
+namesTempDirectory : String -> Bool
+namesTempDirectory sql =
+  let low = toLower sql
+  contains "temp_store_directory" low || contains "data_store_directory" low
+
+-- The text as bytes with a terminating NUL, or the refusal that applies.
+sqlBytes : String -> Result DbError Bytes
+sqlBytes sql =
+  let b = encodeUtf8 sql
+  if hasNul b then
+    Err (bindingError Misuse "SQL text contains a NUL byte")
+  else if namesTempDirectory sql then
+    Err
+      (bindingError
+        Unsupported
+        "SQL text names temp_store_directory or data_store_directory, which move the temporary-file directory of the whole process")
+  else if B.length b > maxSqlBytes then
+    Err (bindingError TooBig "SQL text is longer than \{maxSqlBytes} bytes")
+  else
+    Ok (withNul b)
+
+-- Runs `k pointer length` on a SQLite-owned copy of the SQL text; the length
+-- counts the terminating NUL. The buffer is freed when `k` returns.
+withSqlText : String ->
+  (Int -> Int -> <e> Result DbError a) ->
+  <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError a
+withSqlText sql k = withBytes (sqlBytes sql) k
+
+withBytes : Result DbError Bytes ->
+  (Int -> Int -> <e> Result DbError a) ->
+  <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError a
+withBytes (Err e) _ = Err e
+withBytes (Ok b) k = do
+  r <- toResult noMemError (withCopy b k)
+  r
+
+-- SQL text in C memory: the connection it runs on, the buffer that holds the
+-- bytes and their length, counting the NUL at the end.
+data SqlBuffer = SqlBuffer { conn : Int, buf : Int, len : Int }
+
+-- The statement that starts at `offset` of the buffer: its pointer (`None`
+-- when the text there holds no statement) and the offset where the text after
+-- it begins.
+prepareAt : SqlBuffer ->
+  Int ->
+  <FFI "c/sqlite3", FFI "c/libc"> Result DbError (Option Int, Int)
+prepareAt text offset =
+  let out = [|0|]
+  let tail = [|0|]
+  let rc =
+    sqlite3PrepareV2
+      text.conn
+      (text.buf + offset)
+      (c32 (text.len - offset))
+      out
+      tail
+  if rc == sqliteOk then
+    Ok (if out[0] == 0 then None else Some out[0], tail[0] - text.buf)
+  else
+    Err (errorFrom text.conn rc)
+
+finalizeStatement : Option Int -> <FFI "c/sqlite3"> Unit
+finalizeStatement None = ()
+finalizeStatement (Some stmt) = match sqlite3Finalize stmt
+  _ => ()
+
+-- Prepares the statement at `offset`, runs `k statement nextOffset` on it and
+-- finalizes it on every path; the answer is `k`'s.
+withStatement : SqlBuffer ->
+  Int ->
+  (Option Int -> Int -> <e> Result DbError a) ->
+  <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError a
+withStatement text offset k = withPrepared (prepareAt text offset) k
+
+withPrepared : Result DbError (Option Int, Int) ->
+  (Option Int -> Int -> <e> Result DbError a) ->
+  <FFI "c/sqlite3" | e> Result DbError a
+withPrepared (Err e) _ = Err e
+withPrepared (Ok (stmt, next)) k =
+  let r = k stmt next
+  finalizeStatement stmt
+  r
+
+-- Steps a statement to its end, discarding its rows.
+stepToEnd : Int -> Int -> <FFI "c/sqlite3", FFI "c/libc"> Result DbError Unit
+stepToEnd conn stmt = go ()
+  where
+    go () =
+      let rc = sqlite3Step stmt
+      if rc == sqliteRow then
+        go ()
+      else if rc == sqliteDone then
+        Ok ()
+      else
+        Err (errorFrom conn rc)
+
+-- Steps the statement unless the text held none (a comment or blank).
+stepStatement : Int ->
+  Option Int ->
+  <FFI "c/sqlite3", FFI "c/libc"> Result DbError Unit
+stepStatement _ None = Ok ()
+stepStatement conn (Some stmt) = stepToEnd conn stmt
+
+-- Runs every statement of `sql` in order, no parameters; the first failure
+-- stops the script, the statements before it having run.
+runScript : Int -> String -> <FFI "c/sqlite3", FFI "c/libc"> Result DbError Unit
+runScript conn sql = withSqlText sql (buf len => scriptFrom SqlBuffer {
+  conn = conn,
+  buf = buf,
+  len = len,
+})
+
+scriptFrom : SqlBuffer -> <FFI "c/sqlite3", FFI "c/libc"> Result DbError Unit
+scriptFrom text = go 0
+  where
+    go offset =
+      if offset >= text.len - 1 then
+        Ok ()
+      else do
+        next <- withStatement text offset (stmt next =>
+          map (_ => next) (stepStatement text.conn stmt))
+        if next > offset then
+          go next
+        else
+          Err (bindingError Internal "a statement's tail did not advance")
+
+-- # Open and close
+
+readWriteFlags : I32
+readWriteFlags = orFlags [
+  sqliteOpenReadWrite,
+  sqliteOpenCreate,
+  sqliteOpenFullMutex,
+  sqliteOpenNoFollow,
+  sqliteOpenExResCode,
+]
+
+readOnlyFlags : I32
+readOnlyFlags = orFlags [
+  sqliteOpenReadOnly,
+  sqliteOpenFullMutex,
+  sqliteOpenNoFollow,
+  sqliteOpenExResCode,
+]
+
+-- The oldest library the binding supports: sqlite3_changes64 arrived in
+-- 3.37.0.
+minLibraryNumber : Int
+minLibraryNumber = 3037000
+
+minLibraryVersion : String
+minLibraryVersion = "3.37.0"
+
+-- How long a statement waits for a lock, until `setBusyTimeout` says otherwise.
+defaultBusyMs : Int
+defaultBusyMs = 5000
+
+-- The largest busy timeout, in milliseconds, that a C `int` holds.
+maxBusyMs : Int
+maxBusyMs = 2147483647
+
+-- What follows the last `/` of a path: its final component.
+lastComponent : String -> String
+lastComponent path = match reverse (split "/" path)
+  component :: _ => component
+  [] => path
+
+-- Whether the path ends in a directory rather than a file name. SQLite drops
+-- an empty or `.` component, so `x.db/` and `x.db/.` open `x.db` and its
+-- journal, which the effect row (`x.db/*`) does not name.
+endsInDirectory : String -> Bool
+endsInDirectory path = elem (lastComponent path) ["", ".", ".."]
+
+-- The reason a path is refused before any C call, if it is.
+pathRefusal : String -> Option String
+pathRefusal path
+  | path == "" =
+    Some "an empty path opens a private temporary database; name a file"
+  | startsWith "file:" path =
+    Some "a path starting with file: is a URI; name a file"
+  | hasNul (encodeUtf8 path) = Some "a path may not contain a NUL byte"
+  | endsInDirectory path =
+    Some "a path ending in a slash, `.` or `..` is not a file name; name a file"
+  | otherwise = None
+
+-- The connection sqlite3_open_v2 made for `path`, configured: attached
+-- databases off, the busy timeout, and the schema read once so a file that is
+-- not a database answers here.
+openConnection : I32 ->
+  String ->
+  <FFI "c/sqlite3", FFI "c/libc"> Result DbError Int
+openConnection flags path = match pathRefusal path
+  Some reason => Err (bindingError Unsupported reason)
+  None =>
+    if I32.toInt (sqlite3LibversionNumber ()) < minLibraryNumber then
+      Err
+        (bindingError
+          Unsupported
+          "the SQLite library is older than \{minLibraryVersion}; install \{minLibraryVersion} or newer")
+    else
+      openFile flags path
+
+openFile : I32 -> String -> <FFI "c/sqlite3", FFI "c/libc"> Result DbError Int
+openFile flags path = do
+  let handle = [|0|]
+  rc <- toResult
+    noMemError
+    (withCopy (withNul (encodeUtf8 path)) (p _ =>
+      sqlite3OpenV2 p handle flags 0))
+  if rc == sqliteOk then configure handle[0] else Err (failedOpen handle[0] rc)
+
+-- The error of an open that answered `rc`; a handle that came back with it
+-- carries the message and is closed.
+failedOpen : Int -> I32 -> <FFI "c/sqlite3", FFI "c/libc"> DbError
+failedOpen conn rc =
+  if conn == 0 then
+    fromCode (I32.toInt rc) (sqlite3Errstr rc)
+  else
+    let e = errorFrom conn rc
+    dropConnection conn
+    e
+
+configure : Int -> <FFI "c/sqlite3", FFI "c/libc"> Result DbError Int
+configure conn =
+  setAttachedLimit conn 0
+  let rc = sqlite3BusyTimeout conn (c32 defaultBusyMs)
+  if rc /= sqliteOk then Err (failedOpen conn rc) else readSchema conn
+
+readSchema : Int -> <FFI "c/sqlite3", FFI "c/libc"> Result DbError Int
+readSchema conn =
+  releaseOnFailure
+    conn
+    (map (_ => conn) (runScript conn "SELECT count(*) FROM sqlite_master"))
+
+releaseOnFailure : Int -> Result DbError a -> <FFI "c/sqlite3"> Result DbError a
+releaseOnFailure conn (Err e) =
+  dropConnection conn
+  Err e
+releaseOnFailure _ (Ok a) = Ok a
+
+{- | Opens or creates the database file `path` for reading and writing.
+
+   The path is refused, with `Unsupported`, when it is empty, starts with
+   `file:`, holds a NUL byte or ends in a slash, `.` or `..`, and `CantOpen`
+   when it is a symbolic link or has one in it. A file that is not a database is `NotADatabase` here, not at
+   the first statement. The busy timeout is 5000 ms; foreign keys keep
+   SQLite's default (off). -}
+export
+open : (path : String @FileWrite*) ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead path, FileWrite path> Result DbError (Db path)
+open path =
+  map (conn => Db path (Ref (Some conn))) (openConnection readWriteFlags path)
+
+{- | Opens an existing database file for reading only; a write through the
+   handle is `ReadOnly`. The refusals of `open` apply. -}
+export
+openReadOnly : (path : String @FileRead*) ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead path> Result DbError (Db path)
+openReadOnly path =
+  map (conn => Db path (Ref (Some conn))) (openConnection readOnlyFlags path)
+
+{- | Closes the connection. A second `close`, or any call on a closed handle,
+   is `Misuse`. A close that SQLite refuses leaves the handle open.
+
+   A transaction that is still open (a `BEGIN` or `SAVEPOINT` the program ran
+   itself) is `Misuse`: closing would roll it back and lose its writes, so the
+   handle stays open and usable and the program commits or rolls back first.
+
+   The row charges the file for writing as well as reading: closing a WAL
+   database checkpoints it into the file and removes the `-wal` and `-shm`
+   files. -}
+export
+close : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Unit
+close (Db _ ref) = match !ref
+  None => Err closedError
+  Some conn =>
+    if I32.toInt (sqlite3GetAutocommit conn) == 0 then
+      Err transactionOpenError
+    else
+      let rc = sqlite3Close conn
+      if rc == sqliteOk then
+        ref := None
+        Ok ()
+      else
+        Err (errorFrom conn rc)
+
+-- Whether the open connection is inside a transaction (autocommit is off).
+inTransaction : Db p -> <FFI "c/sqlite3"> Bool
+inTransaction (Db _ ref) = match !ref
+  None => False
+  Some conn => I32.toInt (sqlite3GetAutocommit conn) == 0
+
+-- Rolls back the open transaction, if any, then closes the handle; the answer
+-- is not needed where the result of the call is already decided.
+closeQuietly : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Unit
+closeQuietly db =
+  rollbackQuietly db
+  match close db
+    _ => ()
+
+rollbackQuietly : Db p -> <FFI "c/sqlite3", FFI "c/libc"> Unit
+rollbackQuietly db = match rollbackOpen db
+  _ => ()
+
+{- | Opens `path`, runs `body` on the handle and closes it on both outcomes.
+
+   The body's `Err` is answered even if the close fails; after an `Ok`, a close
+   that fails is the answer. A body that closed the handle itself is left
+   alone. A body that returns `Ok` with a transaction still open (a `BEGIN` it
+   ran and did not end) has it rolled back, and the answer is `Misuse` saying
+   so: the body's writes were not kept. After an `Err` the transaction is
+   rolled back too and the body's error is answered. -}
+export
+withDb : (path : String @FileWrite*) ->
+  (Db path -> <e> Result DbError a) ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead path, FileWrite path | e> Result DbError a
+withDb path body = do
+  db <- open path
+  finishWith db (body db)
+
+finishWith : Db p ->
+  Result DbError a ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError a
+finishWith db (Err e) =
+  closeQuietly db
+  Err e
+finishWith db (Ok a) =
+  if not (isOpen db) then
+    Ok a
+  else if inTransaction db then
+    closeQuietly db
+    Err transactionDiscardedError
+  else
+    map (_ => a) (close db)
+
+-- # Operations
+
+{- | Sets how long a statement waits for a lock another connection holds, in
+   milliseconds; 0 turns waiting off. A negative number is `Range`. -}
+export
+setBusyTimeout : Db p ->
+  Int ->
+  <FFI "c/sqlite3", FFI "c/libc"> Result DbError Unit
+setBusyTimeout db ms = do
+  conn <- connection db
+  if ms < 0 then
+    Err (bindingError Range "the busy timeout must be 0 or more milliseconds")
+  else
+    let rc = sqlite3BusyTimeout conn (c32 (min ms maxBusyMs))
+    if rc == sqliteOk then Ok () else Err (errorFrom conn rc)
+
+{- | Runs every statement of `sql` in order, with no parameters, discarding
+   any rows; the first failure stops the script, the statements before it
+   having run. A NUL byte in the text is `Misuse`. -}
+export
+execScript : Db p ->
+  String ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Unit
+execScript db sql = do
+  conn <- connection db
+  runScript conn sql
+
+{- | Rebuilds the database file with `VACUUM`. The attached-database limit is
+   raised for this one statement and restored to 0 whether it succeeds or not,
+   so `VACUUM INTO` stays refused. -}
+export
+vacuum : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Unit
+vacuum db = do
+  conn <- connection db
+  vacuumOn conn
+
+vacuumOn : Int -> <FFI "c/sqlite3", FFI "c/libc"> Result DbError Unit
+vacuumOn conn =
+  setAttachedLimit conn 1
+  let result = runScript conn "VACUUM"
+  setAttachedLimit conn 0
+  result
+
+-- # Parameters
+
+-- The result of one bind call, or None when the buffer it needs could not be
+-- allocated.
+bindRaw : Int -> Int -> Value -> <FFI "c/sqlite3", FFI "c/libc"> Option I32
+bindRaw stmt i Null = Some (sqlite3BindNull stmt (c32 i))
+bindRaw stmt i (Integer n) = Some (sqlite3BindInt64 stmt (c32 i) n)
+bindRaw stmt i (Real x) = Some (sqlite3BindDouble stmt (c32 i) x)
+bindRaw stmt i (Text s) = bindText stmt i (encodeUtf8 s)
+bindRaw stmt i (Blob b) = bindBlob stmt i b
+
+-- TEXT is bound by its byte length from a buffer with a NUL after the bytes:
+-- an empty string still has a pointer, and a NULL pointer would bind NULL.
+bindText : Int -> Int -> Bytes -> <FFI "c/sqlite3", FFI "c/libc"> Option I32
+bindText stmt i b = withCopy (withNul b) (p _ =>
+  sqlite3BindText64
+    stmt
+    (c32 i)
+    p
+    (U64.truncate (B.length b))
+    sqliteTransient
+    sqliteUtf8)
+
+-- A BLOB is bound from a copy SQLite owns; an empty one by zeroblob, since a
+-- NULL pointer would bind NULL.
+bindBlob : Int -> Int -> Bytes -> <FFI "c/sqlite3", FFI "c/libc"> Option I32
+bindBlob stmt i b =
+  if B.length b == 0 then
+    Some (sqlite3BindZeroblob stmt (c32 i) (c32 0))
+  else
+    withCopy b (p n =>
+      sqlite3BindBlob64 stmt (c32 i) p (U64.truncate n) sqliteTransient)
+
+bindValue : Int ->
+  Int ->
+  Int ->
+  Value ->
+  <FFI "c/sqlite3", FFI "c/libc"> Result DbError Unit
+bindValue conn stmt i v = do
+  rc <- toResult noMemError (bindRaw stmt i v)
+  if rc == sqliteOk then Ok () else Err (errorFrom conn rc)
+
+-- Binds the values to parameters 1, 2, ... in order.
+bindAll : Int ->
+  Int ->
+  List Value ->
+  <FFI "c/sqlite3", FFI "c/libc"> Result DbError Unit
+bindAll conn stmt values = go 1 values
+  where
+    go _ [] = Ok ()
+    go i (v :: rest) = do
+      _ <- bindValue conn stmt i v
+      go (i + 1) rest
+
+-- The values must be bindable and as many as the statement has parameters:
+-- SQLite binds a missing one as NULL.
+checkParams : Int -> List Value -> <FFI "c/sqlite3"> Result DbError Unit
+checkParams stmt values =
+  let want = I32.toInt (sqlite3BindParameterCount stmt)
+  let got = length values
+  if want /= got then
+    Err (bindingError Range (countMessage want got))
+  else
+    forEach checkBindable values
+
+-- "takes 1 parameter and 2 values were given", with the grammar of each count.
+countMessage : Int -> Int -> String
+countMessage want got =
+  let parameters = if want == 1 then "parameter" else "parameters"
+  let given = if got == 1 then "value was" else "values were"
+  "the statement takes \{want} \{parameters} and \{got} \{given} given"
+
+-- # Rows
+
+columnTotal : Int -> <FFI "c/sqlite3"> Int
+columnTotal stmt = I32.toInt (sqlite3ColumnCount stmt)
+
+-- The name of result column `i`, copied before the next step.
+columnNameOf : Int -> Int -> <FFI "c/sqlite3", FFI "c/libc"> String
+columnNameOf stmt i =
+  sqlite3ColumnName stmt (c32 i) |> peekCString |> decodeUtf8Lossy
+
+-- The bytes of column `i`, read by `pick` (the TEXT or the BLOB accessor): the
+-- pointer first, then its byte count. An empty blob has a NULL pointer and no
+-- bytes.
+columnBytes : (Int -> I32 -> <FFI "c/sqlite3"> Int) ->
+  Int ->
+  Int ->
+  <FFI "c/sqlite3", FFI "c/libc"> Bytes
+columnBytes pick stmt i =
+  let p = pick stmt (c32 i)
+  peekBytes p (I32.toInt (sqlite3ColumnBytes stmt (c32 i)))
+
+-- The value of column `i`, named `name`, of the current row, by its storage
+-- class; the class is read before any conversion.
+readCell : Int ->
+  String ->
+  Int ->
+  <FFI "c/sqlite3", FFI "c/libc"> Result DbError Value
+readCell stmt name i =
+  let ty = sqlite3ColumnType stmt (c32 i)
+  if ty == sqliteNull then
+    Ok Null
+  else if ty == sqliteInteger then
+    Ok (Integer (sqlite3ColumnInt64 stmt (c32 i)))
+  else if ty == sqliteFloat then
+    Ok (Real (sqlite3ColumnDouble stmt (c32 i)))
+  else if ty == sqliteText then
+    map Text (decodeText name (columnBytes sqlite3ColumnText stmt i))
+  else if ty == sqliteBlob then
+    Ok (Blob (columnBytes sqlite3ColumnBlob stmt i))
+  else
+    Err
+      (bindingError
+        Internal
+        "column \{name} has the unknown storage class \{I32.toInt ty}")
+
+-- The current row, every column copied.
+readRow : Int ->
+  Array String ->
+  <FFI "c/sqlite3", FFI "c/libc"> Result DbError Row
+readRow stmt names = go 0 []
+  where
+    go i acc =
+      if i >= length names then
+        makeRow names (A.fromList (reverse acc))
+      else do
+        v <- readCell stmt names[i] i
+        go (i + 1) (v :: acc)
+
+-- Steps the statement to its end, folding `f` over the decoded rows. A row
+-- that cannot be decoded, or a failing step, ends the fold with the error.
+--
+-- The column count and names are read after the first step returns a row, not
+-- at prepare: sqlite3_prepare_v2 compiles against the connection's cached
+-- schema, and the first step re-prepares when another connection changed it
+-- since, possibly with other columns. A statement that holds its read
+-- transaction cannot be re-prepared again. A statement with no row has no
+-- names to show.
+foldStatement : Int ->
+  Int ->
+  b ->
+  (b -> Row -> <e> b) ->
+  <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError b
+foldStatement conn stmt init f =
+  let rc = sqlite3Step stmt
+  if rc == sqliteRow then
+    foldRows
+      conn
+      stmt
+      (A.makeWith (columnTotal stmt) (columnNameOf stmt))
+      init
+      f
+  else if rc == sqliteDone then
+    Ok init
+  else
+    Err (errorFrom conn rc)
+
+-- The rows of a statement whose first step has returned a row: decodes the
+-- current row, folds it in and steps on.
+foldRows : Int ->
+  Int ->
+  Array String ->
+  b ->
+  (b -> Row -> <e> b) ->
+  <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError b
+foldRows conn stmt names init f = go init (readRow stmt names)
+  where
+    go _ (Err e) = Err e
+    go acc (Ok row) =
+      let acc2 = f acc row
+      let rc = sqlite3Step stmt
+      if rc == sqliteRow then
+        go acc2 (readRow stmt names)
+      else if rc == sqliteDone then
+        Ok acc2
+      else
+        Err (errorFrom conn rc)
+
+collectRows : Int ->
+  Int ->
+  <FFI "c/sqlite3", FFI "c/libc"> Result DbError (List Row)
+collectRows conn stmt =
+  map reverse (foldStatement conn stmt [] (acc row => row :: acc))
+
+-- # One statement
+
+moreThanOne : DbError
+moreThanOne =
+  bindingError
+    Misuse
+    "the SQL text holds more than one statement; use execScript"
+
+-- Whether the text from `offset` holds only blanks and comments; a second
+-- statement, even one that does not parse, is refused.
+blankAfter : SqlBuffer ->
+  Int ->
+  <FFI "c/sqlite3", FFI "c/libc"> Result DbError Unit
+blankAfter text offset =
+  if offset >= text.len - 1 then
+    Ok ()
+  else
+    soleBlank (withStatement text offset (stmt _ => Ok (isSome stmt)))
+
+soleBlank : Result DbError Bool -> Result DbError Unit
+soleBlank (Ok False) = Ok ()
+soleBlank _ = Err moreThanOne
+
+-- Prepares the one statement of `sql` and runs `k` on it. Text with no
+-- statement, or with a second one, is `Misuse`.
+withOne : Int ->
+  String ->
+  (Int -> <e> Result DbError a) ->
+  <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError a
+withOne conn sql k = withSqlText sql (buf len =>
+  let text = SqlBuffer { conn = conn, buf = buf, len = len }
+  withStatement text 0 (stmt next => firstOnly text stmt next k))
+
+firstOnly : SqlBuffer ->
+  Option Int ->
+  Int ->
+  (Int -> <e> Result DbError a) ->
+  <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError a
+firstOnly _ None _ _ =
+  Err (bindingError Misuse "the SQL text holds no statement")
+firstOnly text (Some stmt) next k = do
+  _ <- blankAfter text next
+  k stmt
+
+-- The statement `query` and `fold` may run: read-only, with columns.
+queryGuard : Int -> <FFI "c/sqlite3"> Result DbError Unit
+queryGuard stmt =
+  if I32.toInt (sqlite3StmtReadonly stmt) == 0 || columnTotal stmt < 1 then
+    Err
+      (bindingError
+        Misuse
+        "query and fold run only a read-only statement that returns columns; use exec or execRows")
+  else
+    Ok ()
+
+-- What a statement may do: `query` and `fold` accept only a read-only
+-- statement with columns, the others any one statement.
+data Access = ReadOnlyStatement | MayWrite
+
+guarded : Access -> Int -> <FFI "c/sqlite3"> Result DbError Unit
+guarded ReadOnlyStatement stmt = queryGuard stmt
+guarded MayWrite _ = Ok ()
+
+-- The one statement of `sql` with its access checked, its parameters checked
+-- and bound, handed to `k`.
+withBound : Int ->
+  String ->
+  List Value ->
+  Access ->
+  (Int -> <e> Result DbError a) ->
+  <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError a
+withBound conn sql params access k = withOne conn sql (stmt => do
+  _ <- guarded access stmt
+  _ <- checkParams stmt params
+  _ <- bindAll conn stmt params
+  k stmt)
+
+-- The statement of a call that may write, on the open connection of `db`.
+writing : Db p ->
+  String ->
+  List Value ->
+  (Int -> Int -> <e> Result DbError a) ->
+  <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError a
+writing db sql params k = do
+  conn <- connection db
+  withBound conn sql params MayWrite (k conn)
+
+-- The statement of `query` and `fold`: read-only, run with writes refused.
+reading : Db p ->
+  String ->
+  List Value ->
+  (Int -> Int -> <e> Result DbError a) ->
+  <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError a
+reading db sql params k = do
+  conn <- connection db
+  underQueryOnly db conn (_ =>
+    withBound conn sql params ReadOnlyStatement (k conn))
+
+-- # Read-only statements
+
+-- sqlite3_stmt_readonly is true for a statement that writes the file anyway
+-- (PRAGMA optimize stores sqlite_stat1), so `query` and `fold` also run with
+-- `PRAGMA query_only` on, which makes SQLite refuse every write.
+
+isNonZero : Row -> Bool
+isNonZero row = match valueAt 0 row
+  Ok (Integer n) => n /= 0
+  _ => False
+
+-- Whether the connection already refuses writes; a program may have set
+-- `query_only` itself, and that setting is not ours to clear.
+refusesWrites : Int -> <FFI "c/sqlite3", FFI "c/libc"> Result DbError Bool
+refusesWrites conn = withOne
+  conn
+  "PRAGMA query_only"
+  (stmt => foldStatement conn stmt False (_ row => isNonZero row))
+
+-- Runs `k` with writes refused on the connection and puts the setting back on
+-- every path: a statement error, a refusal and a callback's result all come
+-- back through `allowWrites`.
+underQueryOnly : Db p ->
+  Int ->
+  (Unit -> <e> Result DbError a) ->
+  <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError a
+underQueryOnly db conn k = do
+  alreadyRefusing <- refusesWrites conn
+  if alreadyRefusing then
+    k ()
+  else do
+    _ <- runScript conn "PRAGMA query_only = 1"
+    allowWrites db (k ())
+
+-- The answer `r`, after the connection takes writes again. A handle closed
+-- meanwhile holds no connection to restore; a restore that fails turns an `Ok`
+-- into its error, so the setting is never left on silently.
+allowWrites : Db p ->
+  Result DbError a ->
+  <FFI "c/sqlite3", FFI "c/libc"> Result DbError a
+allowWrites db r = match connection db
+  Err _ => r
+  Ok conn => afterRestore r (runScript conn "PRAGMA query_only = 0")
+
+afterRestore : Result DbError a -> Result DbError Unit -> Result DbError a
+afterRestore (Ok _) (Err e) = Err e
+afterRestore r _ = r
+
+-- # Counts
+
+rowCount : I64 -> Result DbError Int
+rowCount n = match I64.toInt n
+  Some k => Ok k
+  None => Err (bindingError Mismatch "the row count \{n} does not fit Int")
+
+-- The rows the statement that just ran changed. SQLite's changes count keeps
+-- the count of the last data change, so a statement that changed nothing (a
+-- SELECT, a CREATE) answers 0 by the total, not that stale count.
+changedSince : Int -> I64 -> <FFI "c/sqlite3"> I64
+changedSince conn before =
+  if sqlite3TotalChanges64 conn == before then 0 else sqlite3Changes64 conn
+
+-- Steps the statement to its end and answers the rows it changed.
+countedStep : Int -> Int -> <FFI "c/sqlite3", FFI "c/libc"> Result DbError Int
+countedStep conn stmt = do
+  let before = sqlite3TotalChanges64 conn
+  _ <- stepToEnd conn stmt
+  rowCount (changedSince conn before)
+
+resetStatement : Int -> <FFI "c/sqlite3"> Unit
+resetStatement stmt = match sqlite3Reset stmt
+  _ => ()
+
+-- Binds, steps and resets once: the rows one parameter list changed.
+runOne : Int ->
+  Int ->
+  List Value ->
+  <FFI "c/sqlite3", FFI "c/libc"> Result DbError Int
+runOne conn stmt params = do
+  _ <- bindAll conn stmt params
+  afterStep stmt (countedStep conn stmt)
+
+afterStep : Int -> Result DbError Int -> <FFI "c/sqlite3"> Result DbError Int
+afterStep _ (Err e) = Err e
+afterStep stmt (Ok n) =
+  resetStatement stmt
+  Ok n
+
+runMany : Int ->
+  Int ->
+  List (List Value) ->
+  <FFI "c/sqlite3", FFI "c/libc"> Result DbError Int
+runMany conn stmt rows = go rows 0
+  where
+    go [] total = Ok total
+    go (params :: rest) total = do
+      n <- runOne conn stmt params
+      go rest (total + n)
+
+manyOn : Int ->
+  Int ->
+  List (List Value) ->
+  <FFI "c/sqlite3", FFI "c/libc"> Result DbError Int
+manyOn conn stmt rows = do
+  _ <- forEach (checkParams stmt) rows
+  runMany conn stmt rows
+
+-- # Transactions
+
+refuseNested : Int -> <FFI "c/sqlite3"> Result DbError Unit
+refuseNested conn =
+  if I32.toInt (sqlite3GetAutocommit conn) == 0 then
+    Err (bindingError Misuse "a transaction is already open")
+  else
+    Ok ()
+
+commit : Db p -> <FFI "c/sqlite3", FFI "c/libc"> Result DbError Unit
+commit db = do
+  conn <- connection db
+  runScript conn "COMMIT"
+
+-- Rolls back the transaction if one is still open: a failed COMMIT leaves it
+-- open, while some failures end it. The answer is the message of a rollback
+-- that failed, if one did.
+rollbackOpen : Db p -> <FFI "c/sqlite3", FFI "c/libc"> Option String
+rollbackOpen db = match connection db
+  Err _ => None
+  Ok conn =>
+    if I32.toInt (sqlite3GetAutocommit conn) /= 0 then
+      None
+    else match runScript conn "ROLLBACK"
+      Ok _ => None
+      Err e => Some e.message
+
+withRollbackNote : DbError -> Option String -> DbError
+withRollbackNote e None = e
+withRollbackNote e (Some m) =
+  { e | message = "\{e.message}; the rollback also failed: \{m}" }
+
+finishTransaction : Db p ->
+  Result DbError a ->
+  <FFI "c/sqlite3", FFI "c/libc"> Result DbError a
+finishTransaction db (Err e) = Err (withRollbackNote e (rollbackOpen db))
+finishTransaction db (Ok a) =
+  -- `close` refuses while a transaction is open, so a closed handle proves
+  -- the body ended the transaction itself before closing.
+  if not (inTransaction db) then
+    Err transactionEndedError
+  else match commit db
+    Ok _ => Ok a
+    Err e => Err (withRollbackNote e (rollbackOpen db))
+
+-- # Statements with values
+
+{- | Runs one statement with its parameters and answers the rows it changed.
+
+   `?1`, `?2`, ... take the values in order; there must be exactly as many
+   values as the statement has parameters. A NaN is refused (SQLite would store
+   NULL for it), as is text with no statement or with a second one (`Misuse`;
+   `execScript` runs many). A statement that returns rows is stepped to its
+   end and the rows dropped. The count is 0 for a statement that changed no
+   rows, such as a CREATE TABLE. -}
+export
+exec : Db p ->
+  String ->
+  List Value ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+exec db sql params = writing db sql params (conn stmt => countedStep conn stmt)
+
+{- | Runs one statement once for each list of parameters, in order, and answers
+   the total of rows changed.
+
+   The statement is prepared once. Every list is checked against the statement
+   (count and NaN) before the first runs, so a bad list refuses the call with
+   nothing written; a failure in a statement leaves the earlier lists run, so
+   wrap the call in `transaction` to make it atomic. -}
+export
+executeMany : Db p ->
+  String ->
+  List (List Value) ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+executeMany db sql rows = do
+  conn <- connection db
+  withOne conn sql (stmt => manyOn conn stmt rows)
+
+{- | Runs one statement that returns rows, such as `INSERT ... RETURNING`, and
+   answers them. Unlike `query` it may write. -}
+export
+execRows : Db p ->
+  String ->
+  List Value ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError (List Row)
+execRows db sql params =
+  writing db sql params (conn stmt => collectRows conn stmt)
+
+{- | Runs one read-only statement that returns columns and answers its rows.
+
+   A statement that can write, or that returns no columns (an INSERT, a CREATE,
+   `BEGIN`, `COMMIT`), is `Misuse`: use `exec` or `execRows`. The statement
+   also runs with `PRAGMA query_only` on, which is put back afterwards on every
+   path, so a read-only statement that would still write the file
+   (`PRAGMA optimize`) is `ReadOnly`. -}
+export
+query : Db p ->
+  String ->
+  List Value ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p> Result DbError (List Row)
+query db sql params = reading db sql params (conn stmt => collectRows conn stmt)
+
+{- | Folds `f` over the rows of one read-only statement, in order, without
+   building the list; the guards of `query` apply. `f` runs after the row is
+   copied out of the statement and may read through the same connection; a
+   write it makes there is `ReadOnly`, since the fold runs with `query_only`
+   on. -}
+export
+fold : Db p ->
+  String ->
+  List Value ->
+  b ->
+  (b -> Row -> <e> b) ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p | e> Result DbError b
+fold db sql params init f =
+  reading db sql params (conn stmt => foldStatement conn stmt init f)
+
+{- | Runs `body` inside `BEGIN IMMEDIATE`: its `Ok` commits and its `Err` rolls
+   back and is answered. A COMMIT that fails is rolled back and its error is the
+   answer; a rollback that also fails adds its message. Beginning while a
+   transaction is open, nested or by hand, is `Misuse`.
+
+   A body that ends the transaction itself (`COMMIT`, `END` or `ROLLBACK`)
+   gets `Misuse` after an `Ok`, and no COMMIT is run: its writes are committed
+   or discarded as the statement it ran said, and the message says that. A body
+   that then also closes the handle is the same case. After
+   an `Err` the body's error is answered and no ROLLBACK is run. A body that
+   ends the transaction and begins another leaves the handle in one, which is
+   committed: the call cannot tell it from an ordinary body. -}
+export
+transaction : Db p ->
+  (Db p -> <e> Result DbError a) ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p | e> Result DbError a
+transaction db body = do
+  conn <- connection db
+  _ <- refuseNested conn
+  _ <- runScript conn "BEGIN IMMEDIATE"
+  finishTransaction db (body db)
+
+-- | The rowid of the most recent successful INSERT on the connection, 0 if none.
+export
+lastInsertRowid : Db p -> <FFI "c/sqlite3"> Result DbError I64
+lastInsertRowid db = do
+  conn <- connection db
+  Ok (sqlite3LastInsertRowid conn)
+
+{- | The rows changed by the most recently completed INSERT, UPDATE or DELETE
+   on the connection. -}
+export
+changes : Db p -> <FFI "c/sqlite3"> Result DbError Int
+changes db = do
+  conn <- connection db
+  rowCount (sqlite3Changes64 conn)
+
+-- | The version of the SQLite library the program is linked against.
+export
+libVersion : Unit -> <FFI "c/sqlite3"> String
+libVersion () = sqlite3Libversion ()

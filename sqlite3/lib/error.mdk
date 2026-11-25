@@ -1,0 +1,143 @@
+{- | The kind of every failure the binding reports, and the error record.
+
+   A caller decides by `kind`, never by `message`: the message is for a person.
+   `resultCode` is the SQLite primary result code of the kind, the exit status
+   a command line built on this library uses. `Unsupported` (69) is the
+   binding's own refusal; no SQLite call returns it. -}
+
+{- | The kind of a failure: one constructor per SQLite primary result code
+   (the table of primary result codes in `sqlite3.h`, version 3.46.1), plus
+   `Unsupported` for the binding's own refusals and `Other` for any other
+   code. -}
+public export data ErrorKind =
+  | SqlError
+  | Internal
+  | Perm
+  | Abort
+  | Busy
+  | Locked
+  | NoMem
+  | ReadOnly
+  | Interrupt
+  | IoError
+  | Corrupt
+  | NotFound
+  | Full
+  | CantOpen
+  | Protocol
+  | Empty
+  | Schema
+  | TooBig
+  | ConstraintFailed
+  | Mismatch
+  | Misuse
+  | NoLfs
+  | Auth
+  | Format
+  | Range
+  | NotADatabase
+  | Unsupported
+  | Other Int
+  deriving (Eq, Debug)
+
+-- The kind of a primary code. Codes are 0 to 255; the binding's own 69 is
+-- `Unsupported`, and a code the table does not name is `Other`.
+primaryKind : Int -> ErrorKind
+primaryKind 1 = SqlError
+primaryKind 2 = Internal
+primaryKind 3 = Perm
+primaryKind 4 = Abort
+primaryKind 5 = Busy
+primaryKind 6 = Locked
+primaryKind 7 = NoMem
+primaryKind 8 = ReadOnly
+primaryKind 9 = Interrupt
+primaryKind 10 = IoError
+primaryKind 11 = Corrupt
+primaryKind 12 = NotFound
+primaryKind 13 = Full
+primaryKind 14 = CantOpen
+primaryKind 15 = Protocol
+primaryKind 16 = Empty
+primaryKind 17 = Schema
+primaryKind 18 = TooBig
+primaryKind 19 = ConstraintFailed
+primaryKind 20 = Mismatch
+primaryKind 21 = Misuse
+primaryKind 22 = NoLfs
+primaryKind 23 = Auth
+primaryKind 24 = Format
+primaryKind 25 = Range
+primaryKind 26 = NotADatabase
+primaryKind 69 = Unsupported
+primaryKind p = Other p
+
+{- | The kind of a result code.
+
+   An extended code reads as its primary code, the low byte; a negative number
+   is not a code and is kept as `Other`. -}
+export
+kindOf : Int -> ErrorKind
+kindOf n = if n < 0 then Other n else primaryKind (n % 256)
+
+-- The primary code of a kind: the inverse of `primaryKind`.
+kindCode : ErrorKind -> Int
+kindCode SqlError = 1
+kindCode Internal = 2
+kindCode Perm = 3
+kindCode Abort = 4
+kindCode Busy = 5
+kindCode Locked = 6
+kindCode NoMem = 7
+kindCode ReadOnly = 8
+kindCode Interrupt = 9
+kindCode IoError = 10
+kindCode Corrupt = 11
+kindCode NotFound = 12
+kindCode Full = 13
+kindCode CantOpen = 14
+kindCode Protocol = 15
+kindCode Empty = 16
+kindCode Schema = 17
+kindCode TooBig = 18
+kindCode ConstraintFailed = 19
+kindCode Mismatch = 20
+kindCode Misuse = 21
+kindCode NoLfs = 22
+kindCode Auth = 23
+kindCode Format = 24
+kindCode Range = 25
+kindCode NotADatabase = 26
+kindCode Unsupported = 69
+kindCode (Other p) = p
+
+{- | A failure: its kind, the result code it came with (extended, for a SQLite
+   failure; the primary code, for a binding refusal) and its message. -}
+public export data DbError = DbError {
+  kind : ErrorKind,
+  code : Int,
+  message : String,
+} deriving (Eq, Debug)
+
+{- | The primary result code of the error's kind, the exit status a command
+   line built on this library uses. -}
+export
+resultCode : DbError -> Int
+resultCode e = kindCode e.kind
+
+{- | The failure SQLite reported with result code `code` and this message. -}
+export
+fromCode : Int -> String -> DbError
+fromCode code message =
+  DbError { kind = kindOf code, code = code, message = message }
+
+{- | A refusal the binding makes itself, with this kind and message; its code
+   is the kind's primary code. -}
+export
+bindingError : ErrorKind -> String -> DbError
+bindingError kind message =
+  DbError { kind = kind, code = kindCode kind, message = message }
+
+-- Displays the message alone.
+export impl Display DbError where
+  display e = e.message
