@@ -20,7 +20,7 @@ symbols for copying bytes.
 |---|---|---|
 | `lib/raw.mdk` | One `extern` per C function, typed exactly as the C prototype (`int` is `I32`, `sqlite3_int64` is `I64`, `sqlite3_uint64` is `U64`, `double` is `Float`, a pointer or `size_t` is `Int`, a static string is `String`, text that can come from a database file is a pointer `Int`), plus the C constants. Rows `<FFI "c/sqlite3">`; the libc copies `<FFI "c/libc">`. No checks: unsafe by contract. | `i32`, `i64` |
 | `lib/cmem.mdk` | Bytes between C memory and Medaka: read `n` bytes at a pointer into `Bytes`, write `Bytes` into a fresh `sqlite3_malloc64` buffer, read a C string. Words of 7 bytes (an `Array Int` word holds 63 bits). | `lib.raw`, `bytes` |
-| `lib/error.mdk` | `DbError` and `ErrorKind`: one kind per SQLite primary result code plus `Unsupported` (69); the eight classes of `sqlite/lib/dberror.mdk` keep their names and codes. Pure leaf. | stdlib only |
+| `lib/error.mdk` | `DbError` and `ErrorKind`: one kind per SQLite primary result code plus `Unsupported` (69); the eight classes of the pure `sqlite/` project's `dberror` module (branch `sqlite-redesign`) keep their names and codes. Pure leaf. | stdlib only |
 | `lib/value.mdk` | `Value` (`Null`, `Integer I64`, `Real Float`, `Text String`, `Blob Bytes`), `Row`, typed getters. Pure. | `lib.error`, `i64`, `bytes` |
 | `lib/db.mdk` | The safe layer: `Db p`, open/close, statements, transactions. The only module that holds a pointer across calls. | all of the above |
 
