@@ -1,13 +1,14 @@
 import tools.vm_run.{
   compilePreparedVm, runScalarObject, lowerPreparedVm, entryIndex,
-  prepareLinkedVm, PreparedVm(..), LinkCounts(..)
+  prepareLinkedVm, PreparedVm(..), LinkCounts
 }
 import backend.package_interface.{decodeInterface}
 import tools.package_build.{stdlibFingerprint}
-import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
-import types.typecheck.{driveInputsFor}
+import frontend.desugar_cache.{desugaredPrelude}
 import types.target_profile.{selectedProfile}
-import driver.diagnostics.{siblingPairsOf}
+import driver.diagnostics.{
+  siblingPairsOf, preludeDriveInputs, reportErrorMessages
+}
 import driver.main_autoprint.{
   valueMainCandidate, executedMainInputs, executedTrees
 }
@@ -35,10 +36,10 @@ import bytes as B
 import frontend.ast.{Decl, TyConOrigin(..)}
 import frontend.parser.{parseLocated}
 import frontend.desugar.{desugar, desugarIn}
-import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport, tcMsg}
+import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
 import types.program_facts.{factsOfElab}
-import types.publish.{TcReport, CheckedProgram, PubScheme}
+import types.publish.{CheckedProgram, PubScheme}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.capability_manifest.{
   EntryKey(..), ManifestRequirement(..), ManifestSelector(..),
@@ -144,10 +145,7 @@ checkVm expected anyMain runtime core modules = do
   }
   let (elab, report, _) =
     elaborateModulesWithReport inputs False None runtime core modules
-  let errors =
-    flatMap
-      ((_, (_, errors, _)) => map tcMsg errors)
-      (report : TcReport).trDiagnostics
+  let errors = reportErrorMessages report
   _ <- if isEmpty errors then Ok () else Err (join "\n" errors)
   checked <- match report.trChecked
     Some checked => Ok checked
@@ -367,9 +365,15 @@ releaseScratch keep dir entry kind =
   if keep then
     ePutStrLn "split command: \{dir}/split \{dir}/sample.bco \{entry} \{kind}"
     Ok ()
-  else do
-    _ <- boundedVerb "rm" ["-rf", dir]
-    Ok ()
+  else
+    removeScratch dir
+
+-- The exit status of `rm` is not read: a scratch directory left behind must not
+-- turn a finished run into an error. Only a failure to spawn it is one.
+removeScratch : String -> <Exec> Result String Unit
+removeScratch dir = do
+  _ <- boundedVerb "rm" ["-rf", dir]
+  Ok ()
 
 -- Builds the split binary and runs it: the program's exit code, stdout and
 -- stderr. A non-zero exit code is a result, not an error.
@@ -397,19 +401,24 @@ buildAndRunSplit root dir optLevel nativeText bytes entry kind arguments = do
         root ++ "/test/vm/split_run.c",
         dir ++ "/native.ll",
       ]
-      ++ vmRuntimeSources root
-      ++ [
-        root ++ "/runtime/medaka_rt.c",
-        root ++ "/runtime/medaka_process.c",
-        "-o",
-        dir ++ "/split",
-      ])
+      ++ hostSources root
+      ++ ["-o", dir ++ "/split"])
   _ <- match built
     (0, _, _) => Ok ()
     (code, out, err) => Err "split build failed (\{code}): \{out}\{err}"
   boundedVerb
     (dir ++ "/split")
     ([dir ++ "/sample.bco", display entry, display kind] ++ arguments)
+
+-- The C sources every host binary links: the VM runtime and the process runtime.
+hostSources : String -> List String
+hostSources root =
+  vmRuntimeSources root
+    ++ [
+      root ++ "/runtime/medaka_rt.c",
+      root ++ "/runtime/medaka_process.c",
+      root ++ "/runtime/medaka_stdio.c",
+    ]
 
 -- The VM runtime's sources, which every host binary links.
 vmRuntimeSources : String -> List String
@@ -475,14 +484,8 @@ buildPackageHost packageLl = do
           root ++ "/test/vm/package_run.c",
           packageLl,
         ]
-        ++ vmRuntimeSources root
-        ++ [
-          root ++ "/runtime/medaka_rt.c",
-          root ++ "/runtime/medaka_process.c",
-          root ++ "/runtime/medaka_stdio.c",
-          "-o",
-          building,
-        ])
+        ++ hostSources root
+        ++ ["-o", building])
     _ <- match built
       (0, _, _) => Ok ()
       (status, out, err) =>
@@ -534,11 +537,14 @@ runVmPackage entryPath host interfacePath arguments = do
     (loadProgramFilesLocatedE (_ => None) entryPath roots)
   let modules = map dropPathTriple loaded
   let (flat, owned) = stdlibOwnership entryPath roots stdlibRoot modules
-  let inputs = { driveInputsFor !selectedProfile flat owned |
-    diOwnershipKnown = True,
-    diPreludeKey = Some (preludeGeneration rsrc csrc),
-    diSibling = siblingPairsOf roots loaded,
-  }
+  let inputs =
+    preludeDriveInputs
+      !selectedProfile
+      rsrc
+      csrc
+      flat
+      owned
+      (siblingPairsOf roots loaded)
   let runtime = desugaredPrelude rsrc
   let core = desugaredPrelude csrc
   let desugared = map ((mid, decls) => (mid, desugarIn mid decls)) modules
@@ -551,10 +557,7 @@ runVmPackage entryPath host interfacePath arguments = do
       runtime
       core
       desugared
-  let errors =
-    flatMap
-      ((_, (_, errors, _)) => map tcMsg errors)
-      (report : TcReport).trDiagnostics
+  let errors = reportErrorMessages report
   _ <- if isEmpty errors then Ok () else Err (join "\n" errors)
   trees <- executedTrees
     outputs.doEntryOutcome
@@ -572,11 +575,10 @@ runVmPackage entryPath host interfacePath arguments = do
     trees
   dir <- scratchDir ()
   _ <- writeFileBytes "\{dir}/program.bco" (B.toArray prepared.bytes)
-  ran <- boundedVerbSeconds
+  (code, out, err) <- boundedVerbSeconds
     300
     host
     (["\{dir}/program.bco", display prepared.entry, display unitKind]
       ++ arguments)
-  _ <- boundedVerb "rm" ["-rf", dir]
-  (code, out, err) <- Ok ran
+  _ <- removeScratch dir
   Ok (PackageRun out err code counts)

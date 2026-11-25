@@ -1,5 +1,5 @@
 # META
-source_lines=519
+source_lines=520
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
@@ -277,21 +277,21 @@ readSite = defer
         deferPure (SourceSite file line column endLine endColumn)
     _ => BP.failWith "unknown source site tag"
 
-readInitializer : BP.ByteParser (Option Int)
-readInitializer = defer
+-- An optional field: tag 0 for none, tag 1 then the [payload]; [fault] is the
+-- failure for any other tag.
+readTagged : BP.ByteParser a -> String -> BP.ByteParser (Option a)
+readTagged payload fault = defer
   tag <- BP.anyByte
   match u8ToInt tag
     0 => deferPure None
-    1 => deferMap Some readWord
-    _ => BP.failWith "invalid initializer tag"
+    1 => deferMap Some payload
+    _ => BP.failWith fault
+
+readInitializer : BP.ByteParser (Option Int)
+readInitializer = readTagged readWord "invalid initializer tag"
 
 readPackage : BP.ByteParser (Option String)
-readPackage = defer
-  tag <- BP.anyByte
-  match u8ToInt tag
-    0 => deferPure None
-    1 => deferMap Some readText
-    _ => BP.failWith "invalid package tag"
+readPackage = readTagged readText "invalid package tag"
 
 readObject : BP.ByteParser BytecodeObject
 readObject = defer
@@ -486,21 +486,22 @@ writeSite builder (SourceSite file line column endLine endColumn) = do
   writeWord builder endLine
   writeWord builder endColumn
 
-writeInitializer : BB.Builder -> Option Int -> Result ObjectFault Unit
-writeInitializer builder None =
+writeTagged : (BB.Builder -> a -> Result ObjectFault Unit) ->
+  BB.Builder ->
+  Option a ->
+  Result ObjectFault Unit
+writeTagged _ builder None =
   writeTag builder 0
   Ok ()
-writeInitializer builder (Some index) =
+writeTagged write builder (Some value) =
   writeTag builder 1
-  writeWord builder index
+  write builder value
+
+writeInitializer : BB.Builder -> Option Int -> Result ObjectFault Unit
+writeInitializer = writeTagged writeWord
 
 writePackage : BB.Builder -> Option String -> Result ObjectFault Unit
-writePackage builder None =
-  writeTag builder 0
-  Ok ()
-writePackage builder (Some digest) =
-  writeTag builder 1
-  writeText builder digest
+writePackage = writeTagged writeText
 
 export
 encodeObject : BytecodeObject -> Result ObjectFault B.Bytes
@@ -585,10 +586,12 @@ encodeObject object = do
 (DFunDef false "readFunction" () (EApp (EApp (EVar "$core.deferThen") (EVar "readText")) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "arguments")) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "slots")) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "captures")) (EApp (EApp (EVar "$core.deferThen") (EVar "readBlob")) (ELam ((PVar "code")) (EIf (EBinOp ">" (EVar "arguments") (EVar "slots")) (EApp (EVar "BP.failWith") (ELit (LString "argument prefix exceeds frame slots"))) (EApp (EVar "deferPure") (EApp (EApp (EApp (EApp (EApp (EVar "FunctionCode") (EVar "name")) (EVar "arguments")) (EVar "slots")) (EVar "captures")) (EVar "code")))))))))))))))
 (DTypeSig false "readSite" (TyApp (TyCon "BP.ByteParser") (TyCon "SourceSite")))
 (DFunDef false "readSite" () (EApp (EApp (EVar "$core.deferThen") (EVar "BP.anyByte")) (ELam ((PVar "tag")) (EMatch (EApp (EVar "u8ToInt") (EVar "tag")) (arm (PLit (LInt 0)) () (EApp (EVar "deferPure") (EVar "NoSourceSite"))) (arm (PLit (LInt 1)) () (EApp (EApp (EVar "$core.deferThen") (EVar "readText")) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "line")) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "column")) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "endLine")) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "endColumn")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "file") (ELit (LString ""))) (EBinOp "==" (EVar "line") (ELit (LInt 0)))) (EBinOp "<" (EVar "endLine") (EVar "line"))) (EBinOp "&&" (EBinOp "==" (EVar "endLine") (EVar "line")) (EBinOp "<" (EVar "endColumn") (EVar "column")))) (EApp (EVar "BP.failWith") (ELit (LString "source site needs a file and ordered positive range"))) (EApp (EVar "deferPure") (EApp (EApp (EApp (EApp (EApp (EVar "SourceSite") (EVar "file")) (EVar "line")) (EVar "column")) (EVar "endLine")) (EVar "endColumn"))))))))))))))) (arm PWild () (EApp (EVar "BP.failWith") (ELit (LString "unknown source site tag"))))))))
+(DTypeSig false "readTagged" (TyFun (TyApp (TyCon "BP.ByteParser") (TyVar "a")) (TyFun (TyCon "String") (TyApp (TyCon "BP.ByteParser") (TyApp (TyCon "Option") (TyVar "a"))))))
+(DFunDef false "readTagged" ((PVar "payload") (PVar "fault")) (EApp (EApp (EVar "$core.deferThen") (EVar "BP.anyByte")) (ELam ((PVar "tag")) (EMatch (EApp (EVar "u8ToInt") (EVar "tag")) (arm (PLit (LInt 0)) () (EApp (EVar "deferPure") (EVar "None"))) (arm (PLit (LInt 1)) () (EApp (EApp (EVar "deferMap") (EVar "Some")) (EVar "payload"))) (arm PWild () (EApp (EVar "BP.failWith") (EVar "fault")))))))
 (DTypeSig false "readInitializer" (TyApp (TyCon "BP.ByteParser") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "readInitializer" () (EApp (EApp (EVar "$core.deferThen") (EVar "BP.anyByte")) (ELam ((PVar "tag")) (EMatch (EApp (EVar "u8ToInt") (EVar "tag")) (arm (PLit (LInt 0)) () (EApp (EVar "deferPure") (EVar "None"))) (arm (PLit (LInt 1)) () (EApp (EApp (EVar "deferMap") (EVar "Some")) (EVar "readWord"))) (arm PWild () (EApp (EVar "BP.failWith") (ELit (LString "invalid initializer tag"))))))))
+(DFunDef false "readInitializer" () (EApp (EApp (EVar "readTagged") (EVar "readWord")) (ELit (LString "invalid initializer tag"))))
 (DTypeSig false "readPackage" (TyApp (TyCon "BP.ByteParser") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "readPackage" () (EApp (EApp (EVar "$core.deferThen") (EVar "BP.anyByte")) (ELam ((PVar "tag")) (EMatch (EApp (EVar "u8ToInt") (EVar "tag")) (arm (PLit (LInt 0)) () (EApp (EVar "deferPure") (EVar "None"))) (arm (PLit (LInt 1)) () (EApp (EApp (EVar "deferMap") (EVar "Some")) (EVar "readText"))) (arm PWild () (EApp (EVar "BP.failWith") (ELit (LString "invalid package tag"))))))))
+(DFunDef false "readPackage" () (EApp (EApp (EVar "readTagged") (EVar "readText")) (ELit (LString "invalid package tag"))))
 (DTypeSig false "readObject" (TyApp (TyCon "BP.ByteParser") (TyCon "BytecodeObject")))
 (DFunDef false "readObject" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "BP.byte") (ELit (LInt 77)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "BP.byte") (ELit (LInt 68)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "BP.byte") (ELit (LInt 75)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "BP.byte") (ELit (LInt 66)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "version")) (EIf (EBinOp "/=" (EVar "version") (EVar "formatVersion")) (EApp (EVar "BP.failWith") (ELit (LString "unsupported bytecode object format"))) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "isa")) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "abi")) (EApp (EApp (EVar "$core.deferThen") (EVar "readText")) (ELam ((PVar "moduleName")) (EApp (EApp (EVar "$core.deferThen") (EVar "readPackage")) (ELam ((PVar "package")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "readList") (ELit (LInt 4))) (EVar "readText"))) (ELam ((PVar "needs")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "readList") (ELit (LInt 1))) (EVar "readConstant"))) (ELam ((PVar "constants")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "readList") (ELit (LInt 5))) (EVar "readReference"))) (ELam ((PVar "references")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "readList") (ELit (LInt 20))) (EVar "readFunction"))) (ELam ((PVar "functions")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "readList") (ELit (LInt 1))) (EVar "readSite"))) (ELam ((PVar "sites")) (EApp (EApp (EVar "$core.deferThen") (EVar "readInitializer")) (ELam ((PVar "initializer")) (EApp (EVar "deferPure") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "BytecodeObject") (EVar "isa")) (EVar "abi")) (EVar "moduleName")) (EVar "package")) (EVar "needs")) (EVar "constants")) (EVar "references")) (EVar "functions")) (EVar "sites")) (EVar "initializer")))))))))))))))))))))))))))))))))))
 (DTypeSig true "decodeObject" (TyFun (TyCon "B.Bytes") (TyApp (TyApp (TyCon "Result") (TyCon "ObjectFault")) (TyCon "BytecodeObject"))))
@@ -633,12 +636,13 @@ encodeObject object = do
 (DTypeSig false "writeSite" (TyFun (TyCon "BB.Builder") (TyFun (TyCon "SourceSite") (TyApp (TyApp (TyCon "Result") (TyCon "ObjectFault")) (TyCon "Unit")))))
 (DFunDef false "writeSite" ((PVar "builder") (PCon "NoSourceSite")) (EBlock (DoExpr (EApp (EApp (EVar "writeTag") (EVar "builder")) (ELit (LInt 0)))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))
 (DFunDef false "writeSite" ((PVar "builder") (PCon "SourceSite" (PVar "file") (PVar "line") (PVar "column") (PVar "endLine") (PVar "endColumn"))) (ELet false PWild (EApp (EApp (EVar "writeTag") (EVar "builder")) (ELit (LInt 1))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeText") (EVar "builder")) (EVar "file"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeWord") (EVar "builder")) (EVar "line"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeWord") (EVar "builder")) (EVar "column"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeWord") (EVar "builder")) (EVar "endLine"))) (ELam (PWild) (EApp (EApp (EVar "writeWord") (EVar "builder")) (EVar "endColumn"))))))))))))
+(DTypeSig false "writeTagged" (TyFun (TyFun (TyCon "BB.Builder") (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Result") (TyCon "ObjectFault")) (TyCon "Unit")))) (TyFun (TyCon "BB.Builder") (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyCon "ObjectFault")) (TyCon "Unit"))))))
+(DFunDef false "writeTagged" (PWild (PVar "builder") (PCon "None")) (EBlock (DoExpr (EApp (EApp (EVar "writeTag") (EVar "builder")) (ELit (LInt 0)))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))
+(DFunDef false "writeTagged" ((PVar "write") (PVar "builder") (PCon "Some" (PVar "value"))) (EBlock (DoExpr (EApp (EApp (EVar "writeTag") (EVar "builder")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "write") (EVar "builder")) (EVar "value")))))
 (DTypeSig false "writeInitializer" (TyFun (TyCon "BB.Builder") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyApp (TyApp (TyCon "Result") (TyCon "ObjectFault")) (TyCon "Unit")))))
-(DFunDef false "writeInitializer" ((PVar "builder") (PCon "None")) (EBlock (DoExpr (EApp (EApp (EVar "writeTag") (EVar "builder")) (ELit (LInt 0)))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))
-(DFunDef false "writeInitializer" ((PVar "builder") (PCon "Some" (PVar "index"))) (EBlock (DoExpr (EApp (EApp (EVar "writeTag") (EVar "builder")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "writeWord") (EVar "builder")) (EVar "index")))))
+(DFunDef false "writeInitializer" () (EApp (EVar "writeTagged") (EVar "writeWord")))
 (DTypeSig false "writePackage" (TyFun (TyCon "BB.Builder") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "ObjectFault")) (TyCon "Unit")))))
-(DFunDef false "writePackage" ((PVar "builder") (PCon "None")) (EBlock (DoExpr (EApp (EApp (EVar "writeTag") (EVar "builder")) (ELit (LInt 0)))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))
-(DFunDef false "writePackage" ((PVar "builder") (PCon "Some" (PVar "digest"))) (EBlock (DoExpr (EApp (EApp (EVar "writeTag") (EVar "builder")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "writeText") (EVar "builder")) (EVar "digest")))))
+(DFunDef false "writePackage" () (EApp (EVar "writeTagged") (EVar "writeText")))
 (DTypeSig true "encodeObject" (TyFun (TyCon "BytecodeObject") (TyApp (TyApp (TyCon "Result") (TyCon "ObjectFault")) (TyCon "B.Bytes"))))
 (DFunDef false "encodeObject" ((PVar "object")) (ELet false (PVar "builder") (EApp (EVar "BB.newBuilder") (ELit LUnit)) (ELet false PWild (EApp (EApp (EVar "BB.emitBytes") (EApp (EVar "B.encodeUtf8") (ELit (LString "MDKB")))) (EVar "builder")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeWord") (EVar "builder")) (EVar "formatVersion"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeWord") (EVar "builder")) (EFieldAccess (EVar "object") "isaVersion"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeWord") (EVar "builder")) (EFieldAccess (EVar "object") "nativeAbiVersion"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeText") (EVar "builder")) (EFieldAccess (EVar "object") "moduleName"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writePackage") (EVar "builder")) (EFieldAccess (EVar "object") "package"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeList") (EVar "builder")) (EApp (EVar "writeText") (EVar "builder"))) (EFieldAccess (EVar "object") "needs"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeList") (EVar "builder")) (EApp (EVar "writeConstant") (EVar "builder"))) (EFieldAccess (EVar "object") "constants"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeList") (EVar "builder")) (EApp (EVar "writeReference") (EVar "builder"))) (EFieldAccess (EVar "object") "references"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeList") (EVar "builder")) (EApp (EVar "writeFunction") (EVar "builder"))) (EFieldAccess (EVar "object") "functions"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeList") (EVar "builder")) (EApp (EVar "writeSite") (EVar "builder"))) (EFieldAccess (EVar "object") "sites"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeInitializer") (EVar "builder")) (EFieldAccess (EVar "object") "initializer"))) (ELam (PWild) (ELet false (PVar "bytes") (EApp (EVar "BB.buildBytes") (EVar "builder")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "decodeObject") (EVar "bytes"))) (ELam (PWild) (EApp (EVar "Ok") (EVar "bytes"))))))))))))))))))))))))))))))
 # MARK
@@ -705,10 +709,12 @@ encodeObject object = do
 (DFunDef false "readFunction" () (EApp (EApp (EVar "$core.deferThen") (EVar "readText")) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "arguments")) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "slots")) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "captures")) (EApp (EApp (EVar "$core.deferThen") (EVar "readBlob")) (ELam ((PVar "code")) (EIf (EBinOp ">" (EVar "arguments") (EVar "slots")) (EApp (EVar "BP.failWith") (ELit (LString "argument prefix exceeds frame slots"))) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EApp (EApp (EVar "FunctionCode") (EVar "name")) (EVar "arguments")) (EVar "slots")) (EVar "captures")) (EVar "code")))))))))))))))
 (DTypeSig false "readSite" (TyApp (TyCon "BP.ByteParser") (TyCon "SourceSite")))
 (DFunDef false "readSite" () (EApp (EApp (EVar "$core.deferThen") (EVar "BP.anyByte")) (ELam ((PVar "tag")) (EMatch (EApp (EVar "u8ToInt") (EVar "tag")) (arm (PLit (LInt 0)) () (EApp (EMethodRef "deferPure") (EVar "NoSourceSite"))) (arm (PLit (LInt 1)) () (EApp (EApp (EVar "$core.deferThen") (EVar "readText")) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "line")) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "column")) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "endLine")) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "endColumn")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "file") (ELit (LString ""))) (EBinOp "==" (EVar "line") (ELit (LInt 0)))) (EBinOp "<" (EVar "endLine") (EVar "line"))) (EBinOp "&&" (EBinOp "==" (EVar "endLine") (EVar "line")) (EBinOp "<" (EVar "endColumn") (EVar "column")))) (EApp (EVar "BP.failWith") (ELit (LString "source site needs a file and ordered positive range"))) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EApp (EApp (EVar "SourceSite") (EVar "file")) (EVar "line")) (EVar "column")) (EVar "endLine")) (EVar "endColumn"))))))))))))))) (arm PWild () (EApp (EVar "BP.failWith") (ELit (LString "unknown source site tag"))))))))
+(DTypeSig false "readTagged" (TyFun (TyApp (TyCon "BP.ByteParser") (TyVar "a")) (TyFun (TyCon "String") (TyApp (TyCon "BP.ByteParser") (TyApp (TyCon "Option") (TyVar "a"))))))
+(DFunDef false "readTagged" ((PVar "payload") (PVar "fault")) (EApp (EApp (EVar "$core.deferThen") (EVar "BP.anyByte")) (ELam ((PVar "tag")) (EMatch (EApp (EVar "u8ToInt") (EVar "tag")) (arm (PLit (LInt 0)) () (EApp (EMethodRef "deferPure") (EVar "None"))) (arm (PLit (LInt 1)) () (EApp (EApp (EMethodRef "deferMap") (EVar "Some")) (EVar "payload"))) (arm PWild () (EApp (EVar "BP.failWith") (EVar "fault")))))))
 (DTypeSig false "readInitializer" (TyApp (TyCon "BP.ByteParser") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "readInitializer" () (EApp (EApp (EVar "$core.deferThen") (EVar "BP.anyByte")) (ELam ((PVar "tag")) (EMatch (EApp (EVar "u8ToInt") (EVar "tag")) (arm (PLit (LInt 0)) () (EApp (EMethodRef "deferPure") (EVar "None"))) (arm (PLit (LInt 1)) () (EApp (EApp (EMethodRef "deferMap") (EVar "Some")) (EVar "readWord"))) (arm PWild () (EApp (EVar "BP.failWith") (ELit (LString "invalid initializer tag"))))))))
+(DFunDef false "readInitializer" () (EApp (EApp (EVar "readTagged") (EVar "readWord")) (ELit (LString "invalid initializer tag"))))
 (DTypeSig false "readPackage" (TyApp (TyCon "BP.ByteParser") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "readPackage" () (EApp (EApp (EVar "$core.deferThen") (EVar "BP.anyByte")) (ELam ((PVar "tag")) (EMatch (EApp (EVar "u8ToInt") (EVar "tag")) (arm (PLit (LInt 0)) () (EApp (EMethodRef "deferPure") (EVar "None"))) (arm (PLit (LInt 1)) () (EApp (EApp (EMethodRef "deferMap") (EVar "Some")) (EVar "readText"))) (arm PWild () (EApp (EVar "BP.failWith") (ELit (LString "invalid package tag"))))))))
+(DFunDef false "readPackage" () (EApp (EApp (EVar "readTagged") (EVar "readText")) (ELit (LString "invalid package tag"))))
 (DTypeSig false "readObject" (TyApp (TyCon "BP.ByteParser") (TyCon "BytecodeObject")))
 (DFunDef false "readObject" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "BP.byte") (ELit (LInt 77)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "BP.byte") (ELit (LInt 68)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "BP.byte") (ELit (LInt 75)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "BP.byte") (ELit (LInt 66)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "version")) (EIf (EBinOp "/=" (EVar "version") (EVar "formatVersion")) (EApp (EVar "BP.failWith") (ELit (LString "unsupported bytecode object format"))) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "isa")) (EApp (EApp (EVar "$core.deferThen") (EVar "readWord")) (ELam ((PVar "abi")) (EApp (EApp (EVar "$core.deferThen") (EVar "readText")) (ELam ((PVar "moduleName")) (EApp (EApp (EVar "$core.deferThen") (EVar "readPackage")) (ELam ((PVar "package")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "readList") (ELit (LInt 4))) (EVar "readText"))) (ELam ((PVar "needs")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "readList") (ELit (LInt 1))) (EVar "readConstant"))) (ELam ((PVar "constants")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "readList") (ELit (LInt 5))) (EVar "readReference"))) (ELam ((PVar "references")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "readList") (ELit (LInt 20))) (EVar "readFunction"))) (ELam ((PVar "functions")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "readList") (ELit (LInt 1))) (EVar "readSite"))) (ELam ((PVar "sites")) (EApp (EApp (EVar "$core.deferThen") (EVar "readInitializer")) (ELam ((PVar "initializer")) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "BytecodeObject") (EVar "isa")) (EVar "abi")) (EVar "moduleName")) (EVar "package")) (EVar "needs")) (EVar "constants")) (EVar "references")) (EVar "functions")) (EVar "sites")) (EVar "initializer")))))))))))))))))))))))))))))))))))
 (DTypeSig true "decodeObject" (TyFun (TyCon "B.Bytes") (TyApp (TyApp (TyCon "Result") (TyCon "ObjectFault")) (TyCon "BytecodeObject"))))
@@ -753,11 +759,12 @@ encodeObject object = do
 (DTypeSig false "writeSite" (TyFun (TyCon "BB.Builder") (TyFun (TyCon "SourceSite") (TyApp (TyApp (TyCon "Result") (TyCon "ObjectFault")) (TyCon "Unit")))))
 (DFunDef false "writeSite" ((PVar "builder") (PCon "NoSourceSite")) (EBlock (DoExpr (EApp (EApp (EVar "writeTag") (EVar "builder")) (ELit (LInt 0)))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))
 (DFunDef false "writeSite" ((PVar "builder") (PCon "SourceSite" (PVar "file") (PVar "line") (PVar "column") (PVar "endLine") (PVar "endColumn"))) (ELet false PWild (EApp (EApp (EVar "writeTag") (EVar "builder")) (ELit (LInt 1))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeText") (EVar "builder")) (EVar "file"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeWord") (EVar "builder")) (EVar "line"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeWord") (EVar "builder")) (EVar "column"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeWord") (EVar "builder")) (EVar "endLine"))) (ELam (PWild) (EApp (EApp (EVar "writeWord") (EVar "builder")) (EVar "endColumn"))))))))))))
+(DTypeSig false "writeTagged" (TyFun (TyFun (TyCon "BB.Builder") (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Result") (TyCon "ObjectFault")) (TyCon "Unit")))) (TyFun (TyCon "BB.Builder") (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyCon "ObjectFault")) (TyCon "Unit"))))))
+(DFunDef false "writeTagged" (PWild (PVar "builder") (PCon "None")) (EBlock (DoExpr (EApp (EApp (EVar "writeTag") (EVar "builder")) (ELit (LInt 0)))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))
+(DFunDef false "writeTagged" ((PVar "write") (PVar "builder") (PCon "Some" (PVar "value"))) (EBlock (DoExpr (EApp (EApp (EVar "writeTag") (EVar "builder")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "write") (EVar "builder")) (EVar "value")))))
 (DTypeSig false "writeInitializer" (TyFun (TyCon "BB.Builder") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyApp (TyApp (TyCon "Result") (TyCon "ObjectFault")) (TyCon "Unit")))))
-(DFunDef false "writeInitializer" ((PVar "builder") (PCon "None")) (EBlock (DoExpr (EApp (EApp (EVar "writeTag") (EVar "builder")) (ELit (LInt 0)))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))
-(DFunDef false "writeInitializer" ((PVar "builder") (PCon "Some" (PVar "index"))) (EBlock (DoExpr (EApp (EApp (EVar "writeTag") (EVar "builder")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "writeWord") (EVar "builder")) (EMethodRef "index")))))
+(DFunDef false "writeInitializer" () (EApp (EVar "writeTagged") (EVar "writeWord")))
 (DTypeSig false "writePackage" (TyFun (TyCon "BB.Builder") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "ObjectFault")) (TyCon "Unit")))))
-(DFunDef false "writePackage" ((PVar "builder") (PCon "None")) (EBlock (DoExpr (EApp (EApp (EVar "writeTag") (EVar "builder")) (ELit (LInt 0)))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))
-(DFunDef false "writePackage" ((PVar "builder") (PCon "Some" (PVar "digest"))) (EBlock (DoExpr (EApp (EApp (EVar "writeTag") (EVar "builder")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "writeText") (EVar "builder")) (EVar "digest")))))
+(DFunDef false "writePackage" () (EApp (EVar "writeTagged") (EVar "writeText")))
 (DTypeSig true "encodeObject" (TyFun (TyCon "BytecodeObject") (TyApp (TyApp (TyCon "Result") (TyCon "ObjectFault")) (TyCon "B.Bytes"))))
 (DFunDef false "encodeObject" ((PVar "object")) (ELet false (PVar "builder") (EApp (EVar "BB.newBuilder") (ELit LUnit)) (ELet false PWild (EApp (EApp (EVar "BB.emitBytes") (EApp (EVar "B.encodeUtf8") (ELit (LString "MDKB")))) (EVar "builder")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeWord") (EVar "builder")) (EVar "formatVersion"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeWord") (EVar "builder")) (EFieldAccess (EVar "object") "isaVersion"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeWord") (EVar "builder")) (EFieldAccess (EVar "object") "nativeAbiVersion"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeText") (EVar "builder")) (EFieldAccess (EVar "object") "moduleName"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writePackage") (EVar "builder")) (EFieldAccess (EVar "object") "package"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeList") (EVar "builder")) (EApp (EVar "writeText") (EVar "builder"))) (EFieldAccess (EVar "object") "needs"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeList") (EVar "builder")) (EApp (EVar "writeConstant") (EVar "builder"))) (EFieldAccess (EVar "object") "constants"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeList") (EVar "builder")) (EApp (EVar "writeReference") (EVar "builder"))) (EFieldAccess (EVar "object") "references"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeList") (EVar "builder")) (EApp (EVar "writeFunction") (EVar "builder"))) (EFieldAccess (EVar "object") "functions"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeList") (EVar "builder")) (EApp (EVar "writeSite") (EVar "builder"))) (EFieldAccess (EVar "object") "sites"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeInitializer") (EVar "builder")) (EFieldAccess (EVar "object") "initializer"))) (ELam (PWild) (ELet false (PVar "bytes") (EApp (EVar "BB.buildBytes") (EVar "builder")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "decodeObject") (EVar "bytes"))) (ELam (PWild) (EApp (EVar "Ok") (EVar "bytes"))))))))))))))))))))))))))))))

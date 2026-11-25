@@ -251,8 +251,8 @@ test "partitionNativeBindings refuses a module's main as a global" = expectEqual
 -- calls (`reader`), one it lacks that nothing calls (`spare`), the wrapper the
 -- driver makes around `main` (`0autoprintln`), a specialised copy and a lifted
 -- local of a library function, and the entry.
-packageHas : (String, String, Int) -> List String
-packageHas (owner, name, arity) =
+packageMissing : (String, String, Int) -> List String
+packageMissing (owner, name, arity) =
   if elem (owner, name, arity) [("lib", "id", 1), ("lib", "answer", 0)] then
     []
   else
@@ -300,7 +300,7 @@ linking : List String -> LibraryLinks
 linking calls =
   classifyLibraryBindings
     libs
-    packageHas
+    packageMissing
     (CProgram
       [idFn, answer, reader, spare, wrapper, worker, libLift, callerOf calls]
       []
@@ -310,8 +310,13 @@ linking calls =
       linkFacts)
 
 counts : LibraryLinks -> (Int, Int, Int, Int, Int)
-counts links =
-  (links.synthesized, links.specialised, links.lifted, links.dead, links.kept)
+counts links = (
+  links.held.synthesized,
+  links.held.specialised,
+  links.held.lifted,
+  links.held.dead,
+  links.held.kept,
+)
 
 test "a library row the package has is linked, one the entry calls and the package lacks is refused" = expectAll
   [
@@ -366,7 +371,7 @@ linkingCopies : List CBind -> List String -> LibraryLinks
 linkingCopies copies calls =
   classifyLibraryBindings
     libs
-    packageHas
+    packageMissing
     (CProgram
       ([idFn, answer, reader, spare, wrapper] ++ copies ++ [callerOf calls])
       []

@@ -98,14 +98,19 @@ nativeNamesOwnedBy libs facts binds =
 -- What a program does with the library bindings its Core holds, against a
 -- package that exports some rows. [natives] are linked by reference; [refused]
 -- names each library binding the package lacks that code left in bytecode
--- calls; the counts are the library bindings that stay in bytecode: a
--- compiler-made wrapper whose local name no source can spell, specialised
--- copies and lifted locals of library functions, a library function nothing
--- retained calls, and a library function the package has but this program
--- cannot link by reference.
+-- calls; [held] counts the library bindings that stay in bytecode.
 public export data LibraryLinks = LibraryLinks {
   natives : List String,
   refused : List String,
+  held : HeldInBytecode,
+}
+
+-- The library bindings that stay in bytecode, by class: a compiler-made
+-- wrapper whose local name no source can spell, specialised copies and lifted
+-- locals of library functions, a library function nothing retained calls, and
+-- a library function the package has but this program cannot link by
+-- reference.
+public export data HeldInBytecode = HeldInBytecode {
   synthesized : Int,
   specialised : Int,
   lifted : Int,
@@ -121,6 +126,7 @@ data LinkVerdict =
   | Lifted
   | Dead
   | Kept
+  deriving (Eq)
 
 -- [missing] answers the package's side: the messages for one wanted row
 -- (owner, name, physical arity), empty when the package exports it so.
@@ -138,45 +144,28 @@ classifyLibraryBindings libs missing (program@(CProgram binds _ _ _ _ facts)) =
       (retainedRefPairs libs program)
   let verdicts =
     flatMap (bind => libraryVerdict libs missing facts referrers bind) binds
+  let (natives, refused) = linkedAndRefused verdicts
   LibraryLinks {
-    natives =
-      flatMap
-        (v => match v
-          Linked name => [name]
-          _ => [])
-        verdicts,
-    refused =
-      flatMap
-        (v => match v
-          Refused message => [message]
-          _ => [])
-        verdicts,
-    synthesized = count isSynthesized verdicts,
-    specialised = count isSpecialised verdicts,
-    lifted = count isLifted verdicts,
-    dead = count isDead verdicts,
-    kept = count isKept verdicts,
+    natives = natives,
+    refused = refused,
+    held = HeldInBytecode {
+      synthesized = count (== Synthesized) verdicts,
+      specialised = count (== Specialised) verdicts,
+      lifted = count (== Lifted) verdicts,
+      dead = count (== Dead) verdicts,
+      kept = count (== Kept) verdicts,
+    },
   }
 
-isSynthesized : LinkVerdict -> Bool
-isSynthesized Synthesized = True
-isSynthesized _ = False
-
-isSpecialised : LinkVerdict -> Bool
-isSpecialised Specialised = True
-isSpecialised _ = False
-
-isLifted : LinkVerdict -> Bool
-isLifted Lifted = True
-isLifted _ = False
-
-isDead : LinkVerdict -> Bool
-isDead Dead = True
-isDead _ = False
-
-isKept : LinkVerdict -> Bool
-isKept Kept = True
-isKept _ = False
+-- The names linked by reference and the messages of the refused bindings.
+linkedAndRefused : List LinkVerdict -> (List String, List String)
+linkedAndRefused [] = ([], [])
+linkedAndRefused (verdict :: rest) =
+  let (linked, refused) = linkedAndRefused rest
+  match verdict
+    Linked name => (name :: linked, refused)
+    Refused message => (linked, message :: refused)
+    _ => (linked, refused)
 
 libraryVerdict : List String ->
   ((String, String, Int) -> List String) ->
@@ -231,7 +220,8 @@ libraryCopy libs facts name = match originOf facts name
 
 startsWithDigit : String -> Bool
 startsWithDigit name =
-  elem (S.take 1 name) ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+  let chars = S.toChars name
+  arrayLength chars > 0 && S.isDigit (arrayGetUnsafe 0 chars)
 
 -- The types of [libs] that constructors in the program's Core belong to.
 export

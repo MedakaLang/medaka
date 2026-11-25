@@ -1,13 +1,13 @@
 import frontend.ast.{Decl}
-import types.typecheck.{elaborateModulesWithReport, tcMsg}
+import types.typecheck.{elaborateModulesWithReport}
 import types.tc_types.{DriveInputs, DriveOutputs(..)}
 import types.program_facts.{factsOfElab}
-import types.publish.{TcReport}
 import types.capability_manifest.{EntryKey(..)}
 import driver.main_autoprint.{
   valueMainCandidate, executedMainInputs, executedTrees
 }
 import tools.vm_run.{prepareExecutedVm, runPreparedVm}
+import driver.diagnostics.{reportErrorMessages}
 import entries.entry_support.{driveModules, failWith}
 import string.{join}
 
@@ -48,10 +48,7 @@ runElab inputs runtime core modules =
       runtime
       core
       modules
-  let errors =
-    flatMap
-      ((_, (_, errors, _)) => map tcMsg errors)
-      (report : TcReport).trDiagnostics
+  let errors = reportErrorMessages report
   if not (isEmpty errors) then
     refuse "types" (join "\n" errors)
   else match report.trChecked

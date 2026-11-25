@@ -1,5 +1,5 @@
 # META
-source_lines=212
+source_lines=202
 stages=DESUGAR,MARK
 # SOURCE
 -- A library package, lowered and emitted from its modules alone: no entry, no
@@ -20,7 +20,6 @@ import backend.package_identity.{planPackageIdentity, renderIdentityDefect}
 import backend.package_identity_sexp.{hash}
 import backend.package_interface.{PackageInterface(..), interfaceDigest}
 import backend.package_plan.{PackagePlan(..)}
-import ir.core_ir.{CProgram}
 import ir.core_ir_lower.{
   lowerProgramEmitChecked, ctorFieldTypeNames, noInlineFnNames
 }
@@ -91,18 +90,9 @@ moduleIdOf root path = do
   else
     Some (replaceAll "/" "." stem)
 
--- The program a package lowers: every declaration of [core] and [modules] is a
--- root, so nothing a module defines is dropped for being unreferenced.
-export
-lowerPackage : PassConfig ->
-  ProgramFacts ->
-  List Decl ->
-  List (String, List Decl) ->
-  CProgram
-lowerPackage config facts core modules =
-  let (declarations, loweredFacts) = packageDecls facts core modules
-  lowerProgramEmitChecked config loweredFacts [] declarations
-
+-- The declarations a package lowers, with the facts that name their origins:
+-- every declaration of [core] and [modules] is a root, so nothing a module
+-- defines is dropped for being unreferenced.
 packageDecls : ProgramFacts ->
   List Decl ->
   List (String, List Decl) ->
@@ -228,7 +218,6 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DUse false (UseGroup ("backend" "package_identity_sexp") ((mem "hash" false))))
 (DUse false (UseGroup ("backend" "package_interface") ((mem "PackageInterface" true) (mem "interfaceDigest" false))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "PackagePlan" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" false))))
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerProgramEmitChecked" false) (mem "ctorFieldTypeNames" false) (mem "noInlineFnNames" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "PassConfig" true) (mem "defaultPassConfig" false))))
 (DUse false (UseGroup ("fs") ((mem "walkFiles" false))))
@@ -243,8 +232,6 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DFunDef false "packageEntrySource" ((PVar "ids")) (EBinOp "++" (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "map") (ELam ((PVar "pair")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "pair")))) (ELit (LString " as P"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "pair"))))) (ELit (LString ""))))) (EApp (EVar "indexed") (EApp (EApp (EVar "filter") (ELam ((PVar "_s")) (EBinOp "/=" (EVar "_s") (ELit (LString "core"))))) (EVar "ids"))))) (ELit (LString "\n"))))
 (DTypeSig false "moduleIdOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "moduleIdOf" ((PVar "root") (PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (EVar "path"))) (ELam ((PVar "below")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripSuffix") (ELit (LString ".mdk"))) (EVar "below"))) (ELam ((PVar "stem")) (EIf (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString "_test"))) (EVar "stem")) (EBinOp "==" (EVar "stem") (ELit (LString "runtime")))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "/"))) (ELit (LString "."))) (EVar "stem")))))))))
-(DTypeSig true "lowerPackage" (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "CProgram"))))))
-(DFunDef false "lowerPackage" ((PVar "config") (PVar "facts") (PVar "core") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "declarations") (PVar "loweredFacts")) (EApp (EApp (EApp (EVar "packageDecls") (EVar "facts")) (EVar "core")) (EVar "modules"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "lowerProgramEmitChecked") (EVar "config")) (EVar "loweredFacts")) (EListLit)) (EVar "declarations")))))
 (DTypeSig false "packageDecls" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ProgramFacts"))))))
 (DFunDef false "packageDecls" ((PVar "facts") (PVar "core") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "coreD") (PVar "modulesD") (PVar "origins")) (EApp (EApp (EApp (EVar "mangleUnitsEvFor") (EFieldAccess (EVar "facts") "pfSibling")) (EVar "core")) (EVar "modules"))) (DoExpr (ETuple (EBinOp "++" (EVar "coreD") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modulesD"))) (EApp (EApp (EVar "withSymbolOrigins") (EVar "origins")) (EVar "facts"))))))
 (DTypeSig true "buildPackage" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageArtifact"))))))))
@@ -276,7 +263,6 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DUse false (UseGroup ("backend" "package_identity_sexp") ((mem "hash" false))))
 (DUse false (UseGroup ("backend" "package_interface") ((mem "PackageInterface" true) (mem "interfaceDigest" false))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "PackagePlan" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" false))))
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerProgramEmitChecked" false) (mem "ctorFieldTypeNames" false) (mem "noInlineFnNames" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "PassConfig" true) (mem "defaultPassConfig" false))))
 (DUse false (UseGroup ("fs") ((mem "walkFiles" false))))
@@ -291,8 +277,6 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DFunDef false "packageEntrySource" ((PVar "ids")) (EBinOp "++" (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "pair")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "pair")))) (ELit (LString " as P"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "pair"))))) (ELit (LString ""))))) (EApp (EVar "indexed") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "_s")) (EBinOp "/=" (EVar "_s") (ELit (LString "core"))))) (EVar "ids"))))) (ELit (LString "\n"))))
 (DTypeSig false "moduleIdOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "moduleIdOf" ((PVar "root") (PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (EVar "path"))) (ELam ((PVar "below")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripSuffix") (ELit (LString ".mdk"))) (EVar "below"))) (ELam ((PVar "stem")) (EIf (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString "_test"))) (EVar "stem")) (EBinOp "==" (EVar "stem") (ELit (LString "runtime")))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "/"))) (ELit (LString "."))) (EVar "stem")))))))))
-(DTypeSig true "lowerPackage" (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "CProgram"))))))
-(DFunDef false "lowerPackage" ((PVar "config") (PVar "facts") (PVar "core") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "declarations") (PVar "loweredFacts")) (EApp (EApp (EApp (EVar "packageDecls") (EVar "facts")) (EVar "core")) (EVar "modules"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "lowerProgramEmitChecked") (EVar "config")) (EVar "loweredFacts")) (EListLit)) (EVar "declarations")))))
 (DTypeSig false "packageDecls" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ProgramFacts"))))))
 (DFunDef false "packageDecls" ((PVar "facts") (PVar "core") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "coreD") (PVar "modulesD") (PVar "origins")) (EApp (EApp (EApp (EVar "mangleUnitsEvFor") (EFieldAccess (EVar "facts") "pfSibling")) (EVar "core")) (EVar "modules"))) (DoExpr (ETuple (EBinOp "++" (EVar "coreD") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modulesD"))) (EApp (EApp (EVar "withSymbolOrigins") (EVar "origins")) (EVar "facts"))))))
 (DTypeSig true "buildPackage" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageArtifact"))))))))

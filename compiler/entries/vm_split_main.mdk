@@ -50,7 +50,7 @@ runPackage interfacePath packageLl entry arguments =
         ePutStr run.programErrors
         let c = run.links
         ePutStrLn
-          "package linked=\{c.linked} instances=\{c.instances} libframes=\{c.libraryFrames} G1=\{c.synthesized} G2=\{c.specialised} G3=\{c.lifted} G4=\{c.dead} kept=\{c.kept} exit=\{run.programStatus}"
+          "package linked=\{c.linked} instances=\{c.instances} libframes=\{c.libraryFrames} G1=\{c.held.synthesized} G2=\{c.held.specialised} G3=\{c.held.lifted} G4=\{c.held.dead} kept=\{c.held.kept} exit=\{run.programStatus}"
 
 refuse : String -> <IO> Unit
 refuse reason =

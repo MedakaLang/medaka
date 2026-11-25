@@ -70,9 +70,12 @@ interfaceDigest p = hash (renderSExp (body p))
 export
 encodeInterface : PackageInterface -> String
 encodeInterface p =
-  let b = body p
   renderSExp
-    (SList [SAtom "medaka-package-interface", SAtom (hash (renderSExp b)), b])
+    (SList [
+      SAtom "medaka-package-interface",
+      SAtom (interfaceDigest p),
+      body p,
+    ])
 
 shapeErr : String -> Result String a
 shapeErr what = Err "interface: \{what}"

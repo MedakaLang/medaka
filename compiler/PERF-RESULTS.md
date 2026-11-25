@@ -3411,8 +3411,8 @@ under `nice`, box load average 3.3 to 6.8 (`uptime`), seconds. Every arm's stdou
 - whole-program VM: `medaka run --engine vm <entry> <args>` (the whole program including the stdlib as one
   bytecode object). `total` is its unstraced wall.
 - native: `medaka build <entry> -o <bin>`, then `<bin> <args>`; `total` is build plus run.
-- Python: the survey originals `orig_02.py`, `orig_04.py` under `/var/tmp/medaka-scratch/vm-survey-8pga6y73/`
-  (the repository has no Python sibling of the `port_*` fixtures).
+- Python: the survey's Python originals of ports 02 and 04, run with `python3` (the repository has no Python
+  sibling of the `port_*` fixtures).
 - check: wall of `medaka check <entry>`, a separate process of its own startup and prelude load.
 - No flag separates lower from emit in any arm, so they share one column. For package mode it is the
   time from the start of `vm_split_main` to the `execve` of the host, minus check; load+init is that
@@ -3421,7 +3421,6 @@ under `nice`, box load average 3.3 to 6.8 (`uptime`), seconds. Every arm's stdou
   load and init are one in-process phase: first `openat` of the argument file minus check. The `lower+emit`
   cells subtract two separately timed processes, so they carry the run-to-run spread of check (0.28 to 0.36 on
   port 02, 0.39 to 0.52 on port 04); the port 04 VM cell is inside that spread.
-- Script `timing.py` and raw samples `timing2.log` in the sprint scratch directory.
 
 | Port | arm | check | lower+emit | load+init | run | total |
 |---|---|---:|---:|---:|---:|---:|

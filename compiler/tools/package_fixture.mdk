@@ -1,0 +1,88 @@
+{- | The library the package tests build and link against: two prelude-free
+   modules, elaborated the way `package_main` hands a package its modules.
+   Imported by the `package_build` and `vm_run` test siblings, so a change to
+   the graph moves both. -}
+import frontend.parser.{parse}
+import frontend.desugar.{desugar, desugarIn}
+import frontend.ast.{Decl}
+import types.program_facts.{ProgramFacts, factsOfElabSources, factsWithEvidence}
+import types.typecheck.{
+  checkedFfiExternTypeNamesModules, driveInputsFor, elaborateModulesWithReport
+}
+import test_process.{underRoot}
+
+-- `a` has a type with an interface and an instance of it, and a function
+-- nothing references; `b` imports `a` and holds a value, so it has an
+-- initialiser.
+export
+libraryModules : List (String, String)
+libraryModules = [
+  (
+    "a",
+    """
+  public export data Box = Box Int
+
+  export
+  interface Sized t where
+    size : t -> Int
+
+  export
+  impl Sized Box where
+    size (Box n) = n
+
+  export
+  used : Int -> Int
+  used x = x
+
+  export
+  unused : Int -> Int
+  unused x = x
+
+  export
+  unbox : Box -> Int
+  unbox (Box n) = n
+
+  export
+  measure : Sized t => t -> Int
+  measure x = size x
+  """,
+  ),
+  (
+    "b",
+    """
+  import a.{used}
+
+  export
+  twice : Int -> Int
+  twice x = used x
+
+  export
+  seed : Int
+  seed = 7
+  """,
+  ),
+]
+
+-- The runtime, the facts and the elaborated modules of the library [sources],
+-- prelude-free.
+export
+elaborateLibraries : List (String, String) ->
+  <IO, FileRead> Result String (List Decl, ProgramFacts, List (String, List Decl))
+elaborateLibraries sources = do
+  rsrc <- readFile (underRoot "stdlib/runtime.mdk")
+  let runtime = desugar (parse rsrc)
+  let (elab, _, outputs) =
+    elaborateModulesWithReport
+      (driveInputsFor None False [])
+      False
+      None
+      runtime
+      []
+      (map ((m, src) => (m, desugarIn m (parse src))) sources)
+  let facts =
+    factsOfElabSources
+      checkedFfiExternTypeNamesModules
+      outputs
+      elab
+      elab.erEvidence
+  Ok (runtime, factsWithEvidence elab.erEvidence facts, elab.erModules)

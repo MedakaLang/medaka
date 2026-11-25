@@ -1,18 +1,17 @@
-import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
+import frontend.desugar_cache.{desugaredPrelude}
 import frontend.source_sites.{stampModulePaths}
 import types.typecheck.{
-  elaborateModulesWithReport, tcMsg, checkedFfiExternTypeNamesModules,
-  driveInputsFor
+  elaborateModulesWithReport, checkedFfiExternTypeNamesModules
 }
-import types.tc_types.{DriveInputs(..)}
 import types.program_facts.{factsOfElab, withCheckedExternSources}
-import types.publish.{TcReport}
 import types.target_profile.{selectedProfile}
 import driver.loader.{
   loadProgramFilesLocatedE, loadErrorMessage, stdinEntry, stdinReadOverride,
   stdlibOwnership, modIdToPath, dropPathTriple
 }
-import driver.diagnostics.{siblingPairsOf}
+import driver.diagnostics.{
+  siblingPairsOf, preludeDriveInputs, reportErrorMessages
+}
 import entries.entry_support.{failWith, desugarPair}
 import tools.package_build.{
   packageModules, packageEntrySource, buildPackage, stdlibFingerprint
@@ -58,11 +57,14 @@ build runtimeP coreP stdlibRoot out = do
     Some (mid, _) => Ok mid
     None => Err "package: the stdlib graph is empty"
   let (flat, owned) = stdlibOwnership stdinEntry roots root mods
-  let inputs = { driveInputsFor !selectedProfile flat owned |
-    diOwnershipKnown = True,
-    diPreludeKey = Some (preludeGeneration rsrc csrc),
-    diSibling = siblingPairsOf roots loaded,
-  }
+  let inputs =
+    preludeDriveInputs
+      !selectedProfile
+      rsrc
+      csrc
+      flat
+      owned
+      (siblingPairsOf roots loaded)
   let (elab, report, outputs) =
     elaborateModulesWithReport
       inputs
@@ -71,10 +73,7 @@ build runtimeP coreP stdlibRoot out = do
       (desugaredPrelude rsrc)
       (desugaredPrelude csrc)
       (map desugarPair mods)
-  let errors =
-    flatMap
-      ((_, (_, errors, _)) => map tcMsg errors)
-      (report : TcReport).trDiagnostics
+  let errors = reportErrorMessages report
   _ <- if isEmpty errors then Ok () else Err (join "\n" errors)
   let libraries = filter ((mid, _) => mid /= entryId) elab.erModules
   let stamped = stampModulePaths (map modIdToPath loaded) libraries

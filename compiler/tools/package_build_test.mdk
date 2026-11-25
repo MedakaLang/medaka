@@ -11,12 +11,8 @@ import backend.package_plan.{
 import backend.llvm_symbol_names as LN
 import ir.core_ir_lower.{wholeProgramConfig}
 import frontend.ast.{Decl}
-import frontend.parser.{parse}
-import frontend.desugar.{desugar, desugarIn}
-import types.program_facts.{ProgramFacts, factsOfElabSources, factsWithEvidence}
-import types.typecheck.{
-  checkedFfiExternTypeNamesModules, driveInputsFor, elaborateModulesWithReport
-}
+import types.program_facts.{ProgramFacts}
+import tools.package_fixture.{libraryModules, elaborateLibraries}
 import test_process.{underRoot}
 import string.{contains, startsWith, lines}
 import list.{sort}
@@ -25,61 +21,11 @@ import test.{
   expectTextContainsAll, expectErrContains, fail
 }
 
--- Two modules, prelude-free: `a` holds a function nothing references, `b`
--- imports `a` and holds a value, so it has an initialiser.
-fixture : List (String, String)
-fixture = [
-  (
-    "a",
-    """
-  export
-  used : Int -> Int
-  used x = x
-
-  export
-  unused : Int -> Int
-  unused x = x
-  """,
-  ),
-  (
-    "b",
-    """
-  import a.{used}
-
-  export
-  twice : Int -> Int
-  twice x = used x
-
-  export
-  seed : Int
-  seed = 7
-  """,
-  ),
-]
-
--- [fixture], elaborated prelude-free, as `package_main` hands a package its
+-- The library, elaborated prelude-free, as `package_main` hands a package its
 -- modules (without an entry module).
-type Elaborated = (List Decl, ProgramFacts, List (String, List Decl))
-
-elaborated : Unit -> <IO, FileRead> Result String Elaborated
-elaborated () = do
-  rsrc <- readFile (underRoot "stdlib/runtime.mdk")
-  let runtime = desugar (parse rsrc)
-  let (elab, _, outputs) =
-    elaborateModulesWithReport
-      (driveInputsFor None False [])
-      False
-      None
-      runtime
-      []
-      (map ((m, src) => (m, desugarIn m (parse src))) fixture)
-  let facts =
-    factsOfElabSources
-      checkedFfiExternTypeNamesModules
-      outputs
-      elab
-      elab.erEvidence
-  Ok (runtime, factsWithEvidence elab.erEvidence facts, elab.erModules)
+elaborated : Unit ->
+  <IO, FileRead> Result String (List Decl, ProgramFacts, List (String, List Decl))
+elaborated () = elaborateLibraries libraryModules
 
 built : Unit -> <IO, FileRead> Result String PackageArtifact
 built () = do
