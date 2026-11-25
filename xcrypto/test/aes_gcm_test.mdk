@@ -71,9 +71,7 @@ import u8 as U8
 
 -- | The bytes a hex string writes; a bad string is the test's own bug.
 unhex : String -> B.Bytes
-unhex text = match decode text
-  Ok bytes => bytes
-  Err e => panic "aes_gcm_test: \{e}"
+unhex text = resultOrPanic "aes_gcm_test" (decode text)
 
 -- | `seal` through the module, by the bytes of the key and the nonce.
 sealedBy : B.Bytes -> B.Bytes -> B.Bytes -> B.Bytes -> Result Refusal B.Bytes
@@ -112,8 +110,7 @@ bitBy key nonce aad sealed = do
 
 -- | A value that must be an `Ok`; an `Err` is the test's own bug.
 mustBe : Result Refusal a -> a
-mustBe (Ok v) = v
-mustBe (Err e) = panic "aes_gcm_test: \{e}"
+mustBe result = resultOrPanic "aes_gcm_test" result
 
 -- # The GCM test cases
 

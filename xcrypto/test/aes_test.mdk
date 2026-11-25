@@ -66,9 +66,7 @@ import testkit.wycheproof.{expectRows, pattern, zeros}
 
 -- | The bytes a hex string writes; a bad string is the test's own bug.
 unhex : String -> B.Bytes
-unhex text = match decode text
-  Ok bytes => bytes
-  Err e => panic "aes_test: \{e}"
+unhex text = resultOrPanic "aes_test" (decode text)
 
 -- | The cipher of `block` under `key` through the module, as hex.
 encryptedHex : B.Bytes -> B.Bytes -> Result Refusal String

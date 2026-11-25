@@ -40,8 +40,7 @@ nonceOf = C.aeadNonceFromBytes (pattern 2 12)
 
 -- | A value that must be an `Ok`; an `Err` is the test's own bug.
 mustBe : Result Refusal a -> a
-mustBe (Ok v) = v
-mustBe (Err e) = panic "aead_test: \{e}"
+mustBe result = resultOrPanic "aead_test" result
 
 -- | `bytes` with the low bit of byte `i` changed.
 toggledAt : B.Bytes -> Int -> B.Bytes

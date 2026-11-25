@@ -29,9 +29,7 @@ import testkit.wycheproof.{expectRows, pattern, zeros}
 
 -- | The bytes a hex string writes; a bad string is the test's own bug.
 unhex : String -> B.Bytes
-unhex text = match decode text
-  Ok bytes => bytes
-  Err e => panic "aes_reference_test: \{e}"
+unhex text = resultOrPanic "aes_reference_test" (decode text)
 
 test "tableEncrypt gives the ciphertexts of FIPS 197 Appendix C.1 and Appendix B" = expectAll
   [
