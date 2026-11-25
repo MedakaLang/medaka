@@ -67,6 +67,30 @@ depLinesOf : String -> String -> List DepLine
 depLinesOf dir src =
   scanDeps dir (stringConcat [dir, "/medaka.toml"]) (splitNl src)
 
+-- The `name` of `<dir>/medaka.toml`'s `[package]` section, if it has one.
+export
+readPackageName : String -> <IO> Option String
+readPackageName dir =
+  let tomlPath = stringConcat [dir, "/medaka.toml"]
+  if fileExists tomlPath then match readFile tomlPath
+    Err _ => None
+    Ok src => packageNameOf (splitNl src)
+  else
+    None
+
+packageNameOf : List String -> Option String
+packageNameOf srcLines = go False srcLines
+  where
+    go _ [] = None
+    go inPackage (line :: rest) =
+      let code = Str.trimAscii (beforeComment (Str.trimAscii line))
+      if startsWith "[" code then
+        go (code == "[package]") rest
+      else if inPackage && keyBeforeEq code == "name" then
+        Some (depValue (Str.trimAscii line))
+      else
+        go inPackage rest
+
 scanDeps : String -> String -> List String -> List DepLine
 scanDeps dir manifest srcLines = go False 1 srcLines
   where
@@ -158,13 +182,22 @@ joinPathL root p =
 
 -- ── faults ───────────────────────────────────────────────────────────────────
 
+-- A top-level module file or directory that a dependency name is also the name
+-- of: `shStdlib` says whether it is the stdlib's or the declaring package's,
+-- `shModule` whether it is a `.mdk` file, `shPath` where it is.
+public export data Shadowed = Shadowed {
+  shStdlib : Bool,
+  shModule : Bool,
+  shPath : String,
+} deriving (Eq, Debug)
+
 -- What makes a load's packages invalid.  `TwoRoots` carries two lines that
 -- require one name at two directories; `ShadowingName` a line whose name is
 -- also the module file or directory it carries; `MissingDirectory` a line whose
 -- directory does not exist.
 public export data PackageError =
   | TwoRoots DepLine DepLine
-  | ShadowingName DepLine String
+  | ShadowingName DepLine Shadowed
   | MissingDirectory DepLine
   deriving (Eq, Debug)
 
@@ -176,7 +209,7 @@ data LineFact = LineFact {
   lfLine : DepLine,
   lfCanon : String,
   lfExists : Bool,
-  lfShadows : Option String,
+  lfShadows : Option Shadowed,
 } deriving (Eq, Debug)
 
 -- Everything the graph is decided from.  `fCanon` holds the canonical spelling
@@ -248,19 +281,20 @@ lineTargets (lf :: rest) =
 
 -- The top-level module or directory named [name] in the package directory
 -- [dir], else in the stdlib.
-shadowedBy : String -> String -> String -> <IO> Option String
-shadowedBy dir stdlib name = match topLevelEntry dir name
+shadowedBy : String -> String -> String -> <IO> Option Shadowed
+shadowedBy dir stdlib name = match topLevelEntry False dir name
   Some p => Some p
-  None => if stdlib == "" then None else topLevelEntry stdlib name
+  None => if stdlib == "" then None else topLevelEntry True stdlib name
 
-topLevelEntry : String -> String -> <IO> Option String
-topLevelEntry dir name =
+topLevelEntry : Bool -> String -> String -> <IO> Option Shadowed
+topLevelEntry inStdlib dir name =
   let file = "\{dir}/\{name}.mdk"
   let sub = "\{dir}/\{name}"
   if fileExists file then
-    Some file
+    Some Shadowed { shStdlib = inStdlib, shModule = True, shPath = file }
   else match listDir sub
-    Ok _ => Some sub
+    Ok _ =>
+      Some Shadowed { shStdlib = inStdlib, shModule = False, shPath = sub }
     Err _ => None
 
 -- ── the graph ────────────────────────────────────────────────────────────────

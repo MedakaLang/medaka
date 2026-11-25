@@ -11,7 +11,7 @@
 --   * Cycles ARE detected (an in-progress stack) and reported as an Err.
 
 import support.stage_count.{stageBump}
-import support.path.{dirOf}
+import support.path.{dirOf, baseOf}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omFromPairs}
 import frontend.ast.{
   Decl(..),
@@ -35,6 +35,7 @@ import driver.package_graph.{
   PackageCtx,
   PackageError(..),
   PackageGraph,
+  Shadowed(..),
   contextOf,
   declaredContext,
   findManifestDir,
@@ -43,12 +44,14 @@ import driver.package_graph.{
   packageGraphOf,
   rawValAfterEq,
   readDepLines,
+  readPackageName,
   resolveImport,
   rootName,
   unquote,
   valAfterEq,
 }
 import string as Str
+import list.{take}
 import support.util.{
   contains,
   reverseL,
@@ -56,6 +59,7 @@ import support.util.{
   endsWith,
   joinDot,
   joinWith,
+  lookupAssoc,
   splitNl,
   sortUniqS,
   testFileSuffix,
@@ -369,40 +373,43 @@ findImportLoc mid (_ :: rest) = findImportLoc mid rest
 -- required for a stable golden.
 export
 availableModuleIds : String -> <IO> List String
-availableModuleIds stdlibDir = sortUniqS (moduleIdsUnder stdlibDir "")
+availableModuleIds stdlibDir =
+  sortUniqS (moduleIdsUnder ["core", "runtime"] stdlibDir "")
 
--- The module ids under `dir`, each spelled with `prefix` in front.  An entry
--- that is neither a `.mdk` file nor a listable directory contributes nothing.
-moduleIdsUnder : String -> String -> <IO> List String
-moduleIdsUnder dir prefix = match listDir dir
+-- The module ids under `dir`, each spelled with `prefix` in front, leaving out
+-- the module names in [hidden] at any depth.  An entry that is neither a `.mdk`
+-- file nor a listable directory contributes nothing.
+moduleIdsUnder : List String -> String -> String -> <IO> List String
+moduleIdsUnder hidden dir prefix = match listDir dir
   Err _ => []
-  Ok entries => entryModuleIds dir prefix entries
+  Ok entries => entryModuleIds hidden dir prefix entries
 
-entryModuleIds : String -> String -> List String -> <IO> List String
-entryModuleIds dir prefix xs0 = go xs0
+entryModuleIds : List String ->
+  String ->
+  String ->
+  List String ->
+  <IO> List String
+entryModuleIds hidden dir prefix xs0 = go xs0
   where
     go [] = []
     go (name :: rest) =
-      let here = match mdkBaseName name
+      let here = match mdkBaseName hidden name
         Some base => ["\{prefix}\{base}"]
         None =>
           if startsWith "." name then
             []
           else
-            moduleIdsUnder "\{dir}/\{name}" "\{prefix}\{name}."
+            moduleIdsUnder hidden "\{dir}/\{name}" "\{prefix}\{name}."
       here ++ go rest
 
--- `foo.mdk` -> `Some "foo"`; dotfiles, non-`.mdk` entries, the two implicit
--- prelude modules, and a `*_test.mdk` sibling (a module's tests, never an
--- import to suggest) are dropped.
-mdkBaseName : String -> Option String
-mdkBaseName name =
+-- `foo.mdk` -> `Some "foo"`; dotfiles, non-`.mdk` entries, the names in
+-- [hidden], and a `*_test.mdk` sibling (a module's tests, never an import to
+-- suggest) are dropped.
+mdkBaseName : List String -> String -> Option String
+mdkBaseName hidden name =
   if endsWith ".mdk" name && not (startsWith "." name) then
     let base = stringSlice 0 (stringLength name - 4) name
-    if base == "core" || base == "runtime" || endsWith "_test" base then
-      None
-    else
-      Some base
+    if contains base hidden || endsWith "_test" base then None else Some base
   else
     None
 
@@ -489,14 +496,41 @@ entryUnderRoots (r :: rs) entry =
 -- `LoadPackages` carries every fault of the load's packages
 -- (`driver/package_graph.mdk`); `LoadImport written importer target site` an
 -- import that names a package but does not resolve in it, or names a package the
--- importing one does not declare.
+-- importing one does not declare.  Each also carries what its wording reads from
+-- the disk, read where the fault is raised so that the message stays a pure
+-- function of the error.
 public export data LoadError =
   | LoadMsg String
   | LoadParseFailed String String ParseError
   | LoadCycle String String (Option (String, Loc))
   | LoadTestImport String String (Option (String, Loc))
-  | LoadPackages (List PackageError)
-  | LoadImport String String ImportTarget (Option (String, Loc))
+  | LoadPackages (List PackageError) PackageNotes
+  | LoadImport String String ImportTarget (Option (String, Loc)) ImportNotes
+
+-- The entry's manifest, and the package name behind each manifest (path, name)
+-- that a fault of the load cites.
+public export data PackageNotes = PackageNotes {
+  pnRootManifest : String,
+  pnNames : List (String, String),
+}
+
+-- For an import that names a package: the modules of that package, and for a
+-- package the importer does not declare, the names of the declaring package and
+-- of the importer, and the importer's manifest.
+public export data ImportNotes = ImportNotes {
+  inModules : List String,
+  inDeclarer : String,
+  inImporter : String,
+  inManifest : String,
+}
+
+noImportNotes : ImportNotes
+noImportNotes = ImportNotes {
+  inModules = [],
+  inDeclarer = "",
+  inImporter = "",
+  inManifest = "",
+}
 
 -- Flatten a LoadError to the free-text message the pre-#100 `Result String` API
 -- returned.  Keeps the ~15 callers that only report a string a one-line change,
@@ -509,32 +543,61 @@ loadErrorMessage (LoadCycle m _ _) = m
 loadErrorMessage (LoadTestImport m _ _) = m
 loadErrorMessage (LoadParseFailed path _ e) =
   "\{path}:\{parseErrorLine e}:\{parseErrorCol e}: \{parseErrorMessage e}"
-loadErrorMessage (LoadPackages errs) = joinWith "\n" (map packageErrorText errs)
-loadErrorMessage (LoadImport written importer target _) =
-  importErrorText written importer target
+loadErrorMessage (LoadPackages errs notes) =
+  joinWith "\n" (map (packageErrorText notes) errs)
+loadErrorMessage (LoadImport written importer target _ notes) =
+  importErrorText written importer target notes
 
-packageErrorText : PackageError -> String
-packageErrorText (TwoRoots a b) =
-  "dependency `\{a.dlName}` names two directories: \{lineRef a} requires \{a.dlRoot}, \{lineRef b} requires \{b.dlRoot}"
-packageErrorText (ShadowingName l what) =
-  "\{lineRef l}: dependency `\{l.dlName}` has the name of \{what}"
-packageErrorText (MissingDirectory l) =
-  "\{lineRef l}: dependency `\{l.dlName}` names a directory that does not exist: \{l.dlRoot}"
+packageErrorText : PackageNotes -> PackageError -> String
+packageErrorText notes (TwoRoots a b) =
+  "dependency `\{a.dlName}` names two directories: `\{a.dlRoot}` (required by `\{packageOf notes a}` at \{lineRef a}) and `\{b.dlRoot}` (required by `\{packageOf notes b}` at \{lineRef b}). One name means one directory per build: declare `\{a.dlName}` in the root manifest \{notes.pnRootManifest} to choose."
+packageErrorText _ (ShadowingName l what) =
+  "\{lineRef l}: dependency `\{l.dlName}` has the name of \{shadowText l.dlName what}, so `import \{l.dlName}.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"\{l.dlPath}\"`)."
+packageErrorText _ (MissingDirectory l) =
+  "\{lineRef l}: dependency `\{l.dlName}` names a directory that does not exist: `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved)."
+
+shadowText : String -> Shadowed -> String
+shadowText name (Shadowed True True _) = "a module `\{name}` of the stdlib"
+shadowText name (Shadowed True False _) = "a directory `\{name}` of the stdlib"
+shadowText _ (Shadowed False True path) = "the module `\{path}` of this package"
+shadowText _ (Shadowed False False path) =
+  "the directory `\{path}` of this package"
+
+packageOf : PackageNotes -> DepLine -> String
+packageOf notes l = optionOr l.dlName (lookupAssoc l.dlManifest notes.pnNames)
 
 lineRef : DepLine -> String
 lineRef l = "\{l.dlManifest}:\{intToString l.dlLine}"
 
-importErrorText : String -> String -> ImportTarget -> String
-importErrorText written importer (NotInPackage name root) =
-  let what = Str.stripPrefix "\{name}." written
-  let lack = match what
-    Some m => "has no module `\{m}`"
-    None => "is a package, not a module"
-  "import `\{written}`\{inImporter importer}: package `\{name}` (\{root}) \{lack}"
-importErrorText written importer (Undeclared l) =
-  "import `\{written}`\{inImporter importer}: `\{l.dlName}` is a dependency declared at \{lineRef l}, not by the importing package"
-importErrorText written importer _ =
+importErrorText : String -> String -> ImportTarget -> ImportNotes -> String
+importErrorText written _ (NotInPackage name _) notes
+  | written == name = match notes.inModules
+    [] =>
+      "import `\{written}`: `\{name}` is a package, not a module, and it has no modules."
+    m :: _ =>
+      "import `\{written}`: `\{name}` is a package, not a module. Import one of its modules, for example `import \{name}.\{m}`."
+importErrorText written importer (NotInPackage name root) notes =
+  let missing = optionOr written (Str.stripPrefix "\{name}." written)
+  "import `\{written}`\{inImporter importer}: package `\{name}` (\{root}) has no module `\{missing}`. \{modulesText notes.inModules}"
+importErrorText written importer (Undeclared l) notes =
+  "import `\{written}`\{inImporter importer}: `\{l.dlName}` is a dependency of `\{notes.inDeclarer}` (declared at \{lineRef l}); `\{notes.inImporter}` does not declare it. Add `\{l.dlName} = \"\{l.dlPath}\"` under `[dependencies]` in \{notes.inManifest}."
+importErrorText written importer _ _ =
   "import `\{written}`\{inImporter importer}: unknown module: \{written}"
+
+-- The sentence naming a package's modules, at most [modulesShown] of them.
+modulesText : List String -> String
+modulesText [] = "It has no modules."
+modulesText ms =
+  let shown = take modulesShown ms
+  let more = length ms - length shown
+  let names = joinWith ", " (map (m => "`\{m}`") shown)
+  if more > 0 then
+    "Its modules: \{names} and \{intToString more} more."
+  else
+    "Its modules: \{names}."
+
+modulesShown : Int
+modulesShown = 20
 
 inImporter : String -> String
 inImporter "" = ""
@@ -564,21 +627,30 @@ loadErrorSite target (LoadTestImport m path site) = Some (
   map fst site,
   map snd site,
 )
-loadErrorSite target (LoadImport written path target2 site) = Some (
+loadErrorSite target (LoadImport written path target2 site notes) = Some (
   RModuleLoad,
-  importErrorText written path target2,
+  importErrorText written path target2 notes,
   siteFile target path site,
   map fst site,
   map snd site,
 )
-loadErrorSite target (LoadPackages errs) = Some (
-  RModuleLoad,
-  loadErrorMessage (LoadPackages errs),
-  target,
+loadErrorSite target (LoadPackages errs notes) = Some (
+  RPackageManifest,
+  loadErrorMessage (LoadPackages errs notes),
+  optionOr target (map (l => l.dlManifest) (faultLine errs)),
   None,
   None,
 )
 loadErrorSite _ _ = None
+
+-- The manifest a list of package faults belongs to: the first fault's.  Its line is
+-- in the message, and no span is given because the source of the manifest is not
+-- the one the diagnostic would be rendered against.
+faultLine : List PackageError -> Option DepLine
+faultLine [] = None
+faultLine ((TwoRoots a _) :: _) = Some a
+faultLine ((ShadowingName l _) :: _) = Some l
+faultLine ((MissingDirectory l) :: _) = Some l
 
 siteFile : String -> String -> Option (String, Loc) -> String
 siteFile _ path (Some _) = path
@@ -1285,7 +1357,59 @@ visitModF parseFn read graph roots stack visited acc importer (Edge modId writte
           owningRoot
     NotFound => Err (LoadMsg (stringConcat ["unknown module: ", written]))
     _ =>
-      Err (LoadImport written importer target (importSiteOf importer written))
+      let notes = importNotes importer target
+      Err
+        (LoadImport
+          written
+          importer
+          target
+          (importSiteOf importer written)
+          notes)
+
+-- What the wording of an import fault reads from the disk: the modules of the
+-- package it names, or the packages involved when the importer does not declare
+-- the one it names.
+importNotes : String -> ImportTarget -> <IO> ImportNotes
+importNotes _ (NotInPackage _ root) =
+  { noImportNotes | inModules = sortUniqS (moduleIdsUnder [] root "") }
+importNotes importer (Undeclared l) =
+  let dir = packageDirOf importer
+  ImportNotes {
+    inModules = [],
+    inDeclarer = packageNameIn (dirOf l.dlManifest),
+    inImporter = packageNameIn dir,
+    inManifest = "\{dir}/medaka.toml",
+  }
+importNotes _ _ = noImportNotes
+
+-- The directory of the package that holds the file [path]: that of the nearest
+-- `medaka.toml` above it, else its own directory.
+packageDirOf : String -> <IO> String
+packageDirOf path =
+  let dir = dirOf path
+  optionOr dir (findManifestDir dir)
+
+-- The name a package goes by: its `[package]` name, else its directory's.
+packageNameIn : String -> <IO> String
+packageNameIn dir = match readPackageName dir
+  Some n => n
+  None => baseOf (canonicalizePath dir)
+
+-- What the wording of the faults [errs] of the load of [entry] reads from the
+-- disk.
+packageNotes : String -> List PackageError -> <IO> PackageNotes
+packageNotes entry errs = PackageNotes {
+  pnRootManifest = "\{packageDirOf entry}/medaka.toml",
+  pnNames =
+    map
+      (m => (m, packageNameIn (dirOf m)))
+      (sortUniqS (flatMap citedManifests errs)),
+}
+
+citedManifests : PackageError -> List String
+citedManifests (TwoRoots a b) = [a.dlManifest, b.dlManifest]
+citedManifests (ShadowingName l _) = [l.dlManifest]
+citedManifests (MissingDirectory l) = [l.dlManifest]
 
 -- `visitModF` for an edge that resolved to the file [path] under [owningRoot],
 -- after the test-import check, which runs on every import edge, including edges
@@ -1361,7 +1485,7 @@ walkFrom : (String -> String -> Result ParseError (List Decl)) ->
   List String ->
   <IO> Result LoadError (List String, List (String, String, List Decl))
 walkFrom parseFn read entry roots = match packageGraphOf entry roots
-  Err errs => Err (LoadPackages errs)
+  Err errs => Err (LoadPackages errs (packageNotes entry errs))
   Ok graph =>
     let modId = moduleIdOfPath roots entry
     let target = match entryUnderRoots roots entry

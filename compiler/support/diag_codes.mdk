@@ -122,6 +122,7 @@ public export data DiagCode =
   | ROrPatternBinders
   | ROrPatternMisplaced
   | ROrphanSignature
+  | RPackageManifest
   | RPrivateName
   | RPrivilegedReexport
   | RTestModuleImport
@@ -333,6 +334,7 @@ codeText RNonrecValueLet = "R-NONREC-VALUE-LET"
 codeText ROrPatternBinders = "R-OR-PATTERN-BINDERS"
 codeText ROrPatternMisplaced = "R-OR-PATTERN-MISPLACED"
 codeText ROrphanSignature = "R-ORPHAN-SIGNATURE"
+codeText RPackageManifest = "R-PACKAGE-MANIFEST"
 codeText RPrivateName = "R-PRIVATE-NAME"
 codeText RPrivilegedReexport = "R-PRIVILEGED-REEXPORT"
 codeText RTestModuleImport = "R-TEST-MODULE-IMPORT"
@@ -496,8 +498,8 @@ allDiagCodes = [
   RImmutableAssign, RImportOwnName, RInternalExtern, RMethodNotInInterface,
   RMisplacedAuthorityBinder, RModuleLoad, RNewtypeCtorPrivate, RNoExportedCtors,
   RNonrecValueLet, ROrPatternBinders, ROrPatternMisplaced, ROrphanSignature,
-  RPrivateName, RPrivilegedReexport, RTestModuleImport, RUnbound,
-  RUnboundAuthority, RUnknownCtor, RUnknownEffect, RUnknownField,
+  RPackageManifest, RPrivateName, RPrivilegedReexport, RTestModuleImport,
+  RUnbound, RUnboundAuthority, RUnknownCtor, RUnknownEffect, RUnknownField,
   RUnknownInterface, RUnknownModule, RUnknownType, TAbstractField, TAliasArity,
   TAmbiguousAliasMethod, TAmbiguousField, TAmbiguousInstance, TAmbiguousMethod,
   TAmbiguousReexport, TAuthority, TAuthorityBinder, TAuthorityDomain,
