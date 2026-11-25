@@ -442,7 +442,7 @@ bulkSums n =
   Sums {
     ids = sumA,
     reals = intToFloat sumA + intToFloat n * 0.5,
-    lengths = length (toChars (join "" (map (i => "row \{i}") [1..=n]))),
+    lengths = [1..=n] |> map (i => "row \{i}") |> join "" |> toChars |> length,
   }
 
 -- The line the probe prints for them.

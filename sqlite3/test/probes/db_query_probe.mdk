@@ -44,6 +44,10 @@ rowsCount : String -> Result DbError (List Row) -> <Stdout> Unit
 rowsCount label (Ok rows) = println "\{label} rows=\{length rows}"
 rowsCount label (Err e) = kindLine label e
 
+-- The bytes of an array of byte values, as `showBytes` prints them.
+showArray : Array Int -> String
+showArray arr = arr |> fromArrayAssumeByteDomain |> showBytes
+
 showBytes : Bytes -> String
 showBytes b = "[\{join "," (map intToString (toList (toArray b)))}]"
 
@@ -173,7 +177,7 @@ caseBlob () = withOpen "blob.db" "blob open" (db =>
         println
           "blob read big len=\{length arr} equal=\{if got == big then "true" else "false"}"
         println
-          "blob read first=\{showBytes (fromArrayAssumeByteDomain (A.take 8 arr))} last=\{showBytes (fromArrayAssumeByteDomain (A.drop (length arr - 8) arr))}"
+          "blob read first=\{showArray (A.take 8 arr)} last=\{showArray (A.drop (length arr - 8) arr)}"
       _ => println "blob read big not a blob"
     _ => println "blob read big lost")
 

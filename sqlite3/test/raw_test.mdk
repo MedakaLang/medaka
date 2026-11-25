@@ -226,7 +226,7 @@ entriesGo (l :: rest) cur acc
 
 flattenEntry : String -> String
 flattenEntry s =
-  replaceAll "SQLITE_API " "" (join " " (words (stripComments s)))
+  stripComments s |> words |> join " " |> replaceAll "SQLITE_API " ""
 
 isIdentChar : Char -> Bool
 isIdentChar c = isAlphaNum c || c == '_'
