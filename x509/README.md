@@ -2,9 +2,10 @@
 
 A strict reader for X.509 v3 certificates and public keys, the five extensions
 a TLS client needs, GeneralName, PEM certificate bundles, host-name matching
-and name constraints; one entry that verifies a signature; and a validator of a
-server's certificate path, for a future TLS 1.3 client written in Medaka. It is
-a separate project, outside the stdlib. The design, and the reasons for each
+and name constraints; one entry that verifies a signature; a validator of a
+server's certificate path; and the trust store that gives it anchors, for the
+TLS 1.3 client of [tls/](../tls/README.md). It is a separate project, outside
+the stdlib. The design, and the reasons for each
 decision, are in [docs/design/TLS-DESIGN.md](../docs/design/TLS-DESIGN.md);
 the sibling project whose verifiers this one calls is
 [xcrypto/](../xcrypto/README.md).
@@ -29,22 +30,27 @@ Built, in `x509/lib/`:
   with a key policy;
 - path validation: `lib/chain.mdk` builds a path from a server's leaf through
   the intermediates it presents to anchors it is given, and validates it at a
-  time the caller passes, for a name.
+  time the caller passes, for a name;
+- trust stores: `lib/trust.mdk` makes a `TrustStore` of the anchors of PEM text
+  and says where they came from by the `Trust` label (`"custom"` for text the
+  caller chose, `"system"` for the machine's bundle), and `shell/roots.mdk`
+  reads the machine's bundle (`systemRoots`) or a named file
+  (`rootsFromFile`).
 
 Every in-scope case of x509-limbo, vendored whole, gets limbo's verdict, from
 the validator or, for the few cases whose certificate or name the reader
 refuses, from the reader; the cases outside scope are in classes with their
 reasons (see `testkit/limbo.mdk`, below).
 
-Not built: trust stores and system roots (the validator takes its anchors as a
-`List Certificate`), the integration with TLS, revocation and client
-certificates.
+Not built: revocation and client certificates. The validator takes its anchors
+as a `List Certificate`; a `TrustStore` gives it the list (`storeAnchors`).
 
 Nothing here is a security claim. The reader is variable time, and every byte
 it reads is public data. No claim of constant time is made for anything in
 `x509/` (see "Not claimed"). `x509/lib/` does no IO; `lib/signature.mdk` is the
 one module of it that imports `xcrypto` (`xcrypto.vartime.{digest, ec, ecdsa,
-rsa}` and `xcrypto.lib.refusal`).
+rsa}` and `xcrypto.lib.refusal`). `x509/shell/` is the one directory that
+reads a file, and it may perform `FileRead` and `Trust` only.
 
 None of the tests below is enrolled in a CI gate, and `x509/` has no row in
 `test/gates.toml` and no preflight mapping, so nothing runs them unless you
@@ -73,23 +79,26 @@ grep -c 'BEGIN CERTIFICATE' x509/test/vectors/ca-certificates.crt               
 | `x509/lib/pem.mdk` | PEM text to blocks of bytes, and to DER certificates |
 | `x509/lib/signature.mdk` | a public key to a verifying key under the key policy, and a signature verified under a scheme, through `xcrypto/vartime` |
 | `x509/lib/chain.mdk` | path building and validation of a server's chain: `verifyServerPath`, `checkAnchor`, `Limits` and `PathRefusal` |
+| `x509/lib/trust.mdk` | the `Trust` label, `TrustStore` and the ways to make one from PEM text (`rootsFromPem`, `systemStoreFromPem`), `storeAnchors`, `skippedRoots`, and the refusals `TrustRefusal` and `SkippedRoot` |
+| `x509/shell/roots.mdk` | `systemRoots`, which reads the machine's CA bundle from the first of six literal paths, `rootsFromFile`, and `RootsError` |
 | `x509/testkit/build.mdk` | the tests' DER and OID builder: writes the bytes a reader is graded against, from parts a test chose |
 | `x509/testkit/build_test.mdk` | one row group per builder function |
 | `x509/testkit/shared.mdk` | what the test files share: `mebibyte`, `digest`, `dt`, `firstGroup`, `firstPublicKey` over the vendored suites, `recordedJson`, `recordedArray`, `stringAt`, `recordedRead`, `rowOf` and `Edge` with `edgeName` over the recorded files, and `expectLinear`, the one scaling check |
 | `x509/testkit/shared_test.mdk` | the shared helpers, each against the value it must give; `expectLinear` also against a quadratic reader and a wrong answer, which it must fail |
+| `x509/testkit/fixtures.mdk` | the vendored bundle's path (`bundlePath`), its DER certificates (`dersAt`, `bundleDers`) and a recorded chain (`recordedChain`), for the tests of the trust store and of `tls/` |
 | `x509/testkit/limbo.mdk` | x509-limbo as data: the corpus loader, the skip table and the adapter from a case to a validator's inputs |
 | `x509/testkit/limbo_test.mdk` | the loader's time reader, the skip table and the adapter, each against the value it must give |
 | `x509/testkit/gen/roots_expected.py` | the generator of `x509/test/recorded/roots.json` |
 | `x509/testkit/gen/names_vectors.py` | the generator of `x509/test/recorded/names.json` |
 | `x509/testkit/gen/signature_vectors.py` | the generator of `x509/test/recorded/signatures.json` |
 | `x509/testkit/gen/vector_support.py` | what `names_vectors.py` and `signature_vectors.py` share: the fixed-key prime search, the DER element writer and the rule a row's verdict has to meet |
-| `x509/test/*_test.mdk` | a file per module of `lib/` (`parse_error`, `der`, `algorithms`, `certificate`, `extensions`, `names`, `pem`, `signature`, `chain`), `general_name` excepted, whose rows are in `extensions_test.mdk`; `roots_test.mdk` (the vendored roots), `limbo_test.mdk` (the validator against the corpus), `vector_provenance_test.mdk` (the ledgers) and `boundary_test.mdk` (the `x509` instance of the boundary checker of `xcrypto.testkit.boundary`) |
+| `x509/test/*_test.mdk` | a file per module of `lib/` (`parse_error`, `der`, `algorithms`, `certificate`, `extensions`, `names`, `pem`, `signature`, `chain`), `general_name` excepted, whose rows are in `extensions_test.mdk`; `roots_test.mdk` (the vendored roots), `limbo_test.mdk` (the validator against the corpus), `trust_test.mdk` (the trust store), `system_roots_test.mdk` (`shell/roots.mdk`), `vector_provenance_test.mdk` (the ledgers) and `boundary_test.mdk` (the `x509` instance of the boundary checker of `xcrypto.testkit.boundary`) |
 | `x509/test/vectors/`, `x509/test/VECTORS.toml` | the vendored system bundle `ca-certificates.crt` and the MPL-2.0 text `LICENSE`, and their ledger |
 | `x509/test/limbo/`, `x509/test/LIMBO.toml` | the vendored x509-limbo corpus `limbo.json.gz` and its Apache-2.0 text `LICENSE`, and their ledger |
 | `x509/test/recorded/`, `x509/test/RECORDED.toml` | the generated `roots.json`, `names.json` and `signatures.json`, and their ledger |
 
 `x509/lib/` imports the stdlib, `x509/lib/` itself and, in `lib/signature.mdk`
-alone, `xcrypto`. The tests and the test kit import `xcrypto`: its test kit
+alone, `xcrypto`. `x509/shell/roots.mdk` imports the stdlib and `lib/trust.mdk`. The tests and the test kit import `xcrypto`: its test kit
 (`xcrypto.testkit.wycheproof` in the test files and `testkit/`, `.timing` in
 `testkit/shared.mdk`, `.boundary`, `.scratch` and `.provenance` in the boundary,
 ledger and `limbo_test.mdk` tests) and, in `algorithms_test.mdk`,
@@ -123,10 +132,12 @@ the tests whose title contains it:
 | `--filter` | Selects |
 |---|---|
 | `"domain:"` | the pure rows |
-| `"vendored:"` | rows over vendored data: Wycheproof keys (`der`, `algorithms`, `certificate` and `shared` tests), the system roots (`roots_test.mdk`); native only |
+| `"vendored:"` | rows over vendored data: Wycheproof keys (`der`, `algorithms`, `certificate` and `shared` tests), the system roots (`roots_test.mdk`, `trust_test.mdk`); native only |
 | `"wycheproof:"` | the vendored signature suites (`signature_test.mdk`); native only |
 | `"recorded:"` | rows over a recorded file (`names_test.mdk`, `signature_test.mdk`, `chain_test.mdk`); native only |
 | `"limbo:"` | rows over the vendored x509-limbo corpus (`limbo_test.mdk`, `signature_test.mdk`, `chain_test.mdk`); native only |
+| `"policy:"`, `"cost:"` | `trust_test.mdk`: the refusals of a bundle, and the allocation of a call over a real store; native only |
+| `"host:"`, `"order:"`, `"file:"` | `system_roots_test.mdk`: the machine's bundle, the order of the six paths and a named file; native only |
 | `"large:"` | 1 MiB and 10^5-element inputs, and 2^12 names against 2^12 subtrees; native only |
 | `"scaling:"` | the timing rows: the min of five runs at two sizes against a bound of 10 times; native only |
 | `"real tree"`, `"module list"`, `"scratch:"` | `boundary_test.mdk`: the real-tree test and its controls; native only |
@@ -493,6 +504,42 @@ it, the anchor) in the payload says which certificate, except for the classes
 of the leaf alone and those of the whole path (the limits, the budgets). The refusal returned when no path is found is
 chosen by a rule that can mislead (see "Not claimed").
 
+### `x509/lib/trust.mdk`
+
+`rootsFromPem text` reads the PEM text of a bundle into a `TrustStore` and
+performs `Trust "custom"`; `systemStoreFromPem` does the same under
+`Trust "system"` and is for `shell/roots.mdk` alone. `storeAnchors` gives the
+store's certificates in the order of the bundle, and `skippedRoots` the blocks
+it could not read. `TrustStore` is abstract: it has no constructor outside the
+module and no `impl`.
+
+The policy: text that is not PEM, or holds a block of a label other than
+`CERTIFICATE`, is refused as a whole (`PemUnreadable`, with the `PemError`). A
+block that is PEM but not a certificate `lib/certificate.mdk` reads is skipped
+and listed (`SkippedRoot`: its index from 0 and its `ParseError`), and the other
+blocks stay, so one root a platform ships and this library cannot read does not
+stop every connection and shows in the list. A bundle none of whose blocks is
+readable is refused (`NoUsableAnchor`, with what was skipped). Whether an anchor
+is acceptable is judged by `lib/chain.mdk` at each call, so an expired root
+stays in the store and goes unused there (see "Not claimed").
+`TrustRefusal` and `SkippedRoot` have a `Display` that says what is wrong and
+what to do.
+
+### `x509/shell/roots.mdk`
+
+`systemRoots` tries the six bundle paths of a Linux system in the order of Go's
+`crypto/x509`: `/etc/ssl/certs/ca-certificates.crt`,
+`/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem`,
+`/etc/pki/tls/cacert.pem`, `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`
+and `/etc/ssl/cert.pem`. Each is a literal in its row (`FileRead` names every
+path the function may read), the first that reads is the store, and a bundle
+there that `lib/trust.mdk` refuses is the error: a later path is not tried. When
+none reads, `NoSystemBundle` lists each path with the host's message. The
+environment is not consulted (`SSL_CERT_FILE` is not read). `rootsFromFile path`
+performs `FileRead path` and `Trust "custom"`. A failed read is `Unread`, with
+the path and the host's message; a file `lib/trust.mdk` refuses is `Refused`,
+with the path. The `Display` of `Unread` and `Refused` names the path.
+
 ### `x509/test/vectors/`, `x509/test/limbo/`, `x509/test/recorded/`
 
 `vectors/ca-certificates.crt` is the Debian `ca-certificates` bundle, vendored
@@ -603,9 +650,13 @@ each in `readerRefusals` by the class its reader refuses by, and fails any other
 The test imports `x509Boundary`, the registered instance of the checker for this
 project, from `xcrypto/testkit/boundary.mdk`: `lib` is a pure directory that
 may load the stdlib, `x509/lib`, `xcrypto/lib` and `xcrypto/vartime`, and is
-fenced off from `testkit`. Its real-tree test holds that `x509/lib`
-holds exactly the modules the test lists, that the checker scans that many, and
-that it finds nothing. What the checker judges (the closed import world, the
+fenced off from `testkit`; it may name the `Trust` label, and `shell` is a
+directory that may name `FileRead` and `Trust`. Its real-tree test holds that
+`x509/lib` and `x509/shell` hold exactly the modules the test lists, that the
+checker scans that many, and that it finds nothing. A second real-tree test
+reads the compiler's parse of both directories and holds that only
+`lib/trust.mdk` defines `systemStoreFromPem` and only `shell/roots.mdk` imports
+it, each import form of `lib.trust` judged, with scratch controls. What the checker judges (the closed import world, the
 host labels a pure module may name, the interfaces it may implement, no `test`
 or `prop` in it) is described in `xcrypto/README.md`, "What the checker is".
 It is judged for `x509/lib` by the same code as for `xcrypto/lib`.
@@ -615,7 +666,9 @@ It is judged for `x509/lib` by the same code as for `xcrypto/lib`.
 `x509/lib/` may load the stdlib, `x509/lib/`, `xcrypto/lib/` and
 `xcrypto/vartime/`, and may spell an import of the last two as
 `xcrypto.lib.<module>` and `xcrypto.vartime.<module>`. It may not load
-`xcrypto/testkit/` or any `x509/testkit/` file. `lib/signature.mdk` is the one
+`xcrypto/testkit/` or any `x509/testkit/` file. `x509/shell/` is the one
+directory that may perform `FileRead`, and the checker finds a module of it
+that names `FileWrite`. `lib/signature.mdk` is the one
 module that imports `xcrypto`: `xcrypto.vartime.{digest, ec, ecdsa, rsa}` and
 `xcrypto.lib.refusal`. The keys leave `lib/algorithms.mdk` as bytes (`RsaKey`,
 `EcKey`) and become `xcrypto`'s types only in `lib/signature.mdk`.
@@ -681,6 +734,9 @@ module's doc.
 | `lib/chain.mdk`: x509-limbo | Every in-scope case of the corpus gets limbo's verdict, from `verifyServerPath` or, for the cases named in `readerRefusals`, whose certificate or name a reader of `lib` refuses, from that reader; in three groups: the name-constraint cases of bettertls, its path-building cases and the rest. | `limbo_test.mdk`: "limbo: the name-constraint cases of bettertls get limbo's verdict", "limbo: the path-building cases of bettertls get limbo's verdict", "limbo: every other in-scope case gets limbo's verdict" |
 | the vendored roots | The bundle gives as many DER certificates as `roots.json` has roots, each with its recorded SHA-256; every root is read by `certificateFromDer` and `extensionsOf`, its extension OIDs and criticality in encoded order are the recorded ones, and its basicConstraints, keyUsage (with the limit under "Not claimed") and subjectAltName equal what Python decoded; no vendored root holds an extendedKeyUsage or a nameConstraints, so those two decoders meet no real certificate. | `roots_test.mdk`: "vendored: the bundle gives as many certificates as roots.json has roots", "vendored: every root is read, and its extensions are the recorded OIDs", "vendored: every root's basicConstraints is the recorded one", "vendored: every root's keyUsage bits are the recorded ones", "vendored: every root's extendedKeyUsage and subjectAltName are the recorded ones" |
 | `lib/chain.mdk`: `checkAnchor` | Every vendored root passes the anchor rule at 2025-01-01; at 2026-01-01 exactly the roots whose notAfter is before that day are refused, each with the validity refusal at the anchor; an anchor signed with SHA-1 passes the rule, and its validity is still checked. | `roots_test.mdk`: "vendored: every root passes the anchor rule at 2025-01-01, and at 2026-01-01 exactly the roots whose notAfter is before it are refused"; `chain_test.mdk`: "recorded: an anchor signed with SHA-1 passes the anchor rule, whose time is checked" |
+| `lib/trust.mdk`: the store | The store of the vendored bundle holds exactly the certificates `lib/pem.mdk` and `lib/certificate.mdk` read from it, from either constructor, and skips none; a block that is PEM but not a certificate between good ones is skipped, listed by its index from 0 and the other blocks stay; text that is not PEM is refused as a whole, and a bundle none of whose blocks is a certificate is refused with what was skipped; the text of a refusal and of a skipped root says what is wrong and what to do. A call of `verifyServerPath` over the anchors of the vendored bundle and the chain's root allocates under the bound of the `cost:` row times what the call over that root alone allocates; the row counts allocation and no wall time. | `trust_test.mdk`: "vendored: the store of the bundle holds exactly the certificates", "vendored: a bad block between good ones is skipped and listed by its index", "policy: text that is not PEM is refused as a whole", "domain: a refusal and a skipped root each say what is wrong and what to do", "cost: a call over the bundle's anchors and the chain's root allocates" |
+| `lib/trust.mdk`: the label | No module of `x509/lib` or `x509/shell` but `lib/trust.mdk` and `shell/roots.mdk` imports `systemStoreFromPem`, `shell/roots.mdk` does, and `lib/trust.mdk` defines it; a group import of `lib.trust` that leaves it out is accepted and each other form of importing it is refused. | `boundary_test.mdk`: "real tree: no module of x509/lib or x509/shell but trust.mdk and roots.mdk imports systemStoreFromPem", "system-store fence: a group import that leaves systemStoreFromPem out is accepted" |
+| `shell/roots.mdk` | The system store holds the certificates of the first of the six paths that exists, and, on a host where none exists, its error names the six in order; it holds the anchors `rootsFromFile` of that file holds; the module reads the six paths each once, in the order of its list (a scan of its source); `rootsFromFile` reads the vendored bundle as a store, a path with no file is `Unread` and names the path and the host's message, and a file that is not PEM is `Refused` and names the path and the refusal. | `system_roots_test.mdk`: "host: the system store holds the certificates of the first of the six paths that exists", "host: the system store and the store of rootsFromFile over the same file hold the same anchors", "order: shell/roots.mdk reads the six paths each once, in the order of the list", "file: the vendored bundle is read as a store", "file: a path with no file is the unread error", "file: a file that is not PEM is the refused error" |
 | the roots' renderer | The renderer of `roots_test.mdk` writes a dNSName, a URI, an iPAddress (4 and 16 octets) and a registeredID as the generator's schema has them, from one built certificate (see "Not claimed"). | `roots_test.mdk`: "domain: the forms no vendored root holds are rendered as the generator writes them" |
 | `lib/names.mdk`: reference identities | A reference text is an IPv4 address, an IPv6 address or a DNS name as the module doc says, and each refusal (`NotAscii`, `TrailingDot`, `NameTooLong`, `EmptyLabel`, `LabelTooLong`, `BadCharacter`, `HyphenAtEdge`, `NumericLastLabel`, `NotIpv6`) is pinned beside its accepted neighbour; folding is after the ASCII check. | `names_test.mdk`: "domain: reference identities, each refusal beside its accepted neighbour" |
 | `lib/names.mdk`: matching | Matching is over the subjectAltName only, ASCII case-insensitive; a wildcard is the whole leftmost label, stands for one non-empty label and needs two labels after it; a partial wildcard, a wildcard not leftmost, a presented name of bad syntax and a trailing dot never match; a DNS reference meets dNSNames only and an IP reference iPAddresses only; no subjectAltName is `NoSubjectAltName` and no matching entry `NoMatchingName`. | `names_test.mdk`: "domain: matching against a subjectAltName", "domain: verifyServerName reads the subjectAltName only" |
@@ -698,7 +754,7 @@ module's doc.
 | `testkit/limbo.mdk`: skip table | `scopeOf` gives each skip row's case its class, the first matching row wins, a case no row applies to is in scope, a feature the table does not know and an in-scope parameter the harness does not carry are each an `Err`, a skipped case is not held to those parameters, and `scopeWithout` moves a case to the next row that applies or into scope; each class has a reason of its own. | `testkit/limbo_test.mdk`: "domain: scopeOf gives each skip row's case its class", "domain: the cases above reach every row of the table, in its order", "domain: a case no row applies to is in scope", "domain: the first matching row wins", "domain: scopeOf refuses what the table does not know", "domain: a skipped case is not held to the parameters of an in-scope one", "domain: scopeWithout moves a case to the next row that applies", "domain: every skip class has a reason of its own" |
 | `testkit/limbo.mdk`: the corpus sorted | Over the vendored corpus every case is placed, every skip class is used by a case, every conflict partner is in scope, and the in-scope cases with no inputs are exactly the named refusals of a reader, each by its class. | `limbo_test.mdk`: "limbo: every case is classified, every skip class is used, every conflict partner is in scope, and the cases with no inputs are the named refusals of a reader" |
 | `testkit/limbo.mdk`: adapter | `inputsWith` reads a case in full, its depth as the limits and its time or the unset instant; a certificate or a name that does not read leaves a case with no inputs, whichever it is; `certificatesWith` reads the blocks of every text in order and the first that does not read is the `Err`; each reason a case has no inputs has a text that names it. | `testkit/limbo_test.mdk`: "domain: inputsWith reads a case in full", "domain: inputsWith gives no inputs to a case with a certificate or a name that does not read", "domain: certificatesWith reads the blocks of every text in order", "domain: every reason a case has no inputs has a text that names it" |
-| the boundary | `x509/lib` holds exactly the modules the test lists, all scanned, and the `x509` instance finds nothing, `lib/signature.mdk`'s imports of `xcrypto` among them; a lib module importing `xcrypto.vartime.nat` or `xcrypto.lib.hkdf` is clean; one importing an `xcrypto` test kit or printing is found. | `boundary_test.mdk`: "real tree: x509/lib holds exactly the named modules", "module list: an unlisted module added to lib", "scratch: lib modules importing xcrypto.vartime.nat and xcrypto.lib.hkdf are clean", "scratch: a lib module importing xcrypto's test kit" |
+| the boundary | `x509/lib` and `x509/shell` hold exactly the modules the test lists, all scanned, and the `x509` instance finds nothing, `lib/signature.mdk`'s imports of `xcrypto` and `lib/trust.mdk`'s `Trust` among them; a lib module importing `xcrypto.vartime.nat` or `xcrypto.lib.hkdf` is clean; one importing an `xcrypto` test kit or printing is found; a shell module that reads a file is clean and one that writes a file is found. | `boundary_test.mdk`: "real tree: x509/lib and x509/shell hold exactly the named modules", "module list: an unlisted module added to lib", "scratch: lib modules importing xcrypto.vartime.nat and xcrypto.lib.hkdf are clean", "scratch: a lib module importing xcrypto's test kit", "scratch: a shell module that reads a file is clean" |
 
 ## Not claimed
 
@@ -727,8 +783,10 @@ module's doc.
   certificates that share one subject: 8 to 9 times the wall for 10 times the
   presented certificates, from 1,000 to 10,000, at the defaults. The name-constraint pass at each completed path has
   no bound of its own beyond the search budget and the comparison budget of
-  `withinConstraints`, and was not measured. Every anchor of the trust store is
-  judged up front, on every call.
+  `withinConstraints`, and was not measured. A call judges every anchor of the
+  list it is given, so the cost of a store grows with its size: the `cost:` row
+  of `trust_test.mdk` holds the allocation of a call over the vendored bundle,
+  as a ratio, and no wall time of a call is claimed.
 - **The common name.** It is never read as an identity: a certificate with no
   subjectAltName is `NoSubjectAltName` whatever its subject says, and the
   subject's common name is not judged against a dNSName constraint. A subject
@@ -778,12 +836,29 @@ module's doc.
 - **A DNS identity that a resolver reads as an address.** A reference such as
   `1.2.3.0x4` is a DNS name here (only an all-digit last label is refused), and
   an `inet_aton`-style resolver reads that text as `1.2.3.4`.
-- **The roots as a trust store.** The bundle is the Debian `ca-certificates`
+- **The roots as test data.** The bundle is the Debian `ca-certificates`
   package, 20250419+deb13u1, vendored whole under the MPL-2.0 (`vectors/LICENSE`),
-  frozen at that version; it is test data. No trust-store API exists: the
-  validator takes its anchors as a `List Certificate`, and `roots_test.mdk`
-  holds what the decoders read from each root and that each passes the anchor
-  rule on two dates.
+  frozen at that version; `roots_test.mdk` holds what the decoders read from
+  each root and that each passes the anchor rule on two dates. Whether the
+  bundle may be vendored whole under that licence is the project's open
+  question, and nothing here claims it.
+- **Where a store's anchors came from.** `Trust "system"` is a claim any module
+  that imports `systemStoreFromPem` can make about its own text: the language
+  has no module-private export, so the scan of the parse holds `x509/lib` and
+  `x509/shell` to `shell/roots.mdk`, and nothing holds a module of another
+  project to it. The label's arithmetic (a row that names `Trust "system"` is
+  what a program's manifest lists) is the compiler's; its provenance is
+  self-declared.
+- **Which machines `systemRoots` fits.** Its six paths are those of a Linux
+  system, Go's list in Go's order. On the box the rows ran on only one of them
+  exists, so the order of the six is held by a scan of the module's source and
+  not by a host that has two; macOS and the Debian-only bundle are not claimed.
+- **A skipped block.** A block the library cannot read is skipped and listed,
+  and the store is used without it: a bundle that holds one root this library
+  cannot read still gives a store. A caller that cares reads `skippedRoots`.
+- **An expired root.** It stays in `storeAnchors` and goes unused when a path is
+  judged, as the anchor rule of `lib/chain.mdk` says; no row builds a store with
+  an expired root.
 - **That the generators run, or give the same bytes again.** No test runs
   `roots_expected.py`, `names_vectors.py` or `signature_vectors.py`. The ledger
   holds the files, not how they were made, and the verdicts of Python and

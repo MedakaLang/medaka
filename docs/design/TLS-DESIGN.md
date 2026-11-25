@@ -2,8 +2,9 @@
 
 Status: DESIGN, 2026-11-16. The primitives, the `x509` reader with signature
 verification and path validation, and the `tls` codec, key schedule, record
-protection and client engine are built (§ 8); trust stores and the drivers are not. No tracking issue yet: the GitHub
-organisation is flagged, so issues are drafted as files and filed when it is
+protection and client engine, the trust store and the two drivers are built
+(§ 8); the interoperation survey of real hosts is not. No tracking issue yet:
+the GitHub organisation is flagged, so issues are drafted as files and filed when it is
 restored.
 
 ## 1. What this is
@@ -58,7 +59,7 @@ below names its carrier.
 | G3 | The name checked against the certificate is the name that was dialled | one `host` argument feeds both; `Session` has no other constructor | the typechecker and type abstraction |
 | G4 | A program pinned to a host stays pinned when it uses TLS | the library dials nothing but `host` (§ 2.4) | `medaka manifest` compared with a checked-in file |
 | G5 | The trust anchors a program accepts are visible in its manifest | the `Trust` label (§ 2.3), and `FileRead` with literal paths | `medaka manifest` |
-| G6 | After the handshake, a session draws no entropy and reads no clock | the rows of `send`, `recv` and `close` name `Net h` only | the typechecker |
+| G6 | After the handshake, a session draws no entropy and reads no clock | the rows of the blocking driver's `send`, `recv` and `close` name `Net h` only; the non-blocking driver's name `Clock` beside `Net h`, because a parked task waits with a timeout (§ 4.2) | the typechecker |
 | G7 | The library writes no file, runs no process, prints nothing, and crosses no FFI boundary | no row in either layer names `FileWrite`, `Exec`, `Stdout`, `Stderr` or `FFI` | the boundary test |
 | G8 | Key material comes from the operating system's entropy source | type abstraction and a source scan; `Rand` cannot tell `osEntropyBytes` from the seeded generator | the boundary test (§ 2.5) |
 | G9 | Secret-dependent code runs in constant time, on the native engine | a fixed-schedule contract (§ 6) | an IR audit and a memcheck taint run |
@@ -118,8 +119,9 @@ sibling (`*_test.mdk`) excepted. They are numbered as in the module doc of
   checked type that names a label its directory does not allow: for a pure
   directory a host label, `IO` or `FFI`. A row variable is allowed, since a
   function generic in its row performs only what its caller hands it. A
-  project may list a shell directory with the labels it allows; none of the
-  three has one.
+  project may list a shell directory with the labels it allows: `x509`'s
+  allows `FileRead` and `Trust`, `tls`'s `Net`, `Rand` and `Clock`, and
+  `xcrypto` has none.
 
 A project that depends on another adds the dependency rule. A pure directory
 `d` may load a dependency's pure directory only when its deps row names the
@@ -226,6 +228,12 @@ authority as a trust store. If an unverified mode is ever added, it is a
 separate function that performs `Trust "none"`, so it shows in every manifest
 that can reach it.
 
+The sketch is the design's. The shipped `systemRoots`
+(`x509/shell/roots.mdk`) tries six literal paths and gives a `RootsError`; the
+manifest of the shipped example is `tls/examples/get.manifest.toml`, and the
+refused programs of this section are held by `tls/test/manifest_test.mdk`
+(`tls/README.md`).
+
 Two limits, both already stated for the PDS in `pds/README.md`. A manifest is
 an upper bound, not a trace. And `Net` knows names, not ports, and does not
 normalise them: the certificate check lowercases and strips a trailing dot, the
@@ -241,13 +249,17 @@ that makes one names where the anchors came from:
 - `systemRoots` performs `Trust "system"` and reads a fixed list of paths.
 - `rootsFromFile` takes a named path and performs `FileRead path` and
   `Trust "custom"`.
-- `rootsFromPem` takes bytes and performs `Trust "custom"`.
+- `rootsFromPem` takes PEM text and performs `Trust "custom"`.
 
 So `Trust = ["system"]` in a manifest means the program accepts only the
 machine's roots. The cost is that a caller who writes a bound must name the
 label. A caller who writes no bound pays nothing, since rows are inferred. As
 the PDS notes, a label a package declares is only as good as that package: it
-holds because the constructor is private.
+holds because the constructor is private. The constructor that performs
+`Trust "system"` is exported, because `x509/shell` is another directory, and a
+scan of the parse holds every other module of `x509` to `rootsFromPem`; a module
+of another project can import it and make the claim about its own text, so
+outside `x509` the label is self-declared.
 
 `systemRoots` does not honour `SSL_CERT_FILE`. A path chosen by the
 environment is a runtime value, so the row would widen to every file. A caller
@@ -272,7 +284,9 @@ key-share scalar. Nothing later needs more, which is what lets G6 hold.
 cannot prove which one was used. The engine instead takes an opaque
 `HandshakeEntropy`. Its raw constructor has to be exported for the shell to
 call, so the boundary test refuses an import of it in every module of `tls/lib`
-but `lib/client_hello.mdk` (the test kit is not scanned). That is a source scan, not a type
+but `lib/client_hello.mdk`, and in every module of `tls/shell` but the two
+drivers, and no module of `tls/shell` may name a seeded generator (the test kit
+is not scanned). That is a source scan, not a type
 guarantee, the same arrangement `pds/lib/sign.mdk` documents for key bytes.
 
 ### 2.6 What was considered and not done
@@ -369,14 +383,19 @@ Two thin drivers feed the engine: one over `stdlib/net.mdk`, one over
 | `connect` | `Net host`, `Rand`, `Clock` |
 | `send`, `recv`, `close` | `Net h` |
 | async `connect` | `Async` over `Clock`, `Net host`, `Rand` and the caller's tail |
+| async `send`, `recv`, `close` | `Async` over `Clock`, `Net h` and the caller's tail |
 | `systemRoots` | `FileRead` on a literal path list, `Trust "system"` |
 | `rootsFromFile` | `FileRead path`, `Trust "custom"` |
 | `rootsFromPem` | `Trust "custom"` |
 
 `Session h` is what a later stdlib binding would also provide, so an HTTP
-client written against it does not care which is underneath. Errors are one
-public sum type that separates a transport failure, an alert received, an
-alert sent and a certificate rejection, each with the reason.
+client written against it does not care which is underneath. The two drivers
+are two types, `Session` of `tls/shell/client.mdk` and `AsyncSession` of
+`tls/shell/client_async.mdk`, since a blocking call must not run on a
+non-blocking socket. Errors are one public sum type, `TlsError` of
+`tls/lib/drive.mdk`, that separates a transport failure, an alert received, an
+alert sent and a certificate rejection, each with the reason; each constructor
+has a `Display` that names the value at fault and what to do.
 
 ## 5. Protocol and cryptography
 
@@ -555,7 +574,7 @@ hold (`x509/README.md`, "Not claimed").
 | host names and name constraints | Python `cryptography`'s server verifier and OpenSSL over signed certificates that committed scripts generate, each row where our verdict parts from either settled by a cited rule (an RFC clause, or the CA/Browser Forum, webpki or limbo case it follows); basicConstraints, keyUsage and subjectAltName are also checked against what Python decodes from the roots of a system bundle, vendored whole (`x509/README.md`); no root holds an extendedKeyUsage or a nameConstraints |
 | key schedule | the secrets, IVs, Finished messages and transcript hashes in the RFC 8448 traces: sections 3, 6 and 7 from the private keys (secrets, three of the four write IVs, Finished messages), every labelled block, including the rest, one by one |
 | engine, hostile peer | a scripted peer (`tls/testkit/scripted_peer.mdk`) over recorded sessions, feeding records straight to `step`: truncated and oversized records, messages out of order, a bad Finished, a 1.2 downgrade, KeyUpdate and ticket floods; and each ServerHello and HelloRetryRequest deviation held to the verdict of `openssl s_client`, or to the RFC 8446 clause the engine follows where that verdict differs (`tls/README.md`) |
-| interoperation | `openssl s_server` on loopback, serving a test authority (a root, an intermediate and a leaf, P-256 or RSA-2048): live handshakes of the test client and of the engine, driven through `stdlib/process.mdk`'s synchronous handle and graded by the server's key log, its replies and its `-msg` lines, the recorded sessions replayed offline, and ChaCha20-Poly1305 records graded against Python `cryptography`'s (`tls/README.md`). Deliberately bad certificates are not used against `s_server` (the name-constraint fixtures build certificates of that kind and judge them in-process) |
+| interoperation | `openssl s_server` on loopback, serving a test authority (a root, an intermediate and a leaf, P-256 or RSA-2048): live handshakes of the test client and of the engine, driven through `stdlib/process.mdk`'s synchronous handle and graded by the server's key log, its replies and its `-msg` lines, the recorded sessions replayed offline, and ChaCha20-Poly1305 records graded against Python `cryptography`'s (`tls/README.md`). Each class of bad certificate a test authority can make is served by `s_server` and refused through `connect`, beside the verdict of `openssl s_client` on the same server, each difference a named row (`tls/README.md`); the name-constraint fixtures of `x509` judge such certificates in-process |
 | effect guarantees | the boundary test, a checked-in manifest for a pinned example, and fixtures that must be refused with the diagnostics in § 2.2 |
 
 Both Wycheproof and x509-limbo were reachable on 2026-11-16. Wycheproof is
@@ -618,10 +637,10 @@ sites is a manual probe and never a gate.
 | 0 | the `xcrypto` project: the boundary checker, the pinned Wycheproof vectors and their loader, a README with the claims ledger | |
 | 1 | constant-time set: HKDF, ChaCha20, Poly1305, the AEAD, X25519, with the audit harness | 0 |
 | 2 | variable-time set: natural numbers, SHA-384 and SHA-512, RSA verify (PKCS #1 v1.5 and PSS), and ECDSA verify over P-256 with SHA-256 and P-384 with SHA-384 are built | 0 |
-| 3 | the `x509` project. Built: strict DER, algorithm identifiers and public keys, the certificate envelope, the extension decoders, GeneralName, PEM, host-name matching and name constraints, signature verification through one entry over `xcrypto/vartime`, and path validation (`x509/README.md`). Not built: trust stores, which move to phase 5 | 2 |
+| 3 | the `x509` project. Built: strict DER, algorithm identifiers and public keys, the certificate envelope, the extension decoders, GeneralName, PEM, host-name matching and name constraints, signature verification through one entry over `xcrypto/vartime`, and path validation (`x509/README.md`). The trust stores moved to phase 5 and are built there | 2 |
 | 4 | the `tls` project and its engine. Built: the codec, which is record framing, handshake framing and reassembly, and the extension and message readers and writers, against vendored RFC 8446 and RFC 8448; the transcript hash; the key schedule; ChaCha20-Poly1305 record protection; the ClientHello, the rules a server's messages are judged by, and the client engine, which handles a HelloRetryRequest for a cookie and gives alerts as outputs; and, in `tls/testkit`, a test client, a scripted peer, and live and recorded sessions against `openssl s_server` (`tls/README.md`). Not built: AES-128-GCM records | 1, 3 |
-| 5 | drivers, `connect`, the trust store, OpenSSL interoperation of the drivers (the engine's own, over a socket pair `s_server` serves, is built in phase 4), manifests | 3, 4 |
-| 6 | an HTTPS GET and an interoperation survey | 5 |
+| 5 | drivers, `connect`, the trust store, OpenSSL interoperation of the drivers (the engine's own, over a socket pair `s_server` serves, is built in phase 4), manifests. Built: the blocking and the non-blocking driver (`tls/shell`), the trust store (`x509/lib/trust.mdk`, `x509/shell/roots.mdk`), the interoperation rows and the pinned example with its manifest (`tls/README.md`, `x509/README.md`) | 3, 4 |
+| 6 | an HTTPS GET and an interoperation survey. Not built: the survey; the GET program `tls/examples/get.mdk` is built and no test sends it to a real host | 5 |
 | 7 | AES-128-GCM in constant time, then the full RFC 8448 replay | 6 |
 
 A project is created with its first module, and its boundary test with it, so
@@ -631,7 +650,7 @@ Phases 1, 2 and the DER half of 3 are independent and can run in parallel. Phase
 3 is built, in `x509/lib`, with the extension decoders, PEM, name matching and
 name constraints, signature verification and path validation, and so are the
 codec, the transcript, the key schedule, the record protection and the engine
-of 4, in `tls/lib`; trust stores are not. The
+of 4, in `tls/lib`, and the trust store and the drivers of 5; the survey of 6 is not. The
 decision-bearing parts are the constant-time contract, path validation and the
 state machine. The vector-driven primitives are mechanical once their contract
 is written.
