@@ -1,5 +1,5 @@
 # META
-source_lines=137
+source_lines=138
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{
@@ -52,6 +52,7 @@ renderPackageIdentityError DuplicateName = "identity: duplicate name"
 renderPackageIdentityError (InvalidPackage defects) =
   stringJoin "; " (map renderIdentityDefect defects)
 
+export
 hash : String -> String
 hash text = Hex.encode (sha256Fast (encodeUtf8 text))
 
@@ -169,7 +170,7 @@ decodePackageIdentity expected text = do
 (DFunDef false "renderPackageIdentityError" ((PCon "InvalidNumber")) (ELit (LString "identity: invalid number")))
 (DFunDef false "renderPackageIdentityError" ((PCon "DuplicateName")) (ELit (LString "identity: duplicate name")))
 (DFunDef false "renderPackageIdentityError" ((PCon "InvalidPackage" (PVar "defects"))) (EApp (EApp (EVar "stringJoin") (ELit (LString "; "))) (EApp (EApp (EVar "map") (EVar "renderIdentityDefect")) (EVar "defects"))))
-(DTypeSig false "hash" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig true "hash" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "hash" ((PVar "text")) (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EApp (EVar "encodeUtf8") (EVar "text")))))
 (DTypeSig false "rows" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "SExp")))
 (DFunDef false "rows" ((PVar "pairs")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "n"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "n"))))))) (EVar "pairs"))))
@@ -223,7 +224,7 @@ decodePackageIdentity expected text = do
 (DFunDef false "renderPackageIdentityError" ((PCon "InvalidNumber")) (ELit (LString "identity: invalid number")))
 (DFunDef false "renderPackageIdentityError" ((PCon "DuplicateName")) (ELit (LString "identity: duplicate name")))
 (DFunDef false "renderPackageIdentityError" ((PCon "InvalidPackage" (PVar "defects"))) (EApp (EApp (EVar "stringJoin") (ELit (LString "; "))) (EApp (EApp (EMethodRef "map") (EVar "renderIdentityDefect")) (EVar "defects"))))
-(DTypeSig false "hash#shadow" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig true "hash#shadow" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "hash#shadow" ((PVar "text")) (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EApp (EVar "encodeUtf8") (EVar "text")))))
 (DTypeSig false "rows" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "SExp")))
 (DFunDef false "rows" ((PVar "pairs")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "n"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "n"))))))) (EVar "pairs"))))

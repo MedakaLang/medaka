@@ -773,6 +773,9 @@ test "arch_boundaries: backend.package_plan closure matches its golden" =
 test "arch_boundaries: backend.package_identity_sexp closure matches its golden" =
   closurePin "backend.package_identity_sexp"
 
+test "arch_boundaries: backend.package_interface closure matches its golden" =
+  closurePin "backend.package_interface"
+
 test "arch_boundaries: backend.emit_plan closure matches its golden" =
   closurePin "backend.emit_plan"
 
