@@ -503,10 +503,10 @@ nthArm [] _ = None
 -- CLetGroup / CBlock / CDecision arms+guards) and deliberately does NOT enter a
 -- `CLam`: a closure owns its own clause scope, so a `__fallthrough__` under a
 -- lambda is not this clause's — it stays BARE and each backend lowers a bare
--- sentinel to its non-exhaustive abort.
+-- sentinel to its non-exhaustive abort.  The `$` makes the prefix unspellable.
 export
 ftPrefix : String
-ftPrefix = "__ft__"
+ftPrefix = "$ft."
 
 -- `Some lbl` when `x` is a labelled fall-through sentinel (`__ft__<lbl>`); `None`
 -- for anything else — including a BARE `__fallthrough__`, which means "no enclosing
@@ -778,7 +778,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "nthArm" ((PCons PWild (PVar "rest")) (PVar "n")) (EApp (EApp (EVar "nthArm") (EVar "rest")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))
 (DFunDef false "nthArm" ((PList) PWild) (EVar "None"))
 (DTypeSig true "ftPrefix" (TyCon "String"))
-(DFunDef false "ftPrefix" () (ELit (LString "__ft__")))
+(DFunDef false "ftPrefix" () (ELit (LString "$ft.")))
 (DTypeSig true "ftLabelOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "ftLabelOf" ((PVar "x")) (EIf (EApp (EApp (EVar "startsWith") (EVar "ftPrefix")) (EVar "x")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "ftPrefix"))) (EApp (EVar "stringLength") (EVar "x"))) (EVar "x"))) (EVar "None")))
 (DTypeSig true "labelFallthrough" (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyCon "CExpr"))))
@@ -984,7 +984,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "nthArm" ((PCons PWild (PVar "rest")) (PVar "n")) (EApp (EApp (EVar "nthArm") (EVar "rest")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))
 (DFunDef false "nthArm" ((PList) PWild) (EVar "None"))
 (DTypeSig true "ftPrefix" (TyCon "String"))
-(DFunDef false "ftPrefix" () (ELit (LString "__ft__")))
+(DFunDef false "ftPrefix" () (ELit (LString "$ft.")))
 (DTypeSig true "ftLabelOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "ftLabelOf" ((PVar "x")) (EIf (EApp (EApp (EVar "startsWith") (EVar "ftPrefix")) (EVar "x")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "ftPrefix"))) (EApp (EVar "stringLength") (EVar "x"))) (EVar "x"))) (EVar "None")))
 (DTypeSig true "labelFallthrough" (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyCon "CExpr"))))
