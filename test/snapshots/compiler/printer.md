@@ -1,5 +1,5 @@
 # META
-source_lines=3045
+source_lines=3043
 stages=DESUGAR,MARK
 # SOURCE
 -- Pretty printer for Medaka, producing parseable source from the AST
@@ -93,6 +93,7 @@ import list.{last, sortBy}
 import hex as Hex
 import bytes as B
 import support.char.{isUpper, isIdentChar}
+import frontend.lex_literal.{readCharacter, readByteLiteral}
 import string as S
 
 -- ── Document algebra ──────────────────────────────
@@ -1330,6 +1331,7 @@ exprPrec (EMethodAt _ _) = precAtom
 exprPrec (EDictAt _ _) = precAtom
 -- ELoc is transparent: the wrapper takes its child's precedence.
 exprPrec (ELoc _ e) = exprPrec e
+exprPrec (EDoOrigin _ e) = exprPrec e
 
 -- the outermost ELoc of an expression, if any (a literal's own span)
 -- ── Body shapes ───────────────────────────────────
@@ -1579,6 +1581,9 @@ printExprRaw _ (EMethodAt n _) = text n
 printExprRaw _ (EDictAt n _) = text n
 -- ELoc is transparent: print the wrapped expr, remembering the span.
 printExprRaw _ (ELoc l e) = printExprRaw (Some l) e
+-- Desugar's `do` marker: a native property body is printed after desugaring,
+-- so the marker is met here and prints as the lowered expression it wraps.
+printExprRaw loc (EDoOrigin _ e) = printExprRaw loc e
 
 fieldAssignPiece : FieldAssign -> Piece
 fieldAssignPiece (FieldAssign k v) = match exprSpan v
@@ -2933,18 +2938,13 @@ exprToLexableString e = spellGenerated (exprToString e)
 
 spellGenerated : String -> String
 spellGenerated text =
-  let pieces = generatedPieces text
-  let names = dedup (generatedNames pieces)
+  let (pieces, rest) = generatedPieces text
+  let names = dedup (map snd pieces)
   if isEmptyL names then
     text
   else
     let spelled = spellings (freshNamePrefix 0 text) 0 names
-    stringConcat (map (spellPiece spelled) pieces)
-
-generatedNames : List (String, String) -> List String
-generatedNames [] = []
-generatedNames ((_, "") :: rest) = generatedNames rest
-generatedNames ((_, g) :: rest) = g :: generatedNames rest
+    stringConcat (map (spellPiece spelled) pieces) ++ rest
 
 -- The prefix occurs nowhere in [text], so no spelling can capture a name that
 -- is already there.
@@ -2961,24 +2961,27 @@ spellings prefix i (g :: rest) =
 spellPiece : List (String, String) -> (String, String) -> String
 spellPiece spelled (before, g) = before ++ optionOr g (lookupAssoc g spelled)
 
--- Splits printed source into (verbatim text, the `$`-led name after it) pairs;
--- the last name is "".  A `$` inside a string literal (an interpolation is
--- code again) or a char literal is text.
-generatedPieces : String -> List (String, String)
-generatedPieces text = scanCode 0 0 [] [] ' ' ' '
+-- Splits printed source into (verbatim text, the `$`-led name after it) pairs
+-- and the text after the last name.  A `$` inside a string literal (an
+-- interpolation is code again) or a char or byte literal is text.  The lexer
+-- decides what a `'` opens: at a token start it opens a char literal, and a
+-- `b` there opens `b'x'` when `readByteLiteral` reads one; after a name
+-- character it is that name's prime.
+generatedPieces : String -> (List (String, String), String)
+generatedPieces text = scanCode 0 0 [] [] False
   where
     cs = stringToChars text
     n = arrayLength cs
     at i = arrayGetUnsafe i cs
-    finish from pieces = reverseL ((stringSlice from n text, "") :: pieces)
+    finish from pieces = (reverseL pieces, stringSlice from n text)
     -- `from` starts the pending verbatim text, `stack` holds the open `\{`
-    -- brace depths, and `p1`/`p2` are the two previous characters.
-    scanCode i from stack pieces p1 p2 =
+    -- brace depths, and `named` says the previous character continues a name.
+    scanCode i from stack pieces named =
       if i >= n then
         finish from pieces
       else
-        codeAt (at i) i from stack pieces p1 p2
-    codeAt c i from stack pieces p1 p2
+        codeAt (at i) i from stack pieces named
+    codeAt c i from stack pieces named
       | c == '"' = scanStr (i + 1) from stack pieces
       | c == '$' =
         let j = identEnd (i + 1)
@@ -2987,44 +2990,39 @@ generatedPieces text = scanCode 0 0 [] [] ' ' ' '
           j
           stack
           ((stringSlice from i text, stringSlice i j text) :: pieces)
-          'x'
-          'x'
-      | c == '\'' && startsCharLit p1 p2 =
-        scanCode (charLitEnd i) from stack pieces '\'' ' '
-      | c == '{' = scanCode (i + 1) from (openBrace stack) pieces c p1
+          True
+      | c == '\'' && not named = match readCharacter cs i
+        Ok (_, next) => scanCode next from stack pieces False
+        Err _ => scanCode (i + 1) from stack pieces False
+      | c == 'b'
+        && not named
+        && i + 1 < n
+        && at (i + 1) == '\'' = match readByteLiteral cs i
+        Ok (_, next) => scanCode next from stack pieces False
+        Err _ => scanCode (i + 1) from stack pieces True
+      | c == '{' = scanCode (i + 1) from (openBrace stack) pieces False
       | c == '}' = match stack
-        [] => scanCode (i + 1) from stack pieces c p1
+        [] => scanCode (i + 1) from stack pieces False
         1 :: outer => scanStr (i + 1) from outer pieces
-        d :: outer => scanCode (i + 1) from (d - 1 :: outer) pieces c p1
-      | otherwise = scanCode (i + 1) from stack pieces c p1
+        d :: outer => scanCode (i + 1) from (d - 1 :: outer) pieces False
+      | otherwise = scanCode (i + 1) from stack pieces (isIdentChar c)
     scanStr i from stack pieces =
       if i >= n then finish from pieces else strAt (at i) i from stack pieces
     strAt c i from stack pieces
       | c == '\\' && i + 1 < n && at (i + 1) == '{' =
-        scanCode (i + 2) from (1 :: stack) pieces ' ' ' '
+        scanCode (i + 2) from (1 :: stack) pieces False
       | c == '\\' = scanStr (i + 2) from stack pieces
-      | c == '"' = scanCode (i + 1) from stack pieces '"' ' '
+      | c == '"' = scanCode (i + 1) from stack pieces False
       | otherwise = scanStr (i + 1) from stack pieces
     identEnd j =
       if j < n && (isIdentChar (at j) || at j == '$') then
         identEnd (j + 1)
       else
         j
-    -- The index just past the closing `'` of the char literal opened at `i`.
-    charLitEnd i =
-      charLitClose (if i + 1 < n && at (i + 1) == '\\' then i + 3 else i + 2)
-    charLitClose j
-      | j >= n = n
-      | at j == '\'' = j + 1
-      | otherwise = charLitClose (j + 1)
 
 openBrace : List Int -> List Int
 openBrace [] = []
 openBrace (d :: outer) = d + 1 :: outer
-
--- A `'` after an identifier is a prime; `b'x'` is a byte literal.
-startsCharLit : Char -> Char -> Bool
-startsCharLit p1 p2 = not (isIdentChar p1) || p1 == 'b' && not (isIdentChar p2)
 
 export
 declToString : Decl -> String
@@ -3055,6 +3053,7 @@ effAxesDoc axes =
 (DUse false (UseAlias ("hex") "Hex"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("support" "char") ((mem "isUpper" false) (mem "isIdentChar" false))))
+(DUse false (UseGroup ("frontend" "lex_literal") ((mem "readCharacter" false) (mem "readByteLiteral" false))))
 (DUse false (UseAlias ("string") "S"))
 (DData Public "Doc" () ((variant "Nil" (ConPos)) (variant "Text" (ConPos (TyCon "String"))) (variant "Cat" (ConPos (TyCon "Doc") (TyCon "Doc"))) (variant "Line" (ConPos)) (variant "Softline" (ConPos)) (variant "Hardline" (ConPos)) (variant "BlankLine" (ConPos)) (variant "Nest" (ConPos (TyCon "Int") (TyCon "Doc"))) (variant "Group" (ConPos (TyCon "Doc"))) (variant "FlatAlt" (ConPos (TyCon "Doc") (TyCon "Doc"))) (variant "Alt" (ConPos (TyCon "Doc") (TyCon "Doc"))) (variant "Hang" (ConPos (TyCon "String") (TyCon "Doc"))) (variant "LineComment" (ConPos (TyCon "String"))) (variant "Fill" (ConPos (TyCon "Bool") (TyApp (TyCon "List") (TyCon "Doc"))))) ())
 (DTypeSig false "text" (TyFun (TyCon "String") (TyCon "Doc")))
@@ -3615,6 +3614,7 @@ effAxesDoc axes =
 (DFunDef false "exprPrec" ((PCon "EMethodAt" PWild PWild)) (EVar "precAtom"))
 (DFunDef false "exprPrec" ((PCon "EDictAt" PWild PWild)) (EVar "precAtom"))
 (DFunDef false "exprPrec" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "exprPrec") (EVar "e")))
+(DFunDef false "exprPrec" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "exprPrec") (EVar "e")))
 (DTypeSig false "isKeywordBlock" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isKeywordBlock" ((PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "EMatch" PWild PWild) () (EVar "True")) (arm (PCon "EDo" PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "isBareBlock" (TyFun (TyCon "Expr") (TyCon "Bool")))
@@ -3693,6 +3693,7 @@ effAxesDoc axes =
 (DFunDef false "printExprRaw" (PWild (PCon "EMethodAt" (PVar "n") PWild)) (EApp (EVar "text") (EVar "n")))
 (DFunDef false "printExprRaw" (PWild (PCon "EDictAt" (PVar "n") PWild)) (EApp (EVar "text") (EVar "n")))
 (DFunDef false "printExprRaw" (PWild (PCon "ELoc" (PVar "l") (PVar "e"))) (EApp (EApp (EVar "printExprRaw") (EApp (EVar "Some") (EVar "l"))) (EVar "e")))
+(DFunDef false "printExprRaw" ((PVar "loc") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EVar "printExprRaw") (EVar "loc")) (EVar "e")))
 (DTypeSig false "fieldAssignPiece" (TyFun (TyCon "FieldAssign") (TyCon "Piece")))
 (DFunDef false "fieldAssignPiece" ((PCon "FieldAssign" (PVar "k") (PVar "v"))) (EMatch (EApp (EVar "exprSpan") (EVar "v")) (arm (PTuple (PVar "s") (PVar "sc") (PVar "en") (PVar "ec")) () (EMatch (EApp (EApp (EApp (EVar "unitStartAt") (ELit (LInt 4))) (EVar "s")) (EVar "sc")) (arm (PTuple (PVar "s2") (PVar "sc2")) () (EApp (EApp (EApp (EApp (EApp (EVar "Piece") (EVar "s2")) (EVar "sc2")) (EVar "en")) (EVar "ec")) (ELam (PWild) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "k"))) (EApp (EApp (EVar "sepBody") (ELit (LString " ="))) (EVar "v"))))))))))
 (DTypeSig false "mapKvPiece" (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyCon "Piece")))
@@ -4052,11 +4053,7 @@ effAxesDoc axes =
 (DTypeSig true "exprToLexableString" (TyFun (TyCon "Expr") (TyCon "String")))
 (DFunDef false "exprToLexableString" ((PVar "e")) (EApp (EVar "spellGenerated") (EApp (EVar "exprToString") (EVar "e"))))
 (DTypeSig false "spellGenerated" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "spellGenerated" ((PVar "text")) (EBlock (DoLet false false (PVar "pieces") (EApp (EVar "generatedPieces") (EVar "text"))) (DoLet false false (PVar "names") (EApp (EVar "dedup") (EApp (EVar "generatedNames") (EVar "pieces")))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "names")) (EVar "text") (EBlock (DoLet false false (PVar "spelled") (EApp (EApp (EApp (EVar "spellings") (EApp (EApp (EVar "freshNamePrefix") (ELit (LInt 0))) (EVar "text"))) (ELit (LInt 0))) (EVar "names"))) (DoExpr (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EApp (EVar "spellPiece") (EVar "spelled"))) (EVar "pieces")))))))))
-(DTypeSig false "generatedNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "generatedNames" ((PList)) (EListLit))
-(DFunDef false "generatedNames" ((PCons (PTuple PWild (PLit (LString ""))) (PVar "rest"))) (EApp (EVar "generatedNames") (EVar "rest")))
-(DFunDef false "generatedNames" ((PCons (PTuple PWild (PVar "g")) (PVar "rest"))) (EBinOp "::" (EVar "g") (EApp (EVar "generatedNames") (EVar "rest"))))
+(DFunDef false "spellGenerated" ((PVar "text")) (EBlock (DoLet false false (PTuple (PVar "pieces") (PVar "rest")) (EApp (EVar "generatedPieces") (EVar "text"))) (DoLet false false (PVar "names") (EApp (EVar "dedup") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "pieces")))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "names")) (EVar "text") (EBlock (DoLet false false (PVar "spelled") (EApp (EApp (EApp (EVar "spellings") (EApp (EApp (EVar "freshNamePrefix") (ELit (LInt 0))) (EVar "text"))) (ELit (LInt 0))) (EVar "names"))) (DoExpr (EBinOp "++" (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EApp (EVar "spellPiece") (EVar "spelled"))) (EVar "pieces"))) (EVar "rest"))))))))
 (DTypeSig false "freshNamePrefix" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "freshNamePrefix" ((PVar "n") (PVar "text")) (EBlock (DoLet false false (PVar "prefix") (EBinOp "++" (EBinOp "++" (ELit (LString "__pt")) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.repeat") (EVar "n")) (ELit (LString "x"))))) (ELit (LString "")))) (DoExpr (EIf (EApp (EApp (EVar "S.contains") (EVar "prefix")) (EVar "text")) (EApp (EApp (EVar "freshNamePrefix") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "text")) (EVar "prefix")))))
 (DTypeSig false "spellings" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
@@ -4064,13 +4061,11 @@ effAxesDoc axes =
 (DFunDef false "spellings" ((PVar "prefix") (PVar "i") (PCons (PVar "g") (PVar "rest"))) (EBinOp "::" (ETuple (EVar "g") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (EApp (EApp (EApp (EVar "spellings") (EVar "prefix")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig false "spellPiece" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "spellPiece" ((PVar "spelled") (PTuple (PVar "before") (PVar "g"))) (EBinOp "++" (EVar "before") (EApp (EApp (EVar "optionOr") (EVar "g")) (EApp (EApp (EVar "lookupAssoc") (EVar "g")) (EVar "spelled")))))
-(DTypeSig false "generatedPieces" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "generatedPieces" ((PVar "text")) (ELetGroup ((lgb "cs" (clause () (EApp (EVar "stringToChars") (EVar "text")))) (lgb "n" (clause () (EApp (EVar "arrayLength") (EVar "cs")))) (lgb "at" (clause ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")))) (lgb "finish" (clause ((PVar "from") (PVar "pieces")) (EApp (EVar "reverseL") (EBinOp "::" (ETuple (EApp (EApp (EApp (EVar "stringSlice") (EVar "from")) (EVar "n")) (EVar "text")) (ELit (LString ""))) (EVar "pieces"))))) (lgb "scanCode" (clause ((PVar "i") (PVar "from") (PVar "stack") (PVar "pieces") (PVar "p1") (PVar "p2")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EApp (EVar "finish") (EVar "from")) (EVar "pieces")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "codeAt") (EApp (EVar "at") (EVar "i"))) (EVar "i")) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "p1")) (EVar "p2"))))) (lgb "codeAt" (clause ((PVar "c") (PVar "i") (PVar "from") (PVar "stack") (PVar "pieces") (PVar "p1") (PVar "p2")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EApp (EApp (EVar "scanStr") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "$"))) (EBlock (DoLet false false (PVar "j") (EApp (EVar "identEnd") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EVar "j")) (EVar "j")) (EVar "stack")) (EBinOp "::" (ETuple (EApp (EApp (EApp (EVar "stringSlice") (EVar "from")) (EVar "i")) (EVar "text")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "i")) (EVar "j")) (EVar "text"))) (EVar "pieces"))) (ELit (LChar "x"))) (ELit (LChar "x"))))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "'"))) (EApp (EApp (EVar "startsCharLit") (EVar "p1")) (EVar "p2"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EApp (EVar "charLitEnd") (EVar "i"))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (ELit (LChar "'"))) (ELit (LChar " "))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "{"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EApp (EVar "openBrace") (EVar "stack"))) (EVar "pieces")) (EVar "c")) (EVar "p1")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "}"))) (EMatch (EVar "stack") (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "c")) (EVar "p1"))) (arm (PCons (PLit (LInt 1)) (PVar "outer")) () (EApp (EApp (EApp (EApp (EVar "scanStr") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "outer")) (EVar "pieces"))) (arm (PCons (PVar "d") (PVar "outer")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EBinOp "::" (EBinOp "-" (EVar "d") (ELit (LInt 1))) (EVar "outer"))) (EVar "pieces")) (EVar "c")) (EVar "p1")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "c")) (EVar "p1")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))) (lgb "scanStr" (clause ((PVar "i") (PVar "from") (PVar "stack") (PVar "pieces")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EApp (EVar "finish") (EVar "from")) (EVar "pieces")) (EApp (EApp (EApp (EApp (EApp (EVar "strAt") (EApp (EVar "at") (EVar "i"))) (EVar "i")) (EVar "from")) (EVar "stack")) (EVar "pieces"))))) (lgb "strAt" (clause ((PVar "c") (PVar "i") (PVar "from") (PVar "stack") (PVar "pieces")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n"))) (EBinOp "==" (EApp (EVar "at") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LChar "{")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "from")) (EBinOp "::" (ELit (LInt 1)) (EVar "stack"))) (EVar "pieces")) (ELit (LChar " "))) (ELit (LChar " "))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EApp (EApp (EApp (EApp (EVar "scanStr") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (ELit (LChar "\""))) (ELit (LChar " "))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "scanStr") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (lgb "identEnd" (clause ((PVar "j")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "j") (EVar "n")) (EBinOp "||" (EApp (EVar "isIdentChar") (EApp (EVar "at") (EVar "j"))) (EBinOp "==" (EApp (EVar "at") (EVar "j")) (ELit (LChar "$"))))) (EApp (EVar "identEnd") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EVar "j")))) (lgb "charLitEnd" (clause ((PVar "i")) (EApp (EVar "charLitClose") (EIf (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n")) (EBinOp "==" (EApp (EVar "at") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LChar "\\")))) (EBinOp "+" (EVar "i") (ELit (LInt 3))) (EBinOp "+" (EVar "i") (ELit (LInt 2))))))) (lgb "charLitClose" (clause ((PVar "j")) (EIf (EBinOp ">=" (EVar "j") (EVar "n")) (EVar "n") (EIf (EBinOp "==" (EApp (EVar "at") (EVar "j")) (ELit (LChar "'"))) (EBinOp "+" (EVar "j") (ELit (LInt 1))) (EIf (EVar "otherwise") (EApp (EVar "charLitClose") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (ELit (LInt 0))) (ELit (LInt 0))) (EListLit)) (EListLit)) (ELit (LChar " "))) (ELit (LChar " ")))))
+(DTypeSig false "generatedPieces" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String"))))
+(DFunDef false "generatedPieces" ((PVar "text")) (ELetGroup ((lgb "cs" (clause () (EApp (EVar "stringToChars") (EVar "text")))) (lgb "n" (clause () (EApp (EVar "arrayLength") (EVar "cs")))) (lgb "at" (clause ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")))) (lgb "finish" (clause ((PVar "from") (PVar "pieces")) (ETuple (EApp (EVar "reverseL") (EVar "pieces")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "from")) (EVar "n")) (EVar "text"))))) (lgb "scanCode" (clause ((PVar "i") (PVar "from") (PVar "stack") (PVar "pieces") (PVar "named")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EApp (EVar "finish") (EVar "from")) (EVar "pieces")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "codeAt") (EApp (EVar "at") (EVar "i"))) (EVar "i")) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "named"))))) (lgb "codeAt" (clause ((PVar "c") (PVar "i") (PVar "from") (PVar "stack") (PVar "pieces") (PVar "named")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EApp (EApp (EVar "scanStr") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "$"))) (EBlock (DoLet false false (PVar "j") (EApp (EVar "identEnd") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EVar "j")) (EVar "j")) (EVar "stack")) (EBinOp "::" (ETuple (EApp (EApp (EApp (EVar "stringSlice") (EVar "from")) (EVar "i")) (EVar "text")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "i")) (EVar "j")) (EVar "text"))) (EVar "pieces"))) (EVar "True")))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "'"))) (EApp (EVar "not") (EVar "named"))) (EMatch (EApp (EApp (EVar "readCharacter") (EVar "cs")) (EVar "i")) (arm (PCon "Ok" (PTuple PWild (PVar "next"))) () (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EVar "next")) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "False"))) (arm (PCon "Err" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "False")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "b"))) (EApp (EVar "not") (EVar "named"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n"))) (EBinOp "==" (EApp (EVar "at") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LChar "'")))) (EMatch (EApp (EApp (EVar "readByteLiteral") (EVar "cs")) (EVar "i")) (arm (PCon "Ok" (PTuple PWild (PVar "next"))) () (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EVar "next")) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "False"))) (arm (PCon "Err" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "True")))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "{"))) (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EApp (EVar "openBrace") (EVar "stack"))) (EVar "pieces")) (EVar "False")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "}"))) (EMatch (EVar "stack") (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "False"))) (arm (PCons (PLit (LInt 1)) (PVar "outer")) () (EApp (EApp (EApp (EApp (EVar "scanStr") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "outer")) (EVar "pieces"))) (arm (PCons (PVar "d") (PVar "outer")) () (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EBinOp "::" (EBinOp "-" (EVar "d") (ELit (LInt 1))) (EVar "outer"))) (EVar "pieces")) (EVar "False")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EApp (EVar "isIdentChar") (EVar "c"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))))) (lgb "scanStr" (clause ((PVar "i") (PVar "from") (PVar "stack") (PVar "pieces")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EApp (EVar "finish") (EVar "from")) (EVar "pieces")) (EApp (EApp (EApp (EApp (EApp (EVar "strAt") (EApp (EVar "at") (EVar "i"))) (EVar "i")) (EVar "from")) (EVar "stack")) (EVar "pieces"))))) (lgb "strAt" (clause ((PVar "c") (PVar "i") (PVar "from") (PVar "stack") (PVar "pieces")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n"))) (EBinOp "==" (EApp (EVar "at") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LChar "{")))) (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "from")) (EBinOp "::" (ELit (LInt 1)) (EVar "stack"))) (EVar "pieces")) (EVar "False")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EApp (EApp (EApp (EApp (EVar "scanStr") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "False")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "scanStr") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (lgb "identEnd" (clause ((PVar "j")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "j") (EVar "n")) (EBinOp "||" (EApp (EVar "isIdentChar") (EApp (EVar "at") (EVar "j"))) (EBinOp "==" (EApp (EVar "at") (EVar "j")) (ELit (LChar "$"))))) (EApp (EVar "identEnd") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EVar "j"))))) (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (ELit (LInt 0))) (ELit (LInt 0))) (EListLit)) (EListLit)) (EVar "False"))))
 (DTypeSig false "openBrace" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "openBrace" ((PList)) (EListLit))
 (DFunDef false "openBrace" ((PCons (PVar "d") (PVar "outer"))) (EBinOp "::" (EBinOp "+" (EVar "d") (ELit (LInt 1))) (EVar "outer")))
-(DTypeSig false "startsCharLit" (TyFun (TyCon "Char") (TyFun (TyCon "Char") (TyCon "Bool"))))
-(DFunDef false "startsCharLit" ((PVar "p1") (PVar "p2")) (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isIdentChar") (EVar "p1"))) (EBinOp "&&" (EBinOp "==" (EVar "p1") (ELit (LChar "b"))) (EApp (EVar "not") (EApp (EVar "isIdentChar") (EVar "p2"))))))
 (DTypeSig true "declToString" (TyFun (TyCon "Decl") (TyCon "String")))
 (DFunDef false "declToString" ((PVar "d")) (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "d"))))
 (DTypeSig true "programToString" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))
@@ -4088,6 +4083,7 @@ effAxesDoc axes =
 (DUse false (UseAlias ("hex") "Hex"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("support" "char") ((mem "isUpper" false) (mem "isIdentChar" false))))
+(DUse false (UseGroup ("frontend" "lex_literal") ((mem "readCharacter" false) (mem "readByteLiteral" false))))
 (DUse false (UseAlias ("string") "S"))
 (DData Public "Doc" () ((variant "Nil" (ConPos)) (variant "Text" (ConPos (TyCon "String"))) (variant "Cat" (ConPos (TyCon "Doc") (TyCon "Doc"))) (variant "Line" (ConPos)) (variant "Softline" (ConPos)) (variant "Hardline" (ConPos)) (variant "BlankLine" (ConPos)) (variant "Nest" (ConPos (TyCon "Int") (TyCon "Doc"))) (variant "Group" (ConPos (TyCon "Doc"))) (variant "FlatAlt" (ConPos (TyCon "Doc") (TyCon "Doc"))) (variant "Alt" (ConPos (TyCon "Doc") (TyCon "Doc"))) (variant "Hang" (ConPos (TyCon "String") (TyCon "Doc"))) (variant "LineComment" (ConPos (TyCon "String"))) (variant "Fill" (ConPos (TyCon "Bool") (TyApp (TyCon "List") (TyCon "Doc"))))) ())
 (DTypeSig false "text" (TyFun (TyCon "String") (TyCon "Doc")))
@@ -4648,6 +4644,7 @@ effAxesDoc axes =
 (DFunDef false "exprPrec" ((PCon "EMethodAt" PWild PWild)) (EVar "precAtom"))
 (DFunDef false "exprPrec" ((PCon "EDictAt" PWild PWild)) (EVar "precAtom"))
 (DFunDef false "exprPrec" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "exprPrec") (EVar "e")))
+(DFunDef false "exprPrec" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "exprPrec") (EVar "e")))
 (DTypeSig false "isKeywordBlock" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isKeywordBlock" ((PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "EMatch" PWild PWild) () (EVar "True")) (arm (PCon "EDo" PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "isBareBlock" (TyFun (TyCon "Expr") (TyCon "Bool")))
@@ -4726,6 +4723,7 @@ effAxesDoc axes =
 (DFunDef false "printExprRaw" (PWild (PCon "EMethodAt" (PVar "n") PWild)) (EApp (EVar "text") (EVar "n")))
 (DFunDef false "printExprRaw" (PWild (PCon "EDictAt" (PVar "n") PWild)) (EApp (EVar "text") (EVar "n")))
 (DFunDef false "printExprRaw" (PWild (PCon "ELoc" (PVar "l") (PVar "e"))) (EApp (EApp (EVar "printExprRaw") (EApp (EVar "Some") (EVar "l"))) (EVar "e")))
+(DFunDef false "printExprRaw" ((PVar "loc") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EVar "printExprRaw") (EVar "loc")) (EVar "e")))
 (DTypeSig false "fieldAssignPiece" (TyFun (TyCon "FieldAssign") (TyCon "Piece")))
 (DFunDef false "fieldAssignPiece" ((PCon "FieldAssign" (PVar "k") (PVar "v"))) (EMatch (EApp (EVar "exprSpan") (EVar "v")) (arm (PTuple (PVar "s") (PVar "sc") (PVar "en") (PVar "ec")) () (EMatch (EApp (EApp (EApp (EVar "unitStartAt") (ELit (LInt 4))) (EVar "s")) (EVar "sc")) (arm (PTuple (PVar "s2") (PVar "sc2")) () (EApp (EApp (EApp (EApp (EApp (EVar "Piece") (EVar "s2")) (EVar "sc2")) (EVar "en")) (EVar "ec")) (ELam (PWild) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "k"))) (EApp (EApp (EVar "sepBody") (ELit (LString " ="))) (EVar "v"))))))))))
 (DTypeSig false "mapKvPiece" (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyCon "Piece")))
@@ -5085,11 +5083,7 @@ effAxesDoc axes =
 (DTypeSig true "exprToLexableString" (TyFun (TyCon "Expr") (TyCon "String")))
 (DFunDef false "exprToLexableString" ((PVar "e")) (EApp (EVar "spellGenerated") (EApp (EVar "exprToString") (EVar "e"))))
 (DTypeSig false "spellGenerated" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "spellGenerated" ((PVar "text")) (EBlock (DoLet false false (PVar "pieces") (EApp (EVar "generatedPieces") (EVar "text"))) (DoLet false false (PVar "names") (EApp (EVar "dedup") (EApp (EVar "generatedNames") (EVar "pieces")))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "names")) (EVar "text") (EBlock (DoLet false false (PVar "spelled") (EApp (EApp (EApp (EVar "spellings") (EApp (EApp (EVar "freshNamePrefix") (ELit (LInt 0))) (EVar "text"))) (ELit (LInt 0))) (EVar "names"))) (DoExpr (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EApp (EVar "spellPiece") (EVar "spelled"))) (EVar "pieces")))))))))
-(DTypeSig false "generatedNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "generatedNames" ((PList)) (EListLit))
-(DFunDef false "generatedNames" ((PCons (PTuple PWild (PLit (LString ""))) (PVar "rest"))) (EApp (EVar "generatedNames") (EVar "rest")))
-(DFunDef false "generatedNames" ((PCons (PTuple PWild (PVar "g")) (PVar "rest"))) (EBinOp "::" (EVar "g") (EApp (EVar "generatedNames") (EVar "rest"))))
+(DFunDef false "spellGenerated" ((PVar "text")) (EBlock (DoLet false false (PTuple (PVar "pieces") (PVar "rest")) (EApp (EVar "generatedPieces") (EVar "text"))) (DoLet false false (PVar "names") (EApp (EVar "dedup") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "pieces")))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "names")) (EVar "text") (EBlock (DoLet false false (PVar "spelled") (EApp (EApp (EApp (EVar "spellings") (EApp (EApp (EVar "freshNamePrefix") (ELit (LInt 0))) (EVar "text"))) (ELit (LInt 0))) (EVar "names"))) (DoExpr (EBinOp "++" (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EApp (EVar "spellPiece") (EVar "spelled"))) (EVar "pieces"))) (EVar "rest"))))))))
 (DTypeSig false "freshNamePrefix" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "freshNamePrefix" ((PVar "n") (PVar "text")) (EBlock (DoLet false false (PVar "prefix") (EBinOp "++" (EBinOp "++" (ELit (LString "__pt")) (EApp (EVar "$core.display") (EApp (EApp (EVar "S.repeat") (EVar "n")) (ELit (LString "x"))))) (ELit (LString "")))) (DoExpr (EIf (EApp (EApp (EVar "S.contains") (EVar "prefix")) (EVar "text")) (EApp (EApp (EVar "freshNamePrefix") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "text")) (EVar "prefix")))))
 (DTypeSig false "spellings" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
@@ -5097,13 +5091,11 @@ effAxesDoc axes =
 (DFunDef false "spellings" ((PVar "prefix") (PVar "i") (PCons (PVar "g") (PVar "rest"))) (EBinOp "::" (ETuple (EVar "g") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (EApp (EApp (EApp (EVar "spellings") (EVar "prefix")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig false "spellPiece" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "spellPiece" ((PVar "spelled") (PTuple (PVar "before") (PVar "g"))) (EBinOp "++" (EVar "before") (EApp (EApp (EVar "optionOr") (EVar "g")) (EApp (EApp (EVar "lookupAssoc") (EVar "g")) (EVar "spelled")))))
-(DTypeSig false "generatedPieces" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "generatedPieces" ((PVar "text")) (ELetGroup ((lgb "cs" (clause () (EApp (EVar "stringToChars") (EVar "text")))) (lgb "n" (clause () (EApp (EVar "arrayLength") (EVar "cs")))) (lgb "at" (clause ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")))) (lgb "finish" (clause ((PVar "from") (PVar "pieces")) (EApp (EVar "reverseL") (EBinOp "::" (ETuple (EApp (EApp (EApp (EVar "stringSlice") (EVar "from")) (EVar "n")) (EVar "text")) (ELit (LString ""))) (EVar "pieces"))))) (lgb "scanCode" (clause ((PVar "i") (PVar "from") (PVar "stack") (PVar "pieces") (PVar "p1") (PVar "p2")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EApp (EVar "finish") (EVar "from")) (EVar "pieces")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "codeAt") (EApp (EVar "at") (EVar "i"))) (EVar "i")) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "p1")) (EVar "p2"))))) (lgb "codeAt" (clause ((PVar "c") (PVar "i") (PVar "from") (PVar "stack") (PVar "pieces") (PVar "p1") (PVar "p2")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EApp (EApp (EVar "scanStr") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "$"))) (EBlock (DoLet false false (PVar "j") (EApp (EVar "identEnd") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EVar "j")) (EVar "j")) (EVar "stack")) (EBinOp "::" (ETuple (EApp (EApp (EApp (EVar "stringSlice") (EVar "from")) (EVar "i")) (EVar "text")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "i")) (EVar "j")) (EVar "text"))) (EVar "pieces"))) (ELit (LChar "x"))) (ELit (LChar "x"))))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "'"))) (EApp (EApp (EVar "startsCharLit") (EVar "p1")) (EVar "p2"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EApp (EVar "charLitEnd") (EVar "i"))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (ELit (LChar "'"))) (ELit (LChar " "))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "{"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EApp (EVar "openBrace") (EVar "stack"))) (EVar "pieces")) (EVar "c")) (EVar "p1")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "}"))) (EMatch (EVar "stack") (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "c")) (EVar "p1"))) (arm (PCons (PLit (LInt 1)) (PVar "outer")) () (EApp (EApp (EApp (EApp (EVar "scanStr") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "outer")) (EVar "pieces"))) (arm (PCons (PVar "d") (PVar "outer")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EBinOp "::" (EBinOp "-" (EVar "d") (ELit (LInt 1))) (EVar "outer"))) (EVar "pieces")) (EVar "c")) (EVar "p1")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "c")) (EVar "p1")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))) (lgb "scanStr" (clause ((PVar "i") (PVar "from") (PVar "stack") (PVar "pieces")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EApp (EVar "finish") (EVar "from")) (EVar "pieces")) (EApp (EApp (EApp (EApp (EApp (EVar "strAt") (EApp (EVar "at") (EVar "i"))) (EVar "i")) (EVar "from")) (EVar "stack")) (EVar "pieces"))))) (lgb "strAt" (clause ((PVar "c") (PVar "i") (PVar "from") (PVar "stack") (PVar "pieces")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n"))) (EBinOp "==" (EApp (EVar "at") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LChar "{")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "from")) (EBinOp "::" (ELit (LInt 1)) (EVar "stack"))) (EVar "pieces")) (ELit (LChar " "))) (ELit (LChar " "))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EApp (EApp (EApp (EApp (EVar "scanStr") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (ELit (LChar "\""))) (ELit (LChar " "))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "scanStr") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (lgb "identEnd" (clause ((PVar "j")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "j") (EVar "n")) (EBinOp "||" (EApp (EVar "isIdentChar") (EApp (EVar "at") (EVar "j"))) (EBinOp "==" (EApp (EVar "at") (EVar "j")) (ELit (LChar "$"))))) (EApp (EVar "identEnd") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EVar "j")))) (lgb "charLitEnd" (clause ((PVar "i")) (EApp (EVar "charLitClose") (EIf (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n")) (EBinOp "==" (EApp (EVar "at") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LChar "\\")))) (EBinOp "+" (EVar "i") (ELit (LInt 3))) (EBinOp "+" (EVar "i") (ELit (LInt 2))))))) (lgb "charLitClose" (clause ((PVar "j")) (EIf (EBinOp ">=" (EVar "j") (EVar "n")) (EVar "n") (EIf (EBinOp "==" (EApp (EVar "at") (EVar "j")) (ELit (LChar "'"))) (EBinOp "+" (EVar "j") (ELit (LInt 1))) (EIf (EVar "otherwise") (EApp (EVar "charLitClose") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (ELit (LInt 0))) (ELit (LInt 0))) (EListLit)) (EListLit)) (ELit (LChar " "))) (ELit (LChar " ")))))
+(DTypeSig false "generatedPieces" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String"))))
+(DFunDef false "generatedPieces" ((PVar "text")) (ELetGroup ((lgb "cs" (clause () (EApp (EVar "stringToChars") (EVar "text")))) (lgb "n" (clause () (EApp (EVar "arrayLength") (EVar "cs")))) (lgb "at" (clause ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")))) (lgb "finish" (clause ((PVar "from") (PVar "pieces")) (ETuple (EApp (EVar "reverseL") (EVar "pieces")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "from")) (EVar "n")) (EVar "text"))))) (lgb "scanCode" (clause ((PVar "i") (PVar "from") (PVar "stack") (PVar "pieces") (PVar "named")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EApp (EVar "finish") (EVar "from")) (EVar "pieces")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "codeAt") (EApp (EVar "at") (EVar "i"))) (EVar "i")) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "named"))))) (lgb "codeAt" (clause ((PVar "c") (PVar "i") (PVar "from") (PVar "stack") (PVar "pieces") (PVar "named")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EApp (EApp (EVar "scanStr") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "$"))) (EBlock (DoLet false false (PVar "j") (EApp (EVar "identEnd") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EVar "j")) (EVar "j")) (EVar "stack")) (EBinOp "::" (ETuple (EApp (EApp (EApp (EVar "stringSlice") (EVar "from")) (EVar "i")) (EVar "text")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "i")) (EVar "j")) (EVar "text"))) (EVar "pieces"))) (EVar "True")))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "'"))) (EApp (EVar "not") (EVar "named"))) (EMatch (EApp (EApp (EVar "readCharacter") (EVar "cs")) (EVar "i")) (arm (PCon "Ok" (PTuple PWild (PVar "next"))) () (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EVar "next")) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "False"))) (arm (PCon "Err" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "False")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "b"))) (EApp (EVar "not") (EVar "named"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n"))) (EBinOp "==" (EApp (EVar "at") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LChar "'")))) (EMatch (EApp (EApp (EVar "readByteLiteral") (EVar "cs")) (EVar "i")) (arm (PCon "Ok" (PTuple PWild (PVar "next"))) () (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EVar "next")) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "False"))) (arm (PCon "Err" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "True")))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "{"))) (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EApp (EVar "openBrace") (EVar "stack"))) (EVar "pieces")) (EVar "False")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "}"))) (EMatch (EVar "stack") (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "False"))) (arm (PCons (PLit (LInt 1)) (PVar "outer")) () (EApp (EApp (EApp (EApp (EVar "scanStr") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "outer")) (EVar "pieces"))) (arm (PCons (PVar "d") (PVar "outer")) () (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EBinOp "::" (EBinOp "-" (EVar "d") (ELit (LInt 1))) (EVar "outer"))) (EVar "pieces")) (EVar "False")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EApp (EVar "isIdentChar") (EVar "c"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))))) (lgb "scanStr" (clause ((PVar "i") (PVar "from") (PVar "stack") (PVar "pieces")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EApp (EVar "finish") (EVar "from")) (EVar "pieces")) (EApp (EApp (EApp (EApp (EApp (EVar "strAt") (EApp (EVar "at") (EVar "i"))) (EVar "i")) (EVar "from")) (EVar "stack")) (EVar "pieces"))))) (lgb "strAt" (clause ((PVar "c") (PVar "i") (PVar "from") (PVar "stack") (PVar "pieces")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n"))) (EBinOp "==" (EApp (EVar "at") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LChar "{")))) (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "from")) (EBinOp "::" (ELit (LInt 1)) (EVar "stack"))) (EVar "pieces")) (EVar "False")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EApp (EApp (EApp (EApp (EVar "scanStr") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EVar "False")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "scanStr") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "from")) (EVar "stack")) (EVar "pieces")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (lgb "identEnd" (clause ((PVar "j")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "j") (EVar "n")) (EBinOp "||" (EApp (EVar "isIdentChar") (EApp (EVar "at") (EVar "j"))) (EBinOp "==" (EApp (EVar "at") (EVar "j")) (ELit (LChar "$"))))) (EApp (EVar "identEnd") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EVar "j"))))) (EApp (EApp (EApp (EApp (EApp (EVar "scanCode") (ELit (LInt 0))) (ELit (LInt 0))) (EListLit)) (EListLit)) (EVar "False"))))
 (DTypeSig false "openBrace" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "openBrace" ((PList)) (EListLit))
 (DFunDef false "openBrace" ((PCons (PVar "d") (PVar "outer"))) (EBinOp "::" (EBinOp "+" (EVar "d") (ELit (LInt 1))) (EVar "outer")))
-(DTypeSig false "startsCharLit" (TyFun (TyCon "Char") (TyFun (TyCon "Char") (TyCon "Bool"))))
-(DFunDef false "startsCharLit" ((PVar "p1") (PVar "p2")) (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isIdentChar") (EVar "p1"))) (EBinOp "&&" (EBinOp "==" (EVar "p1") (ELit (LChar "b"))) (EApp (EVar "not") (EApp (EVar "isIdentChar") (EVar "p2"))))))
 (DTypeSig true "declToString" (TyFun (TyCon "Decl") (TyCon "String")))
 (DFunDef false "declToString" ((PVar "d")) (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "d"))))
 (DTypeSig true "programToString" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))
