@@ -654,6 +654,25 @@ bodyRestart d = do
   _ <- insertT d 11
   Ok 5
 
+-- A body that writes a row, ends the transaction itself, closes the handle and
+-- returns Ok.
+bodyEndsThenCloses : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyEndsThenCloses d = do
+  _ <- insertT d 20
+  _ <- exec d "COMMIT" []
+  _ <- close d
+  Ok 21
+
+-- A body that writes a row and asks to close the handle without ending the
+-- transaction: `close` refuses, and its error is the body's answer.
+bodyClosesOpen : Db p ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead p, FileWrite p> Result DbError Int
+bodyClosesOpen d = do
+  _ <- insertT d 22
+  _ <- close d
+  Ok 23
+
 caseCommit : Unit ->
   <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
 caseCommit () = match open "c.db"
@@ -673,6 +692,22 @@ caseCommit () = match open "c.db"
     valueLine "commit plain" (transaction db bodyPlain)
     valueLine "commit end and restart" (transaction db bodyRestart)
     report "commit close" (close db)
+    reopenCommit ()
+
+reopenCommit : Unit ->
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
+reopenCommit () = match open "c.db"
+  Err e => report "commit reopen" (Err e)
+  Ok db =>
+    println "commit reopen ok"
+    report "commit ends and closes" (transaction db bodyEndsThenCloses)
+    report "commit after close" (exec db "SELECT 1" [])
+    match open "c.db"
+      Err e => report "commit reopen again" (Err e)
+      Ok db2 =>
+        report "commit closes open transaction" (transaction db2 bodyClosesOpen)
+        countT db2 "commit closes open transaction count" "t"
+        report "commit close again" (close db2)
 
 -- # schema
 

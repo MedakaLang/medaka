@@ -435,7 +435,12 @@ tempdirCase = Case {
 -- active`). The row for 7 (committed) and 8 (rolled back) pins that. A plain
 -- body commits (9). A body that commits and begins a new transaction leaves
 -- the handle in one, which `transaction` commits (10, 11): the binding cannot
--- tell that case from an ordinary one.
+-- tell that case from an ordinary one. A body that ends the transaction and
+-- then closes the handle is the same case as one that does not close: the same
+-- Misuse, and the shell reads 20 committed. A body that closes the handle
+-- without ending the transaction is refused by `close` itself (Misuse, the
+-- handle still open), that error is the body's, so the row for 22 is rolled
+-- back and the count stays 9.
 commitCase : Case
 commitCase = Case {
   name = "commit",
@@ -452,12 +457,18 @@ commitCase = Case {
     commit plain value=7
     commit end and restart value=5
     commit close ok
+    commit reopen ok
+    commit ends and closes kind=Misuse code=21 msg=the transaction body ended the transaction itself, so COMMIT was not run; its writes are committed or discarded as the statement it ran said
+    commit after close kind=Misuse code=21 msg=the database is closed
+    commit closes open transaction kind=Misuse code=21 msg=a transaction is open; commit or roll back first
+    commit closes open transaction count=9
+    commit close again ok
     """,
   files = ["c.db"],
   oracles = [
     (
       "sqlite3 c.db \"SELECT group_concat(a) FROM (SELECT a FROM t ORDER BY a)\"",
-      "1,2,3,4,7,9,10,11",
+      "1,2,3,4,7,9,10,11,20",
     ),
   ],
 }
