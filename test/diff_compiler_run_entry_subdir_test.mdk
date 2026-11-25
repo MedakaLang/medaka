@@ -31,13 +31,13 @@
    fixture tree into a scratch directory. -}
 
 import fs.{mkdirAll}
-import string.{unlines}
+import string.{join, unlines}
 import test.{
   Expectation, expectAll, expectEqualLines, expectTextContainsAll, fail
 }
 import test_process.{
-  boundedVerb, expectSpawnFailsAll, expectSpawnOk, expectSpawnOkLine, medakaBin,
-  withScratchDir
+  boundedVerb, boundedVerbSeconds, expectSpawnFailsAll, expectSpawnOk,
+  expectSpawnOkLine, medakaBin, spawnTimeoutSeconds, withScratchDir
 }
 
 -- The fixture tree, rooted at `t`. Each test gets its own directory from
@@ -76,6 +76,8 @@ fixtureDirs t = [
   "\{t}/trust/F",
   "\{t}/symdir/ext/vendor",
   "\{t}/symdir/proj",
+  "\{t}/cyc",
+  "\{t}/deep",
 ]
 
 fixtureFiles : String -> List (String, String)
@@ -261,7 +263,21 @@ fixtureFiles t = [
     "\{t}/npshadow/src/main.mdk",
     unlines ["import lib.{Box(..)}", "prop \"box\" (b : Box) = b == b"],
   ),
+  -- Two modules importing each other, the entry typed from its own directory.
+  ("\{t}/cyc/a.mdk", unlines ["import b", "main = println \"a\""]),
+  ("\{t}/cyc/b.mdk", unlines ["import a", "x : Int", "x = 1"]),
+  -- An import of a module no root holds, spelled with many segments.
+  (
+    "\{t}/deep/main.mdk",
+    unlines ["import \{deepModule}.{v}", "main = println v"],
+  ),
 ]
+
+-- `m1.m2. … .m30`: each dot of an unknown module's spelling can be a
+-- directory step or a dot kept in a file name, so a search that tried every
+-- reading would try 2^29 of them.
+deepModule : String
+deepModule = join "." (map (i => "m\{intToString i}") [1..=30])
 
 colorLines : List String
 colorLines = [
@@ -544,13 +560,24 @@ expectRejectedAll : String ->
   List String ->
   List String ->
   <Exec, IO> Expectation
-expectRejectedAll cmd args needles = match boundedVerb cmd args
-  Err e => fail "could not run `\{cmd}`: \{e}"
-  Ok (code, out, err) =>
-    if code == 0 || out /= "" then
-      fail "`\{cmd}` exited \{intToString code} with stdout \{debug out}"
-    else
-      expectTextContainsAll needles err
+expectRejectedAll cmd args needles =
+  expectRejectedWithin spawnTimeoutSeconds cmd args needles
+
+-- `expectRejectedAll` with the spawn killed after `secs` seconds, so a verb
+-- that has not answered by then fails the row.
+expectRejectedWithin : Int ->
+  String ->
+  List String ->
+  List String ->
+  <Exec, IO> Expectation
+expectRejectedWithin secs cmd args needles =
+  match boundedVerbSeconds secs cmd args
+    Err e => fail "could not run `\{cmd}`: \{e}"
+    Ok (code, out, err) =>
+      if code == 0 || out /= "" then
+        fail "`\{cmd}` exited \{intToString code} with stdout \{debug out}"
+      else
+        expectTextContainsAll needles err
 
 -- `medaka <verb args…> <entry>` from `dir`; for `build`, the built binary's
 -- output.  Each prints exactly `expected`.
@@ -762,3 +789,30 @@ test "a module behind a symlinked directory keeps the spelling it was imported b
           needle,
       ]
       _ => fail "could not link \{dir}/vendor")
+
+test "an import cycle through an entry typed from its own directory closes at the import back to it" = onFixtures
+  (t =>
+    let dir = "\{t}/cyc"
+    let needle = "b.mdk:1:0: cyclic dependency: a → b → a"
+    expectAll [
+      expectRejected "sh" (inDirArgs dir ["check", "a.mdk"]) needle,
+      expectRejected "sh" (inDirArgs dir ["run", "a.mdk"]) needle,
+      expectRejected
+        "sh"
+        (inDirArgs dir ["run", "--engine", "vm", "a.mdk"])
+        needle,
+      expectRejected
+        "sh"
+        (inDirArgs dir ["build", "a.mdk", "-o", "\{dir}/out"])
+        needle,
+    ])
+
+-- The answer takes about 0.04 s; a search over every reading of the spelling
+-- took 12 s at 24 segments and doubles with each one, so 5 s leaves a margin
+-- of 100 times on both sides.
+test "an import of an unknown module with 30 segments fails within 5 seconds" = onFixtures
+  (t => expectRejectedWithin 5 "sh" (inDirArgs "\{t}/deep" [
+    "run", "main.mdk"
+  ]) [
+    "unknown module: \{deepModule}",
+  ])

@@ -22,8 +22,9 @@ clause for doctests, `prepareSingle` for the prop and `test "…"` phases) now n
 `canonicalPathId` (`driver/loader.mdk`) through the shared `singleRootId`: the loader's own
 mint, the key a sibling's import of the file gets, which depends on the file's realpath and
 the roots and dependencies of its project and not on the importing module or the import's
-spelling. Plain `moduleIdOfPath` (first root) is not that key; it diverges when a target
-sits below its own `medaka.toml`.
+spelling, except a file whose realpath leaves every root (a symlinked directory), named on
+both sides by its path below the root it is spelled under. Plain `moduleIdOfPath` (first
+root) is not that key; it diverges when a target sits below its own `medaka.toml`.
 
 Orthogonal to the flatten: the prelude-only arm was already on the Module path; only the
 node's NAME was wrong. **This closes only the NO-IMPORT case.** A separate residual is still

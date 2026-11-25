@@ -550,11 +550,18 @@ stdinReadOverride text path = if path == stdinEntry then Some text else None
 entryUnderRoots : List String -> String -> <IO> Option (String, String)
 entryUnderRoots [] _ = None
 entryUnderRoots (r :: rs) entry =
-  let under = startsWith "\{r}/" entry || r == "." && not (startsWith "/" entry)
+  let under = entryUnder r entry
   if entry /= "" && under && (entry == stdinEntry || fileExists entry) then
     Some (entry, r)
   else
     entryUnderRoots rs entry
+
+-- Whether the root `r` holds the entry path `entry` as the user typed it:
+-- `entry` is below `r`, or `r` is the working directory `.` and `entry` is
+-- relative, which covers `x.mdk` as well as `./x.mdk`.
+entryUnder : String -> String -> Bool
+entryUnder r entry =
+  startsWith "\{r}/" entry || r == "." && not (startsWith "/" entry)
 
 -- ── the loader's error channel (issue #100) ─────────────────────────────────
 --
@@ -768,7 +775,9 @@ splitDot s = splitOnChar "." s
 -- the order of the roots: the canonical stdlib root (the last root the load
 -- was given, none when it was given no root), the other roots
 -- canonicalized, the load's dependency packages as (name, canonical root),
--- one per root, and every dependency name declared anywhere in the load.
+-- one per root, and every dependency name declared anywhere in the load.  A
+-- load given one root takes it as the stdlib, so its files are `StdlibHome`
+-- and `spellingTaken` rules (b) to (e) never apply to them.
 data MintScope = {
   stdlibRoot : Option String,
   searchRoots : List String,
@@ -840,9 +849,19 @@ mintImported scope path owningRoot =
   match mintAt scope cPath cPath
     Some minted => minted
     None =>
-      let spelled =
-        "\{canonicalizePath owningRoot}/\{relUnderRoots [owningRoot] path}"
-      optionOr (ModuleFile cPath, owningRoot) (mintAt scope cPath spelled)
+      optionOr
+        (ModuleFile cPath, owningRoot)
+        (mintSpelled scope cPath owningRoot path)
+
+-- `mintAt` measured at `path`, the file at `cPath` as spelled below `root`,
+-- with `root` canonicalized: the id of a file whose realpath leaves every root.
+mintSpelled : MintScope ->
+  String ->
+  String ->
+  String ->
+  <IO> Option (ModuleId, String)
+mintSpelled scope cPath root path =
+  mintAt scope cPath "\{canonicalizePath root}/\{relUnderRoots [root] path}"
 
 -- The id of the file at the canonical path `cPath`, measured at `at`, which
 -- is `cPath` itself or an import's spelling of it, with the root of its home.
@@ -917,18 +936,18 @@ mintEntry scope roots entry path =
   else
     spelledOrFile scope (canonicalizePath path) id
 
--- The home of the entry, from the first root that prefixes its path.  An entry
--- typed relative to the working directory (`x.mdk`, root `.`) has no such root
--- and is `RootHome ""`: the unnamed current directory, which `spellingTaken`
--- rule (d) treats as holding every absolute root.  Naming it by its realpath
--- would make rule (d) compare those entries with the roots outside the
--- working directory.
+-- The home of the entry, from the first root holding its path as typed
+-- (`entryUnder`), so an entry typed relative to the working directory
+-- (`x.mdk`, root `.`) is at home in the working directory's realpath, as an
+-- import of the same file is.  An entry no root holds was read as an import
+-- spelling (`walkFromEntry`) and is `RootHome ""`, which `spellingTaken` rule
+-- (d) treats as holding every absolute root.
 entryHome : MintScope -> List String -> String -> <IO> ModuleHome
 entryHome scope roots0 entry = go roots0
   where
     go [] = RootHome ""
     go (r :: rs) =
-      if startsWith "\{r}/" entry then
+      if entryUnder r entry then
         let cr = canonicalizePath r
         if Some cr == scope.stdlibRoot then StdlibHome else RootHome cr
       else
@@ -1023,16 +1042,25 @@ otherPackageHas name own cPath s (n, r) =
 -- test driver for a single-file target (MedakaLang/medaka#1223 keeps the
 -- entry's own first-root key, `mintEntry`).  A caller with one root and no
 -- stdlib passes that root alone; its files then keep their dotted spellings,
--- except one with a dot in a segment.  A file outside every root has no
--- spelling here and is keyed by its path.
+-- except one with a dot in a segment.  A file whose realpath leaves every
+-- root, through a symlinked directory or file, is named by `path` below the
+-- first root it is spelled under, as `mintImported` names it by the path its
+-- import resolved; so `path` must be spelled as an import reaches the file
+-- (below a root, not resolved), and a caller that passes a realpath gets the
+-- realpath's answer.  A file outside every root under both spellings is keyed
+-- by its path.
 export
 canonicalPathId : List (String, String) -> List String -> String -> <IO> String
 canonicalPathId deps roots path =
   let scope = mintScopeOf deps roots
   let cPath = canonicalizePath path
-  match mintAt scope cPath cPath
-    Some (id, _) => moduleKey id
-    None => moduleKey (ModuleFile cPath)
+  let minted = match mintAt scope cPath cPath
+    Some m => Some m
+    None =>
+      flatMap
+        (root => mintSpelled scope cPath root path)
+        (find (root => underDir root path) roots)
+  moduleKey (optionOr (ModuleFile cPath) (map fst minted))
 
 -- The file an `import` spelled `spelling` reads in a load with `deps` and the
 -- search `roots`: a declared dependency's module first, then the first root

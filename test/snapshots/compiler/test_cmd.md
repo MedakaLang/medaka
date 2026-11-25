@@ -1,5 +1,5 @@
 # META
-source_lines=5351
+source_lines=5353
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
@@ -45,10 +45,12 @@ stages=DESUGAR,MARK
 -- the key the loader's mint gives this file when a sibling's `import <name>`
 -- reaches it: measured from the outermost search root containing it, and the
 -- file's own path when its spelling names another module (a stdlib module's
--- name, a dotted name).  So a module that is both a test target and a
--- sibling's import dependency carries one key, whether or not the two files
--- share a directory: the outermost root depends only on the set of roots each
--- file's own `entrySearchRoots` walk reaches, and both walk up to the same
+-- name, a dotted name); a file behind a symlinked directory is measured at
+-- the target's path as typed, as an import of it is.  So a module that is
+-- both a test target and a sibling's import dependency carries one key,
+-- whether or not the two files share a directory: the outermost root depends
+-- only on the set of roots each file's own `entrySearchRoots` walk reaches,
+-- and both walk up to the same
 -- `medaka.toml`.  The entry of a graph load keeps its first-root key
 -- (`mintEntry`), which differs from this one for a target below its own
 -- `medaka.toml`.

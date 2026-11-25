@@ -1,5 +1,5 @@
 # META
-source_lines=2331
+source_lines=2333
 stages=DESUGAR,MARK
 # SOURCE
 -- Native property runner.  It deliberately compiles one probe per target, then
@@ -257,8 +257,10 @@ type ImportSpellings = OrdMap (Result String String)
 -- (`runBuildNativeRoots`) puts its own directory, which holds only the probe
 -- entry, before those roots and the compiler's source directory before the
 -- stdlib, and adds one dependency on the stdlib, so a spelling that reaches the
--- file here reaches it in the probe.  There the file is keyed by its path
--- again: added roots and dependency names only add reasons to.
+-- file here reaches it in the probe, except the probe entry's own spelling
+-- (`scratchEntryName`, `prop_<base>`): that import reads the probe itself, and
+-- nothing here excludes it.  There the file is keyed by its path again: the
+-- added roots and dependency names only add reasons to.
 probeImportSpellings : String -> List PlanModule -> <IO> ImportSpellings
 probeImportSpellings target modules =
   let stdlibDir = joinPath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())) "stdlib"

@@ -2494,7 +2494,9 @@ node `canonicalPathId` (`compiler/driver/loader.mdk`),
 which answers the loader's own mint (`mintImported`): the key a sibling's `import` of
 this file gets in a graph load. That key depends on the file's realpath and the roots
 and dependencies of its project, never on which module imported it or how the import
-was spelled, so the single-target arm's node carries the same identity a sibling's
+was spelled; a file whose realpath leaves every root (a symlinked directory) is the
+one exception, named by its path below the root it is spelled under on both sides. So
+the single-target arm's node carries the same identity a sibling's
 graph load assigns it, whether or not the two files share a directory. Plain
 `moduleIdOfPath` (the first root) is not that key: it diverges whenever the target sits
 below its own `medaka.toml`.
