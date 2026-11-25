@@ -1,0 +1,6 @@
+[package]
+name = "app"
+
+[dependencies]
+alpha = "../libs/alpha"
+gamma = "../gamma"

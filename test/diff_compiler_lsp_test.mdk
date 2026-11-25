@@ -1684,6 +1684,60 @@ test "unreadable manifest publishes a source-less diagnostic" = withScratchDir
             ),
           ])
 
+test "a package fault is published on the manifest and on the open buffer" = withScratchDir
+  (dir => match packageFaultProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://" ++ dir ++ "/app/main.mdk"
+      let manifestUri = "file://" ++ dir ++ "/app/medaka.toml"
+      let (errors, out) = drive [
+        didOpenMsg uri "import beta.api as B\n\nmain = println B.v\n",
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let onUri =
+            u => publishes objs |> filter (p => uriOf p == u) |> flatMap diagsOf
+          expectEach [
+            ("process", expectEqual [] errors),
+            ("buffer count", expectEqual 1 (length (onUri uri))),
+            (
+              "buffer at the start",
+              expectEqual
+                [Some (coordRange 0 0 0)]
+                (map (get "range") (onUri uri)),
+            ),
+            (
+              "buffer code",
+              expectEqual
+                [Some (JString "R-PACKAGE-MANIFEST")]
+                (map (get "code") (onUri uri)),
+            ),
+            (
+              "same message on both",
+              expectEqual
+                (map (strField "message") (onUri manifestUri))
+                (map (strField "message") (onUri uri)),
+            ),
+            (
+              "manifest keeps its own",
+              expectEqual 1 (length (onUri manifestUri)),
+            ),
+          ])
+
+-- A project whose manifest names a directory that does not exist.
+packageFaultProject : String -> <FileWrite, IO> Result String Unit
+packageFaultProject dir = match mkdirAll (dir ++ "/app")
+  Err e => Err e
+  Ok _ => layOut dir [
+    (
+      "app/medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\nbeta = \"../beta\"\n",
+    ),
+    ("app/main.mdk", "import beta.api as B\n\nmain = println B.v\n"),
+  ]
+
 test "project diagnostic empty bucket clears an earlier error" = withScratchDir
   (dir => match layOut dir [
     ("medaka.toml", """[project]

@@ -1,0 +1,7 @@
+import apponly as P
+import alpha.api as A
+
+main : <IO> Unit
+main =
+  println P.version
+  println A.describe

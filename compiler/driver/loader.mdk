@@ -11,7 +11,7 @@
 --   * Cycles ARE detected (an in-progress stack) and reported as an Err.
 
 import support.stage_count.{stageBump}
-import support.path.{dirOf, baseOf}
+import support.path.{dirOf, baseOf, relativeBetween}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omFromPairs}
 import frontend.ast.{
   Decl(..),
@@ -334,8 +334,9 @@ directImports (_ :: rest) = directImports rest
 -- ENTRY file's own (already-parsed, already-located) decls for the `DUse`
 -- whose `useModId` is the failed module id and borrows its span.  Correct
 -- for the common case (the entry directly imports the bad module); a bad
--- import nested in a transitive dependency degrades to no location, same as
--- before this change.
+-- import in another module of the entry's package degrades to no location.  A
+-- bad import in a module of a dependency is not this case: `visitModF` raises
+-- `LoadImport`, which carries the importing module and the span of the import.
 
 -- Extract the failed module id from a loader `Err` message of the exact shape
 -- `visitModF` produces ("unknown module: <id>"); `None`
@@ -496,8 +497,8 @@ entryUnderRoots (r :: rs) entry =
 --
 -- `LoadPackages` carries every fault of the load's packages
 -- (`driver/package_graph.mdk`); `LoadImport written importer target site` an
--- import that names a package but does not resolve in it, or names a package the
--- importing one does not declare.  Each also carries what its wording reads from
+-- import that names a package but does not resolve in it, names a package the
+-- importing one does not declare, or finds nothing from a module of a dependency.  Each also carries what its wording reads from
 -- the disk, read where the fault is raised so that the message stays a pure
 -- function of the error.
 public export data LoadError =
@@ -517,12 +518,17 @@ public export data PackageNotes = PackageNotes {
 
 -- For an import that names a package: the modules of that package, and for a
 -- package the importer does not declare, the names of the declaring package and
--- of the importer, and the importer's manifest.
+-- of the importer, the importer's manifest and the path that manifest should
+-- give the package.  For an import that finds nothing in a dependency: the
+-- dependency's name, its directory and the names it declares.
 public export data ImportNotes = ImportNotes {
   inModules : List String,
   inDeclarer : String,
   inImporter : String,
   inManifest : String,
+  inPath : String,
+  inRoot : String,
+  inDeclares : List String,
 }
 
 noImportNotes : ImportNotes
@@ -531,6 +537,9 @@ noImportNotes = ImportNotes {
   inDeclarer = "",
   inImporter = "",
   inManifest = "",
+  inPath = "",
+  inRoot = "",
+  inDeclares = [],
 }
 
 -- Flatten a LoadError to the free-text message the pre-#100 `Result String` API
@@ -550,6 +559,9 @@ loadErrorMessage (LoadImport written importer target _ notes) =
   importErrorText written importer target notes
 
 packageErrorText : PackageNotes -> PackageError -> String
+packageErrorText _ (TwoRoots a b)
+  | a.dlManifest == b.dlManifest =
+    "dependency `\{a.dlName}` is declared twice in \{a.dlManifest} (lines \{intToString (min a.dlLine b.dlLine)} and \{intToString (max a.dlLine b.dlLine)}): keep one."
 packageErrorText notes (TwoRoots a b) =
   "dependency `\{a.dlName}` names two directories: `\{a.dlRoot}` (required by `\{packageOf notes a}` at \{lineRef a}) and `\{b.dlRoot}` (required by `\{packageOf notes b}` at \{lineRef b}). One name means one directory per build: declare `\{a.dlName}` in the root manifest \{notes.pnRootManifest} to choose."
 packageErrorText notes (ShadowingName l what) =
@@ -598,9 +610,16 @@ importErrorText written importer (NotInPackage name root) notes =
   let missing = optionOr written (Str.stripPrefix "\{name}." written)
   "import `\{written}`\{inImporter importer}: package `\{name}` (\{root}) has no module `\{missing}`. \{modulesText notes.inModules}"
 importErrorText written importer (Undeclared l) notes =
-  "import `\{written}`\{inImporter importer}: `\{l.dlName}` is a dependency of `\{notes.inDeclarer}` (declared at \{lineRef l}); `\{notes.inImporter}` does not declare it. Add `\{l.dlName} = \"\{l.dlPath}\"` under `[dependencies]` in \{notes.inManifest}."
-importErrorText written importer _ _ =
-  "import `\{written}`\{inImporter importer}: unknown module: \{written}"
+  "import `\{written}`\{inImporter importer}: `\{l.dlName}` is a dependency of `\{notes.inDeclarer}` (declared at \{lineRef l}); `\{notes.inImporter}` does not declare it. Add `\{l.dlName} = \"\{notes.inPath}\"` under `[dependencies]` in \{notes.inManifest}."
+importErrorText written importer _ notes =
+  "import `\{written}`\{inImporter importer}: no module `\{written}` in package `\{notes.inImporter}` (\{notes.inRoot}) or the stdlib. \{declaresText notes.inImporter notes.inDeclares}"
+
+-- The sentence naming the dependencies a package declares.
+declaresText : String -> List String -> String
+declaresText package [] = "`\{package}` declares no dependencies."
+declaresText package names =
+  let quoted = joinWith ", " (map (n => "`\{n}`") names)
+  "`\{package}` declares: \{quoted}."
 
 -- The sentence naming a package's modules, at most [modulesShown] of them.
 modulesText : List String -> String
@@ -947,23 +966,25 @@ rewriteUsePath c (UseAlias _ a) = UseAlias (splitDot c) a
 -- One import of a module as the walk carries it: the id the walk visits it
 -- under, the root whose package's context the module's own imports resolve in,
 -- the import as written, and what it resolved to from the importing module's
--- package.
+-- package.  An import that resolved to nothing carries the root of the
+-- importing module, which says whose package it failed in.
 data Edge = Edge String String String ImportTarget
 
 -- The import edges of a module's decls, in import order, each resolved once
 -- from [ctx].  `core` is the prelude and loads nothing.
 importEdges : PackageGraph ->
   List String ->
+  String ->
   PackageCtx ->
   List Decl ->
   <IO> List Edge
-importEdges graph roots ctx prog = go (directImports prog)
+importEdges graph roots ownRoot ctx prog = go (directImports prog)
   where
     go [] = []
     go (m :: ms) =
       let target = resolveImport ctx m
       let (c, root) = canonicalModId graph roots ctx m target
-      Edge c root m target :: go ms
+      Edge c (if root == "" then ownRoot else root) m target :: go ms
 
 -- [prog] with each top-level `DUse` rewritten to the id of its edge.  [edges]
 -- are `importEdges` of [prog], so they pair with its `DUse`s in order.
@@ -1380,9 +1401,18 @@ visitModF parseFn read graph roots stack visited acc importer (Edge modId root w
           importer
           (Edge modId root written target)
           path
-    NotFound => Err (LoadMsg (stringConcat ["unknown module: ", written]))
+    NotFound => match rootName graph root
+      Some _ =>
+        Err
+          (LoadImport
+            written
+            importer
+            target
+            (importSiteOf importer written)
+            (importNotes importer root target))
+      None => Err (LoadMsg (stringConcat ["unknown module: ", written]))
     _ =>
-      let notes = importNotes importer target
+      let notes = importNotes importer root target
       Err
         (LoadImport
           written
@@ -1394,18 +1424,41 @@ visitModF parseFn read graph roots stack visited acc importer (Edge modId root w
 -- What the wording of an import fault reads from the disk: the modules of the
 -- package it names, or the packages involved when the importer does not declare
 -- the one it names.
-importNotes : String -> ImportTarget -> <IO> ImportNotes
-importNotes _ (NotInPackage _ root) =
+importNotes : String -> String -> ImportTarget -> <IO> ImportNotes
+importNotes _ _ (NotInPackage _ root) =
   { noImportNotes | inModules = sortUniqS (moduleIdsUnder [] root "") }
-importNotes importer (Undeclared l) =
+importNotes importer _ (Undeclared l) =
   let dir = packageDirOf importer
   ImportNotes {
     inModules = [],
     inDeclarer = packageNameIn (dirOf l.dlManifest),
     inImporter = packageNameIn dir,
     inManifest = "\{dir}/medaka.toml",
+    inPath = pathFromManifest dir l,
+    inRoot = "",
+    inDeclares = [],
   }
-importNotes _ _ = noImportNotes
+importNotes _ root NotFound = { noImportNotes |
+  inImporter = packageNameIn root,
+  inRoot = root,
+  inDeclares = uniqueNames (map (l => l.dlName) (readDepLines root)),
+}
+importNotes _ _ _ = noImportNotes
+
+-- The path to write in the manifest of the package at [dir] for the dependency
+-- [l]: the line's own path when it is absolute, else the way from [dir] to the
+-- directory the line names.
+pathFromManifest : String -> DepLine -> <IO> String
+pathFromManifest dir l =
+  if startsWith "/" l.dlPath then
+    l.dlPath
+  else
+    relativeBetween (canonicalizePath dir) (canonicalizePath l.dlRoot)
+
+-- [names] without repeats, each at its first place.
+uniqueNames : List String -> List String
+uniqueNames [] = []
+uniqueNames (n :: ns) = n :: uniqueNames (filter (/= n) ns)
 
 -- The directory of the package that holds the file [path]: that of the nearest
 -- `medaka.toml` above it, else its own directory.
@@ -1468,7 +1521,7 @@ visitModChecked parseFn read graph roots stack visited acc importer (Edge modId 
   else do
     prog <- readModuleAt parseFn read path
     let ctx = contextOf graph root
-    let edges = importEdges graph roots ctx prog
+    let edges = importEdges graph roots root ctx prog
     let prog2 = rewriteDecls edges prog
     map
       ((visited2, acc2) => (modId :: visited2, acc2 ++ [(modId, path, prog2)]))

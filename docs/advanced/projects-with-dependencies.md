@@ -262,8 +262,8 @@ manifest may hold is in the [manifest schema](../spec/MANIFEST.md).
 
 **A dependency's name must not be the name of something an import could already
 mean.** The key under `[dependencies]` is the first segment of every import from
-that project, so it may not be a module or directory of the standard library, nor
-of the project that declares it. A project that keeps its own copy of a list
+that project, so it may not be a module or directory of the standard library, of
+the project that declares it, or of the project the build starts from. A project that keeps its own copy of a list
 library might write:
 
 ```toml
