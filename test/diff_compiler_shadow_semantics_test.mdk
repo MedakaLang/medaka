@@ -1458,6 +1458,28 @@ table = [
     pinned = "A 1\nTrue\n7\n",
     diag = "",
   },
+  Row {
+    entry = "x_ow1_param_otherwise.mdk",
+    label =
+      "L2 rung 1 over rung 5 (MedakaLang/medaka#5254): the parameter `otherwise` (41) is the bare name, so `f 41` is 42",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "42\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_ow2_let_otherwise.mdk",
+    label =
+      "L2 rung 1 over rung 5 (MedakaLang/medaka#5254): the let-bound `otherwise` (20 * 2) is the bare name, so `f 20` is 41",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "41\n",
+    diag = "",
+  },
 ]
 
 {- | The diagnostic a rejecting cell owes: for `run` and for `build`, when the

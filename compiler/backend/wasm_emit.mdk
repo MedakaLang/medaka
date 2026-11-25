@@ -4765,8 +4765,6 @@ emitVarRefPlain prog env d x =
     ["i32.const 1", "ref.i31"]
   else if x == "False" then
     ["i32.const 0", "ref.i31"]
-  else if x == "otherwise" then
-    ["i32.const 1", "ref.i31"]
   else if hasFamilyW prog x "constant"
     && runtimeNameW prog x == "charMinBound" then
     -- W9: builtin Char bounds fit in an i31 → emit directly.  These are the RAW

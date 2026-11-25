@@ -323,3 +323,28 @@ test "an exhaustive local function inside a map literal is not warned about" =
   expectNone
     (nonExhaustiveWarning
       "main =\n  let t = Map { \"k\" => (let rec f x = x in f 1) }\n  println t\n")
+
+-- ── a guard `otherwise` is the prelude's unless the module binds the name ──
+
+guardsWarning : String -> Option Int
+guardsWarning src =
+  indexOf "guards may not be exhaustive" (exhaustToLines (parse src))
+
+test "a guard chain ending in the prelude otherwise is exhaustive" =
+  expectNone
+    (guardsWarning "g : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n")
+
+test "a parameter named otherwise is not the prelude's True in a guard" =
+  expectSome
+    (guardsWarning
+      "g : Bool -> Int -> Int\ng otherwise x\n  | x > 100 = 1\n  | otherwise = 2\n")
+
+test "a top-level otherwise is not the prelude's True in a guard" =
+  expectSome
+    (guardsWarning
+      "otherwise : Bool\notherwise = False\n\ng : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n")
+
+test "a let-bound otherwise anywhere in the module turns off the guard reading" =
+  expectSome
+    (guardsWarning
+      "h : Int -> Int\nh n =\n  let otherwise = n * 2\n  otherwise + 1\n\ng : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n")
