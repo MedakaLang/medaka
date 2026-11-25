@@ -1,5 +1,5 @@
 # META
-source_lines=4022
+source_lines=4024
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -2333,11 +2333,13 @@ siteTrapCalls facts prog =
   let twins = indexTwins (topFunNames prog omEmpty)
   map (siteTrapDecl facts twins) prog
 
--- The Core IR cannot tell the `panic` extern from a local of the same name, so
--- a declaration that binds `panic` anywhere keeps every `panic` call as it was.
+-- The Core IR cannot tell the `panic` or `panicAt` extern from a local of the
+-- same name, so a declaration that binds either anywhere keeps every `panic`
+-- call as it was.
 siteTrapDecl : ProgramFacts -> OrdMap String -> Decl -> Decl
 siteTrapDecl facts twins d =
-  let panicFree = not (contains "panic" (declBinders d))
+  let binders = declBinders d
+  let panicFree = not (contains "panic" binders || contains "panicAt" binders)
   match mapProg (siteTrapExpr facts panicFree twins) [d]
     [d2] => d2
     _ => d
@@ -4744,7 +4746,7 @@ nodeTag _ = "?"
 (DTypeSig false "siteTrapCalls" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "siteTrapCalls" ((PVar "facts") (PVar "prog")) (EBlock (DoLet false false (PVar "twins") (EApp (EVar "indexTwins") (EApp (EApp (EVar "topFunNames") (EVar "prog")) (EVar "omEmpty")))) (DoExpr (EApp (EApp (EVar "map") (EApp (EApp (EVar "siteTrapDecl") (EVar "facts")) (EVar "twins"))) (EVar "prog")))))
 (DTypeSig false "siteTrapDecl" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Decl") (TyCon "Decl")))))
-(DFunDef false "siteTrapDecl" ((PVar "facts") (PVar "twins") (PVar "d")) (EBlock (DoLet false false (PVar "panicFree") (EApp (EVar "not") (EApp (EApp (EVar "contains") (ELit (LString "panic"))) (EApp (EVar "declBinders") (EVar "d"))))) (DoExpr (EMatch (EApp (EApp (EVar "mapProg") (EApp (EApp (EApp (EVar "siteTrapExpr") (EVar "facts")) (EVar "panicFree")) (EVar "twins"))) (EListLit (EVar "d"))) (arm (PList (PVar "d2")) () (EVar "d2")) (arm PWild () (EVar "d"))))))
+(DFunDef false "siteTrapDecl" ((PVar "facts") (PVar "twins") (PVar "d")) (EBlock (DoLet false false (PVar "binders") (EApp (EVar "declBinders") (EVar "d"))) (DoLet false false (PVar "panicFree") (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "panic"))) (EVar "binders")) (EApp (EApp (EVar "contains") (ELit (LString "panicAt"))) (EVar "binders"))))) (DoExpr (EMatch (EApp (EApp (EVar "mapProg") (EApp (EApp (EApp (EVar "siteTrapExpr") (EVar "facts")) (EVar "panicFree")) (EVar "twins"))) (EListLit (EVar "d"))) (arm (PList (PVar "d2")) () (EVar "d2")) (arm PWild () (EVar "d"))))))
 (DTypeSig false "siteTrapExpr" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Expr") (TyCon "Expr"))))))
 (DFunDef false "siteTrapExpr" (PWild (PVar "panicFree") (PVar "_twins") (PAs "e" (PCon "EApp" (PVar "h") (PVar "m")))) (EIf (EBinOp "&&" (EVar "panicFree") (EApp (EVar "isPanicHead") (EVar "h"))) (EApp (EApp (EApp (EApp (EVar "sitedCall") (EApp (EVar "exprStartLoc") (EVar "e"))) (EApp (EVar "EVar") (ELit (LString "panicAt")))) (EListLit (EVar "m"))) (EVar "e")) (EApp (EVar "__fallthrough__") (ELit LUnit))))
 (DFunDef false "siteTrapExpr" ((PVar "facts") PWild (PVar "twins") (PAs "e" (PCon "EApp" (PCon "EApp" (PVar "h") (PVar "a")) (PVar "i")))) (EMatch (EApp (EApp (EApp (EVar "indexTwinOf") (EVar "facts")) (EVar "twins")) (EVar "h")) (arm (PCon "Some" (PVar "twin")) () (EApp (EApp (EApp (EApp (EVar "sitedCall") (EApp (EVar "exprStartLoc") (EVar "e"))) (EApp (EVar "EVar") (EVar "twin"))) (EListLit (EVar "a") (EVar "i"))) (EVar "e"))) (arm (PCon "None") () (EVar "e"))))
@@ -6017,7 +6019,7 @@ nodeTag _ = "?"
 (DTypeSig false "siteTrapCalls" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "siteTrapCalls" ((PVar "facts") (PVar "prog")) (EBlock (DoLet false false (PVar "twins") (EApp (EVar "indexTwins") (EApp (EApp (EVar "topFunNames") (EVar "prog")) (EVar "omEmpty")))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "siteTrapDecl") (EVar "facts")) (EVar "twins"))) (EVar "prog")))))
 (DTypeSig false "siteTrapDecl" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Decl") (TyCon "Decl")))))
-(DFunDef false "siteTrapDecl" ((PVar "facts") (PVar "twins") (PVar "d")) (EBlock (DoLet false false (PVar "panicFree") (EApp (EVar "not") (EApp (EApp (EVar "contains") (ELit (LString "panic"))) (EApp (EVar "declBinders") (EVar "d"))))) (DoExpr (EMatch (EApp (EApp (EVar "mapProg") (EApp (EApp (EApp (EVar "siteTrapExpr") (EVar "facts")) (EVar "panicFree")) (EVar "twins"))) (EListLit (EVar "d"))) (arm (PList (PVar "d2")) () (EVar "d2")) (arm PWild () (EVar "d"))))))
+(DFunDef false "siteTrapDecl" ((PVar "facts") (PVar "twins") (PVar "d")) (EBlock (DoLet false false (PVar "binders") (EApp (EVar "declBinders") (EVar "d"))) (DoLet false false (PVar "panicFree") (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "panic"))) (EVar "binders")) (EApp (EApp (EVar "contains") (ELit (LString "panicAt"))) (EVar "binders"))))) (DoExpr (EMatch (EApp (EApp (EVar "mapProg") (EApp (EApp (EApp (EVar "siteTrapExpr") (EVar "facts")) (EVar "panicFree")) (EVar "twins"))) (EListLit (EVar "d"))) (arm (PList (PVar "d2")) () (EVar "d2")) (arm PWild () (EVar "d"))))))
 (DTypeSig false "siteTrapExpr" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Expr") (TyCon "Expr"))))))
 (DFunDef false "siteTrapExpr" (PWild (PVar "panicFree") (PVar "_twins") (PAs "e" (PCon "EApp" (PVar "h") (PVar "m")))) (EIf (EBinOp "&&" (EVar "panicFree") (EApp (EVar "isPanicHead") (EVar "h"))) (EApp (EApp (EApp (EApp (EVar "sitedCall") (EApp (EVar "exprStartLoc") (EVar "e"))) (EApp (EVar "EVar") (ELit (LString "panicAt")))) (EListLit (EVar "m"))) (EVar "e")) (EApp (EVar "__fallthrough__") (ELit LUnit))))
 (DFunDef false "siteTrapExpr" ((PVar "facts") PWild (PVar "twins") (PAs "e" (PCon "EApp" (PCon "EApp" (PVar "h") (PVar "a")) (PVar "i")))) (EMatch (EApp (EApp (EApp (EVar "indexTwinOf") (EVar "facts")) (EVar "twins")) (EVar "h")) (arm (PCon "Some" (PVar "twin")) () (EApp (EApp (EApp (EApp (EVar "sitedCall") (EApp (EVar "exprStartLoc") (EVar "e"))) (EApp (EVar "EVar") (EVar "twin"))) (EListLit (EVar "a") (EVar "i"))) (EVar "e"))) (arm (PCon "None") () (EVar "e"))))

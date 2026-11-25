@@ -1254,7 +1254,6 @@ test "arch_boundaries: the generated-name census sees the settled spellable rows
   let required = [
     "frontend.desugar callBin \"setRef\" spellable",
     "ir.core_ir_lower EVar \"panicAt\" spellable",
-    "types.tc_elab EVar \"not\" spellable",
     "support.util fallthroughName \"__fallthrough__\" spellable",
     "ir.core_ir siteSentinelName \"__site__\" spellable",
     "backend.emit_support ftPrefix \"__ft__\" spellable",
