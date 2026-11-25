@@ -145,11 +145,7 @@ public export data Shape =
 {- | What the engine of a row offers: ChaCha20-Poly1305 alone (the pin of
    `testkit.engine_session`, under the floor of the row's version), the
    default offer of `configFor`, or the default floor with AES-128-GCM alone. -}
-public export data Offers =
-  | ChaChaOnly
-  | DefaultOffer
-  | AesOnly
-  deriving (Eq, Debug)
+data Offers = ChaChaOnly | DefaultOffer | AesOnly deriving (Eq, Debug)
 
 {- | One live session: the server, the engine's offer, the cipher suite the
    server agrees, the script, the alert the server refuses with (none for a
@@ -187,15 +183,30 @@ dataScript =
 emptyCertificate : String
 emptyCertificate = "<<< TLS 1.3, Handshake [length 0008], Certificate"
 
+-- | The base of the rows whose engine offers ChaCha20-Poly1305 alone and whose
+-- server agrees the TLS 1.3 suite of it; every other field is a placeholder
+-- that a row sets.
+chachaRow : Row
+chachaRow = Row {
+  slug = "",
+  setup = defaultSetup,
+  offers = ChaChaOnly,
+  agreedSuite = tlsChacha20Poly1305Sha256,
+  script = [],
+  refusedBy = None,
+  shape = Other,
+  scheme = None,
+  delivers = "",
+  serverLines = [],
+}
+
 -- | Every row: the slug is the name of the session in the recording.
 export
 rows : List Row
 rows = [
-  Row {
+  { chachaRow |
     slug = "p256",
     setup = defaultSetup,
-    offers = ChaChaOnly,
-    agreedSuite = tlsChacha20Poly1305Sha256,
     script = dataScript,
     refusedBy = None,
     shape = StraightLine,
@@ -203,11 +214,9 @@ rows = [
     delivers = replyOne ++ replyTwo,
     serverLines = keyUpdateLines,
   },
-  Row {
+  { chachaRow |
     slug = "rsa",
     setup = { defaultSetup | leaf = RsaLeaf },
-    offers = ChaChaOnly,
-    agreedSuite = tlsChacha20Poly1305Sha256,
     script = dataScript,
     refusedBy = None,
     shape = StraightLine,
@@ -215,11 +224,9 @@ rows = [
     delivers = replyOne ++ replyTwo,
     serverLines = keyUpdateLines,
   },
-  Row {
+  { chachaRow |
     slug = "stateless",
     setup = { defaultSetup | mode = Stateless },
-    offers = ChaChaOnly,
-    agreedSuite = tlsChacha20Poly1305Sha256,
     script = [Cue { at = OnEstablished, input = Close }],
     refusedBy = None,
     shape = Other,
@@ -231,11 +238,9 @@ rows = [
       "<<< TLS 1.3, Alert [length 0002], warning close_notify",
     ],
   },
-  Row {
+  { chachaRow |
     slug = "verify",
     setup = { defaultSetup | clientAuth = AskForCertificate },
-    offers = ChaChaOnly,
-    agreedSuite = tlsChacha20Poly1305Sha256,
     script = dataScript,
     refusedBy = None,
     shape = Other,
@@ -243,11 +248,9 @@ rows = [
     delivers = replyOne ++ replyTwo,
     serverLines = emptyCertificate :: keyUpdateLines,
   },
-  Row {
+  { chachaRow |
     slug = "require",
     setup = { defaultSetup | clientAuth = RequireCertificate },
-    offers = ChaChaOnly,
-    agreedSuite = tlsChacha20Poly1305Sha256,
     script = [],
     refusedBy = Some CertificateRequired,
     shape = Other,
@@ -255,11 +258,9 @@ rows = [
     delivers = "",
     serverLines = [emptyCertificate],
   },
-  Row {
+  { chachaRow |
     slug = "groups",
     setup = { defaultSetup | groups = ["P-256"] },
-    offers = ChaChaOnly,
-    agreedSuite = tlsChacha20Poly1305Sha256,
     script = [],
     refusedBy = Some HandshakeFailure,
     shape = Other,
@@ -299,6 +300,10 @@ flight12Lines = [
   "<<< TLS 1.2, Alert [length 0002], warning close_notify",
 ]
 
+-- | `chachaRow` for a server of TLS 1.2, whose suite is the ECDHE_RSA one.
+chachaRow12 : Row
+chachaRow12 = { chachaRow | agreedSuite = tlsEcdheRsaChacha20Poly1305Sha256 }
+
 -- | The rows of `openssl s_server -tls1_2` that the engine of the default
 -- floor completes: an RSA-2048 leaf whose key exchange is signed with
 -- RSASSA-PSS (the server's own choice) and with PKCS #1 v1.5 (`-sigalgs
@@ -307,11 +312,9 @@ flight12Lines = [
 export
 rows12 : List Row
 rows12 = [
-  Row {
+  { chachaRow12 |
     slug = "rsa_pss",
     setup = setup12,
-    offers = ChaChaOnly,
-    agreedSuite = tlsEcdheRsaChacha20Poly1305Sha256,
     script = dataScript12,
     refusedBy = None,
     shape = MasterSecret12,
@@ -319,11 +322,9 @@ rows12 = [
     delivers = replyOne ++ replyTwo,
     serverLines = flight12Lines,
   },
-  Row {
+  { chachaRow12 |
     slug = "rsa_pkcs1",
     setup = { setup12 | sigalgs = Some "RSA+SHA256" },
-    offers = ChaChaOnly,
-    agreedSuite = tlsEcdheRsaChacha20Poly1305Sha256,
     script = dataScript12,
     refusedBy = None,
     shape = MasterSecret12,
@@ -461,7 +462,6 @@ versionOf row = match row.setup.speaks
 
 {- | The floor and the AEADs of an offer a TLS 1.3 straight-line client plays:
    the pin, or the default of `configFor`. -}
-export
 offeringOf : Offers -> (Version, List Aead)
 offeringOf ChaChaOnly = (pinnedFloor, pinnedCiphers)
 offeringOf DefaultOffer =
