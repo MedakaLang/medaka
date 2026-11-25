@@ -35,6 +35,7 @@ What parses, what it means, formal semantics. Read here first for "does X exist 
 | [`EMITTER-SEMANTICS.md`](spec/EMITTER-SEMANTICS.md) | Native-Emitter Semantics: the Refinement Contract | specification |
 | [`HM-CORE-SEMANTICS.md`](spec/HM-CORE-SEMANTICS.md) | Hindley–Milner Core Semantics (unqualified fragment) | DRAFT |
 | [`LAYOUT-SEMANTICS.md`](spec/LAYOUT-SEMANTICS.md) | LAYOUT-SEMANTICS.md — Medaka's layout rule, formalized | OPEN |
+| [`MANIFEST.md`](spec/MANIFEST.md) | medaka.toml: the manifest schema | CURRENT |
 | [`SHADOW-SEMANTICS.md`](spec/SHADOW-SEMANTICS.md) | Name Resolution Semantics (the lexical ladder) | specification, ruled by Val 2026-11-04 |
 | [`STYLE.md`](spec/STYLE.md) | Medaka style guide | — |
 | [`SYNTAX.md`](spec/SYNTAX.md) | SYNTAX.md — Medaka construct cheat-sheet | — |
