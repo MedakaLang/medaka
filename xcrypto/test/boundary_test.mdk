@@ -1846,8 +1846,8 @@ test "pin: no stdlib data, newtype or type declaration writes a host label in a 
 expectedLib : List String
 expectedLib = [
   "lib/chacha20.mdk", "lib/chacha20_poly1305.mdk", "lib/derive.mdk",
-  "lib/field25519.mdk", "lib/hkdf.mdk", "lib/poly1305.mdk", "lib/refusal.mdk",
-  "lib/words.mdk", "lib/x25519.mdk"
+  "lib/field25519.mdk", "lib/hkdf.mdk", "lib/poly1305.mdk", "lib/prf.mdk",
+  "lib/refusal.mdk", "lib/words.mdk", "lib/x25519.mdk"
 ]
 
 -- | The modules `xcrypto/vartime` holds, relative to `xcrypto/`; a module

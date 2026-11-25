@@ -1,0 +1,454 @@
+{- | `lib.prf` against two independent PRFs.
+
+   The expected bytes below are computed outside Medaka, twice. The first
+   oracle is a ten-line Python P_SHA256 over hmac and hashlib:
+
+   ```
+   import hashlib, hmac, sys
+
+   def p_sha256(secret, seed, n):
+       out, a = b"", seed
+       while len(out) < n:
+           a = hmac.new(secret, a, hashlib.sha256).digest()
+           out += hmac.new(secret, a + seed, hashlib.sha256).digest()
+       return out[:n]
+
+   secret, label, seed, n = bytes.fromhex(sys.argv[1]), sys.argv[2].encode(), bytes.fromhex(sys.argv[3]), int(sys.argv[4])
+   print(p_sha256(secret, label + seed, n).hex())
+   ```
+
+   saved as `p_sha256.py` and run as
+   `python3 -I p_sha256.py <hex secret> <label text> <hex seed> <length>`.
+   The second is OpenSSL's TLS 1.2 PRF, which takes the label inside the seed:
+   `openssl kdf -keylen <length> -kdfopt digest:SHA256 -kdfopt hexsecret:<hex
+   secret> -kdfopt hexseed:<hex of the label><hex seed> TLS1-PRF`, printed in
+   upper case with colons. Both give the 100 bytes of the IETF list's test
+   vector below, and both give each value of `fixed`, over the inputs
+   `pattern seed n`, byte `i` of which is `(19 * i + 43 * seed + 5) mod 256`
+   (`python3 -I -c "print(bytes((19*i+43*seed+5)%256 for i in range(n)).hex())"`):
+
+   - the master secret: secret `pattern 1 32`, label `extended master
+     secret`, seed `pattern 2 32`, 48 bytes;
+   - the key block: secret that master secret, label `key expansion`, seed
+     `pattern 3 32` then `pattern 4 32` (server random, client random), 88
+     bytes: two 32-byte write keys and two 12-byte fixed IVs;
+   - the client verify data: that secret, label `client finished`, seed
+     `pattern 5 32`, 12 bytes;
+   - the server verify data: that secret, label `server finished`, seed
+     `pattern 6 32`, 12 bytes.
+
+   `lib.prf` does not export its PRF, only the four derivations and their
+   fixed labels, so the IETF vector is run through `referencePrf` of this
+   file, built on `hmacSha256` alone, which is then held to `lib.prf` over
+   other lengths of secret and seed. The X25519 row takes the shared secret
+   of the private key `pattern 3 32` and the public value `pattern 4 32` with
+   its last byte `0x35`, which Python's cryptography package computes
+   (`X25519PrivateKey.from_private_bytes(k).exchange(
+   X25519PublicKey.from_public_bytes(u))`), and derives the master secret of
+   it with `pattern 2 32` as the session hash.
+
+   The verdicts are held to the fixed bytes: `serverFinishedMatches` is true
+   for the right 12 bytes, false for each one-byte change and for every other
+   length up to 64; `masterMatches` likewise. The last test is the
+   must-refuse fixture for `MasterSecret` and `KeyBlock`: `==`, `debug`,
+   interpolation and `hash` of either fail `medaka check`. It spawns `medaka`,
+   so the file runs natively. -}
+import bytes.{Bytes, encodeUtf8}
+import bytes as B
+import crypto.hmac.{hmacSha256}
+import hex.{decode, encode}
+import lib.chacha20_poly1305.{
+  AeadKey, aeadKeyFromBytes, aeadNonceFromBytes, seal
+}
+import lib.derive.{ivMatches}
+import lib.prf.{
+  KeyBlock(..),
+  MasterSecret,
+  clientVerifyData,
+  keyBlock,
+  masterCheck,
+  masterMatches,
+  masterOfShared,
+  masterSecret,
+  serverFinishedCheck,
+  serverFinishedMatches,
+}
+import lib.refusal.{Refusal(..)}
+import lib.x25519.{privateKeyFromBytes, publicKeyFromBytes}
+import test.{
+  Expectation, expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue
+}
+import testkit.scratch.{MustRefuse(..), forbiddenInterfaces, mustRefuse}
+import testkit.wycheproof.{expectRows}
+
+-- | Byte `i` of the public pattern for `seed`, as the header writes it.
+pattern : Int -> Int -> Bytes
+pattern seed n =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith n (i => (19 * i + 43 * seed + 5) % 256))
+
+-- | The bytes a hex string writes; an odd or non-hex string is this file's own bug.
+unhex : String -> Bytes
+unhex text = resultOrPanic "prf_test" (decode text)
+
+-- | `bytes` with byte `i` xored with 1.
+changedAt : Bytes -> Int -> Bytes
+changedAt bytes i =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith (B.length bytes) (j =>
+      if j == i then bitXor (B.toArray bytes)[j] 1 else (B.toArray bytes)[j]))
+
+-- | The lengths 0 to 64 other than `n`.
+otherLengths : Int -> List Int
+otherLengths n = filter (/= n) [0..=64]
+
+-- | `n` bytes of `bytes`, repeated after its end by a fixed pattern.
+ofLength : Bytes -> Int -> Bytes
+ofLength bytes n =
+  if n <= B.length bytes then
+    B.take n bytes
+  else
+    B.concat [bytes, pattern 9 (n - B.length bytes)]
+
+-- # The reference PRF
+
+-- | `n` bytes of P_SHA256 over `seed` under `secret`, RFC 5246 § 5, written
+-- over `hmacSha256` alone: block `i` is `HMAC(secret, A(i) ++ seed)`.
+referencePrf : Bytes -> String -> Bytes -> Int -> Bytes
+referencePrf secret label seed n = B.take n (B.concat (go labelled ((n + 31) / 32)))
+  where
+    labelled = B.concat [encodeUtf8 label, seed]
+    go a count =
+      if count == 0 then
+        []
+      else
+        let next = hmacSha256 secret a
+        hmacSha256 secret (B.concat [next, labelled]) :: go next (count - 1)
+
+-- | The IETF list's TLS 1.2 PRF test vector (SHA-256): secret, label, seed
+-- and the first 100 bytes.
+ietfSecret : String
+ietfSecret = "9bbe436ba940f017b17652849a71db35"
+
+ietfSeed : String
+ietfSeed = "a0ba9f936cda311827a6f796ffd5198c"
+
+ietfOutput : String
+ietfOutput =
+  "e3f229ba727be17b8d122620557cd453c2aab21d07c3d495329b52d4e61edb5a6b301791e90d35c9c9a46b4e14baf9af0fa022f7077def17abfd3797c0564bab4fbc91666e9def9b97fce34f796789baa48082d122ee42c5a72e5a5110fff70187347b66"
+
+test "the reference PRF of this file gives the IETF list's 100-byte vector" =
+  expectEqual
+    ietfOutput
+    (encode (referencePrf (unhex ietfSecret) "test label" (unhex ietfSeed) 100))
+
+-- # The fixed derivations
+
+-- | The shared secret, session hash, randoms and transcript hashes of the
+-- header's inputs.
+shared : Bytes
+shared = pattern 1 32
+
+sessionHash : Bytes
+sessionHash = pattern 2 32
+
+serverRandom : Bytes
+serverRandom = pattern 3 32
+
+clientRandom : Bytes
+clientRandom = pattern 4 32
+
+clientHash : Bytes
+clientHash = pattern 5 32
+
+serverHash : Bytes
+serverHash = pattern 6 32
+
+-- | The values both oracles give for those inputs.
+masterHex : String
+masterHex =
+  "3b55d9df40a57dad559d6183c055ac5885a23ea364a6ce2dcf1f49d5916a6813487490480e234a78e6befea443289fd9"
+
+keyBlockHex : String
+keyBlockHex =
+  "74310e0a16c8ed06d645325973752338582c62c72e23ff4f98c79c0113c46d96dc17599948e07e9853264f986121f6b97a4776ec7a0fdf47db5c74333f34e28cc4f6aa947662ef9cf7c705d1f3034dd2039c866a3d08df31"
+
+clientVerifyHex : String
+clientVerifyHex = "e07000f929a7ffedea06b844"
+
+serverVerifyHex : String
+serverVerifyHex = "54ac5a227e8b5ce1a29b124a"
+
+master : MasterSecret
+master = masterOfShared shared sessionHash
+
+-- | `bytes` of the key block, `size` bytes from `offset`.
+blockField : Int -> Int -> Bytes
+blockField offset size = B.take size (B.drop offset (unhex keyBlockHex))
+
+-- | `seal` of a fixed plaintext under `key` and a fixed nonce, which shows
+-- the key without a way to read it.
+sealedUnder : Result Refusal AeadKey -> Result Refusal Bytes
+sealedUnder keyResult = do
+  key <- keyResult
+  nonce <- aeadNonceFromBytes (pattern 7 12)
+  seal key nonce (pattern 8 5) (pattern 9 40)
+
+test "the master secret of the fixed inputs is the bytes both oracles give, and the key log's grading says so" = expectAll
+  [
+    expectTrue (masterMatches master (unhex masterHex)),
+    expectEqual 1 (masterCheck master (unhex masterHex)),
+  ]
+
+test "the key block of the fixed inputs is the 88 bytes both oracles give: two write keys, then two fixed IVs" =
+  let block = keyBlock master serverRandom clientRandom
+  expectRows [
+    (
+      "client write key",
+      expectEqual
+        (sealedUnder (aeadKeyFromBytes (blockField 0 32)))
+        (sealedUnder (Ok block.clientWriteKey)),
+    ),
+    (
+      "server write key",
+      expectEqual
+        (sealedUnder (aeadKeyFromBytes (blockField 32 32)))
+        (sealedUnder (Ok block.serverWriteKey)),
+    ),
+    (
+      "client write IV",
+      expectTrue (ivMatches block.clientWriteIv (blockField 64 12)),
+    ),
+    (
+      "server write IV",
+      expectTrue (ivMatches block.serverWriteIv (blockField 76 12)),
+    ),
+    (
+      "the two keys differ",
+      expectNotEqual (blockField 0 32) (blockField 32 32),
+    ),
+  ]
+
+test "the verify data of the fixed inputs is the 12 bytes both oracles give, for the client and the server" = expectAll
+  [
+    expectEqual clientVerifyHex (encode (clientVerifyData master clientHash)),
+    expectTrue
+      (serverFinishedMatches master serverHash (unhex serverVerifyHex)),
+    expectEqual
+      1
+      (serverFinishedCheck master serverHash (unhex serverVerifyHex)),
+  ]
+
+test "the client's verify data is not the server's: each label is its own" = expectAll
+  [
+    expectFalse
+      (serverFinishedMatches master clientHash (unhex clientVerifyHex)),
+    expectFalse
+      (serverFinishedMatches
+        master
+        serverHash
+        (clientVerifyData master serverHash)),
+  ]
+
+-- # The reference over other lengths
+
+-- | `masterOfShared` of a secret of `s` bytes and a session hash of `h` bytes
+-- is the reference PRF's 48 bytes, so the key schedule of HMAC (a key over
+-- 64 bytes is hashed down) and the number of blocks agree with it.
+masterRow : (Int, Int) -> (String, Expectation)
+masterRow (s, h) = (
+  "secret \{s} bytes, hash \{h} bytes",
+  expectTrue
+    (masterMatches
+      (masterOfShared (pattern 1 s) (pattern 2 h))
+      (referencePrf (pattern 1 s) "extended master secret" (pattern 2 h) 48)),
+)
+
+test "the master secret is the reference PRF's for secrets of 0 to 100 bytes and hashes of 0 to 65" =
+  expectRows
+    (map
+      masterRow
+      (flatMap
+        (s => map (h => (s, h)) [0, 1, 32, 64, 65])
+        [0, 16, 32, 64, 65, 100]))
+
+-- | The verify data of `master` over a hash of `h` bytes is the reference
+-- PRF's 12 bytes, for both labels.
+verifyRow : Int -> (String, Expectation)
+verifyRow h =
+  let secret = unhex masterHex
+  (
+    "hash \{h} bytes",
+    expectAll [
+      expectEqual
+        (referencePrf secret "client finished" (pattern 5 h) 12)
+        (clientVerifyData master (pattern 5 h)),
+      expectTrue
+        (serverFinishedMatches
+          master
+          (pattern 6 h)
+          (referencePrf secret "server finished" (pattern 6 h) 12)),
+    ],
+  )
+
+test "the verify data is the reference PRF's for hashes of 0, 1, 32, 48 and 100 bytes" =
+  expectRows (map verifyRow [0, 1, 32, 48, 100])
+
+-- # The X25519 entry
+
+-- | The public value `u` of the header: `pattern 4 32` with its last byte
+-- `0x35`.
+peer : Bytes
+peer = B.concat [pattern 4 31, B.fromArrayAssumeByteDomain [|0x35|]]
+
+-- | The shared secret of `pattern 3 32` and `peer` and the master secret
+-- over `sessionHash`, as Python's cryptography package and the PRF compute them.
+exchangeMasterHex : String
+exchangeMasterHex =
+  "9b7d71ebd1cb49bbb45c0619c66e4214a3fd9e5c237e8ef6aac93d80469a2e11e3662a3b7bc1cd159aebf23fd5ecd398"
+
+test "masterSecret is the master secret of the X25519 shared secret, and refuses an all-zero one" =
+  let derived = do
+    k <- privateKeyFromBytes (pattern 3 32)
+    u <- publicKeyFromBytes peer
+    masterSecret k u sessionHash
+  let zero = do
+    k <- privateKeyFromBytes (pattern 3 32)
+    u <- publicKeyFromBytes (B.fromArrayAssumeByteDomain (arrayMake 32 0))
+    masterSecret k u sessionHash
+  expectAll [
+    expectEqual
+      (Ok True)
+      (map (m => masterMatches m (unhex exchangeMasterHex)) derived),
+    expectEqual (Err ZeroSharedSecret) (map (_ => ()) zero),
+  ]
+
+-- # The verdicts
+
+test "masterMatches and serverFinishedMatches take their bytes and refuse each byte changed and every other length" =
+  let masterBytes = unhex masterHex
+  let tag = unhex serverVerifyHex
+  expectRows [
+    (
+      "master: each byte changed",
+      expectEqual
+        []
+        (filter
+          (i => masterMatches master (changedAt masterBytes i))
+          [0..=B.length masterBytes - 1]),
+    ),
+    (
+      "master: every other length",
+      expectEqual
+        []
+        (filter
+          (n => masterMatches master (ofLength masterBytes n))
+          (filter (/= 48) [0..=64])),
+    ),
+    (
+      "tag: each byte changed",
+      expectEqual
+        []
+        (filter
+          (i => serverFinishedMatches master serverHash (changedAt tag i))
+          [0..=B.length tag - 1]),
+    ),
+    (
+      "tag: 11 and 13 bytes",
+      expectEqual
+        [False, False]
+        [
+          serverFinishedMatches master serverHash (B.take 11 tag),
+          serverFinishedMatches master serverHash (ofLength tag 13),
+        ],
+    ),
+    (
+      "tag: every other length",
+      expectEqual
+        []
+        (filter
+          (n => serverFinishedMatches master serverHash (ofLength tag n))
+          (otherLengths 12)),
+    ),
+    (
+      "tag: a changed hash",
+      expectFalse (serverFinishedMatches master (changedAt serverHash 0) tag),
+    ),
+  ]
+
+-- # `MasterSecret` and `KeyBlock` cannot be compared, shown, interpolated or hashed
+
+-- | Uses of a `MasterSecret` and a `KeyBlock` that the types must refuse.
+misuseSource : String
+misuseSource =
+  r"""import bytes.{Bytes}
+import lib.prf.{keyBlock, masterOfShared}
+
+sameMaster : Bytes -> Bool
+sameMaster b = masterOfShared b b == masterOfShared b b
+
+shownMaster : Bytes -> String
+shownMaster b = debug (masterOfShared b b)
+
+interpolatedMaster : Bytes -> String
+interpolatedMaster b = "\{masterOfShared b b}"
+
+hashedMaster : Bytes -> Int
+hashedMaster b = hash (masterOfShared b b)
+
+sameBlock : Bytes -> Bool
+sameBlock b = keyBlock (masterOfShared b b) b b == keyBlock (masterOfShared b b) b b
+
+shownBlock : Bytes -> String
+shownBlock b = debug (keyBlock (masterOfShared b b) b b)
+
+interpolatedBlock : Bytes -> String
+interpolatedBlock b = "\{keyBlock (masterOfShared b b) b b}"
+
+hashedBlock : Bytes -> Int
+hashedBlock b = hash (keyBlock (masterOfShared b b) b b)
+"""
+
+-- | The uses `lib.prf` is for, which must check clean in the same tree.
+honestSource : String
+honestSource =
+  r"""import bytes.{Bytes}
+import lib.derive.{Iv}
+import lib.prf.{
+  KeyBlock(..),
+  clientVerifyData,
+  keyBlock,
+  masterMatches,
+  masterOfShared,
+  serverFinishedMatches,
+}
+
+verified : Bytes -> Bool
+verified b = masterMatches (masterOfShared b b) b
+
+finished : Bytes -> Bool
+finished b = serverFinishedMatches (masterOfShared b b) b (clientVerifyData (masterOfShared b b) b)
+
+ivOf : Bytes -> Iv
+ivOf b = (keyBlock (masterOfShared b b) b b).clientWriteIv
+"""
+
+test "must-refuse: ==, debug, interpolation and hash of a MasterSecret and a KeyBlock fail medaka check" = mustRefuse
+  forbiddenInterfaces
+  MustRefuse {
+    target = "prf",
+    deps = [
+      "derive",
+      "hkdf",
+      "chacha20_poly1305",
+      "chacha20",
+      "poly1305",
+      "x25519",
+      "field25519",
+      "words",
+      "refusal",
+    ],
+    types = ["MasterSecret", "KeyBlock"],
+    misuse = misuseSource,
+    honest = honestSource,
+  }

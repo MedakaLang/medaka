@@ -90,7 +90,9 @@ export data Protection = Protection {
   sequence : Int,
 }
 
--- | Why a record was not protected or not opened.
+-- | Why a record was not protected or not opened. The last six are the
+-- refusals of `lib.record_protection12` (RFC 5246 § 6.2); the others are
+-- this module's.
 public export data ProtectionError =
   | BadTag Int
   | InnerTooLong Int
@@ -104,6 +106,12 @@ public export data ProtectionError =
   | NegativePadding Int
   | ProtectedChangeCipherSpec
   | AeadRefused Refusal
+  | BadTag12 Int
+  | EmptyContent12 ContentType
+  | PlaintextTooLong Int
+  | OpenedTooLong Int
+  | CiphertextTooLong Int
+  | ChangeCipherSpecAfterKeys
   deriving (Eq, Debug)
 
 -- | The first sequence number that is refused: 2^62 - 1, the largest `Int`.
@@ -155,7 +163,8 @@ updated (Protection { traffic = secret }) =
   protectionOf (nextTrafficSecret secret)
 
 -- | The alert that a refusal asks for. A refusal that is not the peer's
--- (a limit, an unencodable send) is internal_error.
+-- (a limit, an unencodable send) is internal_error. Every constructor is
+-- named, so a new one is a type error here until it has its alert.
 export
 protectionAlert : ProtectionError -> AlertDescription
 protectionAlert (BadTag _) = BadRecordMac
@@ -164,7 +173,18 @@ protectionAlert AllZeroInner = UnexpectedMessage
 protectionAlert (InnerTypeRefused _) = UnexpectedMessage
 protectionAlert (EmptyContent _) = UnexpectedMessage
 protectionAlert (OuterTypeRefused _) = UnexpectedMessage
-protectionAlert _ = InternalError
+protectionAlert (SequenceExhausted _) = InternalError
+protectionAlert (SequenceOutOfRange _) = InternalError
+protectionAlert (ContentTooLong _ _) = InternalError
+protectionAlert (NegativePadding _) = InternalError
+protectionAlert ProtectedChangeCipherSpec = InternalError
+protectionAlert (AeadRefused _) = InternalError
+protectionAlert (BadTag12 _) = BadRecordMac
+protectionAlert (EmptyContent12 _) = UnexpectedMessage
+protectionAlert (PlaintextTooLong _) = InternalError
+protectionAlert (OpenedTooLong _) = RecordOverflow
+protectionAlert (CiphertextTooLong _) = RecordOverflow
+protectionAlert ChangeCipherSpecAfterKeys = UnexpectedMessage
 
 -- # Framing
 

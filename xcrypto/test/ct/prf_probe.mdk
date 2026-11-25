@@ -1,0 +1,183 @@
+{- | The constant-time probe for `lib.prf` and the `lib.derive` and `lib.hkdf`
+   entries it builds on, run by `xcrypto/test/constant_time_prf_test.mdk`
+   under `testkit.ct_audit`.
+
+   The shared secret is a public pattern computed here and tainted byte by
+   byte with `ctTaint`, so the master secret, the key block and every value
+   derived from them carry the taint. The session hash, the randoms, the
+   transcript hashes, the received tags and the expected bytes of each verdict
+   are public. The shared secret is the one of `prf_test.mdk`'s fixed inputs,
+   so the expected bytes written here are the ones Python's P_SHA256 and
+   OpenSSL's TLS1-PRF give for them. The X25519 ladder is not run: its own
+   probe audits it, and `masterSecret`, which calls it and branches on the
+   zero check, is not audited (the module docs).
+
+   It runs `masterOfShared` of the tainted secret over each session hash of
+   `masterHashLengths` bytes into `masterCheck` against the master secret of
+   the 32-byte hash (1 for that length, 0 for the others). Over the 32-byte
+   hash it runs `masterCheck` with the right bytes and with the last byte
+   changed, `keyBlock` over a server random and a client random, `seal`
+   under each write key and `ivCheck` of each fixed IV against its 12 bytes,
+   `clientVerifyData` over each hash of `verifyLengths` bytes, and
+   `serverFinishedCheck` with the right tag (1) and with its last byte changed
+   (0). A tag of another length gives 0 from the public lengths alone, before
+   any secret byte is read, so it has no taint to show. It never calls `masterSecret`, `masterMatches`
+   or `serverFinishedMatches`, whose branches on a bit are the
+   declassification points.
+
+   For each byte output it prints `taint <label>.first <vbits>` and
+   `taint <label>.last <vbits>` of its first and last byte, then
+   `out <label> <hex>` of a declassified copy; for each verdict it prints
+   `taint <label> <vbits>` and `out <label> <bit>`. At the end it prints
+   `gc <n>`. The test computes the same outputs in its own process and
+   compares. -}
+import bytes.{Bytes}
+import bytes as B
+import hex.{decode, encode}
+import lib.chacha20_poly1305.{aeadNonceFromBytes, seal}
+import lib.derive.{ivCheck}
+import lib.prf.{
+  KeyBlock(..),
+  MasterSecret,
+  clientVerifyData,
+  keyBlock,
+  masterCheck,
+  masterOfShared,
+  serverFinishedCheck,
+}
+import lib.refusal.{Refusal}
+import u8 as U8
+
+extern ctTaint : Int -> <FFI "c"> Int
+extern ctDeclassify : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+
+-- | Byte `i` of the public pattern for `seed`.
+pattern : Int -> Int -> Int
+pattern seed i = (5 + 43 * seed + 19 * i) % 256
+
+publicBytes : Int -> Int -> Bytes
+publicBytes seed n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (pattern seed))
+
+-- | `publicBytes seed n` with the low byte of every element marked undefined.
+secretBytes : Int -> Int -> <FFI "c"> Bytes
+secretBytes seed n =
+  B.map (b => U8.truncate (ctTaint (U8.toInt b))) (publicBytes seed n)
+
+-- | `bytes` with its last byte xored with 1.
+flipLast : Bytes -> Bytes
+flipLast bytes =
+  let last = B.length bytes - 1
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith (B.length bytes) (i =>
+      if i == last then bitXor (U8.toInt bytes[i]) 1 else U8.toInt bytes[i]))
+
+-- | The value of an `Ok`; an `Err` here would be the probe's own bug, and
+-- its tag is public.
+unwrap : Result Refusal a -> a
+unwrap (Ok v) = v
+unwrap (Err e) = panic "prf_probe: \{e}"
+
+-- | The bytes a hex string writes; a bad string is the probe's own bug.
+unhex : String -> Bytes
+unhex text = match decode text
+  Ok bytes => bytes
+  Err e => panic "prf_probe: \{e}"
+
+-- | The master secret of the shared secret `publicBytes 1 32` over
+-- `publicBytes 2 32`, its key block over the server and client randoms
+-- `publicBytes 3 32` and `publicBytes 4 32`, and the verify data of the
+-- server's Finished over `publicBytes 6 32`, as the two oracles give them.
+masterHex : String
+masterHex =
+  "3b55d9df40a57dad559d6183c055ac5885a23ea364a6ce2dcf1f49d5916a6813487490480e234a78e6befea443289fd9"
+
+-- | The two fixed IVs of that key block: its bytes 64 to 75 and 76 to 87.
+clientIvHex : String
+clientIvHex = "c4f6aa947662ef9cf7c705d1"
+
+serverIvHex : String
+serverIvHex = "f3034dd2039c866a3d08df31"
+
+serverVerifyHex : String
+serverVerifyHex = "54ac5a227e8b5ce1a29b124a"
+
+-- | The session hash lengths the master secret is derived over.
+masterHashLengths : List Int
+masterHashLengths = [0, 2, 32, 34]
+
+-- | The hash lengths `clientVerifyData` runs over.
+verifyLengths : List Int
+verifyLengths = [0, 32, 34, 100]
+
+-- | The taint of the first and last byte of `out`, then its hex declassified.
+report : String -> Bytes -> <IO, FFI "c"> Unit
+report label out =
+  println "taint \{label}.first \{ctVbits (U8.toInt out[0])}"
+  println "taint \{label}.last \{ctVbits (U8.toInt out[B.length out - 1])}"
+  println
+    "out \{label} \{encode (B.map (b => U8.truncate (ctDeclassify (U8.toInt b))) out)}"
+
+-- | The taint of a verdict bit, then the bit declassified.
+reportBit : String -> Int -> <IO, FFI "c"> Unit
+reportBit label bit =
+  println "taint \{label} \{ctVbits bit}"
+  println "out \{label} \{ctDeclassify bit}"
+
+-- | `masterCheck` of the master secret over a hash of `n` bytes against the
+-- bytes of the master secret over the 32-byte hash.
+runMaster : Bytes -> Int -> <IO, FFI "c"> Unit
+runMaster shared n =
+  reportBit
+    "master.\{n}"
+    (masterCheck (masterOfShared shared (publicBytes 2 n)) (unhex masterHex))
+
+-- | `masterCheck` of the right bytes and of the bytes with the last one changed.
+runMasterVerdicts : MasterSecret -> <IO, FFI "c"> Unit
+runMasterVerdicts master =
+  reportBit "master.ok" (masterCheck master (unhex masterHex))
+  reportBit "master.bad" (masterCheck master (flipLast (unhex masterHex)))
+
+-- | The key block: `seal` under each write key and the verdict of each IV.
+runKeyBlock : MasterSecret -> <IO, FFI "c"> Unit
+runKeyBlock master =
+  let block = keyBlock master (publicBytes 3 32) (publicBytes 4 32)
+  let nonce = unwrap (aeadNonceFromBytes (publicBytes 7 12))
+  report
+    "key.client"
+    (unwrap
+      (seal block.clientWriteKey nonce (publicBytes 8 5) (publicBytes 9 40)))
+  report
+    "key.server"
+    (unwrap
+      (seal block.serverWriteKey nonce (publicBytes 8 5) (publicBytes 9 40)))
+  reportBit "iv.client" (ivCheck block.clientWriteIv (unhex clientIvHex))
+  reportBit "iv.server" (ivCheck block.serverWriteIv (unhex serverIvHex))
+
+-- | `clientVerifyData` over a hash of `n` bytes.
+runVerify : MasterSecret -> Int -> <IO, FFI "c"> Unit
+runVerify master n =
+  report "client.\{n}" (clientVerifyData master (publicBytes 5 n))
+
+-- | `serverFinishedCheck` of the right tag and of the tag with its last byte
+-- changed.
+runFinished : MasterSecret -> <IO, FFI "c"> Unit
+runFinished master =
+  let tag = unhex serverVerifyHex
+  let hash = publicBytes 6 32
+  reportBit "finished.ok" (serverFinishedCheck master hash tag)
+  reportBit "finished.bad" (serverFinishedCheck master hash (flipLast tag))
+
+main : <IO, FFI "c*"> Unit
+main =
+  let gc0 = ctGcCount 0
+  let shared = secretBytes 1 32
+  each (runMaster shared) masterHashLengths
+  let master = masterOfShared shared (publicBytes 2 32)
+  runMasterVerdicts master
+  runKeyBlock master
+  each (runVerify master) verifyLengths
+  runFinished master
+  println "gc \{ctGcCount 0 - gc0}"

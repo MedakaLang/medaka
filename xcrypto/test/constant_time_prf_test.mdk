@@ -1,0 +1,198 @@
+{- | The constant-time audit of `lib.prf`, the `Prf` row.
+
+   The row audits `lib.prf` over `xcrypto/test/ct/prf_probe.mdk`, as
+   `lib.prf`, `lib.derive`, `crypto.hmac`, `crypto.sha256`,
+   `lib.chacha20_poly1305`, `lib.chacha20`, `lib.words` and `u32`, at `O0`
+   and `O2`. The probe taints the shared secret, so the master secret, the
+   key block's keys and fixed IVs and every verify data derive from taint.
+   Both levels must be clean, every taint line non-zero (the harness fails
+   the audit otherwise), the collector idle (`gc 0`), and the declassified
+   outputs equal to the library's in this process, the verdict bits 1 for the
+   right bytes and 0 for a changed byte or another length.
+
+   Two mutants follow, each made in a scratch copy of `xcrypto/` and audited
+   under the real probe: a branch on a secret byte of a PRF output in
+   `verifyData`, red at `O0`, and a comparison of the server's Finished that
+   stops at the first byte that differs, red at `O0` and `O2`. A branch that
+   `-O2` turns into a select is not seen at `O2`, which is why the first is
+   graded at `O0` alone, as the derive row's is.
+
+   The audit does not prove instruction timing: it finds a secret that
+   reaches a branch, an address or a division, and not an instruction whose
+   latency depends on its operands.
+
+   This row lives apart from `constant_time_derive_test.mdk` so that file's
+   run time does not grow. Runs natively: the audit spawns the compiler,
+   clang and valgrind, and the interpreter binds no subprocess extern. -}
+import bytes as B
+import hex.{encode}
+import lib.chacha20_poly1305.{aeadNonceFromBytes, seal}
+import lib.prf.{KeyBlock(..), clientVerifyData, keyBlock, masterOfShared}
+import lib.refusal.{Refusal}
+import test.{Expectation, expectAll}
+import test_process.{underRoot}
+import testkit.derive_fixtures.{bytes}
+import testkit.ct_audit.{Level(..), Probe(..)}
+import testkit.ct_rows.{Auditor, mutantAudit, primitiveRow, redAudit}
+
+prfProbe : Unit -> <Env "MEDAKA_ROOT"> Probe
+prfProbe () = Probe {
+  root = underRoot "xcrypto",
+  main = "test/ct/prf_probe.mdk",
+  audited = [
+    "lib.prf",
+    "lib.derive",
+    "crypto.hmac",
+    "crypto.sha256",
+    "lib.chacha20_poly1305",
+    "lib.chacha20",
+    "lib.words",
+    "u32",
+  ],
+}
+
+-- | The session hash lengths the probe derives the master secret over.
+masterHashLengths : List Int
+masterHashLengths = [0, 2, 32, 34]
+
+-- | The hash lengths the probe runs `clientVerifyData` over.
+verifyLengths : List Int
+verifyLengths = [0, 32, 34, 100]
+
+outLine : String -> B.Bytes -> String
+outLine label out = "out \{label} \{encode out}"
+
+{- | The probe's `out` lines computed in this process, over the same public
+   inputs: what the declassified outputs of the tainted run must equal. -}
+prfOut : Result Refusal (List String)
+prfOut =
+  let master = masterOfShared (bytes 1 32) (bytes 2 32)
+  let block = keyBlock master (bytes 3 32) (bytes 4 32)
+  do
+    nonce <- aeadNonceFromBytes (bytes 7 12)
+    clientKey <- seal block.clientWriteKey nonce (bytes 8 5) (bytes 9 40)
+    serverKey <- seal block.serverWriteKey nonce (bytes 8 5) (bytes 9 40)
+    Ok
+      (map (n => "out master.\{intToString n} \{matchBit n}") masterHashLengths
+        ++ [
+          "out master.ok 1",
+          "out master.bad 0",
+          outLine "key.client" clientKey,
+          outLine "key.server" serverKey,
+          "out iv.client 1",
+          "out iv.server 1",
+        ]
+        ++ map
+          (n =>
+            outLine
+              "client.\{intToString n}"
+              (clientVerifyData master (bytes 5 n)))
+          verifyLengths
+        ++ ["out finished.ok 1", "out finished.bad 0"])
+
+-- | The verdict of the master secret over a hash of `n` bytes against the
+-- one over 32 bytes.
+matchBit : Int -> String
+matchBit n = if n == 32 then "1" else "0"
+
+-- | The taint lines: one per master verdict, one per verdict of the master
+-- and of the IVs and finished tags, two per byte output.
+taintLineCount : Int
+taintLineCount =
+  length masterHashLengths + 2 + 2 * 2 + 2 + 2 * length verifyLengths + 2
+
+{- | The probe ran `masterOfShared` over each hash length, `keyBlock`, `seal`
+   under each write key, the fixed IVs' verdicts, `clientVerifyData` over each
+   hash length and `serverFinishedCheck` over a right tag and a changed one, under a tainted shared secret. Both levels are clean, every
+   taint line is non-zero, the collector did not run, and the declassified
+   outputs equal the library's. -}
+test "Prf: the master secret, the key block, the verify data and the verdicts over a tainted shared secret are clean at O0 and O2" =
+  primitiveRow "Prf" (prfProbe ()) prfOut (Ok taintLineCount)
+
+-- # Mutants of the real module
+
+-- | The real modules besides `lib/prf.mdk` the probe needs.
+probeModules : List String
+probeModules = [
+  "lib/derive.mdk",
+  "lib/hkdf.mdk",
+  "lib/words.mdk",
+  "lib/chacha20_poly1305.mdk",
+  "lib/chacha20.mdk",
+  "lib/poly1305.mdk",
+  "lib/x25519.mdk",
+  "lib/field25519.mdk",
+  "lib/refusal.mdk",
+]
+
+-- | `mutantAudit` of the real probe with `edits` made in `lib/prf.mdk`.
+prfMutant : List (String, String) ->
+  (Auditor -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+prfMutant edits grade =
+  mutantAudit (prfProbe ()) probeModules Ok "lib/prf.mdk" edits grade
+
+-- | The import `import lib.x25519...` line of `lib/prf.mdk`, before which a
+-- mutant adds the `u8` import it needs.
+x25519Import : String
+x25519Import =
+  "import lib.x25519.{PrivateKey, PublicKey, scalarMult, zeroCheck}\n"
+
+withU8 : (String, String)
+withU8 = (x25519Import, "import u8 as U8\n" ++ x25519Import)
+
+-- | The body of `verifyData`, as the real module writes it.
+verifyDataText : String
+verifyDataText =
+  "verifyData (MasterSecret key _) label hash = prf key label hash verifyDataLength\n"
+
+test "Prf mutant: an if on a secret byte of a PRF output in verifyData is red at O0" =
+  prfMutant
+    [
+      withU8,
+      (
+        verifyDataText,
+        """verifyData (MasterSecret key _) label hash =
+  let out = prf key label hash verifyDataLength
+  if U8.toInt out[0] > 100 then out else out
+""",
+      ),
+    ]
+    (audit =>
+      redAudit "the verify-data if mutant at O0" ["O0:", "lib.prf"] (audit O0))
+
+-- | The comparison of the server's Finished, as the real module writes it.
+finishedText : String
+finishedText =
+  """serverFinishedCheck master hash tag =
+  equalBit (verifyData master "server finished" hash) tag
+"""
+
+{- | The comparison stops at the first byte that differs, so its time says
+   where the tag first went wrong. -}
+test "Prf mutant: a Finished comparison that stops at the first differing byte is red at O0 and O2" =
+  prfMutant
+    [
+      withU8,
+      (
+        finishedText,
+        """serverFinishedCheck master hash tag =
+  sameFrom (verifyData master "server finished" hash) tag 0
+
+sameFrom : Bytes -> Bytes -> Int -> Int
+sameFrom expected received i =
+  if B.length expected /= B.length received then
+    0
+  else if i == B.length expected then
+    1
+  else if U8.toInt expected[i] /= U8.toInt received[i] then
+    0
+  else
+    sameFrom expected received (i + 1)
+""",
+      ),
+    ]
+    (audit => expectAll [
+      redAudit "the early-exit mutant at O0" ["O0:", "lib.prf"] (audit O0),
+      redAudit "the early-exit mutant at O2" ["O2:", "lib.prf"] (audit O2),
+    ])

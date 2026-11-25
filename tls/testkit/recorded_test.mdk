@@ -72,6 +72,16 @@ test "real tree: the row of record_vectors.json names its command, versions, ent
     expectTrue (startsWith "3.13" row.python),
   ])
 
+test "real tree: the row of record_vectors12.json names its command, versions, entropy source and variation" = withRow
+  "record_vectors12.json"
+  (row => expectAll [
+    expectEqual "none" row.entropy,
+    expectEqual "nothing" row.varies,
+    expectTrue (contains "tls/testkit/gen/record_vectors12.py" row.command),
+    expectTrue (contains "cryptography 43.0.0" row.library),
+    expectTrue (startsWith "3.13" row.python),
+  ])
+
 test "real tree: the row of openssl_session.json names its recorder, OpenSSL version, authority, entropy source and variation" = withRow
   "openssl_session.json"
   (row => expectAll [

@@ -12,6 +12,16 @@ entropy = "none"
 varies = "nothing"
 
 [[file]]
+path = "record_vectors12.json"
+sha256 = "b235c84a32b316097c28763c204365861ae05cecfc1ff7ff1bf02bd17448f3df"
+bytes = 5423
+command = "python3 -I tls/testkit/gen/record_vectors12.py"
+python = "3.13.5"
+library = "cryptography 43.0.0"
+entropy = "none"
+varies = "nothing"
+
+[[file]]
 path = "openssl_session.json"
 sha256 = "da1347a8630f0103cb64186ab2f4bd2420885f77665f4df129623bb8c5df8f17"
 bytes = 6860

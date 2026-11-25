@@ -1,0 +1,235 @@
+{- | The TLS 1.2 pseudorandom function (RFC 5246 § 5) over SHA-256, and the
+   secrets it makes for the two ChaCha20-Poly1305 suites of RFC 7905: the
+   master secret, the key block and the two Finished values, so that no
+   caller holds a secret as `Bytes`.
+
+   `PRF(secret, label, seed)` is `P_SHA256(secret, label ++ seed)`, where
+   `A(0)` is that seed, `A(i)` is `HMAC(secret, A(i - 1))` and block `i` is
+   `HMAC(secret, A(i) ++ seed)`; every HMAC is `crypto.hmac`'s. The labels are
+   owned here: `extended master secret` (RFC 7627 § 4), `key expansion`
+   (RFC 5246 § 6.3), `client finished` and `server finished` (§ 7.4.9).
+
+   `masterSecret k u sessionHash` is the 48-byte master secret of the X25519
+   shared secret of `k` and `u`, taken whole as the pre-master secret
+   (RFC 8422 § 5.10 keeps its leading zero bytes), over the `sessionHash` of
+   the handshake through the ClientKeyExchange (RFC 7627 § 4), or
+   `Err ZeroSharedSecret` when that secret is all zero. `masterOfShared` is
+   the same derivation from shared-secret bytes already in hand, the entry
+   the audit runs. `keyBlock master serverRandom clientRandom` is 88 bytes of
+   `PRF(master, "key expansion", serverRandom ++ clientRandom)` cut as
+   RFC 7905 § 2 sets out for ChaCha20-Poly1305: no MAC keys, then the client
+   write key, the server write key, the client write fixed IV and the server
+   write fixed IV, in the opaque types of `lib.chacha20_poly1305` and
+   `lib.derive`. `clientVerifyData master hash` and the value
+   `serverFinishedCheck` compares are the 12 bytes of
+   `PRF(master, label, hash)` over the `hash` of the handshake messages
+   (RFC 5246 § 7.4.9); `clientVerifyData` is the tag to SEND, which is
+   public once sent. `serverFinishedMatches master hash tag` is equality of
+   the server's tag with the one expected, as a `Bool`; a `tag` that is not 12
+   bytes is not equal. `masterCheck master bytes` and `masterMatches` grade
+   the master secret against a key log's bytes.
+
+   A `MasterSecret` has no constructor outside this module, and neither this
+   module nor any other of `lib/` and `vartime/` has an `impl` or a `deriving`
+   for it, so `==`, `debug`, string interpolation and `hash` of one do not
+   type check against this library. `KeyBlock` is `public export` so that its
+   four fields can be read, and each field is one of the opaque types; it
+   has no `impl` or `deriving` either. Nothing exported gives the bytes of a
+   `MasterSecret` back.
+
+   # Constant time
+
+   The shared secret, the pre-master secret, the master secret, the key
+   block and every output of the PRF but a sent tag are secret. The session
+   hash, the randoms, the transcript hashes, a received tag, every label and
+   every length are public. The only branches are on public lengths:
+   `hmacSha256Key` hashes a key of more than 64 bytes down before the HMAC
+   proper, the PRF compares the number of blocks it still owes with zero,
+   `B.take` and `B.drop` clamp at public offsets, `equalBit` compares two
+   lengths. The one division, `(size + 31) / 32`, is by a literal of a
+   public size. Secret words move through `U32` arithmetic in `crypto.sha256`
+   only, and nothing here indexes, sizes or divides by a secret.
+
+   `masterCheck` and `serverFinishedCheck` are audited verdict entries:
+   `lib.words.equalBit` of the expected bytes and the given ones, which ors
+   the xor of each pair into an accumulator, reduces it to a bit with
+   `lib.words.isZero`, and branches on the two public lengths only.
+   `masterMatches` and `serverFinishedMatches` are the one place each bit is
+   branched on, the declassification points, in wrappers the audit does not
+   enter. `masterSecret` branches on the bit `lib.x25519.zeroCheck` gives for
+   the shared secret, a declassification point of the same bit that
+   `lib.derive.extractShared` and `lib.x25519.sharedSecret` branch on: it
+   says only that the peer sent a low-order point, which the abort
+   RFC 8446 § 7.4.2 requires tells the peer anyway. The probe runs
+   `masterOfShared` on tainted bytes instead.
+
+   Each secret-bearing entry carries `@noinline`, so an audit finds its
+   frame. `xcrypto/test/constant_time_prf_test.mdk` runs the audit over
+   `xcrypto/test/ct/prf_probe.mdk`, which taints a shared secret and calls
+   every entry but the three wrappers, then reads each field of the
+   `KeyBlock` it derives. -}
+import bytes.{Bytes, encodeUtf8}
+import bytes as B
+import crypto.hmac.{HmacSha256Key, hmacSha256Key, hmacSha256WithKey}
+import lib.chacha20_poly1305.{AeadKey, aeadKeyFromBytes}
+import lib.derive.{Iv, ivFromBytes}
+import lib.refusal.{Refusal(..)}
+import lib.words.{equalBit}
+import lib.x25519.{PrivateKey, PublicKey, scalarMult, zeroCheck}
+
+{- | The master secret: 48 bytes, with their HMAC key. -}
+export data MasterSecret = MasterSecret HmacSha256Key Bytes
+
+{- | What the key block holds for the two ChaCha20-Poly1305 suites: one write
+   key and one fixed IV per direction (RFC 7905 § 2). -}
+public export data KeyBlock = KeyBlock {
+  clientWriteKey : AeadKey,
+  serverWriteKey : AeadKey,
+  clientWriteIv : Iv,
+  serverWriteIv : Iv,
+}
+
+-- The width of the hash, and so of a block of P_SHA256.
+hashWidth : Int
+hashWidth = 32
+
+-- The length of the master secret (RFC 5246 § 8.1, RFC 7627 § 4).
+masterSecretLength : Int
+masterSecretLength = 48
+
+-- The length of the verify_data of a Finished (RFC 5246 § 7.4.9).
+verifyDataLength : Int
+verifyDataLength = 12
+
+-- The length of a ChaCha20-Poly1305 write key (RFC 7905 § 2).
+writeKeyLength : Int
+writeKeyLength = 32
+
+-- The length of a ChaCha20-Poly1305 fixed IV (RFC 7905 § 2).
+fixedIvLength : Int
+fixedIvLength = 12
+
+-- The bytes of the key block: two write keys and two fixed IVs.
+keyBlockLength : Int
+keyBlockLength = 2 * writeKeyLength + 2 * fixedIvLength
+
+-- The first `count` blocks of P_SHA256 over `seed`: block `i` is
+-- `HMAC(key, A(i) ++ seed)`, where `A(0)` is `seed` and `A(i)` is
+-- `HMAC(key, A(i - 1))`.
+blocks : HmacSha256Key -> Bytes -> Int -> List Bytes
+blocks key seed count = go seed count
+  where
+    go a remaining =
+      if remaining <= 0 then
+        []
+      else
+        let next = hmacSha256WithKey key a
+        hmacSha256WithKey key (B.concat [next, seed]) :: go next (remaining - 1)
+
+-- The first `size` bytes of `PRF(secret, label, seed)`.
+prf : HmacSha256Key -> String -> Bytes -> Int -> Bytes
+prf key label seed size =
+  let labelled = B.concat [encodeUtf8 label, seed]
+  B.take
+    size
+    (B.concat (blocks key labelled ((size + hashWidth - 1) / hashWidth)))
+
+-- The value of an `Ok`: every caller passes bytes of the length the type
+-- holds, so the `Err` is never taken.
+exact : Result Refusal a -> a
+exact result = resultOrPanic "prf" result
+
+-- The `MasterSecret` that holds `master`, 48 bytes.
+masterOf : Bytes -> MasterSecret
+masterOf master = MasterSecret (hmacSha256Key master) master
+
+{- | The master secret of the shared secret `shared`, taken whole as the
+   pre-master secret, over `sessionHash` (RFC 7627 § 4). -}
+@noinline
+export
+masterOfShared : Bytes -> Bytes -> MasterSecret
+masterOfShared shared sessionHash =
+  masterOf
+    (prf
+      (hmacSha256Key shared)
+      "extended master secret"
+      sessionHash
+      masterSecretLength)
+
+{- | The master secret of the X25519 shared secret of `k` and `u`, or
+   `Err ZeroSharedSecret` when that secret is all zero (RFC 8446 § 7.4.2).
+   The branch on the bit `zeroCheck` returns is a declassification point, the
+   same bit `lib.x25519.sharedSecret` branches on. -}
+export
+masterSecret : PrivateKey -> PublicKey -> Bytes -> Result Refusal MasterSecret
+masterSecret k u sessionHash =
+  let shared = scalarMult k u
+  if zeroCheck shared == 1 then
+    Err ZeroSharedSecret
+  else
+    Ok (masterOfShared shared sessionHash)
+
+{- | The key block of `master` (RFC 5246 § 6.3, RFC 7905 § 2): 88 bytes of the
+   PRF under the label `key expansion` over `serverRandom` then
+   `clientRandom`. -}
+@noinline
+export
+keyBlock : MasterSecret -> Bytes -> Bytes -> KeyBlock
+keyBlock (MasterSecret key _) serverRandom clientRandom =
+  let block =
+    prf
+      key
+      "key expansion"
+      (B.concat [serverRandom, clientRandom])
+      keyBlockLength
+  let field offset size = B.take size (B.drop offset block)
+  KeyBlock {
+    clientWriteKey = exact (aeadKeyFromBytes (field 0 writeKeyLength)),
+    serverWriteKey =
+      exact (aeadKeyFromBytes (field writeKeyLength writeKeyLength)),
+    clientWriteIv =
+      exact (ivFromBytes (field (2 * writeKeyLength) fixedIvLength)),
+    serverWriteIv =
+      exact
+        (ivFromBytes (field (2 * writeKeyLength + fixedIvLength) fixedIvLength)),
+  }
+
+-- The 12 bytes of `PRF(master, label, hash)`.
+verifyData : MasterSecret -> String -> Bytes -> Bytes
+verifyData (MasterSecret key _) label hash = prf key label hash verifyDataLength
+
+{- | The verify_data of the client's Finished over `hash` of the handshake
+   messages: 12 bytes, public once sent (RFC 5246 § 7.4.9). -}
+@noinline
+export
+clientVerifyData : MasterSecret -> Bytes -> Bytes
+clientVerifyData master hash = verifyData master "client finished" hash
+
+{- | The audited verdict of `serverFinishedMatches`: 1 when `tag` is the
+   verify_data of the server's Finished over `hash`, 0 otherwise, and 0 when
+   `tag` is not 12 bytes. -}
+@noinline
+export
+serverFinishedCheck : MasterSecret -> Bytes -> Bytes -> Int
+serverFinishedCheck master hash tag =
+  equalBit (verifyData master "server finished" hash) tag
+
+{- | Whether `tag` is the verify_data of the server's Finished over `hash`.
+   The branch on the bit `serverFinishedCheck` returns is a declassification
+   point. -}
+export
+serverFinishedMatches : MasterSecret -> Bytes -> Bytes -> Bool
+serverFinishedMatches master hash tag = serverFinishedCheck master hash tag == 1
+
+{- | The audited verdict of `masterMatches`: 1 when `bytes` are the 48 bytes of
+   `master`, 0 otherwise, and 0 when `bytes` is not 48 bytes. -}
+@noinline
+export
+masterCheck : MasterSecret -> Bytes -> Int
+masterCheck (MasterSecret _ secret) bytes = equalBit secret bytes
+
+{- | Whether `bytes` are the bytes of `master`, as a key log holds them. The
+   branch on the bit `masterCheck` returns is a declassification point. -}
+export
+masterMatches : MasterSecret -> Bytes -> Bool
+masterMatches master bytes = masterCheck master bytes == 1

@@ -300,6 +300,22 @@ protectionText (NegativePadding n) = "a padding of \{n} bytes is negative"
 protectionText ProtectedChangeCipherSpec =
   "a change_cipher_spec is never protected (RFC 8446 § 5)"
 protectionText (AeadRefused why) = "ChaCha20-Poly1305 refused its input: \{why}"
+protectionText (BadTag12 n) =
+  peerFault
+    "a record of \{n} bytes of ciphertext fails its authentication tag: it was altered, or sealed under other keys (RFC 5246 § 6.2.3.3, RFC 7905 § 2)"
+protectionText (EmptyContent12 ct) =
+  "a protected \{ct} record has no content (RFC 5246 § 6.2.1)"
+protectionText (PlaintextTooLong n) =
+  "\{n} bytes of content are over 2^14 (RFC 5246 § 6.2.1)"
+protectionText (OpenedTooLong n) =
+  peerFault
+    "a record opens to \{n} bytes of plaintext, over 2^14 (RFC 5246 § 6.2.3)"
+protectionText (CiphertextTooLong n) =
+  peerFault
+    "a record of \{n} bytes of ciphertext is over 2^14 + 2048 (RFC 5246 § 6.2.3)"
+protectionText ChangeCipherSpecAfterKeys =
+  peerFault
+    "a protected change_cipher_spec record arrived; this client reads one change_cipher_spec, in the clear, before the server's Finished (RFC 5246 § 7.1, Appendix A.1)"
 
 {- | What was refused and the clause of RFC 8446, or the bound, that refuses
    it. Every payload is a code, a count, a type or a refusal of the codec,

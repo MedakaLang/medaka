@@ -1,0 +1,728 @@
+{- | `lib.record_protection12` against records that an independent
+   implementation made, and against hostile records built here.
+
+   # The generated rows
+
+   `tls/test/recorded/record_vectors12.json` holds the records that
+   `tls/testkit/gen/record_vectors12.py` sealed with Python's cryptography
+   package's ChaCha20-Poly1305 under one write key and one fixed IV, which
+   the file states: sequence numbers 0, 1, 2^32 and 2^62 - 2 (the last one
+   below `sequenceLimit`), contents of 0, 1, 2^14 - 1 and 2^14 bytes, and
+   each of the types the length may carry. A record of at most one content
+   byte is written whole; every row holds the sha256 of its record. Each row
+   is `protect12`d from its sequence number and must equal the record's
+   digest, and the bytes where they are written; `unprotect12` reads the
+   written records, and the records `protect12` made for the others, back to
+   their type and content. The generator is run twice into a scratch
+   directory and gives the committed file both times.
+
+   # The refusals
+
+   Each class of the module's refusal table is a record built here under the
+   same key, with the alert it asks for, and beside it the record of the same
+   shape that is accepted. The limit is reached with `protection12At`. A
+   record sealed at sequence number n is not opened at n + 1 or n - 1.
+
+   Runs natively: it reads a file and spawns `python3`. -}
+import bytes.{Bytes, encodeUtf8}
+import bytes as B
+import crypto.sha256.{sha256}
+import hex.{encode}
+import io.{runVerb}
+import json.{Json, asArray, asInt, get, parse}
+import list.{head, nub, sort}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectNotEqual,
+  fail,
+}
+import test_process.{underRoot, withScratchDir}
+import xcrypto.lib.chacha20_poly1305.{AeadKey, aeadKeyFromBytes, seal}
+import xcrypto.lib.derive.{Iv, ivFromBytes, recordNonce}
+import xcrypto.lib.refusal.{Refusal(..)}
+import xcrypto.testkit.boundary.{nodesTagged}
+import xcrypto.testkit.compiler_view.{Sexp(..), moduleDecls}
+import xcrypto.testkit.wycheproof.{expectRows, hexField}
+import lib.alert.{AlertDescription(..)}
+import lib.record.{ContentType(..), Record(..), legacyRecordVersion}
+import lib.record_protection.{
+  ProtectionError(..),
+  protectionAlert,
+  sequenceLimit,
+}
+import lib.record_protection12.{
+  Protection12,
+  maxCiphertext12,
+  protect12,
+  protection12At,
+  protection12Of,
+  unprotect12,
+}
+
+-- # The rows
+
+-- | One generated row: where it was made, what it carries, the digest of the
+-- record, and the record where the file writes it.
+data Row = Row {
+  sequence : Int,
+  typeCode : Int,
+  contentSize : Int,
+  digest : Bytes,
+  whole : Option Bytes,
+}
+
+-- | The key and IV the generator sealed under, the content pattern, and the
+-- rows: byte `i` of a content of `n` bytes is `(mul * i + add + n) mod 256`.
+data Vectors = Vectors {
+  keyBytes : Bytes,
+  ivBytes : Bytes,
+  mul : Int,
+  add : Int,
+  grid : List Row,
+}
+
+vectorsPath : Unit -> <Env "MEDAKA_ROOT"> String
+vectorsPath () = underRoot "tls/test/recorded/record_vectors12.json"
+
+field : String -> Json -> Result String Json
+field name doc = toResult "no field \{name}" (get name doc)
+
+intField : String -> Json -> Result String Int
+intField name doc = do
+  v <- field name doc
+  toResult "\{name} is not an integer" (asInt v)
+
+rowOf : Json -> Result String Row
+rowOf doc = do
+  s <- intField "sequence" doc
+  t <- intField "content_type" doc
+  n <- intField "length" doc
+  d <- hexField "record_sha256" doc
+  w <- match get "record" doc
+    None => Ok None
+    Some _ => map Some (hexField "record" doc)
+  Ok Row {
+    sequence = s,
+    typeCode = t,
+    contentSize = n,
+    digest = d,
+    whole = w,
+  }
+
+vectorsOf : Json -> Result String Vectors
+vectorsOf doc = do
+  key <- hexField "key" doc
+  iv <- hexField "iv" doc
+  content <- field "content" doc
+  mul <- intField "mul" content
+  add <- intField "add" content
+  rowsJson <- field "rows" doc
+  items <- toResult "rows is not an array" (asArray rowsJson)
+  rows <- traverse rowOf (toList items)
+  Ok Vectors {
+    keyBytes = key,
+    ivBytes = iv,
+    mul = mul,
+    add = add,
+    grid = rows,
+  }
+
+loadVectors : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Vectors
+loadVectors () = do
+  text <- mapErr
+    (e => "could not read the rows: \{e}")
+    (readFile (vectorsPath ()))
+  doc <- mapErr (e => "could not parse the rows: \{e}") (parse text)
+  vectorsOf doc
+
+-- | The content of a row: `n` bytes of the generator's pattern.
+contentOf : Vectors -> Int -> Bytes
+contentOf v n =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith n (i => (v.mul * i + v.add + n) % 256))
+
+-- | The content type of a type code the generator uses.
+typeOfCode : Int -> ContentType
+typeOfCode 21 = AlertContent
+typeOfCode 22 = Handshake
+typeOfCode _ = ApplicationData
+
+-- | The key and the IV of the file, which are 32 and 12 bytes.
+keyOf : Vectors -> AeadKey
+keyOf v = resultOrPanic "test" (aeadKeyFromBytes v.keyBytes)
+
+ivOf : Vectors -> Iv
+ivOf v = resultOrPanic "test" (ivFromBytes v.ivBytes)
+
+-- | The state of the file's key and IV at sequence number `n`, which must
+-- be in range.
+stateAt : Vectors -> Int -> Protection12
+stateAt v n = match protection12At (keyOf v) (ivOf v) n
+  Ok state => state
+  Err e => panic "stateAt: \{debug e}"
+
+-- | How a row is named in a failure.
+labelOf : Row -> String
+labelOf r = "seq \{r.sequence} type \{r.typeCode} len \{r.contentSize}"
+
+-- | The record `protect12` makes for a row, or its refusal.
+madeFor : Vectors -> Row -> Result ProtectionError Bytes
+madeFor v r =
+  map
+    fst
+    (protect12
+      (stateAt v r.sequence)
+      (typeOfCode r.typeCode)
+      (contentOf v r.contentSize))
+
+-- | The fragment of a whole record, as `lib.record` reads it.
+recordOf : ContentType -> Bytes -> Record
+recordOf ct whole = Record {
+  contentType = ct,
+  legacyVersion = legacyRecordVersion,
+  fragment = B.drop 5 whole,
+}
+
+-- | A failure line for a row that `protect12` did not make, or `None`.
+madeFailure : Vectors -> Row -> Option String
+madeFailure v r = match madeFor v r
+  Err e => Some "\{labelOf r}: protect12 refused with \{debug e}"
+  Ok made =>
+    if sha256 made /= r.digest then
+      Some "\{labelOf r}: the digest of the record differs"
+    else if r.whole == None || r.whole == Some made then
+      None
+    else
+      Some "\{labelOf r}: the record differs from the bytes the file writes"
+
+-- | The record to read for a row: the file's bytes where it has them, else
+-- the record `protect12` made, which `madeFailure` holds to the digest.
+recordFor : Vectors -> Row -> Bytes
+recordFor v r = match r.whole
+  Some w => w
+  None => resultOrPanic "test" (mapErr debug (madeFor v r))
+
+-- | A failure line for a row that `unprotect12` did not read back, or `None`.
+readFailure : Vectors -> Row -> Option String
+readFailure v r =
+  let ct = typeOfCode r.typeCode
+  match unprotect12 (stateAt v r.sequence) (recordOf ct (recordFor v r))
+    Err e => Some "\{labelOf r}: unprotect12 refused with \{debug e}"
+    Ok (got, content, _) =>
+      if got == ct && content == contentOf v r.contentSize then
+        None
+      else
+        Some "\{labelOf r}: read back a different type or content"
+
+withVectors : (Vectors -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+withVectors body = match loadVectors ()
+  Err e => fail "the generated rows are not readable: \{e}"
+  Ok v => body v
+
+-- | The distinct values of `field` over `rows`, ascending.
+axis : (Row -> Int) -> List Row -> List Int
+axis field rows = sort (nub (map field rows))
+
+-- | The sequence numbers of the grid: 0, 1, 2^32 and the last number a sender
+-- uses.
+gridSequences : List Int
+gridSequences = [0, 1, 4294967296, sequenceLimit - 1]
+
+-- | The content lengths of the grid.
+gridLengths : List Int
+gridLengths = [0, 1, 16383, 16384]
+
+test "rows: the file holds every sequence number and content length of the generator, the same number of rows at each sequence number, and the key and IV sizes" = withVectors
+  (v =>
+    let rowsAt n = count (r => r.sequence == n) v.grid
+    expectAll [
+      expectEqual gridSequences (axis (r => r.sequence) v.grid),
+      expectEqual gridLengths (axis (r => r.contentSize) v.grid),
+      expectEqual [] (filter (n => rowsAt n /= rowsAt 0) gridSequences),
+      expectEqual 32 (B.length v.keyBytes),
+      expectEqual 12 (B.length v.ivBytes),
+    ])
+
+test "rows: protect12 makes every generated record, by digest and by the bytes the file writes" =
+  withVectors (v => expectEqual [] (filterMap (madeFailure v) v.grid))
+
+test "rows: unprotect12 reads every generated record back to its type and content" =
+  withVectors (v => expectEqual [] (filterMap (readFailure v) v.grid))
+
+-- # The sequence number
+
+-- | The row of the grid at `seq`, of 1 content byte and type 23.
+rowAt : Vectors -> Int -> Option Row
+rowAt v seq =
+  head
+    (filter
+      (r => r.sequence == seq && r.contentSize == 1 && r.typeCode == 23)
+      v.grid)
+
+test "sequence: each record takes the next number, and a record opened out of order is refused" = withVectors
+  (v => match (rowAt v 0, rowAt v 1)
+    (Some zero, Some one) =>
+      let content = contentOf v 1
+      let sealedTwo = do
+        (first, next) <- protect12 (stateAt v 0) ApplicationData content
+        (second, _) <- protect12 next ApplicationData content
+        Ok (first, second)
+      let readTwo = do
+        (_, _, next) <- unprotect12
+          (stateAt v 0)
+          (recordOf ApplicationData (recordFor v zero))
+        unprotect12 next (recordOf ApplicationData (recordFor v one))
+      let readAgain = do
+        (_, _, next) <- unprotect12
+          (stateAt v 0)
+          (recordOf ApplicationData (recordFor v zero))
+        unprotect12 next (recordOf ApplicationData (recordFor v zero))
+      expectAll [
+        expectEqual (Ok (recordFor v zero, recordFor v one)) sealedTwo,
+        expectEqual (Ok (ApplicationData, content)) (map typeAndPlain readTwo),
+        expectEqual (Err (BadTag12 17)) (map (_ => ()) readAgain),
+        expectEqual
+          (map fst (protect12 (stateAt v 0) ApplicationData content))
+          (map
+            fst
+            (protect12
+              (protection12Of (keyOf v) (ivOf v))
+              ApplicationData
+              content)),
+      ]
+    _ => fail "the grid has no row of one byte at sequence 0 and 1")
+
+-- | A failure line for a row whose record opens under a state other than its
+-- own, or `None`.
+neighbourFailure : Vectors -> Int -> Row -> Option String
+neighbourFailure v seq r =
+  let attempt =
+    unprotect12
+      (stateAt v seq)
+      (recordOf (typeOfCode r.typeCode) (recordFor v r))
+  match attempt
+    Err (BadTag12 _) => None
+    other =>
+      Some
+        "\{labelOf r}: opened at sequence \{seq}: \{debug (map typeAndPlain other)}"
+
+test "sequence: a record sealed at n does not open at n + 1 or n - 1" = withVectors
+  (v =>
+    let at n = filter (r => r.sequence == n) v.grid
+    expectAll [
+      expectEqual
+        []
+        (filterMap (neighbourFailure v 1) (at 0)
+          ++ filterMap (neighbourFailure v 2) (at 1)
+          ++ filterMap (neighbourFailure v 4294967297) (at 4294967296)),
+      expectEqual
+        []
+        (filterMap (neighbourFailure v 0) (at 1)
+          ++ filterMap (neighbourFailure v 4294967295) (at 4294967296)
+          ++ filterMap
+            (neighbourFailure v (sequenceLimit - 2))
+            (at (sequenceLimit - 1))),
+    ])
+
+-- # The refusals
+
+-- | The sequence number `n` as 8 big-endian bytes.
+sequenceBytes : Int -> Bytes
+sequenceBytes n =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith 8 (i => bitAnd (shiftRight n (8 * (7 - i))) 255))
+
+-- | A record of type `ct` that carries `plaintext`, sealed here under the
+-- file's key and IV at sequence number `n`, with `version` in its header and
+-- in the additional data: the 13 bytes of RFC 5246 § 6.2.3.3.
+hostile : Vectors -> Int -> Int -> ContentType -> Bytes -> Record
+hostile v n version ct plaintext =
+  let size = B.length plaintext
+  let aad = B.concat [
+    sequenceBytes n,
+    B.fromArrayAssumeByteDomain [|
+      typeByte ct,
+      version / 256,
+      version % 256,
+      size / 256,
+      size % 256,
+    |],
+  ]
+  let sealed = do
+    nonce <- recordNonce (ivOf v) n
+    seal (keyOf v) nonce aad plaintext
+  Record {
+    contentType = ct,
+    legacyVersion = version,
+    fragment = resultOrPanic "test" (mapErr debug sealed),
+  }
+
+-- | The code of the types that a protected record may carry.
+typeByte : ContentType -> Int
+typeByte ChangeCipherSpec = 20
+typeByte AlertContent = 21
+typeByte Handshake = 22
+typeByte ApplicationData = 23
+
+-- | The type and plaintext of a record that was read.
+typeAndPlain : (ContentType, Bytes, Protection12) -> (ContentType, Bytes)
+typeAndPlain (ct, plaintext, _) = (ct, plaintext)
+
+-- | `unprotect12` of `record` at sequence number `n`: the refusal, or the
+-- type and plaintext.
+openedAt : Vectors ->
+  Int ->
+  Record ->
+  Result ProtectionError (ContentType, Bytes)
+openedAt v n record = map typeAndPlain (unprotect12 (stateAt v n) record)
+
+-- | `n` bytes of the generator's pattern, any content.
+plain : Vectors -> Int -> Bytes
+plain = contentOf
+
+-- | The state is refused for `error` with `alert`.
+refusedWith : ProtectionError ->
+  AlertDescription ->
+  Result ProtectionError a ->
+  Expectation
+refusedWith error alert result = expectAll [
+  expectEqual (Err error) (map (_ => ()) result),
+  expectEqual alert (protectionAlert error),
+]
+
+test "refuse (receive): a tag that does not verify is bad_record_mac, for each byte changed, the type changed and the version changed; the record unchanged is read" = withVectors
+  (v =>
+    let record = hostile v 3 legacyRecordVersion Handshake (plain v 20)
+    let size = B.length record.fragment
+    let changedAt i =
+      B.fromArrayAssumeByteDomain
+        (arrayMakeWith size (j =>
+          if j == i then
+            bitXor (B.toArray record.fragment)[j] 1
+          else
+            (B.toArray record.fragment)[j]))
+    expectAll [
+      expectEqual (Ok (Handshake, plain v 20)) (openedAt v 3 record),
+      expectEqual
+        []
+        (filter
+          (i =>
+            openedAt v 3 { record | fragment = changedAt i }
+              /= Err (BadTag12 size))
+          [0..=size - 1]),
+      expectEqual
+        (Err (BadTag12 size))
+        (openedAt v 3 { record | contentType = AlertContent }),
+      expectEqual
+        (Err (BadTag12 size))
+        (openedAt v 3 { record | legacyVersion = 0x0301 }),
+      expectEqual
+        (Ok (Handshake, plain v 20))
+        (openedAt v 3 (hostile v 3 0x0301 Handshake (plain v 20))),
+      expectEqual BadRecordMac (protectionAlert (BadTag12 size)),
+    ])
+
+test "refuse (receive): a ciphertext under 16 bytes is bad_record_mac; one of 16, the empty application_data record, is read" = withVectors
+  (v =>
+    let at n = openedAt v 0 Record {
+      contentType = ApplicationData,
+      legacyVersion = legacyRecordVersion,
+      fragment =
+        B.take
+          n
+          (hostile v 0 legacyRecordVersion ApplicationData (plain v 0)).fragment,
+    }
+    expectAll [
+      expectEqual (Err (BadTag12 0)) (at 0),
+      expectEqual (Err (BadTag12 15)) (at 15),
+      expectEqual (Ok (ApplicationData, plain v 0)) (at 16),
+    ])
+
+test "refuse (receive): a ciphertext over 2^14 + 2048 bytes is record_overflow before any decryption; one of exactly 2^14 + 2048 is judged by its tag" = withVectors
+  (v =>
+    let ofSize n = Record {
+      contentType = ApplicationData,
+      legacyVersion = legacyRecordVersion,
+      fragment = B.fromArrayAssumeByteDomain (arrayMake n 7),
+    }
+    expectAll [
+      expectEqual 18432 maxCiphertext12,
+      refusedWith
+        (CiphertextTooLong 18433)
+        RecordOverflow
+        (openedAt v 0 (ofSize 18433)),
+      refusedWith (BadTag12 18432) BadRecordMac (openedAt v 0 (ofSize 18432)),
+    ])
+
+test "refuse (receive): a plaintext over 2^14 bytes, opened, is record_overflow; one of exactly 2^14 is read" = withVectors
+  (v => expectAll [
+    refusedWith
+      (OpenedTooLong 16385)
+      RecordOverflow
+      (openedAt
+        v
+        0
+        (hostile v 0 legacyRecordVersion ApplicationData (plain v 16385))),
+    expectEqual
+      (Ok (ApplicationData, plain v 16384))
+      (openedAt
+        v
+        0
+        (hostile v 0 legacyRecordVersion ApplicationData (plain v 16384))),
+  ])
+
+test "refuse (receive): a zero-length handshake or alert plaintext is unexpected_message; an empty application_data plaintext is read" = withVectors
+  (v =>
+    let empty ct = openedAt v 0 (hostile v 0 legacyRecordVersion ct (plain v 0))
+    expectAll [
+      refusedWith
+        (EmptyContent12 Handshake)
+        UnexpectedMessage
+        (empty Handshake),
+      refusedWith
+        (EmptyContent12 AlertContent)
+        UnexpectedMessage
+        (empty AlertContent),
+      expectEqual (Ok (ApplicationData, plain v 0)) (empty ApplicationData),
+    ])
+
+test "refuse (receive): a change_cipher_spec record is unexpected_message, whatever it holds; the three other types are read" = withVectors
+  (v => expectAll [
+    refusedWith
+      ChangeCipherSpecAfterKeys
+      UnexpectedMessage
+      (openedAt
+        v
+        0
+        (hostile v 0 legacyRecordVersion ChangeCipherSpec (plain v 1))),
+    refusedWith
+      ChangeCipherSpecAfterKeys
+      UnexpectedMessage
+      (openedAt v 0 Record {
+        contentType = ChangeCipherSpec,
+        legacyVersion = legacyRecordVersion,
+        fragment = plain v 1,
+      }),
+    expectEqual
+      []
+      (filter
+        (ct =>
+          openedAt v 0 (hostile v 0 legacyRecordVersion ct (plain v 5))
+            /= Ok (ct, plain v 5))
+        [AlertContent, Handshake, ApplicationData]),
+  ])
+
+-- | `protect12` at sequence number `n` of `plaintext`, as its record's size.
+sentAt : Vectors -> Int -> ContentType -> Bytes -> Result ProtectionError Int
+sentAt v n ct plaintext =
+  map (made => B.length (fst made)) (protect12 (stateAt v n) ct plaintext)
+
+test "refuse (send): a plaintext over 2^14 bytes is refused with a local error; exactly 2^14 is made" = withVectors
+  (v => expectAll [
+    refusedWith
+      (PlaintextTooLong 16385)
+      InternalError
+      (sentAt v 0 ApplicationData (plain v 16385)),
+    expectEqual
+      (Ok (5 + 16384 + 16))
+      (sentAt v 0 ApplicationData (plain v 16384)),
+  ])
+
+test "refuse (send): an empty handshake or alert plaintext is refused; an empty application_data plaintext is made" = withVectors
+  (v => expectAll [
+    refusedWith
+      (EmptyContent12 Handshake)
+      UnexpectedMessage
+      (sentAt v 0 Handshake (plain v 0)),
+    refusedWith
+      (EmptyContent12 AlertContent)
+      UnexpectedMessage
+      (sentAt v 0 AlertContent (plain v 0)),
+    expectEqual (Ok (5 + 16)) (sentAt v 0 ApplicationData (plain v 0)),
+  ])
+
+test "refuse (send): a change_cipher_spec plaintext is refused with a local error, as unprotect12 refuses it; the other types are made" = withVectors
+  (v => expectAll [
+    refusedWith
+      ProtectedChangeCipherSpec
+      InternalError
+      (sentAt v 0 ChangeCipherSpec (plain v 1)),
+    expectEqual
+      [Ok 22, Ok 22, Ok 22]
+      (map
+        (ct => sentAt v 0 ct (plain v 1))
+        [AlertContent, Handshake, ApplicationData]),
+  ])
+
+test "limit: the sequence number at sequenceLimit is refused in both directions; the one before it is made and read, and then the limit is reached" = withVectors
+  (v =>
+    let last = sequenceLimit - 1
+    let content = plain v 5
+    expectAll [
+      refusedWith
+        (SequenceExhausted sequenceLimit)
+        InternalError
+        (sentAt v sequenceLimit ApplicationData content),
+      refusedWith
+        (SequenceExhausted sequenceLimit)
+        InternalError
+        (openedAt
+          v
+          sequenceLimit
+          (hostile v last legacyRecordVersion ApplicationData content)),
+      expectEqual (Ok (5 + 5 + 16)) (sentAt v last ApplicationData content),
+      expectEqual
+        (Ok (ApplicationData, content))
+        (openedAt
+          v
+          last
+          (hostile v last legacyRecordVersion ApplicationData content)),
+      expectEqual (Err (SequenceExhausted sequenceLimit)) (do
+        (_, next) <- protect12 (stateAt v last) ApplicationData content
+        map (_ => ()) (protect12 next ApplicationData content)),
+      expectEqual
+        (Err (SequenceOutOfRange (0 - 1)))
+        (map (_ => ()) (protection12At (keyOf v) (ivOf v) (0 - 1))),
+      expectEqual InternalError (protectionAlert (SequenceOutOfRange 1)),
+    ])
+
+test "alerts: each refusal asks for the alert of RFC 5246 section 7.2 and 6.2, and a local one for internal_error" = expectRows
+  [
+    ("BadTag12", expectEqual BadRecordMac (protectionAlert (BadTag12 0))),
+    (
+      "EmptyContent12",
+      expectEqual UnexpectedMessage (protectionAlert (EmptyContent12 Handshake)),
+    ),
+    (
+      "PlaintextTooLong",
+      expectEqual InternalError (protectionAlert (PlaintextTooLong 1)),
+    ),
+    (
+      "OpenedTooLong",
+      expectEqual RecordOverflow (protectionAlert (OpenedTooLong 1)),
+    ),
+    (
+      "CiphertextTooLong",
+      expectEqual RecordOverflow (protectionAlert (CiphertextTooLong 1)),
+    ),
+    (
+      "ChangeCipherSpecAfterKeys",
+      expectEqual UnexpectedMessage (protectionAlert ChangeCipherSpecAfterKeys),
+    ),
+    ("BadTag", expectEqual BadRecordMac (protectionAlert (BadTag 0))),
+    (
+      "InnerTooLong",
+      expectEqual RecordOverflow (protectionAlert (InnerTooLong 1)),
+    ),
+    (
+      "AllZeroInner",
+      expectEqual UnexpectedMessage (protectionAlert AllZeroInner),
+    ),
+    (
+      "InnerTypeRefused",
+      expectEqual UnexpectedMessage (protectionAlert (InnerTypeRefused 20)),
+    ),
+    (
+      "EmptyContent",
+      expectEqual UnexpectedMessage (protectionAlert (EmptyContent Handshake)),
+    ),
+    (
+      "OuterTypeRefused",
+      expectEqual
+        UnexpectedMessage
+        (protectionAlert (OuterTypeRefused Handshake)),
+    ),
+    (
+      "SequenceExhausted",
+      expectEqual InternalError (protectionAlert (SequenceExhausted 1)),
+    ),
+    (
+      "SequenceOutOfRange",
+      expectEqual InternalError (protectionAlert (SequenceOutOfRange 1)),
+    ),
+    (
+      "ContentTooLong",
+      expectEqual InternalError (protectionAlert (ContentTooLong 1 1)),
+    ),
+    (
+      "NegativePadding",
+      expectEqual InternalError (protectionAlert (NegativePadding 1)),
+    ),
+    (
+      "ProtectedChangeCipherSpec",
+      expectEqual InternalError (protectionAlert ProtectedChangeCipherSpec),
+    ),
+    (
+      "AeadRefused",
+      expectEqual InternalError (protectionAlert (AeadRefused ZeroSharedSecret)),
+    ),
+  ]
+
+-- # The generator
+
+-- | `python3 -I` of the generator, writing `out`.
+runGenerator : String -> <Exec, Env "MEDAKA_ROOT"> Result String Unit
+runGenerator out =
+  let ran = runVerb "python3" [
+    "-I",
+    underRoot "tls/testkit/gen/record_vectors12.py",
+    out,
+  ]
+  match ran
+    Err e => Err "could not run python3: \{e}"
+    Ok (0, _, _) => Ok ()
+    Ok (code, stdout, stderr) =>
+      Err "the generator exited \{code}: \{stdout}\{stderr}"
+
+test "generator: run twice into a scratch directory, it writes the committed file both times, with one hash" = withScratchDir
+  (dir =>
+    let result = do
+      () <- runGenerator "\{dir}/one.json"
+      () <- runGenerator "\{dir}/two.json"
+      committed <- mapErr debug (readFile (vectorsPath ()))
+      one <- mapErr debug (readFile "\{dir}/one.json")
+      two <- mapErr debug (readFile "\{dir}/two.json")
+      Ok (committed, one, two)
+    match result
+      Err e => fail "the generator could not be compared: \{e}"
+      Ok (committed, one, two) => expectAll [
+        expectNotEqual "" one,
+        expectEqual one two,
+        expectEqual committed one,
+        expectEqual
+          (encode (sha256 (encodeUtf8 one)))
+          (encode (sha256 (encodeUtf8 two))),
+      ])
+
+-- # No impl, no deriving
+
+-- | The compiler's parse of `tls/lib/record_protection12.mdk`.
+parsedModule : Unit ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Result String (List Sexp))
+parsedModule () = moduleDecls (underRoot "tls/lib/record_protection12.mdk")
+
+-- | Whether the items of a `DData` node declare `name`.
+declares : String -> List Sexp -> Bool
+declares name (_ :: (Str declared) :: _) = declared == name
+declares _ _ = False
+
+-- | Whether the items of a `DData` node, after its name, hold no `deriving`.
+derivesNothing : List Sexp -> Bool
+derivesNothing (_ :: _ :: [_, _, Node []]) = True
+derivesNothing _ = False
+
+test "no impl, no deriving: the module declares no impl, and Protection12 derives no interface" =
+  match parsedModule ()
+    Err e => fail "could not run the compiler's parse: \{e}"
+    Ok (Err e) => fail "could not parse the module: \{e}"
+    Ok (Ok decls) => expectAll [
+      expectEqual 0 (length (nodesTagged "DImpl" decls)),
+      expectEqual
+        [True]
+        (map
+          derivesNothing
+          (filter (declares "Protection12") (nodesTagged "DData" decls))),
+    ]

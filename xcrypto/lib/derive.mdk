@@ -15,7 +15,9 @@
    zero. `mac key message` is the 32-byte HMAC-SHA-256 tag; a tag that is
    sent, such as the verify_data of a TLS Finished, is public.
    `macVerify key message tag` and `ivMatches iv bytes` are equality with
-   given bytes as a `Bool`.
+   given bytes as a `Bool`. `ivFromBytes bytes` is an `Iv` of exactly 12
+   bytes, for a key schedule that does not run through HKDF, such as the
+   RFC 7905 fixed IV of `lib.prf`.
 
    `Iv` and `MacKey` have no constructor outside this module, and neither
    this module nor any other of `lib/` and `vartime/` has an `impl` or a
@@ -52,7 +54,9 @@
    Each secret-bearing entry carries `@noinline`, so an audit finds its
    frame. `xcrypto/test/constant_time_derive_test.mdk` runs the audit over
    `xcrypto/test/ct/derive_probe.mdk`, which taints a `Prk`, a salt and a
-   private key and calls every entry but the four wrappers. -}
+   private key and calls every entry but the four wrappers and
+   `ivFromBytes`, whose only branch is on the public length of its argument
+   and which `xcrypto/test/ct/prf_probe.mdk` calls. -}
 import bytes.{Bytes}
 import bytes as B
 import crypto.hmac.{HmacSha256Key, hmacSha256Key, hmacSha256WithKey}
@@ -60,7 +64,7 @@ import lib.chacha20_poly1305.{
   AeadKey, AeadNonce, aeadKeyFromBytes, aeadNonceFromBytes
 }
 import lib.hkdf.{Prk, expand, extractWith, prkFromBytes}
-import lib.refusal.{Refusal(..)}
+import lib.refusal.{Refusal(..), exactLength}
 import lib.words.{equalBit}
 import lib.x25519.{PrivateKey, PublicKey, scalarMult, zeroCheck}
 import u32 as U32
@@ -114,6 +118,12 @@ expandIv prk info = Iv (expanded prk info ivLength)
 export
 expandMacKey : Prk -> Bytes -> MacKey
 expandMacKey prk info = MacKey (hmacSha256Key (expanded prk info keyLength))
+
+{- | An `Iv` of exactly 12 bytes, an `Err` for any other length. -}
+@noinline
+export
+ivFromBytes : Bytes -> Result Refusal Iv
+ivFromBytes bytes = map Iv (exactLength "iv" ivLength bytes)
 
 -- Byte `j` of the 12 bytes that hold `seq` big-endian in their last 8.
 sequenceByte : Int -> Int -> U32
