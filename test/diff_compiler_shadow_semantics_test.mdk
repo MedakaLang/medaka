@@ -1403,6 +1403,61 @@ table = [
     pinned = "8\n",
     diag = "",
   },
+  Row {
+    entry = "x_gb1_section_right_user_s.mdk",
+    label =
+      "L1 (MedakaLang/medaka#4952): `(+ _s)` reads the user's local `_s` (10), so [1, 2] becomes [11, 12]",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "[11, 12]\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_gb1b_section_left_user_s.mdk",
+    label =
+      "L1 (MedakaLang/medaka#4952): `(_s + _)` reads the user's local `_s` (10), so [1, 2] becomes [11, 12]",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "[11, 12]\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_gb2_toplevel_s_section.mdk",
+    label =
+      "L1 (MedakaLang/medaka#4827): `(+ _s)` reads the top-level `_s` (5), so `f 1` is 6",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "6\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_gb3_refutable_do_binder.mdk",
+    label =
+      "L1 (MedakaLang/medaka#4955): the parameter `__do_x` (30) is not the refutable bind's binder, so the result is Some (3, 30)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "Some (3, 30)\n",
+    diag = "",
+  },
+  Row {
+    entry = "x_gb4_derive_beside_user_dunder.mdk",
+    label =
+      "L1: top-level `__x` (7) and `__a0` (9) beside `deriving (Eq, Debug)` are not the derived bodies' binders",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "A 1\nTrue\n7\n",
+    diag = "",
+  },
 ]
 
 {- | The diagnostic a rejecting cell owes: for `run` and for `build`, when the

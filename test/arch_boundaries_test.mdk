@@ -1252,24 +1252,14 @@ test "arch_boundaries: import readers match import_readers.golden" =
 test "arch_boundaries: the generated-name census sees the settled spellable rows" =
   let rows = generatedNameRows (loadModules ())
   let required = [
-    "frontend.desugar PVar \"_a\" spellable",
-    "frontend.desugar EVar \"_b\" spellable",
-    "frontend.desugar PVar \"_s\" spellable",
-    "frontend.desugar EVar \"_s\" spellable",
-    "frontend.desugar PVar \"__do_x\" spellable",
-    "frontend.desugar EVar \"__do_x\" spellable",
-    "frontend.desugar EVar \"__x\" spellable",
-    "frontend.desugar EVar \"__y\" spellable",
-    "frontend.desugar genVars \"__a\" spellable",
-    "frontend.desugar genVars \"__b\" spellable",
-    "frontend.desugar PVar \"__c\" spellable",
     "frontend.desugar callBin \"setRef\" spellable",
     "ir.core_ir_lower EVar \"panicAt\" spellable",
     "types.tc_elab EVar \"not\" spellable",
     "support.util fallthroughName \"__fallthrough__\" spellable",
     "ir.core_ir siteSentinelName \"__site__\" spellable",
     "backend.emit_support ftPrefix \"__ft__\" spellable",
-    "frontend.desugar annotName \"$annot$\" unspellable"
+    "frontend.desugar annotName \"$annot$\" unspellable",
+    "frontend.desugar genName \"$\\{family}$\\{stem}\" unspellable"
   ]
   expectEqual [] (filter (k => not (any (startsWith "\{k}\t") rows)) required)
 

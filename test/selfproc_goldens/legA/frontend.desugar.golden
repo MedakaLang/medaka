@@ -67,6 +67,7 @@ fieldAnnotsOut : List RecPatField -> Int -> (List RecPatField, List Expr, Int)
 firstDoStmtLoc : List DoStmt -> Option Loc
 foldlMethods : (Map String IfaceMethod, List String) -> List IfaceMethod -> (Map String IfaceMethod, List String)
 freshBinderId : String -> BinderId
+genName : String -> String -> String
 genVars : String -> Int -> List String
 genVarsGo : String -> Int -> Int -> List String
 genericArm : Variant -> Arm

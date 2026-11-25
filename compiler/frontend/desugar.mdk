@@ -397,6 +397,13 @@ guardsAnnotsOut (g :: rest) n = g :: guardsAnnotsOut rest n
 annotName : Int -> String
 annotName n = "$annot$" ++ intToString n ++ "$"
 
+-- A binder desugar invents: `$<family>$<stem>`.  The leading `$` puts it out of
+-- every user's reach (the argument of [annotName] holds for it too), and the
+-- family (`sec` sections, `do` refutable binds, `der` derivers) keeps it apart
+-- from `$annot$<n>$` and from another family's stems.
+genName : String -> String -> String
+genName family stem = "$\{family}$\{stem}"
+
 -- [p] without its annotations, the checks they leave in source order (each a
 -- Unit expression to evaluate ahead of the scope), and the next fresh-name
 -- ordinal.
@@ -535,14 +542,18 @@ sectionToCore : Section -> Expr
 sectionToCore (SecBare op) =
   ELam
     [
-      PVar "_a" (Loc "" 0 0 0 0) noBinderId,
-      PVar "_b" (Loc "" 0 0 0 0) noBinderId,
+      PVar (genName "sec" "a") (Loc "" 0 0 0 0) noBinderId,
+      PVar (genName "sec" "b") (Loc "" 0 0 0 0) noBinderId,
     ]
-    (binOp op (EVar "_a") (EVar "_b"))
+    (binOp op (EVar (genName "sec" "a")) (EVar (genName "sec" "b")))
 sectionToCore (SecRight op e) =
-  ELam [PVar "_s" (Loc "" 0 0 0 0) noBinderId] (binOp op (EVar "_s") e)
+  ELam
+    [PVar (genName "sec" "s") (Loc "" 0 0 0 0) noBinderId]
+    (binOp op (EVar (genName "sec" "s")) e)
 sectionToCore (SecLeft e op) =
-  ELam [PVar "_s" (Loc "" 0 0 0 0) noBinderId] (binOp op e (EVar "_s"))
+  ELam
+    [PVar (genName "sec" "s") (Loc "" 0 0 0 0) noBinderId]
+    (binOp op e (EVar (genName "sec" "s")))
 
 -- `"a\{e}b"` → `"a" ++ display e ++ "b"` (left-associated `++`)
 interpToCore : List InterpPart -> Expr
@@ -717,8 +728,8 @@ doCont (pat@(PVar _ _ _)) body = ELam [pat] body
 doCont PWild body = ELam [PWild] body
 doCont pat body =
   ELam
-    [PVar "__do_x" (Loc "" 0 0 0 0) noBinderId]
-    (EMatch (EVar "__do_x") [Arm pat [] body])
+    [PVar (genName "do" "x") (Loc "" 0 0 0 0) noBinderId]
+    (EMatch (EVar (genName "do" "x")) [Arm pat [] body])
 
 -- ── Pass: expand_decl (`deriving` → generated impls) ──────────────────────
 -- The Eq/Debug/Display/Ord/Generic
@@ -977,7 +988,7 @@ conArity : Variant -> Int
 conArity (Variant _ (ConPos tys)) = listLen tys
 conArity (Variant _ (ConNamed fs _)) = listLen fs
 
--- positional binder names: genVars "__a" 2 = ["__a0", "__a1"]
+-- positional binder names: genVars (genName "der" "a") 2 = ["$der$a0", "$der$a1"]
 genVars : String -> Int -> List String
 genVars prefix n = genVarsGo prefix 0 n
 
@@ -1017,13 +1028,13 @@ deriveShowData : String -> String -> String -> List Variant -> Decl
 deriveShowData iface callName name variants = derivedImpl iface name [
   ImplMethod
     callName
-    [PVar "__x" (Loc "" 0 0 0 0) noBinderId]
-    (EMatch (EVar "__x") (map (showArm callName) variants)),
+    [PVar (genName "der" "x") (Loc "" 0 0 0 0) noBinderId]
+    (EMatch (EVar (genName "der" "x")) (map (showArm callName) variants)),
 ]
 
 showArm : String -> Variant -> Arm
 showArm callName (v@(Variant cname payload)) =
-  let vars = genVars "__a" (conArity v)
+  let vars = genVars (genName "der" "a") (conArity v)
   Arm (conBindPat v vars) [] (showBody callName cname payload vars)
 
 -- A positional variant renders `Con a0 a1 …`; a named-field (ConNamed /
@@ -1077,9 +1088,11 @@ deriveEqData : String -> List Variant -> Decl
 deriveEqData name variants = derivedImpl "Eq" name [
   binMethod
     "eq"
-    "__x"
-    "__y"
-    (EMatch (ETuple [EVar "__x", EVar "__y"]) (eqArms variants)),
+    (genName "der" "x")
+    (genName "der" "y")
+    (EMatch
+      (ETuple [EVar (genName "der" "x"), EVar (genName "der" "y")])
+      (eqArms variants)),
 ]
 
 eqArms : List Variant -> List Arm
@@ -1092,9 +1105,12 @@ eqSameConArm : Variant -> Arm
 eqSameConArm (v@(Variant _ _)) =
   let n = conArity v
   Arm
-    (PTuple [conBindPat v (genVars "__a" n), conBindPat v (genVars "__b" n)])
+    (PTuple [
+      conBindPat v (genVars (genName "der" "a") n),
+      conBindPat v (genVars (genName "der" "b") n),
+    ])
     []
-    (eqBody n (genVars "__a" n) (genVars "__b" n))
+    (eqBody n (genVars (genName "der" "a") n) (genVars (genName "der" "b") n))
 
 eqBody : Int -> List String -> List String -> Expr
 eqBody 0 _ _ = EVar "True"
@@ -1121,9 +1137,11 @@ deriveOrdData : String -> List Variant -> Decl
 deriveOrdData name variants = derivedImpl "Ord" name [
   binMethod
     "compare"
-    "__x"
-    "__y"
-    (EMatch (ETuple [EVar "__x", EVar "__y"]) (ordArms variants)),
+    (genName "der" "x")
+    (genName "der" "y")
+    (EMatch
+      (ETuple [EVar (genName "der" "x"), EVar (genName "der" "y")])
+      (ordArms variants)),
 ]
 
 ordArms : List Variant -> List Arm
@@ -1140,8 +1158,8 @@ ordRow indexed (i, vi) = map (ordCell i vi) indexed
 
 ordCell : Int -> Variant -> (Int, Variant) -> Arm
 ordCell i vi (j, vj) =
-  let avars = genVars "__a" (conArity vi)
-  let bvars = genVars "__b" (conArity vj)
+  let avars = genVars (genName "der" "a") (conArity vi)
+  let bvars = genVars (genName "der" "b") (conArity vj)
   Arm
     (PTuple [conBindPat vi avars, conBindPat vj bvars])
     []
@@ -1166,7 +1184,10 @@ lexCompareExprs [] = EVar "Eq"
 lexCompareExprs [(ea, eb)] = callPrelude "compare" ea eb
 lexCompareExprs ((ea, eb) :: rest) = EMatch (callPrelude "compare" ea eb) [
   Arm (PCon "Eq" []) [] (lexCompareExprs rest),
-  Arm (PVar "__c" (Loc "" 0 0 0 0) noBinderId) [] (EVar "__c"),
+  Arm
+    (PVar (genName "der" "c") (Loc "" 0 0 0 0) noBinderId)
+    []
+    (EVar (genName "der" "c")),
 ]
 
 -- Hashable: the djb2-style fold core.mdk's `Hashable` doc specifies — seed the
@@ -1186,13 +1207,13 @@ deriveHashData : String -> List Variant -> Decl
 deriveHashData name variants = derivedImpl "Hashable" name [
   ImplMethod
     "hash"
-    [PVar "__x" (Loc "" 0 0 0 0) noBinderId]
-    (EMatch (EVar "__x") (map hashArm (indexFrom 0 variants))),
+    [PVar (genName "der" "x") (Loc "" 0 0 0 0) noBinderId]
+    (EMatch (EVar (genName "der" "x")) (map hashArm (indexFrom 0 variants))),
 ]
 
 hashArm : (Int, Variant) -> Arm
 hashArm (i, v) =
-  let vars = genVars "__a" (conArity v)
+  let vars = genVars (genName "der" "a") (conArity v)
   Arm (conBindPat v vars) [] (hashFold (intLit i) vars)
 
 -- `derivedHashStep acc (hash field)` per field, left-to-right.  A field-less
@@ -1211,13 +1232,13 @@ deriveGenericData : String -> List Variant -> Decl
 deriveGenericData name variants = derivedImpl "Generic" name [
   ImplMethod
     "to_rep"
-    [PVar "__x" (Loc "" 0 0 0 0) noBinderId]
-    (EMatch (EVar "__x") (map genericArm variants)),
+    [PVar (genName "der" "x") (Loc "" 0 0 0 0) noBinderId]
+    (EMatch (EVar (genName "der" "x")) (map genericArm variants)),
 ]
 
 genericArm : Variant -> Arm
 genericArm (v@(Variant cname payload)) =
-  let vars = genVars "__a" (conArity v)
+  let vars = genVars (genName "der" "a") (conArity v)
   Arm (conBindPat v vars) [] (genericRep cname payload vars)
 
 -- Positional variant → `RCon name [to_rep a0, …]`; named-field (record-shaped)
