@@ -16,7 +16,7 @@
 -- as -1 rather than through an `Option`.
 
 import bytes.{encodeUtf8, fromArrayAssumeByteDomain}
-import hash_map.{HashMap, fromList, getOr, size}
+import hash_map.{fromList, getOr, size}
 
 main =
   let m = fromList [

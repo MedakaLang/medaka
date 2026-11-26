@@ -22,8 +22,11 @@
 import core.{Result(..)}
 import io.{ownerOnlyMode}
 import list.{last, sort, sortOn}
-import path.{dirname, joinPath, matchGlob, segments}
-import string.{contains, endsWith, indexOf, lastIndexOf, startsWith}
+import path.{basename, dirname, joinPath, matchGlob, segments}
+import string.{
+  contains, drop, endsWith, indexOf, lastIndexOf, startsWith, stripPrefix,
+  stripSuffix, take
+}
 
 -- # Metadata
 
@@ -92,11 +95,14 @@ editFile path f = match readFile path
     Ok t =>
       if t == text then Ok () else mapErr (namePath path) (writeFile path t)
 
-{- | Copies the directory `src` to a new directory `dst`, every file and every
-   directory under it, empty ones included.
+{- | Copies the directory `src` to a new directory `dst`, every regular file
+   and every directory under it, empty ones included. Other entries (named
+   pipes, sockets, devices) are left out.
 
-   `dst` must not exist, of any kind: if it does the result is
-   `Err "<dst>: already exists"` and nothing is written. A `src` that is a
+   An empty `src` or `dst` is `Err "copyTree: empty path"` and nothing is
+   written. `dst` must not exist, of any kind, a dangling symbolic link
+   included: if it does the result is `Err "<dst>: already exists"` and
+   nothing is written. A `src` that is a
    file is `Err "<src>: not a directory"`, and one that cannot be examined is
    `Err "<src>: <e>"`. The missing parents of `dst` are created, as by
    `mkdirAll`. All of `src` is listed before the first write, so a `src`
@@ -115,7 +121,9 @@ editFile path f = match readFile path
 export
 copyTree : String -> String -> <FileRead, FileWrite> Result String Unit
 copyTree src dst =
-  if fileExists dst then
+  if src == "" || dst == "" then
+    Err "copyTree: empty path"
+  else if fileExists dst || listedInParent dst then
     Err "\{dst}: already exists"
   else match stat src
     Err e => Err (namePath src e)
@@ -126,22 +134,31 @@ copyTree src dst =
         dirs <- walkFilesTo FilesAndDirs (-1) (_ => False) src
         files <- walkFiles src
         () <- mapErr (namePath dst) (mkdirAll dst)
-        copyEntries (stringLength (joinPath src "x") - 1) dst (dirs ++ files)
+        copyEntries "\{optionOr src (stripSuffix "/" src)}/" dst (dirs ++ files)
 
--- Copies the entries under the source into `dst`, where `skip` is the length
--- of the `src/` prefix every entry starts with, and an entry that ends in `/`
--- is a directory. The directories come first, so each exists by the time its
+-- Whether `path` is named in its parent directory. `fileExists` follows
+-- links, so it misses a dangling one.
+listedInParent : String -> <FileRead> Bool
+listedInParent path =
+  let bare = optionOr path (stripSuffix "/" path)
+  match listDir (dirname bare)
+    Ok names => elem (basename bare) names
+    Err _ => False
+
+-- Copies the entries under the source into `dst`, where `prefix` is the
+-- `src/` every entry starts with, and an entry that ends in `/` is a
+-- directory. The directories come first, so each exists by the time its
 -- files are copied. An explicit `match` chain keeps each pass as deep as one
 -- entry, as in `walkSorted`.
-copyEntries : Int ->
+copyEntries : String ->
   String ->
   List String ->
   <FileRead, FileWrite> Result String Unit
-copyEntries skip dst entries0 = go entries0
+copyEntries prefix dst entries0 = go entries0
   where
     go [] = Ok ()
     go (entry :: rest) =
-      let rel = stringSlice skip (stringLength entry) entry
+      let rel = optionOr entry (stripPrefix prefix entry)
       -- Bound: a `do` bind on the copy result adds one frame for every entry of the tree.
       -- lint-disable-next-line rule-passthrough-arm
       match copyEntry entry (joinPath dst rel)
@@ -153,7 +170,7 @@ copyEntries skip dst entries0 = go entries0
 copyEntry : String -> String -> <FileRead, FileWrite> Result String Unit
 copyEntry from to =
   if endsWith "/" from then
-    let dir = stringSlice 0 (stringLength to - 1) to
+    let dir = optionOr to (stripSuffix "/" to)
     mapErr (namePath dir) (makeDir dir)
   else
     mapErr (namePath from) (copyFile from to)
@@ -442,7 +459,7 @@ glob pattern =
         Ok (if (if dirs then st.isDir else st.isFile) then [pattern] else [])
       Err _ => Ok []
     Some i =>
-      let prefix = dirPrefix (stringSlice 0 i pattern)
+      let prefix = dirPrefix (take i pattern)
       let prefixDir = if prefix == "/" then "/" else "\{prefix}/"
       let own =
         if dirs && prefix /= "" && matchGlob pattern prefixDir then
@@ -509,20 +526,17 @@ dirPrefix : String -> String
 dirPrefix head = match lastIndexOf "/" head
   None => ""
   Some 0 => "/"
-  Some j => stringSlice 0 j head
+  Some j => take j head
 
 -- A walk from `"."` reports `./a`; the pattern reads `a`.
 dropDotSlash : String -> String -> String
 dropDotSlash prefix p =
-  if prefix == "" && startsWith "./" p then
-    stringSlice 2 (stringLength p) p
-  else
-    p
+  if prefix == "" && startsWith "./" p then drop 2 p else p
 
 filesOnly : List String -> <FileRead> Result String (List String)
 filesOnly [] = Ok []
 filesOnly (p :: rest) = match isFile p
-  Err e => Err e
+  Err e => Err (namePath p e)
   Ok True => map (p :: _) (filesOnly rest)
   Ok False => filesOnly rest
 
