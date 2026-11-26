@@ -1,5 +1,5 @@
 # META
-source_lines=1416
+source_lines=1417
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -246,12 +246,14 @@ public export data DepChange =
 -- Why nothing is written: the key has two or more lines (their line numbers);
 -- the value holds a quote, a backslash or a control character; the key is not
 -- one import segment; the reader refuses the manifest's dependency lines; or
--- the line to replace has text after its value that is not a comment.
+-- the line to replace (its number) has text after its value (that text,
+-- trimmed) that is neither blank nor a comment.
 public export data DepEditFault =
   | DuplicateKey (List Int)
   | BadValue
   | BadKey
   | ReaderFault
+  | TailAfterValue Int String
   deriving (Eq, Debug)
 
 -- The dependency `setDependencyLine` writes: its name, and its value (a path,
@@ -314,11 +316,11 @@ refusesEdit key d = match d.dlSource
 -- end, so that text is not what the file means, and the editor leaves such a
 -- manifest to the user.
 writtenOver : DepEdit -> List String -> Result DepEditFault DepEdit
-writtenOver edit ls =
-  if edit.deChange /= Unchanged && leavesTail (lineAt edit.deLine ls) then
-    Err ReaderFault
-  else
-    Ok edit
+writtenOver edit ls
+  | edit.deChange == Unchanged = Ok edit
+  | otherwise = match tailOf (lineAt edit.deLine ls)
+    Some t => Err (TailAfterValue edit.deLine t)
+    None => Ok edit
 
 -- The 1-based line [n] of [ls], or "" when there is none.
 lineAt : Int -> List String -> String
@@ -327,15 +329,14 @@ lineAt n ls = go 1 ls
     go _ [] = ""
     go i (l :: rest) = if i == n then l else go (i + 1) rest
 
--- Whether [line] has text after its value token that is neither blank nor a
--- comment.  The token is read as `depValue` reads it, so a `"` escaped by a
--- backslash ends it.
-leavesTail : String -> Bool
-leavesTail line = match valueParts line
-  None => False
-  Some (_, _, tail) =>
-    let t = Str.trimAscii tail
-    t /= "" && not (startsWith "#" t)
+-- The text of [line] after its value token, trimmed, when it is neither blank
+-- nor a comment.  The token is read as `depValue` reads it, so a `"` escaped by
+-- a backslash ends it.
+tailOf : String -> Option String
+tailOf line = do
+  (_, _, tail) <- valueParts line
+  let t = Str.trimAscii tail
+  if t /= "" && not (startsWith "#" t) then Some t else None
 
 -- The manifest with [d]'s line holding [value].  A line already holding [value]
 -- as a readable source is left as it is.
@@ -1461,9 +1462,9 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DData Public "DepChange" () ((variant "Added" (ConPos)) (variant "Replaced" (ConPos (TyCon "String"))) (variant "Unchanged" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "DepChange")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Added") (PCon "Added")) () (EVar "True")) (arm (PTuple (PCon "Replaced" (PVar "$der$a0")) (PCon "Replaced" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Unchanged") (PCon "Unchanged")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "DepChange")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Added") () (ELit (LString "Added"))) (arm (PCon "Replaced" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Replaced ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Unchanged") () (ELit (LString "Unchanged")))))))
-(DData Public "DepEditFault" () ((variant "DuplicateKey" (ConPos (TyApp (TyCon "List") (TyCon "Int")))) (variant "BadValue" (ConPos)) (variant "BadKey" (ConPos)) (variant "ReaderFault" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "DepEditFault")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DuplicateKey" (PVar "$der$a0")) (PCon "DuplicateKey" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "BadValue") (PCon "BadValue")) () (EVar "True")) (arm (PTuple (PCon "BadKey") (PCon "BadKey")) () (EVar "True")) (arm (PTuple (PCon "ReaderFault") (PCon "ReaderFault")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "DepEditFault")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DuplicateKey" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "DuplicateKey ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "BadValue") () (ELit (LString "BadValue"))) (arm (PCon "BadKey") () (ELit (LString "BadKey"))) (arm (PCon "ReaderFault") () (ELit (LString "ReaderFault")))))))
+(DData Public "DepEditFault" () ((variant "DuplicateKey" (ConPos (TyApp (TyCon "List") (TyCon "Int")))) (variant "BadValue" (ConPos)) (variant "BadKey" (ConPos)) (variant "ReaderFault" (ConPos)) (variant "TailAfterValue" (ConPos (TyCon "Int") (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "DepEditFault")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DuplicateKey" (PVar "$der$a0")) (PCon "DuplicateKey" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "BadValue") (PCon "BadValue")) () (EVar "True")) (arm (PTuple (PCon "BadKey") (PCon "BadKey")) () (EVar "True")) (arm (PTuple (PCon "ReaderFault") (PCon "ReaderFault")) () (EVar "True")) (arm (PTuple (PCon "TailAfterValue" (PVar "$der$a0") (PVar "$der$a1")) (PCon "TailAfterValue" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "DepEditFault")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DuplicateKey" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "DuplicateKey ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "BadValue") () (ELit (LString "BadValue"))) (arm (PCon "BadKey") () (ELit (LString "BadKey"))) (arm (PCon "ReaderFault") () (ELit (LString "ReaderFault"))) (arm (PCon "TailAfterValue" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "TailAfterValue ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
 (DData Public "NewDep" () ((variant "NewDep" (ConNamed (field "ndName" (TyCon "String")) (field "ndValue" (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "NewDep")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "NewDep" ((rf "ndName" (PVar "$der$a0")) (rf "ndValue" (PVar "$der$a1"))) false) (PRec "NewDep" ((rf "ndName" (PVar "$der$b0")) (rf "ndValue" (PVar "$der$b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
 (DImpl true "Debug" ((TyCon "NewDep")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "NewDep" ((rf "ndName" (PVar "$der$a0")) (rf "ndValue" (PVar "$der$a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "NewDep {")) (ELit (LString " ndName = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", ndValue = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString " }"))))))))
@@ -1476,11 +1477,11 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "refusesEdit" (TyFun (TyCon "String") (TyFun (TyCon "DepLine") (TyCon "Bool"))))
 (DFunDef false "refusesEdit" ((PVar "key") (PVar "d")) (EMatch (EFieldAccess (EVar "d") "dlSource") (arm (PCon "BadSource" (PCon "TableHeader")) () (EVar "True")) (arm (PCon "BadSource" (PCon "OtherSpelling")) () (EVar "True")) (arm (PCon "BadSource" (PCon "QuotedName" PWild)) () (EVar "True")) (arm (PCon "BadSource" (PCon "NoEquals")) () (EVar "True")) (arm (PCon "BadSource" PWild) () (EBinOp "/=" (EFieldAccess (EVar "d") "dlName") (EVar "key"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "writtenOver" (TyFun (TyCon "DepEdit") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "DepEditFault")) (TyCon "DepEdit")))))
-(DFunDef false "writtenOver" ((PVar "edit") (PVar "ls")) (EIf (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "edit") "deChange") (EVar "Unchanged")) (EApp (EVar "leavesTail") (EApp (EApp (EVar "lineAt") (EFieldAccess (EVar "edit") "deLine")) (EVar "ls")))) (EApp (EVar "Err") (EVar "ReaderFault")) (EApp (EVar "Ok") (EVar "edit"))))
+(DFunDef false "writtenOver" ((PVar "edit") (PVar "ls")) (EIf (EBinOp "==" (EFieldAccess (EVar "edit") "deChange") (EVar "Unchanged")) (EApp (EVar "Ok") (EVar "edit")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "tailOf") (EApp (EApp (EVar "lineAt") (EFieldAccess (EVar "edit") "deLine")) (EVar "ls"))) (arm (PCon "Some" (PVar "t")) () (EApp (EVar "Err") (EApp (EApp (EVar "TailAfterValue") (EFieldAccess (EVar "edit") "deLine")) (EVar "t")))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "edit")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "lineAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "lineAt" ((PVar "n") (PVar "ls")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit (LString ""))) (clause ((PVar "i") (PCons (PVar "l") (PVar "rest"))) (EIf (EBinOp "==" (EVar "i") (EVar "n")) (EVar "l") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LInt 1))) (EVar "ls"))))
-(DTypeSig false "leavesTail" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "leavesTail" ((PVar "line")) (EMatch (EApp (EVar "valueParts") (EVar "line")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PTuple PWild PWild (PVar "tail"))) () (EBlock (DoLet false false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "tail"))) (DoExpr (EBinOp "&&" (EBinOp "/=" (EVar "t") (ELit (LString ""))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "#"))) (EVar "t")))))))))
+(DTypeSig false "tailOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "tailOf" ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "valueParts") (EVar "line"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild PWild (PVar "tail")) () (ELet false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "tail")) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "t") (ELit (LString ""))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "#"))) (EVar "t")))) (EApp (EVar "Some") (EVar "t")) (EVar "None"))))))))
 (DTypeSig false "replaceValue" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepLine") (TyCon "DepEdit")))))))
 (DFunDef false "replaceValue" ((PVar "bom") (PVar "text") (PVar "body") (PVar "value") (PVar "d")) (EIf (EBinOp "&&" (EApp (EVar "isGoodSource") (EFieldAccess (EVar "d") "dlSource")) (EBinOp "==" (EFieldAccess (EVar "d") "dlPath") (EVar "value"))) (ERecordCreate "DepEdit" ((fa "deText" (EVar "text")) (fa "deLine" (EFieldAccess (EVar "d") "dlLine")) (fa "deChange" (EVar "Unchanged")))) (ERecordCreate "DepEdit" ((fa "deText" (EBinOp "++" (EVar "bom") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EApp (EVar "mapLine") (EFieldAccess (EVar "d") "dlLine")) (EApp (EVar "writeValue") (EVar "value"))) (EApp (EVar "splitNl") (EVar "body")))))) (fa "deLine" (EFieldAccess (EVar "d") "dlLine")) (fa "deChange" (EApp (EVar "Replaced") (EFieldAccess (EVar "d") "dlPath")))))))
 (DTypeSig false "isGoodSource" (TyFun (TyCon "DepSource") (TyCon "Bool")))
@@ -1760,9 +1761,9 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DData Public "DepChange" () ((variant "Added" (ConPos)) (variant "Replaced" (ConPos (TyCon "String"))) (variant "Unchanged" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "DepChange")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Added") (PCon "Added")) () (EVar "True")) (arm (PTuple (PCon "Replaced" (PVar "$der$a0")) (PCon "Replaced" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Unchanged") (PCon "Unchanged")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "DepChange")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Added") () (ELit (LString "Added"))) (arm (PCon "Replaced" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Replaced ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Unchanged") () (ELit (LString "Unchanged")))))))
-(DData Public "DepEditFault" () ((variant "DuplicateKey" (ConPos (TyApp (TyCon "List") (TyCon "Int")))) (variant "BadValue" (ConPos)) (variant "BadKey" (ConPos)) (variant "ReaderFault" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "DepEditFault")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DuplicateKey" (PVar "$der$a0")) (PCon "DuplicateKey" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "BadValue") (PCon "BadValue")) () (EVar "True")) (arm (PTuple (PCon "BadKey") (PCon "BadKey")) () (EVar "True")) (arm (PTuple (PCon "ReaderFault") (PCon "ReaderFault")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "DepEditFault")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DuplicateKey" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "DuplicateKey ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "BadValue") () (ELit (LString "BadValue"))) (arm (PCon "BadKey") () (ELit (LString "BadKey"))) (arm (PCon "ReaderFault") () (ELit (LString "ReaderFault")))))))
+(DData Public "DepEditFault" () ((variant "DuplicateKey" (ConPos (TyApp (TyCon "List") (TyCon "Int")))) (variant "BadValue" (ConPos)) (variant "BadKey" (ConPos)) (variant "ReaderFault" (ConPos)) (variant "TailAfterValue" (ConPos (TyCon "Int") (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "DepEditFault")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DuplicateKey" (PVar "$der$a0")) (PCon "DuplicateKey" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "BadValue") (PCon "BadValue")) () (EVar "True")) (arm (PTuple (PCon "BadKey") (PCon "BadKey")) () (EVar "True")) (arm (PTuple (PCon "ReaderFault") (PCon "ReaderFault")) () (EVar "True")) (arm (PTuple (PCon "TailAfterValue" (PVar "$der$a0") (PVar "$der$a1")) (PCon "TailAfterValue" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "DepEditFault")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DuplicateKey" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "DuplicateKey ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "BadValue") () (ELit (LString "BadValue"))) (arm (PCon "BadKey") () (ELit (LString "BadKey"))) (arm (PCon "ReaderFault") () (ELit (LString "ReaderFault"))) (arm (PCon "TailAfterValue" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "TailAfterValue ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
 (DData Public "NewDep" () ((variant "NewDep" (ConNamed (field "ndName" (TyCon "String")) (field "ndValue" (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "NewDep")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "NewDep" ((rf "ndName" (PVar "$der$a0")) (rf "ndValue" (PVar "$der$a1"))) false) (PRec "NewDep" ((rf "ndName" (PVar "$der$b0")) (rf "ndValue" (PVar "$der$b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
 (DImpl true "Debug" ((TyCon "NewDep")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "NewDep" ((rf "ndName" (PVar "$der$a0")) (rf "ndValue" (PVar "$der$a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "NewDep {")) (ELit (LString " ndName = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", ndValue = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString " }"))))))))
@@ -1775,11 +1776,11 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "refusesEdit" (TyFun (TyCon "String") (TyFun (TyCon "DepLine") (TyCon "Bool"))))
 (DFunDef false "refusesEdit" ((PVar "key") (PVar "d")) (EMatch (EFieldAccess (EVar "d") "dlSource") (arm (PCon "BadSource" (PCon "TableHeader")) () (EVar "True")) (arm (PCon "BadSource" (PCon "OtherSpelling")) () (EVar "True")) (arm (PCon "BadSource" (PCon "QuotedName" PWild)) () (EVar "True")) (arm (PCon "BadSource" (PCon "NoEquals")) () (EVar "True")) (arm (PCon "BadSource" PWild) () (EBinOp "/=" (EFieldAccess (EVar "d") "dlName") (EVar "key"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "writtenOver" (TyFun (TyCon "DepEdit") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "DepEditFault")) (TyCon "DepEdit")))))
-(DFunDef false "writtenOver" ((PVar "edit") (PVar "ls")) (EIf (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "edit") "deChange") (EVar "Unchanged")) (EApp (EVar "leavesTail") (EApp (EApp (EVar "lineAt") (EFieldAccess (EVar "edit") "deLine")) (EVar "ls")))) (EApp (EVar "Err") (EVar "ReaderFault")) (EApp (EVar "Ok") (EVar "edit"))))
+(DFunDef false "writtenOver" ((PVar "edit") (PVar "ls")) (EIf (EBinOp "==" (EFieldAccess (EVar "edit") "deChange") (EVar "Unchanged")) (EApp (EVar "Ok") (EVar "edit")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "tailOf") (EApp (EApp (EVar "lineAt") (EFieldAccess (EVar "edit") "deLine")) (EVar "ls"))) (arm (PCon "Some" (PVar "t")) () (EApp (EVar "Err") (EApp (EApp (EVar "TailAfterValue") (EFieldAccess (EVar "edit") "deLine")) (EVar "t")))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "edit")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "lineAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "lineAt" ((PVar "n") (PVar "ls")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit (LString ""))) (clause ((PVar "i") (PCons (PVar "l") (PVar "rest"))) (EIf (EBinOp "==" (EVar "i") (EVar "n")) (EVar "l") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LInt 1))) (EVar "ls"))))
-(DTypeSig false "leavesTail" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "leavesTail" ((PVar "line")) (EMatch (EApp (EVar "valueParts") (EVar "line")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PTuple PWild PWild (PVar "tail"))) () (EBlock (DoLet false false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "tail"))) (DoExpr (EBinOp "&&" (EBinOp "/=" (EVar "t") (ELit (LString ""))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "#"))) (EVar "t")))))))))
+(DTypeSig false "tailOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "tailOf" ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "valueParts") (EVar "line"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild PWild (PVar "tail")) () (ELet false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "tail")) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "t") (ELit (LString ""))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "#"))) (EVar "t")))) (EApp (EVar "Some") (EVar "t")) (EVar "None"))))))))
 (DTypeSig false "replaceValue" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepLine") (TyCon "DepEdit")))))))
 (DFunDef false "replaceValue" ((PVar "bom") (PVar "text") (PVar "body") (PVar "value") (PVar "d")) (EIf (EBinOp "&&" (EApp (EVar "isGoodSource") (EFieldAccess (EVar "d") "dlSource")) (EBinOp "==" (EFieldAccess (EVar "d") "dlPath") (EVar "value"))) (ERecordCreate "DepEdit" ((fa "deText" (EVar "text")) (fa "deLine" (EFieldAccess (EVar "d") "dlLine")) (fa "deChange" (EVar "Unchanged")))) (ERecordCreate "DepEdit" ((fa "deText" (EBinOp "++" (EVar "bom") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EApp (EVar "mapLine") (EFieldAccess (EVar "d") "dlLine")) (EApp (EVar "writeValue") (EVar "value"))) (EApp (EVar "splitNl") (EVar "body")))))) (fa "deLine" (EFieldAccess (EVar "d") "dlLine")) (fa "deChange" (EApp (EVar "Replaced") (EFieldAccess (EVar "d") "dlPath")))))))
 (DTypeSig false "isGoodSource" (TyFun (TyCon "DepSource") (TyCon "Bool")))

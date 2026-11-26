@@ -502,10 +502,11 @@ medaka fetch: nothing to fetch.
 Only the one line of the manifest changes, and every other byte of the file stays. A
 line that `medaka add` would write and the project would then refuse is not kept: when
 the fault is at the line, or when the project had no fault before and has one now (the
-package's own manifest is refused, or it needs a name at a second source), the manifest
-is put back exactly as it was, the fault is printed as `medaka check` prints it, and the
-exit code is 1. A project that already had a fault keeps the new line and exits 1 while
-the fault stays. A ref that names nothing is refused before anything is fetched:
+package's own manifest is refused, it needs a name at a second source, or a package it
+declares in turn is refused once `add` has fetched it), the manifest is put back exactly
+as it was, the fault is printed as `medaka check` prints it, and the exit code is 1; what
+`add` fetched on the way stays in the cache. A project that already had a fault keeps the
+new line and exits 1 while the fault stays. A ref that names nothing is refused before anything is fetched:
 
 ```
 $ cd ..
@@ -529,14 +530,18 @@ already holds it, so a mistyped URL is refused here and not on the next machine.
 and what each says. `medaka add` never creates a manifest. In a directory with no
 `medaka.toml` above it, it says so and points at `medaka new`.
 
-While it writes the line, `add` holds a lock, the directory `medaka.toml.lock` beside the
-manifest, so that two `add`s in one project cannot lose each other's line. The second is
-refused and writes nothing; an `add` that was killed leaves the lock, and the message
-says which directory to delete:
+While it writes the line and fills the cache, `add` holds a lock, the directory
+`medaka.toml.lock` beside the manifest, so that two `add`s in one project cannot lose
+each other's line. The second is refused before it touches the network and writes
+nothing; an `add` that was killed leaves the lock, and the message says which directory
+to remove and how:
 
 ```
-medaka add: another medaka add is writing /home/ada/reports/medaka.toml; if none is running, delete /home/ada/reports/medaka.toml.lock
+medaka add: another medaka add is writing /home/ada/reports/medaka.toml; if none is running, remove /home/ada/reports/medaka.toml.lock with rmdir /home/ada/reports/medaka.toml.lock
 ```
+
+An `add` killed by a signal can also leave a `.fetch@XXXXXXXX` directory under
+`<cache>/pkg`, as a killed fetch does (see below); it is safe to remove, and so is the lock.
 
 ### Where the copies live
 
@@ -549,8 +554,8 @@ repository is a plain file there, holding the text of the link's target, so an e
 never reads anything outside itself. It is made in a scratch directory and renamed into
 place, so a fetch that is interrupted leaves no half-made entry, and it is never
 changed afterwards. A fetch that is killed outright can leave its scratch directory,
-`<cache>/pkg/.fetch@XXXXXXXX`, which nothing reads as an entry and which is safe to
-delete. Every project on the machine that asks for the same commit uses the same
+`<cache>/pkg/.fetch@XXXXXXXX` (a `medaka add` killed the same way can too), which
+nothing reads as an entry and which is safe to delete. Every project on the machine that asks for the same commit uses the same
 directory. A directory with nothing in it where an entry belongs counts as not fetched,
 and `medaka fetch` fills it.
 

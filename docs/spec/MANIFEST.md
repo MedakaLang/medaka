@@ -406,8 +406,8 @@ graph again, because a fetched package may declare git lines of its own, until n
 lacking. Each entry is made in a scratch directory under `<cache>/pkg`, checked out at
 the commit, verified (the checked-out `HEAD` must equal the pin), stripped of `.git` and
 renamed into place, so a half-fetched entry is never visible. A fetch that is killed
-may leave its scratch directory, `<cache>/pkg/.fetch@XXXXXXXX`, which is safe to delete
-and is never read as an entry. A fetch that fails leaves no `<cache>/pkg/<repo>`
+may leave its scratch directory, `<cache>/pkg/.fetch@XXXXXXXX` (so may a `medaka add`
+killed the same way), which is safe to delete and is never read as an entry. A fetch that fails leaves no `<cache>/pkg/<repo>`
 directory that holds no entry. A repository's symlinks are checked out as plain files
 (`core.symlinks=false`). An entry that another
 `medaka fetch` made in the meantime counts as fetched. A commit that is not the tip of
@@ -652,20 +652,17 @@ medaka add: a dependency is declared twice in <dir>/app/medaka.toml (lines 7 8):
 medaka add: nothing was written
 ```
 
-When the line with the tail is what the graph reads without a fault (`json5 = "./ok" junk`
-with `./ok` a directory), `add` says why itself:
+The refusal of a line with a tail names that line and the tail, whatever else the project
+has (an entry not fetched yet, or a fault elsewhere, is not said). `json5 = "./ok" junk`:
 
 ```
-medaka add: the line of `json5` in <dir>/app/medaka.toml has text after its value that is not a comment; edit it by hand
-medaka add: nothing was written
+medaka add: the line of `json5` in <dir>/app/medaka.toml:5 has text after its value (`junk`); delete it or correct the line, then run medaka add again
 ```
 
-and when the graph does fault the line (`json5 = "a\"b" # keep` names the directory `a\`,
-which does not exist) the fault `check` prints for it comes first:
+and `json5 = "a\"b" # keep`:
 
 ```
-<dir>/app/medaka.toml:5: dependency `json5` names a directory that does not exist: `a\` (as written), `<dir>/app/a\` (resolved).
-medaka add: nothing was written
+medaka add: the line of `json5` in <dir>/app/medaka.toml:5 has text after its value (`b" # keep`); delete it or correct the line, then run medaka add again
 ```
 
 **What it says.** Once the line is in the manifest and stays there, `add` says which of
@@ -698,9 +695,9 @@ The resolved commit is printed before the line is written, and it is the commit 
 named at the remote when `add` ran; an annotated tag `v1.1.0` is written as the commit it
 tags, not as the tag's own object.
 
-**The graph judges the line.** After the write, the project's package graph is read as
-`check` reads it, and the manifest is put back to the bytes it had, with the fault
-printed as `check` prints it and exit code 1, in two cases:
+**The graph judges the line.** After the write, and again once the cache is filled, the
+project's package graph is read as `check` reads it, and the manifest is put back to the
+bytes it had, with the fault printed as `check` prints it and exit code 1, in two cases:
 
 - a fault is at the line `add` wrote, such as a key the stdlib or the project owns (I3)
   (text for a package named `list`);
@@ -729,9 +726,22 @@ holds `nowhere = "../nowhere"`):
 <dir>/app/medaka.toml:7: dependency `nowhere` names a directory that does not exist: `../nowhere` (as written), `<dir>/app/../nowhere` (resolved).
 ```
 
-One fault is only seen after the cache is filled: a package whose dependencies are not
-fetched yet may declare a fault that appears when they are, and `add` has by then kept
-the line. The fill prints it and exits 1; the line stays.
+Some faults are only seen after the cache is filled: a package whose dependencies are not
+fetched yet may declare a fault that appears when they are. The line is written, judged
+and kept for the moment, and the fill, which still runs under the lock, fetches the
+entries and prints the fault it then finds; the graph is judged a second time, and the
+manifest is put back by the same two rules, a fault at the line, or a project that had
+none before and has one now. The entries the fill fetched stay in the cache. A project
+that already had a fault keeps the line, the fill's fault is printed and the exit code is
+1 (`p` declares the git dependency `q`, whose own manifest declares `list = "./x"`, in a
+project that had no fault; the manifest is byte for byte as it was, the fault is
+printed once, and `q` is in the cache):
+
+```
+<cache>/pkg/q/628642c1d84be24b1e357186956d6120fe4f0241/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either. Rename the key: the key is the name imports use (`mylib = "./x"`).
+<cache>/pkg/q/628642c1d84be24b1e357186956d6120fe4f0241/medaka.toml:5: dependency `list` names a directory that does not exist: `./x` (as written), `<cache>/pkg/q/628642c1d84be24b1e357186956d6120fe4f0241/./x` (resolved).
+medaka add: the line was rejected and has been taken back
+```
 
 **Then the cache is filled.** `add` fetches the one entry it names, then fetches what the
 project's graph still lacks, in the loop of `medaka fetch`, because the package may
@@ -752,19 +762,23 @@ wrote are on stdout; refusals and faults are on stderr.
 
 **The write.** `add` makes the directory `<manifest>.lock` (`medaka.toml.lock` beside the
 manifest) before it reads the manifest, with the runtime's `makeDir`, which fails when the
-path exists, and removes it when the edit has been judged and before the cache is filled.
-The directory is the lock: of two `add`s in one project, one makes it and the other is
-refused at once and writes nothing, so two `add`s never lose a line. An `add` that was
-killed leaves the lock, as `git` leaves `index.lock`; the message says so, and the user
-deletes the directory (text from a project whose lock was left):
+path exists, and removes it when the cache is filled and the graph judged the second time,
+or on any path that stops earlier. The directory is the lock: of two `add`s in one
+project, one makes it and the other is refused at once and writes nothing, so two `add`s
+never lose a line. The refusal is made as soon as the project's manifest is found, before
+the refs are listed or anything is fetched, so a lock left in place costs no network work.
+An `add` that was killed leaves the lock, as `git` leaves `index.lock`; the message names
+it as a directory and the command that removes it (the path is quoted when it has a
+space), and the user removes it (text from a project whose lock was left):
 
 ```
-medaka add: another medaka add is writing <dir>/app/medaka.toml; if none is running, delete <dir>/app/medaka.toml.lock
+medaka add: another medaka add is writing <dir>/app/medaka.toml; if none is running, remove <dir>/app/medaka.toml.lock with rmdir <dir>/app/medaka.toml.lock
 ```
 
-The commit has been resolved and fetched by then (the line `medaka add: <url> at <commit>`
-is already on stdout), and nothing was written. A symlinked manifest has its lock beside
-the file it points to. The new text goes to a file made beside the manifest, at the
+Nothing was written and no `git` ran. An `add` killed by a signal can leave the lock, and
+a `.fetch@XXXXXXXX` directory under `<cache>/pkg` (the scratch repository of `ls-remote` or
+of a fetch); both are safe to remove, and `add` installs no signal handler to remove them.
+A symlinked manifest has its lock beside the file it points to. The new text goes to a file made beside the manifest, at the
 manifest's own mode, and is renamed over it, so the manifest is the old text or the new
 and never part of either. A symlinked manifest is written through. The manifest is read
 again just before the rename, and one that changed since `add` read it, which only a
