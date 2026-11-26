@@ -509,7 +509,7 @@ headFindings : Reader ->
   (String, Loc, List Pat, Expr) ->
   List Finding
 headFindings rd defs fallback (name, site, ps, _) =
-  let ds = M.findWithDefault [] name defs
+  let ds = M.getOr [] name defs
   match findMap ((Def l _ _ calls) => if l == site then Some calls else None) ds
     Some calls => match paramProbes rd (Some name) ps calls
       [] => []

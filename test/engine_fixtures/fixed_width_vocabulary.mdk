@@ -15,7 +15,7 @@ import u8 as U8
 import u16 as U16
 import u32 as U32
 import bytes as B
-import hash_map.{fromList, findWithDefault}
+import hash_map.{fromList, getOr}
 
 main =
   println "conversions"
@@ -109,10 +109,10 @@ main =
   let m =
     fromList [(4294967295 : U32, "max"), (2147483648, "2^31"), (0, "zero")]
   println [
-    findWithDefault "absent" 4294967295 m,
-    findWithDefault "absent" (U32.truncate (-1)) m,
-    findWithDefault "absent" 2147483648 m,
-    findWithDefault "absent" 1 m,
+    getOr "absent" 4294967295 m,
+    getOr "absent" (U32.truncate (-1)) m,
+    getOr "absent" 2147483648 m,
+    getOr "absent" 1 m,
   ]
   println "int bystander"
   println [

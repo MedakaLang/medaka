@@ -82,7 +82,7 @@ import support.util.{
   isNonEmptyL,
 }
 import string.{trimAscii, split}
-import hash_map.{HashMap, new, setInPlace, has, findWithDefault, entries}
+import hash_map.{HashMap, new, setInPlace, has, getOr, entries}
 import list.{sortBy, reverse, nub, lookup}
 import path.{basename}
 import fs.{mkdirAll}
@@ -891,7 +891,7 @@ rowModule r = r.ixrModule
 groupInto : List IndexRow -> HashMap String (List IndexRow) -> Unit
 groupInto [] _ = ()
 groupInto (r :: rest) m =
-  setInPlace r.ixrName (r :: findWithDefault [] r.ixrName m) m
+  setInPlace r.ixrName (r :: getOr [] r.ixrName m) m
   groupInto rest m
 
 sortedUnique : List String -> List String
@@ -906,7 +906,7 @@ dropRepeats (a :: b :: rest) =
 
 scopeNamed : IndexScope -> Ns -> String -> List IndexRow
 scopeNamed s ns name =
-  filterList (r => rowNs r.ixrKind == ns) (findWithDefault [] name s.ixsByName)
+  filterList (r => rowNs r.ixrKind == ns) (getOr [] name s.ixsByName)
 
 -- Which set of an index's rows a question is about: the project's (every root
 -- of the run), the stdlib's, or those of the one project root named.
@@ -1332,7 +1332,7 @@ localModOfKey key = match readQuery "" key
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpCursor" false) (mem "renderSExp" false) (mem "atomText" false) (mem "cursorOf" false) (mem "cursorFailed" false) (mem "cursorAtEnd" false) (mem "cursorOpen" false) (mem "cursorClose" false) (mem "cursorInt" false) (mem "cursorAtom" false) (mem "cursorChar" false) (mem "cursorList" false) (mem "cursorPeek" false) (mem "cursorAdvance" false) (mem "cursorFail" false) (mem "cursorSkipText" false) (mem "isCloseByte" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false) (mem "anyList" false) (mem "allList" false) (mem "startsWith" false) (mem "insertNames" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "split" false))))
-(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false) (mem "entries" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "getOr" false) (mem "entries" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "reverse" false) (mem "nub" false) (mem "lookup" false))))
 (DUse false (UseGroup ("path") ((mem "basename" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
@@ -1529,7 +1529,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "rowModule" ((PVar "r")) (EFieldAccess (EVar "r") "ixrModule"))
 (DTypeSig false "groupInto" (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow"))) (TyCon "Unit"))))
 (DFunDef false "groupInto" ((PList) PWild) (ELit LUnit))
-(DFunDef false "groupInto" ((PCons (PVar "r") (PVar "rest")) (PVar "m")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EFieldAccess (EVar "r") "ixrName")) (EBinOp "::" (EVar "r") (EApp (EApp (EApp (EVar "findWithDefault") (EListLit)) (EFieldAccess (EVar "r") "ixrName")) (EVar "m")))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "groupInto") (EVar "rest")) (EVar "m")))))
+(DFunDef false "groupInto" ((PCons (PVar "r") (PVar "rest")) (PVar "m")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EFieldAccess (EVar "r") "ixrName")) (EBinOp "::" (EVar "r") (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EFieldAccess (EVar "r") "ixrName")) (EVar "m")))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "groupInto") (EVar "rest")) (EVar "m")))))
 (DTypeSig false "sortedUnique" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "sortedUnique" ((PVar "xs")) (EApp (EVar "dropRepeats") (EApp (EApp (EVar "sortBy") (EVar "stringCompare")) (EVar "xs"))))
 (DTypeSig false "dropRepeats" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -1537,7 +1537,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "dropRepeats" ((PList (PVar "x"))) (EListLit (EVar "x")))
 (DFunDef false "dropRepeats" ((PCons (PVar "a") (PCons (PVar "b") (PVar "rest")))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (EApp (EVar "dropRepeats") (EBinOp "::" (EVar "b") (EVar "rest"))) (EBinOp "::" (EVar "a") (EApp (EVar "dropRepeats") (EBinOp "::" (EVar "b") (EVar "rest"))))))
 (DTypeSig false "scopeNamed" (TyFun (TyCon "IndexScope") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow"))))))
-(DFunDef false "scopeNamed" ((PVar "s") (PVar "ns") (PVar "name")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "==" (EApp (EVar "rowNs") (EFieldAccess (EVar "r") "ixrKind")) (EVar "ns")))) (EApp (EApp (EApp (EVar "findWithDefault") (EListLit)) (EVar "name")) (EFieldAccess (EVar "s") "ixsByName"))))
+(DFunDef false "scopeNamed" ((PVar "s") (PVar "ns") (PVar "name")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "==" (EApp (EVar "rowNs") (EFieldAccess (EVar "r") "ixrKind")) (EVar "ns")))) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "name")) (EFieldAccess (EVar "s") "ixsByName"))))
 (DData Private "Scope" () ((variant "ProjectScope" (ConPos)) (variant "StdlibScope" (ConPos)) (variant "RootScope" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "Scope")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "ProjectScope") (PCon "ProjectScope")) () (EVar "True")) (arm (PTuple (PCon "StdlibScope") (PCon "StdlibScope")) () (EVar "True")) (arm (PTuple (PCon "RootScope" (PVar "$der$a0")) (PCon "RootScope" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DTypeSig false "scopeOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Scope") (TyCon "IndexScope"))))
@@ -1678,7 +1678,7 @@ localModOfKey key = match readQuery "" key
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpCursor" false) (mem "renderSExp" false) (mem "atomText" false) (mem "cursorOf" false) (mem "cursorFailed" false) (mem "cursorAtEnd" false) (mem "cursorOpen" false) (mem "cursorClose" false) (mem "cursorInt" false) (mem "cursorAtom" false) (mem "cursorChar" false) (mem "cursorList" false) (mem "cursorPeek" false) (mem "cursorAdvance" false) (mem "cursorFail" false) (mem "cursorSkipText" false) (mem "isCloseByte" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false) (mem "anyList" false) (mem "allList" false) (mem "startsWith" false) (mem "insertNames" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "split" false))))
-(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false) (mem "entries" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "getOr" false) (mem "entries" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "reverse" false) (mem "nub" false) (mem "lookup" false))))
 (DUse false (UseGroup ("path") ((mem "basename" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
@@ -1875,7 +1875,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "rowModule" ((PVar "r")) (EFieldAccess (EVar "r") "ixrModule"))
 (DTypeSig false "groupInto" (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow"))) (TyCon "Unit"))))
 (DFunDef false "groupInto" ((PList) PWild) (ELit LUnit))
-(DFunDef false "groupInto" ((PCons (PVar "r") (PVar "rest")) (PVar "m")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EFieldAccess (EVar "r") "ixrName")) (EBinOp "::" (EVar "r") (EApp (EApp (EApp (EVar "findWithDefault") (EListLit)) (EFieldAccess (EVar "r") "ixrName")) (EVar "m")))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "groupInto") (EVar "rest")) (EVar "m")))))
+(DFunDef false "groupInto" ((PCons (PVar "r") (PVar "rest")) (PVar "m")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EFieldAccess (EVar "r") "ixrName")) (EBinOp "::" (EVar "r") (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EFieldAccess (EVar "r") "ixrName")) (EVar "m")))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "groupInto") (EVar "rest")) (EVar "m")))))
 (DTypeSig false "sortedUnique" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "sortedUnique" ((PVar "xs")) (EApp (EVar "dropRepeats") (EApp (EApp (EVar "sortBy") (EVar "stringCompare")) (EVar "xs"))))
 (DTypeSig false "dropRepeats" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -1883,7 +1883,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "dropRepeats" ((PList (PVar "x"))) (EListLit (EVar "x")))
 (DFunDef false "dropRepeats" ((PCons (PVar "a") (PCons (PVar "b") (PVar "rest")))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (EApp (EVar "dropRepeats") (EBinOp "::" (EVar "b") (EVar "rest"))) (EBinOp "::" (EVar "a") (EApp (EVar "dropRepeats") (EBinOp "::" (EVar "b") (EVar "rest"))))))
 (DTypeSig false "scopeNamed" (TyFun (TyCon "IndexScope") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow"))))))
-(DFunDef false "scopeNamed" ((PVar "s") (PVar "ns") (PVar "name")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "==" (EApp (EVar "rowNs") (EFieldAccess (EVar "r") "ixrKind")) (EVar "ns")))) (EApp (EApp (EApp (EVar "findWithDefault") (EListLit)) (EVar "name")) (EFieldAccess (EVar "s") "ixsByName"))))
+(DFunDef false "scopeNamed" ((PVar "s") (PVar "ns") (PVar "name")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "==" (EApp (EVar "rowNs") (EFieldAccess (EVar "r") "ixrKind")) (EVar "ns")))) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "name")) (EFieldAccess (EVar "s") "ixsByName"))))
 (DData Private "Scope" () ((variant "ProjectScope" (ConPos)) (variant "StdlibScope" (ConPos)) (variant "RootScope" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "Scope")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "ProjectScope") (PCon "ProjectScope")) () (EVar "True")) (arm (PTuple (PCon "StdlibScope") (PCon "StdlibScope")) () (EVar "True")) (arm (PTuple (PCon "RootScope" (PVar "$der$a0")) (PCon "RootScope" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DTypeSig false "scopeOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Scope") (TyCon "IndexScope"))))

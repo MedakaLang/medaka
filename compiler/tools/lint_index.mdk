@@ -78,7 +78,7 @@ import support.util.{
   isNonEmptyL,
 }
 import string.{trimAscii, split}
-import hash_map.{HashMap, new, setInPlace, has, findWithDefault, entries}
+import hash_map.{HashMap, new, setInPlace, has, getOr, entries}
 import list.{sortBy, reverse, nub, lookup}
 import path.{basename}
 import fs.{mkdirAll}
@@ -887,7 +887,7 @@ rowModule r = r.ixrModule
 groupInto : List IndexRow -> HashMap String (List IndexRow) -> Unit
 groupInto [] _ = ()
 groupInto (r :: rest) m =
-  setInPlace r.ixrName (r :: findWithDefault [] r.ixrName m) m
+  setInPlace r.ixrName (r :: getOr [] r.ixrName m) m
   groupInto rest m
 
 sortedUnique : List String -> List String
@@ -902,7 +902,7 @@ dropRepeats (a :: b :: rest) =
 
 scopeNamed : IndexScope -> Ns -> String -> List IndexRow
 scopeNamed s ns name =
-  filterList (r => rowNs r.ixrKind == ns) (findWithDefault [] name s.ixsByName)
+  filterList (r => rowNs r.ixrKind == ns) (getOr [] name s.ixsByName)
 
 -- Which set of an index's rows a question is about: the project's (every root
 -- of the run), the stdlib's, or those of the one project root named.

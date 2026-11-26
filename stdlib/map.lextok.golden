@@ -1514,7 +1514,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "findWithDefault"
+IDENT "getOr"
 COLON
 UPPER "Ord"
 IDENT "k"
@@ -1529,7 +1529,7 @@ IDENT "v"
 ARROW
 IDENT "v"
 NEWLINE
-IDENT "findWithDefault"
+IDENT "getOr"
 IDENT "d"
 IDENT "k"
 IDENT "m"

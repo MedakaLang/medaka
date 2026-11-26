@@ -7,7 +7,7 @@ running doctests in stdlib/hash_map.mdk
   ok   stdlib/hash_map.mdk:105: get 2 (fromList [(1, 10), (2, 20)])
   ok   stdlib/hash_map.mdk:107: get 9 (fromList [(1, 10), (2, 20)])
   ok   stdlib/hash_map.mdk:117: has 2 (fromList [(1, 10), (2, 20)])
-  ok   stdlib/hash_map.mdk:125: findWithDefault 0 9 (fromList [(1, 10)])
+  ok   stdlib/hash_map.mdk:125: getOr 0 9 (fromList [(1, 10)])
   ok   stdlib/hash_map.mdk:264: entries (fromList [(5, 50)])
   ok   stdlib/hash_map.mdk:273: keys (fromList [(5, 50)])
   ok   stdlib/hash_map.mdk:281: values (fromList [(5, 50)])
