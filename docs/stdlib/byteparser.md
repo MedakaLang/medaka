@@ -503,9 +503,11 @@ a value has one reading. Three refusals, each with its own message:
 byte, and `uvarint: over-long` when the tenth byte is above `0x01`, which
 would put the value past `2^64 - 1`. A failed `uvarint` consumes nothing.
 
-The position in a refusal says which class it is, so classify by it, not
-by the message: truncated reports the end of the input, non-minimal the
-index of the final `0x00` byte, over-long the index of the tenth byte.
+Classify a refusal by its message, not by its position. The position
+separates truncated (the end of the input) from the other two, but
+non-minimal reports the index of the final `0x00` byte and over-long the
+index of the tenth byte, and those coincide when the first nine bytes all
+have the high bit set.
 
 ```medaka
 > runByteParser uvarint (fromU8Array [|172, 2|])

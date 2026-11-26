@@ -1,5 +1,5 @@
 # META
-source_lines=147
+source_lines=148
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the unpadded URL-safe pair in `stdlib/base64.mdk`.
@@ -16,15 +16,16 @@ import base64.{
   encodeUrlSafe,
   encodeUrlSafeUnpadded,
 }
-import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array, toArray}
+import bytes.{Bytes, fromU8Array, toArray}
 import string as S
 import test.{expectAll, expectEqual}
+import u8 as U8
 
 -- # Helpers
 
 -- Each integer reduced to its low byte, so a generated list becomes any byte string.
 toBytes : List Int -> Bytes
-toBytes xs = fromArrayAssumeByteDomain (arrayFromList (map (bitAnd 255) xs))
+toBytes xs = fromU8Array (arrayFromList (map U8.truncate xs))
 
 -- The padding `=` that makes an unpadded string a multiple of four long.
 repad : String -> String
@@ -151,11 +152,12 @@ prop "unpadded decoding agrees with the padded decoder after the last character 
       == asArrays (decodeUrlSafe (repad changed))
 # DESUGAR
 (DUse false (UseGroup ("base64") ((mem "decodeUrlSafe" false) (mem "decodeUrlSafeUnpadded" false) (mem "encodeUrlSafe" false) (mem "encodeUrlSafeUnpadded" false))))
-(DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
+(DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromU8Array" false) (mem "toArray" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
+(DUse false (UseAlias ("u8") "U8"))
 (DTypeSig false "toBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bytes")))
-(DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (EApp (EVar "bitAnd") (ELit (LInt 255)))) (EVar "xs")))))
+(DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromU8Array") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (EVar "U8.truncate")) (EVar "xs")))))
 (DTypeSig false "repad" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "repad" ((PVar "s")) (EBinOp "++" (EVar "s") (EApp (EApp (EVar "S.repeat") (EBinOp "%" (EBinOp "-" (ELit (LInt 4)) (EBinOp "%" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 4)))) (ELit (LInt 4)))) (ELit (LString "=")))))
 (DTypeSig false "asArrays" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int")))))
@@ -178,11 +180,12 @@ prop "unpadded decoding agrees with the padded decoder after the last character 
 (DProp false "unpadded decoding agrees with the padded decoder after the last character changes" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "toBytes") (EVar "xs")))) (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EVar "True") (EBlock (DoLet false false (PVar "changed") (EBinOp "++" (EApp (EApp (EVar "S.take") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s")) (EApp (EVar "alphabetChar") (EVar "k")))) (DoExpr (EBinOp "==" (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (EVar "changed"))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafe") (EApp (EVar "repad") (EVar "changed")))))))))))
 # MARK
 (DUse false (UseGroup ("base64") ((mem "decodeUrlSafe" false) (mem "decodeUrlSafeUnpadded" false) (mem "encodeUrlSafe" false) (mem "encodeUrlSafeUnpadded" false))))
-(DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
+(DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromU8Array" false) (mem "toArray" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
+(DUse false (UseAlias ("u8") "U8"))
 (DTypeSig false "toBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bytes")))
-(DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (EApp (EVar "bitAnd") (ELit (LInt 255)))) (EVar "xs")))))
+(DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromU8Array") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (EVar "U8.truncate")) (EVar "xs")))))
 (DTypeSig false "repad" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "repad" ((PVar "s")) (EBinOp "++" (EVar "s") (EApp (EApp (EVar "S.repeat") (EBinOp "%" (EBinOp "-" (ELit (LInt 4)) (EBinOp "%" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 4)))) (ELit (LInt 4)))) (ELit (LString "=")))))
 (DTypeSig false "asArrays" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int")))))

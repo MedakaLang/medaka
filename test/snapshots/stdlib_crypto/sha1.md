@@ -1,5 +1,5 @@
 # META
-source_lines=231
+source_lines=228
 stages=DESUGAR,MARK
 # SOURCE
 {- | SHA-1 hashing of a byte string (FIPS 180-4 §6.1, RFC 3174).
@@ -36,7 +36,6 @@ stages=DESUGAR,MARK
 -- compression functions over different state widths with different round
 -- constants, and neither can be expressed in terms of the other.
 -- lint-disable-file rule-stdlib-reimpl
--- lint-disable-file rule-duplicate-body
 
 import array.{make, setInPlace}
 import bytes as B
@@ -177,11 +176,6 @@ writeLenGo out offset bitLen i0 = go i0
           out
         go (i + 1)
 
--- The number of bytes in the final, padded region (one block if the tail
--- plus the 0x80 marker plus the 8-byte length fits in 64 bytes, else two).
-padLength : Int -> Int
-padLength tailLen = if tailLen + 1 + 8 <= 64 then 64 else 128
-
 -- Copies `n` bytes of `src` starting at `srcOff` into `dst` starting at
 -- `dstOff`, one byte at a time: the only crossing from the immutable `Bytes`
 -- message into the mutable tail buffer being synthesized, and `n` is at most
@@ -200,7 +194,10 @@ blitBytesIntoMut src srcOff0 dst dstOff0 n0 = go srcOff0 dstOff0 n0
 -- bytes, then the 64-bit big-endian bit length of the WHOLE message.
 buildTail : Bytes -> Int -> Int -> Bytes
 buildTail msg len tailLen =
-  let size = padLength tailLen
+  -- One block if the tail plus the 0x80 marker plus the 8-byte length fits in
+  -- 64 bytes, else two. The rule is the one `crypto.sha256` uses; the two are
+  -- shared only by convention because that file is byte-pinned.
+  let size = if tailLen + 1 + 8 <= 64 then 64 else 128
   let mb = MB.make size
   blitBytesIntoMut msg (len - tailLen) mb 0 tailLen
   MB.setInPlace tailLen (0x80 : U8) mb
@@ -264,12 +261,10 @@ sha1 msg =
 (DFunDef false "processFullBlocks" ((PVar "msg") (PVar "numFull") (PVar "st0") (PVar "blockIdx0")) (ELetGroup ((lgb "go" (clause ((PVar "st") (PVar "blockIdx")) (EIf (EBinOp ">=" (EVar "blockIdx") (EVar "numFull")) (EVar "st") (EBlock (DoLet false false (PVar "base") (EBinOp "*" (EVar "blockIdx") (ELit (LInt 64)))) (DoExpr (EApp (EApp (EVar "go") (EApp (EApp (EVar "compressBlock") (ELam ((PVar "j")) (EApp (EApp (EVar "$core.index") (EVar "msg")) (EBinOp "+" (EVar "base") (EVar "j"))))) (EVar "st"))) (EBinOp "+" (EVar "blockIdx") (ELit (LInt 1)))))))))) (EApp (EApp (EVar "go") (EVar "st0")) (EVar "blockIdx0"))))
 (DTypeSig false "writeLenGo" (TyFun (TyCon "MB.MutBytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit"))))))
 (DFunDef false "writeLenGo" ((PVar "out") (PVar "offset") (PVar "bitLen") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (ELit (LInt 8))) (ELit LUnit) (EBlock (DoLet false false (PVar "shiftAmt") (EBinOp "*" (EBinOp "-" (ELit (LInt 7)) (EVar "i")) (ELit (LInt 8)))) (DoExpr (EApp (EApp (EApp (EVar "MB.setInPlace") (EBinOp "+" (EVar "offset") (EVar "i"))) (EApp (EVar "U8.truncate") (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "shiftRight") (EVar "bitLen")) (EVar "shiftAmt"))) (ELit (LInt 255))))) (EVar "out"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "i0"))))
-(DTypeSig false "padLength" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "padLength" ((PVar "tailLen")) (EIf (EBinOp "<=" (EBinOp "+" (EBinOp "+" (EVar "tailLen") (ELit (LInt 1))) (ELit (LInt 8))) (ELit (LInt 64))) (ELit (LInt 64)) (ELit (LInt 128))))
 (DTypeSig false "blitBytesIntoMut" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "MB.MutBytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))))
 (DFunDef false "blitBytesIntoMut" ((PVar "src") (PVar "srcOff0") (PVar "dst") (PVar "dstOff0") (PVar "n0")) (ELetGroup ((lgb "go" (clause ((PVar "srcOff") (PVar "dstOff") (PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "MB.setInPlace") (EVar "dstOff")) (EApp (EApp (EVar "$core.index") (EVar "src")) (EVar "srcOff"))) (EVar "dst"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "srcOff") (ELit (LInt 1)))) (EBinOp "+" (EVar "dstOff") (ELit (LInt 1)))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "go") (EVar "srcOff0")) (EVar "dstOff0")) (EVar "n0"))))
 (DTypeSig false "buildTail" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bytes")))))
-(DFunDef false "buildTail" ((PVar "msg") (PVar "len") (PVar "tailLen")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "padLength") (EVar "tailLen"))) (DoLet false false (PVar "mb") (EApp (EVar "MB.make") (EVar "size"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "blitBytesIntoMut") (EVar "msg")) (EBinOp "-" (EVar "len") (EVar "tailLen"))) (EVar "mb")) (ELit (LInt 0))) (EVar "tailLen"))) (DoExpr (EApp (EApp (EApp (EVar "MB.setInPlace") (EVar "tailLen")) (EAnnot (ELit (LInt 128)) (TyCon "U8"))) (EVar "mb"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "writeLenGo") (EVar "mb")) (EBinOp "-" (EVar "size") (ELit (LInt 8)))) (EBinOp "*" (EVar "len") (ELit (LInt 8)))) (ELit (LInt 0)))) (DoExpr (EApp (EVar "MB.freeze") (EVar "mb")))))
+(DFunDef false "buildTail" ((PVar "msg") (PVar "len") (PVar "tailLen")) (EBlock (DoLet false false (PVar "size") (EIf (EBinOp "<=" (EBinOp "+" (EBinOp "+" (EVar "tailLen") (ELit (LInt 1))) (ELit (LInt 8))) (ELit (LInt 64))) (ELit (LInt 64)) (ELit (LInt 128)))) (DoLet false false (PVar "mb") (EApp (EVar "MB.make") (EVar "size"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "blitBytesIntoMut") (EVar "msg")) (EBinOp "-" (EVar "len") (EVar "tailLen"))) (EVar "mb")) (ELit (LInt 0))) (EVar "tailLen"))) (DoExpr (EApp (EApp (EApp (EVar "MB.setInPlace") (EVar "tailLen")) (EAnnot (ELit (LInt 128)) (TyCon "U8"))) (EVar "mb"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "writeLenGo") (EVar "mb")) (EBinOp "-" (EVar "size") (ELit (LInt 8)))) (EBinOp "*" (EVar "len") (ELit (LInt 8)))) (ELit (LInt 0)))) (DoExpr (EApp (EVar "MB.freeze") (EVar "mb")))))
 (DTypeSig false "processTail" (TyFun (TyCon "Bytes") (TyFun (TyCon "State") (TyCon "State"))))
 (DFunDef false "processTail" ((PVar "tail") (PVar "st")) (EBlock (DoLet false false (PVar "numBlocks") (EBinOp "/" (EApp (EVar "B.length") (EVar "tail")) (ELit (LInt 64)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "processFullBlocks") (EVar "tail")) (EVar "numBlocks")) (EVar "st")) (ELit (LInt 0))))))
 (DTypeSig false "digestBytes" (TyFun (TyCon "State") (TyCon "Bytes")))
@@ -307,12 +302,10 @@ sha1 msg =
 (DFunDef false "processFullBlocks" ((PVar "msg") (PVar "numFull") (PVar "st0") (PVar "blockIdx0")) (ELetGroup ((lgb "go" (clause ((PVar "st") (PVar "blockIdx")) (EIf (EBinOp ">=" (EVar "blockIdx") (EVar "numFull")) (EVar "st") (EBlock (DoLet false false (PVar "base") (EBinOp "*" (EVar "blockIdx") (ELit (LInt 64)))) (DoExpr (EApp (EApp (EVar "go") (EApp (EApp (EVar "compressBlock") (ELam ((PVar "j")) (EApp (EApp (EVar "$core.index") (EVar "msg")) (EBinOp "+" (EVar "base") (EVar "j"))))) (EVar "st"))) (EBinOp "+" (EVar "blockIdx") (ELit (LInt 1)))))))))) (EApp (EApp (EVar "go") (EVar "st0")) (EVar "blockIdx0"))))
 (DTypeSig false "writeLenGo" (TyFun (TyCon "MB.MutBytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit"))))))
 (DFunDef false "writeLenGo" ((PVar "out") (PVar "offset") (PVar "bitLen") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (ELit (LInt 8))) (ELit LUnit) (EBlock (DoLet false false (PVar "shiftAmt") (EBinOp "*" (EBinOp "-" (ELit (LInt 7)) (EVar "i")) (ELit (LInt 8)))) (DoExpr (EApp (EApp (EApp (EVar "MB.setInPlace") (EBinOp "+" (EVar "offset") (EVar "i"))) (EApp (EVar "U8.truncate") (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "shiftRight") (EVar "bitLen")) (EVar "shiftAmt"))) (ELit (LInt 255))))) (EVar "out"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "i0"))))
-(DTypeSig false "padLength" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "padLength" ((PVar "tailLen")) (EIf (EBinOp "<=" (EBinOp "+" (EBinOp "+" (EVar "tailLen") (ELit (LInt 1))) (ELit (LInt 8))) (ELit (LInt 64))) (ELit (LInt 64)) (ELit (LInt 128))))
 (DTypeSig false "blitBytesIntoMut" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "MB.MutBytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))))
 (DFunDef false "blitBytesIntoMut" ((PVar "src") (PVar "srcOff0") (PVar "dst") (PVar "dstOff0") (PVar "n0")) (ELetGroup ((lgb "go" (clause ((PVar "srcOff") (PVar "dstOff") (PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "MB.setInPlace") (EVar "dstOff")) (EApp (EApp (EVar "$core.index") (EVar "src")) (EVar "srcOff"))) (EVar "dst"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "srcOff") (ELit (LInt 1)))) (EBinOp "+" (EVar "dstOff") (ELit (LInt 1)))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "go") (EVar "srcOff0")) (EVar "dstOff0")) (EVar "n0"))))
 (DTypeSig false "buildTail" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bytes")))))
-(DFunDef false "buildTail" ((PVar "msg") (PVar "len") (PVar "tailLen")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "padLength") (EVar "tailLen"))) (DoLet false false (PVar "mb") (EApp (EVar "MB.make") (EVar "size"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "blitBytesIntoMut") (EVar "msg")) (EBinOp "-" (EVar "len") (EVar "tailLen"))) (EVar "mb")) (ELit (LInt 0))) (EVar "tailLen"))) (DoExpr (EApp (EApp (EApp (EVar "MB.setInPlace") (EVar "tailLen")) (EAnnot (ELit (LInt 128)) (TyCon "U8"))) (EVar "mb"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "writeLenGo") (EVar "mb")) (EBinOp "-" (EVar "size") (ELit (LInt 8)))) (EBinOp "*" (EVar "len") (ELit (LInt 8)))) (ELit (LInt 0)))) (DoExpr (EApp (EVar "MB.freeze") (EVar "mb")))))
+(DFunDef false "buildTail" ((PVar "msg") (PVar "len") (PVar "tailLen")) (EBlock (DoLet false false (PVar "size") (EIf (EBinOp "<=" (EBinOp "+" (EBinOp "+" (EVar "tailLen") (ELit (LInt 1))) (ELit (LInt 8))) (ELit (LInt 64))) (ELit (LInt 64)) (ELit (LInt 128)))) (DoLet false false (PVar "mb") (EApp (EVar "MB.make") (EVar "size"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "blitBytesIntoMut") (EVar "msg")) (EBinOp "-" (EVar "len") (EVar "tailLen"))) (EVar "mb")) (ELit (LInt 0))) (EVar "tailLen"))) (DoExpr (EApp (EApp (EApp (EVar "MB.setInPlace") (EVar "tailLen")) (EAnnot (ELit (LInt 128)) (TyCon "U8"))) (EVar "mb"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "writeLenGo") (EVar "mb")) (EBinOp "-" (EVar "size") (ELit (LInt 8)))) (EBinOp "*" (EVar "len") (ELit (LInt 8)))) (ELit (LInt 0)))) (DoExpr (EApp (EVar "MB.freeze") (EVar "mb")))))
 (DTypeSig false "processTail" (TyFun (TyCon "Bytes") (TyFun (TyCon "State") (TyCon "State"))))
 (DFunDef false "processTail" ((PVar "tail") (PVar "st")) (EBlock (DoLet false false (PVar "numBlocks") (EBinOp "/" (EApp (EVar "B.length") (EVar "tail")) (ELit (LInt 64)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "processFullBlocks") (EVar "tail")) (EVar "numBlocks")) (EVar "st")) (ELit (LInt 0))))))
 (DTypeSig false "digestBytes" (TyFun (TyCon "State") (TyCon "Bytes")))

@@ -123,6 +123,11 @@ test "b64uDecode refuses a padded segment even when its length is a multiple of 
     (b64uDecode "aGk=")
     (Err "base64.decode: padding not allowed in unpadded input")
 
+test "b64uDecode refuses a half-padded segment of length three modulo four" =
+  expectEqual
+    (b64uDecode "aG=")
+    (Err "base64.decode: padding not allowed in unpadded input")
+
 -- ── multibase base58btc ─────────────────────────────────────────────────────
 
 test "multibase base58btc is 'z' ++ base58btcEncode" =
