@@ -140,7 +140,7 @@ Each line under `[dependencies]` is a name and a path. The path is the
 dependency's project directory, relative to this project's root. (A line can also name
 a git repository; that is [further down](#git-dependencies).) The name is
 yours to choose, and it becomes the first segment of every import from that
-project.
+project. (`medaka add`, described under git dependencies, writes a package's own name.)
 
 So the module `amount` of the dependency named `money` is imported as
 `money.amount`:
@@ -303,7 +303,9 @@ is fetched, and the application chooses by declaring the name.
 
 A dependency does not have to sit beside the application. It can live in a git
 repository, pinned to one commit, and `medaka fetch` copies it into a cache on your
-machine. The rest of the tools read the copy and never go to the network.
+machine. The rest of the tools read the copy and never go to the network. `medaka add`
+writes the line for you and fetches the copy in one step; it comes after the example
+that writes the line by hand.
 
 The example needs a library that is a repository, a second library that depends on
 it, and an application that depends on the second. The first is `money` from above,
@@ -315,7 +317,7 @@ $ git init -q
 $ git add -A
 $ git commit -q -m "money 0.1.0"
 $ git rev-parse HEAD
-efe8fc3f483dfee6fa2b330da7c128a545666f3b
+64bb2dfdb407d514ac70a85f601c7fb5feb5de70
 ```
 
 The second is `billing`, a library that adds up invoice lines with `money`. Its
@@ -327,7 +329,7 @@ name = "billing"
 version = "0.1.0"
 
 [dependencies]
-money = "git+file:///home/ada/money#efe8fc3f483dfee6fa2b330da7c128a545666f3b"
+money = "git+file:///home/ada/money#64bb2dfdb407d514ac70a85f601c7fb5feb5de70"
 ```
 
 ```medaka-nocheck: one module of a multi-project example; it imports from a dependency the single-file checker cannot see
@@ -339,7 +341,7 @@ invoiceTotal xs = fold combine (fromCents 0) (map fromCents xs)
 ```
 
 `billing` is committed in the same way, which gives it a commit of its own,
-`bbd8d179a29c53d88bce59b467b205874d437beb`. The application, `invoices`, depends on
+`e57955dd754fd7194583ddd849a9e3c39a37247b`. The application, `invoices`, depends on
 `billing` alone:
 
 ```toml
@@ -349,7 +351,7 @@ version = "0.1.0"
 entry = "main.mdk"
 
 [dependencies]
-billing = "git+file:///home/ada/billing#bbd8d179a29c53d88bce59b467b205874d437beb"
+billing = "git+file:///home/ada/billing#e57955dd754fd7194583ddd849a9e3c39a37247b"
 ```
 
 ```medaka-nocheck: one module of a multi-project example; it imports from a dependency the single-file checker cannot see
@@ -360,8 +362,9 @@ main = println (invoiceTotal [1999, 500, 12])
 
 A git dependency is one string, `git+<url>#<commit>`. The URL starts with `https://`,
 `ssh://` or `file://`. The commit is the full 40-digit id, in lowercase, which
-`git rev-parse` prints. A branch, a tag or a shortened id is refused, because
-those can change meaning or be ambiguous, and a commit cannot. The line above uses
+`git rev-parse` prints. A branch, a tag or a shortened id is refused in the manifest,
+because those can change meaning or be ambiguous, and a commit cannot. `medaka add`
+turns a branch or a tag into its commit when it writes the line. The line above uses
 `file://` so that the example runs on one machine; a library on a code host is
 `git+https://…` in the same form.
 
@@ -370,7 +373,7 @@ Nothing has been fetched yet, so the application does not check:
 ```
 $ cd ../invoices
 $ medaka check main.mdk
-./medaka.toml:7: dependency `billing` (`git+file:///home/ada/billing#bbd8d179a29c53d88bce59b467b205874d437beb`) is not fetched: its cache entry `/home/ada/.cache/medaka/pkg/billing/bbd8d179a29c53d88bce59b467b205874d437beb` does not exist or is empty. Run `medaka fetch` here to fetch it.
+./medaka.toml:7: dependency `billing` (`git+file:///home/ada/billing#e57955dd754fd7194583ddd849a9e3c39a37247b`) is not fetched: its cache entry `/home/ada/.cache/medaka/pkg/billing/e57955dd754fd7194583ddd849a9e3c39a37247b` does not exist or is empty. Run `medaka fetch` here to fetch it.
 ```
 
 The message is at the manifest line, and it names the directory where the library is
@@ -378,8 +381,8 @@ expected, its cache entry. `medaka fetch` fills the cache:
 
 ```
 $ medaka fetch
-medaka fetch: fetching `billing` (git+file:///home/ada/billing#bbd8d179a29c53d88bce59b467b205874d437beb)
-medaka fetch: fetching `money` (git+file:///home/ada/money#efe8fc3f483dfee6fa2b330da7c128a545666f3b)
+medaka fetch: fetching `billing` (git+file:///home/ada/billing#e57955dd754fd7194583ddd849a9e3c39a37247b)
+medaka fetch: fetching `money` (git+file:///home/ada/money#64bb2dfdb407d514ac70a85f601c7fb5feb5de70)
 medaka fetch: fetched 2 into /home/ada/.cache/medaka/pkg.
 ```
 
@@ -392,6 +395,131 @@ medaka fetch: nothing to fetch.
 $ medaka run main.mdk
 $25.11
 ```
+
+### Adding and moving a dependency with `medaka add`
+
+Writing the line by hand means finding the commit first. `medaka add` does both. It takes
+the URL and, after an `@`, a branch, a tag or a full commit, looks the ref up in the
+repository, fetches that commit, and writes the line. A third project, `reports`, makes
+a fresh start:
+
+```
+$ cd ..
+$ medaka new reports
+Created reports/
+$ cd reports
+$ medaka add file:///home/ada/billing
+medaka add: file:///home/ada/billing at e57955dd754fd7194583ddd849a9e3c39a37247b
+medaka add: added `billing` = git+file:///home/ada/billing#e57955dd754fd7194583ddd849a9e3c39a37247b at /home/ada/reports/medaka.toml:7
+medaka fetch: nothing to fetch.
+```
+
+With no ref, `add` takes the commit the repository's `HEAD` names. It printed that
+commit, wrote the line, and then did what `medaka fetch` does. Nothing was left to
+fetch, because the cache already held `billing` and `money` from the last section. The
+manifest now has a `[dependencies]` section that `medaka new` did not write:
+
+```toml
+[package]
+name = "reports"
+version = "0.1.0"
+entry = "main.mdk"
+
+[dependencies]
+billing = "git+file:///home/ada/billing#e57955dd754fd7194583ddd849a9e3c39a37247b"
+```
+
+The key is `billing` because that is the name in `billing`'s own `medaka.toml`.
+`medaka add` takes the name from the package it fetched and has no flag to choose
+another, so the name in your imports is the name the package gives itself. A package
+whose manifest has no name is refused, and the message shows the line to write by hand.
+
+To move the dependency, add it again with another ref. `billing` gets a new function and
+a tag:
+
+```medaka-nocheck: a function added to a module of the multi-project example
+export
+invoiceCount : List Int -> Int
+invoiceCount xs = length xs
+```
+
+```
+$ cd ../billing
+$ git commit -q -am "billing 0.2.0"
+$ git tag -a v0.2.0 -m "billing 0.2.0"
+$ cd ../reports
+$ medaka add file:///home/ada/billing@v0.2.0
+medaka add: file:///home/ada/billing at b9f1833a87c1283281ba0c5e56ba3096577fbc40
+medaka add: replaced git+file:///home/ada/billing#e57955dd754fd7194583ddd849a9e3c39a37247b with git+file:///home/ada/billing#b9f1833a87c1283281ba0c5e56ba3096577fbc40 for `billing` at /home/ada/reports/medaka.toml:7
+medaka fetch: nothing to fetch.
+```
+
+The line is replaced where it stands, and the old value is printed so that the change can
+be undone by hand. The tag was an annotated one, and the line holds the commit it tags,
+not the tag's own object. The fetch found nothing to do because `add` had already
+fetched the commit it wrote. Running the same command again changes nothing and says
+so:
+
+```
+$ medaka add file:///home/ada/billing@v0.2.0
+medaka add: file:///home/ada/billing at b9f1833a87c1283281ba0c5e56ba3096577fbc40
+medaka add: `billing` already is git+file:///home/ada/billing#b9f1833a87c1283281ba0c5e56ba3096577fbc40; nothing written
+medaka fetch: nothing to fetch.
+```
+
+`reports` can now use the new function:
+
+```medaka-nocheck: one module of a multi-project example; it imports from a dependency the single-file checker cannot see
+import billing.invoice.{invoiceCount, invoiceTotal}
+
+main =
+  println (invoiceCount [100, 250])
+  println (invoiceTotal [100, 250])
+```
+
+```
+$ medaka run main.mdk
+2
+$3.50
+```
+
+`medaka add` finds the project's manifest from any directory inside the project, the
+way `medaka fetch` does, so a dependency can be added from a subdirectory. Here `reports`
+takes `money` directly as well:
+
+```
+$ mkdir tests
+$ cd tests
+$ medaka add file:///home/ada/money
+medaka add: file:///home/ada/money at 64bb2dfdb407d514ac70a85f601c7fb5feb5de70
+medaka add: added `money` = git+file:///home/ada/money#64bb2dfdb407d514ac70a85f601c7fb5feb5de70 at /home/ada/reports/medaka.toml:8
+medaka fetch: nothing to fetch.
+```
+
+Only the one line of the manifest changes, and every other byte of the file stays. A
+line that `medaka add` would write and the project would then refuse is not kept: the
+manifest is put back exactly as it was, the fault is printed as `medaka check` prints
+it, and the exit code is 1. A ref that names nothing is refused before anything is
+fetched:
+
+```
+$ cd ..
+$ medaka add file:///home/ada/billing@v1
+medaka add: `v1` is not HEAD, a branch (refs/heads/v1) or a tag (refs/tags/v1) of file:///home/ada/billing
+```
+
+and so is a shortened commit, which `add` does not guess at:
+
+```
+$ medaka add file:///home/ada/billing@e57955d
+medaka add: `e57955d` names no branch or tag of file:///home/ada/billing; a commit is written in full, as 40 lowercase hex digits
+```
+
+A ref is matched exactly: `v1` is a branch `refs/heads/v1` or a tag `refs/tags/v1`, and
+never the end of some longer name such as `refs/heads/feature/v1`. [The manifest
+schema](../spec/MANIFEST.md) lists every ref `add` accepts, every refusal and what each
+says. `medaka add` never creates a manifest. In a directory with no `medaka.toml` above
+it, it says so and points at `medaka new`.
 
 ### Where the copies live
 
@@ -411,7 +539,8 @@ and `medaka fetch` fills it.
 
 ### What a fetch does and does not do
 
-`medaka fetch` is the one command that starts `git` against a remote. `check`, `run`,
+`medaka fetch` and `medaka add` are the only commands that start `git` against a remote.
+`check`, `run`,
 `build`, `test`, the language server and the MCP server read the cache and start no
 networked `git`, so an editor that checks on every save never waits on a network, and
 the answer to `medaka check` depends only on the files on disk. (`medaka test <dir>`
@@ -440,6 +569,8 @@ medaka fetch: could not fetch `money`: commit 0000000000000000000000000000000000
 To work on a dependency, replace its line with a path to your own copy. For a direct
 dependency that is all, because the line is yours: change
 `money = "git+…"` to `money = "../money"` and the application reads the directory.
+Going back is `medaka add file:///home/ada/money@<ref>`, which replaces the path line
+with the commit the ref names, again under the key `money`.
 
 A dependency of a dependency is declared by someone else, and the answer is the same:
 declare it yourself. A name means one directory in a build, and when the application
@@ -448,13 +579,13 @@ at a commit, and `invoices` adds a line of its own:
 
 ```toml
 [dependencies]
-billing = "git+file:///home/ada/billing#bbd8d179a29c53d88bce59b467b205874d437beb"
+billing = "git+file:///home/ada/billing#e57955dd754fd7194583ddd849a9e3c39a37247b"
 money = "../money"
 ```
 
 ```
 $ medaka check main.mdk
-/home/ada/.cache/medaka/pkg/billing/bbd8d179a29c53d88bce59b467b205874d437beb/medaka.toml:6: note: dependency `money` of `billing` (`git+file:///home/ada/money#efe8fc3f483dfee6fa2b330da7c128a545666f3b`) is replaced by the root manifest's `money = "../money"` (./medaka.toml:8).
+/home/ada/.cache/medaka/pkg/billing/e57955dd754fd7194583ddd849a9e3c39a37247b/medaka.toml:6: note: dependency `money` of `billing` (`git+file:///home/ada/money#64bb2dfdb407d514ac70a85f601c7fb5feb5de70`) is replaced by the root manifest's `money = "../money"` (./medaka.toml:8).
 main : <Stdout> Unit
 ```
 
@@ -478,7 +609,7 @@ lists every form a dependency line may take and the text of each refusal.
 A dependency is a directory on disk: the directory a path names, or the cache directory
 of a commit that `medaka fetch` made. There is no registry and no version resolution,
 and the `version` field in `medaka.toml` is not consulted when a dependency is
-resolved. Only `medaka fetch` downloads anything. A project that uses a library from
+resolved. Only `medaka fetch` and `medaka add` download anything. A project that uses a library from
 elsewhere keeps a checkout of it at a path, or pins a commit of it.
 
 In return, the build is simple to reason about. The source that is compiled is the
