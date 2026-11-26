@@ -220,19 +220,36 @@ foldlElems f z (x :: rest) = foldlElems f (f z x) rest
 
 -- ── Instances ───────────────────────────────────────────────────────────
 
+-- Walks one bucket and returns the step's own `ControlFlow` for its last
+-- element, so the bucket's frames are gone before the next bucket starts.
+foldUntilBucket : (b -> a -> <e> ControlFlow b) ->
+  b ->
+  a ->
+  List a ->
+  <e> ControlFlow b
+foldUntilBucket f z x [] = f z x
+foldUntilBucket f z x (y :: rest) = match f z x
+  Continue z' => foldUntilBucket f z' y rest
+  Break r => Break r
+
 -- Visits the elements in the order of `elemList`: buckets from the last index
--- down to 0, each bucket front to back.
+-- down to 0, each bucket front to back. The depth is the bucket count plus
+-- the longest bucket, not the element count.
 foldUntilBuckets : (b -> a -> <e> ControlFlow b) -> Array (List a) -> b -> <e> b
-foldUntilBuckets f arr z0 = go z0 (arrayLength arr - 1) []
+foldUntilBuckets f arr z0 = go z0 (arrayLength arr - 1)
   where
-    go z next [] =
-      if next < 0 then z else go z (next - 1) (arrayGetUnsafe next arr)
-    go z next (x :: rest) = match f z x
-      Continue z' => go z' next rest
-      Break r => r
+    go z next
+      | next < 0 = z
+      | otherwise = match arrayGetUnsafe next arr
+        [] => go z (next - 1)
+        x :: rest => match foldUntilBucket f z x rest
+          Continue z' => go z' (next - 1)
+          Break r => r
 
 {- | The `Foldable` methods visit the elements in unspecified order, so
-   `toList`, `length`, `elem`, `any`, and `sum` work on a set.
+   `toList`, `length`, `elem`, `any`, and `sum` work on a set. A step that
+   changes the set while `foldUntil` runs may see the change; `fold` sees the
+   set as it was when it started.
 
    > length (fromList [3, 1, 2, 1])
    3 -}

@@ -1620,7 +1620,8 @@ stdioOpenRaw : Unit -> <Stdin, Stdout> Result (Int, Int, String) StdioToken
 ```
 
 The primitive behind `stdio_async.open`. An error is a code for the kind
-of failure, the host's error number, and its message.
+of failure, the host's error number, and a fixed label naming the step that
+failed, not the host's message.
 
 ### `stdioTryReadRaw`
 

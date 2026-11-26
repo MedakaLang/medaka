@@ -4,8 +4,13 @@
 -- The reference answers are written on lists, apart from the vector, so the
 -- shifts are checked element for element rather than only by round trip.
 
-import test.{expectEach, expectEqual, expectTrue}
+import test.{expectAtMost, expectEach, expectEqual, expectTrue}
 import vector.{fromList, insertAtInPlace, push, removeAtInPlace}
+
+-- The most the allocation of a hit may grow by when the container grows from 10 to
+-- 10,000 elements: allocator page noise, not a per-element cost.
+allocSlackBytes : Float
+allocSlackBytes = 131072.0
 
 -- # The reference reading
 
@@ -84,7 +89,11 @@ prop "foldUntil on a Vector calls f on what foldUntil on its toList calls f on" 
 test "foldUntil on a Vector that breaks at the first element visits exactly one" =
   let v = fromList [3, 1, 2]
   let seen : Ref (List Int) = Ref []
-  let result = foldUntil (_ x => (seen := x :: !seen) |> (_ => Break x)) 0 v
+  let breakFirst =
+    _ x =>
+      seen := x :: !seen
+      Break x
+  let result = foldUntil breakFirst 0 v
   expectEqual (3, [3]) (result, !seen)
 
 test "any on a Vector that hits at position 1 allocates the same at 10 and 10,000 elements" =
@@ -101,7 +110,7 @@ test "any on a Vector that hits at position 1 allocates the same at 10 and 10,00
     ("large hit", expectTrue largeHit),
     (
       "at most 128 KiB more than the small vector",
-      expectTrue (large <= small + 131072.0),
+      expectAtMost (small + allocSlackBytes) large,
     ),
   ]
 

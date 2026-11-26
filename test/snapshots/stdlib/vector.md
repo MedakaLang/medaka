@@ -1,5 +1,5 @@
 # META
-source_lines=563
+source_lines=564
 stages=DESUGAR,MARK
 # SOURCE
 {- | A growable, mutable array.
@@ -377,7 +377,8 @@ foldUntilGo f z0 arr n = go z0 0
 -- ── Instances ───────────────────────────────────────────────────────────
 
 {- | The `Foldable` methods visit the elements in order, so `toList`,
-   `length`, `sum`, `elem`, and `any` work on a vector.
+   `length`, `sum`, `elem`, and `any` work on a vector. A step that changes
+   the vector while `foldUntil` runs sees the change.
 
    > sum (fromList [1, 2, 3, 4])
    10 -}

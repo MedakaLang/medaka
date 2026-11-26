@@ -336,8 +336,8 @@ One result per non-blank line of `s`, in order: the value on that line,
 or `Err` with the line number (counting from 1, blank lines included).
 
 A line ending `\r\n` is read like one ending `\n`. A last line cut short
-gives an `Err`, not a missing row. A line nested more than 2048 levels deep
-of `[` and `{` gives an `Err`.
+gives an `Err`, not a missing row. A line with `[` and `{` nested more than
+2048 levels deep gives an `Err`.
 
 ```medaka
 > parseLines "{\"a\": 1}\n\n[2,\n"

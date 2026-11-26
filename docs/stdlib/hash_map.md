@@ -210,7 +210,8 @@ impl Foldable (HashMap k)
 The `Foldable` methods fold over the values, in the same unspecified
 order as `keys` and `entries`. `toList`, `length`, `elem`, `sum`, and
 `any` all work on a table, but the order they see the elements in is not
-one a caller can rely on.
+one a caller can rely on. A step that changes the table while `foldUntil`
+runs may see the change; `fold` sees the table as it was when it started.
 
 ```medaka
 > toList (fromList [(5, 50)])

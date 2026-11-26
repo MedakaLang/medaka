@@ -1,5 +1,5 @@
 # META
-source_lines=59
+source_lines=78
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the `Foldable` `foldUntil` in `stdlib/hash_set.mdk`.
@@ -8,72 +8,97 @@ stages=DESUGAR,MARK
 -- against `toList` of the same set rather than against a fixed list.
 
 import hash_set as HS
-import test.{expectEach, expectEqual, expectTrue}
+import test.{
+  expectAtMost, expectEach, expectEqual, expectFalse, expectTrue, fail
+}
+
+-- The most the allocation of a hit may grow by when the container grows from 10 to
+-- 10,000 elements: allocator page noise, not a per-element cost.
+allocSlackBytes : Float
+allocSlackBytes = 131072.0
 
 prop "foldUntil on a HashSet calls f on what foldUntil on its toList calls f on" (xs : List Int) (limit : Int) =
-  let s = HS.fromList xs
+  let m = HS.fromList xs
   let seenReal : Ref (List Int) = Ref []
   let seenModel : Ref (List Int) = Ref []
   let stepWith =
     seen acc x =>
       seen := x :: !seen
       if acc + x > limit then Break (acc * 1000 + x) else Continue (acc + x)
-  let real = foldUntil (stepWith seenReal) 0 s
-  let model = foldUntil (stepWith seenModel) 0 (toList s)
+  let real = foldUntil (stepWith seenReal) 0 m
+  let model = foldUntil (stepWith seenModel) 0 (toList m)
   real == model && !seenReal == !seenModel
 
 test "foldUntil on a HashSet that never breaks visits every element in toList order" =
-  let s = HS.fromList [0..=300]
+  let m = HS.fromList [0..=300]
   let seen : Ref (List Int) = Ref []
-  let count =
-    foldUntil (n x => (seen := !seen ++ [x]) |> (_ => Continue (n + 1))) 0 s
-  expectEqual (301, toList s) (count, !seen)
+  let visit =
+    n x =>
+      seen := !seen ++ [x]
+      Continue (n + 1)
+  let count = foldUntil visit 0 m
+  expectEqual (301, toList m) (count, !seen)
 
 test "foldUntil on a HashSet that breaks at the first element visits exactly one" =
-  let s = HS.fromList [0..=300]
-  let first = match toList s
-    x :: _ => x
-    [] => -1
-  let seen : Ref (List Int) = Ref []
-  let result = foldUntil (_ x => (seen := x :: !seen) |> (_ => Break x)) 0 s
-  expectEqual (first, [first]) (result, !seen)
+  let m = HS.fromList [0..=300]
+  match toList m
+    [] => fail "the set built from [0..=300] has no first element"
+    first :: _ =>
+      let seen : Ref (List Int) = Ref []
+      let breakFirst =
+        _ x =>
+          seen := x :: !seen
+          Break x
+      let result = foldUntil breakFirst 0 m
+      expectEqual (first, [first]) (result, !seen)
 
 test "any on a HashSet that hits at position 1 allocates the same at 10 and 10,000 elements" =
   let cost =
-    n =>
-      let s = HS.fromList [0..=n]
-      let first = match toList s
-        x :: _ => x
-        [] => -1
+    first m =>
       let before = allocBytes ()
-      let hit = any (== first) s
+      let hit = any (== first) m
       (hit, allocBytes () - before)
-  let (smallHit, small) = cost 10
-  let (largeHit, large) = cost 10000
-  expectEach [
-    ("small hit", expectTrue smallHit),
-    ("large hit", expectTrue largeHit),
-    (
-      "at most 128 KiB more than the small set",
-      expectTrue (large <= small + 131072.0),
-    ),
-  ]
+  let small = HS.fromList [0..=10]
+  let large = HS.fromList [0..=10000]
+  match (toList small, toList large)
+    (smallFirst :: _, largeFirst :: _) =>
+      let (smallHit, smallCost) = cost smallFirst small
+      let (largeHit, largeCost) = cost largeFirst large
+      expectEach [
+        ("small hit", expectTrue smallHit),
+        ("large hit", expectTrue largeHit),
+        (
+          "at most 128 KiB more than the small set",
+          expectAtMost (smallCost + allocSlackBytes) largeCost,
+        ),
+      ]
+    _ => fail "a set built from [0..=n] has no first element"
+
+test "any on a HashSet of 10,000 elements that misses returns False" =
+  let m = HS.fromList [1..10000]
+  expectFalse (any (== -1) m)
 
 test "foldUntil on an empty HashSet is the seed" =
   expectEqual 7 (foldUntil (_ x => Break x) 7 (HS.fromList ([] : List Int)))
 # DESUGAR
 (DUse false (UseAlias ("hash_set") "HS"))
-(DUse false (UseGroup ("test") ((mem "expectEach" false) (mem "expectEqual" false) (mem "expectTrue" false))))
-(DProp false "foldUntil on a HashSet calls f on what foldUntil on its toList calls f on" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "limit" (TyCon "Int"))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "HS.fromList") (EVar "xs"))) (DoLet false false (PVar "seenReal") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "seenModel") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "stepWith") (ELam ((PVar "seen") (PVar "acc") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EIf (EBinOp ">" (EBinOp "+" (EVar "acc") (EVar "x")) (EVar "limit")) (EApp (EVar "Break") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 1000))) (EVar "x"))) (EApp (EVar "Continue") (EBinOp "+" (EVar "acc") (EVar "x")))))))) (DoLet false false (PVar "real") (EApp (EApp (EApp (EVar "foldUntil") (EApp (EVar "stepWith") (EVar "seenReal"))) (ELit (LInt 0))) (EVar "s"))) (DoLet false false (PVar "model") (EApp (EApp (EApp (EVar "foldUntil") (EApp (EVar "stepWith") (EVar "seenModel"))) (ELit (LInt 0))) (EApp (EVar "toList") (EVar "s")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "real") (EVar "model")) (EBinOp "==" (EUnOp "!" (EVar "seenReal")) (EUnOp "!" (EVar "seenModel")))))))
-(DTest false "foldUntil on a HashSet that never breaks visits every element in toList order" (EBlock (DoLet false false (PVar "s") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 0)) (ELit (LInt 300)) true))) (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "count") (EApp (EApp (EApp (EVar "foldUntil") (ELam ((PVar "n") (PVar "x")) (EBinOp "|>" (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "++" (EUnOp "!" (EVar "seen")) (EListLit (EVar "x")))) (ELam (PWild) (EApp (EVar "Continue") (EBinOp "+" (EVar "n") (ELit (LInt 1)))))))) (ELit (LInt 0))) (EVar "s"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 301)) (EApp (EVar "toList") (EVar "s")))) (ETuple (EVar "count") (EUnOp "!" (EVar "seen")))))))
-(DTest false "foldUntil on a HashSet that breaks at the first element visits exactly one" (EBlock (DoLet false false (PVar "s") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 0)) (ELit (LInt 300)) true))) (DoLet false false (PVar "first") (EMatch (EApp (EVar "toList") (EVar "s")) (arm (PCons (PVar "x") PWild) () (EVar "x")) (arm (PList) () (EUnOp "-" (ELit (LInt 1)))))) (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EVar "foldUntil") (ELam (PWild (PVar "x")) (EBinOp "|>" (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen")))) (ELam (PWild) (EApp (EVar "Break") (EVar "x")))))) (ELit (LInt 0))) (EVar "s"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "first") (EListLit (EVar "first")))) (ETuple (EVar "result") (EUnOp "!" (EVar "seen")))))))
-(DTest false "any on a HashSet that hits at position 1 allocates the same at 10 and 10,000 elements" (EBlock (DoLet false false (PVar "cost") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 0)) (EVar "n") true))) (DoLet false false (PVar "first") (EMatch (EApp (EVar "toList") (EVar "s")) (arm (PCons (PVar "x") PWild) () (EVar "x")) (arm (PList) () (EUnOp "-" (ELit (LInt 1)))))) (DoLet false false (PVar "before") (EApp (EVar "allocBytes") (ELit LUnit))) (DoLet false false (PVar "hit") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "first")))) (EVar "s"))) (DoExpr (ETuple (EVar "hit") (EBinOp "-" (EApp (EVar "allocBytes") (ELit LUnit)) (EVar "before"))))))) (DoLet false false (PTuple (PVar "smallHit") (PVar "small")) (EApp (EVar "cost") (ELit (LInt 10)))) (DoLet false false (PTuple (PVar "largeHit") (PVar "large")) (EApp (EVar "cost") (ELit (LInt 10000)))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "small hit")) (EApp (EVar "expectTrue") (EVar "smallHit"))) (ETuple (ELit (LString "large hit")) (EApp (EVar "expectTrue") (EVar "largeHit"))) (ETuple (ELit (LString "at most 128 KiB more than the small set")) (EApp (EVar "expectTrue") (EBinOp "<=" (EVar "large") (EBinOp "+" (EVar "small") (ELit (LFloat 131072.0)))))))))))
+(DUse false (UseGroup ("test") ((mem "expectAtMost" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false) (mem "fail" false))))
+(DTypeSig false "allocSlackBytes" (TyCon "Float"))
+(DFunDef false "allocSlackBytes" () (ELit (LFloat 131072.0)))
+(DProp false "foldUntil on a HashSet calls f on what foldUntil on its toList calls f on" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "limit" (TyCon "Int"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "HS.fromList") (EVar "xs"))) (DoLet false false (PVar "seenReal") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "seenModel") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "stepWith") (ELam ((PVar "seen") (PVar "acc") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EIf (EBinOp ">" (EBinOp "+" (EVar "acc") (EVar "x")) (EVar "limit")) (EApp (EVar "Break") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 1000))) (EVar "x"))) (EApp (EVar "Continue") (EBinOp "+" (EVar "acc") (EVar "x")))))))) (DoLet false false (PVar "real") (EApp (EApp (EApp (EVar "foldUntil") (EApp (EVar "stepWith") (EVar "seenReal"))) (ELit (LInt 0))) (EVar "m"))) (DoLet false false (PVar "model") (EApp (EApp (EApp (EVar "foldUntil") (EApp (EVar "stepWith") (EVar "seenModel"))) (ELit (LInt 0))) (EApp (EVar "toList") (EVar "m")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "real") (EVar "model")) (EBinOp "==" (EUnOp "!" (EVar "seenReal")) (EUnOp "!" (EVar "seenModel")))))))
+(DTest false "foldUntil on a HashSet that never breaks visits every element in toList order" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 0)) (ELit (LInt 300)) true))) (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "visit") (ELam ((PVar "n") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "++" (EUnOp "!" (EVar "seen")) (EListLit (EVar "x"))))) (DoExpr (EApp (EVar "Continue") (EBinOp "+" (EVar "n") (ELit (LInt 1)))))))) (DoLet false false (PVar "count") (EApp (EApp (EApp (EVar "foldUntil") (EVar "visit")) (ELit (LInt 0))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 301)) (EApp (EVar "toList") (EVar "m")))) (ETuple (EVar "count") (EUnOp "!" (EVar "seen")))))))
+(DTest false "foldUntil on a HashSet that breaks at the first element visits exactly one" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 0)) (ELit (LInt 300)) true))) (DoExpr (EMatch (EApp (EVar "toList") (EVar "m")) (arm (PList) () (EApp (EVar "fail") (ELit (LString "the set built from [0..=300] has no first element")))) (arm (PCons (PVar "first") PWild) () (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "breakFirst") (ELam (PWild (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EApp (EVar "Break") (EVar "x")))))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EVar "foldUntil") (EVar "breakFirst")) (ELit (LInt 0))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "first") (EListLit (EVar "first")))) (ETuple (EVar "result") (EUnOp "!" (EVar "seen")))))))))))
+(DTest false "any on a HashSet that hits at position 1 allocates the same at 10 and 10,000 elements" (EBlock (DoLet false false (PVar "cost") (ELam ((PVar "first") (PVar "m")) (EBlock (DoLet false false (PVar "before") (EApp (EVar "allocBytes") (ELit LUnit))) (DoLet false false (PVar "hit") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "first")))) (EVar "m"))) (DoExpr (ETuple (EVar "hit") (EBinOp "-" (EApp (EVar "allocBytes") (ELit LUnit)) (EVar "before"))))))) (DoLet false false (PVar "small") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 0)) (ELit (LInt 10)) true))) (DoLet false false (PVar "large") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 0)) (ELit (LInt 10000)) true))) (DoExpr (EMatch (ETuple (EApp (EVar "toList") (EVar "small")) (EApp (EVar "toList") (EVar "large"))) (arm (PTuple (PCons (PVar "smallFirst") PWild) (PCons (PVar "largeFirst") PWild)) () (EBlock (DoLet false false (PTuple (PVar "smallHit") (PVar "smallCost")) (EApp (EApp (EVar "cost") (EVar "smallFirst")) (EVar "small"))) (DoLet false false (PTuple (PVar "largeHit") (PVar "largeCost")) (EApp (EApp (EVar "cost") (EVar "largeFirst")) (EVar "large"))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "small hit")) (EApp (EVar "expectTrue") (EVar "smallHit"))) (ETuple (ELit (LString "large hit")) (EApp (EVar "expectTrue") (EVar "largeHit"))) (ETuple (ELit (LString "at most 128 KiB more than the small set")) (EApp (EApp (EVar "expectAtMost") (EBinOp "+" (EVar "smallCost") (EVar "allocSlackBytes"))) (EVar "largeCost")))))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "a set built from [0..=n] has no first element"))))))))
+(DTest false "any on a HashSet of 10,000 elements that misses returns False" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 1)) (ELit (LInt 10000)) false))) (DoExpr (EApp (EVar "expectFalse") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EUnOp "-" (ELit (LInt 1)))))) (EVar "m"))))))
 (DTest false "foldUntil on an empty HashSet is the seed" (EApp (EApp (EVar "expectEqual") (ELit (LInt 7))) (EApp (EApp (EApp (EVar "foldUntil") (ELam (PWild (PVar "x")) (EApp (EVar "Break") (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "HS.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
 # MARK
 (DUse false (UseAlias ("hash_set") "HS"))
-(DUse false (UseGroup ("test") ((mem "expectEach" false) (mem "expectEqual" false) (mem "expectTrue" false))))
-(DProp false "foldUntil on a HashSet calls f on what foldUntil on its toList calls f on" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "limit" (TyCon "Int"))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "HS.fromList") (EVar "xs"))) (DoLet false false (PVar "seenReal") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "seenModel") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "stepWith") (ELam ((PVar "seen") (PVar "acc") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EIf (EBinOp ">" (EBinOp "+" (EVar "acc") (EVar "x")) (EVar "limit")) (EApp (EVar "Break") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 1000))) (EVar "x"))) (EApp (EVar "Continue") (EBinOp "+" (EVar "acc") (EVar "x")))))))) (DoLet false false (PVar "real") (EApp (EApp (EApp (EMethodRef "foldUntil") (EApp (EVar "stepWith") (EVar "seenReal"))) (ELit (LInt 0))) (EVar "s"))) (DoLet false false (PVar "model") (EApp (EApp (EApp (EMethodRef "foldUntil") (EApp (EVar "stepWith") (EVar "seenModel"))) (ELit (LInt 0))) (EApp (EMethodRef "toList") (EVar "s")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "real") (EVar "model")) (EBinOp "==" (EUnOp "!" (EVar "seenReal")) (EUnOp "!" (EVar "seenModel")))))))
-(DTest false "foldUntil on a HashSet that never breaks visits every element in toList order" (EBlock (DoLet false false (PVar "s") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 0)) (ELit (LInt 300)) true))) (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "count") (EApp (EApp (EApp (EMethodRef "foldUntil") (ELam ((PVar "n") (PVar "x")) (EBinOp "|>" (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "++" (EUnOp "!" (EVar "seen")) (EListLit (EVar "x")))) (ELam (PWild) (EApp (EVar "Continue") (EBinOp "+" (EVar "n") (ELit (LInt 1)))))))) (ELit (LInt 0))) (EVar "s"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 301)) (EApp (EMethodRef "toList") (EVar "s")))) (ETuple (EDictApp "count") (EUnOp "!" (EVar "seen")))))))
-(DTest false "foldUntil on a HashSet that breaks at the first element visits exactly one" (EBlock (DoLet false false (PVar "s") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 0)) (ELit (LInt 300)) true))) (DoLet false false (PVar "first") (EMatch (EApp (EMethodRef "toList") (EVar "s")) (arm (PCons (PVar "x") PWild) () (EVar "x")) (arm (PList) () (EUnOp "-" (ELit (LInt 1)))))) (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EMethodRef "foldUntil") (ELam (PWild (PVar "x")) (EBinOp "|>" (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen")))) (ELam (PWild) (EApp (EVar "Break") (EVar "x")))))) (ELit (LInt 0))) (EVar "s"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "first") (EListLit (EVar "first")))) (ETuple (EVar "result") (EUnOp "!" (EVar "seen")))))))
-(DTest false "any on a HashSet that hits at position 1 allocates the same at 10 and 10,000 elements" (EBlock (DoLet false false (PVar "cost") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 0)) (EVar "n") true))) (DoLet false false (PVar "first") (EMatch (EApp (EMethodRef "toList") (EVar "s")) (arm (PCons (PVar "x") PWild) () (EVar "x")) (arm (PList) () (EUnOp "-" (ELit (LInt 1)))))) (DoLet false false (PVar "before") (EApp (EVar "allocBytes") (ELit LUnit))) (DoLet false false (PVar "hit") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "first")))) (EVar "s"))) (DoExpr (ETuple (EVar "hit") (EBinOp "-" (EApp (EVar "allocBytes") (ELit LUnit)) (EVar "before"))))))) (DoLet false false (PTuple (PVar "smallHit") (PVar "small")) (EApp (EVar "cost") (ELit (LInt 10)))) (DoLet false false (PTuple (PVar "largeHit") (PVar "large")) (EApp (EVar "cost") (ELit (LInt 10000)))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "small hit")) (EApp (EVar "expectTrue") (EVar "smallHit"))) (ETuple (ELit (LString "large hit")) (EApp (EVar "expectTrue") (EVar "largeHit"))) (ETuple (ELit (LString "at most 128 KiB more than the small set")) (EApp (EVar "expectTrue") (EBinOp "<=" (EVar "large") (EBinOp "+" (EVar "small") (ELit (LFloat 131072.0)))))))))))
+(DUse false (UseGroup ("test") ((mem "expectAtMost" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false) (mem "fail" false))))
+(DTypeSig false "allocSlackBytes" (TyCon "Float"))
+(DFunDef false "allocSlackBytes" () (ELit (LFloat 131072.0)))
+(DProp false "foldUntil on a HashSet calls f on what foldUntil on its toList calls f on" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "limit" (TyCon "Int"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "HS.fromList") (EVar "xs"))) (DoLet false false (PVar "seenReal") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "seenModel") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "stepWith") (ELam ((PVar "seen") (PVar "acc") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EIf (EBinOp ">" (EBinOp "+" (EVar "acc") (EVar "x")) (EVar "limit")) (EApp (EVar "Break") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 1000))) (EVar "x"))) (EApp (EVar "Continue") (EBinOp "+" (EVar "acc") (EVar "x")))))))) (DoLet false false (PVar "real") (EApp (EApp (EApp (EMethodRef "foldUntil") (EApp (EVar "stepWith") (EVar "seenReal"))) (ELit (LInt 0))) (EVar "m"))) (DoLet false false (PVar "model") (EApp (EApp (EApp (EMethodRef "foldUntil") (EApp (EVar "stepWith") (EVar "seenModel"))) (ELit (LInt 0))) (EApp (EMethodRef "toList") (EVar "m")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "real") (EVar "model")) (EBinOp "==" (EUnOp "!" (EVar "seenReal")) (EUnOp "!" (EVar "seenModel")))))))
+(DTest false "foldUntil on a HashSet that never breaks visits every element in toList order" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 0)) (ELit (LInt 300)) true))) (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "visit") (ELam ((PVar "n") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "++" (EUnOp "!" (EVar "seen")) (EListLit (EVar "x"))))) (DoExpr (EApp (EVar "Continue") (EBinOp "+" (EVar "n") (ELit (LInt 1)))))))) (DoLet false false (PVar "count") (EApp (EApp (EApp (EMethodRef "foldUntil") (EVar "visit")) (ELit (LInt 0))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 301)) (EApp (EMethodRef "toList") (EVar "m")))) (ETuple (EDictApp "count") (EUnOp "!" (EVar "seen")))))))
+(DTest false "foldUntil on a HashSet that breaks at the first element visits exactly one" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 0)) (ELit (LInt 300)) true))) (DoExpr (EMatch (EApp (EMethodRef "toList") (EVar "m")) (arm (PList) () (EApp (EVar "fail") (ELit (LString "the set built from [0..=300] has no first element")))) (arm (PCons (PVar "first") PWild) () (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "breakFirst") (ELam (PWild (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EApp (EVar "Break") (EVar "x")))))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EMethodRef "foldUntil") (EVar "breakFirst")) (ELit (LInt 0))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "first") (EListLit (EVar "first")))) (ETuple (EVar "result") (EUnOp "!" (EVar "seen")))))))))))
+(DTest false "any on a HashSet that hits at position 1 allocates the same at 10 and 10,000 elements" (EBlock (DoLet false false (PVar "cost") (ELam ((PVar "first") (PVar "m")) (EBlock (DoLet false false (PVar "before") (EApp (EVar "allocBytes") (ELit LUnit))) (DoLet false false (PVar "hit") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "first")))) (EVar "m"))) (DoExpr (ETuple (EVar "hit") (EBinOp "-" (EApp (EVar "allocBytes") (ELit LUnit)) (EVar "before"))))))) (DoLet false false (PVar "small") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 0)) (ELit (LInt 10)) true))) (DoLet false false (PVar "large") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 0)) (ELit (LInt 10000)) true))) (DoExpr (EMatch (ETuple (EApp (EMethodRef "toList") (EVar "small")) (EApp (EMethodRef "toList") (EVar "large"))) (arm (PTuple (PCons (PVar "smallFirst") PWild) (PCons (PVar "largeFirst") PWild)) () (EBlock (DoLet false false (PTuple (PVar "smallHit") (PVar "smallCost")) (EApp (EApp (EVar "cost") (EVar "smallFirst")) (EVar "small"))) (DoLet false false (PTuple (PVar "largeHit") (PVar "largeCost")) (EApp (EApp (EVar "cost") (EVar "largeFirst")) (EVar "large"))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "small hit")) (EApp (EVar "expectTrue") (EVar "smallHit"))) (ETuple (ELit (LString "large hit")) (EApp (EVar "expectTrue") (EVar "largeHit"))) (ETuple (ELit (LString "at most 128 KiB more than the small set")) (EApp (EApp (EVar "expectAtMost") (EBinOp "+" (EVar "smallCost") (EVar "allocSlackBytes"))) (EVar "largeCost")))))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "a set built from [0..=n] has no first element"))))))))
+(DTest false "any on a HashSet of 10,000 elements that misses returns False" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 1)) (ELit (LInt 10000)) false))) (DoExpr (EApp (EVar "expectFalse") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EUnOp "-" (ELit (LInt 1)))))) (EVar "m"))))))
 (DTest false "foldUntil on an empty HashSet is the seed" (EApp (EApp (EVar "expectEqual") (ELit (LInt 7))) (EApp (EApp (EApp (EMethodRef "foldUntil") (ELam (PWild (PVar "x")) (EApp (EVar "Break") (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "HS.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))

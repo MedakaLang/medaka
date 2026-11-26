@@ -110,11 +110,14 @@ copyTree : String -> String -> <FileRead, FileWrite> Result String Unit
 copyTree src dst
 ```
 
-Copies the directory `src` to a new directory `dst`, every file and every
-directory under it, empty ones included.
+Copies the directory `src` to a new directory `dst`, every regular file
+and every directory under it, empty ones included. Other entries (named
+pipes, sockets, devices) are left out.
 
-`dst` must not exist, of any kind: if it does the result is
-`Err "<dst>: already exists"` and nothing is written. A `src` that is a
+An empty `src` or `dst` is `Err "copyTree: empty path"` and nothing is
+written. `dst` must not exist, of any kind, a dangling symbolic link
+included: if it does the result is `Err "<dst>: already exists"` and
+nothing is written. A `src` that is a
 file is `Err "<src>: not a directory"`, and one that cannot be examined is
 `Err "<src>: <e>"`. The missing parents of `dst` are created, as by
 `mkdirAll`. All of `src` is listed before the first write, so a `src`

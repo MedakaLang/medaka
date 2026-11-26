@@ -11,15 +11,15 @@ running doctests in stdlib/hash_map.mdk
   ok   stdlib/hash_map.mdk:264: entries (fromList [(5, 50)])
   ok   stdlib/hash_map.mdk:273: keys (fromList [(5, 50)])
   ok   stdlib/hash_map.mdk:281: values (fromList [(5, 50)])
-  ok   stdlib/hash_map.mdk:308: toList (fromList [(5, 50)])
-  ok   stdlib/hash_map.mdk:310: length (fromList [(1, 10), (2, 20)])
-  ok   stdlib/hash_map.mdk:312: isEmpty (fromList [(1, 10)] : HashMap Int Int)
-  ok   stdlib/hash_map.mdk:314: elem 20 (fromList [(1, 10), (2, 20)])
-  ok   stdlib/hash_map.mdk:316: sum (fromList [(1, 10), (2, 20)])
-  ok   stdlib/hash_map.mdk:335: eq (fromList [(1, 10), (2, 20)]) (fromList [(2, 20), (1, 10)])
-  ok   stdlib/hash_map.mdk:361: display (fromList [(2, 20), (1, 10)])
-  ok   stdlib/hash_map.mdk:363: display (new () : HashMap Int Int)
-  ok   stdlib/hash_map.mdk:375: (fromList [(1, 10), (2, 20)])[2]
+  ok   stdlib/hash_map.mdk:324: toList (fromList [(5, 50)])
+  ok   stdlib/hash_map.mdk:326: length (fromList [(1, 10), (2, 20)])
+  ok   stdlib/hash_map.mdk:328: isEmpty (fromList [(1, 10)] : HashMap Int Int)
+  ok   stdlib/hash_map.mdk:330: elem 20 (fromList [(1, 10), (2, 20)])
+  ok   stdlib/hash_map.mdk:332: sum (fromList [(1, 10), (2, 20)])
+  ok   stdlib/hash_map.mdk:351: eq (fromList [(1, 10), (2, 20)]) (fromList [(2, 20), (1, 10)])
+  ok   stdlib/hash_map.mdk:377: display (fromList [(2, 20), (1, 10)])
+  ok   stdlib/hash_map.mdk:379: display (new () : HashMap Int Int)
+  ok   stdlib/hash_map.mdk:391: (fromList [(1, 10), (2, 20)])[2]
 
 stdlib/hash_map.mdk: 21/21 passed
 Testing "Display HashMap is layout-independent" [eval] ... OK (100 tests passed)

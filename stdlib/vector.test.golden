@@ -20,11 +20,11 @@ running doctests in stdlib/vector.mdk
   ok   stdlib/vector.mdk:322: let v = fromList [1, 2] in let _ = removeAtInPlace 7 v in toList v
   ok   stdlib/vector.mdk:330: let v = fromList [3, 1, 4, 1, 5] in let _ = sortInPlaceBy compare v in toList v
   ok   stdlib/vector.mdk:342: let v = fromList [3, 1, 2] in let _ = sortInPlace v in toList v
-  ok   stdlib/vector.mdk:378: sum (fromList [1, 2, 3, 4])
-  ok   stdlib/vector.mdk:388: length (fromList [9, 8, 7])
-  ok   stdlib/vector.mdk:394: eq (fromList [1, 2, 3]) (fromList [1, 2, 3])
-  ok   stdlib/vector.mdk:401: debug (fromList [1, 2, 3])
-  ok   stdlib/vector.mdk:409: display (fromList ["a", "b"])
+  ok   stdlib/vector.mdk:379: sum (fromList [1, 2, 3, 4])
+  ok   stdlib/vector.mdk:389: length (fromList [9, 8, 7])
+  ok   stdlib/vector.mdk:395: eq (fromList [1, 2, 3]) (fromList [1, 2, 3])
+  ok   stdlib/vector.mdk:402: debug (fromList [1, 2, 3])
+  ok   stdlib/vector.mdk:410: display (fromList ["a", "b"])
 
 stdlib/vector.mdk: 26/26 passed
 Testing "sortInPlace agrees with an independent insertion sortInPlace" [eval] ... OK (100 tests passed)
