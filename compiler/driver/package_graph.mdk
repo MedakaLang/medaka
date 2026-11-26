@@ -76,9 +76,11 @@ public export data DepSource =
 -- Why a dependency line names nothing: its value is not a double-quoted
 -- string; its name has a dot, or is otherwise not an identifier, so it is not
 -- one import segment; its name is quoted (the key as written carried); it is a
--- `[dependencies.<name>]` table header; it has no `=`; its git URL (carried)
--- does not start with an allowed transport; or what stands where the commit
--- goes (carried) is not a full commit id.
+-- `[dependencies.<name>]` table header; it has no `=`; it is another TOML
+-- spelling of the dependencies, a top-level key `dependencies` or
+-- `dependencies.<name>`, a `[[dependencies]]` or a `["dependencies"]` header;
+-- its git URL (carried) does not start with an allowed transport; or what
+-- stands where the commit goes (carried) is not a full commit id.
 public export data FormFault =
   | NotAString
   | DottedName
@@ -86,6 +88,7 @@ public export data FormFault =
   | QuotedName String
   | TableHeader
   | NoEquals
+  | OtherSpelling
   | TransportNotAllowed String
   | NotACommit String
   deriving (Eq, Debug)
@@ -147,13 +150,14 @@ packageNameOf srcLines = go False srcLines
         go inPackage rest
 
 -- A line that names nothing is still a line, so that the graph rejects it at
--- its line number: a `[dependencies.<name>]` header, and a line of the section
--- with no `=`, whose text stands as its value.
+-- its line number: a `[dependencies.<name>]` header, another spelling of the
+-- table, and a line of the section with no `=`, whose text stands as its
+-- value.
 scanDeps : Option String -> String -> String -> List String -> List DepLine
-scanDeps cache dir manifest srcLines = go False 1 srcLines
+scanDeps cache dir manifest srcLines = go Top 1 srcLines
   where
     go _ _ [] = []
-    go inDeps n (line :: rest) =
+    go section n (line :: rest) =
       let t = Str.trimAscii line
       let code = codeOf line
       let depLine name written source = DepLine {
@@ -165,38 +169,84 @@ scanDeps cache dir manifest srcLines = go False 1 srcLines
         dlRoot = sourceDir cache dir written source,
       }
       if startsWith "[" code then match headerOf code
-        DepsHeader => go True (n + 1) rest
+        DepsHeader => go InDeps (n + 1) rest
         DepTableHeader name =>
-          depLine name code (BadSource TableHeader) :: go False (n + 1) rest
-        OtherHeader => go False (n + 1) rest
-      else if not inDeps || code == "" then
-        go inDeps (n + 1) rest
+          depLine name code (BadSource TableHeader) :: go Elsewhere (n + 1) rest
+        DepSpelling name =>
+          depLine name code (BadSource OtherSpelling)
+            :: go Elsewhere (n + 1) rest
+        OtherHeader => go Elsewhere (n + 1) rest
+      else if section == Top then match depsKeyName (keyBeforeEq code)
+        Some name =>
+          depLine name t (BadSource OtherSpelling) :: go Top (n + 1) rest
+        None => go Top (n + 1) rest
+      else if section /= InDeps || code == "" then
+        go section (n + 1) rest
       else if not (Str.contains "=" code) then
-        depLine code code (BadSource NoEquals) :: go inDeps (n + 1) rest
+        depLine code code (BadSource NoEquals) :: go section (n + 1) rest
       else
         let k = keyBeforeEq code
         let written = depValue t
         depLine (bareKey k) written (sourceOf k (rawValAfterEq t) written)
-          :: go inDeps (n + 1) rest
+          :: go section (n + 1) rest
+
+-- Where a manifest line is: before any header, in `[dependencies]`, or in
+-- another section.  A key `dependencies` before any header is the top-level
+-- table of that name.
+data Section = Top | InDeps | Elsewhere deriving (Eq)
 
 -- What a section header opens.  TOML allows spaces inside the brackets, so
 -- `[ dependencies ]` is the section; `[dependencies.<name>]` is TOML's table
--- of one dependency, a second spelling the reader does not take.
-data Header = DepsHeader | DepTableHeader String | OtherHeader
+-- of one dependency, and `[[dependencies]]`, `["dependencies"]` are two more
+-- spellings of the dependencies: none of the three is read.
+data Header =
+  | DepsHeader
+  | DepTableHeader String
+  | DepSpelling String
+  | OtherHeader
 
 headerOf : String -> Header
 headerOf code =
+  if startsWith "[[" code then arrayHeaderOf code else tableHeaderOf code
+
+-- The header `[[<inner>]]`: an array of tables, which the dependencies never
+-- are.
+arrayHeaderOf : String -> Header
+arrayHeaderOf code =
+  match Str.stripSuffix "]]" (stringSlice 2 (stringLength code) code)
+    Some inner => match depsKeyName (Str.trimAscii inner)
+      Some name => DepSpelling name
+      None => OtherHeader
+    None => OtherHeader
+
+tableHeaderOf : String -> Header
+tableHeaderOf code =
   match Str.stripSuffix "]" (stringSlice 1 (stringLength code) code)
     None => OtherHeader
     Some inner =>
       let name = Str.trimAscii inner
       if name == "dependencies" then
         DepsHeader
+      else if name == "\"dependencies\"" || name == "'dependencies'" then
+        DepSpelling "dependencies"
       else match Str.stripPrefix "dependencies" name
         None => OtherHeader
         Some rest => match Str.stripPrefix "." (Str.trimAscii rest)
           None => OtherHeader
           Some key => DepTableHeader (Str.trimAscii key)
+
+-- The dependency name a key spells when it is `dependencies` or
+-- `dependencies.<name>`: `dependencies` for the first, which names no
+-- dependency.
+depsKeyName : String -> Option String
+depsKeyName key = do
+  rest <- Str.stripPrefix "dependencies" key
+  match Str.trimAscii rest
+    "" => Some "dependencies"
+    dotted => do
+      name <- Str.stripPrefix "." dotted
+      let bare = bareKey (Str.trimAscii name)
+      Some (if bare == "" then "dependencies" else bare)
 
 -- A key without the quotes of a TOML quoted key: the name a quoted key means.
 bareKey : String -> String

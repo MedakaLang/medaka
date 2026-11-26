@@ -370,7 +370,7 @@ Nothing has been fetched yet, so the application does not check:
 ```
 $ cd ../invoices
 $ medaka check main.mdk
-./medaka.toml:7: dependency `billing` (`git+file:///home/ada/billing#bbd8d179a29c53d88bce59b467b205874d437beb`) is not fetched: its cache entry `/home/ada/.cache/medaka/pkg/billing/bbd8d179a29c53d88bce59b467b205874d437beb` does not exist. Run `medaka fetch` in . to fetch it.
+./medaka.toml:7: dependency `billing` (`git+file:///home/ada/billing#bbd8d179a29c53d88bce59b467b205874d437beb`) is not fetched: its cache entry `/home/ada/.cache/medaka/pkg/billing/bbd8d179a29c53d88bce59b467b205874d437beb` does not exist or is empty. Run `medaka fetch` here to fetch it.
 ```
 
 The message is at the manifest line, and it names the directory where the library is
@@ -399,17 +399,26 @@ Each commit is one directory, `<cache>/pkg/<repository>/<commit>/`, where `<cach
 `$MEDAKA_CACHE_DIR` if it is set, otherwise `$XDG_CACHE_HOME/medaka`, otherwise
 `$HOME/.cache/medaka` (the directory that `medaka build` already keeps its object cache
 in), and `<repository>` is the last part of the URL, here `billing` and `money`. The
-directory holds the repository's files at that commit and no `.git`. It is made in a
-scratch directory and renamed into place, so a fetch that is interrupted leaves no
-half-made entry, and it is never changed afterwards. Every project on the machine that
-asks for the same commit uses the same directory.
+directory holds the repository's files at that commit and no `.git`. A symlink in the
+repository is a plain file there, holding the text of the link's target, so an entry
+never reads anything outside itself. It is made in a scratch directory and renamed into
+place, so a fetch that is interrupted leaves no half-made entry, and it is never
+changed afterwards. A fetch that is killed outright can leave its scratch directory,
+`<cache>/pkg/.fetch@XXXXXXXX`, which nothing reads as an entry and which is safe to
+delete. Every project on the machine that asks for the same commit uses the same
+directory. A directory with nothing in it where an entry belongs counts as not fetched,
+and `medaka fetch` fills it.
 
 ### What a fetch does and does not do
 
 `medaka fetch` is the one command that starts `git` against a remote. `check`, `run`,
-`build`, `test`, the language server and the MCP server read the cache and do nothing
-else, so an editor that checks on every save never waits on a network, and the answer
-to `medaka check` depends only on the files on disk.
+`build`, `test`, the language server and the MCP server read the cache and start no
+networked `git`, so an editor that checks on every save never waits on a network, and
+the answer to `medaka check` depends only on the files on disk. (`medaka test <dir>`
+does run a local `git ls-files`, and `medaka build --stamp-build` a local
+`git rev-parse` for its stamp; neither reaches a remote.) `medaka fetch` finds the
+project from any directory inside it: `medaka fetch`, `medaka fetch .` and
+`medaka fetch <path>` give the same answer from a subdirectory.
 
 Fetching never runs anything from a package. Only the three URL forms above reach
 `git`, so a source such as `ext::…`, which would make `git` run a command, is refused

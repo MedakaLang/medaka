@@ -577,7 +577,11 @@ packageErrorText _ (NotADirectory l) =
   "\{lineRef l}: dependency `\{l.dlName}` names a file, not a directory: `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved). A dependency is the directory of a package."
 packageErrorText _ (BadForm l why) = "\{lineRef l}: \{formFaultText l why}"
 packageErrorText notes (NotFetched l) =
-  "\{lineRef l}: dependency `\{l.dlName}` (`\{l.dlPath}`) is not fetched: its cache entry `\{l.dlRoot}` does not exist. Run `medaka fetch` in \{dirOf notes.pnRootManifest} to fetch it."
+  -- `here` when the project's directory prints as `.`.
+  let fetchPlace = match dirOf notes.pnRootManifest
+    "." => "here"
+    dir => "in \{dir}"
+  "\{lineRef l}: dependency `\{l.dlName}` (`\{l.dlPath}`) is not fetched: its cache entry `\{l.dlRoot}` does not exist or is empty. Run `medaka fetch` \{fetchPlace} to fetch it."
 packageErrorText _ (NoCacheDirectory l) =
   "\{lineRef l}: dependency `\{l.dlName}` (`\{l.dlPath}`) is a git source, and no cache directory applies to look for it in: set `MEDAKA_CACHE_DIR`, `XDG_CACHE_HOME` or `HOME`."
 packageErrorText _ (LeavesEntry l entry) =
@@ -597,6 +601,9 @@ formFaultText l TableHeader =
   "`\{l.dlPath}` declares dependency `\{l.dlName}` as a table, and a dependency is one line of the `[dependencies]` section. Write it there: `\{l.dlName} = \"../\{l.dlName}\"`, or `\{l.dlName} = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
 formFaultText l NoEquals =
   "the line `\{l.dlPath}` of the `[dependencies]` section has no `=`. A dependency is `name = \"source\"`: the name, `=`, then a double-quoted path or git source, such as `json5 = \"../json5\"`."
+formFaultText l OtherSpelling =
+  let example = if l.dlName == "dependencies" then "name" else l.dlName
+  "`\{l.dlPath}` is a TOML spelling of the dependencies that is not read: only the lines of the `[dependencies]` section are. Write each dependency there: `\{example} = \"../\{example}\"`, or `\{example} = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
 formFaultText l (TransportNotAllowed url) =
   "dependency `\{l.dlName}` (`\{l.dlPath}`) has a git URL that does not start with `https://`, `ssh://` or `file://`: `\{url}`. Only those transports are fetched; another can run a command."
 formFaultText l (NotACommit "") =
@@ -605,18 +612,20 @@ formFaultText l (NotACommit commit) =
   "dependency `\{l.dlName}` (`\{l.dlPath}`) does not name a full commit: a git source ends in `#` and the commit's full 40-digit hex id, and `\{commit}` is not one. Write the id; `git rev-parse \{commit}` prints it."
 
 -- The value a renamed key keeps: the line's own, except that a
--- `[dependencies.<name>]` header has none and is shown the path of its name.
+-- `[dependencies.<name>]` header, and another spelling of the table, has none
+-- and is shown the path of its name.
 renamedValue : DepLine -> String
 renamedValue l = match l.dlSource
   BadSource TableHeader => "../\{l.dlName}"
+  BadSource OtherSpelling => "../\{l.dlName}"
   _ => l.dlPath
 
--- A line's source as the two-roots fault names it: a git source as written,
--- a path as resolved.
+-- A line's source as the two-roots fault names it: a path as resolved, any
+-- other line as written.
 sourceText : DepLine -> String
 sourceText l = match l.dlSource
-  GitSource _ _ => l.dlPath
-  _ => l.dlRoot
+  PathSource => l.dlRoot
+  _ => l.dlPath
 
 twoWhat : DepLine -> DepLine -> String
 twoWhat a b = if isGitLine a || isGitLine b then "sources" else "directories"
