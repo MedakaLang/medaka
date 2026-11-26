@@ -1,5 +1,5 @@
 # META
-source_lines=600
+source_lines=727
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the file primitives `stdlib/fs.mdk` builds on.
@@ -7,15 +7,15 @@ stages=DESUGAR,MARK
 import array as A
 import bytes as B
 import fs.{
-  copyFile, editFile, glob, isDir, isFile, mkdirAll, stat, walkDir, walkFiles,
-  walkFilesSkipping
+  copyFile, copyTree, editFile, fixtureFilesIn, glob, isDir, isFile, mkdirAll,
+  stat, walkDir, walkFiles, walkFilesSkipping
 }
 import list.{sort}
 import string.{contains, endsWith}
 import path.{joinPath, matchGlob}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
-  expectOkThen, fail, pass
+  expectFalse, expectOkThen, fail, pass
 }
 import io.{runVerb}
 import test_process.{scratchDir, withScratchDir}
@@ -602,15 +602,142 @@ test "copyFile reports write and close failures" =
         Ok _ => expectErrContains "No space left" (copyFile source "/dev/full"))
   else
     pass
+
+-- `fixtureFilesIn` reads one level; `withGlobTree` has files at two levels
+-- and a directory (`empty`) holding only a subdirectory.
+test "fixtureFilesIn lists only the top-level files, sorted" = withGlobTree
+  (dir => expectEqual (Ok (rooted dir ["a.txt", "m.mdk"])) (fixtureFilesIn dir))
+
+test "fixtureFilesIn of a directory holding only subdirectories is the floor Err" = withGlobTree
+  (dir =>
+    let root = joinPath dir "empty"
+    expectEqual (Err "\{root}: no fixture files found") (fixtureFilesIn root))
+
+test "fixtureFilesIn of a missing directory is the host's listDir Err" = withGlobTree
+  (dir =>
+    expectEqual
+      (Err "No such file or directory")
+      (fixtureFilesIn (joinPath dir "absent")))
+
+-- The source tree of the `copyTree` rows: `buildGlobTree`'s, which holds an
+-- empty directory chain, plus a file of non-text bytes.
+withSourceTree : (String -> String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withSourceTree check = withScratchDir (dir =>
+  let src = joinPath dir "src"
+  match buildGlobTree src
+    Err e => fail "could not build the tree: \{e}"
+    Ok _ =>
+      match writeFileBytes (joinPath src "sub/bin.dat") [|0, 255, 10, 128, 97|]
+        Err e => fail "could not write the binary file: \{e}"
+        Ok _ => check src (joinPath dir "dst"))
+
+relativeTo : String -> String -> String
+relativeTo root p = stringSlice (stringLength root + 1) (stringLength p) p
+
+-- Every file under `root` with its bytes, named relative to `root`.
+contents : String -> <FileRead> Result String (List (String, Array Int))
+contents root = do
+  files <- walkFiles root
+  readEach root files
+
+readEach : String ->
+  List String ->
+  <FileRead> Result String (List (String, Array Int))
+readEach _ [] = Ok []
+readEach root (p :: rest) = do
+  bytes <- readFileBytes p
+  more <- readEach root rest
+  Ok ((relativeTo root p, bytes) :: more)
+
+-- Every path under `root`, directories included, in plain string order and
+-- relative to `root`.
+entries : String -> <FileRead> Result String (List String)
+entries root = map (paths => sort (map (relativeTo root) paths)) (walkDir root)
+
+treeEntries : List String
+treeEntries = [
+  "a.txt", "empty", "empty/inner", "m.mdk", "sub", "sub/b.txt", "sub/bin.dat",
+  "sub/deep", "sub/deep/d.mdk", "sub/x.mdk", "zed", "zed/e.txt"
+]
+
+test "copyTree copies a nested tree, an empty directory included, byte for byte" = withSourceTree
+  (src dst =>
+    let outcome = do
+      () <- copyTree src dst
+      before <- contents src
+      after <- contents dst
+      srcEntries <- entries src
+      dstEntries <- entries dst
+      Ok (before, after, srcEntries, dstEntries)
+    expectOkThen
+      ((before, after, srcEntries, dstEntries) => expectAll [
+        expectEqual before after,
+        expectEqual 7 (length after),
+        expectEqual treeEntries srcEntries,
+        expectEqual treeEntries dstEntries,
+      ])
+      outcome)
+
+test "copyTree refuses an existing file as dst and writes nothing" = withSourceTree
+  (src dst => match writeFile dst "keep"
+    Err e => fail "setup failed: \{e}"
+    Ok _ => expectAll [
+      expectEqual (Err "\{dst}: already exists") (copyTree src dst),
+      expectEqual (Ok "keep") (readFile dst),
+    ])
+
+test "copyTree refuses an existing directory as dst and writes nothing" = withSourceTree
+  (src dst => match mkdirAll dst
+    Err e => fail "setup failed: \{e}"
+    Ok _ => expectAll [
+      expectEqual (Err "\{dst}: already exists") (copyTree src dst),
+      expectEqual (Ok []) (walkDir dst),
+    ])
+
+test "copyTree of a missing src is an Err naming it and creates no dst" = withSourceTree
+  (src dst =>
+    let missing = joinPath src "absent"
+    expectAll [
+      expectEqual
+        (Err "\{missing}: No such file or directory")
+        (copyTree missing dst),
+      expectFalse (fileExists dst),
+    ])
+
+test "copyTree of a file src is not a directory and creates no dst" = withSourceTree
+  (src dst =>
+    let file = joinPath src "a.txt"
+    expectAll [
+      expectEqual (Err "\{file}: not a directory") (copyTree file dst),
+      expectFalse (fileExists dst),
+    ])
+
+test "copyTree creates the missing parents of dst" = withSourceTree (src dst =>
+  let nested = joinPath dst "p/q/copy"
+  let outcome = do
+    () <- copyTree src nested
+    entries nested
+  expectEqual (Ok treeEntries) outcome)
+
+test "copyTree into a directory inside src copies src as it was" = withSourceTree
+  (src _ =>
+    let inside = joinPath src "copy"
+    let outcome = do
+      before <- contents src
+      () <- copyTree src inside
+      after <- contents inside
+      Ok (before, after)
+    expectOkThen ((before, after) => expectEqual before after) outcome)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "editFile" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
+(DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false))))
 (DUse false (UseGroup ("path") ((mem "joinPath" false) (mem "matchGlob" false))))
-(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectOkThen" false) (mem "fail" false) (mem "pass" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectFalse" false) (mem "expectOkThen" false) (mem "fail" false) (mem "pass" false))))
 (DUse false (UseGroup ("io") ((mem "runVerb" false))))
 (DUse false (UseGroup ("test_process") ((mem "scratchDir" false) (mem "withScratchDir" false))))
 (DTest false "readFile of a file that is not UTF-8 is an Err naming readFileBytes" (EMatch (EApp (EVar "scratchDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "no scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "not-utf8.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 97)) (ELit (LInt 192)) (ELit (LInt 174)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": not valid UTF-8 (use readFileBytes for raw bytes)")))) (EApp (EVar "readFile") (EVar "path"))))))))))
@@ -702,15 +829,38 @@ test "copyFile reports write and close failures" =
 (DTest false "copyFile preserves binary payload through multiple blocks and aliases" (EApp (EVar "withScratchDir") (EVar "copyBinaryAndAliases")))
 (DTest false "copyFile leaves its destination alone when the source is missing" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "destination") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "destination")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "destination")) (ELit (LString "preserved"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "fail") (EVar "err"))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "missing")))) (EVar "destination")) (arm (PCon "Ok" PWild) () (EApp (EVar "fail") (ELit (LString "copying a missing file succeeded")))) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "preserved")))) (EApp (EVar "readFile") (EVar "destination"))))))))))))
 (DTest false "copyFile reports write and close failures" (EIf (EApp (EVar "fileExists") (ELit (LString "/dev/full"))) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "source") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "source")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "source")) (ELit (LString "hello"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "fail") (EVar "err"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectErrContains") (ELit (LString "No space left"))) (EApp (EApp (EVar "copyFile") (EVar "source")) (ELit (LString "/dev/full")))))))))) (EVar "pass")))
+(DTest false "fixtureFilesIn lists only the top-level files, sorted" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EVar "rooted") (EVar "dir")) (EListLit (ELit (LString "a.txt")) (ELit (LString "m.mdk")))))) (EApp (EVar "fixtureFilesIn") (EVar "dir"))))))
+(DTest false "fixtureFilesIn of a directory holding only subdirectories is the floor Err" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "empty")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ": no fixture files found"))))) (EApp (EVar "fixtureFilesIn") (EVar "root"))))))))
+(DTest false "fixtureFilesIn of a missing directory is the host's listDir Err" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "No such file or directory")))) (EApp (EVar "fixtureFilesIn") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "absent"))))))))
+(DTypeSig false "withSourceTree" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation")))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "withSourceTree" ((PVar "check")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "src") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "src")))) (DoExpr (EMatch (EApp (EVar "buildGlobTree") (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not build the tree: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFileBytes") (EApp (EApp (EVar "joinPath") (EVar "src")) (ELit (LString "sub/bin.dat")))) (EArrayLit (ELit (LInt 0)) (ELit (LInt 255)) (ELit (LInt 10)) (ELit (LInt 128)) (ELit (LInt 97)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not write the binary file: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "check") (EVar "src")) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dst")))))))))))))
+(DTypeSig false "relativeTo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "relativeTo" ((PVar "root") (PVar "p")) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EApp (EVar "stringLength") (EVar "root")) (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "p"))) (EVar "p")))
+(DTypeSig false "contents" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Array") (TyCon "Int"))))))))
+(DFunDef false "contents" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkFiles") (EVar "root"))) (ELam ((PVar "files")) (EApp (EApp (EVar "readEach") (EVar "root")) (EVar "files")))))
+(DTypeSig false "readEach" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Array") (TyCon "Int")))))))))
+(DFunDef false "readEach" (PWild (PList)) (EApp (EVar "Ok") (EListLit)))
+(DFunDef false "readEach" ((PVar "root") (PCons (PVar "p") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFileBytes") (EVar "p"))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readEach") (EVar "root")) (EVar "rest"))) (ELam ((PVar "more")) (EApp (EVar "Ok") (EBinOp "::" (ETuple (EApp (EApp (EVar "relativeTo") (EVar "root")) (EVar "p")) (EVar "bytes")) (EVar "more"))))))))
+(DTypeSig false "entries" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "entries" ((PVar "root")) (EApp (EApp (EVar "map") (ELam ((PVar "paths")) (EApp (EVar "sort") (EApp (EApp (EVar "map") (EApp (EVar "relativeTo") (EVar "root"))) (EVar "paths"))))) (EApp (EVar "walkDir") (EVar "root"))))
+(DTypeSig false "treeEntries" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "treeEntries" () (EListLit (ELit (LString "a.txt")) (ELit (LString "empty")) (ELit (LString "empty/inner")) (ELit (LString "m.mdk")) (ELit (LString "sub")) (ELit (LString "sub/b.txt")) (ELit (LString "sub/bin.dat")) (ELit (LString "sub/deep")) (ELit (LString "sub/deep/d.mdk")) (ELit (LString "sub/x.mdk")) (ELit (LString "zed")) (ELit (LString "zed/e.txt"))))
+(DTest false "copyTree copies a nested tree, an empty directory included, byte for byte" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "dst"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contents") (EVar "src"))) (ELam ((PVar "before")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contents") (EVar "dst"))) (ELam ((PVar "after")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "entries") (EVar "src"))) (ELam ((PVar "srcEntries")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "entries") (EVar "dst"))) (ELam ((PVar "dstEntries")) (EApp (EVar "Ok") (ETuple (EVar "before") (EVar "after") (EVar "srcEntries") (EVar "dstEntries")))))))))))))))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam ((PTuple (PVar "before") (PVar "after") (PVar "srcEntries") (PVar "dstEntries"))) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "before")) (EVar "after")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 7))) (EApp (EVar "length") (EVar "after"))) (EApp (EApp (EVar "expectEqual") (EVar "treeEntries")) (EVar "srcEntries")) (EApp (EApp (EVar "expectEqual") (EVar "treeEntries")) (EVar "dstEntries")))))) (EVar "outcome")))))))
+(DTest false "copyTree refuses an existing file as dst and writes nothing" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EMatch (EApp (EApp (EVar "writeFile") (EVar "dst")) (ELit (LString "keep"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dst"))) (ELit (LString ": already exists"))))) (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "dst"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "keep")))) (EApp (EVar "readFile") (EVar "dst"))))))))))
+(DTest false "copyTree refuses an existing directory as dst and writes nothing" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EMatch (EApp (EVar "mkdirAll") (EVar "dst")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dst"))) (ELit (LString ": already exists"))))) (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "dst"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit))) (EApp (EVar "walkDir") (EVar "dst"))))))))))
+(DTest false "copyTree of a missing src is an Err naming it and creates no dst" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "missing") (EApp (EApp (EVar "joinPath") (EVar "src")) (ELit (LString "absent")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "missing"))) (ELit (LString ": No such file or directory"))))) (EApp (EApp (EVar "copyTree") (EVar "missing")) (EVar "dst"))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EVar "dst"))))))))))
+(DTest false "copyTree of a file src is not a directory and creates no dst" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "joinPath") (EVar "src")) (ELit (LString "a.txt")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": not a directory"))))) (EApp (EApp (EVar "copyTree") (EVar "file")) (EVar "dst"))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EVar "dst"))))))))))
+(DTest false "copyTree creates the missing parents of dst" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "nested") (EApp (EApp (EVar "joinPath") (EVar "dst")) (ELit (LString "p/q/copy")))) (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "nested"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "entries") (EVar "nested"))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "treeEntries"))) (EVar "outcome")))))))
+(DTest false "copyTree into a directory inside src copies src as it was" (EApp (EVar "withSourceTree") (ELam ((PVar "src") PWild) (EBlock (DoLet false false (PVar "inside") (EApp (EApp (EVar "joinPath") (EVar "src")) (ELit (LString "copy")))) (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contents") (EVar "src"))) (ELam ((PVar "before")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "inside"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contents") (EVar "inside"))) (ELam ((PVar "after")) (EApp (EVar "Ok") (ETuple (EVar "before") (EVar "after")))))))))))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam ((PTuple (PVar "before") (PVar "after"))) (EApp (EApp (EVar "expectEqual") (EVar "before")) (EVar "after")))) (EVar "outcome")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "editFile" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
+(DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false))))
 (DUse false (UseGroup ("path") ((mem "joinPath" false) (mem "matchGlob" false))))
-(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectOkThen" false) (mem "fail" false) (mem "pass" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectFalse" false) (mem "expectOkThen" false) (mem "fail" false) (mem "pass" false))))
 (DUse false (UseGroup ("io") ((mem "runVerb" false))))
 (DUse false (UseGroup ("test_process") ((mem "scratchDir" false) (mem "withScratchDir" false))))
 (DTest false "readFile of a file that is not UTF-8 is an Err naming readFileBytes" (EMatch (EApp (EVar "scratchDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "no scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "not-utf8.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 97)) (ELit (LInt 192)) (ELit (LInt 174)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": not valid UTF-8 (use readFileBytes for raw bytes)")))) (EApp (EVar "readFile") (EVar "path"))))))))))
@@ -802,3 +952,26 @@ test "copyFile reports write and close failures" =
 (DTest false "copyFile preserves binary payload through multiple blocks and aliases" (EApp (EVar "withScratchDir") (EVar "copyBinaryAndAliases")))
 (DTest false "copyFile leaves its destination alone when the source is missing" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "destination") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "destination")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "destination")) (ELit (LString "preserved"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "fail") (EVar "err"))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "missing")))) (EVar "destination")) (arm (PCon "Ok" PWild) () (EApp (EVar "fail") (ELit (LString "copying a missing file succeeded")))) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "preserved")))) (EApp (EVar "readFile") (EVar "destination"))))))))))))
 (DTest false "copyFile reports write and close failures" (EIf (EApp (EVar "fileExists") (ELit (LString "/dev/full"))) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "source") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "source")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "source")) (ELit (LString "hello"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "fail") (EVar "err"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectErrContains") (ELit (LString "No space left"))) (EApp (EApp (EVar "copyFile") (EVar "source")) (ELit (LString "/dev/full")))))))))) (EVar "pass")))
+(DTest false "fixtureFilesIn lists only the top-level files, sorted" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EVar "rooted") (EVar "dir")) (EListLit (ELit (LString "a.txt")) (ELit (LString "m.mdk")))))) (EApp (EVar "fixtureFilesIn") (EVar "dir"))))))
+(DTest false "fixtureFilesIn of a directory holding only subdirectories is the floor Err" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "empty")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ": no fixture files found"))))) (EApp (EVar "fixtureFilesIn") (EVar "root"))))))))
+(DTest false "fixtureFilesIn of a missing directory is the host's listDir Err" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "No such file or directory")))) (EApp (EVar "fixtureFilesIn") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "absent"))))))))
+(DTypeSig false "withSourceTree" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation")))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "withSourceTree" ((PVar "check")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "src") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "src")))) (DoExpr (EMatch (EApp (EVar "buildGlobTree") (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not build the tree: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFileBytes") (EApp (EApp (EVar "joinPath") (EVar "src")) (ELit (LString "sub/bin.dat")))) (EArrayLit (ELit (LInt 0)) (ELit (LInt 255)) (ELit (LInt 10)) (ELit (LInt 128)) (ELit (LInt 97)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not write the binary file: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "check") (EVar "src")) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dst")))))))))))))
+(DTypeSig false "relativeTo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "relativeTo" ((PVar "root") (PVar "p")) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EApp (EVar "stringLength") (EVar "root")) (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "p"))) (EVar "p")))
+(DTypeSig false "contents" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Array") (TyCon "Int"))))))))
+(DFunDef false "contents" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkFiles") (EVar "root"))) (ELam ((PVar "files")) (EApp (EApp (EVar "readEach") (EVar "root")) (EVar "files")))))
+(DTypeSig false "readEach" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Array") (TyCon "Int")))))))))
+(DFunDef false "readEach" (PWild (PList)) (EApp (EVar "Ok") (EListLit)))
+(DFunDef false "readEach" ((PVar "root") (PCons (PVar "p") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFileBytes") (EVar "p"))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readEach") (EVar "root")) (EVar "rest"))) (ELam ((PVar "more")) (EApp (EVar "Ok") (EBinOp "::" (ETuple (EApp (EApp (EVar "relativeTo") (EVar "root")) (EVar "p")) (EVar "bytes")) (EVar "more"))))))))
+(DTypeSig false "entries" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "entries" ((PVar "root")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "paths")) (EApp (EVar "sort") (EApp (EApp (EMethodRef "map") (EApp (EVar "relativeTo") (EVar "root"))) (EVar "paths"))))) (EApp (EVar "walkDir") (EVar "root"))))
+(DTypeSig false "treeEntries" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "treeEntries" () (EListLit (ELit (LString "a.txt")) (ELit (LString "empty")) (ELit (LString "empty/inner")) (ELit (LString "m.mdk")) (ELit (LString "sub")) (ELit (LString "sub/b.txt")) (ELit (LString "sub/bin.dat")) (ELit (LString "sub/deep")) (ELit (LString "sub/deep/d.mdk")) (ELit (LString "sub/x.mdk")) (ELit (LString "zed")) (ELit (LString "zed/e.txt"))))
+(DTest false "copyTree copies a nested tree, an empty directory included, byte for byte" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "dst"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contents") (EVar "src"))) (ELam ((PVar "before")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contents") (EVar "dst"))) (ELam ((PVar "after")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "entries") (EVar "src"))) (ELam ((PVar "srcEntries")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "entries") (EVar "dst"))) (ELam ((PVar "dstEntries")) (EApp (EVar "Ok") (ETuple (EVar "before") (EVar "after") (EVar "srcEntries") (EVar "dstEntries")))))))))))))))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam ((PTuple (PVar "before") (PVar "after") (PVar "srcEntries") (PVar "dstEntries"))) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "before")) (EVar "after")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 7))) (EApp (EMethodRef "length") (EVar "after"))) (EApp (EApp (EVar "expectEqual") (EVar "treeEntries")) (EVar "srcEntries")) (EApp (EApp (EVar "expectEqual") (EVar "treeEntries")) (EVar "dstEntries")))))) (EVar "outcome")))))))
+(DTest false "copyTree refuses an existing file as dst and writes nothing" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EMatch (EApp (EApp (EVar "writeFile") (EVar "dst")) (ELit (LString "keep"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dst"))) (ELit (LString ": already exists"))))) (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "dst"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "keep")))) (EApp (EVar "readFile") (EVar "dst"))))))))))
+(DTest false "copyTree refuses an existing directory as dst and writes nothing" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EMatch (EApp (EVar "mkdirAll") (EVar "dst")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dst"))) (ELit (LString ": already exists"))))) (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "dst"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit))) (EApp (EVar "walkDir") (EVar "dst"))))))))))
+(DTest false "copyTree of a missing src is an Err naming it and creates no dst" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "missing") (EApp (EApp (EVar "joinPath") (EVar "src")) (ELit (LString "absent")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "missing"))) (ELit (LString ": No such file or directory"))))) (EApp (EApp (EVar "copyTree") (EVar "missing")) (EVar "dst"))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EVar "dst"))))))))))
+(DTest false "copyTree of a file src is not a directory and creates no dst" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "joinPath") (EVar "src")) (ELit (LString "a.txt")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": not a directory"))))) (EApp (EApp (EVar "copyTree") (EVar "file")) (EVar "dst"))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EVar "dst"))))))))))
+(DTest false "copyTree creates the missing parents of dst" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "nested") (EApp (EApp (EVar "joinPath") (EVar "dst")) (ELit (LString "p/q/copy")))) (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "nested"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "entries") (EVar "nested"))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "treeEntries"))) (EVar "outcome")))))))
+(DTest false "copyTree into a directory inside src copies src as it was" (EApp (EVar "withSourceTree") (ELam ((PVar "src") PWild) (EBlock (DoLet false false (PVar "inside") (EApp (EApp (EVar "joinPath") (EVar "src")) (ELit (LString "copy")))) (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contents") (EVar "src"))) (ELam ((PVar "before")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "inside"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contents") (EVar "inside"))) (ELam ((PVar "after")) (EApp (EVar "Ok") (ETuple (EVar "before") (EVar "after")))))))))))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam ((PTuple (PVar "before") (PVar "after"))) (EApp (EApp (EVar "expectEqual") (EVar "before")) (EVar "after")))) (EVar "outcome")))))))
