@@ -1375,25 +1375,30 @@ AES-128-GCM modules are in "AES-128-GCM".
   table, and the two with no row, follow x509's documented profile
   (`x509/README.md`) and are not defects.
 - **The survey of real hosts.** No test dials a real host: `survey/` is a script a
-  person runs and two dated records of one run each, from one network on one day:
-  `survey/RESULTS-2026-11-25.md`, whose client offered TLS 1.3 alone, and
-  `survey/RESULTS-2026-11-25-tls12.md`, whose client offers both versions and has
-  no `s_client` run beside it. Both clients offered ChaCha20-Poly1305 alone and listed X25519 alone: the
-  records say so, and no survey was run with the default offer of six suites and two groups. A client that
-  offers ChaCha20-Poly1305 alone may be refused by a real server: one with no TLS
-  1.3 and an RSA certificate is reached under TLS 1.2 (`www.eff.org`), and one
-  with an ECDSA P-256 certificate and no TLS 1.3 is refused with
-  handshake_failure (`nginx.org`). Which suite a real server takes from the
-  default offer is not measured, and neither is how many hosts that refused the
-  ChaCha20-Poly1305 offer the AES-128-GCM suites reach.
+  person runs and three dated records of one run each, from one network, on two
+  days: `survey/RESULTS-2026-11-25.md`, whose client offered TLS 1.3 alone,
+  `survey/RESULTS-2026-11-25-tls12.md`, whose client offers both versions, and
+  `survey/RESULTS-2026-11-26.md`, whose client offers the default of six suites
+  and two groups. None has an `s_client` run beside it except the first, and
+  the first two clients offered ChaCha20-Poly1305 alone and listed X25519 alone
+  (the records say so). A client that offers ChaCha20-Poly1305 alone may be
+  refused by a real server: one with no TLS 1.3 and an RSA certificate is
+  reached under TLS 1.2 (`www.eff.org`), and one with an ECDSA P-256
+  certificate and no TLS 1.3 was refused with handshake_failure (`nginx.org`).
+  The third record reached all 28 hosts: 25 with 0x1303 and one with 0x1301
+  over TLS 1.3, `www.eff.org` with 0xcca8 and `nginx.org` with 0xcca9 over
+  TLS 1.2, all with X25519 and no retry. How many hosts of a larger list the
+  AES-128-GCM suites reach is not measured: the one host that took 0x1301 is
+  `www.amazon.com`.
 - **A server with an ECDSA P-256 certificate that speaks no TLS 1.3.** Under
   the default groups the offer lists secp256r1, and an OpenSSL 3.5.7 `s_server`
   with such a certificate and `-groups P-256` completes under TLS 1.2 (0xcca9
   and 0xc02b) in the live rows; under the pin it answers handshake_failure, as
   it did. The host of the TLS 1.2 survey record whose certificate is ECDSA P-256
-  and that was refused (`nginx.org`) is therefore reachable in principle, and
-  that is not measured: the survey was not re-run, and no run of it holds the
-  P-256 groups. Nothing here signs an ECDSA ServerKeyExchange but the loopback
+  and that was refused (`nginx.org`) is reached by the default offer: the record
+  of 2026-11-26 completed it over TLS 1.2 with 0xcca9 and X25519, so the
+  server took the client's first group and no P-256 key exchange with a real
+  host was seen (the host's certificate was not read again in that run). Nothing here signs an ECDSA ServerKeyExchange but the loopback
   server of the rows.
 - **The hash of the curve in a TLS 1.2 ServerKeyExchange.** An ECDSA signature
   keeps x509's rule that its hash is the curve's, so a P-384 key under the

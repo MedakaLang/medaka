@@ -19,8 +19,9 @@ either AEAD list; `nginx.org` in the survey, under an offer of ChaCha20-Poly1305
 alone). The default offer lists secp256r1 too, and that server completes it on
 loopback: TLS 1.2 over X25519 by the client's order, 0xcca9 or, with
 AES-128-GCM only, 0xc02b, or over P-256 when the server lists P-256 alone. The
-survey was not re-run, so what a real host such as `nginx.org` does with the
-default offer is not measured. `ConnectOptions` has no field for the groups, so
+survey run with the default offer (`tls/survey/RESULTS-2026-11-26.md`) reached
+`nginx.org` over TLS 1.2 with 0xcca9 and X25519, so no P-256 key exchange with a
+real host was seen. `ConnectOptions` has no field for the groups, so
 a program that uses `connect` or `connectWith` offers both and cannot offer
 X25519 alone.
 

@@ -460,13 +460,14 @@ gives the host's message alone, what to do.
   HelloRetryRequest that the client follows. Under TLS 1.2 the key of the group
   the ServerKeyExchange names is made at the ClientKeyExchange. Listing
   secp256r1 is what RFC 8446 § 9.1's last MUST asks for, and it reaches the
-  server (3.5.7 measured on loopback; `nginx.org` is the host the survey could
-  not reach) whose certificate is ECDSA P-256 and that speaks no TLS 1.3, which
+  server (3.5.7 measured on loopback; `nginx.org` is the host the first two survey
+  records could not reach, and the third record completed it) whose certificate is ECDSA P-256 and that speaks no TLS 1.3, which
   refused a client whose groups excluded P-256. The suites
   `TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` and
   `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` are agreed against a loopback
-  server; no real host was dialled with the P-256 groups, so what a real host does
-  with the default offer is not measured. The groups of an exchange other than
+  server; the survey of 2026-11-26 dialled 28 real hosts with the default offer
+  and none agreed secp256r1 or retried, so a P-256 exchange with a real host is
+  not measured. The groups of an exchange other than
   these two (P-384, P-521) are not built.
 - HelloRetryRequest is handled for a cookie and for a group the hello listed and
   did not share, with one retry: a second is unexpected_message, a group already
@@ -753,7 +754,8 @@ Four things are measurements, to be taken when their phase is reached:
 - How many real servers refuse a client that offers only ChaCha20-Poly1305.
   The survey records measured it for one list of hosts, on one day (`tls/survey/`),
   and phase 7 is built; how many of those hosts the AES-128-GCM suites reach is
-  not measured, because the survey was not run with the default offer.
+  measured for the default offer in the record of 2026-11-26 for the one list of
+  28 hosts: all reached.
 - How long a handshake takes under the interpreter.
 - Whether `/etc/ssl/cert.pem` on macOS is a faithful enough view of the
   system's trust settings.
@@ -776,7 +778,7 @@ overturned in one line.
 |---|---|---|
 | D1 | outside the stdlib | Val |
 | D2 | pure Medaka, no FFI | Val |
-| D3 | TLS 1.3, client only, with one narrow subset of TLS 1.2 (§ 5.1) on by default; `minimumVersion = Tls13` pins TLS 1.3 alone | Val; amended from TLS 1.3 alone (Zig's standard library began with that cut). Why: a host with no TLS 1.3 is otherwise unreachable, which the first survey record shows for two. Cost: the engine holds the states of two versions; TLS 1.3 alone is the property of a pinned connection and no longer of the library; and an offer of X25519 alone leaves an ECDSA-P-256-only server with no TLS 1.3 unreached (§ 5.1). The default offer lists secp256r1 after X25519 and follows a HelloRetryRequest to it: an OpenSSL 3.5.7 server with an ECDSA P-256 certificate and no TLS 1.3 completes only when P-256 is listed (loopback; RFC 8446 § 9.1 requires support for secp256r1 key exchange). A real host with such a certificate was not dialled, so the case is closed on loopback and not measured on a host |
+| D3 | TLS 1.3, client only, with one narrow subset of TLS 1.2 (§ 5.1) on by default; `minimumVersion = Tls13` pins TLS 1.3 alone | Val; amended from TLS 1.3 alone (Zig's standard library began with that cut). Why: a host with no TLS 1.3 is otherwise unreachable, which the first survey record shows for two. Cost: the engine holds the states of two versions; TLS 1.3 alone is the property of a pinned connection and no longer of the library; and an offer of X25519 alone leaves an ECDSA-P-256-only server with no TLS 1.3 unreached (§ 5.1). The default offer lists secp256r1 after X25519 and follows a HelloRetryRequest to it: an OpenSSL 3.5.7 server with an ECDSA P-256 certificate and no TLS 1.3 completes only when P-256 is listed (loopback; RFC 8446 § 9.1 requires support for secp256r1 key exchange). The survey of 2026-11-26 completed `nginx.org`, the host with such a certificate, over TLS 1.2 with X25519, so the case is closed on loopback and no P-256 exchange with a real host was seen |
 | D4 | effects carry the guarantees | Val |
 | D5 | three sibling projects | precedent: Haskell, OCaml and Rust all split this way |
 | D6 | the name `xcrypto` | `crypto` would capture stdlib imports; reversible |
