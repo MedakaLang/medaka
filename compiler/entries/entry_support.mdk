@@ -1012,7 +1012,12 @@ passConfigOfEnv () =
       "MEDAKA_DUMP_CORE_AFTER"
       (dumpSwitch emitPassNames (getEnv "MEDAKA_DUMP_CORE_AFTER"))
       []
-  PassConfig { lint = lintOn, dumpAfter = dumps, wholeProgram = False }
+  PassConfig {
+    lint = lintOn,
+    dumpAfter = dumps,
+    wholeProgram = False,
+    noInline = [],
+  }
 
 -- `passConfigOfEnv` for an entry that lowers the entire program being compiled,
 -- never one half of a split build.

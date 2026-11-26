@@ -818,9 +818,9 @@ test "VM CLI compares fixed-width words without changing arithmetic wrapping" = 
   """
   ["(True, True, True, True, 0)\n"]
 
--- `medaka run --engine [engine] [rest]` with the VM on its closed object. A trap
--- in the package's code prints the CLI's own site table until the package
--- carries its own, so the cases that pin trap locations do not link it.
+-- `medaka run --engine [engine] [rest]` with the VM on its closed object. A
+-- packed site carries a start position and no end, so a JSON diagnostic's range
+-- needs the object's own site table.
 runClosed : String ->
   List String ->
   <IO, Exec> Result String (Int, String, String)
@@ -829,6 +829,14 @@ runClosed engine rest =
     "env"
     (["MEDAKA_VM_LINK=closed", underRoot "medaka", "run", "--engine", engine]
       ++ rest)
+
+-- The same under the default link policy: the program's trap sites reach the
+-- package's native index rows packed.
+runDefault : String ->
+  List String ->
+  <IO, Exec> Result String (Int, String, String)
+runDefault engine rest =
+  boundedVerb (underRoot "medaka") (["run", "--engine", engine] ++ rest)
 
 locatedTrapCase : String ->
   Int ->
@@ -850,7 +858,7 @@ locatedTrapCase source line column message = withScratchDir (dir =>
                 "",
                 "\{path}:\{line}:\{column}: runtime error \{message}\n",
               ))
-              (runClosed engine [path]),
+              (runDefault engine [path]),
           ))
           ["eval", "vm"]))
 
@@ -868,6 +876,21 @@ test "VM runtime diagnostics retain exact source locations" = expectAll [
     1
     7
     "[E-INDEX-OOB]: index 7 out of bounds",
+  locatedTrapCase
+    "main =\n  let xs = [1, 2]\n  xs[length xs + 5]\n"
+    3
+    2
+    "[E-INDEX-OOB]: index 7 out of bounds",
+  locatedTrapCase
+    "main =\n  let xs = [|1, 2|]\n  xs.[5]\n"
+    3
+    2
+    "[E-INDEX-OOB]: index 5 out of bounds",
+  locatedTrapCase
+    "main =\n  let s = \"ab\"\n  s[9]\n"
+    3
+    2
+    "[E-INDEX-OOB]: index 9 out of bounds",
 ]
 
 test "VM located index sites survive imported polymorphic functions" = withScratchDir
@@ -892,7 +915,7 @@ test "VM located index sites survive imported polymorphic functions" = withScrat
                   "",
                   "\{helper}:3:14: runtime error [E-INDEX-OOB]: index 8 out of bounds\n",
                 ))
-                (runClosed engine [main]),
+                (runDefault engine [main]),
             ))
             ["eval", "vm"]))
 

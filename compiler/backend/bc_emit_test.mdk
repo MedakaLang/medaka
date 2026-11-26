@@ -1,4 +1,6 @@
-import backend.bc_emit.{emitObject, emitProgramObject}
+import backend.bc_emit.{
+  emitObject, emitProgramObject, emitProgramObjectWithNatives
+}
 import backend.bc_emit_state.{
   EmitFault(..), newState, literal, orderedConstants, sourceSite
 }
@@ -9,7 +11,7 @@ import backend.bc_object.{
 import backend.bc_isa.{Instruction(..), decodeInstructions}
 import backend.bc_validate.{validateObject}
 import backend.emit_plan.{buildEmitPlan, buildEmitPlanWithIdentity}
-import backend.package_identity.{emptyPackage}
+import backend.package_identity.{emptyPackage, packSite}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
@@ -23,8 +25,8 @@ import support.util.{fallthroughName}
 import frontend.ast.{Decl, Expr(..), Lit(..), Loc(..), Route(..), Addr(..)}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import ir.core_ir.{
-  CProgram(..), CExpr(..), MethodEvidence, CallSite(..), CallMode(..),
-  siteSentinelName
+  CProgram(..), CExpr(..), CStmt(..), MethodEvidence, CallSite(..),
+  CallMode(..), siteSentinelName
 }
 import ir.core_walk.{rewriteProgram}
 import string.{join, contains}
@@ -1405,6 +1407,75 @@ test "site literals become object-local IDs without runtime calls" =
       expectEqual [NoSourceSite, SourceSite "fish.mdk" 12 3 14 5] object.sites,
       expectEqual [NumberConstant IntBits 1] object.constants,
       expectEqual [Instruction 0 [0], Instruction 35 []] (instructions object 0),
+    ]
+
+siteArgument : CExpr
+siteArgument =
+  CApp
+    (CVar siteSentinelName AGlobal)
+    [
+      CLit (LString "fish.mdk"),
+      CLit (LInt 12),
+      CLit (LInt 3),
+      CLit (LInt 14),
+      CLit (LInt 5),
+    ]
+    (CallSite CallDynamic False)
+
+-- `pick 42 7` with 42 replaced by the sentinel, emitted with [natives] as the
+-- names the native half answers; the object and the packed value the plan
+-- gives the sentinel's location.
+pickingSite : List String ->
+  (CExpr -> CExpr) ->
+  Result EmitFault (BytecodeObject, Int)
+pickingSite natives bind =
+  let replace expr = match expr
+    CLit (LInt 42) => bind siteArgument
+    _ => expr
+  let cp =
+    rewriteProgram
+      replace
+      (lowerProgramEmitWith
+        emptyFacts
+        (annotateProgram
+          (desugar (parse "pick site n = n\nmain = pick 42 7\n"))))
+  let plan =
+    buildEmitPlanWithIdentity VmBackend PreludeFreeRuntime emptyPackage cp
+  let emitted =
+    emitProgramObjectWithNatives natives [] RawUnchecked "sample" cp plan
+  match (plan.identity, emitted)
+    (Ok identity, Ok object) =>
+      Ok (object, packSite identity (Loc "fish.mdk" 12 3 14 5))
+    (_, Err fault) => Err fault
+    (Err _, _) => Err (EmitFault "sample" "no identity")
+
+test "a site argument of a native row is packed and registers no site index" =
+  match pickingSite ["pick"] (site => site)
+    Err fault => fail (display fault)
+    Ok (object, packed) => expectAll [
+      expectEqual [NoSourceSite] object.sites,
+      expectTrue
+        (elem (NumberConstant IntBits (u64Truncate packed)) object.constants),
+      expectFalse (elem (NumberConstant IntBits 1) object.constants),
+    ]
+
+test "a site argument of a twin held in bytecode keeps the site index" =
+  match pickingSite [] (site => site)
+    Err fault => fail (display fault)
+    Ok (object, packed) => expectAll [
+      expectEqual [NoSourceSite, SourceSite "fish.mdk" 12 3 14 5] object.sites,
+      expectTrue (elem (NumberConstant IntBits 1) object.constants),
+      expectFalse
+        (elem (NumberConstant IntBits (u64Truncate packed)) object.constants),
+    ]
+
+test "a sentinel the program wraps is not a direct argument and keeps the index" =
+  match pickingSite ["pick"] (site => CBlock [CSExpr site])
+    Err fault => fail (display fault)
+    Ok (object, packed) => expectAll [
+      expectEqual [NoSourceSite, SourceSite "fish.mdk" 12 3 14 5] object.sites,
+      expectFalse
+        (elem (NumberConstant IntBits (u64Truncate packed)) object.constants),
     ]
 
 test "a real global named like the site sentinel remains a call" = withObject

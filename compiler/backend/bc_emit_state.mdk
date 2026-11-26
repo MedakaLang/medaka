@@ -3,6 +3,7 @@ import backend.bc_object.{
   Constant(..), NumberKind(..), FunctionCode, SourceSite(..), Reference(..)
 }
 import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
+import backend.package_identity.{IdentityPlan}
 import frontend.ast.{Lit(..), Loc(..), BinderId}
 import types.runtime_types.{BinderTypeTable}
 import map as M
@@ -56,6 +57,7 @@ public export data EmitState = EmitState {
   methods : Ref (M.Map (String, String) MethodLayout),
   staticMethods : Ref (M.Map (String, String) StaticMethod),
   receivers : Ref (M.Map String (String, Int, Int)),
+  nativeSites : Ref (M.Map String IdentityPlan),
 }
 public export data FunctionEmit = FunctionEmit {
   unit : FunctionUnit,
@@ -89,6 +91,7 @@ newState () =
     (Ref 1)
     (Ref [])
     (Ref 0)
+    (Ref empty)
     (Ref empty)
     (Ref empty)
     (Ref empty)
