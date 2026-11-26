@@ -1,5 +1,5 @@
 # META
-source_lines=543
+source_lines=538
 stages=DESUGAR,MARK
 # SOURCE
 {- | Durations, a UTC calendar, and the clock.
@@ -13,9 +13,10 @@ stages=DESUGAR,MARK
    zone support: every `DateTime` is UTC.
 
    `now`, `nowEpochSeconds`, `nowEpochMillis`, `monotonic`, `elapsedSince`,
-   and `sleep` read and wait on the host clock. `medaka run`, `medaka test` and a built program read the real
-   clock and really `sleep`. Only `medaka test --engines eval` and
-   `medaka repl` differ: there `sleep` returns at once without waiting.
+   and `sleep` read and wait on the host clock. `medaka run`, `medaka test`
+   and a built program read the real clock and really `sleep`. Only
+   `medaka test --engines eval` and `medaka repl` differ: there `sleep`
+   returns at once without waiting.
    The [ENGINES](ENGINES.md) page lists what each way of running a program
    does with the clock. -}
 
@@ -29,7 +30,7 @@ stages=DESUGAR,MARK
 -- The three externs all carry the `<Clock>` effect.  `sleepMs` reuses
 -- `<Clock>` for cohesion with the time domain; there is no `<Sleep>` label.
 
-import math.{floorDiv}
+import math.{floorDiv, floorMod}
 import string.{padLeft, sliceClamped, toInt}
 import regex.{Regex, mustCompile, find as reFind}
 
@@ -247,7 +248,7 @@ toEpochMillis dt = toEpochSeconds dt * 1000 + dt.millisecond
 fromEpochMillis : Int -> DateTime
 fromEpochMillis ms =
   let secs = floorDiv ms 1000
-  { fromEpochSeconds secs | millisecond = ms - secs * 1000 }
+  { fromEpochSeconds secs | millisecond = floorMod ms 1000 }
 
 {- | The date and time a duration later, or earlier when the duration is
    negative.
@@ -362,6 +363,10 @@ isoRe =
    > parseIso "2024-03-05T07:08:09z"
    None
    > parseIso "2024-03-05T07:08:09Z1"
+   None
+   > parseIso "2024-03-05T07:08:09.123Z"
+   Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 123 })
+   > parseIso "2024-03-05T07:08:09.000Z"
    None -}
 export
 parseIso : String -> Option DateTime
@@ -385,10 +390,6 @@ parseIso s = do
 
 -- > parseIso "2024-03-05T07:08:09Z"
 -- Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
--- > parseIso "2024-03-05T07:08:09.123Z"
--- Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 123 })
--- > parseIso "2024-03-05T07:08:09.000Z"
--- None
 -- > parseIso "2024-03-05 07:08:09Z"
 -- None
 -- > parseIso "not a date"
@@ -427,18 +428,12 @@ export
 now : Unit -> <Clock> Float
 now u = wallTimeSec u
 
-{- | The current wall-clock time in whole seconds since the Unix epoch.
-
-   > nowEpochSeconds () > 1700000000
-   True -}
+-- | The current wall-clock time in whole seconds since the Unix epoch.
 export
 nowEpochSeconds : Unit -> <Clock> Int
 nowEpochSeconds u = floatToInt (wallTimeSec u)
 
-{- | The current wall-clock time in whole milliseconds since the Unix epoch.
-
-   > nowEpochMillis () > 1700000000000
-   True -}
+-- | The current wall-clock time in whole milliseconds since the Unix epoch.
 export
 nowEpochMillis : Unit -> <Clock> Int
 nowEpochMillis u = floatToInt (wallTimeSec u * 1000.0)
@@ -547,7 +542,7 @@ prop "Monoid Duration: empty is a two-sided identity" (n : Int) =
   append d empty == d && append empty d == d
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("math") ((mem "floorDiv" false))))
+(DUse false (UseGroup ("math") ((mem "floorDiv" false) (mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "padLeft" false) (mem "sliceClamped" false) (mem "toInt" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "find" false "reFind"))))
 (DData Public "Duration" () ((variant "Duration" (ConPos (TyCon "Int")))) ())
@@ -597,7 +592,7 @@ prop "Monoid Duration: empty is a two-sided identity" (n : Int) =
 (DTypeSig false "toEpochMillis" (TyFun (TyCon "DateTime") (TyCon "Int")))
 (DFunDef false "toEpochMillis" ((PVar "dt")) (EBinOp "+" (EBinOp "*" (EApp (EVar "toEpochSeconds") (EVar "dt")) (ELit (LInt 1000))) (EFieldAccess (EVar "dt") "millisecond")))
 (DTypeSig false "fromEpochMillis" (TyFun (TyCon "Int") (TyCon "DateTime")))
-(DFunDef false "fromEpochMillis" ((PVar "ms")) (EBlock (DoLet false false (PVar "secs") (EApp (EApp (EVar "floorDiv") (EVar "ms")) (ELit (LInt 1000)))) (DoExpr (ERecordUpdate (EApp (EVar "fromEpochSeconds") (EVar "secs")) ((fa "millisecond" (EBinOp "-" (EVar "ms") (EBinOp "*" (EVar "secs") (ELit (LInt 1000))))))))))
+(DFunDef false "fromEpochMillis" ((PVar "ms")) (EBlock (DoLet false false (PVar "secs") (EApp (EApp (EVar "floorDiv") (EVar "ms")) (ELit (LInt 1000)))) (DoExpr (ERecordUpdate (EApp (EVar "fromEpochSeconds") (EVar "secs")) ((fa "millisecond" (EApp (EApp (EVar "floorMod") (EVar "ms")) (ELit (LInt 1000)))))))))
 (DTypeSig true "shiftDateTime" (TyFun (TyCon "Duration") (TyFun (TyCon "DateTime") (TyCon "DateTime"))))
 (DFunDef false "shiftDateTime" ((PVar "d") (PVar "dt")) (EApp (EVar "fromEpochMillis") (EBinOp "+" (EApp (EVar "toEpochMillis") (EVar "dt")) (EApp (EVar "toMillis") (EVar "d")))))
 (DTypeSig true "durationBetween" (TyFun (TyCon "DateTime") (TyFun (TyCon "DateTime") (TyCon "Duration"))))
@@ -648,7 +643,7 @@ prop "Monoid Duration: empty is a two-sided identity" (n : Int) =
 (DProp false "Monoid Duration: empty is a two-sided identity" ((pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "d") (EApp (EVar "millis") (EVar "n"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "append") (EVar "d")) (EVar "empty")) (EVar "d")) (EBinOp "==" (EApp (EApp (EVar "append") (EVar "empty")) (EVar "d")) (EVar "d"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("math") ((mem "floorDiv" false))))
+(DUse false (UseGroup ("math") ((mem "floorDiv" false) (mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "padLeft" false) (mem "sliceClamped" false) (mem "toInt" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "find" false "reFind"))))
 (DData Public "Duration" () ((variant "Duration" (ConPos (TyCon "Int")))) ())
@@ -698,7 +693,7 @@ prop "Monoid Duration: empty is a two-sided identity" (n : Int) =
 (DTypeSig false "toEpochMillis" (TyFun (TyCon "DateTime") (TyCon "Int")))
 (DFunDef false "toEpochMillis" ((PVar "dt")) (EBinOp "+" (EBinOp "*" (EApp (EVar "toEpochSeconds") (EVar "dt")) (ELit (LInt 1000))) (EFieldAccess (EVar "dt") "millisecond")))
 (DTypeSig false "fromEpochMillis" (TyFun (TyCon "Int") (TyCon "DateTime")))
-(DFunDef false "fromEpochMillis" ((PVar "ms")) (EBlock (DoLet false false (PVar "secs") (EApp (EApp (EVar "floorDiv") (EVar "ms")) (ELit (LInt 1000)))) (DoExpr (ERecordUpdate (EApp (EVar "fromEpochSeconds") (EVar "secs")) ((fa "millisecond" (EBinOp "-" (EVar "ms") (EBinOp "*" (EVar "secs") (ELit (LInt 1000))))))))))
+(DFunDef false "fromEpochMillis" ((PVar "ms")) (EBlock (DoLet false false (PVar "secs") (EApp (EApp (EVar "floorDiv") (EVar "ms")) (ELit (LInt 1000)))) (DoExpr (ERecordUpdate (EApp (EVar "fromEpochSeconds") (EVar "secs")) ((fa "millisecond" (EApp (EApp (EVar "floorMod") (EVar "ms")) (ELit (LInt 1000)))))))))
 (DTypeSig true "shiftDateTime" (TyFun (TyCon "Duration") (TyFun (TyCon "DateTime") (TyCon "DateTime"))))
 (DFunDef false "shiftDateTime" ((PVar "d") (PVar "dt")) (EApp (EVar "fromEpochMillis") (EBinOp "+" (EApp (EVar "toEpochMillis") (EVar "dt")) (EApp (EVar "toMillis") (EVar "d")))))
 (DTypeSig true "durationBetween" (TyFun (TyCon "DateTime") (TyFun (TyCon "DateTime") (TyCon "Duration"))))

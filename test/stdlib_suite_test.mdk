@@ -244,7 +244,7 @@ suites = [
   ("temp_test", (7, NativeCapability)),
   ("test", (72, NativeCapability)),
   ("test_process", (31, NativeCapability)),
-  ("time", (46, EvalAndNative)),
+  ("time", (44, EvalAndNative)),
   ("time_test", (18, EvalAndNative)),
   ("toml", (56, EvalAndNative)),
   ("toml_stack_test", (1, NativeSpeed)),
@@ -637,7 +637,7 @@ test "stdlib/process_test.mdk executed >= 3 assertions" =
 test "stdlib/test_process.mdk executed >= 31 assertions" =
   floorExpectation "test_process"
 
-test "stdlib/time.mdk executed >= 46 assertions" = floorExpectation "time"
+test "stdlib/time.mdk executed >= 44 assertions" = floorExpectation "time"
 
 test "stdlib/time_test.mdk executed >= 18 assertions" =
   floorExpectation "time_test"

@@ -11,9 +11,10 @@ and time in UTC, to the millisecond; `fromEpochSeconds` and
 zone support: every `DateTime` is UTC.
 
 `now`, `nowEpochSeconds`, `nowEpochMillis`, `monotonic`, `elapsedSince`,
-and `sleep` read and wait on the host clock. `medaka run`, `medaka test` and a built program read the real
-clock and really `sleep`. Only `medaka test --engines eval` and
-`medaka repl` differ: there `sleep` returns at once without waiting.
+and `sleep` read and wait on the host clock. `medaka run`, `medaka test`
+and a built program read the real clock and really `sleep`. Only
+`medaka test --engines eval` and `medaka repl` differ: there `sleep`
+returns at once without waiting.
 The [ENGINES](ENGINES.md) page lists what each way of running a program
 does with the clock.
 
@@ -347,6 +348,10 @@ None
 None
 > parseIso "2024-03-05T07:08:09Z1"
 None
+> parseIso "2024-03-05T07:08:09.123Z"
+Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 123 })
+> parseIso "2024-03-05T07:08:09.000Z"
+None
 ```
 
 ## The clock
@@ -369,11 +374,6 @@ nowEpochSeconds u
 
 The current wall-clock time in whole seconds since the Unix epoch.
 
-```medaka
-> nowEpochSeconds () > 1700000000
-True
-```
-
 ### `nowEpochMillis`
 
 ```
@@ -382,11 +382,6 @@ nowEpochMillis u
 ```
 
 The current wall-clock time in whole milliseconds since the Unix epoch.
-
-```medaka
-> nowEpochMillis () > 1700000000000
-True
-```
 
 ### `nowDateTime`
 

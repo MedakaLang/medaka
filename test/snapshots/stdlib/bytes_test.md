@@ -1,5 +1,5 @@
 # META
-source_lines=172
+source_lines=173
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/bytes.mdk`'s UTF-8 decoding, and for `string.fromUtf8`,
@@ -16,6 +16,7 @@ import bytes.{
   fromArrayAssumeByteDomain
 }
 import list.{replicate}
+import math.{floorMod}
 import string.{fromUtf8, repeat, split, toChars}
 import test.{expectAll, expectEqual}
 
@@ -23,7 +24,7 @@ import test.{expectAll, expectEqual}
 
 -- The low eight bits of an element, as `fromUtf8` reads it.
 refByte : Array Int -> Int -> Int
-refByte raw i = (raw[i] % 256 + 256) % 256
+refByte raw i = floorMod raw[i] 256
 
 refCont : Array Int -> Int -> Bool
 refCont raw i =
@@ -178,10 +179,11 @@ test "split sees U+FFFD, not a 0xFF lead swallowing the comma after it" =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("bytes") ((mem "decodeUtf8" false) (mem "decodeUtf8Lossy" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "repeat" false) (mem "split" false) (mem "toChars" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DTypeSig false "refByte" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "refByte" ((PVar "raw") (PVar "i")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EApp (EApp (EVar "$core.index") (EVar "raw")) (EVar "i")) (ELit (LInt 256))) (ELit (LInt 256))) (ELit (LInt 256))))
+(DFunDef false "refByte" ((PVar "raw") (PVar "i")) (EApp (EApp (EVar "floorMod") (EApp (EApp (EVar "$core.index") (EVar "raw")) (EVar "i"))) (ELit (LInt 256))))
 (DTypeSig false "refCont" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "refCont" ((PVar "raw") (PVar "i")) (EBlock (DoLet false false (PVar "b") (EApp (EApp (EVar "refByte") (EVar "raw")) (EVar "i"))) (DoExpr (EBinOp "&&" (EBinOp ">=" (EVar "b") (ELit (LInt 128))) (EBinOp "<=" (EVar "b") (ELit (LInt 191)))))))
 (DTypeSig false "refStep" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
@@ -217,10 +219,11 @@ test "split sees U+FFFD, not a 0xFF lead swallowing the comma after it" =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("bytes") ((mem "decodeUtf8" false) (mem "decodeUtf8Lossy" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "repeat" false) (mem "split" false) (mem "toChars" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DTypeSig false "refByte" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "refByte" ((PVar "raw") (PVar "i")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EApp (EApp (EVar "$core.index") (EVar "raw")) (EVar "i")) (ELit (LInt 256))) (ELit (LInt 256))) (ELit (LInt 256))))
+(DFunDef false "refByte" ((PVar "raw") (PVar "i")) (EApp (EApp (EVar "floorMod") (EApp (EApp (EVar "$core.index") (EVar "raw")) (EVar "i"))) (ELit (LInt 256))))
 (DTypeSig false "refCont" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "refCont" ((PVar "raw") (PVar "i")) (EBlock (DoLet false false (PVar "b") (EApp (EApp (EVar "refByte") (EVar "raw")) (EVar "i"))) (DoExpr (EBinOp "&&" (EBinOp ">=" (EVar "b") (ELit (LInt 128))) (EBinOp "<=" (EVar "b") (ELit (LInt 191)))))))
 (DTypeSig false "refStep" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))

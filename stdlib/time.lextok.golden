@@ -3,6 +3,8 @@ IMPORT
 IDENT "math"
 DOT_LBRACE
 IDENT "floorDiv"
+COMMA
+IDENT "floorMod"
 RBRACE
 NEWLINE
 IMPORT
@@ -810,10 +812,8 @@ IDENT "secs"
 PIPE
 IDENT "millisecond"
 EQUAL
+IDENT "floorMod"
 IDENT "ms"
-MINUS
-IDENT "secs"
-STAR
 INT 1000
 RBRACE
 NEWLINE

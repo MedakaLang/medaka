@@ -1,5 +1,5 @@
 # META
-source_lines=148
+source_lines=149
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the unpadded URL-safe pair in `stdlib/base64.mdk`.
@@ -17,6 +17,7 @@ import base64.{
   encodeUrlSafeUnpadded,
 }
 import bytes.{Bytes, fromU8Array, toArray}
+import math.{floorMod}
 import string as S
 import test.{expectAll, expectEqual}
 import u8 as U8
@@ -39,7 +40,7 @@ alphabet : String
 alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
 alphabetChar : Int -> String
-alphabetChar k = S.take 1 (S.drop ((k % 64 + 64) % 64) alphabet)
+alphabetChar k = S.take 1 (S.drop (floorMod k 64) alphabet)
 
 -- # Fixed cases
 
@@ -153,6 +154,7 @@ prop "unpadded decoding agrees with the padded decoder after the last character 
 # DESUGAR
 (DUse false (UseGroup ("base64") ((mem "decodeUrlSafe" false) (mem "decodeUrlSafeUnpadded" false) (mem "encodeUrlSafe" false) (mem "encodeUrlSafeUnpadded" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromU8Array" false) (mem "toArray" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DUse false (UseAlias ("u8") "U8"))
@@ -165,7 +167,7 @@ prop "unpadded decoding agrees with the padded decoder after the last character 
 (DTypeSig false "alphabet" (TyCon "String"))
 (DFunDef false "alphabet" () (ELit (LString "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")))
 (DTypeSig false "alphabetChar" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "alphabetChar" ((PVar "k")) (EApp (EApp (EVar "S.take") (ELit (LInt 1))) (EApp (EApp (EVar "S.drop") (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "k") (ELit (LInt 64))) (ELit (LInt 64))) (ELit (LInt 64)))) (EVar "alphabet"))))
+(DFunDef false "alphabetChar" ((PVar "k")) (EApp (EApp (EVar "S.take") (ELit (LInt 1))) (EApp (EApp (EVar "S.drop") (EApp (EApp (EVar "floorMod") (EVar "k")) (ELit (LInt 64)))) (EVar "alphabet"))))
 (DTest false "encoding drops the padding of the padded twin" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "fromU8Array") (EArrayLit)))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Zg"))) (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "fromU8Array") (EArrayLit (ELit (LInt 102)))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Zm8"))) (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "fromU8Array") (EArrayLit (ELit (LInt 102)) (ELit (LInt 111)))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Zm9v"))) (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "fromU8Array") (EArrayLit (ELit (LInt 102)) (ELit (LInt 111)) (ELit (LInt 111)))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Zm9vYg"))) (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "fromU8Array") (EArrayLit (ELit (LInt 102)) (ELit (LInt 111)) (ELit (LInt 111)) (ELit (LInt 98)))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "_-8"))) (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "fromU8Array") (EArrayLit (ELit (LInt 255)) (ELit (LInt 239)))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "_w"))) (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "fromU8Array") (EArrayLit (ELit (LInt 255)))))))))
 (DTest false "decoding reads the unpadded forms back" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (ELit (LString ""))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 102))))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (ELit (LString "Zg"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 102)) (ELit (LInt 111))))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (ELit (LString "Zm8"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 102)) (ELit (LInt 111)) (ELit (LInt 111))))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (ELit (LString "Zm9v"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 255)) (ELit (LInt 239))))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (ELit (LString "_-8"))))))))
 (DTest false "decoding ignores leftover bits in the last character as the padded twin does" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 102))))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (ELit (LString "Zh"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafe") (ELit (LString "Zh=="))))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (ELit (LString "Zh"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 102)) (ELit (LInt 111))))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (ELit (LString "Zm9"))))))))
@@ -181,6 +183,7 @@ prop "unpadded decoding agrees with the padded decoder after the last character 
 # MARK
 (DUse false (UseGroup ("base64") ((mem "decodeUrlSafe" false) (mem "decodeUrlSafeUnpadded" false) (mem "encodeUrlSafe" false) (mem "encodeUrlSafeUnpadded" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromU8Array" false) (mem "toArray" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DUse false (UseAlias ("u8") "U8"))
@@ -193,7 +196,7 @@ prop "unpadded decoding agrees with the padded decoder after the last character 
 (DTypeSig false "alphabet" (TyCon "String"))
 (DFunDef false "alphabet" () (ELit (LString "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")))
 (DTypeSig false "alphabetChar" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "alphabetChar" ((PVar "k")) (EApp (EApp (EVar "S.take") (ELit (LInt 1))) (EApp (EApp (EVar "S.drop") (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "k") (ELit (LInt 64))) (ELit (LInt 64))) (ELit (LInt 64)))) (EVar "alphabet"))))
+(DFunDef false "alphabetChar" ((PVar "k")) (EApp (EApp (EVar "S.take") (ELit (LInt 1))) (EApp (EApp (EVar "S.drop") (EApp (EApp (EVar "floorMod") (EVar "k")) (ELit (LInt 64)))) (EVar "alphabet"))))
 (DTest false "encoding drops the padding of the padded twin" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "fromU8Array") (EArrayLit)))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Zg"))) (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "fromU8Array") (EArrayLit (ELit (LInt 102)))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Zm8"))) (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "fromU8Array") (EArrayLit (ELit (LInt 102)) (ELit (LInt 111)))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Zm9v"))) (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "fromU8Array") (EArrayLit (ELit (LInt 102)) (ELit (LInt 111)) (ELit (LInt 111)))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Zm9vYg"))) (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "fromU8Array") (EArrayLit (ELit (LInt 102)) (ELit (LInt 111)) (ELit (LInt 111)) (ELit (LInt 98)))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "_-8"))) (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "fromU8Array") (EArrayLit (ELit (LInt 255)) (ELit (LInt 239)))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "_w"))) (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "fromU8Array") (EArrayLit (ELit (LInt 255)))))))))
 (DTest false "decoding reads the unpadded forms back" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (ELit (LString ""))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 102))))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (ELit (LString "Zg"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 102)) (ELit (LInt 111))))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (ELit (LString "Zm8"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 102)) (ELit (LInt 111)) (ELit (LInt 111))))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (ELit (LString "Zm9v"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 255)) (ELit (LInt 239))))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (ELit (LString "_-8"))))))))
 (DTest false "decoding ignores leftover bits in the last character as the padded twin does" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 102))))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (ELit (LString "Zh"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafe") (ELit (LString "Zh=="))))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (ELit (LString "Zh"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 102)) (ELit (LInt 111))))) (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (ELit (LString "Zm9"))))))))
