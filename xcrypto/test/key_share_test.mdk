@@ -29,6 +29,7 @@ import hex.{decode}
 import lib.key_share.{
   Group(..),
   agree,
+  candidatesRefused,
   keyShareOf,
   peerShareOf,
   publicShare,
@@ -196,10 +197,12 @@ test "keyShareOf P-256 keeps the first candidate in range, skipping zero and n, 
       Ok (kept == other)),
   ]
 
-test "keyShareOf P-256 refuses two candidates out of range, and a length other than 64" =
-  let refused =
-    Err (OutOfRange "the number of P-256 private key candidates in range" 1 2 0)
+test "keyShareOf P-256 refuses two candidates out of range, with a text that counts the candidates in range, and a length other than 64" =
+  let refused = Err candidatesRefused
   expectAll [
+    expectEqual
+      "the count of nonzero P-256 private key candidates below the group order 0 is outside 1 to 2"
+      (display candidatesRefused),
     expectEqual
       refused
       (verdictOf (keyShareOf Secp256r1 (pair (zeros 32) orderBytes))),

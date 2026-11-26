@@ -135,7 +135,18 @@ keyShareOf Secp256r1 bytes = do
   else if P.scalarCheck second == 1 then
     Ok (P256Key second)
   else
-    Err (OutOfRange "the number of P-256 private key candidates in range" 1 2 0)
+    Err candidatesRefused
+
+{- | The refusal of P-256 bytes neither of whose two candidates is in
+   `[1, n - 1]`: the count of such candidates, 0, outside 1 to 2. -}
+export
+candidatesRefused : Refusal
+candidatesRefused =
+  OutOfRange
+    "the count of nonzero P-256 private key candidates below the group order"
+    1
+    2
+    0
 
 {- | The group `k` is a share of. -}
 export
