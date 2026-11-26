@@ -188,6 +188,8 @@ suites = [
   ("crypto/sha256_fast_test", (7, EvalAndNative)),
   ("csv", (7, EvalAndNative)),
   ("csv_test", (18, EvalAndNative)),
+  ("deque", (18, EvalAndNative)),
+  ("deque_test", (28, EvalAndNative)),
   ("diff", (7, EvalAndNative)),
   ("diff_test", (18, EvalAndNative)),
   ("file_test", (16, NativeCapability)),
@@ -509,6 +511,11 @@ test "stdlib/csv.mdk executed >= 7 assertions" = floorExpectation "csv"
 
 test "stdlib/csv_test.mdk executed >= 18 assertions" =
   floorExpectation "csv_test"
+
+test "stdlib/deque.mdk executed >= 18 assertions" = floorExpectation "deque"
+
+test "stdlib/deque_test.mdk executed >= 28 assertions" =
+  floorExpectation "deque_test"
 
 test "stdlib/diff.mdk executed >= 7 assertions" = floorExpectation "diff"
 
