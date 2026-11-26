@@ -28,7 +28,7 @@ import backend.extern_catalog.{
 import backend.bc_isa.{opcodeImplemented}
 import backend.bc_extern.{VmLowering(..), vmExtern}
 import backend.bc_emit_extern.{inlineShape}
-import backend.native_call_plan.{NativeCall, nativeCalls}
+import backend.native_call_plan.{NativeCall, inertCalls, nativeCalls}
 import types.runtime_abi_data.{runtimeAbiRows}
 import types.runtime_abi_types.{CallableShape}
 import map as M
@@ -36,7 +36,7 @@ import frontend.ast.{Decl(..), ExternDecl(..), Ty(..)}
 import frontend.parser.{parse}
 import eval.eval.{externBindings, ioExternBindings, testCapableExterns}
 import set as S
-import support.util.{sentinelExternName}
+import support.util.{fallthroughName, sentinelExternName}
 import string.{unlines}
 
 public export data Cell = Real | Canned | Refused deriving (Eq)
@@ -175,8 +175,17 @@ vmCell : S.Set String -> String -> Result String Cell
 vmCell native name = do
   lowering <- mapErr display (vmExtern name)
   match lowering
-    VmCSymbol _ => Ok (if S.has name native then Real else Refused)
+    VmCSymbol _ =>
+      if not (S.has name native) then
+        Ok Refused
+      else if elem name inertCalls then
+        Ok Canned
+      else
+        Ok Real
     VmUnavailable _ => Ok Refused
+    -- The sentinel is lowered to a jump and never reaches the dispatcher, so
+    -- its opcode being unimplemented says nothing about a program's reach.
+    VmOpcode _ if name == fallthroughName => Ok Real
     VmOpcode opcode if not (opcodeImplemented opcode) => Ok Refused
     VmOpcode opcode => do
       shape <- match M.get name runtimeShapes

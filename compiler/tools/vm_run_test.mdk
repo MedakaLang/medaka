@@ -481,6 +481,8 @@ test "VM CLI traps preserve prior output and coded errors" = expectAll [
   trapCase "exit 7" 7 [],
 ]
 
+-- No extern the VM alone refuses is nameable from a program any longer; the
+-- target policy refuses `ioPoll` for every engine, before the first effect.
 test "VM CLI rejects unavailable operations before effects" = withScratchDir
   (dir =>
     let path = dir ++ "/main.mdk"
@@ -489,7 +491,7 @@ test "VM CLI rejects unavailable operations before effects" = withScratchDir
       """
     main =
       putStrLn "must not run"
-      println (allocBytes ())
+      println (display (ioPoll [|1|] [|1|] 0))
     """)
       Err reason => fail reason
       Ok () =>
@@ -497,7 +499,7 @@ test "VM CLI rejects unavailable operations before effects" = withScratchDir
           Ok (code, out, err) => expectAll [
             expectEqual 1 code,
             expectEqual "" out,
-            expectTextContainsAll ["VM:", "allocBytes"] err,
+            expectTextContainsAll ["ioPoll", "does not provide"] err,
           ]
           Err reason => fail reason)
 
@@ -1042,7 +1044,7 @@ test "VM JSON refusals precede program effects" = withScratchDir (dir =>
   let path = dir ++ "/main.mdk"
   match (writeFile
     path
-    "main =\n  putStrLn \"must not run\"\n  println (allocBytes ())\n")
+    "main =\n  putStrLn \"must not run\"\n  println (display (ioPoll [|1|] [|1|] 0))\n")
     Err reason => fail reason
     Ok () =>
       match (boundedVerb (underRoot "medaka") [
@@ -1052,7 +1054,7 @@ test "VM JSON refusals precede program effects" = withScratchDir (dir =>
         Ok (code, out, err) => expectAll [
           expectEqual 1 code,
           expectEqual "" out,
-          expectTextContainsAll ["E-VM-FAILURE", "allocBytes"] err,
+          expectTextContainsAll ["T-TARGET-NOT-PROVIDED", "ioPoll"] err,
           expectOkThen (_ => pass) (parse err),
         ])
 

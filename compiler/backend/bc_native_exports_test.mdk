@@ -2,7 +2,7 @@ import backend.bc_emit_state.{EmitFault(..)}
 import backend.bc_native_exports.{
   CensusItem(..), NativeSelection(..), LibraryLinks(..), censusBlockers,
   censusItems, classifyLibraryBindings, libraryTypeNames, nativeNamesOwnedBy,
-  partitionNativeBindings, splitCensus
+  partitionNativeBindings, retainedProgram, splitCensus
 }
 import frontend.ast.{
   Addr(..), Lit(..), Pat(..), BinderId(..), noDeclLoc, noBinderId
@@ -12,7 +12,7 @@ import ir.core_ir.{
   CProgram(..), CallMode(..), CallSite(..), DeclFacts, noDeclFacts, noImplSym
 }
 import support.ordmap.{omEmpty, omInsert}
-import test.{expectEqual, expectAll}
+import test.{expectEqual, expectAll, expectFalse, expectTrue, fail, pass}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 
 libs : List String
@@ -397,11 +397,29 @@ test "an absent row a retained specialised copy or lifted local names is refused
         ["$specialize$2:id"]).refused,
   ]
 
+test "dropping a library body keeps its name and parameters and nothing it mentions" =
+  let dropped =
+    fn "reader" [p "x"] (CApp (local "f") [CVar "extern" AGlobal] undecided)
+  match retainedProgram ["reader"] (CProgram [dropped, idFn] [] [] [] [] facts)
+    CProgram [CBind "reader" [CClause [_] (CLit (LInt 0))] _ _, CBind "id" [CClause [_] (CVar "x" _)] _ _] _ _ _ _ _ =>
+      pass
+    _ => fail "the retained program changed its bindings"
+
 test "an absent row only a copy nothing retained reaches names is dead" = expectAll
   [
     expectEqual
       []
       (linkingCopies [copyNaming "$specialize$2:id" "reader"] []).refused,
+    expectTrue
+      (elem
+        "reader"
+        (linkingCopies [copyNaming "$specialize$2:id" "reader"] []).deadNames),
+    expectFalse
+      (elem
+        "reader"
+        (linkingCopies
+          [copyNaming "$specialize$2:id" "reader"]
+          ["reader"]).deadNames),
     expectEqual
       (1, 1, 0, 2, 0)
       (counts (linkingCopies [copyNaming "$specialize$2:id" "reader"] [])),
