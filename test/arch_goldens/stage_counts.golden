@@ -62,6 +62,7 @@ test_probe.load.cached	1
 test_probe.load.located	1
 test_probe.parse.prescan	13
 test_probe.read.source	13
+test_probe.resolve	5
 test_probe.typecheck.drive	2
 test_probe.typecheck.module	12
 lint_probe.exit	0
@@ -285,7 +286,7 @@ test_arb_eval.read.source	2
 test_arb_eval.typecheck.drive	4
 test_arb_eval.typecheck.module	4
 test_tonly_native.exit	0
-test_tonly_native.desugar	9
+test_tonly_native.desugar	14
 test_tonly_native.exhaust.guards	6
 test_tonly_native.exhaust.oracle	13
 test_tonly_native.lex.pairs	13
@@ -295,6 +296,7 @@ test_tonly_native.load.cached	1
 test_tonly_native.load.located	1
 test_tonly_native.parse.prescan	12
 test_tonly_native.read.source	12
+test_tonly_native.resolve	5
 test_tonly_native.typecheck.drive	1
 test_tonly_native.typecheck.module	6
 test_doc_native.exit	0

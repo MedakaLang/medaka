@@ -2,9 +2,9 @@
    and for the narrowing of the exemption to compiler/stdlib/test-dir vehicles.
    Replaces diff_compiler_test_typecheck.sh.
 
-   The exemption (`hasTests`/`hasProps`) skips the pre-check only for modules
-   carrying `test "..."` or `prop "..."` decls; every other target must
-   type-check. Each cell runs `medaka test` on a fixture written into a fresh
+   The exemption (`hasTests`/`hasProps`) skips the type pre-check only for
+   modules carrying `test "..."` or `prop "..."` decls; every other target must
+   type-check, and an exempt module must still resolve. Each cell runs `medaka test` on a fixture written into a fresh
    scratch directory, grades the exit code and the output, and removes the
    directory afterwards.
 
@@ -34,19 +34,27 @@ fixtures = [
   ),
   (
     "e_exempt_via_testdecl.mdk",
-    "import test.{expectEqual}\n\nillTyped _ = nosuchvariable\n\ntest \"sum of two\" = expectEqual 2 (1 + 1)\n",
+    "import test.{expectEqual}\n\nillTyped _ = 1 + \"x\"\n\ntest \"sum of two\" = expectEqual 2 (1 + 1)\n",
   ),
   (
     "e2_init_aborts_testdecl.mdk",
-    "import test.{expectEqual}\n\nillTyped = nosuchvariable\n\ntest \"sum of two\" = expectEqual 2 (1 + 1)\n",
+    "import test.{expectEqual}\n\nillTyped = 1 + \"x\"\n\ntest \"sum of two\" = expectEqual 2 (1 + 1)\n",
+  ),
+  (
+    "e3_scope_fault_testdecl.mdk",
+    "import test.{expectEqual}\n\nillScoped _ = nosuchvariable\n\ntest \"sum of two\" = expectEqual 2 (1 + 1)\n",
   ),
   (
     "h_exempt_via_prop.mdk",
-    "illTyped _ = nosuchvariable\n\nprop \"addition commutes\" (x : Int) (y : Int) = x + y == y + x\n",
+    "illTyped _ = 1 + \"x\"\n\nprop \"addition commutes\" (x : Int) (y : Int) = x + y == y + x\n",
   ),
   (
     "h2_init_aborts_prop.mdk",
-    "illTyped = nosuchvariable\n\nprop \"addition commutes\" (x : Int) (y : Int) = x + y == y + x\n",
+    "illTyped = 1 + \"x\"\n\nprop \"addition commutes\" (x : Int) (y : Int) = x + y == y + x\n",
+  ),
+  (
+    "h3_scope_fault_prop.mdk",
+    "illScoped _ = nosuchvariable\n\nprop \"addition commutes\" (x : Int) (y : Int) = x + y == y + x\n",
   ),
   (
     "i_1680_repro.mdk",
@@ -117,7 +125,7 @@ rejectedFixtures = [
 
 -- `c` declares the method `pick`, `d` the value `pick`, and `h` re-exports both,
 -- so its surface binds `pick` to a method and a value (SHADOW-SEMANTICS L10(a)).
--- Each entry reaches `pick` through an alias on a door that runs no resolve: an
+-- Each entry reaches `pick` through an alias on a door of `medaka test`: an
 -- exempt test module, a doctest, and a test sibling outside a project test dir.
 mixedAliasFixtures : List (String, String)
 mixedAliasFixtures = [
@@ -143,6 +151,69 @@ mixedAliasFixtures = [
     "mixed/h_test.mdk",
     "import h as S\nimport test.{expectEqual}\n\ntest \"sibling mixed alias\" = expectEqual 1005 (S.pick 5)\n",
   ),
+]
+
+-- Exempt test modules whose only fault is a scope fault.  `c` declares the
+-- method `pick`, `d` and `d2` the value `pick`, `h` re-exports `c` and `d`, and
+-- `m` hides `hidden`.  Each module is a `test`-only file reaching its fault on
+-- a door that is exempt from the typechecker (SHADOW-SEMANTICS L1, L3, L10(b)).
+scopeFixtures : List (String, String)
+scopeFixtures = [
+  (
+    "scope/c.mdk",
+    "export interface Pick a where\n  pick : a -> Int\n\nexport impl Pick Int where\n  pick n = n + 1000\n",
+  ),
+  ("scope/d.mdk", "export pick : Int -> Int\npick n = n + 700\n"),
+  ("scope/d2.mdk", "export pick : Int -> Int\npick n = n + 40\n"),
+  ("scope/h.mdk", "export import c.*\nexport import d.*\n"),
+  (
+    "scope/m.mdk",
+    "export shown : Int -> Int\nshown n = n\n\nhidden : Int -> Int\nhidden n = n + 1\n",
+  ),
+  ("scope/foo.mdk", "export one : Int\none = 1\n"),
+  (
+    "scope/vv.mdk",
+    "import d as H\nimport d2 as H\nimport test.{expectEqual}\n\ntest \"vv\" = expectEqual 705 (H.pick 5)\n",
+  ),
+  (
+    "scope/bare.mdk",
+    "import d.*\nimport d2.*\nimport test.{expectEqual}\n\ntest \"bare\" = expectEqual 705 (pick 5)\n",
+  ),
+  (
+    "scope/mix.mdk",
+    "import h as H\nimport test.{expectEqual}\n\ntest \"mix\" = expectEqual 1005 (H.pick 5)\n",
+  ),
+  (
+    "scope/foo_test.mdk",
+    "import d as H\nimport d2 as H\nimport test.{expectEqual}\n\ntest \"sib\" = expectEqual 705 (H.pick 5)\n",
+  ),
+  (
+    "scope/unbound.mdk",
+    "import test.{expectEqual}\n\ntest \"unbound\" = expectEqual 1 (nosuchName 1)\n",
+  ),
+  (
+    "scope/priv.mdk",
+    "import m.{hidden}\nimport test.{expectEqual}\n\ntest \"priv\" = expectEqual 6 (hidden 5)\n",
+  ),
+]
+
+-- What a refused exempt module must not show: an engine ran it, the typechecker
+-- or the native build took the verdict, or the refusal called a scope fault a
+-- type error.
+scopeRefusalUnwanted : List String
+scopeRefusalUnwanted = [
+  "E-PANIC",
+  "could not build",
+  "type error in",
+  "requires it to `medaka check` first",
+  "passed",
+]
+
+-- An exempt module is refused by resolve's located diagnostic on both engines.
+refusedOnBoth : String -> List String -> <Exec, IO> Expectation
+refusedOnBoth target needles = expectAll [
+  gateCase target ["--engines", "eval"] 1 needles scopeRefusalUnwanted,
+  gateCase target [] 1 needles scopeRefusalUnwanted,
 ]
 
 -- Writes each (relative name, text) pair under dir, creating its parent directory
@@ -330,7 +401,7 @@ test "medaka test type-checks its target: cells a-h" = inTree
           1
           [
             "note: typechecking was skipped for",
-            "runtime error [E-PANIC]: unbound identifier: nosuchvariable"
+            "runtime error [E-PANIC]: unknown op '+'"
           ]
           ["requires it to `medaka check` first", "1/1 passed"],
       ),
@@ -340,17 +411,43 @@ test "medaka test type-checks its target: cells a-h" = inTree
           "\{dir}/h2_init_aborts_prop.mdk"
           ["--engines", "eval"]
           1
-          [
-            "Testing \"addition commutes\" [eval] ... FAILED",
-            "unbound identifier: nosuchvariable"
-          ],
+          ["Testing \"addition commutes\" [eval] ... FAILED", "unknown op '+'"],
       ),
       (
         "h native property compilation checks the exempt target",
         runCase "\{dir}/h_exempt_via_prop.mdk" [] 1 [
-          "[native] ... FAILED", "could not build",
-          "unbound variable `nosuchvariable`"
+          "[native] ... FAILED", "could not build", "no impl of Num for String"
         ],
+      ),
+      (
+        "e3 a scope fault in an exempt test module is refused, not run (eval)",
+        gateCase
+          "\{dir}/e3_scope_fault_testdecl.mdk"
+          ["--engines", "eval"]
+          1
+          [
+            "name error in", "unbound variable `nosuchvariable`",
+            "e3_scope_fault_testdecl.mdk:3:"
+          ]
+          scopeRefusalUnwanted,
+      ),
+      (
+        "e3 a scope fault in an exempt test module is refused, not run (native)",
+        gateCase
+          "\{dir}/e3_scope_fault_testdecl.mdk"
+          []
+          1
+          ["name error in", "unbound variable `nosuchvariable`"]
+          scopeRefusalUnwanted,
+      ),
+      (
+        "h3 a scope fault in an exempt prop module is refused, not run",
+        gateCase
+          "\{dir}/h3_scope_fault_prop.mdk"
+          ["--engines", "eval"]
+          1
+          ["name error in", "unbound variable `nosuchvariable`"]
+          scopeRefusalUnwanted,
       ),
     ],
   ])
@@ -577,8 +674,8 @@ test "L10(b): a door that runs no resolve reports a use of a key bound to a meth
         "\{dir}/mixed/exempt.mdk"
         []
         1
-        ["could not build", "ambiguous occurrence: `H.pick`"]
-        ["E-PANIC"],
+        ["name error in", "ambiguous occurrence: `H.pick`"]
+        ["E-PANIC", "could not build"],
     ),
     (
       "a native doctest",
@@ -595,11 +692,53 @@ test "L10(b): a door that runs no resolve reports a use of a key bound to a meth
         "\{dir}/mixed/h_test.mdk"
         []
         1
-        ["could not build", "ambiguous occurrence: `S.pick`"]
-        ["E-PANIC"],
+        ["name error in", "ambiguous occurrence: `S.pick`"]
+        ["E-PANIC", "could not build"],
     ),
     (
       "the control: the key unwritten is accepted",
       runCase "\{dir}/mixed/unwritten.mdk" [] 0 ["1/1 passed"],
+    ),
+  ])
+
+test "an exempt module is refused on resolve's errors, on both engines: vv, bare, mix, sib, unbound, priv" = inTree
+  scopeFixtures
+  (dir => expectEach [
+    (
+      "vv: one alias over two value modules (L10(b))",
+      refusedOnBoth "\{dir}/scope/vv.mdk" [
+        "name error in", "scope/vv.mdk:5:", "ambiguous occurrence: `H.pick`"
+      ],
+    ),
+    (
+      "bare: one bare name bound by two wildcard imports (L3)",
+      refusedOnBoth "\{dir}/scope/bare.mdk" [
+        "name error in",
+        "ambiguous occurrence: `pick` is exported by both `d` and `d2`"
+      ],
+    ),
+    (
+      "mix: an alias over a method and a value (L10(b))",
+      refusedOnBoth "\{dir}/scope/mix.mdk" [
+        "name error in", "ambiguous occurrence: `H.pick`"
+      ],
+    ),
+    (
+      "sib: a test sibling outside a project test dir (L10(b))",
+      refusedOnBoth "\{dir}/scope/foo_test.mdk" [
+        "name error in", "ambiguous occurrence: `H.pick`"
+      ],
+    ),
+    (
+      "unbound: a name nothing binds (L1)",
+      refusedOnBoth "\{dir}/scope/unbound.mdk" [
+        "name error in", "unbound variable `nosuchName`"
+      ],
+    ),
+    (
+      "priv: an import of a name its module does not export (L1)",
+      refusedOnBoth "\{dir}/scope/priv.mdk" [
+        "name error in", "module `m` has no export `hidden`"
+      ],
     ),
   ])

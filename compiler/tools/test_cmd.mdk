@@ -60,6 +60,9 @@ import tools.target_parse.{
   targetExamples,
 }
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
+import frontend.resolve.{
+  ResolveWalk(..), resolveModulesErrorsByFile, resolveProgramG2
+}
 import driver.loader.{
   loadProgramFilesLocatedCachedSourcesE,
   modIdToPath,
@@ -241,6 +244,7 @@ import driver.diagnostics.{
   parseErrDiag,
   Diag,
   diagIsError,
+  diagOfResError,
   cjAllToJsonWith,
   abortEnvelopeFields,
 }
@@ -645,7 +649,8 @@ renderTestReportError (TestDiagnosticError triples) =
 -- Import-bearing modules are gated by `gatedDrive` below instead, off the
 -- ONE elaboration the phases already need.
 -- Returns two components: the structured diagnostics, non-empty iff the module has an error,
--- and the held pair, `None` for an exempt module (one that is not gated).
+-- and the held pair, `None` for an exempt module (one that is not type-checked).
+-- An exempt module is refused on resolve's errors alone (`exemptGateFail`).
 singleFileGateParts : Bool ->
   List Decl ->
   List Decl ->
@@ -656,7 +661,13 @@ singleFileGateParts : Bool ->
   List String ->
   List Decl ->
   <IO> (Option TestReportError, Option TestPair)
-singleFileGateParts True _ _ _ _ _ _ _ _ = (None, None)
+singleFileGateParts True runtimeDecls coreDecls _ _ target tsrc _ _ =
+  match resolveProgramG2 [] runtimeDecls coreDecls (targetDesugared tsrc)
+    [] => (None, None)
+    errs => (
+      Some (TestDiagnosticError [(target, tsrc, map diagOfResError errs)]),
+      None,
+    )
 singleFileGateParts False runtimeDecls coreDecls rsrc csrc target tsrc roots userDecls =
   let front = perfRow "test-gate" "single" (_ =>
     frontEnd
@@ -847,6 +858,45 @@ typecheckGateFail : String -> String -> String
 typecheckGateFail target errText =
   "type error in \{target}; `medaka test` requires it to `medaka check` first:\n\{errText}"
 
+-- An exempt module's gate is resolve alone, so its refusal names a scope fault,
+-- not a type error.
+exemptGateFail : String -> String -> String
+exemptGateFail target errText =
+  "name error in \{target}; `medaka test` requires its names to resolve, as `medaka check` reports:\n\{errText}"
+
+gateFail : Bool -> String -> String -> String
+gateFail True target errText = exemptGateFail target errText
+gateFail False target errText = typecheckGateFail target errText
+
+-- The exempt gate over a loaded graph: resolve's errors, each against its own
+-- file, with the guard and sibling view the gated arm's `frontEnd` run uses.
+-- The typechecker's verdict and `R-CANNOT-DERIVE` stay exempt, so this reads
+-- resolve alone; nothing is elaborated, so a graph resolve rejected never
+-- reaches an elaboration.
+exemptResolveGate : List SiblingPair ->
+  String ->
+  String ->
+  OrdMap String ->
+  List (String, String, List Decl) ->
+  Option TestReportError
+exemptResolveGate sibling rsrc csrc sources mods =
+  let walk = ResolveWalk {
+    rwAllowInternal = True,
+    rwTrusted = [],
+    rwSibling = sibling,
+    rwPreludeKey = Some (preludeGeneration rsrc csrc),
+    rwRuntime = desugaredPrelude rsrc,
+    rwPrelude = desugaredPrelude csrc,
+  }
+  diagnosticGate
+    sources
+    (map
+      ((file, errs) => (file, map diagOfResError errs))
+      (resolveModulesErrorsByFile
+        (map modIdToPath mods)
+        walk
+        (desugaredModPairs mods)))
+
 -- The announcement for the `test "…"`/`prop "…"` exemption (issue #1680).  Names
 -- the module, the disjunct of `hasProps || hasTests` that exempted it, and the
 -- command that DOES type-check it.  What happens to the file depends on the
@@ -957,8 +1007,8 @@ data DoctestTrees =
 -- never on the filtered synth decls.  The constructor decides whether the
 -- gate's elaboration is also the phases' input (`PreparedPair`) or an injected
 -- elaboration is still to come (`PreparedInject`).  Both arms gate the graph as
--- written (through `gatedDrive`, unless the module is exempt, which has no gate),
--- so the filter cannot move a module's verdict.
+-- written (through `gatedDrive`, or through resolve alone when the module is
+-- exempt), so the filter cannot move a module's verdict.
 data Prepared =
   | PreparedPair TestPair
   | PreparedInject (List SiblingPair) String (List (String, String, List Decl)) (List Decl)
@@ -986,15 +1036,15 @@ data Prepared =
 --                 before the entry, and the injected one, whose examples are
 --                 spliced into the entry alone, serves them.
 --
--- On either arm a graph resolve rejects is never elaborated (`gatedDrive`); an
--- exempt module has no gate, so its graph is elaborated without that check.
+-- On either arm a graph resolve rejects is never elaborated (`gatedDrive`,
+-- `exemptResolveGate`); an exempt module's gate is resolve alone.
 -- `injectDoctests` uses unfiltered doctest presence and the selected engines:
 -- native doctests compile their own probe and do not read the injected tree.
 -- Unfiltered presence keeps `--filter` from moving the interpreter's gate.
 --
 -- `unread` is `treesUnread` for the run. An exempt target needing no injection has
--- no gate and no tree reader, so the elaboration is skipped; the load and
--- `modulePathMap` still happen.
+-- no tree reader, so the elaboration is skipped and only its resolve gate runs;
+-- the load and `modulePathMap` still happen.
 prepareMultiParts : String ->
   String ->
   String ->
@@ -1020,7 +1070,10 @@ prepareMultiParts stdlibDir rsrc csrc target roots exempt unread injectDoctests 
     Ok mods =>
       modulePathMap := map modIdToPath mods
       if exempt && unread && not injectDoctests then
-        (None, PreparedPair unreadTrees)
+        (
+          exemptResolveGate (siblingPairsOf roots mods) rsrc csrc sources mods,
+          PreparedPair unreadTrees,
+        )
       else
         perfRow
           "test-gate"
@@ -1089,9 +1142,14 @@ elaborateFor _stdlibDir rsrc csrc target roots sources mods exempt injectDoctest
     )
   else
     let rawModules = desugaredModPairs mods
-    if exempt then
-      let (elaborated, _, _) = oneShotElab sibling rsrc csrc rawModules
-      (None, PreparedPair (pairOfElab sibling rsrc csrc rawModules elaborated))
+    if exempt then match exemptResolveGate sibling rsrc csrc sources mods
+      None =>
+        let (elaborated, _, _) = oneShotElab sibling rsrc csrc rawModules
+        (
+          None,
+          PreparedPair (pairOfElab sibling rsrc csrc rawModules elaborated),
+        )
+      refused => (refused, PreparedPair unelaboratedTrees)
     else
       let (gate, elaborated) =
         gatedDrive
@@ -1398,7 +1456,7 @@ driveAll engines runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roots ca
         userDecls
     match gate
       Some errText =>
-        ePutStrLn (typecheckGateFail target errText)
+        ePutStrLn (gateFail exempt target errText)
         False
       None =>
         driveSingle
@@ -1450,7 +1508,7 @@ driveMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filt
       synthDecls
   match gated
     (Some errText, _) =>
-      ePutStrLn (typecheckGateFail target errText)
+      ePutStrLn (gateFail exempt target errText)
       False
     (None, prepared) =>
       if filterMatchedNothing filterOpt tsrc userDecls then
@@ -1608,7 +1666,7 @@ driveSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fil
 
 -- The prelude-only arm's prop/`test "…"` pair, or `unreadTrees` when no phase
 -- under `engines` reads it.  [held] is the gate's pair; only an exempt module,
--- which has no gate, elaborates one here.
+-- which holds no pair, elaborates one here.
 singlePhaseTrees : List Engine ->
   List Decl ->
   List Decl ->
@@ -3478,7 +3536,7 @@ runEvalPropsWorkerSource target nonce requests prelude tsrc userDecls =
         False
         []
     match prepared
-      (Some message, _) => evalWorkerDie (typecheckGateFail target message)
+      (Some message, _) => evalWorkerDie (gateFail exempt target message)
       (None, work) =>
         let rows =
           runEvalRequestRows
