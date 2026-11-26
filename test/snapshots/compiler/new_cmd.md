@@ -1,11 +1,15 @@
 # META
-source_lines=67
+source_lines=107
 stages=DESUGAR,MARK
 # SOURCE
 -- Implementation of `medaka new <name>`.
 --
 -- Usage (from new_main.mdk):
 --   newProject name  ->  exit code Int
+
+import args.{ArgSpec, spec, unknownFlagMessage}
+import support.stage_count.{stageExit}
+import support.util.{filterList, startsWith}
 
 -- True if the name contains character c.
 nameContainsChar : Char -> String -> Bool
@@ -69,7 +73,46 @@ newProject name =
       writeProjectFile (name ++ "/README.md") (readmeTemplate name)
       putStrLn ("Created " ++ name ++ "/")
       0
+
+-- `medaka new <name>` scaffolds a directory named after `name`, so `name` is
+-- validated before any filesystem write (#582).  A leading-dash argument is
+-- never a legal name: `--help`/`-h` prints usage and exits 0, anything else
+-- starting with `-` is an unrecognized option.
+newUsageLine : String
+newUsageLine = "Usage: medaka new <name>"
+
+-- `new` takes no flags, so its roster renders "none".  Not routed through
+-- `requireArgs`: it takes a bare NAME, not a flag-and-positional argv.
+newArgSpec : ArgSpec
+newArgSpec = spec "new" []
+
+export
+runNewCmd : List String -> <IO> Unit
+runNewCmd [arg] =
+  if arg == "--help" || arg == "-h" then
+    putStrLn newUsageLine
+  else if stringLength arg > 0 && stringSlice 0 1 arg == "-" then
+    ePutStrLn (unknownFlagMessage newArgSpec arg)
+    ePutStrLn newUsageLine
+    stageExit 1
+  else
+    let code = newProject arg
+    if code == 0 then () else stageExit code
+runNewCmd args = match filterList (startsWith "-") args
+  -- Arity mismatch (0 or 2+ args): still name a leading-dash token before
+  -- falling back to the generic usage line.
+
+  flagTok :: _ =>
+    ePutStrLn (unknownFlagMessage newArgSpec flagTok)
+    ePutStrLn newUsageLine
+    stageExit 1
+  [] =>
+    ePutStrLn newUsageLine
+    stageExit 1
 # DESUGAR
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "unknownFlagMessage" false))))
+(DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
+(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "startsWith" false))))
 (DTypeSig false "nameContainsChar" (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "nameContainsChar" ((PVar "c") (PVar "name")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EApp (EVar "charToStr") (EVar "c"))) (EVar "name"))))
 (DTypeSig false "invalidName" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -86,7 +129,17 @@ newProject name =
 (DFunDef false "writeProjectFile" ((PVar "path") (PVar "contents")) (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "contents")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "medaka new: writeFile failed: ")) (EVar "msg"))))))
 (DTypeSig true "newProject" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Int"))))
 (DFunDef false "newProject" ((PVar "name")) (EIf (EApp (EVar "invalidName") (EVar "name")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka new: invalid project name: \"")) (EVar "name")) (ELit (LString "\""))))) (DoExpr (ELit (LInt 2)))) (EIf (EApp (EVar "fileExists") (EVar "name")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (ELit (LString "medaka new: path already exists: ")) (EVar "name")))) (DoExpr (ELit (LInt 1)))) (EMatch (EApp (EVar "makeDir") (EVar "name")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (ELit (LString "medaka new: mkdir failed: ")) (EVar "msg")))) (DoExpr (ELit (LInt 1))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "writeProjectFile") (EBinOp "++" (EVar "name") (ELit (LString "/medaka.toml")))) (EApp (EVar "tomlTemplate") (EVar "name")))) (DoExpr (EApp (EApp (EVar "writeProjectFile") (EBinOp "++" (EVar "name") (ELit (LString "/main.mdk")))) (EVar "mainTemplate"))) (DoExpr (EApp (EApp (EVar "writeProjectFile") (EBinOp "++" (EVar "name") (ELit (LString "/.gitignore")))) (EVar "gitignoreTemplate"))) (DoExpr (EApp (EApp (EVar "writeProjectFile") (EBinOp "++" (EVar "name") (ELit (LString "/README.md")))) (EApp (EVar "readmeTemplate") (EVar "name")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "Created ")) (EVar "name")) (ELit (LString "/"))))) (DoExpr (ELit (LInt 0)))))))))
+(DTypeSig false "newUsageLine" (TyCon "String"))
+(DFunDef false "newUsageLine" () (ELit (LString "Usage: medaka new <name>")))
+(DTypeSig false "newArgSpec" (TyCon "ArgSpec"))
+(DFunDef false "newArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "new"))) (EListLit)))
+(DTypeSig true "runNewCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "runNewCmd" ((PList (PVar "arg"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "arg") (ELit (LString "--help"))) (EBinOp "==" (EVar "arg") (ELit (LString "-h")))) (EApp (EVar "putStrLn") (EVar "newUsageLine")) (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "stringLength") (EVar "arg")) (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "arg")) (ELit (LString "-")))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "newArgSpec")) (EVar "arg")))) (DoExpr (EApp (EVar "ePutStrLn") (EVar "newUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))) (EBlock (DoLet false false (PVar "code") (EApp (EVar "newProject") (EVar "arg"))) (DoExpr (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (ELit LUnit) (EApp (EVar "stageExit") (EVar "code"))))))))
+(DFunDef false "runNewCmd" ((PVar "args")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "startsWith") (ELit (LString "-")))) (EVar "args")) (arm (PCons (PVar "flagTok") PWild) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "newArgSpec")) (EVar "flagTok")))) (DoExpr (EApp (EVar "ePutStrLn") (EVar "newUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))))) (arm (PList) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "newUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))
 # MARK
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "unknownFlagMessage" false))))
+(DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
+(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "startsWith" false))))
 (DTypeSig false "nameContainsChar" (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "nameContainsChar" ((PVar "c") (PVar "name")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EApp (EVar "charToStr") (EVar "c"))) (EVar "name"))))
 (DTypeSig false "invalidName" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -103,3 +156,10 @@ newProject name =
 (DFunDef false "writeProjectFile" ((PVar "path") (PVar "contents")) (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "contents")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "medaka new: writeFile failed: ")) (EVar "msg"))))))
 (DTypeSig true "newProject" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Int"))))
 (DFunDef false "newProject" ((PVar "name")) (EIf (EApp (EVar "invalidName") (EVar "name")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka new: invalid project name: \"")) (EVar "name")) (ELit (LString "\""))))) (DoExpr (ELit (LInt 2)))) (EIf (EApp (EVar "fileExists") (EVar "name")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (ELit (LString "medaka new: path already exists: ")) (EVar "name")))) (DoExpr (ELit (LInt 1)))) (EMatch (EApp (EVar "makeDir") (EVar "name")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (ELit (LString "medaka new: mkdir failed: ")) (EVar "msg")))) (DoExpr (ELit (LInt 1))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "writeProjectFile") (EBinOp "++" (EVar "name") (ELit (LString "/medaka.toml")))) (EApp (EVar "tomlTemplate") (EVar "name")))) (DoExpr (EApp (EApp (EVar "writeProjectFile") (EBinOp "++" (EVar "name") (ELit (LString "/main.mdk")))) (EVar "mainTemplate"))) (DoExpr (EApp (EApp (EVar "writeProjectFile") (EBinOp "++" (EVar "name") (ELit (LString "/.gitignore")))) (EVar "gitignoreTemplate"))) (DoExpr (EApp (EApp (EVar "writeProjectFile") (EBinOp "++" (EVar "name") (ELit (LString "/README.md")))) (EApp (EVar "readmeTemplate") (EVar "name")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "Created ")) (EVar "name")) (ELit (LString "/"))))) (DoExpr (ELit (LInt 0)))))))))
+(DTypeSig false "newUsageLine" (TyCon "String"))
+(DFunDef false "newUsageLine" () (ELit (LString "Usage: medaka new <name>")))
+(DTypeSig false "newArgSpec" (TyCon "ArgSpec"))
+(DFunDef false "newArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "new"))) (EListLit)))
+(DTypeSig true "runNewCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "runNewCmd" ((PList (PVar "arg"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "arg") (ELit (LString "--help"))) (EBinOp "==" (EVar "arg") (ELit (LString "-h")))) (EApp (EVar "putStrLn") (EVar "newUsageLine")) (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "stringLength") (EVar "arg")) (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "arg")) (ELit (LString "-")))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "newArgSpec")) (EVar "arg")))) (DoExpr (EApp (EVar "ePutStrLn") (EVar "newUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))) (EBlock (DoLet false false (PVar "code") (EApp (EVar "newProject") (EVar "arg"))) (DoExpr (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (ELit LUnit) (EApp (EVar "stageExit") (EVar "code"))))))))
+(DFunDef false "runNewCmd" ((PVar "args")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "startsWith") (ELit (LString "-")))) (EVar "args")) (arm (PCons (PVar "flagTok") PWild) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "newArgSpec")) (EVar "flagTok")))) (DoExpr (EApp (EVar "ePutStrLn") (EVar "newUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))))) (arm (PList) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "newUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))
