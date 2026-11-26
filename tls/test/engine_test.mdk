@@ -23,9 +23,9 @@
    holds the sessions of servers of P-256 alone (a P-256 and an RSA leaf),
    each a HelloRetryRequest for P-256 answered by the engine of the default
    groups, replayed in chunks of 97 and of one, and each key log's traffic
-   secrets held against the ones the session's bytes derive. Every recording
-   made before the P-256 candidates replays under the pinned groups, X25519
-   alone, with the recorded tail of `testkit.engine_session`.
+   secrets held against the ones the session's bytes derive. A recording of
+   96 bytes of entropy has no P-256 candidates, so it replays under the pinned
+   groups, X25519 alone, with the recorded tail of `testkit.engine_session`.
 
    The controls change one input each and name it: the anchors without the
    root, and the time a day after the leaf's notAfter. Each ends in the

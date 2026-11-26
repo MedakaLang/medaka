@@ -142,10 +142,11 @@ taintLineCount =
 
 {- | The probe ran `masterOfShared` over each hash length, `keyBlock`, `seal`
    under each write key, the fixed IVs' verdicts, `clientVerifyData` over each
-   hash length and `serverFinishedCheck` over a right tag and a changed one, under a tainted shared secret, and
-   `shared` and `masterSecret` of two P-256 shares over public bytes. Both levels are clean, every
-   taint line is non-zero, the collector did not run, and the declassified
-   outputs equal the library's. -}
+   hash length and `serverFinishedCheck` over a right tag and a changed one,
+   under a tainted shared secret, and `shared` and `masterSecret` of two P-256
+   shares over public bytes. Both levels are clean, every taint line is
+   non-zero, the collector did not run, and the declassified outputs equal the
+   library's. -}
 test "Prf: the master secret, the key block, the verify data and the verdicts over a tainted shared secret are clean at O0 and O2" =
   primitiveRow "Prf" (prfProbe ()) prfOut (Ok taintLineCount)
 

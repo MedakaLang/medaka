@@ -624,8 +624,8 @@ sharesOf hello = do
 p256Seen : ShareSeen
 p256Seen = ShareSeen { seenGroup = 0x0017, seenLength = 65, seenFirst = Some 4 }
 
--- | What a HelloRetryRequest that asks for secp256r1 and sends no cookie asks
--- for.
+-- | What a HelloRetryRequest that asks for secp256r1 and sends no cookie
+-- asks for.
 p256Retry : Option RetryAsk
 p256Retry = Some RetryAsk { askedGroup = Some Secp256r1, askedCookie = None }
 
@@ -664,8 +664,8 @@ hasCookie hello = match offerOf hello
   Ok offer => elem 44 offer.extensionTypes
   Err _ => False
 
--- | What a HelloRetryRequest that asks for secp256r1 and sends a cookie asks
--- for.
+-- | What a HelloRetryRequest that asks for secp256r1 and sends a cookie
+-- asks for.
 p256CookieRetry : Option RetryAsk
 p256CookieRetry = Some RetryAsk {
   askedGroup = Some Secp256r1,

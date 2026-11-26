@@ -212,8 +212,8 @@ reversePlan a b = Plan {
 
 {- | The entropy of a test: the SHA-256 of `label`, a space and the digit `0`
    to `4`, one after the other. The first 96 bytes, the random, the session
-   id and the X25519 key, are those of the digits `0` to `2`, so a label
-   gives the X25519 key it gave before the P-256 candidates were drawn. -}
+   id and the X25519 key, are those of the digits `0` to `2`; the digits `3`
+   and `4` are the two P-256 candidates, which a recording of 96 bytes lacks. -}
 export
 entropyFor : String -> Bytes
 entropyFor label = B.concat (map block ["0", "1", "2", "3", "4"])

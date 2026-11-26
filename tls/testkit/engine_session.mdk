@@ -12,13 +12,13 @@
 
    # The recorded entropy
 
-   A recording made before the client drew its P-256 candidates holds 96
-   bytes of entropy: the random, the session id and the X25519 key.
-   `withRecordedTail` gives such bytes the one fixed tail `recordedTail` (the
-   SHA-256 of two fixed strings, 64 bytes), so `handshakeEntropy` takes them;
-   a recording is never written again. A session that lists X25519 alone
-   never uses the P-256 key the tail holds, so its bytes are the ones
-   recorded. Bytes of any other length are passed as they are.
+   A recording of 96 bytes of entropy (the random, the session id and the
+   X25519 key) has no P-256 candidates. `withRecordedTail` gives such bytes
+   the one fixed tail `recordedTail` (the SHA-256 of two fixed strings, 64
+   bytes), so `handshakeEntropy` takes them; a recording is never written
+   again. A session that lists X25519 alone never uses the P-256 key the tail
+   holds, so its bytes are the ones recorded. Bytes of any other length are
+   passed as they are.
 
    `seenOf` turns an `Output` into a value a test compares, `recordsIn` cuts
    a stream into its whole records with their offsets, and `closedInputs` is
@@ -113,8 +113,8 @@ withRecordedTail bytes =
     bytes
 
 {- | The start read out of what a recording holds: the DER of each anchor, the
-   time as ISO 8601, the host and the entropy, given the tail when it is of a
-   recording made before the P-256 candidates. -}
+   time as ISO 8601, the host and the entropy, given the tail when it is the 96
+   bytes of a recording that holds no P-256 candidates. -}
 export
 startFrom : List Bytes -> String -> String -> Bytes -> Result String Start
 startFrom ders clock host seed = do
@@ -155,8 +155,8 @@ export
 pinnedCiphers : List Aead
 pinnedCiphers = [ChaCha20Poly1305]
 
-{- | The groups of a test whose recording or oracle offered X25519 alone
-   (every recording made before secp256r1 was listed, the fixtures of
+{- | The groups of a test whose recording or oracle offered X25519 alone (a
+   recording of X25519 alone replays under them, and the fixtures of
    `openssl s_client` offered X25519 alone) or whose title claims a verdict
    only that offer gives. Every other test keeps the default of
    `configFor`. -}

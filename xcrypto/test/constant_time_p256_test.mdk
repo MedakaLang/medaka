@@ -23,15 +23,16 @@
    The `P256` row audits `lib.p256` (with `lib.field_p256`, `lib.words` and
    `u32`) over `xcrypto/test/ct/p256_probe.mdk`, whose private keys are
    tainted and whose peer points are public: `publicKey`, then `scalarMult`,
-   `sharedPointX` and `infinityCheck` over `G`, `2G`, `-G` and `(0, sqrt b)`, `scalarMult`
-   of `n` with `G`, whose verdict is 1, and `scalarCheck` of 0, 1, `n - 1`
-   and `n`; never `sharedSecret`. The same four checks as the field's row
-   hold, and the verdicts are the ones the curve gives, whatever the library
-   says. Three mutants of the real ladder follow, each over a probe reduced
-   to the peer `G`, each red at `O0` and `O2`: the step choosing the sum or
-   the double by an `if` on the scalar bit, the step reading the sum or the
-   double from a two-element array at the bit, and the complete addition
-   returning its second operand when the first one's `Z` is zero.
+   `sharedPointX` and `infinityCheck` over `G`, `2G`, `-G` and `(0, sqrt b)`,
+   `scalarMult` of `n` with `G`, whose verdict is 1, and `scalarCheck` of 0,
+   1, `n - 1` and `n`; never `sharedSecret`. The same four checks as the
+   field's row hold, and the verdicts are the ones the curve gives, whatever
+   the library says. Three mutants of the real ladder follow, each over a
+   probe reduced to the peer `G`, each red at `O0` and `O2`: the step
+   choosing the sum or the double by an `if` on the scalar bit, the step
+   reading the sum or the double from a two-element array at the bit, and the
+   complete addition returning its second operand when the first one's `Z` is
+   zero.
 
    Runs natively: the audit spawns the compiler, clang and valgrind, and the
    interpreter binds no subprocess extern. -}
@@ -348,9 +349,10 @@ isVerdictLine l = not (startsWith "out pub" l || startsWith "out x." l)
 
 {- | The probe ran `publicKey`, `scalarMult`, `sharedPointX` and
    `infinityCheck` over each peer under a tainted key, `scalarMult` of a
-   tainted `n`, and `scalarCheck` of four tainted keys. Both levels are clean, every output
-   has its taint lines, the collector did not run, the declassified outputs
-   equal the library's, and the verdicts are the curve's. -}
+   tainted `n`, and `scalarCheck` of four tainted keys. Both levels are clean,
+   every output has its taint lines, the collector did not run, the
+   declassified outputs equal the library's, and the verdicts are the
+   curve's. -}
 test "P256: publicKey, scalarMult, sharedPointX, infinityCheck and scalarCheck over tainted keys are clean at O0 and O2" = primitiveRowWith
   "P256"
   (p256Probe ())
