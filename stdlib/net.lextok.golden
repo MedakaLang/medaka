@@ -382,6 +382,14 @@ NEWLINE
 IDENT "sendAllFrom"
 IDENT "write"
 IDENT "end"
+IDENT "off0"
+EQUAL
+IDENT "go"
+IDENT "off0"
+INDENT
+WHERE
+INDENT
+IDENT "go"
 IDENT "off"
 EQUAL
 INDENT
@@ -411,19 +419,21 @@ UPPER "Ok"
 INT 0
 FAT_ARROW
 UPPER "Err"
-STRING "net.sendAll: 0 bytes written (connection stalled)"
+STRING "EIO: net.sendAll: 0 bytes written (connection stalled)"
 NEWLINE
 UPPER "Ok"
 IDENT "n"
 FAT_ARROW
-IDENT "sendAllFrom"
-IDENT "write"
-IDENT "end"
+IDENT "go"
 LPAREN
 IDENT "off"
 PLUS
 IDENT "n"
 RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -649,7 +659,7 @@ INDENT
 IDENT "expectEqual"
 LPAREN
 UPPER "Err"
-STRING "net.sendAll: 0 bytes written (connection stalled)"
+STRING "EIO: net.sendAll: 0 bytes written (connection stalled)"
 RPAREN
 LPAREN
 IDENT "sendAllFrom"
@@ -999,6 +1009,16 @@ IDENT "recvLineLoop"
 IDENT "conn"
 IDENT "buf"
 EQUAL
+IDENT "go"
+LPAREN
+RPAREN
+INDENT
+WHERE
+INDENT
+IDENT "go"
+LPAREN
+RPAREN
+EQUAL
 MATCH
 IDENT "recv"
 IDENT "conn"
@@ -1079,9 +1099,13 @@ IDENT "push"
 IDENT "b"
 IDENT "buf"
 NEWLINE
-IDENT "recvLineLoop"
-IDENT "conn"
-IDENT "buf"
+IDENT "go"
+LPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -1285,27 +1309,24 @@ IDENT "host"
 IDENT "port"
 IDENT "body"
 EQUAL
-MATCH
+DO
+INDENT
+IDENT "conn"
+LARROW
 IDENT "connect"
 IDENT "host"
 IDENT "port"
-INDENT
-UPPER "Err"
-IDENT "e"
-FAT_ARROW
-UPPER "Err"
-IDENT "e"
 NEWLINE
-UPPER "Ok"
-IDENT "conn"
-FAT_ARROW
-INDENT
 LET
 IDENT "r"
 EQUAL
 IDENT "body"
 IDENT "conn"
 NEWLINE
+LET
+UNDERSCORE
+EQUAL
+INDENT
 IDENT "bestEffort"
 STRING "the connection is being torn down and `body`'s result is what the caller needs; a failed close has no recovery"
 LPAREN
@@ -1313,9 +1334,9 @@ IDENT "close"
 IDENT "conn"
 RPAREN
 NEWLINE
-IDENT "r"
-NEWLINE
 DEDENT
+NEWLINE
+IDENT "r"
 NEWLINE
 DEDENT
 NEWLINE
@@ -1365,27 +1386,24 @@ IDENT "addr"
 IDENT "port"
 IDENT "body"
 EQUAL
-MATCH
+DO
+INDENT
+IDENT "lis"
+LARROW
 IDENT "listen"
 IDENT "addr"
 IDENT "port"
-INDENT
-UPPER "Err"
-IDENT "e"
-FAT_ARROW
-UPPER "Err"
-IDENT "e"
 NEWLINE
-UPPER "Ok"
-IDENT "lis"
-FAT_ARROW
-INDENT
 LET
 IDENT "r"
 EQUAL
 IDENT "body"
 IDENT "lis"
 NEWLINE
+LET
+UNDERSCORE
+EQUAL
+INDENT
 IDENT "bestEffort"
 STRING "the listener is being torn down and `body`'s result is what the caller needs; a failed close has no recovery"
 LPAREN
@@ -1393,9 +1411,9 @@ IDENT "closeListener"
 IDENT "lis"
 RPAREN
 NEWLINE
-IDENT "r"
-NEWLINE
 DEDENT
+NEWLINE
+IDENT "r"
 NEWLINE
 DEDENT
 NEWLINE
@@ -1438,6 +1456,16 @@ IDENT "serveLoop"
 IDENT "lis"
 IDENT "handle"
 EQUAL
+IDENT "go"
+LPAREN
+RPAREN
+INDENT
+WHERE
+INDENT
+IDENT "go"
+LPAREN
+RPAREN
+EQUAL
 MATCH
 IDENT "accept"
 IDENT "lis"
@@ -1465,9 +1493,13 @@ IDENT "close"
 IDENT "conn"
 RPAREN
 NEWLINE
-IDENT "serveLoop"
-IDENT "lis"
-IDENT "handle"
+IDENT "go"
+LPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE

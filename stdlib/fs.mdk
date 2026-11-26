@@ -12,7 +12,9 @@
    `fixtureDirs`.
 
    Every operation returns `Result String a`, with the host's error message
-   in `Err`.
+   in `Err`. A message may open with an error token, `E` and then upper-case
+   letters, digits or `_`, followed by `": "`, as in `"ENOENT: …"`; `errCode`
+   reads it.
 
    `medaka run`, `medaka test` and a built program touch the real filesystem.
    Only `medaka test --engines eval` and `medaka repl` do not bind the file
@@ -24,8 +26,8 @@ import io.{ownerOnlyMode}
 import list.{last, sort, sortOn}
 import path.{basename, dirname, joinPath, matchGlob, segments}
 import string.{
-  contains, drop, endsWith, indexOf, lastIndexOf, startsWith, stripPrefix,
-  stripSuffix, take
+  contains, drop, endsWith, indexOf, isDigit, isUpper, lastIndexOf, startsWith,
+  stripPrefix, stripSuffix, take, toChars
 }
 
 -- # Metadata
@@ -99,12 +101,12 @@ editFile path f = match readFile path
    and every directory under it, empty ones included. Other entries (named
    pipes, sockets, devices) are left out.
 
-   An empty `src` or `dst` is `Err "copyTree: empty path"` and nothing is
-   written. `dst` must not exist, of any kind, a dangling symbolic link
-   included: if it does the result is `Err "<dst>: already exists"` and
-   nothing is written. A `src` that is a
-   file is `Err "<src>: not a directory"`, and one that cannot be examined is
-   `Err "<src>: <e>"`. The missing parents of `dst` are created, as by
+   An empty `src` or `dst` is `Err "ENOENT: copyTree: empty path"` and nothing
+   is written. `dst` must not exist, of any kind, a dangling symbolic link
+   included: if it does the result is `Err "EEXIST: <dst>: already exists"`
+   and nothing is written. A `src` that is a
+   file is `Err "ENOTDIR: <src>: not a directory"`, and one that cannot be
+   examined is `Err "<src>: <e>"`. The missing parents of `dst` are created, as by
    `mkdirAll`. All of `src` is listed before the first write, so a `src`
    that cannot be walked writes nothing, and a `dst` inside `src` copies
    `src` as it was. Each file is copied by `copyFile`. The first step that
@@ -122,14 +124,14 @@ export
 copyTree : String -> String -> <FileRead, FileWrite> Result String Unit
 copyTree src dst =
   if src == "" || dst == "" then
-    Err "copyTree: empty path"
+    Err "ENOENT: copyTree: empty path"
   else if fileExists dst || listedInParent dst then
-    Err "\{dst}: already exists"
+    Err "EEXIST: \{dst}: already exists"
   else match stat src
     Err e => Err (namePath src e)
     Ok st =>
       if not st.isDir then
-        Err "\{src}: not a directory"
+        Err "ENOTDIR: \{src}: not a directory"
       else do
         dirs <- walkFilesTo FilesAndDirs (-1) (_ => False) src
         files <- walkFiles src
@@ -140,10 +142,15 @@ copyTree src dst =
 -- links, so it misses a dangling one.
 listedInParent : String -> <FileRead> Bool
 listedInParent path =
-  let bare = optionOr path (stripSuffix "/" path)
+  let bare = withoutTrailingSlashes path
   match listDir (dirname bare)
     Ok names => elem (basename bare) names
     Err _ => False
+
+withoutTrailingSlashes : String -> String
+withoutTrailingSlashes path = match stripSuffix "/" path
+  Some shorter => withoutTrailingSlashes shorter
+  None => path
 
 -- Copies the entries under the source into `dst`, where `prefix` is the
 -- `src/` every entry starts with, and an entry that ends in `/` is a
@@ -175,9 +182,51 @@ copyEntry from to =
   else
     mapErr (namePath from) (copyFile from to)
 
--- `e` led by `path: `, unless it already is.
+{- | The error token that opens `e`, or `""` when none does.
+
+   A token is the text before the first `": "` when it is an `E` followed by
+   one or more of `A-Z`, `0-9` and `_`. A message from outside this library
+   that happens to begin with such a word is read as a token too.
+
+   > errCode "ENOENT: No such file or directory"
+   "ENOENT"
+   > errCode "No such file or directory"
+   "" -}
+export
+errCode : String -> String
+errCode e = match splitCode e
+  (code, _) => code
+
+-- `e` as its token (`""` when none) and the message after the token's `": "`.
+splitCode : String -> (String, String)
+splitCode e = match indexOf ": " e
+  None => ("", e)
+  Some i =>
+    let token = take i e
+    if isCodeToken token then (token, drop (i + 2) e) else ("", e)
+
+isCodeToken : String -> Bool
+isCodeToken token =
+  startsWith "E" token
+    && arrayLength (toChars token) >= 2
+    && codeCharsFrom (toChars token) 1
+
+codeCharsFrom : Array Char -> Int -> Bool
+codeCharsFrom cs i =
+  i >= arrayLength cs
+    || (isUpper (arrayGetUnsafe i cs)
+        || isDigit (arrayGetUnsafe i cs)
+        || arrayGetUnsafe i cs == '_')
+      && codeCharsFrom cs (i + 1)
+
+-- `e` led by `path: `, unless it already is. A token stays first.
 namePath : String -> String -> String
-namePath path e = if startsWith "\{path}: " e then e else "\{path}: \{e}"
+namePath path e = match splitCode e
+  ("", _) => namePath0 path e
+  (code, rest) => "\{code}: \{namePath0 path rest}"
+
+namePath0 : String -> String -> String
+namePath0 path e = if startsWith "\{path}: " e then e else "\{path}: \{e}"
 
 {- | Replaces `target` with `content` so that a crash leaves either the
    old file or the new one, never a partial write.
@@ -252,7 +301,8 @@ mkdirAllDurably path =
    first.
 
    Each result is the full path, joined onto `root`. `Err` on the first
-   directory that cannot be read or entry that cannot be examined. -}
+   directory that cannot be read or entry that cannot be examined; a failure
+   below `root` names the entry as `"<entry>: <e>"`. -}
 export
 walkDir : String -> <FileRead> Result String (List String)
 walkDir root = do
@@ -272,12 +322,12 @@ walkEntries root (name :: rest) =
   -- Bound: a `do` chain costs more frames per entry on the widest directory `run` can walk.
   -- lint-disable-next-line rule-passthrough-arm
   match stat full
-    Err e => Err e
+    Err e => Err (namePath full e)
     Ok st =>
       -- Bound: a `do` bind on the `stat` result adds one frame for every entry of the directory.
       -- lint-disable-next-line rule-passthrough-arm
       if st.isDir then match listDir full
-        Err e => Err e
+        Err e => Err (namePath full e)
         -- Bound: a `do` bind on the `listDir` result adds one frame for every nested directory.
         -- lint-disable-next-line rule-passthrough-arm
         Ok subs => match walkEntries full subs
@@ -562,7 +612,7 @@ fixtureFiles root = do
 nonEmptyFiles : String -> List String -> <FileRead> Result String (List String)
 nonEmptyFiles root paths = match filesOnly paths
   Err e => Err e
-  Ok [] => Err "\{root}: no fixture files found"
+  Ok [] => Err "ENOENT: \{root}: no fixture files found"
   Ok fs => Ok fs
 
 {- | The regular files directly in `root`, in plain string order, or `Err`
@@ -605,7 +655,7 @@ fixtureDirs root = do
   names <- listDir root
   match dirsOnly (map (joinPath root) names)
     Err e => Err e
-    Ok [] => Err "\{root}: no fixture directories found"
+    Ok [] => Err "ENOENT: \{root}: no fixture directories found"
     Ok ds => Ok ds
 
 {- | `Ok` when `units` has exactly `want` elements, otherwise an `Err`

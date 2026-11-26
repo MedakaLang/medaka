@@ -3,8 +3,8 @@
 import array as A
 import bytes as B
 import fs.{
-  copyFile, copyTree, editFile, fixtureFilesIn, glob, isDir, isFile, mkdirAll,
-  stat, walkDir, walkFiles, walkFilesSkipping
+  copyFile, copyTree, editFile, errCode, fixtureFilesIn, glob, isDir, isFile,
+  mkdirAll, namePath, stat, walkDir, walkFiles, walkFilesSkipping
 }
 import list.{sort}
 import string.{contains, drop, endsWith}
@@ -298,6 +298,9 @@ test "glob with a ** segment walks the whole tree and meets the dangling link" =
     expectErrContains
       (joinPath dir "dang/deep/broken: ")
       (glob (joinPath dir "dang/**/*.txt")))
+
+test "walkDir names the entry it cannot examine" = withDangling (dir =>
+  expectErrContains (joinPath dir "dang/deep/broken: ") (walkDir dir))
 
 test "walkFiles names the entry that failed" = withDangling (dir =>
   expectErrContains (joinPath dir "dang/deep/broken: ") (walkFiles dir))
@@ -599,6 +602,33 @@ test "copyFile reports write and close failures" =
   else
     pass
 
+test "errCode reads the token that opens a message" = expectAll [
+  expectEqual "ENOENT" (errCode "ENOENT: No such file or directory"),
+  expectEqual "EAI_NONAME" (errCode "EAI_NONAME: Name or service not known"),
+  expectEqual
+    "ENOTCAPABLE"
+    (errCode "ENOTCAPABLE: a is outside the granted authority [\"b\"]"),
+]
+
+test "errCode is empty when no token opens the message" = expectAll [
+  expectEqual "" (errCode ""),
+  expectEqual "" (errCode "boom"),
+  expectEqual "" (errCode "ENOENT"),
+  expectEqual "" (errCode ": x"),
+  expectEqual "" (errCode "enoent: x"),
+  expectEqual "" (errCode "E: x"),
+  expectEqual "" (errCode "Not a directory"),
+]
+
+prop "errCode of a string with no colon-space is empty" (s : String) =
+  contains ": " s || errCode s == ""
+
+test "namePath keeps a token first and names the path once" = expectAll [
+  expectEqual "ENOENT: p: x" (namePath "p" "ENOENT: x"),
+  expectEqual "p: boom" (namePath "p" "boom"),
+  expectEqual "ENOENT: p: x" (namePath "p" "ENOENT: p: x"),
+]
+
 -- `fixtureFilesIn` reads one level; `withGlobTree` has files at two levels
 -- and a directory (`empty`) holding only a subdirectory.
 test "fixtureFilesIn lists only the top-level files, sorted" = withGlobTree
@@ -607,7 +637,9 @@ test "fixtureFilesIn lists only the top-level files, sorted" = withGlobTree
 test "fixtureFilesIn of a directory holding only subdirectories is the floor Err" = withGlobTree
   (dir =>
     let root = joinPath dir "empty"
-    expectEqual (Err "\{root}: no fixture files found") (fixtureFilesIn root))
+    expectEqual
+      (Err "ENOENT: \{root}: no fixture files found")
+      (fixtureFilesIn root))
 
 test "fixtureFilesIn names the entry it cannot examine" = withDangling (dir =>
   let deep = joinPath dir "dang/deep"
@@ -685,7 +717,7 @@ test "copyTree refuses an existing file as dst and writes nothing" = withSourceT
   (src dst => match writeFile dst "keep"
     Err e => fail "setup failed: \{e}"
     Ok _ => expectAll [
-      expectEqual (Err "\{dst}: already exists") (copyTree src dst),
+      expectEqual (Err "EEXIST: \{dst}: already exists") (copyTree src dst),
       expectEqual (Ok "keep") (readFile dst),
     ])
 
@@ -693,7 +725,7 @@ test "copyTree refuses an existing directory as dst and writes nothing" = withSo
   (src dst => match mkdirAll dst
     Err e => fail "setup failed: \{e}"
     Ok _ => expectAll [
-      expectEqual (Err "\{dst}: already exists") (copyTree src dst),
+      expectEqual (Err "EEXIST: \{dst}: already exists") (copyTree src dst),
       expectEqual (Ok []) (walkDir dst),
     ])
 
@@ -701,13 +733,13 @@ test "copyTree refuses an empty dst and writes nothing" = withSourceTree
   (src _ =>
     let before = listDir "."
     expectAll [
-      expectEqual (Err "copyTree: empty path") (copyTree src ""),
+      expectEqual (Err "ENOENT: copyTree: empty path") (copyTree src ""),
       expectEqual before (listDir "."),
     ])
 
 test "copyTree refuses an empty src and creates no dst" = withSourceTree
   (_ dst => expectAll [
-    expectEqual (Err "copyTree: empty path") (copyTree "" dst),
+    expectEqual (Err "ENOENT: copyTree: empty path") (copyTree "" dst),
     expectFalse (fileExists dst),
   ])
 
@@ -721,10 +753,28 @@ test "copyTree refuses a dangling symbolic link as dst and creates its target" =
           fail "setup failed: \{err}"
         else
           expectAll [
-            expectEqual (Err "\{dst}: already exists") (copyTree src dst),
             expectEqual
-              (Err "\{dst}/: already exists")
+              (Err "EEXIST: \{dst}: already exists")
+              (copyTree src dst),
+            expectEqual
+              (Err "EEXIST: \{dst}/: already exists")
               (copyTree src "\{dst}/"),
+            expectFalse (fileExists target),
+          ])
+
+test "copyTree refuses a dangling symbolic link as dst however many slashes follow it" = withSourceTree
+  (src dst =>
+    let target = joinPath (dirname dst) "link-target"
+    match runVerb "ln" ["-s", target, dst]
+      Err e => fail "setup failed: \{e}"
+      Ok (code, _, err) =>
+        if code /= 0 then
+          fail "setup failed: \{err}"
+        else
+          expectAll [
+            expectEqual
+              (Err "EEXIST: \{dst}//: already exists")
+              (copyTree src "\{dst}//"),
             expectFalse (fileExists target),
           ])
 
@@ -748,7 +798,7 @@ test "copyTree of a file src is not a directory and creates no dst" = withSource
   (src dst =>
     let file = joinPath src "a.txt"
     expectAll [
-      expectEqual (Err "\{file}: not a directory") (copyTree file dst),
+      expectEqual (Err "ENOTDIR: \{file}: not a directory") (copyTree file dst),
       expectFalse (fileExists dst),
     ])
 

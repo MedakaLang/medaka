@@ -49,6 +49,10 @@ IDENT "endsWith"
 COMMA
 IDENT "indexOf"
 COMMA
+IDENT "isDigit"
+COMMA
+IDENT "isUpper"
+COMMA
 IDENT "lastIndexOf"
 COMMA
 IDENT "startsWith"
@@ -58,6 +62,8 @@ COMMA
 IDENT "stripSuffix"
 COMMA
 IDENT "take"
+COMMA
+IDENT "toChars"
 RBRACE
 NEWLINE
 PUBLIC
@@ -421,7 +427,7 @@ STRING ""
 THEN
 INDENT
 UPPER "Err"
-STRING "copyTree: empty path"
+STRING "ENOENT: copyTree: empty path"
 NEWLINE
 DEDENT
 ELSE
@@ -434,7 +440,7 @@ IDENT "dst"
 THEN
 INDENT
 UPPER "Err"
-INTERP_OPEN ""
+INTERP_OPEN "EEXIST: "
 IDENT "dst"
 INTERP_END ": already exists"
 NEWLINE
@@ -466,7 +472,7 @@ IDENT "isDir"
 THEN
 INDENT
 UPPER "Err"
-INTERP_OPEN ""
+INTERP_OPEN "ENOTDIR: "
 IDENT "src"
 INTERP_END ": not a directory"
 NEWLINE
@@ -548,13 +554,8 @@ INDENT
 LET
 IDENT "bare"
 EQUAL
-IDENT "optionOr"
+IDENT "withoutTrailingSlashes"
 IDENT "path"
-LPAREN
-IDENT "stripSuffix"
-STRING "/"
-IDENT "path"
-RPAREN
 NEWLINE
 MATCH
 IDENT "listDir"
@@ -579,6 +580,32 @@ FAT_ARROW
 UPPER "False"
 NEWLINE
 DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "withoutTrailingSlashes"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "withoutTrailingSlashes"
+IDENT "path"
+EQUAL
+MATCH
+IDENT "stripSuffix"
+STRING "/"
+IDENT "path"
+INDENT
+UPPER "Some"
+IDENT "shorter"
+FAT_ARROW
+IDENT "withoutTrailingSlashes"
+IDENT "shorter"
+NEWLINE
+UPPER "None"
+FAT_ARROW
+IDENT "path"
 NEWLINE
 DEDENT
 NEWLINE
@@ -735,6 +762,176 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
+EXPORT
+NEWLINE
+IDENT "errCode"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "errCode"
+IDENT "e"
+EQUAL
+MATCH
+IDENT "splitCode"
+IDENT "e"
+INDENT
+LPAREN
+IDENT "code"
+COMMA
+UNDERSCORE
+RPAREN
+FAT_ARROW
+IDENT "code"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "splitCode"
+COLON
+UPPER "String"
+ARROW
+LPAREN
+UPPER "String"
+COMMA
+UPPER "String"
+RPAREN
+NEWLINE
+IDENT "splitCode"
+IDENT "e"
+EQUAL
+MATCH
+IDENT "indexOf"
+STRING ": "
+IDENT "e"
+INDENT
+UPPER "None"
+FAT_ARROW
+LPAREN
+STRING ""
+COMMA
+IDENT "e"
+RPAREN
+NEWLINE
+UPPER "Some"
+IDENT "i"
+FAT_ARROW
+INDENT
+LET
+IDENT "token"
+EQUAL
+IDENT "take"
+IDENT "i"
+IDENT "e"
+NEWLINE
+IF
+IDENT "isCodeToken"
+IDENT "token"
+THEN
+LPAREN
+IDENT "token"
+COMMA
+IDENT "drop"
+LPAREN
+IDENT "i"
+PLUS
+INT 2
+RPAREN
+IDENT "e"
+RPAREN
+ELSE
+LPAREN
+STRING ""
+COMMA
+IDENT "e"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "isCodeToken"
+COLON
+UPPER "String"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isCodeToken"
+IDENT "token"
+EQUAL
+INDENT
+IDENT "startsWith"
+STRING "E"
+IDENT "token"
+AND
+IDENT "arrayLength"
+LPAREN
+IDENT "toChars"
+IDENT "token"
+RPAREN
+GEQ
+INT 2
+AND
+IDENT "codeCharsFrom"
+LPAREN
+IDENT "toChars"
+IDENT "token"
+RPAREN
+INT 1
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "codeCharsFrom"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "codeCharsFrom"
+IDENT "cs"
+IDENT "i"
+EQUAL
+INDENT
+IDENT "i"
+GEQ
+IDENT "arrayLength"
+IDENT "cs"
+OR
+LPAREN
+IDENT "isUpper"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "cs"
+RPAREN
+OR
+IDENT "isDigit"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "cs"
+RPAREN
+OR
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "cs"
+EQ_EQ
+CHAR "_"
+RPAREN
+AND
+IDENT "codeCharsFrom"
+IDENT "cs"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
 IDENT "namePath"
 COLON
 UPPER "String"
@@ -744,6 +941,48 @@ ARROW
 UPPER "String"
 NEWLINE
 IDENT "namePath"
+IDENT "path"
+IDENT "e"
+EQUAL
+MATCH
+IDENT "splitCode"
+IDENT "e"
+INDENT
+LPAREN
+STRING ""
+COMMA
+UNDERSCORE
+RPAREN
+FAT_ARROW
+IDENT "namePath0"
+IDENT "path"
+IDENT "e"
+NEWLINE
+LPAREN
+IDENT "code"
+COMMA
+IDENT "rest"
+RPAREN
+FAT_ARROW
+INTERP_OPEN ""
+IDENT "code"
+INTERP_MID ": "
+IDENT "namePath0"
+IDENT "path"
+IDENT "rest"
+INTERP_END ""
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "namePath0"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "namePath0"
 IDENT "path"
 IDENT "e"
 EQUAL
@@ -1045,7 +1284,11 @@ UPPER "Err"
 IDENT "e"
 FAT_ARROW
 UPPER "Err"
+LPAREN
+IDENT "namePath"
+IDENT "full"
 IDENT "e"
+RPAREN
 NEWLINE
 UPPER "Ok"
 IDENT "st"
@@ -1064,7 +1307,11 @@ UPPER "Err"
 IDENT "e"
 FAT_ARROW
 UPPER "Err"
+LPAREN
+IDENT "namePath"
+IDENT "full"
 IDENT "e"
+RPAREN
 NEWLINE
 UPPER "Ok"
 IDENT "subs"
@@ -2461,7 +2708,7 @@ LBRACKET
 RBRACKET
 FAT_ARROW
 UPPER "Err"
-INTERP_OPEN ""
+INTERP_OPEN "ENOENT: "
 IDENT "root"
 INTERP_END ": no fixture files found"
 NEWLINE
@@ -2625,7 +2872,7 @@ LBRACKET
 RBRACKET
 FAT_ARROW
 UPPER "Err"
-INTERP_OPEN ""
+INTERP_OPEN "ENOENT: "
 IDENT "root"
 INTERP_END ": no fixture directories found"
 NEWLINE

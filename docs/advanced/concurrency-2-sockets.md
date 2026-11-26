@@ -151,7 +151,7 @@ something later. Network waits need a limit.
 | `recv` | `recvWithin` |
 | `sendAll` | `sendAllWithin` |
 
-Each takes a `Duration` first and returns `Err "timed out"` when it passes. The
+Each takes a `Duration` first and returns `Err "EAGAIN: timed out"` when it passes. The
 clients above use `recvWithin (millis 2000)`, so a server that never replied
 would cost each client two seconds and an error, and the program would still
 end.

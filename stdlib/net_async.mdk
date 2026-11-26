@@ -5,7 +5,7 @@
    `connect`, `accept`, `recv`, `send`, and `sendAll` do what their `net`
    namesakes do, as `Async` tasks that park until the socket is ready.
    `connectWithin`, `recvWithin` and `sendAllWithin` give up after a
-   `Duration` with `Err "timed out"`. `serve` accepts connections in a
+   `Duration` with `Err "EAGAIN: timed out"`. `serve` accepts connections in a
    loop, runs each one's handler as a task of its own, and closes the
    connection when the handler finishes.
 
@@ -50,6 +50,12 @@ import net.{Connection, Listener}
 import net as N
 import time.{Duration}
 
+-- What every `*Within` gives up with. A would-block from the host never
+-- surfaces as an `Err` here (the try-externs turn it into `Ok None`), so the
+-- token marks a passed deadline and a socket failure cannot carry it.
+timedOutError : String
+timedOutError = "EAGAIN: timed out"
+
 {- | Connects to `host` on `port`, parking until the connection is made.
 
    Looking up the address of `host` still blocks. Only the connection
@@ -90,7 +96,7 @@ connectStep conn (Ok None) =
 connectStep conn (Ok (Some _)) = deferPure (Ok conn)
 connectStep conn (Err e) = abandonConnect conn e
 
--- | `connect` that gives up after `d` with `Err "timed out"`.
+-- | `connect` that gives up after `d` with `Err "EAGAIN: timed out"`.
 export
 connectWithin : Duration ->
   (host : String) ->
@@ -124,7 +130,7 @@ connectUntilStep : Connection h ->
   Async <Clock, Net h | e> (Result String (Connection h))
 connectUntilStep conn dl (Ok None) = deferThen (expired dl) (late =>
   if late then
-    abandonConnect conn "timed out"
+    abandonConnect conn timedOutError
   else
     deferThen (awaitAny [waitWrite (socketFd conn), dl]) (_ =>
       connectUntil conn dl))
@@ -202,7 +208,7 @@ recvStep conn n (Ok None) =
 recvStep _ _ (Ok (Some bs)) = deferPure (Ok bs)
 recvStep _ _ (Err e) = deferPure (Err e)
 
--- | `recv` that gives up after `d` with `Err "timed out"`.
+-- | `recv` that gives up after `d` with `Err "EAGAIN: timed out"`.
 export
 recvWithin : Duration ->
   Connection h ->
@@ -234,7 +240,7 @@ recvWake : Connection h ->
   Int ->
   Bool ->
   Async <Clock, Net h | e> (Result String Bytes)
-recvWake _ _ _ True = deferPure (Err "timed out")
+recvWake _ _ _ True = deferPure (Err timedOutError)
 recvWake conn dl n False = deferThen (awaitAny [
   waitRead (socketFd conn),
   dl,
@@ -316,7 +322,7 @@ sendFromStep conn bb off end (Ok None) = deferThen (awaitAny [
 sendFromStep conn bb off end (Ok (Some n)) = sendFrom conn bb (off + n) end
 sendFromStep _ _ _ _ (Err e) = deferPure (Err e)
 
--- | `sendAll` that gives up after `d` with `Err "timed out"`.
+-- | `sendAll` that gives up after `d` with `Err "EAGAIN: timed out"`.
 export
 sendAllWithin : Duration ->
   Connection h ->
@@ -341,7 +347,7 @@ sendUntil conn dl bb off end =
   else
     deferThen (expired dl) (late =>
       if late then
-        deferPure (Err "timed out")
+        deferPure (Err timedOutError)
       else
         sendUntilTry conn dl bb off end)
 
