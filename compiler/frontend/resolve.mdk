@@ -3176,6 +3176,7 @@ resErrorDedupKey e =
 export
 resolveProgram : List Decl -> List Decl -> List Decl -> List ResError
 resolveProgram runtimeDecls preludeDecls prog =
+  stageBump "resolve"
   let env = buildEnv runtimeDecls preludeDecls prog []
   dedupResErrors
     (buildErrors preludeDecls (coreExports preludeDecls) prog
@@ -3191,6 +3192,7 @@ resolveProgramG2 : List String ->
   List Decl ->
   List ResError
 resolveProgramG2 internalGuard runtimeDecls preludeDecls prog =
+  stageBump "resolve"
   let env = buildEnv runtimeDecls preludeDecls prog internalGuard
   dedupResErrors
     (buildErrors preludeDecls (coreExports preludeDecls) prog

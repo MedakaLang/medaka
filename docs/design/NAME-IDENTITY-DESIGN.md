@@ -311,18 +311,23 @@ see: they read `EVar` today and will read `ERef`.
 
 ### 5.3 Every front door
 
-The doors that reach the typechecker without a resolve pass, at `8d1488718`:
+Every door that reaches the typechecker, at the names-nm5 head, with the function that
+runs resolve for it or `none`:
 
-| door | driver | today |
+| door | driver | resolve |
 |---|---|---|
-| the emitter child, ungated | `runEmitAsked`, `entries/entry_support.mdk` | `ResolvedByGate` (`:705`) with nothing having resolved |
-| `test`, exempt modules | `tools/test_cmd.mdk:1080` | no resolve |
-| `test`, the doctest phase | `runChosen`, `tools/test_cmd.mdk:2014` | re-elaborates after the gate |
-| LSP hover and completion | `driver/diagnostics.mdk:1569` | no resolve in that function |
-| the playground, after a clean analyze | `entries/playground_main.mdk:639` | a second elaboration with no resolve |
-| `interface write` | `tools/interface_cmd.mdk:186` | re-elaborates core without resolve |
+| the test engines' emitter child | `runEmitAsked`, `entries/entry_support.mdk` | none in the child (`ResolvedByGate`); the parent resolves: the module source by the gate, the examples by the doctest fold below |
+| `test`, exempt modules | `singleFileGateParts` (`resolveProgramG2`) and `exemptResolveGate` (`resolveModulesErrorsByFile`), `tools/test_cmd.mdk` | resolving (`exemptGateFail` refuses on resolve's errors) |
+| `test`, the doctest phase | `examplesResolved`, `singleExamplesResolved`, `tools/test_cmd.mdk`; synth bindings by `resolveSynthDecls`, `tools/doctest.mdk` | resolving; `runChosen` runs only the examples these resolved |
+| LSP hover and completion | `projectEntryAnalysisOr`, `driver/diagnostics.mdk` | none on its drive (`checkModulesPartialK`); a kept analysis it reuses was resolved by the publish that kept it |
+| the playground | `queryResult`, `entries/playground_main.mdk` | none; the analyze before it resolved its own buffer |
+| `interface write` | `elaborateCore`, `tools/interface_cmd.mdk` | none |
+| the VM package harness | `runVmPackage` → `frontGate` (`driver/front_gate.mdk`) | resolving since interp-v3-4 (`resolveRefusal`) |
+| the REPL | `runPipeline`, `tools/repl.mdk` | resolving (`resolveProgram` before the drive) |
 
-Step c closes all six by type (§3.8). The gated build child keeps running the front end
+The doors that remain are the LSP miss path, the playground and `interface write`, the
+rows that say `none` without a parent. Step c closes them by type (§3.8), and it is the
+next names sprint. The gated build child keeps running the front end
 itself (Architecture D4); it stops resolving twice once its gate hands `ResolvedModule`
 to the drive.
 
@@ -466,7 +471,7 @@ Adopted under decision-triage, 2026-11-12. Val can overturn any of them on the e
 - #5262: `name_scope` is told its module's `ModuleId`, so it depends on #5259 for the
   type and can start on the dotted string.
 - #5263: the gated build child already runs resolve's check; the issue's subject is the
-  six doors of §5.3 and the `ResolvedModule` type.
+  doors of §5.3 and the `ResolvedModule` type.
 - #5270: the grammar is §7.3; the "before the format freezes" constraint is restated in
   §7.1.
 - #4677 and #4080 are not scope faults (§3.7): the first is a parser arm, the second is

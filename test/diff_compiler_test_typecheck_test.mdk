@@ -875,3 +875,54 @@ test "a doctest example is resolved under a binder no module can declare: collid
         (docScopeUnwanted ++ ["E-NOT-A-FUNCTION"]),
     ),
   ])
+
+-- A doctest-bearing module that writes an ambiguous alias in its own source: the
+-- gate refuses it on `medaka check`'s verdict before any engine runs. `d` and `d2`
+-- both declare the value `pick`, and `m` reaches it through the alias `H`.
+gatedFixtures : List (String, String)
+gatedFixtures = [
+  ("gated/d.mdk", "export pick : Int -> Int\npick n = n + 700\n"),
+  ("gated/d2.mdk", "export pick : Int -> Int\npick n = n + 40\n"),
+  (
+    "gated/m.mdk",
+    "import d as H\nimport d2 as H\n\n-- | Two.\n--\n-- > two\n-- 705\nexport two : Int\ntwo = H.pick 5\n",
+  ),
+]
+
+test "a doctest-bearing module that writes an ambiguous alias is refused by the gate, on both engines: gated" = inTree
+  gatedFixtures
+  (dir =>
+    docCaseOnBoth
+      "\{dir}/gated/m.mdk"
+      1
+      [
+        "type error in",
+        "requires it to `medaka check` first",
+        "ambiguous occurrence: `H.pick`",
+      ]
+      docScopeUnwanted)
+
+-- The module's own `empty` shadows the prelude's. The second test expects the
+-- prelude's `empty` (length 0), so it fails on the module's value (length 3) and
+-- the first test passes; both engines report the same line-level verdict.
+ownEmptyFixtures : List (String, String)
+ownEmptyFixtures = [
+  (
+    "own/main.mdk",
+    "import test.{expectEqual}\n\nempty : List Int\nempty = [1, 2, 3]\n\nmain = println (length empty)\n\ntest \"user empty has three elements\" = expectEqual (length empty) 3\n\ntest \"user empty is not the prelude empty\" = expectEqual (length empty) 0\n",
+  ),
+]
+
+test "a module's own empty is the binding its tests read, on both engines" = inTree
+  ownEmptyFixtures
+  (dir =>
+    docCaseOnBoth
+      "\{dir}/own/main.mdk"
+      1
+      [
+        "ok   \{dir}/own/main.mdk:8: user empty has three elements",
+        "FAIL \{dir}/own/main.mdk:10: user empty is not the prelude empty",
+        "expected 3 but got 0",
+        "1/2 passed (1 failed, 0 errors",
+      ]
+      ["E-PANIC", "could not build"])

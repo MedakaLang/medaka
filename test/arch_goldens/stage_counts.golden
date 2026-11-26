@@ -6,6 +6,7 @@ check_hello.lex.pairs	1
 check_hello.load.located	1
 check_hello.parse.prescan	1
 check_hello.read.source	2
+check_hello.resolve	1
 check_hello.typecheck.drive	1
 check_hello.typecheck.module	1
 check_three_mod.exit	0
@@ -38,6 +39,7 @@ run_hello.lex.pairs	1
 run_hello.load.located	1
 run_hello.parse.prescan	1
 run_hello.read.source	1
+run_hello.resolve	1
 run_hello.typecheck.drive	1
 run_hello.typecheck.module	1
 build_hello.exit	0
@@ -49,6 +51,7 @@ build_hello.lex.tokenize	2
 build_hello.load.located	1
 build_hello.parse.prescan	1
 build_hello.read.source	1
+build_hello.resolve	1
 build_hello.typecheck.drive	1
 build_hello.typecheck.module	1
 test_probe.exit	0
@@ -80,6 +83,7 @@ check_bad.lex.pairs	1
 check_bad.load.located	1
 check_bad.parse.prescan	1
 check_bad.read.source	2
+check_bad.resolve	1
 check_bad.typecheck.drive	1
 check_bad.typecheck.module	1
 run_bad.exit	1
@@ -90,6 +94,7 @@ run_bad.lex.pairs	1
 run_bad.load.located	1
 run_bad.parse.prescan	1
 run_bad.read.source	1
+run_bad.resolve	1
 run_bad.typecheck.drive	1
 run_bad.typecheck.module	1
 build_bad.exit	1
@@ -101,6 +106,7 @@ build_bad.lex.tokenize	2
 build_bad.load.located	1
 build_bad.parse.prescan	1
 build_bad.read.source	1
+build_bad.resolve	1
 build_bad.typecheck.drive	1
 build_bad.typecheck.module	1
 check_vm.exit	0
@@ -111,6 +117,7 @@ check_vm.lex.pairs	1
 check_vm.load.located	1
 check_vm.parse.prescan	1
 check_vm.read.source	2
+check_vm.resolve	1
 check_vm.typecheck.drive	1
 check_vm.typecheck.module	1
 run_vm.exit	0
@@ -121,6 +128,7 @@ run_vm.lex.pairs	1
 run_vm.load.located	1
 run_vm.parse.prescan	1
 run_vm.read.source	1
+run_vm.resolve	1
 run_vm.typecheck.drive	1
 run_vm.typecheck.module	1
 build_vm.exit	0
@@ -132,6 +140,7 @@ build_vm.lex.tokenize	2
 build_vm.load.located	1
 build_vm.parse.prescan	1
 build_vm.read.source	1
+build_vm.resolve	1
 build_vm.typecheck.drive	1
 build_vm.typecheck.module	1
 check_vmm.exit	0
@@ -233,6 +242,7 @@ build_json_hello.lex.tokenize	2
 build_json_hello.load.located	1
 build_json_hello.parse.prescan	1
 build_json_hello.read.source	2
+build_json_hello.resolve	1
 build_json_hello.typecheck.drive	1
 build_json_hello.typecheck.module	1
 repl_one_line.exit	0
@@ -241,6 +251,7 @@ repl_one_line.exhaust.oracle	2
 repl_one_line.lex.pairs	1
 repl_one_line.lex.tokenize	1
 repl_one_line.parse.prescan	1
+repl_one_line.resolve	1
 repl_one_line.typecheck.drive	1
 repl_one_line.typecheck.module	1
 test_doc_eval.exit	0
@@ -251,6 +262,7 @@ test_doc_eval.lex.pairs	2
 test_doc_eval.lint.comments	1
 test_doc_eval.parse.prescan	2
 test_doc_eval.read.source	1
+test_doc_eval.resolve	2
 test_doc_eval.typecheck.drive	2
 test_doc_eval.typecheck.module	2
 test_docimp_eval.exit	0
@@ -273,6 +285,7 @@ test_propsdoc_eval.lex.pairs	3
 test_propsdoc_eval.lint.comments	2
 test_propsdoc_eval.parse.prescan	3
 test_propsdoc_eval.read.source	2
+test_propsdoc_eval.resolve	2
 test_propsdoc_eval.typecheck.drive	3
 test_propsdoc_eval.typecheck.module	3
 test_arb_eval.exit	0
@@ -283,6 +296,7 @@ test_arb_eval.lex.pairs	6
 test_arb_eval.lint.comments	2
 test_arb_eval.parse.prescan	6
 test_arb_eval.read.source	2
+test_arb_eval.resolve	2
 test_arb_eval.typecheck.drive	4
 test_arb_eval.typecheck.module	4
 test_tonly_native.exit	0
@@ -309,6 +323,7 @@ test_doc_native.lint.comments	1
 test_doc_native.load.located	1
 test_doc_native.parse.prescan	4
 test_doc_native.read.source	3
+test_doc_native.resolve	2
 test_doc_native.typecheck.drive	2
 test_doc_native.typecheck.module	3
 test_bytebuilder.exit	0
@@ -389,6 +404,6 @@ lsp.e_leaf_edit.load.cached	2
 lsp.e_leaf_edit.parse.positions	1
 lsp.e_leaf_edit.parse.prescan	7
 lsp.e_leaf_edit.read.source	3
-lsp.e_leaf_edit.resolve	3
+lsp.e_leaf_edit.resolve	5
 lsp.e_leaf_edit.typecheck.drive	4
 lsp.e_leaf_edit.typecheck.module	8
