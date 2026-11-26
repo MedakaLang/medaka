@@ -8,6 +8,8 @@ NEWLINE
 IMPORT
 IDENT "string"
 DOT_LBRACE
+IDENT "padLeft"
+COMMA
 IDENT "sliceClamped"
 COMMA
 IDENT "toInt"
@@ -269,6 +271,51 @@ MINUS
 IDENT "b"
 RPAREN
 NEWLINE
+EXPORT
+NEWLINE
+IDENT "scaleDuration"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Duration"
+ARROW
+UPPER "Duration"
+NEWLINE
+IDENT "scaleDuration"
+IDENT "k"
+LPAREN
+UPPER "Duration"
+IDENT "ms"
+RPAREN
+EQUAL
+UPPER "Duration"
+LPAREN
+IDENT "k"
+STAR
+IDENT "ms"
+RPAREN
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "negateDuration"
+COLON
+UPPER "Duration"
+ARROW
+UPPER "Duration"
+NEWLINE
+IDENT "negateDuration"
+LPAREN
+UPPER "Duration"
+IDENT "ms"
+RPAREN
+EQUAL
+UPPER "Duration"
+LPAREN
+INT 0
+MINUS
+IDENT "ms"
+RPAREN
+NEWLINE
 PUBLIC
 EXPORT
 DATA
@@ -297,6 +344,10 @@ COLON
 UPPER "Int"
 COMMA
 IDENT "second"
+COLON
+UPPER "Int"
+COMMA
+IDENT "millisecond"
 COLON
 UPPER "Int"
 COMMA
@@ -665,6 +716,10 @@ IDENT "sod"
 MOD
 INT 60
 COMMA
+IDENT "millisecond"
+EQUAL
+INT 0
+COMMA
 RBRACE
 NEWLINE
 DEDENT
@@ -713,6 +768,102 @@ DOT
 IDENT "second"
 NEWLINE
 DEDENT
+NEWLINE
+IDENT "toEpochMillis"
+COLON
+UPPER "DateTime"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "toEpochMillis"
+IDENT "dt"
+EQUAL
+IDENT "toEpochSeconds"
+IDENT "dt"
+STAR
+INT 1000
+PLUS
+IDENT "dt"
+DOT
+IDENT "millisecond"
+NEWLINE
+IDENT "fromEpochMillis"
+COLON
+UPPER "Int"
+ARROW
+UPPER "DateTime"
+NEWLINE
+IDENT "fromEpochMillis"
+IDENT "ms"
+EQUAL
+INDENT
+LET
+IDENT "secs"
+EQUAL
+IDENT "floorDiv"
+IDENT "ms"
+INT 1000
+NEWLINE
+LBRACE
+IDENT "fromEpochSeconds"
+IDENT "secs"
+PIPE
+IDENT "millisecond"
+EQUAL
+IDENT "ms"
+MINUS
+IDENT "secs"
+STAR
+INT 1000
+RBRACE
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "shiftDateTime"
+COLON
+UPPER "Duration"
+ARROW
+UPPER "DateTime"
+ARROW
+UPPER "DateTime"
+NEWLINE
+IDENT "shiftDateTime"
+IDENT "d"
+IDENT "dt"
+EQUAL
+IDENT "fromEpochMillis"
+LPAREN
+IDENT "toEpochMillis"
+IDENT "dt"
+PLUS
+IDENT "toMillis"
+IDENT "d"
+RPAREN
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "durationBetween"
+COLON
+UPPER "DateTime"
+ARROW
+UPPER "DateTime"
+ARROW
+UPPER "Duration"
+NEWLINE
+IDENT "durationBetween"
+IDENT "start"
+IDENT "end"
+EQUAL
+UPPER "Duration"
+LPAREN
+IDENT "toEpochMillis"
+IDENT "end"
+MINUS
+IDENT "toEpochMillis"
+IDENT "start"
+RPAREN
 NEWLINE
 IDENT "pad2"
 COLON
@@ -805,6 +956,39 @@ IDENT "formatIso"
 IDENT "dt"
 EQUAL
 INDENT
+LET
+IDENT "frac"
+EQUAL
+INDENT
+IF
+IDENT "dt"
+DOT
+IDENT "millisecond"
+EQ_EQ
+INT 0
+THEN
+INDENT
+STRING ""
+NEWLINE
+DEDENT
+ELSE
+INDENT
+INTERP_OPEN "."
+IDENT "padLeft"
+INT 3
+CHAR "0"
+LPAREN
+IDENT "intToString"
+IDENT "dt"
+DOT
+IDENT "millisecond"
+RPAREN
+INTERP_END ""
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
 INTERP_OPEN ""
 IDENT "pad4"
 IDENT "dt"
@@ -835,6 +1019,8 @@ IDENT "pad2"
 IDENT "dt"
 DOT
 IDENT "second"
+INTERP_MID ""
+IDENT "frac"
 INTERP_END "Z"
 NEWLINE
 DEDENT
@@ -845,6 +1031,10 @@ UPPER "Option"
 UPPER "Int"
 ARROW
 INDENT
+UPPER "Option"
+UPPER "Int"
+ARROW
+NEWLINE
 UPPER "Option"
 UPPER "Int"
 ARROW
@@ -894,6 +1084,10 @@ RPAREN
 LPAREN
 UPPER "Some"
 IDENT "sec"
+RPAREN
+LPAREN
+UPPER "Some"
+IDENT "ms"
 RPAREN
 EQUAL
 INDENT
@@ -929,6 +1123,10 @@ AND
 IDENT "sec"
 LEQ
 INT 59
+AND
+IDENT "ms"
+LEQ
+INT 999
 THEN
 INDENT
 UPPER "Some"
@@ -958,6 +1156,10 @@ IDENT "second"
 EQUAL
 IDENT "sec"
 COMMA
+IDENT "millisecond"
+EQUAL
+IDENT "ms"
+COMMA
 RBRACE
 NEWLINE
 DEDENT
@@ -976,6 +1178,7 @@ UNDERSCORE
 UNDERSCORE
 UNDERSCORE
 UNDERSCORE
+UNDERSCORE
 EQUAL
 UPPER "None"
 NEWLINE
@@ -985,8 +1188,11 @@ UPPER "Regex"
 NEWLINE
 IDENT "isoRe"
 EQUAL
+INDENT
 IDENT "mustCompile"
-STRING "^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})Z$"
+STRING "^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{3}))?Z$"
+NEWLINE
+DEDENT
 NEWLINE
 EXPORT
 NEWLINE
@@ -1043,6 +1249,8 @@ UPPER "Some"
 IDENT "gs"
 RPAREN
 CONS
+IDENT "gms"
+CONS
 LBRACKET
 RBRACKET
 FAT_ARROW
@@ -1095,6 +1303,27 @@ IDENT "gs"
 DOT
 IDENT "text"
 NEWLINE
+LET
+IDENT "ms"
+EQUAL
+MATCH
+IDENT "gms"
+INDENT
+UPPER "Some"
+IDENT "g"
+FAT_ARROW
+IDENT "toInt"
+IDENT "g"
+DOT
+IDENT "text"
+NEWLINE
+UPPER "None"
+FAT_ARROW
+UPPER "Some"
+INT 0
+NEWLINE
+DEDENT
+NEWLINE
 DO
 INDENT
 IDENT "dt"
@@ -1106,6 +1335,7 @@ IDENT "d"
 IDENT "h"
 IDENT "mi"
 IDENT "sec"
+IDENT "ms"
 NEWLINE
 IF
 IDENT "formatIso"
@@ -1211,6 +1441,48 @@ IDENT "u"
 NEWLINE
 EXPORT
 NEWLINE
+IDENT "nowEpochSeconds"
+COLON
+UPPER "Unit"
+ARROW
+LT
+UPPER "Clock"
+GT
+UPPER "Int"
+NEWLINE
+IDENT "nowEpochSeconds"
+IDENT "u"
+EQUAL
+IDENT "floatToInt"
+LPAREN
+IDENT "wallTimeSec"
+IDENT "u"
+RPAREN
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "nowEpochMillis"
+COLON
+UPPER "Unit"
+ARROW
+LT
+UPPER "Clock"
+GT
+UPPER "Int"
+NEWLINE
+IDENT "nowEpochMillis"
+IDENT "u"
+EQUAL
+IDENT "floatToInt"
+LPAREN
+IDENT "wallTimeSec"
+IDENT "u"
+STAR
+FLOAT 1000.0
+RPAREN
+NEWLINE
+EXPORT
+NEWLINE
 IDENT "nowDateTime"
 COLON
 UPPER "Unit"
@@ -1225,11 +1497,8 @@ IDENT "u"
 EQUAL
 IDENT "fromEpochSeconds"
 LPAREN
-IDENT "floatToInt"
-LPAREN
-IDENT "wallTimeSec"
+IDENT "nowEpochSeconds"
 IDENT "u"
-RPAREN
 RPAREN
 NEWLINE
 EXPORT
