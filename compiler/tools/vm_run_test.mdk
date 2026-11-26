@@ -1,4 +1,4 @@
-import test_process.{underRoot, withScratchDir, boundedVerb}
+import test_process.{underRoot, withScratchDir, boundedVerb, boundedVerbSeconds}
 import test.{
   Expectation, expectEqual, expectAll, expectEach, expectTextContainsAll, fail,
   expectOkThen, expectNotEqual, pass, expectErrContains
@@ -1461,4 +1461,90 @@ test "the needed library modules follow the program's initialisation order" = ex
         ["core", "a", "b"]
         ["core", "a", "b", "app"]
         ["core", "a", "app"]),
+  ]
+
+vmRunStderr : String -> String -> <IO, Exec> Result String (Int, String, String)
+vmRunStderr policy path = boundedVerb "env" [
+  "MEDAKA_VM_LINK=\{policy}",
+  underRoot "medaka",
+  "run",
+  "--engine",
+  "vm",
+  path,
+]
+
+-- Builds `main.mdk` natively, runs it, and holds every VM link policy's stderr
+-- to the build's compile warnings followed by the binary's stderr, byte for
+-- byte; `needle` names the location the trap must carry, so a program both
+-- engines leave unlocated cannot pass.
+fallthroughStderrCase : List (String, String) ->
+  String ->
+  <IO, Exec, FileRead, FileWrite> Expectation
+fallthroughStderrCase files needle = withScratchDir (dir =>
+  let main = dir ++ "/main.mdk"
+  let bin = dir ++ "/native.bin"
+  match writeGradeFiles dir files
+    Err reason => fail reason
+    Ok () =>
+      match (boundedVerbSeconds 300 (underRoot "medaka") [
+        "build", main, "-o", bin
+      ])
+        Err reason => fail reason
+        Ok (_, _, buildErr) => match boundedVerb bin []
+          Err reason => fail reason
+          Ok (code, out, err) => expectAll [
+            expectEqual (1, "") (code, out),
+            expectTextContainsAll [needle] err,
+            expectEqual (Ok (1, "", buildErr ++ err)) (vmRunStderr "auto" main),
+            expectEqual
+              (Ok (1, "", buildErr ++ err))
+              (vmRunStderr "require" main),
+            expectEqual
+              (Ok (1, "", buildErr ++ err))
+              (vmRunStderr "closed" main),
+          ])
+
+test "VM function-clause and guard fall-through print the located stderr native prints" = expectAll
+  [
+    fallthroughStderrCase
+      [
+        (
+          "main.mdk",
+          "f : Int -> String\nf n | n > 10 = \"big\"\n\nmain = println (f 3)\n",
+        ),
+      ]
+      "main.mdk:2:0: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match",
+    fallthroughStderrCase
+      [
+        (
+          "main.mdk",
+          "f : Int -> String\nf 1 = \"one\"\nf 2 = \"two\"\n\nmain = println (f 3)\n",
+        ),
+      ]
+      "main.mdk:2:0: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match",
+    fallthroughStderrCase
+      [
+        (
+          "main.mdk",
+          "f : Int -> String\nf n | n > 10 = \"big\"\nf n | n > 5 = \"mid\"\n\nmain = println (f 3)\n",
+        ),
+      ]
+      "main.mdk:2:0: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match",
+    fallthroughStderrCase
+      [
+        (
+          "main.mdk",
+          "h : Int -> String\nh n = g n\n  where\n    g 1 = \"one\"\n    g 2 = \"two\"\n\nmain = println (h 3)\n",
+        ),
+      ]
+      "main.mdk:4:4: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match",
+    fallthroughStderrCase
+      [
+        ("main.mdk", "import helper.{pick}\n\nmain = println (pick 3)\n"),
+        (
+          "helper.mdk",
+          "export\npick : Int -> String\npick 1 = \"one\"\npick 2 = \"two\"\n",
+        ),
+      ]
+      "helper.mdk:3:0: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match",
   ]

@@ -17,7 +17,8 @@ probe : CTree -> (Result EmitFault Unit, List AsmItem, List SourceSite)
 probe tree =
   let state = newState ()
   let output =
-    newFunction (FunctionUnit "probe" "probe" 0 (FunctionFrame 0 0 0 [] []))
+    newFunction
+      (FunctionUnit "probe" "probe" 0 (FunctionFrame 0 0 0 [] [] noDeclLoc))
   let node = FramedNode (CLit LUnit) [] [] [] []
   let result = emitDecision (_ => Ok ()) state output node [] tree
   (result, !output.code, !state.sites)
@@ -57,7 +58,8 @@ test "decision constructor heads require a supported identity" =
 test "ordered alternative candidates jump to one emitted body" =
   let state = newState ()
   let output =
-    newFunction (FunctionUnit "probe" "probe" 0 (FunctionFrame 0 0 0 [] []))
+    newFunction
+      (FunctionUnit "probe" "probe" 0 (FunctionFrame 0 0 0 [] [] noDeclLoc))
   let body = FramedNode (CLit (LInt 42)) [] [] [] []
   let arms = [CArm (PLit (LInt 1)) [] body.source, CArmAlt (PLit (LInt 2)) [] 0]
   let node =
