@@ -1,5 +1,5 @@
 # META
-source_lines=301
+source_lines=313
 stages=DESUGAR,MARK
 # SOURCE
 {- | A mutable set of distinct elements, keyed by hash.
@@ -224,6 +224,17 @@ foldlElems f z (x :: rest) = foldlElems f (f z x) rest
 
 -- ── Instances ───────────────────────────────────────────────────────────
 
+-- Visits the elements in the order of `elemList`: buckets from the last index
+-- down to 0, each bucket front to back.
+foldUntilBuckets : (b -> a -> <e> ControlFlow b) -> Array (List a) -> b -> <e> b
+foldUntilBuckets f arr z0 = go z0 (arrayLength arr - 1) []
+  where
+    go z next [] =
+      if next < 0 then z else go z (next - 1) (arrayGetUnsafe next arr)
+    go z next (x :: rest) = match f z x
+      Continue z' => go z' next rest
+      Break r => r
+
 {- | The `Foldable` methods visit the elements in unspecified order, so
    `toList`, `length`, `elem`, `any`, and `sum` work on a set.
 
@@ -232,6 +243,7 @@ foldlElems f z (x :: rest) = foldlElems f (f z x) rest
 export impl Foldable HashSet where
   fold f z s = foldlElems f z (elemList s)
   foldRight f z s = foldrElems f z (elemList s)
+  foldUntil f z (HashSet buckets _) = foldUntilBuckets f !buckets z
   toList s = elemList s
   isEmpty s = size s == 0
   length s = size s
@@ -356,7 +368,9 @@ prop "Display HashSet agrees with Eq and lists elements ascending" (xs : List In
 (DTypeSig false "foldlElems" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b")))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyVar "b"))))))
 (DFunDef false "foldlElems" (PWild (PVar "z") (PList)) (EVar "z"))
 (DFunDef false "foldlElems" ((PVar "f") (PVar "z") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EApp (EVar "foldlElems") (EVar "f")) (EApp (EApp (EVar "f") (EVar "z")) (EVar "x"))) (EVar "rest")))
-(DImpl true "Foldable" ((TyCon "HashSet")) () ((im "fold" ((PVar "f") (PVar "z") (PVar "s")) (EApp (EApp (EApp (EVar "foldlElems") (EVar "f")) (EVar "z")) (EApp (EVar "elemList") (EVar "s")))) (im "foldRight" ((PVar "f") (PVar "z") (PVar "s")) (EApp (EApp (EApp (EVar "foldrElems") (EVar "f")) (EVar "z")) (EApp (EVar "elemList") (EVar "s")))) (im "toList" ((PVar "s")) (EApp (EVar "elemList") (EVar "s"))) (im "isEmpty" ((PVar "s")) (EBinOp "==" (EApp (EVar "size") (EVar "s")) (ELit (LInt 0)))) (im "length" ((PVar "s")) (EApp (EVar "size") (EVar "s")))))
+(DTypeSig false "foldUntilBuckets" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "ControlFlow") (TyVar "b"))))) (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyVar "b") (TyEffect () (Some "e") (TyVar "b"))))))
+(DFunDef false "foldUntilBuckets" ((PVar "f") (PVar "arr") (PVar "z0")) (ELetGroup ((lgb "go" (clause ((PVar "z") (PVar "next") (PList)) (EIf (EBinOp "<" (EVar "next") (ELit (LInt 0))) (EVar "z") (EApp (EApp (EApp (EVar "go") (EVar "z")) (EBinOp "-" (EVar "next") (ELit (LInt 1)))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "next")) (EVar "arr"))))) (clause ((PVar "z") (PVar "next") (PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EApp (EVar "f") (EVar "z")) (EVar "x")) (arm (PCon "Continue" (PVar "z'")) () (EApp (EApp (EApp (EVar "go") (EVar "z'")) (EVar "next")) (EVar "rest"))) (arm (PCon "Break" (PVar "r")) () (EVar "r")))))) (EApp (EApp (EApp (EVar "go") (EVar "z0")) (EBinOp "-" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 1)))) (EListLit))))
+(DImpl true "Foldable" ((TyCon "HashSet")) () ((im "fold" ((PVar "f") (PVar "z") (PVar "s")) (EApp (EApp (EApp (EVar "foldlElems") (EVar "f")) (EVar "z")) (EApp (EVar "elemList") (EVar "s")))) (im "foldRight" ((PVar "f") (PVar "z") (PVar "s")) (EApp (EApp (EApp (EVar "foldrElems") (EVar "f")) (EVar "z")) (EApp (EVar "elemList") (EVar "s")))) (im "foldUntil" ((PVar "f") (PVar "z") (PCon "HashSet" (PVar "buckets") PWild)) (EApp (EApp (EApp (EVar "foldUntilBuckets") (EVar "f")) (EUnOp "!" (EVar "buckets"))) (EVar "z"))) (im "toList" ((PVar "s")) (EApp (EVar "elemList") (EVar "s"))) (im "isEmpty" ((PVar "s")) (EBinOp "==" (EApp (EVar "size") (EVar "s")) (ELit (LInt 0)))) (im "length" ((PVar "s")) (EApp (EVar "size") (EVar "s")))))
 (DTypeSig false "allIn" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyCon "Bool")))))
 (DFunDef false "allIn" ((PList) PWild) (EVar "True"))
 (DFunDef false "allIn" ((PCons (PVar "x") (PVar "rest")) (PVar "s")) (EIf (EApp (EApp (EVar "has") (EVar "x")) (EVar "s")) (EApp (EApp (EVar "allIn") (EVar "rest")) (EVar "s")) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -424,7 +438,9 @@ prop "Display HashSet agrees with Eq and lists elements ascending" (xs : List In
 (DTypeSig false "foldlElems" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b")))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyVar "b"))))))
 (DFunDef false "foldlElems" (PWild (PVar "z") (PList)) (EVar "z"))
 (DFunDef false "foldlElems" ((PVar "f") (PVar "z") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EApp (EVar "foldlElems") (EVar "f")) (EApp (EApp (EVar "f") (EVar "z")) (EVar "x"))) (EVar "rest")))
-(DImpl true "Foldable" ((TyCon "HashSet")) () ((im "fold" ((PVar "f") (PVar "z") (PVar "s")) (EApp (EApp (EApp (EVar "foldlElems") (EVar "f")) (EVar "z")) (EApp (EVar "elemList") (EVar "s")))) (im "foldRight" ((PVar "f") (PVar "z") (PVar "s")) (EApp (EApp (EApp (EVar "foldrElems") (EVar "f")) (EVar "z")) (EApp (EVar "elemList") (EVar "s")))) (im "toList" ((PVar "s")) (EApp (EVar "elemList") (EVar "s"))) (im "isEmpty" ((PVar "s")) (EBinOp "==" (EApp (EVar "size") (EVar "s")) (ELit (LInt 0)))) (im "length" ((PVar "s")) (EApp (EVar "size") (EVar "s")))))
+(DTypeSig false "foldUntilBuckets" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "ControlFlow") (TyVar "b"))))) (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyVar "b") (TyEffect () (Some "e") (TyVar "b"))))))
+(DFunDef false "foldUntilBuckets" ((PVar "f") (PVar "arr") (PVar "z0")) (ELetGroup ((lgb "go" (clause ((PVar "z") (PVar "next") (PList)) (EIf (EBinOp "<" (EVar "next") (ELit (LInt 0))) (EVar "z") (EApp (EApp (EApp (EVar "go") (EVar "z")) (EBinOp "-" (EVar "next") (ELit (LInt 1)))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "next")) (EVar "arr"))))) (clause ((PVar "z") (PVar "next") (PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EApp (EVar "f") (EVar "z")) (EVar "x")) (arm (PCon "Continue" (PVar "z'")) () (EApp (EApp (EApp (EVar "go") (EVar "z'")) (EVar "next")) (EVar "rest"))) (arm (PCon "Break" (PVar "r")) () (EVar "r")))))) (EApp (EApp (EApp (EVar "go") (EVar "z0")) (EBinOp "-" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 1)))) (EListLit))))
+(DImpl true "Foldable" ((TyCon "HashSet")) () ((im "fold" ((PVar "f") (PVar "z") (PVar "s")) (EApp (EApp (EApp (EVar "foldlElems") (EVar "f")) (EVar "z")) (EApp (EVar "elemList") (EVar "s")))) (im "foldRight" ((PVar "f") (PVar "z") (PVar "s")) (EApp (EApp (EApp (EVar "foldrElems") (EVar "f")) (EVar "z")) (EApp (EVar "elemList") (EVar "s")))) (im "foldUntil" ((PVar "f") (PVar "z") (PCon "HashSet" (PVar "buckets") PWild)) (EApp (EApp (EApp (EVar "foldUntilBuckets") (EVar "f")) (EUnOp "!" (EVar "buckets"))) (EVar "z"))) (im "toList" ((PVar "s")) (EApp (EVar "elemList") (EVar "s"))) (im "isEmpty" ((PVar "s")) (EBinOp "==" (EApp (EVar "size") (EVar "s")) (ELit (LInt 0)))) (im "length" ((PVar "s")) (EApp (EVar "size") (EVar "s")))))
 (DTypeSig false "allIn" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyCon "Bool")))))
 (DFunDef false "allIn" ((PList) PWild) (EVar "True"))
 (DFunDef false "allIn" ((PCons (PVar "x") (PVar "rest")) (PVar "s")) (EIf (EApp (EApp (EDictApp "has") (EVar "x")) (EVar "s")) (EApp (EApp (EDictApp "allIn") (EVar "rest")) (EVar "s")) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit)))))

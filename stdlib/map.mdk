@@ -828,6 +828,30 @@ export impl Filterable (Map k) where
       Some w => link k w l2 r2
       None => link2 l2 r2
 
+-- In-order walk that stops at the first `Break`. A step's own `ControlFlow` is
+-- returned as it came, so a walk allocates nothing beyond what `f` allocates.
+foldUntilTree : (b -> v -> <e> ControlFlow b) ->
+  b ->
+  Map k v ->
+  <e> ControlFlow b
+foldUntilTree f z0 t0 = go z0 t0
+  where
+    go z Tip = Continue z
+    go z (Bin _ _ v l r) = match l
+      Tip => visit z v r
+      _ =>
+        let left = go z l
+        match left
+          Break _ => left
+          Continue z' => visit z' v r
+    visit z v r =
+      let step = f z v
+      match step
+        Break _ => step
+        Continue z' => match r
+          Tip => step
+          _ => go z' r
+
 {- | The `Foldable` methods visit the values in ascending key order, so
    `toList`, `length`, `elem`, `sum`, `maximum`, `any`, and `all` fold over
    the values, not the `(k, v)` pairs. `entries` gives the pairs.
@@ -845,6 +869,9 @@ export impl Filterable (Map k) where
 export impl Foldable (Map k) where
   fold f z m = foldlWithKey (acc _ v => f acc v) z m
   foldRight f z m = foldrWithKey (_ v acc => f v acc) z m
+  foldUntil f z m = match foldUntilTree f z m
+    Continue r => r
+    Break r => r
   toList m = values m
   isEmpty Tip = True
   isEmpty _ = False

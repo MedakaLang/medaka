@@ -512,6 +512,27 @@ subsetGo (Bin _ x l r) b =
 
 -- ── Typeclass instances ─────────────────────────────────────────────────
 
+-- In-order walk that stops at the first `Break`. A step's own `ControlFlow` is
+-- returned as it came, so a walk allocates nothing beyond what `f` allocates.
+foldUntilTree : (b -> a -> <e> ControlFlow b) -> b -> Set a -> <e> ControlFlow b
+foldUntilTree f z0 t0 = go z0 t0
+  where
+    go z Tip = Continue z
+    go z (Bin _ x l r) = match l
+      Tip => visit z x r
+      _ =>
+        let left = go z l
+        match left
+          Break _ => left
+          Continue z' => visit z' x r
+    visit z x r =
+      let step = f z x
+      match step
+        Break _ => step
+        Continue z' => match r
+          Tip => step
+          _ => go z' r
+
 {- | The `Foldable` methods visit elements in ascending order, so `toList`,
    `length`, `elem`, `sum`, `maximum`, `any`, and `all` work on a set.
 
@@ -522,6 +543,9 @@ subsetGo (Bin _ x l r) b =
 export impl Foldable Set where
   fold f z s = foldlSet f z s
   foldRight f z s = foldrSet f z s
+  foldUntil f z s = match foldUntilTree f z s
+    Continue r => r
+    Break r => r
   toList s = elementsOnto s []
   isEmpty Tip = True
   isEmpty _ = False
