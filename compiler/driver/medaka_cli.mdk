@@ -2940,6 +2940,22 @@ runRunCmd argv =
             fiProgram = program,
           }
       let report = front.foReport
+      let options = RunOptions {
+        engine = engine,
+        stdlibRoot = stdlibDir,
+        arguments = !progArgsRef,
+        target = target,
+        jsonMode = jsonMode,
+      }
+      let programOf core modules = RunProgram {
+        paths = pathMap,
+        outputs = front.foOutputs,
+        runtime = rtD,
+        facts =
+          withSibling inputs.diSibling (checkedFacts front.foOutputs report),
+        core = core,
+        modules = modules,
+      }
       match mods
         [_] =>
           -- Single-file: render byte-identical caret diagnostics via
@@ -2978,24 +2994,8 @@ runRunCmd argv =
                     Err msg => runAbort msg
                     Ok (executedCore, executedModules) =>
                       finishRun
-                        RunOptions {
-                          engine = engine,
-                          stdlibRoot = stdlibDir,
-                          arguments = !progArgsRef,
-                          target = target,
-                          jsonMode = jsonMode,
-                        }
-                        RunProgram {
-                          paths = pathMap,
-                          outputs = front.foOutputs,
-                          runtime = rtD,
-                          facts =
-                            withSibling
-                              inputs.diSibling
-                              (checkedFacts front.foOutputs report),
-                          core = executedCore,
-                          modules = executedModules,
-                        }
+                        options
+                        (programOf executedCore executedModules)
                         (last mods)
                         (allWarnTriples tsrc target diags)
                         runAbort
@@ -3078,24 +3078,8 @@ runRunCmd argv =
                     Err msg => runAbort msg
                     Ok (executedCore, executedModules) =>
                       finishRun
-                        RunOptions {
-                          engine = engine,
-                          stdlibRoot = stdlibDir,
-                          arguments = !progArgsRef,
-                          target = target,
-                          jsonMode = jsonMode,
-                        }
-                        RunProgram {
-                          paths = pathMap,
-                          outputs = front.foOutputs,
-                          runtime = rtD,
-                          facts =
-                            withSibling
-                              inputs.diSibling
-                              (checkedFacts front.foOutputs report),
-                          core = executedCore,
-                          modules = executedModules,
-                        }
+                        options
+                        (programOf executedCore executedModules)
                         (last mods)
                         projWarns
                         runAbort

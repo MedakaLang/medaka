@@ -1,6 +1,6 @@
 import tools.vm_run.{
   compilePreparedVm, runScalarObject, lowerPreparedVm, entryIndex,
-  prepareLinkedVm, RunProgram(..), PreparedVm(..), LinkCounts
+  prepareLinkedVm, RunProgram(..), LinkCounts
 }
 import backend.package_interface.{decodeInterface}
 import tools.stdlib_fingerprint.{stdlibFingerprint}

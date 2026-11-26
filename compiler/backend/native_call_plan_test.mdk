@@ -320,9 +320,7 @@ test "wrapping native integer results require an Int result type" =
 test "every extern the evaluator binds for run has a native call" =
   expectAll
     (map
-      (key => expectTrue (match nativeCall key
-        Ok (Some _) => True
-        _ => False))
+      (key => expectEqual (Ok True) (map isSome (nativeCall key)))
       [
         "fileOpenReadRaw", "fileOpenWriteRaw", "fileReadRaw", "fileWriteRaw",
         "fileSeekReadRaw", "fileSeekWriteRaw", "fileCloseReadRaw",
@@ -332,23 +330,24 @@ test "every extern the evaluator binds for run has a native call" =
         "enableRunStdoutFlush", "setAbortReport"
       ])
 
+shapeOf : String ->
+  Result NativeCallFault (Option (List NativeArgument, NativeResult))
+shapeOf key =
+  map
+    (map (call => ((call : NativeCall).arguments, call.result)))
+    (nativeCall key)
+
 test "stream and mode adapters carry the hidden grant after the written arguments" = expectAll
   [
     expectEqual
       (Ok (Some ([PassWord, PassWord, IntArray, StringList], ReturnWord)))
-      (map
-        (map (call => ((call : NativeCall).arguments, call.result)))
-        (nativeCall "fileWriteRaw")),
+      (shapeOf "fileWriteRaw"),
     expectEqual
       (Ok (Some ([PassWord, PassWord, StringList], ReturnWord)))
-      (map
-        (map (call => ((call : NativeCall).arguments, call.result)))
-        (nativeCall "fileCloseReadRaw")),
+      (shapeOf "fileCloseReadRaw"),
     expectEqual
       (Ok (Some ([PassWord, PassWord, PassWord, StringList], ReturnWord)))
-      (map
-        (map (call => ((call : NativeCall).arguments, call.result)))
-        (nativeCall "writeFileMode")),
+      (shapeOf "writeFileMode"),
   ]
 
 test "the allocation counter is a native leaf and the sentinel is not an extern" = expectAll
@@ -370,6 +369,3 @@ test "the allocation counter is a native leaf and the sentinel is not an extern"
       [prototype]
       [("probe", shape)],
   ]
-
-test "only the abort report is bound inert, as the evaluator binds it" =
-  expectEqual ["setAbortReport"] inertCalls

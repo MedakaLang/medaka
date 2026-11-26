@@ -254,7 +254,8 @@ prepareLinkedVm pkg fingerprint stdlibRoot checked = do
   let plan = { wholePlan |
     externRequirements = planExterns VmBackend domain retained,
   }
-  let identityDefects = match plan.identity
+  let plannedIdentity = plan.identity
+  let identityDefects = match plannedIdentity
     Ok _ => []
     Err defects => map renderIdentityDefect defects
   let refusals =
@@ -291,7 +292,7 @@ prepareLinkedVm pkg fingerprint stdlibRoot checked = do
     Err "the object holds \{frames} library impl frames"
   identity <- mapErr
     (_ => "internal: the refusals gate passed an invalid planned identity")
-    plan.identity
+    plannedIdentity
   let siteFiles = linkedSiteFiles stdlibRoot pkg.identity identity
   let object = { emitted |
     package = Some (interfaceDigest pkg),

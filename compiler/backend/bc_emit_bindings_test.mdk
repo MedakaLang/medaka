@@ -1,7 +1,7 @@
 import backend.bc_emit_bindings.{emitGroupValues, emitRecursiveValue}
 import backend.bc_emit_state.{newFunction, FunctionUnit(..), instruction}
 import backend.bc_frames.{
-  FunctionFrame(..), FramedNode(..), SlotBinding(..), BindingSite(..),
+  FunctionFrame, emptyFrame, FramedNode(..), SlotBinding(..), BindingSite(..),
   ChildRole(..)
 }
 import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
@@ -14,7 +14,7 @@ value : FramedNode
 value = FramedNode (CLit (LInt 42)) [] [] [] []
 
 frame : FunctionFrame
-frame = FunctionFrame 1 1 2 [] [] noDeclLoc
+frame = { emptyFrame | identity = 1, argumentCount = 1, slotCount = 2 }
 
 p : Pat
 p = PVar "x" noDeclLoc noBinderId
@@ -39,8 +39,7 @@ node =
 
 test "group cells precede all source-ordered eager and closure initializers" =
   let output =
-    newFunction
-      (FunctionUnit "probe" "probe" 0 (FunctionFrame 0 0 2 [] [] noDeclLoc))
+    newFunction (FunctionUnit "probe" "probe" 0 { emptyFrame | slotCount = 2 })
   let emitValue _ = Ok (instruction output 0 [42])
   let emitClosure _ = Ok (instruction output 7 [1, 0])
   let result = emitGroupValues emitValue emitClosure output node binds
