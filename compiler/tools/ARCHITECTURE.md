@@ -44,6 +44,7 @@ set of entries (#4141).
 | `vm_run.mdk` | Closed bytecode compilation and execution of checked run trees | `PreparedVm`, `compilePreparedVm`, `prepareExecutedVm`, `runPreparedVm`, `runExecutedVm`, `runScalarObject` |
 | `repl.mdk` | The self-hosted REPL | REPL loop |
 | `new_cmd.mdk` | `medaka new`: project scaffolding | `newProject` |
+| `fetch_cmd.mdk` | `medaka fetch`: fills the package cache with the git entries a project's graph lacks | `runFetch` |
 | `syntax_cache.mdk` | Session-owned bounded FIFO reuse of exact prepared syntax | `lookupSyntax`, `insertSyntax`, `invalidateSyntax` |
 | `source_edits.mdk` | Validate and apply immutable source edits | `validateSourceEdits`, `applySourceEdits` |
 | `snapshot_syntax.mdk` | Binds a source revision to admitted syntax and the shared source index, or budget metadata alone | `prepareSnapshotSyntax`, `snapshotSyntaxSource` |

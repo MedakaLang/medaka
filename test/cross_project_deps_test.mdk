@@ -51,14 +51,14 @@
 import compiler_cli_test_support.{
   chompNewlines, emitterBin, fixtureIn, runMedaka
 }
-import string.{contains, lines, replaceAll, words}
+import string.{contains, lines, replaceAll, startsWith, trim, unwords, words}
 import test.{
-  Expectation, expectAll, expectEqual, expectEqualText, expectTextContainsAll,
-  fail, labelFail, pass
+  Expectation(..), expectAll, expectEqual, expectEqualText,
+  expectTextContainsAll, fail, labelFail, pass
 }
 import test_process.{
   boundedVerb, boundedVerbSeconds, expectSpawnOk, medakaBin, medakaRoot,
-  scratchDir, spawnTimeoutSeconds
+  scratchDir, spawnTimeoutSeconds, withScratchDir
 }
 
 corpus : String
@@ -941,49 +941,33 @@ test "sources: medaka test reads the cache entry, or says to fetch it" =
 
 -- A `git` first on `PATH` logs every invocation; no verb but `medaka fetch`
 -- may run one that reaches a remote.
-test "sources: check, run, build and test run no networked git" =
-  match scratchDir ()
-    Err e => fail "could not make a scratch directory: \{e}"
-    Ok dir =>
-      let log = "\{dir}/calls.log"
-      let path = optionOr "" (getEnv "PATH")
-      let shim =
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '\{log}'\nPATH='\{path}' exec git \"$@\"\n"
-      let made = do
-        _ <- makeDir "\{dir}/bin"
-        _ <- writeFile "\{dir}/bin/git" shim
-        boundedVerb "chmod" ["+x", "\{dir}/bin/git"]
-      match made
-        Err e => fail "could not write the git shim: \{e}"
-        Ok _ =>
-          let entry = sourceEntry "pgit/app/main.mdk"
-          let target = sourceEntry "pgit/app/main_test.mdk"
-          let runs =
-            flatMap
-              (cache =>
-                map
-                  (args =>
-                    runMedakaWith
-                      (cacheEnv cache ++ ["PATH=\{dir}/bin:\{path}"])
-                      args)
-                  [
-                    ["check", entry],
-                    ["run", entry],
-                    ["build", entry, "-o", "\{dir}/pgit.bin"],
-                    ["test", target],
-                  ])
-              ["nocache", "cache"]
-          let calls = match readFile log
-            Ok text => lines text
-            Err _ => []
-          expectAll [
-            labelFail
-              "exit codes, not fetched then fetched"
-              (expectEqual
-                (map (c => "exit \{intToString c}") [1, 1, 1, 1, 0, 0, 0, 0])
-                (map exitText runs)),
-            labelFail "networked git" (expectEqual [] (filter networked calls)),
-          ]
+test "sources: check, run, build and test run no networked git" = withScratchDir
+  (dir => needs (shimIn dir "calls") (shim =>
+    let (shimEnv, log) = shim
+    let entry = sourceEntry "pgit/app/main.mdk"
+    let target = sourceEntry "pgit/app/main_test.mdk"
+    let runs =
+      flatMap
+        (cache =>
+          map
+            (args => runMedakaWith (cacheEnv cache ++ shimEnv) args)
+            [
+              ["check", entry],
+              ["run", entry],
+              ["build", entry, "-o", "\{dir}/pgit.bin"],
+              ["test", target],
+            ])
+        ["nocache", "cache"]
+    expectAll [
+      labelFail
+        "exit codes, not fetched then fetched"
+        (expectEqual
+          (map (c => "exit \{intToString c}") [1, 1, 1, 1, 0, 0, 0, 0])
+          (map exitText runs)),
+      labelFail
+        "networked git"
+        (expectEqual [] (filter networked (callsIn log))),
+    ]))
 
 -- A verb's exit code, or why it could not be run.
 exitText : Result String (Int, String) -> String
@@ -991,6 +975,598 @@ exitText (Ok (code, _)) = "exit \{intToString code}"
 exitText (Err e) = e
 
 networked : String -> Bool
-networked call = match words call
-  sub :: _ => any (== sub) ["clone", "fetch", "ls-remote", "pull"]
-  [] => False
+networked call =
+  any (w => any (== w) ["clone", "fetch", "ls-remote", "pull"]) (words call)
+
+-- # fetch: `medaka fetch` fills the package cache
+--
+-- Each row makes its repositories, its cache and its project in a scratch
+-- directory of its own and sets `MEDAKA_CACHE_DIR` there, so no row reaches
+-- the network or the user's cache.  A source is `git+file://<repository>`.
+
+-- `program [args]`'s standard output, or why it failed.
+spawnOut : String -> List String -> <Exec> Result String String
+spawnOut program args = match boundedVerb program args
+  Err e => Err e
+  Ok (0, out, _) => Ok out
+  Ok (code, _, err) => Err "\{program} exited \{intToString code}: \{err}"
+
+-- `git [args]` in the repository [dir]: its standard output without
+-- surrounding whitespace, or why it failed.
+gitIn : String -> List String -> <Exec, IO> Result String String
+gitIn dir args = match boundedVerb "git" (gitConfigArgs dir ++ args)
+  Err e => Err e
+  Ok (0, out, _) => Ok (trim out)
+  Ok (code, _, err) =>
+    Err "git \{unwords args} exited \{intToString code}: \{err}"
+
+gitConfigArgs : String -> List String
+gitConfigArgs dir = [
+  "-C",
+  dir,
+  "-c",
+  "user.email=t@t.invalid",
+  "-c",
+  "user.name=t",
+  "-c",
+  "commit.gpgsign=false",
+  "-c",
+  "protocol.file.allow=always",
+]
+
+-- Writes [files], pairs of a name and its text, into [dir], made if need be.
+putFiles : String -> List (String, String) -> <Exec, IO> Result String Unit
+putFiles dir files = do
+  _ <- spawnOut "mkdir" ["-p", dir]
+  writeAll dir files
+
+writeAll : String -> List (String, String) -> <IO> Result String Unit
+writeAll _ [] = Ok ()
+writeAll dir ((name, text) :: rest) = do
+  _ <- writeFile "\{dir}/\{name}" text
+  writeAll dir rest
+
+-- Commits [files] to the repository at [dir], made if need be; its new commit.
+commitFiles : String -> List (String, String) -> <Exec, IO> Result String String
+commitFiles dir files = do
+  _ <- putFiles dir files
+  _ <- gitIn dir ["init", "-q"]
+  commitAll dir
+
+-- Commits everything in the repository at [dir]; its new commit.
+commitAll : String -> <Exec, IO> Result String String
+commitAll dir = do
+  _ <- gitIn dir ["add", "-A"]
+  _ <- gitIn dir ["commit", "-q", "-m", "c"]
+  gitIn dir ["rev-parse", "HEAD"]
+
+-- A `[dependencies]` section of [ls], or nothing.
+depsSection : List String -> String
+depsSection [] = ""
+depsSection ls = "\n[dependencies]\n" ++ stringConcat ls
+
+-- The dependency line `[name] = "git+file://[repo]#[at]"`.
+gitLine : String -> String -> String -> String
+gitLine name repo at = "\{name} = \"git+file://\{repo}#\{at}\"\n"
+
+-- The files of the package [name] whose `core` is [core], declaring [deps].
+packageFiles : String -> String -> List String -> List (String, String)
+packageFiles name core deps = [
+  ("medaka.toml", "[package]\nname = \"\{name}\"\n" ++ depsSection deps),
+  ("core.mdk", core),
+]
+
+-- A `core` that exports `hello`, the text [value].
+helloCore : String -> String
+helloCore value = "export\nhello : String\nhello = \"\{value}\"\n"
+
+-- A repository `json5` at [dir]/json5 whose `hello` is [value]; its commit.
+json5At : String -> String -> <Exec, IO> Result String String
+json5At dir value =
+  commitFiles "\{dir}/json5" (packageFiles "json5" (helloCore value) [])
+
+-- A project at [dir]/app whose main prints `hello` of the package `json5`;
+-- its entry file.
+writeApp : String -> List String -> <Exec, IO> Result String String
+writeApp dir deps = do
+  _ <- putFiles "\{dir}/app" [
+    ("medaka.toml", "[package]\nname = \"app\"\n" ++ depsSection deps),
+    ("main.mdk", "import json5.core as J\n\nmain = println J.hello\n"),
+  ]
+  Ok "\{dir}/app/main.mdk"
+
+-- The project at [dir]/app that depends on `json5` at the repository
+-- [dir]/[repo] and the commit [at]; its entry file.
+appOn : String -> String -> String -> <Exec, IO> Result String String
+appOn dir repo at = writeApp dir [gitLine "json5" "\{dir}/\{repo}" at]
+
+fetchEnv : String -> List String
+fetchEnv cache = ["MEDAKA_CACHE_DIR=\{cache}", "MEDAKA_NO_OBJ_CACHE=1"]
+
+-- The row fails, saying so, when its setup did not.
+needs : Result String a ->
+  (a -> <Exec, IO> Expectation) ->
+  <Exec, IO> Expectation
+needs (Err e) _ = fail "setup failed: \{e}"
+needs (Ok a) k = k a
+
+-- [first], and [rest] if it passed.
+thenAll : Expectation ->
+  (Unit -> <Exec, IO> Expectation) ->
+  <Exec, IO> Expectation
+thenAll first rest = match first
+  Pass _ _ => rest ()
+  failed => failed
+
+-- `medaka fetch [args]` with [env] set exits [wanted] and prints each of
+-- [needles].
+fetchGrades : List String ->
+  List String ->
+  Int ->
+  List String ->
+  <Exec, IO> Expectation
+fetchGrades env args wanted needles = match runMedakaWith env ("fetch" :: args)
+  Err e => fail "could not run `medaka fetch`: \{e}"
+  Ok (code, out) =>
+    if code /= wanted then
+      fail
+        "medaka fetch \{unwords args}: expected exit \{intToString wanted}, got \{intToString code}: \{debug out}"
+    else
+      labelFail "fetch" (expectTextContainsAll needles out)
+
+namesIn : String -> <IO> List String
+namesIn dir = match listDir dir
+  Ok names => names
+  Err _ => []
+
+-- The scratch directories of an unfinished fetch under [cache]'s `pkg/`.
+leftovers : String -> <IO> List String
+leftovers cache = filter (startsWith ".fetch") (namesIn "\{cache}/pkg")
+
+-- A `git` that logs its arguments to a file and runs the real one: the
+-- variables that put it first on `PATH`, and the log's path.
+shimIn : String -> String -> <Exec, IO> Result String (List String, String)
+shimIn dir name =
+  let bin = "\{dir}/\{name}-bin"
+  let log = "\{dir}/\{name}.log"
+  let path = optionOr "" (getEnv "PATH")
+  let shim =
+    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '\{log}'\nPATH='\{path}' exec git \"$@\"\n"
+  do
+    _ <- spawnOut "mkdir" ["-p", bin]
+    _ <- writeFile "\{bin}/git" shim
+    _ <- spawnOut "chmod" ["+x", "\{bin}/git"]
+    Ok (["PATH=\{bin}:\{path}"], log)
+
+-- The calls a shim logged, one per line.
+callsIn : String -> <IO> List String
+callsIn log = match readFile log
+  Ok text => lines text
+  Err _ => []
+
+-- How many of the logged calls are a `fetch`.
+fetchCalls : String -> <IO> Int
+fetchCalls log = length (filter (contains " fetch ") (callsIn log))
+
+-- A repository `json5` at [dir]/json5 that holds `old-value` at its first
+-- commit and `new-value` at its second: both commits.
+twoCommits : String -> <Exec, IO> Result String (String, String)
+twoCommits dir = do
+  old <- json5At dir "old-value"
+  new <- json5At dir "new-value"
+  Ok (old, new)
+
+test "fetch: a git dependency is fetched, and check, run and build then read it" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (json5At dir "fetched-value") (c => needs (appOn
+      dir
+      "json5"
+      c) (entry =>
+      let made = "\{cache}/pkg/json5/\{c}"
+      thenAll (fetchGrades
+        env
+        ["\{dir}/app"]
+        0
+        ["fetched 1 into \{cache}/pkg"]) (_ => expectAll [
+        labelFail "no .git" (expectEqual False (fileExists "\{made}/.git")),
+        labelFail "tree" (expectEqual True (fileExists "\{made}/core.mdk")),
+        labelFail "scratch" (expectEqual [] (leftovers cache)),
+        labelFail
+          "check"
+          (exitsZero env "check \{entry}" ["check", entry] (_ _ => pass)),
+        labelFail "run" (runPrints env entry "fetched-value"),
+        labelFail "build" (builtPrints env entry "fetched-value"),
+      ]))))
+
+test "fetch: a fetched package's own git dependency is fetched in turn" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    let outer =
+      "import inner.core as I\n\nexport\nhello : String\nhello = \"json5 over \" ++ I.hello\n"
+    needs (commitFiles
+      "\{dir}/inner"
+      (packageFiles
+        "inner"
+        (helloCore "inner-value")
+        [])) (inner => needs (commitFiles
+      "\{dir}/json5"
+      (packageFiles "json5" outer [
+        gitLine "inner" "\{dir}/inner" inner,
+      ])) (c => needs (appOn dir "json5" c) (entry => thenAll (fetchGrades
+      env
+      [entry]
+      0
+      ["fetched 2 into \{cache}/pkg"]) (_ => expectAll [
+      labelFail
+        "inner"
+        (expectEqual True (fileExists "\{cache}/pkg/inner/\{inner}/core.mdk")),
+      labelFail "run" (runPrints env entry "json5 over inner-value"),
+      labelFail "build" (builtPrints env entry "json5 over inner-value"),
+    ])))))
+
+-- The pinned commit is the first of two; no branch tip points at it.
+test "fetch: a commit that no branch tip points at is fetched" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (twoCommits dir) (commits =>
+      let (old, new) = commits
+      needs (appOn dir "json5" old) (entry => thenAll (fetchGrades
+        env
+        [entry]
+        0
+        ["fetched 1"]) (_ => expectAll [
+        labelFail "run" (runPrints env entry "old-value"),
+        labelFail
+          "the other commit is not in the cache"
+          (expectEqual False (fileExists "\{cache}/pkg/json5/\{new}")),
+      ]))))
+
+-- Protocol version 0 serves only the commits a repository advertises, so the
+-- commit by itself is refused and every branch and tag is fetched instead.
+test "fetch: a server that will not send a commit by itself is asked for everything" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let v0 = [
+      "GIT_CONFIG_COUNT=1",
+      "GIT_CONFIG_KEY_0=protocol.version",
+      "GIT_CONFIG_VALUE_0=0",
+    ]
+    needs (twoCommits dir) (commits =>
+      let (old, _) = commits
+      needs (appOn dir "json5" old) (entry => needs (shimIn
+        dir
+        "calls") (shim =>
+        let (shimEnv, log) = shim
+        let env = fetchEnv cache ++ v0 ++ shimEnv
+        thenAll (fetchGrades env [entry] 0 ["fetched 1"]) (_ => expectAll [
+          labelFail "run" (runPrints env entry "old-value"),
+          labelFail "fetches" (expectEqual 2 (fetchCalls log)),
+        ])))))
+
+test "fetch: a second run fetches nothing and leaves the entry as it was" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (json5At dir "fetched-value") (c => needs (appOn
+      dir
+      "json5"
+      c) (entry => needs (shimIn dir "calls") (shim =>
+      let (shimEnv, log) = shim
+      let env = fetchEnv cache ++ shimEnv
+      let marker = "\{cache}/pkg/json5/\{c}/marker"
+      thenAll (fetchGrades env [entry] 0 ["fetched 1"]) (_ => needs (writeFile
+        marker
+        "kept") (_ => thenAll (fetchGrades
+        env
+        [entry]
+        0
+        ["nothing to fetch"]) (_ => expectAll [
+        labelFail "marker" (expectEqual (Ok "kept") (readFile marker)),
+        labelFail "fetches in both runs" (expectEqual 1 (fetchCalls log)),
+      ])))))))
+
+test "fetch: a commit the repository lacks is named, and no entry is left behind" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    let absent = "0123456789abcdef0123456789abcdef01234567"
+    needs (json5At dir "fetched-value") (_ => needs (appOn
+      dir
+      "json5"
+      absent) (entry => thenAll (fetchGrades
+      env
+      [entry]
+      1
+      [
+        "could not fetch `json5`: commit \{absent} of file://\{dir}/json5",
+        "dependency `json5` (`git+file://\{dir}/json5#\{absent}`) is not fetched",
+      ]) (_ => expectAll [
+      labelFail
+        "entry"
+        (expectEqual False (fileExists "\{cache}/pkg/json5/\{absent}")),
+      labelFail "scratch" (expectEqual [] (leftovers cache)),
+    ]))))
+
+-- The packages of `ptwocommits` lie at `example.invalid`, so a fetch that was
+-- tried would fail; a shim shows it was not.
+test "fetch: a graph with another fault is printed whole and nothing is fetched" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (shimIn dir "calls") (shim =>
+      let (shimEnv, log) = shim
+      let env = fetchEnv cache ++ shimEnv
+      thenAll (fetchGrades
+        env
+        ["\{sourcesDir ()}/ptwocommits/app"]
+        1
+        [
+          "dependency `json5` names two sources",
+          "required by `beta`",
+          "required by `alpha`",
+        ]) (_ => expectAll [
+        labelFail "cache" (expectEqual [] (namesIn "\{cache}/pkg")),
+        labelFail "git calls" (expectEqual [] (callsIn log)),
+      ])))
+
+-- A line that could be fetched and a line that cannot: the graph is rejected
+-- whole, so the repository that is there is not fetched either.
+test "fetch: a missing entry beside another fault is reported, and not fetched" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (json5At dir "fetched-value") (c => needs (writeApp dir [
+      gitLine "json5" "\{dir}/json5" c,
+      "missing = \"../nowhere\"\n",
+    ]) (entry => thenAll (fetchGrades
+      (fetchEnv cache)
+      [entry]
+      1
+      [
+        "dependency `missing` names a directory that does not exist",
+        "dependency `json5` (`git+file://\{dir}/json5#\{c}`) is not fetched",
+      ]) (_ =>
+      labelFail "cache" (expectEqual [] (namesIn "\{cache}/pkg"))))))
+
+test "fetch: a git line the root manifest replaces is not fetched" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (shimIn dir "calls") (shim =>
+      let (shimEnv, log) = shim
+      let env = fetchEnv cache ++ shimEnv
+      thenAll (fetchGrades
+        env
+        ["\{sourcesDir ()}/pgitoverride/app"]
+        0
+        ["nothing to fetch"]) (_ => expectAll [
+        labelFail "cache" (expectEqual [] (namesIn "\{cache}/pkg")),
+        labelFail "git calls" (expectEqual [] (callsIn log)),
+      ])))
+
+-- A source the reader rejects never becomes a `git` argument.
+test "fetch: an ext:: source never reaches git" = withScratchDir (dir =>
+  let cache = "\{dir}/cache"
+  needs (shimIn dir "calls") (shim =>
+    let (shimEnv, log) = shim
+    let env = fetchEnv cache ++ shimEnv
+    thenAll (fetchGrades
+      env
+      ["\{sourcesDir ()}/pgitext/app"]
+      1
+      [
+        "has a git URL that does not start with `https://`, `ssh://` or `file://`",
+      ]) (_ =>
+      labelFail "git calls" (expectEqual [] (callsIn log)))))
+
+-- `leaky`'s path dependency names a directory outside its repository.  The
+-- entry is fetched, and what is left is a fault `check` words alike.
+test "fetch: a fetched package's path dependency that leaves its repository is a fault" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (commitFiles
+      "\{dir}/leaky"
+      (packageFiles "leaky" (helloCore "leaky") [
+        "escape = \"../../../..\"\n",
+      ])) (c => needs (appOn dir "leaky" c) (entry =>
+      let made = "\{cache}/pkg/leaky/\{c}"
+      let text =
+        "\{made}/medaka.toml:5: dependency `escape` names `../../../..` (as written), `\{made}/../../../..` (resolved), outside the fetched repository `\{made}` that declares it. A path dependency of a fetched package stays inside its repository."
+      thenAll (fetchGrades env [entry] 1 [text]) (_ => expectAll [
+        labelFail "fetched" (expectEqual True (fileExists "\{made}/core.mdk")),
+        rejectsOn env [text] entry "check",
+      ]))))
+
+test "fetch: an unknown flag is rejected, naming it" =
+  fetchGrades [] ["--zzz"] 1 ["unrecognized flag '--zzz'"]
+
+test "fetch: a target that does not exist is rejected, naming it" =
+  fetchGrades
+    []
+    ["/no/such/project"]
+    1
+    ["/no/such/project: no such file or directory"]
+
+-- `medaka [args]` run from [dir] with a cache directory spelled relative to it.
+inDirWith : String ->
+  List String ->
+  <Exec, IO> Result String (Int, String, String)
+inDirWith dir args =
+  boundedVerb
+    "env"
+    ([
+        "MEDAKA_CACHE_DIR=relcache",
+        "MEDAKA_NO_OBJ_CACHE=1",
+        "sh",
+        "-c",
+        "cd \"$1\" && shift && exec \"$@\"",
+        "sh",
+        dir,
+        medakaBin (),
+      ]
+      ++ args)
+
+-- The cache directory is spelled relative to the working directory, which is
+-- not the project's.
+test "fetch: a relative cache directory is read from the working directory" = withScratchDir
+  (dir => needs (json5At dir "fetched-value") (c => needs (appOn
+    dir
+    "json5"
+    c) (_ => match inDirWith dir ["fetch", "app"]
+    Err e => fail "could not run `medaka fetch app`: \{e}"
+    Ok (code, out, err) =>
+      if code /= 0 then
+        fail
+          "medaka fetch app exited \{intToString code}: \{debug (out ++ err)}"
+      else
+        expectAll [
+          labelFail
+            "entry"
+            (expectEqual
+              True
+              (fileExists "\{dir}/relcache/pkg/json5/\{c}/core.mdk")),
+          labelFail
+            "check"
+            (exitsZeroText (inDirWith dir ["check", "app/main.mdk"])),
+        ])))
+
+-- A spawn's exit code is 0.
+exitsZeroText : Result String (Int, String, String) -> Expectation
+exitsZeroText (Err e) = fail e
+exitsZeroText (Ok (0, _, _)) = pass
+exitsZeroText (Ok (code, out, err)) =
+  fail "exited \{intToString code}: \{debug (out ++ err)}"
+
+-- The repository `json5` has a submodule `libsub`; its commit.
+withSubmodule : String -> <Exec, IO> Result String String
+withSubmodule dir = do
+  _ <- commitFiles "\{dir}/sub" [("marker.txt", "m\n")]
+  _ <- json5At dir "fetched-value"
+  _ <- gitIn "\{dir}/json5" [
+    "submodule",
+    "add",
+    "-q",
+    "file://\{dir}/sub",
+    "libsub",
+  ]
+  commitAll "\{dir}/json5"
+
+-- A repository's submodule is part of its tree only as an empty directory.
+test "fetch: a submodule is not fetched" = withScratchDir (dir =>
+  let cache = "\{dir}/cache"
+  needs (withSubmodule dir) (c => needs (appOn dir "json5" c) (entry =>
+    let made = "\{cache}/pkg/json5/\{c}"
+    thenAll (fetchGrades
+      (fetchEnv cache)
+      [entry]
+      0
+      ["fetched 1"]) (_ => expectAll [
+      labelFail
+        "the tree names the submodule"
+        (expectEqual True (fileExists "\{made}/.gitmodules")),
+      labelFail
+        "the submodule is empty"
+        (expectEqual [] (namesIn "\{made}/libsub")),
+    ]))))
+
+-- A `git` configuration whose hook, and whose template directory's hook, touch
+-- `[dir]/hook-ran`; the path of the configuration file.
+hookConfig : String -> <Exec, IO> Result String String
+hookConfig dir =
+  let hook = "#!/bin/sh\ntouch '\{dir}/hook-ran'\n"
+  let config = "\{dir}/gitconfig"
+  do
+    _ <- putFiles "\{dir}/hooks" [("post-checkout", hook)]
+    _ <- putFiles "\{dir}/tpl/hooks" [("post-checkout", hook)]
+    _ <- spawnOut "chmod" [
+      "+x",
+      "\{dir}/hooks/post-checkout",
+      "\{dir}/tpl/hooks/post-checkout",
+    ]
+    _ <- writeFile
+      config
+      "[core]\n\thooksPath = \{dir}/hooks\n[init]\n\ttemplateDir = \{dir}/tpl\n"
+    Ok config
+
+-- The hook would run during the checkout, if `git` were let.
+test "fetch: a hook of the user's git configuration does not run" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (hookConfig dir) (config => needs (json5At
+      dir
+      "fetched-value") (c => needs (appOn dir "json5" c) (entry =>
+      let env = fetchEnv cache ++ ["GIT_CONFIG_GLOBAL=\{config}"]
+      thenAll (fetchGrades env [entry] 0 ["fetched 1"]) (_ =>
+        labelFail "hook" (expectEqual False (fileExists "\{dir}/hook-ran")))))))
+
+-- Two fetches of one project at once make one entry between them.
+test "fetch: two fetches at once make the entry once" = withScratchDir (dir =>
+  let cache = "\{dir}/cache"
+  needs (json5At dir "fetched-value") (c => needs (appOn
+    dir
+    "json5"
+    c) (entry =>
+    let argv = fetchEnv cache ++ [medakaBin (), "fetch", entry]
+    let results = runCommandBatch "env" 2 [argv, argv]
+    expectAll [
+      labelFail
+        "exits"
+        (expectEqual
+          ["exit 0", "exit 0"]
+          (map (r => exitText (map ((code, _, _) => (code, "")) r)) results)),
+      labelFail
+        "entry"
+        (expectEqual True (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
+      labelFail "scratch" (expectEqual [] (leftovers cache)),
+    ])))
+
+test "fetch: a machine without git says so" = withScratchDir (dir =>
+  let cache = "\{dir}/cache"
+  needs (json5At dir "fetched-value") (c => needs (appOn
+    dir
+    "json5"
+    c) (entry => thenAll (fetchGrades
+    (fetchEnv cache ++ ["PATH=\{dir}/no-such-bin"])
+    [entry]
+    1
+    ["`git` is not installed, or is not on PATH"]) (_ =>
+    labelFail "cache" (expectEqual [] (namesIn "\{cache}/pkg"))))))
+
+-- The shim is what lets the no-network row above go red: `medaka fetch` makes
+-- it log a `fetch`, and no other verb does.
+test "fetch: only medaka fetch runs a networked git" = withScratchDir (dir =>
+  let cache = "\{dir}/cache"
+  needs (json5At dir "fetched-value") (c => needs (appOn
+    dir
+    "json5"
+    c) (entry => needs (shimIn dir "fetching") (fetching => needs (shimIn
+    dir
+    "reading") (reading =>
+    let (fetchShim, fetchLog) = fetching
+    let (readShim, readLog) = reading
+    let readEnv = fetchEnv cache ++ readShim
+    thenAll (fetchGrades
+      (fetchEnv cache ++ fetchShim)
+      [entry]
+      0
+      ["fetched 1"]) (_ =>
+      let runs =
+        map
+          (args => runMedakaWith readEnv args)
+          [
+            ["check", entry],
+            ["run", entry],
+            ["build", entry, "-o", "\{dir}/app.bin"],
+          ]
+      expectAll [
+        labelFail
+          "fetch runs a networked git"
+          (expectEqual True (any networked (callsIn fetchLog))),
+        labelFail
+          "the others do not"
+          (expectEqual [] (filter networked (callsIn readLog))),
+        labelFail
+          "check, run and build succeed"
+          (expectEqual ["exit 0", "exit 0", "exit 0"] (map exitText runs)),
+      ]))))))
