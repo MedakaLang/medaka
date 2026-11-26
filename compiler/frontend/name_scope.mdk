@@ -194,6 +194,15 @@ qualifiedBinding scope q = match qualifiedBrought scope q
   [] => None
   ts => Some (rungBinding RungQualified ts)
 
+-- The binding of [spelling] as an occurrence holds it, bare or dotted.  A bare
+-- name and a dotted spelling never share a key, so at most one of the two
+-- answers.
+export
+occurrenceBinding : NameScope -> String -> Option NameBinding
+occurrenceBinding scope spelling = match bareBinding scope spelling
+  Some b => Some b
+  None => qualifiedBinding scope spelling
+
 -- Every collision in the module, the duplicate declarations first and then the
 -- explicit imports of an own name, each in source order.
 export

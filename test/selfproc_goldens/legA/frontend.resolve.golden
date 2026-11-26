@@ -23,7 +23,8 @@ aliasTypeBinding : String -> String -> (String, String)
 ambigDecl : Env -> NameTarget -> AmbigDecl
 ambigModPhrase : List String -> String
 ambigMods : Env -> String -> List String
-ambiguityErrors : Option Loc -> Env -> String -> List ResError
+ambiguityErrors : Option Loc -> Env -> String -> (NameRung, List NameTarget) -> List ResError
+ambiguousBinding : Env -> String -> Option (NameRung, List NameTarget)
 ambiguousCtorErrors : Env -> String -> Option Loc -> List ResError
 ambiguousHeadErrors : Env -> String -> Option Loc -> List ResError
 ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
@@ -220,7 +221,6 @@ interfaceNamesOf : List Decl -> List String
 internalExterns : List String
 internalGuardFor : Bool -> List String
 isAliasPath : UsePath -> Bool
-isAmbiguous : Env -> String -> Bool
 isBareVarPat : Pat -> Bool
 isCtorAmbiguous : Env -> String -> Bool
 isCtorOwnerKey : String -> Bool
@@ -342,7 +342,6 @@ runtimeExternTyOriginScope : List Decl -> Map String TyConOrigin
 sameBinders : List String -> List String -> Bool
 sameCase : Bool -> Bool -> Bool
 scopeAdd : String -> Scope -> Scope
-scopeBinding : Env -> String -> Option NameBinding
 scopeExtend : List String -> Scope -> Scope
 scopeMem : String -> Scope -> Bool
 scopeNames : Scope -> List String
@@ -351,6 +350,7 @@ setOriginTrace : Bool -> Unit
 sigEntryOf : Decl -> List (String, Option Loc)
 singleFileImportErrors : List Decl -> List ResError
 siteOrBody : Loc -> Expr -> Option Loc
+splitDotted : String -> (String, String)
 splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
 stampArm : StampEnv -> Arm -> Arm
 stampBinders : Map String TyConOrigin -> List (String, KindAnn) -> List (String, KindAnn)

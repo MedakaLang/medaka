@@ -1,5 +1,5 @@
 # META
-source_lines=1191
+source_lines=1189
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mark: the mark pass: rewrite a binding group's method references into marked occurrences
@@ -134,8 +134,8 @@ import frontend.name_scope.{
   bareBinding,
   importedSurfaces,
   nameScopeWith,
+  occurrenceBinding,
   preludeNamesOf,
-  qualifiedBinding,
 }
 import types.tc_foreign.{
   declExternNames,
@@ -740,9 +740,7 @@ scopeClassFrom scopes mid n = match omLookup mid scopes
 -- imports under its alias (L10).  The two never share a key.
 aliasKeyFrom : OrdMap NameScope -> String -> String -> AliasKeyBinding
 aliasKeyFrom scopes mid k = match omLookup mid scopes
-  Some scope => match bareBinding scope k
-    Some b => aliasKeyOf (Some b)
-    None => aliasKeyOf (qualifiedBinding scope k)
+  Some scope => aliasKeyOf (occurrenceBinding scope k)
   None => AliasKeyUnknown
 
 -- A method target's identity is minted from its declaring module, the origin
@@ -1211,7 +1209,7 @@ finishModuleMarking mm env grouped prog =
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "unitSurfaces" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "coreExports" false) (mem "subjectOf" false) (mem "withSubjectView" false) (mem "writtenImportsOf" false))))
-(DUse false (UseGroup ("frontend" "name_scope") ((mem "ImportedSurface" true) (mem "NameBinding" true) (mem "NameScope" false) (mem "NameTarget" true) (mem "PreludeNames" false) (mem "bareBinding" false) (mem "importedSurfaces" false) (mem "nameScopeWith" false) (mem "preludeNamesOf" false) (mem "qualifiedBinding" false))))
+(DUse false (UseGroup ("frontend" "name_scope") ((mem "ImportedSurface" true) (mem "NameBinding" true) (mem "NameScope" false) (mem "NameTarget" true) (mem "PreludeNames" false) (mem "bareBinding" false) (mem "importedSurfaces" false) (mem "nameScopeWith" false) (mem "occurrenceBinding" false) (mem "preludeNamesOf" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "declExternNames" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "argDispatchIndices" false) (mem "ctorHeadShaped" false) (mem "freshEvId" false) (mem "indexWithSlot" false) (mem "isGrantOnlyEv" false) (mem "methodConstraintNames" false) (mem "mintMethodCellRaw" false) (mem "pushRecDictAppGoal" false))))
 (DTypeSig false "mintMethodCell" (TyFun (TyCon "ModuleCtx") (TyCon "EvId")))
@@ -1370,7 +1368,7 @@ finishModuleMarking mm env grouped prog =
 (DTypeSig false "scopeClassFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))))
 (DFunDef false "scopeClassFrom" ((PVar "scopes") (PVar "mid") (PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes")) (arm (PCon "Some" (PVar "scope")) () (EApp (EVar "scopeClassOf") (EApp (EApp (EVar "bareBinding") (EVar "scope")) (EVar "n")))) (arm (PCon "None") () (EVar "ScopeOther"))))
 (DTypeSig false "aliasKeyFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))))
-(DFunDef false "aliasKeyFrom" ((PVar "scopes") (PVar "mid") (PVar "k")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes")) (arm (PCon "Some" (PVar "scope")) () (EMatch (EApp (EApp (EVar "bareBinding") (EVar "scope")) (EVar "k")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "aliasKeyOf") (EApp (EVar "Some") (EVar "b")))) (arm (PCon "None") () (EApp (EVar "aliasKeyOf") (EApp (EApp (EVar "qualifiedBinding") (EVar "scope")) (EVar "k")))))) (arm (PCon "None") () (EVar "AliasKeyUnknown"))))
+(DFunDef false "aliasKeyFrom" ((PVar "scopes") (PVar "mid") (PVar "k")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes")) (arm (PCon "Some" (PVar "scope")) () (EApp (EVar "aliasKeyOf") (EApp (EApp (EVar "occurrenceBinding") (EVar "scope")) (EVar "k")))) (arm (PCon "None") () (EVar "AliasKeyUnknown"))))
 (DTypeSig false "aliasKeyOf" (TyFun (TyApp (TyCon "Option") (TyCon "NameBinding")) (TyCon "AliasKeyBinding")))
 (DFunDef false "aliasKeyOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetValue" PWild PWild)))) (EVar "AliasKeyValue"))
 (DFunDef false "aliasKeyOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetMethod" (PVar "m") (PVar "n"))))) (EMatch (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsMethod")) (EApp (EVar "OriginModule") (EVar "m"))) (EVar "n")) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "AliasKeyMethod") (EVar "i"))) (arm (PCon "None") () (EVar "AliasKeyUnknown"))))
@@ -1453,7 +1451,7 @@ finishModuleMarking mm env grouped prog =
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "unitSurfaces" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "coreExports" false) (mem "subjectOf" false) (mem "withSubjectView" false) (mem "writtenImportsOf" false))))
-(DUse false (UseGroup ("frontend" "name_scope") ((mem "ImportedSurface" true) (mem "NameBinding" true) (mem "NameScope" false) (mem "NameTarget" true) (mem "PreludeNames" false) (mem "bareBinding" false) (mem "importedSurfaces" false) (mem "nameScopeWith" false) (mem "preludeNamesOf" false) (mem "qualifiedBinding" false))))
+(DUse false (UseGroup ("frontend" "name_scope") ((mem "ImportedSurface" true) (mem "NameBinding" true) (mem "NameScope" false) (mem "NameTarget" true) (mem "PreludeNames" false) (mem "bareBinding" false) (mem "importedSurfaces" false) (mem "nameScopeWith" false) (mem "occurrenceBinding" false) (mem "preludeNamesOf" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "declExternNames" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "argDispatchIndices" false) (mem "ctorHeadShaped" false) (mem "freshEvId" false) (mem "indexWithSlot" false) (mem "isGrantOnlyEv" false) (mem "methodConstraintNames" false) (mem "mintMethodCellRaw" false) (mem "pushRecDictAppGoal" false))))
 (DTypeSig false "mintMethodCell" (TyFun (TyCon "ModuleCtx") (TyCon "EvId")))
@@ -1612,7 +1610,7 @@ finishModuleMarking mm env grouped prog =
 (DTypeSig false "scopeClassFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))))
 (DFunDef false "scopeClassFrom" ((PVar "scopes") (PVar "mid") (PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes")) (arm (PCon "Some" (PVar "scope")) () (EApp (EVar "scopeClassOf") (EApp (EApp (EVar "bareBinding") (EVar "scope")) (EVar "n")))) (arm (PCon "None") () (EVar "ScopeOther"))))
 (DTypeSig false "aliasKeyFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))))
-(DFunDef false "aliasKeyFrom" ((PVar "scopes") (PVar "mid") (PVar "k")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes")) (arm (PCon "Some" (PVar "scope")) () (EMatch (EApp (EApp (EVar "bareBinding") (EVar "scope")) (EVar "k")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "aliasKeyOf") (EApp (EVar "Some") (EVar "b")))) (arm (PCon "None") () (EApp (EVar "aliasKeyOf") (EApp (EApp (EVar "qualifiedBinding") (EVar "scope")) (EVar "k")))))) (arm (PCon "None") () (EVar "AliasKeyUnknown"))))
+(DFunDef false "aliasKeyFrom" ((PVar "scopes") (PVar "mid") (PVar "k")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes")) (arm (PCon "Some" (PVar "scope")) () (EApp (EVar "aliasKeyOf") (EApp (EApp (EVar "occurrenceBinding") (EVar "scope")) (EVar "k")))) (arm (PCon "None") () (EVar "AliasKeyUnknown"))))
 (DTypeSig false "aliasKeyOf" (TyFun (TyApp (TyCon "Option") (TyCon "NameBinding")) (TyCon "AliasKeyBinding")))
 (DFunDef false "aliasKeyOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetValue" PWild PWild)))) (EVar "AliasKeyValue"))
 (DFunDef false "aliasKeyOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetMethod" (PVar "m") (PVar "n"))))) (EMatch (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsMethod")) (EApp (EVar "OriginModule") (EVar "m"))) (EVar "n")) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "AliasKeyMethod") (EVar "i"))) (arm (PCon "None") () (EVar "AliasKeyUnknown"))))

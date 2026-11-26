@@ -1,5 +1,0 @@
-export import qualified_own_method_over_value.c.*
-
-export
-pick : Num a => a -> a
-pick x = x + 12

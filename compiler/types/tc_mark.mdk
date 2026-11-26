@@ -130,8 +130,8 @@ import frontend.name_scope.{
   bareBinding,
   importedSurfaces,
   nameScopeWith,
+  occurrenceBinding,
   preludeNamesOf,
-  qualifiedBinding,
 }
 import types.tc_foreign.{
   declExternNames,
@@ -736,9 +736,7 @@ scopeClassFrom scopes mid n = match omLookup mid scopes
 -- imports under its alias (L10).  The two never share a key.
 aliasKeyFrom : OrdMap NameScope -> String -> String -> AliasKeyBinding
 aliasKeyFrom scopes mid k = match omLookup mid scopes
-  Some scope => match bareBinding scope k
-    Some b => aliasKeyOf (Some b)
-    None => aliasKeyOf (qualifiedBinding scope k)
+  Some scope => aliasKeyOf (occurrenceBinding scope k)
   None => AliasKeyUnknown
 
 -- A method target's identity is minted from its declaring module, the origin

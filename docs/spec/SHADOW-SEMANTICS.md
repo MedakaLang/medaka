@@ -63,9 +63,10 @@ are out of scope (they have their own scoped ladder and ambiguity error,
   months, and a silent wrong value (S0 silent wrongness) exits 0 on every verb. Each
   fixture pins the expected value, derived from the clause, not captured from a binary.
 - **L10 (qualified occurrences and export surfaces).** (a) A module's export surface binds
-  each name it exports. A name the module declares at top level (L2 rung 2) is bound to its
-  own declaration, and a declaration it re-exports under that spelling is not carried, except
-  that a re-exported interface method survives the module's own interface method of the same
+  each name it exports. A name the module exports and declares at top level (L2 rung 2) is
+  bound to its own declaration; a private top-level declaration of that spelling settles
+  nothing on the surface. A declaration the module re-exports under that spelling is not
+  carried, except that a re-exported interface method survives the module's own interface method of the same
   spelling (two methods are two declarations, L3). Every other exported name is bound to every
   distinct declaration its re-exports carry, at any hop count (L3: one declaration by two
   paths is one). (b) A qualified occurrence `A.n`, where `import m as A`, denotes the

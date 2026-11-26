@@ -37,7 +37,6 @@ import types.tc_types.{
   RecordInfo,
   TcEnv,
   AliasKeyBinding(..),
-  MarkSets(..),
 }
 import types.tc_env.{
   addCtor,
@@ -633,7 +632,7 @@ admittedIfaceWord mctx name = match methodIfaceHere mctx name
 -- on every driver, so every reader keyed by the OCCURRENCE name misses unless it is
 -- supplied.  `recordImplObligation` is one of them: without the supply an
 -- alias-qualified method call records no impl obligation, and `check` accepts a program
--- with no matching impl anywhere (#1386).
+-- with no matching impl anywhere.
 --
 -- The supply adds `A.<method>` → the entry of the declaration the module's scope binds
 -- the key to (`frontend/name_scope.mdk`, SHADOW-SEMANTICS L10, read through
@@ -658,7 +657,7 @@ admittedIfaceWord mctx name = match methodIfaceHere mctx name
 -- Not a de-aliasing rewrite of the occurrence.  Rewriting `A.mth` to bare `mth` on
 -- this path erases the distinction that makes the occurrence decidable:
 -- `import fmod.{mth}` beside `import ifacea as A` then makes `A.mth` and `mth` the
--- same name, and the standalone shadow wins (#1386's Repro B).
+-- same name, and the standalone shadow wins.
 export
 aliasQualifiedMethodEntries : ModuleCtx ->
   String ->

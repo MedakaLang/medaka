@@ -170,14 +170,13 @@ import frontend.name_scope.{
   NameRung(..),
   NameScope,
   NameTarget(..),
-  bareBinding,
   bindingImporters,
   importedSurfaces,
   PreludeNames,
   nameScopeWith,
+  occurrenceBinding,
   ownCollisions,
   preludeNamesOf,
-  qualifiedBinding,
   scopeCollisions,
 }
 import test.{expectAll, expectNone, expectTrue}
@@ -1146,7 +1145,8 @@ checkVar cur env scope n
   | not (lookupValue env scope n) = unboundVarErrors cur env scope n
   -- use-time ambiguity: resolves, not shadowed by a local, exported by ≥2
   -- non-core modules (same-module top-levels already excluded from the set).
-  | not (scopeMem n scope) && isAmbiguous env n = ambiguityErrors cur env n
+  | not (scopeMem n scope), (Some amb) <- ambiguousBinding env n =
+    ambiguityErrors cur env n amb
   -- a CONSTRUCTOR used as an expression, brought in by ≥2 explicitly-importing
   -- modules under one name (#674), or alias-qualified onto a name this module
   -- declares — the expression peer of checkPat's PCon arm.
@@ -1240,37 +1240,33 @@ isImportedModuleName env n = anyList (isModId n) env.importedModuleValues
 isModId : String -> (String, List String) -> Bool
 isModId n (mid, _) = mid == n
 
--- Is [n] bound to two declarations by its answering import rung, or, for a
--- dotted spelling `A.n`, by the surfaces of the imports aliased `A`?  Two at the
--- module's own rung are a declaration error, reported where declared.
-isAmbiguous : Env -> String -> Bool
-isAmbiguous env n = match scopeBinding env n
-  Some (Ambiguous RungExplicit _) => True
-  Some (Ambiguous RungWild _) => True
-  Some (Ambiguous RungQualified _) => True
-  _ => False
-
--- A bare name and a dotted spelling never share a key, so at most one answers.
-scopeBinding : Env -> String -> Option NameBinding
-scopeBinding env n = do
+-- The two or more declarations [n] is bound to by its answering import rung,
+-- or, for a dotted spelling `A.n`, by the surfaces of the imports aliased `A`.
+-- Two at the module's own rung are a declaration error, reported where declared.
+ambiguousBinding : Env -> String -> Option (NameRung, List NameTarget)
+ambiguousBinding env n = do
   s <- env.bareScope
-  match bareBinding s n
-    Some b => Some b
-    None => qualifiedBinding s n
+  match occurrenceBinding s n
+    Some (Ambiguous RungExplicit ts) => Some (RungExplicit, ts)
+    Some (Ambiguous RungWild ts) => Some (RungWild, ts)
+    Some (Ambiguous RungQualified ts) => Some (RungQualified, ts)
+    _ => None
 
--- The error for an occurrence `isAmbiguous` holds.
-ambiguityErrors : Option Loc -> Env -> String -> List ResError
-ambiguityErrors cur env n = match scopeBinding env n
-  Some (Ambiguous RungQualified ts) => [
+-- The error for an occurrence `ambiguousBinding` holds.
+ambiguityErrors : Option Loc ->
+  Env ->
+  String ->
+  (NameRung, List NameTarget) ->
+  List ResError
+ambiguityErrors cur env n (rung, ts) = match rung
+  RungQualified => [
     AmbiguousQualifiedOccurrence
       n
       (ambigMods env n)
       (map (ambigDecl env) ts)
       cur,
   ]
-  Some (Ambiguous _ ts) =>
-    [AmbiguousOccurrence n (ambigMods env n) (map (ambigDecl env) ts) cur]
-  _ => [AmbiguousOccurrence n (ambigMods env n) [] cur]
+  _ => [AmbiguousOccurrence n (ambigMods env n) (map (ambigDecl env) ts) cur]
 
 ambigDecl : Env -> NameTarget -> AmbigDecl
 ambigDecl env t =
@@ -1298,7 +1294,7 @@ ambigMods env n = match env.bareScope
   Some s => bindingImporters s n
   None => []
 
--- constructor peer of isAmbiguous/ambigMods (#674): is this ctor name brought in
+-- constructor peer of ambiguousBinding/ambigMods (#674): is this ctor name brought in
 -- by ≥2 explicitly-importing modules?
 isCtorAmbiguous : Env -> String -> Bool
 isCtorAmbiguous env n = isSome (lookupAssoc n env.ctorAmbiguous)
@@ -1338,9 +1334,14 @@ aliasAbstractCtorErrs env n cur = match aliasAbstractCtorMod env n
 -- is no dot (never reached in practice — this is only called once
 -- `aliasAbstractCtorMod` has already matched a dotted key it minted itself).
 dottedBare : String -> String
-dottedBare n = match splitOnChar '.' n
-  [_, bare] => bare
-  _ => n
+dottedBare n = snd (splitDotted n)
+
+-- The alias and bare halves of a dotted alias-qualified spelling; `("", n)`
+-- when there is no single dot.
+splitDotted : String -> (String, String)
+splitDotted n = match splitOnChar '.' n
+  [a, bare] => (a, bare)
+  _ => ("", n)
 
 -- Every way an occurrence of constructor `n` can be contested.  `checkVar` needs
 -- this as a GUARD — its clause ladder decides whether to consult the sets at all,
@@ -1351,7 +1352,7 @@ ctorOccurrenceContested : Env -> String -> Bool
 ctorOccurrenceContested env n =
   isCtorAmbiguous env n || isSome (aliasShadowedCtorMod env n)
 
--- TYPE peer of isAmbiguous/ambigMods (#1110): is this TYPE name brought into scope
+-- TYPE peer of ambiguousBinding/ambigMods (#1110): is this TYPE name brought into scope
 -- by ≥2 explicitly-importing modules?  Read at every type-occurrence site — a
 -- `TyCon` head, a record-pattern head, a record-literal head.
 isTypeAmbiguous : Env -> String -> Bool
@@ -3307,9 +3308,7 @@ ppResError (AmbiguousOccurrence n mods decls _) = match dedup mods
 -- Unlike a bare name, an alias cannot be the remedy: the alias is what binds
 -- both declarations, so the remedy is a member alias of one declaring module.
 ppResError (AmbiguousQualifiedOccurrence n imps decls _) =
-  let alias = match splitOnChar '.' n
-    [a, _] => a
-    _ => ""
+  let alias = fst (splitDotted n)
   "ambiguous occurrence: `\{n}` is bound through the alias `\{alias}` (importing \{joinWith ", " (map (m => "`" ++ m ++ "`") (dedup imps))}) to \{intToString (listLen decls)} declarations, in \{ambigModPhrase (map (d => d.adModule) decls)}; an alias does not separate the declarations it carries, so \{declRemedy "import it under a member alias from the module that declares the one you mean" (++ " as <name>") decls}"
 ppResError (AmbiguousPrivateOccurrence n subj mods _) =
   "ambiguous occurrence: `\{n}` is private to `\{subj}`, the subject of this test module, and is also exported by \{ambigModPhrase mods}; import it from only one of them, or under an alias with `import <mod>.{\{n} as <alias>}`"
@@ -3685,7 +3684,7 @@ collectImports known prog = foldImports known (usePathLocsOf prog)
 -- provenance grows with depth).  An OrdMap keyed by name makes each insert O(log n).
 -- Byte-identical: `omLookup`/`omInsert` preserve exactly the (name → append-ordered,
 -- deduped mids) association the old assoc built; only the map's key ORDER differs from
--- insertion order, and provenance is consumed ONLY by `lookupAssoc` (isAmbiguous /
+-- insertion order, and provenance is consumed ONLY by `lookupAssoc` (ambiguousBinding /
 -- ambigMods and their ctor peers), which is order-independent.
 addProvenance : OrdMap (List String) -> String -> String -> OrdMap (List String)
 addProvenance prov n mid = match omLookup n prov
@@ -5283,7 +5282,7 @@ stampClauseWith top (pats, body) =
 --   * own declarations beat imports, because a module that declares `data Foo`
 --     and also imports one means its own — the same rule a local binding follows
 --     against a top-level one.  Resolve's use-time ambiguity machinery
---     (`isAmbiguous`) only ever fires on ≥2 IMPORTED spellings for this reason:
+--     (`ambiguousBinding`) only ever fires on ≥2 IMPORTED spellings for this reason:
 --     a local declaration is not a participant in the ambiguity, it settles it.
 --   * imports beat the prelude, because the prelude is implicit and an explicit
 --     `import m.{Result}` is a deliberate statement about which `Result` is meant.

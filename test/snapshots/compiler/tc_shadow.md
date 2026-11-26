@@ -5,7 +5,7 @@ stages=DESUGAR,MARK
 -- tc_shadow: the standalone value a method-spelled name denotes, the declared-constraint
 -- slots of a callee, and the admitted-set occurrence checks.
 --
--- Spec: `docs/spec/SHADOW-SEMANTICS.md` section 1 (the ladder, L1-L9).
+-- Spec: `docs/spec/SHADOW-SEMANTICS.md` section 1 (the ladder, L1-L10).
 --
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.

@@ -2,7 +2,7 @@
    `test/shadow_fixtures`.
 
    One fixture per question the lexical ladder answers; every row's `label`
-   names the spec clause (L1-L9) that decides it.
+   names the spec clause (L1-L10) that decides it.
    The spec's clause L9 says `check`, `run` and `build` agree on every cell and
    that agreement is not evidence: a name that resolves to the wrong
    declaration resolves the same wrong way on all three paths. Every cell that
@@ -671,7 +671,7 @@ table = [
     "ambiguous occurrence",
   rejects
     "i70_importer_qualified_two_decls_member_hop/main.mdk"
-    "L3: a third hub naming `foo` in a member list over a hub that carries two distinct declarations of it is rejected at that member on every verb"
+    "L3: a third hub naming `foo` in a member list over a hub that carries two distinct declarations of it carries both, so `H.foo` is rejected at the occurrence on every verb"
     "ambiguous occurrence",
   accepts
     "i71_importer_qualified_one_decl_two_paths/main.mdk"
@@ -750,7 +750,7 @@ table = [
     "L10(a,b), L3, L5: the i88 hub carried through a second wildcard hop; the hop count takes no part, so `H.pick` is a located ambiguity at the occurrence on every verb"
     "ambiguous occurrence",
   rejects
-    "i90_importer_member_alias_hub_value_and_method/main.mdk"
+    "i90_importer_qualified_member_list_hub_value_and_method/main.mdk"
     "L10(b), L3, L5: a hub re-exporting the value `pick` and the interface `Pick` by name; the alias binds both declarations, a located ambiguity at the occurrence on every verb"
     "ambiguous occurrence",
   accepts
@@ -770,11 +770,11 @@ table = [
     "L10(a,c), L2 rung 2: the i91 hub read through a member alias `{pick as p2}`; the alias binds the own value, so `p2 5` is 17 on every verb"
     "17\n",
   accepts
-    "i95_importer_qualified_own_method_settles_carried_value/main.mdk"
+    "i95_importer_qualified_own_constrained_value_settles_carried_value/main.mdk"
     "L10(a,b), L5: a hub's own constrained value `pick` (`Num a =>`) settles the re-exported method `pick`, so `H.pick 5` is 17 on every verb"
     "17\n",
   accepts
-    "i96_importer_member_alias_own_method_settles_carried_value/main.mdk"
+    "i96_importer_member_alias_own_constrained_value_settles_carried_value/main.mdk"
     "L10(a,c), L5: the i95 hub read through a member alias `{pick as p2}`; the alias binds the own constrained value, so `p2 5` is 17 on every verb"
     "17\n",
   accepts
@@ -786,7 +786,7 @@ table = [
     "L10(b), L8: the control; `import core as C` reads the prelude's surface, and `C.fst (1, 2)` is 1 on every verb"
     "1\n",
   accepts
-    "i99_importer_qualified_own_value_two_carried_methods/main.mdk"
+    "i99_importer_qualified_and_bare_own_value_settle_carried_method/main.mdk"
     "L10(a,b), L2 rung 4: a module's own value `pick` settles the method `pick` it re-exports, and the alias and bare spellings both denote the own value, so the sum is 170017 on every verb"
     "170017\n",
   accepts
@@ -797,6 +797,14 @@ table = [
     "i101_importer_member_alias_unwritten_own_value_hides_carried_method/main.mdk"
     "L10(a,c), L3: the i100 hub through two member aliases `k`; `k` is never written, so `other 1` is 2 on every verb"
     "2\n",
+  accepts
+    "i102_importer_qualified_own_method_settles_carried_value/main.mdk"
+    "L10(a,b), L5: a hub's own interface method `pick` settles the value `pick` it re-exports, so `H.pick 5` is the method's 3005 on every verb"
+    "3005\n",
+  rejects
+    "i103_importer_member_alias_list_hub_value_and_method/main.mdk"
+    "L10(b,c), L3, L5: the i90 hub read through a member alias `{pick as p2}`; the alias binds the value and the method, a located ambiguity at the occurrence `p2` on every verb"
+    "ambiguous occurrence",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =

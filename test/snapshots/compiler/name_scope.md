@@ -1,5 +1,5 @@
 # META
-source_lines=480
+source_lines=489
 stages=DESUGAR,MARK
 # SOURCE
 -- The binding of every value-namespace name one module writes, bare or
@@ -197,6 +197,15 @@ qualifiedBinding : NameScope -> String -> Option NameBinding
 qualifiedBinding scope q = match qualifiedBrought scope q
   [] => None
   ts => Some (rungBinding RungQualified ts)
+
+-- The binding of [spelling] as an occurrence holds it, bare or dotted.  A bare
+-- name and a dotted spelling never share a key, so at most one of the two
+-- answers.
+export
+occurrenceBinding : NameScope -> String -> Option NameBinding
+occurrenceBinding scope spelling = match bareBinding scope spelling
+  Some b => Some b
+  None => qualifiedBinding scope spelling
 
 -- Every collision in the module, the duplicate declarations first and then the
 -- explicit imports of an own name, each in source order.
@@ -522,6 +531,8 @@ preludeBindings prelude =
 (DFunDef false "bareBinding" ((PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "scope") "scBound")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "Some") (EVar "b"))) (arm (PCon "None") () (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "scope") "scPrelude")))))
 (DTypeSig true "qualifiedBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
 (DFunDef false "qualifiedBinding" ((PVar "scope") (PVar "q")) (EMatch (EApp (EApp (EVar "qualifiedBrought") (EVar "scope")) (EVar "q")) (arm (PList) () (EVar "None")) (arm (PVar "ts") () (EApp (EVar "Some") (EApp (EApp (EVar "rungBinding") (EVar "RungQualified")) (EVar "ts"))))))
+(DTypeSig true "occurrenceBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
+(DFunDef false "occurrenceBinding" ((PVar "scope") (PVar "spelling")) (EMatch (EApp (EApp (EVar "bareBinding") (EVar "scope")) (EVar "spelling")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "Some") (EVar "b"))) (arm (PCon "None") () (EApp (EApp (EVar "qualifiedBinding") (EVar "scope")) (EVar "spelling")))))
 (DTypeSig true "scopeCollisions" (TyFun (TyCon "NameScope") (TyApp (TyCon "List") (TyCon "NameCollision"))))
 (DFunDef false "scopeCollisions" ((PVar "scope")) (EFieldAccess (EVar "scope") "scCollisions"))
 (DTypeSig true "bindingImporters" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
@@ -629,6 +640,8 @@ preludeBindings prelude =
 (DFunDef false "bareBinding" ((PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "scope") "scBound")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "Some") (EVar "b"))) (arm (PCon "None") () (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "scope") "scPrelude")))))
 (DTypeSig true "qualifiedBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
 (DFunDef false "qualifiedBinding" ((PVar "scope") (PVar "q")) (EMatch (EApp (EApp (EVar "qualifiedBrought") (EVar "scope")) (EVar "q")) (arm (PList) () (EVar "None")) (arm (PVar "ts") () (EApp (EVar "Some") (EApp (EApp (EVar "rungBinding") (EVar "RungQualified")) (EVar "ts"))))))
+(DTypeSig true "occurrenceBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
+(DFunDef false "occurrenceBinding" ((PVar "scope") (PVar "spelling")) (EMatch (EApp (EApp (EVar "bareBinding") (EVar "scope")) (EVar "spelling")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "Some") (EVar "b"))) (arm (PCon "None") () (EApp (EApp (EVar "qualifiedBinding") (EVar "scope")) (EVar "spelling")))))
 (DTypeSig true "scopeCollisions" (TyFun (TyCon "NameScope") (TyApp (TyCon "List") (TyCon "NameCollision"))))
 (DFunDef false "scopeCollisions" ((PVar "scope")) (EFieldAccess (EVar "scope") "scCollisions"))
 (DTypeSig true "bindingImporters" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))

@@ -501,12 +501,26 @@ test "finishing a module's marking writes the marked group clauses back and mark
 -- module path and location is one the typechecker synthesized (`writtenImportsOf`).
 aliasUnits : List (String, List Decl)
 aliasUnits = [
-  ("ma", parse "export interface IA a where\n  mth : a -> Int\n"),
-  ("h", parse "export import ma.*\n\nexport\nmth : Int -> Int\nmth n = n\n"),
+  ("ma", parse """
+export interface IA a where
+  mth : a -> Int
+"""),
+  ("h", parse """
+export import ma.*
+
+export
+mth : Int -> Int
+mth n = n
+"""),
   (
     "user",
     parseLocated
-      "import ma as A\nimport h as H\nimport h.{mth as loc}\nimport ma.{mth as m2}\n",
+      """
+import ma as A
+import h as H
+import h.{mth as loc}
+import ma.{mth as m2}
+""",
   ),
 ]
 
@@ -522,7 +536,10 @@ test "L10: an alias key is bound to the declaration its surfaces bind, a method 
 test "L10(a), L3: an alias key whose surfaces bind a method and a value is ambiguous over the bound declarations only" =
   let units =
     take 2 aliasUnits
-      ++ [("user", parseLocated "import ma as A\nimport h as A\n")]
+      ++ [("user", parseLocated """
+import ma as A
+import h as A
+""")]
   let methods = match mkIdent NsMethod (OriginModule "ma") "mth"
     Some i => [i]
     None => []
