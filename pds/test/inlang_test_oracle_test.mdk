@@ -320,7 +320,6 @@ libExempt = [
   ("repo", "0 assertions"),
   ("secp256k1", "0 assertions"),
   ("server_core", "0 assertions"),
-  ("sha1", "0 assertions"),
   ("sign", "0 assertions"),
   ("store", "0 assertions"),
   ("sync_event", "0 assertions"),

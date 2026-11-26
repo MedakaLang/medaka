@@ -56,7 +56,7 @@ pinned-by = "pds/test/constant_time_signing.sh"
 
 [[entry]]
 file = "stdlib/crypto/sha256.mdk"
-rules = ["rule-threaded-invariant"]
+rules = ["rule-threaded-invariant", "rule-duplicate-body"]
 reason = "constant-time audited source, byte-pinned by pds/test/constant_time_*.sh"
 pinned-by = "pds/test/constant_time_signing.sh"
 

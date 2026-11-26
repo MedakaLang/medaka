@@ -184,6 +184,7 @@ suites = [
   ("core_stack_test", (2, NativeSpeed)),
   ("core_test", (45, EvalAndNative)),
   ("crypto/hmac", (12, EvalAndNative)),
+  ("crypto/sha1_test", (3, EvalAndNative)),
   ("crypto/sha256_fast_test", (7, EvalAndNative)),
   ("csv", (7, EvalAndNative)),
   ("csv_test", (18, EvalAndNative)),
@@ -270,6 +271,7 @@ rosterNames = map fst suites
    is the outcome an unpinned `exempt` row would have let pass silently. -}
 zeroAssertionModules : List (String, Engine)
 zeroAssertionModules = [
+  ("crypto/sha1", Eval),
   ("crypto/sha256", Eval),
   ("crypto/sha256_fast", Eval),
   ("file", NativeCapability),
@@ -497,6 +499,9 @@ test "stdlib/core_test.mdk executed >= 29 assertions" =
 test "stdlib/crypto/hmac.mdk executed >= 12 assertions" =
   floorExpectation "crypto/hmac"
 
+test "stdlib/crypto/sha1_test.mdk executed >= 3 assertions" =
+  floorExpectation "crypto/sha1_test"
+
 test "stdlib/crypto/sha256_fast_test.mdk executed >= 7 assertions" =
   floorExpectation "crypto/sha256_fast_test"
 
@@ -663,6 +668,8 @@ zeroExpectation name = match lookup name (zeroResults ())
         "stdlib/\{name}.mdk now runs \{intToString ran} assertions, but it is an `exempt` row, so no floor protects them — move it into `suites` with \{intToString ran} as its floor"
         "0 assertions"
         "\{intToString ran} assertions"
+
+test "stdlib/crypto/sha1.mdk runs 0 assertions" = zeroExpectation "crypto/sha1"
 
 test "stdlib/crypto/sha256.mdk runs 0 assertions" =
   zeroExpectation "crypto/sha256"

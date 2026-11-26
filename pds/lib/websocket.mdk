@@ -28,7 +28,7 @@ import bytes.{Bytes, decodeUtf8, encodeUtf8}
 import list.{reverse}
 import mut_bytes as MB
 import mut_bytes.{MutBytes}
-import lib.sha1.{sha1}
+import crypto.sha1.{sha1}
 import u8 as U8
 import u64 as U64
 
