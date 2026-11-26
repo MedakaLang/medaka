@@ -49,6 +49,17 @@ test "the table has the rows the engines are known to differ on" =
           _ => False)),
     ]
 
+test "an extern the evaluator binds inertly is canned on every evaluator column" =
+  match engineRows ()
+    Err e => expectEqual "a readable stdlib/runtime.mdk" e
+    Ok rows =>
+      expectEqual
+        (Some ["canned", "canned", "canned"])
+        (map
+          (row => match row
+            EngineRow _ oracle run tst _ _ _ => map cellText [oracle, run, tst])
+          (findRow "setAbortReport" rows))
+
 test "docs/stdlib/ENGINES.md is the render of the table" = match engineRows ()
   Err e => expectEqual "a readable stdlib/runtime.mdk" e
   Ok rows =>

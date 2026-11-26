@@ -16,9 +16,10 @@ import driver.main_autoprint.{
 import tools.package_build.{PackageArtifact(..), buildPackage}
 import tools.package_fixture.{libraryModules, elaborateLibraries}
 import tools.vm_run.{
-  prepareLinkedVm, PreparedVm(..), LinkCounts(..), VmLinkPolicy(..), VmPath(..),
-  parseVmLinkPolicy, packageApplies, vmPathFor, linkReportLine, LinkReport(..),
-  needsInProgramOrder, linkedSiteFiles, writeLinkReportFile
+  prepareLinkedVm, RunProgram(..), PreparedVm(..), LinkCounts(..),
+  VmLinkPolicy(..), VmPath(..), parseVmLinkPolicy, packageApplies, vmPathFor,
+  linkReportLine, LinkReport(..), needsInProgramOrder, linkedSiteFiles,
+  writeLinkReportFile
 }
 import backend.bc_object.{SiteFile(..)}
 import backend.bc_native_exports.{HeldInBytecode(..)}
@@ -1149,15 +1150,14 @@ linkedFrom fingerprint tweak loads source paths = do
     driver
     ([], desugared)
     (elab.erCore, elab.erModules)
-  prepareLinkedVm
-    (tweak artifact.packageInterface)
-    fingerprint
-    "/lib"
-    paths
-    outputs
-    runtime
-    (factsOfElab elab)
-    trees
+  prepareLinkedVm (tweak
+    artifact.packageInterface) fingerprint "/lib" RunProgram {
+    paths = paths,
+    outputs = outputs,
+    runtime = runtime,
+    facts = factsOfElab elab,
+    trees = trees,
+  }
 
 -- Only whether it was prepared: a refusal is judged by its message.
 prepared : (PackageInterface -> PackageInterface) ->
@@ -1339,6 +1339,26 @@ test "a module read from outside the loaded library root takes the closed path" 
         "module a is also a module of the package"
         (appliesTo "test" "/elsewhere/stdlib" libraryPaths package),
     ])
+    (libraryInterface ())
+
+-- The program in the stdlib directory of a copy reached through a symlinked
+-- `MEDAKA_ROOT` reads `list` from the copy's real path while the root is spelled
+-- through the link; `MEDAKA_VM_LINK=require` refuses it, and without the check
+-- the same program links against the package.
+test "a library module read through a symlinked spelling of the root takes the closed path" =
+  expectOkThen
+    (package =>
+      expectErrContains
+        "module a is also a module of the package"
+        (appliesTo
+          "test"
+          "/link/stdlib"
+          [
+            ("a", "/real/stdlib/a.mdk"),
+            ("b", "/real/stdlib/b.mdk"),
+            ("app", "/real/stdlib/prog_test.mdk"),
+          ]
+          package))
     (libraryInterface ())
 
 test "the link policy reads auto, require and closed and names an unknown value" = expectAll
