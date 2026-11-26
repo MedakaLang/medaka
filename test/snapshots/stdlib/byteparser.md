@@ -1,5 +1,5 @@
 # META
-source_lines=618
+source_lines=663
 stages=DESUGAR,MARK
 # SOURCE
 {- | Parser combinators over `Bytes`.
@@ -21,7 +21,8 @@ stages=DESUGAR,MARK
    signed one. An `Int` reader fails rather than wrap when the value does not
    fit `Int`, which only an eight-byte value can do. `beU16`, `beU32`,
    `beU64`, `leU16`, `leU32` and `leU64` read a fixed-width unsigned value as
-   its own type, `U64` included. `bytebuilder`'s emit functions write the same
+   its own type, `U64` included, and `uvarint` reads a variable-width one.
+   `bytebuilder`'s emit functions write the same
    encodings. -}
 
 import array.{reverse as arrayReverse}
@@ -534,6 +535,50 @@ beU64Go n0 acc0 input pos0 end = go n0 acc0 pos0
       | pos >= end = BErr "unexpected end of input" pos
       | otherwise = go (n - 1) (acc * 256 + U64.fromU8 input[pos]) (pos + 1)
 
+{- | A `U64` written as an unsigned LEB128 varint: seven bits per byte, least
+   significant group first, with the high bit set on every byte but the last.
+   The inverse of `bytebuilder.emitUvarint`.
+
+   Only the shortest encoding of a value in `0` to `2^64 - 1` is accepted, so
+   a value has one reading. Three refusals, each with its own message:
+   `uvarint: truncated` when the input ends on a byte with the high bit set,
+   `uvarint: non-minimal` when the last byte is `0x00` after at least one
+   byte, and `uvarint: over-long` when the tenth byte is above `0x01`, which
+   would put the value past `2^64 - 1`. A failed `uvarint` consumes nothing.
+
+   The position in a refusal says which class it is, so classify by it, not
+   by the message: truncated reports the end of the input, non-minimal the
+   index of the final `0x00` byte, over-long the index of the tenth byte.
+
+   > runByteParser uvarint (fromU8Array [|172, 2|])
+   Ok 300
+   > runByteParser uvarint (fromU8Array [|128|])
+   Err "uvarint: truncated at byte 1"
+   > runByteParser uvarint (fromU8Array [|129, 0|])
+   Err "uvarint: non-minimal at byte 1"
+   > runByteParser uvarint (fromU8Array [|255, 255, 255, 255, 255, 255, 255, 255, 255, 2|])
+   Err "uvarint: over-long at byte 9" -}
+export
+uvarint : ByteParser U64
+uvarint = ByteParserE uvarintStep
+
+uvarintStep : Bytes -> Int -> Int -> BResult U64
+uvarintStep input pos0 end = go 0 0 pos0
+  where
+    go n acc pos
+      | pos >= end = BErr "uvarint: truncated" end
+      | otherwise =
+        let b = U8.toInt input[pos]
+        -- Nine bytes carry 63 bits, so only the low bit of a tenth byte fits.
+        if n == 9 && b > 1 then
+          BErr "uvarint: over-long" pos
+        else if n > 0 && b == 0 then
+          BErr "uvarint: non-minimal" pos
+        else
+          let acc2 =
+            U64.bitOr acc (U64.shiftLeft (U64.truncate (bitAnd b 127)) (7 * n))
+          if b < 128 then BOk acc2 (pos + 1) else go (n + 1) acc2 (pos + 1)
+
 {- | A `U16` from two bytes, least significant byte first. The inverse of
    `bytebuilder.emitU16LE`.
 
@@ -718,6 +763,10 @@ runByteParserWithin start end p bytes
 (DFunDef false "beU64" () (EApp (EVar "ByteParserE") (EApp (EApp (EVar "beU64Go") (ELit (LInt 8))) (ELit (LInt 0)))))
 (DTypeSig false "beU64Go" (TyFun (TyCon "Int") (TyFun (TyCon "U64") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "BResult") (TyCon "U64"))))))))
 (DFunDef false "beU64Go" ((PVar "n0") (PVar "acc0") (PVar "input") (PVar "pos0") (PVar "end")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PVar "acc") (PVar "pos")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "BOk") (EVar "acc")) (EVar "pos")) (EIf (EBinOp ">=" (EVar "pos") (EVar "end")) (EApp (EApp (EVar "BErr") (ELit (LString "unexpected end of input"))) (EVar "pos")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 256))) (EApp (EVar "U64.fromU8") (EApp (EApp (EVar "$core.index") (EVar "input")) (EVar "pos"))))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EApp (EVar "go") (EVar "n0")) (EVar "acc0")) (EVar "pos0"))))
+(DTypeSig true "uvarint" (TyApp (TyCon "ByteParser") (TyCon "U64")))
+(DFunDef false "uvarint" () (EApp (EVar "ByteParserE") (EVar "uvarintStep")))
+(DTypeSig false "uvarintStep" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "BResult") (TyCon "U64"))))))
+(DFunDef false "uvarintStep" ((PVar "input") (PVar "pos0") (PVar "end")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PVar "acc") (PVar "pos")) (EIf (EBinOp ">=" (EVar "pos") (EVar "end")) (EApp (EApp (EVar "BErr") (ELit (LString "uvarint: truncated"))) (EVar "end")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "b") (EApp (EVar "U8.toInt") (EApp (EApp (EVar "$core.index") (EVar "input")) (EVar "pos")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "n") (ELit (LInt 9))) (EBinOp ">" (EVar "b") (ELit (LInt 1)))) (EApp (EApp (EVar "BErr") (ELit (LString "uvarint: over-long"))) (EVar "pos")) (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EVar "b") (ELit (LInt 0)))) (EApp (EApp (EVar "BErr") (ELit (LString "uvarint: non-minimal"))) (EVar "pos")) (EBlock (DoLet false false (PVar "acc2") (EApp (EApp (EVar "U64.bitOr") (EVar "acc")) (EApp (EApp (EVar "U64.shiftLeft") (EApp (EVar "U64.truncate") (EApp (EApp (EVar "bitAnd") (EVar "b")) (ELit (LInt 127))))) (EBinOp "*" (ELit (LInt 7)) (EVar "n"))))) (DoExpr (EIf (EBinOp "<" (EVar "b") (ELit (LInt 128))) (EApp (EApp (EVar "BOk") (EVar "acc2")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "acc2")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0))) (EVar "pos0"))))
 (DTypeSig true "leU16" (TyApp (TyCon "ByteParser") (TyCon "U16")))
 (DFunDef false "leU16" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "leUint") (ELit (LInt 2)))) (ELam ((PVar "n")) (EApp (EVar "deferPure") (EApp (EVar "U16.truncate") (EVar "n"))))))
 (DTypeSig true "leU32" (TyApp (TyCon "ByteParser") (TyCon "U32")))
@@ -828,6 +877,10 @@ runByteParserWithin start end p bytes
 (DFunDef false "beU64" () (EApp (EVar "ByteParserE") (EApp (EApp (EVar "beU64Go") (ELit (LInt 8))) (ELit (LInt 0)))))
 (DTypeSig false "beU64Go" (TyFun (TyCon "Int") (TyFun (TyCon "U64") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "BResult") (TyCon "U64"))))))))
 (DFunDef false "beU64Go" ((PVar "n0") (PVar "acc0") (PVar "input") (PVar "pos0") (PVar "end")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PVar "acc") (PVar "pos")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "BOk") (EVar "acc")) (EVar "pos")) (EIf (EBinOp ">=" (EVar "pos") (EVar "end")) (EApp (EApp (EVar "BErr") (ELit (LString "unexpected end of input"))) (EVar "pos")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 256))) (EApp (EVar "U64.fromU8") (EApp (EApp (EVar "$core.index") (EVar "input")) (EVar "pos"))))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EApp (EVar "go") (EVar "n0")) (EVar "acc0")) (EVar "pos0"))))
+(DTypeSig true "uvarint" (TyApp (TyCon "ByteParser") (TyCon "U64")))
+(DFunDef false "uvarint" () (EApp (EVar "ByteParserE") (EVar "uvarintStep")))
+(DTypeSig false "uvarintStep" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "BResult") (TyCon "U64"))))))
+(DFunDef false "uvarintStep" ((PVar "input") (PVar "pos0") (PVar "end")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PVar "acc") (PVar "pos")) (EIf (EBinOp ">=" (EVar "pos") (EVar "end")) (EApp (EApp (EVar "BErr") (ELit (LString "uvarint: truncated"))) (EVar "end")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "b") (EApp (EVar "U8.toInt") (EApp (EApp (EVar "$core.index") (EVar "input")) (EVar "pos")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "n") (ELit (LInt 9))) (EBinOp ">" (EVar "b") (ELit (LInt 1)))) (EApp (EApp (EVar "BErr") (ELit (LString "uvarint: over-long"))) (EVar "pos")) (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EVar "b") (ELit (LInt 0)))) (EApp (EApp (EVar "BErr") (ELit (LString "uvarint: non-minimal"))) (EVar "pos")) (EBlock (DoLet false false (PVar "acc2") (EApp (EApp (EVar "U64.bitOr") (EVar "acc")) (EApp (EApp (EVar "U64.shiftLeft") (EApp (EVar "U64.truncate") (EApp (EApp (EVar "bitAnd") (EVar "b")) (ELit (LInt 127))))) (EBinOp "*" (ELit (LInt 7)) (EVar "n"))))) (DoExpr (EIf (EBinOp "<" (EVar "b") (ELit (LInt 128))) (EApp (EApp (EVar "BOk") (EVar "acc2")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "acc2")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0))) (EVar "pos0"))))
 (DTypeSig true "leU16" (TyApp (TyCon "ByteParser") (TyCon "U16")))
 (DFunDef false "leU16" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "leUint") (ELit (LInt 2)))) (ELam ((PVar "n")) (EApp (EMethodRef "deferPure") (EApp (EVar "U16.truncate") (EVar "n"))))))
 (DTypeSig true "leU32" (TyApp (TyCon "ByteParser") (TyCon "U32")))

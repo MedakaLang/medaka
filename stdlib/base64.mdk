@@ -3,10 +3,13 @@
    `encode` and `decode` use the standard alphabet with `=` padding;
    `encodeUrlSafe` and `decodeUrlSafe` use the URL and filename safe
    alphabet, with `-` and `_` in place of `+` and `/`, still padded.
+   `encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded` use that alphabet with
+   the trailing `=` left off, as JWS and JWT write it.
 
    Decoding is strict: the length must be a multiple of four, only the
    alphabet and trailing padding are accepted, and whitespace is not
-   skipped. -}
+   skipped. The unpadded decoder instead refuses any `=` and any length that
+   no byte string encodes to. -}
 
 -- base64/hex codec wrappers over a module-local decode share identical wrapper bodies by design.
 -- lint-disable-file rule-duplicate-body
@@ -22,6 +25,7 @@ import bytes.{
   Bytes, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array, toArray
 }
 import list.{reverse}
+import string as S
 import string.{fromUtf8, toChars}
 import u8 as U8
 
@@ -129,6 +133,21 @@ export
 encodeUrlSafe : Bytes -> String
 encodeUrlSafe bs =
   stringFromChars (arrayFromList (encodeGo bs 0 (B.length bs) True []))
+
+{- | The bytes as URL and filename safe base64, with no `=` padding.
+
+   This is `encodeUrlSafe` with its trailing `=` removed; `decodeUrlSafeUnpadded`
+   is its inverse.
+
+   > encodeUrlSafeUnpadded (fromU8Array [|255, 239|])
+   "_-8"
+   > encodeUrlSafeUnpadded (fromU8Array [|255|])
+   "_w" -}
+export
+encodeUrlSafeUnpadded : Bytes -> String
+encodeUrlSafeUnpadded bs =
+  let n = B.length bs
+  S.take (4 * ((n + 2) / 3) - (3 - n % 3) % 3) (encodeUrlSafe bs)
 
 {- | The UTF-8 bytes of a string as standard base64.
 
@@ -261,6 +280,35 @@ decode s = decodeWith s False
 export
 decodeUrlSafe : String -> Result String Bytes
 decodeUrlSafe s = decodeWith s True
+
+{- | The bytes written in URL and filename safe base64 with no padding, as a
+   `Bytes`.
+
+   Accepts what `decodeUrlSafe` accepts once the padding is restored, so
+   non-zero bits left over in the last character are ignored as they are
+   there. `Err` when the string contains `=` (padding is not part of this
+   form), or when its length is one more than a multiple of four, which no
+   byte string encodes to, or when a character is outside the alphabet. The
+   checks run in that order.
+
+   > map toArray (decodeUrlSafeUnpadded "_-8")
+   Ok [|255, 239|]
+   > decodeUrlSafeUnpadded "_w=="
+   Err "base64.decode: padding not allowed in unpadded input"
+   > decodeUrlSafeUnpadded "Zm9vY"
+   Err "base64.decode: impossible unpadded length"
+   > decodeUrlSafeUnpadded "Z@"
+   Err "base64.decode: invalid character or padding" -}
+export
+decodeUrlSafeUnpadded : String -> Result String Bytes
+decodeUrlSafeUnpadded s =
+  let n = arrayLength (toChars s)
+  if S.contains "=" s then
+    Err "base64.decode: padding not allowed in unpadded input"
+  else if n % 4 == 1 then
+    Err "base64.decode: impossible unpadded length"
+  else
+    decodeWith (s ++ S.repeat ((4 - n % 4) % 4) "=") True
 
 {- | The string whose UTF-8 bytes are written in standard base64.
 
