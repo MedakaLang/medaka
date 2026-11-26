@@ -1,9 +1,12 @@
 # Packages v0: git dependencies pinned to a commit
 
 **Status:** DECIDED in outline (Val, 2026-11-24: exact commit pins with no version ranges
-are acceptable for v0). Not implemented. The rules in §2 that go beyond that sentence were
-adopted under the `decision-triage` skill and are listed in §7; Val can overturn any of
-them. The measurements in §1 were taken at GitLab `main` `9736f72a1`.
+are acceptable for v0). Implemented in the three steps of §8, except that the dependency
+key equal to the package's own name (P3) and a required manifest in every dependency (P1)
+are not enforced; `docs/spec/MANIFEST.md` says what the compiler does today. The rules in
+§2 that go beyond that sentence were adopted under the `decision-triage` skill and are
+listed in §7; Val can overturn any of them. The measurements in §1 were taken at GitLab
+`main` `9736f72a1`.
 
 The goal is the smallest thing that lets one Medaka project use another that lives
 somewhere else, and that a later registry can be built on without undoing it.
@@ -123,8 +126,22 @@ medaka add <url>[@<ref>]  resolve <ref> (default: the remote's HEAD) to a commit
 ```
 
 `medaka fetch` runs `git` as a child process. Medaka has no TLS and no HTTP client of its
-own yet, and a git URL does not tie a package to one host. It is the only verb that
-needs the network or the `git` binary.
+own yet, and a git URL does not tie a package to one host. `fetch` and `add` are the only
+verbs that need the network or the `git` binary.
+
+`add` takes one argument. The ref is the text after the last `@` that follows the URL's
+authority, so `ssh://git@host/x.git` has no ref; a leading `git+` is accepted and dropped,
+and a `#` is a usage error that says to write `@<ref>` (PK14). A ref is `HEAD` (the
+default), exactly `refs/heads/<ref>`, exactly `refs/tags/<ref>` (an annotated tag is
+peeled to its commit) or a 40-digit hex commit, taken as it is and verified by the fetch.
+It is never matched by its tail, as `git ls-remote` matches. A name that is a branch and
+a tag at two commits is refused with both named, and so is a short hex (PK15). The key
+written is the fetched package's own `[package] name`, and there is no flag to rename it
+(PK16). The project is the nearest `medaka.toml` at or above the working directory, found
+from any subdirectory; `add` creates no manifest. A line for the key is replaced in place
+and its old value printed, the same value is `already`, and two lines for the key are
+refused. The graph judges the written line, and a fault at that line restores the manifest
+byte for byte (PK17).
 
 There is no `medaka update` in v0. With no ranges there is nothing to re-resolve:
 moving to a newer commit is `medaka add` again with the new ref. `medaka remove` is
@@ -188,11 +205,17 @@ Each of these is a later addition, not a redesign.
 | PK11 | A git source must start `https://`, `ssh://` or `file://` (P5, P7). | Q1: P7 says fetching never runs code from a package, and git's `ext::` transport runs an arbitrary command. Q2: Go refuses plaintext `http` and `git://` unless told otherwise. `file://` is what the tests use and what a local mirror needs. Adopted by triage, Val unconfirmed. |
 | PK12 | A git line's identity is its cache entry before it is fetched, so two commits of one name are the P2 fault at once and neither line gets a "not fetched" fault. | Q3: the fault is loud early, and `medaka fetch` never downloads into a graph that is already rejected. Adopted by triage, Val unconfirmed. |
 | PK13 | `medaka fetch` fetches nothing when the graph has any fault other than a missing entry; it prints every fault and exits 1. | Q3: the same rule as PK12 applied to the command, so a rejected graph is a rejection and never a partial download. Reversible and internal. Adopted by triage, Val unconfirmed. |
+| PK14 | The argument of `medaka add` is `<url>[@<ref>]`: the ref is the text after the last `@` that follows the URL's authority, a leading `git+` is accepted and dropped, and a `#` is a usage error that says to write `@<ref>` (§3). | Q1: design §3's spelling. Q2: pip's VCS URLs (`git+https://host/repo.git@v1.0`) split the same way, and Go writes `path@version`. Adopted by triage, Val unconfirmed. |
+| PK15 | A ref is `HEAD` (the default), exactly `refs/heads/<ref>`, exactly `refs/tags/<ref>` (an annotated tag peeled to its commit), or a 40-digit hex commit taken as it is and verified by the fetch; never `git ls-remote`'s tail match. A name that is a branch and a tag at different commits, and a short hex that names no ref, are refused. | Q3: one meaning for a ref, and loud when it has two. Q2: Cargo keeps `--branch`, `--tag` and `--rev` apart. Accepting more later is additive; refusing later is breaking. Adopted by triage, Val unconfirmed. |
+| PK16 | The key `medaka add` writes is the fetched package's own `[package] name`, and there is no rename flag. A package without a name is refused, nothing is written, and the message shows the line to write by hand. | Q1: P1 and §3 ("read the package's name from its manifest"). Both answers to PK3 accept the line, and a flag can be added if PK3 is answered the other way but never removed without breaking scripts. Adopted by triage, Val unconfirmed. |
+| PK17 | The graph judges the line `add` wrote. A fault at that line (a name the stdlib or the root package owns, a key the key rule refuses) restores the previous manifest text atomically and is printed as `check` prints it, exit 1; faults at other lines are printed and do not stop `add`. | Q1: one judge of a manifest line (the package graph), so `add` never re-implements the ownership rule of P3. Adopted by triage, Val unconfirmed. |
+| PK18 | A walk from a relative directory for a project's manifest continues through `..` and keeps the relative spelling. | Q1: paths are printed as the loader spells them (`docs/spec/MANIFEST.md`), and an absolute root spelling reddened a merge-train test in step 1. Internal and reversible. Adopted by triage, Val unconfirmed. |
 
 ## 8. Order of work
 
 Status: step 1 landed in MR !17, sprint `packages-one-name-one-root`; what it enforces and leaves open (the key equal to the package name, a required manifest, one reader) is in `docs/spec/MANIFEST.md`.
 Status: step 2: sprint packages-git-sources, MR !30; git sources, the cache and `medaka fetch` are in `docs/spec/MANIFEST.md`. The key equal to the package name (PK3) and a required manifest (P1) are still not enforced.
+Status: step 3: sprint packages-medaka-add, MR !38; `medaka add` and the project walk from a subdirectory are in `docs/spec/MANIFEST.md`. Steps 1-3 have landed: the order of work is complete. PK3 and a required manifest remain open.
 
 1. **Make path dependencies obey P2 to P4.** This closes #5351 (same dependency name at
    two paths), #5341 (dependency name takes over a namespace), #5352 (undeclared
@@ -204,7 +227,8 @@ Status: step 2: sprint packages-git-sources, MR !30; git sources, the cache and 
 2. **Git sources.** The manifest reader accepts P5; a git dependency resolves to its
    cache directory or to the P6 error; `medaka fetch`. Tests fetch from repositories
    created on local disk, so no gate needs the network.
-3. **`medaka add`.**
+3. **`medaka add`.** Writes the line from a URL and a ref (§3, PK14 to PK17), and finds the
+   project from a subdirectory (PK18), the walk `add` needs to find its manifest.
 
 Step 1 changes which programs are accepted. The in-tree projects (`sqlite/` on
 `parsec/`) already satisfy P2 to P4, so nothing in the tree should move; a census
