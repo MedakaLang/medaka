@@ -27,6 +27,7 @@ import driver.package_graph.{
   declaredContext,
   depLinesOf,
   gitCacheEntry,
+  guessesName,
   packageNameOf,
   resolveImport,
   rootName,
@@ -260,6 +261,71 @@ test "a dependency line the reader cannot mean is a fault at its line" = expectE
           "[dependencies]\nJson5 = \"../a\"\n_json5 = \"../b\"\njson5' = \"../c\"\n"),
     ),
   ]
+
+test "a quoted spelling of the dependencies is a fault at its line" = expectEach
+  [
+    (
+      "quoted top-level table",
+      expectEqual
+        [("dependencies", BadSource OtherSpelling, 1)]
+        (formsOf "\"dependencies\" = { json5 = \"../json5\" }\n"),
+    ),
+    (
+      "quoted top-level key",
+      expectEqual
+        [("json5", BadSource OtherSpelling, 1)]
+        (formsOf "\"dependencies\".json5 = \"../json5\"\n"),
+    ),
+    (
+      "quoted array of tables",
+      expectEqual
+        [("dependencies", BadSource OtherSpelling, 1)]
+        (formsOf "[[\"dependencies\"]]\njson5 = \"../json5\"\n"),
+    ),
+    (
+      "quoted table header",
+      expectEqual
+        [("json5", BadSource TableHeader, 1)]
+        (formsOf "[\"dependencies\".json5]\npath = \"../json5\"\n"),
+    ),
+    (
+      "literal quoted table header with spaces",
+      expectEqual
+        [("json5", BadSource TableHeader, 1)]
+        (formsOf "[ 'dependencies' . 'json5' ]\npath = \"../json5\"\n"),
+    ),
+    (
+      "a quoted key of another section",
+      expectEqual
+        []
+        (formsOf "[package]\n\"dependencies\" = \"x\"\ndependencies = \"y\"\n"),
+    ),
+  ]
+
+test "a line with an empty key or no equals sign guesses no name" =
+  expectEqual
+    [True, True, False]
+    (map
+      guessesName
+      (depLinesOf
+        None
+        "r"
+        "[dependencies]\n = \"../a\"\nno equals\njson-5 = \"../b\"\n"))
+
+test "a byte order mark before the first line is not part of it" = expectEach [
+  (
+    "section header",
+    expectEqual
+      [("json5", "../json5", 2)]
+      (scanned "﻿[dependencies]\njson5 = \"../json5\"\n"),
+  ),
+  (
+    "top-level key",
+    expectEqual
+      [("json5", BadSource OtherSpelling, 1)]
+      (formsOf "﻿dependencies.json5 = \"../json5\"\n"),
+  ),
+]
 
 test "a section header may have spaces inside its brackets" = expectEach [
   (
