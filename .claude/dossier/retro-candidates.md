@@ -29,12 +29,6 @@ created; each had one recorded incident behind it.
 - **Grep the other arcs and docs for your issue numbers before scoping a slice**
   (`grep -rn '#<NNN>' docs/ .claude/`). First sighting: one sprint scoped a slice that was
   verbatim another arc's claimed work. Would land in: `sprint-plan` step 1. Expires: 2026-12-16.
-- **A "red on base" claim names a commit on `origin/main` (the sprint's cut SHA), never a sprint-branch
-  commit; a packet that attributes a red states the base SHA it measured against.** First sighting:
-  core-pass-pipeline, 2026-11-06, where two regressions were dismissed as red on base because the
-  "base" was a sprint commit; the review found them green at the cut `f52a37d57`. Possible form: a
-  `scripts/red_on_base.sh <gate> [sha]` that reads the base from the STATUS.md header. Would land in:
-  `sprint-packet` §4 (attribution line). Expires: 2026-12-16.
 - **A spike's "unproven / leans on" list becomes a numbered acceptance line in the implementing packet, with a
   mutant that goes red without the guard.** First sighting: alloc-size-and-kind, 2026-11-10, where the
   `S-ptrfree-design` spike left incremental-mode collection unmeasured, the implementing slice added a
@@ -78,3 +72,4 @@ created; each had one recorded incident behind it.
   failed, the review attributed hunks by slice report because the pinned head was parentless, and the arch ratchet could not run
   locally. Held: relevance. It is a GitLab-interim clone problem; the explicit base SHA already worked, and [T-WORKTREE-REFS]
   states the pin. Would land in: `sprint-orchestrator` standing rules. Expires: 2027-01-06.
+  Second sighting: names-nm2-one-file-one-module, 2026-11-26: two resyncs failed with unrelated histories until `git fetch gitlab --unshallow`, and `test/arch_ratchet.sh` refused a shallow range; the tool side is the retro's draft tool issue (SPRINT_REMOTE, unshallow before any merge-base).
