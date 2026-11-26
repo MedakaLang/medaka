@@ -55,7 +55,6 @@ import xcrypto.lib.key_share.{Group(..), PeerShare, peerShareOf}
 import lib.client_hello.{
   Suite(..),
   SuiteUse(..),
-  groupOf,
   offeredSchemes,
   tls12SuiteOf,
 }
@@ -94,6 +93,7 @@ import lib.handshake_rules.{
   codec,
   countedCertificates,
   firstFault,
+  groupAmong,
   leafKey,
   selectedProtocol,
 }
@@ -260,10 +260,7 @@ signedParams clientRandom serverRandom kx =
 -- the group table names it.
 listedGroup : Offer -> Int -> Result Reason Group
 listedGroup offer code =
-  if elem code offer.sentGroups then
-    toResult (KeyExchangeGroupRefused code) (groupOf code)
-  else
-    Err (KeyExchangeGroupRefused code)
+  groupAmong KeyExchangeGroupRefused offer.sentGroups code
 
 {- | A ServerKeyExchange of `suite`, the suite `serverHelloRule12` admitted,
    judged against the offer and the leaf of the path already verified: the

@@ -885,13 +885,22 @@ retainedGroup retry code = match flatMap (r => r.retryAsk.askedGroup) retry
   Some _ => Ok ()
   None => Ok ()
 
+-- | The table's group for `code` when `codes` holds it, else `refused code`.
+export
+groupAmong : (Int -> Reason) -> List Int -> Int -> Result Reason Group
+groupAmong refused codes code =
+  if elem code codes then
+    toResult (refused code) (groupOf code)
+  else
+    Err (refused code)
+
 -- | The table's group for `code` when a share of it was sent.
 sharedGroupOf : Offer -> Int -> Result Reason Group
 sharedGroupOf offer code =
-  if elem code offer.sentShares then
-    toResult (OfferMismatch (GroupNotOffered code)) (groupOf code)
-  else
-    Err (OfferMismatch (GroupNotOffered code))
+  groupAmong
+    (shared => OfferMismatch (GroupNotOffered shared))
+    offer.sentShares
+    code
 
 {- | The ServerHello's selection, judged against the offer and, after a
    HelloRetryRequest, against what it selected. -}
@@ -968,10 +977,11 @@ retryGroup : Offer -> Int -> Result Reason Group
 retryGroup offer code =
   if elem code offer.sentShares then
     Err (OfferMismatch (GroupAlreadyShared code))
-  else if elem code offer.sentGroups then
-    toResult (OfferMismatch (GroupNotOffered code)) (groupOf code)
   else
-    Err (OfferMismatch (GroupNotOffered code))
+    groupAmong
+      (asked => OfferMismatch (GroupNotOffered asked))
+      offer.sentGroups
+      code
 
 -- | What `read` makes of the data of the extension of type `t` of a
 -- HelloRetryRequest, if it holds one.
