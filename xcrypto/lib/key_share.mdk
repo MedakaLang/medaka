@@ -82,6 +82,7 @@ public export data Group = X25519 | Secp256r1 deriving (Eq, Debug)
 export data KeyShare = X25519Key X.PrivateKey | P256Key P.PrivateKey
 
 {- | The peer's public share of one group, checked for it. -}
+-- Two groups' public values, not a success and a failure.
 -- lint-disable-next-line rule-clone-type
 export data PeerShare = X25519Peer X.PublicKey | P256Peer P.PublicKey
 
@@ -92,10 +93,10 @@ export data SharedSecret =
   | P256Secret P.SharedPoint
   | NoSecret
 
--- The bytes of an X25519 private key, of an X25519 public key and of a
--- shared secret, and of a P-256 private key and its candidates.
-x25519Length : Int
-x25519Length = 32
+-- The bytes of a P-256 scalar and of a shared secret, and of the two P-256
+-- candidates.
+scalarLength : Int
+scalarLength = 32
 
 p256CandidatesLength : Int
 p256CandidatesLength = 64
@@ -112,10 +113,10 @@ peerGroup (P256Peer _) = Secp256r1
 
 -- The candidate scalar in the first 32 bytes of `bytes`, or in the last 32.
 firstCandidate : Bytes -> Result Refusal P.PrivateKey
-firstCandidate bytes = P.privateKeyFromBytes (B.take x25519Length bytes)
+firstCandidate bytes = P.privateKeyFromBytes (B.take scalarLength bytes)
 
 secondCandidate : Bytes -> Result Refusal P.PrivateKey
-secondCandidate bytes = P.privateKeyFromBytes (B.drop x25519Length bytes)
+secondCandidate bytes = P.privateKeyFromBytes (B.drop scalarLength bytes)
 
 {- | Our private share of `group` from `bytes`: 32 bytes for X25519, 64 for
    P-256 (two candidates, the first in `[1, n - 1]` kept), an `Err` for any
@@ -174,7 +175,7 @@ peerShareOf Secp256r1 bytes = map P256Peer (P.publicKeyFromBytes bytes)
 
 -- The 32 bytes of a secret that stands for none.
 noSecretBytes : Bytes
-noSecretBytes = B.fromArrayAssumeByteDomain (arrayMake x25519Length 0)
+noSecretBytes = B.fromArrayAssumeByteDomain (arrayMake scalarLength 0)
 
 {- | The product of `k` and `p`, with no check of it: see `sharedCheck`.
    `agree` is the call a key schedule makes. -}
@@ -215,7 +216,9 @@ agree k p =
   if sharedCheck secret == 1 then Ok secret else Err (refusalOf k p)
 
 {- | The 32 bytes of `secret`, for `lib.derive` and `lib.prf`: the X25519
-   output, or the P-256 x-coordinate with its leading zeros. -}
+   output, or the P-256 x-coordinate with its leading zeros. `NoSecret`, of
+   two shares of different groups, gives 32 zero bytes; `agree` is the one
+   route to a `SharedSecret` that never reaches it. -}
 @noinline
 export
 sharedSecretBytes : SharedSecret -> Bytes

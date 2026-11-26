@@ -1376,10 +1376,10 @@ clientFlight12 engine flight auth exchanged requested frame = do
   let throughExchange =
     fold addMessage (addMessage flight.flightTranscript frame.encoding) sent
   let sessionHash = transcriptHash throughExchange
-  agreed <- mapErr
+  secret <- mapErr
     (why => OfferMismatch (ShareRefused why))
     (agree ours exchanged.exchangedShare)
-  let master = masterSecret agreed sessionHash
+  let master = masterSecret secret sessionHash
   let block =
     keyBlock
       flight.chosen.chosenAead
