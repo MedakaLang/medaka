@@ -8,8 +8,10 @@ The primitives are in scope without an import: `readFile`, `writeFile`,
 `canonicalizePath`. This module adds a `FileStat` record over
 `statFile`'s tuple and the composed operations `copyFile`, `editFile`,
 `replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
-`walkFilesSkipping`, `glob`, `isDir`, `isFile`, and `fileSize`, with a
-few helpers for tests that walk a directory of fixtures.
+`walkFilesSkipping`, `glob`, `copyTree`, `isDir`, `isFile`, and
+`fileSize`, with a few helpers for tests that walk a directory of
+fixtures: `fixtureFiles` (recursive), `fixtureFilesIn` (one level), and
+`fixtureDirs`.
 
 Every operation returns `Result String a`, with the host's error message
 in `Err`.
@@ -100,6 +102,39 @@ Rewrites the file at `path` with the result of `f` applied to its text.
 is a failure to read or to write. The file is written only when the new text differs
 from what was read, so an unchanged edit leaves the modification time
 alone. The write is a plain `writeFile`, not a durable replace.
+
+### `copyTree`
+
+```
+copyTree : String -> String -> <FileRead, FileWrite> Result String Unit
+copyTree src dst
+```
+
+Copies the directory `src` to a new directory `dst`, every regular file
+and every directory under it, empty ones included. Other entries (named
+pipes, sockets, devices) are left out.
+
+An empty `src` or `dst` is `Err "copyTree: empty path"` and nothing is
+written. `dst` must not exist, of any kind, a dangling symbolic link
+included: if it does the result is `Err "<dst>: already exists"` and
+nothing is written. A `src` that is a
+file is `Err "<src>: not a directory"`, and one that cannot be examined is
+`Err "<src>: <e>"`. The missing parents of `dst` are created, as by
+`mkdirAll`. All of `src` is listed before the first write, so a `src`
+that cannot be walked writes nothing, and a `dst` inside `src` copies
+`src` as it was. Each file is copied by `copyFile`. The first step that
+fails stops the copy, returns its `Err` naming the path it was copying or
+creating as `"<path>: <e>"`, and leaves what was already copied. Symbolic
+links are followed, as `walkFiles` does.
+
+Files and directories take the default mode, not the mode of their
+source, so an executable bit is lost; read a source's mode with
+`fileMode`.
+
+```medaka
+> copyTree "stdlib/no-such-copytree-doctest-dir" "/no-such-copytree-doctest-dst"
+Err "stdlib/no-such-copytree-doctest-dir: No such file or directory"
+```
 
 ### `replaceDurably`
 
@@ -260,19 +295,39 @@ fixtureFiles : String -> <FileRead> Result String (List String)
 fixtureFiles root
 ```
 
-Every regular file under `root`, depth first, or `Err` when there are
-none.
+Every regular file under `root`, depth first, at every level, or `Err`
+when there are none.
 
-`walkDir` with directories filtered out. A directory that reads cleanly
-but holds no files is an `Err`, so a test that iterates over a fixture
-directory cannot pass by iterating over nothing. Every result is a path
-under `root`.
+`walkDir` with directories filtered out; `fixtureFilesIn` is the one that
+does not recurse. A directory that reads cleanly but holds no files is an
+`Err`, so a test that iterates over a fixture directory cannot pass by
+iterating over nothing. Every result is a path under `root`.
 
 ```medaka
 > fixtureFiles "stdlib/no-such-fixture-doctest-dir"
 Err "No such file or directory"
 > map (all (contains "/effect_set_fixtures/")) (fixtureFiles "test/effect_set_fixtures")
 Ok True
+```
+
+### `fixtureFilesIn`
+
+```
+fixtureFilesIn : String -> <FileRead> Result String (List String)
+fixtureFilesIn root
+```
+
+The regular files directly in `root`, in plain string order, or `Err`
+when there are none.
+
+Not recursive: a subdirectory and what it holds are left out, and
+`fixtureFiles` is the one that recurses. A directory that reads cleanly but
+holds no files is an `Err`, as for `fixtureFiles`. Every result is `root`
+joined with a file's name.
+
+```medaka
+> fixtureFilesIn "stdlib/no-such-fixture-doctest-dir"
+Err "No such file or directory"
 ```
 
 ### `fixtureDirs`

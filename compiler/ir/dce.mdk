@@ -43,7 +43,7 @@ import frontend.ast.{
 import frontend.marker.{declRefs}
 import frontend.visibility.{ctorNames}
 import types.private_mangle.{scopeUnitNames}
-import hash_map.{HashMap, new, fromList, setInPlace, has, findWithDefault, get}
+import hash_map.{HashMap, new, fromList, setInPlace, has, getOr, get}
 import list.{zip}
 import support.util.{anyList, contains}
 
@@ -131,9 +131,7 @@ externChain reach declared item0 = go item0
       if has scoped.edName reach then
         Some (
           (mid, ed.edName),
-          map
-            (n => findWithDefault ("", n) n declared)
-            (chainTo reach scoped.edName []),
+          map (n => getOr ("", n) n declared) (chainTo reach scoped.edName []),
         )
       else
         None
@@ -328,7 +326,7 @@ funGraphInto defined xs0 g = go xs0
       setInPlace
         n
         (map (canonRef defined) (declRefs (DFunDef False n ps body site bid))
-          ++ findWithDefault [] n g)
+          ++ getOr [] n g)
         g
       go rest
     go (_ :: rest) = go rest
@@ -539,7 +537,7 @@ ifaceMethodsInto : List Decl -> HashMap String (List String) -> Unit
 ifaceMethodsInto [] _ = ()
 ifaceMethodsInto ((DAttrib _ d) :: rest) t = ifaceMethodsInto (d :: rest) t
 ifaceMethodsInto ((DInterface { name, methods, ... }) :: rest) t =
-  setInPlace name (map ifaceMethodName methods ++ findWithDefault [] name t) t
+  setInPlace name (map ifaceMethodName methods ++ getOr [] name t) t
   ifaceMethodsInto rest t
 ifaceMethodsInto (_ :: rest) t = ifaceMethodsInto rest t
 
@@ -601,8 +599,7 @@ letBindsInto defined pub xs0 g = go xs0
       let n = letBindName b
       setInPlace
         n
-        (map (canonRef defined) (declRefs (DLetGroup pub [b]))
-          ++ findWithDefault [] n g)
+        (map (canonRef defined) (declRefs (DLetGroup pub [b])) ++ getOr [] n g)
         g
       go rest
 
@@ -626,4 +623,4 @@ closure graph seen xs0 = go xs0
         go ((w, refsOf graph w) :: (from, ws) :: stack)
 
 refsOf : HashMap String (List String) -> String -> List String
-refsOf graph n = findWithDefault [] n graph
+refsOf graph n = getOr [] n graph

@@ -747,7 +747,7 @@ will work once `set.mdk` adds the matching impl. See PLAN.md Phase 108.
 
 - **Construction:** `empty` (= `Tip`; standalone, *not* a `Monoid` method — see
   below), `singleton`, `fromList` (last write wins on duplicate keys)
-- **Query:** `size` (O(1)), `isEmpty`, `get`, `has`, `findWithDefault`;
+- **Query:** `size` (O(1)), `isEmpty`, `get`, `has`, `getOr`;
   `isEmpty`/`length`/`elem`/`toList`/`sum`/`maximum`/`any`/`all` also come from
   `Foldable (Map k)` (folds over values, ascending key order)
 - **Insertion:** `set`, `insertWith` (`f new old`), `adjust`
@@ -817,7 +817,7 @@ would break it. Iteration order is unspecified.
 
 - **Construction:** `new : Unit -> HashMap k v` (a *function*, so each call
   allocates its own table), `fromList : Eq k => List (k, v) -> HashMap k v`.
-- **Query (pure):** `size` (O(1)), `isEmpty`, `get`, `has`, `findWithDefault`.
+- **Query (pure):** `size` (O(1)), `isEmpty`, `get`, `has`, `getOr`.
 - **Mutation (untracked, no effect row):** `set` (overwrites), `delete`.
 - **Iteration (pure, unspecified order):** `entries` (the pairs), `keys`,
   `values`; `isEmpty`/`length`/`elem`/`toList`/`sum`/`any` also come from

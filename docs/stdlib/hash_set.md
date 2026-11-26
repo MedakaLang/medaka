@@ -120,7 +120,9 @@ impl Foldable HashSet
 ```
 
 The `Foldable` methods visit the elements in unspecified order, so
-`toList`, `length`, `elem`, `any`, and `sum` work on a set.
+`toList`, `length`, `elem`, `any`, and `sum` work on a set. A step that
+changes the set while `foldUntil` runs may see the change; `fold` sees the
+set as it was when it started.
 
 ```medaka
 > length (fromList [3, 1, 2, 1])

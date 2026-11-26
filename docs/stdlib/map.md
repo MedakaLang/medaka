@@ -61,7 +61,7 @@ When a key appears more than once, the later pair wins. The
 ```medaka
 > keys (fromList [(3, 0), (1, 0), (2, 0)])
 [1, 2, 3]
-> findWithDefault 0 1 (fromList [(1, 10), (1, 20)])
+> getOr 0 1 (fromList [(1, 10), (1, 20)])
 20
 > size (fromList [(0.0 / 0.0, 1), (1.0, 2), (0.0 / 0.0, 3)])
 2
@@ -127,19 +127,19 @@ True
 False
 ```
 
-### `findWithDefault`
+### `getOr`
 
 ```
-findWithDefault : Ord k => v -> k -> Map k v -> v
-findWithDefault d k m
+getOr : Ord k => v -> k -> Map k v -> v
+getOr d k m
 ```
 
 The value at `k`, or `d` when the key is absent.
 
 ```medaka
-> findWithDefault 0 2 (fromList [(1, 10), (2, 20)])
+> getOr 0 2 (fromList [(1, 10), (2, 20)])
 20
-> findWithDefault 0 9 (fromList [(1, 10), (2, 20)])
+> getOr 0 9 (fromList [(1, 10), (2, 20)])
 0
 ```
 
@@ -155,7 +155,7 @@ set k v _
 The map with `v` stored at `k`, replacing any existing value.
 
 ```medaka
-> findWithDefault 0 2 (set 2 99 (fromList [(1, 10), (2, 20)]))
+> getOr 0 2 (set 2 99 (fromList [(1, 10), (2, 20)]))
 99
 ```
 
@@ -172,7 +172,7 @@ When `k` is already present, the stored value becomes `f v old`. When it
 is absent, `v` is stored as it is.
 
 ```medaka
-> findWithDefault 0 1 (insertWith (n o => n + o) 1 5 (fromList [(1, 10)]))
+> getOr 0 1 (insertWith (n o => n + o) 1 5 (fromList [(1, 10)]))
 15
 ```
 
@@ -188,7 +188,7 @@ The map with the function applied to the value at `k`.
 Unchanged when `k` is absent.
 
 ```medaka
-> findWithDefault 0 1 (adjust (n => n * 10) 1 (fromList [(1, 5), (2, 6)]))
+> getOr 0 1 (adjust (n => n * 10) 1 (fromList [(1, 5), (2, 6)]))
 50
 ```
 
@@ -450,7 +450,7 @@ The entries of both maps. On a shared key, the first map's value wins.
 `++` on maps is `union`.
 
 ```medaka
-> findWithDefault 0 1 (union (fromList [(1, 1)]) (fromList [(1, 2), (2, 2)]))
+> getOr 0 1 (union (fromList [(1, 1)]) (fromList [(1, 2), (2, 2)]))
 1
 ```
 
@@ -464,7 +464,7 @@ unionWith _f a b
 The entries of both maps. On a shared key, the value is `f left right`.
 
 ```medaka
-> findWithDefault 0 1 (unionWith (x y => x + y) (fromList [(1, 1)]) (fromList [(1, 2)]))
+> getOr 0 1 (unionWith (x y => x + y) (fromList [(1, 1)]) (fromList [(1, 2)]))
 3
 ```
 

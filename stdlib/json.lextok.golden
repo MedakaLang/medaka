@@ -750,6 +750,33 @@ RBRACKET
 RPAREN
 RPAREN
 NEWLINE
+IDENT "maxNesting"
+COLON
+UPPER "Int"
+NEWLINE
+IDENT "maxNesting"
+EQUAL
+INT 2048
+NEWLINE
+IDENT "nestingMessage"
+COLON
+UPPER "String"
+NEWLINE
+IDENT "nestingMessage"
+EQUAL
+INDENT
+IDENT "stringConcat"
+LBRACKET
+STRING "nesting deeper than "
+COMMA
+IDENT "intToString"
+IDENT "maxNesting"
+COMMA
+STRING " levels"
+RBRACKET
+NEWLINE
+DEDENT
+NEWLINE
 IDENT "isWs"
 COLON
 UPPER "Char"
@@ -2626,6 +2653,8 @@ UPPER "Char"
 ARROW
 UPPER "Int"
 ARROW
+UPPER "Int"
+ARROW
 UPPER "Result"
 UPPER "String"
 LPAREN
@@ -2636,10 +2665,12 @@ RPAREN
 NEWLINE
 IDENT "parseArray"
 IDENT "arr"
+IDENT "d"
 IDENT "i"
 EQUAL
 IDENT "parseArrayAt"
 IDENT "arr"
+IDENT "d"
 LPAREN
 IDENT "skipWs"
 IDENT "arr"
@@ -2653,6 +2684,8 @@ UPPER "Char"
 ARROW
 UPPER "Int"
 ARROW
+UPPER "Int"
+ARROW
 UPPER "Result"
 UPPER "String"
 LPAREN
@@ -2663,6 +2696,7 @@ RPAREN
 NEWLINE
 IDENT "parseArrayAt"
 IDENT "arr"
+IDENT "d"
 IDENT "j"
 INDENT
 PIPE
@@ -2707,6 +2741,7 @@ RPAREN
 LARROW
 IDENT "parseElems"
 IDENT "arr"
+IDENT "d"
 IDENT "j"
 LBRACKET
 RBRACKET
@@ -2734,11 +2769,17 @@ COLON
 UPPER "Array"
 UPPER "Char"
 ARROW
+INDENT
 UPPER "Int"
 ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
 UPPER "List"
 UPPER "Json"
 ARROW
+NEWLINE
 UPPER "Result"
 UPPER "String"
 LPAREN
@@ -2748,8 +2789,11 @@ COMMA
 UPPER "Int"
 RPAREN
 NEWLINE
+DEDENT
+NEWLINE
 IDENT "parseElems"
 IDENT "arr"
+IDENT "d"
 IDENT "i"
 IDENT "acc"
 EQUAL
@@ -2763,10 +2807,12 @@ RPAREN
 LARROW
 IDENT "parseValue"
 IDENT "arr"
+IDENT "d"
 IDENT "i"
 NEWLINE
 IDENT "parseElemsCont"
 IDENT "arr"
+IDENT "d"
 LPAREN
 IDENT "skipWs"
 IDENT "arr"
@@ -2789,6 +2835,9 @@ INDENT
 UPPER "Int"
 ARROW
 NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
 UPPER "List"
 UPPER "Json"
 ARROW
@@ -2806,6 +2855,7 @@ DEDENT
 NEWLINE
 IDENT "parseElemsCont"
 IDENT "arr"
+IDENT "d"
 IDENT "k"
 IDENT "acc"
 INDENT
@@ -2827,6 +2877,7 @@ CHAR ","
 EQUAL
 IDENT "parseElems"
 IDENT "arr"
+IDENT "d"
 LPAREN
 IDENT "k"
 PLUS
@@ -2865,6 +2916,8 @@ UPPER "Char"
 ARROW
 UPPER "Int"
 ARROW
+UPPER "Int"
+ARROW
 UPPER "Result"
 UPPER "String"
 LPAREN
@@ -2875,10 +2928,12 @@ RPAREN
 NEWLINE
 IDENT "parseObject"
 IDENT "arr"
+IDENT "d"
 IDENT "i"
 EQUAL
 IDENT "parseObjectAt"
 IDENT "arr"
+IDENT "d"
 LPAREN
 IDENT "skipWs"
 IDENT "arr"
@@ -2892,6 +2947,8 @@ UPPER "Char"
 ARROW
 UPPER "Int"
 ARROW
+UPPER "Int"
+ARROW
 UPPER "Result"
 UPPER "String"
 LPAREN
@@ -2902,6 +2959,7 @@ RPAREN
 NEWLINE
 IDENT "parseObjectAt"
 IDENT "arr"
+IDENT "d"
 IDENT "j"
 INDENT
 PIPE
@@ -2946,6 +3004,7 @@ RPAREN
 LARROW
 IDENT "parseMembers"
 IDENT "arr"
+IDENT "d"
 IDENT "j"
 LBRACKET
 RBRACKET
@@ -2977,6 +3036,9 @@ INDENT
 UPPER "Int"
 ARROW
 NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
 UPPER "List"
 LPAREN
 UPPER "String"
@@ -3002,11 +3064,13 @@ DEDENT
 NEWLINE
 IDENT "parseMembers"
 IDENT "arr"
+IDENT "d"
 IDENT "i"
 IDENT "acc"
 EQUAL
 IDENT "parseMemberStart"
 IDENT "arr"
+IDENT "d"
 LPAREN
 IDENT "skipWs"
 IDENT "arr"
@@ -3020,6 +3084,9 @@ UPPER "Array"
 UPPER "Char"
 ARROW
 INDENT
+UPPER "Int"
+ARROW
+NEWLINE
 UPPER "Int"
 ARROW
 NEWLINE
@@ -3048,6 +3115,7 @@ DEDENT
 NEWLINE
 IDENT "parseMemberStart"
 IDENT "arr"
+IDENT "d"
 IDENT "j"
 IDENT "acc"
 INDENT
@@ -3087,6 +3155,7 @@ RBRACKET
 NEWLINE
 IDENT "parseAfterKey"
 IDENT "arr"
+IDENT "d"
 LPAREN
 IDENT "skipWs"
 IDENT "arr"
@@ -3111,6 +3180,9 @@ UPPER "Array"
 UPPER "Char"
 ARROW
 INDENT
+UPPER "Int"
+ARROW
+NEWLINE
 UPPER "Int"
 ARROW
 NEWLINE
@@ -3142,6 +3214,7 @@ DEDENT
 NEWLINE
 IDENT "parseAfterKey"
 IDENT "arr"
+IDENT "d"
 IDENT "k"
 IDENT "key"
 IDENT "acc"
@@ -3172,6 +3245,7 @@ RPAREN
 LARROW
 IDENT "parseValue"
 IDENT "arr"
+IDENT "d"
 LPAREN
 IDENT "k"
 PLUS
@@ -3180,6 +3254,7 @@ RPAREN
 NEWLINE
 IDENT "parseMemberCont"
 IDENT "arr"
+IDENT "d"
 LPAREN
 IDENT "skipWs"
 IDENT "arr"
@@ -3214,6 +3289,9 @@ INDENT
 UPPER "Int"
 ARROW
 NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
 UPPER "List"
 LPAREN
 UPPER "String"
@@ -3239,6 +3317,7 @@ DEDENT
 NEWLINE
 IDENT "parseMemberCont"
 IDENT "arr"
+IDENT "d"
 IDENT "m"
 IDENT "acc"
 INDENT
@@ -3260,6 +3339,7 @@ CHAR ","
 EQUAL
 IDENT "parseMembers"
 IDENT "arr"
+IDENT "d"
 LPAREN
 IDENT "m"
 PLUS
@@ -3298,6 +3378,8 @@ UPPER "Char"
 ARROW
 UPPER "Int"
 ARROW
+UPPER "Int"
+ARROW
 UPPER "Result"
 UPPER "String"
 LPAREN
@@ -3308,10 +3390,12 @@ RPAREN
 NEWLINE
 IDENT "parseValue"
 IDENT "arr"
+IDENT "d"
 IDENT "i"
 EQUAL
 IDENT "parseValueAt"
 IDENT "arr"
+IDENT "d"
 LPAREN
 IDENT "skipWs"
 IDENT "arr"
@@ -3325,6 +3409,8 @@ UPPER "Char"
 ARROW
 UPPER "Int"
 ARROW
+UPPER "Int"
+ARROW
 UPPER "Result"
 UPPER "String"
 LPAREN
@@ -3335,6 +3421,7 @@ RPAREN
 NEWLINE
 IDENT "parseValueAt"
 IDENT "arr"
+IDENT "d"
 IDENT "j"
 INDENT
 PIPE
@@ -3351,6 +3438,7 @@ IDENT "otherwise"
 EQUAL
 IDENT "dispatchValue"
 IDENT "arr"
+IDENT "d"
 IDENT "j"
 LPAREN
 IDENT "arrayGetUnsafe"
@@ -3367,6 +3455,8 @@ UPPER "Char"
 ARROW
 UPPER "Int"
 ARROW
+UPPER "Int"
+ARROW
 UPPER "Char"
 ARROW
 UPPER "Result"
@@ -3379,9 +3469,28 @@ RPAREN
 NEWLINE
 IDENT "dispatchValue"
 IDENT "arr"
+IDENT "d"
 IDENT "j"
 IDENT "c"
 INDENT
+PIPE
+LPAREN
+IDENT "c"
+EQ_EQ
+CHAR "{"
+OR
+IDENT "c"
+EQ_EQ
+CHAR "["
+RPAREN
+AND
+IDENT "d"
+GEQ
+IDENT "maxNesting"
+EQUAL
+UPPER "Err"
+IDENT "nestingMessage"
+NEWLINE
 PIPE
 IDENT "c"
 EQ_EQ
@@ -3389,6 +3498,11 @@ CHAR "{"
 EQUAL
 IDENT "parseObject"
 IDENT "arr"
+LPAREN
+IDENT "d"
+PLUS
+INT 1
+RPAREN
 LPAREN
 IDENT "j"
 PLUS
@@ -3402,6 +3516,11 @@ CHAR "["
 EQUAL
 IDENT "parseArray"
 IDENT "arr"
+LPAREN
+IDENT "d"
+PLUS
+INT 1
+RPAREN
 LPAREN
 IDENT "j"
 PLUS
@@ -3556,6 +3675,7 @@ RPAREN
 LARROW
 IDENT "parseValue"
 IDENT "arr"
+INT 0
 INT 0
 NEWLINE
 IDENT "ensureEnd"

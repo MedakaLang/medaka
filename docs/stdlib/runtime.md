@@ -1501,7 +1501,8 @@ processSubmitRaw : (program : String) -> List String -> String -> List (String, 
 The primitive behind `process.submit`. The four integers choose what
 standard input, output and error are connected to, and the process group.
 An error is a code for the kind of failure, the host's error number, and
-its message, which `process` decodes into a `process.ProcessError`.
+the name of the step that failed, which `process` decodes into a
+`process.ProcessError`.
 
 ### `processStartRaw`
 
@@ -1619,7 +1620,8 @@ stdioOpenRaw : Unit -> <Stdin, Stdout> Result (Int, Int, String) StdioToken
 ```
 
 The primitive behind `stdio_async.open`. An error is a code for the kind
-of failure, the host's error number, and its message.
+of failure, the host's error number, and a fixed label naming the step that
+failed, not the host's message.
 
 ### `stdioTryReadRaw`
 

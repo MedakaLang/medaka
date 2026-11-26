@@ -13,7 +13,8 @@ import json.{
   stringify,
   stringifyLines,
 }
-import string.{join}
+import list.{replicate}
+import string.{join, repeat}
 import test.{
   Expectation,
   expectAll,
@@ -278,3 +279,73 @@ test "parse still reads escaped control characters and a space" = expectAll [
   expectEqual (Ok (JString "a\u{01}b")) (parse "\"a\\u0001b\""),
   expectEqual (Ok (JString "a b")) (parse "\"a b\""),
 ]
+
+nestedArrays : Int -> String
+nestedArrays n = stringConcat [repeat n "[", repeat n "]"]
+
+nestedObjects : Int -> String
+nestedObjects n =
+  stringConcat [repeat (n - 1) "{\"a\":", "{}", repeat (n - 1) "}"]
+
+-- Depth `2 * k` for `[{"a":[{"a":…null…}]}]` when `innermost` is `"null"`, and
+-- depth `2 * k + 1` when it is `"[null]"`.
+nestedMixed : Int -> String -> String
+nestedMixed k innermost = stringConcat [
+  repeat k "[{\"a\":",
+  innermost,
+  repeat k "}]",
+]
+
+tooDeep : Result String Json
+tooDeep = Err "nesting deeper than 2048 levels"
+
+readsBack : String -> Expectation
+readsBack s = expectOkThen (j => expectEqualText s (stringify j)) (parse s)
+
+test "parse accepts an array nested exactly 2048 deep" =
+  readsBack (nestedArrays 2048)
+
+test "parse accepts an object nested exactly 2048 deep" =
+  readsBack (nestedObjects 2048)
+
+test "parse accepts a mixed array and object nest exactly 2048 deep" =
+  readsBack (nestedMixed 1024 "null")
+
+test "parse refuses an array nested 2049 deep" =
+  expectEqual tooDeep (parse (nestedArrays 2049))
+
+test "parse refuses an object nested 2049 deep" =
+  expectEqual tooDeep (parse (nestedObjects 2049))
+
+test "parse refuses a mixed array and object nest 2049 deep" =
+  expectEqual tooDeep (parse (nestedMixed 1024 "[null]"))
+
+test "parse counts a bracket before it is read to the end" =
+  expectEqual tooDeep (parse (repeat 2049 "["))
+
+test "parse does not count brackets inside a string as nesting" =
+  expectEqual
+    (Ok (jArray [JString (repeat 2049 "[")]))
+    (parse (stringConcat ["[\"", repeat 2049 "[", "\"]"]))
+
+test "parse counts depth along a path, not over siblings" =
+  readsBack
+    (stringConcat ["[", join "," (replicate 5 (nestedArrays 2047)), "]"])
+
+test "parse returns the refusal for a value nested 100000 deep" = expectAll [
+  expectEqual tooDeep (parse (nestedArrays 100000)),
+  expectEqual tooDeep (parse (nestedObjects 100000)),
+  expectEqual tooDeep (parse (repeat 100000 "[")),
+]
+
+test "parseLines refuses only the line nested over 2048 deep" =
+  expectEqual
+    [
+      Ok (nestedArrays 2048),
+      Err "line 3: nesting deeper than 2048 levels",
+      Ok "[2]",
+    ]
+    (map
+      (map stringify)
+      (parseLines
+        (stringConcat [nestedArrays 2048, "\n\n", nestedArrays 2049, "\n[2]"])))

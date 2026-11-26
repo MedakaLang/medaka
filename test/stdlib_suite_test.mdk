@@ -200,7 +200,9 @@ suites = [
   ("grapheme", (5, EvalAndNative)),
   ("grapheme_test", (8, EvalAndNative)),
   ("hash_map", (24, EvalAndNative)),
+  ("hash_map_test", (4, EvalAndNative)),
   ("hash_set", (13, EvalAndNative)),
+  ("hash_set_test", (4, EvalAndNative)),
   -- `encodeBytes`/`decodeBytes` merged into `encode`/`decode` (S-codecs-
   -- bytes), taking their doctests and prop with them; the floor fell from
   -- 23 to the assertions the surviving names still carry.
@@ -547,8 +549,14 @@ test "stdlib/grapheme_test.mdk executed >= 8 assertions" =
 test "stdlib/hash_map.mdk executed >= 24 assertions" =
   floorExpectation "hash_map"
 
+test "stdlib/hash_map_test.mdk executed >= 4 assertions" =
+  floorExpectation "hash_map_test"
+
 test "stdlib/hash_set.mdk executed >= 13 assertions" =
   floorExpectation "hash_set"
+
+test "stdlib/hash_set_test.mdk executed >= 4 assertions" =
+  floorExpectation "hash_set_test"
 
 test "stdlib/hex.mdk executed >= 17 assertions" = floorExpectation "hex"
 

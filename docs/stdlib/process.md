@@ -129,8 +129,10 @@ data ProcessError
 
 Why a process operation failed.
 
-Where an `Int` and a `String` are carried, they are the host's error
-number and its message.
+Where an `Int` and a `String` are carried, the `Int` is the host's error
+number (`0` when there is none) and the `String` names the step or host
+call that failed, such as `"clone3"`, `"waitid"` or `"child setup"`. It
+is not the host's message text: read the number for the reason.
 
 - `InvalidSpawn`: the options were refused before any child was created.
 - `SpawnFailed`: a step of the launch failed. A program that does not

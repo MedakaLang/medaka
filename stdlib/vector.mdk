@@ -361,16 +361,27 @@ foldRightGo f z0 arr i0 = go z0 i0
       | i < 0 = z
       | otherwise = go (f (arrayGetUnsafe i arr) z) (i - 1)
 
+foldUntilGo : (b -> a -> <e> ControlFlow b) -> b -> Array a -> Int -> <e> b
+foldUntilGo f z0 arr n = go z0 0
+  where
+    go z i
+      | i >= n = z
+      | otherwise = match f z (arrayGetUnsafe i arr)
+        Continue z' => go z' (i + 1)
+        Break r => r
+
 -- ── Instances ───────────────────────────────────────────────────────────
 
 {- | The `Foldable` methods visit the elements in order, so `toList`,
-   `length`, `sum`, `elem`, and `any` work on a vector.
+   `length`, `sum`, `elem`, and `any` work on a vector. A step that changes
+   the vector while `foldUntil` runs sees the change.
 
    > sum (fromList [1, 2, 3, 4])
    10 -}
 export impl Foldable Vector where
   fold f z (Vector backing len) = foldGo f z !backing 0 !len
   foldRight f z (Vector backing len) = foldRightGo f z !backing (!len - 1)
+  foldUntil f z (Vector backing len) = foldUntilGo f z !backing !len
   toList ma = elems ma
   isEmpty (Vector _ len) = !len == 0
   length (Vector _ len) = !len
