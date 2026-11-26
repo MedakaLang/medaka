@@ -1,5 +1,5 @@
 # META
-source_lines=568
+source_lines=560
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted doctest extraction + running.
@@ -312,7 +312,6 @@ blockWithFences c = (clLine c, "--") :: expandBlock c ++ [(clLine c, "--")]
 -- ppValue (VString s) = s); a smoke example stays raw.  Either way the binding
 -- is a unit function, `__dt_i__ () = rhs`, and every engine calls it.
 
-export
 synthName : Int -> String
 synthName i = "__dt_" ++ intToString i ++ "__"
 
@@ -322,8 +321,8 @@ synthSrc : Int -> Example -> String
 synthSrc i ex = synthSrcNamed (synthName i) ex
 
 -- Native probes give synthesized bindings a per-run name so target source
--- cannot capture them. The evaluator keeps `synthName` as its stable lookup
--- convention through the adapter above.
+-- cannot capture them.  The evaluator reads the parsed binding, which
+-- `buildSynthResults` renames to `synthBinderName`.
 export
 synthSrcNamed : String -> Example -> String
 synthSrcNamed name ex =
@@ -353,6 +352,10 @@ synthSrcNamed name ex =
 -- reads that table from `targetDecls`; `qualifyAliasRefsWith` applies it to
 -- the synth decl the same way `desugar` applies a module's own aliases to
 -- itself.
+--
+-- The parsed binder of example i is renamed to `synthBinderName i`, a name no
+-- module can declare, so a module's own `__dt_i__` neither collides with an
+-- example nor is read for it, by resolve or by the interpreter.
 export
 buildSynthResults : List Decl ->
   List Example ->
@@ -372,8 +375,20 @@ synthOne : List String -> Int -> Example -> Result String (List Decl)
 synthOne aliases i ex =
   let pad = repeat (exampleLine ex - 1) "\n"
   match parseLocatedResult (pad ++ synthSrc i ex)
-    Ok ds => Ok (desugar (qualifyAliasRefsWith aliases ds))
+    Ok ds =>
+      Ok (map (renameSynthBinder i) (desugar (qualifyAliasRefsWith aliases ds)))
     Err e => Err ("parse error: " ++ parseErrorMessage e)
+
+renameSynthBinder : Int -> Decl -> Decl
+renameSynthBinder i (DFunDef pub name ps body loc bid)
+  | name == synthName i = DFunDef pub (synthBinderName i) ps body loc bid
+renameSynthBinder _ d = d
+
+-- The `$` puts it out of every module's reach, as for desugar's generated
+-- binders.
+export
+synthBinderName : Int -> String
+synthBinderName i = "$dt$" ++ intToString i
 
 -- An example whose doctest line carries a message in [lineErrors] fails with
 -- that message instead of running: its binding is dropped from the decls every
@@ -394,10 +409,10 @@ withLineErrors lineErrors (ex :: rest) (sr :: srRest) =
     Err _ => sr
   here :: withLineErrors lineErrors rest srRest
 
--- The decls to actually elaborate/run: every example that parsed, concatenated
--- in order.  A failed example contributes NO decl (and so no `__dt_i__`
--- binding) — its outcome is reported straight from `synthResults` in
--- the per-example result builder, without ever reaching `lookupBinding`.
+-- The decls to resolve and elaborate: every example that parsed, concatenated
+-- in order.  A failed example contributes NO decl (and so no binding) — its
+-- outcome is reported straight from `synthResults` in the per-example result
+-- builder, without ever reaching `lookupBinding`.
 export
 buildSynthDecls : List (Result String (List Decl)) -> List Decl
 buildSynthDecls synthResults = concatOkDecls synthResults
@@ -406,29 +421,6 @@ concatOkDecls : List (Result String (List Decl)) -> List Decl
 concatOkDecls [] = []
 concatOkDecls ((Ok ds) :: rest) = ds ++ concatOkDecls rest
 concatOkDecls ((Err _) :: rest) = concatOkDecls rest
-
--- The decls resolve judges the examples by: `buildSynthDecls` with example i's
--- binder spelled `resolveBinderName i`, a name no module can declare, so a
--- module's own `__dt_i__` neither collides with an example nor is read for it.
-export
-resolveSynthDecls : List (Result String (List Decl)) -> List Decl
-resolveSynthDecls synthResults = resolveSynthGo 0 synthResults
-
-resolveSynthGo : Int -> List (Result String (List Decl)) -> List Decl
-resolveSynthGo _ [] = []
-resolveSynthGo i ((Ok ds) :: rest) =
-  map (renameSynthBinder i) ds ++ resolveSynthGo (i + 1) rest
-resolveSynthGo i ((Err _) :: rest) = resolveSynthGo (i + 1) rest
-
-renameSynthBinder : Int -> Decl -> Decl
-renameSynthBinder i (DFunDef pub name ps body loc bid)
-  | name == synthName i = DFunDef pub (resolveBinderName i) ps body loc bid
-renameSynthBinder _ d = d
-
--- The `$` puts it out of every module's reach, as for desugar's generated
--- binders.
-resolveBinderName : Int -> String
-resolveBinderName i = "$dt$" ++ intToString i
 
 -- ── Compare rendered results against expected ────────────────────────────────
 -- Stage 1 (make `medaka test` run natively): this seam must not take the raw
@@ -441,7 +433,7 @@ resolveBinderName i = "$dt$" ++ intToString i
 -- `examples`: Ok (the debug-rendered actual) or Err (that example's own
 -- run/lookup failure, e.g. "could not evaluate: <expr>"). A native engine
 -- implements this contract directly; the interpreter arm (test_cmd.mdk) is a
--- thin adapter over `lookupBinding (synthName i) env`, applying it to `()`.
+-- thin adapter over `lookupBinding (synthBinderName i) env`, applying it to `()`.
 
 export
 buildDetailsFrom : Result String (List (Result String String)) ->
@@ -660,7 +652,7 @@ isUse _ = False
 (DFunDef false "concatMapC" ((PCons (PVar "c") (PVar "rest"))) (EBinOp "++" (EIf (EApp (EVar "isBlockComment") (EVar "c")) (EApp (EVar "blockWithFences") (EVar "c")) (EListLit (EVar "c"))) (EApp (EVar "concatMapC") (EVar "rest"))))
 (DTypeSig false "blockWithFences" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))
 (DFunDef false "blockWithFences" ((PVar "c")) (EBinOp "::" (ETuple (EApp (EVar "clLine") (EVar "c")) (ELit (LString "--"))) (EBinOp "++" (EApp (EVar "expandBlock") (EVar "c")) (EListLit (ETuple (EApp (EVar "clLine") (EVar "c")) (ELit (LString "--")))))))
-(DTypeSig true "synthName" (TyFun (TyCon "Int") (TyCon "String")))
+(DTypeSig false "synthName" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "synthName" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "__dt_")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString "__"))))
 (DTypeSig true "synthSrc" (TyFun (TyCon "Int") (TyFun (TyCon "Example") (TyCon "String"))))
 (DFunDef false "synthSrc" ((PVar "i") (PVar "ex")) (EApp (EApp (EVar "synthSrcNamed") (EApp (EVar "synthName") (EVar "i"))) (EVar "ex")))
@@ -672,7 +664,12 @@ isUse _ = False
 (DFunDef false "buildSynthResultsGo" (PWild PWild (PList)) (EListLit))
 (DFunDef false "buildSynthResultsGo" ((PVar "aliases") (PVar "i") (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "synthOne") (EVar "aliases")) (EVar "i")) (EVar "ex")) (EApp (EApp (EApp (EVar "buildSynthResultsGo") (EVar "aliases")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig false "synthOne" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Example") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "synthOne" ((PVar "aliases") (PVar "i") (PVar "ex")) (EBlock (DoLet false false (PVar "pad") (EApp (EApp (EVar "repeat") (EBinOp "-" (EApp (EVar "exampleLine") (EVar "ex")) (ELit (LInt 1)))) (ELit (LString "\n")))) (DoExpr (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "pad") (EApp (EApp (EVar "synthSrc") (EVar "i")) (EVar "ex")))) (arm (PCon "Ok" (PVar "ds")) () (EApp (EVar "Ok") (EApp (EVar "desugar") (EApp (EApp (EVar "qualifyAliasRefsWith") (EVar "aliases")) (EVar "ds"))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "parse error: ")) (EApp (EVar "parseErrorMessage") (EVar "e")))))))))
+(DFunDef false "synthOne" ((PVar "aliases") (PVar "i") (PVar "ex")) (EBlock (DoLet false false (PVar "pad") (EApp (EApp (EVar "repeat") (EBinOp "-" (EApp (EVar "exampleLine") (EVar "ex")) (ELit (LInt 1)))) (ELit (LString "\n")))) (DoExpr (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "pad") (EApp (EApp (EVar "synthSrc") (EVar "i")) (EVar "ex")))) (arm (PCon "Ok" (PVar "ds")) () (EApp (EVar "Ok") (EApp (EApp (EVar "map") (EApp (EVar "renameSynthBinder") (EVar "i"))) (EApp (EVar "desugar") (EApp (EApp (EVar "qualifyAliasRefsWith") (EVar "aliases")) (EVar "ds")))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "parse error: ")) (EApp (EVar "parseErrorMessage") (EVar "e")))))))))
+(DTypeSig false "renameSynthBinder" (TyFun (TyCon "Int") (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "renameSynthBinder" ((PVar "i") (PCon "DFunDef" (PVar "pub") (PVar "name") (PVar "ps") (PVar "body") (PVar "loc") (PVar "bid"))) (EIf (EBinOp "==" (EVar "name") (EApp (EVar "synthName") (EVar "i"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EApp (EVar "synthBinderName") (EVar "i"))) (EVar "ps")) (EVar "body")) (EVar "loc")) (EVar "bid")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "renameSynthBinder" (PWild (PVar "d")) (EVar "d"))
+(DTypeSig true "synthBinderName" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "synthBinderName" ((PVar "i")) (EBinOp "++" (ELit (LString "$dt$")) (EApp (EVar "intToString") (EVar "i"))))
 (DTypeSig true "withLineErrors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "withLineErrors" (PWild (PList) PWild) (EListLit))
 (DFunDef false "withLineErrors" (PWild PWild (PList)) (EListLit))
@@ -683,17 +680,6 @@ isUse _ = False
 (DFunDef false "concatOkDecls" ((PList)) (EListLit))
 (DFunDef false "concatOkDecls" ((PCons (PCon "Ok" (PVar "ds")) (PVar "rest"))) (EBinOp "++" (EVar "ds") (EApp (EVar "concatOkDecls") (EVar "rest"))))
 (DFunDef false "concatOkDecls" ((PCons (PCon "Err" PWild) (PVar "rest"))) (EApp (EVar "concatOkDecls") (EVar "rest")))
-(DTypeSig true "resolveSynthDecls" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "resolveSynthDecls" ((PVar "synthResults")) (EApp (EApp (EVar "resolveSynthGo") (ELit (LInt 0))) (EVar "synthResults")))
-(DTypeSig false "resolveSynthGo" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "resolveSynthGo" (PWild (PList)) (EListLit))
-(DFunDef false "resolveSynthGo" ((PVar "i") (PCons (PCon "Ok" (PVar "ds")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "renameSynthBinder") (EVar "i"))) (EVar "ds")) (EApp (EApp (EVar "resolveSynthGo") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
-(DFunDef false "resolveSynthGo" ((PVar "i") (PCons (PCon "Err" PWild) (PVar "rest"))) (EApp (EApp (EVar "resolveSynthGo") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))
-(DTypeSig false "renameSynthBinder" (TyFun (TyCon "Int") (TyFun (TyCon "Decl") (TyCon "Decl"))))
-(DFunDef false "renameSynthBinder" ((PVar "i") (PCon "DFunDef" (PVar "pub") (PVar "name") (PVar "ps") (PVar "body") (PVar "loc") (PVar "bid"))) (EIf (EBinOp "==" (EVar "name") (EApp (EVar "synthName") (EVar "i"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EApp (EVar "resolveBinderName") (EVar "i"))) (EVar "ps")) (EVar "body")) (EVar "loc")) (EVar "bid")) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "renameSynthBinder" (PWild (PVar "d")) (EVar "d"))
-(DTypeSig false "resolveBinderName" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "resolveBinderName" ((PVar "i")) (EBinOp "++" (ELit (LString "$dt$")) (EApp (EVar "intToString") (EVar "i"))))
 (DTypeSig true "buildDetailsFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyCon "RunResult")))))
 (DFunDef false "buildDetailsFrom" ((PVar "renderedResult") (PVar "synthResults") (PVar "examples")) (EBlock (DoLet false false (PVar "details") (EApp (EApp (EApp (EVar "detailsGoFrom") (EVar "renderedResult")) (EVar "synthResults")) (EVar "examples"))) (DoLet false false (PVar "passed") (EApp (EApp (EVar "countResult") (EVar "isPass")) (EVar "details"))) (DoLet false false (PVar "failed") (EApp (EApp (EVar "countResult") (EVar "isFail")) (EVar "details"))) (DoLet false false (PVar "errors") (EApp (EApp (EVar "countResult") (EVar "isErrored")) (EVar "details"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (EApp (EVar "listLen") (EVar "examples"))) (EVar "passed")) (EVar "failed")) (EVar "errors")) (EVar "details")))))
 (DTypeSig false "detailsGoFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))))
@@ -832,7 +818,7 @@ isUse _ = False
 (DFunDef false "concatMapC" ((PCons (PVar "c") (PVar "rest"))) (EBinOp "++" (EIf (EApp (EVar "isBlockComment") (EVar "c")) (EApp (EVar "blockWithFences") (EVar "c")) (EListLit (EVar "c"))) (EApp (EVar "concatMapC") (EVar "rest"))))
 (DTypeSig false "blockWithFences" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))
 (DFunDef false "blockWithFences" ((PVar "c")) (EBinOp "::" (ETuple (EApp (EVar "clLine") (EVar "c")) (ELit (LString "--"))) (EBinOp "++" (EApp (EVar "expandBlock") (EVar "c")) (EListLit (ETuple (EApp (EVar "clLine") (EVar "c")) (ELit (LString "--")))))))
-(DTypeSig true "synthName" (TyFun (TyCon "Int") (TyCon "String")))
+(DTypeSig false "synthName" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "synthName" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "__dt_")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString "__"))))
 (DTypeSig true "synthSrc" (TyFun (TyCon "Int") (TyFun (TyCon "Example") (TyCon "String"))))
 (DFunDef false "synthSrc" ((PVar "i") (PVar "ex")) (EApp (EApp (EVar "synthSrcNamed") (EApp (EVar "synthName") (EVar "i"))) (EVar "ex")))
@@ -844,7 +830,12 @@ isUse _ = False
 (DFunDef false "buildSynthResultsGo" (PWild PWild (PList)) (EListLit))
 (DFunDef false "buildSynthResultsGo" ((PVar "aliases") (PVar "i") (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "synthOne") (EVar "aliases")) (EVar "i")) (EVar "ex")) (EApp (EApp (EApp (EVar "buildSynthResultsGo") (EVar "aliases")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig false "synthOne" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Example") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "synthOne" ((PVar "aliases") (PVar "i") (PVar "ex")) (EBlock (DoLet false false (PVar "pad") (EApp (EApp (EVar "repeat") (EBinOp "-" (EApp (EVar "exampleLine") (EVar "ex")) (ELit (LInt 1)))) (ELit (LString "\n")))) (DoExpr (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "pad") (EApp (EApp (EVar "synthSrc") (EVar "i")) (EVar "ex")))) (arm (PCon "Ok" (PVar "ds")) () (EApp (EVar "Ok") (EApp (EVar "desugar") (EApp (EApp (EVar "qualifyAliasRefsWith") (EVar "aliases")) (EVar "ds"))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "parse error: ")) (EApp (EVar "parseErrorMessage") (EVar "e")))))))))
+(DFunDef false "synthOne" ((PVar "aliases") (PVar "i") (PVar "ex")) (EBlock (DoLet false false (PVar "pad") (EApp (EApp (EVar "repeat") (EBinOp "-" (EApp (EVar "exampleLine") (EVar "ex")) (ELit (LInt 1)))) (ELit (LString "\n")))) (DoExpr (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "pad") (EApp (EApp (EVar "synthSrc") (EVar "i")) (EVar "ex")))) (arm (PCon "Ok" (PVar "ds")) () (EApp (EVar "Ok") (EApp (EApp (EMethodRef "map") (EApp (EVar "renameSynthBinder") (EVar "i"))) (EApp (EVar "desugar") (EApp (EApp (EVar "qualifyAliasRefsWith") (EVar "aliases")) (EVar "ds")))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "parse error: ")) (EApp (EVar "parseErrorMessage") (EVar "e")))))))))
+(DTypeSig false "renameSynthBinder" (TyFun (TyCon "Int") (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "renameSynthBinder" ((PVar "i") (PCon "DFunDef" (PVar "pub") (PVar "name") (PVar "ps") (PVar "body") (PVar "loc") (PVar "bid"))) (EIf (EBinOp "==" (EVar "name") (EApp (EVar "synthName") (EVar "i"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EApp (EVar "synthBinderName") (EVar "i"))) (EVar "ps")) (EVar "body")) (EVar "loc")) (EVar "bid")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "renameSynthBinder" (PWild (PVar "d")) (EVar "d"))
+(DTypeSig true "synthBinderName" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "synthBinderName" ((PVar "i")) (EBinOp "++" (ELit (LString "$dt$")) (EApp (EVar "intToString") (EVar "i"))))
 (DTypeSig true "withLineErrors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "withLineErrors" (PWild (PList) PWild) (EListLit))
 (DFunDef false "withLineErrors" (PWild PWild (PList)) (EListLit))
@@ -855,17 +846,6 @@ isUse _ = False
 (DFunDef false "concatOkDecls" ((PList)) (EListLit))
 (DFunDef false "concatOkDecls" ((PCons (PCon "Ok" (PVar "ds")) (PVar "rest"))) (EBinOp "++" (EVar "ds") (EApp (EVar "concatOkDecls") (EVar "rest"))))
 (DFunDef false "concatOkDecls" ((PCons (PCon "Err" PWild) (PVar "rest"))) (EApp (EVar "concatOkDecls") (EVar "rest")))
-(DTypeSig true "resolveSynthDecls" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "resolveSynthDecls" ((PVar "synthResults")) (EApp (EApp (EVar "resolveSynthGo") (ELit (LInt 0))) (EVar "synthResults")))
-(DTypeSig false "resolveSynthGo" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "resolveSynthGo" (PWild (PList)) (EListLit))
-(DFunDef false "resolveSynthGo" ((PVar "i") (PCons (PCon "Ok" (PVar "ds")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "renameSynthBinder") (EVar "i"))) (EVar "ds")) (EApp (EApp (EVar "resolveSynthGo") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
-(DFunDef false "resolveSynthGo" ((PVar "i") (PCons (PCon "Err" PWild) (PVar "rest"))) (EApp (EApp (EVar "resolveSynthGo") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))
-(DTypeSig false "renameSynthBinder" (TyFun (TyCon "Int") (TyFun (TyCon "Decl") (TyCon "Decl"))))
-(DFunDef false "renameSynthBinder" ((PVar "i") (PCon "DFunDef" (PVar "pub") (PVar "name") (PVar "ps") (PVar "body") (PVar "loc") (PVar "bid"))) (EIf (EBinOp "==" (EVar "name") (EApp (EVar "synthName") (EVar "i"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EApp (EVar "resolveBinderName") (EVar "i"))) (EVar "ps")) (EVar "body")) (EVar "loc")) (EVar "bid")) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "renameSynthBinder" (PWild (PVar "d")) (EVar "d"))
-(DTypeSig false "resolveBinderName" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "resolveBinderName" ((PVar "i")) (EBinOp "++" (ELit (LString "$dt$")) (EApp (EVar "intToString") (EVar "i"))))
 (DTypeSig true "buildDetailsFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyCon "RunResult")))))
 (DFunDef false "buildDetailsFrom" ((PVar "renderedResult") (PVar "synthResults") (PVar "examples")) (EBlock (DoLet false false (PVar "details") (EApp (EApp (EApp (EVar "detailsGoFrom") (EVar "renderedResult")) (EVar "synthResults")) (EVar "examples"))) (DoLet false false (PVar "passed") (EApp (EApp (EVar "countResult") (EVar "isPass")) (EVar "details"))) (DoLet false false (PVar "failed") (EApp (EApp (EVar "countResult") (EVar "isFail")) (EVar "details"))) (DoLet false false (PVar "errors") (EApp (EApp (EVar "countResult") (EVar "isErrored")) (EVar "details"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (EApp (EVar "listLen") (EVar "examples"))) (EVar "passed")) (EVar "failed")) (EVar "errors")) (EVar "details")))))
 (DTypeSig false "detailsGoFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))))

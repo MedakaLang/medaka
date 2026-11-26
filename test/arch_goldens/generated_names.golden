@@ -159,7 +159,7 @@ support.util fallthroughName "$fallthrough" unspellable	1
 tools.doc headArgName "_" spellable	1
 tools.doctest engineName "eval" spellable	1
 tools.doctest engineName "native" spellable	1
-tools.doctest resolveBinderName "$dt$" unspellable	1
+tools.doctest synthBinderName "$dt$" unspellable	1
 tools.doctest synthName "__dt_" spellable	1
 tools.doctest text "__dt_" text-level	1
 tools.gate_cmd binTokenPrefix "test/bin/" unspellable	1

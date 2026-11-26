@@ -11,7 +11,7 @@
    Runs under `medaka test --native`: it spawns the built binary and writes
    fixtures, neither of which the interpreter binds. -}
 
-import test_process.{medakaBin, boundedVerb, withScratchDir}
+import test_process.{medakaBin, boundedVerb, underRoot, withScratchDir}
 import test.{
   Expectation, expectAll, expectEach, expectTextContainsAll, fail, pass
 }
@@ -788,6 +788,35 @@ test "an exempt module is refused on resolve's errors, on both engines: vv, bare
     ),
   ])
 
+-- An exempt module that reads a stdlib name it does not import.
+hintFixtures : List (String, String)
+hintFixtures = [
+  (
+    "hint/exempt.mdk",
+    "import test.{expectEqual}\n\ng : List Int\ng = sort [1]\n\ntest \"t\" = expectEqual [1] g\n",
+  ),
+]
+
+test "an exempt module's unbound name is refused with `medaka check`'s import remedy: exempt, accumulator-append" = inTree
+  hintFixtures
+  (dir => expectEach [
+    (
+      "exempt: a stdlib name the module does not import",
+      refusedOnBoth "\{dir}/hint/exempt.mdk" [
+        "name error in",
+        "hint/exempt.mdk:4:4: unbound variable `sort`; add `import array.{sort}` or `import list.{sort}`",
+      ],
+    ),
+    (
+      "accumulator-append: a tracked exempt fixture that never imports `expectEqual`",
+      refusedOnBoth (underRoot
+        "test/lint_rule_fixtures/accumulator-append.mdk") [
+        "name error in",
+        "unbound variable `expectEqual`; add `import test.{expectEqual}`",
+      ],
+    ),
+  ])
+
 test "a doctest example is resolved in its module's own scope, on both engines: doc, vv2, unbound, priv" = inTree
   docScopeFixtures
   (dir => expectEach [
@@ -834,9 +863,11 @@ test "a doctest example is resolved in its module's own scope, on both engines: 
     ),
   ])
 
--- Modules that declare `__dt_0__`, the interpreter's name for a first example's
--- binding: `collide` beside an example that reads none of its names, and
--- `collide_bad` beside an example that reads a name nothing binds.
+-- Modules that declare `__dt_0__`, the spelling a first example's binding is
+-- synthesized under: `collide` and `collide2` beside an example that reads none
+-- of its names, and `collide_bad` beside an example that reads a name nothing
+-- binds.  `collide2`'s `__dt_0__` returns the example's expected text, so an
+-- engine that read it for the example would pass a wrong example.
 docCollideFixtures : List (String, String)
 docCollideFixtures = [
   (
@@ -844,23 +875,41 @@ docCollideFixtures = [
     "-- | Two.\n--\n-- > 1 + 1\n-- 2\nexport two : Int\ntwo = 2\n\n__dt_0__ : Int\n__dt_0__ = 0\n",
   ),
   (
+    "doc/collide2.mdk",
+    "-- | Two.\n--\n-- > 1 + 5\n-- 2\nexport two : Int\ntwo = 2\n\n__dt_0__ : Unit -> String\n__dt_0__ _ = \"2\"\n",
+  ),
+  (
     "doc/collide_bad.mdk",
     "-- | Two.\n--\n-- > nosuchName 1\n-- 2\nexport two : Int\ntwo = 2\n\n__dt_0__ : Int\n__dt_0__ = 0\n",
   ),
 ]
 
--- The interpreter still finds a module's own `__dt_0__` when it looks a sound
--- example up, so `collide` is judged on the native engine alone.
-test "a doctest example is resolved under a binder no module can declare: collide, collide_bad" = inTree
+test "a doctest example is resolved under a binder no module can declare: collide, collide2, collide_bad" = inTree
   docCollideFixtures
   (dir => expectEach [
     (
+      "collide: `medaka check` accepts the module, and `medaka test` agrees",
+      agreeCase "\{dir}/doc/collide.mdk",
+    ),
+    (
       "collide: the module's `__dt_0__` does not reject an example that never reads it",
-      gateCase
+      docCaseOnBoth
         "\{dir}/doc/collide.mdk"
-        []
         0
         ["ok   \{dir}/doc/collide.mdk:3: 1 + 1", "1/1 passed"]
+        docScopeUnwanted,
+    ),
+    (
+      "collide2: the example is judged by its own value, 6, never by the module's `__dt_0__`",
+      docCaseOnBoth
+        "\{dir}/doc/collide2.mdk"
+        1
+        [
+          "FAIL \{dir}/doc/collide2.mdk:3: 1 + 5",
+          "expected: 2",
+          "actual: 6",
+          "0/1 passed (1 failed, 0 errors)",
+        ]
         docScopeUnwanted,
     ),
     (

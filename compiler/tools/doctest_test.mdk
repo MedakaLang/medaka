@@ -4,11 +4,11 @@ import frontend.ast.{Decl(..)}
 import support.ordmap.{omEmpty, omInsert}
 import tools.doctest.{
   Example(..),
+  buildSynthDecls,
   buildSynthResults,
   extractExamples,
   exampleInput,
   exampleExpected,
-  resolveSynthDecls,
   synthSrc,
   synthSrcNamed,
   withLineErrors,
@@ -87,14 +87,14 @@ test "a line's message replaces that example's synth result, a parse error stays
   expectAll [
     expectErrContains "parse error: " parseFailure,
     expectEqual
-      [Err "name error: unbound variable `f`", Ok ["__dt_1__"], parseFailure]
+      [Err "name error: unbound variable `f`", Ok ["$dt$1"], parseFailure]
       (map synthVerdict (withLineErrors lineErrors examples synth)),
     expectEqual
       (map synthVerdict synth)
       (map synthVerdict (withLineErrors omEmpty examples synth)),
   ]
 
-test "resolve reads each example's binding under a name no module declares" =
+test "each example's binding is under a name no module declares" =
   let examples = [
     Example "f 1" (Some "1") 3,
     Example "h (" (Some "3") 5,
@@ -103,4 +103,4 @@ test "resolve reads each example's binding under a name no module declares" =
   let synth = buildSynthResults [] examples
   expectEqual
     (Ok ["$dt$0", "$dt$2"])
-    (synthVerdict (Ok (resolveSynthDecls synth)))
+    (synthVerdict (Ok (buildSynthDecls synth)))
