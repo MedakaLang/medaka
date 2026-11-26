@@ -4,26 +4,27 @@
    `lib.derive`, `lib.hkdf`, `crypto.hmac`, `crypto.sha256`, `lib.aead`,
    `lib.chacha20_poly1305`, `lib.chacha20`, `lib.aes_gcm`, `lib.ghash`,
    `lib.aes`, `lib.key_share`, `lib.x25519`, `lib.field25519`, `lib.p256`,
-   `lib.field_p256`, `lib.words` and `u32`, at `O0` and `O2`. `u64` is not audited: every function of an audited module is a
-   root of the division arm, and `u64.decimal` divides by a non-literal
-   radix. The probe taints a PRK, a salt and an X25519 private key share, and the
-   `Iv`, the `TrafficKey` of each `Aead` and the `MacKey` derived from the
-   PRK carry the taint. Both levels must be clean, every
-   taint line non-zero (the harness fails the audit otherwise), the
-   collector idle (`gc 0`), and the declassified outputs equal to the
-   library's in this process, the verdict bits 1 for the right bytes and 0
-   for a changed tag.
+   `lib.field_p256`, `lib.words` and `u32`, at `O0` and `O2`. `u64` is not
+   audited: every function of an audited module is a root of the division
+   arm, and `u64.decimal` divides by a non-literal radix. The probe taints a
+   PRK, a salt and an X25519 private key share, and the `Iv`, the `TrafficKey`
+   of each `Aead` and the `MacKey` derived from the PRK carry the taint. Both
+   levels must be clean, every taint line non-zero (the harness fails the
+   audit otherwise), the collector idle (`gc 0`), and the declassified outputs
+   equal to the library's in this process, the verdict bits 1 for the right
+   bytes and 0 for a changed tag.
 
    Mutants follow, each made in a scratch copy of `xcrypto/` and audited
    under the probe reduced to skip the ladder (`sharedSeeds` empty), since a
-   ladder is the slow part of an audit. In the xor of an `Iv` with a mask that `recordNonce` and `explicitNonce`
-   share: an `if` on the secret nonce byte, red at `O0`; a read of a two-element array at a secret
-   bit, red at `O0` and `O2`; and a `panic` guard that compares a secret nonce
-   byte with a constant, the class of a secret compare that guards a failure,
-   red at `O0` and `O2` whether or not any input meets the constant (memcheck
-   flags the comparison on a tainted byte, not its outcome). In
-   `lib.words.equalBit`, which every verdict ends in: a comparison that stops
-   at the first byte that differs.
+   ladder is the slow part of an audit. In the xor of an `Iv` with a mask that
+   `recordNonce` and `explicitNonce` share: an `if` on the secret nonce byte,
+   red at `O0`; a read of a two-element array at a secret bit, red at `O0` and
+   `O2`; and a `panic` guard that compares a secret nonce byte with a
+   constant, the class of a secret compare that guards a failure, red at `O0`
+   and `O2` whether or not any input meets the constant (memcheck flags the
+   comparison on a tainted byte, not its outcome). In `lib.words.equalBit`,
+   which every verdict ends in: a comparison that stops at the first byte that
+   differs.
 
    This row lives apart from `constant_time_test.mdk` so that file's run
    time does not grow with the ladder's. Runs natively: the audit spawns
@@ -146,6 +147,10 @@ sequenceLines p seq = do
     outLine "gcmnonce.\{intToString seq}" gcm,
   ]
 
+-- | The seeds of the shared secrets of the probe.
+sharedSeeds : List Int
+sharedSeeds = [4]
+
 -- | The seeds of the explicit parts of the probe.
 explicitSeeds : List Int
 explicitSeeds = [5, 6]
@@ -196,33 +201,35 @@ deriveOut = do
   nonces <- traverse (sequenceLines p) sequences
   explicits <- traverse (explicitLine p) explicitSeeds
   salt <- prkFromBytes (bytes 2 32)
-  sharedOut <- sharedLines salt 4
+  sharedOut <- traverse (sharedLines salt) sharedSeeds
   extracted <- expand (extractWith salt (bytes 5 40)) (infoOf 13) 32
   Ok
     (flatMap identity infos
       ++ flatMap identity nonces
       ++ explicits
       ++ flatMap (messageLines p) messageLengths
-      ++ sharedOut
+      ++ flatMap identity sharedOut
       ++ [outLine "extract" extracted])
 
--- | The taint lines: 8 per `info`, 4 per sequence number, 2 per explicit
--- part, 4 per message; for the shared secrets 1 for the X25519 verdict, 2 for
--- its public share, 2 for the X25519 extract and 2 for the P-256 extract
--- (the P-256 verdict has none: its key is public); and 2 for the plain extract.
+{- | The taint lines: 8 per `info`, 4 per sequence number, 2 per explicit
+   part, 4 per message, and 7 per seed of the shared secrets: 1 for the X25519
+   verdict, 2 for its public share, 2 for the X25519 extract and 2 for the
+   P-256 extract (the P-256 verdict has none: its key is public); and 2 for
+   the plain extract. -}
 taintLineCount : Int
 taintLineCount =
   8 * length infoLengths
     + 4 * length sequences
     + 2 * length explicitSeeds
     + 4 * length messageLengths
-    + 9
+    + 7 * length sharedSeeds
+    + 2
 
 {- | The probe ran the four expanders over each `info`, `recordNonce` over
-   each sequence number, `mac` and `macCheck` over each message, and
-   `shared` of each group into `extractShared`, under a tainted PRK, salt and
-   X25519 private key share. Both levels are clean, every taint line is non-zero, the collector
-   did not run, and the declassified outputs equal the library's. -}
+   each sequence number, `mac` and `macCheck` over each message, and `shared`
+   of each group into `extractShared`, under a tainted PRK, salt and X25519
+   private key share. Both levels are clean, every taint line is non-zero, the
+   collector did not run, and the declassified outputs equal the library's. -}
 test "Derive: the expanders, recordNonce, mac, the verdicts and extractWith over tainted secrets are clean at O0 and O2" =
   primitiveRow "Derive" (deriveProbe ()) deriveOut (Ok taintLineCount)
 
