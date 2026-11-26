@@ -41,11 +41,11 @@ section named `[project]`: the keys that manifest holds (`allow-internal`,
 
 | Section | Key | Value | Read by | Effect |
 |---|---|---|---|---|
-| `[package]` | `name` | string | `packageNameOf`, `compiler/driver/package_graph.mdk:140` | Names the package in a load error. It is not an identity: a dependency's key is chosen by the project that declares it |
+| `[package]` | `name` | string | `packageNameOf`, `compiler/driver/package_graph.mdk:146` | Names the package in a load error. It is not an identity: a dependency's key is chosen by the project that declares it |
 | `[package]` | `version` | string | none | Not consulted. `compiler/support/manifest.mdk:43` has an accessor with no caller |
 | `[package]` | `entry` | string | none | Not consulted by any verb. `compiler/support/manifest.mdk:54` has an accessor with no caller |
 | `[workspace]` | `members` | array of strings | none | Not consulted. `compiler/support/manifest.mdk:66` has an accessor with no caller |
-| `[dependencies]` | `<name>` | a path string, or a git source string `git+<url>#<commit>` | `scanDeps`, `compiler/driver/package_graph.mdk:157` | Declares a dependency; see the next section |
+| `[dependencies]` | `<name>` | a path string, or a git source string `git+<url>#<commit>` | `scanDeps`, `compiler/driver/package_graph.mdk:163` | Declares a dependency; see the next section |
 | `[foreign-libraries]` | `<lib>` | search directory string, possibly `""` | `collectLibs`, `compiler/driver/loader.mdk:282` | Libraries `medaka build` links; see below |
 | `[target]` | `profile` | string naming a target profile | `targetProfile`, `compiler/support/manifest.mdk:86` | The profile `check`, `run`, `build` and the language server typecheck under, unless `--target` is given |
 | `[lint]` | `internal` | the bare token `true` | `scanLintInternal`, `compiler/driver/loader.mdk:1741` | Turns on the linter's internal-scope rules for every file of the project |
@@ -99,8 +99,14 @@ Header spelling matters to the scanners. `[dependencies]` is recognised after
 trimming the line, cutting a `#` comment and trimming inside the brackets, so
 `[dependencies] # note` and `[ dependencies ]` are the section.
 `[dependencies.extra]`, `[[dependencies]]`, `["dependencies"]` and a key
-`dependencies` or `dependencies.extra` before any header are faults (see "What the
-reader accepts"). The other
+`dependencies` or `dependencies.extra` before any header are faults, and so is every
+quoted or spaced spelling of them: a header or key whose text, with its single quotes,
+double quotes and spaces removed, is `dependencies` or starts with `dependencies.` and
+is not the plain `[dependencies]` (`[["dependencies"]]`, `['dependencies'.json5]`,
+`"dependencies".json5 = "../json5"`; see "What the reader accepts"). A byte order mark
+at the start of the manifest is skipped, so `[dependencies]` on the first line after
+one is the section. A key named `dependencies` inside another section, such as
+`[package]`, is that section's key and is not read. The other
 scanners do not trim inside the brackets: `[ package ]` is not `[package]`.
 `[foreign-libraries]` must be the whole trimmed line; a trailing comment on its
 header is not cut.
@@ -123,11 +129,11 @@ A package is the directory of a manifest. The entry's package is the directory o
 the nearest manifest above the entry file; its dependencies are the lines of its
 `[dependencies]`; a dependency's own dependencies are the lines of its manifest in
 turn. The set of packages of one load is every package reachable through those
-lines (`packageGraphOf`, `compiler/driver/package_graph.mdk:694`).
+lines (`packageGraphOf`, `compiler/driver/package_graph.mdk:721`).
 
 ### What the reader accepts
 
-The scanner of this section is `scanDeps` (`compiler/driver/package_graph.mdk:157`).
+The scanner of this section is `scanDeps` (`compiler/driver/package_graph.mdk:163`).
 A line it cannot mean is a manifest fault at that line, on every verb, and never a
 guess:
 
@@ -138,13 +144,17 @@ guess:
   fault at that header, whatever lines follow it. The other TOML spellings of the same
   table are faults too, so that no dependency is silently ignored: the headers
   `[[dependencies]]` and `["dependencies"]`, and a key `dependencies` or
-  `dependencies.json5` before any header (`dependencies = { json5 = "../json5" }`).
+  `dependencies.json5` before any header (`dependencies = { json5 = "../json5" }`),
+  each also with quotes round a segment or spaces round the dots and brackets
+  (`"dependencies".json5 = "../json5"`, `['dependencies' . 'json5']`).
   A fault is at the header or the line, and the line under such a header is not read.
 - The key is the text before the first `=`, trimmed. It is one import segment: an
   identifier, a letter or `_` followed by letters, digits, `_` and `'`. So
   `a.b = "../x"` and `json-5 = "../x"` are faults. A quoted key such as
   `"json5" = "../x"`, though TOML reads it as `json5`, is a fault too: a name has one
-  spelling, the bare one.
+  spelling, the bare one. A line with no key (` = "../x"`) or with no `=` names
+  nothing, so no name of it can shadow a module or directory or be replaced by the root
+  manifest: only its form is a fault.
 - The value must start with a double quote and ends at the closing quote. A `#` comment
   after the closing quote is ignored, and a `#` inside the quotes is part of the value,
   which is how a git source keeps its commit. A value that is not a double-quoted
@@ -194,8 +204,8 @@ Another spelling of the section: `dependencies.json5 = "../json5"` on line 1, be
 ./medaka.toml:1: `dependencies.json5 = "../json5"` is a TOML spelling of the dependencies that is not read: only the lines of the `[dependencies]` section are. Write each dependency there: `json5 = "../json5"`, or `json5 = "git+https://host/repo#<commit>"` with the commit's full 40-digit hex id.
 ```
 
-`dependencies = { json5 = "../json5" }`, `[[dependencies]]` and `["dependencies"]` read
-the same with their own text, and `name` in place of `json5` in the example, since the
+`dependencies = { json5 = "../json5" }`, `[[dependencies]]` and `["dependencies"]`, and
+their quoted spellings, read the same with their own text, and `name` in place of `json5` in the example, since the
 line names no dependency.
 
 When the project also has a directory or module of the name `json5`, the key is a
@@ -243,12 +253,12 @@ as it reads a path dependency:
 in. It is the first that applies of `$MEDAKA_CACHE_DIR` (used as given; a relative path
 is read from the working directory), `$XDG_CACHE_HOME/medaka` and `$HOME/.cache/medaka`
 (`cacheRootOf`, `compiler/support/path.mdk`; `packageCacheRoot`,
-`compiler/driver/package_graph.mdk:365`, adds `pkg`). `<repo>` is the last segment of the
+`compiler/driver/package_graph.mdk:385`, adds `pkg`). `<repo>` is the last segment of the
 URL's path, or the segment before it when the last is `.git` (a working copy's
 repository, `file:///src/json5/.git` gives `json5`), with a trailing `.git` dropped, each
 character outside `A-Z a-z 0-9 . _ -`
 replaced by `_`, and a `_` put in front of a name that would be empty or all dots
-(`gitCacheEntry`, `compiler/driver/package_graph.mdk:340`). It is never the key the
+(`gitCacheEntry`, `compiler/driver/package_graph.mdk:360`). It is never the key the
 manifest uses for the dependency, and an entry never leaves `<cache>/pkg`. The entry
 holds the repository's files at that commit and nothing else: it has no `.git`, and a
 symlink of the repository is a plain file holding the link's target text, so that an
@@ -366,7 +376,9 @@ the dirty state it stamps. `<path>` is a file or a
 directory in the project and defaults to the working directory. It names the project
 in any spelling: from a subdirectory of the project, `medaka fetch`, `medaka fetch .`,
 `medaka fetch ../..` and `medaka fetch <absolute directory>` find the same manifest and
-fetch the same entries (the target is made absolute before the manifest is looked for).
+fetch the same entries (the target is made absolute before the manifest is looked for;
+for a file, the directory it is written in is, so a symlinked source file is looked for
+where `check` looks, in the project of its own directory).
 
 It reads the project's package graph, fetches the entries the graph lacks, and reads the
 graph again, because a fetched package may declare git lines of its own, until none is
@@ -380,6 +392,13 @@ directory that holds no entry. A repository's symlinks are checked out as plain 
 `medaka fetch` made in the meantime counts as fetched. A commit that is not the tip of
 any branch can be fetched when the server hands out a commit by its id; otherwise
 `medaka fetch` fetches every branch and tag and looks for the commit there.
+A commit whose tree is empty makes an entry that holds nothing, which the graph reads
+as not fetched. `medaka fetch` fetches no entry twice in a run, so it says so and exits 1
+(text from a scratch repository with one `git commit --allow-empty`):
+
+```
+medaka fetch: could not fetch `json5`: commit <commit> of file://<dir>/json5: the commit's tree is empty, so there is nothing to put in the cache
+```
 
 It fetches nothing the graph rejects. When the graph has any fault other than a missing
 entry (two sources for one name, a missing directory, a source that is not valid), it
@@ -438,7 +457,7 @@ The other refusals are one line each: `medaka fetch: unrecognized flag '--zzz' (
 ### What a module may import
 
 A module's imports resolve against its own package alone (`contextOf` and
-`resolveImport`, `compiler/driver/package_graph.mdk:1007` and `:1058`):
+`resolveImport`, `compiler/driver/package_graph.mdk:1036` and `:1087`):
 
 - a module of the entry's package sees its own root first, then the load's search
   roots (the directory of the entry file, the project root, the stdlib last), and
@@ -524,7 +543,7 @@ holds for every package, and the load is accepted (probe `proottie`: `alpha`'s o
 `gamma` line is replaced by `app`'s). The choice is said. Every requirement the entry
 manifest replaced is printed as one note, at the manifest line of the package that
 required it, naming the line that replaced it (`rootOverrides`,
-`compiler/driver/package_graph.mdk:973`):
+`compiler/driver/package_graph.mdk:1002`):
 
 ```
 proottie/app/../alpha/medaka.toml:6: note: dependency `gamma` of `alpha` (`proottie/app/../alpha/../gamma1`) is replaced by the root manifest's `gamma = "../gamma2"` (proottie/app/medaka.toml:7).
@@ -688,8 +707,8 @@ reads through `stdlib/toml.mdk` and is imported by `profile_select.mdk` alone.
 | Reader | Reads |
 |---|---|
 | `compiler/driver/package_graph.mdk:99` `findManifestDir` | the existence of the file: the project root |
-| `compiler/driver/package_graph.mdk:123` `readDepLines`, `:156` `scanDeps` | `[dependencies]` |
-| `compiler/driver/package_graph.mdk:137` `readPackageName`, `:139` `packageNameOf` | `[package] name` |
+| `compiler/driver/package_graph.mdk:123` `readDepLines`, `:163` `scanDeps` | `[dependencies]` |
+| `compiler/driver/package_graph.mdk:138` `readPackageName`, `:146` `packageNameOf` | `[package] name` |
 | `compiler/driver/loader.mdk:311` `readForeignLibs`, `:282` `collectLibs` | `[foreign-libraries]` |
 | `compiler/driver/loader.mdk:1653` `manifestAllowsInternal`, `:1673` `scanAllowInternal` | `allow-internal` |
 | `compiler/driver/loader.mdk:1699` `manifestSiteRoot`, `:1708` `scanSiteRoot` | `site-root` |

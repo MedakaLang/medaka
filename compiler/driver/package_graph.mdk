@@ -128,14 +128,20 @@ readDepLines dir = withManifest dir [] (depLinesOf (packageCacheRoot ()) dir)
 -- comment, on its own line or after a value, is ignored; a quoted value ends
 -- at its closing quote.
 depLinesOf : Option String -> String -> String -> List DepLine
-depLinesOf cache dir src = scanDeps cache dir (manifestPath dir) (splitNl src)
+depLinesOf cache dir src =
+  scanDeps cache dir (manifestPath dir) (splitNl (withoutBom src))
 
 -- The `name` of `<dir>/medaka.toml`'s `[package]` section, if it has one.  A
 -- scanner like `readDepLines`, not `support.manifest.packageName`: this module
 -- may not import `toml`, which would join the closure of every loader import.
 export
 readPackageName : String -> <IO> Option String
-readPackageName dir = withManifest dir None (src => packageNameOf (splitNl src))
+readPackageName dir =
+  withManifest dir None (src => packageNameOf (splitNl (withoutBom src)))
+
+-- A manifest's text without the byte order mark an editor may put first.
+withoutBom : String -> String
+withoutBom src = optionOr src (Str.stripPrefix "﻿" src)
 
 packageNameOf : List String -> Option String
 packageNameOf srcLines = go False srcLines
@@ -208,46 +214,60 @@ data Header =
 
 headerOf : String -> Header
 headerOf code =
-  if startsWith "[[" code then arrayHeaderOf code else tableHeaderOf code
+  if startsWith "[[" (squeezed code) then
+    arrayHeaderOf code
+  else
+    tableHeaderOf code
 
 -- The header `[[<inner>]]`: an array of tables, which the dependencies never
 -- are.
 arrayHeaderOf : String -> Header
 arrayHeaderOf code =
-  match Str.stripSuffix "]]" (stringSlice 2 (stringLength code) code)
-    Some inner => match depsKeyName (Str.trimAscii inner)
+  match (Str.stripSuffix
+    "]]"
+    (stringSlice 2 (stringLength (squeezed code)) (squeezed code)))
+    Some inner => match depsKeyName inner
       Some name => DepSpelling name
       None => OtherHeader
     None => OtherHeader
 
+-- The header `[<inner>]`: the section when [inner] is `dependencies` between
+-- spaces, a spelling of it when it only is once its quotes and spaces are gone.
 tableHeaderOf : String -> Header
 tableHeaderOf code =
   match Str.stripSuffix "]" (stringSlice 1 (stringLength code) code)
     None => OtherHeader
     Some inner =>
-      let name = Str.trimAscii inner
-      if name == "dependencies" then
+      if Str.trimAscii inner == "dependencies" then
         DepsHeader
-      else if name == "\"dependencies\"" || name == "'dependencies'" then
-        DepSpelling "dependencies"
-      else match Str.stripPrefix "dependencies" name
+      else match Str.stripPrefix "dependencies" (squeezed inner)
         None => OtherHeader
-        Some rest => match Str.stripPrefix "." (Str.trimAscii rest)
+        Some "" => DepSpelling "dependencies"
+        Some rest => match Str.stripPrefix "." rest
           None => OtherHeader
-          Some key => DepTableHeader (Str.trimAscii key)
+          Some key => DepTableHeader key
 
 -- The dependency name a key spells when it is `dependencies` or
--- `dependencies.<name>`: `dependencies` for the first, which names no
--- dependency.
+-- `dependencies.<name>`, whatever its quotes and spaces: `dependencies` for
+-- the first, which names no dependency.
 depsKeyName : String -> Option String
 depsKeyName key = do
-  rest <- Str.stripPrefix "dependencies" key
-  match Str.trimAscii rest
+  rest <- Str.stripPrefix "dependencies" (squeezed key)
+  match rest
     "" => Some "dependencies"
     dotted => do
       name <- Str.stripPrefix "." dotted
-      let bare = bareKey (Str.trimAscii name)
-      Some (if bare == "" then "dependencies" else bare)
+      Some (if name == "" then "dependencies" else name)
+
+-- [s] without its quotes and spaces, so that `"dependencies" . 'json5'` and
+-- `dependencies.json5` are one key path.
+squeezed : String -> String
+squeezed s =
+  s
+    |> Str.toChars
+    |> toList
+    |> filter (c => c /= '"' && c /= '\'' && c /= ' ' && c /= '\t')
+    |> Str.fromChars
 
 -- A key without the quotes of a TOML quoted key: the name a quoted key means.
 bareKey : String -> String
@@ -573,7 +593,8 @@ lineFact : Option String ->
   DepLine ->
   <IO> LineFact
 lineFact cachePkg dir rootDir stdlib l =
-  let shadows = shadowedBy dir rootDir stdlib l.dlName
+  let shadows =
+    if guessesName l then None else shadowedBy dir rootDir stdlib l.dlName
   match (l.dlSource, cachePkg)
     (BadSource _, _) => unplaced l shadows
     (GitSource _ _, None) => unplaced l shadows
@@ -593,6 +614,12 @@ lineFact cachePkg dir rootDir stdlib l =
         lfOnDisk = onDisk,
         lfShadows = shadows,
       }
+
+-- Whether a line's name is no name its author wrote: an empty key, or the
+-- whole of a line with no `=`.  Such a line is judged by its form alone, as
+-- nothing it says can shadow or be replaced.
+guessesName : DepLine -> Bool
+guessesName l = l.dlName == "" || l.dlSource == BadSource NoEquals
 
 unplaced : DepLine -> Option Shadowed -> LineFact
 unplaced l shadows = LineFact {
@@ -757,7 +784,9 @@ newTargets seen cs = filter (c => not (omHasKey c seen)) cs
 -- Whether [lf] of package [c] was replaced by the entry manifest's line.
 replaced : Facts -> OrdMap LineFact -> String -> LineFact -> Bool
 replaced facts choice c lf =
-  c /= facts.fRootCanon && omHasKey lf.lfLine.dlName choice
+  c /= facts.fRootCanon
+    && not (guessesName lf.lfLine)
+    && omHasKey lf.lfLine.dlName choice
 
 -- The faults of single lines, package by package in reach order.  A line the
 -- entry manifest replaced is not judged; [clashing] holds the names a

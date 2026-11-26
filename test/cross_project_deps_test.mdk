@@ -1024,6 +1024,93 @@ test "forms: spaces inside the section header's brackets are the same section" =
           "check"))),
   ]
 
+-- The quoted spellings of the same keys and headers are the same faults.
+test "forms: a quoted spelling of the dependencies is a fault at its line" = expectAll
+  [
+    formRejectedIn
+      "\"dependencies\" = { json5 = \"../json5\" }\n\n[package]\nname = \"app\"\n"
+      1
+      (spellingFault "\"dependencies\" = { json5 = \"../json5\" }" "name"),
+    formRejectedIn
+      "\"dependencies\".json5 = \"../json5\"\n\n[package]\nname = \"app\"\n"
+      1
+      (spellingFault "\"dependencies\".json5 = \"../json5\"" "json5"),
+    formRejected
+      "[[\"dependencies\"]]\njson5 = \"../json5\"\n"
+      4
+      (spellingFault "[[\"dependencies\"]]" "name"),
+    formRejected
+      "['dependencies'.json5]\npath = \"../json5\"\n"
+      4
+      "`['dependencies'.json5]` declares dependency `json5` as a table, and a dependency is one line of the `[dependencies]` section. Write it there: `json5 = \"../json5\"`, or `json5 = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id.",
+    formRejected
+      "[\"dependencies\".json5]\npath = \"../json5\"\n"
+      4
+      "`[\"dependencies\".json5]` declares dependency `json5` as a table, and a dependency is one line of the `[dependencies]` section. Write it there: `json5 = \"../json5\"`, or `json5 = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id.",
+  ]
+
+-- A byte order mark is not part of the first line: `[dependencies]` after it is
+-- the section, which a directory `json5` of the project then shadows.
+test "forms: a byte order mark before the section header is skipped" =
+  let section = "﻿[dependencies]\njson5 = \"../json5\"\n"
+  expectAll [
+    labelFail
+      "no json5 of its own"
+      (withScratchDir (dir => needs (formProjectOf dir section False) (entry =>
+        let env = fetchEnv "\{dir}/cache"
+        expectAll [
+          labelFail "run" (runPrints env entry "json5-dep"),
+          labelFail "build" (builtPrints env entry "json5-dep"),
+        ]))),
+    labelFail
+      "a json5 of its own"
+      (withScratchDir (dir => needs (formProjectOf dir section True) (entry =>
+        rejectsOn
+          (fetchEnv "\{dir}/cache")
+          [
+            "\{dir}/app/medaka.toml:2: dependency `json5` has the name of the directory `\{dir}/app/json5` of this package",
+          ]
+          entry
+          "check"))),
+  ]
+
+-- Keys of the package section that are called `dependencies` declare nothing.
+test "forms: a package key named dependencies is not a spelling of the dependencies" = withScratchDir
+  (dir =>
+    let manifest =
+      "[package]\nname = \"app\"\ndependencies = \"x\"\n\"dependencies\" = \"y\"\n\n[dependencies]\njson5 = \"../json5\"\n"
+    needs (formProjectOf dir manifest False) (entry =>
+      let env = fetchEnv "\{dir}/cache"
+      expectAll [
+        labelFail "run" (runPrints env entry "json5-dep"),
+        labelFail "build" (builtPrints env entry "json5-dep"),
+      ]))
+
+-- A line with no key, or with no `=`, names nothing, so only its form is
+-- faulted: the directory `<dir>/` that an empty name would "shadow" is not said.
+test "forms: a line with no name is faulted by its form alone" = expectAll [
+  formRejected
+    "[dependencies]\n = \"../json5\"\n"
+    5
+    "dependency name `` is not one import segment",
+  formRejected
+    "[dependencies]\nnot a dependency\n"
+    5
+    "the line `not a dependency` of the `[dependencies]` section has no `=`",
+  withScratchDir (dir => needs (formProject
+    dir
+    "[dependencies]\n = \"../json5\"\n"
+    False) (entry =>
+    exitsOne
+      (fetchEnv "\{dir}/cache")
+      "check \{entry}"
+      ["check", entry]
+      (out =>
+        labelFail
+          "no shadow"
+          (expectEqual False (contains "has the name of the directory" out))))),
+]
+
 -- Neither commit is in the cache: the two-roots fault is found without them,
 -- and neither line is reported as not fetched.
 test "sources: one name at two commits is rejected before either is fetched" =
@@ -2112,3 +2199,73 @@ test "fetch: only medaka fetch runs a networked git" = withScratchDir (dir =>
           "check, run and build succeed"
           (expectEqual ["exit 0", "exit 0", "exit 0"] (map exitText runs)),
       ]))))))
+
+-- A commit whose tree is empty leaves an empty directory, which the graph reads
+-- as not fetched; `fetch` says so once and does not fetch it again.
+test "fetch: a commit with an empty tree is a fault, fetched once" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (putFiles "\{dir}/json5" []) (_ => needs (gitIn "\{dir}/json5" [
+      "init", "-q"
+    ]) (_ => needs (gitIn "\{dir}/json5" [
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "empty",
+    ]) (_ => needs (gitIn "\{dir}/json5" [
+      "rev-parse", "HEAD"
+    ]) (c => needs (appOn dir "json5" c) (entry => needs (shimIn
+      dir
+      "calls") (shim =>
+      let (shimEnv, log) = shim
+      match runMedakaWith (fetchEnv cache ++ shimEnv) ["fetch", entry]
+        Err e => fail "could not run `medaka fetch`: \{e}"
+        Ok (code, out) =>
+          if code /= 1 then
+            exitFailure 1 "fetch \{entry}" code out
+          else
+            expectAll [
+              labelFail
+                "the fault"
+                (expectTextContainsAll
+                  [
+                    "could not fetch `json5`: commit \{c} of file://\{dir}/json5: the commit's tree is empty, so there is nothing to put in the cache",
+                  ]
+                  out),
+              labelFail
+                "said once"
+                (expectEqual 1 (count (contains "tree is empty") (lines out))),
+              labelFail "fetch calls" (expectEqual 1 (fetchCalls log)),
+            ])))))))
+
+-- `lnk.mdk` is a symlink to a file of another project: the project of a source
+-- file is that of the directory it is written in, as for `check`.
+test "fetch: a symlinked source file is looked for in the directory it is written in" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (json5At dir "fetched-value") (c => needs (appOn
+      dir
+      "json5"
+      c) (_ => needs (putFiles "\{dir}/other" [
+      ("medaka.toml", "[package]\nname = \"other\"\n"),
+      ("main.mdk", "main = 1\n"),
+    ]) (_ => needs (spawnOut "ln" [
+      "-s",
+      "../other/main.mdk",
+      "\{dir}/app/lnk.mdk",
+    ]) (_ => match runFrom dir (fetchEnv cache) ["fetch", "app/lnk.mdk"]
+      Err e => fail "could not run `medaka fetch`: \{e}"
+      Ok (code, out) =>
+        if code /= 0 then
+          fail
+            "medaka fetch app/lnk.mdk: exit \{intToString code}: \{debug out}"
+        else
+          expectAll [
+            labelFail
+              "fetched"
+              (expectTextContainsAll ["fetched 1 into \{cache}/pkg"] out),
+            labelFail
+              "entry"
+              (expectEqual True (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
+          ])))))

@@ -19,9 +19,9 @@ import driver.loader.{
 import driver.package_graph.{
   DepLine(..), DepSource(..), PackageError(..), entryFetched, packageCacheRoot
 }
-import list.{partition}
+import list.{partition, zip}
 import string.{trimAscii}
-import support.path.{dirOf}
+import support.path.{baseOf, dirOf}
 
 -- Fetch every git entry the project of [target] needs, [stdlibDir] being the
 -- stdlib root the project is judged against.  [target] is a file or directory
@@ -41,33 +41,53 @@ fetchProject stdlibDir target = match statFile target
     ePutStrLn "medaka fetch: \{target}: no such file or directory"
     1
   Ok (_, isDir, _, _) =>
-    let path = canonicalizePath target
-    let entry = if isDir then "\{path}/medaka.toml" else path
+    let entry =
+      if isDir then
+        "\{canonicalizePath target}/medaka.toml"
+      else
+        inRealDir target
     rounds entry (targetSearchRoots stdlibDir entry)
+
+-- The file [target] with the directory it is in made canonical and the file's
+-- own name kept, so that a symlinked source file is looked for in the project
+-- of the directory it is written in, as `check` looks.
+inRealDir : String -> <IO> String
+inRealDir target =
+  let dir = canonicalizePath (if dirOf target == "" then "/" else dirOf target)
+  if dir == "/" then "/\{baseOf target}" else "\{dir}/\{baseOf target}"
 
 -- Read the graph, fetch what it lacks, and read it again until it lacks
 -- nothing.  A graph with a fault other than a missing entry is printed whole
--- and nothing is fetched into it.
+-- and nothing is fetched into it.  An entry this run made that the graph still
+-- finds missing is a commit with an empty tree, which no second fetch fills.
 rounds : String -> List String -> <IO> Int
-rounds entry roots = go 0
+rounds entry roots = go 0 []
   where
-    -- [done] is the number of entries made so far.
-    go done = match packageFaultsOf entry roots
+    -- [done] is the number of entries made so far, [made] their directories.
+    go done made = match packageFaultsOf entry roots
       None => finished done
       Some (LoadPackages errs notes) => match partition isNotFetched errs
-        (missing@(_ :: _), []) => fetchAll missing done
+        (missing@(_ :: _), []) =>
+          match (filter
+            (l => any (== l.dlRoot) made)
+            (flatMap notFetchedLine missing))
+            [] => fetchAll missing done made
+            empty =>
+              each (l => ePutStrLn (emptyTreeFault l)) empty
+              1
         _ =>
           ePutStrLn (loadErrorMessage (LoadPackages errs notes))
           1
       Some other =>
         ePutStrLn (loadErrorMessage other)
         1
-    fetchAll missing done =
+    fetchAll missing done made =
       if gitPresent () then
-        let results = map fetchLine (flatMap notFetchedLine missing)
-        let fresh = fold (n r => n + madeOne r) 0 results
+        let lines = flatMap notFetchedLine missing
+        let results = map fetchLine lines
+        let fresh = flatMap madeRoot (zip lines results)
         match flatMap failureOf results
-          [] => go (done + fresh)
+          [] => go (done + length fresh) (fresh ++ made)
           failures =>
             each ePutStrLn failures
             reportRemaining entry roots
@@ -84,9 +104,18 @@ notFetchedLine : PackageError -> List DepLine
 notFetchedLine (NotFetched l) = [l]
 notFetchedLine _ = []
 
-madeOne : Result String Fetched -> Int
-madeOne (Ok Made) = 1
-madeOne _ = 0
+-- The directory of the entry a fetch of [l] made, if it did.
+madeRoot : (DepLine, Result String Fetched) -> List String
+madeRoot (l, Ok Made) = [l.dlRoot]
+madeRoot _ = []
+
+-- What `fetch` says of a line whose entry it made and the graph still reads as
+-- missing: an empty directory is how the graph reads a tree of nothing.
+emptyTreeFault : DepLine -> String
+emptyTreeFault l =
+  fetchFault
+    l
+    "the commit's tree is empty, so there is nothing to put in the cache"
 
 failureOf : Result String Fetched -> List String
 failureOf (Err msg) = [msg]
@@ -125,6 +154,13 @@ data Pin = Pin { pinUrl : String, pinCommit : String, pinEntry : String }
 -- because another fetch made it first.
 data Fetched = Made | AlreadyThere
 
+-- The fault of a fetch of [l] that came to nothing, for the reason [why].
+fetchFault : DepLine -> String -> String
+fetchFault l why = match l.dlSource
+  GitSource url commit =>
+    "medaka fetch: could not fetch `\{l.dlName}`: commit \{commit} of \{url}: \{why}"
+  _ => "medaka fetch: could not fetch `\{l.dlName}`: \{why}"
+
 -- `Ok` with what the fetch did to the entry of [l], `Err` with what to tell the
 -- user.
 fetchLine : DepLine -> <IO> Result String Fetched
@@ -137,9 +173,7 @@ fetchLine l = match (l.dlSource, packageCacheRoot ())
       pinEntry = l.dlRoot,
     }
       Ok made => Ok made
-      Err why =>
-        Err
-          "medaka fetch: could not fetch `\{l.dlName}`: commit \{commit} of \{url}: \{why}"
+      Err why => Err (fetchFault l why)
   _ =>
     Err "medaka fetch: `\{l.dlName}` is not a git source with a cache directory"
 
