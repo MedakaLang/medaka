@@ -1,0 +1,5 @@
+-- L3 sentence 4 (#4953): one declaration reached by two paths, then a wildcard hop, is
+-- one binding; `foo 1` is 2 on every verb
+import lib.hub2.{foo}
+
+main = println (foo 1)

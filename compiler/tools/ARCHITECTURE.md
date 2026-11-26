@@ -41,7 +41,7 @@ set of entries (#4141).
 | `run_args.mdk` | Run prefix flags, engine selection, and program argument boundary | `runEngine`, `runArgvFilter`, `runTargetFlag`, `runFlagGiven` |
 | `run_finish.mdk` | Checked program execution and diagnostic-envelope completion | `finishRun` |
 | `vm_report.mdk` | Pre-rendered VM runtime diagnostic templates | `VmReportSpec`, `VmReport`, `prepareVmReport` |
-| `vm_run.mdk` | Closed bytecode compilation and execution of checked run trees | `PreparedVm`, `compilePreparedVm`, `prepareExecutedVm`, `runPreparedVm`, `runExecutedVm`, `runScalarObject` |
+| `vm_run.mdk` | Bytecode compilation and execution of checked run trees, closed or linked against the package in the binary | `PreparedVm`, `compilePreparedVm`, `prepareExecutedVm`, `prepareLinkedVm`, `runPreparedVm`, `runExecutedVm`, `runVmProgram`, `VmLinkPolicy`, `runScalarObject` |
 | `repl.mdk` | The self-hosted REPL | REPL loop |
 | `new_cmd.mdk` | `medaka new`: project scaffolding | `newProject` |
 | `fetch_cmd.mdk` | `medaka fetch`: fills the package cache with the git entries a project's graph lacks | `runFetch` |

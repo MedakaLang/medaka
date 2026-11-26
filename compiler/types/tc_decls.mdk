@@ -253,10 +253,9 @@ declEnvAccOf : GraphCtx -> List DeclEnvModule -> DeclEnvAcc -> DeclEnvAcc
 declEnvAccOf _gctx [] a = a
 declEnvAccOf gctx (m :: rest) a =
   -- #1675: BOTH definer projections come out of ONE fold.  They are derived from
-  -- the same uncollapsed row list -- `deDefiners` keeps the first row per name,
-  -- `deAmbigValues` records the names where keeping the first was a CHOICE between
-  -- two definitions -- so computing them apart would walk `modulePubDefiners` twice
-  -- and let the two disagree.
+  -- the same row list -- `deDefiners` keeps every distinct declaration per name,
+  -- `deAmbigValues` records the names that carry two of them -- so computing them
+  -- apart would walk `modulePubDefiners` twice and let the two disagree.
   let definers = declEnvDefinerIndex a.daDefiners a.daAmbig [m]
   declEnvAccOf gctx rest DeclEnvAcc {
     daOrdIndex = declEnvOrdIndex a.daOrdIndex [m],
@@ -2681,15 +2680,40 @@ declEnvDefinerIndex : OrdMap (List (String, (String, String))) ->
 declEnvDefinerIndex acc amb [] = (acc, amb)
 declEnvDefinerIndex acc amb (m :: rest) =
   let rows = modulePubDefiners acc m.demId m.demDecls
+  let grouped = groupDefinerPairs omEmpty rows
   declEnvDefinerIndex
-    (omInsert m.demId (firstRowPerName omEmpty rows) acc)
-    (omInsert m.demId (ambiguousExportRows m.demId rows) amb)
+    (omInsert m.demId (settledDefinerRows m.demId grouped rows) acc)
+    (omInsert m.demId (ambiguousExportRows m.demId grouped) amb)
     rest
 
+-- A module's table: every DISTINCT declaration each name carries, names in
+-- first-occurrence order, each name's declarations in first-occurrence order.  So the
+-- first row per name is the one a first-match reader always read, and a name with two
+-- declarations keeps both, which the next hop's `ambiguousExportRows` has to see: a
+-- wildcard hop copies this table, and a table holding one row per name made two
+-- declarations one at the second hop.  Duplicates go, which keeps a branching
+-- wildcard DAG from making the table Fibonacci-sized: each module re-exporting its two
+-- predecessors would otherwise carry |rows(k-1)| + |rows(k-2)| rows, while the distinct
+-- declarations are only the handful the graph declares.
+settledDefinerRows : String ->
+  OrdMap (List (String, String)) ->
+  List (String, (String, String)) ->
+  List (String, (String, String))
+settledDefinerRows mid grouped rows =
+  flatMap
+    (r =>
+      map (p => (fst r, p)) (settledPairs mid (definerPairsOf (fst r) grouped)))
+    (firstRowPerName omEmpty rows)
+
+-- A module's own declaration settles its name (see `ambiguousExportRows`), so what it
+-- carries under that name is not part of its surface.
+settledPairs : String -> List (String, String) -> List (String, String)
+settledPairs mid pairs = match filterList (p => fst p == mid) pairs
+  [] => pairs
+  own => own
+
 -- ── #1675: which of a module's exported VALUE names have more than one denotation ──
--- `firstRowPerName` above keeps the first row per name, and for a module's OWN
--- declarations plus a single re-export that is a projection, not a choice.  For a
--- re-export HUB — `export import lib.pa.{g}` and `export import lib.pb.{g}` in one
+-- For a re-export HUB — `export import lib.pa.{g}` and `export import lib.pb.{g}` in one
 -- module — the two rows name two DIFFERENT definitions, and keeping the first is a
 -- silent verdict decided by the order of two `export import` lines.  This records
 -- exactly those names so an IMPORTER of the hub can reject them (`reportAmbiguousImport`);
@@ -2708,16 +2732,14 @@ declEnvDefinerIndex acc amb (m :: rest) =
 -- value shadow) already decide it that way, and a hub that both declares `g` and
 -- re-exports someone else's `g` must keep meaning its own.
 --
--- Grouped through an `OrdMap` rather than a per-name rescan: `rows` is the UNCOLLAPSED
--- list, which for a wildcard re-export is the whole of its dependency's export table,
--- and RUN-XMOD-066 records what a quadratic over that costs on
+-- Grouped through an `OrdMap` rather than a per-name rescan: the grouped rows are the
+-- UNCOLLAPSED list, which for a wildcard re-export is the whole of its dependency's
+-- export table, and RUN-XMOD-066 records what a quadratic over that costs on
 -- `diff_compiler_perf_scaling.sh`'s 400-module `modules` chain.
 ambiguousExportRows : String ->
-  List (String, (String, String)) ->
+  OrdMap (List (String, String)) ->
   List (String, List String)
-ambiguousExportRows mid rows =
-  let grouped = groupDefinerPairs omEmpty rows
-  ambigRowsOf mid grouped (omKeys grouped)
+ambiguousExportRows mid grouped = ambigRowsOf mid grouped (omKeys grouped)
 
 groupDefinerPairs : OrdMap (List (String, String)) ->
   List (String, (String, String)) ->
@@ -2752,17 +2774,12 @@ definerPairsOf n grouped = match omLookup n grouped
   Some ps => ps
   None => []
 
--- keep the FIRST row per local spelling and drop the rest.  This is not a shortcut, it is
--- what every reader of these rows already does: `resolveMemberRows` takes `lookupAssoc`'s
--- first hit, `importDefinersOf` drops a wildcard row whose name is already spoken for, and
--- the three refs the rows land in are read first-match.  So collapsing here is
--- observationally identical AND it is what keeps the TABLE from being exponential: a
--- wildcard re-export takes its dependency's rows WHOLESALE (`importFormRows`' `None` arm),
--- so a module re-exporting two predecessors carries |rows(k-1)| + |rows(k-2)| — Fibonacci
--- in chain depth — even though the DISTINCT names are only ever the handful the graph
--- actually declares.  Measured on the round-3 breaker's own branching corpus (F4, K=26,
--- `check`, min of 3 interleaved rounds): 8.23 s without this line, 6.56 s with it, against
--- a 6.49 s base.
+-- The FIRST row per local spelling, in first-occurrence order: the row a first-match
+-- reader takes (`resolveMemberRows` takes `lookupAssoc`'s first hit, `importDefinersOf`
+-- drops a wildcard row whose name is already spoken for, and the three refs the rows
+-- land in are read first-match).  It orders the names of a table; it never stands for
+-- the table, which keeps every distinct declaration a name carries
+-- (`settledDefinerRows`).
 firstRowPerName : OrdMap Unit ->
   List (String, (String, String)) ->
   List (String, (String, String))
@@ -2823,8 +2840,17 @@ importerDefiners gctx importer depId =
 reexportDefinersOf : OrdMap (List (String, (String, String))) ->
   UsePath ->
   List (String, (String, String))
+-- The rows [path] re-exports.  A member list selects by name, so the source's rows are
+-- grouped per name first: naming `foo` carries every declaration `foo` has there, not
+-- its first.
 reexportDefinersOf before path =
-  importFormRows path (definersIn before (useModId path))
+  let rows = definersIn before (useModId path)
+  let grouped = groupDefinerPairs omEmpty rows
+  let byName =
+    map
+      (r => (fst r, definerPairsOf (fst r) grouped))
+      (firstRowPerName omEmpty rows)
+  flatMap (g => map (p => (fst g, p)) (snd g)) (importFormRows path byName)
 
 -- `declTopFnNames` restricted to the EXPORTED bindings — what a wildcard import can
 -- actually bind.  A private binding must not enter the definer map: it is unreachable

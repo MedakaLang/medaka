@@ -328,6 +328,7 @@ import types.tc_state.{
   wMark,
 }
 import types.tc_env.{
+  addIfaceRows,
   aliasOwnAt,
   aliasUniverseAt,
   boundNames,
@@ -343,14 +344,15 @@ import types.tc_env.{
   ieRowsAll,
   ieRowTriple,
   ifaceMethodNames,
+  ifaceNamedMethodRows,
   ifaceTabKey,
-  importedBindings,
   instRefMid,
   instRefSeq,
   methodExportsIndex,
   namesToSet,
   ordOfIndex,
   publicDataDecls,
+  reexportedMethodNames,
 }
 import types.tc_diag_text.{
   prependConflict,
@@ -1139,7 +1141,9 @@ renameAliasedMethods : List Decl ->
   (OrdMap (List (String, String)), List (String, List Decl))
 renameAliasedMethods coreDecls modules =
   let coreEntry = ("core", declMethodNames coreDecls)
-  let methodsPerMid = coreEntry :: methodsPerMidGo [coreEntry] modules
+  let coreIfaces = addIfaceRows "core" coreDecls omEmpty
+  let methodsPerMid =
+    coreEntry :: methodsPerMidGo [coreEntry] coreIfaces modules
   let admitted =
     omFromPairs
       (map
@@ -1186,28 +1190,16 @@ synthesizedAdmissions mm (_ :: rest) = synthesizedAdmissions mm rest
 -- user-module chain (b defines `area`; c re-exports it; main imports `area as surface`
 -- → run prints 16, build fails), and on `import list.{filter as f}` once
 -- `export import core.{filter}` began re-exporting at all.
+-- [ifaces] folds each module's interface rows beside, for `export import m.{I}`.
 methodsPerMidGo : List (String, List String) ->
+  OrdMap (List (String, List String)) ->
   List (String, List Decl) ->
   List (String, List String)
-methodsPerMidGo _ [] = []
-methodsPerMidGo acc ((mid, decls) :: rest) =
-  let names = declMethodNames decls ++ reexportedMethodNames acc decls
+methodsPerMidGo _ _ [] = []
+methodsPerMidGo acc ifaces ((mid, decls) :: rest) =
+  let names = declMethodNames decls ++ reexportedMethodNames acc ifaces decls
   let entry = (mid, aliasMethodNames decls names)
-  entry :: methodsPerMidGo (entry :: acc) rest
-
--- method names a module re-exports via `export import src.{…}` (`DUse True`), taken
--- from `acc` — the dependency's already-folded method set.
-reexportedMethodNames : List (String, List String) -> List Decl -> List String
-reexportedMethodNames acc ds =
-  flatMap (reexportedMethodsOf acc) (pubUsePaths ds)
-
-reexportedMethodsOf : List (String, List String) -> UsePath -> List String
-reexportedMethodsOf acc path = match lookupAssoc (useModId path) acc
-  None => []
-  Some srcMethods => match importedBindings path
-    -- `export import src.*` re-exports every one of src's methods
-    None => srcMethods
-    Some bs => filterList (n => contains n srcMethods) (map fst bs)
+  entry :: methodsPerMidGo (entry :: acc) (addIfaceRows mid decls ifaces) rest
 
 -- Only a MODULE alias is rewritten before inference (`deAliasMethodImports`).  A
 -- member alias reaches inference as written, so `import m.{mth as loc}` binds `loc`
@@ -1451,8 +1443,8 @@ coreRenameScheme coreV m = match useMemberAlias m
 -- `DUse True` is threaded, so a plain `import` never leaks the importer's names
 -- downstream.  Transitivity is automatic: pubV accumulates these and is carried
 -- forward as depEnv, so a second `export import` hop re-resolves against the enriched
--- pubV.  Methods need no special case — the source module's pubV already holds the
--- method scheme (exportedValueNames includes DInterface method names).
+-- pubV.  A method the list names only through its interface is no row of the source,
+-- so it comes from the method tables by identity (`ifaceNamedMethodRows`).
 --
 -- `core` is the one source that is NOT in depEnv: it is the implicit prelude, so its
 -- schemes go into `baseSeed`, not into the per-module dep chain.  It is therefore
@@ -1465,24 +1457,28 @@ coreRenameScheme coreV m = match useMemberAlias m
 -- [pathsOf] picks the use paths that bind: `pubUsePaths` for a module's own
 -- re-exports, `plainUsePaths` for the plain imports its test sibling sees as the
 -- module's own names (`frontend.visibility.FullView`).
-reexportSeed : (List Decl -> List UsePath) ->
+reexportSeed : GraphCtx ->
   List (String, a) ->
   List Decl ->
   List (String, List (String, a)) ->
+  (List Decl -> List UsePath) ->
   List (String, a)
-reexportSeed pathsOf coreV decls depEnv =
-  flatMap (reexportSeedOf coreV depEnv) (pathsOf decls)
+reexportSeed gctx coreV decls depEnv pathsOf =
+  flatMap (reexportSeedOf gctx coreV depEnv) (pathsOf decls)
 
-reexportSeedOf : List (String, a) ->
+reexportSeedOf : GraphCtx ->
+  List (String, a) ->
   List (String, List (String, a)) ->
   UsePath ->
   List (String, a)
-reexportSeedOf coreV depEnv path =
+reexportSeedOf gctx coreV depEnv path =
   let depId = useModId path
   let src = if depId == "core" then Some coreV else lookupAssoc depId depEnv
   match src
     None => []
-    Some depSchemes => importFormSchemes depEnv path depSchemes
+    Some depSchemes =>
+      importFormSchemes depEnv path depSchemes
+        ++ ifaceNamedMethodRows gctx coreV depEnv path
 
 foldModules : FoldPlan e acc ->
   Option (ModuleServe e) ->
@@ -1536,14 +1532,14 @@ workModules plan serve (depEnv, privEnv) oracleAcc accAll done prev ((mid, prog)
           let (done3, policy) = after next own priv ((mid, extra) :: done)
           (own, priv, done3, Some policy, next)
         _ => (own, priv, (mid, extra) :: done, serve, next)
+  let carried = reexportSeed prev.mcGraph plan.fpCoreV prog depEnv
   workModules
     plan
     serve2
     (
-      (mid, own ++ reexportSeed pubUsePaths plan.fpCoreV prog depEnv) :: depEnv,
+      (mid, own ++ carried pubUsePaths) :: depEnv,
       if isSubject prev mid then
-        (mid, priv ++ reexportSeed plainUsePaths plan.fpCoreV prog depEnv)
-          :: privEnv
+        (mid, priv ++ carried plainUsePaths) :: privEnv
       else
         privEnv,
     )

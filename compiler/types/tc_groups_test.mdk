@@ -134,6 +134,10 @@ test "allEVars sees through lambdas, conditionals and tuples" = expectAll [
 test "an expression that mentions nothing has no references" =
   expectEqual [] (allEVars (ELit (LInt 3)))
 
+-- The names every declaration of [src] reads that no binder inside it binds.
+refsOf : String -> List String
+refsOf src = flatMap declRefNames (parse src)
+
 test "declRefNames reads the body of a function, an impl method and an interface default" =
   let decls =
     parse
@@ -146,8 +150,70 @@ impl Sz Int where
 f x = used x
 """
   expectEqual
-    [["base", "x"], ["other", "n"], ["used", "x"]]
+    [["base"], ["other"], ["used"]]
     (filter (r => not (isEmpty r)) (map declRefNames decls))
+
+test "a clause, impl method, interface default or prop parameter is no reference" = expectAll
+  [
+    expectEqual [] (refsOf "f g = g + 1"),
+    expectEqual [] (refsOf """
+impl Sz Int where
+  sz g = g + 1
+"""),
+    expectEqual
+      []
+      (refsOf """
+interface Sz a where
+  sz : a -> Int
+  sz g = g + 1
+"""),
+    expectEqual [] (refsOf "prop \"p\" (g : Int) = g + 1"),
+  ]
+
+test "a where, let, lambda, match-arm, guard or do binder is no reference" = expectAll
+  [
+    expectEqual [] (refsOf """
+f x = x + g
+  where
+    g = 1
+"""),
+    expectEqual [] (refsOf """
+f x =
+  let g = x
+  g + 1
+"""),
+    expectEqual [] (refsOf "f = (g => g + 1)"),
+    expectEqual [] (refsOf """
+f x = match x
+  Some g => g + 1
+  None => 0
+"""),
+    expectEqual [] (refsOf """
+f x
+  | Some g <- x = g + 1
+"""),
+    expectEqual ["src", "sink"] (refsOf """
+f = do
+  g <- src
+  sink g
+"""),
+  ]
+
+test "a use of the name outside every binder is still a reference" = expectAll [
+  expectEqual ["g"] (refsOf "f x = g x"),
+  expectEqual ["g"] (refsOf "f g = g\nh = g"),
+  expectEqual ["g"] (refsOf "f = (g => g) g"),
+  expectEqual ["g"] (refsOf """
+f x = match x
+  Some g => g
+  None => g
+"""),
+  expectEqual ["g"] (refsOf """
+f x = g + h
+  where
+    h = 1
+"""),
+]
 
 test "a declaration that holds no expression has no references" =
   expectEqual

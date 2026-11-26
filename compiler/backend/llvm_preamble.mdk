@@ -382,6 +382,7 @@ runtimeDecls = [
   fn "void" "mdk_sleep_ms" ["i64"],
   fn "i64" "mdk_alloc_bytes" ["i64"],
   fn "i64" "mdk_vm_load_object" ["i64", "i64"],
+  fn "i64" "mdk_vm_package_interface" ["i64"],
   fn "i64" "mdk_vm_run_int" ["i64", "i64"],
   fn "i64" "mdk_vm_run_scalar" ["i64", "i64", "i64"],
   fn "i64" "mdk_vm_execute_reported" [

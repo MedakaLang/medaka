@@ -55,5 +55,5 @@ types.tc_stamp UseMember	1
 types.tc_state DUse	1
 types.tc_types DUse	2
 types.tc_unify DUse	5
-types.typecheck DUse	17
+types.typecheck DUse	16
 types.typecheck UseMember	6

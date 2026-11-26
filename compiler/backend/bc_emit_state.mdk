@@ -56,6 +56,7 @@ public export data EmitState = EmitState {
   methods : Ref (M.Map (String, String) MethodLayout),
   staticMethods : Ref (M.Map (String, String) StaticMethod),
   receivers : Ref (M.Map String (String, Int, Int)),
+  nativeSites : Ref (M.Map String (Loc -> Int)),
 }
 public export data FunctionEmit = FunctionEmit {
   unit : FunctionUnit,
@@ -89,6 +90,7 @@ newState () =
     (Ref 1)
     (Ref [])
     (Ref 0)
+    (Ref empty)
     (Ref empty)
     (Ref empty)
     (Ref empty)

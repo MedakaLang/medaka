@@ -1,0 +1,7 @@
+export import lib.d.*
+
+export interface Mine a where
+  pick : a -> Int
+
+export impl Mine Int where
+  pick n = n + 1000

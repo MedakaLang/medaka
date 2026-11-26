@@ -14,14 +14,17 @@ import backend.bc_native_exports.{
   classifyLibraryBindings, LibraryLinks(..), HeldInBytecode, libraryTypeNames
 }
 import backend.bc_object.{
-  BytecodeObject, FunctionCode, Reference(..), encodeObject
+  BytecodeObject, FunctionCode, Reference(..), SiteFile(..), encodeObject
 }
 import backend.bc_validate.{validateObject}
 import backend.emit_plan.{buildEmitPlan, buildEmitPlanWithIdentity}
-import backend.package_identity.{PackageIdentity(..), renderIdentityDefect}
-import backend.package_interface.{
-  PackageInterface(..), interfaceDigest, missingExports
+import backend.package_identity.{
+  PackageIdentity(..), IdentityPlan(..), renderIdentityDefect, packageFileMark
 }
+import backend.package_interface.{
+  PackageInterface(..), interfaceDigest, missingExports, decodeInterface
+}
+import tools.stdlib_fingerprint.{stdlibFingerprint}
 import backend.package_plan.{planPackage, PackagePlan(..), PackageInstance(..)}
 import backend.emit_target.{Backend(..)}
 import backend.dispatch_reach.{reachClosedProgram}
@@ -30,7 +33,9 @@ import frontend.ast.{Decl, externDecls}
 import types.program_facts.{ProgramFacts(..), withSymbolOrigins}
 import types.private_mangle.{mangleUnitsEvFor}
 import types.capability_manifest.{ManifestRequirement}
-import ir.core_ir_lower.{lowerProgramEmitChecked, wholeProgramConfig}
+import ir.core_ir_lower.{
+  lowerProgramEmitChecked, wholeProgramConfig, indexTwinNames
+}
 import ir.core_pass.{PassConfig, defaultPassConfig}
 import ir.core_ir.{
   CProgram(..), CBind(..), CImplEntry(..), DeclFacts, originModule,
@@ -39,8 +44,8 @@ import ir.core_ir.{
 import support.ordmap.{omKeys, omFromNames, omEmpty, omHasKey}
 import ir.dce.{dceFilter, valueRoots}
 import bytes as B
-import string.{join, startsWith}
-import list.{lookup, partitionResults}
+import string.{join, startsWith, replaceAll, stripPrefix}
+import list.{lookup, partitionResults, nub}
 import tools.vm_report.{VmReportSpec, prepareVmReport}
 
 export
@@ -214,9 +219,14 @@ prepareLinkedVm pkg fingerprint stdlibRoot paths outputs runtime facts (core, un
     _ <- refuseOtherSources pkg fingerprint
     let (modules, executedFacts, owner) =
       executedUnits paths outputs facts core unstamped
-    _ <- refuseShadowingModules pkg stdlibRoot paths modules
+    _ <- refuseShadowingModules pkg stdlibRoot paths (map fst modules)
     let program =
-      lowerPreparedVm defaultPassConfig owner executedFacts core modules
+      lowerPreparedVm
+        { defaultPassConfig | noInline = indexTwinNames }
+        owner
+        executedFacts
+        core
+        modules
     let domain = runtimeDomain (externDecls runtime)
     let libs = pkg.modules
     let links =
@@ -261,9 +271,18 @@ prepareLinkedVm pkg fingerprint stdlibRoot paths outputs runtime facts (core, un
       Ok ()
     else
       Err "the object holds \{frames} library impl frames"
+    identity <- mapErr
+      (_ => "internal: the refusals gate passed an invalid planned identity")
+      plan.identity
+    let siteFiles = linkedSiteFiles stdlibRoot pkg.identity identity
     let object = { emitted |
       package = Some (interfaceDigest pkg),
-      needs = filter (m => elem m ("core" :: map fst modules)) libs,
+      needs =
+        needsInProgramOrder
+          libs
+          (map (row => row.module) plan.globalInit.moduleOrder)
+          ("core" :: map fst modules),
+      siteFiles = siteFiles,
     }
     _ <- mapErr display (validateObject object)
     entry <- entryIndex owner declared object.functions
@@ -277,6 +296,23 @@ prepareLinkedVm pkg fingerprint stdlibRoot paths outputs runtime facts (core, un
         held = links.held,
       },
     )
+
+-- The file table a loader joins to its binary's own: each file of the package
+-- under the root the program was lowered against (the path `medaka build`
+-- prints; the package names a file by `packageFileMark` and its path below
+-- the root), then each file the program adds to the package's.
+export
+linkedSiteFiles : String -> PackageIdentity -> IdentityPlan -> List SiteFile
+linkedSiteFiles stdlibRoot pkg plan =
+  map
+      ((name, id) => SiteFile id "\{stdlibRoot}/\{belowPrefix name}")
+      (M.entries pkg.files)
+    ++ flatMap
+      ((name, id) => if omHasKey name pkg.files then [] else [SiteFile id name])
+      (M.entries plan.files)
+
+belowPrefix : String -> String
+belowPrefix name = optionOr name (stripPrefix packageFileMark name)
 
 -- The program's library bodies are lowered from the stdlib sources that hash to
 -- [fingerprint]; constructor ordinals and layouts are derived from them again
@@ -296,9 +332,9 @@ refuseOtherSources pkg fingerprint =
 refuseShadowingModules : PackageInterface ->
   String ->
   List (String, String) ->
-  List (String, List Decl) ->
+  List String ->
   Result String Unit
-refuseShadowingModules pkg stdlibRoot paths modules =
+refuseShadowingModules pkg stdlibRoot paths ids =
   let shadows =
     filter
       (mid =>
@@ -307,7 +343,7 @@ refuseShadowingModules pkg stdlibRoot paths modules =
             (optionOr
               False
               (map (startsWith "\{stdlibRoot}/") (lookup mid paths))))
-      (map fst modules)
+      ids
   match shadows
     [] => Ok ()
     mid :: _ =>
@@ -370,18 +406,219 @@ runExecutedVm : List (String, String) ->
   <IO> Result String Unit
 runExecutedVm paths reporting arguments outputs runtime facts trees = do
   prepared <- prepareExecutedVm paths outputs runtime facts trees
-  match reporting
-    None => runPreparedVm arguments prepared
-    Some spec =>
-      let report = prepareVmReport spec prepared.object.sites
-      vmExecuteReported
-        (B.lendByteBlockUnsafe prepared.bytes)
-        arguments
-        prepared.entry
-        report.entries
-        report.fallback
-        report.envelope
-        report.clean
+  runPreparedReporting reporting arguments prepared
+
+runPreparedReporting : Option VmReportSpec ->
+  List String ->
+  PreparedVm ->
+  <IO> Result String Unit
+runPreparedReporting None arguments prepared = runPreparedVm arguments prepared
+runPreparedReporting (Some spec) arguments prepared =
+  let report = prepareVmReport spec prepared.object.sites
+  vmExecuteReported
+    (B.lendByteBlockUnsafe prepared.bytes)
+    arguments
+    prepared.entry
+    report.entries
+    report.fallback
+    report.envelope
+    report.clean
+
+-- The library modules a program loads, in the order the program itself
+-- initialises them (`medaka build`'s order, every module its plan places), then
+-- any loaded library module the plan does not place, in package order. The
+-- object's `needs` carries this order and the loader keeps it, so an
+-- initialiser runs after the modules it reads exactly as in a native program.
+export
+needsInProgramOrder : List String -> List String -> List String -> List String
+needsInProgramOrder libs programOrder loaded =
+  let wanted = names => filter (m => elem m libs && elem m loaded) names
+  let placed = nub (wanted programOrder)
+  placed ++ filter (m => not (elem m placed)) (wanted libs)
+
+-- How `run --engine vm` treats the package linked into this binary:
+-- `MEDAKA_VM_LINK` is `auto` (the default: link when the package applies and no
+-- `--json` report is asked for, else run the closed object), `require` (a
+-- package that does not apply, or a `--json` report, is refused) or `closed`
+-- (never link).
+public export data VmLinkPolicy =
+  | LinkAuto
+  | LinkRequire
+  | LinkClosed
+  deriving (Eq, Debug)
+
+export
+parseVmLinkPolicy : String -> Result String VmLinkPolicy
+parseVmLinkPolicy "" = Ok LinkAuto
+parseVmLinkPolicy "auto" = Ok LinkAuto
+parseVmLinkPolicy "require" = Ok LinkRequire
+parseVmLinkPolicy "closed" = Ok LinkClosed
+parseVmLinkPolicy other =
+  Err "MEDAKA_VM_LINK=\{other}: expected auto, require or closed"
+
+export
+vmLinkPolicy : Unit -> <IO> Result String VmLinkPolicy
+vmLinkPolicy _ = parseVmLinkPolicy (optionOr "" (getEnv "MEDAKA_VM_LINK"))
+
+-- Whether the package in this binary applies to the program: it was built from
+-- the stdlib sources the program is lowered from ([fingerprint], read under
+-- [stdlibRoot]), and no program module takes a package module's id unless it
+-- was read from that root. `Err` names the reason it does not apply.
+export
+packageApplies : Option PackageInterface ->
+  String ->
+  String ->
+  List (String, String) ->
+  List String ->
+  Result String Unit
+packageApplies None _ _ _ _ = Err "this binary carries no package"
+packageApplies (Some pkg) fingerprint stdlibRoot paths ids = do
+  _ <- refuseOtherSources pkg fingerprint
+  refuseShadowingModules pkg stdlibRoot paths ids
+
+-- The path a program takes: against the package, as the closed object (with
+-- the reason the package was not used) or not at all.
+public export data VmPath =
+  | ViaPackage
+  | ViaClosed String
+  | Refused String
+  deriving (Eq, Debug)
+
+-- The path for [policy] when the package's applicability is [applicable] and
+-- [reported] says a `--json` report was asked for. The report names each
+-- trap's file and range from the object's own sites, which only the closed
+-- object carries for library code, so a report is never run against the
+-- package.
+export
+vmPathFor : VmLinkPolicy -> Bool -> Result String Unit -> VmPath
+vmPathFor LinkClosed _ _ = ViaClosed "MEDAKA_VM_LINK=closed"
+vmPathFor LinkAuto True _ = ViaClosed jsonReportReason
+vmPathFor LinkRequire True _ =
+  Refused "MEDAKA_VM_LINK=require: \{jsonReportReason}"
+vmPathFor _ False (Ok _) = ViaPackage
+vmPathFor LinkRequire False (Err reason) =
+  Refused "MEDAKA_VM_LINK=require: the package does not apply: \{reason}"
+vmPathFor LinkAuto False (Err reason) = ViaClosed reason
+
+jsonReportReason : String
+jsonReportReason =
+  "a --json report names the closed object's sites, so the package is not used"
+
+-- What `MEDAKA_VM_LINK_REPORT` is told about one run: the counts of a program
+-- linked against the package, or why it ran closed or was refused.
+public export data LinkReport =
+  | ReportLinked LinkCounts
+  | ReportClosed String
+  | ReportRefused String
+
+-- The one line `MEDAKA_VM_LINK_REPORT` receives.
+export
+linkReportLine : LinkReport -> String
+linkReportLine (ReportLinked counts) =
+  linkReportCounts "linked" counts.linked counts.instances counts.libraryFrames
+linkReportLine (ReportClosed reason) =
+  linkReportCounts "closed" 0 0 0 ++ linkReportReason reason
+linkReportLine (ReportRefused reason) =
+  linkReportCounts "refused" 0 0 0 ++ linkReportReason reason
+
+linkReportCounts : String -> Int -> Int -> Int -> String
+linkReportCounts path linked instances frames =
+  "path=\{path} linked=\{linked} instances=\{instances} libraryFrames=\{frames}"
+
+linkReportReason : String -> String
+linkReportReason "" = ""
+linkReportReason reason =
+  " reason=\{reason |> replaceAll ":\n  " ": " |> replaceAll "\n  " "; " |> replaceAll "\n" " "}"
+
+writeLinkReport : LinkReport -> <IO> Result String Unit
+writeLinkReport report = match getEnv "MEDAKA_VM_LINK_REPORT"
+  None => Ok ()
+  Some "" => Ok ()
+  Some file => writeLinkReportFile file (linkReportLine report ++ "\n")
+
+-- Reports [reason] as a refusal and fails with it.
+refuseWith : String -> <IO> Result String a
+refuseWith reason = do
+  _ <- writeLinkReport (ReportRefused reason)
+  Err reason
+
+-- Writes [line] to the `MEDAKA_VM_LINK_REPORT` file [file]; a failure names the
+-- variable and the path, which the system's own message does not.
+writeLinkReportFile : String -> String -> <IO> Result String Unit
+writeLinkReportFile file line =
+  mapErr
+    (reason =>
+      "MEDAKA_VM_LINK_REPORT=\{file}: cannot write the link report: \{reason}")
+    (writeFile file line)
+
+-- The package interface linked into this binary, or None when it links none.
+binaryPackage : Unit -> <IO> Result String (Option PackageInterface)
+binaryPackage _ = match vmPackageInterface ()
+  None => Ok None
+  Some text => match decodeInterface text
+    Ok pkg => Ok (Some pkg)
+    Err reason =>
+      Err
+        "the package interface linked into this binary does not decode: \{reason}"
+
+-- The fingerprint of the stdlib under [stdlibRoot], read as the CLI read it.
+sourcesFingerprint : String -> <FileRead> Result String String
+sourcesFingerprint stdlibRoot = do
+  rsrc <- readFile "\{stdlibRoot}/runtime.mdk"
+  csrc <- readFile "\{stdlibRoot}/core.mdk"
+  stdlibFingerprint stdlibRoot rsrc csrc
+
+-- Runs the checked program on the VM against the package in this binary when it
+-- applies, as the closed object when it does not (unless
+-- `MEDAKA_VM_LINK=require`), and refuses when it applies but disagrees with the
+-- program. [stdlibRoot] is the directory the loader read the library modules
+-- from.
+export
+runVmProgram : String ->
+  List (String, String) ->
+  Option VmReportSpec ->
+  List String ->
+  DriveOutputs ->
+  List Decl ->
+  ProgramFacts ->
+  (List Decl, List (String, List Decl)) ->
+  <IO, FileRead> Result String Unit
+runVmProgram stdlibRoot paths reporting arguments outputs runtime facts trees =
+  do
+    policy <- vmLinkPolicy ()
+    package <- if policy == LinkClosed then Ok None else binaryPackage ()
+    let fingerprint = match package
+      Some _ => sourcesFingerprint stdlibRoot
+      None => Err "no package"
+    let applicable = match (package, fingerprint)
+      (Some _, Err reason) =>
+        Err "cannot fingerprint the stdlib under \{stdlibRoot}: \{reason}"
+      (_, Ok sources) =>
+        packageApplies package sources stdlibRoot paths (map fst (snd trees))
+      (None, _) => packageApplies None "" stdlibRoot paths []
+    match (vmPathFor policy (isSome reporting) applicable, package, fingerprint)
+      (Refused reason, _, _) => refuseWith reason
+      (ViaClosed reason, _, _) => do
+        _ <- writeLinkReport (ReportClosed reason)
+        runExecutedVm paths reporting arguments outputs runtime facts trees
+      (ViaPackage, Some pkg, Ok sources) => do
+        let linked =
+          prepareLinkedVm
+            pkg
+            sources
+            stdlibRoot
+            paths
+            outputs
+            runtime
+            facts
+            trees
+        match linked
+          Err reason => refuseWith reason
+          Ok (prepared, counts) => do
+            _ <- writeLinkReport (ReportLinked counts)
+            runPreparedReporting reporting arguments prepared
+      (ViaPackage, _, _) =>
+        Err "internal: the package applies but this binary has none"
 
 checkRuntimeExterns : M.Map String Unit -> List Reference -> Result String Unit
 checkRuntimeExterns _ [] = Ok ()

@@ -77,6 +77,7 @@ not bound, so the call is rejected or aborts.
 | `stashRunStdout` | real | real | real | real | refused | refused |
 | `enableRunStdoutFlush` | real | real | real | real | refused | refused |
 | `vmLoadObject` | refused | refused | refused | real | refused | refused |
+| `vmPackageInterface` | refused | refused | refused | real | refused | refused |
 | `vmRunInt` | refused | refused | refused | real | refused | refused |
 | `vmRunScalar` | refused | refused | refused | real | refused | refused |
 | `vmExecuteReported` | refused | refused | refused | real | refused | refused |

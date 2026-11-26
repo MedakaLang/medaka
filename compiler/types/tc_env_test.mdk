@@ -89,6 +89,14 @@ import frontend.ast.{
 import types.tc_diag_text.{kindName}
 import support.util.{listLen}
 import types.repr.{ppTy}
+import frontend.ast.{UsePath(..), mkIdent}
+import frontend.parser.{parse}
+import frontend.visibility.{pubUsePaths, useModId}
+import list.{drop, take, zipWith}
+import support.ordmap.{omLookup}
+import support.util.{joinWith, lookupAssoc, reverseL}
+import types.tc_env.{ifaceNamedMethodRows, methodEnvGo, reexportedMethodNames}
+import types.tc_types.{MethodEnv(..)}
 
 blobTy : Ty
 blobTy = TyCon {
@@ -1018,3 +1026,88 @@ ceFunctorEnv gctx =
 
 ceFunctorKey : RegKey
 ceFunctorKey = regKeyOfTab (ifaceTabKey (OriginModule "fmod") "Functor")
+
+-- ── what a re-export carries by naming an interface ──────────────────────
+
+-- Every interface declaration of [src] stamped as declared in module [mid].
+parsedIn : String -> String -> List Decl
+parsedIn mid src = map (stampIfaceIn mid) (parse src)
+
+stampIfaceIn : String -> Decl -> Decl
+stampIfaceIn mid (d@(DInterface { ifaceOrigin = _ })) =
+  DInterface { d | ifaceOrigin = OriginModule mid }
+stampIfaceIn _ d = d
+
+-- `c` declares the interface `Pick` with the method `pick`, `d` a value `pick`, and
+-- `h0` re-exports both whole, `d` first when [dFirst].  Hub `h<i>` re-exports
+-- `h<i-1>` by naming `Pick` (True) or by a wildcard (False), one hub per form.
+pickHubSources : Bool -> List Bool -> List (String, String)
+pickHubSources dFirst forms =
+  let both = ["export import c.*\n", "export import d.*\n"]
+  [
+      ("c", "export interface Pick a where\n  pick : a -> Int\n"),
+      ("d", "export\npick : Int -> Int\npick n = n\n"),
+      ("h0", joinWith "" (if dFirst then reverseL both else both)),
+    ]
+    ++ zipWith
+      (i named => (
+        "h\{i}",
+        "export import h\{i - 1}.\{if named then "{Pick}" else "*"}\n",
+      ))
+      [1..=listLen forms]
+      forms
+
+-- A hub's scheme table, as the typechecker's re-export seed builds it for these two
+-- forms: a wildcard takes the source's table whole, and `{Pick}` names no value, so
+-- it takes only what naming the interface carries.
+hubTable : GraphCtx ->
+  List (String, List (String, Scheme)) ->
+  List Decl ->
+  List (String, Scheme)
+hubTable g tables decls =
+  flatMap
+    (path => match path
+      UseWild _ => optionOr [] (lookupAssoc (useModId path) tables)
+      _ => ifaceNamedMethodRows g [] tables path)
+    (pubUsePaths decls)
+
+-- Each hub's alias method set, folded as the alias rewrite folds it.
+hubMethodSets : MethodEnv ->
+  List (String, List String) ->
+  List (String, List Decl) ->
+  List (String, List String)
+hubMethodSets _ acc [] = acc
+hubMethodSets menv acc ((mid, decls) :: rest) =
+  let names = reexportedMethodNames acc menv.meIfaceExports decls
+  hubMethodSets menv ((mid, names) :: acc) rest
+
+prop "a hub naming an interface carries its method at every later hop, never the value of that spelling" (dFirst : Bool) (more : List Bool) =
+  let forms = True :: take 3 more
+  let g = probeGraphCtx ()
+  let mods =
+    map ((mid, src) => (mid, parsedIn mid src)) (pickHubSources dFirst forms)
+  let rows =
+    zipWith (i m => declEnvModule g i (fst m) (snd m)) [1..=listLen mods] mods
+  let empty = g.declEnvsRef.value
+  let menv = methodEnvGo g rows empty.deMethods
+  g.declEnvsRef := { empty | deMethods = menv }
+  let hubs = drop 3 mods
+  let both = [("pick", intScheme), ("pick", boolScheme)]
+  let seeded = [
+    ("h0", if dFirst then reverseL both else both),
+    ("d", [("pick", boolScheme)]),
+    ("c", [("pick", intScheme)]),
+  ]
+  let tables =
+    fold (acc m => (fst m, hubTable g acc (snd m)) :: acc) seeded hubs
+  let sets = hubMethodSets menv [("c", ["pick"]), ("d", [])] (drop 2 mods)
+  let method = mkIdent NsMethod (OriginModule "c") "pick"
+  let carried =
+    mid =>
+      omLookup mid menv.meExports == map (i => [("pick", i)]) method
+        && map
+            (rs => map ((n, s) => (n, ppScheme s)) rs)
+            (lookupAssoc mid tables)
+          == Some [("pick", ppScheme intScheme)]
+        && lookupAssoc mid sets == Some ["pick"]
+  all (m => carried (fst m)) hubs

@@ -1,7 +1,12 @@
 import tools.package_build.{
-  PackageArtifact(..), buildPackage, buildPackageWith, packageModules,
-  packageEntrySource
+  PackageArtifact(..), buildPackage, buildPackageAt, buildPackageWith,
+  packageEntrySource, packageStrays
 }
+import tools.stdlib_fingerprint.{packageModules, stdlibFingerprint}
+import driver.build_cmd.{cleanupTempDir, makeTempDir}
+import backend.package_identity.{packageFileBase, packageFileMark}
+import support.ordmap.{omKeys}
+import map.{values}
 import backend.package_interface.{
   PackageInterface(..), interfaceDigest, decodeInterface, encodeInterface
 }
@@ -15,10 +20,11 @@ import types.program_facts.{ProgramFacts}
 import tools.package_fixture.{libraryModules, elaborateLibraries}
 import test_process.{underRoot}
 import string.{contains, startsWith, lines}
+import bytes as B
 import list.{sort}
 import test.{
   expectAll, expectEqual, expectFalse, expectTrue, expectOkThen,
-  expectTextContainsAll, expectErrContains, fail
+  expectTextContainsAll, expectErrContains, fail, Expectation
 }
 
 -- The library, elaborated prelude-free, as `package_main` hands a package its
@@ -98,9 +104,60 @@ test "the digest in the record is the digest of the interface" =
       expectTextContainsAll
         [
           "@mdk_pkg_digest = private unnamed_addr constant [65 x i8] c\"\{interfaceDigest artifact.packageInterface}\\00\"",
-          "@mdk_pkg = constant { ptr, ptr, i64, ptr, i64 } { ptr @mdk_pkg_digest, ptr @mdk_vm_export_table,",
+          "@mdk_pkg = constant { ptr, ptr, i64, ptr, i64, ptr, i64 } { ptr @mdk_pkg_digest, ptr @mdk_vm_export_table,",
         ]
         artifact.nativeText)
+    (built ())
+
+test "the record carries the interface text and no site-file table" =
+  expectOkThen
+    (artifact =>
+      let text = encodeInterface artifact.packageInterface
+      let size = B.length (B.encodeUtf8 text)
+      expectAll [
+        expectTextContainsAll
+          [
+            "@mdk_pkg_interface = private unnamed_addr constant [\{display (size + 1)} x i8] c\"",
+            "ptr @mdk_pkg_interface, i64 \{display size} }",
+          ]
+          artifact.nativeText,
+        expectFalse (contains "site_files" artifact.nativeText),
+      ])
+    (built ())
+
+-- A package links into a binary that holds its own copy of the stdlib, so its
+-- definitions are all local but the record.
+isGlobalDefinition : String -> Bool
+isGlobalDefinition line =
+  startsWith "define " line && not (startsWith "define internal " line)
+    || startsWith "@" line
+      && contains " = " line
+      && not (contains " = external " line)
+      && not (contains " = internal " line)
+      && not (contains " = private " line)
+      && not (startsWith "@llvm." line)
+
+test "a package defines no global but its record" =
+  expectOkThen
+    (artifact =>
+      expectEqual
+        []
+        (filter
+          (line => not (startsWith "@mdk_pkg = " line))
+          (filter isGlobalDefinition (lines artifact.nativeText))))
+    (built ())
+
+test "a package defines no program ABI symbol and reads the runtime's" =
+  expectOkThen
+    (artifact => expectAll [
+      expectFalse (contains "@mdk_program_abi_" artifact.nativeText),
+      expectTextContainsAll
+        [
+          "@\{LN.llvmName LN.LRuntimeAbi} = external constant i64",
+          "load volatile i64, ptr @\{LN.llvmName LN.LRuntimeAbi}",
+        ]
+        artifact.nativeText,
+    ])
     (built ())
 
 test "the interface survives the codec that carries it to the host" =
@@ -153,3 +210,66 @@ test "the stdlib's package modules are its non-test modules but runtime" =
             expectEqual (sort ids) ids,
           ]))
     (packageModules (underRoot "stdlib"))
+
+-- The stdlib root [dir] holds the fixture library's modules, so the package is
+-- built from files the way `package_main` builds the real one.
+withLibraryRoot : (String -> <IO, FileRead> Expectation) ->
+  <IO, FileRead> Expectation
+withLibraryRoot inspect = match makeTempDir ()
+  Err message => fail message
+  Ok dir =>
+    let written =
+      traverse
+        (pair => writeFile "\{dir}/\{fst pair}.mdk" (snd pair))
+        libraryModules
+    let result = match written
+      Err message => fail message
+      Ok _ => inspect dir
+    cleanupTempDir dir
+    result
+
+test "a module read from outside the stdlib root is a stray, the virtual entry is not" =
+  expectEqual
+    ["hex from hex.mdk", "args from /the/stdliber/args.mdk"]
+    (packageStrays "/the/stdlib" [
+      ("list", "/the/stdlib/list.mdk"),
+      ("hex", "hex.mdk"),
+      ("crypto.sha256", "/the/stdlib/crypto/sha256.mdk"),
+      ("args", "/the/stdliber/args.mdk"),
+      ("<stdin>", "<stdin>"),
+    ])
+
+test "a package built from a stdlib root carries that root's fingerprint" = withLibraryRoot
+  (dir =>
+    let runtimeP = underRoot "stdlib/runtime.mdk"
+    let coreP = underRoot "stdlib/core.mdk"
+    expectOkThen
+      ((artifact, fingerprint) => expectAll [
+        expectEqual fingerprint artifact.packageInterface.identity.fingerprint,
+        expectEqual ["core", "a", "b"] artifact.packageInterface.modules,
+      ])
+      (do
+        artifact <- buildPackageAt runtimeP coreP dir
+        rsrc <- readFile runtimeP
+        csrc <- readFile coreP
+        fingerprint <- stdlibFingerprint dir rsrc csrc
+        Ok (artifact, fingerprint)))
+
+test "a package names its files by their path below the root under the package prefix, numbered above the file base" = withLibraryRoot
+  (dir =>
+    expectOkThen
+      (artifact =>
+        let files = artifact.packageInterface.identity.files
+        expectAll [
+          expectEqual
+            ["\{packageFileMark}a.mdk", "\{packageFileMark}b.mdk"]
+            (omKeys files),
+          expectTrue (all (> packageFileBase) (values files)),
+          expectEqual
+            (packageFileBase + 2)
+            artifact.packageInterface.identity.fileHigh,
+        ])
+      (buildPackageAt
+        (underRoot "stdlib/runtime.mdk")
+        (underRoot "stdlib/core.mdk")
+        dir))

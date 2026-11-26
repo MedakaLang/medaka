@@ -1,0 +1,2 @@
+-- Re-exports the interface by name, without naming its method.
+export import method_by_interface_through_hub.c.{Pick}

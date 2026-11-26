@@ -260,7 +260,42 @@ export
 planPackageIdentity : String ->
   CProgram ->
   Result (List IdentityDefect) PackageIdentity
-planPackageIdentity fingerprint cp =
+planPackageIdentity = planIdentityFrom emptyPackage
+
+-- The file id a library package numbers from: its first file is
+-- `packageFileBase + 1`. A binary that links the package keeps its own program's
+-- file table at ids `1..K` and the loader joins the two, so the base sits above
+-- any program's file count and the package's ids do not depend on it. Ids
+-- between K and the base name no file.
+export
+packageFileBase : Int
+packageFileBase = 4096
+
+-- The prefix a library package puts on each file's name (the path below the root
+-- it was built from), so no program file's name equals one of the package's and
+-- takes its id.
+export
+packageFileMark : String
+packageFileMark = "<stdlib>/"
+
+-- The empty identity a library package is planned over, so its files number
+-- from `packageFileBase`.
+export
+libraryBase : PackageIdentity
+libraryBase = { emptyPackage | fileHigh = packageFileBase }
+
+-- A package's identity, its files numbered from `packageFileBase`.
+export
+planLibraryIdentity : String ->
+  CProgram ->
+  Result (List IdentityDefect) PackageIdentity
+planLibraryIdentity = planIdentityFrom libraryBase
+
+planIdentityFrom : PackageIdentity ->
+  String ->
+  CProgram ->
+  Result (List IdentityDefect) PackageIdentity
+planIdentityFrom base fingerprint cp =
   map
     (plan => PackageIdentity {
       fingerprint = fingerprint,
@@ -268,9 +303,9 @@ planPackageIdentity fingerprint cp =
       types = (plan : IdentityPlan).types,
       files = (plan : IdentityPlan).files,
       typeHigh = highWater 0 (plan : IdentityPlan).types,
-      fileHigh = highWater 0 (plan : IdentityPlan).files,
+      fileHigh = highWater base.fileHigh (plan : IdentityPlan).files,
     })
-    (planProgramIdentity emptyPackage cp)
+    (planProgramIdentity base cp)
 
 highWater : Int -> OrdMap Int -> Int
 highWater initial table =

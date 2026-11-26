@@ -743,7 +743,7 @@ unitScope byMid prelude decls =
 
 scopeClassOf : Option NameBinding -> ScopeClass
 scopeClassOf (Some (Bound _ (TargetValue _ _))) = ScopeValue
-scopeClassOf (Some (Bound _ (TargetMethod _ _ _))) = ScopeMethod
+scopeClassOf (Some (Bound _ (TargetMethod _ _))) = ScopeMethod
 scopeClassOf _ = ScopeOther
 
 -- What module [mid]'s scope binds bare [n] to at rungs 2 to 5, once the drive's

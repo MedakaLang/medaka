@@ -1,5 +1,5 @@
 # META
-source_lines=3379
+source_lines=3380
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -2295,15 +2295,16 @@ reportAmbiguousImports : ModuleCtx -> List Decl -> Unit
 reportAmbiguousImports mctx prog0 =
   reportAmbiguousImportsIn mctx (moduleRefNameSet prog0) prog0
 
--- every name this module's own decl bodies REFERENCE, as a set.  Parallels `groupRefs`'
--- collector (`freeEVars`, which skips locally bound names; `allEVars` here keeps every
--- occurrence) one level up, at the decl layer: the top-level clause bodies plus
+-- every name this module's own decl bodies REFERENCE, as a set.  A name a local binder
+-- (parameter, `where`, `let`, lambda, arm, guard or `do` pattern) introduces is not a
+-- reference: `declRefNames` walks with `freeEVars`, the same binder-aware collector
+-- `groupRefs` uses, one level up at the decl layer: the top-level clause bodies plus
 -- the impl/default/prop/test bodies, which is every place a user program can spell
 -- an imported value.  Alias-qualified references arrive here already flattened into a
 -- single dotted `EVar "A.g"` by desugar's `rewriteAliasQual` (via `qualifiedLocal`), so
 -- the alias spelling is a plain string lookup and needs no separate walk.
 --
--- `allEVars` has no `EMethodRef` arm and does not need one: no production verb ever
+-- The walk has no `EMethodRef` arm and does not need one: no production verb ever
 -- constructs that node (it does carry `EMethodAt`/`EDictAt`, the shapes the elaborate
 -- driver's dict pre-pass actually mints).  Independently of shape, the rows being filtered
 -- come from `ambiguousExportRows` → `modulePubDefiners` → `pubTopFnNames`, i.e.

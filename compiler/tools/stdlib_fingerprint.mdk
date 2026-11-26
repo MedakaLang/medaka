@@ -1,0 +1,62 @@
+-- The identity of a stdlib's sources: the module ids a package covers and the
+-- fingerprint a package carries. A leaf, so the verb that links a program
+-- against a package can check it without importing the package's emitter.
+
+import backend.package_identity_sexp.{hash}
+import bytes as B
+import fs.{walkFiles}
+import list.{sort, zipWith}
+import string.{join, endsWith, stripPrefix, stripSuffix, replaceAll}
+
+-- Every non-test module under the stdlib root [root] but `runtime`, as module
+-- ids in sorted order.
+export
+packageModules : String -> <FileRead> Result String (List String)
+packageModules root = do
+  paths <- walkFiles root
+  Ok
+    (sort
+      (flatMap
+        (path => match moduleIdOf root path
+          Some mid => [mid]
+          None => [])
+        paths))
+
+moduleIdOf : String -> String -> Option String
+moduleIdOf root path = do
+  below <- stripPrefix "\{root}/" path
+  stem <- stripSuffix ".mdk" below
+  if endsWith "_test" stem || stem == "runtime" then
+    None
+  else
+    Some (replaceAll "/" "." stem)
+
+-- One module's share of the fingerprint: its id, its byte length and its text,
+-- so no byte can move across a module boundary without changing the hash.
+moduleRow : String -> String -> String
+moduleRow mid text =
+  "\{mid}\n\{intToString (B.length (B.encodeUtf8 text))}\n\{text}\n"
+
+-- The fingerprint of the stdlib under [root]: the hash of `runtime.mdk` and
+-- `core.mdk` (their texts [rsrc] and [csrc]) and of every other package
+-- module's source in module-id order. A package carries it in its identity, and
+-- a program is lowered against a package only when the sources it is lowered
+-- from hash to the same value, so both sides derive it here.
+export
+stdlibFingerprint : String ->
+  String ->
+  String ->
+  <FileRead> Result String String
+stdlibFingerprint root rsrc csrc = do
+  ids <- packageModules root
+  let others = filter (/= "core") ids
+  sources <- traverse
+    (mid => readFile "\{root}/\{replaceAll "." "/" mid}.mdk")
+    others
+  Ok
+    (hash
+      (join
+        ""
+        (moduleRow "runtime" rsrc
+          :: moduleRow "core" csrc
+          :: zipWith moduleRow others sources)))

@@ -1,13 +1,14 @@
 # Programs the package arm of diff_compiler_vm_split does not run.
 # Row: <corpus>/<fixture> <class>. Class `rejected-by-build`: `medaka build`
 # refuses the fixture (a prelude interface or constructor named again, an
-# internal-only primitive), so it has no whole-native reference; the gate checks
-# that `medaka build` still refuses it. Classes C1..C6 (defined by `splitCensus`
+# internal-only primitive), so it has no whole-native reference. It is not a
+# program the package cannot run: the gate asserts that `medaka build`,
+# `medaka run --engine vm` and the harness (`runVmPackage`, which runs the front
+# gate `build` runs) all refuse it with the same diagnostic message, and it
+# counts under `refused`, not `ledgered`. Classes C1..C6 (defined by `splitCensus`
 # in compiler/backend/bc_native_exports.mdk) are programs the package cannot
 # run yet: a ledgered program that passes fails the gate, so a row is deleted
-# when its class lands. Class `P1`: the program calls a public member of a
-# dispatch group that has no define of its own, so the package has no row for
-# it and the program is refused; `medaka build` runs it.
+# when its class lands.
 llvm_fixtures_typed/arr_get rejected-by-build
 llvm_fixtures_typed/arr_make rejected-by-build
 llvm_fixtures_typed/arr_makewith rejected-by-build
@@ -33,4 +34,3 @@ llvm_fixtures_typed/impl_append_list rejected-by-build
 llvm_fixtures_typed/impl_append_str rejected-by-build
 llvm_fixtures_typed/rep_all_nullary rejected-by-build
 llvm_fixtures_typed/rep_two_split rejected-by-build
-vm_split_fixtures/pkg_list_rangestep P1

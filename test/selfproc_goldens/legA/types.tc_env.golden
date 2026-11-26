@@ -1,4 +1,5 @@
 addCtor : TcEnv -> String -> Scheme -> TcEnv
+addIfaceRows : String -> List Decl -> Map String (List (String, List String)) -> Map String (List (String, List String))
 aliasOrImplPub : Decl -> Bool
 aliasOwnAt : Int -> List (TabKey, AliasDecl) -> List (TabKey, (List String, Ty))
 aliasUniverseAt : Int -> List (TabKey, AliasDecl) -> List (TabKey, (List String, Ty))
@@ -81,6 +82,7 @@ declParamKinds : GraphCtx -> List String -> List (Option KindAnn) -> List Kind
 declTopFnNames : List Decl -> List String
 declaredPairs : List String -> List (Option Kind) -> List (String, Kind)
 declaredParamKinds : GraphCtx -> List String -> List (Option KindAnn) -> List (Option Kind)
+declaredRow : List (String, a) -> List (String, List (String, a)) -> (String, Ident) -> List (String, a)
 declaredSlotKinds : GraphCtx -> Option KindAnn -> List Kind
 definersIn : Map String (List (String, (String, String))) -> String -> List (String, (String, String))
 dispHeadTab : HeadKey -> TabKey
@@ -160,6 +162,9 @@ ifaceMethodNames : List IfaceMethod -> List String
 ifaceMethodRowOf : Decl -> List (String, List String)
 ifaceMethodRows : List Decl -> List (String, List String)
 ifaceMethodVarApps : String -> IfaceMethod -> List (List Ty, List String)
+ifaceNamedMethodIdents : UsePath -> List (String, List String) -> List (String, Ident) -> List (String, Ident)
+ifaceNamedMethodNames : UsePath -> List (String, List String) -> List String
+ifaceNamedMethodRows : GraphCtx -> List (String, a) -> List (String, List (String, a)) -> UsePath -> List (String, a)
 ifaceParamKindsDecl : GraphCtx -> KindReads -> Option KindAnn -> String -> List Super -> List IfaceMethod -> List Kind
 ifaceParamKindsOf : String -> List IfaceMethod -> List Kind
 ifaceSlotKinds : Int -> Int -> List (List Ty, List String) -> List Kind
@@ -268,8 +273,10 @@ recordCandInfo : (Ident, String, RecordInfo) -> RecordInfo
 reexportRenamed : (String, String) -> List (String, Ident) -> List (String, Ident)
 reexportedIfaceMethods : Map String (List (String, List String)) -> List Decl -> List (String, List String)
 reexportedIfaceMethodsOf : Map String (List (String, List String)) -> UsePath -> List (String, List String)
-reexportedMethodIdents : Map String (List (String, Ident)) -> List Decl -> List (String, Ident)
-reexportedMethodIdentsOf : Map String (List (String, Ident)) -> UsePath -> List (String, Ident)
+reexportedMethodIdents : MethodEnv -> List Decl -> List (String, Ident)
+reexportedMethodIdentsOf : MethodEnv -> UsePath -> List (String, Ident)
+reexportedMethodNames : List (String, List String) -> Map String (List (String, List String)) -> List Decl -> List String
+reexportedMethodsOf : List (String, List String) -> Map String (List (String, List String)) -> UsePath -> List String
 refersAhead : List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc) -> Bool
 removeAllS : List String -> List String -> List String
 requiredMethodNames : List IfaceMethod -> List String

@@ -1,33 +1,13 @@
-import frontend.desugar_cache.{desugaredPrelude}
-import frontend.source_sites.{stampModulePaths}
-import types.typecheck.{
-  elaborateModulesWithReport, checkedFfiExternTypeNamesModules
-}
-import types.program_facts.{factsOfElab, withCheckedExternSources}
-import types.target_profile.{selectedProfile}
-import driver.loader.{
-  loadProgramFilesLocatedE, loadErrorMessage, stdinEntry, stdinReadOverride,
-  stdlibOwnership, modIdToPath, dropPathTriple
-}
-import driver.diagnostics.{
-  siblingPairsOf, preludeDriveInputs, reportErrorMessages
-}
-import entries.entry_support.{failWith, desugarPair}
-import tools.package_build.{
-  packageModules, packageEntrySource, buildPackage, stdlibFingerprint
-}
+import tools.package_build.{buildPackageAt}
 import backend.package_interface.{encodeInterface}
-import list.{last}
-import string.{join}
+import entries.entry_support.{failWith}
 
 usage : String
 usage =
   "usage: package_main <runtime.mdk> <core.mdk> <stdlib-root> <out-prefix>"
 
 -- Lowers and emits the whole stdlib as one package: `<out-prefix>.ll` is the
--- native module and `<out-prefix>.mdkp` its interface. The graph is the stdlib
--- root's modules and nothing else; the one-line entry the loader needs to reach
--- them is read from memory and dropped once the graph is elaborated.
+-- native module and `<out-prefix>.mdkp` its interface.
 export
 oracleMain : Unit -> <IO, FileRead, FileWrite> Unit
 oracleMain () = match args ()
@@ -43,54 +23,7 @@ build : String ->
   String ->
   <IO, FileRead, FileWrite> Result String Unit
 build runtimeP coreP stdlibRoot out = do
-  rsrc <- readFile runtimeP
-  csrc <- readFile coreP
-  let root = canonicalizePath stdlibRoot
-  ids <- packageModules root
-  let roots = [".", root]
-  let entrySrc = packageEntrySource ids
-  loaded <- mapErr
-    loadErrorMessage
-    (loadProgramFilesLocatedE (stdinReadOverride entrySrc) stdinEntry roots)
-  let mods = map dropPathTriple loaded
-  entryId <- match last mods
-    Some (mid, _) => Ok mid
-    None => Err "package: the stdlib graph is empty"
-  let (flat, owned) = stdlibOwnership stdinEntry roots root mods
-  let inputs =
-    preludeDriveInputs
-      !selectedProfile
-      rsrc
-      csrc
-      flat
-      owned
-      (siblingPairsOf roots loaded)
-  let (elab, report, outputs) =
-    elaborateModulesWithReport
-      inputs
-      False
-      None
-      (desugaredPrelude rsrc)
-      (desugaredPrelude csrc)
-      (map desugarPair mods)
-  let errors = reportErrorMessages report
-  _ <- if isEmpty errors then Ok () else Err (join "\n" errors)
-  let libraries = filter ((mid, _) => mid /= entryId) elab.erModules
-  let stamped = stampModulePaths (map modIdToPath loaded) libraries
-  let facts =
-    withCheckedExternSources
-      checkedFfiExternTypeNamesModules
-      outputs
-      elab.erCore
-      stamped
-      (factsOfElab elab)
-  fingerprint <- stdlibFingerprint root rsrc csrc
-  artifact <- buildPackage
-    fingerprint
-    (desugaredPrelude rsrc)
-    facts
-    elab.erCore
-    stamped
+  artifact <- buildPackageAt runtimeP coreP stdlibRoot
   _ <- writeFile "\{out}.ll" artifact.nativeText
   writeFile "\{out}.mdkp" (encodeInterface artifact.packageInterface)
 
