@@ -592,6 +592,16 @@ runtimeAbiRows = [
     },
   ),
   (
+    "vmPackageInterface",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["Unit"],
+      resultHead = "Option",
+      canonicalSignature = "v1:Unit -> <IO> Option String",
+    },
+  ),
+  (
     "vmRunInt",
     CallableShape {
       writtenValueArity = 2,

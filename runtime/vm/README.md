@@ -201,8 +201,10 @@ every needed name is a `package->modules` name (the message names the missing on
 An object that names no package and needs no module loads through all three entries
 as before; needs without a package are malformed. Loading executes no code.
 `mdk_vm_initialize` first runs the `init` of each needed module that has not run for
-that package record, in the package's module order (not the object's), skipping a
-NULL `init`, and then the program's own initializer. The record of what has run is
+that package record, in the order the object lists them (the program's own
+initialisation order, kept by the loader; a module listed twice is refused),
+skipping a NULL `init`, and then the program's own initializer. A reference to a
+native row the package lacks is refused naming it as `module.name`. The record of what has run is
 per process and keyed by the package's address, so a second object loaded against the
 same package runs nothing already run. A module the object does not need is never
 initialised. The package record, its tables and its init functions must outlive every
@@ -339,7 +341,15 @@ helpers; generic array elements remain opaque words. Allocation results return
 to the VM stack before another instruction. A native call counts as one VM
 instruction; the step limit does not preempt work inside an admitted C leaf.
 
-`enter.c` exposes the internal `vmLoadObject`, `vmRunInt`, and `vmRunScalar` operations. A
+`enter.c` exposes the internal `vmLoadObject`, `vmRunInt`, and `vmRunScalar` operations,
+and `vmPackageInterface`, the interface text of the package the binary links (`mdk_pkg`,
+`None` for the weak default). `vmLoadObject` and `vmExecuteReported` load an object that
+names a package through `mdk_vm_load_with_package` against `mdk_pkg`, and any other object
+closed. `medaka run --engine vm` (`tools/vm_run.mdk`) links a program against that package when
+it applies, falls back to the closed object when it does not (no package in the binary, other
+stdlib sources, a program module with a package module's id) and refuses when it applies but
+disagrees; `MEDAKA_VM_LINK=auto|require|closed` selects the policy and
+`MEDAKA_VM_LINK_REPORT=<file>` receives one `path=linked|closed|refused` line. A
 collector-scanned opaque `VmProgram` handle owns the loaded program after its
 temporary C root is released. The handle also owns its validated program-argument
 list; initialization and each entry call install that list in a thread-local

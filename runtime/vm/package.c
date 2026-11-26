@@ -70,16 +70,17 @@ const char *mdk_vm_package_find_module(const mdk_vm_package *package, const unsi
   return text ? text : "package lacks a needed module";
 }
 
-static int compare_index(const void *left, const void *right) {
-  uint32_t a = *(const uint32_t *)left, b = *(const uint32_t *)right;
-  return a < b ? -1 : a > b;
-}
-
-int mdk_vm_package_order(uint32_t *indices, uint32_t count) {
-  if (count > 1) qsort(indices, count, sizeof(*indices), compare_index);
-  for (uint32_t i = 1; i < count; ++i)
-    if (indices[i - 1] == indices[i]) return 1;
-  return 0;
+int mdk_vm_package_repeat(const mdk_vm_package *package, const uint32_t *indices, uint32_t count) {
+  if (count < 2) return 0;
+  unsigned char *seen = calloc(package->module_count ? package->module_count : 1, 1);
+  if (!seen) abort();
+  int repeated = 0;
+  for (uint32_t i = 0; i < count && !repeated; ++i) {
+    repeated = seen[indices[i]];
+    seen[indices[i]] = 1;
+  }
+  free(seen);
+  return repeated;
 }
 
 static package_state *state_of(const mdk_vm_package *package) {

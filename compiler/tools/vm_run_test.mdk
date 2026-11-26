@@ -15,7 +15,11 @@ import driver.main_autoprint.{
 }
 import tools.package_build.{PackageArtifact(..), buildPackage}
 import tools.package_fixture.{libraryModules, elaborateLibraries}
-import tools.vm_run.{prepareLinkedVm, PreparedVm(..), LinkCounts(..)}
+import tools.vm_run.{
+  prepareLinkedVm, PreparedVm(..), LinkCounts(..), VmLinkPolicy(..), VmPath(..),
+  parseVmLinkPolicy, packageApplies, vmPathFor, linkReportLine,
+  needsInProgramOrder
+}
 import backend.package_interface.{PackageInterface(..), interfaceDigest}
 import backend.package_plan.{
   PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
@@ -814,6 +818,18 @@ test "VM CLI compares fixed-width words without changing arithmetic wrapping" = 
   """
   ["(True, True, True, True, 0)\n"]
 
+-- `medaka run --engine [engine] [rest]` with the VM on its closed object. A trap
+-- in the package's code prints the CLI's own site table until the package
+-- carries its own, so the cases that pin trap locations do not link it.
+runClosed : String ->
+  List String ->
+  <IO, Exec> Result String (Int, String, String)
+runClosed engine rest =
+  boundedVerb
+    "env"
+    (["MEDAKA_VM_LINK=closed", underRoot "medaka", "run", "--engine", engine]
+      ++ rest)
+
 locatedTrapCase : String ->
   Int ->
   Int ->
@@ -834,9 +850,7 @@ locatedTrapCase source line column message = withScratchDir (dir =>
                 "",
                 "\{path}:\{line}:\{column}: runtime error \{message}\n",
               ))
-              (boundedVerb (underRoot "medaka") [
-                "run", "--engine", engine, path
-              ]),
+              (runClosed engine [path]),
           ))
           ["eval", "vm"]))
 
@@ -878,9 +892,7 @@ test "VM located index sites survive imported polymorphic functions" = withScrat
                   "",
                   "\{helper}:3:14: runtime error [E-INDEX-OOB]: index 8 out of bounds\n",
                 ))
-                (boundedVerb (underRoot "medaka") [
-                  "run", "--engine", engine, main
-                ]),
+                (runClosed engine [main]),
             ))
             ["eval", "vm"]))
 
@@ -919,8 +931,7 @@ test "unary location metadata preserves successful numeric operations" = expectA
 
 jsonPathCase : String -> Int -> String -> List String -> <IO, Exec> Expectation
 jsonPathCase path status output messages =
-  let execute engine =
-    boundedVerb (underRoot "medaka") ["run", "--engine", engine, "--json", path]
+  let execute engine = runClosed engine ["--json", path]
   match (execute "eval", execute "vm")
     (Ok reference, Ok (code, out, err)) => expectAll [
       expectEqual status code,
@@ -1224,3 +1235,127 @@ test "a package built from other stdlib sources than the program is lowered agai
     (map
       (_ => ())
       (linkedFrom "other" untouched ["a", "b"] programBoth libraryPaths))
+
+-- ── whether the package applies, and the path a program takes ────────────────
+
+libraryInterface : Unit -> <IO, FileRead> Result String PackageInterface
+libraryInterface () = do
+  (_, artifact) <- libraryBuilt ()
+  Ok artifact.packageInterface
+
+-- [paths] are the files the loader read the modules from, [root] the stdlib
+-- root the CLI loaded the library modules from.
+appliesTo : String ->
+  String ->
+  List (String, String) ->
+  PackageInterface ->
+  Result String Unit
+appliesTo sources root paths package =
+  packageApplies (Some package) sources root paths (map fst paths)
+
+test "the package applies when the sources and the library root agree" =
+  expectOkThen
+    (package => expectAll [
+      expectEqual (Ok ()) (appliesTo "test" "/lib" libraryPaths package),
+      expectEqual
+        (Ok ())
+        (appliesTo
+          "test"
+          "/lib"
+          [
+            ("a", "/lib/crypto/a.mdk"),
+            ("b", "/lib/b.mdk"),
+            ("app", "/work/app.mdk"),
+          ]
+          package),
+    ])
+    (libraryInterface ())
+
+test "the package does not apply to a binary that carries none" =
+  expectErrContains
+    "this binary carries no package"
+    (packageApplies None "test" "/lib" libraryPaths [])
+
+test "the package does not apply to other stdlib sources" =
+  expectOkThen
+    (package =>
+      expectErrContains
+        "package fingerprint test, sources fingerprint edited"
+        (appliesTo "edited" "/lib" libraryPaths package))
+    (libraryInterface ())
+
+test "a module read from outside the loaded library root takes the closed path" =
+  expectOkThen
+    (package => expectAll [
+      expectErrContains
+        "module a is also a module of the package"
+        (appliesTo
+          "test"
+          "/lib"
+          [("a", "/work/a.mdk"), ("b", "/lib/b.mdk"), ("app", "/work/app.mdk")]
+          package),
+      expectErrContains
+        "module a is also a module of the package"
+        (appliesTo "test" "/elsewhere/stdlib" libraryPaths package),
+    ])
+    (libraryInterface ())
+
+test "the link policy reads auto, require and closed and names an unknown value" = expectAll
+  [
+    expectEqual (Ok LinkAuto) (parseVmLinkPolicy ""),
+    expectEqual (Ok LinkAuto) (parseVmLinkPolicy "auto"),
+    expectEqual (Ok LinkRequire) (parseVmLinkPolicy "require"),
+    expectEqual (Ok LinkClosed) (parseVmLinkPolicy "closed"),
+    expectErrContains "MEDAKA_VM_LINK=sometimes" (parseVmLinkPolicy "sometimes"),
+  ]
+
+test "each policy takes the path the package's applicability allows" = expectAll
+  [
+    expectEqual ViaPackage (vmPathFor LinkAuto (Ok ())),
+    expectEqual ViaPackage (vmPathFor LinkRequire (Ok ())),
+    expectEqual (ViaClosed "stale") (vmPathFor LinkAuto (Err "stale")),
+    expectEqual
+      (Refused "MEDAKA_VM_LINK=require: the package does not apply: stale")
+      (vmPathFor LinkRequire (Err "stale")),
+    expectEqual
+      (ViaClosed "MEDAKA_VM_LINK=closed")
+      (vmPathFor LinkClosed (Ok ())),
+    expectEqual
+      (ViaClosed "MEDAKA_VM_LINK=closed")
+      (vmPathFor LinkClosed (Err "stale")),
+  ]
+
+test "the report line carries the path, the counts and a one-line reason" = expectAll
+  [
+    expectEqual
+      "path=linked linked=12 instances=3 libraryFrames=0"
+      (linkReportLine "linked" 12 3 0 ""),
+    expectEqual
+      "path=closed linked=0 instances=0 libraryFrames=0 reason=stale"
+      (linkReportLine "closed" 0 0 0 "stale"),
+    expectEqual
+      "path=refused linked=0 instances=0 libraryFrames=0 reason=does not link: a.f; b.g"
+      (linkReportLine "refused" 0 0 0 "does not link:\n  a.f\n  b.g"),
+  ]
+
+test "the needed library modules follow the program's initialisation order" = expectAll
+  [
+    expectEqual
+      ["c", "core", "b", "a"]
+      (needsInProgramOrder
+        ["core", "a", "b", "c"]
+        ["c", "core", "b"]
+        ["core", "a", "b", "c"]),
+    expectEqual
+      ["b", "a"]
+      (needsInProgramOrder
+        ["core", "a", "b"]
+        ["b", "b", "a", "app"]
+        ["a", "b", "app"]),
+    expectEqual
+      ["core", "a"]
+      (needsInProgramOrder
+        ["core", "a", "b"]
+        ["core", "a", "b", "app"]
+        ["core", "a", "app"]),
+  ]

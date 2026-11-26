@@ -2935,6 +2935,7 @@ runRunCmd argv =
                     Ok trees =>
                       finishRun
                         engine
+                        stdlibDir
                         pathMap
                         !progArgsRef
                         front.foOutputs
@@ -3028,6 +3029,7 @@ runRunCmd argv =
                     Ok trees =>
                       finishRun
                         engine
+                        stdlibDir
                         pathMap
                         !progArgsRef
                         front.foOutputs

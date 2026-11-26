@@ -925,6 +925,17 @@ UPPER "String"
 UPPER "VmProgram"
 NEWLINE
 EXTERN
+IDENT "vmPackageInterface"
+COLON
+UPPER "Unit"
+ARROW
+LT
+UPPER "IO"
+GT
+UPPER "Option"
+UPPER "String"
+NEWLINE
+EXTERN
 IDENT "vmRunInt"
 COLON
 UPPER "VmProgram"

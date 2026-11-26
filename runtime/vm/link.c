@@ -40,6 +40,22 @@ static int reject_key(reader *r, const char *what, const unsigned char *key, uin
   return reject(r, text);
 }
 
+/* "<what>: <module>.<name>", so an unresolved native names its export row. */
+static int reject_row(reader *r, const char *what, const unsigned char *module, uint32_t module_size,
+                      const unsigned char *name, uint32_t name_size) {
+  size_t head = strlen(what);
+  char *text = GC_malloc_atomic(head + (size_t)module_size + name_size + 4);
+  if (!text) return reject(r, what);
+  char *at = text;
+  memcpy(at, what, head); at += head;
+  memcpy(at, ": ", 2); at += 2;
+  memcpy(at, module, module_size); at += module_size;
+  *at++ = '.';
+  memcpy(at, name, name_size); at += name_size;
+  *at = 0;
+  return reject(r, text);
+}
+
 static int need(reader *r, size_t bytes) {
   return !r->failed && (bytes <= r->size - r->at || reject(r, "truncated object"));
 }
@@ -203,7 +219,8 @@ static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *e
       uint32_t arity = word(r);
       if (r->failed) break;
       const mdk_vm_native_export *entry = mdk_vm_exports_find(exports, module, module_size, name, name_size);
-      if (!entry) return reject(r, "unresolved native function");
+      if (!entry)
+        return reject_row(r, "unresolved native function", module, module_size, name, name_size);
       if (entry->global) return reject(r, "native export is a global value");
       if (entry->slots) return reject(r, "native export is a dictionary instance");
       if (entry->arity != arity) return reject(r, "native export arity mismatch");
@@ -296,7 +313,8 @@ static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *e
       const unsigned char *name = identity(r, &name_size);
       if (r->failed) break;
       const mdk_vm_native_export *entry = mdk_vm_exports_find(exports, module, module_size, name, name_size);
-      if (!entry) return reject(r, "unresolved native global");
+      if (!entry)
+        return reject_row(r, "unresolved native global", module, module_size, name, name_size);
       if (!entry->global) return reject(r, "native export is not a global value");
       ref->cell = entry->global;
     } else return reject(r, "unsupported reference kind");
@@ -763,7 +781,7 @@ static void package_header(reader *r, mdk_vm_program *p, const mdk_vm_package *l
     reason = mdk_vm_package_find_module(library, name, size, p->needed + i);
     if (reason) reject(r, reason);
   }
-  if (!r->failed && mdk_vm_package_order(p->needed, n)) reject(r, "duplicate required module");
+  if (!r->failed && mdk_vm_package_repeat(library, p->needed, n)) reject(r, "duplicate required module");
   p->needed_count = n;
 }
 
@@ -853,6 +871,16 @@ static mdk_vm_program *load_object(const void *bytes, size_t length,
   if (r.failed) { mdk_vm_program_destroy(p); return NULL; }
   p->init_state = p->initializer == UINT32_MAX && !p->needed_count ? MDK_VM_READY : MDK_VM_LOADED;
   return p;
+}
+
+int mdk_vm_object_names_package(const void *bytes, size_t length) {
+  reader r = {bytes, length, 0, NULL, 0};
+  if (length < 4 || memcmp(bytes, "MDKB", 4)) return 0;
+  r.at = 4;
+  word(&r); word(&r); word(&r);
+  uint32_t size;
+  blob(&r, &size);
+  return byte(&r) == 1 && !r.failed;
 }
 
 mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *fault) {
