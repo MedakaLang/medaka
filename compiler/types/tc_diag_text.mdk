@@ -1466,7 +1466,7 @@ ambiguousAliasUseMsg k n mids =
   let through = match splitOnChar '.' k
     [a, _] => " through the alias `\{a}`"
     _ => ""
-  "ambiguous occurrence: `\{k}` is bound\{through} to \{intToString n} declarations, in \{joinAnd (map backticked mids)}, and this use does not pick one; `medaka check` on this module names the import to use instead"
+  "ambiguous occurrence: `\{k}` is bound\{through} to \{intToString n} declarations, in \{joinAnd (map backticked mids)}, and this use does not pick one; import the one you mean from its declaring module under a member alias instead"
 
 firstMid : List String -> String
 firstMid (m :: _) = m
