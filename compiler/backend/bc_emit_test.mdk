@@ -25,7 +25,7 @@ import support.util.{fallthroughName}
 import frontend.ast.{Decl, Expr(..), Lit(..), Loc(..), Route(..), Addr(..)}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import ir.core_ir.{
-  CProgram(..), CExpr(..), CStmt(..), MethodEvidence, CallSite(..),
+  CProgram(..), CBind(..), CExpr(..), CStmt(..), MethodEvidence, CallSite(..),
   CallMode(..), siteSentinelName
 }
 import ir.core_walk.{rewriteProgram}
@@ -1542,3 +1542,74 @@ test "a real global named like the site sentinel remains a call" = withObject
       (elem (Instruction 29 [0, 5]) (instructions object 1)
         || elem (Instruction 33 [0, 5]) (instructions object 1)),
   ])
+
+-- The unlocated `parse` path gives every binding the synthetic site, so a test
+-- of a located trap stamps one on every binding but `main`, top-level or
+-- let-grouped, the way a parse of a named file would.
+locateFunctions : CProgram -> CProgram
+locateFunctions program = match rewriteProgram locateGroup program
+  CProgram binds ctorArs ctorTypes impls mctx facts =>
+    CProgram (map locateBind binds) ctorArs ctorTypes impls mctx facts
+
+locateGroup : CExpr -> CExpr
+locateGroup (CLetGroup binds body) = CLetGroup (map locateBind binds) body
+locateGroup expr = expr
+
+locateBind : CBind -> CBind
+locateBind (CBind "main" clauses loc binder) = CBind "main" clauses loc binder
+locateBind (CBind name clauses _ binder) =
+  CBind name clauses (Loc "t.mdk" 2 0 2 1) binder
+
+allInstructions : BytecodeObject -> List Instruction
+allInstructions object =
+  flatMap
+    (index => instructions object index)
+    [0..=length (object : BytecodeObject).functions - 1]
+
+withLocatedObject : String -> (BytecodeObject -> Expectation) -> Expectation
+withLocatedObject source check = match compileWith locateFunctions source
+  Ok object => check object
+  Err fault => fail (display fault)
+
+test "a clause chain that can fall through traps at the function's source site" = withLocatedObject
+  "f 1 = 10\nf 2 = 20\nmain = f 1\n"
+  (object => expectAll [
+    expectEqual
+      [NoSourceSite, SourceSite "t.mdk" 2 0 2 1]
+      (object : BytecodeObject).sites,
+    expectEqual 1 (count (== Instruction 27 [1]) (instructions object 0)),
+    expectEqual 0 (count (== Instruction 27 [0]) (allInstructions object)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a guard chain that can fall through traps at the function's source site" = withLocatedObject
+  "g a | a = 1\ng b | b = 2\nmain = g False\n"
+  (object => expectAll [
+    expectEqual
+      [NoSourceSite, SourceSite "t.mdk" 2 0 2 1]
+      (object : BytecodeObject).sites,
+    expectEqual 1 (count (== Instruction 27 [1]) (instructions object 0)),
+    expectEqual 0 (count (== Instruction 27 [0]) (allInstructions object)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a where-bound function that can fall through traps at its own source site" = withLocatedObject
+  "h n = g n\n  where\n    g 1 = 1\n    g 2 = 2\nmain = h 3\n"
+  (object => expectAll [
+    expectEqual
+      [NoSourceSite, SourceSite "t.mdk" 2 0 2 1]
+      (object : BytecodeObject).sites,
+    expectTrue (elem (Instruction 27 [1]) (allInstructions object)),
+    expectEqual 0 (count (== Instruction 27 [0]) (allInstructions object)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a function that cannot fall through adds no source site" = withLocatedObject
+  "f x = x\nmain = f 1\n"
+  (object => expectAll [
+    expectEqual [NoSourceSite] (object : BytecodeObject).sites,
+    expectEqual 0 (count isTrap (allInstructions object)),
+  ])
+
+isTrap : Instruction -> Bool
+isTrap (Instruction opcode _) = opcode == 27

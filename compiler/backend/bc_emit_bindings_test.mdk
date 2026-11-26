@@ -14,7 +14,7 @@ value : FramedNode
 value = FramedNode (CLit (LInt 42)) [] [] [] []
 
 frame : FunctionFrame
-frame = FunctionFrame 1 1 2 [] []
+frame = FunctionFrame 1 1 2 [] [] noDeclLoc
 
 p : Pat
 p = PVar "x" noDeclLoc noBinderId
@@ -39,7 +39,8 @@ node =
 
 test "group cells precede all source-ordered eager and closure initializers" =
   let output =
-    newFunction (FunctionUnit "probe" "probe" 0 (FunctionFrame 0 0 2 [] []))
+    newFunction
+      (FunctionUnit "probe" "probe" 0 (FunctionFrame 0 0 2 [] [] noDeclLoc))
   let emitValue _ = Ok (instruction output 0 [42])
   let emitClosure _ = Ok (instruction output 7 [1, 0])
   let result = emitGroupValues emitValue emitClosure output node binds

@@ -18,7 +18,7 @@ binding name slot = SlotBinding name 0 slot False None
 probe : Pat -> List SlotBinding -> Result EmitFault Unit
 probe pattern bindings =
   let state = newState ()
-  let frame = FunctionFrame 0 1 8 [] []
+  let frame = FunctionFrame 0 1 8 [] [] noDeclLoc
   let output = newFunction (FunctionUnit "probe" "probe" 0 frame)
   emitPattern state output pattern bindings 99
 
@@ -85,7 +85,7 @@ test "range patterns reject mixed and unsupported bound representations" = expec
 
 test "exclusive range tests compare bounds in order and branch on each failure" =
   let state = newState ()
-  let frame = FunctionFrame 0 1 8 [] []
+  let frame = FunctionFrame 0 1 8 [] [] noDeclLoc
   let output = newFunction (FunctionUnit "probe" "probe" 0 frame)
   let result =
     emitPattern state output (PRng (LInt (-9)) (LInt (-1)) False) [] 99

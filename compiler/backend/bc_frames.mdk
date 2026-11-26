@@ -3,7 +3,7 @@ import ir.core_ir.{
   CStmt(..), givenNames
 }
 import ir.core_walk.{patBinderIds}
-import frontend.ast.{Pat, BinderId(..)}
+import frontend.ast.{Pat, BinderId(..), Loc(..), noDeclLoc}
 import map as M
 import list.{reverse}
 
@@ -81,6 +81,7 @@ public export data FunctionFrame = FunctionFrame {
   slotCount : Int,
   captures : List Capture,
   clauses : List FramedClause,
+  site : Loc,
 }
 public export data FrameDefect =
   | EmptyFunction Int
@@ -230,6 +231,7 @@ frame planning parent scope clauses =
     slotCount = !state.nextSlot,
     captures = reverse !state.captures,
     clauses = framed,
+    site = noDeclLoc,
   }
 
 planClause : FrameState -> Scope -> Int -> CClause -> FramedClause
@@ -404,11 +406,13 @@ planMembers : FrameState ->
 planMembers state scope start binds = go start binds
   where
     go _ [] = ([], [])
-    go i ((CBind _ clauses _ _) :: rest) =
+    go i ((CBind _ clauses loc _) :: rest) =
       let (values, functions) = match clauses
         [CClause [] body] =>
           ([(GroupInitializer i, planNode state scope body)], [])
-        _ => ([], [(i, frame state.planning (Some state) scope clauses)])
+        _ =>
+          let f = frame state.planning (Some state) scope clauses
+          ([], [(i, { f | site = loc })])
       let (moreValues, moreFunctions) = go (i + 1) rest
       (values ++ moreValues, functions ++ moreFunctions)
 

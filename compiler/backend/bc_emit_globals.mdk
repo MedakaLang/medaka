@@ -6,7 +6,7 @@ import backend.bc_frames.{FunctionFrame(..)}
 import backend.bc_object.{Reference(..), FunctionCode(..)}
 import backend.bc_asm.{assemble}
 import backend.global_plan.{GlobalInitPlan, ModuleInit, initialisedModules}
-import frontend.ast.{Lit(..)}
+import frontend.ast.{Lit(..), noDeclLoc}
 import ir.core_ir.{DeclFacts, isModuleMain}
 import map as M
 import list.{reverse}
@@ -91,7 +91,8 @@ emitValues state moduleName names =
   let index = !state.nextFunction
   let name = "<initializer:" ++ moduleName ++ ">"
   let output =
-    newFunction (FunctionUnit moduleName name index (FunctionFrame 0 0 0 [] []))
+    newFunction
+      (FunctionUnit moduleName name index (FunctionFrame 0 0 0 [] [] noDeclLoc))
   let emitOne value = match (
     M.get value !state.globals,
     M.get value !state.globalValues,
