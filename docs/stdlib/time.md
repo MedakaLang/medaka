@@ -4,12 +4,14 @@ Durations, a UTC calendar, and the clock.
 
 `Duration` is a span of time in whole milliseconds, built with `millis`,
 `seconds`, `minutes`, `hours`, and `days`. `DateTime` is a civil date
-and time in UTC; `fromEpochSeconds` and `toEpochSeconds` convert to and
-from Unix time, and `formatIso` and `parseIso` convert to and from ISO
-8601 text. There is no time zone support: every `DateTime` is UTC.
+and time in UTC, to the millisecond; `fromEpochSeconds` and
+`toEpochSeconds` convert to and from Unix time, `formatIso` and
+`parseIso` convert to and from ISO 8601 text, and `shiftDateTime` and
+`durationBetween` do exact arithmetic with durations. There is no time
+zone support: every `DateTime` is UTC.
 
-`now`, `monotonic`, `elapsedSince`, and `sleep` read and wait on the
-host clock. `medaka run`, `medaka test` and a built program read the real
+`now`, `nowEpochSeconds`, `nowEpochMillis`, `monotonic`, `elapsedSince`,
+and `sleep` read and wait on the host clock. `medaka run`, `medaka test` and a built program read the real
 clock and really `sleep`. Only `medaka test --engines eval` and
 `medaka repl` differ: there `sleep` returns at once without waiting.
 The [ENGINES](ENGINES.md) page lists what each way of running a program
@@ -186,19 +188,47 @@ The first duration less the second.
 1500
 ```
 
+### `scaleDuration`
+
+```
+scaleDuration : Int -> Duration -> Duration
+scaleDuration k _
+```
+
+The duration multiplied by `k`.
+
+```medaka
+> toMillis (scaleDuration 3 (millis 250))
+750
+```
+
+### `negateDuration`
+
+```
+negateDuration : Duration -> Duration
+```
+
+The duration with its sign flipped.
+
+```medaka
+> toMillis (negateDuration (seconds 2))
+-2000
+```
+
 ## Dates and times
 
 ### `DateTime`
 
 ```
 data DateTime
-  = DateTime { year : Int, month : Int, day : Int, hour : Int, minute : Int, second : Int }
+  = DateTime { year : Int, month : Int, day : Int, hour : Int, minute : Int, second : Int, millisecond : Int }
 ```
 
 A civil date and time in UTC.
 
-`month` runs from 1 to 12 and `day` from 1 to 31. Values compare in
-field order, which is chronological order for valid dates.
+`month` runs from 1 to 12, `day` from 1 to 31 and `millisecond` from 0
+to 999. Values compare in field order, which is chronological order for
+valid dates.
 
 Instances: `Eq`, `Ord`, `Debug`, [`Display`](#display-datetime)
 
@@ -209,7 +239,8 @@ fromEpochSeconds : Int -> DateTime
 fromEpochSeconds secs
 ```
 
-The UTC date and time at a number of seconds since the Unix epoch.
+The UTC date and time at a number of seconds since the Unix epoch, with
+`millisecond` 0.
 
 Negative values, before 1970, work too.
 
@@ -227,12 +258,50 @@ toEpochSeconds : DateTime -> Int
 toEpochSeconds dt
 ```
 
-The number of seconds since the Unix epoch at a UTC date and time. The
-inverse of `fromEpochSeconds`.
+The number of whole seconds since the Unix epoch at a UTC date and time.
+The inverse of `fromEpochSeconds`.
+
+`millisecond` is ignored, so the count is rounded down to the second.
 
 ```medaka
 > toEpochSeconds (fromEpochSeconds 1000000000)
 1000000000
+```
+
+### `shiftDateTime`
+
+```
+shiftDateTime : Duration -> DateTime -> DateTime
+shiftDateTime d dt
+```
+
+The date and time a duration later, or earlier when the duration is
+negative.
+
+Exact to the millisecond, across month, year and leap-day boundaries.
+
+```medaka
+> formatIso (shiftDateTime (millis 1500) (fromEpochSeconds 0))
+"1970-01-01T00:00:01.500Z"
+> formatIso (shiftDateTime (days (0 - 1)) (fromEpochSeconds 0))
+"1969-12-31T00:00:00Z"
+```
+
+### `durationBetween`
+
+```
+durationBetween : DateTime -> DateTime -> Duration
+durationBetween start end
+```
+
+The duration from `start` to `end`, negative when `end` is earlier.
+
+For valid dates, `shiftDateTime (durationBetween start end) start` is
+`end`.
+
+```medaka
+> durationBetween (fromEpochSeconds 0) (fromEpochSeconds 90)
+Duration 90000
 ```
 
 ### `formatIso`
@@ -242,11 +311,16 @@ formatIso : DateTime -> String
 formatIso dt
 ```
 
-The date and time in ISO 8601 form, `YYYY-MM-DDThh:mm:ssZ`.
+The date and time in ISO 8601 form, `YYYY-MM-DDThh:mm:ssZ`, or
+`YYYY-MM-DDThh:mm:ss.mmmZ` when `millisecond` is not 0.
+
+The fraction, when present, is always three digits.
 
 ```medaka
-> formatIso (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9 })
+> formatIso (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
 "2024-03-05T07:08:09Z"
+> formatIso (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 50 })
+"2024-03-05T07:08:09.050Z"
 ```
 
 ### `parseIso`
@@ -256,12 +330,13 @@ parseIso : String -> Option DateTime
 parseIso s
 ```
 
-The date and time written in ISO 8601 form, `YYYY-MM-DDThh:mm:ssZ`, or
-`None`.
+The date and time written in ISO 8601 form, `YYYY-MM-DDThh:mm:ssZ` or
+`YYYY-MM-DDThh:mm:ss.mmmZ`, or `None`.
 
 Exactly the form `formatIso` produces is accepted, and nothing else: no
-other time zone, no missing zero padding, no lowercase `'t'` or `'z'`, and no
-extra trailing characters.
+other time zone, no missing zero padding, no lowercase `'t'` or `'z'`, no
+extra trailing characters, and a fraction of a second only as three
+digits that are not all zero.
 
 ```medaka
 > map toEpochSeconds (parseIso "1970-01-01T00:00:00Z")
@@ -285,6 +360,34 @@ now u
 
 The current wall-clock time in seconds since the Unix epoch.
 
+### `nowEpochSeconds`
+
+```
+nowEpochSeconds : Unit -> <Clock> Int
+nowEpochSeconds u
+```
+
+The current wall-clock time in whole seconds since the Unix epoch.
+
+```medaka
+> nowEpochSeconds () > 1700000000
+True
+```
+
+### `nowEpochMillis`
+
+```
+nowEpochMillis : Unit -> <Clock> Int
+nowEpochMillis u
+```
+
+The current wall-clock time in whole milliseconds since the Unix epoch.
+
+```medaka
+> nowEpochMillis () > 1700000000000
+True
+```
+
 ### `nowDateTime`
 
 ```
@@ -292,7 +395,7 @@ nowDateTime : Unit -> <Clock> DateTime
 nowDateTime u
 ```
 
-The current UTC date and time, to the second.
+The current UTC date and time, to the second: `millisecond` is 0.
 
 ### `monotonic`
 
