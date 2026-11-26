@@ -356,6 +356,7 @@ the pre-sprint baseline captured when it was first written; every cell below is 
 | `check` | `medaka check: unrecognized flag '--zzz…' (known: --json, --types, --allow-internal, --target)` | 1 | stderr | ✅ | 1 | ✅ |
 | `fmt` | `medaka fmt: unrecognized flag '--zzz…' (known: --check, --stdout, --write, -w)` | 1 | stderr | ✅ | 1 | ✅ |
 | `new` | `medaka new: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ **DRAINED by S-5** (was REJECT-VAGUE — `runNewCmd`'s 2+-arg arm now C2-names a leading-dash token before its generic usage line) | 1 | ✅ |
+| `fetch` | `medaka fetch: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ | 1 (more than one target) | ✅ |
 | `build` | `medaka build: unrecognized flag '--zzz…' (known: --keep-ir, --allow-internal, --json, …)` | 1 | stderr | ✅ | 1 | ✅ |
 | `run` | `medaka run: unrecognized flag '--zzz…' (known: --json, --allow-internal, --release, --target)` | 1 | stderr | ✅ | 1 | ✅ |
 | `test` | `medaka test: unrecognized flag '--zzz…' (known: --native, --json, --engines, --filter, --seed, --cases)` | 1 | stderr | ✅ **reference** | 1 | ✅ |
