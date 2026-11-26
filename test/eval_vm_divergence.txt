@@ -5,23 +5,26 @@
 # key: <corpus directory under test/>/<program>; a single-file corpus names the file without
 # `.mdk`, a module corpus names the subdirectory.
 # A row with a class not in the list below, a key that names no program, a duplicate key or an
-# empty reason fails the gate. A row is checked to still diverge in its stated way: a ledgered
+# empty reason fails the gate, and so does a D1 row without a closing ` vm-stdout: <text>` or any
+# other row with one. A row is checked to still diverge in its stated way: a ledgered
 # program that comes to agree fails the gate until its row is deleted.
 #
 # D1         eval stops at its call-depth limit (E-STACK-OVERFLOW), the VM completes. The gate
-#            runs the VM (exit 0, path=linked) and eval under a 5 s bound that must not exit 0.
-# D1-unrun   an endless recursion: eval stops at its depth limit, the VM runs on. The gate does
-#            not run it; it asserts the program file exists.
+#            runs eval, which must stop at that limit within its time bound, and the VM (exit 0,
+#            path=linked), whose stdout must be the row's `vm-stdout:` text (the program's own
+#            arithmetic, equal to what `medaka build` prints).
+# D1-unrun   an endless recursion: eval stops at its depth limit, the VM runs on. The gate runs the
+#            VM under a short bound, which must kill it, with path=linked in its report.
 # J1         eval names a file and position the VM cannot (the native code a run links carries
 #            none): stdout and exit agree, path=linked, every stderr line agrees but the last,
 #            which eval prefixes with `<file>:<line>:<col>: `.
 # J3         eval prints `E-PANIC ... no matching impl for dispatch` where native and the VM
 #            print `E-NONEXHAUSTIVE-MATCH` for an impl-method clause fall-through: stdout and
 #            exit agree, path=linked, every stderr line agrees but the last.
-visitor_battery/14_deep_recursion D1 eval stops at its call-depth limit (E-STACK-OVERFLOW, evaluator call depth exceeded 25000); the VM completes (MedakaLang/medaka#1033, MedakaLang/medaka#4655)
-visitor_battery/15_tail_loop_1M D1 eval stops at its call-depth limit on a 1M-iteration loop; the VM completes
-visitor_battery/27_collatz_100k D1 eval stops at its call-depth limit (about 14 s to get there); the VM completes in about 3 s
-visitor_battery/51_infinite_loop D1-unrun an endless recursion: eval stops at its depth limit, the VM keeps running, so only the program's existence is checked
+visitor_battery/14_deep_recursion D1 eval stops at its call-depth limit (E-STACK-OVERFLOW, evaluator call depth exceeded 25000); the VM completes (MedakaLang/medaka#1033, MedakaLang/medaka#4655) vm-stdout: 500000500000
+visitor_battery/15_tail_loop_1M D1 eval stops at its call-depth limit on a 1M-iteration loop; the VM completes vm-stdout: 500000500000
+visitor_battery/27_collatz_100k D1 eval stops at its call-depth limit; the VM completes vm-stdout: (77031, 351)
+visitor_battery/51_infinite_loop D1-unrun an endless recursion: eval stops at its depth limit, the VM keeps running until its bound kills it
 vm_parity_fixtures/vmp_lambda_fallthrough J1 a lambda pattern fall-through: eval prints the position of the call, the VM no position (MedakaLang/medaka#5359 item 2)
 vm_parity_fixtures/vmp_canonicalize_denied J1 canonicalizePath refuses a path outside its grant: eval prints the position of the call, the VM and native none
 vm_parity_fixtures/vmp_untyped_index_trap J1 an index through an untyped helper reaches the dictionary index method at site 0: eval prints the helper's position, the VM and native none (MedakaLang/medaka#5359 item 2)

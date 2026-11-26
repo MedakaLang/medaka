@@ -1,8 +1,9 @@
 import file.{openWriter, write, flush, openReader, readLine}
 import bytes.{encodeUtf8}
+import io.{getEnvOr}
 
 main = do
-  let path = "/tmp/vmp-ext-file.txt"
+  let path = "\{getEnvOr "VMP_SCRATCH" "/vmp-scratch-unset"}/file.txt"
   match openWriter path
     Ok w => do
       let _ = write w (encodeUtf8 "line one\nline two\n")
