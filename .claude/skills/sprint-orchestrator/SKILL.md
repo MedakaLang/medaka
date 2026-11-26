@@ -143,9 +143,7 @@ in doubt, serial.
 
    b. **Trigger the unnarrowed CI run** on the sprint head:
       `gh workflow run ci.yml --ref sprint/<stage>`. PR runs are narrowed;
-      this is the only pre-queue execution of the whole suite, and in
-      particular the only pre-queue run of `registry_keying_ratchet.sh`
-      (inside `compiler-soundness`, invisible to `make preflight`). It costs
+      this is the only pre-queue execution of the whole suite. It costs
       ~40 min of wall-clock **in parallel with** the review round, so it is
       off the critical path, and runner-minutes are free on this repo. Its
       concurrency group is keyed on `github.ref`, so it will not cancel the
