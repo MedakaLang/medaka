@@ -11,13 +11,15 @@ import types.capability_manifest.{EntryKey(..)}
 import backend.bc_emit.{emitProgramObject, emitProgramObjectWithNatives}
 import backend.bc_emit_impls.{libraryImplFrames}
 import backend.bc_native_exports.{
-  classifyLibraryBindings, LibraryLinks(..), HeldInBytecode, libraryTypeNames
+  classifyLibraryBindings, LibraryLinks(..), HeldInBytecode, libraryTypeNames,
+  retainedProgram
 }
 import backend.bc_object.{
   BytecodeObject, FunctionCode, Reference(..), SiteFile(..), encodeObject
 }
 import backend.bc_validate.{validateObject}
 import backend.emit_plan.{buildEmitPlan, buildEmitPlanWithIdentity}
+import backend.extern_requirements.{planExterns}
 import backend.package_identity.{
   PackageIdentity(..), IdentityPlan(..), renderIdentityDefect, packageFileMark
 }
@@ -235,7 +237,12 @@ prepareLinkedVm pkg fingerprint stdlibRoot paths outputs runtime facts (core, un
       (join "; ")
       (planPackage (buildEmitPlan LlvmBackend domain program) program)
     let importedKeys = linkInstances pkg planned program
-    let plan = buildEmitPlanWithIdentity VmBackend domain pkg.identity program
+    let wholePlan =
+      buildEmitPlanWithIdentity VmBackend domain pkg.identity program
+    let retained = retainedProgram (links.natives ++ links.deadNames) program
+    let plan = { wholePlan |
+      externRequirements = planExterns VmBackend domain retained,
+    }
     let identityDefects = match plan.identity
       Ok _ => []
       Err defects => map renderIdentityDefect defects
@@ -263,7 +270,7 @@ prepareLinkedVm pkg fingerprint stdlibRoot paths outputs runtime facts (core, un
         imported
         (executedMainRequirement modules)
         owner
-        program
+        retained
         plan)
     let (CProgram _ _ _ _ _ declared) = program
     let frames = libraryImplFrames libs program emitted

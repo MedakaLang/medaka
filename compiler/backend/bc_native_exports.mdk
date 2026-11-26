@@ -2,7 +2,7 @@ import backend.bc_emit_state.{EmitFault(..), EmitState, reference}
 import backend.bc_frames.{layoutFunction}
 import backend.bc_object.{Reference(..)}
 import backend.package_plan.{bindingKind, PackageBindingKind(..)}
-import frontend.ast.{Pat(..), RecPatField(..), Route(..)}
+import frontend.ast.{Lit(..), Pat(..), RecPatField(..), Route(..)}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CGuard(..), CImplBody(..),
   CImplEntry(..), CProgram(..), CStmt(..), DeclFacts, MethodEvidence(..),
@@ -66,6 +66,26 @@ partitionNativeBindings moduleName facts binds names = start ()
           let native = NativeSelection name owner frame.argumentCount
           go rest selected (M.delete name remaining) locals (native :: natives)
 
+-- What the object keeps of [program] once the library bodies that never run in
+-- bytecode are dropped: each binding of [names] keeps its name and parameters
+-- and loses its body, so nothing the dropped bodies mention is counted against
+-- the object (its extern references, in particular).
+export
+retainedProgram : List String -> CProgram -> CProgram
+retainedProgram names (CProgram binds a b impls c facts) =
+  let dropped = Elems.fromList names
+  let stub =
+    (bind@(CBind name clauses loc binder)) =>
+      if Elems.has name dropped then
+        CBind
+          name
+          (map ((CClause pats _) => CClause pats (CLit (LInt 0))) clauses)
+          loc
+          binder
+      else
+        bind
+  CProgram (map stub binds) a b impls c facts
+
 -- A selection of arity 0 is a global value the native half initialises: bytecode
 -- reads its cell through a `GlobalImport` and never builds a copy of it.
 export
@@ -98,10 +118,12 @@ nativeNamesOwnedBy libs facts binds =
 -- What a program does with the library bindings its Core holds, against a
 -- package that exports some rows. [natives] are linked by reference; [refused]
 -- names each library binding the package lacks that code left in bytecode
--- calls; [held] counts the library bindings that stay in bytecode.
+-- calls; [deadNames] names the library bindings nothing retained calls and the
+-- package lacks; [held] counts the library bindings that stay in bytecode.
 public export data LibraryLinks = LibraryLinks {
   natives : List String,
   refused : List String,
+  deadNames : List String,
   held : HeldInBytecode,
 }
 
@@ -124,7 +146,7 @@ data LinkVerdict =
   | Synthesized
   | Specialised
   | Lifted
-  | Dead
+  | Dead String
   | Kept
   deriving (Eq)
 
@@ -148,14 +170,23 @@ classifyLibraryBindings libs missing (program@(CProgram binds _ _ _ _ facts)) =
   LibraryLinks {
     natives = natives,
     refused = refused,
+    deadNames = flatMap deadName verdicts,
     held = HeldInBytecode {
       synthesized = count (== Synthesized) verdicts,
       specialised = count (== Specialised) verdicts,
       lifted = count (== Lifted) verdicts,
-      dead = count (== Dead) verdicts,
+      dead = count isDead verdicts,
       kept = count (== Kept) verdicts,
     },
   }
+
+deadName : LinkVerdict -> List String
+deadName (Dead name) = [name]
+deadName _ = []
+
+isDead : LinkVerdict -> Bool
+isDead (Dead _) = True
+isDead _ = False
 
 -- The names linked by reference and the messages of the refused bindings.
 linkedAndRefused : List LinkVerdict -> (List String, List String)
@@ -193,7 +224,7 @@ libraryVerdict libs missing facts referrers (CBind name clauses _ _) =
           else match M.get name referrers
             Some referrer =>
               [Refused "\{S.join "; " defects}, referenced by \{referrer}"]
-            None => [Dead]
+            None => [Dead name]
     Some (GeneratedOrigin _ _) => match libraryCopy libs facts name
       Some "dictionary-worker" => [Specialised]
       Some _ => [Lifted]
