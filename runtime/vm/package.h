@@ -24,8 +24,8 @@ typedef struct {
 /* Loads like mdk_vm_load_with_exports over `package->exports`, after checking
    that the object names this package's digest and that every module it needs is
    one of `package->modules`. Executes no code: mdk_vm_initialize runs the
-   initialiser of each needed module, in the package's order, once per process
-   for the package, before the program's own initialiser. */
+   initialiser of each needed module, in the order the object lists them, once
+   per process for the package, before the program's own initialiser. */
 mdk_vm_program *mdk_vm_load_with_package(const void *, size_t, const mdk_vm_package *,
                                          mdk_vm_fault *);
 
@@ -40,8 +40,12 @@ const char *mdk_vm_package_unsupplied(const unsigned char *digest, uint32_t size
 /* The index of the package module named `name`, or the refusal naming it. */
 const char *mdk_vm_package_find_module(const mdk_vm_package *, const unsigned char *name,
                                        uint32_t size, uint32_t *index);
-/* Sorts `indices` ascending (package order); nonzero when one repeats. */
-int mdk_vm_package_order(uint32_t *indices, uint32_t count);
+/* Nonzero when `indices` (indices into `package->modules`) names a module twice.
+   The order is the object's own and is kept. */
+int mdk_vm_package_repeat(const mdk_vm_package *, const uint32_t *indices, uint32_t count);
+/* Nonzero when the object's header names a package (a digest), whether or not that
+   package is the one a loader holds; zero for a malformed header. */
+int mdk_vm_object_names_package(const void *, size_t);
 /* Runs the initialiser of each needed module not yet run for this package. */
 void mdk_vm_package_initialize(const mdk_vm_package *, const uint32_t *needed, uint32_t count);
 

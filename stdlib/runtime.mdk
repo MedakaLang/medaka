@@ -343,6 +343,9 @@ extern enableRunStdoutFlush : Unit -> Unit
 
 -- Internal probes must prove the entry result type: Int or the supplied builtin scalar kind.
 extern vmLoadObject : ByteBlock -> List String -> <IO> Result String VmProgram
+-- The interface text of the package linked into this binary, `None` when it
+-- links none. Internal: the CLI links a program against that package.
+extern vmPackageInterface : Unit -> <IO> Option String
 extern vmRunInt : VmProgram -> Int -> <IO> Result String Int
 extern vmRunScalar : VmProgram -> Int -> Int -> <IO> Result String String
 extern vmExecuteReported : ByteBlock ->

@@ -522,9 +522,9 @@ internalExterns = [
   "i32ToInt", "i64FromBits", "i64ToBits", "indexErrorAtSite", "panicAt",
   "setAbortReport", "stashRunStdout", "enableRunStdoutFlush",
   "stringCodepointAtByte", "stringSliceBytes", "vmLoadObject", "vmRunInt",
-  "vmRunScalar", "vmExecuteReported", "fileOpenReadRaw", "fileOpenWriteRaw",
-  "createPrivateEntryRaw", "fileReadRaw", "fileWriteRaw", "fileSeekReadRaw",
-  "fileSeekWriteRaw", "fileCloseReadRaw", "fileCloseWriteRaw"
+  "vmPackageInterface", "vmRunScalar", "vmExecuteReported", "fileOpenReadRaw",
+  "fileOpenWriteRaw", "createPrivateEntryRaw", "fileReadRaw", "fileWriteRaw",
+  "fileSeekReadRaw", "fileSeekWriteRaw", "fileCloseReadRaw", "fileCloseWriteRaw"
 ]
 
 -- Whether a module is exempt from the internal-extern guard: internal access is

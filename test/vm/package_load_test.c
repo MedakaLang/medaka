@@ -61,6 +61,7 @@ static const mdk_vm_package_module modules[] = {
   {"core", init_core}, {"map", init_map}, {"list", NULL}, {"set", init_set},
 };
 static const mdk_vm_package package = {"pkg-1", rows, 1, modules, 4, "(interface)", 11, NULL};
+static const mdk_vm_package rowless = {"pkg-1", NULL, 0, modules, 4, "(interface)", 11, NULL};
 
 static mdk_vm_limits limits = {4096, 64, 100000};
 
@@ -98,6 +99,7 @@ int vm_package_load_tests(void) {
   const char *absent[] = {"core", "zip"};
   const char *twice[] = {"core", "core"};
   const char *mapped[] = {"map", "core"};
+  const char *apart[] = {"core", "map", "core"};
   object right = build("pkg-1", all, 3, 1);
   object other = build("pkg-2", all, 3, 1);
   object none = build(NULL, NULL, 0, 0);
@@ -106,6 +108,7 @@ int vm_package_load_tests(void) {
   object orphan = build(NULL, all, 3, 0);
   object later = build("pkg-1", mapped, 2, 1);
   object bare = build("pkg-1", NULL, 0, 1);
+  object separated = build("pkg-1", apart, 3, 1);
 
   if (!load_fails(&other, &package, (const char *[]){"pkg-2", "pkg-1", NULL}) ||
       !load_fails(&none, &package, (const char *[]){"no package", "pkg-1", NULL})) {
@@ -113,6 +116,8 @@ int vm_package_load_tests(void) {
   }
   if (!load_fails(&missing, &package, (const char *[]){"package has no module zip", NULL}) ||
       !load_fails(&repeated, &package, (const char *[]){"duplicate required module", NULL}) ||
+      !load_fails(&separated, &package, (const char *[]){"duplicate required module", NULL}) ||
+      !load_fails(&right, &rowless, (const char *[]){"unresolved native function: app.mark", NULL}) ||
       !load_fails(&orphan, &package, (const char *[]){"without a package", NULL}) ||
       !load_fails(&orphan, NULL, (const char *[]){"without a package", NULL})) {
     fputs("package module refusal failed\n", stderr); return 1;
@@ -129,8 +134,9 @@ int vm_package_load_tests(void) {
   }
   if (log_size) { fputs("a refusal ran an initialiser\n", stderr); return 1; }
 
-  /* Needed: core and set (list has no init); map is not needed; package order, then the program. */
-  if (!initialize(&right, "ksP")) { fputs("needed initialisers failed\n", stderr); return 1; }
+  /* Needed: set and core (list has no init); map is not needed. The object lists set
+     first, so its initialiser runs first although core precedes it in the package. */
+  if (!initialize(&right, "skP")) { fputs("needed initialisers failed\n", stderr); return 1; }
   /* A second object against the same package runs only what has not run. */
   if (!initialize(&later, "mP") || !initialize(&bare, "P") || !initialize(&right, "P")) {
     fputs("per-process initialisation failed\n", stderr); return 1;

@@ -79,6 +79,16 @@ static int rejected(const void *bytes, size_t length, const mdk_vm_native_export
   if (program) { mdk_vm_program_destroy(program); return 0; }
   return fault.reason && !strcmp(fault.reason, expected);
 }
+
+/* The refusal starts with `head` and names the row the object asked for as `module.name`. */
+static int rejected_naming(const void *bytes, size_t length, const mdk_vm_native_export *exports,
+                           size_t count, const char *head, const char *row) {
+  mdk_vm_fault fault;
+  mdk_vm_program *program = mdk_vm_load_with_exports(bytes, length, exports, count, &fault);
+  if (program) { mdk_vm_program_destroy(program); return 0; }
+  return fault.reason && !strncmp(fault.reason, head, strlen(head)) &&
+         !strcmp(fault.reason + strlen(head), row);
+}
 #define CHECK(c, name) do { if (!(c)) { fprintf(stderr, "%s\n", name); return 1; } } while (0)
 int mdk_program_main(int argc, char **argv) {
   if (argc != 7) return 64;
@@ -97,7 +107,7 @@ int mdk_program_main(int argc, char **argv) {
   mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(bytes, (size_t)length, &fault);
   CHECK(!program && !strcmp(fault.reason, "unsupported reference kind"), "default loader remains closed");
-  CHECK(rejected(bytes, length, NULL, 0, "unresolved native function"), "missing exports");
+  CHECK(rejected_naming(bytes, length, NULL, 0, "unresolved native function: sample.", argv[3]), "missing exports");
   CHECK(rejected(bytes, length, NULL, 1, "invalid native export table"), "invalid table");
   mdk_vm_native_export bad[6]; memcpy(bad, exports, sizeof(exports));
   bad[5] = bad[0]; bad[5].arity = 3;
@@ -107,7 +117,7 @@ int mdk_program_main(int argc, char **argv) {
   memcpy(bad, exports, sizeof(exports)); bad[0].entry = NULL;
   CHECK(rejected(bytes, length, bad, 5, "invalid native export"), "null entry");
   memcpy(bad, exports, sizeof(exports)); bad[0].module = "foreign";
-  CHECK(rejected(bytes, length, bad, 5, "unresolved native function"), "qualified owner");
+  CHECK(rejected_naming(bytes, length, bad, 5, "unresolved native function: sample.", argv[5]), "qualified owner");
   CHECK(!additions && !makers && !bounces, "loading must not execute exports");
   program = mdk_vm_load_with_exports(bytes, length, exports, 5, &fault);
   other_owner = mdk_vm_load_with_exports(bytes, length, exports, 5, &fault);

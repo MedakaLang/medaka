@@ -115,7 +115,7 @@ struct mdk_vm_program {
   uint32_t initializer;
   uint32_t global_count;
   const void *library; /* The mdk_vm_package it was loaded against; NULL when none. */
-  uint32_t *needed;    /* Indices into that package's modules, ascending. */
+  uint32_t *needed;    /* Indices into that package's modules, in the object's order. */
   uint32_t needed_count;
   enum mdk_vm_init_state init_state;
 };
