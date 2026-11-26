@@ -1,5 +1,5 @@
 import tools.run_args.{RunEngine(..)}
-import tools.vm_run.{runVmProgram}
+import tools.vm_run.{RunProgram(..), runVmProgram}
 import tools.vm_report.{VmReportSpec(..)}
 import eval.eval.{
   evalModulesOutputRunFacts, currentEvalFile, runJsonMode, pendingRunDiags
@@ -9,31 +9,34 @@ import driver.diagnostics.{
   renderTripleWarnings, flushRunEnvelope, peekRunEnvelopeFields, mkDiag
 }
 import support.diag_codes.{DiagCode(..)}
-import types.program_facts.{ProgramFacts}
-import types.tc_types.{DriveOutputs}
 import frontend.ast.{Decl}
 import string.{join}
 
--- The caller supplies checked, elaborated trees and their accumulated warnings.
+-- What the `run` verb was asked for: the engine, the stdlib root the loader read
+-- the library modules from, the program's own arguments, the entry file and
+-- whether `--json` was given.
+public export data RunOptions = RunOptions {
+  engine : RunEngine,
+  stdlibRoot : String,
+  arguments : List String,
+  target : String,
+  jsonMode : Bool,
+}
+
+-- The caller supplies the checked program and its accumulated warnings.
 -- Abort callbacks retain the CLI's exit and deferred-notice policy.
 export
-finishRun : RunEngine ->
-  String ->
-  List (String, String) ->
-  List String ->
-  DriveOutputs ->
-  List Decl ->
-  String ->
-  Bool ->
-  ProgramFacts ->
-  (List Decl, List (String, List Decl)) ->
+finishRun : RunOptions ->
+  RunProgram ->
   Option (String, List Decl) ->
   List (String, String, List Diag) ->
   (String -> <IO> Unit) ->
   (List (String, String, List Diag) -> <IO> Unit) ->
   (Unit -> <IO> Unit) ->
   <IO> Unit
-finishRun engine stdlibRoot paths arguments outputs runtime target jsonMode facts elaborated entry cohWarns abort abortJson postPerf =
+finishRun options program entry cohWarns abort abortJson postPerf =
+  let target = options.target
+  let jsonMode = options.jsonMode
   let tsrc = readFileSafe target
   let _ = match entry
     Some (_, edecls) => match mainEntryError edecls
@@ -50,22 +53,22 @@ finishRun engine stdlibRoot paths arguments outputs runtime target jsonMode fact
       lines => ePutStrLn (join "\n" lines)
   currentEvalFile := target
   runJsonMode := jsonMode
-  match engine
+  match options.engine
     EvalEngine =>
-      putStr (evalModulesOutputRunFacts facts (fst elaborated) (snd elaborated))
+      putStr
+        (evalModulesOutputRunFacts
+          program.facts
+          (fst program.trees)
+          (snd program.trees))
     VmEngine =>
       match (runVmProgram
-        stdlibRoot
-        paths
+        options.stdlibRoot
+        program
         (if jsonMode then
           Some (VmReportSpec target !pendingRunDiags (peekRunEnvelopeFields ()))
         else
           None)
-        arguments
-        outputs
-        runtime
-        facts
-        elaborated)
+        options.arguments)
         Ok () => ()
         Err reason =>
           if jsonMode then

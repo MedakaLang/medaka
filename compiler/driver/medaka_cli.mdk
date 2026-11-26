@@ -1,7 +1,8 @@
 import tools.run_args.{
   RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven
 }
-import tools.run_finish.{finishRun}
+import tools.run_finish.{finishRun, RunOptions(..)}
+import tools.vm_run.{RunProgram(..)}
 import support.diag_codes.{DiagCode(..), codeText}
 import driver.main_autoprint.{executedMainInputs}
 import types.capability_manifest.{
@@ -2934,18 +2935,23 @@ runRunCmd argv =
                     Err msg => runAbort msg
                     Ok trees =>
                       finishRun
-                        engine
-                        stdlibDir
-                        pathMap
-                        !progArgsRef
-                        front.foOutputs
-                        rtD
-                        target
-                        jsonMode
-                        (withSibling
-                          inputs.diSibling
-                          (checkedFacts front.foOutputs report))
-                        trees
+                        RunOptions {
+                          engine = engine,
+                          stdlibRoot = stdlibDir,
+                          arguments = !progArgsRef,
+                          target = target,
+                          jsonMode = jsonMode,
+                        }
+                        RunProgram {
+                          paths = pathMap,
+                          outputs = front.foOutputs,
+                          runtime = rtD,
+                          facts =
+                            withSibling
+                              inputs.diSibling
+                              (checkedFacts front.foOutputs report),
+                          trees = trees,
+                        }
                         (last mods)
                         (allWarnTriples tsrc target diags)
                         runAbort
@@ -3028,18 +3034,23 @@ runRunCmd argv =
                     Err msg => runAbort msg
                     Ok trees =>
                       finishRun
-                        engine
-                        stdlibDir
-                        pathMap
-                        !progArgsRef
-                        front.foOutputs
-                        rtD
-                        target
-                        jsonMode
-                        (withSibling
-                          inputs.diSibling
-                          (checkedFacts front.foOutputs report))
-                        trees
+                        RunOptions {
+                          engine = engine,
+                          stdlibRoot = stdlibDir,
+                          arguments = !progArgsRef,
+                          target = target,
+                          jsonMode = jsonMode,
+                        }
+                        RunProgram {
+                          paths = pathMap,
+                          outputs = front.foOutputs,
+                          runtime = rtD,
+                          facts =
+                            withSibling
+                              inputs.diSibling
+                              (checkedFacts front.foOutputs report),
+                          trees = trees,
+                        }
                         (last mods)
                         projWarns
                         runAbort
