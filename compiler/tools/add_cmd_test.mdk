@@ -1,0 +1,105 @@
+-- Sibling test module for `compiler/tools/add_cmd.mdk`.
+--
+-- The argument's split into a URL and a ref, and the ref's resolution over a
+-- remote's advertised refs, which are plain data here.  What `add` writes to
+-- a manifest and the `git` it runs are `test/cross_project_deps_test.mdk`'s.
+
+import test.{Expectation(..), expectEach, expectEqual, expectTrue}
+import string.{contains}
+import tools.add_cmd.{resolveRef, splitArg}
+
+sha1 : String
+sha1 = "1111111111111111111111111111111111111111"
+
+sha2 : String
+sha2 = "2222222222222222222222222222222222222222"
+
+url : String
+url = "https://h.invalid/o/pkg.git"
+
+test "the ref is what follows the last `@` after the authority" = expectEach [
+  ("none", expectEqual (Ok (url, None)) (splitArg url)),
+  ("tag", expectEqual (Ok (url, Some "v1")) (splitArg "\{url}@v1")),
+  ("git+", expectEqual (Ok (url, Some "v1")) (splitArg "git+\{url}@v1")),
+  (
+    "userinfo only",
+    expectEqual
+      (Ok ("ssh://git@h.invalid/x.git", None))
+      (splitArg "ssh://git@h.invalid/x.git"),
+  ),
+  (
+    "userinfo and ref",
+    expectEqual
+      (Ok ("ssh://git@h.invalid/x.git", Some "main"))
+      (splitArg "ssh://git@h.invalid/x.git@main"),
+  ),
+  (
+    "the last `@`",
+    expectEqual
+      (Ok ("file:///r/p@a@b", Some "c"))
+      (splitArg "file:///r/p@a@b@c"),
+  ),
+  (
+    "a ref with a slash",
+    expectEqual
+      (Ok ("file:///r/p", Some "feature/v1"))
+      (splitArg "file:///r/p@feature/v1"),
+  ),
+]
+
+test "an argument that git could read as an option, or that is no transport, is refused" = expectEach
+  [
+    ("dash url", expectTrue (isErr (splitArg "-x"))),
+    ("dash after git+", expectTrue (isErr (splitArg "git+-x"))),
+    ("upload-pack", expectTrue (isErr (splitArg "--upload-pack=x"))),
+    ("dash ref", expectTrue (isErr (splitArg "\{url}@-x"))),
+    ("empty ref", expectTrue (isErr (splitArg "\{url}@"))),
+    ("hash", expectTrue (isErr (splitArg "\{url}#\{sha1}"))),
+    ("ext", expectTrue (isErr (splitArg "ext::sh -c x"))),
+    ("http", expectTrue (isErr (splitArg "http://h.invalid/x"))),
+    ("bare path", expectTrue (isErr (splitArg "/r/p"))),
+    ("empty", expectTrue (isErr (splitArg ""))),
+  ]
+
+refs : List (String, String)
+refs = [
+  ("HEAD", sha2),
+  ("refs/heads/main", sha2),
+  ("refs/heads/feature/v1", sha1),
+  ("refs/heads/both", sha1),
+  ("refs/tags/both", sha2),
+  ("refs/tags/v2", sha2),
+  ("refs/tags/same", sha1),
+  ("refs/heads/same", sha1),
+]
+
+test "a ref is HEAD, exactly a branch or exactly a tag, never a tail match" = expectEach
+  [
+    ("head", expectEqual (Ok sha2) (resolveRef url "HEAD" refs)),
+    ("branch", expectEqual (Ok sha2) (resolveRef url "main" refs)),
+    (
+      "branch with a slash",
+      expectEqual (Ok sha1) (resolveRef url "feature/v1" refs),
+    ),
+    ("tag", expectEqual (Ok sha2) (resolveRef url "v2" refs)),
+    ("tail match", expectTrue (isErr (resolveRef url "v1" refs))),
+    (
+      "a branch and a tag at one commit",
+      expectEqual (Ok sha1) (resolveRef url "same" refs),
+    ),
+    (
+      "a branch and a tag at two",
+      expectTrue (isErr (resolveRef url "both" refs)),
+    ),
+    ("a short hex", expectTrue (isErr (resolveRef url "3a2f9c1" refs))),
+    (
+      "a full name",
+      expectTrue (isErr (resolveRef url "refs/heads/main" refs)),
+    ),
+    ("no HEAD", expectTrue (isErr (resolveRef url "HEAD" []))),
+  ]
+
+test "a branch and a tag of one name at two commits are both named" =
+  match resolveRef url "both" refs
+    Err why => expectEqual [True, True] [contains sha1 why, contains sha2 why]
+    Ok _ => expectEqual "refused" "accepted"

@@ -39,6 +39,7 @@ import tools.gate_cmd.{gateHelpText, runGateCmd}
 import tools.interface_cmd.{interfaceHelpText, runInterfaceCmd}
 import tools.new_cmd.{runNewCmd}
 import tools.fetch_cmd.{runFetch, fetchHelpText, fetchArgSpec}
+import tools.add_cmd.{runAdd, addHelpText, addArgSpec}
 import driver.build_cmd.{
   BuildTarget(..),
   BuildPaths(..),
@@ -663,6 +664,7 @@ runCli _ = match args ()
   "fmt" :: rest => dispatchSub fmtHelpText runFmtCmd rest
   "new" :: rest => runNewCmd rest
   "fetch" :: rest => dispatchSub fetchHelpText runFetchCmd rest
+  "add" :: rest => dispatchSub addHelpText runAddCmd rest
   "build" :: rest => runBuildCmd rest
   "run" :: rest => dispatchSub runHelpText runRunCmd rest
   "test" :: rest => dispatchSub testHelpText runTestCmd rest
@@ -722,6 +724,7 @@ usage _ =
       "  medaka fmt [paths...]     Report unformatted files (default; use --write to rewrite in place)\n",
       "  medaka new <name>         Scaffold a new project directory\n",
       "  medaka fetch [<path>]     Fetch the git dependencies of a project into the package cache\n",
+      "  medaka add <url>[@<ref>]  Pin a git dependency in the project's medaka.toml and fetch it\n",
       "  medaka repl               Start an interactive REPL (reads stdin until EOF or :quit)\n",
       "  medaka lsp                Run the language server over stdio\n",
       "  medaka mcp                Run the MCP server over stdio (JSON-RPC for agents)\n",
@@ -2304,6 +2307,14 @@ runFetchCmd argv =
   let a = requireArgs fetchArgSpec argv
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let code = runFetch (root ++ "/stdlib") a.positionals
+  if code == 0 then () else stageExit code
+
+-- `medaka add` is the other: it reaches `git` through `tools/fetch_cmd.mdk`.
+runAddCmd : List String -> <IO> Unit
+runAddCmd argv =
+  let a = requireArgs addArgSpec argv
+  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let code = runAdd (root ++ "/stdlib") a.positionals
   if code == 0 then () else stageExit code
 
 -- ── build ─────────────────────────────────────────────────────────────────
