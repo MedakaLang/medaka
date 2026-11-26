@@ -107,6 +107,7 @@ Whitespace around the value is allowed. Anything after the value is an
 error. Unicode escapes, including surrogate pairs, are decoded; a lone
 surrogate is an error. A number with a leading zero and a string holding
 an unescaped control character (below U+0020) are errors, as in ECMA-404.
+A value nested more than 2048 levels deep in `[` and `{` is an error.
 
 ```medaka
 > parse "[1, 2, 3]"
@@ -335,7 +336,8 @@ One result per non-blank line of `s`, in order: the value on that line,
 or `Err` with the line number (counting from 1, blank lines included).
 
 A line ending `\r\n` is read like one ending `\n`. A last line cut short
-gives an `Err`, not a missing row.
+gives an `Err`, not a missing row. A line nested more than 2048 levels deep
+of `[` and `{` gives an `Err`.
 
 ```medaka
 > parseLines "{\"a\": 1}\n\n[2,\n"
