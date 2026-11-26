@@ -1,5 +1,5 @@
 # META
-source_lines=413
+source_lines=429
 stages=DESUGAR,MARK
 # SOURCE
 {- | A mutable hash table from keys to values.
@@ -290,24 +290,40 @@ values m = map snd (entries m)
 
 -- ── Instances ───────────────────────────────────────────────────────────
 
+-- Walks one bucket and returns the step's own `ControlFlow` for its last
+-- value, so the bucket's frames are gone before the next bucket starts.
+foldUntilBucket : (b -> v -> <e> ControlFlow b) ->
+  b ->
+  (k, v) ->
+  List (k, v) ->
+  <e> ControlFlow b
+foldUntilBucket f z (_, v) [] = f z v
+foldUntilBucket f z (_, v) (y :: rest) = match f z v
+  Continue z' => foldUntilBucket f z' y rest
+  Break r => Break r
+
 -- Visits the values in the order of `values`: buckets from the last index
--- down to 0, each bucket front to back.
+-- down to 0, each bucket front to back. The depth is the bucket count plus
+-- the longest bucket, not the element count.
 foldUntilBuckets : (b -> v -> <e> ControlFlow b) ->
   Array (List (k, v)) ->
   b ->
   <e> b
-foldUntilBuckets f arr z0 = go z0 (arrayLength arr - 1) []
+foldUntilBuckets f arr z0 = go z0 (arrayLength arr - 1)
   where
-    go z next [] =
-      if next < 0 then z else go z (next - 1) (arrayGetUnsafe next arr)
-    go z next ((_, v) :: rest) = match f z v
-      Continue z' => go z' next rest
-      Break r => r
+    go z next
+      | next < 0 = z
+      | otherwise = match arrayGetUnsafe next arr
+        [] => go z (next - 1)
+        x :: rest => match foldUntilBucket f z x rest
+          Continue z' => go z' (next - 1)
+          Break r => r
 
 {- | The `Foldable` methods fold over the values, in the same unspecified
    order as `keys` and `entries`. `toList`, `length`, `elem`, `sum`, and
    `any` all work on a table, but the order they see the elements in is not
-   one a caller can rely on.
+   one a caller can rely on. A step that changes the table while `foldUntil`
+   runs may see the change; `fold` sees the table as it was when it started.
 
    > toList (fromList [(5, 50)])
    [50]
@@ -476,8 +492,11 @@ prop "Index HashMap agrees with get on present keys" (xs : List (Int, Int)) =
 (DFunDef false "keys" ((PVar "m")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "entries") (EVar "m"))))
 (DTypeSig true "values" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "List") (TyVar "v"))))
 (DFunDef false "values" ((PVar "m")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "entries") (EVar "m"))))
+(DTypeSig false "foldUntilBucket" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyApp (TyCon "ControlFlow") (TyVar "b"))))) (TyFun (TyVar "b") (TyFun (TyTuple (TyVar "k") (TyVar "v")) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyEffect () (Some "e") (TyApp (TyCon "ControlFlow") (TyVar "b"))))))))
+(DFunDef false "foldUntilBucket" ((PVar "f") (PVar "z") (PTuple PWild (PVar "v")) (PList)) (EApp (EApp (EVar "f") (EVar "z")) (EVar "v")))
+(DFunDef false "foldUntilBucket" ((PVar "f") (PVar "z") (PTuple PWild (PVar "v")) (PCons (PVar "y") (PVar "rest"))) (EMatch (EApp (EApp (EVar "f") (EVar "z")) (EVar "v")) (arm (PCon "Continue" (PVar "z'")) () (EApp (EApp (EApp (EApp (EVar "foldUntilBucket") (EVar "f")) (EVar "z'")) (EVar "y")) (EVar "rest"))) (arm (PCon "Break" (PVar "r")) () (EApp (EVar "Break") (EVar "r")))))
 (DTypeSig false "foldUntilBuckets" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyApp (TyCon "ControlFlow") (TyVar "b"))))) (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v")))) (TyFun (TyVar "b") (TyEffect () (Some "e") (TyVar "b"))))))
-(DFunDef false "foldUntilBuckets" ((PVar "f") (PVar "arr") (PVar "z0")) (ELetGroup ((lgb "go" (clause ((PVar "z") (PVar "next") (PList)) (EIf (EBinOp "<" (EVar "next") (ELit (LInt 0))) (EVar "z") (EApp (EApp (EApp (EVar "go") (EVar "z")) (EBinOp "-" (EVar "next") (ELit (LInt 1)))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "next")) (EVar "arr"))))) (clause ((PVar "z") (PVar "next") (PCons (PTuple PWild (PVar "v")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "f") (EVar "z")) (EVar "v")) (arm (PCon "Continue" (PVar "z'")) () (EApp (EApp (EApp (EVar "go") (EVar "z'")) (EVar "next")) (EVar "rest"))) (arm (PCon "Break" (PVar "r")) () (EVar "r")))))) (EApp (EApp (EApp (EVar "go") (EVar "z0")) (EBinOp "-" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 1)))) (EListLit))))
+(DFunDef false "foldUntilBuckets" ((PVar "f") (PVar "arr") (PVar "z0")) (ELetGroup ((lgb "go" (clause ((PVar "z") (PVar "next")) (EIf (EBinOp "<" (EVar "next") (ELit (LInt 0))) (EVar "z") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "next")) (EVar "arr")) (arm (PList) () (EApp (EApp (EVar "go") (EVar "z")) (EBinOp "-" (EVar "next") (ELit (LInt 1))))) (arm (PCons (PVar "x") (PVar "rest")) () (EMatch (EApp (EApp (EApp (EApp (EVar "foldUntilBucket") (EVar "f")) (EVar "z")) (EVar "x")) (EVar "rest")) (arm (PCon "Continue" (PVar "z'")) () (EApp (EApp (EVar "go") (EVar "z'")) (EBinOp "-" (EVar "next") (ELit (LInt 1))))) (arm (PCon "Break" (PVar "r")) () (EVar "r"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "z0")) (EBinOp "-" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 1))))))
 (DImpl true "Foldable" ((TyApp (TyCon "HashMap") (TyVar "k"))) () ((im "fold" ((PVar "f") (PVar "z") (PVar "m")) (EApp (EApp (EApp (EVar "fold") (EVar "f")) (EVar "z")) (EApp (EVar "values") (EVar "m")))) (im "foldRight" ((PVar "f") (PVar "z") (PVar "m")) (EApp (EApp (EApp (EVar "foldRight") (EVar "f")) (EVar "z")) (EApp (EVar "values") (EVar "m")))) (im "foldUntil" ((PVar "f") (PVar "z") (PCon "HashMap" (PVar "buckets") PWild)) (EApp (EApp (EApp (EVar "foldUntilBuckets") (EVar "f")) (EUnOp "!" (EVar "buckets"))) (EVar "z"))) (im "toList" ((PVar "m")) (EApp (EVar "values") (EVar "m"))) (im "isEmpty" ((PVar "m")) (EBinOp "==" (EApp (EVar "size") (EVar "m")) (ELit (LInt 0)))) (im "length" ((PVar "m")) (EApp (EVar "size") (EVar "m")))))
 (DTypeSig false "allEntriesIn" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Eq" (TyVar "v")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Bool")))))
 (DFunDef false "allEntriesIn" ((PList) PWild) (EVar "True"))
@@ -556,8 +575,11 @@ prop "Index HashMap agrees with get on present keys" (xs : List (Int, Int)) =
 (DFunDef false "keys" ((PVar "m")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "entries") (EVar "m"))))
 (DTypeSig true "values" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "List") (TyVar "v"))))
 (DFunDef false "values" ((PVar "m")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "entries") (EVar "m"))))
+(DTypeSig false "foldUntilBucket" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyApp (TyCon "ControlFlow") (TyVar "b"))))) (TyFun (TyVar "b") (TyFun (TyTuple (TyVar "k") (TyVar "v")) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyEffect () (Some "e") (TyApp (TyCon "ControlFlow") (TyVar "b"))))))))
+(DFunDef false "foldUntilBucket" ((PVar "f") (PVar "z") (PTuple PWild (PVar "v")) (PList)) (EApp (EApp (EVar "f") (EVar "z")) (EVar "v")))
+(DFunDef false "foldUntilBucket" ((PVar "f") (PVar "z") (PTuple PWild (PVar "v")) (PCons (PVar "y") (PVar "rest"))) (EMatch (EApp (EApp (EVar "f") (EVar "z")) (EVar "v")) (arm (PCon "Continue" (PVar "z'")) () (EApp (EApp (EApp (EApp (EVar "foldUntilBucket") (EVar "f")) (EVar "z'")) (EVar "y")) (EVar "rest"))) (arm (PCon "Break" (PVar "r")) () (EApp (EVar "Break") (EVar "r")))))
 (DTypeSig false "foldUntilBuckets" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyApp (TyCon "ControlFlow") (TyVar "b"))))) (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v")))) (TyFun (TyVar "b") (TyEffect () (Some "e") (TyVar "b"))))))
-(DFunDef false "foldUntilBuckets" ((PVar "f") (PVar "arr") (PVar "z0")) (ELetGroup ((lgb "go" (clause ((PVar "z") (PVar "next") (PList)) (EIf (EBinOp "<" (EVar "next") (ELit (LInt 0))) (EVar "z") (EApp (EApp (EApp (EVar "go") (EVar "z")) (EBinOp "-" (EVar "next") (ELit (LInt 1)))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "next")) (EVar "arr"))))) (clause ((PVar "z") (PVar "next") (PCons (PTuple PWild (PVar "v")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "f") (EVar "z")) (EVar "v")) (arm (PCon "Continue" (PVar "z'")) () (EApp (EApp (EApp (EVar "go") (EVar "z'")) (EVar "next")) (EVar "rest"))) (arm (PCon "Break" (PVar "r")) () (EVar "r")))))) (EApp (EApp (EApp (EVar "go") (EVar "z0")) (EBinOp "-" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 1)))) (EListLit))))
+(DFunDef false "foldUntilBuckets" ((PVar "f") (PVar "arr") (PVar "z0")) (ELetGroup ((lgb "go" (clause ((PVar "z") (PVar "next")) (EIf (EBinOp "<" (EVar "next") (ELit (LInt 0))) (EVar "z") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "next")) (EVar "arr")) (arm (PList) () (EApp (EApp (EVar "go") (EVar "z")) (EBinOp "-" (EVar "next") (ELit (LInt 1))))) (arm (PCons (PVar "x") (PVar "rest")) () (EMatch (EApp (EApp (EApp (EApp (EVar "foldUntilBucket") (EVar "f")) (EVar "z")) (EVar "x")) (EVar "rest")) (arm (PCon "Continue" (PVar "z'")) () (EApp (EApp (EVar "go") (EVar "z'")) (EBinOp "-" (EVar "next") (ELit (LInt 1))))) (arm (PCon "Break" (PVar "r")) () (EVar "r"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "z0")) (EBinOp "-" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 1))))))
 (DImpl true "Foldable" ((TyApp (TyCon "HashMap") (TyVar "k"))) () ((im "fold" ((PVar "f") (PVar "z") (PVar "m")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "f")) (EVar "z")) (EApp (EVar "values") (EVar "m")))) (im "foldRight" ((PVar "f") (PVar "z") (PVar "m")) (EApp (EApp (EApp (EMethodRef "foldRight") (EVar "f")) (EVar "z")) (EApp (EVar "values") (EVar "m")))) (im "foldUntil" ((PVar "f") (PVar "z") (PCon "HashMap" (PVar "buckets") PWild)) (EApp (EApp (EApp (EVar "foldUntilBuckets") (EVar "f")) (EUnOp "!" (EVar "buckets"))) (EVar "z"))) (im "toList" ((PVar "m")) (EApp (EVar "values") (EVar "m"))) (im "isEmpty" ((PVar "m")) (EBinOp "==" (EApp (EVar "size") (EVar "m")) (ELit (LInt 0)))) (im "length" ((PVar "m")) (EApp (EVar "size") (EVar "m")))))
 (DTypeSig false "allEntriesIn" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Eq" (TyVar "v")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Bool")))))
 (DFunDef false "allEntriesIn" ((PList) PWild) (EVar "True"))
