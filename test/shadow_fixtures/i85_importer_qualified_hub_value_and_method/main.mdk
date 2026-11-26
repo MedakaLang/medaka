@@ -1,0 +1,6 @@
+-- L10(a,b), L3, L5: `lib.hub` re-exports the value `pick` and the method `pick`
+-- and declares neither, so its surface binds both and `H.pick` is a located
+-- ambiguity at the occurrence on every verb
+import lib.hub as H
+
+main = println (H.pick 5)

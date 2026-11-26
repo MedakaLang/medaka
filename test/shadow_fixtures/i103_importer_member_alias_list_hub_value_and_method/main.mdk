@@ -1,0 +1,6 @@
+-- L10(b,c), L3, L5: the i90 hub re-exporting the value `pick` and the interface
+-- `Pick` by name, read through a member alias `{pick as p2}`; the alias binds
+-- both declarations, a located ambiguity at the occurrence on every verb
+import lib.h.{pick as p2}
+
+main = println (p2 5)

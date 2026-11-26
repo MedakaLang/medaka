@@ -1,0 +1,7 @@
+-- L10(a,c), L3: the i100 hub read through two member aliases `k`; `k` is bound to
+-- the method of `lib.c` and the own value of `lib.h`, and the program never
+-- writes `k`, so `other 1` is 2 on every verb
+import lib.c.{pick as k}
+import lib.h.{pick as k, other}
+
+main = println (other 1)

@@ -5,6 +5,7 @@ allDigits : String -> Bool
 allDigitsFrom : Array Char -> Int -> Bool
 ambigReexportHelp : String -> String -> List String -> String
 ambigReexportMsg : String -> String -> List String -> String
+ambiguousAliasUseMsg : String -> Int -> List String -> String
 ambiguousFieldDeclsMsg : String -> List String -> List (String, RecordInfo) -> String
 ambiguousFieldMsg : String -> List String -> String
 ambiguousImplMsg : String -> String

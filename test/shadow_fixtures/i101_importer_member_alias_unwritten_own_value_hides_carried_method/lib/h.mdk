@@ -1,0 +1,9 @@
+export import lib.e.*
+
+export
+pick : Int -> Int
+pick n = n + 12
+
+export
+other : Int -> Int
+other n = n + 1

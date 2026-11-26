@@ -8,6 +8,7 @@
 -- is a doctest.
 
 import support.diag_codes.{codeText}
+import support.util.{lookupAssoc}
 import list.{last}
 import test.{
   expectAll,
@@ -27,7 +28,9 @@ import frontend.ast.{
   mkIdent,
 }
 import frontend.parser.{parse}
-import support.ordmap.{omEmpty, omFromNames, omInsert, omKeys, omLookup}
+import support.ordmap.{
+  omEmpty, omFromNames, omFromPairs, omInsert, omKeys, omLookup
+}
 import types.publish.{tcCode}
 import types.repr.{IfaceRef(..), ppScheme}
 import types.registry.{spEmpty}
@@ -49,6 +52,7 @@ import types.tc_scope.{
   methodVisibleHere,
   nameableIfaceMethodSet,
   nameableIfaceRows,
+  reportMixedAliasUse,
   resolveMemberRows,
   sortIfaceRefs,
 }
@@ -58,11 +62,14 @@ import types.tc_state.{
   wAll,
 }
 import types.tc_types.{
+  AliasKeyBinding(..),
   DeclEnvModule,
   DeclEnvs(..),
   GraphCtx,
+  MarkSets(..),
   MethodRow(..),
   ModuleCtx(..),
+  ScopeClass(..),
 }
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
@@ -327,7 +334,7 @@ test "a module alias is the last rung: it decides only when nothing else does" =
 
 aliasTable : ModuleCtx -> List Decl -> List (Option String)
 aliasTable m prog =
-  let tab = aliasQualifiedMethodEntries m prog omEmpty
+  let tab = aliasQualifiedMethodEntries m "user" prog omEmpty
   map (k => originOf (map (e => iface e) (omLookup k tab))) ["A.mth", "B.mth"]
 
 iface : (IfaceRef, a, b, c) -> IfaceRef
@@ -339,12 +346,26 @@ readerProg m = match m.mcCells.methodScopeCtxRef.value
   None => []
 
 test "an alias-qualified method spelling resolves to the aliased module's declaration" =
-  let m = readTwo "import ma as A\nimport mb as B\n"
+  let m =
+    withAliasKeys
+      (methodKeys [("A.mth", "ma"), ("B.mth", "mb")])
+      (readTwo """
+import ma as A
+import mb as B
+""")
   expectEqual [Some "ma::IA", Some "mb::IB"] (aliasTable m (readerProg m))
 
 test "two modules aliased under one name give no entry and one ambiguity, in either import order" =
-  let ab = readTwo "import ma as A\nimport mb as A\n"
-  let ba = readTwo "import mb as A\nimport ma as A\n"
+  let ambiguous =
+    withAliasKeys [("A.mth", AliasKeyAmbiguous (methodIdents ["ma", "mb"]) [])]
+  let ab = ambiguous (readTwo """
+import ma as A
+import mb as A
+""")
+  let ba = ambiguous (readTwo """
+import mb as A
+import ma as A
+""")
   let codes = m => map (d => codeText (tcCode d)) (wAll m.mcCells.typeErrors)
   let rowsAb = aliasTable ab (readerProg ab)
   let rowsBa = aliasTable ba (readerProg ba)
@@ -356,10 +377,16 @@ test "two modules aliased under one name give no entry and one ambiguity, in eit
   ]
 
 test "aliasMethodSpellings lists the local spelling and the origin name of each alias row" =
-  let m = readTwo "import ma as A\nimport mb.{mth as loc}\n"
+  let m =
+    withAliasKeys
+      (methodKeys [("A.mth", "ma"), ("loc", "mb")])
+      (readTwo """
+import ma as A
+import mb.{mth as loc}
+""")
   expectEqual
     [("A.mth", "mth"), ("loc", "mth")]
-    (aliasMethodSpellings m.mcGraph (readerProg m))
+    (aliasMethodSpellings m.mcGraph "user" (readerProg m))
 
 test "a member alias is dropped when the module declares the local name itself" =
   let m = readTwo "import mb.{mth as loc}\nloc = 1\n"
@@ -373,6 +400,177 @@ test "a member alias is dropped when the module declares the local name itself" 
 
 aliasKey : (String, String, String, a, Loc) -> String
 aliasKey (k, _, _, _, _) = k
+
+-- ── the supply reads the module's scope ───────────────────────────────────
+
+-- [m] with the reader's scope answering each alias key of [keys] as given, and no
+-- other key, as a driver's mark sets would (`msAliasKey`).
+withAliasKeys : List (String, AliasKeyBinding) -> ModuleCtx -> ModuleCtx
+withAliasKeys keys m =
+  m.mcGraph.markSetsRef := Some MarkSets {
+    msMarkRpNames = [],
+    msMarkSharedNames = [],
+    msGraphShadowNames = [],
+    msArgNames = [],
+    msBareDictNames = [],
+    msUnits = [],
+    msScopeClass = _ _ => ScopeOther,
+    msAliasKey =
+      mid k => match mid
+        "user" => optionOr AliasKeyUnknown (lookupAssoc k keys)
+        _ => AliasKeyUnknown,
+  }
+  m
+
+-- The keys the supply gives an entry to, and the spellings the mark context, the
+-- origin map and the post-inference rename read.
+supplied : ModuleCtx -> (List String, List (String, String))
+supplied m =
+  let prog = readerProg m
+  (
+    omKeys (aliasQualifiedMethodEntries m "user" prog omEmpty),
+    aliasMethodSpellings m.mcGraph "user" prog,
+  )
+
+methodIdent : String -> Option Ident
+methodIdent mid = mkIdent NsMethod (OriginModule mid) "mth"
+
+-- Each key bound to the method `mth` that the paired module declares.
+methodKeys : List (String, String) -> List (String, AliasKeyBinding)
+methodKeys pairs = flatMap methodKey pairs
+
+methodKey : (String, String) -> List (String, AliasKeyBinding)
+methodKey (k, mid) = match methodIdent mid
+  Some i => [(k, AliasKeyMethod i)]
+  None => []
+
+-- The identity of the method `mth` of each module of [mids].
+methodIdents : List String -> List Ident
+methodIdents mids = flatMap methodIdentL mids
+
+methodIdentL : String -> List Ident
+methodIdentL mid = match methodIdent mid
+  Some i => [i]
+  None => []
+
+typeCodes : ModuleCtx -> List String
+typeCodes m = map (d => codeText (tcCode d)) (wAll m.mcCells.typeErrors)
+
+test "L10, L5: a key the scope binds to a value supplies no method entry and no spelling" =
+  let src = """
+import ma as A
+import mb as B
+import mb.{mth as loc}
+"""
+  let settled =
+    withAliasKeys
+      [("A.mth", AliasKeyValue), ("loc", AliasKeyValue)]
+      (readTwo src)
+  expectAll [
+    expectEqual (["B.mth"], [("B.mth", "mth")]) (supplied settled),
+    expectEqual [] (typeCodes settled),
+  ]
+
+test "L10: a key the scope binds to one method supplies that method's entry, chosen by identity" =
+  let m = readTwo """
+import ma as A
+import mb as A
+"""
+  let chosen = match methodIdent "mb"
+    Some i => withAliasKeys [("A.mth", AliasKeyMethod i)] m
+    None => m
+  expectAll [
+    expectEqual (["A.mth"], [("A.mth", "mth")]) (supplied chosen),
+    expectEqual [Some "mb::IB", None] (aliasTable chosen (readerProg chosen)),
+    expectEqual [] (typeCodes chosen),
+  ]
+
+test "L10, L3: a key the scope binds to a method and a value supplies none and leaves the verdict to its occurrence" =
+  let mixed =
+    withAliasKeys
+      [
+        (
+          "A.mth",
+          AliasKeyAmbiguous (methodIdents ["ma"]) ["mv"],
+        ),
+      ]
+      (readTwo "import ma as A\n")
+  expectAll [
+    expectEqual ([], [("A.mth", "mth")]) (supplied mixed),
+    expectEqual [] (typeCodes mixed),
+  ]
+
+-- `mb`'s surface binds `mth` to its own value, which settles the method `mb`
+-- re-exports; the raw export rows still carry that method.
+test "L10(a), L3: a method a surface's own value settles is not counted toward the key's ambiguity" =
+  let settled =
+    withAliasKeys
+      [
+        (
+          "A.mth",
+          AliasKeyAmbiguous (methodIdents ["ma"]) ["mb"],
+        ),
+      ]
+      (readTwo """
+import ma as A
+import mb as A
+""")
+  expectAll [
+    expectEqual ([], [("A.mth", "mth")]) (supplied settled),
+    expectEqual [] (typeCodes settled),
+  ]
+
+test "L10, L3: a key the scope binds to two methods stays T-AMBIGUOUS-ALIAS-METHOD at the import" =
+  let both =
+    withAliasKeys
+      [("A.mth", AliasKeyAmbiguous (methodIdents ["ma", "mb"]) [])]
+      (readTwo """
+import ma as A
+import mb as A
+""")
+  let keys = fst (supplied both)
+  expectAll [
+    expectEqual [] keys,
+    expectEqual ["T-AMBIGUOUS-ALIAS-METHOD"] (typeCodes both),
+  ]
+
+-- The codes a method occurrence of [k] reports in [m], once the supply has run.
+occurrenceCodes : String -> ModuleCtx -> List String
+occurrenceCodes k m =
+  let prog = readerProg m
+  m.mcCells.methodAliasEntriesRef :=
+    aliasQualifiedMethodEntries m "user" prog omEmpty
+  m.mcCells.aliasMethodOriginsRef :=
+    omFromPairs (aliasMethodSpellings m.mcGraph "user" prog) omEmpty
+  reportMixedAliasUse m k
+  typeCodes m
+
+test "L10(b): a use of a key bound to a method and a value is a located ambiguity where resolve did not run" =
+  let src = """
+import ma as A
+import mb as B
+"""
+  let mixed = AliasKeyAmbiguous (methodIdents ["ma"]) ["mv"]
+  expectAll [
+    expectEqual
+      ["R-AMBIGUOUS-OCCURRENCE"]
+      (occurrenceCodes
+        "A.mth"
+        (withAliasKeys [("A.mth", mixed)] (readTwo src))),
+    expectEqual
+      ["T-AMBIGUOUS-ALIAS-METHOD"]
+      (occurrenceCodes
+        "A.mth"
+        (withAliasKeys
+          [("A.mth", AliasKeyAmbiguous (methodIdents ["ma", "mb"]) [])]
+          (readTwo """
+import ma as A
+import mb as A
+"""))),
+    expectEqual
+      []
+      (occurrenceCodes "B.mth" (withAliasKeys [("A.mth", mixed)] (readTwo src))),
+  ]
 
 -- ── the constructor scope override ────────────────────────────────────────
 

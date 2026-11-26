@@ -23,7 +23,7 @@ every stage that needs to know what the string means keeps a scope of its own.
 | resolve, the stamps | a second scope walk, `stampExpr`, called from the typechecker per binding group; a local gets the sentinel `0` | `resolve.mdk:4790`, `types/tc_module.mdk:624` |
 | `name_scope` | the ladder for values and methods, rungs 2 to 5; names its own module `""` | `frontend/name_scope.mdk` |
 | the typechecker | re-reads the import declarations: about fifty functions in `tc_scope`, `tc_env`, `tc_module`, `tc_decls`, `tc_init`, `tc_unify` and `typecheck` take a `DUse` list | `importFormRows` (`tc_scope.mdk:240`), `importDefinersOf` (`tc_module.mdk:2795`) |
-| the mark pass | its own `bound` map; renames local `let` binders; asks `name_scope` through the mangler's surfaces, not resolve's | `rewriteArgScoped` (`tc_mark.mdk:377`), `scopeClassesOf` (`tc_mark.mdk:705`) |
+| the mark pass | its own `bound` map; renames local `let` binders; asks `name_scope` through the mangler's surfaces, not resolve's | `rewriteArgScoped` (`tc_mark.mdk:377`), `unitScopesOf` (`tc_mark.mdk:715`), `scopeClassFrom` (`tc_mark.mdk:729`) |
 | the dependency graph | its own `bound` set | `freeEVars` (`tc_groups.mdk:1054`) |
 | inference | `teVars` keyed by name, with a separate `teIsLocal` flag | `tc_env.mdk:1796` |
 | the mangler | a `bound` set of local names; rewrites every other `EVar` to `m<hex>__name`; appends `$pm` to a local that spells a mangled target | `renameScoped` (`types/private_mangle.mdk:1713`) |
@@ -334,7 +334,7 @@ and the M-IDENTITY milestone cut their issues from.
 | consumer | reads instead | deletes |
 |---|---|---|
 | the typechecker's import readers | the `Ident` on the occurrence, and tables keyed by `Ident` (#2563) | the `DUse` readers of §1; `currentImportDefinersRef`, `currentImportOriginsRef`; `TkBare` |
-| the mark pass | the namespace of the `Ident` | `bound`, `letPatRename`, `scopeClassesOf` |
+| the mark pass | the namespace of the `Ident` | `bound`, `letPatRename`, `scopeClassFrom` |
 | inference | `Local` or `Global` | `teIsLocal`; the id-0 fallback of `lookupSchemeObls` |
 | Core IR | `CLocal BinderId` and `CGlobal Ident` in place of `CVar String Addr` | `Addr`; every optimiser scope set and capture suffix |
 | the mangler | nothing: a private name is already distinct by its `Ident` | `renameScoped`, `$pm`, `unitSurfaces` |

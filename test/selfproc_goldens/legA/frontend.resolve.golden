@@ -20,8 +20,11 @@ aliasShadowedCtors : Map String ModuleExports -> List Decl -> List (String, Stri
 aliasShadowedFrom : Map String Unit -> Map String ModuleExports -> UsePath -> List (String, String)
 aliasStampHead : List String -> Ty -> String -> TyConOrigin -> (Ty, Bool)
 aliasTypeBinding : String -> String -> (String, String)
+ambigDecl : Env -> NameTarget -> AmbigDecl
 ambigModPhrase : List String -> String
 ambigMods : Env -> String -> List String
+ambiguityErrors : Option Loc -> Env -> String -> (NameRung, List NameTarget) -> List ResError
+ambiguousBinding : Env -> String -> Option (NameRung, List NameTarget)
 ambiguousCtorErrors : Env -> String -> Option Loc -> List ResError
 ambiguousHeadErrors : Env -> String -> Option Loc -> List ResError
 ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
@@ -120,6 +123,9 @@ declDeclaresCtorIn : Map String Unit -> Decl -> Bool
 declKey : (String, String) -> String
 declLoc : Decl -> Option Loc
 declProvenanceIn : (ModuleExports -> Map String Unit) -> ExpNs (String, String) -> Map String ModuleExports -> List UsePath -> Map String (List String)
+declRemedy : String -> (String -> String) -> List AmbigDecl -> String
+declaredName : NameTarget -> String
+declaringModule : NameTarget -> String
 declsDeclaringCtorIn : Map String (Map String Unit) -> Map String (List Decl) -> String -> List Decl
 dedupResErrors : List ResError -> List ResError
 deleteAllStr : List String -> Map String Unit -> Map String Unit
@@ -185,8 +191,8 @@ ifaceDeclaredIn : String -> String -> (String, String)
 ifaceDefaultArityErrors : IfaceMethod -> List ResError
 ifaceKey : String -> String
 ifaceMethodCollisions : List Decl -> List ResError
-ifaceMethodCollisionsGo : Map String String -> List (String, List String) -> List ResError
-ifaceMethodErrs : String -> Map String String -> List String -> List ResError
+ifaceMethodCollisionsGo : Map String String -> List (String, List (String, Option Loc)) -> List ResError
+ifaceMethodErrs : String -> Map String String -> List (String, Option Loc) -> List ResError
 implArityErrors : List ImplMethod -> List ResError
 implClauseArities : String -> List ImplMethod -> List (Int, Option Loc)
 implClauseArity : String -> ImplMethod -> Option (Int, Option Loc)
@@ -215,7 +221,6 @@ interfaceNamesOf : List Decl -> List String
 internalExterns : List String
 internalGuardFor : Bool -> List String
 isAliasPath : UsePath -> Bool
-isAmbiguous : Env -> String -> Bool
 isBareVarPat : Pat -> Bool
 isCtorAmbiguous : Env -> String -> Bool
 isCtorOwnerKey : String -> Bool
@@ -239,6 +244,7 @@ letBindDupErrors : Option Loc -> String -> List FunClause -> List ResError
 letBinders : List LetBind -> List (String, BinderId)
 locKey : Option Loc -> String
 localBinding : Env -> Scope -> String -> Bool
+localMember : String -> String -> String
 localOfExpanded : (String, String, Loc) -> String
 lookupValue : Env -> Scope -> String -> Bool
 mapConstraintOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Constraint -> Constraint
@@ -249,6 +255,7 @@ mapRequireOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Require -> R
 mapSuperOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Super -> Super
 matchesExport : String -> (String, List String) -> List String
 mergeAdds : ImportAdds -> ImportAdds -> ImportAdds
+methodSpan : Option Loc -> IfaceMethod -> (String, Option Loc)
 methodValueCollisions : List Decl -> List ResError
 mintTop : TyConOrigin -> Int -> List String -> List (String, Int) -> Map String NameRef -> (List (String, Int), Map String NameRef)
 mkScope : List String -> Scope
@@ -275,6 +282,7 @@ orphanSignatureErrors : List Decl -> List ResError
 ownDups : String -> List (String, Option Loc) -> Map String Unit -> List ResError
 ownEffOrigin : String -> String -> (String, TyConOrigin)
 ownIfaceOrigin : String -> String -> (String, TyConOrigin)
+ownInterfaceMethodSpans : List Decl -> List (String, List (String, Option Loc))
 ownInterfaceMethods : List Decl -> List (String, List String)
 ownModuleOrigin : String -> TyConOrigin
 ownTyOrigin : String -> String -> (String, TyConOrigin)
@@ -342,6 +350,7 @@ setOriginTrace : Bool -> Unit
 sigEntryOf : Decl -> List (String, Option Loc)
 singleFileImportErrors : List Decl -> List ResError
 siteOrBody : Loc -> Expr -> Option Loc
+splitDotted : String -> (String, String)
 splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
 stampArm : StampEnv -> Arm -> Arm
 stampBinders : Map String TyConOrigin -> List (String, KindAnn) -> List (String, KindAnn)

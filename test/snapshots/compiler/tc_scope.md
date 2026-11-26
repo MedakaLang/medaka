@@ -1,5 +1,5 @@
 # META
-source_lines=1784
+source_lines=1865
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scope: name visibility across imports, read off the envelopes: the method-scope ladder (the
@@ -40,6 +40,7 @@ import types.tc_types.{
   ModuleCtx,
   RecordInfo,
   TcEnv,
+  AliasKeyBinding(..),
 }
 import types.tc_env.{
   addCtor,
@@ -72,7 +73,12 @@ import types.tc_env.{
   selectIfaceRows,
 }
 import types.tc_diag.{pushTypeErrorHelpFixAt, pushTypeErrorOnceAt}
-import types.tc_diag_text.{ambigReexportHelp, ambigReexportMsg, backticked}
+import types.tc_diag_text.{
+  ambigReexportHelp,
+  ambigReexportMsg,
+  ambiguousAliasUseMsg,
+  backticked,
+}
 import frontend.ast.{
   ConPayload(..),
   Decl(..),
@@ -85,6 +91,7 @@ import frontend.ast.{
   UsePath(..),
   Variant(..),
   ifaceIdentity,
+  identOriginFold,
   mkIdent,
   qualifiedLocal,
   useMemberAlias,
@@ -624,64 +631,120 @@ admittedIfaceWord mctx name = match methodIfaceHere mctx name
   Some iface => ifaceWordOf iface.irOrigin iface.irName
   None => ""
 
--- ── #1386 / #1276: SUPPLY the ALIAS-QUALIFIED method spellings ──────────────────
+-- ── the alias-qualified method spellings: a SUPPLY ──────────────────────────────
 -- `import m as A` … `A.mth` keeps its `A.mth` spelling all the way through inference,
 -- on every driver, so every reader keyed by the OCCURRENCE name misses unless it is
--- supplied.  `recordImplObligation` is one of them, which is why an alias-qualified
--- method call had NO impl obligation recorded at all (#1386, S0 — `check` exits 0 on a
--- program with no matching impl anywhere).
+-- supplied.  `recordImplObligation` is one of them: without the supply an
+-- alias-qualified method call records no impl obligation, and `check` accepts a program
+-- with no matching impl anywhere.
 --
--- The remedy is a SUPPLY, not a re-key and not a rewrite: add `A.<method>` → the entry
--- `m`'s OWN declaration identity gives, for every method `m` exports.  Additive against
--- the bare-name scope answer (`methodScopeAt`) — a bare method name can never be spelled
--- with a dot, so no name that already had an answer gets a different one.
+-- The supply adds `A.<method>` → the entry of the declaration the module's scope binds
+-- the key to (`frontend/name_scope.mdk`, SHADOW-SEMANTICS L10, read through
+-- `msAliasKey`).  Additive against the bare-name scope answer (`methodScopeAt`): a bare
+-- method name can never be spelled with a dot, so no name that already had an answer
+-- gets a different one.  A key the scope binds to a value is that value (L5) and gets
+-- no entry; the value-side tables answer it.
 --
--- NOT additive against THIS BLOCK'S OWN entries.  Two DIFFERENT modules aliased under the
--- SAME name (`import ifa as A` beside `import ifb as A`) that both export a method spelled
--- `mth` mint the SAME key `A.mth`, and a plain `omInsert` lets the later `import` silently
--- overwrite the earlier one.  MEASURED with such an insert: two interfaces `IA`/`IB` each
--- declaring `mth`, an entry with both aliases and `impl IA Blob` only — with `ifa as A` FIRST the
--- program is REJECTED `No impl of IB for Blob`, and with the two `import … as A` lines SWAPPED
--- (nothing else changed) it is ACCEPTED and prints 1.  Permuting two imports flipped the
--- accept/reject verdict, on `check`, `run` and `build` alike.
+-- Decided PER KEY, not per insertion: gather every (alias import × exported method)
+-- candidate row first, group by key, and insert only where all the rows under the key
+-- name ONE declaration identity.  Identity, not module id: a re-export hop reaches the
+-- same declaration through two module ids and is not ambiguous.  Two modules aliased
+-- under one name that both carry a method `mth` mint the same key `A.mth`; a plain
+-- `omInsert` would let the later import win, so the verdict would depend on import
+-- order.  Such a key gets `T-AMBIGUOUS-ALIAS-METHOD` and no entry, in either order,
+-- at the import, so a program carrying the colliding pair but never spelling `A.mth`
+-- is rejected too.  A key the scope binds to a method and a value gets no entry and
+-- no diagnostic here: its occurrence is rejected (`R-AMBIGUOUS-OCCURRENCE`) by resolve,
+-- or by `reportMixedAliasUse` where resolve does not run, and a program that never
+-- spells it has nothing to reject (L10 locates the ambiguity at the occurrence).
 --
--- The fix is decided PER KEY, not per insertion: gather every (alias import × exported
--- method) candidate row first, group by the `A.<method>` key, and insert only where all
--- the rows under that key name ONE declaration IDENTITY.  Identity, not module id, is
--- the discriminator — a re-export hop reaches the same declaration through two module
--- ids and is NOT ambiguous.  A key that several distinct declarations claim gets
--- `T-AMBIGUOUS-ALIAS-METHOD` and NO entry at all, so the two orderings agree: both
--- reject, with the same message at the same span, and neither picks a winner.  Rejected
--- at the IMPORT rather than at the occurrence, for the reason `R-DUPLICATE-IFACE-METHOD`
--- (`frontend/resolve.mdk`) is: the ambiguity becomes unrepresentable rather than merely
--- unreported.  That is an acceptance NARROWING — a program carrying the colliding
--- alias pair but never spelling `A.mth` is rejected too.
---
--- NOT a de-aliasing rewrite of the occurrence.  Rewriting `A.mth` to bare `mth` on
--- this path (the other candidate shape) ERASES the very distinction that makes the
--- occurrence decidable: `import fmod.{mth}` beside `import ifacea as A` then makes
--- `A.mth` and `mth` the same name, and the standalone shadow wins — #1386's Repro B,
--- measured to survive that shape unchanged.
+-- Not a de-aliasing rewrite of the occurrence.  Rewriting `A.mth` to bare `mth` on
+-- this path erases the distinction that makes the occurrence decidable:
+-- `import fmod.{mth}` beside `import ifacea as A` then makes `A.mth` and `mth` the
+-- same name, and the standalone shadow wins.
 export
 aliasQualifiedMethodEntries : ModuleCtx ->
+  String ->
   List Decl ->
   OrdMap (IfaceRef, List String, Ty, List (String, List Kind)) ->
   OrdMap (IfaceRef, List String, Ty, List (String, List Kind))
-aliasQualifiedMethodEntries mctx prog tab =
+aliasQualifiedMethodEntries mctx mid prog tab =
   let grouped =
-    aliasMethodKeyGroup (aliasMethodKeyCands mctx.mcGraph prog) omEmpty
-  aliasMethodKeyApply mctx grouped (omKeys grouped) tab
+    aliasMethodKeyGroup (aliasMethodKeyCands mctx.mcGraph mid prog) omEmpty
+  aliasMethodKeyApply mctx mid grouped (omKeys grouped) tab
 
 -- one CANDIDATE row per (alias import × method the aliased module exports):
 -- (the local `A.<method>` key, the bare method name, the aliased module id, that
--- method's own declaration identity, the `import … as A` span the row came from).
+-- method's own declaration identity, the `import … as A` span the row came from),
+-- less the rows module [mid]'s scope does not bind the key to (`aliasRowsInScope`).
 -- Gathering before inserting is what makes the answer independent of import order.
 -- A member alias (`import m.{mth as loc}`) contributes a row the same way, keyed `loc`.
 aliasMethodKeyCands : GraphCtx ->
+  String ->
   List Decl ->
   List (String, String, String, Ident, Loc)
-aliasMethodKeyCands gctx prog =
-  useKeyCands (moduleAliasKeys gctx) prog ++ memberAliasCands gctx prog
+aliasMethodKeyCands gctx mid prog =
+  aliasRowsInScope
+    gctx
+    mid
+    (useKeyCands (moduleAliasKeys gctx) prog ++ memberAliasCands gctx prog)
+
+-- The candidate rows module [mid]'s scope keeps.  A key it binds to a value keeps
+-- none; a key it binds to one method keeps the rows of that method's identity; a
+-- key it binds to several declarations keeps the rows of the methods among them,
+-- so a method a surface's own declaration settles is not counted; an unanswered
+-- key keeps its rows.  The per-key decision (`aliasMethodKeyApply`) reads the
+-- binding again for an ambiguous one.
+aliasRowsInScope : GraphCtx ->
+  String ->
+  List (String, String, String, Ident, Loc) ->
+  List (String, String, String, Ident, Loc)
+aliasRowsInScope gctx mid rows =
+  filterList (r => aliasRowKept (aliasKeyIn gctx mid (aliasRowKey r)) r) rows
+
+aliasRowKept : AliasKeyBinding -> (String, String, String, Ident, Loc) -> Bool
+aliasRowKept AliasKeyValue _ = False
+aliasRowKept (AliasKeyMethod i) (_, _, _, ident, _) = ident == i
+aliasRowKept (AliasKeyAmbiguous methods _) (_, _, _, ident, _) =
+  anyList (== ident) methods
+aliasRowKept AliasKeyUnknown _ = True
+
+-- What module [mid]'s scope binds alias key [k] to, once the drive's mark sets
+-- exist; a driver that installs none leaves every key to its candidate rows.
+aliasKeyIn : GraphCtx -> String -> String -> AliasKeyBinding
+aliasKeyIn gctx mid k = match gctx.markSetsRef.value
+  Some ms => ms.msAliasKey mid k
+  None => AliasKeyUnknown
+
+-- A method occurrence of alias key [k] that the module's scope binds to a method
+-- and a value is the located ambiguity of SHADOW-SEMANTICS L10(b), reported here
+-- under resolve's code for the drives that run no resolve (the native `test`
+-- and doctest builds); the supply gives such a key no entry.  Where resolve ran
+-- it rejected this occurrence first.
+export
+reportMixedAliasUse : ModuleCtx -> String -> Unit
+reportMixedAliasUse mctx k = match aliasUseBinding mctx k
+  AliasKeyAmbiguous methods (values@(_ :: _)) =>
+    pushTypeErrorOnceAt
+      mctx
+      RAmbiguousOccurrence
+      None
+      (ambiguousAliasUseMsg
+        k
+        (listLen methods + listLen values)
+        (dedup (map identModule methods ++ values)))
+  _ => ()
+
+-- What the current module's scope binds [k] to, when [k] is one of the alias
+-- spellings its imports bring.
+aliasUseBinding : ModuleCtx -> String -> AliasKeyBinding
+aliasUseBinding mctx k
+  | omHasKey k mctx.mcCells.aliasMethodOriginsRef.value =
+    aliasKeyIn mctx.mcGraph mctx.mcCells.currentModuleRef.value k
+  | otherwise = AliasKeyUnknown
+
+identModule : Ident -> String
+identModule (Ident _ origin _) = identOriginFold "core" (m => m) origin
 
 -- The member-alias rows of [prog], less any whose local name [prog] itself declares
 -- at top level: an own top-level value shadows an import of the same local name, so
@@ -696,7 +759,6 @@ memberAliasCands gctx prog =
     (r => not (omHasKey (aliasRowKey r) own))
     (useKeyCands (memberAliasKeys gctx) prog)
 
-export
 useKeyCands : (UsePath -> Loc -> List (String, String, String, Ident, Loc)) ->
   List Decl ->
   List (String, String, String, Ident, Loc)
@@ -705,7 +767,6 @@ useKeyCands f ((DAttrib _ d) :: rest) = useKeyCands f [d] ++ useKeyCands f rest
 useKeyCands f ((DUse _ path loc) :: rest) = f path loc ++ useKeyCands f rest
 useKeyCands f (_ :: rest) = useKeyCands f rest
 
-export
 moduleAliasKeys : GraphCtx ->
   UsePath ->
   Loc ->
@@ -775,24 +836,27 @@ aliasMethodKeyGroup (r :: rest) g =
   let k = aliasRowKey r
   aliasMethodKeyGroup rest (omInsert k (optionOr [] (omLookup k g) ++ [r]) g)
 
--- One decision per KEY.  Exactly one declaration identity behind it ⇒ supply the entry
--- (the #1386 / #1276 remedy, unchanged).  Two or more ⇒ no entry and a hard ambiguity
--- diagnostic; suppressing the entry is what keeps the follow-on `No impl of <the loser>`
--- message — which named an interface the occurrence never unambiguously picked — from
--- being reported instead of the real cause.
+-- One decision per KEY.  Exactly one declaration identity behind it supplies the
+-- entry, unless the scope binds the key to that method and a value as well.  Two or
+-- more give no entry and a hard ambiguity diagnostic; suppressing the entry is what
+-- keeps the follow-on `No impl of <the loser>` message, which names an interface the
+-- occurrence never unambiguously picked, from being reported instead of the cause.
 aliasMethodKeyApply : ModuleCtx ->
+  String ->
   OrdMap (List (String, String, String, Ident, Loc)) ->
   List String ->
   OrdMap (IfaceRef, List String, Ty, List (String, List Kind)) ->
   OrdMap (IfaceRef, List String, Ty, List (String, List Kind))
-aliasMethodKeyApply mctx g xs0 tab0 = go xs0 tab0
+aliasMethodKeyApply mctx mid g xs0 tab0 = go xs0 tab0
   where
     go [] tab = tab
     go (k :: rest) tab =
       let hits = optionOr [] (omLookup k g)
       let tab2 = match aliasRowIdents hits []
         [] => tab
-        [_] => aliasMethodKeyEntry mctx k hits tab
+        [_] => match aliasKeyIn mctx.mcGraph mid k
+          AliasKeyAmbiguous _ _ => tab
+          _ => aliasMethodKeyEntry mctx k hits tab
         _ =>
           pushTypeErrorOnceAt
             mctx
@@ -816,17 +880,18 @@ aliasMethodKeyEntry mctx k ((_, mname, _, ident, _) :: _) tab =
 aliasRowKey : (String, String, String, Ident, Loc) -> String
 aliasRowKey (k, _, _, _, _) = k
 
--- ── #1386: the alias-qualified spellings, as a NAME MAP ─────────────────────────
+-- ── the alias-qualified spellings, as a NAME MAP ────────────────────────────────
 -- The candidate rows above answer "what does `A.mth` mean"; three readers downstream
 -- ask the cheaper question "which occurrence spellings are a method of this module's
 -- import scope, and what is the origin name behind each".  This projection is over
--- the RAW candidate rows; the supply (`aliasMethodKeyApply`) additionally drops a
--- key whose candidates are ambiguous (`T-AMBIGUOUS-ALIAS-METHOD`, loud) or whose
--- method lookup misses (silent).  So the three readers below see a SUPERSET of the
--- supply's spellings: on the ambiguous key the program is rejected anyway; on the
--- miss the readers treat a spelling as a method the supply has no entry for — no
--- program reaching that arm has been constructed, and the invariant is stated here
--- rather than assumed:
+-- the candidate rows the scope keeps; the supply (`aliasMethodKeyApply`) additionally
+-- drops a key whose candidates are ambiguous (`T-AMBIGUOUS-ALIAS-METHOD`, loud), a key
+-- the scope binds to a method and a value (rejected at its occurrence), and
+-- a key whose method lookup misses (silent).  So the three readers below see a
+-- SUPERSET of the supply's spellings: on the ambiguous keys the program is rejected
+-- wherever it spells one; on the miss the readers treat a spelling as a method the
+-- supply has no entry for — no program reaching that arm has been constructed, and the
+-- invariant is stated here rather than assumed:
 --   * `moduleMarkCtx` — the mark sets are keyed by the OCCURRENCE, so the dotted
 --     spelling has to join them or `rewriteArgScoped` never marks the occurrence.
 --   * `originMethodName` — the by-identity dispatch-index rows are keyed by the
@@ -835,11 +900,27 @@ aliasRowKey (k, _, _, _, _) = k
 --     to the origin so every bare-name method table downstream (eval's coalesced
 --     cells and per-tag `requires` counts, the emitter's method tables) is unchanged.
 export
-aliasMethodSpellings : GraphCtx -> List Decl -> List (String, String)
-aliasMethodSpellings gctx prog =
-  map aliasRowSpelling (aliasMethodKeyCands gctx prog)
+aliasMethodSpellings : GraphCtx -> String -> List Decl -> List (String, String)
+aliasMethodSpellings gctx mid prog =
+  map aliasRowSpelling (aliasMethodKeyCands gctx mid prog)
 
+-- The `A.mth` spellings of `aliasMethodSpellings`, with their origin names.
 export
+qualifiedAliasSpellings : GraphCtx ->
+  String ->
+  List Decl ->
+  List (String, String)
+qualifiedAliasSpellings gctx mid prog =
+  map
+    aliasRowSpelling
+    (aliasRowsInScope gctx mid (useKeyCands (moduleAliasKeys gctx) prog))
+
+-- The member-alias locals of `aliasMethodSpellings`, with their origin names.
+export
+memberAliasSpellings : GraphCtx -> String -> List Decl -> List (String, String)
+memberAliasSpellings gctx mid prog =
+  map aliasRowSpelling (aliasRowsInScope gctx mid (memberAliasCands gctx prog))
+
 aliasRowSpelling : (String, String, String, Ident, Loc) -> (String, String)
 aliasRowSpelling (k, mname, _, _, _) = (k, mname)
 
@@ -1789,11 +1870,11 @@ nameableIfaceRowsIn idx prog =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "MethodScope" true) (mem "Predicate" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DeclEnvs" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "Kind" false) (mem "MethodEntry" false) (mem "MethodEnv" false) (mem "MethodRow" false) (mem "MethodSchemeRow" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "TcEnv" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "MethodScope" true) (mem "Predicate" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DeclEnvs" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "Kind" false) (mem "MethodEntry" false) (mem "MethodEnv" false) (mem "MethodRow" false) (mem "MethodSchemeRow" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "TcEnv" false) (mem "AliasKeyBinding" true))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "addCtor" false) (mem "ctorExportsIndex" false) (mem "declEnvVisibleAt" false) (mem "declTopFnNames" false) (mem "extendMethodRow" false) (mem "graphAmbigValues" false) (mem "ieImplExistsForHeadOf" false) (mem "ifaceExportsIndex" false) (mem "ifaceMethodNames" false) (mem "ifaceMethodRows" false) (mem "importedBindings" false) (mem "lookupBinding" false) (mem "lookupCtor" false) (mem "lookupIdxById" false) (mem "lookupMethodRowById" false) (mem "lookupRecordByName" false) (mem "methodExportsIndex" false) (mem "methodPreludeRow" false) (mem "methodRowById" false) (mem "methodRowCanCarry" false) (mem "methodRowCand" false) (mem "methodRowIface" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "qualKey" false) (mem "recordCandInfo" false) (mem "variantNamed" false) (mem "selectIfaceRows" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorHelpFixAt" false) (mem "pushTypeErrorOnceAt" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambigReexportHelp" false) (mem "ambigReexportMsg" false) (mem "backticked" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Ident" true) (mem "Loc" true) (mem "Ns" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "ifaceIdentity" false) (mem "mkIdent" false) (mem "qualifiedLocal" false) (mem "useMemberAlias" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambigReexportHelp" false) (mem "ambigReexportMsg" false) (mem "ambiguousAliasUseMsg" false) (mem "backticked" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Ident" true) (mem "Loc" true) (mem "Ns" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "ifaceIdentity" false) (mem "identOriginFold" false) (mem "mkIdent" false) (mem "qualifiedLocal" false) (mem "useMemberAlias" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinDot" false) (mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false))))
@@ -1880,18 +1961,33 @@ nameableIfaceRowsIn idx prog =
 (DFunDef false "ieImplExistsForHead" ((PVar "mctx") (PVar "env") (PVar "name") (PVar "hk")) (EApp (EApp (EApp (EApp (EApp (EVar "ieImplExistsForHeadOf") (EVar "mctx")) (EVar "env")) (EVar "name")) (EVar "hk")) (EApp (EApp (EVar "methodAdmissionHere") (EVar "mctx")) (EVar "name"))))
 (DTypeSig true "admittedIfaceWord" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "admittedIfaceWord" ((PVar "mctx") (PVar "name")) (EMatch (EApp (EApp (EVar "methodIfaceHere") (EVar "mctx")) (EVar "name")) (arm (PCon "Some" (PVar "iface")) () (EApp (EApp (EVar "ifaceWordOf") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName"))) (arm (PCon "None") () (ELit (LString "")))))
-(DTypeSig true "aliasQualifiedMethodEntries" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind"))))))))))
-(DFunDef false "aliasQualifiedMethodEntries" ((PVar "mctx") (PVar "prog") (PVar "tab")) (EBlock (DoLet false false (PVar "grouped") (EApp (EApp (EVar "aliasMethodKeyGroup") (EApp (EApp (EVar "aliasMethodKeyCands") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "prog"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "aliasMethodKeyApply") (EVar "mctx")) (EVar "grouped")) (EApp (EVar "omKeys") (EVar "grouped"))) (EVar "tab")))))
-(DTypeSig false "aliasMethodKeyCands" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))))))
-(DFunDef false "aliasMethodKeyCands" ((PVar "gctx") (PVar "prog")) (EBinOp "++" (EApp (EApp (EVar "useKeyCands") (EApp (EVar "moduleAliasKeys") (EVar "gctx"))) (EVar "prog")) (EApp (EApp (EVar "memberAliasCands") (EVar "gctx")) (EVar "prog"))))
+(DTypeSig true "aliasQualifiedMethodEntries" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))))))))
+(DFunDef false "aliasQualifiedMethodEntries" ((PVar "mctx") (PVar "mid") (PVar "prog") (PVar "tab")) (EBlock (DoLet false false (PVar "grouped") (EApp (EApp (EVar "aliasMethodKeyGroup") (EApp (EApp (EApp (EVar "aliasMethodKeyCands") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid")) (EVar "prog"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "aliasMethodKeyApply") (EVar "mctx")) (EVar "mid")) (EVar "grouped")) (EApp (EVar "omKeys") (EVar "grouped"))) (EVar "tab")))))
+(DTypeSig false "aliasMethodKeyCands" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))))))
+(DFunDef false "aliasMethodKeyCands" ((PVar "gctx") (PVar "mid") (PVar "prog")) (EApp (EApp (EApp (EVar "aliasRowsInScope") (EVar "gctx")) (EVar "mid")) (EBinOp "++" (EApp (EApp (EVar "useKeyCands") (EApp (EVar "moduleAliasKeys") (EVar "gctx"))) (EVar "prog")) (EApp (EApp (EVar "memberAliasCands") (EVar "gctx")) (EVar "prog")))))
+(DTypeSig false "aliasRowsInScope" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))))))
+(DFunDef false "aliasRowsInScope" ((PVar "gctx") (PVar "mid") (PVar "rows")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "aliasRowKept") (EApp (EApp (EApp (EVar "aliasKeyIn") (EVar "gctx")) (EVar "mid")) (EApp (EVar "aliasRowKey") (EVar "r")))) (EVar "r")))) (EVar "rows")))
+(DTypeSig false "aliasRowKept" (TyFun (TyCon "AliasKeyBinding") (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")) (TyCon "Bool"))))
+(DFunDef false "aliasRowKept" ((PCon "AliasKeyValue") PWild) (EVar "False"))
+(DFunDef false "aliasRowKept" ((PCon "AliasKeyMethod" (PVar "i")) (PTuple PWild PWild PWild (PVar "ident") PWild)) (EBinOp "==" (EVar "ident") (EVar "i")))
+(DFunDef false "aliasRowKept" ((PCon "AliasKeyAmbiguous" (PVar "methods") PWild) (PTuple PWild PWild PWild (PVar "ident") PWild)) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "ident")))) (EVar "methods")))
+(DFunDef false "aliasRowKept" ((PCon "AliasKeyUnknown") PWild) (EVar "True"))
+(DTypeSig false "aliasKeyIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))))
+(DFunDef false "aliasKeyIn" ((PVar "gctx") (PVar "mid") (PVar "k")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "Some" (PVar "ms")) () (EApp (EApp (EFieldAccess (EVar "ms") "msAliasKey") (EVar "mid")) (EVar "k"))) (arm (PCon "None") () (EVar "AliasKeyUnknown"))))
+(DTypeSig true "reportMixedAliasUse" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Unit"))))
+(DFunDef false "reportMixedAliasUse" ((PVar "mctx") (PVar "k")) (EMatch (EApp (EApp (EVar "aliasUseBinding") (EVar "mctx")) (EVar "k")) (arm (PCon "AliasKeyAmbiguous" (PVar "methods") (PAs "values" (PCons PWild PWild))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "RAmbiguousOccurrence")) (EVar "None")) (EApp (EApp (EApp (EVar "ambiguousAliasUseMsg") (EVar "k")) (EBinOp "+" (EApp (EVar "listLen") (EVar "methods")) (EApp (EVar "listLen") (EVar "values")))) (EApp (EVar "dedup") (EBinOp "++" (EApp (EApp (EVar "map") (EVar "identModule")) (EVar "methods")) (EVar "values")))))) (arm PWild () (ELit LUnit))))
+(DTypeSig false "aliasUseBinding" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "AliasKeyBinding"))))
+(DFunDef false "aliasUseBinding" ((PVar "mctx") (PVar "k")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasMethodOriginsRef") "value")) (EApp (EApp (EApp (EVar "aliasKeyIn") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "k")) (EIf (EVar "otherwise") (EVar "AliasKeyUnknown") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "identModule" (TyFun (TyCon "Ident") (TyCon "String")))
+(DFunDef false "identModule" ((PCon "Ident" PWild (PVar "origin") PWild)) (EApp (EApp (EApp (EVar "identOriginFold") (ELit (LString "core"))) (ELam ((PVar "m")) (EVar "m"))) (EVar "origin")))
 (DTypeSig true "memberAliasCands" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))))))
 (DFunDef false "memberAliasCands" ((PVar "gctx") (PVar "prog")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "namesToSet") (EApp (EVar "declTopFnNames") (EVar "prog"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "aliasRowKey") (EVar "r"))) (EVar "own"))))) (EApp (EApp (EVar "useKeyCands") (EApp (EVar "memberAliasKeys") (EVar "gctx"))) (EVar "prog"))))))
-(DTypeSig true "useKeyCands" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))))))
+(DTypeSig false "useKeyCands" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))))))
 (DFunDef false "useKeyCands" (PWild (PList)) (EListLit))
 (DFunDef false "useKeyCands" ((PVar "f") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "useKeyCands") (EVar "f")) (EListLit (EVar "d"))) (EApp (EApp (EVar "useKeyCands") (EVar "f")) (EVar "rest"))))
 (DFunDef false "useKeyCands" ((PVar "f") (PCons (PCon "DUse" PWild (PVar "path") (PVar "loc")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "f") (EVar "path")) (EVar "loc")) (EApp (EApp (EVar "useKeyCands") (EVar "f")) (EVar "rest"))))
 (DFunDef false "useKeyCands" ((PVar "f") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "useKeyCands") (EVar "f")) (EVar "rest")))
-(DTypeSig true "moduleAliasKeys" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "UsePath") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))))))
+(DTypeSig false "moduleAliasKeys" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "UsePath") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))))))
 (DFunDef false "moduleAliasKeys" ((PVar "gctx") (PAs "path" (PCon "UseAlias" PWild (PVar "a"))) (PVar "loc")) (EApp (EApp (EApp (EApp (EVar "aliasMethodKeysFor") (EVar "gctx")) (EVar "a")) (EApp (EVar "useModId") (EVar "path"))) (EVar "loc")))
 (DFunDef false "moduleAliasKeys" ((PVar "_gctx") PWild PWild) (EListLit))
 (DTypeSig false "memberAliasKeys" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "UsePath") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))))))
@@ -1907,16 +2003,20 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "aliasMethodKeyGroup" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))))))
 (DFunDef false "aliasMethodKeyGroup" ((PList) (PVar "g")) (EVar "g"))
 (DFunDef false "aliasMethodKeyGroup" ((PCons (PVar "r") (PVar "rest")) (PVar "g")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "aliasRowKey") (EVar "r"))) (DoExpr (EApp (EApp (EVar "aliasMethodKeyGroup") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "g"))) (EListLit (EVar "r")))) (EVar "g"))))))
-(DTypeSig false "aliasMethodKeyApply" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))))))))
-(DFunDef false "aliasMethodKeyApply" ((PVar "mctx") (PVar "g") (PVar "xs0") (PVar "tab0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "tab")) (EVar "tab")) (clause ((PCons (PVar "k") (PVar "rest")) (PVar "tab")) (EBlock (DoLet false false (PVar "hits") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "g")))) (DoLet false false (PVar "tab2") (EMatch (EApp (EApp (EVar "aliasRowIdents") (EVar "hits")) (EListLit)) (arm (PList) () (EVar "tab")) (arm (PList PWild) () (EApp (EApp (EApp (EApp (EVar "aliasMethodKeyEntry") (EVar "mctx")) (EVar "k")) (EVar "hits")) (EVar "tab"))) (arm PWild () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TAmbiguousAliasMethod")) (EApp (EVar "aliasRowLastLoc") (EVar "hits"))) (EApp (EApp (EVar "aliasAmbiguityMsg") (EVar "k")) (EVar "hits")))) (DoExpr (EVar "tab")))))) (DoExpr (EApp (EApp (EVar "go") (EVar "rest")) (EVar "tab2"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "tab0"))))
+(DTypeSig false "aliasMethodKeyApply" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind"))))))))))))
+(DFunDef false "aliasMethodKeyApply" ((PVar "mctx") (PVar "mid") (PVar "g") (PVar "xs0") (PVar "tab0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "tab")) (EVar "tab")) (clause ((PCons (PVar "k") (PVar "rest")) (PVar "tab")) (EBlock (DoLet false false (PVar "hits") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "g")))) (DoLet false false (PVar "tab2") (EMatch (EApp (EApp (EVar "aliasRowIdents") (EVar "hits")) (EListLit)) (arm (PList) () (EVar "tab")) (arm (PList PWild) () (EMatch (EApp (EApp (EApp (EVar "aliasKeyIn") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid")) (EVar "k")) (arm (PCon "AliasKeyAmbiguous" PWild PWild) () (EVar "tab")) (arm PWild () (EApp (EApp (EApp (EApp (EVar "aliasMethodKeyEntry") (EVar "mctx")) (EVar "k")) (EVar "hits")) (EVar "tab"))))) (arm PWild () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TAmbiguousAliasMethod")) (EApp (EVar "aliasRowLastLoc") (EVar "hits"))) (EApp (EApp (EVar "aliasAmbiguityMsg") (EVar "k")) (EVar "hits")))) (DoExpr (EVar "tab")))))) (DoExpr (EApp (EApp (EVar "go") (EVar "rest")) (EVar "tab2"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "tab0"))))
 (DTypeSig false "aliasMethodKeyEntry" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))))))))
 (DFunDef false "aliasMethodKeyEntry" ((PVar "_mctx") PWild (PList) (PVar "tab")) (EVar "tab"))
 (DFunDef false "aliasMethodKeyEntry" ((PVar "mctx") (PVar "k") (PCons (PTuple PWild (PVar "mname") PWild (PVar "ident") PWild) PWild) (PVar "tab")) (EMatch (EApp (EApp (EVar "methodRowById") (EVar "ident")) (EApp (EApp (EVar "methodVisibleHere") (EVar "mctx")) (EVar "mname"))) (arm (PCon "None") () (EVar "tab")) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EFieldAccess (EVar "r") "mrEntry")) (EVar "tab")))))
 (DTypeSig false "aliasRowKey" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")) (TyCon "String")))
 (DFunDef false "aliasRowKey" ((PTuple (PVar "k") PWild PWild PWild PWild)) (EVar "k"))
-(DTypeSig true "aliasMethodSpellings" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "aliasMethodSpellings" ((PVar "gctx") (PVar "prog")) (EApp (EApp (EVar "map") (EVar "aliasRowSpelling")) (EApp (EApp (EVar "aliasMethodKeyCands") (EVar "gctx")) (EVar "prog"))))
-(DTypeSig true "aliasRowSpelling" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")) (TyTuple (TyCon "String") (TyCon "String"))))
+(DTypeSig true "aliasMethodSpellings" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "aliasMethodSpellings" ((PVar "gctx") (PVar "mid") (PVar "prog")) (EApp (EApp (EVar "map") (EVar "aliasRowSpelling")) (EApp (EApp (EApp (EVar "aliasMethodKeyCands") (EVar "gctx")) (EVar "mid")) (EVar "prog"))))
+(DTypeSig true "qualifiedAliasSpellings" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "qualifiedAliasSpellings" ((PVar "gctx") (PVar "mid") (PVar "prog")) (EApp (EApp (EVar "map") (EVar "aliasRowSpelling")) (EApp (EApp (EApp (EVar "aliasRowsInScope") (EVar "gctx")) (EVar "mid")) (EApp (EApp (EVar "useKeyCands") (EApp (EVar "moduleAliasKeys") (EVar "gctx"))) (EVar "prog")))))
+(DTypeSig true "memberAliasSpellings" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "memberAliasSpellings" ((PVar "gctx") (PVar "mid") (PVar "prog")) (EApp (EApp (EVar "map") (EVar "aliasRowSpelling")) (EApp (EApp (EApp (EVar "aliasRowsInScope") (EVar "gctx")) (EVar "mid")) (EApp (EApp (EVar "memberAliasCands") (EVar "gctx")) (EVar "prog")))))
+(DTypeSig false "aliasRowSpelling" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")) (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "aliasRowSpelling" ((PTuple (PVar "k") (PVar "mname") PWild PWild PWild)) (ETuple (EVar "k") (EVar "mname")))
 (DTypeSig false "aliasRowModule" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")) (TyCon "String")))
 (DFunDef false "aliasRowModule" ((PTuple PWild PWild (PVar "m") PWild PWild)) (EVar "m"))
@@ -2077,11 +2177,11 @@ nameableIfaceRowsIn idx prog =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "MethodScope" true) (mem "Predicate" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DeclEnvs" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "Kind" false) (mem "MethodEntry" false) (mem "MethodEnv" false) (mem "MethodRow" false) (mem "MethodSchemeRow" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "TcEnv" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "MethodScope" true) (mem "Predicate" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DeclEnvs" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "Kind" false) (mem "MethodEntry" false) (mem "MethodEnv" false) (mem "MethodRow" false) (mem "MethodSchemeRow" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "TcEnv" false) (mem "AliasKeyBinding" true))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "addCtor" false) (mem "ctorExportsIndex" false) (mem "declEnvVisibleAt" false) (mem "declTopFnNames" false) (mem "extendMethodRow" false) (mem "graphAmbigValues" false) (mem "ieImplExistsForHeadOf" false) (mem "ifaceExportsIndex" false) (mem "ifaceMethodNames" false) (mem "ifaceMethodRows" false) (mem "importedBindings" false) (mem "lookupBinding" false) (mem "lookupCtor" false) (mem "lookupIdxById" false) (mem "lookupMethodRowById" false) (mem "lookupRecordByName" false) (mem "methodExportsIndex" false) (mem "methodPreludeRow" false) (mem "methodRowById" false) (mem "methodRowCanCarry" false) (mem "methodRowCand" false) (mem "methodRowIface" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "qualKey" false) (mem "recordCandInfo" false) (mem "variantNamed" false) (mem "selectIfaceRows" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorHelpFixAt" false) (mem "pushTypeErrorOnceAt" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambigReexportHelp" false) (mem "ambigReexportMsg" false) (mem "backticked" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Ident" true) (mem "Loc" true) (mem "Ns" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "ifaceIdentity" false) (mem "mkIdent" false) (mem "qualifiedLocal" false) (mem "useMemberAlias" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambigReexportHelp" false) (mem "ambigReexportMsg" false) (mem "ambiguousAliasUseMsg" false) (mem "backticked" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Ident" true) (mem "Loc" true) (mem "Ns" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "ifaceIdentity" false) (mem "identOriginFold" false) (mem "mkIdent" false) (mem "qualifiedLocal" false) (mem "useMemberAlias" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinDot" false) (mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false))))
@@ -2168,18 +2268,33 @@ nameableIfaceRowsIn idx prog =
 (DFunDef false "ieImplExistsForHead" ((PVar "mctx") (PVar "env") (PVar "name") (PVar "hk")) (EApp (EApp (EApp (EApp (EApp (EVar "ieImplExistsForHeadOf") (EVar "mctx")) (EVar "env")) (EVar "name")) (EVar "hk")) (EApp (EApp (EVar "methodAdmissionHere") (EVar "mctx")) (EVar "name"))))
 (DTypeSig true "admittedIfaceWord" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "admittedIfaceWord" ((PVar "mctx") (PVar "name")) (EMatch (EApp (EApp (EVar "methodIfaceHere") (EVar "mctx")) (EVar "name")) (arm (PCon "Some" (PVar "iface")) () (EApp (EApp (EVar "ifaceWordOf") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName"))) (arm (PCon "None") () (ELit (LString "")))))
-(DTypeSig true "aliasQualifiedMethodEntries" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind"))))))))))
-(DFunDef false "aliasQualifiedMethodEntries" ((PVar "mctx") (PVar "prog") (PVar "tab")) (EBlock (DoLet false false (PVar "grouped") (EApp (EApp (EVar "aliasMethodKeyGroup") (EApp (EApp (EVar "aliasMethodKeyCands") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "prog"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "aliasMethodKeyApply") (EVar "mctx")) (EVar "grouped")) (EApp (EVar "omKeys") (EVar "grouped"))) (EVar "tab")))))
-(DTypeSig false "aliasMethodKeyCands" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))))))
-(DFunDef false "aliasMethodKeyCands" ((PVar "gctx") (PVar "prog")) (EBinOp "++" (EApp (EApp (EVar "useKeyCands") (EApp (EVar "moduleAliasKeys") (EVar "gctx"))) (EVar "prog")) (EApp (EApp (EVar "memberAliasCands") (EVar "gctx")) (EVar "prog"))))
+(DTypeSig true "aliasQualifiedMethodEntries" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))))))))
+(DFunDef false "aliasQualifiedMethodEntries" ((PVar "mctx") (PVar "mid") (PVar "prog") (PVar "tab")) (EBlock (DoLet false false (PVar "grouped") (EApp (EApp (EVar "aliasMethodKeyGroup") (EApp (EApp (EApp (EVar "aliasMethodKeyCands") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid")) (EVar "prog"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "aliasMethodKeyApply") (EVar "mctx")) (EVar "mid")) (EVar "grouped")) (EApp (EVar "omKeys") (EVar "grouped"))) (EVar "tab")))))
+(DTypeSig false "aliasMethodKeyCands" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))))))
+(DFunDef false "aliasMethodKeyCands" ((PVar "gctx") (PVar "mid") (PVar "prog")) (EApp (EApp (EApp (EVar "aliasRowsInScope") (EVar "gctx")) (EVar "mid")) (EBinOp "++" (EApp (EApp (EVar "useKeyCands") (EApp (EVar "moduleAliasKeys") (EVar "gctx"))) (EVar "prog")) (EApp (EApp (EVar "memberAliasCands") (EVar "gctx")) (EVar "prog")))))
+(DTypeSig false "aliasRowsInScope" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))))))
+(DFunDef false "aliasRowsInScope" ((PVar "gctx") (PVar "mid") (PVar "rows")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "aliasRowKept") (EApp (EApp (EApp (EVar "aliasKeyIn") (EVar "gctx")) (EVar "mid")) (EApp (EVar "aliasRowKey") (EVar "r")))) (EVar "r")))) (EVar "rows")))
+(DTypeSig false "aliasRowKept" (TyFun (TyCon "AliasKeyBinding") (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")) (TyCon "Bool"))))
+(DFunDef false "aliasRowKept" ((PCon "AliasKeyValue") PWild) (EVar "False"))
+(DFunDef false "aliasRowKept" ((PCon "AliasKeyMethod" (PVar "i")) (PTuple PWild PWild PWild (PVar "ident") PWild)) (EBinOp "==" (EVar "ident") (EVar "i")))
+(DFunDef false "aliasRowKept" ((PCon "AliasKeyAmbiguous" (PVar "methods") PWild) (PTuple PWild PWild PWild (PVar "ident") PWild)) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "ident")))) (EVar "methods")))
+(DFunDef false "aliasRowKept" ((PCon "AliasKeyUnknown") PWild) (EVar "True"))
+(DTypeSig false "aliasKeyIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))))
+(DFunDef false "aliasKeyIn" ((PVar "gctx") (PVar "mid") (PVar "k")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "Some" (PVar "ms")) () (EApp (EApp (EFieldAccess (EVar "ms") "msAliasKey") (EVar "mid")) (EVar "k"))) (arm (PCon "None") () (EVar "AliasKeyUnknown"))))
+(DTypeSig true "reportMixedAliasUse" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Unit"))))
+(DFunDef false "reportMixedAliasUse" ((PVar "mctx") (PVar "k")) (EMatch (EApp (EApp (EVar "aliasUseBinding") (EVar "mctx")) (EVar "k")) (arm (PCon "AliasKeyAmbiguous" (PVar "methods") (PAs "values" (PCons PWild PWild))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "RAmbiguousOccurrence")) (EVar "None")) (EApp (EApp (EApp (EVar "ambiguousAliasUseMsg") (EVar "k")) (EBinOp "+" (EApp (EVar "listLen") (EVar "methods")) (EApp (EVar "listLen") (EVar "values")))) (EApp (EVar "dedup") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "identModule")) (EVar "methods")) (EVar "values")))))) (arm PWild () (ELit LUnit))))
+(DTypeSig false "aliasUseBinding" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "AliasKeyBinding"))))
+(DFunDef false "aliasUseBinding" ((PVar "mctx") (PVar "k")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasMethodOriginsRef") "value")) (EApp (EApp (EApp (EVar "aliasKeyIn") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "k")) (EIf (EVar "otherwise") (EVar "AliasKeyUnknown") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "identModule" (TyFun (TyCon "Ident") (TyCon "String")))
+(DFunDef false "identModule" ((PCon "Ident" PWild (PVar "origin") PWild)) (EApp (EApp (EApp (EVar "identOriginFold") (ELit (LString "core"))) (ELam ((PVar "m")) (EVar "m"))) (EVar "origin")))
 (DTypeSig true "memberAliasCands" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))))))
 (DFunDef false "memberAliasCands" ((PVar "gctx") (PVar "prog")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "namesToSet") (EApp (EVar "declTopFnNames") (EVar "prog"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "aliasRowKey") (EVar "r"))) (EVar "own"))))) (EApp (EApp (EVar "useKeyCands") (EApp (EVar "memberAliasKeys") (EVar "gctx"))) (EVar "prog"))))))
-(DTypeSig true "useKeyCands" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))))))
+(DTypeSig false "useKeyCands" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))))))
 (DFunDef false "useKeyCands" (PWild (PList)) (EListLit))
 (DFunDef false "useKeyCands" ((PVar "f") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "useKeyCands") (EVar "f")) (EListLit (EVar "d"))) (EApp (EApp (EVar "useKeyCands") (EVar "f")) (EVar "rest"))))
 (DFunDef false "useKeyCands" ((PVar "f") (PCons (PCon "DUse" PWild (PVar "path") (PVar "loc")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "f") (EVar "path")) (EVar "loc")) (EApp (EApp (EVar "useKeyCands") (EVar "f")) (EVar "rest"))))
 (DFunDef false "useKeyCands" ((PVar "f") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "useKeyCands") (EVar "f")) (EVar "rest")))
-(DTypeSig true "moduleAliasKeys" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "UsePath") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))))))
+(DTypeSig false "moduleAliasKeys" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "UsePath") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))))))
 (DFunDef false "moduleAliasKeys" ((PVar "gctx") (PAs "path" (PCon "UseAlias" PWild (PVar "a"))) (PVar "loc")) (EApp (EApp (EApp (EApp (EVar "aliasMethodKeysFor") (EVar "gctx")) (EVar "a")) (EApp (EVar "useModId") (EVar "path"))) (EVar "loc")))
 (DFunDef false "moduleAliasKeys" ((PVar "_gctx") PWild PWild) (EListLit))
 (DTypeSig false "memberAliasKeys" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "UsePath") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))))))
@@ -2195,16 +2310,20 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "aliasMethodKeyGroup" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))))))
 (DFunDef false "aliasMethodKeyGroup" ((PList) (PVar "g")) (EVar "g"))
 (DFunDef false "aliasMethodKeyGroup" ((PCons (PVar "r") (PVar "rest")) (PVar "g")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "aliasRowKey") (EVar "r"))) (DoExpr (EApp (EApp (EVar "aliasMethodKeyGroup") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "g"))) (EListLit (EVar "r")))) (EVar "g"))))))
-(DTypeSig false "aliasMethodKeyApply" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))))))))
-(DFunDef false "aliasMethodKeyApply" ((PVar "mctx") (PVar "g") (PVar "xs0") (PVar "tab0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "tab")) (EVar "tab")) (clause ((PCons (PVar "k") (PVar "rest")) (PVar "tab")) (EBlock (DoLet false false (PVar "hits") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "g")))) (DoLet false false (PVar "tab2") (EMatch (EApp (EApp (EVar "aliasRowIdents") (EVar "hits")) (EListLit)) (arm (PList) () (EVar "tab")) (arm (PList PWild) () (EApp (EApp (EApp (EApp (EVar "aliasMethodKeyEntry") (EVar "mctx")) (EVar "k")) (EVar "hits")) (EVar "tab"))) (arm PWild () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TAmbiguousAliasMethod")) (EApp (EVar "aliasRowLastLoc") (EVar "hits"))) (EApp (EApp (EVar "aliasAmbiguityMsg") (EVar "k")) (EVar "hits")))) (DoExpr (EVar "tab")))))) (DoExpr (EApp (EApp (EVar "go") (EVar "rest")) (EVar "tab2"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "tab0"))))
+(DTypeSig false "aliasMethodKeyApply" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind"))))))))))))
+(DFunDef false "aliasMethodKeyApply" ((PVar "mctx") (PVar "mid") (PVar "g") (PVar "xs0") (PVar "tab0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "tab")) (EVar "tab")) (clause ((PCons (PVar "k") (PVar "rest")) (PVar "tab")) (EBlock (DoLet false false (PVar "hits") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "g")))) (DoLet false false (PVar "tab2") (EMatch (EApp (EApp (EVar "aliasRowIdents") (EVar "hits")) (EListLit)) (arm (PList) () (EVar "tab")) (arm (PList PWild) () (EMatch (EApp (EApp (EApp (EVar "aliasKeyIn") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid")) (EVar "k")) (arm (PCon "AliasKeyAmbiguous" PWild PWild) () (EVar "tab")) (arm PWild () (EApp (EApp (EApp (EApp (EVar "aliasMethodKeyEntry") (EVar "mctx")) (EVar "k")) (EVar "hits")) (EVar "tab"))))) (arm PWild () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TAmbiguousAliasMethod")) (EApp (EVar "aliasRowLastLoc") (EVar "hits"))) (EApp (EApp (EVar "aliasAmbiguityMsg") (EVar "k")) (EVar "hits")))) (DoExpr (EVar "tab")))))) (DoExpr (EApp (EApp (EVar "go") (EVar "rest")) (EVar "tab2"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "tab0"))))
 (DTypeSig false "aliasMethodKeyEntry" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))))))))
 (DFunDef false "aliasMethodKeyEntry" ((PVar "_mctx") PWild (PList) (PVar "tab")) (EVar "tab"))
 (DFunDef false "aliasMethodKeyEntry" ((PVar "mctx") (PVar "k") (PCons (PTuple PWild (PVar "mname") PWild (PVar "ident") PWild) PWild) (PVar "tab")) (EMatch (EApp (EApp (EVar "methodRowById") (EVar "ident")) (EApp (EApp (EVar "methodVisibleHere") (EVar "mctx")) (EVar "mname"))) (arm (PCon "None") () (EVar "tab")) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EFieldAccess (EVar "r") "mrEntry")) (EVar "tab")))))
 (DTypeSig false "aliasRowKey" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")) (TyCon "String")))
 (DFunDef false "aliasRowKey" ((PTuple (PVar "k") PWild PWild PWild PWild)) (EVar "k"))
-(DTypeSig true "aliasMethodSpellings" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "aliasMethodSpellings" ((PVar "gctx") (PVar "prog")) (EApp (EApp (EMethodRef "map") (EVar "aliasRowSpelling")) (EApp (EApp (EVar "aliasMethodKeyCands") (EVar "gctx")) (EVar "prog"))))
-(DTypeSig true "aliasRowSpelling" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")) (TyTuple (TyCon "String") (TyCon "String"))))
+(DTypeSig true "aliasMethodSpellings" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "aliasMethodSpellings" ((PVar "gctx") (PVar "mid") (PVar "prog")) (EApp (EApp (EMethodRef "map") (EVar "aliasRowSpelling")) (EApp (EApp (EApp (EVar "aliasMethodKeyCands") (EVar "gctx")) (EVar "mid")) (EVar "prog"))))
+(DTypeSig true "qualifiedAliasSpellings" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "qualifiedAliasSpellings" ((PVar "gctx") (PVar "mid") (PVar "prog")) (EApp (EApp (EMethodRef "map") (EVar "aliasRowSpelling")) (EApp (EApp (EApp (EVar "aliasRowsInScope") (EVar "gctx")) (EVar "mid")) (EApp (EApp (EVar "useKeyCands") (EApp (EVar "moduleAliasKeys") (EVar "gctx"))) (EVar "prog")))))
+(DTypeSig true "memberAliasSpellings" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "memberAliasSpellings" ((PVar "gctx") (PVar "mid") (PVar "prog")) (EApp (EApp (EMethodRef "map") (EVar "aliasRowSpelling")) (EApp (EApp (EApp (EVar "aliasRowsInScope") (EVar "gctx")) (EVar "mid")) (EApp (EApp (EVar "memberAliasCands") (EVar "gctx")) (EVar "prog")))))
+(DTypeSig false "aliasRowSpelling" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")) (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "aliasRowSpelling" ((PTuple (PVar "k") (PVar "mname") PWild PWild PWild)) (ETuple (EVar "k") (EVar "mname")))
 (DTypeSig false "aliasRowModule" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")) (TyCon "String")))
 (DFunDef false "aliasRowModule" ((PTuple PWild PWild (PVar "m") PWild PWild)) (EVar "m"))
