@@ -168,9 +168,11 @@ suites = [
   -- two vehicles named in the header reaches this module, so without this
   -- row nothing would run them.
   ("base32", (28, EvalAndNative)),
-  ("base64", (21, EvalAndNative)),
-  ("bytebuilder", (69, EvalAndNative)),
-  ("byteparser", (33, EvalAndNative)),
+  ("base64", (27, EvalAndNative)),
+  ("base64_test", (12, EvalAndNative)),
+  ("bytebuilder", (82, EvalAndNative)),
+  ("byteparser", (51, EvalAndNative)),
+  ("byteparser_test", (19, EvalAndNative)),
   -- The `Bytes` surface, including the out-of-range pairing (`get` answers
   -- `None` where `b[i]` panics). Staying out of the COMPILER's import
   -- closure is what keeps this module free of a seed re-mint, and neither
@@ -184,9 +186,12 @@ suites = [
   ("core_stack_test", (2, NativeSpeed)),
   ("core_test", (45, EvalAndNative)),
   ("crypto/hmac", (12, EvalAndNative)),
+  ("crypto/sha1_test", (3, EvalAndNative)),
   ("crypto/sha256_fast_test", (7, EvalAndNative)),
   ("csv", (7, EvalAndNative)),
   ("csv_test", (18, EvalAndNative)),
+  ("deque", (18, EvalAndNative)),
+  ("deque_test", (28, EvalAndNative)),
   ("diff", (7, EvalAndNative)),
   ("diff_test", (18, EvalAndNative)),
   ("file_test", (16, NativeCapability)),
@@ -239,7 +244,8 @@ suites = [
   ("temp_test", (7, NativeCapability)),
   ("test", (72, NativeCapability)),
   ("test_process", (31, NativeCapability)),
-  ("time", (36, EvalAndNative)),
+  ("time", (44, EvalAndNative)),
+  ("time_test", (18, EvalAndNative)),
   ("toml", (56, EvalAndNative)),
   ("toml_stack_test", (1, NativeSpeed)),
   ("toml_test", (9, EvalAndNative)),
@@ -270,6 +276,7 @@ rosterNames = map fst suites
    is the outcome an unpinned `exempt` row would have let pass silently. -}
 zeroAssertionModules : List (String, Engine)
 zeroAssertionModules = [
+  ("crypto/sha1", Eval),
   ("crypto/sha256", Eval),
   ("crypto/sha256_fast", Eval),
   ("file", NativeCapability),
@@ -473,13 +480,19 @@ test "stdlib/process_async_test.mdk executed >= 12 assertions" =
 
 test "stdlib/base32.mdk executed >= 28 assertions" = floorExpectation "base32"
 
-test "stdlib/base64.mdk executed >= 21 assertions" = floorExpectation "base64"
+test "stdlib/base64.mdk executed >= 27 assertions" = floorExpectation "base64"
 
-test "stdlib/bytebuilder.mdk executed >= 69 assertions" =
+test "stdlib/base64_test.mdk executed >= 12 assertions" =
+  floorExpectation "base64_test"
+
+test "stdlib/bytebuilder.mdk executed >= 82 assertions" =
   floorExpectation "bytebuilder"
 
-test "stdlib/byteparser.mdk executed >= 33 assertions" =
+test "stdlib/byteparser.mdk executed >= 51 assertions" =
   floorExpectation "byteparser"
+
+test "stdlib/byteparser_test.mdk executed >= 19 assertions" =
+  floorExpectation "byteparser_test"
 
 test "stdlib/bytes.mdk executed >= 87 assertions" = floorExpectation "bytes"
 
@@ -497,6 +510,9 @@ test "stdlib/core_test.mdk executed >= 29 assertions" =
 test "stdlib/crypto/hmac.mdk executed >= 12 assertions" =
   floorExpectation "crypto/hmac"
 
+test "stdlib/crypto/sha1_test.mdk executed >= 3 assertions" =
+  floorExpectation "crypto/sha1_test"
+
 test "stdlib/crypto/sha256_fast_test.mdk executed >= 7 assertions" =
   floorExpectation "crypto/sha256_fast_test"
 
@@ -504,6 +520,11 @@ test "stdlib/csv.mdk executed >= 7 assertions" = floorExpectation "csv"
 
 test "stdlib/csv_test.mdk executed >= 18 assertions" =
   floorExpectation "csv_test"
+
+test "stdlib/deque.mdk executed >= 18 assertions" = floorExpectation "deque"
+
+test "stdlib/deque_test.mdk executed >= 28 assertions" =
+  floorExpectation "deque_test"
 
 test "stdlib/diff.mdk executed >= 7 assertions" = floorExpectation "diff"
 
@@ -616,7 +637,10 @@ test "stdlib/process_test.mdk executed >= 3 assertions" =
 test "stdlib/test_process.mdk executed >= 31 assertions" =
   floorExpectation "test_process"
 
-test "stdlib/time.mdk executed >= 36 assertions" = floorExpectation "time"
+test "stdlib/time.mdk executed >= 44 assertions" = floorExpectation "time"
+
+test "stdlib/time_test.mdk executed >= 18 assertions" =
+  floorExpectation "time_test"
 
 test "stdlib/toml.mdk executed >= 56 assertions" = floorExpectation "toml"
 
@@ -663,6 +687,8 @@ zeroExpectation name = match lookup name (zeroResults ())
         "stdlib/\{name}.mdk now runs \{intToString ran} assertions, but it is an `exempt` row, so no floor protects them — move it into `suites` with \{intToString ran} as its floor"
         "0 assertions"
         "\{intToString ran} assertions"
+
+test "stdlib/crypto/sha1.mdk runs 0 assertions" = zeroExpectation "crypto/sha1"
 
 test "stdlib/crypto/sha256.mdk runs 0 assertions" =
   zeroExpectation "crypto/sha256"

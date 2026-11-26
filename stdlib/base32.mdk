@@ -24,6 +24,7 @@ import bytes as B
 import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array, toArray}
 import string.{fromChars, toChars}
 import list.{reverse}
+import math.{floorMod}
 import u8 as U8
 
 alphabet : String
@@ -194,8 +195,7 @@ base32Decode text = do
 
 toBytes : List Int -> Bytes
 toBytes xs =
-  fromArrayAssumeByteDomain
-    (arrayFromList (map (b => (b % 256 + 256) % 256) xs))
+  fromArrayAssumeByteDomain (arrayFromList (map (b => floorMod b 256) xs))
 
 prop "base32 round-trip: decode (encode b) == Ok b" (xs : List Int) =
   let b = toBytes xs

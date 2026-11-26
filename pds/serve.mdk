@@ -204,7 +204,7 @@ import string.{
   toLower,
   trim,
 }
-import time.{Duration, millis, now}
+import time.{Duration, millis, now, nowEpochSeconds}
 import u8 as U8
 
 serveSpec : ArgSpec
@@ -955,7 +955,7 @@ configure parsed = do
   -- to pass `--init` is the run that creates the repository, so a quartet
   -- interrupted partway through would have no later start able to finish it
   -- (#3006).
-  let nowSeconds = floatToInt (now ())
+  let nowSeconds = nowEpochSeconds ()
   -- Readmit the sessions the previous process had open, minus whatever
   -- expired while nothing was running: a restart is not a logout. Pruning
   -- here rather than trusting the file is what keeps a stale row from

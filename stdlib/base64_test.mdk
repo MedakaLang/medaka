@@ -1,0 +1,149 @@
+-- Tests for the unpadded URL-safe pair in `stdlib/base64.mdk`.
+--
+-- The padded `encodeUrlSafe` and `decodeUrlSafe` are the reference: the
+-- unpadded encoder is the padded one with its `=` removed, and the unpadded
+-- decoder agrees with the padded one on the string with its padding
+-- restored. Byte strings compare as arrays, so a prop does not depend on how
+-- `Bytes` equality is spelled under each engine.
+
+import base64.{
+  decodeUrlSafe,
+  decodeUrlSafeUnpadded,
+  encodeUrlSafe,
+  encodeUrlSafeUnpadded,
+}
+import bytes.{Bytes, fromU8Array, toArray}
+import math.{floorMod}
+import string as S
+import test.{expectAll, expectEqual}
+import u8 as U8
+
+-- # Helpers
+
+-- Each integer reduced to its low byte, so a generated list becomes any byte string.
+toBytes : List Int -> Bytes
+toBytes xs = fromU8Array (arrayFromList (map U8.truncate xs))
+
+-- The padding `=` that makes an unpadded string a multiple of four long.
+repad : String -> String
+repad s = s ++ S.repeat ((4 - stringLength s % 4) % 4) "="
+
+asArrays : Result String Bytes -> Result String (Array Int)
+asArrays = map toArray
+
+-- The URL-safe alphabet, so a prop can pick a character out of it.
+alphabet : String
+alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+alphabetChar : Int -> String
+alphabetChar k = S.take 1 (S.drop (floorMod k 64) alphabet)
+
+-- # Fixed cases
+
+test "encoding drops the padding of the padded twin" = expectAll [
+  expectEqual "" (encodeUrlSafeUnpadded (fromU8Array [||])),
+  expectEqual "Zg" (encodeUrlSafeUnpadded (fromU8Array [|102|])),
+  expectEqual "Zm8" (encodeUrlSafeUnpadded (fromU8Array [|102, 111|])),
+  expectEqual "Zm9v" (encodeUrlSafeUnpadded (fromU8Array [|102, 111, 111|])),
+  expectEqual
+    "Zm9vYg"
+    (encodeUrlSafeUnpadded (fromU8Array [|102, 111, 111, 98|])),
+  expectEqual "_-8" (encodeUrlSafeUnpadded (fromU8Array [|255, 239|])),
+  expectEqual "_w" (encodeUrlSafeUnpadded (fromU8Array [|255|])),
+]
+
+test "decoding reads the unpadded forms back" = expectAll [
+  expectEqual (Ok [||]) (asArrays (decodeUrlSafeUnpadded "")),
+  expectEqual (Ok [|102|]) (asArrays (decodeUrlSafeUnpadded "Zg")),
+  expectEqual (Ok [|102, 111|]) (asArrays (decodeUrlSafeUnpadded "Zm8")),
+  expectEqual (Ok [|102, 111, 111|]) (asArrays (decodeUrlSafeUnpadded "Zm9v")),
+  expectEqual (Ok [|255, 239|]) (asArrays (decodeUrlSafeUnpadded "_-8")),
+]
+
+test "decoding ignores leftover bits in the last character as the padded twin does" = expectAll
+  [
+    expectEqual (Ok [|102|]) (asArrays (decodeUrlSafeUnpadded "Zh")),
+    expectEqual
+      (asArrays (decodeUrlSafe "Zh=="))
+      (asArrays (decodeUrlSafeUnpadded "Zh")),
+    expectEqual (Ok [|102, 111|]) (asArrays (decodeUrlSafeUnpadded "Zm9")),
+  ]
+
+test "padding anywhere is refused with its own message" = expectAll [
+  expectEqual
+    (Err "base64.decode: padding not allowed in unpadded input")
+    (asArrays (decodeUrlSafeUnpadded "Zg==")),
+  expectEqual
+    (Err "base64.decode: padding not allowed in unpadded input")
+    (asArrays (decodeUrlSafeUnpadded "Zm9v=")),
+  expectEqual
+    (Err "base64.decode: padding not allowed in unpadded input")
+    (asArrays (decodeUrlSafeUnpadded "Z=g")),
+  expectEqual
+    (Err "base64.decode: padding not allowed in unpadded input")
+    (asArrays (decodeUrlSafeUnpadded "=")),
+]
+
+test "a length one more than a multiple of four is refused with its own message" = expectAll
+  [
+    expectEqual
+      (Err "base64.decode: impossible unpadded length")
+      (asArrays (decodeUrlSafeUnpadded "Z")),
+    expectEqual
+      (Err "base64.decode: impossible unpadded length")
+      (asArrays (decodeUrlSafeUnpadded "Zm9vY")),
+    expectEqual
+      (Err "base64.decode: impossible unpadded length")
+      (asArrays (decodeUrlSafeUnpadded "Zm9vYmFyZ")),
+  ]
+
+test "a character outside the URL-safe alphabet keeps the padded decoder's message" = expectAll
+  [
+    expectEqual
+      (Err "base64.decode: invalid character or padding")
+      (asArrays (decodeUrlSafeUnpadded "Z@")),
+    expectEqual
+      (Err "base64.decode: invalid character or padding")
+      (asArrays (decodeUrlSafeUnpadded "+/8")),
+    expectEqual
+      (Err "base64.decode: invalid character or padding")
+      (asArrays (decodeUrlSafeUnpadded "Zm9 ")),
+  ]
+
+test "the padded decoder's messages are unchanged" = expectAll [
+  expectEqual
+    (Err "base64.decode: length not a multiple of 4")
+    (asArrays (decodeUrlSafe "Zg")),
+  expectEqual
+    (Err "base64.decode: invalid character or padding")
+    (asArrays (decodeUrlSafe "Z@==")),
+]
+
+-- # Properties
+
+prop "unpadded round trip: decodeUrlSafeUnpadded (encodeUrlSafeUnpadded b) == Ok b" (xs : List Int) =
+  let b = toBytes xs
+  asArrays (decodeUrlSafeUnpadded (encodeUrlSafeUnpadded b)) == Ok (toArray b)
+
+prop "the unpadded encoding is the padded one with its = removed" (xs : List Int) =
+  let b = toBytes xs
+  let padded = encodeUrlSafe b
+  let unpadded = encodeUrlSafeUnpadded b
+  repad unpadded == padded && not (S.contains "=" unpadded)
+
+prop "the unpadded encoding has a length no byte string refuses" (xs : List Int) =
+  stringLength (encodeUrlSafeUnpadded (toBytes xs)) % 4 /= 1
+
+prop "unpadded decoding agrees with the padded decoder on the re-padded string" (xs : List Int) =
+  let s = encodeUrlSafeUnpadded (toBytes xs)
+  asArrays (decodeUrlSafeUnpadded s) == asArrays (decodeUrlSafe (repad s))
+
+prop "unpadded decoding agrees with the padded decoder after the last character changes" (xs : List Int) (k : Int) =
+  let s = encodeUrlSafeUnpadded (toBytes xs)
+  let n = stringLength s
+  if n == 0 then
+    True
+  else
+    let changed = S.take (n - 1) s ++ alphabetChar k
+    asArrays (decodeUrlSafeUnpadded changed)
+      == asArrays (decodeUrlSafe (repad changed))

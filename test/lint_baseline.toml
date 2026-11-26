@@ -668,11 +668,6 @@ count = 2
 
 [[entry]]
 file = "pds/lib/multiformats.mdk"
-rule = "rule-comment-history"
-count = 1
-
-[[entry]]
-file = "pds/lib/multiformats.mdk"
 rule = "rule-stdlib-reimpl"
 count = 2
 

@@ -78,6 +78,10 @@ remote main (the sprint's cut SHA), never a sprint-branch commit, and states the
 measured. A "red at base" measured against a branch that contains the slice's own commit
 is not a base measurement.
 
+An example or printed value that acceptance names is run at the packet's base before dispatch,
+and the packet records its `Checked-at:` result. A value that only holds after the fix is
+reached by a spike with the fix applied, or the packet lists the open findings it depends on.
+
 **§5 Sites.** The files/functions to change, best-effort complete, including
 known mirrors — the paired eval drivers (`evalModulesWith`/`cevalModules` must
 move in lockstep), wildcard `_ =>` arms audited as a SET when an AST ctor is
