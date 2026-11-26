@@ -116,7 +116,7 @@ support.symbol_origin
 support.timer
 support.util
 tools.check_policy
-tools.package_build
+tools.stdlib_fingerprint
 tools.target_check
 tools.vm_report
 tools.vm_run

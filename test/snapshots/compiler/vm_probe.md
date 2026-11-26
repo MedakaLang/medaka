@@ -7,7 +7,7 @@ import tools.vm_run.{
   prepareLinkedVm, PreparedVm(..), LinkCounts
 }
 import backend.package_interface.{decodeInterface}
-import tools.package_build.{stdlibFingerprint}
+import tools.stdlib_fingerprint.{stdlibFingerprint}
 import driver.front_gate.{frontGate, FrontGraph(..)}
 import types.target_profile.{selectedProfile}
 import driver.diagnostics.{
@@ -592,7 +592,7 @@ runVmPackage entryPath host interfacePath arguments = do
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "compilePreparedVm" false) (mem "runScalarObject" false) (mem "lowerPreparedVm" false) (mem "entryIndex" false) (mem "prepareLinkedVm" false) (mem "PreparedVm" true) (mem "LinkCounts" false))))
 (DUse false (UseGroup ("backend" "package_interface") ((mem "decodeInterface" false))))
-(DUse false (UseGroup ("tools" "package_build") ((mem "stdlibFingerprint" false))))
+(DUse false (UseGroup ("tools" "stdlib_fingerprint") ((mem "stdlibFingerprint" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "frontGate" false) (mem "FrontGraph" true))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false) (mem "preludeDriveInputs" false) (mem "reportErrorMessages" false))))
@@ -683,7 +683,7 @@ runVmPackage entryPath host interfacePath arguments = do
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "compilePreparedVm" false) (mem "runScalarObject" false) (mem "lowerPreparedVm" false) (mem "entryIndex" false) (mem "prepareLinkedVm" false) (mem "PreparedVm" true) (mem "LinkCounts" false))))
 (DUse false (UseGroup ("backend" "package_interface") ((mem "decodeInterface" false))))
-(DUse false (UseGroup ("tools" "package_build") ((mem "stdlibFingerprint" false))))
+(DUse false (UseGroup ("tools" "stdlib_fingerprint") ((mem "stdlibFingerprint" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "frontGate" false) (mem "FrontGraph" true))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false) (mem "preludeDriveInputs" false) (mem "reportErrorMessages" false))))

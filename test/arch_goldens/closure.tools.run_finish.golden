@@ -27,12 +27,9 @@ backend.extern_catalog
 backend.extern_requirements
 backend.global_plan
 backend.impl_groups
-backend.llvm_emit
 backend.llvm_preamble
 backend.llvm_symbol_names
 backend.llvm_symbols
-backend.llvm_text_coverage
-backend.llvm_vm_bridge
 backend.native_call_plan
 backend.package_identity
 backend.package_identity_sexp
@@ -114,8 +111,8 @@ support.symbol_encoding
 support.symbol_origin
 support.timer
 support.util
-tools.package_build
 tools.run_args
+tools.stdlib_fingerprint
 tools.vm_report
 tools.vm_run
 types.capability_manifest

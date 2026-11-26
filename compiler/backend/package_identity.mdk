@@ -271,6 +271,13 @@ export
 packageFileBase : Int
 packageFileBase = 4096
 
+-- The prefix a library package puts on each file's name (the path below the root
+-- it was built from), so no program file's name equals one of the package's and
+-- takes its id.
+export
+packageFileMark : String
+packageFileMark = "<stdlib>/"
+
 -- The empty identity a library package is planned over, so its files number
 -- from `packageFileBase`.
 export

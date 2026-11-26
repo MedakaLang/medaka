@@ -1308,19 +1308,39 @@ notApplyingVerdict needles expected code (required, automatic) = expectAll [
   expectTextContainsAll ("path=closed" :: needles) automatic.runReport,
 ]
 
--- A stdlib copy with one module edited: the package's fingerprint is not the
--- sources', so `run` is refused naming both under `require` and runs the closed
--- object under `auto`.
-runOtherSources : String -> <Exec, IO, FileRead, FileWrite> Expectation
-runOtherSources dir =
+-- A tree root whose stdlib has a byte moved across a module boundary: `args.mdk`
+-- loses its final newline and `array.mdk` gains it as a first line, so the
+-- modules' texts joined end to end are the same.
+shuffledRoot : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String String
+shuffledRoot dir name = do
+  root <- copiedRoot dir name
+  args <- readFile "\{root}/stdlib/args.mdk"
+  array <- readFile "\{root}/stdlib/array.mdk"
+  kept <- toResult
+    "args.mdk has no final newline to move"
+    (stripSuffix "\n" args)
+  _ <- writeFile "\{root}/stdlib/args.mdk" kept
+  _ <- writeFile "\{root}/stdlib/array.mdk" ("\n" ++ array)
+  Ok root
+
+-- A stdlib copy made by [makeRoot] with one module edited: the package's
+-- fingerprint is not the sources', so `run` is refused naming both under
+-- `require` and runs the closed object under `auto`.
+runOtherSources : (String -> String -> <Exec, IO, FileRead, FileWrite> Result String String) ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+runOtherSources makeRoot label dir =
   let fixture = "\{splitFixtureRoot ()}/port_02"
   let outcome = do
-    root <- changedRoot dir "run-other-sources-root"
+    root <- makeRoot dir "run-\{label}-root"
     expected <- readFile "\{fixture}/expected.out"
     arguments <- fixtureArguments fixture
     runs <- notApplyingRuns
       ["MEDAKA_ROOT=\{root}"]
-      "\{dir}/run-other-sources"
+      "\{dir}/run-\{label}"
       "\{fixture}/entry.mdk"
       arguments
     Ok (expected, runs)
@@ -1358,6 +1378,38 @@ runModuleCollision dir =
         runs)
     outcome
 
+-- The program `crypto/sha256.mdk`, run from its own directory under `require`:
+-- its file name equals the path of a stdlib file the package names, and its
+-- trap prints the name it was given, not the stdlib file's.
+runEntryNamedLikeStdlib : String -> <Exec, IO, FileRead, FileWrite> Expectation
+runEntryNamedLikeStdlib dir =
+  let home = "\{dir}/entry-named-like-stdlib"
+  let outcome = do
+    _ <- spawnOk "mkdir" ["-p", "\{home}/crypto"]
+    _ <- writeFile
+      "\{home}/crypto/sha256.mdk"
+      "main =\n  println \"user entry\"\n  println ([1, 2][5])\n"
+    (code, out, err) <- boundedVerbSeconds 300 "sh" [
+      "-c",
+      "cd \"$1\" && MEDAKA_VM_LINK=require MEDAKA_VM_LINK_REPORT=\"$2\" exec \"$3\" run --engine vm crypto/sha256.mdk",
+      "sh",
+      home,
+      "\{home}.report",
+      medakaBin (),
+    ]
+    report <- readFile "\{home}.report"
+    Ok (code, out, err, report)
+  expectOkThen
+    ((code, out, err, report) => expectAll [
+      expectEqual 1 code,
+      expectEqual "user entry" (trim out),
+      expectEqual
+        "crypto/sha256.mdk:3:11: runtime error [E-INDEX-OOB]: index 5 out of bounds"
+        (trim err),
+      expectTextContainsAll ["path=linked"] report,
+    ])
+    outcome
+
 stringLinesRow : String
 stringLinesRow = "(string lines m737472696e67__lines (fn 1))"
 
@@ -1381,7 +1433,18 @@ packageArmVerdict dir = match (
     ("record", recordArm dir built),
     ("run traps", runTrapArm dir),
     ("run corpus", runCorpusArm dir ledgerText (sort splitNames) typedNames),
-    ("run: another stdlib source", runOtherSources dir),
+    (
+      "run: another stdlib source",
+      runOtherSources changedRoot "other-sources" dir,
+    ),
+    (
+      "run: a byte moved across a stdlib module boundary",
+      runOtherSources shuffledRoot "shuffled-sources" dir,
+    ),
+    (
+      "run: an entry named like a stdlib file",
+      runEntryNamedLikeStdlib dir,
+    ),
     (
       "run: a program module named like a package module",
       runModuleCollision dir,

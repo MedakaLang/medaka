@@ -18,15 +18,18 @@ import tools.package_fixture.{libraryModules, elaborateLibraries}
 import tools.vm_run.{
   prepareLinkedVm, PreparedVm(..), LinkCounts(..), VmLinkPolicy(..), VmPath(..),
   parseVmLinkPolicy, packageApplies, vmPathFor, linkReportLine,
-  needsInProgramOrder
+  needsInProgramOrder, linkedSiteFiles, writeLinkReportFile
 }
+import backend.bc_object.{SiteFile(..)}
 import backend.package_interface.{PackageInterface(..), interfaceDigest}
 import backend.package_plan.{
   PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
   PackageInstance(..)
 }
-import backend.package_identity.{PackageIdentity(..)}
-import support.ordmap.{omEmpty}
+import backend.package_identity.{
+  PackageIdentity(..), IdentityPlan(..), emptyPackage, packageFileMark
+}
+import support.ordmap.{omEmpty, omInsert}
 
 writeGradeFiles : String ->
   List (String, String) ->
@@ -1334,19 +1337,66 @@ test "the link policy reads auto, require and closed and names an unknown value"
 
 test "each policy takes the path the package's applicability allows" = expectAll
   [
-    expectEqual ViaPackage (vmPathFor LinkAuto (Ok ())),
-    expectEqual ViaPackage (vmPathFor LinkRequire (Ok ())),
-    expectEqual (ViaClosed "stale") (vmPathFor LinkAuto (Err "stale")),
+    expectEqual ViaPackage (vmPathFor LinkAuto False (Ok ())),
+    expectEqual ViaPackage (vmPathFor LinkRequire False (Ok ())),
+    expectEqual (ViaClosed "stale") (vmPathFor LinkAuto False (Err "stale")),
     expectEqual
       (Refused "MEDAKA_VM_LINK=require: the package does not apply: stale")
-      (vmPathFor LinkRequire (Err "stale")),
+      (vmPathFor LinkRequire False (Err "stale")),
     expectEqual
       (ViaClosed "MEDAKA_VM_LINK=closed")
-      (vmPathFor LinkClosed (Ok ())),
+      (vmPathFor LinkClosed False (Ok ())),
     expectEqual
       (ViaClosed "MEDAKA_VM_LINK=closed")
-      (vmPathFor LinkClosed (Err "stale")),
+      (vmPathFor LinkClosed False (Err "stale")),
   ]
+
+test "a --json report takes the closed object under auto and is refused under require" = expectAll
+  [
+    expectTextContainsAll
+      ["--json"]
+      (closedReason (vmPathFor LinkAuto True (Ok ()))),
+    expectTextContainsAll
+      ["--json"]
+      (closedReason (vmPathFor LinkAuto True (Err "stale"))),
+    expectTextContainsAll
+      ["MEDAKA_VM_LINK=require", "--json"]
+      (refusedReason (vmPathFor LinkRequire True (Ok ()))),
+    expectEqual
+      (ViaClosed "MEDAKA_VM_LINK=closed")
+      (vmPathFor LinkClosed True (Ok ())),
+  ]
+
+closedReason : VmPath -> String
+closedReason (ViaClosed reason) = reason
+closedReason _ = "not closed"
+
+refusedReason : VmPath -> String
+refusedReason (Refused reason) = reason
+refusedReason _ = "not refused"
+
+test "a program file named like a package file keeps its own name and id" =
+  let pkg = { emptyPackage |
+    files = omInsert "\{packageFileMark}crypto/sha256.mdk" 4097 omEmpty,
+  }
+  let plan = IdentityPlan {
+    imported = pkg,
+    types = omEmpty,
+    files =
+      omInsert
+        "crypto/sha256.mdk"
+        4098
+        (omInsert "\{packageFileMark}crypto/sha256.mdk" 4097 omEmpty),
+    orderedFiles = [],
+  }
+  expectEqual
+    [SiteFile 4097 "/lib/crypto/sha256.mdk", SiteFile 4098 "crypto/sha256.mdk"]
+    (linkedSiteFiles "/lib" pkg plan)
+
+test "an unwritable link report names the variable and the path" =
+  expectErrContains
+    "MEDAKA_VM_LINK_REPORT=/nonexistent-dir/report"
+    (writeLinkReportFile "/nonexistent-dir/report" "line\n")
 
 test "the report line carries the path, the counts and a one-line reason" = expectAll
   [
