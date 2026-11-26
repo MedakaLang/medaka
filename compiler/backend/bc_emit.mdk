@@ -1,6 +1,6 @@
 import backend.bc_emit_state.*
 import backend.bc_native_exports.{
-  partitionNativeBindings, reserveNativeReferences
+  partitionNativeBindings, reserveNativeReferences, NativeSelection(..)
 }
 import backend.bc_emit_dicts.{emitConstrained, emitMethod}
 import backend.bc_emit_impls.{reserveImplFrames, reserveDictionaryTables}
@@ -32,6 +32,7 @@ import backend.bc_isa.{isaVersion}
 import backend.bc_validate.{validateObject}
 import backend.runtime_layout.{abiVersion}
 import backend.emit_plan.{EmitPlan}
+import backend.package_identity.{packSite}
 import backend.emit_target.{Backend(..)}
 import backend.core_validate.{
   validateForEmission, coreDefectMessage, renderExternRefusal
@@ -113,11 +114,17 @@ emitMany : EmitState ->
   FunctionEmit ->
   List (ChildRole, FramedNode) ->
   Result EmitFault Unit
-emitMany state output = go output.stackBase
+emitMany state = emitManyWith (emitExpr state)
+
+emitManyWith : (FunctionEmit -> FramedNode -> Result EmitFault Unit) ->
+  FunctionEmit ->
+  List (ChildRole, FramedNode) ->
+  Result EmitFault Unit
+emitManyWith emit output = go output.stackBase
   where
     go _ [] = Ok ()
     go base ((_, value) :: rest) = do
-      emitExpr state { output | stackBase = base } value
+      emit { output | stackBase = base } value
       go (base + 1) rest
 
 emitCaptures : FunctionEmit -> List Capture -> Result EmitFault Unit
@@ -254,29 +261,47 @@ emitOrdinaryCall state output head args mode tail =
   let direct = match (head.source, head.reads)
     (CVar _ _, [read]) => match read.access
       GlobalName name => match M.get name !state.globals
-        Some (target@(_, arity)) if arity > 0 => Some target
+        Some (target@(_, arity)) if arity > 0 => Some (name, target)
         _ => None
       _ => None
     _ => None
+  -- A site argument of a call the native half answers is packed; the VM's own
+  -- externs and bytecode-held twins read an index into the object's sites.
+  let emitArgs = match direct
+    Some (name, _) => match M.get name !state.nativeSites
+      Some pack => emitManyWith (emitPackedArgument state pack)
+      None => emitMany state
+    None => emitMany state
   -- Runtime wrappers are reserved after Core call classification. Their closed
   -- frame supplies exact arity even when Core left the call dynamic.
   let resolvedMode = match (direct, mode)
-    (Some (_, arity), CallDynamic) if length args == arity => CallExact
+    (Some (_, (_, arity)), CallDynamic) if length args == arity => CallExact
     _ => mode
   match (direct, resolvedMode)
-    (Some (index, _), CallExact) => do
-      emitMany state output args
+    (Some (_, (index, _)), CallExact) => do
+      emitArgs output args
       Ok (instruction output (if tail then 33 else 29) [index, length args])
-    (Some (index, _), CallPartial _) => do
-      emitMany state output args
+    (Some (_, (index, _)), CallPartial _) => do
+      emitArgs output args
       Ok (instruction output 30 [index, length args])
-    (Some (index, _), CallOver _) if not tail => do
-      emitMany state output args
+    (Some (_, (index, _)), CallOver _) if not tail => do
+      emitArgs output args
       Ok (instruction output 31 [index, length args])
     _ => do
       emitExpr state output head
-      emitMany state { output | stackBase = output.stackBase + 1 } args
+      emitArgs { output | stackBase = output.stackBase + 1 } args
       Ok (instruction output (if tail then 34 else 32) [length args])
+
+emitPackedArgument : EmitState ->
+  (Loc -> Int) ->
+  FunctionEmit ->
+  FramedNode ->
+  Result EmitFault Unit
+emitPackedArgument state pack output node = match node.source
+  CApp (CVar name _) [CLit (LString file), CLit (LInt line), CLit (LInt column), CLit (LInt endLine), CLit (LInt endColumn)] site if name
+    == siteSentinelName => emitSiteSentinel state output node site (_ =>
+    pack (Loc file line column endLine endColumn))
+  _ => emitExpr state output node
 
 consValues : FunctionEmit -> Int -> Unit
 consValues output count =
@@ -433,6 +458,25 @@ emitSentinelCall state output node site = do
       && not (M.has fallthroughName !state.globals) => emitFallthrough output
     _ => emitCall state output node site
 
+-- [value] is lazy: a sentinel the program shadows is an ordinary call and must
+-- not register a site or demand a file id.
+emitSiteSentinel : EmitState ->
+  FunctionEmit ->
+  FramedNode ->
+  CallSite ->
+  (Unit -> Int) ->
+  Result EmitFault Unit
+emitSiteSentinel state output node site value = do
+  head <- child output node AppHead
+  match head.reads
+    [read] if read.access == GlobalName siteSentinelName
+      && not (M.has siteSentinelName !state.globals)
+      && not (M.has siteSentinelName !state.globalValues)
+      && not (M.has siteSentinelName !state.runtimeConstants) => do
+      constant <- literal state (LInt (value ()))
+      Ok (instruction output 0 [constant])
+    _ => emitCall state output node site
+
 emitExpr : EmitState -> FunctionEmit -> FramedNode -> Result EmitFault Unit
 emitExpr state output node =
   emitFramed state (guardScope output node.source) node
@@ -448,17 +492,8 @@ emitFramed state output node = match node.source
   CApp (CVar name _) [CLit LUnit] site if name == fallthroughName =>
     emitSentinelCall state output node site
   CApp (CVar name _) [CLit (LString file), CLit (LInt line), CLit (LInt column), CLit (LInt endLine), CLit (LInt endColumn)] site if name
-    == siteSentinelName => do
-    head <- child output node AppHead
-    match head.reads
-      [read] if read.access == GlobalName siteSentinelName
-        && not (M.has siteSentinelName !state.globals)
-        && not (M.has siteSentinelName !state.globalValues)
-        && not (M.has siteSentinelName !state.runtimeConstants) => do
-        let index = sourceSite state (Loc file line column endLine endColumn)
-        constant <- literal state (LInt index)
-        Ok (instruction output 0 [constant])
-      _ => emitCall state output node site
+    == siteSentinelName => emitSiteSentinel state output node site (_ =>
+    sourceSite state (Loc file line column endLine endColumn))
   CApp _ _ site => emitCall state output node site
   CLam _ _ => emitLambda state output node
   CLet False pattern _ _ => emitLet state output node pattern
@@ -771,6 +806,16 @@ emitObjectWith whole nativeNames importedKeys requirement moduleName (cp@(CProgr
             Ok identity => Ok identity
             Err _ =>
               Err (EmitFault moduleName "invalid planned type identities")
+          let _ =
+            state.nativeSites :=
+              fold
+                (table native =>
+                  M.set
+                    (native : NativeSelection).name
+                    (loc => packSite identity loc)
+                    table)
+                empty
+                natives
           let constructors =
             if whole then reserveProgramConstructors else reserveConstructors
           constructors
@@ -806,6 +851,7 @@ emitObjectWith whole nativeNames importedKeys requirement moduleName (cp@(CProgr
               abiVersion
               moduleName
               None
+              []
               []
               (orderedConstants state)
               (reverse !state.references)

@@ -5,8 +5,9 @@ import ir.core_ir.{
 import frontend.ast.{Pat(..), Addr(..)}
 import backend.package_identity.{
   PackageIdentity(..), IdentityPlan(..), emptyPackage, planPackageIdentity,
-  planProgramIdentity, validateIdentityPlan, renderIdentityDefect,
-  IdentityDefect(..), IdentityKind(..), packSite
+  planLibraryIdentity, packageFileBase, planProgramIdentity,
+  validateIdentityPlan, renderIdentityDefect, IdentityDefect(..),
+  IdentityKind(..), packSite
 }
 import backend.runtime_layout.{abiVersion, reservedTypeBase}
 import ir.core_ir.{
@@ -87,6 +88,25 @@ test "package identities survive unrelated additions and declaration reorder" =
             (planProgramIdentity pkg user2))
         (planProgramIdentity pkg user1))
     (planPackageIdentity "pkg" packageProgram)
+
+test "a library package numbers its files above the file base, a program package from 1" =
+  expectOkThen
+    (library =>
+      expectOkThen
+        (program => expectAll [
+          expectEqual
+            (Some (packageFileBase + 1))
+            (omLookup "pkg.mdk" (library : PackageIdentity).files),
+          expectEqual
+            (packageFileBase + 1)
+            (library : PackageIdentity).fileHigh,
+          expectEqual
+            (Some 1)
+            (omLookup "pkg.mdk" (program : PackageIdentity).files),
+          expectEqual 1 (program : PackageIdentity).fileHigh,
+        ])
+        (planPackageIdentity "pkg" packageProgram))
+    (planLibraryIdentity "pkg" packageProgram)
 
 test "stamped module types have distinct owners" =
   let units = [

@@ -1401,7 +1401,7 @@ lowerProgramEmitPasses passes config facts pins prog =
       pcSited = sited,
       pcLowering = lowering,
       pcFieldOrders = declaredRecordFieldOrders prog,
-      pcNoInline = noInlineFnNames prog,
+      pcNoInline = noInlineFnNames prog ++ config.noInline,
       pcWholeProgram = config.wholeProgram,
     }
     passes
@@ -2381,15 +2381,21 @@ isPanicHead _ = False
 -- A twin the program does not define (a driver that lowers no prelude) is left
 -- out, so its `xs[i]` keeps the plain method call.
 indexTwins : OrdMap Unit -> OrdMap String
-indexTwins names =
-  indexTwinsGo
-    names
-    [
-      ("core::Index|(Array a) Int a|", "arrayIndexAt"),
-      ("core::Index|(List a) Int a|", "listIndexAt"),
-      ("core::Index|String Int Char|", "stringIndexAt"),
-    ]
-    omEmpty
+indexTwins names = indexTwinsGo names indexTwinTable omEmpty
+
+indexTwinTable : List (String, String)
+indexTwinTable = [
+  ("core::Index|(Array a) Int a|", "arrayIndexAt"),
+  ("core::Index|(List a) Int a|", "listIndexAt"),
+  ("core::Index|String Int Char|", "stringIndexAt"),
+]
+
+-- The twins' emitted names in a program whose prelude is mangled. A lowering
+-- that hands the twin's `$site` argument to a native callee keeps them out of
+-- the inliner, so the sentinel stays a direct argument of the twin.
+export
+indexTwinNames : List String
+indexTwinNames = map (t => encodePair "core" (snd t)) indexTwinTable
 
 indexTwinsGo : OrdMap Unit ->
   List (String, String) ->

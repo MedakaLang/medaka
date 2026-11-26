@@ -75,6 +75,10 @@ refusedOnRun = [
   ),
   ("vmRunInt", "internal native VM entry; the evaluator has no program handle"),
   (
+    "vmPackageInterface",
+    "internal native VM entry; the evaluator links no package",
+  ),
+  (
     "vmExecuteReported",
     "internal native VM execution and diagnostic reporting scope",
   ),

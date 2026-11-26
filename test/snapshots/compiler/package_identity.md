@@ -1,5 +1,5 @@
 # META
-source_lines=359
+source_lines=394
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Loc(..), Lit(..)}
@@ -264,7 +264,42 @@ export
 planPackageIdentity : String ->
   CProgram ->
   Result (List IdentityDefect) PackageIdentity
-planPackageIdentity fingerprint cp =
+planPackageIdentity = planIdentityFrom emptyPackage
+
+-- The file id a library package numbers from: its first file is
+-- `packageFileBase + 1`. A binary that links the package keeps its own program's
+-- file table at ids `1..K` and the loader joins the two, so the base sits above
+-- any program's file count and the package's ids do not depend on it. Ids
+-- between K and the base name no file.
+export
+packageFileBase : Int
+packageFileBase = 4096
+
+-- The prefix a library package puts on each file's name (the path below the root
+-- it was built from), so no program file's name equals one of the package's and
+-- takes its id.
+export
+packageFileMark : String
+packageFileMark = "<stdlib>/"
+
+-- The empty identity a library package is planned over, so its files number
+-- from `packageFileBase`.
+export
+libraryBase : PackageIdentity
+libraryBase = { emptyPackage | fileHigh = packageFileBase }
+
+-- A package's identity, its files numbered from `packageFileBase`.
+export
+planLibraryIdentity : String ->
+  CProgram ->
+  Result (List IdentityDefect) PackageIdentity
+planLibraryIdentity = planIdentityFrom libraryBase
+
+planIdentityFrom : PackageIdentity ->
+  String ->
+  CProgram ->
+  Result (List IdentityDefect) PackageIdentity
+planIdentityFrom base fingerprint cp =
   map
     (plan => PackageIdentity {
       fingerprint = fingerprint,
@@ -272,9 +307,9 @@ planPackageIdentity fingerprint cp =
       types = (plan : IdentityPlan).types,
       files = (plan : IdentityPlan).files,
       typeHigh = highWater 0 (plan : IdentityPlan).types,
-      fileHigh = highWater 0 (plan : IdentityPlan).files,
+      fileHigh = highWater base.fileHigh (plan : IdentityPlan).files,
     })
-    (planProgramIdentity emptyPackage cp)
+    (planProgramIdentity base cp)
 
 highWater : Int -> OrdMap Int -> Int
 highWater initial table =
@@ -471,7 +506,17 @@ packSite plan (loc@(Loc f line col _ _)) =
 (DTypeSig true "planProgramIdentity" (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "IdentityPlan")))))
 (DFunDef false "planProgramIdentity" ((PVar "imported") (PVar "cp")) (EBlock (DoLet false false (PTuple (PVar "types") (PVar "typeHigh")) (EApp (EApp (EApp (EVar "assign") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "entries") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EApp (EVar "planConstructors") (EVar "cp")) "typeOrder")) (EVar "omEmpty"))))) (EFieldAccess (EVar "imported") "typeHigh")) (EFieldAccess (EVar "imported") "types"))) (DoLet false false (PTuple (PVar "files") (PVar "fileHigh")) (EApp (EApp (EApp (EVar "assign") (EApp (EVar "programFiles") (EVar "cp"))) (EFieldAccess (EVar "imported") "fileHigh")) (EFieldAccess (EVar "imported") "files"))) (DoLet false false (PVar "defects") (EBinOp "++" (EBinOp "++" (EApp (EVar "packageDefects") (EVar "imported")) (EIf (EBinOp "<" (EVar "typeHigh") (EVar "reservedTypeBase")) (EListLit) (EListLit (EApp (EVar "Exhausted") (EVar "TypeIdentity"))))) (EIf (EBinOp "<" (EVar "fileHigh") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteFileBits"))) (EListLit) (EListLit (EApp (EVar "Exhausted") (EVar "FileIdentity")))))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "defects")) (EApp (EVar "Ok") (ERecordCreate "IdentityPlan" ((fa "imported" (EVar "imported")) (fa "types" (EVar "types")) (fa "files" (EVar "files")) (fa "orderedFiles" (EApp (EApp (EVar "ordered") (EVar "fileHigh")) (EVar "files")))))) (EApp (EVar "Err") (EVar "defects"))))))
 (DTypeSig true "planPackageIdentity" (TyFun (TyCon "String") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "PackageIdentity")))))
-(DFunDef false "planPackageIdentity" ((PVar "fingerprint") (PVar "cp")) (EApp (EApp (EVar "map") (ELam ((PVar "plan")) (ERecordCreate "PackageIdentity" ((fa "fingerprint" (EVar "fingerprint")) (fa "abi" (EVar "abiVersion")) (fa "types" (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "types")) (fa "files" (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "files")) (fa "typeHigh" (EApp (EApp (EVar "highWater") (ELit (LInt 0))) (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "types"))) (fa "fileHigh" (EApp (EApp (EVar "highWater") (ELit (LInt 0))) (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "files"))))))) (EApp (EApp (EVar "planProgramIdentity") (EVar "emptyPackage")) (EVar "cp"))))
+(DFunDef false "planPackageIdentity" () (EApp (EVar "planIdentityFrom") (EVar "emptyPackage")))
+(DTypeSig true "packageFileBase" (TyCon "Int"))
+(DFunDef false "packageFileBase" () (ELit (LInt 4096)))
+(DTypeSig true "packageFileMark" (TyCon "String"))
+(DFunDef false "packageFileMark" () (ELit (LString "<stdlib>/")))
+(DTypeSig true "libraryBase" (TyCon "PackageIdentity"))
+(DFunDef false "libraryBase" () (ERecordUpdate (EVar "emptyPackage") ((fa "fileHigh" (EVar "packageFileBase")))))
+(DTypeSig true "planLibraryIdentity" (TyFun (TyCon "String") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "PackageIdentity")))))
+(DFunDef false "planLibraryIdentity" () (EApp (EVar "planIdentityFrom") (EVar "libraryBase")))
+(DTypeSig false "planIdentityFrom" (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "String") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "PackageIdentity"))))))
+(DFunDef false "planIdentityFrom" ((PVar "base") (PVar "fingerprint") (PVar "cp")) (EApp (EApp (EVar "map") (ELam ((PVar "plan")) (ERecordCreate "PackageIdentity" ((fa "fingerprint" (EVar "fingerprint")) (fa "abi" (EVar "abiVersion")) (fa "types" (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "types")) (fa "files" (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "files")) (fa "typeHigh" (EApp (EApp (EVar "highWater") (ELit (LInt 0))) (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "types"))) (fa "fileHigh" (EApp (EApp (EVar "highWater") (EFieldAccess (EVar "base") "fileHigh")) (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "files"))))))) (EApp (EApp (EVar "planProgramIdentity") (EVar "base")) (EVar "cp"))))
 (DTypeSig false "highWater" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyCon "Int"))))
 (DFunDef false "highWater" ((PVar "initial") (PVar "table")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "n") (PVar "pair")) (EApp (EApp (EVar "max") (EVar "n")) (EApp (EVar "snd") (EVar "pair"))))) (EVar "initial")) (EApp (EVar "entries") (EVar "table"))))
 (DTypeSig true "validateIdentityPlan" (TyFun (TyCon "CProgram") (TyFun (TyCon "IdentityPlan") (TyApp (TyCon "List") (TyCon "IdentityDefect")))))
@@ -592,7 +637,17 @@ packSite plan (loc@(Loc f line col _ _)) =
 (DTypeSig true "planProgramIdentity" (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "IdentityPlan")))))
 (DFunDef false "planProgramIdentity" ((PVar "imported") (PVar "cp")) (EBlock (DoLet false false (PTuple (PVar "types") (PVar "typeHigh")) (EApp (EApp (EApp (EVar "assign") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "entries") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EApp (EVar "planConstructors") (EVar "cp")) "typeOrder")) (EVar "omEmpty"))))) (EFieldAccess (EVar "imported") "typeHigh")) (EFieldAccess (EVar "imported") "types"))) (DoLet false false (PTuple (PVar "files") (PVar "fileHigh")) (EApp (EApp (EApp (EVar "assign") (EApp (EVar "programFiles") (EVar "cp"))) (EFieldAccess (EVar "imported") "fileHigh")) (EFieldAccess (EVar "imported") "files"))) (DoLet false false (PVar "defects") (EBinOp "++" (EBinOp "++" (EApp (EVar "packageDefects") (EVar "imported")) (EIf (EBinOp "<" (EVar "typeHigh") (EVar "reservedTypeBase")) (EListLit) (EListLit (EApp (EVar "Exhausted") (EVar "TypeIdentity"))))) (EIf (EBinOp "<" (EVar "fileHigh") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteFileBits"))) (EListLit) (EListLit (EApp (EVar "Exhausted") (EVar "FileIdentity")))))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "defects")) (EApp (EVar "Ok") (ERecordCreate "IdentityPlan" ((fa "imported" (EVar "imported")) (fa "types" (EVar "types")) (fa "files" (EVar "files")) (fa "orderedFiles" (EApp (EApp (EVar "ordered") (EVar "fileHigh")) (EVar "files")))))) (EApp (EVar "Err") (EVar "defects"))))))
 (DTypeSig true "planPackageIdentity" (TyFun (TyCon "String") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "PackageIdentity")))))
-(DFunDef false "planPackageIdentity" ((PVar "fingerprint") (PVar "cp")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "plan")) (ERecordCreate "PackageIdentity" ((fa "fingerprint" (EVar "fingerprint")) (fa "abi" (EVar "abiVersion")) (fa "types" (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "types")) (fa "files" (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "files")) (fa "typeHigh" (EApp (EApp (EVar "highWater") (ELit (LInt 0))) (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "types"))) (fa "fileHigh" (EApp (EApp (EVar "highWater") (ELit (LInt 0))) (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "files"))))))) (EApp (EApp (EVar "planProgramIdentity") (EVar "emptyPackage")) (EVar "cp"))))
+(DFunDef false "planPackageIdentity" () (EApp (EVar "planIdentityFrom") (EVar "emptyPackage")))
+(DTypeSig true "packageFileBase" (TyCon "Int"))
+(DFunDef false "packageFileBase" () (ELit (LInt 4096)))
+(DTypeSig true "packageFileMark" (TyCon "String"))
+(DFunDef false "packageFileMark" () (ELit (LString "<stdlib>/")))
+(DTypeSig true "libraryBase" (TyCon "PackageIdentity"))
+(DFunDef false "libraryBase" () (ERecordUpdate (EVar "emptyPackage") ((fa "fileHigh" (EVar "packageFileBase")))))
+(DTypeSig true "planLibraryIdentity" (TyFun (TyCon "String") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "PackageIdentity")))))
+(DFunDef false "planLibraryIdentity" () (EApp (EVar "planIdentityFrom") (EVar "libraryBase")))
+(DTypeSig false "planIdentityFrom" (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "String") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "PackageIdentity"))))))
+(DFunDef false "planIdentityFrom" ((PVar "base") (PVar "fingerprint") (PVar "cp")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "plan")) (ERecordCreate "PackageIdentity" ((fa "fingerprint" (EVar "fingerprint")) (fa "abi" (EVar "abiVersion")) (fa "types" (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "types")) (fa "files" (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "files")) (fa "typeHigh" (EApp (EApp (EVar "highWater") (ELit (LInt 0))) (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "types"))) (fa "fileHigh" (EApp (EApp (EVar "highWater") (EFieldAccess (EVar "base") "fileHigh")) (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "files"))))))) (EApp (EApp (EVar "planProgramIdentity") (EVar "base")) (EVar "cp"))))
 (DTypeSig false "highWater" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyCon "Int"))))
 (DFunDef false "highWater" ((PVar "initial") (PVar "table")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "n") (PVar "pair")) (EApp (EApp (EMethodRef "max") (EVar "n")) (EApp (EVar "snd") (EVar "pair"))))) (EVar "initial")) (EApp (EVar "entries") (EVar "table"))))
 (DTypeSig true "validateIdentityPlan" (TyFun (TyCon "CProgram") (TyFun (TyCon "IdentityPlan") (TyApp (TyCon "List") (TyCon "IdentityDefect")))))

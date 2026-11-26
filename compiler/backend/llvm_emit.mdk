@@ -1,7 +1,9 @@
 import backend.native_call_plan.{
   NativeArgument(..), NativeResult(..), nativeCall
 }
-import backend.package_identity.{IdentityPlan(..), IdentityDefect, packSite}
+import backend.package_identity.{
+  IdentityPlan(..), IdentityDefect, packSite, packageFileBase
+}
 import backend.runtime_layout.{
   abiVersion, ctorTagShift, reservedTypeBase, closureCodeSlot,
   closureCaptureStart
@@ -853,6 +855,10 @@ data Emit = Emit {
   -- the trap entries called with a site (`emitTrapCall`), in first-call order,
   -- reversed; each one's `_at` declare is emitted once.
   siteTraps : Ref (List String),
+  -- whether the program calls `vmLoadObject` or `vmExecuteReported`: both load
+  -- an object, and a binary that loads bytecode objects installs their file
+  -- tables into its `mdk_site_files`.
+  loadsObjects : Ref Bool,
   -- the module's physical symbols (backend/llvm_symbols.mdk), the defects found
   -- registering them, latest first, and the binding whose emission is running
   symbols : Ref SymbolRegistry,
@@ -3079,11 +3085,18 @@ emitVmExtern : Emit ->
 emitVmExtern e env "vmLoadObject" args = match emitArgs e env args
   [bytes, arguments] =>
     let result = freshReg e
+    e.loadsObjects := True
     emit
       e
       (rtLine e result "i64" "mdk_vm_load_object" (i64Ops [bytes, arguments]))
     (result, LTCon)
   _ => gapE e "vmLoadObject takes two arguments"
+emitVmExtern e env "vmPackageInterface" args = match emitArgs e env args
+  [unit] =>
+    let result = freshReg e
+    emit e (rtLine e result "i64" "mdk_vm_package_interface" (i64Ops [unit]))
+    (result, LTCon)
+  _ => gapE e "vmPackageInterface takes one argument"
 emitVmExtern e env "vmRunInt" args = match emitArgs e env args
   [program, entry] =>
     let result = freshReg e
@@ -3106,6 +3119,7 @@ emitVmExtern e env "vmRunScalar" args = match emitArgs e env args
 emitVmExtern e env "vmExecuteReported" args = match emitArgs e env args
   [bytes, arguments, entry, reports, fallback, envelope, clean] =>
     let result = freshReg e
+    e.loadsObjects := True
     emit
       e
       (rtLine
@@ -5404,23 +5418,30 @@ siteTrapDeclares e =
 
 -- The site file table, a NULL-terminated array of the files' paths behind the
 -- `mdk_site_files` pointer the runtime reads (a weak null there when a program
--- defines none). The prelude half never defines a table.
+-- defines none). The prelude half never defines a table, and neither does a
+-- library package: its files are named by its interface and the loader joins
+-- them to the table of the binary that links it. A program that loads bytecode
+-- objects gets a writable pointer, which the loader replaces with the joined
+-- table; a read-only pointer is folded into its readers at link time, so a store
+-- to it would change nothing.
 siteFileTable : Emit -> List String
 siteFileTable e =
-  match (if e.input.emitHalf == emitHalfPrelude then
-    []
-  else
-    (identityOf e).orderedFiles)
+  match if libraryHalf e.input then [] else (identityOf e).orderedFiles
     [] => []
     files =>
       let n = listLen files
+      let linkage = if !e.loadsObjects then "global" else "constant"
+      if !e.loadsObjects && n >= packageFileBase then
+        gapU
+          e
+          "the program has \{intToString n} files; a library package numbers its own from \{intToString packageFileBase}"
       registerGlobal e False ".sitefiles" "[\{intToString (n + 1)} x ptr]"
       registerGlobal e False "mdk_site_files" "ptr"
       ["; mdk-module \{scopeProgram}"]
         ++ siteFileStrings e 0 files
         ++ [
           "@.sitefiles = private unnamed_addr constant [\{intToString (n + 1)} x ptr] [\{siteFileElems 0 n}ptr null]",
-          "@mdk_site_files = constant ptr @.sitefiles",
+          "@mdk_site_files = \{linkage} ptr @.sitefiles",
         ]
 
 -- the table's first [n] elements, from [i], each followed by ", ".
@@ -5440,9 +5461,21 @@ siteFileStrings e i (f :: rest) =
 -- A NUL-terminated byte string's array type and its private constant.
 cStringConstant : String -> (String, String)
 cStringConstant text =
+  let (_, ty, constant) = cStringParts text
+  (ty, constant)
+
+-- The byte count of [text] (the NUL not counted), with its array type and
+-- private constant.
+export
+cStringParts : String -> (Int, String, String)
+cStringParts text =
   let bytes = strBytes text
   let ty = "[\{intToString (lengthS bytes + 1)} x i8]"
-  (ty, "private unnamed_addr constant \{ty} c\"\{escBytes bytes}\\00\"")
+  (
+    lengthS bytes,
+    ty,
+    "private unnamed_addr constant \{ty} c\"\{escBytes bytes}\\00\"",
+  )
 
 -- A decision tree's miss: the abort its site names, then `unreachable`.
 emitFailTrap : Emit -> FailSite -> Unit
@@ -7470,6 +7503,20 @@ emitHalfPrelude = 1
 
 emitHalfProgram : Int
 emitHalfProgram = 2
+
+-- Whether the module is a library package: it has no `main`, and defines every
+-- symbol internally.
+packageMode : EmitInput -> Bool
+packageMode input = input.noMain
+
+-- Whether the module is a library half, which defines no program entry: the
+-- prelude half or a library package.
+libraryHalf : EmitInput -> Bool
+libraryHalf input = input.emitHalf == emitHalfPrelude || packageMode input
+
+-- [kind] (`global`, `constant`) with the linkage a package's definitions take.
+packageLinkage : Emit -> String -> String
+packageLinkage e kind = if packageMode e.input then "internal \{kind}" else kind
 
 -- The head of every function `define` except `@mdk_program_main`, the one symbol
 -- the C runtime calls.  A whole-mode module is the only Medaka code in its link,
@@ -11796,10 +11843,11 @@ gDispLabel m = "gdisp_" ++ encodeComponent m
 
 -- the group define a member's bind position emits: the whole group for the root
 -- (with the census markers), the group entered at the member for an entry, and
--- nothing for any other member.
+-- nothing for any other member.  A library package has a row for every binding,
+-- so each of its members is an entry.
 emitGDispFor : Emit -> DispGroup -> String -> Unit
 emitGDispFor e grp name =
-  if hasGroupDefine grp name then
+  if packageMode e.input || hasGroupDefine grp name then
     if dispRootOf grp == name then tmcGroupMarkers e name (dispMembersOf grp)
     emitGDispGroup e grp name
 
@@ -13111,11 +13159,12 @@ emitGlobalDecls e ((CBind name _ site _) :: rest) =
   -- prelude.o, so the program half only declares it (issue #118).
   let external = hiddenBind e name
   registerGlobal e external (LN.llvmName (LN.LUserGlobal name)) "i64"
+  let linkage = packageLinkage e "global"
   let line =
     if external then
       "@" ++ LN.llvmName (LN.LUserGlobal name) ++ " = external global i64"
     else
-      "@" ++ LN.llvmName (LN.LUserGlobal name) ++ " = global i64 0"
+      "@\{LN.llvmName (LN.LUserGlobal name)} = \{linkage} i64 0"
   emitGlobal e line
   emitGlobalDecls e rest
 
@@ -14143,11 +14192,7 @@ runStrictEmissionBridges bridges extra e input plan groups implEntries =
   -- the registry holds every global's type when a body reads it.  The PRELUDE
   -- half is a library with no entry point (issue #118).  `main`'s body is
   -- resolved first, so a program with no `main` reports that (#1334).
-  let mainRhs =
-    if input.emitHalf == emitHalfPrelude || input.noMain then
-      None
-    else
-      Some (mainBody e groups)
+  let mainRhs = if libraryHalf input then None else Some (mainBody e groups)
   emitModuleInits e (initialisedModules plan.globalInit) groups
   let _ = match mainRhs
     Some rhs => emitProgramMain e plan groups rhs
@@ -14278,15 +14323,7 @@ emitPackage libs input plan cp = do
     Ok (PackagePlan [] [] [] [])
   else
     mapErr (joinWith "; ") (planPackage plan cp)
-  let rows =
-    filter
-      (row =>
-        optionOr
-          True
-          (map
-            (grp => hasGroupDefine grp row.coreName)
-            (dispGroupOf plan.dispGroups row.coreName)))
-      (exportRowsFor libs package)
+  let rows = exportRowsFor libs package
   let instances = instanceRowsFor libs package
   let inits = packageInitialisers libs plan
   text <- emitVmProgram
@@ -14336,7 +14373,7 @@ emitPackageInits e inits =
         let _ = beginDefine e
         defineHeaderAs
           e
-          "define"
+          "define internal"
           TopLevelDefine
           sym
           (FuncProto CCall "void" [] "")
@@ -14368,15 +14405,16 @@ emitExportTable e libs rows instances plan =
     map (emitExportRow e rowTy) rows ++ map (emitInstanceRow e rowTy) instances
   setScope e scopeProgram
   registerGlobal e False "mdk_vm_export_table" tableTy
+  let linkage = packageLinkage e "constant"
   emitGlobal
     e
-    "@mdk_vm_export_table = constant \{tableTy} [\{joinWith ", " entries}]"
+    "@mdk_vm_export_table = \{linkage} \{tableTy} [\{joinWith ", " entries}]"
   registerGlobal e False "mdk_vm_export_count" "i64"
-  emitGlobal e "@mdk_vm_export_count = constant i64 \{intToString count}"
+  emitGlobal e "@mdk_vm_export_count = \{linkage} i64 \{intToString count}"
   let _ = beginDefine e
   defineHeaderAs
     e
-    "define"
+    (if packageMode e.input then "define internal" else "define")
     TopLevelDefine
     "mdk_vm_export_init"
     (FuncProto CCall "void" [] "")
@@ -14584,6 +14622,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     floatClosureFns = Ref [],
     rawWorkers = Ref omEmpty,
     siteTraps = Ref [],
+    loadsObjects = Ref False,
     symbols =
       Ref
         (emptyRegistry (if input.emitHalf == emitHalfWhole then
@@ -14734,7 +14773,7 @@ emitAbiGlobals e =
     e
     (declareSymbol (Foreign runtimeSym) (DataProto "i64") moduleOrigin)
   emitGlobal e "@\{runtimeSym} = external constant i64"
-  if e.input.emitHalf == emitHalfPrelude then
+  if libraryHalf e.input then
     ()
   else
     let programSym = LN.llvmName LN.LProgramAbi
@@ -14800,7 +14839,7 @@ emitModuleInit e bindMap row =
   let _ = beginDefine e
   defineHeader e TopLevelDefine sym (FuncProto TailCC "void" [] "")
   emit e "entry:"
-  if e.input.emitHalf == emitHalfPrelude then emitAbiRead e LN.LRuntimeAbi
+  if libraryHalf e.input then emitAbiRead e LN.LRuntimeAbi
   emitTopGlobals e (moduleInitBinds bindMap row.values)
   emit e "  ret void"
   closeDefine e

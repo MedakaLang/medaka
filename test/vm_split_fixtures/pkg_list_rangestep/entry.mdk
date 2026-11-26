@@ -1,7 +1,7 @@
 import list.{rangeStep}
 
--- `list.rangeStep` is exported, but no row of the package names it: it is a
--- member of a dispatch group that is not an entry.
+-- `list.rangeStep` is a member of a dispatch group that is not an entry of
+-- a whole program: the package defines and exports every member.
 step : Int -> Int
 step n = if n > 100 then 7 else 3
 

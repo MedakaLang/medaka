@@ -113,6 +113,7 @@ support.symbol_origin
 support.timer
 support.util
 tools.run_args
+tools.stdlib_fingerprint
 tools.vm_report
 tools.vm_run
 types.capability_manifest

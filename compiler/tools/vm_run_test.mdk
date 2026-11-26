@@ -15,14 +15,22 @@ import driver.main_autoprint.{
 }
 import tools.package_build.{PackageArtifact(..), buildPackage}
 import tools.package_fixture.{libraryModules, elaborateLibraries}
-import tools.vm_run.{prepareLinkedVm, PreparedVm(..), LinkCounts(..)}
+import tools.vm_run.{
+  prepareLinkedVm, PreparedVm(..), LinkCounts(..), VmLinkPolicy(..), VmPath(..),
+  parseVmLinkPolicy, packageApplies, vmPathFor, linkReportLine, LinkReport(..),
+  needsInProgramOrder, linkedSiteFiles, writeLinkReportFile
+}
+import backend.bc_object.{SiteFile(..)}
+import backend.bc_native_exports.{HeldInBytecode(..)}
 import backend.package_interface.{PackageInterface(..), interfaceDigest}
 import backend.package_plan.{
   PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
   PackageInstance(..)
 }
-import backend.package_identity.{PackageIdentity(..)}
-import support.ordmap.{omEmpty}
+import backend.package_identity.{
+  PackageIdentity(..), IdentityPlan(..), emptyPackage, packageFileMark
+}
+import support.ordmap.{omEmpty, omInsert}
 
 writeGradeFiles : String ->
   List (String, String) ->
@@ -814,6 +822,26 @@ test "VM CLI compares fixed-width words without changing arithmetic wrapping" = 
   """
   ["(True, True, True, True, 0)\n"]
 
+-- `medaka run --engine [engine] [rest]` with the VM on its closed object. A
+-- packed site carries a start position and no end, so a JSON diagnostic's range
+-- needs the object's own site table.
+runClosed : String ->
+  List String ->
+  <IO, Exec> Result String (Int, String, String)
+runClosed engine rest =
+  boundedVerb
+    "env"
+    (["MEDAKA_VM_LINK=closed", underRoot "medaka", "run", "--engine", engine]
+      ++ rest)
+
+-- The same under the default link policy: the program's trap sites reach the
+-- package's native index rows packed.
+runDefault : String ->
+  List String ->
+  <IO, Exec> Result String (Int, String, String)
+runDefault engine rest =
+  boundedVerb (underRoot "medaka") (["run", "--engine", engine] ++ rest)
+
 locatedTrapCase : String ->
   Int ->
   Int ->
@@ -834,9 +862,7 @@ locatedTrapCase source line column message = withScratchDir (dir =>
                 "",
                 "\{path}:\{line}:\{column}: runtime error \{message}\n",
               ))
-              (boundedVerb (underRoot "medaka") [
-                "run", "--engine", engine, path
-              ]),
+              (runDefault engine [path]),
           ))
           ["eval", "vm"]))
 
@@ -854,6 +880,33 @@ test "VM runtime diagnostics retain exact source locations" = expectAll [
     1
     7
     "[E-INDEX-OOB]: index 7 out of bounds",
+  locatedTrapCase
+    """
+    main =
+      let xs = [1, 2]
+      xs[length xs + 5]
+    """
+    3
+    2
+    "[E-INDEX-OOB]: index 7 out of bounds",
+  locatedTrapCase
+    """
+    main =
+      let xs = [|1, 2|]
+      xs.[5]
+    """
+    3
+    2
+    "[E-INDEX-OOB]: index 5 out of bounds",
+  locatedTrapCase
+    """
+    main =
+      let s = "ab"
+      s[9]
+    """
+    3
+    2
+    "[E-INDEX-OOB]: index 9 out of bounds",
 ]
 
 test "VM located index sites survive imported polymorphic functions" = withScratchDir
@@ -878,9 +931,7 @@ test "VM located index sites survive imported polymorphic functions" = withScrat
                   "",
                   "\{helper}:3:14: runtime error [E-INDEX-OOB]: index 8 out of bounds\n",
                 ))
-                (boundedVerb (underRoot "medaka") [
-                  "run", "--engine", engine, main
-                ]),
+                (runDefault engine [main]),
             ))
             ["eval", "vm"]))
 
@@ -919,8 +970,7 @@ test "unary location metadata preserves successful numeric operations" = expectA
 
 jsonPathCase : String -> Int -> String -> List String -> <IO, Exec> Expectation
 jsonPathCase path status output messages =
-  let execute engine =
-    boundedVerb (underRoot "medaka") ["run", "--engine", engine, "--json", path]
+  let execute engine = runClosed engine ["--json", path]
   match (execute "eval", execute "vm")
     (Ok reference, Ok (code, out, err)) => expectAll [
       expectEqual status code,
@@ -1224,3 +1274,189 @@ test "a package built from other stdlib sources than the program is lowered agai
     (map
       (_ => ())
       (linkedFrom "other" untouched ["a", "b"] programBoth libraryPaths))
+
+-- ── whether the package applies, and the path a program takes ────────────────
+
+libraryInterface : Unit -> <IO, FileRead> Result String PackageInterface
+libraryInterface () = do
+  (_, artifact) <- libraryBuilt ()
+  Ok artifact.packageInterface
+
+-- [paths] are the files the loader read the modules from, [root] the stdlib
+-- root the CLI loaded the library modules from.
+appliesTo : String ->
+  String ->
+  List (String, String) ->
+  PackageInterface ->
+  Result String Unit
+appliesTo sources root paths package =
+  packageApplies (Some package) sources root paths (map fst paths)
+
+test "the package applies when the sources and the library root agree" =
+  expectOkThen
+    (package => expectAll [
+      expectEqual (Ok ()) (appliesTo "test" "/lib" libraryPaths package),
+      expectEqual
+        (Ok ())
+        (appliesTo
+          "test"
+          "/lib"
+          [
+            ("a", "/lib/crypto/a.mdk"),
+            ("b", "/lib/b.mdk"),
+            ("app", "/work/app.mdk"),
+          ]
+          package),
+    ])
+    (libraryInterface ())
+
+test "the package does not apply to a binary that carries none" =
+  expectErrContains
+    "this binary carries no package"
+    (packageApplies None "test" "/lib" libraryPaths [])
+
+test "the package does not apply to other stdlib sources" =
+  expectOkThen
+    (package =>
+      expectErrContains
+        "package fingerprint test, sources fingerprint edited"
+        (appliesTo "edited" "/lib" libraryPaths package))
+    (libraryInterface ())
+
+test "a module read from outside the loaded library root takes the closed path" =
+  expectOkThen
+    (package => expectAll [
+      expectErrContains
+        "module a is also a module of the package"
+        (appliesTo
+          "test"
+          "/lib"
+          [("a", "/work/a.mdk"), ("b", "/lib/b.mdk"), ("app", "/work/app.mdk")]
+          package),
+      expectErrContains
+        "module a is also a module of the package"
+        (appliesTo "test" "/elsewhere/stdlib" libraryPaths package),
+    ])
+    (libraryInterface ())
+
+test "the link policy reads auto, require and closed and names an unknown value" = expectAll
+  [
+    expectEqual (Ok LinkAuto) (parseVmLinkPolicy ""),
+    expectEqual (Ok LinkAuto) (parseVmLinkPolicy "auto"),
+    expectEqual (Ok LinkRequire) (parseVmLinkPolicy "require"),
+    expectEqual (Ok LinkClosed) (parseVmLinkPolicy "closed"),
+    expectErrContains "MEDAKA_VM_LINK=sometimes" (parseVmLinkPolicy "sometimes"),
+  ]
+
+test "each policy takes the path the package's applicability allows" = expectAll
+  [
+    expectEqual ViaPackage (vmPathFor LinkAuto False (Ok ())),
+    expectEqual ViaPackage (vmPathFor LinkRequire False (Ok ())),
+    expectEqual (ViaClosed "stale") (vmPathFor LinkAuto False (Err "stale")),
+    expectEqual
+      (Refused "MEDAKA_VM_LINK=require: the package does not apply: stale")
+      (vmPathFor LinkRequire False (Err "stale")),
+    expectEqual
+      (ViaClosed "MEDAKA_VM_LINK=closed")
+      (vmPathFor LinkClosed False (Ok ())),
+    expectEqual
+      (ViaClosed "MEDAKA_VM_LINK=closed")
+      (vmPathFor LinkClosed False (Err "stale")),
+  ]
+
+test "a --json report takes the closed object under auto and is refused under require" = expectAll
+  [
+    expectTextContainsAll
+      ["--json"]
+      (closedReason (vmPathFor LinkAuto True (Ok ()))),
+    expectTextContainsAll
+      ["--json"]
+      (closedReason (vmPathFor LinkAuto True (Err "stale"))),
+    expectTextContainsAll
+      ["MEDAKA_VM_LINK=require", "--json"]
+      (refusedReason (vmPathFor LinkRequire True (Ok ()))),
+    expectEqual
+      (ViaClosed "MEDAKA_VM_LINK=closed")
+      (vmPathFor LinkClosed True (Ok ())),
+  ]
+
+closedReason : VmPath -> String
+closedReason (ViaClosed reason) = reason
+closedReason _ = "not closed"
+
+refusedReason : VmPath -> String
+refusedReason (Refused reason) = reason
+refusedReason _ = "not refused"
+
+test "a program file named like a package file keeps its own name and id" =
+  let pkg = { emptyPackage |
+    files = omInsert "\{packageFileMark}crypto/sha256.mdk" 4097 omEmpty,
+  }
+  let plan = IdentityPlan {
+    imported = pkg,
+    types = omEmpty,
+    files =
+      omInsert
+        "crypto/sha256.mdk"
+        4098
+        (omInsert "\{packageFileMark}crypto/sha256.mdk" 4097 omEmpty),
+    orderedFiles = [],
+  }
+  expectEqual
+    [SiteFile 4097 "/lib/crypto/sha256.mdk", SiteFile 4098 "crypto/sha256.mdk"]
+    (linkedSiteFiles "/lib" pkg plan)
+
+test "an unwritable link report names the variable and the path" =
+  expectErrContains
+    "MEDAKA_VM_LINK_REPORT=/nonexistent-dir/report"
+    (writeLinkReportFile "/nonexistent-dir/report" "line\n")
+
+noneHeld : HeldInBytecode
+noneHeld = HeldInBytecode {
+  synthesized = 0,
+  specialised = 0,
+  lifted = 0,
+  dead = 0,
+  kept = 0,
+}
+
+test "the report line carries the path, the counts and a one-line reason" = expectAll
+  [
+    expectEqual
+      "path=linked linked=12 instances=3 libraryFrames=0"
+      (linkReportLine
+        (ReportLinked LinkCounts {
+          linked = 12,
+          instances = 3,
+          libraryFrames = 0,
+          held = noneHeld,
+        })),
+    expectEqual
+      "path=closed linked=0 instances=0 libraryFrames=0 reason=stale"
+      (linkReportLine (ReportClosed "stale")),
+    expectEqual
+      "path=refused linked=0 instances=0 libraryFrames=0 reason=does not link: a.f; b.g"
+      (linkReportLine (ReportRefused "does not link:\n  a.f\n  b.g")),
+  ]
+
+test "the needed library modules follow the program's initialisation order" = expectAll
+  [
+    expectEqual
+      ["c", "core", "b", "a"]
+      (needsInProgramOrder
+        ["core", "a", "b", "c"]
+        ["c", "core", "b"]
+        ["core", "a", "b", "c"]),
+    expectEqual
+      ["b", "a"]
+      (needsInProgramOrder
+        ["core", "a", "b"]
+        ["b", "b", "a", "app"]
+        ["a", "b", "app"]),
+    expectEqual
+      ["core", "a"]
+      (needsInProgramOrder
+        ["core", "a", "b"]
+        ["core", "a", "b", "app"]
+        ["core", "a", "app"]),
+  ]

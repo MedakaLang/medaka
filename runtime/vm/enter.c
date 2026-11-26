@@ -4,6 +4,7 @@
 #include "value.h"
 #include "number.h"
 #include "opcodes.h"
+#include "package.h"
 #include "../medaka_runtime.h"
 #include <gc.h>
 #include <stdio.h>
@@ -19,6 +20,31 @@ typedef struct {
   long long arguments;
 } program_handle;
 static const mdk_vm_limits limits = {64000000, 4000000, 0};
+
+/* The package this binary was linked with: the record `make medaka` links in, or
+   the weak default with no digest (`package.c`). */
+extern const mdk_vm_package mdk_pkg;
+
+/* The one load path: an object that names a package loads against this binary's
+   package, any other loads closed. A binary without a package refuses a
+   package-naming object by the loader's own message. */
+static mdk_vm_program *load_program(const void *bytes, size_t length, mdk_vm_fault *fault) {
+  if (mdk_pkg.digest && mdk_vm_object_names_package(bytes, length))
+    return mdk_vm_load_with_package(bytes, length, &mdk_pkg, fault);
+  return mdk_vm_load(bytes, length, fault);
+}
+
+long long mdk_vm_package_interface(long long unit) {
+  (void)unit;
+  if (!mdk_pkg.digest || !mdk_pkg.interface) return mdk_none();
+  char *text = malloc(mdk_pkg.interface_length + 1);
+  if (!text) abort();
+  memcpy(text, mdk_pkg.interface, mdk_pkg.interface_length);
+  text[mdk_pkg.interface_length] = 0;
+  long long value = mdk_runtime_string(text);
+  free(text);
+  return mdk_some(value);
+}
 
 static long long error(const char *reason) {
   return mdk_err(mdk_runtime_string(reason));
@@ -63,7 +89,7 @@ long long mdk_vm_load_object(long long bytes, long long arguments) {
     return error("invalid VM bytecode buffer");
   if (!mdk_vm_string_list(arguments)) return error("invalid VM program arguments");
   mdk_vm_fault fault;
-  mdk_vm_program *program = mdk_vm_load(block + 2, (size_t)block[1], &fault);
+  mdk_vm_program *program = load_program(block + 2, (size_t)block[1], &fault);
   if (!program) return fault_result("load", &fault);
   program->arguments = arguments;
   struct mdk_args_scope scope;
@@ -216,7 +242,7 @@ long long mdk_vm_execute_reported(long long bytes, long long arguments, long lon
     };
     mdk_abort_scope_enter(&report);
     mdk_vm_fault fault;
-    mdk_vm_program *program = mdk_vm_load(block + 2, (size_t)block[1], &fault);
+    mdk_vm_program *program = load_program(block + 2, (size_t)block[1], &fault);
     if (!program) result = fault_result("load", &fault);
     else {
       program->arguments = arguments;
