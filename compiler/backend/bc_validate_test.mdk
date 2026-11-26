@@ -18,6 +18,7 @@ sample =
     "sample"
     None
     []
+    []
     [NumberConstant IntBits 42, BoolConstant True]
     [BytecodeFunction 0]
     [FunctionCode "main" 0 0 0 (code [Instruction 0 [0], Instruction 35 []])]

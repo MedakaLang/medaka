@@ -14,11 +14,13 @@ import backend.bc_native_exports.{
   classifyLibraryBindings, LibraryLinks(..), HeldInBytecode, libraryTypeNames
 }
 import backend.bc_object.{
-  BytecodeObject, FunctionCode, Reference(..), encodeObject
+  BytecodeObject, FunctionCode, Reference(..), SiteFile(..), encodeObject
 }
 import backend.bc_validate.{validateObject}
 import backend.emit_plan.{buildEmitPlan, buildEmitPlanWithIdentity}
-import backend.package_identity.{PackageIdentity(..), renderIdentityDefect}
+import backend.package_identity.{
+  PackageIdentity(..), IdentityPlan(..), renderIdentityDefect
+}
 import backend.package_interface.{
   PackageInterface(..), interfaceDigest, missingExports, decodeInterface
 }
@@ -263,6 +265,9 @@ prepareLinkedVm pkg fingerprint stdlibRoot paths outputs runtime facts (core, un
       Ok ()
     else
       Err "the object holds \{frames} library impl frames"
+    let siteFiles = match plan.identity
+      Ok identity => linkedSiteFiles stdlibRoot pkg.identity identity
+      Err _ => []
     let object = { emitted |
       package = Some (interfaceDigest pkg),
       needs =
@@ -270,6 +275,7 @@ prepareLinkedVm pkg fingerprint stdlibRoot paths outputs runtime facts (core, un
           libs
           (map (row => row.module) plan.globalInit.moduleOrder)
           ("core" :: map fst modules),
+      siteFiles = siteFiles,
     }
     _ <- mapErr display (validateObject object)
     entry <- entryIndex owner declared object.functions
@@ -283,6 +289,22 @@ prepareLinkedVm pkg fingerprint stdlibRoot paths outputs runtime facts (core, un
         held = links.held,
       },
     )
+
+-- The file table a loader joins to its binary's own: each file of the package
+-- under the root the program was lowered against (the path `medaka build`
+-- prints), then each file the program adds to the package's.
+linkedSiteFiles : String -> PackageIdentity -> IdentityPlan -> List SiteFile
+linkedSiteFiles stdlibRoot pkg plan =
+  map
+      (pair => SiteFile (snd pair) "\{stdlibRoot}/\{fst pair}")
+      (M.entries pkg.files)
+    ++ flatMap
+      (pair =>
+        if omHasKey (fst pair) pkg.files then
+          []
+        else
+          [SiteFile (snd pair) (fst pair)])
+      (M.entries plan.files)
 
 -- The program's library bodies are lowered from the stdlib sources that hash to
 -- [fingerprint]; constructor ordinals and layouts are derived from them again

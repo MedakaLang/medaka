@@ -1082,8 +1082,8 @@ pcg_link() {
 #
 # `medaka` links the package beside its own whole-program copy of the stdlib: the
 # package object defines `mdk_pkg` (the record a loader reads) and nothing else
-# global (its site table is an internal cell the record names; `medaka` keeps its own
-# `mdk_site_files`), so the two copies never collide (nothing reads the record yet). The emitter's package mode (MEDAKA_EMIT_HALF=package, llvm_emit_modules_main.mdk)
+# global (it defines no site table: `medaka` keeps its own `mdk_site_files`, which the
+# loader joins with the file ids the package's interface names), so the two copies never collide. The emitter's package mode (MEDAKA_EMIT_HALF=package, llvm_emit_modules_main.mdk)
 # emits it from THIS tree's stdlib, so the fingerprint it carries names the sources
 # `medaka` was built from.
 #

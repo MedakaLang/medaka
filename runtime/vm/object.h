@@ -19,6 +19,10 @@ typedef struct {
   unsigned char *starts;
 } mdk_vm_function;
 
+/* One file of the site table an object carries: the id a native trap's packed
+   site names it by, and its path (valid UTF-8 without NUL, not terminated). */
+typedef struct { uint32_t id; const unsigned char *path; uint32_t size; } mdk_vm_site_file;
+
 extern const char mdk_vm_program_identity;
 
 typedef struct mdk_vm_dictionary_template {
@@ -117,6 +121,8 @@ struct mdk_vm_program {
   const void *library; /* The mdk_vm_package it was loaded against; NULL when none. */
   uint32_t *needed;    /* Indices into that package's modules, in the object's order. */
   uint32_t needed_count;
+  mdk_vm_site_file *site_files; /* The site table of an object that names a package. */
+  uint32_t site_file_count;
   enum mdk_vm_init_state init_state;
 };
 

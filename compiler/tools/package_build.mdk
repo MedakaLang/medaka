@@ -22,13 +22,15 @@ import driver.diagnostics.{
 }
 import types.private_mangle.{mangleUnitsEvFor}
 import types.capability_manifest.{ManifestRequirement(..)}
-import backend.emit_plan.{buildEmitPlan}
+import backend.emit_plan.{buildEmitPlanWithIdentity}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{runtimeDomain}
 import backend.llvm_emit.{
   emitPackage, makeEmitInput, withNoInlineFns, cStringParts, PackageEmission(..)
 }
-import backend.package_identity.{planPackageIdentity, renderIdentityDefect}
+import backend.package_identity.{
+  planLibraryIdentity, libraryBase, renderIdentityDefect
+}
 import backend.package_identity_sexp.{hash}
 import backend.package_interface.{
   PackageInterface(..), interfaceDigest, encodeInterface
@@ -41,8 +43,7 @@ import ir.core_pass.{PassConfig(..), defaultPassConfig}
 import fs.{walkFiles}
 import list.{sort, indexed, last}
 import string.{
-  join, endsWith, stripPrefix, stripSuffix, replaceAll, toChars, isAlphaNum,
-  contains
+  join, endsWith, stripPrefix, stripSuffix, replaceAll, toChars, isAlphaNum
 }
 
 -- The package's native module text, with its `mdk_pkg` record, and the interface
@@ -162,7 +163,12 @@ buildPackageAt runtimeP coreP stdlibRoot = do
   let errors = reportErrorMessages report
   _ <- if isEmpty errors then Ok () else Err (join "\n" errors)
   let libraries = filter ((mid, _) => mid /= entryId) elab.erModules
-  let stamped = stampModulePaths (map modIdToPath loaded) libraries
+  let stamped =
+    stampModulePaths
+      (map
+        (loadedModule => rootRelative root (modIdToPath loadedModule))
+        loaded)
+      libraries
   let facts =
     withCheckedExternSources
       checkedFfiExternTypeNamesModules
@@ -172,6 +178,13 @@ buildPackageAt runtimeP coreP stdlibRoot = do
       (factsOfElab elab)
   fingerprint <- stdlibFingerprint root rsrc csrc
   buildPackage fingerprint (desugaredPrelude rsrc) facts elab.erCore stamped
+
+-- A module's path with [root] taken off. A package names its files by the path
+-- below the stdlib root, so the IR carries nothing of the tree it was built in
+-- and the program that links it names each file under the root it reads.
+rootRelative : String -> (String, String) -> (String, String)
+rootRelative root (mid, path) =
+  (mid, optionOr path (stripPrefix "\{root}/" path))
 
 export
 buildPackage : String ->
@@ -212,12 +225,12 @@ buildPackageWith config fingerprint runtime facts core modules =
           "package")
     identity <- mapErr
       (defects => join "; " (map renderIdentityDefect defects))
-      (planPackageIdentity fingerprint program)
+      (planLibraryIdentity fingerprint program)
     let libs = "core" :: map fst modules
     emission <- emitPackage
       libs
       input
-      (buildEmitPlan LlvmBackend domain program)
+      (buildEmitPlanWithIdentity LlvmBackend domain libraryBase program)
       program
     let described = PackageInterface {
       identity = identity,
@@ -235,8 +248,7 @@ buildPackageWith config fingerprint runtime facts core modules =
 
 -- The `mdk_pkg` global (`runtime/vm/package.h`): the interface digest, the export
 -- table, the modules in initialisation order with each initialiser, the interface
--- text [text] as the `.mdkp` file holds it, and the cell of the site-file
--- table (`mdk_pkg_site_files`, null when the emission defines none).
+-- text [text] as the `.mdkp` file holds it.
 packageRecord : String -> String -> PackageEmission -> Result String String
 packageRecord digest text emission = do
   digestConstant <- cString "mdk_pkg_digest" digest
@@ -252,11 +264,6 @@ packageRecord digest text emission = do
   let (interfaceLength, _, interfaceConstant) = cStringParts text
   let exportCount =
     length emission.plan.bindings + length emission.plan.instances
-  let siteCell =
-    if contains "\n@mdk_pkg_site_files = " emission.text then
-      "@mdk_pkg_site_files"
-    else
-      "null"
   Ok
     (join
       "\n"
@@ -264,7 +271,7 @@ packageRecord digest text emission = do
         ++ names
         ++ [
           "@mdk_pkg_modules = private constant [\{intToString moduleCount} x { ptr, ptr }] [\{join ", " rows}]",
-          "@mdk_pkg = constant { ptr, ptr, i64, ptr, i64, ptr, i64, ptr } { ptr @mdk_pkg_digest, ptr @mdk_vm_export_table, i64 \{intToString exportCount}, ptr @mdk_pkg_modules, i64 \{intToString moduleCount}, ptr @mdk_pkg_interface, i64 \{intToString interfaceLength}, ptr \{siteCell} }",
+          "@mdk_pkg = constant { ptr, ptr, i64, ptr, i64, ptr, i64 } { ptr @mdk_pkg_digest, ptr @mdk_vm_export_table, i64 \{intToString exportCount}, ptr @mdk_pkg_modules, i64 \{intToString moduleCount}, ptr @mdk_pkg_interface, i64 \{intToString interfaceLength} }",
         ]))
 
 nameSymbol : Int -> String
