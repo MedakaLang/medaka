@@ -1,5 +1,5 @@
 # META
-source_lines=1355
+source_lines=1364
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's export surface, built from its declarations and the surfaces of
@@ -1167,13 +1167,22 @@ ownValueRow modId ns n =
 -- declare itself.  Its own declaration settles a name: what the module carries
 -- under that spelling is not part of its surface, so the next hop cannot see
 -- an ambiguity the module itself does not have (`T-AMBIGUOUS-REEXPORT` in
--- `compiler/DIAGNOSTIC-CODES-DESIGN.md`).
+-- `compiler/DIAGNOSTIC-CODES-DESIGN.md`).  A carried interface method survives
+-- an own interface method of the same spelling: the typechecker's method
+-- tables keep both and pick by type, so dropping the carried one here would
+-- let an importer's bare occurrence resolve and then dispatch to it.
 ownSettled : List (String, ValueDecl) ->
   List (String, ValueDecl) ->
   List (String, ValueDecl)
 ownSettled own carried =
   let declared = omFromNames (map fst own) omEmpty
-  own ++ filterList (r => not (omHasKey (fst r) declared)) carried
+  let ownMethods =
+    omFromNames
+      (map fst (filterList ((_, d) => d.vdNs == NsMethod) own))
+      omEmpty
+  let settled (n, d) =
+    omHasKey n declared && not (d.vdNs == NsMethod && omHasKey n ownMethods)
+  own ++ filterList (r => not (settled r)) carried
 
 export
 pubIfaceMethodSets : List Decl -> List (List String)
@@ -1592,7 +1601,7 @@ overPubUse coreExp known f path =
 (DTypeSig false "ownValueRow" (TyFun (TyCon "String") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "ValueDecl"))))))
 (DFunDef false "ownValueRow" ((PVar "modId") (PVar "ns") (PVar "n")) (ETuple (EVar "n") (ERecordCreate "ValueDecl" ((fa "vdModule" (EVar "modId")) (fa "vdName" (EVar "n")) (fa "vdNs" (EVar "ns"))))))
 (DTypeSig false "ownSettled" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl"))))))
-(DFunDef false "ownSettled" ((PVar "own") (PVar "carried")) (EBlock (DoLet false false (PVar "declared") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "own"))) (EVar "omEmpty"))) (DoExpr (EBinOp "++" (EVar "own") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "r"))) (EVar "declared"))))) (EVar "carried"))))))
+(DFunDef false "ownSettled" ((PVar "own") (PVar "carried")) (EBlock (DoLet false false (PVar "declared") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "own"))) (EVar "omEmpty"))) (DoLet false false (PVar "ownMethods") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filterList") (ELam ((PTuple PWild (PVar "d"))) (EBinOp "==" (EFieldAccess (EVar "d") "vdNs") (EVar "NsMethod")))) (EVar "own")))) (EVar "omEmpty"))) (DoLet false true (PVar "settled") (ELam ((PTuple (PVar "n") (PVar "d"))) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "declared")) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "d") "vdNs") (EVar "NsMethod")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "ownMethods"))))))) (DoExpr (EBinOp "++" (EVar "own") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "settled") (EVar "r"))))) (EVar "carried"))))))
 (DTypeSig true "pubIfaceMethodSets" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "pubIfaceMethodSets" ((PList)) (EListLit))
 (DFunDef false "pubIfaceMethodSets" ((PCons (PRec "DInterface" ((rf "pub" (PCon "True")) (rf "methods" None)) true) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "map") (EVar "ifaceMethodNm")) (EVar "methods")) (EApp (EVar "pubIfaceMethodSets") (EVar "rest"))))
@@ -1867,7 +1876,7 @@ overPubUse coreExp known f path =
 (DTypeSig false "ownValueRow" (TyFun (TyCon "String") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "ValueDecl"))))))
 (DFunDef false "ownValueRow" ((PVar "modId") (PVar "ns") (PVar "n")) (ETuple (EVar "n") (ERecordCreate "ValueDecl" ((fa "vdModule" (EVar "modId")) (fa "vdName" (EVar "n")) (fa "vdNs" (EVar "ns"))))))
 (DTypeSig false "ownSettled" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl"))))))
-(DFunDef false "ownSettled" ((PVar "own") (PVar "carried")) (EBlock (DoLet false false (PVar "declared") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "own"))) (EVar "omEmpty"))) (DoExpr (EBinOp "++" (EVar "own") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "r"))) (EVar "declared"))))) (EVar "carried"))))))
+(DFunDef false "ownSettled" ((PVar "own") (PVar "carried")) (EBlock (DoLet false false (PVar "declared") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "own"))) (EVar "omEmpty"))) (DoLet false false (PVar "ownMethods") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "filterList") (ELam ((PTuple PWild (PVar "d"))) (EBinOp "==" (EFieldAccess (EVar "d") "vdNs") (EVar "NsMethod")))) (EVar "own")))) (EVar "omEmpty"))) (DoLet false true (PVar "settled") (ELam ((PTuple (PVar "n") (PVar "d"))) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "declared")) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "d") "vdNs") (EVar "NsMethod")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "ownMethods"))))))) (DoExpr (EBinOp "++" (EVar "own") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "settled") (EVar "r"))))) (EVar "carried"))))))
 (DTypeSig true "pubIfaceMethodSets" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "pubIfaceMethodSets" ((PList)) (EListLit))
 (DFunDef false "pubIfaceMethodSets" ((PCons (PRec "DInterface" ((rf "pub" (PCon "True")) (rf "methods" None)) true) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EMethodRef "map") (EVar "ifaceMethodNm")) (EVar "methods")) (EApp (EVar "pubIfaceMethodSets") (EVar "rest"))))

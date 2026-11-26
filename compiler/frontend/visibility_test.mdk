@@ -571,7 +571,7 @@ settleSources hops at asMethod ownFirst =
     ("h" ++ intToString i, src)
   [("pa", valueSrc), ("pb", ifaceSrc)] ++ map hub [1..=hops]
 
-prop "a hub that declares a name carries only its own row for it, and so does every later hub; every other hub carries every declaration" (n : Int) (k : Int) (own : Bool) (asMethod : Bool) (ownFirst : Bool) =
+prop "a hub that declares a name carries its own row and no carried value of it, nor a carried method when its own row is a value, and so does every later hub; every other hub carries every declaration" (n : Int) (k : Int) (own : Bool) (asMethod : Bool) (ownFirst : Bool) =
   let hops = 1 + (n % 3 + 3) % 3
   let at = if own then 1 + (k % hops + hops) % hops else 0
   let known = chainKnown (settleSources hops at asMethod ownFirst)
@@ -580,7 +580,9 @@ prop "a hub that declares a name carries only its own row for it, and so does ev
     vdName = "foo",
     vdNs = if asMethod then NsMethod else NsValue,
   }
-  let expected i = if at > 0 && i >= at then [ownDecl] else fooDecls
+  let pbMethod = ValueDecl { vdModule = "pb", vdName = "foo", vdNs = NsMethod }
+  let settled = if asMethod then [ownDecl, pbMethod] else [ownDecl]
+  let expected i = if at > 0 && i >= at then settled else fooDecls
   all
     (i => sameSet (fooRowsAt known ("h" ++ intToString i)) (expected i))
     [1..=hops]

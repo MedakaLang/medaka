@@ -705,6 +705,18 @@ table = [
     "i78_importer_hub_without_own_two_decls_two_hops/main.mdk"
     "L3: the i77 control through a second hub; the two declarations of `foo` stay two, so a located ambiguity at the occurrence on every verb"
     "ambiguous occurrence",
+  rejects
+    "i79_importer_hub_own_method_beside_carried_method/main.mdk"
+    "L3: two methods of one spelling are two declarations; a hub's own method `pick` does not hide the method it re-exports, because dispatch is by type, so the occurrence is a located ambiguity on every verb"
+    "ambiguous occurrence",
+  rejects
+    "i80_importer_hub_own_method_beside_carried_method_written_first/main.mdk"
+    "L1, L3: the i79 shape with the hub's own interface written before its `export import`; the order of a hub's lines takes no part, so a located ambiguity at the occurrence on every verb"
+    "ambiguous occurrence",
+  accepts
+    "i81_importer_hub_own_method_beside_carried_value_one_hop/main.mdk"
+    "L2 rung 2, L3, L5: the control; a hub's own method settles a re-exported value of the same spelling, so `pick 5` is the method's 1005 on every verb"
+    "1005\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =

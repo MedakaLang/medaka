@@ -1163,13 +1163,22 @@ ownValueRow modId ns n =
 -- declare itself.  Its own declaration settles a name: what the module carries
 -- under that spelling is not part of its surface, so the next hop cannot see
 -- an ambiguity the module itself does not have (`T-AMBIGUOUS-REEXPORT` in
--- `compiler/DIAGNOSTIC-CODES-DESIGN.md`).
+-- `compiler/DIAGNOSTIC-CODES-DESIGN.md`).  A carried interface method survives
+-- an own interface method of the same spelling: the typechecker's method
+-- tables keep both and pick by type, so dropping the carried one here would
+-- let an importer's bare occurrence resolve and then dispatch to it.
 ownSettled : List (String, ValueDecl) ->
   List (String, ValueDecl) ->
   List (String, ValueDecl)
 ownSettled own carried =
   let declared = omFromNames (map fst own) omEmpty
-  own ++ filterList (r => not (omHasKey (fst r) declared)) carried
+  let ownMethods =
+    omFromNames
+      (map fst (filterList ((_, d) => d.vdNs == NsMethod) own))
+      omEmpty
+  let settled (n, d) =
+    omHasKey n declared && not (d.vdNs == NsMethod && omHasKey n ownMethods)
+  own ++ filterList (r => not (settled r)) carried
 
 export
 pubIfaceMethodSets : List Decl -> List (List String)
