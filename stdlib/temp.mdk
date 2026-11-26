@@ -24,7 +24,7 @@ tryNames : String ->
   (Unit -> <e> String) ->
   (String -> <e> Result String Bool) ->
   <e> Result String String
-tryNames "" _ _ = Err "temporary entry requires a parent directory"
+tryNames "" _ _ = Err "EINVAL: temporary entry requires a parent directory"
 tryNames directory next create = go 16
   where
     go 0 =
