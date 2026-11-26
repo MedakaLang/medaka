@@ -15,8 +15,8 @@ import compiler_cli_test_support.{fixtureStems}
 import string.{lines, startsWith, endsWith, replaceAll, split, join}
 import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectGolden, expectAtLeast,
-  expectSatisfies, expectTextContainsAll, fail, pass
+  Expectation, expectAll, expectEach, expectGolden, expectAtLeast, expectFalse,
+  expectSatisfies, expectTextContainsAll, expectTrue, fail, pass
 }
 
 fixDir : Unit -> <IO> String
@@ -250,11 +250,11 @@ testTargetChecks out = match readFile "\{out}/index.md"
   Ok index => match readFile "\{out}/inventory.json"
     Err e => fail "library mode wrote no inventory.json: \{e}"
     Ok inventory => expectAll [
-      expectEqual True (present (pageOf out "alpha.md")),
-      expectEqual False (present (pageOf out "probe_test.md")),
-      expectEqual True (hasSubstr "\"module\":\"alpha\"" inventory),
-      expectEqual False (hasSubstr "probe_test" inventory),
-      expectEqual False (hasSubstr "probe_test" index),
+      expectTrue (present (pageOf out "alpha.md")),
+      expectFalse (present (pageOf out "probe_test.md")),
+      expectTrue (hasSubstr "\"module\":\"alpha\"" inventory),
+      expectFalse (hasSubstr "probe_test" inventory),
+      expectFalse (hasSubstr "probe_test" index),
     ]
 
 test "medaka doc: library mode writes no page or inventory row for a *_test.mdk target" = withScratchDir

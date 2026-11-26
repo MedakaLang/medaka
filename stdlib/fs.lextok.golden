@@ -27,6 +27,8 @@ NEWLINE
 IMPORT
 IDENT "path"
 DOT_LBRACE
+IDENT "basename"
+COMMA
 IDENT "dirname"
 COMMA
 IDENT "joinPath"
@@ -41,6 +43,8 @@ IDENT "string"
 DOT_LBRACE
 IDENT "contains"
 COMMA
+IDENT "drop"
+COMMA
 IDENT "endsWith"
 COMMA
 IDENT "indexOf"
@@ -48,6 +52,12 @@ COMMA
 IDENT "lastIndexOf"
 COMMA
 IDENT "startsWith"
+COMMA
+IDENT "stripPrefix"
+COMMA
+IDENT "stripSuffix"
+COMMA
+IDENT "take"
 RBRACE
 NEWLINE
 PUBLIC
@@ -401,7 +411,25 @@ IDENT "dst"
 EQUAL
 INDENT
 IF
+IDENT "src"
+EQ_EQ
+STRING ""
+OR
+IDENT "dst"
+EQ_EQ
+STRING ""
+THEN
+INDENT
+UPPER "Err"
+STRING "copyTree: empty path"
+NEWLINE
+DEDENT
+ELSE
+IF
 IDENT "fileExists"
+IDENT "dst"
+OR
+IDENT "listedInParent"
 IDENT "dst"
 THEN
 INDENT
@@ -480,16 +508,15 @@ IDENT "dst"
 RPAREN
 NEWLINE
 IDENT "copyEntries"
-LPAREN
-IDENT "stringLength"
-LPAREN
-IDENT "joinPath"
+INTERP_OPEN ""
+IDENT "optionOr"
 IDENT "src"
-STRING "x"
+LPAREN
+IDENT "stripSuffix"
+STRING "/"
+IDENT "src"
 RPAREN
-MINUS
-INT 1
-RPAREN
+INTERP_END "/"
 IDENT "dst"
 LPAREN
 IDENT "dirs"
@@ -505,9 +532,59 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "listedInParent"
+COLON
+UPPER "String"
+ARROW
+LT
+UPPER "FileRead"
+GT
+UPPER "Bool"
+NEWLINE
+IDENT "listedInParent"
+IDENT "path"
+EQUAL
+INDENT
+LET
+IDENT "bare"
+EQUAL
+IDENT "optionOr"
+IDENT "path"
+LPAREN
+IDENT "stripSuffix"
+STRING "/"
+IDENT "path"
+RPAREN
+NEWLINE
+MATCH
+IDENT "listDir"
+LPAREN
+IDENT "dirname"
+IDENT "bare"
+RPAREN
+INDENT
+UPPER "Ok"
+IDENT "names"
+FAT_ARROW
+IDENT "elem"
+LPAREN
+IDENT "basename"
+IDENT "bare"
+RPAREN
+IDENT "names"
+NEWLINE
+UPPER "Err"
+UNDERSCORE
+FAT_ARROW
+UPPER "False"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
 IDENT "copyEntries"
 COLON
-UPPER "Int"
+UPPER "String"
 ARROW
 INDENT
 UPPER "String"
@@ -528,7 +605,7 @@ NEWLINE
 DEDENT
 NEWLINE
 IDENT "copyEntries"
-IDENT "skip"
+IDENT "prefix"
 IDENT "dst"
 IDENT "entries0"
 EQUAL
@@ -556,13 +633,13 @@ INDENT
 LET
 IDENT "rel"
 EQUAL
-IDENT "stringSlice"
-IDENT "skip"
+IDENT "optionOr"
+IDENT "entry"
 LPAREN
-IDENT "stringLength"
+IDENT "stripPrefix"
+IDENT "prefix"
 IDENT "entry"
 RPAREN
-IDENT "entry"
 NEWLINE
 MATCH
 IDENT "copyEntry"
@@ -622,15 +699,13 @@ INDENT
 LET
 IDENT "dir"
 EQUAL
-IDENT "stringSlice"
-INT 0
+IDENT "optionOr"
+IDENT "to"
 LPAREN
-IDENT "stringLength"
+IDENT "stripSuffix"
+STRING "/"
 IDENT "to"
-MINUS
-INT 1
 RPAREN
-IDENT "to"
 NEWLINE
 IDENT "mapErr"
 LPAREN
@@ -1777,8 +1852,7 @@ IDENT "prefix"
 EQUAL
 IDENT "dirPrefix"
 LPAREN
-IDENT "stringSlice"
-INT 0
+IDENT "take"
 IDENT "i"
 IDENT "pattern"
 RPAREN
@@ -2217,8 +2291,7 @@ NEWLINE
 UPPER "Some"
 IDENT "j"
 FAT_ARROW
-IDENT "stringSlice"
-INT 0
+IDENT "take"
 IDENT "j"
 IDENT "head"
 NEWLINE
@@ -2246,21 +2319,11 @@ IDENT "startsWith"
 STRING "./"
 IDENT "p"
 THEN
-INDENT
-IDENT "stringSlice"
+IDENT "drop"
 INT 2
-LPAREN
-IDENT "stringLength"
 IDENT "p"
-RPAREN
-IDENT "p"
-NEWLINE
-DEDENT
 ELSE
-INDENT
 IDENT "p"
-NEWLINE
-DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -2302,7 +2365,11 @@ UPPER "Err"
 IDENT "e"
 FAT_ARROW
 UPPER "Err"
+LPAREN
+IDENT "namePath"
+IDENT "p"
 IDENT "e"
+RPAREN
 NEWLINE
 UPPER "Ok"
 UPPER "True"

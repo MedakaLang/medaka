@@ -4,8 +4,7 @@
 -- names slugify identically get GitHub's `-1` suffix on the later heading, and
 -- every link (index, Instances line) names the anchor of the heading it means.
 
-import list as L
-import string.{lines, split}
+import string.{countOccurrences, lines}
 import test.{expectAll, expectEqual, expectTextContainsAll}
 import tools.doc.{
   docParseError, DocEntry(..), DocKind(..), ModuleDoc(..), renderIndex,
@@ -75,12 +74,7 @@ test "a parsing source reports no error" =
 
 -- A section heading renders only when an entry the page renders follows it
 -- before the next section or the end of the main run.
-headingCount : String -> String -> Int
-headingCount heading page = length (L.filter (== heading) (lines page))
-
-occurrences : String -> String -> Int
-occurrences needle hay = length (split needle hay) - 1
-
+--
 -- The last section holds nothing but a documented listed impl, as the `u8`
 -- source's trailing "Instances" section does.
 trailingSectionPage : ModuleDoc
@@ -99,7 +93,7 @@ trailingSectionPage =
 test "a trailing section holding only listed impls renders one Instances heading" =
   expectEqual
     1
-    (headingCount "## Instances" (renderModulePage trailingSectionPage))
+    (count (== "## Instances") (lines (renderModulePage trailingSectionPage)))
 
 test "a trailing impl-only section keeps the sections that hold entries" =
   expectTextContainsAll
@@ -121,9 +115,13 @@ sameNamePage =
     ["Foo"]
 
 test "a dropped section leaves no anchor row behind" = expectAll [
-  expectEqual 0 (headingCount "## Debug Foo" (renderModulePage sameNamePage)),
+  expectEqual
+    0
+    (count (== "## Debug Foo") (lines (renderModulePage sameNamePage))),
   expectTextContainsAll ["(#debug-foo)"] (renderModulePage sameNamePage),
-  expectEqual 0 (occurrences "#debug-foo-1" (renderModulePage sameNamePage)),
+  expectEqual
+    0
+    (countOccurrences "#debug-foo-1" (renderModulePage sameNamePage)),
   expectTextContainsAll ["[`Foo`](m.md#foo)"] (renderIndex [sameNamePage]),
 ]
 
@@ -146,9 +144,9 @@ emptyMiddlePage =
 test "an empty middle section and an empty last section render no heading" =
   let page = renderModulePage emptyMiddlePage
   expectAll [
-    expectEqual 0 (headingCount "## Empty" page),
-    expectEqual 0 (headingCount "## Last" page),
-    expectEqual 1 (headingCount "## First" page),
-    expectEqual 1 (headingCount "## Second" page),
+    expectEqual 0 (count (== "## Empty") (lines page)),
+    expectEqual 0 (count (== "## Last") (lines page)),
+    expectEqual 1 (count (== "## First") (lines page)),
+    expectEqual 1 (count (== "## Second") (lines page)),
     expectTextContainsAll ["### `a`", "### `b`"] page,
   ]

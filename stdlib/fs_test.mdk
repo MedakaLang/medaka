@@ -7,8 +7,8 @@ import fs.{
   stat, walkDir, walkFiles, walkFilesSkipping
 }
 import list.{sort}
-import string.{contains, endsWith}
-import path.{joinPath, matchGlob}
+import string.{contains, drop, endsWith}
+import path.{dirname, joinPath, matchGlob}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
   expectFalse, expectOkThen, fail, pass
@@ -609,6 +609,12 @@ test "fixtureFilesIn of a directory holding only subdirectories is the floor Err
     let root = joinPath dir "empty"
     expectEqual (Err "\{root}: no fixture files found") (fixtureFilesIn root))
 
+test "fixtureFilesIn names the entry it cannot examine" = withDangling (dir =>
+  let deep = joinPath dir "dang/deep"
+  expectEqual
+    (Err "\{joinPath deep "broken"}: No such file or directory")
+    (fixtureFilesIn deep))
+
 test "fixtureFilesIn of a missing directory is the host's listDir Err" = withGlobTree
   (dir =>
     expectEqual
@@ -629,7 +635,7 @@ withSourceTree check = withScratchDir (dir =>
         Ok _ => check src (joinPath dir "dst"))
 
 relativeTo : String -> String -> String
-relativeTo root p = stringSlice (stringLength root + 1) (stringLength p) p
+relativeTo root p = drop (stringLength root + 1) p
 
 -- Every file under `root` with its bytes, named relative to `root`.
 contents : String -> <FileRead> Result String (List (String, Array Int))
@@ -690,6 +696,43 @@ test "copyTree refuses an existing directory as dst and writes nothing" = withSo
       expectEqual (Err "\{dst}: already exists") (copyTree src dst),
       expectEqual (Ok []) (walkDir dst),
     ])
+
+test "copyTree refuses an empty dst and writes nothing" = withSourceTree
+  (src _ =>
+    let before = listDir "."
+    expectAll [
+      expectEqual (Err "copyTree: empty path") (copyTree src ""),
+      expectEqual before (listDir "."),
+    ])
+
+test "copyTree refuses an empty src and creates no dst" = withSourceTree
+  (_ dst => expectAll [
+    expectEqual (Err "copyTree: empty path") (copyTree "" dst),
+    expectFalse (fileExists dst),
+  ])
+
+test "copyTree refuses a dangling symbolic link as dst and creates its target" = withSourceTree
+  (src dst =>
+    let target = joinPath (dirname dst) "link-target"
+    match runVerb "ln" ["-s", target, dst]
+      Err e => fail "setup failed: \{e}"
+      Ok (code, _, err) =>
+        if code /= 0 then
+          fail "setup failed: \{err}"
+        else
+          expectAll [
+            expectEqual (Err "\{dst}: already exists") (copyTree src dst),
+            expectEqual
+              (Err "\{dst}/: already exists")
+              (copyTree src "\{dst}/"),
+            expectFalse (fileExists target),
+          ])
+
+test "copyTree accepts a dst with a trailing slash" = withSourceTree (src dst =>
+  let outcome = do
+    () <- copyTree src "\{dst}/"
+    entries dst
+  expectEqual (Ok treeEntries) outcome)
 
 test "copyTree of a missing src is an Err naming it and creates no dst" = withSourceTree
   (src dst =>
