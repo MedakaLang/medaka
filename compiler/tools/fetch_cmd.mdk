@@ -125,6 +125,7 @@ rounds entry roots = go 0 []
         ePutStrLn "medaka fetch: \{noGit}"
         1
 
+export
 isNotFetched : PackageError -> Bool
 isNotFetched (NotFetched _) = True
 isNotFetched _ = False
@@ -172,14 +173,23 @@ finished n =
 -- The refs of the repository at [url], each with the commit it names, from
 -- `git ls-remote`.  An annotated tag names the commit it tags, not its own
 -- object.  The list is as the remote advertises it: a ref name is matched whole
--- by the caller, never by `ls-remote`'s patterns.
+-- by the caller, never by `ls-remote`'s patterns.  `git` runs in a repository
+-- of its own made for it, as a fetch does, so no configuration of the working
+-- directory's repository rewrites the URL.
 export
 remoteRefs : String -> <IO> Result String (List (String, String))
-remoteRefs url =
-  if gitPresent () then
-    map peeled (gitRun [] ["ls-remote", "--", url])
-  else
-    Err noGit
+remoteRefs url = match packageCacheRoot ()
+  None => Err "no cache directory applies"
+  Some pkg =>
+    if gitPresent () then
+      map peeled (inScratch pkg (dir => listRefs dir url))
+    else
+      Err noGit
+
+listRefs : String -> String -> <IO> Result String String
+listRefs dir url = do
+  git dir ["init", "-q", "--template="]
+  git dir ["ls-remote", "--", url]
 
 noGit : String
 noGit =
@@ -211,18 +221,19 @@ keepRef tagged (name, commit) =
   else
     [(name, optionOr commit (lookup name tagged))]
 
--- The cache entry of commit [commit] of the repository at [url], made if it is
--- not there: its directory, or why it could not be made.  The commit is the
--- one a manifest line would pin.
+-- The cache entry of commit [commit] of the repository at [url]: its
+-- directory, or why it could not be made.  The commit is the one a manifest
+-- line would pin.  It is fetched from [url] even when the cache holds the
+-- entry, which another URL may have made, so that a URL that does not serve
+-- the commit is refused; a tree fetched for an entry already there is
+-- discarded.
 export
 fetchEntry : String -> String -> <IO> Result String String
 fetchEntry url commit = match packageCacheRoot ()
   None => Err "no cache directory applies"
   Some pkg =>
     let entry = gitCacheEntry pkg url commit
-    if entryFetched entry then
-      Ok entry
-    else if gitPresent () then
+    if gitPresent () then
       map
         (_ => entry)
         (prepare pkg Pin { pinUrl = url, pinCommit = commit, pinEntry = entry })
@@ -239,8 +250,8 @@ gitPresent _ = match runCommand "git" ["--version"]
 -- it is made into.
 data Pin = Pin { pinUrl : String, pinCommit : String, pinEntry : String }
 
--- What a fetch of one entry did: this run made it, or it was there already
--- because another fetch made it first.
+-- What a fetch of one entry did: this run made it, or it was there already,
+-- made before or by another fetch first.
 data Fetched = Made | AlreadyThere
 
 -- The fault of a fetch of [l] that came to nothing, for the reason [why].
@@ -267,14 +278,12 @@ fetchLine l = match (l.dlSource, packageCacheRoot ())
     Err "medaka fetch: `\{l.dlName}` is not a git source with a cache directory"
 
 -- Make the cache entry [pin] names, in a directory of its own under the
--- package cache [pkg].  Only a line the graph reports not fetched comes here,
--- so whether the entry is there is not asked again; an empty directory in its
--- place is replaced.
+-- package cache [pkg].  Whether the entry is there is not asked first: an
+-- empty directory in its place is replaced, and a tree fetched for an entry
+-- that is there is discarded.
 prepare : String -> Pin -> <IO> Result String Fetched
-prepare pkg pin = do
-  run "mkdir" ["-p", "--", pkg]
-  out <- run "mktemp" ["-d", "\{pkg}/.fetch@XXXXXXXX"]
-  tidyRepoDir pin.pinEntry (inScratch (trimAscii out) pin)
+prepare pkg pin =
+  tidyRepoDir pin.pinEntry (inScratch pkg (scratch => madeIn scratch pin))
 
 -- [result] of a fetch of [entry], and when it failed the directory of its
 -- repository removed if it holds nothing, so that a failure leaves no debris in
@@ -290,12 +299,19 @@ removeEmpty dir = match run "rmdir" ["--", dir]
   Ok _ => ()
   Err _ => ()
 
--- Make the entry in [scratch] and put it in place, and leave nothing of
--- [scratch] behind.  Its name holds a character that a cache entry's
--- repository segment never does, so it cannot be mistaken for an entry.
-inScratch : String -> Pin -> <IO> Result String Fetched
-inScratch scratch pin =
-  let result = madeIn scratch pin
+-- [body] run in a new scratch directory under the package cache [pkg], and
+-- nothing of that directory left behind.  Its name holds a character that a
+-- cache entry's repository segment never does, so it cannot be mistaken for an
+-- entry.
+inScratch : String -> (String -> <IO> Result String a) -> <IO> Result String a
+inScratch pkg body = do
+  run "mkdir" ["-p", "--", pkg]
+  out <- run "mktemp" ["-d", "\{pkg}/.fetch@XXXXXXXX"]
+  ranIn (trimAscii out) body
+
+ranIn : String -> (String -> <IO> Result String a) -> <IO> Result String a
+ranIn scratch body =
+  let result = body scratch
   discard scratch
   result
 
@@ -319,7 +335,7 @@ run program argv = do
   if code == 0 then Ok out else Err (trimAscii err)
 
 -- Rename the finished scratch tree to [entry].  A rename that fails because the
--- entry is now fetched means another fetch made it first.
+-- entry is fetched means it was there already, or another fetch made it first.
 place : String -> String -> <IO> Result String Fetched
 place scratch entry = do
   run "chmod" ["755", "--", scratch]
@@ -379,12 +395,7 @@ fetchEverything dir url =
 -- three transports, runs no hook, and checks a committed symlink out as a file
 -- holding its target, so that an entry holds nothing that points outside it.
 git : String -> List String -> <IO> Result String String
-git dir args = gitRun ["-C", dir] args
-
--- A `git` run with the options [before] ahead of the configuration.
-gitRun : List String -> List String -> <IO> Result String String
-gitRun before args =
-  run "env" (gitEnv ++ ["git"] ++ before ++ gitConfig ++ args)
+git dir args = run "env" (gitEnv ++ ["git", "-C", dir] ++ gitConfig ++ args)
 
 gitEnv : List String
 gitEnv = [
