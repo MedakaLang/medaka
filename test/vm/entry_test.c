@@ -134,11 +134,12 @@ static int scalar_boundaries(void) {
   long long negative = scalar_handle(MDK_BC_KIND_INT, UINT64_MAX, NULL, 0);
   long long wide = scalar_handle(MDK_BC_KIND_INT, 256, NULL, 0);
   if (!handle || !surrogate || !too_large || !negative || !wide) return 0;
+  /* A Unit result carries no value, whatever word the entry returned. */
+  if (!scalar_render(handle, MDK_BC_KIND_UNIT, "()", 2)) return 0;
   const char *bad_scalar = "invalid scalar representation";
   if (!is_error(mdk_vm_run_scalar(handle, 1, MDK_BC_KIND_BOOL * 2 + 1), bad_scalar) ||
       !is_error(mdk_vm_run_scalar(handle, 1, MDK_BC_KIND_STRING * 2 + 1), bad_scalar) ||
       !is_error(mdk_vm_run_scalar(handle, 1, MDK_BC_KIND_FLOAT * 2 + 1), bad_scalar) ||
-      !is_error(mdk_vm_run_scalar(handle, 1, MDK_BC_KIND_UNIT * 2 + 1), bad_scalar) ||
       !is_error(mdk_vm_run_scalar(wide, 1, MDK_BC_KIND_U8 * 2 + 1), bad_scalar) ||
       !is_error(mdk_vm_run_scalar(surrogate, 1, MDK_BC_KIND_CHAR * 2 + 1), bad_scalar) ||
       !is_error(mdk_vm_run_scalar(too_large, 1, MDK_BC_KIND_CHAR * 2 + 1), bad_scalar) ||

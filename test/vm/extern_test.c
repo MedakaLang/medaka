@@ -450,7 +450,8 @@ static int adapter_rows(void) {
   if (!lookup("allocBytes")->invoke(&unit, &bits_word, NULL) || !mdk_vm_number_bits(MDK_BC_KIND_FLOAT, bits_word, &bits)) goto done;
   memcpy(&bytes, &bits, sizeof(bytes));
   if (!(bytes > 0)) goto done;
-  mdk_vm_word empty = mdk_runtime_string(""), abort_args[] = {empty, empty};
+  mdk_vm_word empty = mdk_runtime_string(""),
+    abort_args[] = {mdk_runtime_string("guest note"), mdk_runtime_string("{\"x\":1}")};
   if (!lookup("stashRunStdout")->invoke(&empty, &result, NULL) || result != 1 ||
       !lookup("enableRunStdoutFlush")->invoke(&unit, &result, NULL) || result != 1 ||
       !lookup("setAbortReport")->invoke(abort_args, &result, NULL) || result != 1) goto done;
@@ -517,12 +518,44 @@ static int output_boundary(const char *name, int to_stderr, int newline) {
   return to_stderr ? out_len == 0 && err_len == (ssize_t)length && !memcmp(stderr_bytes, expected, length) :
     err_len == 0 && out_len == (ssize_t)length && !memcmp(stdout_bytes, expected, length);
 }
+/* The abort report slots are private to the runtime, so inertness is read off
+   an abort: a real `setAbortReport` would put the note after the panic line (or
+   the template in its place); the adapter leaves the plain panic line alone. */
+static int abort_report_inert(void) {
+  const mdk_vm_extern *call = lookup("setAbortReport");
+  if (!call) return 0;
+  int err[2];
+  if (pipe(err)) return 0;
+  if (fflush(NULL)) { close(err[0]); close(err[1]); return 0; }
+  GC_atfork_prepare();
+  pid_t child = fork();
+  if (child == 0) {
+    GC_atfork_child();
+    if (dup2(err[1], STDERR_FILENO) < 0) _exit(2);
+    close(err[0]); close(err[1]);
+    mdk_vm_word args[] = {mdk_runtime_string("guest note"), mdk_runtime_string("{\"x\":1}")}, result;
+    if (!call->invoke(args, &result, NULL) || result != 1) _exit(3);
+    mdk_panic_source(mdk_runtime_string("boom"), NULL);
+  }
+  GC_atfork_parent();
+  close(err[1]);
+  if (child < 0) { close(err[0]); return 0; }
+  unsigned char bytes[256];
+  ssize_t length = capture_read(err[0], bytes, sizeof(bytes) - 1);
+  close(err[0]);
+  int status;
+  while (waitpid(child, &status, 0) < 0) if (errno != EINTR) return 0;
+  if (length <= 0 || !WIFEXITED(status) || WEXITSTATUS(status) == 0 || WEXITSTATUS(status) == 3) return 0;
+  bytes[length] = 0;
+  return strstr((char *)bytes, "[E-PANIC]: boom") && !strstr((char *)bytes, "guest note") &&
+    !strstr((char *)bytes, "\"x\"");
+}
 static int output_boundaries(void) {
   return output_boundary("putStr", 0, 0) && output_boundary("putStrLn", 0, 1) &&
     output_boundary("ePutStr", 1, 0) && output_boundary("ePutStrLn", 1, 1);
 }
 int vm_extern_tests(void) {
-  if (!boundary_tests() || !text_boundaries() || !float_string_boundary() || !file_boundaries() || !adapter_rows() || !output_boundaries()) goto fail;
+  if (!boundary_tests() || !text_boundaries() || !float_string_boundary() || !file_boundaries() || !adapter_rows() || !output_boundaries() || !abort_report_inert()) goto fail;
   object valid = fixture("intToString", MDK_BC_KIND_INT, (uint64_t)-42);
   if (!string_result(valid, "-42") || !string_result(fixture("floatToString", MDK_BC_KIND_FLOAT, UINT64_C(0x4045000000000000)), "42.0")) goto fail;
   if (!refuse(fixture("unknown", MDK_BC_KIND_INT, 42), "unsupported runtime extern") ||

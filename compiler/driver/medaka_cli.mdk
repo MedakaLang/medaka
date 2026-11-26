@@ -2976,7 +2976,7 @@ runRunCmd argv =
                     executedFromReport report executionDriver (coreD, modsD)
                   match executed
                     Err msg => runAbort msg
-                    Ok trees =>
+                    Ok (executedCore, executedModules) =>
                       finishRun
                         RunOptions {
                           engine = engine,
@@ -2993,7 +2993,8 @@ runRunCmd argv =
                             withSibling
                               inputs.diSibling
                               (checkedFacts front.foOutputs report),
-                          trees = trees,
+                          core = executedCore,
+                          modules = executedModules,
                         }
                         (last mods)
                         (allWarnTriples tsrc target diags)
@@ -3075,7 +3076,7 @@ runRunCmd argv =
                     executedFromReport report executionDriver (coreD, modsD)
                   match executed
                     Err msg => runAbort msg
-                    Ok trees =>
+                    Ok (executedCore, executedModules) =>
                       finishRun
                         RunOptions {
                           engine = engine,
@@ -3092,7 +3093,8 @@ runRunCmd argv =
                             withSibling
                               inputs.diSibling
                               (checkedFacts front.foOutputs report),
-                          trees = trees,
+                          core = executedCore,
+                          modules = executedModules,
                         }
                         (last mods)
                         projWarns

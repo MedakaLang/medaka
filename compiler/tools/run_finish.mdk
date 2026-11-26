@@ -56,10 +56,7 @@ finishRun options program entry cohWarns abort abortJson postPerf =
   match options.engine
     EvalEngine =>
       putStr
-        (evalModulesOutputRunFacts
-          program.facts
-          (fst program.trees)
-          (snd program.trees))
+        (evalModulesOutputRunFacts program.facts program.core program.modules)
     VmEngine =>
       match (runVmProgram
         options.stdlibRoot

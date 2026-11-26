@@ -1,5 +1,6 @@
+runs = Ref 0
+
 main =
-  if length (args ()) > 5 then
-    main
-  else
-    println "done"
+  runs := !runs + 1
+  println "tick"
+  if !runs < 2 then main else ()

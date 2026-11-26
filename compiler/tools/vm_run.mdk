@@ -46,8 +46,8 @@ import ir.core_ir.{
 import support.ordmap.{omKeys, omFromNames, omEmpty, omHasKey}
 import ir.dce.{dceFilter, valueRoots}
 import bytes as B
-import string.{join, startsWith, replaceAll, stripPrefix}
-import list.{lookup, partitionResults, nub}
+import string.{join, replaceAll, stripPrefix}
+import list.{partitionResults, nub}
 import tools.vm_report.{VmReportSpec, prepareVmReport}
 
 export
@@ -143,13 +143,14 @@ runtimeObjectBytes object = do
 
 -- The checked program a verb hands the VM: the files the loader read each module
 -- from, the drive's outputs, the desugared prelude, the program's facts and its
--- executed trees (the core and the user modules).
+-- executed trees (the core declarations and the user modules).
 public export data RunProgram = RunProgram {
   paths : List (String, String),
   outputs : DriveOutputs,
   runtime : List Decl,
   facts : ProgramFacts,
-  trees : (List Decl, List (String, List Decl)),
+  core : List Decl,
+  modules : List (String, List Decl),
 }
 
 public export data PreparedVm = PreparedVm {
@@ -159,21 +160,21 @@ public export data PreparedVm = PreparedVm {
 }
 
 export
-prepareExecutedVm : List (String, String) ->
-  DriveOutputs ->
-  List Decl ->
-  ProgramFacts ->
-  (List Decl, List (String, List Decl)) ->
-  Result String PreparedVm
-prepareExecutedVm paths outputs runtime facts (core, unstamped) = do
+prepareExecutedVm : RunProgram -> Result String PreparedVm
+prepareExecutedVm checked = do
   let (modules, executedFacts, owner) =
-    executedUnits paths outputs facts core unstamped
+    executedUnits
+      checked.paths
+      checked.outputs
+      checked.facts
+      checked.core
+      checked.modules
   (object, entry) <- compilePreparedVm
     (executedMainRequirement modules)
     owner
-    runtime
+    checked.runtime
     executedFacts
-    core
+    checked.core
     modules
   bytes <- runtimeObjectBytes object
   Ok (PreparedVm object entry bytes)
@@ -224,17 +225,20 @@ prepareLinkedVm : PackageInterface ->
   RunProgram ->
   Result String (PreparedVm, LinkCounts)
 prepareLinkedVm pkg fingerprint stdlibRoot checked = do
-  let (core, unstamped) = checked.trees
   _ <- refuseOtherSources pkg fingerprint
   let (modules, executedFacts, owner) =
-    executedUnits checked.paths checked.outputs checked.facts core unstamped
-  _ <- refuseShadowingModules pkg stdlibRoot checked.paths (map fst modules)
+    executedUnits
+      checked.paths
+      checked.outputs
+      checked.facts
+      checked.core
+      checked.modules
   let program =
     lowerPreparedVm
       { defaultPassConfig | noInline = indexTwinNames }
       owner
       executedFacts
-      core
+      checked.core
       modules
   let domain = runtimeDomain (externDecls checked.runtime)
   let libs = pkg.modules
@@ -246,7 +250,7 @@ prepareLinkedVm pkg fingerprint stdlibRoot checked = do
   let importedKeys = linkInstances pkg planned program
   let wholePlan =
     buildEmitPlanWithIdentity VmBackend domain pkg.identity program
-  let retained = retainedProgram (links.natives ++ links.deadNames) program
+  let retained = retainedProgram links.natives links.deadNames program
   let plan = { wholePlan |
     externRequirements = planExterns VmBackend domain retained,
   }
@@ -340,33 +344,6 @@ refuseOtherSources pkg fingerprint =
     Err
       "the package was built from other stdlib sources than the program is lowered against: package fingerprint \{pkg.identity.fingerprint}, sources fingerprint \{fingerprint}"
 
--- A program module with the id of a package module would bind to the
--- package's code of that name, so it is refused unless it was read from the
--- library root the package was built from. The test compares path spellings,
--- not files: a program run from inside the stdlib directory through another
--- spelling of the root (a symlinked `MEDAKA_ROOT`) reads the package's own
--- source under the package module's id and still takes the closed path.
-refuseShadowingModules : PackageInterface ->
-  String ->
-  List (String, String) ->
-  List String ->
-  Result String Unit
-refuseShadowingModules pkg stdlibRoot paths ids =
-  let shadows =
-    filter
-      (mid =>
-        elem mid pkg.modules
-          && not
-            (optionOr
-              False
-              (map (startsWith "\{stdlibRoot}/") (lookup mid paths))))
-      ids
-  match shadows
-    [] => Ok ()
-    mid :: _ =>
-      Err
-        "module \{mid} is also a module of the package; a program module cannot take a package module's name"
-
 -- The library instances the program's impls need, each with the package's row
 -- for it, or the library impl keys the package lacks.
 linkInstances : PackageInterface ->
@@ -418,12 +395,7 @@ runExecutedVm : RunProgram ->
   List String ->
   <IO> Result String Unit
 runExecutedVm checked reporting arguments = do
-  prepared <- prepareExecutedVm
-    checked.paths
-    checked.outputs
-    checked.runtime
-    checked.facts
-    checked.trees
+  prepared <- prepareExecutedVm checked
   runPreparedReporting reporting arguments prepared
 
 runPreparedReporting : Option VmReportSpec ->
@@ -479,20 +451,12 @@ vmLinkPolicy : Unit -> <IO> Result String VmLinkPolicy
 vmLinkPolicy _ = parseVmLinkPolicy (optionOr "" (getEnv "MEDAKA_VM_LINK"))
 
 -- Whether the package in this binary applies to the program: it was built from
--- the stdlib sources the program is lowered from ([fingerprint], read under
--- [stdlibRoot]), and no program module takes a package module's id unless it
--- was read from that root. `Err` names the reason it does not apply.
+-- the stdlib sources the program is lowered from ([fingerprint]). `Err` names
+-- the reason it does not apply.
 export
-packageApplies : Option PackageInterface ->
-  String ->
-  String ->
-  List (String, String) ->
-  List String ->
-  Result String Unit
-packageApplies None _ _ _ _ = Err "this binary carries no package"
-packageApplies (Some pkg) fingerprint stdlibRoot paths ids = do
-  _ <- refuseOtherSources pkg fingerprint
-  refuseShadowingModules pkg stdlibRoot paths ids
+packageApplies : Option PackageInterface -> String -> Result String Unit
+packageApplies None _ = Err "this binary carries no package"
+packageApplies (Some pkg) fingerprint = refuseOtherSources pkg fingerprint
 
 -- The path a program takes: against the package, as the closed object (with
 -- the reason the package was not used) or not at all.
@@ -606,14 +570,8 @@ runVmProgram stdlibRoot checked reporting arguments = do
   let applicable = match (package, fingerprint)
     (Some _, Err reason) =>
       Err "cannot fingerprint the stdlib under \{stdlibRoot}: \{reason}"
-    (_, Ok sources) =>
-      packageApplies
-        package
-        sources
-        stdlibRoot
-        checked.paths
-        (map fst (snd checked.trees))
-    (None, _) => packageApplies None "" stdlibRoot checked.paths []
+    (_, Ok sources) => packageApplies package sources
+    (None, _) => packageApplies None ""
   match (vmPathFor policy (isSome reporting) applicable, package, fingerprint)
     (Refused reason, _, _) => refuseWith reason
     (ViaClosed reason, _, _) => do

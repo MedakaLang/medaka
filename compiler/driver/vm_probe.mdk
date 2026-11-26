@@ -569,7 +569,7 @@ runVmPackage entryPath host interfacePath arguments = do
       desugared
   let errors = reportErrorMessages report
   _ <- if isEmpty errors then Ok () else Err (join "\n" errors)
-  trees <- executedTrees
+  (executedCore, executedModules) <- executedTrees
     outputs.doEntryOutcome
     driver
     (core, desugared)
@@ -583,7 +583,8 @@ runVmPackage entryPath host interfacePath arguments = do
       outputs = outputs,
       runtime = runtime,
       facts = factsOfElab elab,
-      trees = trees,
+      core = executedCore,
+      modules = executedModules,
     }
   dir <- scratchDir ()
   _ <- writeFileBytes "\{dir}/program.bco" (B.toArray prepared.bytes)

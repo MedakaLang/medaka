@@ -1,17 +1,17 @@
 # META
-source_lines=542
+source_lines=568
 stages=DESUGAR,MARK
 # SOURCE
 import backend.bc_emit_state.{EmitFault(..), EmitState, reference}
 import backend.bc_frames.{layoutFunction}
 import backend.bc_object.{Reference(..)}
 import backend.package_plan.{bindingKind, PackageBindingKind(..)}
-import frontend.ast.{Lit(..), Pat(..), RecPatField(..), Route(..)}
+import frontend.ast.{Addr(..), Lit(..), Pat(..), RecPatField(..), Route(..)}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CGuard(..), CImplBody(..),
-  CImplEntry(..), CProgram(..), CStmt(..), DeclFacts, MethodEvidence(..),
-  entryKey, entryMethod, entryParts, implOwner, isModuleMain, originModule,
-  originOf
+  CImplEntry(..), CProgram(..), CStmt(..), CallMode(..), CallSite(..),
+  DeclFacts, MethodEvidence(..), entryKey, entryMethod, entryParts, implOwner,
+  isModuleMain, originModule, originOf
 }
 import ir.core_walk.{foldExpr}
 import map as M
@@ -19,6 +19,7 @@ import set as Elems
 import list.{reverse, partition}
 import string as S
 import support.ordmap.{omLookup}
+import types.extern_source.{runtimeExternSymbol}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 
 public export data NativeSelection = NativeSelection {
@@ -71,24 +72,49 @@ partitionNativeBindings moduleName facts binds names = start ()
           go rest selected (M.delete name remaining) locals (native :: natives)
 
 -- What the object keeps of [program] once the library bodies that never run in
--- bytecode are dropped: each binding of [names] keeps its name and parameters
--- and loses its body, so nothing the dropped bodies mention is counted against
--- the object (its extern references, in particular).
+-- bytecode are dropped: each binding of [linked] (called through the package's
+-- row, so never executed) keeps its name and parameters and returns a literal,
+-- and each binding of [dead] aborts naming itself, because a `Kept` or
+-- `Synthesized` library body the dead analysis does not walk may still call it.
+-- Nothing the dropped bodies mentioned is counted against the object (its extern
+-- references, in particular).
 export
-retainedProgram : List String -> CProgram -> CProgram
-retainedProgram names (CProgram binds a b impls c facts) =
-  let dropped = Elems.fromList names
+retainedProgram : List String -> List String -> CProgram -> CProgram
+retainedProgram linked dead (CProgram binds a b impls c facts) =
+  let linkedNames = Elems.fromList linked
+  let deadNames = Elems.fromList dead
+  let stubFor =
+    name =>
+      if Elems.has name deadNames then
+        Some (droppedTrap name)
+      else if Elems.has name linkedNames then
+        Some (_ => CLit (LInt 0))
+      else
+        None
   let stub =
-    (bind@(CBind name clauses loc binder)) =>
-      if Elems.has name dropped then
+    (bind@(CBind name clauses loc binder)) => match stubFor name
+      Some body =>
         CBind
           name
-          (map ((CClause pats _) => CClause pats (CLit (LInt 0))) clauses)
+          (map ((CClause pats _) => CClause pats (body pats)) clauses)
           loc
           binder
-      else
-        bind
+      None => bind
   CProgram (map stub binds) a b impls c facts
+
+-- The body of a dead binding's stub: the runtime's `panic`, naming the binding
+-- it replaces. A call in a clause with parameters is in tail position, which
+-- `core_validate` checks against the flag.
+droppedTrap : String -> List Pat -> CExpr
+droppedTrap name pats =
+  CApp
+    (CVar (runtimeExternSymbol "panic") AGlobal)
+    [
+      CLit
+        (LString
+          "library binding \{name} was dropped from the bytecode and reached"),
+    ]
+    (CallSite CallDynamic (not (isEmpty pats)))
 
 -- A selection of arity 0 is a global value the native half initialises: bytecode
 -- reads its cell through a `GlobalImport` and never builds a copy of it.
@@ -550,20 +576,23 @@ stmtRefs _ = []
 (DUse false (UseGroup ("backend" "bc_frames") ((mem "layoutFunction" false))))
 (DUse false (UseGroup ("backend" "bc_object") ((mem "Reference" true))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "bindingKind" false) (mem "PackageBindingKind" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Route" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true) (mem "DeclFacts" false) (mem "MethodEvidence" true) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "implOwner" false) (mem "isModuleMain" false) (mem "originModule" false) (mem "originOf" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Lit" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Route" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true) (mem "CallMode" true) (mem "CallSite" true) (mem "DeclFacts" false) (mem "MethodEvidence" true) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "implOwner" false) (mem "isModuleMain" false) (mem "originModule" false) (mem "originOf" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("set") "Elems"))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "partition" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
+(DUse false (UseGroup ("types" "extern_source") ((mem "runtimeExternSymbol" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "CoreSymbolOrigins" true) (mem "SymbolOrigin" true))))
 (DData Public "NativeSelection" () ((variant "NativeSelection" (ConNamed (field "name" (TyCon "String")) (field "owner" (TyCon "String")) (field "arity" (TyCon "Int"))))) ())
 (DTypeSig true "partitionNativeBindings" (TyFun (TyCon "String") (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "NativeSelection")))))))))
 (DFunDef false "partitionNativeBindings" ((PVar "moduleName") (PVar "facts") (PVar "binds") (PVar "names")) (ELetGroup ((lgb "start" (clause ((PLit LUnit)) (EIf (EApp (EVar "isEmpty") (EVar "names")) (EApp (EVar "Ok") (ETuple (EVar "binds") (EListLit))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "selectNames") (EVar "names")) (EVar "empty"))) (ELam ((PVar "selected")) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "binds")) (EVar "selected")) (EVar "selected")) (EListLit)) (EListLit))))))) (lgb "selectNames" (clause ((PList) (PVar "selected")) (EApp (EVar "Ok") (EVar "selected"))) (clause ((PCons (PVar "name") (PVar "rest")) (PVar "selected")) (EIf (EApp (EApp (EVar "M.has") (EVar "name")) (EVar "selected")) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (ELit (LString "duplicate native selection")))) (EApp (EApp (EVar "selectNames") (EVar "rest")) (EApp (EApp (EApp (EVar "M.set") (EVar "name")) (ELit LUnit)) (EVar "selected")))))) (lgb "go" (clause ((PList) PWild (PVar "remaining") (PVar "locals") (PVar "natives")) (EMatch (EApp (EVar "M.keys") (EVar "remaining")) (arm (PCons (PVar "name") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (ELit (LString "native selection is not a top-level binding"))))) (arm (PList) () (EApp (EVar "Ok") (ETuple (EApp (EVar "reverse") (EVar "locals")) (EApp (EVar "reverse") (EVar "natives"))))))) (clause ((PCons (PAs "bind" (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (PVar "rest")) (PVar "selected") (PVar "remaining") (PVar "locals") (PVar "natives")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EVar "name")) (EVar "selected"))) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "selected")) (EVar "remaining")) (EBinOp "::" (EVar "bind") (EVar "locals"))) (EVar "natives")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EVar "name")) (EVar "remaining"))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (ELit (LString "duplicate native binding")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "faults")) (EApp (EApp (EVar "EmitFault") (EVar "name")) (EApp (EVar "display") (EVar "faults"))))) (EApp (EVar "layoutFunction") (EVar "clauses")))) (ELam ((PVar "frame")) (EIf (EApp (EVar "not") (EApp (EVar "isEmpty") (EFieldAccess (EVar "frame") "captures"))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (ELit (LString "native selection requires a closed binding")))) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "frame") "argumentCount") (ELit (LInt 0))) (EApp (EApp (EVar "isEntryPoint") (EVar "facts")) (EVar "name"))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (ELit (LString "native selection cannot be a module's main")))) (EBlock (DoLet false false (PVar "origin") (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name"))) (DoLet false false (PVar "owner") (EIf (EBinOp "==" (EVar "origin") (ELit (LString ""))) (EVar "moduleName") (EVar "origin"))) (DoLet false false (PVar "native") (EApp (EApp (EApp (EVar "NativeSelection") (EVar "name")) (EVar "owner")) (EFieldAccess (EVar "frame") "argumentCount"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "selected")) (EApp (EApp (EVar "M.delete") (EVar "name")) (EVar "remaining"))) (EVar "locals")) (EBinOp "::" (EVar "native") (EVar "natives")))))))))))))) (EApp (EVar "start") (ELit LUnit))))
-(DTypeSig true "retainedProgram" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
-(DFunDef false "retainedProgram" ((PVar "names") (PCon "CProgram" (PVar "binds") (PVar "a") (PVar "b") (PVar "impls") (PVar "c") (PVar "facts"))) (EBlock (DoLet false false (PVar "dropped") (EApp (EVar "Elems.fromList") (EVar "names"))) (DoLet false false (PVar "stub") (ELam ((PAs "bind" (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "loc") (PVar "binder")))) (EIf (EApp (EApp (EVar "Elems.has") (EVar "name")) (EVar "dropped")) (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EVar "map") (ELam ((PCon "CClause" (PVar "pats") PWild)) (EApp (EApp (EVar "CClause") (EVar "pats")) (EApp (EVar "CLit") (EApp (EVar "LInt") (ELit (LInt 0))))))) (EVar "clauses"))) (EVar "loc")) (EVar "binder")) (EVar "bind")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "map") (EVar "stub")) (EVar "binds"))) (EVar "a")) (EVar "b")) (EVar "impls")) (EVar "c")) (EVar "facts")))))
+(DTypeSig true "retainedProgram" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
+(DFunDef false "retainedProgram" ((PVar "linked") (PVar "dead") (PCon "CProgram" (PVar "binds") (PVar "a") (PVar "b") (PVar "impls") (PVar "c") (PVar "facts"))) (EBlock (DoLet false false (PVar "linkedNames") (EApp (EVar "Elems.fromList") (EVar "linked"))) (DoLet false false (PVar "deadNames") (EApp (EVar "Elems.fromList") (EVar "dead"))) (DoLet false false (PVar "stubFor") (ELam ((PVar "name")) (EIf (EApp (EApp (EVar "Elems.has") (EVar "name")) (EVar "deadNames")) (EApp (EVar "Some") (EApp (EVar "droppedTrap") (EVar "name"))) (EIf (EApp (EApp (EVar "Elems.has") (EVar "name")) (EVar "linkedNames")) (EApp (EVar "Some") (ELam (PWild) (EApp (EVar "CLit") (EApp (EVar "LInt") (ELit (LInt 0)))))) (EVar "None"))))) (DoLet false false (PVar "stub") (ELam ((PAs "bind" (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "loc") (PVar "binder")))) (EMatch (EApp (EVar "stubFor") (EVar "name")) (arm (PCon "Some" (PVar "body")) () (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EVar "map") (ELam ((PCon "CClause" (PVar "pats") PWild)) (EApp (EApp (EVar "CClause") (EVar "pats")) (EApp (EVar "body") (EVar "pats"))))) (EVar "clauses"))) (EVar "loc")) (EVar "binder"))) (arm (PCon "None") () (EVar "bind"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "map") (EVar "stub")) (EVar "binds"))) (EVar "a")) (EVar "b")) (EVar "impls")) (EVar "c")) (EVar "facts")))))
+(DTypeSig false "droppedTrap" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))))
+(DFunDef false "droppedTrap" ((PVar "name") (PVar "pats")) (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CVar") (EApp (EVar "runtimeExternSymbol") (ELit (LString "panic")))) (EVar "AGlobal"))) (EListLit (EApp (EVar "CLit") (EApp (EVar "LString") (EBinOp "++" (EBinOp "++" (ELit (LString "library binding ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " was dropped from the bytecode and reached"))))))) (EApp (EApp (EVar "CallSite") (EVar "CallDynamic")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "pats"))))))
 (DTypeSig true "reserveNativeReferences" (TyFun (TyCon "EmitState") (TyFun (TyApp (TyCon "List") (TyCon "NativeSelection")) (TyCon "Unit"))))
 (DFunDef false "reserveNativeReferences" (PWild (PList)) (ELit LUnit))
 (DFunDef false "reserveNativeReferences" ((PVar "state") (PCons (PVar "native") (PVar "rest"))) (EBlock (DoExpr (EIf (EBinOp "==" (EFieldAccess (EVar "native") "arity") (ELit (LInt 0))) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EVar "reference") (EVar "state")) (EApp (EApp (EVar "GlobalImport") (EFieldAccess (EVar "native") "owner")) (EFieldAccess (EVar "native") "name")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "globalValues")) (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EVar "native") "name")) (EVar "index")) (EUnOp "!" (EFieldAccess (EVar "state") "globalValues")))))) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EVar "reference") (EVar "state")) (EApp (EApp (EApp (EVar "NativeFunction") (EFieldAccess (EVar "native") "owner")) (EFieldAccess (EVar "native") "name")) (EFieldAccess (EVar "native") "arity")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "globals")) (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EVar "native") "name")) (ETuple (EVar "index") (EFieldAccess (EVar "native") "arity"))) (EUnOp "!" (EFieldAccess (EVar "state") "globals")))))))) (DoExpr (EApp (EApp (EVar "reserveNativeReferences") (EVar "state")) (EVar "rest")))))
@@ -686,20 +715,23 @@ stmtRefs _ = []
 (DUse false (UseGroup ("backend" "bc_frames") ((mem "layoutFunction" false))))
 (DUse false (UseGroup ("backend" "bc_object") ((mem "Reference" true))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "bindingKind" false) (mem "PackageBindingKind" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Route" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true) (mem "DeclFacts" false) (mem "MethodEvidence" true) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "implOwner" false) (mem "isModuleMain" false) (mem "originModule" false) (mem "originOf" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Lit" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Route" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true) (mem "CallMode" true) (mem "CallSite" true) (mem "DeclFacts" false) (mem "MethodEvidence" true) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "implOwner" false) (mem "isModuleMain" false) (mem "originModule" false) (mem "originOf" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("set") "Elems"))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "partition" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
+(DUse false (UseGroup ("types" "extern_source") ((mem "runtimeExternSymbol" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "CoreSymbolOrigins" true) (mem "SymbolOrigin" true))))
 (DData Public "NativeSelection" () ((variant "NativeSelection" (ConNamed (field "name" (TyCon "String")) (field "owner" (TyCon "String")) (field "arity" (TyCon "Int"))))) ())
 (DTypeSig true "partitionNativeBindings" (TyFun (TyCon "String") (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "NativeSelection")))))))))
 (DFunDef false "partitionNativeBindings" ((PVar "moduleName") (PVar "facts") (PVar "binds") (PVar "names")) (ELetGroup ((lgb "start" (clause ((PLit LUnit)) (EIf (EApp (EMethodRef "isEmpty") (EVar "names")) (EApp (EVar "Ok") (ETuple (EVar "binds") (EListLit))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "selectNames") (EVar "names")) (EMethodRef "empty"))) (ELam ((PVar "selected")) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "binds")) (EVar "selected")) (EVar "selected")) (EListLit)) (EListLit))))))) (lgb "selectNames" (clause ((PList) (PVar "selected")) (EApp (EVar "Ok") (EVar "selected"))) (clause ((PCons (PVar "name") (PVar "rest")) (PVar "selected")) (EIf (EApp (EApp (EVar "M.has") (EVar "name")) (EVar "selected")) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (ELit (LString "duplicate native selection")))) (EApp (EApp (EVar "selectNames") (EVar "rest")) (EApp (EApp (EApp (EVar "M.set") (EVar "name")) (ELit LUnit)) (EVar "selected")))))) (lgb "go" (clause ((PList) PWild (PVar "remaining") (PVar "locals") (PVar "natives")) (EMatch (EApp (EVar "M.keys") (EVar "remaining")) (arm (PCons (PVar "name") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (ELit (LString "native selection is not a top-level binding"))))) (arm (PList) () (EApp (EVar "Ok") (ETuple (EApp (EVar "reverse") (EVar "locals")) (EApp (EVar "reverse") (EVar "natives"))))))) (clause ((PCons (PAs "bind" (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (PVar "rest")) (PVar "selected") (PVar "remaining") (PVar "locals") (PVar "natives")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EVar "name")) (EVar "selected"))) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "selected")) (EVar "remaining")) (EBinOp "::" (EVar "bind") (EVar "locals"))) (EVar "natives")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EVar "name")) (EVar "remaining"))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (ELit (LString "duplicate native binding")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "faults")) (EApp (EApp (EVar "EmitFault") (EVar "name")) (EApp (EMethodRef "display") (EVar "faults"))))) (EApp (EVar "layoutFunction") (EVar "clauses")))) (ELam ((PVar "frame")) (EIf (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "frame") "captures"))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (ELit (LString "native selection requires a closed binding")))) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "frame") "argumentCount") (ELit (LInt 0))) (EApp (EApp (EVar "isEntryPoint") (EVar "facts")) (EVar "name"))) (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (EVar "name")) (ELit (LString "native selection cannot be a module's main")))) (EBlock (DoLet false false (PVar "origin") (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name"))) (DoLet false false (PVar "owner") (EIf (EBinOp "==" (EVar "origin") (ELit (LString ""))) (EVar "moduleName") (EVar "origin"))) (DoLet false false (PVar "native") (EApp (EApp (EApp (EVar "NativeSelection") (EVar "name")) (EVar "owner")) (EFieldAccess (EVar "frame") "argumentCount"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "selected")) (EApp (EApp (EVar "M.delete") (EVar "name")) (EVar "remaining"))) (EVar "locals")) (EBinOp "::" (EVar "native") (EVar "natives")))))))))))))) (EApp (EVar "start") (ELit LUnit))))
-(DTypeSig true "retainedProgram" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
-(DFunDef false "retainedProgram" ((PVar "names") (PCon "CProgram" (PVar "binds") (PVar "a") (PVar "b") (PVar "impls") (PVar "c") (PVar "facts"))) (EBlock (DoLet false false (PVar "dropped") (EApp (EVar "Elems.fromList") (EVar "names"))) (DoLet false false (PVar "stub") (ELam ((PAs "bind" (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "loc") (PVar "binder")))) (EIf (EApp (EApp (EVar "Elems.has") (EVar "name")) (EVar "dropped")) (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PCon "CClause" (PVar "pats") PWild)) (EApp (EApp (EVar "CClause") (EVar "pats")) (EApp (EVar "CLit") (EApp (EVar "LInt") (ELit (LInt 0))))))) (EVar "clauses"))) (EVar "loc")) (EVar "binder")) (EVar "bind")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EMethodRef "map") (EVar "stub")) (EVar "binds"))) (EVar "a")) (EVar "b")) (EVar "impls")) (EVar "c")) (EVar "facts")))))
+(DTypeSig true "retainedProgram" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
+(DFunDef false "retainedProgram" ((PVar "linked") (PVar "dead") (PCon "CProgram" (PVar "binds") (PVar "a") (PVar "b") (PVar "impls") (PVar "c") (PVar "facts"))) (EBlock (DoLet false false (PVar "linkedNames") (EApp (EVar "Elems.fromList") (EVar "linked"))) (DoLet false false (PVar "deadNames") (EApp (EVar "Elems.fromList") (EVar "dead"))) (DoLet false false (PVar "stubFor") (ELam ((PVar "name")) (EIf (EApp (EApp (EVar "Elems.has") (EVar "name")) (EVar "deadNames")) (EApp (EVar "Some") (EApp (EVar "droppedTrap") (EVar "name"))) (EIf (EApp (EApp (EVar "Elems.has") (EVar "name")) (EVar "linkedNames")) (EApp (EVar "Some") (ELam (PWild) (EApp (EVar "CLit") (EApp (EVar "LInt") (ELit (LInt 0)))))) (EVar "None"))))) (DoLet false false (PVar "stub") (ELam ((PAs "bind" (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "loc") (PVar "binder")))) (EMatch (EApp (EVar "stubFor") (EVar "name")) (arm (PCon "Some" (PVar "body")) () (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PCon "CClause" (PVar "pats") PWild)) (EApp (EApp (EVar "CClause") (EVar "pats")) (EApp (EVar "body") (EVar "pats"))))) (EVar "clauses"))) (EVar "loc")) (EVar "binder"))) (arm (PCon "None") () (EVar "bind"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EMethodRef "map") (EVar "stub")) (EVar "binds"))) (EVar "a")) (EVar "b")) (EVar "impls")) (EVar "c")) (EVar "facts")))))
+(DTypeSig false "droppedTrap" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))))
+(DFunDef false "droppedTrap" ((PVar "name") (PVar "pats")) (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CVar") (EApp (EVar "runtimeExternSymbol") (ELit (LString "panic")))) (EVar "AGlobal"))) (EListLit (EApp (EVar "CLit") (EApp (EVar "LString") (EBinOp "++" (EBinOp "++" (ELit (LString "library binding ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " was dropped from the bytecode and reached"))))))) (EApp (EApp (EVar "CallSite") (EVar "CallDynamic")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "pats"))))))
 (DTypeSig true "reserveNativeReferences" (TyFun (TyCon "EmitState") (TyFun (TyApp (TyCon "List") (TyCon "NativeSelection")) (TyCon "Unit"))))
 (DFunDef false "reserveNativeReferences" (PWild (PList)) (ELit LUnit))
 (DFunDef false "reserveNativeReferences" ((PVar "state") (PCons (PVar "native") (PVar "rest"))) (EBlock (DoExpr (EIf (EBinOp "==" (EFieldAccess (EVar "native") "arity") (ELit (LInt 0))) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EVar "reference") (EVar "state")) (EApp (EApp (EVar "GlobalImport") (EFieldAccess (EVar "native") "owner")) (EFieldAccess (EVar "native") "name")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "globalValues")) (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EVar "native") "name")) (EMethodRef "index")) (EUnOp "!" (EFieldAccess (EVar "state") "globalValues")))))) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EVar "reference") (EVar "state")) (EApp (EApp (EApp (EVar "NativeFunction") (EFieldAccess (EVar "native") "owner")) (EFieldAccess (EVar "native") "name")) (EFieldAccess (EVar "native") "arity")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "globals")) (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EVar "native") "name")) (ETuple (EMethodRef "index") (EFieldAccess (EVar "native") "arity"))) (EUnOp "!" (EFieldAccess (EVar "state") "globals")))))))) (DoExpr (EApp (EApp (EVar "reserveNativeReferences") (EVar "state")) (EVar "rest")))))
