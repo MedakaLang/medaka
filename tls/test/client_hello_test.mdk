@@ -247,8 +247,8 @@ test "domain: the entropy is the random, the session id and the X25519 private k
 
 -- | The P-256 key share of `candidates` after the first 96 bytes of `seed`,
 -- as the first 8 bytes of the SHA-256 of its public share, in hex.
-p256PublicOf : Bytes -> Result String String
-p256PublicOf candidates = do
+p256Fingerprint : Bytes -> Result String String
+p256Fingerprint candidates = do
   entropy <- mapErr
     (why => "the entropy was refused: \{debug why}")
     (handshakeEntropy (B.concat [B.take 96 seed, candidates]))
@@ -258,10 +258,10 @@ test "the P-256 key of the entropy is its first candidate in range: the last 64 
   let first = B.take 32 (B.drop 96 seed)
   let second = B.drop 128 seed
   match (
-    p256PublicOf (B.concat [first, second]),
-    p256PublicOf (B.concat [first, first]),
-    p256PublicOf (B.concat [zeroCandidate, second]),
-    p256PublicOf (B.concat [second, second]),
+    p256Fingerprint (B.concat [first, second]),
+    p256Fingerprint (B.concat [first, first]),
+    p256Fingerprint (B.concat [zeroCandidate, second]),
+    p256Fingerprint (B.concat [second, second]),
   )
     (Ok both, Ok firstTwice, Ok zeroFirst, Ok secondTwice) => expectAll [
       expectEqual both firstTwice,
@@ -333,8 +333,10 @@ refusedKey bytes = match handshakeEntropy bytes
 test "domain: the recorded tail is the SHA-256 of each of its two labels, 64 bytes, and each of its two candidates is in [1, n - 1]" = expectAll
   [
     expectEqual
-      (encode
-        (B.concat (map (l => sha256 (B.encodeUtf8 l)) recordedTailLabels)))
+      (recordedTailLabels
+        |> map (l => sha256 (B.encodeUtf8 l))
+        |> B.concat
+        |> encode)
       (encode recordedTail),
     expectEqual 2 (length recordedTailLabels),
     expectEqual 64 (B.length recordedTail),

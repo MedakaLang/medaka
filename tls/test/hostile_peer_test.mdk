@@ -1705,13 +1705,13 @@ pointRefusal : String -> String
 pointRefusal point =
   "a ServerKeyExchange naming secp256r1 with a point \{point}"
 
-{- | The rows of the ServerKeyExchange of P-256 held to the engine's reaction
-   instead of the verdict of `s_client`, where the engine follows RFC 8446
-   § 4.2.8.2 (the one form of a P-256 point) and OpenSSL's client does not. A
-   row here is held to differ from the verdict of the fixture; one that stops
-   differing fails. -}
-departuresP256 : List Departure
-departuresP256 = [
+{- | The rows of the ServerKeyExchange naming a group held to the engine's
+   reaction instead of the verdict of `s_client`, where the engine follows RFC
+   8446 § 4.2.8.2 (the one form of a P-256 point) or refuses a group it did
+   not list, and OpenSSL's client does not. A row here is held to differ from
+   the verdict of the fixture; one that stops differing fails. -}
+departuresNamingGroup : List Departure
+departuresNamingGroup = [
   Departure {
     named = pointRefusal "compressed: 02 or 03 and X, 33 bytes",
     shows = Alerted IllegalParameter,
@@ -1744,7 +1744,7 @@ test "deviations of TLS 1.2 naming P-256: the ServerKeyExchange of a well-formed
   (session verdicts =>
     expectRows
       (deviationRows12
-        departuresP256
+        departuresNamingGroup
         (p256Deviations12 session)
         session
         verdicts))

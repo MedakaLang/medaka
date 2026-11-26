@@ -147,10 +147,8 @@ yOf pt = B.sliceClamped 33 65 (encoded pt)
 -- | `p`: the y-coordinates of `G` and `-G` sum to it.
 prime : Bytes
 prime =
-  scalarOf
-    (N.add
-      (N.fromBytesBE (yOf generator))
-      (N.fromBytesBE (yOf (E.negate generator))))
+  let wholeY pt = N.fromBytesBE (yOf pt)
+  N.add (wholeY generator) (wholeY (E.negate generator)) |> scalarOf
 
 -- | `sqrt b`, the y of the point with x zero: the Python row's last value.
 rootOfB : Bytes

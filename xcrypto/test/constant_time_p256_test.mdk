@@ -274,10 +274,10 @@ probePeers =
 
 -- | The order `n` of `G` and `n - 1`, as 32 bytes each.
 orderBytes : Int -> B.Bytes
-orderBytes less =
-  optionOrPanic
-    "p256 order"
-    (andThen (andThen (N.ofInt less) (N.sub (E.order P256))) (N.toBytesBE 32))
+orderBytes less = optionOrPanic "p256 order" (do
+  gap <- N.ofInt less
+  below <- N.sub (E.order P256) gap
+  N.toBytesBE 32 below)
 
 -- | The keys `scalarCheck` runs on, with the verdict the range gives each.
 rangeRows : List (String, B.Bytes, Int)

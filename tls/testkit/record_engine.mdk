@@ -301,6 +301,20 @@ rows = [
   },
 ]
 
+{- | `chachaRow` for a session of TLS 1.3 whose engine lists the default groups
+   and agrees secp256r1, with data both ways and a KeyUpdate each way; a row
+   sets its slug, server and scheme. -}
+chachaRowP256 : Row
+chachaRowP256 = { chachaRow |
+  groupOffer = DefaultGroups,
+  agreedGroup = secp256r1,
+  script = dataScript,
+  refusedBy = None,
+  shape = SessionSecrets,
+  delivers = replyOne ++ replyTwo,
+  serverLines = keyUpdateLines,
+}
+
 -- | The server of P-256 alone (`-groups P-256`) of TLS 1.3, replies
 -- reversed.
 p256Server : ServerSetup
@@ -314,29 +328,15 @@ p256Server = { defaultSetup | groups = ["P-256"] }
 export
 rowsP256 : List Row
 rowsP256 = [
-  { chachaRow |
+  { chachaRowP256 |
     slug = "p256_group",
     setup = p256Server,
-    groupOffer = DefaultGroups,
-    agreedGroup = secp256r1,
-    script = dataScript,
-    refusedBy = None,
-    shape = SessionSecrets,
     scheme = Some ecdsaSecp256r1Sha256,
-    delivers = replyOne ++ replyTwo,
-    serverLines = keyUpdateLines,
   },
-  { chachaRow |
+  { chachaRowP256 |
     slug = "p256_group_rsa",
     setup = { p256Server | leaf = RsaLeaf },
-    groupOffer = DefaultGroups,
-    agreedGroup = secp256r1,
-    script = dataScript,
-    refusedBy = None,
-    shape = SessionSecrets,
     scheme = Some rsaPssRsaeSha256,
-    delivers = replyOne ++ replyTwo,
-    serverLines = keyUpdateLines,
   },
 ]
 
@@ -373,6 +373,20 @@ flight12Lines = [
 -- | `chachaRow` for a server of TLS 1.2, whose suite is the ECDHE_RSA one.
 chachaRow12 : Row
 chachaRow12 = { chachaRow | agreedSuite = tlsEcdheRsaChacha20Poly1305Sha256 }
+
+{- | `chachaRow` for a session of TLS 1.2 whose engine lists the default groups
+   and agrees secp256r1, with data both ways; a row sets its slug, server,
+   suite and scheme. -}
+chachaRowP256Tls12 : Row
+chachaRowP256Tls12 = { chachaRow |
+  groupOffer = DefaultGroups,
+  agreedGroup = secp256r1,
+  script = dataScript12,
+  refusedBy = None,
+  shape = MasterSecret12,
+  delivers = replyOne ++ replyTwo,
+  serverLines = flight12Lines,
+}
 
 -- | The rows of `openssl s_server -tls1_2` that the engine of the default
 -- floor completes: an RSA-2048 leaf whose key exchange is signed with
@@ -544,16 +558,11 @@ rowsOffer = [
     delivers = "",
     serverLines = [],
   },
-  { chachaRow |
+  { chachaRowP256 |
     slug = "default_groups",
     setup = { defaultSetup | groups = [] },
-    groupOffer = DefaultGroups,
-    script = dataScript,
-    refusedBy = None,
-    shape = SessionSecrets,
+    agreedGroup = x25519,
     scheme = Some ecdsaSecp256r1Sha256,
-    delivers = replyOne ++ replyTwo,
-    serverLines = keyUpdateLines,
   },
   { chachaRow |
     slug = "p256_stateless",
@@ -567,20 +576,15 @@ rowsOffer = [
     delivers = "",
     serverLines = ["<<< TLS 1.3, Alert [length 0002], warning close_notify"],
   },
-  { chachaRow |
+  { chachaRowP256Tls12 |
     slug = "p256_leaf_12_default_groups",
     setup = { setup12 | leaf = EcLeaf, groups = [] },
     offers = DefaultOffer,
-    groupOffer = DefaultGroups,
     agreedSuite = tlsEcdheEcdsaChacha20Poly1305Sha256,
-    script = dataScript12,
-    refusedBy = None,
-    shape = MasterSecret12,
+    agreedGroup = x25519,
     scheme = Some ecdsaSecp256r1Sha256,
-    delivers = replyOne ++ replyTwo,
-    serverLines = flight12Lines,
   },
-  { chachaRow |
+  { chachaRowP256Tls12 |
     slug = "p256_leaf_12_aes_default_groups",
     setup = { setup12 |
       leaf = EcLeaf,
@@ -588,14 +592,9 @@ rowsOffer = [
       suites = Some "ECDHE-ECDSA-AES128-GCM-SHA256",
     },
     offers = DefaultOffer,
-    groupOffer = DefaultGroups,
     agreedSuite = tlsEcdheEcdsaAes128GcmSha256,
-    script = dataScript12,
-    refusedBy = None,
-    shape = MasterSecret12,
+    agreedGroup = x25519,
     scheme = Some ecdsaSecp256r1Sha256,
-    delivers = replyOne ++ replyTwo,
-    serverLines = flight12Lines,
   },
 ]
 
@@ -614,45 +613,24 @@ p256Server12 = { defaultSetup | speaks = SpeaksTls12, groups = ["P-256"] }
 export
 rowsP256Tls12 : List Row
 rowsP256Tls12 = [
-  { chachaRow |
+  { chachaRowP256Tls12 |
     slug = "p256_12_ecdsa_chacha",
     setup = p256Server12,
-    groupOffer = DefaultGroups,
     agreedSuite = tlsEcdheEcdsaChacha20Poly1305Sha256,
-    agreedGroup = secp256r1,
-    script = dataScript12,
-    refusedBy = None,
-    shape = MasterSecret12,
     scheme = Some ecdsaSecp256r1Sha256,
-    delivers = replyOne ++ replyTwo,
-    serverLines = flight12Lines,
   },
-  { chachaRow |
+  { chachaRowP256Tls12 |
     slug = "p256_12_rsa_chacha",
     setup = { p256Server12 | leaf = RsaLeaf },
-    groupOffer = DefaultGroups,
     agreedSuite = tlsEcdheRsaChacha20Poly1305Sha256,
-    agreedGroup = secp256r1,
-    script = dataScript12,
-    refusedBy = None,
-    shape = MasterSecret12,
     scheme = Some rsaPssRsaeSha256,
-    delivers = replyOne ++ replyTwo,
-    serverLines = flight12Lines,
   },
-  Row {
+  { chachaRowP256Tls12 |
     slug = "p256_12_ecdsa_aes",
     setup = { p256Server12 | suites = Some "ECDHE-ECDSA-AES128-GCM-SHA256" },
     offers = DefaultOffer,
-    groupOffer = DefaultGroups,
     agreedSuite = tlsEcdheEcdsaAes128GcmSha256,
-    agreedGroup = secp256r1,
-    script = dataScript12,
-    refusedBy = None,
-    shape = MasterSecret12,
     scheme = Some ecdsaSecp256r1Sha256,
-    delivers = replyOne ++ replyTwo,
-    serverLines = flight12Lines,
   },
 ]
 

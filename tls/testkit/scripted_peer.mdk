@@ -830,19 +830,29 @@ retryIn message = do
     ServerHelloMessage _ => Ok None
     _ => Err "the server's first message is not a ServerHello"
 
-{- | The transcript through the ClientHello a recorded ServerHello answers,
-   that ClientHello, what the HelloRetryRequest before it asked for (if
-   there was one), and the ServerHello, from the clear handshake messages of
-   the client and of the server. After a retry the first ClientHello is
-   replaced by its message_hash (RFC 8446 § 4.4.1). -}
-openingOf : List Bytes ->
-  List Bytes ->
-  Result String (Transcript, Bytes, Option Retry, Bytes)
+{- | What opens a recorded session: the transcript through the ClientHello
+   its ServerHello answers, that ClientHello, what the HelloRetryRequest
+   before it asked for (if there was one), and the ServerHello. -}
+data Opening = Opening {
+  transcript : Transcript,
+  answered : Bytes,
+  retry : Option Retry,
+  hello : Bytes,
+}
+
+{- | The opening of a recorded session from the clear handshake messages of the
+   client and of the server. After a retry the first ClientHello is replaced
+   by its message_hash (RFC 8446 § 4.4.1). -}
+openingOf : List Bytes -> List Bytes -> Result String Opening
 openingOf (firstHello :: secondHellos) (opening :: answers) = do
   asked <- retryIn opening
   match (asked, secondHellos, answers)
-    (None, _, _) =>
-      Ok (addMessage emptyTranscript firstHello, firstHello, None, opening)
+    (None, _, _) => Ok Opening {
+      transcript = addMessage emptyTranscript firstHello,
+      answered = firstHello,
+      retry = None,
+      hello = opening,
+    }
     (Some hrr, secondHello :: _, hello :: _) => do
       firstOffer <- mapErr
         (why => "the first ClientHello is refused: \{debug why}")
@@ -853,12 +863,12 @@ openingOf (firstHello :: secondHellos) (opening :: answers) = do
       replaced <- mapErr
         (why => "the first ClientHello is not replaced: \{debug why}")
         (retryTranscript (addMessage emptyTranscript firstHello))
-      Ok (
-        addMessage (addMessage replaced opening) secondHello,
-        secondHello,
-        Some retry,
-        hello,
-      )
+      Ok Opening {
+        transcript = addMessage (addMessage replaced opening) secondHello,
+        answered = secondHello,
+        retry = Some retry,
+        hello = hello,
+      }
     _ =>
       Err
         "the recording holds a HelloRetryRequest and no second ClientHello or ServerHello after it"
@@ -876,21 +886,21 @@ sessionSecretsOf entropy client server = do
   seed <- mapErr debug (handshakeEntropy (withRecordedTail entropy))
   clientRecords <- recordsOf client
   serverRecords <- recordsOf server
-  (base, answered, retry, hello) <- openingOf
+  opening <- openingOf
     (clearHandshakes clientRecords)
     (clearHandshakes serverRecords)
   offer <- mapErr
     (why => "the ClientHello is refused: \{debug why}")
-    (offerOf answered)
-  sh <- serverHelloOf hello
+    (offerOf opening.answered)
+  sh <- serverHelloOf opening.hello
   selected <- mapErr
     (why => "the ServerHello is refused: \{debug why}")
-    (serverHelloRule offer retry sh)
+    (serverHelloRule offer opening.retry sh)
   agreed <- mapErr
     (why => "the shared secret is refused: \{debug why}")
     (agree (entropyShare seed selected.group) selected.share)
   let secret = handshakeSecret agreed
-  let throughHello = addMessage base hello
+  let throughHello = addMessage opening.transcript opening.hello
   let helloHash = transcriptHash throughHello
   let clientHs = deriveSecret secret clientHandshakeTrafficLabel helloHash
   let serverHs = deriveSecret secret serverHandshakeTrafficLabel helloHash

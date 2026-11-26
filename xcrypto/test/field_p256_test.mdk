@@ -84,9 +84,10 @@ encoding n = toBytesBE 32 n
 -- | The bits of `n` below 2^256, most significant first.
 bitsOf : Whole -> List Int
 bitsOf n =
-  flatMap
-    (b => map (i => bitAnd (shiftRight b (7 - i)) 1) [0..=7])
-    (toList (B.toArray (toBytesBE 32 n)))
+  toBytesBE 32 n
+    |> B.toArray
+    |> toList
+    |> flatMap (b => map (i => bitAnd (shiftRight b (7 - i)) 1) [0..=7])
 
 -- | `x^(p - 2)` modulo `p`, square and multiply over the bits of `p - 2`.
 inverseOf : Whole -> Whole
