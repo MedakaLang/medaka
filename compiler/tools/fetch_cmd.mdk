@@ -1,8 +1,8 @@
 {- fetch_cmd.mdk: `medaka fetch [<path>]`, the one verb that fills the package
    cache.
 
-   The work list is the project's package graph: every git line whose cache
-   entry does not exist.  An entry is made in a directory of its own under the
+   The work list is the project's package graph: every git line it reports
+   not fetched.  An entry is made in a directory of its own under the
    cache's `pkg/`, checked against the pinned commit, stripped of `.git` and
    renamed into place, so no other verb ever sees half of one.  The graph is
    read again after each round, because a fetched package may declare git
@@ -17,7 +17,7 @@ import driver.loader.{
   LoadError(..), loadErrorMessage, packageFaultsOf, targetSearchRoots
 }
 import driver.package_graph.{
-  DepLine(..), DepSource(..), PackageError(..), packageCacheRoot
+  DepLine(..), DepSource(..), PackageError(..), entryFetched, packageCacheRoot
 }
 import list.{partition}
 import string.{trimAscii}
@@ -128,7 +128,7 @@ fetchLine : DepLine -> <IO> Result String Bool
 fetchLine l = match (l.dlSource, packageCacheRoot ())
   (GitSource url commit, Some pkg) =>
     putStrLn "medaka fetch: fetching `\{l.dlName}` (\{l.dlPath})"
-    match fetchEntry pkg url commit l.dlRoot
+    match prepare pkg url commit l.dlRoot
       Ok made => Ok made
       Err why =>
         Err
@@ -136,17 +136,10 @@ fetchLine l = match (l.dlSource, packageCacheRoot ())
   _ =>
     Err "medaka fetch: `\{l.dlName}` is not a git source with a cache directory"
 
-isDirectory : String -> <IO> Bool
-isDirectory path = match statFile path
-  Ok (_, True, _, _) => True
-  _ => False
-
 -- Make the cache entry [entry] of [commit] of the repository at [url], in a
--- directory of its own under the package cache [pkg].
-fetchEntry : String -> String -> String -> String -> <IO> Result String Bool
-fetchEntry pkg url commit entry =
-  if isDirectory entry then Ok False else prepare pkg url commit entry
-
+-- directory of its own under the package cache [pkg].  Only a line the graph
+-- reports not fetched comes here, so whether the entry is there is not asked
+-- again; an empty directory in its place is replaced.
 prepare : String -> String -> String -> String -> <IO> Result String Bool
 prepare pkg url commit entry = do
   run "mkdir" ["-p", "--", dirOf entry]
@@ -181,7 +174,7 @@ run program argv = match runCommand program argv
   Err e => Err e
 
 -- Rename the finished scratch tree to [entry].  A rename that fails because the
--- entry now exists means another fetch made it first.
+-- entry is now fetched means another fetch made it first.
 place : String -> String -> <IO> Result String Bool
 place scratch entry = do
   run "chmod" ["755", "--", scratch]
@@ -190,7 +183,7 @@ place scratch entry = do
 placeAt : String -> String -> <IO> Result String Bool
 placeAt scratch entry = match rename scratch entry
   Ok _ => Ok True
-  Err why => if isDirectory entry then Ok False else Err why
+  Err why => if entryFetched entry then Ok False else Err why
 
 -- The tree of [commit] of [url] in [dir], and no `.git`.  The commit may be one
 -- that no branch points at, which a server may refuse to send by itself; then

@@ -21,9 +21,11 @@
 --     of the entry's manifest) or of the stdlib is rejected.
 --   * Every declared directory exists and is a directory, and every git
 --     line's entry is fetched.
---   * A value is a quoted path or `git+<url>#<commit>`, the URL's transport
---     `https://`, `ssh://` or `file://` and the commit a full id; a name has
---     no dot.
+--   * A line is `name = value`, under `[dependencies]` and not in a
+--     `[dependencies.<name>]` table.  A value is a quoted path or
+--     `git+<url>#<commit>`, the URL's transport `https://`, `ssh://` or
+--     `file://` and the commit a full id; a name is a bare identifier, one
+--     import segment.
 --   * A path line of a package that lies in a cache entry names a directory
 --     inside that entry.
 --
@@ -72,12 +74,18 @@ public export data DepSource =
   deriving (Eq, Debug)
 
 -- Why a dependency line names nothing: its value is not a double-quoted
--- string; its name has a dot, so it is not one import segment; its git URL
--- (carried) does not start with an allowed transport; or what stands where the
--- commit goes (carried) is not a full commit id.
+-- string; its name has a dot, or is otherwise not an identifier, so it is not
+-- one import segment; its name is quoted (the key as written carried); it is a
+-- `[dependencies.<name>]` table header; it has no `=`; its git URL (carried)
+-- does not start with an allowed transport; or what stands where the commit
+-- goes (carried) is not a full commit id.
 public export data FormFault =
   | NotAString
   | DottedName
+  | NotAName
+  | QuotedName String
+  | TableHeader
+  | NoEquals
   | TransportNotAllowed String
   | NotACommit String
   deriving (Eq, Debug)
@@ -138,6 +146,9 @@ packageNameOf srcLines = go False srcLines
       else
         go inPackage rest
 
+-- A line that names nothing is still a line, so that the graph rejects it at
+-- its line number: a `[dependencies.<name>]` header, and a line of the section
+-- with no `=`, whose text stands as its value.
 scanDeps : Option String -> String -> String -> List String -> List DepLine
 scanDeps cache dir manifest srcLines = go False 1 srcLines
   where
@@ -145,35 +156,87 @@ scanDeps cache dir manifest srcLines = go False 1 srcLines
     go inDeps n (line :: rest) =
       let t = Str.trimAscii line
       let code = codeOf line
-      if startsWith "[" code then
-        go (code == "[dependencies]") (n + 1) rest
+      let depLine name written source = DepLine {
+        dlManifest = manifest,
+        dlLine = n,
+        dlName = name,
+        dlPath = written,
+        dlSource = source,
+        dlRoot = sourceDir cache dir written source,
+      }
+      if startsWith "[" code then match headerOf code
+        DepsHeader => go True (n + 1) rest
+        DepTableHeader name =>
+          depLine name code (BadSource TableHeader) :: go False (n + 1) rest
+        OtherHeader => go False (n + 1) rest
       else if not inDeps || code == "" then
         go inDeps (n + 1) rest
+      else if not (Str.contains "=" code) then
+        depLine code code (BadSource NoEquals) :: go inDeps (n + 1) rest
       else
         let k = keyBeforeEq code
-        if k == "" then
-          go inDeps (n + 1) rest
-        else
-          let written = depValue t
-          let source = sourceOf k (rawValAfterEq t) written
-          DepLine {
-              dlManifest = manifest,
-              dlLine = n,
-              dlName = k,
-              dlPath = written,
-              dlSource = source,
-              dlRoot = sourceDir cache dir written source,
-            }
-            :: go inDeps (n + 1) rest
+        let written = depValue t
+        depLine (bareKey k) written (sourceOf k (rawValAfterEq t) written)
+          :: go inDeps (n + 1) rest
+
+-- What a section header opens.  TOML allows spaces inside the brackets, so
+-- `[ dependencies ]` is the section; `[dependencies.<name>]` is TOML's table
+-- of one dependency, a second spelling the reader does not take.
+data Header = DepsHeader | DepTableHeader String | OtherHeader
+
+headerOf : String -> Header
+headerOf code =
+  match Str.stripSuffix "]" (stringSlice 1 (stringLength code) code)
+    None => OtherHeader
+    Some inner =>
+      let name = Str.trimAscii inner
+      if name == "dependencies" then
+        DepsHeader
+      else match Str.stripPrefix "dependencies" name
+        None => OtherHeader
+        Some rest => match Str.stripPrefix "." (Str.trimAscii rest)
+          None => OtherHeader
+          Some key => DepTableHeader (Str.trimAscii key)
+
+-- A key without the quotes of a TOML quoted key: the name a quoted key means.
+bareKey : String -> String
+bareKey k = match quoteOf k
+  Some _ => stringSlice 1 (stringLength k - 1) k
+  None => k
+
+-- The quote character around [k], when it is a quoted key.
+quoteOf : String -> Option String
+quoteOf k =
+  let n = stringLength k
+  let first = stringSlice 0 1 k
+  if n >= 2
+    && (first == "\"" || first == "'")
+    && stringSlice (n - 1) n k == first then
+    Some first
+  else
+    None
 
 -- What the line `[key] = [raw]` names, [written] being its value as read.
 sourceOf : String -> String -> String -> DepSource
 sourceOf key raw written
+  | isSome (quoteOf key) = BadSource (QuotedName key)
   | Str.contains "." key = BadSource DottedName
+  | not (isName key) = BadSource NotAName
   | not (startsWith "\"" raw) = BadSource NotAString
   | otherwise = match Str.stripPrefix "git+" written
     None => PathSource
     Some rest => gitSourceOf rest
+
+-- Whether [key] can be the first segment of an import: an identifier as the
+-- lexer reads one, a letter or `_` and then letters, digits, `_` and `'`,
+-- and not `_` alone.
+isName : String -> Bool
+isName key = match toList (Str.toChars key)
+  first :: rest =>
+    (Str.isAlpha first || first == '_')
+      && all (c => Str.isAlphaNum c || c == '_' || c == '\'') rest
+      && key /= "_"
+  [] => False
 
 -- A git source from the text after `git+`: a URL, `#`, then a commit.  Only
 -- `https://`, `ssh://` and `file://` reach `git`; another transport, such as
@@ -210,17 +273,20 @@ sourceDir _ dir written _ = joinPathL dir written
 
 -- The cache entry of a commit of the repository at [url], under the package
 -- cache [cache] (`packageCacheRoot`): `<cache>/<repo>/<commit>`.  `<repo>` is
--- the last segment of the URL's path without a trailing `.git`, each character
--- outside `[A-Za-z0-9._-]` replaced by `_`, and `_` put before one that is
--- empty or all dots, so an entry never leaves the cache.  The commit is the
--- content's key; the URL only makes the entry readable.
+-- the last segment of the URL's path, or the one before it when the last is
+-- `.git` (the repository of a working copy), without a trailing `.git`, each
+-- character outside `[A-Za-z0-9._-]` replaced by `_`, and `_` put before one
+-- that is empty or all dots, so an entry never leaves the cache.  The commit
+-- is the content's key; the URL only makes the entry readable.
 export
 gitCacheEntry : String -> String -> String -> String
 gitCacheEntry cache url commit = "\{cache}/\{repoSegment url}/\{commit}"
 
 repoSegment : String -> String
 repoSegment url =
-  let last = baseOf (dropTrailingSlashes url)
+  let path = dropTrailingSlashes url
+  let repo = optionOr path (Str.stripSuffix "/.git" path)
+  let last = baseOf (dropTrailingSlashes repo)
   let name = optionOr last (Str.stripSuffix ".git" last)
   let safe = Str.fromChars (map safeChar (toList (Str.toChars name)))
   if all (== '.') (Str.toChars safe) then "_\{safe}" else safe
@@ -354,9 +420,10 @@ public export data Shadowed = Shadowed {
 -- What makes a load's packages invalid.  `TwoRoots` carries two lines that
 -- require one name at two directories; `ShadowingName` a line whose name is
 -- also the module file or directory it carries; `MissingDirectory` a path line
--- whose directory does not exist; `NotADirectory` one that names a file;
--- `BadForm` a line that names nothing; `NotFetched` a git line whose cache
--- entry does not exist; `NoCacheDirectory` a git line when no cache directory
+-- whose directory does not exist; `NotADirectory` one that names a file, or a
+-- git line whose cache entry is a file; `BadForm` a line that names nothing;
+-- `NotFetched` a git line whose cache entry does not exist or is an empty
+-- directory; `NoCacheDirectory` a git line when no cache directory
 -- applies; `LeavesEntry` a path line of a package inside a cache entry (the
 -- one carried) whose directory is outside it.
 public export data PackageError =
@@ -463,7 +530,7 @@ lineFact cachePkg dir rootDir stdlib l =
       lfLine = l,
       lfCanon = gitCacheEntry pkg url commit,
       lfPlaced = True,
-      lfOnDisk = onDiskAt l.dlRoot,
+      lfOnDisk = entryOnDisk l.dlRoot,
       lfShadows = shadows,
     }
     (PathSource, _) =>
@@ -490,6 +557,21 @@ onDiskAt path = match statFile path
   Ok (_, True, _, _) => ADirectory
   Ok _ => AFile
   Err _ => Absent
+
+-- What is at a git line's cache entry.  An entry holds a commit's tree, so an
+-- empty directory there holds no commit: it counts as absent, and a fetch
+-- fills it.
+entryOnDisk : String -> <IO> OnDisk
+entryOnDisk path = match onDiskAt path
+  ADirectory => match listDir path
+    Ok [] => Absent
+    _ => ADirectory
+  other => other
+
+-- Whether the cache entry at [path] is fetched, as the graph judges it.
+export
+entryFetched : String -> <IO> Bool
+entryFetched path = entryOnDisk path == ADirectory
 
 -- Whether [lf]'s directory exists, so that its package can be read.
 present : LineFact -> Bool
@@ -664,6 +746,8 @@ sourceFaults facts clashing c lf =
         [NoCacheDirectory l]
       else if present lf || omHasKey l.dlName clashing then
         []
+      else if lf.lfOnDisk == AFile then
+        [NotADirectory l]
       else
         [NotFetched l]
     PathSource => match entryLeft facts c lf

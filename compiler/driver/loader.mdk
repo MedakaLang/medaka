@@ -567,9 +567,12 @@ packageErrorText _ (TwoRoots a b)
 packageErrorText notes (TwoRoots a b) =
   "dependency `\{a.dlName}` names two \{twoWhat a b}: `\{sourceText a}` (required by `\{packageOf notes a}` at \{lineRef a}) and `\{sourceText b}` (required by `\{packageOf notes b}` at \{lineRef b}). One name means one directory per build: declare `\{a.dlName}` in the root manifest \{notes.pnRootManifest} to choose."
 packageErrorText notes (ShadowingName l what) =
-  "\{lineRef l}: dependency `\{l.dlName}` has the name of \{shadowText notes l.dlName what}, so `import \{l.dlName}.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"\{l.dlPath}\"`)."
+  "\{lineRef l}: dependency `\{l.dlName}` has the name of \{shadowText notes l.dlName what}, so `import \{l.dlName}.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"\{renamedValue l}\"`)."
 packageErrorText _ (MissingDirectory l) =
   "\{lineRef l}: dependency `\{l.dlName}` names a directory that does not exist: `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved)."
+packageErrorText notes (NotADirectory l)
+  | isGitLine l =
+    "\{lineRef l}: dependency `\{l.dlName}` (`\{l.dlPath}`) has a file where its cache entry belongs: `\{l.dlRoot}` is not a directory. Remove the file, and run `medaka fetch` in \{dirOf notes.pnRootManifest} to fetch the entry."
 packageErrorText _ (NotADirectory l) =
   "\{lineRef l}: dependency `\{l.dlName}` names a file, not a directory: `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved). A dependency is the directory of a package."
 packageErrorText _ (BadForm l why) = "\{lineRef l}: \{formFaultText l why}"
@@ -586,12 +589,27 @@ formFaultText l NotAString =
   "the value of dependency `\{l.dlName}` is not a double-quoted string: `\{l.dlPath}`. A dependency is a path, `\{l.dlName} = \"../\{l.dlName}\"`, or a git source, `\{l.dlName} = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
 formFaultText l DottedName =
   "dependency name `\{l.dlName}` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
+formFaultText l NotAName =
+  "dependency name `\{l.dlName}` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_` followed by letters, digits, `_` and `'`. Rename the key to such a name."
+formFaultText l (QuotedName written) =
+  "dependency name `\{written}` is quoted, and a dependency name is written bare, as imports write it. Write `\{l.dlName} = \"\{l.dlPath}\"`."
+formFaultText l TableHeader =
+  "`\{l.dlPath}` declares dependency `\{l.dlName}` as a table, and a dependency is one line of the `[dependencies]` section. Write it there: `\{l.dlName} = \"../\{l.dlName}\"`, or `\{l.dlName} = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
+formFaultText l NoEquals =
+  "the line `\{l.dlPath}` of the `[dependencies]` section has no `=`. A dependency is `name = \"source\"`: the name, `=`, then a double-quoted path or git source, such as `json5 = \"../json5\"`."
 formFaultText l (TransportNotAllowed url) =
   "dependency `\{l.dlName}` (`\{l.dlPath}`) has a git URL that does not start with `https://`, `ssh://` or `file://`: `\{url}`. Only those transports are fetched; another can run a command."
 formFaultText l (NotACommit "") =
   "dependency `\{l.dlName}` (`\{l.dlPath}`) does not name a commit: a git source ends in `#` and the commit's full 40-digit hex id. Write the id; `git rev-parse <ref>` prints it."
 formFaultText l (NotACommit commit) =
   "dependency `\{l.dlName}` (`\{l.dlPath}`) does not name a full commit: a git source ends in `#` and the commit's full 40-digit hex id, and `\{commit}` is not one. Write the id; `git rev-parse \{commit}` prints it."
+
+-- The value a renamed key keeps: the line's own, except that a
+-- `[dependencies.<name>]` header has none and is shown the path of its name.
+renamedValue : DepLine -> String
+renamedValue l = match l.dlSource
+  BadSource TableHeader => "../\{l.dlName}"
+  _ => l.dlPath
 
 -- A line's source as the two-roots fault names it: a git source as written,
 -- a path as resolved.
