@@ -1,0 +1,5 @@
+-- L3 (#4953): two declarations of `foo` reach the importer through three hops; the
+-- last hop carries both, so the occurrence is a located ambiguity on every verb
+import lib.hub3.{foo}
+
+main = println (foo 1)

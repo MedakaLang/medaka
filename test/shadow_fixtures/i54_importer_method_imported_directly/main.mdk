@@ -1,0 +1,7 @@
+-- L5 (#5221): the control, the method imported from its declaring module with no hub;
+-- 555 twice, as the hub-carried cells above must also give
+import lib.c.{fst}
+
+main =
+  println (fst (1, 2))
+  println (map fst [(1, 2)])

@@ -1,0 +1,6 @@
+-- L1, L3: the i79 shape with the hub's own interface written before its
+-- `export import`; the order of a hub's lines takes no part, so the occurrence
+-- is a located ambiguity on every verb
+import lib.hub.*
+
+main = println (pick 5)

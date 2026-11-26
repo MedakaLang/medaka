@@ -1,0 +1,7 @@
+-- L2 rung 3, L5 (#5221): `lib.hub` re-exports the method `fst` by name without its
+-- interface; the bare `fst` is still that method, not the prelude's `fst`, so 555 twice
+import lib.hub.{fst}
+
+main =
+  println (fst (1, 2))
+  println (map fst [(1, 2)])

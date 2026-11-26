@@ -29,6 +29,7 @@ import frontend.ast.{
   Variant(..),
   Decl(..),
   ExternDecl(..),
+  Ns(..),
 }
 import list.{head, last}
 import support.ordmap.{
@@ -50,8 +51,10 @@ import support.util.{
   joinDot,
   filterList,
   dedup,
+  dedupBy,
   isEmptyL,
   isNonEmptyL,
+  lenKey,
   selfBinding,
 }
 
@@ -293,12 +296,10 @@ public export data ModuleExports = ModuleExports {
   -- the exported name is the declared name.
   expTypeOrigins : List (String, String),
   expCtorOrigins : List (String, String),
-  -- (value name, (DECLARING module, the name it is declared under there)) for
-  -- every exported value, interface methods included.  The pair is the
-  -- declaration's identity: an importer that reaches one declaration through
-  -- two paths sees one value, not two.  The declared name is part of it
-  -- because a member alias (`export import m.{a as b}`) re-exports `a` as `b`.
-  expValueOrigins : List (String, (String, String)),
+  -- (value name, declaration) for every exported value, interface methods
+  -- included, and for a name that denotes several declarations, one row each.
+  -- A name the module declares itself has only its own rows (`ownSettled`).
+  expValueOrigins : List (String, ValueDecl),
   expEffects : List String,  -- exported effect labels (Phase 146)
   -- (label, DECLARING module) for every exported label, the identity an
   -- importer's rows are stamped with and the provenance its ambiguity check
@@ -505,6 +506,22 @@ expandMemberNames exp (m@(UseMember name True loc _))
     Some ctors => (name, useMemberLocal m, loc) :: map (c => (c, c, loc)) ctors
     None => [(name, useMemberLocal m, loc)]
 
+-- A value declaration as an export surface carries it: the declaring module,
+-- the name it is declared under there, and whether it is a plain value
+-- (`NsValue`) or an interface method (`NsMethod`), no other `Ns`.  The module
+-- and name are its identity: an importer that reaches one declaration through
+-- two paths sees one value, not two.  The declared name is part of it because
+-- the local name a row is keyed under can differ from it: an importer's alias
+-- (`import hub.{pick as pk}`) binds `pk` to the declaration `pick`.  A
+-- re-export never renames.  The namespace is set by the declaring module's own
+-- surface and no hop changes it, so a method re-exported without its
+-- interface is still a method.
+public export data ValueDecl = ValueDecl {
+  vdModule : String,
+  vdName : String,
+  vdNs : Ns,
+} deriving (Eq, Debug)
+
 -- ── core's export surface ──────────────────────────────────────────────────
 -- The prelude, viewed as a ModuleExports, so a `core` use-path can be resolved
 -- and VALIDATED exactly like any other module's (see overPubUse / coreUseErrors).
@@ -537,8 +554,7 @@ coreExports preludeDecls = indexExports
     expIfaceOrigins = map (i => (fst i, "core")) (interfaceList preludeDecls),
     expTypeOrigins = map (n => (n, "core")) (dataRecordNames preludeDecls),
     expCtorOrigins = map (n => (n, "core")) (ctorNames preludeDecls),
-    expValueOrigins =
-      map (n => (n, ("core", n))) (preludeValueNames preludeDecls),
+    expValueOrigins = coreValueRows preludeDecls,
     expEffects = effectNames preludeDecls,
     expEffectOrigins = map (n => (n, "core")) (effectNames preludeDecls),
     expAbstractCtors = [],
@@ -549,6 +565,14 @@ coreExports preludeDecls = indexExports
     typeSet = omEmpty,
     ifaceSet = omEmpty,
   }
+
+-- The prelude's own value rows: a name an interface of the prelude declares is
+-- a method, any other a value.
+coreValueRows : List Decl -> List (String, ValueDecl)
+coreValueRows preludeDecls =
+  let methods = omFromNames (flatMap snd (interfaceList preludeDecls)) omEmpty
+  let nsOf n = if omHasKey n methods then NsMethod else NsValue
+  map (n => ownValueRow "core" (nsOf n) n) (preludeValueNames preludeDecls)
 
 -- type → its ctors, ignoring visibility (`nsTypeCtors`' vis-filtered direct rule
 -- is for a real module's public surface; the prelude has no private names).  Feeds
@@ -805,10 +829,10 @@ carriedOriginsFrom path src origins =
   let carried = omFromNames (reexportOrigins path src) omEmpty
   filterList (o => omHasKey (fst o) carried) origins
 
--- The identity-carrying twin of `nsValues`: each carried value keeps the
+-- The identity-carrying twin of `nsValues`: each carried value keeps every
 -- declaration it names in the source module, under the local name this hop
--- re-exports it as.  Same carriage as `carriedValuesFrom`, pair for name.
-nsValueOrigins : ExpNs (String, (String, String))
+-- re-exports it as.  Same carriage as `carriedValuesFrom`, rows for name.
+nsValueOrigins : ExpNs (String, ValueDecl)
 nsValueOrigins = ExpNs {
   nsGet = exp => exp.expValueOrigins,
   nsDirectOf = _ => [],
@@ -818,33 +842,42 @@ nsValueOrigins = ExpNs {
 
 carriedValueOriginsFrom : ModuleExports ->
   List (String, String) ->
-  List (String, (String, String))
+  List (String, ValueDecl)
 carriedValueOriginsFrom src bindings =
-  let decls = valueDeclsOf src
+  let decls = valueDeclsByName src
   let values = omFromNames src.expValues omEmpty
-  map
-      ((o, l) => (l, valueDeclOf src decls o))
-      (filterList (b => omHasKey (fst b) values) bindings)
-    ++ map
-      (m => (m, valueDeclOf src decls m))
-      (carriedIfaceVals src (map fst bindings))
+  let rowsOf origin local =
+    map (d => (local, d)) (optionOr [] (omLookup origin decls))
+  -- An interface carries its own method, not a value that shares its spelling.
+  let methodRowsOf owner m =
+    filterList
+      ((_, d) => d.vdNs == NsMethod && d.vdModule == owner)
+      (rowsOf m m)
+  -- A name a wildcard source exports once per path would otherwise multiply
+  -- its rows at every hop of a chain.
+  dedupBy
+    valueRowKey
+    (flatMap
+        ((o, l) => rowsOf o l)
+        (filterList (b => omHasKey (fst b) values) bindings)
+      ++ flatMap
+        ((owner, m) => methodRowsOf owner m)
+        (carriedIfaceMethods src (map fst bindings)))
 
--- A module's exported values keyed by name, first entry winning: its own
--- declarations precede everything its re-exports carry.
-export
-valueDeclsOf : ModuleExports -> OrdMap (String, String)
-valueDeclsOf exp = omFromPairs (reverseL exp.expValueOrigins) omEmpty
+valueRowKey : (String, ValueDecl) -> String
+valueRowKey (local, d) = lenKey local ++ lenKey d.vdModule ++ lenKey d.vdName
 
--- The declaration an exported value name denotes.  A name with no recorded
--- origin is taken to be declared by the module that exports it.
+-- Every distinct declaration each exported value name denotes, in surface
+-- order: a hub that re-exports two declarations under one name keeps both.
 export
-valueDeclOf : ModuleExports ->
-  OrdMap (String, String) ->
-  String ->
-  (String, String)
-valueDeclOf exp decls n = match omLookup n decls
-  Some d => d
-  None => (exp.modId, n)
+valueDeclsByName : ModuleExports -> OrdMap (List ValueDecl)
+valueDeclsByName exp =
+  fold
+    (m (n, d) => match omLookup n m
+      Some ds => if any (== d) ds then m else omInsert n (ds ++ [d]) m
+      None => omInsert n [d] m)
+    omEmpty
+    exp.expValueOrigins
 
 -- exported effect labels (Phase 146).  A hop carries a label by the same
 -- binding rule as every other namespace: a wildcard carries every exported
@@ -1107,8 +1140,10 @@ buildSurface view coreExp known modId prog ifaceVals =
     expTypeOrigins = originsOf types nsTypeOrigins,
     expCtorOrigins = originsOf ctors nsCtorOrigins,
     expValueOrigins =
-      map (n => (n, (modId, n))) (values ++ ifaceVals)
-        ++ carried nsValueOrigins,
+      ownSettled
+        (map (ownValueRow modId NsValue) values
+          ++ map (ownValueRow modId NsMethod) ifaceVals)
+        (carried nsValueOrigins),
     expEffects = effects ++ carried nsEffects,
     expEffectOrigins = originsOf effects nsEffectOrigins,
     expNewtypeCtors = directUnder view nsNewtypeCtors prog,
@@ -1119,6 +1154,31 @@ buildSurface view coreExp known modId prog ifaceVals =
     typeSet = omEmpty,
     ifaceSet = omEmpty,
   }
+
+ownValueRow : String -> Ns -> String -> (String, ValueDecl)
+ownValueRow modId ns n =
+  (n, ValueDecl { vdModule = modId, vdName = n, vdNs = ns })
+
+-- A module's own value rows, then the carried rows of every name it does not
+-- declare itself.  Its own declaration settles a name: what the module carries
+-- under that spelling is not part of its surface, so the next hop cannot see
+-- an ambiguity the module itself does not have (`T-AMBIGUOUS-REEXPORT` in
+-- `compiler/DIAGNOSTIC-CODES-DESIGN.md`).  A carried interface method survives
+-- an own interface method of the same spelling: the typechecker's method
+-- tables keep both and pick by type, so dropping the carried one here would
+-- let an importer's bare occurrence resolve and then dispatch to it.
+ownSettled : List (String, ValueDecl) ->
+  List (String, ValueDecl) ->
+  List (String, ValueDecl)
+ownSettled own carried =
+  let declared = omFromNames (map fst own) omEmpty
+  let ownMethods =
+    omFromNames
+      (map fst (filterList ((_, d) => d.vdNs == NsMethod) own))
+      omEmpty
+  let settled (n, d) =
+    omHasKey n declared && not (d.vdNs == NsMethod && omHasKey n ownMethods)
+  own ++ filterList (r => not (settled r)) carried
 
 export
 pubIfaceMethodSets : List Decl -> List (List String)
@@ -1133,8 +1193,8 @@ pubIfaceMethodSets (_ :: rest) = pubIfaceMethodSets rest
 -- here — they were already reported when the module imported them).
 -- (ORIGIN, LOCAL) per re-exported name.  The origin is what the SOURCE module exports
 -- (so it is what the membership guards below must test); the local is
--- the name THIS module re-exports it under.  They differ only for a member alias
--- (`export import m.{a as b}` re-exports m's `a` as `b`).
+-- the name THIS module re-exports it under.  A re-export cannot rename
+-- (`export import m.{a as b}` is a parse error), so the two are equal here.
 --
 -- A whole-module alias is absent on purpose: `export import m as A` is rejected in the
 -- parser.  Re-exporting `A.f` would export a name no importer could write without
@@ -1210,13 +1270,22 @@ carriedValuesFrom src bindings =
 -- grow with re-export depth, and the value set only when an interface is
 -- carried at all.
 carriedIfaceVals : ModuleExports -> List String -> List String
-carriedIfaceVals src origins =
+carriedIfaceVals src origins = map snd (carriedIfaceMethods src origins)
+
+-- `carriedIfaceVals` with the module that declares each method's interface.
+-- An interface the source lists without an origin is the source's own.
+carriedIfaceMethods : ModuleExports -> List String -> List (String, String)
+carriedIfaceMethods src origins =
   match filterInSet (omFromNames src.expInterfaces omEmpty) origins
     [] => []
     carried =>
       let values = omFromNames src.expValues omEmpty
+      let owners = omFromPairs (reverseL src.expIfaceOrigins) omEmpty
       flatMap
-        (n => filterInSet values (ifaceMethodsOf n src.expIfaceMethods))
+        (i =>
+          map
+            (m => (optionOr src.modId (omLookup i owners), m))
+            (filterInSet values (ifaceMethodsOf i src.expIfaceMethods)))
         carried
 
 -- `nsTypeCtors`' carriage rule, given the hop's re-exported origins.

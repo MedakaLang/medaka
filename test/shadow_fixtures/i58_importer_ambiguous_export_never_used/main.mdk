@@ -1,0 +1,4 @@
+-- L3 (#3793): the control; an ambiguously re-exported name that is never used is never ambiguous
+import lib.hub.*
+
+main = println 2

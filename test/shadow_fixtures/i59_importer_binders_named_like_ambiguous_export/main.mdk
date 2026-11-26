@@ -1,0 +1,37 @@
+-- L2 rung 1, L3 last sentence (#3793): every kind of local binder (clause parameter, where,
+-- let, lambda parameter, match arm, guard pattern, do bind) named like an ambiguously
+-- re-exported name is a binder, not an occurrence of the import
+import lib.hub.*
+
+viaParam g = g + 1
+
+viaWhere x = x + g
+  where
+    g = 2
+
+viaLet x =
+  let g = x * 2
+  g + 1
+
+viaLambda = map (g => g + 3) [1, 2]
+
+viaArm x = match x
+  Some g => g + 4
+  None => 0
+
+viaGuard x
+  | (Some g) <- x = g + 5
+  | True = 0
+
+viaDo = do
+  g <- Some 6
+  pure (g + 6)
+
+main =
+  println (viaParam 1)
+  println (viaWhere 1)
+  println (viaLet 1)
+  println viaLambda
+  println (viaArm (Some 1))
+  println (viaGuard (Some 1))
+  println viaDo

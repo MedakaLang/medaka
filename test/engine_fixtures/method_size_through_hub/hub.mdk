@@ -1,0 +1,2 @@
+-- Re-exports the method by name, without its interface.
+export import method_size_through_hub.ifc.{size, Box}

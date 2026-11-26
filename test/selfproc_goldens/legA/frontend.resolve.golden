@@ -160,6 +160,7 @@ findDups : List String -> List String -> List String
 findDupsGo : Map String Unit -> List String -> List String
 firstBindLoc : List LetBind -> Option Loc
 firstClauseLoc : List FunClause -> Option Loc
+firstDeclaringIface : String -> List (String, List String) -> Option String
 firstExprLoc : Expr -> Option Loc
 firstLocList : List Expr -> Option Loc
 firstStmtLoc : List DoStmt -> Option Loc

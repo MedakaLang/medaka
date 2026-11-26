@@ -1,0 +1,7 @@
+-- `pick` reaches this module through a hub that re-exports only its interface
+-- `Pick`.  A wildcard import binds every method of every exported interface
+-- (docs/spec/SHADOW-SEMANTICS.md L2 rung 4), so the bare `pick` is the method
+-- (L5) and every engine dispatches it at `Int`: pick 5 = 5 + 1000 = 1005.
+import method_by_interface_through_hub.hub.*
+
+main = println (pick 5)

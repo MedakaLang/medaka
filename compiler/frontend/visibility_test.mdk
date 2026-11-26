@@ -6,12 +6,14 @@
 -- they come from, including the binders of an exported `let rec` group.  Each row
 -- parses a small module and reads the facet directly.  The per-namespace carriage
 -- rules over `export import` hops are exercised through `resolve_test` and the
--- module fixtures, not here.
+-- module fixtures, except the value rows', which a property over hub chains
+-- checks here.
 
 import test.{expectSatisfies, Expectation, expectEach, expectEqual}
 import frontend.ast.{
   Decl(..),
   Loc(..),
+  Ns(..),
   UseMember(..),
   UsePath(..),
   useMemberLocal,
@@ -21,6 +23,7 @@ import frontend.parser.{parse}
 import frontend.visibility.{
   ExportView(..),
   ModuleExports,
+  ValueDecl(..),
   buildExportsWith,
   coreExports,
   declExportsCtors,
@@ -34,11 +37,13 @@ import frontend.visibility.{
   nsTypes,
   nsValues,
   privilegedCarry,
+  pubIfaceMethodSets,
   typeCtorsOf,
   useModId,
   viewOf,
 }
-import support.ordmap.{OrdMap, omEmpty, omInsert}
+import list.{drop, take, zipWith}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 
 declsOf : String -> List Decl
 declsOf src = desugar (parse src)
@@ -431,3 +436,153 @@ aliasMethodImport : Decl -> List Decl
 aliasMethodImport (DUse _ (UseAlias quals _) loc) =
   [DUse False (UseGroup quals [member "foo"]) loc]
 aliasMethodImport _ = []
+
+-- ── value rows across a chain of hubs ──────────────────────────────────────
+
+-- Two declarations of `foo`: a value of `pa` and a method of `pb`'s interface.
+fooDecls : List ValueDecl
+fooDecls = [
+  ValueDecl { vdModule = "pa", vdName = "foo", vdNs = NsValue },
+  ValueDecl { vdModule = "pb", vdName = "foo", vdNs = NsMethod },
+]
+
+valueSrc : String
+valueSrc = """
+export
+foo : Int
+foo = 1
+"""
+
+ifaceSrc : String
+ifaceSrc = """
+export interface Foo a where
+  foo : a -> Int
+"""
+
+-- A hop re-exporting `foo` from [mid], by wildcard or by a member list.
+hopLine : String -> Bool -> String
+hopLine mid wild =
+  if wild then
+    "export import " ++ mid ++ ".*\n"
+  else
+    "export import " ++ mid ++ ".{foo}\n"
+
+-- `h1` re-exports both declarations, `pa`'s first when [paFirst]; each later
+-- hub re-exports the one before.  [wilds] holds each hub's hop form, in order.
+chainSources : Bool -> List Bool -> List (String, String)
+chainSources paFirst wilds =
+  let firstWild = match wilds
+    w :: _ => w
+    [] => False
+  let paLine = hopLine "pa" firstWild
+  let pbLine = hopLine "pb" firstWild
+  let later =
+    zipWith
+      (i w => ("h" ++ intToString i, hopLine ("h" ++ intToString (i - 1)) w))
+      [2..=length wilds]
+      (drop 1 wilds)
+  [
+      ("pa", valueSrc),
+      ("pb", ifaceSrc),
+      ("h1", if paFirst then paLine ++ pbLine else pbLine ++ paLine),
+    ]
+    ++ later
+
+-- `h1` carries both declarations; `h2` names only the interface `Foo` of `h1`;
+-- each later hub re-exports the one before, by the hop form [wilds] gives it.
+ifaceHopSources : Bool -> List Bool -> List (String, String)
+ifaceHopSources paFirst wilds =
+  let later =
+    zipWith
+      (i w => ("h" ++ intToString i, hopLine ("h" ++ intToString (i - 1)) w))
+      [3..=2 + length wilds]
+      wilds
+  chainSources paFirst [True] ++ [("h2", "export import h1.{Foo}\n")] ++ later
+
+-- The surfaces of [mods], each built after the ones before it, with every
+-- exported interface's methods bound as values.
+chainKnown : List (String, String) -> OrdMap ModuleExports
+chainKnown mods =
+  fold
+    (known (mid, src) =>
+      let ds = declsOf src
+      omInsert
+        mid
+        (buildExportsWith
+          (coreExports [])
+          known
+          mid
+          ds
+          (flatMap identity (pubIfaceMethodSets ds)))
+        known)
+    omEmpty
+    mods
+
+-- The declarations module [mid] carries `foo` as.
+fooRowsAt : OrdMap ModuleExports -> String -> List ValueDecl
+fooRowsAt known mid = match omLookup mid known
+  Some exp => map snd (filter (r => fst r == "foo") exp.expValueOrigins)
+  None => []
+
+sameSet : List ValueDecl -> List ValueDecl -> Bool
+sameSet xs ys = all (x => elem x ys) xs && all (y => elem y xs) ys
+
+prop "a chain of one to four hubs carries every declaration of a name with its namespace" (n : Int) (paFirst : Bool) (forms : List Bool) =
+  let hops = 1 + (n % 4 + 4) % 4
+  let wilds = take hops (forms ++ [False, True, False, True])
+  let known = chainKnown (chainSources paFirst wilds)
+  let firstRows = fooRowsAt known "h1"
+  sameSet firstRows fooDecls
+    && sameSet (fooRowsAt known ("h" ++ intToString hops)) firstRows
+
+prop "a hop naming only an interface carries its method and no value of that spelling, through later hubs" (n : Int) (paFirst : Bool) (forms : List Bool) =
+  let extra = (n % 4 + 4) % 4
+  let wilds = take extra (forms ++ [False, True, False])
+  let known = chainKnown (ifaceHopSources paFirst wilds)
+  let firstRows = fooRowsAt known "h2"
+  sameSet firstRows (drop 1 fooDecls)
+    && sameSet (fooRowsAt known ("h" ++ intToString (2 + extra))) firstRows
+
+-- ── a hub's own declaration settles the name ───────────────────────────────
+
+-- `foo` declared as an interface method, beside `valueSrc`'s value.
+ownIfaceSrc : String
+ownIfaceSrc = """
+export interface Own a where
+  foo : a -> Int
+"""
+
+-- `h1` re-exports both declarations of `foo` by wildcard, each later hub the
+-- one before, up to `h<hops>`.  Hub `h<at>` also declares `foo` itself (a
+-- method when [asMethod]), before its carriage line when [ownFirst]; `at = 0`
+-- declares it nowhere.
+settleSources : Int -> Int -> Bool -> Bool -> List (String, String)
+settleSources hops at asMethod ownFirst =
+  let own = if asMethod then ownIfaceSrc else valueSrc
+  let carriage i =
+    if i == 1 then
+      hopLine "pa" True ++ hopLine "pb" True
+    else
+      hopLine ("h" ++ intToString (i - 1)) True
+  let hub i =
+    let lines = carriage i
+    let src =
+      if i /= at then lines else if ownFirst then own ++ lines else lines ++ own
+    ("h" ++ intToString i, src)
+  [("pa", valueSrc), ("pb", ifaceSrc)] ++ map hub [1..=hops]
+
+prop "a hub that declares a name carries its own row and no carried value of it, nor a carried method when its own row is a value, and so does every later hub; every other hub carries every declaration" (n : Int) (k : Int) (own : Bool) (asMethod : Bool) (ownFirst : Bool) =
+  let hops = 1 + (n % 3 + 3) % 3
+  let at = if own then 1 + (k % hops + hops) % hops else 0
+  let known = chainKnown (settleSources hops at asMethod ownFirst)
+  let ownDecl = ValueDecl {
+    vdModule = "h" ++ intToString at,
+    vdName = "foo",
+    vdNs = if asMethod then NsMethod else NsValue,
+  }
+  let pbMethod = ValueDecl { vdModule = "pb", vdName = "foo", vdNs = NsMethod }
+  let settled = if asMethod then [ownDecl, pbMethod] else [ownDecl]
+  let expected i = if at > 0 && i >= at then settled else fooDecls
+  all
+    (i => sameSet (fooRowsAt known ("h" ++ intToString i)) (expected i))
+    [1..=hops]

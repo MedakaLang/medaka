@@ -1,0 +1,6 @@
+-- L3: `lib.hub` declares the method `pick` of its interface `Mine` and
+-- re-exports the method `pick` of `Pick`; two methods of one spelling are two
+-- declarations, so the occurrence is a located ambiguity on every verb
+import lib.hub.*
+
+main = println (pick 5)

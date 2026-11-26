@@ -315,194 +315,15 @@ THRESH="${IR_THRESH:-3.0}"
 # Both halves are required. A ledger with only a ceiling is a skip-list: it can
 # never notice that the thing it excuses has been repaired, so the row outlives
 # the defect and the shape is never graded again.
-KNOWN_SUPERLINEAR="scoperefs"
+KNOWN_SUPERLINEAR=""
 
-# scoperefs — LEDGERED BECAUSE IT IS A LIVE, UNFIXED QUADRATIC: #2172.
-#
-# 🚨 Read this before touching the band. THIS ROW EXCUSES AN OPEN DEFECT; it
-# does NOT excuse a cost that is correct by construction. An earlier version of
-# this comment claimed the opposite — that #1031's OrdMap-backed scan made the
-# shape "O(n log n) BY CONSTRUCTION", so the creeping ratio was expected. That
-# justification is FALSE and it would have told the next reader there was
-# nothing here to investigate. It was refuted by measuring a fourth point:
-#
-#   N =  3000   net 1.20103e10
-#   N =  6000   net 3.48573e10    r = 2.903
-#   N = 12000   net 1.10136e11    r = 3.159    <- this gate's shipped r2
-#   N = 24000   net 3.78602e11    r = 3.438    (IR_SCOPEREFS_N=6000)
-#
-# A clean n*log n gives 2*ln(2n)/ln(n) = 2.173 -> 2.159 -> 2.147 over that band:
-# just above 2, and FALLING. Measured is 2.903 -> 3.159 -> 3.438: RISING, with
-# an implied exponent log2(r) of 1.537 -> 1.660 -> 1.782, climbing toward 2.
-# Fitting net = a*N + b*N^2 to the top two points gives a/b ~= 4695 and predicts
-# the fourth ratio at 3.467 vs 3.438 measured (0.8% error); the n*log n model is
-# off by ~60% on the same data. On that fit the N^2 term is already ~72% of net
-# Ir at this gate's own N=12000. The residual is NOT the OrdMap probe — a
-# quadratic term dominates the band. Tracked as #2172.
-#
-# ── #2172's FIRST DISCRIMINATOR HAS BEEN RUN, AND IT IS NEGATIVE (#2160 phase 2,
-# 2026-08-28, this box; posted to #2172). The suspicion was that this shape emits
-# its tail as ONE source line of ~7*N chars, making it the #2044 line-rescan
-# family rather than #1031's scope scan. Re-generating the identical program with
-# the tail SPLIT across many short lines (same tokens, same bindings, ~N extra
-# lines) moves nothing:
-#
-#   gen_scoperefs        floor=1816309817  N=3000 net=12011775893  N=6000 net=34873473287  r=2.903
-#   gen_scoperefs_split  floor=1817035195  N=3000 net=12041588253  N=6000 net=34915351133  r=2.900
-#
-# 0.25% apart on net Ir and 0.1% on the ratio. Line length is NOT the variable,
-# so BOTH line-shaped explanations die at once and the residual is unlocalised.
-# Do not re-run this discriminator; the next step is per-stage attribution, which
-# needs a `scoperefs` shape in test/diff_compiler_stage_ir_scaling.sh (there is
-# none today).
-#
-# ⚠️ CEIL IS A PER-BAND NUMBER, valid only at this gate's SCOPEREFS_N=3000. At
-# IR_SCOPEREFS_N=6000 the SAME tree reads r2=3.438 and this row correctly
-# reports "** KNOWN-SUPERLINEAR, AND GOT WORSE **". That is the band moving, not
-# a regression — unavoidable for a shape whose ratio climbs with N. Move the N
-# and you must re-derive the ceiling.
-#
-# The band is derived from MEASURED VARIANCE, not from the value it bounds
-# (#2160 rule 3). Three back-to-back full runs of this gate on this box against
-# one binary, 2026-08-28:
-#
-#   scoperefs net Ir at N=12000: 110133423361 / 110133008756 / 110133139932
-#     -> relative spread 3.8e-6, and every r1/r2 the gate printed was identical
-#        to all 3 printed decimals across all three runs (r1=2.900 r2=3.159).
-#
-# Run-to-run variance on this instrument is therefore ~0 and cannot set a useful
-# margin on its own. The real drift source is a constant-factor shift from an
-# unrelated compiler change; its scale is visible in the spread of the five FLAT
-# shapes' r2 in the same runs (2.056 / 2.061 / 2.065 / 2.073 / 2.119 — 3.1%
-# end to end). CEIL is set one such drift-width above the observed 3.159:
-#
-#   3.159 * 1.031 = 3.257  ->  3.26
-#
-# which still fails #2063's partial-#2044 reading (r2=3.392) and every reading
-# worse than it. FIXED sits between the flat shapes' ~2.07 and the ledgered
-# 3.159, far enough above the former that ordinary drift cannot trip it:
-#
-# ── 2026-08-31 re-derivation (sprint felt-latency #2270, packet
-# F2-scoperefs-ceiling-rederive, issue #2326). The sprint's own real win —
-# removing an input-size-proportional redundant reparse cost — lowered
-# absolute scoperefs Ir at every N (net Ir strictly decreased end to end), but
-# lowered it proportionally MORE at N=6000 than at N=12000, which mechanically
-# RAISED r2 even though nothing on the scoperefs code path (#1031/#2172)
-# changed: zero scoperefs-adjacent lines touched this sprint. Baselines:
-#   old (pre-existing, this comment)           r2=3.159
-#   pre-sprint main tip b35268c0 (fresh measure) r2=3.091  PASS (< 3.26)
-#   sprint head 57e8b8dc (fresh measure, CI x2)  r2=3.300
-#   this packet's own fresh re-measure           r1=3.066 r2=3.298
-# Re-deriving by this file's OWN documented method (same 1.031 drift-width
-# multiplier as above, unchanged): 3.300 * 1.031 = 3.4023 -> 3.41 (the
-# packet's number); this packet's own fresh 3.298 gives 3.298 * 1.031 =
-# 3.400 -> 3.41, identical after rounding. KNOWN_FIXED_scoperefs is
-# unchanged: 2.60 still sits between the flat shapes' ~2.07 and the new
-# 3.30-3.41 ledgered band, same as before.
-#
-# ── 🚨 2026-08-31 REVERT MEASUREMENT (sprint hold-the-gains, S-2, #2331 Case 1).
-# READ THIS BEFORE YOU TRUST THIS CEILING TO CATCH ANYTHING.
-#
-# Every derivation above this line sets CEIL as a MARGIN OVER THE CURRENT READING
-# and never once measured what the DEFECT reads. #2331 asked for that measurement.
-# It has now been made ONCE, with a SYNTHETIC proxy, and THAT PROXY does not
-# discriminate at this band. Read the 2026-08-31 CORRECTION at the end of this
-# block before taking that as a verdict on #1031 itself: a second, stronger
-# reading of the same question already sits in this file and points the other way.
-#
-# METHOD — synthetic reintroduction, not a true revert. `git apply -R` of
-# 54f54bef6's resolve.mdk + typecheck.mdk hunks does not apply (four sprints of
-# later work sit on both files; --3way applies only WITH CONFLICTS), so the
-# pre-#1031 List-as-a-set shape was PLANTED at the two sites of that commit that
-# `check` actually reaches — `ir_of` runs `medaka check`, so private_mangle /
-# llvm_emit / wasm_emit and b32b083f8's emit_support fifth site are all off the
-# measured path:
-#   resolve.mdk    stampExpr's local scope (`StampEnv`'s second `OrdMap NameRef`)
-#                  -> List (String, NameRef); `stampLookup`'s omLookup ->
-#                  lookupAssoc; `insertBinders`' omInsert -> cons-prepend (later
-#                  name still wins — same shadowing).
-#   typecheck.mdk  rewriteArgScoped's `bound` OrdMap Unit -> List String;
-#                  boundInsert -> `ns ++ b`; the four `omHasKey n bound` probes ->
-#                  `contains n bound`. rp/an/dn stay indexed (#2189, a different fix).
-# Built, smoke-tested, measured, reverted. Both arms, same box, same day:
-#
-#   FIXED (this tree)               r1=3.066  r2=3.300
-#   #1031 REINTRODUCED (synthetic)  r1=3.186  r2=3.356    <- and it PASSES at 3.41
-#
-# THE PROXY'S SEPARATION IS 1.7% (3.356 / 3.300). For the ceiling to tell THESE TWO
-# ARMS apart it would have to sit in 3.300 < CEIL < 3.356. That window is NARROWER
-# than the 3.1% constant-factor drift width this very comment derives above, and
-# narrower than the drift this row has actually shown across trees (3.159 -> 3.091
-# -> 3.300 over three sprints, ~3.3%, every step from an UNRELATED compiler change —
-# felt-latency alone moved it 6.8%, four times the whole window). A ceiling inside
-# THAT window is a false-red generator that gets "repaired" by raising the ceiling,
-# which is the exact drift loop #2331 exists to stop.
-#
-# ── 🚨 2026-08-31 CORRECTION (sprint hold-the-gains, F-1; end-of-sprint review
-# finding S2-1). THE PARAGRAPH ABOVE MEASURES THE PROXY, NOT #1031. As first
-# written this block concluded flatly that "this row does not discriminate a #1031
-# reintroduction at this band". That reaches past its evidence, because a SECOND,
-# STRONGER reading of the same question is already recorded in this file, at this
-# same band, and it points the other way.
-#
-# THE OTHER READING is the TRUE, full-strength pre-#1031 revert kept at
-# SCOPEREFS_N below (grep 'base (pre-fix)'). It is real pre-fix code, not a plant,
-# and both arms come from one run of this same shape at N=3000/6000/12000:
-#
-#   TRUE PRE-FIX  (54f54bef6 base, 2026-08-27)  r1=3.118  r2=3.308
-#   TRUE POST-FIX (54f54bef6 head, same run)    r1=2.896  r2=3.161
-#
-#   separation = 3.308 / 3.161 = +4.65% on r2  (+4.72% against the 3.159 this file
-#   records from its own later 2026-08-28 re-measure of the head arm) — i.e. ~2.7x
-#   the synthetic's 1.70%.
-#
-# Carry that proportional separation onto today's fixed reading and it lands ABOVE
-# the shipped ceiling:  3.300 * 1.0465 = 3.4535  (this packet's fresh 3.298 gives
-# 3.4514). ON THE TRUE-STRENGTH NUMBER, 3.41 PLAUSIBLY WOULD CATCH A FULL
-# REINTRODUCTION. That is the opposite of what this block originally asserted.
-#
-# WHY THE TWO DISAGREE, as far as it is established. The synthetic reproduces the
-# pre-fix ASYMPTOTICS but not the pre-fix CODE: it plants a FLAT cons list
-# (`List (String, Int)`, one `lookupAssoc` scan) where the real pre-fix
-# `lookupBindId` walked a `List BScope` — and on THIS shape, where every `let` is
-# its own ELet (`stampLet` cons'd `zeroFrame [x_i] :: env`), that was N SINGLETON
-# frames: a constructor dispatch plus a nested `lookupAssoc` call PER ELEMENT
-# WALKED. Same O(depth) per lookup, materially larger constant. The ~2.7x gap is
-# consistent with that; it is not attributed beyond it.
-#   ⚠️ It is NOT explained by a missing second quadratic term. The only other
-#   pre-fix append is `paramZeroFrames pats ++ env` in stampExpr's ELam arm and
-#   stampClause — and `++` copies its LEFT operand only (runtime/medaka_rt.c
-#   `mdk_list_append` walks `xs`, shares `ys`), so it is O(#params), not O(|env|);
-#   this shape has no lambdas and no multi-clause let-group binders anyway.
-#
-# ⚠️ AND NEITHER NUMBER SETTLES THE QUESTION. The true revert is CROSS-TREE — a
-# different commit, four sprints and an unrelated 6.8% constant-factor shift ago —
-# so transposing its percentage onto today's reading is exactly the move this file
-# refuses when someone else makes it. The synthetic is same-box/same-day but is a
-# proxy of unmeasured fidelity. #1031's TRUE severity has NOT been re-measured on
-# today's tree.
-#
-# ⇒ WHAT IS HONEST TO SAY, and what this block now says: the synthetic
-# reintroduction measured here does not discriminate at this band; a stronger
-# cross-tree signal suggests 3.41 plausibly might; the question is OPEN. Do not
-# read a green `scoperefs` as PROOF that #1031 has not been reintroduced — and do
-# not read this block as proof that the row is blind to it either. Only the first
-# of those two claims was ever supported.
-#
-# ⇒ 3.41 IS NOT RAISED AND NOT LOWERED, on either number. Raising it on the
-# synthetic is the drift loop #2331 exists to stop; lowering it into a 1.7% window
-# is a false-red generator. What this row CERTAINLY bounds is THE LEDGERED #2172
-# COST GETTING WORSE.
-#
-# THE LEVER IS THE BAND — AND NOW ALSO THE FIDELITY OF THE REVERTED ARM. Ratios
-# climb with N on a quadratic row, so a wider band separates the arms; at
-# IR_SCOPEREFS_N=6000 this tree already reads 3.438 where 3000 reads 3.30.
-# Measuring BOTH arms at 6000/12000/24000 is ~4x this run and was past S-2's
-# foreground budget. #2331 stays OPEN for that AND for a FAITHFUL same-tree
-# reintroduction (restore the pre-fix `List BScope` frame list in stampExpr,
-# not a flat list), so the answer stops depending on a cross-tree percentage. Do NOT
-# discharge #2331 by moving this number.
-KNOWN_CEIL_scoperefs="${KNOWN_CEIL_scoperefs:-3.41}";  KNOWN_FIXED_scoperefs="${KNOWN_FIXED_scoperefs:-2.60}"
+# `scoperefs` is graded against IR_THRESH like every other shape: its row left the
+# ledger because the cost it excused (#2172) is gone from this shape. `declRefNames`
+# (compiler/types/tc_groups.mdk) collects only free references (`freeEVars`), so the
+# tail's bound names do not enter its result. Reverting only that walk's `DFunDef` arm to the binder-blind `allEVars` reads
+# r2=3.21 here, over IR_THRESH, so the plain rule catches it. A green row says this
+# shape no longer shows the quadratic at SCOPEREFS_N; it does not say #2172's cause
+# is closed. A new ledger row needs both a KNOWN_CEIL_<shape> and a KNOWN_FIXED_<shape>.
 
 # Add-only deliberate-red seam. Default empty, set NOWHERE in the tree, and it
 # can only ADD rows — it can never suppress a real one. It exists so the ledger
@@ -582,18 +403,9 @@ IR_ONLY="${IR_ONLY:-}"
 #        It may NOT stay ledgered AND ungraded.
 #      exit=1
 #
-#   5. and the real row, unmodified, reading as a DECLARED row rather than a
-#      silent pass — which is the whole of #2100:
-#      $ IR_ONLY=scoperefs sh test/diff_compiler_ir_scaling.sh
-#      known scoperefs: r1=2.900 r2=3.159 (ledgered, ceiling 3.26) — see KNOWN_SUPERLINEAR
-#      exit=0
-#      (2026-08-31: this exact reading is HISTORICAL — sprint felt-latency
-#      #2270 re-derived the ceiling to 3.41 against a new baseline r2=3.30;
-#      see KNOWN_CEIL_scoperefs's own comment above for the full derivation.
-#      A fresh run today reads e.g. "r1=3.066 r2=3.298 (ceiling 3.41)".)
-#
-# KNOWN_CEIL_scoperefs / KNOWN_FIXED_scoperefs are `:-`-defaulted for exactly arms
-# 3 and 4: a band nobody can drive past is a band nobody has tested.
+#   Arms 3 and 4 are driven entirely by the environment seam: the verdict code
+#   reads KNOWN_CEIL_<shape> / KNOWN_FIXED_<shape> with `:-`, so an injected row
+#   carries its own pair and the ledger itself may be empty.
 
 # The GC heap pin applied to every measured run (header, determinism block).
 IR_HEAP="${IR_HEAP:-2147483648}"
@@ -623,41 +435,11 @@ MANYIFACES_N="${IR_MANYIFACES_N:-100}"
 ERRS_N="${IR_ERRS_N:-400}"
 # scoperefs: a deep local scope where the tail references EVERY bound name, most
 # of them non-innermost — the #1031 shape (resolve/typecheck/mangle/emit each
-# scan a List frame-list to answer "is this name bound"). #1031's fix backed the
-# scan with an OrdMap, and the ratio still creeps with N.
+# scan a List frame-list to answer "is this name bound").
 #
-# ⚠️ DO NOT read that creep as the tree probe. This comment used to explain it as
-# "expected for a tree-backed set, not a regression"; that is FALSE — a fourth
-# measured point shows a quadratic term dominating the band (#2172, and the full
-# derivation at KNOWN_CEIL_scoperefs above). The shape is ledgered against a
-# measured ceiling because the defect is LIVE, not because the cost is correct.
-#
-# Band choice, which is a separate question. Measured on this box: the
-# pre-fix defect is invisible below ~N=2500 (both r1,r2 stay under 3.0 even with
-# the O(depth^2) scan still present — the fixed cost of a `check` on this shape's
-# giant expression dominates at smaller N) and only reads clearly red at N=3000:
-#     base (pre-fix)  r1=3.118 r2=3.308  FAIL
-#     head (post-fix) r1=2.895 r2=3.159
-#
-# ⚠️ THAT SECOND LINE WAS RECORDED HERE AS "ok", AND IT IS NOT ok ANY MORE.
-# It read green only because the verdict rule then in force required BOTH
-# doublings over threshold, and this comment argued that conjunct was "exactly
-# what keeps this from flapping on the O(log n) creep". #2100 is that argument
-# arriving as a defect report: r2=3.159 is already OVER this gate's own 3.0
-# threshold, and the row was passing on the letter of a rule imported from a
-# wall-clock gate. The rule is now r2 alone (see grade_shape) and this shape is
-# a DECLARED ledger row in KNOWN_SUPERLINEAR, graded against its own measured
-# ceiling. Re-measured on this box 2026-08-28, three runs: r1=2.900 r2=3.159,
-# identical to 3 decimals every time.
-#
-# ⚠️ #2100 IS FIXED-BUT-OPEN, and this knob is NOT what is left of it (2026-08-31,
-# sprint hold-the-gains S-2). #2100's defect was "passing only because grade_shape
-# requires BOTH r1 and r2 over threshold"; e68356238 flipped that to r2 alone AND
-# this shape became a declared KNOWN_SUPERLINEAR row graded against its own ceiling,
-# which is both of the things the issue asked for. SCOPEREFS_N was NOT widened here.
-# What IS still owed on this shape is a WIDER BAND — but for #2331, not #2100, and
-# for a different reason: see the revert measurement at KNOWN_CEIL_scoperefs, which
-# shows the ceiling cannot tell a #1031 reintroduction from this tree at N=3000.
+# Band choice: the pre-fix defect is invisible below ~N=2500 (the fixed cost of a
+# `check` on this shape's giant expression dominates at smaller N), so 3000 is the
+# smallest N whose r2 reads clearly.
 SCOPEREFS_N="${IR_SCOPEREFS_N:-3000}"
 # diagbucket — see gen_diagbucket below for the shape.
 #
@@ -1101,11 +883,9 @@ grade_shape() {
   # (every reading the old rule failed, this one also fails), which is the only
   # direction [W-QUIETER] permits.
   #
-  # ⚠️ The one shape this newly reddens is `scoperefs`, whose climb is real and
-  # documented — an OPEN quadratic, #2172; see KNOWN_CEIL_scoperefs. It
-  # is not silenced by softening the rule; it is declared in KNOWN_SUPERLINEAR
-  # above, where it is graded against its own measured ceiling AND must drain
-  # itself if it is ever fixed.
+  # A shape that climbs past IR_THRESH is declared in KNOWN_SUPERLINEAR above, where
+  # it is graded against its own measured ceiling AND must drain itself if it is
+  # ever fixed.
   over="$(awk -v y="$r2" -v t="$THRESH" 'BEGIN{print (y>t) ? "yes" : "no"}')"
 
   if is_known "$shape"; then
