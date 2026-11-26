@@ -32,7 +32,7 @@ import backend.bc_isa.{isaVersion}
 import backend.bc_validate.{validateObject}
 import backend.runtime_layout.{abiVersion}
 import backend.emit_plan.{EmitPlan}
-import backend.package_identity.{IdentityPlan, packSite}
+import backend.package_identity.{packSite}
 import backend.emit_target.{Backend(..)}
 import backend.core_validate.{
   validateForEmission, coreDefectMessage, renderExternRefusal
@@ -269,7 +269,7 @@ emitOrdinaryCall state output head args mode tail =
   -- externs and bytecode-held twins read an index into the object's sites.
   let emitArgs = match direct
     Some (name, _) => match M.get name !state.nativeSites
-      Some plan => emitManyWith (emitPackedArgument state plan)
+      Some pack => emitManyWith (emitPackedArgument state pack)
       None => emitMany state
     None => emitMany state
   -- Runtime wrappers are reserved after Core call classification. Their closed
@@ -293,14 +293,14 @@ emitOrdinaryCall state output head args mode tail =
       Ok (instruction output (if tail then 34 else 32) [length args])
 
 emitPackedArgument : EmitState ->
-  IdentityPlan ->
+  (Loc -> Int) ->
   FunctionEmit ->
   FramedNode ->
   Result EmitFault Unit
-emitPackedArgument state plan output node = match node.source
+emitPackedArgument state pack output node = match node.source
   CApp (CVar name _) [CLit (LString file), CLit (LInt line), CLit (LInt column), CLit (LInt endLine), CLit (LInt endColumn)] site if name
     == siteSentinelName => emitSiteSentinel state output node site (_ =>
-    packSite plan (Loc file line column endLine endColumn))
+    pack (Loc file line column endLine endColumn))
   _ => emitExpr state output node
 
 consValues : FunctionEmit -> Int -> Unit
@@ -810,7 +810,10 @@ emitObjectWith whole nativeNames importedKeys requirement moduleName (cp@(CProgr
             state.nativeSites :=
               fold
                 (table native =>
-                  M.set (native : NativeSelection).name identity table)
+                  M.set
+                    (native : NativeSelection).name
+                    (loc => packSite identity loc)
+                    table)
                 empty
                 natives
           let constructors =
