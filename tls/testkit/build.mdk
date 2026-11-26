@@ -108,6 +108,14 @@ export
 handshakeOf : Int -> Bytes -> Bytes
 handshakeOf msgType body = B.concat [uint8 msgType, vectorOf 3 body]
 
+{- | The body of the largest server_key_exchange of the ECDHE this client
+   accepts: the parameters of a point of 65 bytes (the uncompressed point of
+   secp256r1), then the scheme and the signature of an 8192-bit RSA key, each
+   behind its length (RFC 8422 § 5.4). -}
+export
+largestKeyExchange : Int
+largestKeyExchange = 1 + 2 + 1 + 65 + (2 + 2 + 8192 / 8)
+
 {- | A record: the content type, the legacy version, and `fragment` behind a
    two-byte length (RFC 8446 § 5.1). -}
 export

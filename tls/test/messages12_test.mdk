@@ -31,6 +31,7 @@ import bytes as B
 import test.{expectAll, expectEqual}
 import testkit.build.{
   handshakeOf,
+  largestKeyExchange,
   none,
   prefixed,
   u16s,
@@ -295,18 +296,12 @@ test "domain: a ServerKeyExchange reads one named curve, its point, a scheme and
 point65 : Bytes
 point65 = pattern 3 65
 
--- | The body bound of a ServerKeyExchange of secp256r1 and a signature as long
--- as an RSA modulus of 8192 bits: the params (1 + 2 + 1 + 65), the scheme (2),
--- the signature's length (2) and the signature (8192 / 8).
-skeBound : Int
-skeBound = 1 + 2 + 1 + 65 + 2 + 2 + 1024
-
 test "domain: a ServerKeyExchange of secp256r1 and an 8192-bit RSA signature is read, and one byte more is over the bound of its type, which is the largest point's: a ServerKeyExchange of X25519 with one byte more than that signature is read" = expectRows
   [
     (
       "the body at the bound",
       expectEqual
-        (Ok skeBound)
+        (Ok largestKeyExchange)
         (map
           (_ => B.length (skeBody 0x0017 point65 0x0804 (pattern 7 1024)))
           (readMsg
@@ -315,7 +310,12 @@ test "domain: a ServerKeyExchange of secp256r1 and an 8192-bit RSA signature is 
     (
       "one byte over the bound",
       expectEqual
-        (Err (MessageTooLarge 1 "length" (skeBound + 1) skeBound))
+        (Err
+          (MessageTooLarge
+            1
+            "length"
+            (largestKeyExchange + 1)
+            largestKeyExchange))
         (readMsg
           (handshakeOf 12 (skeBody 0x0017 point65 0x0804 (pattern 7 1025)))),
     ),

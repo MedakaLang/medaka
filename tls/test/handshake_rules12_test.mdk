@@ -66,6 +66,7 @@ import testkit.build.{
   extensionOf,
   handshakeOf,
   keyExchangeBody,
+  largestKeyExchange,
   none,
   uint16,
   uint8,
@@ -1032,13 +1033,6 @@ data Oversize = Oversize {
   overBound : Int,
 }
 
-{- | The largest ServerKeyExchange body this client reads: the parameters of
-   a point of 65 bytes (the uncompressed point of secp256r1; an X25519 point
-   has 32), then the scheme and the signature of an 8192-bit RSA key, each
-   behind its length. -}
-largestKeyExchange : Int
-largestKeyExchange = 1 + 2 + 1 + 65 + (2 + 2 + 8192 / 8)
-
 -- | The four messages of TLS 1.2 types whose body is over the bound TLS 1.2
 -- sets.
 oversize : List Oversize
@@ -1062,7 +1056,7 @@ oversize = [
     overBound = 256,
   },
   Oversize {
-    overName = "a server_key_exchange one byte over the bound of a P-256 point",
+    overName = "a body of one byte over the bound of a server_key_exchange",
     overCode = 12,
     overMessage = handshakeOf 12 (garbage (largestKeyExchange + 1)),
     overBound = largestKeyExchange,
