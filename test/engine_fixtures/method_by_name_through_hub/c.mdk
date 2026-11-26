@@ -1,0 +1,6 @@
+-- A method with no prelude twin, so only the method answers `pick`.
+export interface Pick a where
+  pick : a -> Int
+
+export impl Pick Int where
+  pick n = n + 1000

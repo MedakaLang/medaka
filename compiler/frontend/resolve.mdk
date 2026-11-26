@@ -2921,17 +2921,18 @@ addIfaceMethods iname (m :: rest) seen
 -- An interface method and a top-level binding of one name in one module, at
 -- the later declaration (`frontend/name_scope.mdk`, two declarations at the
 -- module's own rung).  Imports never enter, so the single-file path reports it
--- too.
+-- too.  The interface named is the first in source order to declare the method.
 methodValueCollisions : List Decl -> List ResError
 methodValueCollisions prog =
+  let ifaces = ownInterfaceMethods prog
   flatMap
-    (c => match (c.ncRungs, c.ncFirst, c.ncSecond)
-      ((RungOwn, RungOwn), TargetMethod _ i _, _) =>
-        [DuplicateMethodValue c.ncName i c.ncLoc]
-      ((RungOwn, RungOwn), _, TargetMethod _ i _) =>
-        [DuplicateMethodValue c.ncName i c.ncLoc]
+    (c => match (c.ncRungs, firstDeclaringIface c.ncName ifaces)
+      ((RungOwn, RungOwn), Some i) => [DuplicateMethodValue c.ncName i c.ncLoc]
       _ => [])
     (ownCollisions prog)
+
+firstDeclaringIface : String -> List (String, List String) -> Option String
+firstDeclaringIface m ifaces = map fst (find (i => contains m (snd i)) ifaces)
 
 -- `interfaceList`, made attribute-aware — see ifaceMethodCollisions for why this
 -- is a separate walk and not an arm added to `interfaceList`.

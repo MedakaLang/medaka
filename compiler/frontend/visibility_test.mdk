@@ -6,12 +6,14 @@
 -- they come from, including the binders of an exported `let rec` group.  Each row
 -- parses a small module and reads the facet directly.  The per-namespace carriage
 -- rules over `export import` hops are exercised through `resolve_test` and the
--- module fixtures, not here.
+-- module fixtures, except the value rows', which a property over hub chains
+-- checks here.
 
 import test.{expectSatisfies, Expectation, expectEach, expectEqual}
 import frontend.ast.{
   Decl(..),
   Loc(..),
+  Ns(..),
   UseMember(..),
   UsePath(..),
   useMemberLocal,
@@ -21,6 +23,7 @@ import frontend.parser.{parse}
 import frontend.visibility.{
   ExportView(..),
   ModuleExports,
+  ValueDecl(..),
   buildExportsWith,
   coreExports,
   declExportsCtors,
@@ -34,11 +37,13 @@ import frontend.visibility.{
   nsTypes,
   nsValues,
   privilegedCarry,
+  pubIfaceMethodSets,
   typeCtorsOf,
   useModId,
   viewOf,
 }
-import support.ordmap.{OrdMap, omEmpty, omInsert}
+import list.{drop, take, zipWith}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 
 declsOf : String -> List Decl
 declsOf src = desugar (parse src)
@@ -431,3 +436,77 @@ aliasMethodImport : Decl -> List Decl
 aliasMethodImport (DUse _ (UseAlias quals _) loc) =
   [DUse False (UseGroup quals [member "foo"]) loc]
 aliasMethodImport _ = []
+
+-- ── value rows across a chain of hubs ──────────────────────────────────────
+
+-- Two declarations of `foo`: a value of `pa` and a method of `pb`'s interface.
+fooDecls : List ValueDecl
+fooDecls = [
+  ValueDecl { vdModule = "pa", vdName = "foo", vdNs = NsValue },
+  ValueDecl { vdModule = "pb", vdName = "foo", vdNs = NsMethod },
+]
+
+-- A hop re-exporting `foo` from [mid], by wildcard or by a member list.
+hopLine : String -> Bool -> String
+hopLine mid wild =
+  if wild then
+    "export import " ++ mid ++ ".*\n"
+  else
+    "export import " ++ mid ++ ".{foo}\n"
+
+-- `h1` re-exports both declarations, `pa`'s first when [paFirst]; each later
+-- hub re-exports the one before.  [wilds] holds each hub's hop form, in order.
+chainSources : Bool -> List Bool -> List (String, String)
+chainSources paFirst wilds =
+  let firstWild = match wilds
+    w :: _ => w
+    [] => False
+  let paLine = hopLine "pa" firstWild
+  let pbLine = hopLine "pb" firstWild
+  let later =
+    zipWith
+      (i w => ("h" ++ intToString i, hopLine ("h" ++ intToString (i - 1)) w))
+      [2..=length wilds]
+      (drop 1 wilds)
+  [
+      ("pa", "export\nfoo : Int\nfoo = 1\n"),
+      ("pb", "export interface Foo a where\n  foo : a -> Int\n"),
+      ("h1", if paFirst then paLine ++ pbLine else pbLine ++ paLine),
+    ]
+    ++ later
+
+-- The surfaces of [mods], each built after the ones before it, with every
+-- exported interface's methods bound as values.
+chainKnown : List (String, String) -> OrdMap ModuleExports
+chainKnown mods =
+  fold
+    (known (mid, src) =>
+      let ds = declsOf src
+      omInsert
+        mid
+        (buildExportsWith
+          (coreExports [])
+          known
+          mid
+          ds
+          (flatMap identity (pubIfaceMethodSets ds)))
+        known)
+    omEmpty
+    mods
+
+-- The declarations module [mid] carries `foo` as.
+fooRowsAt : OrdMap ModuleExports -> String -> List ValueDecl
+fooRowsAt known mid = match omLookup mid known
+  Some exp => map snd (filter (r => fst r == "foo") exp.expValueOrigins)
+  None => []
+
+sameSet : List ValueDecl -> List ValueDecl -> Bool
+sameSet xs ys = all (x => elem x ys) xs && all (y => elem y xs) ys
+
+prop "a chain of one to four hubs carries every declaration of a name with its namespace" (n : Int) (paFirst : Bool) (forms : List Bool) =
+  let hops = 1 + (n % 4 + 4) % 4
+  let wilds = take hops (forms ++ [False, True, False, True])
+  let known = chainKnown (chainSources paFirst wilds)
+  let firstRows = fooRowsAt known "h1"
+  sameSet firstRows fooDecls
+    && sameSet (fooRowsAt known ("h" ++ intToString hops)) firstRows

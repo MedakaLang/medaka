@@ -11,9 +11,10 @@ carriedOriginsFrom : UsePath -> ModuleExports -> List (String, String) -> List (
 carriedPaths : ExportView -> List Decl -> List UsePath
 carriedTypeCtors : Map String Unit -> Map String Unit -> List (String, List String) -> List (String, List String)
 carriedTypeCtorsFrom : ModuleExports -> List String -> List (String, List String)
-carriedValueOriginsFrom : ModuleExports -> List (String, String) -> List (String, (String, String))
+carriedValueOriginsFrom : ModuleExports -> List (String, String) -> List (String, ValueDecl)
 carriedValuesFrom : ModuleExports -> List (String, String) -> List String
 coreExports : List Decl -> ModuleExports
+coreValueRows : List Decl -> List (String, ValueDecl)
 ctorNames : List Decl -> List String
 dataRecordNames : List Decl -> List String
 declExportsCtors : Decl -> Bool
@@ -62,9 +63,10 @@ nsNewtypeCtors : ExpNs (String, String)
 nsTypeCtors : ExpNs (String, List String)
 nsTypeOrigins : ExpNs (String, String)
 nsTypes : ExpNs String
-nsValueOrigins : ExpNs (String, (String, String))
+nsValueOrigins : ExpNs (String, ValueDecl)
 nsValues : ExpNs String
 overPubUse : ModuleExports -> Map String ModuleExports -> (UsePath -> ModuleExports -> List a) -> UsePath -> List a
+ownValueRow : String -> Ns -> String -> (String, ValueDecl)
 ownersForTypes : Map String Unit -> List (String, String) -> List (String, String)
 plainUsePaths : List Decl -> List UsePath
 preludeValueNames : List Decl -> List String
@@ -85,9 +87,9 @@ unrenamedPath : UsePath -> UsePath
 useMemberName : UseMember -> String
 useModId : UsePath -> String
 useModuleIds : List Decl -> List String
-valueDeclOf : ModuleExports -> Map String (String, String) -> String -> (String, String)
-valueDeclsOf : ModuleExports -> Map String (String, String)
+valueDeclsByName : ModuleExports -> Map String (List ValueDecl)
 valueNamesUnder : ExportView -> List Decl -> List String
+valueRowKey : (String, ValueDecl) -> String
 variantFieldOwners : Variant -> List (String, String)
 viewFor : List SiblingPair -> String -> String -> ExportView
 viewOf : Option String -> String -> ExportView

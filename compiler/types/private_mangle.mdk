@@ -142,6 +142,7 @@ import frontend.ast.{
 import frontend.ast.{SiblingPair(..)}
 import frontend.visibility.{
   ModuleExports(..),
+  ValueDecl(..),
   useModId,
   coreExports,
   buildExportsWith,
@@ -152,8 +153,6 @@ import frontend.visibility.{
   directUnder,
   filterInSet,
   nsValues,
-  valueDeclsOf,
-  valueDeclOf,
   typeOfCtor,
   explicitImportNames,
   withoutShadowedWild,
@@ -661,7 +660,7 @@ unitFnExports : OrdMap (OrdMap Unit) ->
   ((String, List Decl), (String, ModuleExports)) ->
   (String, List (String, String))
 unitFnExports fnSyms methods ((mid, _), (_, exp)) =
-  let origins = multiMapOf exp.expValueOrigins
+  let origins = valueDeclPairsOf exp
   (
     mid,
     dedupBy fst (flatMap (fnExport fnSyms methods exp origins) exp.expValues),
@@ -700,6 +699,13 @@ isMethodDecl fnSyms methods (dm, dn) =
     && (match omLookup dm methods
       Some ms => omHasKey dn ms
       None => False)
+
+-- Each exported value name's declarations as (declaring module, declared name),
+-- in surface order.  The row's namespace is not read here: `isMethodDecl` asks
+-- the declaring module.
+valueDeclPairsOf : ModuleExports -> OrdMap (List (String, String))
+valueDeclPairsOf exp =
+  multiMapOf (map ((n, d) => (n, (d.vdModule, d.vdName))) exp.expValueOrigins)
 
 -- Every value of each key, in list order.
 multiMapOf : List (String, a) -> OrdMap (List a)
@@ -1112,19 +1118,24 @@ unitExternExports : (String -> ExternDecl -> String) ->
   (String, ModuleExports) ->
   (String, OrdMap String)
 unitExternExports externName externs (mid, exp) =
-  let origins = valueDeclsOf exp
+  let origins = valueDeclPairsOf exp
   let entries =
     flatMap (externExport externName externs exp origins) exp.expValues
   (mid, omFromPairs (reverseL entries) omEmpty)
 
+-- The first declaration of a name decides; a name with no recorded declaration
+-- is declared by the module that exports it.
 externExport : (String -> ExternDecl -> String) ->
   OrdMap (OrdMap ExternDecl) ->
   ModuleExports ->
-  OrdMap (String, String) ->
+  OrdMap (List (String, String)) ->
   String ->
   List (String, String)
-externExport externName externs exp origins v = match valueDeclOf exp origins v
-  (dm, dn) => match omLookup dm externs
+externExport externName externs exp origins v =
+  let (dm, dn) = match omLookup v origins
+    Some (d :: _) => d
+    _ => (exp.modId, v)
+  match omLookup dm externs
     Some eds => match omLookup dn eds
       Some ed => [(v, externName dm ed)]
       None => []

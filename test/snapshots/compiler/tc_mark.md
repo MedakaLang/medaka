@@ -747,7 +747,7 @@ unitScope byMid prelude decls =
 
 scopeClassOf : Option NameBinding -> ScopeClass
 scopeClassOf (Some (Bound _ (TargetValue _ _))) = ScopeValue
-scopeClassOf (Some (Bound _ (TargetMethod _ _ _))) = ScopeMethod
+scopeClassOf (Some (Bound _ (TargetMethod _ _))) = ScopeMethod
 scopeClassOf _ = ScopeOther
 
 -- What module [mid]'s scope binds bare [n] to at rungs 2 to 5, once the drive's
@@ -1332,7 +1332,7 @@ finishModuleMarking mm env grouped prog =
 (DFunDef false "unitScope" ((PVar "byMid") (PVar "prelude") (PVar "decls")) (EBlock (DoLet false false (PVar "written") (EApp (EVar "writtenImportsOf") (EVar "decls"))) (DoExpr (EApp (EApp (EApp (EVar "nameScopeWith") (EVar "prelude")) (EVar "written")) (EApp (EApp (EVar "flatMap") (EApp (EVar "importedSurfaces") (ELam ((PVar "mid")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "byMid"))))) (EVar "written"))))))
 (DTypeSig false "scopeClassOf" (TyFun (TyApp (TyCon "Option") (TyCon "NameBinding")) (TyCon "ScopeClass")))
 (DFunDef false "scopeClassOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetValue" PWild PWild)))) (EVar "ScopeValue"))
-(DFunDef false "scopeClassOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetMethod" PWild PWild PWild)))) (EVar "ScopeMethod"))
+(DFunDef false "scopeClassOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetMethod" PWild PWild)))) (EVar "ScopeMethod"))
 (DFunDef false "scopeClassOf" (PWild) (EVar "ScopeOther"))
 (DTypeSig true "scopeClassIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))))
 (DFunDef false "scopeClassIn" ((PVar "gctx") (PVar "mid") (PVar "n")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "Some" (PVar "ms")) () (EApp (EApp (EFieldAccess (EVar "ms") "msScopeClass") (EVar "mid")) (EVar "n"))) (arm (PCon "None") () (EVar "ScopeOther"))))
@@ -1559,7 +1559,7 @@ finishModuleMarking mm env grouped prog =
 (DFunDef false "unitScope" ((PVar "byMid") (PVar "prelude") (PVar "decls")) (EBlock (DoLet false false (PVar "written") (EApp (EVar "writtenImportsOf") (EVar "decls"))) (DoExpr (EApp (EApp (EApp (EVar "nameScopeWith") (EVar "prelude")) (EVar "written")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "importedSurfaces") (ELam ((PVar "mid")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "byMid"))))) (EVar "written"))))))
 (DTypeSig false "scopeClassOf" (TyFun (TyApp (TyCon "Option") (TyCon "NameBinding")) (TyCon "ScopeClass")))
 (DFunDef false "scopeClassOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetValue" PWild PWild)))) (EVar "ScopeValue"))
-(DFunDef false "scopeClassOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetMethod" PWild PWild PWild)))) (EVar "ScopeMethod"))
+(DFunDef false "scopeClassOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetMethod" PWild PWild)))) (EVar "ScopeMethod"))
 (DFunDef false "scopeClassOf" (PWild) (EVar "ScopeOther"))
 (DTypeSig true "scopeClassIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))))
 (DFunDef false "scopeClassIn" ((PVar "gctx") (PVar "mid") (PVar "n")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "Some" (PVar "ms")) () (EApp (EApp (EFieldAccess (EVar "ms") "msScopeClass") (EVar "mid")) (EVar "n"))) (arm (PCon "None") () (EVar "ScopeOther"))))

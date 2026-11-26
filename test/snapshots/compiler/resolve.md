@@ -1,5 +1,5 @@
 # META
-source_lines=6497
+source_lines=6498
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -2925,17 +2925,18 @@ addIfaceMethods iname (m :: rest) seen
 -- An interface method and a top-level binding of one name in one module, at
 -- the later declaration (`frontend/name_scope.mdk`, two declarations at the
 -- module's own rung).  Imports never enter, so the single-file path reports it
--- too.
+-- too.  The interface named is the first in source order to declare the method.
 methodValueCollisions : List Decl -> List ResError
 methodValueCollisions prog =
+  let ifaces = ownInterfaceMethods prog
   flatMap
-    (c => match (c.ncRungs, c.ncFirst, c.ncSecond)
-      ((RungOwn, RungOwn), TargetMethod _ i _, _) =>
-        [DuplicateMethodValue c.ncName i c.ncLoc]
-      ((RungOwn, RungOwn), _, TargetMethod _ i _) =>
-        [DuplicateMethodValue c.ncName i c.ncLoc]
+    (c => match (c.ncRungs, firstDeclaringIface c.ncName ifaces)
+      ((RungOwn, RungOwn), Some i) => [DuplicateMethodValue c.ncName i c.ncLoc]
       _ => [])
     (ownCollisions prog)
+
+firstDeclaringIface : String -> List (String, List String) -> Option String
+firstDeclaringIface m ifaces = map fst (find (i => contains m (snd i)) ifaces)
 
 -- `interfaceList`, made attribute-aware — see ifaceMethodCollisions for why this
 -- is a separate walk and not an arm added to `interfaceList`.
@@ -7190,7 +7191,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "addIfaceMethods" (PWild (PList) (PVar "seen")) (EVar "seen"))
 (DFunDef false "addIfaceMethods" ((PVar "iname") (PCons (PVar "m") (PVar "rest")) (PVar "seen")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "seen")) (EApp (EApp (EApp (EVar "addIfaceMethods") (EVar "iname")) (EVar "rest")) (EVar "seen")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "addIfaceMethods") (EVar "iname")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "m")) (EVar "iname")) (EVar "seen"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "methodValueCollisions" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError"))))
-(DFunDef false "methodValueCollisions" ((PVar "prog")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EMatch (ETuple (EFieldAccess (EVar "c") "ncRungs") (EFieldAccess (EVar "c") "ncFirst") (EFieldAccess (EVar "c") "ncSecond")) (arm (PTuple (PTuple (PCon "RungOwn") (PCon "RungOwn")) (PCon "TargetMethod" PWild (PVar "i") PWild) PWild) () (EListLit (EApp (EApp (EApp (EVar "DuplicateMethodValue") (EFieldAccess (EVar "c") "ncName")) (EVar "i")) (EFieldAccess (EVar "c") "ncLoc")))) (arm (PTuple (PTuple (PCon "RungOwn") (PCon "RungOwn")) PWild (PCon "TargetMethod" PWild (PVar "i") PWild)) () (EListLit (EApp (EApp (EApp (EVar "DuplicateMethodValue") (EFieldAccess (EVar "c") "ncName")) (EVar "i")) (EFieldAccess (EVar "c") "ncLoc")))) (arm PWild () (EListLit))))) (EApp (EVar "ownCollisions") (EVar "prog"))))
+(DFunDef false "methodValueCollisions" ((PVar "prog")) (EBlock (DoLet false false (PVar "ifaces") (EApp (EVar "ownInterfaceMethods") (EVar "prog"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EMatch (ETuple (EFieldAccess (EVar "c") "ncRungs") (EApp (EApp (EVar "firstDeclaringIface") (EFieldAccess (EVar "c") "ncName")) (EVar "ifaces"))) (arm (PTuple (PTuple (PCon "RungOwn") (PCon "RungOwn")) (PCon "Some" (PVar "i"))) () (EListLit (EApp (EApp (EApp (EVar "DuplicateMethodValue") (EFieldAccess (EVar "c") "ncName")) (EVar "i")) (EFieldAccess (EVar "c") "ncLoc")))) (arm PWild () (EListLit))))) (EApp (EVar "ownCollisions") (EVar "prog"))))))
+(DTypeSig false "firstDeclaringIface" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "firstDeclaringIface" ((PVar "m") (PVar "ifaces")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "find") (ELam ((PVar "i")) (EApp (EApp (EVar "contains") (EVar "m")) (EApp (EVar "snd") (EVar "i"))))) (EVar "ifaces"))))
 (DTypeSig false "ownInterfaceMethods" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "ownInterfaceMethods" ((PList)) (EListLit))
 (DFunDef false "ownInterfaceMethods" ((PCons (PRec "DInterface" ((rf "name" (PVar "n")) (rf "methods" None)) true) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "n") (EApp (EApp (EVar "map") (EVar "ifaceMethodNm")) (EVar "methods"))) (EApp (EVar "ownInterfaceMethods") (EVar "rest"))))
@@ -8713,7 +8716,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "addIfaceMethods" (PWild (PList) (PVar "seen")) (EVar "seen"))
 (DFunDef false "addIfaceMethods" ((PVar "iname") (PCons (PVar "m") (PVar "rest")) (PVar "seen")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "seen")) (EApp (EApp (EApp (EVar "addIfaceMethods") (EVar "iname")) (EVar "rest")) (EVar "seen")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "addIfaceMethods") (EVar "iname")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "m")) (EVar "iname")) (EVar "seen"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "methodValueCollisions" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError"))))
-(DFunDef false "methodValueCollisions" ((PVar "prog")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EMatch (ETuple (EFieldAccess (EVar "c") "ncRungs") (EFieldAccess (EVar "c") "ncFirst") (EFieldAccess (EVar "c") "ncSecond")) (arm (PTuple (PTuple (PCon "RungOwn") (PCon "RungOwn")) (PCon "TargetMethod" PWild (PVar "i") PWild) PWild) () (EListLit (EApp (EApp (EApp (EVar "DuplicateMethodValue") (EFieldAccess (EVar "c") "ncName")) (EVar "i")) (EFieldAccess (EVar "c") "ncLoc")))) (arm (PTuple (PTuple (PCon "RungOwn") (PCon "RungOwn")) PWild (PCon "TargetMethod" PWild (PVar "i") PWild)) () (EListLit (EApp (EApp (EApp (EVar "DuplicateMethodValue") (EFieldAccess (EVar "c") "ncName")) (EVar "i")) (EFieldAccess (EVar "c") "ncLoc")))) (arm PWild () (EListLit))))) (EApp (EVar "ownCollisions") (EVar "prog"))))
+(DFunDef false "methodValueCollisions" ((PVar "prog")) (EBlock (DoLet false false (PVar "ifaces") (EApp (EVar "ownInterfaceMethods") (EVar "prog"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EMatch (ETuple (EFieldAccess (EVar "c") "ncRungs") (EApp (EApp (EVar "firstDeclaringIface") (EFieldAccess (EVar "c") "ncName")) (EVar "ifaces"))) (arm (PTuple (PTuple (PCon "RungOwn") (PCon "RungOwn")) (PCon "Some" (PVar "i"))) () (EListLit (EApp (EApp (EApp (EVar "DuplicateMethodValue") (EFieldAccess (EVar "c") "ncName")) (EVar "i")) (EFieldAccess (EVar "c") "ncLoc")))) (arm PWild () (EListLit))))) (EApp (EVar "ownCollisions") (EVar "prog"))))))
+(DTypeSig false "firstDeclaringIface" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "firstDeclaringIface" ((PVar "m") (PVar "ifaces")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EDictApp "find") (ELam ((PVar "i")) (EApp (EApp (EVar "contains") (EVar "m")) (EApp (EVar "snd") (EVar "i"))))) (EVar "ifaces"))))
 (DTypeSig false "ownInterfaceMethods" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "ownInterfaceMethods" ((PList)) (EListLit))
 (DFunDef false "ownInterfaceMethods" ((PCons (PRec "DInterface" ((rf "name" (PVar "n")) (rf "methods" None)) true) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "n") (EApp (EApp (EMethodRef "map") (EVar "ifaceMethodNm")) (EVar "methods"))) (EApp (EVar "ownInterfaceMethods") (EVar "rest"))))

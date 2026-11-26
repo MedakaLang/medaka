@@ -556,6 +556,21 @@ table = [
     "L2 rung 3 over rung 4: `import ifc.{size}` binds the method; the wildcard's standalone `size` is not it, so 3 then the Int impl's 30"
     "3\n30\n",
   Row {
+    entry = "i45_importer_two_decls_two_hops/main.mdk",
+    label =
+      "L3 (#4953): a hub of two distinct declarations of `foo`, re-exported whole by a second hub, is a located ambiguity at the occurrence on every verb, as at one hop",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    diag = "ambiguous occurrence",
+  },
+  accepts
+    "i46_importer_method_by_name_through_hub/main.mdk"
+    "L2 rung 3, L5 (#5221): `export import lib.c.{fst}` carries the method without its interface; the bare `fst` is that method, not the prelude's, so 555 twice"
+    "555\n[555]\n",
+  Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
       "L2 rung 2 over rung 5: the own method `isEven` beats the prelude standalone, so `isEven 7` has no impl (W-PRELUDE-METHOD-SHADOW stays true)",
