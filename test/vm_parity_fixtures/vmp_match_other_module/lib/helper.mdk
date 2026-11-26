@@ -1,0 +1,4 @@
+export
+pick : Int -> String
+pick 1 = "one"
+pick 2 = "two"

@@ -1,0 +1,7 @@
+import io.{writeFilePrivate}
+
+main = do
+  let path = "/tmp/vmp-ext-private.txt"
+  match writeFilePrivate path "secret"
+    Ok () => println (readFile path)
+    Err e => println "err \{e}"

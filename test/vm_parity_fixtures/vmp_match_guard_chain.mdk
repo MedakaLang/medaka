@@ -1,0 +1,5 @@
+f : Int -> String
+f n | n > 10 = "big"
+f n | n > 5 = "mid"
+
+main = println (f 3)

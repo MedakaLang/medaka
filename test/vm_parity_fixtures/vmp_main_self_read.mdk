@@ -1,0 +1,5 @@
+main =
+  if length (args ()) > 5 then
+    main
+  else
+    println "done"

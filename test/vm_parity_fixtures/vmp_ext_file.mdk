@@ -1,0 +1,15 @@
+import file.{openWriter, write, flush, openReader, readLine}
+import bytes.{encodeUtf8}
+
+main = do
+  let path = "/tmp/vmp-ext-file.txt"
+  match openWriter path
+    Ok w => do
+      let _ = write w (encodeUtf8 "line one\nline two\n")
+      let _ = flush w
+      match openReader path
+        Ok r => match readLine r
+          Ok (Some l) => println l
+          _ => println "no line"
+        Err _ => println "open reader failed"
+    Err _ => println "open writer failed"

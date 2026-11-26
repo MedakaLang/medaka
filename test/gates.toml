@@ -1639,6 +1639,22 @@ toolchain = ["clang"]
 link = "production"
 
 [[gate]]
+name = "diff_compiler_vm_parity"
+area = "backend"
+shard = "gates_5"
+project = "compiler"
+tiers = ["merge"]
+cost = "heavy"
+kind = "native"
+migration = "done"
+run = "test/diff_compiler_vm_parity_test.mdk"
+oracles = []
+sources = ["compiler/backend/*", "compiler/driver/*", "compiler/tools/vm_run.mdk", "compiler/tools/extern_*", "compiler/tools/native_call_plan.mdk", "runtime/vm/*", "runtime/*.c", "runtime/*.h", "stdlib/*", "test/compiler_cli_test_support.mdk", "test/eval_vm_divergence.txt"]
+corpus = ["test/eval_fixtures", "test/eval_typed_fixtures", "test/eval_dict_fixtures", "test/eval_modules_fixtures", "test/eval_typed_modules_fixtures", "test/eval_prelude_fixtures", "test/diff_fixtures", "test/visitor_battery", "test/vm_parity_fixtures"]
+toolchain = []
+link = "production"
+
+[[gate]]
 name = "diff_compiler_call_arity"
 area = "infra"
 shard = "gates_6"

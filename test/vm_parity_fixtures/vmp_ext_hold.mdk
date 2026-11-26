@@ -1,0 +1,8 @@
+import fs.{replaceDurably}
+
+apply3 f = f "/tmp/vmp-ext-hold.tmp" "/tmp/vmp-ext-hold" "v2"
+
+main = do
+  match apply3 replaceDurably
+    Ok () => println (readFile "/tmp/vmp-ext-hold")
+    Err e => println "err \{e}"
