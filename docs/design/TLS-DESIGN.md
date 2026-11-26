@@ -26,9 +26,11 @@ Four decisions were made with Val on 2026-11-16 and are not reopened here.
   opaque handle and no callback, so a binding to OpenSSL is compiler work, and
   it would put a system dependency under every binary.
 - **TLS 1.3, client only, and one narrow subset of TLS 1.2.** Without client
-  certificates, the secrets a client holds are one ephemeral key share and the
-  keys derived from it, under TLS 1.2 as under TLS 1.3: the one key exchange is
-  X25519 with that share. Everything about the certificate is public data.
+  certificates, the secrets a client holds are its ephemeral keys (an X25519 key
+  and a P-256 key, made from one draw of entropy, of which a connection uses one
+  exchange) and the keys derived from them, under TLS 1.2 as under TLS 1.3: the
+  key exchange is ECDH over X25519 or over P-256. Everything about the
+  certificate is public data.
   TLS 1.2 is offered by default, and `minimumVersion = Tls13` pins a
   connection to TLS 1.3 alone (D3, amended).
 - **The effect system carries every guarantee it can.** § 2 lists each
@@ -189,7 +191,7 @@ connect : (host : String) ->
   TrustStore ->
   <Net host, Rand, Clock> Result String (Session host)
 connect host port roots =
-  let entropy = Entropy (osEntropyBytes 96)
+  let entropy = Entropy (osEntropyBytes 160)
   let now = nowDateTime ()
   match N.connect host port
     Err e => Err e
@@ -283,8 +285,14 @@ new effect.
 
 ### 2.5 Entropy
 
-`connect` draws 96 bytes once: the hello random, the legacy session id and the
-key-share scalar. Nothing later needs more, which is what lets G6 hold.
+`connect` draws 160 bytes once: the hello random, the legacy session id, the
+X25519 scalar and two 32-byte candidates for the P-256 scalar, of which the
+first in [1, n - 1] is the key (the second is read when the first is out of
+range, so that no draw is repeated). Nothing later needs more, which is what lets
+G6 hold: a TLS 1.2 ClientKeyExchange and a HelloRetryRequest's second hello make
+their key from this draw. Both candidates out of range, which uniform bytes give
+with probability below 2^-64, is a refusal of the entropy when it is made, and
+the blocking driver stops the program on it.
 
 `Rand` covers both `osEntropyBytes` and the seeded generator, so the row
 cannot prove which one was used. The engine instead takes an opaque
@@ -414,7 +422,11 @@ gives the host's message alone, what to do.
   names them (`[ChaCha20Poly1305, Aes128Gcm]` by default; `[ChaCha20Poly1305]`
   alone is the offer of a client that speaks that AEAD alone, byte for byte).
   `ConnectOptions` has no such field, so a program that uses the drivers offers
-  the default list. One group, X25519, in every offer.
+  the default list. Two groups, X25519 and then secp256r1, in the default
+  offer, as the `groups` list of the `Config` names them; the first is the one
+  the first ClientHello shares, and `[X25519]` alone is the offer of a client
+  that lists and shares X25519 alone, byte for byte. `ConnectOptions` has no
+  groups field either.
 - `supported_versions` offers 1.3 and 1.2 by default (the floor `Tls12`). The
   floor `Tls13` offers 1.3 alone, and its ClientHello is byte for byte that of a
   client that speaks 1.3 alone; a server that answers it with 1.2 gets
@@ -422,7 +434,7 @@ gives the host's message alone, what to do.
   hello with supported_versions must select 0x0304; one without it is a TLS 1.2
   ServerHello when its legacy_version is 0x0303 and its random ends in neither
   downgrade sentinel of RFC 8446 § 4.1.3, and is refused otherwise.
-- The subset of TLS 1.2 is ECDHE over X25519 with
+- The subset of TLS 1.2 is ECDHE over X25519 or secp256r1 with
   `TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` and
   `TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256` (RFC 7905), then
   `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` and
@@ -438,18 +450,26 @@ gives the host's message alone, what to do.
   writes). No resumption, renegotiation, RSA key exchange, DHE, CBC,
   compression, session ticket or False Start; a HelloRequest after the handshake
   gets one no_renegotiation warning, and one during it is refused.
-- The one group is X25519 in every offer because one ClientHello serves both
-  versions: a group the client cannot share, listed, lets a TLS 1.3 server that
-  prefers it answer with a HelloRetryRequest the client must refuse, and a host
-  that works under TLS 1.3 alone would fail. The cost is that an OpenSSL server
-  (3.5.7 measured on loopback, and `nginx.org`) whose certificate is ECDSA P-256
-  and that speaks no TLS 1.3 refuses a TLS 1.2 client whose groups exclude P-256,
-  so it stays unreached, and the suites
+- The groups are listed in order of preference, X25519 first, and one
+  ClientHello serves both versions. Only the first group is shared in the first
+  hello (a second share in the first hello was not built), so a server that
+  takes X25519 costs no round trip (OpenSSL 3.5.7 on loopback, under three
+  orders of its own groups), and a server of P-256 alone answers the hello with a
+  HelloRetryRequest that the client follows. Under TLS 1.2 the key of the group
+  the ServerKeyExchange names is made at the ClientKeyExchange. Listing
+  secp256r1 is what RFC 8446 § 9.1's last MUST asks for, and it reaches the
+  server (3.5.7 measured on loopback; `nginx.org` is the host the survey could
+  not reach) whose certificate is ECDSA P-256 and that speaks no TLS 1.3, which
+  refused a client whose groups excluded P-256. The suites
   `TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` and
-  `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` are not agreed against a live
-  server, until a P-256 key share is built.
-- HelloRetryRequest is handled for a cookie. A request for another group
-  fails, since none is offered.
+  `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` are agreed against a loopback
+  server; no real host was dialled with the P-256 groups, so what a real host does
+  with the default offer is not measured. The groups of an exchange other than
+  these two (P-384, P-521) are not built.
+- HelloRetryRequest is handled for a cookie and for a group the hello listed and
+  did not share, with one retry: a second is unexpected_message, a group already
+  shared or not listed is illegal_parameter, and the ServerHello after a retry
+  for a group must select that group.
 - Middlebox compatibility: a session id is sent, and an incoming
   ChangeCipherSpec is dropped as the RFC requires.
 - A CertificateRequest is answered with an empty certificate.
@@ -484,6 +504,8 @@ assumed and not proved (`xcrypto/README.md`).
 | SHA-256, HMAC | FIPS 180-4, RFC 2104 | yes | `stdlib/crypto/` |
 | HKDF | RFC 5869 | yes | `xcrypto`, constant-time |
 | X25519 | RFC 7748 | yes | `xcrypto`, constant-time |
+| ECDH over P-256 | SEC 1, SP 800-56A, the complete formulas of Renes, Costello and Batina (2016), from memory | yes | `xcrypto`, constant-time but for the timing of `U64 *`, which is assumed |
+| the exchange of both groups | RFC 8446 § 4.2.8, § 7.4.2 | yes | `xcrypto/lib/key_share.mdk`: `agree` is the one place the exchange is declassified |
 | ChaCha20, Poly1305, the AEAD | RFC 8439 | yes | `xcrypto`, constant-time |
 | AES-128, bitsliced | FIPS 197 | yes | `xcrypto`, constant-time |
 | GHASH and AES-128-GCM | SP 800-38D, RFC 5116 | yes | `xcrypto`, constant-time but for the timing of `U64 *`, which is assumed |
@@ -622,7 +644,7 @@ hold (`x509/README.md`, "Not claimed").
 
 | What | Oracle |
 |---|---|
-| each primitive | the RFC's own vectors, then Wycheproof (`C2SP/wycheproof`, `testvectors_v1`), which is mostly negative cases. AES-128 and AES-128-GCM have no Wycheproof file here, because vendoring one is a download: they are held by FIPS 197 Appendices B and C.1 (values written from memory, equal to `cryptography`'s), the GCM test cases 1 to 4 of McGrew and Viega (from memory), a test-local table-driven AES and a bit-serial GHASH, and Python `cryptography`, whose AES-GCM is OpenSSL's and so not independent of the interop peer (`xcrypto/README.md`) |
+| each primitive | the RFC's own vectors, then Wycheproof (`C2SP/wycheproof`, `testvectors_v1`), which is mostly negative cases. AES-128 has no Wycheproof file here, and AES-128-GCM has one (`aes_gcm_test.json`: the cases with a 12-byte nonce and an AES-128 key are graded as encryptions, the others as refusals of the constructor), as does P-256 ECDH (`ecdh_secp256r1_ecpoint_test.json` and the plain-prefix cases of `ecdh_secp256r1_test.json`); beside them AES-128 and GCM are held by FIPS 197 Appendices B and C.1 (values written from memory, equal to `cryptography`'s), the GCM test cases 1 to 4 of McGrew and Viega (from memory), a test-local table-driven AES and a bit-serial GHASH, and Python `cryptography`, whose AES-GCM is OpenSSL's and so not independent of the interop peer (`xcrypto/README.md`) |
 | path validation | `C2SP/x509-limbo`, a corpus of chains with expected verdicts, vendored whole and gzipped: a committed test puts every case in scope or in a skipped class with its reason, and holds the validator to limbo's verdict on every in-scope case (`x509/README.md`) |
 | signature verification and the key policy | the vendored Wycheproof RSA PKCS #1 v1.5, RSASSA-PSS and ECDSA suites, graded case by case through `x509/lib/signature.mdk`; the certificates of limbo's online cases; and chains a committed script generates, with the verdicts of Python `cryptography`'s server verifier and OpenSSL, each row where our verdict parts from either settled by a cited rule |
 | host names and name constraints | Python `cryptography`'s server verifier and OpenSSL over signed certificates that committed scripts generate, each row where our verdict parts from either settled by a cited rule (an RFC clause, or the CA/Browser Forum, webpki or limbo case it follows); basicConstraints, keyUsage and subjectAltName are also checked against what Python decodes from the roots of a system bundle, vendored whole (`x509/README.md`); no root holds an extendedKeyUsage or a nameConstraints |
@@ -696,7 +718,7 @@ sites is a manual probe and never a gate.
 | 3 | the `x509` project. Built: strict DER, algorithm identifiers and public keys, the certificate envelope, the extension decoders, GeneralName, PEM, host-name matching and name constraints, signature verification through one entry over `xcrypto/vartime`, and path validation (`x509/README.md`). The trust stores moved to phase 5 and are built there | 2 |
 | 4 | the `tls` project and its engine. Built: the codec, which is record framing, handshake framing and reassembly, and the extension and message readers and writers, against vendored RFC 8446 and RFC 8448; the transcript hash; the key schedule; ChaCha20-Poly1305 and AES-128-GCM record protection (phase 7); the ClientHello, the rules a server's messages are judged by, and the client engine, which handles a HelloRetryRequest for a cookie and gives alerts as outputs; and, in `tls/testkit`, a test client, a scripted peer, and live and recorded sessions against `openssl s_server` (`tls/README.md`); and the subset of TLS 1.2 of § 5.1 in the same engine: its messages, record protection, rules and states | 1, 3 |
 | 5 | drivers, `connect`, the trust store, OpenSSL interoperation of the drivers (the engine's own, over a socket pair `s_server` serves, is built in phase 4), manifests. Built: the blocking and the non-blocking driver (`tls/shell`), the trust store (`x509/lib/trust.mdk`, `x509/shell/roots.mdk`), the interoperation rows and the pinned example with its manifest (`tls/README.md`, `x509/README.md`) | 3, 4 |
-| 6 | an HTTPS GET and an interoperation survey. Built: the manual survey `tls/survey/` and its two dated records (the first, offering TLS 1.3 alone: 28 of 30 hosts established, and the two refused have no TLS 1.3; the second, offering TLS 1.2 too: 27 of 28, and the one refused has an ECDSA P-256 certificate and no TLS 1.3); no test sends the GET program `tls/examples/get.mdk` to a real host | 5 |
+| 6 | an HTTPS GET and an interoperation survey. Built: the manual survey `tls/survey/` and its two dated records (the first, offering TLS 1.3 alone: 28 of 30 hosts established, and the two refused have no TLS 1.3; the second, offering TLS 1.2 too: 27 of 28, and the one refused has an ECDSA P-256 certificate and no TLS 1.3; both clients listed X25519 alone, and no survey was run with the P-256 groups); no test sends the GET program `tls/examples/get.mdk` to a real host | 5 |
 | 7 | AES-128-GCM in constant time, then RFC 8448's protected records. Built: `xcrypto/lib/{aes, ghash, aes_gcm, aead}.mdk` with their audit rows; the AEAD as a parameter of `derive` and `prf` and of the two record layers; the suite table, the offer by AEAD and `Config.ciphers`; the TLS 1.2 record with an explicit nonce; RFC 8448's protected records opened and sealed again; live rows against OpenSSL 3.5.7. Not built: AES-256 and the `*_SHA384` suites, CCM, an automatic KeyUpdate at the usage limit, and a survey of real hosts with the default offer | 6 |
 
 A project is created with its first module, and its boundary test with it, so
@@ -752,7 +774,7 @@ overturned in one line.
 |---|---|---|
 | D1 | outside the stdlib | Val |
 | D2 | pure Medaka, no FFI | Val |
-| D3 | TLS 1.3, client only, with one narrow subset of TLS 1.2 (§ 5.1) on by default; `minimumVersion = Tls13` pins TLS 1.3 alone | Val; amended from TLS 1.3 alone (Zig's standard library began with that cut). Why: a host with no TLS 1.3 is otherwise unreachable, which the first survey record shows for two. Cost: the engine holds the states of two versions; TLS 1.3 alone is the property of a pinned connection and no longer of the library; and the offer lists X25519 alone, so an ECDSA-P-256-only server with no TLS 1.3 stays unreached (§ 5.1) |
+| D3 | TLS 1.3, client only, with one narrow subset of TLS 1.2 (§ 5.1) on by default; `minimumVersion = Tls13` pins TLS 1.3 alone | Val; amended from TLS 1.3 alone (Zig's standard library began with that cut). Why: a host with no TLS 1.3 is otherwise unreachable, which the first survey record shows for two. Cost: the engine holds the states of two versions; TLS 1.3 alone is the property of a pinned connection and no longer of the library; and the offer listed X25519 alone, so an ECDSA-P-256-only server with no TLS 1.3 stayed unreached (§ 5.1). The default offer now lists secp256r1 after X25519 and follows a HelloRetryRequest to it, because the last MUST of RFC 8446 § 9.1 asked for it and that server is reachable only so; a real host with such a certificate was not dialled, so the case is closed on loopback and not measured on a host |
 | D4 | effects carry the guarantees | Val |
 | D5 | three sibling projects | precedent: Haskell, OCaml and Rust all split this way |
 | D6 | the name `xcrypto` | `crypto` would capture stdlib imports; reversible |

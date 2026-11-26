@@ -3,19 +3,26 @@
 How to open a TLS session from a Medaka program, what its errors mean and what
 to do about each. It says nothing beyond [tls/README.md](README.md), which holds
 each claim with the test that checks it, and what is not claimed. By default the
-client offers TLS 1.3 and TLS 1.2 and one group (X25519). It offers two AEADs,
+client offers TLS 1.3 and TLS 1.2 and two groups, X25519 and then secp256r1
+(P-256), with a key share of X25519 alone in the first hello. It offers two AEADs,
 ChaCha20-Poly1305 first and AES-128-GCM second: under TLS 1.3 the suites
 `TLS_CHACHA20_POLY1305_SHA256` and `TLS_AES_128_GCM_SHA256`; under TLS 1.2 a
 subset, ECDHE over X25519 with the two ChaCha20-Poly1305 suites and then the two
 AES-128-GCM suites, which requires extended_master_secret. A server that takes the
 client's order is meant to choose ChaCha20-Poly1305, and one that takes its own may
 choose AES-128-GCM. It has been tried against real hosts only by a manual survey
-([tls/survey/](survey/README.md)), made with an offer of ChaCha20-Poly1305 alone,
-and a real server may refuse that offer: an OpenSSL server whose certificate is
-ECDSA P-256 and that speaks no TLS 1.3 does, and still does under the AES-128-GCM
-offer, because the offer lists X25519 alone (OpenSSL 3.5.7 on loopback under
-both offers; `nginx.org` in the survey, under an offer of ChaCha20-Poly1305
-alone).
+([tls/survey/](survey/README.md)), made with an offer of ChaCha20-Poly1305 and
+X25519 alone, and a real server may refuse that offer: an OpenSSL server whose
+certificate is ECDSA P-256 and that speaks no TLS 1.3 does, because an offer of
+X25519 alone leaves it no group (OpenSSL 3.5.7 on loopback, under an offer of
+either AEAD list; `nginx.org` in the survey, under an offer of ChaCha20-Poly1305
+alone). The default offer lists secp256r1 too, and that server completes it on
+loopback: TLS 1.2 over X25519 by the client's order, 0xcca9 or, with
+AES-128-GCM only, 0xc02b, or over P-256 when the server lists P-256 alone. The
+survey was not re-run, so what a real host such as `nginx.org` does with the
+default offer is not measured. `ConnectOptions` has no field for the groups, so
+a program that uses `connect` or `connectWith` offers both and cannot offer
+X25519 alone.
 
 The whole of a small program is `tls/examples/get.mdk`, which GETs
 `https://example.com/` and prints the status line. Its parts are quoted below.
