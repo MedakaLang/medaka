@@ -82,6 +82,11 @@ An example or printed value that acceptance names is run at the packet's base be
 and the packet records its `Checked-at:` result. A value that only holds after the fix is
 reached by a spike with the fix applied, or the packet lists the open findings it depends on.
 
+A slice that adds or tightens a text scanner (a reader, a renamer) lists in §4 the spellings the token's neighbours can
+take (quoting, spacing, a prefix or BOM, a rewritten token inside a string) and a row per spelling, with a mutant that goes
+red without the guard. A contract that bounds a reader's forms states the normalisation that maps every spelling to
+one, not an enumeration of the ones found. Say 'the rest has no S0' only for what the normalisation proves.
+
 **§5 Sites.** The files/functions to change, best-effort complete, including
 known mirrors — the paired eval drivers (`evalModulesWith`/`cevalModules` must
 move in lockstep), wildcard `_ =>` arms audited as a SET when an AST ctor is
