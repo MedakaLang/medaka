@@ -1,0 +1,5 @@
+export interface Pick3 a where
+  pick : a -> Int
+
+export impl Pick3 Int where
+  pick n = n + 5000

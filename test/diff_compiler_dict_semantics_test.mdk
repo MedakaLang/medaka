@@ -3668,13 +3668,13 @@ table = [
   Row {
     entry = "m2-alias-bound-to-two-ifaces-rejected/main.mdk",
     label =
-      "one alias bound to two modules (`import ma as A`, `import mb as A`) that both declare `mth`: `A.mth` names two declarations and is rejected as `T-AMBIGUOUS-ALIAS-METHOD`",
+      "one alias bound to two modules (`import ma as A`, `import mb as A`) that both declare `mth`: `A.mth` names two declarations and is rejected at the occurrence as `R-AMBIGUOUS-OCCURRENCE`",
     expCheck = "REJECT",
     expRun = "REJECT",
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-AMBIGUOUS-ALIAS-METHOD"],
+    codes = [Present "R-AMBIGUOUS-OCCURRENCE"],
   },
   Row {
     entry = "m2-alias-bound-to-two-ifaces-rejected/swapped.mdk",
@@ -3685,7 +3685,7 @@ table = [
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-AMBIGUOUS-ALIAS-METHOD"],
+    codes = [Present "R-AMBIGUOUS-OCCURRENCE"],
   },
   Row {
     entry = "m2-under-applied-two-admitted-rejected/main.mdk",

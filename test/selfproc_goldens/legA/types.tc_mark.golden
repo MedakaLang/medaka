@@ -1,3 +1,5 @@
+aliasKeyFrom : Map String NameScope -> String -> String -> AliasKeyBinding
+aliasKeyOf : Option NameBinding -> AliasKeyBinding
 argRwOf : MarkCtx -> Map String Unit -> (String -> EvId -> Unit) -> (String -> Bool) -> ArgRw
 beginModuleMarking : ModuleCtx -> String -> List Decl -> Map String NameRef -> ModuleSeed -> Unit
 bindsRename : GraphCtx -> List LetBind -> Map String String -> (List LetBind, Map String String)
@@ -22,6 +24,7 @@ markRecursiveOccurrences : ModuleCtx -> ModuleMarking -> List (String, Mono) -> 
 markSetsOf : GraphCtx -> PreludeMarkFacts -> List Decl -> List (String, List Decl) -> List Decl -> MarkSets
 markTailDecl : ModuleCtx -> ArgRw -> Decl -> Decl
 markTailDecls : ModuleCtx -> MarkCtx -> Map String Unit -> (String -> Bool) -> List Decl -> List Decl
+methodIdentOf : NameTarget -> Option Ident
 methodMarkCtx : GraphCtx -> MarkSets -> String -> List Decl -> MarkCtx
 mintDictAt : ModuleCtx -> (String -> EvId -> Unit) -> String -> Expr
 mintGrantOnly : ModuleCtx -> String -> Expr
@@ -56,9 +59,11 @@ rewriteArgKv : ModuleCtx -> ArgRw -> Map String String -> (Expr, Expr) -> (Expr,
 rewriteArgLetBind : ModuleCtx -> ArgRw -> Map String String -> LetBind -> LetBind
 rewriteArgScoped : ModuleCtx -> ArgRw -> Map String String -> Expr -> Expr
 rewriteArgStmts : ModuleCtx -> ArgRw -> Map String String -> List DoStmt -> List DoStmt
+scopeClassFrom : Map String NameScope -> String -> String -> ScopeClass
 scopeClassIn : GraphCtx -> String -> String -> ScopeClass
 scopeClassOf : Option NameBinding -> ScopeClass
-scopeClassesOf : List SiblingPair -> List (String, List Decl) -> String -> String -> ScopeClass
 scopeOfUnit : Map String ModuleExports -> PreludeNames -> (String, List Decl) -> (String, NameScope)
 unitScope : Map String ModuleExports -> PreludeNames -> List Decl -> NameScope
+unitScopesOf : List SiblingPair -> List (String, List Decl) -> Map String NameScope
 unmarkGrantOnly : GraphCtx -> EvId -> Unit
+valueModuleOf : NameTarget -> Option String

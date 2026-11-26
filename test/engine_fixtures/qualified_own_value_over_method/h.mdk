@@ -1,0 +1,5 @@
+export import qualified_own_value_over_method.c.*
+
+export
+pick : Int -> Int
+pick n = n + 12

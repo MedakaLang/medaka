@@ -1,0 +1,7 @@
+export import lib.d.*
+
+export interface Pick2 a where
+  pick : a -> Int
+
+export impl Pick2 Int where
+  pick n = n + 3000

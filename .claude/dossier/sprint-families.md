@@ -192,7 +192,7 @@ Family: a sprint that changes how the loader walks modules, resolves roots or sp
 
 - **A load census runs every entry in both spellings, absolute and relative** (`census/run_census_rel.sh`): a path-spelling move is verdict-neutral to the absolute census (the relative one moved 707 rows at head, 0 after the fix).
 - **A probe row that claims "an import means the same whoever loaded the module" runs with the imports in both orders** (p1/p1b, pc): three S0s were order-dependent and no one-order row saw them.
-- **The census cannot see manifests or fixtures written at run time.** The packet lists the run-time writers (`scratchProbeManifest`, the test generators) and sweeps them by hand: a fixture manifest holding `allow-internal = true` reached the queue and reddened `diff_compiler_internal_extern` cases 19/20.
+- **The census cannot see manifests or fixtures written at run time.** The packet lists the run-time writers (`scratchProbeManifest`, the test generators) and sweeps them by hand: a fixture manifest holding `allow-internal = true` reached the queue and reddened `diff_compiler_internal_extern` cases 19/20 (second sighting, `packages-git-sources`). Stopgap until the tool issue "gate sources: native gates that write medaka.toml at run time list no manifest reader" lands: list the manifest reader modules in the gate's `sources` by hand.
 - **Enumerate every in-tree caller that passes explicit roots before a packet defines "the stdlib root" positionally**: two callers were found only at the refusal moment.
 
 ## Stdlib surface additions (a new or moved-in module, new names)
