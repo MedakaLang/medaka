@@ -26,7 +26,9 @@ import test.{
   Expectation(..),
   expectAll,
   expectEqual,
+  expectGreaterThan,
   expectNoFindings,
+  expectOkThen,
 }
 import testkit.wycheproof.{
   Case(..),
@@ -76,9 +78,19 @@ classOf c = do
   iv <- hexField "iv" c.fields
   Ok (classify (B.length key) (B.length iv))
 
--- | A case's class with its verdict, for counting.
-classedOf : (Group, Case) -> Result String (KeyClass, Verdict)
-classedOf (_, c) = map (cls => (cls, c.verdict)) (classOf c)
+-- | The lengths of a case's key and nonce with its verdict, read from the case
+-- without `classify`, for counting the cells of the suite.
+data Sized = Sized { keyBytes : Int, nonceBytes : Int, sizedVerdict : Verdict }
+
+sizedOf : (Group, Case) -> Result String Sized
+sizedOf (_, c) = do
+  key <- hexField "key" c.fields
+  iv <- hexField "iv" c.fields
+  Ok Sized {
+    keyBytes = B.length key,
+    nonceBytes = B.length iv,
+    sizedVerdict = c.verdict,
+  }
 
 -- | A refusal of a nonce is the wrong length the nonce has; anything else is a finding.
 nonceFindings : Case -> Int -> Result Refusal a -> List String
@@ -151,7 +163,7 @@ gradeCase : (Group, Case) -> Result String Graded
 gradeCase (_, c) = do
   cls <- classOf c
   found <- problemsOf cls c
-  let acceptable =
+  let acceptableFinding =
     if c.verdict == Acceptable then
       ["\{caseAt c}: an acceptable case, which this suite has none of"]
     else
@@ -159,19 +171,39 @@ gradeCase (_, c) = do
   Ok Graded {
     outcomeClass = cls,
     outcomeVerdict = c.verdict,
-    outcomeFindings = acceptable ++ found,
+    outcomeFindings = acceptableFinding ++ found,
   }
 
--- | The class and verdict pairs graded, one for each cell the suite is counted in.
-cells : List (KeyClass, Verdict)
-cells = [
-  (SealOpen, Valid),
-  (SealOpen, Invalid),
-  (NonceRefused, Valid),
-  (NonceRefused, Invalid),
-  (KeyRefused, Valid),
-  (KeyRefused, Invalid),
+-- | A class and the lengths of key and nonce that make a case belong to it,
+-- written apart from `classify`.
+data ClassLengths = ClassLengths {
+  lengthClass : KeyClass,
+  keyIs : Int -> Bool,
+  nonceIs : Int -> Bool,
+}
+
+classLengths : List ClassLengths
+classLengths = [
+  ClassLengths {
+    lengthClass = SealOpen,
+    keyIs = (== 16),
+    nonceIs = (== 12),
+  },
+  ClassLengths {
+    lengthClass = NonceRefused,
+    keyIs = (== 16),
+    nonceIs = (/= 12),
+  },
+  ClassLengths {
+    lengthClass = KeyRefused,
+    keyIs = n => n == 24 || n == 32,
+    nonceIs = _ => True,
+  },
 ]
+
+-- | Each class with each verdict the suite gives it: the cells it is counted in.
+cells : List (ClassLengths, Verdict)
+cells = flatMap (cl => map (v => (cl, v)) [Valid, Invalid]) classLengths
 
 classLabel : KeyClass -> String
 classLabel SealOpen = "key 16 bytes, nonce 12 bytes"
@@ -179,26 +211,38 @@ classLabel NonceRefused = "key 16 bytes, nonce not 12 bytes"
 classLabel KeyRefused = "key 24 or 32 bytes"
 classLabel Unclassed = "unclassed"
 
--- | One cell: how many cases the suite has in `cls` with `v`, against how many the grading puts there.
-cellRow : Result String (List (KeyClass, Verdict)) ->
+-- | One cell: how many cases the suite has with those lengths and that
+-- verdict, counted from the file, must be at least one and the number the
+-- grading puts in the class and verdict.
+cellRow : Result String (List Sized) ->
   Result String (List Graded) ->
-  (KeyClass, Verdict) ->
+  (ClassLengths, Verdict) ->
   (String, Expectation)
-cellRow classed graded (cls, v) = (
-  "\{classLabel cls}, \{debug v}",
-  expectEqual
-    (map (ps => count (p => fst p == cls && snd p == v) ps) classed)
-    (map
-      (gs => count (g => g.outcomeClass == cls && g.outcomeVerdict == v) gs)
-      graded),
-)
+cellRow sized graded (cl, v) =
+  let held = map (count (inCell cl v)) sized
+  (
+    "\{classLabel cl.lengthClass}, \{debug v}",
+    expectAll [
+      expectOkThen (expectGreaterThan 0) held,
+      expectEqual
+        held
+        (map
+          (count (g =>
+            g.outcomeClass == cl.lengthClass && g.outcomeVerdict == v))
+          graded),
+    ],
+  )
 
-test "every case of aes_gcm_test.json is classed once, and each class has the count of its cases by result" =
+inCell : ClassLengths -> Verdict -> Sized -> Bool
+inCell cl v s =
+  cl.keyIs s.keyBytes && cl.nonceIs s.nonceBytes && s.sizedVerdict == v
+
+test "every case of aes_gcm_test.json is classed once, and each graded cell holds at least one case, the number the lengths of its cases give" =
   let rows = loadCases aesGcmSuite
-  let classed = andThen rows (traverse classedOf)
+  let sized = andThen rows (traverse sizedOf)
   let graded = andThen rows (traverse gradeCase)
   expectAll [
-    expectRows (map (cell => cellRow classed graded cell) cells),
+    expectRows (map (cell => cellRow sized graded cell) cells),
     expectNoFindings
       "aes-gcm vectors"
       (map (flatMap (g => g.outcomeFindings)) graded),

@@ -275,17 +275,10 @@ aPublic =
 zeroPublic : PeerShare
 zeroPublic = resultOrPanic "a literal" (peerShareOf X25519 (zeros 32))
 
-test "handshakeSecret: a shared secret that is all zero is refused by agree, the same call with another peer key is not" = expectAll
+test "agree: a shared secret that is all zero is refused, the same call with another peer key is not" = expectAll
   [
-    expectOk
-      (map
-        (agreed => handshakeSecret agreed |> (_ => ()))
-        (agree aPrivate aPublic)),
-    expectEqual
-      (Err ZeroSharedSecret)
-      (map
-        (agreed => handshakeSecret agreed |> (_ => ()))
-        (agree aPrivate zeroPublic)),
+    expectOk (discard (agree aPrivate aPublic)),
+    expectEqual (Err ZeroSharedSecret) (discard (agree aPrivate zeroPublic)),
   ]
 
 -- | `seal` of a fixed plaintext under `key` and a zero nonce, which shows a
