@@ -855,8 +855,9 @@ data Emit = Emit {
   -- the trap entries called with a site (`emitTrapCall`), in first-call order,
   -- reversed; each one's `_at` declare is emitted once.
   siteTraps : Ref (List String),
-  -- whether the program calls `vmLoadObject`: a binary that loads bytecode
-  -- objects installs their file tables into its `mdk_site_files`.
+  -- whether the program calls `vmLoadObject` or `vmExecuteReported`: both load
+  -- an object, and a binary that loads bytecode objects installs their file
+  -- tables into its `mdk_site_files`.
   loadsObjects : Ref Bool,
   -- the module's physical symbols (backend/llvm_symbols.mdk), the defects found
   -- registering them, latest first, and the binding whose emission is running
@@ -3118,6 +3119,7 @@ emitVmExtern e env "vmRunScalar" args = match emitArgs e env args
 emitVmExtern e env "vmExecuteReported" args = match emitArgs e env args
   [bytes, arguments, entry, reports, fallback, envelope, clean] =>
     let result = freshReg e
+    e.loadsObjects := True
     emit
       e
       (rtLine

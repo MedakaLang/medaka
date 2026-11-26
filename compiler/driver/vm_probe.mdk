@@ -3,7 +3,7 @@ import tools.vm_run.{
   prepareLinkedVm, PreparedVm(..), LinkCounts
 }
 import backend.package_interface.{decodeInterface}
-import tools.package_build.{stdlibFingerprint}
+import tools.stdlib_fingerprint.{stdlibFingerprint}
 import driver.front_gate.{frontGate, FrontGraph(..)}
 import types.target_profile.{selectedProfile}
 import driver.diagnostics.{

@@ -93,6 +93,7 @@ support.symbol_encoding
 support.symbol_origin
 support.timer
 support.util
+tools.stdlib_fingerprint
 types.capability_manifest
 types.chain_key
 types.dispatch_keys

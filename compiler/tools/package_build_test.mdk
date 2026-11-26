@@ -1,9 +1,12 @@
 import tools.package_build.{
   PackageArtifact(..), buildPackage, buildPackageAt, buildPackageWith,
-  packageModules, packageEntrySource, stdlibFingerprint
+  packageEntrySource, packageStrays
 }
+import tools.stdlib_fingerprint.{packageModules, stdlibFingerprint}
 import driver.build_cmd.{cleanupTempDir, makeTempDir}
-import backend.package_identity.{PackageIdentity(..), packageFileBase}
+import backend.package_identity.{
+  PackageIdentity(..), packageFileBase, packageFileMark
+}
 import support.ordmap.{omKeys}
 import map.{values}
 import backend.package_interface.{
@@ -227,6 +230,17 @@ withLibraryRoot inspect = match makeTempDir ()
     cleanupTempDir dir
     result
 
+test "a module read from outside the stdlib root is a stray, the virtual entry is not" =
+  expectEqual
+    ["hex from hex.mdk", "args from /the/stdliber/args.mdk"]
+    (packageStrays "/the/stdlib" [
+      ("list", "/the/stdlib/list.mdk"),
+      ("hex", "hex.mdk"),
+      ("crypto.sha256", "/the/stdlib/crypto/sha256.mdk"),
+      ("args", "/the/stdliber/args.mdk"),
+      ("<stdin>", "<stdin>"),
+    ])
+
 test "a package built from a stdlib root carries that root's fingerprint" = withLibraryRoot
   (dir =>
     let runtimeP = underRoot "stdlib/runtime.mdk"
@@ -243,13 +257,15 @@ test "a package built from a stdlib root carries that root's fingerprint" = with
         fingerprint <- stdlibFingerprint dir rsrc csrc
         Ok (artifact, fingerprint)))
 
-test "a package names its files by their path below the root, numbered above the file base" = withLibraryRoot
+test "a package names its files by their path below the root under the package prefix, numbered above the file base" = withLibraryRoot
   (dir =>
     expectOkThen
       (artifact =>
         let files = artifact.packageInterface.identity.files
         expectAll [
-          expectEqual ["a.mdk", "b.mdk"] (omKeys files),
+          expectEqual
+            ["\{packageFileMark}a.mdk", "\{packageFileMark}b.mdk"]
+            (omKeys files),
           expectTrue (all (> packageFileBase) (values files)),
           expectEqual
             (packageFileBase + 2)

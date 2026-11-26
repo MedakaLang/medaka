@@ -1,5 +1,5 @@
 # META
-source_lines=387
+source_lines=394
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Loc(..), Lit(..)}
@@ -275,6 +275,13 @@ export
 packageFileBase : Int
 packageFileBase = 4096
 
+-- The prefix a library package puts on each file's name (the path below the root
+-- it was built from), so no program file's name equals one of the package's and
+-- takes its id.
+export
+packageFileMark : String
+packageFileMark = "<stdlib>/"
+
 -- The empty identity a library package is planned over, so its files number
 -- from `packageFileBase`.
 export
@@ -502,6 +509,8 @@ packSite plan (loc@(Loc f line col _ _)) =
 (DFunDef false "planPackageIdentity" () (EApp (EVar "planIdentityFrom") (EVar "emptyPackage")))
 (DTypeSig true "packageFileBase" (TyCon "Int"))
 (DFunDef false "packageFileBase" () (ELit (LInt 4096)))
+(DTypeSig true "packageFileMark" (TyCon "String"))
+(DFunDef false "packageFileMark" () (ELit (LString "<stdlib>/")))
 (DTypeSig true "libraryBase" (TyCon "PackageIdentity"))
 (DFunDef false "libraryBase" () (ERecordUpdate (EVar "emptyPackage") ((fa "fileHigh" (EVar "packageFileBase")))))
 (DTypeSig true "planLibraryIdentity" (TyFun (TyCon "String") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "PackageIdentity")))))
@@ -631,6 +640,8 @@ packSite plan (loc@(Loc f line col _ _)) =
 (DFunDef false "planPackageIdentity" () (EApp (EVar "planIdentityFrom") (EVar "emptyPackage")))
 (DTypeSig true "packageFileBase" (TyCon "Int"))
 (DFunDef false "packageFileBase" () (ELit (LInt 4096)))
+(DTypeSig true "packageFileMark" (TyCon "String"))
+(DFunDef false "packageFileMark" () (ELit (LString "<stdlib>/")))
 (DTypeSig true "libraryBase" (TyCon "PackageIdentity"))
 (DFunDef false "libraryBase" () (ERecordUpdate (EVar "emptyPackage") ((fa "fileHigh" (EVar "packageFileBase")))))
 (DTypeSig true "planLibraryIdentity" (TyFun (TyCon "String") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "PackageIdentity")))))

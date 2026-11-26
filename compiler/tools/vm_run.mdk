@@ -19,13 +19,13 @@ import backend.bc_object.{
 import backend.bc_validate.{validateObject}
 import backend.emit_plan.{buildEmitPlan, buildEmitPlanWithIdentity}
 import backend.package_identity.{
-  PackageIdentity(..), IdentityPlan(..), renderIdentityDefect
+  PackageIdentity(..), IdentityPlan(..), renderIdentityDefect, packageFileMark
 }
 import backend.package_interface.{
   PackageInterface(..), interfaceDigest, missingExports, decodeInterface
 }
 import backend.global_plan.{GlobalInitPlan(..), ModuleInit(..)}
-import tools.package_build.{stdlibFingerprint}
+import tools.stdlib_fingerprint.{stdlibFingerprint}
 import backend.package_plan.{planPackage, PackagePlan(..), PackageInstance(..)}
 import backend.emit_target.{Backend(..)}
 import backend.dispatch_reach.{reachClosedProgram}
@@ -45,7 +45,7 @@ import ir.core_ir.{
 import support.ordmap.{omKeys, omFromNames, omEmpty, omHasKey}
 import ir.dce.{dceFilter, valueRoots}
 import bytes as B
-import string.{join, startsWith, replaceAll}
+import string.{join, startsWith, replaceAll, stripPrefix}
 import list.{lookup, partitionResults, nub}
 import tools.vm_report.{VmReportSpec, prepareVmReport}
 
@@ -299,11 +299,13 @@ prepareLinkedVm pkg fingerprint stdlibRoot paths outputs runtime facts (core, un
 
 -- The file table a loader joins to its binary's own: each file of the package
 -- under the root the program was lowered against (the path `medaka build`
--- prints), then each file the program adds to the package's.
+-- prints; the package names a file by `packageFileMark` and its path below
+-- the root), then each file the program adds to the package's.
+export
 linkedSiteFiles : String -> PackageIdentity -> IdentityPlan -> List SiteFile
 linkedSiteFiles stdlibRoot pkg plan =
   map
-      (pair => SiteFile (snd pair) "\{stdlibRoot}/\{fst pair}")
+      (pair => SiteFile (snd pair) "\{stdlibRoot}/\{belowPrefix (fst pair)}")
       (M.entries pkg.files)
     ++ flatMap
       (pair =>
@@ -312,6 +314,9 @@ linkedSiteFiles stdlibRoot pkg plan =
         else
           [SiteFile (snd pair) (fst pair)])
       (M.entries plan.files)
+
+belowPrefix : String -> String
+belowPrefix name = optionOr name (stripPrefix packageFileMark name)
 
 -- The program's library bodies are lowered from the stdlib sources that hash to
 -- [fingerprint]; constructor ordinals and layouts are derived from them again
@@ -436,9 +441,10 @@ needsInProgramOrder libs programOrder loaded =
   placed ++ filter (m => not (elem m placed)) (wanted libs)
 
 -- How `run --engine vm` treats the package linked into this binary:
--- `MEDAKA_VM_LINK` is `auto` (the default: link when the package applies, else
--- run the closed object), `require` (a package that does not apply is refused)
--- or `closed` (never link).
+-- `MEDAKA_VM_LINK` is `auto` (the default: link when the package applies and no
+-- `--json` report is asked for, else run the closed object), `require` (a
+-- package that does not apply, or a `--json` report, is refused) or `closed`
+-- (never link).
 public export data VmLinkPolicy =
   | LinkAuto
   | LinkRequire
@@ -482,13 +488,25 @@ public export data VmPath =
   | Refused String
   deriving (Eq, Debug)
 
+-- The path for [policy] when the package's applicability is [applicable] and
+-- [reported] says a `--json` report was asked for. The report names each
+-- trap's file and range from the object's own sites, which only the closed
+-- object carries for library code, so a report is never run against the
+-- package.
 export
-vmPathFor : VmLinkPolicy -> Result String Unit -> VmPath
-vmPathFor LinkClosed _ = ViaClosed "MEDAKA_VM_LINK=closed"
-vmPathFor _ (Ok _) = ViaPackage
-vmPathFor LinkRequire (Err reason) =
+vmPathFor : VmLinkPolicy -> Bool -> Result String Unit -> VmPath
+vmPathFor LinkClosed _ _ = ViaClosed "MEDAKA_VM_LINK=closed"
+vmPathFor LinkAuto True _ = ViaClosed jsonReportReason
+vmPathFor LinkRequire True _ =
+  Refused "MEDAKA_VM_LINK=require: \{jsonReportReason}"
+vmPathFor _ False (Ok _) = ViaPackage
+vmPathFor LinkRequire False (Err reason) =
   Refused "MEDAKA_VM_LINK=require: the package does not apply: \{reason}"
-vmPathFor LinkAuto (Err reason) = ViaClosed reason
+vmPathFor LinkAuto False (Err reason) = ViaClosed reason
+
+jsonReportReason : String
+jsonReportReason =
+  "a --json report names the closed object's sites, so the package is not used"
 
 -- The one line `MEDAKA_VM_LINK_REPORT` receives.
 export
@@ -511,9 +529,18 @@ writeLinkReport path linked instances frames reason =
     None => Ok ()
     Some "" => Ok ()
     Some file =>
-      writeFile
+      writeLinkReportFile
         file
         (linkReportLine path linked instances frames reason ++ "\n")
+
+-- Writes [line] to the `MEDAKA_VM_LINK_REPORT` file [file]; a failure names the
+-- variable and the path, which the system's own message does not.
+writeLinkReportFile : String -> String -> <IO> Result String Unit
+writeLinkReportFile file line =
+  mapErr
+    (reason =>
+      "MEDAKA_VM_LINK_REPORT=\{file}: cannot write the link report: \{reason}")
+    (writeFile file line)
 
 -- The package interface linked into this binary, or None when it links none.
 binaryPackage : Unit -> <IO> Result String (Option PackageInterface)
@@ -560,7 +587,7 @@ runVmProgram stdlibRoot paths reporting arguments outputs runtime facts trees =
       (_, Ok sources) =>
         packageApplies package sources stdlibRoot paths (map fst (snd trees))
       (None, _) => packageApplies None "" stdlibRoot paths []
-    match (vmPathFor policy applicable, package, fingerprint)
+    match (vmPathFor policy (isSome reporting) applicable, package, fingerprint)
       (Refused reason, _, _) => do
         _ <- writeLinkReport "refused" 0 0 0 reason
         Err reason

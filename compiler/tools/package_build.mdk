@@ -29,9 +29,8 @@ import backend.llvm_emit.{
   emitPackage, makeEmitInput, withNoInlineFns, cStringParts, PackageEmission(..)
 }
 import backend.package_identity.{
-  planLibraryIdentity, libraryBase, renderIdentityDefect
+  planLibraryIdentity, libraryBase, renderIdentityDefect, packageFileMark
 }
-import backend.package_identity_sexp.{hash}
 import backend.package_interface.{
   PackageInterface(..), interfaceDigest, encodeInterface
 }
@@ -40,11 +39,9 @@ import ir.core_ir_lower.{
   lowerProgramEmitChecked, ctorFieldTypeNames, noInlineFnNames
 }
 import ir.core_pass.{PassConfig(..), defaultPassConfig}
-import fs.{walkFiles}
-import list.{sort, indexed, last}
-import string.{
-  join, endsWith, stripPrefix, stripSuffix, replaceAll, toChars, isAlphaNum
-}
+import tools.stdlib_fingerprint.{packageModules, stdlibFingerprint}
+import list.{indexed, last}
+import string.{join, startsWith, stripPrefix, toChars, isAlphaNum}
 
 -- The package's native module text, with its `mdk_pkg` record, and the interface
 -- the record's digest names.
@@ -52,37 +49,6 @@ public export data PackageArtifact = PackageArtifact {
   nativeText : String,
   packageInterface : PackageInterface,
 }
-
--- Every non-test module under the stdlib root [root] but `runtime`, as module
--- ids in sorted order.
-export
-packageModules : String -> <FileRead> Result String (List String)
-packageModules root = do
-  paths <- walkFiles root
-  Ok
-    (sort
-      (flatMap
-        (path => match moduleIdOf root path
-          Some mid => [mid]
-          None => [])
-        paths))
-
--- The fingerprint of the stdlib under [root]: the hash of `runtime.mdk` and
--- `core.mdk` (their texts [rsrc] and [csrc]) and of every other package
--- module's source in module-id order. A package carries it in its identity, and
--- a program is lowered against a package only when the sources it is lowered
--- from hash to the same value, so both sides derive it here.
-export
-stdlibFingerprint : String ->
-  String ->
-  String ->
-  <FileRead> Result String String
-stdlibFingerprint root rsrc csrc = do
-  ids <- packageModules root
-  sources <- traverse
-    (mid => readFile "\{root}/\{replaceAll "." "/" mid}.mdk")
-    (filter (/= "core") ids)
-  Ok (hash (join "\n" (rsrc :: csrc :: sources)))
 
 -- The source of the one-line-per-module entry a loader needs to reach [ids]; `core`
 -- is the auto-prelude and is not imported. Aliased, because a bare dotted import
@@ -97,15 +63,6 @@ packageEntrySource ids =
         (indexed (filter (/= "core") ids)))
     ++ "\n"
 
-moduleIdOf : String -> String -> Option String
-moduleIdOf root path = do
-  below <- stripPrefix "\{root}/" path
-  stem <- stripSuffix ".mdk" below
-  if endsWith "_test" stem || stem == "runtime" then
-    None
-  else
-    Some (replaceAll "/" "." stem)
-
 -- The declarations a package lowers, with the facts that name their origins:
 -- every declaration of [core] and [modules] is a root, so nothing a module
 -- defines is dropped for being unreferenced.
@@ -116,6 +73,23 @@ packageDecls : ProgramFacts ->
 packageDecls facts core modules =
   let (coreD, modulesD, origins) = mangleUnitsEvFor facts.pfSibling core modules
   (coreD ++ flatMap snd modulesD, withSymbolOrigins origins facts)
+
+-- The modules of [loaded] (module id, path) read from outside [root], as
+-- `id from path`; the virtual entry has no file behind it. The loader accepts
+-- that entry under the root `.` alone and resolves its imports there first, so
+-- a file in the working directory takes the place of a stdlib module of its
+-- name, and a package built from it would carry a fingerprint that does not
+-- cover it.
+export
+packageStrays : String -> List (String, String) -> List String
+packageStrays root loaded =
+  flatMap
+    ((mid, path) =>
+      if startsWith "\{root}/" path || path == stdinEntry then
+        []
+      else
+        ["\{mid} from \{path}"])
+    loaded
 
 -- The package of the stdlib under [stdlibRoot], built from the runtime catalog
 -- at [runtimeP] and the prelude at [coreP]: the graph is the root's modules and
@@ -139,6 +113,11 @@ buildPackageAt runtimeP coreP stdlibRoot = do
       (stdinReadOverride (packageEntrySource ids))
       stdinEntry
       roots)
+  _ <- match packageStrays root (map modIdToPath loaded)
+    [] => Ok ()
+    strays =>
+      Err
+        "package: modules read from outside the stdlib root \{root}: \{join ", " strays}"
   let mods = map dropPathTriple loaded
   entryId <- match last mods
     Some (mid, _) => Ok mid
@@ -166,7 +145,7 @@ buildPackageAt runtimeP coreP stdlibRoot = do
   let stamped =
     stampModulePaths
       (map
-        (loadedModule => rootRelative root (modIdToPath loadedModule))
+        (loadedModule => packageFileName root (modIdToPath loadedModule))
         loaded)
       libraries
   let facts =
@@ -179,12 +158,13 @@ buildPackageAt runtimeP coreP stdlibRoot = do
   fingerprint <- stdlibFingerprint root rsrc csrc
   buildPackage fingerprint (desugaredPrelude rsrc) facts elab.erCore stamped
 
--- A module's path with [root] taken off. A package names its files by the path
--- below the stdlib root, so the IR carries nothing of the tree it was built in
--- and the program that links it names each file under the root it reads.
-rootRelative : String -> (String, String) -> (String, String)
-rootRelative root (mid, path) =
-  (mid, optionOr path (stripPrefix "\{root}/" path))
+-- A module's name for its file: its path with [root] taken off, under
+-- `packageFileMark`. A package names its files by the path below the stdlib
+-- root, so the IR carries nothing of the tree it was built in and the program
+-- that links it names each file under the root it reads.
+packageFileName : String -> (String, String) -> (String, String)
+packageFileName root (mid, path) =
+  (mid, packageFileMark ++ optionOr path (stripPrefix "\{root}/" path))
 
 export
 buildPackage : String ->

@@ -1,0 +1,60 @@
+-- Sibling test for `compiler/backend/llvm_emit.mdk`'s site-file table linkage
+-- ([P-TEST-SIBLING]): a program that loads a bytecode object installs the
+-- object's file table into `mdk_site_files`, so the table it defines is writable.
+
+import backend.emit_plan.{buildEmitPlanWithIdentity}
+import backend.emit_target.{Backend(..)}
+import backend.extern_catalog.{RuntimeExternDomain(..)}
+import backend.llvm_emit.{emitProgram, makeEmitInput}
+import backend.package_identity.{emptyPackage}
+import frontend.desugar.{desugar}
+import frontend.parser.{parseLocated}
+import frontend.source_sites.{stampModulePaths}
+import types.annotate.{annotateProgram}
+import types.capability_manifest.{ManifestRequirement(..)}
+import types.program_facts.{emptyFacts}
+import types.tc_elab.{grantWholeDomain}
+import ir.core_ir_lower.{ctorFieldTypeNames, lowerProgramEmitWith}
+import string.{join, lines, startsWith}
+import test.{expectEqual}
+
+-- the IR of a program read from `site.mdk` whose `main` binds [body]: its one
+-- division site names one file, so the program defines a site-file table.
+llOfFile : String -> String
+llOfFile body =
+  let src =
+    "extern vmLoadObject : Int -> Int -> Int\nextern vmExecuteReported : Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int\nmain = let r = \{body} in 7 / 2\n"
+  let stamped = stampModulePaths [("m", "site.mdk")] [("m", parseLocated src)]
+  let decls = annotateProgram (grantWholeDomain (desugar (flatMap snd stamped)))
+  let cp = lowerProgramEmitWith emptyFacts decls
+  let input =
+    makeEmitInput
+      RawUnchecked
+      PreludeFreeRuntime
+      (ctorFieldTypeNames decls)
+      0
+      []
+      []
+      ""
+  let plan =
+    buildEmitPlanWithIdentity LlvmBackend PreludeFreeRuntime emptyPackage cp
+  match emitProgram input plan cp
+    Ok text => text
+    Err defects => panic "emit refused: \{length defects} symbol defects"
+
+siteTable : String -> String
+siteTable body =
+  join "\n" (filter (startsWith "@mdk_site_files") (lines (llOfFile body)))
+
+test "a program that calls vmLoadObject defines a writable site-file table" =
+  expectEqual
+    "@mdk_site_files = global ptr @.sitefiles"
+    (siteTable "vmLoadObject 1 2")
+
+test "a program that calls vmExecuteReported defines a writable site-file table" =
+  expectEqual
+    "@mdk_site_files = global ptr @.sitefiles"
+    (siteTable "vmExecuteReported 1 2 3 4 5 6 7")
+
+test "a program that loads no object defines a read-only site-file table" =
+  expectEqual "@mdk_site_files = constant ptr @.sitefiles" (siteTable "1")
