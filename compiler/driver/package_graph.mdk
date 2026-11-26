@@ -33,6 +33,7 @@
 -- the decision is a function of what was read and not of the order it was read
 -- in.  Faults are returned as data; the loader words them.
 
+import support.char.{isHexDigit}
 import support.path.{baseOf, cacheRootOf, dirOf}
 import support.ordmap.{
   OrdMap,
@@ -293,26 +294,33 @@ isName key = match toList (Str.toChars key)
 -- `ext::`, can run a command.  A branch, a tag or a shortened id is not a
 -- commit: the commit names the content, and a full id cannot move.
 gitSourceOf : String -> DepSource
-gitSourceOf rest =
-  let (url, commit) = match Str.lastIndexOf "#" rest
-    Some i =>
-      (stringSlice 0 i rest, stringSlice (i + 1) (stringLength rest) rest)
-    None => (rest, "")
-  if not (any (s => startsWith s url) ["https://", "ssh://", "file://"]) then
-    BadSource (TransportNotAllowed url)
-  else if not (isCommitId commit) then
-    BadSource (NotACommit commit)
-  else
-    GitSource url commit
+gitSourceOf rest = match Str.lastIndexOf "#" rest
+  Some i =>
+    gitSourceAt
+      (stringSlice 0 i rest)
+      (stringSlice (i + 1) (stringLength rest) rest)
+  None =>
+    if allowedTransport rest then
+      BadSource (NotACommit "")
+    else
+      BadSource (TransportNotAllowed rest)
+
+gitSourceAt : String -> String -> DepSource
+gitSourceAt url commit
+  | not (allowedTransport url) = BadSource (TransportNotAllowed url)
+  | not (isCommitId commit) = BadSource (NotACommit commit)
+  | otherwise = GitSource url commit
+
+allowedTransport : String -> Bool
+allowedTransport url =
+  any (s => startsWith s url) ["https://", "ssh://", "file://"]
 
 -- Whether [s] is a full commit id: 40 lowercase hex digits, the form
 -- `git rev-parse` prints, so that one commit has one spelling.
 isCommitId : String -> Bool
 isCommitId s =
   stringLength s == 40
-    && all
-      (c => Str.isDigit c || charCode c >= 97 && charCode c <= 102)
-      (Str.toChars s)
+    && all (c => isHexDigit c && not (Str.isUpper c)) (Str.toChars s)
 
 -- The directory a line names: a git source's cache entry when the package
 -- cache [cache] is known, else the value joined onto [dir].
@@ -338,7 +346,7 @@ repoSegment url =
   let repo = optionOr path (Str.stripSuffix "/.git" path)
   let last = baseOf (dropTrailingSlashes repo)
   let name = optionOr last (Str.stripSuffix ".git" last)
-  let safe = Str.fromChars (map safeChar (toList (Str.toChars name)))
+  let safe = name |> Str.toChars |> toList |> map safeChar |> Str.fromChars
   if all (== '.') (Str.toChars safe) then "_\{safe}" else safe
 
 dropTrailingSlashes : String -> String
@@ -355,22 +363,15 @@ safeChar c =
 -- found from, with `gitCacheEntry`.
 export
 packageCacheRoot : Unit -> <IO> Option String
-packageCacheRoot _ =
-  let root =
-    cacheRootOf
-      (envValue "MEDAKA_CACHE_DIR")
-      (envValue "XDG_CACHE_HOME")
-      (envValue "HOME")
-  if root == "" then
-    None
-  else if startsWith "/" root then
+packageCacheRoot _ = do
+  root <- cacheRootOf
+    (getEnv "MEDAKA_CACHE_DIR")
+    (getEnv "XDG_CACHE_HOME")
+    (getEnv "HOME")
+  if startsWith "/" root then
     Some "\{root}/pkg"
   else
     Some "\{canonicalizePath "."}/\{root}/pkg"
-
--- The value of the environment variable [name], "" when it is unset.
-envValue : String -> <IO> String
-envValue name = optionOr "" (getEnv name)
 
 -- A manifest line without its surrounding whitespace and its `#` comment.
 codeOf : String -> String

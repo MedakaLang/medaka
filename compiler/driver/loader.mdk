@@ -2208,8 +2208,7 @@ finishLoad (Err e) = Err e
 -- A load's result without its notes: what every loader that prints none returns.
 withoutNotes : Result LoadError (List (String, String, List Decl), List OverrideNote) ->
   Result LoadError (List (String, String, List Decl))
-withoutNotes (Ok (mods, _)) = Ok mods
-withoutNotes (Err e) = Err e
+withoutNotes = map fst
 
 -- Load a root file + transitive deps, dependency-first, with an unsaved-buffer
 -- override and FILE PATHS in the result, returning `(mod_id, file_path, prog)`
@@ -2223,8 +2222,9 @@ loadProgramFilesE : (String -> Option String) ->
   <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesE read entry roots =
   stageBump "load.plain"
-  withoutNotes
-    (finishLoad (walkFromEntry (_ src => parseResult src) read entry roots))
+  walkFromEntry (_ src => parseResult src) read entry roots
+    |> finishLoad
+    |> withoutNotes
 
 -- Like loadProgramFilesE but parses every module with `parseLocatedResult`, so the
 -- resulting decls carry REAL ELoc spans (B.10.2b) — the LSP project path uses

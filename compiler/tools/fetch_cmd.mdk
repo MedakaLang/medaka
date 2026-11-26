@@ -69,7 +69,7 @@ rounds entry roots = go 0
         match flatMap failureOf results
           [] => go (done + fresh)
           failures =>
-            traverseUnit ePutStrLn failures
+            each ePutStrLn failures
             reportRemaining entry roots
       else
         ePutStrLn
@@ -84,19 +84,13 @@ notFetchedLine : PackageError -> List DepLine
 notFetchedLine (NotFetched l) = [l]
 notFetchedLine _ = []
 
-madeOne : Result String Bool -> Int
-madeOne (Ok True) = 1
+madeOne : Result String Fetched -> Int
+madeOne (Ok Made) = 1
 madeOne _ = 0
 
-failureOf : Result String Bool -> List String
+failureOf : Result String Fetched -> List String
 failureOf (Err msg) = [msg]
 failureOf (Ok _) = []
-
-traverseUnit : (a -> <IO> Unit) -> List a -> <IO> Unit
-traverseUnit _ [] = ()
-traverseUnit f (x :: xs) =
-  f x
-  traverseUnit f xs
 
 -- The faults a failed fetch left, worded as `check` words them.
 reportRemaining : String -> List String -> <IO> Int
@@ -123,13 +117,25 @@ gitPresent _ = match runCommand "git" ["--version"]
   Ok (0, _, _) => True
   _ => False
 
--- `Ok True` when this run made the entry of [l], `Ok False` when it was there
--- already (another fetch made it first), `Err` with what to tell the user.
-fetchLine : DepLine -> <IO> Result String Bool
+-- The commit of the repository at a URL that a line names, and the cache entry
+-- it is made into.
+data Pin = Pin { pinUrl : String, pinCommit : String, pinEntry : String }
+
+-- What a fetch of one entry did: this run made it, or it was there already
+-- because another fetch made it first.
+data Fetched = Made | AlreadyThere
+
+-- `Ok` with what the fetch did to the entry of [l], `Err` with what to tell the
+-- user.
+fetchLine : DepLine -> <IO> Result String Fetched
 fetchLine l = match (l.dlSource, packageCacheRoot ())
   (GitSource url commit, Some pkg) =>
     putStrLn "medaka fetch: fetching `\{l.dlName}` (\{l.dlPath})"
-    match prepare pkg url commit l.dlRoot
+    match prepare pkg Pin {
+      pinUrl = url,
+      pinCommit = commit,
+      pinEntry = l.dlRoot,
+    }
       Ok made => Ok made
       Err why =>
         Err
@@ -137,20 +143,20 @@ fetchLine l = match (l.dlSource, packageCacheRoot ())
   _ =>
     Err "medaka fetch: `\{l.dlName}` is not a git source with a cache directory"
 
--- Make the cache entry [entry] of [commit] of the repository at [url], in a
--- directory of its own under the package cache [pkg].  Only a line the graph
--- reports not fetched comes here, so whether the entry is there is not asked
--- again; an empty directory in its place is replaced.
-prepare : String -> String -> String -> String -> <IO> Result String Bool
-prepare pkg url commit entry = do
+-- Make the cache entry [pin] names, in a directory of its own under the
+-- package cache [pkg].  Only a line the graph reports not fetched comes here,
+-- so whether the entry is there is not asked again; an empty directory in its
+-- place is replaced.
+prepare : String -> Pin -> <IO> Result String Fetched
+prepare pkg pin = do
   run "mkdir" ["-p", "--", pkg]
   out <- run "mktemp" ["-d", "\{pkg}/.fetch@XXXXXXXX"]
-  tidyRepoDir entry (inScratch (trimAscii out) url commit entry)
+  tidyRepoDir pin.pinEntry (inScratch (trimAscii out) pin)
 
 -- [result] of a fetch of [entry], and when it failed the directory of its
 -- repository removed if it holds nothing, so that a failure leaves no debris in
 -- the cache.  `rmdir` refuses a directory that holds an entry.
-tidyRepoDir : String -> Result String Bool -> <IO> Result String Bool
+tidyRepoDir : String -> Result String Fetched -> <IO> Result String Fetched
 tidyRepoDir entry (Err why) =
   removeEmpty (dirOf entry)
   Err why
@@ -164,17 +170,19 @@ removeEmpty dir = match run "rmdir" ["--", dir]
 -- Make the entry in [scratch] and put it in place, and leave nothing of
 -- [scratch] behind.  Its name holds a character that a cache entry's
 -- repository segment never does, so it cannot be mistaken for an entry.
-inScratch : String -> String -> String -> String -> <IO> Result String Bool
-inScratch scratch url commit entry =
-  let result = madeIn scratch url commit entry
+inScratch : String -> Pin -> <IO> Result String Fetched
+inScratch scratch pin =
+  let result = madeIn scratch pin
   discard scratch
   result
 
-madeIn : String -> String -> String -> String -> <IO> Result String Bool
-madeIn scratch url commit entry = do
-  fillScratch scratch url commit
-  place scratch entry
+madeIn : String -> Pin -> <IO> Result String Fetched
+madeIn scratch pin = do
+  fillScratch scratch pin
+  place scratch pin.pinEntry
 
+-- Cleanup is best effort: a scratch directory that cannot be removed is left
+-- where it is, and the fetch's own result stands.
 discard : String -> <IO> Unit
 discard dir = match run "rm" ["-rf", "--", dir]
   Ok _ => ()
@@ -183,14 +191,13 @@ discard dir = match run "rm" ["-rf", "--", dir]
 -- The standard output of [program] run with [argv], or why it failed: its
 -- standard error, or the host's message when it could not be started.
 run : String -> List String -> <IO> Result String String
-run program argv = match runCommand program argv
-  Ok (0, out, _) => Ok out
-  Ok (_, _, err) => Err (trimAscii err)
-  Err e => Err e
+run program argv = do
+  (code, out, err) <- runCommand program argv
+  if code == 0 then Ok out else Err (trimAscii err)
 
 -- Rename the finished scratch tree to [entry].  A rename that fails because the
 -- entry is now fetched means another fetch made it first.
-place : String -> String -> <IO> Result String Bool
+place : String -> String -> <IO> Result String Fetched
 place scratch entry = do
   run "chmod" ["755", "--", scratch]
   placeAt scratch entry
@@ -198,14 +205,14 @@ place scratch entry = do
 -- The repository's directory is made at the rename and again at the retry,
 -- because another fetch of the same repository that failed removes it when it
 -- is empty, which can be between the two.
-placeAt : String -> String -> <IO> Result String Bool
+placeAt : String -> String -> <IO> Result String Fetched
 placeAt scratch entry = go 2
   where
     go attempts = match renameInto scratch entry
-      Ok _ => Ok True
+      Ok _ => Ok Made
       Err why =>
         if entryFetched entry then
-          Ok False
+          Ok AlreadyThere
         else if attempts > 1 then
           go (attempts - 1)
         else
@@ -219,14 +226,14 @@ renameInto scratch entry = do
 -- The tree of [commit] of [url] in [dir], and no `.git`.  The commit may be one
 -- that no branch points at, which a server may refuse to send by itself; then
 -- every branch and tag is fetched and the commit looked for among them.
-fillScratch : String -> String -> String -> <IO> Result String Unit
-fillScratch dir url commit = do
+fillScratch : String -> Pin -> <IO> Result String Unit
+fillScratch dir pin = do
   git dir ["init", "-q", "--template="]
-  fetchCommit dir url commit
-  git dir ["checkout", "-q", "--detach", commit, "--"]
+  fetchCommit dir pin.pinUrl pin.pinCommit
+  git dir ["checkout", "-q", "--detach", pin.pinCommit, "--"]
   out <- git dir ["rev-parse", "HEAD"]
   let head = trimAscii out
-  if head == commit then do
+  if head == pin.pinCommit then do
     run "rm" ["-rf", "--", "\{dir}/.git"]
     Ok ()
   else

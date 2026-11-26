@@ -1651,10 +1651,7 @@ addNoteTriple n triples =
 -- The notes on stderr, each as the line it is.
 export
 emitOverrideNotes : List OverrideNote -> <IO> Unit
-emitOverrideNotes [] = ()
-emitOverrideNotes (n :: rest) =
-  ePutStrLn n.onText
-  emitOverrideNotes rest
+emitOverrideNotes notes = each (n => ePutStrLn n.onText) notes
 
 -- Whether resolve rejected any module of a bucketed graph.
 bucketsResolveRejected : List (String, List Diag) -> Bool

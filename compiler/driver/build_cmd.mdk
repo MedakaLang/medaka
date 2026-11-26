@@ -2187,10 +2187,12 @@ objCacheDir _ =
   if envOr "MEDAKA_NO_OBJ_CACHE" "" /= "" then
     ""
   else
-    cacheRootOf
-      (envOr "MEDAKA_CACHE_DIR" "")
-      (envOr "XDG_CACHE_HOME" "")
-      (envOr "HOME" "")
+    optionOr
+      ""
+      (cacheRootOf
+        (getEnv "MEDAKA_CACHE_DIR")
+        (getEnv "XDG_CACHE_HOME")
+        (getEnv "HOME"))
 
 -- A missing SHA implementation or unreadable input disables object-cache reuse.
 rtObjCacheKey : String ->

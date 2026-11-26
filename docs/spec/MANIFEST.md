@@ -17,7 +17,7 @@ it does not know. Guides to writing a project are
 
 A project is a directory that holds a file named `medaka.toml`. The project root
 of a file is the nearest directory at or above the file's own directory that
-holds one (`findManifestDir`, `compiler/driver/package_graph.mdk:98`; exported to
+holds one (`findManifestDir`, `compiler/driver/package_graph.mdk:99`; exported to
 the other verbs as `findProjectRoot`, `compiler/driver/loader.mdk:192`). With no
 manifest above it, a file's root is its own directory.
 
@@ -41,11 +41,11 @@ section named `[project]`: the keys that manifest holds (`allow-internal`,
 
 | Section | Key | Value | Read by | Effect |
 |---|---|---|---|---|
-| `[package]` | `name` | string | `packageNameOf`, `compiler/driver/package_graph.mdk:139` | Names the package in a load error. It is not an identity: a dependency's key is chosen by the project that declares it |
+| `[package]` | `name` | string | `packageNameOf`, `compiler/driver/package_graph.mdk:140` | Names the package in a load error. It is not an identity: a dependency's key is chosen by the project that declares it |
 | `[package]` | `version` | string | none | Not consulted. `compiler/support/manifest.mdk:43` has an accessor with no caller |
 | `[package]` | `entry` | string | none | Not consulted by any verb. `compiler/support/manifest.mdk:54` has an accessor with no caller |
 | `[workspace]` | `members` | array of strings | none | Not consulted. `compiler/support/manifest.mdk:66` has an accessor with no caller |
-| `[dependencies]` | `<name>` | a path string, or a git source string `git+<url>#<commit>` | `scanDeps`, `compiler/driver/package_graph.mdk:156` | Declares a dependency; see the next section |
+| `[dependencies]` | `<name>` | a path string, or a git source string `git+<url>#<commit>` | `scanDeps`, `compiler/driver/package_graph.mdk:157` | Declares a dependency; see the next section |
 | `[foreign-libraries]` | `<lib>` | search directory string, possibly `""` | `collectLibs`, `compiler/driver/loader.mdk:282` | Libraries `medaka build` links; see below |
 | `[target]` | `profile` | string naming a target profile | `targetProfile`, `compiler/support/manifest.mdk:86` | The profile `check`, `run`, `build` and the language server typecheck under, unless `--target` is given |
 | `[lint]` | `internal` | the bare token `true` | `scanLintInternal`, `compiler/driver/loader.mdk:1741` | Turns on the linter's internal-scope rules for every file of the project |
@@ -123,11 +123,11 @@ A package is the directory of a manifest. The entry's package is the directory o
 the nearest manifest above the entry file; its dependencies are the lines of its
 `[dependencies]`; a dependency's own dependencies are the lines of its manifest in
 turn. The set of packages of one load is every package reachable through those
-lines (`packageGraphOf`, `compiler/driver/package_graph.mdk:693`).
+lines (`packageGraphOf`, `compiler/driver/package_graph.mdk:694`).
 
 ### What the reader accepts
 
-The scanner of this section is `scanDeps` (`compiler/driver/package_graph.mdk:156`).
+The scanner of this section is `scanDeps` (`compiler/driver/package_graph.mdk:157`).
 A line it cannot mean is a manifest fault at that line, on every verb, and never a
 guess:
 
@@ -243,12 +243,12 @@ as it reads a path dependency:
 in. It is the first that applies of `$MEDAKA_CACHE_DIR` (used as given; a relative path
 is read from the working directory), `$XDG_CACHE_HOME/medaka` and `$HOME/.cache/medaka`
 (`cacheRootOf`, `compiler/support/path.mdk`; `packageCacheRoot`,
-`compiler/driver/package_graph.mdk:357`, adds `pkg`). `<repo>` is the last segment of the
+`compiler/driver/package_graph.mdk:365`, adds `pkg`). `<repo>` is the last segment of the
 URL's path, or the segment before it when the last is `.git` (a working copy's
 repository, `file:///src/json5/.git` gives `json5`), with a trailing `.git` dropped, each
 character outside `A-Z a-z 0-9 . _ -`
 replaced by `_`, and a `_` put in front of a name that would be empty or all dots
-(`gitCacheEntry`, `compiler/driver/package_graph.mdk:332`). It is never the key the
+(`gitCacheEntry`, `compiler/driver/package_graph.mdk:340`). It is never the key the
 manifest uses for the dependency, and an entry never leaves `<cache>/pkg`. The entry
 holds the repository's files at that commit and nothing else: it has no `.git`, and a
 symlink of the repository is a plain file holding the link's target text, so that an
@@ -438,7 +438,7 @@ The other refusals are one line each: `medaka fetch: unrecognized flag '--zzz' (
 ### What a module may import
 
 A module's imports resolve against its own package alone (`contextOf` and
-`resolveImport`, `compiler/driver/package_graph.mdk:1006` and `:1058`):
+`resolveImport`, `compiler/driver/package_graph.mdk:1007` and `:1058`):
 
 - a module of the entry's package sees its own root first, then the load's search
   roots (the directory of the entry file, the project root, the stdlib last), and
@@ -524,7 +524,7 @@ holds for every package, and the load is accepted (probe `proottie`: `alpha`'s o
 `gamma` line is replaced by `app`'s). The choice is said. Every requirement the entry
 manifest replaced is printed as one note, at the manifest line of the package that
 required it, naming the line that replaced it (`rootOverrides`,
-`compiler/driver/package_graph.mdk:972`):
+`compiler/driver/package_graph.mdk:973`):
 
 ```
 proottie/app/../alpha/medaka.toml:6: note: dependency `gamma` of `alpha` (`proottie/app/../alpha/../gamma1`) is replaced by the root manifest's `gamma = "../gamma2"` (proottie/app/medaka.toml:7).
@@ -687,9 +687,9 @@ reads through `stdlib/toml.mdk` and is imported by `profile_select.mdk` alone.
 
 | Reader | Reads |
 |---|---|
-| `compiler/driver/package_graph.mdk:98` `findManifestDir` | the existence of the file: the project root |
-| `compiler/driver/package_graph.mdk:122` `readDepLines`, `:156` `scanDeps` | `[dependencies]` |
-| `compiler/driver/package_graph.mdk:136` `readPackageName`, `:139` `packageNameOf` | `[package] name` |
+| `compiler/driver/package_graph.mdk:99` `findManifestDir` | the existence of the file: the project root |
+| `compiler/driver/package_graph.mdk:123` `readDepLines`, `:156` `scanDeps` | `[dependencies]` |
+| `compiler/driver/package_graph.mdk:137` `readPackageName`, `:139` `packageNameOf` | `[package] name` |
 | `compiler/driver/loader.mdk:311` `readForeignLibs`, `:282` `collectLibs` | `[foreign-libraries]` |
 | `compiler/driver/loader.mdk:1653` `manifestAllowsInternal`, `:1673` `scanAllowInternal` | `allow-internal` |
 | `compiler/driver/loader.mdk:1699` `manifestSiteRoot`, `:1708` `scanSiteRoot` | `site-root` |
