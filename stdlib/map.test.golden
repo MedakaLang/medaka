@@ -43,21 +43,21 @@ running doctests in stdlib/map.mdk
   ok   stdlib/map.mdk:787: entries (intersectionWith (x y => x + y) (fromList [(1, 10), (2, 20)]) (fromList [(2, 2), (3, 3)]))
   ok   stdlib/map.mdk:803: entries (intersection (fromList [(1, 10), (2, 20)]) (fromList [(2, 2), (3, 3)]))
   ok   stdlib/map.mdk:813: values (map (n => n * 10) (fromList [(1, 1), (2, 2)]))
-  ok   stdlib/map.mdk:835: toList (fromList [(2, 20), (1, 10)])
-  ok   stdlib/map.mdk:837: length (fromList [(1, 10), (2, 20)])
-  ok   stdlib/map.mdk:839: isEmpty (fromList [(1, 10)] : Map Int Int)
-  ok   stdlib/map.mdk:841: elem 20 (fromList [(1, 10), (2, 20)])
-  ok   stdlib/map.mdk:843: sum (fromList [(1, 10), (2, 20)])
-  ok   stdlib/map.mdk:856: eq (fromList [(1, 10), (2, 20)]) (fromList [(2, 20), (1, 10)])
-  ok   stdlib/map.mdk:863: compare (fromList [(1, 10)]) (fromList [(1, 20)])
-  ok   stdlib/map.mdk:874: debug (fromList [(1, 10), (2, 20)])
-  ok   stdlib/map.mdk:887: display (fromList [(1, 10), (2, 20)])
-  ok   stdlib/map.mdk:889: display (empty : Map Int Int)
-  ok   stdlib/map.mdk:909: isEmpty (empty : Map Int Int)
-  ok   stdlib/map.mdk:920: countBy (x => x % 2) [1, 2, 3, 5]
-  ok   stdlib/map.mdk:922: countBy (x => x) ([] : List Int)
-  ok   stdlib/map.mdk:932: groupByKey (x => x % 2) [1, 2, 3, 4, 5]
-  ok   stdlib/map.mdk:934: groupByKey (x => x) ([] : List Int)
+  ok   stdlib/map.mdk:859: toList (fromList [(2, 20), (1, 10)])
+  ok   stdlib/map.mdk:861: length (fromList [(1, 10), (2, 20)])
+  ok   stdlib/map.mdk:863: isEmpty (fromList [(1, 10)] : Map Int Int)
+  ok   stdlib/map.mdk:865: elem 20 (fromList [(1, 10), (2, 20)])
+  ok   stdlib/map.mdk:867: sum (fromList [(1, 10), (2, 20)])
+  ok   stdlib/map.mdk:883: eq (fromList [(1, 10), (2, 20)]) (fromList [(2, 20), (1, 10)])
+  ok   stdlib/map.mdk:890: compare (fromList [(1, 10)]) (fromList [(1, 20)])
+  ok   stdlib/map.mdk:901: debug (fromList [(1, 10), (2, 20)])
+  ok   stdlib/map.mdk:914: display (fromList [(1, 10), (2, 20)])
+  ok   stdlib/map.mdk:916: display (empty : Map Int Int)
+  ok   stdlib/map.mdk:936: isEmpty (empty : Map Int Int)
+  ok   stdlib/map.mdk:947: countBy (x => x % 2) [1, 2, 3, 5]
+  ok   stdlib/map.mdk:949: countBy (x => x) ([] : List Int)
+  ok   stdlib/map.mdk:959: groupByKey (x => x % 2) [1, 2, 3, 4, 5]
+  ok   stdlib/map.mdk:961: groupByKey (x => x) ([] : List Int)
 
 stdlib/map.mdk: 59/59 passed
 Testing "fromList builds a well-formed tree" [eval] ... OK (100 tests passed)

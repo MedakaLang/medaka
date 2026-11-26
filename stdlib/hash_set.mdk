@@ -220,6 +220,17 @@ foldlElems f z (x :: rest) = foldlElems f (f z x) rest
 
 -- ── Instances ───────────────────────────────────────────────────────────
 
+-- Visits the elements in the order of `elemList`: buckets from the last index
+-- down to 0, each bucket front to back.
+foldUntilBuckets : (b -> a -> <e> ControlFlow b) -> Array (List a) -> b -> <e> b
+foldUntilBuckets f arr z0 = go z0 (arrayLength arr - 1) []
+  where
+    go z next [] =
+      if next < 0 then z else go z (next - 1) (arrayGetUnsafe next arr)
+    go z next (x :: rest) = match f z x
+      Continue z' => go z' next rest
+      Break r => r
+
 {- | The `Foldable` methods visit the elements in unspecified order, so
    `toList`, `length`, `elem`, `any`, and `sum` work on a set.
 
@@ -228,6 +239,7 @@ foldlElems f z (x :: rest) = foldlElems f (f z x) rest
 export impl Foldable HashSet where
   fold f z s = foldlElems f z (elemList s)
   foldRight f z s = foldrElems f z (elemList s)
+  foldUntil f z (HashSet buckets _) = foldUntilBuckets f !buckets z
   toList s = elemList s
   isEmpty s = size s == 0
   length s = size s

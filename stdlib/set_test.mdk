@@ -1,8 +1,8 @@
--- Tests for the `Hashable (Set a)` impl in `stdlib/set.mdk`.
+-- Tests for the `Hashable (Set a)` impl and the `Foldable` `foldUntil` in `stdlib/set.mdk`.
 
 import set as S
 import hash_map as HM
-import test.{expectEqual, expectNotEqual}
+import test.{expectEach, expectEqual, expectNotEqual, expectTrue}
 
 test "Hashable Set: equal sets built in different orders hash equal" =
   expectEqual (hash (S.fromList [1, 2, 3])) (hash (S.fromList [3, 1, 2, 2]))
@@ -13,3 +13,44 @@ test "Hashable Set: different elements hash differently" =
 test "Hashable Set: a Set is a usable HashMap key" =
   let t = HM.fromList [(S.fromList [1, 2], "x")]
   expectEqual (Some "x") (HM.get (S.fromList [2, 1]) t)
+
+-- # foldUntil
+
+prop "foldUntil on a Set calls f on what foldUntil on its toList calls f on" (xs : List Int) (limit : Int) =
+  let s = S.fromList xs
+  let seenReal : Ref (List Int) = Ref []
+  let seenModel : Ref (List Int) = Ref []
+  let stepWith =
+    seen acc x =>
+      seen := x :: !seen
+      if acc + x > limit then Break (acc * 1000 + x) else Continue (acc + x)
+  let real = foldUntil (stepWith seenReal) 0 s
+  let model = foldUntil (stepWith seenModel) 0 (toList s)
+  real == model && !seenReal == !seenModel
+
+test "foldUntil on a Set that breaks at the first element visits exactly one" =
+  let s = S.fromList [3, 1, 2]
+  let seen : Ref (List Int) = Ref []
+  let result = foldUntil (_ x => (seen := x :: !seen) |> (_ => Break x)) 0 s
+  expectEqual (1, [1]) (result, !seen)
+
+test "any on a Set that hits at position 1 allocates the same at 10 and 10,000 elements" =
+  let cost =
+    n =>
+      let s = S.fromList [0..=n]
+      let before = allocBytes ()
+      let hit = any (== 0) s
+      (hit, allocBytes () - before)
+  let (smallHit, small) = cost 10
+  let (largeHit, large) = cost 10000
+  expectEach [
+    ("small hit", expectTrue smallHit),
+    ("large hit", expectTrue largeHit),
+    (
+      "at most 128 KiB more than the small set",
+      expectTrue (large <= small + 131072.0),
+    ),
+  ]
+
+test "foldUntil on an empty Set is the seed" =
+  expectEqual 7 (foldUntil (_ x => Break x) 7 (S.fromList ([] : List Int)))

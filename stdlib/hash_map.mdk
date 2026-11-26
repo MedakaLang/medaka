@@ -286,6 +286,20 @@ values m = map snd (entries m)
 
 -- ── Instances ───────────────────────────────────────────────────────────
 
+-- Visits the values in the order of `values`: buckets from the last index
+-- down to 0, each bucket front to back.
+foldUntilBuckets : (b -> v -> <e> ControlFlow b) ->
+  Array (List (k, v)) ->
+  b ->
+  <e> b
+foldUntilBuckets f arr z0 = go z0 (arrayLength arr - 1) []
+  where
+    go z next [] =
+      if next < 0 then z else go z (next - 1) (arrayGetUnsafe next arr)
+    go z next ((_, v) :: rest) = match f z v
+      Continue z' => go z' next rest
+      Break r => r
+
 {- | The `Foldable` methods fold over the values, in the same unspecified
    order as `keys` and `entries`. `toList`, `length`, `elem`, `sum`, and
    `any` all work on a table, but the order they see the elements in is not
@@ -304,6 +318,7 @@ values m = map snd (entries m)
 export impl Foldable (HashMap k) where
   fold f z m = fold f z (values m)
   foldRight f z m = foldRight f z (values m)
+  foldUntil f z (HashMap buckets _) = foldUntilBuckets f !buckets z
   toList m = values m
   isEmpty m = size m == 0
   length m = size m

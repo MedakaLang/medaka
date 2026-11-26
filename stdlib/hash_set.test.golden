@@ -5,11 +5,11 @@ running doctests in stdlib/hash_set.mdk
   ok   stdlib/hash_set.mdk:83: size (fromList [1, 2, 3])
   ok   stdlib/hash_set.mdk:97: has 2 (fromList [1, 2, 3])
   ok   stdlib/hash_set.mdk:99: has 9 (fromList [1, 2, 3])
-  ok   stdlib/hash_set.mdk:226: length (fromList [3, 1, 2, 1])
-  ok   stdlib/hash_set.mdk:235: toList (fromList [1, 1, 2]) /= []
-  ok   stdlib/hash_set.mdk:247: eq (fromList [1, 2, 3]) (fromList [3, 2, 1, 2])
-  ok   stdlib/hash_set.mdk:271: display (fromList [3, 1, 2])
-  ok   stdlib/hash_set.mdk:273: display (new () : HashSet Int)
+  ok   stdlib/hash_set.mdk:237: length (fromList [3, 1, 2, 1])
+  ok   stdlib/hash_set.mdk:247: toList (fromList [1, 1, 2]) /= []
+  ok   stdlib/hash_set.mdk:259: eq (fromList [1, 2, 3]) (fromList [3, 2, 1, 2])
+  ok   stdlib/hash_set.mdk:283: display (fromList [3, 1, 2])
+  ok   stdlib/hash_set.mdk:285: display (new () : HashSet Int)
 
 stdlib/hash_set.mdk: 11/11 passed
 Testing "Display HashSet is layout-independent" [eval] ... OK (100 tests passed)
