@@ -4,7 +4,9 @@
 -- names slugify identically get GitHub's `-1` suffix on the later heading, and
 -- every link (index, Instances line) names the anchor of the heading it means.
 
-import test.{expectEqual, expectTextContainsAll}
+import list as L
+import string.{lines, split}
+import test.{expectAll, expectEqual, expectTextContainsAll}
 import tools.doc.{
   docParseError, DocEntry(..), DocKind(..), ModuleDoc(..), renderIndex,
   renderModulePage
@@ -70,3 +72,83 @@ test "a parse failure is reported with the file path" =
 
 test "a parsing source reports no error" =
   expectEqual None (docParseError "pkg/ok.mdk" "x = 1\n")
+
+-- A section heading renders only when an entry the page renders follows it
+-- before the next section or the end of the main run.
+headingCount : String -> String -> Int
+headingCount heading page = length (L.filter (== heading) (lines page))
+
+occurrences : String -> String -> Int
+occurrences needle hay = length (split needle hay) - 1
+
+-- The last section holds nothing but a documented listed impl, as the `u8`
+-- source's trailing "Instances" section does.
+trailingSectionPage : ModuleDoc
+trailingSectionPage =
+  ModuleDoc
+    "m"
+    ""
+    [
+      DocEntry "Types" "" "" "" KSection 1,
+      DocEntry "Foo" "data Foo = Foo" "" "T." KTypeDecl 3,
+      DocEntry "Instances" "" "" "" KSection 5,
+      DocEntry "Debug Foo" "impl Debug Foo" "" "Shows." (KImplOn (Some "Foo")) 7,
+    ]
+    ["Foo"]
+
+test "a trailing section holding only listed impls renders one Instances heading" =
+  expectEqual
+    1
+    (headingCount "## Instances" (renderModulePage trailingSectionPage))
+
+test "a trailing impl-only section keeps the sections that hold entries" =
+  expectTextContainsAll
+    ["## Types", "### `Foo`", "### `Debug Foo`"]
+    (renderModulePage trailingSectionPage)
+
+-- The dropped section is titled like the impl heading, so a stale anchor row
+-- for it would push the impl's link to `-1`.
+sameNamePage : ModuleDoc
+sameNamePage =
+  ModuleDoc
+    "m"
+    ""
+    [
+      DocEntry "Foo" "data Foo = Foo" "" "T." KTypeDecl 3,
+      DocEntry "Debug Foo" "" "" "" KSection 5,
+      DocEntry "Debug Foo" "impl Debug Foo" "" "Shows." (KImplOn (Some "Foo")) 7,
+    ]
+    ["Foo"]
+
+test "a dropped section leaves no anchor row behind" = expectAll [
+  expectEqual 0 (headingCount "## Debug Foo" (renderModulePage sameNamePage)),
+  expectTextContainsAll ["(#debug-foo)"] (renderModulePage sameNamePage),
+  expectEqual 0 (occurrences "#debug-foo-1" (renderModulePage sameNamePage)),
+  expectTextContainsAll ["[`Foo`](m.md#foo)"] (renderIndex [sameNamePage]),
+]
+
+-- An empty section between two others, and one at the very end.
+emptyMiddlePage : ModuleDoc
+emptyMiddlePage =
+  ModuleDoc
+    "m"
+    ""
+    [
+      DocEntry "First" "" "" "" KSection 1,
+      DocEntry "a" "a : Int" "" "A." KPlain 3,
+      DocEntry "Empty" "" "" "" KSection 5,
+      DocEntry "Second" "" "" "" KSection 6,
+      DocEntry "b" "b : Int" "" "B." KPlain 8,
+      DocEntry "Last" "" "" "" KSection 10,
+    ]
+    []
+
+test "an empty middle section and an empty last section render no heading" =
+  let page = renderModulePage emptyMiddlePage
+  expectAll [
+    expectEqual 0 (headingCount "## Empty" page),
+    expectEqual 0 (headingCount "## Last" page),
+    expectEqual 1 (headingCount "## First" page),
+    expectEqual 1 (headingCount "## Second" page),
+    expectTextContainsAll ["### `a`", "### `b`"] page,
+  ]
