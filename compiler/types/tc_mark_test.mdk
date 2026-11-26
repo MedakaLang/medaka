@@ -86,6 +86,7 @@ import types.tc_occurrence_test.{
 }
 import list.{
   sort,
+  take,
 }
 import types.tc_shadow_test.{
   interfaces,
@@ -517,3 +518,14 @@ test "L10: an alias key is bound to the declaration its surfaces bind, a method 
   expectEqual
     [method, AliasKeyValue, AliasKeyValue, method, AliasKeyUnknown]
     (map key ["A.mth", "H.mth", "loc", "m2", "A.other"])
+
+test "L10(a), L3: an alias key whose surfaces bind a method and a value is ambiguous over the bound declarations only" =
+  let units =
+    take 2 aliasUnits
+      ++ [("user", parseLocated "import ma as A\nimport h as A\n")]
+  let methods = match mkIdent NsMethod (OriginModule "ma") "mth"
+    Some i => [i]
+    None => []
+  expectEqual
+    (AliasKeyAmbiguous methods ["h"])
+    (aliasKeyFrom (unitScopesOf [] units) "user" "A.mth")

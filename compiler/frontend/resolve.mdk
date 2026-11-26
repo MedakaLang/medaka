@@ -134,6 +134,7 @@ import frontend.visibility.{
   isPubExp,
   typeCtorsOf,
   typeOfCtor,
+  valueDeclsByName,
   newtypeTypeOfCtor,
   isNewtypeExport,
   bindsNonCtorExport,
@@ -182,6 +183,18 @@ import frontend.name_scope.{
 import test.{expectAll, expectNone, expectTrue}
 
 -- ── Errors ──────────────────────────────────────────────────────────────
+
+-- One declaration an ambiguous occurrence may mean, as its remedy names it: the
+-- declaring module, the declared name, and whether that module's own export
+-- surface binds the name to this declaration alone.  It does not when the module
+-- declares a method and re-exports another of that spelling (SHADOW-SEMANTICS
+-- L10(a)), and then no import of that module names its own declaration.
+public export data AmbigDecl = AmbigDecl {
+  adModule : String,
+  adName : String,
+  adAlone : Bool,
+}
+
 -- Stage B (WS-4 / F6): every ctor carries a trailing `Option Loc` — the source
 -- span of the offending node, paired with the current location as tracked
 -- during the walk.  Expression-position errors carry the enclosing `ELoc` span
@@ -305,15 +318,16 @@ public export data ResError =
   -- alternative is a bare identifier (the `pat | cond =>` guard habit).
   | OrPatternBinders (List String) (List String) Bool (Option Loc)
   -- name USED unqualified, exported by ≥2 non-`core` modules (use-time
-  -- ambiguity; MAP-SET-AMBIGUITY-DESIGN.md)
-  | AmbiguousOccurrence String (List String) (Option Loc)
+  -- ambiguity; MAP-SET-AMBIGUITY-DESIGN.md): the importing module of each
+  -- declaration, then the declarations
+  | AmbiguousOccurrence String (List String) (List AmbigDecl) (Option Loc)
   -- the same, when the name is private to the importing test sibling's subject
   -- (the subject, then the other exporting modules)
   | AmbiguousPrivateOccurrence String String (List String) (Option Loc)
   -- an alias-qualified `A.n` whose alias surfaces bind `n` to two or more
   -- declarations (SHADOW-SEMANTICS L10): the modules the imports aliased `A`
-  -- name, then the declaring module of each declaration
-  | AmbiguousQualifiedOccurrence String (List String) (List String) (Option Loc)
+  -- name, then the declarations
+  | AmbiguousQualifiedOccurrence String (List String) (List AmbigDecl) (Option Loc)
   -- CONSTRUCTOR (in a pattern or an expression) that ≥2 explicitly-imported
   -- non-`core` modules bring into scope under the same name (#674).  The
   -- constructor peer of AmbiguousOccurrence: without it a cross-module duplicate
@@ -444,7 +458,7 @@ resErrorLoc (DuplicateBinder _ _ l) = l
 resErrorLoc (AsPatternMisplaced l) = l
 resErrorLoc (OrPatternMisplaced l) = l
 resErrorLoc (OrPatternBinders _ _ _ l) = l
-resErrorLoc (AmbiguousOccurrence _ _ l) = l
+resErrorLoc (AmbiguousOccurrence _ _ _ l) = l
 resErrorLoc (AmbiguousPrivateOccurrence _ _ _ l) = l
 resErrorLoc (AmbiguousQualifiedOccurrence _ _ _ l) = l
 resErrorLoc (AmbiguousConstructor _ _ l) = l
@@ -481,6 +495,7 @@ public export data Env = Env {
   imported : OrdMap Unit,  -- plain `fieldOwners` list is kept only for the rare `ownsAnyField` error path.
   importedModuleValues : List (String, List String),
   bareScope : Option NameScope,  -- multi-module path only; the bare-name ladder
+  exportsOf : String -> Option ModuleExports,  -- a module's export surface by id, for an ambiguity's remedy
   ctorAmbiguous : List (String, List String),
   ctorAliasShadow : List (String, String),
   aliasAbstractCtor : List (String, String),
@@ -1250,14 +1265,33 @@ ambiguityErrors cur env n = match scopeBinding env n
     AmbiguousQualifiedOccurrence
       n
       (ambigMods env n)
-      (map declaringModule ts)
+      (map (ambigDecl env) ts)
       cur,
   ]
-  _ => [AmbiguousOccurrence n (ambigMods env n) cur]
+  Some (Ambiguous _ ts) =>
+    [AmbiguousOccurrence n (ambigMods env n) (map (ambigDecl env) ts) cur]
+  _ => [AmbiguousOccurrence n (ambigMods env n) [] cur]
+
+ambigDecl : Env -> NameTarget -> AmbigDecl
+ambigDecl env t =
+  let m = declaringModule t
+  let name = declaredName t
+  AmbigDecl {
+    adModule = m,
+    adName = name,
+    adAlone = match env.exportsOf m
+      Some exp =>
+        listLen (optionOr [] (omLookup name (valueDeclsByName exp))) <= 1
+      None => True,
+  }
 
 declaringModule : NameTarget -> String
 declaringModule (TargetValue m _) = m
 declaringModule (TargetMethod m _) = m
+
+declaredName : NameTarget -> String
+declaredName (TargetValue _ n) = n
+declaredName (TargetMethod _ n) = n
 
 ambigMods : Env -> String -> List String
 ambigMods env n = match env.bareScope
@@ -2348,6 +2382,7 @@ buildEnv runtimeDecls preludeDecls prog internalGuard =
     imported = importedM,
     importedModuleValues = [],
     bareScope = None,
+    exportsOf = _ => None,
     ctorAmbiguous = [],
     ctorAliasShadow = [],
     aliasAbstractCtor = [],
@@ -3069,11 +3104,13 @@ resErrorSexp (AsPatternMisplaced _) = "AsPatternMisplaced"
 resErrorSexp (OrPatternMisplaced _) = "OrPatternMisplaced"
 resErrorSexp (OrPatternBinders xs ys _ _) =
   "(OrPatternBinders \{joinWith " " (map escStr xs)} | \{joinWith " " (map escStr ys)})"
-resErrorSexp (AmbiguousOccurrence n mods _) =
+resErrorSexp (AmbiguousOccurrence n mods _ _) =
   "(AmbiguousOccurrence " ++ joinWith " " (escStr n :: map escStr mods) ++ ")"
 resErrorSexp (AmbiguousQualifiedOccurrence n imps decls _) =
   "(AmbiguousQualifiedOccurrence "
-    ++ joinWith " " (escStr n :: map escStr (imps ++ decls))
+    ++ joinWith
+      " "
+      (escStr n :: map escStr (imps ++ map (d => d.adModule) decls))
     ++ ")"
 resErrorSexp (AmbiguousPrivateOccurrence n subj mods _) =
   "(AmbiguousPrivateOccurrence "
@@ -3261,19 +3298,19 @@ ppResError (DuplicateBinder k n _) =
 -- `mods` holds one importing module per distinct declaration, so a module
 -- whose imports bind the name to two of its declarations appears twice.
 -- In the single-module arm an alias of that import binds both declarations too,
--- so the remedy names the declaring module, not an alias.
-ppResError (AmbiguousOccurrence n mods _) = match dedup mods
+-- so the remedy names each declaring module, not an alias.
+ppResError (AmbiguousOccurrence n mods decls _) = match dedup mods
   [m] =>
-    "ambiguous occurrence: `\{n}` is bound to \{intToString (listLen mods)} declarations imported from `\{m}`, which re-exports both; an alias of that import binds both, so import `\{n}` from one of the modules that declare it: `import <decl>.{\{n}}`"
+    "ambiguous occurrence: `\{n}` is bound to \{intToString (listLen mods)} declarations imported from `\{m}`, which exports both; an alias of that import binds both, so \{declRemedy "import it from the module that declares the one you mean instead" (localMember n) decls}"
   distinct =>
     "ambiguous occurrence: `\{n}` is exported by \{ambigModPhrase distinct}; import it from one of them under an alias with `import <mod>.{\{n} as <alias>}`"
 -- Unlike a bare name, an alias cannot be the remedy: the alias is what binds
 -- both declarations, so the remedy is a member alias of one declaring module.
 ppResError (AmbiguousQualifiedOccurrence n imps decls _) =
-  let (alias, bare) = match splitOnChar '.' n
-    [a, b] => (a, b)
-    _ => ("", n)
-  "ambiguous occurrence: `\{n}` is bound through the alias `\{alias}` (importing \{joinWith ", " (map (m => "`" ++ m ++ "`") (dedup imps))}) to \{intToString (listLen decls)} declarations, in \{ambigModPhrase decls}; an alias does not separate the declarations it carries, so import `\{bare}` from the module that declares the one you mean under a member alias: `import <decl>.{\{bare} as <name>}`"
+  let alias = match splitOnChar '.' n
+    [a, _] => a
+    _ => ""
+  "ambiguous occurrence: `\{n}` is bound through the alias `\{alias}` (importing \{joinWith ", " (map (m => "`" ++ m ++ "`") (dedup imps))}) to \{intToString (listLen decls)} declarations, in \{ambigModPhrase (map (d => d.adModule) decls)}; an alias does not separate the declarations it carries, so \{declRemedy "import it under a member alias from the module that declares the one you mean" (++ " as <name>") decls}"
 ppResError (AmbiguousPrivateOccurrence n subj mods _) =
   "ambiguous occurrence: `\{n}` is private to `\{subj}`, the subject of this test module, and is also exported by \{ambigModPhrase mods}; import it from only one of them, or under an alias with `import <mod>.{\{n} as <alias>}`"
 -- An alias-qualified constructor spelling parses since #1287, but it does not
@@ -3369,7 +3406,7 @@ resErrorCode (DuplicateBinder _ _ _) = RDupBinder
 resErrorCode (AsPatternMisplaced _) = RAsPatternMisplaced
 resErrorCode (OrPatternMisplaced _) = ROrPatternMisplaced
 resErrorCode (OrPatternBinders _ _ _ _) = ROrPatternBinders
-resErrorCode (AmbiguousOccurrence _ _ _) = RAmbiguousOccurrence
+resErrorCode (AmbiguousOccurrence _ _ _ _) = RAmbiguousOccurrence
 resErrorCode (AmbiguousPrivateOccurrence _ _ _ _) = RAmbiguousOccurrence
 resErrorCode (AmbiguousQualifiedOccurrence _ _ _ _) = RAmbiguousOccurrence
 resErrorCode (AmbiguousConstructor _ _ _) = RAmbiguousCtor
@@ -3390,6 +3427,30 @@ resErrorCode (ImportOwnName _ _) = RImportOwnName
 ambigModPhrase : List String -> String
 ambigModPhrase (a :: b :: []) = "both `\{a}` and `\{b}`"
 ambigModPhrase mods = joinWith ", " (map (m => "`" ++ m ++ "`") mods)
+
+-- The remedy of an ambiguous occurrence: [lead], then an import of each
+-- declaration whose module names it alone, its member spelled by [member] from
+-- the declared name; then each declaring module that names its own only beside
+-- another declaration, which no import of it can separate.
+declRemedy : String -> (String -> String) -> List AmbigDecl -> String
+declRemedy lead member decls =
+  let imports =
+    map
+      (d => "`import \{d.adModule}.{\{member d.adName}}`")
+      (filterList (d => d.adAlone) decls)
+  let shared =
+    map
+      (d =>
+        "`\{d.adModule}` declares a `\{d.adName}` and also re-exports another, which no import of `\{d.adModule}` separates")
+      (filterList (d => not d.adAlone) decls)
+  let named = match imports
+    [] => "no import names one of them alone"
+    _ => "\{lead}: \{joinWith " or " imports}"
+  joinWith "; " (named :: shared)
+
+-- A member import of declared name [d] under the local spelling [n].
+localMember : String -> String -> String
+localMember n d = if d == n then d else "\{d} as \{n}"
 
 -- one human-readable error message per line (the harness sorts)
 export
@@ -4500,6 +4561,7 @@ buildEnvMM ps known prog internalGuard =
     imported = importedM,
     importedModuleValues = impModValues,
     bareScope = Some scope,
+    exportsOf = surfaceOfModule ps known,
     ctorAmbiguous = ctorAmbiguousSet known prog,
     ctorAliasShadow = aliasShadowedCtors known prog,
     aliasAbstractCtor = aliasAbstractCtors known prog,
@@ -4633,7 +4695,7 @@ privateAmbiguity : OrdMap ModuleExports ->
   Option (String, List Decl) ->
   ResError ->
   ResError
-privateAmbiguity known (Some (subj, _)) (AmbiguousOccurrence n mods loc) =
+privateAmbiguity known (Some (subj, _)) (e@(AmbiguousOccurrence n mods _ loc)) =
   match findExports subj known
     Some exported =>
       if contains subj mods && not (contains n exported.expValues) then
@@ -4643,8 +4705,8 @@ privateAmbiguity known (Some (subj, _)) (AmbiguousOccurrence n mods loc) =
           (filterList (/= subj) (dedup mods))
           loc
       else
-        AmbiguousOccurrence n mods loc
-    None => AmbiguousOccurrence n mods loc
+        e
+    None => e
 privateAmbiguity _ _ e = e
 
 -- One `PrivilegedReexport` per name a sibling's `export import` of its subject

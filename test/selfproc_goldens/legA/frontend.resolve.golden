@@ -20,6 +20,7 @@ aliasShadowedCtors : Map String ModuleExports -> List Decl -> List (String, Stri
 aliasShadowedFrom : Map String Unit -> Map String ModuleExports -> UsePath -> List (String, String)
 aliasStampHead : List String -> Ty -> String -> TyConOrigin -> (Ty, Bool)
 aliasTypeBinding : String -> String -> (String, String)
+ambigDecl : Env -> NameTarget -> AmbigDecl
 ambigModPhrase : List String -> String
 ambigMods : Env -> String -> List String
 ambiguityErrors : Option Loc -> Env -> String -> List ResError
@@ -121,6 +122,8 @@ declDeclaresCtorIn : Map String Unit -> Decl -> Bool
 declKey : (String, String) -> String
 declLoc : Decl -> Option Loc
 declProvenanceIn : (ModuleExports -> Map String Unit) -> ExpNs (String, String) -> Map String ModuleExports -> List UsePath -> Map String (List String)
+declRemedy : String -> (String -> String) -> List AmbigDecl -> String
+declaredName : NameTarget -> String
 declaringModule : NameTarget -> String
 declsDeclaringCtorIn : Map String (Map String Unit) -> Map String (List Decl) -> String -> List Decl
 dedupResErrors : List ResError -> List ResError
@@ -241,6 +244,7 @@ letBindDupErrors : Option Loc -> String -> List FunClause -> List ResError
 letBinders : List LetBind -> List (String, BinderId)
 locKey : Option Loc -> String
 localBinding : Env -> Scope -> String -> Bool
+localMember : String -> String -> String
 localOfExpanded : (String, String, Loc) -> String
 lookupValue : Env -> Scope -> String -> Bool
 mapConstraintOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Constraint -> Constraint

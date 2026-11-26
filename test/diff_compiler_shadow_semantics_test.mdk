@@ -789,6 +789,14 @@ table = [
     "i99_importer_qualified_own_value_two_carried_methods/main.mdk"
     "L10(a,b), L2 rung 4: a module's own value `pick` settles the method `pick` it re-exports, and the alias and bare spellings both denote the own value, so the sum is 170017 on every verb"
     "170017\n",
+  accepts
+    "i100_importer_qualified_unwritten_own_value_hides_carried_method/main.mdk"
+    "L10(a,b), L3: two imports under one alias bind `pick` to one method and a hub's own value, which settles the other method it re-exports; `A.pick` is never written, so `A.other 1` is 2 on every verb"
+    "2\n",
+  accepts
+    "i101_importer_member_alias_unwritten_own_value_hides_carried_method/main.mdk"
+    "L10(a,c), L3: the i100 hub through two member aliases `k`; `k` is never written, so `other 1` is 2 on every verb"
+    "2\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =

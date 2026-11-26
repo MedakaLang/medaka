@@ -1,5 +1,5 @@
 # META
-source_lines=1637
+source_lines=1648
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1461,6 +1461,17 @@ ambigReexportHelp : String -> String -> List String -> String
 ambigReexportHelp n depId mids =
   "`\{depId}` re-exports more than one `\{n}`; import the definition you mean directly, as in `import \{firstMid mids}.{\{n}}`"
 
+-- A use of alias key [k] bound to [n] declarations of the modules [mids]
+-- (SHADOW-SEMANTICS L10(b)).  The remedy depends on each declaring module's own
+-- surface, which `check` reads, so the message points there.
+export
+ambiguousAliasUseMsg : String -> Int -> List String -> String
+ambiguousAliasUseMsg k n mids =
+  let through = match splitOnChar '.' k
+    [a, _] => " through the alias `\{a}`"
+    _ => ""
+  "ambiguous occurrence: `\{k}` is bound\{through} to \{intToString n} declarations, in \{joinAnd (map backticked mids)}, and this use does not pick one; `medaka check` on this module names the import to use instead"
+
 firstMid : List String -> String
 firstMid (m :: _) = m
 firstMid [] = "<module>"
@@ -2067,6 +2078,8 @@ orphanImplMsg iface head homes =
 (DFunDef false "ambigReexportMsg" ((PVar "n") (PVar "depId") (PVar "mids")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` imported from `"))) (EApp (EVar "$core.display") (EVar "depId"))) (ELit (LString "`: defined in both "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EApp (EApp (EVar "map") (EVar "backticked")) (EVar "mids"))))) (ELit (LString ""))))
 (DTypeSig true "ambigReexportHelp" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "ambigReexportHelp" ((PVar "n") (PVar "depId") (PVar "mids")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "depId"))) (ELit (LString "` re-exports more than one `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; import the definition you mean directly, as in `import "))) (EApp (EVar "$core.display") (EApp (EVar "firstMid") (EVar "mids")))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "}`"))))
+(DTypeSig true "ambiguousAliasUseMsg" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "ambiguousAliasUseMsg" ((PVar "k") (PVar "n") (PVar "mids")) (EBlock (DoLet false false (PVar "through") (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "k")) (arm (PList (PVar "a") PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString " through the alias `")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "`")))) (arm PWild () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous occurrence: `")) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString "` is bound"))) (EApp (EVar "$core.display") (EVar "through"))) (ELit (LString " to "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " declarations, in "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EApp (EApp (EVar "map") (EVar "backticked")) (EVar "mids"))))) (ELit (LString ", and this use does not pick one; `medaka check` on this module names the import to use instead"))))))
 (DTypeSig false "firstMid" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "firstMid" ((PCons (PVar "m") PWild)) (EVar "m"))
 (DFunDef false "firstMid" ((PList)) (ELit (LString "<module>")))
@@ -2566,6 +2579,8 @@ orphanImplMsg iface head homes =
 (DFunDef false "ambigReexportMsg" ((PVar "n") (PVar "depId") (PVar "mids")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` imported from `"))) (EApp (EVar "$core.display") (EVar "depId"))) (ELit (LString "`: defined in both "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EApp (EApp (EMethodRef "map") (EVar "backticked")) (EVar "mids"))))) (ELit (LString ""))))
 (DTypeSig true "ambigReexportHelp" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "ambigReexportHelp" ((PVar "n") (PVar "depId") (PVar "mids")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "depId"))) (ELit (LString "` re-exports more than one `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; import the definition you mean directly, as in `import "))) (EApp (EVar "$core.display") (EApp (EVar "firstMid") (EVar "mids")))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "}`"))))
+(DTypeSig true "ambiguousAliasUseMsg" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "ambiguousAliasUseMsg" ((PVar "k") (PVar "n") (PVar "mids")) (EBlock (DoLet false false (PVar "through") (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "k")) (arm (PList (PVar "a") PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString " through the alias `")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "`")))) (arm PWild () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous occurrence: `")) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString "` is bound"))) (EApp (EVar "$core.display") (EVar "through"))) (ELit (LString " to "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " declarations, in "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EApp (EApp (EMethodRef "map") (EVar "backticked")) (EVar "mids"))))) (ELit (LString ", and this use does not pick one; `medaka check` on this module names the import to use instead"))))))
 (DTypeSig false "firstMid" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "firstMid" ((PCons (PVar "m") PWild)) (EVar "m"))
 (DFunDef false "firstMid" ((PList)) (ELit (LString "<module>")))

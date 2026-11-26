@@ -67,6 +67,7 @@ import frontend.ast.{
   FunClause(..),
   Guard(..),
   GuardArm(..),
+  Ident,
   IfaceMethod(..),
   ImplMethod(..),
   InterpPart(..),
@@ -100,6 +101,7 @@ import support.util.{
   anyList,
   dedup,
   filterList,
+  listLen,
   lookupAssoc,
 }
 import types.chain_key.{
@@ -748,8 +750,22 @@ aliasKeyOf (Some (Bound _ (TargetMethod m n))) =
   match mkIdent NsMethod (OriginModule m) n
     Some i => AliasKeyMethod i
     None => AliasKeyUnknown
-aliasKeyOf (Some (Ambiguous _ _)) = AliasKeyAmbiguous
+aliasKeyOf (Some (Ambiguous _ ts)) =
+  let methods = filterMap methodIdentOf ts
+  let values = filterMap valueModuleOf ts
+  if listLen methods + listLen values == listLen ts then
+    AliasKeyAmbiguous methods values
+  else
+    AliasKeyUnknown
 aliasKeyOf None = AliasKeyUnknown
+
+methodIdentOf : NameTarget -> Option Ident
+methodIdentOf (TargetMethod m n) = mkIdent NsMethod (OriginModule m) n
+methodIdentOf (TargetValue _ _) = None
+
+valueModuleOf : NameTarget -> Option String
+valueModuleOf (TargetValue m _) = Some m
+valueModuleOf (TargetMethod _ _) = None
 
 isCoreUnit : (String, List Decl) -> Bool
 isCoreUnit (mid, _) = mid == "core"

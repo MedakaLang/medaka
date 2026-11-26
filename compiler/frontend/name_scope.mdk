@@ -202,14 +202,28 @@ scopeCollisions scope = scope.scCollisions
 
 -- The importing module of each declaration [n] denotes, in import order, when
 -- an import answers it; empty when the module or the prelude does.  For a
--- dotted spelling `A.n` that is the module each import aliased `A` names.
+-- dotted spelling `A.n` it is every import aliased `A` whose surface binds `n`,
+-- once each.
 export
 bindingImporters : NameScope -> String -> List String
 bindingImporters scope n = match omLookup n scope.scBound
   Some (Bound RungOwn _) => []
   Some (Ambiguous RungOwn _) => []
   Some _ => optionOr [] (omLookup n scope.scImporters)
-  None => map (b => b.brModule) (qualifiedBrought scope n)
+  None => qualifiedImporters scope n
+
+-- The module of each import under the alias of [q] whose surface binds its
+-- name, in import order, without repeats.
+qualifiedImporters : NameScope -> String -> List String
+qualifiedImporters scope q = match splitOnChar '.' q
+  [a, n] =>
+    dedup
+      (map
+        (s => s.asModule)
+        (filter
+          (s => omHasKey n s.asDecls)
+          (optionOr [] (omLookup a scope.scAliases))))
+  _ => []
 
 -- ── rung 2: the module's own declarations ──────────────────────────────────
 

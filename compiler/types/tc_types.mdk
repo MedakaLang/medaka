@@ -3629,12 +3629,13 @@ public export data MarkSets = MarkSets {
 }
 
 -- An alias key's binding in a module's scope: a value, one interface method by
--- its identity, two or more declarations, or no answer (the scope binds nothing
--- there, or the drive installed no scopes).
+-- its identity, two or more declarations (the methods among them by identity,
+-- then the declaring module of each value among them), or no answer (the scope
+-- binds nothing there, or the drive installed no scopes).
 public export data AliasKeyBinding =
   | AliasKeyValue
   | AliasKeyMethod Ident
-  | AliasKeyAmbiguous
+  | AliasKeyAmbiguous (List Ident) (List String)
   | AliasKeyUnknown
   deriving (Eq, Debug)
 

@@ -70,7 +70,12 @@ import types.tc_env.{
   selectIfaceRows,
 }
 import types.tc_diag.{pushTypeErrorHelpFixAt, pushTypeErrorOnceAt}
-import types.tc_diag_text.{ambigReexportHelp, ambigReexportMsg, backticked}
+import types.tc_diag_text.{
+  ambigReexportHelp,
+  ambigReexportMsg,
+  ambiguousAliasUseMsg,
+  backticked,
+}
 import frontend.ast.{
   ConPayload(..),
   Decl(..),
@@ -83,6 +88,7 @@ import frontend.ast.{
   UsePath(..),
   Variant(..),
   ifaceIdentity,
+  identOriginFold,
   mkIdent,
   qualifiedLocal,
   useMemberAlias,
@@ -645,9 +651,9 @@ admittedIfaceWord mctx name = match methodIfaceHere mctx name
 -- order.  Such a key gets `T-AMBIGUOUS-ALIAS-METHOD` and no entry, in either order,
 -- at the import, so a program carrying the colliding pair but never spelling `A.mth`
 -- is rejected too.  A key the scope binds to a method and a value gets no entry and
--- no diagnostic here: resolve rejects its occurrence (`R-AMBIGUOUS-OCCURRENCE`), and a
--- program that never spells it has nothing to reject (L10 locates the ambiguity at the
--- occurrence).
+-- no diagnostic here: its occurrence is rejected (`R-AMBIGUOUS-OCCURRENCE`) by resolve,
+-- or by `reportMixedAliasUse` where resolve does not run, and a program that never
+-- spells it has nothing to reject (L10 locates the ambiguity at the occurrence).
 --
 -- Not a de-aliasing rewrite of the occurrence.  Rewriting `A.mth` to bare `mth` on
 -- this path erases the distinction that makes the occurrence decidable:
@@ -681,9 +687,11 @@ aliasMethodKeyCands gctx mid prog =
     (useKeyCands (moduleAliasKeys gctx) prog ++ memberAliasCands gctx prog)
 
 -- The candidate rows module [mid]'s scope keeps.  A key it binds to a value keeps
--- none; a key it binds to one method keeps the rows of that method's identity; any
--- other key keeps its rows, and the per-key decision (`aliasMethodKeyApply`) reads
--- the binding again for an ambiguous one.
+-- none; a key it binds to one method keeps the rows of that method's identity; a
+-- key it binds to several declarations keeps the rows of the methods among them,
+-- so a method a surface's own declaration settles is not counted; an unanswered
+-- key keeps its rows.  The per-key decision (`aliasMethodKeyApply`) reads the
+-- binding again for an ambiguous one.
 aliasRowsInScope : GraphCtx ->
   String ->
   List (String, String, String, Ident, Loc) ->
@@ -694,7 +702,9 @@ aliasRowsInScope gctx mid rows =
 aliasRowKept : AliasKeyBinding -> (String, String, String, Ident, Loc) -> Bool
 aliasRowKept AliasKeyValue _ = False
 aliasRowKept (AliasKeyMethod i) (_, _, _, ident, _) = ident == i
-aliasRowKept _ _ = True
+aliasRowKept (AliasKeyAmbiguous methods _) (_, _, _, ident, _) =
+  anyList (== ident) methods
+aliasRowKept AliasKeyUnknown _ = True
 
 -- What module [mid]'s scope binds alias key [k] to, once the drive's mark sets
 -- exist; a driver that installs none leaves every key to its candidate rows.
@@ -702,6 +712,36 @@ aliasKeyIn : GraphCtx -> String -> String -> AliasKeyBinding
 aliasKeyIn gctx mid k = match gctx.markSetsRef.value
   Some ms => ms.msAliasKey mid k
   None => AliasKeyUnknown
+
+-- A method occurrence of alias key [k] that the module's scope binds to a method
+-- and a value is the located ambiguity of SHADOW-SEMANTICS L10(b), reported here
+-- under resolve's code for the drives that run no resolve (the native `test`
+-- and doctest builds); the supply gives such a key no entry.  Where resolve ran
+-- it rejected this occurrence first.
+export
+reportMixedAliasUse : ModuleCtx -> String -> Unit
+reportMixedAliasUse mctx k = match aliasUseBinding mctx k
+  AliasKeyAmbiguous methods (values@(_ :: _)) =>
+    pushTypeErrorOnceAt
+      mctx
+      RAmbiguousOccurrence
+      None
+      (ambiguousAliasUseMsg
+        k
+        (listLen methods + listLen values)
+        (dedup (map identModule methods ++ values)))
+  _ => ()
+
+-- What the current module's scope binds [k] to, when [k] is one of the alias
+-- spellings its imports bring.
+aliasUseBinding : ModuleCtx -> String -> AliasKeyBinding
+aliasUseBinding mctx k
+  | omHasKey k mctx.mcCells.aliasMethodOriginsRef.value =
+    aliasKeyIn mctx.mcGraph mctx.mcCells.currentModuleRef.value k
+  | otherwise = AliasKeyUnknown
+
+identModule : Ident -> String
+identModule (Ident _ origin _) = identOriginFold "core" (m => m) origin
 
 -- The member-alias rows of [prog], less any whose local name [prog] itself declares
 -- at top level: an own top-level value shadows an import of the same local name, so
@@ -811,11 +851,9 @@ aliasMethodKeyApply mctx mid g xs0 tab0 = go xs0 tab0
       let hits = optionOr [] (omLookup k g)
       let tab2 = match aliasRowIdents hits []
         [] => tab
-        [_] =>
-          if aliasKeyIn mctx.mcGraph mid k == AliasKeyAmbiguous then
-            tab
-          else
-            aliasMethodKeyEntry mctx k hits tab
+        [_] => match aliasKeyIn mctx.mcGraph mid k
+          AliasKeyAmbiguous _ _ => tab
+          _ => aliasMethodKeyEntry mctx k hits tab
         _ =>
           pushTypeErrorOnceAt
             mctx
@@ -845,7 +883,7 @@ aliasRowKey (k, _, _, _, _) = k
 -- import scope, and what is the origin name behind each".  This projection is over
 -- the candidate rows the scope keeps; the supply (`aliasMethodKeyApply`) additionally
 -- drops a key whose candidates are ambiguous (`T-AMBIGUOUS-ALIAS-METHOD`, loud), a key
--- the scope binds to a method and a value (rejected at its occurrence by resolve), and
+-- the scope binds to a method and a value (rejected at its occurrence), and
 -- a key whose method lookup misses (silent).  So the three readers below see a
 -- SUPERSET of the supply's spellings: on the ambiguous keys the program is rejected
 -- wherever it spells one; on the miss the readers treat a spelling as a method the

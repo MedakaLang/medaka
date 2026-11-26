@@ -1457,6 +1457,17 @@ ambigReexportHelp : String -> String -> List String -> String
 ambigReexportHelp n depId mids =
   "`\{depId}` re-exports more than one `\{n}`; import the definition you mean directly, as in `import \{firstMid mids}.{\{n}}`"
 
+-- A use of alias key [k] bound to [n] declarations of the modules [mids]
+-- (SHADOW-SEMANTICS L10(b)).  The remedy depends on each declaring module's own
+-- surface, which `check` reads, so the message points there.
+export
+ambiguousAliasUseMsg : String -> Int -> List String -> String
+ambiguousAliasUseMsg k n mids =
+  let through = match splitOnChar '.' k
+    [a, _] => " through the alias `\{a}`"
+    _ => ""
+  "ambiguous occurrence: `\{k}` is bound\{through} to \{intToString n} declarations, in \{joinAnd (map backticked mids)}, and this use does not pick one; `medaka check` on this module names the import to use instead"
+
 firstMid : List String -> String
 firstMid (m :: _) = m
 firstMid [] = "<module>"

@@ -24,6 +24,7 @@ markRecursiveOccurrences : ModuleCtx -> ModuleMarking -> List (String, Mono) -> 
 markSetsOf : GraphCtx -> PreludeMarkFacts -> List Decl -> List (String, List Decl) -> List Decl -> MarkSets
 markTailDecl : ModuleCtx -> ArgRw -> Decl -> Decl
 markTailDecls : ModuleCtx -> MarkCtx -> Map String Unit -> (String -> Bool) -> List Decl -> List Decl
+methodIdentOf : NameTarget -> Option Ident
 methodMarkCtx : GraphCtx -> MarkSets -> String -> List Decl -> MarkCtx
 mintDictAt : ModuleCtx -> (String -> EvId -> Unit) -> String -> Expr
 mintGrantOnly : ModuleCtx -> String -> Expr
@@ -65,3 +66,4 @@ scopeOfUnit : Map String ModuleExports -> PreludeNames -> (String, List Decl) ->
 unitScope : Map String ModuleExports -> PreludeNames -> List Decl -> NameScope
 unitScopesOf : List SiblingPair -> List (String, List Decl) -> Map String NameScope
 unmarkGrantOnly : GraphCtx -> EvId -> Unit
+valueModuleOf : NameTarget -> Option String

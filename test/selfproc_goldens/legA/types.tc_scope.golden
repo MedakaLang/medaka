@@ -25,6 +25,7 @@ aliasRowMethodOf : List (String, String, String, Ident, Loc) -> String
 aliasRowModule : (String, String, String, Ident, Loc) -> String
 aliasRowSpelling : (String, String, String, Ident, Loc) -> (String, String)
 aliasRowsInScope : GraphCtx -> String -> List (String, String, String, Ident, Loc) -> List (String, String, String, Ident, Loc)
+aliasUseBinding : ModuleCtx -> String -> AliasKeyBinding
 aliasWitnessesMethod : GraphCtx -> List AliasSite -> String -> Ident -> Bool
 ambiguousAdmitted : Map String Unit -> UsePath -> List (String, List String) -> List (String, List String)
 annotateImportedMethodRows : TcEnv -> List String -> Map String Unit -> Registry MethodSchemeRow -> TcEnv
@@ -45,6 +46,7 @@ dispatchIdxScoped : ModuleCtx -> String -> List ((IfaceRef, String), Int) -> Opt
 exportsCtorIdentFor : String -> Ident -> List (String, String, Ident) -> Bool
 exportsIdentFor : String -> Ident -> List (String, Ident) -> Bool
 graphAliasEntry : String -> List ((String, String), a) -> (String, (String, String)) -> List (String, a)
+identModule : Ident -> String
 ieImplExistsForHead : ModuleCtx -> ImplEnv -> String -> HeadKey -> Bool
 ifaceSortKey : IfaceRef -> String
 importFormRows : UsePath -> List (String, a) -> List (String, a)
@@ -97,6 +99,7 @@ qualifiedAliasSpellings : GraphCtx -> String -> List Decl -> List (String, Strin
 recordCandImported : GraphCtx -> List Decl -> String -> (Ident, String, RecordInfo) -> Bool
 reportAmbiguousImport : ModuleCtx -> Map String Unit -> String -> UsePath -> Loc -> Unit
 reportAmbiguousImportsIn : ModuleCtx -> Map String Unit -> List Decl -> Unit
+reportMixedAliasUse : ModuleCtx -> String -> Unit
 resolveMemberRows : (String, String) -> List (String, a) -> List (String, a)
 schemeOblEntriesFor : String -> UsePath -> List ((String, String), List VecObl) -> List (String, List VecObl)
 scopedCtorEntry : GraphCtx -> List Decl -> String -> List (Ident, String, Scheme) -> Option Scheme

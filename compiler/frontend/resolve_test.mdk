@@ -995,8 +995,10 @@ test "an imported or prelude name stays a bare EVar" =
 
 -- ── located errors: a qualified occurrence, a duplicate interface method ──
 
--- `d` declares a value `pick`, `c` an interface method `pick`, and `hub`
--- re-exports both.
+-- `d` and `f` each declare a value `pick`, `c` an interface method `pick`, and
+-- `hub` re-exports `d`'s and `c`'s.  `own` re-exports `c`'s and declares a method
+-- `pick` of its own, which survives beside it (L10(a)).  `r1` and `r2` each
+-- re-export `d`'s.
 qualifiedKnown : OrdMap ModuleExports
 qualifiedKnown =
   let core = coreExports []
@@ -1011,15 +1013,28 @@ qualifiedKnown =
     "export interface Pick a where\n  pick : a -> Int\n") [
     "pick",
   ]
-  let known = omInsert "c" c (omInsert "d" d omEmpty)
-  let hub =
+  let f =
     buildExportsWith
       core
-      known
-      "hub"
-      (exportedDecls "export import d.*\nexport import c.*\n")
+      omEmpty
+      "f"
+      (exportedDecls "export\npick : Int -> Int\npick n = n\n")
       []
-  omInsert "hub" hub known
+  let known = omInsert "f" f (omInsert "c" c (omInsert "d" d omEmpty))
+  let reexport mid src = buildExportsWith core known mid (exportedDecls src) []
+  let own = buildExportsWith core known "own" (exportedDecls
+    "export import c.*\n\nexport interface Pick2 a where\n  pick : a -> Int\n") [
+    "pick",
+  ]
+  fold
+    (m (mid, exp) => omInsert mid exp m)
+    known
+    [
+      ("hub", reexport "hub" "export import d.*\nexport import c.*\n"),
+      ("r1", reexport "r1" "export import d.{pick}\n"),
+      ("r2", reexport "r2" "export import d.*\n"),
+      ("own", own),
+    ]
 
 -- Each error of resolving [src] against `qualifiedKnown`: its code, span and
 -- message.
@@ -1039,7 +1054,7 @@ test "L10: an alias carrying two declarations of a name is ambiguous at the qual
           (
             "R-AMBIGUOUS-OCCURRENCE",
             [(3, 7, 13)],
-            "ambiguous occurrence: `H.pick` is bound through the alias `H` (importing `hub`) to 2 declarations, in both `d` and `c`; an alias does not separate the declarations it carries, so import `pick` from the module that declares the one you mean under a member alias: `import <decl>.{pick as <name>}`",
+            "ambiguous occurrence: `H.pick` is bound through the alias `H` (importing `hub`) to 2 declarations, in both `d` and `c`; an alias does not separate the declarations it carries, so import it under a member alias from the module that declares the one you mean: `import d.{pick as <name>}` or `import c.{pick as <name>}`",
           ),
         ]
         (qualifiedErrors "import hub as H\n\nmain = H.pick 5\n"),
@@ -1051,7 +1066,7 @@ test "L10: an alias carrying two declarations of a name is ambiguous at the qual
           (
             "R-AMBIGUOUS-OCCURRENCE",
             [(4, 7, 13)],
-            "ambiguous occurrence: `A.pick` is bound through the alias `A` (importing `c`, `d`) to 2 declarations, in both `c` and `d`; an alias does not separate the declarations it carries, so import `pick` from the module that declares the one you mean under a member alias: `import <decl>.{pick as <name>}`",
+            "ambiguous occurrence: `A.pick` is bound through the alias `A` (importing `c`, `d`) to 2 declarations, in both `c` and `d`; an alias does not separate the declarations it carries, so import it under a member alias from the module that declares the one you mean: `import c.{pick as <name>}` or `import d.{pick as <name>}`",
           ),
         ]
         (qualifiedErrors "import c as A\nimport d as A\n\nmain = A.pick 5\n"),
@@ -1061,6 +1076,41 @@ test "L10: an alias carrying two declarations of a name is ambiguous at the qual
       expectEqual [] (qualifiedErrors "import d as D\n\nmain = D.pick 5\n"),
     ),
   ]
+
+-- The message of each error of resolving [src] against `qualifiedKnown`.
+qualifiedMessages : String -> List String
+qualifiedMessages src = map errorMessage (qualifiedErrors src)
+
+errorMessage : (String, List (Int, Int, Int), String) -> String
+errorMessage (_, _, msg) = msg
+
+test "L10(a): the remedy names each declaring module, and says when that module's own surface cannot separate its declaration" = expectEach
+  [
+    (
+      "the alias names a module whose own method survives beside the one it re-exports",
+      expectEqual
+        [
+          "ambiguous occurrence: `O.pick` is bound through the alias `O` (importing `own`) to 2 declarations, in both `own` and `c`; an alias does not separate the declarations it carries, so import it under a member alias from the module that declares the one you mean: `import c.{pick as <name>}`; `own` declares a `pick` and also re-exports another, which no import of `own` separates",
+        ]
+        (qualifiedMessages "import own as O\n\nmain = O.pick 5\n"),
+    ),
+    (
+      "a member alias of that module",
+      expectEqual
+        [
+          "ambiguous occurrence: `p` is bound to 2 declarations imported from `own`, which exports both; an alias of that import binds both, so import it from the module that declares the one you mean instead: `import c.{pick as p}`; `own` declares a `pick` and also re-exports another, which no import of `own` separates",
+        ]
+        (qualifiedMessages "import own.{pick as p}\n\nmain = p 5\n"),
+    ),
+  ]
+
+test "L10(b): the importer list names every import under the alias that binds the name" =
+  expectEqual
+    [
+      "ambiguous occurrence: `A.pick` is bound through the alias `A` (importing `r1`, `r2`, `f`) to 2 declarations, in both `d` and `f`; an alias does not separate the declarations it carries, so import it under a member alias from the module that declares the one you mean: `import d.{pick as <name>}` or `import f.{pick as <name>}`",
+    ]
+    (qualifiedMessages
+      "import r1 as A\nimport r2 as A\nimport f as A\n\nmain = A.pick 5\n")
 
 test "a duplicate interface method is located at its later declaration" =
   expectEqual

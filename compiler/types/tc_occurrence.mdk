@@ -93,6 +93,7 @@ import types.tc_scope.{
   methodAdmittedHere,
   methodEntryHere,
   methodIfaceHere,
+  reportMixedAliasUse,
 }
 import types.tc_unify.{
   captureScope,
@@ -662,6 +663,7 @@ inferMethodAtCell env name c =
   st.gsLastMethodInst := None
   c.ecLoc := env.teDyn.dcModule.mcLoc
   c.ecName := name
+  reportMixedAliasUse env.teDyn.dcModule name
   let t =
     inferMethodAt
       env

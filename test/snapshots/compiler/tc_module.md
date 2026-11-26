@@ -1,5 +1,5 @@
 # META
-source_lines=3380
+source_lines=3382
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -826,8 +826,10 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   mctx.mcCells.methodScopeCtxRef :=
     Some (prog, declEnvsOrdOf mid gctx.declEnvsRef.value)
   -- #1386: the alias-qualified spellings (`A.mth`) this module's imports supply.
-  -- Built eagerly, here, because a key that names two declarations is reported
-  -- (`T-AMBIGUOUS-ALIAS-METHOD`) whether or not the module ever spells it.
+  -- Built eagerly, here, because a key the scope binds to two or more methods is
+  -- reported (`T-AMBIGUOUS-ALIAS-METHOD`) whether or not the module ever spells it.
+  -- A key it binds to a method and a value is reported only where it is written
+  -- (`reportMixedAliasUse`, L10(b)).
   mctx.mcCells.methodAliasEntriesRef :=
     aliasQualifiedMethodEntries mctx mid prog omEmpty
   -- #1386: the ORIGIN name behind each of those alias-qualified keys, from the
