@@ -49,6 +49,7 @@ import types.tc_mono.{
   oblArgKey,
   patVarsListTc,
   patVarsTc,
+  propParamNamesTc,
   schemeIds,
   schemeMono,
   sigCellsOf,
@@ -2193,25 +2194,27 @@ ifacePairKey : (IfaceRef, Int) -> String
 ifacePairKey (iface, id) =
   regKeyRender (regKeyOfTab (oblIfaceKey iface)) ++ intToString id
 
+-- The names a declaration's bodies read that no binder inside the declaration
+-- binds: a clause's, impl method's or `prop`'s own parameters, and every `where`,
+-- `let`, lambda, arm, guard and `do` binder in the body, are not references
+-- (`freeEVars`).  The declaration's own name is not bound here: it is a top-level name.
 export
 declRefNames : Decl -> List String
 declRefNames (DAttrib _ d) = declRefNames d
-declRefNames (DFunDef _ _ _ body _ _) = allEVars body
-declRefNames (DProp _ _ _ body) = allEVars body
-declRefNames (DTest _ _ body) = allEVars body
-declRefNames (DLetGroup _ binds) = flatMap letBindEVars binds
+declRefNames (DFunDef _ _ ps body _ _) = clauseRefsUnder omEmpty (ps, body)
+declRefNames (DProp _ _ params body) =
+  freeEVars (namesToSet (propParamNamesTc params) omEmpty) body
+declRefNames (DTest _ _ body) = freeEVars omEmpty body
+declRefNames (DLetGroup _ binds) = flatMap (freeLetBindEVars omEmpty) binds
 declRefNames (DImpl { methods, ... }) = flatMap implMethodEVars methods
 declRefNames (DInterface { methods, ... }) = flatMap ifaceMethodEVars methods
 declRefNames _ = []
 
 implMethodEVars : ImplMethod -> List String
-implMethodEVars (ImplMethod _ _ body) = allEVars body
+implMethodEVars (ImplMethod _ ps body) = clauseRefsUnder omEmpty (ps, body)
 
 ifaceMethodEVars : IfaceMethod -> List String
 ifaceMethodEVars (IfaceMethod _ _ d _) = match d
   Some (MethodDefault clauses) =>
-    flatMap
-      (c => match c
-        FunClause _ body => allEVars body)
-      clauses
+    flatMap (c => clauseRefsUnder omEmpty (funClausePair c)) clauses
   None => []

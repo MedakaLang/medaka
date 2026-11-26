@@ -634,6 +634,29 @@ table = [
     "i55_importer_method_with_interface_named/main.mdk"
     "L5 (#5221): the control, the hub names the interface as well as the method; 555 twice"
     "555\n[555]\n",
+  accepts
+    "i56_importer_param_named_like_ambiguous_export/main.mdk"
+    "L2 rung 1, L3 last sentence (#3793): a parameter named `g`, like the two distinct declarations of `g` the hub re-exports, is a binder and no occurrence of the import, so `f 1` is 2"
+    "2\n",
+  Row {
+    entry = "i57_importer_ambiguous_export_used/main.mdk",
+    label =
+      "L3 (#3793): the control; a real occurrence of `g` over a hub of two distinct declarations of it is a located ambiguity at the occurrence on every verb",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    diag = "ambiguous occurrence",
+  },
+  accepts
+    "i58_importer_ambiguous_export_never_used/main.mdk"
+    "L3 last sentence (#3793): the control; two distinct declarations of `g` over one hub are no ambiguity while `g` is never used"
+    "2\n",
+  accepts
+    "i59_importer_binders_named_like_ambiguous_export/main.mdk"
+    "L2 rung 1, L3 last sentence (#3793): a where, let, lambda, match-arm, guard and do binder named `g`, like the hub's two declarations, is no occurrence of the import"
+    "2\n3\n3\n[4, 5]\n5\n6\nSome 12\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
