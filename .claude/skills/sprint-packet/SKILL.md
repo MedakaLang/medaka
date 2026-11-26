@@ -73,15 +73,14 @@ contract's §4; add slice-specific ones. This section is what keeps the slice
 short — but everything NOT in it that the work rests on, the implementer
 verifies first-hand.
 
-An example a contract or packet names in an acceptance line (a command's output, a row, a
-fixture, "grep is empty") is run once at the packet's base before dispatch, and its result is
-its `Checked-at:`. An example that cannot hold is deleted from the packet, not left for the
-implementer to refuse.
-
 A packet or report that attributes a red to the base names a commit that is on the
 remote main (the sprint's cut SHA), never a sprint-branch commit, and states the SHA it
 measured. A "red at base" measured against a branch that contains the slice's own commit
 is not a base measurement.
+
+An example or printed value that acceptance names is run at the packet's base before dispatch,
+and the packet records its `Checked-at:` result. A value that only holds after the fix is
+reached by a spike with the fix applied, or the packet lists the open findings it depends on.
 
 **§5 Sites.** The files/functions to change, best-effort complete, including
 known mirrors — the paired eval drivers (`evalModulesWith`/`cevalModules` must
