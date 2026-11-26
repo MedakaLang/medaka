@@ -90,6 +90,7 @@ import testkit.build.{
   uint8,
   vectorOf,
 }
+import testkit.engine_run.{transmittedIn}
 import testkit.engine_session.{
   defaultGroups,
   pinnedCiphers,
@@ -540,7 +541,7 @@ test "domain: a HelloRetryRequest that selects supported_versions 0x0303 is ille
   expectRows [
     (
       "selecting 0x0304: the second hello is the default hello with the cookie, in a record of version 0x0303",
-      expectEqual secondHello (transmitted (answerDefault [retryAt 0x0304])),
+      expectEqual secondHello (transmittedIn (answerDefault [retryAt 0x0304])),
     ),
     row
       "selecting 0x0303"
@@ -564,7 +565,7 @@ defaultRecord names = firstRecordOf Tls12 defaultAeads defaultGroups names
 
 test "domain: the first record the engine sends holds the ClientHello of the floor, the AEADs, the groups and the ALPN names of its configuration" =
   let sentBy =
-    config => transmitted (snd (start config entropy instant identity))
+    config => transmittedIn (snd (start config entropy instant identity))
   expectRows [
     (
       "the default configuration",
@@ -623,7 +624,7 @@ test "domain: an ALPN name list no ClientHello can carry ends the engine at star
       "accepted: two names, one ClientHello record",
       expectEqual
         (defaultRecord ["h2", "http/1.1"])
-        (transmitted (startedWith ["h2", "http/1.1"])),
+        (transmittedIn (startedWith ["h2", "http/1.1"])),
     ),
     ("an empty name", expectUnwritable (startedWith [""])),
     ("a name of 300 bytes", expectUnwritable (startedWith [name 300])),
@@ -638,13 +639,15 @@ test "domain: an AEAD list that offers no cipher suite ends the engine at start 
   expectRows [
     (
       "accepted: the default AEADs, one ClientHello record",
-      expectEqual (defaultRecord []) (transmitted (startedWith (configFor []))),
+      expectEqual
+        (defaultRecord [])
+        (transmittedIn (startedWith (configFor []))),
     ),
     (
       "accepted: AES-128-GCM alone, one ClientHello record",
       expectEqual
         (firstRecordOf Tls12 [Aes128Gcm] defaultGroups [])
-        (transmitted (startedWith { configFor [] | ciphers = [Aes128Gcm] })),
+        (transmittedIn (startedWith { configFor [] | ciphers = [Aes128Gcm] })),
     ),
     (
       "no AEAD under the default floor",
@@ -665,7 +668,7 @@ test "domain: a group list that lists no group ends the engine at start with not
         (map sha256 (firstRecordOf Tls12 defaultAeads pinnedGroups []))
         (map
           sha256
-          (transmitted
+          (transmittedIn
             (startedWith { configFor [] | groups = [X25519, X25519] }))),
     ),
     (
@@ -1035,15 +1038,6 @@ retryMessage cookie =
 retryOf : Bytes -> Bytes
 retryOf cookie = plain (retryMessage cookie)
 
--- | The bytes of every `Transmit`, in order.
-transmitted : List Output -> List Bytes
-transmitted outputs =
-  filterMap
-    (o => match o
-      Transmit b => Some b
-      _ => None)
-    outputs
-
 test "domain: a HelloRetryRequest with a cookie is answered with one record of version 0x0303 holding the second hello, the same but for the cookie; a second HelloRetryRequest is unexpected_message" =
   let cookie = B.encodeUtf8 "a cookie"
   match pinnedHello identity entropy (Some cookie)
@@ -1051,7 +1045,7 @@ test "domain: a HelloRetryRequest with a cookie is answered with one record of v
     Ok second => expectAll [
       expectEqual
         [recordOf 22 0x0303 second]
-        (transmitted (answer [retryOf cookie])),
+        (transmittedIn (answer [retryOf cookie])),
       expectEqual
         (Some (UnexpectedMessage, State))
         (engineVerdict (drop 1 (answer [retryOf cookie, retryOf cookie]))),

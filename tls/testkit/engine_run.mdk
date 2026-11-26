@@ -90,6 +90,11 @@ transmitted : Output -> Option Bytes
 transmitted (Transmit bytes) = Some bytes
 transmitted _ = None
 
+-- | The bytes of every `Transmit` among `outputs`, in order.
+export
+transmittedIn : List Output -> List Bytes
+transmittedIn outputs = filterMap transmitted outputs
+
 {- | Gives each cue when its point is reached, and between cues drives the
    engine until the next is due, the engine closes or the transport ends. -}
 cued : (Input -> List Output) ->

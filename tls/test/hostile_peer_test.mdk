@@ -122,7 +122,7 @@ import testkit.build.{
   uint8,
   vectorOf,
 }
-import testkit.engine_run.{replayChunk}
+import testkit.engine_run.{replayChunk, transmittedIn}
 import testkit.engine_fixture as ES
 import testkit.engine_session.{
   Seen(..),
@@ -1230,15 +1230,7 @@ sharesSent transmitted =
 
 -- | Every `Transmit` of a played run, oldest first.
 transmittedBy : Played -> List Bytes
-transmittedBy played =
-  flatMap
-    (outputs =>
-      filterMap
-        (o => match o
-          Transmit b => Some b
-          _ => None)
-        outputs)
-    (reverse played.steps)
+transmittedBy played = flatMap transmittedIn (reverse played.steps)
 
 -- | What a run of the engine shows of its key exchange: the groups of the
 -- shares in the ClientHellos it transmitted, in order, and whether it turned
