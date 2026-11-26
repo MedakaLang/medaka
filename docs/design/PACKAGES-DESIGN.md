@@ -134,7 +134,7 @@ deleting a line.
 
 Fetched packages live under the cache directory `medaka build` already uses
 (`$MEDAKA_CACHE_DIR`, else `$XDG_CACHE_HOME/medaka`, else `$HOME/.cache/medaka`), in
-`pkg/<name>/<commit>/`. An entry is written to a temporary directory and renamed into
+`pkg/<repo>/<commit>/` (PK10). An entry is written to a temporary directory and renamed into
 place, so a half-fetched package is never visible, and it is never modified afterwards:
 the commit is the key, so there is nothing to invalidate.
 
@@ -184,10 +184,15 @@ Each of these is a later addition, not a redesign.
 | PK7 | No build scripts or install hooks (P7). | Q1: `docs/design/CAPABILITY-PLATFORM.md` rests on reading what a program may do from its types; code that runs at install is outside that. Q2: Go has none; npm's are a standing supply-chain problem. |
 | PK8 | The source is one string, `git+<url>#<commit>` (P5). | Q2: npm's spelling. It parses today. A table form can be accepted beside it later without breaking it. |
 | PK9 | Fetching shells out to `git`; the cache sits under the existing cache directory (§3, §4). | Internal and reversible. |
+| PK10 | A cache entry is `<cache>/pkg/<repo>/<commit>/`, where `<repo>` is the last segment of the URL's path with a trailing `.git` dropped and each character outside `[A-Za-z0-9._-]` replaced; it is never the dependency key (§4). | Q1: a key-named entry would put one commit of one repository at two directories under two keys, which is the two-copies case P2 exists to stop, and the commit is the content key. Q2: Cargo's git checkouts and Go's module cache are URL-derived names plus a revision. Adopted by triage, Val unconfirmed. |
+| PK11 | A git source must start `https://`, `ssh://` or `file://` (P5, P7). | Q1: P7 says fetching never runs code from a package, and git's `ext::` transport runs an arbitrary command. Q2: Go refuses plaintext `http` and `git://` unless told otherwise. `file://` is what the tests use and what a local mirror needs. Adopted by triage, Val unconfirmed. |
+| PK12 | A git line's identity is its cache entry before it is fetched, so two commits of one name are the P2 fault at once and neither line gets a "not fetched" fault. | Q3: the fault is loud early, and `medaka fetch` never downloads into a graph that is already rejected. Adopted by triage, Val unconfirmed. |
+| PK13 | `medaka fetch` fetches nothing when the graph has any fault other than a missing entry; it prints every fault and exits 1. | Q3: the same rule as PK12 applied to the command, so a rejected graph is a rejection and never a partial download. Reversible and internal. Adopted by triage, Val unconfirmed. |
 
 ## 8. Order of work
 
 Status: step 1 landed in MR !17, sprint `packages-one-name-one-root`; what it enforces and leaves open (the key equal to the package name, a required manifest, one reader) is in `docs/spec/MANIFEST.md`.
+Status: step 2: sprint packages-git-sources, MR !30; git sources, the cache and `medaka fetch` are in `docs/spec/MANIFEST.md`. The key equal to the package name (PK3) and a required manifest (P1) are still not enforced.
 
 1. **Make path dependencies obey P2 to P4.** This closes #5351 (same dependency name at
    two paths), #5341 (dependency name takes over a namespace), #5352 (undeclared

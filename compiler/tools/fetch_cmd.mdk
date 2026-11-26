@@ -1,0 +1,327 @@
+{- fetch_cmd.mdk: `medaka fetch [<path>]`, the one verb that fills the package
+   cache.
+
+   The work list is the project's package graph: every git line it reports
+   not fetched.  An entry is made in a directory of its own under the
+   cache's `pkg/`, checked against the pinned commit, stripped of `.git` and
+   renamed into place, so no other verb ever sees half of one.  The graph is
+   read again after each round, because a fetched package may declare git
+   lines of its own.
+
+   Nothing from a package runs: only `https://`, `ssh://` and `file://`
+   sources reach `git` (the reader rejects the rest, and `git` is told the same),
+   the source follows `--`, no submodule is updated, no hook runs and nothing
+   prompts. -}
+
+import driver.loader.{
+  LoadError(..), loadErrorMessage, packageFaultsOf, targetSearchRoots
+}
+import driver.package_graph.{
+  DepLine(..), DepSource(..), PackageError(..), entryFetched, packageCacheRoot
+}
+import list.{partition, zip}
+import string.{trimAscii}
+import support.path.{baseOf, dirOf}
+
+-- Fetch every git entry the project of [target] needs, [stdlibDir] being the
+-- stdlib root the project is judged against.  [target] is a file or directory
+-- in the project, "." when none is given.  The exit code: 0 when the graph
+-- has no fault left, 1 otherwise.
+export
+runFetch : String -> List String -> <IO> Int
+runFetch stdlibDir [] = fetchProject stdlibDir "."
+runFetch stdlibDir [t] = fetchProject stdlibDir t
+runFetch _ _ =
+  ePutStrLn "Usage: medaka fetch [<path>]"
+  1
+
+fetchProject : String -> String -> <IO> Int
+fetchProject stdlibDir target = match statFile target
+  Err _ =>
+    ePutStrLn "medaka fetch: \{target}: no such file or directory"
+    1
+  Ok (_, isDir, _, _) =>
+    let entry =
+      if isDir then
+        "\{canonicalizePath target}/medaka.toml"
+      else
+        inRealDir target
+    rounds entry (targetSearchRoots stdlibDir entry)
+
+-- The file [target] with the directory it is in made canonical and the file's
+-- own name kept, so that a symlinked source file is looked for in the project
+-- of the directory it is written in, as `check` looks.
+inRealDir : String -> <IO> String
+inRealDir target =
+  let dir = canonicalizePath (if dirOf target == "" then "/" else dirOf target)
+  if dir == "/" then "/\{baseOf target}" else "\{dir}/\{baseOf target}"
+
+-- Read the graph, fetch what it lacks, and read it again until it lacks
+-- nothing.  A graph with a fault other than a missing entry is printed whole
+-- and nothing is fetched into it.  An entry this run made that the graph still
+-- finds missing is a commit with an empty tree, which no second fetch fills.
+rounds : String -> List String -> <IO> Int
+rounds entry roots = go 0 []
+  where
+    -- [done] is the number of entries made so far, [made] their directories.
+    go done made = match packageFaultsOf entry roots
+      None => finished done
+      Some (LoadPackages errs notes) => match partition isNotFetched errs
+        (missing@(_ :: _), []) =>
+          match (filter
+            (l => any (== l.dlRoot) made)
+            (flatMap notFetchedLine missing))
+            [] => fetchAll missing done made
+            empty =>
+              each (l => ePutStrLn (emptyTreeFault l)) empty
+              1
+        _ =>
+          ePutStrLn (loadErrorMessage (LoadPackages errs notes))
+          1
+      Some other =>
+        ePutStrLn (loadErrorMessage other)
+        1
+    fetchAll missing done made =
+      if gitPresent () then
+        let lines = flatMap notFetchedLine missing
+        let results = map fetchLine lines
+        let fresh = flatMap madeRoot (zip lines results)
+        match flatMap failureOf results
+          [] => go (done + length fresh) (fresh ++ made)
+          failures =>
+            each ePutStrLn failures
+            reportRemaining entry roots
+      else
+        ePutStrLn
+          "medaka fetch: `git` is not installed, or is not on PATH; it is what fetches a git dependency."
+        1
+
+isNotFetched : PackageError -> Bool
+isNotFetched (NotFetched _) = True
+isNotFetched _ = False
+
+notFetchedLine : PackageError -> List DepLine
+notFetchedLine (NotFetched l) = [l]
+notFetchedLine _ = []
+
+-- The directory of the entry a fetch of [l] made, if it did.
+madeRoot : (DepLine, Result String Fetched) -> List String
+madeRoot (l, Ok Made) = [l.dlRoot]
+madeRoot _ = []
+
+-- What `fetch` says of a line whose entry it made and the graph still reads as
+-- missing: an empty directory is how the graph reads a tree of nothing.
+emptyTreeFault : DepLine -> String
+emptyTreeFault l =
+  fetchFault
+    l
+    "the commit's tree is empty, so there is nothing to put in the cache"
+
+failureOf : Result String Fetched -> List String
+failureOf (Err msg) = [msg]
+failureOf (Ok _) = []
+
+-- The faults a failed fetch left, worded as `check` words them.
+reportRemaining : String -> List String -> <IO> Int
+reportRemaining entry roots =
+  match packageFaultsOf entry roots
+    Some e => ePutStrLn (loadErrorMessage e)
+    None => ()
+  1
+
+finished : Int -> <IO> Int
+finished 0 =
+  putStrLn "medaka fetch: nothing to fetch."
+  0
+finished n =
+  let cache = optionOr "the package cache" (packageCacheRoot ())
+  putStrLn "medaka fetch: fetched \{intToString n} into \{cache}."
+  0
+
+-- ── one entry ────────────────────────────────────────────────────────────────
+
+-- Whether `git` can be started.
+gitPresent : Unit -> <IO> Bool
+gitPresent _ = match runCommand "git" ["--version"]
+  Ok (0, _, _) => True
+  _ => False
+
+-- The commit of the repository at a URL that a line names, and the cache entry
+-- it is made into.
+data Pin = Pin { pinUrl : String, pinCommit : String, pinEntry : String }
+
+-- What a fetch of one entry did: this run made it, or it was there already
+-- because another fetch made it first.
+data Fetched = Made | AlreadyThere
+
+-- The fault of a fetch of [l] that came to nothing, for the reason [why].
+fetchFault : DepLine -> String -> String
+fetchFault l why = match l.dlSource
+  GitSource url commit =>
+    "medaka fetch: could not fetch `\{l.dlName}`: commit \{commit} of \{url}: \{why}"
+  _ => "medaka fetch: could not fetch `\{l.dlName}`: \{why}"
+
+-- `Ok` with what the fetch did to the entry of [l], `Err` with what to tell the
+-- user.
+fetchLine : DepLine -> <IO> Result String Fetched
+fetchLine l = match (l.dlSource, packageCacheRoot ())
+  (GitSource url commit, Some pkg) =>
+    putStrLn "medaka fetch: fetching `\{l.dlName}` (\{l.dlPath})"
+    match prepare pkg Pin {
+      pinUrl = url,
+      pinCommit = commit,
+      pinEntry = l.dlRoot,
+    }
+      Ok made => Ok made
+      Err why => Err (fetchFault l why)
+  _ =>
+    Err "medaka fetch: `\{l.dlName}` is not a git source with a cache directory"
+
+-- Make the cache entry [pin] names, in a directory of its own under the
+-- package cache [pkg].  Only a line the graph reports not fetched comes here,
+-- so whether the entry is there is not asked again; an empty directory in its
+-- place is replaced.
+prepare : String -> Pin -> <IO> Result String Fetched
+prepare pkg pin = do
+  run "mkdir" ["-p", "--", pkg]
+  out <- run "mktemp" ["-d", "\{pkg}/.fetch@XXXXXXXX"]
+  tidyRepoDir pin.pinEntry (inScratch (trimAscii out) pin)
+
+-- [result] of a fetch of [entry], and when it failed the directory of its
+-- repository removed if it holds nothing, so that a failure leaves no debris in
+-- the cache.  `rmdir` refuses a directory that holds an entry.
+tidyRepoDir : String -> Result String Fetched -> <IO> Result String Fetched
+tidyRepoDir entry (Err why) =
+  removeEmpty (dirOf entry)
+  Err why
+tidyRepoDir _ done = done
+
+removeEmpty : String -> <IO> Unit
+removeEmpty dir = match run "rmdir" ["--", dir]
+  Ok _ => ()
+  Err _ => ()
+
+-- Make the entry in [scratch] and put it in place, and leave nothing of
+-- [scratch] behind.  Its name holds a character that a cache entry's
+-- repository segment never does, so it cannot be mistaken for an entry.
+inScratch : String -> Pin -> <IO> Result String Fetched
+inScratch scratch pin =
+  let result = madeIn scratch pin
+  discard scratch
+  result
+
+madeIn : String -> Pin -> <IO> Result String Fetched
+madeIn scratch pin = do
+  fillScratch scratch pin
+  place scratch pin.pinEntry
+
+-- Cleanup is best effort: a scratch directory that cannot be removed is left
+-- where it is, and the fetch's own result stands.
+discard : String -> <IO> Unit
+discard dir = match run "rm" ["-rf", "--", dir]
+  Ok _ => ()
+  Err _ => ()
+
+-- The standard output of [program] run with [argv], or why it failed: its
+-- standard error, or the host's message when it could not be started.
+run : String -> List String -> <IO> Result String String
+run program argv = do
+  (code, out, err) <- runCommand program argv
+  if code == 0 then Ok out else Err (trimAscii err)
+
+-- Rename the finished scratch tree to [entry].  A rename that fails because the
+-- entry is now fetched means another fetch made it first.
+place : String -> String -> <IO> Result String Fetched
+place scratch entry = do
+  run "chmod" ["755", "--", scratch]
+  placeAt scratch entry
+
+-- The repository's directory is made at the rename and again at the retry,
+-- because another fetch of the same repository that failed removes it when it
+-- is empty, which can be between the two.
+placeAt : String -> String -> <IO> Result String Fetched
+placeAt scratch entry = go 2
+  where
+    go attempts = match renameInto scratch entry
+      Ok _ => Ok Made
+      Err why =>
+        if entryFetched entry then
+          Ok AlreadyThere
+        else if attempts > 1 then
+          go (attempts - 1)
+        else
+          Err why
+
+renameInto : String -> String -> <IO> Result String Unit
+renameInto scratch entry = do
+  run "mkdir" ["-p", "--", dirOf entry]
+  rename scratch entry
+
+-- The tree of [commit] of [url] in [dir], and no `.git`.  The commit may be one
+-- that no branch points at, which a server may refuse to send by itself; then
+-- every branch and tag is fetched and the commit looked for among them.
+fillScratch : String -> Pin -> <IO> Result String Unit
+fillScratch dir pin = do
+  git dir ["init", "-q", "--template="]
+  fetchCommit dir pin.pinUrl pin.pinCommit
+  git dir ["checkout", "-q", "--detach", pin.pinCommit, "--"]
+  out <- git dir ["rev-parse", "HEAD"]
+  let head = trimAscii out
+  if head == pin.pinCommit then do
+    run "rm" ["-rf", "--", "\{dir}/.git"]
+    Ok ()
+  else
+    Err "the checkout is at \{head}, not the pinned commit"
+
+fetchCommit : String -> String -> String -> <IO> Result String Unit
+fetchCommit dir url commit =
+  match git dir ["fetch", "-q", "--no-tags", "--depth", "1", "--", url, commit]
+    Ok _ => Ok ()
+    Err _ => fetchEverything dir url
+
+fetchEverything : String -> String -> <IO> Result String Unit
+fetchEverything dir url =
+  let refs =
+    ["+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/remotes/tags/*"]
+  map (_ => ()) (git dir (["fetch", "-q", "--no-tags", "--", url] ++ refs))
+
+-- A `git` run in [dir]: its standard output, or why it failed.  The
+-- environment names no repository and no prompt; the configuration allows
+-- three transports, runs no hook, and checks a committed symlink out as a file
+-- holding its target, so that an entry holds nothing that points outside it.
+git : String -> List String -> <IO> Result String String
+git dir args = run "env" (gitEnv ++ ["git", "-C", dir] ++ gitConfig ++ args)
+
+gitEnv : List String
+gitEnv = [
+  "-u",
+  "GIT_DIR",
+  "-u",
+  "GIT_WORK_TREE",
+  "-u",
+  "GIT_INDEX_FILE",
+  "-u",
+  "GIT_OBJECT_DIRECTORY",
+  "-u",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_TERMINAL_PROMPT=0",
+  "GIT_ALLOW_PROTOCOL=https:ssh:file",
+]
+
+gitConfig : List String
+gitConfig = [
+  "-c",
+  "protocol.allow=never",
+  "-c",
+  "protocol.https.allow=always",
+  "-c",
+  "protocol.ssh.allow=always",
+  "-c",
+  "protocol.file.allow=always",
+  "-c",
+  "core.hooksPath=/dev/null",
+  "-c",
+  "submodule.recurse=false",
+  "-c",
+  "core.symlinks=false",
+]
