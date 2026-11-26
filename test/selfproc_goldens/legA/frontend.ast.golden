@@ -100,6 +100,7 @@ mapTyListB : (Ty -> (Ty, Bool)) -> List Ty -> (List Ty, Bool)
 mapVariantB : (Ty -> (Ty, Bool)) -> Variant -> (Variant, Bool)
 mapVariantsB : (Ty -> (Ty, Bool)) -> List Variant -> (List Variant, Bool)
 mkIdent : Ns -> TyConOrigin -> String -> Option Ident
+moduleKey : ModuleId -> String
 negateLiteral : Int -> Int
 noBinderId : BinderId
 noDeclLoc : Loc

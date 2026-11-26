@@ -1,5 +1,5 @@
 # META
-source_lines=2114
+source_lines=2112
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/refindex.mdk — cross-file reference index (#254 Stage 0).
@@ -102,7 +102,7 @@ import frontend.parser.{
 }
 import driver.loader.{
   loadProgramFilesLocatedCached,
-  moduleIdOfPath,
+  canonicalPathId,
 }
 import frontend.visibility.{
   explicitOverWild,
@@ -1782,15 +1782,13 @@ noOverride _ = None
 -- O(total project tokens); see test/diff_compiler_references_scaling.sh's
 -- `--project` measurement.
 --
--- Module id per file: `moduleIdOfPath [projectRoot] path` — the SAME
--- path-to-id function the entry-rooted loader itself uses (now exported from
--- `driver.loader`), so a file discovered by directory walk gets the IDENTICAL
--- BinderKey module prefix a sibling's `import <id>` would resolve to. This
--- does NOT replicate the loader's `[dependencies]` multi-root canonicalization
--- (`rewriteDecls`/`canonicalModId`) — a no-op for the common single-root
--- project (no declared deps), and out of scope for this fast-follow; a
--- declared-dependency project's cross-package aliasing is a documented
--- residual, not attempted here.
+-- Module key per file: the loader's own (`canonicalPathId`), with the project
+-- root as the one root, so a file discovered by directory walk gets the
+-- BinderKey module prefix a sibling's `import <id>` resolves to.  The index
+-- has no stdlib root and no declared dependencies: a file named like a stdlib
+-- module keeps its spelling here, since the index reads no stdlib module but
+-- the prelude, and a declared dependency's modules are not keyed under its
+-- name.
 
 -- Recursively enumerate every `.mdk` file under `root`, depth-first, skipping
 -- dot-entries (dotfiles/dot-dirs, e.g. `.git`) — mirrors
@@ -1843,7 +1841,7 @@ dropDotEntries (n :: rest)
 -- Every enumerated file paired with its loader-consistent module id.
 midPathsOf : String -> <IO> List (String, String)
 midPathsOf root =
-  map (path => (moduleIdOfPath [root] path, path)) (enumerateMdkFiles root)
+  map (path => (canonicalPathId [] [root] path, path)) (enumerateMdkFiles root)
 
 -- ── dependency-first ORDERING (the part `listDir` doesn't give you) ─────────
 --
@@ -2120,7 +2118,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "letBindName" false) (mem "patAnnotTys" false) (mem "variantName" false) (mem "Loc" true) (mem "Ty" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "SiblingPair" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositionsOpt" false) (mem "positionsDecls" false) (mem "DeclPos" false) (mem "Positions" false) (mem "declPosNameLoc" false) (mem "declPosChildLocs" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedCached" false) (mem "moduleIdOfPath" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedCached" false) (mem "canonicalPathId" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "explicitOverWild" false) (mem "useModId" false) (mem "viewFor" false) (mem "isSubjectIn" false) (mem "ExportView" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "zipL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "splitOnChar" false))))
@@ -2531,7 +2529,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DFunDef false "dropDotEntries" ((PList)) (EListLit))
 (DFunDef false "dropDotEntries" ((PCons (PVar "n") (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "."))) (EVar "n")) (EApp (EVar "dropDotEntries") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "n") (EApp (EVar "dropDotEntries") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "midPathsOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "midPathsOf" ((PVar "root")) (EApp (EApp (EVar "map") (ELam ((PVar "path")) (ETuple (EApp (EApp (EVar "moduleIdOfPath") (EListLit (EVar "root"))) (EVar "path")) (EVar "path")))) (EApp (EVar "enumerateMdkFiles") (EVar "root"))))
+(DFunDef false "midPathsOf" ((PVar "root")) (EApp (EApp (EVar "map") (ELam ((PVar "path")) (ETuple (EApp (EApp (EApp (EVar "canonicalPathId") (EListLit)) (EListLit (EVar "root"))) (EVar "path")) (EVar "path")))) (EApp (EVar "enumerateMdkFiles") (EVar "root"))))
 (DTypeSig false "directImportIds" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "directImportIds" ((PList)) (EListLit))
 (DFunDef false "directImportIds" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "m") (ELit (LString "core"))) (EApp (EVar "directImportIds") (EVar "rest")) (EBinOp "::" (EVar "m") (EApp (EVar "directImportIds") (EVar "rest")))))))
@@ -2594,7 +2592,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "letBindName" false) (mem "patAnnotTys" false) (mem "variantName" false) (mem "Loc" true) (mem "Ty" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "SiblingPair" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositionsOpt" false) (mem "positionsDecls" false) (mem "DeclPos" false) (mem "Positions" false) (mem "declPosNameLoc" false) (mem "declPosChildLocs" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedCached" false) (mem "moduleIdOfPath" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedCached" false) (mem "canonicalPathId" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "explicitOverWild" false) (mem "useModId" false) (mem "viewFor" false) (mem "isSubjectIn" false) (mem "ExportView" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "zipL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "splitOnChar" false))))
@@ -3005,7 +3003,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DFunDef false "dropDotEntries" ((PList)) (EListLit))
 (DFunDef false "dropDotEntries" ((PCons (PVar "n") (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "."))) (EVar "n")) (EApp (EVar "dropDotEntries") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "n") (EApp (EVar "dropDotEntries") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "midPathsOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "midPathsOf" ((PVar "root")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (ETuple (EApp (EApp (EVar "moduleIdOfPath") (EListLit (EVar "root"))) (EVar "path")) (EVar "path")))) (EApp (EVar "enumerateMdkFiles") (EVar "root"))))
+(DFunDef false "midPathsOf" ((PVar "root")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (ETuple (EApp (EApp (EApp (EVar "canonicalPathId") (EListLit)) (EListLit (EVar "root"))) (EVar "path")) (EVar "path")))) (EApp (EVar "enumerateMdkFiles") (EVar "root"))))
 (DTypeSig false "directImportIds" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "directImportIds" ((PList)) (EListLit))
 (DFunDef false "directImportIds" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "m") (ELit (LString "core"))) (EApp (EVar "directImportIds") (EVar "rest")) (EBinOp "::" (EVar "m") (EApp (EVar "directImportIds") (EVar "rest")))))))

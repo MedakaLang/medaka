@@ -1,0 +1,15 @@
+export
+lookup : Eq k => k -> List (k, v) -> Option v
+lookup _ _ = None
+
+export
+intersperse : a -> List a -> List a
+intersperse _ xs = xs
+
+export
+reverse : List a -> List a
+reverse xs = xs
+
+export
+sortOn : Ord b => (a -> <e> b) -> List a -> <e> List a
+sortOn _ xs = xs

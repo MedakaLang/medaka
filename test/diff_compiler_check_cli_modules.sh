@@ -1221,18 +1221,13 @@ done
 # The shape: a `medaka.toml` at the project root and the entry BELOW it, which is the
 # layout `src/main.mdk` gives you.  `entrySearchRoots` then returns [src/, projroot],
 # so `src/util.mdk` is reachable as BOTH `util` (from the entry, via src/) and
-# `src.util` (from a non-sibling module, via the project root) — and the loader used
-# to canonicalize ONLY imports resolving under a declared DEPENDENCY root, so the two
-# spellings became two modIds for one file, i.e. two `OriginModule` ids for every
-# declaration in it.
-#
-# ⚠️ THAT WAS A LIVE REGRESSION IN A-2.10's FIRST CUT, not a hypothetical: A-2.10
-# makes comparisons READ those ids, so the entry's `Config` and `lib/thing.mdk`'s
-# `Config` — the same declaration, in the same file — became two different types and
-# an ordinary project went `exit 0` -> `exit 1` with `Type mismatch: Config vs Config`.
-# The comparison was right; `canonicalModId` (compiler/driver/loader.mdk) was the
-# wrong supply, and its own doc-comment had claimed the general fix for months while
-# implementing only the dep-root half.
+# `src.util` (from a non-sibling module, via the project root).  The loader mints
+# one id for the file from its realpath and the load's roots (`mintImported`),
+# never from the import's spelling, so both spellings are one module and every
+# declaration in it carries one `OriginModule` id.  Comparisons read those ids: a
+# file with two would make the entry's `Config` and `lib/thing.mdk`'s `Config`
+# two different types, and an ordinary project would fail with
+# `Type mismatch: Config vs Config`.
 mkdir -p "$TMP/nest/src" "$TMP/nest/lib"
 cat > "$TMP/nest/medaka.toml" <<'EOF'
 name = "nest"
@@ -1394,35 +1389,34 @@ case "$n3_out" in
   *) fail=$((fail+1)); printf 'FAIL A-2.10/nested-project-real-conflict (two impls for ONE type accepted — the file still has two modIds: exit %d [%s])\n' "$n3_code" "$n3_out" ;;
 esac
 
-# ── THE CANONICALIZATION MUST ROUND-TRIP (the loader fix's own S0) ────────────
+# ── A FILE'S ID MUST NOT NAME ANOTHER FILE ─────────────────────────────────────
 #
-# 🚨 THESE THREE LEGS EXIST BECAUSE THE FIX ABOVE INTRODUCED A WORSE BUG THAN THE
-# ONE IT CLOSED, AND EVERY ACCEPT LEG ABOVE STAYED GREEN THROUGH IT.  `canonicalModId`
-# mints an id with `moduleIdOfPath`, which is a LOSSY path→id map (`slashToDot`), and
-# hands it straight back to `findModuleFile` — which reads it in a DIFFERENT namespace:
-# declared dependency NAMES are consulted first, and every dot is a directory
-# separator.  Measured on three binaries (`origin/main` 40756bea, PR-head-without-the-
-# loader-hunk, PR head): main answers 42 to all three; the unguarded fix answers
-# **99, 99, and `unknown module`**.  Two silent wrong FILES at exit 0 and one hard
-# break, on programs that compiled correctly before.
+# The loader keys a module by a dotted spelling only when no other module of the
+# load could be spelled the same way (`spellingTaken`, compiler/driver/loader.mdk);
+# otherwise the module is keyed by its path.  A dotted spelling is a LOSSY map of
+# a path (`slashToDot`), and the namespace an `import` reads it in differs from
+# the path it was made from: declared dependency NAMES are consulted first, and
+# every dot is a directory separator.  An id taken from the spelling alone would
+# name a different file in these three layouts, which compile to a silent wrong
+# FILE at exit 0 or a hard break.
 #
 # ⚠️ NOTHING ELSE IN THIS CORPUS CAN SEE THEM.  They are `nested-project-*`'s exact
 # shape — an entry below its `medaka.toml`, so `entrySearchRoots` yields two roots —
-# with ONE extra ingredient each, and the ingredient is what makes the minted id
+# with ONE extra ingredient each, and the ingredient is what makes the spelling
 # resolve somewhere else.  A leg that only asserts "the good layout still works"
-# is a NOTHING → SOMETHING check by construction: before the fix no id was
-# manufactured on this path at all, so no pre-existing fixture could fail.
+# cannot fail on a loader that keys by spelling.
 #
-# THE GUARD: accept the mint only if it re-resolves to the file it was derived
-# from, else keep the raw spelling (`canonRoundTrips`, compiler/driver/loader.mdk).
-# Delete the `canonRoundTrips` call and all three of these go red; the accept legs
-# above do not.
+# The three legs keep the `canon-roundtrip` label they were first written under.
+# Each pins that the import reads the file the programmer wrote.  (a)'s manifest
+# is rejected before any import resolves (`driver/package_graph.mdk`).
 
-# (a) DEP-NAME CAPTURE — the nastiest, because it is a silent wrong FILE at exit 0.
-#     `src` is both the entry's own directory AND a declared dependency name.  The
-#     import `util` resolves next to the entry, canonicalizes to `src.util`, and
-#     re-resolution hits `resolveDepFile` first — so the DEP's `other/util.mdk` is
-#     loaded in place of the sibling the programmer wrote.  42 -> 99, exit 0.
+# (a) DEP-NAME CAPTURE.  `src` is both a directory of the project root and a
+#     declared dependency name.  Before the round-trip guard, the import `util`
+#     resolved next to the entry, canonicalized to `src.util`, and re-resolution
+#     read the dependency's `other/util.mdk` in place of the sibling (42 -> 99,
+#     exit 0).  A dependency name that is also a top-level directory of its
+#     declaring package is now a manifest error (`driver/package_graph.mdk`), so
+#     the load is rejected and the message names `src`.
 mkdir -p "$TMP/rtdep/src" "$TMP/rtdep/other"
 cat > "$TMP/rtdep/medaka.toml" <<'EOF'
 name = "rtdep"
@@ -1445,10 +1439,11 @@ main = println answer
 EOF
 rt_a="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" run "$TMP/rtdep/src/main.mdk" 2>&1)"
 rt_a_code=$?
-if [ "$rt_a_code" -eq 0 ] && [ "$rt_a" = "42" ]; then
-  pass=$((pass+1)); printf 'ok   A-2.10/canon-roundtrip-depname (the sibling util.mdk is loaded, not the same-named dep)\n'
+case "$rt_a" in *'`src`'*) rt_a_names=yes ;; *) rt_a_names=no ;; esac
+if [ "$rt_a_code" -eq 1 ] && [ "$rt_a_names" = yes ]; then
+  pass=$((pass+1)); printf 'ok   A-2.10/canon-roundtrip-depname (a dependency named after a directory of its package is rejected)\n'
 else
-  fail=$((fail+1)); printf 'FAIL A-2.10/canon-roundtrip-depname (SILENT WRONG FILE: exit %d, got [%s], want 42)\n' "$rt_a_code" "$rt_a"
+  fail=$((fail+1)); printf 'FAIL A-2.10/canon-roundtrip-depname (want exit 1 naming `src`: exit %d, got [%s])\n' "$rt_a_code" "$rt_a"
 fi
 
 # (b) DOTTED DIRECTORY, SHADOWED — silent wrong file at exit 0.  The entry lives in

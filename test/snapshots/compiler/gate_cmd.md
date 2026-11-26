@@ -1,5 +1,5 @@
 # META
-source_lines=3848
+source_lines=3827
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_cmd.mdk — `medaka gate`, the gate-registry driver (#2176, epic #2182).
@@ -40,7 +40,12 @@ import json.{
   asInt as jsonAsInt,
 }
 import driver.build_cmd.{envOr, defaultMedakaRoot}
-import driver.loader.{entrySearchRoots, findProjectRootOrSelf, readDeps}
+import driver.loader.{
+  entrySearchRoots,
+  findProjectRootOrSelf,
+  moduleFileOf,
+  readDeps,
+}
 import support.path.{dirOf, baseOf, joinPath}
 import path.{normalize}
 import fs.{mkdirAll}
@@ -2463,49 +2468,24 @@ importsBack resolve file mods0 = go mods0
       Followed path _ => path == file || go ms
       _ => go ms
 
-{- | `fileOfModuleId` in `compiler/driver/loader.mdk`, which is private to it:
-   a module id maps to a path under a root by splitting on `.` and joining
-   with `/`. -}
-moduleFile : String -> String -> String
-moduleFile root m = "\{root}/\{joinWith "/" (splitOnChar '.' m)}.mdk"
-
-firstModuleFile : List String -> String -> <IO> Option String
-firstModuleFile [] _ = None
-firstModuleFile (r :: rs) m =
-  let p = moduleFile r m
-  if fileExists p then Some p else firstModuleFile rs m
-
-{- | Resolve one import the way the loader would for a module sitting in
-   `roots` (its own directory, then its project root): project-local first,
-   then the stdlib, then a `[dependencies]` root, whose module ids are the
-   dep name followed by the path under that dep's own tree. -}
+{- | Resolve one import with the loader's own resolution (`moduleFileOf`) for
+   a module sitting in `roots` (its own directory, then its project root):
+   project-local first, then a `[dependencies]` module or the stdlib, neither
+   of which is followed. -}
 resolveGateImport : String ->
   List String ->
   List (String, String) ->
   String ->
   <IO> ImportTarget
-resolveGateImport root roots deps m = match firstModuleFile roots m
+resolveGateImport root roots deps m = match moduleFileOf [] roots m
   Some p => match readFile p
     Ok src => Followed (relToRoot root p) src
     Err _ => Unresolvable
   None =>
-    if fileExists (moduleFile (joinPath root "stdlib") m)
-      || depHolds deps m then
+    if isSome (moduleFileOf deps [joinPath root "stdlib"] m) then
       Elsewhere
     else
       Unresolvable
-
-depHolds : List (String, String) -> String -> <IO> Bool
-depHolds deps m = match splitOnChar '.' m
-  seg0 :: r0 :: rs => depHoldsGo deps seg0 (joinWith "." (r0 :: rs))
-  _ => False
-
-depHoldsGo : List (String, String) -> String -> String -> <IO> Bool
-depHoldsGo xs0 seg0 sub = go xs0
-  where
-    go [] = False
-    go ((nm, dr) :: rest) =
-      if nm == seg0 && fileExists (moduleFile dr sub) then True else go rest
 
 relToRoot : String -> String -> String
 relToRoot root p =
@@ -3042,14 +3022,13 @@ explainCmdBody argv = match parseExplainArgs argv
 --      DECLARES it, transitively.  The edges come from the manifests'
 --      `[dependencies]` sections, read with the LOADER's own `readDeps`, which
 --      is the only path a cross-project import resolves through
---      (`driver/loader.mdk`: `resolveDepFile` consults declared dep names and
---      nothing else; its `findInRoots` fallback ranges only over the entry's own
---      dir, its project root, and the stdlib root).  NEVER from import names:
+--      (`driver/package_graph.mdk`: `resolveImport` reaches another package
+--      only through a declared dependency name).  NEVER from import names:
 --      an import name can coincide with a stdlib module's name, so an
 --      import-grep graph invents edges no manifest declares.  Dep VALUES are
 --      compared realpath-canonicalized rather than matched by the manifest KEY,
 --      so `parsec = "../parsec"` and `pc = "../parsec"` are ONE edge —
---      `loader.revLookupRoot` draws exactly the same line for the same reason.
+--      `package_graph.rootName` draws exactly the same line for the same reason.
 --   3. CORPUS — a gate whose `corpus` names a PROJECT reads that project's tree
 --      as its fixture corpus (`wasm/diff_gzip` -> gzip, `wasm/diff_sqlite` ->
 --      `sqlite`, both owned by `compiler`).  Those are reverse edges no manifest
@@ -3854,7 +3833,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "stringify" false) (mem "parse" false "parseJson") (mem "get" false "jsonGet") (mem "asInt" false "jsonAsInt"))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "envOr" false) (mem "defaultMedakaRoot" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "readDeps" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "moduleFileOf" false) (mem "readDeps" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("path") ((mem "normalize" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
@@ -4342,17 +4321,8 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "followOne" ((PVar "resolve") (PVar "file") (PVar "m")) (EMatch (EApp (EVar "resolve") (EVar "m")) (arm (PCon "Elsewhere") () (ETuple (EListLit) (EListLit))) (arm (PCon "Unresolvable") () (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which names no module file under the gate's own search roots, the stdlib, or a declared dependency — process grading cannot be checked through an import it cannot resolve")))) (EListLit))) (arm (PCon "Followed" (PVar "path") (PVar "src")) () (EIf (EBinOp "==" (EVar "path") (EVar "file")) (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which resolves back to the gate module itself — an import cycle, which the loader rejects before any grading question arises")))) (EListLit)) (EIf (EApp (EApp (EApp (EVar "importsBack") (EVar "resolve")) (EVar "file")) (EApp (EVar "importedModules") (EVar "src"))) (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which imports it back — an import cycle, which the loader rejects before any grading question arises")))) (EListLit)) (ETuple (EListLit) (EApp (EApp (EVar "chunksOf") (EVar "path")) (EVar "src"))))))))
 (DTypeSig false "importsBack" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))
 (DFunDef false "importsBack" ((PVar "resolve") (PVar "file") (PVar "mods0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "m") (PVar "ms"))) (EMatch (EApp (EVar "resolve") (EVar "m")) (arm (PCon "Followed" (PVar "path") PWild) () (EBinOp "||" (EBinOp "==" (EVar "path") (EVar "file")) (EApp (EVar "go") (EVar "ms")))) (arm PWild () (EApp (EVar "go") (EVar "ms"))))))) (EApp (EVar "go") (EVar "mods0"))))
-(DTypeSig false "moduleFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "moduleFile" ((PVar "root") (PVar "m")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "m"))))) (ELit (LString ".mdk"))))
-(DTypeSig false "firstModuleFile" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "firstModuleFile" ((PList) PWild) (EVar "None"))
-(DFunDef false "firstModuleFile" ((PCons (PVar "r") (PVar "rs")) (PVar "m")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "moduleFile") (EVar "r")) (EVar "m"))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "p")) (EApp (EVar "Some") (EVar "p")) (EApp (EApp (EVar "firstModuleFile") (EVar "rs")) (EVar "m"))))))
 (DTypeSig false "resolveGateImport" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget")))))))
-(DFunDef false "resolveGateImport" ((PVar "root") (PVar "roots") (PVar "deps") (PVar "m")) (EMatch (EApp (EApp (EVar "firstModuleFile") (EVar "roots")) (EVar "m")) (arm (PCon "Some" (PVar "p")) () (EMatch (EApp (EVar "readFile") (EVar "p")) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "Followed") (EApp (EApp (EVar "relToRoot") (EVar "root")) (EVar "p"))) (EVar "src"))) (arm (PCon "Err" PWild) () (EVar "Unresolvable")))) (arm (PCon "None") () (EIf (EBinOp "||" (EApp (EVar "fileExists") (EApp (EApp (EVar "moduleFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib")))) (EVar "m"))) (EApp (EApp (EVar "depHolds") (EVar "deps")) (EVar "m"))) (EVar "Elsewhere") (EVar "Unresolvable")))))
-(DTypeSig false "depHolds" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
-(DFunDef false "depHolds" ((PVar "deps") (PVar "m")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "m")) (arm (PCons (PVar "seg0") (PCons (PVar "r0") (PVar "rs"))) () (EApp (EApp (EApp (EVar "depHoldsGo") (EVar "deps")) (EVar "seg0")) (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EBinOp "::" (EVar "r0") (EVar "rs"))))) (arm PWild () (EVar "False"))))
-(DTypeSig false "depHoldsGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))))
-(DFunDef false "depHoldsGo" ((PVar "xs0") (PVar "seg0") (PVar "sub")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple (PVar "nm") (PVar "dr")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "nm") (EVar "seg0")) (EApp (EVar "fileExists") (EApp (EApp (EVar "moduleFile") (EVar "dr")) (EVar "sub")))) (EVar "True") (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "resolveGateImport" ((PVar "root") (PVar "roots") (PVar "deps") (PVar "m")) (EMatch (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EVar "roots")) (EVar "m")) (arm (PCon "Some" (PVar "p")) () (EMatch (EApp (EVar "readFile") (EVar "p")) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "Followed") (EApp (EApp (EVar "relToRoot") (EVar "root")) (EVar "p"))) (EVar "src"))) (arm (PCon "Err" PWild) () (EVar "Unresolvable")))) (arm (PCon "None") () (EIf (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "moduleFileOf") (EVar "deps")) (EListLit (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib"))))) (EVar "m"))) (EVar "Elsewhere") (EVar "Unresolvable")))))
 (DTypeSig false "relToRoot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "relToRoot" ((PVar "root") (PVar "p")) (EBlock (DoLet false false (PVar "pre") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EVar "pre")) (EVar "p")) (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "pre"))) (EApp (EVar "stringLength") (EVar "p"))) (EVar "p")) (EVar "p")))))
 (DTypeSig false "nativeGradeErrors" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
@@ -4636,7 +4606,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "stringify" false) (mem "parse" false "parseJson") (mem "get" false "jsonGet") (mem "asInt" false "jsonAsInt"))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "envOr" false) (mem "defaultMedakaRoot" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "readDeps" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "moduleFileOf" false) (mem "readDeps" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("path") ((mem "normalize" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
@@ -5124,17 +5094,8 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "followOne" ((PVar "resolve") (PVar "file") (PVar "m")) (EMatch (EApp (EVar "resolve") (EVar "m")) (arm (PCon "Elsewhere") () (ETuple (EListLit) (EListLit))) (arm (PCon "Unresolvable") () (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which names no module file under the gate's own search roots, the stdlib, or a declared dependency — process grading cannot be checked through an import it cannot resolve")))) (EListLit))) (arm (PCon "Followed" (PVar "path") (PVar "src")) () (EIf (EBinOp "==" (EVar "path") (EVar "file")) (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which resolves back to the gate module itself — an import cycle, which the loader rejects before any grading question arises")))) (EListLit)) (EIf (EApp (EApp (EApp (EVar "importsBack") (EVar "resolve")) (EVar "file")) (EApp (EVar "importedModules") (EVar "src"))) (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which imports it back — an import cycle, which the loader rejects before any grading question arises")))) (EListLit)) (ETuple (EListLit) (EApp (EApp (EVar "chunksOf") (EVar "path")) (EVar "src"))))))))
 (DTypeSig false "importsBack" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))
 (DFunDef false "importsBack" ((PVar "resolve") (PVar "file") (PVar "mods0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "m") (PVar "ms"))) (EMatch (EApp (EVar "resolve") (EVar "m")) (arm (PCon "Followed" (PVar "path") PWild) () (EBinOp "||" (EBinOp "==" (EVar "path") (EVar "file")) (EApp (EVar "go") (EVar "ms")))) (arm PWild () (EApp (EVar "go") (EVar "ms"))))))) (EApp (EVar "go") (EVar "mods0"))))
-(DTypeSig false "moduleFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "moduleFile" ((PVar "root") (PVar "m")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "m"))))) (ELit (LString ".mdk"))))
-(DTypeSig false "firstModuleFile" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "firstModuleFile" ((PList) PWild) (EVar "None"))
-(DFunDef false "firstModuleFile" ((PCons (PVar "r") (PVar "rs")) (PVar "m")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "moduleFile") (EVar "r")) (EVar "m"))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "p")) (EApp (EVar "Some") (EVar "p")) (EApp (EApp (EVar "firstModuleFile") (EVar "rs")) (EVar "m"))))))
 (DTypeSig false "resolveGateImport" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget")))))))
-(DFunDef false "resolveGateImport" ((PVar "root") (PVar "roots") (PVar "deps") (PVar "m")) (EMatch (EApp (EApp (EVar "firstModuleFile") (EVar "roots")) (EVar "m")) (arm (PCon "Some" (PVar "p")) () (EMatch (EApp (EVar "readFile") (EVar "p")) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "Followed") (EApp (EApp (EVar "relToRoot") (EVar "root")) (EVar "p"))) (EVar "src"))) (arm (PCon "Err" PWild) () (EVar "Unresolvable")))) (arm (PCon "None") () (EIf (EBinOp "||" (EApp (EVar "fileExists") (EApp (EApp (EVar "moduleFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib")))) (EVar "m"))) (EApp (EApp (EVar "depHolds") (EVar "deps")) (EVar "m"))) (EVar "Elsewhere") (EVar "Unresolvable")))))
-(DTypeSig false "depHolds" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
-(DFunDef false "depHolds" ((PVar "deps") (PVar "m")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "m")) (arm (PCons (PVar "seg0") (PCons (PVar "r0") (PVar "rs"))) () (EApp (EApp (EApp (EVar "depHoldsGo") (EVar "deps")) (EVar "seg0")) (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EBinOp "::" (EVar "r0") (EVar "rs"))))) (arm PWild () (EVar "False"))))
-(DTypeSig false "depHoldsGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))))
-(DFunDef false "depHoldsGo" ((PVar "xs0") (PVar "seg0") (PVar "sub")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple (PVar "nm") (PVar "dr")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "nm") (EVar "seg0")) (EApp (EVar "fileExists") (EApp (EApp (EVar "moduleFile") (EVar "dr")) (EMethodRef "sub")))) (EVar "True") (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "resolveGateImport" ((PVar "root") (PVar "roots") (PVar "deps") (PVar "m")) (EMatch (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EVar "roots")) (EVar "m")) (arm (PCon "Some" (PVar "p")) () (EMatch (EApp (EVar "readFile") (EVar "p")) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "Followed") (EApp (EApp (EVar "relToRoot") (EVar "root")) (EVar "p"))) (EVar "src"))) (arm (PCon "Err" PWild) () (EVar "Unresolvable")))) (arm (PCon "None") () (EIf (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "moduleFileOf") (EVar "deps")) (EListLit (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib"))))) (EVar "m"))) (EVar "Elsewhere") (EVar "Unresolvable")))))
 (DTypeSig false "relToRoot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "relToRoot" ((PVar "root") (PVar "p")) (EBlock (DoLet false false (PVar "pre") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EVar "pre")) (EVar "p")) (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "pre"))) (EApp (EVar "stringLength") (EVar "p"))) (EVar "p")) (EVar "p")))))
 (DTypeSig false "nativeGradeErrors" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))

@@ -15,12 +15,21 @@
 -- `loadProgramFilesE` (not `loadProgram`) because only the path-carrying variant
 -- returns the FILE each module was resolved to, which is what a fingerprint set
 -- is made of.
+--
+-- `--keys <entry.mdk> [root ...]` prints `<key>\t<path>` per module instead,
+-- with the roots the verbs derive: `entrySearchRoots (dirOf entry)` first, then
+-- the given roots (the stdlib for `run`'s regime, the compiler and the stdlib
+-- for `build`'s). It exits 1 with the loader's message on a load error.
+-- `--roots <entry.mdk>` prints `entrySearchRoots (dirOf entry)`, one per line.
 
 import frontend.ast.{Decl}
-import driver.loader.{loadProgramFilesE, loadErrorMessage}
+import driver.loader.{entrySearchRoots, loadProgramFilesE, loadErrorMessage}
 import support.path.{dirOf}
+import string.{unlines}
 
 main = match args ()
+  "--keys" :: entry :: roots => runKeys entry roots
+  "--roots" :: entry :: _ => putStr (unlines (entrySearchRoots (dirOf entry)))
   entry :: roots => run entry (rootsOrDefault entry roots)
   _ =>
     ePutStrLn
@@ -30,10 +39,22 @@ rootsOrDefault : String -> List String -> List String
 rootsOrDefault entry [] = [dirOf entry]
 rootsOrDefault _ roots = roots
 
-pathLine : (String, String, List Decl) -> String
-pathLine (_, path, _) = path ++ "\n"
+pathOf : (String, String, List Decl) -> String
+pathOf (_, path, _) = path
 
 run : String -> List String -> <IO> Unit
 run entry roots = match loadProgramFilesE (_ => None) entry roots
   Err e => ePutStrLn (loadErrorMessage e)
-  Ok mods => putStr (stringConcat (map pathLine mods))
+  Ok mods => putStr (unlines (map pathOf mods))
+
+keyLine : (String, String, List Decl) -> String
+keyLine (key, path, _) = "\{key}\t\{path}"
+
+runKeys : String -> List String -> <IO> Unit
+runKeys entry extra =
+  let roots = entrySearchRoots (dirOf entry) ++ extra
+  match loadProgramFilesE (_ => None) entry roots
+    Err e =>
+      ePutStrLn (loadErrorMessage e)
+      exit 1
+    Ok mods => putStr (unlines (map keyLine mods))

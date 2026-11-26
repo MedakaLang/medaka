@@ -1,0 +1,5 @@
+import src.util as U
+
+export
+o : String
+o = U.u

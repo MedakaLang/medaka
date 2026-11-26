@@ -1,5 +1,5 @@
 # META
-source_lines=1208
+source_lines=1211
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -227,7 +227,10 @@ isStdlibPath path = contains "stdlib" (splitOnChar '/' path)
 
 -- The import id a path under `stdlib/` names: the segments after the last
 -- `stdlib` segment, dot-joined, so `stdlib/crypto/hmac.mdk` is `crypto.hmac`.
--- `None` for a path with no `stdlib` segment.
+-- `None` for a path with no `stdlib` segment.  Not a loader module id: it names
+-- the stdlib module a linted file defines, from the path text alone (the file
+-- need not exist and no load runs), and only `rule-stdlib-reimpl` reads it, to
+-- tell which stdlib module owns a name.
 export
 stdlibModuleOf : String -> Option String
 stdlibModuleOf path = stdlibModuleGo (splitOnChar '/' (stripMdk path)) None

@@ -1,0 +1,8 @@
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+alpha = "../alpha"
+gamma = "../gamma2"
+gamma = "../gamma1"

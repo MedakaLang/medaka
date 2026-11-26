@@ -347,6 +347,41 @@ identOriginBuiltin = IdentBuiltin
 -- accessor tax, at zero cost to the invariant.
 public export data Ident = Ident Ns IdentOrigin String deriving (Eq, Ord, Debug)
 
+-- The package root a module's file was found under: the stdlib's, a search
+-- root's (its canonical path), or a declared dependency's (its name and
+-- canonical root).
+public export data ModuleHome =
+  | StdlibHome
+  | RootHome String
+  | DependencyHome String String
+  deriving (Eq, Ord, Debug)
+
+-- A module: one file.  `ModuleAt home segments` names it by its home and its
+-- path below that root, one segment per directory and the file's stem last;
+-- `ModuleFile path` names it by its canonical path, for a file whose dotted
+-- spelling another module of its load could have, or that no root holds.
+-- Only the loader (`driver/loader.mdk`) mints one, from the file and the
+-- load's fixed scope, so two files never share an id.  One file has one id
+-- per load except the entry (MedakaLang/medaka#1223) and a file reached
+-- through two symlinks that leave every root.
+public export data ModuleId =
+  | ModuleAt ModuleHome (List String)
+  | ModuleFile String
+  deriving (Eq, Ord, Debug)
+
+-- The string every stage after the loader keys a module on, injective over
+-- the ids of one load.  A `ModuleAt` is its dotted spelling, a dependency's
+-- prefixed with the dependency's name; the loader mints a `ModuleAt` only
+-- when no other module of the load could be spelled the same way.  A
+-- `ModuleFile` is its path: it starts with `/`, so no `import` can write it
+-- and it never equals a dotted spelling.
+export
+moduleKey : ModuleId -> String
+moduleKey (ModuleAt (DependencyHome name _) segments) =
+  join "." (name :: segments)
+moduleKey (ModuleAt _ segments) = join "." segments
+moduleKey (ModuleFile path) = path
+
 -- The ONE total conversion from the pipeline-stage-marked `TyConOrigin` to an
 -- identity origin.  `None` means "this thing has no identity yet" and the
 -- caller MUST handle it — that is the visibility §8 I6.3 asks for, in place

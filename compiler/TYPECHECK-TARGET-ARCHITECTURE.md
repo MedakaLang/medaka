@@ -3638,12 +3638,13 @@ has bystander coverage when F1 is the only member that ran.
   🚨 **The no-import-edge property must hold between the two COLLIDERS, and the
   entry must import all three — an earlier draft said "a third module that imports
   neither", which would have graded nothing.** The loader is **entry-rooted**:
-  `loadProgramFilesE` is one DFS that recurses over `directImports` from the entry
-  module and nothing else (`compiler/driver/loader.mdk:860-887`, with `:462-463`'s
-  *"there is exactly ONE DFS"*; `analyzeProject` takes the same `entry` +`roots`
-  pair, `compiler/driver/diagnostics.mdk:798-799` — DERIVED at `da16471c`; the
+  `loadProgramFilesE` is one DFS (`visitModsF`) that recurses over each module's
+  import edges (`resolveImports`) from the entry module and nothing else
+  (`compiler/driver/loader.mdk`, whose walk comment says there is exactly ONE DFS;
+  `analyzeProject` takes the same `entry` + `roots` pair,
+  `compiler/driver/diagnostics.mdk`; the
   only directory-walk enumeration in the tree is `compiler/tools/refindex.mdk`'s
-  #254 whole-project index — `moduleIdOfPath` exists for it, `loader.mdk:112-118`
+  #254 whole-project index, which keys each file by `canonicalPathId`
   — whose consumers are `tools/lsp.mdk` and `tools/mcp.mdk`, not `check`/`run`/
   `build`). So
   a module no import edge reaches is **never loaded, never parsed, never

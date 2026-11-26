@@ -1,0 +1,4 @@
+import gamma as G
+
+main : <IO> Unit
+main = println "unreachable"

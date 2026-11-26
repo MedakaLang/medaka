@@ -128,7 +128,7 @@ mkdir -p "$AGG_ROOT"
   echo "main = 0"
 } > "$AGG_ROOT/typecheck_gate_all.mdk"
 
-out="$(cd "$ROOT" && "$SELF" "$RT" "$CORE" "$AGG_ROOT/typecheck_gate_all.mdk" compiler stdlib "$AGG_ROOT" 2>&1)"
+out="$(cd "$ROOT" && "$SELF" "$RT" "$CORE" "$AGG_ROOT/typecheck_gate_all.mdk" "$AGG_ROOT" compiler stdlib 2>&1)"
 status=$?
 
 if [ "$status" -ne 0 ]; then

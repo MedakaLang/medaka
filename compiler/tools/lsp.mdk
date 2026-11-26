@@ -66,6 +66,7 @@ import json.{
 }
 import driver.diagnostics.{
   Diag,
+  DiagId(..),
   diagIdIsSyntax,
   Severity(..),
   mkDiag,
@@ -661,7 +662,7 @@ hoverFor runtimeSrc coreSrc uri src params docs = match sourceCursor src params
 -- locals and the import seed its drive captured.  The buffer is seeded into
 -- `docs` under its own uri so the import-bearing project load (projectEntryEnv) sees exactly this
 -- text as the entry module; imported siblings resolve from disk through the
--- loader's read/disk fallback (readModuleProgF).  None ⇒ off any identifier or
+-- loader's read/disk fallback (readModuleAt).  None ⇒ off any identifier or
 -- not in scope — the caller maps that to a clean "no symbol" result, never a
 -- crash.
 export
@@ -1751,7 +1752,7 @@ publishProjectDiagnostics runtimeSrc coreSrc uri text docs =
         plRuntimeSrc = runtimeSrc,
         plCoreSrc = coreSrc,
       })
-  publishEach docs sources results
+  publishEach docs sources (withEntryFault rootFile results)
   -- A resolve-blocked entry is not the last module the drive checked, so its
   -- report holds another module's locals and seed: nothing is kept.
   do
@@ -1760,6 +1761,25 @@ publishProjectDiagnostics runtimeSrc coreSrc uri text docs =
       Some (KeptGraph text graph report.trPartial)
     else
       None
+-- A package fault is published on its manifest; the document whose load it
+-- failed gets it too, at the start of its first line, because that is the
+-- buffer an editor shows.
+withEntryFault : String -> List (String, List Diag) -> List (String, List Diag)
+withEntryFault entry results = match packageFaults entry results
+  [] => results
+  faults => results ++ [(entry, faults)]
+
+packageFaults : String -> List (String, List Diag) -> List Diag
+packageFaults entry results =
+  flatMap
+    (b => if fst b == entry then [] else flatMap (atEntry entry) (snd b))
+    results
+
+atEntry : String -> Diag -> List Diag
+atEntry entry (Diag _ (Coded RPackageManifest) msg _ _ _) =
+  [mkDiag SevError RPackageManifest msg (Some (Loc entry 1 0 1 0))]
+atEntry _ _ = []
+
 -- Module root = nearest ancestor with medaka.toml (NOT the file's own dir), so
 -- a nested module's imports (rooted at the project dir) resolve.  Falls back to
 -- the file's dir when there's no medaka.toml.

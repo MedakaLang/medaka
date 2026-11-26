@@ -1136,7 +1136,7 @@ missingImplMethodMsg iface tys method =
 export
 ordinalSentinelMsg : String
 ordinalSentinelMsg =
-  "internal error: the whole-program final checks (coherence, interface cycles, phantom methods, superinterface existence) were reached with an unknown module ordinal, so they cannot say what is in scope here. This is a compiler bug, not a problem with this program — please report it. The checks below this point may be incomplete"
+  "internal error: this module was checked with an unknown module ordinal, so the checks that read what is in scope for a module (written-type kinds, graded impl heads, coherence, interface cycles, phantom methods, superinterface existence) cannot say what is in scope here. This is a compiler bug, not a problem with this program — please report it. Those checks may be incomplete"
 
 -- e.g. ["A", "B", "A"] → "cyclic superinterface: A requires B requires A"
 export

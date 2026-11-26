@@ -11836,9 +11836,10 @@ emitTrmcBase e env ex destSlot exitL =
 
 -- the member's basic-block label inside the group define (member names are
 -- unique within a group; LLVM labels are function-scoped, so two groups may
--- reuse the scheme).
+-- reuse the scheme).  The name is encoded: a local member's name carries its
+-- module's key, which may be a file path, and `/` is not an LLVM label character.
 gDispLabel : String -> String
-gDispLabel m = "gdisp_" ++ m
+gDispLabel m = "gdisp_" ++ encodeComponent m
 
 -- the group define a member's bind position emits: the whole group for the root
 -- (with the census markers), the group entered at the member for an entry, and

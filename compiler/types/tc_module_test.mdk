@@ -118,13 +118,17 @@ findingsOf = map (f => (f.dfModule, codeText (tcCode f.dfDiag)))
 -- body check queues no stamping context.
 export
 bodyChecked : ModuleCtx -> List (String, List Decl) -> ModuleCtx
-bodyChecked m decls =
+bodyChecked m decls = bodyCheckedAs "m" m decls
+
+-- The same with the module checked as [mid], which the envelope may not have indexed.
+bodyCheckedAs : String -> ModuleCtx -> List (String, List Decl) -> ModuleCtx
+bodyCheckedAs mid m decls =
   let (_, _, ctx) =
     checkBodyImpl
       m.mcGraph
       (checkRunResidue m)
       (plainModuleSeed [])
-      "m"
+      mid
       []
       (flatMap snd decls)
   ctx
@@ -385,6 +389,37 @@ x = 1
 """)]
   let (b, _, ctx) = checkModuleFull m [] (flatMap snd decls)
   expectEqual ([("x", "Int")], []) (rendered b.mbSchemes, codesOf ctx)
+
+-- ── a module id the declaration envelope never indexed ─────────────────────
+
+-- The module [mid] over the envelope `prepared` built for the one module "m", checked by
+-- `checkBodyImpl` alone.
+codesBodyCheckedAs : String -> List String
+codesBodyCheckedAs mid =
+  let (m, decls) = prepared [("m", "x : Int\nx = 1\n")]
+  codesOf (bodyCheckedAs mid m decls)
+
+-- The same over `checkModuleFullDiags`, whose tail runs the whole-program final checks.
+fullCheckedAs : String -> List String
+fullCheckedAs mid =
+  let (m, decls) = prepared [("m", "x : Int\nx = 1\n")]
+  match checkEach m.mcGraph [] [(mid, flatMap snd decls)]
+    [c] => c.chErrors
+    _ => ["not a single module"]
+
+test "a body check under a module id the envelope indexed raises no ordinal error" = expectAll
+  [
+    expectEqual [] (codesBodyCheckedAs "m"),
+    expectEqual [] (fullCheckedAs "m"),
+    expectEqual [] (codesBodyCheckedAs ""),
+    expectEqual [] (fullCheckedAs ""),
+  ]
+
+test "a body check under a module id the envelope never indexed says so, once" = expectAll
+  [
+    expectEqual ["T-INTERNAL-ORDINAL"] (codesBodyCheckedAs "ghost"),
+    expectEqual ["T-INTERNAL-ORDINAL"] (fullCheckedAs "ghost"),
+  ]
 
 -- ── what a graph is stamped with ──────────────────────────────────────────
 

@@ -11,12 +11,15 @@
 --   * Cycles ARE detected (an in-progress stack) and reported as an Err.
 
 import support.stage_count.{stageBump}
-import support.path.{dirOf}
+import support.path.{dirOf, baseOf, relativeBetween, stripMdk}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omFromPairs}
 import frontend.ast.{
   Decl(..),
   UsePath(..),
   Loc,
+  ModuleHome(..),
+  ModuleId(..),
+  moduleKey,
 }
 import frontend.parser.{
   ParseError,
@@ -29,7 +32,31 @@ import frontend.parser.{
 }
 import frontend.visibility.{useModId}
 import support.diag_codes.{DiagCode(..)}
+import driver.package_graph.{
+  DepLine(..),
+  ImportTarget(..),
+  PackageCtx,
+  PackageError(..),
+  PackageGraph,
+  ShadowKind(..),
+  ShadowOwner(..),
+  Shadowed(..),
+  contextOf,
+  declaredContext,
+  findManifestDir,
+  joinPathL,
+  keyBeforeEq,
+  packageGraphOf,
+  rawValAfterEq,
+  readDepLines,
+  readPackageName,
+  resolveImport,
+  rootName,
+  unquote,
+  valAfterEq,
+}
 import string as Str
+import list.{head, take}
 import support.util.{
   contains,
   reverseL,
@@ -75,7 +102,7 @@ dropPrefix k s = stringSlice k (stringLength s) s
 -- A dotted module ID maps to a nested path: split on `.`, join with `/`, append
 -- `.mdk` (mirrors loader.ml file_of_module_id).  A flat bare name (no `.`) →
 -- `[name]` → `name`, so `<root>/name.mdk` — unchanged from the flat behaviour.
-export
+-- Another module asks `moduleFileOf` instead.
 fileOfModuleId : String -> String -> String
 fileOfModuleId root modId =
   stringConcat [root, "/", joinSlash (splitOnChar "." modId), ".mdk"]
@@ -93,12 +120,9 @@ relUnderRoots (r :: rs) path =
   else
     relUnderRoots rs path
 
--- Exported for `refindex.mdk`'s whole-project index build (#254 Stage 1.1):
--- given the project root as the sole "root", it derives the SAME module id a
--- sibling file's `import <id>` would use to reach an enumerated file — so a
--- file discovered by directory walk (not by following an import edge) still
--- lands under the identical BinderKey namespace as the entry-rooted loader.
-export
+-- The dotted spelling of `path` below the first root containing it: the
+-- entry's spelling when it must be resolved like an import (`walkFromEntry`).
+-- Lossy, so it is never a module's key; another module asks `canonicalPathId`.
 moduleIdOfPath : List String -> String -> String
 moduleIdOfPath roots path =
   let rel = relUnderRoots roots path
@@ -162,7 +186,7 @@ readVerbTarget verb path = match readSourceE path
 -- "found a root", so a caller cannot mistake "gave up" for "found" (#220).
 export
 findProjectRoot : String -> <IO> Option String
-findProjectRoot startDir = findRootGo startDir
+findProjectRoot startDir = findManifestDir startDir
 
 -- Convenience wrapper for the (common) callers that want the old
 -- fallback-to-`startDir` behaviour outright — module-resolution roots, where
@@ -205,14 +229,6 @@ targetSearchRoots : String -> String -> <IO> List String
 targetSearchRoots stdlibDir target =
   entrySearchRoots (dirOf target) ++ [stdlibDir]
 
-findRootGo : String -> <IO> Option String
-findRootGo cur =
-  if fileExists (stringConcat [cur, "/medaka.toml"]) then
-    Some cur
-  else
-    let p = parentDir cur
-    if p == cur || stringLength p == 0 then None else findRootGo p
-
 -- parent directory: strip the last `/`-component (mirrors the loader's dir logic).
 parentDir : String -> String
 parentDir = dirOf
@@ -224,92 +240,15 @@ parentDir = dirOf
 --     [dependencies]
 --     parsec = "../parsec"
 --
--- where each value is a path string relative to the project root (the directory
--- containing the medaka.toml).  `readDeps root` reads that file, finds the
--- `[dependencies]` section, and returns a list of (depName, depRootAbsPath) with
--- the relative path resolved against `root` (left literal — the OS resolves any
--- `..` when the path later reaches fileExists/readFile).  No stdlib/parsec import:
--- a tiny hand-rolled line scanner (mirrors loader.mdk's no-stdlib style).
---
--- Threading: an import whose FIRST dotted segment equals a declared dep name is
--- resolved by stripping that segment and resolving the REMAINDER under the dep's
--- root (`parsec.lib.parser` → `<depRoot>/lib/parser.mdk`).  A dep's
--- OWN imports (stdlib `array`/`list`/… or its sibling modules) still flow through
--- the normal `roots` list, so this is purely additive on top of single-root.
+-- where each value is a path relative to the project root (the directory
+-- holding the manifest).  The scanner and the rules over the packages of a
+-- load are `driver/package_graph.mdk`'s.
 
--- strip surrounding ASCII double-quotes from a trimmed value, if present.
-unquote : String -> String
-unquote s =
-  let n = stringLength s
-  if n >= 2 && stringSlice 0 1 s == "\"" && stringSlice (n - 1) n s == "\"" then
-    stringSlice 1 (n - 1) s
-  else
-    s
-
--- the substring before the first `=` (trimmed); "" if there is no `=`.
-keyBeforeEq : String -> String
-keyBeforeEq line = match stringIndexOf "=" line
-  Some i => Str.trimAscii (stringSlice 0 i line)
-  None => ""
-
--- the substring after the first `=` (trimmed + unquoted); "" if there is no `=`.
-valAfterEq : String -> String
-valAfterEq line = unquote (rawValAfterEq line)
-
--- The trimmed but still quoted value.  `scanAllowInternal` needs this form so
--- that a quoted string cannot impersonate the canonical unquoted boolean.
-rawValAfterEq : String -> String
-rawValAfterEq line = match stringIndexOf "=" line
-  Some i => Str.trimAscii (stringSlice (i + 1) (stringLength line) line)
-  None => ""
-
--- scan the lines of a medaka.toml: once we cross the `[dependencies]` header,
--- collect `name = "path"` entries until the next `[section]` header (or EOF).
--- `inDeps` tracks whether we are currently inside the dependencies section.
-collectDeps : String -> List String -> List (String, String)
-collectDeps _root [] = []
-collectDeps root (line :: rest) =
-  let t = Str.trimAscii line
-  if t == "[dependencies]" then
-    collectDepsIn root rest
-  else
-    collectDeps root rest
-
-collectDepsIn : String -> List String -> List (String, String)
-collectDepsIn _root [] = []
-collectDepsIn root (line :: rest) =
-  let t = Str.trimAscii line
-  if startsWith "[" t then
-    collectDeps root (line :: rest)
-  else
-    let k = keyBeforeEq t
-    if k == "" then
-      collectDepsIn root rest
-    else
-      (k, joinPathL root (valAfterEq t)) :: collectDepsIn root rest
-
--- join a project root with a (possibly `..`-relative) dep path.  An absolute dep
--- path (leading `/`) is used as-is; otherwise it is appended under root and the
--- OS resolves `..` later at fileExists/readFile time.
-joinPathL : String -> String -> String
-joinPathL root p =
-  if startsWith "/" p then
-    p
-  else if root == "" then
-    p
-  else
-    stringConcat [root, "/", p]
-
--- read + parse `<root>/medaka.toml`'s [dependencies]; [] if missing/none.
+-- `<root>/medaka.toml`'s declared (name, directory) pairs, the directory joined
+-- onto [root] and left literal; [] if there is no manifest or no section.
 export
 readDeps : String -> <IO> List (String, String)
-readDeps root =
-  let tomlPath = stringConcat [root, "/medaka.toml"]
-  if fileExists tomlPath then match readFile tomlPath
-    Err _ => []
-    Ok src => collectDeps root (splitNl src)
-  else
-    []
+readDeps root = map (l => (l.dlName, l.dlRoot)) (readDepLines root)
 
 -- ── foreign libraries (medaka.toml [foreign-libraries]) ─────────────────────
 --
@@ -326,7 +265,7 @@ readDeps root =
 -- medaka.toml) unless absolute; `""` means "wherever the linker already looks".
 --
 -- Shape choice: a `[section]` with one `key = "value"` entry per library, i.e.
--- the `[dependencies]` shape (collectDeps above) rather than the bare top-level
+-- the `[dependencies]` shape rather than the bare top-level
 -- `allow-internal = true` shape — a library declaration is inherently a LIST of
 -- named entries each carrying a path, which is exactly what `[dependencies]`
 -- already models, and it reuses this file's existing line scanner verbatim.
@@ -372,39 +311,9 @@ readForeignLibs root =
     Ok src => collectLibs root (splitNl src)
   else
     []
--- if modId's first dotted segment names a declared dependency, resolve the
--- REMAINING segments under that dep's root (existence-checked); else None so the
--- caller falls through to the normal `roots` search.  Returns (path, depRoot) so
--- the caller can REMEMBER which package the resolved module belongs to: that
--- dep's OWN intra-package (relative/bare) imports must rebase to its `depRoot`,
--- not the entry project's root (else `parsec.lib.toml`'s sibling
--- `import lib.parser` would be looked up under the entry project and fail).
-resolveDepFile : List (String, String) -> String -> <IO> Option (String, String)
-resolveDepFile deps modId = match splitOnChar "." modId
-  [] => None
-  seg0 :: restSegs => do
-    depRoot <- lookupAssoc seg0 deps
-    match restSegs
-      [] => None
-      _ =>
-        let path = fileOfModuleId depRoot (joinDot restSegs)
-        if fileExists path then Some (path, depRoot) else None
-
--- ── dependency extraction (mirrors loader.ml's direct_imports) ──
-
--- "core" is the implicit prelude — its names are already in scope, so an
--- `import core.{…}` is a no-op the loader must skip (else it duplicates).
--- Only top-level imports load a module: an attributed one is inert here and in
--- resolve, so this walk does not look through `DAttrib`.
-directImports : List Decl -> List String
-directImports [] = []
-directImports ((DUse _ path _) :: rest) =
-  let m = useModId path
-  if m == "core" then directImports rest else m :: directImports rest
-directImports (_ :: rest) = directImports rest
 
 -- ── F3 Chunk B: entry-scan for the R-MODULE-LOAD `{0,0}` diagnostic ────────
--- `readModuleProgF` returns a raw `Err (LoadMsg "unknown module: X")` with no
+-- `visitModF` returns a raw `Err (LoadMsg "unknown module: X")` with no
 -- location (the loader's graph walk has no per-diagnostic Loc channel for the
 -- LoadMsg arm — a PARSE failure does carry one, see `LoadParseFailed`, but an
 -- unknown module has no source of its own to point at).  Rather than thread
@@ -413,11 +322,12 @@ directImports (_ :: rest) = directImports rest
 -- ENTRY file's own (already-parsed, already-located) decls for the `DUse`
 -- whose `useModId` is the failed module id and borrows its span.  Correct
 -- for the common case (the entry directly imports the bad module); a bad
--- import nested in a transitive dependency degrades to no location, same as
--- before this change.
+-- import in another module of the entry's package degrades to no location.  A
+-- bad import in a module of a dependency is not this case: `visitModF` raises
+-- `LoadImport`, which carries the importing module and the span of the import.
 
 -- Extract the failed module id from a loader `Err` message of the exact shape
--- `readModuleProgF` produces ("unknown module: <id>"); `None`
+-- `visitModF` produces ("unknown module: <id>"); `None`
 -- for any other loader error text (cycle / unreadable file) so callers only
 -- special-case the one message shape they can actually re-locate.
 export
@@ -453,40 +363,43 @@ findImportLoc mid (_ :: rest) = findImportLoc mid rest
 -- required for a stable golden.
 export
 availableModuleIds : String -> <IO> List String
-availableModuleIds stdlibDir = sortUniqS (moduleIdsUnder stdlibDir "")
+availableModuleIds stdlibDir =
+  sortUniqS (moduleIdsUnder ["core", "runtime"] stdlibDir "")
 
--- The module ids under `dir`, each spelled with `prefix` in front.  An entry
--- that is neither a `.mdk` file nor a listable directory contributes nothing.
-moduleIdsUnder : String -> String -> <IO> List String
-moduleIdsUnder dir prefix = match listDir dir
+-- The module ids under `dir`, each spelled with `prefix` in front, leaving out
+-- the module names in [hidden] at any depth.  An entry that is neither a `.mdk`
+-- file nor a listable directory contributes nothing.
+moduleIdsUnder : List String -> String -> String -> <IO> List String
+moduleIdsUnder hidden dir prefix = match listDir dir
   Err _ => []
-  Ok entries => entryModuleIds dir prefix entries
+  Ok entries => entryModuleIds hidden dir prefix entries
 
-entryModuleIds : String -> String -> List String -> <IO> List String
-entryModuleIds dir prefix xs0 = go xs0
+entryModuleIds : List String ->
+  String ->
+  String ->
+  List String ->
+  <IO> List String
+entryModuleIds hidden dir prefix xs0 = go xs0
   where
     go [] = []
     go (name :: rest) =
-      let here = match mdkBaseName name
+      let here = match mdkBaseName hidden name
         Some base => ["\{prefix}\{base}"]
         None =>
           if startsWith "." name then
             []
           else
-            moduleIdsUnder "\{dir}/\{name}" "\{prefix}\{name}."
+            moduleIdsUnder hidden "\{dir}/\{name}" "\{prefix}\{name}."
       here ++ go rest
 
--- `foo.mdk` -> `Some "foo"`; dotfiles, non-`.mdk` entries, the two implicit
--- prelude modules, and a `*_test.mdk` sibling (a module's tests, never an
--- import to suggest) are dropped.
-mdkBaseName : String -> Option String
-mdkBaseName name =
+-- `foo.mdk` -> `Some "foo"`; dotfiles, non-`.mdk` entries, the names in
+-- [hidden], and a `*_test.mdk` sibling (a module's tests, never an import to
+-- suggest) are dropped.
+mdkBaseName : List String -> String -> Option String
+mdkBaseName hidden name =
   if endsWith ".mdk" name && not (startsWith "." name) then
     let base = stringSlice 0 (stringLength name - 4) name
-    if base == "core" || base == "runtime" || endsWith "_test" base then
-      None
-    else
-      Some base
+    if contains base hidden || endsWith "_test" base then None else Some base
   else
     None
 
@@ -508,42 +421,6 @@ availableModulesHint : String -> <IO> String
 availableModulesHint stdlibDir = match availableModulesText stdlibDir
   "" => ""
   txt => "; " ++ txt
-
--- ── file resolution + parsing ──
-
--- Resolve a module ID to (filePath, owningRoot).  `owningRoot` is the package
--- root the module was found under — a declared dep's root if the import was
--- dep-prefixed, else the entry root (or stdlib root) it matched in `roots`.  The
--- caller threads `owningRoot` so the module's OWN intra-package imports rebase to
--- it (see visitModF).
-findModuleFile : List (String, String) ->
-  List String ->
-  String ->
-  <IO> Option (String, String)
-findModuleFile deps roots modId = match resolveDepFile deps modId
-  Some pathRoot => Some pathRoot
-  None => findInRoots roots modId
-
-findInRoots : List String -> String -> <IO> Option (String, String)
-findInRoots [] _ = None
-findInRoots (r :: rs) modId =
-  let path = fileOfModuleId r modId
-  if fileExists path then Some (path, r) else findInRoots rs modId
-
--- The ENTRY's id is derived from its path (`moduleIdOfPath`), so an entry file
--- with an interior dot (`probe.perm.mdk`) carries the id `probe.perm`, which
--- `findModuleFile` reads as the nested path `probe/perm.mdk`.  The entry is a
--- file path the user typed, so for the entry (`entry` is its path, "" for an
--- import) that file wins when it exists under a root; an import never gets
--- this, so `import probe.perm` still means `probe/perm.mdk`.
-findModuleOrEntryFile : List (String, String) ->
-  List String ->
-  String ->
-  String ->
-  <IO> Option (String, String)
-findModuleOrEntryFile deps roots entry modId = match entryUnderRoots roots entry
-  Some pathRoot => Some pathRoot
-  None => findModuleFile deps roots modId
 
 -- The name `medaka run -` gives a program read from standard input: the entry
 -- path every diagnostic shows, and the one entry `entryUnderRoots` accepts
@@ -575,14 +452,27 @@ export
 stdinReadOverride : String -> String -> Option String
 stdinReadOverride text path = if path == stdinEntry then Some text else None
 
+-- The root a typed entry path lies under, the first that holds it.  The entry's
+-- id is derived from its path (`moduleIdOfPath`), so an entry file with an
+-- interior dot (`probe.perm.mdk`) carries the id `probe.perm`, which as an import
+-- would read as the nested path `probe/perm.mdk`.  The entry is a file the user
+-- named, so that file wins when it lies under a root; an import never gets this,
+-- so `import probe.perm` still means `probe/perm.mdk`.
 entryUnderRoots : List String -> String -> <IO> Option (String, String)
 entryUnderRoots [] _ = None
 entryUnderRoots (r :: rs) entry =
-  let under = startsWith "\{r}/" entry || r == "." && not (startsWith "/" entry)
+  let under = entryUnder r entry
   if entry /= "" && under && (entry == stdinEntry || fileExists entry) then
     Some (entry, r)
   else
     entryUnderRoots rs entry
+
+-- Whether the root `r` holds the entry path `entry` as the user typed it:
+-- `entry` is below `r`, or `r` is the working directory `.` and `entry` is
+-- relative, which covers `x.mdk` as well as `./x.mdk`.
+entryUnder : String -> String -> Bool
+entryUnder r entry =
+  startsWith "\{r}/" entry || r == "." && not (startsWith "/" entry)
 
 -- ── the loader's error channel (issue #100) ─────────────────────────────────
 --
@@ -599,11 +489,54 @@ entryUnderRoots (r :: rs) entry =
 -- WITH the error rather than be re-read by the caller, because under the LSP's
 -- unsaved-buffer `read` override the on-disk bytes are NOT what was parsed —
 -- re-reading would render the caret against stale text.
+--
+-- `LoadPackages` carries every fault of the load's packages
+-- (`driver/package_graph.mdk`); `LoadImport written importer target site` an
+-- import that names a package but does not resolve in it, names a package the
+-- importing one does not declare, or finds nothing from a module of a dependency.  Each also carries what its wording reads from
+-- the disk, read where the fault is raised so that the message stays a pure
+-- function of the error.
 public export data LoadError =
   | LoadMsg String
   | LoadParseFailed String String ParseError
   | LoadCycle String String (Option (String, Loc))
   | LoadTestImport String String (Option (String, Loc))
+  | LoadNotImportable String String (Option (String, Loc))
+  | LoadPackages (List PackageError) PackageNotes
+  | LoadImport String String ImportTarget (Option (String, Loc)) ImportNotes
+
+-- The entry's manifest, and the package name behind each manifest (path, name)
+-- that a fault of the load cites.
+public export data PackageNotes = PackageNotes {
+  pnRootManifest : String,
+  pnNames : List (String, String),
+}
+
+-- For an import that names a package: the modules of that package, and for a
+-- package the importer does not declare, the names of the declaring package and
+-- of the importer, the importer's manifest and the path that manifest should
+-- give the package.  For an import that finds nothing in a dependency: the
+-- dependency's name, its directory and the names it declares.
+public export data ImportNotes = ImportNotes {
+  inModules : List String,
+  inDeclarer : Option String,
+  inImporter : Option String,
+  inManifest : Option String,
+  inPath : Option String,
+  inRoot : Option String,
+  inDeclares : List String,
+}
+
+noImportNotes : ImportNotes
+noImportNotes = ImportNotes {
+  inModules = [],
+  inDeclarer = None,
+  inImporter = None,
+  inManifest = None,
+  inPath = None,
+  inRoot = None,
+  inDeclares = [],
+}
 
 -- Flatten a LoadError to the free-text message the pre-#100 `Result String` API
 -- returned.  Keeps the ~15 callers that only report a string a one-line change,
@@ -614,14 +547,106 @@ loadErrorMessage : LoadError -> String
 loadErrorMessage (LoadMsg m) = m
 loadErrorMessage (LoadCycle m _ _) = m
 loadErrorMessage (LoadTestImport m _ _) = m
+loadErrorMessage (LoadNotImportable m _ _) = m
 loadErrorMessage (LoadParseFailed path _ e) =
   "\{path}:\{parseErrorLine e}:\{parseErrorCol e}: \{parseErrorMessage e}"
+loadErrorMessage (LoadPackages errs notes) =
+  joinWith "\n" (map (packageErrorText notes) errs)
+loadErrorMessage (LoadImport written importer target _ notes) =
+  importErrorText written importer target notes
+
+packageErrorText : PackageNotes -> PackageError -> String
+packageErrorText _ (TwoRoots a b)
+  | a.dlManifest == b.dlManifest =
+    "dependency `\{a.dlName}` is declared twice in \{a.dlManifest} (lines \{intToString (min a.dlLine b.dlLine)} and \{intToString (max a.dlLine b.dlLine)}): keep one."
+packageErrorText notes (TwoRoots a b) =
+  "dependency `\{a.dlName}` names two directories: `\{a.dlRoot}` (required by `\{packageOf notes a}` at \{lineRef a}) and `\{b.dlRoot}` (required by `\{packageOf notes b}` at \{lineRef b}). One name means one directory per build: declare `\{a.dlName}` in the root manifest \{notes.pnRootManifest} to choose."
+packageErrorText notes (ShadowingName l what) =
+  "\{lineRef l}: dependency `\{l.dlName}` has the name of \{shadowText notes l.dlName what}, so `import \{l.dlName}.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"\{l.dlPath}\"`)."
+packageErrorText _ (MissingDirectory l) =
+  "\{lineRef l}: dependency `\{l.dlName}` names a directory that does not exist: `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved)."
+
+shadowText : PackageNotes -> String -> Shadowed -> String
+shadowText _ name (Shadowed StdlibPackage ShadowModule _) =
+  "a module `\{name}` of the stdlib"
+shadowText _ name (Shadowed StdlibPackage ShadowDirectory _) =
+  "a directory `\{name}` of the stdlib"
+shadowText _ _ (Shadowed DeclaringPackage ShadowModule path) =
+  "the module `\{path}` of this package"
+shadowText _ _ (Shadowed DeclaringPackage ShadowDirectory path) =
+  "the directory `\{path}` of this package"
+shadowText notes _ (Shadowed RootPackage ShadowModule path) =
+  "the module `\{path}` of the root package `\{rootPackageOf notes path}`"
+shadowText notes _ (Shadowed RootPackage ShadowDirectory path) =
+  "the directory `\{path}` of the root package `\{rootPackageOf notes path}`"
+
+-- The name of the root package that holds the top-level entry [path].
+rootPackageOf : PackageNotes -> String -> String
+rootPackageOf notes path =
+  let manifest = shadowedManifest path
+  optionOrElse (_ => baseOf (dirOf path)) (lookupAssoc manifest notes.pnNames)
+
+-- The manifest of the package whose top-level entry is [path].
+shadowedManifest : String -> String
+shadowedManifest path = "\{dirOf path}/medaka.toml"
+
+packageOf : PackageNotes -> DepLine -> String
+packageOf notes l = optionOr l.dlName (lookupAssoc l.dlManifest notes.pnNames)
+
+lineRef : DepLine -> String
+lineRef l = "\{l.dlManifest}:\{intToString l.dlLine}"
+
+importErrorText : String -> String -> ImportTarget -> ImportNotes -> String
+importErrorText written _ (NotInPackage name _) notes
+  | written == name = match notes.inModules
+    [] =>
+      "import `\{written}`: `\{name}` is a package, not a module, and it has no modules."
+    m :: _ =>
+      "import `\{written}`: `\{name}` is a package, not a module. Import one of its modules, for example `import \{name}.\{m}`."
+importErrorText written importer (NotInPackage name root) notes =
+  let missing = optionOr written (Str.stripPrefix "\{name}." written)
+  "import `\{written}`\{inImporter importer}: package `\{name}` (\{root}) has no module `\{missing}`. \{modulesText notes.inModules}"
+importErrorText written importer (Undeclared l) notes =
+  "import `\{written}`\{inImporter importer}: `\{l.dlName}` is a dependency of `\{noteText notes.inDeclarer}` (declared at \{lineRef l}); `\{noteText notes.inImporter}` does not declare it. Add `\{l.dlName} = \"\{noteText notes.inPath}\"` under `[dependencies]` in \{noteText notes.inManifest}."
+importErrorText written importer _ notes =
+  "import `\{written}`\{inImporter importer}: no module `\{written}` in package `\{noteText notes.inImporter}` (\{noteText notes.inRoot}) or the stdlib. \{declaresText (noteText notes.inImporter) notes.inDeclares}"
+
+-- A note a fault's wording reads; the fault's own arm fills every note it reads.
+noteText : Option String -> String
+noteText note = optionOr "" note
+
+-- The sentence naming the dependencies a package declares.
+declaresText : String -> List String -> String
+declaresText package [] = "`\{package}` declares no dependencies."
+declaresText package names =
+  let quoted = joinWith ", " (map (n => "`\{n}`") names)
+  "`\{package}` declares: \{quoted}."
+
+-- The sentence naming a package's modules, at most [modulesShown] of them.
+modulesText : List String -> String
+modulesText [] = "It has no modules."
+modulesText ms =
+  let shown = take modulesShown ms
+  let more = length ms - length shown
+  let names = joinWith ", " (map (m => "`\{m}`") shown)
+  if more > 0 then
+    "Its modules: \{names} and \{intToString more} more."
+  else
+    "Its modules: \{names}."
+
+modulesShown : Int
+modulesShown = 20
+
+inImporter : String -> String
+inImporter "" = ""
+inImporter importer = " in \{importer}"
 
 -- The diagnostic a load error that names an import stands for: its code, its message,
 -- the file it belongs to (the importing module, else [target]), the source the loader
--- parsed for that file when it kept one, and the span of the import.  `None` for a
--- failure that names no import (`LoadMsg`, `LoadParseFailed`).  Every surface that
--- renders a cycle or a test-module import reads this, so the two cannot drift apart.
+-- parsed for that file when it kept one, and the span of the import.  A package
+-- fault belongs to [target], with no span.  `None` for `LoadMsg` and
+-- `LoadParseFailed`, which every surface renders on its own.  Every surface that
+-- renders the other failures reads this, so they cannot drift apart.
 export
 loadErrorSite : String ->
   LoadError ->
@@ -640,7 +665,37 @@ loadErrorSite target (LoadTestImport m path site) = Some (
   map fst site,
   map snd site,
 )
+loadErrorSite target (LoadNotImportable m path site) = Some (
+  RModuleLoad,
+  m,
+  siteFile target path site,
+  map fst site,
+  map snd site,
+)
+loadErrorSite target (LoadImport written path target2 site notes) = Some (
+  RModuleLoad,
+  importErrorText written path target2 notes,
+  siteFile target path site,
+  map fst site,
+  map snd site,
+)
+loadErrorSite target (LoadPackages errs notes) = Some (
+  RPackageManifest,
+  loadErrorMessage (LoadPackages errs notes),
+  optionOr target (map (l => l.dlManifest) (faultLine errs)),
+  None,
+  None,
+)
 loadErrorSite _ _ = None
+
+-- The manifest a list of package faults belongs to: the first fault's.  Its line is
+-- in the message, and no span is given because the source of the manifest is not
+-- the one the diagnostic would be rendered against.
+faultLine : List PackageError -> Option DepLine
+faultLine [] = None
+faultLine ((TwoRoots a _) :: _) = Some a
+faultLine ((ShadowingName l _) :: _) = Some l
+faultLine ((MissingDirectory l) :: _) = Some l
 
 siteFile : String -> String -> Option (String, Loc) -> String
 siteFile _ path (Some _) = path
@@ -657,30 +712,22 @@ siteFile target _ None = target
 -- topo-sort, so there is no second graph-walk to keep in sync).  `loadProgram` is
 -- now a projection of this walk too (see below) — there is exactly ONE DFS.
 
--- Resolve a module ID to its FILE PATH + source, consulting the override callback
--- first (so an unsaved buffer wins), then disk.  Returns (path, decls) so the
--- caller can bucket diagnostics BY FILE.  `read` is the path-keyed override;
--- `parseFn` is the NON-PANICKING parser to apply (so the located variant can carry
+-- The decls of the module at [path], consulting the override callback first (so
+-- an unsaved buffer wins), then disk.  `read` is the path-keyed override;
+-- `parseFn` is the non-panicking parser to apply (so the located variant can carry
 -- real ELoc spans via parseLocatedResult while the plain variant uses
 -- placeholder-loc parseResult).  A parse failure becomes a `LoadParseFailed`
--- tagged with THIS module's path + the exact source `parseFn` saw.
-readModuleProgF : (String -> String -> Result ParseError (List Decl)) ->
+-- tagged with this module's path and the exact source `parseFn` saw.
+readModuleAt : (String -> String -> Result ParseError (List Decl)) ->
   (String -> Option String) ->
-  List (String, String) ->
-  List String ->
   String ->
-  String ->
-  <IO> Result LoadError (String, String, List Decl)
-readModuleProgF parseFn read deps roots entry modId =
-  match findModuleOrEntryFile deps roots entry modId
-    None => Err (LoadMsg (stringConcat ["unknown module: ", modId]))
-    Some (path, owningRoot) => match read path
-      Some src => parsedModule parseFn owningRoot path src
-      None => match readSourceE path
-        Err None => Err (LoadMsg (sourceNotUtf8Message path))
-        Err (Some e) => Err (LoadMsg e)
-        Ok src => parsedModule parseFn owningRoot path src
--- unsaved editor buffer shadows disk
+  <IO> Result LoadError (List Decl)
+readModuleAt parseFn read path = match read path
+  Some src => parsedModule parseFn path src
+  None => match readSourceE path
+    Err None => Err (LoadMsg (sourceNotUtf8Message path))
+    Err (Some e) => Err (LoadMsg e)
+    Ok src => parsedModule parseFn path src
 
 -- Parse one module's source, tagging a failure with the module it came from.
 -- The single place a `ParseError` is promoted to a `LoadError`, so both the
@@ -688,163 +735,149 @@ readModuleProgF parseFn read deps roots entry modId =
 parsedModule : (String -> String -> Result ParseError (List Decl)) ->
   String ->
   String ->
-  String ->
-  Result LoadError (String, String, List Decl)
-parsedModule parseFn owningRoot path src =
+  Result LoadError (List Decl)
+parsedModule parseFn path src =
   noteLoadedSource path src
-  match parseFn path src
-    Err e => Err (LoadParseFailed path src e)
-    Ok prog => Ok (owningRoot, path, prog)
+  mapErr (LoadParseFailed path src) (parseFn path src)
 
 -- ── loaded-source side table ───────────────────────────────────────────────
--- path -> the EXACT source the loader parsed for it most recently.  Read by the
--- typechecker's module-chain memo (driver/diagnostics.mdk `moduleStepKey`),
--- which keys a module's memoized check on the content the loader actually
--- parsed, and by `readDiagSrc`, which renders from it — re-reading the file
--- after the load could race an edit and key or render the wrong content.
--- Keyed by path, so it holds one source per file; a load that returns narrows it
--- to that graph (`settleLoad`), so it is bounded by the graph and no graph size
--- evicts a module mid-load.
-loadedSourcesRef : Ref (OrdMap String)
-loadedSourcesRef = Ref omEmpty
+-- What the loader recorded for its most recent loads, in one cell:
+--   * path -> the EXACT source the loader parsed for it most recently.  Read by
+--     the typechecker's module-chain memo (driver/diagnostics.mdk
+--     `moduleStepKey`), which keys a module's memoized check on the content the
+--     loader actually parsed, and by `readDiagSrc`, which renders from it —
+--     re-reading the file after the load could race an edit and key or render
+--     the wrong content.
+--   * module key -> (file, home root) of the module a load gave that key, so
+--     the trust predicates (`trustedModsGo`) judge the file a module was read
+--     from and the package the mint put it in, rather than whatever its key
+--     resolves to.  Keys are injective over a load, so each key has one row.
+-- A load that returns narrows both to that graph (`settleLoad`), so they are
+-- bounded by the graph and no graph size evicts a module mid-load.
+data LoadRecords = { sources : OrdMap String, homes : OrdMap (String, String) }
+
+loadedSourcesRef : Ref LoadRecords
+loadedSourcesRef = Ref LoadRecords { sources = omEmpty, homes = omEmpty }
 
 export
 clearLoadedSourceRecords : Unit -> Unit
-clearLoadedSourceRecords () = loadedSourcesRef := omEmpty
+clearLoadedSourceRecords () =
+  loadedSourcesRef := LoadRecords { sources = omEmpty, homes = omEmpty }
 
 noteLoadedSource : String -> String -> Unit
 noteLoadedSource path src =
-  loadedSourcesRef := omInsert path src !loadedSourcesRef
+  let records = !loadedSourcesRef
+  loadedSourcesRef := { records | sources = omInsert path src records.sources }
+
+noteLoadedHome : String -> String -> String -> Unit
+noteLoadedHome key path homeRoot =
+  let records = !loadedSourcesRef
+  loadedSourcesRef :=
+    { records | homes = omInsert key (path, homeRoot) records.homes }
 
 -- The source the loader last parsed for `path` (None if it never did).
 export
 loadedSourceOf : String -> Option String
-loadedSourceOf path = omLookup path !loadedSourcesRef
+loadedSourceOf path = omLookup path (!loadedSourcesRef).sources
 
--- The load returned `acc`: keep only the source records of its modules, so what
--- an earlier load left behind is released while a later read of this graph still
+loadedHomeOf : String -> Option (String, String)
+loadedHomeOf key = omLookup key (!loadedSourcesRef).homes
+
+-- The load returned `acc`: keep only the records of its modules, so what an
+-- earlier load left behind is released while a later read of this graph still
 -- finds every module.  A failed load settles nothing, because its caller keeps
 -- rendering the last good graph.  Returns the sources kept.
 settleLoad : List (String, String, List Decl) -> List String
 settleLoad acc =
   let kept = loadedPairs acc
-  loadedSourcesRef := omFromPairs kept omEmpty
+  loadedSourcesRef := LoadRecords {
+    sources = omFromPairs kept omEmpty,
+    homes = omFromPairs (loadedHomes acc) omEmpty,
+  }
   map snd kept
 
 loadedPairs : List (String, String, List Decl) -> List (String, String)
-loadedPairs [] = []
-loadedPairs ((_, path, _) :: rest) = match loadedSourceOf path
-  Some src => (path, src) :: loadedPairs rest
-  None => loadedPairs rest
+loadedPairs mods =
+  flatMap
+    ((_, path, _) => toList (map (src => (path, src)) (loadedSourceOf path)))
+    mods
 
--- ── canonical module-id rewrite (F1b loader module identity) ─────────────────
+loadedHomes : List (String, String, List Decl) ->
+  List (String, (String, String))
+loadedHomes mods =
+  flatMap
+    ((key, _, _) => toList (map (home => (key, home)) (loadedHomeOf key)))
+    mods
+
+-- ── module ids: the mint and the import rewrite ─────────────────────────────
 --
--- A physical file reachable under two import SPELLINGS — e.g. the entry's
--- dep-prefixed `parsec.lib.parser` and a sibling module's intra-package
--- `lib.parser` — is otherwise loaded TWICE under two distinct modIds, so any
--- `export impl` it declares is double-counted → a spurious `conflicting impl`.
--- Fix: canonicalize every import to a single dep-name-prefixed modId derived from
--- WHERE the import resolves, and rewrite each `DUse` so resolve / typecheck / eval
--- (which key strictly by the literal modId string) collapse the two spellings
--- with ZERO changes — they keep reading `useModId(DUse)`, now canonical.
+-- Which file an import reads is the package graph's answer: `resolveImport`
+-- from the importing module's package context (`driver/package_graph.mdk`).
+-- The walk follows each import to that file and mints the file's `ModuleId`
+-- (`mintImported`) from the realpath of the file and the load's `MintScope`,
+-- which is fixed before the walk starts.  The importing module, the import's
+-- spelling and the root that resolved it do not enter, so a file has one id in
+-- a load, with two exceptions: the entry keeps its first-root id
+-- (MedakaLang/medaka#1223), and a file whose realpath leaves every root is
+-- named by the path its import resolved, so two symlinks to it give it two
+-- ids.  The walk dedups, detects cycles and records trust by that id, never by
+-- a string, and never resolves a key back to a file.  Each `DUse` is rewritten
+-- to the module's `moduleKey`, which is what resolve, typecheck and eval key
+-- on.
 --
--- The canonical id is a deterministic function of the resolved file: an import
--- resolving UNDER a declared dep's root becomes `<depName>.<relIdUnderDepRoot>`;
--- one resolving under a SEARCH root becomes its id under the LAST such root (see
--- `canonRootFor`).  Two spellings of one file → one resolved path → one canonical
--- id, so both `DUse`s rewrite to the SAME string and dedup at visitModF.
--- (Same-spelling identity needs no realpath: the same dep root string threads as
--- `owningRoot` to both spellings.  The remaining two-NAMES corner — one physical
--- dir declared under two dep names, e.g. entry `pc = "../parsec"` + a transitive
--- dep `parsec = "../parsec"`, whose `..`-joined roots are different literal
--- strings — is closed by realpath-canonicalizing the owning root + file path before
--- the dep-name reverse-lookup and the rel-segment computation: one physical file →
--- one canonical id regardless of the dep-name spelling.  See revLookupRoot/canonicalModId.)
---
--- ⚠️ THE NON-DEP HALF WAS MISSING UNTIL 2026-08-04, AND THIS COMMENT CLAIMED IT
--- ANYWAY — which is why nobody looked.  `canonicalModId` canonicalized only when
--- the owning root was a declared DEP root and returned the raw import SPELLING
--- otherwise, so the paragraph's own headline case ("a physical file reachable
--- under two import SPELLINGS") went unhandled for the commonest layout there is:
--- `entrySearchRoots` returns TWO roots whenever the entry sits BELOW its project
--- root (`src/main.mdk` under a `medaka.toml`), and every file under the entry's
--- own dir is then reachable as both `util` (via the entry dir) and `src.util`
--- (via the project root).  Result: one file loaded TWICE under two modIds.  That
--- was already observable before anything read type identity — the two copies'
--- `export impl`s double-count into `Conflicting 'impl C'. Defined in util and
--- src.util` — and identity-keyed origins made it far louder, because two `OriginModule`
--- ids for one declaration are two DIFFERENT types to every comparison in
--- `types/typecheck.mdk`: a valid `src/`-layout project went `exit 0` → `exit 1`
--- with `Type mismatch: Config vs Config`.  The comparison was right; the SUPPLY
--- was wrong, and the supply is this function.
+-- A module keeps its dotted spelling as its key unless another module of the
+-- load could have that spelling (`spellingTaken`); then it is `ModuleFile`
+-- and its key is its path.  That covers a user module named like a stdlib
+-- module, a dotted file or directory name, which `slashToDot` cannot tell
+-- from a separator, a spelling the name of any dependency of the load
+-- captures, two dependency packages declared under one name, and two
+-- unrelated search roots holding one path.  The stdlib always keeps its
+-- spelling, so adding a stdlib module re-keys a same-named user module.
 
 splitDot : String -> List String
 splitDot s = splitOnChar "." s
 
--- reverse-lookup a declared dependency NAME by its resolved root path, comparing
--- REALPATH-canonicalized roots.  Two spellings of one physical directory — the
--- entry's `pc = "../parsec"` and a transitive dep's `parsec = "../parsec"`,
--- which `joinPathL` produces as DIFFERENT literal `..`-bearing strings — realpath to
--- the SAME absolute path, so the SAME dep name is chosen for both.  First match wins,
--- so the canonical name is deterministic: the entry's deps lead the list (childDeps
--- appends a crossed-into package's own deps AFTER the inherited ones), so both
--- spellings pick the same first-declared name.  `cr` is the caller's already-realpath'd
--- owning root (canonicalize once, compare against each dep root's realpath).
-revLookupRoot : String -> List (String, String) -> <IO> Option String
-revLookupRoot _ [] = None
-revLookupRoot cr ((n, dr) :: rest) =
-  if canonicalizePath dr == cr then Some n else revLookupRoot cr rest
+-- What a load mints ids against, fixed before the walk so that a file's id
+-- does not depend on which module imported it, how the import spelled it or
+-- the order of the roots: the canonical stdlib root (the last root the load
+-- was given, none when it was given no root), the other roots
+-- canonicalized, the load's dependency packages as (name, canonical root),
+-- one per root, and every dependency name declared anywhere in the load.  A
+-- load given one root takes it as the stdlib, so its files are `StdlibHome`
+-- and `spellingTaken` rules (b) to (e) never apply to them.
+data MintScope = {
+  stdlibRoot : Option String,
+  searchRoots : List String,
+  packages : List (String, String),
+  depNames : List String,
+}
 
--- The SEARCH root a file's canonical id is measured from: the LAST entry of
--- `roots` that physically contains it (realpath-compared, with the trailing `/`
--- so `<r>/test` never claims `<r>/test.mdk`).  `None` = no root contains it, in
--- which case the caller keeps the raw spelling rather than inventing an id from
--- an absolute path.
+mintScopeOf : List (String, String) -> List String -> <IO> MintScope
+mintScopeOf deps roots =
+  let decls = dependencyDecls deps
+  let cStdlib = match reverseL roots
+    [] => None
+    r :: _ => Some (canonicalizePath r)
+  MintScope {
+    stdlibRoot = cStdlib,
+    searchRoots = filter (r => Some r /= cStdlib) (map canonicalizePath roots),
+    packages = firstNamePerRoot decls,
+    depNames = sortUniqS (map fst decls),
+  }
+
+-- The search root a module's imports resolve from (`contextRootOf`): the last
+-- entry of `roots` that physically contains the file (realpath-compared, with
+-- the trailing `/` so `<r>/test` never claims `<r>/test.mdk`).  `None` = no
+-- root contains it.
 --
--- ⚠️ LAST, NOT FIRST, NOT DEEPEST — and the choice is forced, not stylistic.
--- `roots` is ordered narrowest-project-scope-first with the stdlib LAST.  The
--- CHECK/run path builds `entrySearchRoots entryDir ++ [stdlibDir]` = [entryDir,
--- projRoot, stdlibDir]; the BUILD/emit path builds `inputRoots ++ [compilerDir,
--- stdlibDir]` (`driver/build_cmd.mdk`, both the LLVM and the WasmGC arm) — FOUR
--- entries, and stating the invariant over the three-root list alone would assert
--- it about a list the emitter never receives.  It holds for both: stdlibDir is
--- last either way, and the compiler-dir root can only outrank `projRoot` when `projRoot`
--- is an ancestor of `<root>/compiler`, where measuring the id from that root
--- is the answer you want anyway (that is how the compiler's own `driver.loader`
--- ids are spelled).  So taking the last containing root:
---   * picks projRoot over entryDir for a file under both → the DOTTED spelling
---     (`src.util`) is canonical, so today's dotted ids are the ones that survive
---     and only the bare sibling spelling is rewritten INTO them.  `first` would
---     invert that and rename every `driver.loader`-style id in this very tree;
---   * still picks stdlibDir over projRoot when the stdlib lives INSIDE the
---     project tree, because it is last — `list` stays `list` and never becomes
---     `stdlib.list`.  "Deepest root wins" gets that one right and the first one
---     wrong; "shallowest" gets it backwards.  Only list order gets both.
---
--- ⚠️ THE BLAST RADIUS IS DERIVABLE, SO DERIVE IT — do not trust a count here.
--- An id changes for exactly one shape: an entry BELOW its `medaka.toml` root
--- whose import resolves under the entry's OWN dir while the project root also
--- contains the file.  Enumerating that over the tree is a directory walk plus
--- the two-line rule above, i.e. cheaper than reading this paragraph:
---
---   for every `<entry>.mdk` whose dir /= findProjectRoot(dir):
---     for every `import <mid>`: resolve <mid> against [entryDir, projRoot,
---     stdlibDir] first-hit; if the LAST of those roots containing the resolved
---     file is not the one that resolved it, the id changes.  (Mirror
---     `canonicalModId` faithfully, INCLUDING the round-trip guard — it can only
---     shrink the answer, and running the walk both ways is the check that it did
---     not.)
---
--- Run 2026-08-04 over 160 such entry files, WITH the guard and again WITHOUT it —
--- the same answer both ways, so the guard declines nothing here: TWO changed ids,
--- each re-resolving to its own file, both in the
--- un-gated ad-hoc `sqlite/findings/*` repro directories (`import lib.a` and
--- `import lib.t` gain their `findings.…` prefix), and both still behave
--- identically — the id is longer, nothing else moves, because neither file was
--- ever reached under a SECOND spelling.  Zero in `compiler/`, `stdlib/`,
--- `sqlite/{lib,test}` or any fixture corpus.  ⚠️ An earlier draft of this
--- change's commit message said "none"; that was written before the walk was
--- run, and the walk is the reason the number is two.
+-- Last, because `roots` is ordered narrowest-project-scope-first with the
+-- stdlib last: `[entryDir, projRoot, stdlibDir]` on check and run,
+-- `inputRoots ++ [compilerDir, stdlibDir]` on build (`driver/build_cmd.mdk`).
+-- Taking the last containing root picks `projRoot` over `entryDir` for a file
+-- under both, so `src/util.mdk` resolves its imports in one context whether it
+-- was imported as `util` or as `src.util`; and it picks the stdlib over
+-- `projRoot` when the stdlib lies inside the project tree, so a stdlib module
+-- resolves its imports in the stdlib.
 canonRootFor : List String -> String -> <IO> Option String
 canonRootFor roots cPath = canonRootGo roots cPath None
 
@@ -857,133 +890,417 @@ canonRootGo (r :: rs) cPath best =
   else
     canonRootGo rs cPath best
 
--- 🚨 THE ROUND-TRIP GUARD.  A manufactured id that does not resolve BACK to the
--- file it was derived from is not a canonicalization — it is a redirect to some
--- other file, and the caller cannot tell the difference.
---
--- `moduleIdOfPath` is a LOSSY path→id map (`slashToDot` cannot distinguish a `.`
--- that came from a directory NAME from one that means "separator"), and the id it
--- mints is handed straight back to `findModuleFile` by the caller (`rewriteDecl` →
--- `directImports prog2` → `visitModF`, all on the SAME `cdeps`/`croots` — see
--- visitModF, which is why re-resolving here with `deps`/`roots` models the
--- consumer exactly).  That second reading happens in a DIFFERENT namespace:
--- `findModuleFile` consults declared dependency NAMES first (`resolveDepFile`),
--- and every dot is a directory separator.  Three reachable divergences, each
--- measured on THREE binaries (`origin/main`, this branch without the loader hunk,
--- this branch) — and all three are NEW TO THIS UNIT rather than latent: before the
--- loader fix the non-dep arm returned `m` unchanged, so no id was ever minted on
--- this path and none of these shapes could exist.  `main` answers 42 to all three:
---
---   * DEP-NAME CAPTURE.  Root `[dependencies] src = "./other"`, entry
---     `src/main.mdk` with `import util` — `util` resolves at entryDir, mints
---     `src.util`, and re-resolution hits the DECLARED DEP `src` first, so
---     `other/util.mdk` is loaded.  Silent wrong FILE at exit 0 (42 → 99).
---   * DOTTED DIRECTORY, shadowed.  Entry `a.b/main.mdk`, `import helper` mints
---     `a.b.helper`, which re-reads as `a/b/helper.mdk`.  Silent wrong file, exit 0.
---   * DOTTED DIRECTORY, unshadowed.  Same, with no `a/b/` — `unknown module:
---     a.b.helper`, exit 1.  A hard break on a program that compiled.
---
--- So the mint is only accepted when it round-trips, and otherwise we keep `m`.
--- Falling back to `m` restores EXACTLY `main`'s behaviour for those layouts: the
--- only thing lost is the dual-spelling MERGE, which is the safe direction — the
--- worst case is the two-modIds defect this function exists to fix, not a wrong
--- file.  (`c == m` round-trips trivially: the outer `findModuleFile` just resolved
--- `m` to this very path.  And the guard is a NO-OP on this tree: the blast-radius
--- walk on `canonRootFor` above, re-run with and without it, yields the same two
--- ids — it only ever declines a mint that was already broken.)
-canonRoundTrips : List (String, String) ->
+-- Every dependency declaration of a load as (name, canonical root): the entry
+-- project's `deps`, then, breadth first, the manifest of each package reached
+-- for the first time, each in declaration order.  These include a line the
+-- entry's manifest overrides, which the package graph never follows, so the
+-- mint's rules (`spellingTaken`) see every directory a name was declared for
+-- and do not depend on which one the graph chose; they are read once, before
+-- the walk.  Roots are compared by realpath, so the entry's
+-- `pc = "../parsec"` and a transitive `parsec = "../parsec"` are one package.
+dependencyDecls : List (String, String) -> <IO> List (String, String)
+dependencyDecls deps = go omEmpty deps
+  where
+    go _ [] = []
+    go seen ((name, root) :: rest) =
+      let cRoot = canonicalizePath root
+      match omLookup cRoot seen
+        Some _ => (name, cRoot) :: go seen rest
+        None =>
+          (name, cRoot) :: go (omInsert cRoot name seen) (rest ++ readDeps root)
+
+-- One row per canonical root, with the first name declared for it.  The
+-- entry's declarations come first, so a package the entry declares is spelled
+-- by the entry's name for it.
+firstNamePerRoot : List (String, String) -> List (String, String)
+firstNamePerRoot decls = go omEmpty decls
+  where
+    go _ [] = []
+    go seen ((name, cRoot) :: rest) = match omLookup cRoot seen
+      Some _ => go seen rest
+      None => (name, cRoot) :: go (omInsert cRoot name seen) rest
+
+-- `cPath` below the canonical root `cRoot` as segments, `.mdk` dropped: the
+-- segments `moduleIdOfPath [cRoot] cPath` joins with dots.
+segmentsUnder : String -> String -> List String
+segmentsUnder cRoot cPath = segmentsBelow [cRoot] cPath
+
+-- `path` below the first of `roots` containing it as segments, `.mdk` dropped.
+segmentsBelow : List String -> String -> List String
+segmentsBelow roots path =
+  relUnderRoots roots path |> stripMdk |> splitOnChar "/"
+
+-- The id of the file at `path`, which an import resolved under `owningRoot`,
+-- and the canonical root of its home, which trust judges.  The id is read
+-- from the file's realpath (`fileHome`), not from `owningRoot`.  A file whose
+-- realpath leaves every root, through a symlinked directory or file, is named
+-- by the path the import resolved with its root canonicalized, so it keeps
+-- the spelling it was imported by.
+mintImported : MintScope -> String -> String -> <IO> (ModuleId, String)
+mintImported scope path owningRoot =
+  let cPath = canonicalizePath path
+  match mintAt scope cPath cPath
+    Some minted => minted
+    None =>
+      optionOr
+        (ModuleFile cPath, owningRoot)
+        (mintSpelled scope cPath owningRoot path)
+
+-- `mintAt` measured at `path`, the file at `cPath` as spelled below `root`,
+-- with `root` canonicalized: the id of a file whose realpath leaves every root.
+mintSpelled : MintScope ->
+  String ->
+  String ->
+  String ->
+  <IO> Option (ModuleId, String)
+mintSpelled scope cPath root path =
+  mintAt scope cPath "\{canonicalizePath root}/\{relUnderRoots [root] path}"
+
+-- The id of the file at the canonical path `cPath`, measured at `at`, which
+-- is `cPath` itself or an import's spelling of it, with the root of its home.
+-- `None` when no root holds `at`.
+mintAt : MintScope -> String -> String -> <IO> Option (ModuleId, String)
+mintAt scope cPath at =
+  map
+    ((home, cRoot) => (
+      spelledOrFile scope cPath (ModuleAt home (segmentsUnder cRoot at)),
+      cRoot,
+    ))
+    (fileHome scope at)
+
+-- The home of the file at `at` and the root its segments are measured from:
+-- the stdlib's when it lies under the stdlib root; else the innermost
+-- dependency package holding it, unless the outermost search root holding it
+-- is that package's root or lies inside it; else that outermost search root.
+-- Every root holding one file lies on its path, so neither the order of the
+-- roots nor the root an import resolved under decides the home: a dependency
+-- inside the project tree is the dependency's whether it was imported by its
+-- name or by its directory, and `src/util.mdk` under a project root is
+-- `src.util` whether it was imported as `util` from `src/` or as `src.util`.
+fileHome : MintScope -> String -> Option (ModuleHome, String)
+fileHome scope at = match find (c => underDir c at) (toList scope.stdlibRoot)
+  Some cStdlib => Some (StdlibHome, cStdlib)
+  None =>
+    let search = fold (outerOf at) None scope.searchRoots
+    match fold (innerPackageOf at) None scope.packages
+      Some (name, cRoot) =>
+        if packageWins cRoot search then
+          Some (DependencyHome name cRoot, cRoot)
+        else
+          map rootHome search
+      None => map rootHome search
+
+rootHome : String -> (ModuleHome, String)
+rootHome r = (RootHome r, r)
+
+-- Both roots hold the file, so the longer one lies inside the other.
+packageWins : String -> Option String -> Bool
+packageWins _ None = True
+packageWins cRoot (Some r) = stringLength cRoot > stringLength r
+
+outerOf : String -> Option String -> String -> Option String
+outerOf cPath best r =
+  if not (underDir r cPath) then
+    best
+  else match best
+    Some b => if stringLength b <= stringLength r then best else Some r
+    None => Some r
+
+innerPackageOf : String ->
+  Option (String, String) ->
+  (String, String) ->
+  Option (String, String)
+innerPackageOf cPath best (name, cRoot) =
+  if not (underDir cRoot cPath) then
+    best
+  else match best
+    Some (_, b) =>
+      if stringLength b >= stringLength cRoot then best else Some (name, cRoot)
+    None => Some (name, cRoot)
+
+-- The entry's id: its path below the first root containing it, as the entry
+-- has always been keyed (MedakaLang/medaka#1223 keeps that convention).
+-- `path` is the file the load reads for it.
+mintEntry : MintScope -> List String -> String -> String -> <IO> ModuleId
+mintEntry scope roots entry path =
+  let id = ModuleAt (entryHome scope roots entry) (segmentsBelow roots entry)
+  if entry == stdinEntry then
+    id
+  else
+    spelledOrFile scope (canonicalizePath path) id
+
+-- The home of the entry, from the first root holding its path as typed
+-- (`entryUnder`), so an entry typed relative to the working directory
+-- (`x.mdk`, root `.`) is at home in the working directory's realpath, as an
+-- import of the same file is.  An entry no root holds was read as an import
+-- spelling (`walkFromEntry`) and is `RootHome ""`, which `spellingTaken` rule
+-- (d) treats as holding every absolute root.
+entryHome : MintScope -> List String -> String -> <IO> ModuleHome
+entryHome scope roots0 entry = go roots0
+  where
+    go [] = RootHome ""
+    go (r :: rs) =
+      if entryUnder r entry then
+        let cr = canonicalizePath r
+        if Some cr == scope.stdlibRoot then StdlibHome else RootHome cr
+      else
+        go rs
+
+-- `id` when its dotted spelling can name this module alone, else the file's
+-- own path (see the section comment).
+spelledOrFile : MintScope -> String -> ModuleId -> <IO> ModuleId
+spelledOrFile scope cPath id =
+  if spellingTaken scope cPath id then ModuleFile cPath else id
+
+-- Whether the dotted spelling of `id`, the module at `cPath`, cannot be its
+-- key because another module of the load could be spelled that way: (a) a
+-- segment holds a dot, or the dependency name it is spelled under is not a
+-- plain name, so the spelling reads as another path; (b) the stdlib has a
+-- module of that spelling and this is not it; (c) it is a search root's
+-- module whose first segment names a dependency declared anywhere in the
+-- load; (d) another search root, not inside this module's own root, holds a
+-- different file at that path; (e) another dependency package spelled by the
+-- same name holds a different file at that path.
+spellingTaken : MintScope -> String -> ModuleId -> <IO> Bool
+spellingTaken _ _ (ModuleFile _) = False
+spellingTaken scope cPath (ModuleAt home segments) =
+  let s = moduleKey (ModuleAt home segments)
+  any (seg => Str.contains "." seg) segments
+    || notPlainName home
+    || home /= StdlibHome && stdlibHas scope.stdlibRoot s
+    || homeSpellingTaken
+      scope.searchRoots
+      scope.packages
+      scope.depNames
+      cPath
+      home
+      segments
+
+notPlainName : ModuleHome -> Bool
+notPlainName (DependencyHome name _) =
+  name == "" || Str.contains "." name || Str.contains "/" name
+notPlainName _ = False
+
+stdlibHas : Option String -> String -> <IO> Bool
+stdlibHas None _ = False
+stdlibHas (Some cStdlib) s = fileExists (fileOfModuleId cStdlib s)
+
+-- Rules (c) to (e) of `spellingTaken`, which compare a module with the other
+-- roots of its kind.
+homeSpellingTaken : List String ->
+  List (String, String) ->
+  List String ->
+  String ->
+  ModuleHome ->
+  List String ->
+  <IO> Bool
+homeSpellingTaken roots _ depNames cPath (RootHome own) segments =
+  namesDependency depNames segments
+    || any (otherRootHas own cPath (joinDot segments)) roots
+homeSpellingTaken _ packages _ cPath (DependencyHome name own) segments =
+  any (otherPackageHas name own cPath (joinDot segments)) packages
+homeSpellingTaken _ _ _ _ StdlibHome _ = False
+
+namesDependency : List String -> List String -> Bool
+namesDependency depNames (first :: _ :: _) = contains first depNames
+namesDependency _ _ = False
+
+-- `r` is a search root other than `own` and not inside it, holding a file at
+-- `s` other than `cPath`.
+otherRootHas : String -> String -> String -> String -> <IO> Bool
+otherRootHas own cPath s r =
+  let p = fileOfModuleId r s
+  r /= own
+    && not (underDir own r)
+    && fileExists p
+    && canonicalizePath p /= cPath
+
+-- `(n, r)` is a dependency package other than `own` spelled `name`, holding a
+-- file at `s` other than `cPath`.
+otherPackageHas : String ->
+  String ->
+  String ->
+  String ->
+  (String, String) ->
+  <IO> Bool
+otherPackageHas name own cPath s (n, r) =
+  let p = fileOfModuleId r s
+  n == name && r /= own && fileExists p && canonicalizePath p /= cPath
+
+-- The key a load with `deps` and the search `roots` (the stdlib root last)
+-- gives the module in the file at `path` when an import reaches it: the
+-- mint's own answer, so a file whose dotted spelling names another module is
+-- keyed by its path here as the walk keys it.  This is how a module outside
+-- the loader turns a file into a key: a tool that enumerates files, and the
+-- test driver for a single-file target (MedakaLang/medaka#1223 keeps the
+-- entry's own first-root key, `mintEntry`).  A caller with one root and no
+-- stdlib passes that root alone; its files then keep their dotted spellings,
+-- except one with a dot in a segment.  A file whose realpath leaves every
+-- root, through a symlinked directory or file, is named by `path` below the
+-- first root it is spelled under, as `mintImported` names it by the path its
+-- import resolved; so `path` must be spelled as an import reaches the file
+-- (below a root, not resolved), and a caller that passes a realpath gets the
+-- realpath's answer.  A file outside every root under both spellings is keyed
+-- by its path.
+export
+canonicalPathId : List (String, String) -> List String -> String -> <IO> String
+canonicalPathId deps roots path =
+  let scope = mintScopeOf deps roots
+  let cPath = canonicalizePath path
+  let minted = match mintAt scope cPath cPath
+    Some m => Some m
+    None =>
+      flatMap
+        (root => mintSpelled scope cPath root path)
+        (find (root => underDir root path) roots)
+  moduleKey (optionOr (ModuleFile cPath) (map fst minted))
+
+-- The file an `import` spelled `spelling` reads in a load with `deps` and the
+-- search `roots`: a declared dependency's module when its first segment is a
+-- declared name, else the first root holding it (`resolveImport`).  This is how a module outside the loader turns a module name
+-- into a file.
+export
+moduleFileOf : List (String, String) ->
+  List String ->
+  String ->
+  <IO> Option String
+moduleFileOf deps roots spelling =
+  match resolveImport (declaredContext deps roots) spelling
+    Found file _ => Some file
+    _ => None
+
+-- The spelling an `import` in a load with `deps` and the search `roots` reaches
+-- the file at `path` by: the first of its paths below a dependency's root
+-- (prefixed by the dependency's name), then below a search root, written with
+-- dots, whose segments are each one import identifier and which
+-- `moduleFileOf` resolves back to that file, compared by realpath.  `Err`
+-- says why there is none.  This is how a module outside the loader turns a
+-- file into an import it can write.
+export
+importSpellingOf : List (String, String) ->
+  List String ->
+  String ->
+  <IO> Result String String
+importSpellingOf deps roots path =
+  let cPath = canonicalizePath path
+  let paths =
+    flatMap (depSpelling cPath) deps ++ flatMap (rootSpelling cPath) roots
+  match paths
+    [] => Err "no search root holds it"
+    first :: _ => match filter (all isImportSegment) paths
+      [] =>
+        let bad = optionOr "" (find (seg => not (isImportSegment seg)) first)
+        Err
+          "no import can write its path below a search root, because `\{bad}` is not one identifier"
+      written@(shown :: _) =>
+        match find (readsFile deps roots cPath) (map joinDot written)
+          Some spelling => Ok spelling
+          None => Err (readsOther deps roots (joinDot shown))
+
+-- Why the import spelled `spelling` does not reach the file it spells.
+readsOther : List (String, String) -> List String -> String -> <IO> String
+readsOther deps roots spelling = match moduleFileOf deps roots spelling
+  Some file =>
+    "the import `\{spelling}` reads `\{canonicalizePath file}` instead"
+  None => "the import `\{spelling}` reads no module"
+
+depSpelling : String -> (String, String) -> <IO> List (List String)
+depSpelling cPath (name, root) =
+  let cRoot = canonicalizePath root
+  if underDir cRoot cPath then [name :: segmentsUnder cRoot cPath] else []
+
+rootSpelling : String -> String -> <IO> List (List String)
+rootSpelling cPath root =
+  let cRoot = canonicalizePath root
+  if underDir cRoot cPath then [segmentsUnder cRoot cPath] else []
+
+-- `seg` written alone as an import's module path parses back as that one
+-- segment.
+isImportSegment : String -> Bool
+isImportSegment seg = match parseResult "import \{seg} as M"
+  Ok [DUse _ (UseAlias [written] _) _] => written == seg
+  _ => False
+
+readsFile : List (String, String) ->
   List String ->
   String ->
   String ->
   <IO> Bool
-canonRoundTrips deps roots c cPath = match findModuleFile deps roots c
-  None => False
-  Some (p2, _) => canonicalizePath p2 == cPath
+readsFile deps roots cPath spelling =
+  map canonicalizePath (moduleFileOf deps roots spelling) == Some cPath
 
--- the canonical modId for an import string `m`, resolved against (deps, roots).
--- Under a declared dep's root → prefix the dep name onto the module's path-
--- relative id; under a search root → its id under `canonRootFor`'s root, ACCEPTED
--- ONLY IF it round-trips (see `canonRoundTrips`);
--- unresolved (or under no root at all) → leave `m` as-is.
--- Both the owning root and the resolved file path are realpath-canonicalized
--- before the dep-name reverse-lookup and the relative-segment computation, so a
--- physical file reached under two dep-NAME spellings — or under two SEARCH-root
--- spellings — yields ONE canonical id.
---
--- ⚠️ The ENTRY module's own id is NOT computed here (`loadProgramFilesE` uses
--- `moduleIdOfPath roots entry`, i.e. FIRST containing root), so an entry that is
--- itself imported by a module in its own graph under the dotted spelling is a
--- REMAINING instance of the two-ids defect.  Left alone deliberately: changing
--- the entry id changes the mangled symbol prefix of the entry unit on the emit
--- path, and no measured shape reaches it (importing the entry is a cycle in
--- every layout we have).  Pinned nowhere; stated here so it is not mistaken for
--- covered ground.
---
--- ⚠️ A SECOND RESIDUAL, and it is NOT new: the DEP arm below mints
--- `<depName>.<relId>` through the same lossy `moduleIdOfPath`, so a dependency
--- package containing a DOTTED directory (`../parsec/a.b/x.mdk` → `pc.a.b.x` →
--- re-reads as `../parsec/a/b/x.mdk`) has the same shape as the second witness
--- above.  It is unguarded here deliberately rather than by oversight: that arm
--- is unchanged by this unit and behaves identically on `main`, so guarding it
--- would widen a reviewed fix onto a pre-existing path with its own gates.  The
--- guard generalizes to it verbatim (`canonRoundTrips deps roots c cPath`) if the
--- shape is ever measured.
-canonicalModId : List (String, String) -> List String -> String -> <IO> String
-canonicalModId deps roots m = match findModuleFile deps roots m
-  None => m
-  Some (path, owningRoot) =>
-    let cOwn = canonicalizePath owningRoot
-    match revLookupRoot cOwn deps
-      Some depName => stringConcat [
-        depName,
-        ".",
-        moduleIdOfPath [cOwn] (canonicalizePath path),
-      ]
-      None =>
-        let cPath = canonicalizePath path
-        match canonRootFor roots cPath
-          None => m
-          Some cr =>
-            let c = moduleIdOfPath [cr] cPath
-            if canonRoundTrips deps roots c cPath then c else m
+-- The canonical directory [cr] as the load spells it: [found], the root a file
+-- was found under, when it names [cr], else the first of [roots] that does.  A
+-- load may name one directory twice, relatively and absolutely; the canonical
+-- form decides which package a module is in, and the written form is the one
+-- its own imports resolve under, so the paths they record keep the spelling of
+-- the roots they were found under.
+writtenRoot : String -> List String -> String -> <IO> String
+writtenRoot found roots cr =
+  if canonicalizePath found == cr then found else firstNaming cr roots
 
--- Exported for the test driver (ARCH E-5, #1521/#1223) and its origin-agreement
--- probe: the id THIS FILE would receive if some OTHER module in the project
--- reached it through an unqualified import — `canonicalModId`'s non-dep branch
--- (`canonRootFor`: the LAST containing root, not the first; round-trip guarded),
--- generalized from an import STRING to a raw file PATH, since a single-file test
--- target has no import spelling to canonicalize.
---
--- Plain `moduleIdOfPath roots path` (first-root) is NOT equivalent to this, and
--- that gap is exactly what #1223 still showed after a first pass at its fix used
--- `moduleIdOfPath` directly: the two conventions agree only when a project has
--- ONE root, and diverge the moment a target sits below its own `medaka.toml` —
--- `moduleIdOfPath` keeps the file's own directory (`paa`), while a sibling's
--- `import paa` canonicalizes through `canonicalModId` to the project-root-relative
--- spelling (`src.paa`).
---
--- Falls back to `moduleIdOfPath roots path` (the SAME first-root convention
--- `loadProgramFilesE` uses for an ENTRY's own id — see the ⚠️ two paragraphs
--- above `canonicalModId`, a documented, deliberately-unfixed loader residual) when
--- no root canonically contains the path, or the canonical candidate does not
--- round-trip back to this file (the exact guard `canonicalModId` uses; a bare
--- path has no import spelling `m` to fall back to the way `canonicalModId` does,
--- and its first-root id is the closest analogue).
-export
-canonicalPathId : List (String, String) -> List String -> String -> <IO> String
-canonicalPathId deps roots path =
-  let cPath = canonicalizePath path
-  let fallback = moduleIdOfPath roots path
-  match canonRootFor roots cPath
-    None => fallback
-    Some cr =>
-      let c = moduleIdOfPath [cr] cPath
-      if canonRoundTrips deps roots c cPath then c else fallback
+firstNaming : String -> List String -> <IO> String
+firstNaming cr [] = cr
+firstNaming cr (r :: rs) =
+  if canonicalizePath r == cr then r else firstNaming cr rs
+
+-- Whether the dotted spelling [c] of the file [cPath] resolves back, from
+-- [ctx], to that file.  `moduleIdOfPath` is lossy (`slashToDot` cannot tell a
+-- `.` in a directory name from a separator), and read as an import a declared
+-- dependency name comes first and every dot separates directories.  The
+-- shapes it declines: a dependency named after the entry's own directory
+-- (declared `src = "./other"`, entry `src/main.mdk`, `import util` spelled
+-- `src.util`), and an entry in a dotted directory (`a.b/main.mdk`, `import
+-- helper` spelled `a.b.helper`, read as `a/b/helper.mdk`).
+canonRoundTrips : PackageCtx -> String -> String -> <IO> Bool
+canonRoundTrips ctx c cPath = match resolveImport ctx c
+  Found p2 _ => canonicalizePath p2 == cPath
+  _ => False
+
+-- The root whose package's context the imports of the module at [path]
+-- resolve in, for an import resolved under [found] to a file whose home has
+-- the root [homeRoot] (`mintImported`).  It is read from the home, not from
+-- the import that reached the file, because the file is one module however it
+-- was spelled: [homeRoot] when it is a dependency package's root, as the load
+-- writes it (`writtenRoot`); else the last load root that contains the file
+-- (`canonRootFor`), as the load writes it, when the file's spelling under that
+-- root resolves back to it from that root's own context (`canonRoundTrips`);
+-- else, when a load root contains the file but its spelling there does not
+-- resolve back, [found], the only context that reads the file's own siblings;
+-- else, when no load root contains it (a link to a file outside every root),
+-- [homeRoot] as the load writes it, which is what the same file placed at its
+-- home would resolve in.  So a dependency inside the project tree resolves its
+-- imports in its own package whether it was imported by its name or by its directory,
+-- a file under the entry's directory reached as `util` and as `src.util`
+-- resolves its imports in one context, and a link to a stdlib file is read as
+-- the stdlib's.  Which context a module resolves in is the package graph's
+-- rule; the module's key is the mint's.
+contextRootOf : PackageGraph ->
+  List String ->
+  String ->
+  String ->
+  String ->
+  <IO> String
+contextRootOf graph roots path found homeRoot = match rootName graph homeRoot
+  Some _ => writtenRoot found roots homeRoot
+  None =>
+    let cPath = canonicalizePath path
+    match canonRootFor roots cPath
+      None => writtenRoot found roots homeRoot
+      Some cr =>
+        let written = writtenRoot found roots cr
+        if canonRoundTrips
+          (contextOf graph written)
+          (moduleIdOfPath [cr] cPath)
+          cPath then
+          written
+        else
+          found
 
 -- The test-sibling relation: `path` is the sibling of the file `<dir>/<m>.mdk` exactly
 -- when it is `<dir>/<m>_test.mdk`, `m` does not itself end in `_test` (one level only),
 -- the subject exists, and both lie in one directory after `canonicalizePath` (so in
--- one project).  Answers the subject's canonical module id.  The relation is
+-- one project).  Answers the subject's key (`canonicalPathId`).  The relation is
 -- physical, never a module-id comparison: stdlib ids are bare names, so a user root's
 -- `net_test.mdk` is not the sibling of stdlib `net`.
 export
@@ -1028,32 +1345,78 @@ rewriteUsePath c (UseGroup _ ms) = UseGroup (splitDot c) ms
 rewriteUsePath c (UseWild _) = UseWild (splitDot c)
 rewriteUsePath c (UseAlias _ a) = UseAlias (splitDot c) a
 
--- rewrite one decl: a `DUse` whose import resolves under a dep root is rebased to
--- its canonical modId (core + already-canonical imports stay byte-identical).
-rewriteDecl : List (String, String) -> List String -> Decl -> <IO> Decl
-rewriteDecl deps roots (DUse exported path loc) =
-  let m = useModId path
-  if m == "core" then
-    DUse exported path loc
-  else
-    let c = canonicalModId deps roots m
-    if c == m then
-      DUse exported path loc
-    else
-      DUse exported (rewriteUsePath c path) loc
-rewriteDecl _ _ d = d
+-- ── import edges ─────────────────────────────────────────────────────────────
 
--- rewrite every `DUse` in a module's decls to its canonical modId.
-rewriteDecls : List (String, String) ->
+-- "core" is the implicit prelude — its names are already in scope, so an
+-- `import core.{…}` is a no-op the loader must skip (else it duplicates).
+-- Only top-level imports load a module: an attributed one is inert here and in
+-- resolve, so this walk does not look through `DAttrib`.
+directImports : List Decl -> List String
+directImports [] = []
+directImports ((DUse _ path _) :: rest) =
+  let m = useModId path
+  if m == "core" then directImports rest else m :: directImports rest
+directImports (_ :: rest) = directImports rest
+
+-- One import of a module as the walk carries it, with the spelling it was
+-- written with: the module it resolved to, with its id, its file, the root
+-- whose package's context the module's own imports resolve in
+-- (`contextRootOf`) and the root of its home, which trust judges; or what it
+-- resolved to instead, with the root of the importing module, which says
+-- whose package it failed in.
+data ImportEdge =
+  | EdgeTo {
+    written : String,
+    id : ModuleId,
+    file : String,
+    contextRoot : String,
+    homeRoot : String,
+  }
+  | EdgeMissing String String ImportTarget
+
+-- The import edges of a module's decls, in import order, each resolved once
+-- from [ctx], the context of the module's own root [ownRoot].
+importEdges : MintScope ->
+  PackageGraph ->
   List String ->
+  String ->
+  PackageCtx ->
   List Decl ->
-  <IO> List Decl
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-rewriteDecls _ _ [] = []
-rewriteDecls deps roots (d :: ds) =
-  let d2 = rewriteDecl deps roots d
-  d2 :: rewriteDecls deps roots ds
+  <IO> List ImportEdge
+importEdges scope graph roots ownRoot ctx prog = map edgeOf (directImports prog)
+  where
+    edgeOf m = match resolveImport ctx m
+      Found file found =>
+        let (id, homeRoot) = mintImported scope file found
+        EdgeTo {
+          written = m,
+          id = id,
+          file = file,
+          contextRoot = contextRootOf graph roots file found homeRoot,
+          homeRoot = homeRoot,
+        }
+      target => EdgeMissing m ownRoot target
+
+-- [prog] with each top-level `DUse` rewritten to the key of the module its
+-- edge resolved to, unchanged when the key is its own spelling or the import
+-- resolved to nothing.  [edges] are `importEdges` of [prog], so they pair with
+-- its `DUse`s in order.
+rewriteDecls : List ImportEdge -> List Decl -> List Decl
+rewriteDecls _ [] = []
+rewriteDecls edges ((DUse exported path loc) :: ds) =
+  if useModId path == "core" then
+    DUse exported path loc :: rewriteDecls edges ds
+  else match edges
+    e :: rest =>
+      DUse exported (rewrittenPath e path) loc :: rewriteDecls rest ds
+    [] => DUse exported path loc :: rewriteDecls [] ds
+rewriteDecls edges (d :: ds) = d :: rewriteDecls edges ds
+
+rewrittenPath : ImportEdge -> UsePath -> UsePath
+rewrittenPath (EdgeTo { written, id }) path =
+  let key = moduleKey id
+  if key == written then path else rewriteUsePath key path
+rewrittenPath (EdgeMissing _ _ _) path = path
 
 -- ── DFS topological sort (dependency-first; leaves before roots) ──
 --
@@ -1077,71 +1440,6 @@ joinArrow [] = ""
 joinArrow [x] = x
 joinArrow (x :: xs) = stringConcat [x, " → ", joinArrow xs]
 
--- ── owning-package rebasing for a dep's intra-package imports ─────────────────
---
--- When a module is loaded from a dependency package (`owningRoot` ≠ the entry
--- root), its OWN imports must resolve against THAT package, not the entry
--- project:
---   * its intra-package (relative/bare) imports — `import lib.parser`,
---     `import foo` — rebase to `owningRoot` (prepended to `roots` so the dep's
---     copy is preferred over a same-named entry-project module);
---   * its OWN `[dependencies]` (a transitive dep — a dep importing ITS dep by
---     name) become visible by reading `<owningRoot>/medaka.toml`'s deps and
---     appending them.  The entry's deps stay first so the entry's view wins on a
---     name clash, and a dep's stdlib imports keep flowing through the original
---     `roots` (the stdlib root is never dropped).
---
--- 🚨 The rebase is UNCONDITIONAL — `owningRoot` is prepended even when it is
--- ALREADY in `roots`.  It must not be guarded by `contains owningRoot roots`
--- ("nothing changes for a module found under a root we already have"): that
--- guard silently exempts the two roots it matters most for: the STDLIB root and
--- the entry project root, both of which are ALWAYS in `roots`.  `roots` is
--- ordered entry-dir-FIRST (`[entryDir, projRoot, stdlibDir]` on the check/run
--- path), so under the guard a stdlib module's OWN `import list as L` searched the
--- USER'S entry directory first.  A user file that merely happens to be named
--- `list.mdk` next to the entry point then hijacked `stdlib/hash_map.mdk`'s private
--- view of `list` and broke the STDLIB from the outside — on a program that never
--- mentions `list` at all:
---   `stdlib/hash_map.mdk:305:14: Unbound variable: L.sortOn`
--- `test/build_diff_fixtures/list.mdk` is exactly such a file, which is why
--- `deriving_hashable.mdk` and `hash_negative_hash.mdk` (its neighbours, both
--- reaching `hash_map`) could neither be checked nor built in that directory.
--- Prepending unconditionally states the actual rule — A MODULE'S OWN IMPORTS
--- RESOLVE AGAINST ITS OWN PACKAGE FIRST — for every package, the stdlib and the
--- entry project included.  Regression legs: `diff_compiler_check_cli_modules.sh`
--- leg 19.
---
--- ⚠️ PREPEND ONLY, NEVER MOVE.  `owningRoot`'s EXISTING position in `roots` must
--- be left alone: `canonRootFor` (above) measures a module id from the LAST root
--- containing the file, and that "stdlib LAST" ordering is what keeps `list`
--- spelled `list` rather than `stdlib.list` when the stdlib lives inside the
--- project tree.  Deleting the old occurrence while prepending would invert
--- exactly that, renaming every stdlib id under a `src/`-layout project.  So the
--- head is a resolution-order override; the tail stays the canonicalization order.
--- Skipping the cons when `owningRoot` is already the head keeps the list from
--- lengthening once per DFS level (every extra root costs a `fileExists` probe per
--- import in `findInRoots`): a same-package descent — the overwhelmingly common
--- case, and every step of a stdlib or compiler subtree — adds nothing at all.
-
-childRoots : String -> List String -> List String
-childRoots owningRoot [] = [owningRoot]
-childRoots owningRoot (r :: rs) =
-  if r == owningRoot then r :: rs else owningRoot :: r :: rs
-
--- The deps in effect for a module owned by `owningRoot`: the inherited `deps`
--- plus, when we've crossed into a new package (owningRoot not yet in `roots`),
--- that package's own declared dependencies (resolved against owningRoot).
-childDeps : List (String, String) ->
-  String ->
-  List String ->
-  <IO> List (String, String)
-childDeps deps owningRoot roots =
-  if contains owningRoot roots then deps else deps ++ readDeps owningRoot
-
--- Load a root file + all transitive deps, dependency-first.  roots resolves
--- module IDs to file paths (compiler: a single project dir).  Cross-project
--- dependencies declared in the entry project's medaka.toml are read here and
--- consulted before `roots` (see resolveDepFile).
 -- ── internal-extern trust signal ──
 --
 -- The modIds among `mods` that are TRUSTED to reference internal-only externs
@@ -1152,9 +1450,9 @@ childDeps deps owningRoot roots =
 -- `allow-internal = true` opt-in, every module owned by one of the entry's OWN
 -- search `roots` (the entry dir + that project root, per `entrySearchRoots`) is
 -- trusted: it is part of an entry project that asked for the privilege.  A
--- DECLARED DEPENDENCY resolves to a root OUTSIDE `roots` (via
--- `resolveDepFile`/`childRoots`, added only after we cross into the dep
--- package), so it stays UNTRUSTED whatever its own manifest says.
+-- DECLARED DEPENDENCY resolves to its own root, outside `roots`
+-- (`driver/package_graph.mdk`), so it stays UNTRUSTED whatever its own manifest
+-- says.
 --
 -- The boundary is therefore DECLARED, not inferred: the stdlib, plus a project
 -- that wrote down that it wants unsafe array kernels.  A third-party dep may
@@ -1179,13 +1477,13 @@ childDeps deps owningRoot roots =
 -- security boundary: a user who wants the kernels can write the key, exactly as
 -- they can pass the flag.  The point is that they must do so on purpose.
 --
--- Re-resolves each modId's file via the same deps/roots the load used and
--- compares the owning root against the trusted set — robust where the modId is
--- ambiguous (an `import array` yields the bare modId "array", indistinguishable
--- from a user file by name alone).  Realpath-canonicalize BOTH sides (mirrors
--- `canonicalModId`/`revLookupRoot`'s established pattern for the "two spellings,
--- one physical dir" problem — `owningRoot` may be a RELATIVE `roots` entry while
--- the physical dir is absolute) so the comparison is spelling-independent.
+-- Judges the file each module was read from and the root of its home, as the
+-- load recorded them (`moduleHomeOf`), against the trusted set — never the
+-- name: a user `array.mdk` and the stdlib's `array` are different files, and a
+-- dependency inside the project tree is the dependency's whichever spelling
+-- imported it.  Realpath-canonicalize BOTH sides (a `roots` entry may be
+-- RELATIVE while the physical dir is absolute) so the comparison is
+-- spelling-independent.
 export
 projectTrustedMods : String ->
   List String ->
@@ -1387,7 +1685,7 @@ lineValueIsTrue t = match splitOnChar "#" (rawValAfterEq t)
   value :: _ => Str.trimAscii value == "true"
   [] => False
 
--- A module is trusted when the root it resolved under is a trusted root, or
+-- A module is trusted when the root of its home is a trusted root, or
 -- when its file lies anywhere under `stdlibRoot`. The second arm is what
 -- trusts a nested stdlib module (`stdlib/crypto/hmac.mdk`) checked as the
 -- entry: its own directory comes first in `roots`, so it resolves under
@@ -1403,9 +1701,9 @@ trustedModsGo deps roots stdlibRoot trustedRoots xs0 = go xs0
     go [] = []
     go (m :: ms) =
       let rest = go ms
-      match findModuleFile deps roots m
-        Some (path, owningRoot) =>
-          if contains (canonicalizePath owningRoot) trustedRoots
+      match moduleHomeOf deps roots m
+        Some (path, homeRoot) =>
+          if contains (canonicalizePath homeRoot) trustedRoots
             || underDir
               (canonicalizePath stdlibRoot)
               (canonicalizePath path) then
@@ -1413,6 +1711,20 @@ trustedModsGo deps roots stdlibRoot trustedRoots xs0 = go xs0
           else
             rest
         None => rest
+
+-- The file the module keyed `key` was read from and the root of its home, as
+-- the last load recorded them.  A key that load did not produce
+-- (a graph the caller assembled some other way) is resolved as an import
+-- spelling with `deps`/`roots`.
+moduleHomeOf : List (String, String) ->
+  List String ->
+  String ->
+  <IO> Option (String, String)
+moduleHomeOf deps roots key = match loadedHomeOf key
+  Some home => Some home
+  None => match resolveImport (declaredContext deps roots) key
+    Found path root => Some (path, root)
+    _ => None
 
 underDir : String -> String -> Bool
 underDir dir path = startsWith "\{dir}/" path
@@ -1459,169 +1771,328 @@ modIdToPath (mid, path, _) = (mid, path)
 -- callback (unsaved buffers win) and the accumulator carries the FILE PATH
 -- alongside (modId, decls), so analyzeProject can bucket diagnostics by file.
 
--- Where a `LoadCycle` points: the `import` of `modId` inside the module at
--- `importer`, as `(source, span)`.  `deps`/`roots` are the importer's own, so
--- its raw import spellings are rewritten to canonical module ids exactly as the
--- walk rewrote them, and `modId` (canonical) matches by resolved id.  The
--- importer's source is re-parsed with `parseLocated` because the plain loader's
--- decls carry placeholder locs.  `None` when no such import is found.
-cycleSite : List (String, String) ->
-  List String ->
-  String ->
-  String ->
-  <IO> Option (String, Loc)
-cycleSite deps roots importer modId = snd (importSite deps roots importer modId)
-
--- The import of `modId` inside `importer` as its author wrote it: the module
--- spelling, and the site `cycleSite` answers.  The spelling is `modId` when the
--- import is not found.
-importSite : List (String, String) ->
-  List String ->
-  String ->
-  String ->
-  <IO> (String, Option (String, Loc))
-importSite deps roots importer modId = match loadedSourceOf importer
-  None => (modId, None)
-  Some src =>
-    let raw = parseLocated src
-    match writtenImport modId raw (rewriteDecls deps roots raw)
-      Some (spelling, loc) => (spelling, Some (src, loc))
-      None => (modId, None)
-
--- [raw] and [rewritten] are one decl list before and after `rewriteDecls`, which
--- keeps the decls in step.
-writtenImport : String -> List Decl -> List Decl -> Option (String, Loc)
-writtenImport mid ((DUse _ raw loc) :: rs) ((DUse _ canon _) :: cs) =
-  if useModId canon == mid then
-    Some (useModId raw, loc)
-  else
-    writtenImport mid rs cs
-writtenImport mid ((DAttrib _ a) :: rs) ((DAttrib _ b) :: cs) =
-  writtenImport mid (a :: rs) (b :: cs)
-writtenImport mid (_ :: rs) (_ :: cs) = writtenImport mid rs cs
-writtenImport _ _ _ = None
+-- Where an import edge points: the `import` written [written] inside the
+-- module at [importer], as `(source, span)`.  The importer's source is
+-- re-parsed with `parseLocated` because the plain loader's decls carry
+-- placeholder locs.  `None` for the entry's own edge, or when no such import is
+-- found.
+importSiteOf : String -> String -> Option (String, Loc)
+importSiteOf importer written = do
+  src <- loadedSourceOf importer
+  loc <- findImportLoc written (parseLocated src)
+  Some (src, loc)
 
 -- A module whose file is not `*_test.mdk` may not import one whose file is.
--- The decision reads the resolved FILE names, not the module id text.
--- `importer` is "" only for the entry's own visit, which has no importer.
-testImportViolation : List (String, String) ->
-  List String ->
-  String ->
-  String ->
-  String ->
-  <IO> Option LoadError
-testImportViolation deps roots importer entry modId =
-  if importer == "" || endsWith testFileSuffix importer then
+-- The decision reads the resolved files' real names, not the module id text,
+-- so a symbolic link to a test file is a test file.  `importer` is "" only for
+-- the entry's own visit, which has no importer.
+testImportViolation : String -> ImportEdge -> <IO> Option LoadError
+testImportViolation importer (EdgeTo { written, file }) =
+  if importer == "" || not (isTestFile file) || isTestFile importer then
     None
-  else do
-    (path, _) <- findModuleOrEntryFile deps roots entry modId
-    if endsWith testFileSuffix path then
-      let (written, site) = importSite deps roots importer modId
-      Some
-        (LoadTestImport
-          "import `\{written}` in \{importer}: `\{written}` is a test module; only `*_test.mdk` files may import one. Move the shared code out of the test file."
-          importer
-          site)
-    else
-      None
+  else
+    Some
+      (LoadTestImport
+        "import `\{written}` in \{importer}: `\{written}` is a test module; only `*_test.mdk` files may import one. Move the shared code out of the test file."
+        importer
+        (importSiteOf importer written))
+testImportViolation _ (EdgeMissing _ _ _) = None
 
+isTestFile : String -> <IO> Bool
+isTestFile path = endsWith testFileSuffix (canonicalizePath path)
+
+-- Visit one import edge of [importer].  The import was resolved, and is judged
+-- here, before the walk asks whether its target is already loaded: an import
+-- that does not resolve fails even when another module of the same id is.
 visitModF : (String -> String -> Result ParseError (List Decl)) ->
   (String -> Option String) ->
-  List (String, String) ->
+  MintScope ->
+  PackageGraph ->
   List String ->
-  List String ->
-  List String ->
+  List ModuleId ->
+  List ModuleId ->
   List (String, String, List Decl) ->
   String ->
-  String ->
-  String ->
-  <IO> Result LoadError (List String, List (String, String, List Decl))
-visitModF parseFn read deps roots stack visited acc importer entry modId =
-  match testImportViolation deps roots importer entry modId
+  ImportEdge ->
+  <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
+visitModF parseFn read scope graph roots stack visited acc importer edge =
+  match testImportViolation importer edge
     Some e => Err e
     None =>
       visitModChecked
         parseFn
         read
-        deps
+        scope
+        graph
         roots
         stack
         visited
         acc
         importer
-        entry
-        modId
+        edge
+
+-- What the wording of an import fault reads from the disk: the modules of the
+-- package it names, or the packages involved when the importer does not declare
+-- the one it names.
+importNotes : String -> String -> ImportTarget -> <IO> ImportNotes
+importNotes _ _ (NotInPackage _ root) =
+  { noImportNotes | inModules = sortUniqS (moduleIdsUnder [] root "") }
+importNotes importer _ (Undeclared l) =
+  let dir = packageDirOf importer
+  ImportNotes {
+    inModules = [],
+    inDeclarer = Some (packageNameIn (dirOf l.dlManifest)),
+    inImporter = Some (packageNameIn dir),
+    inManifest = Some "\{dir}/medaka.toml",
+    inPath = Some (pathFromManifest dir l),
+    inRoot = None,
+    inDeclares = [],
+  }
+importNotes _ root NotFound = { noImportNotes |
+  inImporter = Some (packageNameIn root),
+  inRoot = Some root,
+  inDeclares = uniqueNames (map (l => l.dlName) (readDepLines root)),
+}
+importNotes _ _ _ = noImportNotes
+
+-- The path to write in the manifest of the package at [dir] for the dependency
+-- [l]: the line's own path when it is absolute, else the way from [dir] to the
+-- directory the line names.
+pathFromManifest : String -> DepLine -> <IO> String
+pathFromManifest dir l =
+  if startsWith "/" l.dlPath then
+    l.dlPath
+  else
+    relativeBetween (canonicalizePath dir) (canonicalizePath l.dlRoot)
+
+-- [names] without repeats, each at its first place.
+uniqueNames : List String -> List String
+uniqueNames [] = []
+uniqueNames (n :: ns) = n :: uniqueNames (filter (/= n) ns)
+
+-- The directory of the package that holds the file [path]: that of the nearest
+-- `medaka.toml` above it, else its own directory.
+packageDirOf : String -> <IO> String
+packageDirOf path =
+  let dir = dirOf path
+  optionOr dir (findManifestDir dir)
+
+-- The name a package goes by: its `[package]` name, else its directory's.
+packageNameIn : String -> <IO> String
+packageNameIn dir = match readPackageName dir
+  Some n => n
+  None => baseOf (canonicalizePath dir)
+
+-- What the wording of the faults [errs] of the load of [entry] reads from the
+-- disk.
+packageNotes : String -> List PackageError -> <IO> PackageNotes
+packageNotes entry errs = PackageNotes {
+  pnRootManifest = "\{packageDirOf entry}/medaka.toml",
+  pnNames =
+    map
+      (m => (m, packageNameIn (dirOf m)))
+      (sortUniqS (flatMap citedManifests errs)),
+}
+
+citedManifests : PackageError -> List String
+citedManifests (TwoRoots a b) = [a.dlManifest, b.dlManifest]
+citedManifests (ShadowingName l what) = match what.shOwner
+  RootPackage => [l.dlManifest, shadowedManifest what.shPath]
+  _ => [l.dlManifest]
+citedManifests (MissingDirectory l) = [l.dlManifest]
 
 -- `visitModF` after the test-import check, which runs on every import edge,
--- including edges to an already-visited module.
+-- including edges to an already-visited module.  The module's own imports
+-- resolve from the context of the package that owns the edge's context root.
 visitModChecked : (String -> String -> Result ParseError (List Decl)) ->
   (String -> Option String) ->
-  List (String, String) ->
+  MintScope ->
+  PackageGraph ->
   List String ->
-  List String ->
-  List String ->
+  List ModuleId ->
+  List ModuleId ->
   List (String, String, List Decl) ->
   String ->
-  String ->
-  String ->
-  <IO> Result LoadError (List String, List (String, String, List Decl))
-visitModChecked parseFn read deps roots stack visited acc importer entry modId =
-  if contains modId visited then
+  ImportEdge ->
+  <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
+visitModChecked _ _ _ graph roots _ _ _ importer (EdgeMissing written root target) =
+  Err (missingImport graph roots importer written root target)
+visitModChecked parseFn read scope graph roots stack visited acc importer (EdgeTo { written, id, file, contextRoot, homeRoot }) =
+  let key = moduleKey id
+  if elem id visited then
     Ok (visited, acc)
-  else if contains modId stack then
+  else if elem id stack then
     Err
       (LoadCycle
-        (stringConcat [
-          "cyclic dependency: ",
-          joinArrow (cycleChain modId stack),
-        ])
+        "cyclic dependency: \{joinArrow (cycleChain key (map moduleKey stack))}"
         importer
-        (cycleSite deps roots importer modId))
+        (importSiteOf importer written))
   else do
-    (owningRoot, path, prog) <- readModuleProgF
-      parseFn
-      read
-      deps
-      roots
-      entry
-      modId
-    let croots = childRoots owningRoot roots
-    let cdeps = childDeps deps owningRoot roots
-    let prog2 = rewriteDecls cdeps croots prog
+    prog <- readModuleAt parseFn read file
+    let _ = noteLoadedHome key file homeRoot
+    let ctx = contextOf graph contextRoot
+    let edges = importEdges scope graph roots contextRoot ctx prog
+    let prog2 = rewriteDecls edges prog
     map
-      ((visited2, acc2) => (modId :: visited2, acc2 ++ [(modId, path, prog2)]))
+      ((visited2, acc2) => (id :: visited2, acc2 ++ [(key, file, prog2)]))
       (visitModsF
         parseFn
         read
-        cdeps
-        croots
-        (modId :: stack)
+        scope
+        graph
+        roots
+        (id :: stack)
         visited
         acc
-        path
-        (directImports prog2))
+        file
+        edges)
+
+-- The fault of the import [written] of [importer] that resolved to [target]
+-- from the context of [root] rather than to a file.  An import from a module
+-- of a dependency, or one that names a package, says in which package it
+-- failed (`LoadImport`).  Otherwise a miss beside a file whose dotted name
+-- spells the import says that file cannot be imported (`LoadNotImportable`),
+-- and any other miss is an unknown module.
+missingImport : PackageGraph ->
+  List String ->
+  String ->
+  String ->
+  String ->
+  ImportTarget ->
+  <IO> LoadError
+missingImport graph roots importer written root NotFound =
+  match rootName graph root
+    Some _ => packageImportFault importer written root NotFound
+    None => match notImportableFile importer (root :: roots) written
+      None => LoadMsg "unknown module: \{written}"
+      Some file =>
+        LoadNotImportable
+          (notImportableMessage written file)
+          importer
+          (importSiteOf importer written)
+missingImport _ _ importer written root target =
+  packageImportFault importer written root target
+
+packageImportFault : String ->
+  String ->
+  String ->
+  ImportTarget ->
+  <IO> LoadError
+packageImportFault importer written root target =
+  LoadImport
+    written
+    importer
+    target
+    (importSiteOf importer written)
+    (importNotes importer root target)
+
+-- An import of `m` that found no module, from a module (not the entry): the
+-- first file under `roots` whose path spells `m` with a dot kept in a name,
+-- such as `a.b.mdk` or `a.b/c.mdk` for `a.b.c`.  Such a file is never a
+-- module an import can name, because a name with a dot in it is not an
+-- identifier, so the miss says so instead of only that the module is unknown.
+notImportableFile : String -> List String -> String -> <IO> Option String
+notImportableFile "" _ _ = None
+notImportableFile _ roots m = map (rel => "\{rel}.mdk") (start (splitDot m))
+  where
+    start [] = None
+    start (first :: rest) = go first rest
+    -- `path` is the spelling so far; each remaining dot is a directory step
+    -- or a dot kept in a name.  A directory step is taken only from a
+    -- directory some root holds, so the walk follows what exists, not every
+    -- spelling of the import.
+    go path [] =
+      if Str.contains "." path && inSomeRoot "\{path}.mdk" then
+        Some path
+      else
+        None
+    go path (seg :: segs) =
+      let viaDir = if inSomeRoot path then go "\{path}/\{seg}" segs else None
+      match viaDir
+        Some rel => Some rel
+        None => go "\{path}.\{seg}" segs
+    inSomeRoot rel = any (r => fileExists "\{r}/\{rel}") roots
+
+notImportableMessage : String -> String -> String
+notImportableMessage m file =
+  let name = find (Str.contains ".") (splitOnChar "/" (stripMdk file))
+  "unknown module `\{m}`: `\{file}` cannot be imported because `\{optionOr m name}` is not an identifier; move it to `\{joinSlash (splitDot m)}.mdk`"
 
 visitModsF : (String -> String -> Result ParseError (List Decl)) ->
   (String -> Option String) ->
-  List (String, String) ->
+  MintScope ->
+  PackageGraph ->
   List String ->
-  List String ->
-  List String ->
+  List ModuleId ->
+  List ModuleId ->
   List (String, String, List Decl) ->
   String ->
-  List String ->
-  <IO> Result LoadError (List String, List (String, String, List Decl))
-visitModsF parseFn read deps roots stack seen0 a0 importer xs0 = go seen0 a0 xs0
+  List ImportEdge ->
+  <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
+visitModsF parseFn read scope graph roots stack seen0 a0 importer xs0 = go seen0 a0 xs0
   where
     go visited acc [] = Ok (visited, acc)
-    go visited acc (d :: ds) =
-      match visitModF parseFn read deps roots stack visited acc importer "" d
-        Err e => Err e
-        Ok (v2, a2) => go v2 a2 ds
+    go visited acc (e :: es) =
+      match (visitModF
+        parseFn
+        read
+        scope
+        graph
+        roots
+        stack
+        visited
+        acc
+        importer
+        e)
+        Err err => Err err
+        Ok (v2, a2) => go v2 a2 es
+
+-- The walk from the entry file over [roots]: the load's package graph first,
+-- whose faults fail the load, then the entry's own edge.  The entry is the
+-- file the user typed, so it is read from that path when it lies under a root,
+-- even when its id reads as another file (`probe.perm.mdk` is not
+-- `probe/perm.mdk`); otherwise its id is resolved like an import from the
+-- entry's package.
+walkFromEntry : (String -> String -> Result ParseError (List Decl)) ->
+  (String -> Option String) ->
+  String ->
+  List String ->
+  <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
+walkFromEntry parseFn read entry roots = match packageGraphOf entry roots
+  Err errs => Err (LoadPackages errs (packageNotes entry errs))
+  Ok graph =>
+    let deps = readDeps (findProjectRootOrSelf (parentDir entry))
+    let scope = mintScopeOf deps roots
+    let spelled = moduleIdOfPath roots entry
+    let target = match entryUnderRoots roots entry
+      Some (path, root) => Found path root
+      None => match head roots
+        Some first => resolveImport (contextOf graph first) spelled
+        None => NotFound
+    let edge = match target
+      Found path root => EdgeTo {
+        written = spelled,
+        id = mintEntry scope roots entry path,
+        file = path,
+        contextRoot = root,
+        homeRoot = root,
+      }
+      _ => EdgeMissing spelled "" target
+    visitModF parseFn read scope graph roots [] [] [] "" edge
+
+-- The faults of the packages of the load of [entry] over [roots], as that load
+-- reports them, or `None` when they are valid.  A load whose entry is a copy
+-- outside its project asks this of the project's own entry, so the verdict and
+-- the manifests it names are the project's.
+export
+packageFaultsOf : String -> List String -> <IO> Option LoadError
+packageFaultsOf entry roots = match packageGraphOf entry roots
+  Ok _ => None
+  Err errs => Some (LoadPackages errs (packageNotes entry errs))
 
 -- A walk's result as the loaders return it: the modules, with the source records
 -- narrowed to them.
-finishLoad : Result LoadError (List String, List (String, String, List Decl)) ->
+finishLoad : Result LoadError (List ModuleId, List (String, String, List Decl)) ->
   Result LoadError (List (String, String, List Decl))
 finishLoad (Ok (_, acc)) =
   let _ = settleLoad acc
@@ -1640,19 +2111,7 @@ loadProgramFilesE : (String -> Option String) ->
   <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesE read entry roots =
   stageBump "load.plain"
-  let deps = readDeps (findProjectRootOrSelf (parentDir entry))
-  finishLoad
-    (visitModF
-      (_ src => parseResult src)
-      read
-      deps
-      roots
-      []
-      []
-      []
-      ""
-      entry
-      (moduleIdOfPath roots entry))
+  finishLoad (walkFromEntry (_ src => parseResult src) read entry roots)
 
 -- Like loadProgramFilesE but parses every module with `parseLocatedResult`, so the
 -- resulting decls carry REAL ELoc spans (B.10.2b) — the LSP project path uses
@@ -1665,19 +2124,7 @@ loadProgramFilesLocatedE : (String -> Option String) ->
   <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesLocatedE read entry roots =
   stageBump "load.located"
-  let deps = readDeps (findProjectRootOrSelf (parentDir entry))
-  finishLoad
-    (visitModF
-      (_ src => parseLocatedResult src)
-      read
-      deps
-      roots
-      []
-      []
-      []
-      ""
-      entry
-      (moduleIdOfPath roots entry))
+  finishLoad (walkFromEntry (_ src => parseLocatedResult src) read entry roots)
 
 -- ── LSP latency: source-keyed parse memoization (per-keystroke dep reuse) ────
 --
@@ -1733,7 +2180,7 @@ retainedEntries old (src :: rest) = match omLookup src old
 -- `finishLoad` for a walk that parsed through the memo: the memo narrows to the
 -- sources the returned modules were parsed from.
 finishCachedLoad : Ref (OrdMap (List Decl)) ->
-  Result LoadError (List String, List (String, String, List Decl)) ->
+  Result LoadError (List ModuleId, List (String, String, List Decl)) ->
   Result LoadError (List (String, String, List Decl))
 finishCachedLoad parseCacheRef (Ok (_, acc)) =
   retainParsed parseCacheRef (settleLoad acc)
@@ -1759,20 +2206,13 @@ loadProgramFilesLocatedCachedE : Ref (OrdMap (List Decl)) ->
   <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesLocatedCachedE parseCacheRef read entry roots =
   stageBump "load.cached"
-  let deps = readDeps (findProjectRootOrSelf (parentDir entry))
   finishCachedLoad
     parseCacheRef
-    (visitModF
+    (walkFromEntry
       (_ src => parseCachedLocated parseCacheRef src)
       read
-      deps
-      roots
-      []
-      []
-      []
-      ""
       entry
-      (moduleIdOfPath roots entry))
+      roots)
 
 export
 loadProgramFilesLocatedCachedSourcesE : Ref (OrdMap (List Decl)) ->
@@ -1787,19 +2227,6 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
       sources := omInsert path src !sources
       parseCachedLocated parseCacheRef src
   stageBump "load.cached"
-  let deps = readDeps (findProjectRootOrSelf (parentDir entry))
   let result =
-    finishCachedLoad
-      parseCacheRef
-      (visitModF
-        parse
-        read
-        deps
-        roots
-        []
-        []
-        []
-        ""
-        entry
-        (moduleIdOfPath roots entry))
+    finishCachedLoad parseCacheRef (walkFromEntry parse read entry roots)
   (result, !sources)

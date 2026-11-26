@@ -1,0 +1,4 @@
+import test.{expectEqual}
+import alpha.api as A
+
+test "the dependency module" = expectEqual "alpha over gamma-1" A.describe

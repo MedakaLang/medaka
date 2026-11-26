@@ -1,0 +1,5 @@
+import gamma.core as G
+
+main : <IO> Unit
+main =
+  println G.version

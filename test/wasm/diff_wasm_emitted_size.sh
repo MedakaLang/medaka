@@ -178,7 +178,12 @@ TYPED_FUNCS_CEIL=227   # 171 measured exact, + 56
 # every ceiling above still improves (fewer bytes/funcs/ratio look like a win
 # when they're actually fixtures dropping out). A gap appearing at all here is
 # itself the regression signal this gate exists to catch.
-MODULES_OK_EXACT=62
+# The modules entry gets the stdlib root as its fifth argument, as
+# diff_wasm_modules.sh passes it, so a fixture that imports a stdlib module
+# (`w7_map_key_not_found.mdk`, `user_list_beside_hash_map/`) emits instead of
+# counting as a gap: 62 ok / 1 gap became 64 ok / 0 gap, 1249673 B / 5817 funcs
+# became 1388078 B / 6300 funcs, inside the ceilings above.
+MODULES_OK_EXACT=64
 PLAIN_OK_EXACT=172
 TYPED_OK_EXACT=13
 
@@ -245,7 +250,7 @@ mod_bytes=0; mod_funcs=0; mod_reach_total=0; mod_reach_kept=0; mod_ok=0; mod_gap
 process_modules_one() {
   name="$1"; entry="$2"; root="$3"
   wat="$WORK/mod.$name.wat"; err="$WORK/mod.$name.err"; wasm="$WORK/mod.$name.wasm"
-  if ! MEDAKA_STATS=1 "$EMITBIN_MODULES" "$RUNTIME" "$CORE" "$entry" "$root" > "$wat" 2>"$err"; then mod_gap=$((mod_gap+1)); return; fi
+  if ! MEDAKA_STATS=1 "$EMITBIN_MODULES" "$RUNTIME" "$CORE" "$entry" "$root" "$ROOT/stdlib" > "$wat" 2>"$err"; then mod_gap=$((mod_gap+1)); return; fi
   if ! wasm-tools parse "$wat" -o "$wasm" 2>>"$err"; then mod_gap=$((mod_gap+1)); return; fi
   if ! wasm-tools validate --features=all "$wasm" 2>>"$err"; then mod_gap=$((mod_gap+1)); return; fi
   sz=$(wc -c < "$wasm")

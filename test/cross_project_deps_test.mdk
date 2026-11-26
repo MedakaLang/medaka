@@ -50,10 +50,13 @@ import compiler_cli_test_support.{
   chompNewlines, emitterBin, fixtureIn, runMedaka
 }
 import string.{contains, lines, replaceAll}
-import test.{Expectation, expectEqualText, fail, pass}
+import test.{
+  Expectation, expectAll, expectEqual, expectEqualText, expectTextContainsAll,
+  fail, labelFail, pass
+}
 import test_process.{
-  boundedVerb, boundedVerbSeconds, medakaBin, medakaRoot, scratchDir,
-  spawnTimeoutSeconds
+  boundedVerb, boundedVerbSeconds, expectSpawnOk, medakaBin, medakaRoot,
+  scratchDir, spawnTimeoutSeconds
 }
 
 corpus : String
@@ -93,38 +96,45 @@ checkOrRunGolden verb entry goldenPath = match runMedaka [verb, entry]
     else
       compareGolden goldenPath (stripRootPaths out)
 
--- | Each call makes its own root with `scratchDir ()`, and `binName` names
--- the binary inside it. Nothing in this module removes the root.
+-- | Builds [entry] to `binName` in a root of its own, made with
+-- `scratchDir ()` and never removed here, and runs the binary.  The binary's
+-- exit code, stdout and stderr, or why it could not be built or run.
+builtRun : String -> String -> <Exec, IO> Result String (Int, String, String)
+builtRun binName entry = match scratchDir ()
+  Err e => Err "could not make a scratch directory: \{e}"
+  Ok scratch =>
+    let outBin = "\{scratch}/\{binName}"
+    match runMedaka ["build", entry, "-o", outBin]
+      Err e => Err "could not run `medaka build \{entry}`: \{e}"
+      Ok (buildCode, buildLog) =>
+        if buildCode /= 0 then
+          Err
+            "medaka build \{entry} exited \{intToString buildCode}: \{debug buildLog}"
+        else
+          mapErr
+            (e => "could not run the built binary: \{e}")
+            (boundedVerb outBin [])
+
 buildAndRunGolden : String ->
   String ->
   String ->
   <Exec, FileRead, IO> Expectation
-buildAndRunGolden binName entry goldenPath = match scratchDir ()
-  Err e => fail "could not make a scratch directory: \{e}"
-  Ok scratch =>
-    let outBin = "\{scratch}/\{binName}"
-    match runMedaka ["build", entry, "-o", outBin]
-      Err e => fail "could not run `medaka build \{entry}`: \{e}"
-      Ok (buildCode, buildLog) =>
-        if buildCode /= 0 then
-          fail
-            "medaka build \{entry} exited \{intToString buildCode}: \{debug buildLog}"
-        else match boundedVerb outBin []
-          Err e => fail "could not run the built binary: \{e}"
-          Ok (binCode, binOut, binErr) =>
-            let stripped = stripRootPaths (binOut ++ binErr)
-            if contains "E-PANIC" binErr then
-              fail
-                "built binary panicked (exit \{intToString binCode}): \{debug (chompNewlines stripped)}"
-            else if binCode /= 0 then
-              -- The two conjuncts `binaryRanClean` grades, on a row that has
-              -- no `Agreement` to hand it: a binary that prints the golden
-              -- and then exits nonzero is a failure the output comparison
-              -- alone accepts.
-              fail
-                "built binary exited \{intToString binCode}: \{debug (chompNewlines stripped)}"
-            else
-              compareGolden goldenPath stripped
+buildAndRunGolden binName entry goldenPath = match builtRun binName entry
+  Err msg => fail msg
+  Ok (binCode, binOut, binErr) =>
+    let stripped = stripRootPaths (binOut ++ binErr)
+    if contains "E-PANIC" binErr then
+      fail
+        "built binary panicked (exit \{intToString binCode}): \{debug (chompNewlines stripped)}"
+    else if binCode /= 0 then
+      -- The two conjuncts `binaryRanClean` grades, on a row that has
+      -- no `Agreement` to hand it: a binary that prints the golden
+      -- and then exits nonzero is a failure the output comparison
+      -- alone accepts.
+      fail
+        "built binary exited \{intToString binCode}: \{debug (chompNewlines stripped)}"
+    else
+      compareGolden goldenPath stripped
 
 -- # samesrc: the per-path desugar-memo corner
 
@@ -148,17 +158,16 @@ test "cross_project_deps: build + exec" =
 
 test "cross_project_deps: same source under two packages pins R-PRIVATE-NAME on depdir/user.mdk" =
   let entry = fixtureIn corpus "samesrc/proj/main.mdk"
-  match runMedaka ["check", "--json", entry]
-    Err e => fail "could not run `medaka check --json \{entry}`: \{e}"
-    Ok (code, out) =>
-      if code /= 1 then
-        fail "expected exit 1, got \{intToString code}: \{debug out}"
-      else if not (contains "R-PRIVATE-NAME" out) then
+  exitsOne
+    "check --json \{entry}"
+    ["check", "--json", entry]
+    (out =>
+      if not (contains "R-PRIVATE-NAME" out) then
         fail "expected R-PRIVATE-NAME in --json output: \{debug out}"
       else if not (contains "depdir/user.mdk" out) then
         fail "expected depdir/user.mdk named in --json output: \{debug out}"
       else
-        pass
+        pass)
 
 -- # native `medaka test` probes span the dep, from a RELATIVE target
 
@@ -237,3 +246,358 @@ test "cross_project_twonames: build + exec" =
     "twonames.bin"
     (fixtureIn twonamesCorpus "app/main.mdk")
     (fixtureIn twonamesCorpus "goldens/build.golden")
+
+-- # graph: each import resolves from its own package
+
+-- Trees under `graph/`, one per rule of a load's packages: a dependency name
+-- means one directory in one load, a module imports only what its own package
+-- declares, and a declared name owns its namespace.  A rejection row asserts
+-- the exit code and that the output names the dependency; the wording is not
+-- pinned here.
+
+graphEntry : String -> <IO> String
+graphEntry rel = fixtureIn corpus "graph/\{rel}"
+
+-- The arguments of `medaka <verb> <entry>`; a build writes into a fresh
+-- scratch directory.
+verbArgs : String -> String -> <IO> Result String (List String)
+verbArgs "build" entry =
+  map (dir => ["build", entry, "-o", "\{dir}/graph.bin"]) (scratchDir ())
+verbArgs verb entry = Ok [verb, entry]
+
+-- [grade] of the output of `medaka [args]` (shown as [shown]) when it exits 1;
+-- another exit code, or a spawn that fails, fails the row.
+exitsOne : String ->
+  List String ->
+  (String -> Expectation) ->
+  <Exec, IO> Expectation
+exitsOne shown args grade = match runMedaka args
+  Err e => fail "could not run `medaka \{shown}`: \{e}"
+  Ok (code, out) =>
+    if code /= 1 then
+      fail
+        "medaka \{shown}: expected exit 1, got \{intToString code}: \{debug out}"
+    else
+      grade out
+
+rejectsOn : List String -> String -> String -> <Exec, IO> Expectation
+rejectsOn needles entry verb = match verbArgs verb entry
+  Err e => fail "could not make a scratch directory: \{e}"
+  Ok args => exitsOne "\{verb} \{entry}" args (out =>
+    labelFail verb (expectTextContainsAll needles out))
+
+-- `medaka check`, `run` and `build` each reject [rel] with exit 1, naming
+-- each of [needles].
+rejectedEverywhere : String -> List String -> <Exec, IO> Expectation
+rejectedEverywhere rel needles =
+  let entry = graphEntry rel
+  expectAll (map (rejectsOn needles entry) ["check", "run", "build"])
+
+-- `medaka check` accepts [rel], and both `run` and the built binary print
+-- [expected].
+acceptedEverywhere : String -> String -> <Exec, FileRead, IO> Expectation
+acceptedEverywhere rel expected =
+  let entry = graphEntry rel
+  expectAll [
+    labelFail "check" (expectSpawnOk (medakaBin ()) ["check", entry]),
+    labelFail "run" (runPrints entry expected),
+    labelFail "build" (builtPrints entry expected),
+  ]
+
+runPrints : String -> String -> <Exec, IO> Expectation
+runPrints entry expected = match runMedaka ["run", entry]
+  Err e => fail "could not run `medaka run \{entry}`: \{e}"
+  Ok (code, out) =>
+    expectAll [expectEqual 0 code, expectEqualText expected (chompNewlines out)]
+
+builtPrints : String -> String -> <Exec, IO> Expectation
+builtPrints entry expected = match builtRun "graph.bin" entry
+  Err msg => fail msg
+  Ok (binCode, binOut, binErr) => expectAll [
+    expectEqual 0 binCode,
+    expectEqualText expected (chompNewlines (binOut ++ binErr)),
+  ]
+
+test "graph: one name required at two directories is rejected, whichever is imported first" = expectAll
+  [
+    rejectedEverywhere "p5351/app/main_ab.mdk" ["`gamma`"],
+    rejectedEverywhere "p5351/app/main_ba.mdk" ["`gamma`"],
+  ]
+
+test "graph: the entry manifest's choice of a name holds for every package" =
+  acceptedEverywhere "proottie/app/main.mdk" "alpha over gamma-2\ngamma-2"
+
+test "graph: two spellings of one directory are one package" =
+  acceptedEverywhere
+    "psamedir/app/main.mdk"
+    "alpha over gamma-1\nbeta over gamma-1"
+
+test "graph: a dependency named after a stdlib directory is rejected" =
+  rejectedEverywhere "p5341a/app/main.mdk" ["`crypto`"]
+
+test "graph: a dependency named after a stdlib directory cannot capture the stdlib's own import" =
+  rejectedEverywhere "pcapture/app/main.mdk" ["`crypto`"]
+
+test "graph: a dependency named after a stdlib module is rejected" =
+  rejectedEverywhere "pbare/app/main.mdk" ["`list`"]
+
+test "graph: a dependency named after a directory of its declaring package is rejected" =
+  rejectedEverywhere "p5341b/app/main.mdk" ["`lib`"]
+
+test "graph: an import under a dependency name the dependency lacks does not fall through" =
+  rejectedEverywhere "pfallthrough/app/src/main.mdk" ["`gamma`"]
+
+test "graph: a dependency of a dependency is not the entry's, in either import order" = expectAll
+  [
+    rejectedEverywhere "p5352/app/first.mdk" ["`gamma`"],
+    rejectedEverywhere "p5352/app/second.mdk" ["`gamma`"],
+  ]
+
+test "graph: a dependency cannot use a name only its dependent declares" =
+  rejectedEverywhere "pinherit/app/main.mdk" ["`gamma`"]
+
+test "graph: a dependency cannot import a module of its dependent" = rejectedEverywhere
+  "pupward/app/main.mdk"
+  ["no module `apponly` in package `alpha`", "alpha/api.mdk"]
+
+test "graph: a declared directory that does not exist is rejected though nothing imports it" =
+  rejectedEverywhere "p5342c/app/main.mdk" ["`beta`"]
+
+test "graph: a comment after a dependency line is not part of its path" =
+  acceptedEverywhere "pcomment/app/main.mdk" "gamma-1"
+
+test "graph: a dependency's own imports resolve in its own package" =
+  acceptedEverywhere "pctl/app/main.mdk" "alpha util over gamma-1\napp util"
+
+-- `src/util.mdk` is reached as `util` and as `src.util`, one module; its
+-- `import helper` reads the project root's `helper.mdk` whichever is first.
+test "graph: a module's imports mean the same whichever spelling reaches it first" = expectAll
+  [
+    acceptedEverywhere "porder/proj/src/main_ab.mdk" "root-helper\nroot-helper",
+    acceptedEverywhere "porder/proj/src/main_ba.mdk" "root-helper\nroot-helper",
+  ]
+
+-- As `porder`, with a `src/helper.mdk` that lacks `h`: the order must not
+-- decide whether `util.mdk` is accepted.
+test "graph: which spelling reaches a module first does not decide its verdict" = expectAll
+  [
+    acceptedEverywhere
+      "porderverdict/proj/src/main_ab.mdk"
+      "root-helper\nroot-helper",
+    acceptedEverywhere
+      "porderverdict/proj/src/main_ba.mdk"
+      "root-helper\nroot-helper",
+  ]
+
+-- `hm.mdk` is a link to the stdlib's `hash_map.mdk`, and a `list.mdk` beside
+-- the entry answers every lookup with `None`.
+test "graph: a link to a stdlib module keeps the stdlib's own imports" =
+  acceptedEverywhere "pstdlink/app/main.mdk" "Some 20"
+
+test "graph: a dependency named after a directory of the root package is rejected, in either import order" = expectAll
+  [
+    rejectedEverywhere "prootname/app/main_ua.mdk" [
+      "`util`", "of the root package `app`"
+    ],
+    rejectedEverywhere "prootname/app/main_au.mdk" [
+      "`util`", "of the root package `app`"
+    ],
+  ]
+
+-- `medaka test [rel]` fails with exit 1 and prints each of [needles].
+testRejects : String -> List String -> <Exec, IO> Expectation
+testRejects rel needles =
+  let entry = graphEntry rel
+  exitsOne
+    "test \{entry}"
+    ["test", entry]
+    (out => labelFail "test" (expectTextContainsAll needles out))
+
+-- The native test probe loads from a scratch project; the verdict and the
+-- manifests it names are still the project's.
+test "graph: medaka test judges a project's packages as check does" =
+  let lib = graphEntry "p5341b"
+  let two = graphEntry "p5351"
+  expectAll [
+    testRejects "p5341b/app/dep_test.mdk" [
+      "\{lib}/app/medaka.toml:6: dependency `lib` has the name of the directory `\{lib}/app/lib` of this package",
+    ],
+    testRejects "p5351/app/dep_test.mdk" [
+      "declare `gamma` in the root manifest \{two}/app/medaka.toml to choose.",
+    ],
+  ]
+
+-- # graph: what each rejection says
+--
+-- One row per message.  `medaka check` prints the message, and
+-- `medaka check --json` reports it under the code and the file the fault
+-- belongs to: the manifest for a fault of a `[dependencies]` line
+-- (`R-PACKAGE-MANIFEST`), the importing module for an import
+-- (`R-MODULE-LOAD`).  Each row gives the text in full, with the fixture tree
+-- spelled `fix`.
+
+-- `medaka check [entry]` rejects with exit 1 and prints [text].
+checkSays : String -> String -> <Exec, IO> Expectation
+checkSays entry text = rejectsOn [text] entry "check"
+
+-- `medaka check --json [entry]` rejects with exit 1 and reports [text] as a
+-- diagnostic of [diagCode] in [file].
+jsonSays : String -> String -> String -> String -> <Exec, IO> Expectation
+jsonSays entry diagCode file text =
+  exitsOne
+    "check --json \{entry}"
+    ["check", "--json", entry]
+    (out =>
+      labelFail
+        "json"
+        (expectTextContainsAll
+          [
+            "\"code\":\"\{diagCode}\"",
+            "\"file\":\"\{file}\"",
+            "\"message\":\"\{jsonEscaped text}\"",
+          ]
+          out))
+
+jsonEscaped : String -> String
+jsonEscaped s = replaceAll "\"" "\\\"" s
+
+-- [rel] is rejected on `check` and `check --json` with [text]; [file] is where
+-- `--json` places it.
+saysSo : String -> String -> String -> String -> <Exec, IO> Expectation
+saysSo rel diagCode file text =
+  let entry = graphEntry rel
+  expectAll [checkSays entry text, jsonSays entry diagCode file text]
+
+test "graph message: two directories for one name name both requirers and the remedy" =
+  let fix = graphEntry "p5351"
+  let text =
+    "dependency `gamma` names two directories: `\{fix}/app/../alpha/../gamma1` (required by `alpha` at \{fix}/app/../alpha/medaka.toml:6) and `\{fix}/app/../beta/../gamma2` (required by `beta` at \{fix}/app/../beta/medaka.toml:6). One name means one directory per build: declare `gamma` in the root manifest \{fix}/app/medaka.toml to choose."
+  expectAll [
+    saysSo
+      "p5351/app/main_ab.mdk"
+      "R-PACKAGE-MANIFEST"
+      "\{fix}/app/../alpha/medaka.toml"
+      text,
+    saysSo
+      "p5351/app/main_ba.mdk"
+      "R-PACKAGE-MANIFEST"
+      "\{fix}/app/../alpha/medaka.toml"
+      text,
+  ]
+
+test "graph message: a name that shadows a module or directory says which and how to rename" =
+  let crypto = graphEntry "p5341a"
+  let lib = graphEntry "p5341b"
+  let bare = graphEntry "pbare"
+  let rootname = graphEntry "prootname"
+  expectAll [
+    saysSo
+      "p5341a/app/main.mdk"
+      "R-PACKAGE-MANIFEST"
+      "\{crypto}/app/medaka.toml"
+      "\{crypto}/app/medaka.toml:6: dependency `crypto` has the name of a directory `crypto` of the stdlib, so `import crypto.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"../fakecrypto\"`).",
+    saysSo
+      "pbare/app/main.mdk"
+      "R-PACKAGE-MANIFEST"
+      "\{bare}/app/medaka.toml"
+      "\{bare}/app/medaka.toml:6: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"../mylist\"`).",
+    saysSo
+      "p5341b/app/main.mdk"
+      "R-PACKAGE-MANIFEST"
+      "\{lib}/app/medaka.toml"
+      "\{lib}/app/medaka.toml:6: dependency `lib` has the name of the directory `\{lib}/app/lib` of this package, so `import lib.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"../libdep\"`).",
+    saysSo
+      "prootname/app/main_ua.mdk"
+      "R-PACKAGE-MANIFEST"
+      "\{rootname}/app/../alpha/medaka.toml"
+      "\{rootname}/app/../alpha/medaka.toml:5: dependency `util` has the name of the directory `\{rootname}/app/util` of the root package `app`, so `import util.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"../utilpkg\"`).",
+  ]
+
+test "graph message: a directory that does not exist is given as written and as resolved" =
+  let c = graphEntry "p5342c"
+  let a = graphEntry "p5342a"
+  expectAll [
+    saysSo
+      "p5342c/app/main.mdk"
+      "R-PACKAGE-MANIFEST"
+      "\{c}/app/medaka.toml"
+      "\{c}/app/medaka.toml:6: dependency `beta` names a directory that does not exist: `../nowhere` (as written), `\{c}/app/../nowhere` (resolved).",
+    saysSo
+      "p5342a/app/main.mdk"
+      "R-PACKAGE-MANIFEST"
+      "\{a}/app/medaka.toml"
+      "\{a}/app/medaka.toml:6: dependency `beta` names a directory that does not exist: `../nowhere` (as written), `\{a}/app/../nowhere` (resolved).",
+  ]
+
+test "graph message: a module the package lacks lists the package's own modules" =
+  let fall = graphEntry "pfallthrough"
+  let beta = graphEntry "p5342b"
+  expectAll [
+    saysSo
+      "pfallthrough/app/src/main.mdk"
+      "R-MODULE-LOAD"
+      "\{fall}/app/src/main.mdk"
+      "import `gamma.extra` in \{fall}/app/src/main.mdk: package `gamma` (\{fall}/app/../gamma) has no module `extra`. Its modules: `core`.",
+    saysSo
+      "p5342b/app/main.mdk"
+      "R-MODULE-LOAD"
+      "\{beta}/app/main.mdk"
+      "import `beta.nope` in \{beta}/app/main.mdk: package `beta` (\{beta}/app/../beta) has no module `nope`. Its modules: `api`.",
+  ]
+
+test "graph message: an undeclared package names its declarer, the importer and the line to add" =
+  let second = graphEntry "p5352"
+  let inherit = graphEntry "pinherit"
+  expectAll [
+    saysSo
+      "p5352/app/second.mdk"
+      "R-MODULE-LOAD"
+      "\{second}/app/second.mdk"
+      "import `gamma.core` in \{second}/app/second.mdk: `gamma` is a dependency of `alpha` (declared at \{second}/app/../alpha/medaka.toml:6); `app` does not declare it. Add `gamma = \"../gamma\"` under `[dependencies]` in \{second}/app/medaka.toml.",
+    saysSo
+      "pinherit/app/main.mdk"
+      "R-MODULE-LOAD"
+      "\{inherit}/app/../alpha/api.mdk"
+      "import `gamma.core` in \{inherit}/app/../alpha/api.mdk: `gamma` is a dependency of `app` (declared at \{inherit}/app/medaka.toml:7); `alpha` does not declare it. Add `gamma = \"../gamma\"` under `[dependencies]` in \{inherit}/app/../alpha/medaka.toml.",
+  ]
+
+test "graph message: a bare import of a package says it is a package and suggests one of its modules" =
+  saysSo
+    "pbareimport/app/main.mdk"
+    "R-MODULE-LOAD"
+    (graphEntry "pbareimport/app/main.mdk")
+    "import `gamma`: `gamma` is a package, not a module. Import one of its modules, for example `import gamma.core`."
+
+test "graph message: an import a dependency cannot see is reported at that import" =
+  let up = graphEntry "pupward"
+  let own = graphEntry "pupwardown"
+  expectAll [
+    saysSo
+      "pupward/app/main.mdk"
+      "R-MODULE-LOAD"
+      "\{up}/app/../alpha/api.mdk"
+      "import `apponly` in \{up}/app/../alpha/api.mdk: no module `apponly` in package `alpha` (\{up}/app/../alpha) or the stdlib. `alpha` declares no dependencies.",
+    saysSo
+      "pupwardown/app/main.mdk"
+      "R-MODULE-LOAD"
+      "\{own}/app/../alpha/api.mdk"
+      "import `apponly` in \{own}/app/../alpha/api.mdk: no module `apponly` in package `alpha` (\{own}/app/../alpha) or the stdlib. `alpha` declares: `gamma`, `delta`.",
+  ]
+
+-- `app` declares `gamma = "../gamma"`; the importer is `libs/alpha`, two
+-- directories below `app`'s parent, so the line it needs reads `../../gamma`.
+test "graph message: the line to add is written from the importer's own directory" =
+  let fix = graphEntry "pdepth"
+  saysSo
+    "pdepth/app/main.mdk"
+    "R-MODULE-LOAD"
+    "\{fix}/app/../libs/alpha/api.mdk"
+    "import `gamma.core` in \{fix}/app/../libs/alpha/api.mdk: `gamma` is a dependency of `app` (declared at \{fix}/app/medaka.toml:6); `alpha` does not declare it. Add `gamma = \"../../gamma\"` under `[dependencies]` in \{fix}/app/../libs/alpha/medaka.toml."
+
+test "graph message: two lines for one name in one manifest say so and ask for one" =
+  let fix = graphEntry "pduplicate"
+  saysSo
+    "pduplicate/app/main.mdk"
+    "R-PACKAGE-MANIFEST"
+    "\{fix}/app/medaka.toml"
+    "dependency `gamma` is declared twice in \{fix}/app/medaka.toml (lines 7 and 8): keep one."

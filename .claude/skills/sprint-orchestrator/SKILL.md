@@ -210,10 +210,6 @@ in doubt, serial.
    loop's step 2 freshness CHECK before each. A fix that moves a golden gets
    the same by-name bless discipline.
 
-   In Codex, apply the adapter's implementation-tier rubric to each fix packet;
-   do not inherit the reviewer's Sol tier or upgrade solely because a finding
-   is S0. Name the unresolved decision if Sol is needed.
-
    ⚠️ **A one-line fix a previous fixer already located does NOT get its own
    dispatch.** Fold it into the packet still in flight, or make it yourself.
    Dispatch a fix when it needs a build and a judgment call; do it yourself
@@ -255,8 +251,6 @@ The incidents behind this skill's rules are in `.claude/dossier/sprint.md`.
 
 - **Merge by the reported SHA**, never by branch name; verify a "landed on
   main" claim with `git merge-base --is-ancestor <sha> origin/main`.
-- **Every `gh` write is verified by readback**, never exit code — bodies,
-  labels, merges, issue filings all have silently no-opped.
 - **Never background a build you then abandon.** Edits during a build and
   `MEDAKA_STRICT=1` probes: `[B-NO-EDIT-DURING-BUILD]`, `[B-STDERR]` in AGENTS.md.
 - **Issue filing and PR writes are yours alone** — no dispatched agent

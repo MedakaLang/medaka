@@ -36,7 +36,12 @@ import json.{
   asInt as jsonAsInt,
 }
 import driver.build_cmd.{envOr, defaultMedakaRoot}
-import driver.loader.{entrySearchRoots, findProjectRootOrSelf, readDeps}
+import driver.loader.{
+  entrySearchRoots,
+  findProjectRootOrSelf,
+  moduleFileOf,
+  readDeps,
+}
 import support.path.{dirOf, baseOf, joinPath}
 import path.{normalize}
 import fs.{mkdirAll}
@@ -2459,49 +2464,24 @@ importsBack resolve file mods0 = go mods0
       Followed path _ => path == file || go ms
       _ => go ms
 
-{- | `fileOfModuleId` in `compiler/driver/loader.mdk`, which is private to it:
-   a module id maps to a path under a root by splitting on `.` and joining
-   with `/`. -}
-moduleFile : String -> String -> String
-moduleFile root m = "\{root}/\{joinWith "/" (splitOnChar '.' m)}.mdk"
-
-firstModuleFile : List String -> String -> <IO> Option String
-firstModuleFile [] _ = None
-firstModuleFile (r :: rs) m =
-  let p = moduleFile r m
-  if fileExists p then Some p else firstModuleFile rs m
-
-{- | Resolve one import the way the loader would for a module sitting in
-   `roots` (its own directory, then its project root): project-local first,
-   then the stdlib, then a `[dependencies]` root, whose module ids are the
-   dep name followed by the path under that dep's own tree. -}
+{- | Resolve one import with the loader's own resolution (`moduleFileOf`) for
+   a module sitting in `roots` (its own directory, then its project root):
+   project-local first, then a `[dependencies]` module or the stdlib, neither
+   of which is followed. -}
 resolveGateImport : String ->
   List String ->
   List (String, String) ->
   String ->
   <IO> ImportTarget
-resolveGateImport root roots deps m = match firstModuleFile roots m
+resolveGateImport root roots deps m = match moduleFileOf [] roots m
   Some p => match readFile p
     Ok src => Followed (relToRoot root p) src
     Err _ => Unresolvable
   None =>
-    if fileExists (moduleFile (joinPath root "stdlib") m)
-      || depHolds deps m then
+    if isSome (moduleFileOf deps [joinPath root "stdlib"] m) then
       Elsewhere
     else
       Unresolvable
-
-depHolds : List (String, String) -> String -> <IO> Bool
-depHolds deps m = match splitOnChar '.' m
-  seg0 :: r0 :: rs => depHoldsGo deps seg0 (joinWith "." (r0 :: rs))
-  _ => False
-
-depHoldsGo : List (String, String) -> String -> String -> <IO> Bool
-depHoldsGo xs0 seg0 sub = go xs0
-  where
-    go [] = False
-    go ((nm, dr) :: rest) =
-      if nm == seg0 && fileExists (moduleFile dr sub) then True else go rest
 
 relToRoot : String -> String -> String
 relToRoot root p =
@@ -3038,14 +3018,13 @@ explainCmdBody argv = match parseExplainArgs argv
 --      DECLARES it, transitively.  The edges come from the manifests'
 --      `[dependencies]` sections, read with the LOADER's own `readDeps`, which
 --      is the only path a cross-project import resolves through
---      (`driver/loader.mdk`: `resolveDepFile` consults declared dep names and
---      nothing else; its `findInRoots` fallback ranges only over the entry's own
---      dir, its project root, and the stdlib root).  NEVER from import names:
+--      (`driver/package_graph.mdk`: `resolveImport` reaches another package
+--      only through a declared dependency name).  NEVER from import names:
 --      an import name can coincide with a stdlib module's name, so an
 --      import-grep graph invents edges no manifest declares.  Dep VALUES are
 --      compared realpath-canonicalized rather than matched by the manifest KEY,
 --      so `parsec = "../parsec"` and `pc = "../parsec"` are ONE edge —
---      `loader.revLookupRoot` draws exactly the same line for the same reason.
+--      `package_graph.rootName` draws exactly the same line for the same reason.
 --   3. CORPUS — a gate whose `corpus` names a PROJECT reads that project's tree
 --      as its fixture corpus (`wasm/diff_gzip` -> gzip, `wasm/diff_sqlite` ->
 --      `sqlite`, both owned by `compiler`).  Those are reverse edges no manifest

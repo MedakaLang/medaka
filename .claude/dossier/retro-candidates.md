@@ -29,12 +29,6 @@ created; each had one recorded incident behind it.
 - **Grep the other arcs and docs for your issue numbers before scoping a slice**
   (`grep -rn '#<NNN>' docs/ .claude/`). First sighting: one sprint scoped a slice that was
   verbatim another arc's claimed work. Would land in: `sprint-plan` step 1. Expires: 2026-12-16.
-- **A "red on base" claim names a commit on `origin/main` (the sprint's cut SHA), never a sprint-branch
-  commit; a packet that attributes a red states the base SHA it measured against.** First sighting:
-  core-pass-pipeline, 2026-11-06, where two regressions were dismissed as red on base because the
-  "base" was a sprint commit; the review found them green at the cut `f52a37d57`. Possible form: a
-  `scripts/red_on_base.sh <gate> [sha]` that reads the base from the STATUS.md header. Would land in:
-  `sprint-packet` §4 (attribution line). Expires: 2026-12-16.
 - **A spike's "unproven / leans on" list becomes a numbered acceptance line in the implementing packet, with a
   mutant that goes red without the guard.** First sighting: alloc-size-and-kind, 2026-11-10, where the
   `S-ptrfree-design` spike left incremental-mode collection unmeasured, the implementing slice added a
@@ -72,3 +66,10 @@ created; each had one recorded incident behind it.
 
 - **A fix slice that adds a text scanner or renamer carries, in its packet, a hostile-input probe list (the token's neighbours: primed binders, the rewritten token inside strings) with a mutant that goes red without the guard.** First sighting: names-nm1-generated-names, 2026-11-25: FIX-1's first byte-literal scanner read the binder `b'` as a byte literal and the end review found it (S0). Held: relevance. One sighting, and it overlaps "A spike's unproven list becomes a numbered acceptance line", so the next retro decides whether they merge. Would land in: `sprint-packet` §4. Expires: 2026-12-22.
 - **A packet's acceptance names `medaka gate explain <file>` for each touched file and runs every gate it names whose oracles are buildable.** First sighting: names-nm1 FIX-5, 2026-11-25 (four raw readers of one file found by CI, not by the slice). Held: cost (a per-slice gate run), and one sighting. Would land in: `sprint-packet` §4. Expires: 2026-12-22.
+- **An example named in an orchestrator-written packet's acceptance line (a row, fixture or message the gate must show) is run once at the packet's base before dispatch, with its `Checked-at:` result.** First sighting: interp-v3-3-one-package, 2026-11-25: `string.join` in S-program-against-package §5 3(a) was named as a row to remove, but the call is inlined to the `stringJoin` extern; the implementer's STOP caught it. Held: relevance (the cost is one probe per example; the STOP caught it at no merge cost). It sits beside the relayed-premise rule in `sprint-plan` step 3, which covers claims, not acceptance examples. Would land in: `sprint-packet` §4. Expires: 2027-01-06.
+- **In a clone whose `.git/shallow` is shared by concurrent sessions, a sprint pins its base SHA in the STATUS header, and every diff, review range and `merge-base` use it; a resync never relies on ancestry.**
+  First sighting: packages-one-name-one-root, 2026-11-25, where another session rewrote `.git/shallow`, `merge-base HEAD gitlab/main`
+  failed, the review attributed hunks by slice report because the pinned head was parentless, and the arch ratchet could not run
+  locally. Held: relevance. It is a GitLab-interim clone problem; the explicit base SHA already worked, and [T-WORKTREE-REFS]
+  states the pin. Would land in: `sprint-orchestrator` standing rules. Expires: 2027-01-06.
+  Second sighting: names-nm2-one-file-one-module, 2026-11-26: two resyncs failed with unrelated histories until `git fetch gitlab --unshallow`, and `test/arch_ratchet.sh` refused a shallow range; the tool side is the retro's draft tool issue (SPRINT_REMOTE, unshallow before any merge-base).
