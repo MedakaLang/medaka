@@ -1086,7 +1086,7 @@ test "a dependency line is written, replaced or refused as the edit rules say" =
     (
       "e18 an escaped quote leaves the value's tail, so nothing is written",
       expectEqual
-        (Err ReaderFault)
+        (Err (TailAfterValue 2 "b\" # keep"))
         (setJson5 """
           [dependencies]
           json5 = "a\\"b" # keep
@@ -1095,7 +1095,7 @@ test "a dependency line is written, replaced or refused as the edit rules say" =
     (
       "e19 text after the quoted value is not a comment",
       expectEqual
-        (Err ReaderFault)
+        (Err (TailAfterValue 2 "junk"))
         (setJson5 """
           [dependencies]
           json5 = "../a" junk

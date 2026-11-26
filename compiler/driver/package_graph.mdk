@@ -242,12 +242,14 @@ public export data DepChange =
 -- Why nothing is written: the key has two or more lines (their line numbers);
 -- the value holds a quote, a backslash or a control character; the key is not
 -- one import segment; the reader refuses the manifest's dependency lines; or
--- the line to replace has text after its value that is not a comment.
+-- the line to replace (its number) has text after its value (that text,
+-- trimmed) that is neither blank nor a comment.
 public export data DepEditFault =
   | DuplicateKey (List Int)
   | BadValue
   | BadKey
   | ReaderFault
+  | TailAfterValue Int String
   deriving (Eq, Debug)
 
 -- The dependency `setDependencyLine` writes: its name, and its value (a path,
@@ -310,11 +312,11 @@ refusesEdit key d = match d.dlSource
 -- end, so that text is not what the file means, and the editor leaves such a
 -- manifest to the user.
 writtenOver : DepEdit -> List String -> Result DepEditFault DepEdit
-writtenOver edit ls =
-  if edit.deChange /= Unchanged && leavesTail (lineAt edit.deLine ls) then
-    Err ReaderFault
-  else
-    Ok edit
+writtenOver edit ls
+  | edit.deChange == Unchanged = Ok edit
+  | otherwise = match tailOf (lineAt edit.deLine ls)
+    Some t => Err (TailAfterValue edit.deLine t)
+    None => Ok edit
 
 -- The 1-based line [n] of [ls], or "" when there is none.
 lineAt : Int -> List String -> String
@@ -323,15 +325,14 @@ lineAt n ls = go 1 ls
     go _ [] = ""
     go i (l :: rest) = if i == n then l else go (i + 1) rest
 
--- Whether [line] has text after its value token that is neither blank nor a
--- comment.  The token is read as `depValue` reads it, so a `"` escaped by a
--- backslash ends it.
-leavesTail : String -> Bool
-leavesTail line = match valueParts line
-  None => False
-  Some (_, _, tail) =>
-    let t = Str.trimAscii tail
-    t /= "" && not (startsWith "#" t)
+-- The text of [line] after its value token, trimmed, when it is neither blank
+-- nor a comment.  The token is read as `depValue` reads it, so a `"` escaped by
+-- a backslash ends it.
+tailOf : String -> Option String
+tailOf line = do
+  (_, _, tail) <- valueParts line
+  let t = Str.trimAscii tail
+  if t /= "" && not (startsWith "#" t) then Some t else None
 
 -- The manifest with [d]'s line holding [value].  A line already holding [value]
 -- as a readable source is left as it is.

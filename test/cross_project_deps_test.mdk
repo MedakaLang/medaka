@@ -3214,8 +3214,8 @@ test "add: a name with a `'`, or a reserved word, is refused with the line to wr
     ]))
 
 -- The line to replace ends at an escaped quote the reader does not read as
--- one: its tail is not the value's, so nothing is written.  A comment after the
--- value is not a tail.
+-- one: its tail is not the value's, so nothing is written, and the refusal
+-- names the line and the tail.  A comment after the value is not a tail.
 test "add: a line whose value has a tail that is not a comment is not rewritten" = withScratchDir
   (dir =>
     let env = fetchEnv "\{dir}/cache"
@@ -3228,7 +3228,7 @@ test "add: a line whose value has a tail that is not a comment is not rewritten"
       env
       ["file://\{dir}/json5"]
       1
-      ["nothing was written"]
+      ["has text after its value (`b\" # keep`)", "run medaka add again"]
       (appManifest ++ depsSection [tailed])) (_ =>
       let kept = "json5 = \"./ok\" # keep\n"
       needs (putFiles "\{dir}/app/ok" [("x", "")]) (_ => needs (writeApp dir [
@@ -3334,3 +3334,106 @@ test "add: a rejected line's message does not advise fetching what the restored 
               (expectEqual False (contains "medaka fetch" out)),
             labelFail "manifest" (expectEqualText appManifest (appToml dir)),
           ]))))
+
+-- The tail is named as the cause whatever else the project has: an entry not
+-- fetched yet beside it neither hides the cause nor turns it into advice to
+-- fetch.
+test "add: a refused tail names the line and the tail, though an entry is not fetched" = withScratchDir
+  (dir =>
+    let unfetched =
+      "other = \"git+file://\{dir}/nowhere#0123456789012345678901234567890123456789\"\n"
+    let tailed = "json5 = \"./old\" junk\n"
+    needs (json5At dir "v") (_ => needs (writeApp dir [
+      unfetched,
+      tailed,
+    ]) (_ => match runFrom "\{dir}/app" (fetchEnv "\{dir}/cache") [
+      "add",
+      "file://\{dir}/json5",
+    ]
+      Err e => fail "could not run `medaka add`: \{e}"
+      Ok (code, out) =>
+        if code /= 1 then
+          exitFailure 1 "add" code out
+        else
+          expectAll [
+            labelFail
+              "cause"
+              (expectTextContainsAll
+                [
+                  "the line of `json5` in \{dir}/app/medaka.toml:6 has text after its value (`junk`)",
+                  "run medaka add again",
+                ]
+                out),
+            labelFail
+              "no fetch advice"
+              (expectEqual False (contains "medaka fetch" out)),
+            labelFail
+              "manifest"
+              (expectEqualText
+                (appManifest ++ depsSection [unfetched, tailed])
+                (appToml dir)),
+          ])))
+
+-- `json5`'s own dependency `q` is not in the cache when the line is written, so
+-- the first judge cannot see that `q`'s manifest is faulted (it names a stdlib
+-- module): the fill reads it, the fault is printed once, and the line is put
+-- back, with `q`'s entry left in the cache.
+test "add: a fault only the cache fill can see takes the line back" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (commitFiles
+      "\{dir}/q"
+      (packageFiles "q" (helloCore "q") [
+        "list = \"./x\"\n",
+      ])) (q => needs (commitFiles
+      "\{dir}/json5"
+      (packageFiles "json5" (helloCore "p") [
+        gitLine "q" "\{dir}/q" q,
+      ])) (_ => needs (writeApp
+      dir
+      []) (_ => match runFrom "\{dir}/app" (fetchEnv cache) [
+      "add",
+      "file://\{dir}/json5",
+    ]
+      Err e => fail "could not run `medaka add`: \{e}"
+      Ok (code, out) =>
+        if code /= 1 then
+          exitFailure 1 "add" code out
+        else
+          expectAll [
+            labelFail
+              "reason"
+              (expectTextContainsAll ["`list`", "taken back"] out),
+            labelFail
+              "printed once"
+              (expectEqual
+                1
+                (count (contains "has the name of a module") (lines out))),
+            labelFail "manifest" (expectEqualText appManifest (appToml dir)),
+            labelFail
+              "entry stays cached"
+              (expectEqual True (fileExists "\{cache}/pkg/q/\{q}/medaka.toml")),
+            lockGone dir,
+          ]))))
+
+-- A lock left in place is refused before `git` runs, and the refusal says how
+-- to remove a directory.
+test "add: a held lock is refused before any git call, naming rmdir" = withScratchDir
+  (dir => needs (shimIn dir "held") (shim =>
+    let (pathEnv, log) = shim
+    needs (json5At dir "v") (_ => needs (writeApp
+      dir
+      []) (_ => needs (spawnOut "mkdir" [appLock dir]) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      (fetchEnv "\{dir}/cache" ++ pathEnv)
+      ["file://\{dir}/json5"]
+      1
+      [
+        "another medaka add is writing \{dir}/app/medaka.toml",
+        "remove \{appLock dir} with rmdir \{appLock dir}",
+      ]
+      appManifest) (_ => thenAll (labelFail
+      "no git call"
+      (expectEqual [] (callsIn log))) (_ =>
+      labelFail "lock kept" (expectEqual True (fileExists (appLock dir))))))))))

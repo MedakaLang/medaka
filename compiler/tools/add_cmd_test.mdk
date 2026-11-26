@@ -6,7 +6,7 @@
 
 import test.{expectEach, expectEqual, expectErrContains, expectTrue}
 import string.{contains}
-import tools.add_cmd.{resolveRef, splitArg, unusable}
+import tools.add_cmd.{resolveRef, shellWord, splitArg, staleLock, unusable}
 
 sha1 : String
 sha1 = "1111111111111111111111111111111111111111"
@@ -166,6 +166,18 @@ test "a name add will not write is a quote or a reserved word" = expectEach [
   ("a quoted name, left to the editor", expectEqual None (unusable "'json5'")),
   ("an empty name, left to the editor", expectEqual None (unusable "")),
 ]
+
+test "a held lock is removed with rmdir, the path quoted when a shell would split it" = expectEach
+  [
+    (
+      "a plain path",
+      expectEqual
+        "another medaka add is writing /a/medaka.toml; if none is running, remove /a/medaka.toml.lock with rmdir /a/medaka.toml.lock"
+        (staleLock "/a/medaka.toml" "/a/medaka.toml.lock"),
+    ),
+    ("a space", expectEqual "'/a b/m.lock'" (shellWord "/a b/m.lock")),
+    ("a quote", expectEqual "'/a'\\''b'" (shellWord "/a'b")),
+  ]
 
 refs : List (String, String)
 refs = [
