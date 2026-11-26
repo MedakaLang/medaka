@@ -1,0 +1,6 @@
+-- L10(a,b), L5: the hub `lib.h` declares its own interface method `pick` and
+-- re-exports the value `pick` of `lib.d`; the own method settles the carried
+-- value, so `H.pick 5` is the method's 3005 on every verb
+import lib.h as H
+
+main = println (H.pick 5)

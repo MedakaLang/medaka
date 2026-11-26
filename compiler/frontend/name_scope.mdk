@@ -1,8 +1,10 @@
--- The binding of every bare lowercase name in one module, by scope alone: the
--- module's own top level, its explicit imports, its wildcard imports and the
--- prelude, innermost first (docs/spec/SHADOW-SEMANTICS.md, clauses L2 to L4).
--- No type, impl, constraint or syntactic position takes part, so the answer
--- needs nothing above the frontend.  Local binders (rung 1) belong to the
+-- The binding of every value-namespace name one module writes, bare or
+-- alias-qualified, by scope alone.  A bare name is answered by the module's own
+-- top level, its explicit imports, its wildcard imports and the prelude,
+-- innermost first (docs/spec/SHADOW-SEMANTICS.md, clauses L2 to L4); an
+-- alias-qualified spelling `A.n` by the export surfaces of every import aliased
+-- `A` (L10).  No type, impl, constraint or syntactic position takes part, so the
+-- answer needs nothing above the frontend.  Local binders (rung 1) belong to the
 -- consumer's own walk and are not represented here.
 --
 -- A declaration is identified by its declaring module and the name it is
@@ -32,14 +34,18 @@ import frontend.visibility.{
 }
 import list.{last}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
-import support.util.{dedup, listLen, orElseOpt, reverseL}
+import support.util.{dedup, listLen, orElseOpt, reverseL, splitOnChar}
 
--- The rungs a module-level binding can come from, innermost first.
+-- The rungs a module-level binding can come from, innermost first, and the
+-- source of an alias-qualified binding.
 public export data NameRung =
   | RungOwn
   | RungExplicit
   | RungWild
   | RungPrelude
+  -- Not a ladder rung: a dotted spelling `A.n` is never bare, nothing shadows
+  -- it, and only the surfaces of the imports aliased `A` answer it (L10).
+  | RungQualified
   deriving (Eq, Debug)
 
 -- A declaration by (declaring module, declared name), as a value or as an
@@ -50,8 +56,8 @@ public export data NameTarget =
   | TargetMethod String String
   deriving (Eq, Debug)
 
--- What a bare name denotes: the one declaration of the innermost rung that
--- binds it, or every distinct declaration that rung binds it to.
+-- What a name denotes: the one declaration of the innermost rung that binds
+-- it, or every distinct declaration that rung binds it to.
 public export data NameBinding =
   | Bound NameRung NameTarget
   | Ambiguous NameRung (List NameTarget)
@@ -90,11 +96,22 @@ public export data NameCollision = NameCollision {
 -- `scBound` holds rungs 2 to 4; `scPrelude` holds the prelude bindings prepared
 -- for this scope. `scImporters` holds, for a name an import answers, the importing
 -- module of each declaration that rung binds it to, in import order.
+-- `scAliases` holds, for each module alias, the surface of every import under
+-- it, in import order; a dotted spelling is answered from it when asked, so a
+-- scope whose consumer asks for none pays only for the table.
 export data NameScope = NameScope {
   scBound : OrdMap NameBinding,
   scImporters : OrdMap (List String),
   scCollisions : List NameCollision,
   scPrelude : OrdMap NameBinding,
+  scAliases : OrdMap (List AliasSurface),
+}
+
+-- The value declarations of one import under a module alias, by exported name,
+-- with the module it names.
+data AliasSurface = AliasSurface {
+  asModule : String,
+  asDecls : OrdMap (List ValueDecl),
 }
 
 -- One name an import binds, with the declarations it denotes there.
@@ -108,7 +125,7 @@ data ImportBind = ImportBind {
 
 -- A declaration an import brings, with the importing module.  Built with record
 -- syntax and read with `.field`: eval represents positional and record
--- construction differently, so one form per type (#4923).
+-- construction differently, so one form per type.
 data Brought = Brought { brTarget : NameTarget, brModule : String }
 
 -- A name an import rung binds, with the declarations it denotes there.
@@ -152,6 +169,7 @@ nameScopeWith prelude prog surfaces =
     scImporters = importers,
     scCollisions = ownClashes ++ importClashes bound binds,
     scPrelude = prelude.pnBindings,
+    scAliases = fold insertAlias omEmpty surfaces,
   }
 
 -- The collisions among the module's own declarations alone: `nameScopeOf`'s
@@ -167,21 +185,54 @@ bareBinding scope n = match omLookup n scope.scBound
   Some b => Some b
   None => omLookup n scope.scPrelude
 
+-- The binding of the alias-qualified spelling [q], written `A.n` as the
+-- occurrence holds it: every distinct declaration the surfaces of the imports
+-- aliased `A` bind `n` to, or `None` when none binds it.
+export
+qualifiedBinding : NameScope -> String -> Option NameBinding
+qualifiedBinding scope q = match qualifiedBrought scope q
+  [] => None
+  ts => Some (rungBinding RungQualified ts)
+
+-- The binding of [spelling] as an occurrence holds it, bare or dotted.  A bare
+-- name and a dotted spelling never share a key, so at most one of the two
+-- answers.
+export
+occurrenceBinding : NameScope -> String -> Option NameBinding
+occurrenceBinding scope spelling = match bareBinding scope spelling
+  Some b => Some b
+  None => qualifiedBinding scope spelling
+
 -- Every collision in the module, the duplicate declarations first and then the
 -- explicit imports of an own name, each in source order.
 export
 scopeCollisions : NameScope -> List NameCollision
 scopeCollisions scope = scope.scCollisions
 
--- The importing module of each declaration bare [n] denotes, in import order,
--- when an import answers it; empty when the module or the prelude does.
+-- The importing module of each declaration [n] denotes, in import order, when
+-- an import answers it; empty when the module or the prelude does.  For a
+-- dotted spelling `A.n` it is every import aliased `A` whose surface binds `n`,
+-- once each.
 export
 bindingImporters : NameScope -> String -> List String
 bindingImporters scope n = match omLookup n scope.scBound
   Some (Bound RungOwn _) => []
   Some (Ambiguous RungOwn _) => []
   Some _ => optionOr [] (omLookup n scope.scImporters)
-  None => []
+  None => qualifiedImporters scope n
+
+-- The module of each import under the alias of [q] whose surface binds its
+-- name, in import order, without repeats.
+qualifiedImporters : NameScope -> String -> List String
+qualifiedImporters scope q = match splitOnChar '.' q
+  [a, n] =>
+    dedup
+      (map
+        (s => s.asModule)
+        (filter
+          (s => omHasKey n s.asDecls)
+          (optionOr [] (omLookup a scope.scAliases))))
+  _ => []
 
 -- ── rung 2: the module's own declarations ──────────────────────────────────
 
@@ -286,6 +337,7 @@ methodBinder nameLoc (IfaceMethod m _ _ loc) = Binder {
 surfaceBinds : ImportedSurface -> List ImportBind
 surfaceBinds (ImportedSurface (DAttrib _ d) exp) =
   surfaceBinds (ImportedSurface d exp)
+surfaceBinds (ImportedSurface (DUse _ (UseAlias _ _) _) _) = []
 surfaceBinds (ImportedSurface (DUse _ path useLoc) exp) =
   let decls = valueDeclsByName exp
   let mid = useModId path
@@ -339,27 +391,24 @@ rungTargets rung binds =
 addBind : (OrdMap (List Brought), List String) ->
   ImportBind ->
   (OrdMap (List Brought), List String)
-addBind (m, order) b =
-  let fresh known =
-    filter (t => not (any (p => p.brTarget == t) known)) b.ibTargets
-  match omLookup b.ibName m
-    Some known => (
-      omInsert
-        b.ibName
-        (known
-          ++ map
-            (t => Brought { brTarget = t, brModule = b.ibModule })
-            (fresh known))
-        m,
-      order,
-    )
-    None => (
-      omInsert
-        b.ibName
-        (map (t => Brought { brTarget = t, brModule = b.ibModule }) (fresh []))
-        m,
-      b.ibName :: order,
-    )
+addBind (m, order) b = match omLookup b.ibName m
+  Some known => (
+    omInsert b.ibName (bringNew known b.ibModule b.ibTargets) m,
+    order,
+  )
+  None => (
+    omInsert b.ibName (bringNew [] b.ibModule b.ibTargets) m,
+    b.ibName :: order,
+  )
+
+-- [known] followed by each of [ts] that it does not already hold, brought by
+-- [mid].
+bringNew : List Brought -> String -> List NameTarget -> List Brought
+bringNew known mid ts =
+  known
+    ++ map
+      (t => Brought { brTarget = t, brModule = mid })
+      (filter (t => not (any (p => p.brTarget == t) known)) ts)
 
 targetsOf : String -> OrdMap (List Brought) -> List Brought
 targetsOf n m = optionOr [] (omLookup n m)
@@ -393,6 +442,39 @@ ownClash b own t = NameCollision {
   ncRungs = (RungOwn, RungExplicit),
   ncLoc = Some b.ibLoc,
 }
+
+-- ── alias-qualified spellings ──────────────────────────────────────────────
+
+-- [m] with the surface of [s] appended under its alias, if [s] is an alias
+-- import.
+insertAlias : OrdMap (List AliasSurface) ->
+  ImportedSurface ->
+  OrdMap (List AliasSurface)
+insertAlias m (ImportedSurface (DAttrib _ d) exp) =
+  insertAlias m (ImportedSurface d exp)
+insertAlias m (ImportedSurface (DUse _ (path@(UseAlias _ a)) _) exp) =
+  let surface = AliasSurface {
+    asModule = useModId path,
+    asDecls = valueDeclsByName exp,
+  }
+  omInsert a (optionOr [] (omLookup a m) ++ [surface]) m
+insertAlias m _ = m
+
+-- Every distinct declaration the surfaces under the alias of [q] bind its name
+-- to, each with the module of the first import that brought it.  An alias is
+-- one identifier and a value name has no dot, so [q] splits at its one dot.
+qualifiedBrought : NameScope -> String -> List Brought
+qualifiedBrought scope q = match splitOnChar '.' q
+  [a, n] =>
+    fold
+      (known s =>
+        bringNew
+          known
+          s.asModule
+          (map classify (optionOr [] (omLookup n s.asDecls))))
+      []
+      (optionOr [] (omLookup a scope.scAliases))
+  _ => []
 
 -- ── rung 5: the prelude ────────────────────────────────────────────────────
 

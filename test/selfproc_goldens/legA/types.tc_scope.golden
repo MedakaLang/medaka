@@ -7,21 +7,25 @@ aliasDictNamesOfDecl : (String -> List (String, (String, String))) -> Map String
 aliasDictNamesOfPath : (String -> List (String, (String, String))) -> Map String Unit -> List (String, List Decl) -> String -> UsePath -> List String
 aliasDictNamesOfUnit : (String -> List (String, (String, String))) -> Map String Unit -> List (String, List Decl) -> List Decl -> List String
 aliasEntriesFor : (String -> List (String, (String, String))) -> String -> UsePath -> List ((String, String), a) -> List (String, a)
-aliasMethodKeyApply : ModuleCtx -> Map String (List (String, String, String, Ident, Loc)) -> List String -> Map String (IfaceRef, List String, Ty, List (String, List Kind)) -> Map String (IfaceRef, List String, Ty, List (String, List Kind))
-aliasMethodKeyCands : GraphCtx -> List Decl -> List (String, String, String, Ident, Loc)
+aliasKeyIn : GraphCtx -> String -> String -> AliasKeyBinding
+aliasMethodKeyApply : ModuleCtx -> String -> Map String (List (String, String, String, Ident, Loc)) -> List String -> Map String (IfaceRef, List String, Ty, List (String, List Kind)) -> Map String (IfaceRef, List String, Ty, List (String, List Kind))
+aliasMethodKeyCands : GraphCtx -> String -> List Decl -> List (String, String, String, Ident, Loc)
 aliasMethodKeyEntry : ModuleCtx -> String -> List (String, String, String, Ident, Loc) -> Map String (IfaceRef, List String, Ty, List (String, List Kind)) -> Map String (IfaceRef, List String, Ty, List (String, List Kind))
 aliasMethodKeyGroup : List (String, String, String, Ident, Loc) -> Map String (List (String, String, String, Ident, Loc)) -> Map String (List (String, String, String, Ident, Loc))
 aliasMethodKeyRows : String -> String -> Loc -> List (String, Ident) -> List (String, String, String, Ident, Loc)
 aliasMethodKeysFor : GraphCtx -> String -> String -> Loc -> List (String, String, String, Ident, Loc)
 aliasMethodNames : List Decl -> List String -> List String
-aliasMethodSpellings : GraphCtx -> List Decl -> List (String, String)
-aliasQualifiedMethodEntries : ModuleCtx -> List Decl -> Map String (IfaceRef, List String, Ty, List (String, List Kind)) -> Map String (IfaceRef, List String, Ty, List (String, List Kind))
+aliasMethodSpellings : GraphCtx -> String -> List Decl -> List (String, String)
+aliasQualifiedMethodEntries : ModuleCtx -> String -> List Decl -> Map String (IfaceRef, List String, Ty, List (String, List Kind)) -> Map String (IfaceRef, List String, Ty, List (String, List Kind))
 aliasRowIdents : List (String, String, String, Ident, Loc) -> List Ident -> List Ident
+aliasRowKept : AliasKeyBinding -> (String, String, String, Ident, Loc) -> Bool
 aliasRowKey : (String, String, String, Ident, Loc) -> String
 aliasRowLastLoc : List (String, String, String, Ident, Loc) -> Option Loc
 aliasRowMethodOf : List (String, String, String, Ident, Loc) -> String
 aliasRowModule : (String, String, String, Ident, Loc) -> String
 aliasRowSpelling : (String, String, String, Ident, Loc) -> (String, String)
+aliasRowsInScope : GraphCtx -> String -> List (String, String, String, Ident, Loc) -> List (String, String, String, Ident, Loc)
+aliasUseBinding : ModuleCtx -> String -> AliasKeyBinding
 aliasWitnessesMethod : GraphCtx -> List AliasSite -> String -> Ident -> Bool
 ambiguousAdmitted : Map String Unit -> UsePath -> List (String, List String) -> List (String, List String)
 annotateImportedMethodRows : TcEnv -> List String -> Map String Unit -> Registry MethodSchemeRow -> TcEnv
@@ -42,6 +46,7 @@ dispatchIdxScoped : ModuleCtx -> String -> List ((IfaceRef, String), Int) -> Opt
 exportsCtorIdentFor : String -> Ident -> List (String, String, Ident) -> Bool
 exportsIdentFor : String -> Ident -> List (String, Ident) -> Bool
 graphAliasEntry : String -> List ((String, String), a) -> (String, (String, String)) -> List (String, a)
+identModule : Ident -> String
 ieImplExistsForHead : ModuleCtx -> ImplEnv -> String -> HeadKey -> Bool
 ifaceSortKey : IfaceRef -> String
 importFormRows : UsePath -> List (String, a) -> List (String, a)
@@ -60,6 +65,7 @@ memberAliasCands : GraphCtx -> List Decl -> List (String, String, String, Ident,
 memberAliasEntry : String -> List ((String, String), a) -> UseMember -> List (String, a)
 memberAliasKeys : GraphCtx -> UsePath -> Loc -> List (String, String, String, Ident, Loc)
 memberAliasMethodKeys : GraphCtx -> String -> Loc -> UseMember -> List (String, String, String, Ident, Loc)
+memberAliasSpellings : GraphCtx -> String -> List Decl -> List (String, String)
 memberBindsCtorName : String -> String -> UseMember -> Bool
 memberDictName : Map String Unit -> UseMember -> List String
 memberSchemeOblEntry : String -> List ((String, String), List VecObl) -> UseMember -> List (String, List VecObl)
@@ -89,9 +95,11 @@ overrideScopedCtors : List Decl -> Map String (List (Ident, String, Scheme)) -> 
 overrideScopedRecords : ModuleCtx -> List Decl -> Map String (List (Ident, String, RecordInfo)) -> List String -> Unit
 ownMethodIdent : List Decl -> String -> Option Ident
 pushAmbiguousImports : ModuleCtx -> String -> Loc -> List (String, List String) -> Unit
+qualifiedAliasSpellings : GraphCtx -> String -> List Decl -> List (String, String)
 recordCandImported : GraphCtx -> List Decl -> String -> (Ident, String, RecordInfo) -> Bool
 reportAmbiguousImport : ModuleCtx -> Map String Unit -> String -> UsePath -> Loc -> Unit
 reportAmbiguousImportsIn : ModuleCtx -> Map String Unit -> List Decl -> Unit
+reportMixedAliasUse : ModuleCtx -> String -> Unit
 resolveMemberRows : (String, String) -> List (String, a) -> List (String, a)
 schemeOblEntriesFor : String -> UsePath -> List ((String, String), List VecObl) -> List (String, List VecObl)
 scopedCtorEntry : GraphCtx -> List Decl -> String -> List (Ident, String, Scheme) -> Option Scheme

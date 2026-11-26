@@ -115,6 +115,36 @@ rejectedFixtures = [
   ("rej/nodoc.mdk", "import ib.{V(..), f}\n\nexport\ng : Int\ng = 1\n"),
 ]
 
+-- `c` declares the method `pick`, `d` the value `pick`, and `h` re-exports both,
+-- so its surface binds `pick` to a method and a value (SHADOW-SEMANTICS L10(a)).
+-- Each entry reaches `pick` through an alias on a door that runs no resolve: an
+-- exempt test module, a doctest, and a test sibling outside a project test dir.
+mixedAliasFixtures : List (String, String)
+mixedAliasFixtures = [
+  (
+    "mixed/c.mdk",
+    "export interface Pick a where\n  pick : a -> Int\n\nexport impl Pick Int where\n  pick n = n + 1000\n",
+  ),
+  ("mixed/d.mdk", "export\npick : Int -> Int\npick n = n + 700\n"),
+  ("mixed/h.mdk", "export import c.*\nexport import d.*\n"),
+  (
+    "mixed/exempt.mdk",
+    "import h as H\nimport test.{expectEqual}\n\ntest \"mixed alias\" = expectEqual 1005 (H.pick 5)\n",
+  ),
+  (
+    "mixed/unwritten.mdk",
+    "import h as H\nimport test.{expectEqual}\n\ntest \"mixed alias unwritten\" = expectEqual 2 (1 + 1)\n",
+  ),
+  (
+    "mixed/doc.mdk",
+    "import h as M\n\n-- > M.pick 5\n-- 1005\nexport\ng : Int -> Int\ng n = n\n",
+  ),
+  (
+    "mixed/h_test.mdk",
+    "import h as S\nimport test.{expectEqual}\n\ntest \"sibling mixed alias\" = expectEqual 1005 (S.pick 5)\n",
+  ),
+]
+
 -- Writes each (relative name, text) pair under dir, creating its parent directory
 -- first, and stops at the first failed step.
 writeFixtures : String ->
@@ -536,4 +566,40 @@ test "medaka test agrees with medaka check on an import-bearing module: cell t, 
       ),
       ("control: medaka check rejects the cell a fixture", control dir),
     ],
+  ])
+
+test "L10(b): a door that runs no resolve reports a use of a key bound to a method and a value at the occurrence" = inTree
+  mixedAliasFixtures
+  (dir => expectEach [
+    (
+      "an exempt test module",
+      gateCase
+        "\{dir}/mixed/exempt.mdk"
+        []
+        1
+        ["could not build", "ambiguous occurrence: `H.pick`"]
+        ["E-PANIC"],
+    ),
+    (
+      "a native doctest",
+      gateCase
+        "\{dir}/mixed/doc.mdk"
+        []
+        1
+        ["could not build", "ambiguous occurrence: `M.pick`"]
+        ["E-PANIC"],
+    ),
+    (
+      "a test sibling outside a project test dir",
+      gateCase
+        "\{dir}/mixed/h_test.mdk"
+        []
+        1
+        ["could not build", "ambiguous occurrence: `S.pick`"]
+        ["E-PANIC"],
+    ),
+    (
+      "the control: the key unwritten is accepted",
+      runCase "\{dir}/mixed/unwritten.mdk" [] 0 ["1/1 passed"],
+    ),
   ])

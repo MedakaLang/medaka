@@ -1,0 +1,5 @@
+-- L10(a,b), L2 rung 2: the i91 hub with its two export lines swapped; the order
+-- takes no part, so `H.pick 5` is 17 on every verb
+import lib.h as H
+
+main = println (H.pick 5)

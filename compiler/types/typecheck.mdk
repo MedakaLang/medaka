@@ -362,12 +362,10 @@ import types.tc_diag_text.{
 }
 import types.tc_scope.{
   aliasMethodNames,
-  aliasRowSpelling,
   importFormRows,
-  memberAliasCands,
-  moduleAliasKeys,
+  memberAliasSpellings,
+  qualifiedAliasSpellings,
   seedExplicitOverWild,
-  useKeyCands,
 }
 import types.tc_unify.{
   openScope,
@@ -1275,8 +1273,8 @@ resolveAliasMethodSpellings : GraphCtx ->
   (String, List Decl) ->
   (String, List Decl)
 resolveAliasMethodSpellings gctx (mid, prog) =
-  let qualified = map aliasRowSpelling (useKeyCands (moduleAliasKeys gctx) prog)
-  let members = map aliasRowSpelling (memberAliasCands gctx prog)
+  let qualified = qualifiedAliasSpellings gctx mid prog
+  let members = memberAliasSpellings gctx mid prog
   match (qualified, members)
     ([], []) => (mid, prog)
     _ => (

@@ -1,5 +1,5 @@
 -- L3: `lib.hub3` names `foo` in a member list over `lib.hub2`, which carries two
--- distinct declarations of it, so naming it is rejected at that member on every verb
+-- distinct declarations of it, so the occurrence `H.foo` is rejected on every verb
 import lib.hub3 as H
 
 main = println (H.foo 1)

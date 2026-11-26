@@ -1,0 +1,6 @@
+-- The hub `h` declares its own constrained value `pick` (`Num a =>`) and
+-- re-exports the method `pick` of `c`; the own value settles the carried method
+-- (SHADOW-SEMANTICS L10(a,b), L5), so `H.pick 5` is 5 + 12 = 17 on every engine.
+import qualified_own_constrained_value_over_value.h as H
+
+main = println (H.pick 5)

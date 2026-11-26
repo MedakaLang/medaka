@@ -1,0 +1,6 @@
+-- L10(b), L3: two wildcard hops reach the one declaration `pick` of `lib.d`
+-- twice (through `lib.d.*` and `lib.d2.*`); one declaration by two paths is one
+-- binding, so `H.pick 5` is 705 on every verb
+import lib.h2 as H
+
+main = println (H.pick 5)

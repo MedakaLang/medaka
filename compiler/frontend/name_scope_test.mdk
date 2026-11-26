@@ -1,9 +1,10 @@
 -- Sibling test module for `compiler/frontend/name_scope.mdk` ([P-TEST-SIBLING]).
 --
 -- Each row builds the export surfaces of a few small modules, scopes a main
--- module against them and reads `bareBinding` or `scopeCollisions`.  The
--- expected answers are the ladder's clauses (docs/spec/SHADOW-SEMANTICS.md,
--- L2 to L5) and the classes of its decision table, section 3.
+-- module against them and reads `bareBinding`, `qualifiedBinding` or
+-- `scopeCollisions`.  The expected answers are the ladder's clauses
+-- (docs/spec/SHADOW-SEMANTICS.md, L2 to L5), the qualified clause L10 and the
+-- classes of its decision table, section 3.
 
 import test.{expectEach, expectEqual}
 import frontend.ast.{Decl(..), Loc(..), Ns(..)}
@@ -22,6 +23,7 @@ import frontend.name_scope.{
   nameScopeWith,
   ownCollisions,
   preludeNamesOf,
+  qualifiedBinding,
   scopeCollisions,
 }
 import frontend.parser.{parseLocated}
@@ -623,5 +625,160 @@ test "a scope against prebuilt prelude tables is the scope nameScopeOf builds" =
     (
       "prelude method",
       expectEqual (bareBinding direct "length") (bareBinding shared "length"),
+    ),
+  ]
+
+-- ── L10: alias-qualified spellings ─────────────────────────────────────────
+
+reA : String
+reA = """
+export import a.*
+"""
+
+valueSz : String
+valueSz = """
+export
+sz : Int -> Int
+sz n = n
+"""
+
+test "L10(b): `A.n` is answered by the surfaces of every import aliased `A`" =
+  let mods = [("a", valueA), ("b", valueB), ("ra", reA)]
+  let two = scopeOf mods """
+import a as A
+import b as A
+main = 0
+"""
+  let samePaths = scopeOf mods """
+import a as A
+import ra as A
+main = 0
+"""
+  let three =
+    scopeOf mods """
+import a as A
+import ra as A
+import b as A
+main = 0
+"""
+  expectEach [
+    (
+      "two surfaces, distinct declarations",
+      expectEqual
+        (Some
+          (Ambiguous RungQualified [
+            TargetValue "a" "foo",
+            TargetValue "b" "foo",
+          ]))
+        (qualifiedBinding two "A.foo"),
+    ),
+    (
+      "importers of a dotted spelling",
+      expectEqual ["a", "b"] (bindingImporters two "A.foo"),
+    ),
+    (
+      "a name one surface binds",
+      expectEqual
+        (Some (Bound RungQualified (TargetValue "b" "bar")))
+        (qualifiedBinding two "A.bar"),
+    ),
+    (
+      "two surfaces, one declaration by two paths",
+      expectEqual
+        (Some (Bound RungQualified (TargetValue "a" "foo")))
+        (qualifiedBinding samePaths "A.foo"),
+    ),
+    (
+      "three imports under one alias",
+      expectEqual
+        (Some
+          (Ambiguous RungQualified [
+            TargetValue "a" "foo",
+            TargetValue "b" "foo",
+          ]))
+        (qualifiedBinding three "A.foo"),
+    ),
+    (
+      "importers of a dotted spelling: every import that binds it, one carrying a declaration another brought first",
+      expectEqual ["a", "ra", "b"] (bindingImporters three "A.foo"),
+    ),
+    (
+      "a name no surface binds",
+      expectEqual None (qualifiedBinding two "A.zap"),
+    ),
+    ("another alias", expectEqual None (qualifiedBinding two "B.foo")),
+    ("no bare binding", expectEqual None (bareBinding two "foo")),
+  ]
+
+test "L10(b), L5: a qualified method row is a method target" =
+  let hub = """
+export import vsz.*
+export import m.*
+"""
+  let mods = [("m", sizedIfc), ("vsz", valueSz), ("hub", hub)]
+  let method = scopeOf mods """
+import m as A
+main = 0
+"""
+  let carried = scopeOf mods """
+import hub as H
+main = 0
+"""
+  expectEach [
+    (
+      "a method module",
+      expectEqual
+        (Some (Bound RungQualified (TargetMethod "m" "sz")))
+        (qualifiedBinding method "A.sz"),
+    ),
+    (
+      "a hub carrying a value and a method",
+      expectEqual
+        (Some
+          (Ambiguous RungQualified [
+            TargetValue "vsz" "sz",
+            TargetMethod "m" "sz",
+          ]))
+        (qualifiedBinding carried "H.sz"),
+    ),
+    (
+      "both through the hub, one import",
+      expectEqual ["hub"] (bindingImporters carried "H.sz"),
+    ),
+  ]
+
+test "L10(a): a module's own value settles a carried method on its surface" =
+  let own = """
+export import m.*
+export
+sz : Int -> Int
+sz n = n
+"""
+  let scope =
+    scopeOf [("m", sizedIfc), ("own", own)] """
+import own as H
+main = 0
+"""
+  expectEqual
+    (Some (Bound RungQualified (TargetValue "own" "sz")))
+    (qualifiedBinding scope "H.sz")
+
+test "L8, L10(b): `import core as C` answers from the prelude's surface" =
+  let scope = scopeOf [] """
+import core as C
+main = 0
+"""
+  expectEach [
+    (
+      "a value",
+      expectEqual
+        (Some (Bound RungQualified (TargetValue "core" "optionOr")))
+        (qualifiedBinding scope "C.optionOr"),
+    ),
+    (
+      "a method",
+      expectEqual
+        (Some (Bound RungQualified (TargetMethod "core" "filter")))
+        (qualifiedBinding scope "C.filter"),
     ),
   ]

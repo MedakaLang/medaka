@@ -1,0 +1,5 @@
+-- L10(b), L8: `import core as C` reads the prelude's surface; `C.fst` names one
+-- declaration, so the occurrence is not ambiguous and prints 1 on every verb
+import core as C
+
+main = println (C.fst (1, 2))
