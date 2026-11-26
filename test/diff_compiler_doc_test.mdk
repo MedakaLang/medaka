@@ -15,7 +15,7 @@ import compiler_cli_test_support.{fixtureStems}
 import string.{lines, startsWith, endsWith, replaceAll, split, join}
 import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
 import test.{
-  Expectation, expectAll, expectEach, expectGolden, expectAtLeast,
+  Expectation, expectAll, expectEach, expectEqual, expectGolden, expectAtLeast,
   expectSatisfies, expectTextContainsAll, fail, pass
 }
 
@@ -225,6 +225,46 @@ test "medaka doc: library mode refuses a duplicate module basename" = withScratc
       else match readFile "\{base}/out/samename.md"
         Ok _ => fail "duplicate basename wrote samename.md before refusing"
         Err _ => pass)
+
+-- A `*_test.mdk` target holds a module's tests, not library surface: it gets no
+-- page, no index section and no inventory row, while its sibling does.
+-- `base` is the caller's own directory (withScratchDir).
+testTargetRun : String ->
+  <Exec, IO, FileRead> Result String (Int, String, String)
+testTargetRun base = do
+  a <- readFile "\{libFix ()}/alpha.mdk"
+  _ <- mkdirAll "\{base}/out"
+  _ <- writeFile "\{base}/probe_test.mdk" a
+  res <- boundedVerb (medakaBin ()) [
+    "doc",
+    "--out",
+    "\{base}/out",
+    "\{libFix ()}/alpha.mdk",
+    "\{base}/probe_test.mdk",
+  ]
+  Ok res
+
+testTargetChecks : String -> <FileRead> Expectation
+testTargetChecks out = match readFile "\{out}/index.md"
+  Err e => fail "library mode wrote no index.md: \{e}"
+  Ok index => match readFile "\{out}/inventory.json"
+    Err e => fail "library mode wrote no inventory.json: \{e}"
+    Ok inventory => expectAll [
+      expectEqual True (present (pageOf out "alpha.md")),
+      expectEqual False (present (pageOf out "probe_test.md")),
+      expectEqual True (hasSubstr "\"module\":\"alpha\"" inventory),
+      expectEqual False (hasSubstr "probe_test" inventory),
+      expectEqual False (hasSubstr "probe_test" index),
+    ]
+
+test "medaka doc: library mode writes no page or inventory row for a *_test.mdk target" = withScratchDir
+  (base => match testTargetRun base
+    Err e => fail "could not stage the test-sibling probe: \{e}"
+    Ok (code, out, err) =>
+      if code /= 0 then
+        fail "library-mode doc exited \{intToString code}: \{out}\{err}"
+      else
+        testTargetChecks "\{base}/out")
 
 -- ── rendered examples and layout (direct property checks) ──────────────────
 

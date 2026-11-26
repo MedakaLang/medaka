@@ -1,5 +1,5 @@
 # META
-source_lines=1830
+source_lines=1849
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doc.mdk — the native `medaka doc` documentation extractor.
@@ -1167,7 +1167,7 @@ renderMarkdown moduleName header entries =
   let headerProse = renderDocProse header
   let headerBlock = if headerProse == "" then "" else headerProse ++ "\n\n"
   let sectioned = anyDoc isSection entries
-  let main = filterDoc (e => not (isListedImpl e)) entries
+  let main = mainRun entries
   let tbl = pageAnchors moduleName entries
   stringConcat
     (titleBlock
@@ -1186,6 +1186,25 @@ primitiveLayerBanner moduleName
   | preludeOnlyModule moduleName =
     "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpper`, `string.toFloat`), and reach for a name on this\n> page only when no library module covers it.\n\n"
   | otherwise = ""
+
+-- The entries the page renders before its closing "Instances" section: every
+-- entry that is not a listed impl, minus each section heading with no
+-- rendered entry under it before the next section or the end of the run.
+-- `renderMarkdown` and `pageAnchors` both take this run, so a dropped
+-- heading has no anchor row either.
+mainRun : List DocEntry -> List DocEntry
+mainRun entries =
+  dropEmptySections (filterDoc (e => not (isListedImpl e)) entries)
+
+dropEmptySections : List DocEntry -> List DocEntry
+dropEmptySections [] = []
+dropEmptySections (e :: rest)
+  | isSection e && not (startsEntry rest) = dropEmptySections rest
+  | otherwise = e :: dropEmptySections rest
+
+startsEntry : List DocEntry -> Bool
+startsEntry [] = False
+startsEntry (e :: _) = not (isSection e)
 
 isSection : DocEntry -> Bool
 isSection (DocEntry _ _ _ _ KSection _) = True
@@ -1660,7 +1679,7 @@ pageAnchors moduleName entries =
   let listed = filterDoc isListedImpl entries
   let orphans = filterDoc (e => not (hasTypeEntry entries e)) listed
   let documented = filterDoc (e => entryDoc e /= "") listed
-  let main = filterDoc (e => not (isListedImpl e)) entries
+  let main = mainRun entries
   let hasInstances = not (isNilDoc orphans) || not (isNilDoc documented)
   let instHead = if hasInstances then [("Instances", 0 - 1, "h")] else []
   let rows =
@@ -2118,9 +2137,17 @@ docSchemesFor runtimeSrc coreSrc filename roots _rawUser =
 (DTypeSig false "collectHeaderLines" (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "CommentRow")))))
 (DFunDef false "collectHeaderLines" ((PVar "tbl") (PVar "line")) (EMatch (EApp (EApp (EVar "lookupLineLast") (EVar "tbl")) (EVar "line")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "t") (PVar "b"))) () (EBinOp "::" (ETuple (EVar "line") (EVar "t") (EVar "b")) (EApp (EApp (EVar "collectHeaderLines") (EVar "tbl")) (EBinOp "+" (EVar "line") (ELit (LInt 1))))))))
 (DTypeSig false "renderMarkdown" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyCon "String")))))
-(DFunDef false "renderMarkdown" ((PVar "moduleName") (PVar "header") (PVar "entries")) (EBlock (DoLet false false (PVar "titleBlock") (EBinOp "++" (EBinOp "++" (ELit (LString "# ")) (EVar "moduleName")) (ELit (LString "\n\n")))) (DoLet false false (PVar "headerProse") (EApp (EVar "renderDocProse") (EVar "header"))) (DoLet false false (PVar "headerBlock") (EIf (EBinOp "==" (EVar "headerProse") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "headerProse") (ELit (LString "\n\n"))))) (DoLet false false (PVar "sectioned") (EApp (EApp (EVar "anyDoc") (EVar "isSection")) (EVar "entries"))) (DoLet false false (PVar "main") (EApp (EApp (EVar "filterDoc") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isListedImpl") (EVar "e"))))) (EVar "entries"))) (DoLet false false (PVar "tbl") (EApp (EApp (EVar "pageAnchors") (EVar "moduleName")) (EVar "entries"))) (DoExpr (EApp (EVar "stringConcat") (EBinOp "::" (EVar "titleBlock") (EBinOp "::" (EApp (EVar "primitiveLayerBanner") (EVar "moduleName")) (EBinOp "::" (EVar "headerBlock") (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "renderEntry") (EVar "sectioned")) (EVar "tbl")) (EVar "entries"))) (EVar "main")) (EListLit (EApp (EApp (EVar "renderInstancesSection") (EVar "tbl")) (EVar "entries")))))))))))
+(DFunDef false "renderMarkdown" ((PVar "moduleName") (PVar "header") (PVar "entries")) (EBlock (DoLet false false (PVar "titleBlock") (EBinOp "++" (EBinOp "++" (ELit (LString "# ")) (EVar "moduleName")) (ELit (LString "\n\n")))) (DoLet false false (PVar "headerProse") (EApp (EVar "renderDocProse") (EVar "header"))) (DoLet false false (PVar "headerBlock") (EIf (EBinOp "==" (EVar "headerProse") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "headerProse") (ELit (LString "\n\n"))))) (DoLet false false (PVar "sectioned") (EApp (EApp (EVar "anyDoc") (EVar "isSection")) (EVar "entries"))) (DoLet false false (PVar "main") (EApp (EVar "mainRun") (EVar "entries"))) (DoLet false false (PVar "tbl") (EApp (EApp (EVar "pageAnchors") (EVar "moduleName")) (EVar "entries"))) (DoExpr (EApp (EVar "stringConcat") (EBinOp "::" (EVar "titleBlock") (EBinOp "::" (EApp (EVar "primitiveLayerBanner") (EVar "moduleName")) (EBinOp "::" (EVar "headerBlock") (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "renderEntry") (EVar "sectioned")) (EVar "tbl")) (EVar "entries"))) (EVar "main")) (EListLit (EApp (EApp (EVar "renderInstancesSection") (EVar "tbl")) (EVar "entries")))))))))))
 (DTypeSig false "primitiveLayerBanner" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "primitiveLayerBanner" ((PVar "moduleName")) (EIf (EApp (EVar "preludeOnlyModule") (EVar "moduleName")) (ELit (LString "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpper`, `string.toFloat`), and reach for a name on this\n> page only when no library module covers it.\n\n")) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "mainRun" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry"))))
+(DFunDef false "mainRun" ((PVar "entries")) (EApp (EVar "dropEmptySections") (EApp (EApp (EVar "filterDoc") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isListedImpl") (EVar "e"))))) (EVar "entries"))))
+(DTypeSig false "dropEmptySections" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry"))))
+(DFunDef false "dropEmptySections" ((PList)) (EListLit))
+(DFunDef false "dropEmptySections" ((PCons (PVar "e") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EVar "isSection") (EVar "e")) (EApp (EVar "not") (EApp (EVar "startsEntry") (EVar "rest")))) (EApp (EVar "dropEmptySections") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "e") (EApp (EVar "dropEmptySections") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "startsEntry" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyCon "Bool")))
+(DFunDef false "startsEntry" ((PList)) (EVar "False"))
+(DFunDef false "startsEntry" ((PCons (PVar "e") PWild)) (EApp (EVar "not") (EApp (EVar "isSection") (EVar "e"))))
 (DTypeSig false "isSection" (TyFun (TyCon "DocEntry") (TyCon "Bool")))
 (DFunDef false "isSection" ((PCon "DocEntry" PWild PWild PWild PWild (PCon "KSection") PWild)) (EVar "True"))
 (DFunDef false "isSection" (PWild) (EVar "False"))
@@ -2239,7 +2266,7 @@ docSchemesFor runtimeSrc coreSrc filename roots _rawUser =
 (DTypeSig false "entryTag" (TyFun (TyCon "DocEntry") (TyCon "String")))
 (DFunDef false "entryTag" ((PVar "e")) (EIf (EApp (EVar "isSection") (EVar "e")) (ELit (LString "s")) (EIf (EApp (EVar "isImpl") (EVar "e")) (ELit (LString "i")) (EIf (EVar "otherwise") (ELit (LString "p")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "pageAnchors" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyCon "AnchorTable"))))
-(DFunDef false "pageAnchors" ((PVar "moduleName") (PVar "entries")) (EBlock (DoLet false false (PVar "listed") (EApp (EApp (EVar "filterDoc") (EVar "isListedImpl")) (EVar "entries"))) (DoLet false false (PVar "orphans") (EApp (EApp (EVar "filterDoc") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EApp (EVar "hasTypeEntry") (EVar "entries")) (EVar "e"))))) (EVar "listed"))) (DoLet false false (PVar "documented") (EApp (EApp (EVar "filterDoc") (ELam ((PVar "e")) (EBinOp "/=" (EApp (EVar "entryDoc") (EVar "e")) (ELit (LString ""))))) (EVar "listed"))) (DoLet false false (PVar "main") (EApp (EApp (EVar "filterDoc") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isListedImpl") (EVar "e"))))) (EVar "entries"))) (DoLet false false (PVar "hasInstances") (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isNilDoc") (EVar "orphans"))) (EApp (EVar "not") (EApp (EVar "isNilDoc") (EVar "documented"))))) (DoLet false false (PVar "instHead") (EIf (EVar "hasInstances") (EListLit (ETuple (ELit (LString "Instances")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (ELit (LString "h")))) (EListLit))) (DoLet false false (PVar "rows") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (EVar "moduleName") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (ELit (LString "h")))) (EApp (EApp (EVar "map") (EVar "entryRow")) (EVar "main"))) (EVar "instHead")) (EApp (EApp (EVar "map") (EVar "entryRow")) (EVar "documented")))) (DoExpr (EApp (EApp (EVar "assignAnchors") (EListLit)) (EVar "rows")))))
+(DFunDef false "pageAnchors" ((PVar "moduleName") (PVar "entries")) (EBlock (DoLet false false (PVar "listed") (EApp (EApp (EVar "filterDoc") (EVar "isListedImpl")) (EVar "entries"))) (DoLet false false (PVar "orphans") (EApp (EApp (EVar "filterDoc") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EApp (EVar "hasTypeEntry") (EVar "entries")) (EVar "e"))))) (EVar "listed"))) (DoLet false false (PVar "documented") (EApp (EApp (EVar "filterDoc") (ELam ((PVar "e")) (EBinOp "/=" (EApp (EVar "entryDoc") (EVar "e")) (ELit (LString ""))))) (EVar "listed"))) (DoLet false false (PVar "main") (EApp (EVar "mainRun") (EVar "entries"))) (DoLet false false (PVar "hasInstances") (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isNilDoc") (EVar "orphans"))) (EApp (EVar "not") (EApp (EVar "isNilDoc") (EVar "documented"))))) (DoLet false false (PVar "instHead") (EIf (EVar "hasInstances") (EListLit (ETuple (ELit (LString "Instances")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (ELit (LString "h")))) (EListLit))) (DoLet false false (PVar "rows") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (EVar "moduleName") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (ELit (LString "h")))) (EApp (EApp (EVar "map") (EVar "entryRow")) (EVar "main"))) (EVar "instHead")) (EApp (EApp (EVar "map") (EVar "entryRow")) (EVar "documented")))) (DoExpr (EApp (EApp (EVar "assignAnchors") (EListLit)) (EVar "rows")))))
 (DTypeSig false "isNilDoc" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool")))
 (DFunDef false "isNilDoc" ((PList)) (EVar "True"))
 (DFunDef false "isNilDoc" (PWild) (EVar "False"))
@@ -2571,9 +2598,17 @@ docSchemesFor runtimeSrc coreSrc filename roots _rawUser =
 (DTypeSig false "collectHeaderLines" (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "CommentRow")))))
 (DFunDef false "collectHeaderLines" ((PVar "tbl") (PVar "line")) (EMatch (EApp (EApp (EVar "lookupLineLast") (EVar "tbl")) (EVar "line")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "t") (PVar "b"))) () (EBinOp "::" (ETuple (EVar "line") (EVar "t") (EVar "b")) (EApp (EApp (EVar "collectHeaderLines") (EVar "tbl")) (EBinOp "+" (EVar "line") (ELit (LInt 1))))))))
 (DTypeSig false "renderMarkdown" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyCon "String")))))
-(DFunDef false "renderMarkdown" ((PVar "moduleName") (PVar "header") (PVar "entries")) (EBlock (DoLet false false (PVar "titleBlock") (EBinOp "++" (EBinOp "++" (ELit (LString "# ")) (EVar "moduleName")) (ELit (LString "\n\n")))) (DoLet false false (PVar "headerProse") (EApp (EVar "renderDocProse") (EVar "header"))) (DoLet false false (PVar "headerBlock") (EIf (EBinOp "==" (EVar "headerProse") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "headerProse") (ELit (LString "\n\n"))))) (DoLet false false (PVar "sectioned") (EApp (EApp (EVar "anyDoc") (EVar "isSection")) (EVar "entries"))) (DoLet false false (PVar "main") (EApp (EApp (EVar "filterDoc") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isListedImpl") (EVar "e"))))) (EVar "entries"))) (DoLet false false (PVar "tbl") (EApp (EApp (EVar "pageAnchors") (EVar "moduleName")) (EVar "entries"))) (DoExpr (EApp (EVar "stringConcat") (EBinOp "::" (EVar "titleBlock") (EBinOp "::" (EApp (EVar "primitiveLayerBanner") (EVar "moduleName")) (EBinOp "::" (EVar "headerBlock") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "renderEntry") (EVar "sectioned")) (EVar "tbl")) (EVar "entries"))) (EVar "main")) (EListLit (EApp (EApp (EVar "renderInstancesSection") (EVar "tbl")) (EVar "entries")))))))))))
+(DFunDef false "renderMarkdown" ((PVar "moduleName") (PVar "header") (PVar "entries")) (EBlock (DoLet false false (PVar "titleBlock") (EBinOp "++" (EBinOp "++" (ELit (LString "# ")) (EVar "moduleName")) (ELit (LString "\n\n")))) (DoLet false false (PVar "headerProse") (EApp (EVar "renderDocProse") (EVar "header"))) (DoLet false false (PVar "headerBlock") (EIf (EBinOp "==" (EVar "headerProse") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "headerProse") (ELit (LString "\n\n"))))) (DoLet false false (PVar "sectioned") (EApp (EApp (EVar "anyDoc") (EVar "isSection")) (EVar "entries"))) (DoLet false false (PVar "main") (EApp (EVar "mainRun") (EVar "entries"))) (DoLet false false (PVar "tbl") (EApp (EApp (EVar "pageAnchors") (EVar "moduleName")) (EVar "entries"))) (DoExpr (EApp (EVar "stringConcat") (EBinOp "::" (EVar "titleBlock") (EBinOp "::" (EApp (EVar "primitiveLayerBanner") (EVar "moduleName")) (EBinOp "::" (EVar "headerBlock") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "renderEntry") (EVar "sectioned")) (EVar "tbl")) (EVar "entries"))) (EVar "main")) (EListLit (EApp (EApp (EVar "renderInstancesSection") (EVar "tbl")) (EVar "entries")))))))))))
 (DTypeSig false "primitiveLayerBanner" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "primitiveLayerBanner" ((PVar "moduleName")) (EIf (EApp (EVar "preludeOnlyModule") (EVar "moduleName")) (ELit (LString "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpper`, `string.toFloat`), and reach for a name on this\n> page only when no library module covers it.\n\n")) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "mainRun" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry"))))
+(DFunDef false "mainRun" ((PVar "entries")) (EApp (EVar "dropEmptySections") (EApp (EApp (EVar "filterDoc") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isListedImpl") (EVar "e"))))) (EVar "entries"))))
+(DTypeSig false "dropEmptySections" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry"))))
+(DFunDef false "dropEmptySections" ((PList)) (EListLit))
+(DFunDef false "dropEmptySections" ((PCons (PVar "e") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EVar "isSection") (EVar "e")) (EApp (EVar "not") (EApp (EVar "startsEntry") (EVar "rest")))) (EApp (EVar "dropEmptySections") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "e") (EApp (EVar "dropEmptySections") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "startsEntry" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyCon "Bool")))
+(DFunDef false "startsEntry" ((PList)) (EVar "False"))
+(DFunDef false "startsEntry" ((PCons (PVar "e") PWild)) (EApp (EVar "not") (EApp (EVar "isSection") (EVar "e"))))
 (DTypeSig false "isSection" (TyFun (TyCon "DocEntry") (TyCon "Bool")))
 (DFunDef false "isSection" ((PCon "DocEntry" PWild PWild PWild PWild (PCon "KSection") PWild)) (EVar "True"))
 (DFunDef false "isSection" (PWild) (EVar "False"))
@@ -2692,7 +2727,7 @@ docSchemesFor runtimeSrc coreSrc filename roots _rawUser =
 (DTypeSig false "entryTag" (TyFun (TyCon "DocEntry") (TyCon "String")))
 (DFunDef false "entryTag" ((PVar "e")) (EIf (EApp (EVar "isSection") (EVar "e")) (ELit (LString "s")) (EIf (EApp (EVar "isImpl") (EVar "e")) (ELit (LString "i")) (EIf (EVar "otherwise") (ELit (LString "p")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "pageAnchors" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyCon "AnchorTable"))))
-(DFunDef false "pageAnchors" ((PVar "moduleName") (PVar "entries")) (EBlock (DoLet false false (PVar "listed") (EApp (EApp (EVar "filterDoc") (EVar "isListedImpl")) (EVar "entries"))) (DoLet false false (PVar "orphans") (EApp (EApp (EVar "filterDoc") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EApp (EVar "hasTypeEntry") (EVar "entries")) (EVar "e"))))) (EVar "listed"))) (DoLet false false (PVar "documented") (EApp (EApp (EVar "filterDoc") (ELam ((PVar "e")) (EBinOp "/=" (EApp (EVar "entryDoc") (EVar "e")) (ELit (LString ""))))) (EVar "listed"))) (DoLet false false (PVar "main") (EApp (EApp (EVar "filterDoc") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isListedImpl") (EVar "e"))))) (EVar "entries"))) (DoLet false false (PVar "hasInstances") (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isNilDoc") (EVar "orphans"))) (EApp (EVar "not") (EApp (EVar "isNilDoc") (EVar "documented"))))) (DoLet false false (PVar "instHead") (EIf (EVar "hasInstances") (EListLit (ETuple (ELit (LString "Instances")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (ELit (LString "h")))) (EListLit))) (DoLet false false (PVar "rows") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (EVar "moduleName") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (ELit (LString "h")))) (EApp (EApp (EMethodRef "map") (EVar "entryRow")) (EVar "main"))) (EVar "instHead")) (EApp (EApp (EMethodRef "map") (EVar "entryRow")) (EVar "documented")))) (DoExpr (EApp (EApp (EVar "assignAnchors") (EListLit)) (EVar "rows")))))
+(DFunDef false "pageAnchors" ((PVar "moduleName") (PVar "entries")) (EBlock (DoLet false false (PVar "listed") (EApp (EApp (EVar "filterDoc") (EVar "isListedImpl")) (EVar "entries"))) (DoLet false false (PVar "orphans") (EApp (EApp (EVar "filterDoc") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EApp (EVar "hasTypeEntry") (EVar "entries")) (EVar "e"))))) (EVar "listed"))) (DoLet false false (PVar "documented") (EApp (EApp (EVar "filterDoc") (ELam ((PVar "e")) (EBinOp "/=" (EApp (EVar "entryDoc") (EVar "e")) (ELit (LString ""))))) (EVar "listed"))) (DoLet false false (PVar "main") (EApp (EVar "mainRun") (EVar "entries"))) (DoLet false false (PVar "hasInstances") (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isNilDoc") (EVar "orphans"))) (EApp (EVar "not") (EApp (EVar "isNilDoc") (EVar "documented"))))) (DoLet false false (PVar "instHead") (EIf (EVar "hasInstances") (EListLit (ETuple (ELit (LString "Instances")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (ELit (LString "h")))) (EListLit))) (DoLet false false (PVar "rows") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (EVar "moduleName") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (ELit (LString "h")))) (EApp (EApp (EMethodRef "map") (EVar "entryRow")) (EVar "main"))) (EVar "instHead")) (EApp (EApp (EMethodRef "map") (EVar "entryRow")) (EVar "documented")))) (DoExpr (EApp (EApp (EVar "assignAnchors") (EListLit)) (EVar "rows")))))
 (DTypeSig false "isNilDoc" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool")))
 (DFunDef false "isNilDoc" ((PList)) (EVar "True"))
 (DFunDef false "isNilDoc" (PWild) (EVar "False"))
