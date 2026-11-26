@@ -1,5 +1,5 @@
 # META
-source_lines=2791
+source_lines=2801
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -67,7 +67,7 @@ import driver.loader.{
   readForeignLibs,
   targetSearchRoots,
 }
-import support.path.{dirOf, baseOf, chopExt, joinPath}
+import support.path.{dirOf, baseOf, cacheRootOf, chopExt, joinPath}
 import frontend.parser.{parseResult}
 import frontend.parse_cache.{notePreludeParse}
 import types.target_profile.{
@@ -826,9 +826,15 @@ scratchProjectManifest projectName target =
 -- it would make a valid project silently compile against another package.
 -- The probe's load has the scratch directory as its root package, so the
 -- target's own packages are judged here first, from the target: a manifest
--- fault then reads as `check` reports it, naming the project's manifest.
+-- fault then reads as `check` reports it, naming the project's manifest, and
+-- its callers print it as it is.  A git dependency is written as the path of
+-- its cache entry, which the probe's load holds to that entry as it would the
+-- git line.
 export
-scratchProbeManifest : String -> String -> String -> <IO> Result String String
+scratchProbeManifest : String ->
+  String ->
+  String ->
+  <IO> Result ScratchManifestError String
 scratchProbeManifest projectName target runtimeDepName =
   let targetRoot = canonicalizePath (findProjectRootOrSelf (dirOf target))
   let deps = readDeps targetRoot
@@ -836,13 +842,23 @@ scratchProbeManifest projectName target runtimeDepName =
   let stdlib = joinPath medakaRoot "stdlib"
   if scratchDepExists runtimeDepName deps then
     Err
-      ("native probe scratch manifest: target dependency name "
-        ++ runtimeDepName
-        ++ " is already declared")
+      (ScratchFailure
+        ("native probe scratch manifest: target dependency name "
+          ++ runtimeDepName
+          ++ " is already declared"))
   else match packageFaultsOf target (targetSearchRoots stdlib target)
-    Some fault => Err (loadErrorMessage fault)
+    Some fault => Err (TargetPackages (loadErrorMessage fault))
     None =>
       Ok (scratchManifestText projectName (deps ++ [(runtimeDepName, stdlib)]))
+
+-- Why a native probe has no scratch manifest: the target project's packages
+-- are invalid (the fault as `check` words it), or the manifest cannot be made
+-- (why).  Both are failures, printed differently, not failure and success.
+-- lint-disable-next-line rule-clone-type
+public export data ScratchManifestError =
+  | TargetPackages String
+  | ScratchFailure String
+  deriving (Eq, Debug)
 
 scratchDepExists : String -> List (String, String) -> Bool
 scratchDepExists _ [] = False
@@ -2175,16 +2191,10 @@ objCacheDir _ =
   if envOr "MEDAKA_NO_OBJ_CACHE" "" /= "" then
     ""
   else
-    let explicit = envOr "MEDAKA_CACHE_DIR" ""
-    if explicit /= "" then
-      explicit
-    else
-      let xdg = envOr "XDG_CACHE_HOME" ""
-      if xdg /= "" then
-        joinPath xdg "medaka"
-      else
-        let home = envOr "HOME" ""
-        if home == "" then "" else joinPath home ".cache/medaka"
+    cacheRootOf
+      (envOr "MEDAKA_CACHE_DIR" "")
+      (envOr "XDG_CACHE_HOME" "")
+      (envOr "HOME" "")
 
 -- A missing SHA implementation or unreadable input disables object-cache reuse.
 rtObjCacheKey : String ->
@@ -2813,7 +2823,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "linkVmRuntime" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "readDeps" false) (mem "readForeignLibs" false) (mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "chopExt" false) (mem "joinPath" false))))
+(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "cacheRootOf" false) (mem "chopExt" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "notePreludeParse" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectedProfile" false) (mem "profileName" false) (mem "targetProfileEnv" false))))
@@ -2952,8 +2962,11 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DFunDef false "scratchCandidatesFrom" ((PVar "tmpdir") (PVar "scratch")) (EIf (EApp (EVar "isExplicitScratch") (EVar "tmpdir")) (EListLit (EVar "tmpdir")) (EListLit (EVar "scratch") (ELit (LString "/tmp")))))
 (DTypeSig true "scratchProjectManifest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "scratchProjectManifest" ((PVar "projectName") (PVar "target")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "canonicalizePath") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EVar "target"))))) (DoExpr (EApp (EApp (EVar "scratchManifestText") (EVar "projectName")) (EApp (EVar "readDeps") (EVar "root"))))))
-(DTypeSig true "scratchProbeManifest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "scratchProbeManifest" ((PVar "projectName") (PVar "target") (PVar "runtimeDepName")) (EBlock (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalizePath") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EVar "target"))))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoLet false false (PVar "medakaRoot") (EApp (EVar "canonicalizePath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))))) (DoLet false false (PVar "stdlib") (EApp (EApp (EVar "joinPath") (EVar "medakaRoot")) (ELit (LString "stdlib")))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EVar "runtimeDepName")) (EVar "deps")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EVar "runtimeDepName")) (ELit (LString " is already declared")))) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "target")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlib")) (EVar "target"))) (arm (PCon "Some" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EApp (EVar "scratchManifestText") (EVar "projectName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EVar "runtimeDepName") (EVar "stdlib"))))))))))))
+(DTypeSig true "scratchProbeManifest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ScratchManifestError")) (TyCon "String")))))))
+(DFunDef false "scratchProbeManifest" ((PVar "projectName") (PVar "target") (PVar "runtimeDepName")) (EBlock (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalizePath") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EVar "target"))))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoLet false false (PVar "medakaRoot") (EApp (EVar "canonicalizePath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))))) (DoLet false false (PVar "stdlib") (EApp (EApp (EVar "joinPath") (EVar "medakaRoot")) (ELit (LString "stdlib")))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EVar "runtimeDepName")) (EVar "deps")) (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EVar "runtimeDepName")) (ELit (LString " is already declared"))))) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "target")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlib")) (EVar "target"))) (arm (PCon "Some" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EApp (EVar "loadErrorMessage") (EVar "fault"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EApp (EVar "scratchManifestText") (EVar "projectName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EVar "runtimeDepName") (EVar "stdlib"))))))))))))
+(DData Public "ScratchManifestError" () ((variant "TargetPackages" (ConPos (TyCon "String"))) (variant "ScratchFailure" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "ScratchManifestError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TargetPackages" (PVar "$der$a0")) (PCon "TargetPackages" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "ScratchFailure" (PVar "$der$a0")) (PCon "ScratchFailure" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "ScratchManifestError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "TargetPackages" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TargetPackages ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "ScratchFailure" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "ScratchFailure ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DTypeSig false "scratchDepExists" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Bool"))))
 (DFunDef false "scratchDepExists" (PWild (PList)) (EVar "False"))
 (DFunDef false "scratchDepExists" ((PVar "wanted") (PCons (PTuple (PVar "name") PWild) (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "name") (EVar "wanted")) (EApp (EApp (EVar "scratchDepExists") (EVar "wanted")) (EVar "rest"))))
@@ -3122,7 +3135,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "stampDate" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "stampDate" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "date"))) (EListLit (ELit (LString "-u")) (ELit (LString "+%Y-%m-%d")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EApp (EVar "trimAscii") (EVar "out"))) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "objCacheDir" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "objCacheDir" (PWild) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_OBJ_CACHE"))) (ELit (LString ""))) (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "explicit") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_CACHE_DIR"))) (ELit (LString "")))) (DoExpr (EIf (EBinOp "/=" (EVar "explicit") (ELit (LString ""))) (EVar "explicit") (EBlock (DoLet false false (PVar "xdg") (EApp (EApp (EVar "envOr") (ELit (LString "XDG_CACHE_HOME"))) (ELit (LString "")))) (DoExpr (EIf (EBinOp "/=" (EVar "xdg") (ELit (LString ""))) (EApp (EApp (EVar "joinPath") (EVar "xdg")) (ELit (LString "medaka"))) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "envOr") (ELit (LString "HOME"))) (ELit (LString "")))) (DoExpr (EIf (EBinOp "==" (EVar "home") (ELit (LString ""))) (ELit (LString "")) (EApp (EApp (EVar "joinPath") (EVar "home")) (ELit (LString ".cache/medaka"))))))))))))))
+(DFunDef false "objCacheDir" (PWild) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_OBJ_CACHE"))) (ELit (LString ""))) (ELit (LString ""))) (ELit (LString "")) (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_CACHE_DIR"))) (ELit (LString "")))) (EApp (EApp (EVar "envOr") (ELit (LString "XDG_CACHE_HOME"))) (ELit (LString "")))) (EApp (EApp (EVar "envOr") (ELit (LString "HOME"))) (ELit (LString ""))))))
 (DTypeSig false "rtObjCacheKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))))
 (DFunDef false "rtObjCacheKey" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags") (PVar "tmpDir")) (EBlock (DoLet false false (PVar "flagsPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "rtobj_flags")))) (DoLet false false (PVar "flagsText") (EBinOp "++" (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "++" (EBinOp "++" (EListLit (EVar "optFlag") (ELit (LString "-pthread"))) (EVar "gcSectionsCflags")) (EVar "rtCflags"))) (ELit (LString "\n")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "flagsPath")) (EVar "flagsText")) (arm (PCon "Err" PWild) () (ELit (LString ""))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "header") (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "rtC"))) (ELit (LString "medaka_abi.h")))) (DoLet false false (PVar "runtimeHeader") (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "rtC"))) (ELit (LString "medaka_runtime.h")))) (DoLet false false (PVar "inputPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "rtobj_inputs")))) (DoLet false false (PVar "script") (EApp (EVar "stringConcat") (EListLit (ELit (LString "{ printf '%s\\n' \"$1\"; \"$1\" --version 2>/dev/null; ")) (ELit (LString "cat \"$2\" \"$3\" \"$4\" \"$5\"; } > \"$6\" || exit 1; ")) (ELit (LString "if command -v sha256sum >/dev/null 2>&1; then sha256sum \"$6\"; ")) (ELit (LString "elif command -v shasum >/dev/null 2>&1; then shasum -a 256 \"$6\"; ")) (ELit (LString "else exit 1; fi"))))) (DoLet false false (PVar "hashResult") (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (EVar "script") (ELit (LString "sh")) (EVar "cc") (EVar "flagsPath") (EVar "rtC") (EVar "header") (EVar "runtimeHeader") (EVar "inputPath")))) (DoExpr (EMatch (EVar "hashResult") (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EMatch (EApp (EVar "words") (EVar "out")) (arm (PCons (PVar "key") PWild) () (EVar "key")) (arm (PList) () (ELit (LString ""))))) (arm PWild () (ELit (LString "")))))))))))
 (DTypeSig false "cachedRtObj" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))))
@@ -3181,7 +3194,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "linkVmRuntime" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "readDeps" false) (mem "readForeignLibs" false) (mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "chopExt" false) (mem "joinPath" false))))
+(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "cacheRootOf" false) (mem "chopExt" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "notePreludeParse" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectedProfile" false) (mem "profileName" false) (mem "targetProfileEnv" false))))
@@ -3320,8 +3333,11 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DFunDef false "scratchCandidatesFrom" ((PVar "tmpdir") (PVar "scratch")) (EIf (EApp (EVar "isExplicitScratch") (EVar "tmpdir")) (EListLit (EVar "tmpdir")) (EListLit (EVar "scratch") (ELit (LString "/tmp")))))
 (DTypeSig true "scratchProjectManifest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "scratchProjectManifest" ((PVar "projectName") (PVar "target")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "canonicalizePath") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EVar "target"))))) (DoExpr (EApp (EApp (EVar "scratchManifestText") (EVar "projectName")) (EApp (EVar "readDeps") (EVar "root"))))))
-(DTypeSig true "scratchProbeManifest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "scratchProbeManifest" ((PVar "projectName") (PVar "target") (PVar "runtimeDepName")) (EBlock (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalizePath") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EVar "target"))))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoLet false false (PVar "medakaRoot") (EApp (EVar "canonicalizePath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))))) (DoLet false false (PVar "stdlib") (EApp (EApp (EVar "joinPath") (EVar "medakaRoot")) (ELit (LString "stdlib")))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EVar "runtimeDepName")) (EVar "deps")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EVar "runtimeDepName")) (ELit (LString " is already declared")))) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "target")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlib")) (EVar "target"))) (arm (PCon "Some" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EApp (EVar "scratchManifestText") (EVar "projectName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EVar "runtimeDepName") (EVar "stdlib"))))))))))))
+(DTypeSig true "scratchProbeManifest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ScratchManifestError")) (TyCon "String")))))))
+(DFunDef false "scratchProbeManifest" ((PVar "projectName") (PVar "target") (PVar "runtimeDepName")) (EBlock (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalizePath") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EVar "target"))))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoLet false false (PVar "medakaRoot") (EApp (EVar "canonicalizePath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))))) (DoLet false false (PVar "stdlib") (EApp (EApp (EVar "joinPath") (EVar "medakaRoot")) (ELit (LString "stdlib")))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EVar "runtimeDepName")) (EVar "deps")) (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EVar "runtimeDepName")) (ELit (LString " is already declared"))))) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "target")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlib")) (EVar "target"))) (arm (PCon "Some" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EApp (EVar "loadErrorMessage") (EVar "fault"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EApp (EVar "scratchManifestText") (EVar "projectName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EVar "runtimeDepName") (EVar "stdlib"))))))))))))
+(DData Public "ScratchManifestError" () ((variant "TargetPackages" (ConPos (TyCon "String"))) (variant "ScratchFailure" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "ScratchManifestError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TargetPackages" (PVar "$der$a0")) (PCon "TargetPackages" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "ScratchFailure" (PVar "$der$a0")) (PCon "ScratchFailure" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "ScratchManifestError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "TargetPackages" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TargetPackages ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "ScratchFailure" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "ScratchFailure ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DTypeSig false "scratchDepExists" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Bool"))))
 (DFunDef false "scratchDepExists" (PWild (PList)) (EVar "False"))
 (DFunDef false "scratchDepExists" ((PVar "wanted") (PCons (PTuple (PVar "name") PWild) (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "name") (EVar "wanted")) (EApp (EApp (EVar "scratchDepExists") (EVar "wanted")) (EVar "rest"))))
@@ -3490,7 +3506,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "stampDate" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "stampDate" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "date"))) (EListLit (ELit (LString "-u")) (ELit (LString "+%Y-%m-%d")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EApp (EVar "trimAscii") (EVar "out"))) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "objCacheDir" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "objCacheDir" (PWild) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_OBJ_CACHE"))) (ELit (LString ""))) (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "explicit") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_CACHE_DIR"))) (ELit (LString "")))) (DoExpr (EIf (EBinOp "/=" (EVar "explicit") (ELit (LString ""))) (EVar "explicit") (EBlock (DoLet false false (PVar "xdg") (EApp (EApp (EVar "envOr") (ELit (LString "XDG_CACHE_HOME"))) (ELit (LString "")))) (DoExpr (EIf (EBinOp "/=" (EVar "xdg") (ELit (LString ""))) (EApp (EApp (EVar "joinPath") (EVar "xdg")) (ELit (LString "medaka"))) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "envOr") (ELit (LString "HOME"))) (ELit (LString "")))) (DoExpr (EIf (EBinOp "==" (EVar "home") (ELit (LString ""))) (ELit (LString "")) (EApp (EApp (EVar "joinPath") (EVar "home")) (ELit (LString ".cache/medaka"))))))))))))))
+(DFunDef false "objCacheDir" (PWild) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_OBJ_CACHE"))) (ELit (LString ""))) (ELit (LString ""))) (ELit (LString "")) (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_CACHE_DIR"))) (ELit (LString "")))) (EApp (EApp (EVar "envOr") (ELit (LString "XDG_CACHE_HOME"))) (ELit (LString "")))) (EApp (EApp (EVar "envOr") (ELit (LString "HOME"))) (ELit (LString ""))))))
 (DTypeSig false "rtObjCacheKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))))
 (DFunDef false "rtObjCacheKey" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags") (PVar "tmpDir")) (EBlock (DoLet false false (PVar "flagsPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "rtobj_flags")))) (DoLet false false (PVar "flagsText") (EBinOp "++" (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "++" (EBinOp "++" (EListLit (EVar "optFlag") (ELit (LString "-pthread"))) (EVar "gcSectionsCflags")) (EVar "rtCflags"))) (ELit (LString "\n")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "flagsPath")) (EVar "flagsText")) (arm (PCon "Err" PWild) () (ELit (LString ""))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "header") (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "rtC"))) (ELit (LString "medaka_abi.h")))) (DoLet false false (PVar "runtimeHeader") (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "rtC"))) (ELit (LString "medaka_runtime.h")))) (DoLet false false (PVar "inputPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "rtobj_inputs")))) (DoLet false false (PVar "script") (EApp (EVar "stringConcat") (EListLit (ELit (LString "{ printf '%s\\n' \"$1\"; \"$1\" --version 2>/dev/null; ")) (ELit (LString "cat \"$2\" \"$3\" \"$4\" \"$5\"; } > \"$6\" || exit 1; ")) (ELit (LString "if command -v sha256sum >/dev/null 2>&1; then sha256sum \"$6\"; ")) (ELit (LString "elif command -v shasum >/dev/null 2>&1; then shasum -a 256 \"$6\"; ")) (ELit (LString "else exit 1; fi"))))) (DoLet false false (PVar "hashResult") (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (EVar "script") (ELit (LString "sh")) (EVar "cc") (EVar "flagsPath") (EVar "rtC") (EVar "header") (EVar "runtimeHeader") (EVar "inputPath")))) (DoExpr (EMatch (EVar "hashResult") (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EMatch (EApp (EVar "words") (EVar "out")) (arm (PCons (PVar "key") PWild) () (EVar "key")) (arm (PList) () (ELit (LString ""))))) (arm PWild () (ELit (LString "")))))))))))
 (DTypeSig false "cachedRtObj" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))))

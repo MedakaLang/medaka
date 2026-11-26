@@ -1,0 +1,5 @@
+[package]
+name = "app"
+
+[dependencies]
+gamma = "../gamma.txt"

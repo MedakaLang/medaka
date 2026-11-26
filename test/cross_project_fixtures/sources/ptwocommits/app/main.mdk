@@ -1,0 +1,4 @@
+import alpha.api as A
+import beta.api as B
+
+main = println A.hello

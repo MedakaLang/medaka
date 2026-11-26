@@ -4,8 +4,10 @@
 -- last.  The entry's package is the directory of the nearest `medaka.toml`
 -- above the entry; its search roots are every root but the last (or the one
 -- root, when there is only one).  Each `[dependencies]` line names a package by
--- a directory, and the graph is every package reachable through those lines.
--- The rules it enforces:
+-- a directory, or by a commit of a git repository whose directory is that
+-- commit's entry in the package cache, and the graph is every package
+-- reachable through those lines.  Nothing here fetches; a git line's entry is
+-- known, and judged, before it is fetched.  The rules it enforces:
 --
 --   * A module's imports resolve against its own package alone: the package's
 --     declared dependency names, then its search roots, then the stdlib.
@@ -17,13 +19,19 @@
 --     package or fails.  A declared name that is also a top-level module or
 --     directory of the declaring package, of the root package (the directory
 --     of the entry's manifest) or of the stdlib is rejected.
---   * Every declared directory exists.
+--   * Every declared directory exists and is a directory, and every git
+--     line's entry is fetched.
+--   * A value is a quoted path or `git+<url>#<commit>`, the URL's transport
+--     `https://`, `ssh://` or `file://` and the commit a full id; a name has
+--     no dot.
+--   * A path line of a package that lies in a cache entry names a directory
+--     inside that entry.
 --
 -- Reading the disk (`readFacts`) is kept apart from deciding (`decide`), so
 -- the decision is a function of what was read and not of the order it was read
 -- in.  Faults are returned as data; the loader words them.
 
-import support.path.{dirOf}
+import support.path.{baseOf, cacheRootOf, dirOf}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -39,14 +47,40 @@ import support.util.{joinWith, reverseL, splitNl, startsWith, sortUniqS}
 
 -- ── the manifest scanner ─────────────────────────────────────────────────────
 
--- One `name = "path"` line of a `[dependencies]` section.
+-- One `name = "source"` line of a `[dependencies]` section.  `dlPath` is the
+-- value as written and `dlSource` what it names.  `dlRoot` is the directory:
+-- a path joined onto the manifest's directory, or a git source's cache entry.
+-- A line that names nothing, or a git line when no cache directory applies,
+-- keeps the value joined onto the manifest's directory, which the graph
+-- rejects.
 public export data DepLine = DepLine {
   dlManifest : String,
   dlLine : Int,
   dlName : String,
   dlPath : String,
+  dlSource : DepSource,
   dlRoot : String,
 } deriving (Eq, Debug)
+
+-- What a dependency line names: a directory by its path; a commit of a git
+-- repository, by the URL written after `git+` and the commit; or nothing the
+-- reader can mean, and why.
+public export data DepSource =
+  | PathSource
+  | GitSource String String
+  | BadSource FormFault
+  deriving (Eq, Debug)
+
+-- Why a dependency line names nothing: its value is not a double-quoted
+-- string; its name has a dot, so it is not one import segment; its git URL
+-- (carried) does not start with an allowed transport; or what stands where the
+-- commit goes (carried) is not a full commit id.
+public export data FormFault =
+  | NotAString
+  | DottedName
+  | TransportNotAllowed String
+  | NotACommit String
+  deriving (Eq, Debug)
 
 -- The nearest directory at or above [cur] holding a `medaka.toml`.
 export
@@ -75,13 +109,14 @@ withManifest dir none f =
 -- The `[dependencies]` lines of `<dir>/medaka.toml`, or [] when there is none.
 export
 readDepLines : String -> <IO> List DepLine
-readDepLines dir = withManifest dir [] (depLinesOf dir)
+readDepLines dir = withManifest dir [] (depLinesOf (packageCacheRoot ()) dir)
 
 -- The `[dependencies]` lines of a manifest's text [src], whose directory is
--- [dir].  A `#` comment, on its own line or after a value, is ignored; a
--- quoted value ends at its closing quote.
-depLinesOf : String -> String -> List DepLine
-depLinesOf dir src = scanDeps dir (manifestPath dir) (splitNl src)
+-- [dir], with git sources placed under the package cache [cache].  A `#`
+-- comment, on its own line or after a value, is ignored; a quoted value ends
+-- at its closing quote.
+depLinesOf : Option String -> String -> String -> List DepLine
+depLinesOf cache dir src = scanDeps cache dir (manifestPath dir) (splitNl src)
 
 -- The `name` of `<dir>/medaka.toml`'s `[package]` section, if it has one.  A
 -- scanner like `readDepLines`, not `support.manifest.packageName`: this module
@@ -103,8 +138,8 @@ packageNameOf srcLines = go False srcLines
       else
         go inPackage rest
 
-scanDeps : String -> String -> List String -> List DepLine
-scanDeps dir manifest srcLines = go False 1 srcLines
+scanDeps : Option String -> String -> String -> List String -> List DepLine
+scanDeps cache dir manifest srcLines = go False 1 srcLines
   where
     go _ _ [] = []
     go inDeps n (line :: rest) =
@@ -120,14 +155,106 @@ scanDeps dir manifest srcLines = go False 1 srcLines
           go inDeps (n + 1) rest
         else
           let written = depValue t
+          let source = sourceOf k (rawValAfterEq t) written
           DepLine {
               dlManifest = manifest,
               dlLine = n,
               dlName = k,
               dlPath = written,
-              dlRoot = joinPathL dir written,
+              dlSource = source,
+              dlRoot = sourceDir cache dir written source,
             }
             :: go inDeps (n + 1) rest
+
+-- What the line `[key] = [raw]` names, [written] being its value as read.
+sourceOf : String -> String -> String -> DepSource
+sourceOf key raw written
+  | Str.contains "." key = BadSource DottedName
+  | not (startsWith "\"" raw) = BadSource NotAString
+  | otherwise = match Str.stripPrefix "git+" written
+    None => PathSource
+    Some rest => gitSourceOf rest
+
+-- A git source from the text after `git+`: a URL, `#`, then a commit.  Only
+-- `https://`, `ssh://` and `file://` reach `git`; another transport, such as
+-- `ext::`, can run a command.  A branch, a tag or a shortened id is not a
+-- commit: the commit names the content, and a full id cannot move.
+gitSourceOf : String -> DepSource
+gitSourceOf rest =
+  let (url, commit) = match Str.lastIndexOf "#" rest
+    Some i =>
+      (stringSlice 0 i rest, stringSlice (i + 1) (stringLength rest) rest)
+    None => (rest, "")
+  if not (any (s => startsWith s url) ["https://", "ssh://", "file://"]) then
+    BadSource (TransportNotAllowed url)
+  else if not (isCommitId commit) then
+    BadSource (NotACommit commit)
+  else
+    GitSource url commit
+
+-- Whether [s] is a full commit id: 40 lowercase hex digits, the form
+-- `git rev-parse` prints, so that one commit has one spelling.
+isCommitId : String -> Bool
+isCommitId s =
+  stringLength s == 40
+    && all
+      (c => Str.isDigit c || charCode c >= 97 && charCode c <= 102)
+      (Str.toChars s)
+
+-- The directory a line names: a git source's cache entry when the package
+-- cache [cache] is known, else the value joined onto [dir].
+sourceDir : Option String -> String -> String -> DepSource -> String
+sourceDir (Some cache) _ _ (GitSource url commit) =
+  gitCacheEntry cache url commit
+sourceDir _ dir written _ = joinPathL dir written
+
+-- The cache entry of a commit of the repository at [url], under the package
+-- cache [cache] (`packageCacheRoot`): `<cache>/<repo>/<commit>`.  `<repo>` is
+-- the last segment of the URL's path without a trailing `.git`, each character
+-- outside `[A-Za-z0-9._-]` replaced by `_`, and `_` put before one that is
+-- empty or all dots, so an entry never leaves the cache.  The commit is the
+-- content's key; the URL only makes the entry readable.
+export
+gitCacheEntry : String -> String -> String -> String
+gitCacheEntry cache url commit = "\{cache}/\{repoSegment url}/\{commit}"
+
+repoSegment : String -> String
+repoSegment url =
+  let last = baseOf (dropTrailingSlashes url)
+  let name = optionOr last (Str.stripSuffix ".git" last)
+  let safe = Str.fromChars (map safeChar (toList (Str.toChars name)))
+  if all (== '.') (Str.toChars safe) then "_\{safe}" else safe
+
+dropTrailingSlashes : String -> String
+dropTrailingSlashes s = match Str.stripSuffix "/" s
+  Some shorter => dropTrailingSlashes shorter
+  None => s
+
+safeChar : Char -> Char
+safeChar c =
+  if Str.isAlphaNum c || c == '.' || c == '_' || c == '-' then c else '_'
+
+-- The package cache, `pkg` under the medaka cache directory, absolute; `None`
+-- when no cache directory applies.  The one place a git source's directory is
+-- found from, with `gitCacheEntry`.
+export
+packageCacheRoot : Unit -> <IO> Option String
+packageCacheRoot _ =
+  let root =
+    cacheRootOf
+      (envValue "MEDAKA_CACHE_DIR")
+      (envValue "XDG_CACHE_HOME")
+      (envValue "HOME")
+  if root == "" then
+    None
+  else if startsWith "/" root then
+    Some "\{root}/pkg"
+  else
+    Some "\{canonicalizePath "."}/\{root}/pkg"
+
+-- The value of the environment variable [name], "" when it is unset.
+envValue : String -> <IO> String
+envValue name = optionOr "" (getEnv name)
 
 -- A manifest line without its surrounding whitespace and its `#` comment.
 codeOf : String -> String
@@ -224,34 +351,54 @@ public export data Shadowed = Shadowed {
 
 -- What makes a load's packages invalid.  `TwoRoots` carries two lines that
 -- require one name at two directories; `ShadowingName` a line whose name is
--- also the module file or directory it carries; `MissingDirectory` a line whose
--- directory does not exist.
+-- also the module file or directory it carries; `MissingDirectory` a path line
+-- whose directory does not exist; `NotADirectory` one that names a file;
+-- `BadForm` a line that names nothing; `NotFetched` a git line whose cache
+-- entry does not exist; `NoCacheDirectory` a git line when no cache directory
+-- applies; `LeavesEntry` a path line of a package inside a cache entry (the
+-- one carried) whose directory is outside it.
 public export data PackageError =
   | TwoRoots DepLine DepLine
   | ShadowingName DepLine Shadowed
   | MissingDirectory DepLine
+  | NotADirectory DepLine
+  | BadForm DepLine FormFault
+  | NotFetched DepLine
+  | NoCacheDirectory DepLine
+  | LeavesEntry DepLine String
   deriving (Eq, Debug)
 
 -- ── what the disk says ───────────────────────────────────────────────────────
 
--- One dependency line, with its directory's canonical spelling, whether that
--- directory exists, and the module or directory its name shadows.
+-- What is at a line's directory.
+data OnDisk = Absent | AFile | ADirectory deriving (Eq, Debug)
+
+-- One dependency line, with its directory's identity, whether the graph can
+-- place it, what is there, and the module or directory its name shadows.  The
+-- identity of a path line is its directory's canonical spelling; that of a git
+-- line its cache entry under the canonical package cache, whether or not the
+-- entry exists.  A line is placed when it has an identity: a path line whose
+-- directory exists, or a git line when the package cache is known.  A line
+-- that names nothing is never placed, and nothing is read at its directory.
 data LineFact = LineFact {
   lfLine : DepLine,
   lfCanon : String,
-  lfExists : Bool,
+  lfPlaced : Bool,
+  lfOnDisk : OnDisk,
   lfShadows : Option Shadowed,
 } deriving (Eq, Debug)
 
 -- Everything the graph is decided from.  `fCanon` holds the canonical spelling
--- of each load root; `fPackages` holds the dependency lines, in manifest order,
--- of every package any line names, keyed by its canonical directory, the entry's
--- package under `fRootCanon`.
+-- of each load root; `fCachePkg` the canonical package cache, when one applies;
+-- `fPackages` holds the dependency lines, in manifest order, of every package
+-- any line names, keyed by its identity, the entry's package under
+-- `fRootCanon`.
 data Facts = Facts {
   fRoots : List String,
   fStdlib : Option String,
   fCanon : OrdMap String,
   fRootCanon : String,
+  fCachePkg : Option String,
   fPackages : OrdMap (List LineFact),
 }
 
@@ -261,12 +408,15 @@ readFacts entry roots =
   let entryDir = dirOf entry
   let rootDir = optionOr entryDir (findManifestDir entryDir)
   let rootCanon = canonicalizePath rootDir
+  let cachePkg = map canonicalizePath (packageCacheRoot ())
   Facts {
     fRoots = roots,
     fStdlib = stdlib,
     fCanon = omFromPairs (map (r => (r, canonicalizePath r)) roots) omEmpty,
     fRootCanon = rootCanon,
-    fPackages = readPackages rootDir stdlib [(rootCanon, rootDir)] omEmpty,
+    fCachePkg = cachePkg,
+    fPackages =
+      readPackages cachePkg rootDir stdlib [(rootCanon, rootDir)] omEmpty,
   }
 
 -- The stdlib is the last root of a load; every caller orders its roots so.  A
@@ -277,35 +427,76 @@ lastRoot roots = match reverseL roots
   [] => None
 
 -- The lines of every package reachable through any line from the given
--- (canonical directory, directory) pairs, each package read once.  [rootDir]
--- is the root package's directory.
-readPackages : String ->
+-- (identity, directory) pairs, each package read once.  [cachePkg] is the
+-- canonical package cache and [rootDir] the root package's directory.
+readPackages : Option String ->
+  String ->
   Option String ->
   List (String, String) ->
   OrdMap (List LineFact) ->
   <IO> OrdMap (List LineFact)
-readPackages rootDir stdlib pending0 seen0 = go pending0 seen0
+readPackages cachePkg rootDir stdlib pending0 seen0 = go pending0 seen0
   where
     go [] seen = seen
     go ((c, dir) :: rest) seen =
       if omHasKey c seen then
         go rest seen
       else
-        let lines = map (lineFact dir rootDir stdlib) (readDepLines dir)
+        let lines =
+          map (lineFact cachePkg dir rootDir stdlib) (readDepLines dir)
         go (lineTargets lines ++ rest) (omInsert c lines seen)
 
-lineFact : String -> String -> Option String -> DepLine -> <IO> LineFact
-lineFact dir rootDir stdlib l = LineFact {
+lineFact : Option String ->
+  String ->
+  String ->
+  Option String ->
+  DepLine ->
+  <IO> LineFact
+lineFact cachePkg dir rootDir stdlib l =
+  let shadows = shadowedBy dir rootDir stdlib l.dlName
+  match (l.dlSource, cachePkg)
+    (BadSource _, _) => unplaced l shadows
+    (GitSource _ _, None) => unplaced l shadows
+    (GitSource url commit, Some pkg) => LineFact {
+      lfLine = l,
+      lfCanon = gitCacheEntry pkg url commit,
+      lfPlaced = True,
+      lfOnDisk = onDiskAt l.dlRoot,
+      lfShadows = shadows,
+    }
+    (PathSource, _) =>
+      let onDisk = onDiskAt l.dlRoot
+      LineFact {
+        lfLine = l,
+        lfCanon = canonicalizePath l.dlRoot,
+        lfPlaced = onDisk == ADirectory,
+        lfOnDisk = onDisk,
+        lfShadows = shadows,
+      }
+
+unplaced : DepLine -> Option Shadowed -> LineFact
+unplaced l shadows = LineFact {
   lfLine = l,
-  lfCanon = canonicalizePath l.dlRoot,
-  lfExists = fileExists l.dlRoot,
-  lfShadows = shadowedBy dir rootDir stdlib l.dlName,
+  lfCanon = l.dlRoot,
+  lfPlaced = False,
+  lfOnDisk = Absent,
+  lfShadows = shadows,
 }
+
+onDiskAt : String -> <IO> OnDisk
+onDiskAt path = match statFile path
+  Ok (_, True, _, _) => ADirectory
+  Ok _ => AFile
+  Err _ => Absent
+
+-- Whether [lf]'s directory exists, so that its package can be read.
+present : LineFact -> Bool
+present lf = lf.lfOnDisk == ADirectory
 
 lineTargets : List LineFact -> List (String, String)
 lineTargets [] = []
 lineTargets (lf :: rest) =
-  if lf.lfExists then
+  if present lf then
     (lf.lfCanon, lf.lfLine.dlRoot) :: lineTargets rest
   else
     lineTargets rest
@@ -374,8 +565,9 @@ decide : Facts -> Result (List PackageError) PackageGraph
 decide facts =
   let choice = rootChoice facts
   let order = reachOrder facts choice
-  let lineErrs = lineErrors facts choice order
-  let twoRoots = twoRootErrors facts choice order
+  let byName = requirements facts choice order
+  let lineErrs = lineErrors facts choice order (conflicted byName)
+  let twoRoots = twoRootErrors byName
   match lineErrs ++ twoRoots
     [] => Ok (graphOf facts choice order)
     errs => Err errs
@@ -421,7 +613,7 @@ childrenOf : Facts -> OrdMap LineFact -> String -> List String
 childrenOf facts choice c =
   linesOf facts c
     |> map (effectiveLine facts choice c)
-    |> filter (lf => lf.lfExists)
+    |> filter present
     |> map (lf => lf.lfCanon)
 
 newTargets : OrdMap Unit -> List String -> List String
@@ -432,29 +624,93 @@ replaced : Facts -> OrdMap LineFact -> String -> LineFact -> Bool
 replaced facts choice c lf =
   c /= facts.fRootCanon && omHasKey lf.lfLine.dlName choice
 
--- The faults of single lines, package by package in reach order.
-lineErrors : Facts -> OrdMap LineFact -> List String -> List PackageError
-lineErrors facts choice order =
-  flatMap (c => flatMap (lineFaults facts choice c) (linesOf facts c)) order
+-- The faults of single lines, package by package in reach order.  A line the
+-- entry manifest replaced is not judged; [clashing] holds the names a
+-- two-roots fault reports, whose git lines get no not-fetched fault.
+lineErrors : Facts ->
+  OrdMap LineFact ->
+  List String ->
+  OrdMap Unit ->
+  List PackageError
+lineErrors facts choice order clashing =
+  flatMap
+    (c => flatMap (lineFaults facts choice clashing c) (linesOf facts c))
+    order
 
-lineFaults : Facts -> OrdMap LineFact -> String -> LineFact -> List PackageError
-lineFaults facts choice c lf =
+lineFaults : Facts ->
+  OrdMap LineFact ->
+  OrdMap Unit ->
+  String ->
+  LineFact ->
+  List PackageError
+lineFaults facts choice clashing c lf =
   let shadow = match lf.lfShadows
     Some what => [ShadowingName lf.lfLine what]
     None => []
-  let missing =
-    if lf.lfExists || replaced facts choice c lf then
-      []
-    else
-      [MissingDirectory lf.lfLine]
-  shadow ++ missing
+  if replaced facts choice c lf then
+    shadow
+  else
+    shadow ++ sourceFaults facts clashing c lf
+
+sourceFaults : Facts -> OrdMap Unit -> String -> LineFact -> List PackageError
+sourceFaults facts clashing c lf =
+  let l = lf.lfLine
+  match l.dlSource
+    BadSource why => [BadForm l why]
+    GitSource _ _ =>
+      if not lf.lfPlaced then
+        [NoCacheDirectory l]
+      else if present lf || omHasKey l.dlName clashing then
+        []
+      else
+        [NotFetched l]
+    PathSource => match entryLeft facts c lf
+      Some entry => [LeavesEntry l entry]
+      None => match lf.lfOnDisk
+        ADirectory => []
+        AFile => [NotADirectory l]
+        Absent => [MissingDirectory l]
+
+-- The cache entry holding the package [c], when [lf], one of its path lines,
+-- names a directory outside that entry.  Judged by where the package lies, not
+-- by the line that reached it, so a package named by a plain path into the
+-- cache is held to its entry too.
+entryLeft : Facts -> String -> LineFact -> Option String
+entryLeft facts c lf = do
+  entry <- entryHolding facts.fCachePkg c
+  if lf.lfCanon == entry || startsWith "\{entry}/" lf.lfCanon then
+    None
+  else
+    Some entry
+
+-- The cache entry `<cachePkg>/<repo>/<commit>` that the canonical directory
+-- [c] is or lies in.
+entryHolding : Option String -> String -> Option String
+entryHolding None _ = None
+entryHolding (Some pkg) c = do
+  rest <- Str.stripPrefix "\{pkg}/" c
+  match Str.split "/" rest
+    repo :: commit :: _ =>
+      if repo == "" || commit == "" then
+        None
+      else
+        Some "\{pkg}/\{repo}/\{commit}"
+    _ => None
+
+-- The names required at two or more directories.
+conflicted : OrdMap (OrdMap LineFact) -> OrdMap Unit
+conflicted byName =
+  omFromNames
+    (filter
+      (n => length (omKeys (optionOr omEmpty (omLookup n byName))) > 1)
+      (omKeys byName))
+    omEmpty
 
 -- One fault per name and per directory beyond the first that the name is
 -- required at.  The first directory is the least in canonical order, and each
 -- directory is represented by its first requiring line in reach order.
-twoRootErrors : Facts -> OrdMap LineFact -> List String -> List PackageError
-twoRootErrors facts choice order =
-  let byName = requirements facts choice order
+twoRootErrors : OrdMap (OrdMap LineFact) -> List PackageError
+twoRootErrors byName =
   flatMap (n => namedTwoRoots (omLookup n byName)) (omKeys byName)
 
 namedTwoRoots : Option (OrdMap LineFact) -> List PackageError
@@ -467,8 +723,9 @@ twoRootsWith : LineFact -> Option LineFact -> List PackageError
 twoRootsWith first (Some other) = [TwoRoots first.lfLine other.lfLine]
 twoRootsWith _ None = []
 
--- name -> canonical directory -> its first requiring line, over the lines that
--- were not replaced and whose directory exists.
+-- name -> identity -> its first requiring line, over the lines that were not
+-- replaced and are placed: a git line counts whether or not it is fetched, so
+-- one name at two commits is rejected before either is.
 requirements : Facts ->
   OrdMap LineFact ->
   List String ->
@@ -482,7 +739,7 @@ requirements facts choice order =
 standing : Facts -> OrdMap LineFact -> String -> List LineFact
 standing facts choice c =
   filter
-    (lf => lf.lfExists && not (replaced facts choice c lf))
+    (lf => lf.lfPlaced && not (replaced facts choice c lf))
     (linesOf facts c)
 
 addRequirement : LineFact ->
@@ -561,7 +818,7 @@ overrideOf : Facts ->
 overrideOf facts choice c lf = match omLookup lf.lfLine.dlName choice
   Some chosen =>
     if c /= facts.fRootCanon
-      && (chosen.lfCanon /= lf.lfCanon || not lf.lfExists) then
+      && (chosen.lfCanon /= lf.lfCanon || not (present lf)) then
       [(lf.lfLine, chosen.lfLine)]
     else
       []

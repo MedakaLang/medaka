@@ -10,9 +10,9 @@ import frontend.ast.{
 import frontend.desugar.{mapExpr}
 import tools.target_parse.{targetDesugared}
 import driver.build_cmd.{
-  ppBuildReport, makeTempDir, scratchProbeManifest, cleanupTempDir,
-  runBuildNativeRoots, probeBuildPaths, BuildOptions(..), probeBuildOptions,
-  envOr, defaultMedakaRoot
+  ppBuildReport, makeTempDir, ScratchManifestError(..), scratchProbeManifest,
+  cleanupTempDir, runBuildNativeRoots, probeBuildPaths, BuildOptions(..),
+  probeBuildOptions, envOr, defaultMedakaRoot
 }
 import driver.loader.{
   entrySearchRoots, findProjectRootOrSelf, importSpellingOf, readDeps,
@@ -499,7 +499,8 @@ runInTmpPlanned target tsrc spellings modules env jobs tmp nonce =
     "medaka_native_props"
     target
     (runtimeDependencyName nonce))
-    Err e =>
+    Err (TargetPackages fault) => Err (NativeBuildFailure fault)
+    Err (ScratchFailure e) =>
       Err
         (NativeBuildFailure
           "native property runner: could not create the scratch manifest: \{e}")

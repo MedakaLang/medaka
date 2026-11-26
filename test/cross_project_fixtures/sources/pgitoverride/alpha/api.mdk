@@ -1,0 +1,5 @@
+import json5.core as J
+
+export
+hello : String
+hello = J.hello

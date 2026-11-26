@@ -26,6 +26,8 @@
      reached under TWO different dep names, realpath-canonicalized to one
      module id (`app` depends on `sh = "../shared"` directly and on
      `mid = "../mid"`, which itself depends on `core2 = "../shared"`).
+   - `sources/` — git dependencies read from a committed package cache, and
+     the dependency values the reader rejects (see its section below).
 
    Native `check`/`run`/`build`+exec are asserted to resolve the import and
    produce the expected output, goldens stripped of the repo root so they
@@ -49,7 +51,7 @@
 import compiler_cli_test_support.{
   chompNewlines, emitterBin, fixtureIn, runMedaka
 }
-import string.{contains, lines, replaceAll}
+import string.{contains, lines, replaceAll, words}
 import test.{
   Expectation, expectAll, expectEqual, expectEqualText, expectTextContainsAll,
   fail, labelFail, pass
@@ -99,12 +101,15 @@ checkOrRunGolden verb entry goldenPath = match runMedaka [verb, entry]
 -- | Builds [entry] to `binName` in a root of its own, made with
 -- `scratchDir ()` and never removed here, and runs the binary.  The binary's
 -- exit code, stdout and stderr, or why it could not be built or run.
-builtRun : String -> String -> <Exec, IO> Result String (Int, String, String)
-builtRun binName entry = match scratchDir ()
+builtRun : List String ->
+  String ->
+  String ->
+  <Exec, IO> Result String (Int, String, String)
+builtRun env binName entry = match scratchDir ()
   Err e => Err "could not make a scratch directory: \{e}"
   Ok scratch =>
     let outBin = "\{scratch}/\{binName}"
-    match runMedaka ["build", entry, "-o", outBin]
+    match runMedakaWith env ["build", entry, "-o", outBin]
       Err e => Err "could not run `medaka build \{entry}`: \{e}"
       Ok (buildCode, buildLog) =>
         if buildCode /= 0 then
@@ -119,7 +124,7 @@ buildAndRunGolden : String ->
   String ->
   String ->
   <Exec, FileRead, IO> Expectation
-buildAndRunGolden binName entry goldenPath = match builtRun binName entry
+buildAndRunGolden binName entry goldenPath = match builtRun [] binName entry
   Err msg => fail msg
   Ok (binCode, binOut, binErr) =>
     let stripped = stripRootPaths (binOut ++ binErr)
@@ -159,6 +164,7 @@ test "cross_project_deps: build + exec" =
 test "cross_project_deps: same source under two packages pins R-PRIVATE-NAME on depdir/user.mdk" =
   let entry = fixtureIn corpus "samesrc/proj/main.mdk"
   exitsOne
+    []
     "check --json \{entry}"
     ["check", "--json", entry]
     (out =>
@@ -265,13 +271,26 @@ verbArgs "build" entry =
   map (dir => ["build", entry, "-o", "\{dir}/graph.bin"]) (scratchDir ())
 verbArgs verb entry = Ok [verb, entry]
 
--- [grade] of the output of `medaka [args]` (shown as [shown]) when it exits 1;
--- another exit code, or a spawn that fails, fails the row.
-exitsOne : String ->
+-- `medaka [args]` with the variables [env] (`NAME=value`) set: its exit code
+-- and its output, stdout then stderr.
+runMedakaWith : List String ->
+  List String ->
+  <Exec, IO> Result String (Int, String)
+runMedakaWith [] args = runMedaka args
+runMedakaWith env args =
+  map
+    ((code, out, err) => (code, out ++ err))
+    (boundedVerb "env" (env ++ [medakaBin ()] ++ args))
+
+-- [grade] of the output of `medaka [args]` (shown as [shown]), run with the
+-- variables [env], when it exits 1; another exit code, or a spawn that fails,
+-- fails the row.
+exitsOne : List String ->
+  String ->
   List String ->
   (String -> Expectation) ->
   <Exec, IO> Expectation
-exitsOne shown args grade = match runMedaka args
+exitsOne env shown args grade = match runMedakaWith env args
   Err e => fail "could not run `medaka \{shown}`: \{e}"
   Ok (code, out) =>
     if code /= 1 then
@@ -280,10 +299,14 @@ exitsOne shown args grade = match runMedaka args
     else
       grade out
 
-rejectsOn : List String -> String -> String -> <Exec, IO> Expectation
-rejectsOn needles entry verb = match verbArgs verb entry
+rejectsOn : List String ->
+  List String ->
+  String ->
+  String ->
+  <Exec, IO> Expectation
+rejectsOn env needles entry verb = match verbArgs verb entry
   Err e => fail "could not make a scratch directory: \{e}"
-  Ok args => exitsOne "\{verb} \{entry}" args (out =>
+  Ok args => exitsOne env "\{verb} \{entry}" args (out =>
     labelFail verb (expectTextContainsAll needles out))
 
 -- `medaka check`, `run` and `build` each reject [rel] with exit 1, naming
@@ -291,7 +314,7 @@ rejectsOn needles entry verb = match verbArgs verb entry
 rejectedEverywhere : String -> List String -> <Exec, IO> Expectation
 rejectedEverywhere rel needles =
   let entry = graphEntry rel
-  expectAll (map (rejectsOn needles entry) ["check", "run", "build"])
+  expectAll (map (rejectsOn [] needles entry) ["check", "run", "build"])
 
 -- `medaka check` accepts [rel], and both `run` and the built binary print
 -- [expected].
@@ -300,18 +323,18 @@ acceptedEverywhere rel expected =
   let entry = graphEntry rel
   expectAll [
     labelFail "check" (expectSpawnOk (medakaBin ()) ["check", entry]),
-    labelFail "run" (runPrints entry expected),
-    labelFail "build" (builtPrints entry expected),
+    labelFail "run" (runPrints [] entry expected),
+    labelFail "build" (builtPrints [] entry expected),
   ]
 
-runPrints : String -> String -> <Exec, IO> Expectation
-runPrints entry expected = match runMedaka ["run", entry]
+runPrints : List String -> String -> String -> <Exec, IO> Expectation
+runPrints env entry expected = match runMedakaWith env ["run", entry]
   Err e => fail "could not run `medaka run \{entry}`: \{e}"
   Ok (code, out) =>
     expectAll [expectEqual 0 code, expectEqualText expected (chompNewlines out)]
 
-builtPrints : String -> String -> <Exec, IO> Expectation
-builtPrints entry expected = match builtRun "graph.bin" entry
+builtPrints : List String -> String -> String -> <Exec, IO> Expectation
+builtPrints env entry expected = match builtRun env "graph.bin" entry
   Err msg => fail msg
   Ok (binCode, binOut, binErr) => expectAll [
     expectEqual 0 binCode,
@@ -409,6 +432,7 @@ testRejects : String -> List String -> <Exec, IO> Expectation
 testRejects rel needles =
   let entry = graphEntry rel
   exitsOne
+    []
     "test \{entry}"
     ["test", entry]
     (out => labelFail "test" (expectTextContainsAll needles out))
@@ -438,13 +462,19 @@ test "graph: medaka test judges a project's packages as check does" =
 
 -- `medaka check [entry]` rejects with exit 1 and prints [text].
 checkSays : String -> String -> <Exec, IO> Expectation
-checkSays entry text = rejectsOn [text] entry "check"
+checkSays entry text = rejectsOn [] [text] entry "check"
 
 -- `medaka check --json [entry]` rejects with exit 1 and reports [text] as a
 -- diagnostic of [diagCode] in [file].
-jsonSays : String -> String -> String -> String -> <Exec, IO> Expectation
-jsonSays entry diagCode file text =
+jsonSays : List String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO> Expectation
+jsonSays env entry diagCode file text =
   exitsOne
+    env
     "check --json \{entry}"
     ["check", "--json", entry]
     (out =>
@@ -466,7 +496,7 @@ jsonEscaped s = replaceAll "\"" "\\\"" s
 saysSo : String -> String -> String -> String -> <Exec, IO> Expectation
 saysSo rel diagCode file text =
   let entry = graphEntry rel
-  expectAll [checkSays entry text, jsonSays entry diagCode file text]
+  expectAll [checkSays entry text, jsonSays [] entry diagCode file text]
 
 test "graph message: two directories for one name name both requirers and the remedy" =
   let fix = graphEntry "p5351"
@@ -601,3 +631,236 @@ test "graph message: two lines for one name in one manifest say so and ask for o
     "R-PACKAGE-MANIFEST"
     "\{fix}/app/medaka.toml"
     "dependency `gamma` is declared twice in \{fix}/app/medaka.toml (lines 7 and 8): keep one."
+
+-- # sources: what a dependency value may be, and git sources in the cache
+--
+-- Trees under `sources/`.  A git line's directory is its entry in the package
+-- cache, which each row sets through `MEDAKA_CACHE_DIR`: `sources/cache`, a
+-- committed cache holding `json5` and `leaky` at one commit, or
+-- `sources/nocache`, which does not exist.  No row runs `git` or reaches the
+-- network, and the object cache is off so that no build writes into the tree.
+
+sourcesDir : Unit -> <IO> String
+sourcesDir _ = canonicalizePath (fixtureIn corpus "sources")
+
+commit : String
+commit = "3f2a9c1e5b7d00112233445566778899aabbccdd"
+
+-- The variables of a row whose package cache is `sources/[cache]`.
+cacheEnv : String -> <IO> List String
+cacheEnv cache =
+  ["MEDAKA_CACHE_DIR=\{sourcesDir ()}/\{cache}", "MEDAKA_NO_OBJ_CACHE=1"]
+
+sourceEntry : String -> <IO> String
+sourceEntry rel = "\{sourcesDir ()}/\{rel}"
+
+-- `medaka check`, `run` and `build` of `sources/[rel]` reject it with exit 1
+-- and print [text]; `check --json` reports [text] under `R-PACKAGE-MANIFEST`
+-- in [manifest].
+sourceRejected : String -> String -> String -> String -> <Exec, IO> Expectation
+sourceRejected cache rel manifest text =
+  let env = cacheEnv cache
+  let entry = sourceEntry rel
+  expectAll
+    (jsonSays env entry "R-PACKAGE-MANIFEST" manifest text
+      :: map (rejectsOn env [text] entry) ["check", "run", "build"])
+
+-- `medaka check` accepts `sources/[rel]`, and `run` and the built binary print
+-- [expected].
+sourceAccepted : String -> String -> String -> <Exec, IO> Expectation
+sourceAccepted cache rel expected =
+  let env = cacheEnv cache
+  let entry = sourceEntry rel
+  expectAll [
+    labelFail "check" (match runMedakaWith env ["check", entry]
+      Err e => fail "could not run `medaka check \{entry}`: \{e}"
+      Ok (code, out) =>
+        if code /= 0 then
+          fail "medaka check \{entry} exited \{intToString code}: \{debug out}"
+        else
+          pass),
+    labelFail "run" (runPrints env entry expected),
+    labelFail "build" (builtPrints env entry expected),
+  ]
+
+test "sources: a git line reads its cache entry" =
+  sourceAccepted "cache" "pgit/app/main.mdk" "json5-from-cache"
+
+test "sources: a git line whose entry is not in the cache says to fetch it" =
+  let s = sourcesDir ()
+  sourceRejected
+    "nocache"
+    "pgit/app/main.mdk"
+    "\{s}/pgit/app/medaka.toml"
+    "\{s}/pgit/app/medaka.toml:5: dependency `json5` (`git+https://example.invalid/someone/json5#\{commit}`) is not fetched: its cache entry `\{s}/nocache/pkg/json5/\{commit}` does not exist. Run `medaka fetch` in \{s}/pgit/app to fetch it."
+
+test "sources: a git source names a full commit" =
+  let s = sourcesDir ()
+  expectAll [
+    sourceRejected
+      "cache"
+      "pgitshort/app/main.mdk"
+      "\{s}/pgitshort/app/medaka.toml"
+      "\{s}/pgitshort/app/medaka.toml:5: dependency `json5` (`git+https://example.invalid/someone/json5#3f2a9c1`) does not name a full commit: a git source ends in `#` and the commit's full 40-digit hex id, and `3f2a9c1` is not one. Write the id; `git rev-parse 3f2a9c1` prints it.",
+    sourceRejected
+      "cache"
+      "pgittag/app/main.mdk"
+      "\{s}/pgittag/app/medaka.toml"
+      "\{s}/pgittag/app/medaka.toml:5: dependency `json5` (`git+https://example.invalid/someone/json5#v1.2.0`) does not name a full commit: a git source ends in `#` and the commit's full 40-digit hex id, and `v1.2.0` is not one. Write the id; `git rev-parse v1.2.0` prints it.",
+  ]
+
+test "sources: a git source's transport is https, ssh or file" =
+  let s = sourcesDir ()
+  sourceRejected
+    "cache"
+    "pgitext/app/main.mdk"
+    "\{s}/pgitext/app/medaka.toml"
+    "\{s}/pgitext/app/medaka.toml:5: dependency `json5` (`git+ext::sh -c touch% /tmp/pwned#\{commit}`) has a git URL that does not start with `https://`, `ssh://` or `file://`: `ext::sh -c touch% /tmp/pwned`. Only those transports are fetched; another can run a command."
+
+test "sources: a dependency value is a double-quoted string" =
+  let s = sourcesDir ()
+  sourceRejected
+    "cache"
+    "pinline/app/main.mdk"
+    "\{s}/pinline/app/medaka.toml"
+    "\{s}/pinline/app/medaka.toml:5: the value of dependency `json5` is not a double-quoted string: `{ git = \"https://example.invalid/someone/json5\", rev = \"\{commit}\" }`. A dependency is a path, `json5 = \"../json5\"`, or a git source, `json5 = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
+
+test "sources: a dependency name is one import segment" =
+  let s = sourcesDir ()
+  sourceRejected
+    "cache"
+    "pdotted/app/main.mdk"
+    "\{s}/pdotted/app/medaka.toml"
+    "\{s}/pdotted/app/medaka.toml:5: dependency name `a.b` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
+
+test "sources: a dependency path names a directory, not a file" =
+  let s = sourcesDir ()
+  sourceRejected
+    "cache"
+    "pfiledir/app/main.mdk"
+    "\{s}/pfiledir/app/medaka.toml"
+    "\{s}/pfiledir/app/medaka.toml:5: dependency `gamma` names a file, not a directory: `../gamma.txt` (as written), `\{s}/pfiledir/app/../gamma.txt` (resolved). A dependency is the directory of a package."
+
+-- Neither commit is in the cache: the two-roots fault is found without them,
+-- and neither line is reported as not fetched.
+test "sources: one name at two commits is rejected before either is fetched" =
+  let s = sourcesDir ()
+  let text =
+    "dependency `json5` names two sources: `git+https://example.invalid/someone/json5#00000000000000000000000000000000000000aa` (required by `beta` at \{s}/ptwocommits/app/../beta/medaka.toml:2) and `git+https://example.invalid/someone/json5#\{commit}` (required by `alpha` at \{s}/ptwocommits/app/../alpha/medaka.toml:2). One name means one directory per build: declare `json5` in the root manifest \{s}/ptwocommits/app/medaka.toml to choose."
+  let entry = sourceEntry "ptwocommits/app/main.mdk"
+  expectAll [
+    sourceRejected
+      "nocache"
+      "ptwocommits/app/main.mdk"
+      "\{s}/ptwocommits/app/../beta/medaka.toml"
+      text,
+    exitsOne
+      (cacheEnv "nocache")
+      "check \{entry}"
+      ["check", entry]
+      (out =>
+        if contains "not fetched" out then
+          fail
+            "a line of the two-roots fault was also reported not fetched: \{debug out}"
+        else
+          pass),
+  ]
+
+test "sources: the root manifest's path replaces a dependency's git line" =
+  sourceAccepted "nocache" "pgitoverride/app/main.mdk" "json5-local"
+
+test "sources: a fetched package's path dependency stays inside its repository" =
+  let s = sourcesDir ()
+  let entry = "\{s}/cache/pkg/leaky/\{commit}"
+  sourceRejected
+    "cache"
+    "pleaky/app/main.mdk"
+    "\{entry}/medaka.toml"
+    "\{entry}/medaka.toml:5: dependency `escape` names `../../json5/\{commit}` (as written), `\{entry}/../../json5/\{commit}` (resolved), outside the fetched repository `\{entry}` that declares it. A path dependency of a fetched package stays inside its repository."
+
+-- `medaka test` builds its probe in a scratch project; a manifest fault reads
+-- as `check` prints it, with no runner prefix.
+test "sources: medaka test reads the cache entry, or says to fetch it" =
+  let s = sourcesDir ()
+  let target = sourceEntry "pgit/app/main_test.mdk"
+  expectAll [
+    exitsOne
+      (cacheEnv "nocache")
+      "test \{target}"
+      ["test", target]
+      (out => expectAll [
+        expectTextContainsAll
+          [
+            "\{s}/pgit/app/medaka.toml:5: dependency `json5` (`git+https://example.invalid/someone/json5#\{commit}`) is not fetched",
+          ]
+          out,
+        labelFail
+          "runner prefix"
+          (expectEqual False (contains "scratch manifest" out)),
+      ]),
+    labelFail "cached" (match runMedakaWith (cacheEnv "cache") ["test", target]
+      Err e => fail "could not run `medaka test \{target}`: \{e}"
+      Ok (code, out) =>
+        labelFail
+          out
+          (expectAll [
+            expectEqual 0 code,
+            expectTextContainsAll ["1/1 passed"] out,
+          ])),
+  ]
+
+-- A `git` first on `PATH` logs every invocation; no verb but `medaka fetch`
+-- may run one that reaches a remote.
+test "sources: check, run, build and test run no networked git" =
+  match scratchDir ()
+    Err e => fail "could not make a scratch directory: \{e}"
+    Ok dir =>
+      let log = "\{dir}/calls.log"
+      let path = optionOr "" (getEnv "PATH")
+      let shim =
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '\{log}'\nPATH='\{path}' exec git \"$@\"\n"
+      let made = do
+        _ <- makeDir "\{dir}/bin"
+        _ <- writeFile "\{dir}/bin/git" shim
+        boundedVerb "chmod" ["+x", "\{dir}/bin/git"]
+      match made
+        Err e => fail "could not write the git shim: \{e}"
+        Ok _ =>
+          let entry = sourceEntry "pgit/app/main.mdk"
+          let target = sourceEntry "pgit/app/main_test.mdk"
+          let runs =
+            flatMap
+              (cache =>
+                map
+                  (args =>
+                    runMedakaWith
+                      (cacheEnv cache ++ ["PATH=\{dir}/bin:\{path}"])
+                      args)
+                  [
+                    ["check", entry],
+                    ["run", entry],
+                    ["build", entry, "-o", "\{dir}/pgit.bin"],
+                    ["test", target],
+                  ])
+              ["nocache", "cache"]
+          let calls = match readFile log
+            Ok text => lines text
+            Err _ => []
+          expectAll [
+            labelFail
+              "exit codes, not fetched then fetched"
+              (expectEqual
+                (map (c => "exit \{intToString c}") [1, 1, 1, 1, 0, 0, 0, 0])
+                (map exitText runs)),
+            labelFail "networked git" (expectEqual [] (filter networked calls)),
+          ]
+
+-- A verb's exit code, or why it could not be run.
+exitText : Result String (Int, String) -> String
+exitText (Ok (code, _)) = "exit \{intToString code}"
+exitText (Err e) = e
+
+networked : String -> Bool
+networked call = match words call
+  sub :: _ => any (== sub) ["clone", "fetch", "ls-remote", "pull"]
+  [] => False
