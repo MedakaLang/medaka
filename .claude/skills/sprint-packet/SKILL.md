@@ -73,6 +73,11 @@ contract's §4; add slice-specific ones. This section is what keeps the slice
 short — but everything NOT in it that the work rests on, the implementer
 verifies first-hand.
 
+A packet or report that attributes a red to the base names a commit that is on the
+remote main (the sprint's cut SHA), never a sprint-branch commit, and states the SHA it
+measured. A "red at base" measured against a branch that contains the slice's own commit
+is not a base measurement.
+
 **§5 Sites.** The files/functions to change, best-effort complete, including
 known mirrors — the paired eval drivers (`evalModulesWith`/`cevalModules` must
 move in lockstep), wildcard `_ =>` arms audited as a SET when an AST ctor is
