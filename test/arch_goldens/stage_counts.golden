@@ -262,7 +262,7 @@ test_docimp_eval.lint.comments	1
 test_docimp_eval.load.cached	1
 test_docimp_eval.parse.prescan	4
 test_docimp_eval.read.source	3
-test_docimp_eval.resolve	2
+test_docimp_eval.resolve	4
 test_docimp_eval.typecheck.drive	2
 test_docimp_eval.typecheck.module	3
 test_propsdoc_eval.exit	0
@@ -322,7 +322,7 @@ test_bytebuilder.load.cached	1
 test_bytebuilder.load.located	1
 test_bytebuilder.parse.prescan	101
 test_bytebuilder.read.source	25
-test_bytebuilder.resolve	11
+test_bytebuilder.resolve	22
 test_bytebuilder.typecheck.drive	2
 test_bytebuilder.typecheck.module	24
 lsp.a_references.exit	0

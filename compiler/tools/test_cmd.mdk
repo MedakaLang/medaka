@@ -61,7 +61,12 @@ import tools.target_parse.{
 }
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.resolve.{
-  ResolveWalk(..), resolveModulesErrorsByFile, resolveProgramG2
+  ResError,
+  ResolveWalk(..),
+  ppResError,
+  resErrorLoc,
+  resolveModulesErrorsByFile,
+  resolveProgramG2,
 }
 import driver.loader.{
   loadProgramFilesLocatedCachedSourcesE,
@@ -97,7 +102,6 @@ import driver.main_autoprint.{valueMainCandidate}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{ProgramFacts, factsOfElab, withSibling}
 import frontend.ast.{SiblingPair}
-import frontend.marker.{declRefs}
 import eval.eval.{
   Value(..),
   EvalEnv,
@@ -122,6 +126,8 @@ import tools.doctest.{
   engineName,
   buildSynthResults,
   buildSynthDecls,
+  resolveSynthDecls,
+  withLineErrors,
   buildDetailsFrom,
   doctestFailSuffix,
   hasUseDecls,
@@ -880,22 +886,88 @@ exemptResolveGate : List SiblingPair ->
   List (String, String, List Decl) ->
   Option TestReportError
 exemptResolveGate sibling rsrc csrc sources mods =
-  let walk = ResolveWalk {
-    rwAllowInternal = True,
-    rwTrusted = [],
-    rwSibling = sibling,
-    rwPreludeKey = Some (preludeGeneration rsrc csrc),
-    rwRuntime = desugaredPrelude rsrc,
-    rwPrelude = desugaredPrelude csrc,
-  }
   diagnosticGate
     sources
     (map
       ((file, errs) => (file, map diagOfResError errs))
       (resolveModulesErrorsByFile
         (map modIdToPath mods)
-        walk
+        (gateWalk sibling rsrc csrc)
         (desugaredModPairs mods)))
+
+-- The resolve walk of the gated arm's `frontEnd` run: internal externs allowed,
+-- the graph's sibling subject view, the prelude generation as its key.
+gateWalk : List SiblingPair -> String -> String -> ResolveWalk
+gateWalk sibling rsrc csrc = ResolveWalk {
+  rwAllowInternal = True,
+  rwTrusted = [],
+  rwSibling = sibling,
+  rwPreludeKey = Some (preludeGeneration rsrc csrc),
+  rwRuntime = desugaredPrelude rsrc,
+  rwPrelude = desugaredPrelude csrc,
+}
+
+-- The doctest examples of a loaded graph, each resolved in its module's own
+-- scope: the synth bindings, under names no module can declare
+-- (`resolveSynthDecls`), are appended to the entry and the graph is resolved
+-- with the gate's walk.  An example resolve rejects carries resolve's
+-- message from here on, so no engine runs it.  A graph with no example to run
+-- is not resolved again.
+examplesResolved : List SiblingPair ->
+  String ->
+  String ->
+  List (String, String, List Decl) ->
+  List Example ->
+  List (Result String (List Decl)) ->
+  List (Result String (List Decl))
+examplesResolved sibling rsrc csrc mods examples synthResults =
+  match resolveSynthDecls synthResults
+    [] => synthResults
+    synthDecls =>
+      let perFile =
+        resolveModulesErrorsByFile
+          (map modIdToPath mods)
+          (gateWalk sibling rsrc csrc)
+          (injectIntoLast synthDecls (desugaredModPairs mods))
+      match reverseL perFile
+        (_, errs) :: _ =>
+          withLineErrors (resErrorLines errs) examples synthResults
+        [] => synthResults
+
+-- The single-file arm's `examplesResolved`: the target with its synth bindings,
+-- resolved as the gate resolves it.  The prelude under test resolves against
+-- its own declarations alone, as `runChosen` elaborates it.
+singleExamplesResolved : List Decl ->
+  List Decl ->
+  List Decl ->
+  List Example ->
+  List (Result String (List Decl))
+singleExamplesResolved runtimeDecls coreDecls userDecls examples =
+  let synthResults = buildSynthResults userDecls examples
+  match resolveSynthDecls synthResults
+    [] => synthResults
+    synthDecls =>
+      let livePrelude = if programIsCore userDecls then [] else coreDecls
+      withLineErrors
+        (resErrorLines
+          (resolveProgramG2
+            []
+            runtimeDecls
+            livePrelude
+            (userDecls ++ synthDecls)))
+        examples
+        synthResults
+
+-- Resolve's first message on each line, the line an example's binding is
+-- parsed on.
+resErrorLines : List ResError -> OrdMap String
+resErrorLines errs =
+  firstMessagePerLine
+    (flatMap
+      (e => match resErrorLoc e
+        Some (Loc _ line _ _ _) => [(line, "name error: \{ppResError e}")]
+        None => [])
+      errs)
 
 -- The announcement for the `test "…"`/`prop "…"` exemption (issue #1680).  Names
 -- the module, the disjunct of `hasProps || hasTests` that exempted it, and the
@@ -1053,9 +1125,10 @@ prepareMultiParts : String ->
   Bool ->
   Bool ->
   Bool ->
-  List Decl ->
-  <IO> (Option TestReportError, Prepared)
-prepareMultiParts stdlibDir rsrc csrc target roots exempt unread injectDoctests synthDecls =
+  List Example ->
+  List (Result String (List Decl)) ->
+  <IO> (Option TestReportError, Prepared, List (Result String (List Decl)))
+prepareMultiParts stdlibDir rsrc csrc target roots exempt unread injectDoctests examples synthResults =
   let (loaded, sources) = perfRow "test-load" target (_ =>
     loadProgramFilesLocatedCachedSourcesE
       (Ref omEmpty)
@@ -1066,30 +1139,37 @@ prepareMultiParts stdlibDir rsrc csrc target roots exempt unread injectDoctests 
     Err le => (
       loadGate exempt target le,
       PreparedPair (TestPairErr (loadErrorMessage le)),
+      synthResults,
     )
     Ok mods =>
       modulePathMap := map modIdToPath mods
+      let sibling = siblingPairsOf roots mods
+      let resolved =
+        examplesResolved sibling rsrc csrc mods examples synthResults
       if exempt && unread && not injectDoctests then
         (
-          exemptResolveGate (siblingPairsOf roots mods) rsrc csrc sources mods,
+          exemptResolveGate sibling rsrc csrc sources mods,
           PreparedPair unreadTrees,
+          resolved,
         )
       else
-        perfRow
-          "test-gate"
-          (if injectDoctests then "check" else "elaborate")
-          (_ =>
-            elaborateFor
-              stdlibDir
-              rsrc
-              csrc
-              target
-              roots
-              sources
-              mods
-              exempt
-              injectDoctests
-              synthDecls)
+        let (gate, prepared) =
+          perfRow
+            "test-gate"
+            (if injectDoctests then "check" else "elaborate")
+            (_ =>
+              elaborateFor
+                stdlibDir
+                rsrc
+                csrc
+                target
+                roots
+                sources
+                mods
+                exempt
+                injectDoctests
+                (buildSynthDecls resolved))
+        (gate, prepared, resolved)
 
 prepareMulti : String ->
   String ->
@@ -1099,10 +1179,11 @@ prepareMulti : String ->
   Bool ->
   Bool ->
   Bool ->
-  List Decl ->
-  <IO> (Option String, Prepared)
-prepareMulti stdlibDir rsrc csrc target roots exempt unread injectDoctests synthDecls =
-  let (gate, prepared) =
+  List Example ->
+  List (Result String (List Decl)) ->
+  <IO> (Option String, Prepared, List (Result String (List Decl)))
+prepareMulti stdlibDir rsrc csrc target roots exempt unread injectDoctests examples synthResults =
+  let (gate, prepared, resolved) =
     prepareMultiParts
       stdlibDir
       rsrc
@@ -1112,8 +1193,9 @@ prepareMulti stdlibDir rsrc csrc target roots exempt unread injectDoctests synth
       exempt
       unread
       injectDoctests
-      synthDecls
-  (map renderTestReportError gate, prepared)
+      examples
+      synthResults
+  (map renderTestReportError gate, prepared, resolved)
 
 elaborateFor : String ->
   String ->
@@ -1262,17 +1344,25 @@ injectedExampleDiags = Ref omEmpty
 exampleDiagLines : List (String, (List TcDiag, List TcDiag)) -> OrdMap String
 exampleDiagLines perMod = match reverseL perMod
   (_, (errs, _)) :: _ =>
-    fold
-      (acc d => match d
-        TcDiag _ _ (Some (Loc _ line _ _ _)) msg _ _ =>
-          if omHasKey (intToString line) acc then
-            acc
-          else
-            omInsert (intToString line) msg acc
-        _ => acc)
-      omEmpty
-      errs
+    firstMessagePerLine
+      (flatMap
+        (d => match d
+          TcDiag _ _ (Some (Loc _ line _ _ _)) msg _ _ => [(line, msg)]
+          _ => [])
+        errs)
   [] => omEmpty
+
+-- The first message of [lineMsgs] on each line, keyed by the line's decimal text.
+firstMessagePerLine : List (Int, String) -> OrdMap String
+firstMessagePerLine lineMsgs =
+  fold
+    (acc (line, msg) =>
+      if omHasKey (intToString line) acc then
+        acc
+      else
+        omInsert (intToString line) msg acc)
+    omEmpty
+    lineMsgs
 
 forceInjected : List SiblingPair ->
   String ->
@@ -1493,8 +1583,6 @@ driveMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filt
   currentEvalFile := target
   let allExamples = targetExamples tsrc
   let examples = filterExamplesByName filterOpt allExamples
-  let synthResults = buildSynthResults userDecls examples
-  let synthDecls = buildSynthDecls synthResults
   let gated =
     prepareMulti
       stdlibDir
@@ -1505,12 +1593,13 @@ driveMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filt
       exempt
       (treesUnread engines userDecls)
       (hasInterpEngine engines && isNonEmptyL allExamples)
-      synthDecls
+      examples
+      (buildSynthResults userDecls examples)
   match gated
-    (Some errText, _) =>
+    (Some errText, _, _) =>
       ePutStrLn (gateFail exempt target errText)
       False
-    (None, prepared) =>
+    (None, prepared, synthResults) =>
       if filterMatchedNothing filterOpt tsrc userDecls then
         filterMatchedNothingNotice target
         False
@@ -1593,7 +1682,8 @@ driveSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fil
     filterMatchedNothingNotice target
     False
   else
-    let synthResults = buildSynthResults userDecls examples
+    let synthResults =
+      singleExamplesResolved runtimeDecls coreDecls userDecls examples
     let laterPhases = hasProps userDecls || hasTests userDecls
     let trees =
       _ =>
@@ -2055,12 +2145,8 @@ runChosen : DoctestTrees ->
 runChosen (DtPair (TestPairErr e)) examples synthResults =
   buildDetailsFrom (Err e) synthResults examples
 runChosen (DtPair (TestPair _runtimeM _rawCoreM coreM _rawM modsM facts)) examples synthResults =
-  -- Root-FULL env (locals ∪ imports ∪ globals), not `evalModulesWith`'s
-  -- locals-only `rootLocals`: `firstUnresolvedDottedRef` below needs the
-  -- import frame visible to find (or fail to find) an alias-qualified name
-  -- like `H.foo`, which `rootLocals` never carries (#3206). A `__dt_i__`
-  -- synth binding is always in the local cells, first in this flattened list
-  -- either way, so this changes nothing about what `force` below returns.
+  -- The root's full env (locals, imports, globals); a `__dt_i__` synth binding
+  -- is in its local cells, first in this flattened list.
   let rendered =
     let env = evalModulesRootEnvFacts facts (testCapableExterns ()) coreM modsM
     renderExamples env injectedExampleDiags.value synthResults examples
@@ -2117,26 +2203,18 @@ renderExamplesGo : List (String, Value e) ->
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
 renderExamplesGo _ _ _ _ [] = []
+renderExamplesGo _ _ [] _ (_ :: _) = []
 renderExamplesGo env diags (sr :: srRest) i (ex :: rest) =
   renderOneExample env diags sr i ex
     :: renderExamplesGo env diags srRest (i + 1) rest
-renderExamplesGo env diags [] i (ex :: rest) =
-  renderOneExample env diags (Err "") i ex
-    :: renderExamplesGo env diags [] (i + 1) rest
 
+-- An example whose synth result is `Err` (it did not parse, or resolve rejected
+-- it) has no binding of its own, so it is never looked up: a module's own
+-- `__dt_i__` would answer for it.  Its verdict is that error.
+--
 -- No binding for __dt_i__ means that example's synth never ran (its own
 -- decl was dropped, or the file errored before reaching it) — reported the
 -- same way the interpreter always has: "could not evaluate: <expr>".
---
--- #3206: an alias-qualified example (`H.foo 1`) whose target doesn't resolve
--- (a typo'd member, a stale alias) would otherwise reach `force`, which
--- PANICS on an unbound identifier — and a panic here is not catchable
--- (AGENTS.md), so it takes down every OTHER doctest in the file, not just
--- this one. A dotted name is unambiguously a qualified reference (a surface
--- identifier can never contain '.'), so checking each one `declRefs` finds in
--- this example against `env` — BEFORE forcing — catches exactly that failure
--- as a normal per-example `Errored`, the same shape #55 already uses for a
--- synth decl that failed to parse.
 --
 -- An example the typechecker reported an error on ([diags], `exampleDiagLines`) is
 -- that error, never forced: its binding may carry an unrouted dictionary.
@@ -2146,34 +2224,13 @@ renderOneExample : List (String, Value e) ->
   Int ->
   Example ->
   <e> Result String String
-renderOneExample env diags sr i ex =
+renderOneExample _ _ (Err synthMsg) _ _ = Err synthMsg
+renderOneExample env diags (Ok _) i ex =
   match omLookup (intToString (exampleLine ex)) diags
     Some msg => Err "could not evaluate: \{exampleInput ex}: \{msg}"
     None => match lookupBinding (synthName i) env
       None => Err ("could not evaluate: " ++ exampleInput ex)
-      Some v => match firstUnresolvedDottedRef env sr
-        Some name =>
-          Err "could not evaluate: \{exampleInput ex} (unresolved: \{name})"
-        None => Ok (ppValue (force (applyValue (force v) VUnit)))
-
-firstUnresolvedDottedRef : List (String, Value e) ->
-  Result String (List Decl) ->
-  Option String
-firstUnresolvedDottedRef _ (Err _) = None
-firstUnresolvedDottedRef env (Ok ds) =
-  firstUnresolvedName env (flatMap declRefs ds)
-
-firstUnresolvedName : List (String, Value e) -> List String -> Option String
-firstUnresolvedName _ [] = None
-firstUnresolvedName env (n :: rest)
-  | isDottedRef n && isNone (lookupBinding n env) = Some n
-  | otherwise = firstUnresolvedName env rest
-
--- A dot cannot occur in a surface identifier (desugar.mdk's alias rewrite
--- relies on the same fact) — a dotted name here is always a cross-module or
--- alias-qualified reference, never a locally bound one.
-isDottedRef : String -> Bool
-isDottedRef n = isSome (stringIndexOf "." n)
+      Some v => Ok (ppValue (force (applyValue (force v) VUnit)))
 
 -- ARCH E-5 (#1521/#1223): the loader-derived id for a single-file test target —
 -- shared by the prelude-only doctest arm and `prepareSingle`.  `deps` mirrors
@@ -2938,7 +2995,6 @@ reportMulti : List Engine ->
 reportMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filterOpt includeTestDecls userDecls exempt file index =
   let allExamples = targetExamples tsrc
   let examples = filterExamplesByName filterOpt allExamples
-  let synthResults = buildSynthResults userDecls examples
   let prepared =
     prepareMultiParts
       stdlibDir
@@ -2949,10 +3005,11 @@ reportMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases fil
       exempt
       (treesUnread engines userDecls)
       (hasInterpEngine engines && isNonEmptyL allExamples)
-      (buildSynthDecls synthResults)
+      examples
+      (buildSynthResults userDecls examples)
   match prepared
-    (Some errText, _) => (Some errText, [], [], [], False)
-    (None, prepared) =>
+    (Some errText, _, _) => (Some errText, [], [], [], False)
+    (None, prepared, synthResults) =>
       let pair = phaseTrees engines userDecls rsrc csrc prepared
       let native =
         multiNativeRuns
@@ -3028,7 +3085,8 @@ reportSingle : List Engine ->
   <IO> (Option TestReportError, List (Engine, RunResult), List PropResult, List (Engine, String, Int, ExResult), Bool)
 reportSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases filterOpt includeTestDecls userDecls exempt held file index =
   let examples = filterExamplesByName filterOpt (targetExamples tsrc)
-  let synthResults = buildSynthResults userDecls examples
+  let synthResults =
+    singleExamplesResolved runtimeDecls coreDecls userDecls examples
   let laterPhases = hasProps userDecls || includeTestDecls && hasTests userDecls
   let trees =
     _ =>
@@ -3535,9 +3593,10 @@ runEvalPropsWorkerSource target nonce requests prelude tsrc userDecls =
         False
         False
         []
+        []
     match prepared
-      (Some message, _) => evalWorkerDie (gateFail exempt target message)
-      (None, work) =>
+      (Some message, _, _) => evalWorkerDie (gateFail exempt target message)
+      (None, work, _) =>
         let rows =
           runEvalRequestRows
             (forcePrepared runtimeSrc coreSrc work)

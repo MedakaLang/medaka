@@ -1,12 +1,17 @@
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectErrContains}
 import frontend.lexer.{collectComments}
+import frontend.ast.{Decl(..)}
+import support.ordmap.{omEmpty, omInsert}
 import tools.doctest.{
   Example(..),
+  buildSynthResults,
   extractExamples,
   exampleInput,
   exampleExpected,
+  resolveSynthDecls,
   synthSrc,
   synthSrcNamed,
+  withLineErrors,
 }
 
 -- (input, expected) of every example extracted from a source text.
@@ -52,3 +57,50 @@ test "a synthesized example is a unit function" = expectAll [
     "__ndt_x_1__ () = debug (readFile \"a\")"
     (synthSrcNamed "__ndt_x_1__" (Example "readFile \"a\"" (Some "x") 2)),
 ]
+
+-- A synth result as the bindings it declares, or its failure's message.
+synthVerdict : Result String (List Decl) -> Result String (List String)
+synthVerdict (Err msg) = Err msg
+synthVerdict (Ok ds) =
+  Ok
+    (flatMap
+      (d => match d
+        DFunDef _ n _ _ _ _ => [n]
+        _ => [])
+      ds)
+
+test "a line's message replaces that example's synth result, a parse error stays" =
+  let examples = [
+    Example "f 1" (Some "1") 3,
+    Example "g 2" (Some "2") 5,
+    Example "h (" (Some "3") 7,
+  ]
+  let synth = buildSynthResults [] examples
+  let lineErrors =
+    omInsert
+      "3"
+      "name error: unbound variable `f`"
+      (omInsert "7" "name error: unbound variable `h`" omEmpty)
+  let parseFailure = match synth
+    [_, _, third] => synthVerdict third
+    _ => Ok []
+  expectAll [
+    expectErrContains "parse error: " parseFailure,
+    expectEqual
+      [Err "name error: unbound variable `f`", Ok ["__dt_1__"], parseFailure]
+      (map synthVerdict (withLineErrors lineErrors examples synth)),
+    expectEqual
+      (map synthVerdict synth)
+      (map synthVerdict (withLineErrors omEmpty examples synth)),
+  ]
+
+test "resolve reads each example's binding under a name no module declares" =
+  let examples = [
+    Example "f 1" (Some "1") 3,
+    Example "h (" (Some "3") 5,
+    Example "g 2" None 7,
+  ]
+  let synth = buildSynthResults [] examples
+  expectEqual
+    (Ok ["$dt$0", "$dt$2"])
+    (synthVerdict (Ok (resolveSynthDecls synth)))

@@ -197,6 +197,48 @@ scopeFixtures = [
   ),
 ]
 
+-- Doctest examples whose only fault is a scope fault, beside examples that are
+-- sound.  `d` and `d2` declare the value `pick`; `vv` and `vv2` alias both under
+-- `H`, `unbound` reads a name nothing binds, and `priv` reads its own private
+-- name, which its module's scope binds (SHADOW-SEMANTICS L1, L10(b)).
+docScopeFixtures : List (String, String)
+docScopeFixtures = [
+  ("doc/d.mdk", "export pick : Int -> Int\npick n = n + 700\n"),
+  ("doc/d2.mdk", "export pick : Int -> Int\npick n = n + 40\n"),
+  (
+    "doc/vv.mdk",
+    "import d as H\nimport d2 as H\n\n-- | One.\n--\n-- > H.pick 5\n-- 705\nexport one : Int\none = 1\n",
+  ),
+  (
+    "doc/vv2.mdk",
+    "import d as H\nimport d2 as H\n\n-- | One.\n--\n-- > H.pick 5\n-- 705\n-- > one\n-- 1\nexport one : Int\none = 1\n",
+  ),
+  (
+    "doc/unbound.mdk",
+    "-- | Shown.\n--\n-- > nosuchName 1\n-- 2\n-- > shown 1\n-- 1\nexport shown : Int -> Int\nshown n = n\n",
+  ),
+  (
+    "doc/priv.mdk",
+    "-- | Shown.\n--\n-- > hidden 1\n-- 2\n-- > shown 1\n-- 1\nexport shown : Int -> Int\nshown n = n\n\nhidden : Int -> Int\nhidden n = n + 1\n",
+  ),
+]
+
+-- An example resolve rejects is that example's error: no engine ran it, and the
+-- file's build did not take every example down with it.
+docScopeUnwanted : List String
+docScopeUnwanted = ["E-PANIC", "could not build", "could not evaluate"]
+
+-- The same verdict on the interpreter and the native engine.
+docCaseOnBoth : String ->
+  Int ->
+  List String ->
+  List String ->
+  <Exec, IO> Expectation
+docCaseOnBoth target wantCode needles unwanted = expectAll [
+  gateCase target ["--engines", "eval"] wantCode needles unwanted,
+  gateCase target [] wantCode needles unwanted,
+]
+
 -- What a refused exempt module must not show: an engine ran it, the typechecker
 -- or the native build took the verdict, or the refusal called a scope fault a
 -- type error.
@@ -683,8 +725,11 @@ test "L10(b): a door that runs no resolve reports a use of a key bound to a meth
         "\{dir}/mixed/doc.mdk"
         []
         1
-        ["could not build", "ambiguous occurrence: `M.pick`"]
-        ["E-PANIC"],
+        [
+          "mixed/doc.mdk:3: M.pick 5",
+          "name error: ambiguous occurrence: `M.pick`", "0/1 passed"
+        ]
+        ["E-PANIC", "could not build"],
     ),
     (
       "a test sibling outside a project test dir",
@@ -740,5 +785,93 @@ test "an exempt module is refused on resolve's errors, on both engines: vv, bare
       refusedOnBoth "\{dir}/scope/priv.mdk" [
         "name error in", "module `m` has no export `hidden`"
       ],
+    ),
+  ])
+
+test "a doctest example is resolved in its module's own scope, on both engines: doc, vv2, unbound, priv" = inTree
+  docScopeFixtures
+  (dir => expectEach [
+    (
+      "doc: an example's alias over two value modules (L10(b))",
+      docCaseOnBoth
+        "\{dir}/doc/vv.mdk"
+        1
+        [
+          "doc/vv.mdk:6: H.pick 5",
+          "name error: ambiguous occurrence: `H.pick`", "0/1 passed"
+        ]
+        docScopeUnwanted,
+    ),
+    (
+      "vv2: the rejected example beside a sound one, which still runs",
+      docCaseOnBoth
+        "\{dir}/doc/vv2.mdk"
+        1
+        [
+          "doc/vv2.mdk:6: H.pick 5",
+          "name error: ambiguous occurrence: `H.pick`",
+          "ok   \{dir}/doc/vv2.mdk:8: one",
+          "1/2 passed (0 failed, 1 errors)",
+        ]
+        docScopeUnwanted,
+    ),
+    (
+      "unbound: an example's name nothing binds, located at its doctest line (L1)",
+      docCaseOnBoth
+        "\{dir}/doc/unbound.mdk"
+        1
+        [
+          "doc/unbound.mdk:3: nosuchName 1",
+          "name error: unbound variable `nosuchName`",
+          "ok   \{dir}/doc/unbound.mdk:5: shown 1",
+          "1/2 passed (0 failed, 1 errors)",
+        ]
+        docScopeUnwanted,
+    ),
+    (
+      "priv: an example reads its module's private name (L1, the module's scope)",
+      docCaseOnBoth "\{dir}/doc/priv.mdk" 0 ["2/2 passed"] docScopeUnwanted,
+    ),
+  ])
+
+-- Modules that declare `__dt_0__`, the interpreter's name for a first example's
+-- binding: `collide` beside an example that reads none of its names, and
+-- `collide_bad` beside an example that reads a name nothing binds.
+docCollideFixtures : List (String, String)
+docCollideFixtures = [
+  (
+    "doc/collide.mdk",
+    "-- | Two.\n--\n-- > 1 + 1\n-- 2\nexport two : Int\ntwo = 2\n\n__dt_0__ : Int\n__dt_0__ = 0\n",
+  ),
+  (
+    "doc/collide_bad.mdk",
+    "-- | Two.\n--\n-- > nosuchName 1\n-- 2\nexport two : Int\ntwo = 2\n\n__dt_0__ : Int\n__dt_0__ = 0\n",
+  ),
+]
+
+-- The interpreter still finds a module's own `__dt_0__` when it looks a sound
+-- example up, so `collide` is judged on the native engine alone.
+test "a doctest example is resolved under a binder no module can declare: collide, collide_bad" = inTree
+  docCollideFixtures
+  (dir => expectEach [
+    (
+      "collide: the module's `__dt_0__` does not reject an example that never reads it",
+      gateCase
+        "\{dir}/doc/collide.mdk"
+        []
+        0
+        ["ok   \{dir}/doc/collide.mdk:3: 1 + 1", "1/1 passed"]
+        docScopeUnwanted,
+    ),
+    (
+      "collide_bad: a rejected example is its name error, and no engine forces the module's `__dt_0__`",
+      docCaseOnBoth
+        "\{dir}/doc/collide_bad.mdk"
+        1
+        [
+          "doc/collide_bad.mdk:3: nosuchName 1",
+          "name error: unbound variable `nosuchName`", "0/1 passed"
+        ]
+        (docScopeUnwanted ++ ["E-NOT-A-FUNCTION"]),
     ),
   ])

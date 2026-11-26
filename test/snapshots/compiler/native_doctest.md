@@ -1,5 +1,5 @@
 # META
-source_lines=486
+source_lines=488
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_doctest.mdk — the NATIVE doctest execution engine
@@ -105,7 +105,8 @@ sentinelBase : String
 sentinelBase = "@@__mdk_native_doctest__@@"
 
 -- Every tag this engine's probe prints, in the order it prints them — one per
--- example whose synth PARSED (mirroring `mainLines`), then the terminator.
+-- example whose synth result is `Ok` (mirroring `mainLines`), then the
+-- terminator.
 expectedTags : Int ->
   List Example ->
   List (Result String (List Decl)) ->
@@ -397,10 +398,10 @@ doctestProbePrefixes = ["__ndt_", "NpRuntime_", runtimeDependencyPrefix]
 probeBindingName : String -> Int -> String
 probeBindingName nonce i = "__ndt_\{probeNameNonce nonce}_\{intToString i}__"
 
--- One synth binding per example whose synth PARSED.  An example whose synth
--- failed to parse contributes no binding (mirroring `buildSynthDecls`) — its
--- outcome is reported from `synthResults` by `buildDetailsFrom` and never
--- consults the rendered value.
+-- One synth binding per example whose synth result is `Ok`.  An example whose
+-- synth result is `Err` (it failed to parse, or resolve rejected it) contributes
+-- no binding (mirroring `buildSynthDecls`) — its outcome is reported from
+-- `synthResults` by `buildDetailsFrom` and never consults the rendered value.
 synthLines : String ->
   Int ->
   List Example ->
@@ -474,8 +475,9 @@ renderAll chunks note i (_ :: rest) (sr :: srRest) =
   renderOne chunks note i sr :: renderAll chunks note (i + 1) rest srRest
 
 -- The `Err _` synth arm's payload is never read: `buildDetailsFrom`'s
--- `oneResultOk` reports that example's own parse error and ignores the rendered
--- entry.  It exists to keep the list positionally aligned with `examples`.
+-- `oneResultOk` reports that example's own synth error (a parse or name error)
+-- and ignores the rendered entry.  It exists to keep the list positionally
+-- aligned with `examples`.
 renderOne : List Chunk ->
   String ->
   Int ->

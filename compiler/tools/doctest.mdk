@@ -25,6 +25,7 @@ import frontend.ast.{Decl(..), UsePath(..), preludeAlias}
 import frontend.parser.{parseLocatedResult, parseErrorMessage}
 import frontend.desugar.{desugar, moduleAliases, qualifyAliasRefsWith}
 import support.util.{listLen, reverseL, joinNl, startsWith, splitNl, isEmptyL}
+import support.ordmap.{OrdMap, omLookup}
 import json.{Json(..)}
 import regex.{Regex, mustCompile, isMatch, find}
 import string.{repeat, trimAscii}
@@ -368,7 +369,26 @@ synthOne aliases i ex =
   let pad = repeat (exampleLine ex - 1) "\n"
   match parseLocatedResult (pad ++ synthSrc i ex)
     Ok ds => Ok (desugar (qualifyAliasRefsWith aliases ds))
-    Err e => Err (parseErrorMessage e)
+    Err e => Err ("parse error: " ++ parseErrorMessage e)
+
+-- An example whose doctest line carries a message in [lineErrors] fails with
+-- that message instead of running: its binding is dropped from the decls every
+-- engine elaborates, and it is reported from its synth result.  An example
+-- that already failed to parse keeps its parse error.
+export
+withLineErrors : OrdMap String ->
+  List Example ->
+  List (Result String (List Decl)) ->
+  List (Result String (List Decl))
+withLineErrors _ [] _ = []
+withLineErrors _ _ [] = []
+withLineErrors lineErrors (ex :: rest) (sr :: srRest) =
+  let here = match sr
+    Ok _ => match omLookup (intToString (exampleLine ex)) lineErrors
+      Some msg => Err msg
+      None => sr
+    Err _ => sr
+  here :: withLineErrors lineErrors rest srRest
 
 -- The decls to actually elaborate/run: every example that parsed, concatenated
 -- in order.  A failed example contributes NO decl (and so no `__dt_i__`
@@ -382,6 +402,29 @@ concatOkDecls : List (Result String (List Decl)) -> List Decl
 concatOkDecls [] = []
 concatOkDecls ((Ok ds) :: rest) = ds ++ concatOkDecls rest
 concatOkDecls ((Err _) :: rest) = concatOkDecls rest
+
+-- The decls resolve judges the examples by: `buildSynthDecls` with example i's
+-- binder spelled `resolveBinderName i`, a name no module can declare, so a
+-- module's own `__dt_i__` neither collides with an example nor is read for it.
+export
+resolveSynthDecls : List (Result String (List Decl)) -> List Decl
+resolveSynthDecls synthResults = resolveSynthGo 0 synthResults
+
+resolveSynthGo : Int -> List (Result String (List Decl)) -> List Decl
+resolveSynthGo _ [] = []
+resolveSynthGo i ((Ok ds) :: rest) =
+  map (renameSynthBinder i) ds ++ resolveSynthGo (i + 1) rest
+resolveSynthGo i ((Err _) :: rest) = resolveSynthGo (i + 1) rest
+
+renameSynthBinder : Int -> Decl -> Decl
+renameSynthBinder i (DFunDef pub name ps body loc bid)
+  | name == synthName i = DFunDef pub (resolveBinderName i) ps body loc bid
+renameSynthBinder _ d = d
+
+-- The `$` puts it out of every module's reach, as for desugar's generated
+-- binders.
+resolveBinderName : Int -> String
+resolveBinderName i = "$dt$" ++ intToString i
 
 -- ── Compare rendered results against expected ────────────────────────────────
 -- Stage 1 (make `medaka test` run natively): this seam must not take the raw
@@ -418,10 +461,9 @@ detailsGoFrom (Ok rendered) synthResults examples =
   detailsGoOk rendered synthResults examples
 
 -- Whole-file error: every example is Errored with that message, UNLESS its
--- own synth failed to parse — a parse error is reported at its own location
--- and never conflated with the whole-file failure (mirrors the pre-Stage-1
--- result builder's `_ (Err msg) i ex` catch-all, which fired
--- regardless of the env/render outcome).
+-- own synth failed (a parse error, or a name error `withLineErrors` folded in)
+-- — that failure is reported at its own location and never conflated with the
+-- whole-file failure.
 detailsGoErr : String ->
   List (Result String (List Decl)) ->
   List Example ->
@@ -435,11 +477,11 @@ detailsGoErr _ [] (_ :: _) = []
 -- example, so this is unreachable in practice; kept for exhaustiveness.)
 
 oneResultErr : String -> Result String (List Decl) -> ExResult
-oneResultErr _ (Err pmsg) = Errored ("parse error: " ++ pmsg)
+oneResultErr _ (Err synthMsg) = Errored synthMsg
 oneResultErr msg (Ok _) = Errored msg
 
 -- Successful run: one rendered Result per example, positionally aligned (a
--- per-example parse failure still wins — it never reaches the rendered
+-- per-example synth failure still wins — it never reaches the rendered
 -- result, so it can't be conflated with "ran but produced no/bad output").
 detailsGoOk : List (Result String String) ->
   List (Result String (List Decl)) ->
@@ -455,7 +497,7 @@ oneResultOk : Result String String ->
   Result String (List Decl) ->
   Example ->
   ExResult
-oneResultOk _ (Err pmsg) _ex = Errored ("parse error: " ++ pmsg)
+oneResultOk _ (Err synthMsg) _ex = Errored synthMsg
 oneResultOk (Err msg) (Ok _) _ex = Errored msg
 oneResultOk (Ok actual) (Ok _) ex = compareValue ex actual
 
