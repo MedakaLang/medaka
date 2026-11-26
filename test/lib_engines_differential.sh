@@ -661,8 +661,8 @@ if [ "${1:-}" = "--one" ]; then
   fi
 
   # -- VM, linked package -----------------------------------------------------
-  # The shipping CLI. --allow-internal matches the native arm above: 18 corpus programs
-  # use internal externs that plain `run` refuses. MEDAKA_VM_LINK=require turns any
+  # The shipping CLI. --allow-internal matches the native arm above: the fixtures
+  # that use internal externs, which plain `run` refuses. MEDAKA_VM_LINK=require turns any
   # fallback to the closed object into a refusal, and the report file says which path ran.
   # stdin is /dev/null, as for the native binary.
   vlrc=0

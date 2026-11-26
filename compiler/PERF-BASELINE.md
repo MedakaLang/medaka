@@ -558,7 +558,7 @@ the metric that actually shows the effect cleanly here, which is the whole reaso
 for it specifically rather than accepting the wall-clock evidence already on file from this
 sprint's synthetic-fixture measurements.
 
-## `make medaka` with the stdlib package linked into `./medaka` (interp-v3-4, S-medaka-links-package)
+## `make medaka` with the stdlib package linked
 
 Stage B now emits the stdlib package (`MEDAKA_EMIT_HALF=package`, `llvm_emit_modules_main.mdk`)
 beside the CLI emit, compiles it once as ONE `-O2` module, and adds the object to both link
@@ -577,5 +577,4 @@ build whose stdlib did not change compiles no package. Box: shared 12-core,
 | cold (`FORCE_EMITTER_REBUILD=1`, empty build cache) | 171 s | 173 s (package compiled, 11 s) |
 
 The package emit (8-10 s) and compile (about 11 s) run beside the CLI's own emit, which takes
-longer, so they add little wall time. Before: measured on the base tree by the first attempt of
-this slice; after: this slice's final tree, same recipes.
+longer, so they add little wall time. Before: the base tree; after: this tree, same recipes.

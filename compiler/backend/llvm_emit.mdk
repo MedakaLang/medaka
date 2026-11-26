@@ -5426,10 +5426,7 @@ siteTrapDeclares e =
 -- to it would change nothing.
 siteFileTable : Emit -> List String
 siteFileTable e =
-  match (if e.input.emitHalf == emitHalfPrelude || e.input.noMain then
-    []
-  else
-    (identityOf e).orderedFiles)
+  match if libraryHalf e.input then [] else (identityOf e).orderedFiles
     [] => []
     files =>
       let n = listLen files
@@ -7506,6 +7503,20 @@ emitHalfPrelude = 1
 
 emitHalfProgram : Int
 emitHalfProgram = 2
+
+-- Whether the module is a library package: it has no `main`, and defines every
+-- symbol internally.
+packageMode : EmitInput -> Bool
+packageMode input = input.noMain
+
+-- Whether the module is a library half, which defines no program entry: the
+-- prelude half or a library package.
+libraryHalf : EmitInput -> Bool
+libraryHalf input = input.emitHalf == emitHalfPrelude || packageMode input
+
+-- [kind] (`global`, `constant`) with the linkage a package's definitions take.
+packageLinkage : Emit -> String -> String
+packageLinkage e kind = if packageMode e.input then "internal \{kind}" else kind
 
 -- The head of every function `define` except `@mdk_program_main`, the one symbol
 -- the C runtime calls.  A whole-mode module is the only Medaka code in its link,
@@ -11835,7 +11846,7 @@ gDispLabel m = "gdisp_" ++ m
 -- so each of its members is an entry.
 emitGDispFor : Emit -> DispGroup -> String -> Unit
 emitGDispFor e grp name =
-  if e.input.noMain || hasGroupDefine grp name then
+  if packageMode e.input || hasGroupDefine grp name then
     if dispRootOf grp == name then tmcGroupMarkers e name (dispMembersOf grp)
     emitGDispGroup e grp name
 
@@ -13147,7 +13158,7 @@ emitGlobalDecls e ((CBind name _ site _) :: rest) =
   -- prelude.o, so the program half only declares it (issue #118).
   let external = hiddenBind e name
   registerGlobal e external (LN.llvmName (LN.LUserGlobal name)) "i64"
-  let linkage = if e.input.noMain then "internal global" else "global"
+  let linkage = packageLinkage e "global"
   let line =
     if external then
       "@" ++ LN.llvmName (LN.LUserGlobal name) ++ " = external global i64"
@@ -14180,11 +14191,7 @@ runStrictEmissionBridges bridges extra e input plan groups implEntries =
   -- the registry holds every global's type when a body reads it.  The PRELUDE
   -- half is a library with no entry point (issue #118).  `main`'s body is
   -- resolved first, so a program with no `main` reports that (#1334).
-  let mainRhs =
-    if input.emitHalf == emitHalfPrelude || input.noMain then
-      None
-    else
-      Some (mainBody e groups)
+  let mainRhs = if libraryHalf input then None else Some (mainBody e groups)
   emitModuleInits e (initialisedModules plan.globalInit) groups
   let _ = match mainRhs
     Some rhs => emitProgramMain e plan groups rhs
@@ -14397,7 +14404,7 @@ emitExportTable e libs rows instances plan =
     map (emitExportRow e rowTy) rows ++ map (emitInstanceRow e rowTy) instances
   setScope e scopeProgram
   registerGlobal e False "mdk_vm_export_table" tableTy
-  let linkage = if e.input.noMain then "internal constant" else "constant"
+  let linkage = packageLinkage e "constant"
   emitGlobal
     e
     "@mdk_vm_export_table = \{linkage} \{tableTy} [\{joinWith ", " entries}]"
@@ -14406,7 +14413,7 @@ emitExportTable e libs rows instances plan =
   let _ = beginDefine e
   defineHeaderAs
     e
-    (if e.input.noMain then "define internal" else "define")
+    (if packageMode e.input then "define internal" else "define")
     TopLevelDefine
     "mdk_vm_export_init"
     (FuncProto CCall "void" [] "")
@@ -14765,7 +14772,7 @@ emitAbiGlobals e =
     e
     (declareSymbol (Foreign runtimeSym) (DataProto "i64") moduleOrigin)
   emitGlobal e "@\{runtimeSym} = external constant i64"
-  if e.input.emitHalf == emitHalfPrelude || e.input.noMain then
+  if libraryHalf e.input then
     ()
   else
     let programSym = LN.llvmName LN.LProgramAbi
@@ -14831,8 +14838,7 @@ emitModuleInit e bindMap row =
   let _ = beginDefine e
   defineHeader e TopLevelDefine sym (FuncProto TailCC "void" [] "")
   emit e "entry:"
-  if e.input.emitHalf == emitHalfPrelude || e.input.noMain then
-    emitAbiRead e LN.LRuntimeAbi
+  if libraryHalf e.input then emitAbiRead e LN.LRuntimeAbi
   emitTopGlobals e (moduleInitBinds bindMap row.values)
   emit e "  ret void"
   closeDefine e

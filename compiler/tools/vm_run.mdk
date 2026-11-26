@@ -24,7 +24,6 @@ import backend.package_identity.{
 import backend.package_interface.{
   PackageInterface(..), interfaceDigest, missingExports, decodeInterface
 }
-import backend.global_plan.{GlobalInitPlan(..), ModuleInit(..)}
 import tools.stdlib_fingerprint.{stdlibFingerprint}
 import backend.package_plan.{planPackage, PackagePlan(..), PackageInstance(..)}
 import backend.emit_target.{Backend(..)}
@@ -272,9 +271,10 @@ prepareLinkedVm pkg fingerprint stdlibRoot paths outputs runtime facts (core, un
       Ok ()
     else
       Err "the object holds \{frames} library impl frames"
-    let siteFiles = match plan.identity
-      Ok identity => linkedSiteFiles stdlibRoot pkg.identity identity
-      Err _ => []
+    identity <- mapErr
+      (_ => "internal: the refusals gate passed an invalid planned identity")
+      plan.identity
+    let siteFiles = linkedSiteFiles stdlibRoot pkg.identity identity
     let object = { emitted |
       package = Some (interfaceDigest pkg),
       needs =
@@ -305,14 +305,10 @@ export
 linkedSiteFiles : String -> PackageIdentity -> IdentityPlan -> List SiteFile
 linkedSiteFiles stdlibRoot pkg plan =
   map
-      (pair => SiteFile (snd pair) "\{stdlibRoot}/\{belowPrefix (fst pair)}")
+      ((name, id) => SiteFile id "\{stdlibRoot}/\{belowPrefix name}")
       (M.entries pkg.files)
     ++ flatMap
-      (pair =>
-        if omHasKey (fst pair) pkg.files then
-          []
-        else
-          [SiteFile (snd pair) (fst pair)])
+      ((name, id) => if omHasKey name pkg.files then [] else [SiteFile id name])
       (M.entries plan.files)
 
 belowPrefix : String -> String
@@ -508,30 +504,43 @@ jsonReportReason : String
 jsonReportReason =
   "a --json report names the closed object's sites, so the package is not used"
 
+-- What `MEDAKA_VM_LINK_REPORT` is told about one run: the counts of a program
+-- linked against the package, or why it ran closed or was refused.
+public export data LinkReport =
+  | ReportLinked LinkCounts
+  | ReportClosed String
+  | ReportRefused String
+
 -- The one line `MEDAKA_VM_LINK_REPORT` receives.
 export
-linkReportLine : String -> Int -> Int -> Int -> String -> String
-linkReportLine path linked instances frames reason =
-  "path=\{path} linked=\{linked} instances=\{instances} libraryFrames=\{frames}"
-    ++ (if reason == "" then
-      ""
-    else
-      " reason=\{replaceAll "\n" " " (replaceAll "\n  " "; " (replaceAll ":\n  " ": " reason))}")
+linkReportLine : LinkReport -> String
+linkReportLine (ReportLinked counts) =
+  linkReportCounts "linked" counts.linked counts.instances counts.libraryFrames
+linkReportLine (ReportClosed reason) =
+  linkReportCounts "closed" 0 0 0 ++ linkReportReason reason
+linkReportLine (ReportRefused reason) =
+  linkReportCounts "refused" 0 0 0 ++ linkReportReason reason
 
-writeLinkReport : String ->
-  Int ->
-  Int ->
-  Int ->
-  String ->
-  <IO> Result String Unit
-writeLinkReport path linked instances frames reason =
-  match getEnv "MEDAKA_VM_LINK_REPORT"
-    None => Ok ()
-    Some "" => Ok ()
-    Some file =>
-      writeLinkReportFile
-        file
-        (linkReportLine path linked instances frames reason ++ "\n")
+linkReportCounts : String -> Int -> Int -> Int -> String
+linkReportCounts path linked instances frames =
+  "path=\{path} linked=\{linked} instances=\{instances} libraryFrames=\{frames}"
+
+linkReportReason : String -> String
+linkReportReason "" = ""
+linkReportReason reason =
+  " reason=\{reason |> replaceAll ":\n  " ": " |> replaceAll "\n  " "; " |> replaceAll "\n" " "}"
+
+writeLinkReport : LinkReport -> <IO> Result String Unit
+writeLinkReport report = match getEnv "MEDAKA_VM_LINK_REPORT"
+  None => Ok ()
+  Some "" => Ok ()
+  Some file => writeLinkReportFile file (linkReportLine report ++ "\n")
+
+-- Reports [reason] as a refusal and fails with it.
+refuseWith : String -> <IO> Result String a
+refuseWith reason = do
+  _ <- writeLinkReport (ReportRefused reason)
+  Err reason
 
 -- Writes [line] to the `MEDAKA_VM_LINK_REPORT` file [file]; a failure names the
 -- variable and the path, which the system's own message does not.
@@ -560,7 +569,7 @@ sourcesFingerprint stdlibRoot = do
   stdlibFingerprint stdlibRoot rsrc csrc
 
 -- Runs the checked program on the VM against the package in this binary when it
--- applies (decision A3), as the closed object when it does not (unless
+-- applies, as the closed object when it does not (unless
 -- `MEDAKA_VM_LINK=require`), and refuses when it applies but disagrees with the
 -- program. [stdlibRoot] is the directory the loader read the library modules
 -- from.
@@ -588,11 +597,9 @@ runVmProgram stdlibRoot paths reporting arguments outputs runtime facts trees =
         packageApplies package sources stdlibRoot paths (map fst (snd trees))
       (None, _) => packageApplies None "" stdlibRoot paths []
     match (vmPathFor policy (isSome reporting) applicable, package, fingerprint)
-      (Refused reason, _, _) => do
-        _ <- writeLinkReport "refused" 0 0 0 reason
-        Err reason
+      (Refused reason, _, _) => refuseWith reason
       (ViaClosed reason, _, _) => do
-        _ <- writeLinkReport "closed" 0 0 0 reason
+        _ <- writeLinkReport (ReportClosed reason)
         runExecutedVm paths reporting arguments outputs runtime facts trees
       (ViaPackage, Some pkg, Ok sources) => do
         let linked =
@@ -606,16 +613,9 @@ runVmProgram stdlibRoot paths reporting arguments outputs runtime facts trees =
             facts
             trees
         match linked
-          Err reason => do
-            _ <- writeLinkReport "refused" 0 0 0 reason
-            Err reason
+          Err reason => refuseWith reason
           Ok (prepared, counts) => do
-            _ <- writeLinkReport
-              "linked"
-              counts.linked
-              counts.instances
-              counts.libraryFrames
-              ""
+            _ <- writeLinkReport (ReportLinked counts)
             runPreparedReporting reporting arguments prepared
       (ViaPackage, _, _) =>
         Err "internal: the package applies but this binary has none"

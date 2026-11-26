@@ -4,9 +4,7 @@ import tools.package_build.{
 }
 import tools.stdlib_fingerprint.{packageModules, stdlibFingerprint}
 import driver.build_cmd.{cleanupTempDir, makeTempDir}
-import backend.package_identity.{
-  PackageIdentity(..), packageFileBase, packageFileMark
-}
+import backend.package_identity.{packageFileBase, packageFileMark}
 import support.ordmap.{omKeys}
 import map.{values}
 import backend.package_interface.{

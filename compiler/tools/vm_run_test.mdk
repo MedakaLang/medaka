@@ -17,10 +17,11 @@ import tools.package_build.{PackageArtifact(..), buildPackage}
 import tools.package_fixture.{libraryModules, elaborateLibraries}
 import tools.vm_run.{
   prepareLinkedVm, PreparedVm(..), LinkCounts(..), VmLinkPolicy(..), VmPath(..),
-  parseVmLinkPolicy, packageApplies, vmPathFor, linkReportLine,
+  parseVmLinkPolicy, packageApplies, vmPathFor, linkReportLine, LinkReport(..),
   needsInProgramOrder, linkedSiteFiles, writeLinkReportFile
 }
 import backend.bc_object.{SiteFile(..)}
+import backend.bc_native_exports.{HeldInBytecode(..)}
 import backend.package_interface.{PackageInterface(..), interfaceDigest}
 import backend.package_plan.{
   PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
@@ -880,17 +881,29 @@ test "VM runtime diagnostics retain exact source locations" = expectAll [
     7
     "[E-INDEX-OOB]: index 7 out of bounds",
   locatedTrapCase
-    "main =\n  let xs = [1, 2]\n  xs[length xs + 5]\n"
+    """
+    main =
+      let xs = [1, 2]
+      xs[length xs + 5]
+    """
     3
     2
     "[E-INDEX-OOB]: index 7 out of bounds",
   locatedTrapCase
-    "main =\n  let xs = [|1, 2|]\n  xs.[5]\n"
+    """
+    main =
+      let xs = [|1, 2|]
+      xs.[5]
+    """
     3
     2
     "[E-INDEX-OOB]: index 5 out of bounds",
   locatedTrapCase
-    "main =\n  let s = \"ab\"\n  s[9]\n"
+    """
+    main =
+      let s = "ab"
+      s[9]
+    """
     3
     2
     "[E-INDEX-OOB]: index 9 out of bounds",
@@ -1398,17 +1411,32 @@ test "an unwritable link report names the variable and the path" =
     "MEDAKA_VM_LINK_REPORT=/nonexistent-dir/report"
     (writeLinkReportFile "/nonexistent-dir/report" "line\n")
 
+noneHeld : HeldInBytecode
+noneHeld = HeldInBytecode {
+  synthesized = 0,
+  specialised = 0,
+  lifted = 0,
+  dead = 0,
+  kept = 0,
+}
+
 test "the report line carries the path, the counts and a one-line reason" = expectAll
   [
     expectEqual
       "path=linked linked=12 instances=3 libraryFrames=0"
-      (linkReportLine "linked" 12 3 0 ""),
+      (linkReportLine
+        (ReportLinked LinkCounts {
+          linked = 12,
+          instances = 3,
+          libraryFrames = 0,
+          held = noneHeld,
+        })),
     expectEqual
       "path=closed linked=0 instances=0 libraryFrames=0 reason=stale"
-      (linkReportLine "closed" 0 0 0 "stale"),
+      (linkReportLine (ReportClosed "stale")),
     expectEqual
       "path=refused linked=0 instances=0 libraryFrames=0 reason=does not link: a.f; b.g"
-      (linkReportLine "refused" 0 0 0 "does not link:\n  a.f\n  b.g"),
+      (linkReportLine (ReportRefused "does not link:\n  a.f\n  b.g")),
   ]
 
 test "the needed library modules follow the program's initialisation order" = expectAll

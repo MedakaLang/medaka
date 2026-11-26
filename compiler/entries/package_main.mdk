@@ -1,4 +1,4 @@
-import tools.package_build.{PackageArtifact(..), buildPackageAt}
+import tools.package_build.{buildPackageAt}
 import backend.package_interface.{encodeInterface}
 import entries.entry_support.{failWith}
 
