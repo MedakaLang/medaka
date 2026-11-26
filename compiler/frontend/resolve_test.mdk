@@ -42,6 +42,7 @@ import frontend.resolve.{
   resErrorCode,
   resErrorDidYouMean,
   resErrorLoc,
+  resolveModule,
   resolveProgram,
   sugQueryOf,
   stampDeclWith,
@@ -991,3 +992,79 @@ test "an imported or prelude name stays a bare EVar" =
     expectEqual [] (refsOf "id" decls),
     expectEqual 1 (bareVarsOf "id" decls),
   ]
+
+-- ── located errors: a qualified occurrence, a duplicate interface method ──
+
+-- `d` declares a value `pick`, `c` an interface method `pick`, and `hub`
+-- re-exports both.
+qualifiedKnown : OrdMap ModuleExports
+qualifiedKnown =
+  let core = coreExports []
+  let d =
+    buildExportsWith
+      core
+      omEmpty
+      "d"
+      (exportedDecls "export\npick : Int -> Int\npick n = n\n")
+      []
+  let c = buildExportsWith core omEmpty "c" (exportedDecls
+    "export interface Pick a where\n  pick : a -> Int\n") [
+    "pick",
+  ]
+  let known = omInsert "c" c (omInsert "d" d omEmpty)
+  let hub =
+    buildExportsWith
+      core
+      known
+      "hub"
+      (exportedDecls "export import d.*\nexport import c.*\n")
+      []
+  omInsert "hub" hub known
+
+-- Each error of resolving [src] against `qualifiedKnown`: its code, span and
+-- message.
+qualifiedErrors : String -> List (String, List (Int, Int, Int), String)
+qualifiedErrors src =
+  map
+    (e => (codeText (resErrorCode e), errorSpan e, ppResError e))
+    (snd
+      (resolveModule [] [] qualifiedKnown "main" (desugar (parseLocated src))))
+
+test "L10: an alias carrying two declarations of a name is ambiguous at the qualified occurrence" = expectEach
+  [
+    (
+      "a value and a method through one hub",
+      expectEqual
+        [
+          (
+            "R-AMBIGUOUS-OCCURRENCE",
+            [(3, 7, 13)],
+            "ambiguous occurrence: `H.pick` is bound through the alias `H` (importing `hub`) to 2 declarations, in both `d` and `c`; an alias does not separate the declarations it carries, so import `pick` from the module that declares the one you mean under a member alias: `import <decl>.{pick as <name>}`",
+          ),
+        ]
+        (qualifiedErrors "import hub as H\n\nmain = H.pick 5\n"),
+    ),
+    (
+      "two imports under one alias",
+      expectEqual
+        [
+          (
+            "R-AMBIGUOUS-OCCURRENCE",
+            [(4, 7, 13)],
+            "ambiguous occurrence: `A.pick` is bound through the alias `A` (importing `c`, `d`) to 2 declarations, in both `c` and `d`; an alias does not separate the declarations it carries, so import `pick` from the module that declares the one you mean under a member alias: `import <decl>.{pick as <name>}`",
+          ),
+        ]
+        (qualifiedErrors "import c as A\nimport d as A\n\nmain = A.pick 5\n"),
+    ),
+    (
+      "one declaration under the alias",
+      expectEqual [] (qualifiedErrors "import d as D\n\nmain = D.pick 5\n"),
+    ),
+  ]
+
+test "a duplicate interface method is located at its later declaration" =
+  expectEqual
+    [(4, 2, 3)]
+    (sigErrorSpans
+      "R-DUPLICATE-IFACE-METHOD"
+      "interface A a where\n  m : a -> Int\ninterface B a where\n  m : a -> Int\nmain = 1\n")

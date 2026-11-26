@@ -176,6 +176,7 @@ import frontend.name_scope.{
   nameScopeWith,
   ownCollisions,
   preludeNamesOf,
+  qualifiedBinding,
   scopeCollisions,
 }
 import test.{expectAll, expectNone, expectTrue}
@@ -309,6 +310,10 @@ public export data ResError =
   -- the same, when the name is private to the importing test sibling's subject
   -- (the subject, then the other exporting modules)
   | AmbiguousPrivateOccurrence String String (List String) (Option Loc)
+  -- an alias-qualified `A.n` whose alias surfaces bind `n` to two or more
+  -- declarations (SHADOW-SEMANTICS L10): the modules the imports aliased `A`
+  -- name, then the declaring module of each declaration
+  | AmbiguousQualifiedOccurrence String (List String) (List String) (Option Loc)
   -- CONSTRUCTOR (in a pattern or an expression) that ≥2 explicitly-imported
   -- non-`core` modules bring into scope under the same name (#674).  The
   -- constructor peer of AmbiguousOccurrence: without it a cross-module duplicate
@@ -441,6 +446,7 @@ resErrorLoc (OrPatternMisplaced l) = l
 resErrorLoc (OrPatternBinders _ _ _ l) = l
 resErrorLoc (AmbiguousOccurrence _ _ l) = l
 resErrorLoc (AmbiguousPrivateOccurrence _ _ _ l) = l
+resErrorLoc (AmbiguousQualifiedOccurrence _ _ _ l) = l
 resErrorLoc (AmbiguousConstructor _ _ l) = l
 resErrorLoc (AmbiguousAliasCtor _ _ l) = l
 resErrorLoc (AmbiguousType _ _ l) = l
@@ -1125,8 +1131,7 @@ checkVar cur env scope n
   | not (lookupValue env scope n) = unboundVarErrors cur env scope n
   -- use-time ambiguity: resolves, not shadowed by a local, exported by ≥2
   -- non-core modules (same-module top-levels already excluded from the set).
-  | not (scopeMem n scope) && isAmbiguous env n =
-    [AmbiguousOccurrence n (ambigMods env n) cur]
+  | not (scopeMem n scope) && isAmbiguous env n = ambiguityErrors cur env n
   -- a CONSTRUCTOR used as an expression, brought in by ≥2 explicitly-importing
   -- modules under one name (#674), or alias-qualified onto a name this module
   -- declares — the expression peer of checkPat's PCon arm.
@@ -1220,13 +1225,39 @@ isImportedModuleName env n = anyList (isModId n) env.importedModuleValues
 isModId : String -> (String, List String) -> Bool
 isModId n (mid, _) = mid == n
 
--- Is bare [n] bound by its answering import rung to two declarations?  Two at
--- the module's own rung are a declaration error, reported where declared.
+-- Is [n] bound to two declarations by its answering import rung, or, for a
+-- dotted spelling `A.n`, by the surfaces of the imports aliased `A`?  Two at the
+-- module's own rung are a declaration error, reported where declared.
 isAmbiguous : Env -> String -> Bool
-isAmbiguous env n = match flatMap (s => bareBinding s n) env.bareScope
+isAmbiguous env n = match scopeBinding env n
   Some (Ambiguous RungExplicit _) => True
   Some (Ambiguous RungWild _) => True
+  Some (Ambiguous RungQualified _) => True
   _ => False
+
+-- A bare name and a dotted spelling never share a key, so at most one answers.
+scopeBinding : Env -> String -> Option NameBinding
+scopeBinding env n = do
+  s <- env.bareScope
+  match bareBinding s n
+    Some b => Some b
+    None => qualifiedBinding s n
+
+-- The error for an occurrence `isAmbiguous` holds.
+ambiguityErrors : Option Loc -> Env -> String -> List ResError
+ambiguityErrors cur env n = match scopeBinding env n
+  Some (Ambiguous RungQualified ts) => [
+    AmbiguousQualifiedOccurrence
+      n
+      (ambigMods env n)
+      (map declaringModule ts)
+      cur,
+  ]
+  _ => [AmbiguousOccurrence n (ambigMods env n) cur]
+
+declaringModule : NameTarget -> String
+declaringModule (TargetValue m _) = m
+declaringModule (TargetMethod m _) = m
 
 ambigMods : Env -> String -> List String
 ambigMods env n = match env.bareScope
@@ -2885,7 +2916,7 @@ namedLocs names decls =
 -- aware on its own instead.
 ifaceMethodCollisions : List Decl -> List ResError
 ifaceMethodCollisions prog =
-  ifaceMethodCollisionsGo omEmpty (ownInterfaceMethods prog)
+  ifaceMethodCollisionsGo omEmpty (ownInterfaceMethodSpans prog)
 
 -- `seen` maps a method name to the FIRST interface that declared it, and is
 -- extended only AFTER an interface's own methods have been checked against it —
@@ -2893,21 +2924,24 @@ ifaceMethodCollisions prog =
 -- is a different (and today unchecked) defect; folding it in silently would be a
 -- third narrowing nobody scoped.
 ifaceMethodCollisionsGo : OrdMap String ->
-  List (String, List String) ->
+  List (String, List (String, Option Loc)) ->
   List ResError
 ifaceMethodCollisionsGo _ [] = []
 ifaceMethodCollisionsGo seen ((iname, ms) :: rest) =
   ifaceMethodErrs iname seen ms
-    ++ ifaceMethodCollisionsGo (addIfaceMethods iname ms seen) rest
+    ++ ifaceMethodCollisionsGo (addIfaceMethods iname (map fst ms) seen) rest
 
-ifaceMethodErrs : String -> OrdMap String -> List String -> List ResError
+-- Each report is located at the later declaration of the method.
+ifaceMethodErrs : String ->
+  OrdMap String ->
+  List (String, Option Loc) ->
+  List ResError
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
 ifaceMethodErrs _ _ [] = []
-ifaceMethodErrs iname seen (m :: rest) = match omLookup m seen
+ifaceMethodErrs iname seen ((m, loc) :: rest) = match omLookup m seen
   Some prev =>
-    DuplicateInterfaceMethod m prev iname None
-      :: ifaceMethodErrs iname seen rest
+    DuplicateInterfaceMethod m prev iname loc :: ifaceMethodErrs iname seen rest
   None => ifaceMethodErrs iname seen rest
 
 -- first declarer wins, so a name colliding three ways names the SAME first
@@ -2937,11 +2971,21 @@ firstDeclaringIface m ifaces = map fst (find (i => contains m (snd i)) ifaces)
 -- `interfaceList`, made attribute-aware — see ifaceMethodCollisions for why this
 -- is a separate walk and not an arm added to `interfaceList`.
 ownInterfaceMethods : List Decl -> List (String, List String)
-ownInterfaceMethods [] = []
-ownInterfaceMethods ((DInterface { name = n, methods, ... }) :: rest) =
-  (n, map ifaceMethodNm methods) :: ownInterfaceMethods rest
-ownInterfaceMethods ((DAttrib _ d) :: rest) = ownInterfaceMethods (d :: rest)
-ownInterfaceMethods (_ :: rest) = ownInterfaceMethods rest
+ownInterfaceMethods prog =
+  map ((n, ms) => (n, map fst ms)) (ownInterfaceMethodSpans prog)
+
+-- `ownInterfaceMethods` with each method's span, else its interface name's: a
+-- method parsed without a span still reports at a real declaration.
+ownInterfaceMethodSpans : List Decl -> List (String, List (String, Option Loc))
+ownInterfaceMethodSpans [] = []
+ownInterfaceMethodSpans ((DInterface { name = n, methods, ifaceNameLoc, ... }) :: rest) =
+  (n, map (methodSpan ifaceNameLoc) methods) :: ownInterfaceMethodSpans rest
+ownInterfaceMethodSpans ((DAttrib _ d) :: rest) =
+  ownInterfaceMethodSpans (d :: rest)
+ownInterfaceMethodSpans (_ :: rest) = ownInterfaceMethodSpans rest
+
+methodSpan : Option Loc -> IfaceMethod -> (String, Option Loc)
+methodSpan nameLoc (IfaceMethod m _ _ loc) = (m, orElse loc nameLoc)
 
 -- names that are already present when declared (order-sensitive, like add_unique).
 --
@@ -3027,6 +3071,10 @@ resErrorSexp (OrPatternBinders xs ys _ _) =
   "(OrPatternBinders \{joinWith " " (map escStr xs)} | \{joinWith " " (map escStr ys)})"
 resErrorSexp (AmbiguousOccurrence n mods _) =
   "(AmbiguousOccurrence " ++ joinWith " " (escStr n :: map escStr mods) ++ ")"
+resErrorSexp (AmbiguousQualifiedOccurrence n imps decls _) =
+  "(AmbiguousQualifiedOccurrence "
+    ++ joinWith " " (escStr n :: map escStr (imps ++ decls))
+    ++ ")"
 resErrorSexp (AmbiguousPrivateOccurrence n subj mods _) =
   "(AmbiguousPrivateOccurrence "
     ++ joinWith " " (escStr n :: escStr subj :: map escStr mods)
@@ -3219,6 +3267,13 @@ ppResError (AmbiguousOccurrence n mods _) = match dedup mods
     "ambiguous occurrence: `\{n}` is bound to \{intToString (listLen mods)} declarations imported from `\{m}`, which re-exports both; an alias of that import binds both, so import `\{n}` from one of the modules that declare it: `import <decl>.{\{n}}`"
   distinct =>
     "ambiguous occurrence: `\{n}` is exported by \{ambigModPhrase distinct}; import it from one of them under an alias with `import <mod>.{\{n} as <alias>}`"
+-- Unlike a bare name, an alias cannot be the remedy: the alias is what binds
+-- both declarations, so the remedy is a member alias of one declaring module.
+ppResError (AmbiguousQualifiedOccurrence n imps decls _) =
+  let (alias, bare) = match splitOnChar '.' n
+    [a, b] => (a, b)
+    _ => ("", n)
+  "ambiguous occurrence: `\{n}` is bound through the alias `\{alias}` (importing \{joinWith ", " (map (m => "`" ++ m ++ "`") (dedup imps))}) to \{intToString (listLen decls)} declarations, in \{ambigModPhrase decls}; an alias does not separate the declarations it carries, so import `\{bare}` from the module that declares the one you mean under a member alias: `import <decl>.{\{bare} as <name>}`"
 ppResError (AmbiguousPrivateOccurrence n subj mods _) =
   "ambiguous occurrence: `\{n}` is private to `\{subj}`, the subject of this test module, and is also exported by \{ambigModPhrase mods}; import it from only one of them, or under an alias with `import <mod>.{\{n} as <alias>}`"
 -- An alias-qualified constructor spelling parses since #1287, but it does not
@@ -3316,6 +3371,7 @@ resErrorCode (OrPatternMisplaced _) = ROrPatternMisplaced
 resErrorCode (OrPatternBinders _ _ _ _) = ROrPatternBinders
 resErrorCode (AmbiguousOccurrence _ _ _) = RAmbiguousOccurrence
 resErrorCode (AmbiguousPrivateOccurrence _ _ _ _) = RAmbiguousOccurrence
+resErrorCode (AmbiguousQualifiedOccurrence _ _ _ _) = RAmbiguousOccurrence
 resErrorCode (AmbiguousConstructor _ _ _) = RAmbiguousCtor
 resErrorCode (AmbiguousAliasCtor _ _ _) = RAmbiguousCtor
 resErrorCode (AmbiguousType _ _ _) = RAmbiguousType

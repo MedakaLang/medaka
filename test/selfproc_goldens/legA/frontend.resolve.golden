@@ -22,6 +22,7 @@ aliasStampHead : List String -> Ty -> String -> TyConOrigin -> (Ty, Bool)
 aliasTypeBinding : String -> String -> (String, String)
 ambigModPhrase : List String -> String
 ambigMods : Env -> String -> List String
+ambiguityErrors : Option Loc -> Env -> String -> List ResError
 ambiguousCtorErrors : Env -> String -> Option Loc -> List ResError
 ambiguousHeadErrors : Env -> String -> Option Loc -> List ResError
 ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
@@ -120,6 +121,7 @@ declDeclaresCtorIn : Map String Unit -> Decl -> Bool
 declKey : (String, String) -> String
 declLoc : Decl -> Option Loc
 declProvenanceIn : (ModuleExports -> Map String Unit) -> ExpNs (String, String) -> Map String ModuleExports -> List UsePath -> Map String (List String)
+declaringModule : NameTarget -> String
 declsDeclaringCtorIn : Map String (Map String Unit) -> Map String (List Decl) -> String -> List Decl
 dedupResErrors : List ResError -> List ResError
 deleteAllStr : List String -> Map String Unit -> Map String Unit
@@ -185,8 +187,8 @@ ifaceDeclaredIn : String -> String -> (String, String)
 ifaceDefaultArityErrors : IfaceMethod -> List ResError
 ifaceKey : String -> String
 ifaceMethodCollisions : List Decl -> List ResError
-ifaceMethodCollisionsGo : Map String String -> List (String, List String) -> List ResError
-ifaceMethodErrs : String -> Map String String -> List String -> List ResError
+ifaceMethodCollisionsGo : Map String String -> List (String, List (String, Option Loc)) -> List ResError
+ifaceMethodErrs : String -> Map String String -> List (String, Option Loc) -> List ResError
 implArityErrors : List ImplMethod -> List ResError
 implClauseArities : String -> List ImplMethod -> List (Int, Option Loc)
 implClauseArity : String -> ImplMethod -> Option (Int, Option Loc)
@@ -249,6 +251,7 @@ mapRequireOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Require -> R
 mapSuperOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Super -> Super
 matchesExport : String -> (String, List String) -> List String
 mergeAdds : ImportAdds -> ImportAdds -> ImportAdds
+methodSpan : Option Loc -> IfaceMethod -> (String, Option Loc)
 methodValueCollisions : List Decl -> List ResError
 mintTop : TyConOrigin -> Int -> List String -> List (String, Int) -> Map String NameRef -> (List (String, Int), Map String NameRef)
 mkScope : List String -> Scope
@@ -275,6 +278,7 @@ orphanSignatureErrors : List Decl -> List ResError
 ownDups : String -> List (String, Option Loc) -> Map String Unit -> List ResError
 ownEffOrigin : String -> String -> (String, TyConOrigin)
 ownIfaceOrigin : String -> String -> (String, TyConOrigin)
+ownInterfaceMethodSpans : List Decl -> List (String, List (String, Option Loc))
 ownInterfaceMethods : List Decl -> List (String, List String)
 ownModuleOrigin : String -> TyConOrigin
 ownTyOrigin : String -> String -> (String, TyConOrigin)
@@ -334,6 +338,7 @@ runtimeExternTyOriginScope : List Decl -> Map String TyConOrigin
 sameBinders : List String -> List String -> Bool
 sameCase : Bool -> Bool -> Bool
 scopeAdd : String -> Scope -> Scope
+scopeBinding : Env -> String -> Option NameBinding
 scopeExtend : List String -> Scope -> Scope
 scopeMem : String -> Scope -> Bool
 scopeNames : Scope -> List String

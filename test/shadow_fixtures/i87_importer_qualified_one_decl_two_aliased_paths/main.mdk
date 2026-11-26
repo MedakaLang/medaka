@@ -1,0 +1,7 @@
+-- L10(b), L3 sentence 4: the control; two imports under the alias `A` reach one
+-- declaration of `pick`, directly and through a hub, which is one binding, so
+-- `A.pick 5` is 705 on every verb
+import lib.d as A
+import lib.d2 as A
+
+main = println (A.pick 5)
