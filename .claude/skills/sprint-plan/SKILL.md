@@ -27,6 +27,9 @@ This skill produces ONE artifact: `/var/tmp/medaka-sprints/<stage>/CONTRACT.md`
   `gh issue list --label "S0: silent wrongness"` and the sprint's workstream
   label; severity orders candidates (S0 > S1 > S2 > S3; soundness outranks
   release).
+- **Read every candidate issue's comments over REST** (`gh api
+  repos/MedakaLang/medaka/issues/N/comments`); GraphQL returns zero comments while the org is
+  flagged.
 - **Check each candidate's state before it enters the pool** — re-derive
   "still open / still owed" against the tree at the pinned base, with the
   command recorded. A `needs-repro` item enters as a cheap repro slice or not

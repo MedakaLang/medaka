@@ -194,3 +194,11 @@ Family: a sprint that changes how the loader walks modules, resolves roots or sp
 - **A probe row that claims "an import means the same whoever loaded the module" runs with the imports in both orders** (p1/p1b, pc): three S0s were order-dependent and no one-order row saw them.
 - **The census cannot see manifests or fixtures written at run time.** The packet lists the run-time writers (`scratchProbeManifest`, the test generators) and sweeps them by hand: a fixture manifest holding `allow-internal = true` reached the queue and reddened `diff_compiler_internal_extern` cases 19/20.
 - **Enumerate every in-tree caller that passes explicit roots before a packet defines "the stdlib root" positionally**: two callers were found only at the refusal moment.
+
+## Stdlib surface additions (a new or moved-in module, new names)
+
+Family: a sprint that adds a module to `stdlib/`, moves one in, or adds public names. First sighting: `stdlib-owed-additions` (MedakaLang/medaka#3149, MR !26, 2026-11-26).
+
+- **Name every pin by path in the contract.** A packet that adds a stdlib file names its pins in §5: the `diagnostics_test` module count, the `stage_counts` lint_probe pairs, the lib suites/exempt row in `pds/test/inlang_test_oracle_test.mdk` or `sqlite/test/inlang_test_oracle_test.mdk`, and the error-quality `resolve` goldens that list candidate modules and names (`unknown_module.out`, `forgot_import.out`). The commit that moves `stage_counts.golden` carries `Arch-Pin-Raise: stage_counts.golden: <reason>`. Stopgap until MedakaLang/medaka#4882 (stdlib-file pins no tool derives) lands; then delete it.
+- **A module moved into `stdlib/` joins the cross-file lint roots**: dry-run the `git mv` plus `sh test/diff_compiler_lint_baseline.sh` at plan time. A duplicate against a pinned sibling is reported on the pinned side, and a `test/lint_path_exempt.toml` row for that sibling silences every copy of its bodies, so inline instead.
+- **Run proposed names through the x-to-Y name regex and the container-accessor family at `test/diff_compiler_stdlib_conventions_test.mdk:43`** before the surface table goes to Val.
