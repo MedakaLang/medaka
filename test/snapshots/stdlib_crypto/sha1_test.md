@@ -1,12 +1,13 @@
 # META
-source_lines=24
+source_lines=25
 stages=DESUGAR,MARK
 # SOURCE
--- Tests for `crypto.sha1.sha1` against published SHA-1 digests: the message
--- "abc" and the 448-bit two-block message from FIPS 180-4's SHA-1 examples,
--- which RFC 3174 §7.3 also carries as test vectors, and the digest of the
--- empty message. Every expected value is the published digest, never one
--- captured from this implementation.
+-- Tests for `crypto.sha1.sha1` against published SHA-1 digests. The message
+-- "abc" and the 448-bit two-block message are the SHA-1 examples in RFC 3174
+-- §7.3 and in NIST's published SHA-1 examples. The digest of the empty message
+-- is the `Len = 0` vector of NIST CAVP `SHA1ShortMsg.rsp` (SHAVS). Every
+-- expected value is the published digest, never one captured from this
+-- implementation.
 
 import bytes.{encodeUtf8}
 import crypto.sha1.{sha1}

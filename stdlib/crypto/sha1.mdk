@@ -32,7 +32,6 @@
 -- compression functions over different state widths with different round
 -- constants, and neither can be expressed in terms of the other.
 -- lint-disable-file rule-stdlib-reimpl
--- lint-disable-file rule-duplicate-body
 
 import array.{make, setInPlace}
 import bytes as B
@@ -173,11 +172,6 @@ writeLenGo out offset bitLen i0 = go i0
           out
         go (i + 1)
 
--- The number of bytes in the final, padded region (one block if the tail
--- plus the 0x80 marker plus the 8-byte length fits in 64 bytes, else two).
-padLength : Int -> Int
-padLength tailLen = if tailLen + 1 + 8 <= 64 then 64 else 128
-
 -- Copies `n` bytes of `src` starting at `srcOff` into `dst` starting at
 -- `dstOff`, one byte at a time: the only crossing from the immutable `Bytes`
 -- message into the mutable tail buffer being synthesized, and `n` is at most
@@ -196,7 +190,10 @@ blitBytesIntoMut src srcOff0 dst dstOff0 n0 = go srcOff0 dstOff0 n0
 -- bytes, then the 64-bit big-endian bit length of the WHOLE message.
 buildTail : Bytes -> Int -> Int -> Bytes
 buildTail msg len tailLen =
-  let size = padLength tailLen
+  -- One block if the tail plus the 0x80 marker plus the 8-byte length fits in
+  -- 64 bytes, else two. The rule is the one `crypto.sha256` uses; the two are
+  -- shared only by convention because that file is byte-pinned.
+  let size = if tailLen + 1 + 8 <= 64 then 64 else 128
   let mb = MB.make size
   blitBytesIntoMut msg (len - tailLen) mb 0 tailLen
   MB.setInPlace tailLen (0x80 : U8) mb

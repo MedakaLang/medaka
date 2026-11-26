@@ -12,15 +12,16 @@ import base64.{
   encodeUrlSafe,
   encodeUrlSafeUnpadded,
 }
-import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array, toArray}
+import bytes.{Bytes, fromU8Array, toArray}
 import string as S
 import test.{expectAll, expectEqual}
+import u8 as U8
 
 -- # Helpers
 
 -- Each integer reduced to its low byte, so a generated list becomes any byte string.
 toBytes : List Int -> Bytes
-toBytes xs = fromArrayAssumeByteDomain (arrayFromList (map (bitAnd 255) xs))
+toBytes xs = fromU8Array (arrayFromList (map U8.truncate xs))
 
 -- The padding `=` that makes an unpadded string a multiple of four long.
 repad : String -> String
