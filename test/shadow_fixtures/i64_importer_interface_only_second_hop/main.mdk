@@ -1,0 +1,5 @@
+-- L2 rung 4, L5: a wildcard hop over a hub that names only the interface `Pick`
+-- still carries the method, so the bare `pick 5` is 1005
+import lib.hub2.*
+
+main = println (pick 5)

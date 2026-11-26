@@ -637,6 +637,26 @@ table = [
     "i61_importer_interface_only_hop_beside_value_swapped/main.mdk"
     "L2 rung 4, L5: the i60 shape with the hub listing the value's module first; the order of a hub's lines takes no part, so 1005"
     "1005\n",
+  accepts
+    "i62_importer_interface_only_wildcard_one_hop/main.mdk"
+    "L2 rung 4, L5: a wildcard over a hub that names only the interface `Pick` binds its method, so the bare `pick 5` is 1005"
+    "1005\n",
+  accepts
+    "i63_importer_interface_only_explicit_method/main.mdk"
+    "L2 rung 3, L5: a hub that names only the interface `Pick` carries its method, so `import lib.hub.{pick}` binds it; 1005"
+    "1005\n",
+  accepts
+    "i64_importer_interface_only_second_hop/main.mdk"
+    "L2 rung 4, L5: a second wildcard hop over a hub that names only the interface `Pick` still carries its method; 1005"
+    "1005\n",
+  accepts
+    "i65_importer_interface_only_hub_own_value/main.mdk"
+    "L2 rung 4, L5: a hub that names only the interface `Pick` and declares its own value `pick2` carries both; 1005"
+    "1005\n",
+  accepts
+    "i66_importer_interface_only_qualified/main.mdk"
+    "L5: `H.pick` through an alias of a hub that names only the interface `Pick` is the one method declaration the hub carries; 1005"
+    "1005\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =

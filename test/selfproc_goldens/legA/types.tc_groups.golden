@@ -30,6 +30,7 @@ clauseRefs : (List Pat, Expr) -> List String
 clauseRefsUnder : Map String Unit -> (List Pat, Expr) -> List String
 clausesAreValue : TcEnv -> List FunClause -> Bool
 clausesLoc : List FunClause -> Option Loc
+clausesRefsUnder : Map String Unit -> List FunClause -> List String
 clausesSpanLoc : List FunClause -> Option Loc
 constraintArgMono : Ty -> List (String, Mono) -> Option Mono
 constraintArgMonos : List Ty -> List (String, Mono) -> Option (List Mono)

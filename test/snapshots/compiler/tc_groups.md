@@ -1,5 +1,5 @@
 # META
-source_lines=2220
+source_lines=2222
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_groups: binding-group analysis and the generalization policy at a binding boundary: the
@@ -1131,7 +1131,10 @@ freeFieldEVars : OrdMap Unit -> FieldAssign -> List String
 freeFieldEVars bound (FieldAssign _ e) = freeEVars bound e
 
 freeLetBindEVars : OrdMap Unit -> LetBind -> List String
-freeLetBindEVars bound (LetBind _ clauses _ _) =
+freeLetBindEVars bound (LetBind _ clauses _ _) = clausesRefsUnder bound clauses
+
+clausesRefsUnder : OrdMap Unit -> List FunClause -> List String
+clausesRefsUnder bound clauses =
   flatMap (c => clauseRefsUnder bound (funClausePair c)) clauses
 
 clauseRefsUnder : OrdMap Unit -> (List Pat, Expr) -> List String
@@ -2219,8 +2222,7 @@ implMethodEVars (ImplMethod _ ps body) = clauseRefsUnder omEmpty (ps, body)
 
 ifaceMethodEVars : IfaceMethod -> List String
 ifaceMethodEVars (IfaceMethod _ _ d _) = match d
-  Some (MethodDefault clauses) =>
-    flatMap (c => clauseRefsUnder omEmpty (funClausePair c)) clauses
+  Some (MethodDefault clauses) => clausesRefsUnder omEmpty clauses
   None => []
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
@@ -2557,7 +2559,9 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "freeFieldEVars" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "FieldAssign") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "freeFieldEVars" ((PVar "bound") (PCon "FieldAssign" PWild (PVar "e"))) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e")))
 (DTypeSig false "freeLetBindEVars" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeLetBindEVars" ((PVar "bound") (PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "clauseRefsUnder") (EVar "bound")) (EApp (EVar "funClausePair") (EVar "c"))))) (EVar "clauses")))
+(DFunDef false "freeLetBindEVars" ((PVar "bound") (PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "clausesRefsUnder") (EVar "bound")) (EVar "clauses")))
+(DTypeSig false "clausesRefsUnder" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "clausesRefsUnder" ((PVar "bound") (PVar "clauses")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "clauseRefsUnder") (EVar "bound")) (EApp (EVar "funClausePair") (EVar "c"))))) (EVar "clauses")))
 (DTypeSig false "clauseRefsUnder" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "clauseRefsUnder" ((PVar "bound") (PTuple (PVar "ps") (PVar "body"))) (EApp (EApp (EVar "freeEVars") (EApp (EApp (EVar "namesToSet") (EApp (EVar "patVarsListTc") (EVar "ps"))) (EVar "bound"))) (EVar "body")))
 (DTypeSig false "freeArmEVars" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Arm") (TyApp (TyCon "List") (TyCon "String")))))
@@ -2750,7 +2754,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "implMethodEVars" (TyFun (TyCon "ImplMethod") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "implMethodEVars" ((PCon "ImplMethod" PWild (PVar "ps") (PVar "body"))) (EApp (EApp (EVar "clauseRefsUnder") (EVar "omEmpty")) (ETuple (EVar "ps") (EVar "body"))))
 (DTypeSig false "ifaceMethodEVars" (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "ifaceMethodEVars" ((PCon "IfaceMethod" PWild PWild (PVar "d") PWild)) (EMatch (EVar "d") (arm (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) () (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "clauseRefsUnder") (EVar "omEmpty")) (EApp (EVar "funClausePair") (EVar "c"))))) (EVar "clauses"))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "ifaceMethodEVars" ((PCon "IfaceMethod" PWild PWild (PVar "d") PWild)) (EMatch (EVar "d") (arm (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) () (EApp (EApp (EVar "clausesRefsUnder") (EVar "omEmpty")) (EVar "clauses"))) (arm (PCon "None") () (EListLit))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
@@ -3086,7 +3090,9 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "freeFieldEVars" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "FieldAssign") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "freeFieldEVars" ((PVar "bound") (PCon "FieldAssign" PWild (PVar "e"))) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e")))
 (DTypeSig false "freeLetBindEVars" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeLetBindEVars" ((PVar "bound") (PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "clauseRefsUnder") (EVar "bound")) (EApp (EVar "funClausePair") (EVar "c"))))) (EVar "clauses")))
+(DFunDef false "freeLetBindEVars" ((PVar "bound") (PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "clausesRefsUnder") (EVar "bound")) (EVar "clauses")))
+(DTypeSig false "clausesRefsUnder" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "clausesRefsUnder" ((PVar "bound") (PVar "clauses")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "clauseRefsUnder") (EVar "bound")) (EApp (EVar "funClausePair") (EVar "c"))))) (EVar "clauses")))
 (DTypeSig false "clauseRefsUnder" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "clauseRefsUnder" ((PVar "bound") (PTuple (PVar "ps") (PVar "body"))) (EApp (EApp (EVar "freeEVars") (EApp (EApp (EVar "namesToSet") (EApp (EVar "patVarsListTc") (EVar "ps"))) (EVar "bound"))) (EVar "body")))
 (DTypeSig false "freeArmEVars" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Arm") (TyApp (TyCon "List") (TyCon "String")))))
@@ -3279,4 +3285,4 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "implMethodEVars" (TyFun (TyCon "ImplMethod") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "implMethodEVars" ((PCon "ImplMethod" PWild (PVar "ps") (PVar "body"))) (EApp (EApp (EVar "clauseRefsUnder") (EVar "omEmpty")) (ETuple (EVar "ps") (EVar "body"))))
 (DTypeSig false "ifaceMethodEVars" (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "ifaceMethodEVars" ((PCon "IfaceMethod" PWild PWild (PVar "d") PWild)) (EMatch (EVar "d") (arm (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "clauseRefsUnder") (EVar "omEmpty")) (EApp (EVar "funClausePair") (EVar "c"))))) (EVar "clauses"))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "ifaceMethodEVars" ((PCon "IfaceMethod" PWild PWild (PVar "d") PWild)) (EMatch (EVar "d") (arm (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) () (EApp (EApp (EVar "clausesRefsUnder") (EVar "omEmpty")) (EVar "clauses"))) (arm (PCon "None") () (EListLit))))

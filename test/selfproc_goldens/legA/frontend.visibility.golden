@@ -3,6 +3,7 @@ bindsNonCtorExport : ModuleExports -> String -> Bool
 buildExportsWith : ModuleExports -> Map String ModuleExports -> String -> List Decl -> List String -> ModuleExports
 buildSurface : ExportView -> ModuleExports -> Map String ModuleExports -> String -> List Decl -> List String -> ModuleExports
 carriedEffectOrigins : List (String, String) -> List (String, String) -> List (String, String)
+carriedIfaceMethods : ModuleExports -> List String -> List (String, String)
 carriedIfaceVals : ModuleExports -> List String -> List String
 carriedIn : ExpNs a -> ModuleExports -> Map String ModuleExports -> List UsePath -> List a
 carriedInterfaceNames : UsePath -> ModuleExports -> List String
