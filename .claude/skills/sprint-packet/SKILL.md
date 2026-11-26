@@ -73,6 +73,11 @@ contract's §4; add slice-specific ones. This section is what keeps the slice
 short — but everything NOT in it that the work rests on, the implementer
 verifies first-hand.
 
+An example a contract or packet names in an acceptance line (a command's output, a row, a
+fixture, "grep is empty") is run once at the packet's base before dispatch, and its result is
+its `Checked-at:`. An example that cannot hold is deleted from the packet, not left for the
+implementer to refuse.
+
 A packet or report that attributes a red to the base names a commit that is on the
 remote main (the sprint's cut SHA), never a sprint-branch commit, and states the SHA it
 measured. A "red at base" measured against a branch that contains the slice's own commit
@@ -92,11 +97,6 @@ whose claims change. Record only the concrete affected paths, not a standing
 checklist in every packet. This completes edit ownership; it does not require
 running every referencing gate. License known required golden moves by path
 in §6, and choose the claim-bearing tests within its existing 3–5-check ceiling.
-
-A packet that adds a stdlib file names its three pins in §5: the `diagnostics_test`
-module count, the `stage_counts` lint_probe pairs, and the lib suites/exempt row in
-`pds/test/inlang_test_oracle_test.mdk` or `sqlite/test/inlang_test_oracle_test.mdk`.
-Stopgap until #4882 (stdlib-file pins no tool derives) lands; then delete it.
 
 When a site is a test file, name the assertion verb the slice should reach for,
 from the `write-tests` skill's § "The assertion vocabulary — pick the verb,
