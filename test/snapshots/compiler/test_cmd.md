@@ -1,5 +1,5 @@
 # META
-source_lines=5363
+source_lines=5353
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
@@ -41,23 +41,19 @@ stages=DESUGAR,MARK
 -- elaborateDict/evalProgram anymore.  An import-bearing target loads and
 -- elaborates its graph exactly ONCE per invocation: `prepareMulti` owns that
 -- load, that elaboration and the typecheck gate derived from it.
--- ARCH E-5 (#1521, owns #1223): `rootId` is `canonicalPathId deps roots target`
--- — the SAME canonicalized id a sibling's `import <name>` resolves to when it
--- reaches this file through the loader (`canonicalModId`'s
--- last-containing-root, round-trip-guarded convention — NOT plain
--- `moduleIdOfPath`'s first-root, which agrees with it only when a project has
--- one root; a target below its own `medaka.toml` is the case that needs the
--- distinction, see `canonicalPathId`'s own comment in `driver/loader.mdk`), so a
--- module that is simultaneously a test target and a sibling's import dependency
--- carries one identity, not two — REGARDLESS of whether the two files share a
--- directory: `canonicalPathId`'s last-containing-root convention depends only
--- on the SET OF ROOTS each file's own `entrySearchRoots` walk reaches (both
--- walk up to the SAME `medaka.toml`, wherever each file sits under it), not on
--- the two files being siblings in one directory.  The retired nested-origin
--- fixture was the CROSS-DIRECTORY witness: its main sat at the fixture root
--- and its leaf was nested a directory below it, and the two agreed.
--- Previously this was the synthetic literal `"__user__"`, hardcoded at every
--- single-file call site below.
+-- `rootId` is `canonicalPathId deps roots target`,
+-- the key the loader's mint gives this file when a sibling's `import <name>`
+-- reaches it: measured from the outermost search root containing it, and the
+-- file's own path when its spelling names another module (a stdlib module's
+-- name, a dotted name); a file behind a symlinked directory is measured at
+-- the target's path as typed, as an import of it is.  So a module that is
+-- both a test target and a sibling's import dependency carries one key,
+-- whether or not the two files share a directory: the outermost root depends
+-- only on the set of roots each file's own `entrySearchRoots` walk reaches,
+-- and both walk up to the same
+-- `medaka.toml`.  The entry of a graph load keeps its first-root key
+-- (`mintEntry`), which differs from this one for a target below its own
+-- `medaka.toml`.
 
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Decl(..), Expr, Loc(..)}
@@ -2171,18 +2167,12 @@ pcHasFoldable (_ :: rest) = pcHasFoldable rest
 -- making the injection robust to both relative and absolute target paths and
 -- to nested module ids like "lib.probe" vs bare ids like "probe".
 --
--- This is the SAME hazard `singleRootId`/`canonicalPathId` (ARCH E-5, above)
--- exists to close, not a contradiction of it.  This function
--- sidesteps recomputation entirely (position, not a recomputed id) because it
--- must MATCH an id the loader ALREADY minted for the multi-module entry
--- (`loadProgramFilesE`'s own `moduleIdOfPath roots entry`, first-root — a
--- recompute via `canonicalModId`'s last-root convention would NOT match it, and
--- a mismatch here means injecting into the wrong module or none).  The
--- single-file arm's `rootId` has no existing id to match — it MINTS the single node's only id — so
--- recomputing it via the loader's own dependency-resolution convention
--- (`canonicalPathId`) is what makes it agree with how a SIBLING target's graph
--- load would independently canonicalize this same file, which is the actual
--- #1223 property. Different problem, different function, not a disagreement.
+-- The position, not a recomputed key, because it must match the key the loader
+-- already gave the multi-module entry (`mintEntry`, first-root), which
+-- `canonicalPathId`'s outermost-root key does not for a target below its own
+-- `medaka.toml`; a mismatch would inject into the wrong module or none.  The
+-- single-file arm's `rootId` has no key to match, so it takes the key a
+-- sibling's import of the same file gets (`singleRootId`, above).
 injectIntoLast : List Decl ->
   List (String, List Decl) ->
   List (String, List Decl)

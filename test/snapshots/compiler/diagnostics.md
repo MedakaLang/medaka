@@ -1,5 +1,5 @@
 # META
-source_lines=3424
+source_lines=3415
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -133,7 +133,7 @@ import driver.loader.{
   availableModulesText,
   availableModulesHint,
   availableModuleIds,
-  fileOfModuleId,
+  moduleFileOf,
   modIdToPath,
   siblingSubjectId,
   readDeps,
@@ -253,10 +253,12 @@ sourcesMentioning _ _ [] = []
 sourcesMentioning root ids names = flatMap (sourceMentioning root names) ids
 
 sourceMentioning : String -> List String -> String -> <IO> List (String, String)
-sourceMentioning root names mid = match readFile (fileOfModuleId root mid)
-  Ok src =>
-    if any (n => isSome (stringIndexOf n src)) names then [(mid, src)] else []
-  Err _ => []
+sourceMentioning root names mid = match moduleFileOf [] [root] mid
+  None => []
+  Some file => match readFile file
+    Ok src =>
+      if any (n => isSome (stringIndexOf n src)) names then [(mid, src)] else []
+    Err _ => []
 
 -- (module id, which of `names` it exports) for each module source given, with
 -- modules that export none of them, or fail to parse, left out.
@@ -550,30 +552,19 @@ ppDiagBucketLines ((file, diags) :: rest) =
   let srcLines = srcLinesArr (readFileSafe file)
   map (ppDiagCliLines srcLines file) diags ++ ppDiagBucketLines rest
 
--- One file, two spellings, in one tool.  The loader mints a module's
--- path by joining its search root with the module id (`loader.fileOfModuleId`),
--- and the root for an entry named with no directory part is `"."` — so `medaka
--- check main.mdk` attributed its OWN entry as `./main.mdk`, while the
--- single-file arm, which echoes the target exactly as typed, printed
--- `main.mdk`.  Measured on both entry forms at the sprint base: `main.mdk` →
--- `./main.mdk:1:10:`, `proj/main.mdk` → `proj/main.mdk:1:10:` (already right),
--- absolute → absolute (already right).  Only the empty-dirname case diverged.
+-- One file, two spellings, in one tool.  The loader records a module it found
+-- under the search root `"."` as `./<file>`, while the single-file arm echoes
+-- the target as typed, so one file could be named two ways in one run.  The
+-- `./` is stripped here, at the render boundary, and from both arms: a user who
+-- types `./main.mdk` gets that spelling back from the single-file arm, so
+-- stripping only the module-graph arm would move the divergence, not remove
+-- it.  Called from `ppDiagCliLines` and `ppMainEntryError`.
 --
--- The convention is STRIPPED, and it must be applied to BOTH arms or it just
--- moves the divergence: a user who types `./main.mdk` gets that spelling back
--- verbatim from the single-file arm, so stripping only the module-graph arm
--- makes THAT invocation disagree instead.  Sole call site is `ppDiagCliLines`.
+-- Not in the loader: the path it records is the one it reads.
 --
--- 🚨 NORMALIZED HERE, AT THE RENDER BOUNDARY — NOT IN `fileOfModuleId`.  That
--- string is also a real path handed to `fileExists`/`readFile`, AND the prefix
--- `loader.relUnderRoots`/`canonicalModId` match module ids against; rewriting it
--- there would change module IDENTITY, not presentation.  `locatedProjectDiags`
--- likewise relies on the loader-normalised form to identify the entry triple
--- POSITIONALLY, which this leaves untouched.
---
--- Residual, NOT fixed here: `--json` still emits `"file":"./main.mdk"` (its
--- paths come straight off the loader's own list, not through any renderer), as
--- does eval's runtime-panic attribution.  Human channel only — see #2400.
+-- Residual: `--json` still emits `"file":"./main.mdk"` (its paths come straight
+-- off the loader's own list, not through any renderer), as does eval's
+-- runtime-panic attribution (MedakaLang/medaka#2400).
 export
 displayPath : String -> String
 displayPath path
@@ -3450,7 +3441,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" true) (mem "emptyDriveOutputs" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorSite" false) (mem "loadProgramFilesLocatedCached" false) (mem "loadProgramFilesLocatedCachedE" false) (mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "loadedSourceOf" false) (mem "stdinEntry" false) (mem "parseCachedLocated" false) (mem "loadProgramFilesLocatedE" false) (mem "dropPathTriple" false) (mem "projectTrustedMods" false) (mem "stdlibOwnership" false) (mem "entrySearchRoots" false) (mem "findImportLoc" false) (mem "unknownModuleIdOf" false) (mem "availableModulesText" false) (mem "availableModulesHint" false) (mem "availableModuleIds" false) (mem "fileOfModuleId" false) (mem "modIdToPath" false) (mem "siblingSubjectId" false) (mem "readDeps" false) (mem "findProjectRootOrSelf" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorSite" false) (mem "loadProgramFilesLocatedCached" false) (mem "loadProgramFilesLocatedCachedE" false) (mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "loadedSourceOf" false) (mem "stdinEntry" false) (mem "parseCachedLocated" false) (mem "loadProgramFilesLocatedE" false) (mem "dropPathTriple" false) (mem "projectTrustedMods" false) (mem "stdlibOwnership" false) (mem "entrySearchRoots" false) (mem "findImportLoc" false) (mem "unknownModuleIdOf" false) (mem "availableModulesText" false) (mem "availableModulesHint" false) (mem "availableModuleIds" false) (mem "moduleFileOf" false) (mem "modIdToPath" false) (mem "siblingSubjectId" false) (mem "readDeps" false) (mem "findProjectRootOrSelf" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "valueMainCandidate" false))))
 (DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinNl" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "startsWith" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "contains" false) (mem "joinDot" false) (mem "lenKey" false) (mem "reverseL" false))))
@@ -3476,7 +3467,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DFunDef false "sourcesMentioning" (PWild PWild (PList)) (EListLit))
 (DFunDef false "sourcesMentioning" ((PVar "root") (PVar "ids") (PVar "names")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "sourceMentioning") (EVar "root")) (EVar "names"))) (EVar "ids")))
 (DTypeSig false "sourceMentioning" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))))
-(DFunDef false "sourceMentioning" ((PVar "root") (PVar "names") (PVar "mid")) (EMatch (EApp (EVar "readFile") (EApp (EApp (EVar "fileOfModuleId") (EVar "root")) (EVar "mid"))) (arm (PCon "Ok" (PVar "src")) () (EIf (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "n")) (EVar "src"))))) (EVar "names")) (EListLit (ETuple (EVar "mid") (EVar "src"))) (EListLit))) (arm (PCon "Err" PWild) () (EListLit))))
+(DFunDef false "sourceMentioning" ((PVar "root") (PVar "names") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EListLit (EVar "root"))) (EVar "mid")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "file")) () (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "src")) () (EIf (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "n")) (EVar "src"))))) (EVar "names")) (EListLit (ETuple (EVar "mid") (EVar "src"))) (EListLit))) (arm (PCon "Err" PWild) () (EListLit))))))
 (DTypeSig true "exportsAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "exportsAmong" ((PVar "names") (PVar "srcs")) (EApp (EApp (EVar "flatMap") (EApp (EVar "moduleExportsAmong") (EVar "names"))) (EVar "srcs")))
 (DTypeSig false "moduleExportsAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
@@ -4017,7 +4008,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" true) (mem "emptyDriveOutputs" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorSite" false) (mem "loadProgramFilesLocatedCached" false) (mem "loadProgramFilesLocatedCachedE" false) (mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "loadedSourceOf" false) (mem "stdinEntry" false) (mem "parseCachedLocated" false) (mem "loadProgramFilesLocatedE" false) (mem "dropPathTriple" false) (mem "projectTrustedMods" false) (mem "stdlibOwnership" false) (mem "entrySearchRoots" false) (mem "findImportLoc" false) (mem "unknownModuleIdOf" false) (mem "availableModulesText" false) (mem "availableModulesHint" false) (mem "availableModuleIds" false) (mem "fileOfModuleId" false) (mem "modIdToPath" false) (mem "siblingSubjectId" false) (mem "readDeps" false) (mem "findProjectRootOrSelf" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorSite" false) (mem "loadProgramFilesLocatedCached" false) (mem "loadProgramFilesLocatedCachedE" false) (mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "loadedSourceOf" false) (mem "stdinEntry" false) (mem "parseCachedLocated" false) (mem "loadProgramFilesLocatedE" false) (mem "dropPathTriple" false) (mem "projectTrustedMods" false) (mem "stdlibOwnership" false) (mem "entrySearchRoots" false) (mem "findImportLoc" false) (mem "unknownModuleIdOf" false) (mem "availableModulesText" false) (mem "availableModulesHint" false) (mem "availableModuleIds" false) (mem "moduleFileOf" false) (mem "modIdToPath" false) (mem "siblingSubjectId" false) (mem "readDeps" false) (mem "findProjectRootOrSelf" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "valueMainCandidate" false))))
 (DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinNl" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "startsWith" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "contains" false) (mem "joinDot" false) (mem "lenKey" false) (mem "reverseL" false))))
@@ -4043,7 +4034,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DFunDef false "sourcesMentioning" (PWild PWild (PList)) (EListLit))
 (DFunDef false "sourcesMentioning" ((PVar "root") (PVar "ids") (PVar "names")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "sourceMentioning") (EVar "root")) (EVar "names"))) (EVar "ids")))
 (DTypeSig false "sourceMentioning" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))))
-(DFunDef false "sourceMentioning" ((PVar "root") (PVar "names") (PVar "mid")) (EMatch (EApp (EVar "readFile") (EApp (EApp (EVar "fileOfModuleId") (EVar "root")) (EVar "mid"))) (arm (PCon "Ok" (PVar "src")) () (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "n")) (EVar "src"))))) (EVar "names")) (EListLit (ETuple (EVar "mid") (EVar "src"))) (EListLit))) (arm (PCon "Err" PWild) () (EListLit))))
+(DFunDef false "sourceMentioning" ((PVar "root") (PVar "names") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EListLit (EVar "root"))) (EVar "mid")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "file")) () (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "src")) () (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "n")) (EVar "src"))))) (EVar "names")) (EListLit (ETuple (EVar "mid") (EVar "src"))) (EListLit))) (arm (PCon "Err" PWild) () (EListLit))))))
 (DTypeSig true "exportsAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "exportsAmong" ((PVar "names") (PVar "srcs")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "moduleExportsAmong") (EVar "names"))) (EVar "srcs")))
 (DTypeSig false "moduleExportsAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))

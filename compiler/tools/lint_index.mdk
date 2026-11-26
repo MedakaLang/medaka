@@ -103,8 +103,8 @@ public export data Ns = NsValue | NsType deriving (Eq)
 -- text of a shard's type, which `rowSig` decodes on demand.
 export data SigSlot = NoSig | SigVal Ty | SigRaw String
 
--- `ixrModule` is the module id (the stdlib's dotted relative path, or
--- `moduleIdOfPath` for a project file).  `ixrParent` is a constructor's type or
+-- `ixrModule` is the module's key, the loader's (`canonicalPathId`) with the
+-- stdlib or the project root as the one root.  `ixrParent` is a constructor's type or
 -- a method's interface and "" otherwise.  `ixrFields` names a record
 -- constructor's fields.  `ixrArity` is a constructor's field count and a type's
 -- or interface's parameter count.  `ixrLoc` is the definition site and is not

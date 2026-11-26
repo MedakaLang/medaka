@@ -47,7 +47,7 @@ import types.capability_manifest.{
 }
 import driver.loader.{
   loadProgramFilesLocatedE, loadErrorMessage, dropPathTriple, stdlibOwnership,
-  modIdToPath
+  modIdToPath, moduleFileOf, canonicalPathId, readDeps, findProjectRootOrSelf
 }
 import list.{last, init}
 import string.{join, lines, startsWith, replace, trim}
@@ -232,12 +232,20 @@ public export data SplitRun = SplitRun {
 -- module of the program are then the native half.
 public export data SplitMode = PreludeFree | WithPrelude
 
+-- The module key of the library an `import` spelled `lib` reads in a load with
+-- `deps` and the search `roots`; a spelling no root holds keeps its text and is
+-- then refused as unknown.
+libraryKey : List (String, String) -> List String -> String -> <IO> String
+libraryKey deps roots lib = match moduleFileOf deps roots lib
+  Some file => canonicalPathId deps roots file
+  None => lib
+
 -- Runs the program at `entryPath` split with `arguments` as its program
--- arguments: the modules `libs` are the native half (the one lowered program,
--- emitted with an export table) and the entry module is bytecode linked
--- against that table. A library that is not a module of the program is
--- refused. The native half is compiled at `-O0` unless MEDAKA_SPLIT_OPT names
--- another clang level.
+-- arguments: the modules `libs`, spelled as imports, are the native half (the
+-- one lowered program, emitted with an export table) and the entry module is
+-- bytecode linked against that table. A library that is not a module of the
+-- program is refused. The native half is compiled at `-O0` unless
+-- MEDAKA_SPLIT_OPT names another clang level.
 export
 runVmSplit : SplitMode ->
   List String ->
@@ -249,25 +257,25 @@ runVmSplit mode libs entryPath arguments = do
   coreSource <- readFile (medakaRoot () ++ "/stdlib/core.mdk")
   let catalog =
     join "\n" (filter (startsWith "export extern data ") (lines coreSource))
+  let roots = match mode
+    PreludeFree => [dirOf entryPath]
+    WithPrelude => [dirOf entryPath, medakaRoot () ++ "/stdlib"]
   loaded <- mapErr
     loadErrorMessage
-    (loadProgramFilesLocatedE
-      (_ => None)
-      entryPath
-      (match mode
-        PreludeFree => [dirOf entryPath]
-        WithPrelude => [dirOf entryPath, medakaRoot () ++ "/stdlib"]))
+    (loadProgramFilesLocatedE (_ => None) entryPath roots)
+  let deps = readDeps (findProjectRootOrSelf (dirOf entryPath))
+  let libKeys = map (lib => (lib, libraryKey deps roots lib)) libs
   let unknown =
-    filter (lib => not (any ((name, _, _) => name == lib) loaded)) libs
+    filter ((_, key) => not (any ((name, _, _) => name == key) loaded)) libKeys
   _ <- match unknown
     [] => Ok ()
-    lib :: _ => Err "library \{lib} is not a module of the program"
+    (lib, _) :: _ => Err "library \{lib} is not a module of the program"
   let runtime = desugar (parseLocated runtimeSource)
   let core = match mode
     PreludeFree => desugar (parseLocated catalog)
     WithPrelude => desugar (parseLocated coreSource)
   let nativeLibs = match mode
-    PreludeFree => libs
+    PreludeFree => map snd libKeys
     WithPrelude =>
       "core" :: flatMap ((name, _, _) => [name]) (optionOr [] (init loaded))
   (elab, owner, _, kind) <- checkVm

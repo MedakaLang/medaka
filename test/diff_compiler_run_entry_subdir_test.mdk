@@ -10,6 +10,18 @@
    cwd/path shapes. The dotted-entry cases (#1159) pin that an interior dot in
    an entry file name is not read as a module path.
 
+   The module-identity cases pin that two files are two modules whatever their
+   dotted spellings, on `run`, the VM and a built binary: a user `list.mdk` is
+   not the stdlib's `list` (MedakaLang/medaka#2435), a user `string.mdk` does
+   not replace the `string` the stdlib's `json` imports, and an entry `a.b.mdk`
+   importing `a.b` reads the nested `a/b.mdk` rather than itself
+   (MedakaLang/medaka#1955). A user `core.mdk` entry is not the prelude, so
+   `run` checks it like any other file (MedakaLang/medaka#2811). A test
+   sibling of a user `list.mdk` sees its subject's private names, and a native
+   property over a type of that module passes; one whose module no import can
+   reach fails saying which file the import reads instead. An `import a.b`
+   beside only a flat `a.b.mdk` says the file is not importable.
+
    The verbs are spawned through `sh -c 'cd … && exec …'` because
    `test_process`'s spawn helpers take no working directory and the subject is
    cwd-relative by design. The `sh` wrapper only changes directory; the grading
@@ -19,10 +31,13 @@
    fixture tree into a scratch directory. -}
 
 import fs.{mkdirAll}
-import string.{unlines}
-import test.{Expectation, expectAll, expectTextContainsAll, fail}
+import string.{join, unlines}
+import test.{
+  Expectation, expectAll, expectEqualLines, expectTextContainsAll, fail
+}
 import test_process.{
-  boundedVerb, expectSpawnOk, expectSpawnOkLine, medakaBin, withScratchDir
+  boundedVerb, boundedVerbSeconds, expectSpawnFailsAll, expectSpawnOk,
+  expectSpawnOkLine, medakaBin, spawnTimeoutSeconds, withScratchDir
 }
 
 -- The fixture tree, rooted at `t`. Each test gets its own directory from
@@ -35,6 +50,38 @@ fixtureDirs t = [
   "\{t}/dotted",
   "\{t}/coll/probe",
   "\{t}/imp/probe",
+  "\{t}/shadow",
+  "\{t}/strmod",
+  "\{t}/groupmod",
+  "\{t}/both/a",
+  "\{t}/coremod",
+  "\{t}/lone",
+  "\{t}/sib",
+  "\{t}/npl",
+  "\{t}/npsym/ext/vendor",
+  "\{t}/npsym/proj",
+  "\{t}/npctl",
+  "\{t}/npshadow/src",
+  "\{t}/transdep/P/foo",
+  "\{t}/transdep/A",
+  "\{t}/transdep/F",
+  "\{t}/twofoo/P",
+  "\{t}/twofoo/A",
+  "\{t}/twofoo/B",
+  "\{t}/twofoo/F1",
+  "\{t}/twofoo/F2",
+  "\{t}/depintree/vendor/d",
+  "\{t}/depimpl/vendor/d",
+  "\{t}/depsib/vendor/d",
+  "\{t}/ctxsym/P/e",
+  "\{t}/ctxsym/ext",
+  "\{t}/trust/P",
+  "\{t}/trust/A",
+  "\{t}/trust/F",
+  "\{t}/symdir/ext/vendor",
+  "\{t}/symdir/proj",
+  "\{t}/cyc",
+  "\{t}/deep",
 ]
 
 fixtureFiles : String -> List (String, String)
@@ -80,11 +127,474 @@ fixtureFiles t = [
   ),
   (
     "\{t}/imp/main.mdk",
+    unlines
+      [
+        "import probe.perm.{x}",
+        "main = println x",
+      ],
+  ),
+  -- MedakaLang/medaka#2435: the stdlib's `hash_map` renders through
+  -- `L.sortOn` of its own `import list as L`; this `list.mdk` has the same
+  -- names and types but sorts descending.
+  ("\{t}/shadow/list.mdk", unlines (shadowListLines ())),
+  (
+    "\{t}/shadow/main.mdk",
     unlines [
-      "import probe.perm.{x}",
-      "main = println x",
+      "import list.{mine}",
+      "import hash_map.{fromList}",
+      "main =",
+      "  println mine",
+      "  println (display (fromList [(2, 20), (1, 10), (3, 30)]))",
     ],
   ),
+  (
+    "\{t}/shadow/control.mdk",
+    unlines [
+      "import hash_map.{fromList}",
+      "main = println (display (fromList [(2, 20), (1, 10), (3, 30)]))",
+    ],
+  ),
+  (
+    "\{t}/strmod/string.mdk",
+    unlines [
+      "export mine : Int",
+      "mine = 7",
+      "export toUpper : String -> String",
+      "toUpper s = \"user toUpper\"",
+    ],
+  ),
+  (
+    "\{t}/strmod/main.mdk",
+    unlines
+      [
+        "import string.{mine}",
+        "import json.{parse}",
+        "main =",
+        "  println mine",
+        "  println (debug (parse \"[1, 2]\"))",
+      ],
+  ),
+  -- A module keyed by its path whose local `go` the LLVM emitter inlines as a
+  -- dispatch group: the group's block labels carry the local's name, path and all.
+  (
+    "\{t}/groupmod/csv.mdk",
+    unlines [
+      "export",
+      "doubled : Int -> Int -> <Stdout> List Int",
+      "doubled n start = go start",
+      "  where",
+      "    go i =",
+      "      if i >= n then",
+      "        []",
+      "      else",
+      "        println \"at \\{display i}\"",
+      "        (i * 2) :: go (i + 1)",
+    ],
+  ),
+  (
+    "\{t}/groupmod/main.mdk",
+    unlines [
+      "import csv.{doubled}",
+      "main = println (display (doubled 4 2))",
+    ],
+  ),
+  (
+    "\{t}/both/a.b.mdk",
+    unlines
+      [
+        "import a.b.{v}",
+        "main =",
+        "  println \"flat a.b.mdk entry\"",
+        "  println v",
+      ],
+  ),
+  -- MedakaLang/medaka#2811: a user `core.mdk` is an ordinary module, so `run`
+  -- checks it before evaluating anything.
+  (
+    "\{t}/coremod/core.mdk",
+    unlines [
+      "main =",
+      "  println \"before\"",
+      "  println (if True then 1 else \"x\")",
+    ],
+  ),
+  (
+    "\{t}/both/a/b.mdk",
+    unlines
+      [
+        "export v : String",
+        "v = \"nested a/b.mdk\"",
+      ],
+  ),
+  -- MedakaLang/medaka#1955: `import a.b` names `a/b.mdk`; a flat `a.b.mdk` is
+  -- not importable, and the miss says why.
+  (
+    "\{t}/lone/a.b.mdk",
+    unlines [
+      "export v : String",
+      "v = \"lone flat a.b.mdk\"",
+    ],
+  ),
+  ("\{t}/lone/main.mdk", unlines ["import a.b.{v}", "main = println v"]),
+  -- A test sibling of a user module named like a stdlib module sees its
+  -- subject's private names.
+  ("\{t}/sib/medaka.toml", unlines ["[project]", "name = \"sib\""]),
+  (
+    "\{t}/sib/list.mdk",
+    unlines [
+      "export",
+      "double : Int -> Int",
+      "double x = helper x + helper x",
+      "helper : Int -> Int",
+      "helper x = x",
+    ],
+  ),
+  (
+    "\{t}/sib/list_test.mdk",
+    unlines
+      [
+        "import test.{expectEqual}",
+        "import list.{double, helper}",
+        "test \"helper is private\" = expectEqual 3 (helper 3)",
+        "test \"double\" = expectEqual 4 (double 2)",
+        "main = println (helper 5 + double 1)",
+      ],
+  ),
+  -- A property over a type of a module keyed by its path: the native probe
+  -- imports that module by the spelling that reaches its file.
+  ("\{t}/npl/medaka.toml", unlines ["[project]", "name = \"npl\""]),
+  ("\{t}/npl/list.mdk", unlines colorLines),
+  ("\{t}/npl/main.mdk", unlines (flipPropLines "list")),
+  -- The same over a module behind a symlinked directory, `proj/vendor` linking
+  -- to `../ext/vendor` (the test makes the link), and over a plain module.
+  ("\{t}/npsym/proj/medaka.toml", manifest "p" []),
+  ("\{t}/npsym/ext/vendor/colors.mdk", unlines colorLines),
+  ("\{t}/npsym/proj/main.mdk", unlines (flipPropLines "vendor.colors")),
+  ("\{t}/npctl/medaka.toml", manifest "p" []),
+  ("\{t}/npctl/colors.mdk", unlines colorLines),
+  ("\{t}/npctl/main.mdk", unlines (flipPropLines "colors")),
+  -- The root `list.mdk` is keyed by its path, and the entry directory's own
+  -- `list.mdk` is what `import list` reads, so no import reaches the first.
+  ("\{t}/npshadow/medaka.toml", unlines ["[project]", "name = \"npshadow\""]),
+  ("\{t}/npshadow/list.mdk", unlines colorLines),
+  (
+    "\{t}/npshadow/src/list.mdk",
+    unlines ["export", "other : Int", "other = 1"],
+  ),
+  (
+    "\{t}/npshadow/lib.mdk",
+    unlines [
+      "import list.{Color(..)}",
+      "public export data Box = Box Color deriving (Eq, Debug)",
+    ],
+  ),
+  (
+    "\{t}/npshadow/src/main.mdk",
+    unlines ["import lib.{Box(..)}", "prop \"box\" (b : Box) = b == b"],
+  ),
+  -- Two modules importing each other, the entry typed from its own directory.
+  ("\{t}/cyc/a.mdk", unlines ["import b", "main = println \"a\""]),
+  ("\{t}/cyc/b.mdk", unlines ["import a", "x : Int", "x = 1"]),
+  -- An import of a module no root holds, spelled with many segments.
+  (
+    "\{t}/deep/main.mdk",
+    unlines ["import \{deepModule}.{v}", "main = println v"],
+  ),
+]
+
+-- `m1.m2. … .m30`: each dot of an unknown module's spelling can be a
+-- directory step or a dot kept in a file name, so a search that tried every
+-- reading would try 2^29 of them.
+deepModule : String
+deepModule = join "." (map (i => "m\{intToString i}") [1..=30])
+
+colorLines : List String
+colorLines = [
+  "public export data Color = Red | Green deriving (Eq, Debug)",
+  "export",
+  "flip : Color -> Color",
+  "flip Red = Green",
+  "flip Green = Red",
+]
+
+-- An entry importing `Color` and `flip` from the module spelled `m`, with a
+-- property over `Color`.
+flipPropLines : String -> List String
+-- Shares only its declared signature with `string.lines`.
+-- lint-disable-next-line rule-stdlib-reimpl
+flipPropLines m = [
+  "import \{m}.{Color(..), flip}",
+  "prop \"flip twice is identity\" (c : Color) = flip (flip c) == c",
+]
+
+-- A manifest for the package `name` declaring `deps`, each `name = "path"`.
+manifest : String -> List (String, String) -> String
+manifest name deps =
+  let header = ["[package]", "name = \"\{name}\"", "version = \"0.1.0\""]
+  let lines = map (d => "\{fst d} = \"\{snd d}\"") deps
+  unlines (header ++ ("[dependencies]" :: lines))
+
+-- The dependency layouts: two files the dotted spellings of a load would
+-- give one key, and one file two spellings reach.
+dependencyFixtureFiles : String -> List (String, String)
+dependencyFixtureFiles t = [
+  -- `P` declares `a`; `a` declares `foo`, which is also a directory of `P`.
+  ("\{t}/transdep/P/medaka.toml", manifest "p" [("a", "../A")]),
+  ("\{t}/transdep/A/medaka.toml", manifest "a" [("foo", "../F")]),
+  ("\{t}/transdep/F/medaka.toml", manifest "f" []),
+  ("\{t}/transdep/F/x.mdk", unlines ["export v : Int", "v = 1"]),
+  ("\{t}/transdep/P/foo/x.mdk", unlines ["export v : Int", "v = 2"]),
+  (
+    "\{t}/transdep/A/lib.mdk",
+    unlines ["import foo.x.{v}", "export av : Int", "av = v"],
+  ),
+  (
+    "\{t}/transdep/P/main.mdk",
+    unlines
+      [
+        "import foo.x.{v}",
+        "import a.lib.{av}",
+        "main = println (\"v=\" ++ intToString v ++ \" av=\" ++ intToString av)",
+      ],
+  ),
+  -- `a` and `b` each declare a `foo`, for two different roots.
+  ("\{t}/twofoo/P/medaka.toml", manifest "p" [("a", "../A"), ("b", "../B")]),
+  ("\{t}/twofoo/A/medaka.toml", manifest "a" [("foo", "../F1")]),
+  ("\{t}/twofoo/B/medaka.toml", manifest "b" [("foo", "../F2")]),
+  ("\{t}/twofoo/F1/medaka.toml", manifest "f1" []),
+  ("\{t}/twofoo/F2/medaka.toml", manifest "f2" []),
+  ("\{t}/twofoo/F1/x.mdk", unlines ["export v : Int", "v = 1"]),
+  ("\{t}/twofoo/F2/x.mdk", unlines ["export v : Int", "v = 2"]),
+  (
+    "\{t}/twofoo/A/lib.mdk",
+    unlines ["import foo.x.{v}", "export got : Int", "got = v"],
+  ),
+  (
+    "\{t}/twofoo/B/lib.mdk",
+    unlines ["import foo.x.{v}", "export got : Int", "got = v"],
+  ),
+  (
+    "\{t}/twofoo/P/main.mdk",
+    unlines
+      [
+        "import a.lib as A",
+        "import b.lib as B",
+        "main = println (\"a=\" ++ intToString A.got ++ \" b=\" ++ intToString B.got)",
+      ],
+  ),
+  -- A declared dependency inside the project tree, imported as `d.x` by `a`
+  -- and as `vendor.d.x` by `main`: one module, one counter.
+  ("\{t}/depintree/medaka.toml", manifest "p" [("d", "./vendor/d")]),
+  ("\{t}/depintree/vendor/d/medaka.toml", manifest "d" []),
+  (
+    "\{t}/depintree/vendor/d/x.mdk",
+    unlines ["export counter : Ref Int", "counter = Ref 0"],
+  ),
+  (
+    "\{t}/depintree/a.mdk",
+    unlines [
+      "import d.x.{counter}",
+      "export bumpA : Unit -> Unit",
+      "bumpA () = counter := !counter + 1",
+    ],
+  ),
+  (
+    "\{t}/depintree/main.mdk",
+    unlines
+      [
+        "import a.{bumpA}",
+        "import vendor.d.x.{counter}",
+        "main =",
+        "  bumpA ()",
+        "  bumpA ()",
+        "  println (\"count=\" ++ intToString !counter)",
+      ],
+  ),
+  -- The same, with an instance declared in the dependency.
+  ("\{t}/depimpl/medaka.toml", manifest "p" [("d", "./vendor/d")]),
+  ("\{t}/depimpl/vendor/d/medaka.toml", manifest "d" []),
+  (
+    "\{t}/depimpl/vendor/d/x.mdk",
+    unlines [
+      "public export data Tag = Tag Int",
+      "export interface Show2 a where",
+      "  show2 : a -> String",
+      "export impl Show2 Tag where",
+      "  show2 (Tag n) = \"tag\" ++ intToString n",
+    ],
+  ),
+  (
+    "\{t}/depimpl/a.mdk",
+    unlines [
+      "import d.x.{Tag(..), Show2, show2}",
+      "export mk : Int -> Tag",
+      "mk n = Tag n",
+    ],
+  ),
+  (
+    "\{t}/depimpl/main.mdk",
+    unlines
+      [
+        "import a.{mk}",
+        "import vendor.d.x.{Tag(..), show2}",
+        "main = println (show2 (mk 3))",
+      ],
+  ),
+  -- A dependency inside the project tree whose module imports a sibling
+  -- `helper`, which the project root has too, imported as `d.x` and as
+  -- `vendor.d.x` in either order: the dependency's module reads its own
+  -- package's `helper` whichever spelling reaches it first.
+  ("\{t}/depsib/medaka.toml", manifest "p" [("d", "./vendor/d")]),
+  ("\{t}/depsib/vendor/d/medaka.toml", manifest "d" []),
+  (
+    "\{t}/depsib/vendor/d/x.mdk",
+    unlines ["import helper.{which}", "export w : String", "w = which"],
+  ),
+  (
+    "\{t}/depsib/vendor/d/helper.mdk",
+    unlines ["export which : String", "which = \"dep-helper\""],
+  ),
+  (
+    "\{t}/depsib/helper.mdk",
+    unlines ["export which : String", "which = \"root-helper\""],
+  ),
+  (
+    "\{t}/depsib/main_dfirst.mdk",
+    unlines [
+      "import d.x.{w}",
+      "import vendor.d.x.{w as w2}",
+      "main = println (w ++ \", \" ++ w2)",
+    ],
+  ),
+  (
+    "\{t}/depsib/main_vfirst.mdk",
+    unlines
+      [
+        "import vendor.d.x.{w as w2}",
+        "import d.x.{w}",
+        "main = println (w ++ \", \" ++ w2)",
+      ],
+  ),
+  -- A module whose file is a link to a file outside every load root, imported
+  -- as `x` from the entry's directory `e` and as `e.x` from the project root
+  -- in either order: it is one module, so its `import helper` reads the
+  -- project root's `helper` (the home's context) whichever spelling is first.
+  ("\{t}/ctxsym/P/medaka.toml", manifest "p" []),
+  (
+    "\{t}/ctxsym/ext/x.mdk",
+    unlines ["import helper.{which}", "export w : String", "w = which"],
+  ),
+  (
+    "\{t}/ctxsym/P/e/helper.mdk",
+    unlines ["export which : String", "which = \"entry-helper\""],
+  ),
+  (
+    "\{t}/ctxsym/P/helper.mdk",
+    unlines ["export which : String", "which = \"root-helper\""],
+  ),
+  (
+    "\{t}/ctxsym/P/e/main_xfirst.mdk",
+    unlines [
+      "import x.{w}",
+      "import e.x.{w as w2}",
+      "main = println (w ++ \", \" ++ w2)",
+    ],
+  ),
+  (
+    "\{t}/ctxsym/P/e/main_efirst.mdk",
+    unlines
+      [
+        "import e.x.{w as w2}",
+        "import x.{w}",
+        "main = println (w ++ \", \" ++ w2)",
+      ],
+  ),
+  -- A project that allows internal externs, and its dependency `a`, both
+  -- declare `foo` for one directory: `foo.x` uses an internal extern and
+  -- stays untrusted whichever of the two imports of it is read first.
+  (
+    "\{t}/trust/P/medaka.toml",
+    unlines [
+      "[package]",
+      "name = \"p\"",
+      "version = \"0.1.0\"",
+      "allow-internal = true",
+      "[dependencies]",
+      "a = \"../A\"",
+      "foo = \"../F\"",
+    ],
+  ),
+  ("\{t}/trust/A/medaka.toml", manifest "a" [("foo", "../F")]),
+  ("\{t}/trust/F/medaka.toml", manifest "f" []),
+  (
+    "\{t}/trust/F/x.mdk",
+    unlines ["export v : Int", "v = arrayGetUnsafe 0 (arrayFromList [1, 2])"],
+  ),
+  (
+    "\{t}/trust/A/lib.mdk",
+    unlines ["import foo.x.{v}", "export av : Int", "av = v"],
+  ),
+  (
+    "\{t}/trust/P/main.mdk",
+    unlines [
+      "import a.lib.{av}",
+      "import foo.x.{v}",
+      "main = println (v + av)",
+    ],
+  ),
+  (
+    "\{t}/trust/P/rev.mdk",
+    unlines
+      [
+        "import foo.x.{v}",
+        "import a.lib.{av}",
+        "main = println (v + av)",
+      ],
+  ),
+  -- `proj/vendor` links to `../ext/vendor` (the test makes the link).
+  ("\{t}/symdir/proj/medaka.toml", manifest "p" []),
+  (
+    "\{t}/symdir/ext/vendor/util.mdk",
+    unlines ["export three : Int", "three = 3"],
+  ),
+  (
+    "\{t}/symdir/proj/bad.mdk",
+    unlines ["import vendor.util.{nothere}", "main = println 1"],
+  ),
+]
+
+shadowListLines : Unit -> List String
+shadowListLines () = [
+  "export",
+  "reverse : List a -> List a",
+  "reverse xs = revGo xs []",
+  "export",
+  "intersperse : a -> List a -> List a",
+  "intersperse sep xs = match xs",
+  "  [] => []",
+  "  (y :: []) => [y]",
+  "  (y :: ys) => y :: sep :: intersperse sep ys",
+  "revGo : List a -> List a -> List a",
+  "revGo xs acc = match xs",
+  "  [] => acc",
+  "  (y :: ys) => revGo ys (y :: acc)",
+  "export",
+  "lookup : Eq k => k -> List (k, v) -> Option v",
+  "lookup k xs = match xs",
+  "  [] => None",
+  "  ((k2, v) :: rest) => if k == k2 then Some v else lookup k rest",
+  "export",
+  "sortOn : Ord b => (a -> <e> b) -> List a -> <e> List a",
+  "sortOn f xs = match xs",
+  "  [] => []",
+  "  (y :: ys) => insertDesc f y (sortOn f ys)",
+  "insertDesc : Ord b => (a -> <e> b) -> a -> List a -> <e> List a",
+  "insertDesc f x ys = match ys",
+  "  [] => [x]",
+  "  (z :: zs) => if f x >= f z then x :: ys else z :: insertDesc f x zs",
+  "export",
+  "mine : Int",
+  "mine = 7",
 ]
 
 makeAll : List String -> <FileWrite, IO> Result String Unit
@@ -102,7 +612,7 @@ writeAll ((p, s) :: rest) = match writeFile p s
 fixtures : String -> <FileWrite, IO> Result String Unit
 fixtures t = match makeAll (fixtureDirs t)
   Err e => Err e
-  Ok _ => writeAll (fixtureFiles t)
+  Ok _ => writeAll (fixtureFiles t ++ dependencyFixtureFiles t)
 
 -- Build the fixture tree in a fresh directory, then hand its root to `body`.
 onFixtures : (String -> <Exec, IO> Expectation) ->
@@ -127,6 +637,76 @@ expectOkContains cmd args needle = match boundedVerb cmd args
       fail "`\{cmd}` exited \{intToString code}: \{out}\{err}"
     else
       expectTextContainsAll [needle] (out ++ err)
+
+-- `cmd args` exits 0 and its standard output is exactly `expected`, one
+-- entry per line.
+expectStdout : String -> List String -> List String -> <Exec, IO> Expectation
+expectStdout cmd args expected = match boundedVerb cmd args
+  Err e => fail "could not run `\{cmd}`: \{e}"
+  Ok (code, out, err) =>
+    if code /= 0 then
+      fail "`\{cmd}` exited \{intToString code}: \{out}\{err}"
+    else
+      expectEqualLines (unlines expected) out
+
+-- `cmd args` exits nonzero having printed nothing to standard output, and its
+-- standard error contains `needle`.
+expectRejected : String -> List String -> String -> <Exec, IO> Expectation
+expectRejected cmd args needle = expectRejectedAll cmd args [needle]
+
+-- `expectRejected` with every one of `needles` in standard error.
+expectRejectedAll : String ->
+  List String ->
+  List String ->
+  <Exec, IO> Expectation
+expectRejectedAll cmd args needles =
+  expectRejectedWithin spawnTimeoutSeconds cmd args needles
+
+-- `expectRejectedAll` with the spawn killed after `secs` seconds, so a verb
+-- that has not answered by then fails the row.
+expectRejectedWithin : Int ->
+  String ->
+  List String ->
+  List String ->
+  <Exec, IO> Expectation
+expectRejectedWithin secs cmd args needles =
+  match boundedVerbSeconds secs cmd args
+    Err e => fail "could not run `\{cmd}`: \{e}"
+    Ok (code, out, err) =>
+      if code == 0 || out /= "" then
+        fail "`\{cmd}` exited \{intToString code} with stdout \{debug out}"
+      else
+        expectTextContainsAll needles err
+
+-- `medaka <verb args…> <entry>` from `dir`; for `build`, the built binary's
+-- output.  Each prints exactly `expected`.
+expectOnEngines : String -> String -> List String -> <Exec, IO> Expectation
+expectOnEngines dir entry expected = expectAll [
+  expectStdout "sh" (inDirArgs dir ["run", entry]) expected,
+  expectStdout "sh" (inDirArgs dir ["run", "--engine", "vm", entry]) expected,
+  expectSpawnOk
+    "sh"
+    (inDirArgs dir ["build", entry, "-o", "\{dir}/engine_out"]),
+  expectStdout "\{dir}/engine_out" [] expected,
+]
+
+-- `medaka run`, `medaka run --engine vm` and `medaka build` of `entry` from
+-- `dir` are each rejected with every one of `needles` in standard error.
+expectRejectedOnEngines : String ->
+  String ->
+  List String ->
+  <Exec, IO> Expectation
+expectRejectedOnEngines dir entry needles = expectAll [
+  expectRejectedAll "sh" (inDirArgs dir ["run", entry]) needles,
+  expectRejectedAll
+    "sh"
+    (inDirArgs dir ["run", "--engine", "vm", entry])
+    needles,
+  expectRejectedAll
+    "sh"
+    (inDirArgs dir ["build", entry, "-o", "\{dir}/engine_out"])
+    needles,
+]
 
 -- `medaka run <entry>` from `dir`, expecting `line` as a whole output line.
 runFrom : String -> String -> String -> <Exec, IO> Expectation
@@ -187,3 +767,204 @@ test "a dotted entry wins over a same-named nested module on check (check/dotted
 
 test "import probe.perm.{x} still means the nested probe/perm.mdk (run/import-dotted-is-dir)" =
   onFixtures (t => runFrom "\{t}/imp" "main.mdk" "42")
+
+test "a user list.mdk is not the stdlib list hash_map imports (MedakaLang/medaka#2435)" = onFixtures
+  (t => expectOnEngines "\{t}/shadow" "main.mdk" [
+    "7", "HashMap { 1 => 10, 2 => 20, 3 => 30 }"
+  ])
+
+test "hash_map beside a user list.mdk renders ascending (control for MedakaLang/medaka#2435)" = onFixtures
+  (t => expectOnEngines "\{t}/shadow" "control.mdk" [
+    "HashMap { 1 => 10, 2 => 20, 3 => 30 }",
+  ])
+
+test "a user string.mdk does not replace the string json imports" =
+  onFixtures (t => expectOnEngines "\{t}/strmod" "main.mdk" ["7", "Ok [1,2]"])
+
+test "a user csv.mdk whose local function is a dispatch group builds natively" = onFixtures
+  (t => expectOnEngines "\{t}/groupmod" "main.mdk" ["at 2", "at 3", "[4, 6]"])
+
+test "an entry a.b.mdk importing a.b reads the nested a/b.mdk (MedakaLang/medaka#1955)" = onFixtures
+  (t => expectOnEngines "\{t}/both" "a.b.mdk" [
+    "flat a.b.mdk entry", "nested a/b.mdk"
+  ])
+
+test "a user core.mdk entry is checked before run evaluates it (MedakaLang/medaka#2811)" = onFixtures
+  (t => expectAll [
+    expectRejected
+      "sh"
+      (inDirArgs "\{t}/coremod" ["run", "core.mdk"])
+      "branches have different types",
+    expectRejected
+      "sh"
+      (inDirArgs "\{t}/coremod" ["run", "--engine", "vm", "core.mdk"])
+      "branches have different types",
+  ])
+
+test "an import of a.b beside only a flat a.b.mdk says the file is not importable (MedakaLang/medaka#1955)" = onFixtures
+  (t =>
+    let needle =
+      "unknown module `a.b`: `a.b.mdk` cannot be imported because `a.b` is not an identifier; move it to `a/b.mdk`"
+    expectAll [
+      expectRejected "sh" (inDirArgs "\{t}/lone" ["run", "main.mdk"]) needle,
+      expectRejected
+        "sh"
+        (inDirArgs "\{t}/lone" ["run", "--engine", "vm", "main.mdk"])
+        needle,
+      expectRejected
+        "sh"
+        (inDirArgs "\{t}/lone" ["build", "main.mdk", "-o", "\{t}/lone/out"])
+        needle,
+    ])
+
+test "a test sibling of a user list.mdk sees its private names" = onFixtures
+  (t => expectAll [
+    expectOnEngines "\{t}/sib" "list_test.mdk" ["7"],
+    expectOkContains
+      "sh"
+      (inDirArgs "\{t}/sib" ["test", "list_test.mdk"])
+      "2/2 passed",
+  ])
+
+test "a native property over a type of a module keyed by its path passes (MedakaLang/medaka#5259)" = onFixtures
+  (t =>
+    expectOkContains
+      "sh"
+      (inDirArgs "\{t}/npl" ["test", "main.mdk"])
+      "OK (100 tests passed)")
+
+test "a native property over a type of a module behind a symlinked directory passes" = onFixtures
+  (t =>
+    let dir = "\{t}/npsym/proj"
+    match boundedVerb "ln" ["-s", "../ext/vendor", "\{dir}/vendor"]
+      Ok (0, _, _) =>
+        expectOkContains
+          "sh"
+          (inDirArgs dir ["test", "main.mdk"])
+          "OK (100 tests passed)"
+      _ => fail "could not link \{dir}/vendor")
+
+test "a native property over a type of a plain module passes (control)" = onFixtures
+  (t =>
+    expectOkContains
+      "sh"
+      (inDirArgs "\{t}/npctl" ["test", "main.mdk"])
+      "OK (100 tests passed)")
+
+test "a native property over a type of a module no import reaches says which file the import reads" = onFixtures
+  (t => expectSpawnFailsAll "sh" (inDirArgs "\{t}/npshadow" [
+    "test", "src/main.mdk"
+  ]) [
+    "the native probe cannot import `",
+    "/npshadow/list.mdk`, which declares a type this property generates: the import `list` reads `",
+    "/npshadow/src/list.mdk` instead",
+  ])
+
+-- The two layouts below would give two files one dotted key.  The package
+-- graph refuses both before any import resolves (`driver/package_graph.mdk`:
+-- a declared name may not be a top-level directory of the root package, and
+-- one name means one directory per load), so neither loads.
+test "a dependency's own dependency named like a project directory is refused (MedakaLang/medaka#5259)" = onFixtures
+  (t => expectRejectedOnEngines "\{t}/transdep/P" "main.mdk" [
+    "dependency `foo` has the name of the directory", "root package `p`"
+  ])
+
+test "two dependencies each declaring foo for different roots are refused (MedakaLang/medaka#5259)" = onFixtures
+  (t => expectRejectedOnEngines "\{t}/twofoo/P" "main.mdk" [
+    "dependency `foo` names two directories", "in the root manifest"
+  ])
+
+test "a dependency inside the project tree is one module under both spellings (MedakaLang/medaka#5259)" =
+  onFixtures (t => expectOnEngines "\{t}/depintree" "main.mdk" ["count=2"])
+
+test "an instance of a dependency inside the project tree is found under both spellings" =
+  onFixtures (t => expectOnEngines "\{t}/depimpl" "main.mdk" ["tag3"])
+
+test "a dependency reached first by its directory resolves its imports in its own package" = onFixtures
+  (t =>
+    expectOnEngines "\{t}/depsib" "main_vfirst.mdk" ["dep-helper, dep-helper"])
+
+test "a dependency reached first by its name resolves its imports in its own package" = onFixtures
+  (t =>
+    expectOnEngines "\{t}/depsib" "main_dfirst.mdk" ["dep-helper, dep-helper"])
+
+test "a linked module reached first by the entry's directory resolves its imports in its home's package" = onFixtures
+  (t =>
+    let dir = "\{t}/ctxsym/P"
+    match boundedVerb "ln" ["-s", "../../ext/x.mdk", "\{dir}/e/x.mdk"]
+      Ok (0, _, _) =>
+        expectOnEngines dir "e/main_xfirst.mdk" ["root-helper, root-helper"]
+      _ => fail "could not link \{dir}/e/x.mdk")
+
+test "a linked module reached first by its project path resolves its imports in its home's package" = onFixtures
+  (t =>
+    let dir = "\{t}/ctxsym/P"
+    match boundedVerb "ln" ["-s", "../../ext/x.mdk", "\{dir}/e/x.mdk"]
+      Ok (0, _, _) =>
+        expectOnEngines dir "e/main_efirst.mdk" ["root-helper, root-helper"]
+      _ => fail "could not link \{dir}/e/x.mdk")
+
+test "a dependency's internal-only extern is rejected whatever the import order" = onFixtures
+  (t =>
+    let needles =
+      ["/F/x.mdk:", "`arrayGetUnsafe` is an internal-only primitive"]
+    let dir = "\{t}/trust/P"
+    expectAll
+      (flatMap
+        (entry => [
+          expectRejectedAll "sh" (inDirArgs dir ["run", entry]) needles,
+          expectRejectedAll
+            "sh"
+            (inDirArgs dir ["run", "--engine", "vm", entry])
+            needles,
+          expectRejectedAll
+            "sh"
+            (inDirArgs dir ["build", entry, "-o", "\{dir}/out"])
+            needles,
+        ])
+        ["main.mdk", "rev.mdk"]))
+
+test "a module behind a symlinked directory keeps the spelling it was imported by" = onFixtures
+  (t =>
+    let dir = "\{t}/symdir/proj"
+    let needle = "module `vendor.util` has no export `nothere`"
+    match boundedVerb "ln" ["-s", "../ext/vendor", "\{dir}/vendor"]
+      Ok (0, _, _) => expectAll [
+        expectRejected "sh" (inDirArgs dir ["run", "bad.mdk"]) needle,
+        expectRejected
+          "sh"
+          (inDirArgs dir ["run", "--engine", "vm", "bad.mdk"])
+          needle,
+        expectRejected
+          "sh"
+          (inDirArgs dir ["build", "bad.mdk", "-o", "\{dir}/out"])
+          needle,
+      ]
+      _ => fail "could not link \{dir}/vendor")
+
+test "an import cycle through an entry typed from its own directory closes at the import back to it" = onFixtures
+  (t =>
+    let dir = "\{t}/cyc"
+    let needle = "b.mdk:1:0: cyclic dependency: a → b → a"
+    expectAll [
+      expectRejected "sh" (inDirArgs dir ["check", "a.mdk"]) needle,
+      expectRejected "sh" (inDirArgs dir ["run", "a.mdk"]) needle,
+      expectRejected
+        "sh"
+        (inDirArgs dir ["run", "--engine", "vm", "a.mdk"])
+        needle,
+      expectRejected
+        "sh"
+        (inDirArgs dir ["build", "a.mdk", "-o", "\{dir}/out"])
+        needle,
+    ])
+
+-- The answer takes about 0.04 s; a search over every reading of the spelling
+-- took 12 s at 24 segments and doubles with each one, so 5 s leaves a margin
+-- of 100 times on both sides.
+test "an import of an unknown module with 30 segments fails within 5 seconds" = onFixtures
+  (t => expectRejectedWithin 5 "sh" (inDirArgs "\{t}/deep" [
+    "run", "main.mdk"
+  ]) [
+    "unknown module: \{deepModule}",
+  ])

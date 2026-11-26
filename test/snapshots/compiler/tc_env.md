@@ -1,5 +1,5 @@
 # META
-source_lines=4118
+source_lines=4116
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -585,16 +585,14 @@ declEnvVisibleAt cur entryOrd = entryOrd <= cur
 -- and the graded impl-head kind check all have nothing to iterate and become SILENT
 -- ACCEPTS.  Same `-1`, opposite severity direction.
 --
--- SUSPECTED-UNPROVEN, and recorded rather than fixed because it is not reachable
--- today: the ids come from the very list `buildDeclEnvs` indexed, within one driver
--- invocation, so a checking reader cannot arrive with an id the envelope never saw.
--- Probed against the retired #1223 nested-root fixture — the
--- one place a module id has historically disagreed with itself — and all three checks
--- fire identically on both arms.  A-3.5a/A-3.5b relocate MORE checking readers behind
--- this same ordinal; whoever writes them must not read the paragraph above as a
--- blanket safety property.  If a driver ever threads an id `buildDeclEnvs` did not
--- index, the remedy is at the READER (abstain loudly / fail the pass), not here — a
--- sentinel that means "everything" would break the consuming readers symmetrically.
+-- The checking readers are guarded, at the module's entry rather than one by one:
+-- `checkBodyImpl` pushes `T-INTERNAL-ORDINAL` before any module-keyed read, and
+-- `runFinalChecks` pushes it again at the tail (the two collapse to one report).  The
+-- ids come from the very list `buildDeclEnvs` indexed, so no driver reaches the miss
+-- today; a new checking reader keyed on a module id runs inside that guard only if it
+-- is reached from `checkBodyImpl`, and a reader outside it must add its own.  The
+-- remedy is at the READER (abstain loudly / fail the pass), not here — a sentinel that
+-- means "everything" would break the consuming readers symmetrically.
 export
 declEnvsOrdOf : String -> DeclEnvs -> Int
 declEnvsOrdOf mid envs = ordOfIndex mid envs.deOrdIndex
