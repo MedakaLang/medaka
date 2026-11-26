@@ -116,17 +116,17 @@ Whether `key` is present.
 True
 ```
 
-### `findWithDefault`
+### `getOr`
 
 ```
-findWithDefault : (Eq k, Hashable k) => v -> k -> HashMap k v -> v
-findWithDefault d key m
+getOr : (Eq k, Hashable k) => v -> k -> HashMap k v -> v
+getOr d key m
 ```
 
 The value at `key`, or `d` when the key is absent.
 
 ```medaka
-> findWithDefault 0 9 (fromList [(1, 10)])
+> getOr 0 9 (fromList [(1, 10)])
 0
 ```
 

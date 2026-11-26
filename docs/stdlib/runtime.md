@@ -1501,7 +1501,8 @@ processSubmitRaw : (program : String) -> List String -> String -> List (String, 
 The primitive behind `process.submit`. The four integers choose what
 standard input, output and error are connected to, and the process group.
 An error is a code for the kind of failure, the host's error number, and
-its message, which `process` decodes into a `process.ProcessError`.
+the name of the step that failed, which `process` decodes into a
+`process.ProcessError`.
 
 ### `processStartRaw`
 

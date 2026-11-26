@@ -27,6 +27,8 @@ data PathSegment
   | Index Int
 ```
 
+A key or array index on the way from the root to a value.
+
 Instances: `Eq`, `Debug`
 
 ## `DecodeProblem`

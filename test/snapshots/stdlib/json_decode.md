@@ -1,5 +1,5 @@
 # META
-source_lines=295
+source_lines=294
 stages=DESUGAR,MARK
 # SOURCE
 {- | Composable decoders from JSON values to application types.
@@ -25,9 +25,8 @@ import json.{Json(..), get, stringify}
 import array.{setInPlace}
 import string.{join}
 
+{- | A key or array index on the way from the root to a value. -}
 -- Both constructors identify a successful path step, not a success or error.
-
--- | A key or array index on the way from the root to a value.
 -- lint-disable-next-line rule-clone-type
 public export data PathSegment = Field String | Index Int deriving (Eq, Debug)
 
