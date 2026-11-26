@@ -404,6 +404,10 @@ reasonRows = [
     "0x1302"
     (OfferMismatch (SuiteChangedAfterRetry 0x1303 0x1302)),
   reasonRow
+    "OfferMismatch GroupChangedAfterRetry"
+    "asked for a share of group 0x0017"
+    (OfferMismatch (GroupChangedAfterRetry 0x0017 0x001d)),
+  reasonRow
     "OfferMismatch SchemeNotOffered"
     "0x0201"
     (OfferMismatch (SchemeNotOffered 0x0201)),

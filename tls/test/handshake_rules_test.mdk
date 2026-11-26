@@ -15,6 +15,7 @@
    recorded session and are rows of `engine_test.mdk`, which runs natively. -}
 import bytes.{Bytes}
 import bytes as B
+import crypto.sha256.{sha256}
 import list.{drop, replicate}
 import time.{DateTime, parseIso}
 import test.{
@@ -659,10 +660,13 @@ test "domain: a group list that lists no group ends the engine at start with not
   let startedWith = config => snd (start config entropy instant identity)
   expectRows [
     (
-      "accepted: X25519 twice, the hello of X25519 alone",
+      "accepted: X25519 twice, the hello of X25519 alone, compared by digest",
       expectEqual
-        (firstRecordOf Tls12 defaultAeads pinnedGroups [])
-        (transmitted (startedWith { configFor [] | groups = [X25519, X25519] })),
+        (map sha256 (firstRecordOf Tls12 defaultAeads pinnedGroups []))
+        (map
+          sha256
+          (transmitted
+            (startedWith { configFor [] | groups = [X25519, X25519] }))),
     ),
     (
       "no group under the default floor",
