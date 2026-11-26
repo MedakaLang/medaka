@@ -1,5 +1,5 @@
 # META
-source_lines=1375
+source_lines=1377
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -598,12 +598,14 @@ gitSourceAt url commit
   | not (isCommitId commit) = BadSource (NotACommit commit)
   | otherwise = GitSource url commit
 
+export
 allowedTransport : String -> Bool
 allowedTransport url =
   any (s => startsWith s url) ["https://", "ssh://", "file://"]
 
 -- Whether [s] is a full commit id: 40 lowercase hex digits, the form
 -- `git rev-parse` prints, so that one commit has one spelling.
+export
 isCommitId : String -> Bool
 isCommitId s =
   stringLength s == 40
@@ -1494,9 +1496,9 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DFunDef false "gitSourceOf" ((PVar "rest")) (EMatch (EApp (EApp (EVar "Str.lastIndexOf") (ELit (LString "#"))) (EVar "rest")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "gitSourceAt") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "rest"))) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "rest"))) (EVar "rest")))) (arm (PCon "None") () (EIf (EApp (EVar "allowedTransport") (EVar "rest")) (EApp (EVar "BadSource") (EApp (EVar "NotACommit") (ELit (LString "")))) (EApp (EVar "BadSource") (EApp (EVar "TransportNotAllowed") (EVar "rest")))))))
 (DTypeSig false "gitSourceAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "DepSource"))))
 (DFunDef false "gitSourceAt" ((PVar "url") (PVar "commit")) (EIf (EApp (EVar "not") (EApp (EVar "allowedTransport") (EVar "url"))) (EApp (EVar "BadSource") (EApp (EVar "TransportNotAllowed") (EVar "url"))) (EIf (EApp (EVar "not") (EApp (EVar "isCommitId") (EVar "commit"))) (EApp (EVar "BadSource") (EApp (EVar "NotACommit") (EVar "commit"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "GitSource") (EVar "url")) (EVar "commit")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "allowedTransport" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig true "allowedTransport" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "allowedTransport" ((PVar "url")) (EApp (EApp (EVar "any") (ELam ((PVar "s")) (EApp (EApp (EVar "startsWith") (EVar "s")) (EVar "url")))) (EListLit (ELit (LString "https://")) (ELit (LString "ssh://")) (ELit (LString "file://")))))
-(DTypeSig false "isCommitId" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig true "isCommitId" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isCommitId" ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 40))) (EApp (EApp (EVar "all") (ELam ((PVar "c")) (EBinOp "&&" (EApp (EVar "isHexDigit") (EVar "c")) (EApp (EVar "not") (EApp (EVar "Str.isUpper") (EVar "c")))))) (EApp (EVar "Str.toChars") (EVar "s")))))
 (DTypeSig false "sourceDir" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepSource") (TyCon "String"))))))
 (DFunDef false "sourceDir" ((PCon "Some" (PVar "cache")) PWild PWild (PCon "GitSource" (PVar "url") (PVar "commit"))) (EApp (EApp (EApp (EVar "gitCacheEntry") (EVar "cache")) (EVar "url")) (EVar "commit")))
@@ -1782,9 +1784,9 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DFunDef false "gitSourceOf" ((PVar "rest")) (EMatch (EApp (EApp (EVar "Str.lastIndexOf") (ELit (LString "#"))) (EVar "rest")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "gitSourceAt") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "rest"))) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "rest"))) (EVar "rest")))) (arm (PCon "None") () (EIf (EApp (EVar "allowedTransport") (EVar "rest")) (EApp (EVar "BadSource") (EApp (EVar "NotACommit") (ELit (LString "")))) (EApp (EVar "BadSource") (EApp (EVar "TransportNotAllowed") (EVar "rest")))))))
 (DTypeSig false "gitSourceAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "DepSource"))))
 (DFunDef false "gitSourceAt" ((PVar "url") (PVar "commit")) (EIf (EApp (EVar "not") (EApp (EVar "allowedTransport") (EVar "url"))) (EApp (EVar "BadSource") (EApp (EVar "TransportNotAllowed") (EVar "url"))) (EIf (EApp (EVar "not") (EApp (EVar "isCommitId") (EVar "commit"))) (EApp (EVar "BadSource") (EApp (EVar "NotACommit") (EVar "commit"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "GitSource") (EVar "url")) (EVar "commit")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "allowedTransport" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig true "allowedTransport" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "allowedTransport" ((PVar "url")) (EApp (EApp (EDictApp "any") (ELam ((PVar "s")) (EApp (EApp (EVar "startsWith") (EVar "s")) (EVar "url")))) (EListLit (ELit (LString "https://")) (ELit (LString "ssh://")) (ELit (LString "file://")))))
-(DTypeSig false "isCommitId" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig true "isCommitId" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isCommitId" ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 40))) (EApp (EApp (EDictApp "all") (ELam ((PVar "c")) (EBinOp "&&" (EApp (EVar "isHexDigit") (EVar "c")) (EApp (EVar "not") (EApp (EVar "Str.isUpper") (EVar "c")))))) (EApp (EVar "Str.toChars") (EVar "s")))))
 (DTypeSig false "sourceDir" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepSource") (TyCon "String"))))))
 (DFunDef false "sourceDir" ((PCon "Some" (PVar "cache")) PWild PWild (PCon "GitSource" (PVar "url") (PVar "commit"))) (EApp (EApp (EApp (EVar "gitCacheEntry") (EVar "cache")) (EVar "url")) (EVar "commit")))

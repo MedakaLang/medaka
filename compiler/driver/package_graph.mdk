@@ -594,12 +594,14 @@ gitSourceAt url commit
   | not (isCommitId commit) = BadSource (NotACommit commit)
   | otherwise = GitSource url commit
 
+export
 allowedTransport : String -> Bool
 allowedTransport url =
   any (s => startsWith s url) ["https://", "ssh://", "file://"]
 
 -- Whether [s] is a full commit id: 40 lowercase hex digits, the form
 -- `git rev-parse` prints, so that one commit has one spelling.
+export
 isCommitId : String -> Bool
 isCommitId s =
   stringLength s == 40
