@@ -1,0 +1,5 @@
+run act = act
+
+main =
+  let m = main
+  if length (args ()) > 5 then run m else println "done"
