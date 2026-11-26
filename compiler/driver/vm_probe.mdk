@@ -4,7 +4,7 @@ import tools.vm_run.{
 }
 import backend.package_interface.{decodeInterface}
 import tools.stdlib_fingerprint.{stdlibFingerprint}
-import driver.front_gate.{frontGate, FrontGraph(..)}
+import driver.front_gate.{frontGate}
 import types.target_profile.{selectedProfile}
 import driver.diagnostics.{
   siblingPairsOf, preludeDriveInputs, reportErrorMessages

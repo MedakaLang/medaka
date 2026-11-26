@@ -138,7 +138,7 @@ buildPackageAt runtimeP coreP stdlibRoot = do
       None
       (desugaredPrelude rsrc)
       (desugaredPrelude csrc)
-      (map (pair => (fst pair, desugarIn (fst pair) (snd pair))) mods)
+      (map ((mid, decls) => (mid, desugarIn mid decls)) mods)
   let errors = reportErrorMessages report
   _ <- if isEmpty errors then Ok () else Err (join "\n" errors)
   let libraries = filter ((mid, _) => mid /= entryId) elab.erModules

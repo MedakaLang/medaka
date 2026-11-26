@@ -1422,6 +1422,12 @@ siteArgument =
     ]
     (CallSite CallDynamic False)
 
+pickingSource : String
+pickingSource = """
+  pick site n = n
+  main = pick 42 7
+  """
+
 -- `pick 42 7` with 42 replaced by the sentinel, emitted with [natives] as the
 -- names the native half answers; the object and the packed value the plan
 -- gives the sentinel's location.
@@ -1433,12 +1439,12 @@ pickingSite natives bind =
     CLit (LInt 42) => bind siteArgument
     _ => expr
   let cp =
-    rewriteProgram
-      replace
-      (lowerProgramEmitWith
-        emptyFacts
-        (annotateProgram
-          (desugar (parse "pick site n = n\nmain = pick 42 7\n"))))
+    pickingSource
+      |> parse
+      |> desugar
+      |> annotateProgram
+      |> lowerProgramEmitWith emptyFacts
+      |> rewriteProgram replace
   let plan =
     buildEmitPlanWithIdentity VmBackend PreludeFreeRuntime emptyPackage cp
   let emitted =

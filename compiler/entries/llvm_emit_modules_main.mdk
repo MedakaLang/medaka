@@ -65,7 +65,7 @@ import entries.entry_support.{
 import support.timer.{statsEnabled, emitStats}
 import support.util.{filterList}
 import driver.main_autoprint.{autoPrintPinName}
-import tools.package_build.{PackageArtifact(..), buildPackageAt}
+import tools.package_build.{buildPackageAt}
 import support.stage_count.{stageCountInit, stageDump}
 import types.program_facts.{ProgramFacts}
 
