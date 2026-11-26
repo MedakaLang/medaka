@@ -43,7 +43,13 @@ test "pattern emission rejects frame mismatch and recursive cells" = expectAll [
   expectErrContains
     "recursive pattern cells"
     (probe (p "a") [SlotBinding "a" 0 1 True None]),
+  expectErrContains
+    "bc_frames allocates cells only for recursive lets"
+    (probe (p "a") [SlotBinding "a" 0 1 True None]),
 ]
+
+test "a record pattern reaching emission is refused naming the lowering rewrite" =
+  expectErrContains "core_ir_lower rewritePat" (probe (PRec "R" [] False) [])
 
 test "constructor patterns refuse unknown identities and malformed builtin arities" = expectAll
   [

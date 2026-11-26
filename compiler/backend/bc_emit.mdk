@@ -89,8 +89,7 @@ emitOrdinaryGlobal : EmitState ->
 emitOrdinaryGlobal state output name = match M.get name !state.globalValues
   Some index => Ok (instruction output 5 [index])
   None => match M.get name !state.globals
-    Some (index, arity) if arity > 0 => Ok (instruction output 7 [index, 0])
-    Some _ => failure output "reading a nullary global value is not supported"
+    Some (index, _) => Ok (instruction output 7 [index, 0])
     None => match constructorInfo state name
       Some (constant, 0) => Ok (instruction output 11 [constant, 0])
       Some (constant, arity) => do
