@@ -29,7 +29,7 @@ source's SHA-256 and the committed file's SHA-256.
   `pds/lib/field.mdk`, `pds/lib/scalar.mdk`, `pds/lib/secp256k1.mdk` and
   `pds/lib/sign.mdk`.
 - SHA-1, for the WebSocket handshake's `Sec-WebSocket-Accept` value only:
-  `pds/lib/sha1.mdk`. RFC 6455 makes it a protocol constant. It authenticates
+  `stdlib/crypto/sha1.mdk`. RFC 6455 makes it a protocol constant. It authenticates
   nothing and keeps no secret, and nothing else in the server hashes with it.
 
 **Not written in Medaka:** TLS, which Caddy terminates; the language runtime

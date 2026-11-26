@@ -1,0 +1,24 @@
+-- Tests for `crypto.sha1.sha1` against published SHA-1 digests: the message
+-- "abc" and the 448-bit two-block message from FIPS 180-4's SHA-1 examples,
+-- which RFC 3174 §7.3 also carries as test vectors, and the digest of the
+-- empty message. Every expected value is the published digest, never one
+-- captured from this implementation.
+
+import bytes.{encodeUtf8}
+import crypto.sha1.{sha1}
+import hex as Hex
+import test.{expectEqual}
+
+digestHex : String -> String
+digestHex s = Hex.encode (sha1 (encodeUtf8 s))
+
+test "sha1 of the empty message" =
+  expectEqual "da39a3ee5e6b4b0d3255bfef95601890afd80709" (digestHex "")
+
+test "sha1 of abc" =
+  expectEqual "a9993e364706816aba3e25717850c26c9cd0d89d" (digestHex "abc")
+
+test "sha1 of the 448-bit two-block message" =
+  expectEqual
+    "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
+    (digestHex "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")
