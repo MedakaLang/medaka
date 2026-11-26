@@ -425,18 +425,25 @@ parseExit text =
 referenceRun : String ->
   String ->
   <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, String)
-referenceRun dir scratch = do
-  (status, out, err) <- boundedVerbSeconds 300 (medakaBin ()) [
-    "build",
-    "\{dir}/entry.mdk",
-    "-o",
-    scratch,
-  ]
-  _ <- if status == 0 then
+referenceRun = referenceRunUnder [] []
+
+-- As `referenceRun`, with the `env` words [launch] in front of the build and
+-- the program given [arguments].
+referenceRunUnder : List String ->
+  List String ->
+  String ->
+  String ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, String)
+referenceRunUnder launch arguments dir scratch = do
+  (buildCode, out, err) <- boundedVerbSeconds
+    300
+    "env"
+    (launch ++ [medakaBin (), "build", "\{dir}/entry.mdk", "-o", scratch])
+  _ <- if buildCode == 0 then
     Ok ()
   else
-    Err "medaka build exit \{status}: \{trim err}\{trim out}"
-  (code, _, programErr) <- boundedVerb scratch []
+    Err "medaka build exit \{buildCode}: \{trim err}\{trim out}"
+  (code, _, programErr) <- boundedVerb scratch arguments
   Ok (code, programErr)
 
 -- The package run of a vm_split_fixtures program, or why it does not equal the
@@ -677,13 +684,23 @@ packageCorpusVerdict dir built ledgerText splitNames typedNames =
         typedInstanceFloor
         (count (r => r.instanceKeys > 0) typedRuns))
 
--- A tree root whose stdlib has one line more in list.mdk, with the runtime
--- and the host's C main of this tree (timestamps kept, so a host built from
--- this tree's runtime is not stale for it).
+-- A tree root whose stdlib has one line more in list.mdk.
 changedRoot : String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Result String String
 changedRoot dir name = do
+  root <- copiedRoot dir name
+  text <- readFile "\{root}/stdlib/list.mdk"
+  _ <- writeFile "\{root}/stdlib/list.mdk" (text ++ "\n-- one line more\n")
+  Ok root
+
+-- A tree root with this tree's stdlib, the runtime and the host's C main
+-- (timestamps kept, so a host built from this tree's runtime is not stale for
+-- it).
+copiedRoot : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String String
+copiedRoot dir name = do
   let root = "\{dir}/\{name}"
   _ <- spawnOk "mkdir" ["-p", "\{root}/test/vm"]
   _ <- spawnOk "cp" ["-rp", underRoot "stdlib", "\{root}/stdlib"]
@@ -694,8 +711,6 @@ changedRoot dir name = do
     underRoot "test/vm/split_run.c",
     "\{root}/test/vm",
   ]
-  text <- readFile "\{root}/stdlib/list.mdk"
-  _ <- writeFile "\{root}/stdlib/list.mdk" (text ++ "\n-- one line more\n")
   Ok root
 
 spawnOk : String -> List String -> <Exec> Result String Unit
@@ -856,8 +871,7 @@ linkageArm dir built = expectEach [
 
 -- The record `mdk_pkg` of [built]'s package, read by its host
 -- (`test/vm/package_run.c --record`): its interface is byte for byte the
--- `.mdkp` file, and it names the cell of the site-file table. The host is the
--- one the corpus run built beside the package.
+-- `.mdkp` file. The host is the one the corpus run built beside the package.
 recordArm : String ->
   BuiltPackage ->
   <Exec, IO, FileRead, FileWrite> Expectation
@@ -872,10 +886,10 @@ recordArm dir built =
       else
         Err "package host \{host} is not built"
       (code, _, err) <- boundedVerbSeconds 60 host ["--record", path]
-      _ <- match code
-        0 => Ok ()
-        70 => Err "the record names no site-file cell"
-        _ => Err "host --record exited \{code}: \{trim err}"
+      _ <- if code == 0 then
+        Ok ()
+      else
+        Err "host --record exited \{code}: \{trim err}"
       recorded <- readFile path
       wanted <- readFile built.interfacePath
       if recorded == wanted then
@@ -903,6 +917,96 @@ rowMutation dir built old new message =
     packageOutput path built.nativePath "\{fixture}/entry.mdk" arguments
   expectErrContains message outcome
 
+-- # The run arm
+--
+-- `medaka run --engine vm` links the package this binary carries, so a trap
+-- inside it must print the path `medaka build`'s binary prints, under whatever
+-- root the stdlib was read from.
+
+-- The programs whose `run` stderr and exit code the arm compares with the
+-- build's: a located library trap, an exit through the native half, and a
+-- program that links rows and traps nowhere.
+runTrapFixtures : List String
+runTrapFixtures = ["pkg_trap_location", "split_exit_code", "port_02"]
+
+-- The exit code and stderr of `medaka run --engine vm` on [entry], with the
+-- `env` words [launch] in front and the package policy [policy].
+runStderr : List String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, String)
+runStderr launch policy entry arguments = do
+  (code, _, err) <- boundedVerbSeconds
+    300
+    "env"
+    (launch
+      ++ [
+        "MEDAKA_VM_LINK=\{policy}",
+        medakaBin (),
+        "run",
+        "--engine",
+        "vm",
+        entry,
+      ]
+      ++ arguments)
+  Ok (code, err)
+
+-- Ok when `run` under each package policy has the stderr and exit code of the
+-- build of the fixture [name], both under the `env` words [launch].
+runMatchesBuild : List String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String Unit
+runMatchesBuild launch scratch name =
+  let dir = "\{splitFixtureRoot ()}/\{name}"
+  do
+    arguments <- fixtureArguments dir
+    reference <- referenceRunUnder launch arguments dir scratch
+    _ <- traverse
+      (policy => runAgrees launch policy "\{dir}/entry.mdk" arguments reference)
+      ["auto", "require"]
+    Ok ()
+
+runAgrees : List String ->
+  String ->
+  String ->
+  List String ->
+  (Int, String) ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Unit
+runAgrees launch policy entry arguments (referenceCode, reference) = do
+  (code, err) <- runStderr launch policy entry arguments
+  if code == referenceCode && trim err == trim reference then
+    Ok ()
+  else
+    Err
+      "\{entry} under \{policy}: exit \{code} stderr \{debug (trim err)}, the build's is exit \{referenceCode} stderr \{debug (trim reference)}"
+
+-- Every run fixture, under `auto` and `require`, in this tree and in an
+-- identical copy of its stdlib named by `MEDAKA_ROOT`.
+runTrapArm : String -> <Exec, IO, FileRead, FileWrite> Expectation
+runTrapArm dir =
+  let outcome = do
+    copy <- copiedRoot dir "run-copy-root"
+    let runs =
+      flatMap
+        (name =>
+          map
+            ((label, launch) => (
+              "\{name} \{label}",
+              runMatchesBuild launch "\{dir}/run-\{name}-\{label}" name,
+            ))
+            [("tree", []), ("copy", ["MEDAKA_ROOT=\{copy}"])])
+        runTrapFixtures
+    Ok runs
+  match outcome
+    Err reason => fail reason
+    Ok runs =>
+      println
+        "run arm: \{length runTrapFixtures} programs, \{length runs} program x root pairs, 2 policies each"
+      expectEach
+        (map (pair => (fst pair, expectOkThen (_ => pass) (snd pair))) runs)
+
 stringLinesRow : String
 stringLinesRow = "(string lines m737472696e67__lines (fn 1))"
 
@@ -924,6 +1028,7 @@ packageArmVerdict dir = match (
     ),
     ("linkage", linkageArm dir built),
     ("record", recordArm dir built),
+    ("run traps", runTrapArm dir),
     ("another digest", digestMismatch dir built),
     ("other stdlib sources", otherSources dir built),
     (

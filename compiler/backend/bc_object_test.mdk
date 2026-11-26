@@ -8,7 +8,7 @@ import test.{
 }
 
 emptyObject : BytecodeObject
-emptyObject = BytecodeObject 1 2 "" None [] [] [] [] [] None
+emptyObject = BytecodeObject 1 2 "" None [] [] [] [] [] [] None
 
 sampleObject : BytecodeObject
 sampleObject = BytecodeObject {
@@ -17,6 +17,8 @@ sampleObject = BytecodeObject {
   moduleName = "pkg.mod",
   package = Some "digest-1",
   needs = ["core", "map"],
+  siteFiles =
+    [SiteFile 4097 "/stdlib/array.mdk", SiteFile 4150 "/work/main.mdk"],
   constants = [
     NumberConstant IntBits 0xffffffffffffffff,
     NumberConstant FloatBits 0x8000000000000000,
@@ -70,7 +72,7 @@ test "empty bytecode object has a fixed little-endian envelope" =
     (encoded =>
       expectEqual
         [|
-          77, 68, 75, 66, 6, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          77, 68, 75, 66, 7, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
           0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
         |]
         (B.toArray encoded))
@@ -86,6 +88,20 @@ test "a package digest and the required module list sit directly after the modul
           0, 0, 109, 97, 112
         |]
         (B.toArray (slice encoded 20 45)),
+      expectEqual (Ok object) (decodeObject encoded),
+    ])
+    (encodeObject object)
+
+test "the site files follow the needs of an object that names a package" =
+  let object = { emptyObject |
+    package = Some "d",
+    siteFiles = [SiteFile 4097 "a.mdk"],
+  }
+  expectOkThen
+    (encoded => expectAll [
+      expectEqual
+        [|1, 0, 0, 0, 1, 16, 0, 0, 5, 0, 0, 0, 97, 46, 109, 100, 107|]
+        (B.toArray (slice encoded 30 47)),
       expectEqual (Ok object) (decodeObject encoded),
     ])
     (encodeObject object)
@@ -201,6 +217,19 @@ test "encoder rejects out-of-range fields and malformed frame metadata" = expect
     },
     encodeRefuses { emptyObject |
       references = [DictionaryTemplate "I" "T" [] 0 4294967296],
+    },
+    encodeRefuses { emptyObject | siteFiles = [SiteFile 4097 "a.mdk"] },
+    encodeRefuses { emptyObject |
+      package = Some "d",
+      siteFiles = [SiteFile 0 "a.mdk"],
+    },
+    encodeRefuses { emptyObject |
+      package = Some "d",
+      siteFiles = [SiteFile 65536 "a.mdk"],
+    },
+    encodeRefuses { emptyObject |
+      package = Some "d",
+      siteFiles = [SiteFile 4097 ""],
     },
     encodeRefuses { emptyObject | nativeAbiVersion = 4294967296 },
     encodeRefuses { emptyObject | constants = [CharConstant 0xdfff] },

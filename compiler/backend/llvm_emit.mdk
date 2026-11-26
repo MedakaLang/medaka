@@ -1,7 +1,9 @@
 import backend.native_call_plan.{
   NativeArgument(..), NativeResult(..), nativeCall
 }
-import backend.package_identity.{IdentityPlan(..), IdentityDefect, packSite}
+import backend.package_identity.{
+  IdentityPlan(..), IdentityDefect, packSite, packageFileBase
+}
 import backend.runtime_layout.{
   abiVersion, ctorTagShift, reservedTypeBase, closureCodeSlot,
   closureCaptureStart
@@ -853,6 +855,9 @@ data Emit = Emit {
   -- the trap entries called with a site (`emitTrapCall`), in first-call order,
   -- reversed; each one's `_at` declare is emitted once.
   siteTraps : Ref (List String),
+  -- whether the program calls `vmLoadObject`: a binary that loads bytecode
+  -- objects installs their file tables into its `mdk_site_files`.
+  loadsObjects : Ref Bool,
   -- the module's physical symbols (backend/llvm_symbols.mdk), the defects found
   -- registering them, latest first, and the binding whose emission is running
   symbols : Ref SymbolRegistry,
@@ -3079,6 +3084,7 @@ emitVmExtern : Emit ->
 emitVmExtern e env "vmLoadObject" args = match emitArgs e env args
   [bytes, arguments] =>
     let result = freshReg e
+    e.loadsObjects := True
     emit
       e
       (rtLine e result "i64" "mdk_vm_load_object" (i64Ops [bytes, arguments]))
@@ -5410,30 +5416,33 @@ siteTrapDeclares e =
 
 -- The site file table, a NULL-terminated array of the files' paths behind the
 -- `mdk_site_files` pointer the runtime reads (a weak null there when a program
--- defines none). The prelude half never defines a table. A library package's
--- pointer is an internal writable cell, `mdk_pkg_site_files`, that its record
--- names: a binary that links the package keeps its own `mdk_site_files`.
+-- defines none). The prelude half never defines a table, and neither does a
+-- library package: its files are named by its interface and the loader joins
+-- them to the table of the binary that links it. A program that loads bytecode
+-- objects gets a writable pointer, which the loader replaces with the joined
+-- table; a read-only pointer is folded into its readers at link time, so a store
+-- to it would change nothing.
 siteFileTable : Emit -> List String
 siteFileTable e =
-  match (if e.input.emitHalf == emitHalfPrelude then
+  match (if e.input.emitHalf == emitHalfPrelude || e.input.noMain then
     []
   else
     (identityOf e).orderedFiles)
     [] => []
     files =>
       let n = listLen files
-      let cell =
-        if e.input.noMain then "mdk_pkg_site_files" else "mdk_site_files"
+      let linkage = if !e.loadsObjects then "global" else "constant"
+      if !e.loadsObjects && n >= packageFileBase then
+        gapU
+          e
+          "the program has \{intToString n} files; a library package numbers its own from \{intToString packageFileBase}"
       registerGlobal e False ".sitefiles" "[\{intToString (n + 1)} x ptr]"
-      registerGlobal e False cell "ptr"
+      registerGlobal e False "mdk_site_files" "ptr"
       ["; mdk-module \{scopeProgram}"]
         ++ siteFileStrings e 0 files
         ++ [
           "@.sitefiles = private unnamed_addr constant [\{intToString (n + 1)} x ptr] [\{siteFileElems 0 n}ptr null]",
-          if e.input.noMain then
-            "@mdk_pkg_site_files = internal global ptr @.sitefiles"
-          else
-            "@mdk_site_files = constant ptr @.sitefiles",
+          "@mdk_site_files = \{linkage} ptr @.sitefiles",
         ]
 
 -- the table's first [n] elements, from [i], each followed by ", ".
@@ -14603,6 +14612,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     floatClosureFns = Ref [],
     rawWorkers = Ref omEmpty,
     siteTraps = Ref [],
+    loadsObjects = Ref False,
     symbols =
       Ref
         (emptyRegistry (if input.emitHalf == emitHalfWhole then

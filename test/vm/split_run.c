@@ -16,8 +16,8 @@
 extern const mdk_vm_package mdk_pkg;
 /* A package defines no program ABI symbol: the host is the program. */
 const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
-/* The package keeps its site table in an internal cell its record names, so
-   the host owns the runtime's hook and installs the table at startup. */
+/* The host is the program, so it owns the runtime's site table hook: empty here,
+   and joined with the object's file table by the loader. */
 const char *const *mdk_site_files;
 #else
 /* The table and initialiser come from the compiled native half. */
@@ -37,15 +37,13 @@ extern long long mdk_float_to_string(double);
    the program's code; a normal return is 0. */
 int mdk_program_main(int argc, char **argv) {
 #ifdef MDK_SPLIT_PACKAGE
-  if (mdk_pkg.site_files) mdk_site_files = *mdk_pkg.site_files;
-  /* `--record <file>` writes the record's interface text to <file> and exits 0
-     when the record names a site-file cell, else 70. */
+  /* `--record <file>` writes the record's interface text to <file> and exits 0. */
   if (argc == 3 && !strcmp(argv[1], "--record")) {
     FILE *interface = fopen(argv[2], "wb");
     if (!interface) return 65;
     size_t written = fwrite(mdk_pkg.interface, 1, mdk_pkg.interface_length, interface);
     if (fclose(interface) || written != mdk_pkg.interface_length) return 65;
-    return mdk_pkg.site_files ? 0 : 70;
+    return 0;
   }
 #endif
   if (argc < 4) return 64;

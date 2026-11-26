@@ -3,7 +3,9 @@ import tools.package_build.{
   packageModules, packageEntrySource, stdlibFingerprint
 }
 import driver.build_cmd.{cleanupTempDir, makeTempDir}
-import backend.package_identity.{PackageIdentity(..)}
+import backend.package_identity.{PackageIdentity(..), packageFileBase}
+import support.ordmap.{omKeys}
+import map.{values}
 import backend.package_interface.{
   PackageInterface(..), interfaceDigest, decodeInterface, encodeInterface
 }
@@ -101,22 +103,25 @@ test "the digest in the record is the digest of the interface" =
       expectTextContainsAll
         [
           "@mdk_pkg_digest = private unnamed_addr constant [65 x i8] c\"\{interfaceDigest artifact.packageInterface}\\00\"",
-          "@mdk_pkg = constant { ptr, ptr, i64, ptr, i64, ptr, i64, ptr } { ptr @mdk_pkg_digest, ptr @mdk_vm_export_table,",
+          "@mdk_pkg = constant { ptr, ptr, i64, ptr, i64, ptr, i64 } { ptr @mdk_pkg_digest, ptr @mdk_vm_export_table,",
         ]
         artifact.nativeText)
     (built ())
 
-test "the record carries the interface text; with no site-file table it names no cell" =
+test "the record carries the interface text and no site-file table" =
   expectOkThen
     (artifact =>
       let text = encodeInterface artifact.packageInterface
       let size = B.length (B.encodeUtf8 text)
-      expectTextContainsAll
-        [
-          "@mdk_pkg_interface = private unnamed_addr constant [\{display (size + 1)} x i8] c\"",
-          "ptr @mdk_pkg_interface, i64 \{display size}, ptr null }",
-        ]
-        artifact.nativeText)
+      expectAll [
+        expectTextContainsAll
+          [
+            "@mdk_pkg_interface = private unnamed_addr constant [\{display (size + 1)} x i8] c\"",
+            "ptr @mdk_pkg_interface, i64 \{display size} }",
+          ]
+          artifact.nativeText,
+        expectFalse (contains "site_files" artifact.nativeText),
+      ])
     (built ())
 
 -- A package links into a binary that holds its own copy of the stdlib, so its
@@ -237,3 +242,20 @@ test "a package built from a stdlib root carries that root's fingerprint" = with
         csrc <- readFile coreP
         fingerprint <- stdlibFingerprint dir rsrc csrc
         Ok (artifact, fingerprint)))
+
+test "a package names its files by their path below the root, numbered above the file base" = withLibraryRoot
+  (dir =>
+    expectOkThen
+      (artifact =>
+        let files = artifact.packageInterface.identity.files
+        expectAll [
+          expectEqual ["a.mdk", "b.mdk"] (omKeys files),
+          expectTrue (all (> packageFileBase) (values files)),
+          expectEqual
+            (packageFileBase + 2)
+            artifact.packageInterface.identity.fileHigh,
+        ])
+      (buildPackageAt
+        (underRoot "stdlib/runtime.mdk")
+        (underRoot "stdlib/core.mdk")
+        dir))

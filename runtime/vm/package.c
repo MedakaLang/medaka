@@ -83,6 +83,62 @@ int mdk_vm_package_repeat(const mdk_vm_package *package, const uint32_t *indices
   return repeated;
 }
 
+/* The runtime reads trap paths through this pointer. A program that loads
+   bytecode objects defines it writable (llvm_emit.mdk `siteFileTable`); every
+   other binary gets the runtime's weak read-only null, which is never written. */
+extern const char *const *mdk_site_files;
+
+/* The pointer the install replaces; NULL is `mdk_site_files`. */
+static const char *const **site_cell;
+/* The binary's own table, read once: a second object joins it again, never the
+   table the first install built. */
+static const char *const *own;
+static size_t own_count;
+static int saved;
+
+void mdk_vm_package_use_site_cell(const char *const **cell) {
+  site_cell = cell;
+  saved = 0;
+}
+
+const char *mdk_vm_package_install_site_files(const mdk_vm_site_file *files, uint32_t count) {
+  if (!count) return NULL;
+  const char *const **cell = site_cell ? site_cell : &mdk_site_files;
+  if (!saved) {
+    own = *cell;
+    own_count = 0;
+    while (own && own[own_count]) own_count++;
+    saved = 1;
+  }
+  uint32_t last = 0;
+  for (uint32_t i = 0; i < count; ++i) {
+    if (files[i].id <= own_count) return "site file id is at or below the binary's own files";
+    if (files[i].id > last) last = files[i].id;
+  }
+  static const char hole[] = "";
+  const char **table = malloc(((size_t)last + 1) * sizeof(*table));
+  if (!table) return "out of memory installing site files";
+  for (size_t i = 0; i < own_count; ++i) table[i] = own[i];
+  for (size_t i = own_count; i < last; ++i) table[i] = hole;
+  table[last] = NULL;
+  for (uint32_t i = 0; i < count; ++i) {
+    if (table[files[i].id - 1] != hole) {
+      free(table);
+      return "site file id repeated";
+    }
+    char *path = malloc((size_t)files[i].size + 1);
+    if (!path) {
+      free(table);
+      return "out of memory installing site files";
+    }
+    memcpy(path, files[i].path, files[i].size);
+    path[files[i].size] = 0;
+    table[files[i].id - 1] = path;
+  }
+  *cell = table;
+  return NULL;
+}
+
 static package_state *state_of(const mdk_vm_package *package) {
   for (package_state *s = states; s; s = s->next)
     if (s->package == package) return s;

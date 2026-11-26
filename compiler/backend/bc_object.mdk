@@ -47,6 +47,10 @@ public export data SourceSite =
   | NoSourceSite
   | SourceSite String Int Int Int Int
   deriving (Eq, Debug)
+-- A file of the program's site table: the id a native trap's packed site names
+-- it by, and its path.
+public export data SiteFile = SiteFile Int String deriving (Eq, Debug)
+
 public export data FunctionCode = FunctionCode {
   name : String,
   argumentCount : Int,
@@ -61,6 +65,10 @@ public export data BytecodeObject = BytecodeObject {
   moduleName : String,
   package : Option String,
   needs : List String,
+  -- Meaningful only when the object names a package, which it is loaded
+  -- against: the files the program's native traps name, joined to the binary's
+  -- own table at load time. Empty for a closed object, whose sites carry paths.
+  siteFiles : List SiteFile,
   constants : List Constant,
   references : List Reference,
   functions : List FunctionCode,
@@ -74,7 +82,7 @@ public export data ObjectFault =
 
 export
 formatVersion : Int
-formatVersion = 6
+formatVersion = 7
 
 numberTag : NumberKind -> Int
 numberTag IntBits = 0
@@ -289,6 +297,21 @@ readInitializer = readTagged readWord "invalid initializer tag"
 readPackage : BP.ByteParser (Option String)
 readPackage = readTagged readText "invalid package tag"
 
+readSiteFile : BP.ByteParser SiteFile
+readSiteFile = defer
+  id <- readWord
+  path <- readText
+  if id == 0 || id >= 65536 || path == "" then
+    BP.failWith "site file needs a 16-bit id and a path"
+  else
+    deferPure (SiteFile id path)
+
+-- The site files follow the object's needs, and only an object that names a
+-- package has them.
+readSiteFiles : Option String -> BP.ByteParser (List SiteFile)
+readSiteFiles None = deferPure []
+readSiteFiles (Some _) = readList 8 readSiteFile
+
 readObject : BP.ByteParser BytecodeObject
 readObject = defer
   _ <- BP.byte 0x4d
@@ -304,6 +327,7 @@ readObject = defer
     moduleName <- readText
     package <- readPackage
     needs <- readList 4 readText
+    siteFiles <- readSiteFiles package
     constants <- readList 1 readConstant
     references <- readList 5 readReference
     functions <- readList 20 readFunction
@@ -316,6 +340,7 @@ readObject = defer
         moduleName
         package
         needs
+        siteFiles
         constants
         references
         functions
@@ -482,6 +507,20 @@ writeSite builder (SourceSite file line column endLine endColumn) = do
   writeWord builder endLine
   writeWord builder endColumn
 
+writeSiteFile : BB.Builder -> SiteFile -> Result ObjectFault Unit
+writeSiteFile builder (SiteFile id path) = do
+  writeWord builder id
+  writeText builder path
+
+writeSiteFiles : BB.Builder ->
+  Option String ->
+  List SiteFile ->
+  Result ObjectFault Unit
+writeSiteFiles _ None [] = Ok ()
+writeSiteFiles _ None _ = Err (ObjectFault 0 "site files without a package")
+writeSiteFiles builder (Some _) files =
+  writeList builder (writeSiteFile builder) files
+
 writeTagged : (BB.Builder -> a -> Result ObjectFault Unit) ->
   BB.Builder ->
   Option a ->
@@ -510,6 +549,7 @@ encodeObject object = do
   writeText builder object.moduleName
   writePackage builder object.package
   writeList builder (writeText builder) object.needs
+  writeSiteFiles builder object.package object.siteFiles
   writeList builder (writeConstant builder) object.constants
   writeList builder (writeReference builder) object.references
   writeList builder (writeFunction builder) object.functions
