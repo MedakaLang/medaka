@@ -226,7 +226,9 @@ in doubt, serial.
    re-arms a lapse. It exits on the first RED / CONFLICT / QUEUE_FAILED /
    HEAD_MOVED, and on MERGED only once the head is proven on `main`. Act on its
    `verdict:` line. On QUEUE_FAILED, check `known-red` / open flake issues
-   before touching code, then re-run `land`.
+   before touching code, then re-run `land`. On GitLab, QUEUE_FAILED then
+   `land` does not re-add the MR: `PUT /merge_requests/N/merge auto_merge=true`,
+   or add it in the UI.
 5. **Wrap.** Close/update the tracking issue (what landed, what was filed,
    SHAs). Dispatch `sprint-retro` (half a page; it routes each proposal to a
    tool issue, a sprint-family note or the candidate list, proposes one
