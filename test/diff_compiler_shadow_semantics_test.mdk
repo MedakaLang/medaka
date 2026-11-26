@@ -103,6 +103,20 @@ accepts entry label pinned = Row {
   diag = "",
 }
 
+-- A cell every verb rejects with a located diagnostic naming `diag`; no value
+-- is pinned.
+rejects : String -> String -> String -> Row
+rejects entry label diag = Row {
+  entry = entry,
+  label = label,
+  expCheck = "REJECT",
+  expRun = "REJECT",
+  expBuild = "REJECT",
+  mode = NoValue,
+  pinned = "",
+  diag = diag,
+}
+
 table : List Row
 table = [
   Row {
@@ -555,108 +569,74 @@ table = [
     "i44_importer_explicit_method_over_wildcard_standalone/main.mdk"
     "L2 rung 3 over rung 4: `import ifc.{size}` binds the method; the wildcard's standalone `size` is not it, so 3 then the Int impl's 30"
     "3\n30\n",
-  Row {
-    entry = "i45_importer_two_decls_two_hops/main.mdk",
-    label =
-      "L3 (#4953): a hub of two distinct declarations of `foo`, re-exported whole by a second hub, is a located ambiguity at the occurrence on every verb, as at one hop",
-    expCheck = "REJECT",
-    expRun = "REJECT",
-    expBuild = "REJECT",
-    mode = NoValue,
-    pinned = "",
-    diag = "ambiguous occurrence",
-  },
+  rejects
+    "i45_importer_two_decls_two_hops/main.mdk"
+    "L3: a hub of two distinct declarations of `foo`, re-exported whole by a second hub, is a located ambiguity at the occurrence on every verb, as at one hop"
+    "ambiguous occurrence",
   accepts
     "i46_importer_method_by_name_through_hub/main.mdk"
-    "L2 rung 3, L5 (#5221): `export import lib.c.{fst}` carries the method without its interface; the bare `fst` is that method, not the prelude's, so 555 twice"
+    "L2 rung 3, L5: `export import lib.c.{fst}` carries the method without its interface; the bare `fst` is that method, not the prelude's, so 555 twice"
     "555\n[555]\n",
-  Row {
-    entry = "i47_importer_two_decls_two_hops_swapped/main.mdk",
-    label =
-      "L3 (#4953): the i45 shape with the hub listing `lib.b` first is still a located ambiguity at the occurrence on every verb; the order of a hub's lines takes no part",
-    expCheck = "REJECT",
-    expRun = "REJECT",
-    expBuild = "REJECT",
-    mode = NoValue,
-    pinned = "",
-    diag = "ambiguous occurrence",
-  },
-  Row {
-    entry = "i48_importer_two_decls_three_hops/main.mdk",
-    label =
-      "L3 (#4953): two distinct declarations of `foo` reached through three hops are a located ambiguity at the occurrence on every verb, as at one or two hops",
-    expCheck = "REJECT",
-    expRun = "REJECT",
-    expBuild = "REJECT",
-    mode = NoValue,
-    pinned = "",
-    diag = "ambiguous occurrence",
-  },
-  Row {
-    entry = "i49_importer_two_decls_one_hop/main.mdk",
-    label =
-      "L3 (#4953): the control at one hop, two distinct declarations of `foo` through one hub are a located ambiguity at the occurrence on every verb",
-    expCheck = "REJECT",
-    expRun = "REJECT",
-    expBuild = "REJECT",
-    mode = NoValue,
-    pinned = "",
-    diag = "ambiguous occurrence",
-  },
-  Row {
-    entry = "i50_importer_two_decls_meeting_at_importer/main.mdk",
-    label =
-      "L3 (#4953): each of two distinct declarations of `foo` reaches the importer through its own hubs and they meet there; a located ambiguity at the occurrence on every verb",
-    expCheck = "REJECT",
-    expRun = "REJECT",
-    expBuild = "REJECT",
-    mode = NoValue,
-    pinned = "",
-    diag = "ambiguous occurrence",
-  },
+  rejects
+    "i47_importer_two_decls_two_hops_swapped/main.mdk"
+    "L3: the i45 shape with the hub listing `lib.b` first is still a located ambiguity at the occurrence on every verb; the order of a hub's lines takes no part"
+    "ambiguous occurrence",
+  rejects
+    "i48_importer_two_decls_three_hops/main.mdk"
+    "L3: two distinct declarations of `foo` reached through three hops are a located ambiguity at the occurrence on every verb, as at one or two hops"
+    "ambiguous occurrence",
+  rejects
+    "i49_importer_two_decls_one_hop/main.mdk"
+    "L3: the control at one hop, two distinct declarations of `foo` through one hub are a located ambiguity at the occurrence on every verb"
+    "ambiguous occurrence",
+  rejects
+    "i50_importer_two_decls_meeting_at_importer/main.mdk"
+    "L3: each of two distinct declarations of `foo` reaches the importer through its own hubs and they meet there; a located ambiguity at the occurrence on every verb"
+    "ambiguous occurrence",
   accepts
     "i51_importer_one_decl_two_paths_one_binding/main.mdk"
-    "L3 sentence 4 (#4953): one declaration reached by two paths, then a wildcard hop, is one binding, so `foo 1` is 2 on every verb"
+    "L3 sentence 4: one declaration reached by two paths, then a wildcard hop, is one binding, so `foo 1` is 2 on every verb"
     "2\n",
   accepts
     "i52_importer_method_by_wildcard_through_hub/main.mdk"
-    "L2 rung 4, L5 (#5221): the method `fst` reaches the importer through a wildcard over a hub that names it by name without its interface; 555 twice"
+    "L2 rung 4, L5: the method `fst` reaches the importer through a wildcard over a hub that names it by name without its interface; 555 twice"
     "555\n[555]\n",
   accepts
     "i53_importer_method_through_second_hub/main.mdk"
-    "L3, L5 (#5221): the method `fst` reaches the importer through a second wildcard hop over the first; 555 twice"
+    "L3, L5: the method `fst` reaches the importer through a second wildcard hop over the first; 555 twice"
     "555\n[555]\n",
   accepts
     "i54_importer_method_imported_directly/main.mdk"
-    "L5 (#5221): the control, the method imported directly from its declaring module; 555 twice"
+    "L5: the control, the method imported directly from its declaring module; 555 twice"
     "555\n[555]\n",
   accepts
     "i55_importer_method_with_interface_named/main.mdk"
-    "L5 (#5221): the control, the hub names the interface as well as the method; 555 twice"
+    "L5: the control, the hub names the interface as well as the method; 555 twice"
     "555\n[555]\n",
   accepts
     "i56_importer_param_named_like_ambiguous_export/main.mdk"
-    "L2 rung 1, L3 last sentence (#3793): a parameter named `g`, like the two distinct declarations of `g` the hub re-exports, is a binder and no occurrence of the import, so `f 1` is 2"
+    "L2 rung 1, L3 last sentence: a parameter named `g`, like the two distinct declarations of `g` the hub re-exports, is a binder and no occurrence of the import, so `f 1` is 2"
     "2\n",
-  Row {
-    entry = "i57_importer_ambiguous_export_used/main.mdk",
-    label =
-      "L3 (#3793): the control; a real occurrence of `g` over a hub of two distinct declarations of it is a located ambiguity at the occurrence on every verb",
-    expCheck = "REJECT",
-    expRun = "REJECT",
-    expBuild = "REJECT",
-    mode = NoValue,
-    pinned = "",
-    diag = "ambiguous occurrence",
-  },
+  rejects
+    "i57_importer_ambiguous_export_used/main.mdk"
+    "L3: the control; a real occurrence of `g` over a hub of two distinct declarations of it is a located ambiguity at the occurrence on every verb"
+    "ambiguous occurrence",
   accepts
     "i58_importer_ambiguous_export_never_used/main.mdk"
-    "L3 last sentence (#3793): the control; two distinct declarations of `g` over one hub are no ambiguity while `g` is never used"
+    "L3 last sentence: the control; two distinct declarations of `g` over one hub are no ambiguity while `g` is never used"
     "2\n",
   accepts
     "i59_importer_binders_named_like_ambiguous_export/main.mdk"
-    "L2 rung 1, L3 last sentence (#3793): a where, let, lambda, match-arm, guard and do binder named `g`, like the hub's two declarations, is no occurrence of the import"
+    "L2 rung 1, L3 last sentence: a where, let, lambda, match-arm, guard and do binder named `g`, like the hub's two declarations, is no occurrence of the import"
     "2\n3\n3\n[4, 5]\n5\n6\nSome 12\n",
+  accepts
+    "i60_importer_interface_only_hop_beside_value/main.mdk"
+    "L2 rung 4, L5: a hop that names only the interface `Pick` carries its method and not the hub's value `pick`, so the bare `pick 5` is the method's 1005"
+    "1005\n",
+  accepts
+    "i61_importer_interface_only_hop_beside_value_swapped/main.mdk"
+    "L2 rung 4, L5: the i60 shape with the hub listing the value's module first; the order of a hub's lines takes no part, so 1005"
+    "1005\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =

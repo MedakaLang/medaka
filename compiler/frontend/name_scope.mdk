@@ -24,10 +24,15 @@ import frontend.ast.{
   useMemberLocal,
   useMemberOrigin,
 }
-import frontend.visibility.{ModuleExports, ValueDecl(..), useModId}
+import frontend.visibility.{
+  ModuleExports,
+  ValueDecl(..),
+  useModId,
+  valueDeclsByName,
+}
 import list.{last}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
-import support.util.{dedup, listLen, reverseL}
+import support.util.{dedup, listLen, orElseOpt, reverseL}
 
 -- The rungs a module-level binding can come from, innermost first.
 public export data NameRung =
@@ -266,10 +271,11 @@ letBinder : LetBind -> Binder
 letBinder (LetBind n _ loc _) = ownValue n (Some loc)
 
 methodBinder : Option Loc -> IfaceMethod -> Binder
-methodBinder _ (IfaceMethod m _ _ (Some loc)) =
-  Binder { bdName = m, bdTarget = TargetMethod "" m, bdLoc = Some loc }
-methodBinder nameLoc (IfaceMethod m _ _ None) =
-  Binder { bdName = m, bdTarget = TargetMethod "" m, bdLoc = nameLoc }
+methodBinder nameLoc (IfaceMethod m _ _ loc) = Binder {
+  bdName = m,
+  bdTarget = TargetMethod "" m,
+  bdLoc = orElseOpt loc nameLoc,
+}
 
 -- ── rungs 3 and 4: explicit and wildcard imports ───────────────────────────
 
@@ -281,7 +287,7 @@ surfaceBinds : ImportedSurface -> List ImportBind
 surfaceBinds (ImportedSurface (DAttrib _ d) exp) =
   surfaceBinds (ImportedSurface d exp)
 surfaceBinds (ImportedSurface (DUse _ path useLoc) exp) =
-  let decls = declsByName exp
+  let decls = valueDeclsByName exp
   let mid = useModId path
   let bindAt rung local origin loc = match omLookup origin decls
     Some ds => [
@@ -310,18 +316,6 @@ surfaceBinds (ImportedSurface (DUse _ path useLoc) exp) =
     UseWild _ => flatMap (v => bindAt RungWild v v useLoc) (dedup exp.expValues)
     UseAlias _ _ => []
 surfaceBinds _ = []
-
--- Each exported value name with the distinct declarations it denotes, read
--- from the whole origin list: a hub that re-exports two declarations under
--- one name keeps both.
-declsByName : ModuleExports -> OrdMap (List ValueDecl)
-declsByName exp =
-  fold
-    (m (n, d) => match omLookup n m
-      Some ds => if any (== d) ds then m else omInsert n (ds ++ [d]) m
-      None => omInsert n [d] m)
-    omEmpty
-    exp.expValueOrigins
 
 -- The target a declaration row denotes, by the namespace its declaring module
 -- gave it: the surface that carries the row is not consulted, so a method

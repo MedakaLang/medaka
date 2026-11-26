@@ -143,6 +143,7 @@ import frontend.ast.{SiblingPair(..)}
 import frontend.visibility.{
   ModuleExports(..),
   ValueDecl(..),
+  valueDeclsByName,
   useModId,
   coreExports,
   buildExportsWith,
@@ -158,7 +159,7 @@ import frontend.visibility.{
   withoutShadowedWild,
 }
 import u64 as U64
-import list.{last, zip}
+import list.{head, last, zip}
 import map.{insertWith, values}
 import support.util.{
   lookupAssoc,
@@ -660,26 +661,25 @@ unitFnExports : OrdMap (OrdMap Unit) ->
   ((String, List Decl), (String, ModuleExports)) ->
   (String, List (String, String))
 unitFnExports fnSyms methods ((mid, _), (_, exp)) =
-  let origins = valueDeclPairsOf exp
+  let origins = valueDeclsByName exp
   (
     mid,
     dedupBy fst (flatMap (fnExport fnSyms methods exp origins) exp.expValues),
   )
 
--- `origins` holds each name's origins in surface order.  An interface method of
+-- `origins` holds each name's declarations in surface order.  An interface method of
 -- its declaring module yields to a later origin, as the front end binds the later function
 -- over it (`docs/spec/SHADOW-SEMANTICS.md` L2); any other first origin decides, and gives a
 -- row only if it is a function symbol, so an extern carried ahead of a function
--- keeps the name an extern, as the front end binds it.  A name with no recorded
--- origin is declared by the module that exports it.
+-- keeps the name an extern, as the front end binds it.
 fnExport : OrdMap (OrdMap Unit) ->
   OrdMap (OrdMap Unit) ->
   ModuleExports ->
-  OrdMap (List (String, String)) ->
+  OrdMap (List ValueDecl) ->
   String ->
   List (String, String)
 fnExport fnSyms methods exp origins v =
-  let decls = optionOr [(exp.modId, v)] (omLookup v origins)
+  let decls = declPairsOf exp origins v
   match find (d => not (isMethodDecl fnSyms methods d)) decls
     Some (dm, dn) =>
       if dn == v && isFnSymbol fnSyms dm dn then [(v, dm)] else []
@@ -700,12 +700,17 @@ isMethodDecl fnSyms methods (dm, dn) =
       Some ms => omHasKey dn ms
       None => False)
 
--- Each exported value name's declarations as (declaring module, declared name),
+-- The declarations of exported value `v` as (declaring module, declared name),
 -- in surface order.  The row's namespace is not read here: `isMethodDecl` asks
--- the declaring module.
-valueDeclPairsOf : ModuleExports -> OrdMap (List (String, String))
-valueDeclPairsOf exp =
-  multiMapOf (map ((n, d) => (n, (d.vdModule, d.vdName))) exp.expValueOrigins)
+-- the declaring module.  A name with no recorded declaration is declared by the
+-- module that exports it.
+declPairsOf : ModuleExports ->
+  OrdMap (List ValueDecl) ->
+  String ->
+  List (String, String)
+declPairsOf exp origins v = match omLookup v origins
+  Some ds => map (d => (d.vdModule, d.vdName)) ds
+  None => [(exp.modId, v)]
 
 -- Every value of each key, in list order.
 multiMapOf : List (String, a) -> OrdMap (List a)
@@ -1118,23 +1123,20 @@ unitExternExports : (String -> ExternDecl -> String) ->
   (String, ModuleExports) ->
   (String, OrdMap String)
 unitExternExports externName externs (mid, exp) =
-  let origins = valueDeclPairsOf exp
+  let origins = valueDeclsByName exp
   let entries =
     flatMap (externExport externName externs exp origins) exp.expValues
   (mid, omFromPairs (reverseL entries) omEmpty)
 
--- The first declaration of a name decides; a name with no recorded declaration
--- is declared by the module that exports it.
+-- The first declaration of a name decides.
 externExport : (String -> ExternDecl -> String) ->
   OrdMap (OrdMap ExternDecl) ->
   ModuleExports ->
-  OrdMap (List (String, String)) ->
+  OrdMap (List ValueDecl) ->
   String ->
   List (String, String)
 externExport externName externs exp origins v =
-  let (dm, dn) = match omLookup v origins
-    Some (d :: _) => d
-    _ => (exp.modId, v)
+  let (dm, dn) = optionOr (exp.modId, v) (head (declPairsOf exp origins v))
   match omLookup dm externs
     Some eds => match omLookup dn eds
       Some ed => [(v, externName dm ed)]

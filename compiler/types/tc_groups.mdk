@@ -1127,7 +1127,10 @@ freeFieldEVars : OrdMap Unit -> FieldAssign -> List String
 freeFieldEVars bound (FieldAssign _ e) = freeEVars bound e
 
 freeLetBindEVars : OrdMap Unit -> LetBind -> List String
-freeLetBindEVars bound (LetBind _ clauses _ _) =
+freeLetBindEVars bound (LetBind _ clauses _ _) = clausesRefsUnder bound clauses
+
+clausesRefsUnder : OrdMap Unit -> List FunClause -> List String
+clausesRefsUnder bound clauses =
   flatMap (c => clauseRefsUnder bound (funClausePair c)) clauses
 
 clauseRefsUnder : OrdMap Unit -> (List Pat, Expr) -> List String
@@ -2215,6 +2218,5 @@ implMethodEVars (ImplMethod _ ps body) = clauseRefsUnder omEmpty (ps, body)
 
 ifaceMethodEVars : IfaceMethod -> List String
 ifaceMethodEVars (IfaceMethod _ _ d _) = match d
-  Some (MethodDefault clauses) =>
-    flatMap (c => clauseRefsUnder omEmpty (funClausePair c)) clauses
+  Some (MethodDefault clauses) => clausesRefsUnder omEmpty clauses
   None => []

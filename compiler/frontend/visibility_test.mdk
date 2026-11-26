@@ -446,6 +446,19 @@ fooDecls = [
   ValueDecl { vdModule = "pb", vdName = "foo", vdNs = NsMethod },
 ]
 
+valueSrc : String
+valueSrc = """
+export
+foo : Int
+foo = 1
+"""
+
+ifaceSrc : String
+ifaceSrc = """
+export interface Foo a where
+  foo : a -> Int
+"""
+
 -- A hop re-exporting `foo` from [mid], by wildcard or by a member list.
 hopLine : String -> Bool -> String
 hopLine mid wild =
@@ -469,11 +482,22 @@ chainSources paFirst wilds =
       [2..=length wilds]
       (drop 1 wilds)
   [
-      ("pa", "export\nfoo : Int\nfoo = 1\n"),
-      ("pb", "export interface Foo a where\n  foo : a -> Int\n"),
+      ("pa", valueSrc),
+      ("pb", ifaceSrc),
       ("h1", if paFirst then paLine ++ pbLine else pbLine ++ paLine),
     ]
     ++ later
+
+-- `h1` carries both declarations; `h2` names only the interface `Foo` of `h1`;
+-- each later hub re-exports the one before, by the hop form [wilds] gives it.
+ifaceHopSources : Bool -> List Bool -> List (String, String)
+ifaceHopSources paFirst wilds =
+  let later =
+    zipWith
+      (i w => ("h" ++ intToString i, hopLine ("h" ++ intToString (i - 1)) w))
+      [3..=2 + length wilds]
+      wilds
+  chainSources paFirst [True] ++ [("h2", "export import h1.{Foo}\n")] ++ later
 
 -- The surfaces of [mods], each built after the ones before it, with every
 -- exported interface's methods bound as values.
@@ -510,3 +534,11 @@ prop "a chain of one to four hubs carries every declaration of a name with its n
   let firstRows = fooRowsAt known "h1"
   sameSet firstRows fooDecls
     && sameSet (fooRowsAt known ("h" ++ intToString hops)) firstRows
+
+prop "a hop naming only an interface carries its method and no value of that spelling, through later hubs" (n : Int) (paFirst : Bool) (forms : List Bool) =
+  let extra = (n % 4 + 4) % 4
+  let wilds = take extra (forms ++ [False, True, False])
+  let known = chainKnown (ifaceHopSources paFirst wilds)
+  let firstRows = fooRowsAt known "h2"
+  sameSet firstRows (drop 1 fooDecls)
+    && sameSet (fooRowsAt known ("h" ++ intToString (2 + extra))) firstRows
