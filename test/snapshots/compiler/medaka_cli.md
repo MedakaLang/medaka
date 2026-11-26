@@ -1,5 +1,5 @@
 # META
-source_lines=4632
+source_lines=4631
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_args.{
@@ -4489,10 +4489,9 @@ replUsageLine = stringConcat [
 -- #657: discarding argv (`runReplCmd _ = ...`) lets `--help`/`-h`/any
 -- bogus arg fall silently into the interactive read loop — which blocks on
 -- stdin forever if stdin is an open terminal, the same shape as the bug
--- fixed in runLspCmd (#321), runMcpCmd (#299), and runNewCmd
--- (`tools/new_cmd.mdk`). Blocking on stdin with NO args is correct (that's the
--- actual REPL); only an explicit/unknown arg needs handling before the loop
--- starts.
+-- fixed in runLspCmd, runMcpCmd, and runNewCmd (`tools/new_cmd.mdk`). Blocking
+-- on stdin with NO args is correct (that's the actual REPL); only an
+-- explicit/unknown arg needs handling before the loop starts.
 runReplCmd : List String -> <IO> Unit
 runReplCmd [] =
   carryTargetProfile None (canonicalizePath "." ++ "/repl")

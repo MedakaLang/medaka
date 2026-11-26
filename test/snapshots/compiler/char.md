@@ -1,5 +1,5 @@
 # META
-source_lines=77
+source_lines=79
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared ASCII Char -> Bool predicates for the self-hosted compiler stages.
@@ -50,6 +50,8 @@ isSpace c = isSp c || isTab c
    > isControlChar '\u{7f}'
    True
    > isControlChar ' '
+   False
+   > isControlChar '~'
    False -}
 export
 isControlChar : Char -> Bool
