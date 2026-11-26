@@ -136,6 +136,7 @@ import frontend.desugar.{desugarIn}
 import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE,
+  loadProgramFilesLocatedNotesE,
   stdinEntry,
   readStdinProgram,
   stdinReadOverride,
@@ -190,6 +191,7 @@ import driver.diagnostics.{
   readDiagSrc,
   mkDiag,
   checkJsonFileParts,
+  emitOverrideNotes,
   siblingPairsOf,
   CheckJson(..),
   ppCheckJson,
@@ -854,41 +856,43 @@ runCheckCmd argv =
             -- which collapses every span to 1:0, so an import-bearing
             -- file's Unbound-variable diagnostic pointed at the import
             -- line instead of the actual use site.
-            Ok tsrc => match loadProgramFilesLocatedE (_ => None) target roots
-              Err lerr => match parseResult tsrc
-                Err e => dieMsg (ppParseError tsrc target e)
-                Ok _ =>
-                  emitAbortTotal ()
-                  ePutStrLn (moduleLoadErrText tsrc target stdlibDir lerr)
-                  stageExit 1
-              Ok modsWithPath =>
-                let mods = map dropPathTriple modsWithPath
-                let trusted = projectTrustedMods target roots stdlibDir mods
-                -- #2072: the FFI-stamp discriminator, handed to typecheck alongside the
-                -- #1713 reference-trust set above.  Different predicate, deliberately: this
-                -- one is stdlib-root ownership with no `allow-internal` opt-out.
-                let (flatStdlib, ownedStdlib) =
-                  stdlibOwnership target roots stdlibDir mods
-                let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
-                  diOwnershipKnown = True,
-                  diSibling = siblingPairsOf roots modsWithPath,
-                }
-                let perfTLoad = now ()
-                emitPhase perfOn "load" (perfTLoad - perfT0) target
-                checkRoute
-                  inputs
-                  typesMode
-                  allowInternal
-                  trusted
-                  roots
-                  rsrc
-                  csrc
-                  tsrc
-                  target
-                  modsWithPath
-                let perfTCheck = now ()
-                emitPhase perfOn "check" (perfTCheck - perfTLoad) target
-                emitTotal perfOn (perfTCheck - perfT0)
+            Ok tsrc =>
+              match loadProgramFilesLocatedNotesE (_ => None) target roots
+                Err lerr => match parseResult tsrc
+                  Err e => dieMsg (ppParseError tsrc target e)
+                  Ok _ =>
+                    emitAbortTotal ()
+                    ePutStrLn (moduleLoadErrText tsrc target stdlibDir lerr)
+                    stageExit 1
+                Ok (modsWithPath, notes) =>
+                  emitOverrideNotes notes
+                  let mods = map dropPathTriple modsWithPath
+                  let trusted = projectTrustedMods target roots stdlibDir mods
+                  -- #2072: the FFI-stamp discriminator, handed to typecheck alongside the
+                  -- #1713 reference-trust set above.  Different predicate, deliberately: this
+                  -- one is stdlib-root ownership with no `allow-internal` opt-out.
+                  let (flatStdlib, ownedStdlib) =
+                    stdlibOwnership target roots stdlibDir mods
+                  let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
+                    diOwnershipKnown = True,
+                    diSibling = siblingPairsOf roots modsWithPath,
+                  }
+                  let perfTLoad = now ()
+                  emitPhase perfOn "load" (perfTLoad - perfT0) target
+                  checkRoute
+                    inputs
+                    typesMode
+                    allowInternal
+                    trusted
+                    roots
+                    rsrc
+                    csrc
+                    tsrc
+                    target
+                    modsWithPath
+                  let perfTCheck = now ()
+                  emitPhase perfOn "check" (perfTCheck - perfTLoad) target
+                  emitTotal perfOn (perfTCheck - perfT0)
     _ =>
       ePutStrLn
         "usage: medaka check [--json] [--types] [--allow-internal] [--target <profile>] <file.mdk>"
@@ -2828,13 +2832,18 @@ runRunCmd argv =
       -- match rather than composing through `orExit`/`mapErr` (both fixed to
       -- a pure error-rendering function).
       let readEntry = stdinReadOverride stdinText
-      let modsWithPath = match loadProgramFilesLocatedE readEntry target roots
-        Err lerr =>
-          reportShippedHeaders (deferredInto jsonMode) prelude
-          let _ = orExit (mapErr (ppParseError tsrc target) (parseResult tsrc))
-          runAbort (moduleLoadErrText tsrc target stdlibDir lerr)
-          panic "unreachable"
-        Ok mp => mp
+      let modsWithPath =
+        match loadProgramFilesLocatedNotesE readEntry target roots
+          Err lerr =>
+            reportShippedHeaders (deferredInto jsonMode) prelude
+            let _ =
+              orExit (mapErr (ppParseError tsrc target) (parseResult tsrc))
+            runAbort (moduleLoadErrText tsrc target stdlibDir lerr)
+            panic "unreachable"
+          Ok (mp, notes) =>
+            -- `run --json` keeps stderr for its envelope, so the note has no channel there.
+            if not jsonMode then emitOverrideNotes notes
+            mp
       let mods = map dropPathTriple modsWithPath
       let pathMap = map modIdToPath modsWithPath
       -- #1542: same per-module (modId -> path) map #41 already built

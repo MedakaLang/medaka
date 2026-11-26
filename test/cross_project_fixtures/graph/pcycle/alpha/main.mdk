@@ -1,0 +1,5 @@
+import helper as H
+
+main : <IO> Unit
+main =
+  println H.who

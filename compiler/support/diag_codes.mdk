@@ -232,6 +232,7 @@ public export data DiagCode =
   | WMainShape
   | WNonexhaustive
   | WNonexhaustiveClauses
+  | WPackageOverride
   | WPreludeMethodShadow
   | WUnreachableAlt
   | WUnreachableArm
@@ -444,6 +445,7 @@ codeText WMainMissing = "W-MAIN-MISSING"
 codeText WMainShape = "W-MAIN-SHAPE"
 codeText WNonexhaustive = "W-NONEXHAUSTIVE"
 codeText WNonexhaustiveClauses = "W-NONEXHAUSTIVE-CLAUSES"
+codeText WPackageOverride = "W-PACKAGE-OVERRIDE"
 codeText WPreludeMethodShadow = "W-PRELUDE-METHOD-SHADOW"
 codeText WUnreachableAlt = "W-UNREACHABLE-ALT"
 codeText WUnreachableArm = "W-UNREACHABLE-ARM"
@@ -525,7 +527,7 @@ allDiagCodes = [
   TUnknownField, TUnknownRecord, TUnroutedDispatch, TUpdateMultiCtor,
   TWrittenKindMismatch, WGuardInexhaustive, WIncomparableImpls, WKeepIrFailed,
   WMainMissing, WMainShape, WNonexhaustive, WNonexhaustiveClauses,
-  WPreludeMethodShadow, WUnreachableAlt, WUnreachableArm
+  WPackageOverride, WPreludeMethodShadow, WUnreachableAlt, WUnreachableArm
 ]
 
 -- The code whose text is [t], or `None` when [t] is no live code.

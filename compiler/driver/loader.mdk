@@ -45,7 +45,9 @@ import driver.package_graph.{
   Shadowed(..),
   contextOf,
   declaredContext,
+  depValue,
   findManifestDir,
+  inDependency,
   joinPathL,
   keyBeforeEq,
   packageGraphOf,
@@ -54,8 +56,8 @@ import driver.package_graph.{
   readPackageName,
   resolveImport,
   rootName,
+  rootOverrides,
   unquote,
-  valAfterEq,
 }
 import string as Str
 import list.{head, take}
@@ -299,7 +301,7 @@ collectLibsIn root (line :: rest) =
     if k == "" then
       collectLibsIn root rest
     else
-      let v = valAfterEq t
+      let v = depValue t
       let dir = if v == "" then "" else joinPathL root v
       (k, dir) :: collectLibsIn root rest
 
@@ -1954,6 +1956,28 @@ citedManifests (NotFetched l) = [l.dlManifest]
 citedManifests (NoCacheDirectory l) = [l.dlManifest]
 citedManifests (LeavesEntry l _) = [l.dlManifest]
 
+-- A requirement of a package that the root manifest replaced, worded for every
+-- surface that prints it: the manifest that holds the requirement and its
+-- line, which a diagnostic is attributed to, and the whole note.
+public export data OverrideNote = OverrideNote {
+  onFile : String,
+  onLine : Int,
+  onText : String,
+}
+
+-- The notes of the requirements the root manifest of [graph] replaced.  The
+-- package's name is read from its manifest, as the wording of a fault reads it.
+overrideNotesOf : PackageGraph -> <IO> List OverrideNote
+overrideNotesOf graph = map overrideNote (rootOverrides graph)
+
+overrideNote : (DepLine, DepLine) -> <IO> OverrideNote
+overrideNote (replaced, chosen) = OverrideNote {
+  onFile = replaced.dlManifest,
+  onLine = replaced.dlLine,
+  onText =
+    "\{lineRef replaced}: note: dependency `\{replaced.dlName}` of `\{packageNameIn (dirOf replaced.dlManifest)}` (`\{sourceText replaced}`) is replaced by the root manifest's `\{chosen.dlName} = \"\{chosen.dlPath}\"` (\{lineRef chosen}).",
+}
+
 -- `visitModF` after the test-import check, which runs on every import edge,
 -- including edges to an already-visited module.  The module's own imports
 -- resolve from the context of the package that owns the edge's context root.
@@ -2014,15 +2038,15 @@ missingImport : PackageGraph ->
   ImportTarget ->
   <IO> LoadError
 missingImport graph roots importer written root NotFound =
-  match rootName graph root
-    Some _ => packageImportFault importer written root NotFound
-    None => match notImportableFile importer (root :: roots) written
-      None => LoadMsg "unknown module: \{written}"
-      Some file =>
-        LoadNotImportable
-          (notImportableMessage written file)
-          importer
-          (importSiteOf importer written)
+  if inDependency graph root then
+    packageImportFault importer written root NotFound
+  else match notImportableFile importer (root :: roots) written
+    None => LoadMsg "unknown module: \{written}"
+    Some file =>
+      LoadNotImportable
+        (notImportableMessage written file)
+        importer
+        (importSiteOf importer written)
 missingImport _ _ importer written root target =
   packageImportFault importer written root target
 
@@ -2110,7 +2134,7 @@ walkFromEntry : (String -> String -> Result ParseError (List Decl)) ->
   (String -> Option String) ->
   String ->
   List String ->
-  <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
+  <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
 walkFromEntry parseFn read entry roots = match packageGraphOf entry roots
   Err errs => Err (LoadPackages errs (packageNotes entry errs))
   Ok graph =>
@@ -2131,7 +2155,9 @@ walkFromEntry parseFn read entry roots = match packageGraphOf entry roots
         homeRoot = root,
       }
       _ => EdgeMissing spelled "" target
-    visitModF parseFn read scope graph roots [] [] [] "" edge
+    map
+      ((seen, acc) => (seen, acc, overrideNotesOf graph))
+      (visitModF parseFn read scope graph roots [] [] [] "" edge)
 
 -- The faults of the packages of the load of [entry] over [roots], as that load
 -- reports them, or `None` when they are valid.  A load whose entry is a copy
@@ -2144,13 +2170,19 @@ packageFaultsOf entry roots = match packageGraphOf entry roots
   Err errs => Some (LoadPackages errs (packageNotes entry errs))
 
 -- A walk's result as the loaders return it: the modules, with the source records
--- narrowed to them.
-finishLoad : Result LoadError (List ModuleId, List (String, String, List Decl)) ->
-  Result LoadError (List (String, String, List Decl))
-finishLoad (Ok (_, acc)) =
+-- narrowed to them, and the requirements the root manifest replaced.
+finishLoad : Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote) ->
+  Result LoadError (List (String, String, List Decl), List OverrideNote)
+finishLoad (Ok (_, acc, notes)) =
   let _ = settleLoad acc
-  Ok acc
+  Ok (acc, notes)
 finishLoad (Err e) = Err e
+
+-- A load's result without its notes: what every loader that prints none returns.
+withoutNotes : Result LoadError (List (String, String, List Decl), List OverrideNote) ->
+  Result LoadError (List (String, String, List Decl))
+withoutNotes (Ok (mods, _)) = Ok mods
+withoutNotes (Err e) = Err e
 
 -- Load a root file + transitive deps, dependency-first, with an unsaved-buffer
 -- override and FILE PATHS in the result, returning `(mod_id, file_path, prog)`
@@ -2164,7 +2196,8 @@ loadProgramFilesE : (String -> Option String) ->
   <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesE read entry roots =
   stageBump "load.plain"
-  finishLoad (walkFromEntry (_ src => parseResult src) read entry roots)
+  withoutNotes
+    (finishLoad (walkFromEntry (_ src => parseResult src) read entry roots))
 
 -- Like loadProgramFilesE but parses every module with `parseLocatedResult`, so the
 -- resulting decls carry REAL ELoc spans (B.10.2b) — the LSP project path uses
@@ -2176,6 +2209,16 @@ loadProgramFilesLocatedE : (String -> Option String) ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesLocatedE read entry roots =
+  withoutNotes (loadProgramFilesLocatedNotesE read entry roots)
+
+-- `loadProgramFilesLocatedE` also handing back the requirements the root
+-- manifest replaced, for a surface that prints them.
+export
+loadProgramFilesLocatedNotesE : (String -> Option String) ->
+  String ->
+  List String ->
+  <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
+loadProgramFilesLocatedNotesE read entry roots =
   stageBump "load.located"
   finishLoad (walkFromEntry (_ src => parseLocatedResult src) read entry roots)
 
@@ -2233,11 +2276,11 @@ retainedEntries old (src :: rest) = match omLookup src old
 -- `finishLoad` for a walk that parsed through the memo: the memo narrows to the
 -- sources the returned modules were parsed from.
 finishCachedLoad : Ref (OrdMap (List Decl)) ->
-  Result LoadError (List ModuleId, List (String, String, List Decl)) ->
-  Result LoadError (List (String, String, List Decl))
-finishCachedLoad parseCacheRef (Ok (_, acc)) =
+  Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote) ->
+  Result LoadError (List (String, String, List Decl), List OverrideNote)
+finishCachedLoad parseCacheRef (Ok (_, acc, notes)) =
   retainParsed parseCacheRef (settleLoad acc)
-  Ok acc
+  Ok (acc, notes)
 finishCachedLoad _ (Err e) = Err e
 
 export
@@ -2258,6 +2301,18 @@ loadProgramFilesLocatedCachedE : Ref (OrdMap (List Decl)) ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesLocatedCachedE parseCacheRef read entry roots =
+  withoutNotes
+    (loadProgramFilesLocatedCachedNotesE parseCacheRef read entry roots)
+
+-- `loadProgramFilesLocatedCachedE` also handing back the requirements the root
+-- manifest replaced.
+export
+loadProgramFilesLocatedCachedNotesE : Ref (OrdMap (List Decl)) ->
+  (String -> Option String) ->
+  String ->
+  List String ->
+  <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
+loadProgramFilesLocatedCachedNotesE parseCacheRef read entry roots =
   stageBump "load.cached"
   finishCachedLoad
     parseCacheRef
@@ -2274,6 +2329,19 @@ loadProgramFilesLocatedCachedSourcesE : Ref (OrdMap (List Decl)) ->
   List String ->
   <IO> (Result LoadError (List (String, String, List Decl)), OrdMap String)
 loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
+  let (result, sources) =
+    loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots
+  (withoutNotes result, sources)
+
+-- `loadProgramFilesLocatedCachedSourcesE` also handing back the requirements
+-- the root manifest replaced.
+export
+loadProgramFilesLocatedCachedSourcesNotesE : Ref (OrdMap (List Decl)) ->
+  (String -> Option String) ->
+  String ->
+  List String ->
+  <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), OrdMap String)
+loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
   let sources = Ref omEmpty
   let parse =
     path src =>

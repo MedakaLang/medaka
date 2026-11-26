@@ -348,7 +348,13 @@ test "graph: one name required at two directories is rejected, whichever is impo
   ]
 
 test "graph: the entry manifest's choice of a name holds for every package" =
-  acceptedEverywhere "proottie/app/main.mdk" "alpha over gamma-2\ngamma-2"
+  let fix = graphEntry "proottie"
+  overrideSaid
+    []
+    (graphEntry "proottie/app/main.mdk")
+    "alpha over gamma-2\ngamma-2"
+    "\{fix}/app/../alpha/medaka.toml"
+    "\{fix}/app/../alpha/medaka.toml:6: note: dependency `gamma` of `alpha` (`\{fix}/app/../alpha/../gamma1`) is replaced by the root manifest's `gamma = \"../gamma2\"` (\{fix}/app/medaka.toml:7)."
 
 test "graph: two spellings of one directory are one package" =
   acceptedEverywhere
@@ -632,6 +638,124 @@ test "graph message: two lines for one name in one manifest say so and ask for o
     "\{fix}/app/medaka.toml"
     "dependency `gamma` is declared twice in \{fix}/app/medaka.toml (lines 7 and 8): keep one."
 
+-- # override: a requirement the root manifest replaced is said
+--
+-- The note is a warning: every verb that accepted the project still does, and
+-- prints it once on stderr, attributed to the manifest that holds the
+-- replaced line.  `run --json` keeps stderr for its envelope and carries none.
+
+-- `medaka [args]` with the variables [env] set: its exit code, stdout and
+-- stderr.
+runSplit : List String ->
+  List String ->
+  <Exec, IO> Result String (Int, String, String)
+runSplit env args = boundedVerb "env" (env ++ [medakaBin ()] ++ args)
+
+-- [grade] of the stdout and stderr of `medaka [args]` (shown as [shown]) with
+-- [env] set, when it exits 0.
+exitsZero : List String ->
+  String ->
+  List String ->
+  (String -> String -> Expectation) ->
+  <Exec, IO> Expectation
+exitsZero env shown args grade = match runSplit env args
+  Err e => fail "could not run `medaka \{shown}`: \{e}"
+  Ok (code, out, err) =>
+    if code /= 0 then
+      fail
+        "medaka \{shown}: expected exit 0, got \{intToString code}: \{debug (out ++ err)}"
+    else
+      grade out err
+
+-- `medaka build [entry]` prints [note] and nothing else on stderr, and the
+-- binary it makes prints [expected] and nothing on stderr.
+builtSays : List String -> String -> String -> String -> <Exec, IO> Expectation
+builtSays env entry expected note = match scratchDir ()
+  Err e => fail "could not make a scratch directory: \{e}"
+  Ok dir =>
+    let bin = "\{dir}/override.bin"
+    expectAll [
+      exitsZero
+        env
+        "build \{entry}"
+        ["build", entry, "-o", bin]
+        (_ err => expectEqualText note (chompNewlines err)),
+      match boundedVerb bin []
+        Err e => fail "could not run the built binary: \{e}"
+        Ok (code, out, err) =>
+          if code /= 0 then
+            fail
+              "the built binary exited \{intToString code}: \{debug (out ++ err)}"
+          else
+            expectAll [
+              expectEqualText expected (chompNewlines out),
+              expectEqualText "" (chompNewlines err),
+            ],
+    ]
+
+-- `medaka check`, `run` and `build` of [entry] accept it and print [note] on
+-- stderr, once and alone; `run` and the built binary print [expected];
+-- `check --json` reports [note] as the warning `W-PACKAGE-OVERRIDE` of
+-- [manifest], the manifest that holds the replaced line.
+overrideSaid : List String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO> Expectation
+overrideSaid env entry expected manifest note = expectAll [
+  labelFail
+    "check"
+    (exitsZero
+      env
+      "check \{entry}"
+      ["check", entry]
+      (_ err => expectEqualText note (chompNewlines err))),
+  labelFail
+    "run"
+    (exitsZero
+      env
+      "run \{entry}"
+      ["run", entry]
+      (out err => expectAll [
+        expectEqualText expected (chompNewlines out),
+        expectEqualText note (chompNewlines err),
+      ])),
+  labelFail "build" (builtSays env entry expected note),
+  labelFail
+    "json"
+    (exitsZero
+      env
+      "check --json \{entry}"
+      ["check", "--json", entry]
+      (out _ =>
+        expectTextContainsAll
+          [
+            "\"code\":\"W-PACKAGE-OVERRIDE\"",
+            "\"file\":\"\{manifest}\"",
+            "\"message\":\"\{jsonEscaped note}\"",
+            "\"severity\":2",
+          ]
+          out)),
+]
+
+-- Each of `alpha` and `beta` declares the other: the entry package is named by
+-- a manifest, and a bad import in it is still an unknown module.
+test "graph: a bad import in the entry package is an unknown module though a dependency declares that package" =
+  let entry = graphEntry "pcycle/alpha/main.mdk"
+  expectAll [
+    rejectedEverywhere "pcycle/alpha/main.mdk" ["unknown module: nothere"],
+    exitsOne
+      []
+      "check \{entry}"
+      ["check", entry]
+      (out =>
+        if contains "in package" out then
+          fail "worded as a fault of a package: \{debug out}"
+        else
+          pass),
+  ]
+
 -- # sources: what a dependency value may be, and git sources in the cache
 --
 -- Trees under `sources/`.  A git line's directory is its entry in the package
@@ -767,7 +891,13 @@ test "sources: one name at two commits is rejected before either is fetched" =
   ]
 
 test "sources: the root manifest's path replaces a dependency's git line" =
-  sourceAccepted "nocache" "pgitoverride/app/main.mdk" "json5-local"
+  let s = sourcesDir ()
+  overrideSaid
+    (cacheEnv "nocache")
+    (sourceEntry "pgitoverride/app/main.mdk")
+    "json5-local"
+    "\{s}/pgitoverride/app/../alpha/medaka.toml"
+    "\{s}/pgitoverride/app/../alpha/medaka.toml:5: note: dependency `json5` of `alpha` (`git+https://example.invalid/someone/json5#\{commit}`) is replaced by the root manifest's `json5 = \"../json5local\"` (\{s}/pgitoverride/app/medaka.toml:6)."
 
 test "sources: a fetched package's path dependency stays inside its repository" =
   let s = sourcesDir ()

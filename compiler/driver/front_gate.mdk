@@ -29,6 +29,8 @@ import driver.diagnostics.{
   cjGraphParts,
   cjLoadFailure,
   cjSingleParts,
+  cjWithOverrideNotes,
+  emitOverrideNotes,
   ppCheckJson,
   readFileSafe,
   siblingPairsOf,
@@ -45,10 +47,11 @@ import driver.diagnostics.{
 }
 import driver.loader.{
   LoadError(..),
+  OverrideNote,
   loadErrorSite,
   dropPathTriple,
   entrySearchRoots,
-  loadProgramFilesLocatedE,
+  loadProgramFilesLocatedNotesE,
   modIdToPath,
   projectTrustedMods,
   readSource,
@@ -174,9 +177,10 @@ frontGate : Bool ->
   <IO> Result String FrontGraph
 frontGate allowInternal stdlibDir rsrc csrc entry =
   let roots = entrySearchRoots (dirOf entry) ++ [stdlibDir]
-  match loadProgramFilesLocatedE (_ => None) entry roots
+  match loadProgramFilesLocatedNotesE (_ => None) entry roots
     Err lerr => Err (loadRefusal stdlibDir entry lerr)
-    Ok mods =>
+    Ok (mods, notes) =>
+      emitOverrideNotes notes
       let pairs = map dropPathTriple mods
       let graph = frontGraphOf roots rsrc csrc mods
       let trusted = projectTrustedMods entry roots stdlibDir pairs
@@ -343,6 +347,7 @@ public export data JsonFront = JsonFront {
   jfRoots : List String,
   jfAllowInternal : Bool,
   jfTrusted : List String,
+  jfNotes : List OverrideNote,
 }
 
 -- `frontGate` for the `--json` route, up to the resolve: a load failure is
@@ -361,9 +366,9 @@ frontGateJson : Bool ->
   <IO> Result CheckJson (FrontGraph, JsonFront)
 frontGateJson allowInternal stdlibDir rsrc csrc entry =
   let roots = entrySearchRoots (dirOf entry) ++ [stdlibDir]
-  match loadProgramFilesLocatedE (_ => None) entry roots
+  match loadProgramFilesLocatedNotesE (_ => None) entry roots
     Err lerr => Err (cjLoadFailure entry (readFileSafe entry) stdlibDir lerr)
-    Ok mods =>
+    Ok (mods, notes) =>
       let pairs = map dropPathTriple mods
       let graph = frontGraphOf roots rsrc csrc mods
       let trusted = projectTrustedMods entry roots stdlibDir pairs
@@ -375,6 +380,7 @@ frontGateJson allowInternal stdlibDir rsrc csrc entry =
           jfRoots = roots,
           jfAllowInternal = allowInternal,
           jfTrusted = trusted,
+          jfNotes = notes,
         },
       )
 
@@ -411,13 +417,21 @@ jsonEnvelope : JsonFront ->
   List (String, List Diag) ->
   <IO> (CheckJson, Bool)
 jsonEnvelope front [(_, _, raw)] buckets =
-  cjSingleParts
-    front.jfEntry
-    (readFileSafe front.jfEntry)
-    raw
-    (flatMap snd buckets)
+  let (cj, hasErr) =
+    cjSingleParts
+      front.jfEntry
+      (readFileSafe front.jfEntry)
+      raw
+      (flatMap snd buckets)
+  (cjWithOverrideNotes front.jfNotes cj, hasErr)
 jsonEnvelope front mods buckets =
-  cjGraphParts front.jfEntry front.jfStdlibDir (map dropPathTriple mods) buckets
+  let (cj, hasErr) =
+    cjGraphParts
+      front.jfEntry
+      front.jfStdlibDir
+      (map dropPathTriple mods)
+      buckets
+  (cjWithOverrideNotes front.jfNotes cj, hasErr)
 
 -- A loaded module's file as the `--json` envelope spells it: the entry's
 -- spelling for a single module, else relative to the root a graph's envelope

@@ -1726,6 +1726,140 @@ test "a package fault is published on the manifest and on the open buffer" = wit
             ),
           ])
 
+-- A project whose entry manifest replaces `alpha`'s requirement of `gamma`.
+overrideProject : String -> <FileWrite, IO> Result String Unit
+overrideProject dir = do
+  _ <- layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\ngamma = \"../gamma2\"\n",
+    ),
+    ("main.mdk", "import alpha.api as A\n\nmain = println A.describe\n"),
+  ]
+  _ <- layOut "\{dir}/alpha" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"alpha\"\n\n[dependencies]\ngamma = \"../gamma1\"\n",
+    ),
+    (
+      "api.mdk",
+      "import gamma.core as G\n\nexport\ndescribe : String\ndescribe = G.version\n",
+    ),
+  ]
+  _ <- layOut "\{dir}/gamma1" [
+    ("medaka.toml", "[package]\nname = \"gamma\"\n"),
+    ("core.mdk", "export\nversion : String\nversion = \"gamma-1\"\n"),
+  ]
+  layOut "\{dir}/gamma2" [
+    ("medaka.toml", "[package]\nname = \"gamma\"\n"),
+    ("core.mdk", "export\nversion : String\nversion = \"gamma-2\"\n"),
+  ]
+
+test "a requirement the root manifest replaced is published on the manifest that holds it" = withScratchDir
+  (dir => match overrideProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let manifestUri = "file://\{dir}/app/../alpha/medaka.toml"
+      let (errors, out) = drive [
+        didOpenMsg uri "import alpha.api as A\n\nmain = println A.describe\n",
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let onUri =
+            u => publishes objs |> filter (p => uriOf p == u) |> flatMap diagsOf
+          expectEach [
+            ("process", expectEqual [] errors),
+            ("one note", expectEqual 1 (length (onUri manifestUri))),
+            (
+              "code",
+              expectEqual
+                [Some (JString "W-PACKAGE-OVERRIDE")]
+                (map (get "code") (onUri manifestUri)),
+            ),
+            (
+              "a warning",
+              expectEqual
+                [Some (JInt 2)]
+                (map (get "severity") (onUri manifestUri)),
+            ),
+            (
+              "at the replaced line",
+              expectEqual
+                [Some (coordRange 4 0 0)]
+                (map (get "range") (onUri manifestUri)),
+            ),
+            (
+              "text",
+              expectEqual
+                [
+                  "\{dir}/app/../alpha/medaka.toml:5: note: dependency `gamma` of `alpha` (`\{dir}/app/../alpha/../gamma1`) is replaced by the root manifest's `gamma = \"../gamma2\"` (\{dir}/app/medaka.toml:6).",
+                ]
+                (map (strField "message") (onUri manifestUri)),
+            ),
+            ("the buffer stays clean", expectEqual 0 (length (onUri uri))),
+          ])
+
+-- `alpha`, a dependency, imports a module only `app`, its dependent, has.
+upwardProject : String -> <FileWrite, IO> Result String Unit
+upwardProject dir = do
+  _ <- layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\n",
+    ),
+    ("apponly.mdk", "export\nversion : String\nversion = \"app\"\n"),
+    ("main.mdk", "import alpha.api as A\n\nmain = println A.describe\n"),
+  ]
+  layOut "\{dir}/alpha" [
+    ("medaka.toml", "[package]\nname = \"alpha\"\n"),
+    (
+      "api.mdk",
+      "import apponly as G\n\nexport\ndescribe : String\ndescribe = G.version\n",
+    ),
+  ]
+
+test "an import fault in a dependency's module is published on the open buffer too" = withScratchDir
+  (dir => match upwardProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let moduleUri = "file://\{dir}/app/../alpha/api.mdk"
+      let (errors, out) = drive [
+        didOpenMsg uri "import alpha.api as A\n\nmain = println A.describe\n",
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let onUri =
+            u => publishes objs |> filter (p => uriOf p == u) |> flatMap diagsOf
+          expectEach [
+            ("process", expectEqual [] errors),
+            ("module count", expectEqual 1 (length (onUri moduleUri))),
+            ("buffer count", expectEqual 1 (length (onUri uri))),
+            (
+              "buffer at the start",
+              expectEqual
+                [Some (coordRange 0 0 0)]
+                (map (get "range") (onUri uri)),
+            ),
+            (
+              "buffer code",
+              expectEqual
+                [Some (JString "R-MODULE-LOAD")]
+                (map (get "code") (onUri uri)),
+            ),
+            (
+              "same message on both",
+              expectEqual
+                (map (strField "message") (onUri moduleUri))
+                (map (strField "message") (onUri uri)),
+            ),
+          ])
+
 -- A project whose manifest names a directory that does not exist.
 packageFaultProject : String -> <FileWrite, IO> Result String Unit
 packageFaultProject dir = match mkdirAll (dir ++ "/app")

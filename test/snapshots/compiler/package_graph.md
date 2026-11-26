@@ -1,5 +1,5 @@
 # META
-source_lines=937
+source_lines=948
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -271,7 +271,9 @@ beforeComment t = match stringIndexOf "#" t
   None => t
 
 -- A dependency value: the text of a quoted string up to its closing quote, or
--- an unquoted value up to a comment.
+-- an unquoted value up to a comment.  Any `key = value` line of a manifest is
+-- read this way, so a `#` after the closing quote is a comment, not part of it.
+export
 depValue : String -> String
 depValue t =
   let raw = rawValAfterEq t
@@ -840,6 +842,15 @@ export
 rootOverrides : PackageGraph -> List (DepLine, DepLine)
 rootOverrides g = g.pgOverrides
 
+-- Whether [root], the root a module was found under, is a dependency's: a
+-- package of the load other than the entry's.  The entry's package may itself
+-- be named by a manifest (a dependency cycle), and is still not one.
+export
+inDependency : PackageGraph -> String -> Bool
+inDependency g root =
+  let c = canonOf g root
+  not (omHasKey c g.pgEntryCanon) && omHasKey c g.pgPackages
+
 canonOf : PackageGraph -> String -> String
 canonOf g root = optionOr root (omLookup root g.pgCanon)
 
@@ -995,7 +1006,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DFunDef false "codeOf" ((PVar "line")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "line") (EVar "Str.trimAscii")) (EVar "beforeComment")) (EVar "Str.trimAscii")))
 (DTypeSig false "beforeComment" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "beforeComment" ((PVar "t")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "#"))) (EVar "t")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "t"))) (arm (PCon "None") () (EVar "t"))))
-(DTypeSig false "depValue" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig true "depValue" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "depValue" ((PVar "t")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "rawValAfterEq") (EVar "t"))) (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "raw"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "\""))) (EVar "raw")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\""))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EVar "n")) (EVar "raw"))) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "raw"))) (arm (PCon "None") () (EApp (EVar "unquote") (EVar "raw")))) (EApp (EVar "Str.trimAscii") (EApp (EVar "beforeComment") (EVar "raw")))))))
 (DTypeSig true "unquote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unquote" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 2))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString "\"")))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "\"")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s")) (EVar "s")))))
@@ -1114,6 +1125,8 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DFunDef false "rootName" ((PVar "g") (PVar "root")) (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "canonOf") (EVar "g")) (EVar "root"))) (EFieldAccess (EVar "g") "pgRootNames")))
 (DTypeSig true "rootOverrides" (TyFun (TyCon "PackageGraph") (TyApp (TyCon "List") (TyTuple (TyCon "DepLine") (TyCon "DepLine")))))
 (DFunDef false "rootOverrides" ((PVar "g")) (EFieldAccess (EVar "g") "pgOverrides"))
+(DTypeSig true "inDependency" (TyFun (TyCon "PackageGraph") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "inDependency" ((PVar "g") (PVar "root")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "canonOf") (EVar "g")) (EVar "root"))) (DoExpr (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "g") "pgEntryCanon"))) (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "g") "pgPackages"))))))
 (DTypeSig false "canonOf" (TyFun (TyCon "PackageGraph") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "canonOf" ((PVar "g") (PVar "root")) (EApp (EApp (EVar "optionOr") (EVar "root")) (EApp (EApp (EVar "omLookup") (EVar "root")) (EFieldAccess (EVar "g") "pgCanon"))))
 (DData Abstract "PackageCtx" () ((variant "PackageCtx" (ConNamed (field "pcRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "pcNames" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "pcDeclarers" (TyApp (TyCon "OrdMap") (TyCon "DepLine")))))) ())
@@ -1193,7 +1206,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DFunDef false "codeOf" ((PVar "line")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "line") (EVar "Str.trimAscii")) (EVar "beforeComment")) (EVar "Str.trimAscii")))
 (DTypeSig false "beforeComment" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "beforeComment" ((PVar "t")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "#"))) (EVar "t")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "t"))) (arm (PCon "None") () (EVar "t"))))
-(DTypeSig false "depValue" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig true "depValue" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "depValue" ((PVar "t")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "rawValAfterEq") (EVar "t"))) (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "raw"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "\""))) (EVar "raw")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\""))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EVar "n")) (EVar "raw"))) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "raw"))) (arm (PCon "None") () (EApp (EVar "unquote") (EVar "raw")))) (EApp (EVar "Str.trimAscii") (EApp (EVar "beforeComment") (EVar "raw")))))))
 (DTypeSig true "unquote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unquote" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 2))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString "\"")))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "\"")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s")) (EVar "s")))))
@@ -1312,6 +1325,8 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DFunDef false "rootName" ((PVar "g") (PVar "root")) (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "canonOf") (EVar "g")) (EVar "root"))) (EFieldAccess (EVar "g") "pgRootNames")))
 (DTypeSig true "rootOverrides" (TyFun (TyCon "PackageGraph") (TyApp (TyCon "List") (TyTuple (TyCon "DepLine") (TyCon "DepLine")))))
 (DFunDef false "rootOverrides" ((PVar "g")) (EFieldAccess (EVar "g") "pgOverrides"))
+(DTypeSig true "inDependency" (TyFun (TyCon "PackageGraph") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "inDependency" ((PVar "g") (PVar "root")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "canonOf") (EVar "g")) (EVar "root"))) (DoExpr (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "g") "pgEntryCanon"))) (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "g") "pgPackages"))))))
 (DTypeSig false "canonOf" (TyFun (TyCon "PackageGraph") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "canonOf" ((PVar "g") (PVar "root")) (EApp (EApp (EVar "optionOr") (EVar "root")) (EApp (EApp (EVar "omLookup") (EVar "root")) (EFieldAccess (EVar "g") "pgCanon"))))
 (DData Abstract "PackageCtx" () ((variant "PackageCtx" (ConNamed (field "pcRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "pcNames" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "pcDeclarers" (TyApp (TyCon "OrdMap") (TyCon "DepLine")))))) ())
