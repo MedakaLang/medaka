@@ -9,6 +9,9 @@
 
 import test.{Expectation(..), expectEach, expectEqual}
 import driver.package_graph.{
+  DepChange(..),
+  DepEdit(..),
+  DepEditFault(..),
   DepLine(..),
   DepSource(..),
   Facts(..),
@@ -29,11 +32,13 @@ import driver.package_graph.{
   findManifestDir,
   gitCacheEntry,
   guessesName,
+  lastDepsHeader,
   packageNameOf,
   parentSpelling,
   resolveImport,
   rootName,
   rootOverrides,
+  setDependencyLine,
   shadowedBy,
 }
 import fs.{mkdirAll}
@@ -41,7 +46,7 @@ import list.{get, take}
 import string as Str
 import string.{lines}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
-import support.util.{reverseL, sortUniqS}
+import support.util.{joinWith, reverseL, splitNl, sortUniqS}
 import test_process.{withScratchDir}
 
 -- ── the scanner ──────────────────────────────────────────────────────────────
@@ -773,3 +778,272 @@ test "a path line of a package in a cache entry stays inside the entry" =
           (treeOver ["/r", "/p1"] [req "/r" "j" "/p1", req "/p1" "k" "/p2"])),
     ),
   ]
+
+-- ── the one writer of a dependency line ──────────────────────────────────────
+
+json5Git : String
+json5Git =
+  "git+https://example.org/json5.git#0123456789abcdef0123456789abcdef01234567"
+
+-- The `Ok` of an edit: the text, the line written and what changed.
+edited : String -> Int -> DepChange -> Result DepEditFault DepEdit
+edited text line change =
+  Ok DepEdit { deText = text, deLine = line, deChange = change }
+
+-- The edit of [text] that writes `json5` as the git line of the cases.
+setJson5 : String -> Result DepEditFault DepEdit
+setJson5 text = setDependencyLine text "json5" json5Git
+
+-- One row per edit case: the text, the key and value written, and the edit the
+-- rules decide.
+test "a dependency line is written, replaced or refused as the edit rules say" = expectEach
+  [
+    (
+      "e1 no section",
+      expectEqual
+        (edited
+          "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\njson5 = \"\{json5Git}\"\n"
+          6
+          Added)
+        (setJson5 "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"),
+    ),
+    (
+      "e2 no final newline",
+      expectEqual
+        (edited
+          "[package]\nname = \"app\"\n\n[dependencies]\njson5 = \"\{json5Git}\"\n"
+          5
+          Added)
+        (setJson5 "[package]\nname = \"app\""),
+    ),
+    (
+      "e3 empty text",
+      expectEqual
+        (edited "[dependencies]\njson5 = \"\{json5Git}\"\n" 2 Added)
+        (setJson5 ""),
+    ),
+    (
+      "e4 after the section's last key line",
+      expectEqual
+        (edited
+          "[package]\nname = \"app\"\n\n[dependencies]\nparsec = \"../parsec\"  # local\njson5 = \"\{json5Git}\"\n\n# linker\n[foreign-libraries]\nm = \"\"\n"
+          6
+          Added)
+        (setJson5
+          "[package]\nname = \"app\"\n\n[dependencies]\nparsec = \"../parsec\"  # local\n\n# linker\n[foreign-libraries]\nm = \"\"\n"),
+    ),
+    (
+      "e5 empty section with a comment",
+      expectEqual
+        (edited
+          "[package]\nname = \"app\"\n\n[dependencies] # none yet\njson5 = \"\{json5Git}\"\n\n[lint]\ninternal = true\n"
+          5
+          Added)
+        (setJson5
+          "[package]\nname = \"app\"\n\n[dependencies] # none yet\n\n[lint]\ninternal = true\n"),
+    ),
+    (
+      "e6 replaced path keeps spacing and comment",
+      expectEqual
+        (edited
+          "[dependencies]\n  json5   =   \"\{json5Git}\"   # my fork\nparsec = \"../parsec\"\n"
+          2
+          (Replaced "../json5local"))
+        (setJson5
+          "[dependencies]\n  json5   =   \"../json5local\"   # my fork\nparsec = \"../parsec\"\n"),
+    ),
+    (
+      "e7 same value is unchanged",
+      expectEqual
+        (edited "[dependencies]\njson5 = \"\{json5Git}\"\n" 2 Unchanged)
+        (setJson5 "[dependencies]\njson5 = \"\{json5Git}\"\n"),
+    ),
+    (
+      "e8 two lines for the key",
+      expectEqual
+        (Err (DuplicateKey [2, 3]))
+        (setJson5 "[dependencies]\njson5 = \"../a\"\njson5 = \"../b\"\n"),
+    ),
+    (
+      "e9 CRLF lines",
+      expectEqual
+        (edited
+          "[package]\r\nname = \"app\"\r\n\r\n[dependencies]\r\nparsec = \"../parsec\"\r\njson5 = \"\{json5Git}\"\r\n"
+          6
+          Added)
+        (setJson5
+          "[package]\r\nname = \"app\"\r\n\r\n[dependencies]\r\nparsec = \"../parsec\"\r\n"),
+    ),
+    (
+      "e10 the last of two sections",
+      expectEqual
+        (edited
+          "[dependencies]\na = \"../a\"\n\n[package]\nname = \"app\"\n\n[dependencies]\nb = \"../b\"\njson5 = \"\{json5Git}\"\n"
+          9
+          Added)
+        (setJson5
+          "[dependencies]\na = \"../a\"\n\n[package]\nname = \"app\"\n\n[dependencies]\nb = \"../b\"\n"),
+    ),
+    (
+      "e11a spaced header",
+      expectEqual
+        (edited
+          "[ dependencies ]\ny = \"../y\"\njson5 = \"\{json5Git}\"\n"
+          3
+          Added)
+        (setJson5 "[ dependencies ]\ny = \"../y\"\n"),
+    ),
+    (
+      "e11b table header is refused",
+      expectEqual
+        (Err ReaderFault)
+        (setJson5 "[dependencies.extra]\nx = \"../x\"\n"),
+    ),
+    (
+      "e12 unquoted value is replaced",
+      expectEqual
+        (edited
+          "[dependencies]\njson5 = \"\{json5Git}\" # bare\n"
+          2
+          (Replaced "../json5local"))
+        (setJson5 "[dependencies]\njson5 = ../json5local # bare\n"),
+    ),
+    (
+      "e13 a quote in the value",
+      expectEqual
+        (Err BadValue)
+        (setDependencyLine
+          "[dependencies]\n"
+          "json5"
+          "git+https://example.org/a\"b.git#0123456789abcdef0123456789abcdef01234567"),
+    ),
+    (
+      "e14 a dotted key",
+      expectEqual
+        (Err BadKey)
+        (setDependencyLine "[dependencies]\n" "a.b" json5Git),
+    ),
+    (
+      "e15 a comment line after the section",
+      expectEqual
+        (edited
+          "[dependencies]\nparsec = \"../parsec\"\njson5 = \"\{json5Git}\"\n# json5 goes here later\n"
+          3
+          Added)
+        (setJson5
+          "[dependencies]\nparsec = \"../parsec\"\n# json5 goes here later\n"),
+    ),
+    (
+      "e16 another line faulted",
+      expectEqual (Err ReaderFault) (setJson5 "[dependencies]\nbad = '../x'\n"),
+    ),
+    (
+      "e17 the key's own faulted line is replaced",
+      expectEqual
+        (edited
+          "[dependencies]\njson5 = \"\{json5Git}\"\nparsec = \"../parsec\"\n"
+          2
+          (Replaced "'../old'"))
+        (setJson5 "[dependencies]\njson5 = '../old'\nparsec = \"../parsec\"\n"),
+    ),
+  ]
+
+-- A manifest drawn from indices: each index is a section header, a comment, a
+-- blank line or a dependency line for one of three names.
+manifest : List Indices -> String
+manifest raw = Str.concat (map manifestLine raw)
+
+manifestLine : Indices -> String
+manifestLine ix =
+  let name = pick names ix.ixName
+  let dir = pick ["../a", json5Git] ix.ixDir
+  pick
+    [
+      "[dependencies]\n",
+      "[package]\n",
+      "[ dependencies ] # c\n",
+      "# note\n",
+      "\n",
+      "\{name} = \"\{dir}\"\n",
+      "\{name} = \"\{dir}\"  # c\n",
+    ]
+    ix.ixFrom
+
+-- The name and value the edit props write, by index.
+editKey : Int -> String
+editKey n = pick ["json5", "a", "b", "c"] n
+
+editValue : Int -> String
+editValue n = pick ["../a", "../b", json5Git] n
+
+-- The dependency lines the reader reads from [text] for [key].
+linesFor : String -> String -> List DepLine
+linesFor text key = filter (l => l.dlName == key) (depLinesOf None "." text)
+
+-- (name, path) of each dependency line of [text] that is not for [key].
+othersOf : String -> String -> List (String, String)
+othersOf text key =
+  map
+    (l => (l.dlName, l.dlPath))
+    (filter (l => l.dlName /= key) (depLinesOf None "." text))
+
+-- Whether a second edit of [key] to [value] changes nothing after [once].
+editAgain : DepEdit -> String -> String -> Bool
+editAgain once key value = match setDependencyLine once.deText key value
+  Ok twice => twice.deText == once.deText && twice.deChange == Unchanged
+  Err _ => False
+
+-- [text] without its 1-based lines from [a] to [b].
+withoutLines : Int -> Int -> String -> String
+withoutLines a b text = joinWith "\n" (dropRange a b (splitNl text))
+
+-- The lines of [ls] outside the 1-based range from [a] to [b].
+dropRange : Int -> Int -> List String -> List String
+dropRange a b ls = go 1 ls
+  where
+    go _ [] = []
+    go i (l :: rest) =
+      if i >= a && i <= b then go (i + 1) rest else l :: go (i + 1) rest
+
+-- The one line an edit writes reads back as the written value, and a refused
+-- key lists its lines.
+prop "an edit reads back one line for the key holding the written value" (raw : List Indices) (k : Int) (v : Int) =
+  let text = manifest raw
+  let key = editKey k
+  let value = editValue v
+  match setDependencyLine text key value
+    Ok e => map (l => l.dlPath) (linesFor e.deText key) == [value]
+    Err (DuplicateKey ls) => map (l => l.dlLine) (linesFor text key) == ls
+    Err _ => False
+
+-- An edit changes no other dependency line the reader reads.
+prop "an edit leaves every other dependency line as the reader read it" (raw : List Indices) (k : Int) (v : Int) =
+  let text = manifest raw
+  let key = editKey k
+  match setDependencyLine text key (editValue v)
+    Ok e => othersOf text key == othersOf e.deText key
+    Err _ => True
+
+-- Editing twice is editing once: the second edit changes nothing.
+prop "editing twice is editing once" (raw : List Indices) (k : Int) (v : Int) =
+  let key = editKey k
+  let value = editValue v
+  match setDependencyLine (manifest raw) key value
+    Ok once => editAgain once key value
+    Err _ => True
+
+-- Removing the line an added edit wrote, with the header and blank line of a
+-- new section, gives back the text.
+prop "removing the written line gives back the input" (raw : List Indices) (k : Int) (v : Int) =
+  let text = manifest raw
+  match setDependencyLine text (editKey k) (editValue v)
+    Ok e => e.deChange /= Added || undoesAdd text e
+    Err _ => True
+
+-- Whether removing the lines [e] added to [text] gives [text] back: the written
+-- line alone, or with the header and blank line before it for a new section.
+undoesAdd : String -> DepEdit -> Bool
+undoesAdd text e =
+  let first =
+    if isSome (lastDepsHeader (splitNl text)) then e.deLine else e.deLine - 2
+  withoutLines first e.deLine e.deText == text
