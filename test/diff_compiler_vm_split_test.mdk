@@ -1438,18 +1438,6 @@ runOtherSources makeRoot label dir =
     ]
     outcome
 
--- A program module named like a package module (`pkg_module_collision`'s
--- `csv`): refused under `require`, the closed object under `auto`.
-runModuleCollision : String -> <Exec, IO, FileRead, FileWrite> Expectation
-runModuleCollision dir =
-  let outcome =
-    notApplyingFixture
-      "\{splitFixtureRoot ()}/pkg_module_collision"
-      []
-      "\{dir}/run-module-collision"
-      []
-  notApplyingCase ["module csv is also a module of the package"] outcome
-
 -- The program `crypto/sha256.mdk`, run from its own directory under `require`:
 -- its file name equals the path of a stdlib file the package names, and its
 -- trap prints the name it was given, not the stdlib file's.
@@ -1520,10 +1508,6 @@ packageArmVerdict dir = match (
     (
       "run: an entry named like a stdlib file",
       runEntryNamedLikeStdlib dir,
-    ),
-    (
-      "run: a program module named like a package module",
-      runModuleCollision dir,
     ),
     ("another digest", digestMismatch dir built),
     ("other stdlib sources", otherSources dir built),

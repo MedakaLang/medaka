@@ -33,6 +33,7 @@ driver.diagnostic_value
 driver.diagnostics
 driver.loader
 driver.main_autoprint
+driver.package_graph
 driver.parse_diag_adapter
 frontend.ast
 frontend.ast_codec
