@@ -189,9 +189,11 @@ What's in the standard library, what's planned, module-by-module status.
 | [`bytes.md`](stdlib/bytes.md) | bytes | — |
 | [`core.md`](stdlib/core.md) | core | — |
 | [`crypto.hmac.md`](stdlib/crypto.hmac.md) | crypto.hmac | — |
+| [`crypto.sha1.md`](stdlib/crypto.sha1.md) | crypto.sha1 | — |
 | [`crypto.sha256.md`](stdlib/crypto.sha256.md) | crypto.sha256 | — |
 | [`crypto.sha256_fast.md`](stdlib/crypto.sha256_fast.md) | crypto.sha256_fast | — |
 | [`csv.md`](stdlib/csv.md) | csv | — |
+| [`deque.md`](stdlib/deque.md) | deque | — |
 | [`diff.md`](stdlib/diff.md) | diff | — |
 | [`file.md`](stdlib/file.md) | file | — |
 | [`fs.md`](stdlib/fs.md) | fs | — |

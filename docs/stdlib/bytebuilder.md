@@ -142,6 +142,25 @@ emitU64BE v buf
 Appends a `U64` as eight bytes, most significant byte first. The inverse
 of `byteparser.beU64`.
 
+### `emitUvarint`
+
+```
+emitUvarint : U64 -> Builder -> Unit
+emitUvarint v buf
+```
+
+Appends a `U64` as an unsigned LEB128 varint: seven bits per byte, least
+significant group first, with `0x80` set on every byte but the last. The
+encoding is the shortest one, one to ten bytes, and every `U64` has one.
+The inverse of `byteparser.uvarint`.
+
+```medaka
+> let buf = newBuilder () in let _ = emitUvarint 300 buf in debug (buildBytes buf)
+"Bytes \"ac02\""
+> let buf = newBuilder () in let _ = emitUvarint 0 buf in debug (buildBytes buf)
+"Bytes \"00\""
+```
+
 ### `emitU16LE`
 
 ```

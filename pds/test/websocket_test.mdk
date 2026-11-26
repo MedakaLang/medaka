@@ -1,5 +1,4 @@
-{- | Vector-graded tests for `pds/lib/sha1.mdk` and `pds/lib/websocket.mdk`
-   (S-ws-transport, #2608 subscribeRepos inbound surface).
+{- | Vector-graded tests for `stdlib/crypto/sha1.mdk` and `pds/lib/websocket.mdk`.
 
    Every expected value below is EXTERNALLY sourced (G5) and none is captured
    from this implementation:
@@ -36,7 +35,7 @@ import test.{
   pass,
 }
 import u8 as U8
-import lib.sha1.{sha1}
+import crypto.sha1.{sha1}
 import lib.websocket.{
   AssembleEvent(..),
   DecodeResult(..),

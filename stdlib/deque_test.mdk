@@ -1,0 +1,268 @@
+-- Tests for `stdlib/deque.mdk`.
+--
+-- Every operation is checked against a plain list, which is the reference
+-- reading of a deque: the front is the head and the back is the last
+-- element. A generated list of integers drives both through the same
+-- pushes and pops, so the deque reaches many internal splits.
+--
+-- A `prop` compares deques with `eq`, not `==`: under the eval engine a
+-- prop's `==` on a type with its own `Eq` compares the structure, so two
+-- equal deques with different splits would fail there.
+
+import list.{drop, head, init, last, reverse}
+import math.{floorMod}
+import test.{expectAll, expectEqual, expectNone, expectTrue}
+import deque.{
+  Deque,
+  fromList,
+  peekBack,
+  peekFront,
+  popBack,
+  popFront,
+  pushBack,
+  pushFront,
+  size,
+}
+
+-- # The reference reading
+
+-- The operation an integer selects: push back, push front, pop front, pop
+-- back. The integer is also the pushed value.
+opOf : Int -> Int
+opOf n = floorMod n 4
+
+-- Apply one operation to the deque and to the list model.
+stepBoth : (Deque Int, List Int) -> Int -> (Deque Int, List Int)
+stepBoth (d, m) n = match opOf n
+  0 => (pushBack n d, m ++ [n])
+  1 => (pushFront n d, n :: m)
+  2 => match popFront d
+    None => (d, m)
+    Some (_, rest) => (rest, drop 1 m)
+  _ => match popBack d
+    None => (d, m)
+    Some (_, rest) => (rest, optionOr [] (init m))
+
+-- The deque reached by pushing the elements one at a time, at the back or at
+-- the front.
+pushedBack : List Int -> Deque Int
+pushedBack xs = fold (acc x => pushBack x acc) empty xs
+
+pushedFront : List Int -> Deque Int
+pushedFront xs = fold (acc x => pushFront x acc) empty xs
+
+-- The deque and the list reached by a sequence of operations.
+build : List Int -> (Deque Int, List Int)
+build ops = fold stepBoth (fromList [], []) ops
+
+-- The deque and the model agree on every observation.
+agrees : (Deque Int, List Int) -> Bool
+agrees (d, m) =
+  toList d == m
+    && size d == length m
+    && peekFront d == head m
+    && peekBack d == last m
+    && isEmpty d == isEmpty m
+
+-- Every prefix of a sequence leaves the deque and the model in agreement.
+agreesAtEveryStep : List Int -> Bool
+agreesAtEveryStep ops = go (fromList [], []) ops
+  where
+    go state [] = agrees state
+    go state (n :: rest) =
+      let next = stepBoth state n
+      agrees next && go next rest
+
+-- # Fixed cases
+
+test "the empty deque has no ends" = expectAll [
+  expectNone (peekFront (empty : Deque Int)),
+  expectNone (peekBack (empty : Deque Int)),
+  expectNone (map fst (popFront (empty : Deque Int))),
+  expectNone (map fst (popBack (empty : Deque Int))),
+  expectEqual 0 (size (empty : Deque Int)),
+  expectTrue (isEmpty (empty : Deque Int)),
+]
+
+test "a queue pops in the order it was pushed" =
+  let d = pushedBack [1, 2, 3, 4, 5]
+  expectEqual (Some 1) (map fst (popFront d))
+
+test "a stack pops in the reverse of the order it was pushed" =
+  let d = pushedBack [1, 2, 3, 4, 5]
+  expectEqual (Some 5) (map fst (popBack d))
+
+test "popping from the back of a deque built only at the front" =
+  let d = pushedFront [1, 2, 3, 4, 5]
+  expectAll [
+    expectEqual [5, 4, 3, 2, 1] (toList d),
+    expectEqual (Some 1) (map fst (popBack d)),
+    expectEqual (Some [5, 4, 3, 2]) (map (toList << snd) (popBack d)),
+  ]
+
+test "popping an old version again gives the same answer" =
+  let d = fromList [1, 2, 3, 4, 5, 6]
+  expectAll [
+    expectEqual (Some [2, 3, 4, 5, 6]) (map (toList << snd) (popFront d)),
+    expectEqual (Some [2, 3, 4, 5, 6]) (map (toList << snd) (popFront d)),
+    expectEqual (Some [1, 2, 3, 4, 5]) (map (toList << snd) (popBack d)),
+    expectEqual [1, 2, 3, 4, 5, 6] (toList d),
+  ]
+
+test "fold and foldRight both walk front to back" =
+  let d = pushFront 1 (fromList [2, 3])
+  expectAll [
+    expectEqual [1, 2, 3] (fold (acc x => acc ++ [x]) [] d),
+    expectEqual [1, 2, 3] (foldRight (::) [] d),
+  ]
+
+test "map applies the function front to back" =
+  let seen = Ref ([] : List Int)
+  let d = pushFront 1 (fromList [2, 3])
+  let mapped =
+    map
+      (x =>
+        seen := x :: !seen
+        x * 10)
+      d
+  expectAll [
+    expectEqual [3, 2, 1] !seen,
+    expectEqual [10, 20, 30] (toList mapped),
+  ]
+
+test "debug and display render fromList and the elements" = expectAll [
+  expectEqual "fromList [1, 2]" (debug (fromList [1, 2])),
+  expectEqual "fromList [\"a\", \"b\"]" (debug (fromList ["a", "b"])),
+  expectEqual "fromList [a, b]" (display (fromList ["a", "b"])),
+  expectEqual "fromList []" (debug (empty : Deque Int)),
+]
+
+-- Pop `k` elements, taking from the back first and then alternating, and
+-- return them in the order popped.
+drain : Int -> Bool -> Deque Int -> List Int
+drain k fromBack d =
+  if k <= 0 then
+    []
+  else match if fromBack then popBack d else popFront d
+    None => []
+    Some (x, rest) => x :: drain (k - 1) (not fromBack) rest
+
+-- The list model of the same alternation.
+alternate : Bool -> List Int -> List Int
+alternate fromBack xs = match if fromBack then last xs else head xs
+  None => []
+  Some x =>
+    x
+      :: alternate (not fromBack) (if fromBack then
+        optionOr [] (init xs)
+      else
+        drop 1 xs)
+
+test "alternating popBack and popFront over a thousand elements matches the list" =
+  let xs = [1..=1000]
+  let popped = drain 1000 True (fromList xs)
+  expectAll [
+    expectEqual 1000 (length popped),
+    expectEqual (alternate True xs) popped,
+  ]
+
+-- Pop every element, front first or back first, returning them in the order
+-- popped.
+drainAll : Bool -> Deque Int -> List Int
+drainAll fromBack d = match if fromBack then popBack d else popFront d
+  None => []
+  Some (x, rest) => x :: drainAll fromBack rest
+
+test "draining a long one-sided build from either end matches the list" =
+  let xs = [1..=300]
+  let atBack = pushedBack xs
+  let atFront = pushedFront xs
+  expectAll [
+    expectEqual xs (drainAll False atBack),
+    expectEqual (reverse xs) (drainAll True atBack),
+    expectEqual (reverse xs) (drainAll False atFront),
+    expectEqual xs (drainAll True atFront),
+  ]
+
+-- # Properties
+
+prop "a sequence of pushes and pops agrees with the list model at every step" (ops : List Int) =
+  agreesAtEveryStep ops
+
+prop "pushBack agrees with appending to a list" (ops : List Int) (x : Int) =
+  let (d, m) = build ops
+  agrees (pushBack x d, m ++ [x])
+
+prop "pushFront agrees with consing onto a list" (ops : List Int) (x : Int) =
+  let (d, m) = build ops
+  agrees (pushFront x d, x :: m)
+
+prop "popFront agrees with the head and tail of a list" (ops : List Int) =
+  let (d, m) = build ops
+  match popFront d
+    None => isEmpty m
+    Some (x, rest) => Some x == head m && agrees (rest, drop 1 m)
+
+prop "popBack agrees with the last and init of a list" (ops : List Int) =
+  let (d, m) = build ops
+  match popBack d
+    None => isEmpty m
+    Some (x, rest) => Some x == last m && agrees (rest, optionOr [] (init m))
+
+prop "peekFront and peekBack agree with the ends of a list" (ops : List Int) =
+  let (d, m) = build ops
+  peekFront d == head m && peekBack d == last m
+
+prop "size is the length of the elements" (ops : List Int) =
+  let (d, _) = build ops
+  size d == length (toList d) && length d == size d
+
+prop "fromList keeps the elements in order" (xs : List Int) =
+  let d = fromList xs
+  toList d == xs && size d == length xs
+
+prop "a deque equals the deque of its elements however it was built" (ops : List Int) =
+  let (d, m) = build ops
+  eq d (fromList m)
+
+prop "pushes at the back, pushes at the front and fromList build equal deques" (xs : List Int) =
+  let atBack = pushedBack xs
+  let atFront = foldRight (x acc => pushFront x acc) empty xs
+  eq atBack (fromList xs) && eq atFront (fromList xs) && eq atBack atFront
+
+prop "deques with different elements are not equal" (xs : List Int) (x : Int) =
+  not (eq (fromList xs) (pushBack x (fromList xs)))
+
+prop "map agrees with mapping over a list" (ops : List Int) =
+  let (d, m) = build ops
+  toList (map (+ 1) d) == map (+ 1) m
+
+prop "fold and foldRight agree with the list" (ops : List Int) =
+  let (d, m) = build ops
+  fold (acc x => acc ++ [x]) [] d == m && foldRight (::) [] d == m
+
+prop "append is associative" (a : List Int) (b : List Int) (c : List Int) =
+  let (da, _) = build a
+  let (db, _) = build b
+  let (dc, _) = build c
+  eq (append (append da db) dc) (append da (append db dc))
+
+prop "append puts the first deque's elements before the second's" (a : List Int) (b : List Int) =
+  let (da, ma) = build a
+  let (db, mb) = build b
+  agrees (append da db, ma ++ mb)
+
+prop "empty is an identity for append" (ops : List Int) =
+  let (d, _) = build ops
+  eq (append empty d) d && eq (append d empty) d
+
+prop "debug and display render the elements as fromList" (xs : List Int) =
+  debug (fromList xs) == "fromList \{debug xs}"
+    && display (fromList xs) == "fromList \{display xs}"
+
+prop "draining a deque from either end reads the list in either direction" (xs : List Int) =
+  let atBack = pushedBack xs
+  drainAll False atBack == xs
+    && drainAll True atBack == reverse xs
+    && drainAll False (fromList xs) == xs
+    && drainAll True (fromList xs) == reverse xs
