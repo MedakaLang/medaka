@@ -222,6 +222,33 @@ test "a dependency line the reader cannot mean is a fault at its line" = expectE
           "[dependencies]\njson-5 = \"../a\"\n5json = \"../b\"\n_ = \"../c\"\n= \"../d\"\n"),
     ),
     (
+      "top-level key",
+      expectEqual
+        [
+          ("json5", BadSource OtherSpelling, 1),
+          ("dependencies", BadSource OtherSpelling, 2),
+        ]
+        (formsOf
+          "dependencies . json5 = \"../json5\"\ndependencies = { json5 = \"../json5\" }\n[package]\nname = \"p\"\n"),
+    ),
+    (
+      "array of tables and quoted header",
+      expectEqual
+        [
+          ("dependencies", BadSource OtherSpelling, 2),
+          ("dependencies", BadSource OtherSpelling, 4),
+        ]
+        (formsOf
+          "[package]\n[[dependencies]]\njson5 = \"../json5\"\n['dependencies']\n"),
+    ),
+    (
+      "not the dependencies",
+      expectEqual
+        []
+        (formsOf
+          "dependencies_note = \"x\"\n[package]\ndependencies = \"x\"\n[[dependencies_x]]\n[dependenciesx]\nk = \"v\"\n"),
+    ),
+    (
       "identifiers",
       expectEqual
         [

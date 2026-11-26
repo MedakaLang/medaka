@@ -41,7 +41,8 @@ fetchProject stdlibDir target = match statFile target
     ePutStrLn "medaka fetch: \{target}: no such file or directory"
     1
   Ok (_, isDir, _, _) =>
-    let entry = if isDir then "\{target}/medaka.toml" else target
+    let path = canonicalizePath target
+    let entry = if isDir then "\{path}/medaka.toml" else path
     rounds entry (targetSearchRoots stdlibDir entry)
 
 -- Read the graph, fetch what it lacks, and read it again until it lacks
@@ -142,9 +143,23 @@ fetchLine l = match (l.dlSource, packageCacheRoot ())
 -- again; an empty directory in its place is replaced.
 prepare : String -> String -> String -> String -> <IO> Result String Bool
 prepare pkg url commit entry = do
-  run "mkdir" ["-p", "--", dirOf entry]
+  run "mkdir" ["-p", "--", pkg]
   out <- run "mktemp" ["-d", "\{pkg}/.fetch@XXXXXXXX"]
-  inScratch (trimAscii out) url commit entry
+  tidyRepoDir entry (inScratch (trimAscii out) url commit entry)
+
+-- [result] of a fetch of [entry], and when it failed the directory of its
+-- repository removed if it holds nothing, so that a failure leaves no debris in
+-- the cache.  `rmdir` refuses a directory that holds an entry.
+tidyRepoDir : String -> Result String Bool -> <IO> Result String Bool
+tidyRepoDir entry (Err why) =
+  removeEmpty (dirOf entry)
+  Err why
+tidyRepoDir _ done = done
+
+removeEmpty : String -> <IO> Unit
+removeEmpty dir = match run "rmdir" ["--", dir]
+  Ok _ => ()
+  Err _ => ()
 
 -- Make the entry in [scratch] and put it in place, and leave nothing of
 -- [scratch] behind.  Its name holds a character that a cache entry's
@@ -180,10 +195,26 @@ place scratch entry = do
   run "chmod" ["755", "--", scratch]
   placeAt scratch entry
 
+-- The repository's directory is made at the rename and again at the retry,
+-- because another fetch of the same repository that failed removes it when it
+-- is empty, which can be between the two.
 placeAt : String -> String -> <IO> Result String Bool
-placeAt scratch entry = match rename scratch entry
-  Ok _ => Ok True
-  Err why => if entryFetched entry then Ok False else Err why
+placeAt scratch entry = go 2
+  where
+    go attempts = match renameInto scratch entry
+      Ok _ => Ok True
+      Err why =>
+        if entryFetched entry then
+          Ok False
+        else if attempts > 1 then
+          go (attempts - 1)
+        else
+          Err why
+
+renameInto : String -> String -> <IO> Result String Unit
+renameInto scratch entry = do
+  run "mkdir" ["-p", "--", dirOf entry]
+  rename scratch entry
 
 -- The tree of [commit] of [url] in [dir], and no `.git`.  The commit may be one
 -- that no branch points at, which a server may refuse to send by itself; then
@@ -215,7 +246,8 @@ fetchEverything dir url =
 
 -- A `git` run in [dir]: its standard output, or why it failed.  The
 -- environment names no repository and no prompt; the configuration allows
--- three transports and runs no hook.
+-- three transports, runs no hook, and checks a committed symlink out as a file
+-- holding its target, so that an entry holds nothing that points outside it.
 git : String -> List String -> <IO> Result String String
 git dir args = run "env" (gitEnv ++ ["git", "-C", dir] ++ gitConfig ++ args)
 
@@ -249,4 +281,6 @@ gitConfig = [
   "core.hooksPath=/dev/null",
   "-c",
   "submodule.recurse=false",
+  "-c",
+  "core.symlinks=false",
 ]

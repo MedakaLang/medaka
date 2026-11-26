@@ -192,7 +192,7 @@ Each of these is a later addition, not a redesign.
 ## 8. Order of work
 
 Status: step 1 landed in MR !17, sprint `packages-one-name-one-root`; what it enforces and leaves open (the key equal to the package name, a required manifest, one reader) is in `docs/spec/MANIFEST.md`.
-Status: step 2: sprint packages-git-sources, MR !<N>; git sources, the cache and `medaka fetch` are in `docs/spec/MANIFEST.md`. The key equal to the package name (PK3) and a required manifest (P1) are still not enforced.
+Status: step 2: sprint packages-git-sources, MR !30; git sources, the cache and `medaka fetch` are in `docs/spec/MANIFEST.md`. The key equal to the package name (PK3) and a required manifest (P1) are still not enforced.
 
 1. **Make path dependencies obey P2 to P4.** This closes #5351 (same dependency name at
    two paths), #5341 (dependency name takes over a namespace), #5352 (undeclared
