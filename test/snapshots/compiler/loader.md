@@ -2212,8 +2212,7 @@ finishLoad (Err e) = Err e
 -- A load's result without its notes: what every loader that prints none returns.
 withoutNotes : Result LoadError (List (String, String, List Decl), List OverrideNote) ->
   Result LoadError (List (String, String, List Decl))
-withoutNotes (Ok (mods, _)) = Ok mods
-withoutNotes (Err e) = Err e
+withoutNotes = map fst
 
 -- Load a root file + transitive deps, dependency-first, with an unsaved-buffer
 -- override and FILE PATHS in the result, returning `(mod_id, file_path, prog)`
@@ -2227,8 +2226,9 @@ loadProgramFilesE : (String -> Option String) ->
   <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesE read entry roots =
   stageBump "load.plain"
-  withoutNotes
-    (finishLoad (walkFromEntry (_ src => parseResult src) read entry roots))
+  walkFromEntry (_ src => parseResult src) read entry roots
+    |> finishLoad
+    |> withoutNotes
 
 -- Like loadProgramFilesE but parses every module with `parseLocatedResult`, so the
 -- resulting decls carry REAL ELoc spans (B.10.2b) — the LSP project path uses
@@ -2816,10 +2816,9 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "finishLoad" ((PCon "Ok" (PTuple PWild (PVar "acc") (PVar "notes")))) (EBlock (DoLet false false PWild (EApp (EVar "settleLoad") (EVar "acc"))) (DoExpr (EApp (EVar "Ok") (ETuple (EVar "acc") (EVar "notes"))))))
 (DFunDef false "finishLoad" ((PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EVar "e")))
 (DTypeSig false "withoutNotes" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))) (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "withoutNotes" ((PCon "Ok" (PTuple (PVar "mods") PWild))) (EApp (EVar "Ok") (EVar "mods")))
-(DFunDef false "withoutNotes" ((PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EVar "e")))
+(DFunDef false "withoutNotes" () (EApp (EVar "map") (EVar "fst")))
 (DTypeSig true "loadProgramFilesE" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
-(DFunDef false "loadProgramFilesE" ((PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.plain")))) (DoExpr (EApp (EVar "withoutNotes") (EApp (EVar "finishLoad") (EApp (EApp (EApp (EApp (EVar "walkFromEntry") (ELam (PWild (PVar "src")) (EApp (EVar "parseResult") (EVar "src")))) (EVar "read")) (EVar "entry")) (EVar "roots")))))))
+(DFunDef false "loadProgramFilesE" ((PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.plain")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EApp (EApp (EVar "walkFromEntry") (ELam (PWild (PVar "src")) (EApp (EVar "parseResult") (EVar "src")))) (EVar "read")) (EVar "entry")) (EVar "roots")) (EVar "finishLoad")) (EVar "withoutNotes")))))
 (DTypeSig true "loadProgramFilesLocatedE" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
 (DFunDef false "loadProgramFilesLocatedE" ((PVar "read") (PVar "entry") (PVar "roots")) (EApp (EVar "withoutNotes") (EApp (EApp (EApp (EVar "loadProgramFilesLocatedNotesE") (EVar "read")) (EVar "entry")) (EVar "roots"))))
 (DTypeSig true "loadProgramFilesLocatedNotesE" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))))))))
@@ -3278,10 +3277,9 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "finishLoad" ((PCon "Ok" (PTuple PWild (PVar "acc") (PVar "notes")))) (EBlock (DoLet false false PWild (EApp (EVar "settleLoad") (EVar "acc"))) (DoExpr (EApp (EVar "Ok") (ETuple (EVar "acc") (EVar "notes"))))))
 (DFunDef false "finishLoad" ((PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EVar "e")))
 (DTypeSig false "withoutNotes" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))) (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "withoutNotes" ((PCon "Ok" (PTuple (PVar "mods") PWild))) (EApp (EVar "Ok") (EVar "mods")))
-(DFunDef false "withoutNotes" ((PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EVar "e")))
+(DFunDef false "withoutNotes" () (EApp (EMethodRef "map") (EVar "fst")))
 (DTypeSig true "loadProgramFilesE" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
-(DFunDef false "loadProgramFilesE" ((PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.plain")))) (DoExpr (EApp (EVar "withoutNotes") (EApp (EVar "finishLoad") (EApp (EApp (EApp (EApp (EVar "walkFromEntry") (ELam (PWild (PVar "src")) (EApp (EVar "parseResult") (EVar "src")))) (EVar "read")) (EVar "entry")) (EVar "roots")))))))
+(DFunDef false "loadProgramFilesE" ((PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.plain")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EApp (EApp (EVar "walkFromEntry") (ELam (PWild (PVar "src")) (EApp (EVar "parseResult") (EVar "src")))) (EVar "read")) (EVar "entry")) (EVar "roots")) (EVar "finishLoad")) (EVar "withoutNotes")))))
 (DTypeSig true "loadProgramFilesLocatedE" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
 (DFunDef false "loadProgramFilesLocatedE" ((PVar "read") (PVar "entry") (PVar "roots")) (EApp (EVar "withoutNotes") (EApp (EApp (EApp (EVar "loadProgramFilesLocatedNotesE") (EVar "read")) (EVar "entry")) (EVar "roots"))))
 (DTypeSig true "loadProgramFilesLocatedNotesE" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))))))))

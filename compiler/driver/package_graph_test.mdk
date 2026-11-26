@@ -506,9 +506,10 @@ faultsBesidesFetch : Facts -> List String
 faultsBesidesFetch facts = match decide facts
   Ok _ => []
   Err errs =>
-    filter
-      (k => not (Str.startsWith "unfetched " k))
-      (sortUniqS (map faultKey errs))
+    errs
+      |> map faultKey
+      |> sortUniqS
+      |> filter (k => not (Str.startsWith "unfetched " k))
 
 -- Fetching changes only whether a git line is reported not fetched: a two-roots
 -- fault between commits is found before either is fetched.

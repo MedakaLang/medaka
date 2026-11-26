@@ -1,5 +1,5 @@
 # META
-source_lines=3459
+source_lines=3456
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -1655,10 +1655,7 @@ addNoteTriple n triples =
 -- The notes on stderr, each as the line it is.
 export
 emitOverrideNotes : List OverrideNote -> <IO> Unit
-emitOverrideNotes [] = ()
-emitOverrideNotes (n :: rest) =
-  ePutStrLn n.onText
-  emitOverrideNotes rest
+emitOverrideNotes notes = each (n => ePutStrLn n.onText) notes
 
 -- Whether resolve rejected any module of a bucketed graph.
 bucketsResolveRejected : List (String, List Diag) -> Bool
@@ -3716,8 +3713,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DTypeSig false "addNoteTriple" (TyFun (TyCon "OverrideNote") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "addNoteTriple" ((PVar "n") (PVar "triples")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "f") PWild PWild)) (EBinOp "==" (EVar "f") (EFieldAccess (EVar "n") "onFile")))) (EVar "triples")) (EApp (EApp (EApp (EVar "cjFoldIntoFile") (EFieldAccess (EVar "n") "onFile")) (EListLit (EApp (EVar "overrideDiag") (EVar "n")))) (EVar "triples")) (EBinOp "++" (EVar "triples") (EListLit (ETuple (EFieldAccess (EVar "n") "onFile") (ELit (LString "")) (EListLit (EApp (EVar "overrideDiag") (EVar "n"))))))))
 (DTypeSig true "emitOverrideNotes" (TyFun (TyApp (TyCon "List") (TyCon "OverrideNote")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "emitOverrideNotes" ((PList)) (ELit LUnit))
-(DFunDef false "emitOverrideNotes" ((PCons (PVar "n") (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EFieldAccess (EVar "n") "onText"))) (DoExpr (EApp (EVar "emitOverrideNotes") (EVar "rest")))))
+(DFunDef false "emitOverrideNotes" ((PVar "notes")) (EApp (EApp (EVar "each") (ELam ((PVar "n")) (EApp (EVar "ePutStrLn") (EFieldAccess (EVar "n") "onText")))) (EVar "notes")))
 (DTypeSig false "bucketsResolveRejected" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Bool")))
 (DFunDef false "bucketsResolveRejected" ((PVar "buckets")) (EApp (EApp (EVar "anyList") (ELam ((PVar "b")) (EApp (EVar "resolveRejected") (EApp (EVar "snd") (EVar "b"))))) (EVar "buckets")))
 (DTypeSig true "projectEntrySchemes" (TyFun (TyCon "ProjectLoad") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))))
@@ -4295,8 +4291,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DTypeSig false "addNoteTriple" (TyFun (TyCon "OverrideNote") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "addNoteTriple" ((PVar "n") (PVar "triples")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "f") PWild PWild)) (EBinOp "==" (EVar "f") (EFieldAccess (EVar "n") "onFile")))) (EVar "triples")) (EApp (EApp (EApp (EVar "cjFoldIntoFile") (EFieldAccess (EVar "n") "onFile")) (EListLit (EApp (EVar "overrideDiag") (EVar "n")))) (EVar "triples")) (EBinOp "++" (EVar "triples") (EListLit (ETuple (EFieldAccess (EVar "n") "onFile") (ELit (LString "")) (EListLit (EApp (EVar "overrideDiag") (EVar "n"))))))))
 (DTypeSig true "emitOverrideNotes" (TyFun (TyApp (TyCon "List") (TyCon "OverrideNote")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "emitOverrideNotes" ((PList)) (ELit LUnit))
-(DFunDef false "emitOverrideNotes" ((PCons (PVar "n") (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EFieldAccess (EVar "n") "onText"))) (DoExpr (EApp (EVar "emitOverrideNotes") (EVar "rest")))))
+(DFunDef false "emitOverrideNotes" ((PVar "notes")) (EApp (EApp (EVar "each") (ELam ((PVar "n")) (EApp (EVar "ePutStrLn") (EFieldAccess (EVar "n") "onText")))) (EVar "notes")))
 (DTypeSig false "bucketsResolveRejected" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Bool")))
 (DFunDef false "bucketsResolveRejected" ((PVar "buckets")) (EApp (EApp (EVar "anyList") (ELam ((PVar "b")) (EApp (EVar "resolveRejected") (EApp (EVar "snd") (EVar "b"))))) (EVar "buckets")))
 (DTypeSig true "projectEntrySchemes" (TyFun (TyCon "ProjectLoad") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))))

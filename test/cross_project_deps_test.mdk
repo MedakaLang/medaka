@@ -280,9 +280,7 @@ runMedakaWith : List String ->
   <Exec, IO> Result String (Int, String)
 runMedakaWith [] args = runMedaka args
 runMedakaWith env args =
-  map
-    ((code, out, err) => (code, out ++ err))
-    (boundedVerb "env" (env ++ [medakaBin ()] ++ args))
+  map ((code, out, err) => (code, out ++ err)) (runSplit env args)
 
 -- [grade] of the output of `medaka [args]` (shown as [shown]), run with the
 -- variables [env], when it exits 1; another exit code, or a spawn that fails,
@@ -295,11 +293,15 @@ exitsOne : List String ->
 exitsOne env shown args grade = match runMedakaWith env args
   Err e => fail "could not run `medaka \{shown}`: \{e}"
   Ok (code, out) =>
-    if code /= 1 then
-      fail
-        "medaka \{shown}: expected exit 1, got \{intToString code}: \{debug out}"
-    else
-      grade out
+    if code /= 1 then exitFailure 1 shown code out else grade out
+
+-- The failure of `medaka [shown]` exiting [code], not [wanted], with [output].
+-- Each caller compares the code itself: the gate registry's grading check
+-- looks for the comparison in the function that holds the spawn's result.
+exitFailure : Int -> String -> Int -> String -> Expectation
+exitFailure wanted shown code output =
+  fail
+    "medaka \{shown}: expected exit \{intToString wanted}, got \{intToString code}: \{debug output}"
 
 rejectsOn : List String ->
   List String ->
@@ -663,11 +665,7 @@ exitsZero : List String ->
 exitsZero env shown args grade = match runSplit env args
   Err e => fail "could not run `medaka \{shown}`: \{e}"
   Ok (code, out, err) =>
-    if code /= 0 then
-      fail
-        "medaka \{shown}: expected exit 0, got \{intToString code}: \{debug (out ++ err)}"
-    else
-      grade out err
+    if code /= 0 then exitFailure 0 shown code (out ++ err) else grade out err
 
 -- `medaka build [entry]` prints [note] and nothing else on stderr, and the
 -- binary it makes prints [expected] and nothing on stderr.
@@ -1221,18 +1219,21 @@ networked call =
 
 -- `program [args]`'s standard output, or why it failed.
 spawnOut : String -> List String -> <Exec> Result String String
-spawnOut program args = match boundedVerb program args
-  Err e => Err e
-  Ok (0, out, _) => Ok out
-  Ok (code, _, err) => Err "\{program} exited \{intToString code}: \{err}"
+spawnOut program args = do
+  (code, out, err) <- boundedVerb program args
+  if code == 0 then
+    Ok out
+  else
+    Err "\{program} exited \{intToString code}: \{err}"
 
 -- `git [args]` in the repository [dir]: its standard output without
 -- surrounding whitespace, or why it failed.
 gitIn : String -> List String -> <Exec, IO> Result String String
-gitIn dir args = match boundedVerb "git" (gitConfigArgs dir ++ args)
-  Err e => Err e
-  Ok (0, out, _) => Ok (trim out)
-  Ok (code, _, err) =>
+gitIn dir args = do
+  (code, out, err) <- boundedVerb "git" (gitConfigArgs dir ++ args)
+  if code == 0 then
+    Ok (trim out)
+  else
     Err "git \{unwords args} exited \{intToString code}: \{err}"
 
 gitConfigArgs : String -> List String
@@ -1253,13 +1254,7 @@ gitConfigArgs dir = [
 putFiles : String -> List (String, String) -> <Exec, IO> Result String Unit
 putFiles dir files = do
   _ <- spawnOut "mkdir" ["-p", dir]
-  writeAll dir files
-
-writeAll : String -> List (String, String) -> <IO> Result String Unit
-writeAll _ [] = Ok ()
-writeAll dir ((name, text) :: rest) = do
-  _ <- writeFile "\{dir}/\{name}" text
-  writeAll dir rest
+  forEach ((name, text) => writeFile "\{dir}/\{name}" text) files
 
 -- Commits [files] to the repository at [dir], made if need be; its new commit.
 commitFiles : String -> List (String, String) -> <Exec, IO> Result String String
@@ -1293,7 +1288,10 @@ packageFiles name core deps = [
 
 -- A `core` that exports `hello`, the text [value].
 helloCore : String -> String
-helloCore value = "export\nhello : String\nhello = \"\{value}\"\n"
+helloCore value = """export
+hello : String
+hello = "\{value}"
+"""
 
 -- A repository `json5` at [dir]/json5 whose `hello` is [value]; its commit.
 json5At : String -> String -> <Exec, IO> Result String String
@@ -1344,8 +1342,7 @@ fetchGrades env args wanted needles = match runMedakaWith env ("fetch" :: args)
   Err e => fail "could not run `medaka fetch`: \{e}"
   Ok (code, out) =>
     if code /= wanted then
-      fail
-        "medaka fetch \{unwords args}: expected exit \{intToString wanted}, got \{intToString code}: \{debug out}"
+      exitFailure wanted "fetch \{unwords args}" code out
     else
       labelFail "fetch" (expectTextContainsAll needles out)
 
@@ -1381,7 +1378,7 @@ callsIn log = match readFile log
 
 -- How many of the logged calls are a `fetch`.
 fetchCalls : String -> <IO> Int
-fetchCalls log = length (filter (contains " fetch ") (callsIn log))
+fetchCalls log = count (contains " fetch ") (callsIn log)
 
 -- A repository `json5` at [dir]/json5 that holds `old-value` at its first
 -- commit and `new-value` at its second: both commits.
@@ -1420,7 +1417,12 @@ test "fetch: a fetched package's own git dependency is fetched in turn" = withSc
     let cache = "\{dir}/cache"
     let env = fetchEnv cache
     let outer =
-      "import inner.core as I\n\nexport\nhello : String\nhello = \"json5 over \" ++ I.hello\n"
+      """import inner.core as I
+
+export
+hello : String
+hello = "json5 over " ++ I.hello
+"""
     needs (commitFiles
       "\{dir}/inner"
       (packageFiles
@@ -1967,15 +1969,16 @@ test "fetch: a relative cache directory is read from the working directory" = wi
               (fileExists "\{dir}/relcache/pkg/json5/\{c}/core.mdk")),
           labelFail
             "check"
-            (exitsZeroText (inDirWith dir ["check", "app/main.mdk"])),
+            (exitsZeroText
+              "check app/main.mdk"
+              (inDirWith dir ["check", "app/main.mdk"])),
         ])))
 
 -- A spawn's exit code is 0.
-exitsZeroText : Result String (Int, String, String) -> Expectation
-exitsZeroText (Err e) = fail e
-exitsZeroText (Ok (0, _, _)) = pass
-exitsZeroText (Ok (code, out, err)) =
-  fail "exited \{intToString code}: \{debug (out ++ err)}"
+exitsZeroText : String -> Result String (Int, String, String) -> Expectation
+exitsZeroText _ (Err e) = fail e
+exitsZeroText shown (Ok (code, out, err)) =
+  if code /= 0 then exitFailure 0 shown code (out ++ err) else pass
 
 -- The repository `json5` has a submodule `libsub`; its commit.
 withSubmodule : String -> <Exec, IO> Result String String
