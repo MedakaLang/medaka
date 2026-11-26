@@ -222,6 +222,244 @@ scanDeps cache dir manifest srcLines = go Top 1 srcLines
         depLine (bareKey k) written (sourceOf k (rawValAfterEq t) written)
           :: go section (n + 1) rest
 
+-- What `setDependencyLine` did: the new text, the line written (1-based) and
+-- how that line changed.
+public export data DepEdit = DepEdit {
+  deText : String,
+  deLine : Int,
+  deChange : DepChange,
+} deriving (Eq, Debug)
+
+-- How the written line changed: a new line; a line whose old value, as
+-- `depValue` reads it, is replaced; or a line already holding the value.
+public export data DepChange =
+  | Added
+  | Replaced String
+  | Unchanged
+  deriving (Eq, Debug)
+
+-- Why nothing is written: the key has two or more lines (their line numbers);
+-- the value holds a quote, a backslash or a control character; the key is not
+-- one import segment; or the reader refuses the manifest's dependency lines.
+public export data DepEditFault =
+  | DuplicateKey (List Int)
+  | BadValue
+  | BadKey
+  | ReaderFault
+  deriving (Eq, Debug)
+
+-- Writes `key = "value"` into the manifest text [text], the one writer of a
+-- `[dependencies]` line.  The section is the one `scanDeps` opens, and the
+-- reader reads the result as one line for [key] holding [value].  A line of
+-- [key] whose value the reader faults is replaced; any other fault the reader
+-- finds in the manifest's dependency lines refuses the edit, so the editor never
+-- writes into a manifest the reader would reject.
+export
+setDependencyLine : String -> String -> String -> Result DepEditFault DepEdit
+setDependencyLine text key value
+  | not (isName key) = Err BadKey
+  | badValue value = Err BadValue
+  | otherwise = editDependency text key value
+
+-- A value a line can hold between its quotes: no `"`, no backslash, and no
+-- control character.
+badValue : String -> Bool
+badValue value =
+  Str.contains "\"" value
+    || Str.contains "\\" value
+    || any (c => charCode c < 32 || charCode c == 127) (Str.toChars value)
+
+editDependency : String -> String -> String -> Result DepEditFault DepEdit
+editDependency text key value =
+  let body = withoutBom text
+  let bom = optionOr "" (Str.stripSuffix body text)
+  let deps = depLinesOf None "." body
+  let mine = filter (d => d.dlName == key) deps
+  if any (refusesEdit key) deps then
+    Err ReaderFault
+  else match mine
+    [] => Ok (insertDependency bom body deps key value)
+    [d] => Ok (replaceValue bom text body value d)
+    _ => Err (DuplicateKey (map (d => d.dlLine) mine))
+
+-- Whether the reader refuses [d] for an edit of [key]: a table-form, quoted,
+-- top-level or no-`=` fault, or any fault on a line for another name.  A fault
+-- on a line for [key] is not a refusal, because that line's value is replaced.
+refusesEdit : String -> DepLine -> Bool
+refusesEdit key d = match d.dlSource
+  BadSource TableHeader => True
+  BadSource OtherSpelling => True
+  BadSource (QuotedName _) => True
+  BadSource NoEquals => True
+  BadSource _ => d.dlName /= key
+  _ => False
+
+-- The manifest with [d]'s line holding [value].  A line already holding [value]
+-- as a readable source is left as it is.
+replaceValue : String -> String -> String -> String -> DepLine -> DepEdit
+replaceValue bom text body value d =
+  if isGoodSource d.dlSource && d.dlPath == value then
+    DepEdit { deText = text, deLine = d.dlLine, deChange = Unchanged }
+  else
+    DepEdit {
+      deText =
+        bom
+          ++ joinWith "\n" (mapLine d.dlLine (writeValue value) (splitNl body)),
+      deLine = d.dlLine,
+      deChange = Replaced d.dlPath,
+    }
+
+isGoodSource : DepSource -> Bool
+isGoodSource (BadSource _) = False
+isGoodSource _ = True
+
+-- `key = "value"` as a new line where [key] has none: after the last line of
+-- the last `[dependencies]` section (its header when it holds no line), or else
+-- a new section at the end of the text.
+insertDependency : String ->
+  String ->
+  List DepLine ->
+  String ->
+  String ->
+  DepEdit
+insertDependency bom body deps key value =
+  let line = "\{key} = \"\{value}\""
+  match lastDepsHeader (splitNl body)
+    Some h => insertInSection bom body deps h line
+    None => newSection bom body line
+
+insertInSection : String -> String -> List DepLine -> Int -> String -> DepEdit
+insertInSection bom body deps h line =
+  let eol = eolOf body
+  let ls = splitNl body
+  let stop = nextHeaderAfter h ls
+  let after = lastKeyLine h stop deps
+  let whole =
+    if after == length ls && not (endsNl body) then body ++ eol else body
+  DepEdit {
+    deText =
+      bom
+        ++ joinWith "\n" (insertAfter after (line ++ crOf eol) (splitNl whole)),
+    deLine = after + 1,
+    deChange = Added,
+  }
+
+-- A new `[dependencies]` section at the end of [body]: a blank line between it
+-- and a non-empty text, and the text's final line ended first when it lacks one.
+newSection : String -> String -> String -> DepEdit
+newSection bom body line =
+  let eol = eolOf body
+  let whole = if body == "" || endsNl body then body else body ++ eol
+  let blank = if body == "" then "" else eol
+  DepEdit {
+    deText = "\{bom}\{whole}\{blank}[dependencies]\{eol}\{line}\{eol}",
+    deLine = if body == "" then 2 else length (splitNl whole) + 2,
+    deChange = Added,
+  }
+
+-- The 1-based number of the last `[dependencies]` header of [ls], if it has one.
+lastDepsHeader : List String -> Option Int
+lastDepsHeader ls = go 1 None ls
+  where
+    go _ found [] = found
+    go n found (l :: rest) =
+      let code = codeOf l
+      go
+        (n + 1)
+        (if startsWith "[" code && isDepsHeader code then Some n else found)
+        rest
+
+isDepsHeader : String -> Bool
+isDepsHeader code = match headerOf code
+  DepsHeader => True
+  _ => False
+
+-- The 1-based number of the first line after [h] whose code opens a section,
+-- or 0 when none does.
+nextHeaderAfter : Int -> List String -> Int
+nextHeaderAfter h ls = go 1 ls
+  where
+    go _ [] = 0
+    go n (l :: rest) =
+      if n > h && startsWith "[" (codeOf l) then n else go (n + 1) rest
+
+-- The line of the last dependency line of the section that opens at [h] and
+-- ends before [stop] (0: it does not end), or [h] when the section has none.
+lastKeyLine : Int -> Int -> List DepLine -> Int
+lastKeyLine h stop deps = go h deps
+  where
+    go acc [] = acc
+    go acc (d :: rest) =
+      go
+        (if d.dlLine > h && (stop == 0 || d.dlLine < stop) then
+          d.dlLine
+        else
+          acc)
+        rest
+
+-- [ls] with [new] after its 1-based line [k].
+insertAfter : Int -> String -> List String -> List String
+insertAfter k new ls = go 1 ls
+  where
+    go _ [] = []
+    go i (l :: rest) = if i == k then l :: new :: rest else l :: go (i + 1) rest
+
+-- [ls] with its 1-based line [n] replaced by [f] applied to that line.
+mapLine : Int -> (String -> String) -> List String -> List String
+mapLine n f ls = go 1 ls
+  where
+    go _ [] = []
+    go i (l :: rest) = (if i == n then f l else l) :: go (i + 1) rest
+
+-- [line] with the value token after its `=` written as `"value"`.  The token is
+-- what `depValue` reads; the indentation, key, spacing and comment stay.
+writeValue : String -> String -> String
+writeValue value line = match stringIndexOf "=" line
+  None => line
+  Some i =>
+    let rest = stringSlice (i + 1) (stringLength line) line
+    let lead = stringSlice 0 (leadingBlanks rest) rest
+    let after = stringSlice (stringLength lead) (stringLength rest) rest
+    let token = valueToken after
+    "\{stringSlice 0 (i + 1) line}\{lead}\"\{value}\"\{stringSlice (stringLength token) (stringLength after) after}"
+
+-- The number of spaces and tabs at the start of [s].
+leadingBlanks : String -> Int
+leadingBlanks s = go 0
+  where
+    cs = Str.toChars s
+    go i =
+      if i < arrayLength cs && isBlankChar (arrayGetUnsafe i cs) then
+        go (i + 1)
+      else
+        i
+
+isBlankChar : Char -> Bool
+isBlankChar c = c == ' ' || c == '\t'
+
+-- The value token at the start of [s], as `depValue` reads it: a double-quoted
+-- string through its closing quote, or else the text up to a `#`, trimmed.
+valueToken : String -> String
+valueToken s
+  | startsWith "\"" s = quotedToken s
+  | otherwise = Str.trimAscii (beforeComment s)
+
+quotedToken : String -> String
+quotedToken s = match stringIndexOf "\"" (stringSlice 1 (stringLength s) s)
+  Some j => stringSlice 0 (j + 2) s
+  None => Str.trimAscii s
+
+-- The line ending a new line takes: CRLF when the text has CRLF, else LF.
+eolOf : String -> String
+eolOf body = if Str.contains "\r\n" body then "\r\n" else "\n"
+
+-- The carriage return a line joined by LF needs before its newline.
+crOf : String -> String
+crOf eol = if eol == "\r\n" then "\r" else ""
+
+endsNl : String -> Bool
+endsNl s = isSome (Str.stripSuffix "\n" s)
+
 -- Where a manifest line is: before any header, in `[dependencies]`, or in
 -- another section.  A key `dependencies` before any header is the top-level
 -- table of that name.
