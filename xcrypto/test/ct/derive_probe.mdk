@@ -4,23 +4,24 @@
 
    Every secret is a public pattern computed here and tainted byte by byte
    with `ctTaint`: a PRK made by `prkFromBytes`, a salt made the same way, and
-   an X25519 private key made into a `KeyShare`. The `Iv`, the `TrafficKey` of each `Aead` and the
-   `MacKey` are derived from the tainted PRK, so they are tainted too. `info`, the
-   sequence numbers, the messages, the peer `u`, the received tags and the
-   expected bytes of each verdict are public.
+   an X25519 private key made into a `KeyShare`. The `Iv`, the `TrafficKey`
+   of each `Aead` and the `MacKey` are derived from the tainted PRK, so they
+   are tainted too. `info`, the sequence numbers, the messages, the peer `u`,
+   the received tags and the expected bytes of each verdict are public.
 
    For each `info` of 0, 13, 49 and 55 bytes (55 puts the first block's
    inner hash in SHA-256's two-block padding class) it runs `expandPrk` into
    `prkCheck`, `expandTrafficKey` of each `Aead` into `lib.aead.seal`,
-   `expandIv` into `ivCheck` and `expandMacKey` into `mac`. Each verdict compares with the bytes `expand`
-   gives under the public PRK of the same pattern, so it is 1. For each
-   sequence number of 0, 1, 255, 2^32 and 2^62 - 1 it runs `recordNonce`
-   under the `Iv` of the 13-byte `info`, and `seal` under a public key of each
-   `Aead` and that nonce. For each explicit part of `explicitSeeds` it runs
-   `explicitNonce` under the same `Iv`, and `seal` under a public AES-128-GCM
-   key and that nonce. For each message of 0, 32 and 64 bytes it runs `mac` under the
-   `MacKey` of the 13-byte `info`, then `macCheck` with the tag the public
-   `MacKey` of the same pattern gives (1) and with its last byte changed (0).
+   `expandIv` into `ivCheck` and `expandMacKey` into `mac`. Each verdict
+   compares with the bytes `expand` gives under the public PRK of the same
+   pattern, so it is 1. For each sequence number of 0, 1, 255, 2^32 and
+   2^62 - 1 it runs `recordNonce` under the `Iv` of the 13-byte `info`, and
+   `seal` under a public key of each `Aead` and that nonce. For each explicit
+   part of `explicitSeeds` it runs `explicitNonce` under the same `Iv`, and
+   `seal` under a public AES-128-GCM key and that nonce. For each message of
+   0, 32 and 64 bytes it runs `mac` under the `MacKey` of the 13-byte `info`,
+   then `macCheck` with the tag the public `MacKey` of the same pattern gives
+   (1) and with its last byte changed (0).
    For each seed in `sharedSeeds` it runs `shared` of the tainted X25519 key
    share and the peer of the seed into `sharedCheck` (1), `publicShare` and
    `extractShared` under the tainted salt, and `shared` of a P-256 key share
