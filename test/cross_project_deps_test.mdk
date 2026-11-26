@@ -2831,3 +2831,230 @@ addHere args wanted needles = match runMedakaWith [] ("add" :: args)
       exitFailure wanted "add \{unwords args}" code out
     else
       expectTextContainsAll needles out
+
+-- The lock `add` holds over the manifest of the project at [dir]/app while it
+-- reads, writes and judges it.
+appLock : String -> String
+appLock dir = "\{dir}/app/medaka.toml.lock"
+
+lockGone : String -> <IO> Expectation
+lockGone dir =
+  labelFail "lock gone" (expectEqual False (fileExists (appLock dir)))
+
+-- A lock that an `add` killed mid-write left behind: `add` refuses, writes
+-- nothing and keeps the lock; once the lock is deleted, `add` writes the line
+-- and gives the lock back.
+test "add: a lock left in place refuses the add, naming the manifest and the lock" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    let add = ["file://\{dir}/json5"]
+    needs (json5At dir "v") (c => needs (writeApp
+      dir
+      []) (_ => needs (spawnOut "mkdir" [appLock dir]) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      env
+      add
+      1
+      ["another medaka add is writing", "medaka.toml.lock"]
+      appManifest) (_ => thenAll (labelFail
+      "lock kept"
+      (expectEqual
+        True
+        (fileExists (appLock dir)))) (_ => needs (spawnOut "rmdir" [
+      appLock dir,
+    ]) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      env
+      add
+      0
+      ["added `json5`"]
+      (pinnedApp dir c)) (_ =>
+      lockGone dir))))))))
+
+-- Two writers in a fixed order: the test, as the first, holds the lock, so
+-- `add`, the second, refuses; the first writes its line and gives the lock
+-- back, and the second, run again, keeps that line beside its own.
+test "add: a second writer refuses while the first holds the lock, and no line is lost" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    let add = ["file://\{dir}/json5"]
+    let first = "other = \"../other\"\n"
+    needs (json5At dir "v") (c => needs (writeApp
+      dir
+      []) (_ => needs (putFiles "\{dir}/other" [
+      ("medaka.toml", "[package]\nname = \"other\"\n"),
+    ]) (_ => needs (spawnOut "mkdir" [appLock dir]) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      env
+      add
+      1
+      ["another medaka add is writing"]
+      appManifest) (_ => needs (writeFile
+      "\{dir}/app/medaka.toml"
+      (appManifest ++ depsSection [first])) (_ => needs (spawnOut "rmdir" [
+      appLock dir,
+    ]) (_ =>
+      addGrades
+        dir
+        "\{dir}/app"
+        env
+        add
+        0
+        ["added `json5`"]
+        (appManifest
+          ++ depsSection [first, gitLine "json5" "\{dir}/json5" c])))))))))
+
+-- A refusal after the lock is taken, and a line the graph takes back, both
+-- give the lock back.
+test "add: the lock is given back after a refusal and after a line is taken back" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    needs (json5At dir "v") (_ => needs (commitFiles "\{dir}/listpkg" [
+      ("medaka.toml", "[package]\nname = \"list\"\n"),
+      ("core.mdk", "x\n"),
+    ]) (_ => needs (writeApp dir ["bad = 5\n"]) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      env
+      ["file://\{dir}/json5"]
+      1
+      ["nothing was written"]
+      (appManifest ++ depsSection ["bad = 5\n"])) (_ => thenAll (lockGone
+      dir) (_ => needs (writeApp dir []) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      env
+      ["file://\{dir}/listpkg"]
+      1
+      ["taken back"]
+      appManifest) (_ =>
+      lockGone dir))))))))
+
+-- The working directory's repository rewrites the URL to a mirror whose HEAD
+-- is another commit, which the URL's repository also holds on a branch: the
+-- line holds the commit the URL written names.
+test "add: the git configuration of the working directory's repository does not choose the commit" = withScratchDir
+  (dir =>
+    let orig = "\{dir}/orig/json5"
+    let mirror = "\{dir}/mirror/json5"
+    let app = "\{dir}/app"
+    needs (commitFiles
+      orig
+      (packageFiles "json5" (helloCore "orig") [])) (c => needs (gitIn dir [
+      "clone", "-q", orig, mirror
+    ]) (_ => needs (commitFiles
+      mirror
+      (packageFiles "json5" (helloCore "mirror") [])) (_ => needs (gitIn orig [
+      "fetch", "-q", mirror, "HEAD:other"
+    ]) (_ => needs (writeApp dir []) (_ => needs (gitIn app [
+      "init", "-q"
+    ]) (_ => needs (gitIn app [
+      "config",
+      "url.file://\{dir}/mirror/.insteadOf",
+      "file://\{dir}/orig/",
+    ]) (_ =>
+      addGrades
+        dir
+        app
+        (fetchEnv "\{dir}/cache")
+        ["file://\{orig}"]
+        0
+        [c]
+        (appManifest ++ depsSection [gitLine "json5" orig c])))))))))
+
+-- The entry of the commit is in the cache, made from the real repository; a
+-- URL that serves no repository is still asked, and refused.
+test "add: a full commit is fetched from the URL written even when the cache holds it" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    needs (json5At dir "v") (c => needs (writeApp
+      dir
+      []) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      env
+      ["file://\{dir}/json5@\{c}"]
+      0
+      ["added `json5`"]
+      (pinnedApp dir c)) (_ =>
+      addGrades
+        dir
+        "\{dir}/app"
+        env
+        ["file:///nonexistent/elsewhere/json5@\{c}"]
+        1
+        ["could not fetch commit \{c}"]
+        (pinnedApp dir c)))))
+
+-- A repository `badpkg` at [dir]/badpkg whose own manifest names a dependency
+-- after the stdlib module `list`: a fault in the package, not at the line
+-- `add` writes.  Its commit.
+badPackage : String -> <Exec, IO> Result String String
+badPackage dir = do
+  _ <- putFiles "\{dir}/badpkg/lst" [
+    ("medaka.toml", "[package]\nname = \"lst\"\n"),
+  ]
+  commitFiles
+    "\{dir}/badpkg"
+    (packageFiles "badpkg" (helloCore "b") ["list = \"./lst\"\n"])
+
+test "add: a package whose own manifest the graph rejects is taken back from a project with no fault" = withScratchDir
+  (dir => needs (badPackage dir) (_ => needs (writeApp dir []) (_ =>
+    addGrades
+      dir
+      "\{dir}/app"
+      (fetchEnv "\{dir}/cache")
+      ["file://\{dir}/badpkg"]
+      1
+      ["`list`", "taken back"]
+      appManifest)))
+
+-- `pa`, already a dependency, requires `x` at one repository and `pb` requires
+-- it at another: the project had no fault, and the line that makes one is
+-- taken back.
+test "add: a package that requires a name at a second source is taken back" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    let pkg name deps =
+      commitFiles "\{dir}/\{name}" (packageFiles name (helloCore name) deps)
+    needs (pkg "x1" []) (x1 => needs (pkg "x2" []) (x2 => needs (pkg "pa" [
+      gitLine "x" "\{dir}/x1" x1,
+    ]) (pa => needs (pkg "pb" [
+      gitLine "x" "\{dir}/x2" x2,
+    ]) (_ => needs (writeApp dir []) (_ =>
+      let withPa = appManifest ++ depsSection [gitLine "pa" "\{dir}/pa" pa]
+      thenAll (addGrades
+        dir
+        "\{dir}/app"
+        env
+        ["file://\{dir}/pa"]
+        0
+        ["added `pa`"]
+        withPa) (_ =>
+        addGrades
+          dir
+          "\{dir}/app"
+          env
+          ["file://\{dir}/pb"]
+          1
+          ["two sources", "taken back"]
+          withPa)))))))
+
+-- The project already has a fault, a directory that does not exist: the line
+-- whose fault is in the package, not at the line, stays, and `add` exits 1.
+test "add: in a project that had a fault, a line whose fault is elsewhere stays" = withScratchDir
+  (dir =>
+    let gone = "gone = \"./missing\"\n"
+    needs (badPackage dir) (c => needs (writeApp dir [gone]) (_ =>
+      addGrades
+        dir
+        "\{dir}/app"
+        (fetchEnv "\{dir}/cache")
+        ["file://\{dir}/badpkg"]
+        1
+        ["added `badpkg`"]
+        (appManifest
+          ++ depsSection [gone, gitLine "badpkg" "\{dir}/badpkg" c]))))
