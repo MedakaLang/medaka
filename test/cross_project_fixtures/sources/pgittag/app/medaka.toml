@@ -1,0 +1,5 @@
+[package]
+name = "app"
+
+[dependencies]
+json5 = "git+https://example.invalid/someone/json5#v1.2.0"

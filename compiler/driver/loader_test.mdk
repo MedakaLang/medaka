@@ -25,6 +25,7 @@ import driver.loader.{
   mintScopeOf,
   mintImported,
   readDeps,
+  readForeignLibs,
 }
 import driver.package_graph.{
   ImportTarget(..),
@@ -419,3 +420,23 @@ test "a directory is its own relative path" =
 
 test "a directory above the importer is only steps up" =
   expectEqual "../.." (relativeBetween "/r/a/b" "/r")
+
+-- ── the foreign libraries of a manifest ──────────────────────────────────────
+
+foreignManifest : String
+foreignManifest =
+  "[foreign-libraries]\nm = \"\" # libm\nmylib = \"vendor/lib\" # mine\nbare = # none\nplain = \"x\"\n"
+
+-- A `#` after a quoted value is a comment, as it is in `[dependencies]`.
+test "a trailing comment on a foreign library value is not part of its directory" = withScratchDir
+  (dir => match writeFile "\{dir}/medaka.toml" foreignManifest
+    Err e => Fail e "a written manifest" "none"
+    Ok _ =>
+      expectEqual
+        [
+          ("m", ""),
+          ("mylib", "\{dir}/vendor/lib"),
+          ("bare", ""),
+          ("plain", "\{dir}/x"),
+        ]
+        (readForeignLibs dir))

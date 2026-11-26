@@ -1,5 +1,5 @@
 # META
-source_lines=680
+source_lines=1112
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -8,8 +8,10 @@ stages=DESUGAR,MARK
 -- last.  The entry's package is the directory of the nearest `medaka.toml`
 -- above the entry; its search roots are every root but the last (or the one
 -- root, when there is only one).  Each `[dependencies]` line names a package by
--- a directory, and the graph is every package reachable through those lines.
--- The rules it enforces:
+-- a directory, or by a commit of a git repository whose directory is that
+-- commit's entry in the package cache, and the graph is every package
+-- reachable through those lines.  Nothing here fetches; a git line's entry is
+-- known, and judged, before it is fetched.  The rules it enforces:
 --
 --   * A module's imports resolve against its own package alone: the package's
 --     declared dependency names, then its search roots, then the stdlib.
@@ -21,13 +23,22 @@ stages=DESUGAR,MARK
 --     package or fails.  A declared name that is also a top-level module or
 --     directory of the declaring package, of the root package (the directory
 --     of the entry's manifest) or of the stdlib is rejected.
---   * Every declared directory exists.
+--   * Every declared directory exists and is a directory, and every git
+--     line's entry is fetched.
+--   * A line is `name = value`, under `[dependencies]` and not in a
+--     `[dependencies.<name>]` table.  A value is a quoted path or
+--     `git+<url>#<commit>`, the URL's transport `https://`, `ssh://` or
+--     `file://` and the commit a full id; a name is a bare identifier, one
+--     import segment.
+--   * A path line of a package that lies in a cache entry names a directory
+--     inside that entry.
 --
 -- Reading the disk (`readFacts`) is kept apart from deciding (`decide`), so
 -- the decision is a function of what was read and not of the order it was read
 -- in.  Faults are returned as data; the loader words them.
 
-import support.path.{dirOf}
+import support.char.{isHexDigit}
+import support.path.{baseOf, cacheRootOf, dirOf}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -43,14 +54,49 @@ import support.util.{joinWith, reverseL, splitNl, startsWith, sortUniqS}
 
 -- ── the manifest scanner ─────────────────────────────────────────────────────
 
--- One `name = "path"` line of a `[dependencies]` section.
+-- One `name = "source"` line of a `[dependencies]` section.  `dlPath` is the
+-- value as written and `dlSource` what it names.  `dlRoot` is the directory:
+-- a path joined onto the manifest's directory, or a git source's cache entry.
+-- A line that names nothing, or a git line when no cache directory applies,
+-- keeps the value joined onto the manifest's directory, which the graph
+-- rejects.
 public export data DepLine = DepLine {
   dlManifest : String,
   dlLine : Int,
   dlName : String,
   dlPath : String,
+  dlSource : DepSource,
   dlRoot : String,
 } deriving (Eq, Debug)
+
+-- What a dependency line names: a directory by its path; a commit of a git
+-- repository, by the URL written after `git+` and the commit; or nothing the
+-- reader can mean, and why.
+public export data DepSource =
+  | PathSource
+  | GitSource String String
+  | BadSource FormFault
+  deriving (Eq, Debug)
+
+-- Why a dependency line names nothing: its value is not a double-quoted
+-- string; its name has a dot, or is otherwise not an identifier, so it is not
+-- one import segment; its name is quoted (the key as written carried); it is a
+-- `[dependencies.<name>]` table header; it has no `=`; it is another TOML
+-- spelling of the dependencies, a top-level key `dependencies` or
+-- `dependencies.<name>`, a `[[dependencies]]` or a `["dependencies"]` header;
+-- its git URL (carried) does not start with an allowed transport; or what
+-- stands where the commit goes (carried) is not a full commit id.
+public export data FormFault =
+  | NotAString
+  | DottedName
+  | NotAName
+  | QuotedName String
+  | TableHeader
+  | NoEquals
+  | OtherSpelling
+  | TransportNotAllowed String
+  | NotACommit String
+  deriving (Eq, Debug)
 
 -- The nearest directory at or above [cur] holding a `medaka.toml`.
 export
@@ -79,20 +125,27 @@ withManifest dir none f =
 -- The `[dependencies]` lines of `<dir>/medaka.toml`, or [] when there is none.
 export
 readDepLines : String -> <IO> List DepLine
-readDepLines dir = withManifest dir [] (depLinesOf dir)
+readDepLines dir = withManifest dir [] (depLinesOf (packageCacheRoot ()) dir)
 
 -- The `[dependencies]` lines of a manifest's text [src], whose directory is
--- [dir].  A `#` comment, on its own line or after a value, is ignored; a
--- quoted value ends at its closing quote.
-depLinesOf : String -> String -> List DepLine
-depLinesOf dir src = scanDeps dir (manifestPath dir) (splitNl src)
+-- [dir], with git sources placed under the package cache [cache].  A `#`
+-- comment, on its own line or after a value, is ignored; a quoted value ends
+-- at its closing quote.
+depLinesOf : Option String -> String -> String -> List DepLine
+depLinesOf cache dir src =
+  scanDeps cache dir (manifestPath dir) (splitNl (withoutBom src))
 
 -- The `name` of `<dir>/medaka.toml`'s `[package]` section, if it has one.  A
 -- scanner like `readDepLines`, not `support.manifest.packageName`: this module
 -- may not import `toml`, which would join the closure of every loader import.
 export
 readPackageName : String -> <IO> Option String
-readPackageName dir = withManifest dir None (src => packageNameOf (splitNl src))
+readPackageName dir =
+  withManifest dir None (src => packageNameOf (splitNl (withoutBom src)))
+
+-- A manifest's text without the byte order mark an editor may put first.
+withoutBom : String -> String
+withoutBom src = optionOr src (Str.stripPrefix "﻿" src)
 
 packageNameOf : List String -> Option String
 packageNameOf srcLines = go False srcLines
@@ -107,31 +160,242 @@ packageNameOf srcLines = go False srcLines
       else
         go inPackage rest
 
-scanDeps : String -> String -> List String -> List DepLine
-scanDeps dir manifest srcLines = go False 1 srcLines
+-- A line that names nothing is still a line, so that the graph rejects it at
+-- its line number: a `[dependencies.<name>]` header, another spelling of the
+-- table, and a line of the section with no `=`, whose text stands as its
+-- value.
+scanDeps : Option String -> String -> String -> List String -> List DepLine
+scanDeps cache dir manifest srcLines = go Top 1 srcLines
   where
     go _ _ [] = []
-    go inDeps n (line :: rest) =
+    go section n (line :: rest) =
       let t = Str.trimAscii line
       let code = codeOf line
-      if startsWith "[" code then
-        go (code == "[dependencies]") (n + 1) rest
-      else if not inDeps || code == "" then
-        go inDeps (n + 1) rest
+      let depLine name written source = DepLine {
+        dlManifest = manifest,
+        dlLine = n,
+        dlName = name,
+        dlPath = written,
+        dlSource = source,
+        dlRoot = sourceDir cache dir written source,
+      }
+      if startsWith "[" code then match headerOf code
+        DepsHeader => go InDeps (n + 1) rest
+        DepTableHeader name =>
+          depLine name code (BadSource TableHeader) :: go Elsewhere (n + 1) rest
+        DepSpelling name =>
+          depLine name code (BadSource OtherSpelling)
+            :: go Elsewhere (n + 1) rest
+        OtherHeader => go Elsewhere (n + 1) rest
+      else if section == Top then match depsKeyName (keyBeforeEq code)
+        Some name =>
+          depLine name t (BadSource OtherSpelling) :: go Top (n + 1) rest
+        None => go Top (n + 1) rest
+      else if section /= InDeps || code == "" then
+        go section (n + 1) rest
+      else if not (Str.contains "=" code) then
+        depLine code code (BadSource NoEquals) :: go section (n + 1) rest
       else
         let k = keyBeforeEq code
-        if k == "" then
-          go inDeps (n + 1) rest
-        else
-          let written = depValue t
-          DepLine {
-              dlManifest = manifest,
-              dlLine = n,
-              dlName = k,
-              dlPath = written,
-              dlRoot = joinPathL dir written,
-            }
-            :: go inDeps (n + 1) rest
+        let written = depValue t
+        depLine (bareKey k) written (sourceOf k (rawValAfterEq t) written)
+          :: go section (n + 1) rest
+
+-- Where a manifest line is: before any header, in `[dependencies]`, or in
+-- another section.  A key `dependencies` before any header is the top-level
+-- table of that name.
+data Section = Top | InDeps | Elsewhere deriving (Eq)
+
+-- What a section header opens.  TOML allows spaces inside the brackets, so
+-- `[ dependencies ]` is the section; `[dependencies.<name>]` is TOML's table
+-- of one dependency, and `[[dependencies]]`, `["dependencies"]` are two more
+-- spellings of the dependencies: none of the three is read.
+data Header =
+  | DepsHeader
+  | DepTableHeader String
+  | DepSpelling String
+  | OtherHeader
+
+headerOf : String -> Header
+headerOf code =
+  if startsWith "[[" (squeezed code) then
+    arrayHeaderOf code
+  else
+    tableHeaderOf code
+
+-- The header `[[<inner>]]`: an array of tables, which the dependencies never
+-- are.
+arrayHeaderOf : String -> Header
+arrayHeaderOf code =
+  match (Str.stripSuffix
+    "]]"
+    (stringSlice 2 (stringLength (squeezed code)) (squeezed code)))
+    Some inner => match depsKeyName inner
+      Some name => DepSpelling name
+      None => OtherHeader
+    None => OtherHeader
+
+-- The header `[<inner>]`: the section when [inner] is `dependencies` between
+-- spaces, a spelling of it when it only is once its quotes and spaces are gone.
+tableHeaderOf : String -> Header
+tableHeaderOf code =
+  match Str.stripSuffix "]" (stringSlice 1 (stringLength code) code)
+    None => OtherHeader
+    Some inner =>
+      if Str.trimAscii inner == "dependencies" then
+        DepsHeader
+      else match Str.stripPrefix "dependencies" (squeezed inner)
+        None => OtherHeader
+        Some "" => DepSpelling "dependencies"
+        Some rest => match Str.stripPrefix "." rest
+          None => OtherHeader
+          Some key => DepTableHeader key
+
+-- The dependency name a key spells when it is `dependencies` or
+-- `dependencies.<name>`, whatever its quotes and spaces: `dependencies` for
+-- the first, which names no dependency.
+depsKeyName : String -> Option String
+depsKeyName key = do
+  rest <- Str.stripPrefix "dependencies" (squeezed key)
+  match rest
+    "" => Some "dependencies"
+    dotted => do
+      name <- Str.stripPrefix "." dotted
+      Some (if name == "" then "dependencies" else name)
+
+-- [s] without its quotes and spaces, so that `"dependencies" . 'json5'` and
+-- `dependencies.json5` are one key path.
+squeezed : String -> String
+squeezed s =
+  s
+    |> Str.toChars
+    |> toList
+    |> filter (c => c /= '"' && c /= '\'' && c /= ' ' && c /= '\t')
+    |> Str.fromChars
+
+-- A key without the quotes of a TOML quoted key: the name a quoted key means.
+bareKey : String -> String
+bareKey k = match quoteOf k
+  Some _ => stringSlice 1 (stringLength k - 1) k
+  None => k
+
+-- The quote character around [k], when it is a quoted key.
+quoteOf : String -> Option String
+quoteOf k =
+  let n = stringLength k
+  let first = stringSlice 0 1 k
+  if n >= 2
+    && (first == "\"" || first == "'")
+    && stringSlice (n - 1) n k == first then
+    Some first
+  else
+    None
+
+-- What the line `[key] = [raw]` names, [written] being its value as read.
+sourceOf : String -> String -> String -> DepSource
+sourceOf key raw written
+  | isSome (quoteOf key) = BadSource (QuotedName key)
+  | Str.contains "." key = BadSource DottedName
+  | not (isName key) = BadSource NotAName
+  | not (startsWith "\"" raw) = BadSource NotAString
+  | otherwise = match Str.stripPrefix "git+" written
+    None => PathSource
+    Some rest => gitSourceOf rest
+
+-- Whether [key] can be the first segment of an import: an identifier as the
+-- lexer reads one, a letter or `_` and then letters, digits, `_` and `'`,
+-- and not `_` alone.
+isName : String -> Bool
+isName key = match toList (Str.toChars key)
+  first :: rest =>
+    (Str.isAlpha first || first == '_')
+      && all (c => Str.isAlphaNum c || c == '_' || c == '\'') rest
+      && key /= "_"
+  [] => False
+
+-- A git source from the text after `git+`: a URL, `#`, then a commit.  Only
+-- `https://`, `ssh://` and `file://` reach `git`; another transport, such as
+-- `ext::`, can run a command.  A branch, a tag or a shortened id is not a
+-- commit: the commit names the content, and a full id cannot move.
+gitSourceOf : String -> DepSource
+gitSourceOf rest = match Str.lastIndexOf "#" rest
+  Some i =>
+    gitSourceAt
+      (stringSlice 0 i rest)
+      (stringSlice (i + 1) (stringLength rest) rest)
+  None =>
+    if allowedTransport rest then
+      BadSource (NotACommit "")
+    else
+      BadSource (TransportNotAllowed rest)
+
+gitSourceAt : String -> String -> DepSource
+gitSourceAt url commit
+  | not (allowedTransport url) = BadSource (TransportNotAllowed url)
+  | not (isCommitId commit) = BadSource (NotACommit commit)
+  | otherwise = GitSource url commit
+
+allowedTransport : String -> Bool
+allowedTransport url =
+  any (s => startsWith s url) ["https://", "ssh://", "file://"]
+
+-- Whether [s] is a full commit id: 40 lowercase hex digits, the form
+-- `git rev-parse` prints, so that one commit has one spelling.
+isCommitId : String -> Bool
+isCommitId s =
+  stringLength s == 40
+    && all (c => isHexDigit c && not (Str.isUpper c)) (Str.toChars s)
+
+-- The directory a line names: a git source's cache entry when the package
+-- cache [cache] is known, else the value joined onto [dir].
+sourceDir : Option String -> String -> String -> DepSource -> String
+sourceDir (Some cache) _ _ (GitSource url commit) =
+  gitCacheEntry cache url commit
+sourceDir _ dir written _ = joinPathL dir written
+
+-- The cache entry of a commit of the repository at [url], under the package
+-- cache [cache] (`packageCacheRoot`): `<cache>/<repo>/<commit>`.  `<repo>` is
+-- the last segment of the URL's path, or the one before it when the last is
+-- `.git` (the repository of a working copy), without a trailing `.git`, each
+-- character outside `[A-Za-z0-9._-]` replaced by `_`, and `_` put before one
+-- that is empty or all dots, so an entry never leaves the cache.  The commit
+-- is the content's key; the URL only makes the entry readable.
+export
+gitCacheEntry : String -> String -> String -> String
+gitCacheEntry cache url commit = "\{cache}/\{repoSegment url}/\{commit}"
+
+repoSegment : String -> String
+repoSegment url =
+  let path = dropTrailingSlashes url
+  let repo = optionOr path (Str.stripSuffix "/.git" path)
+  let last = baseOf (dropTrailingSlashes repo)
+  let name = optionOr last (Str.stripSuffix ".git" last)
+  let safe = name |> Str.toChars |> toList |> map safeChar |> Str.fromChars
+  if all (== '.') (Str.toChars safe) then "_\{safe}" else safe
+
+dropTrailingSlashes : String -> String
+dropTrailingSlashes s = match Str.stripSuffix "/" s
+  Some shorter => dropTrailingSlashes shorter
+  None => s
+
+safeChar : Char -> Char
+safeChar c =
+  if Str.isAlphaNum c || c == '.' || c == '_' || c == '-' then c else '_'
+
+-- The package cache, `pkg` under the medaka cache directory, absolute; `None`
+-- when no cache directory applies.  The one place a git source's directory is
+-- found from, with `gitCacheEntry`.
+export
+packageCacheRoot : Unit -> <IO> Option String
+packageCacheRoot _ = do
+  root <- cacheRootOf
+    (getEnv "MEDAKA_CACHE_DIR")
+    (getEnv "XDG_CACHE_HOME")
+    (getEnv "HOME")
+  if startsWith "/" root then
+    Some "\{root}/pkg"
+  else
+    Some "\{canonicalizePath "."}/\{root}/pkg"
 
 -- A manifest line without its surrounding whitespace and its `#` comment.
 codeOf : String -> String
@@ -144,7 +408,9 @@ beforeComment t = match stringIndexOf "#" t
   None => t
 
 -- A dependency value: the text of a quoted string up to its closing quote, or
--- an unquoted value up to a comment.
+-- an unquoted value up to a comment.  Any `key = value` line of a manifest is
+-- read this way, so a `#` after the closing quote is a comment, not part of it.
+export
 depValue : String -> String
 depValue t =
   let raw = rawValAfterEq t
@@ -228,34 +494,55 @@ public export data Shadowed = Shadowed {
 
 -- What makes a load's packages invalid.  `TwoRoots` carries two lines that
 -- require one name at two directories; `ShadowingName` a line whose name is
--- also the module file or directory it carries; `MissingDirectory` a line whose
--- directory does not exist.
+-- also the module file or directory it carries; `MissingDirectory` a path line
+-- whose directory does not exist; `NotADirectory` one that names a file, or a
+-- git line whose cache entry is a file; `BadForm` a line that names nothing;
+-- `NotFetched` a git line whose cache entry does not exist or is an empty
+-- directory; `NoCacheDirectory` a git line when no cache directory
+-- applies; `LeavesEntry` a path line of a package inside a cache entry (the
+-- one carried) whose directory is outside it.
 public export data PackageError =
   | TwoRoots DepLine DepLine
   | ShadowingName DepLine Shadowed
   | MissingDirectory DepLine
+  | NotADirectory DepLine
+  | BadForm DepLine FormFault
+  | NotFetched DepLine
+  | NoCacheDirectory DepLine
+  | LeavesEntry DepLine String
   deriving (Eq, Debug)
 
 -- ── what the disk says ───────────────────────────────────────────────────────
 
--- One dependency line, with its directory's canonical spelling, whether that
--- directory exists, and the module or directory its name shadows.
+-- What is at a line's directory.
+data OnDisk = Absent | AFile | ADirectory deriving (Eq, Debug)
+
+-- One dependency line, with its directory's identity, whether the graph can
+-- place it, what is there, and the module or directory its name shadows.  The
+-- identity of a path line is its directory's canonical spelling; that of a git
+-- line its cache entry under the canonical package cache, whether or not the
+-- entry exists.  A line is placed when it has an identity: a path line whose
+-- directory exists, or a git line when the package cache is known.  A line
+-- that names nothing is never placed, and nothing is read at its directory.
 data LineFact = LineFact {
   lfLine : DepLine,
   lfCanon : String,
-  lfExists : Bool,
+  lfPlaced : Bool,
+  lfOnDisk : OnDisk,
   lfShadows : Option Shadowed,
 } deriving (Eq, Debug)
 
 -- Everything the graph is decided from.  `fCanon` holds the canonical spelling
--- of each load root; `fPackages` holds the dependency lines, in manifest order,
--- of every package any line names, keyed by its canonical directory, the entry's
--- package under `fRootCanon`.
+-- of each load root; `fCachePkg` the canonical package cache, when one applies;
+-- `fPackages` holds the dependency lines, in manifest order, of every package
+-- any line names, keyed by its identity, the entry's package under
+-- `fRootCanon`.
 data Facts = Facts {
   fRoots : List String,
   fStdlib : Option String,
   fCanon : OrdMap String,
   fRootCanon : String,
+  fCachePkg : Option String,
   fPackages : OrdMap (List LineFact),
 }
 
@@ -265,12 +552,15 @@ readFacts entry roots =
   let entryDir = dirOf entry
   let rootDir = optionOr entryDir (findManifestDir entryDir)
   let rootCanon = canonicalizePath rootDir
+  let cachePkg = map canonicalizePath (packageCacheRoot ())
   Facts {
     fRoots = roots,
     fStdlib = stdlib,
     fCanon = omFromPairs (map (r => (r, canonicalizePath r)) roots) omEmpty,
     fRootCanon = rootCanon,
-    fPackages = readPackages rootDir stdlib [(rootCanon, rootDir)] omEmpty,
+    fCachePkg = cachePkg,
+    fPackages =
+      readPackages cachePkg rootDir stdlib [(rootCanon, rootDir)] omEmpty,
   }
 
 -- The stdlib is the last root of a load; every caller orders its roots so.  A
@@ -281,35 +571,98 @@ lastRoot roots = match reverseL roots
   [] => None
 
 -- The lines of every package reachable through any line from the given
--- (canonical directory, directory) pairs, each package read once.  [rootDir]
--- is the root package's directory.
-readPackages : String ->
+-- (identity, directory) pairs, each package read once.  [cachePkg] is the
+-- canonical package cache and [rootDir] the root package's directory.
+readPackages : Option String ->
+  String ->
   Option String ->
   List (String, String) ->
   OrdMap (List LineFact) ->
   <IO> OrdMap (List LineFact)
-readPackages rootDir stdlib pending0 seen0 = go pending0 seen0
+readPackages cachePkg rootDir stdlib pending0 seen0 = go pending0 seen0
   where
     go [] seen = seen
     go ((c, dir) :: rest) seen =
       if omHasKey c seen then
         go rest seen
       else
-        let lines = map (lineFact dir rootDir stdlib) (readDepLines dir)
+        let lines =
+          map (lineFact cachePkg dir rootDir stdlib) (readDepLines dir)
         go (lineTargets lines ++ rest) (omInsert c lines seen)
 
-lineFact : String -> String -> Option String -> DepLine -> <IO> LineFact
-lineFact dir rootDir stdlib l = LineFact {
+lineFact : Option String ->
+  String ->
+  String ->
+  Option String ->
+  DepLine ->
+  <IO> LineFact
+lineFact cachePkg dir rootDir stdlib l =
+  let shadows =
+    if guessesName l then None else shadowedBy dir rootDir stdlib l.dlName
+  match (l.dlSource, cachePkg)
+    (BadSource _, _) => unplaced l shadows
+    (GitSource _ _, None) => unplaced l shadows
+    (GitSource url commit, Some pkg) => LineFact {
+      lfLine = l,
+      lfCanon = gitCacheEntry pkg url commit,
+      lfPlaced = True,
+      lfOnDisk = entryOnDisk l.dlRoot,
+      lfShadows = shadows,
+    }
+    (PathSource, _) =>
+      let onDisk = onDiskAt l.dlRoot
+      LineFact {
+        lfLine = l,
+        lfCanon = canonicalizePath l.dlRoot,
+        lfPlaced = onDisk == ADirectory,
+        lfOnDisk = onDisk,
+        lfShadows = shadows,
+      }
+
+-- Whether a line's name is no name its author wrote: an empty key, or the
+-- whole of a line with no `=`.  Such a line is judged by its form alone, as
+-- nothing it says can shadow or be replaced.
+guessesName : DepLine -> Bool
+guessesName l = l.dlName == "" || l.dlSource == BadSource NoEquals
+
+unplaced : DepLine -> Option Shadowed -> LineFact
+unplaced l shadows = LineFact {
   lfLine = l,
-  lfCanon = canonicalizePath l.dlRoot,
-  lfExists = fileExists l.dlRoot,
-  lfShadows = shadowedBy dir rootDir stdlib l.dlName,
+  lfCanon = l.dlRoot,
+  lfPlaced = False,
+  lfOnDisk = Absent,
+  lfShadows = shadows,
 }
+
+onDiskAt : String -> <IO> OnDisk
+onDiskAt path = match statFile path
+  Ok (_, True, _, _) => ADirectory
+  Ok _ => AFile
+  Err _ => Absent
+
+-- What is at a git line's cache entry.  An entry holds a commit's tree, so an
+-- empty directory there holds no commit: it counts as absent, and a fetch
+-- fills it.
+entryOnDisk : String -> <IO> OnDisk
+entryOnDisk path = match onDiskAt path
+  ADirectory => match listDir path
+    Ok [] => Absent
+    _ => ADirectory
+  other => other
+
+-- Whether the cache entry at [path] is fetched, as the graph judges it.
+export
+entryFetched : String -> <IO> Bool
+entryFetched path = entryOnDisk path == ADirectory
+
+-- Whether [lf]'s directory exists, so that its package can be read.
+present : LineFact -> Bool
+present lf = lf.lfOnDisk == ADirectory
 
 lineTargets : List LineFact -> List (String, String)
 lineTargets [] = []
 lineTargets (lf :: rest) =
-  if lf.lfExists then
+  if present lf then
     (lf.lfCanon, lf.lfLine.dlRoot) :: lineTargets rest
   else
     lineTargets rest
@@ -378,8 +731,9 @@ decide : Facts -> Result (List PackageError) PackageGraph
 decide facts =
   let choice = rootChoice facts
   let order = reachOrder facts choice
-  let lineErrs = lineErrors facts choice order
-  let twoRoots = twoRootErrors facts choice order
+  let byName = requirements facts choice order
+  let lineErrs = lineErrors facts choice order (conflicted byName)
+  let twoRoots = twoRootErrors byName
   match lineErrs ++ twoRoots
     [] => Ok (graphOf facts choice order)
     errs => Err errs
@@ -425,7 +779,7 @@ childrenOf : Facts -> OrdMap LineFact -> String -> List String
 childrenOf facts choice c =
   linesOf facts c
     |> map (effectiveLine facts choice c)
-    |> filter (lf => lf.lfExists)
+    |> filter present
     |> map (lf => lf.lfCanon)
 
 newTargets : OrdMap Unit -> List String -> List String
@@ -434,31 +788,99 @@ newTargets seen cs = filter (c => not (omHasKey c seen)) cs
 -- Whether [lf] of package [c] was replaced by the entry manifest's line.
 replaced : Facts -> OrdMap LineFact -> String -> LineFact -> Bool
 replaced facts choice c lf =
-  c /= facts.fRootCanon && omHasKey lf.lfLine.dlName choice
+  c /= facts.fRootCanon
+    && not (guessesName lf.lfLine)
+    && omHasKey lf.lfLine.dlName choice
 
--- The faults of single lines, package by package in reach order.
-lineErrors : Facts -> OrdMap LineFact -> List String -> List PackageError
-lineErrors facts choice order =
-  flatMap (c => flatMap (lineFaults facts choice c) (linesOf facts c)) order
+-- The faults of single lines, package by package in reach order.  A line the
+-- entry manifest replaced is not judged; [clashing] holds the names a
+-- two-roots fault reports, whose git lines get no not-fetched fault.
+lineErrors : Facts ->
+  OrdMap LineFact ->
+  List String ->
+  OrdMap Unit ->
+  List PackageError
+lineErrors facts choice order clashing =
+  flatMap
+    (c => flatMap (lineFaults facts choice clashing c) (linesOf facts c))
+    order
 
-lineFaults : Facts -> OrdMap LineFact -> String -> LineFact -> List PackageError
-lineFaults facts choice c lf =
+lineFaults : Facts ->
+  OrdMap LineFact ->
+  OrdMap Unit ->
+  String ->
+  LineFact ->
+  List PackageError
+lineFaults facts choice clashing c lf =
   let shadow = match lf.lfShadows
     Some what => [ShadowingName lf.lfLine what]
     None => []
-  let missing =
-    if lf.lfExists || replaced facts choice c lf then
-      []
-    else
-      [MissingDirectory lf.lfLine]
-  shadow ++ missing
+  if replaced facts choice c lf then
+    shadow
+  else
+    shadow ++ sourceFaults facts clashing c lf
+
+sourceFaults : Facts -> OrdMap Unit -> String -> LineFact -> List PackageError
+sourceFaults facts clashing c lf =
+  let l = lf.lfLine
+  match l.dlSource
+    BadSource why => [BadForm l why]
+    GitSource _ _ =>
+      if not lf.lfPlaced then
+        [NoCacheDirectory l]
+      else if present lf || omHasKey l.dlName clashing then
+        []
+      else if lf.lfOnDisk == AFile then
+        [NotADirectory l]
+      else
+        [NotFetched l]
+    PathSource => match entryLeft facts c lf
+      Some entry => [LeavesEntry l entry]
+      None => match lf.lfOnDisk
+        ADirectory => []
+        AFile => [NotADirectory l]
+        Absent => [MissingDirectory l]
+
+-- The cache entry holding the package [c], when [lf], one of its path lines,
+-- names a directory outside that entry.  Judged by where the package lies, not
+-- by the line that reached it, so a package named by a plain path into the
+-- cache is held to its entry too.
+entryLeft : Facts -> String -> LineFact -> Option String
+entryLeft facts c lf = do
+  entry <- entryHolding facts.fCachePkg c
+  if lf.lfCanon == entry || startsWith "\{entry}/" lf.lfCanon then
+    None
+  else
+    Some entry
+
+-- The cache entry `<cachePkg>/<repo>/<commit>` that the canonical directory
+-- [c] is or lies in.
+entryHolding : Option String -> String -> Option String
+entryHolding None _ = None
+entryHolding (Some pkg) c = do
+  rest <- Str.stripPrefix "\{pkg}/" c
+  match Str.split "/" rest
+    repo :: commit :: _ =>
+      if repo == "" || commit == "" then
+        None
+      else
+        Some "\{pkg}/\{repo}/\{commit}"
+    _ => None
+
+-- The names required at two or more directories.
+conflicted : OrdMap (OrdMap LineFact) -> OrdMap Unit
+conflicted byName =
+  omFromNames
+    (filter
+      (n => length (omKeys (optionOr omEmpty (omLookup n byName))) > 1)
+      (omKeys byName))
+    omEmpty
 
 -- One fault per name and per directory beyond the first that the name is
 -- required at.  The first directory is the least in canonical order, and each
 -- directory is represented by its first requiring line in reach order.
-twoRootErrors : Facts -> OrdMap LineFact -> List String -> List PackageError
-twoRootErrors facts choice order =
-  let byName = requirements facts choice order
+twoRootErrors : OrdMap (OrdMap LineFact) -> List PackageError
+twoRootErrors byName =
   flatMap (n => namedTwoRoots (omLookup n byName)) (omKeys byName)
 
 namedTwoRoots : Option (OrdMap LineFact) -> List PackageError
@@ -471,8 +893,9 @@ twoRootsWith : LineFact -> Option LineFact -> List PackageError
 twoRootsWith first (Some other) = [TwoRoots first.lfLine other.lfLine]
 twoRootsWith _ None = []
 
--- name -> canonical directory -> its first requiring line, over the lines that
--- were not replaced and whose directory exists.
+-- name -> identity -> its first requiring line, over the lines that were not
+-- replaced and are placed: a git line counts whether or not it is fetched, so
+-- one name at two commits is rejected before either is.
 requirements : Facts ->
   OrdMap LineFact ->
   List String ->
@@ -486,7 +909,7 @@ requirements facts choice order =
 standing : Facts -> OrdMap LineFact -> String -> List LineFact
 standing facts choice c =
   filter
-    (lf => lf.lfExists && not (replaced facts choice c lf))
+    (lf => lf.lfPlaced && not (replaced facts choice c lf))
     (linesOf facts c)
 
 addRequirement : LineFact ->
@@ -565,7 +988,7 @@ overrideOf : Facts ->
 overrideOf facts choice c lf = match omLookup lf.lfLine.dlName choice
   Some chosen =>
     if c /= facts.fRootCanon
-      && (chosen.lfCanon /= lf.lfCanon || not lf.lfExists) then
+      && (chosen.lfCanon /= lf.lfCanon || not (present lf)) then
       [(lf.lfLine, chosen.lfLine)]
     else
       []
@@ -582,6 +1005,15 @@ rootName g root = omLookup (canonOf g root) g.pgRootNames
 export
 rootOverrides : PackageGraph -> List (DepLine, DepLine)
 rootOverrides g = g.pgOverrides
+
+-- Whether [root], the root a module was found under, is a dependency's: a
+-- package of the load other than the entry's.  The entry's package may itself
+-- be named by a manifest (a dependency cycle), and is still not one.
+export
+inDependency : PackageGraph -> String -> Bool
+inDependency g root =
+  let c = canonOf g root
+  not (omHasKey c g.pgEntryCanon) && omHasKey c g.pgPackages
 
 canonOf : PackageGraph -> String -> String
 canonOf g root = optionOr root (omLookup root g.pgCanon)
@@ -684,13 +1116,20 @@ modulePath : String -> List String -> String
 modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
+(DUse false (UseGroup ("support" "char") ((mem "isHexDigit" false))))
+(DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "cacheRootOf" false) (mem "dirOf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "splitNl" false) (mem "startsWith" false) (mem "sortUniqS" false))))
-(DData Public "DepLine" () ((variant "DepLine" (ConNamed (field "dlManifest" (TyCon "String")) (field "dlLine" (TyCon "Int")) (field "dlName" (TyCon "String")) (field "dlPath" (TyCon "String")) (field "dlRoot" (TyCon "String"))))) ())
-(DImpl true "Eq" ((TyCon "DepLine")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "DepLine" ((rf "dlManifest" (PVar "$der$a0")) (rf "dlLine" (PVar "$der$a1")) (rf "dlName" (PVar "$der$a2")) (rf "dlPath" (PVar "$der$a3")) (rf "dlRoot" (PVar "$der$a4"))) false) (PRec "DepLine" ((rf "dlManifest" (PVar "$der$b0")) (rf "dlLine" (PVar "$der$b1")) (rf "dlName" (PVar "$der$b2")) (rf "dlPath" (PVar "$der$b3")) (rf "dlRoot" (PVar "$der$b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
-(DImpl true "Debug" ((TyCon "DepLine")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "DepLine" ((rf "dlManifest" (PVar "$der$a0")) (rf "dlLine" (PVar "$der$a1")) (rf "dlName" (PVar "$der$a2")) (rf "dlPath" (PVar "$der$a3")) (rf "dlRoot" (PVar "$der$a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "DepLine {")) (ELit (LString " dlManifest = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", dlLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", dlName = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", dlPath = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", dlRoot = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString " }"))))))))
+(DData Public "DepLine" () ((variant "DepLine" (ConNamed (field "dlManifest" (TyCon "String")) (field "dlLine" (TyCon "Int")) (field "dlName" (TyCon "String")) (field "dlPath" (TyCon "String")) (field "dlSource" (TyCon "DepSource")) (field "dlRoot" (TyCon "String"))))) ())
+(DImpl true "Eq" ((TyCon "DepLine")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "DepLine" ((rf "dlManifest" (PVar "$der$a0")) (rf "dlLine" (PVar "$der$a1")) (rf "dlName" (PVar "$der$a2")) (rf "dlPath" (PVar "$der$a3")) (rf "dlSource" (PVar "$der$a4")) (rf "dlRoot" (PVar "$der$a5"))) false) (PRec "DepLine" ((rf "dlManifest" (PVar "$der$b0")) (rf "dlLine" (PVar "$der$b1")) (rf "dlName" (PVar "$der$b2")) (rf "dlPath" (PVar "$der$b3")) (rf "dlSource" (PVar "$der$b4")) (rf "dlRoot" (PVar "$der$b5"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))))))))
+(DImpl true "Debug" ((TyCon "DepLine")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "DepLine" ((rf "dlManifest" (PVar "$der$a0")) (rf "dlLine" (PVar "$der$a1")) (rf "dlName" (PVar "$der$a2")) (rf "dlPath" (PVar "$der$a3")) (rf "dlSource" (PVar "$der$a4")) (rf "dlRoot" (PVar "$der$a5"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "DepLine {")) (ELit (LString " dlManifest = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", dlLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", dlName = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", dlPath = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", dlSource = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", dlRoot = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString " }"))))))))
+(DData Public "DepSource" () ((variant "PathSource" (ConPos)) (variant "GitSource" (ConPos (TyCon "String") (TyCon "String"))) (variant "BadSource" (ConPos (TyCon "FormFault")))) ())
+(DImpl true "Eq" ((TyCon "DepSource")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PathSource") (PCon "PathSource")) () (EVar "True")) (arm (PTuple (PCon "GitSource" (PVar "$der$a0") (PVar "$der$a1")) (PCon "GitSource" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "BadSource" (PVar "$der$a0")) (PCon "BadSource" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "DepSource")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "PathSource") () (ELit (LString "PathSource"))) (arm (PCon "GitSource" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "GitSource ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "BadSource" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "BadSource ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DData Public "FormFault" () ((variant "NotAString" (ConPos)) (variant "DottedName" (ConPos)) (variant "NotAName" (ConPos)) (variant "QuotedName" (ConPos (TyCon "String"))) (variant "TableHeader" (ConPos)) (variant "NoEquals" (ConPos)) (variant "OtherSpelling" (ConPos)) (variant "TransportNotAllowed" (ConPos (TyCon "String"))) (variant "NotACommit" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "FormFault")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "NotAString") (PCon "NotAString")) () (EVar "True")) (arm (PTuple (PCon "DottedName") (PCon "DottedName")) () (EVar "True")) (arm (PTuple (PCon "NotAName") (PCon "NotAName")) () (EVar "True")) (arm (PTuple (PCon "QuotedName" (PVar "$der$a0")) (PCon "QuotedName" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "TableHeader") (PCon "TableHeader")) () (EVar "True")) (arm (PTuple (PCon "NoEquals") (PCon "NoEquals")) () (EVar "True")) (arm (PTuple (PCon "OtherSpelling") (PCon "OtherSpelling")) () (EVar "True")) (arm (PTuple (PCon "TransportNotAllowed" (PVar "$der$a0")) (PCon "TransportNotAllowed" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "NotACommit" (PVar "$der$a0")) (PCon "NotACommit" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "FormFault")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "NotAString") () (ELit (LString "NotAString"))) (arm (PCon "DottedName") () (ELit (LString "DottedName"))) (arm (PCon "NotAName") () (ELit (LString "NotAName"))) (arm (PCon "QuotedName" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "QuotedName ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "TableHeader") () (ELit (LString "TableHeader"))) (arm (PCon "NoEquals") () (ELit (LString "NoEquals"))) (arm (PCon "OtherSpelling") () (ELit (LString "OtherSpelling"))) (arm (PCon "TransportNotAllowed" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TransportNotAllowed ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "NotACommit" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "NotACommit ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DTypeSig true "findManifestDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "findManifestDir" ((PVar "cur")) (EIf (EApp (EVar "fileExists") (EApp (EVar "stringConcat") (EListLit (EVar "cur") (ELit (LString "/medaka.toml"))))) (EApp (EVar "Some") (EVar "cur")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "dirOf") (EVar "cur"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "p") (EVar "cur")) (EBinOp "==" (EApp (EVar "stringLength") (EVar "p")) (ELit (LInt 0)))) (EVar "None") (EApp (EVar "findManifestDir") (EVar "p")))))))
 (DTypeSig false "manifestPath" (TyFun (TyCon "String") (TyCon "String")))
@@ -698,20 +1137,64 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "withManifest" (TyFun (TyCon "String") (TyFun (TyVar "a") (TyFun (TyFun (TyCon "String") (TyVar "a")) (TyEffect ("IO") None (TyVar "a"))))))
 (DFunDef false "withManifest" ((PVar "dir") (PVar "none") (PVar "f")) (EBlock (DoLet false false (PVar "tomlPath") (EApp (EVar "manifestPath") (EVar "dir"))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "tomlPath")) (EMatch (EApp (EVar "readFile") (EVar "tomlPath")) (arm (PCon "Err" PWild) () (EVar "none")) (arm (PCon "Ok" (PVar "src")) () (EApp (EVar "f") (EVar "src")))) (EVar "none")))))
 (DTypeSig true "readDepLines" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "DepLine")))))
-(DFunDef false "readDepLines" ((PVar "dir")) (EApp (EApp (EApp (EVar "withManifest") (EVar "dir")) (EListLit)) (EApp (EVar "depLinesOf") (EVar "dir"))))
-(DTypeSig false "depLinesOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "DepLine")))))
-(DFunDef false "depLinesOf" ((PVar "dir") (PVar "src")) (EApp (EApp (EApp (EVar "scanDeps") (EVar "dir")) (EApp (EVar "manifestPath") (EVar "dir"))) (EApp (EVar "splitNl") (EVar "src"))))
+(DFunDef false "readDepLines" ((PVar "dir")) (EApp (EApp (EApp (EVar "withManifest") (EVar "dir")) (EListLit)) (EApp (EApp (EVar "depLinesOf") (EApp (EVar "packageCacheRoot") (ELit LUnit))) (EVar "dir"))))
+(DTypeSig false "depLinesOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "DepLine"))))))
+(DFunDef false "depLinesOf" ((PVar "cache") (PVar "dir") (PVar "src")) (EApp (EApp (EApp (EApp (EVar "scanDeps") (EVar "cache")) (EVar "dir")) (EApp (EVar "manifestPath") (EVar "dir"))) (EApp (EVar "splitNl") (EApp (EVar "withoutBom") (EVar "src")))))
 (DTypeSig true "readPackageName" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "readPackageName" ((PVar "dir")) (EApp (EApp (EApp (EVar "withManifest") (EVar "dir")) (EVar "None")) (ELam ((PVar "src")) (EApp (EVar "packageNameOf") (EApp (EVar "splitNl") (EVar "src"))))))
+(DFunDef false "readPackageName" ((PVar "dir")) (EApp (EApp (EApp (EVar "withManifest") (EVar "dir")) (EVar "None")) (ELam ((PVar "src")) (EApp (EVar "packageNameOf") (EApp (EVar "splitNl") (EApp (EVar "withoutBom") (EVar "src")))))))
+(DTypeSig false "withoutBom" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "withoutBom" ((PVar "src")) (EApp (EApp (EVar "optionOr") (EVar "src")) (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "﻿"))) (EVar "src"))))
 (DTypeSig false "packageNameOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "packageNameOf" ((PVar "srcLines")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EVar "None")) (clause ((PVar "inPackage") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "code") (EApp (EVar "codeOf") (EVar "line"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "code")) (EApp (EApp (EVar "go") (EBinOp "==" (EVar "code") (ELit (LString "[package]")))) (EVar "rest")) (EIf (EBinOp "&&" (EVar "inPackage") (EBinOp "==" (EApp (EVar "keyBeforeEq") (EVar "code")) (ELit (LString "name")))) (EApp (EVar "Some") (EApp (EVar "depValue") (EApp (EVar "Str.trimAscii") (EVar "line")))) (EApp (EApp (EVar "go") (EVar "inPackage")) (EVar "rest"))))))))) (EApp (EApp (EVar "go") (EVar "False")) (EVar "srcLines"))))
-(DTypeSig false "scanDeps" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "DepLine"))))))
-(DFunDef false "scanDeps" ((PVar "dir") (PVar "manifest") (PVar "srcLines")) (ELetGroup ((lgb "go" (clause (PWild PWild (PList)) (EListLit)) (clause ((PVar "inDeps") (PVar "n") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "line"))) (DoLet false false (PVar "code") (EApp (EVar "codeOf") (EVar "line"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "code")) (EApp (EApp (EApp (EVar "go") (EBinOp "==" (EVar "code") (ELit (LString "[dependencies]")))) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")) (EIf (EBinOp "||" (EApp (EVar "not") (EVar "inDeps")) (EBinOp "==" (EVar "code") (ELit (LString "")))) (EApp (EApp (EApp (EVar "go") (EVar "inDeps")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "keyBeforeEq") (EVar "code"))) (DoExpr (EIf (EBinOp "==" (EVar "k") (ELit (LString ""))) (EApp (EApp (EApp (EVar "go") (EVar "inDeps")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")) (EBlock (DoLet false false (PVar "written") (EApp (EVar "depValue") (EVar "t"))) (DoExpr (EBinOp "::" (ERecordCreate "DepLine" ((fa "dlManifest" (EVar "manifest")) (fa "dlLine" (EVar "n")) (fa "dlName" (EVar "k")) (fa "dlPath" (EVar "written")) (fa "dlRoot" (EApp (EApp (EVar "joinPathL") (EVar "dir")) (EVar "written"))))) (EApp (EApp (EApp (EVar "go") (EVar "inDeps")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "False")) (ELit (LInt 1))) (EVar "srcLines"))))
+(DTypeSig false "scanDeps" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "DepLine")))))))
+(DFunDef false "scanDeps" ((PVar "cache") (PVar "dir") (PVar "manifest") (PVar "srcLines")) (ELetGroup ((lgb "go" (clause (PWild PWild (PList)) (EListLit)) (clause ((PVar "section") (PVar "n") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "line"))) (DoLet false false (PVar "code") (EApp (EVar "codeOf") (EVar "line"))) (DoLet false true (PVar "depLine") (ELam ((PVar "name")) (ELam ((PVar "written")) (ELam ((PVar "source")) (ERecordCreate "DepLine" ((fa "dlManifest" (EVar "manifest")) (fa "dlLine" (EVar "n")) (fa "dlName" (EVar "name")) (fa "dlPath" (EVar "written")) (fa "dlSource" (EVar "source")) (fa "dlRoot" (EApp (EApp (EApp (EApp (EVar "sourceDir") (EVar "cache")) (EVar "dir")) (EVar "written")) (EVar "source"))))))))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "code")) (EMatch (EApp (EVar "headerOf") (EVar "code")) (arm (PCon "DepsHeader") () (EApp (EApp (EApp (EVar "go") (EVar "InDeps")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))) (arm (PCon "DepTableHeader" (PVar "name")) () (EBinOp "::" (EApp (EApp (EApp (EVar "depLine") (EVar "name")) (EVar "code")) (EApp (EVar "BadSource") (EVar "TableHeader"))) (EApp (EApp (EApp (EVar "go") (EVar "Elsewhere")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")))) (arm (PCon "DepSpelling" (PVar "name")) () (EBinOp "::" (EApp (EApp (EApp (EVar "depLine") (EVar "name")) (EVar "code")) (EApp (EVar "BadSource") (EVar "OtherSpelling"))) (EApp (EApp (EApp (EVar "go") (EVar "Elsewhere")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")))) (arm (PCon "OtherHeader") () (EApp (EApp (EApp (EVar "go") (EVar "Elsewhere")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")))) (EIf (EBinOp "==" (EVar "section") (EVar "Top")) (EMatch (EApp (EVar "depsKeyName") (EApp (EVar "keyBeforeEq") (EVar "code"))) (arm (PCon "Some" (PVar "name")) () (EBinOp "::" (EApp (EApp (EApp (EVar "depLine") (EVar "name")) (EVar "t")) (EApp (EVar "BadSource") (EVar "OtherSpelling"))) (EApp (EApp (EApp (EVar "go") (EVar "Top")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EVar "Top")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")))) (EIf (EBinOp "||" (EBinOp "/=" (EVar "section") (EVar "InDeps")) (EBinOp "==" (EVar "code") (ELit (LString "")))) (EApp (EApp (EApp (EVar "go") (EVar "section")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "Str.contains") (ELit (LString "="))) (EVar "code"))) (EBinOp "::" (EApp (EApp (EApp (EVar "depLine") (EVar "code")) (EVar "code")) (EApp (EVar "BadSource") (EVar "NoEquals"))) (EApp (EApp (EApp (EVar "go") (EVar "section")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))) (EBlock (DoLet false false (PVar "k") (EApp (EVar "keyBeforeEq") (EVar "code"))) (DoLet false false (PVar "written") (EApp (EVar "depValue") (EVar "t"))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EVar "depLine") (EApp (EVar "bareKey") (EVar "k"))) (EVar "written")) (EApp (EApp (EApp (EVar "sourceOf") (EVar "k")) (EApp (EVar "rawValAfterEq") (EVar "t"))) (EVar "written"))) (EApp (EApp (EApp (EVar "go") (EVar "section")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")))))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "Top")) (ELit (LInt 1))) (EVar "srcLines"))))
+(DData Private "Section" () ((variant "Top" (ConPos)) (variant "InDeps" (ConPos)) (variant "Elsewhere" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "Section")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Top") (PCon "Top")) () (EVar "True")) (arm (PTuple (PCon "InDeps") (PCon "InDeps")) () (EVar "True")) (arm (PTuple (PCon "Elsewhere") (PCon "Elsewhere")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DData Private "Header" () ((variant "DepsHeader" (ConPos)) (variant "DepTableHeader" (ConPos (TyCon "String"))) (variant "DepSpelling" (ConPos (TyCon "String"))) (variant "OtherHeader" (ConPos))) ())
+(DTypeSig false "headerOf" (TyFun (TyCon "String") (TyCon "Header")))
+(DFunDef false "headerOf" ((PVar "code")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "[["))) (EApp (EVar "squeezed") (EVar "code"))) (EApp (EVar "arrayHeaderOf") (EVar "code")) (EApp (EVar "tableHeaderOf") (EVar "code"))))
+(DTypeSig false "arrayHeaderOf" (TyFun (TyCon "String") (TyCon "Header")))
+(DFunDef false "arrayHeaderOf" ((PVar "code")) (EMatch (EApp (EApp (EVar "Str.stripSuffix") (ELit (LString "]]"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EApp (EVar "stringLength") (EApp (EVar "squeezed") (EVar "code")))) (EApp (EVar "squeezed") (EVar "code")))) (arm (PCon "Some" (PVar "inner")) () (EMatch (EApp (EVar "depsKeyName") (EVar "inner")) (arm (PCon "Some" (PVar "name")) () (EApp (EVar "DepSpelling") (EVar "name"))) (arm (PCon "None") () (EVar "OtherHeader")))) (arm (PCon "None") () (EVar "OtherHeader"))))
+(DTypeSig false "tableHeaderOf" (TyFun (TyCon "String") (TyCon "Header")))
+(DFunDef false "tableHeaderOf" ((PVar "code")) (EMatch (EApp (EApp (EVar "Str.stripSuffix") (ELit (LString "]"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "code"))) (EVar "code"))) (arm (PCon "None") () (EVar "OtherHeader")) (arm (PCon "Some" (PVar "inner")) () (EIf (EBinOp "==" (EApp (EVar "Str.trimAscii") (EVar "inner")) (ELit (LString "dependencies"))) (EVar "DepsHeader") (EMatch (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "dependencies"))) (EApp (EVar "squeezed") (EVar "inner"))) (arm (PCon "None") () (EVar "OtherHeader")) (arm (PCon "Some" (PLit (LString ""))) () (EApp (EVar "DepSpelling") (ELit (LString "dependencies")))) (arm (PCon "Some" (PVar "rest")) () (EMatch (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "."))) (EVar "rest")) (arm (PCon "None") () (EVar "OtherHeader")) (arm (PCon "Some" (PVar "key")) () (EApp (EVar "DepTableHeader") (EVar "key"))))))))))
+(DTypeSig false "depsKeyName" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "depsKeyName" ((PVar "key")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "dependencies"))) (EApp (EVar "squeezed") (EVar "key")))) (ELam ((PVar "rest")) (EMatch (EVar "rest") (arm (PLit (LString "")) () (EApp (EVar "Some") (ELit (LString "dependencies")))) (arm (PVar "dotted") () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "."))) (EVar "dotted"))) (ELam ((PVar "name")) (EApp (EVar "Some") (EIf (EBinOp "==" (EVar "name") (ELit (LString ""))) (ELit (LString "dependencies")) (EVar "name"))))))))))
+(DTypeSig false "squeezed" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "squeezed" ((PVar "s")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "s") (EVar "Str.toChars")) (EVar "toList")) (EApp (EVar "filter") (ELam ((PVar "c")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "c") (ELit (LChar "\""))) (EBinOp "/=" (EVar "c") (ELit (LChar "'")))) (EBinOp "/=" (EVar "c") (ELit (LChar " ")))) (EBinOp "/=" (EVar "c") (ELit (LChar "\t"))))))) (EVar "Str.fromChars")))
+(DTypeSig false "bareKey" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "bareKey" ((PVar "k")) (EMatch (EApp (EVar "quoteOf") (EVar "k")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "k")) (ELit (LInt 1)))) (EVar "k"))) (arm (PCon "None") () (EVar "k"))))
+(DTypeSig false "quoteOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "quoteOf" ((PVar "k")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "k"))) (DoLet false false (PVar "first") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "k"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 2))) (EBinOp "||" (EBinOp "==" (EVar "first") (ELit (LString "\""))) (EBinOp "==" (EVar "first") (ELit (LString "'"))))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "k")) (EVar "first"))) (EApp (EVar "Some") (EVar "first")) (EVar "None")))))
+(DTypeSig false "sourceOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "DepSource")))))
+(DFunDef false "sourceOf" ((PVar "key") (PVar "raw") (PVar "written")) (EIf (EApp (EVar "isSome") (EApp (EVar "quoteOf") (EVar "key"))) (EApp (EVar "BadSource") (EApp (EVar "QuotedName") (EVar "key"))) (EIf (EApp (EApp (EVar "Str.contains") (ELit (LString "."))) (EVar "key")) (EApp (EVar "BadSource") (EVar "DottedName")) (EIf (EApp (EVar "not") (EApp (EVar "isName") (EVar "key"))) (EApp (EVar "BadSource") (EVar "NotAName")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "\""))) (EVar "raw"))) (EApp (EVar "BadSource") (EVar "NotAString")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "git+"))) (EVar "written")) (arm (PCon "None") () (EVar "PathSource")) (arm (PCon "Some" (PVar "rest")) () (EApp (EVar "gitSourceOf") (EVar "rest")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
+(DTypeSig false "isName" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isName" ((PVar "key")) (EMatch (EApp (EVar "toList") (EApp (EVar "Str.toChars") (EVar "key"))) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EApp (EVar "Str.isAlpha") (EVar "first")) (EBinOp "==" (EVar "first") (ELit (LChar "_")))) (EApp (EApp (EVar "all") (ELam ((PVar "c")) (EBinOp "||" (EBinOp "||" (EApp (EVar "Str.isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar "'")))))) (EVar "rest"))) (EBinOp "/=" (EVar "key") (ELit (LString "_"))))) (arm (PList) () (EVar "False"))))
+(DTypeSig false "gitSourceOf" (TyFun (TyCon "String") (TyCon "DepSource")))
+(DFunDef false "gitSourceOf" ((PVar "rest")) (EMatch (EApp (EApp (EVar "Str.lastIndexOf") (ELit (LString "#"))) (EVar "rest")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "gitSourceAt") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "rest"))) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "rest"))) (EVar "rest")))) (arm (PCon "None") () (EIf (EApp (EVar "allowedTransport") (EVar "rest")) (EApp (EVar "BadSource") (EApp (EVar "NotACommit") (ELit (LString "")))) (EApp (EVar "BadSource") (EApp (EVar "TransportNotAllowed") (EVar "rest")))))))
+(DTypeSig false "gitSourceAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "DepSource"))))
+(DFunDef false "gitSourceAt" ((PVar "url") (PVar "commit")) (EIf (EApp (EVar "not") (EApp (EVar "allowedTransport") (EVar "url"))) (EApp (EVar "BadSource") (EApp (EVar "TransportNotAllowed") (EVar "url"))) (EIf (EApp (EVar "not") (EApp (EVar "isCommitId") (EVar "commit"))) (EApp (EVar "BadSource") (EApp (EVar "NotACommit") (EVar "commit"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "GitSource") (EVar "url")) (EVar "commit")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "allowedTransport" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "allowedTransport" ((PVar "url")) (EApp (EApp (EVar "any") (ELam ((PVar "s")) (EApp (EApp (EVar "startsWith") (EVar "s")) (EVar "url")))) (EListLit (ELit (LString "https://")) (ELit (LString "ssh://")) (ELit (LString "file://")))))
+(DTypeSig false "isCommitId" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isCommitId" ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 40))) (EApp (EApp (EVar "all") (ELam ((PVar "c")) (EBinOp "&&" (EApp (EVar "isHexDigit") (EVar "c")) (EApp (EVar "not") (EApp (EVar "Str.isUpper") (EVar "c")))))) (EApp (EVar "Str.toChars") (EVar "s")))))
+(DTypeSig false "sourceDir" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepSource") (TyCon "String"))))))
+(DFunDef false "sourceDir" ((PCon "Some" (PVar "cache")) PWild PWild (PCon "GitSource" (PVar "url") (PVar "commit"))) (EApp (EApp (EApp (EVar "gitCacheEntry") (EVar "cache")) (EVar "url")) (EVar "commit")))
+(DFunDef false "sourceDir" (PWild (PVar "dir") (PVar "written") PWild) (EApp (EApp (EVar "joinPathL") (EVar "dir")) (EVar "written")))
+(DTypeSig true "gitCacheEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "gitCacheEntry" ((PVar "cache") (PVar "url") (PVar "commit")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cache"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "repoSegment") (EVar "url")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString ""))))
+(DTypeSig false "repoSegment" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "repoSegment" ((PVar "url")) (EBlock (DoLet false false (PVar "path") (EApp (EVar "dropTrailingSlashes") (EVar "url"))) (DoLet false false (PVar "repo") (EApp (EApp (EVar "optionOr") (EVar "path")) (EApp (EApp (EVar "Str.stripSuffix") (ELit (LString "/.git"))) (EVar "path")))) (DoLet false false (PVar "last") (EApp (EVar "baseOf") (EApp (EVar "dropTrailingSlashes") (EVar "repo")))) (DoLet false false (PVar "name") (EApp (EApp (EVar "optionOr") (EVar "last")) (EApp (EApp (EVar "Str.stripSuffix") (ELit (LString ".git"))) (EVar "last")))) (DoLet false false (PVar "safe") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "name") (EVar "Str.toChars")) (EVar "toList")) (EApp (EVar "map") (EVar "safeChar"))) (EVar "Str.fromChars"))) (DoExpr (EIf (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "."))))) (EApp (EVar "Str.toChars") (EVar "safe"))) (EBinOp "++" (EBinOp "++" (ELit (LString "_")) (EApp (EVar "$core.display") (EVar "safe"))) (ELit (LString ""))) (EVar "safe")))))
+(DTypeSig false "dropTrailingSlashes" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "dropTrailingSlashes" ((PVar "s")) (EMatch (EApp (EApp (EVar "Str.stripSuffix") (ELit (LString "/"))) (EVar "s")) (arm (PCon "Some" (PVar "shorter")) () (EApp (EVar "dropTrailingSlashes") (EVar "shorter"))) (arm (PCon "None") () (EVar "s"))))
+(DTypeSig false "safeChar" (TyFun (TyCon "Char") (TyCon "Char")))
+(DFunDef false "safeChar" ((PVar "c")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "Str.isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar ".")))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar "-")))) (EVar "c") (ELit (LChar "_"))))
+(DTypeSig true "packageCacheRoot" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "packageCacheRoot" (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME"))))) (ELam ((PVar "root")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "root")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/pkg")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "canonicalizePath") (ELit (LString "."))))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/pkg"))))))))
 (DTypeSig false "codeOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "codeOf" ((PVar "line")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "line") (EVar "Str.trimAscii")) (EVar "beforeComment")) (EVar "Str.trimAscii")))
 (DTypeSig false "beforeComment" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "beforeComment" ((PVar "t")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "#"))) (EVar "t")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "t"))) (arm (PCon "None") () (EVar "t"))))
-(DTypeSig false "depValue" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig true "depValue" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "depValue" ((PVar "t")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "rawValAfterEq") (EVar "t"))) (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "raw"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "\""))) (EVar "raw")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\""))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EVar "n")) (EVar "raw"))) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "raw"))) (arm (PCon "None") () (EApp (EVar "unquote") (EVar "raw")))) (EApp (EVar "Str.trimAscii") (EApp (EVar "beforeComment") (EVar "raw")))))))
 (DTypeSig true "unquote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unquote" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 2))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString "\"")))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "\"")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s")) (EVar "s")))))
@@ -732,24 +1215,39 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DData Public "Shadowed" () ((variant "Shadowed" (ConNamed (field "shOwner" (TyCon "ShadowOwner")) (field "shKind" (TyCon "ShadowKind")) (field "shPath" (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "Shadowed")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Shadowed" ((rf "shOwner" (PVar "$der$a0")) (rf "shKind" (PVar "$der$a1")) (rf "shPath" (PVar "$der$a2"))) false) (PRec "Shadowed" ((rf "shOwner" (PVar "$der$b0")) (rf "shKind" (PVar "$der$b1")) (rf "shPath" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyCon "Shadowed")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Shadowed" ((rf "shOwner" (PVar "$der$a0")) (rf "shKind" (PVar "$der$a1")) (rf "shPath" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Shadowed {")) (ELit (LString " shOwner = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", shKind = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", shPath = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
-(DData Public "PackageError" () ((variant "TwoRoots" (ConPos (TyCon "DepLine") (TyCon "DepLine"))) (variant "ShadowingName" (ConPos (TyCon "DepLine") (TyCon "Shadowed"))) (variant "MissingDirectory" (ConPos (TyCon "DepLine")))) ())
-(DImpl true "Eq" ((TyCon "PackageError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TwoRoots" (PVar "$der$a0") (PVar "$der$a1")) (PCon "TwoRoots" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "ShadowingName" (PVar "$der$a0") (PVar "$der$a1")) (PCon "ShadowingName" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "MissingDirectory" (PVar "$der$a0")) (PCon "MissingDirectory" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "PackageError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "TwoRoots" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "TwoRoots ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "ShadowingName" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ShadowingName ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "MissingDirectory" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "MissingDirectory ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
-(DData Private "LineFact" () ((variant "LineFact" (ConNamed (field "lfLine" (TyCon "DepLine")) (field "lfCanon" (TyCon "String")) (field "lfExists" (TyCon "Bool")) (field "lfShadows" (TyApp (TyCon "Option") (TyCon "Shadowed")))))) ())
-(DImpl true "Eq" ((TyCon "LineFact")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "LineFact" ((rf "lfLine" (PVar "$der$a0")) (rf "lfCanon" (PVar "$der$a1")) (rf "lfExists" (PVar "$der$a2")) (rf "lfShadows" (PVar "$der$a3"))) false) (PRec "LineFact" ((rf "lfLine" (PVar "$der$b0")) (rf "lfCanon" (PVar "$der$b1")) (rf "lfExists" (PVar "$der$b2")) (rf "lfShadows" (PVar "$der$b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
-(DImpl true "Debug" ((TyCon "LineFact")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "LineFact" ((rf "lfLine" (PVar "$der$a0")) (rf "lfCanon" (PVar "$der$a1")) (rf "lfExists" (PVar "$der$a2")) (rf "lfShadows" (PVar "$der$a3"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LineFact {")) (ELit (LString " lfLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", lfCanon = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", lfExists = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", lfShadows = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString " }"))))))))
-(DData Private "Facts" () ((variant "Facts" (ConNamed (field "fRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "fStdlib" (TyApp (TyCon "Option") (TyCon "String"))) (field "fCanon" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "fRootCanon" (TyCon "String")) (field "fPackages" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact"))))))) ())
+(DData Public "PackageError" () ((variant "TwoRoots" (ConPos (TyCon "DepLine") (TyCon "DepLine"))) (variant "ShadowingName" (ConPos (TyCon "DepLine") (TyCon "Shadowed"))) (variant "MissingDirectory" (ConPos (TyCon "DepLine"))) (variant "NotADirectory" (ConPos (TyCon "DepLine"))) (variant "BadForm" (ConPos (TyCon "DepLine") (TyCon "FormFault"))) (variant "NotFetched" (ConPos (TyCon "DepLine"))) (variant "NoCacheDirectory" (ConPos (TyCon "DepLine"))) (variant "LeavesEntry" (ConPos (TyCon "DepLine") (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "PackageError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TwoRoots" (PVar "$der$a0") (PVar "$der$a1")) (PCon "TwoRoots" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "ShadowingName" (PVar "$der$a0") (PVar "$der$a1")) (PCon "ShadowingName" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "MissingDirectory" (PVar "$der$a0")) (PCon "MissingDirectory" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "NotADirectory" (PVar "$der$a0")) (PCon "NotADirectory" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "BadForm" (PVar "$der$a0") (PVar "$der$a1")) (PCon "BadForm" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "NotFetched" (PVar "$der$a0")) (PCon "NotFetched" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "NoCacheDirectory" (PVar "$der$a0")) (PCon "NoCacheDirectory" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LeavesEntry" (PVar "$der$a0") (PVar "$der$a1")) (PCon "LeavesEntry" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "PackageError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "TwoRoots" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "TwoRoots ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "ShadowingName" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ShadowingName ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "MissingDirectory" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "MissingDirectory ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "NotADirectory" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "NotADirectory ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "BadForm" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "BadForm ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "NotFetched" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "NotFetched ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "NoCacheDirectory" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "NoCacheDirectory ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "LeavesEntry" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LeavesEntry ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
+(DData Private "OnDisk" () ((variant "Absent" (ConPos)) (variant "AFile" (ConPos)) (variant "ADirectory" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "OnDisk")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Absent") (PCon "Absent")) () (EVar "True")) (arm (PTuple (PCon "AFile") (PCon "AFile")) () (EVar "True")) (arm (PTuple (PCon "ADirectory") (PCon "ADirectory")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "OnDisk")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Absent") () (ELit (LString "Absent"))) (arm (PCon "AFile") () (ELit (LString "AFile"))) (arm (PCon "ADirectory") () (ELit (LString "ADirectory")))))))
+(DData Private "LineFact" () ((variant "LineFact" (ConNamed (field "lfLine" (TyCon "DepLine")) (field "lfCanon" (TyCon "String")) (field "lfPlaced" (TyCon "Bool")) (field "lfOnDisk" (TyCon "OnDisk")) (field "lfShadows" (TyApp (TyCon "Option") (TyCon "Shadowed")))))) ())
+(DImpl true "Eq" ((TyCon "LineFact")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "LineFact" ((rf "lfLine" (PVar "$der$a0")) (rf "lfCanon" (PVar "$der$a1")) (rf "lfPlaced" (PVar "$der$a2")) (rf "lfOnDisk" (PVar "$der$a3")) (rf "lfShadows" (PVar "$der$a4"))) false) (PRec "LineFact" ((rf "lfLine" (PVar "$der$b0")) (rf "lfCanon" (PVar "$der$b1")) (rf "lfPlaced" (PVar "$der$b2")) (rf "lfOnDisk" (PVar "$der$b3")) (rf "lfShadows" (PVar "$der$b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
+(DImpl true "Debug" ((TyCon "LineFact")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "LineFact" ((rf "lfLine" (PVar "$der$a0")) (rf "lfCanon" (PVar "$der$a1")) (rf "lfPlaced" (PVar "$der$a2")) (rf "lfOnDisk" (PVar "$der$a3")) (rf "lfShadows" (PVar "$der$a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LineFact {")) (ELit (LString " lfLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", lfCanon = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", lfPlaced = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", lfOnDisk = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", lfShadows = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString " }"))))))))
+(DData Private "Facts" () ((variant "Facts" (ConNamed (field "fRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "fStdlib" (TyApp (TyCon "Option") (TyCon "String"))) (field "fCanon" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "fRootCanon" (TyCon "String")) (field "fCachePkg" (TyApp (TyCon "Option") (TyCon "String"))) (field "fPackages" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact"))))))) ())
 (DTypeSig false "readFacts" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Facts")))))
-(DFunDef false "readFacts" ((PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "lastRoot") (EVar "roots"))) (DoLet false false (PVar "entryDir") (EApp (EVar "dirOf") (EVar "entry"))) (DoLet false false (PVar "rootDir") (EApp (EApp (EVar "optionOr") (EVar "entryDir")) (EApp (EVar "findManifestDir") (EVar "entryDir")))) (DoLet false false (PVar "rootCanon") (EApp (EVar "canonicalizePath") (EVar "rootDir"))) (DoExpr (ERecordCreate "Facts" ((fa "fRoots" (EVar "roots")) (fa "fStdlib" (EVar "stdlib")) (fa "fCanon" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EVar "r") (EApp (EVar "canonicalizePath") (EVar "r"))))) (EVar "roots"))) (EVar "omEmpty"))) (fa "fRootCanon" (EVar "rootCanon")) (fa "fPackages" (EApp (EApp (EApp (EApp (EVar "readPackages") (EVar "rootDir")) (EVar "stdlib")) (EListLit (ETuple (EVar "rootCanon") (EVar "rootDir")))) (EVar "omEmpty"))))))))
+(DFunDef false "readFacts" ((PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "lastRoot") (EVar "roots"))) (DoLet false false (PVar "entryDir") (EApp (EVar "dirOf") (EVar "entry"))) (DoLet false false (PVar "rootDir") (EApp (EApp (EVar "optionOr") (EVar "entryDir")) (EApp (EVar "findManifestDir") (EVar "entryDir")))) (DoLet false false (PVar "rootCanon") (EApp (EVar "canonicalizePath") (EVar "rootDir"))) (DoLet false false (PVar "cachePkg") (EApp (EApp (EVar "map") (EVar "canonicalizePath")) (EApp (EVar "packageCacheRoot") (ELit LUnit)))) (DoExpr (ERecordCreate "Facts" ((fa "fRoots" (EVar "roots")) (fa "fStdlib" (EVar "stdlib")) (fa "fCanon" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EVar "r") (EApp (EVar "canonicalizePath") (EVar "r"))))) (EVar "roots"))) (EVar "omEmpty"))) (fa "fRootCanon" (EVar "rootCanon")) (fa "fCachePkg" (EVar "cachePkg")) (fa "fPackages" (EApp (EApp (EApp (EApp (EApp (EVar "readPackages") (EVar "cachePkg")) (EVar "rootDir")) (EVar "stdlib")) (EListLit (ETuple (EVar "rootCanon") (EVar "rootDir")))) (EVar "omEmpty"))))))))
 (DTypeSig false "lastRoot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "lastRoot" ((PVar "roots")) (EMatch (EApp (EVar "reverseL") (EVar "roots")) (arm (PCons (PVar "r") PWild) () (EApp (EVar "Some") (EVar "r"))) (arm (PList) () (EVar "None"))))
-(DTypeSig false "readPackages" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact"))) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact")))))))))
-(DFunDef false "readPackages" ((PVar "rootDir") (PVar "stdlib") (PVar "pending0") (PVar "seen0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "seen")) (EVar "seen")) (clause ((PCons (PTuple (PVar "c") (PVar "dir")) (PVar "rest")) (PVar "seen")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "c")) (EVar "seen")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "seen")) (EBlock (DoLet false false (PVar "lines") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "lineFact") (EVar "dir")) (EVar "rootDir")) (EVar "stdlib"))) (EApp (EVar "readDepLines") (EVar "dir")))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "++" (EApp (EVar "lineTargets") (EVar "lines")) (EVar "rest"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "lines")) (EVar "seen"))))))))) (EApp (EApp (EVar "go") (EVar "pending0")) (EVar "seen0"))))
-(DTypeSig false "lineFact" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "DepLine") (TyEffect ("IO") None (TyCon "LineFact")))))))
-(DFunDef false "lineFact" ((PVar "dir") (PVar "rootDir") (PVar "stdlib") (PVar "l")) (ERecordCreate "LineFact" ((fa "lfLine" (EVar "l")) (fa "lfCanon" (EApp (EVar "canonicalizePath") (EFieldAccess (EVar "l") "dlRoot"))) (fa "lfExists" (EApp (EVar "fileExists") (EFieldAccess (EVar "l") "dlRoot"))) (fa "lfShadows" (EApp (EApp (EApp (EApp (EVar "shadowedBy") (EVar "dir")) (EVar "rootDir")) (EVar "stdlib")) (EFieldAccess (EVar "l") "dlName"))))))
+(DTypeSig false "readPackages" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact"))) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact"))))))))))
+(DFunDef false "readPackages" ((PVar "cachePkg") (PVar "rootDir") (PVar "stdlib") (PVar "pending0") (PVar "seen0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "seen")) (EVar "seen")) (clause ((PCons (PTuple (PVar "c") (PVar "dir")) (PVar "rest")) (PVar "seen")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "c")) (EVar "seen")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "seen")) (EBlock (DoLet false false (PVar "lines") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "lineFact") (EVar "cachePkg")) (EVar "dir")) (EVar "rootDir")) (EVar "stdlib"))) (EApp (EVar "readDepLines") (EVar "dir")))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "++" (EApp (EVar "lineTargets") (EVar "lines")) (EVar "rest"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "lines")) (EVar "seen"))))))))) (EApp (EApp (EVar "go") (EVar "pending0")) (EVar "seen0"))))
+(DTypeSig false "lineFact" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "DepLine") (TyEffect ("IO") None (TyCon "LineFact"))))))))
+(DFunDef false "lineFact" ((PVar "cachePkg") (PVar "dir") (PVar "rootDir") (PVar "stdlib") (PVar "l")) (EBlock (DoLet false false (PVar "shadows") (EIf (EApp (EVar "guessesName") (EVar "l")) (EVar "None") (EApp (EApp (EApp (EApp (EVar "shadowedBy") (EVar "dir")) (EVar "rootDir")) (EVar "stdlib")) (EFieldAccess (EVar "l") "dlName")))) (DoExpr (EMatch (ETuple (EFieldAccess (EVar "l") "dlSource") (EVar "cachePkg")) (arm (PTuple (PCon "BadSource" PWild) PWild) () (EApp (EApp (EVar "unplaced") (EVar "l")) (EVar "shadows"))) (arm (PTuple (PCon "GitSource" PWild PWild) (PCon "None")) () (EApp (EApp (EVar "unplaced") (EVar "l")) (EVar "shadows"))) (arm (PTuple (PCon "GitSource" (PVar "url") (PVar "commit")) (PCon "Some" (PVar "pkg"))) () (ERecordCreate "LineFact" ((fa "lfLine" (EVar "l")) (fa "lfCanon" (EApp (EApp (EApp (EVar "gitCacheEntry") (EVar "pkg")) (EVar "url")) (EVar "commit"))) (fa "lfPlaced" (EVar "True")) (fa "lfOnDisk" (EApp (EVar "entryOnDisk") (EFieldAccess (EVar "l") "dlRoot"))) (fa "lfShadows" (EVar "shadows"))))) (arm (PTuple (PCon "PathSource") PWild) () (EBlock (DoLet false false (PVar "onDisk") (EApp (EVar "onDiskAt") (EFieldAccess (EVar "l") "dlRoot"))) (DoExpr (ERecordCreate "LineFact" ((fa "lfLine" (EVar "l")) (fa "lfCanon" (EApp (EVar "canonicalizePath") (EFieldAccess (EVar "l") "dlRoot"))) (fa "lfPlaced" (EBinOp "==" (EVar "onDisk") (EVar "ADirectory"))) (fa "lfOnDisk" (EVar "onDisk")) (fa "lfShadows" (EVar "shadows")))))))))))
+(DTypeSig false "guessesName" (TyFun (TyCon "DepLine") (TyCon "Bool")))
+(DFunDef false "guessesName" ((PVar "l")) (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "l") "dlName") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "l") "dlSource") (EApp (EVar "BadSource") (EVar "NoEquals")))))
+(DTypeSig false "unplaced" (TyFun (TyCon "DepLine") (TyFun (TyApp (TyCon "Option") (TyCon "Shadowed")) (TyCon "LineFact"))))
+(DFunDef false "unplaced" ((PVar "l") (PVar "shadows")) (ERecordCreate "LineFact" ((fa "lfLine" (EVar "l")) (fa "lfCanon" (EFieldAccess (EVar "l") "dlRoot")) (fa "lfPlaced" (EVar "False")) (fa "lfOnDisk" (EVar "Absent")) (fa "lfShadows" (EVar "shadows")))))
+(DTypeSig false "onDiskAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "OnDisk"))))
+(DFunDef false "onDiskAt" ((PVar "path")) (EMatch (EApp (EVar "statFile") (EVar "path")) (arm (PCon "Ok" (PTuple PWild (PCon "True") PWild PWild)) () (EVar "ADirectory")) (arm (PCon "Ok" PWild) () (EVar "AFile")) (arm (PCon "Err" PWild) () (EVar "Absent"))))
+(DTypeSig false "entryOnDisk" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "OnDisk"))))
+(DFunDef false "entryOnDisk" ((PVar "path")) (EMatch (EApp (EVar "onDiskAt") (EVar "path")) (arm (PCon "ADirectory") () (EMatch (EApp (EVar "listDir") (EVar "path")) (arm (PCon "Ok" (PList)) () (EVar "Absent")) (arm PWild () (EVar "ADirectory")))) (arm (PVar "other") () (EVar "other"))))
+(DTypeSig true "entryFetched" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "entryFetched" ((PVar "path")) (EBinOp "==" (EApp (EVar "entryOnDisk") (EVar "path")) (EVar "ADirectory")))
+(DTypeSig false "present" (TyFun (TyCon "LineFact") (TyCon "Bool")))
+(DFunDef false "present" ((PVar "lf")) (EBinOp "==" (EFieldAccess (EVar "lf") "lfOnDisk") (EVar "ADirectory")))
 (DTypeSig false "lineTargets" (TyFun (TyApp (TyCon "List") (TyCon "LineFact")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "lineTargets" ((PList)) (EListLit))
-(DFunDef false "lineTargets" ((PCons (PVar "lf") (PVar "rest"))) (EIf (EFieldAccess (EVar "lf") "lfExists") (EBinOp "::" (ETuple (EFieldAccess (EVar "lf") "lfCanon") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlRoot")) (EApp (EVar "lineTargets") (EVar "rest"))) (EApp (EVar "lineTargets") (EVar "rest"))))
+(DFunDef false "lineTargets" ((PCons (PVar "lf") (PVar "rest"))) (EIf (EApp (EVar "present") (EVar "lf")) (EBinOp "::" (ETuple (EFieldAccess (EVar "lf") "lfCanon") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlRoot")) (EApp (EVar "lineTargets") (EVar "rest"))) (EApp (EVar "lineTargets") (EVar "rest"))))
 (DTypeSig false "shadowedBy" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Shadowed"))))))))
 (DFunDef false "shadowedBy" ((PVar "dir") (PVar "rootDir") (PVar "stdlib") (PVar "name")) (EApp (EApp (EVar "firstEntry") (EVar "name")) (EBinOp "++" (EListLit (ETuple (EVar "DeclaringPackage") (EVar "dir")) (ETuple (EVar "RootPackage") (EVar "rootDir"))) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EVar "StdlibPackage") (EVar "s")))) (EApp (EVar "toList") (EVar "stdlib"))))))
 (DTypeSig false "firstEntry" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ShadowOwner") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Shadowed"))))))
@@ -761,7 +1259,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig true "packageGraphOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph"))))))
 (DFunDef false "packageGraphOf" ((PVar "entry") (PVar "roots")) (EApp (EVar "decide") (EApp (EApp (EVar "readFacts") (EVar "entry")) (EVar "roots"))))
 (DTypeSig false "decide" (TyFun (TyCon "Facts") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph"))))
-(DFunDef false "decide" ((PVar "facts")) (EBlock (DoLet false false (PVar "choice") (EApp (EVar "rootChoice") (EVar "facts"))) (DoLet false false (PVar "order") (EApp (EApp (EVar "reachOrder") (EVar "facts")) (EVar "choice"))) (DoLet false false (PVar "lineErrs") (EApp (EApp (EApp (EVar "lineErrors") (EVar "facts")) (EVar "choice")) (EVar "order"))) (DoLet false false (PVar "twoRoots") (EApp (EApp (EApp (EVar "twoRootErrors") (EVar "facts")) (EVar "choice")) (EVar "order"))) (DoExpr (EMatch (EBinOp "++" (EVar "lineErrs") (EVar "twoRoots")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "graphOf") (EVar "facts")) (EVar "choice")) (EVar "order")))) (arm (PVar "errs") () (EApp (EVar "Err") (EVar "errs")))))))
+(DFunDef false "decide" ((PVar "facts")) (EBlock (DoLet false false (PVar "choice") (EApp (EVar "rootChoice") (EVar "facts"))) (DoLet false false (PVar "order") (EApp (EApp (EVar "reachOrder") (EVar "facts")) (EVar "choice"))) (DoLet false false (PVar "byName") (EApp (EApp (EApp (EVar "requirements") (EVar "facts")) (EVar "choice")) (EVar "order"))) (DoLet false false (PVar "lineErrs") (EApp (EApp (EApp (EApp (EVar "lineErrors") (EVar "facts")) (EVar "choice")) (EVar "order")) (EApp (EVar "conflicted") (EVar "byName")))) (DoLet false false (PVar "twoRoots") (EApp (EVar "twoRootErrors") (EVar "byName"))) (DoExpr (EMatch (EBinOp "++" (EVar "lineErrs") (EVar "twoRoots")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "graphOf") (EVar "facts")) (EVar "choice")) (EVar "order")))) (arm (PVar "errs") () (EApp (EVar "Err") (EVar "errs")))))))
 (DTypeSig false "rootChoice" (TyFun (TyCon "Facts") (TyApp (TyCon "OrdMap") (TyCon "LineFact"))))
 (DFunDef false "rootChoice" ((PVar "facts")) (EApp (EVar "omFromFirst") (EApp (EApp (EVar "map") (ELam ((PVar "lf")) (ETuple (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName") (EVar "lf")))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EFieldAccess (EVar "facts") "fRootCanon")))))
 (DTypeSig false "omFromFirst" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "OrdMap") (TyVar "a"))))
@@ -773,17 +1271,26 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "reachOrder" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "reachOrder" ((PVar "facts") (PVar "choice")) (ELetGroup ((lgb "root" (clause () (EFieldAccess (EVar "facts") "fRootCanon"))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PVar "frontier")) (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "newTargets") (EVar "seen")) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "childrenOf") (EVar "facts")) (EVar "choice"))) (EVar "frontier"))))) (DoExpr (EBinOp "++" (EVar "frontier") (EApp (EApp (EVar "go") (EApp (EApp (EVar "omFromNames") (EVar "next")) (EVar "seen"))) (EVar "next")))))))) (EApp (EApp (EVar "go") (EApp (EApp (EVar "omFromNames") (EListLit (EVar "root"))) (EVar "omEmpty"))) (EListLit (EVar "root")))))
 (DTypeSig false "childrenOf" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "childrenOf" ((PVar "facts") (PVar "choice") (PVar "c")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c")) (EApp (EVar "map") (EApp (EApp (EApp (EVar "effectiveLine") (EVar "facts")) (EVar "choice")) (EVar "c")))) (EApp (EVar "filter") (ELam ((PVar "lf")) (EFieldAccess (EVar "lf") "lfExists")))) (EApp (EVar "map") (ELam ((PVar "lf")) (EFieldAccess (EVar "lf") "lfCanon")))))
+(DFunDef false "childrenOf" ((PVar "facts") (PVar "choice") (PVar "c")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c")) (EApp (EVar "map") (EApp (EApp (EApp (EVar "effectiveLine") (EVar "facts")) (EVar "choice")) (EVar "c")))) (EApp (EVar "filter") (EVar "present"))) (EApp (EVar "map") (ELam ((PVar "lf")) (EFieldAccess (EVar "lf") "lfCanon")))))
 (DTypeSig false "newTargets" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "newTargets" ((PVar "seen") (PVar "cs")) (EApp (EApp (EVar "filter") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "c")) (EVar "seen"))))) (EVar "cs")))
 (DTypeSig false "replaced" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyCon "String") (TyFun (TyCon "LineFact") (TyCon "Bool"))))))
-(DFunDef false "replaced" ((PVar "facts") (PVar "choice") (PVar "c") (PVar "lf")) (EBinOp "&&" (EBinOp "/=" (EVar "c") (EFieldAccess (EVar "facts") "fRootCanon")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName")) (EVar "choice"))))
-(DTypeSig false "lineErrors" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PackageError"))))))
-(DFunDef false "lineErrors" ((PVar "facts") (PVar "choice") (PVar "order")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "lineFaults") (EVar "facts")) (EVar "choice")) (EVar "c"))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c"))))) (EVar "order")))
-(DTypeSig false "lineFaults" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyCon "String") (TyFun (TyCon "LineFact") (TyApp (TyCon "List") (TyCon "PackageError")))))))
-(DFunDef false "lineFaults" ((PVar "facts") (PVar "choice") (PVar "c") (PVar "lf")) (EBlock (DoLet false false (PVar "shadow") (EMatch (EFieldAccess (EVar "lf") "lfShadows") (arm (PCon "Some" (PVar "what")) () (EListLit (EApp (EApp (EVar "ShadowingName") (EFieldAccess (EVar "lf") "lfLine")) (EVar "what")))) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "missing") (EIf (EBinOp "||" (EFieldAccess (EVar "lf") "lfExists") (EApp (EApp (EApp (EApp (EVar "replaced") (EVar "facts")) (EVar "choice")) (EVar "c")) (EVar "lf"))) (EListLit) (EListLit (EApp (EVar "MissingDirectory") (EFieldAccess (EVar "lf") "lfLine"))))) (DoExpr (EBinOp "++" (EVar "shadow") (EVar "missing")))))
-(DTypeSig false "twoRootErrors" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PackageError"))))))
-(DFunDef false "twoRootErrors" ((PVar "facts") (PVar "choice") (PVar "order")) (EBlock (DoLet false false (PVar "byName") (EApp (EApp (EApp (EVar "requirements") (EVar "facts")) (EVar "choice")) (EVar "order"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "n")) (EApp (EVar "namedTwoRoots") (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "byName"))))) (EApp (EVar "omKeys") (EVar "byName"))))))
+(DFunDef false "replaced" ((PVar "facts") (PVar "choice") (PVar "c") (PVar "lf")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "c") (EFieldAccess (EVar "facts") "fRootCanon")) (EApp (EVar "not") (EApp (EVar "guessesName") (EFieldAccess (EVar "lf") "lfLine")))) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName")) (EVar "choice"))))
+(DTypeSig false "lineErrors" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "PackageError")))))))
+(DFunDef false "lineErrors" ((PVar "facts") (PVar "choice") (PVar "order") (PVar "clashing")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EApp (EVar "lineFaults") (EVar "facts")) (EVar "choice")) (EVar "clashing")) (EVar "c"))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c"))))) (EVar "order")))
+(DTypeSig false "lineFaults" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "LineFact") (TyApp (TyCon "List") (TyCon "PackageError"))))))))
+(DFunDef false "lineFaults" ((PVar "facts") (PVar "choice") (PVar "clashing") (PVar "c") (PVar "lf")) (EBlock (DoLet false false (PVar "shadow") (EMatch (EFieldAccess (EVar "lf") "lfShadows") (arm (PCon "Some" (PVar "what")) () (EListLit (EApp (EApp (EVar "ShadowingName") (EFieldAccess (EVar "lf") "lfLine")) (EVar "what")))) (arm (PCon "None") () (EListLit)))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "replaced") (EVar "facts")) (EVar "choice")) (EVar "c")) (EVar "lf")) (EVar "shadow") (EBinOp "++" (EVar "shadow") (EApp (EApp (EApp (EApp (EVar "sourceFaults") (EVar "facts")) (EVar "clashing")) (EVar "c")) (EVar "lf")))))))
+(DTypeSig false "sourceFaults" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "LineFact") (TyApp (TyCon "List") (TyCon "PackageError")))))))
+(DFunDef false "sourceFaults" ((PVar "facts") (PVar "clashing") (PVar "c") (PVar "lf")) (EBlock (DoLet false false (PVar "l") (EFieldAccess (EVar "lf") "lfLine")) (DoExpr (EMatch (EFieldAccess (EVar "l") "dlSource") (arm (PCon "BadSource" (PVar "why")) () (EListLit (EApp (EApp (EVar "BadForm") (EVar "l")) (EVar "why")))) (arm (PCon "GitSource" PWild PWild) () (EIf (EApp (EVar "not") (EFieldAccess (EVar "lf") "lfPlaced")) (EListLit (EApp (EVar "NoCacheDirectory") (EVar "l"))) (EIf (EBinOp "||" (EApp (EVar "present") (EVar "lf")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "l") "dlName")) (EVar "clashing"))) (EListLit) (EIf (EBinOp "==" (EFieldAccess (EVar "lf") "lfOnDisk") (EVar "AFile")) (EListLit (EApp (EVar "NotADirectory") (EVar "l"))) (EListLit (EApp (EVar "NotFetched") (EVar "l"))))))) (arm (PCon "PathSource") () (EMatch (EApp (EApp (EApp (EVar "entryLeft") (EVar "facts")) (EVar "c")) (EVar "lf")) (arm (PCon "Some" (PVar "entry")) () (EListLit (EApp (EApp (EVar "LeavesEntry") (EVar "l")) (EVar "entry")))) (arm (PCon "None") () (EMatch (EFieldAccess (EVar "lf") "lfOnDisk") (arm (PCon "ADirectory") () (EListLit)) (arm (PCon "AFile") () (EListLit (EApp (EVar "NotADirectory") (EVar "l")))) (arm (PCon "Absent") () (EListLit (EApp (EVar "MissingDirectory") (EVar "l"))))))))))))
+(DTypeSig false "entryLeft" (TyFun (TyCon "Facts") (TyFun (TyCon "String") (TyFun (TyCon "LineFact") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "entryLeft" ((PVar "facts") (PVar "c") (PVar "lf")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "entryHolding") (EFieldAccess (EVar "facts") "fCachePkg")) (EVar "c"))) (ELam ((PVar "entry")) (EIf (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "lf") "lfCanon") (EVar "entry")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "/")))) (EFieldAccess (EVar "lf") "lfCanon"))) (EVar "None") (EApp (EVar "Some") (EVar "entry"))))))
+(DTypeSig false "entryHolding" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "entryHolding" ((PCon "None") PWild) (EVar "None"))
+(DFunDef false "entryHolding" ((PCon "Some" (PVar "pkg")) (PVar "c")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "Str.stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pkg"))) (ELit (LString "/")))) (EVar "c"))) (ELam ((PVar "rest")) (EMatch (EApp (EApp (EVar "Str.split") (ELit (LString "/"))) (EVar "rest")) (arm (PCons (PVar "repo") (PCons (PVar "commit") PWild)) () (EIf (EBinOp "||" (EBinOp "==" (EVar "repo") (ELit (LString ""))) (EBinOp "==" (EVar "commit") (ELit (LString "")))) (EVar "None") (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pkg"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "repo"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "")))))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "conflicted" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "LineFact"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
+(DFunDef false "conflicted" ((PVar "byName")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EBinOp ">" (EApp (EVar "length") (EApp (EVar "omKeys") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "byName"))))) (ELit (LInt 1))))) (EApp (EVar "omKeys") (EVar "byName")))) (EVar "omEmpty")))
+(DTypeSig false "twoRootErrors" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "LineFact"))) (TyApp (TyCon "List") (TyCon "PackageError"))))
+(DFunDef false "twoRootErrors" ((PVar "byName")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "n")) (EApp (EVar "namedTwoRoots") (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "byName"))))) (EApp (EVar "omKeys") (EVar "byName"))))
 (DTypeSig false "namedTwoRoots" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "OrdMap") (TyCon "LineFact"))) (TyApp (TyCon "List") (TyCon "PackageError"))))
 (DFunDef false "namedTwoRoots" ((PCon "None")) (EListLit))
 (DFunDef false "namedTwoRoots" ((PCon "Some" (PVar "byRoot"))) (EMatch (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EApp (EApp (EVar "omLookup") (EVar "r")) (EVar "byRoot")))) (EApp (EVar "omKeys") (EVar "byRoot"))) (arm (PCons (PCon "Some" (PVar "first")) (PVar "rest")) () (EApp (EApp (EVar "flatMap") (EApp (EVar "twoRootsWith") (EVar "first"))) (EVar "rest"))) (arm PWild () (EListLit))))
@@ -793,7 +1300,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "requirements" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "LineFact")))))))
 (DFunDef false "requirements" ((PVar "facts") (PVar "choice") (PVar "order")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "lf")) (EApp (EApp (EVar "addRequirement") (EVar "lf")) (EVar "acc")))) (EVar "omEmpty")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "standing") (EVar "facts")) (EVar "choice"))) (EVar "order"))))
 (DTypeSig false "standing" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "LineFact"))))))
-(DFunDef false "standing" ((PVar "facts") (PVar "choice") (PVar "c")) (EApp (EApp (EVar "filter") (ELam ((PVar "lf")) (EBinOp "&&" (EFieldAccess (EVar "lf") "lfExists") (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "replaced") (EVar "facts")) (EVar "choice")) (EVar "c")) (EVar "lf")))))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c"))))
+(DFunDef false "standing" ((PVar "facts") (PVar "choice") (PVar "c")) (EApp (EApp (EVar "filter") (ELam ((PVar "lf")) (EBinOp "&&" (EFieldAccess (EVar "lf") "lfPlaced") (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "replaced") (EVar "facts")) (EVar "choice")) (EVar "c")) (EVar "lf")))))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c"))))
 (DTypeSig false "addRequirement" (TyFun (TyCon "LineFact") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "LineFact"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "LineFact"))))))
 (DFunDef false "addRequirement" ((PVar "lf") (PVar "acc")) (EBlock (DoLet false false (PVar "name") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName")) (DoLet false false (PVar "byRoot") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "acc")))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "lf") "lfCanon")) (EVar "byRoot")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "lf") "lfCanon")) (EVar "lf")) (EVar "byRoot"))) (EVar "acc"))))))
 (DTypeSig false "graphOf" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "PackageGraph")))))
@@ -807,11 +1314,13 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "overrides" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "DepLine") (TyCon "DepLine")))))))
 (DFunDef false "overrides" ((PVar "facts") (PVar "choice") (PVar "others")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "overrideOf") (EVar "facts")) (EVar "choice")) (EVar "c"))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c"))))) (EVar "others")))
 (DTypeSig false "overrideOf" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyCon "String") (TyFun (TyCon "LineFact") (TyApp (TyCon "List") (TyTuple (TyCon "DepLine") (TyCon "DepLine"))))))))
-(DFunDef false "overrideOf" ((PVar "facts") (PVar "choice") (PVar "c") (PVar "lf")) (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName")) (EVar "choice")) (arm (PCon "Some" (PVar "chosen")) () (EIf (EBinOp "&&" (EBinOp "/=" (EVar "c") (EFieldAccess (EVar "facts") "fRootCanon")) (EBinOp "||" (EBinOp "/=" (EFieldAccess (EVar "chosen") "lfCanon") (EFieldAccess (EVar "lf") "lfCanon")) (EApp (EVar "not") (EFieldAccess (EVar "lf") "lfExists")))) (EListLit (ETuple (EFieldAccess (EVar "lf") "lfLine") (EFieldAccess (EVar "chosen") "lfLine"))) (EListLit))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "overrideOf" ((PVar "facts") (PVar "choice") (PVar "c") (PVar "lf")) (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName")) (EVar "choice")) (arm (PCon "Some" (PVar "chosen")) () (EIf (EBinOp "&&" (EBinOp "/=" (EVar "c") (EFieldAccess (EVar "facts") "fRootCanon")) (EBinOp "||" (EBinOp "/=" (EFieldAccess (EVar "chosen") "lfCanon") (EFieldAccess (EVar "lf") "lfCanon")) (EApp (EVar "not") (EApp (EVar "present") (EVar "lf"))))) (EListLit (ETuple (EFieldAccess (EVar "lf") "lfLine") (EFieldAccess (EVar "chosen") "lfLine"))) (EListLit))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "rootName" (TyFun (TyCon "PackageGraph") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "rootName" ((PVar "g") (PVar "root")) (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "canonOf") (EVar "g")) (EVar "root"))) (EFieldAccess (EVar "g") "pgRootNames")))
 (DTypeSig true "rootOverrides" (TyFun (TyCon "PackageGraph") (TyApp (TyCon "List") (TyTuple (TyCon "DepLine") (TyCon "DepLine")))))
 (DFunDef false "rootOverrides" ((PVar "g")) (EFieldAccess (EVar "g") "pgOverrides"))
+(DTypeSig true "inDependency" (TyFun (TyCon "PackageGraph") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "inDependency" ((PVar "g") (PVar "root")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "canonOf") (EVar "g")) (EVar "root"))) (DoExpr (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "g") "pgEntryCanon"))) (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "g") "pgPackages"))))))
 (DTypeSig false "canonOf" (TyFun (TyCon "PackageGraph") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "canonOf" ((PVar "g") (PVar "root")) (EApp (EApp (EVar "optionOr") (EVar "root")) (EApp (EApp (EVar "omLookup") (EVar "root")) (EFieldAccess (EVar "g") "pgCanon"))))
 (DData Abstract "PackageCtx" () ((variant "PackageCtx" (ConNamed (field "pcRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "pcNames" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "pcDeclarers" (TyApp (TyCon "OrdMap") (TyCon "DepLine")))))) ())
@@ -837,13 +1346,20 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DFunDef false "modulePath" ((PVar "root") (PVar "segs")) (EApp (EVar "stringConcat") (EListLit (EVar "root") (ELit (LString "/")) (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EVar "segs")) (ELit (LString ".mdk")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
+(DUse false (UseGroup ("support" "char") ((mem "isHexDigit" false))))
+(DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "cacheRootOf" false) (mem "dirOf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "splitNl" false) (mem "startsWith" false) (mem "sortUniqS" false))))
-(DData Public "DepLine" () ((variant "DepLine" (ConNamed (field "dlManifest" (TyCon "String")) (field "dlLine" (TyCon "Int")) (field "dlName" (TyCon "String")) (field "dlPath" (TyCon "String")) (field "dlRoot" (TyCon "String"))))) ())
-(DImpl true "Eq" ((TyCon "DepLine")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "DepLine" ((rf "dlManifest" (PVar "$der$a0")) (rf "dlLine" (PVar "$der$a1")) (rf "dlName" (PVar "$der$a2")) (rf "dlPath" (PVar "$der$a3")) (rf "dlRoot" (PVar "$der$a4"))) false) (PRec "DepLine" ((rf "dlManifest" (PVar "$der$b0")) (rf "dlLine" (PVar "$der$b1")) (rf "dlName" (PVar "$der$b2")) (rf "dlPath" (PVar "$der$b3")) (rf "dlRoot" (PVar "$der$b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
-(DImpl true "Debug" ((TyCon "DepLine")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "DepLine" ((rf "dlManifest" (PVar "$der$a0")) (rf "dlLine" (PVar "$der$a1")) (rf "dlName" (PVar "$der$a2")) (rf "dlPath" (PVar "$der$a3")) (rf "dlRoot" (PVar "$der$a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "DepLine {")) (ELit (LString " dlManifest = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", dlLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", dlName = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", dlPath = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", dlRoot = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString " }"))))))))
+(DData Public "DepLine" () ((variant "DepLine" (ConNamed (field "dlManifest" (TyCon "String")) (field "dlLine" (TyCon "Int")) (field "dlName" (TyCon "String")) (field "dlPath" (TyCon "String")) (field "dlSource" (TyCon "DepSource")) (field "dlRoot" (TyCon "String"))))) ())
+(DImpl true "Eq" ((TyCon "DepLine")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "DepLine" ((rf "dlManifest" (PVar "$der$a0")) (rf "dlLine" (PVar "$der$a1")) (rf "dlName" (PVar "$der$a2")) (rf "dlPath" (PVar "$der$a3")) (rf "dlSource" (PVar "$der$a4")) (rf "dlRoot" (PVar "$der$a5"))) false) (PRec "DepLine" ((rf "dlManifest" (PVar "$der$b0")) (rf "dlLine" (PVar "$der$b1")) (rf "dlName" (PVar "$der$b2")) (rf "dlPath" (PVar "$der$b3")) (rf "dlSource" (PVar "$der$b4")) (rf "dlRoot" (PVar "$der$b5"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))))))))
+(DImpl true "Debug" ((TyCon "DepLine")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "DepLine" ((rf "dlManifest" (PVar "$der$a0")) (rf "dlLine" (PVar "$der$a1")) (rf "dlName" (PVar "$der$a2")) (rf "dlPath" (PVar "$der$a3")) (rf "dlSource" (PVar "$der$a4")) (rf "dlRoot" (PVar "$der$a5"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "DepLine {")) (ELit (LString " dlManifest = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", dlLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", dlName = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", dlPath = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", dlSource = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", dlRoot = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString " }"))))))))
+(DData Public "DepSource" () ((variant "PathSource" (ConPos)) (variant "GitSource" (ConPos (TyCon "String") (TyCon "String"))) (variant "BadSource" (ConPos (TyCon "FormFault")))) ())
+(DImpl true "Eq" ((TyCon "DepSource")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PathSource") (PCon "PathSource")) () (EVar "True")) (arm (PTuple (PCon "GitSource" (PVar "$der$a0") (PVar "$der$a1")) (PCon "GitSource" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "BadSource" (PVar "$der$a0")) (PCon "BadSource" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "DepSource")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "PathSource") () (ELit (LString "PathSource"))) (arm (PCon "GitSource" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "GitSource ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "BadSource" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "BadSource ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DData Public "FormFault" () ((variant "NotAString" (ConPos)) (variant "DottedName" (ConPos)) (variant "NotAName" (ConPos)) (variant "QuotedName" (ConPos (TyCon "String"))) (variant "TableHeader" (ConPos)) (variant "NoEquals" (ConPos)) (variant "OtherSpelling" (ConPos)) (variant "TransportNotAllowed" (ConPos (TyCon "String"))) (variant "NotACommit" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "FormFault")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "NotAString") (PCon "NotAString")) () (EVar "True")) (arm (PTuple (PCon "DottedName") (PCon "DottedName")) () (EVar "True")) (arm (PTuple (PCon "NotAName") (PCon "NotAName")) () (EVar "True")) (arm (PTuple (PCon "QuotedName" (PVar "$der$a0")) (PCon "QuotedName" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "TableHeader") (PCon "TableHeader")) () (EVar "True")) (arm (PTuple (PCon "NoEquals") (PCon "NoEquals")) () (EVar "True")) (arm (PTuple (PCon "OtherSpelling") (PCon "OtherSpelling")) () (EVar "True")) (arm (PTuple (PCon "TransportNotAllowed" (PVar "$der$a0")) (PCon "TransportNotAllowed" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "NotACommit" (PVar "$der$a0")) (PCon "NotACommit" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "FormFault")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "NotAString") () (ELit (LString "NotAString"))) (arm (PCon "DottedName") () (ELit (LString "DottedName"))) (arm (PCon "NotAName") () (ELit (LString "NotAName"))) (arm (PCon "QuotedName" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "QuotedName ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "TableHeader") () (ELit (LString "TableHeader"))) (arm (PCon "NoEquals") () (ELit (LString "NoEquals"))) (arm (PCon "OtherSpelling") () (ELit (LString "OtherSpelling"))) (arm (PCon "TransportNotAllowed" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TransportNotAllowed ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "NotACommit" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "NotACommit ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DTypeSig true "findManifestDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "findManifestDir" ((PVar "cur")) (EIf (EApp (EVar "fileExists") (EApp (EVar "stringConcat") (EListLit (EVar "cur") (ELit (LString "/medaka.toml"))))) (EApp (EVar "Some") (EVar "cur")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "dirOf") (EVar "cur"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "p") (EVar "cur")) (EBinOp "==" (EApp (EVar "stringLength") (EVar "p")) (ELit (LInt 0)))) (EVar "None") (EApp (EVar "findManifestDir") (EVar "p")))))))
 (DTypeSig false "manifestPath" (TyFun (TyCon "String") (TyCon "String")))
@@ -851,20 +1367,64 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "withManifest" (TyFun (TyCon "String") (TyFun (TyVar "a") (TyFun (TyFun (TyCon "String") (TyVar "a")) (TyEffect ("IO") None (TyVar "a"))))))
 (DFunDef false "withManifest" ((PVar "dir") (PVar "none") (PVar "f")) (EBlock (DoLet false false (PVar "tomlPath") (EApp (EVar "manifestPath") (EVar "dir"))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "tomlPath")) (EMatch (EApp (EVar "readFile") (EVar "tomlPath")) (arm (PCon "Err" PWild) () (EVar "none")) (arm (PCon "Ok" (PVar "src")) () (EApp (EVar "f") (EVar "src")))) (EVar "none")))))
 (DTypeSig true "readDepLines" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "DepLine")))))
-(DFunDef false "readDepLines" ((PVar "dir")) (EApp (EApp (EApp (EVar "withManifest") (EVar "dir")) (EListLit)) (EApp (EVar "depLinesOf") (EVar "dir"))))
-(DTypeSig false "depLinesOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "DepLine")))))
-(DFunDef false "depLinesOf" ((PVar "dir") (PVar "src")) (EApp (EApp (EApp (EVar "scanDeps") (EVar "dir")) (EApp (EVar "manifestPath") (EVar "dir"))) (EApp (EVar "splitNl") (EVar "src"))))
+(DFunDef false "readDepLines" ((PVar "dir")) (EApp (EApp (EApp (EVar "withManifest") (EVar "dir")) (EListLit)) (EApp (EApp (EVar "depLinesOf") (EApp (EVar "packageCacheRoot") (ELit LUnit))) (EVar "dir"))))
+(DTypeSig false "depLinesOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "DepLine"))))))
+(DFunDef false "depLinesOf" ((PVar "cache") (PVar "dir") (PVar "src")) (EApp (EApp (EApp (EApp (EVar "scanDeps") (EVar "cache")) (EVar "dir")) (EApp (EVar "manifestPath") (EVar "dir"))) (EApp (EVar "splitNl") (EApp (EVar "withoutBom") (EVar "src")))))
 (DTypeSig true "readPackageName" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "readPackageName" ((PVar "dir")) (EApp (EApp (EApp (EVar "withManifest") (EVar "dir")) (EVar "None")) (ELam ((PVar "src")) (EApp (EVar "packageNameOf") (EApp (EVar "splitNl") (EVar "src"))))))
+(DFunDef false "readPackageName" ((PVar "dir")) (EApp (EApp (EApp (EVar "withManifest") (EVar "dir")) (EVar "None")) (ELam ((PVar "src")) (EApp (EVar "packageNameOf") (EApp (EVar "splitNl") (EApp (EVar "withoutBom") (EVar "src")))))))
+(DTypeSig false "withoutBom" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "withoutBom" ((PVar "src")) (EApp (EApp (EVar "optionOr") (EVar "src")) (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "﻿"))) (EVar "src"))))
 (DTypeSig false "packageNameOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "packageNameOf" ((PVar "srcLines")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EVar "None")) (clause ((PVar "inPackage") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "code") (EApp (EVar "codeOf") (EVar "line"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "code")) (EApp (EApp (EVar "go") (EBinOp "==" (EVar "code") (ELit (LString "[package]")))) (EVar "rest")) (EIf (EBinOp "&&" (EVar "inPackage") (EBinOp "==" (EApp (EVar "keyBeforeEq") (EVar "code")) (ELit (LString "name")))) (EApp (EVar "Some") (EApp (EVar "depValue") (EApp (EVar "Str.trimAscii") (EVar "line")))) (EApp (EApp (EVar "go") (EVar "inPackage")) (EVar "rest"))))))))) (EApp (EApp (EVar "go") (EVar "False")) (EVar "srcLines"))))
-(DTypeSig false "scanDeps" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "DepLine"))))))
-(DFunDef false "scanDeps" ((PVar "dir") (PVar "manifest") (PVar "srcLines")) (ELetGroup ((lgb "go" (clause (PWild PWild (PList)) (EListLit)) (clause ((PVar "inDeps") (PVar "n") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "line"))) (DoLet false false (PVar "code") (EApp (EVar "codeOf") (EVar "line"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "code")) (EApp (EApp (EApp (EVar "go") (EBinOp "==" (EVar "code") (ELit (LString "[dependencies]")))) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")) (EIf (EBinOp "||" (EApp (EVar "not") (EVar "inDeps")) (EBinOp "==" (EVar "code") (ELit (LString "")))) (EApp (EApp (EApp (EVar "go") (EVar "inDeps")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "keyBeforeEq") (EVar "code"))) (DoExpr (EIf (EBinOp "==" (EVar "k") (ELit (LString ""))) (EApp (EApp (EApp (EVar "go") (EVar "inDeps")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")) (EBlock (DoLet false false (PVar "written") (EApp (EVar "depValue") (EVar "t"))) (DoExpr (EBinOp "::" (ERecordCreate "DepLine" ((fa "dlManifest" (EVar "manifest")) (fa "dlLine" (EVar "n")) (fa "dlName" (EVar "k")) (fa "dlPath" (EVar "written")) (fa "dlRoot" (EApp (EApp (EVar "joinPathL") (EVar "dir")) (EVar "written"))))) (EApp (EApp (EApp (EVar "go") (EVar "inDeps")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "False")) (ELit (LInt 1))) (EVar "srcLines"))))
+(DTypeSig false "scanDeps" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "DepLine")))))))
+(DFunDef false "scanDeps" ((PVar "cache") (PVar "dir") (PVar "manifest") (PVar "srcLines")) (ELetGroup ((lgb "go" (clause (PWild PWild (PList)) (EListLit)) (clause ((PVar "section") (PVar "n") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "line"))) (DoLet false false (PVar "code") (EApp (EVar "codeOf") (EVar "line"))) (DoLet false true (PVar "depLine") (ELam ((PVar "name")) (ELam ((PVar "written")) (ELam ((PVar "source")) (ERecordCreate "DepLine" ((fa "dlManifest" (EVar "manifest")) (fa "dlLine" (EVar "n")) (fa "dlName" (EVar "name")) (fa "dlPath" (EVar "written")) (fa "dlSource" (EVar "source")) (fa "dlRoot" (EApp (EApp (EApp (EApp (EVar "sourceDir") (EVar "cache")) (EVar "dir")) (EVar "written")) (EVar "source"))))))))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "code")) (EMatch (EApp (EVar "headerOf") (EVar "code")) (arm (PCon "DepsHeader") () (EApp (EApp (EApp (EVar "go") (EVar "InDeps")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))) (arm (PCon "DepTableHeader" (PVar "name")) () (EBinOp "::" (EApp (EApp (EApp (EVar "depLine") (EVar "name")) (EVar "code")) (EApp (EVar "BadSource") (EVar "TableHeader"))) (EApp (EApp (EApp (EVar "go") (EVar "Elsewhere")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")))) (arm (PCon "DepSpelling" (PVar "name")) () (EBinOp "::" (EApp (EApp (EApp (EVar "depLine") (EVar "name")) (EVar "code")) (EApp (EVar "BadSource") (EVar "OtherSpelling"))) (EApp (EApp (EApp (EVar "go") (EVar "Elsewhere")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")))) (arm (PCon "OtherHeader") () (EApp (EApp (EApp (EVar "go") (EVar "Elsewhere")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")))) (EIf (EBinOp "==" (EVar "section") (EVar "Top")) (EMatch (EApp (EVar "depsKeyName") (EApp (EVar "keyBeforeEq") (EVar "code"))) (arm (PCon "Some" (PVar "name")) () (EBinOp "::" (EApp (EApp (EApp (EVar "depLine") (EVar "name")) (EVar "t")) (EApp (EVar "BadSource") (EVar "OtherSpelling"))) (EApp (EApp (EApp (EVar "go") (EVar "Top")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EVar "Top")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")))) (EIf (EBinOp "||" (EBinOp "/=" (EVar "section") (EVar "InDeps")) (EBinOp "==" (EVar "code") (ELit (LString "")))) (EApp (EApp (EApp (EVar "go") (EVar "section")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "Str.contains") (ELit (LString "="))) (EVar "code"))) (EBinOp "::" (EApp (EApp (EApp (EVar "depLine") (EVar "code")) (EVar "code")) (EApp (EVar "BadSource") (EVar "NoEquals"))) (EApp (EApp (EApp (EVar "go") (EVar "section")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))) (EBlock (DoLet false false (PVar "k") (EApp (EVar "keyBeforeEq") (EVar "code"))) (DoLet false false (PVar "written") (EApp (EVar "depValue") (EVar "t"))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EVar "depLine") (EApp (EVar "bareKey") (EVar "k"))) (EVar "written")) (EApp (EApp (EApp (EVar "sourceOf") (EVar "k")) (EApp (EVar "rawValAfterEq") (EVar "t"))) (EVar "written"))) (EApp (EApp (EApp (EVar "go") (EVar "section")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")))))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "Top")) (ELit (LInt 1))) (EVar "srcLines"))))
+(DData Private "Section" () ((variant "Top" (ConPos)) (variant "InDeps" (ConPos)) (variant "Elsewhere" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "Section")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Top") (PCon "Top")) () (EVar "True")) (arm (PTuple (PCon "InDeps") (PCon "InDeps")) () (EVar "True")) (arm (PTuple (PCon "Elsewhere") (PCon "Elsewhere")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DData Private "Header" () ((variant "DepsHeader" (ConPos)) (variant "DepTableHeader" (ConPos (TyCon "String"))) (variant "DepSpelling" (ConPos (TyCon "String"))) (variant "OtherHeader" (ConPos))) ())
+(DTypeSig false "headerOf" (TyFun (TyCon "String") (TyCon "Header")))
+(DFunDef false "headerOf" ((PVar "code")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "[["))) (EApp (EVar "squeezed") (EVar "code"))) (EApp (EVar "arrayHeaderOf") (EVar "code")) (EApp (EVar "tableHeaderOf") (EVar "code"))))
+(DTypeSig false "arrayHeaderOf" (TyFun (TyCon "String") (TyCon "Header")))
+(DFunDef false "arrayHeaderOf" ((PVar "code")) (EMatch (EApp (EApp (EVar "Str.stripSuffix") (ELit (LString "]]"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EApp (EVar "stringLength") (EApp (EVar "squeezed") (EVar "code")))) (EApp (EVar "squeezed") (EVar "code")))) (arm (PCon "Some" (PVar "inner")) () (EMatch (EApp (EVar "depsKeyName") (EVar "inner")) (arm (PCon "Some" (PVar "name")) () (EApp (EVar "DepSpelling") (EVar "name"))) (arm (PCon "None") () (EVar "OtherHeader")))) (arm (PCon "None") () (EVar "OtherHeader"))))
+(DTypeSig false "tableHeaderOf" (TyFun (TyCon "String") (TyCon "Header")))
+(DFunDef false "tableHeaderOf" ((PVar "code")) (EMatch (EApp (EApp (EVar "Str.stripSuffix") (ELit (LString "]"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "code"))) (EVar "code"))) (arm (PCon "None") () (EVar "OtherHeader")) (arm (PCon "Some" (PVar "inner")) () (EIf (EBinOp "==" (EApp (EVar "Str.trimAscii") (EVar "inner")) (ELit (LString "dependencies"))) (EVar "DepsHeader") (EMatch (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "dependencies"))) (EApp (EVar "squeezed") (EVar "inner"))) (arm (PCon "None") () (EVar "OtherHeader")) (arm (PCon "Some" (PLit (LString ""))) () (EApp (EVar "DepSpelling") (ELit (LString "dependencies")))) (arm (PCon "Some" (PVar "rest")) () (EMatch (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "."))) (EVar "rest")) (arm (PCon "None") () (EVar "OtherHeader")) (arm (PCon "Some" (PVar "key")) () (EApp (EVar "DepTableHeader") (EVar "key"))))))))))
+(DTypeSig false "depsKeyName" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "depsKeyName" ((PVar "key")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "dependencies"))) (EApp (EVar "squeezed") (EVar "key")))) (ELam ((PVar "rest")) (EMatch (EVar "rest") (arm (PLit (LString "")) () (EApp (EVar "Some") (ELit (LString "dependencies")))) (arm (PVar "dotted") () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "."))) (EVar "dotted"))) (ELam ((PVar "name")) (EApp (EVar "Some") (EIf (EBinOp "==" (EVar "name") (ELit (LString ""))) (ELit (LString "dependencies")) (EVar "name"))))))))))
+(DTypeSig false "squeezed" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "squeezed" ((PVar "s")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "s") (EVar "Str.toChars")) (EMethodRef "toList")) (EApp (EMethodRef "filter") (ELam ((PVar "c")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "c") (ELit (LChar "\""))) (EBinOp "/=" (EVar "c") (ELit (LChar "'")))) (EBinOp "/=" (EVar "c") (ELit (LChar " ")))) (EBinOp "/=" (EVar "c") (ELit (LChar "\t"))))))) (EVar "Str.fromChars")))
+(DTypeSig false "bareKey" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "bareKey" ((PVar "k")) (EMatch (EApp (EVar "quoteOf") (EVar "k")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "k")) (ELit (LInt 1)))) (EVar "k"))) (arm (PCon "None") () (EVar "k"))))
+(DTypeSig false "quoteOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "quoteOf" ((PVar "k")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "k"))) (DoLet false false (PVar "first") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "k"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 2))) (EBinOp "||" (EBinOp "==" (EVar "first") (ELit (LString "\""))) (EBinOp "==" (EVar "first") (ELit (LString "'"))))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "k")) (EVar "first"))) (EApp (EVar "Some") (EVar "first")) (EVar "None")))))
+(DTypeSig false "sourceOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "DepSource")))))
+(DFunDef false "sourceOf" ((PVar "key") (PVar "raw") (PVar "written")) (EIf (EApp (EVar "isSome") (EApp (EVar "quoteOf") (EVar "key"))) (EApp (EVar "BadSource") (EApp (EVar "QuotedName") (EVar "key"))) (EIf (EApp (EApp (EVar "Str.contains") (ELit (LString "."))) (EVar "key")) (EApp (EVar "BadSource") (EVar "DottedName")) (EIf (EApp (EVar "not") (EApp (EVar "isName") (EVar "key"))) (EApp (EVar "BadSource") (EVar "NotAName")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "\""))) (EVar "raw"))) (EApp (EVar "BadSource") (EVar "NotAString")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "git+"))) (EVar "written")) (arm (PCon "None") () (EVar "PathSource")) (arm (PCon "Some" (PVar "rest")) () (EApp (EVar "gitSourceOf") (EVar "rest")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
+(DTypeSig false "isName" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isName" ((PVar "key")) (EMatch (EApp (EMethodRef "toList") (EApp (EVar "Str.toChars") (EVar "key"))) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EApp (EVar "Str.isAlpha") (EVar "first")) (EBinOp "==" (EVar "first") (ELit (LChar "_")))) (EApp (EApp (EDictApp "all") (ELam ((PVar "c")) (EBinOp "||" (EBinOp "||" (EApp (EVar "Str.isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar "'")))))) (EVar "rest"))) (EBinOp "/=" (EVar "key") (ELit (LString "_"))))) (arm (PList) () (EVar "False"))))
+(DTypeSig false "gitSourceOf" (TyFun (TyCon "String") (TyCon "DepSource")))
+(DFunDef false "gitSourceOf" ((PVar "rest")) (EMatch (EApp (EApp (EVar "Str.lastIndexOf") (ELit (LString "#"))) (EVar "rest")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "gitSourceAt") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "rest"))) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "rest"))) (EVar "rest")))) (arm (PCon "None") () (EIf (EApp (EVar "allowedTransport") (EVar "rest")) (EApp (EVar "BadSource") (EApp (EVar "NotACommit") (ELit (LString "")))) (EApp (EVar "BadSource") (EApp (EVar "TransportNotAllowed") (EVar "rest")))))))
+(DTypeSig false "gitSourceAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "DepSource"))))
+(DFunDef false "gitSourceAt" ((PVar "url") (PVar "commit")) (EIf (EApp (EVar "not") (EApp (EVar "allowedTransport") (EVar "url"))) (EApp (EVar "BadSource") (EApp (EVar "TransportNotAllowed") (EVar "url"))) (EIf (EApp (EVar "not") (EApp (EVar "isCommitId") (EVar "commit"))) (EApp (EVar "BadSource") (EApp (EVar "NotACommit") (EVar "commit"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "GitSource") (EVar "url")) (EVar "commit")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "allowedTransport" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "allowedTransport" ((PVar "url")) (EApp (EApp (EDictApp "any") (ELam ((PVar "s")) (EApp (EApp (EVar "startsWith") (EVar "s")) (EVar "url")))) (EListLit (ELit (LString "https://")) (ELit (LString "ssh://")) (ELit (LString "file://")))))
+(DTypeSig false "isCommitId" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isCommitId" ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 40))) (EApp (EApp (EDictApp "all") (ELam ((PVar "c")) (EBinOp "&&" (EApp (EVar "isHexDigit") (EVar "c")) (EApp (EVar "not") (EApp (EVar "Str.isUpper") (EVar "c")))))) (EApp (EVar "Str.toChars") (EVar "s")))))
+(DTypeSig false "sourceDir" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepSource") (TyCon "String"))))))
+(DFunDef false "sourceDir" ((PCon "Some" (PVar "cache")) PWild PWild (PCon "GitSource" (PVar "url") (PVar "commit"))) (EApp (EApp (EApp (EVar "gitCacheEntry") (EVar "cache")) (EVar "url")) (EVar "commit")))
+(DFunDef false "sourceDir" (PWild (PVar "dir") (PVar "written") PWild) (EApp (EApp (EVar "joinPathL") (EVar "dir")) (EVar "written")))
+(DTypeSig true "gitCacheEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "gitCacheEntry" ((PVar "cache") (PVar "url") (PVar "commit")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cache"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "repoSegment") (EVar "url")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString ""))))
+(DTypeSig false "repoSegment" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "repoSegment" ((PVar "url")) (EBlock (DoLet false false (PVar "path") (EApp (EVar "dropTrailingSlashes") (EVar "url"))) (DoLet false false (PVar "repo") (EApp (EApp (EVar "optionOr") (EVar "path")) (EApp (EApp (EVar "Str.stripSuffix") (ELit (LString "/.git"))) (EVar "path")))) (DoLet false false (PVar "last") (EApp (EVar "baseOf") (EApp (EVar "dropTrailingSlashes") (EVar "repo")))) (DoLet false false (PVar "name") (EApp (EApp (EVar "optionOr") (EVar "last")) (EApp (EApp (EVar "Str.stripSuffix") (ELit (LString ".git"))) (EVar "last")))) (DoLet false false (PVar "safe") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "name") (EVar "Str.toChars")) (EMethodRef "toList")) (EApp (EMethodRef "map") (EVar "safeChar"))) (EVar "Str.fromChars"))) (DoExpr (EIf (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "."))))) (EApp (EVar "Str.toChars") (EVar "safe"))) (EBinOp "++" (EBinOp "++" (ELit (LString "_")) (EApp (EVar "$core.display") (EVar "safe"))) (ELit (LString ""))) (EVar "safe")))))
+(DTypeSig false "dropTrailingSlashes" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "dropTrailingSlashes" ((PVar "s")) (EMatch (EApp (EApp (EVar "Str.stripSuffix") (ELit (LString "/"))) (EVar "s")) (arm (PCon "Some" (PVar "shorter")) () (EApp (EVar "dropTrailingSlashes") (EVar "shorter"))) (arm (PCon "None") () (EVar "s"))))
+(DTypeSig false "safeChar" (TyFun (TyCon "Char") (TyCon "Char")))
+(DFunDef false "safeChar" ((PVar "c")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "Str.isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar ".")))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar "-")))) (EVar "c") (ELit (LChar "_"))))
+(DTypeSig true "packageCacheRoot" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "packageCacheRoot" (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME"))))) (ELam ((PVar "root")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "root")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/pkg")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "canonicalizePath") (ELit (LString "."))))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/pkg"))))))))
 (DTypeSig false "codeOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "codeOf" ((PVar "line")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "line") (EVar "Str.trimAscii")) (EVar "beforeComment")) (EVar "Str.trimAscii")))
 (DTypeSig false "beforeComment" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "beforeComment" ((PVar "t")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "#"))) (EVar "t")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "t"))) (arm (PCon "None") () (EVar "t"))))
-(DTypeSig false "depValue" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig true "depValue" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "depValue" ((PVar "t")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "rawValAfterEq") (EVar "t"))) (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "raw"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "\""))) (EVar "raw")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\""))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EVar "n")) (EVar "raw"))) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "raw"))) (arm (PCon "None") () (EApp (EVar "unquote") (EVar "raw")))) (EApp (EVar "Str.trimAscii") (EApp (EVar "beforeComment") (EVar "raw")))))))
 (DTypeSig true "unquote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unquote" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 2))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString "\"")))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "\"")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s")) (EVar "s")))))
@@ -885,24 +1445,39 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DData Public "Shadowed" () ((variant "Shadowed" (ConNamed (field "shOwner" (TyCon "ShadowOwner")) (field "shKind" (TyCon "ShadowKind")) (field "shPath" (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "Shadowed")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Shadowed" ((rf "shOwner" (PVar "$der$a0")) (rf "shKind" (PVar "$der$a1")) (rf "shPath" (PVar "$der$a2"))) false) (PRec "Shadowed" ((rf "shOwner" (PVar "$der$b0")) (rf "shKind" (PVar "$der$b1")) (rf "shPath" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyCon "Shadowed")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Shadowed" ((rf "shOwner" (PVar "$der$a0")) (rf "shKind" (PVar "$der$a1")) (rf "shPath" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Shadowed {")) (ELit (LString " shOwner = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", shKind = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", shPath = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
-(DData Public "PackageError" () ((variant "TwoRoots" (ConPos (TyCon "DepLine") (TyCon "DepLine"))) (variant "ShadowingName" (ConPos (TyCon "DepLine") (TyCon "Shadowed"))) (variant "MissingDirectory" (ConPos (TyCon "DepLine")))) ())
-(DImpl true "Eq" ((TyCon "PackageError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TwoRoots" (PVar "$der$a0") (PVar "$der$a1")) (PCon "TwoRoots" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "ShadowingName" (PVar "$der$a0") (PVar "$der$a1")) (PCon "ShadowingName" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "MissingDirectory" (PVar "$der$a0")) (PCon "MissingDirectory" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "PackageError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "TwoRoots" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "TwoRoots ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "ShadowingName" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ShadowingName ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "MissingDirectory" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "MissingDirectory ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
-(DData Private "LineFact" () ((variant "LineFact" (ConNamed (field "lfLine" (TyCon "DepLine")) (field "lfCanon" (TyCon "String")) (field "lfExists" (TyCon "Bool")) (field "lfShadows" (TyApp (TyCon "Option") (TyCon "Shadowed")))))) ())
-(DImpl true "Eq" ((TyCon "LineFact")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "LineFact" ((rf "lfLine" (PVar "$der$a0")) (rf "lfCanon" (PVar "$der$a1")) (rf "lfExists" (PVar "$der$a2")) (rf "lfShadows" (PVar "$der$a3"))) false) (PRec "LineFact" ((rf "lfLine" (PVar "$der$b0")) (rf "lfCanon" (PVar "$der$b1")) (rf "lfExists" (PVar "$der$b2")) (rf "lfShadows" (PVar "$der$b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
-(DImpl true "Debug" ((TyCon "LineFact")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "LineFact" ((rf "lfLine" (PVar "$der$a0")) (rf "lfCanon" (PVar "$der$a1")) (rf "lfExists" (PVar "$der$a2")) (rf "lfShadows" (PVar "$der$a3"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LineFact {")) (ELit (LString " lfLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", lfCanon = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", lfExists = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", lfShadows = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString " }"))))))))
-(DData Private "Facts" () ((variant "Facts" (ConNamed (field "fRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "fStdlib" (TyApp (TyCon "Option") (TyCon "String"))) (field "fCanon" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "fRootCanon" (TyCon "String")) (field "fPackages" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact"))))))) ())
+(DData Public "PackageError" () ((variant "TwoRoots" (ConPos (TyCon "DepLine") (TyCon "DepLine"))) (variant "ShadowingName" (ConPos (TyCon "DepLine") (TyCon "Shadowed"))) (variant "MissingDirectory" (ConPos (TyCon "DepLine"))) (variant "NotADirectory" (ConPos (TyCon "DepLine"))) (variant "BadForm" (ConPos (TyCon "DepLine") (TyCon "FormFault"))) (variant "NotFetched" (ConPos (TyCon "DepLine"))) (variant "NoCacheDirectory" (ConPos (TyCon "DepLine"))) (variant "LeavesEntry" (ConPos (TyCon "DepLine") (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "PackageError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TwoRoots" (PVar "$der$a0") (PVar "$der$a1")) (PCon "TwoRoots" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "ShadowingName" (PVar "$der$a0") (PVar "$der$a1")) (PCon "ShadowingName" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "MissingDirectory" (PVar "$der$a0")) (PCon "MissingDirectory" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "NotADirectory" (PVar "$der$a0")) (PCon "NotADirectory" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "BadForm" (PVar "$der$a0") (PVar "$der$a1")) (PCon "BadForm" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "NotFetched" (PVar "$der$a0")) (PCon "NotFetched" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "NoCacheDirectory" (PVar "$der$a0")) (PCon "NoCacheDirectory" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LeavesEntry" (PVar "$der$a0") (PVar "$der$a1")) (PCon "LeavesEntry" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "PackageError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "TwoRoots" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "TwoRoots ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "ShadowingName" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ShadowingName ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "MissingDirectory" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "MissingDirectory ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "NotADirectory" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "NotADirectory ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "BadForm" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "BadForm ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "NotFetched" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "NotFetched ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "NoCacheDirectory" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "NoCacheDirectory ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "LeavesEntry" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LeavesEntry ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
+(DData Private "OnDisk" () ((variant "Absent" (ConPos)) (variant "AFile" (ConPos)) (variant "ADirectory" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "OnDisk")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Absent") (PCon "Absent")) () (EVar "True")) (arm (PTuple (PCon "AFile") (PCon "AFile")) () (EVar "True")) (arm (PTuple (PCon "ADirectory") (PCon "ADirectory")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "OnDisk")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Absent") () (ELit (LString "Absent"))) (arm (PCon "AFile") () (ELit (LString "AFile"))) (arm (PCon "ADirectory") () (ELit (LString "ADirectory")))))))
+(DData Private "LineFact" () ((variant "LineFact" (ConNamed (field "lfLine" (TyCon "DepLine")) (field "lfCanon" (TyCon "String")) (field "lfPlaced" (TyCon "Bool")) (field "lfOnDisk" (TyCon "OnDisk")) (field "lfShadows" (TyApp (TyCon "Option") (TyCon "Shadowed")))))) ())
+(DImpl true "Eq" ((TyCon "LineFact")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "LineFact" ((rf "lfLine" (PVar "$der$a0")) (rf "lfCanon" (PVar "$der$a1")) (rf "lfPlaced" (PVar "$der$a2")) (rf "lfOnDisk" (PVar "$der$a3")) (rf "lfShadows" (PVar "$der$a4"))) false) (PRec "LineFact" ((rf "lfLine" (PVar "$der$b0")) (rf "lfCanon" (PVar "$der$b1")) (rf "lfPlaced" (PVar "$der$b2")) (rf "lfOnDisk" (PVar "$der$b3")) (rf "lfShadows" (PVar "$der$b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
+(DImpl true "Debug" ((TyCon "LineFact")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "LineFact" ((rf "lfLine" (PVar "$der$a0")) (rf "lfCanon" (PVar "$der$a1")) (rf "lfPlaced" (PVar "$der$a2")) (rf "lfOnDisk" (PVar "$der$a3")) (rf "lfShadows" (PVar "$der$a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LineFact {")) (ELit (LString " lfLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", lfCanon = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", lfPlaced = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", lfOnDisk = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", lfShadows = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString " }"))))))))
+(DData Private "Facts" () ((variant "Facts" (ConNamed (field "fRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "fStdlib" (TyApp (TyCon "Option") (TyCon "String"))) (field "fCanon" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "fRootCanon" (TyCon "String")) (field "fCachePkg" (TyApp (TyCon "Option") (TyCon "String"))) (field "fPackages" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact"))))))) ())
 (DTypeSig false "readFacts" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Facts")))))
-(DFunDef false "readFacts" ((PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "lastRoot") (EVar "roots"))) (DoLet false false (PVar "entryDir") (EApp (EVar "dirOf") (EVar "entry"))) (DoLet false false (PVar "rootDir") (EApp (EApp (EVar "optionOr") (EVar "entryDir")) (EApp (EVar "findManifestDir") (EVar "entryDir")))) (DoLet false false (PVar "rootCanon") (EApp (EVar "canonicalizePath") (EVar "rootDir"))) (DoExpr (ERecordCreate "Facts" ((fa "fRoots" (EVar "roots")) (fa "fStdlib" (EVar "stdlib")) (fa "fCanon" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EVar "r") (EApp (EVar "canonicalizePath") (EVar "r"))))) (EVar "roots"))) (EVar "omEmpty"))) (fa "fRootCanon" (EVar "rootCanon")) (fa "fPackages" (EApp (EApp (EApp (EApp (EVar "readPackages") (EVar "rootDir")) (EVar "stdlib")) (EListLit (ETuple (EVar "rootCanon") (EVar "rootDir")))) (EVar "omEmpty"))))))))
+(DFunDef false "readFacts" ((PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "lastRoot") (EVar "roots"))) (DoLet false false (PVar "entryDir") (EApp (EVar "dirOf") (EVar "entry"))) (DoLet false false (PVar "rootDir") (EApp (EApp (EVar "optionOr") (EVar "entryDir")) (EApp (EVar "findManifestDir") (EVar "entryDir")))) (DoLet false false (PVar "rootCanon") (EApp (EVar "canonicalizePath") (EVar "rootDir"))) (DoLet false false (PVar "cachePkg") (EApp (EApp (EMethodRef "map") (EVar "canonicalizePath")) (EApp (EVar "packageCacheRoot") (ELit LUnit)))) (DoExpr (ERecordCreate "Facts" ((fa "fRoots" (EVar "roots")) (fa "fStdlib" (EVar "stdlib")) (fa "fCanon" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EVar "r") (EApp (EVar "canonicalizePath") (EVar "r"))))) (EVar "roots"))) (EVar "omEmpty"))) (fa "fRootCanon" (EVar "rootCanon")) (fa "fCachePkg" (EVar "cachePkg")) (fa "fPackages" (EApp (EApp (EApp (EApp (EApp (EVar "readPackages") (EVar "cachePkg")) (EVar "rootDir")) (EVar "stdlib")) (EListLit (ETuple (EVar "rootCanon") (EVar "rootDir")))) (EVar "omEmpty"))))))))
 (DTypeSig false "lastRoot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "lastRoot" ((PVar "roots")) (EMatch (EApp (EVar "reverseL") (EVar "roots")) (arm (PCons (PVar "r") PWild) () (EApp (EVar "Some") (EVar "r"))) (arm (PList) () (EVar "None"))))
-(DTypeSig false "readPackages" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact"))) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact")))))))))
-(DFunDef false "readPackages" ((PVar "rootDir") (PVar "stdlib") (PVar "pending0") (PVar "seen0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "seen")) (EVar "seen")) (clause ((PCons (PTuple (PVar "c") (PVar "dir")) (PVar "rest")) (PVar "seen")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "c")) (EVar "seen")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "seen")) (EBlock (DoLet false false (PVar "lines") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "lineFact") (EVar "dir")) (EVar "rootDir")) (EVar "stdlib"))) (EApp (EVar "readDepLines") (EVar "dir")))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "++" (EApp (EVar "lineTargets") (EVar "lines")) (EVar "rest"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "lines")) (EVar "seen"))))))))) (EApp (EApp (EVar "go") (EVar "pending0")) (EVar "seen0"))))
-(DTypeSig false "lineFact" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "DepLine") (TyEffect ("IO") None (TyCon "LineFact")))))))
-(DFunDef false "lineFact" ((PVar "dir") (PVar "rootDir") (PVar "stdlib") (PVar "l")) (ERecordCreate "LineFact" ((fa "lfLine" (EVar "l")) (fa "lfCanon" (EApp (EVar "canonicalizePath") (EFieldAccess (EVar "l") "dlRoot"))) (fa "lfExists" (EApp (EVar "fileExists") (EFieldAccess (EVar "l") "dlRoot"))) (fa "lfShadows" (EApp (EApp (EApp (EApp (EVar "shadowedBy") (EVar "dir")) (EVar "rootDir")) (EVar "stdlib")) (EFieldAccess (EVar "l") "dlName"))))))
+(DTypeSig false "readPackages" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact"))) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact"))))))))))
+(DFunDef false "readPackages" ((PVar "cachePkg") (PVar "rootDir") (PVar "stdlib") (PVar "pending0") (PVar "seen0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "seen")) (EVar "seen")) (clause ((PCons (PTuple (PVar "c") (PVar "dir")) (PVar "rest")) (PVar "seen")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "c")) (EVar "seen")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "seen")) (EBlock (DoLet false false (PVar "lines") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "lineFact") (EVar "cachePkg")) (EVar "dir")) (EVar "rootDir")) (EVar "stdlib"))) (EApp (EVar "readDepLines") (EVar "dir")))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "++" (EApp (EVar "lineTargets") (EVar "lines")) (EVar "rest"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "lines")) (EVar "seen"))))))))) (EApp (EApp (EVar "go") (EVar "pending0")) (EVar "seen0"))))
+(DTypeSig false "lineFact" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "DepLine") (TyEffect ("IO") None (TyCon "LineFact"))))))))
+(DFunDef false "lineFact" ((PVar "cachePkg") (PVar "dir") (PVar "rootDir") (PVar "stdlib") (PVar "l")) (EBlock (DoLet false false (PVar "shadows") (EIf (EApp (EVar "guessesName") (EVar "l")) (EVar "None") (EApp (EApp (EApp (EApp (EVar "shadowedBy") (EVar "dir")) (EVar "rootDir")) (EVar "stdlib")) (EFieldAccess (EVar "l") "dlName")))) (DoExpr (EMatch (ETuple (EFieldAccess (EVar "l") "dlSource") (EVar "cachePkg")) (arm (PTuple (PCon "BadSource" PWild) PWild) () (EApp (EApp (EVar "unplaced") (EVar "l")) (EVar "shadows"))) (arm (PTuple (PCon "GitSource" PWild PWild) (PCon "None")) () (EApp (EApp (EVar "unplaced") (EVar "l")) (EVar "shadows"))) (arm (PTuple (PCon "GitSource" (PVar "url") (PVar "commit")) (PCon "Some" (PVar "pkg"))) () (ERecordCreate "LineFact" ((fa "lfLine" (EVar "l")) (fa "lfCanon" (EApp (EApp (EApp (EVar "gitCacheEntry") (EVar "pkg")) (EVar "url")) (EVar "commit"))) (fa "lfPlaced" (EVar "True")) (fa "lfOnDisk" (EApp (EVar "entryOnDisk") (EFieldAccess (EVar "l") "dlRoot"))) (fa "lfShadows" (EVar "shadows"))))) (arm (PTuple (PCon "PathSource") PWild) () (EBlock (DoLet false false (PVar "onDisk") (EApp (EVar "onDiskAt") (EFieldAccess (EVar "l") "dlRoot"))) (DoExpr (ERecordCreate "LineFact" ((fa "lfLine" (EVar "l")) (fa "lfCanon" (EApp (EVar "canonicalizePath") (EFieldAccess (EVar "l") "dlRoot"))) (fa "lfPlaced" (EBinOp "==" (EVar "onDisk") (EVar "ADirectory"))) (fa "lfOnDisk" (EVar "onDisk")) (fa "lfShadows" (EVar "shadows")))))))))))
+(DTypeSig false "guessesName" (TyFun (TyCon "DepLine") (TyCon "Bool")))
+(DFunDef false "guessesName" ((PVar "l")) (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "l") "dlName") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "l") "dlSource") (EApp (EVar "BadSource") (EVar "NoEquals")))))
+(DTypeSig false "unplaced" (TyFun (TyCon "DepLine") (TyFun (TyApp (TyCon "Option") (TyCon "Shadowed")) (TyCon "LineFact"))))
+(DFunDef false "unplaced" ((PVar "l") (PVar "shadows")) (ERecordCreate "LineFact" ((fa "lfLine" (EVar "l")) (fa "lfCanon" (EFieldAccess (EVar "l") "dlRoot")) (fa "lfPlaced" (EVar "False")) (fa "lfOnDisk" (EVar "Absent")) (fa "lfShadows" (EVar "shadows")))))
+(DTypeSig false "onDiskAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "OnDisk"))))
+(DFunDef false "onDiskAt" ((PVar "path")) (EMatch (EApp (EVar "statFile") (EVar "path")) (arm (PCon "Ok" (PTuple PWild (PCon "True") PWild PWild)) () (EVar "ADirectory")) (arm (PCon "Ok" PWild) () (EVar "AFile")) (arm (PCon "Err" PWild) () (EVar "Absent"))))
+(DTypeSig false "entryOnDisk" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "OnDisk"))))
+(DFunDef false "entryOnDisk" ((PVar "path")) (EMatch (EApp (EVar "onDiskAt") (EVar "path")) (arm (PCon "ADirectory") () (EMatch (EApp (EVar "listDir") (EVar "path")) (arm (PCon "Ok" (PList)) () (EVar "Absent")) (arm PWild () (EVar "ADirectory")))) (arm (PVar "other") () (EVar "other"))))
+(DTypeSig true "entryFetched" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "entryFetched" ((PVar "path")) (EBinOp "==" (EApp (EVar "entryOnDisk") (EVar "path")) (EVar "ADirectory")))
+(DTypeSig false "present" (TyFun (TyCon "LineFact") (TyCon "Bool")))
+(DFunDef false "present" ((PVar "lf")) (EBinOp "==" (EFieldAccess (EVar "lf") "lfOnDisk") (EVar "ADirectory")))
 (DTypeSig false "lineTargets" (TyFun (TyApp (TyCon "List") (TyCon "LineFact")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "lineTargets" ((PList)) (EListLit))
-(DFunDef false "lineTargets" ((PCons (PVar "lf") (PVar "rest"))) (EIf (EFieldAccess (EVar "lf") "lfExists") (EBinOp "::" (ETuple (EFieldAccess (EVar "lf") "lfCanon") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlRoot")) (EApp (EVar "lineTargets") (EVar "rest"))) (EApp (EVar "lineTargets") (EVar "rest"))))
+(DFunDef false "lineTargets" ((PCons (PVar "lf") (PVar "rest"))) (EIf (EApp (EVar "present") (EVar "lf")) (EBinOp "::" (ETuple (EFieldAccess (EVar "lf") "lfCanon") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlRoot")) (EApp (EVar "lineTargets") (EVar "rest"))) (EApp (EVar "lineTargets") (EVar "rest"))))
 (DTypeSig false "shadowedBy" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Shadowed"))))))))
 (DFunDef false "shadowedBy" ((PVar "dir") (PVar "rootDir") (PVar "stdlib") (PVar "name")) (EApp (EApp (EVar "firstEntry") (EVar "name")) (EBinOp "++" (EListLit (ETuple (EVar "DeclaringPackage") (EVar "dir")) (ETuple (EVar "RootPackage") (EVar "rootDir"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EVar "StdlibPackage") (EVar "s")))) (EApp (EMethodRef "toList") (EVar "stdlib"))))))
 (DTypeSig false "firstEntry" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ShadowOwner") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Shadowed"))))))
@@ -914,7 +1489,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig true "packageGraphOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph"))))))
 (DFunDef false "packageGraphOf" ((PVar "entry") (PVar "roots")) (EApp (EVar "decide") (EApp (EApp (EVar "readFacts") (EVar "entry")) (EVar "roots"))))
 (DTypeSig false "decide" (TyFun (TyCon "Facts") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph"))))
-(DFunDef false "decide" ((PVar "facts")) (EBlock (DoLet false false (PVar "choice") (EApp (EVar "rootChoice") (EVar "facts"))) (DoLet false false (PVar "order") (EApp (EApp (EVar "reachOrder") (EVar "facts")) (EVar "choice"))) (DoLet false false (PVar "lineErrs") (EApp (EApp (EApp (EVar "lineErrors") (EVar "facts")) (EVar "choice")) (EVar "order"))) (DoLet false false (PVar "twoRoots") (EApp (EApp (EApp (EVar "twoRootErrors") (EVar "facts")) (EVar "choice")) (EVar "order"))) (DoExpr (EMatch (EBinOp "++" (EVar "lineErrs") (EVar "twoRoots")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "graphOf") (EVar "facts")) (EVar "choice")) (EVar "order")))) (arm (PVar "errs") () (EApp (EVar "Err") (EVar "errs")))))))
+(DFunDef false "decide" ((PVar "facts")) (EBlock (DoLet false false (PVar "choice") (EApp (EVar "rootChoice") (EVar "facts"))) (DoLet false false (PVar "order") (EApp (EApp (EVar "reachOrder") (EVar "facts")) (EVar "choice"))) (DoLet false false (PVar "byName") (EApp (EApp (EApp (EVar "requirements") (EVar "facts")) (EVar "choice")) (EVar "order"))) (DoLet false false (PVar "lineErrs") (EApp (EApp (EApp (EApp (EVar "lineErrors") (EVar "facts")) (EVar "choice")) (EVar "order")) (EApp (EVar "conflicted") (EVar "byName")))) (DoLet false false (PVar "twoRoots") (EApp (EVar "twoRootErrors") (EVar "byName"))) (DoExpr (EMatch (EBinOp "++" (EVar "lineErrs") (EVar "twoRoots")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "graphOf") (EVar "facts")) (EVar "choice")) (EVar "order")))) (arm (PVar "errs") () (EApp (EVar "Err") (EVar "errs")))))))
 (DTypeSig false "rootChoice" (TyFun (TyCon "Facts") (TyApp (TyCon "OrdMap") (TyCon "LineFact"))))
 (DFunDef false "rootChoice" ((PVar "facts")) (EApp (EVar "omFromFirst") (EApp (EApp (EMethodRef "map") (ELam ((PVar "lf")) (ETuple (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName") (EVar "lf")))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EFieldAccess (EVar "facts") "fRootCanon")))))
 (DTypeSig false "omFromFirst" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "OrdMap") (TyVar "a"))))
@@ -926,17 +1501,26 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "reachOrder" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "reachOrder" ((PVar "facts") (PVar "choice")) (ELetGroup ((lgb "root" (clause () (EFieldAccess (EVar "facts") "fRootCanon"))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PVar "frontier")) (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "newTargets") (EVar "seen")) (EApp (EVar "sortUniqS") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "childrenOf") (EVar "facts")) (EVar "choice"))) (EVar "frontier"))))) (DoExpr (EBinOp "++" (EVar "frontier") (EApp (EApp (EVar "go") (EApp (EApp (EVar "omFromNames") (EVar "next")) (EVar "seen"))) (EVar "next")))))))) (EApp (EApp (EVar "go") (EApp (EApp (EVar "omFromNames") (EListLit (EVar "root"))) (EVar "omEmpty"))) (EListLit (EVar "root")))))
 (DTypeSig false "childrenOf" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "childrenOf" ((PVar "facts") (PVar "choice") (PVar "c")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c")) (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "effectiveLine") (EVar "facts")) (EVar "choice")) (EVar "c")))) (EApp (EMethodRef "filter") (ELam ((PVar "lf")) (EFieldAccess (EVar "lf") "lfExists")))) (EApp (EMethodRef "map") (ELam ((PVar "lf")) (EFieldAccess (EVar "lf") "lfCanon")))))
+(DFunDef false "childrenOf" ((PVar "facts") (PVar "choice") (PVar "c")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c")) (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "effectiveLine") (EVar "facts")) (EVar "choice")) (EVar "c")))) (EApp (EMethodRef "filter") (EVar "present"))) (EApp (EMethodRef "map") (ELam ((PVar "lf")) (EFieldAccess (EVar "lf") "lfCanon")))))
 (DTypeSig false "newTargets" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "newTargets" ((PVar "seen") (PVar "cs")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "c")) (EVar "seen"))))) (EVar "cs")))
 (DTypeSig false "replaced" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyCon "String") (TyFun (TyCon "LineFact") (TyCon "Bool"))))))
-(DFunDef false "replaced" ((PVar "facts") (PVar "choice") (PVar "c") (PVar "lf")) (EBinOp "&&" (EBinOp "/=" (EVar "c") (EFieldAccess (EVar "facts") "fRootCanon")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName")) (EVar "choice"))))
-(DTypeSig false "lineErrors" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PackageError"))))))
-(DFunDef false "lineErrors" ((PVar "facts") (PVar "choice") (PVar "order")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "lineFaults") (EVar "facts")) (EVar "choice")) (EVar "c"))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c"))))) (EVar "order")))
-(DTypeSig false "lineFaults" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyCon "String") (TyFun (TyCon "LineFact") (TyApp (TyCon "List") (TyCon "PackageError")))))))
-(DFunDef false "lineFaults" ((PVar "facts") (PVar "choice") (PVar "c") (PVar "lf")) (EBlock (DoLet false false (PVar "shadow") (EMatch (EFieldAccess (EVar "lf") "lfShadows") (arm (PCon "Some" (PVar "what")) () (EListLit (EApp (EApp (EVar "ShadowingName") (EFieldAccess (EVar "lf") "lfLine")) (EVar "what")))) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "missing") (EIf (EBinOp "||" (EFieldAccess (EVar "lf") "lfExists") (EApp (EApp (EApp (EApp (EVar "replaced") (EVar "facts")) (EVar "choice")) (EVar "c")) (EVar "lf"))) (EListLit) (EListLit (EApp (EVar "MissingDirectory") (EFieldAccess (EVar "lf") "lfLine"))))) (DoExpr (EBinOp "++" (EVar "shadow") (EVar "missing")))))
-(DTypeSig false "twoRootErrors" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PackageError"))))))
-(DFunDef false "twoRootErrors" ((PVar "facts") (PVar "choice") (PVar "order")) (EBlock (DoLet false false (PVar "byName") (EApp (EApp (EApp (EVar "requirements") (EVar "facts")) (EVar "choice")) (EVar "order"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "n")) (EApp (EVar "namedTwoRoots") (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "byName"))))) (EApp (EVar "omKeys") (EVar "byName"))))))
+(DFunDef false "replaced" ((PVar "facts") (PVar "choice") (PVar "c") (PVar "lf")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "c") (EFieldAccess (EVar "facts") "fRootCanon")) (EApp (EVar "not") (EApp (EVar "guessesName") (EFieldAccess (EVar "lf") "lfLine")))) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName")) (EVar "choice"))))
+(DTypeSig false "lineErrors" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "PackageError")))))))
+(DFunDef false "lineErrors" ((PVar "facts") (PVar "choice") (PVar "order") (PVar "clashing")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EApp (EVar "lineFaults") (EVar "facts")) (EVar "choice")) (EVar "clashing")) (EVar "c"))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c"))))) (EVar "order")))
+(DTypeSig false "lineFaults" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "LineFact") (TyApp (TyCon "List") (TyCon "PackageError"))))))))
+(DFunDef false "lineFaults" ((PVar "facts") (PVar "choice") (PVar "clashing") (PVar "c") (PVar "lf")) (EBlock (DoLet false false (PVar "shadow") (EMatch (EFieldAccess (EVar "lf") "lfShadows") (arm (PCon "Some" (PVar "what")) () (EListLit (EApp (EApp (EVar "ShadowingName") (EFieldAccess (EVar "lf") "lfLine")) (EVar "what")))) (arm (PCon "None") () (EListLit)))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "replaced") (EVar "facts")) (EVar "choice")) (EVar "c")) (EVar "lf")) (EVar "shadow") (EBinOp "++" (EVar "shadow") (EApp (EApp (EApp (EApp (EVar "sourceFaults") (EVar "facts")) (EVar "clashing")) (EVar "c")) (EVar "lf")))))))
+(DTypeSig false "sourceFaults" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "LineFact") (TyApp (TyCon "List") (TyCon "PackageError")))))))
+(DFunDef false "sourceFaults" ((PVar "facts") (PVar "clashing") (PVar "c") (PVar "lf")) (EBlock (DoLet false false (PVar "l") (EFieldAccess (EVar "lf") "lfLine")) (DoExpr (EMatch (EFieldAccess (EVar "l") "dlSource") (arm (PCon "BadSource" (PVar "why")) () (EListLit (EApp (EApp (EVar "BadForm") (EVar "l")) (EVar "why")))) (arm (PCon "GitSource" PWild PWild) () (EIf (EApp (EVar "not") (EFieldAccess (EVar "lf") "lfPlaced")) (EListLit (EApp (EVar "NoCacheDirectory") (EVar "l"))) (EIf (EBinOp "||" (EApp (EVar "present") (EVar "lf")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "l") "dlName")) (EVar "clashing"))) (EListLit) (EIf (EBinOp "==" (EFieldAccess (EVar "lf") "lfOnDisk") (EVar "AFile")) (EListLit (EApp (EVar "NotADirectory") (EVar "l"))) (EListLit (EApp (EVar "NotFetched") (EVar "l"))))))) (arm (PCon "PathSource") () (EMatch (EApp (EApp (EApp (EVar "entryLeft") (EVar "facts")) (EVar "c")) (EVar "lf")) (arm (PCon "Some" (PVar "entry")) () (EListLit (EApp (EApp (EVar "LeavesEntry") (EVar "l")) (EVar "entry")))) (arm (PCon "None") () (EMatch (EFieldAccess (EVar "lf") "lfOnDisk") (arm (PCon "ADirectory") () (EListLit)) (arm (PCon "AFile") () (EListLit (EApp (EVar "NotADirectory") (EVar "l")))) (arm (PCon "Absent") () (EListLit (EApp (EVar "MissingDirectory") (EVar "l"))))))))))))
+(DTypeSig false "entryLeft" (TyFun (TyCon "Facts") (TyFun (TyCon "String") (TyFun (TyCon "LineFact") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "entryLeft" ((PVar "facts") (PVar "c") (PVar "lf")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "entryHolding") (EFieldAccess (EVar "facts") "fCachePkg")) (EVar "c"))) (ELam ((PVar "entry")) (EIf (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "lf") "lfCanon") (EVar "entry")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "/")))) (EFieldAccess (EVar "lf") "lfCanon"))) (EVar "None") (EApp (EVar "Some") (EVar "entry"))))))
+(DTypeSig false "entryHolding" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "entryHolding" ((PCon "None") PWild) (EVar "None"))
+(DFunDef false "entryHolding" ((PCon "Some" (PVar "pkg")) (PVar "c")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "Str.stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pkg"))) (ELit (LString "/")))) (EVar "c"))) (ELam ((PVar "rest")) (EMatch (EApp (EApp (EVar "Str.split") (ELit (LString "/"))) (EVar "rest")) (arm (PCons (PVar "repo") (PCons (PVar "commit") PWild)) () (EIf (EBinOp "||" (EBinOp "==" (EVar "repo") (ELit (LString ""))) (EBinOp "==" (EVar "commit") (ELit (LString "")))) (EVar "None") (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pkg"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "repo"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "")))))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "conflicted" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "LineFact"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
+(DFunDef false "conflicted" ((PVar "byName")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EBinOp ">" (EApp (EMethodRef "length") (EApp (EVar "omKeys") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "byName"))))) (ELit (LInt 1))))) (EApp (EVar "omKeys") (EVar "byName")))) (EVar "omEmpty")))
+(DTypeSig false "twoRootErrors" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "LineFact"))) (TyApp (TyCon "List") (TyCon "PackageError"))))
+(DFunDef false "twoRootErrors" ((PVar "byName")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "n")) (EApp (EVar "namedTwoRoots") (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "byName"))))) (EApp (EVar "omKeys") (EVar "byName"))))
 (DTypeSig false "namedTwoRoots" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "OrdMap") (TyCon "LineFact"))) (TyApp (TyCon "List") (TyCon "PackageError"))))
 (DFunDef false "namedTwoRoots" ((PCon "None")) (EListLit))
 (DFunDef false "namedTwoRoots" ((PCon "Some" (PVar "byRoot"))) (EMatch (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EApp (EApp (EVar "omLookup") (EVar "r")) (EVar "byRoot")))) (EApp (EVar "omKeys") (EVar "byRoot"))) (arm (PCons (PCon "Some" (PVar "first")) (PVar "rest")) () (EApp (EApp (EDictApp "flatMap") (EApp (EVar "twoRootsWith") (EVar "first"))) (EVar "rest"))) (arm PWild () (EListLit))))
@@ -946,7 +1530,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "requirements" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "LineFact")))))))
 (DFunDef false "requirements" ((PVar "facts") (PVar "choice") (PVar "order")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "lf")) (EApp (EApp (EVar "addRequirement") (EVar "lf")) (EVar "acc")))) (EVar "omEmpty")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "standing") (EVar "facts")) (EVar "choice"))) (EVar "order"))))
 (DTypeSig false "standing" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "LineFact"))))))
-(DFunDef false "standing" ((PVar "facts") (PVar "choice") (PVar "c")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "lf")) (EBinOp "&&" (EFieldAccess (EVar "lf") "lfExists") (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "replaced") (EVar "facts")) (EVar "choice")) (EVar "c")) (EVar "lf")))))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c"))))
+(DFunDef false "standing" ((PVar "facts") (PVar "choice") (PVar "c")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "lf")) (EBinOp "&&" (EFieldAccess (EVar "lf") "lfPlaced") (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "replaced") (EVar "facts")) (EVar "choice")) (EVar "c")) (EVar "lf")))))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c"))))
 (DTypeSig false "addRequirement" (TyFun (TyCon "LineFact") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "LineFact"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "LineFact"))))))
 (DFunDef false "addRequirement" ((PVar "lf") (PVar "acc")) (EBlock (DoLet false false (PVar "name") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName")) (DoLet false false (PVar "byRoot") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "acc")))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "lf") "lfCanon")) (EVar "byRoot")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "lf") "lfCanon")) (EVar "lf")) (EVar "byRoot"))) (EVar "acc"))))))
 (DTypeSig false "graphOf" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "PackageGraph")))))
@@ -960,11 +1544,13 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "overrides" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "DepLine") (TyCon "DepLine")))))))
 (DFunDef false "overrides" ((PVar "facts") (PVar "choice") (PVar "others")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "overrideOf") (EVar "facts")) (EVar "choice")) (EVar "c"))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c"))))) (EVar "others")))
 (DTypeSig false "overrideOf" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyCon "String") (TyFun (TyCon "LineFact") (TyApp (TyCon "List") (TyTuple (TyCon "DepLine") (TyCon "DepLine"))))))))
-(DFunDef false "overrideOf" ((PVar "facts") (PVar "choice") (PVar "c") (PVar "lf")) (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName")) (EVar "choice")) (arm (PCon "Some" (PVar "chosen")) () (EIf (EBinOp "&&" (EBinOp "/=" (EVar "c") (EFieldAccess (EVar "facts") "fRootCanon")) (EBinOp "||" (EBinOp "/=" (EFieldAccess (EVar "chosen") "lfCanon") (EFieldAccess (EVar "lf") "lfCanon")) (EApp (EVar "not") (EFieldAccess (EVar "lf") "lfExists")))) (EListLit (ETuple (EFieldAccess (EVar "lf") "lfLine") (EFieldAccess (EVar "chosen") "lfLine"))) (EListLit))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "overrideOf" ((PVar "facts") (PVar "choice") (PVar "c") (PVar "lf")) (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName")) (EVar "choice")) (arm (PCon "Some" (PVar "chosen")) () (EIf (EBinOp "&&" (EBinOp "/=" (EVar "c") (EFieldAccess (EVar "facts") "fRootCanon")) (EBinOp "||" (EBinOp "/=" (EFieldAccess (EVar "chosen") "lfCanon") (EFieldAccess (EVar "lf") "lfCanon")) (EApp (EVar "not") (EApp (EVar "present") (EVar "lf"))))) (EListLit (ETuple (EFieldAccess (EVar "lf") "lfLine") (EFieldAccess (EVar "chosen") "lfLine"))) (EListLit))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "rootName" (TyFun (TyCon "PackageGraph") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "rootName" ((PVar "g") (PVar "root")) (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "canonOf") (EVar "g")) (EVar "root"))) (EFieldAccess (EVar "g") "pgRootNames")))
 (DTypeSig true "rootOverrides" (TyFun (TyCon "PackageGraph") (TyApp (TyCon "List") (TyTuple (TyCon "DepLine") (TyCon "DepLine")))))
 (DFunDef false "rootOverrides" ((PVar "g")) (EFieldAccess (EVar "g") "pgOverrides"))
+(DTypeSig true "inDependency" (TyFun (TyCon "PackageGraph") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "inDependency" ((PVar "g") (PVar "root")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "canonOf") (EVar "g")) (EVar "root"))) (DoExpr (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "g") "pgEntryCanon"))) (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "g") "pgPackages"))))))
 (DTypeSig false "canonOf" (TyFun (TyCon "PackageGraph") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "canonOf" ((PVar "g") (PVar "root")) (EApp (EApp (EVar "optionOr") (EVar "root")) (EApp (EApp (EVar "omLookup") (EVar "root")) (EFieldAccess (EVar "g") "pgCanon"))))
 (DData Abstract "PackageCtx" () ((variant "PackageCtx" (ConNamed (field "pcRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "pcNames" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "pcDeclarers" (TyApp (TyCon "OrdMap") (TyCon "DepLine")))))) ())

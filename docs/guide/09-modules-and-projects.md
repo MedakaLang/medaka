@@ -258,8 +258,8 @@ Hello, Medaka
 
 There is no required directory layout. A small project keeps its `.mdk` files next
 to `medaka.toml`. A larger one can nest them, since a module's name comes from its
-path. `medaka.toml` can also list `[dependencies]` on sibling projects and
-`[foreign-libraries]` to link against. Advanced Topics covers both, in
+path. `medaka.toml` can also list `[dependencies]` on other projects, by path or by
+git commit, and `[foreign-libraries]` to link against. Advanced Topics covers both, in
 [Projects with Dependencies](../advanced/projects-with-dependencies.md) and
 [Calling C](../advanced/foreign-functions.md). Every section and key the compiler
 reads from `medaka.toml` is listed in the

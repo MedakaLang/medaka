@@ -26,6 +26,8 @@
      reached under TWO different dep names, realpath-canonicalized to one
      module id (`app` depends on `sh = "../shared"` directly and on
      `mid = "../mid"`, which itself depends on `core2 = "../shared"`).
+   - `sources/` — git dependencies read from a committed package cache, and
+     the dependency values the reader rejects (see its section below).
 
    Native `check`/`run`/`build`+exec are asserted to resolve the import and
    produce the expected output, goldens stripped of the repo root so they
@@ -49,14 +51,16 @@
 import compiler_cli_test_support.{
   chompNewlines, emitterBin, fixtureIn, runMedaka
 }
-import string.{contains, lines, replaceAll}
+import string.{
+  contains, lines, replaceAll, startsWith, trim, unlines, unwords, words
+}
 import test.{
-  Expectation, expectAll, expectEqual, expectEqualText, expectTextContainsAll,
-  fail, labelFail, pass
+  Expectation(..), expectAll, expectEqual, expectEqualText,
+  expectTextContainsAll, fail, labelFail, pass
 }
 import test_process.{
   boundedVerb, boundedVerbSeconds, expectSpawnOk, medakaBin, medakaRoot,
-  scratchDir, spawnTimeoutSeconds
+  scratchDir, spawnTimeoutSeconds, withScratchDir
 }
 
 corpus : String
@@ -99,12 +103,15 @@ checkOrRunGolden verb entry goldenPath = match runMedaka [verb, entry]
 -- | Builds [entry] to `binName` in a root of its own, made with
 -- `scratchDir ()` and never removed here, and runs the binary.  The binary's
 -- exit code, stdout and stderr, or why it could not be built or run.
-builtRun : String -> String -> <Exec, IO> Result String (Int, String, String)
-builtRun binName entry = match scratchDir ()
+builtRun : List String ->
+  String ->
+  String ->
+  <Exec, IO> Result String (Int, String, String)
+builtRun env binName entry = match scratchDir ()
   Err e => Err "could not make a scratch directory: \{e}"
   Ok scratch =>
     let outBin = "\{scratch}/\{binName}"
-    match runMedaka ["build", entry, "-o", outBin]
+    match runMedakaWith env ["build", entry, "-o", outBin]
       Err e => Err "could not run `medaka build \{entry}`: \{e}"
       Ok (buildCode, buildLog) =>
         if buildCode /= 0 then
@@ -119,7 +126,7 @@ buildAndRunGolden : String ->
   String ->
   String ->
   <Exec, FileRead, IO> Expectation
-buildAndRunGolden binName entry goldenPath = match builtRun binName entry
+buildAndRunGolden binName entry goldenPath = match builtRun [] binName entry
   Err msg => fail msg
   Ok (binCode, binOut, binErr) =>
     let stripped = stripRootPaths (binOut ++ binErr)
@@ -159,6 +166,7 @@ test "cross_project_deps: build + exec" =
 test "cross_project_deps: same source under two packages pins R-PRIVATE-NAME on depdir/user.mdk" =
   let entry = fixtureIn corpus "samesrc/proj/main.mdk"
   exitsOne
+    []
     "check --json \{entry}"
     ["check", "--json", entry]
     (out =>
@@ -265,25 +273,44 @@ verbArgs "build" entry =
   map (dir => ["build", entry, "-o", "\{dir}/graph.bin"]) (scratchDir ())
 verbArgs verb entry = Ok [verb, entry]
 
--- [grade] of the output of `medaka [args]` (shown as [shown]) when it exits 1;
--- another exit code, or a spawn that fails, fails the row.
-exitsOne : String ->
+-- `medaka [args]` with the variables [env] (`NAME=value`) set: its exit code
+-- and its output, stdout then stderr.
+runMedakaWith : List String ->
+  List String ->
+  <Exec, IO> Result String (Int, String)
+runMedakaWith [] args = runMedaka args
+runMedakaWith env args =
+  map ((code, out, err) => (code, out ++ err)) (runSplit env args)
+
+-- [grade] of the output of `medaka [args]` (shown as [shown]), run with the
+-- variables [env], when it exits 1; another exit code, or a spawn that fails,
+-- fails the row.
+exitsOne : List String ->
+  String ->
   List String ->
   (String -> Expectation) ->
   <Exec, IO> Expectation
-exitsOne shown args grade = match runMedaka args
+exitsOne env shown args grade = match runMedakaWith env args
   Err e => fail "could not run `medaka \{shown}`: \{e}"
   Ok (code, out) =>
-    if code /= 1 then
-      fail
-        "medaka \{shown}: expected exit 1, got \{intToString code}: \{debug out}"
-    else
-      grade out
+    if code /= 1 then exitFailure 1 shown code out else grade out
 
-rejectsOn : List String -> String -> String -> <Exec, IO> Expectation
-rejectsOn needles entry verb = match verbArgs verb entry
+-- The failure of `medaka [shown]` exiting [code], not [wanted], with [output].
+-- Each caller compares the code itself: the gate registry's grading check
+-- looks for the comparison in the function that holds the spawn's result.
+exitFailure : Int -> String -> Int -> String -> Expectation
+exitFailure wanted shown code output =
+  fail
+    "medaka \{shown}: expected exit \{intToString wanted}, got \{intToString code}: \{debug output}"
+
+rejectsOn : List String ->
+  List String ->
+  String ->
+  String ->
+  <Exec, IO> Expectation
+rejectsOn env needles entry verb = match verbArgs verb entry
   Err e => fail "could not make a scratch directory: \{e}"
-  Ok args => exitsOne "\{verb} \{entry}" args (out =>
+  Ok args => exitsOne env "\{verb} \{entry}" args (out =>
     labelFail verb (expectTextContainsAll needles out))
 
 -- `medaka check`, `run` and `build` each reject [rel] with exit 1, naming
@@ -291,7 +318,7 @@ rejectsOn needles entry verb = match verbArgs verb entry
 rejectedEverywhere : String -> List String -> <Exec, IO> Expectation
 rejectedEverywhere rel needles =
   let entry = graphEntry rel
-  expectAll (map (rejectsOn needles entry) ["check", "run", "build"])
+  expectAll (map (rejectsOn [] needles entry) ["check", "run", "build"])
 
 -- `medaka check` accepts [rel], and both `run` and the built binary print
 -- [expected].
@@ -300,18 +327,18 @@ acceptedEverywhere rel expected =
   let entry = graphEntry rel
   expectAll [
     labelFail "check" (expectSpawnOk (medakaBin ()) ["check", entry]),
-    labelFail "run" (runPrints entry expected),
-    labelFail "build" (builtPrints entry expected),
+    labelFail "run" (runPrints [] entry expected),
+    labelFail "build" (builtPrints [] entry expected),
   ]
 
-runPrints : String -> String -> <Exec, IO> Expectation
-runPrints entry expected = match runMedaka ["run", entry]
+runPrints : List String -> String -> String -> <Exec, IO> Expectation
+runPrints env entry expected = match runMedakaWith env ["run", entry]
   Err e => fail "could not run `medaka run \{entry}`: \{e}"
   Ok (code, out) =>
     expectAll [expectEqual 0 code, expectEqualText expected (chompNewlines out)]
 
-builtPrints : String -> String -> <Exec, IO> Expectation
-builtPrints entry expected = match builtRun "graph.bin" entry
+builtPrints : List String -> String -> String -> <Exec, IO> Expectation
+builtPrints env entry expected = match builtRun env "graph.bin" entry
   Err msg => fail msg
   Ok (binCode, binOut, binErr) => expectAll [
     expectEqual 0 binCode,
@@ -325,7 +352,13 @@ test "graph: one name required at two directories is rejected, whichever is impo
   ]
 
 test "graph: the entry manifest's choice of a name holds for every package" =
-  acceptedEverywhere "proottie/app/main.mdk" "alpha over gamma-2\ngamma-2"
+  let fix = graphEntry "proottie"
+  overrideSaid
+    []
+    (graphEntry "proottie/app/main.mdk")
+    "alpha over gamma-2\ngamma-2"
+    "\{fix}/app/../alpha/medaka.toml"
+    "\{fix}/app/../alpha/medaka.toml:6: note: dependency `gamma` of `alpha` (`\{fix}/app/../alpha/../gamma1`) is replaced by the root manifest's `gamma = \"../gamma2\"` (\{fix}/app/medaka.toml:7)."
 
 test "graph: two spellings of one directory are one package" =
   acceptedEverywhere
@@ -409,6 +442,7 @@ testRejects : String -> List String -> <Exec, IO> Expectation
 testRejects rel needles =
   let entry = graphEntry rel
   exitsOne
+    []
     "test \{entry}"
     ["test", entry]
     (out => labelFail "test" (expectTextContainsAll needles out))
@@ -438,13 +472,19 @@ test "graph: medaka test judges a project's packages as check does" =
 
 -- `medaka check [entry]` rejects with exit 1 and prints [text].
 checkSays : String -> String -> <Exec, IO> Expectation
-checkSays entry text = rejectsOn [text] entry "check"
+checkSays entry text = rejectsOn [] [text] entry "check"
 
 -- `medaka check --json [entry]` rejects with exit 1 and reports [text] as a
 -- diagnostic of [diagCode] in [file].
-jsonSays : String -> String -> String -> String -> <Exec, IO> Expectation
-jsonSays entry diagCode file text =
+jsonSays : List String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO> Expectation
+jsonSays env entry diagCode file text =
   exitsOne
+    env
     "check --json \{entry}"
     ["check", "--json", entry]
     (out =>
@@ -466,7 +506,7 @@ jsonEscaped s = replaceAll "\"" "\\\"" s
 saysSo : String -> String -> String -> String -> <Exec, IO> Expectation
 saysSo rel diagCode file text =
   let entry = graphEntry rel
-  expectAll [checkSays entry text, jsonSays entry diagCode file text]
+  expectAll [checkSays entry text, jsonSays [] entry diagCode file text]
 
 test "graph message: two directories for one name name both requirers and the remedy" =
   let fix = graphEntry "p5351"
@@ -601,3 +641,1631 @@ test "graph message: two lines for one name in one manifest say so and ask for o
     "R-PACKAGE-MANIFEST"
     "\{fix}/app/medaka.toml"
     "dependency `gamma` is declared twice in \{fix}/app/medaka.toml (lines 7 and 8): keep one."
+
+-- # override: a requirement the root manifest replaced is said
+--
+-- The note is a warning: every verb that accepted the project still does, and
+-- prints it once on stderr, attributed to the manifest that holds the
+-- replaced line.  `run --json` keeps stderr for its envelope and carries none.
+
+-- `medaka [args]` with the variables [env] set: its exit code, stdout and
+-- stderr.
+runSplit : List String ->
+  List String ->
+  <Exec, IO> Result String (Int, String, String)
+runSplit env args = boundedVerb "env" (env ++ [medakaBin ()] ++ args)
+
+-- [grade] of the stdout and stderr of `medaka [args]` (shown as [shown]) with
+-- [env] set, when it exits 0.
+exitsZero : List String ->
+  String ->
+  List String ->
+  (String -> String -> Expectation) ->
+  <Exec, IO> Expectation
+exitsZero env shown args grade = match runSplit env args
+  Err e => fail "could not run `medaka \{shown}`: \{e}"
+  Ok (code, out, err) =>
+    if code /= 0 then exitFailure 0 shown code (out ++ err) else grade out err
+
+-- `medaka build [entry]` prints [note] and nothing else on stderr, and the
+-- binary it makes prints [expected] and nothing on stderr.
+builtSays : List String -> String -> String -> String -> <Exec, IO> Expectation
+builtSays env entry expected note = match scratchDir ()
+  Err e => fail "could not make a scratch directory: \{e}"
+  Ok dir =>
+    let bin = "\{dir}/override.bin"
+    expectAll [
+      exitsZero
+        env
+        "build \{entry}"
+        ["build", entry, "-o", bin]
+        (_ err => expectEqualText note (chompNewlines err)),
+      match boundedVerb bin []
+        Err e => fail "could not run the built binary: \{e}"
+        Ok (code, out, err) =>
+          if code /= 0 then
+            fail
+              "the built binary exited \{intToString code}: \{debug (out ++ err)}"
+          else
+            expectAll [
+              expectEqualText expected (chompNewlines out),
+              expectEqualText "" (chompNewlines err),
+            ],
+    ]
+
+-- `medaka check`, `run` and `build` of [entry] accept it and print [note] on
+-- stderr, once and alone; `run` and the built binary print [expected];
+-- `check --json` reports [note] as the warning `W-PACKAGE-OVERRIDE` of
+-- [manifest], the manifest that holds the replaced line.
+overrideSaid : List String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO> Expectation
+overrideSaid env entry expected manifest note = expectAll [
+  labelFail
+    "check"
+    (exitsZero
+      env
+      "check \{entry}"
+      ["check", entry]
+      (_ err => expectEqualText note (chompNewlines err))),
+  labelFail
+    "run"
+    (exitsZero
+      env
+      "run \{entry}"
+      ["run", entry]
+      (out err => expectAll [
+        expectEqualText expected (chompNewlines out),
+        expectEqualText note (chompNewlines err),
+      ])),
+  labelFail "build" (builtSays env entry expected note),
+  labelFail
+    "json"
+    (exitsZero
+      env
+      "check --json \{entry}"
+      ["check", "--json", entry]
+      (out _ =>
+        expectTextContainsAll
+          [
+            "\"code\":\"W-PACKAGE-OVERRIDE\"",
+            "\"file\":\"\{manifest}\"",
+            "\"message\":\"\{jsonEscaped note}\"",
+            "\"severity\":2",
+          ]
+          out)),
+]
+
+-- Each of `alpha` and `beta` declares the other: the entry package is named by
+-- a manifest, and a bad import in it is still an unknown module.
+test "graph: a bad import in the entry package is an unknown module though a dependency declares that package" =
+  let entry = graphEntry "pcycle/alpha/main.mdk"
+  expectAll [
+    rejectedEverywhere "pcycle/alpha/main.mdk" ["unknown module: nothere"],
+    exitsOne
+      []
+      "check \{entry}"
+      ["check", entry]
+      (out =>
+        if contains "in package" out then
+          fail "worded as a fault of a package: \{debug out}"
+        else
+          pass),
+  ]
+
+-- # sources: what a dependency value may be, and git sources in the cache
+--
+-- Trees under `sources/`.  A git line's directory is its entry in the package
+-- cache, which each row sets through `MEDAKA_CACHE_DIR`: `sources/cache`, a
+-- committed cache holding `json5` and `leaky` at one commit, or
+-- `sources/nocache`, which does not exist.  No row runs `git` or reaches the
+-- network, and the object cache is off so that no build writes into the tree.
+
+sourcesDir : Unit -> <IO> String
+sourcesDir _ = canonicalizePath (fixtureIn corpus "sources")
+
+commit : String
+commit = "3f2a9c1e5b7d00112233445566778899aabbccdd"
+
+-- The variables of a row whose package cache is `sources/[cache]`.
+cacheEnv : String -> <IO> List String
+cacheEnv cache =
+  ["MEDAKA_CACHE_DIR=\{sourcesDir ()}/\{cache}", "MEDAKA_NO_OBJ_CACHE=1"]
+
+sourceEntry : String -> <IO> String
+sourceEntry rel = "\{sourcesDir ()}/\{rel}"
+
+-- `medaka check`, `run` and `build` of `sources/[rel]` reject it with exit 1
+-- and print [text]; `check --json` reports [text] under `R-PACKAGE-MANIFEST`
+-- in [manifest].
+sourceRejected : String -> String -> String -> String -> <Exec, IO> Expectation
+sourceRejected cache rel manifest text =
+  let env = cacheEnv cache
+  let entry = sourceEntry rel
+  expectAll
+    (jsonSays env entry "R-PACKAGE-MANIFEST" manifest text
+      :: map (rejectsOn env [text] entry) ["check", "run", "build"])
+
+-- `medaka check` accepts `sources/[rel]`, and `run` and the built binary print
+-- [expected].
+sourceAccepted : String -> String -> String -> <Exec, IO> Expectation
+sourceAccepted cache rel expected =
+  let env = cacheEnv cache
+  let entry = sourceEntry rel
+  expectAll [
+    labelFail "check" (match runMedakaWith env ["check", entry]
+      Err e => fail "could not run `medaka check \{entry}`: \{e}"
+      Ok (code, out) =>
+        if code /= 0 then
+          fail "medaka check \{entry} exited \{intToString code}: \{debug out}"
+        else
+          pass),
+    labelFail "run" (runPrints env entry expected),
+    labelFail "build" (builtPrints env entry expected),
+  ]
+
+test "sources: a git line reads its cache entry" =
+  sourceAccepted "cache" "pgit/app/main.mdk" "json5-from-cache"
+
+test "sources: a git line whose entry is not in the cache says to fetch it" =
+  let s = sourcesDir ()
+  sourceRejected
+    "nocache"
+    "pgit/app/main.mdk"
+    "\{s}/pgit/app/medaka.toml"
+    "\{s}/pgit/app/medaka.toml:5: dependency `json5` (`git+https://example.invalid/someone/json5#\{commit}`) is not fetched: its cache entry `\{s}/nocache/pkg/json5/\{commit}` does not exist or is empty. Run `medaka fetch` in \{s}/pgit/app to fetch it."
+
+test "sources: a git source names a full commit" =
+  let s = sourcesDir ()
+  expectAll [
+    sourceRejected
+      "cache"
+      "pgitshort/app/main.mdk"
+      "\{s}/pgitshort/app/medaka.toml"
+      "\{s}/pgitshort/app/medaka.toml:5: dependency `json5` (`git+https://example.invalid/someone/json5#3f2a9c1`) does not name a full commit: a git source ends in `#` and the commit's full 40-digit hex id, and `3f2a9c1` is not one. Write the id; `git rev-parse 3f2a9c1` prints it.",
+    sourceRejected
+      "cache"
+      "pgittag/app/main.mdk"
+      "\{s}/pgittag/app/medaka.toml"
+      "\{s}/pgittag/app/medaka.toml:5: dependency `json5` (`git+https://example.invalid/someone/json5#v1.2.0`) does not name a full commit: a git source ends in `#` and the commit's full 40-digit hex id, and `v1.2.0` is not one. Write the id; `git rev-parse v1.2.0` prints it.",
+  ]
+
+test "sources: a git source's transport is https, ssh or file" =
+  let s = sourcesDir ()
+  sourceRejected
+    "cache"
+    "pgitext/app/main.mdk"
+    "\{s}/pgitext/app/medaka.toml"
+    "\{s}/pgitext/app/medaka.toml:5: dependency `json5` (`git+ext::sh -c touch% /tmp/pwned#\{commit}`) has a git URL that does not start with `https://`, `ssh://` or `file://`: `ext::sh -c touch% /tmp/pwned`. Only those transports are fetched; another can run a command."
+
+test "sources: a dependency value is a double-quoted string" =
+  let s = sourcesDir ()
+  sourceRejected
+    "cache"
+    "pinline/app/main.mdk"
+    "\{s}/pinline/app/medaka.toml"
+    "\{s}/pinline/app/medaka.toml:5: the value of dependency `json5` is not a double-quoted string: `{ git = \"https://example.invalid/someone/json5\", rev = \"\{commit}\" }`. A dependency is a path, `json5 = \"../json5\"`, or a git source, `json5 = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
+
+test "sources: a dependency name is one import segment" =
+  let s = sourcesDir ()
+  sourceRejected
+    "cache"
+    "pdotted/app/main.mdk"
+    "\{s}/pdotted/app/medaka.toml"
+    "\{s}/pdotted/app/medaka.toml:5: dependency name `a.b` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
+
+test "sources: a dependency path names a directory, not a file" =
+  let s = sourcesDir ()
+  sourceRejected
+    "cache"
+    "pfiledir/app/main.mdk"
+    "\{s}/pfiledir/app/medaka.toml"
+    "\{s}/pfiledir/app/medaka.toml:5: dependency `gamma` names a file, not a directory: `../gamma.txt` (as written), `\{s}/pfiledir/app/../gamma.txt` (resolved). A dependency is the directory of a package."
+
+-- # forms: spellings of a dependency the reader does not take
+--
+-- Each row writes a project `app` beside a package `json5` in a scratch
+-- directory, and the project's main imports `json5.core`.  A spelling the
+-- reader does not take is a fault at its manifest line, whether or not the
+-- project has a directory `json5` of its own that the import could reach.
+
+-- The project at [dir]/app whose manifest ends with [section], beside the
+-- package [dir]/json5; with [local], the project has a directory `json5` of
+-- its own.  Its entry file.
+formProject : String -> String -> Bool -> <Exec, IO> Result String String
+formProject dir section local =
+  formProjectOf dir ("[package]\nname = \"app\"\n\n" ++ section) local
+
+-- The same with [manifest] the whole text of the project's manifest.
+formProjectOf : String -> String -> Bool -> <Exec, IO> Result String String
+formProjectOf dir manifest local = do
+  _ <- putFiles "\{dir}/json5" [("core.mdk", helloCore "json5-dep")]
+  _ <- localJson5 dir local
+  _ <- putFiles "\{dir}/app" [
+    ("medaka.toml", manifest),
+    ("main.mdk", "import json5.core as J\n\nmain = println J.hello\n"),
+  ]
+  Ok "\{dir}/app/main.mdk"
+
+-- A directory `json5` of the project at [dir]/app, when [local].
+localJson5 : String -> Bool -> <Exec, IO> Result String Unit
+localJson5 dir True =
+  putFiles "\{dir}/app/json5" [("core.mdk", helloCore "local-not-the-dep")]
+localJson5 _ False = Ok ()
+
+-- With and without a directory `json5` in the project, `check`, `run`, `build`
+-- and `check --json` of the project whose manifest ends with [section] reject
+-- it, saying [text] at line [line] of the manifest.  With the directory, the
+-- line's name also shadows it, and that fault comes first in the one `--json`
+-- message of the manifest.
+formRejected : String -> Int -> String -> <Exec, IO> Expectation
+formRejected section line text =
+  formRejectedIn ("[package]\nname = \"app\"\n\n" ++ section) line text
+
+-- The same for a project whose whole manifest is [manifest].
+formRejectedIn : String -> Int -> String -> <Exec, IO> Expectation
+formRejectedIn manifestText line text =
+  let row local = withScratchDir (dir => needs (formProjectOf
+    dir
+    manifestText
+    local) (entry =>
+    let manifest = "\{dir}/app/medaka.toml"
+    let said = "\{manifest}:\{intToString line}: \{text}"
+    let env = fetchEnv "\{dir}/cache"
+    let json =
+      exitsOne
+        env
+        "check --json \{entry}"
+        ["check", "--json", entry]
+        (out =>
+          labelFail
+            "json"
+            (expectTextContainsAll
+              [
+                "\"code\":\"R-PACKAGE-MANIFEST\"",
+                "\"file\":\"\{manifest}\"",
+                jsonEscaped said,
+              ]
+              out))
+    expectAll
+      (json :: map (rejectsOn env [said] entry) ["check", "run", "build"])))
+  expectAll [
+    labelFail "no json5 of its own" (row False),
+    labelFail "a json5 of its own" (row True),
+  ]
+
+test "forms: a quoted dependency name is a fault, not a second spelling" =
+  formRejected
+    "[dependencies]\n\"json5\" = \"../json5\"\n"
+    5
+    "dependency name `\"json5\"` is quoted, and a dependency name is written bare, as imports write it. Write `json5 = \"../json5\"`."
+
+test "forms: a dependency table is a fault at its header" =
+  formRejected
+    "[dependencies.json5]\npath = \"../json5\"\n"
+    4
+    "`[dependencies.json5]` declares dependency `json5` as a table, and a dependency is one line of the `[dependencies]` section. Write it there: `json5 = \"../json5\"`, or `json5 = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
+
+test "forms: a dependency line with no equals sign is a fault" = expectAll [
+  formRejected
+    "[dependencies]\njson5 \"../json5\"\n"
+    5
+    "the line `json5 \"../json5\"` of the `[dependencies]` section has no `=`. A dependency is `name = \"source\"`: the name, `=`, then a double-quoted path or git source, such as `json5 = \"../json5\"`.",
+  formRejected
+    "[dependencies]\njson5: \"../json5\"\n"
+    5
+    "the line `json5: \"../json5\"` of the `[dependencies]` section has no `=`. A dependency is `name = \"source\"`: the name, `=`, then a double-quoted path or git source, such as `json5 = \"../json5\"`.",
+]
+
+test "forms: a dependency name that is not an identifier is a fault" =
+  formRejected
+    "[dependencies]\njson-5 = \"../json5\"\n"
+    5
+    "dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_` followed by letters, digits, `_` and `'`. Rename the key to such a name."
+
+-- The fault of a TOML spelling of the dependencies that is not read, for the
+-- text [written] of the line or header and the name [name] its example uses.
+spellingFault : String -> String -> String
+spellingFault written name =
+  "`\{written}` is a TOML spelling of the dependencies that is not read: only the lines of the `[dependencies]` section are. Write each dependency there: `\{name} = \"../\{name}\"`, or `\{name} = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
+
+-- A key before any header is the root table's, so `dependencies.json5 = …`
+-- and `dependencies = { … }` are TOML's spellings of the section.
+test "forms: a top-level dependencies key is a fault at its line" = expectAll [
+  formRejectedIn
+    "dependencies.json5 = \"../json5\"\n\n[package]\nname = \"app\"\n"
+    1
+    (spellingFault "dependencies.json5 = \"../json5\"" "json5"),
+  formRejectedIn
+    "dependencies = { json5 = \"../json5\" }\n\n[package]\nname = \"app\"\n"
+    1
+    (spellingFault "dependencies = { json5 = \"../json5\" }" "name"),
+]
+
+test "forms: an array of tables and a quoted header of the dependencies are faults" = expectAll
+  [
+    formRejected
+      "[[dependencies]]\njson5 = \"../json5\"\n"
+      4
+      (spellingFault "[[dependencies]]" "name"),
+    formRejected
+      "[\"dependencies\"]\njson5 = \"../json5\"\n"
+      4
+      (spellingFault "[\"dependencies\"]" "name"),
+  ]
+
+-- `[ dependencies ]` is the section: its line is read, and judged, as any.
+test "forms: spaces inside the section header's brackets are the same section" =
+  let section = "[ dependencies ]\njson5 = \"../json5\"\n"
+  expectAll [
+    labelFail
+      "no json5 of its own"
+      (withScratchDir (dir => needs (formProject dir section False) (entry =>
+        let env = fetchEnv "\{dir}/cache"
+        expectAll [
+          labelFail
+            "check"
+            (exitsZero env "check \{entry}" ["check", entry] (_ _ => pass)),
+          labelFail "run" (runPrints env entry "json5-dep"),
+          labelFail "build" (builtPrints env entry "json5-dep"),
+        ]))),
+    labelFail
+      "a json5 of its own"
+      (withScratchDir (dir => needs (formProject dir section True) (entry =>
+        rejectsOn
+          (fetchEnv "\{dir}/cache")
+          [
+            "\{dir}/app/medaka.toml:5: dependency `json5` has the name of the directory `\{dir}/app/json5` of this package",
+          ]
+          entry
+          "check"))),
+  ]
+
+-- The quoted spellings of the same keys and headers are the same faults.
+test "forms: a quoted spelling of the dependencies is a fault at its line" = expectAll
+  [
+    formRejectedIn
+      "\"dependencies\" = { json5 = \"../json5\" }\n\n[package]\nname = \"app\"\n"
+      1
+      (spellingFault "\"dependencies\" = { json5 = \"../json5\" }" "name"),
+    formRejectedIn
+      "\"dependencies\".json5 = \"../json5\"\n\n[package]\nname = \"app\"\n"
+      1
+      (spellingFault "\"dependencies\".json5 = \"../json5\"" "json5"),
+    formRejected
+      "[[\"dependencies\"]]\njson5 = \"../json5\"\n"
+      4
+      (spellingFault "[[\"dependencies\"]]" "name"),
+    formRejected
+      "['dependencies'.json5]\npath = \"../json5\"\n"
+      4
+      "`['dependencies'.json5]` declares dependency `json5` as a table, and a dependency is one line of the `[dependencies]` section. Write it there: `json5 = \"../json5\"`, or `json5 = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id.",
+    formRejected
+      "[\"dependencies\".json5]\npath = \"../json5\"\n"
+      4
+      "`[\"dependencies\".json5]` declares dependency `json5` as a table, and a dependency is one line of the `[dependencies]` section. Write it there: `json5 = \"../json5\"`, or `json5 = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id.",
+  ]
+
+-- A byte order mark is not part of the first line: `[dependencies]` after it is
+-- the section, which a directory `json5` of the project then shadows.
+test "forms: a byte order mark before the section header is skipped" =
+  let section = "﻿[dependencies]\njson5 = \"../json5\"\n"
+  expectAll [
+    labelFail
+      "no json5 of its own"
+      (withScratchDir (dir => needs (formProjectOf dir section False) (entry =>
+        let env = fetchEnv "\{dir}/cache"
+        expectAll [
+          labelFail "run" (runPrints env entry "json5-dep"),
+          labelFail "build" (builtPrints env entry "json5-dep"),
+        ]))),
+    labelFail
+      "a json5 of its own"
+      (withScratchDir (dir => needs (formProjectOf dir section True) (entry =>
+        rejectsOn
+          (fetchEnv "\{dir}/cache")
+          [
+            "\{dir}/app/medaka.toml:2: dependency `json5` has the name of the directory `\{dir}/app/json5` of this package",
+          ]
+          entry
+          "check"))),
+  ]
+
+-- Keys of the package section that are called `dependencies` declare nothing.
+test "forms: a package key named dependencies is not a spelling of the dependencies" = withScratchDir
+  (dir =>
+    let manifest =
+      "[package]\nname = \"app\"\ndependencies = \"x\"\n\"dependencies\" = \"y\"\n\n[dependencies]\njson5 = \"../json5\"\n"
+    needs (formProjectOf dir manifest False) (entry =>
+      let env = fetchEnv "\{dir}/cache"
+      expectAll [
+        labelFail "run" (runPrints env entry "json5-dep"),
+        labelFail "build" (builtPrints env entry "json5-dep"),
+      ]))
+
+-- A line with no key, or with no `=`, names nothing, so only its form is
+-- faulted: the directory `<dir>/` that an empty name would "shadow" is not said.
+test "forms: a line with no name is faulted by its form alone" = expectAll [
+  formRejected
+    "[dependencies]\n = \"../json5\"\n"
+    5
+    "dependency name `` is not one import segment",
+  formRejected
+    "[dependencies]\nnot a dependency\n"
+    5
+    "the line `not a dependency` of the `[dependencies]` section has no `=`",
+  withScratchDir (dir => needs (formProject
+    dir
+    "[dependencies]\n = \"../json5\"\n"
+    False) (entry =>
+    exitsOne
+      (fetchEnv "\{dir}/cache")
+      "check \{entry}"
+      ["check", entry]
+      (out =>
+        labelFail
+          "no shadow"
+          (expectEqual False (contains "has the name of the directory" out))))),
+]
+
+-- Neither commit is in the cache: the two-roots fault is found without them,
+-- and neither line is reported as not fetched.
+test "sources: one name at two commits is rejected before either is fetched" =
+  let s = sourcesDir ()
+  let text =
+    "dependency `json5` names two sources: `git+https://example.invalid/someone/json5#00000000000000000000000000000000000000aa` (required by `beta` at \{s}/ptwocommits/app/../beta/medaka.toml:2) and `git+https://example.invalid/someone/json5#\{commit}` (required by `alpha` at \{s}/ptwocommits/app/../alpha/medaka.toml:2). One name means one directory per build: declare `json5` in the root manifest \{s}/ptwocommits/app/medaka.toml to choose."
+  let entry = sourceEntry "ptwocommits/app/main.mdk"
+  expectAll [
+    sourceRejected
+      "nocache"
+      "ptwocommits/app/main.mdk"
+      "\{s}/ptwocommits/app/../beta/medaka.toml"
+      text,
+    exitsOne
+      (cacheEnv "nocache")
+      "check \{entry}"
+      ["check", entry]
+      (out =>
+        if contains "not fetched" out then
+          fail
+            "a line of the two-roots fault was also reported not fetched: \{debug out}"
+        else
+          pass),
+  ]
+
+test "sources: the root manifest's path replaces a dependency's git line" =
+  let s = sourcesDir ()
+  overrideSaid
+    (cacheEnv "nocache")
+    (sourceEntry "pgitoverride/app/main.mdk")
+    "json5-local"
+    "\{s}/pgitoverride/app/../alpha/medaka.toml"
+    "\{s}/pgitoverride/app/../alpha/medaka.toml:5: note: dependency `json5` of `alpha` (`git+https://example.invalid/someone/json5#\{commit}`) is replaced by the root manifest's `json5 = \"../json5local\"` (\{s}/pgitoverride/app/medaka.toml:6)."
+
+test "sources: a fetched package's path dependency stays inside its repository" =
+  let s = sourcesDir ()
+  let entry = "\{s}/cache/pkg/leaky/\{commit}"
+  sourceRejected
+    "cache"
+    "pleaky/app/main.mdk"
+    "\{entry}/medaka.toml"
+    "\{entry}/medaka.toml:5: dependency `escape` names `../../json5/\{commit}` (as written), `\{entry}/../../json5/\{commit}` (resolved), outside the fetched repository `\{entry}` that declares it. A path dependency of a fetched package stays inside its repository."
+
+-- `medaka test` builds its probe in a scratch project; a manifest fault reads
+-- as `check` prints it, with no runner prefix.
+test "sources: medaka test reads the cache entry, or says to fetch it" =
+  let s = sourcesDir ()
+  let target = sourceEntry "pgit/app/main_test.mdk"
+  expectAll [
+    exitsOne
+      (cacheEnv "nocache")
+      "test \{target}"
+      ["test", target]
+      (out => expectAll [
+        expectTextContainsAll
+          [
+            "\{s}/pgit/app/medaka.toml:5: dependency `json5` (`git+https://example.invalid/someone/json5#\{commit}`) is not fetched",
+          ]
+          out,
+        labelFail
+          "runner prefix"
+          (expectEqual False (contains "scratch manifest" out)),
+      ]),
+    labelFail "cached" (match runMedakaWith (cacheEnv "cache") ["test", target]
+      Err e => fail "could not run `medaka test \{target}`: \{e}"
+      Ok (code, out) =>
+        labelFail
+          out
+          (expectAll [
+            expectEqual 0 code,
+            expectTextContainsAll ["1/1 passed"] out,
+          ])),
+  ]
+
+-- A `git` first on `PATH` logs every invocation; no verb but `medaka fetch`
+-- may run one that reaches a remote.
+test "sources: check, run, build and test run no networked git" = withScratchDir
+  (dir => needs (shimIn dir "calls") (shim =>
+    let (shimEnv, log) = shim
+    let entry = sourceEntry "pgit/app/main.mdk"
+    let target = sourceEntry "pgit/app/main_test.mdk"
+    let runs =
+      flatMap
+        (cache =>
+          map
+            (args => runMedakaWith (cacheEnv cache ++ shimEnv) args)
+            [
+              ["check", entry],
+              ["run", entry],
+              ["build", entry, "-o", "\{dir}/pgit.bin"],
+              ["test", target],
+            ])
+        ["nocache", "cache"]
+    expectAll [
+      labelFail
+        "exit codes, not fetched then fetched"
+        (expectEqual
+          (map (c => "exit \{intToString c}") [1, 1, 1, 1, 0, 0, 0, 0])
+          (map exitText runs)),
+      labelFail
+        "networked git"
+        (expectEqual [] (filter networked (callsIn log))),
+    ]))
+
+-- The frames of a language server session over the project at [project]: it
+-- opens `main.mdk`, which imports the package of the git line.
+lspStream : String -> String
+lspStream project =
+  let uri = "file://\{project}/main.mdk"
+  stringConcat
+    (map lspFrame [
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"rootUri\":\"file://\{project}\",\"capabilities\":{}}}",
+      "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}",
+      "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"\{uri}\",\"languageId\":\"medaka\",\"version\":1,\"text\":\"import json5.core as J\\n\\nmain = println J.hello\\n\"}}}",
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"shutdown\"}",
+      "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}",
+    ])
+
+lspFrame : String -> String
+lspFrame body =
+  "Content-Length: \{intToString (stringLength body)}\r\n\r\n\{body}"
+
+-- The lines of an MCP session that checks `main.mdk` of the project at [project].
+mcpStream : String -> String
+mcpStream project = unlines [
+  "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"0\"}}}",
+  "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
+  "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_check\",\"arguments\":{\"file\":\"\{project}/main.mdk\"}}}",
+]
+
+-- `medaka [verb]` run with [stream] on its standard input, [env] set: its exit
+-- code, standard output and standard error.  The stream reaches the server
+-- through `printf '%s'`, which writes its argument as it is.
+serving : List String ->
+  String ->
+  String ->
+  <Exec, IO> Result String (Int, String, String)
+serving env verb stream =
+  boundedVerbSeconds
+    180
+    "env"
+    (env
+      ++ [
+        "sh",
+        "-c",
+        "printf '%s' \"$1\" | \"$2\" \"$3\"",
+        "sh",
+        stream,
+        medakaBin (),
+        verb,
+      ])
+
+-- The server [verb] answers the session [stream] with exit 0 and says that the
+-- project's git line is not fetched: it read the project.
+servesNotFetched : List String -> String -> String -> <Exec, IO> Expectation
+servesNotFetched env verb stream = match serving env verb stream
+  Err e => fail "could not run `medaka \{verb}`: \{e}"
+  Ok (code, out, _) =>
+    if code /= 0 then
+      fail "medaka \{verb} exited \{intToString code}: \{debug out}"
+    else
+      labelFail verb (expectTextContainsAll ["is not fetched"] out)
+
+-- The language server and the MCP server read the project whose git entry is
+-- absent and start no networked `git`.
+test "sources: the language server and the MCP server run no networked git" = withScratchDir
+  (dir => needs (shimIn dir "calls") (shim =>
+    let (shimEnv, log) = shim
+    let env = cacheEnv "nocache" ++ shimEnv
+    let project = "\{sourcesDir ()}/pgit/app"
+    expectAll [
+      servesNotFetched env "lsp" (lspStream project),
+      servesNotFetched env "mcp" (mcpStream project),
+      labelFail
+        "networked git"
+        (expectEqual [] (filter networked (callsIn log))),
+    ]))
+
+-- A verb's exit code, or why it could not be run.
+exitText : Result String (Int, String) -> String
+exitText (Ok (code, _)) = "exit \{intToString code}"
+exitText (Err e) = e
+
+networked : String -> Bool
+networked call =
+  any (w => any (== w) ["clone", "fetch", "ls-remote", "pull"]) (words call)
+
+-- # fetch: `medaka fetch` fills the package cache
+--
+-- Each row makes its repositories, its cache and its project in a scratch
+-- directory of its own and sets `MEDAKA_CACHE_DIR` there, so no row reaches
+-- the network or the user's cache.  A source is `git+file://<repository>`.
+
+-- `program [args]`'s standard output, or why it failed.
+spawnOut : String -> List String -> <Exec> Result String String
+spawnOut program args = do
+  (code, out, err) <- boundedVerb program args
+  if code == 0 then
+    Ok out
+  else
+    Err "\{program} exited \{intToString code}: \{err}"
+
+-- `git [args]` in the repository [dir]: its standard output without
+-- surrounding whitespace, or why it failed.
+gitIn : String -> List String -> <Exec, IO> Result String String
+gitIn dir args = do
+  (code, out, err) <- boundedVerb "git" (gitConfigArgs dir ++ args)
+  if code == 0 then
+    Ok (trim out)
+  else
+    Err "git \{unwords args} exited \{intToString code}: \{err}"
+
+gitConfigArgs : String -> List String
+gitConfigArgs dir = [
+  "-C",
+  dir,
+  "-c",
+  "user.email=t@t.invalid",
+  "-c",
+  "user.name=t",
+  "-c",
+  "commit.gpgsign=false",
+  "-c",
+  "protocol.file.allow=always",
+]
+
+-- Writes [files], pairs of a name and its text, into [dir], made if need be.
+putFiles : String -> List (String, String) -> <Exec, IO> Result String Unit
+putFiles dir files = do
+  _ <- spawnOut "mkdir" ["-p", dir]
+  forEach ((name, text) => writeFile "\{dir}/\{name}" text) files
+
+-- Commits [files] to the repository at [dir], made if need be; its new commit.
+commitFiles : String -> List (String, String) -> <Exec, IO> Result String String
+commitFiles dir files = do
+  _ <- putFiles dir files
+  _ <- gitIn dir ["init", "-q"]
+  commitAll dir
+
+-- Commits everything in the repository at [dir]; its new commit.
+commitAll : String -> <Exec, IO> Result String String
+commitAll dir = do
+  _ <- gitIn dir ["add", "-A"]
+  _ <- gitIn dir ["commit", "-q", "-m", "c"]
+  gitIn dir ["rev-parse", "HEAD"]
+
+-- A `[dependencies]` section of [ls], or nothing.
+depsSection : List String -> String
+depsSection [] = ""
+depsSection ls = "\n[dependencies]\n" ++ stringConcat ls
+
+-- The dependency line `[name] = "git+file://[repo]#[at]"`.
+gitLine : String -> String -> String -> String
+gitLine name repo at = "\{name} = \"git+file://\{repo}#\{at}\"\n"
+
+-- The files of the package [name] whose `core` is [core], declaring [deps].
+packageFiles : String -> String -> List String -> List (String, String)
+packageFiles name core deps = [
+  ("medaka.toml", "[package]\nname = \"\{name}\"\n" ++ depsSection deps),
+  ("core.mdk", core),
+]
+
+-- A `core` that exports `hello`, the text [value].
+helloCore : String -> String
+helloCore value = """export
+hello : String
+hello = "\{value}"
+"""
+
+-- A repository `json5` at [dir]/json5 whose `hello` is [value]; its commit.
+json5At : String -> String -> <Exec, IO> Result String String
+json5At dir value =
+  commitFiles "\{dir}/json5" (packageFiles "json5" (helloCore value) [])
+
+-- A project at [dir]/app whose main prints `hello` of the package `json5`;
+-- its entry file.
+writeApp : String -> List String -> <Exec, IO> Result String String
+writeApp dir deps = do
+  _ <- putFiles "\{dir}/app" [
+    ("medaka.toml", "[package]\nname = \"app\"\n" ++ depsSection deps),
+    ("main.mdk", "import json5.core as J\n\nmain = println J.hello\n"),
+  ]
+  Ok "\{dir}/app/main.mdk"
+
+-- The project at [dir]/app that depends on `json5` at the repository
+-- [dir]/[repo] and the commit [at]; its entry file.
+appOn : String -> String -> String -> <Exec, IO> Result String String
+appOn dir repo at = writeApp dir [gitLine "json5" "\{dir}/\{repo}" at]
+
+fetchEnv : String -> List String
+fetchEnv cache = ["MEDAKA_CACHE_DIR=\{cache}", "MEDAKA_NO_OBJ_CACHE=1"]
+
+-- The row fails, saying so, when its setup did not.
+needs : Result String a ->
+  (a -> <Exec, IO> Expectation) ->
+  <Exec, IO> Expectation
+needs (Err e) _ = fail "setup failed: \{e}"
+needs (Ok a) k = k a
+
+-- [first], and [rest] if it passed.
+thenAll : Expectation ->
+  (Unit -> <Exec, IO> Expectation) ->
+  <Exec, IO> Expectation
+thenAll first rest = match first
+  Pass _ _ => rest ()
+  failed => failed
+
+-- `medaka fetch [args]` with [env] set exits [wanted] and prints each of
+-- [needles].
+fetchGrades : List String ->
+  List String ->
+  Int ->
+  List String ->
+  <Exec, IO> Expectation
+fetchGrades env args wanted needles = match runMedakaWith env ("fetch" :: args)
+  Err e => fail "could not run `medaka fetch`: \{e}"
+  Ok (code, out) =>
+    if code /= wanted then
+      exitFailure wanted "fetch \{unwords args}" code out
+    else
+      labelFail "fetch" (expectTextContainsAll needles out)
+
+namesIn : String -> <IO> List String
+namesIn dir = match listDir dir
+  Ok names => names
+  Err _ => []
+
+-- The scratch directories of an unfinished fetch under [cache]'s `pkg/`.
+leftovers : String -> <IO> List String
+leftovers cache = filter (startsWith ".fetch") (namesIn "\{cache}/pkg")
+
+-- A `git` that logs its arguments to a file and runs the real one: the
+-- variables that put it first on `PATH`, and the log's path.
+shimIn : String -> String -> <Exec, IO> Result String (List String, String)
+shimIn dir name =
+  let bin = "\{dir}/\{name}-bin"
+  let log = "\{dir}/\{name}.log"
+  let path = optionOr "" (getEnv "PATH")
+  let shim =
+    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '\{log}'\nPATH='\{path}' exec git \"$@\"\n"
+  do
+    _ <- spawnOut "mkdir" ["-p", bin]
+    _ <- writeFile "\{bin}/git" shim
+    _ <- spawnOut "chmod" ["+x", "\{bin}/git"]
+    Ok (["PATH=\{bin}:\{path}"], log)
+
+-- The calls a shim logged, one per line.
+callsIn : String -> <IO> List String
+callsIn log = match readFile log
+  Ok text => lines text
+  Err _ => []
+
+-- How many of the logged calls are a `fetch`.
+fetchCalls : String -> <IO> Int
+fetchCalls log = count (contains " fetch ") (callsIn log)
+
+-- A repository `json5` at [dir]/json5 that holds `old-value` at its first
+-- commit and `new-value` at its second: both commits.
+twoCommits : String -> <Exec, IO> Result String (String, String)
+twoCommits dir = do
+  old <- json5At dir "old-value"
+  new <- json5At dir "new-value"
+  Ok (old, new)
+
+test "fetch: a git dependency is fetched, and check, run and build then read it" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (json5At dir "fetched-value") (c => needs (appOn
+      dir
+      "json5"
+      c) (entry =>
+      let made = "\{cache}/pkg/json5/\{c}"
+      thenAll (fetchGrades
+        env
+        ["\{dir}/app"]
+        0
+        ["fetched 1 into \{cache}/pkg"]) (_ => expectAll [
+        labelFail "no .git" (expectEqual False (fileExists "\{made}/.git")),
+        labelFail "tree" (expectEqual True (fileExists "\{made}/core.mdk")),
+        labelFail "scratch" (expectEqual [] (leftovers cache)),
+        labelFail
+          "check"
+          (exitsZero env "check \{entry}" ["check", entry] (_ _ => pass)),
+        labelFail "run" (runPrints env entry "fetched-value"),
+        labelFail "build" (builtPrints env entry "fetched-value"),
+      ]))))
+
+test "fetch: a fetched package's own git dependency is fetched in turn" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    let outer =
+      """import inner.core as I
+
+export
+hello : String
+hello = "json5 over " ++ I.hello
+"""
+    needs (commitFiles
+      "\{dir}/inner"
+      (packageFiles
+        "inner"
+        (helloCore "inner-value")
+        [])) (inner => needs (commitFiles
+      "\{dir}/json5"
+      (packageFiles "json5" outer [
+        gitLine "inner" "\{dir}/inner" inner,
+      ])) (c => needs (appOn dir "json5" c) (entry => thenAll (fetchGrades
+      env
+      [entry]
+      0
+      ["fetched 2 into \{cache}/pkg"]) (_ => expectAll [
+      labelFail
+        "inner"
+        (expectEqual True (fileExists "\{cache}/pkg/inner/\{inner}/core.mdk")),
+      labelFail "run" (runPrints env entry "json5 over inner-value"),
+      labelFail "build" (builtPrints env entry "json5 over inner-value"),
+    ])))))
+
+-- The pinned commit is the first of two; no branch tip points at it.
+test "fetch: a commit that no branch tip points at is fetched" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (twoCommits dir) (commits =>
+      let (old, new) = commits
+      needs (appOn dir "json5" old) (entry => thenAll (fetchGrades
+        env
+        [entry]
+        0
+        ["fetched 1"]) (_ => expectAll [
+        labelFail "run" (runPrints env entry "old-value"),
+        labelFail
+          "the other commit is not in the cache"
+          (expectEqual False (fileExists "\{cache}/pkg/json5/\{new}")),
+      ]))))
+
+-- Protocol version 0 serves only the commits a repository advertises, so the
+-- commit by itself is refused and every branch and tag is fetched instead.
+test "fetch: a server that will not send a commit by itself is asked for everything" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let v0 = [
+      "GIT_CONFIG_COUNT=1",
+      "GIT_CONFIG_KEY_0=protocol.version",
+      "GIT_CONFIG_VALUE_0=0",
+    ]
+    needs (twoCommits dir) (commits =>
+      let (old, _) = commits
+      needs (appOn dir "json5" old) (entry => needs (shimIn
+        dir
+        "calls") (shim =>
+        let (shimEnv, log) = shim
+        let env = fetchEnv cache ++ v0 ++ shimEnv
+        thenAll (fetchGrades env [entry] 0 ["fetched 1"]) (_ => expectAll [
+          labelFail "run" (runPrints env entry "old-value"),
+          labelFail "fetches" (expectEqual 2 (fetchCalls log)),
+        ])))))
+
+test "fetch: a second run fetches nothing and leaves the entry as it was" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (json5At dir "fetched-value") (c => needs (appOn
+      dir
+      "json5"
+      c) (entry => needs (shimIn dir "calls") (shim =>
+      let (shimEnv, log) = shim
+      let env = fetchEnv cache ++ shimEnv
+      let marker = "\{cache}/pkg/json5/\{c}/marker"
+      thenAll (fetchGrades env [entry] 0 ["fetched 1"]) (_ => needs (writeFile
+        marker
+        "kept") (_ => thenAll (fetchGrades
+        env
+        [entry]
+        0
+        ["nothing to fetch"]) (_ => expectAll [
+        labelFail "marker" (expectEqual (Ok "kept") (readFile marker)),
+        labelFail "fetches in both runs" (expectEqual 1 (fetchCalls log)),
+      ])))))))
+
+test "fetch: a commit the repository lacks is named, and no entry is left behind" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    let absent = "0123456789abcdef0123456789abcdef01234567"
+    needs (json5At dir "fetched-value") (_ => needs (appOn
+      dir
+      "json5"
+      absent) (entry => thenAll (fetchGrades
+      env
+      [entry]
+      1
+      [
+        "could not fetch `json5`: commit \{absent} of file://\{dir}/json5",
+        "dependency `json5` (`git+file://\{dir}/json5#\{absent}`) is not fetched",
+      ]) (_ => expectAll [
+      labelFail
+        "entry"
+        (expectEqual False (fileExists "\{cache}/pkg/json5/\{absent}")),
+      labelFail "scratch" (expectEqual [] (leftovers cache)),
+    ]))))
+
+-- The packages of `ptwocommits` lie at `example.invalid`, so a fetch that was
+-- tried would fail; a shim shows it was not.
+test "fetch: a graph with another fault is printed whole and nothing is fetched" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (shimIn dir "calls") (shim =>
+      let (shimEnv, log) = shim
+      let env = fetchEnv cache ++ shimEnv
+      thenAll (fetchGrades
+        env
+        ["\{sourcesDir ()}/ptwocommits/app"]
+        1
+        [
+          "dependency `json5` names two sources",
+          "required by `beta`",
+          "required by `alpha`",
+        ]) (_ => expectAll [
+        labelFail "cache" (expectEqual [] (namesIn "\{cache}/pkg")),
+        labelFail "git calls" (expectEqual [] (callsIn log)),
+      ])))
+
+-- A line that could be fetched and a line that cannot: the graph is rejected
+-- whole, so the repository that is there is not fetched either.
+test "fetch: a missing entry beside another fault is reported, and not fetched" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (json5At dir "fetched-value") (c => needs (writeApp dir [
+      gitLine "json5" "\{dir}/json5" c,
+      "missing = \"../nowhere\"\n",
+    ]) (entry => thenAll (fetchGrades
+      (fetchEnv cache)
+      [entry]
+      1
+      [
+        "dependency `missing` names a directory that does not exist",
+        "dependency `json5` (`git+file://\{dir}/json5#\{c}`) is not fetched",
+      ]) (_ =>
+      labelFail "cache" (expectEqual [] (namesIn "\{cache}/pkg"))))))
+
+test "fetch: a git line the root manifest replaces is not fetched" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (shimIn dir "calls") (shim =>
+      let (shimEnv, log) = shim
+      let env = fetchEnv cache ++ shimEnv
+      thenAll (fetchGrades
+        env
+        ["\{sourcesDir ()}/pgitoverride/app"]
+        0
+        ["nothing to fetch"]) (_ => expectAll [
+        labelFail "cache" (expectEqual [] (namesIn "\{cache}/pkg")),
+        labelFail "git calls" (expectEqual [] (callsIn log)),
+      ])))
+
+-- A source the reader rejects never becomes a `git` argument.
+test "fetch: an ext:: source never reaches git" = withScratchDir (dir =>
+  let cache = "\{dir}/cache"
+  needs (shimIn dir "calls") (shim =>
+    let (shimEnv, log) = shim
+    let env = fetchEnv cache ++ shimEnv
+    thenAll (fetchGrades
+      env
+      ["\{sourcesDir ()}/pgitext/app"]
+      1
+      [
+        "has a git URL that does not start with `https://`, `ssh://` or `file://`",
+      ]) (_ =>
+      labelFail "git calls" (expectEqual [] (callsIn log)))))
+
+-- `leaky`'s path dependency names a directory outside its repository.  The
+-- entry is fetched, and what is left is a fault `check` words alike.
+test "fetch: a fetched package's path dependency that leaves its repository is a fault" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (commitFiles
+      "\{dir}/leaky"
+      (packageFiles "leaky" (helloCore "leaky") [
+        "escape = \"../../../..\"\n",
+      ])) (c => needs (appOn dir "leaky" c) (entry =>
+      let made = "\{cache}/pkg/leaky/\{c}"
+      let text =
+        "\{made}/medaka.toml:5: dependency `escape` names `../../../..` (as written), `\{made}/../../../..` (resolved), outside the fetched repository `\{made}` that declares it. A path dependency of a fetched package stays inside its repository."
+      thenAll (fetchGrades env [entry] 1 [text]) (_ => expectAll [
+        labelFail "fetched" (expectEqual True (fileExists "\{made}/core.mdk")),
+        rejectsOn env [text] entry "check",
+      ]))))
+
+-- An empty directory where an entry belongs holds no commit: its line is not
+-- fetched, and a fetch fills the directory.
+test "fetch: an empty directory at an entry's path is not fetched, and a fetch fills it" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (json5At dir "fetched-value") (c => needs (appOn
+      dir
+      "json5"
+      c) (entry =>
+      let made = "\{cache}/pkg/json5/\{c}"
+      needs (spawnOut "mkdir" ["-p", made]) (_ => thenAll (rejectsOn
+        env
+        ["dependency `json5` (`git+file://\{dir}/json5#\{c}`) is not fetched"]
+        entry
+        "check") (_ => thenAll (fetchGrades
+        env
+        [entry]
+        0
+        ["fetched 1"]) (_ => expectAll [
+        labelFail "tree" (expectEqual True (fileExists "\{made}/core.mdk")),
+        labelFail "run" (runPrints env entry "fetched-value"),
+      ]))))))
+
+-- A file where an entry belongs is worded as a file by `check` and by `fetch`,
+-- and is left in place.
+test "fetch: a file at an entry's path is not a directory, and nothing is fetched" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (json5At dir "fetched-value") (c => needs (appOn
+      dir
+      "json5"
+      c) (entry =>
+      let made = "\{cache}/pkg/json5/\{c}"
+      let text =
+        "\{dir}/app/medaka.toml:5: dependency `json5` (`git+file://\{dir}/json5#\{c}`) has a file where its cache entry belongs: `\{made}` is not a directory. Remove the file, and run `medaka fetch` in \{dir}/app to fetch the entry."
+      needs (putFiles "\{cache}/pkg/json5" [(c, "")]) (_ => expectAll [
+        rejectsOn env [text] entry "check",
+        fetchGrades env [entry] 1 [text],
+        labelFail "the file stays" (expectEqual (Ok "") (readFile made)),
+      ]))))
+
+-- A source that names a working copy's `.git` makes the entry of the
+-- directory that holds it.
+test "fetch: a working copy's .git names its entry by the directory that holds it" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (json5At dir "fetched-value") (c => needs (appOn
+      dir
+      "json5/.git"
+      c) (entry => thenAll (fetchGrades
+      env
+      [entry]
+      0
+      ["fetched 1"]) (_ => expectAll [
+      labelFail
+        "entry"
+        (expectEqual True (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
+      labelFail "run" (runPrints env entry "fetched-value"),
+    ]))))
+
+-- `medaka [args]` run in the directory [cwd] with the variables [env] set: its
+-- exit code and its output, standard output then standard error.
+runFrom : String ->
+  List String ->
+  List String ->
+  <Exec, IO> Result String (Int, String)
+runFrom cwd env args =
+  map
+    ((code, out, err) => (code, out ++ err))
+    (boundedVerb
+      "env"
+      (env
+        ++ [
+          "sh",
+          "-c",
+          "cd \"$1\" || exit 99; bin=$2; shift 2; exec \"$bin\" \"$@\"",
+          "sh",
+          cwd,
+          medakaBin (),
+        ]
+        ++ args))
+
+-- `medaka fetch [args]` run in [cwd] with the cache [cache] exits 0 and says
+-- it fetched one entry into it; run again, it says there is nothing to fetch.
+fetchesOnce : String ->
+  String ->
+  (String, String, List String) ->
+  <Exec, IO> Expectation
+fetchesOnce dir name (label, cwd, args) =
+  let cache = "\{dir}/cache-\{name}"
+  labelFail label (match runFrom cwd (fetchEnv cache) ("fetch" :: args)
+    Err e => fail "could not run `medaka fetch`: \{e}"
+    Ok (code, out) =>
+      if code /= 0 then
+        fail
+          "medaka fetch \{unwords args}: exit \{intToString code}: \{debug out}"
+      else
+        thenAll (expectTextContainsAll
+          ["fetched 1 into \{cache}/pkg"]
+          out) (_ => match runFrom cwd (fetchEnv cache) ("fetch" :: args)
+          Err e => fail "could not run `medaka fetch` again: \{e}"
+          Ok (code2, out2) =>
+            if code2 /= 0 then
+              fail "the second fetch: exit \{intToString code2}: \{debug out2}"
+            else
+              expectTextContainsAll ["nothing to fetch"] out2))
+
+-- The project `proj` has its manifest at its root, its entry deep below it, and
+-- a git line.  The target of a fetch names the project by a directory below the
+-- manifest or by none, in any spelling, and each spelling fetches the entry.
+test "fetch: a project is found from a subdirectory, in every spelling of its path" = withScratchDir
+  (dir =>
+    let deep = "\{dir}/proj/src/deep"
+    needs (json5At dir "fetched-value") (c => needs (putFiles
+      deep
+      []) (_ => needs (putFiles "\{dir}/proj" [
+      (
+        "medaka.toml",
+        "[package]\nname = \"proj\"\n"
+          ++ depsSection [gitLine "json5" "\{dir}/json5" c],
+      ),
+    ]) (_ => expectAll [
+      fetchesOnce dir "default" ("no target, from the subdirectory", deep, []),
+      fetchesOnce dir "dot" ("`.`, from the subdirectory", deep, ["."]),
+      fetchesOnce dir "relative" (
+        "a relative directory above it",
+        deep,
+        ["../.."],
+      ),
+      fetchesOnce dir "below" (
+        "a relative directory below the working directory",
+        dir,
+        ["proj/src/deep"],
+      ),
+      fetchesOnce dir "absolute" ("an absolute directory", dir, [deep]),
+    ]))))
+
+-- A committed symlink is checked out as a file holding its target text.
+commitWithLink : String ->
+  List (String, String) ->
+  String ->
+  String ->
+  <Exec, IO> Result String String
+commitWithLink dir files link target = do
+  _ <- putFiles dir files
+  _ <- spawnOut "ln" ["-s", target, "\{dir}/\{link}"]
+  _ <- gitIn dir ["init", "-q"]
+  commitAll dir
+
+-- Passes when [path] is not a symbolic link.
+notASymlink : String -> <Exec, IO> Expectation
+notASymlink path = match boundedVerb "test" ["-L", path]
+  Ok (1, _, _) => pass
+  other => fail "`test -L \{path}` did not say it is no symlink: \{debug other}"
+
+-- A module that is a symlink to a file outside the repository would let a pinned
+-- commit read what is not in it, so the entry holds the link as a file.
+test "fetch: a committed symlink is a plain file in the entry, and reads nothing outside it" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    let target = "\{dir}/outside/core.mdk"
+    needs (putFiles "\{dir}/outside" [
+      ("core.mdk", helloCore "OUTSIDE-FILE"),
+    ]) (_ => needs (commitWithLink
+      "\{dir}/json5"
+      [("medaka.toml", "[package]\nname = \"json5\"\n")]
+      "core.mdk"
+      target) (c => needs (appOn dir "json5" c) (entry =>
+      let made = "\{cache}/pkg/json5/\{c}/core.mdk"
+      thenAll (fetchGrades env [entry] 0 ["fetched 1"]) (_ => expectAll [
+        labelFail "not a symlink" (notASymlink made),
+        labelFail "holds its target" (expectEqual (Ok target) (readFile made)),
+        exitsOne
+          env
+          "run \{entry}"
+          ["run", entry]
+          (out =>
+            labelFail
+              "reads the file outside"
+              (expectEqual False (contains "OUTSIDE-FILE" out))),
+      ])))))
+
+-- A module that is a symlink into another cache entry made the verdict depend
+-- on what else the cache held.
+test "fetch: what a symlink to another entry pointed at does not change the verdict" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    let ghost = "0123456789abcdef0123456789abcdef01234567"
+    needs (commitWithLink
+      "\{dir}/json5"
+      [("medaka.toml", "[package]\nname = \"json5\"\n")]
+      "core.mdk"
+      "../../ghost/\{ghost}/core.mdk") (c => needs (appOn
+      dir
+      "json5"
+      c) (entry => thenAll (fetchGrades env [entry] 0 ["fetched 1"]) (_ =>
+      let absent = runMedakaWith env ["run", entry]
+      needs (putFiles "\{cache}/pkg/ghost/\{ghost}" [
+        ("core.mdk", helloCore "FROM-ANOTHER-ENTRY"),
+      ]) (_ =>
+        let present = runMedakaWith env ["run", entry]
+        expectAll [
+          labelFail "no ghost entry" (expectEqual ["exit 1"] [exitText absent]),
+          labelFail "the same verdict" (expectEqual absent present),
+        ])))))
+
+-- A fetch that fails leaves nothing of its repository's directory in the
+-- cache, and a directory that holds an entry is kept.
+test "fetch: a failed fetch leaves no empty directory of its repository" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    let absent = "0123456789abcdef0123456789abcdef01234567"
+    needs (json5At dir "fetched-value") (c => needs (appOn
+      dir
+      "json5"
+      absent) (entry => thenAll (fetchGrades
+      env
+      [entry]
+      1
+      ["could not fetch"]) (_ => thenAll (labelFail
+      "no directory"
+      (expectEqual [] (namesIn "\{cache}/pkg"))) (_ => needs (appOn
+      dir
+      "json5"
+      c) (_ => thenAll (fetchGrades
+      env
+      [entry]
+      0
+      ["fetched 1"]) (_ => needs (appOn
+      dir
+      "json5"
+      absent) (_ => thenAll (fetchGrades
+      env
+      [entry]
+      1
+      ["could not fetch"]) (_ =>
+      labelFail
+        "the entry stays"
+        (expectEqual [c] (namesIn "\{cache}/pkg/json5")))))))))))
+
+-- The project is the working directory: it is told to fetch here.
+test "fetch: a project that is the working directory is told to fetch here" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (json5At dir "fetched-value") (c => needs (appOn
+      dir
+      "json5"
+      c) (_ => match runFrom "\{dir}/app" (fetchEnv cache) ["check", "main.mdk"]
+      Err e => fail "could not run `medaka check`: \{e}"
+      Ok (code, out) =>
+        if code /= 1 then
+          fail "medaka check: exit \{intToString code}: \{debug out}"
+        else
+          expectTextContainsAll
+            [
+              "./medaka.toml:5: dependency `json5` (`git+file://\{dir}/json5#\{c}`) is not fetched: its cache entry `\{cache}/pkg/json5/\{c}` does not exist or is empty. Run `medaka fetch` here to fetch it.",
+            ]
+            out)))
+
+-- The note about a replaced line words a line that names nothing as written.
+test "fetch: the note about a replaced line that names nothing quotes the line" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (json5At dir "json5-value") (c => needs (putFiles "\{dir}/alpha" [
+      (
+        "medaka.toml",
+        "[package]\nname = \"alpha\"\n\n[dependencies]\njson5 = { git = \"x\", rev = \"y\" }\n",
+      ),
+      (
+        "api.mdk",
+        "import json5.core as J\n\nexport\nv : String\nv = J.hello\n",
+      ),
+    ]) (_ => needs (putFiles "\{dir}/app" [
+      (
+        "medaka.toml",
+        "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\n"
+          ++ gitLine "json5" "\{dir}/json5" c,
+      ),
+      ("main.mdk", "import alpha.api as A\n\nmain = println A.v\n"),
+    ]) (_ =>
+      let entry = "\{dir}/app/main.mdk"
+      thenAll (fetchGrades
+        env
+        [entry]
+        0
+        ["fetched 1"]) (_ => match runMedakaWith env ["run", entry]
+        Err e => fail "could not run `medaka run`: \{e}"
+        Ok (code, out) =>
+          if code /= 0 then
+            fail "medaka run: exit \{intToString code}: \{debug out}"
+          else
+            expectTextContainsAll
+              [
+                "note: dependency `json5` of `alpha` (`{ git = \"x\", rev = \"y\" }`) is replaced by the root manifest's",
+              ]
+              out)))))
+
+test "fetch: an unknown flag is rejected, naming it" =
+  fetchGrades [] ["--zzz"] 1 ["unrecognized flag '--zzz'"]
+
+test "fetch: a target that does not exist is rejected, naming it" =
+  fetchGrades
+    []
+    ["/no/such/project"]
+    1
+    ["/no/such/project: no such file or directory"]
+
+-- `medaka [args]` run from [dir] with a cache directory spelled relative to it.
+inDirWith : String ->
+  List String ->
+  <Exec, IO> Result String (Int, String, String)
+inDirWith dir args =
+  boundedVerb
+    "env"
+    ([
+        "MEDAKA_CACHE_DIR=relcache",
+        "MEDAKA_NO_OBJ_CACHE=1",
+        "sh",
+        "-c",
+        "cd \"$1\" && shift && exec \"$@\"",
+        "sh",
+        dir,
+        medakaBin (),
+      ]
+      ++ args)
+
+-- The cache directory is spelled relative to the working directory, which is
+-- not the project's.
+test "fetch: a relative cache directory is read from the working directory" = withScratchDir
+  (dir => needs (json5At dir "fetched-value") (c => needs (appOn
+    dir
+    "json5"
+    c) (_ => match inDirWith dir ["fetch", "app"]
+    Err e => fail "could not run `medaka fetch app`: \{e}"
+    Ok (code, out, err) =>
+      if code /= 0 then
+        fail
+          "medaka fetch app exited \{intToString code}: \{debug (out ++ err)}"
+      else
+        expectAll [
+          labelFail
+            "entry"
+            (expectEqual
+              True
+              (fileExists "\{dir}/relcache/pkg/json5/\{c}/core.mdk")),
+          labelFail
+            "check"
+            (exitsZeroText
+              "check app/main.mdk"
+              (inDirWith dir ["check", "app/main.mdk"])),
+        ])))
+
+-- A spawn's exit code is 0.
+exitsZeroText : String -> Result String (Int, String, String) -> Expectation
+exitsZeroText _ (Err e) = fail e
+exitsZeroText shown (Ok (code, out, err)) =
+  if code /= 0 then exitFailure 0 shown code (out ++ err) else pass
+
+-- The repository `json5` has a submodule `libsub`; its commit.
+withSubmodule : String -> <Exec, IO> Result String String
+withSubmodule dir = do
+  _ <- commitFiles "\{dir}/sub" [("marker.txt", "m\n")]
+  _ <- json5At dir "fetched-value"
+  _ <- gitIn "\{dir}/json5" [
+    "submodule",
+    "add",
+    "-q",
+    "file://\{dir}/sub",
+    "libsub",
+  ]
+  commitAll "\{dir}/json5"
+
+-- A repository's submodule is part of its tree only as an empty directory.
+test "fetch: a submodule is not fetched" = withScratchDir (dir =>
+  let cache = "\{dir}/cache"
+  needs (withSubmodule dir) (c => needs (appOn dir "json5" c) (entry =>
+    let made = "\{cache}/pkg/json5/\{c}"
+    thenAll (fetchGrades
+      (fetchEnv cache)
+      [entry]
+      0
+      ["fetched 1"]) (_ => expectAll [
+      labelFail
+        "the tree names the submodule"
+        (expectEqual True (fileExists "\{made}/.gitmodules")),
+      labelFail
+        "the submodule is empty"
+        (expectEqual [] (namesIn "\{made}/libsub")),
+    ]))))
+
+-- A `git` configuration whose hook, and whose template directory's hook, touch
+-- `[dir]/hook-ran`; the path of the configuration file.
+hookConfig : String -> <Exec, IO> Result String String
+hookConfig dir =
+  let hook = "#!/bin/sh\ntouch '\{dir}/hook-ran'\n"
+  let config = "\{dir}/gitconfig"
+  do
+    _ <- putFiles "\{dir}/hooks" [("post-checkout", hook)]
+    _ <- putFiles "\{dir}/tpl/hooks" [("post-checkout", hook)]
+    _ <- spawnOut "chmod" [
+      "+x",
+      "\{dir}/hooks/post-checkout",
+      "\{dir}/tpl/hooks/post-checkout",
+    ]
+    _ <- writeFile
+      config
+      "[core]\n\thooksPath = \{dir}/hooks\n[init]\n\ttemplateDir = \{dir}/tpl\n"
+    Ok config
+
+-- The hook would run during the checkout, if `git` were let.
+test "fetch: a hook of the user's git configuration does not run" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (hookConfig dir) (config => needs (json5At
+      dir
+      "fetched-value") (c => needs (appOn dir "json5" c) (entry =>
+      let env = fetchEnv cache ++ ["GIT_CONFIG_GLOBAL=\{config}"]
+      thenAll (fetchGrades env [entry] 0 ["fetched 1"]) (_ =>
+        labelFail "hook" (expectEqual False (fileExists "\{dir}/hook-ran")))))))
+
+-- Two fetches of one project at once make one entry between them.
+test "fetch: two fetches at once make the entry once" = withScratchDir (dir =>
+  let cache = "\{dir}/cache"
+  needs (json5At dir "fetched-value") (c => needs (appOn
+    dir
+    "json5"
+    c) (entry =>
+    let argv = fetchEnv cache ++ [medakaBin (), "fetch", entry]
+    let results = runCommandBatch "env" 2 [argv, argv]
+    expectAll [
+      labelFail
+        "exits"
+        (expectEqual
+          ["exit 0", "exit 0"]
+          (map (r => exitText (map ((code, _, _) => (code, "")) r)) results)),
+      labelFail
+        "entry"
+        (expectEqual True (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
+      labelFail "scratch" (expectEqual [] (leftovers cache)),
+    ])))
+
+test "fetch: a machine without git says so" = withScratchDir (dir =>
+  let cache = "\{dir}/cache"
+  needs (json5At dir "fetched-value") (c => needs (appOn
+    dir
+    "json5"
+    c) (entry => thenAll (fetchGrades
+    (fetchEnv cache ++ ["PATH=\{dir}/no-such-bin"])
+    [entry]
+    1
+    ["`git` is not installed, or is not on PATH"]) (_ =>
+    labelFail "cache" (expectEqual [] (namesIn "\{cache}/pkg"))))))
+
+-- The shim is what lets the no-network row above go red: `medaka fetch` makes
+-- it log a `fetch`, and no other verb does.
+test "fetch: only medaka fetch runs a networked git" = withScratchDir (dir =>
+  let cache = "\{dir}/cache"
+  needs (json5At dir "fetched-value") (c => needs (appOn
+    dir
+    "json5"
+    c) (entry => needs (shimIn dir "fetching") (fetching => needs (shimIn
+    dir
+    "reading") (reading =>
+    let (fetchShim, fetchLog) = fetching
+    let (readShim, readLog) = reading
+    let readEnv = fetchEnv cache ++ readShim
+    thenAll (fetchGrades
+      (fetchEnv cache ++ fetchShim)
+      [entry]
+      0
+      ["fetched 1"]) (_ =>
+      let runs =
+        map
+          (args => runMedakaWith readEnv args)
+          [
+            ["check", entry],
+            ["run", entry],
+            ["build", entry, "-o", "\{dir}/app.bin"],
+          ]
+      expectAll [
+        labelFail
+          "fetch runs a networked git"
+          (expectEqual True (any networked (callsIn fetchLog))),
+        labelFail
+          "the others do not"
+          (expectEqual [] (filter networked (callsIn readLog))),
+        labelFail
+          "check, run and build succeed"
+          (expectEqual ["exit 0", "exit 0", "exit 0"] (map exitText runs)),
+      ]))))))
+
+-- A commit whose tree is empty leaves an empty directory, which the graph reads
+-- as not fetched; `fetch` says so once and does not fetch it again.
+test "fetch: a commit with an empty tree is a fault, fetched once" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (putFiles "\{dir}/json5" []) (_ => needs (gitIn "\{dir}/json5" [
+      "init", "-q"
+    ]) (_ => needs (gitIn "\{dir}/json5" [
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "empty",
+    ]) (_ => needs (gitIn "\{dir}/json5" [
+      "rev-parse", "HEAD"
+    ]) (c => needs (appOn dir "json5" c) (entry => needs (shimIn
+      dir
+      "calls") (shim =>
+      let (shimEnv, log) = shim
+      match runMedakaWith (fetchEnv cache ++ shimEnv) ["fetch", entry]
+        Err e => fail "could not run `medaka fetch`: \{e}"
+        Ok (code, out) =>
+          if code /= 1 then
+            exitFailure 1 "fetch \{entry}" code out
+          else
+            expectAll [
+              labelFail
+                "the fault"
+                (expectTextContainsAll
+                  [
+                    "could not fetch `json5`: commit \{c} of file://\{dir}/json5: the commit's tree is empty, so there is nothing to put in the cache",
+                  ]
+                  out),
+              labelFail
+                "said once"
+                (expectEqual 1 (count (contains "tree is empty") (lines out))),
+              labelFail "fetch calls" (expectEqual 1 (fetchCalls log)),
+            ])))))))
+
+-- `lnk.mdk` is a symlink to a file of another project: the project of a source
+-- file is that of the directory it is written in, as for `check`.
+test "fetch: a symlinked source file is looked for in the directory it is written in" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (json5At dir "fetched-value") (c => needs (appOn
+      dir
+      "json5"
+      c) (_ => needs (putFiles "\{dir}/other" [
+      ("medaka.toml", "[package]\nname = \"other\"\n"),
+      ("main.mdk", "main = 1\n"),
+    ]) (_ => needs (spawnOut "ln" [
+      "-s",
+      "../other/main.mdk",
+      "\{dir}/app/lnk.mdk",
+    ]) (_ => match runFrom dir (fetchEnv cache) ["fetch", "app/lnk.mdk"]
+      Err e => fail "could not run `medaka fetch`: \{e}"
+      Ok (code, out) =>
+        if code /= 0 then
+          fail
+            "medaka fetch app/lnk.mdk: exit \{intToString code}: \{debug out}"
+        else
+          expectAll [
+            labelFail
+              "fetched"
+              (expectTextContainsAll ["fetched 1 into \{cache}/pkg"] out),
+            labelFail
+              "entry"
+              (expectEqual True (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
+          ])))))

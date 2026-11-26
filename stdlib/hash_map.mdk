@@ -122,11 +122,11 @@ has key m = isSome (get key m)
 
 {- | The value at `key`, or `d` when the key is absent.
 
-   > findWithDefault 0 9 (fromList [(1, 10)])
+   > getOr 0 9 (fromList [(1, 10)])
    0 -}
 export
-findWithDefault : (Eq k, Hashable k) => v -> k -> HashMap k v -> v
-findWithDefault d key m = optionOr d (get key m)
+getOr : (Eq k, Hashable k) => v -> k -> HashMap k v -> v
+getOr d key m = optionOr d (get key m)
 
 -- ── Bucket helpers (for insert/delete) ──────────────────────────────────
 
@@ -286,10 +286,40 @@ values m = map snd (entries m)
 
 -- ── Instances ───────────────────────────────────────────────────────────
 
+-- Walks one bucket and returns the step's own `ControlFlow` for its last
+-- value, so the bucket's frames are gone before the next bucket starts.
+foldUntilBucket : (b -> v -> <e> ControlFlow b) ->
+  b ->
+  (k, v) ->
+  List (k, v) ->
+  <e> ControlFlow b
+foldUntilBucket f z (_, v) [] = f z v
+foldUntilBucket f z (_, v) (y :: rest) = match f z v
+  Continue z' => foldUntilBucket f z' y rest
+  Break r => Break r
+
+-- Visits the values in the order of `values`: buckets from the last index
+-- down to 0, each bucket front to back. The depth is the bucket count plus
+-- the longest bucket, not the element count.
+foldUntilBuckets : (b -> v -> <e> ControlFlow b) ->
+  Array (List (k, v)) ->
+  b ->
+  <e> b
+foldUntilBuckets f arr z0 = go z0 (arrayLength arr - 1)
+  where
+    go z next
+      | next < 0 = z
+      | otherwise = match arrayGetUnsafe next arr
+        [] => go z (next - 1)
+        x :: rest => match foldUntilBucket f z x rest
+          Continue z' => go z' (next - 1)
+          Break r => r
+
 {- | The `Foldable` methods fold over the values, in the same unspecified
    order as `keys` and `entries`. `toList`, `length`, `elem`, `sum`, and
    `any` all work on a table, but the order they see the elements in is not
-   one a caller can rely on.
+   one a caller can rely on. A step that changes the table while `foldUntil`
+   runs may see the change; `fold` sees the table as it was when it started.
 
    > toList (fromList [(5, 50)])
    [50]
@@ -304,6 +334,7 @@ values m = map snd (entries m)
 export impl Foldable (HashMap k) where
   fold f z m = fold f z (values m)
   foldRight f z m = foldRight f z (values m)
+  foldUntil f z (HashMap buckets _) = foldUntilBuckets f !buckets z
   toList m = values m
   isEmpty m = size m == 0
   length m = size m

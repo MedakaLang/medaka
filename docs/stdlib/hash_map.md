@@ -116,17 +116,17 @@ Whether `key` is present.
 True
 ```
 
-### `findWithDefault`
+### `getOr`
 
 ```
-findWithDefault : (Eq k, Hashable k) => v -> k -> HashMap k v -> v
-findWithDefault d key m
+getOr : (Eq k, Hashable k) => v -> k -> HashMap k v -> v
+getOr d key m
 ```
 
 The value at `key`, or `d` when the key is absent.
 
 ```medaka
-> findWithDefault 0 9 (fromList [(1, 10)])
+> getOr 0 9 (fromList [(1, 10)])
 0
 ```
 
@@ -210,7 +210,8 @@ impl Foldable (HashMap k)
 The `Foldable` methods fold over the values, in the same unspecified
 order as `keys` and `entries`. `toList`, `length`, `elem`, `sum`, and
 `any` all work on a table, but the order they see the elements in is not
-one a caller can rely on.
+one a caller can rely on. A step that changes the table while `foldUntil`
+runs may see the change; `fold` sees the table as it was when it started.
 
 ```medaka
 > toList (fromList [(5, 50)])

@@ -1,5 +1,5 @@
 # META
-source_lines=226
+source_lines=223
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted `test "…" = <expr>` runner (Phase 127 restored 2026-07-11).
@@ -30,7 +30,7 @@ import types.program_facts.{ProgramFacts}
 import support.util.{filterList, insertNames}
 import support.graph.{markReachable}
 import tools.doctest.{ExResult(..)}
-import hash_map.{HashMap, new, setInPlace, has, findWithDefault}
+import hash_map.{HashMap, new, setInPlace, has, getOr}
 
 -- True iff the program declares at least one `test "…"`.
 export
@@ -218,10 +218,7 @@ refGraphInto : List Decl -> HashMap String (List String) -> Unit
 refGraphInto [] _ = ()
 refGraphInto ((DAttrib _ d) :: rest) g = refGraphInto (d :: rest) g
 refGraphInto ((DFunDef _ n ps body site bid) :: rest) g =
-  setInPlace
-    n
-    (freeRefsOf (DFunDef False n ps body site bid) ++ findWithDefault [] n g)
-    g
+  setInPlace n (freeRefsOf (DFunDef False n ps body site bid) ++ getOr [] n g) g
   refGraphInto rest g
 -- A non-function body (impl method, interface default, let group) has no single
 -- name for the walk to arrive at, so it contributes no edge.  That is the
@@ -237,7 +234,7 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "insertNames" false))))
 (DUse false (UseGroup ("support" "graph") ((mem "markReachable" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true))))
-(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "getOr" false))))
 (DTypeSig true "hasTests" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
 (DFunDef false "hasTests" ((PList)) (EVar "False"))
 (DFunDef false "hasTests" ((PCons (PCon "DTest" PWild PWild PWild) PWild)) (EVar "True"))
@@ -283,7 +280,7 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 (DTypeSig false "refGraphInto" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))) (TyCon "Unit"))))
 (DFunDef false "refGraphInto" ((PList) PWild) (ELit LUnit))
 (DFunDef false "refGraphInto" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "g")) (EApp (EApp (EVar "refGraphInto") (EBinOp "::" (EVar "d") (EVar "rest"))) (EVar "g")))
-(DFunDef false "refGraphInto" ((PCons (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") (PVar "site") (PVar "bid")) (PVar "rest")) (PVar "g")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "n")) (EBinOp "++" (EApp (EVar "freeRefsOf") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (EVar "n")) (EVar "ps")) (EVar "body")) (EVar "site")) (EVar "bid"))) (EApp (EApp (EApp (EVar "findWithDefault") (EListLit)) (EVar "n")) (EVar "g")))) (EVar "g"))) (DoExpr (EApp (EApp (EVar "refGraphInto") (EVar "rest")) (EVar "g")))))
+(DFunDef false "refGraphInto" ((PCons (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") (PVar "site") (PVar "bid")) (PVar "rest")) (PVar "g")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "n")) (EBinOp "++" (EApp (EVar "freeRefsOf") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (EVar "n")) (EVar "ps")) (EVar "body")) (EVar "site")) (EVar "bid"))) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "n")) (EVar "g")))) (EVar "g"))) (DoExpr (EApp (EApp (EVar "refGraphInto") (EVar "rest")) (EVar "g")))))
 (DFunDef false "refGraphInto" ((PCons PWild (PVar "rest")) (PVar "g")) (EApp (EApp (EVar "refGraphInto") (EVar "rest")) (EVar "g")))
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "Expr" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "noBinderId" false))))
@@ -294,7 +291,7 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "insertNames" false))))
 (DUse false (UseGroup ("support" "graph") ((mem "markReachable" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true))))
-(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "findWithDefault" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "getOr" false))))
 (DTypeSig true "hasTests" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
 (DFunDef false "hasTests" ((PList)) (EVar "False"))
 (DFunDef false "hasTests" ((PCons (PCon "DTest" PWild PWild PWild) PWild)) (EVar "True"))
@@ -340,5 +337,5 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 (DTypeSig false "refGraphInto" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))) (TyCon "Unit"))))
 (DFunDef false "refGraphInto" ((PList) PWild) (ELit LUnit))
 (DFunDef false "refGraphInto" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "g")) (EApp (EApp (EVar "refGraphInto") (EBinOp "::" (EVar "d") (EVar "rest"))) (EVar "g")))
-(DFunDef false "refGraphInto" ((PCons (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") (PVar "site") (PVar "bid")) (PVar "rest")) (PVar "g")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "n")) (EBinOp "++" (EApp (EVar "freeRefsOf") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (EVar "n")) (EVar "ps")) (EVar "body")) (EVar "site")) (EVar "bid"))) (EApp (EApp (EApp (EVar "findWithDefault") (EListLit)) (EVar "n")) (EVar "g")))) (EVar "g"))) (DoExpr (EApp (EApp (EVar "refGraphInto") (EVar "rest")) (EVar "g")))))
+(DFunDef false "refGraphInto" ((PCons (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") (PVar "site") (PVar "bid")) (PVar "rest")) (PVar "g")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "n")) (EBinOp "++" (EApp (EVar "freeRefsOf") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (EVar "n")) (EVar "ps")) (EVar "body")) (EVar "site")) (EVar "bid"))) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "n")) (EVar "g")))) (EVar "g"))) (DoExpr (EApp (EApp (EVar "refGraphInto") (EVar "rest")) (EVar "g")))))
 (DFunDef false "refGraphInto" ((PCons PWild (PVar "rest")) (PVar "g")) (EApp (EApp (EVar "refGraphInto") (EVar "rest")) (EVar "g")))

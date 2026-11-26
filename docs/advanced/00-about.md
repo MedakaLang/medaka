@@ -52,7 +52,8 @@ most often wait on.
   WebAssembly differ, which primitives each provides, and checking a program
   against a target.
 - [Projects with Dependencies](projects-with-dependencies.md). A library, an
-  application that depends on it, and what the boundary between them enforces.
+  application that depends on it, what the boundary between them enforces, and
+  dependencies pinned to a git commit.
 
 **Working with the machine.**
 

@@ -54,9 +54,9 @@ import compiler_cli_test_support.{
   sweepSpawns,
   verdictOf,
 }
-import fs.{expectUnitCount, fixtureFiles}
+import fs.{expectUnitCount, fixtureFilesIn}
 import list.{somes, sort, zipWith}
-import path.{dirname, stem}
+import path.{stem}
 import string.{contains, endsWith, join, lines, padRight, trim, unlines}
 import test.{Expectation, expectEqual, fail, pass}
 import test_process.{medakaBin, medakaRoot}
@@ -186,18 +186,17 @@ sweep entries =
     agreementRowFailure
     (summarizeAgreement "disagree with their pinned verdict or value")
 
-{- | The corpus's fixtures: its top-level `.mdk` files. `fixtureFiles`
+{- | The corpus's fixtures: its top-level `.mdk` files. `fixtureFilesIn`
    carries the anti-vacuity floor, so a corpus that reads cleanly but holds
-   nothing is an `Err` rather than a green run over zero rows; it walks
-   recursively, and `lib/` holds imported modules rather than entry points,
-   so only the root's own files are fixtures. -}
+   nothing is an `Err` rather than a green run over zero rows; it does not
+   recurse, and `lib/` holds imported modules rather than entry points, so
+   only the root's own files are fixtures. -}
 mdkFixtures : Unit -> <FileRead, IO> Result String (List String)
-mdkFixtures () = match fixtureFiles (corpus ())
+mdkFixtures () = match fixtureFilesIn (corpus ())
   Err e => Err e
-  Ok paths =>
-    match sort (filter (p => endsWith ".mdk" p && dirname p == corpus ()) paths)
-      [] => Err "no top-level .mdk fixtures"
-      fixtures => Ok fixtures
+  Ok paths => match sort (filter (endsWith ".mdk") paths)
+    [] => Err "no top-level .mdk fixtures"
+    fixtures => Ok fixtures
 
 pinnedVerdict : String -> <FileRead, IO> Option String
 pinnedVerdict path = match readFile "\{corpus ()}/\{stem path}.expected"

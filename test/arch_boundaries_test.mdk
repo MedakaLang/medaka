@@ -1063,10 +1063,7 @@ rowBody (_, b, _) = b
 topCount : List String -> Int
 topCount bodies =
   let counts =
-    fold
-      (acc b => M.set b (M.findWithDefault 0 b acc + 1) acc)
-      (M.fromList [])
-      bodies
+    fold (acc b => M.set b (M.getOr 0 b acc + 1) acc) (M.fromList []) bodies
   fold max 0 (M.values counts)
 
 test "arch_boundaries: llvm/wasm twins match twins.golden" =
