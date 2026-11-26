@@ -7,7 +7,7 @@
 -- directories, `/p4` of which does not exist.  Paths are relative to the
 -- repository root, where `medaka test` runs.
 
-import test.{expectEach, expectEqual}
+import test.{Expectation(..), expectEach, expectEqual}
 import driver.package_graph.{
   DepLine(..),
   DepSource(..),
@@ -26,19 +26,23 @@ import driver.package_graph.{
   decide,
   declaredContext,
   depLinesOf,
+  findManifestDir,
   gitCacheEntry,
   guessesName,
   packageNameOf,
+  parentSpelling,
   resolveImport,
   rootName,
   rootOverrides,
   shadowedBy,
 }
+import fs.{mkdirAll}
 import list.{get, take}
 import string as Str
 import string.{lines}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
 import support.util.{reverseL, sortUniqS}
+import test_process.{withScratchDir}
 
 -- ── the scanner ──────────────────────────────────────────────────────────────
 
@@ -388,6 +392,51 @@ test "the package name is the name key of the package section only" = expectEach
       expectEqual None (named "[dependencies]\nname = \"x\"\n[package]\n"),
     ),
   ]
+
+-- ── the project above a directory ────────────────────────────────────────────
+
+test "the directory above a spelling is named by growing a relative one" = expectEach
+  [
+    ("the working directory", expectEqual ".." (parentSpelling ".")),
+    ("above it", expectEqual "../.." (parentSpelling "..")),
+    ("above that", expectEqual "../../.." (parentSpelling "../..")),
+    ("a name below it", expectEqual "." (parentSpelling "sub")),
+    ("two names below", expectEqual "sub" (parentSpelling "sub/deeper")),
+    ("up then down", expectEqual "../sub" (parentSpelling "../sub/deeper")),
+    (
+      "down then up",
+      expectEqual "sub/deeper/../.." (parentSpelling "sub/deeper/.."),
+    ),
+    (
+      "a trailing dot names its directory",
+      expectEqual "." (parentSpelling "sub/."),
+    ),
+    ("a trailing slash too", expectEqual "." (parentSpelling "sub/")),
+    ("absolute", expectEqual "/a" (parentSpelling "/a/b")),
+    ("below the root", expectEqual "" (parentSpelling "/a")),
+    ("the root", expectEqual "" (parentSpelling "/")),
+  ]
+
+test "the walk up from a directory under no manifest ends at the root" = withScratchDir
+  (dir => match mkdirAll "\{dir}/a/b"
+    Err e => Fail e "a made directory" "none"
+    Ok _ =>
+      expectEqual
+        [None, None]
+        [findManifestDir "\{dir}/a/b", findManifestDir "\{dir}/a/b/../.."])
+
+test "a manifest above a spelling that ends in .. is found under that spelling" = withScratchDir
+  (dir => match mkdirAll "\{dir}/a/b"
+    Err e => Fail e "a made directory" "none"
+    Ok _ => match writeFile "\{dir}/medaka.toml" ""
+      Err e => Fail e "a written manifest" "none"
+      Ok _ =>
+        expectEqual
+          [Some "\{dir}/a/b/../..", Some dir]
+          [
+            findManifestDir "\{dir}/a/b/..",
+            findManifestDir "\{dir}/a/b",
+          ])
 
 -- ── resolution from a declared list ──────────────────────────────────────────
 

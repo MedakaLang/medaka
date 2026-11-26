@@ -94,15 +94,40 @@ public export data FormFault =
   | NotACommit String
   deriving (Eq, Debug)
 
--- The nearest directory at or above [cur] holding a `medaka.toml`.
+-- The nearest directory at or above [cur] holding a `medaka.toml`.  A relative
+-- [cur] is walked past the working directory (`.`, then `..`, then `../..`) and
+-- the answer keeps that spelling, so a path printed under it reads as it was
+-- named.  The walk ends at the filesystem root, where `..` is the directory
+-- itself.
 export
 findManifestDir : String -> <IO> Option String
 findManifestDir cur =
   if fileExists (stringConcat [cur, "/medaka.toml"]) then
     Some cur
   else
-    let p = dirOf cur
-    if p == cur || stringLength p == 0 then None else findManifestDir p
+    let p = parentSpelling cur
+    if p == cur || stringLength p == 0 then
+      None
+    else if baseOf p == ".." && canonicalizePath p == canonicalizePath cur then
+      None
+    else
+      findManifestDir p
+
+-- The spelling of the directory above [dir].  `dirOf` alone reads the parent
+-- of `.` or of a name ending in `..` as a child, so those two step upward by
+-- adding a `..`; a trailing `/` or `/.` names the directory it follows.
+parentSpelling : String -> String
+parentSpelling dir =
+  if dir == "" then
+    ""
+  else if dir == "." then
+    ".."
+  else if baseOf dir == ".." then
+    "\{dir}/.."
+  else if dir /= "/" && (baseOf dir == "" || baseOf dir == ".") then
+    parentSpelling (dirOf dir)
+  else
+    dirOf dir
 
 manifestPath : String -> String
 manifestPath dir = stringConcat [dir, "/medaka.toml"]
