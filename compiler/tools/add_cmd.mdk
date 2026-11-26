@@ -1,15 +1,19 @@
 {- add_cmd.mdk: `medaka add <url>[@<ref>]`, the one verb that writes a git
    dependency into a project's `medaka.toml`.
 
-   The ref is turned into a full commit from the remote's own refs, that one
-   entry is fetched from the remote even when the cache holds it, and it is
-   named by its package's `[package] name`.  Then, holding the manifest's
-   lock, the line is written by the graph's editor and judged by the graph:
+   The ref is turned into a full commit from the remote's own refs, read by an
+   `ls-remote` that runs in a scratch repository of its own, so that no
+   configuration of the working directory's repository rewrites the URL.  That
+   one entry is fetched from the URL even when the cache holds it, and it is
+   named by its package's `[package] name`, which `add` refuses when it is not
+   a dependency name, holds a `'` or is a reserved word.  Then, holding the
+   manifest's lock (a directory `medaka.toml.lock` that only one `add` can
+   make), the line is written by the graph's editor and judged by the graph:
    the manifest is put back, byte for byte, when the graph finds a fault at the
    line, or when the project had no fault before the write and has one after
    it (an entry not fetched yet is no fault).  A project that had a fault
-   before keeps a line its faults are not at.  Then the project's cache is
-   filled as `medaka fetch` fills it.
+   before keeps a line its faults are not at.  Then the lock is given back and
+   the project's cache is filled as `medaka fetch` fills it.
 
    Every networked `git` is `tools/fetch_cmd.mdk`'s; nothing a package contains
    runs. -}
@@ -24,11 +28,14 @@ import driver.package_graph.{
   DepLine(..),
   PackageError(..),
   allowedTransport,
+  badValue,
   findManifestDir,
   isCommitId,
+  isName,
   readPackageName,
   setDependencyLine,
 }
+import frontend.parser.{parseResult}
 import tools.fetch_cmd.{fetchEntry, isNotFetched, remoteRefs, runFetch}
 import args.{ArgSpec, spec, withStrictDash}
 import list.{lookup}
@@ -45,13 +52,21 @@ addHelpText = stringConcat [
   "medaka add — Pin a git dependency in the project's medaka.toml and fetch it\n\n",
   "Usage:\n  medaka add <url>[@<ref>]\n\n",
   "  <url>  an https://, ssh:// or file:// repository (a leading `git+` is accepted)\n",
-  "  <ref>  HEAD (the default), a branch, a tag, or a full 40-digit commit\n\n",
+  "  <ref>  HEAD (the default), a branch, a tag, refs/heads/<name>, refs/tags/<name>,\n",
+  "         or a full 40-digit commit\n\n",
   "Writes `<name> = \"git+<url>#<commit>\"` under `[dependencies]` of the\n",
   "medaka.toml at or above the working directory, <name> being the package's own\n",
   "`[package] name`, and fetches the commit and what it needs, as `medaka fetch`\n",
   "does. A branch or tag is looked up in the repository and written as the commit\n",
-  "it names; an annotated tag names the commit it tags. A dependency already on\n",
-  "that name is moved to the new commit. The manifest is put back as it was when\n",
+  "it names; an annotated tag names the commit it tags. A ref written in full,\n",
+  "refs/heads/<name> or refs/tags/<name>, names exactly that ref. The commit is\n",
+  "fetched from <url> even when the cache holds it, so a URL that does not serve\n",
+  "it is refused. A dependency already on that name is moved to the new commit.\n",
+  "A package whose name is not a dependency name, holds a `'` or is a reserved\n",
+  "word is refused, and the line is left for you to write under a name you choose.\n\n",
+  "While it writes, `add` holds the directory medaka.toml.lock beside the\n",
+  "manifest; a second `add` is refused until it is given back, and a lock that a\n",
+  "killed `add` left is deleted by hand. The manifest is put back as it was when\n",
   "the project's graph finds a fault at the line, or when the project had no\n",
   "fault before and has one after (a dependency not fetched yet is no fault).\n",
   "Exit 0 when the project has no fault left, else 1.\n\n",
@@ -115,11 +130,20 @@ withoutGit bare
   | otherwise = refOf (cutRef bare)
 
 refOf : (String, Option String) -> Result String (String, Option String)
+refOf (url, _)
+  | badValue url = Err (unwritable "the URL")
 refOf (url, Some "") = Err "an empty ref after `@` in `\{url}@`"
 refOf (_, Some ref)
   | startsWith "-" ref =
     Err "the ref `\{ref}` starts with `-`: a ref is never an option"
+  | badValue ref = Err (unwritable "the ref")
 refOf pair = Ok pair
+
+-- What is said of a URL or ref [what] that the editor's own value rule
+-- refuses, as `setDependencyLine` would after the fetch.
+unwritable : String -> String
+unwritable what =
+  "\{what} cannot be written in a manifest line: it holds a quote, a backslash or a control character"
 
 -- [s] cut at the last `@` that follows its authority.
 cutRef : String -> (String, Option String)
@@ -153,12 +177,17 @@ resolve url ref = match remoteRefs url
   Ok refs => resolveRef url (optionOr "HEAD" ref) refs
 
 -- The commit [ref] names among [refs], the remote's `(ref name, commit)` pairs:
--- `HEAD`, exactly `refs/heads/<ref>` or exactly `refs/tags/<ref>`, never a tail
--- match.  A name that is a branch and a tag at two commits is refused.
+-- `HEAD`, a full `refs/heads/<name>` or `refs/tags/<name>`, or a short name that
+-- is exactly `refs/heads/<ref>` or exactly `refs/tags/<ref>`, never a tail
+-- match.  A short name that is a branch and a tag at two commits is refused.
 resolveRef : String -> String -> List (String, String) -> Result String String
 resolveRef url "HEAD" refs = match lookup "HEAD" refs
   Some commit => commitOf url commit
   None => Err "\{url} advertises no HEAD; name a branch, a tag or a commit"
+resolveRef url ref refs
+  | isQualified ref = match lookup ref refs
+    Some commit => commitOf url commit
+    None => Err "`\{ref}` names no ref of \{url}"
 resolveRef url ref refs = match (
   lookup "refs/heads/\{ref}" refs,
   lookup "refs/tags/\{ref}" refs,
@@ -172,6 +201,11 @@ resolveRef url ref refs = match (
   (Some branch, None) => commitOf url branch
   (None, Some tag) => commitOf url tag
   (None, None) => Err (unknownRef url ref)
+
+-- Whether [ref] spells a branch or a tag in full.  It then names that ref and
+-- no other, even where a branch is called `refs/tags/<name>`.
+isQualified : String -> Bool
+isQualified ref = startsWith "refs/heads/" ref || startsWith "refs/tags/" ref
 
 unknownRef : String -> String -> String
 unknownRef url ref =
@@ -196,12 +230,33 @@ commitOf url commit =
 -- Fetch [commit] of [url], name it, write the line and fill the cache.
 addCommit : String -> String -> String -> String -> <IO> Int
 addCommit stdlibDir dir url commit = match fetchEntry url commit
-  Err why => refuse "could not fetch commit \{commit} of \{url}: \{why}"
+  Err why => refuse "could not fetch object \{commit} of \{url}: \{why}"
   Ok entry =>
     putStrLn "medaka add: \{url} at \{commit}"
     match readPackageName entry
-      Some key => write stdlibDir dir key "git+\{url}#\{commit}"
+      Some key => match unusable key
+        Some why =>
+          refuse (byHand "the package's name `\{key}` \{why}" url commit)
+        None => write stdlibDir dir key "git+\{url}#\{commit}"
       None => refuse (unnamed entry url commit)
+
+-- Why a name the graph accepts is one `add` will not write, if it is: a `'`,
+-- which TOML does not allow in a bare key, or a reserved word, which no
+-- `import <name>.x` can spell.  A name the graph refuses is the editor's.
+unusable : String -> Option String
+unusable key
+  | not (isName key) = None
+  | contains "'" key = Some "is not a TOML bare key (it holds a `'`)"
+  | isErr (parseResult "import \{key}.x") =
+    Some
+      "is a reserved word of the language, so `import \{key}.x` cannot be written"
+  | otherwise = None
+
+-- [why] the package at [url] is not added under the name it gives itself, and
+-- the line to write by hand under a name of one's own choosing.
+byHand : String -> String -> String -> String
+byHand why url commit =
+  "\{why}. Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = \"git+\{url}#\{commit}\""
 
 -- What `add` says of a package it cannot name.
 unnamed : String -> String -> String -> <IO> String
@@ -255,7 +310,7 @@ edited stdlibDir dir file key value = match readFile file
   Err why => stopped "could not read \{file}: \{why}"
   Ok text => match setDependencyLine text key value
     Err fault =>
-      faulted stdlibDir dir file fault
+      faulted stdlibDir dir file key fault
       None
     Ok edit => match edit.deChange
       Unchanged =>
@@ -286,21 +341,20 @@ said key value file line _ =
   "medaka add: added `\{key}` = \{value} at \{file}:\{intToString line}"
 
 -- Why the editor wrote nothing.
-faulted : String -> String -> String -> DepEditFault -> <IO> Unit
-faulted _ _ file (DuplicateKey ls) =
+faulted : String -> String -> String -> String -> DepEditFault -> <IO> Unit
+faulted _ _ file _ (DuplicateKey ls) =
   complain
     "a dependency is declared twice in \{file} (lines \{unwords (map intToString ls)}): keep one"
-faulted _ _ _ BadValue =
+faulted _ _ _ _ BadValue = complain (unwritable "the URL")
+faulted _ _ _ key BadKey =
   complain
-    "the URL cannot be written in a manifest line: it holds a quote, a backslash or a control character"
-faulted _ _ _ BadKey =
-  complain
-    "the package's name is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)"
-faulted stdlibDir dir file ReaderFault =
+    "the package's name `\{key}` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)"
+faulted stdlibDir dir file key ReaderFault =
   match faultsOf stdlibDir dir
     Some e => ePutStrLn (loadErrorMessage e)
     None =>
-      ePutStrLn "medaka add: \{file} has a dependency line the reader refuses"
+      ePutStrLn
+        "medaka add: the line of `\{key}` in \{file} has text after its value that is not a comment; edit it by hand"
   ePutStrLn "medaka add: nothing was written"
 
 -- The entry the graph is judged from: the project's manifest, as `fetch`
@@ -367,13 +421,22 @@ linesOf (LeavesEntry l _) = [l]
 -- what the graph found.
 takenBack : String -> String -> DepEdit -> LoadError -> <IO> Unit
 takenBack file before edit e =
-  ePutStrLn (loadErrorMessage e)
+  ePutStrLn (loadErrorMessage (withoutNotFetched e))
   match replaceText file edit.deText before
     Ok _ =>
       ePutStrLn "medaka add: the line was rejected and has been taken back"
     Err why =>
       ePutStrLn
         "medaka add: the line was rejected, and could not be taken back: \{why}"
+
+-- [e] without its entries not fetched, unless nothing else is left.  The
+-- `medaka fetch` they advise is for a dependency of the line just taken back.
+withoutNotFetched : LoadError -> LoadError
+withoutNotFetched (LoadPackages errs notes) =
+  match filter (err => not (isNotFetched err)) errs
+    [] => LoadPackages errs notes
+    shown => LoadPackages shown notes
+withoutNotFetched e = e
 
 -- ── the write ────────────────────────────────────────────────────────────────
 

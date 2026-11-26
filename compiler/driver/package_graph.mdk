@@ -240,7 +240,8 @@ public export data DepChange =
 
 -- Why nothing is written: the key has two or more lines (their line numbers);
 -- the value holds a quote, a backslash or a control character; the key is not
--- one import segment; or the reader refuses the manifest's dependency lines.
+-- one import segment; the reader refuses the manifest's dependency lines; or
+-- the line to replace has text after its value that is not a comment.
 public export data DepEditFault =
   | DuplicateKey (List Int)
   | BadValue
@@ -261,8 +262,9 @@ setDependencyLine text key value
   | badValue value = Err BadValue
   | otherwise = editDependency text key value
 
--- A value a line can hold between its quotes: no `"`, no backslash, and no
--- control character.
+-- Whether [value] cannot be held between the quotes of a line: it has a `"`, a
+-- backslash or a control character.
+export
 badValue : String -> Bool
 badValue value =
   Str.contains "\"" value
@@ -279,7 +281,7 @@ editDependency text key value =
     Err ReaderFault
   else match mine
     [] => Ok (insertDependency bom body deps key value)
-    [d] => Ok (replaceValue bom text body value d)
+    [d] => writtenOver (replaceValue bom text body value d) (splitNl body)
     _ => Err (DuplicateKey (map (d => d.dlLine) mine))
 
 -- Whether the reader refuses [d] for an edit of [key]: a table-form, quoted,
@@ -293,6 +295,34 @@ refusesEdit key d = match d.dlSource
   BadSource NoEquals => True
   BadSource _ => d.dlName /= key
   _ => False
+
+-- [edit] unless it rewrites a line that has text after its value token which is
+-- neither blank nor a comment.  The reader took the token's end for the value's
+-- end, so that text is not what the file means, and the editor leaves such a
+-- manifest to the user.
+writtenOver : DepEdit -> List String -> Result DepEditFault DepEdit
+writtenOver edit ls =
+  if edit.deChange /= Unchanged && leavesTail (lineAt edit.deLine ls) then
+    Err ReaderFault
+  else
+    Ok edit
+
+-- The 1-based line [n] of [ls], or "" when there is none.
+lineAt : Int -> List String -> String
+lineAt n ls = go 1 ls
+  where
+    go _ [] = ""
+    go i (l :: rest) = if i == n then l else go (i + 1) rest
+
+-- Whether [line] has text after its value token that is neither blank nor a
+-- comment.  The token is read as `depValue` reads it, so a `"` escaped by a
+-- backslash ends it.
+leavesTail : String -> Bool
+leavesTail line = match valueParts line
+  None => False
+  Some (_, _, tail) =>
+    let t = Str.trimAscii tail
+    t /= "" && not (startsWith "#" t)
 
 -- The manifest with [d]'s line holding [value].  A line already holding [value]
 -- as a readable source is left as it is.
@@ -414,14 +444,24 @@ mapLine n f ls = go 1 ls
 -- [line] with the value token after its `=` written as `"value"`.  The token is
 -- what `depValue` reads; the indentation, key, spacing and comment stay.
 writeValue : String -> String -> String
-writeValue value line = match stringIndexOf "=" line
+writeValue value line = match valueParts line
   None => line
-  Some i =>
-    let rest = stringSlice (i + 1) (stringLength line) line
-    let lead = stringSlice 0 (leadingBlanks rest) rest
-    let after = stringSlice (stringLength lead) (stringLength rest) rest
-    let token = valueToken after
-    "\{stringSlice 0 (i + 1) line}\{lead}\"\{value}\"\{stringSlice (stringLength token) (stringLength after) after}"
+  Some (before, _, tail) => "\{before}\"\{value}\"\{tail}"
+
+-- [line] cut into the text up to the value token, the token, and the text after
+-- it, or `None` when it has no `=`.
+valueParts : String -> Option (String, String, String)
+valueParts line = do
+  i <- stringIndexOf "=" line
+  let rest = stringSlice (i + 1) (stringLength line) line
+  let lead = stringSlice 0 (leadingBlanks rest) rest
+  let after = stringSlice (stringLength lead) (stringLength rest) rest
+  let token = valueToken after
+  Some (
+    "\{stringSlice 0 (i + 1) line}\{lead}",
+    token,
+    stringSlice (stringLength token) (stringLength after) after,
+  )
 
 -- The number of spaces and tabs at the start of [s].
 leadingBlanks : String -> Int
@@ -564,6 +604,7 @@ sourceOf key raw written
 -- Whether [key] can be the first segment of an import: an identifier as the
 -- lexer reads one, a letter or `_` and then letters, digits, `_` and `'`,
 -- and not `_` alone.
+export
 isName : String -> Bool
 isName key = match toList (Str.toChars key)
   first :: rest =>

@@ -2300,8 +2300,9 @@ emitWarnLines file (w :: ws) =
   emitWarnLines file ws
 
 -- ── fetch ─────────────────────────────────────────────────────────────────
--- `medaka fetch` is the one verb that runs a networked `git`; check, run, build
--- and test read the package cache and say to run it when an entry is missing.
+-- `medaka fetch` and `medaka add` are the verbs that run a networked `git` and
+-- fill the package cache; check, run, build and test read it and say to run
+-- `medaka fetch` when an entry is missing.
 runFetchCmd : List String -> <IO> Unit
 runFetchCmd argv =
   let a = requireArgs fetchArgSpec argv
@@ -4523,8 +4524,7 @@ runReplCmd (bad :: _) =
 -- Usage text for `medaka lsp --help` / `-h` — mirrors mcpUsageLine's one-line
 -- description plus the stdio-blocking reminder, adapted for the Language
 -- Server Protocol. A plain String (not a function) so it can be printed to
--- either stdout (help) or stderr (error), matching newUsageLine's shape
--- (#582).
+-- either stdout (help) or stderr (error).
 -- `lsp` takes no flags either; same shape as `replArgSpec`.
 lspArgSpec : ArgSpec
 lspArgSpec = spec "lsp" []

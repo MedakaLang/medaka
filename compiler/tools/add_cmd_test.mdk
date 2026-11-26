@@ -6,7 +6,7 @@
 
 import test.{Expectation(..), expectEach, expectEqual, expectTrue}
 import string.{contains}
-import tools.add_cmd.{resolveRef, splitArg}
+import tools.add_cmd.{resolveRef, splitArg, unusable}
 
 sha1 : String
 sha1 = "1111111111111111111111111111111111111111"
@@ -61,6 +61,50 @@ test "an argument that git could read as an option, or that is no transport, is 
     ("empty", expectTrue (isErr (splitArg ""))),
   ]
 
+test "a URL or ref the manifest could not hold is refused before any git runs" = expectEach
+  [
+    ("quote in the URL", expectTrue (isErr (splitArg "file:///r/q\"uote"))),
+    (
+      "backslash in the URL",
+      expectTrue (isErr (splitArg "file:///r/back\\slash")),
+    ),
+    (
+      "trailing newline in the URL",
+      expectTrue (isErr (splitArg "file:///r/pkg\n")),
+    ),
+    (
+      "control character in the URL",
+      expectTrue (isErr (splitArg "file:///r/p\tkg")),
+    ),
+    ("quote in the ref", expectTrue (isErr (splitArg "\{url}@v\"1"))),
+    (
+      "trailing newline in the ref",
+      expectTrue (isErr (splitArg "\{url}@v1\n")),
+    ),
+    ("a plain URL and ref", expectTrue (isOk (splitArg "\{url}@v1"))),
+  ]
+
+test "the refusal of a URL that cannot be written says why" =
+  match splitArg "file:///r/q\"uote"
+    Err why => expectTrue (contains "quote, a backslash or a control" why)
+    Ok _ => expectEqual "refused" "accepted"
+
+test "a name add will not write is a quote or a reserved word" = expectEach [
+  ("an apostrophe", expectTrue (isSome (unusable "foo'"))),
+  ("let", expectTrue (isSome (unusable "let"))),
+  ("import", expectTrue (isSome (unusable "import"))),
+  ("mut", expectTrue (isSome (unusable "mut"))),
+  ("test imports", expectEqual None (unusable "test")),
+  ("data imports", expectEqual None (unusable "data")),
+  ("type imports", expectEqual None (unusable "type")),
+  ("a plain name", expectEqual None (unusable "json5")),
+  ("a name with an underscore", expectEqual None (unusable "my_lib")),
+  ("a keyword in a longer name", expectEqual None (unusable "letter")),
+  ("not a name, left to the editor", expectEqual None (unusable "a.b")),
+  ("a quoted name, left to the editor", expectEqual None (unusable "'json5'")),
+  ("an empty name, left to the editor", expectEqual None (unusable "")),
+]
+
 refs : List (String, String)
 refs = [
   ("HEAD", sha2),
@@ -93,8 +137,39 @@ test "a ref is HEAD, exactly a branch or exactly a tag, never a tail match" = ex
     ),
     ("a short hex", expectTrue (isErr (resolveRef url "3a2f9c1" refs))),
     (
-      "a full name",
-      expectTrue (isErr (resolveRef url "refs/heads/main" refs)),
+      "a full branch name",
+      expectEqual (Ok sha2) (resolveRef url "refs/heads/main" refs),
+    ),
+    (
+      "a full tag name",
+      expectEqual (Ok sha2) (resolveRef url "refs/tags/v2" refs),
+    ),
+    (
+      "a full name is not the short name of another ref",
+      expectEqual
+        (Ok sha2)
+        (resolveRef url "refs/tags/x" [
+          ("refs/tags/x", sha2),
+          ("refs/heads/refs/tags/x", sha1),
+        ]),
+    ),
+    (
+      "a full tag name never matches by its tail",
+      expectTrue
+        (isErr
+          (resolveRef url "refs/tags/x" [("refs/heads/refs/tags/x", sha1)])),
+    ),
+    (
+      "a full name that is no ref",
+      expectTrue (isErr (resolveRef url "refs/heads/nope" refs)),
+    ),
+    (
+      "a full name is not looked for as a short name",
+      expectTrue (isErr (resolveRef url "refs/heads/v2" refs)),
+    ),
+    (
+      "another full ref is a short name",
+      expectTrue (isErr (resolveRef url "refs/remotes/o/main" refs)),
     ),
     ("no HEAD", expectTrue (isErr (resolveRef url "HEAD" []))),
   ]

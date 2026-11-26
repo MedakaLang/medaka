@@ -2986,7 +2986,7 @@ test "add: a full commit is fetched from the URL written even when the cache hol
         env
         ["file:///nonexistent/elsewhere/json5@\{c}"]
         1
-        ["could not fetch commit \{c}"]
+        ["could not fetch object \{c}"]
         (pinnedApp dir c)))))
 
 -- A repository `badpkg` at [dir]/badpkg whose own manifest names a dependency
@@ -3058,3 +3058,220 @@ test "add: in a project that had a fault, a line whose fault is elsewhere stays"
         ["added `badpkg`"]
         (appManifest
           ++ depsSection [gone, gitLine "badpkg" "\{dir}/badpkg" c]))))
+
+-- A URL or ref the manifest could not hold is refused before any `git` runs,
+-- and no cache entry is made for it.
+test "add: a URL holding a quote, a backslash or a newline is refused before git runs" = withScratchDir
+  (dir => needs (shimIn dir "unwritable") (shim =>
+    let (pathEnv, log) = shim
+    let env = fetchEnv "\{dir}/cache" ++ pathEnv
+    let refuses =
+      arg =>
+        addGrades
+          dir
+          "\{dir}/app"
+          env
+          [arg]
+          1
+          ["cannot be written in a manifest line"]
+          appManifest
+    needs (commitFiles
+      "\{dir}/q\"uote"
+      (packageFiles "json5" (helloCore "q") [])) (_ => needs (writeApp
+      dir
+      []) (_ => thenAll (expectAll [
+      labelFail "quote" (refuses "file://\{dir}/q\"uote"),
+      labelFail "backslash" (refuses "file://\{dir}/back\\slash"),
+      labelFail "trailing newline" (refuses "file://\{dir}/json5\n"),
+      labelFail "control character" (refuses "file://\{dir}/p\tkg"),
+      labelFail "ref" (refuses "file://\{dir}/json5@v\"1"),
+    ]) (_ => expectAll [
+      labelFail "no git call" (expectEqual [] (callsIn log)),
+      labelFail "no cache entry" (expectEqual [] (namesIn "\{dir}/cache/pkg")),
+    ])))))
+
+-- A package that gives itself a name that is no import segment is refused, and
+-- the refusal shows the name as its manifest wrote it.
+test "add: the refusal of a package's name shows the name as its manifest wrote it" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    let named =
+      i line shown =>
+        let repo = "\{dir}/n\{intToString i}"
+        needs (commitFiles repo [
+          ("medaka.toml", "[package]\n\{line}\n"),
+          ("core.mdk", helloCore "x"),
+        ]) (_ =>
+          addGrades
+            dir
+            "\{dir}/app"
+            env
+            ["file://\{repo}"]
+            1
+            ["the package's name `\{shown}` is not a dependency name"]
+            appManifest)
+    needs (writeApp dir []) (_ => expectAll [
+      labelFail "single quotes" (named 1 "name = 'json5'" "'json5'"),
+      labelFail "empty" (named 2 "name = \"\"" ""),
+      labelFail "dotted" (named 3 "name = \"a.b\"" "a.b"),
+      labelFail "dashed" (named 4 "name = \"a-b\"" "a-b"),
+      labelFail "escape" (named 5 "name = \"x\\ny\"" "x\\ny"),
+    ]))
+
+-- A name the graph accepts but `add` will not write: nothing is written, the
+-- name is shown, and the line is left for the user to write under another.
+test "add: a name with a `'`, or a reserved word, is refused with the line to write by hand" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    let named =
+      i name why =>
+        let repo = "\{dir}/n\{intToString i}"
+        needs (commitFiles repo (packageFiles name (helloCore "x") [])) (c =>
+          addGrades
+            dir
+            "\{dir}/app"
+            env
+            ["file://\{repo}"]
+            1
+            [
+              "the package's name `\{name}` \{why}",
+              "Nothing was written",
+              "<name> = \"git+file://\{repo}#\{c}\"",
+            ]
+            appManifest)
+    needs (writeApp dir []) (_ => expectAll [
+      labelFail
+        "an apostrophe"
+        (named 1 "foo'" "is not a TOML bare key (it holds a `'`)"),
+      labelFail
+        "let"
+        (named 2 "let" "is a reserved word of the language, so `import let.x`"),
+      labelFail
+        "match"
+        (named
+          3
+          "match"
+          "is a reserved word of the language, so `import match.x`"),
+    ]))
+
+-- The line to replace ends at an escaped quote the reader does not read as
+-- one: its tail is not the value's, so nothing is written.  A comment after the
+-- value is not a tail.
+test "add: a line whose value has a tail that is not a comment is not rewritten" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    let tailed = "json5 = \"a\\\"b\" # keep\n"
+    needs (json5At dir "v") (c => needs (writeApp dir [
+      tailed,
+    ]) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      env
+      ["file://\{dir}/json5"]
+      1
+      ["nothing was written"]
+      (appManifest ++ depsSection [tailed])) (_ =>
+      let kept = "json5 = \"./ok\" # keep\n"
+      needs (putFiles "\{dir}/app/ok" [("x", "")]) (_ => needs (writeApp dir [
+        kept,
+      ]) (_ =>
+        addGrades
+          dir
+          "\{dir}/app"
+          env
+          ["file://\{dir}/json5"]
+          0
+          ["replaced ./ok with"]
+          (appManifest
+            ++ depsSection [
+              "json5 = \"git+file://\{dir}/json5#\{c}\" # keep\n",
+            ])))))))
+
+-- A full ref names that ref, even where a branch is called like a tag; a full
+-- tag name is never matched by the tail of a branch's.
+test "add: a full refs/heads/ or refs/tags/ name is that ref" = withScratchDir
+  (dir => withTwoCommits dir (commits repo _ =>
+    let (old, new) = commits
+    let env = fetchEnv "\{dir}/cache"
+    let pins =
+      ref at => needs (writeApp dir []) (_ =>
+        labelFail
+          ref
+          (addGrades
+            dir
+            "\{dir}/app"
+            env
+            ["file://\{repo}@\{ref}"]
+            0
+            [at]
+            (pinnedApp dir at)))
+    needs (gitIn repo ["tag", "x", new]) (_ => needs (gitIn repo [
+      "update-ref", "refs/heads/refs/tags/x", old
+    ]) (_ => needs (gitIn repo [
+      "branch", "feature", old
+    ]) (_ => needs (gitIn repo [
+      "tag", "-a", "-m", "t", "ann", old
+    ]) (_ => expectAll [
+      pins "refs/tags/x" new,
+      pins "refs/heads/feature" old,
+      pins "refs/tags/ann" old,
+      pins "x" new,
+    ]))))))
+
+test "add: a full tag name is not matched by the tail of a branch's" = withScratchDir
+  (dir => withTwoCommits dir (commits repo _ =>
+    let (old, _) = commits
+    needs (gitIn repo ["update-ref", "refs/heads/refs/tags/y", old]) (_ =>
+      addGrades
+        dir
+        "\{dir}/app"
+        (fetchEnv "\{dir}/cache")
+        ["file://\{repo}@refs/tags/y"]
+        1
+        ["`refs/tags/y` names no ref of"]
+        appManifest)))
+
+-- A tag of a blob is no commit: the refusal says object.
+test "add: a ref that names a blob is refused, and the fetch error calls it an object" = withScratchDir
+  (dir => withTwoCommits dir (commits repo _ => needs (gitIn repo [
+    "rev-parse", "HEAD:core.mdk"
+  ]) (blob => needs (gitIn repo ["tag", "blobtag", blob]) (_ =>
+    addGrades
+      dir
+      "\{dir}/app"
+      (fetchEnv "\{dir}/cache")
+      ["file://\{repo}@blobtag"]
+      1
+      ["could not fetch object \{blob}"]
+      appManifest))))
+
+-- The line is taken back and the fault of the package is shown; the advice to
+-- fetch an entry of the package's own dependency is for a graph that no longer
+-- holds the package.
+test "add: a rejected line's message does not advise fetching what the restored manifest lacks" = withScratchDir
+  (dir => needs (commitFiles
+    "\{dir}/inner"
+    (packageFiles "inner" (helloCore "i") [])) (inner => needs (commitFiles
+    "\{dir}/listdeep"
+    (packageFiles "list" (helloCore "l") [
+      gitLine "inner" "\{dir}/inner" inner,
+    ])) (_ => needs (writeApp dir []) (_ =>
+    let ran = runFrom "\{dir}/app" (fetchEnv "\{dir}/cache") [
+      "add",
+      "file://\{dir}/listdeep",
+    ]
+    match ran
+      Err e => fail "could not run `medaka add`: \{e}"
+      Ok (code, out) =>
+        if code /= 1 then
+          exitFailure 1 "add" code out
+        else
+          expectAll [
+            labelFail
+              "reason"
+              (expectTextContainsAll ["`list`", "taken back"] out),
+            labelFail
+              "no advice"
+              (expectEqual False (contains "medaka fetch" out)),
+            labelFail "manifest" (expectEqualText appManifest (appToml dir)),
+          ]))))

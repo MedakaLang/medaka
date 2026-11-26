@@ -1,5 +1,5 @@
-{- fetch_cmd.mdk: `medaka fetch [<path>]`, the one verb that fills the package
-   cache.
+{- fetch_cmd.mdk: `medaka fetch [<path>]`, the verb that fills the package cache
+   from a project's manifest; `medaka add` fills it for the one entry it writes.
 
    The work list is the project's package graph: every git line it reports
    not fetched.  An entry is made in a directory of its own under the
@@ -27,8 +27,9 @@ import driver.package_graph.{
   packageCacheRoot,
 }
 import args.{ArgSpec, spec, withStrictDash}
-import list.{lookup, partition, zip}
+import list.{partition, reverse, zip}
 import string.{lines, split, stripSuffix, trimAscii}
+import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
 import support.path.{baseOf, dirOf}
 
 export
@@ -201,7 +202,7 @@ noGit =
 peeled : String -> List (String, String)
 peeled out =
   let pairs = flatMap refPair (lines out)
-  let tagged = flatMap peeledPair pairs
+  let tagged = omFromPairs (reverse (flatMap peeledPair pairs)) omEmpty
   flatMap (keepRef tagged) pairs
 
 refPair : String -> List (String, String)
@@ -214,12 +215,12 @@ peeledPair (name, commit) = match stripSuffix "^{}" name
   Some tag => [(tag, commit)]
   None => []
 
-keepRef : List (String, String) -> (String, String) -> List (String, String)
+keepRef : OrdMap String -> (String, String) -> List (String, String)
 keepRef tagged (name, commit) =
   if isSome (stripSuffix "^{}" name) then
     []
   else
-    [(name, optionOr commit (lookup name tagged))]
+    [(name, optionOr commit (omLookup name tagged))]
 
 -- The cache entry of commit [commit] of the repository at [url]: its
 -- directory, or why it could not be made.  The commit is the one a manifest
