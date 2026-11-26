@@ -1,5 +1,5 @@
 # META
-source_lines=65
+source_lines=77
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared ASCII Char -> Bool predicates for the self-hosted compiler stages.
@@ -42,6 +42,18 @@ isBacktick c = c == '`'
 export
 isSpace : Char -> Bool
 isSpace c = isSp c || isTab c
+
+{- | Whether `c` is an ASCII control character: below the space, or DEL.
+
+   > isControlChar '\n'
+   True
+   > isControlChar '\u{7f}'
+   True
+   > isControlChar ' '
+   False -}
+export
+isControlChar : Char -> Bool
+isControlChar c = charCode c < 32 || charCode c == 127
 
 export
 isDigit : Char -> Bool
@@ -86,6 +98,8 @@ isIdentChar c = isAlnum c
 (DFunDef false "isBacktick" ((PVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "`"))))
 (DTypeSig true "isSpace" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isSpace" ((PVar "c")) (EBinOp "||" (EApp (EVar "isSp") (EVar "c")) (EApp (EVar "isTab") (EVar "c"))))
+(DTypeSig true "isControlChar" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "isControlChar" ((PVar "c")) (EBinOp "||" (EBinOp "<" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 32))) (EBinOp "==" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 127)))))
 (DTypeSig true "isDigit" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isDigit" ((PVar "c")) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9")))))
 (DTypeSig true "isLower" (TyFun (TyCon "Char") (TyCon "Bool")))
@@ -117,6 +131,8 @@ isIdentChar c = isAlnum c
 (DFunDef false "isBacktick" ((PVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "`"))))
 (DTypeSig true "isSpace" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isSpace" ((PVar "c")) (EBinOp "||" (EApp (EVar "isSp") (EVar "c")) (EApp (EVar "isTab") (EVar "c"))))
+(DTypeSig true "isControlChar" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "isControlChar" ((PVar "c")) (EBinOp "||" (EBinOp "<" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 32))) (EBinOp "==" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 127)))))
 (DTypeSig true "isDigit" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isDigit" ((PVar "c")) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9")))))
 (DTypeSig true "isLower" (TyFun (TyCon "Char") (TyCon "Bool")))

@@ -2278,24 +2278,50 @@ test "fetch: a symlinked source file is looked for in the directory it is writte
 subdirTree : String -> String -> <Exec, IO> Result String Unit
 subdirTree dir yText = do
   _ <- putFiles "\{dir}/proj" [
-    ("medaka.toml", "[package]\nname = \"p\"\n"),
-    ("x.mdk", "export\nv : Int\nv = 1\n"),
+    ("medaka.toml", """
+      [package]
+      name = "p"
+      """),
+    ("x.mdk", """
+      export
+      v : Int
+      v = 1
+      """),
     ("y.mdk", yText),
   ]
   _ <- putFiles "\{dir}/proj/sub/deeper" []
   putFiles "\{dir}/proj/sub" [
     (
       "x.mdk",
-      "import y.{w}\n\nexport\nv : Int\nv = 2\n\nmain = println \"w=\\{w} v=\\{v}\"\n",
+      """
+        import y.{w}
+
+        export
+        v : Int
+        v = 2
+
+        main = println "w=\\{w} v=\\{v}"
+        """,
     ),
     (
       "x_test.mdk",
-      "import test.{expectEqual}\nimport y.{w}\n\ntest \"w\" = expectEqual 1 w\n",
+      """
+        import test.{expectEqual}
+        import y.{w}
+
+        test "w" = expectEqual 1 w
+        """,
     ),
   ]
 
 goodY : String
-goodY = "import x.{v}\n\nexport\nw : Int\nw = v\n"
+goodY = """
+  import x.{v}
+
+  export
+  w : Int
+  w = v
+  """
 
 -- The exit code and output of `medaka [args]` started in [cwd]; a code other
 -- than 0 fails the row, saying [shown].
@@ -2375,7 +2401,11 @@ test "project root: medaka test of a test file named from a directory below its 
 -- A fault in the root's `y.mdk` is spelled as the loader reached it: `..` from
 -- the subdirectory, `../..` from the one below.
 test "project root: a fault in a module of the project root keeps the spelling it was reached by" = withScratchDir
-  (dir => needs (subdirTree dir "export\nw : Int\nw = \"s\"\n") (_ =>
+  (dir => needs (subdirTree dir """
+    export
+    w : Int
+    w = "s"
+    """) (_ =>
     let sub = "\{dir}/proj/sub"
     expectAll [
       labelFail "below" (spellsFault sub "x.mdk" "\nerror: ../y.mdk:3:4"),
@@ -2399,8 +2429,16 @@ spellsFault cwd entry needle = match runFrom cwd [] ["check", entry]
 -- directory is the project.
 test "project root: an entry under no manifest is found without a project" = withScratchDir
   (dir => needs (putFiles "\{dir}/a/b" [
-    ("z.mdk", "export\nzed : Int\nzed = 3\n"),
-    ("x.mdk", "import z.{zed}\n\nmain = println \"\\{zed}\"\n"),
+    ("z.mdk", """
+      export
+      zed : Int
+      zed = 3
+      """),
+    ("x.mdk", """
+      import z.{zed}
+
+      main = println "\\{zed}"
+      """),
   ]) (_ =>
     labelFail
       "run"
@@ -2417,7 +2455,10 @@ test "project root: an entry under no manifest is found without a project" = wit
 -- `sh -c 'cd <cwd> && medaka add …'`.  Every row also reads the manifest back.
 
 appManifest : String
-appManifest = "[package]\nname = \"app\"\n"
+appManifest = """
+  [package]
+  name = "app"
+  """
 
 -- The text of the manifest of the project at [dir]/app.
 appToml : String -> <IO> String
@@ -2627,7 +2668,10 @@ test "add: a package with no manifest, or no name, is refused with the line to w
     needs (commitFiles "\{dir}/plain" [
       ("core.mdk", helloCore "x"),
     ]) (plain => needs (commitFiles "\{dir}/unnamed" [
-      ("medaka.toml", "[package]\nversion = \"1\"\n"),
+      ("medaka.toml", """
+        [package]
+        version = "1"
+        """),
       ("core.mdk", "x\n"),
     ]) (unnamed => needs (writeApp dir []) (_ => expectAll [
       labelFail
@@ -2662,7 +2706,10 @@ test "add: a package with no manifest, or no name, is refused with the line to w
 -- as `check` does, and the manifest is back as it was, byte for byte.
 test "add: a line the graph rejects is taken back" = withScratchDir
   (dir => needs (commitFiles "\{dir}/listpkg" [
-    ("medaka.toml", "[package]\nname = \"list\"\n"),
+    ("medaka.toml", """
+      [package]
+      name = "list"
+      """),
     ("core.mdk", "x\n"),
   ]) (c => needs (writeApp dir []) (_ =>
     addGrades
@@ -2884,7 +2931,10 @@ test "add: a second writer refuses while the first holds the lock, and no line i
     needs (json5At dir "v") (c => needs (writeApp
       dir
       []) (_ => needs (putFiles "\{dir}/other" [
-      ("medaka.toml", "[package]\nname = \"other\"\n"),
+      ("medaka.toml", """
+        [package]
+        name = "other"
+        """),
     ]) (_ => needs (spawnOut "mkdir" [appLock dir]) (_ => thenAll (addGrades
       dir
       "\{dir}/app"
@@ -2913,7 +2963,10 @@ test "add: the lock is given back after a refusal and after a line is taken back
   (dir =>
     let env = fetchEnv "\{dir}/cache"
     needs (json5At dir "v") (_ => needs (commitFiles "\{dir}/listpkg" [
-      ("medaka.toml", "[package]\nname = \"list\"\n"),
+      ("medaka.toml", """
+        [package]
+        name = "list"
+        """),
       ("core.mdk", "x\n"),
     ]) (_ => needs (writeApp dir ["bad = 5\n"]) (_ => thenAll (addGrades
       dir
@@ -2995,7 +3048,10 @@ test "add: a full commit is fetched from the URL written even when the cache hol
 badPackage : String -> <Exec, IO> Result String String
 badPackage dir = do
   _ <- putFiles "\{dir}/badpkg/lst" [
-    ("medaka.toml", "[package]\nname = \"lst\"\n"),
+    ("medaka.toml", """
+      [package]
+      name = "lst"
+      """),
   ]
   commitFiles
     "\{dir}/badpkg"
@@ -3099,7 +3155,10 @@ test "add: the refusal of a package's name shows the name as its manifest wrote 
       i line shown =>
         let repo = "\{dir}/n\{intToString i}"
         needs (commitFiles repo [
-          ("medaka.toml", "[package]\n\{line}\n"),
+          ("medaka.toml", """
+            [package]
+            \{line}
+            """),
           ("core.mdk", helloCore "x"),
         ]) (_ =>
           addGrades

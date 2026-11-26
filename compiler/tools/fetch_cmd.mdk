@@ -28,7 +28,7 @@ import driver.package_graph.{
 }
 import args.{ArgSpec, spec, withStrictDash}
 import list.{partition, reverse, zip}
-import string.{lines, split, stripSuffix, trimAscii}
+import string.{endsWith, lines, split, stripSuffix, trimAscii}
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
 import support.path.{baseOf, dirOf}
 
@@ -217,7 +217,7 @@ peeledPair (name, commit) = match stripSuffix "^{}" name
 
 keepRef : OrdMap String -> (String, String) -> List (String, String)
 keepRef tagged (name, commit) =
-  if isSome (stripSuffix "^{}" name) then
+  if endsWith "^{}" name then
     []
   else
     [(name, optionOr commit (omLookup name tagged))]

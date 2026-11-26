@@ -33,7 +33,8 @@
 -- the decision is a function of what was read and not of the order it was read
 -- in.  Faults are returned as data; the loader words them.
 
-import support.char.{isHexDigit}
+import list.{insertAt, last}
+import support.char.{isControlChar, isHexDigit, isSpace}
 import support.path.{baseOf, cacheRootOf, dirOf}
 import support.ordmap.{
   OrdMap,
@@ -249,6 +250,14 @@ public export data DepEditFault =
   | ReaderFault
   deriving (Eq, Debug)
 
+-- The dependency `setDependencyLine` writes: its name, and its value (a path,
+-- or `git+<url>#<commit>`).  Two records of one type would let the two
+-- strings be swapped unseen.
+public export data NewDep = NewDep {
+  ndName : String,
+  ndValue : String,
+} deriving (Eq, Debug)
+
 -- Writes `key = "value"` into the manifest text [text], the one writer of a
 -- `[dependencies]` line.  The section is the one `scanDeps` opens, and the
 -- reader reads the result as one line for [key] holding [value].  A line of
@@ -256,11 +265,11 @@ public export data DepEditFault =
 -- finds in the manifest's dependency lines refuses the edit, so the editor never
 -- writes into a manifest the reader would reject.
 export
-setDependencyLine : String -> String -> String -> Result DepEditFault DepEdit
-setDependencyLine text key value
-  | not (isName key) = Err BadKey
-  | badValue value = Err BadValue
-  | otherwise = editDependency text key value
+setDependencyLine : String -> NewDep -> Result DepEditFault DepEdit
+setDependencyLine text dep
+  | not (isName dep.ndName) = Err BadKey
+  | badValue dep.ndValue = Err BadValue
+  | otherwise = editDependency text dep.ndName dep.ndValue
 
 -- Whether [value] cannot be held between the quotes of a line: it has a `"`, a
 -- backslash or a control character.
@@ -269,7 +278,7 @@ badValue : String -> Bool
 badValue value =
   Str.contains "\"" value
     || Str.contains "\\" value
-    || any (c => charCode c < 32 || charCode c == 127) (Str.toChars value)
+    || any isControlChar (Str.toChars value)
 
 editDependency : String -> String -> String -> Result DepEditFault DepEdit
 editDependency text key value =
@@ -358,6 +367,8 @@ insertDependency bom body deps key value =
     Some h => insertInSection bom body deps h line
     None => newSection bom body line
 
+-- [after] is a line of the text (the section's header or its last dependency
+-- line), so `insertAt` never runs past the end, where it would append.
 insertInSection : String -> String -> List DepLine -> Int -> String -> DepEdit
 insertInSection bom body deps h line =
   let eol = eolOf body
@@ -368,8 +379,7 @@ insertInSection bom body deps h line =
     if after == length ls && not (endsNl body) then body ++ eol else body
   DepEdit {
     deText =
-      bom
-        ++ joinWith "\n" (insertAfter after (line ++ crOf eol) (splitNl whole)),
+      bom ++ joinWith "\n" (insertAt after (line ++ crOf eol) (splitNl whole)),
     deLine = after + 1,
     deChange = Added,
   }
@@ -405,34 +415,25 @@ isDepsHeader code = match headerOf code
   _ => False
 
 -- The 1-based number of the first line after [h] whose code opens a section,
--- or 0 when none does.
-nextHeaderAfter : Int -> List String -> Int
+-- if there is one.
+nextHeaderAfter : Int -> List String -> Option Int
 nextHeaderAfter h ls = go 1 ls
   where
-    go _ [] = 0
+    go _ [] = None
     go n (l :: rest) =
-      if n > h && startsWith "[" (codeOf l) then n else go (n + 1) rest
+      if n > h && startsWith "[" (codeOf l) then Some n else go (n + 1) rest
 
 -- The line of the last dependency line of the section that opens at [h] and
--- ends before [stop] (0: it does not end), or [h] when the section has none.
-lastKeyLine : Int -> Int -> List DepLine -> Int
-lastKeyLine h stop deps = go h deps
-  where
-    go acc [] = acc
-    go acc (d :: rest) =
-      go
-        (if d.dlLine > h && (stop == 0 || d.dlLine < stop) then
-          d.dlLine
-        else
-          acc)
-        rest
+-- ends before [stop] (`None`: it does not end), or [h] when the section has
+-- none.
+lastKeyLine : Int -> Option Int -> List DepLine -> Int
+lastKeyLine h stop deps =
+  deps |> filter (inSection h stop) |> map (d => d.dlLine) |> last |> optionOr h
 
--- [ls] with [new] after its 1-based line [k].
-insertAfter : Int -> String -> List String -> List String
-insertAfter k new ls = go 1 ls
-  where
-    go _ [] = []
-    go i (l :: rest) = if i == k then l :: new :: rest else l :: go (i + 1) rest
+-- Whether [d] lies after the header at [h] and before [stop], if there is one.
+inSection : Int -> Option Int -> DepLine -> Bool
+inSection h (Some s) d = d.dlLine > h && d.dlLine < s
+inSection h None d = d.dlLine > h
 
 -- [ls] with its 1-based line [n] replaced by [f] applied to that line.
 mapLine : Int -> (String -> String) -> List String -> List String
@@ -469,13 +470,10 @@ leadingBlanks s = go 0
   where
     cs = Str.toChars s
     go i =
-      if i < arrayLength cs && isBlankChar (arrayGetUnsafe i cs) then
+      if i < arrayLength cs && isSpace (arrayGetUnsafe i cs) then
         go (i + 1)
       else
         i
-
-isBlankChar : Char -> Bool
-isBlankChar c = c == ' ' || c == '\t'
 
 -- The value token at the start of [s], as `depValue` reads it: a double-quoted
 -- string through its closing quote, or else the text up to a `#`, trimmed.
@@ -498,7 +496,7 @@ crOf : String -> String
 crOf eol = if eol == "\r\n" then "\r" else ""
 
 endsNl : String -> Bool
-endsNl s = isSome (Str.stripSuffix "\n" s)
+endsNl s = Str.endsWith "\n" s
 
 -- Where a manifest line is: before any header, in `[dependencies]`, or in
 -- another section.  A key `dependencies` before any header is the top-level

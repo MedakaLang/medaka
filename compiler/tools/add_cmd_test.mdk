@@ -4,7 +4,7 @@
 -- remote's advertised refs, which are plain data here.  What `add` writes to
 -- a manifest and the `git` it runs are `test/cross_project_deps_test.mdk`'s.
 
-import test.{Expectation(..), expectEach, expectEqual, expectTrue}
+import test.{expectEach, expectEqual, expectErrContains, expectTrue}
 import string.{contains}
 import tools.add_cmd.{resolveRef, splitArg, unusable}
 
@@ -49,37 +49,99 @@ test "the ref is what follows the last `@` after the authority" = expectEach [
 
 test "an argument that git could read as an option, or that is no transport, is refused" = expectEach
   [
-    ("dash url", expectTrue (isErr (splitArg "-x"))),
-    ("dash after git+", expectTrue (isErr (splitArg "git+-x"))),
-    ("upload-pack", expectTrue (isErr (splitArg "--upload-pack=x"))),
-    ("dash ref", expectTrue (isErr (splitArg "\{url}@-x"))),
-    ("empty ref", expectTrue (isErr (splitArg "\{url}@"))),
-    ("hash", expectTrue (isErr (splitArg "\{url}#\{sha1}"))),
-    ("ext", expectTrue (isErr (splitArg "ext::sh -c x"))),
-    ("http", expectTrue (isErr (splitArg "http://h.invalid/x"))),
-    ("bare path", expectTrue (isErr (splitArg "/r/p"))),
-    ("empty", expectTrue (isErr (splitArg ""))),
+    (
+      "dash url",
+      expectErrContains "`-x` starts with `-`: a repository URL" (splitArg "-x"),
+    ),
+    (
+      "dash after git+",
+      expectErrContains
+        "`-x` is not an https://, ssh:// or file:// URL"
+        (splitArg "git+-x"),
+    ),
+    (
+      "upload-pack",
+      expectErrContains
+        "`--upload-pack=x` starts with `-`"
+        (splitArg "--upload-pack=x"),
+    ),
+    (
+      "dash ref",
+      expectErrContains
+        "the ref `-x` starts with `-`: a ref is never an option"
+        (splitArg "\{url}@-x"),
+    ),
+    (
+      "empty ref",
+      expectErrContains "an empty ref after `@`" (splitArg "\{url}@"),
+    ),
+    (
+      "hash",
+      expectErrContains "a `#` in the argument" (splitArg "\{url}#\{sha1}"),
+    ),
+    (
+      "ext",
+      expectErrContains
+        "`ext::sh -c x` is not an https://, ssh:// or file:// URL"
+        (splitArg "ext::sh -c x"),
+    ),
+    (
+      "http",
+      expectErrContains
+        "`http://h.invalid/x` is not an https://, ssh:// or file:// URL"
+        (splitArg "http://h.invalid/x"),
+    ),
+    (
+      "bare path",
+      expectErrContains
+        "`/r/p` is not an https://, ssh:// or file:// URL"
+        (splitArg "/r/p"),
+    ),
+    (
+      "empty",
+      expectErrContains
+        "`` is not an https://, ssh:// or file:// URL"
+        (splitArg ""),
+    ),
   ]
 
 test "a URL or ref the manifest could not hold is refused before any git runs" = expectEach
   [
-    ("quote in the URL", expectTrue (isErr (splitArg "file:///r/q\"uote"))),
+    (
+      "quote in the URL",
+      expectErrContains
+        "the URL cannot be written in a manifest line"
+        (splitArg "file:///r/q\"uote"),
+    ),
     (
       "backslash in the URL",
-      expectTrue (isErr (splitArg "file:///r/back\\slash")),
+      expectErrContains
+        "the URL cannot be written in a manifest line"
+        (splitArg "file:///r/back\\slash"),
     ),
     (
       "trailing newline in the URL",
-      expectTrue (isErr (splitArg "file:///r/pkg\n")),
+      expectErrContains
+        "the URL cannot be written in a manifest line"
+        (splitArg "file:///r/pkg\n"),
     ),
     (
       "control character in the URL",
-      expectTrue (isErr (splitArg "file:///r/p\tkg")),
+      expectErrContains
+        "the URL cannot be written in a manifest line"
+        (splitArg "file:///r/p\tkg"),
     ),
-    ("quote in the ref", expectTrue (isErr (splitArg "\{url}@v\"1"))),
+    (
+      "quote in the ref",
+      expectErrContains
+        "the ref cannot be written in a manifest line"
+        (splitArg "\{url}@v\"1"),
+    ),
     (
       "trailing newline in the ref",
-      expectTrue (isErr (splitArg "\{url}@v1\n")),
+      expectErrContains
+        "the ref cannot be written in a manifest line"
+        (splitArg "\{url}@v1\n"),
     ),
     ("a plain URL and ref", expectTrue (isOk (splitArg "\{url}@v1"))),
   ]
@@ -126,16 +188,26 @@ test "a ref is HEAD, exactly a branch or exactly a tag, never a tail match" = ex
       expectEqual (Ok sha1) (resolveRef url "feature/v1" refs),
     ),
     ("tag", expectEqual (Ok sha2) (resolveRef url "v2" refs)),
-    ("tail match", expectTrue (isErr (resolveRef url "v1" refs))),
+    (
+      "tail match",
+      expectErrContains
+        "`v1` is not HEAD, a branch (refs/heads/v1) or a tag (refs/tags/v1)"
+        (resolveRef url "v1" refs),
+    ),
     (
       "a branch and a tag at one commit",
       expectEqual (Ok sha1) (resolveRef url "same" refs),
     ),
     (
       "a branch and a tag at two",
-      expectTrue (isErr (resolveRef url "both" refs)),
+      expectErrContains "`both` is both a branch" (resolveRef url "both" refs),
     ),
-    ("a short hex", expectTrue (isErr (resolveRef url "3a2f9c1" refs))),
+    (
+      "a short hex",
+      expectErrContains
+        "`3a2f9c1` names no branch or tag"
+        (resolveRef url "3a2f9c1" refs),
+    ),
     (
       "a full branch name",
       expectEqual (Ok sha2) (resolveRef url "refs/heads/main" refs),
@@ -155,23 +227,32 @@ test "a ref is HEAD, exactly a branch or exactly a tag, never a tail match" = ex
     ),
     (
       "a full tag name never matches by its tail",
-      expectTrue
-        (isErr
-          (resolveRef url "refs/tags/x" [("refs/heads/refs/tags/x", sha1)])),
+      expectErrContains
+        "`refs/tags/x` names no ref of"
+        (resolveRef url "refs/tags/x" [("refs/heads/refs/tags/x", sha1)]),
     ),
     (
       "a full name that is no ref",
-      expectTrue (isErr (resolveRef url "refs/heads/nope" refs)),
+      expectErrContains
+        "`refs/heads/nope` names no ref of"
+        (resolveRef url "refs/heads/nope" refs),
     ),
     (
       "a full name is not looked for as a short name",
-      expectTrue (isErr (resolveRef url "refs/heads/v2" refs)),
+      expectErrContains
+        "`refs/heads/v2` names no ref of"
+        (resolveRef url "refs/heads/v2" refs),
     ),
     (
       "another full ref is a short name",
-      expectTrue (isErr (resolveRef url "refs/remotes/o/main" refs)),
+      expectErrContains
+        "`refs/remotes/o/main` is not HEAD, a branch (refs/heads/refs/remotes/o/main)"
+        (resolveRef url "refs/remotes/o/main" refs),
     ),
-    ("no HEAD", expectTrue (isErr (resolveRef url "HEAD" []))),
+    (
+      "no HEAD",
+      expectErrContains "advertises no HEAD" (resolveRef url "HEAD" []),
+    ),
   ]
 
 test "a branch and a tag of one name at two commits are both named" =

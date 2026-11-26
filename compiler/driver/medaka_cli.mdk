@@ -3369,12 +3369,11 @@ reportSupervisedTrees stdlibDir rtPath corePath = match (
 -- print Markdown to stdout.  Prelude sources (runtime.mdk/core.mdk) come from
 -- MEDAKA_ROOT for scheme inference, exactly as check/run/test do.
 --
--- S-doc-library-mode adds a second mode, gated on `--out DIR`: one or more
--- module positionals become a small generated library — a page per module
--- (`DIR/<module>.md`), an index (`DIR/index.md`), and a machine-readable
--- inventory (`DIR/inventory.json`, #2306 step 1's artifact). Both modes read
--- the SAME `docArgSpec` value (S-5's `withStrictDash (spec "doc" [...])`
--- shape), so the roster/help/rejection can never drift apart.
+-- A second mode is gated on `--out DIR`: one or more module positionals become
+-- a small generated library — a page per module (`DIR/<module>.md`), an index
+-- (`DIR/index.md`), and a machine-readable inventory (`DIR/inventory.json`).
+-- Both modes read the same `docArgSpec` (of `tools/doc.mdk`), so the
+-- roster/help/rejection can never drift apart.
 runDocCmd : List String -> <IO> Unit
 runDocCmd argv =
   -- An unknown token must never pass through as the target, and
@@ -4486,9 +4485,10 @@ replUsageLine = stringConcat [
 -- #657: discarding argv (`runReplCmd _ = ...`) lets `--help`/`-h`/any
 -- bogus arg fall silently into the interactive read loop — which blocks on
 -- stdin forever if stdin is an open terminal, the same shape as the bug
--- fixed in runLspCmd (#321), runMcpCmd (#299), and runNewCmd (#582). Blocking
--- on stdin with NO args is correct (that's the actual REPL); only an
--- explicit/unknown arg needs handling before the loop starts.
+-- fixed in runLspCmd (#321), runMcpCmd (#299), and runNewCmd
+-- (`tools/new_cmd.mdk`). Blocking on stdin with NO args is correct (that's the
+-- actual REPL); only an explicit/unknown arg needs handling before the loop
+-- starts.
 runReplCmd : List String -> <IO> Unit
 runReplCmd [] =
   carryTargetProfile None (canonicalizePath "." ++ "/repl")
@@ -4546,7 +4546,7 @@ lspUsageLine = stringConcat [
 -- handling before the server starts. Structurally mirrors runMcpCmd (#299,
 -- same file) since lsp — like mcp — takes no positional arguments in normal
 -- use; the rejection wording is the shared C2 one (`unknownFlagMessage`), as
--- runNewCmd's now is too.
+-- `runNewCmd` (`tools/new_cmd.mdk`) is too.
 runLspCmd : List String -> <IO> Unit
 runLspCmd [] = runLspServerFromEnv ()
 runLspCmd ("--help" :: _) =
