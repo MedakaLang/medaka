@@ -168,9 +168,11 @@ suites = [
   -- two vehicles named in the header reaches this module, so without this
   -- row nothing would run them.
   ("base32", (28, EvalAndNative)),
-  ("base64", (21, EvalAndNative)),
-  ("bytebuilder", (69, EvalAndNative)),
-  ("byteparser", (33, EvalAndNative)),
+  ("base64", (27, EvalAndNative)),
+  ("base64_test", (12, EvalAndNative)),
+  ("bytebuilder", (82, EvalAndNative)),
+  ("byteparser", (51, EvalAndNative)),
+  ("byteparser_test", (19, EvalAndNative)),
   -- The `Bytes` surface, including the out-of-range pairing (`get` answers
   -- `None` where `b[i]` panics). Staying out of the COMPILER's import
   -- closure is what keeps this module free of a seed re-mint, and neither
@@ -477,13 +479,19 @@ test "stdlib/process_async_test.mdk executed >= 12 assertions" =
 
 test "stdlib/base32.mdk executed >= 28 assertions" = floorExpectation "base32"
 
-test "stdlib/base64.mdk executed >= 21 assertions" = floorExpectation "base64"
+test "stdlib/base64.mdk executed >= 27 assertions" = floorExpectation "base64"
 
-test "stdlib/bytebuilder.mdk executed >= 69 assertions" =
+test "stdlib/base64_test.mdk executed >= 12 assertions" =
+  floorExpectation "base64_test"
+
+test "stdlib/bytebuilder.mdk executed >= 82 assertions" =
   floorExpectation "bytebuilder"
 
-test "stdlib/byteparser.mdk executed >= 33 assertions" =
+test "stdlib/byteparser.mdk executed >= 51 assertions" =
   floorExpectation "byteparser"
+
+test "stdlib/byteparser_test.mdk executed >= 19 assertions" =
+  floorExpectation "byteparser_test"
 
 test "stdlib/bytes.mdk executed >= 87 assertions" = floorExpectation "bytes"
 

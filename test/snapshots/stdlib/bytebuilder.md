@@ -1,5 +1,5 @@
 # META
-source_lines=527
+source_lines=544
 stages=DESUGAR,MARK
 # SOURCE
 {- | A buffer for building byte arrays.
@@ -183,6 +183,23 @@ emitU64BE : U64 -> Builder -> Unit
 emitU64BE v buf =
   emitU32BE (U32.truncateU64 (U64.shiftRight v 32)) buf
   emitU32BE (U32.truncateU64 v) buf
+
+{- | Appends a `U64` as an unsigned LEB128 varint: seven bits per byte, least
+   significant group first, with `0x80` set on every byte but the last. The
+   encoding is the shortest one, one to ten bytes, and every `U64` has one.
+   The inverse of `byteparser.uvarint`.
+
+   > let buf = newBuilder () in let _ = emitUvarint 300 buf in debug (buildBytes buf)
+   "Bytes \"ac02\""
+   > let buf = newBuilder () in let _ = emitUvarint 0 buf in debug (buildBytes buf)
+   "Bytes \"00\"" -}
+export
+emitUvarint : U64 -> Builder -> Unit
+emitUvarint v buf
+  | v < 128 = emitU8 (U8.truncateU64 v) buf
+  | otherwise =
+    emitU8 (U8.truncateU64 (U64.bitOr (U64.bitAnd v 127) 128)) buf
+    emitUvarint (U64.shiftRight v 7) buf
 
 -- | Appends a `U16` as two bytes, least significant byte first. The inverse
 -- of `byteparser.leU16`.
@@ -564,6 +581,8 @@ prop "emitU16BE reversed bytes, leU16 agrees with beU16" (v : Int) =
 (DFunDef false "emitU32BE" ((PVar "v") (PVar "buf")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "U32.toInt") (EVar "v"))) (DoExpr (EApp (EApp (EVar "emitLowByte") (EApp (EApp (EVar "shiftRight") (EVar "n")) (ELit (LInt 24)))) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "emitLowByte") (EApp (EApp (EVar "shiftRight") (EVar "n")) (ELit (LInt 16)))) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "emitLowByte") (EApp (EApp (EVar "shiftRight") (EVar "n")) (ELit (LInt 8)))) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "emitLowByte") (EVar "n")) (EVar "buf")))))
 (DTypeSig true "emitU64BE" (TyFun (TyCon "U64") (TyFun (TyCon "Builder") (TyCon "Unit"))))
 (DFunDef false "emitU64BE" ((PVar "v") (PVar "buf")) (EBlock (DoExpr (EApp (EApp (EVar "emitU32BE") (EApp (EVar "U32.truncateU64") (EApp (EApp (EVar "U64.shiftRight") (EVar "v")) (ELit (LInt 32))))) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "emitU32BE") (EApp (EVar "U32.truncateU64") (EVar "v"))) (EVar "buf")))))
+(DTypeSig true "emitUvarint" (TyFun (TyCon "U64") (TyFun (TyCon "Builder") (TyCon "Unit"))))
+(DFunDef false "emitUvarint" ((PVar "v") (PVar "buf")) (EIf (EBinOp "<" (EVar "v") (ELit (LInt 128))) (EApp (EApp (EVar "emitU8") (EApp (EVar "U8.truncateU64") (EVar "v"))) (EVar "buf")) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EVar "emitU8") (EApp (EVar "U8.truncateU64") (EApp (EApp (EVar "U64.bitOr") (EApp (EApp (EVar "U64.bitAnd") (EVar "v")) (ELit (LInt 127)))) (ELit (LInt 128))))) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "emitUvarint") (EApp (EApp (EVar "U64.shiftRight") (EVar "v")) (ELit (LInt 7)))) (EVar "buf")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "emitU16LE" (TyFun (TyCon "U16") (TyFun (TyCon "Builder") (TyCon "Unit"))))
 (DFunDef false "emitU16LE" ((PVar "v") (PVar "buf")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "U16.toInt") (EVar "v"))) (DoExpr (EApp (EApp (EVar "emitLowByte") (EVar "n")) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "emitLowByte") (EApp (EApp (EVar "shiftRight") (EVar "n")) (ELit (LInt 8)))) (EVar "buf")))))
 (DTypeSig true "emitU24LE" (TyFun (TyCon "Int") (TyFun (TyCon "Builder") (TyCon "Unit"))))
@@ -627,6 +646,8 @@ prop "emitU16BE reversed bytes, leU16 agrees with beU16" (v : Int) =
 (DFunDef false "emitU32BE" ((PVar "v") (PVar "buf")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "U32.toInt") (EVar "v"))) (DoExpr (EApp (EApp (EVar "emitLowByte") (EApp (EApp (EVar "shiftRight") (EVar "n")) (ELit (LInt 24)))) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "emitLowByte") (EApp (EApp (EVar "shiftRight") (EVar "n")) (ELit (LInt 16)))) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "emitLowByte") (EApp (EApp (EVar "shiftRight") (EVar "n")) (ELit (LInt 8)))) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "emitLowByte") (EVar "n")) (EVar "buf")))))
 (DTypeSig true "emitU64BE" (TyFun (TyCon "U64") (TyFun (TyCon "Builder") (TyCon "Unit"))))
 (DFunDef false "emitU64BE" ((PVar "v") (PVar "buf")) (EBlock (DoExpr (EApp (EApp (EVar "emitU32BE") (EApp (EVar "U32.truncateU64") (EApp (EApp (EVar "U64.shiftRight") (EVar "v")) (ELit (LInt 32))))) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "emitU32BE") (EApp (EVar "U32.truncateU64") (EVar "v"))) (EVar "buf")))))
+(DTypeSig true "emitUvarint" (TyFun (TyCon "U64") (TyFun (TyCon "Builder") (TyCon "Unit"))))
+(DFunDef false "emitUvarint" ((PVar "v") (PVar "buf")) (EIf (EBinOp "<" (EVar "v") (ELit (LInt 128))) (EApp (EApp (EVar "emitU8") (EApp (EVar "U8.truncateU64") (EVar "v"))) (EVar "buf")) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EVar "emitU8") (EApp (EVar "U8.truncateU64") (EApp (EApp (EVar "U64.bitOr") (EApp (EApp (EVar "U64.bitAnd") (EVar "v")) (ELit (LInt 127)))) (ELit (LInt 128))))) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "emitUvarint") (EApp (EApp (EVar "U64.shiftRight") (EVar "v")) (ELit (LInt 7)))) (EVar "buf")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "emitU16LE" (TyFun (TyCon "U16") (TyFun (TyCon "Builder") (TyCon "Unit"))))
 (DFunDef false "emitU16LE" ((PVar "v") (PVar "buf")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "U16.toInt") (EVar "v"))) (DoExpr (EApp (EApp (EVar "emitLowByte") (EVar "n")) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "emitLowByte") (EApp (EApp (EVar "shiftRight") (EVar "n")) (ELit (LInt 8)))) (EVar "buf")))))
 (DTypeSig true "emitU24LE" (TyFun (TyCon "Int") (TyFun (TyCon "Builder") (TyCon "Unit"))))
