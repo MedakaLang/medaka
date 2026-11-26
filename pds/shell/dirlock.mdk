@@ -57,7 +57,7 @@
 
 import io.{writeFilePrivate}
 import string.{contains, stripPrefix, toInt, trim}
-import time.{Duration, millis, now, sleep}
+import time.{Duration, millis, nowEpochMillis, sleep}
 import shell.datadir.{DataDir(..)}
 
 {- | The lock this process holds: proof that `acquireDataLock` returned, the
@@ -119,9 +119,6 @@ ownerName = "owner"
 ownerPath : (dir : String @FileWrite*) -> Int -> String @dir
 ownerPath dir n = "\{dir}.lock/\{generationPrefix}\{intToString n}/\{ownerName}"
 
-nowMillis : Unit -> <Clock> Int
-nowMillis u = floatToInt (now u * 1000.0)
-
 -- The heartbeat is written and NOT `fsync`ed, unlike every other write this
 -- server makes. It is liveness and not durability: a beat that survived a
 -- power cut would be a beat on behalf of a process the power cut killed.
@@ -129,7 +126,9 @@ writeBeat : (dir : String @FileWrite*) ->
   Int ->
   <Clock, FileWrite dir> Result String Unit
 writeBeat dir n =
-  match writeFilePrivate (ownerPath dir n) "\{intToString (nowMillis ())}\n"
+  match (writeFilePrivate
+    (ownerPath dir n)
+    "\{intToString (nowEpochMillis ())}\n")
     Ok () => Ok ()
     Err message => Err (beatFailedMessage dir n message)
 
@@ -381,7 +380,7 @@ requireDataLock lock = match holdDataLock lock
 
 heldMessage : (dir : String @FileRead*) -> Int -> <Clock, FileRead dir> String
 heldMessage dir n =
-  "data directory \{dir} is already locked by a running server (\{generationPath dir n}, last heartbeat \{beatAge (ownerText dir n) (nowMillis ())}). Two servers over one data directory delete each other's staged writes, so this run refuses before reading or writing anything beneath it. Stop the running server, or pass --force-lock if you are certain it is gone."
+  "data directory \{dir} is already locked by a running server (\{generationPath dir n}, last heartbeat \{beatAge (ownerText dir n) (nowEpochMillis ())}). Two servers over one data directory delete each other's staged writes, so this run refuses before reading or writing anything beneath it. Stop the running server, or pass --force-lock if you are certain it is gone."
 
 cannotCreateMessage : String -> String -> String
 cannotCreateMessage dir message =
