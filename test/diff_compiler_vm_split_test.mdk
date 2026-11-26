@@ -15,7 +15,11 @@
 -- scratch directory) and ONE host, and runs the vm_split_fixtures programs and
 -- test/llvm_fixtures_typed against them with `vm_split_main package`: stdout
 -- and exit code must equal the whole-native build's. test/vm_package_gaps.txt
--- is its ledger. It also holds the refusals a package run must produce.
+-- is its ledger. It also holds the refusals a package run must produce, and the
+-- programs `medaka build`, `medaka run --engine vm` and the harness all refuse
+-- (class `rejected-by-build`), each with the one diagnostic. Its `run` arms run
+-- `medaka run --engine vm` under `MEDAKA_VM_LINK=require` on the same programs
+-- and compare with the same references.
 import test_process.{
   underRoot, boundedVerb, boundedVerbSeconds, medakaBin, withScratchDir
 }
@@ -296,7 +300,8 @@ typedFixturePrefix : String
 typedFixturePrefix = "llvm_fixtures_typed/"
 
 -- The class of a typed fixture `medaka build` refuses: it has no reference to
--- compare with, so it is not run against the package.
+-- compare with, so it is not run against the package. `medaka run` and the
+-- harness refuse it with the same diagnostic, which the arm asserts.
 rejectedByBuild : String
 rejectedByBuild = "rejected-by-build"
 
@@ -531,21 +536,72 @@ typedOutcome built name = do
   _ <- sameRun run.programOutput run.programStatus golden 0
   Ok run
 
--- Ok when `medaka build` refuses the typed program [name].
-buildRefuses : String ->
+-- The message of the first diagnostic in [text] (`error: <file>:<line>:<col>:
+-- <message>`), the location dropped.
+diagnosticOf : String -> Option String
+diagnosticOf text = do
+  line <- find (contains "error: ") (lines text)
+  at <- indexOf "error: " line
+  let rest = drop (at + 7) line
+  place <- indexOf ": " rest
+  Some (drop (place + 2) rest)
+
+-- The diagnostic of a refusal, or why [text] holds none.
+refusalOf : String -> String -> Result String String
+refusalOf who text =
+  toResult
+    "\{who} refused without a diagnostic: \{debug (trim text)}"
+    (diagnosticOf text)
+
+-- The diagnostic `medaka build` refuses the program [entry] with.
+buildRefusal : String ->
   String ->
-  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Unit
-buildRefuses scratch name = do
-  (status, _, err) <- boundedVerbSeconds 300 (medakaBin ()) [
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String String
+buildRefusal scratch entry = do
+  (code, _, err) <- boundedVerbSeconds 300 (medakaBin ()) [
     "build",
-    "\{typedFixtureRoot ()}/\{name}.mdk",
+    entry,
     "-o",
     scratch,
   ]
-  if status /= 0 && contains "error:" err then
+  _ <- if code /= 0 then Ok () else Err "medaka build accepted it"
+  refusalOf "medaka build" err
+
+-- The diagnostic `medaka run --engine vm` refuses the program [entry] with.
+runRefusal : String ->
+  String ->
+  <Exec, IO, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String String
+runRefusal scratch entry = do
+  run <- runCaptured [] "require" "\{scratch}.report" entry []
+  _ <- if run.runCode /= 0 then Ok () else Err "medaka run accepted it (exit 0)"
+  refusalOf "medaka run" run.runErr
+
+-- The diagnostic the harness refuses the program [entry] with.
+harnessRefusal : BuiltPackage ->
+  String ->
+  <Exec, Env "MEDAKA_ROOT"> Result String String
+harnessRefusal built entry =
+  match packageOutput built.interfacePath built.nativePath entry []
+    Err reason => refusalOf "the harness" reason
+    Ok run => Err "the harness ran it (exit \{run.programStatus})"
+
+-- Ok when `medaka build`, `medaka run --engine vm` and the harness all refuse
+-- the typed program [name], with one diagnostic message each (the location is
+-- free).
+refusedOnAllSides : BuiltPackage ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Unit
+refusedOnAllSides built scratch name = do
+  let entry = "\{typedFixtureRoot ()}/\{name}.mdk"
+  fromBuild <- buildRefusal scratch entry
+  fromRun <- runRefusal scratch entry
+  fromHarness <- harnessRefusal built entry
+  if fromBuild == fromRun && fromBuild == fromHarness then
     Ok ()
   else
-    Err "built (exit \{status}) or failed without a diagnostic"
+    Err
+      "the diagnostics differ: build \{debug fromBuild}, run \{debug fromRun}, harness \{debug fromHarness}"
 
 -- A passing package run links no library impl or slot frame to bytecode.
 frameProblem : String -> PackageResult -> List String
@@ -592,17 +648,18 @@ floorProblem what floor actual =
   else
     []
 
--- The count line the arm prints: programs, how many passed, how many are
--- ledgered, how many crossed the boundary by a row and by an instance, how
--- many keep a library type in bytecode, and what stayed bytecode.
-packageSummary : Int -> Int -> Int -> List PackageResult -> String
-packageSummary programs passes ledgered runs =
+-- The count line the arm prints: programs, how many passed, how many all three
+-- sides refuse, how many are ledgered, how many crossed the boundary by a row
+-- and by an instance, how many keep a library type in bytecode, and what
+-- stayed bytecode.
+packageSummary : Int -> Int -> Int -> Int -> List PackageResult -> String
+packageSummary programs passes refused ledgered runs =
   let linked = count (r => r.linkedRows > 0) runs
   let instances = count (r => r.instanceKeys > 0) runs
   let libraryTypes = count (r => r.specialised + r.lifted > 0) runs
   let frames = fold (m r => max m r.implFrames) 0 runs
   let synthesized = sum (map (r => r.synthesized) runs)
-  "programs \{programs} / pass \{passes} / ledgered \{ledgered} / linked>=1 \{linked} / instances>=1 \{instances} / library type in bytecode (G2 or G3 >0) \{libraryTypes} / lib-impl-frames max \{frames} / G1 total \{synthesized}"
+  "programs \{programs} / pass \{passes} / refused \{refused} / ledgered \{ledgered} / linked>=1 \{linked} / instances>=1 \{instances} / library type in bytecode (G2 or G3 >0) \{libraryTypes} / lib-impl-frames max \{frames} / G1 total \{synthesized}"
 
 okRuns : List (String, Result String a) -> List a
 okRuns outcomes =
@@ -620,6 +677,22 @@ problemsOf outcomes =
       Err reason => ["\{name}: \{reason}"])
     outcomes
 
+-- The vm_split_fixtures programs the package refuses and `medaka build`
+-- accepts.
+packageRefusals : List String -> <Env "MEDAKA_ROOT", FileRead> List String
+packageRefusals splitNames =
+  filter
+    (name => fileExists "\{splitFixtureRoot ()}/\{name}/package-refusal")
+    splitNames
+
+-- The typed programs of [typedLedger] that `build`, `run` and the harness all
+-- refuse.
+rejectedNames : List (String, String) -> List String
+rejectedNames typedLedger =
+  flatMap
+    ((name, class) => if class == rejectedByBuild then [name] else [])
+    typedLedger
+
 -- Every vm_split_fixtures and typed program against [built], then checked
 -- against the ledger [ledgerText].
 packageCorpusVerdict : String ->
@@ -632,14 +705,8 @@ packageCorpusVerdict dir built ledgerText splitNames typedNames =
   let ledger = parseLedger ledgerText
   let splitLedger = rowsUnder splitFixturePrefix ledger
   let typedLedger = rowsUnder typedFixturePrefix ledger
-  let refusalNames =
-    filter
-      (name => fileExists "\{splitFixtureRoot ()}/\{name}/package-refusal")
-      splitNames
-  let rejected =
-    flatMap
-      ((name, class) => if class == rejectedByBuild then [name] else [])
-      typedLedger
+  let refusalNames = packageRefusals splitNames
+  let rejected = rejectedNames typedLedger
   let splitOutcomes =
     map
       (name =>
@@ -656,7 +723,7 @@ packageCorpusVerdict dir built ledgerText splitNames typedNames =
       (name => (
         name,
         if elem name typedNames then
-          buildRefuses "\{dir}/rejected" name
+          refusedOnAllSides built "\{dir}/rejected-\{name}" name
         else
           Err "ledgered but absent",
       ))
@@ -665,11 +732,13 @@ packageCorpusVerdict dir built ledgerText splitNames typedNames =
   let typedRuns = okRuns typedOutcomes
   let runs = splitRuns ++ typedRuns
   let passes = length runs + count (o => isOk (snd o)) refusals
+  let refused = count (o => isOk (snd o)) rejections
   let summary =
     packageSummary
       (length splitNames + length typedNames)
       passes
-      (length ledger)
+      refused
+      (length ledger - length rejected)
       runs
   println summary
   println
@@ -851,9 +920,7 @@ firstCellDefault : String -> Result String String
 firstCellDefault text = match split " = internal global i64 0" text
   before :: after :: rest =>
     Ok
-      (before
-        ++ " = global i64 0"
-        ++ join " = internal global i64 0" (after :: rest))
+      "\{before} = global i64 0\{join " = internal global i64 0" (after :: rest)}"
   _ => Err "the package has no cell with internal linkage"
 
 -- The linkage check on [built]'s package, and the same check on a copy of it
@@ -928,9 +995,12 @@ rowMutation dir built old new message =
 
 -- # The run arm
 --
--- `medaka run --engine vm` links the package this binary carries, so a trap
--- inside it must print the path `medaka build`'s binary prints, under whatever
--- root the stdlib was read from.
+-- `medaka run --engine vm` links the package this binary carries. Its programs
+-- are the package arm's, run under `MEDAKA_VM_LINK=require` with the
+-- references the harness is held to; a trap inside the package must print the
+-- path `medaka build`'s binary prints, under whatever root the stdlib was read
+-- from; a program the package does not apply to is refused under `require`
+-- and runs the closed object under `auto`.
 
 -- A program of the arm: its name, the directory its `args` file is read from and
 -- its entry module.
@@ -965,20 +1035,31 @@ runtimeIndexSource : String
 runtimeIndexSource =
   "count : List Int -> Int\ncount [] = 0\ncount (_ :: rest) = 1 + count rest\n\nmain =\n  let xs = [1, 2, 3]\n  println (xs.[count xs + 2])\n"
 
--- The exit code and stderr of `medaka run --engine vm` on [entry], with the
--- `env` words [launch] in front and the package policy [policy].
-runStderr : List String ->
+-- What one `medaka run --engine vm` did: its exit code, stdout and stderr, and
+-- the report `MEDAKA_VM_LINK_REPORT` named ("" when none was written).
+data RunCapture = RunCapture {
+  runCode : Int,
+  runOut : String,
+  runErr : String,
+  runReport : String,
+}
+
+-- `medaka run --engine vm` on [entry] with the `env` words [launch] in front,
+-- the package policy [policy] and its report written to the file [report].
+runCaptured : List String ->
+  String ->
   String ->
   String ->
   List String ->
-  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, String)
-runStderr launch policy entry arguments = do
-  (code, _, err) <- boundedVerbSeconds
+  <Exec, IO, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String RunCapture
+runCaptured launch policy report entry arguments = do
+  (code, out, err) <- boundedVerbSeconds
     300
     "env"
     (launch
       ++ [
         "MEDAKA_VM_LINK=\{policy}",
+        "MEDAKA_VM_LINK_REPORT=\{report}",
         medakaBin (),
         "run",
         "--engine",
@@ -986,7 +1067,69 @@ runStderr launch policy entry arguments = do
         entry,
       ]
       ++ arguments)
-  Ok (code, err)
+  text <- if fileExists report then readFile report else Ok ""
+  Ok (RunCapture code out err text)
+
+-- A run report: `path=<linked|closed|refused> linked=<n> instances=<n>
+-- libraryFrames=<n>` and, when the path is not the linked one, ` reason=<why>`.
+data RunReport = RunReport {
+  reportPath : String,
+  reportLinked : Int,
+  reportInstances : Int,
+  reportFrames : Int,
+  reportReason : String,
+}
+
+parseRunReport : String -> Option RunReport
+parseRunReport text = do
+  let fields = words (trim text)
+  path <- find (_ => True) (flatMap pathField fields)
+  let counts = flatMap countField fields
+  linked <- lookup "linked" counts
+  instances <- lookup "instances" counts
+  frames <- lookup "libraryFrames" counts
+  Some (RunReport path linked instances frames (reasonOf (trim text)))
+
+pathField : String -> List String
+pathField word = match stripPrefix "path=" word
+  Some path => [path]
+  None => []
+
+-- What follows ` reason=` in a report line, "" when it has none.
+reasonOf : String -> String
+reasonOf text = match indexOf " reason=" text
+  Some at => drop (at + 8) text
+  None => ""
+
+-- The result of [entry] run against the package in the `medaka` binary under
+-- `require`: the linked path is the only one that passes, so a program that ran
+-- as the closed object, or was refused, is an error. The counts are the
+-- report's; the harness's `G1..G4` have no `run` counterpart and read 0.
+linkedRun : String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String PackageResult
+linkedRun scratch entry arguments = do
+  run <- runCaptured [] "require" "\{scratch}.report" entry arguments
+  report <- toResult
+    "run wrote no report: exit \{run.runCode} stderr \{debug (trim run.runErr)}"
+    (parseRunReport run.runReport)
+  if report.reportPath == "linked" then
+    Ok
+      (PackageResult
+        run.runOut
+        run.runErr
+        run.runCode
+        report.reportLinked
+        report.reportInstances
+        report.reportFrames
+        0
+        0
+        0
+        0)
+  else
+    Err
+      "run took path=\{report.reportPath}: \{report.reportReason} \{debug (trim run.runErr)}"
 
 -- Ok when `run` under each package policy has the stderr and exit code of the
 -- build of the fixture [name], both under the `env` words [launch].
@@ -998,23 +1141,24 @@ runMatchesBuild launch scratch (RunFixture _ dir entry) = do
   arguments <- fixtureArguments dir
   reference <- referenceRunOf launch arguments entry scratch
   _ <- traverse
-    (policy => runAgrees launch policy entry arguments reference)
+    (policy => runAgrees launch scratch policy entry arguments reference)
     ["auto", "require"]
   Ok ()
 
 runAgrees : List String ->
   String ->
   String ->
+  String ->
   List String ->
   (Int, String) ->
-  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Unit
-runAgrees launch policy entry arguments (referenceCode, reference) = do
-  (code, err) <- runStderr launch policy entry arguments
-  if code == referenceCode && trim err == trim reference then
+  <Exec, IO, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Unit
+runAgrees launch scratch policy entry arguments (referenceCode, reference) = do
+  run <- runCaptured launch policy "\{scratch}.\{policy}.report" entry arguments
+  if run.runCode == referenceCode && trim run.runErr == trim reference then
     Ok ()
   else
     Err
-      "\{entry} under \{policy}: exit \{code} stderr \{debug (trim err)}, the build's is exit \{referenceCode} stderr \{debug (trim reference)}"
+      "\{entry} under \{policy}: exit \{run.runCode} stderr \{debug (trim run.runErr)}, the build's is exit \{referenceCode} stderr \{debug (trim reference)}"
 
 -- Every run fixture, under `auto` and `require`, in this tree and in an
 -- identical copy of its stdlib named by `MEDAKA_ROOT`.
@@ -1044,6 +1188,176 @@ runTrapArm dir =
       expectEach
         (map (pair => (fst pair, expectOkThen (_ => pass) (snd pair))) runs)
 
+-- The run of the fixture [name] of vm_split_fixtures against the package in
+-- `medaka`: stdout and exit code equal `expected.out` and `expected.exit`, and a
+-- `pin-stderr` fixture has the build's stderr.
+runFixtureOutcome : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String PackageResult
+runFixtureOutcome scratch name =
+  let dir = "\{splitFixtureRoot ()}/\{name}"
+  do
+    expected <- readFile "\{dir}/expected.out"
+    exitText <- readFile "\{dir}/expected.exit"
+    code <- parseExit exitText
+    arguments <- fixtureArguments dir
+    run <- linkedRun scratch "\{dir}/entry.mdk" arguments
+    _ <- sameRun run.programOutput run.programStatus expected code
+    _ <- stderrPin dir scratch run
+    Ok run
+
+-- The run of the typed program [name] against the package in `medaka`: its
+-- stdout equals the program's `eval.golden` and it exits 0.
+runTypedOutcome : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String PackageResult
+runTypedOutcome scratch name = do
+  golden <- readFile "\{typedFixtureRoot ()}/\{name}.eval.golden"
+  run <- linkedRun scratch "\{typedFixtureRoot ()}/\{name}.mdk" []
+  _ <- sameRun run.programOutput run.programStatus golden 0
+  Ok run
+
+-- The count line of the `run` corpus: the programs it ran, how many reported
+-- `path=linked`, and how many crossed the boundary by a row and by an instance.
+runSummary : Int -> List PackageResult -> String
+runSummary programs runs =
+  let linked = count (r => r.linkedRows > 0) runs
+  let instances = count (r => r.instanceKeys > 0) runs
+  let frames = fold (m r => max m r.implFrames) 0 runs
+  "run: programs \{programs} / path=linked \{length runs} / linked>=1 \{linked} / instances>=1 \{instances} / lib-impl-frames max \{frames}"
+
+-- The package arm's programs through `medaka run --engine vm` under `require`:
+-- every one that runs takes the linked path and has the harness's reference
+-- output; the ledger and the crossing rules are the harness's.
+runCorpusArm : String ->
+  String ->
+  List String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+runCorpusArm dir ledgerText splitNames typedNames =
+  let ledger = parseLedger ledgerText
+  let splitLedger = rowsUnder splitFixturePrefix ledger
+  let typedLedger =
+    filter
+      ((_, class) => class /= rejectedByBuild)
+      (rowsUnder typedFixturePrefix ledger)
+  let refusalNames = packageRefusals splitNames
+  let rejected = rejectedNames (rowsUnder typedFixturePrefix ledger)
+  let splitOutcomes =
+    map
+      (name => (name, runFixtureOutcome "\{dir}/run-corpus-\{name}" name))
+      (filter (name => not (elem name refusalNames)) splitNames)
+  let typedOutcomes =
+    map
+      (name => (name, runTypedOutcome "\{dir}/run-corpus-\{name}" name))
+      (filter (name => not (elem name rejected)) typedNames)
+  let splitRuns = okRuns splitOutcomes
+  let runs = splitRuns ++ okRuns typedOutcomes
+  let summary = runSummary (length splitOutcomes + length typedOutcomes) runs
+  println summary
+  verdictOf
+    summary
+    (corpusProblems crossingProblem splitNames splitLedger splitOutcomes
+      ++ corpusProblems frameProblem typedNames typedLedger typedOutcomes
+      ++ floorProblem
+        "split programs linking a row"
+        linkedFloor
+        (count (r => r.linkedRows > 0) splitRuns)
+      ++ floorProblem
+        "typed programs importing an instance"
+        typedInstanceFloor
+        (count (r => r.instanceKeys > 0) (okRuns typedOutcomes)))
+
+-- The runs of a program the package does not apply to, under `require` and
+-- under `auto`; [launch] sets the environment.
+notApplyingRuns : List String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (RunCapture, RunCapture)
+notApplyingRuns launch scratch entry arguments = do
+  required <- runCaptured
+    launch
+    "require"
+    "\{scratch}.require.report"
+    entry
+    arguments
+  automatic <- runCaptured
+    launch
+    "auto"
+    "\{scratch}.auto.report"
+    entry
+    arguments
+  Ok (required, automatic)
+
+-- What a program the package does not apply to does: under `require` it is
+-- refused with a message naming each of [needles], and under `auto` it runs as
+-- the closed object with the output and exit code [expected] and [code], its
+-- report `path=closed` naming the same reasons.
+notApplyingVerdict : List String ->
+  String ->
+  Int ->
+  (RunCapture, RunCapture) ->
+  Expectation
+notApplyingVerdict needles expected code (required, automatic) = expectAll [
+  expectEqual 1 required.runCode,
+  expectTextContainsAll ("MEDAKA_VM_LINK=require" :: needles) required.runErr,
+  expectTextContainsAll ("path=refused" :: needles) required.runReport,
+  expectEqual (trim expected) (trim automatic.runOut),
+  expectEqual code automatic.runCode,
+  expectTextContainsAll ("path=closed" :: needles) automatic.runReport,
+]
+
+-- A stdlib copy with one module edited: the package's fingerprint is not the
+-- sources', so `run` is refused naming both under `require` and runs the closed
+-- object under `auto`.
+runOtherSources : String -> <Exec, IO, FileRead, FileWrite> Expectation
+runOtherSources dir =
+  let fixture = "\{splitFixtureRoot ()}/port_02"
+  let outcome = do
+    root <- changedRoot dir "run-other-sources-root"
+    expected <- readFile "\{fixture}/expected.out"
+    arguments <- fixtureArguments fixture
+    runs <- notApplyingRuns
+      ["MEDAKA_ROOT=\{root}"]
+      "\{dir}/run-other-sources"
+      "\{fixture}/entry.mdk"
+      arguments
+    Ok (expected, runs)
+  expectOkThen
+    ((expected, runs) =>
+      notApplyingVerdict
+        [
+          "built from other stdlib sources than the program is lowered against: package fingerprint ",
+          ", sources fingerprint ",
+        ]
+        expected
+        0
+        runs)
+    outcome
+
+-- A program module named like a package module (`pkg_module_collision`'s
+-- `csv`): refused under `require`, the closed object under `auto`.
+runModuleCollision : String -> <Exec, IO, FileRead, FileWrite> Expectation
+runModuleCollision dir =
+  let fixture = "\{splitFixtureRoot ()}/pkg_module_collision"
+  let outcome = do
+    expected <- readFile "\{fixture}/expected.out"
+    runs <- notApplyingRuns
+      []
+      "\{dir}/run-module-collision"
+      "\{fixture}/entry.mdk"
+      []
+    Ok (expected, runs)
+  expectOkThen
+    ((expected, runs) =>
+      notApplyingVerdict
+        ["module csv is also a module of the package"]
+        expected
+        0
+        runs)
+    outcome
+
 stringLinesRow : String
 stringLinesRow = "(string lines m737472696e67__lines (fn 1))"
 
@@ -1066,6 +1380,12 @@ packageArmVerdict dir = match (
     ("linkage", linkageArm dir built),
     ("record", recordArm dir built),
     ("run traps", runTrapArm dir),
+    ("run corpus", runCorpusArm dir ledgerText (sort splitNames) typedNames),
+    ("run: another stdlib source", runOtherSources dir),
+    (
+      "run: a program module named like a package module",
+      runModuleCollision dir,
+    ),
     ("another digest", digestMismatch dir built),
     ("other stdlib sources", otherSources dir built),
     (
