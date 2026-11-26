@@ -16,6 +16,7 @@ import test.{expectEqual, expectErr, expectOk}
 import string.{repeat}
 import bytes.{Bytes, fromU8Array}
 import bytes as B
+import lib.jws.{b64uDecode}
 import lib.base58.{base58btcEncode, base58btcDecode, base58btcMaxInputChars}
 import lib.multiformats.{
   uvarintEncode,
@@ -114,6 +115,13 @@ test "uvarint rejects over-long input (>9 bytes, continuation bit set throughout
       (fromU8Array [|
         0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01
       |]))
+
+-- ── JWS segments carry no padding ──────────────────────────────────────────
+
+test "b64uDecode refuses a padded segment even when its length is a multiple of four" =
+  expectEqual
+    (b64uDecode "aGk=")
+    (Err "base64.decode: padding not allowed in unpadded input")
 
 -- ── multibase base58btc ─────────────────────────────────────────────────────
 
