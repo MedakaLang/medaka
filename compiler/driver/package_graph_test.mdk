@@ -946,6 +946,36 @@ test "a dependency line is written, replaced or refused as the edit rules say" =
           (Replaced "'../old'"))
         (setJson5 "[dependencies]\njson5 = '../old'\nparsec = \"../parsec\"\n"),
     ),
+    (
+      "e18 an escaped quote leaves the value's tail, so nothing is written",
+      expectEqual
+        (Err ReaderFault)
+        (setJson5 "[dependencies]\njson5 = \"a\\\"b\" # keep\n"),
+    ),
+    (
+      "e19 text after the quoted value is not a comment",
+      expectEqual
+        (Err ReaderFault)
+        (setJson5 "[dependencies]\njson5 = \"../a\" junk\n"),
+    ),
+    (
+      "e20 text after an unquoted value's comment is part of the comment",
+      expectEqual
+        (edited
+          "[dependencies]\njson5 = \"\{json5Git}\" # a \"b\" c\n"
+          2
+          (Replaced "../a"))
+        (setJson5 "[dependencies]\njson5 = ../a # a \"b\" c\n"),
+    ),
+    (
+      "e21 blanks and a comment after the quoted value stay",
+      expectEqual
+        (edited
+          "[dependencies]\njson5 = \"\{json5Git}\" \t # keep\r\n"
+          2
+          (Replaced "../a"))
+        (setJson5 "[dependencies]\njson5 = \"../a\" \t # keep\r\n"),
+    ),
   ]
 
 -- A manifest drawn from indices: each index is a section header, a comment, a

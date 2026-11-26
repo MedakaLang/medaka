@@ -433,6 +433,9 @@ The key is `billing` because that is the name in `billing`'s own `medaka.toml`.
 `medaka add` takes the name from the package it fetched and has no flag to choose
 another, so the name in your imports is the name the package gives itself. A package
 whose manifest has no name is refused, and the message shows the line to write by hand.
+So is a package whose name is not one import segment (`a.b`, `a-b`), holds a `'`, which
+a TOML key does not allow, or is a reserved word such as `let`; the message shows the
+name as the package wrote it, and you write the line under a name of your own choosing.
 
 To move the dependency, add it again with another ref. `billing` gets a new function and
 a tag:
@@ -497,10 +500,12 @@ medaka fetch: nothing to fetch.
 ```
 
 Only the one line of the manifest changes, and every other byte of the file stays. A
-line that `medaka add` would write and the project would then refuse is not kept: the
-manifest is put back exactly as it was, the fault is printed as `medaka check` prints
-it, and the exit code is 1. A ref that names nothing is refused before anything is
-fetched:
+line that `medaka add` would write and the project would then refuse is not kept: when
+the fault is at the line, or when the project had no fault before and has one now (the
+package's own manifest is refused, or it needs a name at a second source), the manifest
+is put back exactly as it was, the fault is printed as `medaka check` prints it, and the
+exit code is 1. A project that already had a fault keeps the new line and exits 1 while
+the fault stays. A ref that names nothing is refused before anything is fetched:
 
 ```
 $ cd ..
@@ -516,10 +521,22 @@ medaka add: `e57955d` names no branch or tag of file:///home/ada/billing; a comm
 ```
 
 A ref is matched exactly: `v1` is a branch `refs/heads/v1` or a tag `refs/tags/v1`, and
-never the end of some longer name such as `refs/heads/feature/v1`. [The manifest
-schema](../spec/MANIFEST.md) lists every ref `add` accepts, every refusal and what each
-says. `medaka add` never creates a manifest. In a directory with no `medaka.toml` above
-it, it says so and points at `medaka new`.
+never the end of some longer name such as `refs/heads/feature/v1`. The full names work
+too: `@refs/tags/v0.2.0` is exactly that tag, even in a repository that also has a branch
+with that name. A full commit is fetched from the URL you wrote even when the cache
+already holds it, so a mistyped URL is refused here and not on the next machine.
+[The manifest schema](../spec/MANIFEST.md) lists every ref `add` accepts, every refusal
+and what each says. `medaka add` never creates a manifest. In a directory with no
+`medaka.toml` above it, it says so and points at `medaka new`.
+
+While it writes the line, `add` holds a lock, the directory `medaka.toml.lock` beside the
+manifest, so that two `add`s in one project cannot lose each other's line. The second is
+refused and writes nothing; an `add` that was killed leaves the lock, and the message
+says which directory to delete:
+
+```
+medaka add: another medaka add is writing /home/ada/reports/medaka.toml; if none is running, delete /home/ada/reports/medaka.toml.lock
+```
 
 ### Where the copies live
 
