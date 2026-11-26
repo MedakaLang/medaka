@@ -15,8 +15,9 @@
    grade by, the `Entry` they classify, the RSA and EC groups' keys and hash
    name as the suite writes them, the labelled rows with a non-empty guard,
    the small DER builder the signature tests share, the two ECDSA suites'
-   rows, and the public byte patterns they feed the constructors. It imports
-   no verifier; the RSA grading that needs one is `testkit.rsa_grading`. -}
+   rows, the public byte patterns they feed the constructors, and the byte
+   literals the P-256 tests share (`unhex`, `p256RootOfBHex`). It imports no
+   verifier; the RSA grading that needs one is `testkit.rsa_grading`. -}
 import bytes.{Bytes}
 import bytes as B
 import fs.{walkFiles}
@@ -409,6 +410,26 @@ flaggedCount flag entries = count (e => elem flag e.testCase.flags) entries
 export
 zeros : Int -> Bytes
 zeros n = B.fromArrayAssumeByteDomain (arrayMake n 0)
+
+-- | `n` bytes of the value `b`.
+export
+filled : Int -> Int -> Bytes
+filled n b = B.fromArrayAssumeByteDomain (arrayMakeWith n (_ => b))
+
+-- | The bytes a hex literal writes; a string that is not hex is the test's own
+-- bug, which stops.
+export
+unhex : String -> Bytes
+unhex text = resultOrPanic "a hex literal" (decode text)
+
+{- | The hex of `sqrt b` of the curve equation of secp256r1, the y of its point
+   with x zero (the value of a pure-Python computation). It is text, not
+   bytes: a top-level value built by `unhex` is a global whose initialiser
+   the native build cannot order against the modules of `tls`. -}
+export
+p256RootOfBHex : String
+p256RootOfBHex =
+  "66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4"
 
 -- | `n` bytes of the public pattern `(seed + stride * i) % 256`.
 export

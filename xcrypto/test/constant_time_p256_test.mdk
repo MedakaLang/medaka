@@ -36,7 +36,7 @@
    Runs natively: the audit spawns the compiler, clang and valgrind, and the
    interpreter binds no subprocess extern. -}
 import bytes as B
-import hex.{decode, encode}
+import hex.{encode}
 import lib.field_p256.{
   Fe256,
   add,
@@ -68,6 +68,7 @@ import testkit.ct_audit.{Level(..), Probe(..)}
 import testkit.ct_rows.{
   Auditor, mutantAudit, primitiveRowWith, redAudit, stdoutLines
 }
+import testkit.wycheproof.{filled, p256RootOfBHex, unhex, zeros}
 import u64 as U64
 import vartime.ec as E
 import vartime.ec.{Curve(..)}
@@ -95,10 +96,6 @@ withTop seed top =
   B.fromArrayAssumeByteDomain
     (arrayMakeWith 32 (i => if i == 0 then top else fieldPattern seed i))
 
--- | 32 bytes all equal to `byte`.
-filled : Int -> B.Bytes
-filled byte = B.fromArrayAssumeByteDomain (arrayMake 32 byte)
-
 -- | The probe's `out` line for an element.
 outLine : (String, Fe256) -> String
 outLine (label, f) = "out \{label} \{encode (toBytes f)}"
@@ -113,8 +110,8 @@ fieldElements : List (String, Fe256)
 fieldElements =
   let low = fromBytes (withTop 1 0x35)
   let high = fromBytes (withTop 2 0xd3)
-  let full = fromBytes (filled 0xff)
-  let none = fromBytes (filled 0)
+  let full = fromBytes (filled 32 0xff)
+  let none = fromBytes (filled 32 0)
   [
     ("enc.low", low),
     ("enc.high", high),
@@ -136,7 +133,7 @@ fieldElements =
 -- | The verdict bits the probe reports: `isZero` of zero, then of `low`.
 verdictLines : List String
 verdictLines = map bitLine [
-  ("zero.none", isZero (fromBytes (filled 0))),
+  ("zero.none", isZero (fromBytes (filled 32 0))),
   ("zero.low", isZero (fromBytes (withTop 1 0x35))),
 ]
 
@@ -266,14 +263,12 @@ probePeers : List (String, B.Bytes)
 probePeers =
   let g = E.generator P256
   let root =
-    "04"
-      ++ "0000000000000000000000000000000000000000000000000000000000000000"
-      ++ "66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4"
+    B.concat [B.fromArrayAssumeByteDomain [|4|], zeros 32, unhex p256RootOfBHex]
   [
     ("G", E.pointToSec1 g),
     ("2G", E.pointToSec1 (optionOrPanic "p256 peers" (E.add g g))),
     ("-G", E.pointToSec1 (E.negate g)),
-    ("root", resultOrPanic "p256 peers" (decode root)),
+    ("root", root),
   ]
 
 -- | The order `n` of `G` and `n - 1`, as 32 bytes each.

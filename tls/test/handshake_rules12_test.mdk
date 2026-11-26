@@ -23,7 +23,6 @@
    both engines. -}
 import bytes.{Bytes}
 import bytes as B
-import hex.{decode}
 import list.{replicate}
 import string.{contains}
 import test.{
@@ -37,7 +36,7 @@ import test.{
 import x509.lib.certificate.{certificateFromDer}
 import x509.lib.algorithms.{SignatureAlgorithm(..)}
 import x509.testkit.build.{plainCertificateOf}
-import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows, unhex}
 import lib.alert.{AlertDescription(..)}
 import lib.client_hello.{Version(..), clientHelloMessage}
 import xcrypto.lib.key_share.{Group}
@@ -61,6 +60,7 @@ import lib.handshake_rules12.{keyExchangeAlgorithm, keyExchangeRule}
 import lib.messages12.{KeyExchange12(..)}
 import lib.record.{ContentType(..)}
 import testkit.build.{
+  alpnExtension,
   certificateBody12,
   certificateRequestBody12,
   extensionOf,
@@ -92,6 +92,7 @@ import testkit.refusal.{
   junkRecord,
   maxCcs,
   maxCerts,
+  pointFormats,
   reactionOf,
   received,
   refusal,
@@ -104,7 +105,7 @@ import testkit.refusal.{
   withBare,
 }
 import testkit.scripted_peer.{
-  Epoch(..), Peer, Piece, render, renderClear, sealed
+  Epoch(..), Peer, Piece, p256Prime, render, renderClear, sealed
 }
 
 -- # The TLS 1.2 hellos
@@ -116,10 +117,6 @@ newSession = asBytes (replicate 32 0x5a)
 -- | A server random with no downgrade sentinel.
 random12 : Bytes
 random12 = asBytes (replicate 32 0x33)
-
--- | ec_point_formats naming uncompressed alone.
-pointFormats : Bytes
-pointFormats = extensionOf 11 (vectorOf 1 (uint8 0))
 
 -- | The extensions of a TLS 1.2 ServerHello this client accepts.
 required12 : List Bytes
@@ -156,13 +153,6 @@ bareHelloOf random tail =
 -- `tail`: no extension block when `tail` is empty.
 bareHello12 : Bytes -> Bytes
 bareHello12 = bareHelloOf random12
-
--- | An ALPN extension naming `names`.
-alpnOf : List String -> Bytes
-alpnOf names =
-  extensionOf
-    16
-    (vectorOf 2 (B.concat (map (n => vectorOf 1 (B.encodeUtf8 n)) names)))
 
 -- # Running an engine
 
@@ -441,20 +431,20 @@ test "domain: a TLS 1.2 ServerHello is refused for each departure from the offer
         (expectingClear
           UnsupportedExtension
           (== ExtensionNotOffered InServerHello12 16))
-        (alpnOf ["http/1.1"] :: required12),
+        (alpnExtension ["http/1.1"] :: required12),
       waitsRow "accepted: ALPN answering the one name offered" alpn setup [
-        inClear (with12 (alpnOf ["http/1.1"] :: required12)),
+        inClear (with12 (alpnExtension ["http/1.1"] :: required12)),
       ],
       clearRow "ALPN answering a name not offered" peer (expectingClear
         IllegalParameter
         (== OfferMismatch
           (ProtocolNotOffered (B.encodeUtf8 "h2")))) alpn setup [
-        inClear (with12 (alpnOf ["h2"] :: required12)),
+        inClear (with12 (alpnExtension ["h2"] :: required12)),
       ],
       clearRow "ALPN answering two names" peer (expectingClear
         IllegalParameter
         (codec12 (classed IllegalParameter))) alpn setup [
-        inClear (with12 (alpnOf ["http/1.1", "h2"] :: required12)),
+        inClear (with12 (alpnExtension ["http/1.1", "h2"] :: required12)),
       ],
     ])
 
@@ -795,8 +785,8 @@ test "domain: a ServerKeyExchange is refused for a point X25519 refuses, and a s
 pointOf : String -> String -> Bytes
 pointOf x y = B.concat [
   uint8 4,
-  resultOrPanic "a literal" (decode x),
-  resultOrPanic "a literal" (decode y),
+  unhex x,
+  unhex y,
 ]
 
 {- | A point of secp256r1 as an uncompressed share: 2G, the double of the base
@@ -808,13 +798,6 @@ p256Point =
   pointOf
     "7cf27b188d034f7e8a52380304b51ac3c08969e277f21b35a60b48fc47669978"
     "07775510db8ed040293d9ac69f7430dbba7dade63ce982299e04b79d227873d1"
-
--- | The prime of secp256r1 as 32 bytes.
-p256Prime : Bytes
-p256Prime =
-  resultOrPanic
-    "a literal"
-    (decode "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff")
 
 {- | The point classes this client refuses in a ServerKeyExchange of secp256r1,
    each made from `p256Point`: its name and its bytes. OpenSSL's client takes

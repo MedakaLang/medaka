@@ -79,6 +79,7 @@ import lib.extensions.{
 import lib.handshake_rules.{Offer(..), hashLength, offerOf}
 import lib.messages.{ClientHello(..), HandshakeMessage(..), messageOf}
 import testkit.build.{
+  alpnExtension,
   extensionBlockOf,
   extensionOf,
   handshakeOf,
@@ -89,6 +90,7 @@ import testkit.build.{
   vectorOf,
 }
 import testkit.engine_session.{
+  defaultGroups,
   frameOf,
   pinnedCiphers,
   pinnedGroups,
@@ -104,10 +106,6 @@ import testkit.loopback.{Recording(..), entropyFor, entropyPublic, recordingOf}
 -- | The AEADs the default configuration offers, in its order.
 defaultAeads : List Aead
 defaultAeads = (configFor []).ciphers
-
--- | The groups the default configuration lists, in its order.
-defaultGroups : List Group
-defaultGroups = (configFor []).groups
 
 -- | The entropy of the rows that need no recording.
 seed : Bytes
@@ -434,17 +432,10 @@ bothVersionsPart : Bytes
 bothVersionsPart =
   extensionOf 43 (vectorOf 1 (B.concat [uint16 0x0304, uint16 0x0303]))
 
--- | ALPN: the names, each behind a one-byte length.
-alpnPart : List String -> Bytes
-alpnPart names =
-  extensionOf
-    16
-    (vectorOf 2 (B.concat (map (n => vectorOf 1 (B.encodeUtf8 n)) names)))
-
 -- | The ALPN extension of the names, none for no names.
 alpnParts : List String -> List Bytes
 alpnParts [] = []
-alpnParts names = [alpnPart names]
+alpnParts names = [alpnExtension names]
 
 -- | supported_groups: x25519, then secp256r1.
 defaultGroupsPart : Bytes

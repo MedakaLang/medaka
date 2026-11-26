@@ -29,7 +29,7 @@
    natively. -}
 import bytes.{Bytes}
 import bytes as B
-import hex.{decode, encode}
+import hex.{encode}
 import lib.field_p256.{
   Fe256,
   add,
@@ -56,9 +56,10 @@ import testkit.refnum.{
   Whole, divMod, fromBytesBE, minus, ofInt, plus, pow2, times, toBytesBE
 }
 import testkit.scratch.{
-  MustRefuse(..), arithmeticInterfaces, forbiddenInterfaces, mustRefuse
+  MustRefuse(..), arithmeticInterfaces, forbiddenInterfaces, misuseOf,
+  mustRefuse
 }
-import testkit.wycheproof.{strided}
+import testkit.wycheproof.{strided, unhex}
 import u64 as U64
 
 -- # The reference
@@ -313,10 +314,6 @@ test "invert of zero is zero, for each encoding of zero" =
 
 -- # Python values
 
--- | The bytes a hex string writes; a bad string is the test's own bug.
-unhex : String -> Bytes
-unhex text = resultOrPanic "field_p256_test" (decode text)
-
 -- | The two operands of the Python row.
 pythonX : Fe256
 pythonX =
@@ -457,27 +454,7 @@ test "the table-free rule refuses select by a two-entry table read at the mask b
 -- | Uses of an `Fe256` the type must refuse: `==`, `debug`, interpolation,
 -- `hash`, `+` and `<`.
 misuseSource : String
-misuseSource =
-  r"""import lib.field_p256.{Fe256}
-
-same : Fe256 -> Fe256 -> Bool
-same x y = x == y
-
-shown : Fe256 -> String
-shown x = debug x
-
-interpolated : Fe256 -> String
-interpolated x = "\{x}"
-
-hashed : Fe256 -> Int
-hashed x = hash x
-
-summed : Fe256 -> Fe256 -> Fe256
-summed x y = x + y
-
-ordered : Fe256 -> Fe256 -> Bool
-ordered x y = x < y
-"""
+misuseSource = "import lib.field_p256.{Fe256}\n\n" ++ misuseOf "Fe256" ""
 
 -- | A use `lib.field_p256` is for, which must check clean in the same tree.
 honestSource : String

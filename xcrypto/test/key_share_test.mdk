@@ -25,7 +25,7 @@
    The fixture spawns `medaka`, so the file runs natively. -}
 import bytes.{Bytes}
 import bytes as B
-import hex.{decode}
+
 import lib.key_share.{
   Group(..),
   agree,
@@ -42,28 +42,22 @@ import lib.p256 as P
 import lib.refusal.{Refusal(..)}
 import lib.x25519 as X
 import test.{expectAll, expectEqual}
+import string.{join}
 import test_process.{underRoot}
 import testkit.aes_reference.{declLabel, parseOf, tableFree}
 import testkit.derive_fixtures.{bytes}
 import testkit.scratch.{
-  MustRefuse(..), arithmeticInterfaces, forbiddenInterfaces, mustRefuse
+  MustRefuse(..), arithmeticInterfaces, forbiddenInterfaces, misuseOf,
+  mustRefuse
 }
-import testkit.wycheproof.{zeros}
+import testkit.wycheproof.{unhex, zeros}
 import vartime.ec as E
 import vartime.ec.{Curve(..)}
 import vartime.nat as N
 
--- | The bytes a hex string writes; a bad string is this file's own bug.
-unhex : String -> Bytes
-unhex text = resultOrPanic "key_share_test" (decode text)
-
 -- | The 32 big-endian bytes of the order `n` of P-256.
 orderBytes : Bytes
 orderBytes = optionOrPanic "key_share_test" (N.toBytesBE 32 (E.order P256))
-
--- | `verdict` as `Unit` on acceptance, to grade a refusal alone.
-verdictOf : Result Refusal a -> Result Refusal Unit
-verdictOf r = map (_ => ()) r
 
 -- # Agreement
 
@@ -205,34 +199,34 @@ test "keyShareOf P-256 refuses two candidates out of range, with a text that cou
       (display candidatesRefused),
     expectEqual
       refused
-      (verdictOf (keyShareOf Secp256r1 (pair (zeros 32) orderBytes))),
-    expectEqual refused (verdictOf (keyShareOf Secp256r1 (zeros 64))),
+      (discard (keyShareOf Secp256r1 (pair (zeros 32) orderBytes))),
+    expectEqual refused (discard (keyShareOf Secp256r1 (zeros 64))),
     expectEqual
       (map
         (n => Err (WrongLength "P-256 private key candidates" 64 n))
         [0, 32, 63, 65, 96])
       (map
-        (n => verdictOf (keyShareOf Secp256r1 (bytes 1 n)))
+        (n => discard (keyShareOf Secp256r1 (bytes 1 n)))
         [0, 32, 63, 65, 96]),
-    expectEqual (Ok ()) (verdictOf (keyShareOf Secp256r1 (bytes 1 64))),
+    expectEqual (Ok ()) (discard (keyShareOf Secp256r1 (bytes 1 64))),
   ]
 
 -- # Refusals beside their counterparts
 
 test "keyShareOf X25519 takes 32 bytes and refuses every other length, as lib.x25519 does" = expectAll
   [
-    expectEqual (Ok ()) (verdictOf (keyShareOf X25519 (bytes 1 32))),
+    expectEqual (Ok ()) (discard (keyShareOf X25519 (bytes 1 32))),
     expectEqual
       (map (n => Err (WrongLength "x25519 private key" 32 n)) [0, 31, 33, 64])
-      (map (n => verdictOf (keyShareOf X25519 (bytes 1 n))) [0, 31, 33, 64]),
+      (map (n => discard (keyShareOf X25519 (bytes 1 n))) [0, 31, 33, 64]),
   ]
 
 test "peerShareOf X25519 takes 32 bytes and refuses every other length" = expectAll
   [
-    expectEqual (Ok ()) (verdictOf (peerShareOf X25519 (bytes 1 32))),
+    expectEqual (Ok ()) (discard (peerShareOf X25519 (bytes 1 32))),
     expectEqual
       (map (n => Err (WrongLength "x25519 public key" 32 n)) [0, 31, 33, 65])
-      (map (n => verdictOf (peerShareOf X25519 (bytes 1 n))) [0, 31, 33, 65]),
+      (map (n => discard (peerShareOf X25519 (bytes 1 n))) [0, 31, 33, 65]),
   ]
 
 -- | The uncompressed encoding of `G`.
@@ -308,11 +302,11 @@ invalidPeers = [
 
 test "peerShareOf P-256 refuses each class of invalid point and accepts G" = expectAll
   [
-    expectEqual (Ok ()) (verdictOf (peerShareOf Secp256r1 generatorBytes)),
+    expectEqual (Ok ()) (discard (peerShareOf Secp256r1 generatorBytes)),
     expectEqual
       (map ((name, _, why) => (name, Err why)) invalidPeers)
       (map
-        ((name, input, _) => (name, verdictOf (peerShareOf Secp256r1 input)))
+        ((name, input, _) => (name, discard (peerShareOf Secp256r1 input)))
         invalidPeers),
   ]
 
@@ -332,19 +326,19 @@ test "agree refuses an X25519 peer that makes the secret all zero, its sharedChe
     expectEqual (Ok (Err ZeroSharedSecret, 0)) (do
       key <- keyShareOf X25519 (bytes 1 32)
       peer <- peerShareOf X25519 (zeros 32)
-      Ok (verdictOf (agree key peer), sharedCheck (shared key peer))),
+      Ok (discard (agree key peer), sharedCheck (shared key peer))),
     expectEqual
       (map (_ => Ok (Err ZeroSharedSecret, 0)) lowOrderPeers)
       (map
         ((_, peerBytes) => do
           key <- keyShareOf X25519 (bytes 1 32)
           peer <- peerShareOf X25519 peerBytes
-          Ok (verdictOf (agree key peer), sharedCheck (shared key peer)))
+          Ok (discard (agree key peer), sharedCheck (shared key peer)))
         lowOrderPeers),
     expectEqual (Ok (Ok (), 1)) (do
       key <- keyShareOf X25519 (bytes 1 32)
       peer <- peerShareOf X25519 (bytes 2 32)
-      Ok (verdictOf (agree key peer), sharedCheck (shared key peer))),
+      Ok (discard (agree key peer), sharedCheck (shared key peer))),
   ]
 
 test "a key share and a peer share of two groups give no secret: agree refuses, shared does not panic and sharedCheck is 0" = expectEqual
@@ -361,13 +355,13 @@ test "a key share and a peer share of two groups give no secret: agree refuses, 
     px <- peerShareOf X25519 (publicShare x)
     pc <- peerShareOf Secp256r1 (publicShare c)
     Ok (
-      verdictOf (agree x pc),
-      verdictOf (agree c px),
+      discard (agree x pc),
+      discard (agree c px),
       sharedCheck (shared x pc),
       sharedCheck (shared c px),
       (
-        verdictOf (agree x px),
-        verdictOf (agree c pc),
+        discard (agree x px),
+        discard (agree c pc),
         sharedCheck (shared x px),
         sharedCheck (shared c pc),
       ),
@@ -393,62 +387,12 @@ test "the table-free rule finds nothing in lib/key_share.mdk" =
 
 misuseSource : String
 misuseSource =
-  r"""import lib.key_share.{KeyShare, PeerShare, SharedSecret}
-
-sameKey : KeyShare -> KeyShare -> Bool
-sameKey k l = k == l
-
-shownKey : KeyShare -> String
-shownKey k = debug k
-
-interpolatedKey : KeyShare -> String
-interpolatedKey k = "\{k}"
-
-hashedKey : KeyShare -> Int
-hashedKey k = hash k
-
-summedKey : KeyShare -> KeyShare -> KeyShare
-summedKey k l = k + l
-
-orderedKey : KeyShare -> KeyShare -> Bool
-orderedKey k l = k < l
-
-samePeer : PeerShare -> PeerShare -> Bool
-samePeer p q = p == q
-
-shownPeer : PeerShare -> String
-shownPeer p = debug p
-
-interpolatedPeer : PeerShare -> String
-interpolatedPeer p = "\{p}"
-
-hashedPeer : PeerShare -> Int
-hashedPeer p = hash p
-
-summedPeer : PeerShare -> PeerShare -> PeerShare
-summedPeer p q = p + q
-
-orderedPeer : PeerShare -> PeerShare -> Bool
-orderedPeer p q = p < q
-
-sameSecret : SharedSecret -> SharedSecret -> Bool
-sameSecret s t = s == t
-
-shownSecret : SharedSecret -> String
-shownSecret s = debug s
-
-interpolatedSecret : SharedSecret -> String
-interpolatedSecret s = "\{s}"
-
-hashedSecret : SharedSecret -> Int
-hashedSecret s = hash s
-
-summedSecret : SharedSecret -> SharedSecret -> SharedSecret
-summedSecret s t = s + t
-
-orderedSecret : SharedSecret -> SharedSecret -> Bool
-orderedSecret s t = s < t
-"""
+  "import lib.key_share.{KeyShare, PeerShare, SharedSecret}\n\n"
+    ++ join "\n" [
+      misuseOf "KeyShare" "Key",
+      misuseOf "PeerShare" "Peer",
+      misuseOf "SharedSecret" "Secret",
+    ]
 
 -- | The use the module is for, which must check clean in the same tree.
 honestSource : String

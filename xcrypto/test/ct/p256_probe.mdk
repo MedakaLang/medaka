@@ -51,7 +51,10 @@ pattern seed i = (11 + 53 * seed + 37 * i) % 256
 peerLabels : List String
 peerLabels = ["G", "2G", "-G", "root"]
 
--- | The 32 bytes of `sqrt b`, the y of the point `(0, sqrt b)`.
+{- | The 32 bytes of `sqrt b`, the y of the point `(0, sqrt b)`. The probe is a
+   program of its own that no test kit can be imported into, so this is a copy
+   of `testkit.wycheproof.p256RootOfBHex`, which `constant_time_p256_test` and
+   `p256_test` share. -}
 rootOfB : Bytes
 rootOfB =
   resultOrPanic

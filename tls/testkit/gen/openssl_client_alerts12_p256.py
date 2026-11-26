@@ -33,48 +33,17 @@ import os
 import subprocess
 import sys
 
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import openssl_client_alerts12 as base  # noqa: E402
+from p256_points import (compressed, hybrid, off_curve, p256_point,  # noqa: E402
+                         x_is_p)
 
 X25519 = 0x001d
 SECP256R1 = 0x0017
 SECP384R1 = 0x0018
-P256_PRIME = bytes.fromhex(
-    'ffffffff00000001000000000000000000000000ffffffffffffffffffffffff')
 NAMED = 'a ServerKeyExchange naming secp256r1 with a point '
 
 base.GROUPS[SECP256R1] = 'P-256'
-
-
-def p256_point():
-    """A fresh P-256 point: 04, X and Y."""
-    key = ec.generate_private_key(ec.SECP256R1())
-    return key.public_key().public_bytes(
-        serialization.Encoding.X962,
-        serialization.PublicFormat.UncompressedPoint)
-
-
-def parity(point):
-    return point[64] & 1
-
-
-def compressed(point):
-    return bytes([2 + parity(point)]) + point[1:33]
-
-
-def hybrid(point):
-    return bytes([6 + parity(point)]) + point[1:]
-
-
-def off_curve(point):
-    return point[:64] + bytes([point[64] ^ 1])
-
-
-def x_is_p(point):
-    return b'\x04' + P256_PRIME + point[33:]
 
 
 def flight(group, point):

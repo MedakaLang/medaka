@@ -15,7 +15,6 @@
    recorded session and are rows of `engine_test.mdk`, which runs natively. -}
 import bytes.{Bytes}
 import bytes as B
-import hex.{decode}
 import list.{drop, replicate}
 import time.{DateTime, parseIso}
 import test.{
@@ -33,7 +32,7 @@ import x509.lib.names.{NameRefusal(..), ServerIdentity, serverIdentity}
 import x509.lib.parse_error.{ParseError(..)}
 import x509.lib.signature.{SignatureRefusal(..)}
 import xcrypto.lib.aead.{Aead(..)}
-import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows, unhex}
 import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
 import xcrypto.lib.key_share.{Group(..)}
 import lib.client_hello.{
@@ -91,6 +90,7 @@ import testkit.build.{
   vectorOf,
 }
 import testkit.engine_session.{
+  defaultGroups,
   pinnedCiphers,
   pinnedConfig,
   pinnedGroups,
@@ -125,10 +125,6 @@ offer =
 -- | The AEADs the default configuration offers.
 defaultAeads : List Aead
 defaultAeads = (configFor []).ciphers
-
--- | The groups the default configuration lists.
-defaultGroups : List Group
-defaultGroups = (configFor []).groups
 
 -- | The offer of the client's first hello under the default floor and groups.
 defaultOffer : Offer
@@ -878,15 +874,9 @@ askedOf r = map (retry => retry.retryAsk) r
 p256Base : Bytes
 p256Base = B.concat [
   uint8 4,
-  hexOf "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
-  hexOf "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
+  unhex "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+  unhex "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
 ]
-
--- | The bytes of the hex `digits`; digits that are not hex fail the row.
-hexOf : String -> Bytes
-hexOf digits = match decode digits
-  Ok bytes => bytes
-  Err why => panic "not hex: \{why}"
 
 -- | A ServerHello of 0x1303 whose key_share holds `group` and `share`.
 helloShare : Int -> Bytes -> ServerHello

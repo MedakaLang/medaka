@@ -29,39 +29,15 @@ import os
 import subprocess
 import sys
 
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import openssl_client_alerts as base  # noqa: E402
+from p256_points import compressed, off_curve, p256_point, x_is_p  # noqa: E402
 
 X25519 = 0x001d
 SECP256R1 = 0x0017
 SECP384R1 = 0x0018
-P256_PRIME = bytes.fromhex(
-    'ffffffff00000001000000000000000000000000ffffffffffffffffffffffff')
 
 base.GROUPS[SECP256R1] = 'P-256'
-
-
-def p256_share():
-    """A fresh P-256 share: 04, X and Y."""
-    key = ec.generate_private_key(ec.SECP256R1())
-    return key.public_key().public_bytes(
-        serialization.Encoding.X962,
-        serialization.PublicFormat.UncompressedPoint)
-
-
-def compressed(point):
-    return bytes([2 + (point[64] & 1)]) + point[1:33]
-
-
-def off_curve(point):
-    return point[:64] + bytes([point[64] ^ 1])
-
-
-def x_is_p(point):
-    return b'\x04' + P256_PRIME + point[33:]
 
 
 def asks_for(sid, group):
@@ -89,21 +65,21 @@ def cases():
         ('HRR: key_share selects secp384r1, not listed',
          lambda sid: [asks_for(sid, SECP384R1)]),
         ('HRR for secp256r1, then a ServerHello of secp256r1 (the client then waits for encrypted records)',
-         after_retry(lambda sid: [hello_of(sid, SECP256R1, p256_share())])),
+         after_retry(lambda sid: [hello_of(sid, SECP256R1, p256_point())])),
         ('HRR for secp256r1, then a second HRR for secp256r1',
          after_retry(lambda sid: [asks_for(sid, SECP256R1)])),
         ('HRR for secp256r1, then a ServerHello of x25519',
          after_retry(lambda sid: [hello_of(sid, X25519, base.share())])),
         ('HRR for secp256r1, then a P-256 share compressed: 02 or 03 and X, 33 bytes',
-         after_retry(lambda sid: [hello_of(sid, SECP256R1, compressed(p256_share()))])),
+         after_retry(lambda sid: [hello_of(sid, SECP256R1, compressed(p256_point()))])),
         ('HRR for secp256r1, then a P-256 share off the curve: the last byte of Y changed',
-         after_retry(lambda sid: [hello_of(sid, SECP256R1, off_curve(p256_share()))])),
+         after_retry(lambda sid: [hello_of(sid, SECP256R1, off_curve(p256_point()))])),
         ('HRR for secp256r1, then a P-256 share of 64 bytes: X and Y without the 04',
-         after_retry(lambda sid: [hello_of(sid, SECP256R1, p256_share()[1:])])),
+         after_retry(lambda sid: [hello_of(sid, SECP256R1, p256_point()[1:])])),
         ('HRR for secp256r1, then a P-256 share of 66 bytes: a zero byte after Y',
-         after_retry(lambda sid: [hello_of(sid, SECP256R1, p256_share() + b'\x00')])),
+         after_retry(lambda sid: [hello_of(sid, SECP256R1, p256_point() + b'\x00')])),
         ('HRR for secp256r1, then a P-256 share with X = p',
-         after_retry(lambda sid: [hello_of(sid, SECP256R1, x_is_p(p256_share()))])),
+         after_retry(lambda sid: [hello_of(sid, SECP256R1, x_is_p(p256_point()))])),
     ]
 
 

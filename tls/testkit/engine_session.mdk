@@ -164,6 +164,11 @@ export
 pinnedGroups : List Group
 pinnedGroups = [X25519]
 
+-- | The groups the default configuration lists, in its order.
+export
+defaultGroups : List Group
+defaultGroups = (configFor []).groups
+
 -- | The configuration of `anchors` under the pin: TLS 1.3 alone, no ALPN,
 -- ChaCha20-Poly1305 alone, X25519 alone.
 export
@@ -232,9 +237,7 @@ startedDefaultAeads s = startedUnder (defaultAeadsConfig s.roots) s
    X25519:P-256` sends the same offer. -}
 export
 defaultGroupsConfig : List Certificate -> Config
-defaultGroupsConfig anchors =
-  let defaults : Config = configFor anchors
-  { pinnedConfig anchors | groups = defaults.groups }
+defaultGroupsConfig anchors = { pinnedConfig anchors | groups = defaultGroups }
 
 -- | The engine of `start` under `defaultGroupsConfig` that trusts its
 -- anchors, and its first outputs.

@@ -62,7 +62,7 @@
    `medaka`, so it runs natively. -}
 import bytes.{Bytes}
 import bytes as B
-import hex.{decode}
+
 import lib.p256.{
   infinityCheck,
   privateKeyFromBytes,
@@ -77,10 +77,12 @@ import lib.p256.{
 import lib.refusal.{Refusal(..)}
 import lib.x25519 as X
 import test.{expectAll, expectEqual, expectLessThan, expectNoFindings}
+import string.{join}
 import test_process.{underRoot}
 import testkit.aes_reference.{declLabel, parseOf, tableFree}
 import testkit.scratch.{
-  MustRefuse(..), arithmeticInterfaces, forbiddenInterfaces, mustRefuse
+  MustRefuse(..), arithmeticInterfaces, forbiddenInterfaces, misuseOf,
+  mustRefuse
 }
 import testkit.timing.{bestOf}
 import testkit.wycheproof.{
@@ -91,8 +93,10 @@ import testkit.wycheproof.{
   hexField,
   loadCases,
   loadSuite,
+  p256RootOfBHex,
   strided,
   suitePath,
+  unhex,
   zeros,
 }
 import vartime.ec as E
@@ -100,10 +104,6 @@ import vartime.ec.{Curve(..), Point}
 import vartime.nat as N
 
 -- # Values
-
--- | The bytes a hex string writes; a bad string is the test's own bug.
-unhex : String -> Bytes
-unhex text = resultOrPanic "p256_test" (decode text)
 
 -- | The bytes of the public byte values `vs`.
 bytesOf : List Int -> Bytes
@@ -154,8 +154,7 @@ prime =
 
 -- | `sqrt b`, the y of the point with x zero: the Python row's last value.
 rootOfB : Bytes
-rootOfB =
-  unhex "66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4"
+rootOfB = unhex p256RootOfBHex
 
 -- | `04 || x || y`.
 uncompressed : Bytes -> Bytes -> Bytes
@@ -344,10 +343,6 @@ test "a public key, a shared secret and sqrt b equal pure-Python values" =
 
 -- # Point validation
 
--- | A point refusal or acceptance, as `Unit` on acceptance.
-verdictOf : Result Refusal a -> Result Refusal Unit
-verdictOf r = map (_ => ()) r
-
 wrongLength : Int -> Result Refusal Unit
 wrongLength n = Err (WrongLength "a P-256 point" 65 n)
 
@@ -406,7 +401,7 @@ test "publicKeyFromBytes refuses each class of C03 in order and accepts its coun
   expectEqual
     (map ((name, _, want) => (name, want)) validationRows)
     (map
-      ((name, input, _) => (name, verdictOf (publicKeyFromBytes input)))
+      ((name, input, _) => (name, discard (publicKeyFromBytes input)))
       validationRows)
 
 test "publicKeyFromBytes answers every validation row as vartime.ec's pointFromSec1 does" =
@@ -417,8 +412,8 @@ test "publicKeyFromBytes answers every validation row as vartime.ec's pointFromS
         ((name, input, _) =>
           mismatch
             name
-            (verdictOf (publicKeyFromBytes input)
-              == verdictOf (E.pointFromSec1 P256 input)))
+            (discard (publicKeyFromBytes input)
+              == discard (E.pointFromSec1 P256 input)))
         validationRows))
 
 test "publicKeyBytes gives back the 65 bytes of an accepted point" =
@@ -440,7 +435,7 @@ test "a private key of 32 bytes is the only one accepted" = expectAll [
       Err (WrongLength "P-256 private key" 32 31),
       Err (WrongLength "P-256 private key" 32 33),
     ]
-    (map (n => verdictOf (privateKeyFromBytes (zeros n))) [0, 31, 33]),
+    (map (n => discard (privateKeyFromBytes (zeros n))) [0, 31, 33]),
 ]
 
 test "scalarCheck is 1 for 1 and n - 1 and 0 for 0, n, n + 1 and 2^256 - 1" =
@@ -524,7 +519,7 @@ gradeOn c point = do
         Refused
         (mismatch
           "\{at}: the refusal differs from vartime.ec's"
-          (verdictOf peer == verdictOf (E.pointFromSec1 P256 point)))
+          (discard peer == discard (E.pointFromSec1 P256 point)))
     (_, Ok _) =>
       graded Agreed ["\{at}: a point that must be refused was accepted"]
 
@@ -624,62 +619,12 @@ test "publicKey costs under ten times x25519's publicKey in the same process" =
 
 misuseSource : String
 misuseSource =
-  r"""import lib.p256.{PrivateKey, PublicKey, SharedPoint}
-
-sameKey : PrivateKey -> PrivateKey -> Bool
-sameKey k l = k == l
-
-shownKey : PrivateKey -> String
-shownKey k = debug k
-
-interpolatedKey : PrivateKey -> String
-interpolatedKey k = "\{k}"
-
-hashedKey : PrivateKey -> Int
-hashedKey k = hash k
-
-summedKey : PrivateKey -> PrivateKey -> PrivateKey
-summedKey k l = k + l
-
-orderedKey : PrivateKey -> PrivateKey -> Bool
-orderedKey k l = k < l
-
-samePublic : PublicKey -> PublicKey -> Bool
-samePublic k l = k == l
-
-shownPublic : PublicKey -> String
-shownPublic k = debug k
-
-interpolatedPublic : PublicKey -> String
-interpolatedPublic k = "\{k}"
-
-hashedPublic : PublicKey -> Int
-hashedPublic k = hash k
-
-summedPublic : PublicKey -> PublicKey -> PublicKey
-summedPublic k l = k + l
-
-orderedPublic : PublicKey -> PublicKey -> Bool
-orderedPublic k l = k < l
-
-sameShared : SharedPoint -> SharedPoint -> Bool
-sameShared s t = s == t
-
-shownShared : SharedPoint -> String
-shownShared s = debug s
-
-interpolatedShared : SharedPoint -> String
-interpolatedShared s = "\{s}"
-
-hashedShared : SharedPoint -> Int
-hashedShared s = hash s
-
-summedShared : SharedPoint -> SharedPoint -> SharedPoint
-summedShared s t = s + t
-
-orderedShared : SharedPoint -> SharedPoint -> Bool
-orderedShared s t = s < t
-"""
+  "import lib.p256.{PrivateKey, PublicKey, SharedPoint}\n\n"
+    ++ join "\n" [
+      misuseOf "PrivateKey" "Key",
+      misuseOf "PublicKey" "Public",
+      misuseOf "SharedPoint" "Shared",
+    ]
 
 -- | The use the module is for, which must check clean in the same tree.
 honestSource : String

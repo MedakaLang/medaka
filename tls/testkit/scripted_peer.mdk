@@ -168,6 +168,7 @@ import testkit.engine_session.{
   slicesOf,
   withRecordedTail,
 }
+import xcrypto.testkit.wycheproof.{filled}
 
 -- # The peer
 
@@ -929,6 +930,7 @@ p256Share = match keyShareOf Secp256r1 p256ServerCandidates
   Err why => panic "the scripted peer's P-256 key is refused: \{debug why}"
 
 -- | The bytes of the P-256 prime p, big-endian.
+export
 p256Prime : Bytes
 p256Prime = B.concat [
   filled 4 0xff,
@@ -937,16 +939,12 @@ p256Prime = B.concat [
   filled 12 0xff,
 ]
 
--- | `n` bytes of `b`.
-filled : Int -> Int -> Bytes
-filled n b = B.fromArrayAssumeByteDomain (arrayMakeWith n (_ => b))
-
 -- | The prefix of the compressed form of a point whose Y is `y`: 02 for an
 -- even Y, 03 for an odd one (SEC 1 § 2.3.3, cited from memory).
 compressedPrefix : Bytes -> Int
 compressedPrefix y = match B.get (B.length y - 1) y
   Some last => 2 + bitAnd 1 (U8.toInt last)
-  None => 2
+  None => panic "the scripted peer's P-256 point has no Y"
 
 {- | The P-256 shares RFC 8446 § 4.2.8.2 refuses, each with its name, made
    from `p256Share`: compressed, off the curve, of 64 and of 66 bytes, and

@@ -6,7 +6,8 @@
    directory, and `withTreeIn` in one inside a given directory; `manifest`
    and `manifestAt` write the `medaka.toml` of such a tree; `mustRefuse`
    grades the must-refuse fixture of a secret type in `lib/`, and that no
-   pure directory has an `impl` of it; `oneFinding`,
+   pure directory has an `impl` of it, and `misuseOf` writes the functions
+   of that fixture's misuse program for one type; `oneFinding`,
    `flagged` and `clean` grade a `Result String
    Report` by what it holds; `ledgerText` renders a provenance ledger;
    `modulesUnder`, `holdsModules` and `scratchFiles` list a project's
@@ -306,6 +307,27 @@ forbiddenInterfaces = ["Eq", "Debug", "Display", "Hashable"]
 export
 arithmeticInterfaces : List String
 arithmeticInterfaces = ["Num", "Ord"]
+
+{- | The functions of a misuse program for the type `t`: one each that
+   compares two of them with `==`, shows one with `debug`, interpolates one
+   into a string, hashes one, adds two and orders two. Each is named for the
+   use and then `stem`, so that the programs of several types can share one
+   module. -}
+export
+misuseOf : String -> String -> String
+misuseOf t stem =
+  let useOf (name, sig, body) =
+    "\{name}\{stem} : \{sig}\n\{name}\{stem} \{body}\n"
+  join
+    "\n"
+    (map useOf [
+      ("same", "\{t} -> \{t} -> Bool", "x y = x == y"),
+      ("shown", "\{t} -> String", "x = debug x"),
+      ("interpolated", "\{t} -> String", "x = \"\\{x}\""),
+      ("hashed", "\{t} -> Int", "x = hash x"),
+      ("summed", "\{t} -> \{t} -> \{t}", "x y = x + y"),
+      ("ordered", "\{t} -> \{t} -> Bool", "x y = x < y"),
+    ])
 
 {- | The impl of `interface` for the type `t`, or no text for a name this
    module does not know; the fixture then fails its third check, which

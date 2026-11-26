@@ -133,6 +133,15 @@ export
 extensionBlockOf : List Bytes -> Bytes
 extensionBlockOf extensions = vectorOfParts 2 extensions
 
+{- | The ALPN extension naming `names`, each behind a one-byte length, the
+   list behind a two-byte one (RFC 7301 § 3.1). -}
+export
+alpnExtension : List String -> Bytes
+alpnExtension names =
+  extensionOf
+    16
+    (vectorOf 2 (B.concat (map (n => vectorOf 1 (B.encodeUtf8 n)) names)))
+
 {- | A ServerHello body (RFC 8446 § 4.1.3): the legacy version, the 32-byte
    `random`, the session id echoed, the cipher suite, the compression byte
    and the extension block. -}

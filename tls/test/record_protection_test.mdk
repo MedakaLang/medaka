@@ -53,7 +53,7 @@ import xcrypto.lib.aead.{Aead(..), seal}
 import xcrypto.lib.derive.{recordNonce}
 import xcrypto.lib.hkdf.{Prk, prkFromBytes}
 import xcrypto.testkit.scratch.{manifestWith, withTreeIn}
-import xcrypto.testkit.wycheproof.{asBytes, hexField}
+import xcrypto.testkit.wycheproof.{asBytes, filled, hexField}
 import testkit.vector_rows.{
   axisOf,
   contentPattern,
@@ -1049,10 +1049,6 @@ groupSecret : Prk
 groupSecret =
   secretOf
     (B.fromArrayAssumeByteDomain (arrayMakeWith 32 (i => (7 * i + 3) % 256)))
-
--- | `n` bytes of the value `v`.
-filled : Int -> Int -> Bytes
-filled n v = B.fromArrayAssumeByteDomain (arrayMakeWith n (_ => v))
 
 -- | The bytes of `a` and `b`, xored, as long as the shorter.
 xored : Bytes -> Bytes -> Bytes
