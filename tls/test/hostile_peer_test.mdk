@@ -39,8 +39,9 @@
      client takes, the one byte it answers with internal_error, and a group
      not listed). The points are `testkit.scripted_peer`'s, made with the code
      under test.
-   - cost of the group retry: the shares every ClientHello of a retry script
-     carries, one P-256 share at most, and whether the engine agreed.
+   - cost of the group retry: the shares every ClientHello the engine
+     transmits over a retry script carries, one P-256 share at most, and
+     whether the engine reached handshake keys.
    - truncation: no prefix of the recorded server stream ends the handshake,
      and the handshake ends with the last byte of the Finished.
    - costs: one row for each bound the engine names, by count or by
@@ -1239,15 +1240,32 @@ transmittedBy played =
         outputs)
     (reverse played.steps)
 
--- | The group shares the engine of the default groups sent, and whether it
--- turned to handshake keys, after `stages`.
-costOf : Setup -> List (List Piece) -> Result String (List Int, Bool)
+-- | What a run of the engine shows of its key exchange: the groups of the
+-- shares in the ClientHellos it transmitted, in order, and whether it turned
+-- to handshake keys.
+data RetryCost = RetryCost {
+  sharesTransmitted : List Int,
+  keysReached : Bool,
+} deriving (Eq, Debug)
+
+-- | What the engine of the default groups shows of its key exchange after
+-- `stages`.
+costOf : Setup -> List (List Piece) -> Result String RetryCost
 costOf setup stages = do
   played <- playStages (defaultGroupsConfig setup.anchors) setup stages
   keyed <- keyedAfter played
-  Ok (sharesSent (transmittedBy played), keyed)
+  Ok RetryCost {
+    sharesTransmitted = sharesSent (transmittedBy played),
+    keysReached = keyed,
+  }
 
-test "cost of the group retry: over a retry for secp256r1 and its ServerHello the engine sends one X25519 share and one P-256 share in two ClientHellos and agrees once; a second retry, a retry for x25519 and a ServerHello of another group after the retry make no second P-256 share and no agreement" = withSession
+-- The rows count the shares transmitted and whether handshake keys were
+-- reached, not the keys made or the agreements run; the bound on those is
+-- held by reading their callers. In `tls/lib`, `publicShare` is called only
+-- by `lib.client_hello.shareEntry`, the share entry of `clientHelloMessage`,
+-- and by `lib.engine.clientFlight12`, and `agree` only by
+-- `lib.engine.serverHello13` and `clientFlight12`.
+test "cost of the group retry: over a retry for secp256r1 and its ServerHello the ClientHellos the engine transmits hold one X25519 share and one P-256 share, and it reaches handshake keys once; after a second retry, a retry for x25519 or a ServerHello of another group after the retry, no second P-256 share is transmitted and no handshake keys are reached" = withSession
   (session =>
     let setup = session.engineSetup
     let sid = setup.legacyId
@@ -1255,31 +1273,42 @@ test "cost of the group retry: over a retry for secp256r1 and its ServerHello th
     let helloOf = group key => groupHello sid group key
     expectRows [
       (
-        "a retry for secp256r1, then its ServerHello: one P-256 key, one agreement",
+        "a retry for secp256r1, then its ServerHello: one share of each group, handshake keys reached",
         expectEqual
-          (Ok ([0x001d, 0x0017], True))
+          (Ok RetryCost {
+            sharesTransmitted = [0x001d, 0x0017],
+            keysReached = True,
+          })
           (costOf setup [[asksFor 0x0017], [helloOf 0x0017 p256Share]]),
       ),
       (
-        "a retry for secp256r1, then a second retry: one P-256 key, no agreement",
+        "a retry for secp256r1, then a second retry: one share of each group, no handshake keys",
         expectEqual
-          (Ok ([0x001d, 0x0017], False))
+          (Ok RetryCost {
+            sharesTransmitted = [0x001d, 0x0017],
+            keysReached = False,
+          })
           (costOf setup [[asksFor 0x0017], [asksFor 0x0017]]),
       ),
       (
-        "a retry for x25519: no P-256 key",
-        expectEqual (Ok ([0x001d], False)) (costOf setup [[asksFor 0x001d]]),
+        "a retry for x25519: no P-256 share, no handshake keys",
+        expectEqual
+          (Ok RetryCost { sharesTransmitted = [0x001d], keysReached = False })
+          (costOf setup [[asksFor 0x001d]]),
       ),
       (
-        "a retry for secp256r1, then a ServerHello of x25519: one P-256 key, no agreement",
+        "a retry for secp256r1, then a ServerHello of x25519: one share of each group, no handshake keys",
         expectEqual
-          (Ok ([0x001d, 0x0017], False))
+          (Ok RetryCost {
+            sharesTransmitted = [0x001d, 0x0017],
+            keysReached = False,
+          })
           (costOf setup [[asksFor 0x0017], [helloOf 0x001d goodShare]]),
       ),
       (
-        "no retry, a ServerHello of x25519: no P-256 key, one X25519 agreement",
+        "no retry, a ServerHello of x25519: no P-256 share, handshake keys reached",
         expectEqual
-          (Ok ([0x001d], True))
+          (Ok RetryCost { sharesTransmitted = [0x001d], keysReached = True })
           (costOf setup [[helloOf 0x001d goodShare]]),
       ),
     ])
