@@ -1,0 +1,2 @@
+export import lib.h1.{foo}
+export import lib.h2.{foo}

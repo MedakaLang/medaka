@@ -1,0 +1,7 @@
+-- L5 (#5221): the control, the hub names the interface as well as the method; the
+-- bare `fst` is the method, so 555 twice
+import lib.hub.{fst}
+
+main =
+  println (fst (1, 2))
+  println (map fst [(1, 2)])

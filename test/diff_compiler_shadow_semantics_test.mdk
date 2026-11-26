@@ -571,6 +571,70 @@ table = [
     "L2 rung 3, L5 (#5221): `export import lib.c.{fst}` carries the method without its interface; the bare `fst` is that method, not the prelude's, so 555 twice"
     "555\n[555]\n",
   Row {
+    entry = "i47_importer_two_decls_two_hops_swapped/main.mdk",
+    label =
+      "L3 (#4953): the i45 shape with the hub listing `lib.b` first is still a located ambiguity at the occurrence on every verb; the order of a hub's lines takes no part",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    diag = "ambiguous occurrence",
+  },
+  Row {
+    entry = "i48_importer_two_decls_three_hops/main.mdk",
+    label =
+      "L3 (#4953): two distinct declarations of `foo` reached through three hops are a located ambiguity at the occurrence on every verb, as at one or two hops",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    diag = "ambiguous occurrence",
+  },
+  Row {
+    entry = "i49_importer_two_decls_one_hop/main.mdk",
+    label =
+      "L3 (#4953): the control at one hop, two distinct declarations of `foo` through one hub are a located ambiguity at the occurrence on every verb",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    diag = "ambiguous occurrence",
+  },
+  Row {
+    entry = "i50_importer_two_decls_meeting_at_importer/main.mdk",
+    label =
+      "L3 (#4953): each of two distinct declarations of `foo` reaches the importer through its own hubs and they meet there; a located ambiguity at the occurrence on every verb",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    diag = "ambiguous occurrence",
+  },
+  accepts
+    "i51_importer_one_decl_two_paths_one_binding/main.mdk"
+    "L3 sentence 4 (#4953): one declaration reached by two paths, then a wildcard hop, is one binding, so `foo 1` is 2 on every verb"
+    "2\n",
+  accepts
+    "i52_importer_method_by_wildcard_through_hub/main.mdk"
+    "L2 rung 4, L5 (#5221): the method `fst` reaches the importer through a wildcard over a hub that names it by name without its interface; 555 twice"
+    "555\n[555]\n",
+  accepts
+    "i53_importer_method_through_second_hub/main.mdk"
+    "L3, L5 (#5221): the method `fst` reaches the importer through a second wildcard hop over the first; 555 twice"
+    "555\n[555]\n",
+  accepts
+    "i54_importer_method_imported_directly/main.mdk"
+    "L5 (#5221): the control, the method imported directly from its declaring module; 555 twice"
+    "555\n[555]\n",
+  accepts
+    "i55_importer_method_with_interface_named/main.mdk"
+    "L5 (#5221): the control, the hub names the interface as well as the method; 555 twice"
+    "555\n[555]\n",
+  Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
       "L2 rung 2 over rung 5: the own method `isEven` beats the prelude standalone, so `isEven 7` has no impl (W-PRELUDE-METHOD-SHADOW stays true)",
