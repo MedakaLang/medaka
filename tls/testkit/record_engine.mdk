@@ -476,10 +476,12 @@ openSslDefaultSuites =
    ECDHE-ECDSA-AES128-GCM-SHA256 refuses an offer of X25519 alone, which
    cannot complete an ECDSA P-256 key exchange (the completing counterpart
    is the RSA session of `rowsAes`); a server of OpenSSL's own groups takes
-   the X25519 share of the default groups with no HelloRetryRequest; a TLS 1.2
-   server of OpenSSL's own groups with a P-256 leaf follows the client's
-   order, so the default groups agree X25519 for ChaCha20-Poly1305 and for
-   AES-128-GCM, beside the sessions of `rowsP256Tls12`. -}
+   the X25519 share of the default groups with no HelloRetryRequest; a
+   stateless server of P-256 alone asks the default groups for P-256 and
+   sends a cookie in one HelloRetryRequest, and the second hello holds both;
+   a TLS 1.2 server of OpenSSL's own groups with a P-256 leaf follows the
+   client's order, so the default groups agree X25519 for ChaCha20-Poly1305
+   and for AES-128-GCM, beside the sessions of `rowsP256Tls12`. -}
 export
 rowsOffer : List Row
 rowsOffer = [
@@ -552,6 +554,18 @@ rowsOffer = [
     scheme = Some ecdsaSecp256r1Sha256,
     delivers = replyOne ++ replyTwo,
     serverLines = keyUpdateLines,
+  },
+  { chachaRow |
+    slug = "p256_stateless",
+    setup = { p256Server | mode = Stateless },
+    groupOffer = DefaultGroups,
+    agreedGroup = secp256r1,
+    script = [Cue { at = OnEstablished, input = Close }],
+    refusedBy = None,
+    shape = Other,
+    scheme = Some ecdsaSecp256r1Sha256,
+    delivers = "",
+    serverLines = ["<<< TLS 1.3, Alert [length 0002], warning close_notify"],
   },
   { chachaRow |
     slug = "p256_leaf_12_default_groups",

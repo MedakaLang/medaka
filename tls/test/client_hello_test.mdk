@@ -17,7 +17,8 @@
    whose AEADs and groups are those of `configFor`, is held to its own layout
    and read back as an `Offer` against lists typed here, as is the offer of
    each other list of AEADs and of groups. The hello after a HelloRetryRequest
-   that asks for secp256r1 is read back for its one share.
+   that asks for secp256r1 is read back for its one share, and for its
+   cookie when the retry sent one too.
 
    The entropy is the random, the session id, the X25519 key and two P-256
    candidates; its refusals are at one byte under and over `entropyLength`,
@@ -671,6 +672,21 @@ hasCookie : Bytes -> Bool
 hasCookie hello = match offerOf hello
   Ok offer => elem 44 offer.extensionTypes
   Err _ => False
+
+-- | What a HelloRetryRequest that asks for secp256r1 and sends a cookie asks
+-- for.
+p256CookieRetry : Option RetryAsk
+p256CookieRetry = Some RetryAsk {
+  askedGroup = Some Secp256r1,
+  askedCookie = Some (B.encodeUtf8 "a cookie of the server"),
+}
+
+test "the hello after a HelloRetryRequest that asks for secp256r1 and sends a cookie holds the cookie and one share, of secp256r1: 65 bytes starting 04" =
+  let hello = helloFor Tls13 pinnedCiphers defaultGroups [] p256CookieRetry
+  expectAll [
+    expectEqual (Ok True) (map hasCookie hello),
+    expectEqual (Ok [p256Seen]) (flatMap sharesOf hello),
+  ]
 
 test "a list of secp256r1 alone lists it and shares it first: one share of 65 bytes starting 04" = expectAll
   [

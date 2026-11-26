@@ -54,7 +54,10 @@
      TLS_AES_128_GCM_SHA256; a server of ChaCha20-Poly1305 alone refuses that
      offer with handshake_failure; a TLS 1.2 server of
      ECDHE-ECDSA-AES128-GCM-SHA256 with a P-256 leaf refuses an offer of
-     X25519 alone, beside the RSA row that completes.
+     X25519 alone, beside the RSA row that completes; a stateless server of
+     P-256 alone (`-stateless -groups P-256`) asks the default groups for
+     P-256 and sends a cookie in one HelloRetryRequest, and the session
+     completes over P-256.
 
    A missing openssl fails the test with a message naming it. Runs natively
    only: it spawns a process and opens a socket. -}
@@ -108,6 +111,9 @@ test "live: a server of P-256 alone with an RSA-2048 leaf completes the default 
 
 test "live: a server of OpenSSL's own groups takes the X25519 share of the default groups with no HelloRetryRequest" =
   liveRow "default_groups"
+
+test "live: a stateless server of P-256 alone asks the default groups for P-256 and sends a cookie in one HelloRetryRequest; the second hello holds both and the session completes over group 0x0017, retried, and closes" =
+  liveRow "p256_stateless"
 
 test "live: a TLS 1.2 server with an RSA-2048 leaf signing the key exchange with RSASSA-PSS, data both ways, close_notify, and the key log's master secret" =
   liveRow "rsa_pss"
