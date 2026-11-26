@@ -606,11 +606,11 @@ p256Server12 = { defaultSetup | speaks = SpeaksTls12, groups = ["P-256"] }
 
 {- | The sessions of `openssl s_server -tls1_2 -groups P-256`, whose
    ServerKeyExchange names P-256 and which the engine of the default groups
-   completes: a P-256 leaf with ChaCha20-Poly1305 and with AES-128-GCM, and an
-   RSA-2048 leaf with ChaCha20-Poly1305. The first and the third offer
-   ChaCha20-Poly1305 alone, the second the default AEADs. A session of TLS 1.2
-   has no retry: the client lists X25519 and then P-256, shares X25519 alone
-   and makes its P-256 key at the ClientKeyExchange. -}
+   completes: a P-256 leaf and an RSA-2048 leaf with ChaCha20-Poly1305, and a
+   P-256 leaf with AES-128-GCM. The first two offer ChaCha20-Poly1305 alone,
+   the third the default AEADs. A session of TLS 1.2 has no retry: the client
+   lists X25519 and then P-256, shares X25519 alone and makes its P-256 key at
+   the ClientKeyExchange. -}
 export
 rowsP256Tls12 : List Row
 rowsP256Tls12 = [

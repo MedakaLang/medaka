@@ -602,7 +602,7 @@ test "the table-free rule finds nothing in lib/p256.mdk" =
     expectEqual (Ok []) (tableFree path),
   ]
 
-{- | A scalar multiplication costs about three times X25519's (the ladder is
+{- | A scalar multiplication costs a small multiple of X25519's (the ladder is
    256 steps of two complete additions); the bound is ten, so a stall on the
    shared box does not fail it. Both are the fastest of three runs. -}
 test "publicKey costs under ten times x25519's publicKey in the same process" =
