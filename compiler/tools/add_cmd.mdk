@@ -26,6 +26,7 @@ import driver.package_graph.{
   DepEdit(..),
   DepEditFault(..),
   DepLine(..),
+  NewDep(..),
   PackageError(..),
   allowedTransport,
   badValue,
@@ -308,26 +309,27 @@ unlock lock = match removeDir lock
 edited : String -> String -> String -> String -> String -> <IO> Option String
 edited stdlibDir dir file key value = match readFile file
   Err why => stopped "could not read \{file}: \{why}"
-  Ok text => match setDependencyLine text key value
-    Err fault =>
-      faulted stdlibDir dir file key fault
-      None
-    Ok edit => match edit.deChange
-      Unchanged =>
-        Some "medaka add: `\{key}` already is \{value}; nothing written"
-      change =>
-        let wasClean = clean stdlibDir dir
-        match replaceText file text edit.deText
-          Err why => stopped why
-          Ok _ =>
-            judged
-              stdlibDir
-              dir
-              file
-              text
-              edit
-              wasClean
-              (said key value file edit.deLine change)
+  Ok text =>
+    match setDependencyLine text NewDep { ndName = key, ndValue = value }
+      Err fault =>
+        faulted stdlibDir dir file key fault
+        None
+      Ok edit => match edit.deChange
+        Unchanged =>
+          Some "medaka add: `\{key}` already is \{value}; nothing written"
+        change =>
+          let wasClean = clean stdlibDir dir
+          match replaceText file text edit.deText
+            Err why => stopped why
+            Ok _ =>
+              judged
+                stdlibDir
+                dir
+                file
+                text
+                edit
+                wasClean
+                (said key value file edit.deLine change)
 
 stopped : String -> <IO> Option String
 stopped why =

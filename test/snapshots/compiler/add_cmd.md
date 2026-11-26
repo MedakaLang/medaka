@@ -1,5 +1,5 @@
 # META
-source_lines=487
+source_lines=489
 stages=DESUGAR,MARK
 # SOURCE
 {- add_cmd.mdk: `medaka add <url>[@<ref>]`, the one verb that writes a git
@@ -30,6 +30,7 @@ import driver.package_graph.{
   DepEdit(..),
   DepEditFault(..),
   DepLine(..),
+  NewDep(..),
   PackageError(..),
   allowedTransport,
   badValue,
@@ -312,26 +313,27 @@ unlock lock = match removeDir lock
 edited : String -> String -> String -> String -> String -> <IO> Option String
 edited stdlibDir dir file key value = match readFile file
   Err why => stopped "could not read \{file}: \{why}"
-  Ok text => match setDependencyLine text key value
-    Err fault =>
-      faulted stdlibDir dir file key fault
-      None
-    Ok edit => match edit.deChange
-      Unchanged =>
-        Some "medaka add: `\{key}` already is \{value}; nothing written"
-      change =>
-        let wasClean = clean stdlibDir dir
-        match replaceText file text edit.deText
-          Err why => stopped why
-          Ok _ =>
-            judged
-              stdlibDir
-              dir
-              file
-              text
-              edit
-              wasClean
-              (said key value file edit.deLine change)
+  Ok text =>
+    match setDependencyLine text NewDep { ndName = key, ndValue = value }
+      Err fault =>
+        faulted stdlibDir dir file key fault
+        None
+      Ok edit => match edit.deChange
+        Unchanged =>
+          Some "medaka add: `\{key}` already is \{value}; nothing written"
+        change =>
+          let wasClean = clean stdlibDir dir
+          match replaceText file text edit.deText
+            Err why => stopped why
+            Ok _ =>
+              judged
+                stdlibDir
+                dir
+                file
+                text
+                edit
+                wasClean
+                (said key value file edit.deLine change)
 
 stopped : String -> <IO> Option String
 stopped why =
@@ -492,7 +494,7 @@ syncDir dir = match fsync dir
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "DepChange" true) (mem "DepEdit" true) (mem "DepEditFault" true) (mem "DepLine" true) (mem "PackageError" true) (mem "allowedTransport" false) (mem "badValue" false) (mem "findManifestDir" false) (mem "isCommitId" false) (mem "isName" false) (mem "readPackageName" false) (mem "setDependencyLine" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "DepChange" true) (mem "DepEdit" true) (mem "DepEditFault" true) (mem "DepLine" true) (mem "NewDep" true) (mem "PackageError" true) (mem "allowedTransport" false) (mem "badValue" false) (mem "findManifestDir" false) (mem "isCommitId" false) (mem "isName" false) (mem "readPackageName" false) (mem "setDependencyLine" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("tools" "fetch_cmd") ((mem "fetchEntry" false) (mem "isNotFetched" false) (mem "remoteRefs" false) (mem "runFetch" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "withStrictDash" false))))
@@ -559,7 +561,7 @@ syncDir dir = match fsync dir
 (DTypeSig false "unlock" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "unlock" ((PVar "lock")) (EMatch (EApp (EVar "removeDir") (EVar "lock")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka add: could not delete the lock ")) (EApp (EVar "$core.display") (EVar "lock"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "; delete it before the next medaka add")))))))
 (DTypeSig false "edited" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))))
-(DFunDef false "edited" ((PVar "stdlibDir") (PVar "dir") (PVar "file") (PVar "key") (PVar "value")) (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "stopped") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not read ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EApp (EApp (EVar "setDependencyLine") (EVar "text")) (EVar "key")) (EVar "value")) (arm (PCon "Err" (PVar "fault")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "faulted") (EVar "stdlibDir")) (EVar "dir")) (EVar "file")) (EVar "key")) (EVar "fault"))) (DoExpr (EVar "None")))) (arm (PCon "Ok" (PVar "edit")) () (EMatch (EFieldAccess (EVar "edit") "deChange") (arm (PCon "Unchanged") () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka add: `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` already is "))) (EApp (EVar "$core.display") (EVar "value"))) (ELit (LString "; nothing written"))))) (arm (PVar "change") () (EBlock (DoLet false false (PVar "wasClean") (EApp (EApp (EVar "clean") (EVar "stdlibDir")) (EVar "dir"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "replaceText") (EVar "file")) (EVar "text")) (EFieldAccess (EVar "edit") "deText")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "stopped") (EVar "why"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "judged") (EVar "stdlibDir")) (EVar "dir")) (EVar "file")) (EVar "text")) (EVar "edit")) (EVar "wasClean")) (EApp (EApp (EApp (EApp (EApp (EVar "said") (EVar "key")) (EVar "value")) (EVar "file")) (EFieldAccess (EVar "edit") "deLine")) (EVar "change"))))))))))))))
+(DFunDef false "edited" ((PVar "stdlibDir") (PVar "dir") (PVar "file") (PVar "key") (PVar "value")) (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "stopped") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not read ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EApp (EVar "setDependencyLine") (EVar "text")) (ERecordCreate "NewDep" ((fa "ndName" (EVar "key")) (fa "ndValue" (EVar "value"))))) (arm (PCon "Err" (PVar "fault")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "faulted") (EVar "stdlibDir")) (EVar "dir")) (EVar "file")) (EVar "key")) (EVar "fault"))) (DoExpr (EVar "None")))) (arm (PCon "Ok" (PVar "edit")) () (EMatch (EFieldAccess (EVar "edit") "deChange") (arm (PCon "Unchanged") () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka add: `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` already is "))) (EApp (EVar "$core.display") (EVar "value"))) (ELit (LString "; nothing written"))))) (arm (PVar "change") () (EBlock (DoLet false false (PVar "wasClean") (EApp (EApp (EVar "clean") (EVar "stdlibDir")) (EVar "dir"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "replaceText") (EVar "file")) (EVar "text")) (EFieldAccess (EVar "edit") "deText")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "stopped") (EVar "why"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "judged") (EVar "stdlibDir")) (EVar "dir")) (EVar "file")) (EVar "text")) (EVar "edit")) (EVar "wasClean")) (EApp (EApp (EApp (EApp (EApp (EVar "said") (EVar "key")) (EVar "value")) (EVar "file")) (EFieldAccess (EVar "edit") "deLine")) (EVar "change"))))))))))))))
 (DTypeSig false "stopped" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "stopped" ((PVar "why")) (EBlock (DoExpr (EApp (EVar "complain") (EVar "why"))) (DoExpr (EVar "None"))))
 (DTypeSig false "said" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "DepChange") (TyCon "String")))))))
@@ -612,7 +614,7 @@ syncDir dir = match fsync dir
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "DepChange" true) (mem "DepEdit" true) (mem "DepEditFault" true) (mem "DepLine" true) (mem "PackageError" true) (mem "allowedTransport" false) (mem "badValue" false) (mem "findManifestDir" false) (mem "isCommitId" false) (mem "isName" false) (mem "readPackageName" false) (mem "setDependencyLine" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "DepChange" true) (mem "DepEdit" true) (mem "DepEditFault" true) (mem "DepLine" true) (mem "NewDep" true) (mem "PackageError" true) (mem "allowedTransport" false) (mem "badValue" false) (mem "findManifestDir" false) (mem "isCommitId" false) (mem "isName" false) (mem "readPackageName" false) (mem "setDependencyLine" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("tools" "fetch_cmd") ((mem "fetchEntry" false) (mem "isNotFetched" false) (mem "remoteRefs" false) (mem "runFetch" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "withStrictDash" false))))
@@ -679,7 +681,7 @@ syncDir dir = match fsync dir
 (DTypeSig false "unlock" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "unlock" ((PVar "lock")) (EMatch (EApp (EVar "removeDir") (EVar "lock")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka add: could not delete the lock ")) (EApp (EVar "$core.display") (EVar "lock"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "; delete it before the next medaka add")))))))
 (DTypeSig false "edited" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))))
-(DFunDef false "edited" ((PVar "stdlibDir") (PVar "dir") (PVar "file") (PVar "key") (PVar "value")) (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "stopped") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not read ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EApp (EApp (EVar "setDependencyLine") (EVar "text")) (EVar "key")) (EVar "value")) (arm (PCon "Err" (PVar "fault")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "faulted") (EVar "stdlibDir")) (EVar "dir")) (EVar "file")) (EVar "key")) (EVar "fault"))) (DoExpr (EVar "None")))) (arm (PCon "Ok" (PVar "edit")) () (EMatch (EFieldAccess (EVar "edit") "deChange") (arm (PCon "Unchanged") () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka add: `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` already is "))) (EApp (EVar "$core.display") (EVar "value"))) (ELit (LString "; nothing written"))))) (arm (PVar "change") () (EBlock (DoLet false false (PVar "wasClean") (EApp (EApp (EVar "clean") (EVar "stdlibDir")) (EVar "dir"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "replaceText") (EVar "file")) (EVar "text")) (EFieldAccess (EVar "edit") "deText")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "stopped") (EVar "why"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "judged") (EVar "stdlibDir")) (EVar "dir")) (EVar "file")) (EVar "text")) (EVar "edit")) (EVar "wasClean")) (EApp (EApp (EApp (EApp (EApp (EVar "said") (EVar "key")) (EVar "value")) (EVar "file")) (EFieldAccess (EVar "edit") "deLine")) (EVar "change"))))))))))))))
+(DFunDef false "edited" ((PVar "stdlibDir") (PVar "dir") (PVar "file") (PVar "key") (PVar "value")) (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "stopped") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not read ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EApp (EVar "setDependencyLine") (EVar "text")) (ERecordCreate "NewDep" ((fa "ndName" (EVar "key")) (fa "ndValue" (EVar "value"))))) (arm (PCon "Err" (PVar "fault")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "faulted") (EVar "stdlibDir")) (EVar "dir")) (EVar "file")) (EVar "key")) (EVar "fault"))) (DoExpr (EVar "None")))) (arm (PCon "Ok" (PVar "edit")) () (EMatch (EFieldAccess (EVar "edit") "deChange") (arm (PCon "Unchanged") () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka add: `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` already is "))) (EApp (EVar "$core.display") (EVar "value"))) (ELit (LString "; nothing written"))))) (arm (PVar "change") () (EBlock (DoLet false false (PVar "wasClean") (EApp (EApp (EVar "clean") (EVar "stdlibDir")) (EVar "dir"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "replaceText") (EVar "file")) (EVar "text")) (EFieldAccess (EVar "edit") "deText")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "stopped") (EVar "why"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "judged") (EVar "stdlibDir")) (EVar "dir")) (EVar "file")) (EVar "text")) (EVar "edit")) (EVar "wasClean")) (EApp (EApp (EApp (EApp (EApp (EVar "said") (EVar "key")) (EVar "value")) (EVar "file")) (EFieldAccess (EVar "edit") "deLine")) (EVar "change"))))))))))))))
 (DTypeSig false "stopped" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "stopped" ((PVar "why")) (EBlock (DoExpr (EApp (EVar "complain") (EVar "why"))) (DoExpr (EVar "None"))))
 (DTypeSig false "said" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "DepChange") (TyCon "String")))))))

@@ -32,7 +32,7 @@ import driver.package_graph.{
 }
 import args.{ArgSpec, spec, withStrictDash}
 import list.{partition, reverse, zip}
-import string.{lines, split, stripSuffix, trimAscii}
+import string.{endsWith, lines, split, stripSuffix, trimAscii}
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
 import support.path.{baseOf, dirOf}
 
@@ -221,7 +221,7 @@ peeledPair (name, commit) = match stripSuffix "^{}" name
 
 keepRef : OrdMap String -> (String, String) -> List (String, String)
 keepRef tagged (name, commit) =
-  if isSome (stripSuffix "^{}" name) then
+  if endsWith "^{}" name then
     []
   else
     [(name, optionOr commit (omLookup name tagged))]
@@ -441,7 +441,7 @@ gitConfig = [
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "PackageError" true) (mem "entryFetched" false) (mem "gitCacheEntry" false) (mem "packageCacheRoot" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("list") ((mem "partition" false) (mem "reverse" false) (mem "zip" false))))
-(DUse false (UseGroup ("string") ((mem "lines" false) (mem "split" false) (mem "stripSuffix" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "lines" false) (mem "split" false) (mem "stripSuffix" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "dirOf" false))))
 (DTypeSig true "fetchHelpText" (TyCon "String"))
@@ -490,7 +490,7 @@ gitConfig = [
 (DTypeSig false "peeledPair" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "peeledPair" ((PTuple (PVar "name") (PVar "commit"))) (EMatch (EApp (EApp (EVar "stripSuffix") (ELit (LString "^{}"))) (EVar "name")) (arm (PCon "Some" (PVar "tag")) () (EListLit (ETuple (EVar "tag") (EVar "commit")))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "keepRef" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "keepRef" ((PVar "tagged") (PTuple (PVar "name") (PVar "commit"))) (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "stripSuffix") (ELit (LString "^{}"))) (EVar "name"))) (EListLit) (EListLit (ETuple (EVar "name") (EApp (EApp (EVar "optionOr") (EVar "commit")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "tagged")))))))
+(DFunDef false "keepRef" ((PVar "tagged") (PTuple (PVar "name") (PVar "commit"))) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "^{}"))) (EVar "name")) (EListLit) (EListLit (ETuple (EVar "name") (EApp (EApp (EVar "optionOr") (EVar "commit")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "tagged")))))))
 (DTypeSig true "fetchEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "fetchEntry" ((PVar "url") (PVar "commit")) (EMatch (EApp (EVar "packageCacheRoot") (ELit LUnit)) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "no cache directory applies")))) (arm (PCon "Some" (PVar "pkg")) () (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EApp (EVar "gitCacheEntry") (EVar "pkg")) (EVar "url")) (EVar "commit"))) (DoExpr (EIf (EApp (EVar "gitPresent") (ELit LUnit)) (EApp (EApp (EVar "map") (ELam (PWild) (EVar "entry"))) (EApp (EApp (EVar "prepare") (EVar "pkg")) (ERecordCreate "Pin" ((fa "pinUrl" (EVar "url")) (fa "pinCommit" (EVar "commit")) (fa "pinEntry" (EVar "entry")))))) (EApp (EVar "Err") (EVar "noGit"))))))))
 (DTypeSig false "gitPresent" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
@@ -542,7 +542,7 @@ gitConfig = [
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "PackageError" true) (mem "entryFetched" false) (mem "gitCacheEntry" false) (mem "packageCacheRoot" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("list") ((mem "partition" false) (mem "reverse" false) (mem "zip" false))))
-(DUse false (UseGroup ("string") ((mem "lines" false) (mem "split" false) (mem "stripSuffix" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "lines" false) (mem "split" false) (mem "stripSuffix" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "dirOf" false))))
 (DTypeSig true "fetchHelpText" (TyCon "String"))
@@ -591,7 +591,7 @@ gitConfig = [
 (DTypeSig false "peeledPair" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "peeledPair" ((PTuple (PVar "name") (PVar "commit"))) (EMatch (EApp (EApp (EVar "stripSuffix") (ELit (LString "^{}"))) (EVar "name")) (arm (PCon "Some" (PVar "tag")) () (EListLit (ETuple (EVar "tag") (EVar "commit")))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "keepRef" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "keepRef" ((PVar "tagged") (PTuple (PVar "name") (PVar "commit"))) (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "stripSuffix") (ELit (LString "^{}"))) (EVar "name"))) (EListLit) (EListLit (ETuple (EVar "name") (EApp (EApp (EVar "optionOr") (EVar "commit")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "tagged")))))))
+(DFunDef false "keepRef" ((PVar "tagged") (PTuple (PVar "name") (PVar "commit"))) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "^{}"))) (EVar "name")) (EListLit) (EListLit (ETuple (EVar "name") (EApp (EApp (EVar "optionOr") (EVar "commit")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "tagged")))))))
 (DTypeSig true "fetchEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "fetchEntry" ((PVar "url") (PVar "commit")) (EMatch (EApp (EVar "packageCacheRoot") (ELit LUnit)) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "no cache directory applies")))) (arm (PCon "Some" (PVar "pkg")) () (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EApp (EVar "gitCacheEntry") (EVar "pkg")) (EVar "url")) (EVar "commit"))) (DoExpr (EIf (EApp (EVar "gitPresent") (ELit LUnit)) (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "entry"))) (EApp (EApp (EVar "prepare") (EVar "pkg")) (ERecordCreate "Pin" ((fa "pinUrl" (EVar "url")) (fa "pinCommit" (EVar "commit")) (fa "pinEntry" (EVar "entry")))))) (EApp (EVar "Err") (EVar "noGit"))))))))
 (DTypeSig false "gitPresent" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
