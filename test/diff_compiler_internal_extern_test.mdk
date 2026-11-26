@@ -242,13 +242,9 @@ test "internal-extern 1-10: the wall, the opt-in, stdlib trust, self-check" = wi
 -- without it, check 11 could pass for any reason at all.
 
 -- Scratch project: a helper that calls the kernel, and a main that imports it.
--- `proj/true` is the directory the dependency line `allow-internal = true` of
--- the manifest matrix names; a dependency whose directory is missing fails the
--- load before the opt-in is read.
 setupProject : String -> <FileWrite> Result String Unit
 setupProject tmp = do
   mkdirAll "\{tmp}/proj"
-  mkdirAll "\{tmp}/proj/true"
   writeFile
     "\{tmp}/proj/helper.mdk"
     "import array.*\n\nexport\npeek : String -> String\npeek s = charToStr (arrayGetUnsafe 0 (stringToChars s))\n"
@@ -311,6 +307,32 @@ manifestVerdict name allow code out =
     fail "\{name}: flagged but exit \{intToString code}, want 1"
   else
     pass
+
+-- A manifest the project check refuses before the wall is reached: exit 1 and
+-- the fault [want].  A key read as an opt-in would have been accepted (exit 0).
+manifestFaultVerdict : String -> String -> Int -> String -> Expectation
+manifestFaultVerdict name want code out =
+  if not (contains want out) then
+    fail
+      "\{name}: expected the manifest fault [\{want}]: exit \{intToString code} [\{out}]"
+  else if code /= 1 then
+    fail "\{name}: faulted but exit \{intToString code}, want 1"
+  else
+    pass
+
+-- Rewrite the project manifest, then check the same main.mdk against it, wanting
+-- the fault [want].
+manifestFaultCase : String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+manifestFaultCase tmp name want src =
+  match writeFile "\{tmp}/proj/medaka.toml" src
+    Err e => fail "could not write manifest for \{name}: \{e}"
+    Ok _ => match spawn ["check", "\{tmp}/proj/main.mdk"]
+      Err e => fail "could not spawn check for \{name}: \{e}"
+      Ok (code, out) => manifestFaultVerdict name want code out
 
 -- Rewrite the project manifest, then check the same main.mdk against it.
 manifestCase : String ->
@@ -377,18 +399,18 @@ manifestMatrix tmp = expectEach [
   ),
   (
     "19 dep-name-not-optin",
-    manifestCase
+    manifestFaultCase
       tmp
       "dep-name-not-optin"
-      False
+      "is not one import segment"
       "[package]\nname = \"probe\"\n\n[dependencies]\nallow-internal = true\n",
   ),
   (
     "20 dep-header-comment",
-    manifestCase
+    manifestFaultCase
       tmp
       "dep-header-comment"
-      False
+      "is not one import segment"
       "[package]\nname = \"probe\"\n\n[dependencies] # dependency table\nallow-internal = true\n",
   ),
   (
