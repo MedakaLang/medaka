@@ -2476,10 +2476,11 @@ globalVictims = [
 ]
 
 -- The text a route's control emission must hold: a program has an entry point, a
--- package an initialiser for its export table.
+-- package an initialiser for its export table (internal: a package exports only
+-- its record).
 controlMarker : String -> String
 controlMarker route
-  | route == "llvm-package" = "define void @mdk_vm_export_init"
+  | route == "llvm-package" = "define internal void @mdk_vm_export_init"
   | stringStartsWith "llvm-" route = "define i32 @mdk_program_main"
   | otherwise = "(module"
 
