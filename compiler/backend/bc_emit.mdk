@@ -702,9 +702,9 @@ reserveTop whole state moduleName facts = go
       else if M.has name !state.globals then
         Err (EmitFault name "duplicate function name")
       else do
-        frame <- match layoutFunction clauses
+        frame <- match layoutFunction loc clauses
           Err faults => Err (EmitFault name (display faults))
-          Ok frame => Ok ({ frame | site = loc })
+          Ok frame => Ok frame
         index <- reserveFrame state name frame
         let _ =
           state.globals :=

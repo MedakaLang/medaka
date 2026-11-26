@@ -1221,11 +1221,39 @@ test "VM typed native extern calls at O2" = withScratchDir (externSuite "-O2")
 -- file rows against a scratch file under `dir`, then the stamps and plumbing.
 adapterSource : String -> String
 adapterSource dir =
-  "main = let path = \"\{dir}/rows.txt\" in let stream = \"\{dir}/rows.bin\" in match writeFileMode path 384 \"hello\"\n  Err _ => 1\n  Ok _ => match fileMode path\n    Ok 384 => match appendFileExceptStdout path \"!\"\n      Ok _ => match fsync path\n        Ok _ => match hashFile path\n          Ok digest => match fileOpenWriteRaw stream\n            Ok token => match fileWriteRaw stream token (arrayFromList [104, 105])\n              Ok _ => match fileCloseWriteRaw stream token\n                Ok _ => match fileOpenReadRaw stream\n                  Ok reader => match fileSeekReadRaw stream reader 1\n                    Ok _ => match fileReadRaw stream reader 4\n                      Ok block => match fileCloseReadRaw stream reader\n                        Ok _ => if stringLength digest > 0 && arrayLength block == 1 && arrayGetUnsafe 0 block == 105 && stringLength (canonicalizePath path) > 0 then 42 else 2\n                        Err _ => 3\n                      Err _ => 4\n                    Err _ => 5\n                  Err _ => 6\n                Err _ => 7\n              Err _ => 8\n            Err _ => 9\n          Err _ => 10\n        Err _ => 11\n      Err _ => 12\n    _ => 13\n"
+  """
+main = let path = "\{dir}/rows.txt" in let stream = "\{dir}/rows.bin" in match writeFileMode path 384 "hello"
+  Err _ => 1
+  Ok _ => match fileMode path
+    Ok 384 => match appendFileExceptStdout path "!"
+      Ok _ => match fsync path
+        Ok _ => match hashFile path
+          Ok digest => match fileOpenWriteRaw stream
+            Ok token => match fileWriteRaw stream token (arrayFromList [104, 105])
+              Ok _ => match fileCloseWriteRaw stream token
+                Ok _ => match fileOpenReadRaw stream
+                  Ok reader => match fileSeekReadRaw stream reader 1
+                    Ok _ => match fileReadRaw stream reader 4
+                      Ok block => match fileCloseReadRaw stream reader
+                        Ok _ => if stringLength digest > 0 && arrayLength block == 1 && arrayGetUnsafe 0 block == 105 && stringLength (canonicalizePath path) > 0 then 42 else 2
+                        Err _ => 3
+                      Err _ => 4
+                    Err _ => 5
+                  Err _ => 6
+                Err _ => 7
+              Err _ => 8
+            Err _ => 9
+          Err _ => 10
+        Err _ => 11
+      Err _ => 12
+    _ => 13
+"""
 
 plumbingSource : String
 plumbingSource =
-  "main = let _ = setAbortReport \"note\" \"template\" in let _ = stashRunStdout \"\" in let _ = enableRunStdoutFlush () in if stringLength (buildFingerprint ()) >= 0 && stringLength (buildCommit ()) >= 0 && stringLength (buildDate ()) >= 0 && allocBytes () > 0.0 then 42 else 0\n"
+  """
+main = let _ = setAbortReport "note" "template" in let _ = stashRunStdout "" in let _ = enableRunStdoutFlush () in if stringLength (buildFingerprint ()) >= 0 && stringLength (buildCommit ()) >= 0 && stringLength (buildDate ()) >= 0 && allocBytes () > 0.0 then 42 else 0
+"""
 
 adapterSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 adapterSuite opt dir = match buildProbe dir opt

@@ -2,7 +2,14 @@ import backend.bc_emit_state.{EmitFault(..), EmitState, reference}
 import backend.bc_frames.{layoutFunction}
 import backend.bc_object.{Reference(..)}
 import backend.package_plan.{bindingKind, PackageBindingKind(..)}
-import frontend.ast.{Addr(..), Lit(..), Pat(..), RecPatField(..), Route(..)}
+import frontend.ast.{
+  Addr(..),
+  Lit(..),
+  Pat(..),
+  RecPatField(..),
+  Route(..),
+  noDeclLoc,
+}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CGuard(..), CImplBody(..),
   CImplEntry(..), CProgram(..), CStmt(..), CallMode(..), CallSite(..),
@@ -56,7 +63,7 @@ partitionNativeBindings moduleName facts binds names = start ()
       else do
         frame <- mapErr
           (faults => EmitFault name (display faults))
-          (layoutFunction clauses)
+          (layoutFunction noDeclLoc clauses)
         if not (isEmpty frame.captures) then
           Err (EmitFault name "native selection requires a closed binding")
         else if frame.argumentCount == 0 && isEntryPoint facts name then
@@ -295,7 +302,7 @@ libraryTypeNames libs (CProgram _ _ ctorTypes _ _ facts) =
         ctorTypes))
 
 acceptedShape : DeclFacts -> String -> List CClause -> Bool
-acceptedShape facts name clauses = match layoutFunction clauses
+acceptedShape facts name clauses = match layoutFunction noDeclLoc clauses
   Ok frame =>
     isEmpty frame.captures
       && not (frame.argumentCount == 0 && isEntryPoint facts name)
@@ -433,7 +440,7 @@ classifyBind libs facts (CBind name clauses _ _) =
     Some (ModuleOrigin mid _) =>
       if not (isLibrary libs mid) then
         []
-      else match layoutFunction clauses
+      else match layoutFunction noDeclLoc clauses
         Err _ => item "C6" "layout fault: \{name}"
         Ok frame =>
           if frame.argumentCount == 0 then

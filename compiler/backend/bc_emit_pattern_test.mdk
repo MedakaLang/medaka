@@ -2,12 +2,21 @@ import backend.bc_emit_pattern.{emitPattern, patternCanFail}
 import backend.bc_emit_state.{
   newState, newFunction, FunctionUnit(..), EmitFault, orderedConstants
 }
-import backend.bc_frames.{FunctionFrame(..), SlotBinding(..)}
+import backend.bc_frames.{emptyFrame, SlotBinding(..)}
 import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
 import backend.bc_object.{Constant(..), NumberKind(..)}
 import list.{reverse}
 import frontend.ast.{Pat(..), Lit(..), noDeclLoc, noBinderId}
-import test.{expectAll, expectEqual, expectErrContains, expectTrue, expectFalse}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectErrContains,
+  expectTextContainsAll,
+  expectTrue,
+  expectFalse,
+  fail,
+}
 
 p : String -> Pat
 p name = PVar name noDeclLoc noBinderId
@@ -18,9 +27,14 @@ binding name slot = SlotBinding name 0 slot False None
 probe : Pat -> List SlotBinding -> Result EmitFault Unit
 probe pattern bindings =
   let state = newState ()
-  let frame = FunctionFrame 0 1 8 [] [] noDeclLoc
+  let frame = { emptyFrame | argumentCount = 1, slotCount = 8 }
   let output = newFunction (FunctionUnit "probe" "probe" 0 frame)
   emitPattern state output pattern bindings 99
+
+refusalContainsAll : List String -> Result EmitFault Unit -> Expectation
+refusalContainsAll needles (Err fault) =
+  expectTextContainsAll needles (display fault)
+refusalContainsAll _ (Ok _) = fail "expected a refusal"
 
 test "alternative patterns share binder slots despite different field order" =
   expectEqual
@@ -40,11 +54,11 @@ test "alternative patterns reject inconsistent binders and empty choices" = expe
 
 test "pattern emission rejects frame mismatch and recursive cells" = expectAll [
   expectErrContains "frame metadata" (probe (p "a") [binding "b" 1]),
-  expectErrContains
-    "recursive pattern cells"
-    (probe (p "a") [SlotBinding "a" 0 1 True None]),
-  expectErrContains
-    "bc_frames allocates cells only for recursive lets"
+  refusalContainsAll
+    [
+      "recursive pattern cells",
+      "bc_frames allocates cells only for recursive lets",
+    ]
     (probe (p "a") [SlotBinding "a" 0 1 True None]),
 ]
 
@@ -85,7 +99,7 @@ test "range patterns reject mixed and unsupported bound representations" = expec
 
 test "exclusive range tests compare bounds in order and branch on each failure" =
   let state = newState ()
-  let frame = FunctionFrame 0 1 8 [] [] noDeclLoc
+  let frame = { emptyFrame | argumentCount = 1, slotCount = 8 }
   let output = newFunction (FunctionUnit "probe" "probe" 0 frame)
   let result =
     emitPattern state output (PRng (LInt (-9)) (LInt (-1)) False) [] 99

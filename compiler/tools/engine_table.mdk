@@ -17,7 +17,8 @@
 -- `medaka test --engines eval` and `medaka repl` use: default `medaka test` is
 -- native and follows the native column.  An extern with an empty effect row
 -- is `real` wherever it is bound, unless the evaluator binds it inertly
--- (`inertOnEval`).
+-- (`inertCalls`: `eval.eval`'s `pSetAbortReport` takes both strings and does
+-- nothing, because a guest program must not rewrite the host's abort report).
 
 import backend.extern_catalog.{
   Disposition(..),
@@ -60,12 +61,6 @@ oracleIntendedOnRun = [
 stdoutReason : String
 stdoutReason =
   "the oracle appends to its stdout buffer; `run`'s driver (evalModulesOutputRunFacts) arms the flush and the CLI prints that buffer"
-
--- Externs the evaluator binds inertly, so no engine that runs on it performs the
--- effect: `eval.eval`'s `pSetAbortReport` takes both strings and does nothing,
--- because a guest program must not rewrite the host's abort report.
-inertOnEval : List String
-inertOnEval = ["setAbortReport"]
 
 -- Effectful externs bound by neither table: `run` refuses them, each with its
 -- reason.  An effectful extern in no table and not here is drift.
@@ -225,7 +220,7 @@ mkRow vm oracle run tst (name, effectful) = do
   r <- find (r => rowName r == name) catalogRows
   let oracleCell =
     if S.has name oracle then
-      if effectful || elem name inertOnEval then Canned else Real
+      if effectful || elem name inertCalls then Canned else Real
     else
       Refused
   let runCell = if S.has name run then Real else oracleCell

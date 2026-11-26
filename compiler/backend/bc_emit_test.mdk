@@ -1262,16 +1262,26 @@ rewriteMethodEvidence change = rewriteProgram (expr => match expr
   CMethod name evidence => CMethod name (change evidence)
   _ => expr)
 
+flipSource : String
+flipSource =
+  """
+interface Flip a where
+  flip : a -> a
+impl Flip Bool where
+  flip x = if x then False else True
+apply : Flip a => a -> a
+apply x = flip x
+main = apply True
+"""
+
 test "method receiver dispatch the validator rejects never reaches the emitter arm" =
-  let source =
-    "interface Flip a where\n  flip : a -> a\nimpl Flip Bool where\n  flip x = if x then False else True\napply : Flip a => a -> a\napply x = flip x\nmain = apply True\n"
   let corrupt route iface =
     compileTypedWith
       (rewriteMethodEvidence (evidence => { evidence |
         meDispatch = route,
         meIface = iface,
       }))
-      source
+      flipSource
   expectAll [
     expectErrContains "has no route" (corrupt RNone "Flip"),
     expectErrContains "carries scalar route" (corrupt (RScalar "Bool") "Flip"),
@@ -1281,8 +1291,6 @@ test "method receiver dispatch the validator rejects never reaches the emitter a
 -- standalone, so only the emitter arm refuses it. No source program lowers to
 -- one; the Core is rewritten by hand, calls restamped dynamic.
 test "a method occurrence with no interface word and no route is the emitter's own refusal" =
-  let source =
-    "interface Flip a where\n  flip : a -> a\nimpl Flip Bool where\n  flip x = if x then False else True\napply : Flip a => a -> a\napply x = flip x\nmain = apply True\n"
   let standalone = rewriteProgram (expr => match expr
     CMethod name evidence =>
       CMethod name { evidence | meDispatch = RNone, meIface = "" }
@@ -1291,7 +1299,7 @@ test "a method occurrence with no interface word and no route is the emitter's o
     _ => expr)
   expectErrContains
     "method receiver dispatch is not supported yet: core_validate rejects"
-    (compileTypedWith standalone source)
+    (compileTypedWith standalone flipSource)
 
 test "inherited defaults still require their superclass witnesses" =
   let source =
@@ -1356,8 +1364,14 @@ test "bytecode dictionaries apply constrained functions and capture forwarded gi
         [0..length object.functions]),
   ])
 
+keepMainSource : String
+keepMainSource = """
+keep _ n = n
+main = keep main 3
+"""
+
 test "reading main as a value closes over its function and never runs it" = withObject
-  "keep _ n = n\nmain = keep main 3\n"
+  keepMainSource
   (object => expectAll [
     expectEqual (Ok ()) (validateObject object),
     expectTrue
@@ -1571,38 +1585,55 @@ withLocatedObject source check = match compileWith locateFunctions source
   Ok object => check object
   Err fault => fail (display fault)
 
-test "a clause chain that can fall through traps at the function's source site" = withLocatedObject
-  "f 1 = 10\nf 2 = 20\nmain = f 1\n"
+clauseChainSource : String
+clauseChainSource = """
+f 1 = 10
+f 2 = 20
+main = f 1
+"""
+
+guardChainSource : String
+guardChainSource = """
+g a | a = 1
+g b | b = 2
+main = g False
+"""
+
+whereBoundSource : String
+whereBoundSource = """
+h n = g n
+  where
+    g 1 = 1
+    g 2 = 2
+main = h 3
+"""
+
+-- A located function that can fall through traps at its own source site (site
+-- 1) and no trap carries the absent site (0); `placed` says which function's
+-- instructions hold the trap.
+expectTrapsAtSite : String -> (BytecodeObject -> Expectation) -> Expectation
+expectTrapsAtSite source placed = withLocatedObject
+  source
   (object => expectAll [
     expectEqual
       [NoSourceSite, SourceSite "t.mdk" 2 0 2 1]
       (object : BytecodeObject).sites,
-    expectEqual 1 (count (== Instruction 27 [1]) (instructions object 0)),
-    expectEqual 0 (count (== Instruction 27 [0]) (allInstructions object)),
+    placed object,
+    expectEqual 0 (count (isTrapAt 0) (allInstructions object)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "a guard chain that can fall through traps at the function's source site" = withLocatedObject
-  "g a | a = 1\ng b | b = 2\nmain = g False\n"
-  (object => expectAll [
-    expectEqual
-      [NoSourceSite, SourceSite "t.mdk" 2 0 2 1]
-      (object : BytecodeObject).sites,
-    expectEqual 1 (count (== Instruction 27 [1]) (instructions object 0)),
-    expectEqual 0 (count (== Instruction 27 [0]) (allInstructions object)),
-    expectEqual (Ok ()) (validateObject object),
-  ])
+test "a clause chain that can fall through traps at the function's source site" = expectTrapsAtSite
+  clauseChainSource
+  (object => expectEqual 1 (count (isTrapAt 1) (instructions object 0)))
 
-test "a where-bound function that can fall through traps at its own source site" = withLocatedObject
-  "h n = g n\n  where\n    g 1 = 1\n    g 2 = 2\nmain = h 3\n"
-  (object => expectAll [
-    expectEqual
-      [NoSourceSite, SourceSite "t.mdk" 2 0 2 1]
-      (object : BytecodeObject).sites,
-    expectTrue (elem (Instruction 27 [1]) (allInstructions object)),
-    expectEqual 0 (count (== Instruction 27 [0]) (allInstructions object)),
-    expectEqual (Ok ()) (validateObject object),
-  ])
+test "a guard chain that can fall through traps at the function's source site" = expectTrapsAtSite
+  guardChainSource
+  (object => expectEqual 1 (count (isTrapAt 1) (instructions object 0)))
+
+test "a where-bound function that can fall through traps at its own source site" = expectTrapsAtSite
+  whereBoundSource
+  (object => expectTrue (any (isTrapAt 1) (allInstructions object)))
 
 test "a function that cannot fall through adds no source site" = withLocatedObject
   "f x = x\nmain = f 1\n"
@@ -1613,3 +1644,7 @@ test "a function that cannot fall through adds no source site" = withLocatedObje
 
 isTrap : Instruction -> Bool
 isTrap (Instruction opcode _) = opcode == 27
+
+isTrapAt : Int -> Instruction -> Bool
+isTrapAt site (instruction@(Instruction _ operands)) =
+  isTrap instruction && operands == [site]

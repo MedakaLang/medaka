@@ -35,7 +35,7 @@ withBody pats body check =
     (frame => match frame.clauses
       [clause] => check frame clause.body
       _ => fail "expected one planned clause")
-    (layoutFunction [CClause pats body])
+    (layoutFunction noDeclLoc [CClause pats body])
 
 child : ChildRole -> FramedNode -> Option FramedNode
 child role value = map snd (find ((key, _) => key == role) value.children)
@@ -227,17 +227,21 @@ test "frame raw or-pattern binders use the common pattern binding helper" =
 
 test "frame malformed clause and alternative contracts are refused" = expectAll
   [
-    expectEqual (Err [EmptyFunction 0]) (map (_ => ()) (layoutFunction [])),
+    expectEqual
+      (Err [EmptyFunction 0])
+      (map (_ => ()) (layoutFunction noDeclLoc [])),
     expectEqual
       (Err [ClauseArity 0 1 0])
       (map
         (_ => ())
-        (layoutFunction [CClause [p "x"] (v "x"), CClause [] (n 1)])),
+        (layoutFunction noDeclLoc [CClause [p "x"] (v "x"), CClause [] (n 1)])),
     expectEqual
       (Err [InvalidArmOwner 0 4])
       (map
         (_ => ())
-        (layoutFunction [CClause [] (CMatch (n 1) [CArmAlt PWild [] 4])])),
+        (layoutFunction noDeclLoc [
+          CClause [] (CMatch (n 1) [CArmAlt PWild [] 4]),
+        ])),
   ]
 
 test "frame captures used only in guards are retained" =
@@ -261,7 +265,10 @@ test "frame coalesced clauses share argument slots but isolate local binders" =
         expectEqual [local "y" 2] second.body.reads,
       ]
       _ => fail "expected two coalesced clauses")
-    (layoutFunction [CClause [p "x"] (v "x"), CClause [p "y"] (v "y")])
+    (layoutFunction noDeclLoc [
+      CClause [p "x"] (v "x"),
+      CClause [p "y"] (v "y"),
+    ])
 
 test "frame alternatives cannot omit a guard binding used by their shared body" =
   let body = CMatch (n 1) [
@@ -270,7 +277,7 @@ test "frame alternatives cannot omit a guard binding used by their shared body" 
   ]
   expectEqual
     (Err [AlternativeGuardCount 1 1 0])
-    (map (_ => ()) (layoutFunction [CClause [] body]))
+    (map (_ => ()) (layoutFunction noDeclLoc [CClause [] body]))
 
 test "frame recursive lets capture their shared cell" = withBody [] (CLet
   True
@@ -353,12 +360,13 @@ nodeSummary node =
 
 test "frame planning is deterministic across independent invocations" =
   let clauses = [CClause [p "x"] (CLam [] (CLam [] (v "x")))]
-  let first = map frameSummary (layoutFunction clauses)
-  let unrelated =
-    layoutFunction [CClause [] (CLet False (p "other") (n 1) (v "other"))]
+  let first = map frameSummary (layoutFunction noDeclLoc clauses)
+  let unrelated = layoutFunction noDeclLoc [
+    CClause [] (CLet False (p "other") (n 1) (v "other")),
+  ]
   expectAll [
     expectEqual (Ok ()) (map (_ => ()) unrelated),
-    expectEqual first (map frameSummary (layoutFunction clauses)),
+    expectEqual first (map frameSummary (layoutFunction noDeclLoc clauses)),
   ]
 
 -- `emitPattern` refuses a binding that is a recursive cell. That arm is
@@ -380,7 +388,7 @@ test "frame cells exist only for recursive lets, never for pattern sites emitPat
             [[False, False]]
             (map (ps => map (b => (b : SlotBinding).cell) ps) clause.parameters)
         _ => fail "expected one planned clause")
-      (layoutFunction [CClause [tuple] (n 1)]),
+      (layoutFunction noDeclLoc [CClause [tuple] (n 1)]),
     withBody [] (CLet False tuple (CTuple [n 1, n 2]) (v "x")) (_ body =>
       expectEqual [False, False] (cellsIn body)),
     withBody [] (CMatch (CTuple [n 1, n 2]) [
