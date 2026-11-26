@@ -1,0 +1,3 @@
+import gamma.core as G
+
+main = println G.hello

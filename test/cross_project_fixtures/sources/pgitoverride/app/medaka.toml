@@ -1,0 +1,6 @@
+[package]
+name = "app"
+
+[dependencies]
+alpha = "../alpha"
+json5 = "../json5local"

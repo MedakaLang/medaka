@@ -34,6 +34,8 @@ import frontend.visibility.{useModId}
 import support.diag_codes.{DiagCode(..)}
 import driver.package_graph.{
   DepLine(..),
+  DepSource(..),
+  FormFault(..),
   ImportTarget(..),
   PackageCtx,
   PackageError(..),
@@ -241,11 +243,12 @@ parentDir = dirOf
 --     parsec = "../parsec"
 --
 -- where each value is a path relative to the project root (the directory
--- holding the manifest).  The scanner and the rules over the packages of a
--- load are `driver/package_graph.mdk`'s.
+-- holding the manifest) or a git source, `git+<url>#<commit>`.  The scanner
+-- and the rules over the packages of a load are `driver/package_graph.mdk`'s.
 
--- `<root>/medaka.toml`'s declared (name, directory) pairs, the directory joined
--- onto [root] and left literal; [] if there is no manifest or no section.
+-- `<root>/medaka.toml`'s declared (name, directory) pairs, a path joined onto
+-- [root] and left literal, a git source's directory its cache entry; [] if
+-- there is no manifest or no section.
 export
 readDeps : String -> <IO> List (String, String)
 readDeps root = map (l => (l.dlName, l.dlRoot)) (readDepLines root)
@@ -560,11 +563,48 @@ packageErrorText _ (TwoRoots a b)
   | a.dlManifest == b.dlManifest =
     "dependency `\{a.dlName}` is declared twice in \{a.dlManifest} (lines \{intToString (min a.dlLine b.dlLine)} and \{intToString (max a.dlLine b.dlLine)}): keep one."
 packageErrorText notes (TwoRoots a b) =
-  "dependency `\{a.dlName}` names two directories: `\{a.dlRoot}` (required by `\{packageOf notes a}` at \{lineRef a}) and `\{b.dlRoot}` (required by `\{packageOf notes b}` at \{lineRef b}). One name means one directory per build: declare `\{a.dlName}` in the root manifest \{notes.pnRootManifest} to choose."
+  "dependency `\{a.dlName}` names two \{twoWhat a b}: `\{sourceText a}` (required by `\{packageOf notes a}` at \{lineRef a}) and `\{sourceText b}` (required by `\{packageOf notes b}` at \{lineRef b}). One name means one directory per build: declare `\{a.dlName}` in the root manifest \{notes.pnRootManifest} to choose."
 packageErrorText notes (ShadowingName l what) =
   "\{lineRef l}: dependency `\{l.dlName}` has the name of \{shadowText notes l.dlName what}, so `import \{l.dlName}.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"\{l.dlPath}\"`)."
 packageErrorText _ (MissingDirectory l) =
   "\{lineRef l}: dependency `\{l.dlName}` names a directory that does not exist: `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved)."
+packageErrorText _ (NotADirectory l) =
+  "\{lineRef l}: dependency `\{l.dlName}` names a file, not a directory: `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved). A dependency is the directory of a package."
+packageErrorText _ (BadForm l why) = "\{lineRef l}: \{formFaultText l why}"
+packageErrorText notes (NotFetched l) =
+  "\{lineRef l}: dependency `\{l.dlName}` (`\{l.dlPath}`) is not fetched: its cache entry `\{l.dlRoot}` does not exist. Run `medaka fetch` in \{dirOf notes.pnRootManifest} to fetch it."
+packageErrorText _ (NoCacheDirectory l) =
+  "\{lineRef l}: dependency `\{l.dlName}` (`\{l.dlPath}`) is a git source, and no cache directory applies to look for it in: set `MEDAKA_CACHE_DIR`, `XDG_CACHE_HOME` or `HOME`."
+packageErrorText _ (LeavesEntry l entry) =
+  "\{lineRef l}: dependency `\{l.dlName}` names `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved), outside the fetched repository `\{entry}` that declares it. A path dependency of a fetched package stays inside its repository."
+
+-- Why a line names nothing, and the line to write instead.
+formFaultText : DepLine -> FormFault -> String
+formFaultText l NotAString =
+  "the value of dependency `\{l.dlName}` is not a double-quoted string: `\{l.dlPath}`. A dependency is a path, `\{l.dlName} = \"../\{l.dlName}\"`, or a git source, `\{l.dlName} = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
+formFaultText l DottedName =
+  "dependency name `\{l.dlName}` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
+formFaultText l (TransportNotAllowed url) =
+  "dependency `\{l.dlName}` (`\{l.dlPath}`) has a git URL that does not start with `https://`, `ssh://` or `file://`: `\{url}`. Only those transports are fetched; another can run a command."
+formFaultText l (NotACommit "") =
+  "dependency `\{l.dlName}` (`\{l.dlPath}`) does not name a commit: a git source ends in `#` and the commit's full 40-digit hex id. Write the id; `git rev-parse <ref>` prints it."
+formFaultText l (NotACommit commit) =
+  "dependency `\{l.dlName}` (`\{l.dlPath}`) does not name a full commit: a git source ends in `#` and the commit's full 40-digit hex id, and `\{commit}` is not one. Write the id; `git rev-parse \{commit}` prints it."
+
+-- A line's source as the two-roots fault names it: a git source as written,
+-- a path as resolved.
+sourceText : DepLine -> String
+sourceText l = match l.dlSource
+  GitSource _ _ => l.dlPath
+  _ => l.dlRoot
+
+twoWhat : DepLine -> DepLine -> String
+twoWhat a b = if isGitLine a || isGitLine b then "sources" else "directories"
+
+isGitLine : DepLine -> Bool
+isGitLine l = match l.dlSource
+  GitSource _ _ => True
+  _ => False
 
 shadowText : PackageNotes -> String -> Shadowed -> String
 shadowText _ name (Shadowed StdlibPackage ShadowModule _) =
@@ -696,6 +736,11 @@ faultLine [] = None
 faultLine ((TwoRoots a _) :: _) = Some a
 faultLine ((ShadowingName l _) :: _) = Some l
 faultLine ((MissingDirectory l) :: _) = Some l
+faultLine ((NotADirectory l) :: _) = Some l
+faultLine ((BadForm l _) :: _) = Some l
+faultLine ((NotFetched l) :: _) = Some l
+faultLine ((NoCacheDirectory l) :: _) = Some l
+faultLine ((LeavesEntry l _) :: _) = Some l
 
 siteFile : String -> String -> Option (String, Loc) -> String
 siteFile _ path (Some _) = path
@@ -1855,15 +1900,18 @@ importNotes _ root NotFound = { noImportNotes |
 }
 importNotes _ _ _ = noImportNotes
 
--- The path to write in the manifest of the package at [dir] for the dependency
--- [l]: the line's own path when it is absolute, else the way from [dir] to the
--- directory the line names.
+-- The value to write in the manifest of the package at [dir] for the
+-- dependency [l]: a git source as written, which names the same entry from any
+-- manifest; the line's own path when it is absolute; else the way from [dir]
+-- to the directory the line names.
 pathFromManifest : String -> DepLine -> <IO> String
-pathFromManifest dir l =
-  if startsWith "/" l.dlPath then
-    l.dlPath
-  else
-    relativeBetween (canonicalizePath dir) (canonicalizePath l.dlRoot)
+pathFromManifest dir l = match l.dlSource
+  GitSource _ _ => l.dlPath
+  _ =>
+    if startsWith "/" l.dlPath then
+      l.dlPath
+    else
+      relativeBetween (canonicalizePath dir) (canonicalizePath l.dlRoot)
 
 -- [names] without repeats, each at its first place.
 uniqueNames : List String -> List String
@@ -1900,6 +1948,11 @@ citedManifests (ShadowingName l what) = match what.shOwner
   RootPackage => [l.dlManifest, shadowedManifest what.shPath]
   _ => [l.dlManifest]
 citedManifests (MissingDirectory l) = [l.dlManifest]
+citedManifests (NotADirectory l) = [l.dlManifest]
+citedManifests (BadForm l _) = [l.dlManifest]
+citedManifests (NotFetched l) = [l.dlManifest]
+citedManifests (NoCacheDirectory l) = [l.dlManifest]
+citedManifests (LeavesEntry l _) = [l.dlManifest]
 
 -- `visitModF` after the test-import check, which runs on every import edge,
 -- including edges to an already-visited module.  The module's own imports

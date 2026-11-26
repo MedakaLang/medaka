@@ -33,6 +33,7 @@ finishCachedLoad : Ref (Map String (List Decl)) -> Result LoadError (List Module
 finishLoad : Result LoadError (List ModuleId, List (String, String, List Decl)) -> Result LoadError (List (String, String, List Decl))
 firstNamePerRoot : List (String, String) -> List (String, String)
 firstNaming : String -> List String -> <IO> String
+formFaultText : DepLine -> FormFault -> String
 homeSpellingTaken : List String -> List (String, String) -> List String -> String -> ModuleHome -> List String -> <IO> Bool
 importEdges : MintScope -> PackageGraph -> List String -> String -> PackageCtx -> List Decl -> <IO> List ImportEdge
 importErrorText : String -> String -> ImportTarget -> ImportNotes -> String
@@ -41,6 +42,7 @@ importSiteOf : String -> String -> Option (String, Loc)
 importSpellingOf : List (String, String) -> List String -> String -> <IO> Result String String
 inImporter : String -> String
 innerPackageOf : String -> Option (String, String) -> (String, String) -> Option (String, String)
+isGitLine : DepLine -> Bool
 isImportSegment : String -> Bool
 isTestFile : String -> <IO> Bool
 joinArrow : List String -> String
@@ -135,6 +137,7 @@ siblingSubjectName : String -> Option String
 siteFile : String -> String -> Option (String, Loc) -> String
 slashToDot : String -> String
 sourceNotUtf8Message : String -> String
+sourceText : DepLine -> String
 spelledOrFile : MintScope -> String -> ModuleId -> <IO> ModuleId
 spellingTaken : MintScope -> String -> ModuleId -> <IO> Bool
 splitDot : String -> List String
@@ -148,6 +151,7 @@ takeTo : String -> List String -> List String
 targetSearchRoots : String -> String -> <IO> List String
 testImportViolation : String -> ImportEdge -> <IO> Option LoadError
 trustedModsGo : List (String, String) -> List String -> String -> List String -> List String -> <IO> List String
+twoWhat : DepLine -> DepLine -> String
 underDir : String -> String -> Bool
 uniqueNames : List String -> List String
 unknownModuleIdOf : String -> Option String

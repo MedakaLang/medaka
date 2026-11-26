@@ -1,0 +1,2 @@
+[dependencies]
+json5 = "git+https://example.invalid/someone/json5#00000000000000000000000000000000000000aa"

@@ -1,5 +1,5 @@
 # META
-source_lines=88
+source_lines=109
 stages=DESUGAR,MARK
 # SOURCE
 -- Compiler-private POSIX-"/" path string operations: dirOf / baseOf, chopExt,
@@ -39,6 +39,27 @@ chopExt path = match stringLastIndexOf "." path
 export
 joinPath : String -> String -> String
 joinPath a b = "\{a}/\{b}"
+
+-- The medaka cache directory, from the values of `MEDAKA_CACHE_DIR`,
+-- `XDG_CACHE_HOME` and `HOME`, an unset one given as "": the first as given,
+-- else `medaka` under the second, else `.cache/medaka` under the third, else
+-- "" when none applies.  The object cache and the package cache both live
+-- here.
+-- > cacheRootOf "/c" "/x" "/h"
+-- "/c"
+-- > cacheRootOf "" "/x" "/h"
+-- "/x/medaka"
+-- > cacheRootOf "" "" "/h"
+-- "/h/.cache/medaka"
+-- > cacheRootOf "" "" ""
+-- ""
+export
+cacheRootOf : String -> String -> String -> String
+cacheRootOf explicit xdg home
+  | explicit /= "" = explicit
+  | xdg /= "" = joinPath xdg "medaka"
+  | home /= "" = joinPath home ".cache/medaka"
+  | otherwise = ""
 
 -- Drop a trailing ".mdk".
 export
@@ -102,6 +123,8 @@ keepSegment s = [s]
 (DFunDef false "chopExt" ((PVar "path")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "path")) (arm (PCon "Some" (PVar "d")) () (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "s")) () (EIf (EBinOp ">" (EVar "s") (EVar "d")) (EVar "path") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "d")) (EVar "path")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "d")) (EVar "path"))))) (arm (PCon "None") () (EVar "path"))))
 (DTypeSig true "joinPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "joinPath" ((PVar "a") (PVar "b")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString ""))))
+(DTypeSig true "cacheRootOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "cacheRootOf" ((PVar "explicit") (PVar "xdg") (PVar "home")) (EIf (EBinOp "/=" (EVar "explicit") (ELit (LString ""))) (EVar "explicit") (EIf (EBinOp "/=" (EVar "xdg") (ELit (LString ""))) (EApp (EApp (EVar "joinPath") (EVar "xdg")) (ELit (LString "medaka"))) (EIf (EBinOp "/=" (EVar "home") (ELit (LString ""))) (EApp (EApp (EVar "joinPath") (EVar "home")) (ELit (LString ".cache/medaka"))) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig true "stripMdk" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stripMdk" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 4))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 4)))) (EVar "n")) (EVar "s")) (ELit (LString ".mdk")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 4)))) (EVar "s")) (EVar "s")))))
 (DTypeSig true "modIdOf" (TyFun (TyCon "String") (TyCon "String")))
@@ -134,6 +157,8 @@ keepSegment s = [s]
 (DFunDef false "chopExt" ((PVar "path")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "path")) (arm (PCon "Some" (PVar "d")) () (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "s")) () (EIf (EBinOp ">" (EVar "s") (EVar "d")) (EVar "path") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "d")) (EVar "path")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "d")) (EVar "path"))))) (arm (PCon "None") () (EVar "path"))))
 (DTypeSig true "joinPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "joinPath" ((PVar "a") (PVar "b")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString ""))))
+(DTypeSig true "cacheRootOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "cacheRootOf" ((PVar "explicit") (PVar "xdg") (PVar "home")) (EIf (EBinOp "/=" (EVar "explicit") (ELit (LString ""))) (EVar "explicit") (EIf (EBinOp "/=" (EVar "xdg") (ELit (LString ""))) (EApp (EApp (EVar "joinPath") (EVar "xdg")) (ELit (LString "medaka"))) (EIf (EBinOp "/=" (EVar "home") (ELit (LString ""))) (EApp (EApp (EVar "joinPath") (EVar "home")) (ELit (LString ".cache/medaka"))) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig true "stripMdk" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stripMdk" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 4))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 4)))) (EVar "n")) (EVar "s")) (ELit (LString ".mdk")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 4)))) (EVar "s")) (EVar "s")))))
 (DTypeSig true "modIdOf" (TyFun (TyCon "String") (TyCon "String")))
