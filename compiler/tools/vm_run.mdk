@@ -34,7 +34,9 @@ import frontend.ast.{Decl, externDecls}
 import types.program_facts.{ProgramFacts(..), withSymbolOrigins}
 import types.private_mangle.{mangleUnitsEvFor}
 import types.capability_manifest.{ManifestRequirement}
-import ir.core_ir_lower.{lowerProgramEmitChecked, wholeProgramConfig}
+import ir.core_ir_lower.{
+  lowerProgramEmitChecked, wholeProgramConfig, indexTwinNames
+}
 import ir.core_pass.{PassConfig, defaultPassConfig}
 import ir.core_ir.{
   CProgram(..), CBind(..), CImplEntry(..), DeclFacts, originModule,
@@ -220,7 +222,12 @@ prepareLinkedVm pkg fingerprint stdlibRoot paths outputs runtime facts (core, un
       executedUnits paths outputs facts core unstamped
     _ <- refuseShadowingModules pkg stdlibRoot paths (map fst modules)
     let program =
-      lowerPreparedVm defaultPassConfig owner executedFacts core modules
+      lowerPreparedVm
+        { defaultPassConfig | noInline = indexTwinNames }
+        owner
+        executedFacts
+        core
+        modules
     let domain = runtimeDomain (externDecls runtime)
     let libs = pkg.modules
     let links =

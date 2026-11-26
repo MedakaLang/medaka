@@ -434,11 +434,20 @@ referenceRunUnder : List String ->
   String ->
   String ->
   <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, String)
-referenceRunUnder launch arguments dir scratch = do
+referenceRunUnder launch arguments dir =
+  referenceRunOf launch arguments "\{dir}/entry.mdk"
+
+-- The exit code and stderr of the whole-native build of the program [entry].
+referenceRunOf : List String ->
+  List String ->
+  String ->
+  String ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, String)
+referenceRunOf launch arguments entry scratch = do
   (buildCode, out, err) <- boundedVerbSeconds
     300
     "env"
-    (launch ++ [medakaBin (), "build", "\{dir}/entry.mdk", "-o", scratch])
+    (launch ++ [medakaBin (), "build", entry, "-o", scratch])
   _ <- if buildCode == 0 then
     Ok ()
   else
@@ -923,11 +932,38 @@ rowMutation dir built old new message =
 -- inside it must print the path `medaka build`'s binary prints, under whatever
 -- root the stdlib was read from.
 
+-- A program of the arm: its name, the directory its `args` file is read from and
+-- its entry module.
+data RunFixture = RunFixture String String String
+
 -- The programs whose `run` stderr and exit code the arm compares with the
--- build's: a located library trap, an exit through the native half, and a
--- program that links rows and traps nowhere.
-runTrapFixtures : List String
-runTrapFixtures = ["pkg_trap_location", "split_exit_code", "port_02"]
+-- build's: a located library trap, an exit through the native half, a program
+-- that links rows and traps nowhere, and three user-site traps through the
+-- index twins: a literal index (`pkg_trap_user_site`, a negative one in
+-- `list_index_negative_aborts`) and a runtime index (written into [dir]).
+runTrapFixtures : String -> <Env "MEDAKA_ROOT"> List RunFixture
+runTrapFixtures dir =
+  map
+      (name =>
+        let root = "\{splitFixtureRoot ()}/\{name}"
+        RunFixture name root "\{root}/entry.mdk")
+      ["pkg_trap_location", "split_exit_code", "port_02", "pkg_trap_user_site"]
+    ++ [
+      RunFixture
+        "list_index_negative_aborts"
+        (underRoot "test/engine_fixtures")
+        (underRoot "test/engine_fixtures/list_index_negative_aborts.mdk"),
+      RunFixture
+        "user_site_runtime_index"
+        "\{dir}/user_site_runtime_index"
+        "\{dir}/user_site_runtime_index/entry.mdk",
+    ]
+
+-- A recursive count keeps the index out of reach of constant folding, so the
+-- twin stays a call whose site is a direct argument only if the lowering keeps it.
+runtimeIndexSource : String
+runtimeIndexSource =
+  "count : List Int -> Int\ncount [] = 0\ncount (_ :: rest) = 1 + count rest\n\nmain =\n  let xs = [1, 2, 3]\n  println (xs.[count xs + 2])\n"
 
 -- The exit code and stderr of `medaka run --engine vm` on [entry], with the
 -- `env` words [launch] in front and the package policy [policy].
@@ -956,17 +992,15 @@ runStderr launch policy entry arguments = do
 -- build of the fixture [name], both under the `env` words [launch].
 runMatchesBuild : List String ->
   String ->
-  String ->
+  RunFixture ->
   <Exec, IO, FileRead, FileWrite> Result String Unit
-runMatchesBuild launch scratch name =
-  let dir = "\{splitFixtureRoot ()}/\{name}"
-  do
-    arguments <- fixtureArguments dir
-    reference <- referenceRunUnder launch arguments dir scratch
-    _ <- traverse
-      (policy => runAgrees launch policy "\{dir}/entry.mdk" arguments reference)
-      ["auto", "require"]
-    Ok ()
+runMatchesBuild launch scratch (RunFixture _ dir entry) = do
+  arguments <- fixtureArguments dir
+  reference <- referenceRunOf launch arguments entry scratch
+  _ <- traverse
+    (policy => runAgrees launch policy entry arguments reference)
+    ["auto", "require"]
+  Ok ()
 
 runAgrees : List String ->
   String ->
@@ -988,22 +1022,25 @@ runTrapArm : String -> <Exec, IO, FileRead, FileWrite> Expectation
 runTrapArm dir =
   let outcome = do
     copy <- copiedRoot dir "run-copy-root"
+    _ <- spawnOk "mkdir" ["-p", "\{dir}/user_site_runtime_index"]
+    _ <- writeFile "\{dir}/user_site_runtime_index/entry.mdk" runtimeIndexSource
+    let fixtures = runTrapFixtures dir
     let runs =
       flatMap
-        (name =>
+        ((fixture@(RunFixture name _ _)) =>
           map
             ((label, launch) => (
               "\{name} \{label}",
-              runMatchesBuild launch "\{dir}/run-\{name}-\{label}" name,
+              runMatchesBuild launch "\{dir}/run-\{name}-\{label}" fixture,
             ))
             [("tree", []), ("copy", ["MEDAKA_ROOT=\{copy}"])])
-        runTrapFixtures
+        fixtures
     Ok runs
   match outcome
     Err reason => fail reason
     Ok runs =>
       println
-        "run arm: \{length runTrapFixtures} programs, \{length runs} program x root pairs, 2 policies each"
+        "run arm: \{length (runTrapFixtures dir)} programs, \{length runs} program x root pairs, 2 policies each"
       expectEach
         (map (pair => (fst pair, expectOkThen (_ => pass) (snd pair))) runs)
 

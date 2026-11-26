@@ -20,19 +20,26 @@ public export data CorePass c = CorePass {
 -- program lowered is the entire program being compiled, which a pass that counts
 -- implementations over it needs.  `defaultPassConfig` and `passConfigOfEnv` leave
 -- it False, as does a lowering of a part (a prelude object's half); only
--- `wholeProgramConfigOfEnv` and `lowerProgramEmitWith` set it.
+-- `wholeProgramConfigOfEnv` and `lowerProgramEmitWith` set it.  [noInline] names
+-- top-level functions the inliner and specializer must leave alone, beyond those a
+-- `@noinline` attribute marks.
 public export data PassConfig = PassConfig {
   lint : Bool,
   dumpAfter : List String,
   wholeProgram : Bool,
+  noInline : List String,
 }
 
 -- The library default: unlinted, because library callers (tests, tools) lower
 -- programs that need not be well scoped.  The emit entries turn lint on.
 export
 defaultPassConfig : PassConfig
-defaultPassConfig =
-  PassConfig { lint = False, dumpAfter = [], wholeProgram = False }
+defaultPassConfig = PassConfig {
+  lint = False,
+  dumpAfter = [],
+  wholeProgram = False,
+  noInline = [],
+}
 
 -- A broken invariant found after pass [faultPass].
 public export data PassFault = PassFault {
