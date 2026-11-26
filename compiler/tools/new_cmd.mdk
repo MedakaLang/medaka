@@ -3,6 +3,10 @@
 -- Usage (from new_main.mdk):
 --   newProject name  ->  exit code Int
 
+import args.{ArgSpec, spec, unknownFlagMessage}
+import support.stage_count.{stageExit}
+import support.util.{filterList, startsWith}
+
 -- True if the name contains character c.
 nameContainsChar : Char -> String -> Bool
 nameContainsChar c name = isSome (stringIndexOf (charToStr c) name)
@@ -65,3 +69,39 @@ newProject name =
       writeProjectFile (name ++ "/README.md") (readmeTemplate name)
       putStrLn ("Created " ++ name ++ "/")
       0
+
+-- `medaka new <name>` scaffolds a directory named after `name`, so `name` is
+-- validated before any filesystem write (#582).  A leading-dash argument is
+-- never a legal name: `--help`/`-h` prints usage and exits 0, anything else
+-- starting with `-` is an unrecognized option.
+newUsageLine : String
+newUsageLine = "Usage: medaka new <name>"
+
+-- `new` takes no flags, so its roster renders "none".  Not routed through
+-- `requireArgs`: it takes a bare NAME, not a flag-and-positional argv.
+newArgSpec : ArgSpec
+newArgSpec = spec "new" []
+
+export
+runNewCmd : List String -> <IO> Unit
+runNewCmd [arg] =
+  if arg == "--help" || arg == "-h" then
+    putStrLn newUsageLine
+  else if stringLength arg > 0 && stringSlice 0 1 arg == "-" then
+    ePutStrLn (unknownFlagMessage newArgSpec arg)
+    ePutStrLn newUsageLine
+    stageExit 1
+  else
+    let code = newProject arg
+    if code == 0 then () else stageExit code
+runNewCmd args = match filterList (startsWith "-") args
+  -- Arity mismatch (0 or 2+ args): still name a leading-dash token before
+  -- falling back to the generic usage line.
+
+  flagTok :: _ =>
+    ePutStrLn (unknownFlagMessage newArgSpec flagTok)
+    ePutStrLn newUsageLine
+    stageExit 1
+  [] =>
+    ePutStrLn newUsageLine
+    stageExit 1

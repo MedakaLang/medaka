@@ -37,8 +37,8 @@ import tools.snapshot.{
 import tools.fmt.{formatSourceChecked, FmtMode(..)}
 import tools.gate_cmd.{gateHelpText, runGateCmd}
 import tools.interface_cmd.{interfaceHelpText, runInterfaceCmd}
-import tools.new_cmd.{newProject}
-import tools.fetch_cmd.{runFetch}
+import tools.new_cmd.{runNewCmd}
+import tools.fetch_cmd.{runFetch, fetchHelpText, fetchArgSpec}
 import driver.build_cmd.{
   BuildTarget(..),
   BuildPaths(..),
@@ -262,6 +262,8 @@ import tools.lsp.{runServer}
 import tools.mcp.{runMcpServer}
 import tools.doc.{
   runDoc,
+  docHelpText,
+  docArgSpec,
   ModuleDoc,
   computeModuleDoc,
   docParseError,
@@ -2294,71 +2296,9 @@ emitWarnLines file (w :: ws) =
   ePutStrLn "\{file}: warning: \{w}"
   emitWarnLines file ws
 
--- ── new ───────────────────────────────────────────────────────────────────
--- `medaka new <name>` scaffolds a project directory named after `name` — so
--- `name` must be validated BEFORE any filesystem write happens (#582). A
--- leading-dash arg is never a legal project name: `--help`/`-h` is help (print
--- usage, exit 0, no scaffolding), anything else starting with `-` is an
--- unrecognized option (error + usage to stderr, nonzero exit, no
--- scaffolding). Mirrors `runFmtCmd`'s "-"-prefix flag detection and
--- `buildUsage`'s subcommand-local `--help` handling.
-newUsageLine : String
-newUsageLine = "Usage: medaka new <name>"
-
--- `new` takes no flags at all, so its roster renders "none".  Declared as a
--- spec (rather than an empty name list at the call site) so the sentence has
--- exactly one writer, like every other verb's.  Not routed through
--- `requireArgs`: `new` rejects a leading-`-` token and takes a bare NAME, not
--- a flag-and-positional argv.
-newArgSpec : ArgSpec
-newArgSpec = spec "new" []
-
-runNewCmd : List String -> <IO> Unit
-runNewCmd [arg] =
-  if arg == "--help" || arg == "-h" then
-    putStrLn newUsageLine
-  else if stringLength arg > 0 && stringSlice 0 1 arg == "-" then
-    -- C2: one wording, and the REJECTION exits 1.  `new` takes no flags at
-    -- all, so its known set is empty.  (The bare `medaka new` usage error
-    -- below exits 1 too -- C3's convergence, no verb exits 2.)
-    ePutStrLn (unknownFlagMessage newArgSpec arg)
-    dieMsg newUsageLine
-  else
-    let code = newProject arg
-    if code == 0 then () else stageExit code
-runNewCmd args = match filterList (startsWith "-") args
-  -- Arity mismatch (0 or 2+ args): still C2-name a leading-dash token before
-  -- falling back to the generic usage line, so `medaka new --zzz ok.mdk`
-  -- doesn't read as REJECT-VAGUE just because it also has too many args.
-
-  flagTok :: _ =>
-    ePutStrLn (unknownFlagMessage newArgSpec flagTok)
-    dieMsg newUsageLine
-  [] => dieMsg newUsageLine
-
 -- ── fetch ─────────────────────────────────────────────────────────────────
 -- `medaka fetch` is the one verb that runs a networked `git`; check, run, build
 -- and test read the package cache and say to run it when an entry is missing.
--- `fetch` takes no flags, so its roster renders "none".
-fetchHelpText : String
-fetchHelpText = stringConcat [
-  "medaka fetch — Fetch a project's git dependencies into the package cache\n\n",
-  "Usage:\n  medaka fetch [<path>]\n\n",
-  "  <path>  a file or directory in the project (default: the working directory)\n\n",
-  "Makes every `git+<url>#<commit>` dependency of the project, and of the\n",
-  "packages they fetch in turn, present in the package cache: the `pkg/`\n",
-  "directory of the cache, located as the build cache is (`$MEDAKA_CACHE_DIR`,\n",
-  "else `$XDG_CACHE_HOME/medaka`, else `$HOME/.cache/medaka`). An entry holds\n",
-  "the repository's tree at the pinned commit and nothing else. A second run\n",
-  "fetches nothing. Exit 0 when no dependency is missing, else 1.\n\n",
-  "Nothing a package contains runs: only https://, ssh:// and file:// sources\n",
-  "reach git, no hook or submodule is used, and git never prompts. A project\n",
-  "whose dependencies have any other fault is reported and nothing is fetched.\n",
-]
-
-fetchArgSpec : ArgSpec
-fetchArgSpec = withStrictDash (spec "fetch" [])
-
 runFetchCmd : List String -> <IO> Unit
 runFetchCmd argv =
   let a = requireArgs fetchArgSpec argv
@@ -3423,28 +3363,6 @@ reportSupervisedTrees stdlibDir rtPath corePath = match (
 -- inventory (`DIR/inventory.json`, #2306 step 1's artifact). Both modes read
 -- the SAME `docArgSpec` value (S-5's `withStrictDash (spec "doc" [...])`
 -- shape), so the roster/help/rejection can never drift apart.
-docHelpText : String
-docHelpText = stringConcat [
-  "medaka doc — Generate Markdown documentation for a file or module library\n",
-  "\n", "Usage:\n", "  medaka doc <file.mdk>\n",
-  "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n", "\n",
-  "Single-file mode prints Markdown for every PUBLIC declaration (with\n",
-  "inferred type schemes) in <file.mdk> to stdout.\n", "\n",
-  "Library mode (--out DIR) writes one Markdown page per module, an\n",
-  "index.md linking them, and an inventory.json (name -> module ->\n",
-  "signature) into DIR.\n", "\n",
-  "  --out DIR   output directory; enables library mode\n"
-]
-
--- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
--- file; it is rejected as an unknown flag.
-docArgSpec : ArgSpec
-docArgSpec =
-  withStrictDash
-    (spec "doc" [
-      value ["--out"] "DIR" "output directory; enables library mode",
-    ])
-
 runDocCmd : List String -> <IO> Unit
 runDocCmd argv =
   -- An unknown token must never pass through as the target, and

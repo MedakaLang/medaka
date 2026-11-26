@@ -1,5 +1,5 @@
 # META
-source_lines=327
+source_lines=350
 stages=DESUGAR,MARK
 # SOURCE
 {- fetch_cmd.mdk: `medaka fetch [<path>]`, the one verb that fills the package
@@ -23,9 +23,32 @@ import driver.loader.{
 import driver.package_graph.{
   DepLine(..), DepSource(..), PackageError(..), entryFetched, packageCacheRoot
 }
+import args.{ArgSpec, spec, withStrictDash}
 import list.{partition, zip}
 import string.{trimAscii}
 import support.path.{baseOf, dirOf}
+
+export
+fetchHelpText : String
+fetchHelpText = stringConcat [
+  "medaka fetch — Fetch a project's git dependencies into the package cache\n\n",
+  "Usage:\n  medaka fetch [<path>]\n\n",
+  "  <path>  a file or directory in the project (default: the working directory)\n\n",
+  "Makes every `git+<url>#<commit>` dependency of the project, and of the\n",
+  "packages they fetch in turn, present in the package cache: the `pkg/`\n",
+  "directory of the cache, located as the build cache is (`$MEDAKA_CACHE_DIR`,\n",
+  "else `$XDG_CACHE_HOME/medaka`, else `$HOME/.cache/medaka`). An entry holds\n",
+  "the repository's tree at the pinned commit and nothing else. A second run\n",
+  "fetches nothing. Exit 0 when no dependency is missing, else 1.\n\n",
+  "Nothing a package contains runs: only https://, ssh:// and file:// sources\n",
+  "reach git, no hook or submodule is used, and git never prompts. A project\n",
+  "whose dependencies have any other fault is reported and nothing is fetched.\n",
+]
+
+-- `fetch` takes no flags, so its roster renders "none".
+export
+fetchArgSpec : ArgSpec
+fetchArgSpec = withStrictDash (spec "fetch" [])
 
 -- Fetch every git entry the project of [target] needs, [stdlibDir] being the
 -- stdlib root the project is judged against.  [target] is a file or directory
@@ -333,9 +356,14 @@ gitConfig = [
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "PackageError" true) (mem "entryFetched" false) (mem "packageCacheRoot" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("list") ((mem "partition" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false))))
 (DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "dirOf" false))))
+(DTypeSig true "fetchHelpText" (TyCon "String"))
+(DFunDef false "fetchHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka fetch — Fetch a project's git dependencies into the package cache\n\n")) (ELit (LString "Usage:\n  medaka fetch [<path>]\n\n")) (ELit (LString "  <path>  a file or directory in the project (default: the working directory)\n\n")) (ELit (LString "Makes every `git+<url>#<commit>` dependency of the project, and of the\n")) (ELit (LString "packages they fetch in turn, present in the package cache: the `pkg/`\n")) (ELit (LString "directory of the cache, located as the build cache is (`$MEDAKA_CACHE_DIR`,\n")) (ELit (LString "else `$XDG_CACHE_HOME/medaka`, else `$HOME/.cache/medaka`). An entry holds\n")) (ELit (LString "the repository's tree at the pinned commit and nothing else. A second run\n")) (ELit (LString "fetches nothing. Exit 0 when no dependency is missing, else 1.\n\n")) (ELit (LString "Nothing a package contains runs: only https://, ssh:// and file:// sources\n")) (ELit (LString "reach git, no hook or submodule is used, and git never prompts. A project\n")) (ELit (LString "whose dependencies have any other fault is reported and nothing is fetched.\n")))))
+(DTypeSig true "fetchArgSpec" (TyCon "ArgSpec"))
+(DFunDef false "fetchArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "fetch"))) (EListLit))))
 (DTypeSig true "runFetch" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Int")))))
 (DFunDef false "runFetch" ((PVar "stdlibDir") (PList)) (EApp (EApp (EVar "fetchProject") (EVar "stdlibDir")) (ELit (LString "."))))
 (DFunDef false "runFetch" ((PVar "stdlibDir") (PList (PVar "t"))) (EApp (EApp (EVar "fetchProject") (EVar "stdlibDir")) (EVar "t")))
@@ -410,9 +438,14 @@ gitConfig = [
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "PackageError" true) (mem "entryFetched" false) (mem "packageCacheRoot" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("list") ((mem "partition" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false))))
 (DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "dirOf" false))))
+(DTypeSig true "fetchHelpText" (TyCon "String"))
+(DFunDef false "fetchHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka fetch — Fetch a project's git dependencies into the package cache\n\n")) (ELit (LString "Usage:\n  medaka fetch [<path>]\n\n")) (ELit (LString "  <path>  a file or directory in the project (default: the working directory)\n\n")) (ELit (LString "Makes every `git+<url>#<commit>` dependency of the project, and of the\n")) (ELit (LString "packages they fetch in turn, present in the package cache: the `pkg/`\n")) (ELit (LString "directory of the cache, located as the build cache is (`$MEDAKA_CACHE_DIR`,\n")) (ELit (LString "else `$XDG_CACHE_HOME/medaka`, else `$HOME/.cache/medaka`). An entry holds\n")) (ELit (LString "the repository's tree at the pinned commit and nothing else. A second run\n")) (ELit (LString "fetches nothing. Exit 0 when no dependency is missing, else 1.\n\n")) (ELit (LString "Nothing a package contains runs: only https://, ssh:// and file:// sources\n")) (ELit (LString "reach git, no hook or submodule is used, and git never prompts. A project\n")) (ELit (LString "whose dependencies have any other fault is reported and nothing is fetched.\n")))))
+(DTypeSig true "fetchArgSpec" (TyCon "ArgSpec"))
+(DFunDef false "fetchArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "fetch"))) (EListLit))))
 (DTypeSig true "runFetch" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Int")))))
 (DFunDef false "runFetch" ((PVar "stdlibDir") (PList)) (EApp (EApp (EVar "fetchProject") (EVar "stdlibDir")) (ELit (LString "."))))
 (DFunDef false "runFetch" ((PVar "stdlibDir") (PList (PVar "t"))) (EApp (EApp (EVar "fetchProject") (EVar "stdlibDir")) (EVar "t")))

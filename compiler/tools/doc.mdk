@@ -70,11 +70,37 @@ import driver.diagnostics.{projectEntrySchemes, freshLoad}
 import driver.loader.{canonicalPathId}
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import json.{Json(..), jObject, jArray}
+import args.{ArgSpec, spec, value, withStrictDash}
 import set as S
 import string.{toLower, trimAscii}
 import regex.{
   Regex, Match, mustCompile, isMatch, replaceAll, escape, find, findAll
 }
+
+-- ── cli surface ──────────────────────────────────────────────────────────
+export
+docHelpText : String
+docHelpText = stringConcat [
+  "medaka doc — Generate Markdown documentation for a file or module library\n",
+  "\n", "Usage:\n", "  medaka doc <file.mdk>\n",
+  "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n", "\n",
+  "Single-file mode prints Markdown for every PUBLIC declaration (with\n",
+  "inferred type schemes) in <file.mdk> to stdout.\n", "\n",
+  "Library mode (--out DIR) writes one Markdown page per module, an\n",
+  "index.md linking them, and an inventory.json (name -> module ->\n",
+  "signature) into DIR.\n", "\n",
+  "  --out DIR   output directory; enables library mode\n"
+]
+
+-- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
+-- file; it is rejected as an unknown flag.
+export
+docArgSpec : ArgSpec
+docArgSpec =
+  withStrictDash
+    (spec "doc" [
+      value ["--out"] "DIR" "output directory; enables library mode",
+    ])
 
 -- ── doc_entry ──────────────────────────────────────────────────────────────
 -- de_name / de_sig (never empty) / de_head (the call shape `name a b _` of a

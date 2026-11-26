@@ -19,9 +19,32 @@ import driver.loader.{
 import driver.package_graph.{
   DepLine(..), DepSource(..), PackageError(..), entryFetched, packageCacheRoot
 }
+import args.{ArgSpec, spec, withStrictDash}
 import list.{partition, zip}
 import string.{trimAscii}
 import support.path.{baseOf, dirOf}
+
+export
+fetchHelpText : String
+fetchHelpText = stringConcat [
+  "medaka fetch — Fetch a project's git dependencies into the package cache\n\n",
+  "Usage:\n  medaka fetch [<path>]\n\n",
+  "  <path>  a file or directory in the project (default: the working directory)\n\n",
+  "Makes every `git+<url>#<commit>` dependency of the project, and of the\n",
+  "packages they fetch in turn, present in the package cache: the `pkg/`\n",
+  "directory of the cache, located as the build cache is (`$MEDAKA_CACHE_DIR`,\n",
+  "else `$XDG_CACHE_HOME/medaka`, else `$HOME/.cache/medaka`). An entry holds\n",
+  "the repository's tree at the pinned commit and nothing else. A second run\n",
+  "fetches nothing. Exit 0 when no dependency is missing, else 1.\n\n",
+  "Nothing a package contains runs: only https://, ssh:// and file:// sources\n",
+  "reach git, no hook or submodule is used, and git never prompts. A project\n",
+  "whose dependencies have any other fault is reported and nothing is fetched.\n",
+]
+
+-- `fetch` takes no flags, so its roster renders "none".
+export
+fetchArgSpec : ArgSpec
+fetchArgSpec = withStrictDash (spec "fetch" [])
 
 -- Fetch every git entry the project of [target] needs, [stdlibDir] being the
 -- stdlib root the project is judged against.  [target] is a file or directory

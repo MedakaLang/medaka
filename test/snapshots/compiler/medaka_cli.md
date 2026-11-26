@@ -1,5 +1,5 @@
 # META
-source_lines=4703
+source_lines=4621
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_args.{
@@ -41,8 +41,8 @@ import tools.snapshot.{
 import tools.fmt.{formatSourceChecked, FmtMode(..)}
 import tools.gate_cmd.{gateHelpText, runGateCmd}
 import tools.interface_cmd.{interfaceHelpText, runInterfaceCmd}
-import tools.new_cmd.{newProject}
-import tools.fetch_cmd.{runFetch}
+import tools.new_cmd.{runNewCmd}
+import tools.fetch_cmd.{runFetch, fetchHelpText, fetchArgSpec}
 import driver.build_cmd.{
   BuildTarget(..),
   BuildPaths(..),
@@ -266,6 +266,8 @@ import tools.lsp.{runServer}
 import tools.mcp.{runMcpServer}
 import tools.doc.{
   runDoc,
+  docHelpText,
+  docArgSpec,
   ModuleDoc,
   computeModuleDoc,
   docParseError,
@@ -2298,71 +2300,9 @@ emitWarnLines file (w :: ws) =
   ePutStrLn "\{file}: warning: \{w}"
   emitWarnLines file ws
 
--- ── new ───────────────────────────────────────────────────────────────────
--- `medaka new <name>` scaffolds a project directory named after `name` — so
--- `name` must be validated BEFORE any filesystem write happens (#582). A
--- leading-dash arg is never a legal project name: `--help`/`-h` is help (print
--- usage, exit 0, no scaffolding), anything else starting with `-` is an
--- unrecognized option (error + usage to stderr, nonzero exit, no
--- scaffolding). Mirrors `runFmtCmd`'s "-"-prefix flag detection and
--- `buildUsage`'s subcommand-local `--help` handling.
-newUsageLine : String
-newUsageLine = "Usage: medaka new <name>"
-
--- `new` takes no flags at all, so its roster renders "none".  Declared as a
--- spec (rather than an empty name list at the call site) so the sentence has
--- exactly one writer, like every other verb's.  Not routed through
--- `requireArgs`: `new` rejects a leading-`-` token and takes a bare NAME, not
--- a flag-and-positional argv.
-newArgSpec : ArgSpec
-newArgSpec = spec "new" []
-
-runNewCmd : List String -> <IO> Unit
-runNewCmd [arg] =
-  if arg == "--help" || arg == "-h" then
-    putStrLn newUsageLine
-  else if stringLength arg > 0 && stringSlice 0 1 arg == "-" then
-    -- C2: one wording, and the REJECTION exits 1.  `new` takes no flags at
-    -- all, so its known set is empty.  (The bare `medaka new` usage error
-    -- below exits 1 too -- C3's convergence, no verb exits 2.)
-    ePutStrLn (unknownFlagMessage newArgSpec arg)
-    dieMsg newUsageLine
-  else
-    let code = newProject arg
-    if code == 0 then () else stageExit code
-runNewCmd args = match filterList (startsWith "-") args
-  -- Arity mismatch (0 or 2+ args): still C2-name a leading-dash token before
-  -- falling back to the generic usage line, so `medaka new --zzz ok.mdk`
-  -- doesn't read as REJECT-VAGUE just because it also has too many args.
-
-  flagTok :: _ =>
-    ePutStrLn (unknownFlagMessage newArgSpec flagTok)
-    dieMsg newUsageLine
-  [] => dieMsg newUsageLine
-
 -- ── fetch ─────────────────────────────────────────────────────────────────
 -- `medaka fetch` is the one verb that runs a networked `git`; check, run, build
 -- and test read the package cache and say to run it when an entry is missing.
--- `fetch` takes no flags, so its roster renders "none".
-fetchHelpText : String
-fetchHelpText = stringConcat [
-  "medaka fetch — Fetch a project's git dependencies into the package cache\n\n",
-  "Usage:\n  medaka fetch [<path>]\n\n",
-  "  <path>  a file or directory in the project (default: the working directory)\n\n",
-  "Makes every `git+<url>#<commit>` dependency of the project, and of the\n",
-  "packages they fetch in turn, present in the package cache: the `pkg/`\n",
-  "directory of the cache, located as the build cache is (`$MEDAKA_CACHE_DIR`,\n",
-  "else `$XDG_CACHE_HOME/medaka`, else `$HOME/.cache/medaka`). An entry holds\n",
-  "the repository's tree at the pinned commit and nothing else. A second run\n",
-  "fetches nothing. Exit 0 when no dependency is missing, else 1.\n\n",
-  "Nothing a package contains runs: only https://, ssh:// and file:// sources\n",
-  "reach git, no hook or submodule is used, and git never prompts. A project\n",
-  "whose dependencies have any other fault is reported and nothing is fetched.\n",
-]
-
-fetchArgSpec : ArgSpec
-fetchArgSpec = withStrictDash (spec "fetch" [])
-
 runFetchCmd : List String -> <IO> Unit
 runFetchCmd argv =
   let a = requireArgs fetchArgSpec argv
@@ -3427,28 +3367,6 @@ reportSupervisedTrees stdlibDir rtPath corePath = match (
 -- inventory (`DIR/inventory.json`, #2306 step 1's artifact). Both modes read
 -- the SAME `docArgSpec` value (S-5's `withStrictDash (spec "doc" [...])`
 -- shape), so the roster/help/rejection can never drift apart.
-docHelpText : String
-docHelpText = stringConcat [
-  "medaka doc — Generate Markdown documentation for a file or module library\n",
-  "\n", "Usage:\n", "  medaka doc <file.mdk>\n",
-  "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n", "\n",
-  "Single-file mode prints Markdown for every PUBLIC declaration (with\n",
-  "inferred type schemes) in <file.mdk> to stdout.\n", "\n",
-  "Library mode (--out DIR) writes one Markdown page per module, an\n",
-  "index.md linking them, and an inventory.json (name -> module ->\n",
-  "signature) into DIR.\n", "\n",
-  "  --out DIR   output directory; enables library mode\n"
-]
-
--- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
--- file; it is rejected as an unknown flag.
-docArgSpec : ArgSpec
-docArgSpec =
-  withStrictDash
-    (spec "doc" [
-      value ["--out"] "DIR" "output directory; enables library mode",
-    ])
-
 runDocCmd : List String -> <IO> Unit
 runDocCmd argv =
   -- An unknown token must never pass through as the target, and
@@ -4717,8 +4635,8 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "fmt") ((mem "formatSourceChecked" false) (mem "FmtMode" true))))
 (DUse false (UseGroup ("tools" "gate_cmd") ((mem "gateHelpText" false) (mem "runGateCmd" false))))
 (DUse false (UseGroup ("tools" "interface_cmd") ((mem "interfaceHelpText" false) (mem "runInterfaceCmd" false))))
-(DUse false (UseGroup ("tools" "new_cmd") ((mem "newProject" false))))
-(DUse false (UseGroup ("tools" "fetch_cmd") ((mem "runFetch" false))))
+(DUse false (UseGroup ("tools" "new_cmd") ((mem "runNewCmd" false))))
+(DUse false (UseGroup ("tools" "fetch_cmd") ((mem "runFetch" false) (mem "fetchHelpText" false) (mem "fetchArgSpec" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildTarget" true) (mem "BuildPaths" true) (mem "BuildOptions" true) (mem "defaultBuildOptions" false) (mem "ppBuildReport" false) (mem "runBuild" false) (mem "emitRtObj" false) (mem "emitPreludeObj" false) (mem "envOr" false) (mem "defaultMedakaRoot" false) (mem "readPreludeSources" false) (mem "loadPreludeInterface" false) (mem "PreludeInputs" true) (mem "SideFile" true) (mem "staleLine" false) (mem "shippedInputs" false) (mem "FileVerdict" false) (mem "checkPreludeElab" false) (mem "loadPreludeElab" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "testFileSuffix" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "endsWith" false) (mem "filterList" false) (mem "contains" false) (mem "listLen" false) (mem "schemeLineName" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "setOpCounting" false) (mem "opSnap" false))))
@@ -4757,7 +4675,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "replLoop" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "runServer" false))))
 (DUse false (UseGroup ("tools" "mcp") ((mem "runMcpServer" false))))
-(DUse false (UseGroup ("tools" "doc") ((mem "runDoc" false) (mem "ModuleDoc" false) (mem "computeModuleDoc" false) (mem "docParseError" false) (mem "mdName" false) (mem "renderModulePage" false) (mem "renderIndex" false) (mem "libraryInventoryJson" false) (mem "rebucketLibraryImpls" false))))
+(DUse false (UseGroup ("tools" "doc") ((mem "runDoc" false) (mem "docHelpText" false) (mem "docArgSpec" false) (mem "ModuleDoc" false) (mem "computeModuleDoc" false) (mem "docParseError" false) (mem "mdName" false) (mem "renderModulePage" false) (mem "renderIndex" false) (mem "libraryInventoryJson" false) (mem "rebucketLibraryImpls" false))))
 (DUse false (UseGroup ("tools" "lint") ((mem "StdlibIndex" false) (mem "StdlibIndexError" true) (mem "indexForRun" false) (mem "allRuleNames" false) (mem "splitLintNames" false))))
 (DUse false (UseGroup ("tools" "lint_cache") ((mem "storeEntries" false))))
 (DUse false (UseGroup ("tools" "lint_baseline") ((mem "LintBaseline" false) (mem "LintExempt" false) (mem "noExempt" false) (mem "readLintBaseline" false) (mem "readLintExempt" false) (mem "renderLintBaseline" false))))
@@ -5002,17 +4920,6 @@ runMcpServerFromEnv _ =
 (DTypeSig false "emitWarnLines" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "emitWarnLines" (PWild (PList)) (ELit LUnit))
 (DFunDef false "emitWarnLines" ((PVar "file") (PCons (PVar "w") (PVar "ws"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": warning: "))) (EApp (EVar "$core.display") (EVar "w"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emitWarnLines") (EVar "file")) (EVar "ws")))))
-(DTypeSig false "newUsageLine" (TyCon "String"))
-(DFunDef false "newUsageLine" () (ELit (LString "Usage: medaka new <name>")))
-(DTypeSig false "newArgSpec" (TyCon "ArgSpec"))
-(DFunDef false "newArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "new"))) (EListLit)))
-(DTypeSig false "runNewCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runNewCmd" ((PList (PVar "arg"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "arg") (ELit (LString "--help"))) (EBinOp "==" (EVar "arg") (ELit (LString "-h")))) (EApp (EVar "putStrLn") (EVar "newUsageLine")) (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "stringLength") (EVar "arg")) (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "arg")) (ELit (LString "-")))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "newArgSpec")) (EVar "arg")))) (DoExpr (EApp (EVar "dieMsg") (EVar "newUsageLine")))) (EBlock (DoLet false false (PVar "code") (EApp (EVar "newProject") (EVar "arg"))) (DoExpr (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (ELit LUnit) (EApp (EVar "stageExit") (EVar "code"))))))))
-(DFunDef false "runNewCmd" ((PVar "args")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "startsWith") (ELit (LString "-")))) (EVar "args")) (arm (PCons (PVar "flagTok") PWild) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "newArgSpec")) (EVar "flagTok")))) (DoExpr (EApp (EVar "dieMsg") (EVar "newUsageLine"))))) (arm (PList) () (EApp (EVar "dieMsg") (EVar "newUsageLine")))))
-(DTypeSig false "fetchHelpText" (TyCon "String"))
-(DFunDef false "fetchHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka fetch — Fetch a project's git dependencies into the package cache\n\n")) (ELit (LString "Usage:\n  medaka fetch [<path>]\n\n")) (ELit (LString "  <path>  a file or directory in the project (default: the working directory)\n\n")) (ELit (LString "Makes every `git+<url>#<commit>` dependency of the project, and of the\n")) (ELit (LString "packages they fetch in turn, present in the package cache: the `pkg/`\n")) (ELit (LString "directory of the cache, located as the build cache is (`$MEDAKA_CACHE_DIR`,\n")) (ELit (LString "else `$XDG_CACHE_HOME/medaka`, else `$HOME/.cache/medaka`). An entry holds\n")) (ELit (LString "the repository's tree at the pinned commit and nothing else. A second run\n")) (ELit (LString "fetches nothing. Exit 0 when no dependency is missing, else 1.\n\n")) (ELit (LString "Nothing a package contains runs: only https://, ssh:// and file:// sources\n")) (ELit (LString "reach git, no hook or submodule is used, and git never prompts. A project\n")) (ELit (LString "whose dependencies have any other fault is reported and nothing is fetched.\n")))))
-(DTypeSig false "fetchArgSpec" (TyCon "ArgSpec"))
-(DFunDef false "fetchArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "fetch"))) (EListLit))))
 (DTypeSig false "runFetchCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runFetchCmd" ((PVar "argv")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "fetchArgSpec")) (EVar "argv"))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "code") (EApp (EApp (EVar "runFetch") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (EFieldAccess (EVar "a") "positionals"))) (DoExpr (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (ELit LUnit) (EApp (EVar "stageExit") (EVar "code"))))))
 (DTypeSig false "buildArgSpec" (TyCon "ArgSpec"))
@@ -5093,10 +5000,6 @@ runMcpServerFromEnv _ =
 (DFunDef false "runTestManyTargets" ((PVar "engines") (PVar "cases") (PVar "filterOpt") (PVar "seedOpt") (PVar "targets")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EVar "flatMap") (EVar "expandLintTarget")) (EVar "targets"))) (DoExpr (EMatch (EVar "files") (arm (PList) () (EApp (EVar "dieMsg") (ELit (LString "medaka test: no .mdk files found")))) (arm PWild () (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "rtPath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/runtime.mdk")))) (DoLet false false (PVar "corePath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/core.mdk")))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "rosterOk") (EApp (EApp (EApp (EVar "checkTestMdkRoster") (EVar "root")) (EVar "targets")) (EVar "files"))) (DoExpr (EApp (EApp (EApp (EVar "reportSupervisedTrees") (EVar "stdlibDir")) (EVar "rtPath")) (EVar "corePath"))) (DoLet false false (PTuple (PVar "anyFailed") (PVar "seedSeen")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testFilesGo") (EVar "engines")) (EVar "rtPath")) (EVar "corePath")) (EVar "stdlibDir")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EVar "files")) (ETuple (EVar "False") (EVar "False")))) (DoExpr (EIf (EBinOp "||" (EVar "anyFailed") (EApp (EVar "not") (EVar "rosterOk"))) (EBlock (DoExpr (EIf (EVar "seedSeen") (EApp (EVar "printTestSeedLine") (ELit LUnit)) (ELit LUnit))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))) (ELit LUnit)))))))))
 (DTypeSig false "reportSupervisedTrees" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportSupervisedTrees" ((PVar "stdlibDir") (PVar "rtPath") (PVar "corePath")) (EMatch (ETuple (EApp (EVar "readFile") (EVar "rtPath")) (EApp (EVar "readFile") (EVar "corePath"))) (arm (PTuple (PCon "Ok" (PVar "rsrc")) (PCon "Ok" (PVar "csrc"))) () (EApp (EVar "reportChildTrees") (EApp (EApp (EApp (EVar "shippedInputs") (EVar "stdlibDir")) (EVar "rsrc")) (EVar "csrc")))) (arm PWild () (ELit LUnit))))
-(DTypeSig false "docHelpText" (TyCon "String"))
-(DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them, and an inventory.json (name -> module ->\n")) (ELit (LString "signature) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR   output directory; enables library mode\n")))))
-(DTypeSig false "docArgSpec" (TyCon "ArgSpec"))
-(DFunDef false "docArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "doc"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--out")))) (ELit (LString "DIR"))) (ELit (LString "output directory; enables library mode")))))))
 (DTypeSig false "runDocCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runDocCmd" ((PVar "argv")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "docArgSpec")) (EVar "argv"))) (DoExpr (EMatch (EApp (EApp (EVar "flagValue") (ELit (LString "--out"))) (EVar "a")) (arm (PCon "Some" (PVar "dir")) () (EApp (EApp (EVar "runDocLibraryTargets") (EVar "dir")) (EFieldAccess (EVar "a") "positionals"))) (arm (PCon "None") () (EApp (EVar "runDocTargets") (EFieldAccess (EVar "a") "positionals")))))))
 (DTypeSig false "runDocTargets" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -5265,8 +5168,8 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "fmt") ((mem "formatSourceChecked" false) (mem "FmtMode" true))))
 (DUse false (UseGroup ("tools" "gate_cmd") ((mem "gateHelpText" false) (mem "runGateCmd" false))))
 (DUse false (UseGroup ("tools" "interface_cmd") ((mem "interfaceHelpText" false) (mem "runInterfaceCmd" false))))
-(DUse false (UseGroup ("tools" "new_cmd") ((mem "newProject" false))))
-(DUse false (UseGroup ("tools" "fetch_cmd") ((mem "runFetch" false))))
+(DUse false (UseGroup ("tools" "new_cmd") ((mem "runNewCmd" false))))
+(DUse false (UseGroup ("tools" "fetch_cmd") ((mem "runFetch" false) (mem "fetchHelpText" false) (mem "fetchArgSpec" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildTarget" true) (mem "BuildPaths" true) (mem "BuildOptions" true) (mem "defaultBuildOptions" false) (mem "ppBuildReport" false) (mem "runBuild" false) (mem "emitRtObj" false) (mem "emitPreludeObj" false) (mem "envOr" false) (mem "defaultMedakaRoot" false) (mem "readPreludeSources" false) (mem "loadPreludeInterface" false) (mem "PreludeInputs" true) (mem "SideFile" true) (mem "staleLine" false) (mem "shippedInputs" false) (mem "FileVerdict" false) (mem "checkPreludeElab" false) (mem "loadPreludeElab" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "testFileSuffix" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "endsWith" false) (mem "filterList" false) (mem "contains" false) (mem "listLen" false) (mem "schemeLineName" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "setOpCounting" false) (mem "opSnap" false))))
@@ -5305,7 +5208,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "replLoop" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "runServer" false))))
 (DUse false (UseGroup ("tools" "mcp") ((mem "runMcpServer" false))))
-(DUse false (UseGroup ("tools" "doc") ((mem "runDoc" false) (mem "ModuleDoc" false) (mem "computeModuleDoc" false) (mem "docParseError" false) (mem "mdName" false) (mem "renderModulePage" false) (mem "renderIndex" false) (mem "libraryInventoryJson" false) (mem "rebucketLibraryImpls" false))))
+(DUse false (UseGroup ("tools" "doc") ((mem "runDoc" false) (mem "docHelpText" false) (mem "docArgSpec" false) (mem "ModuleDoc" false) (mem "computeModuleDoc" false) (mem "docParseError" false) (mem "mdName" false) (mem "renderModulePage" false) (mem "renderIndex" false) (mem "libraryInventoryJson" false) (mem "rebucketLibraryImpls" false))))
 (DUse false (UseGroup ("tools" "lint") ((mem "StdlibIndex" false) (mem "StdlibIndexError" true) (mem "indexForRun" false) (mem "allRuleNames" false) (mem "splitLintNames" false))))
 (DUse false (UseGroup ("tools" "lint_cache") ((mem "storeEntries" false))))
 (DUse false (UseGroup ("tools" "lint_baseline") ((mem "LintBaseline" false) (mem "LintExempt" false) (mem "noExempt" false) (mem "readLintBaseline" false) (mem "readLintExempt" false) (mem "renderLintBaseline" false))))
@@ -5550,17 +5453,6 @@ runMcpServerFromEnv _ =
 (DTypeSig false "emitWarnLines" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "emitWarnLines" (PWild (PList)) (ELit LUnit))
 (DFunDef false "emitWarnLines" ((PVar "file") (PCons (PVar "w") (PVar "ws"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": warning: "))) (EApp (EVar "$core.display") (EVar "w"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emitWarnLines") (EVar "file")) (EVar "ws")))))
-(DTypeSig false "newUsageLine" (TyCon "String"))
-(DFunDef false "newUsageLine" () (ELit (LString "Usage: medaka new <name>")))
-(DTypeSig false "newArgSpec" (TyCon "ArgSpec"))
-(DFunDef false "newArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "new"))) (EListLit)))
-(DTypeSig false "runNewCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runNewCmd" ((PList (PVar "arg"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "arg") (ELit (LString "--help"))) (EBinOp "==" (EVar "arg") (ELit (LString "-h")))) (EApp (EVar "putStrLn") (EVar "newUsageLine")) (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "stringLength") (EVar "arg")) (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "arg")) (ELit (LString "-")))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "newArgSpec")) (EVar "arg")))) (DoExpr (EApp (EVar "dieMsg") (EVar "newUsageLine")))) (EBlock (DoLet false false (PVar "code") (EApp (EVar "newProject") (EVar "arg"))) (DoExpr (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (ELit LUnit) (EApp (EVar "stageExit") (EVar "code"))))))))
-(DFunDef false "runNewCmd" ((PVar "args")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "startsWith") (ELit (LString "-")))) (EVar "args")) (arm (PCons (PVar "flagTok") PWild) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "newArgSpec")) (EVar "flagTok")))) (DoExpr (EApp (EVar "dieMsg") (EVar "newUsageLine"))))) (arm (PList) () (EApp (EVar "dieMsg") (EVar "newUsageLine")))))
-(DTypeSig false "fetchHelpText" (TyCon "String"))
-(DFunDef false "fetchHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka fetch — Fetch a project's git dependencies into the package cache\n\n")) (ELit (LString "Usage:\n  medaka fetch [<path>]\n\n")) (ELit (LString "  <path>  a file or directory in the project (default: the working directory)\n\n")) (ELit (LString "Makes every `git+<url>#<commit>` dependency of the project, and of the\n")) (ELit (LString "packages they fetch in turn, present in the package cache: the `pkg/`\n")) (ELit (LString "directory of the cache, located as the build cache is (`$MEDAKA_CACHE_DIR`,\n")) (ELit (LString "else `$XDG_CACHE_HOME/medaka`, else `$HOME/.cache/medaka`). An entry holds\n")) (ELit (LString "the repository's tree at the pinned commit and nothing else. A second run\n")) (ELit (LString "fetches nothing. Exit 0 when no dependency is missing, else 1.\n\n")) (ELit (LString "Nothing a package contains runs: only https://, ssh:// and file:// sources\n")) (ELit (LString "reach git, no hook or submodule is used, and git never prompts. A project\n")) (ELit (LString "whose dependencies have any other fault is reported and nothing is fetched.\n")))))
-(DTypeSig false "fetchArgSpec" (TyCon "ArgSpec"))
-(DFunDef false "fetchArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "fetch"))) (EListLit))))
 (DTypeSig false "runFetchCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runFetchCmd" ((PVar "argv")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "fetchArgSpec")) (EVar "argv"))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "code") (EApp (EApp (EVar "runFetch") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (EFieldAccess (EVar "a") "positionals"))) (DoExpr (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (ELit LUnit) (EApp (EVar "stageExit") (EVar "code"))))))
 (DTypeSig false "buildArgSpec" (TyCon "ArgSpec"))
@@ -5641,10 +5533,6 @@ runMcpServerFromEnv _ =
 (DFunDef false "runTestManyTargets" ((PVar "engines") (PVar "cases") (PVar "filterOpt") (PVar "seedOpt") (PVar "targets")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EDictApp "flatMap") (EVar "expandLintTarget")) (EVar "targets"))) (DoExpr (EMatch (EVar "files") (arm (PList) () (EApp (EVar "dieMsg") (ELit (LString "medaka test: no .mdk files found")))) (arm PWild () (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "rtPath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/runtime.mdk")))) (DoLet false false (PVar "corePath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/core.mdk")))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "rosterOk") (EApp (EApp (EApp (EVar "checkTestMdkRoster") (EVar "root")) (EVar "targets")) (EVar "files"))) (DoExpr (EApp (EApp (EApp (EVar "reportSupervisedTrees") (EVar "stdlibDir")) (EVar "rtPath")) (EVar "corePath"))) (DoLet false false (PTuple (PVar "anyFailed") (PVar "seedSeen")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testFilesGo") (EVar "engines")) (EVar "rtPath")) (EVar "corePath")) (EVar "stdlibDir")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EVar "files")) (ETuple (EVar "False") (EVar "False")))) (DoExpr (EIf (EBinOp "||" (EVar "anyFailed") (EApp (EVar "not") (EVar "rosterOk"))) (EBlock (DoExpr (EIf (EVar "seedSeen") (EApp (EVar "printTestSeedLine") (ELit LUnit)) (ELit LUnit))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))) (ELit LUnit)))))))))
 (DTypeSig false "reportSupervisedTrees" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportSupervisedTrees" ((PVar "stdlibDir") (PVar "rtPath") (PVar "corePath")) (EMatch (ETuple (EApp (EVar "readFile") (EVar "rtPath")) (EApp (EVar "readFile") (EVar "corePath"))) (arm (PTuple (PCon "Ok" (PVar "rsrc")) (PCon "Ok" (PVar "csrc"))) () (EApp (EVar "reportChildTrees") (EApp (EApp (EApp (EVar "shippedInputs") (EVar "stdlibDir")) (EVar "rsrc")) (EVar "csrc")))) (arm PWild () (ELit LUnit))))
-(DTypeSig false "docHelpText" (TyCon "String"))
-(DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them, and an inventory.json (name -> module ->\n")) (ELit (LString "signature) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR   output directory; enables library mode\n")))))
-(DTypeSig false "docArgSpec" (TyCon "ArgSpec"))
-(DFunDef false "docArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "doc"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--out")))) (ELit (LString "DIR"))) (ELit (LString "output directory; enables library mode")))))))
 (DTypeSig false "runDocCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runDocCmd" ((PVar "argv")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "docArgSpec")) (EVar "argv"))) (DoExpr (EMatch (EApp (EApp (EVar "flagValue") (ELit (LString "--out"))) (EVar "a")) (arm (PCon "Some" (PVar "dir")) () (EApp (EApp (EVar "runDocLibraryTargets") (EVar "dir")) (EFieldAccess (EVar "a") "positionals"))) (arm (PCon "None") () (EApp (EVar "runDocTargets") (EFieldAccess (EVar "a") "positionals")))))))
 (DTypeSig false "runDocTargets" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
