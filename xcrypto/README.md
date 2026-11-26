@@ -506,7 +506,7 @@ The `x509/README.md` wall is one of these figures, and the `tls/test/boundary_te
 | `xcrypto/test/boundary_deps_test.mdk` | 13 | 69 s |
 | `xcrypto/test/boundary_test.mdk` | 80 | 57 s |
 | `x509/test/boundary_test.mdk` | 7 | 64 s |
-| `tls/test/boundary_test.mdk` | 18 | 153 s |
+| `tls/test/boundary_test.mdk` | 19 | 153 s |
 
 `tls/test/boundary_test.mdk` and `x509/test/boundary_test.mdk` run the registered
 instances over the real trees, so each also runs `xcrypto`'s check. The matrix
@@ -1013,7 +1013,9 @@ machine.
   interop peer of `tls/`. Python's rows are therefore a second use of OpenSSL's
   implementation and not an independent oracle, and the headers of the tests say
   so. The independent oracles of GCM are the test cases, the bit-serial GHASH, the
-  table-driven AES and, in `tls/`, RFC 8448's records (NSS's).
+  table-driven AES, the vendored Wycheproof `aes_gcm_test.json` (third-party
+  vectors, see "What is not claimed") and, in `tls/`, RFC 8448's records
+  (NSS's).
 - **Cost.** One measurement, native, 64 records of 16 KiB folded to a checksum,
   three runs on a box at a load of 5 to 9: AES-128-GCM `seal` took 0.188, 0.189
   and 0.214 seconds per MiB, `ghash` alone 0.0059 to 0.0083, and
@@ -1303,7 +1305,7 @@ vendored text (`tls/test/vectors/rfc8446.txt`).
   `ct/p256_probe.mdk`); the ledger names each mutant. That a `U64 *` takes a
   time independent of its operands is assumed here as everywhere ("What is not
   claimed").
-- **Cost.** About 7 ms per scalar multiplication (3.8 to 4.6 times X25519's,
+- **Cost.** 6.8 to 8.4 ms per scalar multiplication (3.8 to 4.6 times X25519's,
   three runs of one test on a loaded box); `p256_test.mdk` asserts the bound of
   ten, not the number.
 
@@ -2430,7 +2432,7 @@ only a name in this ledger.
 | `Iv` and `MacKey` have no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of either fail `medaka check` with the missing impl named, in a scratch project that holds copies of the real modules and that checks clean for an honest use; the same uses check clean once the copy is given the impls. No module under `lib/` or `vartime/` has an `impl` or a `deriving` for either type or an alias of either. | `xcrypto/test/derive_test.mdk`, the test "must-refuse: ==, debug, interpolation and hash of an Iv and a MacKey fail medaka check" | the fixture's own honest-use and given-the-impls arms. |
 | Constant time, `Derive`: the four expanders (`expandTrafficKey` of each `Aead`, into `lib.aead.seal`), `recordNonce`, `explicitNonce`, `mac`, `macCheck`, `prkCheck`, `ivCheck` and `extractWith` (and `shared` of each group into `extractShared`) over a tainted `Prk`, salt and private key share and the `Iv`, the `TrafficKey` of each `Aead` and the `MacKey` derived from them, for the `info` lengths, sequence numbers, explicit parts and message lengths of "Derivations", have no finding at `-O0` or `-O2`; every `taint` line is non-zero; `gc 0`; the declassified outputs equal the library's. The probe calls no wrapper. The `Derive` test. | `xcrypto/test/constant_time_derive_test.mdk`, the test "Derive: the expanders, recordNonce, mac, the verdicts and extractWith over tainted secrets are clean at O0 and O2" | secret branch (`if` on the nonce byte in the xor behind `recordNonce` and `explicitNonce`): red at `-O0` (its `-O2` outcome is not asserted by a test). Secret-indexed read (two-element array at a secret bit): red at both levels. Secret-compare guard (`panic` on a secret nonce byte equal to a constant): red at both levels, whether or not an input meets it. Early exit (`equalBit` stopping at the first differing byte): red at both levels. Each is a "Derive mutant" test and passes only when its audit is red. |
 | `lib/prf.mdk` derives what two independent PRFs derive: the master secret of the fixed inputs (label `extended master secret`), the 88 bytes of key block of ChaCha20-Poly1305 (two write keys, then two fixed IVs) and the 40 bytes of AES-128-GCM (two write keys of 16 bytes, then two salts of 4, each held as an `Iv` of the salt and 8 zero bytes), and the client's and the server's verify data are the bytes Python `hmac` P_SHA256 and `openssl kdf ... TLS1-PRF` give, the client's is not the server's, and the 100-byte IETF vector is the output of a reference PRF written in the test, which `lib/prf.mdk` equals for secrets of 0, 16, 32, 64, 65 and 100 bytes and session hashes of 0, 1, 32, 64 and 65 bytes, and for verify data over hashes of 0, 1, 32, 48 and 100 bytes. This is agreement with those two oracles; RFC 5246, RFC 5288 and RFC 7905 are not on the machine, so their clauses are from memory. | `xcrypto/test/prf_test.mdk`, the tests "the reference PRF of this file gives the IETF list's 100-byte vector", "the master secret of the fixed inputs is the bytes both oracles give", "the key block of the fixed inputs is the 88 bytes both oracles give", "the key block of the fixed inputs is the 40 bytes P_SHA256 gives for AES-128-GCM", "the verify data of the fixed inputs is the 12 bytes both oracles give", "the client's verify data is not the server's: each label is its own", "the master secret is the reference PRF's for secrets of 0 to 100 bytes and hashes of 0 to 65" and "the verify data is the reference PRF's for hashes of 0, 1, 32, 48 and 100 bytes" | the label `"key expansion"` written `"key expansions"`: the two key-block tests go red, the 88-byte one (`4 of 5 rows failed: client write key: expected Ok (Bytes "09d32f97...") but got Ok (Bytes "4bb2b212...")`) and the 40-byte one (`4 of 7 rows failed`). The seed given as client random then server random: the same test as before the 40-byte row was added, not seen again. The server salt cut at the client salt's offset (`serverWriteIv = fixedIv (2 * keySize + saltSize)` made `fixedIv (2 * keySize)`): "the key block of the fixed inputs is the 88 bytes both oracles give" and "the key block of the fixed inputs is the 40 bytes P_SHA256 gives for AES-128-GCM" go red. |
-| `masterSecret` is the master secret of the X25519 shared secret of its two keys, and `agree` refuses an all-zero shared secret with `ZeroSharedSecret`. | `xcrypto/test/prf_test.mdk`, the test "masterSecret is the master secret of the X25519 shared secret, and agree refuses an all-zero one" | the zero refusal removed (`zeroCheck shared == 2`): that test went red (`member 2 of 2: expected Err ZeroSharedSecret but got Ok ()`), seen when `masterSecret` made the refusal; the refusal is `agree`'s now, and its control is `agree` made `if True`, in the `key_share` row below. |
+| `masterSecret` is the master secret of the X25519 shared secret of its two keys, and `agree` refuses an all-zero shared secret with `ZeroSharedSecret`. | `xcrypto/test/prf_test.mdk`, the test "masterSecret is the master secret of the X25519 shared secret, and agree refuses an all-zero one" | the zero refusal removed (`zeroCheck shared == 2`): that test went red (`member 2 of 2: expected Err ZeroSharedSecret but got Ok ()`) on a version of `masterSecret` that made the refusal; the refusal is `agree`'s, and its control is `agree` made `if True`, in the `key_share` row below. |
 | `serverFinishedMatches` and `masterMatches` accept their bytes and refuse each byte changed, a tag of 11 and one of 13 bytes, and every other length. | `xcrypto/test/prf_test.mdk`, the test "masterMatches and serverFinishedMatches take their bytes and refuse each byte changed and every other length" | the finished verdict made constant 1: that test goes red (`tag: each byte changed: expected [] but got [0..11]`, and the label test, `expected False but got True`; 8 of 10 pass). The mutation is in `serverFinishedMatches`; `masterMatches` is held by the same rows and not mutated. |
 | `MasterSecret` and `KeyBlock` have no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of either fail `medaka check`, in a scratch project that holds the real modules and checks clean for an honest use. | `xcrypto/test/prf_test.mdk`, the test "must-refuse: ==, debug, interpolation and hash of a MasterSecret and a KeyBlock fail medaka check" | none: no `impl` was added to the real `lib/prf.mdk` to see that test red. |
 | Constant time, `Prf`: `masterOfShared`, `keyBlock` (of each `Aead`, with `lib.aead.seal` under its write keys), `clientVerifyData`, `serverFinishedCheck` and `masterCheck` over a tainted shared secret and the master secret and key block it makes, for the hash lengths of "The TLS 1.2 PRF", have no finding at `-O0` or `-O2`; every `taint` line is non-zero; `gc 0`; the declassified outputs equal the library's. The probe calls no wrapper; `masterSecret` runs over the secret `shared` makes of a tainted X25519 key share. | `xcrypto/test/constant_time_prf_test.mdk`, the test "Prf: the master secret, the key block, the verify data and the verdicts over a tainted shared secret are clean at O0 and O2" | an `if` on a secret PRF byte in the verify data: red at `-O0` (`Conditional jump or move depends on uninitialised value(s) in audited lib.prf.verifyData`), clean at `-O2`. A Finished comparison that stops at the first differing byte: red at `-O0` (`... in audited lib.prf.sameFrom`) and at `-O2` (`... lib.prf.serverFinishedCheck`). Each is a "Prf mutant" test, "Prf mutant: an if on a secret byte of a PRF output in verifyData is red at O0" and "Prf mutant: a Finished comparison that stops at the first differing byte is red at O0 and O2". A label of the probe's lines written `gcn` for `gcm`: the `Prf` test goes red (`member 4 of 10: expected Ok ["out master.0 0", ...`), so the probe's lines and the test's are held to each other. |
@@ -2640,8 +2642,9 @@ only a name in this ledger.
   `shared` itself. (d) The arms of `sharedCheck` that give 0 for a P-256 secret
   at infinity and for `NoSecret`: no probe reaches them; the 1 for infinity is
   held by the `P256` row and the mismatch by `key_share_test.mdk`. A product at
-  infinity is not reachable through `agree` (a key share holds a scalar in
-  [1, n - 1] and a peer share a point of order n), so `SharedPointAtInfinity`
+  infinity is not reachable through `agree` by this reasoning, which no test
+  checks (a key share holds a scalar in [1, n - 1] and a peer share a point of
+  order n, the cofactor of SP 800-186 being 1, from memory), so `SharedPointAtInfinity`
   out of `agree` has no row, and `p256_test.mdk` grades it on `lib/p256.mdk`
   alone. `sharedSecretBytes` of `NoSecret` is 32 zero bytes, which `agree`
   never reaches because it refuses first. A review read each arm and found
@@ -3124,7 +3127,7 @@ only a name in this ledger.
   filter, no `SubjectPublicKeyInfo` is read, and no test grades them.
 - **The independence of the P-256 oracles.** `vartime/ec.mdk`, `testkit.refnum`,
   pure-Python integers and affine arithmetic, Wycheproof (C2SP) and `openssl
-  ecparam` (for p, n, b and G, compared in a review) are independent of
+  ecparam` (for p, n, b and G, compared once by hand, not by a test) are independent of
   `lib/p256.mdk`. Python `cryptography` 43.0.0 is OpenSSL 3.5.7's, the interop
   peer of `tls/`, and is not independent of it; the generators of `tls/` use it
   for P-256 points, and no row here that claims independence does. G, 2G, n and p
@@ -3134,9 +3137,9 @@ only a name in this ledger.
   formulas of Renes, Costello and Batina (2016) are from memory wherever a
   comment, a text or this file cites them; RFC 8446 is read from the vendored
   text. The constants p, n, b and G equal `openssl ecparam -name prime256v1
-  -param_enc explicit -text`, compared in a review, not by a test.
+  -param_enc explicit -text`, compared once by hand, not by a test.
 - **A shared x-coordinate with a leading zero byte.** RFC 8446 § 7.4.2 keeps it
-  as a 32-byte secret with its zero; a review's probe saw `sharedSecret` and
+  as a 32-byte secret with its zero; a probe saw `sharedSecret` and
   `sharedPointX` do so for one scalar, and no committed test is named for it.
 - **That a key `pointFromSec1` accepts has order `n`.** There is no `n Q`
   check. The module doc argues from SP 800-186 that both curves have cofactor

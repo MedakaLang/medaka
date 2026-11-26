@@ -7,7 +7,7 @@ client offers TLS 1.3 and TLS 1.2 and two groups, X25519 and then secp256r1
 (P-256), with a key share of X25519 alone in the first hello. It offers two AEADs,
 ChaCha20-Poly1305 first and AES-128-GCM second: under TLS 1.3 the suites
 `TLS_CHACHA20_POLY1305_SHA256` and `TLS_AES_128_GCM_SHA256`; under TLS 1.2 a
-subset, ECDHE over X25519 with the two ChaCha20-Poly1305 suites and then the two
+subset, ECDHE over X25519 or secp256r1 with the two ChaCha20-Poly1305 suites and then the two
 AES-128-GCM suites, which requires extended_master_secret. A server that takes the
 client's order is meant to choose ChaCha20-Poly1305, and one that takes its own may
 choose AES-128-GCM. It has been tried against real hosts only by a manual survey
