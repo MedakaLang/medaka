@@ -81,6 +81,12 @@ is not a base measurement.
 An example or printed value that acceptance names is run at the packet's base before dispatch,
 and the packet records its `Checked-at:` result. A value that only holds after the fix is
 reached by a spike with the fix applied, or the packet lists the open findings it depends on.
+This includes a fixture's "red at base": the new row is run on the pre-sprint binary and the packet
+records what it printed; a review finding that already says the base prints the value settles it.
+
+A packet or report that says a verb or door (`run`, native `test`, the native doctest runner, a test
+sibling, LSP) behaves as stage Y does, or "has no Z", cites a probe run on that door. An unprobed door
+is listed as a risk and gets a battery column.
 
 A slice that adds or tightens a text scanner (a reader, a renamer) lists in §4 the spellings the token's neighbours can
 take (quoting, spacing, a prefix or BOM, a rewritten token inside a string) and a row per spelling, with a mutant that goes
