@@ -3,9 +3,9 @@
 
    The private key is a public pattern computed here and tainted byte by byte
    with `ctTaint`; every peer point stays public. It calls `publicKey` on the
-   key, then `scalarMult`, `sharedPointX` and `infinityCheck` over the points `G`, `2G`, `-G`
-   (from `vartime.ec`) and `(0, sqrt b)`, the on-curve point with x zero. It
-   then runs `scalarMult` of a tainted `n` with `G`, whose product is
+   key, then `scalarMult`, `sharedPointX` and `infinityCheck` over the points
+   `G`, `2G`, `-G` (from `vartime.ec`) and `(0, sqrt b)`, the on-curve point
+   with x zero. It then runs `scalarMult` of a tainted `n` with `G`, whose product is
    infinity, so the verdict bit takes both values over the run, and
    `scalarCheck` of tainted keys 0, 1, `n - 1` and `n`. It never calls
    `sharedSecret`, whose branch on the bit is the declassification point
@@ -16,9 +16,10 @@
    (the leading `04` is a constant), then `out pub <hex>` of a declassified
    copy; for `sharedPointX` of each peer product it prints
    `taint x.<label>.first <vbits>` and `taint x.<label>.last <vbits>` of the
-   first and last byte of the 32 and `out x.<label> <hex>`; for each verdict it prints `taint <label> <vbits>` and
-   `out <label> <bit>`. At the end it prints `gc <n>`. The test computes the
-   same outputs in its own process and compares. -}
+   first and last byte of the 32 and `out x.<label> <hex>`; for each verdict
+   it prints `taint <label> <vbits>` and `out <label> <bit>`. At the end it
+   prints `gc <n>`. The test computes the same outputs in its own process and
+   compares. -}
 import bytes.{Bytes}
 import bytes as B
 import hex.{decode, encode}
@@ -47,7 +48,10 @@ extern ctGcCount : Int -> <FFI "c"> Int
 pattern : Int -> Int -> Int
 pattern seed i = (11 + 53 * seed + 37 * i) % 256
 
--- | The peer points the probe runs, by label.
+{- | The peer points the probe runs, by label. The strings are the output
+   protocol shared with `probePeers` of `constant_time_p256_test.mdk`, which
+   writes the same labels as the `out` and `taint` lines it compares with the
+   probe's; a probe cannot import a test kit, so they are not a sum type. -}
 peerLabels : List String
 peerLabels = ["G", "2G", "-G", "root"]
 
