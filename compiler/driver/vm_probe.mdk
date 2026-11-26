@@ -4,7 +4,7 @@ import tools.vm_run.{
 }
 import backend.package_interface.{decodeInterface}
 import tools.package_build.{stdlibFingerprint}
-import frontend.desugar_cache.{desugaredPrelude}
+import driver.front_gate.{frontGate, FrontGraph(..)}
 import types.target_profile.{selectedProfile}
 import driver.diagnostics.{
   siblingPairsOf, preludeDriveInputs, reportErrorMessages
@@ -514,11 +514,13 @@ hostIsStale root packageLl host =
 
 -- Runs the program at [entryPath] against the package whose interface is the
 -- file [interfacePath], on [host] (`buildPackageHost`'s binary), with
--- [arguments] as its program arguments. The program is loaded, desugared and
--- type-checked, and its `main` of any type prints as under `run --engine vm`,
--- but it is not resolved, so a name `medaka build` rejects can still run. It is
--- refused before any code is emitted when it does not link against the
--- interface. A non-zero exit code is a result, not an error.
+-- [arguments] as its program arguments. The program passes the front gate
+-- `medaka build` runs (`driver/front_gate.frontGate`, without
+-- `--allow-internal`), so a program `build` and `run` refuse is refused here
+-- with their diagnostic; it is then type-checked, and its `main` of any type
+-- prints as under `run --engine vm`. It is refused before any code is emitted
+-- when it does not link against the interface. A non-zero exit code is a
+-- result, not an error.
 export
 runVmPackage : String ->
   String ->
@@ -532,10 +534,9 @@ runVmPackage entryPath host interfacePath arguments = do
   rsrc <- readFile (stdlibRoot ++ "/runtime.mdk")
   csrc <- readFile (stdlibRoot ++ "/core.mdk")
   fingerprint <- stdlibFingerprint stdlibRoot rsrc csrc
-  let roots = [dirOf entryPath, stdlibRoot]
-  loaded <- mapErr
-    loadErrorMessage
-    (loadProgramFilesLocatedE (_ => None) entryPath roots)
+  front <- frontGate False stdlibRoot rsrc csrc entryPath
+  let roots = front.fgRoots
+  let loaded = front.fgMods
   let modules = map dropPathTriple loaded
   let (flat, owned) = stdlibOwnership entryPath roots stdlibRoot modules
   let inputs =
@@ -546,9 +547,9 @@ runVmPackage entryPath host interfacePath arguments = do
       flat
       owned
       (siblingPairsOf roots loaded)
-  let runtime = desugaredPrelude rsrc
-  let core = desugaredPrelude csrc
-  let desugared = map ((mid, decls) => (mid, desugarIn mid decls)) modules
+  let runtime = front.fgRuntimeD
+  let core = front.fgCoreD
+  let desugared = front.fgModsD
   let driver = EntryKey "async" "runAsyncMain"
   let (elab, report, outputs) =
     elaborateModulesWithReport

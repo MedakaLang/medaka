@@ -49,9 +49,12 @@ backend.wasm_symbol_names
 backend.wasm_symbols
 driver.diagnostic_value
 driver.diagnostics
+driver.front_gate
 driver.loader
 driver.main_autoprint
 driver.parse_diag_adapter
+eval.eval
+eval.u64_halves
 frontend.ast
 frontend.ast_codec
 frontend.ast_walk
@@ -112,10 +115,13 @@ support.symbol_encoding
 support.symbol_origin
 support.timer
 support.util
+tools.check_policy
 tools.package_build
+tools.target_check
 tools.vm_report
 tools.vm_run
 types.capability_manifest
+types.capability_policy
 types.chain_key
 types.dispatch_keys
 types.disposition
@@ -125,6 +131,7 @@ types.effect_domain
 types.effect_infer
 types.effect_invocation
 types.effect_param_decode
+types.effect_policy
 types.effect_rows
 types.effect_solver
 types.effect_values

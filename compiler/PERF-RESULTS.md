@@ -3437,3 +3437,54 @@ under `nice`, box load average 3.3 to 6.8 (`uptime`), seconds. Every arm's stdou
 2.8x below it. Native is 3.2x (port 02) and 2.9x (port 04) above package mode in `total` only because `medaka
 build` runs clang on every program; its `run` is 0.03 and 0.08. Against Python's whole command (0.03, 0.04) the
 package command is 33x and 27x slower. Only the `-O0` host was measured; `MEDAKA_SPLIT_OPT=-O2` was not.
+
+## 2026-11-26: ports through `medaka run --engine vm`, linked and closed, by phase (#4803, #4805)
+
+Workloads are survey ports 02 and 04 (`test/vm_split_fixtures/port_02`, `port_04`, run with their `args` made
+absolute), one tree at base `dd1eb3bc4988ddc709ac6a8c90cc64ae8aaf644f` (the slice's edits touch the test
+gate and the harness's `runVmPackage` only; `medaka` does not read them), one machine, median of 3, every
+command run under `nice`, `MEDAKA_STRICT=1`, box load average (`/proc/loadavg`, 1 minute) 3.37 to 5.60 over
+the run (4.04 at the start, 4.89 before port 04), seconds. Every arm's stdout equalled `expected.out`, asserted on every
+run of the unstraced and the straced repeat alike, except Python, whose output was not compared. The measuring
+script is not kept in the tree.
+
+- linked `run`: `MEDAKA_VM_LINK=require medaka run --engine vm <entry> <args>`, the program lowered against the
+  package linked into `medaka` (`MEDAKA_VM_LINK_REPORT` read `path=linked linked=169 instances=15
+  libraryFrames=0` for port 02 and `linked=194 instances=18 libraryFrames=0` for port 04, from the gate's
+  fixtures).
+- closed `run`: `MEDAKA_VM_LINK=closed medaka run --engine vm <entry> <args>`, the whole program including the
+  stdlib as one bytecode object.
+- eval: `medaka run <entry> <args>`.
+- native: `medaka build <entry> -o <bin>`, then `<bin> <args>`; `total` is build plus the binary's unstraced wall.
+- Python: the survey originals `orig_02.py` and `orig_04.py`, copied to a scratch directory and run with
+  `python3` and the fixture's arguments.
+- check: wall of `medaka check <entry>`, a separate process.
+- Phases as in the section above (`strace -f -ttt --seccomp-bpf -e trace=execve,openat,exit_group`): the first
+  `openat` of the first argument file marks the end of everything before the program runs, `exit_group` its end.
+  For `run` in each of its arms, lower, emit, load and init are one in-process phase with no syscall of their own,
+  so the `lower+emit` cell holds all of them (load+init is not separable by this method): the time to
+  the first `openat` minus the separate `check`. The `lower+emit` cells therefore carry the spread of
+  `check` (0.22 to 0.30 here). Native's `lower+emit` holds clang; its `load+init` is the binary's `execve`
+  to the first `openat`. `total` is unstraced wall, except that native's is build plus run.
+
+| Port | arm | check | lower+emit | load+init | run | total |
+|---|---|---:|---:|---:|---:|---:|
+| 02 | linked `run` | 0.22 | 0.17 (with load+init) | | 0.037 | 0.39 |
+| 02 | closed `run` | 0.22 | 0.14 (with load+init) | | 3.68 | 3.97 |
+| 02 | eval | 0.22 | | | 18.85 | 19.84 |
+| 02 | native | 0.22 | 1.85 (with clang) | 0.002 | 0.025 | 2.10 |
+| 02 | Python | | | | | 0.024 |
+| 04 | linked `run` | 0.30 | 0.16 (with load+init) | | 0.061 | 0.51 |
+| 04 | closed `run` | 0.30 | 0.12 (with load+init) | | 2.27 | 2.56 |
+| 04 | eval | 0.30 | | | 10.84 | 10.53 |
+| 04 | native | 0.30 | 2.35 (with clang) | 0.002 | 0.074 | 2.72 |
+| 04 | Python | | | | | 0.042 |
+
+The eval rows have no lower, emit, load or init phase: the first `openat` comes at 0.26 s (port 02) and 0.37 s
+(port 04) after the process starts, check included. The eval `total` of port 04 (10.53) is below the sum of its
+straced phases (0.37 + 10.84): the unstraced and the straced repeats are separate medians on a loaded box, and
+eval is CPU-bound for 10 s, so the two differ by the box's load. The closed arm's `lower+emit` is smaller than
+the linked arm's although the closed arm lowers the whole stdlib: the cells are differences of separately timed
+processes (see the spread above), and the linked arm also reads and decodes the package's interface (8 to 16 ms in
+the sprint's census) and hashes the stdlib sources (5 to 7 ms) in `run`'s process; this table does not attribute
+the 0.03 s between them. Numbers only: no pass or fail against #4805's targets is claimed here.
