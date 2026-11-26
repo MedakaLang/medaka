@@ -542,3 +542,45 @@ prop "a hop naming only an interface carries its method and no value of that spe
   let firstRows = fooRowsAt known "h2"
   sameSet firstRows (drop 1 fooDecls)
     && sameSet (fooRowsAt known ("h" ++ intToString (2 + extra))) firstRows
+
+-- ── a hub's own declaration settles the name ───────────────────────────────
+
+-- `foo` declared as an interface method, beside `valueSrc`'s value.
+ownIfaceSrc : String
+ownIfaceSrc = """
+export interface Own a where
+  foo : a -> Int
+"""
+
+-- `h1` re-exports both declarations of `foo` by wildcard, each later hub the
+-- one before, up to `h<hops>`.  Hub `h<at>` also declares `foo` itself (a
+-- method when [asMethod]), before its carriage line when [ownFirst]; `at = 0`
+-- declares it nowhere.
+settleSources : Int -> Int -> Bool -> Bool -> List (String, String)
+settleSources hops at asMethod ownFirst =
+  let own = if asMethod then ownIfaceSrc else valueSrc
+  let carriage i =
+    if i == 1 then
+      hopLine "pa" True ++ hopLine "pb" True
+    else
+      hopLine ("h" ++ intToString (i - 1)) True
+  let hub i =
+    let lines = carriage i
+    let src =
+      if i /= at then lines else if ownFirst then own ++ lines else lines ++ own
+    ("h" ++ intToString i, src)
+  [("pa", valueSrc), ("pb", ifaceSrc)] ++ map hub [1..=hops]
+
+prop "a hub that declares a name carries only its own row for it, and so does every later hub; every other hub carries every declaration" (n : Int) (k : Int) (own : Bool) (asMethod : Bool) (ownFirst : Bool) =
+  let hops = 1 + (n % 3 + 3) % 3
+  let at = if own then 1 + (k % hops + hops) % hops else 0
+  let known = chainKnown (settleSources hops at asMethod ownFirst)
+  let ownDecl = ValueDecl {
+    vdModule = "h" ++ intToString at,
+    vdName = "foo",
+    vdNs = if asMethod then NsMethod else NsValue,
+  }
+  let expected i = if at > 0 && i >= at then [ownDecl] else fooDecls
+  all
+    (i => sameSet (fooRowsAt known ("h" ++ intToString i)) (expected i))
+    [1..=hops]

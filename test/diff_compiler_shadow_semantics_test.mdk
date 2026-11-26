@@ -677,6 +677,34 @@ table = [
     "i71_importer_qualified_one_decl_two_paths/main.mdk"
     "L3 sentence 4: one declaration reached by two paths, then a wildcard hop, is one binding, so `H.foo 1` is 2 on every verb"
     "2\n",
+  accepts
+    "i72_importer_hub_own_value_settles_two_hops/main.mdk"
+    "L2 rung 2, L3: a hub that declares `foo` and re-exports two other declarations of it is settled by its own (T-AMBIGUOUS-REEXPORT), so through a second hub `foo` is 9 on every verb"
+    "9\n",
+  accepts
+    "i73_importer_hub_own_value_settles_written_first/main.mdk"
+    "L1, L3: the i72 shape with the hub's own `foo` written before its `export import`; the order of a hub's lines takes no part, so 9"
+    "9\n",
+  accepts
+    "i74_importer_hub_own_value_settles_one_hop/main.mdk"
+    "L2 rung 2, L3: the i72 shape imported from the declaring hub itself; its own declaration settles `foo` at every hop, so 9"
+    "9\n",
+  accepts
+    "i75_importer_hub_own_value_settles_carried_method/main.mdk"
+    "L2 rung 2, L3, L5: a hub that declares the value `pick` and re-exports an interface whose method is `pick` is settled by its own value, so `pick 5` is 12 on every verb"
+    "12\n",
+  accepts
+    "i76_importer_hub_own_method_settles_carried_value/main.mdk"
+    "L2 rung 2, L3, L5: a hub that declares the method `pick` and re-exports a value `pick` is settled by its own method, so `pick 5` is 1005 on every verb"
+    "1005\n",
+  rejects
+    "i77_importer_hub_without_own_two_decls_one_hop/main.mdk"
+    "L3: the control; a hub that declares only `bar` keeps the two declarations of `foo` it re-exports, so `foo` is a located ambiguity at the occurrence on every verb"
+    "ambiguous occurrence",
+  rejects
+    "i78_importer_hub_without_own_two_decls_two_hops/main.mdk"
+    "L3: the i77 control through a second hub; the two declarations of `foo` stay two, so a located ambiguity at the occurrence on every verb"
+    "ambiguous occurrence",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =

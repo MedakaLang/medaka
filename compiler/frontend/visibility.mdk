@@ -298,6 +298,7 @@ public export data ModuleExports = ModuleExports {
   expCtorOrigins : List (String, String),
   -- (value name, declaration) for every exported value, interface methods
   -- included, and for a name that denotes several declarations, one row each.
+  -- A name the module declares itself has only its own rows (`ownSettled`).
   expValueOrigins : List (String, ValueDecl),
   expEffects : List String,  -- exported effect labels (Phase 146)
   -- (label, DECLARING module) for every exported label, the identity an
@@ -1139,9 +1140,10 @@ buildSurface view coreExp known modId prog ifaceVals =
     expTypeOrigins = originsOf types nsTypeOrigins,
     expCtorOrigins = originsOf ctors nsCtorOrigins,
     expValueOrigins =
-      map (ownValueRow modId NsValue) values
-        ++ map (ownValueRow modId NsMethod) ifaceVals
-        ++ carried nsValueOrigins,
+      ownSettled
+        (map (ownValueRow modId NsValue) values
+          ++ map (ownValueRow modId NsMethod) ifaceVals)
+        (carried nsValueOrigins),
     expEffects = effects ++ carried nsEffects,
     expEffectOrigins = originsOf effects nsEffectOrigins,
     expNewtypeCtors = directUnder view nsNewtypeCtors prog,
@@ -1156,6 +1158,18 @@ buildSurface view coreExp known modId prog ifaceVals =
 ownValueRow : String -> Ns -> String -> (String, ValueDecl)
 ownValueRow modId ns n =
   (n, ValueDecl { vdModule = modId, vdName = n, vdNs = ns })
+
+-- A module's own value rows, then the carried rows of every name it does not
+-- declare itself.  Its own declaration settles a name: what the module carries
+-- under that spelling is not part of its surface, so the next hop cannot see
+-- an ambiguity the module itself does not have (`T-AMBIGUOUS-REEXPORT` in
+-- `compiler/DIAGNOSTIC-CODES-DESIGN.md`).
+ownSettled : List (String, ValueDecl) ->
+  List (String, ValueDecl) ->
+  List (String, ValueDecl)
+ownSettled own carried =
+  let declared = omFromNames (map fst own) omEmpty
+  own ++ filterList (r => not (omHasKey (fst r) declared)) carried
 
 export
 pubIfaceMethodSets : List Decl -> List (List String)
