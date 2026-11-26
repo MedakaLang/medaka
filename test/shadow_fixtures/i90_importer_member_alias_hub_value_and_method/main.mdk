@@ -1,0 +1,6 @@
+-- L10(b), L3, L5: the hub `lib.h` re-exports the value `pick` and the interface
+-- `Pick` by name (`{pick}`, `{Pick}`); `H.pick` binds both declarations, a
+-- located ambiguity at the occurrence on every verb
+import lib.h as H
+
+main = println (H.pick 5)

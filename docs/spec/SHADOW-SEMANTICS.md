@@ -10,9 +10,9 @@ implements this ladder, and the older S1-S9 regime is gone. The earlier
 declarations carry that spelling: a local binder, a top-level function, value or extern,
 an interface method, an imported name, a prelude name. Constructor and type namespaces
 are out of scope (they have their own scoped ladder and ambiguity error,
-`R-AMBIGUOUS-CTOR`). `A.n` (dotted) is a qualified occurrence and is outside the ladder.
+`R-AMBIGUOUS-CTOR`). `A.n` (dotted) is a qualified occurrence: it is outside the ladder and is answered by L10.
 
-## 1. The ladder (clauses L1-L9)
+## 1. The ladder (clauses L1-L10)
 
 - **L1 (one name, one declaration).** A bare lowercase name occurrence denotes exactly one
   declaration, chosen by the name and the scope it is written in. The receiver type, impls,
@@ -62,6 +62,19 @@ are out of scope (they have their own scoped ladder and ambiguity error,
   program. Agreement alone is not evidence: two engines can be wrong the same way for
   months, and a silent wrong value (S0 silent wrongness) exits 0 on every verb. Each
   fixture pins the expected value, derived from the clause, not captured from a binary.
+- **L10 (qualified occurrences and export surfaces).** (a) A module's export surface binds
+  each name it exports. A name the module declares at top level (L2 rung 2) is bound to its
+  own declaration, and a declaration it re-exports under that spelling is not carried, except
+  that a re-exported interface method survives the module's own interface method of the same
+  spelling (two methods are two declarations, L3). Every other exported name is bound to every
+  distinct declaration its re-exports carry, at any hop count (L3: one declaration by two
+  paths is one). (b) A qualified occurrence `A.n`, where `import m as A`, denotes the
+  declarations that `m`'s export surface binds `n` to; when several imports name the alias
+  `A`, the declarations of all their surfaces. One declaration answers, and the occurrence is
+  a method occurrence exactly when it is an interface method (L5). Two or more are a located
+  ambiguity error at the occurrence. `import core as C` reads the prelude's surface (L8).
+  (c) A member alias `import m.{n as k}` binds `k` at rung 3 to the declarations that `m`'s
+  export surface binds `n` to.
 
 ## 2. Consequences of the ruling
 

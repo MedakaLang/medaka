@@ -741,6 +741,54 @@ table = [
     "i87_importer_qualified_one_decl_two_aliased_paths/main.mdk"
     "L10(b), L3 sentence 4: the control; two imports under one alias reach one declaration of `pick`, directly and through a hub, which is one binding, so `A.pick 5` is 705 on every verb"
     "705\n",
+  rejects
+    "i88_importer_qualified_hub_value_and_method_swapped/main.mdk"
+    "L10(a,b), L3, L5: the i85 hub shape with its two export lines swapped; the order takes no part, so `H.pick` is a located ambiguity at the occurrence on every verb"
+    "ambiguous occurrence",
+  rejects
+    "i89_importer_qualified_hub_value_and_method_two_hops/main.mdk"
+    "L10(a,b), L3, L5: the i88 hub carried through a second wildcard hop; the hop count takes no part, so `H.pick` is a located ambiguity at the occurrence on every verb"
+    "ambiguous occurrence",
+  rejects
+    "i90_importer_member_alias_hub_value_and_method/main.mdk"
+    "L10(b), L3, L5: a hub re-exporting the value `pick` and the interface `Pick` by name; the alias binds both declarations, a located ambiguity at the occurrence on every verb"
+    "ambiguous occurrence",
+  accepts
+    "i91_importer_qualified_own_value_settles_carried_method/main.mdk"
+    "L10(a,b), L2 rung 2: a hub's own value `pick` settles the method `pick` it re-exports, so `H.pick 5` is the value's 17 on every verb"
+    "17\n",
+  accepts
+    "i92_importer_qualified_own_value_settles_carried_method_two_hops/main.mdk"
+    "L10(a,b): the i91 shape through a second wildcard hop; the own value still settles the carried method, so `H.pick 5` is 17 on every verb"
+    "17\n",
+  accepts
+    "i93_importer_qualified_own_value_settles_carried_method_swapped/main.mdk"
+    "L10(a,b), L2 rung 2: the i91 shape with its two export lines swapped; the order takes no part, so `H.pick 5` is 17 on every verb"
+    "17\n",
+  accepts
+    "i94_importer_member_alias_own_value_settles_carried_method/main.mdk"
+    "L10(a,c), L2 rung 2: the i91 hub read through a member alias `{pick as p2}`; the alias binds the own value, so `p2 5` is 17 on every verb"
+    "17\n",
+  accepts
+    "i95_importer_qualified_own_method_settles_carried_value/main.mdk"
+    "L10(a,b), L5: a hub's own constrained value `pick` (`Num a =>`) settles the re-exported method `pick`, so `H.pick 5` is 17 on every verb"
+    "17\n",
+  accepts
+    "i96_importer_member_alias_own_method_settles_carried_value/main.mdk"
+    "L10(a,c), L5: the i95 hub read through a member alias `{pick as p2}`; the alias binds the own constrained value, so `p2 5` is 17 on every verb"
+    "17\n",
+  accepts
+    "i97_importer_qualified_one_decl_two_hops_control/main.mdk"
+    "L10(b), L3: the control; two wildcard hops reach one declaration of `pick` through two paths, one binding, so `H.pick 5` is 705 on every verb"
+    "705\n",
+  accepts
+    "i98_importer_core_alias_control/main.mdk"
+    "L10(b), L8: the control; `import core as C` reads the prelude's surface, and `C.fst (1, 2)` is 1 on every verb"
+    "1\n",
+  accepts
+    "i99_importer_qualified_own_value_two_carried_methods/main.mdk"
+    "L10(a,b), L2 rung 4: a module's own value `pick` settles the method `pick` it re-exports, and the alias and bare spellings both denote the own value, so the sum is 170017 on every verb"
+    "170017\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =

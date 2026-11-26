@@ -1,0 +1,5 @@
+export import lib.c.*
+
+export
+pick : Int -> Int
+pick n = n + 12
