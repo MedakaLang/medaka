@@ -134,7 +134,7 @@ extensionBlockOf : List Bytes -> Bytes
 extensionBlockOf extensions = vectorOfParts 2 extensions
 
 {- | The ALPN extension naming `names`, each behind a one-byte length, the
-   list behind a two-byte one (RFC 7301 § 3.1). -}
+   list behind a two-byte one (RFC 7301 § 3.1, cited from memory). -}
 export
 alpnExtension : List String -> Bytes
 alpnExtension names =

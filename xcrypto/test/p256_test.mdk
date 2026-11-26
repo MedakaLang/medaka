@@ -351,9 +351,9 @@ wrongByte b = Err (WrongByte "the first byte of a P-256 point" 4 b)
 prefixed : Int -> Bytes
 prefixed b = B.concat [bytesOf [b], xOf generator, yOf generator]
 
-{- | The rows of the point classes RFC 8446 § 4.2.8.2 and SEC 1 § 2.3.3 define
-   and their accepted counterparts: each input with the answer
-   `publicKeyFromBytes` must give. -}
+{- | The rows of the point classes RFC 8446 § 4.2.8.2 and SEC 1 § 2.3.3 (cited
+   from memory) define and their accepted counterparts: each input with the
+   answer `publicKeyFromBytes` must give. -}
 validationRows : List (String, Bytes, Result Refusal Unit)
 validationRows =
   let gx = xOf generator
