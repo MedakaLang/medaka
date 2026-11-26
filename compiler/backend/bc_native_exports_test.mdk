@@ -12,7 +12,11 @@ import ir.core_ir.{
   CProgram(..), CallMode(..), CallSite(..), DeclFacts, noDeclFacts, noImplSym
 }
 import support.ordmap.{omEmpty, omInsert}
-import test.{expectEqual, expectAll, expectFalse, expectTrue, fail, pass}
+import test.{
+  expectEqual, expectAll, expectFalse, expectTrue, expectTextContainsAll, fail,
+  pass
+}
+import types.extern_source.{runtimeExternSymbol}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 
 libs : List String
@@ -400,10 +404,33 @@ test "an absent row a retained specialised copy or lifted local names is refused
 test "dropping a library body keeps its name and parameters and nothing it mentions" =
   let dropped =
     fn "reader" [p "x"] (CApp (local "f") [CVar "extern" AGlobal] undecided)
-  match retainedProgram ["reader"] (CProgram [dropped, idFn] [] [] [] [] facts)
+  let retained =
+    retainedProgram ["reader"] [] (CProgram [dropped, idFn] [] [] [] [] facts)
+  match retained
     CProgram [CBind "reader" [CClause [_] (CLit (LInt 0))] _ _, CBind "id" [CClause [_] (CVar "x" _)] _ _] _ _ _ _ _ =>
       pass
     _ => fail "the retained program changed its bindings"
+
+test "a dead library body aborts naming the binding instead of returning a value" =
+  let retained =
+    retainedProgram
+      ["id"]
+      ["reader", "answer"]
+      (CProgram
+        [fn "reader" [p "x"] (local "x"), answer, idFn]
+        []
+        []
+        []
+        []
+        facts)
+  match retained
+    CProgram [CBind "reader" [CClause [_] (CApp (CVar head AGlobal) [CLit (LString message)] (CallSite _ inFunction))] _ _, CBind "answer" [CClause [] (CApp _ _ (CallSite _ inValue))] _ _, CBind "id" [CClause [_] (CLit (LInt 0))] _ _] _ _ _ _ _ => expectAll
+      [
+        expectEqual (runtimeExternSymbol "panic") head,
+        expectTextContainsAll ["reader", "dropped"] message,
+        expectEqual (True, False) (inFunction, inValue),
+      ]
+    _ => fail "the dead binding was not stubbed with a call to panic"
 
 test "an absent row only a copy nothing retained reaches names is dead" = expectAll
   [

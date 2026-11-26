@@ -6,7 +6,7 @@ import types.capability_manifest.{EntryKey(..)}
 import driver.main_autoprint.{
   valueMainCandidate, executedMainInputs, executedTrees
 }
-import tools.vm_run.{prepareExecutedVm, runPreparedVm}
+import tools.vm_run.{prepareExecutedVm, runPreparedVm, RunProgram(..)}
 import driver.diagnostics.{reportErrorMessages}
 import entries.entry_support.{driveModules, failWith}
 import string.{join}
@@ -60,8 +60,15 @@ runElab inputs runtime core modules =
         (core, modules)
         (elab.erCore, elab.erModules))
         Err reason => refuse "entry" reason
-        Ok trees =>
-          match prepareExecutedVm [] outputs runtime (factsOfElab elab) trees
+        Ok (executedCore, executedModules) =>
+          match prepareExecutedVm RunProgram {
+            paths = [],
+            outputs = outputs,
+            runtime = runtime,
+            facts = factsOfElab elab,
+            core = executedCore,
+            modules = executedModules,
+          }
             Err reason => refuse "bytecode" reason
             Ok prepared =>
               phase "execution"

@@ -1,5 +1,5 @@
 # META
-source_lines=126
+source_lines=128
 stages=DESUGAR,MARK
 # SOURCE
 import backend.bc_emit_state.{
@@ -17,7 +17,9 @@ import list.{reverse}
 
 -- `main` is the program body, never a value: it has no cell and no init order
 -- (spec rule I4). A read of it is a closure over its function, which nothing
--- applies, as eval's read of `main` is a deferred thunk nothing forces.
+-- applies, as eval's read of `main` is a deferred thunk nothing forces. As the
+-- entry's own result it stands in a Unit position, which carries no value, so
+-- the entry check (`mdk_vm_run_scalar`) takes it for `()` as eval does.
 export
 reserveGlobalValues : EmitState -> DeclFacts -> Unit
 reserveGlobalValues state facts = walk (M.entries !state.globals)

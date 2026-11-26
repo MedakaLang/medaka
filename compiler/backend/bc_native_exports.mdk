@@ -2,12 +2,12 @@ import backend.bc_emit_state.{EmitFault(..), EmitState, reference}
 import backend.bc_frames.{layoutFunction}
 import backend.bc_object.{Reference(..)}
 import backend.package_plan.{bindingKind, PackageBindingKind(..)}
-import frontend.ast.{Lit(..), Pat(..), RecPatField(..), Route(..)}
+import frontend.ast.{Addr(..), Lit(..), Pat(..), RecPatField(..), Route(..)}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CGuard(..), CImplBody(..),
-  CImplEntry(..), CProgram(..), CStmt(..), DeclFacts, MethodEvidence(..),
-  entryKey, entryMethod, entryParts, implOwner, isModuleMain, originModule,
-  originOf
+  CImplEntry(..), CProgram(..), CStmt(..), CallMode(..), CallSite(..),
+  DeclFacts, MethodEvidence(..), entryKey, entryMethod, entryParts, implOwner,
+  isModuleMain, originModule, originOf
 }
 import ir.core_walk.{foldExpr}
 import map as M
@@ -15,6 +15,7 @@ import set as Elems
 import list.{reverse, partition}
 import string as S
 import support.ordmap.{omLookup}
+import types.extern_source.{runtimeExternSymbol}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 
 public export data NativeSelection = NativeSelection {
@@ -67,24 +68,49 @@ partitionNativeBindings moduleName facts binds names = start ()
           go rest selected (M.delete name remaining) locals (native :: natives)
 
 -- What the object keeps of [program] once the library bodies that never run in
--- bytecode are dropped: each binding of [names] keeps its name and parameters
--- and loses its body, so nothing the dropped bodies mention is counted against
--- the object (its extern references, in particular).
+-- bytecode are dropped: each binding of [linked] (called through the package's
+-- row, so never executed) keeps its name and parameters and returns a literal,
+-- and each binding of [dead] aborts naming itself, because a `Kept` or
+-- `Synthesized` library body the dead analysis does not walk may still call it.
+-- Nothing the dropped bodies mentioned is counted against the object (its extern
+-- references, in particular).
 export
-retainedProgram : List String -> CProgram -> CProgram
-retainedProgram names (CProgram binds a b impls c facts) =
-  let dropped = Elems.fromList names
+retainedProgram : List String -> List String -> CProgram -> CProgram
+retainedProgram linked dead (CProgram binds a b impls c facts) =
+  let linkedNames = Elems.fromList linked
+  let deadNames = Elems.fromList dead
+  let stubFor =
+    name =>
+      if Elems.has name deadNames then
+        Some (droppedTrap name)
+      else if Elems.has name linkedNames then
+        Some (_ => CLit (LInt 0))
+      else
+        None
   let stub =
-    (bind@(CBind name clauses loc binder)) =>
-      if Elems.has name dropped then
+    (bind@(CBind name clauses loc binder)) => match stubFor name
+      Some body =>
         CBind
           name
-          (map ((CClause pats _) => CClause pats (CLit (LInt 0))) clauses)
+          (map ((CClause pats _) => CClause pats (body pats)) clauses)
           loc
           binder
-      else
-        bind
+      None => bind
   CProgram (map stub binds) a b impls c facts
+
+-- The body of a dead binding's stub: the runtime's `panic`, naming the binding
+-- it replaces. A call in a clause with parameters is in tail position, which
+-- `core_validate` checks against the flag.
+droppedTrap : String -> List Pat -> CExpr
+droppedTrap name pats =
+  CApp
+    (CVar (runtimeExternSymbol "panic") AGlobal)
+    [
+      CLit
+        (LString
+          "library binding \{name} was dropped from the bytecode and reached"),
+    ]
+    (CallSite CallDynamic (not (isEmpty pats)))
 
 -- A selection of arity 0 is a global value the native half initialises: bytecode
 -- reads its cell through a `GlobalImport` and never builds a copy of it.
