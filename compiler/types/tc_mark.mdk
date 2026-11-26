@@ -27,6 +27,7 @@ import types.tc_types.{
   TcEnv(..),
   ModuleSeed(..),
   ScopeClass(..),
+  AliasKeyBinding(..),
 }
 import types.tc_mono.{
   patVarsListTc,
@@ -76,6 +77,9 @@ import frontend.ast.{
   SiblingPair,
   isUnminted,
   UsePath(..),
+  Ns(..),
+  TyConOrigin(..),
+  mkIdent,
 }
 import types.repr.{
   Mono(..),
@@ -125,6 +129,7 @@ import frontend.name_scope.{
   importedSurfaces,
   nameScopeWith,
   preludeNamesOf,
+  qualifiedBinding,
 }
 import types.tc_foreign.{
   declExternNames,
@@ -683,6 +688,7 @@ markSetsOf gctx pmf coreDecls modules allDecls =
     dedup
       (rpNames ++ pmf.pmfMethodConstraints ++ methodConstraintNames userDecls)
   let graphShadowNames = buildStandaloneShadowsGraph allDecls userDecls
+  let scopes = unitScopesOf gctx.config.value.tcSibling units
   let ms = MarkSets {
     msMarkRpNames = dedup (markSharedNames ++ graphShadowNames),
     msMarkSharedNames = markSharedNames,
@@ -690,25 +696,22 @@ markSetsOf gctx pmf coreDecls modules allDecls =
     msArgNames = map fst (pmf.pmfArgDispatch ++ argDispatchIndices userDecls),
     msBareDictNames = dedup (moduleDictNames pmf.pmfConstrainedNames modules),
     msUnits = units,
-    msScopeClass = scopeClassesOf gctx.config.value.tcSibling units,
+    msScopeClass = scopeClassFrom scopes,
+    msAliasKey = aliasKeyFrom scopes,
   }
   gctx.markSetsRef := Some ms
   ms
 
--- What each user module's scope binds a bare name to at rungs 2 to 5, from the
--- units' export surfaces (`unitSurfaces`, one `coreExports` per drive) and the
--- imports each module's source wrote (`writtenImportsOf`).  A test sibling reads
--- its subject through the subject's full view (TEST-SIBLING-ACCESS-DESIGN.md
--- §3.1), so its import of a private name binds that name at rung 3.  The prelude
--- is rung 5 with its values and its methods, so a name only the prelude binds
--- has the class of the prelude declaration (docs/spec/SHADOW-SEMANTICS.md L2).
--- Core itself has no scope here: it marks its own names without a scope class.
-scopeClassesOf : List SiblingPair ->
-  List (String, List Decl) ->
-  String ->
-  String ->
-  ScopeClass
-scopeClassesOf siblings units =
+-- Each user module's scope, by module id, from the units' export surfaces
+-- (`unitSurfaces`, one `coreExports` per drive) and the imports each module's
+-- source wrote (`writtenImportsOf`).  A test sibling reads its subject through
+-- the subject's full view (TEST-SIBLING-ACCESS-DESIGN.md §3.1), so its import of
+-- a private name binds that name at rung 3.  The prelude is rung 5 with its
+-- values and its methods, so a name only the prelude binds has the class of the
+-- prelude declaration (docs/spec/SHADOW-SEMANTICS.md L2).  Core itself has no
+-- scope here: it marks its own names without a scope class.
+unitScopesOf : List SiblingPair -> List (String, List Decl) -> OrdMap NameScope
+unitScopesOf siblings units =
   let surfaces = unitSurfaces units
   let byMid = omFromPairs surfaces omEmpty
   let prelude = optionOrElse (_ => coreExports []) (lookupAssoc "core" surfaces)
@@ -718,11 +721,35 @@ scopeClassesOf siblings units =
   let viewsOf mid = withSubjectView prelude byMid (subjectUnit mid)
   let outerNames = preludeNamesOf prelude
   let scopeOf unit = scopeOfUnit (viewsOf (fst unit)) outerNames unit
-  let scopes =
-    omFromPairs (map scopeOf (filterList (not << isCoreUnit) units)) omEmpty
-  mid n => match omLookup mid scopes
-    Some scope => scopeClassOf (bareBinding scope n)
-    None => ScopeOther
+  omFromPairs (map scopeOf (filterList (not << isCoreUnit) units)) omEmpty
+
+-- What module [mid]'s scope binds bare [n] to at rungs 2 to 5.
+scopeClassFrom : OrdMap NameScope -> String -> String -> ScopeClass
+scopeClassFrom scopes mid n = match omLookup mid scopes
+  Some scope => scopeClassOf (bareBinding scope n)
+  None => ScopeOther
+
+-- What module [mid]'s scope binds alias key [k] to: a member alias's local is a
+-- bare name (rung 3), and a dotted spelling is answered by the surfaces of the
+-- imports under its alias (L10).  The two never share a key.
+aliasKeyFrom : OrdMap NameScope -> String -> String -> AliasKeyBinding
+aliasKeyFrom scopes mid k = match omLookup mid scopes
+  Some scope => match bareBinding scope k
+    Some b => aliasKeyOf (Some b)
+    None => aliasKeyOf (qualifiedBinding scope k)
+  None => AliasKeyUnknown
+
+-- A method target's identity is minted from its declaring module, the origin
+-- its interface was stamped with; a target the scope's own module declares has
+-- no module id and so no identity, and answers nothing.
+aliasKeyOf : Option NameBinding -> AliasKeyBinding
+aliasKeyOf (Some (Bound _ (TargetValue _ _))) = AliasKeyValue
+aliasKeyOf (Some (Bound _ (TargetMethod m n))) =
+  match mkIdent NsMethod (OriginModule m) n
+    Some i => AliasKeyMethod i
+    None => AliasKeyUnknown
+aliasKeyOf (Some (Ambiguous _ _)) = AliasKeyAmbiguous
+aliasKeyOf None = AliasKeyUnknown
 
 isCoreUnit : (String, List Decl) -> Bool
 isCoreUnit (mid, _) = mid == "core"
@@ -989,7 +1016,7 @@ methodMarkCtx gctx ms mid prog
   -- exists to forbid.  Run with an empty iface index, the other arm would filter out
   -- every imported and prelude shadow name, failing closed into the S4/#410 class.
   | omSize (ifaceExportsIndex gctx ()) == 0 =
-    let aliasRows = aliasMethodSpellings gctx prog
+    let aliasRows = aliasMethodSpellings gctx mid prog
     MarkCtx {
       mcRp =
         withAliasMethodNames
@@ -1033,7 +1060,7 @@ methodMarkCtx gctx ms mid prog
     let keep n = match ms.msScopeClass mid n
       ScopeOther => omHasKey n nameable
       _ => True
-    let aliasRows = aliasMethodSpellings gctx prog
+    let aliasRows = aliasMethodSpellings gctx mid prog
     MarkCtx {
       mcRp =
         withAliasMethodNames

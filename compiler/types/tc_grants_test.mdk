@@ -30,6 +30,7 @@ import types.tc_types.{
   MethodSchemeRow(..),
   ModuleCtx(..),
   ScopeClass(..),
+  AliasKeyBinding(..),
 }
 import types.tc_grants.{
   appSpineArgCount,
@@ -332,6 +333,7 @@ grantingGraph _ =
     msBareDictNames = [],
     msUnits = [],
     msScopeClass = _ _ => ScopeOther,
+    msAliasKey = _ _ => AliasKeyUnknown,
   }
   gctx
 

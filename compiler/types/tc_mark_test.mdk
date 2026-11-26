@@ -3,7 +3,8 @@
 -- marks with (`constrainedSigNames`, `markDictNames`), the write-back of marked clauses
 -- (`rebuildGroupDecls`), the graph-wide standalone names behind the mark sets
 -- (`buildStandaloneShadowsGraph`), and the mark sets a module may name (`methodMarkCtx`) and
--- those it marks with (`moduleMarkCtx`). The fixtures that build a module marking and read the
+-- those it marks with (`moduleMarkCtx`), and what a module's scope binds an alias key to
+-- (`aliasKeyFrom`). The fixtures that build a module marking and read the
 -- marked clauses live in `tc_occurrence_test`, whose own tests read the cells the pass mints;
 -- the shadow fixtures live in `tc_shadow_test`.
 
@@ -14,13 +15,17 @@ import frontend.ast.{
   Decl(..),
   EvId(..),
   Expr(..),
+  Ns(..),
   Route(..),
+  TyConOrigin(..),
+  mkIdent,
 }
 import frontend.desugar.{
   desugar,
 }
 import frontend.parser.{
   parse,
+  parseLocated,
 }
 import support.ordmap.{
   omEmpty,
@@ -41,6 +46,8 @@ import types.tc_mark.{
   buildStandaloneShadowsGraph,
   methodMarkCtx,
   moduleMarkCtx,
+  aliasKeyFrom,
+  unitScopesOf,
 }
 import types.tc_occurrence.{
   siteHeadCell,
@@ -62,6 +69,7 @@ import types.tc_types.{
   MarkCtx(..),
   MarkSets(..),
   ScopeClass(..),
+  AliasKeyBinding(..),
 }
 import types.tc_grants.{clausesOf}
 import support.util.{
@@ -372,6 +380,7 @@ marksOf rp shared args = MarkSets {
   msBareDictNames = [],
   msUnits = [],
   msScopeClass = _ _ => ScopeOther,
+  msAliasKey = _ _ => AliasKeyUnknown,
 }
 
 -- A graph whose interface index lists the interface `Sizeable` and its method `size` under core.
@@ -483,3 +492,28 @@ test "finishing a module's marking writes the marked group clauses back and mark
   expectEqual
     [["op", "lit"], ["op", "lit", "lit"]]
     (declNodes (finishModuleMarking mm (envFor m) marked (parse tailSource)))
+
+-- ── alias keys ────────────────────────────────────────────────────────────
+
+-- `ma` declares the method `mth`; `h` carries it and settles the name with its own value.
+-- The importer is parsed with real locations: an import that shares an alias import's
+-- module path and location is one the typechecker synthesized (`writtenImportsOf`).
+aliasUnits : List (String, List Decl)
+aliasUnits = [
+  ("ma", parse "export interface IA a where\n  mth : a -> Int\n"),
+  ("h", parse "export import ma.*\n\nexport\nmth : Int -> Int\nmth n = n\n"),
+  (
+    "user",
+    parseLocated
+      "import ma as A\nimport h as H\nimport h.{mth as loc}\nimport ma.{mth as m2}\n",
+  ),
+]
+
+test "L10: an alias key is bound to the declaration its surfaces bind, a method by its identity" =
+  let key = aliasKeyFrom (unitScopesOf [] aliasUnits) "user"
+  let method = match mkIdent NsMethod (OriginModule "ma") "mth"
+    Some i => AliasKeyMethod i
+    None => AliasKeyUnknown
+  expectEqual
+    [method, AliasKeyValue, AliasKeyValue, method, AliasKeyUnknown]
+    (map key ["A.mth", "H.mth", "loc", "m2", "A.other"])
