@@ -4,7 +4,8 @@
 -- registration helpers that put constructors, records and aliases into a module record,
 -- alias head expansion, signature-to-scheme conversion with its kind and alias diagnostics,
 -- cyclic-alias rejection, the graph pre-pass that writes impl heads in alias normal form
--- (`stampGraphDecls`) and the small predicates over declarations and constraints.  The
+-- (`stampGraphDecls`), the definer table a chain of re-export hubs builds (`deDefiners`,
+-- `deAmbigValues`) and the small predicates over declarations and constraints.  The
 -- declarations are parsed from source so each row states the declaration it relies on.  The
 -- variance tables are `tc_decls_variance`'s and are not read here.  Each test mints its own
 -- graph and module records.
@@ -13,6 +14,8 @@ import list.{
   indexed,
   nub,
   sort,
+  take,
+  zipWith,
 }
 import test.{
   expectAll,
@@ -89,7 +92,8 @@ import frontend.ast.{
 import support.ordmap.{OrdMap, omFromNames}
 import types.tc_env.{aliasUniverseAt}
 import types.tc_state.{emptyDataEnv}
-import support.util.{listLen}
+import support.util.{joinWith, listLen, reverseL}
+import types.tc_env.{definersIn}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -1182,3 +1186,72 @@ deRecordIdentTyNames : List (Ident, String, List Field) -> List String
 deRecordIdentTyNames [] = []
 deRecordIdentTyNames ((_, tyName, _) :: rest) =
   tyName :: deRecordIdentTyNames rest
+
+-- ── the definer table across re-export hops ───────────────────────────────
+
+-- [mid]'s definer rows, sorted.
+definerTableOf : DeclEnvs -> String -> List (String, (String, String))
+definerTableOf envs mid = sort (definersIn envs.deDefiners mid)
+
+-- The names [mid]'s row of the ambiguity table records.
+ambiguousIn : DeclEnvs -> String -> List String
+ambiguousIn envs mid = match omLookup mid envs.deAmbigValues
+  Some rows => sort (map fst rows)
+  None => []
+
+-- `a` declares `foo` and `bar`, `b` another `foo`; `h1` re-exports both whole, `b`
+-- first when [bFirst].  Hub `h<i>` re-exports `h<i-1>` by a member list naming both
+-- names (True) or by a wildcard (False).
+twoFooSources : Bool -> List Bool -> List (String, String)
+twoFooSources bFirst forms =
+  let both = ["export import a.*\n", "export import b.*\n"]
+  [
+      ("a", "export foo : Int\nfoo = 2\nexport bar : Int\nbar = 3\n"),
+      ("b", "export foo : Int\nfoo = 5\n"),
+      ("h1", joinWith "" (if bFirst then reverseL both else both)),
+    ]
+    ++ zipWith
+      (i named => (
+        "h\{i}",
+        "export import h\{i - 1}.\{if named then "{foo, bar}" else "*"}\n",
+      ))
+      [2..=listLen forms + 1]
+      forms
+
+prop "every hop of a hub chain carries the same declarations per name as the first" (bFirst : Bool) (more : List Bool) =
+  let forms = take 3 more
+  let envs = envsOf (twoFooSources bFirst forms)
+  let expected = [
+    ("bar", ("a", "bar")),
+    ("foo", ("a", "foo")),
+    ("foo", ("b", "foo")),
+  ]
+  all
+    (i =>
+      definerTableOf envs "h\{i}" == expected
+        && ambiguousIn envs "h\{i}" == ["foo"])
+    [1..=listLen forms + 1]
+
+test "a hub's own declaration settles a name it also carries twice" =
+  let envs = envsOf [
+    ("a", "export foo : Int\nfoo = 2\n"),
+    ("b", "export foo : Int\nfoo = 5\n"),
+    ("h1", "export import a.*\nexport import b.*\n"),
+    ("h2", "export import h1.*\n\nexport foo : Int\nfoo = 9\n"),
+    ("h3", "export import h2.*\n"),
+  ]
+  expectEqual
+    ([("foo", ("h2", "foo"))], [], [])
+    (definerTableOf envs "h3", ambiguousIn envs "h2", ambiguousIn envs "h3")
+
+test "one declaration reached by two paths is one row at every later hop" =
+  let envs = envsOf [
+    ("a", "export foo : Int\nfoo = 2\n"),
+    ("pa", "export import a.*\n"),
+    ("pb", "export import a.*\n"),
+    ("h1", "export import pa.*\nexport import pb.{foo}\n"),
+    ("h2", "export import h1.*\n"),
+  ]
+  expectEqual
+    ([("foo", ("a", "foo"))], [])
+    (definerTableOf envs "h2", ambiguousIn envs "h2")

@@ -657,6 +657,26 @@ table = [
     "i66_importer_interface_only_qualified/main.mdk"
     "L5: `H.pick` through an alias of a hub that names only the interface `Pick` is the one method declaration the hub carries; 1005"
     "1005\n",
+  rejects
+    "i67_importer_qualified_two_decls_two_hops/main.mdk"
+    "L3: two distinct declarations of `foo` re-exported whole by a second hub stay two, so `H.foo` through an alias of it is rejected on every verb, as at one hop"
+    "ambiguous `foo` imported from",
+  rejects
+    "i68_importer_qualified_two_decls_two_hops_swapped/main.mdk"
+    "L3: the i67 shape with the first hub listing `lib.b` first; the order of a hub's lines takes no part, so `H.foo` is rejected on every verb"
+    "ambiguous `foo` imported from",
+  rejects
+    "i69_importer_qualified_two_decls_three_hops/main.mdk"
+    "L3: two distinct declarations of `foo` carried through three wildcard hops stay two, so `H.foo` is rejected on every verb"
+    "ambiguous `foo` imported from",
+  rejects
+    "i70_importer_qualified_two_decls_member_hop/main.mdk"
+    "L3: a third hub naming `foo` in a member list over a hub that carries two distinct declarations of it is rejected at that member on every verb"
+    "ambiguous `foo` imported from",
+  accepts
+    "i71_importer_qualified_one_decl_two_paths/main.mdk"
+    "L3 sentence 4: one declaration reached by two paths, then a wildcard hop, is one binding, so `H.foo 1` is 2 on every verb"
+    "2\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
