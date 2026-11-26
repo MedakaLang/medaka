@@ -154,12 +154,98 @@ test "a cache entry is named from the repository's last segment and never leaves
       expectEqual "/c/pkg/file_/\{sha}" (gitCacheEntry "/c/pkg" "file:///" sha),
     ),
     (
-      ".git alone",
+      "a working copy's .git",
       expectEqual
-        "/c/pkg/_/\{sha}"
-        (gitCacheEntry "/c/pkg" "file:///r/.git" sha),
+        "/c/pkg/json5/\{sha}"
+        (gitCacheEntry "/c/pkg" "file:///r/json5/.git/" sha),
+    ),
+    (
+      ".git under the root",
+      expectEqual
+        "/c/pkg/file_/\{sha}"
+        (gitCacheEntry "/c/pkg" "file:///.git" sha),
     ),
   ]
+
+-- (name, source, line) of each dependency line of the manifest text [src].
+formsOf : String -> List (String, DepSource, Int)
+formsOf src =
+  map
+    (l => (l.dlName, l.dlSource, l.dlLine))
+    (depLinesOf (Some "/c/pkg") "r" src)
+
+test "a dependency line the reader cannot mean is a fault at its line" = expectEach
+  [
+    (
+      "quoted key",
+      expectEqual
+        [("json5", BadSource (QuotedName "\"json5\""), 2)]
+        (formsOf "[dependencies]\n\"json5\" = \"../json5\"\n"),
+    ),
+    (
+      "literal quoted key",
+      expectEqual
+        [("json5", BadSource (QuotedName "'json5'"), 2)]
+        (formsOf "[dependencies]\n'json5' = \"../json5\"\n"),
+    ),
+    (
+      "table header",
+      expectEqual
+        [("json5", BadSource TableHeader, 1)]
+        (formsOf "[dependencies.json5]\npath = \"../json5\"\n"),
+    ),
+    (
+      "table header with spaces",
+      expectEqual
+        [("json5", BadSource TableHeader, 2)]
+        (formsOf "[dependencies]\n[ dependencies . json5 ]\ngit = \"x\"\n"),
+    ),
+    (
+      "no equals sign",
+      expectEqual
+        [
+          ("json5 \"../json5\"", BadSource NoEquals, 2),
+          ("json5: \"../json5\"", BadSource NoEquals, 3),
+        ]
+        (formsOf "[dependencies]\njson5 \"../json5\"\njson5: \"../json5\"\n"),
+    ),
+    (
+      "not an identifier",
+      expectEqual
+        [
+          ("json-5", BadSource NotAName, 2),
+          ("5json", BadSource NotAName, 3),
+          ("_", BadSource NotAName, 4),
+          ("", BadSource NotAName, 5),
+        ]
+        (formsOf
+          "[dependencies]\njson-5 = \"../a\"\n5json = \"../b\"\n_ = \"../c\"\n= \"../d\"\n"),
+    ),
+    (
+      "identifiers",
+      expectEqual
+        [
+          ("Json5", PathSource, 2),
+          ("_json5", PathSource, 3),
+          ("json5'", PathSource, 4),
+        ]
+        (formsOf
+          "[dependencies]\nJson5 = \"../a\"\n_json5 = \"../b\"\njson5' = \"../c\"\n"),
+    ),
+  ]
+
+test "a section header may have spaces inside its brackets" = expectEach [
+  (
+    "dependencies",
+    expectEqual
+      [("json5", "../json5", 2)]
+      (scanned "[ dependencies ]\njson5 = \"../json5\"\n"),
+  ),
+  (
+    "another section",
+    expectEqual [] (scanned "[ dependenciesx ]\njson5 = \"../json5\"\n"),
+  ),
+]
 
 test "a comment after a dependency value is not part of its path" =
   expectEqual
@@ -481,6 +567,14 @@ test "the entry manifest's choice replaces a dependency's requirement" =
       ),
     ]
     Err errs => expectEqual [] errs
+
+test "a file where a git line's cache entry belongs is not a directory" =
+  let empty = factsOf []
+  let entry =
+    { lineFactOf False "/r" 1 (req "/r" "a" "/g1") | lfOnDisk = AFile }
+  expectEqual
+    ["file /r/medaka.toml a"]
+    (verdict { empty | fPackages = omInsert "/r" [entry] empty.fPackages })
 
 test "two dependencies requiring one name at two directories are rejected" =
   let reqs = [

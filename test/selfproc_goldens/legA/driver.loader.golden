@@ -121,6 +121,7 @@ readVerbTarget : String -> String -> <FileRead> Result String String
 readsFile : List (String, String) -> List String -> String -> String -> <IO> Bool
 readsOther : List (String, String) -> List String -> String -> <IO> String
 relUnderRoots : List String -> String -> String
+renamedValue : DepLine -> String
 retainParsed : Ref (Map String (List Decl)) -> List String -> Unit
 retainedEntries : Map String (List Decl) -> List String -> List (String, List Decl)
 rewriteDecls : List ImportEdge -> List Decl -> List Decl

@@ -865,6 +865,124 @@ test "sources: a dependency path names a directory, not a file" =
     "\{s}/pfiledir/app/medaka.toml"
     "\{s}/pfiledir/app/medaka.toml:5: dependency `gamma` names a file, not a directory: `../gamma.txt` (as written), `\{s}/pfiledir/app/../gamma.txt` (resolved). A dependency is the directory of a package."
 
+-- # forms: spellings of a dependency the reader does not take
+--
+-- Each row writes a project `app` beside a package `json5` in a scratch
+-- directory, and the project's main imports `json5.core`.  A spelling the
+-- reader does not take is a fault at its manifest line, whether or not the
+-- project has a directory `json5` of its own that the import could reach.
+
+-- The project at [dir]/app whose manifest ends with [section], beside the
+-- package [dir]/json5; with [local], the project has a directory `json5` of
+-- its own.  Its entry file.
+formProject : String -> String -> Bool -> <Exec, IO> Result String String
+formProject dir section local = do
+  _ <- putFiles "\{dir}/json5" [("core.mdk", helloCore "json5-dep")]
+  _ <- localJson5 dir local
+  _ <- putFiles "\{dir}/app" [
+    ("medaka.toml", "[package]\nname = \"app\"\n\n" ++ section),
+    ("main.mdk", "import json5.core as J\n\nmain = println J.hello\n"),
+  ]
+  Ok "\{dir}/app/main.mdk"
+
+-- A directory `json5` of the project at [dir]/app, when [local].
+localJson5 : String -> Bool -> <Exec, IO> Result String Unit
+localJson5 dir True =
+  putFiles "\{dir}/app/json5" [("core.mdk", helloCore "local-not-the-dep")]
+localJson5 _ False = Ok ()
+
+-- With and without a directory `json5` in the project, `check`, `run`, `build`
+-- and `check --json` of the project whose manifest ends with [section] reject
+-- it, saying [text] at line [line] of the manifest.  With the directory, the
+-- line's name also shadows it, and that fault comes first in the one `--json`
+-- message of the manifest.
+formRejected : String -> Int -> String -> <Exec, IO> Expectation
+formRejected section line text =
+  let row local = withScratchDir (dir => needs (formProject
+    dir
+    section
+    local) (entry =>
+    let manifest = "\{dir}/app/medaka.toml"
+    let said = "\{manifest}:\{intToString line}: \{text}"
+    let env = fetchEnv "\{dir}/cache"
+    let json =
+      exitsOne
+        env
+        "check --json \{entry}"
+        ["check", "--json", entry]
+        (out =>
+          labelFail
+            "json"
+            (expectTextContainsAll
+              [
+                "\"code\":\"R-PACKAGE-MANIFEST\"",
+                "\"file\":\"\{manifest}\"",
+                jsonEscaped said,
+              ]
+              out))
+    expectAll
+      (json :: map (rejectsOn env [said] entry) ["check", "run", "build"])))
+  expectAll [
+    labelFail "no json5 of its own" (row False),
+    labelFail "a json5 of its own" (row True),
+  ]
+
+test "forms: a quoted dependency name is a fault, not a second spelling" =
+  formRejected
+    "[dependencies]\n\"json5\" = \"../json5\"\n"
+    5
+    "dependency name `\"json5\"` is quoted, and a dependency name is written bare, as imports write it. Write `json5 = \"../json5\"`."
+
+test "forms: a dependency table is a fault at its header" =
+  formRejected
+    "[dependencies.json5]\npath = \"../json5\"\n"
+    4
+    "`[dependencies.json5]` declares dependency `json5` as a table, and a dependency is one line of the `[dependencies]` section. Write it there: `json5 = \"../json5\"`, or `json5 = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
+
+test "forms: a dependency line with no equals sign is a fault" = expectAll [
+  formRejected
+    "[dependencies]\njson5 \"../json5\"\n"
+    5
+    "the line `json5 \"../json5\"` of the `[dependencies]` section has no `=`. A dependency is `name = \"source\"`: the name, `=`, then a double-quoted path or git source, such as `json5 = \"../json5\"`.",
+  formRejected
+    "[dependencies]\njson5: \"../json5\"\n"
+    5
+    "the line `json5: \"../json5\"` of the `[dependencies]` section has no `=`. A dependency is `name = \"source\"`: the name, `=`, then a double-quoted path or git source, such as `json5 = \"../json5\"`.",
+]
+
+test "forms: a dependency name that is not an identifier is a fault" =
+  formRejected
+    "[dependencies]\njson-5 = \"../json5\"\n"
+    5
+    "dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_` followed by letters, digits, `_` and `'`. Rename the key to such a name."
+
+-- `[ dependencies ]` is the section: its line is read, and judged, as any.
+test "forms: spaces inside the section header's brackets are the same section" =
+  let section = "[ dependencies ]\njson5 = \"../json5\"\n"
+  expectAll [
+    labelFail
+      "no json5 of its own"
+      (withScratchDir (dir => needs (formProject dir section False) (entry =>
+        let env = fetchEnv "\{dir}/cache"
+        expectAll [
+          labelFail
+            "check"
+            (exitsZero env "check \{entry}" ["check", entry] (_ _ => pass)),
+          labelFail "run" (runPrints env entry "json5-dep"),
+          labelFail "build" (builtPrints env entry "json5-dep"),
+        ]))),
+    labelFail
+      "a json5 of its own"
+      (withScratchDir (dir => needs (formProject dir section True) (entry =>
+        rejectsOn
+          (fetchEnv "\{dir}/cache")
+          [
+            "\{dir}/app/medaka.toml:5: dependency `json5` has the name of the directory `\{dir}/app/json5` of this package",
+          ]
+          entry
+          "check"))),
+  ]
+
 -- Neither commit is in the cache: the two-roots fault is found without them,
 -- and neither line is reported as not fetched.
 test "sources: one name at two commits is rejected before either is fetched" =
@@ -1377,6 +1495,69 @@ test "fetch: a fetched package's path dependency that leaves its repository is a
         labelFail "fetched" (expectEqual True (fileExists "\{made}/core.mdk")),
         rejectsOn env [text] entry "check",
       ]))))
+
+-- An empty directory where an entry belongs holds no commit: its line is not
+-- fetched, and a fetch fills the directory.
+test "fetch: an empty directory at an entry's path is not fetched, and a fetch fills it" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (json5At dir "fetched-value") (c => needs (appOn
+      dir
+      "json5"
+      c) (entry =>
+      let made = "\{cache}/pkg/json5/\{c}"
+      needs (spawnOut "mkdir" ["-p", made]) (_ => thenAll (rejectsOn
+        env
+        ["dependency `json5` (`git+file://\{dir}/json5#\{c}`) is not fetched"]
+        entry
+        "check") (_ => thenAll (fetchGrades
+        env
+        [entry]
+        0
+        ["fetched 1"]) (_ => expectAll [
+        labelFail "tree" (expectEqual True (fileExists "\{made}/core.mdk")),
+        labelFail "run" (runPrints env entry "fetched-value"),
+      ]))))))
+
+-- A file where an entry belongs is worded as a file by `check` and by `fetch`,
+-- and is left in place.
+test "fetch: a file at an entry's path is not a directory, and nothing is fetched" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (json5At dir "fetched-value") (c => needs (appOn
+      dir
+      "json5"
+      c) (entry =>
+      let made = "\{cache}/pkg/json5/\{c}"
+      let text =
+        "\{dir}/app/medaka.toml:5: dependency `json5` (`git+file://\{dir}/json5#\{c}`) has a file where its cache entry belongs: `\{made}` is not a directory. Remove the file, and run `medaka fetch` in \{dir}/app to fetch the entry."
+      needs (putFiles "\{cache}/pkg/json5" [(c, "")]) (_ => expectAll [
+        rejectsOn env [text] entry "check",
+        fetchGrades env [entry] 1 [text],
+        labelFail "the file stays" (expectEqual (Ok "") (readFile made)),
+      ]))))
+
+-- A source that names a working copy's `.git` makes the entry of the
+-- directory that holds it.
+test "fetch: a working copy's .git names its entry by the directory that holds it" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (json5At dir "fetched-value") (c => needs (appOn
+      dir
+      "json5/.git"
+      c) (entry => thenAll (fetchGrades
+      env
+      [entry]
+      0
+      ["fetched 1"]) (_ => expectAll [
+      labelFail
+        "entry"
+        (expectEqual True (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
+      labelFail "run" (runPrints env entry "fetched-value"),
+    ]))))
 
 test "fetch: an unknown flag is rejected, naming it" =
   fetchGrades [] ["--zzz"] 1 ["unrecognized flag '--zzz'"]
