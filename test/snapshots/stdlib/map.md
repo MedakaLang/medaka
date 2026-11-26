@@ -155,7 +155,7 @@ singleton k v = Bin 1 k v Tip Tip
 
    > keys (fromList [(3, 0), (1, 0), (2, 0)])
    [1, 2, 3]
-   > findWithDefault 0 1 (fromList [(1, 10), (1, 20)])
+   > getOr 0 1 (fromList [(1, 10), (1, 20)])
    20
    > size (fromList [(0.0 / 0.0, 1), (1.0, 2), (0.0 / 0.0, 3)])
    2 -}
@@ -210,7 +210,7 @@ buildNode n xs =
 
 -- > size (Map { 1 => 10, 2 => 20, 3 => 30 })
 -- 3
--- > findWithDefault 0 2 (Map { 1 => 10, 2 => 20 })
+-- > getOr 0 2 (Map { 1 => 10, 2 => 20 })
 -- 20
 -- > size (Map { } : Map Int Int)
 -- 0
@@ -275,13 +275,13 @@ has k (Bin _ k2 _ l r) = match compare k k2
 
 {- | The value at `k`, or `d` when the key is absent.
 
-   > findWithDefault 0 2 (fromList [(1, 10), (2, 20)])
+   > getOr 0 2 (fromList [(1, 10), (2, 20)])
    20
-   > findWithDefault 0 9 (fromList [(1, 10), (2, 20)])
+   > getOr 0 9 (fromList [(1, 10), (2, 20)])
    0 -}
 export
-findWithDefault : Ord k => v -> k -> Map k v -> v
-findWithDefault d k m = go m
+getOr : Ord k => v -> k -> Map k v -> v
+getOr d k m = go m
   where
     go Tip = d
     go (Bin _ k2 v l r) = match compare k k2
@@ -293,7 +293,7 @@ findWithDefault d k m = go m
 
 {- | The map with `v` stored at `k`, replacing any existing value.
 
-   > findWithDefault 0 2 (set 2 99 (fromList [(1, 10), (2, 20)]))
+   > getOr 0 2 (set 2 99 (fromList [(1, 10), (2, 20)]))
    99 -}
 export
 set : Ord k => k -> v -> Map k v -> Map k v
@@ -310,7 +310,7 @@ set k v (Bin s k2 v2 l r) = match compare k k2
    When `k` is already present, the stored value becomes `f v old`. When it
    is absent, `v` is stored as it is.
 
-   > findWithDefault 0 1 (insertWith (n o => n + o) 1 5 (fromList [(1, 10)]))
+   > getOr 0 1 (insertWith (n o => n + o) 1 5 (fromList [(1, 10)]))
    15 -}
 export
 insertWith : Ord k => (v -> v -> v) -> k -> v -> Map k v -> Map k v
@@ -326,7 +326,7 @@ insertWith f k v (Bin s k2 v2 l r) = match compare k k2
 
    Unchanged when `k` is absent.
 
-   > findWithDefault 0 1 (adjust (n => n * 10) 1 (fromList [(1, 5), (2, 6)]))
+   > getOr 0 1 (adjust (n => n * 10) 1 (fromList [(1, 5), (2, 6)]))
    50 -}
 export
 adjust : Ord k => (v -> v) -> k -> Map k v -> Map k v
@@ -705,7 +705,7 @@ filterWithKey p (Bin _ k v l r) =
 
    `++` on maps is `union`.
 
-   > findWithDefault 0 1 (union (fromList [(1, 1)]) (fromList [(1, 2), (2, 2)]))
+   > getOr 0 1 (union (fromList [(1, 1)]) (fromList [(1, 2), (2, 2)]))
    1 -}
 export
 union : Ord k => Map k v -> Map k v -> Map k v
@@ -740,7 +740,7 @@ unionSplit (Bin _ k v l r) b =
 
 {- | The entries of both maps. On a shared key, the value is `f left right`.
 
-   > findWithDefault 0 1 (unionWith (x y => x + y) (fromList [(1, 1)]) (fromList [(1, 2)]))
+   > getOr 0 1 (unionWith (x y => x + y) (fromList [(1, 1)]) (fromList [(1, 2)]))
    3 -}
 export
 unionWith : Ord k => (v -> v -> v) -> Map k v -> Map k v -> Map k v
@@ -1515,8 +1515,8 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig true "has" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyCon "Bool")))))
 (DFunDef false "has" ((PVar "_k") (PCon "Tip")) (EVar "False"))
 (DFunDef false "has" ((PVar "k") (PCon "Bin" PWild (PVar "k2") PWild (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EVar "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EVar "has") (EVar "k")) (EVar "l"))) (arm (PCon "Gt") () (EApp (EApp (EVar "has") (EVar "k")) (EVar "r"))) (arm (PCon "Eq") () (EVar "True"))))
-(DTypeSig true "findWithDefault" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "v") (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyVar "v"))))))
-(DFunDef false "findWithDefault" ((PVar "d") (PVar "k") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PCon "Tip")) (EVar "d")) (clause ((PCon "Bin" PWild (PVar "k2") (PVar "v") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EVar "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EVar "go") (EVar "l"))) (arm (PCon "Gt") () (EApp (EVar "go") (EVar "r"))) (arm (PCon "Eq") () (EVar "v")))))) (EApp (EVar "go") (EVar "m"))))
+(DTypeSig true "getOr" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "v") (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyVar "v"))))))
+(DFunDef false "getOr" ((PVar "d") (PVar "k") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PCon "Tip")) (EVar "d")) (clause ((PCon "Bin" PWild (PVar "k2") (PVar "v") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EVar "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EVar "go") (EVar "l"))) (arm (PCon "Gt") () (EApp (EVar "go") (EVar "r"))) (arm (PCon "Eq") () (EVar "v")))))) (EApp (EVar "go") (EVar "m"))))
 (DTypeSig true "set" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "set" ((PVar "k") (PVar "v") (PCon "Tip")) (EApp (EApp (EVar "singleton") (EVar "k")) (EVar "v")))
 (DFunDef false "set" ((PVar "k") (PVar "v") (PCon "Bin" (PVar "s") (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EVar "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EApp (EApp (EVar "balanceL") (EVar "k2")) (EVar "v2")) (EApp (EApp (EApp (EVar "set") (EVar "k")) (EVar "v")) (EVar "l"))) (EVar "r"))) (arm (PCon "Gt") () (EApp (EApp (EApp (EApp (EVar "balanceR") (EVar "k2")) (EVar "v2")) (EVar "l")) (EApp (EApp (EApp (EVar "set") (EVar "k")) (EVar "v")) (EVar "r")))) (arm (PCon "Eq") () (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EVar "s")) (EVar "k")) (EVar "v")) (EVar "l")) (EVar "r")))))
@@ -1870,8 +1870,8 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig true "has" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyCon "Bool")))))
 (DFunDef false "has" ((PVar "_k") (PCon "Tip")) (EVar "False"))
 (DFunDef false "has" ((PVar "k") (PCon "Bin" PWild (PVar "k2") PWild (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EDictApp "has") (EVar "k")) (EVar "l"))) (arm (PCon "Gt") () (EApp (EApp (EDictApp "has") (EVar "k")) (EVar "r"))) (arm (PCon "Eq") () (EVar "True"))))
-(DTypeSig true "findWithDefault" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "v") (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyVar "v"))))))
-(DFunDef false "findWithDefault" ((PVar "d") (PVar "k") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PCon "Tip")) (EVar "d")) (clause ((PCon "Bin" PWild (PVar "k2") (PVar "v") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EVar "go") (EVar "l"))) (arm (PCon "Gt") () (EApp (EVar "go") (EVar "r"))) (arm (PCon "Eq") () (EVar "v")))))) (EApp (EVar "go") (EVar "m"))))
+(DTypeSig true "getOr" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "v") (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyVar "v"))))))
+(DFunDef false "getOr" ((PVar "d") (PVar "k") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PCon "Tip")) (EVar "d")) (clause ((PCon "Bin" PWild (PVar "k2") (PVar "v") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EVar "go") (EVar "l"))) (arm (PCon "Gt") () (EApp (EVar "go") (EVar "r"))) (arm (PCon "Eq") () (EVar "v")))))) (EApp (EVar "go") (EVar "m"))))
 (DTypeSig true "set" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "set" ((PVar "k") (PVar "v") (PCon "Tip")) (EApp (EApp (EVar "singleton") (EVar "k")) (EVar "v")))
 (DFunDef false "set" ((PVar "k") (PVar "v") (PCon "Bin" (PVar "s") (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EApp (EApp (EVar "balanceL") (EVar "k2")) (EVar "v2")) (EApp (EApp (EApp (EDictApp "set") (EVar "k")) (EVar "v")) (EVar "l"))) (EVar "r"))) (arm (PCon "Gt") () (EApp (EApp (EApp (EApp (EVar "balanceR") (EVar "k2")) (EVar "v2")) (EVar "l")) (EApp (EApp (EApp (EDictApp "set") (EVar "k")) (EVar "v")) (EVar "r")))) (arm (PCon "Eq") () (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EVar "s")) (EVar "k")) (EVar "v")) (EVar "l")) (EVar "r")))))

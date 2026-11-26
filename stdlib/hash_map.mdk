@@ -122,11 +122,11 @@ has key m = isSome (get key m)
 
 {- | The value at `key`, or `d` when the key is absent.
 
-   > findWithDefault 0 9 (fromList [(1, 10)])
+   > getOr 0 9 (fromList [(1, 10)])
    0 -}
 export
-findWithDefault : (Eq k, Hashable k) => v -> k -> HashMap k v -> v
-findWithDefault d key m = optionOr d (get key m)
+getOr : (Eq k, Hashable k) => v -> k -> HashMap k v -> v
+getOr d key m = optionOr d (get key m)
 
 -- ── Bucket helpers (for insert/delete) ──────────────────────────────────
 

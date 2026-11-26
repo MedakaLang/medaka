@@ -335,7 +335,7 @@ RPAREN
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "findWithDefault"
+IDENT "getOr"
 COLON
 LPAREN
 UPPER "Eq"
@@ -355,7 +355,7 @@ IDENT "v"
 ARROW
 IDENT "v"
 NEWLINE
-IDENT "findWithDefault"
+IDENT "getOr"
 IDENT "d"
 IDENT "key"
 IDENT "m"
