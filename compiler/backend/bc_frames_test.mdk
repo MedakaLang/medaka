@@ -1,6 +1,6 @@
 import backend.bc_frames.{
   FrameAccess(..), FrameRead(..), Capture(..), ChildRole(..), BindingSite(..),
-  FramedNode, FunctionFrame, FrameDefect(..), layoutFunction
+  SlotBinding(..), FramedNode, FunctionFrame, FrameDefect(..), layoutFunction
 }
 import ir.core_ir.{
   CExpr(..), CClause(..), CBind(..), CArm(..), CGuard(..), CStmt(..), CTree(..),
@@ -359,4 +359,34 @@ test "frame planning is deterministic across independent invocations" =
   expectAll [
     expectEqual (Ok ()) (map (_ => ()) unrelated),
     expectEqual first (map frameSummary (layoutFunction clauses)),
+  ]
+
+-- `emitPattern` refuses a binding that is a recursive cell. That arm is
+-- unreachable because every pattern site it serves allocates plain slots.
+cellsIn : FramedNode -> List Bool
+cellsIn node =
+  flatMap
+      ((_, bindings) => map (b => (b : SlotBinding).cell) bindings)
+      node.bindings
+    ++ flatMap ((_, child) => cellsIn child) node.children
+
+test "frame cells exist only for recursive lets, never for pattern sites emitPattern serves" =
+  let tuple = PTuple [p "x", p "y"]
+  expectAll [
+    expectOkThen
+      (frame => match frame.clauses
+        [clause] =>
+          expectEqual
+            [[False, False]]
+            (map (ps => map (b => (b : SlotBinding).cell) ps) clause.parameters)
+        _ => fail "expected one planned clause")
+      (layoutFunction [CClause [tuple] (n 1)]),
+    withBody [] (CLet False tuple (CTuple [n 1, n 2]) (v "x")) (_ body =>
+      expectEqual [False, False] (cellsIn body)),
+    withBody [] (CMatch (CTuple [n 1, n 2]) [
+      CArm tuple [CGBind (p "z") (v "x")] (v "z"),
+    ]) (_ body =>
+      expectEqual [False, False, False] (cellsIn body)),
+    withBody [] (CLet True (p "f") (CLam [] (v "f")) (v "f")) (_ body =>
+      expectEqual [True] (cellsIn body)),
   ]

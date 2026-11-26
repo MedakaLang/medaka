@@ -1,5 +1,5 @@
 # META
-source_lines=122
+source_lines=125
 stages=DESUGAR,MARK
 # SOURCE
 import backend.bc_emit_state.{
@@ -15,6 +15,9 @@ import ir.core_ir.{DeclFacts, isModuleMain}
 import map as M
 import list.{reverse}
 
+-- `main` is the program body, never a value: it has no cell and no init order
+-- (spec rule I4). A read of it is a closure over its function, which nothing
+-- applies, as eval's read of `main` is a deferred thunk nothing forces.
 export
 reserveGlobalValues : EmitState -> DeclFacts -> Unit
 reserveGlobalValues state facts = walk (M.entries !state.globals)

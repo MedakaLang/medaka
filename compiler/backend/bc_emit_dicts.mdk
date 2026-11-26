@@ -178,7 +178,9 @@ emitDictionaryMethod : (FrameRead -> Result EmitFault Unit) ->
 emitDictionaryMethod read state output node name evidence arguments tail =
   match evidence.meDispatch
     RNone | RScalar _ =>
-      failure output "method receiver dispatch is not supported yet"
+      failure
+        output
+        "method receiver dispatch is not supported yet: core_validate rejects a scalar route (routeShapeFaults) and an interface-bearing RNone (methodNoRouteFault) before emission"
     _ => match M.get (evidence.meIface, name) !state.methods
       None => failure output "method has no canonical dictionary slot"
       Some layout =>

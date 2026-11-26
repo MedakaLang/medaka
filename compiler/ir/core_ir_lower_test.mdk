@@ -55,6 +55,7 @@ import types.route_key.{ifaceWordOf}
 import ir.core_ir_sexp.{cprogramToSexp}
 import ir.core_ir_sexp_parse.{parseCProgram}
 import ir.core_walk.{clauseBody}
+import string.{contains}
 import ir.dce.{dceFilter}
 import backend.wasm_names.{uniqueBinders}
 import backend.wasm_reach.{wasmReachFilter}
@@ -506,3 +507,29 @@ methodConstraintIfaceEntry ifaceWord (IfaceMethod mname mty _ _) =
       (mname, ifaces),
       qualified,
     ]
+
+-- ── record patterns ──────────────────────────────────────────────────────────
+-- A record pattern of a declared type reaches no engine: lowering rewrites it to
+-- a positional constructor pattern, so the bytecode emitter refuses `PRec`.
+
+recordShapes : String
+recordShapes =
+  """
+data P = P { px : Int, py : Int }
+f P { px = a } = a
+g r = match r
+  P { py = b, ... } => b
+"""
+
+test "lowering rewrites a record pattern of a declared type to a positional constructor pattern" =
+  let program = orLowered recordShapes
+  let params = flatMap clauseParams (orClauses "f" program)
+  let arms =
+    map
+      armPatText
+      (flatMap (b => decisionArms (clauseBody b)) (orClauses "g" program))
+  expectAll [
+    expectEqual 1 (length params),
+    expectTrue (all (t => not (contains "PRec" t)) (params ++ arms)),
+    expectTrue (all (t => contains "(PCon \"P\"" t) (params ++ arms)),
+  ]

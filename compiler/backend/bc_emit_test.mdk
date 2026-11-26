@@ -1262,6 +1262,37 @@ rewriteMethodEvidence change = rewriteProgram (expr => match expr
   CMethod name evidence => CMethod name (change evidence)
   _ => expr)
 
+test "method receiver dispatch the validator rejects never reaches the emitter arm" =
+  let source =
+    "interface Flip a where\n  flip : a -> a\nimpl Flip Bool where\n  flip x = if x then False else True\napply : Flip a => a -> a\napply x = flip x\nmain = apply True\n"
+  let corrupt route iface =
+    compileTypedWith
+      (rewriteMethodEvidence (evidence => { evidence |
+        meDispatch = route,
+        meIface = iface,
+      }))
+      source
+  expectAll [
+    expectErrContains "has no route" (corrupt RNone "Flip"),
+    expectErrContains "carries scalar route" (corrupt (RScalar "Bool") "Flip"),
+  ]
+
+-- The residual shape: `core_validate` admits an interface-less `RNone` as a
+-- standalone, so only the emitter arm refuses it. No source program lowers to
+-- one; the Core is rewritten by hand, calls restamped dynamic.
+test "a method occurrence with no interface word and no route is the emitter's own refusal" =
+  let source =
+    "interface Flip a where\n  flip : a -> a\nimpl Flip Bool where\n  flip x = if x then False else True\napply : Flip a => a -> a\napply x = flip x\nmain = apply True\n"
+  let standalone = rewriteProgram (expr => match expr
+    CMethod name evidence =>
+      CMethod name { evidence | meDispatch = RNone, meIface = "" }
+    CApp (head@(CMethod _ _)) args (CallSite _ flag) =>
+      CApp head args (CallSite CallDynamic flag)
+    _ => expr)
+  expectErrContains
+    "method receiver dispatch is not supported yet: core_validate rejects"
+    (compileTypedWith standalone source)
+
 test "inherited defaults still require their superclass witnesses" =
   let source =
     "interface Base a where\n  base : a -> a\nimpl Base Bool where\n  base x = if x then False else True\ninterface Derived a requires Base a where\n  derived : a -> a\n  derived x = base x\nimpl Derived Bool where\nmain = derived True\n"
@@ -1323,6 +1354,24 @@ test "bytecode dictionaries apply constrained functions and capture forwarded gi
               _ => False)
             (instructions object index))
         [0..length object.functions]),
+  ])
+
+test "reading main as a value closes over its function and never runs it" = withObject
+  "keep _ n = n\nmain = keep main 3\n"
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectTrue
+      (any
+        (instruction => match instruction
+          Instruction 7 _ => True
+          _ => False)
+        (namedInstructions object "main")),
+    expectFalse
+      (any
+        (instruction => match instruction
+          Instruction 5 _ => True
+          _ => False)
+        (namedInstructions object "main")),
   ])
 
 namedInstructions : BytecodeObject -> String -> List Instruction
