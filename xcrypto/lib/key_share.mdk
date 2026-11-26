@@ -53,12 +53,13 @@
    declassification point of the exchange: it branches on the bit
    `sharedCheck` returns, which says only that the secret is unusable (a
    low-order point from an X25519 peer, a P-256 product at infinity), and
-   the abort RFC 8446 § 7.4.2 requires tells the peer that anyway. `keyShareOf` for P-256 branches on
-   `scalarCheck` of each candidate, a declassification of the range verdict
-   of a candidate. An attacker learns from it that a candidate was refused
-   and nothing of the one kept; for X25519 it branches on the public length
-   only. The audit never calls `agree`, nor `keyShareOf Secp256r1` with a
-   tainted input: `xcrypto/test/ct/derive_probe.mdk` and
+   the abort RFC 8446 § 7.4.2 requires tells the peer that anyway.
+   `keyShareOf` for P-256 branches on `scalarCheck` of each candidate, a
+   declassification of the range verdict of a candidate. An attacker learns
+   from it that a candidate was refused and nothing of the one kept; for
+   X25519 it branches on the public length only. The audit never calls
+   `agree`, nor `keyShareOf Secp256r1` with a tainted input:
+   `xcrypto/test/ct/derive_probe.mdk` and
    `xcrypto/test/ct/prf_probe.mdk` make an X25519 share from tainted bytes
    and a P-256 share from public bytes, and run `shared` into
    `lib.derive.extractShared` and `lib.prf.masterSecret`. A tainted P-256

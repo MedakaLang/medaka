@@ -633,7 +633,7 @@ arrivalUnder12 (MessageArrived12 t) = MessageArrived12 t
 arrivalUnder12 (RecordArrived12 ct) = RecordArrived12 ct
 arrivalUnder12 (HandshakeInterleaved12 ct) = HandshakeInterleaved12 ct
 
--- | A mismatch as TLS 1.2 names it: the server's X25519 share is its
+-- | A mismatch as TLS 1.2 names it: the server's share is its
 -- ServerKeyExchange point there; every other mismatch stays.
 mismatchUnder12 : Mismatch -> Mismatch
 mismatchUnder12 (VersionNotOffered v) = VersionNotOffered v

@@ -35,8 +35,9 @@
      that asks for a listed group, the second shares that group alone. The
      engine follows one HelloRetryRequest; a second is refused. The rules
      of `lib.handshake_rules` and `lib.handshake_rules12` judge the server's
-     messages against that offer as read back from the bytes sent. `helloVersion` settles a ServerHello's
-     version before either version's rules read it.
+     messages against that offer as read back from the bytes sent.
+     `helloVersion` settles a ServerHello's version before either version's
+     rules read it.
    - A refusal transmits one fatal alert, protected under the client's
      write keys of the moment (a plaintext record while there are none), and
      then `Closed (AlertSent d reason)`; after our close_notify it transmits
@@ -325,8 +326,9 @@ public export data Config = Config {
 {- | The configuration of `anchors` with x509's and the engine's default
    bounds, a floor of TLS 1.2 (the offer names both versions), ChaCha20-
    Poly1305 and then AES-128-GCM, X25519 and then secp256r1 (X25519 shared,
-   secp256r1 sent after a HelloRetryRequest that asks for it), and no ALPN
-   names. -}
+   secp256r1 sent after a HelloRetryRequest that asks for it, or in a TLS
+   1.2 ClientKeyExchange answering a ServerKeyExchange that names it), and
+   no ALPN names. -}
 export
 configFor : List X509.Certificate -> Config
 configFor anchors = Config {

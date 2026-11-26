@@ -65,9 +65,9 @@
    made, before either key is used, so `entropyShare` is total: bytes whose
    two candidates are both out of range are `KeyRefused`, which uniform
    bytes give with probability below 2^-64. A driver that draws the bytes
-   from its host refuses such a draw as it refuses any other. Neither
-   candidate is multiplied by the curve's base point until a hello shares
-   P-256.
+   from its host stops the program on such a draw. Neither candidate is
+   multiplied by the curve's base point until a hello shares P-256 or a TLS
+   1.2 ClientKeyExchange answers a ServerKeyExchange that names it.
 
    # The message
 

@@ -16,14 +16,14 @@
    `maxMessage` is refused as soon as its header is whole, before any of its
    body is buffered: 2^16 bytes of body, 2^18 for a Certificate, and for the
    TLS 1.2 types the largest body each can hold (none for hello_request and
-   server_hello_done; for a server_key_exchange the parameters of an X25519
-   share and a signature of the largest RSA key x509 admits). These bounds are
-   this codec's policy, not the RFC's: a legal EncryptedExtensions,
-   NewSessionTicket or ClientHello can be longer. Measured, not claimed for
-   other peers: an OpenSSL 3.5.7 server reads a ClientHello of 131396 bytes
-   (the largest the RFC's vector bounds allow) and refuses 131397.
-   `frameBytes` refuses a body over the same bound, so a message a writer
-   gives is a message the `Joiner` reads.
+   server_hello_done; for a server_key_exchange the parameters of the
+   largest point a listed group sends, 65 bytes, and a signature of the
+   largest RSA key x509 admits). These bounds are this codec's policy, not
+   the RFC's: a legal EncryptedExtensions, NewSessionTicket or ClientHello
+   can be longer. Measured, not claimed for other peers: an OpenSSL 3.5.7
+   server reads a ClientHello of 131396 bytes (the largest the RFC's vector
+   bounds allow) and refuses 131397. `frameBytes` refuses a body over the
+   same bound, so a message a writer gives is a message the `Joiner` reads.
 
    # Reassembly
 
@@ -188,9 +188,9 @@ largestRsaBits = 8192
 {- | The body of the largest ServerKeyExchange of the ECDHE this client
    accepts (RFC 8422 § 5.4): `ServerECDHParams` of the largest point a
    listed group sends (the curve_type byte, the NamedCurve, and the point
-   behind a one-byte length), then the `SignatureAndHashAlgorithm` and the signature behind a
-   two-byte length, the signature as long as an RSA modulus of the largest
-   size. -}
+   behind a one-byte length), then the `SignatureAndHashAlgorithm` and the
+   signature behind a two-byte length, the signature as long as an RSA
+   modulus of the largest size. -}
 maxServerKeyExchange : Int
 maxServerKeyExchange =
   let params = 1 + 2 + 1 + largestPointSize

@@ -1,6 +1,6 @@
-{- | The typed outputs of HKDF-Expand, the per-record nonce, the X25519 shared
-   secret into extract, and the HMAC tag and its verdict, so that no caller
-   holds a secret as `Bytes`.
+{- | The typed outputs of HKDF-Expand, the per-record nonce, the shared secret
+   into extract, and the HMAC tag and its verdict, so that no caller holds a
+   secret as `Bytes`.
 
    `expandPrk`, `expandTrafficKey`, `expandIv` and `expandMacKey` are
    `lib.hkdf.expand` of a `Prk` and `info` at the size of their type: 32
@@ -16,8 +16,9 @@
    AES-128-GCM record: `iv` xored with 4 zero bytes and then the 8 `explicit`
    bytes, refused with `WrongLength` for any other length of `explicit`.
    `extractShared salt secret` is `lib.hkdf.extractWith salt` of the 32 bytes
-   of an agreed `SharedSecret` of `lib.key_share`. `mac key message` is the 32-byte HMAC-SHA-256 tag; a tag that is
-   sent, such as the verify_data of a TLS Finished, is public.
+   of an agreed `SharedSecret` of `lib.key_share`. `mac key message` is the
+   32-byte HMAC-SHA-256 tag; a tag that is sent, such as the verify_data of
+   a TLS Finished, is public.
    `macVerify key message tag` and `ivMatches iv bytes` are equality with
    given bytes as a `Bool`. `ivFromBytes bytes` is an `Iv` of exactly 12
    bytes, for a key schedule that does not run through HKDF, such as the
