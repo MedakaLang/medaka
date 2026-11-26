@@ -19,7 +19,8 @@ big-endian unsigned integer and `leSint 2` for a two-byte little-endian
 signed one. An `Int` reader fails rather than wrap when the value does not
 fit `Int`, which only an eight-byte value can do. `beU16`, `beU32`,
 `beU64`, `leU16`, `leU32` and `leU64` read a fixed-width unsigned value as
-its own type, `U64` included. `bytebuilder`'s emit functions write the same
+its own type, `U64` included, and `uvarint` reads a variable-width one.
+`bytebuilder`'s emit functions write the same
 encodings.
 
 ## Results and parsers
@@ -483,6 +484,40 @@ fails for want of range.
 ```medaka
 > runByteParser beU64 (fromU8Array [|255, 255, 255, 255, 255, 255, 255, 255|])
 Ok 18446744073709551615
+```
+
+### `uvarint`
+
+```
+uvarint : ByteParser U64
+```
+
+A `U64` written as an unsigned LEB128 varint: seven bits per byte, least
+significant group first, with the high bit set on every byte but the last.
+The inverse of `bytebuilder.emitUvarint`.
+
+Only the shortest encoding of a value in `0` to `2^64 - 1` is accepted, so
+a value has one reading. Three refusals, each with its own message:
+`uvarint: truncated` when the input ends on a byte with the high bit set,
+`uvarint: non-minimal` when the last byte is `0x00` after at least one
+byte, and `uvarint: over-long` when the tenth byte is above `0x01`, which
+would put the value past `2^64 - 1`. A failed `uvarint` consumes nothing.
+
+Classify a refusal by its message, not by its position. The position
+separates truncated (the end of the input) from the other two, but
+non-minimal reports the index of the final `0x00` byte and over-long the
+index of the tenth byte, and those coincide when the first nine bytes all
+have the high bit set.
+
+```medaka
+> runByteParser uvarint (fromU8Array [|172, 2|])
+Ok 300
+> runByteParser uvarint (fromU8Array [|128|])
+Err "uvarint: truncated at byte 1"
+> runByteParser uvarint (fromU8Array [|129, 0|])
+Err "uvarint: non-minimal at byte 1"
+> runByteParser uvarint (fromU8Array [|255, 255, 255, 255, 255, 255, 255, 255, 255, 2|])
+Err "uvarint: over-long at byte 9"
 ```
 
 ### `leU16`

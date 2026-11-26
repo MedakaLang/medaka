@@ -198,7 +198,7 @@ import time.{
   fromEpochSeconds,
   millis,
   monotonic,
-  now,
+  nowEpochSeconds,
   seconds,
 }
 import bytebuilder.{Builder, emitBytes, builderParts, newBuilder}
@@ -571,7 +571,7 @@ applyRequest : Server e ->
   <Clock, FileRead d, FileWrite d, Rand, Stderr | e> Bytes
 applyRequest server dir storeRef limiterRef login bytes =
   let store = !storeRef
-  let nowSeconds = floatToInt (now ())
+  let nowSeconds = nowEpochSeconds ()
   let context = RequestContext {
     nowSeconds = nowSeconds,
     nonce = requestNonce (),
@@ -2717,7 +2717,7 @@ respond : Server e ->
   Serve h d e (Result String Unit)
 respond server dir storeRef limiterRef census serving conn slot buf boundary firstRequest =
   defer
-    nowSeconds <- liftIO (u => floatToInt (now ()))
+    nowSeconds <- liftIO nowEpochSeconds
     -- The monotonic reading and not the wall-clock one above: a duration
     -- measured across a wall-clock adjustment is not a duration.
     startedAt <- liftIO (u => monotonic ())
@@ -3626,7 +3626,7 @@ rejectBuffer : Server e ->
   Bool ->
   Serve h d e (Result String Unit)
 rejectBuffer server dir storeRef limiterRef conn buf firstRequest = defer
-  nowSeconds <- liftIO (u => floatToInt (now ()))
+  nowSeconds <- liftIO nowEpochSeconds
   startedAt <- liftIO (u => monotonic ())
   rejectBufferAt
     server

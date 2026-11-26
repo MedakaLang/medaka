@@ -12,6 +12,7 @@ import bytes.{
   fromArrayAssumeByteDomain
 }
 import list.{replicate}
+import math.{floorMod}
 import string.{fromUtf8, repeat, split, toChars}
 import test.{expectAll, expectEqual}
 
@@ -19,7 +20,7 @@ import test.{expectAll, expectEqual}
 
 -- The low eight bits of an element, as `fromUtf8` reads it.
 refByte : Array Int -> Int -> Int
-refByte raw i = (raw[i] % 256 + 256) % 256
+refByte raw i = floorMod raw[i] 256
 
 refCont : Array Int -> Int -> Bool
 refCont raw i =
