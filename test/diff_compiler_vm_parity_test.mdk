@@ -15,24 +15,30 @@
 -- eval_dict_fixtures, eval_prelude_fixtures, diff_fixtures, visitor_battery
 -- (one program per `.mdk` file) and eval_modules_fixtures,
 -- eval_typed_modules_fixtures (one program per subdirectory, entered at its
--- first `main*.mdk`). test/vm_parity_fixtures holds what the engines-parity
--- sprint fixed or ruled: the extern probes, `main` read as a value, the
--- clause and guard fall-through sites, and the ledgered J1 and J3 programs.
+-- first `main*.mdk`). test/vm_parity_fixtures holds the programs written for
+-- this gate: the extern probes, `main` read as a value, the clause and guard
+-- fall-through sites, and the ledgered J1 and J3 programs. The extern probes
+-- write under the directory in `VMP_SCRATCH`, which the gate sets to a fresh
+-- one for each engine and program, so neither engine sees the other's files
+-- and two runs of the gate share none.
 --
 -- The comparison is a pure function (`grade`), so the tests below it feed it
 -- pairs that must grade as failures: they are what shows each stream, and the
 -- link policy, is actually compared.
-import compiler_cli_test_support.{fixtureStems}
+import compiler_cli_test_support.{
+  LinkReport(..), alarmExit, fixtureStems, isLedgerRow, parseLinkReport,
+  readReport
+}
 import test_process.{underRoot, boundedVerbSeconds, medakaBin, withScratchDir}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
   expectTextContainsAll, fail, labelFail, pass
 }
 import string.{
-  lines, words, trim, startsWith, endsWith, stripPrefix, split, toInt, join,
-  contains, take
+  lines, words, trim, startsWith, endsWith, join, contains, take, drop, indexOf,
+  stripPrefix
 }
-import list.{sort, nub, lookup, last, init, head, indexed}
+import list.{sort, nub, lookup, last, init, head, indexed, oks, errs}
 
 -- The policy the VM side runs under: the linked path or nothing.
 vmLinkPolicy : String
@@ -42,9 +48,15 @@ vmLinkPolicy = "require"
 runSeconds : Int
 runSeconds = 30
 
--- The seconds eval gets on a D1 program, which it cannot finish anyway.
+-- The seconds eval gets on a D1 program: it must reach its call-depth error
+-- (measured 10.9 s on visitor_battery/27_collatz_100k, the slowest) rather
+-- than be killed.
 depthLimitedEvalSeconds : Int
-depthLimitedEvalSeconds = 5
+depthLimitedEvalSeconds = 25
+
+-- The seconds the VM gets on a D1-unrun program, which it never finishes.
+unrunVmSeconds : Int
+unrunVmSeconds = 5
 
 singleFileCorpora : List String
 singleFileCorpora = [
@@ -63,28 +75,26 @@ moduleCorpora =
 ownFixtures : String
 ownFixtures = "test/vm_parity_fixtures"
 
-ledgerClasses : List String
-ledgerClasses = ["D1", "D1-unrun", "J1", "J3"]
-
--- Floors under the measured counts, so a corpus that shrinks fails.
+-- Floors at the measured counts, so a corpus that shrinks, or a program that
+-- stops linking, fails.
 corpusFloor : Int
-corpusFloor = 240
+corpusFloor = 243
 
 linkedFloor : Int
-linkedFloor = 195
+linkedFloor = 200
 
 rejectedFloor : Int
-rejectedFloor = 35
+rejectedFloor = 39
 
 crossedFloor : Int
-crossedFloor = 180
+crossedFloor = 195
 
 ownFloor : Int
-ownFloor = 15
+ownFloor = 16
 
 -- One program: its key (`<corpus>/<name>`), the directory it runs from and its
--- entry file, "" when a module directory has no `main*.mdk`.
-data Program = Program { key : String, dir : String, entry : String }
+-- entry file, None when a module directory has no `main*.mdk`.
+data Program = Program { key : String, dir : String, entry : Option String }
 
 -- What one `medaka run` did.
 data Capture = Capture {
@@ -94,18 +104,16 @@ data Capture = Capture {
   timedOut : Bool,
 }
 
--- The VM's report line: `path=<linked|closed|refused> linked=<n>
--- instances=<n> libraryFrames=<n>` and, off the linked path, ` reason=<why>`.
-data LinkReport = LinkReport {
-  reportPath : String,
-  linkedRows : Int,
-  instanceKeys : Int,
-  libraryFrames : Int,
-  reportLine : String,
-}
+-- How a ledgered program differs; test/eval_vm_divergence.txt names each.
+data LedgerClass = D1 | D1Unrun | J1 | J3
 
--- A ledger row: its class and the reason it carries.
-data LedgerRow = LedgerRow { class : String, reason : String }
+-- A ledger row: its class, the reason it carries and, for a D1 row, the stdout
+-- the VM must print.
+data LedgerRow = LedgerRow {
+  class : LedgerClass,
+  reason : String,
+  vmStdout : Option String,
+}
 
 -- What a program came to: linked with the engines equal, rejected alike by
 -- both, ledgered and still diverging as stated (with the VM's report when it
@@ -116,37 +124,28 @@ data Graded =
   | RowLedgered (Option LinkReport)
   | RowBroken String
 
-countField : String -> List (String, Int)
-countField word = match split "=" word
-  [name, digits] => match toInt digits
-    Some n => [(name, n)]
-    None => []
-  _ => []
+ledgerClasses : List LedgerClass
+ledgerClasses = [D1, D1Unrun, J1, J3]
 
-pathField : String -> List String
-pathField word = match stripPrefix "path=" word
-  Some value => [value]
-  None => []
+className : LedgerClass -> String
+className D1 = "D1"
+className D1Unrun = "D1-unrun"
+className J1 = "J1"
+className J3 = "J3"
 
-countOf : String -> List (String, Int) -> Int
-countOf name counts = optionOr 0 (lookup name counts)
+-- Whether the VM may be killed at its bound on a row of [class].
+vmMayHang : LedgerClass -> Bool
+vmMayHang D1Unrun = True
+vmMayHang D1 = False
+vmMayHang J1 = False
+vmMayHang J3 = False
 
-parseReport : String -> Option LinkReport
-parseReport text = do
-  let fields = words (trim text)
-  reported <- head (flatMap pathField fields)
-  let counts = flatMap countField fields
-  Some
-    (LinkReport
-      reported
-      (countOf "linked" counts)
-      (countOf "instances" counts)
-      (countOf "libraryFrames" counts)
-      (trim text))
-
--- The exit status `boundedVerbSeconds` reports for a spawn it killed at its bound.
-alarmExit : Int
-alarmExit = 142
+-- The text of [report] as the run wrote it, naming its path and, off the
+-- linked path, its reason.
+describeReport : LinkReport -> String
+describeReport r = match r.reportReason
+  Some why => "path=\{r.reportPath} reason=\{why}"
+  None => "path=\{r.reportPath}"
 
 -- The exit code of [run], saying so when the bound killed it.
 exitText : Capture -> String
@@ -155,6 +154,14 @@ exitText run =
     "\{run.exitCode} (killed at its time bound)"
   else
     "\{run.exitCode}"
+
+-- [text] as a message shows it: quoted, cut at 240 characters.
+shown : String -> String
+shown text = debug (take 240 text)
+
+-- The two texts of one stream, side by side.
+bothStreams : String -> String -> String
+bothStreams evalText vmText = "eval \{shown evalText}, vm \{shown vmText}"
 
 -- The differing streams of two runs, stdout first, as one problem each.
 agreement : Capture -> Capture -> List String
@@ -171,9 +178,19 @@ streamProblem name evalText vmText =
   if evalText == vmText then
     []
   else
-    [
-      "\{name} differs: eval \{debug (take 240 evalText)}, vm \{debug (take 240 vmText)}",
-    ]
+    ["\{name} differs: \{bothStreams evalText vmText}"]
+
+-- The problem of a run killed at its time bound: eval's always, the VM's
+-- unless [vmMayBeKilled]. Two runs killed with equal partial output agree on
+-- nothing a program printed, so they never grade as linked.
+hangProblem : Bool -> Capture -> Capture -> Option String
+hangProblem vmMayBeKilled eval vm =
+  if eval.timedOut then
+    Some "eval was killed at its time bound, exit \{eval.exitCode}"
+  else if vm.timedOut && not vmMayBeKilled then
+    Some "the VM was killed at its time bound, exit \{vm.exitCode}"
+  else
+    None
 
 -- None when [eval] and [vm] differ only in their last stderr line, which the
 -- check [lastLineOk] accepts; else the first thing that does not hold.
@@ -192,15 +209,13 @@ sameBut lastLineOk what eval vm =
         Some "exit code differs: eval \{exitText eval}, vm \{exitText vm}"
       else if init evalErr /= init vmErr then
         Some
-          "stderr differs before its last line: eval \{debug (take 240 eval.stderr)}, vm \{debug (take 240 vm.stderr)}"
+          "stderr differs before its last line: \{bothStreams eval.stderr vm.stderr}"
       else if lastLineOk evalLast vmLast then
         None
       else
         Some
           "the row says \{what}, but the last stderr lines are eval \{debug evalLast}, vm \{debug vmLast}"
-    _ =>
-      Some
-        "a stderr line is missing: eval \{debug (take 240 eval.stderr)}, vm \{debug (take 240 vm.stderr)}"
+    _ => Some "a stderr line is missing: \{bothStreams eval.stderr vm.stderr}"
 
 -- J1: eval puts a `<file>:<line>:<col>: ` prefix on the line the VM prints bare.
 namesLocation : String -> String -> Bool
@@ -214,166 +229,189 @@ panicsOnDispatch evalLast vmLast =
     && contains "no matching impl for dispatch" evalLast
     && vmLast == "runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match"
 
--- The grade of a ledgered row of class [class]: it must still diverge in the
--- way its class states.
-gradeLedgered : String -> Capture -> Capture -> Option LinkReport -> Graded
-gradeLedgered class eval vm report = match report
-  Some r =>
-    if r.reportPath /= "linked" then
-      RowBroken
-        "ledgered \{class} row, but the VM's report is `\{r.reportLine}`"
-    else match classProblem class eval vm
-      None => RowLedgered report
-      Some problem => RowBroken problem
-  None => RowBroken "ledgered \{class} row, but the VM wrote no link report"
-
-classProblem : String -> Capture -> Capture -> Option String
-classProblem "D1" eval vm =
-  if vm.exitCode /= 0 then
-    Some "D1 row: the VM exits \{vm.exitCode}, it must complete"
+-- The problem of a D1 or D1-unrun row's eval run: it must stop at its
+-- call-depth limit, not complete and not be killed.
+depthLimitProblem : Capture -> Option String
+depthLimitProblem eval =
+  if eval.timedOut then
+    Some "eval was killed at its time bound instead of reaching its depth limit"
   else if eval.exitCode == 0 then
-    Some "D1 row now passes: eval exits 0, so the row is no longer a divergence"
+    Some "eval exits 0, so the row is no longer a divergence"
+  else if not (contains "E-STACK-OVERFLOW" eval.stderr) then
+    Some "eval stopped, but not at its depth limit: \{shown eval.stderr}"
   else
     None
-classProblem "J1" eval vm =
-  sameBut namesLocation "J1: eval names a location" eval vm
-classProblem "J3" eval vm =
-  sameBut panicsOnDispatch "J3: eval panics on dispatch" eval vm
-classProblem class _ _ = Some "no check for the class `\{class}`"
+
+-- The first problem of the rows of [row]'s class that [eval] and [vm] do not
+-- meet, None when the program still diverges as the class states.
+classProblem : LedgerRow -> Capture -> Capture -> Option String
+classProblem row eval vm = match row.class
+  D1 =>
+    let expected = optionOr "" row.vmStdout
+    if vm.timedOut || vm.exitCode /= 0 then
+      Some "D1 row: the VM exits \{exitText vm}, it must complete"
+    else if vm.stdout /= expected then
+      Some
+        "D1 row: the VM printed \{shown vm.stdout}, the row says \{shown expected}"
+    else
+      depthLimitProblem eval
+  D1Unrun =>
+    if vm.timedOut then
+      depthLimitProblem eval
+    else
+      Some "D1-unrun row: the VM exits \{exitText vm}, it must run until killed"
+  J1 => sameBut namesLocation "J1: eval names a location" eval vm
+  J3 => sameBut panicsOnDispatch "J3: eval panics on dispatch" eval vm
+
+-- A problem of a ledgered row, with the reason its row carries.
+ledgerBroken : LedgerRow -> String -> Graded
+ledgerBroken row problem =
+  RowBroken "\{problem} (ledgered \{className row.class} row: \{row.reason})"
+
+-- The grade of a ledgered row: it must still diverge in the way its class
+-- states, on the linked path.
+gradeLedgered : LedgerRow -> Capture -> Capture -> Option LinkReport -> Graded
+gradeLedgered row eval vm report = match report
+  Some r =>
+    if r.reportPath /= "linked" then
+      ledgerBroken row "the VM's report is `\{describeReport r}`"
+    else match hangProblem (vmMayHang row.class) eval vm
+      Some problem => ledgerBroken row problem
+      None => match classProblem row eval vm
+        None => RowLedgered report
+        Some problem => ledgerBroken row problem
+  None => ledgerBroken row "the VM wrote no link report"
 
 -- The grade of one program from its two runs and the VM's report, [row] being
 -- its ledger row.
 grade : Option LedgerRow -> Capture -> Capture -> Option LinkReport -> Graded
-grade (Some row) eval vm report = gradeLedgered row.class eval vm report
-grade None eval vm (Some r) =
-  if r.reportPath /= "linked" then
-    RowBroken "the VM's report is `\{r.reportLine}`, not path=linked"
-  else match agreement eval vm
-    [] => RowLinked r
-    problem :: _ => RowBroken problem
-grade None eval vm None = match agreement eval vm
-  problem :: _ => RowBroken "no link report, and \{problem}"
-  [] =>
-    if eval.exitCode /= 0 then
-      RowRejected
-    else
-      RowBroken "no link report, but both engines ran the program (exit 0)"
+grade (Some row) eval vm report = gradeLedgered row eval vm report
+grade None eval vm report = match (hangProblem False eval vm, report)
+  (Some problem, _) => RowBroken problem
+  (None, Some r) =>
+    if r.reportPath /= "linked" then
+      RowBroken "the VM's report is `\{describeReport r}`, not path=linked"
+    else match agreement eval vm
+      [] => RowLinked r
+      problem :: _ => RowBroken problem
+  (None, None) => match agreement eval vm
+    problem :: _ => RowBroken "no link report, and \{problem}"
+    [] =>
+      if eval.exitCode /= 0 then
+        RowRejected
+      else
+        RowBroken "no link report, but both engines ran the program (exit 0)"
 
 -- # Spawning
 
 -- `medaka run <arguments>` from [dir] with stdin empty, the environment words
--- [launch] added, killed after [seconds].
+-- [launch] added and `VMP_SCRATCH` naming the fresh directory [out], killed
+-- after [seconds].
 spawnRun : Int ->
+  String ->
   String ->
   List String ->
   List String ->
   <Exec, IO, FileRead> Result String Capture
-spawnRun seconds dir launch arguments = do
-  (code, out, err) <- boundedVerbSeconds
+spawnRun seconds dir out launch arguments = do
+  (code, stdoutText, stderrText) <- boundedVerbSeconds
     seconds
     "sh"
     ([
         "-c",
-        "cd \"$1\" && shift && exec env \"$@\" </dev/null",
+        "out=$1; dir=$2; shift 2; mkdir -p \"$out\" && cd \"$dir\" && exec env \"VMP_SCRATCH=$out\" MEDAKA_STRICT=1 \"$@\" </dev/null",
         "sh",
+        out,
         dir,
-        "MEDAKA_STRICT=1",
       ]
       ++ launch
       ++ [medakaBin (), "run"]
       ++ arguments)
-  Ok (Capture code out err (code == alarmExit))
+  Ok (Capture code stdoutText stderrText (code == alarmExit))
 
--- The report file [report], None when the run wrote none.
-readReport : String -> <FileRead> Result String (Option LinkReport)
-readReport report =
-  if fileExists report then do
-    text <- readFile report
-    Ok (parseReport text)
-  else
-    Ok None
-
--- Both engines on [program], the VM's report going to [report].
+-- Both engines on [program] entered at [entry], the VM's report going to
+-- [report] and each engine writing under its own directory beside it. Eval
+-- gets [evalSeconds], the VM [vmSeconds].
 runBoth : Int ->
+  Int ->
   String ->
   Program ->
+  String ->
   <Exec, IO, FileRead> Result String (Capture, Capture, Option LinkReport)
-runBoth evalSeconds report program = do
-  eval <- spawnRun evalSeconds program.dir [] [
-    "--allow-internal",
-    program.entry,
+runBoth evalSeconds vmSeconds report program entry = do
+  eval <- spawnRun evalSeconds program.dir "\{report}.eval" [] [
+    "--allow-internal", entry
   ]
   vm <- spawnRun
-    runSeconds
+    vmSeconds
     program.dir
+    "\{report}.vm"
     ["MEDAKA_VM_LINK=\{vmLinkPolicy}", "MEDAKA_VM_LINK_REPORT=\{report}"]
-    ["--engine", "vm", "--allow-internal", program.entry]
-  linkReport <- readReport report
-  Ok (eval, vm, linkReport)
+    ["--engine", "vm", "--allow-internal", entry]
+  text <- readReport report
+  Ok (eval, vm, flatMap parseLinkReport text)
+
+-- The seconds eval and the VM get on a program of ledger row [row].
+boundsOf : Option LedgerRow -> (Int, Int)
+boundsOf None = (runSeconds, runSeconds)
+boundsOf (Some row) = match row.class
+  D1 => (depthLimitedEvalSeconds, runSeconds)
+  D1Unrun => (depthLimitedEvalSeconds, unrunVmSeconds)
+  J1 => (runSeconds, runSeconds)
+  J3 => (runSeconds, runSeconds)
 
 -- The grade of [program], run with its report in [scratch]/[index].report.
 gradeProgram : String ->
   List (String, LedgerRow) ->
   (Int, Program) ->
   <Exec, IO, FileRead> Graded
-gradeProgram scratch ledger (index, program) =
-  let row = lookup program.key ledger
-  let report = "\{scratch}/\{index}.report"
-  if program.entry == "" then
-    RowBroken "no main*.mdk in \{program.dir}"
-  else match row
-    Some (LedgerRow "D1-unrun" _) =>
-      if fileExists "\{program.dir}/\{program.entry}" then
-        RowLedgered None
-      else
-        RowBroken
-          "ledgered D1-unrun program \{program.dir}/\{program.entry} does not exist"
-    Some (LedgerRow "D1" _) =>
-      outcome row (runBoth depthLimitedEvalSeconds report program)
-    _ => outcome row (runBoth runSeconds report program)
-
-outcome : Option LedgerRow ->
-  Result String (Capture, Capture, Option LinkReport) ->
-  Graded
-outcome row runs = match runs
-  Err reason => RowBroken "could not run: \{reason}"
-  Ok (eval, vm, report) => grade row eval vm report
+gradeProgram scratch ledger (index, program) = match program.entry
+  None => RowBroken "no main*.mdk in \{program.dir}"
+  Some entry =>
+    let row = lookup program.key ledger
+    let (evalSeconds, vmSeconds) = boundsOf row
+    let runs =
+      runBoth evalSeconds vmSeconds "\{scratch}/\{index}.report" program entry
+    match runs
+      Err reason => RowBroken "could not run: \{reason}"
+      Ok (eval, vm, report) => grade row eval vm report
 
 -- # The ledger
 
 -- The row of one ledger line, or why the line is malformed.
 parseRow : String -> Result String (String, LedgerRow)
 parseRow line = match words line
-  key :: class :: reasonWords =>
+  key :: classWord :: reasonWords =>
     if isEmpty reasonWords then
       Err "\{key}: a row needs a reason"
-    else if not (elem class ledgerClasses) then
-      Err
-        "\{key}: the class `\{class}` is not one of \{join ", " ledgerClasses}"
-    else
-      Ok (key, LedgerRow class (join " " reasonWords))
+    else match find (c => className c == classWord) ledgerClasses
+      Some class => rowOf key class (join " " reasonWords)
+      None =>
+        Err
+          "\{key}: the class `\{classWord}` is not one of \{join ", " (map className ledgerClasses)}"
   _ => Err "malformed ledger row: \{line}"
 
--- Whether a ledger line is a row: not blank and not a comment.
-isLedgerRow : String -> Bool
-isLedgerRow line = trim line /= "" && not (startsWith "#" (trim line))
+-- The row of [key] with class [class] and the reason words [text]; a D1 row
+-- ends its reason with ` vm-stdout: <the stdout>`, which no other class has.
+rowOf : String -> LedgerClass -> String -> Result String (String, LedgerRow)
+rowOf key class text = match (class, indexOf " vm-stdout: " text)
+  (D1, Some at) =>
+    Ok (key, LedgerRow D1 (take at text) (Some "\{drop (at + 12) text}\n"))
+  (D1, None) => Err "\{key}: a D1 row ends its reason with ` vm-stdout: <text>`"
+  (_, Some _) => Err "\{key}: only a D1 row carries ` vm-stdout: <text>`"
+  (_, None) => Ok (key, LedgerRow class text None)
+
+-- The ledger [text]'s rows, each parsed or the reason it is malformed.
+parsedRows : String -> List (Result String (String, LedgerRow))
+parsedRows text = map parseRow (filter isLedgerRow (lines text))
 
 -- The problems of the ledger [text] read against the program keys [keys]:
 -- malformed rows, duplicate keys and keys that name no program.
 ledgerProblems : String -> List String -> List String
 ledgerProblems text keys =
-  let parsed = map parseRow (filter isLedgerRow (lines text))
-  let rowKeys =
-    flatMap
-      (parsedRow => match parsedRow
-        Ok (key, _) => [key]
-        Err _ => [])
-      parsed
-  flatMap
-      (parsedRow => match parsedRow
-        Err problem => [problem]
-        Ok _ => [])
-      parsed
+  let parsed = parsedRows text
+  let rowKeys = map fst (oks parsed)
+  errs parsed
     ++ flatMap
       (key =>
         if count (== key) rowKeys > 1 then
@@ -390,12 +428,7 @@ ledgerProblems text keys =
       rowKeys
 
 ledgerRows : String -> List (String, LedgerRow)
-ledgerRows text =
-  flatMap
-    (line => match parseRow line
-      Ok row => [row]
-      Err _ => [])
-    (filter isLedgerRow (lines text))
+ledgerRows text = oks (parsedRows text)
 
 -- # The corpora
 
@@ -411,7 +444,8 @@ singleFilePrograms corpus =
   map
     (stems =>
       map
-        (stem => Program "\{corpusName corpus}/\{stem}" root "\{stem}.mdk")
+        (stem =>
+          Program "\{corpusName corpus}/\{stem}" root (Some "\{stem}.mdk"))
         stems)
     (fixtureStems root)
 
@@ -419,26 +453,38 @@ singleFilePrograms corpus =
 -- `main*.mdk`; a plain file is no program.
 modulePrograms : String -> <FileRead, IO> Result String (List Program)
 modulePrograms corpus =
-  let root = underRoot corpus
-  map (names => flatMap (moduleProgram corpus root) (sort names)) (listDir root)
+  map
+    (names => flatMap (moduleProgram corpus) (sort names))
+    (listDir (underRoot corpus))
 
-moduleProgram : String -> String -> String -> <FileRead> List Program
-moduleProgram corpus root name = match listDir "\{root}/\{name}"
-  Err _ => []
-  Ok files =>
-    let mains =
-      sort
-        (filter (file => startsWith "main" file && endsWith ".mdk" file) files)
-    match head mains
-      Some entry =>
-        [Program "\{corpusName corpus}/\{name}" "\{root}/\{name}" entry]
-      None => [Program "\{corpusName corpus}/\{name}" "\{root}/\{name}" ""]
+moduleProgram : String -> String -> <FileRead, IO> List Program
+moduleProgram corpus name =
+  let dir = "\{underRoot corpus}/\{name}"
+  match listDir dir
+    Err _ => []
+    Ok files => [
+      Program
+        "\{corpusName corpus}/\{name}"
+        dir
+        (head
+          (sort
+            (filter
+              (file => startsWith "main" file && endsWith ".mdk" file)
+              files))),
+    ]
+
+-- The programs of every corpus of [corpora] by [programsOf], or the first error.
+programsOfAll : (String -> <e> Result String (List Program)) ->
+  List String ->
+  <e> Result String (List Program)
+programsOfAll programsOf corpora =
+  map (flatMap identity) (traverse programsOf corpora)
 
 -- Every program of the eight corpora.
 corpusPrograms : Unit -> <FileRead, IO> Result String (List Program)
 corpusPrograms () = do
-  singles <- mapResults singleFilePrograms singleFileCorpora
-  modules <- mapResults modulePrograms moduleCorpora
+  singles <- programsOfAll singleFilePrograms singleFileCorpora
+  modules <- programsOfAll modulePrograms moduleCorpora
   Ok (singles ++ modules)
 
 -- Every program of test/vm_parity_fixtures: its `.mdk` files and its subdirectories.
@@ -447,17 +493,6 @@ ownPrograms () = do
   singles <- singleFilePrograms ownFixtures
   modules <- modulePrograms ownFixtures
   Ok (singles ++ modules)
-
--- The programs of every corpus of [corpora] by [programsOf], or the first error.
-mapResults : (String -> <e> Result String (List Program)) ->
-  List String ->
-  <e> Result String (List Program)
-mapResults programsOf corpora = match corpora
-  [] => Ok []
-  corpus :: rest => do
-    here <- programsOf corpus
-    later <- mapResults programsOf rest
-    Ok (here ++ later)
 
 -- # The verdict
 
@@ -498,6 +533,10 @@ reportsOf graded =
       _ => [])
     graded
 
+-- How many of [reports] linked at least one row of the package.
+crossedBoundary : List LinkReport -> Int
+crossedBoundary reports = count (r => r.reportLinked > 0) reports
+
 -- A row of the table: the program's key against its grade.
 rowExpectation : (Program, Graded) -> (String, Expectation)
 rowExpectation (program, graded) = (program.key, gradedExpectation graded)
@@ -514,7 +553,7 @@ gradedExpectation _ = pass
 summary : List (Program, Graded) -> List (Program, Graded) -> String
 summary corpus own =
   let reports = reportsOf (corpus ++ own)
-  "vm parity: corpus programs \{length corpus} / linked \{countKind isLinked corpus} / rejected \{countKind isRejected corpus} / ledgered \{countKind isLedgered corpus} / fixtures-dir programs \{length own} (linked \{countKind isLinked own}, ledgered \{countKind isLedgered own}) / crossed the boundary (linked>=1) \{count (r => r.linkedRows > 0) reports} / instances>=1 \{count (r => r.instanceKeys > 0) reports} / library frames max \{fold (m r => max m r.libraryFrames) 0 reports}"
+  "vm parity: corpus programs \{length corpus} / linked \{countKind isLinked corpus} / rejected \{countKind isRejected corpus} / ledgered \{countKind isLedgered corpus} / fixtures-dir programs \{length own} (linked \{countKind isLinked own}, ledgered \{countKind isLedgered own}) / crossed the boundary (linked>=1) \{crossedBoundary reports} / instances>=1 \{count (r => r.reportInstances > 0) reports} / library frames max \{fold (m r => max m r.reportFrames) 0 reports}"
 
 paritySweep : String -> <Exec, IO, FileRead> Expectation
 paritySweep scratch = match (
@@ -542,9 +581,7 @@ paritySweep scratch = match (
         expectAtLeast ownFloor (length own),
         expectAtLeast
           crossedFloor
-          (count
-            (r => r.linkedRows > 0)
-            (reportsOf (corpusGraded ++ ownGraded))),
+          (crossedBoundary (reportsOf (corpusGraded ++ ownGraded))),
       ])
 
 test "every corpus program runs alike under eval and the linked VM, is rejected alike, or is ledgered" =
@@ -555,18 +592,15 @@ test "every corpus program runs alike under eval and the linked VM, is rejected 
 capture : Int -> String -> String -> Capture
 capture code out err = Capture code out err False
 
+-- A run the bound killed.
+killed : String -> Capture
+killed out = Capture alarmExit out "" True
+
 linkedReport : LinkReport
-linkedReport =
-  LinkReport "linked" 3 1 0 "path=linked linked=3 instances=1 libraryFrames=0"
+linkedReport = LinkReport "linked" 3 1 0 None
 
 closedReport : LinkReport
-closedReport =
-  LinkReport
-    "closed"
-    0
-    0
-    0
-    "path=closed linked=0 instances=0 libraryFrames=0 reason=forced"
+closedReport = LinkReport "closed" 0 0 0 (Some "forced")
 
 expectBroken : String -> Graded -> Expectation
 expectBroken needle (RowBroken problem) = expectTextContainsAll [needle] problem
@@ -611,7 +645,7 @@ test "a pair of runs differing in one stream grades as a problem naming that str
     ),
   ]
 
-test "a run off the linked path, or with no report, never grades as linked" =
+test "a run off the linked path, with no report, or killed never grades as linked" =
   let base = capture 0 "out\n" ""
   let failed = capture 1 "" "error: rejected\n"
   expectEach [
@@ -630,6 +664,30 @@ test "a run off the linked path, or with no report, never grades as linked" =
         "no link report"
         (grade None failed (capture 1 "" "error: other\n") None),
     ),
+    (
+      "both hang with equal output",
+      expectBroken
+        "killed at its time bound"
+        (grade None (killed "tick\n") (killed "tick\n") (Some linkedReport)),
+    ),
+    (
+      "eval hangs",
+      expectBroken
+        "eval was killed"
+        (grade None (killed "") (capture 0 "" "") (Some linkedReport)),
+    ),
+    (
+      "the VM hangs",
+      expectBroken
+        "the VM was killed"
+        (grade None (capture 0 "" "") (killed "") (Some linkedReport)),
+    ),
+    (
+      "both hang, no report",
+      expectBroken
+        "killed at its time bound"
+        (grade None (killed "") (killed "") None),
+    ),
   ]
 
 test "a ledgered row that agrees, or diverges in another way, is a problem" =
@@ -642,54 +700,63 @@ test "a ledgered row that agrees, or diverges in another way, is a problem" =
       "x.mdk:1:1: runtime error [E-PANIC]: no matching impl for dispatch\n"
   let fallthrough =
     capture 1 "" "runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n"
+  let overflow =
+    capture 1 "" "x.mdk:1:1: runtime error [E-STACK-OVERFLOW]: deep\n"
+  let row = class => LedgerRow class "a reason" None
+  let d1 = LedgerRow D1 "a reason" (Some "done\n")
   expectEach [
     (
       "J1 as stated",
-      expectLedgered (gradeLedgered "J1" located bare (Some linkedReport)),
+      expectLedgered (gradeLedgered (row J1) located bare (Some linkedReport)),
     ),
     (
       "J1 now agrees",
-      expectBroken "J1" (gradeLedgered "J1" bare bare (Some linkedReport)),
+      expectBroken "J1" (gradeLedgered (row J1) bare bare (Some linkedReport)),
     ),
     (
       "J1 stdout differs",
       expectBroken
         "stdout differs"
         (gradeLedgered
-          "J1"
+          (row J1)
           located
           (capture 1 "x" "w\nruntime error [E]: m\n")
           (Some linkedReport)),
     ),
     (
       "J1 closed",
-      expectBroken "J1" (gradeLedgered "J1" located bare (Some closedReport)),
+      expectBroken
+        "J1"
+        (gradeLedgered (row J1) located bare (Some closedReport)),
+    ),
+    (
+      "J1 VM killed",
+      expectBroken
+        "the VM was killed"
+        (gradeLedgered (row J1) located (killed "") (Some linkedReport)),
     ),
     (
       "J3 as stated",
-      expectLedgered (gradeLedgered "J3" panics fallthrough (Some linkedReport)),
+      expectLedgered
+        (gradeLedgered (row J3) panics fallthrough (Some linkedReport)),
     ),
     (
       "J3 now agrees",
       expectBroken
         "J3"
-        (gradeLedgered "J3" fallthrough fallthrough (Some linkedReport)),
+        (gradeLedgered (row J3) fallthrough fallthrough (Some linkedReport)),
     ),
     (
       "D1 as stated",
       expectLedgered
-        (gradeLedgered
-          "D1"
-          (capture 1 "" "overflow\n")
-          (capture 0 "done\n" "")
-          (Some linkedReport)),
+        (gradeLedgered d1 overflow (capture 0 "done\n" "") (Some linkedReport)),
     ),
     (
       "D1 now passes",
       expectBroken
         "D1"
         (gradeLedgered
-          "D1"
+          d1
           (capture 0 "done\n" "")
           (capture 0 "done\n" "")
           (Some linkedReport)),
@@ -699,28 +766,92 @@ test "a ledgered row that agrees, or diverges in another way, is a problem" =
       expectBroken
         "D1"
         (gradeLedgered
-          "D1"
-          (capture 1 "" "overflow\n")
+          d1
+          overflow
           (capture 1 "" "overflow\n")
           (Some linkedReport)),
     ),
+    (
+      "D1 VM prints another value",
+      expectBroken
+        "the VM printed"
+        (gradeLedgered d1 overflow (capture 0 "dune\n" "") (Some linkedReport)),
+    ),
+    (
+      "D1 eval killed",
+      expectBroken
+        "eval was killed"
+        (gradeLedgered
+          d1
+          (killed "")
+          (capture 0 "done\n" "")
+          (Some linkedReport)),
+    ),
+    (
+      "D1 eval stops another way",
+      expectBroken
+        "not at its depth limit"
+        (gradeLedgered
+          d1
+          (capture 1 "" "error: other\n")
+          (capture 0 "done\n" "")
+          (Some linkedReport)),
+    ),
+    (
+      "D1-unrun as stated",
+      expectLedgered
+        (gradeLedgered (row D1Unrun) overflow (killed "") (Some linkedReport)),
+    ),
+    (
+      "D1-unrun VM finishes",
+      expectBroken
+        "must run until killed"
+        (gradeLedgered
+          (row D1Unrun)
+          overflow
+          (capture 0 "x\n" "")
+          (Some linkedReport)),
+    ),
+    (
+      "D1-unrun closed",
+      expectBroken
+        "D1-unrun"
+        (gradeLedgered (row D1Unrun) overflow (killed "") (Some closedReport)),
+    ),
+    (
+      "the row's reason is in the message",
+      expectBroken
+        "a reason"
+        (gradeLedgered (row J1) bare bare (Some linkedReport)),
+    ),
   ]
 
-test "the ledger rejects a bad class, a missing reason, a duplicate and a stale key" =
+test "the ledger rejects a bad class, a missing reason or stdout, a duplicate and a stale key" =
   let rows =
     """
     # comment
-    a/one D1 a reason
+    a/one D1 a reason vm-stdout: 7
     a/one J1 again
     a/two Z9 a reason
     a/three J3
+    a/four D1 no stdout
+    a/five J1 stray vm-stdout: 2
     a/gone J1 no such program
     """
   expectEqual
     [
       "a/two: the class `Z9` is not one of D1, D1-unrun, J1, J3",
       "a/three: a row needs a reason",
+      "a/four: a D1 row ends its reason with ` vm-stdout: <text>`",
+      "a/five: only a D1 row carries ` vm-stdout: <text>`",
       "a/one: more than one ledger row",
       "a/gone: a ledger row naming no program",
     ]
-    (ledgerProblems rows ["a/one", "a/two", "a/three"])
+    (ledgerProblems rows ["a/one", "a/two", "a/three", "a/four", "a/five"])
+
+test "a D1 row's vm-stdout is the text after the marker, with its newline" =
+  expectEqual
+    [("a/one", Some "(1, 2)\n")]
+    (map
+      ((key, row) => (key, row.vmStdout))
+      (ledgerRows "a/one D1 a reason vm-stdout: (1, 2)"))
