@@ -1,0 +1,5 @@
+-- L3: two distinct declarations of `foo` carried through three wildcard hops stay
+-- two, so `H.foo` through an alias of the third hub is rejected on every verb
+import lib.hub3 as H
+
+main = println (H.foo 1)

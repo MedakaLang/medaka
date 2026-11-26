@@ -112,14 +112,15 @@ import types.target_profile.{TargetProfile, selectedProfile}
 import types.module_interface.{retainModuleInterfaces}
 import driver.loader.{
   LoadError(..),
+  OverrideNote(..),
   loadErrorSite,
   loadProgramFilesLocatedCached,
-  loadProgramFilesLocatedCachedE,
-  loadProgramFilesLocatedCachedSourcesE,
+  loadProgramFilesLocatedCachedNotesE,
+  loadProgramFilesLocatedCachedSourcesNotesE,
   loadedSourceOf,
   stdinEntry,
   parseCachedLocated,
-  loadProgramFilesLocatedE,
+  loadProgramFilesLocatedNotesE,
   dropPathTriple,
   projectTrustedMods,
   stdlibOwnership,
@@ -1544,7 +1545,7 @@ analyzeProjectKeyed exportsFor query =
     exportsFor
     query
     staleRef
-    (loadProgramFilesLocatedCachedE
+    (loadProgramFilesLocatedCachedNotesE
       load.plParseCache
       wread
       load.plEntry
@@ -1559,7 +1560,7 @@ analyzeProjectKeyedSources exportsFor query =
   let staleRef = newStale ()
   let wread = wrappedReadFor load staleRef
   let (loaded, sources) =
-    loadProgramFilesLocatedCachedSourcesE
+    loadProgramFilesLocatedCachedSourcesNotesE
       load.plParseCache
       wread
       load.plEntry
@@ -1570,7 +1571,7 @@ analyzeProjectKeyedSources exportsFor query =
 projectKeyedFromLoad : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
   Ref (List (String, Diag)) ->
-  Result LoadError (List (String, String, List Decl)) ->
+  Result LoadError (List (String, String, List Decl), List OverrideNote) ->
   <IO | e> (Option ((TcReport, DriveOutputs), GraphId), List (String, List Diag))
 -- Dependency errors keep the destination file and the exact located parser error.
 projectKeyedFromLoad _exportsFor _query staleRef (Err (LoadParseFailed mpath _ pe)) =
@@ -1588,7 +1589,7 @@ projectKeyedFromLoad _exportsFor query staleRef (Err le) = (
     Some (code, e, file, _, loc) => [(file, [mkDiag SevError code e loc])]
     None => []),
 )
-projectKeyedFromLoad exportsFor query staleRef (Ok mods) =
+projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
   let load = query.pqLoad
   let roots = load.plRoots
   let chainKey = chainKeyOf load.plEntry roots
@@ -1609,8 +1610,48 @@ projectKeyedFromLoad exportsFor query staleRef (Ok mods) =
       }
   (
     Some ((front.foReport, front.foOutputs), graphIdOf mods),
-    appendStale staleRef front.foDiags,
+    appendStale staleRef (withOverrideNotes notes front.foDiags),
   )
+
+-- A requirement the root manifest replaced, as the warning of the manifest that
+-- holds it, at the line of the requirement.
+overrideDiag : OverrideNote -> Diag
+overrideDiag n =
+  mkDiag
+    SevWarning
+    WPackageOverride
+    n.onText
+    (Some (Loc n.onFile n.onLine 0 n.onLine 0))
+
+-- [buckets] with the notes of the replaced requirements added, each to the
+-- bucket of its manifest.
+withOverrideNotes : List OverrideNote ->
+  List (String, List Diag) ->
+  List (String, List Diag)
+withOverrideNotes notes buckets =
+  fold (acc n => pushDiags n.onFile [overrideDiag n] acc) buckets notes
+
+-- [cj] with the notes of the replaced requirements added, each to the entry of
+-- its manifest.  A rendered envelope is a load failure, which has no notes.
+export
+cjWithOverrideNotes : List OverrideNote -> CheckJson -> CheckJson
+cjWithOverrideNotes notes (CjParts key triples) =
+  CjParts key (fold (acc n => addNoteTriple n acc) triples notes)
+cjWithOverrideNotes _ cj = cj
+
+addNoteTriple : OverrideNote ->
+  List (String, String, List Diag) ->
+  List (String, String, List Diag)
+addNoteTriple n triples =
+  if anyList ((f, _, _) => f == n.onFile) triples then
+    cjFoldIntoFile n.onFile [overrideDiag n] triples
+  else
+    triples ++ [(n.onFile, "", [overrideDiag n])]
+
+-- The notes on stderr, each as the line it is.
+export
+emitOverrideNotes : List OverrideNote -> <IO> Unit
+emitOverrideNotes notes = each (n => ePutStrLn n.onText) notes
 
 -- Whether resolve rejected any module of a bucketed graph.
 bucketsResolveRejected : List (String, List Diag) -> Bool
@@ -3220,9 +3261,9 @@ checkJsonFileParts : Bool ->
 checkJsonFileParts allowInternal rsrc csrc target stdlibDir =
   let src = readFileSafe target
   let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
-  match loadProgramFilesLocatedE (_ => None) target roots
+  match loadProgramFilesLocatedNotesE (_ => None) target roots
     Err le => (cjLoadFailure target src stdlibDir le, True, None)
-    Ok modsWithPath =>
+    Ok (modsWithPath, notes) =>
       let mods = map dropPathTriple modsWithPath
       -- #1362: one trust set guards every module count, as on human `check`.
       let trusted = projectTrustedMods target roots stdlibDir mods
@@ -3253,7 +3294,7 @@ checkJsonFileParts allowInternal rsrc csrc target stdlibDir =
         [(_, _, decls)] =>
           cjSingleParts target src decls (flatMap snd front.foDiags)
         _ => cjGraphParts target stdlibDir mods front.foDiags
-      (cj, hasErr, front.foDriven)
+      (cjWithOverrideNotes notes cj, hasErr, front.foDriven)
 
 -- The graph's test sibling pairs: every module, wherever it
 -- sits in the graph, whose file is the test sibling of a module the graph loaded

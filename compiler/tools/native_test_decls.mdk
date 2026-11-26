@@ -44,6 +44,7 @@ import frontend.ast.{Decl(..), Expr, Pat(..), noDeclLoc, noBinderId}
 import driver.build_cmd.{
   ppBuildReport,
   makeTempDir,
+  ScratchManifestError(..),
   scratchProbeManifest,
   cleanupTempDir,
   runBuildNativeRoots,
@@ -173,7 +174,8 @@ runInTmp target tsrc tests tmpDir nonce =
     "medaka_native_test"
     target
     (runtimeDependencyName nonce))
-    Err e =>
+    Err (TargetPackages fault) => Err fault
+    Err (ScratchFailure e) =>
       Err "native test runner: could not create the scratch manifest: \{e}"
     Ok manifest => match writeFile (joinPath tmpDir "medaka.toml") manifest
       Err e =>

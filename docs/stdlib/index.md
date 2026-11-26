@@ -108,9 +108,11 @@ Base64 encoding and decoding, per RFC 4648.
 
 - [`encode`](base64.md#encode)
 - [`encodeUrlSafe`](base64.md#encodeurlsafe)
+- [`encodeUrlSafeUnpadded`](base64.md#encodeurlsafeunpadded)
 - [`encodeString`](base64.md#encodestring)
 - [`decode`](base64.md#decode)
 - [`decodeUrlSafe`](base64.md#decodeurlsafe)
+- [`decodeUrlSafeUnpadded`](base64.md#decodeurlsafeunpadded)
 - [`decodeString`](base64.md#decodestring)
 
 ## [`bytebuilder`](bytebuilder.md)
@@ -128,6 +130,7 @@ A buffer for building byte arrays.
 - [`emitU24BE`](bytebuilder.md#emitu24be)
 - [`emitU32BE`](bytebuilder.md#emitu32be)
 - [`emitU64BE`](bytebuilder.md#emitu64be)
+- [`emitUvarint`](bytebuilder.md#emituvarint)
 - [`emitU16LE`](bytebuilder.md#emitu16le)
 - [`emitU24LE`](bytebuilder.md#emitu24le)
 - [`emitU32LE`](bytebuilder.md#emitu32le)
@@ -172,6 +175,7 @@ Parser combinators over `Bytes`.
 - [`beU16`](byteparser.md#beu16)
 - [`beU32`](byteparser.md#beu32)
 - [`beU64`](byteparser.md#beu64)
+- [`uvarint`](byteparser.md#uvarint)
 - [`leU16`](byteparser.md#leu16)
 - [`leU32`](byteparser.md#leu32)
 - [`leU64`](byteparser.md#leu64)
@@ -343,6 +347,12 @@ HMAC-SHA-256 (RFC 2104) over byte strings.
 - [`hmacSha256Key`](crypto.hmac.md#hmacsha256key-1)
 - [`hmacSha256WithKey`](crypto.hmac.md#hmacsha256withkey)
 
+## [`crypto.sha1`](crypto.sha1.md)
+
+SHA-1 hashing of a byte string (FIPS 180-4 §6.1, RFC 3174).
+
+- [`sha1`](crypto.sha1.md#sha1)
+
 ## [`crypto.sha256`](crypto.sha256.md)
 
 SHA-256 hashing of a byte string (FIPS 180-4).
@@ -365,6 +375,20 @@ Reading and writing delimiter-separated text: CSV, and TSV by choosing a tab as 
 - [`parseWith`](csv.md#parsewith)
 - [`render`](csv.md#render)
 - [`renderWith`](csv.md#renderwith)
+
+## [`deque`](deque.md)
+
+A persistent FIFO and double-ended queue.
+
+- [`Deque`](deque.md#deque-1)
+- [`fromList`](deque.md#fromlist)
+- [`pushBack`](deque.md#pushback)
+- [`pushFront`](deque.md#pushfront)
+- [`popFront`](deque.md#popfront)
+- [`popBack`](deque.md#popback)
+- [`peekFront`](deque.md#peekfront)
+- [`peekBack`](deque.md#peekback)
+- [`size`](deque.md#size)
 
 ## [`diff`](diff.md)
 
@@ -408,6 +432,7 @@ Filesystem helpers built on the host file primitives.
 - [`fileSize`](fs.md#filesize)
 - [`copyFile`](fs.md#copyfile)
 - [`editFile`](fs.md#editfile)
+- [`copyTree`](fs.md#copytree)
 - [`replaceDurably`](fs.md#replacedurably)
 - [`mkdirAll`](fs.md#mkdirall)
 - [`mkdirAllDurably`](fs.md#mkdiralldurably)
@@ -416,6 +441,7 @@ Filesystem helpers built on the host file primitives.
 - [`walkFilesSkipping`](fs.md#walkfilesskipping)
 - [`glob`](fs.md#glob)
 - [`fixtureFiles`](fs.md#fixturefiles)
+- [`fixtureFilesIn`](fs.md#fixturefilesin)
 - [`fixtureDirs`](fs.md#fixturedirs)
 - [`expectUnitCount`](fs.md#expectunitcount)
 
@@ -449,7 +475,7 @@ A mutable hash table from keys to values.
 - [`isEmpty`](hash_map.md#isempty)
 - [`get`](hash_map.md#get)
 - [`has`](hash_map.md#has)
-- [`findWithDefault`](hash_map.md#findwithdefault)
+- [`getOr`](hash_map.md#getor)
 - [`setInPlace`](hash_map.md#setinplace)
 - [`deleteInPlace`](hash_map.md#deleteinplace)
 - [`entries`](hash_map.md#entries)
@@ -759,7 +785,7 @@ An immutable map from keys to values, ordered by key.
 - [`isEmpty`](map.md#isempty)
 - [`get`](map.md#get)
 - [`has`](map.md#has)
-- [`findWithDefault`](map.md#findwithdefault)
+- [`getOr`](map.md#getor)
 - [`set`](map.md#set)
 - [`insertWith`](map.md#insertwith)
 - [`adjust`](map.md#adjust)
@@ -1389,12 +1415,18 @@ Durations, a UTC calendar, and the clock.
 - [`toDays`](time.md#todays)
 - [`addDuration`](time.md#addduration)
 - [`subDuration`](time.md#subduration)
+- [`scaleDuration`](time.md#scaleduration)
+- [`negateDuration`](time.md#negateduration)
 - [`DateTime`](time.md#datetime)
 - [`fromEpochSeconds`](time.md#fromepochseconds)
 - [`toEpochSeconds`](time.md#toepochseconds)
+- [`shiftDateTime`](time.md#shiftdatetime)
+- [`durationBetween`](time.md#durationbetween)
 - [`formatIso`](time.md#formatiso)
 - [`parseIso`](time.md#parseiso)
 - [`now`](time.md#now)
+- [`nowEpochSeconds`](time.md#nowepochseconds)
+- [`nowEpochMillis`](time.md#nowepochmillis)
 - [`nowDateTime`](time.md#nowdatetime)
 - [`monotonic`](time.md#monotonic)
 - [`elapsedSince`](time.md#elapsedsince)

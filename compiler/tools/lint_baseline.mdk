@@ -41,7 +41,7 @@ import support.util.{
 }
 import list.{sortOn}
 import string.{trim}
-import hash_map.{HashMap, new, setInPlace, findWithDefault}
+import hash_map.{HashMap, new, setInPlace, getOr}
 import toml.{Toml, parse, getArray, getString, getInt, tableEntries}
 
 -- ── the data ────────────────────────────────────────────────────────────────
@@ -96,7 +96,7 @@ baselineRowsGo origin i0 entries0 seen acc0 = go i0 entries0 acc0
     go i (e :: rest) acc = match baselineRowAt origin i e
       Err msg => Err msg
       Ok r =>
-        let rules = findWithDefault [] r.file seen
+        let rules = getOr [] r.file seen
         if contains r.rule rules then
           Err "\{origin}: duplicate row for '\{r.file}' / \{r.rule}"
         else

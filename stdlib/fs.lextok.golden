@@ -19,12 +19,16 @@ IDENT "list"
 DOT_LBRACE
 IDENT "last"
 COMMA
+IDENT "sort"
+COMMA
 IDENT "sortOn"
 RBRACE
 NEWLINE
 IMPORT
 IDENT "path"
 DOT_LBRACE
+IDENT "basename"
+COMMA
 IDENT "dirname"
 COMMA
 IDENT "joinPath"
@@ -39,6 +43,8 @@ IDENT "string"
 DOT_LBRACE
 IDENT "contains"
 COMMA
+IDENT "drop"
+COMMA
 IDENT "endsWith"
 COMMA
 IDENT "indexOf"
@@ -46,6 +52,12 @@ COMMA
 IDENT "lastIndexOf"
 COMMA
 IDENT "startsWith"
+COMMA
+IDENT "stripPrefix"
+COMMA
+IDENT "stripSuffix"
+COMMA
+IDENT "take"
 RBRACE
 NEWLINE
 PUBLIC
@@ -371,6 +383,353 @@ IDENT "t"
 RPAREN
 NEWLINE
 DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "copyTree"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+LT
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "Unit"
+NEWLINE
+IDENT "copyTree"
+IDENT "src"
+IDENT "dst"
+EQUAL
+INDENT
+IF
+IDENT "src"
+EQ_EQ
+STRING ""
+OR
+IDENT "dst"
+EQ_EQ
+STRING ""
+THEN
+INDENT
+UPPER "Err"
+STRING "copyTree: empty path"
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "fileExists"
+IDENT "dst"
+OR
+IDENT "listedInParent"
+IDENT "dst"
+THEN
+INDENT
+UPPER "Err"
+INTERP_OPEN ""
+IDENT "dst"
+INTERP_END ": already exists"
+NEWLINE
+DEDENT
+ELSE
+MATCH
+IDENT "stat"
+IDENT "src"
+INDENT
+UPPER "Err"
+IDENT "e"
+FAT_ARROW
+UPPER "Err"
+LPAREN
+IDENT "namePath"
+IDENT "src"
+IDENT "e"
+RPAREN
+NEWLINE
+UPPER "Ok"
+IDENT "st"
+FAT_ARROW
+INDENT
+IF
+IDENT "not"
+IDENT "st"
+DOT
+IDENT "isDir"
+THEN
+INDENT
+UPPER "Err"
+INTERP_OPEN ""
+IDENT "src"
+INTERP_END ": not a directory"
+NEWLINE
+DEDENT
+ELSE
+DO
+INDENT
+IDENT "dirs"
+LARROW
+IDENT "walkFilesTo"
+UPPER "FilesAndDirs"
+LPAREN
+MINUS
+INT 1
+RPAREN
+LPAREN
+UNDERSCORE
+FAT_ARROW
+UPPER "False"
+RPAREN
+IDENT "src"
+NEWLINE
+IDENT "files"
+LARROW
+IDENT "walkFiles"
+IDENT "src"
+NEWLINE
+LPAREN
+RPAREN
+LARROW
+IDENT "mapErr"
+LPAREN
+IDENT "namePath"
+IDENT "dst"
+RPAREN
+LPAREN
+IDENT "mkdirAll"
+IDENT "dst"
+RPAREN
+NEWLINE
+IDENT "copyEntries"
+INTERP_OPEN ""
+IDENT "optionOr"
+IDENT "src"
+LPAREN
+IDENT "stripSuffix"
+STRING "/"
+IDENT "src"
+RPAREN
+INTERP_END "/"
+IDENT "dst"
+LPAREN
+IDENT "dirs"
+PLUSPLUS
+IDENT "files"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "listedInParent"
+COLON
+UPPER "String"
+ARROW
+LT
+UPPER "FileRead"
+GT
+UPPER "Bool"
+NEWLINE
+IDENT "listedInParent"
+IDENT "path"
+EQUAL
+INDENT
+LET
+IDENT "bare"
+EQUAL
+IDENT "optionOr"
+IDENT "path"
+LPAREN
+IDENT "stripSuffix"
+STRING "/"
+IDENT "path"
+RPAREN
+NEWLINE
+MATCH
+IDENT "listDir"
+LPAREN
+IDENT "dirname"
+IDENT "bare"
+RPAREN
+INDENT
+UPPER "Ok"
+IDENT "names"
+FAT_ARROW
+IDENT "elem"
+LPAREN
+IDENT "basename"
+IDENT "bare"
+RPAREN
+IDENT "names"
+NEWLINE
+UPPER "Err"
+UNDERSCORE
+FAT_ARROW
+UPPER "False"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "copyEntries"
+COLON
+UPPER "String"
+ARROW
+INDENT
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "List"
+UPPER "String"
+ARROW
+LT
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "Unit"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "copyEntries"
+IDENT "prefix"
+IDENT "dst"
+IDENT "entries0"
+EQUAL
+IDENT "go"
+IDENT "entries0"
+INDENT
+WHERE
+INDENT
+IDENT "go"
+LBRACKET
+RBRACKET
+EQUAL
+UPPER "Ok"
+LPAREN
+RPAREN
+NEWLINE
+IDENT "go"
+LPAREN
+IDENT "entry"
+CONS
+IDENT "rest"
+RPAREN
+EQUAL
+INDENT
+LET
+IDENT "rel"
+EQUAL
+IDENT "optionOr"
+IDENT "entry"
+LPAREN
+IDENT "stripPrefix"
+IDENT "prefix"
+IDENT "entry"
+RPAREN
+NEWLINE
+MATCH
+IDENT "copyEntry"
+IDENT "entry"
+LPAREN
+IDENT "joinPath"
+IDENT "dst"
+IDENT "rel"
+RPAREN
+INDENT
+UPPER "Err"
+IDENT "e"
+FAT_ARROW
+UPPER "Err"
+IDENT "e"
+NEWLINE
+UPPER "Ok"
+UNDERSCORE
+FAT_ARROW
+IDENT "go"
+IDENT "rest"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "copyEntry"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+LT
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "Unit"
+NEWLINE
+IDENT "copyEntry"
+IDENT "from"
+IDENT "to"
+EQUAL
+INDENT
+IF
+IDENT "endsWith"
+STRING "/"
+IDENT "from"
+THEN
+INDENT
+LET
+IDENT "dir"
+EQUAL
+IDENT "optionOr"
+IDENT "to"
+LPAREN
+IDENT "stripSuffix"
+STRING "/"
+IDENT "to"
+RPAREN
+NEWLINE
+IDENT "mapErr"
+LPAREN
+IDENT "namePath"
+IDENT "dir"
+RPAREN
+LPAREN
+IDENT "makeDir"
+IDENT "dir"
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "mapErr"
+LPAREN
+IDENT "namePath"
+IDENT "from"
+RPAREN
+LPAREN
+IDENT "copyFile"
+IDENT "from"
+IDENT "to"
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
@@ -1493,8 +1852,7 @@ IDENT "prefix"
 EQUAL
 IDENT "dirPrefix"
 LPAREN
-IDENT "stringSlice"
-INT 0
+IDENT "take"
 IDENT "i"
 IDENT "pattern"
 RPAREN
@@ -1933,8 +2291,7 @@ NEWLINE
 UPPER "Some"
 IDENT "j"
 FAT_ARROW
-IDENT "stringSlice"
-INT 0
+IDENT "take"
 IDENT "j"
 IDENT "head"
 NEWLINE
@@ -1962,21 +2319,11 @@ IDENT "startsWith"
 STRING "./"
 IDENT "p"
 THEN
-INDENT
-IDENT "stringSlice"
+IDENT "drop"
 INT 2
-LPAREN
-IDENT "stringLength"
 IDENT "p"
-RPAREN
-IDENT "p"
-NEWLINE
-DEDENT
 ELSE
-INDENT
 IDENT "p"
-NEWLINE
-DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -2018,7 +2365,11 @@ UPPER "Err"
 IDENT "e"
 FAT_ARROW
 UPPER "Err"
+LPAREN
+IDENT "namePath"
+IDENT "p"
 IDENT "e"
+RPAREN
 NEWLINE
 UPPER "Ok"
 UPPER "True"
@@ -2068,6 +2419,33 @@ LARROW
 IDENT "walkDir"
 IDENT "root"
 NEWLINE
+IDENT "nonEmptyFiles"
+IDENT "root"
+IDENT "paths"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "nonEmptyFiles"
+COLON
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "String"
+ARROW
+LT
+UPPER "FileRead"
+GT
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "List"
+UPPER "String"
+RPAREN
+NEWLINE
+IDENT "nonEmptyFiles"
+IDENT "root"
+IDENT "paths"
+EQUAL
 MATCH
 IDENT "filesOnly"
 IDENT "paths"
@@ -2094,6 +2472,46 @@ UPPER "Ok"
 IDENT "fs"
 NEWLINE
 DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "fixtureFilesIn"
+COLON
+UPPER "String"
+ARROW
+LT
+UPPER "FileRead"
+GT
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "List"
+UPPER "String"
+RPAREN
+NEWLINE
+IDENT "fixtureFilesIn"
+IDENT "root"
+EQUAL
+DO
+INDENT
+IDENT "names"
+LARROW
+IDENT "listDir"
+IDENT "root"
+NEWLINE
+IDENT "nonEmptyFiles"
+IDENT "root"
+LPAREN
+IDENT "sort"
+LPAREN
+IDENT "map"
+LPAREN
+IDENT "joinPath"
+IDENT "root"
+RPAREN
+IDENT "names"
+RPAREN
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE

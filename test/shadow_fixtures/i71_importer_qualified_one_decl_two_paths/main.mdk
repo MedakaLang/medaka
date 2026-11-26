@@ -1,0 +1,5 @@
+-- L3 sentence 4: one declaration reached by two paths, then a wildcard hop, is one
+-- binding, so `H.foo 1` through an alias of the second hub is 2 on every verb
+import lib.hub2 as H
+
+main = println (H.foo 1)

@@ -23,7 +23,7 @@ import ir.core_walk.{foldExpr, clauseBody}
 import support.util.{filterList}
 import support.graph.{markReachable}
 import backend.emit_support.{forEachU}
-import hash_map.{HashMap, new, setInPlace, has, findWithDefault}
+import hash_map.{HashMap, new, setInPlace, has, getOr}
 
 export
 reachProgram : List String -> CProgram -> CProgram
@@ -45,7 +45,7 @@ reachClosedProgram : List String -> CProgram -> CProgram
 reachClosedProgram valueRoots (CProgram groups ctorArs ctorTypes impls mctx facts) =
   let defined = definedKeys groups []
   let graph = new ()
-  let add key refs = setInPlace key (refs ++ findWithDefault [] key graph) graph
+  let add key refs = setInPlace key (refs ++ getOr [] key graph) graph
   forEachU
     ((CBind name clauses _ _) =>
       add
@@ -154,7 +154,7 @@ addEdges : HashMap String Unit ->
   List String ->
   Unit
 addEdges defined g key refs =
-  setInPlace key (map (canonKey defined) refs ++ findWithDefault [] key g) g
+  setInPlace key (map (canonKey defined) refs ++ getOr [] key g) g
 
 refsE : CExpr -> List String
 refsE (CLit _) = []

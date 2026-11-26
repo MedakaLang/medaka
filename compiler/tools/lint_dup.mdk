@@ -6,7 +6,7 @@ import frontend.ast.{Loc(..), Pat(..), FieldAssign(..), Expr(..), Decl(..)}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{listLen, allList, filterList, reverseL, joinWith}
-import hash_map.{HashMap, new, setInPlace, has, findWithDefault}
+import hash_map.{HashMap, new, setInPlace, has, getOr}
 import ir.sexp.{exprSexp, patSexp}
 import tools.lint_core.{DupClause(..), Finding(..), noFix}
 import tools.lint_shared.{
@@ -142,12 +142,10 @@ dupJoin : List (String, Int, String, String) -> List Finding
 dupJoin occs =
   let groups = groupOccsByKey occs
   let live =
-    filterList
-      (k => dupGroupFires (findWithDefault [] k groups))
-      (dupDistinctKeys occs)
+    filterList (k => dupGroupFires (getOr [] k groups)) (dupDistinctKeys occs)
   dedupeFindings
     (flatMap
-      (k => emitDupGroup (reverseL (findWithDefault [] k groups)))
+      (k => emitDupGroup (reverseL (getOr [] k groups)))
       (sortUniqS live))
 
 -- Both occurrence grains can key the SAME duplicate pair: a multi-clause
@@ -200,7 +198,7 @@ groupOccsGo : HashMap String (List (String, Int, String, String)) ->
   Unit
 groupOccsGo _ [] = ()
 groupOccsGo m (o :: rest) =
-  setInPlace (occKey o) (o :: findWithDefault [] (occKey o) m) m
+  setInPlace (occKey o) (o :: getOr [] (occKey o) m) m
   groupOccsGo m rest
 
 -- Distinct keys in first-appearance order.  `keys` on the HashMap would do this

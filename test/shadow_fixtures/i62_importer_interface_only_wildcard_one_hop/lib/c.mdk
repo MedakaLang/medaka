@@ -1,0 +1,5 @@
+export interface Pick a where
+  pick : a -> Int
+
+export impl Pick Int where
+  pick n = n + 1000

@@ -2,13 +2,17 @@
 -- transcript primitive and probe identifier. A passing transcript proves the
 -- generated ordinary-test and doctest programs used their private aliases.
 
-import driver.build_cmd.{cleanupTempDir, makeTempDir, scratchProbeManifest}
+import driver.build_cmd.{
+  ScratchManifestError(..),
+  cleanupTempDir,
+  makeTempDir,
+  scratchProbeManifest,
+}
 import tools.native_fixture_test_support_test.{writeFixtureFiles}
 import test.{
   Expectation,
   expectAll,
   expectEqual,
-  expectErrContains,
   expectOkThen,
   expectTextContainsAll,
   fail,
@@ -111,13 +115,15 @@ test "native probe manifests refuse a runtime dependency collision" =
           target
           "np_runtime_extra_fixture"
       expectAll [
-        expectErrContains
-          "np_runtime_dep_fixture is already declared"
+        expectEqual
+          (Err
+            (ScratchFailure
+              "native probe scratch manifest: target dependency name np_runtime_dep_fixture is already declared"))
           collision,
         expectOkThen
           (manifest =>
             expectTextContainsAll
               ["np_runtime_dep_fixture", "np_runtime_extra_fixture"]
               manifest)
-          noncolliding,
+          (mapErr debug noncolliding),
       ])

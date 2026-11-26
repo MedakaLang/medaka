@@ -78,6 +78,10 @@ remote main (the sprint's cut SHA), never a sprint-branch commit, and states the
 measured. A "red at base" measured against a branch that contains the slice's own commit
 is not a base measurement.
 
+An example or printed value that acceptance names is run at the packet's base before dispatch,
+and the packet records its `Checked-at:` result. A value that only holds after the fix is
+reached by a spike with the fix applied, or the packet lists the open findings it depends on.
+
 **§5 Sites.** The files/functions to change, best-effort complete, including
 known mirrors — the paired eval drivers (`evalModulesWith`/`cevalModules` must
 move in lockstep), wildcard `_ =>` arms audited as a SET when an AST ctor is
@@ -92,11 +96,6 @@ whose claims change. Record only the concrete affected paths, not a standing
 checklist in every packet. This completes edit ownership; it does not require
 running every referencing gate. License known required golden moves by path
 in §6, and choose the claim-bearing tests within its existing 3–5-check ceiling.
-
-A packet that adds a stdlib file names its three pins in §5: the `diagnostics_test`
-module count, the `stage_counts` lint_probe pairs, and the lib suites/exempt row in
-`pds/test/inlang_test_oracle_test.mdk` or `sqlite/test/inlang_test_oracle_test.mdk`.
-Stopgap until #4882 (stdlib-file pins no tool derives) lands; then delete it.
 
 When a site is a test file, name the assertion verb the slice should reach for,
 from the `write-tests` skill's § "The assertion vocabulary — pick the verb,

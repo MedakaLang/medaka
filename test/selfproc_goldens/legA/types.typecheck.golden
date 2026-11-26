@@ -115,7 +115,7 @@ keepsMember : List (String, String) -> UseMember -> Bool
 lastInvocationOps : DriveOutputs -> InvocationOps
 mainHasObligations : ModuleCtx -> Bool
 methodMembersOf : List String -> Loc -> List UseMember
-methodsPerMidGo : List (String, List String) -> List (String, List Decl) -> List (String, List String)
+methodsPerMidGo : List (String, List String) -> Map String (List (String, List String)) -> List (String, List Decl) -> List (String, List String)
 modDiagErrs : (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> List TcDiag
 moduleImportSeed : ModuleCtx -> List (String, Scheme) -> List (String, (Option String, ExportBinding)) -> ModuleSeed
 moduleSeedFor : ModuleCtx -> List (String, Scheme) -> List (String, ExportBinding) -> String -> List Decl -> List (String, List (String, ExportBinding)) -> ModuleSeed
@@ -130,10 +130,8 @@ preludePreambleOf : GraphCtx -> List Decl -> DeclEnvModule -> PreludePreamble
 preludePreambleStore : GraphCtx -> (Int, Int) -> List Decl -> DeclEnvModule -> PreludePreamble
 preludeReturnPosDictNames : List Decl -> List Decl -> List String
 publishOwn : ModuleCtx -> List (String, Scheme) -> List (String, PubScheme)
-reexportSeed : (List Decl -> List UsePath) -> List (String, a) -> List Decl -> List (String, List (String, a)) -> List (String, a)
-reexportSeedOf : List (String, a) -> List (String, List (String, a)) -> UsePath -> List (String, a)
-reexportedMethodNames : List (String, List String) -> List Decl -> List String
-reexportedMethodsOf : List (String, List String) -> UsePath -> List String
+reexportSeed : GraphCtx -> List (String, a) -> List Decl -> List (String, List (String, a)) -> (List Decl -> List UsePath) -> List (String, a)
+reexportSeedOf : GraphCtx -> List (String, a) -> List (String, List (String, a)) -> UsePath -> List (String, a)
 renameAliasedMethods : List Decl -> List (String, List Decl) -> (Map String (List (String, String)), List (String, List Decl))
 renameAliasedMethodsIn : List (String, List String) -> (String, List Decl) -> (String, List Decl)
 renameMethodVar : List (String, String) -> List (String, String) -> Expr -> Expr

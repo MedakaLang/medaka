@@ -4,7 +4,7 @@ import frontend.ast.{Loc(..), Decl(..)}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{filterList, splitNl, startsWith}
-import hash_map.{HashMap, new, setInPlace, has, findWithDefault}
+import hash_map.{HashMap, new, setInPlace, has, getOr}
 import string.{drop as strDrop, trimAscii}
 import tools.printer.{declToString}
 import support.char.{isAlnum, isLower, isUpper}
@@ -230,7 +230,7 @@ bfsReach refMap visited xs0 = go xs0
         go (refsOf refMap x ++ rest)
 
 refsOf : HashMap String (List String) -> String -> List String
-refsOf refMap n = findWithDefault [] n refMap
+refsOf refMap n = getOr [] n refMap
 
 -- merge same-named clause ref-lists into one entry per name (union, deduped).
 -- HashMap-backed: the old assoc-list version did an O(names) `lookupAssoc` plus
@@ -247,7 +247,7 @@ mergeRefs pairs =
 mergeRefsGo : HashMap String (List String) -> List (String, List String) -> Unit
 mergeRefsGo _ [] = ()
 mergeRefsGo acc ((n, rs) :: rest) =
-  setInPlace n (sortUniqS (findWithDefault [] n acc ++ rs)) acc
+  setInPlace n (sortUniqS (getOr [] n acc ++ rs)) acc
   mergeRefsGo acc rest
 
 -- ── identifier tokeniser ──────────────────────────────────────────────────────

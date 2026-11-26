@@ -12,7 +12,7 @@ aliasDfsVisitAll : Map String (List String) -> Ref (Map String Unit) -> Ref (Lis
 aliasDfsVisitNeighbors : Map String (List String) -> Ref (Map String Unit) -> Ref (List String) -> Ref (Map String Unit) -> Ref (List String) -> List String -> Unit
 aliasExpansionStep : List (TabKey, (List String, Ty)) -> Ty -> Option (TabKey, Ty)
 ambigRowsOf : String -> Map String (List (String, String)) -> List String -> List (String, List String)
-ambiguousExportRows : String -> List (String, (String, String)) -> List (String, List String)
+ambiguousExportRows : String -> Map String (List (String, String)) -> List (String, List String)
 asWritten : ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))
 astTypeFreshTbl : ModuleCtx -> Ty -> (Mono, List (String, Mono))
 atSignature : ModuleCtx -> Ty -> (ModuleCtx -> a) -> a
@@ -141,6 +141,8 @@ rowArgAtomsVarApp : ModuleCtx -> List (String, List Kind) -> String -> List Ty -
 rowBoundByMember : UseMember -> (String, String, Ident) -> Bool
 seedNumLitFromIntAnchor : ModuleCtx -> List MethodSchemeRow -> Unit
 setMethodPredicateSlotEntry : ModuleCtx -> String -> List MethodPredicateSlot -> Unit
+settledDefinerRows : String -> Map String (List (String, String)) -> List (String, (String, String)) -> List (String, (String, String))
+settledPairs : String -> List (String, String) -> List (String, String)
 siblingDepEnv : ModuleCtx -> String -> (List (String, List (String, ExportBinding)), List (String, List (String, ExportBinding))) -> List (String, List (String, ExportBinding))
 sigToScheme : ModuleCtx -> Ty -> Scheme
 sigToSchemeTvs : ModuleCtx -> Ty -> (Scheme, List (String, Mono))

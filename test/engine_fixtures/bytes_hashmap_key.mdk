@@ -11,12 +11,12 @@
 -- reaches every module that imports `bytes`: it drags the `Ref` internals in
 -- here into their builds, which the wasm backend cannot assemble.
 --
--- Every printed value is an Int: `findWithDefault` answers one directly, so no
+-- Every printed value is an Int: `getOr` answers one directly, so no
 -- engine has to render a `Bytes` or a `HashMap` cell, and the absent key reads
 -- as -1 rather than through an `Option`.
 
 import bytes.{encodeUtf8, fromArrayAssumeByteDomain}
-import hash_map.{HashMap, fromList, findWithDefault, size}
+import hash_map.{fromList, getOr, size}
 
 main =
   let m = fromList [
@@ -27,12 +27,12 @@ main =
   (
     (
       size m,
-      findWithDefault (-1) (encodeUtf8 "one") m,
-      findWithDefault (-1) (encodeUtf8 "two") m,
+      getOr (-1) (encodeUtf8 "one") m,
+      getOr (-1) (encodeUtf8 "two") m,
     ),
     (
-      findWithDefault (-1) (encodeUtf8 "three") m,
-      findWithDefault (-1) (encodeUtf8 "four") m,
-      findWithDefault (-1) (fromArrayAssumeByteDomain [|116, 119, 111|]) m,
+      getOr (-1) (encodeUtf8 "three") m,
+      getOr (-1) (encodeUtf8 "four") m,
+      getOr (-1) (fromArrayAssumeByteDomain [|116, 119, 111|]) m,
     ),
   )

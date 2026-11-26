@@ -63,7 +63,7 @@ import driver.loader.{
   readForeignLibs,
   targetSearchRoots,
 }
-import support.path.{dirOf, baseOf, chopExt, joinPath}
+import support.path.{dirOf, baseOf, cacheRootOf, chopExt, joinPath}
 import frontend.parser.{parseResult}
 import frontend.parse_cache.{notePreludeParse}
 import types.target_profile.{
@@ -822,9 +822,15 @@ scratchProjectManifest projectName target =
 -- it would make a valid project silently compile against another package.
 -- The probe's load has the scratch directory as its root package, so the
 -- target's own packages are judged here first, from the target: a manifest
--- fault then reads as `check` reports it, naming the project's manifest.
+-- fault then reads as `check` reports it, naming the project's manifest, and
+-- its callers print it as it is.  A git dependency is written as the path of
+-- its cache entry, which the probe's load holds to that entry as it would the
+-- git line.
 export
-scratchProbeManifest : String -> String -> String -> <IO> Result String String
+scratchProbeManifest : String ->
+  String ->
+  String ->
+  <IO> Result ScratchManifestError String
 scratchProbeManifest projectName target runtimeDepName =
   let targetRoot = canonicalizePath (findProjectRootOrSelf (dirOf target))
   let deps = readDeps targetRoot
@@ -832,13 +838,23 @@ scratchProbeManifest projectName target runtimeDepName =
   let stdlib = joinPath medakaRoot "stdlib"
   if scratchDepExists runtimeDepName deps then
     Err
-      ("native probe scratch manifest: target dependency name "
-        ++ runtimeDepName
-        ++ " is already declared")
+      (ScratchFailure
+        ("native probe scratch manifest: target dependency name "
+          ++ runtimeDepName
+          ++ " is already declared"))
   else match packageFaultsOf target (targetSearchRoots stdlib target)
-    Some fault => Err (loadErrorMessage fault)
+    Some fault => Err (TargetPackages (loadErrorMessage fault))
     None =>
       Ok (scratchManifestText projectName (deps ++ [(runtimeDepName, stdlib)]))
+
+-- Why a native probe has no scratch manifest: the target project's packages
+-- are invalid (the fault as `check` words it), or the manifest cannot be made
+-- (why).  Both are failures, printed differently, not failure and success.
+-- lint-disable-next-line rule-clone-type
+public export data ScratchManifestError =
+  | TargetPackages String
+  | ScratchFailure String
+  deriving (Eq, Debug)
 
 scratchDepExists : String -> List (String, String) -> Bool
 scratchDepExists _ [] = False
@@ -2171,16 +2187,12 @@ objCacheDir _ =
   if envOr "MEDAKA_NO_OBJ_CACHE" "" /= "" then
     ""
   else
-    let explicit = envOr "MEDAKA_CACHE_DIR" ""
-    if explicit /= "" then
-      explicit
-    else
-      let xdg = envOr "XDG_CACHE_HOME" ""
-      if xdg /= "" then
-        joinPath xdg "medaka"
-      else
-        let home = envOr "HOME" ""
-        if home == "" then "" else joinPath home ".cache/medaka"
+    optionOr
+      ""
+      (cacheRootOf
+        (getEnv "MEDAKA_CACHE_DIR")
+        (getEnv "XDG_CACHE_HOME")
+        (getEnv "HOME"))
 
 -- A missing SHA implementation or unreadable input disables object-cache reuse.
 rtObjCacheKey : String ->

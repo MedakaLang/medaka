@@ -1,0 +1,7 @@
+-- L3, L5 (#5221): the method `fst` reaches the importer through a second hub, a
+-- wildcard over the first; the bare `fst` is still the method, so 555 twice
+import lib.hub2.{fst}
+
+main =
+  println (fst (1, 2))
+  println (map fst [(1, 2)])

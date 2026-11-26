@@ -34,6 +34,8 @@ import frontend.visibility.{useModId}
 import support.diag_codes.{DiagCode(..)}
 import driver.package_graph.{
   DepLine(..),
+  DepSource(..),
+  FormFault(..),
   ImportTarget(..),
   PackageCtx,
   PackageError(..),
@@ -43,7 +45,9 @@ import driver.package_graph.{
   Shadowed(..),
   contextOf,
   declaredContext,
+  depValue,
   findManifestDir,
+  inDependency,
   joinPathL,
   keyBeforeEq,
   packageGraphOf,
@@ -52,8 +56,8 @@ import driver.package_graph.{
   readPackageName,
   resolveImport,
   rootName,
+  rootOverrides,
   unquote,
-  valAfterEq,
 }
 import string as Str
 import list.{head, take}
@@ -241,11 +245,12 @@ parentDir = dirOf
 --     parsec = "../parsec"
 --
 -- where each value is a path relative to the project root (the directory
--- holding the manifest).  The scanner and the rules over the packages of a
--- load are `driver/package_graph.mdk`'s.
+-- holding the manifest) or a git source, `git+<url>#<commit>`.  The scanner
+-- and the rules over the packages of a load are `driver/package_graph.mdk`'s.
 
--- `<root>/medaka.toml`'s declared (name, directory) pairs, the directory joined
--- onto [root] and left literal; [] if there is no manifest or no section.
+-- `<root>/medaka.toml`'s declared (name, directory) pairs, a path joined onto
+-- [root] and left literal, a git source's directory its cache entry; [] if
+-- there is no manifest or no section.
 export
 readDeps : String -> <IO> List (String, String)
 readDeps root = map (l => (l.dlName, l.dlRoot)) (readDepLines root)
@@ -296,7 +301,7 @@ collectLibsIn root (line :: rest) =
     if k == "" then
       collectLibsIn root rest
     else
-      let v = valAfterEq t
+      let v = depValue t
       let dir = if v == "" then "" else joinPathL root v
       (k, dir) :: collectLibsIn root rest
 
@@ -560,11 +565,75 @@ packageErrorText _ (TwoRoots a b)
   | a.dlManifest == b.dlManifest =
     "dependency `\{a.dlName}` is declared twice in \{a.dlManifest} (lines \{intToString (min a.dlLine b.dlLine)} and \{intToString (max a.dlLine b.dlLine)}): keep one."
 packageErrorText notes (TwoRoots a b) =
-  "dependency `\{a.dlName}` names two directories: `\{a.dlRoot}` (required by `\{packageOf notes a}` at \{lineRef a}) and `\{b.dlRoot}` (required by `\{packageOf notes b}` at \{lineRef b}). One name means one directory per build: declare `\{a.dlName}` in the root manifest \{notes.pnRootManifest} to choose."
+  "dependency `\{a.dlName}` names two \{twoWhat a b}: `\{sourceText a}` (required by `\{packageOf notes a}` at \{lineRef a}) and `\{sourceText b}` (required by `\{packageOf notes b}` at \{lineRef b}). One name means one directory per build: declare `\{a.dlName}` in the root manifest \{notes.pnRootManifest} to choose."
 packageErrorText notes (ShadowingName l what) =
-  "\{lineRef l}: dependency `\{l.dlName}` has the name of \{shadowText notes l.dlName what}, so `import \{l.dlName}.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"\{l.dlPath}\"`)."
+  "\{lineRef l}: dependency `\{l.dlName}` has the name of \{shadowText notes l.dlName what}, so `import \{l.dlName}.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"\{renamedValue l}\"`)."
 packageErrorText _ (MissingDirectory l) =
   "\{lineRef l}: dependency `\{l.dlName}` names a directory that does not exist: `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved)."
+packageErrorText notes (NotADirectory l)
+  | isGitLine l =
+    "\{lineRef l}: dependency `\{l.dlName}` (`\{l.dlPath}`) has a file where its cache entry belongs: `\{l.dlRoot}` is not a directory. Remove the file, and run `medaka fetch` in \{dirOf notes.pnRootManifest} to fetch the entry."
+packageErrorText _ (NotADirectory l) =
+  "\{lineRef l}: dependency `\{l.dlName}` names a file, not a directory: `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved). A dependency is the directory of a package."
+packageErrorText _ (BadForm l why) = "\{lineRef l}: \{formFaultText l why}"
+packageErrorText notes (NotFetched l) =
+  -- `here` when the project's directory prints as `.`.
+  let fetchPlace = match dirOf notes.pnRootManifest
+    "." => "here"
+    dir => "in \{dir}"
+  "\{lineRef l}: dependency `\{l.dlName}` (`\{l.dlPath}`) is not fetched: its cache entry `\{l.dlRoot}` does not exist or is empty. Run `medaka fetch` \{fetchPlace} to fetch it."
+packageErrorText _ (NoCacheDirectory l) =
+  "\{lineRef l}: dependency `\{l.dlName}` (`\{l.dlPath}`) is a git source, and no cache directory applies to look for it in: set `MEDAKA_CACHE_DIR`, `XDG_CACHE_HOME` or `HOME`."
+packageErrorText _ (LeavesEntry l entry) =
+  "\{lineRef l}: dependency `\{l.dlName}` names `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved), outside the fetched repository `\{entry}` that declares it. A path dependency of a fetched package stays inside its repository."
+
+-- Why a line names nothing, and the line to write instead.
+formFaultText : DepLine -> FormFault -> String
+formFaultText l NotAString =
+  "the value of dependency `\{l.dlName}` is not a double-quoted string: `\{l.dlPath}`. A dependency is a path, `\{l.dlName} = \"../\{l.dlName}\"`, or a git source, `\{l.dlName} = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
+formFaultText l DottedName =
+  "dependency name `\{l.dlName}` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
+formFaultText l NotAName =
+  "dependency name `\{l.dlName}` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_` followed by letters, digits, `_` and `'`. Rename the key to such a name."
+formFaultText l (QuotedName written) =
+  "dependency name `\{written}` is quoted, and a dependency name is written bare, as imports write it. Write `\{l.dlName} = \"\{l.dlPath}\"`."
+formFaultText l TableHeader =
+  "`\{l.dlPath}` declares dependency `\{l.dlName}` as a table, and a dependency is one line of the `[dependencies]` section. Write it there: `\{l.dlName} = \"../\{l.dlName}\"`, or `\{l.dlName} = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
+formFaultText l NoEquals =
+  "the line `\{l.dlPath}` of the `[dependencies]` section has no `=`. A dependency is `name = \"source\"`: the name, `=`, then a double-quoted path or git source, such as `json5 = \"../json5\"`."
+formFaultText l OtherSpelling =
+  let example = if l.dlName == "dependencies" then "name" else l.dlName
+  "`\{l.dlPath}` is a TOML spelling of the dependencies that is not read: only the lines of the `[dependencies]` section are. Write each dependency there: `\{example} = \"../\{example}\"`, or `\{example} = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
+formFaultText l (TransportNotAllowed url) =
+  "dependency `\{l.dlName}` (`\{l.dlPath}`) has a git URL that does not start with `https://`, `ssh://` or `file://`: `\{url}`. Only those transports are fetched; another can run a command."
+formFaultText l (NotACommit "") =
+  "dependency `\{l.dlName}` (`\{l.dlPath}`) does not name a commit: a git source ends in `#` and the commit's full 40-digit hex id. Write the id; `git rev-parse <ref>` prints it."
+formFaultText l (NotACommit commit) =
+  "dependency `\{l.dlName}` (`\{l.dlPath}`) does not name a full commit: a git source ends in `#` and the commit's full 40-digit hex id, and `\{commit}` is not one. Write the id; `git rev-parse \{commit}` prints it."
+
+-- The value a renamed key keeps: the line's own, except that a
+-- `[dependencies.<name>]` header, and another spelling of the table, has none
+-- and is shown the path of its name.
+renamedValue : DepLine -> String
+renamedValue l = match l.dlSource
+  BadSource TableHeader => "../\{l.dlName}"
+  BadSource OtherSpelling => "../\{l.dlName}"
+  _ => l.dlPath
+
+-- A line's source as the two-roots fault names it: a path as resolved, any
+-- other line as written.
+sourceText : DepLine -> String
+sourceText l = match l.dlSource
+  PathSource => l.dlRoot
+  _ => l.dlPath
+
+twoWhat : DepLine -> DepLine -> String
+twoWhat a b = if isGitLine a || isGitLine b then "sources" else "directories"
+
+isGitLine : DepLine -> Bool
+isGitLine l = match l.dlSource
+  GitSource _ _ => True
+  _ => False
 
 shadowText : PackageNotes -> String -> Shadowed -> String
 shadowText _ name (Shadowed StdlibPackage ShadowModule _) =
@@ -696,6 +765,11 @@ faultLine [] = None
 faultLine ((TwoRoots a _) :: _) = Some a
 faultLine ((ShadowingName l _) :: _) = Some l
 faultLine ((MissingDirectory l) :: _) = Some l
+faultLine ((NotADirectory l) :: _) = Some l
+faultLine ((BadForm l _) :: _) = Some l
+faultLine ((NotFetched l) :: _) = Some l
+faultLine ((NoCacheDirectory l) :: _) = Some l
+faultLine ((LeavesEntry l _) :: _) = Some l
 
 siteFile : String -> String -> Option (String, Loc) -> String
 siteFile _ path (Some _) = path
@@ -1855,15 +1929,18 @@ importNotes _ root NotFound = { noImportNotes |
 }
 importNotes _ _ _ = noImportNotes
 
--- The path to write in the manifest of the package at [dir] for the dependency
--- [l]: the line's own path when it is absolute, else the way from [dir] to the
--- directory the line names.
+-- The value to write in the manifest of the package at [dir] for the
+-- dependency [l]: a git source as written, which names the same entry from any
+-- manifest; the line's own path when it is absolute; else the way from [dir]
+-- to the directory the line names.
 pathFromManifest : String -> DepLine -> <IO> String
-pathFromManifest dir l =
-  if startsWith "/" l.dlPath then
-    l.dlPath
-  else
-    relativeBetween (canonicalizePath dir) (canonicalizePath l.dlRoot)
+pathFromManifest dir l = match l.dlSource
+  GitSource _ _ => l.dlPath
+  _ =>
+    if startsWith "/" l.dlPath then
+      l.dlPath
+    else
+      relativeBetween (canonicalizePath dir) (canonicalizePath l.dlRoot)
 
 -- [names] without repeats, each at its first place.
 uniqueNames : List String -> List String
@@ -1900,6 +1977,33 @@ citedManifests (ShadowingName l what) = match what.shOwner
   RootPackage => [l.dlManifest, shadowedManifest what.shPath]
   _ => [l.dlManifest]
 citedManifests (MissingDirectory l) = [l.dlManifest]
+citedManifests (NotADirectory l) = [l.dlManifest]
+citedManifests (BadForm l _) = [l.dlManifest]
+citedManifests (NotFetched l) = [l.dlManifest]
+citedManifests (NoCacheDirectory l) = [l.dlManifest]
+citedManifests (LeavesEntry l _) = [l.dlManifest]
+
+-- A requirement of a package that the root manifest replaced, worded for every
+-- surface that prints it: the manifest that holds the requirement and its
+-- line, which a diagnostic is attributed to, and the whole note.
+public export data OverrideNote = OverrideNote {
+  onFile : String,
+  onLine : Int,
+  onText : String,
+}
+
+-- The notes of the requirements the root manifest of [graph] replaced.  The
+-- package's name is read from its manifest, as the wording of a fault reads it.
+overrideNotesOf : PackageGraph -> <IO> List OverrideNote
+overrideNotesOf graph = map overrideNote (rootOverrides graph)
+
+overrideNote : (DepLine, DepLine) -> <IO> OverrideNote
+overrideNote (replaced, chosen) = OverrideNote {
+  onFile = replaced.dlManifest,
+  onLine = replaced.dlLine,
+  onText =
+    "\{lineRef replaced}: note: dependency `\{replaced.dlName}` of `\{packageNameIn (dirOf replaced.dlManifest)}` (`\{sourceText replaced}`) is replaced by the root manifest's `\{chosen.dlName} = \"\{chosen.dlPath}\"` (\{lineRef chosen}).",
+}
 
 -- `visitModF` after the test-import check, which runs on every import edge,
 -- including edges to an already-visited module.  The module's own imports
@@ -1961,15 +2065,15 @@ missingImport : PackageGraph ->
   ImportTarget ->
   <IO> LoadError
 missingImport graph roots importer written root NotFound =
-  match rootName graph root
-    Some _ => packageImportFault importer written root NotFound
-    None => match notImportableFile importer (root :: roots) written
-      None => LoadMsg "unknown module: \{written}"
-      Some file =>
-        LoadNotImportable
-          (notImportableMessage written file)
-          importer
-          (importSiteOf importer written)
+  if inDependency graph root then
+    packageImportFault importer written root NotFound
+  else match notImportableFile importer (root :: roots) written
+    None => LoadMsg "unknown module: \{written}"
+    Some file =>
+      LoadNotImportable
+        (notImportableMessage written file)
+        importer
+        (importSiteOf importer written)
 missingImport _ _ importer written root target =
   packageImportFault importer written root target
 
@@ -2057,7 +2161,7 @@ walkFromEntry : (String -> String -> Result ParseError (List Decl)) ->
   (String -> Option String) ->
   String ->
   List String ->
-  <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
+  <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
 walkFromEntry parseFn read entry roots = match packageGraphOf entry roots
   Err errs => Err (LoadPackages errs (packageNotes entry errs))
   Ok graph =>
@@ -2078,7 +2182,9 @@ walkFromEntry parseFn read entry roots = match packageGraphOf entry roots
         homeRoot = root,
       }
       _ => EdgeMissing spelled "" target
-    visitModF parseFn read scope graph roots [] [] [] "" edge
+    map
+      ((seen, acc) => (seen, acc, overrideNotesOf graph))
+      (visitModF parseFn read scope graph roots [] [] [] "" edge)
 
 -- The faults of the packages of the load of [entry] over [roots], as that load
 -- reports them, or `None` when they are valid.  A load whose entry is a copy
@@ -2091,13 +2197,18 @@ packageFaultsOf entry roots = match packageGraphOf entry roots
   Err errs => Some (LoadPackages errs (packageNotes entry errs))
 
 -- A walk's result as the loaders return it: the modules, with the source records
--- narrowed to them.
-finishLoad : Result LoadError (List ModuleId, List (String, String, List Decl)) ->
-  Result LoadError (List (String, String, List Decl))
-finishLoad (Ok (_, acc)) =
+-- narrowed to them, and the requirements the root manifest replaced.
+finishLoad : Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote) ->
+  Result LoadError (List (String, String, List Decl), List OverrideNote)
+finishLoad (Ok (_, acc, notes)) =
   let _ = settleLoad acc
-  Ok acc
+  Ok (acc, notes)
 finishLoad (Err e) = Err e
+
+-- A load's result without its notes: what every loader that prints none returns.
+withoutNotes : Result LoadError (List (String, String, List Decl), List OverrideNote) ->
+  Result LoadError (List (String, String, List Decl))
+withoutNotes = map fst
 
 -- Load a root file + transitive deps, dependency-first, with an unsaved-buffer
 -- override and FILE PATHS in the result, returning `(mod_id, file_path, prog)`
@@ -2111,7 +2222,9 @@ loadProgramFilesE : (String -> Option String) ->
   <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesE read entry roots =
   stageBump "load.plain"
-  finishLoad (walkFromEntry (_ src => parseResult src) read entry roots)
+  walkFromEntry (_ src => parseResult src) read entry roots
+    |> finishLoad
+    |> withoutNotes
 
 -- Like loadProgramFilesE but parses every module with `parseLocatedResult`, so the
 -- resulting decls carry REAL ELoc spans (B.10.2b) — the LSP project path uses
@@ -2123,6 +2236,16 @@ loadProgramFilesLocatedE : (String -> Option String) ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesLocatedE read entry roots =
+  withoutNotes (loadProgramFilesLocatedNotesE read entry roots)
+
+-- `loadProgramFilesLocatedE` also handing back the requirements the root
+-- manifest replaced, for a surface that prints them.
+export
+loadProgramFilesLocatedNotesE : (String -> Option String) ->
+  String ->
+  List String ->
+  <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
+loadProgramFilesLocatedNotesE read entry roots =
   stageBump "load.located"
   finishLoad (walkFromEntry (_ src => parseLocatedResult src) read entry roots)
 
@@ -2180,11 +2303,11 @@ retainedEntries old (src :: rest) = match omLookup src old
 -- `finishLoad` for a walk that parsed through the memo: the memo narrows to the
 -- sources the returned modules were parsed from.
 finishCachedLoad : Ref (OrdMap (List Decl)) ->
-  Result LoadError (List ModuleId, List (String, String, List Decl)) ->
-  Result LoadError (List (String, String, List Decl))
-finishCachedLoad parseCacheRef (Ok (_, acc)) =
+  Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote) ->
+  Result LoadError (List (String, String, List Decl), List OverrideNote)
+finishCachedLoad parseCacheRef (Ok (_, acc, notes)) =
   retainParsed parseCacheRef (settleLoad acc)
-  Ok acc
+  Ok (acc, notes)
 finishCachedLoad _ (Err e) = Err e
 
 export
@@ -2205,6 +2328,18 @@ loadProgramFilesLocatedCachedE : Ref (OrdMap (List Decl)) ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesLocatedCachedE parseCacheRef read entry roots =
+  withoutNotes
+    (loadProgramFilesLocatedCachedNotesE parseCacheRef read entry roots)
+
+-- `loadProgramFilesLocatedCachedE` also handing back the requirements the root
+-- manifest replaced.
+export
+loadProgramFilesLocatedCachedNotesE : Ref (OrdMap (List Decl)) ->
+  (String -> Option String) ->
+  String ->
+  List String ->
+  <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
+loadProgramFilesLocatedCachedNotesE parseCacheRef read entry roots =
   stageBump "load.cached"
   finishCachedLoad
     parseCacheRef
@@ -2221,6 +2356,19 @@ loadProgramFilesLocatedCachedSourcesE : Ref (OrdMap (List Decl)) ->
   List String ->
   <IO> (Result LoadError (List (String, String, List Decl)), OrdMap String)
 loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
+  let (result, sources) =
+    loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots
+  (withoutNotes result, sources)
+
+-- `loadProgramFilesLocatedCachedSourcesE` also handing back the requirements
+-- the root manifest replaced.
+export
+loadProgramFilesLocatedCachedSourcesNotesE : Ref (OrdMap (List Decl)) ->
+  (String -> Option String) ->
+  String ->
+  List String ->
+  <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), OrdMap String)
+loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
   let sources = Ref omEmpty
   let parse =
     path src =>

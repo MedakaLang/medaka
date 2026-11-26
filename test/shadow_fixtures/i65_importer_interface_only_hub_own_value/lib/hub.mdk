@@ -1,0 +1,4 @@
+export import lib.c.{Pick}
+
+export pick2 : Int -> Int
+pick2 n = n

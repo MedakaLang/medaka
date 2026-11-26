@@ -10,9 +10,12 @@
 import test.{expectEach, expectEqual}
 import driver.package_graph.{
   DepLine(..),
+  DepSource(..),
   Facts(..),
+  FormFault(..),
   ImportTarget(..),
   LineFact(..),
+  OnDisk(..),
   PackageCtx(..),
   PackageError(..),
   PackageGraph,
@@ -23,6 +26,8 @@ import driver.package_graph.{
   decide,
   declaredContext,
   depLinesOf,
+  gitCacheEntry,
+  guessesName,
   packageNameOf,
   resolveImport,
   rootName,
@@ -30,6 +35,7 @@ import driver.package_graph.{
   shadowedBy,
 }
 import list.{get, take}
+import string as Str
 import string.{lines}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
 import support.util.{reverseL, sortUniqS}
@@ -38,7 +44,301 @@ import support.util.{reverseL, sortUniqS}
 
 -- (name, path, line) of each dependency line of [src].
 scanned : String -> List (String, String, Int)
-scanned src = map (l => (l.dlName, l.dlPath, l.dlLine)) (depLinesOf "r" src)
+scanned src =
+  map (l => (l.dlName, l.dlPath, l.dlLine)) (depLinesOf (Some "/c/pkg") "r" src)
+
+-- (source, directory) of the one dependency line `x = [value]`.
+sourceOfValue : String -> List (DepSource, String)
+sourceOfValue value =
+  map
+    (l => (l.dlSource, l.dlRoot))
+    (depLinesOf (Some "/c/pkg") "r" "[dependencies]\nx = \{value}\n")
+
+sha : String
+sha = "3f2a9c1e5b7d00112233445566778899aabbccdd"
+
+test "a dependency value is a quoted path or a git source with a full commit" = expectEach
+  [
+    ("path", expectEqual [(PathSource, "r/../x")] (sourceOfValue "\"../x\"")),
+    (
+      "git",
+      expectEqual
+        [
+          (
+            GitSource "https://h.invalid/o/json5.git" sha,
+            "/c/pkg/json5/\{sha}",
+          ),
+        ]
+        (sourceOfValue "\"git+https://h.invalid/o/json5.git#\{sha}\""),
+    ),
+    (
+      "inline table",
+      expectEqual
+        [BadSource NotAString]
+        (map fst (sourceOfValue "{ git = \"https://h.invalid/o/j\" }")),
+    ),
+    (
+      "tag",
+      expectEqual
+        [BadSource (NotACommit "v1.2.0")]
+        (map fst (sourceOfValue "\"git+https://h.invalid/o/j#v1.2.0\"")),
+    ),
+    (
+      "short",
+      expectEqual
+        [BadSource (NotACommit "3f2a9c1")]
+        (map fst (sourceOfValue "\"git+https://h.invalid/o/j#3f2a9c1\"")),
+    ),
+    (
+      "upper case",
+      expectEqual
+        [BadSource (NotACommit (Str.toUpper sha))]
+        (map
+          fst
+          (sourceOfValue "\"git+https://h.invalid/o/j#\{Str.toUpper sha}\"")),
+    ),
+    (
+      "no commit",
+      expectEqual
+        [BadSource (NotACommit "")]
+        (map fst (sourceOfValue "\"git+https://h.invalid/o/j\"")),
+    ),
+    (
+      "transport",
+      expectEqual
+        [BadSource (TransportNotAllowed "ext::sh -c x")]
+        (map fst (sourceOfValue "\"git+ext::sh -c x#\{sha}\"")),
+    ),
+    (
+      "dotted name",
+      expectEqual
+        [BadSource DottedName]
+        (map
+          (l => l.dlSource)
+          (depLinesOf None "r" "[dependencies]\na.b = \"../gamma\"\n")),
+    ),
+    (
+      "no cache directory",
+      expectEqual
+        ["r/git+file:///r/j#\{sha}"]
+        (map
+          (l => l.dlRoot)
+          (depLinesOf
+            None
+            "r"
+            "[dependencies]\nj = \"git+file:///r/j#\{sha}\"\n")),
+    ),
+  ]
+
+test "a cache entry is named from the repository's last segment and never leaves the cache" = expectEach
+  [
+    (
+      "trailing slash and .git",
+      expectEqual
+        "/c/pkg/json5/\{sha}"
+        (gitCacheEntry "/c/pkg" "https://h.invalid/o/json5.git/" sha),
+    ),
+    (
+      "unsafe characters",
+      expectEqual
+        "/c/pkg/a_b_c/\{sha}"
+        (gitCacheEntry "/c/pkg" "ssh://h.invalid/o/a b%c" sha),
+    ),
+    (
+      "dots",
+      expectEqual
+        "/c/pkg/_../\{sha}"
+        (gitCacheEntry "/c/pkg" "file:///r/.." sha),
+    ),
+    (
+      "no path",
+      expectEqual "/c/pkg/file_/\{sha}" (gitCacheEntry "/c/pkg" "file:///" sha),
+    ),
+    (
+      "a working copy's .git",
+      expectEqual
+        "/c/pkg/json5/\{sha}"
+        (gitCacheEntry "/c/pkg" "file:///r/json5/.git/" sha),
+    ),
+    (
+      ".git under the root",
+      expectEqual
+        "/c/pkg/file_/\{sha}"
+        (gitCacheEntry "/c/pkg" "file:///.git" sha),
+    ),
+  ]
+
+-- (name, source, line) of each dependency line of the manifest text [src].
+formsOf : String -> List (String, DepSource, Int)
+formsOf src =
+  map
+    (l => (l.dlName, l.dlSource, l.dlLine))
+    (depLinesOf (Some "/c/pkg") "r" src)
+
+test "a dependency line the reader cannot mean is a fault at its line" = expectEach
+  [
+    (
+      "quoted key",
+      expectEqual
+        [("json5", BadSource (QuotedName "\"json5\""), 2)]
+        (formsOf "[dependencies]\n\"json5\" = \"../json5\"\n"),
+    ),
+    (
+      "literal quoted key",
+      expectEqual
+        [("json5", BadSource (QuotedName "'json5'"), 2)]
+        (formsOf "[dependencies]\n'json5' = \"../json5\"\n"),
+    ),
+    (
+      "table header",
+      expectEqual
+        [("json5", BadSource TableHeader, 1)]
+        (formsOf "[dependencies.json5]\npath = \"../json5\"\n"),
+    ),
+    (
+      "table header with spaces",
+      expectEqual
+        [("json5", BadSource TableHeader, 2)]
+        (formsOf "[dependencies]\n[ dependencies . json5 ]\ngit = \"x\"\n"),
+    ),
+    (
+      "no equals sign",
+      expectEqual
+        [
+          ("json5 \"../json5\"", BadSource NoEquals, 2),
+          ("json5: \"../json5\"", BadSource NoEquals, 3),
+        ]
+        (formsOf "[dependencies]\njson5 \"../json5\"\njson5: \"../json5\"\n"),
+    ),
+    (
+      "not an identifier",
+      expectEqual
+        [
+          ("json-5", BadSource NotAName, 2),
+          ("5json", BadSource NotAName, 3),
+          ("_", BadSource NotAName, 4),
+          ("", BadSource NotAName, 5),
+        ]
+        (formsOf
+          "[dependencies]\njson-5 = \"../a\"\n5json = \"../b\"\n_ = \"../c\"\n= \"../d\"\n"),
+    ),
+    (
+      "top-level key",
+      expectEqual
+        [
+          ("json5", BadSource OtherSpelling, 1),
+          ("dependencies", BadSource OtherSpelling, 2),
+        ]
+        (formsOf
+          "dependencies . json5 = \"../json5\"\ndependencies = { json5 = \"../json5\" }\n[package]\nname = \"p\"\n"),
+    ),
+    (
+      "array of tables and quoted header",
+      expectEqual
+        [
+          ("dependencies", BadSource OtherSpelling, 2),
+          ("dependencies", BadSource OtherSpelling, 4),
+        ]
+        (formsOf
+          "[package]\n[[dependencies]]\njson5 = \"../json5\"\n['dependencies']\n"),
+    ),
+    (
+      "not the dependencies",
+      expectEqual
+        []
+        (formsOf
+          "dependencies_note = \"x\"\n[package]\ndependencies = \"x\"\n[[dependencies_x]]\n[dependenciesx]\nk = \"v\"\n"),
+    ),
+    (
+      "identifiers",
+      expectEqual
+        [
+          ("Json5", PathSource, 2),
+          ("_json5", PathSource, 3),
+          ("json5'", PathSource, 4),
+        ]
+        (formsOf
+          "[dependencies]\nJson5 = \"../a\"\n_json5 = \"../b\"\njson5' = \"../c\"\n"),
+    ),
+  ]
+
+test "a quoted spelling of the dependencies is a fault at its line" = expectEach
+  [
+    (
+      "quoted top-level table",
+      expectEqual
+        [("dependencies", BadSource OtherSpelling, 1)]
+        (formsOf "\"dependencies\" = { json5 = \"../json5\" }\n"),
+    ),
+    (
+      "quoted top-level key",
+      expectEqual
+        [("json5", BadSource OtherSpelling, 1)]
+        (formsOf "\"dependencies\".json5 = \"../json5\"\n"),
+    ),
+    (
+      "quoted array of tables",
+      expectEqual
+        [("dependencies", BadSource OtherSpelling, 1)]
+        (formsOf "[[\"dependencies\"]]\njson5 = \"../json5\"\n"),
+    ),
+    (
+      "quoted table header",
+      expectEqual
+        [("json5", BadSource TableHeader, 1)]
+        (formsOf "[\"dependencies\".json5]\npath = \"../json5\"\n"),
+    ),
+    (
+      "literal quoted table header with spaces",
+      expectEqual
+        [("json5", BadSource TableHeader, 1)]
+        (formsOf "[ 'dependencies' . 'json5' ]\npath = \"../json5\"\n"),
+    ),
+    (
+      "a quoted key of another section",
+      expectEqual
+        []
+        (formsOf "[package]\n\"dependencies\" = \"x\"\ndependencies = \"y\"\n"),
+    ),
+  ]
+
+test "a line with an empty key or no equals sign guesses no name" =
+  expectEqual
+    [True, True, False]
+    (map
+      guessesName
+      (depLinesOf
+        None
+        "r"
+        "[dependencies]\n = \"../a\"\nno equals\njson-5 = \"../b\"\n"))
+
+test "a byte order mark before the first line is not part of it" = expectEach [
+  (
+    "section header",
+    expectEqual
+      [("json5", "../json5", 2)]
+      (scanned "﻿[dependencies]\njson5 = \"../json5\"\n"),
+  ),
+  (
+    "top-level key",
+    expectEqual
+      [("json5", BadSource OtherSpelling, 1)]
+      (formsOf "﻿dependencies.json5 = \"../json5\"\n"),
+  ),
+]
+
+test "a section header may have spaces inside its brackets" = expectEach [
+  (
+    "dependencies",
+    expectEqual
+      [("json5", "../json5", 2)]
+      (scanned "[ dependencies ]\njson5 = \"../json5\"\n"),
+  ),
+  (
+    "another section",
+    expectEqual [] (scanned "[ dependenciesx ]\njson5 = \"../json5\"\n"),
+  ),
+]
 
 test "a comment after a dependency value is not part of its path" =
   expectEqual
@@ -65,10 +365,11 @@ test "a form feed on the key side is trimmed like any ASCII whitespace" =
         dlLine = 2,
         dlName = "dep",
         dlPath = "../dep",
+        dlSource = PathSource,
         dlRoot = "r/../dep",
       },
     ]
-    (depLinesOf "r" "[dependencies]\ndep\u{0c}= \"../dep\"\n")
+    (depLinesOf None "r" "[dependencies]\ndep\u{0c}= \"../dep\"\n")
 
 -- The package name of a manifest's text.
 named : String -> Option String
@@ -168,8 +469,13 @@ packages = ["/r", "/p1", "/p2", "/p3"]
 names : List String
 names = ["a", "b", "c"]
 
+-- `/p4` does not exist; `/g1` and `/g2` are git lines' cache entries, which
+-- declare nothing, fetched or not as the tree says.
 targets : List String
-targets = ["/p1", "/p2", "/p3", "/p4"]
+targets = ["/p1", "/p2", "/p3", "/p4", "/g1", "/g2"]
+
+isGitTarget : String -> Bool
+isGitTarget dir = Str.startsWith "/g" dir
 
 pick : List String -> Int -> String
 pick xs n =
@@ -194,40 +500,54 @@ requirement : Indices -> Requirement
 requirement i =
   req (pick packages i.ixFrom) (pick names i.ixName) (pick targets i.ixDir)
 
+-- The tree of [reqs], no git entry fetched.
 factsOf : List Requirement -> Facts
-factsOf reqs = Facts {
+factsOf reqs = factsFetched False reqs
+
+-- The tree of [reqs], every git entry fetched when [fetched].
+factsFetched : Bool -> List Requirement -> Facts
+factsFetched fetched reqs = Facts {
   fRoots = ["/r", "/stdlib"],
   fStdlib = Some "/stdlib",
   fCanon = omInsert "/stdlib" "/stdlib" (omInsert "/r" "/r" omEmpty),
   fRootCanon = "/r",
-  fPackages = packageFacts reqs packages omEmpty,
+  fCachePkg = Some "/cache/pkg",
+  fPackages = packageFacts fetched reqs packages,
 }
 
-packageFacts : List Requirement ->
-  List String ->
-  OrdMap (List LineFact) ->
-  OrdMap (List LineFact)
-packageFacts _ [] m = m
-packageFacts reqs (p :: ps) m =
-  let lines = numbered p 1 (filter (rq => rq.rqFrom == p) reqs)
-  packageFacts reqs ps (omInsert p lines m)
+-- The lines of each of the packages [ps], from [reqs].
+packageFacts : Bool -> List Requirement -> List String -> OrdMap (List LineFact)
+packageFacts fetched reqs ps =
+  fold
+    (acc p =>
+      omInsert p (numbered fetched p (filter (rq => rq.rqFrom == p) reqs)) acc)
+    omEmpty
+    ps
 
-numbered : String -> Int -> List Requirement -> List LineFact
-numbered _ _ [] = []
-numbered p i (rq :: rest) =
+numbered : Bool -> String -> List Requirement -> List LineFact
+numbered fetched p reqs = go 1 reqs
+  where
+    go _ [] = []
+    go i (rq :: rest) = lineFactOf fetched p i rq :: go (i + 1) rest
+
+lineFactOf : Bool -> String -> Int -> Requirement -> LineFact
+lineFactOf fetched p i rq =
+  let git = isGitTarget rq.rqDir
+  let exists = if git then fetched else rq.rqDir /= "/p4"
   LineFact {
-      lfLine = DepLine {
-        dlManifest = "\{p}/medaka.toml",
-        dlLine = i,
-        dlName = rq.rqName,
-        dlPath = rq.rqDir,
-        dlRoot = rq.rqDir,
-      },
-      lfCanon = rq.rqDir,
-      lfExists = rq.rqDir /= "/p4",
-      lfShadows = None,
-    }
-    :: numbered p (i + 1) rest
+    lfLine = DepLine {
+      dlManifest = "\{p}/medaka.toml",
+      dlLine = i,
+      dlName = rq.rqName,
+      dlPath = rq.rqDir,
+      dlSource = if git then GitSource "file:///repo" rq.rqDir else PathSource,
+      dlRoot = rq.rqDir,
+    },
+    lfCanon = rq.rqDir,
+    lfPlaced = git || exists,
+    lfOnDisk = if exists then ADirectory else Absent,
+    lfShadows = None,
+  }
 
 -- The verdict as a set of faults, line numbers left out: "ok", or one entry per
 -- fault naming the name and the directories it concerns.
@@ -241,6 +561,28 @@ faultKey (TwoRoots a b) = "two \{a.dlName} \{a.dlRoot} \{b.dlRoot}"
 faultKey (ShadowingName l what) =
   "shadow \{l.dlManifest} \{l.dlName} \{what.shPath}"
 faultKey (MissingDirectory l) = "missing \{l.dlManifest} \{l.dlName}"
+faultKey (NotADirectory l) = "file \{l.dlManifest} \{l.dlName}"
+faultKey (BadForm l why) = "form \{l.dlManifest} \{l.dlName} \{debug why}"
+faultKey (NotFetched l) = "unfetched \{l.dlManifest} \{l.dlName}"
+faultKey (NoCacheDirectory l) = "nocache \{l.dlManifest} \{l.dlName}"
+faultKey (LeavesEntry l entry) = "leaves \{l.dlManifest} \{l.dlName} \{entry}"
+
+-- The faults of [facts] other than not-fetched ones, as `verdict` keys them.
+faultsBesidesFetch : Facts -> List String
+faultsBesidesFetch facts = match decide facts
+  Ok _ => []
+  Err errs =>
+    errs
+      |> map faultKey
+      |> sortUniqS
+      |> filter (k => not (Str.startsWith "unfetched " k))
+
+-- Fetching changes only whether a git line is reported not fetched: a two-roots
+-- fault between commits is found before either is fetched.
+prop "a git line's identity does not depend on whether its entry is fetched" (raw : List Indices) =
+  let reqs = map requirement raw
+  faultsBesidesFetch (factsFetched False reqs)
+    == faultsBesidesFetch (factsFetched True reqs)
 
 -- Every package's declared names, each with the directory it means.
 meanings : PackageGraph -> List String
@@ -303,7 +645,8 @@ rootFault : PackageError -> Bool
 rootFault (TwoRoots a b) =
   a.dlManifest == "/r/medaka.toml" && b.dlManifest == "/r/medaka.toml"
 rootFault (MissingDirectory l) = l.dlManifest == "/r/medaka.toml"
-rootFault (ShadowingName _ _) = False
+rootFault (NotFetched l) = l.dlManifest == "/r/medaka.toml"
+rootFault _ = False
 
 test "the entry manifest's choice replaces a dependency's requirement" =
   let reqs = [req "/r" "a" "/p1", req "/r" "g" "/p3", req "/p1" "g" "/p2"]
@@ -319,6 +662,14 @@ test "the entry manifest's choice replaces a dependency's requirement" =
     ]
     Err errs => expectEqual [] errs
 
+test "a file where a git line's cache entry belongs is not a directory" =
+  let empty = factsOf []
+  let entry =
+    { lineFactOf False "/r" 1 (req "/r" "a" "/g1") | lfOnDisk = AFile }
+  expectEqual
+    ["file /r/medaka.toml a"]
+    (verdict { empty | fPackages = omInsert "/r" [entry] empty.fPackages })
+
 test "two dependencies requiring one name at two directories are rejected" =
   let reqs = [
     req "/r" "a" "/p1",
@@ -333,3 +684,43 @@ test "a name is known by the nearest manifest's name for its directory" =
   match decide (factsOf reqs)
     Ok g => expectEqual (Some "near") (rootName g "/p2")
     Err errs => expectEqual [] errs
+
+-- ── a package in a cache entry ───────────────────────────────────────────────
+
+-- The tree of [reqs] over the packages [pkgs], every directory present.
+treeOver : List String -> List Requirement -> Facts
+treeOver pkgs reqs =
+  { factsFetched True reqs | fPackages = packageFacts True reqs pkgs }
+
+-- `/r` names the entry by a plain path, as a native probe's scratch manifest
+-- does: the entry's own path lines are judged by where the package lies.
+test "a path line of a package in a cache entry stays inside the entry" =
+  let entry = "/cache/pkg/j/\{sha}"
+  let over reqs = verdict (treeOver ["/r", entry] reqs)
+  expectEach [
+    (
+      "inside",
+      expectEqual
+        ["ok"]
+        (over [req "/r" "j" entry, req entry "k" "\{entry}/vendor/k"]),
+    ),
+    (
+      "outside",
+      expectEqual
+        ["leaves \{entry}/medaka.toml k \{entry}"]
+        (over [req "/r" "j" entry, req entry "k" "/p1"]),
+    ),
+    (
+      "a sibling entry",
+      expectEqual
+        ["leaves \{entry}/medaka.toml k \{entry}"]
+        (over [req "/r" "j" entry, req entry "k" "/cache/pkg/j/other"]),
+    ),
+    (
+      "outside the cache",
+      expectEqual
+        ["ok"]
+        (verdict
+          (treeOver ["/r", "/p1"] [req "/r" "j" "/p1", req "/p1" "k" "/p2"])),
+    ),
+  ]

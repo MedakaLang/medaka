@@ -103,6 +103,20 @@ accepts entry label pinned = Row {
   diag = "",
 }
 
+-- A cell every verb rejects with a located diagnostic naming `diag`; no value
+-- is pinned.
+rejects : String -> String -> String -> Row
+rejects entry label diag = Row {
+  entry = entry,
+  label = label,
+  expCheck = "REJECT",
+  expRun = "REJECT",
+  expBuild = "REJECT",
+  mode = NoValue,
+  pinned = "",
+  diag = diag,
+}
+
 table : List Row
 table = [
   Row {
@@ -555,6 +569,154 @@ table = [
     "i44_importer_explicit_method_over_wildcard_standalone/main.mdk"
     "L2 rung 3 over rung 4: `import ifc.{size}` binds the method; the wildcard's standalone `size` is not it, so 3 then the Int impl's 30"
     "3\n30\n",
+  rejects
+    "i45_importer_two_decls_two_hops/main.mdk"
+    "L3: a hub of two distinct declarations of `foo`, re-exported whole by a second hub, is a located ambiguity at the occurrence on every verb, as at one hop"
+    "ambiguous occurrence",
+  accepts
+    "i46_importer_method_by_name_through_hub/main.mdk"
+    "L2 rung 3, L5: `export import lib.c.{fst}` carries the method without its interface; the bare `fst` is that method, not the prelude's, so 555 twice"
+    "555\n[555]\n",
+  rejects
+    "i47_importer_two_decls_two_hops_swapped/main.mdk"
+    "L3: the i45 shape with the hub listing `lib.b` first is still a located ambiguity at the occurrence on every verb; the order of a hub's lines takes no part"
+    "ambiguous occurrence",
+  rejects
+    "i48_importer_two_decls_three_hops/main.mdk"
+    "L3: two distinct declarations of `foo` reached through three hops are a located ambiguity at the occurrence on every verb, as at one or two hops"
+    "ambiguous occurrence",
+  rejects
+    "i49_importer_two_decls_one_hop/main.mdk"
+    "L3: the control at one hop, two distinct declarations of `foo` through one hub are a located ambiguity at the occurrence on every verb"
+    "ambiguous occurrence",
+  rejects
+    "i50_importer_two_decls_meeting_at_importer/main.mdk"
+    "L3: each of two distinct declarations of `foo` reaches the importer through its own hubs and they meet there; a located ambiguity at the occurrence on every verb"
+    "ambiguous occurrence",
+  accepts
+    "i51_importer_one_decl_two_paths_one_binding/main.mdk"
+    "L3 sentence 4: one declaration reached by two paths, then a wildcard hop, is one binding, so `foo 1` is 2 on every verb"
+    "2\n",
+  accepts
+    "i52_importer_method_by_wildcard_through_hub/main.mdk"
+    "L2 rung 4, L5: the method `fst` reaches the importer through a wildcard over a hub that names it by name without its interface; 555 twice"
+    "555\n[555]\n",
+  accepts
+    "i53_importer_method_through_second_hub/main.mdk"
+    "L3, L5: the method `fst` reaches the importer through a second wildcard hop over the first; 555 twice"
+    "555\n[555]\n",
+  accepts
+    "i54_importer_method_imported_directly/main.mdk"
+    "L5: the control, the method imported directly from its declaring module; 555 twice"
+    "555\n[555]\n",
+  accepts
+    "i55_importer_method_with_interface_named/main.mdk"
+    "L5: the control, the hub names the interface as well as the method; 555 twice"
+    "555\n[555]\n",
+  accepts
+    "i56_importer_param_named_like_ambiguous_export/main.mdk"
+    "L2 rung 1, L3 last sentence: a parameter named `g`, like the two distinct declarations of `g` the hub re-exports, is a binder and no occurrence of the import, so `f 1` is 2"
+    "2\n",
+  rejects
+    "i57_importer_ambiguous_export_used/main.mdk"
+    "L3: the control; a real occurrence of `g` over a hub of two distinct declarations of it is a located ambiguity at the occurrence on every verb"
+    "ambiguous occurrence",
+  accepts
+    "i58_importer_ambiguous_export_never_used/main.mdk"
+    "L3 last sentence: the control; two distinct declarations of `g` over one hub are no ambiguity while `g` is never used"
+    "2\n",
+  accepts
+    "i59_importer_binders_named_like_ambiguous_export/main.mdk"
+    "L2 rung 1, L3 last sentence: a where, let, lambda, match-arm, guard and do binder named `g`, like the hub's two declarations, is no occurrence of the import"
+    "2\n3\n3\n[4, 5]\n5\n6\nSome 12\n",
+  accepts
+    "i60_importer_interface_only_hop_beside_value/main.mdk"
+    "L2 rung 4, L5: a hop that names only the interface `Pick` carries its method and not the hub's value `pick`, so the bare `pick 5` is the method's 1005"
+    "1005\n",
+  accepts
+    "i61_importer_interface_only_hop_beside_value_swapped/main.mdk"
+    "L2 rung 4, L5: the i60 shape with the hub listing the value's module first; the order of a hub's lines takes no part, so 1005"
+    "1005\n",
+  accepts
+    "i62_importer_interface_only_wildcard_one_hop/main.mdk"
+    "L2 rung 4, L5: a wildcard over a hub that names only the interface `Pick` binds its method, so the bare `pick 5` is 1005"
+    "1005\n",
+  accepts
+    "i63_importer_interface_only_explicit_method/main.mdk"
+    "L2 rung 3, L5: a hub that names only the interface `Pick` carries its method, so `import lib.hub.{pick}` binds it; 1005"
+    "1005\n",
+  accepts
+    "i64_importer_interface_only_second_hop/main.mdk"
+    "L2 rung 4, L5: a second wildcard hop over a hub that names only the interface `Pick` still carries its method; 1005"
+    "1005\n",
+  accepts
+    "i65_importer_interface_only_hub_own_value/main.mdk"
+    "L2 rung 4, L5: a hub that names only the interface `Pick` and declares its own value `pick2` carries both; 1005"
+    "1005\n",
+  accepts
+    "i66_importer_interface_only_qualified/main.mdk"
+    "L5: `H.pick` through an alias of a hub that names only the interface `Pick` is the one method declaration the hub carries; 1005"
+    "1005\n",
+  rejects
+    "i67_importer_qualified_two_decls_two_hops/main.mdk"
+    "L3: two distinct declarations of `foo` re-exported whole by a second hub stay two, so `H.foo` through an alias of it is rejected on every verb, as at one hop"
+    "ambiguous `foo` imported from",
+  rejects
+    "i68_importer_qualified_two_decls_two_hops_swapped/main.mdk"
+    "L3: the i67 shape with the first hub listing `lib.b` first; the order of a hub's lines takes no part, so `H.foo` is rejected on every verb"
+    "ambiguous `foo` imported from",
+  rejects
+    "i69_importer_qualified_two_decls_three_hops/main.mdk"
+    "L3: two distinct declarations of `foo` carried through three wildcard hops stay two, so `H.foo` is rejected on every verb"
+    "ambiguous `foo` imported from",
+  rejects
+    "i70_importer_qualified_two_decls_member_hop/main.mdk"
+    "L3: a third hub naming `foo` in a member list over a hub that carries two distinct declarations of it is rejected at that member on every verb"
+    "ambiguous `foo` imported from",
+  accepts
+    "i71_importer_qualified_one_decl_two_paths/main.mdk"
+    "L3 sentence 4: one declaration reached by two paths, then a wildcard hop, is one binding, so `H.foo 1` is 2 on every verb"
+    "2\n",
+  accepts
+    "i72_importer_hub_own_value_settles_two_hops/main.mdk"
+    "L2 rung 2, L3: a hub that declares `foo` and re-exports two other declarations of it is settled by its own (T-AMBIGUOUS-REEXPORT), so through a second hub `foo` is 9 on every verb"
+    "9\n",
+  accepts
+    "i73_importer_hub_own_value_settles_written_first/main.mdk"
+    "L1, L3: the i72 shape with the hub's own `foo` written before its `export import`; the order of a hub's lines takes no part, so 9"
+    "9\n",
+  accepts
+    "i74_importer_hub_own_value_settles_one_hop/main.mdk"
+    "L2 rung 2, L3: the i72 shape imported from the declaring hub itself; its own declaration settles `foo` at every hop, so 9"
+    "9\n",
+  accepts
+    "i75_importer_hub_own_value_settles_carried_method/main.mdk"
+    "L2 rung 2, L3, L5: a hub that declares the value `pick` and re-exports an interface whose method is `pick` is settled by its own value, so `pick 5` is 12 on every verb"
+    "12\n",
+  accepts
+    "i76_importer_hub_own_method_settles_carried_value/main.mdk"
+    "L2 rung 2, L3, L5: a hub that declares the method `pick` and re-exports a value `pick` is settled by its own method, so `pick 5` is 1005 on every verb"
+    "1005\n",
+  rejects
+    "i77_importer_hub_without_own_two_decls_one_hop/main.mdk"
+    "L3: the control; a hub that declares only `bar` keeps the two declarations of `foo` it re-exports, so `foo` is a located ambiguity at the occurrence on every verb"
+    "ambiguous occurrence",
+  rejects
+    "i78_importer_hub_without_own_two_decls_two_hops/main.mdk"
+    "L3: the i77 control through a second hub; the two declarations of `foo` stay two, so a located ambiguity at the occurrence on every verb"
+    "ambiguous occurrence",
+  rejects
+    "i79_importer_hub_own_method_beside_carried_method/main.mdk"
+    "L3: two methods of one spelling are two declarations; a hub's own method `pick` does not hide the method it re-exports, because dispatch is by type, so the occurrence is a located ambiguity on every verb"
+    "ambiguous occurrence",
+  rejects
+    "i80_importer_hub_own_method_beside_carried_method_written_first/main.mdk"
+    "L1, L3: the i79 shape with the hub's own interface written before its `export import`; the order of a hub's lines takes no part, so a located ambiguity at the occurrence on every verb"
+    "ambiguous occurrence",
+  accepts
+    "i81_importer_hub_own_method_beside_carried_value_one_hop/main.mdk"
+    "L2 rung 2, L3, L5: the control; a hub's own method settles a re-exported value of the same spelling, so `pick 5` is the method's 1005 on every verb"
+    "1005\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =

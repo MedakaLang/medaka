@@ -1,5 +1,5 @@
 # META
-source_lines=2953
+source_lines=2979
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls: declaration analysis above the written-type layer: building `DataEnv` and `DeclEnvs`
@@ -257,10 +257,9 @@ declEnvAccOf : GraphCtx -> List DeclEnvModule -> DeclEnvAcc -> DeclEnvAcc
 declEnvAccOf _gctx [] a = a
 declEnvAccOf gctx (m :: rest) a =
   -- #1675: BOTH definer projections come out of ONE fold.  They are derived from
-  -- the same uncollapsed row list -- `deDefiners` keeps the first row per name,
-  -- `deAmbigValues` records the names where keeping the first was a CHOICE between
-  -- two definitions -- so computing them apart would walk `modulePubDefiners` twice
-  -- and let the two disagree.
+  -- the same row list -- `deDefiners` keeps every distinct declaration per name,
+  -- `deAmbigValues` records the names that carry two of them -- so computing them
+  -- apart would walk `modulePubDefiners` twice and let the two disagree.
   let definers = declEnvDefinerIndex a.daDefiners a.daAmbig [m]
   declEnvAccOf gctx rest DeclEnvAcc {
     daOrdIndex = declEnvOrdIndex a.daOrdIndex [m],
@@ -2685,15 +2684,40 @@ declEnvDefinerIndex : OrdMap (List (String, (String, String))) ->
 declEnvDefinerIndex acc amb [] = (acc, amb)
 declEnvDefinerIndex acc amb (m :: rest) =
   let rows = modulePubDefiners acc m.demId m.demDecls
+  let grouped = groupDefinerPairs omEmpty rows
   declEnvDefinerIndex
-    (omInsert m.demId (firstRowPerName omEmpty rows) acc)
-    (omInsert m.demId (ambiguousExportRows m.demId rows) amb)
+    (omInsert m.demId (settledDefinerRows m.demId grouped rows) acc)
+    (omInsert m.demId (ambiguousExportRows m.demId grouped) amb)
     rest
 
+-- A module's table: every DISTINCT declaration each name carries, names in
+-- first-occurrence order, each name's declarations in first-occurrence order.  So the
+-- first row per name is the one a first-match reader always read, and a name with two
+-- declarations keeps both, which the next hop's `ambiguousExportRows` has to see: a
+-- wildcard hop copies this table, and a table holding one row per name made two
+-- declarations one at the second hop.  Duplicates go, which keeps a branching
+-- wildcard DAG from making the table Fibonacci-sized: each module re-exporting its two
+-- predecessors would otherwise carry |rows(k-1)| + |rows(k-2)| rows, while the distinct
+-- declarations are only the handful the graph declares.
+settledDefinerRows : String ->
+  OrdMap (List (String, String)) ->
+  List (String, (String, String)) ->
+  List (String, (String, String))
+settledDefinerRows mid grouped rows =
+  flatMap
+    (r =>
+      map (p => (fst r, p)) (settledPairs mid (definerPairsOf (fst r) grouped)))
+    (firstRowPerName omEmpty rows)
+
+-- A module's own declaration settles its name (see `ambiguousExportRows`), so what it
+-- carries under that name is not part of its surface.
+settledPairs : String -> List (String, String) -> List (String, String)
+settledPairs mid pairs = match filterList (p => fst p == mid) pairs
+  [] => pairs
+  own => own
+
 -- ── #1675: which of a module's exported VALUE names have more than one denotation ──
--- `firstRowPerName` above keeps the first row per name, and for a module's OWN
--- declarations plus a single re-export that is a projection, not a choice.  For a
--- re-export HUB — `export import lib.pa.{g}` and `export import lib.pb.{g}` in one
+-- For a re-export HUB — `export import lib.pa.{g}` and `export import lib.pb.{g}` in one
 -- module — the two rows name two DIFFERENT definitions, and keeping the first is a
 -- silent verdict decided by the order of two `export import` lines.  This records
 -- exactly those names so an IMPORTER of the hub can reject them (`reportAmbiguousImport`);
@@ -2712,16 +2736,14 @@ declEnvDefinerIndex acc amb (m :: rest) =
 -- value shadow) already decide it that way, and a hub that both declares `g` and
 -- re-exports someone else's `g` must keep meaning its own.
 --
--- Grouped through an `OrdMap` rather than a per-name rescan: `rows` is the UNCOLLAPSED
--- list, which for a wildcard re-export is the whole of its dependency's export table,
--- and RUN-XMOD-066 records what a quadratic over that costs on
+-- Grouped through an `OrdMap` rather than a per-name rescan: the grouped rows are the
+-- UNCOLLAPSED list, which for a wildcard re-export is the whole of its dependency's
+-- export table, and RUN-XMOD-066 records what a quadratic over that costs on
 -- `diff_compiler_perf_scaling.sh`'s 400-module `modules` chain.
 ambiguousExportRows : String ->
-  List (String, (String, String)) ->
+  OrdMap (List (String, String)) ->
   List (String, List String)
-ambiguousExportRows mid rows =
-  let grouped = groupDefinerPairs omEmpty rows
-  ambigRowsOf mid grouped (omKeys grouped)
+ambiguousExportRows mid grouped = ambigRowsOf mid grouped (omKeys grouped)
 
 groupDefinerPairs : OrdMap (List (String, String)) ->
   List (String, (String, String)) ->
@@ -2756,17 +2778,12 @@ definerPairsOf n grouped = match omLookup n grouped
   Some ps => ps
   None => []
 
--- keep the FIRST row per local spelling and drop the rest.  This is not a shortcut, it is
--- what every reader of these rows already does: `resolveMemberRows` takes `lookupAssoc`'s
--- first hit, `importDefinersOf` drops a wildcard row whose name is already spoken for, and
--- the three refs the rows land in are read first-match.  So collapsing here is
--- observationally identical AND it is what keeps the TABLE from being exponential: a
--- wildcard re-export takes its dependency's rows WHOLESALE (`importFormRows`' `None` arm),
--- so a module re-exporting two predecessors carries |rows(k-1)| + |rows(k-2)| — Fibonacci
--- in chain depth — even though the DISTINCT names are only ever the handful the graph
--- actually declares.  Measured on the round-3 breaker's own branching corpus (F4, K=26,
--- `check`, min of 3 interleaved rounds): 8.23 s without this line, 6.56 s with it, against
--- a 6.49 s base.
+-- The FIRST row per local spelling, in first-occurrence order: the row a first-match
+-- reader takes (`resolveMemberRows` takes `lookupAssoc`'s first hit, `importDefinersOf`
+-- drops a wildcard row whose name is already spoken for, and the three refs the rows
+-- land in are read first-match).  It orders the names of a table; it never stands for
+-- the table, which keeps every distinct declaration a name carries
+-- (`settledDefinerRows`).
 firstRowPerName : OrdMap Unit ->
   List (String, (String, String)) ->
   List (String, (String, String))
@@ -2827,8 +2844,17 @@ importerDefiners gctx importer depId =
 reexportDefinersOf : OrdMap (List (String, (String, String))) ->
   UsePath ->
   List (String, (String, String))
+-- The rows [path] re-exports.  A member list selects by name, so the source's rows are
+-- grouped per name first: naming `foo` carries every declaration `foo` has there, not
+-- its first.
 reexportDefinersOf before path =
-  importFormRows path (definersIn before (useModId path))
+  let rows = definersIn before (useModId path)
+  let grouped = groupDefinerPairs omEmpty rows
+  let byName =
+    map
+      (r => (fst r, definerPairsOf (fst r) grouped))
+      (firstRowPerName omEmpty rows)
+  flatMap (g => map (p => (fst g, p)) (snd g)) (importFormRows path byName)
 
 -- `declTopFnNames` restricted to the EXPORTED bindings — what a wildcard import can
 -- actually bind.  A private binding must not enter the definer map: it is unreachable
@@ -3378,9 +3404,13 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DFunDef false "declEnvReachSeed" ((PVar "mid")) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (ELit LUnit)) (EApp (EApp (EApp (EVar "omInsert") (ELit (LString ""))) (ELit LUnit)) (EApp (EApp (EApp (EVar "omInsert") (ELit (LString "core"))) (ELit LUnit)) (EVar "omEmpty")))))
 (DTypeSig false "declEnvDefinerIndex" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "DeclEnvModule")) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))))
 (DFunDef false "declEnvDefinerIndex" ((PVar "acc") (PVar "amb") (PList)) (ETuple (EVar "acc") (EVar "amb")))
-(DFunDef false "declEnvDefinerIndex" ((PVar "acc") (PVar "amb") (PCons (PVar "m") (PVar "rest"))) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "modulePubDefiners") (EVar "acc")) (EFieldAccess (EVar "m") "demId")) (EFieldAccess (EVar "m") "demDecls"))) (DoExpr (EApp (EApp (EApp (EVar "declEnvDefinerIndex") (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EVar "firstRowPerName") (EVar "omEmpty")) (EVar "rows"))) (EVar "acc"))) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EVar "ambiguousExportRows") (EFieldAccess (EVar "m") "demId")) (EVar "rows"))) (EVar "amb"))) (EVar "rest")))))
-(DTypeSig false "ambiguousExportRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "ambiguousExportRows" ((PVar "mid") (PVar "rows")) (EBlock (DoLet false false (PVar "grouped") (EApp (EApp (EVar "groupDefinerPairs") (EVar "omEmpty")) (EVar "rows"))) (DoExpr (EApp (EApp (EApp (EVar "ambigRowsOf") (EVar "mid")) (EVar "grouped")) (EApp (EVar "omKeys") (EVar "grouped"))))))
+(DFunDef false "declEnvDefinerIndex" ((PVar "acc") (PVar "amb") (PCons (PVar "m") (PVar "rest"))) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "modulePubDefiners") (EVar "acc")) (EFieldAccess (EVar "m") "demId")) (EFieldAccess (EVar "m") "demDecls"))) (DoLet false false (PVar "grouped") (EApp (EApp (EVar "groupDefinerPairs") (EVar "omEmpty")) (EVar "rows"))) (DoExpr (EApp (EApp (EApp (EVar "declEnvDefinerIndex") (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EApp (EVar "settledDefinerRows") (EFieldAccess (EVar "m") "demId")) (EVar "grouped")) (EVar "rows"))) (EVar "acc"))) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EVar "ambiguousExportRows") (EFieldAccess (EVar "m") "demId")) (EVar "grouped"))) (EVar "amb"))) (EVar "rest")))))
+(DTypeSig false "settledDefinerRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))))
+(DFunDef false "settledDefinerRows" ((PVar "mid") (PVar "grouped") (PVar "rows")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EApp (EVar "fst") (EVar "r")) (EVar "p")))) (EApp (EApp (EVar "settledPairs") (EVar "mid")) (EApp (EApp (EVar "definerPairsOf") (EApp (EVar "fst") (EVar "r"))) (EVar "grouped")))))) (EApp (EApp (EVar "firstRowPerName") (EVar "omEmpty")) (EVar "rows"))))
+(DTypeSig false "settledPairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "settledPairs" ((PVar "mid") (PVar "pairs")) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EBinOp "==" (EApp (EVar "fst") (EVar "p")) (EVar "mid")))) (EVar "pairs")) (arm (PList) () (EVar "pairs")) (arm (PVar "own") () (EVar "own"))))
+(DTypeSig false "ambiguousExportRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "ambiguousExportRows" ((PVar "mid") (PVar "grouped")) (EApp (EApp (EApp (EVar "ambigRowsOf") (EVar "mid")) (EVar "grouped")) (EApp (EVar "omKeys") (EVar "grouped"))))
 (DTypeSig false "groupDefinerPairs" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "groupDefinerPairs" ((PVar "acc") (PList)) (EVar "acc"))
 (DFunDef false "groupDefinerPairs" ((PVar "acc") (PCons (PTuple (PVar "n") (PVar "pair")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "acc")) (arm (PCon "None") () (EApp (EApp (EVar "groupDefinerPairs") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EListLit (EVar "pair"))) (EVar "acc"))) (EVar "rest"))) (arm (PCon "Some" (PVar "seen")) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "p")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "p")) (EApp (EVar "fst") (EVar "pair"))) (EBinOp "==" (EApp (EVar "snd") (EVar "p")) (EApp (EVar "snd") (EVar "pair")))))) (EVar "seen")) (EApp (EApp (EVar "groupDefinerPairs") (EVar "acc")) (EVar "rest")) (EApp (EApp (EVar "groupDefinerPairs") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "++" (EVar "seen") (EListLit (EVar "pair")))) (EVar "acc"))) (EVar "rest"))))))
@@ -3400,7 +3430,7 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DTypeSig true "importerDefiners" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "importerDefiners" ((PVar "gctx") (PVar "importer") (PVar "depId")) (EMatch (EApp (EApp (EApp (EVar "viewFor") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcSibling")) (EVar "importer")) (EVar "depId")) (arm (PCon "ExportedView") () (EApp (EApp (EVar "graphPubDefiners") (EVar "gctx")) (EVar "depId"))) (arm (PCon "FullView") () (EBlock (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value")) (DoExpr (EMatch (EApp (EVar "head") (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EBinOp "==" (EFieldAccess (EVar "m") "demId") (EVar "depId")))) (EFieldAccess (EVar "envs") "deModules"))) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EVar "firstRowPerName") (EVar "omEmpty")) (EApp (EApp (EApp (EApp (EVar "moduleDefinersUnder") (EVar "FullView")) (EFieldAccess (EVar "envs") "deDefiners")) (EVar "depId")) (EFieldAccess (EVar "m") "demDecls")))) (arm (PCon "None") () (EApp (EApp (EVar "graphPubDefiners") (EVar "gctx")) (EVar "depId")))))))))
 (DTypeSig false "reexportDefinersOf" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "reexportDefinersOf" ((PVar "before") (PVar "path")) (EApp (EApp (EVar "importFormRows") (EVar "path")) (EApp (EApp (EVar "definersIn") (EVar "before")) (EApp (EVar "useModId") (EVar "path")))))
+(DFunDef false "reexportDefinersOf" ((PVar "before") (PVar "path")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "definersIn") (EVar "before")) (EApp (EVar "useModId") (EVar "path")))) (DoLet false false (PVar "grouped") (EApp (EApp (EVar "groupDefinerPairs") (EVar "omEmpty")) (EVar "rows"))) (DoLet false false (PVar "byName") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EApp (EVar "fst") (EVar "r")) (EApp (EApp (EVar "definerPairsOf") (EApp (EVar "fst") (EVar "r"))) (EVar "grouped"))))) (EApp (EApp (EVar "firstRowPerName") (EVar "omEmpty")) (EVar "rows")))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "g")) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EApp (EVar "fst") (EVar "g")) (EVar "p")))) (EApp (EVar "snd") (EVar "g"))))) (EApp (EApp (EVar "importFormRows") (EVar "path")) (EVar "byName"))))))
 (DTypeSig false "pubTopFnNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "pubTopFnNames" ((PVar "decls")) (EApp (EApp (EVar "topFnNamesUnder") (EVar "ExportedView")) (EVar "decls")))
 (DTypeSig false "topFnNamesUnder" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -3840,9 +3870,13 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DFunDef false "declEnvReachSeed" ((PVar "mid")) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (ELit LUnit)) (EApp (EApp (EApp (EVar "omInsert") (ELit (LString ""))) (ELit LUnit)) (EApp (EApp (EApp (EVar "omInsert") (ELit (LString "core"))) (ELit LUnit)) (EVar "omEmpty")))))
 (DTypeSig false "declEnvDefinerIndex" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "DeclEnvModule")) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))))
 (DFunDef false "declEnvDefinerIndex" ((PVar "acc") (PVar "amb") (PList)) (ETuple (EVar "acc") (EVar "amb")))
-(DFunDef false "declEnvDefinerIndex" ((PVar "acc") (PVar "amb") (PCons (PVar "m") (PVar "rest"))) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "modulePubDefiners") (EVar "acc")) (EFieldAccess (EVar "m") "demId")) (EFieldAccess (EVar "m") "demDecls"))) (DoExpr (EApp (EApp (EApp (EVar "declEnvDefinerIndex") (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EVar "firstRowPerName") (EVar "omEmpty")) (EVar "rows"))) (EVar "acc"))) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EVar "ambiguousExportRows") (EFieldAccess (EVar "m") "demId")) (EVar "rows"))) (EVar "amb"))) (EVar "rest")))))
-(DTypeSig false "ambiguousExportRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "ambiguousExportRows" ((PVar "mid") (PVar "rows")) (EBlock (DoLet false false (PVar "grouped") (EApp (EApp (EVar "groupDefinerPairs") (EVar "omEmpty")) (EVar "rows"))) (DoExpr (EApp (EApp (EApp (EVar "ambigRowsOf") (EVar "mid")) (EVar "grouped")) (EApp (EVar "omKeys") (EVar "grouped"))))))
+(DFunDef false "declEnvDefinerIndex" ((PVar "acc") (PVar "amb") (PCons (PVar "m") (PVar "rest"))) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "modulePubDefiners") (EVar "acc")) (EFieldAccess (EVar "m") "demId")) (EFieldAccess (EVar "m") "demDecls"))) (DoLet false false (PVar "grouped") (EApp (EApp (EVar "groupDefinerPairs") (EVar "omEmpty")) (EVar "rows"))) (DoExpr (EApp (EApp (EApp (EVar "declEnvDefinerIndex") (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EApp (EVar "settledDefinerRows") (EFieldAccess (EVar "m") "demId")) (EVar "grouped")) (EVar "rows"))) (EVar "acc"))) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EVar "ambiguousExportRows") (EFieldAccess (EVar "m") "demId")) (EVar "grouped"))) (EVar "amb"))) (EVar "rest")))))
+(DTypeSig false "settledDefinerRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))))
+(DFunDef false "settledDefinerRows" ((PVar "mid") (PVar "grouped") (PVar "rows")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EApp (EVar "fst") (EVar "r")) (EVar "p")))) (EApp (EApp (EVar "settledPairs") (EVar "mid")) (EApp (EApp (EVar "definerPairsOf") (EApp (EVar "fst") (EVar "r"))) (EVar "grouped")))))) (EApp (EApp (EVar "firstRowPerName") (EVar "omEmpty")) (EVar "rows"))))
+(DTypeSig false "settledPairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "settledPairs" ((PVar "mid") (PVar "pairs")) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EBinOp "==" (EApp (EVar "fst") (EVar "p")) (EVar "mid")))) (EVar "pairs")) (arm (PList) () (EVar "pairs")) (arm (PVar "own") () (EVar "own"))))
+(DTypeSig false "ambiguousExportRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "ambiguousExportRows" ((PVar "mid") (PVar "grouped")) (EApp (EApp (EApp (EVar "ambigRowsOf") (EVar "mid")) (EVar "grouped")) (EApp (EVar "omKeys") (EVar "grouped"))))
 (DTypeSig false "groupDefinerPairs" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "groupDefinerPairs" ((PVar "acc") (PList)) (EVar "acc"))
 (DFunDef false "groupDefinerPairs" ((PVar "acc") (PCons (PTuple (PVar "n") (PVar "pair")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "acc")) (arm (PCon "None") () (EApp (EApp (EVar "groupDefinerPairs") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EListLit (EVar "pair"))) (EVar "acc"))) (EVar "rest"))) (arm (PCon "Some" (PVar "seen")) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "p")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "p")) (EApp (EVar "fst") (EVar "pair"))) (EBinOp "==" (EApp (EVar "snd") (EVar "p")) (EApp (EVar "snd") (EVar "pair")))))) (EVar "seen")) (EApp (EApp (EVar "groupDefinerPairs") (EVar "acc")) (EVar "rest")) (EApp (EApp (EVar "groupDefinerPairs") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "++" (EVar "seen") (EListLit (EVar "pair")))) (EVar "acc"))) (EVar "rest"))))))
@@ -3862,7 +3896,7 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DTypeSig true "importerDefiners" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "importerDefiners" ((PVar "gctx") (PVar "importer") (PVar "depId")) (EMatch (EApp (EApp (EApp (EVar "viewFor") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcSibling")) (EVar "importer")) (EVar "depId")) (arm (PCon "ExportedView") () (EApp (EApp (EVar "graphPubDefiners") (EVar "gctx")) (EVar "depId"))) (arm (PCon "FullView") () (EBlock (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value")) (DoExpr (EMatch (EApp (EVar "head") (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EBinOp "==" (EFieldAccess (EVar "m") "demId") (EVar "depId")))) (EFieldAccess (EVar "envs") "deModules"))) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EVar "firstRowPerName") (EVar "omEmpty")) (EApp (EApp (EApp (EApp (EVar "moduleDefinersUnder") (EVar "FullView")) (EFieldAccess (EVar "envs") "deDefiners")) (EVar "depId")) (EFieldAccess (EVar "m") "demDecls")))) (arm (PCon "None") () (EApp (EApp (EVar "graphPubDefiners") (EVar "gctx")) (EVar "depId")))))))))
 (DTypeSig false "reexportDefinersOf" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "reexportDefinersOf" ((PVar "before") (PVar "path")) (EApp (EApp (EVar "importFormRows") (EVar "path")) (EApp (EApp (EVar "definersIn") (EVar "before")) (EApp (EVar "useModId") (EVar "path")))))
+(DFunDef false "reexportDefinersOf" ((PVar "before") (PVar "path")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "definersIn") (EVar "before")) (EApp (EVar "useModId") (EVar "path")))) (DoLet false false (PVar "grouped") (EApp (EApp (EVar "groupDefinerPairs") (EVar "omEmpty")) (EVar "rows"))) (DoLet false false (PVar "byName") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EApp (EVar "fst") (EVar "r")) (EApp (EApp (EVar "definerPairsOf") (EApp (EVar "fst") (EVar "r"))) (EVar "grouped"))))) (EApp (EApp (EVar "firstRowPerName") (EVar "omEmpty")) (EVar "rows")))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "g")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EApp (EVar "fst") (EVar "g")) (EVar "p")))) (EApp (EVar "snd") (EVar "g"))))) (EApp (EApp (EVar "importFormRows") (EVar "path")) (EVar "byName"))))))
 (DTypeSig false "pubTopFnNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "pubTopFnNames" ((PVar "decls")) (EApp (EApp (EVar "topFnNamesUnder") (EVar "ExportedView")) (EVar "decls")))
 (DTypeSig false "topFnNamesUnder" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))

@@ -1,0 +1,2 @@
+export import lib.a.{foo}
+export import lib.b.{foo}

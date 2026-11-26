@@ -39,6 +39,7 @@ import tools.fmt.{formatSourceChecked, FmtMode(..)}
 import tools.gate_cmd.{gateHelpText, runGateCmd}
 import tools.interface_cmd.{interfaceHelpText, runInterfaceCmd}
 import tools.new_cmd.{newProject}
+import tools.fetch_cmd.{runFetch}
 import driver.build_cmd.{
   BuildTarget(..),
   BuildPaths(..),
@@ -137,6 +138,7 @@ import frontend.desugar.{desugarIn}
 import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE,
+  loadProgramFilesLocatedNotesE,
   stdinEntry,
   readStdinProgram,
   stdinReadOverride,
@@ -191,6 +193,7 @@ import driver.diagnostics.{
   readDiagSrc,
   mkDiag,
   checkJsonFileParts,
+  emitOverrideNotes,
   siblingPairsOf,
   CheckJson(..),
   ppCheckJson,
@@ -658,6 +661,7 @@ runCli _ = match args ()
   "check" :: rest => dispatchSub checkHelpText runCheckCmd rest
   "fmt" :: rest => dispatchSub fmtHelpText runFmtCmd rest
   "new" :: rest => runNewCmd rest
+  "fetch" :: rest => dispatchSub fetchHelpText runFetchCmd rest
   "build" :: rest => runBuildCmd rest
   "run" :: rest => dispatchSub runHelpText runRunCmd rest
   "test" :: rest => dispatchSub testHelpText runTestCmd rest
@@ -716,6 +720,7 @@ usage _ =
       "  medaka snapshot [--check|--new|--bless] [paths...]  Per-stage snapshot tests (--out <dir>, --stages <a,b,..>)\n",
       "  medaka fmt [paths...]     Report unformatted files (default; use --write to rewrite in place)\n",
       "  medaka new <name>         Scaffold a new project directory\n",
+      "  medaka fetch [<path>]     Fetch the git dependencies of a project into the package cache\n",
       "  medaka repl               Start an interactive REPL (reads stdin until EOF or :quit)\n",
       "  medaka lsp                Run the language server over stdio\n",
       "  medaka mcp                Run the MCP server over stdio (JSON-RPC for agents)\n",
@@ -855,41 +860,43 @@ runCheckCmd argv =
             -- which collapses every span to 1:0, so an import-bearing
             -- file's Unbound-variable diagnostic pointed at the import
             -- line instead of the actual use site.
-            Ok tsrc => match loadProgramFilesLocatedE (_ => None) target roots
-              Err lerr => match parseResult tsrc
-                Err e => dieMsg (ppParseError tsrc target e)
-                Ok _ =>
-                  emitAbortTotal ()
-                  ePutStrLn (moduleLoadErrText tsrc target stdlibDir lerr)
-                  stageExit 1
-              Ok modsWithPath =>
-                let mods = map dropPathTriple modsWithPath
-                let trusted = projectTrustedMods target roots stdlibDir mods
-                -- #2072: the FFI-stamp discriminator, handed to typecheck alongside the
-                -- #1713 reference-trust set above.  Different predicate, deliberately: this
-                -- one is stdlib-root ownership with no `allow-internal` opt-out.
-                let (flatStdlib, ownedStdlib) =
-                  stdlibOwnership target roots stdlibDir mods
-                let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
-                  diOwnershipKnown = True,
-                  diSibling = siblingPairsOf roots modsWithPath,
-                }
-                let perfTLoad = now ()
-                emitPhase perfOn "load" (perfTLoad - perfT0) target
-                checkRoute
-                  inputs
-                  typesMode
-                  allowInternal
-                  trusted
-                  roots
-                  rsrc
-                  csrc
-                  tsrc
-                  target
-                  modsWithPath
-                let perfTCheck = now ()
-                emitPhase perfOn "check" (perfTCheck - perfTLoad) target
-                emitTotal perfOn (perfTCheck - perfT0)
+            Ok tsrc =>
+              match loadProgramFilesLocatedNotesE (_ => None) target roots
+                Err lerr => match parseResult tsrc
+                  Err e => dieMsg (ppParseError tsrc target e)
+                  Ok _ =>
+                    emitAbortTotal ()
+                    ePutStrLn (moduleLoadErrText tsrc target stdlibDir lerr)
+                    stageExit 1
+                Ok (modsWithPath, notes) =>
+                  emitOverrideNotes notes
+                  let mods = map dropPathTriple modsWithPath
+                  let trusted = projectTrustedMods target roots stdlibDir mods
+                  -- #2072: the FFI-stamp discriminator, handed to typecheck alongside the
+                  -- #1713 reference-trust set above.  Different predicate, deliberately: this
+                  -- one is stdlib-root ownership with no `allow-internal` opt-out.
+                  let (flatStdlib, ownedStdlib) =
+                    stdlibOwnership target roots stdlibDir mods
+                  let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
+                    diOwnershipKnown = True,
+                    diSibling = siblingPairsOf roots modsWithPath,
+                  }
+                  let perfTLoad = now ()
+                  emitPhase perfOn "load" (perfTLoad - perfT0) target
+                  checkRoute
+                    inputs
+                    typesMode
+                    allowInternal
+                    trusted
+                    roots
+                    rsrc
+                    csrc
+                    tsrc
+                    target
+                    modsWithPath
+                  let perfTCheck = now ()
+                  emitPhase perfOn "check" (perfTCheck - perfTLoad) target
+                  emitTotal perfOn (perfTCheck - perfT0)
     _ =>
       ePutStrLn
         "usage: medaka check [--json] [--types] [--allow-internal] [--target <profile>] <file.mdk>"
@@ -2330,6 +2337,36 @@ runNewCmd args = match filterList (startsWith "-") args
     dieMsg newUsageLine
   [] => dieMsg newUsageLine
 
+-- ── fetch ─────────────────────────────────────────────────────────────────
+-- `medaka fetch` is the one verb that runs a networked `git`; check, run, build
+-- and test read the package cache and say to run it when an entry is missing.
+-- `fetch` takes no flags, so its roster renders "none".
+fetchHelpText : String
+fetchHelpText = stringConcat [
+  "medaka fetch — Fetch a project's git dependencies into the package cache\n\n",
+  "Usage:\n  medaka fetch [<path>]\n\n",
+  "  <path>  a file or directory in the project (default: the working directory)\n\n",
+  "Makes every `git+<url>#<commit>` dependency of the project, and of the\n",
+  "packages they fetch in turn, present in the package cache: the `pkg/`\n",
+  "directory of the cache, located as the build cache is (`$MEDAKA_CACHE_DIR`,\n",
+  "else `$XDG_CACHE_HOME/medaka`, else `$HOME/.cache/medaka`). An entry holds\n",
+  "the repository's tree at the pinned commit and nothing else. A second run\n",
+  "fetches nothing. Exit 0 when no dependency is missing, else 1.\n\n",
+  "Nothing a package contains runs: only https://, ssh:// and file:// sources\n",
+  "reach git, no hook or submodule is used, and git never prompts. A project\n",
+  "whose dependencies have any other fault is reported and nothing is fetched.\n",
+]
+
+fetchArgSpec : ArgSpec
+fetchArgSpec = withStrictDash (spec "fetch" [])
+
+runFetchCmd : List String -> <IO> Unit
+runFetchCmd argv =
+  let a = requireArgs fetchArgSpec argv
+  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let code = runFetch (root ++ "/stdlib") a.positionals
+  if code == 0 then () else stageExit code
+
 -- ── build ─────────────────────────────────────────────────────────────────
 -- Mirrors bin/main.ml's `build` arm (Build_cmd.run) + build_main.mdk: parse
 -- `<entry.mdk> [-o <out>]`, then drive build_cmd.runBuild (emit IR via a fresh
@@ -2569,6 +2606,7 @@ buildUsage _ =
       "  MEDAKA_CACHE_DIR=<d>   put the cache somewhere else (e.g. a per-CI-job scratch dir)\n",
       "  An explicit MEDAKA_RT_OBJ still wins over the cache. Every cache failure is\n",
       "  fail-open: build falls back to the inline compile, never to an error.\n",
+      "  The same directory's `pkg/` holds the git dependencies `medaka fetch` fills; build only reads it.\n",
       "\n",
       "MEDAKA_NO_LTO=1 (any non-empty value): force the plain link instead of the\n",
       "  default ThinLTO link. For a consumer that needs a NATIVE runtime object\n",
@@ -2829,13 +2867,18 @@ runRunCmd argv =
       -- match rather than composing through `orExit`/`mapErr` (both fixed to
       -- a pure error-rendering function).
       let readEntry = stdinReadOverride stdinText
-      let modsWithPath = match loadProgramFilesLocatedE readEntry target roots
-        Err lerr =>
-          reportShippedHeaders (deferredInto jsonMode) prelude
-          let _ = orExit (mapErr (ppParseError tsrc target) (parseResult tsrc))
-          runAbort (moduleLoadErrText tsrc target stdlibDir lerr)
-          panic "unreachable"
-        Ok mp => mp
+      let modsWithPath =
+        match loadProgramFilesLocatedNotesE readEntry target roots
+          Err lerr =>
+            reportShippedHeaders (deferredInto jsonMode) prelude
+            let _ =
+              orExit (mapErr (ppParseError tsrc target) (parseResult tsrc))
+            runAbort (moduleLoadErrText tsrc target stdlibDir lerr)
+            panic "unreachable"
+          Ok (mp, notes) =>
+            -- `run --json` keeps stderr for its envelope, so the note has no channel there.
+            if not jsonMode then emitOverrideNotes notes
+            mp
       let mods = map dropPathTriple modsWithPath
       let pathMap = map modIdToPath modsWithPath
       -- #1542: same per-module (modId -> path) map #41 already built

@@ -143,9 +143,7 @@ in doubt, serial.
 
    b. **Trigger the unnarrowed CI run** on the sprint head:
       `gh workflow run ci.yml --ref sprint/<stage>`. PR runs are narrowed;
-      this is the only pre-queue execution of the whole suite, and in
-      particular the only pre-queue run of `registry_keying_ratchet.sh`
-      (inside `compiler-soundness`, invisible to `make preflight`). It costs
+      this is the only pre-queue execution of the whole suite. It costs
       ~40 min of wall-clock **in parallel with** the review round, so it is
       off the critical path, and runner-minutes are free on this repo. Its
       concurrency group is keyed on `github.ref`, so it will not cancel the
@@ -228,7 +226,9 @@ in doubt, serial.
    re-arms a lapse. It exits on the first RED / CONFLICT / QUEUE_FAILED /
    HEAD_MOVED, and on MERGED only once the head is proven on `main`. Act on its
    `verdict:` line. On QUEUE_FAILED, check `known-red` / open flake issues
-   before touching code, then re-run `land`.
+   before touching code, then re-run `land`. On GitLab, QUEUE_FAILED then
+   `land` does not re-add the MR: `PUT /merge_requests/N/merge auto_merge=true`,
+   or add it in the UI.
 5. **Wrap.** Close/update the tracking issue (what landed, what was filed,
    SHAs). Dispatch `sprint-retro` (half a page; it routes each proposal to a
    tool issue, a sprint-family note or the candidate list, proposes one

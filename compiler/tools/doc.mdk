@@ -1163,7 +1163,7 @@ renderMarkdown moduleName header entries =
   let headerProse = renderDocProse header
   let headerBlock = if headerProse == "" then "" else headerProse ++ "\n\n"
   let sectioned = anyDoc isSection entries
-  let main = filterDoc (e => not (isListedImpl e)) entries
+  let main = mainRun entries
   let tbl = pageAnchors moduleName entries
   stringConcat
     (titleBlock
@@ -1182,6 +1182,25 @@ primitiveLayerBanner moduleName
   | preludeOnlyModule moduleName =
     "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpper`, `string.toFloat`), and reach for a name on this\n> page only when no library module covers it.\n\n"
   | otherwise = ""
+
+-- The entries the page renders before its closing "Instances" section: every
+-- entry that is not a listed impl, minus each section heading with no
+-- rendered entry under it before the next section or the end of the run.
+-- `renderMarkdown` and `pageAnchors` both take this run, so a dropped
+-- heading has no anchor row either.
+mainRun : List DocEntry -> List DocEntry
+mainRun entries =
+  dropEmptySections (filterDoc (e => not (isListedImpl e)) entries)
+
+dropEmptySections : List DocEntry -> List DocEntry
+dropEmptySections [] = []
+dropEmptySections (e :: rest)
+  | isSection e && not (startsEntry rest) = dropEmptySections rest
+  | otherwise = e :: dropEmptySections rest
+
+startsEntry : List DocEntry -> Bool
+startsEntry [] = False
+startsEntry (e :: _) = not (isSection e)
 
 isSection : DocEntry -> Bool
 isSection (DocEntry _ _ _ _ KSection _) = True
@@ -1656,7 +1675,7 @@ pageAnchors moduleName entries =
   let listed = filterDoc isListedImpl entries
   let orphans = filterDoc (e => not (hasTypeEntry entries e)) listed
   let documented = filterDoc (e => entryDoc e /= "") listed
-  let main = filterDoc (e => not (isListedImpl e)) entries
+  let main = mainRun entries
   let hasInstances = not (isNilDoc orphans) || not (isNilDoc documented)
   let instHead = if hasInstances then [("Instances", 0 - 1, "h")] else []
   let rows =
