@@ -2269,3 +2269,143 @@ test "fetch: a symlinked source file is looked for in the directory it is writte
               "entry"
               (expectEqual True (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
           ])))))
+
+-- # project root: an entry named relative to a directory below its project
+
+-- `proj` has `medaka.toml`, `x.mdk` and `y.mdk` at its root; `proj/sub/x.mdk`
+-- imports the root's `y`, which imports the root's `x`, so the one entry name
+-- `x.mdk` is two files by directory.  [yText] is the root's `y.mdk`.
+subdirTree : String -> String -> <Exec, IO> Result String Unit
+subdirTree dir yText = do
+  _ <- putFiles "\{dir}/proj" [
+    ("medaka.toml", "[package]\nname = \"p\"\n"),
+    ("x.mdk", "export\nv : Int\nv = 1\n"),
+    ("y.mdk", yText),
+  ]
+  _ <- putFiles "\{dir}/proj/sub/deeper" []
+  putFiles "\{dir}/proj/sub" [
+    (
+      "x.mdk",
+      "import y.{w}\n\nexport\nv : Int\nv = 2\n\nmain = println \"w=\\{w} v=\\{v}\"\n",
+    ),
+    (
+      "x_test.mdk",
+      "import test.{expectEqual}\nimport y.{w}\n\ntest \"w\" = expectEqual 1 w\n",
+    ),
+  ]
+
+goodY : String
+goodY = "import x.{v}\n\nexport\nw : Int\nw = v\n"
+
+-- The exit code and output of `medaka [args]` started in [cwd]; a code other
+-- than 0 fails the row, saying [shown].
+subdirRun : String ->
+  String ->
+  List String ->
+  (String -> <Exec, IO> Expectation) ->
+  <Exec, IO> Expectation
+subdirRun shown cwd args grade = match runFrom cwd [] args
+  Err e => fail "could not run `medaka \{shown}`: \{e}"
+  Ok (code, out) =>
+    if code /= 0 then
+      fail "medaka \{shown}: exit \{intToString code}: \{debug out}"
+    else
+      grade out
+
+-- Each of check, run and the built binary, started in [cwd] on [entry].
+subdirVerbs : String -> (String, String, String) -> <Exec, IO> Expectation
+subdirVerbs dir (label, cwd, entry) =
+  let bin = "\{dir}/bin-\{label}"
+  labelFail
+    label
+    (expectAll [
+      labelFail
+        "check"
+        (subdirRun "check \{entry}" cwd ["check", entry] (_ => pass)),
+      labelFail
+        "run"
+        (subdirRun
+          "run \{entry}"
+          cwd
+          ["run", entry]
+          (out => expectEqualText "w=1 v=2" (chompNewlines out))),
+      labelFail
+        "build"
+        (subdirRun
+          "build \{entry}"
+          cwd
+          ["build", entry, "-o", bin]
+          (_ => match spawnOut bin []
+            Err e => fail "the built binary: \{e}"
+            Ok text => expectEqualText "w=1 v=2" (chompNewlines text))),
+    ])
+
+test "project root: an entry named from a directory below its project finds the project" = withScratchDir
+  (dir => needs (subdirTree dir goodY) (_ =>
+    let sub = "\{dir}/proj/sub"
+    expectAll [
+      subdirVerbs dir ("below", sub, "x.mdk"),
+      subdirVerbs dir ("dot", sub, "./x.mdk"),
+      subdirVerbs dir ("two below", "\{sub}/deeper", "../x.mdk"),
+      subdirVerbs dir ("up and down", "\{sub}/deeper", "../../sub/x.mdk"),
+      subdirVerbs dir ("from the root", "\{dir}/proj", "sub/x.mdk"),
+      subdirVerbs dir ("absolute", "/", "\{sub}/x.mdk"),
+    ]))
+
+test "project root: medaka test of a test file named from a directory below its project" = withScratchDir
+  (dir => needs (subdirTree dir goodY) (_ =>
+    let sub = "\{dir}/proj/sub"
+    expectAll [
+      labelFail
+        "below"
+        (subdirRun
+          "test x_test.mdk"
+          sub
+          ["test", "x_test.mdk"]
+          (out => expectTextContainsAll ["1/1 passed"] out)),
+      labelFail
+        "two below"
+        (subdirRun
+          "test ../x_test.mdk"
+          "\{sub}/deeper"
+          ["test", "../x_test.mdk"]
+          (out => expectTextContainsAll ["1/1 passed"] out)),
+    ]))
+
+-- A fault in the root's `y.mdk` is spelled as the loader reached it: `..` from
+-- the subdirectory, `../..` from the one below.
+test "project root: a fault in a module of the project root keeps the spelling it was reached by" = withScratchDir
+  (dir => needs (subdirTree dir "export\nw : Int\nw = \"s\"\n") (_ =>
+    let sub = "\{dir}/proj/sub"
+    expectAll [
+      labelFail "below" (spellsFault sub "x.mdk" "\nerror: ../y.mdk:3:4"),
+      labelFail
+        "two below"
+        (spellsFault "\{sub}/deeper" "../x.mdk" "\nerror: ../../y.mdk:3:4"),
+    ]))
+
+-- `medaka check [entry]` from [cwd] exits 1 and its output holds [needle] on a
+-- line of its own.
+spellsFault : String -> String -> String -> <Exec, IO> Expectation
+spellsFault cwd entry needle = match runFrom cwd [] ["check", entry]
+  Err e => fail "could not run `medaka check \{entry}`: \{e}"
+  Ok (code, out) =>
+    if code /= 1 then
+      exitFailure 1 "check \{entry}" code out
+    else
+      expectTextContainsAll [needle] ("\n" ++ out)
+
+-- Under no manifest the walk ends at the filesystem root and the entry's own
+-- directory is the project.
+test "project root: an entry under no manifest is found without a project" = withScratchDir
+  (dir => needs (putFiles "\{dir}/a/b" [
+    ("z.mdk", "export\nzed : Int\nzed = 3\n"),
+    ("x.mdk", "import z.{zed}\n\nmain = println \"\\{zed}\"\n"),
+  ]) (_ =>
+    labelFail
+      "run"
+      (subdirRun
+        "run x.mdk"
+        "\{dir}/a/b"
+        ["run", "x.mdk"]
+        (out => expectEqualText "3" (chompNewlines out)))))

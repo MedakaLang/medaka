@@ -1,5 +1,5 @@
 # META
-source_lines=1112
+source_lines=1137
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -98,15 +98,40 @@ public export data FormFault =
   | NotACommit String
   deriving (Eq, Debug)
 
--- The nearest directory at or above [cur] holding a `medaka.toml`.
+-- The nearest directory at or above [cur] holding a `medaka.toml`.  A relative
+-- [cur] is walked past the working directory (`.`, then `..`, then `../..`) and
+-- the answer keeps that spelling, so a path printed under it reads as it was
+-- named.  The walk ends at the filesystem root, where `..` is the directory
+-- itself.
 export
 findManifestDir : String -> <IO> Option String
 findManifestDir cur =
   if fileExists (stringConcat [cur, "/medaka.toml"]) then
     Some cur
   else
-    let p = dirOf cur
-    if p == cur || stringLength p == 0 then None else findManifestDir p
+    let p = parentSpelling cur
+    if p == cur || stringLength p == 0 then
+      None
+    else if baseOf p == ".." && canonicalizePath p == canonicalizePath cur then
+      None
+    else
+      findManifestDir p
+
+-- The spelling of the directory above [dir].  `dirOf` alone reads the parent
+-- of `.` or of a name ending in `..` as a child, so those two step upward by
+-- adding a `..`; a trailing `/` or `/.` names the directory it follows.
+parentSpelling : String -> String
+parentSpelling dir =
+  if dir == "" then
+    ""
+  else if dir == "." then
+    ".."
+  else if baseOf dir == ".." then
+    "\{dir}/.."
+  else if dir /= "/" && (baseOf dir == "" || baseOf dir == ".") then
+    parentSpelling (dirOf dir)
+  else
+    dirOf dir
 
 manifestPath : String -> String
 manifestPath dir = stringConcat [dir, "/medaka.toml"]
@@ -1131,7 +1156,9 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DImpl true "Eq" ((TyCon "FormFault")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "NotAString") (PCon "NotAString")) () (EVar "True")) (arm (PTuple (PCon "DottedName") (PCon "DottedName")) () (EVar "True")) (arm (PTuple (PCon "NotAName") (PCon "NotAName")) () (EVar "True")) (arm (PTuple (PCon "QuotedName" (PVar "$der$a0")) (PCon "QuotedName" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "TableHeader") (PCon "TableHeader")) () (EVar "True")) (arm (PTuple (PCon "NoEquals") (PCon "NoEquals")) () (EVar "True")) (arm (PTuple (PCon "OtherSpelling") (PCon "OtherSpelling")) () (EVar "True")) (arm (PTuple (PCon "TransportNotAllowed" (PVar "$der$a0")) (PCon "TransportNotAllowed" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "NotACommit" (PVar "$der$a0")) (PCon "NotACommit" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "FormFault")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "NotAString") () (ELit (LString "NotAString"))) (arm (PCon "DottedName") () (ELit (LString "DottedName"))) (arm (PCon "NotAName") () (ELit (LString "NotAName"))) (arm (PCon "QuotedName" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "QuotedName ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "TableHeader") () (ELit (LString "TableHeader"))) (arm (PCon "NoEquals") () (ELit (LString "NoEquals"))) (arm (PCon "OtherSpelling") () (ELit (LString "OtherSpelling"))) (arm (PCon "TransportNotAllowed" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TransportNotAllowed ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "NotACommit" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "NotACommit ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DTypeSig true "findManifestDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "findManifestDir" ((PVar "cur")) (EIf (EApp (EVar "fileExists") (EApp (EVar "stringConcat") (EListLit (EVar "cur") (ELit (LString "/medaka.toml"))))) (EApp (EVar "Some") (EVar "cur")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "dirOf") (EVar "cur"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "p") (EVar "cur")) (EBinOp "==" (EApp (EVar "stringLength") (EVar "p")) (ELit (LInt 0)))) (EVar "None") (EApp (EVar "findManifestDir") (EVar "p")))))))
+(DFunDef false "findManifestDir" ((PVar "cur")) (EIf (EApp (EVar "fileExists") (EApp (EVar "stringConcat") (EListLit (EVar "cur") (ELit (LString "/medaka.toml"))))) (EApp (EVar "Some") (EVar "cur")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "parentSpelling") (EVar "cur"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "p") (EVar "cur")) (EBinOp "==" (EApp (EVar "stringLength") (EVar "p")) (ELit (LInt 0)))) (EVar "None") (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "baseOf") (EVar "p")) (ELit (LString ".."))) (EBinOp "==" (EApp (EVar "canonicalizePath") (EVar "p")) (EApp (EVar "canonicalizePath") (EVar "cur")))) (EVar "None") (EApp (EVar "findManifestDir") (EVar "p"))))))))
+(DTypeSig false "parentSpelling" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "parentSpelling" ((PVar "dir")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString "."))) (ELit (LString "..")) (EIf (EBinOp "==" (EApp (EVar "baseOf") (EVar "dir")) (ELit (LString ".."))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/.."))) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "dir") (ELit (LString "/"))) (EBinOp "||" (EBinOp "==" (EApp (EVar "baseOf") (EVar "dir")) (ELit (LString ""))) (EBinOp "==" (EApp (EVar "baseOf") (EVar "dir")) (ELit (LString "."))))) (EApp (EVar "parentSpelling") (EApp (EVar "dirOf") (EVar "dir"))) (EApp (EVar "dirOf") (EVar "dir")))))))
 (DTypeSig false "manifestPath" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "manifestPath" ((PVar "dir")) (EApp (EVar "stringConcat") (EListLit (EVar "dir") (ELit (LString "/medaka.toml")))))
 (DTypeSig false "withManifest" (TyFun (TyCon "String") (TyFun (TyVar "a") (TyFun (TyFun (TyCon "String") (TyVar "a")) (TyEffect ("IO") None (TyVar "a"))))))
@@ -1361,7 +1388,9 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DImpl true "Eq" ((TyCon "FormFault")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "NotAString") (PCon "NotAString")) () (EVar "True")) (arm (PTuple (PCon "DottedName") (PCon "DottedName")) () (EVar "True")) (arm (PTuple (PCon "NotAName") (PCon "NotAName")) () (EVar "True")) (arm (PTuple (PCon "QuotedName" (PVar "$der$a0")) (PCon "QuotedName" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "TableHeader") (PCon "TableHeader")) () (EVar "True")) (arm (PTuple (PCon "NoEquals") (PCon "NoEquals")) () (EVar "True")) (arm (PTuple (PCon "OtherSpelling") (PCon "OtherSpelling")) () (EVar "True")) (arm (PTuple (PCon "TransportNotAllowed" (PVar "$der$a0")) (PCon "TransportNotAllowed" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "NotACommit" (PVar "$der$a0")) (PCon "NotACommit" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "FormFault")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "NotAString") () (ELit (LString "NotAString"))) (arm (PCon "DottedName") () (ELit (LString "DottedName"))) (arm (PCon "NotAName") () (ELit (LString "NotAName"))) (arm (PCon "QuotedName" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "QuotedName ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "TableHeader") () (ELit (LString "TableHeader"))) (arm (PCon "NoEquals") () (ELit (LString "NoEquals"))) (arm (PCon "OtherSpelling") () (ELit (LString "OtherSpelling"))) (arm (PCon "TransportNotAllowed" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TransportNotAllowed ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "NotACommit" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "NotACommit ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DTypeSig true "findManifestDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "findManifestDir" ((PVar "cur")) (EIf (EApp (EVar "fileExists") (EApp (EVar "stringConcat") (EListLit (EVar "cur") (ELit (LString "/medaka.toml"))))) (EApp (EVar "Some") (EVar "cur")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "dirOf") (EVar "cur"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "p") (EVar "cur")) (EBinOp "==" (EApp (EVar "stringLength") (EVar "p")) (ELit (LInt 0)))) (EVar "None") (EApp (EVar "findManifestDir") (EVar "p")))))))
+(DFunDef false "findManifestDir" ((PVar "cur")) (EIf (EApp (EVar "fileExists") (EApp (EVar "stringConcat") (EListLit (EVar "cur") (ELit (LString "/medaka.toml"))))) (EApp (EVar "Some") (EVar "cur")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "parentSpelling") (EVar "cur"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "p") (EVar "cur")) (EBinOp "==" (EApp (EVar "stringLength") (EVar "p")) (ELit (LInt 0)))) (EVar "None") (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "baseOf") (EVar "p")) (ELit (LString ".."))) (EBinOp "==" (EApp (EVar "canonicalizePath") (EVar "p")) (EApp (EVar "canonicalizePath") (EVar "cur")))) (EVar "None") (EApp (EVar "findManifestDir") (EVar "p"))))))))
+(DTypeSig false "parentSpelling" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "parentSpelling" ((PVar "dir")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString "."))) (ELit (LString "..")) (EIf (EBinOp "==" (EApp (EVar "baseOf") (EVar "dir")) (ELit (LString ".."))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/.."))) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "dir") (ELit (LString "/"))) (EBinOp "||" (EBinOp "==" (EApp (EVar "baseOf") (EVar "dir")) (ELit (LString ""))) (EBinOp "==" (EApp (EVar "baseOf") (EVar "dir")) (ELit (LString "."))))) (EApp (EVar "parentSpelling") (EApp (EVar "dirOf") (EVar "dir"))) (EApp (EVar "dirOf") (EVar "dir")))))))
 (DTypeSig false "manifestPath" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "manifestPath" ((PVar "dir")) (EApp (EVar "stringConcat") (EListLit (EVar "dir") (ELit (LString "/medaka.toml")))))
 (DTypeSig false "withManifest" (TyFun (TyCon "String") (TyFun (TyVar "a") (TyFun (TyFun (TyCon "String") (TyVar "a")) (TyEffect ("IO") None (TyVar "a"))))))
