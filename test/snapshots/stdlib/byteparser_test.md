@@ -1,5 +1,5 @@
 # META
-source_lines=215
+source_lines=216
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `byteparser.uvarint` and `bytebuilder.emitUvarint`.
@@ -33,6 +33,7 @@ import bytes.{
   toArray,
 }
 import list.{drop, take}
+import math.{floorMod}
 import test.{expectAll, expectEqual}
 import u64 as U64
 
@@ -207,15 +208,15 @@ prop "an encoding of more than one byte does not end in a zero byte" (v : Int) =
   arrayLength xs == 1 || xs[arrayLength xs - 1] /= 0
 
 prop "a small value is its own single byte" (v : Int) =
-  let n = (v % 128 + 128) % 128
+  let n = floorMod v 128
   encodedArray (U64.truncate n) == [|n|]
 
-prop "every byte string either decodes or is refused, never a panic" (xs : List Int) =
-  let bs =
-    fromArrayAssumeByteDomain
-      (arrayFromList (map (b => (b % 256 + 256) % 256) xs))
-  match runByteParser uvarint bs
-    Ok _ => True
+prop "every byte string either decodes to a prefix of itself or is refused" (xs : List Int) =
+  let bytes = map (b => floorMod b 256) xs
+  match runByteParser uvarint (fromArrayAssumeByteDomain (arrayFromList bytes))
+    Ok v =>
+      let minimal = toList (encodedArray v)
+      take (length minimal) bytes == minimal
     Err _ => True
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
@@ -224,6 +225,7 @@ prop "every byte string either decodes or is refused, never a panic" (xs : List 
 (DUse false (UseGroup ("bytebuilder") ((mem "buildBytes" false) (mem "emitUvarint" false) (mem "newBuilder" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "length" false "bytesLength") (mem "toArray" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DUse false (UseAlias ("u64") "U64"))
 (DTypeSig false "encode" (TyFun (TyCon "U64") (TyCon "Bytes")))
@@ -255,8 +257,8 @@ prop "every byte string either decodes or is refused, never a panic" (xs : List 
 (DProp false "an encoding is one to ten bytes" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "bytesLength") (EApp (EVar "encode") (EApp (EVar "wide") (EVar "v"))))) (DoExpr (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 1))) (EBinOp "<=" (EVar "n") (ELit (LInt 10)))))))
 (DProp false "an encoding has the continuation bit on every byte but the last" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "xs") (EApp (EVar "toList") (EApp (EVar "encodedArray") (EApp (EVar "wide") (EVar "v"))))) (DoLet false false (PVar "continuing") (EApp (EApp (EVar "take") (EBinOp "-" (EApp (EVar "length") (EVar "xs")) (ELit (LInt 1)))) (EVar "xs"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EVar "$sec$s") (ELit (LInt 128))))) (EVar "continuing")) (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (ELit (LInt 128))))) (EApp (EApp (EVar "drop") (EBinOp "-" (EApp (EVar "length") (EVar "xs")) (ELit (LInt 1)))) (EVar "xs")))))))
 (DProp false "an encoding of more than one byte does not end in a zero byte" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "xs") (EApp (EVar "encodedArray") (EApp (EVar "wide") (EVar "v")))) (DoExpr (EBinOp "||" (EBinOp "==" (EApp (EVar "arrayLength") (EVar "xs")) (ELit (LInt 1))) (EBinOp "/=" (EApp (EApp (EVar "$core.index") (EVar "xs")) (EBinOp "-" (EApp (EVar "arrayLength") (EVar "xs")) (ELit (LInt 1)))) (ELit (LInt 0)))))))
-(DProp false "a small value is its own single byte" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "n") (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "v") (ELit (LInt 128))) (ELit (LInt 128))) (ELit (LInt 128)))) (DoExpr (EBinOp "==" (EApp (EVar "encodedArray") (EApp (EVar "U64.truncate") (EVar "n"))) (EArrayLit (EVar "n"))))))
-(DProp false "every byte string either decodes or is refused, never a panic" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "bs") (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "b") (ELit (LInt 256))) (ELit (LInt 256))) (ELit (LInt 256))))) (EVar "xs"))))) (DoExpr (EMatch (EApp (EApp (EVar "runByteParser") (EVar "uvarint")) (EVar "bs")) (arm (PCon "Ok" PWild) () (EVar "True")) (arm (PCon "Err" PWild) () (EVar "True"))))))
+(DProp false "a small value is its own single byte" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "n") (EApp (EApp (EVar "floorMod") (EVar "v")) (ELit (LInt 128)))) (DoExpr (EBinOp "==" (EApp (EVar "encodedArray") (EApp (EVar "U64.truncate") (EVar "n"))) (EArrayLit (EVar "n"))))))
+(DProp false "every byte string either decodes to a prefix of itself or is refused" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "bytes") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EApp (EApp (EVar "floorMod") (EVar "b")) (ELit (LInt 256))))) (EVar "xs"))) (DoExpr (EMatch (EApp (EApp (EVar "runByteParser") (EVar "uvarint")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EVar "bytes")))) (arm (PCon "Ok" (PVar "v")) () (EBlock (DoLet false false (PVar "minimal") (EApp (EVar "toList") (EApp (EVar "encodedArray") (EVar "v")))) (DoExpr (EBinOp "==" (EApp (EApp (EVar "take") (EApp (EVar "length") (EVar "minimal"))) (EVar "bytes")) (EVar "minimal"))))) (arm (PCon "Err" PWild) () (EVar "True"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("byteparser") ((mem "anyByte" false) (mem "many" false) (mem "runByteParser" false) (mem "runByteParserWithin" false) (mem "uvarint" false))))
@@ -264,6 +266,7 @@ prop "every byte string either decodes or is refused, never a panic" (xs : List 
 (DUse false (UseGroup ("bytebuilder") ((mem "buildBytes" false) (mem "emitUvarint" false) (mem "newBuilder" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "length" false "bytesLength") (mem "toArray" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DUse false (UseAlias ("u64") "U64"))
 (DTypeSig false "encode" (TyFun (TyCon "U64") (TyCon "Bytes")))
@@ -295,5 +298,5 @@ prop "every byte string either decodes or is refused, never a panic" (xs : List 
 (DProp false "an encoding is one to ten bytes" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "bytesLength") (EApp (EVar "encode") (EApp (EVar "wide") (EVar "v"))))) (DoExpr (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 1))) (EBinOp "<=" (EVar "n") (ELit (LInt 10)))))))
 (DProp false "an encoding has the continuation bit on every byte but the last" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "xs") (EApp (EMethodRef "toList") (EApp (EVar "encodedArray") (EApp (EVar "wide") (EVar "v"))))) (DoLet false false (PVar "continuing") (EApp (EApp (EVar "take") (EBinOp "-" (EApp (EMethodRef "length") (EVar "xs")) (ELit (LInt 1)))) (EVar "xs"))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EVar "$sec$s") (ELit (LInt 128))))) (EVar "continuing")) (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (ELit (LInt 128))))) (EApp (EApp (EVar "drop") (EBinOp "-" (EApp (EMethodRef "length") (EVar "xs")) (ELit (LInt 1)))) (EVar "xs")))))))
 (DProp false "an encoding of more than one byte does not end in a zero byte" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "xs") (EApp (EVar "encodedArray") (EApp (EVar "wide") (EVar "v")))) (DoExpr (EBinOp "||" (EBinOp "==" (EApp (EVar "arrayLength") (EVar "xs")) (ELit (LInt 1))) (EBinOp "/=" (EApp (EApp (EVar "$core.index") (EVar "xs")) (EBinOp "-" (EApp (EVar "arrayLength") (EVar "xs")) (ELit (LInt 1)))) (ELit (LInt 0)))))))
-(DProp false "a small value is its own single byte" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "n") (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "v") (ELit (LInt 128))) (ELit (LInt 128))) (ELit (LInt 128)))) (DoExpr (EBinOp "==" (EApp (EVar "encodedArray") (EApp (EVar "U64.truncate") (EVar "n"))) (EArrayLit (EVar "n"))))))
-(DProp false "every byte string either decodes or is refused, never a panic" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "bs") (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "b") (ELit (LInt 256))) (ELit (LInt 256))) (ELit (LInt 256))))) (EVar "xs"))))) (DoExpr (EMatch (EApp (EApp (EVar "runByteParser") (EVar "uvarint")) (EVar "bs")) (arm (PCon "Ok" PWild) () (EVar "True")) (arm (PCon "Err" PWild) () (EVar "True"))))))
+(DProp false "a small value is its own single byte" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "n") (EApp (EApp (EVar "floorMod") (EVar "v")) (ELit (LInt 128)))) (DoExpr (EBinOp "==" (EApp (EVar "encodedArray") (EApp (EVar "U64.truncate") (EVar "n"))) (EArrayLit (EVar "n"))))))
+(DProp false "every byte string either decodes to a prefix of itself or is refused" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "bytes") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EApp (EApp (EVar "floorMod") (EVar "b")) (ELit (LInt 256))))) (EVar "xs"))) (DoExpr (EMatch (EApp (EApp (EVar "runByteParser") (EVar "uvarint")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EVar "bytes")))) (arm (PCon "Ok" (PVar "v")) () (EBlock (DoLet false false (PVar "minimal") (EApp (EMethodRef "toList") (EApp (EVar "encodedArray") (EVar "v")))) (DoExpr (EBinOp "==" (EApp (EApp (EVar "take") (EApp (EMethodRef "length") (EVar "minimal"))) (EVar "bytes")) (EVar "minimal"))))) (arm (PCon "Err" PWild) () (EVar "True"))))))

@@ -28,6 +28,7 @@ import bytes as B
 import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array, toArray}
 import string.{fromChars, toChars}
 import list.{reverse}
+import math.{floorMod}
 import u8 as U8
 
 alphabet : String
@@ -198,8 +199,7 @@ base32Decode text = do
 
 toBytes : List Int -> Bytes
 toBytes xs =
-  fromArrayAssumeByteDomain
-    (arrayFromList (map (b => (b % 256 + 256) % 256) xs))
+  fromArrayAssumeByteDomain (arrayFromList (map (b => floorMod b 256) xs))
 
 prop "base32 round-trip: decode (encode b) == Ok b" (xs : List Int) =
   let b = toBytes xs
@@ -210,6 +210,7 @@ prop "base32 round-trip: decode (encode b) == Ok b" (xs : List Int) =
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
 (DUse false (UseGroup ("string") ((mem "fromChars" false) (mem "toChars" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig false "alphabet" (TyCon "String"))
 (DFunDef false "alphabet" () (ELit (LString "abcdefghijklmnopqrstuvwxyz234567")))
@@ -233,7 +234,7 @@ prop "base32 round-trip: decode (encode b) == Ok b" (xs : List Int) =
 (DTypeSig true "base32Decode" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))
 (DFunDef false "base32Decode" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decodeChars") (EApp (EVar "toChars") (EVar "text"))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "decoded") (PVar "bits") (PVar "residual")) () (EIf (EBinOp "/=" (EVar "residual") (ELit (LInt 0))) (EApp (EVar "Err") (ELit (LString "base32: non-zero trailing bits"))) (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EVar "decoded")))) (DoExpr (EIf (EBinOp "/=" (EApp (EVar "base32Encode") (EVar "bytes")) (EVar "text")) (EApp (EVar "Err") (ELit (LString "base32: non-canonical length"))) (EApp (EVar "Ok") (EVar "bytes")))))))))))
 (DTypeSig false "toBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bytes")))
-(DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "b") (ELit (LInt 256))) (ELit (LInt 256))) (ELit (LInt 256))))) (EVar "xs")))))
+(DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EApp (EApp (EVar "floorMod") (EVar "b")) (ELit (LInt 256))))) (EVar "xs")))))
 (DProp false "base32 round-trip: decode (encode b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "base32Decode") (EApp (EVar "base32Encode") (EVar "b"))) (EApp (EVar "Ok") (EVar "b"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
@@ -241,6 +242,7 @@ prop "base32 round-trip: decode (encode b) == Ok b" (xs : List Int) =
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
 (DUse false (UseGroup ("string") ((mem "fromChars" false) (mem "toChars" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig false "alphabet" (TyCon "String"))
 (DFunDef false "alphabet" () (ELit (LString "abcdefghijklmnopqrstuvwxyz234567")))
@@ -264,5 +266,5 @@ prop "base32 round-trip: decode (encode b) == Ok b" (xs : List Int) =
 (DTypeSig true "base32Decode" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))
 (DFunDef false "base32Decode" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decodeChars") (EApp (EVar "toChars") (EVar "text"))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "decoded") (PVar "bits") (PVar "residual")) () (EIf (EBinOp "/=" (EVar "residual") (ELit (LInt 0))) (EApp (EVar "Err") (ELit (LString "base32: non-zero trailing bits"))) (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EVar "decoded")))) (DoExpr (EIf (EBinOp "/=" (EApp (EVar "base32Encode") (EVar "bytes")) (EVar "text")) (EApp (EVar "Err") (ELit (LString "base32: non-canonical length"))) (EApp (EVar "Ok") (EVar "bytes")))))))))))
 (DTypeSig false "toBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bytes")))
-(DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "b") (ELit (LInt 256))) (ELit (LInt 256))) (ELit (LInt 256))))) (EVar "xs")))))
+(DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EApp (EApp (EVar "floorMod") (EVar "b")) (ELit (LInt 256))))) (EVar "xs")))))
 (DProp false "base32 round-trip: decode (encode b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "base32Decode") (EApp (EVar "base32Encode") (EVar "b"))) (EApp (EVar "Ok") (EVar "b"))))))

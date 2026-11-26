@@ -13,6 +13,7 @@ import base64.{
   encodeUrlSafeUnpadded,
 }
 import bytes.{Bytes, fromU8Array, toArray}
+import math.{floorMod}
 import string as S
 import test.{expectAll, expectEqual}
 import u8 as U8
@@ -35,7 +36,7 @@ alphabet : String
 alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
 alphabetChar : Int -> String
-alphabetChar k = S.take 1 (S.drop ((k % 64 + 64) % 64) alphabet)
+alphabetChar k = S.take 1 (S.drop (floorMod k 64) alphabet)
 
 -- # Fixed cases
 

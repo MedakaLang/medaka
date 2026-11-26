@@ -1,5 +1,5 @@
 # META
-source_lines=160
+source_lines=161
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the millisecond field, the date-time arithmetic and the integer
@@ -27,6 +27,7 @@ import time.{
   shiftDateTime,
   toEpochSeconds,
 }
+import math.{floorMod}
 import test.{expectAll, expectAtMost, expectEqual}
 
 -- # Helpers
@@ -48,7 +49,7 @@ sane n = 1000000 + n % 3000000000
 
 -- A generated Int reduced to a millisecond field, 0 to 999.
 msOf : Int -> Int
-msOf k = (k % 1000 + 1000) % 1000
+msOf k = floorMod k 1000
 
 withMs : Int -> Int -> DateTime
 withMs secs k = { fromEpochSeconds secs | millisecond = msOf k }
@@ -164,13 +165,14 @@ test "nowEpochMillis agrees with nowEpochSeconds to within one second" =
   expectAll [expectAtMost 1 diff, expectAtMost 1 (0 - diff)]
 # DESUGAR
 (DUse false (UseGroup ("time") ((mem "DateTime" false) (mem "addDuration" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "millis" false) (mem "negateDuration" false) (mem "nowEpochMillis" false) (mem "nowEpochSeconds" false) (mem "parseIso" false) (mem "scaleDuration" false) (mem "shiftDateTime" false) (mem "toEpochSeconds" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false))))
 (DTypeSig false "at" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "DateTime")))))))))
 (DFunDef false "at" ((PVar "y") (PVar "mo") (PVar "d") (PVar "h") (PVar "mi") (PVar "s") (PVar "ms")) (ERecordCreate "DateTime" ((fa "year" (EVar "y")) (fa "month" (EVar "mo")) (fa "day" (EVar "d")) (fa "hour" (EVar "h")) (fa "minute" (EVar "mi")) (fa "second" (EVar "s")) (fa "millisecond" (EVar "ms")))))
 (DTypeSig false "sane" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "sane" ((PVar "n")) (EBinOp "+" (ELit (LInt 1000000)) (EBinOp "%" (EVar "n") (ELit (LInt 3000000000)))))
 (DTypeSig false "msOf" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "msOf" ((PVar "k")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "k") (ELit (LInt 1000))) (ELit (LInt 1000))) (ELit (LInt 1000))))
+(DFunDef false "msOf" ((PVar "k")) (EApp (EApp (EVar "floorMod") (EVar "k")) (ELit (LInt 1000))))
 (DTypeSig false "withMs" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "DateTime"))))
 (DFunDef false "withMs" ((PVar "secs") (PVar "k")) (ERecordUpdate (EApp (EVar "fromEpochSeconds") (EVar "secs")) ((fa "millisecond" (EApp (EVar "msOf") (EVar "k"))))))
 (DTypeSig false "epochMillis" (TyFun (TyCon "DateTime") (TyCon "Int")))
@@ -195,13 +197,14 @@ test "nowEpochMillis agrees with nowEpochSeconds to within one second" =
 (DTest false "nowEpochMillis agrees with nowEpochSeconds to within one second" (EBlock (DoLet false false (PVar "secs") (EApp (EVar "nowEpochSeconds") (ELit LUnit))) (DoLet false false (PVar "ms") (EApp (EVar "nowEpochMillis") (ELit LUnit))) (DoLet false false (PVar "diff") (EBinOp "-" (EBinOp "/" (EVar "ms") (ELit (LInt 1000))) (EVar "secs"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectAtMost") (ELit (LInt 1))) (EVar "diff")) (EApp (EApp (EVar "expectAtMost") (ELit (LInt 1))) (EBinOp "-" (ELit (LInt 0)) (EVar "diff"))))))))
 # MARK
 (DUse false (UseGroup ("time") ((mem "DateTime" false) (mem "addDuration" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "millis" false) (mem "negateDuration" false) (mem "nowEpochMillis" false) (mem "nowEpochSeconds" false) (mem "parseIso" false) (mem "scaleDuration" false) (mem "shiftDateTime" false) (mem "toEpochSeconds" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false))))
 (DTypeSig false "at" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "DateTime")))))))))
 (DFunDef false "at" ((PVar "y") (PVar "mo") (PVar "d") (PVar "h") (PVar "mi") (PVar "s") (PVar "ms")) (ERecordCreate "DateTime" ((fa "year" (EVar "y")) (fa "month" (EVar "mo")) (fa "day" (EVar "d")) (fa "hour" (EVar "h")) (fa "minute" (EVar "mi")) (fa "second" (EVar "s")) (fa "millisecond" (EVar "ms")))))
 (DTypeSig false "sane" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "sane" ((PVar "n")) (EBinOp "+" (ELit (LInt 1000000)) (EBinOp "%" (EVar "n") (ELit (LInt 3000000000)))))
 (DTypeSig false "msOf" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "msOf" ((PVar "k")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "k") (ELit (LInt 1000))) (ELit (LInt 1000))) (ELit (LInt 1000))))
+(DFunDef false "msOf" ((PVar "k")) (EApp (EApp (EVar "floorMod") (EVar "k")) (ELit (LInt 1000))))
 (DTypeSig false "withMs" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "DateTime"))))
 (DFunDef false "withMs" ((PVar "secs") (PVar "k")) (ERecordUpdate (EApp (EVar "fromEpochSeconds") (EVar "secs")) ((fa "millisecond" (EApp (EVar "msOf") (EVar "k"))))))
 (DTypeSig false "epochMillis" (TyFun (TyCon "DateTime") (TyCon "Int")))

@@ -29,6 +29,7 @@ import bytes.{
   toArray,
 }
 import list.{drop, take}
+import math.{floorMod}
 import test.{expectAll, expectEqual}
 import u64 as U64
 
@@ -203,13 +204,13 @@ prop "an encoding of more than one byte does not end in a zero byte" (v : Int) =
   arrayLength xs == 1 || xs[arrayLength xs - 1] /= 0
 
 prop "a small value is its own single byte" (v : Int) =
-  let n = (v % 128 + 128) % 128
+  let n = floorMod v 128
   encodedArray (U64.truncate n) == [|n|]
 
-prop "every byte string either decodes or is refused, never a panic" (xs : List Int) =
-  let bs =
-    fromArrayAssumeByteDomain
-      (arrayFromList (map (b => (b % 256 + 256) % 256) xs))
-  match runByteParser uvarint bs
-    Ok _ => True
+prop "every byte string either decodes to a prefix of itself or is refused" (xs : List Int) =
+  let bytes = map (b => floorMod b 256) xs
+  match runByteParser uvarint (fromArrayAssumeByteDomain (arrayFromList bytes))
+    Ok v =>
+      let minimal = toList (encodedArray v)
+      take (length minimal) bytes == minimal
     Err _ => True

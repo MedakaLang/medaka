@@ -23,6 +23,7 @@ import time.{
   shiftDateTime,
   toEpochSeconds,
 }
+import math.{floorMod}
 import test.{expectAll, expectAtMost, expectEqual}
 
 -- # Helpers
@@ -44,7 +45,7 @@ sane n = 1000000 + n % 3000000000
 
 -- A generated Int reduced to a millisecond field, 0 to 999.
 msOf : Int -> Int
-msOf k = (k % 1000 + 1000) % 1000
+msOf k = floorMod k 1000
 
 withMs : Int -> Int -> DateTime
 withMs secs k = { fromEpochSeconds secs | millisecond = msOf k }

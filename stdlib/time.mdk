@@ -9,9 +9,10 @@
    zone support: every `DateTime` is UTC.
 
    `now`, `nowEpochSeconds`, `nowEpochMillis`, `monotonic`, `elapsedSince`,
-   and `sleep` read and wait on the host clock. `medaka run`, `medaka test` and a built program read the real
-   clock and really `sleep`. Only `medaka test --engines eval` and
-   `medaka repl` differ: there `sleep` returns at once without waiting.
+   and `sleep` read and wait on the host clock. `medaka run`, `medaka test`
+   and a built program read the real clock and really `sleep`. Only
+   `medaka test --engines eval` and `medaka repl` differ: there `sleep`
+   returns at once without waiting.
    The [ENGINES](ENGINES.md) page lists what each way of running a program
    does with the clock. -}
 
@@ -25,7 +26,7 @@
 -- The three externs all carry the `<Clock>` effect.  `sleepMs` reuses
 -- `<Clock>` for cohesion with the time domain; there is no `<Sleep>` label.
 
-import math.{floorDiv}
+import math.{floorDiv, floorMod}
 import string.{padLeft, sliceClamped, toInt}
 import regex.{Regex, mustCompile, find as reFind}
 
@@ -243,7 +244,7 @@ toEpochMillis dt = toEpochSeconds dt * 1000 + dt.millisecond
 fromEpochMillis : Int -> DateTime
 fromEpochMillis ms =
   let secs = floorDiv ms 1000
-  { fromEpochSeconds secs | millisecond = ms - secs * 1000 }
+  { fromEpochSeconds secs | millisecond = floorMod ms 1000 }
 
 {- | The date and time a duration later, or earlier when the duration is
    negative.
@@ -358,6 +359,10 @@ isoRe =
    > parseIso "2024-03-05T07:08:09z"
    None
    > parseIso "2024-03-05T07:08:09Z1"
+   None
+   > parseIso "2024-03-05T07:08:09.123Z"
+   Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 123 })
+   > parseIso "2024-03-05T07:08:09.000Z"
    None -}
 export
 parseIso : String -> Option DateTime
@@ -381,10 +386,6 @@ parseIso s = do
 
 -- > parseIso "2024-03-05T07:08:09Z"
 -- Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
--- > parseIso "2024-03-05T07:08:09.123Z"
--- Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 123 })
--- > parseIso "2024-03-05T07:08:09.000Z"
--- None
 -- > parseIso "2024-03-05 07:08:09Z"
 -- None
 -- > parseIso "not a date"
@@ -423,18 +424,12 @@ export
 now : Unit -> <Clock> Float
 now u = wallTimeSec u
 
-{- | The current wall-clock time in whole seconds since the Unix epoch.
-
-   > nowEpochSeconds () > 1700000000
-   True -}
+-- | The current wall-clock time in whole seconds since the Unix epoch.
 export
 nowEpochSeconds : Unit -> <Clock> Int
 nowEpochSeconds u = floatToInt (wallTimeSec u)
 
-{- | The current wall-clock time in whole milliseconds since the Unix epoch.
-
-   > nowEpochMillis () > 1700000000000
-   True -}
+-- | The current wall-clock time in whole milliseconds since the Unix epoch.
 export
 nowEpochMillis : Unit -> <Clock> Int
 nowEpochMillis u = floatToInt (wallTimeSec u * 1000.0)
