@@ -1257,7 +1257,7 @@ costOf setup stages = do
 -- by `lib.client_hello.shareEntry`, the share entry of `clientHelloMessage`,
 -- and by `lib.engine.clientFlight12`, and `agree` only by
 -- `lib.engine.serverHello13` and `clientFlight12`.
-test "cost of the group retry: over a retry for secp256r1 and its ServerHello the ClientHellos the engine transmits hold one X25519 share and one P-256 share, and it reaches handshake keys once; after a second retry, a retry for x25519 or a ServerHello of another group after the retry, no second P-256 share is transmitted and no handshake keys are reached" = withSession
+test "cost of the group retry: over a retry for secp256r1 and its ServerHello the ClientHellos the engine transmits hold one X25519 share and one P-256 share, and it reaches handshake keys; after a second retry, a retry for x25519 or a ServerHello of another group after the retry, no second P-256 share is transmitted and no handshake keys are reached" = withSession
   (session =>
     let setup = session.engineSetup
     let sid = setup.legacyId

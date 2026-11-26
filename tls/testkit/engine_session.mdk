@@ -79,7 +79,8 @@ public export data Start = Start {
 
 -- # The recorded entropy
 
--- | The bytes of the P-256 candidates a recording made before them lacks.
+-- | The bytes of the P-256 candidates that a recorded entropy of 96 bytes
+-- does not hold.
 tailLength : Int
 tailLength = 64
 

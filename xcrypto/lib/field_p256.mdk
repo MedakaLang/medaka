@@ -262,7 +262,7 @@ byteSwap w =
 -- The 32-bit word `k` (0 least significant) of 32 big-endian bytes: bytes
 -- `28 - 4k` to `31 - 4k`, most significant first.
 wordAt : Bytes -> Int -> U64
-wordAt bytes k = U64.fromU32 (byteSwap (loadLE bytes (28 - 4 * k)))
+wordAt bytes k = loadLE bytes (28 - 4 * k) |> byteSwap |> U64.fromU32
 
 {- | The element whose encoding is the first 32 bytes of `bytes`, big-endian,
    reduced modulo `p`; a value in `[p, 2^256)` is accepted as its residue.

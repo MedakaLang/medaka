@@ -27,8 +27,9 @@
    # What comes in, what goes out
 
    `entropy` is the bytes of `lib.client_hello.handshakeEntropy`, in the
-   order of design § 2.5, or the 96 of a recording made before the P-256
-   candidates, which `testkit.engine_session.withRecordedTail` completes.
+   order of design § 2.5, or the 96 bytes of a recording, which hold no
+   P-256 candidates and which `testkit.engine_session.withRecordedTail`
+   completes.
    The client lists and shares X25519 alone (`pinnedGroups`) and reads no
    other source, so one entropy and one server stream give one set of
    client bytes. The transport is two
