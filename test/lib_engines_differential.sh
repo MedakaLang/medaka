@@ -91,6 +91,15 @@
 # and any absolute value pin. Missing phase reports and timeouts fail the gate.
 # The VM verdict remains active when the optional Wasm arm is unavailable.
 #
+# A second VM arm, vmlink, runs each fixture through the shipping CLI,
+# `medaka run --engine vm --allow-internal`, with MEDAKA_VM_LINK=require and
+# MEDAKA_VM_LINK_REPORT=<file>. That is the only arm on the linked-package path: the
+# closed-object arm above links no package, and an oracle cannot link the one embedded in
+# `./medaka`. It compares stdout and exit status with the same references (native, eval,
+# value pin) and requires the report to say path=linked with libraryFrames=0, so a
+# fallback to the closed object reds the gate instead of passing as a closed run. It
+# shares the VM ledger, with every row keyed `link:<corpus key>`.
+#
 # ── Three tiers ───────────────────────────────────────────────────────────────
 #   T1  eval == native   over every fixture both engines can run   (no golden)
 #   T2  native == wasm   over every fixture both engines can run
@@ -246,6 +255,15 @@ TIMEOUT="${TIMEOUT:-60}"
 # Give the VM its own bounded deadline alongside the other engine arms.
 VM_TIMEOUT="${VM_TIMEOUT:-$((TIMEOUT * 3))}"
 
+# refusal_digest <stderr-file>: CRC and size of the file with the repo root stripped, so a
+# pinned refusal does not depend on where the tree is checked out.
+refusal_digest() {
+  awk -v root="$ROOT/" '{
+    while ((i = index($0, root)) != 0) $0 = substr($0, 1, i - 1) substr($0, i + length(root));
+    print
+  }' "$1" | cksum | awk '{print $1 "-" $2}'
+}
+
 # VM results are independent of the legacy three-engine signature. Refusals are
 # explicit probe states; an initialization trap or user exit is an execution.
 vm_result() {
@@ -264,10 +282,7 @@ vm_result() {
       if [ "$vm_exit" != 1 ] || [ -s "$work/vm.out" ] || [ ! -s "$work/vm.err" ]; then
         echo "invalid VM failure report ($state, status $vm_exit)" >&2; return 2
       fi
-      digest="$(awk -v root="$ROOT/" '{
-        while ((i = index($0, root)) != 0) $0 = substr($0, 1, i - 1) substr($0, i + length(root));
-        print
-      }' "$work/vm.err" | cksum | awk '{print $1 "-" $2}')"
+      digest="$(refusal_digest "$work/vm.err")"
       vm_sig="$state:$vm_exit:$digest"
       return 0
       ;;
@@ -300,6 +315,65 @@ vm_result() {
   return 0
 }
 
+# vmlink_result <work> <eval-state> <native-state> <exit> <native-exit> <pin>: the verdict
+# of the `medaka run --engine vm` arm. Sets vl_ok, vl_sig, vl_path, vl_pin, vl_compared.
+# A refusal before the VM starts leaves no report; a refusal the link reports names
+# path=refused. Both pin their normalized stderr. path=closed is never a pass and no
+# ledger row can hold it: under MEDAKA_VM_LINK=require a closed run means the link was
+# lost, which is the defect this arm exists to catch.
+vmlink_result() {
+  local work="$1" eval_state="$2" native_state="$3" vl_exit="$4" native_exit="$5" pin="$6"
+  local termination report vn=na ve=na status=na codes=na native_code vl_code lf
+  vl_ok=0; vl_compared=0; vl_path=none; vl_pin=none; vl_sig=""
+  termination="$(cat "$work/vmlink.termination" 2>/dev/null || true)"
+  if [ "$termination" != exited ]; then
+    echo "vmlink run did not exit normally (termination '$termination', status $vl_exit)" >&2; return 2
+  fi
+  report="$(cat "$work/vmlink.report" 2>/dev/null || true)"
+  [ -n "$report" ] && vl_path="$(printf '%s\n' "$report" | sed -n 's/^path=\([a-z]*\).*/\1/p' | head -n 1)"
+  case "$vl_path" in
+    none|refused)
+      if [ "$vl_exit" = 0 ] || [ -s "$work/vmlink.out" ] || [ ! -s "$work/vmlink.err" ]; then
+        echo "invalid vmlink failure report (path '$vl_path', status $vl_exit)" >&2; return 2
+      fi
+      if [ "$vl_path" = none ]; then vl_sig="refused:run:$vl_exit:$(refusal_digest "$work/vmlink.err")"
+      else vl_sig="refused:link:$vl_exit:$(refusal_digest "$work/vmlink.err")"; fi
+      return 0
+      ;;
+    closed) vl_sig="closed:$vl_exit"; return 0 ;;
+    linked) ;;
+    *) echo "vmlink report names no known path: $report" >&2; return 2 ;;
+  esac
+  lf="$(printf '%s\n' "$report" | sed -n 's/.* libraryFrames=\([0-9]*\).*/\1/p' | head -n 1)"
+  if [ "${lf:-}" != 0 ]; then
+    vl_sig="linkfault:libraryFrames=${lf:-unreported}"; return 0
+  fi
+  if [ "$native_state" = ran ]; then
+    vl_compared=1
+    if cmp -s "$work/vmlink.out" "$work/native.out"; then vn=eq; else vn=ne; fi
+    if [ "$vl_exit" = "$native_exit" ]; then status=eq; else status=ne; fi
+    native_code="$(sed -n 's/.*runtime error \[\(E-[A-Z0-9-]*\)\].*/\1/p' "$work/native.err" | head -n 1)"
+    vl_code="$(sed -n 's/.*runtime error \[\(E-[A-Z0-9-]*\)\].*/\1/p' "$work/vmlink.err" | head -n 1)"
+    if [ "$native_code" = "$vl_code" ]; then codes=eq; else codes=ne; fi
+  fi
+  if [ "$eval_state" = ran ]; then
+    vl_compared=1
+    if cmp -s "$work/vmlink.out" "$work/eval.out"; then ve=eq; else ve=ne; fi
+  fi
+  if [ -f "$pin" ]; then
+    vl_compared=1
+    if cmp -s "$work/vmlink.out" "$pin"; then vl_pin=ok; else vl_pin=wrong; fi
+  fi
+  if [ "$vl_compared" = 0 ]; then
+    echo "executed vmlink result has no native/eval comparator or absolute value pin" >&2; return 2
+  fi
+  vl_sig="execution:$vn:$ve:$status:$codes:$vl_exit"
+  if [ "$vn" != ne ] && [ "$ve" != ne ] && [ "$status" != ne ] && [ "$codes" != ne ] && [ "$vl_pin" != wrong ]; then
+    if [ "$native_state" = ran ] || [ "$vl_exit" = 0 ]; then vl_ok=1; fi
+  fi
+  return 0
+}
+
 check_vm_ledger() {
   [ -f "$1" ] || { echo "missing VM divergence ledger: $1" >&2; return 1; }
   awk '
@@ -312,8 +386,9 @@ check_vm_ledger() {
     }
     NF { keys[$1] = 1 }
     END {
-      for (key in rows) if (!(key in keys)) {
-        print "orphan VM ledger row: " key > "/dev/stderr"; bad = 1
+      for (key in rows) {
+        corpus_key = key; sub(/^link:/, "", corpus_key)
+        if (!(corpus_key in keys)) { print "orphan VM ledger row: " key > "/dev/stderr"; bad = 1 }
       }
       exit bad
     }
@@ -369,11 +444,17 @@ run_t() { perl -e 'alarm shift; exec @ARGV or do { print STDERR "run_t: cannot e
 # Preserve waitpid's signal bit: a user exit 139 is distinct from SIGSEGV.
 run_vm_t() {
   perl -e '
+    use Time::HiRes qw(time);
     my $timeout = shift; my $report = shift;
+    my $start = time;
     my $pid = fork(); defined $pid or die "VM fork: $!\n";
     if (!$pid) { alarm $timeout; exec @ARGV or die "VM exec: $!\n"; }
     waitpid($pid, 0) == $pid or die "VM wait: $!\n";
     my $status = $?; my $signal = $status & 127;
+    my @t = times;
+    open my $cpu, ">", "$report.cpu" or die "VM cpu report: $!\n";
+    printf $cpu "%.2f %.2f\n", $t[2] + $t[3], time - $start;
+    close $cpu or die "VM cpu report close: $!\n";
     open my $out, ">", $report or die "VM termination report: $!\n";
     print $out $signal ? "signal:$signal\n" : "exited\n";
     close $out or die "VM termination report close: $!\n";
@@ -492,8 +573,8 @@ if [ "${1:-}" = "--one" ]; then
   W="$WORKDIR/$slug"; mkdir -p "$W"
   : >"$W/eval.out"; : >"$W/native.out"; : >"$W/wasm.out"
   : >"$W/eval.err"; : >"$W/native.err"; : >"$W/wasm.err"
-  : >"$W/vm.out"; : >"$W/vm.err"
-  rm -f "$W/vm.phase" "$W/vm.termination"
+  : >"$W/vm.out"; : >"$W/vm.err"; : >"$W/vmlink.out"; : >"$W/vmlink.err"
+  rm -f "$W/vm.phase" "$W/vm.termination" "$W/vmlink.report" "$W/vmlink.termination"
 
   # -- eval -------------------------------------------------------------------
   # `ran` unless the interpreter raised its own runtime error.  Today ANY internal
@@ -579,6 +660,28 @@ if [ "${1:-}" = "--one" ]; then
     exit 1
   fi
 
+  # -- VM, linked package -----------------------------------------------------
+  # The shipping CLI. --allow-internal matches the native arm above: 18 corpus programs
+  # use internal externs that plain `run` refuses. MEDAKA_VM_LINK=require turns any
+  # fallback to the closed object into a refusal, and the report file says which path ran.
+  # stdin is /dev/null, as for the native binary.
+  vlrc=0
+  run_vm_t "$VM_TIMEOUT" "$W/vmlink.termination" env MEDAKA_VM_LINK=require \
+    MEDAKA_VM_LINK_REPORT="$W/vmlink.report" "$MEDAKA" run --engine vm --allow-internal "$f" \
+    >"$W/vmlink.out" 2>"$W/vmlink.err" </dev/null || vlrc=$?
+  if unrunnable "$vlrc" "$W/vmlink.out" "$W/vmlink.err"; then
+    echo "the vmlink arm cannot be executed (status $vlrc): $MEDAKA — $(tail -n 1 "$W/vmlink.err")"
+    rm -rf "$W"
+    exit 2
+  fi
+  if ! vmlink_result "$W" "$eva" "$nat" "$vlrc" "$nrc" "$PINDIR/$key.pin"; then
+    echo "invalid vmlink worker result for $key" >&2
+    rm -rf "$W"
+    exit 1
+  fi
+  vl_time="$(cat "$W/vmlink.termination.cpu" 2>/dev/null || echo '0.00 0.00')"
+  vl_cpu="${vl_time% *}"; vl_wall="${vl_time#* }"
+
   # -- compare ----------------------------------------------------------------
   # The signature carries all THREE pairwise verdicts, not one collapsed "agree"
   # flag.  That matters: a collapsed flag cannot distinguish "eval disagrees with
@@ -623,12 +726,14 @@ if [ "${1:-}" = "--one" ]; then
     [ "$nat" = ran ] && { cmp -s "$pinfile" "$W/native.out" || wrong="${wrong}native,"; }
     [ "$wsm" = ran ] && { cmp -s "$pinfile" "$W/wasm.out"   || wrong="${wrong}wasm,"; }
     [ "$vm_pin" = wrong ] && wrong="${wrong}vm,"
+    [ "$vl_pin" = wrong ] && wrong="${wrong}vmlink,"
     [ -n "$wrong" ] && pin_v="WRONG:${wrong%,}"
   fi
 
   sig="$en:$nw:$ew:$eva:$nat:$wsm"
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$key" "$sig" "$t1" "$t2" "$t3" "$pin_v" "$vm_sig" "$vm_ok" > "$RESULTDIR/$slug.sig"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$key" "$sig" "$t1" "$t2" "$t3" "$pin_v" "$vm_sig" "$vm_ok" \
+    "$vl_sig" "$vl_ok" "$vl_cpu" "$vl_wall" "$vl_path" > "$RESULTDIR/$slug.sig"
 
   {
     printf '  eval   [%-3s] %s\n' "$eva" "$(head -c 200 "$W/eval.out"   | tr '\n' '|')"
@@ -637,6 +742,9 @@ if [ "${1:-}" = "--one" ]; then
     printf '  vm     [%s, exit %s] %s\n' "$vm_phase" "$vrc" "$(head -c 200 "$W/vm.out" | tr '\n' '|')"
     printf '  vm-signature: %s\n' "$vm_sig"
     [ "$vm_ok" = 1 ] || printf '  vm-why: %s\n' "$(head -3 "$W/vm.err" | tr '\n' ' ')"
+    printf '  vmlink [path=%s, exit %s] %s\n' "$vl_path" "$vlrc" "$(head -c 200 "$W/vmlink.out" | tr '\n' '|')"
+    printf '  vmlink-signature: %s  report: %s\n' "$vl_sig" "$(cat "$W/vmlink.report" 2>/dev/null)"
+    [ "$vl_ok" = 1 ] || printf '  vmlink-why: %s\n' "$(head -3 "$W/vmlink.err" | tr '\n' ' ')"
     [ "$eva" = na ] && printf '  eval-why:   %s\n' "$(grep -m1 'runtime error' "$W/eval.err")"
     [ "$nat" = na ] && printf '  native-why: %s\n' "$(head -1 "$W/native.err")"
     # The CLI's wasm failure is a 2-3 line report (`error: <what>` then the tool's own
@@ -656,15 +764,17 @@ if [ "${1:-}" = "--one" ]; then
   rc=0; compared=0
   for p in "$en" "$nw" "$ew"; do case "$p" in eq|ne) compared=1 ;; esac; done
   [ "$vm_compared" = 1 ] && compared=1
+  [ "$vl_compared" = 1 ] && compared=1
   if [ "$en" = ne ] || [ "$nw" = ne ] || [ "$ew" = ne ]; then rc=1; fi
   [ "$vm_ok" = 1 ] || rc=1
+  [ "$vl_ok" = 1 ] || rc=1
   case "$pin_v" in WRONG:*) rc=1 ;; esac
   if [ "$compared" = 0 ]; then
     [ "$standalone" = 1 ] && echo "no pair of arms both ran, nothing compared (key $key)" >&2
     [ "$rc" = 0 ] && rc=2
   fi
   if [ "$standalone" = 1 ] && [ "$rc" != 0 ]; then
-    printf '%s  %s  vm=%s\n' "$key" "$sig" "$vm_sig"
+    printf '%s  %s  vm=%s  vmlink=%s\n' "$key" "$sig" "$vm_sig" "$vl_sig"
     cat "$RESULTDIR/$slug.detail"
   fi
   exit "$rc"
@@ -981,12 +1091,14 @@ fi
 # expected(key) = the ledger's signature, else "agree:ran:ran:ran" (i.e. clean).
 regress=0; promote=0; clean=0; known=0; unverified=0; pinfail=0
 vmclean=0; vmknown=0; vmregress=0; vmpromote=0
+vlclean=0; vlknown=0; vlregress=0; vlpromote=0; vllinked=0
 CLEAN="eq:eq:eq:ran:ran:ran"
 [ "$WASM_OK" = 1 ] || CLEAN="eq:-:-:ran:ran:-"
 : >"$WORK/regress.txt"; : >"$WORK/promote.txt"; : >"$WORK/pinfail.txt"
 : >"$WORK/vm-regress.txt"; : >"$WORK/vm-promote.txt"
+: >"$WORK/vl-regress.txt"; : >"$WORK/vl-promote.txt"
 
-while IFS=$'\t' read -r key sig t1 t2 t3 pin_v vm_sig vm_ok; do
+while IFS=$'\t' read -r key sig t1 t2 t3 pin_v vm_sig vm_ok vl_sig vl_ok _vl_cpu _vl_wall vl_path; do
   exp="$(awk -v k="$key" '$1==k {print $2}' "$LEDGER" 2>/dev/null | head -1)"
   led=1; [ -n "$exp" ] || { exp="eq:eq:eq:ran:ran:ran"; led=0; }
 
@@ -1028,6 +1140,25 @@ while IFS=$'\t' read -r key sig t1 t2 t3 pin_v vm_sig vm_ok; do
       cat "$RESULTS/${key//\//__}.detail"
       echo
     } >> "$WORK/vm-regress.txt"
+  fi
+
+  [ "$vl_path" = linked ] && vllinked=$((vllinked + 1))
+  vl_expected="$(awk -v k="link:$key" '$1==k {print $2}' "$VMLEDGER")"
+  if [ -n "$vl_expected" ] && [ "$vl_ok" = 1 ]; then
+    vlpromote=$((vlpromote + 1))
+    printf 'VMLINK PROMOTE %s\n  ledger: %s\n  actual: %s\n  Remove the resolved row link:%s from test/engine_vm_divergence.txt.\n\n' \
+      "$key" "$vl_expected" "$vl_sig" "$key" >> "$WORK/vl-promote.txt"
+  elif [ -n "$vl_expected" ] && [ "$vl_expected" = "$vl_sig" ]; then
+    vlknown=$((vlknown + 1))
+  elif [ -z "$vl_expected" ] && [ "$vl_ok" = 1 ]; then
+    vlclean=$((vlclean + 1))
+  else
+    vlregress=$((vlregress + 1))
+    {
+      printf 'VMLINK REGRESS %s\n  expected: %s\n  actual:   %s\n' "$key" "${vl_expected:-path=linked, libraryFrames=0 and agreement with available references and exit status}" "$vl_sig"
+      cat "$RESULTS/${key//\//__}.detail"
+      echo
+    } >> "$WORK/vl-regress.txt"
   fi
 
   # -- absolute value pin (issue #86) ------------------------------------------
@@ -1078,11 +1209,29 @@ printf ' VM clean              %4d\n' "$vmclean"
 printf ' VM known (ledgered)   %4d   test/engine_vm_divergence.txt\n' "$vmknown"
 printf ' VM REGRESSIONS        %4d\n' "$vmregress"
 printf ' VM PROMOTIONS         %4d\n' "$vmpromote"
+printf ' VMLINK clean          %4d   (path=linked on %d of %d)\n' "$vlclean" "$vllinked" "$compared"
+printf ' VMLINK known (ledgered) %2d   test/engine_vm_divergence.txt, link: rows\n' "$vlknown"
+printf ' VMLINK REGRESSIONS    %4d\n' "$vlregress"
+printf ' VMLINK PROMOTIONS     %4d\n' "$vlpromote"
+# CPU seconds the vmlink arm spent per fixture (user+sys of the run, children included),
+# overall and per corpus, and the fixtures over 20 s CPU or wall.
+awk -F'\t' '{
+    split($1, k, "/"); c = k[1]; cpu = $11 + 0; n[c]++; t[c] += cpu; N++; T += cpu; W += $12
+    if (cpu > m[c]) m[c] = cpu
+    if (cpu > M) M = cpu
+    if (cpu > 20 || $12 + 0 > 20) slow = slow sprintf("    %s  cpu %.2f s  wall %.2f s\n", $1, cpu, $12)
+  } END {
+    printf " VMLINK cpu s/fixture  mean %.2f  max %.2f  total %.1f  (%d fixtures; wall total %.1f s)\n", T / N, M, T, N, W
+    for (c in n) printf "   %-6s n=%-4d mean %.2f  max %.2f  total %.1f\n", c, n[c], t[c] / n[c], m[c], t[c]
+    printf " VMLINK fixtures over 20 s (cpu or wall):%s\n", slow == "" ? " none" : "\n" slow
+  }' "$WORK/all.tsv"
 echo "══════════════════════════════════════════════════════════════════════"
 
 [ "$regress" -gt 0 ] && { echo; cat "$WORK/regress.txt"; }
 [ "$vmregress" -gt 0 ] && { echo; cat "$WORK/vm-regress.txt"; }
 [ "$vmpromote" -gt 0 ] && { echo; cat "$WORK/vm-promote.txt"; }
+[ "$vlregress" -gt 0 ] && { echo; cat "$WORK/vl-regress.txt"; }
+[ "$vlpromote" -gt 0 ] && { echo; cat "$WORK/vl-promote.txt"; }
 if [ "$promote" -gt 0 ]; then
   echo
   cat "$WORK/promote.txt"
@@ -1102,6 +1251,13 @@ fi
 # Never report success having compared nothing.
 if [ "$t1p" -eq 0 ] && [ "$t2p" -eq 0 ] && [ "$vmclean" -eq 0 ]; then
   echo "ZERO-COMPARISON: no tier made a single passing comparison — the gate did not run"
+  exit 1
+fi
+
+# The vmlink arm must itself have passed a fixture, else a broken link path reads green
+# off the other arms alone.
+if [ "$vlclean" -eq 0 ]; then
+  echo "ZERO-COMPARISON: the vmlink arm passed no fixture — the linked-package path was not exercised"
   exit 1
 fi
 
@@ -1132,4 +1288,5 @@ if [ -n "$SCOPE_GLOB" ]; then
   echo "⚠️  This is NOT a full engines-gate pass. Re-run WITHOUT ONLY= before trusting green."
 fi
 
-[ "$regress" -eq 0 ] && [ "$promote" -eq 0 ] && [ "$pinfail" -eq 0 ] && [ "$vmregress" -eq 0 ] && [ "$vmpromote" -eq 0 ]
+[ "$regress" -eq 0 ] && [ "$promote" -eq 0 ] && [ "$pinfail" -eq 0 ] && [ "$vmregress" -eq 0 ] && [ "$vmpromote" -eq 0 ] \
+  && [ "$vlregress" -eq 0 ] && [ "$vlpromote" -eq 0 ]

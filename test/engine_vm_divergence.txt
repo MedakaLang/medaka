@@ -9,5 +9,14 @@
 # Missing rows require agreement with every available reference and value pin.
 # A changed failure or a passing ledgered row fails. Add rows only after diagnosis;
 # CAPTURE never writes this file, and scoped runs validate keys against the full corpus.
+#
+# link:<key> rows pin the vmlink arm (`medaka run --engine vm`, MEDAKA_VM_LINK=require), same
+# signature grammar. Its refusal before the VM starts is refused:run:<exit>:<CRC>-<bytes>
+# (no link report), one the link reports is refused:link:<exit>:<CRC>-<bytes>. A closed run
+# (path=closed) or a nonzero libraryFrames is never ledgerable. Every other program must
+# report path=linked and agree with the references.
 
 llvm/s13_run_command refused:bytecode:1:2558090035-39 vm:extern VM process execution is not admitted; Exec policy remains #4414
+link:llvm/s13_run_command refused:run:1:2243973869-404 vm:extern `medaka run` refuses the built-in runCommand before the VM starts (the closed-object row above is the same extern refused at preparation); Exec policy remains #4414
+link:llvmT/rep_all_nullary refused:run:1:149474693-636 check:prelude-ctor `medaka run` refuses a program constructor that reuses the prelude constructor `Lt`; the native build refuses it with the same message, and only the check-free closed-object oracle accepts it
+link:llvmT/rep_two_split refused:run:1:3213643128-851 check:prelude-ctor `medaka run` refuses a program constructor that reuses the prelude constructor `None`; the native build refuses it with the same message, and only the check-free closed-object oracle accepts it
