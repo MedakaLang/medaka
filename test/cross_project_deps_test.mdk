@@ -744,6 +744,136 @@ test "extent: a dependency in a directory of its declaring package is accepted" 
           labelFail "build" (builtPrints [] entry "sub-x"),
         ]))
 
+-- # extent, one row per probe shape of the rule. The trees are committed under
+-- `extent/` (the three shapes above are written in scratch directories instead).
+-- Each expected text is the wording of the rule with the tree's own path.
+
+-- The root of the committed tree [rel] under `extent/`.
+extentTree : String -> <IO> String
+extentTree rel = fixtureIn corpus "extent/\{rel}"
+
+-- `medaka check`, `run` and `build` of [entry] reject it, each saying [text].
+extentRejectedAt : String -> String -> <Exec, IO> Expectation
+extentRejectedAt entry text =
+  expectAll (map (rejectsOn [] [text] entry) ["check", "run", "build"])
+
+-- `medaka run [entry]` exits 0 and prints [expected]; the exit code is graded here.
+runsPrinting : String -> String -> <Exec, IO> Expectation
+runsPrinting entry expected = match runMedakaWith [] ["run", entry]
+  Err e => fail "could not run `medaka run \{entry}`: \{e}"
+  Ok (code, out) =>
+    if code /= 0 then
+      exitFailure 0 "run \{entry}" code out
+    else
+      expectEqualText expected (chompNewlines out)
+
+-- The binary built from [entry] exits 0 and prints [expected]; the exit code
+-- is graded here.
+builtPrinting : String -> String -> <Exec, IO> Expectation
+builtPrinting entry expected = match builtRun [] "extent.bin" entry
+  Err msg => fail msg
+  Ok (code, out, err) =>
+    if code /= 0 then
+      exitFailure 0 "the built \{entry}" code (out ++ err)
+    else
+      expectEqualText expected (chompNewlines (out ++ err))
+
+-- `medaka check` accepts [entry]; `run` and the built binary print [expected].
+extentAcceptedAt : String -> String -> <Exec, FileRead, IO> Expectation
+extentAcceptedAt entry expected = expectAll [
+  labelFail "check" (expectSpawnOk (medakaBin ()) ["check", entry]),
+  labelFail "run" (runsPrinting entry expected),
+  labelFail "build" (builtPrinting entry expected),
+]
+
+-- `app` declares `outer = ".."` and imports `outer.api`; `outer` imports
+-- `app.apponly`, a module of its dependent, through its own root.
+test "extent: a package nested in a dependency is not the dependency's, through the dependency's root" =
+  let fix = extentTree "pnested"
+  extentRejectedAt
+    "\{fix}/outer/app/main.mdk"
+    "import `app.apponly` in \{fix}/outer/app/../api.mdk: \{fix}/outer/app/../app/apponly.mdk belongs to package `app` (\{fix}/outer/app/../app), not to `outer`. Add `app = \"./app\"` under `[dependencies]` in \{fix}/outer/app/../medaka.toml."
+
+-- The entry `outer/main.mdk` imports `app.apponly` through the directory of a
+-- package nested in its own package.
+test "extent: a package nested in the project is not the project's, through the project's root" =
+  let fix = extentTree "pnestdirect"
+  extentRejectedAt
+    "\{fix}/outer/main.mdk"
+    "import `app.apponly` in \{fix}/outer/main.mdk: \{fix}/outer/app/apponly.mdk belongs to package `app` (\{fix}/outer/app), not to `outer`. Add `app = \"./app\"` under `[dependencies]` in \{fix}/outer/medaka.toml."
+
+-- `app` declares `gamma = "./vendor/gamma"`; the import by directory comes first.
+test "extent: a dependency inside the project is imported by its name only, the directory import first" =
+  let fix = extentTree "pvendorrev"
+  extentRejectedAt
+    "\{fix}/app/main.mdk"
+    "import `vendor.gamma.core` in \{fix}/app/main.mdk: \{fix}/app/vendor/gamma/core.mdk belongs to package `gamma` (\{fix}/app/vendor/gamma), not to `app`. `app` declares it as `gamma`: write `import gamma.core`."
+
+-- The name import comes first here; the directory import, which builds the
+-- value the name import consumes, comes second.
+test "extent: a dependency inside the project is imported by its name first and its directory second" =
+  let fix = extentTree "pvendortype"
+  extentRejectedAt
+    "\{fix}/app/main.mdk"
+    "import `vendor.gamma.core` in \{fix}/app/main.mdk: \{fix}/app/vendor/gamma/core.mdk belongs to package `gamma` (\{fix}/app/vendor/gamma), not to `app`. `app` declares it as `gamma`: write `import gamma.core`."
+
+-- `app` declares `g`, not `sub`, and imports `sub.m`, a package nested in it.
+test "extent: a package nested in the project that the importer does not declare is a fault at the import" =
+  let fix = extentTree "pnestdeps"
+  extentRejectedAt
+    "\{fix}/app/main.mdk"
+    "import `sub.m` in \{fix}/app/main.mdk: \{fix}/app/sub/m.mdk belongs to package `sub` (\{fix}/app/sub), not to `app`. Add `sub = \"./sub\"` under `[dependencies]` in \{fix}/app/medaka.toml."
+
+-- `app` declares `d`; `d/api.mdk` imports `inner.y`, a package nested in `d`.
+test "extent: a package nested in a dependency is not the dependency's, reached by its directory" =
+  let fix = extentTree "pdepnest"
+  extentRejectedAt
+    "\{fix}/app/main.mdk"
+    "import `inner.y` in \{fix}/app/../d/api.mdk: \{fix}/app/../d/inner/y.mdk belongs to package `inner` (\{fix}/app/../d/inner), not to `d`. Add `inner = \"./inner\"` under `[dependencies]` in \{fix}/app/../d/medaka.toml."
+
+-- `app` declares `d`, and imports `d.inner.y` through the name of `d`.
+test "extent: a package nested in a dependency is not the dependency's, reached through the dependency's name" =
+  let fix = extentTree "pdepnestname"
+  extentRejectedAt
+    "\{fix}/app/main.mdk"
+    "import `d.inner.y` in \{fix}/app/main.mdk: \{fix}/app/../d/inner/y.mdk belongs to package `inner` (\{fix}/app/../d/inner), not to `app`. Add `inner = \"../d/inner\"` under `[dependencies]` in \{fix}/app/medaka.toml."
+
+-- `app` declares `sub = "./sub"`, which holds no manifest: the directory of
+-- its own dependency, accepted.
+test "extent: a dependency in a directory of its declaring package is accepted without a manifest there" =
+  let fix = extentTree "pworkbare"
+  extentAcceptedAt "\{fix}/app/main.mdk" "sub-x"
+
+-- `app` declares `lib = "../libdep"` beside a directory `lib/` holding another
+-- package's manifest.
+test "extent: a dependency whose name is a directory of its declaring package holding a manifest is accepted" =
+  let fix = extentTree "pworklib"
+  extentAcceptedAt "\{fix}/app/main.mdk" "libdep/x (the dependency)"
+
+-- Control: the entry inside the nested package loads its own package.
+test "extent: the entry inside a package nested in the project loads that package" =
+  let fix = extentTree "pnestentry"
+  extentAcceptedAt "\{fix}/app/sub/x.mdk" "SUB-helper"
+
+-- `app/std` is a symlink to the stdlib, written under the scratch directory and
+-- never into the tree; `import std.list` is the stdlib's `list`, reached through
+-- a directory of the project.
+test "extent: a link to the stdlib is the stdlib, not the project's" = withScratchDir
+  (dir =>
+    let tree = extentTree "pstdcross"
+    needs
+      (do
+        _ <- spawnOut "cp" ["-R", "\{tree}/.", dir]
+        spawnOut "ln" ["-s", "\{medakaRoot ()}/stdlib", "\{dir}/app/std"])
+      (_ =>
+        let entry = "\{dir}/app/main.mdk"
+        let text =
+          "import `std.list` in \{entry}: \{dir}/app/std/list.mdk belongs to the stdlib, not to `app`. Write `import list`."
+        expectAll [
+          jsonSays [] entry "R-MODULE-LOAD" entry text,
+          extentRejectedAt entry text,
+        ]))
+
 -- # override: a requirement the root manifest replaced is said
 --
 -- The note is a warning: every verb that accepted the project still does, and

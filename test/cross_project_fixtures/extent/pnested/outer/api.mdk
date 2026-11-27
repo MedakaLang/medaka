@@ -1,0 +1,5 @@
+import app.apponly as P
+
+export
+leak : String
+leak = P.secret

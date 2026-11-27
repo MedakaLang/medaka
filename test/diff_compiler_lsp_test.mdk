@@ -1862,6 +1862,56 @@ test "an import fault in a dependency's module is published on the open buffer t
           ),
         ])
 
+-- `app` depends on `d`; `d/api.mdk` imports `inner.y` by its directory, and
+-- `inner` is a package nested in `d`, not a module of `d`.
+nestedDepProject : String -> <FileWrite, IO> Result String Unit
+nestedDepProject dir = do
+  _ <- layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\nd = \"../d\"\n",
+    ),
+    ("main.mdk", "import d.api as A\n\nmain = println A.val\n"),
+  ]
+  _ <- layOut "\{dir}/d" [
+    ("medaka.toml", "[package]\nname = \"d\"\n"),
+    ("api.mdk", "import inner.y as Y\n\nexport\nval : String\nval = Y.val\n"),
+  ]
+  layOut "\{dir}/d/inner" [
+    ("medaka.toml", "[package]\nname = \"inner\"\n"),
+    ("y.mdk", "export\nval : String\nval = \"inner\"\n"),
+  ]
+
+test "an import fault in a package nested in a dependency is published on the entry buffer too" = withScratchDir
+  (dir => match nestedDepProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let moduleUri = "file://\{dir}/app/../d/api.mdk"
+      let (errors, out) = drive [
+        didOpenMsg uri "import d.api as A\n\nmain = println A.val\n",
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          ("module count", expectEqual 1 (length (onUri objs moduleUri))),
+          ("buffer count", expectEqual 1 (length (onUri objs uri))),
+          (
+            "buffer code",
+            expectEqual
+              [Some (JString "R-MODULE-LOAD")]
+              (map (get "code") (onUri objs uri)),
+          ),
+          (
+            "same message on both",
+            expectEqual
+              (map (strField "message") (onUri objs moduleUri))
+              (map (strField "message") (onUri objs uri)),
+          ),
+        ])
+
 -- A project whose manifest names a directory that does not exist.
 packageFaultProject : String -> <FileWrite, IO> Result String Unit
 packageFaultProject dir = match mkdirAll (dir ++ "/app")
