@@ -1,5 +1,5 @@
 # META
-source_lines=4700
+source_lines=4702
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_args.{
@@ -23,7 +23,7 @@ import types.capability_manifest.{
 --   ./medaka help | --help | -h   usage
 --
 -- Stdlib paths (runtime.mdk / core.mdk) resolve from MEDAKA_ROOT, mirroring
--- compiler/driver/build_cmd.mdk's envOr — compiler has no getcwd/executable_name
+-- compiler/support/util.mdk's envOr — compiler has no getcwd/executable_name
 -- extern.  The implemented subcommands are exactly the dispatch arms below
 -- (check/fmt/new/build/run/test/repl/lsp/doc/check-policy/manifest/gate/interface); any other
 -- subcommand falls through to the catch-all, which prints "not yet in native
@@ -53,9 +53,10 @@ import driver.build_cmd.{
   runBuild,
   emitRtObj,
   emitPreludeObj,
-  envOr,
   defaultMedakaRoot,
   readPreludeSources,
+}
+import driver.interface_files.{
   loadPreludeInterface,
   PreludeInputs(..),
   SideFile(..),
@@ -68,6 +69,7 @@ import driver.build_cmd.{
   reportStaleLine,
 }
 import support.util.{
+  envOr,
   reverseL,
   testFileSuffix,
   joinNl,
@@ -4717,8 +4719,9 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "interface_cmd") ((mem "interfaceHelpText" false) (mem "runInterfaceCmd" false))))
 (DUse false (UseGroup ("tools" "new_cmd") ((mem "newProject" false))))
 (DUse false (UseGroup ("tools" "fetch_cmd") ((mem "runFetch" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildTarget" true) (mem "BuildPaths" true) (mem "BuildOptions" true) (mem "defaultBuildOptions" false) (mem "ppBuildReport" false) (mem "runBuild" false) (mem "emitRtObj" false) (mem "emitPreludeObj" false) (mem "envOr" false) (mem "defaultMedakaRoot" false) (mem "readPreludeSources" false) (mem "loadPreludeInterface" false) (mem "PreludeInputs" true) (mem "SideFile" true) (mem "staleLine" false) (mem "shippedInputs" false) (mem "FileVerdict" false) (mem "checkPreludeElab" false) (mem "loadPreludeElab" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
-(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "testFileSuffix" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "endsWith" false) (mem "filterList" false) (mem "contains" false) (mem "listLen" false) (mem "schemeLineName" false) (mem "lookupAssoc" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildTarget" true) (mem "BuildPaths" true) (mem "BuildOptions" true) (mem "defaultBuildOptions" false) (mem "ppBuildReport" false) (mem "runBuild" false) (mem "emitRtObj" false) (mem "emitPreludeObj" false) (mem "defaultMedakaRoot" false) (mem "readPreludeSources" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "PreludeInputs" true) (mem "SideFile" true) (mem "staleLine" false) (mem "shippedInputs" false) (mem "FileVerdict" false) (mem "checkPreludeElab" false) (mem "loadPreludeElab" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "reverseL" false) (mem "testFileSuffix" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "endsWith" false) (mem "filterList" false) (mem "contains" false) (mem "listLen" false) (mem "schemeLineName" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "setOpCounting" false) (mem "opSnap" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageCountInit" false) (mem "stageDump" false) (mem "stageExit" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omFromNames" false))))
@@ -5266,8 +5269,9 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "interface_cmd") ((mem "interfaceHelpText" false) (mem "runInterfaceCmd" false))))
 (DUse false (UseGroup ("tools" "new_cmd") ((mem "newProject" false))))
 (DUse false (UseGroup ("tools" "fetch_cmd") ((mem "runFetch" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildTarget" true) (mem "BuildPaths" true) (mem "BuildOptions" true) (mem "defaultBuildOptions" false) (mem "ppBuildReport" false) (mem "runBuild" false) (mem "emitRtObj" false) (mem "emitPreludeObj" false) (mem "envOr" false) (mem "defaultMedakaRoot" false) (mem "readPreludeSources" false) (mem "loadPreludeInterface" false) (mem "PreludeInputs" true) (mem "SideFile" true) (mem "staleLine" false) (mem "shippedInputs" false) (mem "FileVerdict" false) (mem "checkPreludeElab" false) (mem "loadPreludeElab" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
-(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "testFileSuffix" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "endsWith" false) (mem "filterList" false) (mem "contains" false) (mem "listLen" false) (mem "schemeLineName" false) (mem "lookupAssoc" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildTarget" true) (mem "BuildPaths" true) (mem "BuildOptions" true) (mem "defaultBuildOptions" false) (mem "ppBuildReport" false) (mem "runBuild" false) (mem "emitRtObj" false) (mem "emitPreludeObj" false) (mem "defaultMedakaRoot" false) (mem "readPreludeSources" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "PreludeInputs" true) (mem "SideFile" true) (mem "staleLine" false) (mem "shippedInputs" false) (mem "FileVerdict" false) (mem "checkPreludeElab" false) (mem "loadPreludeElab" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "reverseL" false) (mem "testFileSuffix" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "endsWith" false) (mem "filterList" false) (mem "contains" false) (mem "listLen" false) (mem "schemeLineName" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "setOpCounting" false) (mem "opSnap" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageCountInit" false) (mem "stageDump" false) (mem "stageExit" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omFromNames" false))))

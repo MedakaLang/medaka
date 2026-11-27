@@ -25,31 +25,11 @@
 -- the emitter's own diagnostic surfaced.
 
 import support.diag_codes.{DiagCode(..)}
-import list.{take}
-import support.util.{joinWith, joinNl, lookupAssoc, envOr}
+import support.util.{joinWith, joinNl, envOr}
 import string.{words, contains, startsWith, endsWith, split, trimAscii, lines}
-import frontend.desugar_cache.{
-  desugaredPrelude, preludeGeneration, registerPreludeDecls
-}
-import frontend.desugar.{reserveBinderOrdinals}
-import frontend.ast.{Decl}
 import types.tc_types.{DriveInputs(..)}
-import types.interface_frame.{InterfaceFault(..), KeyGate, sha256Hex}
-import types.interface_sexp.{
-  InterfaceSection, readInterfaceGated, readInterfaceKey, cacheOfSections,
-  interfaceFormatVersion
-}
-import types.prelude_interface.{
-  InterfaceKey, interfaceKeyOf, keysMatch, seedPreludeInterface
-}
-import types.prelude_elab.{
-  PreludeElab, elabKeyOf, readElabFileGated, readElabKeyGated, relocDecls,
-  seedPreludeElab
-}
-import types.prelude_decls.{
-  PreludeDecls(..), PreludeTree(..), acceptedDeclsBody, declsKeyOf,
-  readDeclsFramedGated
-}
+import types.interface_frame.{InterfaceFault(..)}
+import types.prelude_decls.{PreludeDecls(..), PreludeTree(..)}
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
 import driver.build_vm_runtime.{linkVmRuntime}
@@ -297,6 +277,7 @@ readPreludeSources stdlibDir =
 
 -- `readPreludeSources` for the files [compiler] wrote: a binary built without
 -- an identity of its own (a test) names the writer it trusts.
+export
 readPreludeSourcesAs : String -> String -> <IO> Result String PreludeInputs
 readPreludeSourcesAs compiler stdlibDir =
   let rtPath = joinPath stdlibDir "runtime.mdk"

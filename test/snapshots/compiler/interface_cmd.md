@@ -1,5 +1,5 @@
 # META
-source_lines=531
+source_lines=532
 stages=DESUGAR,MARK
 # SOURCE
 {- interface_cmd.mdk: `medaka interface write|show|verify`, the driver for the
@@ -23,8 +23,9 @@ import io.{runCommandOk}
 import list.{zip}
 import map.{entries}
 import string as S
-import driver.build_cmd.{
-  PreludeInputs(..), readPreludeFile, preludeInterfaceKey, faultComponent
+import driver.build_cmd.{readPreludeFile}
+import driver.interface_files.{
+  PreludeInputs(..), preludeInterfaceKey, faultComponent
 }
 import driver.diagnostics.{analyzeFrom, ppDiagCliSrc, diagIsError}
 import driver.front_gate.{cliStdlibExports}
@@ -540,7 +541,8 @@ runInterfaceCmd (sub :: _) =
 (DUse false (UseGroup ("list") ((mem "zip" false))))
 (DUse false (UseGroup ("map") ((mem "entries" false))))
 (DUse false (UseAlias ("string") "S"))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "PreludeInputs" true) (mem "readPreludeFile" false) (mem "preludeInterfaceKey" false) (mem "faultComponent" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeFile" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeInterfaceKey" false) (mem "faultComponent" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "analyzeFrom" false) (mem "ppDiagCliSrc" false) (mem "diagIsError" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "cliStdlibExports" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
@@ -659,7 +661,8 @@ runInterfaceCmd (sub :: _) =
 (DUse false (UseGroup ("list") ((mem "zip" false))))
 (DUse false (UseGroup ("map") ((mem "entries" false))))
 (DUse false (UseAlias ("string") "S"))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "PreludeInputs" true) (mem "readPreludeFile" false) (mem "preludeInterfaceKey" false) (mem "faultComponent" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeFile" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeInterfaceKey" false) (mem "faultComponent" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "analyzeFrom" false) (mem "ppDiagCliSrc" false) (mem "diagIsError" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "cliStdlibExports" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
