@@ -164,8 +164,7 @@ fixTrailingDot s = fixTrailingDotGo s (stringToChars s)
 fixTrailingDotGo : String -> Array Char -> String
 fixTrailingDotGo s arr
   | arrayLength arr > 0
-    && charCode (arrayGetUnsafe (arrayLength arr - 1) arr)
-      == 46 = stringConcat [s, "0"]
+    && arrayGetUnsafe (arrayLength arr - 1) arr == '.' = stringConcat [s, "0"]
   | otherwise = s
 
 hexDigit : Int -> String
@@ -179,14 +178,14 @@ unicodeEscape code =
 -- One source char as its JSON-escaped piece.
 escapeChar : Char -> String
 escapeChar c
-  | charCode c == 34 = "\\\""
-  | charCode c == 92 = "\\\\"
-  | charCode c == 8 = "\\b"
-  | charCode c == 9 = "\\t"
-  | charCode c == 10 = "\\n"
-  | charCode c == 12 = "\\f"
-  | charCode c == 13 = "\\r"
-  | charCode c < 32 = unicodeEscape (charCode c)
+  | c == '"' = "\\\""
+  | c == '\\' = "\\\\"
+  | c == '' = "\\b"
+  | c == '\t' = "\\t"
+  | c == '\n' = "\\n"
+  | c == '' = "\\f"
+  | c == '\r' = "\\r"
+  | c < ' ' = unicodeEscape (charCode c)
   | otherwise = charToStr c
 
 -- The pieces of `arr[0..=i]`, escaped, ahead of `acc`; walks from the end so
@@ -369,9 +368,9 @@ parseEscChar arr i c
 
 hexVal : Char -> Option Int
 hexVal c
-  | charCode c >= 48 && charCode c <= 57 = Some (charCode c - 48)
-  | charCode c >= 97 && charCode c <= 102 = Some (charCode c - 87)
-  | charCode c >= 65 && charCode c <= 70 = Some (charCode c - 55)
+  | c >= '0' && c <= '9' = Some (charCode c - 48)
+  | c >= 'a' && c <= 'f' = Some (charCode c - 87)
+  | c >= 'A' && c <= 'F' = Some (charCode c - 55)
   | otherwise = None
 
 -- Four hex digits at [i, i+4) → a raw codepoint (may land inside the UTF-16
