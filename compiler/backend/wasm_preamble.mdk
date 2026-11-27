@@ -2223,9 +2223,12 @@ randomFloatRuntimeLines callW _tailW = [
 --     fold a Cons chain right-to-left ending in Nil (i31 ord 1).
 -- Each import is a host key of the reached externs (`EmitPlan.hostKeys`), and
 -- each runtime helper below is gated on the key it calls.
--- readFile's Err suffix for contents that are not UTF-8, the text of
--- medaka_rt.c mdk_read_file's, as the WAT that builds it as a $u8arr.  ASCII,
--- so one element per character.
+-- readFile's Err prefix (the EILSEQ token) and suffix for contents that are not
+-- UTF-8, the text of medaka_rt.c mdk_read_file's, as the WAT that builds each
+-- as a $u8arr.  ASCII, so one element per character.
+notUtf8PrefixWat : String
+notUtf8PrefixWat = asciiU8arrWat "EILSEQ: "
+
 notUtf8SuffixWat : String
 notUtf8SuffixWat =
   asciiU8arrWat ": not valid UTF-8 (use readFileBytes for raw bytes)"
@@ -2701,17 +2704,19 @@ ioReadFileLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
 ioReadFileLines callW _tailW = [
-  "  ;; readFile's Err for contents that are not UTF-8: the path, then a fixed ASCII",
-  "  ;; suffix, byte-identical to medaka_rt.c mdk_read_file.",
+  "  ;; readFile's Err for contents that are not UTF-8: a fixed ASCII token prefix, the",
+  "  ;; path, then a fixed ASCII suffix, byte-identical to medaka_rt.c mdk_read_file.",
   "  (func $mdk_str_not_utf8 (param $path (ref $str)) (result (ref $str))",
-  "    (local $pb (ref $u8arr)) (local $pl i32) (local $sfx (ref $u8arr)) (local $out (ref $u8arr))",
+  "    (local $pb (ref $u8arr)) (local $pl i32) (local $pfx (ref $u8arr)) (local $sfx (ref $u8arr)) (local $out (ref $u8arr))",
   "    (local.set $pb (struct.get $str $bytes (local.get $path)))",
   "    (local.set $pl (array.len (local.get $pb)))",
+  "    (local.set $pfx \{notUtf8PrefixWat})",
   "    (local.set $sfx \{notUtf8SuffixWat})",
-  "    (local.set $out (array.new $u8arr (i32.const 0) (i32.add (local.get $pl) (array.len (local.get $sfx)))))",
-  "    (array.copy $u8arr $u8arr (local.get $out) (i32.const 0) (local.get $pb) (i32.const 0) (local.get $pl))",
-  "    (array.copy $u8arr $u8arr (local.get $out) (local.get $pl) (local.get $sfx) (i32.const 0) (array.len (local.get $sfx)))",
-  "    (struct.new $str (i32.add (struct.get $str $cp_count (local.get $path)) (array.len (local.get $sfx))) (local.get $out)))",
+  "    (local.set $out (array.new $u8arr (i32.const 0) (i32.add (i32.add (array.len (local.get $pfx)) (local.get $pl)) (array.len (local.get $sfx)))))",
+  "    (array.copy $u8arr $u8arr (local.get $out) (i32.const 0) (local.get $pfx) (i32.const 0) (array.len (local.get $pfx)))",
+  "    (array.copy $u8arr $u8arr (local.get $out) (array.len (local.get $pfx)) (local.get $pb) (i32.const 0) (local.get $pl))",
+  "    (array.copy $u8arr $u8arr (local.get $out) (i32.add (array.len (local.get $pfx)) (local.get $pl)) (local.get $sfx) (i32.const 0) (array.len (local.get $sfx)))",
+  "    (struct.new $str (i32.add (i32.add (array.len (local.get $pfx)) (struct.get $str $cp_count (local.get $path))) (array.len (local.get $sfx))) (local.get $out)))",
   "  ;; readFile : $str path -> Result String String.  1=Ok contents / 0=Err message.",
   "  ;; Contents that are not UTF-8 are an Err naming the path (medaka_rt.c mdk_read_file).",
   "  (func $mdk_read_file_io (param $path (ref $str)) (param $g (ref eq)) (result (ref eq))",

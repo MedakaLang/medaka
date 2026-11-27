@@ -27,8 +27,44 @@ test "readFile of a file that is not UTF-8 is an Err naming readFileBytes" =
         Err e => fail "setup failed: \{e}"
         Ok _ =>
           expectErrContains
-            "\{path}: not valid UTF-8 (use readFileBytes for raw bytes)"
+            "EILSEQ: \{path}: not valid UTF-8 (use readFileBytes for raw bytes)"
             (readFile path)
+
+-- The token a host `Err` opens with, `"Ok"` for a success.
+codeOf : Result String a -> String
+codeOf (Ok _) = "Ok"
+codeOf (Err e) = errCode e
+
+-- A read the granted authority confines to `cfg/*`: a name that climbs out of
+-- `cfg/` is refused, whether or not it exists.
+readUnderCfg : String -> <FileRead "cfg/*"> Result String String
+readUnderCfg name = readFile ("cfg/" ++ name)
+
+-- Each host failure opens with its errno name.
+test "file externs open an Err with the errno token of the failure" = withScratchDir
+  (dir =>
+    let missing = joinPath dir "absent"
+    let file = joinPath dir "f.txt"
+    let full = joinPath dir "full"
+    let bad = joinPath dir "bad.bin"
+    match writeFile file "x"
+      Err e => fail "setup failed: \{e}"
+      Ok _ => match writeFileBytes bad [|0x61, 0xc0, 0xae|]
+        Err e => fail "setup failed: \{e}"
+        Ok _ => match mkdirAll (joinPath full "inner")
+          Err e => fail "setup failed: \{e}"
+          Ok _ => expectAll [
+            expectEqual "ENOENT" (codeOf (readFile missing)),
+            expectEqual "EISDIR" (codeOf (readFile dir)),
+            expectEqual "EILSEQ" (codeOf (readFile bad)),
+            expectEqual "EEXIST" (codeOf (makeDir dir)),
+            expectEqual "ENOTEMPTY" (codeOf (removeDir full)),
+            expectEqual "ENOTDIR" (codeOf (listDir file)),
+            expectEqual "ENOTCAPABLE" (codeOf (readUnderCfg "../f.txt")),
+          ])
+
+test "mkdirAll of a directory that exists is Ok" =
+  withScratchDir (dir => expectEqual (Ok ()) (mkdirAll dir))
 
 -- A nested tree: two directories under the root, one of them holding a
 -- directory of its own, several files in each.
@@ -644,13 +680,13 @@ test "fixtureFilesIn of a directory holding only subdirectories is the floor Err
 test "fixtureFilesIn names the entry it cannot examine" = withDangling (dir =>
   let deep = joinPath dir "dang/deep"
   expectEqual
-    (Err "\{joinPath deep "broken"}: No such file or directory")
+    (Err "ENOENT: \{joinPath deep "broken"}: No such file or directory")
     (fixtureFilesIn deep))
 
 test "fixtureFilesIn of a missing directory is the host's listDir Err" = withGlobTree
   (dir =>
     expectEqual
-      (Err "No such file or directory")
+      (Err "ENOENT: No such file or directory")
       (fixtureFilesIn (joinPath dir "absent")))
 
 -- The source tree of the `copyTree` rows: `buildGlobTree`'s, which holds an
@@ -789,7 +825,7 @@ test "copyTree of a missing src is an Err naming it and creates no dst" = withSo
     let missing = joinPath src "absent"
     expectAll [
       expectEqual
-        (Err "\{missing}: No such file or directory")
+        (Err "ENOENT: \{missing}: No such file or directory")
         (copyTree missing dst),
       expectFalse (fileExists dst),
     ])

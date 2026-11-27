@@ -1,5 +1,5 @@
 # META
-source_lines=1292
+source_lines=1300
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -77,6 +77,10 @@ extern Ref : a -> Ref a
 extern setRef : Ref a -> a -> Unit
 
 -- # Files
+
+-- An `Err` text from a file extern opens with a token, `"TOKEN: message"`: a
+-- POSIX errno name (`ENOENT`), `ENOTCAPABLE` for a path the granted authority
+-- refuses, or `EUNKNOWN` when no portable name exists. `fs.errCode` reads it.
 
 -- | Opens a binary file for reading, returning a stream token.
 extern fileOpenReadRaw : (path : String) ->
@@ -377,6 +381,10 @@ extern __fallthrough__ : Unit -> a
 extern assertSnapshot : String -> String -> <IO> Unit
 
 -- # Networking
+
+-- An `Err` text from a net extern opens with a token, `"TOKEN: message"`: a
+-- POSIX errno name (`ECONNREFUSED`), an `EAI_*` name for a failed name lookup
+-- (`EAI_NONAME`), or `EUNKNOWN`. `fs.errCode` reads it.
 
 -- Native-only; unbound under `medaka run`, rejected by --target wasm.  A
 -- socket is a `Socket h` or a `ListenSocket a` (declared `extern data` in

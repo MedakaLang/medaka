@@ -2832,10 +2832,14 @@ grantedCopy f = VPrim
               Some msg => refusedCopy src msg
           _ => panic "file extern: the granted authority is not a List")))))
 
+-- An `Err` whose text begins with its token, as the native runtime builds it.
+tokenErr : String -> String -> Value e
+tokenErr token msg = VCon "Err" [VString "\{token}: \{msg}"]
+
 refusedCopy : Value <IO> -> String -> <IO> Value <IO>
 refusedCopy (VString src) msg = match hashFile src
   Err err => VCon "Err" [VString err]
-  Ok _ => VCon "Err" [VString msg]
+  Ok _ => tokenErr "ENOTCAPABLE" msg
 refusedCopy _ _ = panic "copyFileRaw: expected String String"
 
 -- How a file extern resolves its path and reports a refusal: through the last
@@ -2870,7 +2874,7 @@ confined write mode (VList elems) path k =
     None => k ()
     Some msg => match mode
       FollowPanic => runtimePanic EPanic msg
-      _ => VCon "Err" [VString msg]
+      _ => tokenErr "ENOTCAPABLE" msg
 confined _ _ _ _ _ = panic "file extern: the granted authority is not a List"
 
 confineFileBounds : Bool ->
@@ -3439,7 +3443,7 @@ externBindings : Unit -> List (String, Value e)
 externBindings _ = [
   (
     "appendFileExceptStdout",
-    prim3 (_ _ _ => VCon "Err" [VString "file I/O unavailable"]),
+    prim3 (_ _ _ => tokenErr "ENOSYS" "file I/O unavailable"),
   ),
   ("$withFileReadBound", scopedFileBound False),
   ("$withFileWriteBound", scopedFileBound True),

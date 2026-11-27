@@ -674,6 +674,22 @@ export function confine(vfs, path, grant, entry) {
   return `${path} is outside the granted authority [${grant.map((g) => `"${g}"`).join(', ')}]`;
 }
 
+// An errno name for a failure's `code`, or null: Node's ERR_* codes are not errno names.
+const errnoCode = (code) => (typeof code === 'string' && /^E[A-Z0-9_]+$/.test(code) && !code.startsWith('ERR_')
+  ? (code === 'ENOTFOUND' ? 'EAI_NONAME' : code) : null);
+
+// The Err text of a failed host operation: "TOKEN: message".  A message that already
+// begins with its token (MemoryVfs, Node's fs errors) is kept; otherwise the token is
+// the failure's errno `code`, EINVAL for Node's ERR_INVALID_ARG_*, else EUNKNOWN.
+const hostErrText = (e) => {
+  const message = String((e && e.message) || e);
+  if (/^E[A-Z0-9_]+: /.test(message)) return message;
+  const code = e && e.code;
+  const token = errnoCode(code)
+    ?? (typeof code === 'string' && code.startsWith('ERR_INVALID_ARG_') ? 'EINVAL' : 'EUNKNOWN');
+  return `${token}: ${message}`;
+};
+
 // Byte order of two encoded names.
 const compareBytes = (a, b) => {
   for (let i = 0; i < a.length && i < b.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
@@ -773,7 +789,7 @@ export function createHost(profile, opts = {}) {
     return true;
   };
   const takePath = () => { const s = dec(host.pathBuf); host.pathBuf = []; return s; };
-  const fail = (e) => { host.resultBuf = enc(String((e && e.message) || e)); return 0; };
+  const fail = (e) => { host.resultBuf = enc(hostErrText(e)); return 0; };
   // A grant is taken by the operation it was pushed for, so an operation that finds
   // none refuses rather than inherit a previous call's.
   const takeGrant = () => { const g = host.grant; host.grant = null; host.grantFirst = null; return g; };
@@ -793,6 +809,9 @@ export function createHost(profile, opts = {}) {
   };
   const refusal = (path, entry, write) => refusalUnder(takeGrant(), path, entry, write);
   const refuse = (msg) => { host.resultBuf = enc(msg); return 0; };
+  // A refusal an `Err`-returning extern reports; fileExists and canonicalizePath keep
+  // the raw text, which the guest panics with.
+  const refuseErr = (msg) => refuse(`ENOTCAPABLE: ${msg}`);
   // The write channel's bytes to the path on the path channel, in write mode.
   // `mode`, when given, is the permission bits the file is left at (writeFileMode).
   const commitWrite = (append, mode) => {
@@ -800,7 +819,7 @@ export function createHost(profile, opts = {}) {
     host.writeBuf = [];
     const p = takePath();
     const refused = refusal(p, false, 1);
-    if (refused !== null) return refuse(refused);
+    if (refused !== null) return refuseErr(refused);
     try {
       if (append) host.vfs.appendFile(p, bytes); else host.vfs.writeFile(p, bytes, mode);
       return 1;
@@ -811,7 +830,7 @@ export function createHost(profile, opts = {}) {
   const takeStat = () => {
     const p = takePath();
     const refused = refusal(p, false, 0);
-    if (refused !== null) return refuse(refused);
+    if (refused !== null) return refuseErr(refused);
     try { host.stat = host.vfs.stat(p); return 1; } catch (e) { return fail(e); }
   };
   const argBytes = (i) => {
@@ -878,7 +897,7 @@ export function createHost(profile, opts = {}) {
     mdk_read_file: () => {
       const p = takePath();
       const refused = refusal(p, false, 0);
-      if (refused !== null) return refuse(refused);
+      if (refused !== null) return refuseErr(refused);
       try { host.resultBuf = host.vfs.readFile(p); return 1; } catch (e) { return fail(e); }
     },
     // fileExists and canonicalizePath return no Result: a refusal is 2 / 0 with its
@@ -919,14 +938,14 @@ export function createHost(profile, opts = {}) {
       const src = dec(bytes.slice(0, srcLen)), dst = dec(bytes.slice(srcLen));
       const gs = host.grantFirst, gd = takeGrant();
       const refused = refusalUnder(gs, src, true, 1) ?? refusalUnder(gd, dst, true, 1);
-      if (refused !== null) return refuse(refused);
+      if (refused !== null) return refuseErr(refused);
       try { host.vfs.rename(src, dst); return 1; } catch (e) { return fail(e); }
     },
     // listDir: the entry names, sorted by their UTF-8 bytes, each followed by a NUL.
     mdk_list_dir: () => {
       const p = takePath();
       const refused = refusal(p, false, 0);
-      if (refused !== null) return refuse(refused);
+      if (refused !== null) return refuseErr(refused);
       let names;
       try { names = host.vfs.readdir(p).filter((n) => n !== '.' && n !== '..'); } catch (e) { return fail(e); }
       const parts = names.map(enc).sort(compareBytes);
@@ -951,27 +970,27 @@ export function createHost(profile, opts = {}) {
     mdk_create_private_entry: (directory) => {
       const p = takePath();
       const refused = refusal(p, true, 1);
-      if (refused !== null) return refuse(refused);
-      if (p.includes('\0')) return refuse('invalid path');
+      if (refused !== null) return refuseErr(refused);
+      if (p.includes('\0')) return refuse('EINVAL: invalid path');
       try { return host.vfs.createPrivateEntry(p, !!directory) ? 1 : 2; }
       catch (e) { return fail(e); }
     },
     mdk_make_dir: () => {
       const p = takePath();
       const refused = refusal(p, true, 1);
-      if (refused !== null) return refuse(refused);
+      if (refused !== null) return refuseErr(refused);
       try { host.vfs.mkdir(p); return 1; } catch (e) { return fail(e); }
     },
     mdk_remove_file: () => {
       const p = takePath();
       const refused = refusal(p, true, 1);
-      if (refused !== null) return refuse(refused);
+      if (refused !== null) return refuseErr(refused);
       try { host.vfs.unlink(p); return 1; } catch (e) { return fail(e); }
     },
     mdk_remove_dir: () => {
       const p = takePath();
       const refused = refusal(p, true, 1);
-      if (refused !== null) return refuse(refused);
+      if (refused !== null) return refuseErr(refused);
       try { host.vfs.rmdir(p); return 1; } catch (e) { return fail(e); }
     },
     // fsync: a regular file or a directory, confined as a write that follows its last
@@ -979,7 +998,7 @@ export function createHost(profile, opts = {}) {
     mdk_fsync: () => {
       const p = takePath();
       const refused = refusal(p, false, 1);
-      if (refused !== null) return refuse(refused);
+      if (refused !== null) return refuseErr(refused);
       try { host.vfs.fsync(p); return 1; } catch (e) { return fail(e); }
     },
     mdk_get_env: () => {
@@ -1102,8 +1121,8 @@ export function createHost(profile, opts = {}) {
       try { scheme = new URL(url).protocol; } catch (_) { scheme = null; }
       if (scheme !== 'http:' && scheme !== 'https:') {
         host.resultBuf = enc(scheme === null
-          ? `fetchText: unsupported URL ${JSON.stringify(url)} (only absolute http and https URLs)`
-          : `fetchText: unsupported URL scheme "${scheme}" (only http and https)`);
+          ? `EINVAL: fetchText: unsupported URL ${JSON.stringify(url)} (only absolute http and https URLs)`
+          : `EINVAL: fetchText: unsupported URL scheme "${scheme}" (only http and https)`);
         return 0;
       }
       try {
@@ -1112,7 +1131,8 @@ export function createHost(profile, opts = {}) {
         host.resultBuf = enc(res.statusText ? `${res.status} ${res.statusText}` : String(res.status));
         return 0;
       } catch (e) {
-        host.resultBuf = enc(String((e && e.message) || e));
+        const message = String((e && e.message) || e);
+        host.resultBuf = enc(`${errnoCode(e && e.cause && e.cause.code) ?? errnoCode(e && e.code) ?? 'EUNKNOWN'}: ${message}`);
         return 0;
       }
     },

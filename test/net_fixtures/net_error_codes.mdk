@@ -1,0 +1,15 @@
+-- A failed connect or name lookup is an Err whose text opens with its token:
+-- ECONNREFUSED for a closed port on the loopback, an EAI_* name for a host that
+-- does not resolve.  Which EAI_* name depends on the resolver (a DNS-free
+-- machine answers EAI_AGAIN, others EAI_NONAME), so that line is a Bool.
+import fs.{errCode}
+import net.{connect, resolve}
+import string.{startsWith}
+
+main =
+  match connect "127.0.0.1" 1
+    Ok _ => println "connect: unexpectedly connected"
+    Err e => println "connect: \{errCode e}"
+  match resolve "no-such-host.invalid"
+    Ok _ => println "resolve: unexpectedly resolved"
+    Err e => println "resolve: EAI_ token \{startsWith "EAI_" (errCode e)}"

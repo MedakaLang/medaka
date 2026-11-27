@@ -253,7 +253,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' alias_method cwd join exists_panic canonicalize_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound lossy_names '
+CONFINE_WASM=' alias_method cwd join exists_panic canonicalize_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound lossy_names error_codes '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -311,6 +311,13 @@ confine_case() {
   if [ -z "$detail" ]; then ok "confine_$1"; else bad "confine_$1" "$detail"; fi
 }
 outside='is outside the granted authority'
+# The token a host Err opens with is the same on every engine.
+confine_case error_codes . "missing: ENOENT
+directory: EISDIR
+make existing: EEXIST
+refused: ENOTCAPABLE
+wrote: Ok
+not utf-8: EILSEQ"
 # The read-side twin of declared_bound, written with externs wasm lowers: nested
 # bounds, a helper, a delayed and a stored callback, mode independence, and a
 # bound re-entered by non-tail recursion.

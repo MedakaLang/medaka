@@ -3445,10 +3445,306 @@ static long long mdk_confine_bounds(long long path, long long grant, int entry, 
   return refused;
 }
 
+/* An Err text read from the host begins with a token: "TOKEN: message".  The
+ * token is a POSIX errno symbol, an EAI_* getaddrinfo code, ENOTCAPABLE for a
+ * refusal by the granted authority, or EUNKNOWN where no portable name exists.
+ * Aliased values (EWOULDBLOCK, EOPNOTSUPP, EDEADLOCK) take the first name, and
+ * every case is guarded so the table builds where a symbol is absent. */
+#define MDK_ERRNO_NAME(sym) case sym: return #sym;
+static const char *mdk_errno_name(int e) {
+  switch (e) {
+#ifdef E2BIG
+    MDK_ERRNO_NAME(E2BIG)
+#endif
+#ifdef EACCES
+    MDK_ERRNO_NAME(EACCES)
+#endif
+#ifdef EADDRINUSE
+    MDK_ERRNO_NAME(EADDRINUSE)
+#endif
+#ifdef EADDRNOTAVAIL
+    MDK_ERRNO_NAME(EADDRNOTAVAIL)
+#endif
+#ifdef EAFNOSUPPORT
+    MDK_ERRNO_NAME(EAFNOSUPPORT)
+#endif
+#ifdef EAGAIN
+    MDK_ERRNO_NAME(EAGAIN)
+#endif
+#if defined(EWOULDBLOCK) && (!defined(EAGAIN) || EWOULDBLOCK != EAGAIN)
+    MDK_ERRNO_NAME(EWOULDBLOCK)
+#endif
+#ifdef EALREADY
+    MDK_ERRNO_NAME(EALREADY)
+#endif
+#ifdef EBADF
+    MDK_ERRNO_NAME(EBADF)
+#endif
+#ifdef EBADMSG
+    MDK_ERRNO_NAME(EBADMSG)
+#endif
+#ifdef EBUSY
+    MDK_ERRNO_NAME(EBUSY)
+#endif
+#ifdef ECANCELED
+    MDK_ERRNO_NAME(ECANCELED)
+#endif
+#ifdef ECHILD
+    MDK_ERRNO_NAME(ECHILD)
+#endif
+#ifdef ECONNABORTED
+    MDK_ERRNO_NAME(ECONNABORTED)
+#endif
+#ifdef ECONNREFUSED
+    MDK_ERRNO_NAME(ECONNREFUSED)
+#endif
+#ifdef ECONNRESET
+    MDK_ERRNO_NAME(ECONNRESET)
+#endif
+#ifdef EDEADLK
+    MDK_ERRNO_NAME(EDEADLK)
+#endif
+#if defined(EDEADLOCK) && (!defined(EDEADLK) || EDEADLOCK != EDEADLK)
+    MDK_ERRNO_NAME(EDEADLOCK)
+#endif
+#ifdef EDESTADDRREQ
+    MDK_ERRNO_NAME(EDESTADDRREQ)
+#endif
+#ifdef EDOM
+    MDK_ERRNO_NAME(EDOM)
+#endif
+#ifdef EDQUOT
+    MDK_ERRNO_NAME(EDQUOT)
+#endif
+#ifdef EEXIST
+    MDK_ERRNO_NAME(EEXIST)
+#endif
+#ifdef EFAULT
+    MDK_ERRNO_NAME(EFAULT)
+#endif
+#ifdef EFBIG
+    MDK_ERRNO_NAME(EFBIG)
+#endif
+#ifdef EHOSTDOWN
+    MDK_ERRNO_NAME(EHOSTDOWN)
+#endif
+#ifdef EHOSTUNREACH
+    MDK_ERRNO_NAME(EHOSTUNREACH)
+#endif
+#ifdef EIDRM
+    MDK_ERRNO_NAME(EIDRM)
+#endif
+#ifdef EILSEQ
+    MDK_ERRNO_NAME(EILSEQ)
+#endif
+#ifdef EINPROGRESS
+    MDK_ERRNO_NAME(EINPROGRESS)
+#endif
+#ifdef EINTR
+    MDK_ERRNO_NAME(EINTR)
+#endif
+#ifdef EINVAL
+    MDK_ERRNO_NAME(EINVAL)
+#endif
+#ifdef EIO
+    MDK_ERRNO_NAME(EIO)
+#endif
+#ifdef EISCONN
+    MDK_ERRNO_NAME(EISCONN)
+#endif
+#ifdef EISDIR
+    MDK_ERRNO_NAME(EISDIR)
+#endif
+#ifdef ELOOP
+    MDK_ERRNO_NAME(ELOOP)
+#endif
+#ifdef EMFILE
+    MDK_ERRNO_NAME(EMFILE)
+#endif
+#ifdef EMLINK
+    MDK_ERRNO_NAME(EMLINK)
+#endif
+#ifdef EMSGSIZE
+    MDK_ERRNO_NAME(EMSGSIZE)
+#endif
+#ifdef ENAMETOOLONG
+    MDK_ERRNO_NAME(ENAMETOOLONG)
+#endif
+#ifdef ENETDOWN
+    MDK_ERRNO_NAME(ENETDOWN)
+#endif
+#ifdef ENETRESET
+    MDK_ERRNO_NAME(ENETRESET)
+#endif
+#ifdef ENETUNREACH
+    MDK_ERRNO_NAME(ENETUNREACH)
+#endif
+#ifdef ENFILE
+    MDK_ERRNO_NAME(ENFILE)
+#endif
+#ifdef ENOBUFS
+    MDK_ERRNO_NAME(ENOBUFS)
+#endif
+#ifdef ENODEV
+    MDK_ERRNO_NAME(ENODEV)
+#endif
+#ifdef ENOENT
+    MDK_ERRNO_NAME(ENOENT)
+#endif
+#ifdef ENOEXEC
+    MDK_ERRNO_NAME(ENOEXEC)
+#endif
+#ifdef ENOLCK
+    MDK_ERRNO_NAME(ENOLCK)
+#endif
+#ifdef ENOMEM
+    MDK_ERRNO_NAME(ENOMEM)
+#endif
+#ifdef ENOPROTOOPT
+    MDK_ERRNO_NAME(ENOPROTOOPT)
+#endif
+#ifdef ENOSPC
+    MDK_ERRNO_NAME(ENOSPC)
+#endif
+#ifdef ENOSYS
+    MDK_ERRNO_NAME(ENOSYS)
+#endif
+#ifdef ENOTCONN
+    MDK_ERRNO_NAME(ENOTCONN)
+#endif
+#ifdef ENOTDIR
+    MDK_ERRNO_NAME(ENOTDIR)
+#endif
+#ifdef ENOTEMPTY
+    MDK_ERRNO_NAME(ENOTEMPTY)
+#endif
+#ifdef ENOTSOCK
+    MDK_ERRNO_NAME(ENOTSOCK)
+#endif
+#ifdef ENOTSUP
+    MDK_ERRNO_NAME(ENOTSUP)
+#endif
+#if defined(EOPNOTSUPP) && (!defined(ENOTSUP) || EOPNOTSUPP != ENOTSUP)
+    MDK_ERRNO_NAME(EOPNOTSUPP)
+#endif
+#ifdef ENOTTY
+    MDK_ERRNO_NAME(ENOTTY)
+#endif
+#ifdef ENXIO
+    MDK_ERRNO_NAME(ENXIO)
+#endif
+#ifdef EOVERFLOW
+    MDK_ERRNO_NAME(EOVERFLOW)
+#endif
+#ifdef EPERM
+    MDK_ERRNO_NAME(EPERM)
+#endif
+#ifdef EPIPE
+    MDK_ERRNO_NAME(EPIPE)
+#endif
+#ifdef EPROTO
+    MDK_ERRNO_NAME(EPROTO)
+#endif
+#ifdef EPROTONOSUPPORT
+    MDK_ERRNO_NAME(EPROTONOSUPPORT)
+#endif
+#ifdef EPROTOTYPE
+    MDK_ERRNO_NAME(EPROTOTYPE)
+#endif
+#ifdef ERANGE
+    MDK_ERRNO_NAME(ERANGE)
+#endif
+#ifdef EROFS
+    MDK_ERRNO_NAME(EROFS)
+#endif
+#ifdef ESPIPE
+    MDK_ERRNO_NAME(ESPIPE)
+#endif
+#ifdef ESRCH
+    MDK_ERRNO_NAME(ESRCH)
+#endif
+#ifdef ESTALE
+    MDK_ERRNO_NAME(ESTALE)
+#endif
+#ifdef ETIMEDOUT
+    MDK_ERRNO_NAME(ETIMEDOUT)
+#endif
+#ifdef ETXTBSY
+    MDK_ERRNO_NAME(ETXTBSY)
+#endif
+#ifdef EXDEV
+    MDK_ERRNO_NAME(EXDEV)
+#endif
+    default: return "EUNKNOWN";
+  }
+}
+#undef MDK_ERRNO_NAME
+
+#define MDK_EAI_NAME(sym) case sym: return #sym;
+static const char *mdk_gai_name(int g) {
+  switch (g) {
+#ifdef EAI_ADDRFAMILY
+    MDK_EAI_NAME(EAI_ADDRFAMILY)
+#endif
+#ifdef EAI_AGAIN
+    MDK_EAI_NAME(EAI_AGAIN)
+#endif
+#ifdef EAI_BADFLAGS
+    MDK_EAI_NAME(EAI_BADFLAGS)
+#endif
+#ifdef EAI_FAIL
+    MDK_EAI_NAME(EAI_FAIL)
+#endif
+#ifdef EAI_FAMILY
+    MDK_EAI_NAME(EAI_FAMILY)
+#endif
+#ifdef EAI_MEMORY
+    MDK_EAI_NAME(EAI_MEMORY)
+#endif
+#ifdef EAI_NODATA
+    MDK_EAI_NAME(EAI_NODATA)
+#endif
+#ifdef EAI_NONAME
+    MDK_EAI_NAME(EAI_NONAME)
+#endif
+#ifdef EAI_OVERFLOW
+    MDK_EAI_NAME(EAI_OVERFLOW)
+#endif
+#ifdef EAI_SERVICE
+    MDK_EAI_NAME(EAI_SERVICE)
+#endif
+#ifdef EAI_SOCKTYPE
+    MDK_EAI_NAME(EAI_SOCKTYPE)
+#endif
+    default: return "EUNKNOWN";
+  }
+}
+#undef MDK_EAI_NAME
+
+/* Err "TOKEN: message" from a message already held as a String cell. */
+static long long mdk_err_token(const char *token, long long message) {
+  long long head = mdk_string_append(mdk_str_cstr(token), mdk_str_cstr(": "));
+  return mdk_err(mdk_string_append(head, message));
+}
+
+/* Err "TOKEN: strerror(e)".  The caller passes the errno value it saved. */
+static long long mdk_err_errno(int e) {
+  const char *token = mdk_errno_name(e);
+  return mdk_err_token(token, mdk_str_cstr(strerror(e)));
+}
+
+/* A failed getaddrinfo: EAI_SYSTEM reports the errno it left behind. */
+static long long mdk_err_gai(int gai) {
+#ifdef EAI_SYSTEM
+  if (gai == EAI_SYSTEM) return mdk_err_errno(errno);
+#endif
+  return mdk_err_token(mdk_gai_name(gai), mdk_str_cstr(gai_strerror(gai)));
+}
+
 #define MDK_CONFINE(path, grant, entry, write)                       \
   do {                                                        \
     long long refused_ = mdk_confine_bounds((path), (grant), (entry), (write)); \
-    if (refused_) return mdk_err(refused_);                   \
+    if (refused_) return mdk_err_token("ENOTCAPABLE", refused_); \
   } while (0)
 
 /* readFile : String -> Result String String — Ok content / Err msg.
@@ -3458,7 +3754,7 @@ static long long mdk_confine_bounds(long long path, long long grant, int entry, 
  * directory FD silently returns 0, so the caller would get a quiet "" for a
  * directory instead of an error.  Reject directories up front with S_ISDIR
  * (already used for fileType/stat below), mirroring the existing
- * mdk_err(mdk_str_cstr(strerror(errno))) shape.
+ * mdk_err_errno(errno) shape.
  *
  * Contents that are not well-formed UTF-8 are an Err naming the path, never a
  * String: a file is where raw bytes most often come from, so a silent U+FFFD
@@ -3469,9 +3765,9 @@ long long mdk_read_file(long long path, long long grant) {
   const char *p = (const char *)path + 24;
   struct stat st;
   if (stat(p, &st) == 0 && S_ISDIR(st.st_mode))
-    return mdk_err(mdk_str_cstr("Is a directory"));
+    return mdk_err_token("EISDIR", mdk_str_cstr("Is a directory"));
   FILE *f = fopen(p, "rb");
-  if (!f) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (!f) return mdk_err_errno(errno);
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
   if (n < 0) n = 0;
   char *cell = (char *)mdk_alloc_atomic(24 + n + 1);
@@ -3480,7 +3776,7 @@ long long mdk_read_file(long long path, long long grant) {
   if (cps < 0) {
     static const char msg[] =
       ": not valid UTF-8 (use readFileBytes for raw bytes)";
-    return mdk_err(mdk_string_append(
+    return mdk_err_token("EILSEQ", mdk_string_append(
       path, mdk_str_lit(msg, (long long)(sizeof msg - 1))));
   }
   ((long long *)cell)[0] = MDK_STR_TAG;
@@ -3549,12 +3845,12 @@ long long mdk_hash_file(long long path, long long grant) {
   const char *p = (const char *)path + 24;
   struct stat st;
   if (stat(p, &st) == 0 && S_ISDIR(st.st_mode))
-    return mdk_err(mdk_str_cstr("Is a directory"));
+    return mdk_err_token("EISDIR", mdk_str_cstr("Is a directory"));
   FILE *f = fopen(p, "rb");
-  if (!f) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (!f) return mdk_err_errno(errno);
   enum { BLK = 65536 };
   unsigned char *buf = (unsigned char *)malloc(BLK);
-  if (!buf) { fclose(f); return mdk_err(mdk_str_cstr("out of memory")); }
+  if (!buf) { fclose(f); return mdk_err_token("ENOMEM", mdk_str_cstr("out of memory")); }
   unsigned long long h = MDK_DG_K1, total = 0;
   for (;;) {
     size_t got = fread(buf, 1, BLK, f);
@@ -3562,10 +3858,11 @@ long long mdk_hash_file(long long path, long long grant) {
     h = mdk_dg_words(h, buf, got / 8);
     if (got < BLK) {
       int bad = ferror(f);
+      int bad_errno = errno;
       fclose(f);
       long long r = mdk_dg_finish(h, buf + (got & ~(size_t)7), got & 7, total);
       free(buf);
-      if (bad) return mdk_err(mdk_str_cstr(strerror(errno)));
+      if (bad) return mdk_err_errno(bad_errno);
       return mdk_ok(r);
     }
   }
@@ -3580,9 +3877,9 @@ long long mdk_read_file_bytes(long long path, long long grant) {
   const char *p = (const char *)path + 24;
   struct stat st;
   if (stat(p, &st) == 0 && S_ISDIR(st.st_mode))
-    return mdk_err(mdk_str_cstr("Is a directory"));
+    return mdk_err_token("EISDIR", mdk_str_cstr("Is a directory"));
   FILE *f = fopen(p, "rb");
-  if (!f) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (!f) return mdk_err_errno(errno);
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
   unsigned char *buf = (unsigned char *)mdk_alloc(n + 1);
   size_t got = fread(buf, 1, (size_t)n, f); fclose(f);
@@ -3600,14 +3897,14 @@ long long mdk_copy_file(long long src, long long dst, long long src_grant,
   const char *source_path = (const char *)src + 24;
   struct stat source_stat;
   if (stat(source_path, &source_stat) == 0 && S_ISDIR(source_stat.st_mode))
-    return mdk_err(mdk_str_cstr("Is a directory"));
+    return mdk_err_token("EISDIR", mdk_str_cstr("Is a directory"));
   FILE *source = fopen(source_path, "rb");
-  if (!source) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (!source) return mdk_err_errno(errno);
   FILE *staged = tmpfile();
   if (!staged) {
     int failure = errno ? errno : EIO;
     fclose(source);
-    return mdk_err(mdk_str_cstr(strerror(failure)));
+    return mdk_err_errno(failure);
   }
   unsigned char buffer[65536];
   int failure = 0;
@@ -3627,18 +3924,18 @@ long long mdk_copy_file(long long src, long long dst, long long src_grant,
   if (!failure && fseek(staged, 0, SEEK_SET) != 0) failure = errno ? errno : EIO;
   if (failure) {
     fclose(staged);
-    return mdk_err(mdk_str_cstr(strerror(failure)));
+    return mdk_err_errno(failure);
   }
   long long refused = mdk_confine_bounds(dst, dst_grant, 0, 1);
   if (refused) {
     fclose(staged);
-    return mdk_err(refused);
+    return mdk_err_token("ENOTCAPABLE", refused);
   }
   FILE *destination = fopen((const char *)dst + 24, "wb");
   if (!destination) {
     failure = errno ? errno : EIO;
     fclose(staged);
-    return mdk_err(mdk_str_cstr(strerror(failure)));
+    return mdk_err_errno(failure);
   }
   for (;;) {
     size_t count = fread(buffer, 1, sizeof(buffer), staged);
@@ -3653,7 +3950,7 @@ long long mdk_copy_file(long long src, long long dst, long long src_grant,
   }
   if (fclose(staged) != 0 && !failure) failure = errno ? errno : EIO;
   if (fclose(destination) != 0 && !failure) failure = errno ? errno : EIO;
-  if (failure) return mdk_err(mdk_str_cstr(strerror(failure)));
+  if (failure) return mdk_err_errno(failure);
   return mdk_ok(1);
 }
 
@@ -3696,13 +3993,13 @@ static long long mdk_write_impl(long long path, long long content, const char *m
   const char *c = (const char *)content + 24;
   long long cl = ((const long long *)content)[1];
   FILE *f = fopen(p, mode);
-  if (!f) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (!f) return mdk_err_errno(errno);
   int write_errno = 0;
   if (fwrite(c, 1, (size_t)cl, f) != (size_t)cl)
     write_errno = errno ? errno : EIO;
   if (fclose(f) != 0 && write_errno == 0)
     write_errno = errno ? errno : EIO;
-  if (write_errno != 0) return mdk_err(mdk_str_cstr(strerror(write_errno)));
+  if (write_errno != 0) return mdk_err_errno(write_errno);
   return mdk_ok(1);  /* Ok () — Unit field, value irrelevant */
 }
 
@@ -3725,7 +4022,7 @@ long long mdk_append_file_except_stdout(long long path, long long content,
   MDK_CONFINE(path, grant, 0, 1);
   int fd = open((const char *)path + 24,
                 O_WRONLY | O_CREAT | O_APPEND | O_NONBLOCK, 0666);
-  if (fd < 0) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (fd < 0) return mdk_err_errno(errno);
   struct stat target, output;
   int failure = 0;
   if (fstat(fd, &target) != 0 || fstat(STDOUT_FILENO, &output) != 0)
@@ -3746,7 +4043,7 @@ long long mdk_append_file_except_stdout(long long path, long long content,
     remaining -= (size_t)written;
   }
   if (close(fd) != 0 && !failure) failure = errno ? errno : EIO;
-  if (failure) return mdk_err(mdk_str_cstr(strerror(failure)));
+  if (failure) return mdk_err_errno(failure);
   return mdk_ok(1);
 }
 
@@ -3760,7 +4057,7 @@ long long mdk_write_file_bytes(long long path, long long arr, long long grant) {
   const long long *a = (const long long *)arr;
   long long n = a[0];
   FILE *f = fopen(p, "wb");
-  if (!f) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (!f) return mdk_err_errno(errno);
   int write_errno = 0;
   for (long long i = 0; i < n; i++) {
     unsigned char b = (unsigned char)((a[i + 1] >> 1) & 0xFF);
@@ -3771,7 +4068,7 @@ long long mdk_write_file_bytes(long long path, long long arr, long long grant) {
   }
   if (fclose(f) != 0 && write_errno == 0)
     write_errno = errno ? errno : EIO;
-  if (write_errno != 0) return mdk_err(mdk_str_cstr(strerror(write_errno)));
+  if (write_errno != 0) return mdk_err_errno(write_errno);
   return mdk_ok(1);  /* Ok () — Unit field, value irrelevant */
 }
 
@@ -3789,21 +4086,21 @@ long long mdk_write_file_mode(long long path, long long mode_tagged, long long c
   long long cl = ((const long long *)content)[1];
   mode_t mode = (mode_t)((mode_tagged >> 1) & 07777);
   int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, mode);
-  if (fd < 0) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (fd < 0) return mdk_err_errno(errno);
   if (fchmod(fd, mode) != 0) {
     int saved = errno; close(fd);
-    return mdk_err(mdk_str_cstr(strerror(saved)));
+    return mdk_err_errno(saved);
   }
   { long long off = 0;
     while (off < cl) {
       ssize_t w = write(fd, c + off, (size_t)(cl - off));
       if (w < 0) {
         int saved = errno; close(fd);
-        return mdk_err(mdk_str_cstr(strerror(saved)));
+        return mdk_err_errno(saved);
       }
       off += (long long)w;
     } }
-  if (close(fd) != 0) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (close(fd) != 0) return mdk_err_errno(errno);
   return mdk_ok(1);  /* Ok () — Unit field, value irrelevant */
 }
 
@@ -3813,7 +4110,7 @@ long long mdk_file_mode(long long path, long long grant) {
   MDK_CONFINE(path, grant, 0, 0);
   const char *p = (const char *)path + 24;
   struct stat st;
-  if (stat(p, &st) != 0) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (stat(p, &st) != 0) return mdk_err_errno(errno);
   return mdk_ok(((((long long)st.st_mode) & 07777) << 1) | 1);
 }
 
@@ -3841,7 +4138,7 @@ long long mdk_list_dir(long long path, long long grant) {
   MDK_CONFINE(path, grant, 0, 0);
   const char *p = (const char *)path + 24;
   DIR *d = opendir(p);
-  if (!d) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (!d) return mdk_err_errno(errno);
   long long acc = mdk_nil(); struct dirent *e;
   while ((e = readdir(d))) {
     if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
@@ -3856,7 +4153,7 @@ long long mdk_create_private_entry(long long path, long long directory, long lon
   const char *p = (const char *)path + 24;
   long long length = ((const long long *)path)[1];
   if (length < 0 || memchr(p, 0, (size_t)length))
-    return mdk_err(mdk_str_cstr(strerror(EINVAL)));
+    return mdk_err_errno(EINVAL);
   MDK_CONFINE(path, grant, 1, 1);
   if (directory == 3) {
     if (mkdir(p, 0700) == 0) return mdk_ok(3);
@@ -3870,11 +4167,11 @@ long long mdk_create_private_entry(long long path, long long directory, long lon
       if (close(fd) == 0) return mdk_ok(3);
       int failure = errno;
       (void)unlink(p);
-      return mdk_err(mdk_str_cstr(strerror(failure)));
+      return mdk_err_errno(failure);
     }
   }
   if (errno == EEXIST) return mdk_ok(1);
-  return mdk_err(mdk_str_cstr(strerror(errno)));
+  return mdk_err_errno(errno);
 }
 
 /* makeDir : String -> Result String Unit — mkdir 0755. */
@@ -3882,7 +4179,7 @@ long long mdk_make_dir(long long path, long long grant) {
   MDK_CONFINE(path, grant, 1, 1);
   const char *p = (const char *)path + 24;
   if (mkdir(p, 0755) == 0) return mdk_ok(1);  /* Ok () */
-  return mdk_err(mdk_str_cstr(strerror(errno)));
+  return mdk_err_errno(errno);
 }
 
 /* removeFile : String -> Result String Unit — unlink(2). */
@@ -3890,7 +4187,7 @@ long long mdk_remove_file(long long path, long long grant) {
   MDK_CONFINE(path, grant, 1, 1);
   const char *p = (const char *)path + 24;
   if (unlink(p) == 0) return mdk_ok(1);  /* Ok () */
-  return mdk_err(mdk_str_cstr(strerror(errno)));
+  return mdk_err_errno(errno);
 }
 
 /* rename : String -> String -> Result String Unit — rename(2) old new. */
@@ -3901,7 +4198,7 @@ long long mdk_rename(long long oldp, long long newp, long long grant_src,
   const char *o = (const char *)oldp + 24;
   const char *n = (const char *)newp + 24;
   if (rename(o, n) == 0) return mdk_ok(1);  /* Ok () */
-  return mdk_err(mdk_str_cstr(strerror(errno)));
+  return mdk_err_errno(errno);
 }
 
 /* removeDir : String -> Result String Unit — rmdir(2); empty dir only. */
@@ -3909,7 +4206,7 @@ long long mdk_remove_dir(long long path, long long grant) {
   MDK_CONFINE(path, grant, 1, 1);
   const char *p = (const char *)path + 24;
   if (rmdir(p) == 0) return mdk_ok(1);  /* Ok () */
-  return mdk_err(mdk_str_cstr(strerror(errno)));
+  return mdk_err_errno(errno);
 }
 
 /* fsync : String -> Result String Unit — open(O_RDONLY)+fsync(2)+close.
@@ -3919,11 +4216,11 @@ long long mdk_fsync(long long path, long long grant) {
   MDK_CONFINE(path, grant, 0, 1);
   const char *p = (const char *)path + 24;
   int fd = open(p, O_RDONLY);
-  if (fd < 0) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (fd < 0) return mdk_err_errno(errno);
   if (fsync(fd) != 0) {
     int saved_errno = errno;
     close(fd);
-    return mdk_err(mdk_str_cstr(strerror(saved_errno)));
+    return mdk_err_errno(saved_errno);
   }
   close(fd);
   return mdk_ok(1);  /* Ok () */
@@ -4253,7 +4550,7 @@ long long mdk_stat_file(long long path, long long grant) {
   MDK_CONFINE(path, grant, 0, 0);
   const char *p = (const char *)path + 24;
   struct stat st;
-  if (stat(p, &st) != 0) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (stat(p, &st) != 0) return mdk_err_errno(errno);
   long long *tup = (long long *)mdk_alloc(5 * 8);
   tup[0] = MDK_TUPLE_TAG;
   tup[1] = (((long long)st.st_size) << 1) | 1;   /* tagged Int size */
@@ -4641,7 +4938,7 @@ long long mdk_net_resolve(long long host_cell) {
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
   int gai = getaddrinfo(host, NULL, &hints, &res);
-  if (gai != 0) return mdk_err(mdk_str_cstr(gai_strerror(gai)));
+  if (gai != 0) return mdk_err_gai(gai);
   long long acc = mdk_nil();
   char buf[INET6_ADDRSTRLEN];
   for (ai = res; ai; ai = ai->ai_next) {
@@ -4664,7 +4961,7 @@ long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
   int gai = getaddrinfo(host, port, &hints, &res);
-  if (gai != 0) return mdk_err(mdk_str_cstr(gai_strerror(gai)));
+  if (gai != 0) return mdk_err_gai(gai);
   int fd = -1, last = 0;
   for (ai = res; ai; ai = ai->ai_next) {
     fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
@@ -4673,7 +4970,7 @@ long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
     last = errno; close(fd); fd = -1;
   }
   freeaddrinfo(res);
-  if (fd < 0) return mdk_err(mdk_str_cstr(strerror(last)));
+  if (fd < 0) return mdk_err_errno(last);
 #ifdef SO_NOSIGPIPE
   { int on = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on); }
 #endif
@@ -4687,12 +4984,12 @@ long long mdk_net_tcp_listen(long long addr_cell, long long port_tagged) {
   struct addrinfo hints = {0}, *res;
   hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; hints.ai_flags = AI_PASSIVE;
   int gai = getaddrinfo(addr[0] ? addr : NULL, port, &hints, &res);
-  if (gai != 0) return mdk_err(mdk_str_cstr(gai_strerror(gai)));
+  if (gai != 0) return mdk_err_gai(gai);
   int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-  if (fd < 0) { int e = errno; freeaddrinfo(res); return mdk_err(mdk_str_cstr(strerror(e))); }
+  if (fd < 0) { int e = errno; freeaddrinfo(res); return mdk_err_errno(e); }
   { int on = 1; setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on); }
   if (bind(fd, res->ai_addr, res->ai_addrlen) != 0 || listen(fd, 128) != 0) {
-    int e = errno; close(fd); freeaddrinfo(res); return mdk_err(mdk_str_cstr(strerror(e)));
+    int e = errno; close(fd); freeaddrinfo(res); return mdk_err_errno(e);
   }
   freeaddrinfo(res);
   return mdk_ok(MDK_NET_TAG(fd));
@@ -4702,7 +4999,7 @@ long long mdk_net_tcp_listen(long long addr_cell, long long port_tagged) {
 long long mdk_net_listen_port(long long fd_tagged) {
   struct sockaddr_storage ss; socklen_t len = sizeof ss;
   if (getsockname(MDK_NET_UNTAG(fd_tagged), (struct sockaddr *)&ss, &len) != 0)
-    return mdk_err(mdk_str_cstr(strerror(errno)));
+    return mdk_err_errno(errno);
   int port = (ss.ss_family == AF_INET6)
     ? ntohs(((struct sockaddr_in6 *)&ss)->sin6_port)
     : ntohs(((struct sockaddr_in  *)&ss)->sin_port);
@@ -4712,7 +5009,7 @@ long long mdk_net_listen_port(long long fd_tagged) {
 /* netTcpAccept : listening fd -> Result String Int (accepted connection fd; blocks). */
 long long mdk_net_tcp_accept(long long lis_tagged) {
   int c = accept(MDK_NET_UNTAG(lis_tagged), NULL, NULL);
-  if (c < 0) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (c < 0) return mdk_err_errno(errno);
 #ifdef SO_NOSIGPIPE
   { int on = 1; setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on); }
 #endif
@@ -4731,7 +5028,7 @@ long long mdk_net_send(long long fd_tagged, long long arr) {
   flags = MSG_NOSIGNAL;
 #endif
   ssize_t w = send(MDK_NET_UNTAG(fd_tagged), buf, (size_t)n, flags);
-  if (w < 0) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (w < 0) return mdk_err_errno(errno);
   return mdk_ok(MDK_NET_TAG((long long)w));
 }
 
@@ -4753,7 +5050,7 @@ long long mdk_net_send_from(long long fd_tagged, long long arr, long long off_ta
   flags = MSG_NOSIGNAL;
 #endif
   ssize_t w = send(MDK_NET_UNTAG(fd_tagged), buf, (size_t)n, flags);
-  if (w < 0) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (w < 0) return mdk_err_errno(errno);
   return mdk_ok(MDK_NET_TAG((long long)w));
 }
 
@@ -4763,7 +5060,7 @@ long long mdk_net_recv(long long fd_tagged, long long max_tagged) {
   long long max = max_tagged >> 1;
   unsigned char *buf = (unsigned char *)mdk_alloc(max > 0 ? max : 1);
   ssize_t r = recv(MDK_NET_UNTAG(fd_tagged), buf, (size_t)(max > 0 ? max : 0), 0);
-  if (r < 0) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (r < 0) return mdk_err_errno(errno);
   long long *cell = (long long *)mdk_alloc(8 * (r + 1));
   cell[0] = (long long)r;
   for (ssize_t i = 0; i < r; i++) cell[i + 1] = (((long long)buf[i]) << 1) | 1;
@@ -4775,7 +5072,7 @@ long long mdk_net_shutdown(long long fd_tagged, long long how_tagged) {
   int how = MDK_NET_UNTAG(how_tagged);
   int sw = how == 0 ? SHUT_RD : (how == 1 ? SHUT_WR : SHUT_RDWR);
   if (shutdown(MDK_NET_UNTAG(fd_tagged), sw) != 0 && errno != ENOTCONN)
-    return mdk_err(mdk_str_cstr(strerror(errno)));
+    return mdk_err_errno(errno);
   return mdk_ok(1);  /* Ok () */
 }
 
@@ -4783,7 +5080,7 @@ long long mdk_net_shutdown(long long fd_tagged, long long how_tagged) {
 long long mdk_net_close(long long fd_tagged) {
   int fd = MDK_NET_UNTAG(fd_tagged);
   if (fd < 0) return mdk_ok(1);
-  if (close(fd) != 0 && errno != EBADF) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (close(fd) != 0 && errno != EBADF) return mdk_err_errno(errno);
   return mdk_ok(1);  /* Ok () */
 }
 
@@ -4796,9 +5093,9 @@ long long mdk_net_set_timeout(long long fd_tagged, long long ms_tagged) {
   tv.tv_sec = ms / 1000;
   tv.tv_usec = (ms % 1000) * 1000;
   if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) != 0)
-    return mdk_err(mdk_str_cstr(strerror(errno)));
+    return mdk_err_errno(errno);
   if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv) != 0)
-    return mdk_err(mdk_str_cstr(strerror(errno)));
+    return mdk_err_errno(errno);
   return mdk_ok(1);  /* Ok () */
 }
 
@@ -4883,7 +5180,7 @@ long long mdk_io_poll(long long fds_arr, long long ints_arr, long long timeout_t
   const long long *fds = (const long long *)fds_arr;
   const long long *ints = (const long long *)ints_arr;
   long long n = fds[0];
-  if (ints[0] != n) return mdk_err(mdk_str_cstr("ioPoll: fds and interests differ in length"));
+  if (ints[0] != n) return mdk_err_token("EINVAL", mdk_str_cstr("ioPoll: fds and interests differ in length"));
   int timeout = (int)(timeout_tagged >> 1);
   struct pollfd *pfds = (struct pollfd *)mdk_alloc(sizeof(struct pollfd) * (n ? n : 1));
   for (long long i = 0; i < n; i++) {
@@ -4893,7 +5190,7 @@ long long mdk_io_poll(long long fds_arr, long long ints_arr, long long timeout_t
     pfds[i].revents = 0;
   }
   int rc = poll(pfds, (nfds_t)n, timeout);
-  if (rc < 0 && errno != EINTR) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (rc < 0 && errno != EINTR) return mdk_err_errno(errno);
   long long *cell = (long long *)mdk_alloc(8 * (n + 1));
   cell[0] = n;
   for (long long i = 0; i < n; i++) {
@@ -4914,9 +5211,9 @@ long long mdk_net_set_nonblock(long long fd_tagged, long long on_tagged) {
   int fd = MDK_NET_UNTAG(fd_tagged);
   int on = (int)(on_tagged >> 1);
   int flags = fcntl(fd, F_GETFL, 0);
-  if (flags < 0) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (flags < 0) return mdk_err_errno(errno);
   flags = on ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
-  if (fcntl(fd, F_SETFL, flags) < 0) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (fcntl(fd, F_SETFL, flags) < 0) return mdk_err_errno(errno);
   return mdk_ok(1);  /* Ok () */
 }
 
@@ -4939,7 +5236,7 @@ long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
   int gai = getaddrinfo(host, port, &hints, &res);
-  if (gai != 0) return mdk_err(mdk_str_cstr(gai_strerror(gai)));
+  if (gai != 0) return mdk_err_gai(gai);
   int fd = -1, last = 0;
   for (ai = res; ai; ai = ai->ai_next) {
     fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
@@ -4953,7 +5250,7 @@ long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
     last = errno; close(fd); fd = -1;
   }
   freeaddrinfo(res);
-  if (fd < 0) return mdk_err(mdk_str_cstr(strerror(last)));
+  if (fd < 0) return mdk_err_errno(last);
 #ifdef SO_NOSIGPIPE
   { int on = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on); }
 #endif
@@ -4975,14 +5272,14 @@ long long mdk_net_connect_check(long long fd_tagged) {
   int rc = poll(&pfd, 1, 0);
   if (rc < 0) {
     if (mdk_net_would_block(errno)) return mdk_ok(mdk_none());
-    return mdk_err(mdk_str_cstr(strerror(errno)));
+    return mdk_err_errno(errno);
   }
   if (rc == 0 || !(pfd.revents & (POLLOUT | POLLERR | POLLHUP | POLLNVAL)))
     return mdk_ok(mdk_none());
   int err = 0; socklen_t len = sizeof err;
   if (getsockopt(pfd.fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0)
-    return mdk_err(mdk_str_cstr(strerror(errno)));
-  if (err != 0) return mdk_err(mdk_str_cstr(strerror(err)));
+    return mdk_err_errno(errno);
+  if (err != 0) return mdk_err_errno(err);
   return mdk_ok(mdk_some(1));  /* Ok (Some ()) */
 }
 
@@ -4991,7 +5288,7 @@ long long mdk_net_try_accept(long long lis_tagged) {
   int c = accept(MDK_NET_UNTAG(lis_tagged), NULL, NULL);
   if (c < 0) {
     if (mdk_net_would_block(errno)) return mdk_ok(mdk_none());
-    return mdk_err(mdk_str_cstr(strerror(errno)));
+    return mdk_err_errno(errno);
   }
 #ifdef SO_NOSIGPIPE
   { int on = 1; setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on); }
@@ -5007,7 +5304,7 @@ long long mdk_net_try_recv(long long fd_tagged, long long max_tagged) {
   ssize_t r = recv(MDK_NET_UNTAG(fd_tagged), buf, (size_t)(max > 0 ? max : 0), 0);
   if (r < 0) {
     if (mdk_net_would_block(errno)) return mdk_ok(mdk_none());
-    return mdk_err(mdk_str_cstr(strerror(errno)));
+    return mdk_err_errno(errno);
   }
   long long *cell = (long long *)mdk_alloc(8 * (r + 1));
   cell[0] = (long long)r;
@@ -5034,7 +5331,7 @@ long long mdk_net_try_recv_bytes(long long fd_tagged, long long max_tagged) {
                    mdk_byteblock_bytes((long long)cell), (size_t)max, 0);
   if (r < 0) {
     if (mdk_net_would_block(errno)) return mdk_ok(mdk_none());
-    return mdk_err(mdk_str_cstr(strerror(errno)));
+    return mdk_err_errno(errno);
   }
   if (r < max) {
     long long *fit = mdk_byteblock_alloc((long long)r);
@@ -5059,7 +5356,7 @@ long long mdk_net_try_send(long long fd_tagged, long long arr) {
   ssize_t w = send(MDK_NET_UNTAG(fd_tagged), buf, (size_t)n, flags);
   if (w < 0) {
     if (mdk_net_would_block(errno)) return mdk_ok(mdk_none());
-    return mdk_err(mdk_str_cstr(strerror(errno)));
+    return mdk_err_errno(errno);
   }
   return mdk_ok(mdk_some(MDK_NET_TAG((long long)w)));
 }
@@ -5086,7 +5383,7 @@ long long mdk_net_try_send_from(long long fd_tagged, long long arr, long long of
   ssize_t w = send(MDK_NET_UNTAG(fd_tagged), buf, (size_t)n, flags);
   if (w < 0) {
     if (mdk_net_would_block(errno)) return mdk_ok(mdk_none());
-    return mdk_err(mdk_str_cstr(strerror(errno)));
+    return mdk_err_errno(errno);
   }
   return mdk_ok(mdk_some(MDK_NET_TAG((long long)w)));
 }
@@ -5105,7 +5402,7 @@ static int mdk_net_send_window(const char *who, long long bb, long long start,
     snprintf(msg, sizeof msg,
              "%s: window [%lld, %lld) is outside a block of %lld bytes",
              who, start, end, len);
-    *err = mdk_err(mdk_str_cstr(msg));
+    *err = mdk_err_token("EINVAL", mdk_str_cstr(msg));
     return 0;
   }
   *n = end - start;
@@ -5125,7 +5422,7 @@ long long mdk_net_send_bytes_from(long long fd_tagged, long long bb,
 #endif
   ssize_t w = send(MDK_NET_UNTAG(fd_tagged), mdk_byteblock_bytes(bb) + start,
                    (size_t)n, flags);
-  if (w < 0) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (w < 0) return mdk_err_errno(errno);
   return mdk_ok(MDK_NET_TAG((long long)w));
 }
 
@@ -5144,7 +5441,7 @@ long long mdk_net_try_send_bytes_from(long long fd_tagged, long long bb,
                    (size_t)n, flags);
   if (w < 0) {
     if (mdk_net_would_block(errno)) return mdk_ok(mdk_none());
-    return mdk_err(mdk_str_cstr(strerror(errno)));
+    return mdk_err_errno(errno);
   }
   return mdk_ok(mdk_some(MDK_NET_TAG((long long)w)));
 }
