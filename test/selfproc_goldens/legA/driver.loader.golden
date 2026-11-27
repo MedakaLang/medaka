@@ -37,7 +37,7 @@ formFaultText : DepLine -> FormFault -> String
 homeSpellingTaken : List String -> List (String, String) -> List String -> String -> ModuleHome -> List String -> <IO> Bool
 importEdges : MintScope -> PackageGraph -> List String -> String -> PackageCtx -> List Decl -> <IO> List ImportEdge
 importErrorText : String -> String -> ImportTarget -> ImportNotes -> String
-importNotes : String -> String -> ImportTarget -> <IO> ImportNotes
+importNotes : Option String -> String -> String -> ImportTarget -> <IO> ImportNotes
 importSiteOf : String -> String -> Option (String, Loc)
 importSpellingOf : List (String, String) -> List String -> String -> <IO> Result String String
 inImporter : String -> String
@@ -100,7 +100,7 @@ overrideNotesOf : PackageGraph -> <IO> List OverrideNote
 packageDirOf : String -> <IO> String
 packageErrorText : PackageNotes -> PackageError -> String
 packageFaultsOf : String -> List String -> <IO> Option LoadError
-packageImportFault : String -> String -> String -> ImportTarget -> <IO> LoadError
+packageImportFault : Option String -> String -> String -> String -> ImportTarget -> <IO> LoadError
 packageNameIn : String -> <IO> String
 packageNotes : String -> List PackageError -> <IO> PackageNotes
 packageOf : PackageNotes -> DepLine -> String

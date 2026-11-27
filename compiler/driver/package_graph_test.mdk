@@ -34,6 +34,7 @@ import driver.package_graph.{
   gitCacheEntry,
   guessesName,
   lastDepsHeader,
+  packageGraphOf,
   packageNameOf,
   parentSpelling,
   resolveImport,
@@ -47,6 +48,7 @@ import list.{drop, get, take}
 import string as Str
 import string.{lines}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
+import support.path.{dirOf}
 import support.util.{joinWith, reverseL, splitNl, sortUniqS}
 import test_process.{withScratchDir}
 
@@ -472,6 +474,16 @@ test "an import under a declared name resolves inside that package or not at all
     ("nowhere", expectEqual NotFound (resolved "no_such_module")),
   ]
 
+-- An entry in `stdlib/crypto` has that directory as its own root, and it holds
+-- no manifest, so it is no package root of the stdlib's: `crypto.sha256` is
+-- the stdlib's module, read under the stdlib root.
+test "a root of the entry's package that is no package root does not bound the stdlib" =
+  expectEqual
+    (Found "stdlib/crypto/sha256.mdk" "stdlib")
+    (resolveImport
+      (declaredContext [] ["stdlib/crypto", "stdlib"])
+      "crypto.sha256")
+
 -- ── names that shadow a top-level entry ──────────────────────────────────────
 
 -- `alpha` declares `util`, a directory of the root package `app`.
@@ -489,6 +501,7 @@ test "a declared name is checked against the root package's top-level entries" =
           shPath = "\{rootname}/app/util",
         })
         (shadowedBy
+          omEmpty
           "\{rootname}/alpha"
           "\{rootname}/app"
           (Some "stdlib")
@@ -502,19 +515,92 @@ test "a declared name is checked against the root package's top-level entries" =
           shKind = ShadowDirectory,
           shPath = "\{rootname}/app/util",
         })
-        (shadowedBy "\{rootname}/app" "\{rootname}/app" (Some "stdlib") "util"),
+        (shadowedBy
+          omEmpty
+          "\{rootname}/app"
+          "\{rootname}/app"
+          (Some "stdlib")
+          "util"),
     ),
     (
       "elsewhere",
       expectEqual
         None
         (shadowedBy
+          omEmpty
           "\{rootname}/alpha"
           "\{rootname}/utilpkg"
           (Some "stdlib")
           "util"),
     ),
   ]
+
+-- (name, owner, kind) of each shadowing fault of the load of `app/main.mdk`
+-- under [dir]; any other fault is `("", RootPackage, ShadowModule)`.
+shadowsIn : String -> <IO> List (String, ShadowOwner, ShadowKind)
+shadowsIn dir =
+  match packageGraphOf "\{dir}/app/main.mdk" ["\{dir}/app", "stdlib"]
+    Ok _ => []
+    Err errs => map shadowFact errs
+
+shadowFact : PackageError -> (String, ShadowOwner, ShadowKind)
+shadowFact (ShadowingName l what) = (l.dlName, what.shOwner, what.shKind)
+shadowFact _ = ("", RootPackage, ShadowModule)
+
+-- Writes each (path, text) of [files] below [dir], making its directory.
+writeTree : String -> List (String, String) -> <IO> Result String Unit
+writeTree dir files =
+  forEach
+    ((path, text) => do
+      _ <- mkdirAll (dirOf "\{dir}/\{path}")
+      writeFile "\{dir}/\{path}" text)
+    files
+
+-- `app` declares `lib`; `app/lib` is a directory, holding [libFiles].
+libTree : String -> List (String, String) -> <IO> Result String Unit
+libTree dir libFiles =
+  writeTree
+    dir
+    ([
+        ("app/medaka.toml", "[dependencies]\nlib = \"../libdep\"\n"),
+        ("libdep/x.mdk", ""),
+      ]
+      ++ map ((path, text) => ("app/lib/\{path}", text)) libFiles)
+
+test "a top-level directory that is a package root shadows no dependency name" = withScratchDir
+  (dir =>
+    let written = [
+      writeTree "\{dir}/declared" [
+        ("app/medaka.toml", "[dependencies]\nsub = \"./sub\"\n"),
+        ("app/sub/x.mdk", ""),
+      ],
+      libTree "\{dir}/manifest" [("medaka.toml", ""), ("x.mdk", "")],
+      libTree "\{dir}/plain" [("x.mdk", "")],
+    ]
+    match find isErr written
+      Some (Err e) => Fail e "a written tree" "none"
+      _ => expectEach [
+        (
+          "the declared directory",
+          expectEqual [] (shadowsIn "\{dir}/declared"),
+        ),
+        (
+          "a directory holding another manifest",
+          expectEqual [] (shadowsIn "\{dir}/manifest"),
+        ),
+        (
+          "a plain directory",
+          expectEqual
+            [("lib", DeclaringPackage, ShadowDirectory)]
+            (shadowsIn "\{dir}/plain"),
+        ),
+        (
+          "the plain directory of p5341b",
+          expectEqual
+            [("lib", DeclaringPackage, ShadowDirectory)]
+            (shadowsIn "test/cross_project_fixtures/graph/p5341b"),
+        ),
+      ])
 
 -- ── the decision, on generated trees ─────────────────────────────────────────
 
